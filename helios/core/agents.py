@@ -12,6 +12,7 @@ import json
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
+from typing import Iterator
 
 SYSTEM = (
     "You are HELIOS, a terse, capable voice assistant that helps a developer "
@@ -29,6 +30,10 @@ class Agent(ABC):
 
     @abstractmethod
     def ask(self, prompt: str, context: str = "") -> str: ...
+
+    def stream(self, prompt: str, context: str = "") -> Iterator[str]:
+        """Yield the answer in chunks. Default: one chunk from ask()."""
+        yield self.ask(prompt, context)
 
 
 class EchoAgent(Agent):
@@ -49,6 +54,12 @@ class EchoAgent(Agent):
             f"I heard: {prompt.strip()}. I'm running offline — connect Gemini "
             f"or Claude in settings to have me actually think about that."
         )
+
+    def stream(self, prompt: str, context: str = "") -> Iterator[str]:
+        # Reveal the canned answer word-by-word so streaming UI is exercised
+        # even before a real model is connected.
+        for word in self.ask(prompt, context).split(" "):
+            yield word + " "
 
 
 class GeminiAgent(Agent):
@@ -79,6 +90,24 @@ class GeminiAgent(Agent):
         except (KeyError, IndexError):
             reason = data.get("promptFeedback", {}).get("blockReason")
             raise RuntimeError(f"Gemini returned no answer{f' ({reason})' if reason else ''}.")
+
+    def stream(self, prompt, context=""):
+        if not self.api_key:
+            raise RuntimeError("No Gemini key set.")
+        body = {
+            "system_instruction": {"parts": [{"text": SYSTEM}]},
+            "contents": [{"role": "user", "parts": [{"text": _joined(prompt, context)}]}],
+            "generationConfig": {"temperature": 0.5},
+        }
+        url = f"{self.ENDPOINT}/{self.model}:streamGenerateContent?alt=sse"
+        for evt in _sse(url, body, {"x-goog-api-key": self.api_key}):
+            try:
+                chunk = json.loads(evt)
+                for part in chunk["candidates"][0]["content"]["parts"]:
+                    if part.get("text"):
+                        yield part["text"]
+            except (json.JSONDecodeError, KeyError, IndexError):
+                continue
 
 
 class ClaudeAgent(Agent):
@@ -115,6 +144,27 @@ class ClaudeAgent(Agent):
         except (KeyError, TypeError):
             raise RuntimeError(f"Claude error: {data.get('error', {}).get('message', 'unknown')}")
 
+    def stream(self, prompt, context=""):
+        if not self.api_key:
+            raise RuntimeError("No Anthropic key set.")
+        body = {
+            "model": self.model,
+            "max_tokens": 1024,
+            "system": SYSTEM,
+            "stream": True,
+            "messages": [{"role": "user", "content": _joined(prompt, context)}],
+        }
+        headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
+        for evt in _sse(self.ENDPOINT, body, headers):
+            try:
+                data = json.loads(evt)
+            except json.JSONDecodeError:
+                continue
+            if data.get("type") == "content_block_delta":
+                delta = data.get("delta", {})
+                if delta.get("type") == "text_delta" and delta.get("text"):
+                    yield delta["text"]
+
 
 class Registry:
     """Holds all agents and tracks which one is active."""
@@ -148,6 +198,32 @@ class Registry:
 
 def _joined(prompt: str, context: str) -> str:
     return f"{context}\n\n{prompt}".strip() if context else prompt
+
+
+def _sse(url: str, body: dict, headers: dict, timeout: int = 90):
+    """Yield the `data:` payloads from a Server-Sent-Events stream."""
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Accept": "text/event-stream", **headers},
+        method="POST",
+    )
+    try:
+        resp = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")
+        if e.code == 429:
+            raise RuntimeError("Rate limited — give it a moment.")
+        raise RuntimeError(f"HTTP {e.code}: {detail[:200]}")
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Network error: {e.reason}")
+    with resp:
+        for raw in resp:
+            line = raw.decode("utf-8", errors="replace").rstrip("\n")
+            if line.startswith("data:"):
+                payload = line[5:].strip()
+                if payload and payload != "[DONE]":
+                    yield payload
 
 
 def _post_json(url: str, body: dict, headers: dict, timeout: int = 60) -> dict:

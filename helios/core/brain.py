@@ -21,6 +21,16 @@ class Reply:
     speak: bool = True
 
 
+@dataclass
+class Action:
+    """What to do with a command: answer locally, or hand off to the agent."""
+    kind: str                  # "reply" | "agent"
+    reply: "Reply | None" = None
+    prompt: str = ""
+    context: str = ""
+    agent: object = None
+
+
 class Brain:
     def __init__(self, config, registry):
         self.config = config
@@ -31,13 +41,10 @@ class Brain:
         self.projects = projects_mod.scan(self.config.projects_dir)
         return self.projects
 
-    # -- main entry ---------------------------------------------------------
-    def handle(self, text: str) -> Reply:
-        text = (text or "").strip()
-        if not text:
-            return Reply("", level="system", speak=False)
+    # -- routing ------------------------------------------------------------
+    def _local(self, text: str) -> Reply | None:
+        """Return a Reply for a built-in command, or None to forward to the agent."""
         low = text.lower()
-
         for matcher in (
             self._cmd_help, self._cmd_time, self._cmd_agents, self._cmd_switch,
             self._cmd_list, self._cmd_open, self._cmd_reveal, self._cmd_status,
@@ -46,8 +53,32 @@ class Brain:
             reply = matcher(text, low)
             if reply is not None:
                 return reply
+        return None
 
-        return self._forward(text)
+    def dispatch(self, text: str) -> Action:
+        """Decide how to handle a command without executing the agent path.
+
+        The UI uses this so it can stream or run the tool loop; local commands
+        come back already answered.
+        """
+        text = (text or "").strip()
+        if not text:
+            return Action("reply", reply=Reply("", level="system", speak=False))
+        reply = self._local(text)
+        if reply is not None:
+            return Action("reply", reply=reply)
+        return Action("agent", prompt=text, context=self._project_context(),
+                      agent=self.registry.current())
+
+    def handle(self, text: str) -> Reply:
+        """Synchronous convenience path (used by tests and non-streaming callers)."""
+        action = self.dispatch(text)
+        if action.kind == "reply":
+            return action.reply
+        try:
+            return Reply(action.agent.ask(action.prompt, action.context))
+        except Exception as e:
+            return Reply(f"{self.registry.active} agent failed: {e}", level="error")
 
     # -- built-in commands --------------------------------------------------
     def _cmd_help(self, text, low):
@@ -134,14 +165,6 @@ class Brain:
         if not proj:
             return Reply(f"I couldn't find a project matching '{name.strip()}'.", level="error")
         return Reply(action(proj), level=level)
-
-    def _forward(self, text):
-        agent = self.registry.current()
-        context = self._project_context()
-        try:
-            return Reply(agent.ask(text, context))
-        except Exception as e:
-            return Reply(f"{self.registry.active} agent failed: {e}", level="error")
 
     def _project_context(self) -> str:
         if not self.projects:

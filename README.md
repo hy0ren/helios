@@ -9,7 +9,10 @@ An agentic voice command center for your projects — a Jarvis-style desktop OS 
 - **Living reactor HUD** — a breathing amber core inside rotating instrument rings and a filament network, hand-painted with Qt so the glow and motion are real. It reacts to state: **idle → listening → thinking → speaking**.
 - **Project command center** — scans your projects folder and shows every repo with live git status (clean / uncommitted / ahead). Open, reveal, check status, or run tests by voice or text.
 - **Pluggable AI agents** — talk to an offline `echo` agent (zero config), **Gemini** (free tier), or **Claude**. Switch with "use gemini". Free-form questions get your project list as context.
-- **Voice** — native macOS text-to-speech out of the box; optional push-to-talk microphone dictation (Whisper) that degrades gracefully to the text bar.
+- **Agent tool-use loop** — with tools enabled, the agent can *act*: it decides to call project tools (status, run tests, open, reveal) in a reasoning loop and you watch each step (`→ status(project=helios)`) in the telemetry log before it answers. Provider-agnostic — one code path for Echo, Gemini, and Claude.
+- **Streaming responses** — answers stream token-by-token into the log as the model produces them.
+- **Voice** — native macOS text-to-speech out of the box; optional push-to-talk microphone dictation (Whisper); and an **always-listening wake word** ("HELIOS …") that acts on whatever you say after it.
+- **In-app settings** — a settings panel (keys, active agent, models, and every toggle) that writes your local config and applies live.
 
 ## Commands
 
@@ -47,18 +50,30 @@ pip install ".[voice]"               # sounddevice + faster-whisper
 
 ### Connect your agents
 
-On first run, HELIOS writes `~/.config/helios/config.json`. It starts on the offline `echo` agent so it works immediately. To connect a real model, add a key there:
+On first run, HELIOS writes `~/.config/helios/config.json` and starts on the offline `echo` agent so it works immediately. Open **SETTINGS** in the top bar (or edit the file) to add a key and switch agents:
 
 ```json
 {
   "active_agent": "gemini",
   "gemini_key": "your-free-key-from-aistudio.google.com/apikey",
   "anthropic_key": "",
-  "anthropic_model": "claude-opus-4-8"
+  "anthropic_model": "claude-opus-4-8",
+  "streaming": true,
+  "tools_enabled": true,
+  "wake_word": false,
+  "wake_phrase": "helios"
 }
 ```
 
-Gemini's free tier (`gemini-2.5-flash`) is the cheapest way in. Keys are stored locally and gitignored — they never leave your machine except on the requests you send.
+Gemini's free tier (`gemini-2.5-flash`) is the cheapest way in. Keys are stored locally and gitignored — they never leave your machine except on the requests you send. Settings saved in-app apply live (agent, keys, streaming, tools); microphone/wake changes take effect on restart.
+
+### Modes
+
+- **Streaming** (`streaming`) — stream answers live vs. show them all at once.
+- **Tools** (`tools_enabled`) — let the agent call project tools itself in a loop. Turn it off for plain Q&A.
+- **Wake word** (`wake_word`) — always-listening mode. Toggle it with the **WAKE** button (needs the voice extras + a mic). Say the wake phrase followed by a command.
+
+The telemetry strip shows which modes are active (`TOOLS`, `STREAM`, `WAKE`).
 
 ### macOS notes
 
@@ -74,16 +89,20 @@ helios/
   core/                 # pure Python — no Qt, no GUI
     config.py           # JSON config at ~/.config/helios/
     projects.py         # scan + git status + open/reveal/test actions
-    agents.py           # Echo / Gemini / Claude backends (stdlib HTTP), registry
-    brain.py            # command router: built-ins locally, else forward to agent
-    voice.py            # macOS TTS + optional Whisper mic input
+    agents.py           # Echo / Gemini / Claude backends (stdlib HTTP + SSE streaming)
+    brain.py            # router: built-ins locally, else dispatch to the agent
+    tools.py            # the tools the agent may call (status, run_tests, open, …)
+    loop.py             # provider-agnostic tool-use loop (JSON protocol)
+    voice.py            # macOS TTS + optional Whisper mic + wake-word listener
   ui/                   # Qt (PySide6)
     theme.py            # palette, fonts, stylesheet
     reactor.py          # the hand-painted animated reactor (QPainter)
-    window.py           # layout, threading, signal wiring
+    settings.py         # in-app settings dialog
+    window.py           # layout, threading, streaming/tool-loop/wake wiring
   __main__.py           # entry point
 tests/
   test_core.py          # projects, agents, registry, brain — no GUI/network
+  test_agentic.py       # tools, the tool-use loop (scripted agent), streaming
 ```
 
 - **Nothing blocks the UI.** Agent calls, git, and transcription run on worker threads and report back through Qt signals, so the reactor keeps breathing at 30fps.
@@ -98,13 +117,14 @@ The visual language is derived from a reference HUD, not a template: warm-black 
 
 ```bash
 python tests/test_core.py
+python tests/test_agentic.py
 ```
 
-Covers project scanning + git status, the agent registry and switching, and the full command router (built-in commands and agent fallback). The GUI itself is verified by launching offscreen and rendering the reactor + window (see the project's development notes); a real run needs a display.
+`test_core` covers project scanning + git status, the agent registry, and the command router. `test_agentic` covers the tools, the tool-use loop (driven by a scripted fake agent so it runs offline), and streaming. The GUI is verified by launching offscreen and rendering the reactor + full window across every state and code path (streaming display, tool-loop trace, settings dialog); a real interactive run needs a display, a mic, and (optionally) an API key.
 
 ## Roadmap
 
-This is a foundation. Natural next steps: a settings panel in-app, wake-word ("Hey HELIOS") always-listening mode, streaming agent responses, per-project agents, and a tool-use loop so agents can run project actions themselves.
+Shipped in 0.2: in-app settings, wake word, streaming, and the agent tool-use loop. Natural next steps: per-project agents, a richer tool set (git commit/push, file edits), multi-turn memory, and a proper wake-word engine (Porcupine) in place of the Whisper-window approach.
 
 ## License
 

@@ -34,6 +34,18 @@ class Config:
     # Enable microphone dictation (needs the optional voice extras installed).
     voice_input: bool = True
 
+    # Stream agent responses token-by-token into the log as they arrive.
+    streaming: bool = True
+
+    # Let the agent call project tools itself (inspect status, run tests, etc.)
+    # in a reasoning loop, instead of just answering from a static snapshot.
+    tools_enabled: bool = True
+
+    # Always-listening wake word. When on, HELIOS listens continuously and
+    # acts on commands that follow the wake phrase. Needs the voice extras.
+    wake_word: bool = False
+    wake_phrase: str = "helios"
+
     def path_for(self, name: str) -> str:
         return str(Path(self.projects_dir).expanduser() / name)
 
