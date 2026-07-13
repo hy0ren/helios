@@ -26,6 +26,7 @@ from ..core import voice as voice_mod
 from ..core import loop as loop_mod
 from ..core.agents import Registry
 from ..core.brain import Reply
+from ..core.converse import ConversationController
 
 
 class Signals(QObject):
@@ -38,6 +39,9 @@ class Signals(QObject):
     loop_event = Signal(str, str)     # (kind, payload)
     wake_command = Signal(str)
     wake_state = Signal(str)
+    speech_done = Signal()            # TTS finished speaking a reply
+    converse_utterance = Signal(str)  # user's spoken turn in conversation mode
+    converse_end = Signal()           # conversation loop ended
 
 
 class MainWindow(QWidget):
@@ -48,6 +52,17 @@ class MainWindow(QWidget):
         self.ears = ears
         self.signals = Signals()
         self._listening = False
+
+        # Completion-aware TTS + the back-and-forth conversation controller.
+        self.speaker = voice_mod.Speaker()
+        self.conversation = ConversationController(
+            self.speaker, ears,
+            on_state=self.signals.wake_state.emit,
+            on_user=self.signals.converse_utterance.emit,
+            on_end=self.signals.converse_end.emit,
+            listen_seconds=6.0,
+        )
+        self._converse_on = False
 
         # wake-word listener (only if the mic is actually available)
         self.wake = None
@@ -68,14 +83,18 @@ class MainWindow(QWidget):
         self._connect()
 
         self._log("HELIOS", "online.", "system")
-        self.reactor.set_state("speaking")
-        if self.config.tts:
-            voice_mod.speak("Helios online.")
-        QTimer.singleShot(900, lambda: self._set_state("idle"))
+        self._set_state("speaking")
+        # Greet with real completion timing; if conversing, listen afterwards.
+        if self.config.tts and self.speaker.available:
+            self.speaker.speak("Helios online.", on_done=self._greeting_done)
+        else:
+            QTimer.singleShot(900, lambda: self._set_state("idle"))
         self._scan_projects()
 
         if self.config.wake_word and self.wake:
             self._set_wake(True)
+        if self.config.conversation and self.conversation.available:
+            self._set_converse(True)
 
         self._clock = QTimer(self)
         self._clock.timeout.connect(self._update_telemetry)
@@ -110,6 +129,14 @@ class MainWindow(QWidget):
         left.addWidget(wordmark)
         bar.addLayout(left)
         bar.addStretch()
+
+        self.converse_btn = QPushButton("CONVERSE")
+        self.converse_btn.setStyleSheet(self._btn_css())
+        self.converse_btn.setEnabled(self.conversation.available)
+        self.converse_btn.clicked.connect(lambda: self._set_converse(not self._converse_on))
+        if not self.conversation.available:
+            self.converse_btn.setToolTip("Back-and-forth voice needs TTS + the voice extras + a mic.")
+        bar.addWidget(self.converse_btn)
 
         self.wake_btn = QPushButton("WAKE")
         self.wake_btn.setStyleSheet(self._btn_css())
@@ -237,6 +264,9 @@ class MainWindow(QWidget):
         s.loop_event.connect(self._on_loop_event)
         s.wake_command.connect(self._on_wake_command)
         s.wake_state.connect(self._set_state)
+        s.speech_done.connect(self._on_speech_done)
+        s.converse_utterance.connect(self._on_converse_utterance)
+        s.converse_end.connect(self._on_converse_end)
 
     # -- command flow -------------------------------------------------------
     def _submit_typed(self):
@@ -280,15 +310,34 @@ class MainWindow(QWidget):
     def _on_reply(self, reply):
         if reply.text:
             self._log("HELIOS", reply.text, reply.level)
-            if self.config.tts and reply.speak and reply.level != "system":
-                self._set_state("speaking")
-                voice_mod.speak(reply.text)
-                QTimer.singleShot(min(6000, 400 + len(reply.text) * 55),
-                                  lambda: self._set_state("idle"))
+            spoken = self.config.tts and reply.speak and reply.level != "system"
+            if spoken:
+                self._voice_reply(reply.text)
+                self._update_telemetry()
+                return
+            # Not spoken (utility/system reply). Keep the conversation going.
+            if self._converse_on:
+                self.conversation.prompt_turn()
                 self._update_telemetry()
                 return
         self._set_state("idle")
         self._update_telemetry()
+
+    def _voice_reply(self, text: str):
+        """Speak a reply. In conversation mode, listen for the reply afterward;
+        otherwise just return to idle when speech actually ends."""
+        self._set_state("speaking")
+        if self._converse_on and self.conversation.active:
+            self.conversation.deliver(text)          # speaks, then listens
+        elif self.speaker.available:
+            self.speaker.speak(text, on_done=self.signals.speech_done.emit)
+        else:
+            self._set_state("idle")
+
+    def _on_speech_done(self):
+        # Real TTS completion (replaces the old character-count estimate).
+        if not self._converse_on:
+            self._set_state("idle")
 
     def _on_loop_event(self, kind, payload):
         if kind == "tool":
@@ -323,9 +372,9 @@ class MainWindow(QWidget):
         cur.movePosition(QTextCursor.End)
         cur.insertText("\n")
         if self.config.tts and full:
-            voice_mod.speak(full)
-            QTimer.singleShot(min(6000, 400 + len(full) * 55),
-                              lambda: self._set_state("idle"))
+            self._voice_reply(full)
+        elif self._converse_on:
+            self.conversation.prompt_turn()
         else:
             self._set_state("idle")
 
@@ -398,6 +447,8 @@ class MainWindow(QWidget):
             self._btn_css() + (f"QPushButton{{background:{theme.EMBER}; color:{theme.VOID};}}" if on else "")
         )
         if on:
+            if self._converse_on:        # one mic user at a time
+                self._set_converse(False)
             self.wake.start()
             self._log("HELIOS", f"Listening for '{self.config.wake_phrase}'.", "system")
         else:
@@ -406,6 +457,43 @@ class MainWindow(QWidget):
     def _on_wake_command(self, text):
         if text.strip():
             self.submit(text)
+
+    # -- voice: back-and-forth conversation ---------------------------------
+    def _greeting_done(self):
+        if self.config.conversation and self.conversation.available:
+            self.conversation.prompt_turn()   # start listening after "Helios online."
+        else:
+            self._set_state("idle")
+
+    def _set_converse(self, on: bool):
+        if not self.conversation.available:
+            return
+        self._converse_on = on
+        self.converse_btn.setText("CONVERSE ●" if on else "CONVERSE")
+        self.converse_btn.setStyleSheet(
+            self._btn_css() + (f"QPushButton{{background:{theme.EMBER}; color:{theme.VOID};}}" if on else "")
+        )
+        if on:
+            if self._wake_on:            # mutually exclusive with wake word
+                self._set_wake(False)
+            self.conversation.start()
+            self._log("HELIOS", "Conversation mode on — I'll listen after I speak. "
+                                 "Say 'stop' to end.", "system")
+            self.conversation.prompt_turn()   # open the first turn immediately
+        else:
+            self.conversation.stop()
+
+    def _on_converse_utterance(self, text):
+        if text.strip():
+            self.submit(text)            # produces a reply, which re-enters the loop
+
+    def _on_converse_end(self):
+        self._converse_on = False
+        self.converse_btn.setText("CONVERSE")
+        self.converse_btn.setStyleSheet(self._btn_css())
+        self._log("HELIOS", "Conversation ended.", "system")
+        self._set_state("idle")
+        self._update_telemetry()
 
     # -- chrome -------------------------------------------------------------
     def _open_settings(self):
@@ -440,6 +528,8 @@ class MainWindow(QWidget):
             mode.append("STREAM")
         if self._wake_on:
             mode.append("WAKE")
+        if self._converse_on:
+            mode.append("CONVERSE")
         tag = " ".join(mode) or "PLAIN"
         self.telemetry.setText(f"AGENT {agent}  ·  {n} PROJECTS  ·  {tag}  ·  {clock}")
 

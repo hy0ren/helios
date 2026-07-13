@@ -46,6 +46,11 @@ class Config:
     wake_word: bool = False
     wake_phrase: str = "helios"
 
+    # Back-and-forth voice conversation: after HELIOS speaks a reply it opens
+    # the mic for your next turn automatically. Say a stop phrase to end it.
+    # Needs both TTS and the voice extras.
+    conversation: bool = False
+
     def path_for(self, name: str) -> str:
         return str(Path(self.projects_dir).expanduser() / name)
 

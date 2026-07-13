@@ -74,7 +74,9 @@ class SettingsDialog(QDialog):
         self.tools_enabled = self._check("Let the agent use project tools", self.config.tools_enabled)
         self.voice_input = self._check("Microphone input (needs voice extras)", self.config.voice_input)
         self.wake_word = self._check("Always-listening wake word", self.config.wake_word)
-        for c in (self.tts, self.streaming, self.tools_enabled, self.voice_input, self.wake_word):
+        self.conversation = self._check("Back-and-forth voice conversation", self.config.conversation)
+        for c in (self.tts, self.streaming, self.tools_enabled, self.voice_input,
+                  self.wake_word, self.conversation):
             root.addWidget(c)
 
         self.wake_phrase = QLineEdit(self.config.wake_phrase)
@@ -121,5 +123,6 @@ class SettingsDialog(QDialog):
         self.config.voice_input = self.voice_input.isChecked()
         self.config.wake_word = self.wake_word.isChecked()
         self.config.wake_phrase = self.wake_phrase.text().strip() or "helios"
+        self.config.conversation = self.conversation.isChecked()
         config_mod.save(self.config)
         self.accept()

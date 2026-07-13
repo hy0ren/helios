@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "helios"
-version = "0.2.0"
+version = "0.3.0"
 description = "An agentic voice command center for your projects — a native (Qt) Jarvis-style desktop OS interface that connects to your AI agents."
 readme = "README.md"
 license = { text = "MIT" }

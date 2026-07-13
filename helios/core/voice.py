@@ -17,21 +17,108 @@ import time
 
 # --- speech out -----------------------------------------------------------
 
-def speak(text: str) -> None:
-    """Speak text aloud without blocking (macOS `say`)."""
-    text = (text or "").strip()
-    if not text:
-        return
-    if sys.platform == "darwin" and shutil.which("say"):
-        threading.Thread(
-            target=lambda: subprocess.run(["say", "-v", "Daniel", text]),
-            daemon=True,
-        ).start()
-    # On other platforms TTS is a no-op; text is always shown in the UI.
-
-
 def tts_available() -> bool:
     return sys.platform == "darwin" and shutil.which("say") is not None
+
+
+def speak(text: str, on_done=None, voice: str = "Daniel") -> None:
+    """Speak text aloud without blocking; call on_done() when finished.
+
+    Fire-and-forget convenience (e.g. the boot greeting). For interruptible,
+    turn-taking speech use the Speaker class below.
+    """
+    text = (text or "").strip()
+    if not text:
+        if on_done:
+            on_done()
+        return
+
+    def run():
+        try:
+            if tts_available():
+                subprocess.run(["say", "-v", voice, text])
+            else:
+                # Estimate on non-mac so completion timing still works downstream.
+                time.sleep(min(8.0, 0.4 + len(text) * 0.05))
+        finally:
+            if on_done:
+                on_done()
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+class Speaker:
+    """Completion-aware, interruptible TTS — the basis for turn-taking voice.
+
+    speak() returns immediately and calls on_done() exactly once when speech
+    actually finishes (or is superseded/stopped, in which case the *old*
+    on_done is cancelled so it can't trigger a stale listen). stop() cuts off
+    the current utterance — the hook a barge-in mode will use later.
+    """
+
+    def __init__(self, voice: str = "Daniel"):
+        self.voice = voice
+        self.available = tts_available()
+        self._proc = None
+        self._token = 0
+        self._lock = threading.Lock()
+
+    @property
+    def is_speaking(self) -> bool:
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None
+
+    def speak(self, text: str, on_done=None) -> None:
+        text = (text or "").strip()
+        with self._lock:
+            self._token += 1
+            mine = self._token
+        self._kill_current()
+        if not text:
+            if on_done:
+                on_done()
+            return
+
+        def run():
+            try:
+                if self.available:
+                    proc = subprocess.Popen(["say", "-v", self.voice, text])
+                    with self._lock:
+                        # Only own the slot if we're still the current utterance.
+                        if self._token == mine:
+                            self._proc = proc
+                        else:
+                            proc.terminate()
+                            return
+                    proc.wait()
+                else:
+                    time.sleep(min(8.0, 0.4 + len(text) * 0.05))
+            finally:
+                with self._lock:
+                    current = self._token == mine
+                    if current:
+                        self._proc = None
+                # Fire on_done only if this utterance wasn't superseded/stopped.
+                if current and on_done:
+                    on_done()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def stop(self) -> None:
+        """Interrupt current speech and cancel its pending on_done."""
+        with self._lock:
+            self._token += 1          # invalidates any in-flight on_done
+        self._kill_current()
+
+    def _kill_current(self) -> None:
+        with self._lock:
+            proc = self._proc
+            self._proc = None
+        if proc and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
 
 
 # --- speech in (optional) -------------------------------------------------
