@@ -75,8 +75,10 @@ class SettingsDialog(QDialog):
         self.voice_input = self._check("Microphone input (needs voice extras)", self.config.voice_input)
         self.wake_word = self._check("Always-listening wake word", self.config.wake_word)
         self.conversation = self._check("Back-and-forth voice conversation", self.config.conversation)
+        self.agent_shell = self._check("Let the agent run shell commands (safe-guarded)", self.config.agent_shell)
+        self.wisperflow_format = self._check("Clean spoken commands with Wisperflow", self.config.wisperflow_format)
         for c in (self.tts, self.streaming, self.tools_enabled, self.voice_input,
-                  self.wake_word, self.conversation):
+                  self.wake_word, self.conversation, self.agent_shell, self.wisperflow_format):
             root.addWidget(c)
 
         self.wake_phrase = QLineEdit(self.config.wake_phrase)
@@ -124,5 +126,7 @@ class SettingsDialog(QDialog):
         self.config.wake_word = self.wake_word.isChecked()
         self.config.wake_phrase = self.wake_phrase.text().strip() or "helios"
         self.config.conversation = self.conversation.isChecked()
+        self.config.agent_shell = self.agent_shell.isChecked()
+        self.config.wisperflow_format = self.wisperflow_format.isChecked()
         config_mod.save(self.config)
         self.accept()

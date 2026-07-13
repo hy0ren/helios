@@ -24,6 +24,7 @@ from .reactor import Reactor
 from .settings import SettingsDialog
 from ..core import voice as voice_mod
 from ..core import loop as loop_mod
+from ..core import dictation as dictation_mod
 from ..core.agents import Registry
 from ..core.brain import Reply
 from ..core.converse import ConversationController
@@ -130,6 +131,14 @@ class MainWindow(QWidget):
         bar.addLayout(left)
         bar.addStretch()
 
+        self.dictate_btn = QPushButton("DICTATE")
+        self.dictate_btn.setStyleSheet(self._btn_css())
+        self.dictate_btn.setEnabled(self.brain.dictation.available)
+        self.dictate_btn.clicked.connect(self._toggle_dictation)
+        if not self.brain.dictation.available:
+            self.dictate_btn.setToolTip("Install Wisperflow to enable: pip install <path>/wisperflow")
+        bar.addWidget(self.dictate_btn)
+
         self.converse_btn = QPushButton("CONVERSE")
         self.converse_btn.setStyleSheet(self._btn_css())
         self.converse_btn.setEnabled(self.conversation.available)
@@ -182,7 +191,8 @@ class MainWindow(QWidget):
             f"QListWidget::item{{padding:6px 6px;}}"
             f"QListWidget::item:selected{{background:{theme.EMBER_FAINT};color:{theme.EMBER_BRIGHT};}}"
         )
-        self.project_list.itemDoubleClicked.connect(self._open_selected)
+        self.project_list.itemClicked.connect(self._focus_selected)      # single click = focus
+        self.project_list.itemDoubleClicked.connect(self._open_selected)  # double = open
         lay.addWidget(self.project_list, 1)
         rescan = QPushButton("RESCAN")
         rescan.setStyleSheet(self._btn_css())
@@ -218,7 +228,7 @@ class MainWindow(QWidget):
         bar = QHBoxLayout()
         bar.setSpacing(10)
         self.command = QLineEdit()
-        self.command.setPlaceholderText("Speak or type a command…  (try: list projects)")
+        self.command.setPlaceholderText("Command, or $ to run a shell command in the focused project…")
         self.command.setStyleSheet(
             f"QLineEdit{{background:{theme.PANEL};border:1px solid {theme.EMBER_DIM};"
             f"border-radius:4px;padding:10px 14px;color:{theme.TEXT};font-size:14px;}}"
@@ -278,9 +288,12 @@ class MainWindow(QWidget):
     def submit(self, text: str):
         self._log("YOU", text, "you")
         self._set_state("thinking")
+        prev_active = self.brain.active
         action = self.brain.dispatch(text)
         if action.kind == "reply":
             self._on_reply(action.reply)
+            if self.brain.active != prev_active:   # a focus command changed the working project
+                self._on_projects(self.brain.projects)
         else:
             threading.Thread(target=self._agent_turn, args=(action,), daemon=True).start()
 
@@ -394,12 +407,21 @@ class MainWindow(QWidget):
                 dot, color = "●", theme.ALERT
             elif p.is_git:
                 dot, color = "●", theme.OK
-            item = QListWidgetItem(f" {dot}  {p.name}")
+            marker = "▸" if p.name == self.brain.active else " "
+            item = QListWidgetItem(f"{marker}{dot}  {p.name}")
             item.setData(Qt.UserRole, p.name)
-            item.setForeground(theme.c(color))
+            item.setForeground(theme.c(theme.EMBER_BRIGHT if p.name == self.brain.active else color))
             item.setToolTip(p.status_label)
             self.project_list.addItem(item)
         self._set_state("idle")
+        self._update_telemetry()
+
+    def _focus_selected(self, item):
+        # Single click focuses the project (sets the working directory) without
+        # a round-trip through the agent.
+        self.brain.active = item.data(Qt.UserRole)
+        self._log("HELIOS", f"Now working in {self.brain.active}.", "system")
+        self._on_projects(self.brain.projects)   # refresh the ▸ marker
         self._update_telemetry()
 
     def _open_selected(self, item):
@@ -431,11 +453,37 @@ class MainWindow(QWidget):
         self.signals.transcribed.emit(text)
 
     def _on_transcribed(self, text):
+        text = self._clean_voice(text)
         if text.strip():
             self.submit(text)
         else:
             self._set_state("idle")
             self._log("HELIOS", "I didn't catch that.", "system")
+
+    def _clean_voice(self, text: str) -> str:
+        """Run a raw voice transcript through Wisperflow's formatter when
+        enabled — so spoken commands come out clean (fillers gone, spoken
+        punctuation applied, your dictionary honored)."""
+        if not text or not getattr(self.config, "wisperflow_format", True):
+            return text
+        return dictation_mod.format_transcript(text, getattr(self.config, "dictionary", {}))
+
+    # -- Wisperflow dictation daemon ----------------------------------------
+    def _toggle_dictation(self):
+        daemon = self.brain.dictation
+        if daemon.running:
+            ok, msg = daemon.stop()
+        else:
+            ok, msg = daemon.start()
+        self._log("HELIOS", msg, "system" if ok else "error")
+        self._reflect_dictation()
+
+    def _reflect_dictation(self):
+        on = self.brain.dictation.running
+        self.dictate_btn.setText("DICTATE ●" if on else "DICTATE")
+        self.dictate_btn.setStyleSheet(
+            self._btn_css() + (f"QPushButton{{background:{theme.EMBER}; color:{theme.VOID};}}" if on else "")
+        )
 
     # -- voice: wake word ---------------------------------------------------
     def _set_wake(self, on: bool):
@@ -455,6 +503,7 @@ class MainWindow(QWidget):
             self.wake.stop()
 
     def _on_wake_command(self, text):
+        text = self._clean_voice(text)
         if text.strip():
             self.submit(text)
 
@@ -484,6 +533,7 @@ class MainWindow(QWidget):
             self.conversation.stop()
 
     def _on_converse_utterance(self, text):
+        text = self._clean_voice(text)
         if text.strip():
             self.submit(text)            # produces a reply, which re-enters the loop
 
@@ -530,8 +580,11 @@ class MainWindow(QWidget):
             mode.append("WAKE")
         if self._converse_on:
             mode.append("CONVERSE")
+        if self.brain.dictation.running:
+            mode.append("DICTATE")
         tag = " ".join(mode) or "PLAIN"
-        self.telemetry.setText(f"AGENT {agent}  ·  {n} PROJECTS  ·  {tag}  ·  {clock}")
+        focus = f"FOCUS {self.brain.active.upper()}  ·  " if self.brain.active else ""
+        self.telemetry.setText(f"AGENT {agent}  ·  {focus}{n} PROJECTS  ·  {tag}  ·  {clock}")
 
     def _log(self, who, text, level):
         colors = {"you": theme.TEXT_DIM, "assistant": theme.TEXT,

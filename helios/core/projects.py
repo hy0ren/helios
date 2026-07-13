@@ -113,6 +113,63 @@ def reveal(project: Project) -> str:
     return f"Revealing {project.name}."
 
 
+def git(project: Project, argv: list[str], timeout: int = 60) -> str:
+    if not project.is_git:
+        return f"{project.name} is not a git repository."
+    code, out = _run(["git", *argv], cwd=project.path, timeout=timeout)
+    label = f"{project.name}: git {' '.join(argv)}"
+    body = out.strip() or ("(ok)" if code == 0 else f"(exit {code})")
+    return f"{label}\n{body}"
+
+
+def pull(project: Project) -> str:
+    return git(project, ["pull", "--ff-only"])
+
+
+def push(project: Project) -> str:
+    return git(project, ["push"])
+
+
+def commit(project: Project, message: str) -> str:
+    if not project.is_git:
+        return f"{project.name} is not a git repository."
+    _run(["git", "add", "-A"], cwd=project.path)
+    code, out = _run(["git", "commit", "-m", message], cwd=project.path)
+    if code != 0 and "nothing to commit" in out.lower():
+        return f"{project.name}: nothing to commit."
+    return f"{project.name}: committed.\n{out.strip()}"
+
+
+def log(project: Project, n: int = 10) -> str:
+    return git(project, ["log", "--oneline", "-n", str(n)])
+
+
+def diff(project: Project) -> str:
+    return git(project, ["diff", "--stat"])
+
+
+def branches(project: Project) -> str:
+    return git(project, ["branch", "-vv"])
+
+
+def read_file(project: Project, relpath: str, max_chars: int = 4000) -> str:
+    """Read a file inside a project, confined to the project directory."""
+    from pathlib import Path
+    base = project.path.resolve()
+    target = (base / relpath).resolve()
+    if not (target == base or base in target.parents):
+        return f"Refused: '{relpath}' is outside {project.name}."
+    if not target.is_file():
+        return f"No file '{relpath}' in {project.name}."
+    try:
+        text = target.read_text(errors="replace")
+    except Exception as e:
+        return f"Couldn't read '{relpath}': {e}"
+    if len(text) > max_chars:
+        text = text[:max_chars] + f"\n… (truncated, {len(text)} chars total)"
+    return f"{project.name}/{relpath}:\n{text}"
+
+
 def run_tests(project: Project) -> str:
     """Detect the project type and run its tests. Returns a short outcome."""
     p = project.path

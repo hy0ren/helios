@@ -7,11 +7,15 @@ agent, with a compact snapshot of your projects as context.
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 import time
 from dataclasses import dataclass
 
 from . import projects as projects_mod
+from . import shell as shell_mod
+from . import dictation as dictation_mod
 
 
 @dataclass
@@ -36,10 +40,27 @@ class Brain:
         self.config = config
         self.registry = registry
         self.projects: list[projects_mod.Project] = []
+        self.active = config.active_project or ""      # active project name
+        self.dictation = dictation_mod.DictationDaemon()
 
     def refresh_projects(self) -> list[projects_mod.Project]:
         self.projects = projects_mod.scan(self.config.projects_dir)
         return self.projects
+
+    # -- active project / working directory ---------------------------------
+    def current_project(self) -> projects_mod.Project | None:
+        if not self.active:
+            return None
+        if not self.projects:
+            self.refresh_projects()
+        return projects_mod.find(self.projects, self.active)
+
+    def current_cwd(self) -> str:
+        proj = self.current_project()
+        if proj:
+            return str(proj.path)
+        base = os.path.expanduser(self.config.projects_dir)
+        return base if os.path.isdir(base) else os.path.expanduser("~")
 
     # -- routing ------------------------------------------------------------
     def _local(self, text: str) -> Reply | None:
@@ -47,8 +68,10 @@ class Brain:
         low = text.lower()
         for matcher in (
             self._cmd_help, self._cmd_time, self._cmd_agents, self._cmd_switch,
+            self._cmd_focus, self._cmd_where, self._cmd_dictation, self._cmd_terminal,
+            self._cmd_shell, self._cmd_test, self._cmd_git,
             self._cmd_list, self._cmd_open, self._cmd_reveal, self._cmd_status,
-            self._cmd_test, self._cmd_refresh,
+            self._cmd_refresh,
         ):
             reply = matcher(text, low)
             if reply is not None:
@@ -84,9 +107,12 @@ class Brain:
     def _cmd_help(self, text, low):
         if low in ("help", "commands", "what can you do", "what can you do?"):
             return Reply(
-                "Say: list projects · open <name> · reveal <name> · status of "
-                "<name> · test <name> · use gemini/claude/echo · what time is "
-                "it. Anything else goes to the active agent.",
+                "Projects: list projects · focus <name> · status/test/open/reveal "
+                "<name>. Terminal: '$ <command>' runs in the focused project · "
+                "pull · push · commit <msg> · log · diff · branches · open "
+                "terminal. Dictation: start/stop dictation (Wisperflow). Agents: "
+                "use gemini/claude/echo. Anything else goes to the active agent, "
+                "which can run tools itself.",
                 level="system",
             )
         return None
@@ -104,10 +130,86 @@ class Brain:
         return None
 
     def _cmd_switch(self, text, low):
-        m = re.match(r"(?:use|switch to|connect to|activate)\s+(\w+)", low)
+        # Agent switching only — project focus uses distinct verbs (see _cmd_focus).
+        m = re.match(r"(?:use|switch to|connect to|activate)\s+(echo|gemini|claude)\b", low)
         if m:
             ok, msg = self.registry.switch(m.group(1))
             return Reply(msg, level="system" if ok else "error")
+        return None
+
+    # -- hub: active project ------------------------------------------------
+    def _cmd_focus(self, text, low):
+        m = re.match(r"(?:focus(?: on)?|cd|work on|go to)\s+(.+)", low)
+        if not m:
+            return None
+        if not self.projects:
+            self.refresh_projects()
+        proj = projects_mod.find(self.projects, m.group(1))
+        if not proj:
+            return Reply(f"No project matching '{m.group(1).strip()}'.", level="error")
+        self.active = proj.name
+        return Reply(f"Now working in {proj.name} ({proj.status_label}).", level="system")
+
+    def _cmd_where(self, text, low):
+        if low in ("where", "where am i", "pwd", "current project", "what am i working on"):
+            proj = self.current_project()
+            if proj:
+                return Reply(f"You're in {proj.name} — {self.current_cwd()}.", level="system")
+            return Reply("No active project. Say 'focus <name>' to set one.", level="system")
+        return None
+
+    # -- hub: shell / terminal ----------------------------------------------
+    def _cmd_shell(self, text, low):
+        m = re.match(r"^\s*[$>]\s*(.+)", text) or re.match(r"^(?:exec|shell|sh)\s+(.+)", text, re.I)
+        if not m:
+            return None
+        cmd = m.group(1).strip()
+        code, out, secs = shell_mod.run(cmd, cwd=self.current_cwd(), timeout=self.config.shell_timeout)
+        where = self.active or "projects folder"
+        body = shell_mod.summarize(code, out, secs)
+        return Reply(f"$ {cmd}   ({where})\n{body}", level="system", speak=False)
+
+    def _cmd_terminal(self, text, low):
+        if low in ("open terminal", "terminal", "terminal here", "open a terminal"):
+            cwd = self.current_cwd()
+            if sys.platform == "darwin":
+                shell_mod.run(f"open -a Terminal {cwd!r}")
+                return Reply(f"Opened Terminal in {cwd}.", level="system")
+            return Reply("Opening a terminal is only wired up for macOS right now.", level="system")
+        return None
+
+    # -- hub: git shortcuts (operate on the active project) -----------------
+    def _cmd_git(self, text, low):
+        m = re.match(r"(?:commit|save)\s+(.+)", text, re.I)
+        if m:
+            proj = self.current_project()
+            if not proj:
+                return Reply("Focus a project first (say 'focus <name>').", level="error")
+            return Reply(projects_mod.commit(proj, m.group(1).strip()), level="system", speak=False)
+
+        m = re.match(r"(?:git\s+)?(pull|push|diff|branches?|log)(?:\s+(.+))?$", low)
+        if m:
+            op, target = m.group(1), m.group(2)
+            # For log/diff/branches without context, let the agent handle it.
+            if not target and not self.active and op in ("log", "diff", "branch", "branches"):
+                return None
+            proj = projects_mod.find(self.projects, target) if target else self.current_project()
+            if not proj:
+                return Reply("Focus a project first (say 'focus <name>').", level="error")
+            fn = {"pull": projects_mod.pull, "push": projects_mod.push,
+                  "diff": projects_mod.diff, "log": projects_mod.log,
+                  "branch": projects_mod.branches, "branches": projects_mod.branches}[op]
+            return Reply(fn(proj), level="system", speak=False)
+        return None
+
+    # -- hub: Wisperflow dictation daemon -----------------------------------
+    def _cmd_dictation(self, text, low):
+        if low in ("start dictation", "dictate", "begin dictation", "start wisperflow"):
+            ok, msg = self.dictation.start()
+            return Reply(msg, level="system" if ok else "error")
+        if low in ("stop dictation", "end dictation", "stop wisperflow"):
+            ok, msg = self.dictation.stop()
+            return Reply(msg, level="system")
         return None
 
     def _cmd_list(self, text, low):
@@ -167,7 +269,10 @@ class Brain:
         return Reply(action(proj), level=level)
 
     def _project_context(self) -> str:
-        if not self.projects:
-            return ""
-        lines = [f"- {p.name} [{p.status_label}]" for p in self.projects[:30]]
-        return "The developer's projects:\n" + "\n".join(lines)
+        parts = []
+        if self.active:
+            parts.append(f"Active project: {self.active} (working dir: {self.current_cwd()}).")
+        if self.projects:
+            lines = [f"- {p.name} [{p.status_label}]" for p in self.projects[:30]]
+            parts.append("The developer's projects:\n" + "\n".join(lines))
+        return "\n\n".join(parts)

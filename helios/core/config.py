@@ -51,6 +51,24 @@ class Config:
     # Needs both TTS and the voice extras.
     conversation: bool = False
 
+    # The project you're currently working in (its name). Shell and git
+    # commands run here. Set it by voice/text: "focus <project>".
+    active_project: str = ""
+
+    # Seconds before a shell command is killed.
+    shell_timeout: int = 60
+
+    # Allow the AI agent to run shell commands itself (via its run_command
+    # tool). Catastrophic commands are always refused; set False to forbid the
+    # agent all shell access. Commands you type yourself are never restricted.
+    agent_shell: bool = True
+
+    # Clean spoken commands through your Wisperflow formatter when available.
+    wisperflow_format: bool = True
+
+    # Custom dictionary passed to the Wisperflow formatter (fix mis-heard words).
+    dictionary: dict = field(default_factory=dict)
+
     def path_for(self, name: str) -> str:
         return str(Path(self.projects_dir).expanduser() / name)
 

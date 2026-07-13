@@ -1,15 +1,17 @@
 # HELIOS
 
-An agentic voice command center for your projects — a Jarvis-style desktop OS interface. Speak or type a command; HELIOS runs project actions locally and routes everything else to your AI agents. Built as a **native desktop app** with Qt (PySide6) — a real compiled GUI with a hand-painted reactor, **not** a web app, Electron, or Tauri.
+An agentic voice command center for your projects — a Jarvis-style desktop OS interface you could run your dev day from. Speak or type; HELIOS focuses a project, runs shell and git commands there, controls your dictation tool, and hands anything else to an AI agent that can operate your projects itself. Built as a **native desktop app** with Qt (PySide6) — a real compiled GUI with a hand-painted reactor, **not** a web app, Electron, or Tauri.
 
 ![HELIOS](docs/helios.png)
 
 ## What it does
 
 - **Living reactor HUD** — a breathing amber core inside rotating instrument rings and a filament network, hand-painted with Qt so the glow and motion are real. It reacts to state: **idle → listening → thinking → speaking**.
-- **Project command center** — scans your projects folder and shows every repo with live git status (clean / uncommitted / ahead). Open, reveal, check status, or run tests by voice or text.
-- **Pluggable AI agents** — talk to an offline `echo` agent (zero config), **Gemini** (free tier), or **Claude**. Switch with "use gemini". Free-form questions get your project list as context.
-- **Agent tool-use loop** — with tools enabled, the agent can *act*: it decides to call project tools (status, run tests, open, reveal) in a reasoning loop and you watch each step (`→ status(project=helios)`) in the telemetry log before it answers. Provider-agnostic — one code path for Echo, Gemini, and Claude.
+- **A terminal you can talk to** — focus a project (`focus helios`) to set the working directory, then run any shell command with `$ npm test`, or git shortcuts by voice/text: `pull`, `push`, `commit <msg>`, `log`, `diff`, `branches`, `open terminal`. Output lands in the telemetry log. The focused project is marked ▸ in the rail and shown in the status strip.
+- **Project command center** — scans your projects folder and shows every repo with live git status (clean / uncommitted / ahead). Click to focus, double-click to open; or by voice: open, reveal, status, test.
+- **Pluggable AI agents** — talk to an offline `echo` agent (zero config), **Gemini** (free tier), or **Claude**. Switch with "use gemini". Free-form questions get your projects (and the focused one) as context.
+- **Agent that operates your projects** — with tools enabled, the agent can *act*: run shell commands (catastrophic ones refused), do git, read files, and search code — in a reasoning loop you watch step by step (`→ run_command(command=npm test)`) before it answers. Provider-agnostic — one code path for Echo, Gemini, and Claude.
+- **Wisperflow built in** — HELIOS reuses your [Wisperflow](https://github.com/hy0ren/wisperflow) project two ways: it cleans your spoken commands through Wisperflow's formatter (fillers, "new line"/"scratch that", spoken emails, your dictionary), and the **DICTATE** button launches/stops the Wisperflow dictation daemon so the hub controls your global push-to-talk typing.
 - **Streaming responses** — answers stream token-by-token into the log as the model produces them.
 - **Voice, both directions** — native macOS text-to-speech; optional push-to-talk dictation (Whisper); an **always-listening wake word** ("HELIOS …"); and a **back-and-forth conversation mode** where HELIOS speaks a reply and then opens the mic for your next turn automatically — a hands-free exchange. Speech is completion-aware, so it never starts listening until it has actually finished talking (and so never transcribes its own voice).
 - **In-app settings** — a settings panel (keys, active agent, models, and every toggle) that writes your local config and applies live.
@@ -21,15 +23,17 @@ Say or type:
 | Command | Does |
 |---|---|
 | `list projects` | Inventory + how many have uncommitted changes |
-| `open <name>` | Open a project in your editor (or file browser) |
-| `reveal <name>` | Show it in Finder |
-| `status of <name>` | Git status |
-| `test <name>` | Detect and run the project's tests |
+| `focus <name>` / `cd <name>` | Set the working project (shell/git run here) |
+| `$ <command>` | Run a shell command in the focused project |
+| `pull` / `push` / `commit <msg>` / `log` / `diff` / `branches` | Git on the focused project |
+| `open terminal` | Open a terminal in the focused project (macOS) |
+| `open <name>` / `reveal <name>` / `status of <name>` / `test <name>` | Per-project actions |
+| `start dictation` / `stop dictation` | Launch/stop Wisperflow dictation |
 | `use gemini` / `use claude` / `use echo` | Switch the active agent |
-| `what time is it`, `help`, `rescan` | Utilities |
-| anything else | Goes to the active AI agent, with your projects as context |
+| `where am i`, `help`, `rescan`, `what time is it` | Utilities |
+| anything else | Goes to the active AI agent, which can run tools itself |
 
-Double-click a project in the rail to open it.
+Click a project in the rail to focus it; double-click to open it.
 
 ## Install & run
 
@@ -42,10 +46,11 @@ pip install -r requirements.txt      # PySide6
 python -m helios
 ```
 
-Optional voice input (microphone dictation):
+Optional add-ons:
 
 ```bash
-pip install ".[voice]"               # sounddevice + faster-whisper
+pip install ".[voice]"               # microphone input: sounddevice + faster-whisper
+pip install <path-to>/wisperflow     # enables the Wisperflow formatter + DICTATE button
 ```
 
 ### Connect your agents
@@ -62,7 +67,10 @@ On first run, HELIOS writes `~/.config/helios/config.json` and starts on the off
   "tools_enabled": true,
   "wake_word": false,
   "wake_phrase": "helios",
-  "conversation": false
+  "conversation": false,
+  "active_project": "",
+  "agent_shell": true,
+  "wisperflow_format": true
 }
 ```
 
@@ -93,10 +101,12 @@ helios/
     projects.py         # scan + git status + open/reveal/test actions
     agents.py           # Echo / Gemini / Claude backends (stdlib HTTP + SSE streaming)
     brain.py            # router: built-ins locally, else dispatch to the agent
-    tools.py            # the tools the agent may call (status, run_tests, open, …)
+    shell.py            # the terminal surface: run commands + catastrophic-command guard
+    tools.py            # tools the agent may call (run_command, git, read_file, search, …)
     loop.py             # provider-agnostic tool-use loop (JSON protocol)
     voice.py            # completion-aware Speaker (TTS) + Whisper mic + wake listener
     converse.py         # back-and-forth conversation controller (speak → listen → repeat)
+    dictation.py        # Wisperflow integration: formatter reuse + daemon control
   ui/                   # Qt (PySide6)
     theme.py            # palette, fonts, stylesheet
     reactor.py          # the hand-painted animated reactor (QPainter)
@@ -123,13 +133,16 @@ The visual language is derived from a reference HUD, not a template: warm-black 
 python tests/test_core.py
 python tests/test_agentic.py
 python tests/test_voice.py
+python tests/test_hub.py
 ```
+
+`test_hub` covers the shell surface + catastrophic-command guard, project focus and the `$`/git commands, the agent's `run_command`/`read_file`/`search` tools (including the guard and the `agent_shell` off switch), and the Wisperflow integration (formatter fallback + daemon start/stop with a fake process).
 
 `test_core` covers project scanning + git status, the agent registry, and the command router. `test_agentic` covers the tools, the tool-use loop (driven by a scripted fake agent so it runs offline), and streaming. `test_voice` covers the completion-aware `Speaker` (a superseded utterance cancels its old callback) and the back-and-forth conversation loop, using a fake speaker/ears so it runs without audio. The GUI is verified by launching offscreen and rendering the reactor + full window across every state and code path (streaming display, tool-loop trace, conversation wiring, settings dialog); a real interactive run needs a display, a mic, and (optionally) an API key.
 
 ## Roadmap
 
-Shipped: in-app settings, wake word, streaming, the agent tool-use loop (0.2), and back-and-forth voice conversation (0.3). Natural next steps: **barge-in** (interrupt HELIOS mid-sentence — the `Speaker.stop()` hook is already in place for it), a proper wake-word engine (Porcupine) in place of the Whisper-window approach, per-project agents, a richer tool set (git commit/push, file edits), and multi-turn memory.
+Shipped: in-app settings, wake word, streaming, the agent tool-use loop (0.2); back-and-forth voice conversation (0.3); and the hub layer — a talk-to terminal (focus + `$` shell + git), agent shell/file/search tools, and Wisperflow integration (0.4). Natural next steps: **barge-in** (interrupt HELIOS mid-sentence — the `Speaker.stop()` hook is already there), streaming shell output into the log, per-project agents, multi-turn memory, and a proper wake-word engine (Porcupine).
 
 ## License
 
