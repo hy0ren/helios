@@ -109,7 +109,7 @@ class Brain:
             return Reply(
                 "Projects: list projects · focus <name> · status/test/open/reveal "
                 "<name>. Terminal: '$ <command>' runs in the focused project · "
-                "pull · push · commit <msg> · log · diff · branches · open "
+                "pull · commit <msg> · push (opens GitHub Desktop) · log · diff · branches · open "
                 "terminal. Dictation: start/stop dictation (Wisperflow). Agents: "
                 "use gemini/claude/echo. Anything else goes to the active agent, "
                 "which can run tools itself.",
@@ -209,7 +209,13 @@ class Brain:
                 return Reply("Focus a project first (say 'focus <name>').", level="error")
             return Reply(projects_mod.commit(proj, m.group(1).strip()), level="system", speak=False)
 
-        m = re.match(r"(?:git\s+)?(pull|push|diff|branches?|log)(?:\s+(.+))?$", low)
+        if low in ("push", "push it", "open desktop", "open github desktop"):
+            proj = self.current_project()
+            if not proj:
+                return Reply("Focus a project first (say 'focus <name>').", level="error")
+            return Reply(projects_mod.open_github_desktop(proj), level="system")
+
+        m = re.match(r"(?:git\s+)?(pull|diff|branches?|log)(?:\s+(.+))?$", low)
         if m:
             op, target = m.group(1), m.group(2)
             # For log/diff/branches without context, let the agent handle it.
@@ -218,7 +224,7 @@ class Brain:
             proj = projects_mod.find(self.projects, target) if target else self.current_project()
             if not proj:
                 return Reply("Focus a project first (say 'focus <name>').", level="error")
-            fn = {"pull": projects_mod.pull, "push": projects_mod.push,
+            fn = {"pull": projects_mod.pull,
                   "diff": projects_mod.diff, "log": projects_mod.log,
                   "branch": projects_mod.branches, "branches": projects_mod.branches}[op]
             return Reply(fn(proj), level="system", speak=False)

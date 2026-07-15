@@ -126,8 +126,16 @@ def pull(project: Project) -> str:
     return git(project, ["pull", "--ff-only"])
 
 
-def push(project: Project) -> str:
-    return git(project, ["push"])
+def open_github_desktop(project: Project, runner=None) -> str:
+    """Open GitHub Desktop on this repo so the user pushes it themselves.
+    HELIOS never runs `git push` — pushes stay under the user's identity."""
+    if sys.platform != "darwin":
+        return "Opening GitHub Desktop is only wired up for macOS."
+    run = runner or _run
+    code, _ = run(["open", "-a", "GitHub Desktop", str(project.path)])
+    if code != 0:
+        return "Couldn't open GitHub Desktop — is it installed?"
+    return f"GitHub Desktop opened on {project.name} — push when ready."
 
 
 def commit(project: Project, message: str) -> str:

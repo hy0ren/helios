@@ -16,6 +16,7 @@ from helios.core.brain import Brain
 from helios.core import shell as shell_mod
 from helios.core import tools as tools_mod
 from helios.core import dictation as dictation_mod
+from helios.core import projects as projects_mod
 
 
 def _repo(root: Path, name: str, dirty=False):
@@ -195,6 +196,43 @@ def test_use_voice_command_sets_config(monkeypatch):
         assert b.config.tts_voice == "Ava (Premium)"
         r = b.handle("use voice robotron")
         assert r.level == "error"
+
+
+def test_commit_has_no_coauthor_and_local_author():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "demo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        subprocess.run(["git", "config", "user.name", "Akiho"], cwd=repo, check=True)
+        subprocess.run(["git", "config", "user.email", "a@example.com"], cwd=repo, check=True)
+        (repo / "x.txt").write_text("hi")
+        proj = projects_mod.Project(name="demo", path=repo, is_git=True)
+        out = projects_mod.commit(proj, "first pass")
+        assert "committed" in out
+        show = subprocess.run(["git", "log", "-1", "--format=%an|%B"], cwd=repo,
+                              capture_output=True, text=True).stdout
+        assert show.startswith("Akiho|")
+        assert "Co-Authored-By" not in show
+
+
+def test_push_opens_github_desktop_not_git_push():
+    with tempfile.TemporaryDirectory() as tmp:
+        b = _brain(Path(tmp))
+        (Path(tmp) / "demo").mkdir()
+        b.refresh_projects()
+        b.active = "demo"
+        calls = []
+        import helios.core.projects as projects_mod2
+        orig = projects_mod2.open_github_desktop
+        projects_mod2.open_github_desktop = (
+            lambda proj, runner=None: calls.append(proj.name) or "GitHub Desktop opened on demo — push when ready.")
+        try:
+            r = b.handle("push it")
+            assert calls == ["demo"]
+            assert "GitHub Desktop" in r.text
+            assert b.handle("push").text == r.text and calls == ["demo", "demo"]
+        finally:
+            projects_mod2.open_github_desktop = orig
 
 
 if __name__ == "__main__":
