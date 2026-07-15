@@ -67,7 +67,7 @@ class Brain:
         """Return a Reply for a built-in command, or None to forward to the agent."""
         low = text.lower()
         for matcher in (
-            self._cmd_help, self._cmd_time, self._cmd_agents, self._cmd_switch,
+            self._cmd_help, self._cmd_time, self._cmd_agents, self._cmd_voice, self._cmd_switch,
             self._cmd_focus, self._cmd_where, self._cmd_dictation, self._cmd_terminal,
             self._cmd_shell, self._cmd_test, self._cmd_git,
             self._cmd_list, self._cmd_open, self._cmd_reveal, self._cmd_status,
@@ -136,6 +136,28 @@ class Brain:
             ok, msg = self.registry.switch(m.group(1))
             return Reply(msg, level="system" if ok else "error")
         return None
+
+    def _cmd_voice(self, text, low):
+        m = re.match(r"(?:use|set)\s+voice\s+(.+)", low)
+        if m is None:
+            if low in ("voices", "list voices"):
+                from . import voice as voice_mod
+                names = [v.name for v in voice_mod.installed_voices()
+                         if v.lang.startswith("en")]
+                return Reply("Installed voices: " + (", ".join(names) or "none found")
+                             + ". Premium voices download in System Settings → "
+                             "Accessibility → Spoken Content.", level="system")
+            return None
+        from . import config as config_mod
+        from . import voice as voice_mod
+        want = m.group(1).strip().lower()
+        for v in voice_mod.installed_voices():
+            if want in v.name.lower():
+                self.config.tts_voice = v.name
+                config_mod.save(self.config)
+                return Reply(f"Voice set to {v.name}.", level="system")
+        return Reply(f"No installed voice matching '{want}'. Say 'voices' to list them.",
+                     level="error")
 
     # -- hub: active project ------------------------------------------------
     def _cmd_focus(self, text, low):

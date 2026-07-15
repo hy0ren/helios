@@ -55,7 +55,8 @@ class MainWindow(QWidget):
         self._listening = False
 
         # Completion-aware TTS + the back-and-forth conversation controller.
-        self.speaker = voice_mod.Speaker()
+        self.speaker = voice_mod.Speaker(voice=self._resolve_voice(),
+                                         rate=config.tts_rate)
         self.conversation = ConversationController(
             self.speaker, ears,
             on_state=self.signals.wake_state.emit,
@@ -84,6 +85,11 @@ class MainWindow(QWidget):
         self._connect()
 
         self._log("HELIOS", "online.", "system")
+        voices = voice_mod.installed_voices()
+        if voices and all(v.quality == "compact" for v in voices):
+            self._log("HELIOS", "Tip: download a Premium voice (System Settings → "
+                      "Accessibility → Spoken Content → Manage Voices, e.g. 'Ava "
+                      "(Premium)') and I'll use it automatically.", "system")
         self._set_state("speaking")
         # Greet with real completion timing; if conversing, listen afterwards.
         if self.config.tts and self.speaker.available:
@@ -335,6 +341,11 @@ class MainWindow(QWidget):
                 return
         self._set_state("idle")
         self._update_telemetry()
+
+    def _resolve_voice(self) -> str:
+        if self.config.tts_voice and self.config.tts_voice != "auto":
+            return self.config.tts_voice
+        return voice_mod.best_voice(voice_mod.installed_voices())
 
     def _voice_reply(self, text: str):
         """Speak a reply. In conversation mode, listen for the reply afterward;

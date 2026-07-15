@@ -67,6 +67,19 @@ class SettingsDialog(QDialog):
         self.anthropic_model = QLineEdit(self.config.anthropic_model)
         form.addRow("Claude model", self.anthropic_model)
 
+        from ..core import voice as voice_mod
+        self.tts_voice = QComboBox()
+        self.tts_voice.addItem("auto")
+        for v in voice_mod.installed_voices():
+            if v.lang.startswith("en"):
+                self.tts_voice.addItem(v.name)
+        self.tts_voice.setCurrentText(self.config.tts_voice or "auto")
+        form.addRow("Voice", self.tts_voice)
+
+        self.tts_rate = QLineEdit(str(self.config.tts_rate or 0))
+        self.tts_rate.setPlaceholderText("words/min, 0 = default")
+        form.addRow("Speech rate", self.tts_rate)
+
         root.addLayout(form)
 
         self.tts = self._check("Speak responses aloud", self.config.tts)
@@ -119,6 +132,11 @@ class SettingsDialog(QDialog):
         self.config.gemini_key = self.gemini_key.text().strip()
         self.config.anthropic_key = self.anthropic_key.text().strip()
         self.config.anthropic_model = self.anthropic_model.text().strip() or "claude-opus-4-8"
+        self.config.tts_voice = self.tts_voice.currentText() or "auto"
+        try:
+            self.config.tts_rate = max(0, int(self.tts_rate.text().strip() or "0"))
+        except ValueError:
+            self.config.tts_rate = 0
         self.config.tts = self.tts.isChecked()
         self.config.streaming = self.streaming.isChecked()
         self.config.tools_enabled = self.tools_enabled.isChecked()

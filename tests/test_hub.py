@@ -179,6 +179,24 @@ def test_dictation_command_routing():
         assert "stopped" in r.text.lower()
 
 
+def test_use_voice_command_sets_config(monkeypatch):
+    with tempfile.TemporaryDirectory() as tmp:
+        b = _brain(Path(tmp))
+        import helios.core.voice as voice_mod2
+        monkeypatch.setattr(
+            voice_mod2, "installed_voices",
+            lambda: voice_mod2.parse_voices(
+                "Ava (Premium)       en_US    # Hello! My name is Ava.\n"
+                "Daniel              en_GB    # Hello! My name is Daniel.\n"),
+        )
+        monkeypatch.setattr("helios.core.config.save", lambda cfg: None)
+        r = b.handle("use voice ava")
+        assert "Ava (Premium)" in r.text
+        assert b.config.tts_voice == "Ava (Premium)"
+        r = b.handle("use voice robotron")
+        assert r.level == "error"
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
