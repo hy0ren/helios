@@ -16,6 +16,8 @@ def main() -> int:
     config_mod.save(cfg)
 
     try:
+        import PySide6
+        _unhide_qt_plugins(PySide6)
         from PySide6.QtWidgets import QApplication
     except ImportError:
         sys.stderr.write(
@@ -36,6 +38,26 @@ def main() -> int:
     win = MainWindow(cfg, brain, ears)
     win.show()
     return app.exec()
+
+
+def _unhide_qt_plugins(pyside6_module) -> None:
+    """macOS: if Qt's plugin files carry the UF_HIDDEN flag (something on some
+    machines re-flags venv contents), Qt's plugin scanner skips them and the
+    cocoa platform plugin is 'not found', aborting launch. Clear the flag."""
+    if sys.platform != "darwin":
+        return
+    import os
+    import stat
+    from pathlib import Path
+
+    try:
+        plugins = Path(pyside6_module.__file__).parent / "Qt" / "plugins"
+        for p in (plugins, *plugins.rglob("*")):
+            st = os.stat(p, follow_symlinks=False)
+            if st.st_flags & stat.UF_HIDDEN:
+                os.chflags(p, st.st_flags & ~stat.UF_HIDDEN, follow_symlinks=False)
+    except Exception:
+        pass  # best effort — a normal install never needs this
 
 
 class _NoEars:

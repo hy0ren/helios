@@ -25,7 +25,7 @@ class Config:
     gemini_key: str = ""
     anthropic_key: str = ""
 
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-flash-latest"
     anthropic_model: str = "claude-opus-4-8"
 
     # Speak responses aloud (macOS `say`). Text always shows regardless.

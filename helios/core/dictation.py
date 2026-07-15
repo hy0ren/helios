@@ -58,12 +58,15 @@ def resolve_launch() -> list[str] | None:
         return None
 
 
+_AUTO = object()  # default sentinel: auto-detect; None means explicitly unavailable
+
+
 class DictationDaemon:
     """Starts/stops the Wisperflow dictation process. Injectable launch command
     and spawner keep it testable without actually running Wisperflow."""
 
-    def __init__(self, launch_cmd: list[str] | None = None, spawn=subprocess.Popen):
-        self._launch = launch_cmd if launch_cmd is not None else resolve_launch()
+    def __init__(self, launch_cmd: list[str] | None = _AUTO, spawn=subprocess.Popen):
+        self._launch = resolve_launch() if launch_cmd is _AUTO else launch_cmd
         self._spawn = spawn
         self._proc = None
 

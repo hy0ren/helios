@@ -74,7 +74,7 @@ On first run, HELIOS writes `~/.config/helios/config.json` and starts on the off
 }
 ```
 
-Gemini's free tier (`gemini-2.5-flash`) is the cheapest way in. Keys are stored locally and gitignored — they never leave your machine except on the requests you send. Settings saved in-app apply live (agent, keys, streaming, tools); microphone/wake changes take effect on restart.
+Gemini's free tier (`gemini-flash-latest`) is the cheapest way in. Keys are stored locally and gitignored — they never leave your machine except on the requests you send. Settings saved in-app apply live (agent, keys, streaming, tools); microphone/wake changes take effect on restart.
 
 ### Modes
 

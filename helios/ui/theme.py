@@ -29,11 +29,20 @@ def c(hex_str: str, alpha: int = 255) -> QColor:
     return col
 
 # --- fonts ---
-MONO_FAMILY = "SF Mono, Menlo, Consolas, monospace"
+# Only name fonts that exist on this platform: any missing family in the list
+# (SF Mono isn't exposed to third-party apps; Consolas is Windows-only) makes
+# Qt scan every installed font for aliases at startup.
+import sys as _sys
+
+# Qt stylesheets treat every name in font-family as a literal family (even
+# "monospace"), so list only fonts that ship with the platform.
+_MONO_FAMILIES = ["Menlo"] if _sys.platform == "darwin" else ["Consolas"]
+MONO_FAMILY = ", ".join(_MONO_FAMILIES)
 
 def mono(size: int, weight: QFont.Weight = QFont.Normal, spacing: float = 0.0) -> QFont:
     f = QFont()
-    f.setFamilies(["SF Mono", "Menlo", "Consolas", "monospace"])
+    f.setFamilies(_MONO_FAMILIES)
+    f.setStyleHint(QFont.StyleHint.Monospace)
     f.setPointSize(size)
     f.setWeight(weight)
     if spacing:
