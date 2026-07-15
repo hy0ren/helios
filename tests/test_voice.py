@@ -129,6 +129,51 @@ def test_prompt_turn_listens_without_speaking():
     assert heard == ["status of helios"]
 
 
+
+# -- Voice inventory tests (parse_voices, best_voice, Speaker voice/rate) -----
+
+import helios.core.voice as voice_mod
+
+SAY_V_SAMPLE = (
+    "Ava (Premium)       en_US    # Hello! My name is Ava.\n"
+    "Evan (Enhanced)     en_US    # Hello! My name is Evan.\n"
+    "Albert              en_US    # Hello! My name is Albert.\n"
+    "Daniel              en_GB    # Hello! My name is Daniel.\n"
+    "Eddy (English (UK)) en_GB    # Hello! My name is Eddy.\n"
+)
+
+
+def test_parse_voices_reads_name_lang_quality():
+    voices = voice_mod.parse_voices(SAY_V_SAMPLE)
+    names = [v.name for v in voices]
+    assert "Ava (Premium)" in names and "Daniel" in names
+    ava = next(v for v in voices if v.name == "Ava (Premium)")
+    assert ava.lang == "en_US" and ava.quality == "premium"
+    evan = next(v for v in voices if v.name == "Evan (Enhanced)")
+    assert evan.quality == "enhanced"
+    albert = next(v for v in voices if v.name == "Albert")
+    assert albert.quality == "compact"
+
+
+def test_best_voice_prefers_premium_then_enhanced():
+    voices = voice_mod.parse_voices(SAY_V_SAMPLE)
+    assert voice_mod.best_voice(voices) == "Ava (Premium)"
+    no_premium = [v for v in voices if v.quality != "premium"]
+    assert voice_mod.best_voice(no_premium) == "Evan (Enhanced)"
+
+
+def test_best_voice_compact_fallback_keeps_daniel():
+    compacts = [v for v in voice_mod.parse_voices(SAY_V_SAMPLE) if v.quality == "compact"]
+    assert voice_mod.best_voice(compacts) == "Daniel"
+    assert voice_mod.best_voice([]) == "Daniel"
+
+
+def test_speaker_carries_voice_and_rate():
+    s = voice_mod.Speaker(voice="Ava (Premium)", rate=190)
+    assert s.voice == "Ava (Premium)" and s.rate == 190
+    assert voice_mod.Speaker().rate == 0
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

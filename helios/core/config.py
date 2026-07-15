@@ -28,6 +28,14 @@ class Config:
     gemini_model: str = "gemini-flash-latest"
     anthropic_model: str = "claude-opus-4-8"
 
+    # TTS voice: "auto" picks the best installed macOS voice (Premium >
+    # Enhanced > compact). Download premium voices in System Settings →
+    # Accessibility → Spoken Content → Manage Voices, e.g. "Ava (Premium)".
+    tts_voice: str = "auto"
+
+    # Speech rate in words/minute (0 = system default, ~175).
+    tts_rate: int = 0
+
     # Speak responses aloud (macOS `say`). Text always shows regardless.
     tts: bool = True
 

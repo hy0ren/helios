@@ -8,17 +8,67 @@ input and `Ears.available` is False.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass
 
 
 # --- speech out -----------------------------------------------------------
 
 def tts_available() -> bool:
     return sys.platform == "darwin" and shutil.which("say") is not None
+
+
+@dataclass
+class Voice:
+    name: str
+    lang: str
+    quality: str          # "premium" | "enhanced" | "compact"
+
+
+_QUALITY_RANK = {"premium": 2, "enhanced": 1, "compact": 0}
+
+
+def parse_voices(raw: str) -> list[Voice]:
+    """Parse `say -v ?` output into Voice entries."""
+    out: list[Voice] = []
+    for line in raw.splitlines():
+        m = re.match(r"(.+?)\s{2,}([a-z]{2}_[A-Z]{2})\s+#", line)
+        if not m:
+            continue
+        name = m.group(1).strip()
+        low = name.lower()
+        quality = ("premium" if "premium" in low
+                   else "enhanced" if "enhanced" in low else "compact")
+        out.append(Voice(name=name, lang=m.group(2), quality=quality))
+    return out
+
+
+def installed_voices() -> list[Voice]:
+    if not tts_available():
+        return []
+    try:
+        p = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=10)
+        return parse_voices(p.stdout)
+    except Exception:
+        return []
+
+
+def best_voice(voices: list[Voice]) -> str:
+    """Best installed voice: premium > enhanced > compact; prefer en_US; keep
+    Daniel as the compact-tier default so the classic voice never regresses."""
+    english = [v for v in voices if v.lang.startswith("en")]
+    pool = english or list(voices)
+    if not pool:
+        return "Daniel"
+    pool.sort(key=lambda v: (-_QUALITY_RANK[v.quality], v.lang != "en_US", v.name))
+    if _QUALITY_RANK[pool[0].quality] == 0 and any(v.name == "Daniel" for v in pool):
+        return "Daniel"
+    return pool[0].name
 
 
 def speak(text: str, on_done=None, voice: str = "Daniel") -> None:
@@ -56,8 +106,9 @@ class Speaker:
     the current utterance — the hook a barge-in mode will use later.
     """
 
-    def __init__(self, voice: str = "Daniel"):
+    def __init__(self, voice: str = "Daniel", rate: int = 0):
         self.voice = voice
+        self.rate = rate
         self.available = tts_available()
         self._proc = None
         self._token = 0
@@ -82,7 +133,10 @@ class Speaker:
         def run():
             try:
                 if self.available:
-                    proc = subprocess.Popen(["say", "-v", self.voice, text])
+                    cmd = ["say", "-v", self.voice]
+                    if self.rate:
+                        cmd += ["-r", str(self.rate)]
+                    proc = subprocess.Popen(cmd + [text])
                     with self._lock:
                         # Only own the slot if we're still the current utterance.
                         if self._token == mine:
