@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from . import projects as projects_mod
 from . import shell as shell_mod
 from . import dictation as dictation_mod
+from . import hub_github
 
 
 @dataclass
@@ -69,7 +70,7 @@ class Brain:
         for matcher in (
             self._cmd_help, self._cmd_time, self._cmd_agents, self._cmd_voice, self._cmd_switch,
             self._cmd_focus, self._cmd_where, self._cmd_dictation, self._cmd_terminal,
-            self._cmd_shell, self._cmd_test, self._cmd_git,
+            self._cmd_shell, self._cmd_test, self._cmd_git, self._cmd_github,
             self._cmd_list, self._cmd_open, self._cmd_reveal, self._cmd_status,
             self._cmd_refresh,
         ):
@@ -228,6 +229,21 @@ class Brain:
                   "diff": projects_mod.diff, "log": projects_mod.log,
                   "branch": projects_mod.branches, "branches": projects_mod.branches}[op]
             return Reply(fn(proj), level="system", speak=False)
+        return None
+
+    def _cmd_github(self, text, low):
+        if low in ("prs", "pull requests", "open prs", "any prs"):
+            proj = self.current_project()
+            if not proj:
+                return Reply("Focus a project first (say 'focus <name>').", level="error")
+            s = hub_github.pr_summary(str(proj.path))
+            return Reply(s or f"Couldn't reach GitHub for {proj.name}.", level="system")
+        if low in ("checks", "ci", "ci status", "build status"):
+            proj = self.current_project()
+            if not proj:
+                return Reply("Focus a project first (say 'focus <name>').", level="error")
+            s = hub_github.ci_summary(str(proj.path))
+            return Reply(s or f"No CI runs found for {proj.name}.", level="system")
         return None
 
     # -- hub: Wisperflow dictation daemon -----------------------------------
