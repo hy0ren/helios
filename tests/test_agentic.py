@@ -142,6 +142,12 @@ def test_workspace_page_importable():
     assert hasattr(mod, "WorkspacePage")
 
 
+def test_agent_ops_page_importable():
+    import importlib
+    mod = importlib.import_module("helios.ui.pages.agent_ops")
+    assert hasattr(mod, "AgentOpsPage")
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

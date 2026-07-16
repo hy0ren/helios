@@ -24,6 +24,7 @@ from . import theme
 from .agent_panel import AgentPanel
 from .reactor import Reactor
 from .settings import SettingsDialog
+from .pages.agent_ops import AgentOpsPage
 from .pages.command import CommandPage
 from .pages.workspace_page import WorkspacePage
 from ..core import config as core_config
@@ -225,7 +226,8 @@ class MainWindow(QWidget):
             return CommandPage(self)
         if page["kind"] == "workspace":
             return WorkspacePage(self, page)
-        # Task 9 replaces this placeholder with the real agent_ops page.
+        if page["kind"] == "agent_ops":
+            return AgentOpsPage(self)
         placeholder = QLabel(f"{page['title']} — page under construction")
         placeholder.setAlignment(Qt.AlignCenter)
         placeholder.setStyleSheet(f"color:{theme.TEXT_DIM};")
