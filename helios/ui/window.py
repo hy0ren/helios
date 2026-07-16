@@ -357,6 +357,7 @@ class MainWindow(QWidget):
         if self.session and self.session.running:
             self._log("HELIOS", "An agent is already working — say 'stop agent' "
                       "first, or 'continue <instruction>' to add to it.", "error")
+            self._set_state("delegating")
             return
         project = self.brain.active or "?"
         self.session = AgentSession(
@@ -371,10 +372,12 @@ class MainWindow(QWidget):
         if not self.session or not self.session.session_id:
             self._log("HELIOS", "No session to continue — start one with "
                       "'have claude <task>'.", "error")
+            self._set_state("idle")
             return
         if self.session.running:
             self._log("HELIOS", "The agent is still working — let it finish "
                       "or say 'stop agent'.", "error")
+            self._set_state("delegating")
             return
         self._start_session(self.session.provider_name, instruction,
                             resume_id=self.session.session_id)
@@ -390,8 +393,10 @@ class MainWindow(QWidget):
             mins = int(time.monotonic() - self.session.started_at) // 60
             self._log("HELIOS", f"{self.session.provider_name} is working on "
                       f"'{self.session.task}' ({mins}m in).", "system")
+            self._set_state("delegating")
         else:
             self._log("HELIOS", "No agent session running.", "system")
+            self._set_state("idle")
 
     def _session_diff(self):
         code, out, _secs = shell_mod.run("git diff --stat",
@@ -410,7 +415,8 @@ class MainWindow(QWidget):
             first = summary.split("\n")[0][:200]
             self._log(self.session.provider_name if self.session else "agent",
                       summary, "assistant")
-            self._voice_reply(first)
+            if self.config.tts:
+                self._voice_reply(first)
         elif kind == "error":
             self.agent_panel.fail(text)
             self._set_state("idle")
