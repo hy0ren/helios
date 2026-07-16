@@ -14,16 +14,17 @@ import threading
 import time
 
 from PySide6.QtCore import Qt, QObject, QTimer, Signal
-from PySide6.QtGui import QTextCursor, QTextCharFormat, QColor
+from PySide6.QtGui import QTextCursor, QTextCharFormat, QColor, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QWidget, QFrame, QLabel, QLineEdit, QPushButton, QListWidget, QListWidgetItem,
-    QTextEdit, QVBoxLayout, QHBoxLayout, QSizePolicy,
+    QTextEdit, QVBoxLayout, QHBoxLayout, QSizePolicy, QStackedWidget,
 )
 
 from . import theme
 from .agent_panel import AgentPanel
 from .reactor import Reactor
 from .settings import SettingsDialog
+from .pages.command import CommandPage
 from ..core import voice as voice_mod
 from ..core import loop as loop_mod
 from ..core import dictation as dictation_mod
@@ -92,6 +93,8 @@ class MainWindow(QWidget):
         self.signals = Signals()
         self._listening = False
         self._badges: dict[str, str] = {}
+        self._orbs: list = []
+        self.page_widgets: dict = {}
 
         # Completion-aware TTS + the back-and-forth conversation controller.
         self.speaker = voice_mod.Speaker(voice=self._resolve_voice(),
@@ -158,14 +161,73 @@ class MainWindow(QWidget):
         root.setSpacing(12)
         root.addLayout(self._build_topbar())
 
-        middle = QHBoxLayout()
-        middle.setSpacing(12)
-        middle.addWidget(self._build_projects_panel(), 3)
-        middle.addWidget(self._build_reactor_panel(), 4)
-        middle.addWidget(self._build_agent_panel(), 4)
-        root.addLayout(middle, 3)
-        root.addWidget(self._build_log_panel(), 1)
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        self.dock = QVBoxLayout()
+        self.dock.setSpacing(6)
+        dock_wrap = QWidget()
+        dock_wrap.setLayout(self.dock)
+        dock_wrap.setFixedWidth(150)
+        body.addWidget(dock_wrap)
+
+        self.stack = QStackedWidget()
+        body.addWidget(self.stack, 1)
+        root.addLayout(body, 1)
+
         root.addLayout(self._build_command_bar())
+        self._rebuild_pages()
+
+    # -- pages ----------------------------------------------------------------
+    def _rebuild_pages(self):
+        """(Re)build the dock buttons and page stack from config.pages."""
+        while self.dock.count():
+            item = self.dock.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        while self.stack.count():
+            w = self.stack.widget(0)
+            self.stack.removeWidget(w)
+            if w not in self.page_widgets.values():
+                w.deleteLater()
+        self._dock_buttons = {}
+
+        for i, page in enumerate(self.config.pages):
+            slug = page["slug"]
+            if slug not in self.page_widgets:
+                self.page_widgets[slug] = self._make_page(page)
+            self.stack.addWidget(self.page_widgets[slug])
+            btn = QPushButton(page["title"])
+            btn.setCheckable(True)
+            btn.setStyleSheet(self._btn_css())
+            btn.clicked.connect(lambda _=False, s=slug: self._show_page(s))
+            self.dock.addWidget(btn)
+            self._dock_buttons[slug] = btn
+            if i < 9:
+                QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self,
+                          activated=lambda s=slug: self._show_page(s))
+        self.dock.addStretch()
+        active = self.config.active_page or "command"
+        if active not in self.page_widgets:
+            active = "command"
+        self._show_page(active)
+
+    def _make_page(self, page: dict) -> QWidget:
+        if page["kind"] == "command":
+            return CommandPage(self)
+        # Tasks 8-9 replace these placeholders with real pages.
+        placeholder = QLabel(f"{page['title']} — page under construction")
+        placeholder.setAlignment(Qt.AlignCenter)
+        placeholder.setStyleSheet(f"color:{theme.TEXT_DIM};")
+        return placeholder
+
+    def _show_page(self, slug: str):
+        widget = self.page_widgets.get(slug)
+        if widget is None:
+            return
+        self.stack.setCurrentWidget(widget)
+        self.config.active_page = slug
+        for s, b in self._dock_buttons.items():
+            b.setChecked(s == slug)
 
     def _build_topbar(self):
         bar = QHBoxLayout()
@@ -356,6 +418,20 @@ class MainWindow(QWidget):
                 self._on_projects(self.brain.projects)
             if re.match(r"(?:use|set)\s+voice\s", text.strip(), re.I):
                 self._apply_voice_config()          # live-apply, don't wait for restart
+            return
+        if action.kind == "page":
+            self._on_reply(action.reply)
+            self._show_page(action.prompt)
+            return
+        if action.kind in ("page_created", "page_deleted"):
+            self._on_reply(action.reply)
+            if action.kind == "page_deleted":
+                self.page_widgets.pop(action.prompt, None)
+                self._orbs[:] = [w.orb for w in self.page_widgets.values()
+                                 if hasattr(w, "orb")]
+            self._rebuild_pages()
+            if action.kind == "page_created":
+                self._show_page(action.prompt)
             return
         if action.kind == "session":
             self._start_session(action.provider, action.prompt)
@@ -761,6 +837,8 @@ class MainWindow(QWidget):
                "thinking": theme.EMBER, "speaking": theme.EMBER_BRIGHT,
                "delegating": theme.OK}[state]
         self.state_label.setStyleSheet(f"color:{col}; font-size:11px; letter-spacing:4px;")
+        for orb in self._orbs:
+            orb.set_state(state)
 
     def _update_telemetry(self):
         clock = time.strftime("%H:%M:%S")

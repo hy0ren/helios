@@ -130,6 +130,12 @@ def test_agent_panel_importable_without_display():
     assert hasattr(mod, "AgentPanel")
 
 
+def test_command_page_importable():
+    import importlib
+    mod = importlib.import_module("helios.ui.pages.command")
+    assert hasattr(mod, "CommandPage")
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
