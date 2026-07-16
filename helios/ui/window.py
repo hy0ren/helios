@@ -25,6 +25,7 @@ from .agent_panel import AgentPanel
 from .reactor import Reactor
 from .settings import SettingsDialog
 from .pages.command import CommandPage
+from ..core import config as core_config
 from ..core import voice as voice_mod
 from ..core import loop as loop_mod
 from ..core import dictation as dictation_mod
@@ -180,6 +181,12 @@ class MainWindow(QWidget):
     # -- pages ----------------------------------------------------------------
     def _rebuild_pages(self):
         """(Re)build the dock buttons and page stack from config.pages."""
+        # Retire the previous rebuild's shortcuts — QShortcuts are parented to
+        # the window, so without this every create/delete stacks another set.
+        for sc in getattr(self, "_page_shortcuts", []):
+            sc.setEnabled(False)
+            sc.deleteLater()
+        self._page_shortcuts = []
         while self.dock.count():
             item = self.dock.takeAt(0)
             if item.widget():
@@ -203,8 +210,9 @@ class MainWindow(QWidget):
             self.dock.addWidget(btn)
             self._dock_buttons[slug] = btn
             if i < 9:
-                QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self,
-                          activated=lambda s=slug: self._show_page(s))
+                self._page_shortcuts.append(
+                    QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self,
+                              activated=lambda s=slug: self._show_page(s)))
         self.dock.addStretch()
         active = self.config.active_page or "command"
         if active not in self.page_widgets:
@@ -225,7 +233,11 @@ class MainWindow(QWidget):
         if widget is None:
             return
         self.stack.setCurrentWidget(widget)
-        self.config.active_page = slug
+        if self.config.active_page != slug:
+            # Persist dock-click navigation too, so HELIOS reopens on the
+            # page that was actually showing (voice nav already saves).
+            self.config.active_page = slug
+            core_config.save(self.config)
         for s, b in self._dock_buttons.items():
             b.setChecked(s == slug)
 
