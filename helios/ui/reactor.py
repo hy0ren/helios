@@ -83,8 +83,11 @@ class Reactor(QWidget):
 
         speed, intensity, ring_hex = STATES[self._state]
         breath = 0.5 + 0.5 * math.sin(self._phase * 1.3)
-        env = voice_envelope(self._elapsed) if self._state == "speaking" else 1.0
-        intensity = intensity * env
+        # env=None means "not speaking": the core must render exactly as it
+        # did before the envelope existed (no size or intensity change).
+        env = voice_envelope(self._elapsed) if self._state == "speaking" else None
+        if env is not None:
+            intensity = intensity * env
 
         self._draw_outer_frame(p, R)
         self._draw_filaments(p, R, intensity, breath)
@@ -149,9 +152,11 @@ class Reactor(QWidget):
             p.setPen(QPen(theme.c(theme.EMBER, alpha), 1))
             p.drawLine(QPointF(0, 0), QPointF(math.cos(a) * R * 0.9, math.sin(a) * R * 0.9))
 
-    def _draw_core(self, p, R, intensity, breath, env=1.0):
-        core_r = R * (0.16 + 0.03 * breath) * (0.88 + 0.18 * env)
-        glow_r = R * (0.42 + 0.06 * breath) * (0.90 + 0.15 * env)
+    def _draw_core(self, p, R, intensity, breath, env=None):
+        size_core = (0.88 + 0.18 * env) if env is not None else 1.0
+        size_glow = (0.90 + 0.15 * env) if env is not None else 1.0
+        core_r = R * (0.16 + 0.03 * breath) * size_core
+        glow_r = R * (0.42 + 0.06 * breath) * size_glow
         grad = QRadialGradient(QPointF(0, 0), glow_r)
         grad.setColorAt(0.0, theme.c(theme.EMBER_BRIGHT, int(230 * intensity)))
         grad.setColorAt(0.25, theme.c(theme.EMBER, int(150 * intensity)))
