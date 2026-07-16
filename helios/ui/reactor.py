@@ -26,6 +26,15 @@ STATES = {
 }
 
 
+def voice_envelope(t: float) -> float:
+    """Syllable-rate speech pulse in 0.1..1.0. Pure and deterministic so the
+    core visibly 'talks' while the TTS speaks (macOS `say` exposes no
+    amplitude, so the envelope is synthesized)."""
+    raw = abs(math.sin(2 * math.pi * 2.6 * t) * math.sin(2 * math.pi * 0.9 * t + 1.3))
+    jitter = 0.08 * math.sin(2 * math.pi * 7.3 * t + math.sin(t * 3.1))
+    return max(0.1, min(1.0, 0.55 + 0.45 * raw + jitter))
+
+
 def _seeded_filaments(n: int) -> list[tuple[float, float, float]]:
     """Deterministic 'network' points: (angle, radius_frac, phase)."""
     pts = []
@@ -42,12 +51,13 @@ def _seeded_filaments(n: int) -> list[tuple[float, float, float]]:
 
 
 class Reactor(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, compact=False):
         super().__init__(parent)
-        self.setMinimumSize(360, 360)
+        self.setMinimumSize(140 if compact else 360, 140 if compact else 360)
         self._phase = 0.0
+        self._elapsed = 0.0
         self._state = "idle"
-        self._filaments = _seeded_filaments(220)
+        self._filaments = _seeded_filaments(80 if compact else 220)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(33)  # ~30fps
@@ -59,6 +69,7 @@ class Reactor(QWidget):
     def _tick(self):
         speed = STATES[self._state][0]
         self._phase += speed * 0.06
+        self._elapsed += 0.033
         self.update()
 
     # -- painting -----------------------------------------------------------
@@ -72,12 +83,14 @@ class Reactor(QWidget):
 
         speed, intensity, ring_hex = STATES[self._state]
         breath = 0.5 + 0.5 * math.sin(self._phase * 1.3)
+        env = voice_envelope(self._elapsed) if self._state == "speaking" else 1.0
+        intensity = intensity * env
 
         self._draw_outer_frame(p, R)
         self._draw_filaments(p, R, intensity, breath)
         self._draw_rings(p, R, ring_hex)
         self._draw_scan(p, R)
-        self._draw_core(p, R, intensity, breath)
+        self._draw_core(p, R, intensity, breath, env)
 
     def _draw_outer_frame(self, p, R):
         # faint containment circle + tick marks, like an instrument bezel
@@ -136,9 +149,9 @@ class Reactor(QWidget):
             p.setPen(QPen(theme.c(theme.EMBER, alpha), 1))
             p.drawLine(QPointF(0, 0), QPointF(math.cos(a) * R * 0.9, math.sin(a) * R * 0.9))
 
-    def _draw_core(self, p, R, intensity, breath):
-        core_r = R * (0.16 + 0.03 * breath)
-        glow_r = R * (0.42 + 0.06 * breath)
+    def _draw_core(self, p, R, intensity, breath, env=1.0):
+        core_r = R * (0.16 + 0.03 * breath) * (0.88 + 0.18 * env)
+        glow_r = R * (0.42 + 0.06 * breath) * (0.90 + 0.15 * env)
         grad = QRadialGradient(QPointF(0, 0), glow_r)
         grad.setColorAt(0.0, theme.c(theme.EMBER_BRIGHT, int(230 * intensity)))
         grad.setColorAt(0.25, theme.c(theme.EMBER, int(150 * intensity)))
