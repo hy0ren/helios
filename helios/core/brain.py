@@ -236,17 +236,28 @@ class Brain:
             return Action("page_deleted", prompt=page["slug"],
                           reply=Reply(f"Deleted the {page['title']} page.", level="system"))
 
-        # navigation: "page <x>", "<x> page", "go to <x>" (projects win for go-to)
+        # navigation: "page <x>", "<x> page", "go to <x>". When the phrasing
+        # names "page" explicitly, the page always wins; for the ambiguous
+        # verbs (go to / switch to / show), a real project of that name wins
+        # so pages can't shadow repos like ~/GitHub/hardware.
+        explicit = low.startswith("page ") or low.endswith(" page")
         m = (re.match(r"page\s+(.+)", low)
              or re.match(r"(?:go to|switch to|show)\s+(.+?)(?:\s+page)?$", low)
              or re.match(r"(.+?)\s+page$", low))
         if m:
             target = m.group(1).strip()
-            if low.startswith("go to"):
+            if not explicit:
                 if not self.projects:
                     self.refresh_projects()
-                if projects_mod.find(self.projects, target):
-                    return None          # it's a project — let _cmd_focus take it
+                proj = projects_mod.find(self.projects, target)
+                if proj:
+                    if low.startswith("go to"):
+                        return None      # _cmd_focus handles go-to natively
+                    # switch to / show: no downstream matcher takes these
+                    # verbs, so focus the project right here.
+                    self.active = proj.name
+                    return Reply(f"Now working in {proj.name} ({proj.status_label}).",
+                                 level="system")
             page = self.page_for(target)
             if page:
                 self.config.active_page = page["slug"]

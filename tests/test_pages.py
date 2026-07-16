@@ -72,3 +72,20 @@ def test_focus_still_wins_for_project_names(monkeypatch):
         b.refresh_projects()
         a = b.dispatch("go to demo")        # a real project, not a page
         assert a.kind == "reply" and "demo" in a.reply.text.lower()
+
+
+def test_projects_win_over_pages_for_ambiguous_verbs(monkeypatch):
+    monkeypatch.setattr("helios.core.config.save", lambda cfg: None)
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "hardware").mkdir()          # a real repo shadowing a page slug
+        b = _brain(tmp)
+        b.refresh_projects()
+        a = b.dispatch("switch to hardware")
+        assert a.kind == "reply" and "working in hardware" in a.reply.text.lower()
+        a = b.dispatch("show hardware")
+        assert a.kind == "reply" and "working in hardware" in a.reply.text.lower()
+        # explicit "page" phrasing always wins, even with the colliding repo
+        a = b.dispatch("hardware page")
+        assert a.kind == "page" and a.prompt == "hardware"
+        a = b.dispatch("page hardware")
+        assert a.kind == "page" and a.prompt == "hardware"
