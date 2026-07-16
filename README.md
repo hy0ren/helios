@@ -14,6 +14,7 @@ An agentic voice command center for your projects — a Jarvis-style desktop OS 
 - **Wisperflow built in** — HELIOS reuses your [Wisperflow](https://github.com/hy0ren/wisperflow) project two ways: it cleans your spoken commands through Wisperflow's formatter (fillers, "new line"/"scratch that", spoken emails, your dictionary), and the **DICTATE** button launches/stops the Wisperflow dictation daemon so the hub controls your global push-to-talk typing.
 - **Streaming responses** — answers stream token-by-token into the log as the model produces them.
 - **Voice, both directions** — native macOS text-to-speech; optional push-to-talk dictation (Whisper); an **always-listening wake word** ("HELIOS …"); and a **back-and-forth conversation mode** where HELIOS speaks a reply and then opens the mic for your next turn automatically — a hands-free exchange. Speech is completion-aware, so it never starts listening until it has actually finished talking (and so never transcribes its own voice).
+- **Embedded coding agents** — delegate real work: `have claude fix the failing tests` runs a headless Claude Code session in the focused repo, streams its steps into the agent panel (with DIFF / CONTINUE / STOP), and reads you the result. Cursor's CLI agent works the same way. Commits stay yours: HELIOS never pushes — `push` opens GitHub Desktop.
 - **In-app settings** — a settings panel (keys, active agent, models, and every toggle) that writes your local config and applies live.
 
 ## Commands
@@ -25,9 +26,14 @@ Say or type:
 | `list projects` | Inventory + how many have uncommitted changes |
 | `focus <name>` / `cd <name>` | Set the working project (shell/git run here) |
 | `$ <command>` | Run a shell command in the focused project |
-| `pull` / `push` / `commit <msg>` / `log` / `diff` / `branches` | Git on the focused project |
+| `pull` / `commit <msg>` / `log` / `diff` / `branches` | Git on the focused project |
 | `open terminal` | Open a terminal in the focused project (macOS) |
 | `open <name>` / `reveal <name>` / `status of <name>` / `test <name>` | Per-project actions |
+| `have claude <task>` / `have cursor <task>` | Delegate a coding task to an embedded agent session in the focused project |
+| `continue <instruction>` / `stop agent` / `agent status` | Steer the running agent session |
+| `push` / `push it` | Open GitHub Desktop on the focused repo to push yourself |
+| `prs` / `checks` | Open PRs and latest CI for the focused project (via `gh`) |
+| `use voice <name>` / `voices` | Pick the macOS voice HELIOS speaks with |
 | `start dictation` / `stop dictation` | Launch/stop Wisperflow dictation |
 | `use gemini` / `use claude` / `use echo` | Switch the active agent |
 | `where am i`, `help`, `rescan`, `what time is it` | Utilities |
