@@ -25,6 +25,7 @@ from .agent_panel import AgentPanel
 from .reactor import Reactor
 from .settings import SettingsDialog
 from .pages.command import CommandPage
+from .pages.workspace_page import WorkspacePage
 from ..core import config as core_config
 from ..core import voice as voice_mod
 from ..core import loop as loop_mod
@@ -222,7 +223,9 @@ class MainWindow(QWidget):
     def _make_page(self, page: dict) -> QWidget:
         if page["kind"] == "command":
             return CommandPage(self)
-        # Tasks 8-9 replace these placeholders with real pages.
+        if page["kind"] == "workspace":
+            return WorkspacePage(self, page)
+        # Task 9 replaces this placeholder with the real agent_ops page.
         placeholder = QLabel(f"{page['title']} — page under construction")
         placeholder.setAlignment(Qt.AlignCenter)
         placeholder.setStyleSheet(f"color:{theme.TEXT_DIM};")
@@ -884,3 +887,8 @@ class MainWindow(QWidget):
         )
         sb = self.log.verticalScrollBar()
         sb.setValue(sb.maximum())
+
+        page_widget = self.page_widgets.get(self.config.active_page)
+        if isinstance(page_widget, WorkspacePage):
+            page_widget.append_log(who, text, level)
+            page_widget.refresh()

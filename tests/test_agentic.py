@@ -136,6 +136,12 @@ def test_command_page_importable():
     assert hasattr(mod, "CommandPage")
 
 
+def test_workspace_page_importable():
+    import importlib
+    mod = importlib.import_module("helios.ui.pages.workspace_page")
+    assert hasattr(mod, "WorkspacePage")
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
