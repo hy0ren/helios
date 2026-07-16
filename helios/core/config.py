@@ -11,6 +11,17 @@ CONFIG_DIR = Path.home() / ".config" / "helios"
 CONFIG_PATH = CONFIG_DIR / "config.json"
 
 
+def default_pages() -> list[dict]:
+    """The command center's initial pages. kind: command | workspace | agent_ops."""
+    return [
+        {"slug": "command", "title": "COMMAND", "kind": "command"},
+        {"slug": "hardware", "title": "HARDWARE PROJECTS", "kind": "workspace"},
+        {"slug": "youtube", "title": "YOUTUBE CHANNEL", "kind": "workspace"},
+        {"slug": "clothing", "title": "CLOTHING LINE", "kind": "workspace"},
+        {"slug": "agent-ops", "title": "AGENT OPS", "kind": "agent_ops"},
+    ]
+
+
 @dataclass
 class Config:
     # Where your projects live. Each subdirectory is treated as a project;
@@ -76,6 +87,14 @@ class Config:
 
     # Custom dictionary passed to the Wisperflow formatter (fix mis-heard words).
     dictionary: dict = field(default_factory=dict)
+
+    # Command-center pages. Each: {"slug", "title", "kind"} with kind one of
+    # command | workspace | agent_ops. Users add workspace pages at runtime
+    # ("create page <name>"); command and agent-ops are fixed.
+    pages: list = field(default_factory=default_pages)
+
+    # Which page is showing (persisted so HELIOS reopens where you left off).
+    active_page: str = "command"
 
     def path_for(self, name: str) -> str:
         return str(Path(self.projects_dir).expanduser() / name)

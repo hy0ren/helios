@@ -17,6 +17,8 @@ from . import projects as projects_mod
 from . import shell as shell_mod
 from . import dictation as dictation_mod
 from . import hub_github
+from . import workspace as workspace_mod
+from . import config as config_mod
 
 
 @dataclass
@@ -30,12 +32,18 @@ class Reply:
 class Action:
     """What to do with a command: answer locally, hand to the chat agent, or
     run an embedded agent session (handled by the window)."""
-    kind: str      # "reply" | "agent" | "session" | "session_continue" | "session_stop" | "session_status"
+    kind: str      # "reply" | "agent" | "session" | "session_continue" | "session_stop" |
+                   # "session_status" | "page" | "page_created" | "page_deleted"
     reply: "Reply | None" = None
     prompt: str = ""
     context: str = ""
     agent: object = None
     provider: str = ""
+
+
+def _slugify(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    return slug or "page"
 
 
 class Brain:
@@ -45,6 +53,7 @@ class Brain:
         self.projects: list[projects_mod.Project] = []
         self.active = config.active_project or ""      # active project name
         self.dictation = dictation_mod.DictationDaemon()
+        self.workspaces: dict[str, workspace_mod.Workspace] = {}
 
     def refresh_projects(self) -> list[projects_mod.Project]:
         self.projects = projects_mod.scan(self.config.projects_dir)
@@ -65,14 +74,31 @@ class Brain:
         base = os.path.expanduser(self.config.projects_dir)
         return base if os.path.isdir(base) else os.path.expanduser("~")
 
+    # -- pages ----------------------------------------------------------------
+    def page_for(self, slug_or_name: str) -> dict | None:
+        want = slug_or_name.strip().lower()
+        for p in self.config.pages:
+            if p["slug"] == want or p["title"].lower() == want:
+                return p
+        for p in self.config.pages:      # prefix/substring fallback
+            if p["title"].lower().startswith(want) or want in p["slug"]:
+                return p
+        return None
+
+    def workspace_for(self, slug: str) -> workspace_mod.Workspace:
+        if slug not in self.workspaces:
+            self.workspaces[slug] = workspace_mod.Workspace(slug)
+        return self.workspaces[slug]
+
     # -- routing ------------------------------------------------------------
-    def _local(self, text: str) -> Reply | None:
-        """Return a Reply for a built-in command, or None to forward to the agent."""
+    def _local(self, text: str) -> "Reply | Action | None":
+        """Return a Reply (or Action) for a built-in command, or None to forward
+        to the agent."""
         low = text.lower()
         for matcher in (
             self._cmd_help, self._cmd_time, self._cmd_agents, self._cmd_voice, self._cmd_switch,
-            self._cmd_focus, self._cmd_where, self._cmd_dictation, self._cmd_terminal,
-            self._cmd_shell, self._cmd_test, self._cmd_git, self._cmd_github,
+            self._cmd_pages, self._cmd_focus, self._cmd_where, self._cmd_dictation,
+            self._cmd_terminal, self._cmd_shell, self._cmd_test, self._cmd_git, self._cmd_github,
             self._cmd_list, self._cmd_open, self._cmd_reveal, self._cmd_status,
             self._cmd_refresh,
         ):
@@ -90,9 +116,11 @@ class Brain:
         text = (text or "").strip()
         if not text:
             return Action("reply", reply=Reply("", level="system", speak=False))
-        reply = self._local(text)
-        if reply is not None:
-            return Action("reply", reply=reply)
+        handled = self._local(text)
+        if isinstance(handled, Action):
+            return handled
+        if handled is not None:
+            return Action("reply", reply=handled)
         session = self._session_action(text)
         if session is not None:
             return session
@@ -103,6 +131,8 @@ class Brain:
         """Synchronous convenience path (used by tests and non-streaming callers)."""
         action = self.dispatch(text)
         if action.kind == "reply":
+            return action.reply
+        if action.kind in ("page", "page_created", "page_deleted"):
             return action.reply
         if action.kind.startswith("session"):
             return Reply("Agent sessions run inside the HELIOS window.",
@@ -121,7 +151,8 @@ class Brain:
                 "pull · commit <msg> · push (opens GitHub Desktop) · log · diff · branches · open "
                 "terminal. Dictation: start/stop dictation (Wisperflow). Agents: "
                 "use gemini/claude/echo. Anything else goes to the active agent, "
-                "which can run tools itself. Agents at work: have claude/cursor <task> · continue <instruction> · stop agent · agent status.",
+                "which can run tools itself. Agents at work: have claude/cursor <task> · continue <instruction> · stop agent · agent status."
+                " Pages: go to <page> · create page <name> · delete page <name> · pages.",
                 level="system",
             )
         return None
@@ -167,6 +198,62 @@ class Brain:
                 return Reply(f"Voice set to {v.name}.", level="system")
         return Reply(f"No installed voice matching '{want}'. Say 'voices' to list them.",
                      level="error")
+
+    # -- pages ----------------------------------------------------------------
+    def _cmd_pages(self, text, low):
+        if low in ("pages", "list pages"):
+            names = ", ".join(p["title"] for p in self.config.pages)
+            return Reply(f"Pages: {names}.", level="system")
+
+        m = re.match(r"create\s+page\s+(.+)", text, re.I)
+        if m:
+            title = m.group(1).strip()
+            slug = _slugify(title)
+            if self.page_for(slug) or self.page_for(title):
+                return Reply(f"There's already a page called '{title}'.", level="error")
+            self.config.pages.append(
+                {"slug": slug, "title": title.upper(), "kind": "workspace"})
+            config_mod.save(self.config)
+            return Action("page_created", prompt=slug,
+                          reply=Reply(f"Created the {title} page.", level="system"))
+
+        m = re.match(r"delete\s+page\s+(.+?)(\s+confirm)?$", text, re.I)
+        if m:
+            page = self.page_for(m.group(1))
+            if not page:
+                return Reply(f"No page matching '{m.group(1).strip()}'.", level="error")
+            if page["kind"] != "workspace":
+                return Reply(f"{page['title']} is a built-in page — it can't be deleted.",
+                             level="error")
+            if not m.group(2):
+                return Reply(f"That deletes the {page['title']} page and its dock entry "
+                             f"(its saved tasks stay on disk). Say 'delete page "
+                             f"{page['title'].lower()} confirm' to proceed.", level="system")
+            self.config.pages = [p for p in self.config.pages if p["slug"] != page["slug"]]
+            if self.config.active_page == page["slug"]:
+                self.config.active_page = "command"
+            config_mod.save(self.config)
+            return Action("page_deleted", prompt=page["slug"],
+                          reply=Reply(f"Deleted the {page['title']} page.", level="system"))
+
+        # navigation: "page <x>", "<x> page", "go to <x>" (projects win for go-to)
+        m = (re.match(r"page\s+(.+)", low)
+             or re.match(r"(?:go to|switch to|show)\s+(.+?)(?:\s+page)?$", low)
+             or re.match(r"(.+?)\s+page$", low))
+        if m:
+            target = m.group(1).strip()
+            if low.startswith("go to"):
+                if not self.projects:
+                    self.refresh_projects()
+                if projects_mod.find(self.projects, target):
+                    return None          # it's a project — let _cmd_focus take it
+            page = self.page_for(target)
+            if page:
+                self.config.active_page = page["slug"]
+                config_mod.save(self.config)
+                return Action("page", prompt=page["slug"],
+                              reply=Reply(f"{page['title']} page.", level="system", speak=False))
+        return None
 
     # -- hub: active project ------------------------------------------------
     def _cmd_focus(self, text, low):
