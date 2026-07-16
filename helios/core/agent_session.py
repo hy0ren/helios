@@ -116,6 +116,7 @@ class AgentSession:
         self._spawn = spawn
         self._proc = None
         self._thread: threading.Thread | None = None
+        self._stop_requested = False
 
     @property
     def running(self) -> bool:
@@ -143,6 +144,11 @@ class AgentSession:
             except Exception as e:
                 self.on_event("error", f"Couldn't start {self.provider_name}: {e}")
                 return
+            if self._stop_requested:
+                try:
+                    self._proc.terminate()
+                except Exception:
+                    pass
             try:
                 for line in self._proc.stdout:
                     for kind, text in provider.parse_line(line):
@@ -166,6 +172,7 @@ class AgentSession:
         self._thread.start()
 
     def stop(self) -> None:
+        self._stop_requested = True
         proc = self._proc
         if proc is not None and proc.poll() is None:
             try:

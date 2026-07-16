@@ -82,3 +82,42 @@ def test_session_unavailable_provider_errors_immediately():
     s.start()
     time.sleep(0.05)
     assert events and events[0][0] == "error"
+
+
+class SlowFakeProc(FakeProc):
+    def __init__(self, lines):
+        super().__init__(lines)
+        self.terminated = False
+
+    def terminate(self):
+        self.terminated = True
+        super().terminate()
+
+
+def test_stop_during_startup_still_kills_process():
+    """Regression: stop() called before the reader thread reaches spawn()
+    must still terminate the process once it exists, instead of silently
+    doing nothing while the process runs unsupervised."""
+    lines = [json.dumps({"type": "result", "subtype": "success",
+                          "result": "done", "session_id": "abc"})]
+    proc_holder = {}
+
+    def slow_spawn(cmd, **kw):
+        time.sleep(0.1)
+        proc = SlowFakeProc(lines)
+        proc_holder["proc"] = proc
+        return proc
+
+    events = []
+    s = ag.AgentSession("claude", "fix it", cwd="/tmp",
+                        on_event=lambda k, t: events.append((k, t)),
+                        spawn=slow_spawn)
+    s.start()
+    s.stop()
+    for _ in range(200):
+        if not s.running:
+            break
+        time.sleep(0.02)
+    assert not s.running
+    assert proc_holder.get("proc") is not None
+    assert proc_holder["proc"].terminated
