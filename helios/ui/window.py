@@ -27,6 +27,7 @@ from ..core import voice as voice_mod
 from ..core import loop as loop_mod
 from ..core import dictation as dictation_mod
 from ..core import shell as shell_mod
+from ..core import hub_github
 from ..core.agent_session import AgentSession
 from ..core.agents import Registry
 from ..core.brain import Reply
@@ -36,6 +37,7 @@ from ..core.converse import ConversationController
 class Signals(QObject):
     replied = Signal(object)          # core.brain.Reply
     projects_ready = Signal(object)   # list[Project]
+    badge_ready = Signal(str, str)    # (project name, badge)
     transcribed = Signal(str)
     stream_start = Signal()
     stream_delta = Signal(str)
@@ -57,6 +59,7 @@ class MainWindow(QWidget):
         self.ears = ears
         self.signals = Signals()
         self._listening = False
+        self._badges: dict[str, str] = {}
 
         # Completion-aware TTS + the back-and-forth conversation controller.
         self.speaker = voice_mod.Speaker(voice=self._resolve_voice(),
@@ -286,6 +289,7 @@ class MainWindow(QWidget):
         s = self.signals
         s.replied.connect(self._on_reply)
         s.projects_ready.connect(self._on_projects)
+        s.badge_ready.connect(self._on_badge)
         s.transcribed.connect(self._on_transcribed)
         s.stream_start.connect(self._on_stream_start)
         s.stream_delta.connect(self._on_stream_delta)
@@ -504,7 +508,14 @@ class MainWindow(QWidget):
         threading.Thread(target=self._scan_work, daemon=True).start()
 
     def _scan_work(self):
-        self.signals.projects_ready.emit(self.brain.refresh_projects())
+        found = self.brain.refresh_projects()
+        self.signals.projects_ready.emit(found)
+        for p in found:
+            if not p.is_git:
+                continue
+            b = hub_github.badge(str(p.path))
+            if b:
+                self.signals.badge_ready.emit(p.name, b)
 
     def _on_projects(self, found):
         self.project_list.clear()
@@ -515,8 +526,11 @@ class MainWindow(QWidget):
             elif p.is_git:
                 dot, color = "●", theme.OK
             marker = "▸" if p.name == self.brain.active else " "
-            item = QListWidgetItem(f"{marker}{dot}  {p.name}")
+            base = f"{marker}{dot}  {p.name}"
+            badge = self._badges.get(p.name, "")
+            item = QListWidgetItem(f"{base}  {badge}" if badge else base)
             item.setData(Qt.UserRole, p.name)
+            item.setData(Qt.UserRole + 1, base)
             item.setForeground(theme.c(theme.EMBER_BRIGHT if p.name == self.brain.active else color))
             item.setToolTip(p.status_label)
             self.project_list.addItem(item)
@@ -533,6 +547,13 @@ class MainWindow(QWidget):
 
     def _open_selected(self, item):
         self.submit(f"open {item.data(Qt.UserRole)}")
+
+    def _on_badge(self, name: str, badge: str):
+        self._badges[name] = badge
+        for i in range(self.project_list.count()):
+            item = self.project_list.item(i)
+            if item.data(Qt.UserRole) == name:
+                item.setText(f"{item.data(Qt.UserRole + 1)}  {badge}")
 
     # -- voice: push-to-talk ------------------------------------------------
     def _mic_down(self):
