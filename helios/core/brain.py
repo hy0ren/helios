@@ -307,8 +307,11 @@ class Brain:
             return Reply(f"Note added to {page['title']}.", level="system")
         m = re.match(r"add\s+link[:,]?\s+(\S+)(?:\s+(.+))?", text, re.I)
         if m:
-            ws.add_link(m.group(1), m.group(2) or "")
-            return Reply(f"Link added to {page['title']}: {m.group(1)}.", level="system")
+            # Voice dictation ends sentences with punctuation — don't let a
+            # trailing "." ride into the URL.
+            url = m.group(1).rstrip(".,;")
+            ws.add_link(url, m.group(2) or "")
+            return Reply(f"Link added to {page['title']}: {url}.", level="system")
         if low == "tasks":
             if not ws.tasks:
                 return Reply(f"No tasks on {page['title']} yet — say 'add task: …'.",

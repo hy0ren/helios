@@ -143,3 +143,14 @@ def test_page_context_swaps_for_workspace_pages(monkeypatch, tmp_path):
         b.config.active_page = "command"
         ctx = b._project_context()
         assert "CLOTHING" not in ctx
+
+
+def test_add_link_strips_dictated_trailing_punctuation(monkeypatch, tmp_path):
+    monkeypatch.setattr("helios.core.config.save", lambda cfg: None)
+    import helios.core.workspace as ws_mod
+    monkeypatch.setattr(ws_mod, "DATA_DIR", tmp_path)
+    with tempfile.TemporaryDirectory() as tmp:
+        b = _brain(tmp)
+        b.config.active_page = "clothing"
+        b.handle("add link: https://supplier.com.")
+        assert b.workspace_for("clothing").links[0]["url"] == "https://supplier.com"
