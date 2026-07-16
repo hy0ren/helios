@@ -123,6 +123,13 @@ def test_dispatch_routing():
         assert a2.kind == "agent" and a2.agent is not None and a2.prompt
 
 
+def test_agent_panel_importable_without_display():
+    # Import only — constructing widgets needs a QApplication/display.
+    import importlib
+    mod = importlib.import_module("helios.ui.agent_panel")
+    assert hasattr(mod, "AgentPanel")
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

@@ -22,6 +22,7 @@ STATES = {
     "listening": (0.35, 0.80, theme.EMBER),
     "thinking":  (0.90, 0.70, theme.EMBER),
     "speaking":  (0.45, 1.00, theme.EMBER_BRIGHT),
+    "delegating": (0.70, 0.85, theme.OK),
 }
 
 

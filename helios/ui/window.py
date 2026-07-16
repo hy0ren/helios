@@ -20,11 +20,14 @@ from PySide6.QtWidgets import (
 )
 
 from . import theme
+from .agent_panel import AgentPanel
 from .reactor import Reactor
 from .settings import SettingsDialog
 from ..core import voice as voice_mod
 from ..core import loop as loop_mod
 from ..core import dictation as dictation_mod
+from ..core import shell as shell_mod
+from ..core.agent_session import AgentSession
 from ..core.agents import Registry
 from ..core.brain import Reply
 from ..core.converse import ConversationController
@@ -43,6 +46,7 @@ class Signals(QObject):
     speech_done = Signal()            # TTS finished speaking a reply
     converse_utterance = Signal(str)  # user's spoken turn in conversation mode
     converse_end = Signal()           # conversation loop ended
+    agent_event = Signal(str, str)    # (kind, text) from an embedded agent session
 
 
 class MainWindow(QWidget):
@@ -65,6 +69,7 @@ class MainWindow(QWidget):
             listen_seconds=6.0,
         )
         self._converse_on = False
+        self.session = None
 
         # wake-word listener (only if the mic is actually available)
         self.wake = None
@@ -78,7 +83,7 @@ class MainWindow(QWidget):
 
         self.setObjectName("root")
         self.setWindowTitle("HELIOS")
-        self.resize(1160, 760)
+        self.resize(1380, 800)
         self.setStyleSheet(theme.STYLESHEET)
 
         self._build()
@@ -118,10 +123,10 @@ class MainWindow(QWidget):
         middle = QHBoxLayout()
         middle.setSpacing(12)
         middle.addWidget(self._build_projects_panel(), 3)
-        middle.addWidget(self._build_reactor_panel(), 5)
-        middle.addWidget(self._build_log_panel(), 4)
-        root.addLayout(middle, 1)
-
+        middle.addWidget(self._build_reactor_panel(), 4)
+        middle.addWidget(self._build_agent_panel(), 4)
+        root.addLayout(middle, 3)
+        root.addWidget(self._build_log_panel(), 1)
         root.addLayout(self._build_command_bar())
 
     def _build_topbar(self):
@@ -220,6 +225,14 @@ class MainWindow(QWidget):
         lay.addWidget(self.state_label)
         return wrap
 
+    def _build_agent_panel(self):
+        self.agent_panel = AgentPanel()
+        self.agent_panel.stop_clicked.connect(self._stop_session)
+        self.agent_panel.diff_clicked.connect(self._session_diff)
+        self.agent_panel.continue_clicked.connect(
+            lambda: (self.command.setFocus(), self.command.setText("continue ")))
+        return self.agent_panel
+
     def _build_log_panel(self):
         frame, lay = self._panel("TELEMETRY")
         self.log = QTextEdit()
@@ -283,6 +296,7 @@ class MainWindow(QWidget):
         s.speech_done.connect(self._on_speech_done)
         s.converse_utterance.connect(self._on_converse_utterance)
         s.converse_end.connect(self._on_converse_end)
+        s.agent_event.connect(self._on_agent_event)
 
     # -- command flow -------------------------------------------------------
     def _submit_typed(self):
@@ -300,8 +314,20 @@ class MainWindow(QWidget):
             self._on_reply(action.reply)
             if self.brain.active != prev_active:   # a focus command changed the working project
                 self._on_projects(self.brain.projects)
-        else:
-            threading.Thread(target=self._agent_turn, args=(action,), daemon=True).start()
+            return
+        if action.kind == "session":
+            self._start_session(action.provider, action.prompt)
+            return
+        if action.kind == "session_continue":
+            self._continue_session(action.prompt)
+            return
+        if action.kind == "session_stop":
+            self._stop_session()
+            return
+        if action.kind == "session_status":
+            self._session_status()
+            return
+        threading.Thread(target=self._agent_turn, args=(action,), daemon=True).start()
 
     def _agent_turn(self, action):
         """Runs off the UI thread: tool loop, or streaming, or a plain ask."""
@@ -325,6 +351,70 @@ class MainWindow(QWidget):
         except Exception as e:
             self.signals.replied.emit(Reply(f"{self.brain.registry.active} agent failed: {e}",
                                             level="error", speak=False))
+
+    # -- embedded agent sessions ---------------------------------------------
+    def _start_session(self, provider: str, task: str, resume_id: str | None = None):
+        if self.session and self.session.running:
+            self._log("HELIOS", "An agent is already working — say 'stop agent' "
+                      "first, or 'continue <instruction>' to add to it.", "error")
+            return
+        project = self.brain.active or "?"
+        self.session = AgentSession(
+            provider, task, cwd=self.brain.current_cwd(),
+            on_event=self.signals.agent_event.emit, resume_id=resume_id)
+        self.agent_panel.begin(provider, project, task)
+        self._log("HELIOS", f"Delegating to {provider} in {project}: {task}", "system")
+        self._set_state("delegating")
+        self.session.start()
+
+    def _continue_session(self, instruction: str):
+        if not self.session or not self.session.session_id:
+            self._log("HELIOS", "No session to continue — start one with "
+                      "'have claude <task>'.", "error")
+            return
+        if self.session.running:
+            self._log("HELIOS", "The agent is still working — let it finish "
+                      "or say 'stop agent'.", "error")
+            return
+        self._start_session(self.session.provider_name, instruction,
+                            resume_id=self.session.session_id)
+
+    def _stop_session(self):
+        if self.session and self.session.running:
+            self.session.stop()
+            self._log("HELIOS", "Agent session stopped.", "system")
+        self._set_state("idle")
+
+    def _session_status(self):
+        if self.session and self.session.running:
+            mins = int(time.monotonic() - self.session.started_at) // 60
+            self._log("HELIOS", f"{self.session.provider_name} is working on "
+                      f"'{self.session.task}' ({mins}m in).", "system")
+        else:
+            self._log("HELIOS", "No agent session running.", "system")
+
+    def _session_diff(self):
+        code, out, _secs = shell_mod.run("git diff --stat",
+                                         cwd=self.brain.current_cwd(), timeout=15)
+        self._log("HELIOS", out or "No changes in the working tree.", "system")
+
+    def _on_agent_event(self, kind: str, text: str):
+        if kind == "step":
+            self.agent_panel.add_step(text)
+        elif kind == "text":
+            self.agent_panel.add_text(text)
+        elif kind == "done":
+            self.agent_panel.finish(text)
+            self._set_state("idle")
+            summary = text.strip() or "Agent finished."
+            first = summary.split("\n")[0][:200]
+            self._log(self.session.provider_name if self.session else "agent",
+                      summary, "assistant")
+            self._voice_reply(first)
+        elif kind == "error":
+            self.agent_panel.fail(text)
+            self._set_state("idle")
+            self._log("HELIOS", text, "error")
 
     def _on_reply(self, reply):
         if reply.text:
@@ -570,12 +660,13 @@ class MainWindow(QWidget):
             self._update_telemetry()
 
     def _set_state(self, state):
-        if state not in ("idle", "listening", "thinking", "speaking"):
+        if state not in ("idle", "listening", "thinking", "speaking", "delegating"):
             state = "listening"
         self.reactor.set_state(state)
         self.state_label.setText(state.upper())
         col = {"idle": theme.EMBER_DIM, "listening": theme.EMBER,
-               "thinking": theme.EMBER, "speaking": theme.EMBER_BRIGHT}[state]
+               "thinking": theme.EMBER, "speaking": theme.EMBER_BRIGHT,
+               "delegating": theme.OK}[state]
         self.state_label.setStyleSheet(f"color:{col}; font-size:11px; letter-spacing:4px;")
 
     def _update_telemetry(self):
