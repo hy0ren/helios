@@ -166,9 +166,11 @@ class AgentSession:
             except Exception as e:
                 self.on_event("error", f"{self.provider_name} session failed: {e}")
                 return
-            if self._stop_requested:
+            if self._stop_requested and rc == -15:
+                # We actually terminated it. (A natural success that raced the
+                # stop click keeps rc 0 and still reports its real result.)
                 self.on_event("stopped", "")
-            elif rc not in (0, -15):      # -15 = we terminated it (stop())
+            elif rc not in (0, -15):
                 self.on_event("error",
                               f"{self.provider_name} exited with code {rc}.")
             else:

@@ -129,3 +129,31 @@ def test_stop_during_startup_still_kills_process():
     kinds = [k for k, _ in events]
     assert ("stopped", "") in events
     assert "done" not in kinds
+
+
+def test_stop_racing_natural_success_keeps_result():
+    """If a stop request is set while the agent is already exiting successfully
+    (rc 0, we never actually terminated it), the real result must still be
+    reported — not silently swallowed as ('stopped', '')."""
+    lines = [json.dumps({"type": "result", "subtype": "success",
+                         "result": "the real answer", "session_id": "abc"})]
+    events = []
+    s = ag.AgentSession("claude", "fix it", cwd="/tmp",
+                        on_event=lambda k, t: events.append((k, t)))
+
+    class RacingProc(FakeProc):
+        # wait() is the last thing the reader calls before the terminal
+        # decision — flip the stop intent there so _stop_requested is True
+        # with rc still 0 at exactly the moment the outcome is chosen.
+        def wait(self, timeout=None):
+            s._stop_requested = True
+            return self._rc          # 0 — we never terminated it
+
+    s._spawn = lambda cmd, **kw: RacingProc(lines)
+    s.start()
+    for _ in range(100):
+        if not s.running:
+            break
+        time.sleep(0.02)
+    assert ("done", "the real answer") in events
+    assert "stopped" not in [k for k, _ in events]
