@@ -442,10 +442,12 @@ class Brain:
             if not self.projects:
                 self.refresh_projects()
             proj = projects_mod.find(self.projects, target)
-            if not proj:
-                return Action("reply", reply=Reply(
-                    f"No project matching '{target}'.", level="error"))
-            self.active = proj.name
+            if proj:
+                self.active = proj.name
+            else:
+                # "in <word>" didn't name a repo — it was part of the topic
+                # ("…trends in fashion"). Keep it in the prompt instead.
+                rest = f"{rest} in {target}".strip()
         if not self.current_project():
             return Action("reply", reply=Reply(
                 "Focus a project first (say 'focus <name>' or add 'in <project>').",

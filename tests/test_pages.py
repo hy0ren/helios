@@ -193,3 +193,19 @@ def test_run_without_focus_or_repo_errors(monkeypatch):
         a = b.dispatch("run deep-research on gravity")
         assert a.kind == "reply" and a.reply.level == "error"
         assert "focus" in a.reply.text.lower()
+
+
+def test_run_keeps_topic_ending_in_word_when_not_a_repo(monkeypatch):
+    monkeypatch.setattr("helios.core.config.save", lambda cfg: None)
+    import helios.core.agent_inventory as inv
+    monkeypatch.setattr(inv, "scan", lambda home=None: {
+        "skills": [{"name": "deep-research", "description": "d"}],
+        "agents": [], "workflows": [], "mcps": []})
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "demo").mkdir()
+        b = _brain(tmp)
+        b.refresh_projects()
+        b.active = "demo"
+        a = b.dispatch("run deep-research on trends in fashion")
+        assert a.kind == "session"
+        assert "trends in fashion" in a.prompt      # topic survived intact
