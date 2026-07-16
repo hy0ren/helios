@@ -16,6 +16,7 @@ An agentic voice command center for your projects — a Jarvis-style desktop OS 
 - **Voice, both directions** — native macOS text-to-speech; optional push-to-talk dictation (Whisper); an **always-listening wake word** ("HELIOS …"); and a **back-and-forth conversation mode** where HELIOS speaks a reply and then opens the mic for your next turn automatically — a hands-free exchange. Speech is completion-aware, so it never starts listening until it has actually finished talking (and so never transcribes its own voice).
 - **Embedded coding agents** — delegate real work: `have claude fix the failing tests` runs a headless Claude Code session in the focused repo, streams its steps into the agent panel (with DIFF / CONTINUE / STOP), and reads you the result. Cursor's CLI agent works the same way. Commits stay yours: HELIOS never pushes — `push` opens GitHub Desktop — and delegated Claude sessions run with `includeCoAuthoredBy` off, so their commits carry no Claude co-author trailer.
 - **In-app settings** — a settings panel (keys, active agent, models, and every toggle) that writes your local config and applies live.
+- **A command center for your whole life** — pages, not just repos: HARDWARE PROJECTS, YOUTUBE CHANNEL, CLOTHING LINE (each with voice-managed tasks, notes, links and its own log — the agent gets that page's context), an AGENT OPS page listing your real Claude skills/agents/workflows/MCP servers (`run deep-research in helios` fires one), and `create page <name>` for anything new. The reactor rides along on every page and pulses like a voice while HELIOS speaks.
 
 ## Commands
 
@@ -36,6 +37,9 @@ Say or type:
 | `use voice <name>` / `voices` | Pick the macOS voice HELIOS speaks with |
 | `start dictation` / `stop dictation` | Launch/stop Wisperflow dictation |
 | `use gemini` / `use claude` / `use echo` | Switch the active agent |
+| `go to <page>` / `pages` / `create page <name>` / `delete page <name>` | Navigate and manage command-center pages |
+| `add task: <t>` / `done <n>` / `add note: <t>` / `add link: <url>` / `tasks` | Manage the current workspace page |
+| `run <skill-or-workflow> [args] in <repo>` | Launch a Claude skill/workflow as an embedded session |
 | `where am i`, `help`, `rescan`, `what time is it` | Utilities |
 | anything else | Goes to the active AI agent, which can run tools itself |
 
