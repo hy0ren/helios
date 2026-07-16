@@ -34,6 +34,8 @@ class Workspace:
             return
         try:
             raw = json.loads(self.path.read_text())
+            if not isinstance(raw, dict):
+                raise json.JSONDecodeError("top level is not an object", "", 0)
             self.tasks = [
                 {"text": str(t.get("text", "")), "done": bool(t.get("done", False))}
                 for t in raw.get("tasks", []) if isinstance(t, dict)

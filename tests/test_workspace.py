@@ -63,3 +63,11 @@ def test_save_is_atomic_no_partial_file():
         w.add_task("x")
         leftovers = [p for p in Path(tmp).iterdir() if p.suffix not in (".json",)]
         assert leftovers == []          # no stray tmp files after save
+
+
+def test_valid_json_wrong_shape_recovers_like_corrupt():
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "hw.json").write_text("[1, 2, 3]")      # valid JSON, not a dict
+        w = Workspace("hw", data_dir=tmp)
+        assert w.tasks == [] and w.notes == [] and w.links == []
+        assert (Path(tmp) / "hw.json.bad").exists()
