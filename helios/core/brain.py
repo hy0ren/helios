@@ -7,12 +7,14 @@ agent, with a compact snapshot of your projects as context.
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
 import sys
 import time
 from dataclasses import dataclass
 
+from . import agent_inventory
 from . import projects as projects_mod
 from . import shell as shell_mod
 from . import dictation as dictation_mod
@@ -418,7 +420,43 @@ class Brain:
         return None
 
     # -- embedded agent sessions (executed by the window) --------------------
+    def _run_ops_action(self, text: str) -> "Action | None":
+        m = re.match(r"run\s+(?!tests?\b)([\w:-]+)(.*)$", text.strip(), re.I)
+        if not m:
+            return None
+        name, rest = m.group(1), (m.group(2) or "").strip()
+        target = None
+        pm = re.match(r"(.*?)\s*\bin\s+([\w.-]+)$", rest)
+        if pm:
+            rest, target = pm.group(1).strip(), pm.group(2)
+        inventory = agent_inventory.scan()
+        known = [e["name"] for e in inventory["skills"] + inventory["workflows"]]
+        if name not in known:
+            close = difflib.get_close_matches(name, known, n=3, cutoff=0.75)
+            if close:
+                return Action("reply", reply=Reply(
+                    f"No tool called '{name}'. Did you mean: {', '.join(close)}?",
+                    level="error"))
+            return None                      # not an ops launch — fall through
+        if target:
+            if not self.projects:
+                self.refresh_projects()
+            proj = projects_mod.find(self.projects, target)
+            if not proj:
+                return Action("reply", reply=Reply(
+                    f"No project matching '{target}'.", level="error"))
+            self.active = proj.name
+        if not self.current_project():
+            return Action("reply", reply=Reply(
+                "Focus a project first (say 'focus <name>' or add 'in <project>').",
+                level="error"))
+        prompt = f"/{name} {rest}".strip()
+        return Action("session", provider="claude", prompt=prompt)
+
     def _session_action(self, text: str) -> "Action | None":
+        ops = self._run_ops_action(text)
+        if ops is not None:
+            return ops
         low = text.lower().strip()
         if low in ("stop agent", "stop the agent", "cancel agent"):
             return Action("session_stop")

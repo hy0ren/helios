@@ -154,3 +154,42 @@ def test_add_link_strips_dictated_trailing_punctuation(monkeypatch, tmp_path):
         b.config.active_page = "clothing"
         b.handle("add link: https://supplier.com.")
         assert b.workspace_for("clothing").links[0]["url"] == "https://supplier.com"
+
+
+def test_run_skill_launches_session(monkeypatch):
+    monkeypatch.setattr("helios.core.config.save", lambda cfg: None)
+    import helios.core.agent_inventory as inv
+    monkeypatch.setattr(inv, "scan", lambda home=None: {
+        "skills": [{"name": "deep-research", "description": "d"}],
+        "agents": [], "workflows": [{"name": "review-changes", "description": ""}],
+        "mcps": []})
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "demo").mkdir()
+        b = _brain(tmp)
+        b.refresh_projects()
+        a = b.dispatch("run deep-research on quantum radios in demo")
+        assert a.kind == "session" and a.provider == "claude"
+        assert a.prompt.startswith("/deep-research")
+        assert "quantum radios" in a.prompt
+        assert b.active == "demo"                      # repo got focused
+        a = b.dispatch("run review-changes in demo")
+        assert a.kind == "session" and a.prompt.strip() == "/review-changes"
+        # unknown tool with no close match falls through to the chat agent
+        a = b.dispatch("run the numbers for me")
+        assert a.kind == "agent"
+        # close-but-wrong name gets a helpful error
+        a = b.dispatch("run deep-resarch in demo")
+        assert a.kind == "reply" and "deep-research" in a.reply.text
+
+
+def test_run_without_focus_or_repo_errors(monkeypatch):
+    monkeypatch.setattr("helios.core.config.save", lambda cfg: None)
+    import helios.core.agent_inventory as inv
+    monkeypatch.setattr(inv, "scan", lambda home=None: {
+        "skills": [{"name": "deep-research", "description": "d"}],
+        "agents": [], "workflows": [], "mcps": []})
+    with tempfile.TemporaryDirectory() as tmp:
+        b = _brain(tmp)
+        a = b.dispatch("run deep-research on gravity")
+        assert a.kind == "reply" and a.reply.level == "error"
+        assert "focus" in a.reply.text.lower()
