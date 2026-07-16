@@ -191,7 +191,19 @@ class Ears:
         self._np = None
         self._stream = None
         self._chunks: list = []
+        # Loudness of the most recent capture (0.0 = pure silence). The UI reads
+        # this to tell "no audio reached us" (mic permission/device problem)
+        # apart from "audio arrived but held no words".
+        self.last_peak: float = 0.0
         self._probe()
+
+    def input_device_name(self) -> str | None:
+        """Name of the current default input device, for diagnostics."""
+        try:
+            import sounddevice as sd
+            return sd.query_devices(kind="input")["name"]
+        except Exception:
+            return None
 
     def _probe(self) -> None:
         try:
@@ -229,6 +241,7 @@ class Ears:
 
     def stop(self) -> str:
         """Stop recording and return the transcription (may be empty)."""
+        self.last_peak = 0.0
         if self._stream is None:
             return ""
         self._stream.stop()
@@ -237,6 +250,7 @@ class Ears:
         if not self._chunks:
             return ""
         audio = self._np.concatenate(self._chunks)[:, 0]
+        self.last_peak = float(self._np.abs(audio).max()) if len(audio) else 0.0
         if len(audio) < SAMPLE_RATE * 0.3:      # under 0.3s
             return ""
         segments, _ = self._model.transcribe(audio, vad_filter=True, beam_size=1)

@@ -29,10 +29,41 @@ from ..core import loop as loop_mod
 from ..core import dictation as dictation_mod
 from ..core import shell as shell_mod
 from ..core import hub_github
+from ..core.cmd_history import CommandHistory
 from ..core.agent_session import AgentSession
 from ..core.agents import Registry
 from ..core.brain import Reply
 from ..core.converse import ConversationController
+
+
+class HistoryLineEdit(QLineEdit):
+    """The command input, with shell-style Up/Down recall of past commands.
+
+    Call remember(text) when a command is submitted; Up/Down then walk the
+    history the way a terminal does. Enter still fires returnPressed as usual.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._history = CommandHistory()
+
+    def remember(self, command: str) -> None:
+        self._history.add(command)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Up:
+            recalled = self._history.up()
+            if recalled is not None:
+                self.setText(recalled)
+                self.end(False)
+            return
+        if event.key() == Qt.Key_Down:
+            recalled = self._history.down()
+            if recalled is not None:
+                self.setText(recalled)
+                self.end(False)
+            return
+        super().keyPressEvent(event)
 
 
 class Signals(QObject):
@@ -250,8 +281,8 @@ class MainWindow(QWidget):
     def _build_command_bar(self):
         bar = QHBoxLayout()
         bar.setSpacing(10)
-        self.command = QLineEdit()
-        self.command.setPlaceholderText("Command, or $ to run a shell command in the focused project…")
+        self.command = HistoryLineEdit()
+        self.command.setPlaceholderText("Command, or $ to run a shell command (↑/↓ for history)…")
         self.command.setStyleSheet(
             f"QLineEdit{{background:{theme.PANEL};border:1px solid {theme.EMBER_DIM};"
             f"border-radius:4px;padding:10px 14px;color:{theme.TEXT};font-size:14px;}}"
@@ -307,6 +338,7 @@ class MainWindow(QWidget):
     def _submit_typed(self):
         text = self.command.text().strip()
         if text:
+            self.command.remember(text)
             self.command.clear()
             self.submit(text)
 
@@ -596,8 +628,17 @@ class MainWindow(QWidget):
         text = self._clean_voice(text)
         if text.strip():
             self.submit(text)
+            return
+        self._set_state("idle")
+        # Distinguish "no audio reached us" (a permission/device problem) from
+        # "audio arrived but held no words" — the former needs a real fix.
+        if getattr(self.ears, "last_peak", 1.0) < 1e-3:
+            dev = self.ears.input_device_name() or "your input device"
+            self._log("HELIOS", f"No audio came through — input is “{dev}”. "
+                      "Grant HELIOS microphone access in System Settings → "
+                      "Privacy & Security → Microphone, then pick the right "
+                      "input device.", "error")
         else:
-            self._set_state("idle")
             self._log("HELIOS", "I didn't catch that.", "system")
 
     def _clean_voice(self, text: str) -> str:
