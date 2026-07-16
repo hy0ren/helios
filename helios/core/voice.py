@@ -191,6 +191,7 @@ class Ears:
         self._np = None
         self._stream = None
         self._chunks: list = []
+        self._model_lock = threading.Lock()
         # Loudness of the most recent capture (0.0 = pure silence). The UI reads
         # this to tell "no audio reached us" (mic permission/device problem)
         # apart from "audio arrived but held no words".
@@ -216,19 +217,44 @@ class Ears:
             self.available = False
             self.reason = f"voice input needs extras (pip install .[voice]): {e}"
 
-    def _ensure_loaded(self):
+    def _ensure_audio(self):
+        """Load the lightweight audio deps (fast). Needed to capture."""
+        if self._sd is None:
+            import numpy as np
+            import sounddevice as sd
+            self._np, self._sd = np, sd
+
+    def _ensure_model(self):
+        """Load the Whisper model (slow, and a download the very first time).
+        Idempotent and thread-safe so start()'s background warm-up and stop()'s
+        transcription can't load it twice."""
         if self._model is not None:
             return
-        import numpy as np
-        import sounddevice as sd
-        from faster_whisper import WhisperModel
-        self._np, self._sd = np, sd
-        self._model = WhisperModel(self._model_size, device="auto", compute_type="auto")
+        with self._model_lock:
+            if self._model is None:
+                from faster_whisper import WhisperModel
+                self._model = WhisperModel(
+                    self._model_size, device="auto", compute_type="auto")
+
+    def preload(self) -> None:
+        """Warm the audio deps + model in the background so the first mic press
+        is instant instead of stalling several seconds while the model loads."""
+        if not self.available:
+            return
+        def work():
+            try:
+                self._ensure_audio()
+                self._ensure_model()
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
 
     def start(self) -> None:
         if not self.available:
             return
-        self._ensure_loaded()
+        # Start capturing immediately — the model isn't needed until stop(), so
+        # loading it here would silently drop the first seconds of speech.
+        self._ensure_audio()
         self._chunks = []
 
         def cb(indata, *_):
@@ -238,6 +264,8 @@ class Ears:
             samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=cb
         )
         self._stream.start()
+        if self._model is None:
+            threading.Thread(target=self._ensure_model, daemon=True).start()
 
     def stop(self) -> str:
         """Stop recording and return the transcription (may be empty)."""
@@ -253,6 +281,7 @@ class Ears:
         self.last_peak = float(self._np.abs(audio).max()) if len(audio) else 0.0
         if len(audio) < SAMPLE_RATE * 0.3:      # under 0.3s
             return ""
+        self._ensure_model()      # ready now unless capture beat the warm-up
         segments, _ = self._model.transcribe(audio, vad_filter=True, beam_size=1)
         return " ".join(s.text.strip() for s in segments).strip()
 
@@ -260,7 +289,8 @@ class Ears:
         """Record a fixed window and transcribe it (used by the wake loop)."""
         if not self.available:
             return ""
-        self._ensure_loaded()
+        self._ensure_audio()
+        self._ensure_model()
         audio = self._sd.rec(
             int(seconds * SAMPLE_RATE), samplerate=SAMPLE_RATE,
             channels=1, dtype="float32",

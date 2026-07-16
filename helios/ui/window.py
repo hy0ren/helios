@@ -125,6 +125,9 @@ class MainWindow(QWidget):
         self._connect()
 
         self._log("HELIOS", "online.", "system")
+        # Warm the speech-to-text model now so the first mic press is instant.
+        if self.config.voice_input and getattr(self.ears, "available", False):
+            self.ears.preload()
         voices = voice_mod.installed_voices()
         if voices and all(v.quality == "compact" for v in voices):
             self._log("HELIOS", "Tip: download a Premium voice (System Settings → "
