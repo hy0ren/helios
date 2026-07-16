@@ -441,9 +441,15 @@ class MainWindow(QWidget):
             self._set_state("idle")
 
     def _session_diff(self):
-        code, out, _secs = shell_mod.run("git diff --stat",
-                                         cwd=self.brain.current_cwd(), timeout=15)
-        self._log("HELIOS", out or "No changes in the working tree.", "system")
+        cwd = self.brain.current_cwd()
+
+        def work():
+            _code, out, _secs = shell_mod.run("git diff --stat", cwd=cwd, timeout=15)
+            self.signals.replied.emit(
+                Reply(out or "No changes in the working tree.",
+                      level="system", speak=False))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _on_agent_event(self, kind: str, text: str):
         if kind == "step":
@@ -552,6 +558,9 @@ class MainWindow(QWidget):
     # -- projects -----------------------------------------------------------
     def _scan_projects(self):
         self._set_state("thinking")
+        # Drop cached badges so a repo whose PRs closed (or that went offline)
+        # doesn't keep showing a stale △/✓; the scan re-populates the live ones.
+        self._badges.clear()
         threading.Thread(target=self._scan_work, daemon=True).start()
 
     def _scan_work(self):
