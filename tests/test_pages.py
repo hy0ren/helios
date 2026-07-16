@@ -89,3 +89,57 @@ def test_projects_win_over_pages_for_ambiguous_verbs(monkeypatch):
         assert a.kind == "page" and a.prompt == "hardware"
         a = b.dispatch("page hardware")
         assert a.kind == "page" and a.prompt == "hardware"
+
+
+def test_workspace_commands_route_to_active_page(monkeypatch, tmp_path):
+    monkeypatch.setattr("helios.core.config.save", lambda cfg: None)
+    import helios.core.workspace as ws_mod
+    monkeypatch.setattr(ws_mod, "DATA_DIR", tmp_path)
+    with tempfile.TemporaryDirectory() as tmp:
+        b = _brain(tmp)
+        b.config.active_page = "clothing"
+        r = b.handle("add task: order fabric samples")
+        assert "1" in r.text and "order fabric samples" in r.text
+        b.handle("add task: mock up drop 2")
+        r = b.handle("done 1")
+        assert "order fabric samples" in r.text
+        r = b.handle("tasks")
+        assert "mock up drop 2" in r.text
+        r = b.handle("add note: keep palette monochrome")
+        assert "note" in r.text.lower()
+        r = b.handle("add link: https://supplier.com fabric supplier")
+        assert "supplier" in r.text.lower()
+        ws = b.workspace_for("clothing")
+        assert ws.tasks[0]["done"] is True
+        assert ws.links[0]["url"] == "https://supplier.com"
+        assert ws.links[0]["label"] == "fabric supplier"
+        r = b.handle("done 9")
+        assert r.level == "error"
+
+
+def test_workspace_commands_inactive_on_command_page(monkeypatch, tmp_path):
+    monkeypatch.setattr("helios.core.config.save", lambda cfg: None)
+    import helios.core.workspace as ws_mod
+    monkeypatch.setattr(ws_mod, "DATA_DIR", tmp_path)
+    with tempfile.TemporaryDirectory() as tmp:
+        b = _brain(tmp)
+        b.config.active_page = "command"
+        a = b.dispatch("add task: should not be handled")
+        assert a.kind == "agent"          # falls through to the AI agent
+
+
+def test_page_context_swaps_for_workspace_pages(monkeypatch, tmp_path):
+    monkeypatch.setattr("helios.core.config.save", lambda cfg: None)
+    import helios.core.workspace as ws_mod
+    monkeypatch.setattr(ws_mod, "DATA_DIR", tmp_path)
+    with tempfile.TemporaryDirectory() as tmp:
+        b = _brain(tmp)
+        b.config.active_page = "clothing"
+        b.handle("add task: order fabric samples")
+        b.handle("add note: brand voice is minimal")
+        ctx = b._project_context()
+        assert "CLOTHING LINE" in ctx and "order fabric samples" in ctx
+        assert "brand voice is minimal" in ctx
+        b.config.active_page = "command"
+        ctx = b._project_context()
+        assert "CLOTHING" not in ctx

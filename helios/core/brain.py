@@ -90,6 +90,12 @@ class Brain:
             self.workspaces[slug] = workspace_mod.Workspace(slug)
         return self.workspaces[slug]
 
+    def _active_workspace(self):
+        page = self.page_for(self.config.active_page or "command")
+        if page and page["kind"] == "workspace":
+            return page, self.workspace_for(page["slug"])
+        return None, None
+
     # -- routing ------------------------------------------------------------
     def _local(self, text: str) -> "Reply | Action | None":
         """Return a Reply (or Action) for a built-in command, or None to forward
@@ -97,7 +103,7 @@ class Brain:
         low = text.lower()
         for matcher in (
             self._cmd_help, self._cmd_time, self._cmd_agents, self._cmd_voice, self._cmd_switch,
-            self._cmd_pages, self._cmd_focus, self._cmd_where, self._cmd_dictation,
+            self._cmd_pages, self._cmd_workspace, self._cmd_focus, self._cmd_where, self._cmd_dictation,
             self._cmd_terminal, self._cmd_shell, self._cmd_test, self._cmd_git, self._cmd_github,
             self._cmd_list, self._cmd_open, self._cmd_reveal, self._cmd_status,
             self._cmd_refresh,
@@ -152,7 +158,8 @@ class Brain:
                 "terminal. Dictation: start/stop dictation (Wisperflow). Agents: "
                 "use gemini/claude/echo. Anything else goes to the active agent, "
                 "which can run tools itself. Agents at work: have claude/cursor <task> · continue <instruction> · stop agent · agent status."
-                " Pages: go to <page> · create page <name> · delete page <name> · pages.",
+                " Pages: go to <page> · create page <name> · delete page <name> · pages."
+                " On a workspace page: add task: <t> · done <n> · add note: <t> · add link: <url> · tasks.",
                 level="system",
             )
         return None
@@ -264,6 +271,51 @@ class Brain:
                 config_mod.save(self.config)
                 return Action("page", prompt=page["slug"],
                               reply=Reply(f"{page['title']} page.", level="system", speak=False))
+        return None
+
+    def _cmd_workspace(self, text, low):
+        page, ws = self._active_workspace()
+        if ws is None:
+            return None
+
+        m = re.match(r"add\s+task[:,]?\s+(.+)", text, re.I)
+        if m:
+            n = ws.add_task(m.group(1))
+            return Reply(f"Task {n}: {m.group(1).strip()} — added to {page['title']}.",
+                         level="system")
+        m = re.match(r"(?:done|check|complete)\s+(\d+)$", low)
+        if m:
+            n = int(m.group(1))
+            if not ws.set_done(n, True):
+                return Reply(f"There's no task {n} on {page['title']}.", level="error")
+            return Reply(f"Done: {ws.tasks[n - 1]['text']}.", level="system")
+        m = re.match(r"(?:undone|uncheck|reopen)\s+(\d+)$", low)
+        if m:
+            n = int(m.group(1))
+            if not ws.set_done(n, False):
+                return Reply(f"There's no task {n} on {page['title']}.", level="error")
+            return Reply(f"Reopened: {ws.tasks[n - 1]['text']}.", level="system")
+        m = re.match(r"remove\s+task\s+(\d+)$", low)
+        if m:
+            n = int(m.group(1))
+            if not ws.remove_task(n):
+                return Reply(f"There's no task {n} on {page['title']}.", level="error")
+            return Reply(f"Removed task {n}.", level="system")
+        m = re.match(r"add\s+note[:,]?\s+(.+)", text, re.I)
+        if m:
+            ws.add_note(m.group(1))
+            return Reply(f"Note added to {page['title']}.", level="system")
+        m = re.match(r"add\s+link[:,]?\s+(\S+)(?:\s+(.+))?", text, re.I)
+        if m:
+            ws.add_link(m.group(1), m.group(2) or "")
+            return Reply(f"Link added to {page['title']}: {m.group(1)}.", level="system")
+        if low == "tasks":
+            if not ws.tasks:
+                return Reply(f"No tasks on {page['title']} yet — say 'add task: …'.",
+                             level="system")
+            lines = [f"{i}. {'✓ ' if t['done'] else ''}{t['text']}"
+                     for i, t in enumerate(ws.tasks, 1)]
+            return Reply(f"{page['title']} tasks:\n" + "\n".join(lines), level="system")
         return None
 
     # -- hub: active project ------------------------------------------------
@@ -442,6 +494,16 @@ class Brain:
         return Reply(action(proj), level=level)
 
     def _project_context(self) -> str:
+        page, ws = self._active_workspace()
+        if ws is not None:
+            open_tasks = [t["text"] for t in ws.tasks if not t["done"]]
+            parts = [f"The user is on their {page['title']} page (a non-coding "
+                     f"personal project workspace). Help with THIS project."]
+            if open_tasks:
+                parts.append("Open tasks:\n" + "\n".join(f"- {t}" for t in open_tasks))
+            if ws.notes:
+                parts.append("Notes:\n" + "\n".join(f"- {n}" for n in ws.notes))
+            return "\n\n".join(parts)
         parts = []
         if self.active:
             parts.append(f"Active project: {self.active} (working dir: {self.current_cwd()}).")
