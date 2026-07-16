@@ -28,12 +28,14 @@ class Reply:
 
 @dataclass
 class Action:
-    """What to do with a command: answer locally, or hand off to the agent."""
-    kind: str                  # "reply" | "agent"
+    """What to do with a command: answer locally, hand to the chat agent, or
+    run an embedded agent session (handled by the window)."""
+    kind: str      # "reply" | "agent" | "session" | "session_continue" | "session_stop" | "session_status"
     reply: "Reply | None" = None
     prompt: str = ""
     context: str = ""
     agent: object = None
+    provider: str = ""
 
 
 class Brain:
@@ -91,6 +93,9 @@ class Brain:
         reply = self._local(text)
         if reply is not None:
             return Action("reply", reply=reply)
+        session = self._session_action(text)
+        if session is not None:
+            return session
         return Action("agent", prompt=text, context=self._project_context(),
                       agent=self.registry.current())
 
@@ -99,6 +104,9 @@ class Brain:
         action = self.dispatch(text)
         if action.kind == "reply":
             return action.reply
+        if action.kind.startswith("session"):
+            return Reply("Agent sessions run inside the HELIOS window.",
+                         level="system", speak=False)
         try:
             return Reply(action.agent.ask(action.prompt, action.context))
         except Exception as e:
@@ -113,7 +121,7 @@ class Brain:
                 "pull · commit <msg> · push (opens GitHub Desktop) · log · diff · branches · open "
                 "terminal. Dictation: start/stop dictation (Wisperflow). Agents: "
                 "use gemini/claude/echo. Anything else goes to the active agent, "
-                "which can run tools itself.",
+                "which can run tools itself. Agents at work: have claude/cursor <task> · continue <instruction> · stop agent · agent status.",
                 level="system",
             )
         return None
@@ -256,6 +264,29 @@ class Brain:
             return Reply(msg, level="system")
         return None
 
+    # -- embedded agent sessions (executed by the window) --------------------
+    def _session_action(self, text: str) -> "Action | None":
+        low = text.lower().strip()
+        if low in ("stop agent", "stop the agent", "cancel agent"):
+            return Action("session_stop")
+        if low in ("agent status", "session status", "what's the agent doing",
+                   "whats the agent doing"):
+            return Action("session_status")
+        m = re.match(r"continue[,:]?\s+(.+)", text, re.I)
+        if m:
+            return Action("session_continue", prompt=m.group(1).strip())
+        m = re.match(
+            r"(?:have|tell|ask|get)\s+(claude|cursor|codex)\s+(?:to\s+)?(.+)",
+            text, re.I)
+        if m:
+            if not self.current_project():
+                return Action("reply", reply=Reply(
+                    "Focus a project first so the agent knows where to work "
+                    "(say 'focus <name>').", level="error"))
+            return Action("session", provider=m.group(1).lower(),
+                          prompt=m.group(2).strip())
+        return None
+
     def _cmd_list(self, text, low):
         if re.search(r"\b(list|show|what)\b.*\bprojects?\b", low) or low in ("projects", "list projects"):
             if not self.projects:
@@ -287,7 +318,7 @@ class Brain:
     def _cmd_status(self, text, low):
         m = re.search(r"(?:status of|status for|state of)\s+(.+)", low) \
             or re.match(r"(.+?)\s+status$", low)
-        if m:
+        if m and m.group(1).lower() not in ("agent", "session"):
             return self._on_project(m.group(1), projects_mod.status, level="system")
         return None
 

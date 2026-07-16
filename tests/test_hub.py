@@ -235,6 +235,35 @@ def test_push_opens_github_desktop_not_git_push():
             projects_mod2.open_github_desktop = orig
 
 
+def test_have_claude_dispatches_session():
+    with tempfile.TemporaryDirectory() as tmp:
+        b = _brain(Path(tmp))
+        (Path(tmp) / "demo").mkdir()
+        b.refresh_projects()
+        b.active = "demo"
+        a = b.dispatch("have claude fix the flaky test")
+        assert a.kind == "session" and a.provider == "claude"
+        assert a.prompt == "fix the flaky test"
+        a = b.dispatch("tell cursor to add types")
+        assert a.kind == "session" and a.provider == "cursor" and a.prompt == "add types"
+
+
+def test_agent_task_requires_focus():
+    with tempfile.TemporaryDirectory() as tmp:
+        b = _brain(Path(tmp))
+        a = b.dispatch("have claude fix everything")
+        assert a.kind == "reply" and a.reply.level == "error"
+
+
+def test_session_control_commands():
+    with tempfile.TemporaryDirectory() as tmp:
+        b = _brain(Path(tmp))
+        assert b.dispatch("stop agent").kind == "session_stop"
+        assert b.dispatch("agent status").kind == "session_status"
+        a = b.dispatch("continue also update the docs")
+        assert a.kind == "session_continue" and a.prompt == "also update the docs"
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
