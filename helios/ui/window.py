@@ -9,6 +9,7 @@ reports back through Qt signals so the reactor keeps breathing smoothly.
 from __future__ import annotations
 
 import html
+import re
 import threading
 import time
 
@@ -318,6 +319,8 @@ class MainWindow(QWidget):
             self._on_reply(action.reply)
             if self.brain.active != prev_active:   # a focus command changed the working project
                 self._on_projects(self.brain.projects)
+            if re.match(r"(?:use|set)\s+voice\s", text.strip(), re.I):
+                self._apply_voice_config()          # live-apply, don't wait for restart
             return
         if action.kind == "session":
             self._start_session(action.provider, action.prompt)
@@ -421,6 +424,9 @@ class MainWindow(QWidget):
                       summary, "assistant")
             if self.config.tts:
                 self._voice_reply(first)
+        elif kind == "stopped":
+            self.agent_panel.fail("stopped by you")
+            self._set_state("idle")
         elif kind == "error":
             self.agent_panel.fail(text)
             self._set_state("idle")
@@ -446,6 +452,12 @@ class MainWindow(QWidget):
         if self.config.tts_voice and self.config.tts_voice != "auto":
             return self.config.tts_voice
         return voice_mod.best_voice(voice_mod.installed_voices())
+
+    def _apply_voice_config(self):
+        """Push the current config's voice/rate onto the live Speaker, so
+        changes take effect immediately instead of only on next launch."""
+        self.speaker.voice = self._resolve_voice()
+        self.speaker.rate = self.config.tts_rate
 
     def _voice_reply(self, text: str):
         """Speak a reply. In conversation mode, listen for the reply afterward;
@@ -682,6 +694,7 @@ class MainWindow(QWidget):
             self.brain.config = self.config
             if self.wake:
                 self.wake.phrase = self.config.wake_phrase.lower().strip()
+            self._apply_voice_config()
             self._log("HELIOS", "Settings saved.", "system")
             self._scan_projects()
             self._update_telemetry()

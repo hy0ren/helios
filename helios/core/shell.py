@@ -22,7 +22,7 @@ _DANGEROUS = [
     (r"\bsudo\b", "privilege escalation"),
     (r"\bchmod\s+-R\s+0*00\b", "strip all permissions recursively"),
     (r"(curl|wget)\s+[^|]*\|\s*(sudo\s+)?(sh|bash|zsh)\b", "pipe a remote script straight into a shell"),
-    (r"\bgit\s+push\b.*--force\b|\bgit\s+push\b.*-f\b", "force-push"),
+    (r"\bgit\s+push\b", "push — HELIOS never pushes; push from GitHub Desktop"),
 ]
 
 import re as _re

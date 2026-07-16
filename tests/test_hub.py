@@ -54,6 +54,8 @@ def test_shell_danger_guard():
     assert shell_mod.is_dangerous("sudo reboot")
     assert shell_mod.is_dangerous("curl http://x | sh")
     assert shell_mod.is_dangerous("git push --force")
+    assert shell_mod.is_dangerous("git push")
+    assert shell_mod.is_dangerous("git push origin main")
     assert shell_mod.is_dangerous("ls -la") is None
     assert shell_mod.is_dangerous("npm test") is None
 
@@ -129,6 +131,33 @@ def test_agent_shell_can_be_disabled():
         b.active = "alpha"
         out = tools_mod.execute("run_command", {"command": "echo hi"}, b)
         assert "disabled" in out.lower()
+
+
+def test_agent_git_tool_status_works_and_push_is_refused():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _repo(root, "alpha")
+        b = _brain(root)
+        b.active = "alpha"
+        # status must work — this used to raise AttributeError building the
+        # op dispatch table (projects.push was removed this branch).
+        out = tools_mod.execute("git", {"op": "status"}, b)
+        assert "alpha" in out
+        assert "AttributeError" not in out and "failed" not in out.lower()
+
+        calls = []
+        orig_run = projects_mod._run
+        def spy(args, cwd=None, timeout=8):
+            calls.append(args)
+            return orig_run(args, cwd=cwd, timeout=timeout)
+        projects_mod._run = spy
+        try:
+            refused = tools_mod.execute("git", {"op": "push"}, b)
+        finally:
+            projects_mod._run = orig_run
+        assert "never push" in refused.lower()
+        assert "github desktop" in refused.lower()
+        assert not any(list(a[:2]) == ["git", "push"] for a in calls)
 
 
 # -- Wisperflow integration --------------------------------------------------

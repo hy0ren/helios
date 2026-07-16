@@ -14,6 +14,8 @@ def test_claude_build_cmd_and_resume():
     assert cmd[0].endswith("claude") and "-p" in cmd and "fix the tests" in cmd
     assert "stream-json" in " ".join(cmd)
     assert "--dangerously-skip-permissions" not in " ".join(cmd)
+    assert "--settings" in cmd
+    assert '{"includeCoAuthoredBy": false}' in cmd
     resumed = p.build_cmd("keep going", "sess-123")
     assert "--resume" in resumed and "sess-123" in resumed
 
@@ -121,3 +123,9 @@ def test_stop_during_startup_still_kills_process():
     assert not s.running
     assert proc_holder.get("proc") is not None
     assert proc_holder["proc"].terminated
+    # A stop-requested session must report ("stopped", "") and never a "done"
+    # event, even though the fake process still streamed a result line before
+    # exiting — the stop request wins over the terminal outcome.
+    kinds = [k for k, _ in events]
+    assert ("stopped", "") in events
+    assert "done" not in kinds

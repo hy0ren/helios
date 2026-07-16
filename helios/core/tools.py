@@ -79,7 +79,9 @@ def _git(brain, args):
         return "No project in focus. Set one first."
     if op == "commit":
         return pj.commit(proj, args.get("message", "update"))
-    fn = {"pull": pj.pull, "push": pj.push, "log": pj.log,
+    if op == "push":
+        return "HELIOS never pushes — open GitHub Desktop (say 'push it')."
+    fn = {"pull": pj.pull, "log": pj.log,
           "diff": pj.diff, "branches": pj.branches, "status": pj.status}.get(op)
     return fn(proj) if fn else f"Unknown git op '{op}'."
 
@@ -125,8 +127,9 @@ TOOLS: dict[str, Tool] = {
         "Catastrophic commands are refused.",
         {"command": "shell command", "project": "optional project name"}, _run_command),
     "git": Tool(
-        "git", "Run a git operation on the active/named project.",
-        {"op": "pull|push|commit|log|diff|branches|status",
+        "git", "Run a git operation on the active/named project. "
+        "push is refused and redirected to GitHub Desktop.",
+        {"op": "pull|push (refused)|commit|log|diff|branches|status",
          "project": "optional project name", "message": "commit message (for commit)"}, _git),
     "read_file": Tool(
         "read_file", "Read a file inside a project.",

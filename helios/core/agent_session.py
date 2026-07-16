@@ -27,6 +27,10 @@ def _claude_cmd(task: str, resume_id: str | None) -> list[str] | None:
     cmd = [exe, "-p", task, "--output-format", "stream-json", "--verbose"]
     if resume_id:
         cmd += ["--resume", resume_id]
+    # Delegated sessions must never leave a Claude co-author trailer on the
+    # user's commits — HELIOS's whole git flow assumes Claude never appears
+    # as a contributor.
+    cmd += ["--settings", '{"includeCoAuthoredBy": false}']
     return cmd
 
 
@@ -162,7 +166,9 @@ class AgentSession:
             except Exception as e:
                 self.on_event("error", f"{self.provider_name} session failed: {e}")
                 return
-            if rc not in (0, -15):        # -15 = we terminated it (stop())
+            if self._stop_requested:
+                self.on_event("stopped", "")
+            elif rc not in (0, -15):      # -15 = we terminated it (stop())
                 self.on_event("error",
                               f"{self.provider_name} exited with code {rc}.")
             else:
