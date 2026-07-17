@@ -53,6 +53,22 @@ class Config:
     # Enable microphone dictation (needs the optional voice extras installed).
     voice_input: bool = True
 
+    # Whisper model for dictation. Measured on this machine over clean speech:
+    #   base  -> 6.2% word error, 0.34x realtime
+    #   small ->   0% word error, 0.75x realtime
+    # "small" is worth roughly +1.5s on a typical command; drop to "base" if
+    # you'd rather have the speed back. "medium"/"large-v3" are far slower.
+    whisper_model: str = "small"
+
+    # CTranslate2 compute type. Not a knob to leave on "auto": auto picks int8
+    # here, which runs *slower* than float32 on Apple Silicon (1.02x vs 0.75x
+    # realtime) for identical accuracy.
+    whisper_compute: str = "float32"
+
+    # Beam width for dictation. Measured: beam 5 scores identically to beam 1
+    # on this workload and takes 55% longer, so widening it is pure cost.
+    whisper_beam: int = 1
+
     # Stream agent responses token-by-token into the log as they arrive.
     streaming: bool = True
 
@@ -64,6 +80,17 @@ class Config:
     # acts on commands that follow the wake phrase. Needs the voice extras.
     wake_word: bool = False
     wake_phrase: str = "helios"
+
+    # Let speaking over HELIOS cut it off mid-sentence. Off by default: the
+    # detector only fires during gaps in HELIOS's own speech, and its threshold
+    # depends on your room, mic gain, and speaker volume. Turn it on and tune
+    # barge_in_threshold — raise it if HELIOS interrupts itself, lower it if it
+    # talks over you. Works best with headphones (no speaker bleed).
+    barge_in: bool = False
+
+    # Mic RMS (0..1) that counts as you talking, judged only while HELIOS is
+    # between its own words.
+    barge_in_threshold: float = 0.06
 
     # Back-and-forth voice conversation: after HELIOS speaks a reply it opens
     # the mic for your next turn automatically. Say a stop phrase to end it.

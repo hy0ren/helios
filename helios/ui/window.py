@@ -82,6 +82,7 @@ class Signals(QObject):
     wake_command = Signal(str)
     wake_state = Signal(str)
     speech_done = Signal()            # TTS finished speaking a reply
+    barged_in = Signal()              # user talked over HELIOS; speech was cut
     converse_utterance = Signal(str)  # user's spoken turn in conversation mode
     converse_end = Signal()           # conversation loop ended
     agent_event = Signal(str, str)    # (kind, text) from an embedded agent session
@@ -98,6 +99,8 @@ class MainWindow(QWidget):
         self._badges: dict[str, str] = {}
         self._orbs: list = []
         self.page_widgets: dict = {}
+        # State a background thread asked for while speech held the core.
+        self._pending_state: str | None = None
 
         # Completion-aware TTS + the back-and-forth conversation controller.
         self.speaker = voice_mod.Speaker(voice=self._resolve_voice(),
@@ -111,6 +114,16 @@ class MainWindow(QWidget):
         )
         self._converse_on = False
         self.session = None
+
+        # Cuts speech off when you talk over it. Only armed if you've enabled
+        # it and the mic actually works.
+        self.barge_in = None
+        if config.barge_in and getattr(ears, "available", False):
+            self.barge_in = voice_mod.BargeInWatcher(
+                self.speaker,
+                on_trigger=self.signals.barged_in.emit,
+                threshold=config.barge_in_threshold,
+            )
 
         # wake-word listener (only if the mic is actually available)
         self.wake = None
@@ -170,7 +183,7 @@ class MainWindow(QWidget):
         self.dock.setSpacing(6)
         dock_wrap = QWidget()
         dock_wrap.setLayout(self.dock)
-        dock_wrap.setFixedWidth(150)
+        dock_wrap.setFixedWidth(178)
         body.addWidget(dock_wrap)
 
         self.stack = QStackedWidget()
@@ -207,7 +220,8 @@ class MainWindow(QWidget):
             self.stack.addWidget(self.page_widgets[slug])
             btn = QPushButton(page["title"])
             btn.setCheckable(True)
-            btn.setStyleSheet(self._btn_css())
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setProperty("class", "dock")
             btn.clicked.connect(lambda _=False, s=slug: self._show_page(s))
             self.dock.addWidget(btn)
             self._dock_buttons[slug] = btn
@@ -220,6 +234,8 @@ class MainWindow(QWidget):
         if active not in self.page_widgets:
             active = "command"
         self._show_page(active)
+        # Pages own the reactors, so (re)wire amplitude once they exist.
+        self._wire_levels()
 
     def _make_page(self, page: dict) -> QWidget:
         if page["kind"] == "command":
@@ -249,47 +265,43 @@ class MainWindow(QWidget):
     def _build_topbar(self):
         bar = QHBoxLayout()
         left = QVBoxLayout()
-        left.setSpacing(0)
-        eyebrow = QLabel("AGENTIC COMMAND CENTER")
-        eyebrow.setStyleSheet(f"color:{theme.TEXT_DIM}; font-size:10px; letter-spacing:2px;")
-        wordmark = QLabel("H E L I O S")
-        wordmark.setStyleSheet(f"color:{theme.EMBER}; font-size:22px; letter-spacing:6px;")
+        left.setSpacing(1)
+        eyebrow = QLabel("SOLAR OBSERVATORY · AGENTIC COMMAND")
+        eyebrow.setProperty("class", "eyebrow")
+        wordmark = QLabel("HELIOS")
+        wordmark.setProperty("class", "wordmark")
         left.addWidget(eyebrow)
         left.addWidget(wordmark)
         bar.addLayout(left)
         bar.addStretch()
 
-        self.dictate_btn = QPushButton("DICTATE")
-        self.dictate_btn.setStyleSheet(self._btn_css())
+        self.dictate_btn = self._action_btn("DICTATE", checkable=True)
         self.dictate_btn.setEnabled(self.brain.dictation.available)
         self.dictate_btn.clicked.connect(self._toggle_dictation)
         if not self.brain.dictation.available:
             self.dictate_btn.setToolTip("Install Wisperflow to enable: pip install <path>/wisperflow")
         bar.addWidget(self.dictate_btn)
 
-        self.converse_btn = QPushButton("CONVERSE")
-        self.converse_btn.setStyleSheet(self._btn_css())
+        self.converse_btn = self._action_btn("CONVERSE", checkable=True)
         self.converse_btn.setEnabled(self.conversation.available)
         self.converse_btn.clicked.connect(lambda: self._set_converse(not self._converse_on))
         if not self.conversation.available:
             self.converse_btn.setToolTip("Back-and-forth voice needs TTS + the voice extras + a mic.")
         bar.addWidget(self.converse_btn)
 
-        self.wake_btn = QPushButton("WAKE")
-        self.wake_btn.setStyleSheet(self._btn_css())
+        self.wake_btn = self._action_btn("WAKE", checkable=True)
         self.wake_btn.setEnabled(self.wake is not None)
         self.wake_btn.clicked.connect(lambda: self._set_wake(not self._wake_on))
         if self.wake is None:
             self.wake_btn.setToolTip("Wake word needs the voice extras + a mic.")
         bar.addWidget(self.wake_btn)
 
-        gear = QPushButton("SETTINGS")
-        gear.setStyleSheet(self._btn_css())
+        gear = self._action_btn("SETTINGS")
         gear.clicked.connect(self._open_settings)
         bar.addWidget(gear)
 
         self.telemetry = QLabel("")
-        self.telemetry.setStyleSheet(f"color:{theme.TEXT_DIM}; font-size:11px;")
+        self.telemetry.setProperty("class", "telemetry")
         self.telemetry.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         bar.addSpacing(14)
         bar.addWidget(self.telemetry)
@@ -297,14 +309,12 @@ class MainWindow(QWidget):
 
     def _panel(self, title):
         frame = QFrame()
-        frame.setStyleSheet(
-            f"QFrame{{background:{theme.PANEL};border:1px solid {theme.PANEL_EDGE};border-radius:4px;}}"
-        )
+        frame.setProperty("class", "panel")
         lay = QVBoxLayout(frame)
-        lay.setContentsMargins(14, 12, 14, 14)
+        lay.setContentsMargins(15, 13, 15, 15)
         lay.setSpacing(10)
         head = QLabel(title)
-        head.setStyleSheet(f"color:{theme.TEXT_DIM}; font-size:10px; letter-spacing:3px;")
+        head.setProperty("class", "panel_head")
         lay.addWidget(head)
         return frame, lay
 
@@ -322,8 +332,7 @@ class MainWindow(QWidget):
         self.project_list.itemClicked.connect(self._focus_selected)      # single click = focus
         self.project_list.itemDoubleClicked.connect(self._open_selected)  # double = open
         lay.addWidget(self.project_list, 1)
-        rescan = QPushButton("RESCAN")
-        rescan.setStyleSheet(self._btn_css())
+        rescan = self._action_btn("RESCAN")
         rescan.clicked.connect(self._scan_projects)
         lay.addWidget(rescan)
         return frame
@@ -332,13 +341,14 @@ class MainWindow(QWidget):
         wrap = QWidget()
         lay = QVBoxLayout(wrap)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        lay.setSpacing(8)
         self.reactor = Reactor()
         self.reactor.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         lay.addWidget(self.reactor, 1)
-        self.state_label = QLabel("IDLE")
+        # Spectral readout: the state's wavelength beside its name, the one
+        # place the AIA mapping is spelled out as an instrument caption.
+        self.state_label = QLabel()
         self.state_label.setAlignment(Qt.AlignCenter)
-        self.state_label.setStyleSheet(f"color:{theme.EMBER_DIM}; font-size:11px; letter-spacing:4px;")
         lay.addWidget(self.state_label)
         return wrap
 
@@ -364,17 +374,13 @@ class MainWindow(QWidget):
         bar = QHBoxLayout()
         bar.setSpacing(10)
         self.command = HistoryLineEdit()
+        self.command.setObjectName("command")
         self.command.setPlaceholderText("Command, or $ to run a shell command (↑/↓ for history)…")
-        self.command.setStyleSheet(
-            f"QLineEdit{{background:{theme.PANEL};border:1px solid {theme.EMBER_DIM};"
-            f"border-radius:4px;padding:10px 14px;color:{theme.TEXT};font-size:14px;}}"
-            f"QLineEdit:focus{{border:1px solid {theme.EMBER};}}"
-        )
         self.command.returnPressed.connect(self._submit_typed)
         bar.addWidget(self.command, 1)
 
-        self.mic = QPushButton("🎙  HOLD")
-        self.mic.setStyleSheet(self._btn_css())
+        self.mic = self._action_btn("🎙  HOLD")
+        self.mic.setProperty("class", "action mic")
         mic_ok = getattr(self.ears, "available", False) and self.config.voice_input
         self.mic.setEnabled(mic_ok)
         self.mic.pressed.connect(self._mic_down)
@@ -383,20 +389,23 @@ class MainWindow(QWidget):
             self.mic.setToolTip(getattr(self.ears, "reason", "voice input disabled"))
         bar.addWidget(self.mic)
 
-        send = QPushButton("SEND")
-        send.setStyleSheet(self._btn_css())
+        send = self._action_btn("SEND")
         send.clicked.connect(self._submit_typed)
         bar.addWidget(send)
         return bar
 
-    def _btn_css(self):
-        return (
-            f"QPushButton{{background:transparent;border:1px solid {theme.EMBER_DIM};"
-            f"border-radius:4px;padding:9px 15px;color:{theme.EMBER};font-size:12px;letter-spacing:1px;}}"
-            f"QPushButton:hover{{background:{theme.EMBER_FAINT};border-color:{theme.EMBER};}}"
-            f"QPushButton:disabled{{color:{theme.EMBER_DIM};border-color:{theme.EMBER_FAINT};}}"
-            f"QPushButton:checked{{background:{theme.EMBER}; color:{theme.VOID};}}"
-        )
+    def _action_btn(self, text, checkable=False):
+        """A gold hairline button styled by the shared .action stylesheet rule.
+
+        Toggle buttons pass checkable=True and drive their lit state through
+        setChecked — .action:checked fills them gold, so no per-widget CSS.
+        """
+        btn = QPushButton(text)
+        btn.setProperty("class", "action")
+        btn.setCursor(Qt.PointingHandCursor)
+        if checkable:
+            btn.setCheckable(True)
+        return btn
 
     # -- signal wiring ------------------------------------------------------
     def _connect(self):
@@ -412,6 +421,7 @@ class MainWindow(QWidget):
         s.wake_command.connect(self._on_wake_command)
         s.wake_state.connect(self._set_state)
         s.speech_done.connect(self._on_speech_done)
+        s.barged_in.connect(self._on_barged_in)
         s.converse_utterance.connect(self._on_converse_utterance)
         s.converse_end.connect(self._on_converse_end)
         s.agent_event.connect(self._on_agent_event)
@@ -603,10 +613,25 @@ class MainWindow(QWidget):
             self.speaker.speak(text, on_done=self.signals.speech_done.emit)
         else:
             self._set_state("idle")
+            return
+        if self.barge_in:
+            self.barge_in.start()
 
     def _on_speech_done(self):
         # Real TTS completion (replaces the old character-count estimate).
+        # Hand the core to whatever asked for it while speech held it — a scan
+        # that started mid-sentence is still running and should show through.
+        if self.barge_in:
+            self.barge_in.stop()
         if not self._converse_on:
+            self._set_state(self._pending_state or "idle")
+
+    def _on_barged_in(self):
+        """You talked over HELIOS: speech is already cut, so take your turn."""
+        self._log("HELIOS", "— interrupted —", "system")
+        if self._converse_on and self.conversation.available:
+            self.conversation.prompt_turn()
+        else:
             self._set_state("idle")
 
     def _on_loop_event(self, kind, payload):
@@ -711,6 +736,7 @@ class MainWindow(QWidget):
         self._listening = True
         self._set_state("listening")
         self.mic.setText("● REC")
+        self._set_mic_listening(True)
         threading.Thread(target=self.ears.start, daemon=True).start()
 
     def _mic_up(self):
@@ -718,8 +744,16 @@ class MainWindow(QWidget):
             return
         self._listening = False
         self.mic.setText("🎙  HOLD")
+        self._set_mic_listening(False)
         self._set_state("thinking")
         threading.Thread(target=self._transcribe_work, daemon=True).start()
+
+    def _set_mic_listening(self, on: bool):
+        # Drive the .mic[listening="true"] rule (teal, matching the listening
+        # state). Dynamic-property selectors need a manual repolish to take.
+        self.mic.setProperty("listening", "true" if on else "false")
+        self.mic.style().unpolish(self.mic)
+        self.mic.style().polish(self.mic)
 
     def _transcribe_work(self):
         try:
@@ -767,9 +801,7 @@ class MainWindow(QWidget):
     def _reflect_dictation(self):
         on = self.brain.dictation.running
         self.dictate_btn.setText("DICTATE ●" if on else "DICTATE")
-        self.dictate_btn.setStyleSheet(
-            self._btn_css() + (f"QPushButton{{background:{theme.EMBER}; color:{theme.VOID};}}" if on else "")
-        )
+        self.dictate_btn.setChecked(on)
 
     # -- voice: wake word ---------------------------------------------------
     def _set_wake(self, on: bool):
@@ -777,9 +809,7 @@ class MainWindow(QWidget):
             return
         self._wake_on = on
         self.wake_btn.setText("WAKE ●" if on else "WAKE")
-        self.wake_btn.setStyleSheet(
-            self._btn_css() + (f"QPushButton{{background:{theme.EMBER}; color:{theme.VOID};}}" if on else "")
-        )
+        self.wake_btn.setChecked(on)
         if on:
             if self._converse_on:        # one mic user at a time
                 self._set_converse(False)
@@ -798,16 +828,15 @@ class MainWindow(QWidget):
         if self.config.conversation and self.conversation.available:
             self.conversation.prompt_turn()   # start listening after "Helios online."
         else:
-            self._set_state("idle")
+            # The boot project scan runs under the greeting; let it show now.
+            self._set_state(self._pending_state or "idle")
 
     def _set_converse(self, on: bool):
         if not self.conversation.available:
             return
         self._converse_on = on
         self.converse_btn.setText("CONVERSE ●" if on else "CONVERSE")
-        self.converse_btn.setStyleSheet(
-            self._btn_css() + (f"QPushButton{{background:{theme.EMBER}; color:{theme.VOID};}}" if on else "")
-        )
+        self.converse_btn.setChecked(on)
         if on:
             if self._wake_on:            # mutually exclusive with wake word
                 self._set_wake(False)
@@ -826,7 +855,7 @@ class MainWindow(QWidget):
     def _on_converse_end(self):
         self._converse_on = False
         self.converse_btn.setText("CONVERSE")
-        self.converse_btn.setStyleSheet(self._btn_css())
+        self.converse_btn.setChecked(False)
         self._log("HELIOS", "Conversation ended.", "system")
         self._set_state("idle")
         self._update_telemetry()
@@ -845,15 +874,39 @@ class MainWindow(QWidget):
             self._scan_projects()
             self._update_telemetry()
 
+    def _wire_levels(self):
+        """Point every reactor at the speaker's live amplitude.
+
+        Called after each page rebuild because workspace pages carry their own
+        compact orb. When the speaker can't report amplitude the source stays
+        None and the cores use their synthesized envelope instead.
+        """
+        source = (lambda: self.speaker.level) if self.speaker.has_live_level else None
+        for orb in [self.reactor, *self._orbs]:
+            orb.set_level_source(source)
+
     def _set_state(self, state):
         if state not in ("idle", "listening", "thinking", "speaking", "delegating"):
             state = "listening"
+        # Speech owns the core for as long as sound is actually playing. Several
+        # threads race to set state — a project scan finishing would otherwise
+        # stomp "speaking" and blank the glow mid-sentence. Park the requested
+        # state and apply it when the utterance ends.
+        if state != "speaking" and self.speaker.is_speaking:
+            self._pending_state = state
+            return
+        self._pending_state = None
+        self._apply_state(state)
+
+    def _apply_state(self, state):
         self.reactor.set_state(state)
-        self.state_label.setText(state.upper())
-        col = {"idle": theme.EMBER_DIM, "listening": theme.EMBER,
-               "thinking": theme.EMBER, "speaking": theme.EMBER_BRIGHT,
-               "delegating": theme.OK}[state]
-        self.state_label.setStyleSheet(f"color:{col}; font-size:11px; letter-spacing:4px;")
+        accent, wave = theme.STATE_ACCENT[state]
+        # e.g.  171 Å · IDLE  — the wavelength dim, the state name in its hue.
+        self.state_label.setText(
+            f'<span style="color:{theme.TEXT_DIM};letter-spacing:2px;">{wave} Å</span>'
+            f'<span style="color:{theme.TEXT_DIM};"> · </span>'
+            f'<span style="color:{accent};letter-spacing:4px;">{state.upper()}</span>')
+        self.state_label.setStyleSheet("font-size:11px;")
         for orb in self._orbs:
             orb.set_state(state)
 

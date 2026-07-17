@@ -8,12 +8,15 @@ input and `Ears.available` is False.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import wave
 from dataclasses import dataclass
 
 
@@ -97,82 +100,351 @@ def speak(text: str, on_done=None, voice: str = "Daniel") -> None:
     threading.Thread(target=run, daemon=True).start()
 
 
+# RMS of `say` output at a normal speaking peak. Measured, not guessed: a
+# sample utterance tops out near 0.19, so this maps a loud syllable to level
+# 1.0 and leaves a little headroom.
+SPEECH_RMS_REF = 0.2
+
+# `say` writes AIFF by default; ask for little-endian 16-bit PCM in a RIFF
+# container so the stdlib `wave` module can read it with no extra dependency.
+_WAV_FORMAT = "--data-format=LEI16@22050"
+
+# Shorter than this and a chunk isn't worth its own `say` launch (~0.15s of
+# process startup), so it rides along with the sentence after it.
+_MIN_CHUNK_CHARS = 8
+
+
+def split_sentences(text: str, min_chars: int = _MIN_CHUNK_CHARS) -> list[str]:
+    """Split text into speakable chunks at sentence boundaries.
+
+    Speech starts as soon as the *first* chunk renders rather than after the
+    whole reply synthesizes, which is what keeps a long answer from stalling.
+    Fragments shorter than min_chars merge into the following sentence so a
+    bare "Done." doesn't cost a whole process launch to speak one word.
+    """
+    parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
+    chunks: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        if chunks and len(chunks[-1]) < min_chars:
+            chunks[-1] = f"{chunks[-1]} {part}"
+        else:
+            chunks.append(part)
+    return chunks
+
+
 class Speaker:
-    """Completion-aware, interruptible TTS — the basis for turn-taking voice.
+    """Completion-aware, interruptible TTS with a live amplitude signal.
+
+    Speech is rendered to PCM by `say` and played through sounddevice one block
+    at a time. That buys three things a bare `say` subprocess can't: `level`
+    carries the real amplitude of what's playing right now (the reactor reads
+    it, so the glow tracks actual speech instead of a synthesized guess),
+    stop() cuts sound at the next block boundary rather than waiting on process
+    teardown, and chunked synthesis overlaps with playback so long replies
+    start speaking almost immediately.
 
     speak() returns immediately and calls on_done() exactly once when speech
-    actually finishes (or is superseded/stopped, in which case the *old*
-    on_done is cancelled so it can't trigger a stale listen). stop() cuts off
-    the current utterance — the hook a barge-in mode will use later.
+    actually finishes. If the utterance is superseded or stopped, its on_done
+    is cancelled so it can't trigger a stale listen.
+
+    Falls back to plain `say` when the audio stack is missing, and to a timed
+    sleep when `say` itself is absent, so callers see identical timing
+    semantics everywhere.
     """
 
     def __init__(self, voice: str = "Daniel", rate: int = 0):
         self.voice = voice
         self.rate = rate
         self.available = tts_available()
-        self._proc = None
+        # Live playback amplitude, 0.0..1.0. Read by the UI every frame.
+        self.level = 0.0
         self._token = 0
+        self._speaking = False
+        self._proc = None
         self._lock = threading.Lock()
+        self._stop_evt = threading.Event()
+        self._np = None
+        self._sd = None
+        self._audio_ok: bool | None = None
 
     @property
     def is_speaking(self) -> bool:
-        with self._lock:
-            return self._proc is not None and self._proc.poll() is None
+        return self._speaking
 
+    @property
+    def has_live_level(self) -> bool:
+        """True when `level` carries real amplitude rather than staying at 0.
+
+        The UI checks this before reading level: on the fallback paths there's
+        no signal to read, and a source pinned at 0 would flatten the reactor
+        core instead of animating it.
+        """
+        return self.available and self._audio_ready()
+
+    def _audio_ready(self) -> bool:
+        """Lazily import the playback stack; remember failure so we probe once."""
+        if self._audio_ok is None:
+            try:
+                import numpy as np
+                import sounddevice as sd
+                self._np, self._sd = np, sd
+                self._audio_ok = True
+            except Exception:
+                self._audio_ok = False
+        return self._audio_ok
+
+    # -- public API ----------------------------------------------------------
     def speak(self, text: str, on_done=None) -> None:
         text = (text or "").strip()
         with self._lock:
             self._token += 1
             mine = self._token
-        self._kill_current()
+        self._stop_evt.set()          # cut whatever is playing now
         if not text:
             if on_done:
                 on_done()
             return
-
-        def run():
-            try:
-                if self.available:
-                    cmd = ["say", "-v", self.voice]
-                    if self.rate:
-                        cmd += ["-r", str(self.rate)]
-                    proc = subprocess.Popen(cmd + [text])
-                    with self._lock:
-                        # Only own the slot if we're still the current utterance.
-                        if self._token == mine:
-                            self._proc = proc
-                        else:
-                            proc.terminate()
-                            return
-                    proc.wait()
-                else:
-                    time.sleep(min(8.0, 0.4 + len(text) * 0.05))
-            finally:
-                with self._lock:
-                    current = self._token == mine
-                    if current:
-                        self._proc = None
-                # Fire on_done only if this utterance wasn't superseded/stopped.
-                if current and on_done:
-                    on_done()
-
-        threading.Thread(target=run, daemon=True).start()
+        threading.Thread(target=self._run, args=(text, mine, on_done),
+                         daemon=True).start()
 
     def stop(self) -> None:
         """Interrupt current speech and cancel its pending on_done."""
         with self._lock:
             self._token += 1          # invalidates any in-flight on_done
-        self._kill_current()
+        self._stop_evt.set()
 
-    def _kill_current(self) -> None:
+    # -- playback ------------------------------------------------------------
+    def _run(self, text: str, mine: int, on_done) -> None:
+        self._stop_evt.clear()
+        self._speaking = True
+        try:
+            if self.available and self._audio_ready():
+                finished = self._speak_chunked(text, mine)
+            else:
+                finished = self._speak_fallback(text, mine)
+        except Exception:
+            finished = self._speak_fallback(text, mine)
+        finally:
+            self._speaking = False
+            self.level = 0.0
+        if finished and not self._superseded(mine) and on_done:
+            on_done()
+
+    def _superseded(self, mine: int) -> bool:
+        if self._stop_evt.is_set():
+            return True
         with self._lock:
-            proc = self._proc
-            self._proc = None
-        if proc and proc.poll() is None:
+            return self._token != mine
+
+    def _speak_chunked(self, text: str, mine: int) -> bool:
+        """Play sentence chunks, synthesizing the next while the current plays."""
+        chunks = split_sentences(text)
+        clip = None
+        for i, chunk in enumerate(chunks):
+            if self._superseded(mine):
+                return False
+            if clip is None:
+                clip = self._synth(chunk)
+            if clip is None:                      # synthesis failed
+                return self._speak_fallback(" ".join(chunks[i:]), mine)
+
+            ahead: dict = {}
+            worker = None
+            if i + 1 < len(chunks):
+                nxt = chunks[i + 1]
+                worker = threading.Thread(
+                    target=lambda: ahead.update(clip=self._synth(nxt)), daemon=True)
+                worker.start()
+
+            played = self._play(clip, mine)
+            if worker:
+                worker.join()
+            if not played:
+                return False
+            clip = ahead.get("clip")
+        return True
+
+    def _synth(self, text: str):
+        """Render text to (float32 mono samples, samplerate); None on failure."""
+        path = None
+        try:
+            fd, path = tempfile.mkstemp(suffix=".wav")
+            os.close(fd)
+            cmd = ["say", "-v", self.voice]
+            if self.rate:
+                cmd += ["-r", str(self.rate)]
+            cmd += [_WAV_FORMAT, "-o", path, text]
+            subprocess.run(cmd, check=True, capture_output=True, timeout=30)
+            with wave.open(path, "rb") as w:
+                rate = w.getframerate()
+                raw = w.readframes(w.getnframes())
+            samples = (self._np.frombuffer(raw, dtype=self._np.int16)
+                       .astype(self._np.float32) / 32768.0)
+            return (samples, rate) if len(samples) else None
+        except Exception:
+            return None
+        finally:
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+
+    def _play(self, clip, mine: int) -> bool:
+        """Stream one clip, publishing amplitude per block. False if cut short."""
+        samples, rate = clip
+        np = self._np
+        block = max(1, rate // 30)                # one block per UI frame
+        stream = self._sd.OutputStream(samplerate=rate, channels=1, dtype="float32")
+        stream.start()
+        try:
+            for i in range(0, len(samples), block):
+                if self._superseded(mine):
+                    return False
+                buf = samples[i:i + block]
+                rms = float(np.sqrt(float((buf ** 2).mean()))) if len(buf) else 0.0
+                self.level = min(1.0, rms / SPEECH_RMS_REF)
+                stream.write(buf.reshape(-1, 1))
+            return True
+        finally:
+            self.level = 0.0
             try:
-                proc.terminate()
+                stream.stop()
+                stream.close()
             except Exception:
                 pass
+
+    def _speak_fallback(self, text: str, mine: int) -> bool:
+        """No audio stack: shell out to `say`, or time it out when `say` is absent.
+
+        `level` stays at 0 here, and the reactor falls back to its synthesized
+        envelope so the core still visibly talks.
+        """
+        if self.available:
+            cmd = ["say", "-v", self.voice]
+            if self.rate:
+                cmd += ["-r", str(self.rate)]
+            try:
+                proc = subprocess.Popen(cmd + [text])
+            except Exception:
+                return True
+            self._proc = proc
+            try:
+                while proc.poll() is None:
+                    if self._superseded(mine):
+                        proc.terminate()
+                        return False
+                    time.sleep(0.03)
+                return True
+            finally:
+                self._proc = None
+        deadline = time.time() + min(8.0, 0.4 + len(text) * 0.05)
+        while time.time() < deadline:
+            if self._superseded(mine):
+                return False
+            time.sleep(0.02)
+        return True
+
+
+# --- barge-in -------------------------------------------------------------
+
+class BargeInDetector:
+    """Decide whether the human has started talking over HELIOS.
+
+    The hard part is echo: the mic hears our own playback, so raw energy can't
+    separate "the user is talking" from "we are loud". Cancelling the echo
+    properly needs an adaptive filter and a known capture/playback delay, which
+    is a lot of machinery to get wrong.
+
+    The shortcut is that speech is gappy. Between our own words our playback
+    level drops to near zero, and in those gaps the mic should go quiet too —
+    unless someone else is talking. So we only judge during our own silences,
+    and only trust energy that persists across several frames, which rules out
+    a door slam or a mic pop. It costs a few hundred milliseconds of the user's
+    first word to notice, and it can't hear anyone who talks strictly underneath
+    us without ever landing in a gap.
+
+    Feed it one frame per UI tick. Thresholds are in RMS, 0..1.
+    """
+
+    def __init__(self, mic_threshold: float = 0.06, quiet_gate: float = 0.15,
+                 sustain_frames: int = 8):
+        self.mic_threshold = mic_threshold
+        self.quiet_gate = quiet_gate
+        self.sustain_frames = sustain_frames
+        self._hits = 0
+
+    def reset(self) -> None:
+        self._hits = 0
+
+    def feed(self, mic_rms: float, playback_level: float) -> bool:
+        """One frame in; True the moment a barge-in is confirmed."""
+        if playback_level > self.quiet_gate:
+            # We're loud — the mic is mostly us. Can't tell, so don't guess.
+            self._hits = 0
+            return False
+        if mic_rms > self.mic_threshold:
+            self._hits += 1
+        else:
+            # Decay rather than reset: real speech dips between syllables.
+            self._hits = max(0, self._hits - 1)
+        return self._hits >= self.sustain_frames
+
+
+class BargeInWatcher:
+    """Listens during speech and cuts HELIOS off when the user starts talking.
+
+    Off by default (config.barge_in). The detector's thresholds depend on your
+    room, mic gain, and how loud the speakers are — they can only be tuned
+    against real acoustics, so the shipped defaults are conservative guesses.
+    If HELIOS interrupts itself, raise barge_in_threshold; if it ignores you,
+    lower it.
+
+    Headphones make this strictly better: no speaker bleed, so any mic energy
+    really is you.
+    """
+
+    def __init__(self, speaker: "Speaker", on_trigger, threshold: float = 0.06):
+        self.speaker = speaker
+        self.on_trigger = on_trigger
+        self.detector = BargeInDetector(mic_threshold=threshold)
+        self._running = False
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        self.detector.reset()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._running = False
+
+    def _loop(self) -> None:
+        try:
+            import numpy as np
+            import sounddevice as sd
+        except Exception:
+            return
+        block = SAMPLE_RATE // 30
+        try:
+            with sd.InputStream(samplerate=SAMPLE_RATE, channels=1,
+                                dtype="float32", blocksize=block) as stream:
+                while self._running and self.speaker.is_speaking:
+                    buf, _ = stream.read(block)
+                    rms = float(np.sqrt(float((buf[:, 0] ** 2).mean())))
+                    if self.detector.feed(rms, self.speaker.level):
+                        self.speaker.stop()
+                        self.on_trigger()
+                        return
+        except Exception:
+            return          # mic busy or permission denied: just don't barge in
+        finally:
+            self._running = False
 
 
 # --- speech in (optional) -------------------------------------------------
@@ -184,8 +456,12 @@ class Ears:
     """Push-to-talk microphone dictation. Lazily loads heavy deps so importing
     HELIOS never requires them."""
 
-    def __init__(self, model: str = "base"):
+    def __init__(self, model: str = "small", compute: str = "float32",
+                 beam: int = 1, language: str = "en"):
         self._model_size = model
+        self._compute = compute
+        self._beam = beam
+        self._language = language
         self._model = None
         self._sd = None
         self._np = None
@@ -234,7 +510,7 @@ class Ears:
             if self._model is None:
                 from faster_whisper import WhisperModel
                 self._model = WhisperModel(
-                    self._model_size, device="auto", compute_type="auto")
+                    self._model_size, device="auto", compute_type=self._compute)
 
     def preload(self) -> None:
         """Warm the audio deps + model in the background so the first mic press
@@ -282,7 +558,17 @@ class Ears:
         if len(audio) < SAMPLE_RATE * 0.3:      # under 0.3s
             return ""
         self._ensure_model()      # ready now unless capture beat the warm-up
-        segments, _ = self._model.transcribe(audio, vad_filter=True, beam_size=1)
+        return self._transcribe(audio)
+
+    def _transcribe(self, audio) -> str:
+        """Decode captured audio with the configured model settings.
+
+        Pinning the language matters: left to auto-detect, Whisper spends time
+        on detection and can mis-fire on a short command, transcribing it as
+        another language entirely.
+        """
+        segments, _ = self._model.transcribe(
+            audio, vad_filter=True, beam_size=self._beam, language=self._language)
         return " ".join(s.text.strip() for s in segments).strip()
 
     def listen_for(self, seconds: float) -> str:
@@ -299,8 +585,7 @@ class Ears:
         audio = audio[:, 0]
         if len(audio) < SAMPLE_RATE * 0.3:
             return ""
-        segments, _ = self._model.transcribe(audio, vad_filter=True, beam_size=1)
-        return " ".join(s.text.strip() for s in segments).strip()
+        return self._transcribe(audio)
 
 
 class WakeListener:

@@ -31,7 +31,8 @@ def main() -> int:
 
     registry = Registry(cfg)
     brain = Brain(cfg, registry)
-    ears = Ears() if cfg.voice_input else _NoEars()
+    ears = Ears(model=cfg.whisper_model, compute=cfg.whisper_compute,
+                beam=cfg.whisper_beam) if cfg.voice_input else _NoEars()
 
     app = QApplication(sys.argv)
     app.setApplicationName("HELIOS")

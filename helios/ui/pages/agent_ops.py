@@ -35,7 +35,7 @@ class AgentOpsPage(QWidget):
 
         head = QHBoxLayout()
         title = QLabel("AGENT OPS")
-        title.setStyleSheet(f"color:{theme.EMBER}; font-size:18px; letter-spacing:4px;")
+        title.setProperty("class", "plate_title")
         head.addWidget(title)
         head.addStretch()
         self.orb = Reactor(compact=True)
