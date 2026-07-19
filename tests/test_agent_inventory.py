@@ -46,6 +46,15 @@ def test_scan_finds_all_sections(tmp_path):
     assert sorted(names("mcps")) == ["claude-in-chrome", "gmail"]
 
 
+def test_skills_carry_their_source_group(tmp_path):
+    home = _fake_home(tmp_path)
+    out = inv.scan(home=home)
+    by_name = {e["name"]: e for e in out["skills"]}
+    # a plugin skill is tagged with its plugin; a loose skill is "personal"
+    assert by_name["brainstorming"]["group"] == "superpowers"
+    assert by_name["my-skill"]["group"] == "personal"
+
+
 def test_scan_empty_home_degrades(tmp_path):
     out = inv.scan(home=tmp_path)
     assert out == {"skills": [], "agents": [], "workflows": [], "mcps": []}

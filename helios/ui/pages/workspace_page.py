@@ -34,14 +34,8 @@ class WorkspacePage(QWidget):
         self.orb = Reactor(compact=True)
         self.orb.setFixedSize(140, 140)
         head.addWidget(self.orb)
-        root.addLayout(head)
+        root.addLayout(head)              # fixed title bar
         window._orbs.append(self.orb)
-
-        cols = QHBoxLayout()
-        cols.setSpacing(12)
-        cols.addWidget(self._tasks_panel(), 1)
-        cols.addWidget(self._notes_panel(), 1)
-        root.addLayout(cols, 2)
 
         frame, lay = window._panel("PAGE LOG")
         self.log = QTextEdit()
@@ -49,7 +43,16 @@ class WorkspacePage(QWidget):
         self.log.setStyleSheet(
             f"QTextEdit{{background:transparent;border:none;font-size:12px;color:{theme.TEXT};}}")
         lay.addWidget(self.log, 1)
-        root.addWidget(frame, 1)
+
+        # Tasks | notes side by side, log beneath — all dividers draggable and
+        # persisted per page (the slug keys the saved sizes).
+        slug = page["slug"]
+        cols = window._splitter(
+            f"ws.{slug}.cols", Qt.Horizontal,
+            [self._tasks_panel(), self._notes_panel()], default_sizes=[500, 500])
+        body = window._splitter(
+            f"ws.{slug}.body", Qt.Vertical, [cols, frame], default_sizes=[420, 220])
+        root.addWidget(body, 1)
 
         self.refresh()
 

@@ -33,19 +33,29 @@ def _frontmatter(path: Path) -> dict:
     return out
 
 
-def _entry(name: str, description: str) -> dict:
-    return {"name": name, "description": description}
+def _entry(name: str, description: str, group: str = "") -> dict:
+    return {"name": name, "description": description, "group": group}
 
 
 def _scan_skills(home: Path) -> list[dict]:
+    """Skills tagged with their source so the UI can fold them into folders.
+
+    `group` is the plugin a skill shipped in (e.g. "vercel", "superpowers"),
+    or "personal" for loose skills under ~/.claude/skills. Grouping by source
+    is what lets a 28-skill plugin collapse to one clickable folder.
+    """
     found = {}
-    roots = list((home / ".claude/plugins/cache").glob("*/*/*/skills/*/SKILL.md")) + \
-        list((home / ".claude/skills").glob("*/SKILL.md"))
-    for skill_md in roots:
+    for skill_md in (home / ".claude/plugins/cache").glob("*/*/*/skills/*/SKILL.md"):
+        # cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
+        plugin = skill_md.relative_to(home / ".claude/plugins/cache").parts[1]
         meta = _frontmatter(skill_md)
         name = meta.get("name") or skill_md.parent.name
-        found[name] = _entry(name, meta.get("description", ""))
-    return sorted(found.values(), key=lambda e: e["name"])
+        found[name] = _entry(name, meta.get("description", ""), group=plugin)
+    for skill_md in (home / ".claude/skills").glob("*/SKILL.md"):
+        meta = _frontmatter(skill_md)
+        name = meta.get("name") or skill_md.parent.name
+        found[name] = _entry(name, meta.get("description", ""), group="personal")
+    return sorted(found.values(), key=lambda e: (e["group"], e["name"]))
 
 
 def _scan_agents(home: Path) -> list[dict]:

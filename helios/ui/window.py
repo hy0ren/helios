@@ -13,11 +13,11 @@ import re
 import threading
 import time
 
-from PySide6.QtCore import Qt, QObject, QTimer, Signal
+from PySide6.QtCore import Qt, QObject, QTimer, Signal, QByteArray
 from PySide6.QtGui import QTextCursor, QTextCharFormat, QColor, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QWidget, QFrame, QLabel, QLineEdit, QPushButton, QListWidget, QListWidgetItem,
-    QTextEdit, QVBoxLayout, QHBoxLayout, QSizePolicy, QStackedWidget,
+    QTextEdit, QVBoxLayout, QHBoxLayout, QSizePolicy, QStackedWidget, QSplitter,
 )
 
 from . import theme
@@ -27,6 +27,7 @@ from .settings import SettingsDialog
 from .pages.agent_ops import AgentOpsPage
 from .pages.command import CommandPage
 from .pages.workspace_page import WorkspacePage
+from .pages.connections_page import ConnectionsPage
 from ..core import config as core_config
 from ..core import voice as voice_mod
 from ..core import loop as loop_mod
@@ -101,6 +102,14 @@ class MainWindow(QWidget):
         self.page_widgets: dict = {}
         # State a background thread asked for while speech held the core.
         self._pending_state: str | None = None
+
+        # Resizable-panel bookkeeping: dragging a divider coalesces into one
+        # debounced config write instead of hammering the file every pixel.
+        self._splitter_pending: dict = {}
+        self._splitter_save = QTimer(self)
+        self._splitter_save.setSingleShot(True)
+        self._splitter_save.setInterval(500)
+        self._splitter_save.timeout.connect(self._flush_splitter_states)
 
         # Completion-aware TTS + the back-and-forth conversation controller.
         self.speaker = voice_mod.Speaker(voice=self._resolve_voice(),
@@ -244,6 +253,8 @@ class MainWindow(QWidget):
             return WorkspacePage(self, page)
         if page["kind"] == "agent_ops":
             return AgentOpsPage(self)
+        if page["kind"] == "connections":
+            return ConnectionsPage(self, page)
         placeholder = QLabel(f"{page['title']} — page under construction")
         placeholder.setAlignment(Qt.AlignCenter)
         placeholder.setStyleSheet(f"color:{theme.TEXT_DIM};")
@@ -306,6 +317,40 @@ class MainWindow(QWidget):
         bar.addSpacing(14)
         bar.addWidget(self.telemetry)
         return bar
+
+    def _splitter(self, name, orientation, panes, default_sizes=None):
+        """A resizable group: drag the handles between panes to re-size them.
+
+        `name` must be stable across launches — it keys the saved divider
+        positions, restored here if present so a dragged layout survives a
+        restart. Panes never collapse to nothing, so a panel can't be lost
+        behind a divider dragged to the edge.
+        """
+        sp = QSplitter(orientation)
+        sp.setObjectName(name)
+        sp.setChildrenCollapsible(False)
+        sp.setHandleWidth(7)
+        for w in panes:
+            sp.addWidget(w)
+        saved = self.config.splitter_states.get(name)
+        restored = False
+        if saved:
+            restored = sp.restoreState(QByteArray.fromBase64(saved.encode()))
+        if not restored and default_sizes:
+            sp.setSizes(default_sizes)
+        sp.splitterMoved.connect(lambda *_: self._queue_splitter_save(name, sp))
+        return sp
+
+    def _queue_splitter_save(self, name, sp):
+        self._splitter_pending[name] = bytes(sp.saveState().toBase64()).decode()
+        self._splitter_save.start()          # debounce; coalesces a drag
+
+    def _flush_splitter_states(self):
+        if not self._splitter_pending:
+            return
+        self.config.splitter_states.update(self._splitter_pending)
+        self._splitter_pending.clear()
+        core_config.save(self.config)
 
     def _panel(self, title):
         frame = QFrame()

@@ -12,12 +12,23 @@ CONFIG_PATH = CONFIG_DIR / "config.json"
 
 
 def default_pages() -> list[dict]:
-    """The command center's initial pages. kind: command | workspace | agent_ops."""
+    """The command center's initial pages.
+
+    kind: command | workspace | agent_ops | connections. An optional "group"
+    folds a page under a collapsible dock heading (e.g. the Fitness tracks).
+    """
     return [
         {"slug": "command", "title": "COMMAND", "kind": "command"},
-        {"slug": "hardware", "title": "HARDWARE PROJECTS", "kind": "workspace"},
-        {"slug": "youtube", "title": "YOUTUBE CHANNEL", "kind": "workspace"},
-        {"slug": "clothing", "title": "CLOTHING LINE", "kind": "workspace"},
+        # Fitness — a group of training tracks; add more with "+ add track".
+        {"slug": "fitness-gym", "title": "GYM", "kind": "workspace", "group": "FITNESS"},
+        {"slug": "fitness-triathlon", "title": "TRIATHLON", "kind": "workspace", "group": "FITNESS"},
+        {"slug": "roblox", "title": "ROBLOX GAME COMMAND CENTER", "kind": "workspace"},
+        {"slug": "software", "title": "SOFTWARE PROJECTS", "kind": "workspace"},
+        {"slug": "career", "title": "CAREER", "kind": "workspace"},
+        {"slug": "academics", "title": "ACADEMICS", "kind": "workspace"},
+        {"slug": "clubs", "title": "CLUBS", "kind": "workspace"},
+        {"slug": "research", "title": "RESEARCH", "kind": "workspace"},
+        {"slug": "connections", "title": "FRIENDS & CONNECTIONS", "kind": "connections"},
         {"slug": "agent-ops", "title": "AGENT OPS", "kind": "agent_ops"},
     ]
 
@@ -122,6 +133,17 @@ class Config:
 
     # Which page is showing (persisted so HELIOS reopens where you left off).
     active_page: str = "command"
+
+    # Left dock: whether it's minimized to a thin rail, and which page groups
+    # (e.g. "FITNESS") are collapsed shut. Both persist so the dock reopens the
+    # way you left it.
+    dock_collapsed: bool = False
+    dock_groups_collapsed: list = field(default_factory=list)
+
+    # Saved sizes of the resizable panel dividers (QSplitter states), keyed by
+    # a stable splitter name and stored base64 so a dragged layout survives a
+    # restart. Written debounced as you drag.
+    splitter_states: dict = field(default_factory=dict)
 
     def path_for(self, name: str) -> str:
         return str(Path(self.projects_dir).expanduser() / name)

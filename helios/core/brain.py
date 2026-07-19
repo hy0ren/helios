@@ -20,6 +20,7 @@ from . import shell as shell_mod
 from . import dictation as dictation_mod
 from . import hub_github
 from . import workspace as workspace_mod
+from . import connections as connections_mod
 from . import config as config_mod
 
 
@@ -56,6 +57,7 @@ class Brain:
         self.active = config.active_project or ""      # active project name
         self.dictation = dictation_mod.DictationDaemon()
         self.workspaces: dict[str, workspace_mod.Workspace] = {}
+        self.connections: dict[str, connections_mod.Connections] = {}
 
     def refresh_projects(self) -> list[projects_mod.Project]:
         self.projects = projects_mod.scan(self.config.projects_dir)
@@ -91,6 +93,11 @@ class Brain:
         if slug not in self.workspaces:
             self.workspaces[slug] = workspace_mod.Workspace(slug)
         return self.workspaces[slug]
+
+    def connections_for(self, slug: str) -> connections_mod.Connections:
+        if slug not in self.connections:
+            self.connections[slug] = connections_mod.Connections(slug)
+        return self.connections[slug]
 
     def _active_workspace(self):
         page = self.page_for(self.config.active_page or "command")
@@ -207,6 +214,26 @@ class Brain:
                 return Reply(f"Voice set to {v.name}.", level="system")
         return Reply(f"No installed voice matching '{want}'. Say 'voices' to list them.",
                      level="error")
+
+    def create_page(self, title: str, kind: str = "workspace",
+                    group: str | None = None) -> tuple[str | None, str]:
+        """Add a page to the dock. Returns (slug, "") on success or (None, error).
+
+        Shared by the 'create page' command and the dock's in-group add button,
+        so slug generation and the duplicate check live in one place.
+        """
+        title = title.strip()
+        if not title:
+            return None, "A page needs a name."
+        slug = _slugify(title)
+        if self.page_for(slug) or self.page_for(title):
+            return None, f"There's already a page called '{title}'."
+        page = {"slug": slug, "title": title.upper(), "kind": kind}
+        if group:
+            page["group"] = group
+        self.config.pages.append(page)
+        config_mod.save(self.config)
+        return slug, ""
 
     # -- pages ----------------------------------------------------------------
     def _cmd_pages(self, text, low):

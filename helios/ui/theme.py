@@ -150,6 +150,13 @@ QLabel.hint {{ color: {TEXT_DIM}; font-size: 10px; }}
 QLabel.status_ok {{ color: {OK}; font-size: 11px; }}
 QLabel.status_alert {{ color: {ALERT}; font-size: 11px; }}
 
+/* --- splitter handles: draggable dividers between panels --- */
+QSplitter::handle {{ background: transparent; }}
+QSplitter::handle:horizontal {{ width: 7px; }}
+QSplitter::handle:vertical {{ height: 7px; }}
+QSplitter::handle:hover {{ background: {EMBER_FAINT}; }}
+QSplitter::handle:pressed {{ background: {EMBER_DIM}; }}
+
 /* --- scrollbars: thin warm rails --- */
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 6px; margin: 0; }}
