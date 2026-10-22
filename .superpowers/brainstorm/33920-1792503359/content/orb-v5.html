@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Helios orb</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --void:#010203; --ember:#ff8a1f; --flare:#ffd27a; --arc:#3fa9ff; --ice:#bfe6ff;
+    --hud:rgba(255,138,31,.32); --hud-dim:rgba(255,138,31,.14); --text:#e9c79a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--void);color:var(--text);font-family:"Chakra Petch",system-ui,sans-serif;overflow:hidden}
+  .frame{position:relative;height:100%;display:grid;grid-template-rows:1fr auto auto;justify-items:center;padding:28px 16px 22px}
+  /* HUD chrome, echoing the reference: thin bars and brackets, never competing with the orb */
+  .hud{position:absolute;pointer-events:none;border-color:var(--hud)}
+  .hud.top{top:22px;left:6%;width:min(560px,60%);height:22px;border:1px solid var(--hud-dim);background:linear-gradient(90deg,rgba(255,138,31,.10),rgba(255,138,31,.02) 60%,transparent)}
+  .hud.top::after{content:"";position:absolute;left:0;bottom:-6px;width:38%;height:3px;background:var(--ember);opacity:.7}
+  .hud.left{top:30%;left:3%;width:22%;height:1px;background:var(--hud)}
+  .hud.left::after{content:"";position:absolute;left:0;top:-14px;width:60%;height:1px;background:var(--hud-dim)}
+  .hud.rail{top:8%;right:3.5%;width:1px;height:70%;background:var(--hud-dim)}
+  .hud.rail::after{content:"";position:absolute;right:-8px;top:12%;width:3px;height:18%;background:var(--ember);opacity:.55}
+  .hud.box{top:24%;right:9%;width:16%;height:46%;border:1px solid var(--hud-dim);border-left:none}
+  .hud.bottom{bottom:16px;left:4%;right:4%;height:1px;background:var(--hud-dim)}
+  .stage{position:relative;width:min(64vh,92vw,720px);aspect-ratio:1;align-self:center}
+  .stage canvas{position:absolute;inset:0;width:100%;height:100%}
+  #glow{filter:blur(14px) brightness(1.6) saturate(1.2);opacity:.9}
+  #bars{width:min(520px,90vw);height:64px;display:block;margin-top:-10px}
+  .status{font-size:13px;letter-spacing:.08em;color:var(--text);opacity:.75;margin:6px 0 14px;min-height:1em}
+  .controls{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:center;font-size:14px}
+  button{font:inherit;color:var(--flare);background:rgba(255,138,31,.08);border:1px solid var(--hud);padding:8px 16px;cursor:pointer}
+  button:hover{background:rgba(255,138,31,.16)}
+  button:focus-visible,input:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+  button[aria-pressed="true"]{background:rgba(63,169,255,.16);border-color:var(--arc);color:var(--ice)}
+  label{display:flex;gap:10px;align-items:center;opacity:.85}
+  input[type=range]{accent-color:var(--ember);width:150px}
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="hud top"></div><div class="hud left"></div><div class="hud rail"></div><div class="hud box"></div><div class="hud bottom"></div>
+
+  <div class="stage"><canvas id="glow"></canvas><canvas id="orb"></canvas></div>
+  <canvas id="bars"></canvas>
+  <div>
+    <div class="status" id="orbstate" aria-live="polite">Idle</div>
+    <div class="controls">
+      <button id="talk" aria-pressed="false">Make it talk</button>
+      <button id="mic" aria-pressed="false">React to my voice</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const orb = document.getElementById('orb'), glow = document.getElementById('glow'), barsC = document.getElementById('bars');
+  const ctx = orb.getContext('2d'), gtx = glow.getContext('2d'), btx = barsC.getContext('2d');
+  const statusEl = document.getElementById('orbstate');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let S = 600, DPR = 1;
+
+  function resize() {
+    DPR = Math.min(devicePixelRatio || 1, 2);
+    S = orb.parentElement.clientWidth;
+    for (const c of [orb, glow]) { c.width = S * DPR; c.height = S * DPR; }
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const bw = barsC.clientWidth, bh = barsC.clientHeight;
+    barsC.width = bw * DPR; barsC.height = bh * DPR; btx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  new ResizeObserver(resize).observe(orb.parentElement); resize();
+
+  // Shell of short glowing dashes, denser in an equatorial belt like the reference
+  const P = [];
+  for (let i = 0; i < 3200; i++) {
+    const belt = Math.random() < 0.38;
+    const lat = belt ? (Math.random() - 0.5) * 0.45 : Math.asin(Math.random() * 2 - 1);
+    P.push({
+      lat, lon: Math.random() * Math.PI * 2,
+      r: 0.80 + Math.random() * 0.22 + (Math.random() < 0.07 ? Math.random() * 0.28 : 0),
+      len: 0.012 + Math.pow(Math.random(), 3) * 0.11,
+      along: Math.random() < 0.65,           // dash runs along latitude or longitude
+      b: Math.random(), c: Math.random(), ph: Math.random() * 6.283
+    });
+  }
+  // Inner great-circle arcs
+  const ARCS = Array.from({length: 5}, (_, i) => ({
+    ax: Math.random() * Math.PI, az: Math.random() * Math.PI, r: 0.42 + Math.random() * 0.3,
+    start: Math.random() * 6.28, sweep: 1.2 + Math.random() * 2.4, speed: (Math.random() - 0.5) * 0.6, blue: i % 3 === 1
+  }));
+  // Tangled bright core
+  const CORE = Array.from({length: 7}, () => ({k1: 1 + Math.random() * 3, k2: 1 + Math.random() * 3, k3: 1 + Math.random() * 2, ph: Math.random() * 6.28, s: 0.3 + Math.random() * 0.8}));
+
+  let rotY = 0, amp = 0, talking = false, analyser = null, buf = null;
+  const tilt = 0.32, ct = Math.cos(tilt), st = Math.sin(tilt);
+
+  function project(x, y, z, R, cx, cy) {
+    const y2 = y * ct - z * st, z2 = y * st + z * ct;   // tilt toward viewer
+    const s = R * 3.2 / (3.2 - z2);
+    return [cx + x * s, cy - y2 * s, z2];
+  }
+  function sph(lat, lon, r) { const c = Math.cos(lat); return [r * c * Math.cos(lon), r * Math.sin(lat), r * c * Math.sin(lon)]; }
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  function micLevel() {
+    analyser.getByteTimeDomainData(buf);
+    let sum = 0; for (const v of buf) { const d = (v - 128) / 128; sum += d * d; }
+    return Math.min(1, Math.sqrt(sum / buf.length) * 5);
+  }
+
+  function frame(ms) {
+    if (!S) { resize(); requestAnimationFrame(frame); return; }
+    const t = ms / 1000, blue = 0.45;   // shell is an orange/blue mix; the core stays orange
+    // Simulated speech envelope: syllables riding on phrases
+    let target = 0.04 + 0.03 * Math.sin(t * 1.3);
+    if (talking) target = Math.max(0, 0.55 + 0.35 * Math.sin(t * 9.1) * Math.sin(t * 3.3) + 0.25 * Math.sin(t * 17.7) - (Math.sin(t * 0.9) > 0.85 ? 0.6 : 0));
+    if (analyser) target = Math.max(target, micLevel());
+    amp += (target - amp) * (target > amp ? 0.35 : 0.12);
+    rotY += reduce ? 0.0008 : 0.0035 + amp * 0.01;
+
+    const cx = S / 2, cy = S / 2, R = S * 0.34;
+    ctx.clearRect(0, 0, S, S);
+    ctx.globalCompositeOperation = 'source-over';
+
+    // Faint backing disc and outer HUD ring
+    const disc = ctx.createRadialGradient(cx - R * 0.15, cy - R * 0.1, R * 0.2, cx, cy, R * 1.45);
+    disc.addColorStop(0, 'rgba(255,138,31,0.05)'); disc.addColorStop(0.7, 'rgba(255,138,31,0.03)'); disc.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = disc; ctx.beginPath(); ctx.arc(cx, cy, R * 1.45, 0, 6.283); ctx.fill();
+
+    ctx.globalCompositeOperation = 'lighter';
+    const ringR = R * 1.22, ringRot = t * 0.05;
+    ctx.strokeStyle = 'rgba(255,138,31,0.28)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, ringR, ringRot + 2.4, ringRot + 4.6); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, ringR * 1.04, -ringRot * 1.6 + 0.2, -ringRot * 1.6 + 1.1); ctx.stroke();
+    for (let a = 2.5; a < 4.5; a += 0.035) {
+      const r1 = ringR * 0.97, r2 = ringR * (Math.round(a * 100) % 5 === 0 ? 0.92 : 0.95), aa = a + ringRot;
+      ctx.beginPath(); ctx.moveTo(cx + Math.cos(aa) * r1, cy + Math.sin(aa) * r1); ctx.lineTo(cx + Math.cos(aa) * r2, cy + Math.sin(aa) * r2); ctx.stroke();
+    }
+
+    // Shell dashes
+    for (const p of P) {
+      const jit = 1 + amp * 0.13 * Math.sin(t * 7 + p.ph) + amp * 0.05;
+      const r = p.r * jit, lon = p.lon + rotY * (0.8 + p.b * 0.4);
+      const a = sph(p.lat, lon, r), b = p.along ? sph(p.lat, lon + p.len, r) : sph(p.lat + p.len, lon, r);
+      const A = project(a[0], a[1], a[2], R, cx, cy), B = project(b[0], b[1], b[2], R, cx, cy);
+      const depth = Math.pow((A[2] / 1.1 + 1) / 2, 1.6);
+      const limb = Math.max(0, 1 - Math.abs(A[2]) / 1.05);   // fragments pile up at the rim, like the reference
+      const alpha = Math.min(1, (0.06 + 0.55 * depth + 0.75 * limb * limb) * (0.55 + p.b * 0.45) * (1 + amp * 0.6));
+      const isBlue = p.c < blue;
+      const hue = isBlue ? 200 + p.b * 14 : 22 + p.b * 16, light = 52 + p.b * 22 + amp * 10;
+      ctx.strokeStyle = `hsla(${hue},100%,${light}%,${alpha})`;
+      ctx.lineWidth = 0.7 + p.b * 1.6 * Math.max(depth, limb);
+      ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+    }
+
+    // Inner arcs
+    for (const arc of ARCS) {
+      const ca = Math.cos(arc.ax), sa = Math.sin(arc.ax), cz = Math.cos(arc.az + t * arc.speed), sz = Math.sin(arc.az + t * arc.speed);
+      ctx.strokeStyle = arc.blue ? `rgba(120,200,255,${0.35 + amp * 0.4})` : `rgba(255,170,70,${0.4 + amp * 0.4})`;
+      ctx.lineWidth = 1.4; ctx.beginPath();
+      for (let i = 0; i <= 64; i++) {
+        const th = arc.start + rotY * 1.5 + arc.sweep * i / 64, r = arc.r * (1 + amp * 0.1);
+        let x = Math.cos(th) * r, y = Math.sin(th) * r, z = 0;
+        [y, z] = [y * ca - z * sa, y * sa + z * ca];
+        [x, y] = [x * cz - y * sz, x * sz + y * cz];
+        const Q = project(x, y, z, R, cx, cy);
+        i ? ctx.lineTo(Q[0], Q[1]) : ctx.moveTo(Q[0], Q[1]);
+      }
+      ctx.stroke();
+    }
+
+    // Core: hot glow plus a tangle of light that swells when speaking
+    const cr = R * (0.11 + amp * 0.07);
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr * 1.8);
+    g.addColorStop(0, 'rgba(255,252,240,1)');
+    g.addColorStop(0.25, 'rgba(255,190,80,0.85)');
+    g.addColorStop(1, 'rgba(255,120,20,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, cr * 1.8, 0, 6.283); ctx.fill();
+    ctx.lineWidth = 1.2;
+    for (const c of CORE) {
+      ctx.strokeStyle = `rgba(255,${215 + Math.round(c.s * 40)},${150 + Math.round(c.s * 60)},${0.7 + amp * 0.3})`;
+      ctx.beginPath();
+      for (let i = 0; i <= 90; i++) {
+        const a = i / 90 * 6.283, tt = t * c.s;
+        const x = Math.sin(a * c.k1 + tt + c.ph) * cr, y = Math.sin(a * c.k2 + tt * 1.3) * cr * 0.8, z = Math.cos(a * c.k3 + tt) * 0.3;
+        const px = cx + x * (1 + z), py = cy + y * (1 + z);
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // Bloom pass: blurred copy underneath
+    gtx.setTransform(1, 0, 0, 1, 0, 0); gtx.clearRect(0, 0, glow.width, glow.height); gtx.drawImage(orb, 0, 0);
+
+    drawBars(t, blue);
+    requestAnimationFrame(frame);
+  }
+
+  function drawBars(t, blue) {
+    const w = barsC.clientWidth, h = barsC.clientHeight, n = 48, gap = 3, bw = (w - gap * (n - 1)) / n;
+    btx.clearRect(0, 0, w, h);
+    for (let i = 0; i < n; i++) {
+      const fromCenter = Math.abs(i - (n - 1) / 2) / (n / 2);
+      const env = Math.pow(1 - fromCenter, 1.4);
+      const wob = 0.5 + 0.5 * Math.sin(t * (6 + (i % 7)) + i * 1.7);
+      const bh = Math.max(2, Math.min(h, h * (0.04 + amp * env * 1.5 * (0.35 + 0.65 * wob))));
+      const isBlue = fromCenter > 1 - blue;   // blue creeps in from the edges as the mix rises
+      btx.fillStyle = isBlue ? `rgba(90,180,255,${0.35 + env * 0.6})` : `rgba(255,${140 + Math.round(env * 70)},40,${0.35 + env * 0.6})`;
+      btx.fillRect(i * (bw + gap), (h - bh) / 2, bw, bh);
+    }
+  }
+
+  const talkBtn = document.getElementById('talk'), micBtn = document.getElementById('mic');
+  function setStatus() { statusEl.textContent = analyser ? 'Listening' : talking ? 'Speaking' : 'Idle'; }
+  talkBtn.onclick = () => { talking = !talking; talkBtn.setAttribute('aria-pressed', talking); talkBtn.textContent = talking ? 'Stop talking' : 'Make it talk'; setStatus(); };
+  micBtn.onclick = async () => {
+    if (analyser) { analyser = null; micBtn.setAttribute('aria-pressed', false); setStatus(); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      const ac = new AudioContext(); analyser = ac.createAnalyser(); analyser.fftSize = 1024;
+      buf = new Uint8Array(analyser.fftSize); ac.createMediaStreamSource(stream).connect(analyser);
+      micBtn.setAttribute('aria-pressed', true);
+    } catch { statusEl.textContent = 'Microphone blocked. Allow it in the browser to try this.'; return; }
+    setStatus();
+  };
+  addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); talkBtn.click(); } });
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

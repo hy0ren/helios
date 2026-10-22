@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Helios</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --void:#020304; --panel:#080a0d; --panel-2:#0d1014; --ember:#ff8a1f; --flare:#ffd27a; --arc:#3fa9ff; --ice:#bfe6ff;
+  --bone:#e9dfd0; --muted:#8c8273; --faint:#5a5248; --line:rgba(255,138,31,.14); --line-2:rgba(255,138,31,.34); --arc-line:rgba(63,169,255,.35);
+  --bad:#ff5a4a;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--void);color:var(--bone);font:15px/1.5 Barlow,system-ui,sans-serif;overflow:hidden}
+h1,h2,h3,.disp,button,.nav,.num{font-family:"Chakra Petch",system-ui,sans-serif}
+.num{font-variant-numeric:tabular-nums}
+button{font-size:13px;color:var(--flare);background:rgba(255,138,31,.07);border:1px solid var(--line-2);padding:6px 12px;cursor:pointer}
+button:hover{background:rgba(255,138,31,.15)}
+button.ai{color:var(--ice);background:rgba(63,169,255,.08);border-color:var(--arc-line)}
+button.ai:hover{background:rgba(63,169,255,.16)}
+button.ghost{background:none;border-color:transparent;color:var(--muted)}
+:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+
+/* Shell */
+.app{display:grid;grid-template-rows:36px 1fr;height:100%}
+.titlebar{display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--panel);-webkit-app-region:drag}
+.lights{display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;background:#3a2f26}
+.lights i:nth-child(1){background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.titlebar .name{flex:1;text-align:center;font-family:"Chakra Petch";letter-spacing:.2em;color:var(--muted);font-size:13px}
+.titlebar .sys{display:flex;gap:16px;font-size:12px;color:var(--muted)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--arc);box-shadow:0 0 8px var(--arc);margin-right:6px;vertical-align:1px}
+.dot.o{background:var(--ember);box-shadow:0 0 8px var(--ember)}
+
+.body{display:grid;grid-template-columns:264px 1fr 360px;min-height:0}
+.body.no-agent{grid-template-columns:264px 1fr 0}.body.no-agent .agent{display:none}
+
+/* Left: section switcher + tree */
+.side{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+.switch{display:flex;gap:2px;padding:10px 10px 8px;border-bottom:1px solid var(--line)}
+.switch button{width:38px;height:34px;padding:0;display:grid;place-items:center;background:none;border:1px solid transparent;color:var(--muted)}
+.switch button:hover{color:var(--bone);background:rgba(255,138,31,.06)}
+.switch button[aria-current="true"]{color:var(--ember);border-color:var(--line-2);background:rgba(255,138,31,.08);box-shadow:inset 0 -2px 0 var(--ember)}
+.switch svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6}
+.switch .add{margin-left:auto}
+.side h2{font-size:12px;letter-spacing:.06em;color:var(--muted);font-weight:500;margin:14px 16px 6px}
+.tree{flex:1;overflow:auto;padding:0 6px 10px}
+.tree a{display:flex;align-items:center;gap:8px;padding:5px 10px;color:var(--bone);text-decoration:none;font-size:14px;cursor:pointer;border-left:2px solid transparent}
+.tree a:hover{background:rgba(255,138,31,.05)}
+.tree a.sel{background:rgba(255,138,31,.09);border-left-color:var(--ember);color:var(--flare)}
+.tree a.child{padding-left:28px;color:#cfc4b4;font-size:13.5px}
+.tree a.new{color:var(--muted);font-size:13px}
+.tree .count{margin-left:auto;font-size:12px;color:var(--muted);font-family:"Chakra Petch"}
+.tree .count.ai{color:var(--arc)}
+.tree .grp{display:flex;align-items:center;gap:6px;padding:10px 10px 4px;color:var(--muted);font-size:12px;font-family:"Chakra Petch"}
+.studio{border-top:1px solid var(--line);padding:10px 16px;font-size:12px;color:var(--muted);display:grid;gap:4px}
+.meter{height:3px;background:var(--line);position:relative}.meter b{position:absolute;inset:0 auto 0 0;background:var(--ember)}
+
+/* Main */
+.main{overflow:auto;min-width:0;position:relative}
+.page{padding:26px 32px 48px;max-width:1180px}
+.page-head{display:flex;align-items:flex-end;gap:16px;margin-bottom:20px}
+.page-head h1{font-size:26px;font-weight:500;margin:0;letter-spacing:.02em}
+.page-head .sub{color:var(--muted);font-size:14px}
+.page-head .actions{margin-left:auto;display:flex;gap:8px}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.span2{grid-column:span 2}.span3{grid-column:1/-1}
+/* HUD panel: chamfered corner on primary containers only */
+.hud{background:linear-gradient(180deg,rgba(255,138,31,.035),transparent 120px),var(--panel);border:1px solid var(--line);position:relative;
+  clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px)}
+.hud::before{content:"";position:absolute;left:0;top:0;width:20px;height:20px;border-top:1px solid var(--ember);transform:translate(-4px,9px) rotate(-45deg);transform-origin:left top;opacity:.7}
+.hud > header{display:flex;align-items:center;gap:10px;padding:12px 16px 10px;border-bottom:1px solid var(--line)}
+.hud > header h3{margin:0;font-size:14px;font-weight:500;color:var(--flare);letter-spacing:.03em}
+.hud > header .meta{margin-left:auto;font-size:12px;color:var(--muted)}
+.hud .in{padding:12px 16px}
+.row{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid rgba(255,138,31,.07)}
+.row:last-child{border-bottom:0}
+.row .grow{flex:1;min-width:0}
+.row .t{font-size:14px}.row .s{font-size:12.5px;color:var(--muted)}
+.pill{font-size:11.5px;padding:1px 8px;border:1px solid var(--line-2);color:var(--flare);font-family:"Chakra Petch";white-space:nowrap}
+.pill.ai{border-color:var(--arc-line);color:var(--ice)}
+.pill.mute{border-color:var(--line);color:var(--muted)}
+.up{color:#7fe0a8}.down{color:var(--bad)}
+.check{display:flex;gap:10px;align-items:flex-start;padding:7px 0;font-size:14px;cursor:pointer}
+.check input{accent-color:var(--ember);margin-top:4px}
+.check.done span{color:var(--muted);text-decoration:line-through}
+.empty{color:var(--muted);font-size:14px}
+
+/* Command center */
+.hero{display:grid;grid-template-columns:minmax(260px,420px) 1fr;gap:28px;align-items:center;margin-bottom:22px}
+.hero .orbwrap{aspect-ratio:1;position:relative}
+.hero h1{font-size:34px;font-weight:500;margin:0 0 6px}
+.hero p{color:var(--muted);margin:0 0 16px;max-width:52ch}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line)}
+.stats div{background:var(--panel);padding:10px 14px}.stats b{display:block;font:500 20px "Chakra Petch";color:var(--flare)}.stats span{font-size:12px;color:var(--muted)}
+.prog{height:3px;background:rgba(63,169,255,.15);margin-top:6px}.prog b{display:block;height:100%;background:var(--arc);box-shadow:0 0 6px var(--arc)}
+
+/* Matrix */
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font:500 12.5px "Chakra Petch";color:var(--muted);text-align:left;padding:8px 10px;border-bottom:1px solid var(--line-2)}
+td{padding:8px 10px;border-bottom:1px solid rgba(255,138,31,.07)}
+td.c,th.c{text-align:center}
+.yes{color:var(--arc)}.no{color:var(--faint)}.old{color:var(--ember)}
+
+/* People */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.chips button{border-radius:0;font-size:12.5px}
+.chips button[aria-pressed="true"]{background:rgba(255,138,31,.18);border-color:var(--ember)}
+.people{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.person{border:1px solid var(--line);background:var(--panel);padding:12px;cursor:pointer;display:grid;grid-template-columns:40px 1fr;gap:4px 10px;text-align:left;color:var(--bone);font:inherit}
+.person:hover{border-color:var(--line-2)}
+.person.sel{border-color:var(--ember);background:rgba(255,138,31,.06)}
+.av{width:40px;height:40px;display:grid;place-items:center;font:500 15px "Chakra Petch";color:var(--void);background:var(--ember);grid-row:span 2;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}
+.av.b{background:var(--arc)}
+.person .n{font-weight:500}.person .s{font-size:12.5px;color:var(--muted)}
+.person .late{color:var(--ember)}
+.split{display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start}
+
+/* Kanban */
+.kan{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.kan .col{border:1px solid var(--line);background:var(--panel);min-height:220px}
+.kan .col h4{margin:0;padding:9px 12px;border-bottom:1px solid var(--line);font:500 13px "Chakra Petch";color:var(--muted);display:flex}
+.kan .col h4 span{margin-left:auto}
+.kan .card{margin:8px;padding:9px 10px;border:1px solid rgba(255,138,31,.12);background:var(--panel-2);font-size:13.5px}
+.kan .card .s{font-size:12px;color:var(--muted)}
+
+/* Agent panel */
+.agent{border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.agent header{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-bottom:1px solid var(--line)}
+.agent header .disp{font-size:14px;color:var(--flare)}
+.agent header .sp{flex:1}
+.agent .mini{height:170px;position:relative;border-bottom:1px solid var(--line)}
+.agent .bars{position:absolute;left:0;right:0;bottom:6px;height:22px;width:100%}
+.thread{flex:1;overflow:auto;padding:14px;display:grid;gap:12px;align-content:start}
+.msg{font-size:14px;max-width:92%}
+.msg.me{justify-self:end;background:rgba(255,138,31,.1);border:1px solid var(--line-2);padding:8px 11px}
+.msg.ai{color:#dfe9f2;border-left:2px solid var(--arc);padding:2px 0 2px 11px}
+.msg .who{font:500 11.5px "Chakra Petch";color:var(--arc);display:block;margin-bottom:2px}
+.msg.ai .job{margin-top:8px;border:1px solid var(--arc-line);padding:8px 10px;font-size:13px;background:rgba(63,169,255,.05)}
+.composer{margin:10px;border:1px solid var(--line-2);background:var(--panel-2)}
+.composer textarea{width:100%;min-height:64px;resize:none;background:none;border:0;color:var(--bone);font:14px Barlow;padding:10px 12px;outline:none}
+.composer .bar{display:flex;align-items:center;gap:8px;padding:6px 8px;border-top:1px solid var(--line)}
+.composer select{background:var(--panel);color:var(--ice);border:1px solid var(--arc-line);font:12.5px "Chakra Petch";padding:4px 6px}
+.composer .sp{flex:1}
+.mic{width:32px;height:32px;padding:0;display:grid;place-items:center;border-radius:50%}
+.mic[aria-pressed="true"]{background:var(--arc);color:var(--void);border-color:var(--arc);box-shadow:0 0 14px var(--arc)}
+.mic svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8}
+
+/* Modal */
+dialog{background:var(--panel);color:var(--bone);border:1px solid var(--line-2);padding:0;width:min(440px,92vw)}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+dialog header{padding:14px 18px;border-bottom:1px solid var(--line);font:500 15px "Chakra Petch";color:var(--flare)}
+dialog .in{padding:16px 18px;display:grid;gap:12px}
+dialog label{display:grid;gap:6px;font-size:13px;color:var(--muted)}
+dialog input,dialog select{background:var(--panel-2);border:1px solid var(--line-2);color:var(--bone);font:14px Barlow;padding:8px 10px}
+dialog .foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}
+
+@media (max-width:1100px){.body{grid-template-columns:240px 1fr 0}.agent{display:none}.g3{grid-template-columns:1fr 1fr}.split{grid-template-columns:1fr}}
+@media (max-width:760px){.body{grid-template-columns:1fr}.side{display:none}.g2,.g3,.hero,.kan{grid-template-columns:1fr}.span2{grid-column:auto}.page{padding:20px 16px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="titlebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="name">HELIOS</div>
+    <div class="sys"><span><span class="dot"></span>Mac Studio online</span><span>Local model loaded</span><span>Sample data</span><button class="ghost" id="showAgent" style="padding:0 6px">Jarvis panel</button></div>
+  </div>
+  <div class="body" id="body">
+    <aside class="side">
+      <nav class="switch" id="switch" aria-label="Sections"></nav>
+      <h2 id="sectTitle"></h2>
+      <div class="tree" id="tree"></div>
+      <div class="studio">
+        <div style="display:flex;justify-content:space-between"><span>Memory</span><span class="num">171 / 256 GB</span></div>
+        <div class="meter"><b style="width:67%"></b></div>
+        <div style="display:flex;justify-content:space-between"><span>Storage</span><span class="num">1.9 / 4 TB</span></div>
+        <div class="meter"><b style="width:47%"></b></div>
+      </div>
+    </aside>
+
+    <main class="main" id="main"></main>
+
+    <aside class="agent" id="agent">
+      <header><span class="dot"></span><span class="disp">Jarvis</span><span class="sp"></span>
+        <button class="ghost" title="New chat">New</button><button class="ghost" id="hideAgent" title="Hide panel">Hide</button></header>
+      <div class="mini"><canvas id="miniOrb" style="position:absolute;inset:0;width:100%;height:100%"></canvas><canvas class="bars" id="miniBars"></canvas></div>
+      <div class="thread" id="thread">
+        <div class="msg me">What's on today?</div>
+        <div class="msg ai"><span class="who">Jarvis</span>Three meetings, the first at 10:00 with Dr. Reyes. Two emails need replies before noon. Your training plan says 6 easy miles. Marcus's birthday is Friday, and you haven't seen him in five weeks.</div>
+        <div class="msg me">Build a landing page for the print shop, same style as the Etsy listing.</div>
+        <div class="msg ai"><span class="who">Jarvis</span>Started it in Claude Code inside the print shop project. I'll ask before anything gets published.
+          <div class="job">Landing page build · step 4 of 7<div class="prog"><b style="width:58%"></b></div></div></div>
+      </div>
+      <div class="composer">
+        <textarea id="prompt" placeholder="Ask, build, or say “Jarvis”…" aria-label="Message Jarvis"></textarea>
+        <div class="bar">
+          <select aria-label="Model"><option>Auto</option><option>Claude</option><option>Codex</option><option>Local · abliterated</option><option>Local · coder</option></select>
+          <span class="sp"></span>
+          <button class="mic" id="mic" aria-pressed="false" title="Talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <button id="send">Send</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<dialog id="dlg">
+  <header id="dlgTitle">New section</header>
+  <div class="in">
+    <label>Name <input id="dlgName" placeholder="e.g. Reading list"></label>
+    <label id="dlgKindWrap">Starts from <select><option>Blank notes folder</option><option>Tracker (rows and columns)</option><option>Pipeline (columns you drag cards across)</option></select></label>
+    <div class="empty" id="dlgHint">Creates a folder in your vault. It shows up here and in Obsidian.</div>
+  </div>
+  <div class="foot"><button class="ghost" id="dlgCancel">Cancel</button><button id="dlgOk">Create</button></div>
+</dialog>
+
+<script>
+/* ---------- Orb renderer (locked-in design) ---------- */
+const Orbs = [];
+function makeOrb(canvas, barsCanvas, count) {
+  const ctx = canvas.getContext('2d'), btx = barsCanvas && barsCanvas.getContext('2d');
+  const P = [], rnd = Math.random;
+  for (let i = 0; i < count; i++) {
+    const belt = rnd() < 0.38;
+    P.push({lat: belt ? (rnd() - .5) * .45 : Math.asin(rnd() * 2 - 1), lon: rnd() * 6.283,
+      r: .8 + rnd() * .22 + (rnd() < .07 ? rnd() * .28 : 0), len: .012 + Math.pow(rnd(), 3) * .11,
+      along: rnd() < .65, b: rnd(), blue: rnd() < .45, ph: rnd() * 6.283});
+  }
+  const ARCS = Array.from({length: 5}, (_, i) => ({ax: rnd() * 3.14, az: rnd() * 3.14, r: .42 + rnd() * .3, start: rnd() * 6.28, sweep: 1.2 + rnd() * 2.4, speed: (rnd() - .5) * .6, blue: i % 3 === 1}));
+  const CORE = Array.from({length: 7}, () => ({k1: 1 + rnd() * 3, k2: 1 + rnd() * 3, k3: 1 + rnd() * 2, ph: rnd() * 6.28, s: .3 + rnd() * .8}));
+  const o = {canvas, P, ARCS, CORE, ctx, btx, barsCanvas, rot: 0, amp: 0, W: 0, H: 0};
+  Orbs.push(o); return o;
+}
+const ct = Math.cos(.32), st = Math.sin(.32);
+function proj(x, y, z, R, cx, cy) { const y2 = y * ct - z * st, z2 = y * st + z * ct, s = R * 3.2 / (3.2 - z2); return [cx + x * s, cy - y2 * s, z2]; }
+function sph(lat, lon, r) { const c = Math.cos(lat); return [r * c * Math.cos(lon), r * Math.sin(lat), r * c * Math.sin(lon)]; }
+let talking = 0, listening = false;
+function drawOrb(o, t, target) {
+  const c = o.canvas, dpr = Math.min(devicePixelRatio || 1, 2), w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return;
+  if (o.W !== w || o.H !== h) { o.W = w; o.H = h; c.width = w * dpr; c.height = h * dpr; }
+  const ctx = o.ctx; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  o.amp += (target - o.amp) * (target > o.amp ? .35 : .12);
+  const amp = o.amp; o.rot += .0035 + amp * .01;
+  const cx = w / 2, cy = h / 2 - (o.barsCanvas ? 8 : 0), R = Math.min(w, h) * .34;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = 'rgba(255,138,31,.28)'; ctx.lineWidth = 1; const rr = R * 1.22, ro = t * .05;
+  ctx.beginPath(); ctx.arc(cx, cy, rr, ro + 2.4, ro + 4.6); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, rr * 1.04, -ro * 1.6 + .2, -ro * 1.6 + 1.1); ctx.stroke();
+  for (const p of o.P) {
+    const r = p.r * (1 + amp * .13 * Math.sin(t * 7 + p.ph) + amp * .05), lon = p.lon + o.rot * (.8 + p.b * .4);
+    const a = sph(p.lat, lon, r), b = p.along ? sph(p.lat, lon + p.len, r) : sph(p.lat + p.len, lon, r);
+    const A = proj(...a, R, cx, cy), B = proj(...b, R, cx, cy);
+    const depth = Math.pow((A[2] / 1.1 + 1) / 2, 1.6), limb = Math.max(0, 1 - Math.abs(A[2]) / 1.05);
+    const al = Math.min(1, (.06 + .55 * depth + .75 * limb * limb) * (.55 + p.b * .45) * (1 + amp * .6));
+    ctx.strokeStyle = `hsla(${p.blue ? 200 + p.b * 14 : 22 + p.b * 16},100%,${52 + p.b * 22 + amp * 10}%,${al})`;
+    ctx.lineWidth = (.7 + p.b * 1.6 * Math.max(depth, limb)) * (R < 80 ? .7 : 1);
+    ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+  }
+  for (const arc of o.ARCS) {
+    const ca = Math.cos(arc.ax), sa = Math.sin(arc.ax), cz = Math.cos(arc.az + t * arc.speed), sz = Math.sin(arc.az + t * arc.speed);
+    ctx.strokeStyle = arc.blue ? `rgba(120,200,255,${.35 + amp * .4})` : `rgba(255,170,70,${.4 + amp * .4})`; ctx.lineWidth = 1.2; ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const th = arc.start + o.rot * 1.5 + arc.sweep * i / 48, r = arc.r * (1 + amp * .1);
+      let x = Math.cos(th) * r, y = Math.sin(th) * r, z = 0; [y, z] = [y * ca, y * sa]; [x, y] = [x * cz - y * sz, x * sz + y * cz];
+      const Q = proj(x, y, z, R, cx, cy); i ? ctx.lineTo(Q[0], Q[1]) : ctx.moveTo(Q[0], Q[1]);
+    }
+    ctx.stroke();
+  }
+  const cr = R * (.11 + amp * .07), g = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr * 1.8);
+  g.addColorStop(0, 'rgba(255,252,240,1)'); g.addColorStop(.25, 'rgba(255,190,80,.85)'); g.addColorStop(1, 'rgba(255,120,20,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, cr * 1.8, 0, 6.283); ctx.fill();
+  ctx.lineWidth = 1.1;
+  for (const k of o.CORE) {
+    ctx.strokeStyle = `rgba(255,${215 + Math.round(k.s * 40)},${150 + Math.round(k.s * 60)},${.7 + amp * .3})`; ctx.beginPath();
+    for (let i = 0; i <= 80; i++) { const a = i / 80 * 6.283, tt = t * k.s, z = Math.cos(a * k.k3 + tt) * .3;
+      const px = cx + Math.sin(a * k.k1 + tt + k.ph) * cr * (1 + z), py = cy + Math.sin(a * k.k2 + tt * 1.3) * cr * .8 * (1 + z); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+    ctx.stroke();
+  }
+  if (o.btx) {
+    const bc = o.barsCanvas, bw0 = bc.clientWidth, bh0 = bc.clientHeight;
+    if (bc.width !== bw0 * dpr) { bc.width = bw0 * dpr; bc.height = bh0 * dpr; }
+    const b = o.btx; b.setTransform(dpr, 0, 0, dpr, 0, 0); b.clearRect(0, 0, bw0, bh0);
+    const n = 40, gap = 3, bw = Math.min(5, (bw0 * .7 - gap * (n - 1)) / n), x0 = (bw0 - n * (bw + gap)) / 2;
+    for (let i = 0; i < n; i++) {
+      const fc = Math.abs(i - (n - 1) / 2) / (n / 2), env = Math.pow(1 - fc, 1.4), wob = .5 + .5 * Math.sin(t * (6 + i % 7) + i * 1.7);
+      const bh = Math.max(2, Math.min(bh0, bh0 * (.06 + amp * env * 1.5 * (.35 + .65 * wob))));
+      b.fillStyle = fc > .55 ? `rgba(90,180,255,${.35 + env * .6})` : `rgba(255,${140 + Math.round(env * 70)},40,${.35 + env * .6})`;
+      b.fillRect(x0 + i * (bw + gap), (bh0 - bh) / 2, bw, bh);
+    }
+  }
+}
+function loop(ms) {
+  const t = ms / 1000;
+  let target = .04 + .03 * Math.sin(t * 1.3);
+  if (talking > t || listening) target = Math.max(0, .55 + .35 * Math.sin(t * 9.1) * Math.sin(t * 3.3) + .25 * Math.sin(t * 17.7) - (Math.sin(t * .9) > .85 ? .6 : 0));
+  for (let i = Orbs.length - 1; i >= 0; i--) { if (!Orbs[i].canvas.isConnected) { Orbs.splice(i, 1); continue; } drawOrb(Orbs[i], t, target); }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- Data (sample) ---------- */
+const ICONS = {
+  command: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg>',
+  briefing: '<svg viewBox="0 0 24 24"><path d="M3 18h18M6 18a6 6 0 0 1 12 0M12 5v3M4.5 9.5l2 2M19.5 9.5l-2 2"/></svg>',
+  pillars: '<svg viewBox="0 0 24 24"><path d="M3 21h18M4 7l8-4 8 4M6 9v10M10 9v10M14 9v10M18 9v10"/></svg>',
+  projects: '<svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>',
+  add: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>'
+};
+const SECTIONS = [
+  {id: 'command', label: 'Command center', tree: [
+    {id: 'overview', label: 'Overview'}, {id: 'jobs', label: 'Jobs', count: '2 running', ai: 1},
+    {id: 'tools', label: 'Tool hub', count: '3 out of sync'}, {id: 'models', label: 'Local models'}, {id: 'knowledge', label: 'Offline knowledge'},
+    {grp: 'Recent chats'}, {id: 'chat1', label: 'Print shop landing page'}, {id: 'chat2', label: 'Internship research'}, {id: 'chat3', label: 'Triathlon base plan'}]},
+  {id: 'briefing', label: 'Briefings', tree: [
+    {id: 'today', label: 'Today'}, {id: 'week', label: 'This week'}, {id: 'year', label: '2026 so far'},
+    {grp: 'Past briefings'}, {id: 'b19', label: 'Mon, Oct 19'}, {id: 'b18', label: 'Sun, Oct 18'}, {id: 'b17', label: 'Sat, Oct 17'}]},
+  {id: 'pillars', label: 'Pillars', tree: [
+    {id: 'professional', label: 'Professional', kids: ['Career', 'Academic', 'Clubs', 'Research', 'Personal projects']},
+    {id: 'social', label: 'Social', kids: ['Friendship', 'Family', 'Professional network', 'Mentorship']},
+    {id: 'romantic', label: 'Romantic', kids: ['Alex']},
+    {id: 'financial', label: 'Financial', kids: ['Credit cards', 'HYSA', 'Checking', 'Brokerage', 'Retirement']},
+    {id: 'wellness', label: 'Wellness', kids: ['Health', 'Fitness', 'Appearance', 'Mental']},
+    {id: 'new-pillar', label: '+ New pillar', newp: 1}]},
+  {id: 'projects', label: 'Projects and hustles', tree: [
+    {grp: 'Active'}, {id: 'p-helios', label: 'Helios', count: '4'}, {id: 'p-print', label: 'Print shop', count: '7'}, {id: 'p-yt', label: 'Running channel', count: '2'},
+    {grp: 'Past'}, {id: 'p-resale', label: 'Sneaker resale'}, {id: 'p-tutor', label: 'Calc tutoring'},
+    {id: 'new-project', label: '+ New project', newp: 1}]}
+];
+const PEOPLE = [
+  {n: 'Marcus Lee', g: ['College', 'Gym crew'], last: '5 weeks ago', late: 1, bday: 'Fri, Oct 23', talk: ['Started a new job at a fintech startup in Austin', 'Training for his first half marathon', 'Ask how the move went'], init: 'ML'},
+  {n: 'Priya Shah', g: ['College'], last: '1 week ago', bday: 'Mar 2', talk: ['Applying to PhD programs this cycle', 'Got into pottery'], init: 'PS'},
+  {n: 'Jordan Ellis', g: ['Hometown'], last: '3 months ago', late: 1, bday: 'Jan 14', talk: ['Engaged in August', 'Works at the family restaurant'], init: 'JE'},
+  {n: 'Sam Ortiz', g: ['Gym crew'], last: '4 days ago', bday: 'Jul 30', talk: ['Doing a cut for a meet in December'], init: 'SO'},
+  {n: 'Taylor Kim', g: ['Research lab'], last: '2 days ago', bday: 'Nov 9', talk: ['Co-author on the poster', 'Loves bouldering'], init: 'TK'},
+  {n: 'Mom', g: ['Family'], last: 'Yesterday', bday: 'May 5', talk: ['Kitchen remodel', 'Thanksgiving plans'], init: 'M'},
+  {n: 'Dr. Ana Reyes', g: ['Mentorship', 'Research lab'], last: 'Today, 10:00', bday: '', talk: ['Paper draft due Nov 15', 'Recommendation letter'], init: 'AR', b: 1},
+  {n: 'Chris Novak', g: ['Professional network'], last: '6 weeks ago', late: 1, bday: '', talk: ['Recruiter at a quant firm', 'Said to follow up in October'], init: 'CN', b: 1}
+];
+const GROUPS = ['All', 'College', 'Hometown', 'Gym crew', 'Research lab', 'Family', 'Mentorship', 'Professional network'];
+
+/* ---------- State + render ---------- */
+const state = {section: 'command', page: 'overview', group: 'All', person: 0};
+const lastPage = {command: 'overview', briefing: 'today', pillars: 'social:Friendship', projects: 'p-print'};
+const $ = s => document.querySelector(s);
+
+function renderSwitch() {
+  $('#switch').innerHTML = SECTIONS.map(s => `<button title="${s.label}" aria-label="${s.label}" aria-current="${s.id === state.section}" data-sec="${s.id}">${ICONS[s.id] || ICONS.pillars}</button>`).join('')
+    + `<button class="add" title="Add a section" aria-label="Add a section" data-add="1">${ICONS.add}</button>`;
+}
+function renderTree() {
+  const s = SECTIONS.find(x => x.id === state.section);
+  $('#sectTitle').textContent = s.label;
+  $('#tree').innerHTML = (s.tree || []).map(it => {
+    if (it.grp) return `<div class="grp">${it.grp}</div>`;
+    if (it.newp) return `<a class="new" data-new="${it.id}">${it.label}</a>`;
+    let h = `<a data-page="${it.id}" class="${state.page === it.id ? 'sel' : ''}">${it.label}${it.count ? `<span class="count ${it.ai ? 'ai' : ''}">${it.count}</span>` : ''}</a>`;
+    if (it.kids) h += it.kids.map(k => { const pid = it.id + ':' + k; return `<a class="child ${state.page === pid ? 'sel' : ''}" data-page="${pid}">${k}</a>`; }).join('');
+    return h;
+  }).join('') || '<div class="empty" style="padding:10px">Nothing here yet. Ask Jarvis to set this section up, or add notes in its vault folder.</div>';
+}
+function render() {
+  renderSwitch(); renderTree();
+  const v = VIEWS[state.page] || VIEWS[state.page.split(':')[0]] || VIEWS.generic;
+  $('#main').innerHTML = `<div class="page">${v()}</div>`;
+  $('#main').scrollTop = 0;
+  const big = $('#bigOrb'); if (big) makeOrb(big, $('#bigBars'), 2600);
+}
+
+const head = (title, sub, actions = '') => `<div class="page-head"><div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div><div class="actions">${actions}</div></div>`;
+const panel = (title, meta, body, cls = '') => `<section class="hud ${cls}"><header><h3>${title}</h3>${meta ? `<span class="meta">${meta}</span>` : ''}</header><div class="in">${body}</div></section>`;
+function spark(seed, up = true, w = 120, h = 30) {
+  let v = 50, pts = []; for (let i = 0; i < 30; i++) { v += Math.sin(seed * 13 + i * 1.7) * 5 + (up ? .8 : -.8); pts.push(v); }
+  const mn = Math.min(...pts), mx = Math.max(...pts);
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline fill="none" stroke="${up ? '#3fa9ff' : '#ff8a1f'}" stroke-width="1.5" points="${pts.map((p, i) => `${i * w / 29},${h - 2 - (p - mn) / (mx - mn || 1) * (h - 4)}`).join(' ')}"/></svg>`;
+}
+const checks = items => items.map(([t, d]) => `<label class="check ${d ? 'done' : ''}"><input type="checkbox" ${d ? 'checked' : ''} onchange="this.parentElement.classList.toggle('done',this.checked)"><span>${t}</span></label>`).join('');
+
+const VIEWS = {
+  overview: () => `
+    <div class="hero">
+      <div class="orbwrap"><canvas id="bigOrb" style="position:absolute;inset:0;width:100%;height:100%"></canvas><canvas id="bigBars" style="position:absolute;left:0;right:0;bottom:2%;height:34px;width:100%"></canvas></div>
+      <div>
+        <h1>Good morning, Daniel</h1>
+        <p>Two jobs are running and one needs your approval. Your briefing is ready, and 3 of your tools have settings that don't match the hub.</p>
+        <div style="display:flex;gap:8px;margin-bottom:18px"><button onclick="go('briefing','today')">Open today's briefing</button><button class="ai" onclick="go('command','jobs')">Review jobs</button></div>
+        <div class="stats"><div><b class="num">2</b><span>jobs running</span></div><div><b class="num">1</b><span>needs approval</span></div><div><b class="num">14</b><span>done this week</span></div></div>
+      </div>
+    </div>
+    <div class="grid g2">${panel('Running now', 'Live', jobsList(true))}${panel('Waiting on you', '', approvals())}</div>`,
+  jobs: () => head('Jobs', 'Everything Jarvis is doing or has done, across every tool') + panel('All jobs', '6 this week', jobsList(false)),
+  tools: () => head('Tool hub', 'One list of skills and MCP servers, synced to each coding tool', '<button>Import from tools</button><button class="ai">Sync all</button>') + panel('Inventory', 'Blue: installed. Orange: different from the hub. Grey: missing.', `
+    <table><thead><tr><th>Name</th><th>Kind</th>${['Claude Code', 'Codex', 'Cursor', 'Antigravity', 'OpenCode'].map(t => `<th class="c">${t}</th>`).join('')}</tr></thead><tbody>
+    ${[['Obsidian vault', 'MCP', 'yyyyy'], ['GitHub', 'MCP', 'yyyon'], ['Google Calendar', 'MCP', 'yynny'], ['Browser control', 'MCP', 'yynyn'], ['Resume tailor', 'Skill', 'yynnn'], ['Brainstorming', 'Skill', 'yoynn'], ['House style (AGENTS.md)', 'Instructions', 'yyyyo']]
+      .map(([n, k, s]) => `<tr><td>${n}</td><td><span class="pill mute">${k}</span></td>${[...s].map(c => `<td class="c ${c === 'y' ? 'yes' : c === 'o' ? 'old' : 'no'}">${c === 'y' ? '●' : c === 'o' ? '◐' : '○'}</td>`).join('')}</tr>`).join('')}
+    </tbody></table>`),
+  models: () => head('Local models', 'Running on the Mac Studio', '<button>Browse Hugging Face</button>') + panel('Installed', '', [
+      ['General · abliterated 235B MoE', 'Chat and reasoning. Default when offline.', 'Loaded', 1], ['Coder 80B', 'Code jobs when Claude and Codex are unavailable.', 'Ready'], ['Whisper large', 'Speech to text', 'Ready'], ['Voice', 'Text to speech for Jarvis', 'Ready']]
+      .map(([n, d, s, on]) => `<div class="row"><div class="grow"><div class="t">${n}</div><div class="s">${d}</div></div><span class="pill ${on ? 'ai' : 'mute'}">${s}</span></div>`).join('')),
+  knowledge: () => head('Offline knowledge', 'Searchable by Jarvis with no internet', '<button>Add library</button>') + panel('Libraries', '312 GB total', [
+      ['Wikipedia (English, with images)', '102 GB', 'Sep 2026'], ['Stack Overflow', '74 GB', 'Aug 2026'], ['WikiMed', '4 GB', 'Sep 2026'], ['Project Gutenberg', '68 GB', 'Jul 2026'], ['DevDocs (Python, MDN, React…)', '3 GB', 'Oct 2026'], ['OpenStreetMap, North America', '58 GB', 'Jun 2026'], ['arXiv abstracts', '3 GB', 'Oct 2026']]
+      .map(([n, s, d]) => `<div class="row"><div class="grow"><div class="t">${n}</div><div class="s">Updated ${d}</div></div><span class="num s">${s}</span></div>`).join('')),
+
+  today: () => head('Tuesday, October 20', 'Written at 5:30 AM by Jarvis', '<button class="ai">Read it to me</button>') + `<div class="grid g3">
+    ${panel('Email to act on', '5 of 31 unread', [['Dr. Ana Reyes', 'Send the revised abstract before Thursday', 1], ['Chase', 'Sapphire statement is ready, $1,284.17 due Nov 3'], ['Chris Novak', 'Asked for times to chat next week', 1], ['Housing office', 'Renewal form due Oct 30'], ['Strava', 'Club challenge invite']]
+      .map(([f, a, ai]) => `<div class="row"><div class="grow"><div class="t">${a}</div><div class="s">${f}</div></div>${ai ? '<button class="ai">Draft reply</button>' : '<button class="ghost">Done</button>'}</div>`).join(''), 'span2')}
+    ${panel('Calendar', '3 events', [['10:00', 'Research sync with Dr. Reyes', 'Lab 214'], ['13:30', 'Career fair prep', 'Zoom'], ['18:00', 'Easy run, 6 mi', 'River loop']]
+      .map(([t, n, w]) => `<div class="row"><span class="num" style="color:var(--flare);width:44px">${t}</span><div class="grow"><div class="t">${n}</div><div class="s">${w}</div></div></div>`).join(''))}
+    ${panel('Markets', 'Close, Oct 19', [['S&P 500', '6,812.40', '+0.42%', 1, 1], ['Nasdaq', '22,915.06', '+0.71%', 1, 2], ['Gold', '$4,212.30/oz', '-0.35%', 0, 3], ['Your brokerage', '$18,430', '+1.10%', 1, 4]]
+      .map(([n, v, c, up, s]) => `<div class="row"><div class="grow"><div class="t">${n}</div><div class="s num">${v} <span class="${up ? 'up' : 'down'}">${c}</span></div></div>${spark(s, up, 90, 26)}</div>`).join(''))}
+    ${panel('Politics and world', 'Summarized', ['Budget talks stall ahead of the November deadline. What each side wants, in two lines.', 'The Fed meets next week. Markets expect rates to stay where they are.', 'Trade talks resume. Tariff changes could affect electronics prices.']
+      .map(t => `<div class="row"><div class="grow t">${t}</div></div>`).join(''))}
+    ${panel('Today for you', 'Wellness', checks([['6 mile easy run, zone 2', 0], ['Creatine, vitamin D, magnesium', 1], ['3 liters of water', 0], ['In bed by 11:15', 0]]))}
+    ${panel('Reach out', 'Social', PEOPLE.filter(p => p.late).map(p => `<div class="row"><div class="av" style="width:30px;height:30px;font-size:12px">${p.init}</div><div class="grow"><div class="t">${p.n}</div><div class="s">Last seen ${p.last}${p.bday && p.n === 'Marcus Lee' ? '. Birthday Friday' : ''}</div></div><button class="ai">Draft text</button></div>`).join(''), 'span3')}
+  </div>`,
+  week: () => head('Week of October 19', 'Weekly review') + `<div class="grid g3">${panel('Training', '24 of 32 mi', `<div class="disp num" style="font-size:30px;color:var(--flare)">75%</div><div class="prog"><b style="width:75%;background:var(--ember);box-shadow:none"></b></div>`)}${panel('Money', 'Spent this week', `<div class="disp num" style="font-size:30px;color:var(--flare)">$412</div><div class="s" style="color:var(--muted)">$88 under your weekly plan</div>`)}${panel('People', 'Hangouts', `<div class="disp num" style="font-size:30px;color:var(--flare)">3</div><div class="s" style="color:var(--muted)">Sam, Taylor, Mom</div>`)}${panel('Wins and misses', '', checks([['Submitted 4 applications', 1], ['Finished poster draft', 1], ['Skin routine 5 of 7 nights', 0], ['Read 2 chapters', 0]]), 'span3')}</div>`,
+  year: () => head('2026 so far', 'Yearly goals') + panel('Goals', '', [['Run a marathon under 3:45', 'Race on Dec 6. Long run is at 18 mi.', 72], ['Land a summer internship', '22 applications, 3 interviews', 40], ['Save $15,000', '$11,240 saved', 75], ['See every close friend at least monthly', '6 of 9 friends this month', 66]]
+    .map(([g, s, p]) => `<div class="row"><div class="grow"><div class="t">${g}</div><div class="s">${s}</div><div class="prog" style="max-width:420px"><b style="width:${p}%;background:var(--ember);box-shadow:none"></b></div></div><span class="num" style="color:var(--flare)">${p}%</span></div>`).join('')),
+
+  social: () => {
+    const shown = PEOPLE.filter(p => state.group === 'All' || p.g.includes(state.group)), p = PEOPLE[state.person];
+    return head('Social', 'Everyone in your life, and what to talk about', '<button>Add person</button><button>New group</button>') + `
+    <div class="chips">${GROUPS.map(g => `<button aria-pressed="${state.group === g}" onclick="state.group='${g}';render()">${g}</button>`).join('')}</div>
+    <div class="split"><div class="people">${shown.map(x => { const i = PEOPLE.indexOf(x); return `<button class="person ${i === state.person ? 'sel' : ''}" onclick="state.person=${i};render()"><span class="av ${x.b ? 'b' : ''}">${x.init}</span><span class="n">${x.n}</span><span class="s ${x.late ? 'late' : ''}">Seen ${x.last}</span></button>`; }).join('')}</div>
+    ${panel(p.n, p.g.join(', '), `
+      <div class="row"><div class="grow"><div class="s">Last hangout</div><div class="t">${p.last}</div></div>${p.bday ? `<div><div class="s">Birthday</div><div class="t">${p.bday}</div></div>` : ''}</div>
+      <div class="s" style="color:var(--muted);margin-top:10px">Things to bring up</div>
+      <ul style="margin:6px 0 14px;padding-left:18px">${p.talk.map(t => `<li>${t}</li>`).join('')}</ul>
+      <div style="display:flex;gap:8px"><button>Log a hangout</button><button class="ai">Plan something</button></div>`)}</div>`;
+  },
+  romantic: () => head('Alex', 'Together since June 2024') + `<div class="grid g2">
+    ${panel('Coming up', '', [['Nov 2', 'Alex\'s sister\'s birthday dinner'], ['Dec 14', 'Two and a half years'], ['Dec 20', 'Flight home together']].map(([d, t]) => `<div class="row"><span class="num" style="color:var(--flare);width:56px">${d}</span><div class="grow t">${t}</div></div>`).join(''))}
+    ${panel('Date ideas', 'Jarvis suggests from what Alex likes', checks([['Pottery class downtown (Alex mentioned it twice)', 0], ['Sunrise hike at the state park', 0], ['Try the new ramen place', 1]]))}
+    ${panel('Gift ideas', '', '<ul style="margin:0;padding-left:18px"><li>Film camera, Olympus XA</li><li>That candle from the Portland trip</li></ul>')}
+    ${panel('Remember', '', '<ul style="margin:0;padding-left:18px"><li>Hates surprises at work</li><li>Coffee: oat flat white</li><li>Big presentation Nov 12. Check in after.</li></ul>')}</div>`,
+  financial: () => head('Financial', 'Balances as of this morning', '<button>Update balances</button>') + `<div class="grid g3" style="margin-bottom:16px">
+    ${[['Net worth', '$42,180', '+$1,940 this month'], ['Cash', '$14,620', 'HYSA and checking'], ['Card balances', '$1,962', '2 payments due soon']].map(([a, b, c]) => panel(a, '', `<div class="disp num" style="font-size:28px;color:var(--flare)">${b}</div><div style="color:var(--muted);font-size:13px">${c}</div>`)).join('')}</div>
+    ${panel('Accounts', '7 accounts', `<table><thead><tr><th>Account</th><th>Type</th><th>Balance</th><th>Note</th></tr></thead><tbody>${[
+      ['Sapphire Preferred ••4412', 'Credit card', '$1,284.17', 'Due Nov 3. $95 annual fee in Feb'], ['Amex Gold ••1007', 'Credit card', '$678.40', 'Due Nov 9'], ['Ally HYSA', 'Savings', '$11,240.00', '4.10% APY'], ['Checking ••2290', 'Checking', '$3,380.55', ''], ['Fidelity brokerage', 'Brokerage', '$18,430.12', '+1.1% yesterday'], ['Roth IRA', 'Retirement', '$9,870.33', '$4,200 of $7,000 contributed'], ['401(k)', 'Retirement', '$600.00', 'From summer internship']]
+      .map(r => `<tr><td>${r[0]}</td><td><span class="pill mute">${r[1]}</span></td><td class="num">${r[2]}</td><td style="color:var(--muted)">${r[3]}</td></tr>`).join('')}</tbody></table>`)}`,
+  wellness: () => head('Wellness', 'Health, training, routines and intake') + `<div class="grid g3">
+    ${panel('Sleep', 'Last 7 nights', `<div style="display:flex;align-items:flex-end;gap:8px;height:90px">${[7.1, 6.4, 7.8, 8.2, 6.9, 7.5, 7.0].map((h, i) => `<div style="flex:1;display:grid;gap:4px;justify-items:center"><div style="width:100%;height:${h * 10}px;background:${h < 7 ? 'var(--ember)' : 'var(--arc)'};opacity:.8"></div><span class="num" style="font-size:11px;color:var(--muted)">${h}</span></div>`).join('')}</div>`)}
+    ${panel('Training', 'Marathon in 47 days', [['Tue', 'Easy 6 mi'], ['Wed', 'Swim 2,000 yd'], ['Thu', 'Tempo 8 mi'], ['Sat', 'Long run 19 mi']].map(([d, t]) => `<div class="row"><span class="num" style="color:var(--flare);width:36px">${d}</span><div class="grow t">${t}</div></div>`).join(''))}
+    ${panel('Daily intake', 'Today', checks([['Creatine 5 g', 1], ['Vitamin D 2,000 IU', 1], ['Magnesium glycinate', 0], ['Fish oil', 0], ['Protein 160 g', 0]]))}
+    ${panel('Morning routine', 'Appearance', checks([['Cleanser (CeraVe foaming)', 1], ['Vitamin C serum', 1], ['Moisturizer + SPF 50', 0], ['Floss and brush', 1]]))}
+    ${panel('Night routine', 'Appearance', checks([['Shower: body wash, conditioner', 0], ['Retinol (Mon, Wed, Fri)', 0], ['Lotion', 0], ['Mouthwash', 0]]))}
+    ${panel('Products', 'Running low', [['SPF 50', 'About a week left'], ['Creatine', '9 servings left']].map(([n, s]) => `<div class="row"><div class="grow"><div class="t">${n}</div><div class="s">${s}</div></div><button class="ai">Reorder</button></div>`).join(''))}</div>`,
+  professional: () => head('Professional', 'Career, academics, research and applications', '<button>Resume versions</button><button class="ai">Tailor resume</button>') + `
+    <div class="kan">${[['Saved', [['Jane Street', 'SWE intern'], ['Stripe', 'Infra intern']]], ['Applied', [['Two Sigma', 'Quant research intern, Oct 12'], ['Google', 'STEP, Oct 3'], ['Citadel', 'SWE intern, Sep 28']]], ['Interviewing', [['Ramp', 'Round 2 on Oct 27'], ['Palantir', 'Phone screen done']]], ['Offer', []]]
+      .map(([c, cards]) => `<div class="col"><h4>${c}<span class="num">${cards.length}</span></h4>${cards.map(([a, b]) => `<div class="card">${a}<div class="s">${b}</div></div>`).join('') || '<div class="empty" style="padding:10px 12px">Nothing yet</div>'}</div>`).join('')}</div>`,
+  projects: () => VIEWS['p-print'](),
+  'p-print': () => head('Print shop', 'Active side hustle. Etsy store for minimalist trail-map prints', '<button>Open folder</button><button class="ai">Hand to Jarvis</button>') + `<div class="grid g3">
+    ${panel('This month', '', `<div class="disp num" style="font-size:28px;color:var(--flare)">$640</div><div style="color:var(--muted);font-size:13px">23 orders, up 30% from September</div>`)}
+    ${panel('Next steps', '', checks([['Landing page (Jarvis is building it)', 0], ['Photograph the 3 new prints', 0], ['Order sample frames', 1]]), 'span2')}
+    ${panel('Agent jobs', '', jobsList(false).split('</div></div>').slice(0, 2).join('</div></div>') + '</div></div>', 'span2')}
+    ${panel('Notes', 'from the vault', '<p style="margin:0;color:#cfc4b4">Best sellers are the national park series. Try a holiday bundle in November. Shipping supplies cost more than expected, so compare two suppliers.</p>')}</div>`,
+  'p-helios': () => head('Helios', 'This app') + panel('Build order', '', checks([['Brain, vault and app shell', 0], ['Local AI and offline knowledge', 0], ['Morning briefing', 0], ['Social pillar', 0], ['Agent jobs and tool hub', 0], ['Other pillars and projects', 0], ['Voice', 0]])),
+  generic: () => { const nm = state.page.includes(':') ? state.page.split(':')[1] : (state.page.startsWith('p-') ? 'Project' : state.page);
+    return head(nm[0].toUpperCase() + nm.slice(1), 'Notes in this vault folder') + `<div class="grid g2">${panel('Notes', '', '<div class="empty">No notes here yet. Write one, or ask Jarvis to pull in what it knows.</div><div style="margin-top:12px;display:flex;gap:8px"><button>New note</button><button class="ai">Ask Jarvis to set this up</button></div>')}${panel('Recent activity', '', '<div class="empty">Activity from Jarvis and your edits shows up here.</div>')}</div>`; }
+};
+['b19', 'b18', 'b17'].forEach(k => VIEWS[k] = VIEWS.today);
+['chat1', 'chat2', 'chat3'].forEach(k => VIEWS[k] = VIEWS.jobs);
+VIEWS['social'] = VIEWS.social;
+for (const k of ['Friendship', 'Family', 'Professional network', 'Mentorship']) VIEWS['social:' + k] = () => { const map = {Friendship: 'All', Family: 'Family', 'Professional network': 'Professional network', Mentorship: 'Mentorship'}; if (state._sub !== k) { state._sub = k; state.group = map[k]; } return VIEWS.social(); };
+VIEWS['romantic:Alex'] = VIEWS.romantic;
+for (const k of ['Credit cards', 'HYSA', 'Checking', 'Brokerage', 'Retirement']) VIEWS['financial:' + k] = VIEWS.financial;
+for (const k of ['Health', 'Fitness', 'Appearance', 'Mental']) VIEWS['wellness:' + k] = VIEWS.wellness;
+VIEWS['professional:Career'] = VIEWS.professional;
+
+function jobsList(runningOnly) {
+  const J = [
+    ['Build print shop landing page', 'Claude Code, in Print shop', 'Running', 58],
+    ['Research Q4 internship openings', 'Codex', 'Running', 30],
+    ['Sync MCP servers to 5 tools', 'Tool hub', 'Done'],
+    ['Summarize 31 unread emails', 'Local model', 'Done'],
+    ['Write this morning\'s briefing', 'Local model + web', 'Done']];
+  return J.filter(j => !runningOnly || j[2] === 'Running').map(([n, w, s, p]) => `<div class="row"><div class="grow"><div class="t">${n}</div><div class="s">${w}</div>${p ? `<div class="prog"><b style="width:${p}%"></b></div>` : ''}</div><span class="pill ${s === 'Running' ? 'ai' : 'mute'}">${s}</span></div>`).join('');
+}
+function approvals() {
+  return `<div class="row"><div class="grow"><div class="t">Send 3 internship applications</div><div class="s">Codex filled them out from your resume. Review before they go.</div></div><button class="ai">Review</button></div>
+  <div class="row"><div class="grow"><div class="t">Install a new MCP server in Cursor</div><div class="s">Google Calendar, from the hub</div></div><button>Approve</button></div>`;
+}
+
+/* ---------- Navigation ---------- */
+function go(sec, page) { lastPage[state.section] = state.page; state.section = sec; state.page = page || lastPage[sec]; render(); }
+$('#switch').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.add) return openDlg('New section', 'Adds an icon up here, with its own folder in your vault.');
+  go(b.dataset.sec);
+});
+$('#tree').addEventListener('click', e => {
+  const a = e.target.closest('a'); if (!a) return;
+  if (a.dataset.new) return openDlg(a.dataset.new === 'new-pillar' ? 'New pillar' : 'New project', a.dataset.new === 'new-pillar' ? 'Creates a pillar folder in your vault. Add sub-areas to it any time.' : 'Creates a project folder with a status, next steps and notes.');
+  state.page = a.dataset.page; render();
+});
+const dlg = $('#dlg');
+function openDlg(title, hint) { $('#dlgTitle').textContent = title; $('#dlgHint').textContent = hint; $('#dlgName').value = ''; dlg.showModal(); }
+$('#dlgCancel').onclick = () => dlg.close();
+$('#dlgOk').onclick = () => {
+  const name = $('#dlgName').value.trim() || 'Untitled', t = $('#dlgTitle').textContent;
+  if (t === 'New section') { const id = 'custom' + Date.now(); SECTIONS.push({id, label: name, tree: []}); state.section = id; state.page = id; }
+  else if (t === 'New pillar') { const s = SECTIONS[2], id = name.toLowerCase().replace(/\W+/g, '-'); s.tree.splice(s.tree.length - 1, 0, {id, label: name, kids: []}); state.page = id; }
+  else { const s = SECTIONS[3], id = 'p-' + Date.now(); s.tree.splice(4, 0, {id, label: name, count: '0'}); state.page = id; }
+  dlg.close(); render();
+};
+
+/* ---------- Jarvis panel ---------- */
+makeOrb($('#miniOrb'), $('#miniBars'), 1100);
+function say(text) {
+  const th = $('#thread'), m = document.createElement('div'); m.className = 'msg ai'; m.innerHTML = '<span class="who">Jarvis</span>'; th.appendChild(m);
+  let i = 0; talking = performance.now() / 1000 + text.length * .03 + .5;
+  const tick = () => { m.innerHTML = '<span class="who">Jarvis</span>' + text.slice(0, i += 2); th.scrollTop = th.scrollHeight; if (i < text.length) setTimeout(tick, 30); };
+  tick();
+}
+function send() {
+  const v = $('#prompt').value.trim(); if (!v) return;
+  const m = document.createElement('div'); m.className = 'msg me'; m.textContent = v; $('#thread').appendChild(m); $('#prompt').value = '';
+  setTimeout(() => say('On it. In the real app I\'d route this to the right tool, show it as a job, and ping your phone when it\'s done.'), 400);
+}
+$('#send').onclick = send;
+$('#prompt').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+$('#mic').onclick = () => { listening = !listening; $('#mic').setAttribute('aria-pressed', listening); };
+$('#hideAgent').onclick = $('#showAgent').onclick = () => $('#body').classList.toggle('no-agent');
+
+render();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

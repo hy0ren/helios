@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "helios-prototype",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "4747", "--bind", "127.0.0.1", "--directory", ".superpowers/brainstorm/33920-1792503359/build/dist"],
+      "port": 4747
+    }
+  ]
+}

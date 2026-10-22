@@ -1,0 +1,183 @@
+# Helios: master design
+
+Status: **approved by Daniel** (Oct 23). The clickable prototype in `.superpowers/brainstorm/33920-1792503359/build/` is the visual reference. Running notes from brainstorming are in `helios-master-plan-notes.md`.
+
+## 1. Intent
+
+Helios is Daniel's personal AI hub and second brain. It is where he starts the day and does his work. It runs entirely on his M5 Mac Studio Ultra (256 GB RAM, 4 TB storage), and he reaches it from his phone.
+
+It has four jobs:
+1. **Run agents for him.** He gives a command ("build this website", "research internships") from the desk or the phone. The work runs on the Studio, keeps going after he walks away, and asks before doing anything outward-facing. Long-term the feel is JARVIS: a voice back-and-forth with an assistant named **Helios**.
+2. **Brief him.** Every morning, plus weekly and yearly summaries: email action items, calendar, markets and his holdings, gold, political news, fitness goals, friends to reach out to.
+3. **Keep his life organized** around five pillars: Professional, Social, Romantic (Alex), Financial and Wellness. He can add more.
+4. **Track projects and side hustles,** current and past, and hand them to agents.
+
+**Why local:** privacy (friends, money and health never leave the house), offline capability, and the hardware to run large models.
+
+**Resilience principle (Daniel, Oct 22):** if everything were lost, Helios must be rebuildable from three things. The **code** is on GitHub. The **data** is in the Obsidian vault. **Model access** is just Daniel's subscriptions plus open models anyone can re-download. Nothing important may live only inside the app, a connector or a cache.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+- One place for the day: briefing, agents, life tracking and projects.
+- Agents keep working when Daniel is away, and he can steer them from his phone.
+- Personal data stays on the Studio in plain markdown he owns (an Obsidian vault).
+- Works offline: a local model, local knowledge and the vault. Claude and Codex are used when the internet is available.
+- One place to manage skills, MCP servers and instructions across all his coding tools.
+
+**Non-goals (for now)**
+- Multi-user support, or sharing with anyone else.
+- Hosting in the cloud. Cloud is only for backing up code (GitHub).
+- Replacing Obsidian. Obsidian stays an optional window onto the same files.
+
+**Anti-goals (a failure even if it works)**
+- Personal notes, finances or health data readable by any third party (the encrypted off-site backup, where only Daniel holds the key, is the one exception).
+- Agents sending email, spending money, posting or applying anywhere without Daniel's approval.
+- A UI that looks brutalist or like generic AI-startup "slop". It must feel like Stark tech while staying a professional tool.
+- The assistant being called anything but Helios.
+
+## 3. Constraints
+
+- **Hardware:** the M5 Mac Studio Ultra is always on. The phone is the remote.
+- **Model access:** Claude and OpenAI come only through Daniel's **subscriptions**, never API keys. That means the Claude Code CLI and Codex CLI, signed in and run headless. Local models come from Hugging Face; the general chat model will be an abliterated one, chosen as whatever is strongest at the time and swappable.
+- **Coding tools he uses:** Claude Code, Codex, Cursor, Antigravity, OpenCode.
+- **Git policy:** stage only. Daniel commits and pushes himself.
+- **Clean rewrite.** The old Python/PySide Helios app was deliberately removed. It's kept in git history and a stash (`pre-wipe backup`), and nothing is ported from it unless a later plan says so.
+
+## 4. Architecture (decided)
+
+```
+ Phone (home-screen web app, later native)        Mac Studio
+        │  Tailscale (private, encrypted)   ┌──────────────────────────────────┐
+        └──────────────────────────────────▶│  Helios brain (always-on service)│
+ Desktop app (Electron) ───────────────────▶│  · job runner + scheduler        │
+                                            │  · model router                  │
+                                            │    Claude Code CLI │ Codex CLI   │
+                                            │    local models (MLX/llama.cpp)  │
+                                            │  · briefing writer               │
+                                            │  · connectors: Gmail, Calendar,  │
+                                            │    markets, news                 │
+                                            │  · tool-hub sync                 │
+                                            │  · voice (later): STT/TTS/wake   │
+                                            ├──────────────────────────────────┤
+                                            │  Obsidian vault (markdown)       │
+                                            │  Offline knowledge (Kiwix etc.)  │
+                                            └──────────────────────────────────┘
+```
+
+- **Data flow (decided):** connectors only fetch data. The brain writes what they pull into the **Obsidian vault**, as notes and frontmatter (people, events, accounts, holdings, workouts, briefings, project metrics), and keeps it updated. **The vault is the source of truth.** The app reads from and writes to the vault through the brain, never straight from a connector. A connector can be removed without losing anything already in the vault. Fast-changing or bulky raw data, like transaction history and per-second workout streams, may live in a local cache or database next to the vault, with the vault holding the summaries.
+- **One codebase, two ways in (decided):** the app is an **Electron** desktop app on the Studio. The brain also serves the same interface over **Tailscale**, so the phone opens it in its browser (installable to the home screen) with the same features. Electron itself only runs on the Mac.
+- **The brain** is a background service on the Studio. It owns jobs, schedules, connectors and models, and it keeps running with no window open.
+- **The desktop app** is Electron, with a Cursor-like layout (see §6). The phone uses the same UI as a home-screen web app over **Tailscale**; a native Expo app may come later for push notifications. Nothing is exposed to the public internet.
+- **The vault** is the single store for personal data: plain markdown on the Studio. Sections, pillars and projects are folders, and a person, product or project is a note. It is never on GitHub. Backups: **Time Machine** on an external drive, plus an **encrypted off-site backup** (decided Oct 23), using Arq or restic to Backblaze B2 or a drive kept elsewhere. It is encrypted on the Studio with a key only Daniel holds, so the provider can't read it. This keeps the resilience principle true even if the house is lost. Syncthing (device to device) is optional if Daniel wants the Obsidian app on his phone.
+- **Model routing:** Auto picks Claude, Codex or a local model per task. When offline, it falls back to local: a general model for chat and a coder model for builds. Daniel can force a model from the composer.
+- **Offline knowledge:** Kiwix (Wikipedia, Stack Overflow, WikiMed, Gutenberg), DevDocs, OpenStreetMap and arXiv / PubMed abstracts, searched by the agent and fed into prompts as relevant passages.
+- **Tool hub:** one master set of MCP servers, skills (SKILL.md) and AGENTS.md instructions. It syncs out to each tool's own config format, shows an inventory of what's installed where and what differs, and keeps secrets in the macOS Keychain.
+- **Approvals:** every outward action (send, post, apply, buy, install) becomes a "Needs you" item. Phone notifications fire when something needs Daniel or a job finishes.
+
+## 5. Sections (what's in the app)
+
+The Helios panel on the right supports **multiple chat tabs** (like Cursor's agent tabs).
+
+
+A Cursor-style switcher sits at the top left, and **+** adds sections.
+1. **Command center.** The overview is a voice console with the **orb at the center**, which Daniel talks to. Around it: running jobs, items needing approval, today, markets, Agent city status and people. Other pages: Jobs, Tool hub, Local models, Offline knowledge, and chat history.
+2. **Briefings.** A daily briefing written at 5:30 AM, plus weekly and yearly reviews. It covers email to act on (with drafted replies), calendar, markets, holdings and gold, politics and world news (neutral, with why it matters), today's wellness goals, and people to reach out to. Past briefings are archived as notes.
+3. **Pillars.** Daniel can add more pillars.
+   - **Professional:** career pipeline and resume versions, academics, clubs, research, personal projects.
+   - **Social:** people and groups, last hangout, birthdays, things to bring up, and drifting friendships.
+   - **Romantic:** Alex. Dates, ideas, gifts, things to remember.
+   - **Financial:** credit cards, HYSA, checking, brokerage, retirement. Balances, due dates, fees, APY, contributions.
+   - **Wellness:** health and sleep, fitness (marathon and triathlon training, diet), appearance routines (skin, hair, shower, oral, lotion, products and reorders), supplements and daily intake, mental.
+4. **Projects.** Side hustles and creative projects, current and past. Each has a status, next steps, metrics, milestones, notes and its agents, and can be handed to Helios. Daniel can add more.
+5. **Agent city.** A live view of every sub-agent. Agents live in "digital buildings" per domain (for example, a Clothing line building with a market-research agent and a mockup-design agent). Each shows what it's doing, its live log, its outputs and its schedule, and Daniel can pause or redirect it.
+
+**Across everything:**
+- **Right-click AI assist:** right-click any item for Helios actions (ask, summarize, draft, explain, add to a project) or a floating mini chat about that item.
+- **The Helios panel** is docked on the right, with the orb, the chat and a model picker.
+
+## 6. Visual design (decided)
+
+- **Direction:** "Flight deck with a mild touch of Precision instrument." It looks like a modern spacecraft or glass cockpit: very dark, flat and high contrast, with confident type, rounded touch-size controls, and a clear status hierarchy (nominal / attention / action). The seasoning is fine technical line work: gauges, tick marks, telemetry.
+- **Colors:** ember orange means Helios or Daniel (and things needing him). Arc blue means machines working and live data.
+- **The orb is locked:** a holographic fragment sphere with voice bars.
+- **Specs:** `build/style/FLIGHTDECK.md` and `build/DESIGN.md`. Reference screen: `build/style/flightdeck.html`.
+- **Rejected:** v1 brutalist HUD, v2 soft "AI-startup" look.
+
+## 7. Build order (decided)
+
+1. Brain service, vault folder layout, and the Electron shell (port the prototype's shell).
+2. Local models and offline knowledge, with chat in the Helios panel. This is the offline core.
+3. Morning briefing: Gmail, Calendar, markets, news, then the weekly and yearly reviews.
+4. Social pillar: people, groups and hangouts, from notes.
+5. Agent jobs (Claude Code, Codex, local coder), approvals, phone access, and the tool hub.
+6. Agent city, the remaining pillars, and projects.
+7. Voice: speech-to-text, text-to-speech and wake word, through the orb console.
+
+## 7a. Financial data access (decided Oct 22)
+
+- **Bank: read-only connection.** Helios can see balances and transactions, and nothing else. It never gets credentials or APIs that can move money. The connection uses Plaid's read-only products (Balance, Transactions, Investments, Liabilities). No payment or transfer products are enabled. The Studio stores the token in the Keychain.
+- **Credit card bills: visible, never payable.** Plaid Liabilities shows each card's current statement balance, minimum payment, due date, last payment and APR. Helios shows the bill and reminds Daniel before the due date, but has no way to pay it: no payment product is enabled and no card or bank login is stored. Daniel pays in his bank's own app.
+- **Investments: read-only through Plaid Investments.** Helios pulls holdings, share counts, prices, investment transactions and broker-reported cost basis. Plaid has no trading capability, so no trade or purchase is possible. Broker developer APIs (Schwab, Alpaca, IBKR and similar) are never used, because their keys can place orders.
+- **Manual cost-basis overrides.** Aggregator cost basis is often missing or wrong, for example on old lots, transfers or reinvested dividends. Daniel can fill in or override cost basis per holding or lot, and his numbers win. Every figure shows its source: "from Plaid" or "entered by you".
+- Agents may read financial data for briefings and the Financial pillar. They can never initiate a payment, transfer, purchase or trade.
+
+## 7b. What data may leave the Studio (decided Oct 22: "some")
+
+Every vault folder and connector carries a sensitivity level, and the model router enforces it:
+- **Local only:** finances (balances, transactions, holdings), health and wellness data, and the private details in Social and Romantic notes. These are processed only by local models.
+- **Cloud OK:** projects, coding, research, academics, career materials, Agent city work, and public data (markets, news). These may go to Claude or Codex.
+- **Summarize first:** email and calendar. A local model first strips them down to the task ("reply to Dr. Reyes about the abstract"), and only that summary may go to the cloud.
+
+Defaults are my call; Daniel can change the level per folder or source, and a single message can be forced local from the composer.
+
+## 7c. Data sources
+
+Confirmed: **Gmail, Google Calendar, Obsidian vault** (the vault is Helios's own store, so it's always on), **Plaid** (read-only).
+
+All of the following are confirmed (Oct 22):
+- **Social:** Apple Contacts (birthdays, groups) and iMessage history, read-only from the Mac's local message database, for last-contacted dates. Together these make "drifting friends" automatic. iMessage content is local-only (§7b).
+- **Wellness:** Apple Health export (sleep, heart rate, workouts), **Strava** (runs, rides, swims) and **Garmin Connect** (training load, HRV, sleep, body battery). Garmin is the source of truth for training metrics, Strava for activities and social; duplicates are merged by time. All local-only.
+- **Professional:** GitHub (personal projects) and a LinkedIn data export (network).
+- **Projects:** Etsy (print shop orders and revenue), YouTube Analytics (running channel), Shopify (clothing line, once it launches).
+- **Briefing:** a market-data feed and a news source (builder's choice).
+
+Every connector is read-only unless a later plan explicitly adds a write action, and any write goes through approval.
+
+## 8. Calls made without Daniel (marked as my call; check these)
+
+- **Apple Health export:** the Health Auto Export app (a small one-time cost). It pushes sleep, heart rate and workouts to the Studio automatically every day, which a Shortcut can't do reliably without a tap. Strava and Garmin cover training on their own; Health fills in sleep and everything else.
+
+- **Tool hub takeover:** on first run it imports every tool's existing skills, MCP servers and instructions into the master set. Sync is a merge: it never deletes or overwrites anything it didn't create without showing a diff and getting approval. Tool-specific items that can't be translated stay where they are and are listed as "only in <tool>".
+- **Subscription caps:** when Claude or Codex hits a usage cap, jobs fall back to the local models. If a job explicitly needs Claude or Codex, it waits and appears as "Waiting on limit" in Agent city. The scheduler tracks remaining usage, and round-the-clock agents default to local models.
+- **Existing Obsidian vault:** if one exists, Helios works in its own top-level folder (`Helios/`) and never rewrites notes outside it without approval. Otherwise a new vault is created.
+- **When the §10 questions are needed:** email and calendar before phase 3; financial data source before phase 3 (holdings in the briefing); health export before phase 6 and the briefing's wellness goals.
+
+## 9. Left to the builder
+
+- Language and framework for the brain service, and the Electron front-end stack.
+- How the job runner drives the Claude Code and Codex CLIs headless.
+- Vault folder and frontmatter conventions.
+- The choice of market and news data sources.
+- How Agent city is rendered.
+
+## 7d. Agent permissions (decided Oct 23)
+
+Every agent has a **realm**: the job, workspace and tools it was created for. For example, Builder's realm is the print shop repo and Claude Code; Scout's is web research for the clothing line.
+- **Inside its realm, an agent works freely.** It can read and write files in its own workspace, run shell commands and install packages there, use its assigned tools, and do research.
+- **Outside its realm, Daniel briefs it first.** This covers anything touching another domain or personal data: opening bank or brokerage documents, reading or writing email (including drafts), messaging anyone, reading another agent's workspace or local-only vault folders, deleting files outside its workspace, and changing system settings. The agent stops, appears in "Needs you" with what it wants and why, and proceeds only after Daniel approves or gives instructions.
+- **Always forbidden:** payments, transfers, purchases and trades, whoever asks (§7a).
+- Realms are edited in Agent city. A one-time brief can be turned into a standing permission for that agent.
+
+## 7e. Hermes Agent (decided Oct 23)
+
+Hermes Agent (Nous Research) runs as a **dedicated agent in Agent city**, in its own building with its own realm. It is sandboxed:
+- It has no access to local-only vault folders.
+- It has no community skill marketplace; it uses only its self-written skills and skills from the Tool hub.
+- It follows the same "Needs you" approvals as every other agent.
+
+OpenClaw is not used.
+
+## 10. Open questions for Daniel
+
+- **Local models:** the plan uses whatever is strongest at the time. Current candidates for 256 GB are listed in `helios-master-plan-notes.md`; pick at build time.

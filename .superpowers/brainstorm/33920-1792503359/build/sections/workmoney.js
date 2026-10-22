@@ -1,0 +1,882 @@
+/* Pillars: Professional and Financial (unit "workmoney").
+   Registers professional, professional:<kid>, financial, financial:<kid> in section "pillars".
+   Charts follow the dataviz rules: thin marks, one axis, hairline grid, a readout on hover and focus, a table for screen readers. */
+(function () {
+  const H = window.Helios;
+  if (!H || !H.addViews) return;
+  const h = H.h, esc = h.esc, ai = h.ai, money = h.money;
+
+  /* ---------- small utilities ---------- */
+  const usd = (n, c) => (n < 0 ? '−' : '') + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: c === false ? 0 : 2, maximumFractionDigits: c === false ? 0 : 2 });
+  const pg = (id) => '#/pillars/' + encodeURIComponent(id);
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const DAY0 = Date.UTC(2026, 9, 20); // today: Tue, Oct 20, 2026
+  const off = (m, d) => Math.round((Date.UTC(2026, m - 1, d) - DAY0) / 864e5);
+  const S = () => (H.state.workmoney = H.state.workmoney || { range: '1Y', txFilter: 'all' });
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  function lcg(seed) { let s = seed >>> 0; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296; }
+  /* deterministic path from a to b (a Brownian bridge), so charts look the same on every load */
+  function walk(seed, n, a, b, vol) {
+    const r = lcg(seed), w = [0];
+    for (let i = 1; i < n; i++) w.push(w[i - 1] + (r() - 0.5) * 2);
+    return w.map((x, i) => { const t = i / (n - 1); return +(a + (b - a) * t + (x - w[n - 1] * t) * vol).toFixed(2); });
+  }
+  function nice(min, max, n) {
+    const span = max - min || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+    return [Math.floor(min / step) * step, Math.ceil(max / step) * step, step];
+  }
+  /* a page action button: data-ask opens a mini chat on the nearest item, data-toast confirms, data-go navigates */
+  const btn = (label, variant, attrs, size) => h.button(label, { variant, size: size === undefined ? 'sm' : size, attrs });
+  const ask = (label, q, variant) => btn(label, variant || 'ai', `data-ask="${esc(q)}"`);
+  const act = (label, toast, variant) => btn(label, variant, `data-toast="${esc(toast)}"`);
+  /* h.stat made right-clickable and focusable */
+  const aiStat = (desc, ...a) => h.stat(...a).replace('<div class="stat', `<div tabindex="0"${ai(desc, 'metric')} class="stat`);
+
+  /* ---------- line chart (one axis; readout on hover, focus and arrow keys) ---------- */
+  const CH = {};
+  function lineChart(id, o) {
+    const all = [].concat(...o.series.map(s => s.values));
+    const [lo, hi, step] = nice(Math.min(...all), Math.max(...all), o.ticks || 4);
+    const n = o.labels.length;
+    o.Y = v => (1 - (v - lo) / (hi - lo)) * 100;
+    CH[id] = o;
+    const X = i => i / (n - 1) * 1000;
+    let grid = '';
+    for (let v = lo; v <= hi + step / 1e6; v += step) grid += `<div class="wm-gl" style="top:${o.Y(v).toFixed(2)}%"><span class="num">${o.tick(v)}</span></div>`;
+    const lines = o.series.map(s => `<polyline class="${s.tone}" points="${s.values.map((v, i) => X(i).toFixed(1) + ',' + o.Y(v).toFixed(2)).join(' ')}"/>`).join('');
+    const base = o.base != null ? `<div class="wm-base" style="top:${o.Y(o.base).toFixed(2)}%"></div>` : '';
+    const dots = o.series.map((s, k) => `<i class="wm-dot ${s.tone}" data-k="${k}" style="left:100%;top:${o.Y(s.values[n - 1]).toFixed(2)}%"></i>`).join('');
+    const xl = o.xticks.map(i => `<span style="left:${(i / (n - 1) * 100).toFixed(2)}%"${i === n - 1 ? ' class="end"' : i === 0 ? ' class="start"' : ''}>${o.xlabel ? o.xlabel(i) : o.labels[i]}</span>`).join('');
+    const table = `<table class="sr-only"><caption>${esc(o.aria)}</caption><tr><th>Date</th>${o.series.map(s => `<th>${esc(s.label)}</th>`).join('')}</tr>` +
+      o.labels.map((l, i) => `<tr><td>${esc(l)}</td>${o.series.map(s => `<td>${esc(o.fmt(s.values[i]))}</td>`).join('')}</tr>`).join('') + `</table>`;
+    return `<div class="wm-chart${o.idle === false ? ' wm-ro-hover' : ''}" data-chart="${id}">` +
+      `<div class="wm-ro">${readout(o, n - 1)}</div>` +
+      `<div class="wm-plot" tabindex="0" role="img" aria-label="${esc(o.aria)}. Use the arrow keys to read values." style="height:${o.height || 160}px">` +
+      `${grid}${base}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">${lines}</svg><div class="wm-x" hidden></div>${dots}</div>` +
+      `<div class="wm-xl" aria-hidden="true">${xl}</div>${table}</div>`;
+  }
+  function readout(o, i) {
+    return `<span class="wm-ro-d">${esc(o.labels[i])}</span>` + o.series.map(s =>
+      `<span class="wm-ro-s"><i class="key ${s.tone}"></i><b class="num">${esc(o.fmt(s.values[i]))}</b>${o.series.length > 1 ? `<span>${esc(s.label)}</span>` : ''}</span>`).join('');
+  }
+  function mountChart(c) {
+    const o = CH[c.dataset.chart];
+    if (!o) return;
+    const plot = c.querySelector('.wm-plot'), x = c.querySelector('.wm-x'), ro = c.querySelector('.wm-ro'), dots = c.querySelectorAll('.wm-dot');
+    const n = o.labels.length;
+    let cur = n - 1;
+    const show = (i, live) => {
+      const lp = (i / (n - 1) * 100).toFixed(2) + '%';
+      x.style.left = lp; x.hidden = !live;
+      dots.forEach(d => { d.style.left = lp; d.style.top = o.Y(o.series[d.dataset.k].values[i]).toFixed(2) + '%'; });
+      ro.innerHTML = readout(o, i);
+      ro.classList.toggle('live', !!live);
+    };
+    plot.addEventListener('pointermove', e => {
+      const r = plot.getBoundingClientRect();
+      cur = Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (n - 1));
+      show(cur, true);
+    });
+    plot.addEventListener('pointerleave', () => { cur = n - 1; show(cur, false); });
+    plot.addEventListener('keydown', e => {
+      const k = { ArrowLeft: -1, ArrowRight: 1, Home: -n, End: n }[e.key];
+      if (!k) return;
+      e.preventDefault(); cur = Math.max(0, Math.min(n - 1, cur + k)); show(cur, true);
+    });
+    plot.addEventListener('blur', () => { cur = n - 1; show(cur, false); });
+  }
+
+  /* ---------- column chart (bars <= 24px, 4px rounded caps, square at the baseline) ---------- */
+  function columns(items, o) {
+    const max = o.max || Math.max(...items.map(d => d.v));
+    const [, top, step] = nice(0, max, 3);
+    let grid = '';
+    for (let v = step; v <= top + step / 1e6; v += step) grid += `<div class="wm-gl" style="top:${((1 - v / top) * 100).toFixed(2)}%"><span class="num">${o.tick(v)}</span></div>`;
+    return `<div class="wm-colchart" role="img" aria-label="${esc(o.aria)}" style="--h:${o.height || 120}px">` +
+      `<div class="wm-colplot">${grid}${items.map(d =>
+        `<div class="wm-col ${d.state || ''}" tabindex="0" data-tip="${esc(d.tip)}" aria-label="${esc(d.tip)}"${ai(d.tip, 'metric')}><i style="height:${(d.v / top * 100).toFixed(2)}%">${d.cap ? `<b class="num">${d.cap}</b>` : ''}</i></div>`).join('')}</div>` +
+      `<div class="wm-colx" aria-hidden="true">${items.map(d => `<span>${d.l}</span>`).join('')}</div></div>`;
+  }
+
+  /* ---------- common mount: buttons, charts, segmented controls ---------- */
+  function wire(el, extra) {
+    el.querySelectorAll('.wm-chart').forEach(mountChart);
+    const onClick = e => {
+      const b = e.target.closest('[data-ask],[data-toast],[data-go],[data-set],[data-remind],[data-basis]');
+      if (!b || !el.contains(b)) return;
+      if (b.dataset.basis) { editBasis(b.dataset.basis); return; }
+      if (b.dataset.remind) {
+        const r = (S().remind = S().remind || {}), id = b.dataset.remind, on = !r[id];
+        r[id] = on; H.rerender();
+        if (on) H.toast(`Reminder set for ${b.dataset.when}, 9:00 AM: ${b.dataset.label}`, { action: { label: 'Undo', run: () => { r[id] = false; H.rerender(); } } });
+        else H.toast(`Removed the ${b.dataset.when} reminder`);
+        return;
+      }
+      if (b.dataset.set) {
+        const [k, v] = b.dataset.set.split('=');
+        S()[k] = v; H.rerender(); return;
+      }
+      if (b.dataset.go) { const [s, p] = b.dataset.go.split('/'); H.navigate(s, decodeURIComponent(p || '')); return; }
+      if (b.dataset.toast) H.toast(b.dataset.toast);
+      if (b.dataset.ask) {
+        const item = b.closest('[data-ai]');
+        H.openMiniChat({ title: b.textContent.trim(), context: item ? item.getAttribute('data-ai') : '', anchor: item || b, question: b.dataset.ask });
+      }
+    };
+    el.addEventListener('click', onClick);
+    const more = extra ? extra(el) : null;
+    return () => { el.removeEventListener('click', onClick); if (typeof more === 'function') more(); };
+  }
+  const view = (render, extra) => ({ render, mount: (el) => wire(el, extra) });
+
+  /* =====================================================================
+     PROFESSIONAL
+     ===================================================================== */
+  const APPS = {
+    Saved: [
+      { firm: 'Fathom Systems', role: 'Data science intern', meta: 'Deadline Nov 1', draft: true },
+      { firm: 'Brightline Energy', role: 'Quant analyst intern', meta: 'Deadline Nov 8', draft: true },
+      { firm: 'Northbeam Analytics', role: 'Analytics intern', meta: 'Deadline Nov 15', draft: true }
+    ],
+    Applied: [
+      { firm: 'Halyard Capital', role: 'Quant trading intern', meta: 'Applied Oct 2, no reply in 18 days', follow: true },
+      { firm: 'Meridian Health Labs', role: 'ML research intern', meta: 'Applied Oct 9' },
+      { firm: 'Cobalt Ridge', role: 'Software engineering intern', meta: 'Applied Oct 12, online test sent' },
+      { firm: 'Pinecrest Research', role: 'Research analyst intern', meta: 'Applied Oct 14' },
+      { firm: 'Atlas Freight AI', role: 'Data engineering intern', meta: 'Applied Oct 16' }
+    ],
+    Interviewing: [
+      { firm: 'Lattice Pay', role: 'Software engineering intern, Austin', meta: 'Technical round Thu 2:00 PM', round: '2 of 3', note: 'Referral from Marcus Lee' },
+      { firm: 'Kestrel Partners', role: 'Quant research intern', meta: 'Chris Novak asked for times next week', need: true }
+    ],
+    Offer: [
+      { firm: 'Harbor & Pine Advisory', role: 'Summer analyst', meta: '$42/hr, 10 weeks, Chicago', reply: 'Reply by Nov 6' }
+    ]
+  };
+  const appCount = sum(Object.keys(APPS).map(k => APPS[k].length)); // 11
+
+  function appItem(a, lane) {
+    const desc = `${a.firm}: ${a.role}\nStage: ${lane}.${a.draft ? ' Drafted by Recruiter, tailored by Tailor, waiting for your review.' : ''} ${a.meta}.${a.note ? ' ' + a.note + '.' : ''}${a.reply ? ' ' + a.reply + '.' : ''}`;
+    const actions = lane === 'Interviewing' ? 'Prep me for this interview|Draft a thank-you note' : lane === 'Offer' ? 'Weigh this offer|Draft a reply' : lane === 'Applied' ? 'Draft a follow-up|Check the status' : 'Tailor my resume for this|Start the application';
+    return `<div class="wm-app${a.need ? ' need' : ''}" tabindex="0"${ai(desc, null, actions)}>` +
+      `<div class="t">${a.firm}</div><div class="s">${a.role}</div>` +
+      (a.draft ? `<div class="wm-app-m need">Draft ready, needs your review</div>` : '') +
+      (a.draft ? `<div class="wm-app-act"><span class="wm-app-m">${a.meta}</span>${btn('Review', 'quiet', `data-toast="Opened the ${esc(a.firm)} draft from Recruiter"`)}</div>`
+        : `<div class="wm-app-m${a.need ? ' need' : ''}">${a.meta}</div>`) +
+      (a.follow ? `<div class="wm-app-act">${btn('Follow up', 'quiet', 'data-ask="Draft a short follow-up to Halyard Capital about my quant trading internship application from Oct 2."')}</div>` : '') +
+      (a.round ? `<div class="wm-app-m">Round <span class="num">${a.round}</span>, ${a.note.charAt(0).toLowerCase() + a.note.slice(1)}</div>` : '') +
+      (a.reply ? `<div class="wm-app-m need">${a.reply}, <span class="nw">in 17 days</span></div><div class="wm-app-act">${ask('Weigh this offer', 'Help me weigh the Harbor & Pine offer against waiting on Lattice Pay and Kestrel.', 'quiet')}</div>` : '') +
+      `</div>`;
+  }
+
+  const RESUMES = [
+    { name: 'Master resume', meta: 'Version 14, edited Oct 18, one page', master: true },
+    { name: 'Quant research', meta: 'For Kestrel and Halyard' },
+    { name: 'Data science', meta: 'For Fathom and Northbeam' },
+    { name: 'Fintech', meta: 'For Lattice Pay', st: h.pill('2 edits behind', 'need'), fix: true }
+  ];
+
+  function careerView() {
+    const CAP = 3;
+    const lanes = Object.keys(APPS).map(k => {
+      const n = APPS[k].length, open = S().lane === k;
+      const list = open ? APPS[k] : APPS[k].slice(0, CAP);
+      const more = n > CAP ? `<button type="button" class="wm-more" data-set="lane=${open ? '' : k}" aria-expanded="${open}">${open ? 'Show fewer' : `Show ${n - CAP} more`}</button>` : '';
+      return `<div class="wm-lane" role="group" aria-label="${k}, ${n}"><div class="wm-lane-h"><span>${k}</span><b class="num">${n}</b></div>${list.map(a => appItem(a, k)).join('')}${more}</div>`;
+    }).join('');
+    const board = h.panel('Applications', `${appCount} roles for summer 2027`, `<div class="wm-board">${lanes}</div>`, { status: 'ok', cls: 'wm-boardd', head: ask('Paste a posting', 'Here is a posting link. Have Recruiter add it to Saved with its deadline.', 'ghost') });
+
+    const next = h.panel('Next steps', '4 need you',
+      `<div class="item" tabindex="0"${ai('Chris Novak\nRecruiter at Kestrel Partners (quant firm). Asked on Oct 19 for times to chat next week about the quant research internship.', 'person', 'Suggest three times|Draft a reply')}>` +
+        `<div class="t"><span class="nw">Chris Novak</span> wants times next week</div><div class="act"><span class="s">Kestrel Partners, asked Oct 19</span>${btn('Send times', 'primary', 'data-ask="Suggest three 30-minute slots next week around my classes and draft the reply to Chris Novak."')}</div></div>` +
+      `<div class="item" tabindex="0"${ai('Send 3 internship applications\nRecruiter drafted applications to Fathom Systems, Brightline Energy and Northbeam Analytics, tailored by Tailor. Waiting for your review.', 'job', 'Show me the three drafts|Send all three')}>` +
+        `<div class="t">Recruiter drafted 3 applications</div><div class="act"><span class="s">Fathom, Brightline, Northbeam</span>${btn('Review', 'primary', 'data-toast="Opened the 3 drafts from Recruiter"')}</div></div>` +
+      `<div class="item" tabindex="0"${ai('Lattice Pay technical interview\nRound 2 of 3, Thursday Oct 22 at 2:00 PM. Software engineering intern, Austin. Referral from Marcus Lee.', 'event', 'Prep me for this interview')}>` +
+        `<div class="t">Lattice Pay technical round</div><div class="act"><span class="s">Thu 2:00 PM, round 2 of 3</span>${ask('Prep me', 'Prep me for the Lattice Pay technical round on Thursday: likely questions, my weak spots and a 2-day plan.', 'ghost')}</div></div>` +
+      `<div class="item" tabindex="0"${ai('Halyard Capital follow-up\nApplied Oct 2 for the quant trading internship. No reply in 18 days.', 'job', 'Draft a follow-up|Check the status')}>` +
+        `<div class="t">No reply from Halyard Capital</div><div class="act"><span class="s">Applied Oct 2, 18 days ago</span>${ask('Follow up', 'Draft a short follow-up to Halyard Capital about my quant trading internship application from Oct 2.', 'ghost')}</div></div>` +
+      `<div class="ev" tabindex="0"${ai('Career fair prep\nToday 1:30 PM on Zoom. Bring the quant and data science resumes.', 'event')}><time>13:30</time><div><div class="t">Career fair prep</div><div class="s">Zoom, bring two resumes</div></div></div>`,
+      { status: 'you' });
+
+    const net = h.panel('Networking', '2 people',
+      `<div class="item" tabindex="0"${ai('Marcus Lee\nReferred you to Lattice Pay, his fintech employer in Austin. Technical round is Thursday.', 'person', 'Draft a thank-you text')}>` +
+        `<div class="t">Thank <span class="nw">Marcus Lee</span> for the referral</div><div class="act"><span class="s">Lattice Pay referral</span>${btn('Draft a text', 'ghost', 'data-ask="Draft a short thank-you text to Marcus for the Lattice Pay referral. His birthday is Friday."')}</div></div>` +
+      `<div class="item" tabindex="0"${ai('Recommendation letter from Dr. Ana Reyes\nFor the Halvorsen research fellowship. She agreed Oct 13; the application is due Nov 20.', 'note')}>` +
+        `<div class="t">Letter from <span class="nw">Dr. Ana Reyes</span></div><div class="s">Halvorsen fellowship, agreed Oct 13, due Nov 20</div></div>`,
+      { status: 'ok' });
+
+    const res = h.panel('Resumes', null,
+      `<div class="rows">${RESUMES.map(r =>
+        `<div class="row click" tabindex="0"${ai(`${r.name} resume\n${r.meta}.`, 'note', r.master ? 'Compare with a tailored version|Tighten to one page' : 'Update from master|Compare with master')}>` +
+        `<span class="row-lead">${h.icon(r.master ? 'note' : 'copy')}</span><span class="row-main"><span class="row-title">${r.name}</span><span class="row-meta">${r.meta}</span></span>` +
+        `${r.st ? `<span class="row-trail">${r.st}</span>` : ''}</div>`).join('')}</div>`,
+      { head: ask('Tailor resume', 'Tailor my resume for the Brightline Energy quant analyst posting, starting from the quant research version.'), foot: 'Tailor updates versions when you approve a posting' });
+
+    const rec = h.panel('Recruiter', 'Running in Codex',
+      `<div class="item" tabindex="0"${ai('Internship search\nRecruiter, running in Codex. Scanning job boards, 30% done. 9 new matches today.', 'job')}>` +
+        `<div class="t">Internship search</div><div class="s">Scanning job boards</div>${h.progress(30, { label: 'Internship search progress', meta: '9 new matches today, 3 drafted' })}</div>` +
+      `<div class="item" tabindex="0"${ai('Tailor\nScheduled sub-agent that tailors your resume per posting. Runs when you approve a posting.', 'agent')}>` +
+        `<div class="t">Tailor</div><div class="s">Waits for a posting you approve</div></div>`,
+      { status: 'run', foot: `<a href="#/agents/b-career">Open Career office</a>` });
+
+    return h.pageHead('Career', `${appCount} roles in play and one offer to answer by Nov 6. Career fair prep is at 1:30, and <span class="nw">Chris Novak</span> is waiting on times.`,
+      btn('Ask Helios for a plan', 'ai', `data-ask="${esc('Plan my recruiting week: Lattice Pay prep, the Harbor & Pine decision and the three drafts from Recruiter.')}"`, '')) +
+      `<div class="stack"><div class="wm-trio"><div class="stack">${next}${net}</div><div class="stack">${res}${rec}</div></div>${board}</div>`;
+  }
+
+  /* ---------- runway: deadlines on a date ruler ---------- */
+  const SPAN = 55; // Oct 20 to Dec 14
+  const DEADLINES = [
+    { d: off(10, 22), l: 'Lattice Pay interview', area: 'Career', desc: 'Lattice Pay technical interview, round 2 of 3, Thu Oct 22 at 2:00 PM' },
+    { d: off(10, 22), l: 'Teach options workshop', area: 'Clubs', desc: 'Options pricing workshop you teach for the Quant finance society, Thu Oct 22 at 6:30 PM' },
+    { d: off(10, 27), l: 'Stochastic midterm', area: 'Academic', desc: 'STAT 4100 Stochastic processes midterm, Tue Oct 27' },
+    { d: off(10, 28), l: 'Treasurer report', area: 'Clubs', desc: 'Triathlon club treasurer report for the board meeting, Wed Oct 28' },
+    { d: off(11, 1), l: 'Fathom application', area: 'Career', desc: 'Fathom Systems data science internship deadline, Sun Nov 1' },
+    { d: off(11, 6), l: 'Reply to Harbor & Pine', area: 'Career', desc: 'Harbor & Pine Advisory summer analyst offer, reply by Fri Nov 6', need: true },
+    { d: off(11, 15), l: 'Paper draft due', area: 'Research', desc: 'Full paper draft to Dr. Ana Reyes, due Sun Nov 15', need: true },
+    { d: off(11, 20), l: 'Fellowship application', area: 'Research', desc: 'Halvorsen research fellowship application, due Fri Nov 20' },
+    { d: off(12, 4), l: 'Symposium poster', area: 'Research', desc: 'Fall research symposium poster with Taylor Kim, Fri Dec 4' },
+    { d: off(12, 11), l: 'Finals', area: 'Academic', desc: 'Final exams begin Fri Dec 11' }
+  ];
+  const dateOf = (d) => { const t = new Date(DAY0 + d * 864e5); return MON[t.getUTCMonth()] + ' ' + t.getUTCDate(); };
+  const ROW = 22;
+  /* Stack labels so none overlaps another label or crosses another marker's leader line.
+     Right to left: a label that spans later markers sits above them. items: {d, w, i}; W in px. */
+  function place(items, W) {
+    const placed = [], MAXR = 12, xs = items.map(o => o.d / SPAN * W);
+    items.slice().sort((a, b) => b.d - a.d || b.i - a.i).forEach(it => {
+      it.x = it.d / SPAN * W;
+      const fits = (right, r, strict) => {
+        const a = right ? it.x - it.w : it.x, b = right ? it.x : it.x + it.w;
+        if (a < 0 || b > W) return false;
+        /* a label hanging left would sit on the leader lines of earlier deadlines, which are placed later */
+        if (strict && right && xs.some(x => x > a - 3 && x < it.x - 0.5)) return false;
+        return !placed.some(p => (p.r === r && a < p.b + 10 && b > p.a - 10) ||
+          (strict && p.r < r && it.x >= p.a - 3 && it.x <= p.b + 3) || (p.r > r && p.x >= a - 3 && p.x <= b + 3));
+      };
+      /* lowest row on either side; if a leader line must cross a label, relax that rule rather than loop forever */
+      let pick = null;
+      for (const strict of [true, false]) {
+        for (let r = 0; r < MAXR && !pick; r++) for (const right of [false, true]) if (!pick && fits(right, r, strict)) pick = { r, right };
+        if (pick) break;
+      }
+      pick = pick || { r: MAXR - 1, right: it.x + it.w > W };
+      it.r = pick.r; it.right = pick.right;
+      it.a = it.right ? it.x - it.w : it.x; it.b = it.right ? it.x : it.x + it.w;
+      placed.push(it);
+    });
+    return Math.max(...placed.map(p => p.r)) + 1;
+  }
+  function mountRunway(el) {
+    const rw = el.querySelector('.wm-runway');
+    if (!rw) return;
+    const fit = () => {
+      const marks = [...rw.querySelectorAll('.wm-rw-m')];
+      const W = rw.clientWidth;
+      if (!W) return;
+      const items = marks.map((m, i) => ({ d: +m.dataset.d, i, w: m.querySelector('.lab').offsetWidth + 6, m }));
+      const rows = place(items, W);
+      rw.style.setProperty('--rows', rows);
+      items.forEach(it => { it.m.style.height = ((it.r + 1) * ROW + 10) + 'px'; it.m.classList.toggle('right', it.right); });
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(rw);
+    return () => ro.disconnect();
+  }
+  function runway() {
+    const placed = DEADLINES.map((it, i) => ({ ...it, i, w: (it.l.length + dateOf(it.d).length + 1) * 6.4 + 14 }));
+    const rows = place(placed, 860);
+    let ticks = '';
+    for (let d = 0; d <= SPAN; d++) {
+      const t = new Date(DAY0 + d * 864e5), mon = t.getUTCDay() === 1;
+      ticks += `<i class="${mon ? 'maj' : ''}" style="left:${(d / SPAN * 100).toFixed(3)}%"></i>`;
+      if (mon) ticks += `<span class="num" style="left:${(d / SPAN * 100).toFixed(3)}%">${dateOf(d)}</span>`;
+    }
+    const marks = placed.map(p =>
+      `<div class="wm-rw-m${p.need ? ' need' : ''}${p.right ? ' right' : ''}" data-d="${p.d}" style="left:${(p.d / SPAN * 100).toFixed(3)}%;height:${(p.r + 1) * ROW + 10}px" tabindex="0"${ai(p.l + '\n' + p.desc + '. Area: ' + p.area + '.', 'event')}>` +
+      `<span class="lab"><b class="num">${dateOf(p.d)}</b> ${p.l}</span></div>`).join('');
+    return `<div class="wm-runway" style="--rows:${rows};--rowh:${ROW}px" role="list" aria-label="Deadlines from Oct 20 to Dec 14">` +
+      `<div class="wm-rw-marks">${marks}</div><div class="wm-rw-ruler" aria-hidden="true"><b class="today"></b><span class="today-l">Today</span>${ticks}</div></div>`;
+  }
+
+  function professionalView() {
+    const run = h.panel('Next 8 weeks', `${DEADLINES.length} deadlines`, runway(), { status: 'ok', cls: 'wm-rwd', head: ask('Plan around these', 'Lay out a week-by-week plan for these professional deadlines, around marathon training.') });
+
+    const career = h.panel(`<a class="wm-tl" href="${pg('professional:Career')}">Career${h.icon('chevron-right', 's16')}</a>`, '1 offer to answer',
+      `<div class="wm-kpis">${aiStat('Summer 2027 roles in play: 11\n3 saved, 5 applied, 2 interviewing, 1 offer.', '11', 'Roles in play')}${aiStat('Interviewing: 2\nLattice Pay (round 2 of 3 on Thursday) and Kestrel Partners.', '2', 'Interviewing', null, 'run')}${aiStat('Offers: 1\nHarbor & Pine Advisory summer analyst, reply by Nov 6.', '1', 'Offer', null, 'need')}</div>` +
+      `<div class="item" tabindex="0"${ai('Lattice Pay technical interview\nRound 2 of 3, Thursday Oct 22 at 2:00 PM. Referral from Marcus Lee.', 'event', 'Prep me for this interview')}><div class="t">Lattice Pay, round 2 on Thursday</div><div class="s">Software engineering intern, Austin</div></div>` +
+      `<div class="item" tabindex="0"${ai('Harbor & Pine Advisory offer\nSummer analyst, $42/hr, 10 weeks in Chicago. Reply by Nov 6.', null, 'Weigh this offer')}><div class="t">Harbor & Pine offer</div><div class="s">Reply by <span class="ember nw">Nov 6</span></div></div>`,
+      { status: 'you' });
+
+    const research = h.panel(`<a class="wm-tl" href="${pg('professional:Research')}">Research${h.icon('chevron-right', 's16')}</a>`, 'Due Nov 15',
+      `<div class="item" tabindex="0"${ai('Paper draft with Dr. Ana Reyes\nState-space estimation of lactate threshold from wrist heart-rate data. 61% written, due Nov 15.', 'project')}>` +
+        `<div class="t">Lactate threshold paper</div><div class="s">With <span class="nw">Dr. Ana Reyes</span>, 4,920 of about 8,000 words</div>${h.progress(61, { steps: 6, label: 'Paper draft progress', meta: 'Section 4 of 6, Results' })}</div>` +
+      `<div class="ev next" tabindex="0"${ai('Research sync with Dr. Ana Reyes\nToday 10:00 AM in Lab 214.', 'event')}><time>10:00</time><div><div class="t">Sync with <span class="nw">Dr. Reyes</span></div><div class="s">Lab 214, <em>in 8 min</em></div></div></div>`,
+      { status: 'run' });
+
+    const academic = h.panel(`<a class="wm-tl" href="${pg('professional:Academic')}">Academic${h.icon('chevron-right', 's16')}</a>`, 'Fall 2026',
+      `<div class="wm-kpis">${aiStat('Projected term GPA 3.81\nFall 2026. Every class an A or A− except Stochastic processes at a B+.', '3.81', 'This term')}${aiStat('Cumulative GPA 3.78\nApplied math and CS.', '3.78', 'Cumulative')}${aiStat('Credits 88 of 120\nGraduating May 2028.', '88', 'Of 120 credits')}</div>` +
+      `<div class="item" tabindex="0"${ai('STAT 4100 Stochastic processes\nCurrent grade 86.7%, B+. Midterm Tue Oct 27.', null, 'Make me a study plan')}><div class="t">Stochastic processes midterm</div><div class="s">Next Tue, Oct 27, sitting at a B+</div></div>`);
+
+    const clubs = h.panel(`<a class="wm-tl" href="${pg('professional:Clubs')}">Clubs${h.icon('chevron-right', 's16')}</a>`, '3 roles',
+      `<div class="ev" tabindex="0"${ai('Options pricing workshop\nYou teach it for the Quant finance society, Thu Oct 22 at 6:30 PM, Room 3B.', 'event')}><time>Thu</time><div><div class="t">Teach the options workshop</div><div class="s">Quant finance society, 6:30 PM</div></div></div>` +
+      `<div class="ev" tabindex="0"${ai('Triathlon club board meeting\nWed Oct 28 at 7:00 PM. Your treasurer report is due.', 'event')}><time>Oct 28</time><div><div class="t">Treasurer report</div><div class="s">Triathlon club board meeting</div></div></div>`);
+
+    return h.pageHead('Professional', 'Sync with <span class="nw">Dr. Reyes</span> in 8 minutes. Lattice Pay’s technical round is Thursday, and the paper draft is due in 26 days.') +
+      `<div class="stack">${run}<div class="wm-pro-grid">${career}${research}${academic}${clubs}</div></div>`;
+  }
+
+  /* ---------- academic ---------- */
+  const COURSES = [
+    { code: 'CS 4780', name: 'Machine learning', prof: 'Prof. Okafor', g: 94.2, L: 'A', next: 'Problem set 5', due: 'Thu Oct 22' },
+    { code: 'STAT 4100', name: 'Stochastic processes', prof: 'Prof. Haddad', g: 86.7, L: 'B+', next: 'Midterm', due: 'Tue Oct 27', warn: true },
+    { code: 'MATH 4610', name: 'Numerical analysis', prof: 'Prof. Lindqvist', g: 91.4, L: 'A−', next: 'Project checkpoint', due: 'Thu Oct 29' },
+    { code: 'ECON 3340', name: 'Financial economics', prof: 'Prof. Marsh', g: 95.0, L: 'A', next: 'Case write-up', due: 'Tue Nov 3' },
+    { code: 'MATH 4970', name: 'Independent study', prof: 'Dr. Ana Reyes', g: null, L: 'Pass', next: 'Paper draft', due: 'Sun Nov 15' }
+  ];
+  const scalePct = (g) => Math.max(0, Math.min(100, (g - 70) / 30 * 100));
+  function gradeScale(c) {
+    if (c.g == null) return `<span class="faint t-sm">Graded pass or fail</span>`;
+    return `<div class="wm-scale${c.warn ? ' warn' : ''}" role="meter" aria-valuemin="70" aria-valuemax="100" aria-valuenow="${c.g}" aria-label="${esc(c.name)} grade ${c.g}%">` +
+      `<i class="fill" style="width:${scalePct(c.g).toFixed(1)}%"></i><b style="left:33.333%"></b><b style="left:66.667%"></b><span class="needle" style="left:${scalePct(c.g).toFixed(1)}%"></span></div>`;
+  }
+  function academicView() {
+    const rows = COURSES.map(c =>
+      `<tr tabindex="0"${ai(`${c.code} ${c.name}\n${c.prof}. ${c.g != null ? 'Current grade ' + c.g + '%, ' + c.L + '.' : 'Pass or fail, tied to the paper with Dr. Reyes.'} Next: ${c.next}, ${c.due}.`, null, c.warn ? 'Make me a study plan|Book office hours' : 'What would move this grade?')}>` +
+      `<td><div class="wm-course"><b>${c.name}</b><span>${c.code}, ${c.prof}</span></div></td>` +
+      `<td class="wm-sc">${gradeScale(c)}</td>` +
+      `<td class="r">${c.g != null ? `<span class="wm-g${c.warn ? ' warn' : ''}">${c.g.toFixed(1)}%</span>` : '<span class="faint">—</span>'}</td>` +
+      `<td class="wm-l">${c.L}</td>` +
+      `<td><div class="wm-course"><b>${c.next}</b><span class="${c.warn ? 'ember' : ''}">${c.due}</span></div></td></tr>`).join('');
+    const table = h.panel('Courses', '5 courses, 16 credits',
+      `<table class="table wm-courses"><thead><tr><th>Course</th><th class="wm-sc"><span class="wm-scale-h"><span style="left:0">70</span><span style="left:33.333%">B 80</span><span style="left:66.667%">A 90</span><span style="left:100%">100</span></span></th><th class="r">Grade</th><th>Letter</th><th>Next</th></tr></thead><tbody>${rows}</tbody></table>`,
+      { status: 'ok', cls: 'wm-coursesd' });
+
+    const due = [
+      ['Thu Oct 22', 'Problem set 5', 'Machine learning', false],
+      ['Tue Oct 27', 'Midterm', 'Stochastic processes', true],
+      ['Thu Oct 29', 'Project checkpoint', 'Numerical analysis', false],
+      ['Tue Nov 3', 'Case write-up', 'Financial economics', false],
+      ['Thu Nov 5', 'Problem set 6', 'Machine learning', false],
+      ['Tue Nov 10', 'Homework 6, Poisson processes', 'Stochastic processes', false],
+      ['Sun Nov 15', 'Paper draft', 'Independent study', false]
+    ];
+    const dl = h.panel('Deadlines', 'Next 4 weeks',
+      due.map(([d, t, c, w]) => `<div class="wm-dl" tabindex="0"${ai(`${t}, ${c}\nDue ${d}.`, 'event')}><span class="num wm-dl-d${w ? ' ember' : ''}">${d}</span><span><span class="t">${t}</span><span class="s">${c}</span></span></div>`).join(''));
+
+    const plan = h.panel('Stochastic processes', 'Midterm in 7 days',
+      `<p class="t-body muted wm-p">You’re at 86.7%, 3.3 points under the A line. The midterm is 30% of the grade, so a 98 gets you there.</p>` +
+      h.checklist([['Redo problem sets 3 and 4 (Markov chains)', true], ['Office hours with Prof. Haddad, Thu 3:00 PM', false], ['Timed practice midterm on Sunday', false]]) +
+      `<div class="wm-acts">${btn('Book office hours', 'primary', 'data-toast="Added office hours with Prof. Haddad, Thu 3:00 PM"')}${ask('Make a study plan', 'Make me a 7-day study plan for the stochastic processes midterm that fits around my runs.')}</div>`,
+      { status: 'you' });
+
+    const deg = h.panel('Degree', 'Applied math and CS',
+      `<div class="wm-kpis two">${aiStat('Cumulative GPA 3.78\nApplied math and CS, 88 of 120 credits.', '3.78', 'Cumulative GPA')}${aiStat('Projected term GPA 3.81\nFall 2026, 16 credits.', '3.81', 'Projected this term')}</div>` +
+      h.progress(73, { steps: 8, label: 'Credits toward degree', meta: '88 of 120 credits, graduating May 2028' }), { status: 'ok' });
+
+    return h.pageHead('Academic', 'Projected term GPA is 3.81. Stochastic processes is the one class under an A, and its midterm is next Tuesday.') +
+      `<div class="stack">${table}<div class="wm-acad"><div class="stack">${plan}${deg}</div>${dl}</div></div>`;
+  }
+
+  /* ---------- clubs ---------- */
+  function clubsView() {
+    const teach = h.panel('You’re teaching Thursday', 'Options pricing workshop',
+      `<div class="ev" tabindex="0"${ai('Options pricing workshop\nQuant finance society, Thu Oct 22 at 6:30 PM in Room 3B. You teach it as VP of education. 34 RSVPs.', 'event')}><time>18:30</time><div><div class="t">Options pricing workshop</div><div class="s">Room 3B, 34 RSVPs</div></div></div>` +
+      h.checklist([['Outline: Black-Scholes intuition, then a binomial tree', true], ['Slides (12 drafted, 6 to go)', false], ['Python notebook for the live pricing demo', false], ['Book the projector with facilities', true]]) +
+      `<div class="wm-acts">${ask('Draft the last 6 slides', 'Draft the last 6 slides of my options pricing workshop from the outline, plain and visual.')}${act('Send reminder to members', 'Scheduled a reminder to 34 members for Thursday 9:00 AM')}</div>`,
+      { status: 'you', cls: 'wm-teach' });
+
+    const ev = [
+      ['Thu Oct 22', '6:30 PM', 'Options pricing workshop', 'Quant finance society, Room 3B'],
+      ['Sat Oct 24', '8:00 AM', 'Brick workout, bike to run', 'Triathlon club, aquatics center lot'],
+      ['Sun Oct 25', '7:30 AM', 'Long run, you lead the 8-minute-mile group', 'Running club, River loop'],
+      ['Wed Oct 28', '7:00 PM', 'Board meeting, treasurer report due', 'Triathlon club, Union 210'],
+      ['Thu Nov 5', '6:00 PM', 'Trading competition kickoff', 'Quant finance society']
+    ];
+    const up = h.panel('Upcoming', '5 events',
+      ev.map(([d, t, n, w]) => `<div class="wm-dl" tabindex="0"${ai(`${n}\n${d} at ${t}. ${w}.`, 'event')}><span class="wm-dl-d num">${d}<small>${t}</small></span><span><span class="t">${n}</span><span class="s">${w}</span></span></div>`).join(''));
+
+    const roles = [
+      { club: 'Triathlon club', role: 'Treasurer', meta: 'Budget, reimbursements, race fees', hrs: 2, extra: h.progress(71, { label: 'Club budget spent', meta: '$2,140 of $3,000 spent, 4 reimbursements to file' }) },
+      { club: 'Quant finance society', role: 'VP of education', meta: 'Runs the workshop series, 6 this term', hrs: 3 },
+      { club: 'Running club', role: 'Pace group lead', meta: 'Sunday long runs, 8-minute-mile group', hrs: 2 }
+    ];
+    const r = h.panel('Roles', '7 hours a week',
+      '<div class="wm-roles">' + roles.map(x => `<div class="item" tabindex="0"${ai(`${x.role}, ${x.club}\n${x.meta}. About ${x.hrs} hours a week.`, null, 'Draft a handoff note|What needs me this week?')}>` +
+        `<div class="wm-role"><div><div class="t">${x.role}</div><div class="s">${x.club}</div></div><span class="num wm-hrs">${x.hrs}<small> h/wk</small></span></div>` +
+        `<div class="s">${x.meta}</div>${x.extra || ''}</div>`).join('') + '</div>');
+
+    return h.pageHead('Clubs', 'Three roles, about seven hours a week. You teach the options workshop Thursday, and the treasurer report is due Oct 28.') +
+      `<div class="wm-two">${teach}${up}</div><div class="wm-gap">${r}</div>`;
+  }
+
+  /* ---------- research ---------- */
+  const SECTIONS = [
+    { n: 'Abstract', w: 180, of: 250, st: h.pill('Draft', 'sched') },
+    { n: 'Introduction', w: 1120, of: 1200, st: h.pill('Done', 'done') },
+    { n: 'Methods', w: 1640, of: 1800, st: h.pill('With Dr. Reyes', 'run') },
+    { n: 'Results', w: 1980, of: 3000, st: h.pill('Scribe drafting tonight', 'run') },
+    { n: 'Discussion', w: 0, of: 1750, st: h.pill('Not started', 'sched') },
+    { n: 'References', w: 0, of: 0, st: h.pill('38 sources', 'done'), refs: true }
+  ];
+  function researchView() {
+    const words = sum(SECTIONS.map(s => s.w)), target = sum(SECTIONS.map(s => s.of));
+    const paper = h.panel('Paper draft', 'Due Nov 15, in 26 days',
+      `<div class="wm-paper" tabindex="0"${ai('Paper: State-space estimation of lactate threshold from wrist heart-rate data\nWith Dr. Ana Reyes. ' + words + ' of about ' + target + ' words, due Nov 15.', 'project', 'What should I write next?|Check the methods against the results')}>` +
+        `<h2>State-space estimation of lactate threshold from wrist heart-rate data</h2><p class="s"><span class="nw">Daniel</span>, <span class="nw">Dr. Ana Reyes</span>, target venue: <i>Journal of Sports Sciences</i></p><p class="wm-wc"><b class="num">${words.toLocaleString()}</b> of about ${target.toLocaleString()} words, <b class="num">${Math.floor(words / target * 100)}%</b></p></div>` +
+      `<table class="table wm-secs"><thead><tr><th>Section</th><th class="r">Words</th><th class="wm-wbar-h" aria-hidden="true"></th><th>Status</th></tr></thead><tbody>` +
+      SECTIONS.map(s => `<tr tabindex="0"${ai(`${s.n} section\n${s.refs ? '38 sources, synced by Librarian' : s.w + ' of about ' + s.of + ' words'}.`, 'note', 'Draft this section|Tighten this section')}>` +
+        `<td>${s.n}</td><td class="r">${s.refs ? '<span class="faint">—</span>' : `${s.w.toLocaleString()}<span class="faint"> / ${s.of.toLocaleString()}</span>`}</td>` +
+        `<td class="wm-wbar">${s.refs ? '' : `<span><i style="width:${Math.min(100, s.w / s.of * 100).toFixed(0)}%"></i></span>`}</td><td>${s.st}</td></tr>`).join('') +
+      `</tbody></table>`,
+      { status: 'run', head: ask('Ask Helios what’s next', 'Given 26 days and the section status, what should I write next and when?') });
+
+    const sync = h.panel('Today’s sync', 'Lab 214',
+      `<div class="ev next" tabindex="0"${ai('Research sync with Dr. Ana Reyes\nToday 10:00 AM in Lab 214. Agenda: methods feedback, results figures, letter for the Halvorsen fellowship.', 'event')}><time>10:00</time><div><div class="t">Sync with <span class="nw">Dr. Ana Reyes</span></div><div class="s">Lab 214, <em>in 8 min</em></div></div></div>` +
+      h.checklist([['Her notes on the methods section', false], ['Figure 3: threshold error by pace band', false], ['Remind her: fellowship letter due Nov 20', false]]) +
+      `<div class="wm-acts">${btn('Prep me for this', 'primary', 'data-ask="Prep me for the 10:00 sync with Dr. Reyes: her open comments, what I changed and what to ask."')}</div>`,
+      { status: 'you' });
+
+    const reads = [
+      ['Online changepoint detection for heart-rate drift in endurance athletes', 'arXiv, Oct 19', 'Same drift problem as your Results', true],
+      ['Lactate threshold agreement between lab testing and wearable estimates', 'PubMed, Oct 18', 'A comparison set for Methods'],
+      ['Kalman smoothing for noisy optical heart-rate signals', 'arXiv, Oct 16', 'Cited by two of your sources'],
+      ['Training load and threshold shifts across a marathon block', 'PubMed, Oct 15', 'Useful for Discussion']
+    ];
+    const reader = h.panel('Reading list', 'From Reader, daily at 6:00 AM',
+      `<div class="rows">${reads.map(([t, src, why, isNew]) =>
+        `<div class="row click" tabindex="0"${ai(`${t}\n${src}. ${why}. Picked by the Reader agent.`, 'note', 'Summarize this paper|Add to the paper’s sources')}>` +
+        `<span class="row-lead">${h.icon('book')}</span><span class="row-main"><span class="row-title">${t}</span><span class="row-meta">${src}, ${why.charAt(0).toLowerCase() + why.slice(1)}</span></span>` +
+        `${isNew ? '<span class="row-trail">' + h.pill('New', 'run') + '</span>' : ''}</div>`).join('')}</div>`,
+      { status: 'ok', foot: '4 of 11 picks this week are on topic', ai: null });
+
+    const poster = h.panel('Poster', 'Symposium Dec 4',
+      `<div class="item" tabindex="0"${ai('Research symposium poster with Taylor Kim\nFall research symposium, Fri Dec 4. Taylor is making the figures; abstract accepted Oct 9.', 'project', 'Draft the poster layout|Message Taylor about figures')}>` +
+        `<div class="t">With <span class="nw">Taylor Kim</span></div><div class="s">Fall research symposium, Friday Dec 4</div></div>` +
+      h.checklist([['Abstract accepted, Oct 9', true], ['Figures (Taylor, from the paper)', false], ['Layout draft, 36 × 48 in', false], ['Print at the library by Nov 30', false]]),
+      { status: 'ok' });
+
+    return h.pageHead('Research', 'Sync with <span class="nw">Dr. Reyes</span> in 8 minutes. The draft is 61% written and due Nov 15.') +
+      `<div class="wm-res">${paper}<div class="stack">${sync}${poster}</div></div><div class="wm-gap">${reader}</div>`;
+  }
+
+  /* ---------- personal projects ---------- */
+  const PROJ = [
+    { id: 'p-print', name: 'Print shop', meta: 'Etsy store of minimalist trail-map prints', k: '$640', kl: 'this month, 23 orders', st: h.pill('Active') , resume: 'Ran an Etsy store: 23 orders and $640 in October' },
+    { id: 'p-clothing', name: 'Clothing line', meta: 'Pace Club running apparel', k: 'Pre-launch', kl: 'Scout, Sketch and Ledger on it', st: h.pill('Building', 'run'), resume: 'Founding a running apparel brand, supplier quotes in progress' },
+    { id: 'p-helios', name: 'Helios', meta: 'This app, a local AI hub on the Mac Studio', k: '13', kl: 'agents, 5 working now', st: h.pill('Building', 'run'), resume: 'Built a local multi-agent assistant on a 235B model' },
+    { id: 'p-channel', name: 'Running channel', meta: 'YouTube, marathon build to Dec 6', k: '2,340', kl: 'subscribers', st: h.pill('Active'), resume: '' },
+    { id: 'p-resale', name: 'Sneaker resale', meta: '2023 to 2024', k: '$2,860', kl: 'net profit, wrapped', st: h.pill('Past', 'sched'), past: true, resume: '' },
+    { id: 'p-tutor', name: 'Calc tutoring', meta: '2023 to 2024', k: '9', kl: 'students, wrapped', st: h.pill('Past', 'sched'), past: true, resume: '' }
+  ];
+  function projectsView() {
+    const list = (arr) => `<div class="rows">${arr.map(p =>
+      `<a class="row wm-prow" href="#/projects/${p.id}"${ai(`${p.name}\n${p.meta}. ${p.k} ${p.kl}.`, 'project')}>` +
+      `<span class="row-main"><span class="row-title">${p.name}</span><span class="row-meta">${p.meta}</span></span>` +
+      `<span class="wm-pk"><b class="num">${p.k}</b><span>${p.kl}</span></span><span class="row-trail">${p.st}${h.icon('chevron-right', 's16')}</span></a>`).join('')}</div>`;
+    const active = h.panel('Active', '4 projects', list(PROJ.filter(p => !p.past)), { status: 'run', head: btn('New project', 'ghost', 'data-new-project="1"') });
+    const past = h.panel('Past', '2 wrapped', list(PROJ.filter(p => p.past)), { status: 'off' });
+    const lines = h.panel('On your resume', 'Master version 14',
+      PROJ.filter(p => p.resume).map(p => `<div class="item" tabindex="0"${ai(`Resume line: ${p.name}\n${p.resume}.`, 'note', 'Make this line stronger|Add a metric')}><div class="t">${p.resume}</div><div class="s">${p.name}</div></div>`).join('') +
+      `<div class="wm-acts">${ask('Strengthen these lines', 'Rewrite my three project resume lines for quant and data roles, with numbers.')}</div>`, { status: 'none' });
+    return h.pageHead('Personal projects', 'Four active and two wrapped. The print shop gives you the strongest resume numbers this term.', btn('Open Projects', null, 'data-go="projects/p-clothing"', '')) +
+      `<div class="wm-projgrid"><div class="stack">${active}${past}</div>${lines}</div>`;
+  }
+
+  /* =====================================================================
+     FINANCIAL
+     ===================================================================== */
+  /* Access model: every account connects through Plaid's read-only products (Balance, Transactions,
+     Investments, Liabilities). Nothing here pays, transfers, trades or changes a bank setting. */
+  const SYNC = '9:41 AM';
+  const access = (what) => `<span class="wm-access" tabindex="0"${ai(`Read-only via Plaid\n${what}, last synced ${SYNC}. Helios can see balances, transactions, holdings and bills. It can't pay, transfer, trade or change anything at your bank.`, null, 'What can Helios see?|What can’t it do?')}>` +
+    `${h.icon('eye', 's16')}<span><b>Read-only via Plaid</b><span>${what}, synced ${SYNC}</span></span></span>`;
+  const plaidFoot = (txt) => `<span class="wm-pf">${h.icon('eye', 's14')}<span>${txt}</span></span>`;
+  /* a "Remind me" button that turns into a confirmed state; Helios only reminds, the bank's own app pays */
+  const remindBtn = (id, when, label, variant) => S().remind && S().remind[id]
+    ? btn(`Reminder set for ${when}`, 'quiet', `data-remind="${id}" data-when="${when}" data-label="${esc(label)}" aria-pressed="true"`)
+    : btn(`Remind me ${when}`, variant || 'quiet', `data-remind="${id}" data-when="${when}" data-label="${esc(label)}"`);
+
+  const ACCTS = [
+    { name: 'Ally HYSA', mask: '', type: 'Savings', bal: 11240.00, note: '4.10% APY', page: 'HYSA', via: 'Balance, Transactions' },
+    { name: 'Checking', mask: '••2290', type: 'Cash', bal: 3380.55, note: 'Chase, autopays Sapphire', page: 'Checking', via: 'Balance, Transactions' },
+    { name: 'Fidelity brokerage', mask: '', type: 'Investments', bal: 18430.12, note: '+1.10% Oct 19', page: 'Brokerage', d: 1.10, via: 'Investments' },
+    { name: 'Roth IRA', mask: '', type: 'Retirement', bal: 9870.33, note: '$4,200 of $7,000 in for 2026', page: 'Retirement', via: 'Investments' },
+    { name: '401(k)', mask: '', type: 'Retirement', bal: 600.00, note: 'Calder Analytics internship', page: 'Retirement', via: 'Investments' },
+    { name: 'Etsy payout', mask: '', type: 'Pending', bal: 621.57, note: 'Lands in checking Oct 23', page: '', via: 'Seen in checking' },
+    { name: 'Chase Sapphire Preferred', mask: '••4412', type: 'Credit card', bal: -1284.17, note: 'Due Nov 3, autopay on', page: 'Credit cards', via: 'Liabilities' },
+    { name: 'Amex Gold', mask: '••1007', type: 'Credit card', bal: -678.40, note: 'Due Nov 9, autopay off', page: 'Credit cards', need: true, via: 'Liabilities' }
+  ];
+  const NET = sum(ACCTS.map(a => a.bal)); // 42,180.00
+  const NW = [31420, 32050, 33310, 32880, 34120, 35460, 36010, 37240, 38900, 39870, 40950, NET];
+  const NWL = ['November 2025', 'December 2025', 'January 2026', 'February 2026', 'March 2026', 'April 2026', 'May 2026', 'June 2026', 'July 2026', 'August 2026', 'September 2026', 'October 2026'];
+  const kfmt = v => '$' + (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'K';
+
+  function acctTable() {
+    return `<table class="table wm-accts"><thead><tr><th>Account</th><th>Type</th><th>Details</th><th>Plaid access</th><th class="r">Balance</th></tr></thead><tbody>` +
+      ACCTS.map(a => `<tr tabindex="0"${ai(`${a.name}${a.mask ? ' ' + a.mask : ''}\n${a.type}. Balance ${usd(a.bal)}. ${a.note}. Read-only through Plaid (${a.via}), synced ${SYNC}.`, 'account')}${a.page ? ` data-href="${pg('financial:' + a.page)}"` : ''}>` +
+        `<td>${a.page ? `<a href="${pg('financial:' + a.page)}">${a.name}</a>` : a.name}${a.mask ? `<span class="mask">${a.mask}</span>` : ''}</td>` +
+        `<td class="muted">${a.type}</td><td class="${a.need ? 'ember' : 'muted'}">${a.note}</td><td class="muted wm-via">${a.via}</td><td class="r">${money(a.bal)}</td></tr>`).join('') +
+      `</tbody><tfoot><tr><td>Net worth</td><td></td><td colspan="2"></td><td class="r">${money(NET)}</td></tr></tfoot></table>`;
+  }
+
+  function financialView() {
+    const chart = lineChart('nw', {
+      labels: NWL, series: [{ label: 'Net worth', values: NW, tone: 'arc' }], fmt: v => usd(v, false), tick: kfmt,
+      xticks: [0, 3, 6, 9, 11], xlabel: i => NWL[i].slice(0, 3) + (i === 0 ? ' ' + NWL[i].slice(-4) : ''), idle: false,
+      aria: 'Net worth by month, November 2025 to October 2026', height: 214, ticks: 3
+    });
+    const cash = 11240 + 3380.55 + 621.57, cards = 1284.17 + 678.40;
+    const nw = h.panel('Net worth', 'As of Oct 19 close',
+      `<div class="wm-hero" tabindex="0" data-ai="Net worth" data-ai-label="Net worth" data-ai-context="${usd(NET)} at the Oct 19 close. Up $1,230 since September and $10,760 over 12 months. Assets $44,142.57, card balances $1,962.57." data-ai-kind="metric" data-ai-actions="What drove the last 12 months?">` +
+        `<span class="wm-hero-v num">${money(NET, { cents: false })}</span><span class="wm-hero-d">${h.delta(3.0, 1)} <span class="muted">+$1,230 since September</span></span></div>` +
+      chart +
+      `<div class="wm-kpis four">${aiStat(`Cash ${usd(cash)}\nAlly HYSA $11,240.00, checking $3,380.55, Etsy payout $621.57.`, money(cash, { cents: false }), 'Cash')}${aiStat('Invested $18,430.12\nFidelity brokerage, up 1.10% at the Oct 19 close.', money(18430.12, { cents: false }), 'Invested')}${aiStat('Retirement $10,470.33\nRoth IRA $9,870.33 and 401(k) $600.00.', money(10470.33, { cents: false }), 'Retirement')}${aiStat(`Owed on cards ${usd(-cards)}\nChase Sapphire $1,284.17 due Nov 3, Amex Gold $678.40 due Nov 9.`, money(-cards, { cents: false }), 'Owed on cards')}</div>`,
+      { status: 'ok', cls: 'wm-nwd' });
+
+    const soon = h.panel('Coming up', '1 needs you',
+      `<div class="item wm-due need" tabindex="0"${ai('Amex Gold ••1007 bill\n$678.40 statement balance due Mon Nov 9, minimum $40.00. Autopay is off at Amex. Helios can remind you; you pay in the Amex app.', 'account', 'Explain the minimum payment')}>` +
+        `<div class="wm-due-h"><span class="t">Amex Gold</span>${money(678.40)}</div><div class="s"><span class="ember">Due Nov 9, in 20 days, autopay off</span></div>` +
+        `<div class="wm-acts">${remindBtn('amex', 'Nov 6', 'Pay Amex Gold, $678.40 due Nov 9', 'primary')}<span class="wm-paynote">Pay in the Amex app</span></div></div>` +
+      `<div class="item wm-due" tabindex="0"${ai('Chase Sapphire Preferred ••4412 bill\n$1,284.17 statement balance due Tue Nov 3. Autopay at Chase pays the statement balance from checking.', 'account')}>` +
+        `<div class="wm-due-h"><span class="t">Chase Sapphire</span>${money(1284.17)}</div><div class="s">Due Nov 3, Chase autopays it</div></div>` +
+      `<div class="item wm-due" tabindex="0"${ai('Roth IRA contribution room\n$2,800 left for 2026, deadline Apr 15, 2027.', 'account')}>` +
+        `<div class="wm-due-h"><span class="t">Roth IRA room</span>${money(2800)}</div><div class="s">Left for 2026, until Apr 15</div></div>` +
+      `<div class="item wm-due" tabindex="0"${ai('Etsy payout\n$621.57 from the print shop, pending. Lands in checking Fri Oct 23.', 'account')}>` +
+        `<div class="wm-due-h"><span class="t">Etsy payout</span><span class="up">${money(621.57, { sign: true })}</span></div><div class="s">Into checking Oct 23</div></div>` +
+      `<div class="item wm-due" tabindex="0"${ai('TA stipend\n$1,450.00 into checking on Sun Nov 1.', 'account')}>` +
+        `<div class="wm-due-h"><span class="t">TA stipend</span><span class="up">${money(1450, { sign: true })}</span></div><div class="s">Into checking Nov 1</div></div>`,
+      { status: 'you', foot: 'Checking covers both bills, <b class="num">$1,418</b> to spare' });
+
+    const accts = h.panel('Accounts', `8 accounts, all read-only`, acctTable(), {
+      status: 'ok', head: act('Link an account', 'Opened Plaid Link with read-only access', 'ghost'),
+      foot: plaidFoot('Helios reads these through Plaid Balance, Transactions, Investments and Liabilities. It can’t pay, transfer or trade, and has no login to your banks.')
+    });
+
+    return h.pageHead('Financial', `Net worth is ${usd(NET, false)}, up $1,230 since September. Chase autopays Nov 3, and the Amex bill is due Nov 9.`, access('8 accounts')) +
+      `<div class="stack"><div class="wm-fin-top">${nw}${soon}</div>${accts}</div>`;
+  }
+
+  /* ---------- credit cards: the current bill from Plaid Liabilities ---------- */
+  const CARDS = [
+    { id: 'chase', name: 'Chase Sapphire Preferred', bank: 'Chase', mask: '••4412', bal: 1284.17, closed: 'Oct 9', due: 'Tue, Nov 3', dueS: 'Nov 3', days: 14, min: 35.00, last: [942.60, 'Oct 2'], apr: '21.49%', aprNote: 'No interest charged, paid in full', auto: true, limit: 12000, remind: 'Nov 1',
+      fee: '$95', feeNext: 'Feb 2027', pts: '48,210', ptsName: 'Ultimate Rewards', ptsVal: 603 },
+    { id: 'amex', name: 'Amex Gold', bank: 'Amex', mask: '••1007', bal: 678.40, closed: 'Oct 12', due: 'Mon, Nov 9', dueS: 'Nov 9', days: 20, min: 40.00, last: [512.33, 'Oct 8'], apr: '23.99%', aprNote: 'Pay Over Time, no balance carried', auto: false, limit: null, remind: 'Nov 6', newCh: 214.00,
+      fee: '$325', feeNext: 'Jul 2027', pts: '31,560', ptsName: 'Membership Rewards', ptsVal: 315 }
+  ];
+  function cardsView() {
+    const cards = CARDS.map(c => {
+      const util = c.limit ? c.bal / c.limit : null;
+      const desc = `${c.name} ${c.mask} bill\nStatement balance ${usd(c.bal)} (closed ${c.closed}), minimum ${usd(c.min)}, due ${c.due}, in ${c.days} days. Last payment ${usd(c.last[0])} on ${c.last[1]}. APR ${c.apr}. Autopay ${c.auto ? 'on at ' + c.bank : 'off'}. Read-only from Plaid Liabilities; payments happen in the ${c.bank} app.`;
+      return h.panel(`${c.name}<span class="wm-mask">${c.mask}</span>`, c.auto ? 'Autopay on' : 'Autopay off',
+        `<div class="wm-card" tabindex="0"${ai(desc, 'account', 'Explain the minimum payment|What if I only paid the minimum?')}>` +
+          `<div class="wm-card-main"><div><div class="wm-bal num">${money(c.bal)}</div><div class="s">Statement balance, closed ${c.closed}</div></div>` +
+          (util != null ? h.gauge(util, Math.round(util * 100) + '%', 'of $12K', 'Utilization', `role="meter" aria-label="Utilization ${Math.round(util * 100)} percent" aria-valuenow="${Math.round(util * 100)}" aria-valuemin="0" aria-valuemax="100"`)
+            : `<div class="wm-card-side" tabindex="0"${ai('Amex Gold new charges since the statement\n$214.00 posted since the Oct 12 statement closed. They go on next month’s bill.', 'metric')}><span class="l">New charges</span><b class="num">$214.00</b><span class="l">since the statement</span></div>`) + `</div>` +
+          `<dl class="wm-dl2">` +
+            `<div><dt>Due</dt><dd><b class="num${c.auto ? '' : ' ember'}">${c.due}</b><span class="${c.auto ? '' : 'ember'}">In ${c.days} days</span></dd></div>` +
+            `<div><dt>Minimum</dt><dd><b class="num">${usd(c.min)}</b><span>Pay the full ${usd(c.bal)} to avoid interest</span></dd></div>` +
+            `<div><dt>Last payment</dt><dd><b class="num">${usd(c.last[0])}</b><span>On ${c.last[1]}, from checking ••2290</span></dd></div>` +
+            `<div><dt>APR</dt><dd><b class="num">${c.apr}</b><span>${c.aprNote}</span></dd></div></dl>` +
+          `<div class="wm-acts">${remindBtn(c.id, c.remind, `Pay ${c.name}, ${usd(c.bal)} due ${c.dueS}`, c.auto ? 'quiet' : 'primary')}${btn(`Open the ${c.bank} app`, 'ghost', `data-toast="Opened the ${c.bank} app" data-tip="Payments happen there, not in Helios"`)}</div>` +
+        `</div>`, { status: c.auto ? 'ok' : 'you', foot: plaidFoot(`Read-only bill from Plaid. Pay it in the ${c.bank} app.`) });
+    }).join('');
+
+    const rewards = h.panel('Rewards and fees', null,
+      `<table class="table wm-rew"><thead><tr><th>Card</th><th class="r">Points</th><th class="r">Worth</th><th class="r">Annual fee</th></tr></thead><tbody>${CARDS.map(c =>
+        `<tr tabindex="0"${ai(`${c.name} rewards\n${c.pts} ${c.ptsName} points, worth about $${c.ptsVal}. Annual fee ${c.fee}, next charged ${c.feeNext}.`, 'account', 'Is the annual fee worth it?')}><td class="nw">${c.bank === 'Chase' ? 'Sapphire' : c.name}<span class="wm-mask">${c.mask}</span></td><td class="r">${c.pts}</td><td class="r">$${c.ptsVal}</td><td class="r">${c.fee}<span class="muted"> in ${c.feeNext.slice(0, 3)}</span></td></tr>`).join('')}</tbody></table>`,
+      { status: 'ok', head: ask('Is the $95 fee worth it?', 'Is the $95 Chase Sapphire Preferred annual fee worth it for how I spend? Show the math.'), foot: 'Sapphire earned about <b class="num">$412</b> in value this year against its $95 fee' });
+
+    const which = [
+      ['Dining out', 'Amex Gold', '4x'], ['Groceries', 'Amex Gold', '4x'], ['Flights', 'Amex Gold', '3x'],
+      ['Hotels and transit', 'Sapphire', '2x'], ['Race entries, gear', 'Sapphire', '1x'], ['Everything else', 'Sapphire', '1x']
+    ];
+    const guide = h.panel('Which card to use', 'By category',
+      `<table class="table wm-which"><thead><tr><th>Spending</th><th>Card</th><th class="r">Points per $</th></tr></thead><tbody>${which.map(([s, c, x]) =>
+        `<tr tabindex="0"${ai(`${s}: use ${c}\nEarns ${x} points per dollar.`, null, 'Why this card?')}><td>${s}</td><td class="muted nw">${c}</td><td class="r">${x}</td></tr>`).join('')}</tbody></table>`, { status: 'ok' });
+
+    /* largest first; "Other" stays last */
+    const spend = [['Travel', 402.80], ['Dining', 312.40], ['Groceries', 286.15], ['Running gear', 284.00], ['Shopping', 214.00], ['Race entries', 180.00], ['Rideshare', 96.00], ['Subscriptions', 41.97]]
+      .sort((a, b) => b[1] - a[1]).concat([['Other', 145.25]]);
+    const smax = Math.max(...spend.map(s => s[1]));
+    const cyc = h.panel('On these statements', `${usd(sum(spend.map(s => s[1])))} on both cards`,
+      `<div class="wm-hbars">${spend.map(([k, v]) =>
+        `<div class="wm-hb" tabindex="0"${ai(`${k} on the current statements\n${usd(v)} across Chase Sapphire and Amex Gold.`, 'metric')}><span class="k">${k}</span><span class="b"><i style="width:${(v / smax * 100).toFixed(1)}%"></i></span><span class="v num">${usd(v)}</span></div>`).join('')}</div>`,
+      { status: 'ok', foot: 'From Plaid Transactions, statement periods ending Oct 9 and Oct 12' });
+
+    return h.pageHead('Credit cards', '$1,962.57 across two bills. Chase autopays Nov 3. Amex is due Nov 9 with autopay off, so pay it in the Amex app.', access('Liabilities')) +
+      `<div class="stack"><div class="cols cols-2 wm-cardpair">${cards}</div><div class="wm-cardsub">${cyc}<div class="stack">${rewards}${guide}</div></div></div>`;
+  }
+
+  /* ---------- HYSA ---------- */
+  const INT = [31.02, 29.40, 33.15, 33.70, 35.12, 35.88, 37.60, 38.42, 37.20, 23.99];
+  function hysaView() {
+    const ytd = sum(INT);
+    const cols = columns(INT.map((v, i) => ({ v, l: MON[i].charAt(0), tip: `${MON[i]} 2026, ${usd(v)}${i === 9 ? ' so far' : ''}`, state: i === 9 ? 'partial' : '', cap: i === 8 ? usd(v) : '' })),
+      { tick: v => '$' + v, aria: `Interest earned by month in 2026, ${usd(ytd)} so far`, height: 120 });
+    const bal = h.panel('Ally high-yield savings', '4.10% APY',
+      `<div class="wm-hero" tabindex="0"${ai('Ally HYSA balance $11,240.00\n4.10% APY. Earns about $38 a month. Emergency fund target $15,000.', 'account', 'How long until I hit $15,000?')}>` +
+        `<span class="wm-hero-v num">${money(11240)}</span><span class="wm-hero-d muted">About <b class="num ink">$38</b> a month in interest at today’s rate</span></div>` +
+      `<div class="wm-kpis two wm-hysa-k">${aiStat(`Interest this year ${usd(ytd)}\nAlly HYSA, January to October 19, 2026.`, usd(ytd), 'Interest this year')}${aiStat('Rate 4.10% APY\nAlly cut it from 4.35% on Sep 18.', '4.10%', 'Rate', 'Was 4.35% until Sep 18')}</div>` +
+      `<div class="wm-sub-h"><span>Emergency fund</span><span class="num muted">$11,240 of $15,000</span></div>` +
+      h.progress(75, { label: 'Emergency fund progress', meta: '$3,760 to go. At $400 a month that’s July 2027.' }),
+      { status: 'run', cls: 'wm-hysad' });
+    const int = h.panel('Interest earned', `${usd(ytd)} in 2026`, cols, { status: 'ok', ai: `Interest earned by month in 2026\n${usd(ytd)} so far. The rate dropped from 4.35% to 4.10% on Sep 18.`, kind: 'metric', foot: 'October is 19 days in. The rate dropped from 4.35% on Sep 18.' });
+    const moves = [['Oct 16', 'Transfer from checking', 400], ['Oct 1', 'Interest', 37.20], ['Sep 16', 'Transfer from checking', 400], ['Sep 1', 'Interest', 38.42], ['Aug 16', 'Transfer from checking', 400]];
+    const act2 = h.panel('Recent activity', 'Automatic, $400 on the 16th',
+      `<div class="rows">${moves.map(([d, t, v]) => `<div class="row" tabindex="0"${ai(`${t} ${usd(v)}\n${d}, Ally HYSA.`, 'account')}><span class="row-main"><span class="row-title">${t}</span><span class="row-meta">${d}</span></span><span class="row-trail up">+${usd(v)}</span></div>`).join('')}</div>`,
+      { status: 'ok', foot: plaidFoot('The $400 transfer is set up at Chase. Change it in the Chase app.') });
+    return h.pageHead('HYSA', `${usd(11240)} at 4.10% APY. It has earned ${usd(ytd)} this year and covers 75% of a six-month cushion.`, access('Balance and Transactions')) +
+      `<div class="stack"><div class="wm-two">${bal}${int}</div>${act2}</div>`;
+  }
+
+  /* ---------- checking ---------- */
+  const TX = [
+    ['Oct 19', 'Etsy payout', 'Print shop', 212.40],
+    ['Oct 18', 'Trader Joe’s', 'Groceries', -64.18],
+    ['Oct 17', 'Trailhead Running Co.', 'Running gear', -142.00, 'dup'],
+    ['Oct 17', 'Trailhead Running Co.', 'Running gear', -142.00, 'dup'],
+    ['Oct 16', 'Transfer to Ally HYSA', 'Savings', -400.00],
+    ['Oct 15', 'University TA stipend', 'Income', 1450.00],
+    ['Oct 14', 'Venmo to Alex, dinner', 'Dining', -38.50],
+    ['Oct 13', 'Strava', 'Subscriptions', -14.99, 'up'],
+    ['Oct 12', 'Shell', 'Gas', -41.20],
+    ['Oct 10', 'Rent share, Zelle', 'Housing', -725.00],
+    ['Oct 9', 'Spotify Student', 'Subscriptions', -5.99],
+    ['Oct 8', 'Chipotle', 'Dining', -13.85]
+  ];
+  function checkingView() {
+    const f = S().txFilter;
+    let run = 3380.55;
+    const withBal = TX.map(t => { const r = { t, bal: run }; run -= t[3]; return r; });
+    const shown = withBal.filter(r => f === 'all' || (f === 'in' ? r.t[3] > 0 : r.t[3] < 0));
+    const inSum = sum(TX.filter(t => t[3] > 0).map(t => t[3])), outSum = -sum(TX.filter(t => t[3] < 0).map(t => t[3]));
+    const seg = `<div class="seg" role="group" aria-label="Filter transactions">${[['all', 'All'], ['in', 'Money in'], ['out', 'Money out']].map(([k, l]) =>
+      `<button type="button" aria-pressed="${f === k}" data-set="txFilter=${k}">${l}</button>`).join('')}</div>`;
+    const ledger = h.panel('Transactions', 'Oct 8 to Oct 19',
+      `<table class="table wm-tx"><thead><tr><th>Date</th><th>Description</th><th>Category</th><th class="r">Amount</th><th class="r">Balance</th></tr></thead><tbody>` +
+      shown.map(({ t, bal }) => `<tr tabindex="0"${ai(`${t[1]} ${usd(t[3])}\n${t[0]}, ${t[2]}, checking ••2290.${t[4] === 'dup' ? ' Possible duplicate charge.' : ''}${t[4] === 'up' ? ' Price went up from $11.99.' : ''}`, null, t[4] === 'dup' ? 'Draft the dispute for the Chase app|Is this a duplicate?' : 'Recategorize|Find similar charges')}${t[4] === 'dup' ? ' class="flag"' : ''}>` +
+        `<td class="muted wm-date">${t[0]}</td><td>${t[1]}</td><td class="muted">${t[4] === 'dup' ? '<span class="pill need">Possible duplicate</span>' : t[4] === 'up' ? '<span class="pill sched">Up $3 a month</span>' : t[2]}</td>` +
+        `<td class="r${t[3] > 0 ? ' up' : ''}">${money(t[3], { sign: true })}</td><td class="r muted">${money(bal)}</td></tr>`).join('') +
+      `</tbody></table>`,
+      { status: 'ok', head: seg, cls: 'wm-txd' });
+    const flow = h.panel('Last 12 days', 'Checking ••2290',
+      `<div class="wm-hero" tabindex="0"${ai('Checking ••2290 balance $3,380.55\nIn $1,662.40 and out $1,587.71 from Oct 8 to Oct 19.', 'account', 'Where is my money going?')}><span class="wm-hero-v num">${money(3380.55)}</span></div>` +
+      `<div class="wm-flow">${h.stat(`<span class="up">+${usd(inSum)}</span>`, 'Money in')}${h.stat(`−${usd(outSum)}`, 'Money out')}</div>` +
+      `<div class="wm-flowbar" aria-hidden="true"><i class="in" style="width:${(inSum / (inSum + outSum) * 100).toFixed(1)}%"></i><i class="out"></i></div>` +
+      `<div class="mfd-sub">After the Chase (Nov 3) and Amex (Nov 9) payments, <b class="num">$1,417.98</b> is left, before counting the $1,450 stipend on Nov 1.</div>`,
+      { status: 'ok' });
+    const dup = h.panel('Possible duplicate', 'Needs you',
+      `<div class="item" tabindex="0"${ai('Two Trailhead Running Co. charges\n$142.00 twice on Oct 17, same card and minute. You bought one pair of race shoes.', 'account', 'Draft the dispute for the Chase app|Draft a message to the store')}><div class="t">Trailhead Running Co. charged $142.00 twice</div><div class="s">Oct 17, one minute apart. You bought one pair of shoes.</div></div>` +
+      `<div class="wm-acts">${btn('Draft the dispute', 'primary', 'data-ask="Draft the dispute text for the second $142.00 Trailhead Running Co. charge on Oct 17, so I can paste it into the Chase app."')}${act('Mark as fine', 'Marked both Trailhead charges as fine', 'ghost')}</div>`,
+      { status: 'you', foot: plaidFoot('Disputes happen in the Chase app. Helios drafts the text.') });
+    return h.pageHead('Checking', `${usd(3380.55)} in checking. One charge looks doubled, and Strava went up $3 a month.`, access('Balance and Transactions')) +
+      `<div class="wm-chk">${ledger}<div class="stack">${dup}${flow}</div></div>`;
+  }
+
+  /* ---------- brokerage ---------- */
+  /* plaid: the lots Fidelity sent through Plaid Investments; null when the broker has no cost basis (NVDA transferred in) */
+  const HOLD = [
+    { t: 'VTI', n: 'Total stock market ETF', sh: 24, px: 338.40, d: 0.45, plaid: [{ sh: 16, px: 268.10, date: '2024-06-03' }, { sh: 8, px: 302.30, date: '2025-04-10' }] },
+    { t: 'QQQM', n: 'Nasdaq-100 ETF', sh: 12, px: 256.30, d: 0.74, plaid: [{ sh: 12, px: 214.10, date: '2025-01-15' }] },
+    { t: 'NVDA', n: 'NVIDIA', sh: 14, px: 211.85, d: 4.70, plaid: null, why: 'Transferred in from Robinhood in 2025, so Fidelity has no cost basis' },
+    { t: 'VXUS', n: 'Total international ETF', sh: 40, px: 72.15, d: 0.30, plaid: [{ sh: 40, px: 63.20, date: '2024-09-20' }] }
+  ];
+  const BROK = 18430.12;
+  /* your own lots override Plaid's; NVDA starts with the two buys you entered */
+  const userLots = () => (S().lots = S().lots || { NVDA: [{ sh: 8, px: 118.40, date: '2024-03-14' }, { sh: 6, px: 142.75, date: '2024-11-04' }] });
+  const lotsOf = (x) => { const u = userLots()[x.t]; return u ? { lots: u, you: true } : { lots: x.plaid, you: false }; };
+  const basisOf = (x) => { const L = lotsOf(x); return L.lots ? { cost: sum(L.lots.map(l => l.sh * l.px)), you: L.you } : { cost: null, you: false }; };
+  const srcTag = (you) => `<span class="pill tag wm-src${you ? ' you' : ''}">${you ? 'entered by you' : 'from Plaid'}</span>`;
+  const fmtDate = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${MON[m - 1]} ${d}, ${y}`; };
+
+  function editBasis(t) {
+    const x = HOLD.find(y => y.t === t);
+    if (!x) return;
+    const cur = lotsOf(x), start = (cur.lots || [{ sh: x.sh, px: '', date: '' }]).map(l => ({ ...l }));
+    const d = document.createElement('dialog');
+    d.className = 'dlg sec-pillars wm-dlg';
+    d.setAttribute('aria-labelledby', 'wm-dlg-t');
+    const lotRow = (l, i) => `<tr><td><input class="input num" name="sh" type="number" min="0" step="any" inputmode="decimal" value="${l.sh}" aria-label="Lot ${i + 1} shares"></td>` +
+      `<td><span class="wm-cur"><span aria-hidden="true">$</span><input class="input num" name="px" type="number" min="0" step="0.01" inputmode="decimal" value="${l.px === '' ? '' : (+l.px).toFixed(2)}" placeholder="0.00" aria-label="Lot ${i + 1} cost per share"></span></td>` +
+      `<td><input class="input num" name="date" type="date" value="${l.date}" max="2026-10-20" aria-label="Lot ${i + 1} purchase date"></td>` +
+      `<td>${h.button('', { variant: 'icon', size: 'sm', icon: 'x', attrs: `data-del="${i}" aria-label="Remove lot ${i + 1}"` })}</td></tr>`;
+    const intro = x.plaid ? `Fidelity sent this cost basis through Plaid. Change a lot if it’s wrong; your figures are labeled “entered by you” everywhere.`
+      : `${x.why}. Enter each purchase and Helios uses your figures, labeled “entered by you”.`;
+    d.innerHTML = `<form novalidate><h2 id="wm-dlg-t">Edit cost basis for ${x.t}</h2><p class="dlg-text">${intro}</p>` +
+      `<table class="wm-lots"><thead><tr><th>Shares</th><th>Cost per share</th><th>Bought</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody></tbody></table>` +
+      `<div class="wm-lots-add">${h.button('Add lot', { variant: 'ghost', size: 'sm', icon: 'plus', attrs: 'data-add="1"' })}<span class="wm-lots-sum" aria-live="polite"></span></div>` +
+      `<p class="field error dlg-error" role="alert" hidden></p>` +
+      `<div class="dlg-foot">${cur.you && x.plaid ? `<button type="button" class="btn btn-ghost wm-revert" data-revert="1">Use Plaid’s figures</button>` : ''}<button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Save cost basis</button></div></form>`;
+    document.body.appendChild(d);
+    const back = document.activeElement, tb = d.querySelector('tbody'), err = d.querySelector('.dlg-error'), out = d.querySelector('.wm-lots-sum');
+    let lots = start;
+    const read = () => [...tb.rows].map(r => ({ sh: r.querySelector('[name=sh]').value, px: r.querySelector('[name=px]').value, date: r.querySelector('[name=date]').value }));
+    const total = () => {
+      const ls = read(), n = sum(ls.map(l => +l.sh || 0)), c = sum(ls.map(l => (+l.sh || 0) * (+l.px || 0)));
+      out.innerHTML = `<b class="num">${+n.toFixed(4)}</b> of ${x.sh} shares, cost basis <b class="num">${usd(c)}</b>`;
+      out.classList.toggle('off', Math.abs(n - x.sh) > 1e-6);
+    };
+    const draw = () => { tb.innerHTML = lots.map(lotRow).join(''); total(); };
+    draw();
+    d.addEventListener('close', () => { d.remove(); if (back && back.isConnected) back.focus(); });
+    d.addEventListener('input', () => { err.hidden = true; total(); });
+    d.addEventListener('click', e => {
+      if (e.target === d) { d.close(); return; }
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-cancel')) d.close();
+      else if (b.dataset.add) { lots = read().concat({ sh: '', px: '', date: '' }); draw(); tb.rows[tb.rows.length - 1].querySelector('input').focus(); }
+      else if (b.dataset.del) { lots = read(); lots.splice(+b.dataset.del, 1); if (!lots.length) lots = [{ sh: '', px: '', date: '' }]; draw(); }
+      else if (b.dataset.revert) { delete userLots()[x.t]; d.close(); H.rerender(); H.toast(`Using Plaid’s cost basis for ${x.t}`); }
+    });
+    d.querySelector('form').addEventListener('submit', e => {
+      e.preventDefault();
+      const ls = read();
+      const bad = ls.findIndex(l => !(+l.sh > 0) || !(+l.px > 0) || !l.date);
+      const n = sum(ls.map(l => +l.sh || 0));
+      const msg = bad >= 0 ? `Lot ${bad + 1} needs shares, a cost per share and a date.`
+        : Math.abs(n - x.sh) > 1e-6 ? `The lots add up to ${+n.toFixed(4)} shares. Fidelity reports ${x.sh}, so they need to match.` : '';
+      if (msg) { err.textContent = msg; err.hidden = false; return; }
+      userLots()[x.t] = ls.map(l => ({ sh: +l.sh, px: +l.px, date: l.date }));
+      d.close(); H.rerender(); H.toast(`Saved the ${x.t} cost basis`);
+    });
+    d.showModal();
+    const f = tb.querySelector('[name=px]'); if (f) f.focus();
+  }
+
+  const RANGES = {
+    '1M': { n: 21, port: 3.1, spx: 1.9, step: 'day' },
+    'YTD': { n: 42, port: 12.4, spx: 10.1, step: 'week' },
+    '1Y': { n: 52, port: 18.2, spx: 14.6, step: 'week' }
+  };
+  function rangeLabels(R) {
+    const out = [];
+    let t = Date.UTC(2026, 9, 19);
+    while (out.length < R.n) {
+      const d = new Date(t);
+      if (R.step === 'week' || (d.getUTCDay() !== 0 && d.getUTCDay() !== 6)) out.unshift(MON[d.getUTCMonth()] + ' ' + d.getUTCDate() + ', ' + d.getUTCFullYear());
+      t -= (R.step === 'week' ? 7 : 1) * 864e5;
+    }
+    return out;
+  }
+  function brokerageView() {
+    const rk = RANGES[S().range] ? S().range : '1Y', R = RANGES[rk];
+    const labels = rangeLabels(R);
+    const port = walk(rk.length * 97 + 11, R.n, 0, R.port, R.port / 7), spx = walk(rk.length * 53 + 5, R.n, 0, R.spx, R.spx / 9);
+    const pf = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
+    const nTicks = 4, xt = []; for (let i = 0; i < nTicks; i++) xt.push(Math.round(i * (R.n - 1) / (nTicks - 1)));
+    const chart = lineChart('brk-' + rk, {
+      labels, series: [{ label: 'Your brokerage', values: port, tone: 'arc' }, { label: 'S&P 500', values: spx, tone: 'dim' }],
+      fmt: pf, tick: v => (v > 0 ? '+' : '') + Math.round(v) + '%', base: 0, xticks: xt, xlabel: i => labels[i].replace(/, \d{4}$/, ''),
+      aria: `Brokerage return versus the S&P 500, ${rk === '1M' ? 'last month' : rk === 'YTD' ? 'year to date' : 'last 12 months'}`, height: 250
+    });
+    const seg = `<div class="seg" role="group" aria-label="Time range">${Object.keys(RANGES).map(k => `<button type="button" aria-pressed="${k === rk}" data-set="range=${k}">${k}</button>`).join('')}</div>`;
+    const perf = h.panel('Performance', null,
+      chart,
+      { status: 'ok', head: seg, cls: 'wm-perfd', ai: `Brokerage performance, ${rk}: ${pf(R.port)} vs S&P 500 ${pf(R.spx)}`, kind: 'metric', actions: 'Why did this change?' });
+
+    const cash = BROK - sum(HOLD.map(x => x.sh * x.px));
+    const dayChg = sum(HOLD.map(x => x.sh * x.px * (x.d / 100) / (1 + x.d / 100)));
+    const B = HOLD.map(x => ({ x, v: x.sh * x.px, ...basisOf(x) }));
+    const costAll = sum(B.map(r => r.cost || 0)), valAll = sum(B.map(r => r.v)), gainAll = valAll - costAll;
+    const pct = v => (v / BROK * 100);
+    const rows = B.map(({ x, v, cost, you }) => {
+      const g = cost == null ? null : v - cost, gp = cost ? g / cost * 100 : null;
+      const lotsTxt = (lotsOf(x).lots || []).map(l => `${l.sh} at ${usd(l.px)} on ${fmtDate(l.date)}`).join('; ');
+      return `<tr tabindex="0"${ai(`${x.t}, ${x.n}\n${x.sh} shares at ${usd(x.px)}, worth ${usd(v)}. ` + (cost == null ? 'No cost basis yet. ' : `Cost basis ${usd(cost)} (${usd(cost / x.sh)} a share, ${you ? 'entered by you' : 'from Plaid'}${lotsTxt ? ': ' + lotsTxt : ''}). Unrealized ${g >= 0 ? 'gain' : 'loss'} ${usd(g)}, ${gp.toFixed(1)}%. `) + `${pct(v).toFixed(1)}% of the account.${x.plaid ? '' : ' ' + x.why + '.'}`, 'metric', 'Why did this move?|Show the tax lots')}>` +
+        `<td><div class="wm-course"><b>${x.t}</b><span>${x.n}</span></div></td>` +
+        `<td class="r">${x.sh}</td>` +
+        `<td class="r wm-gl2">${cost == null ? '<span class="ember">Missing</span>' : `${money(cost)}<small class="num muted">${usd(cost / x.sh)} a share</small>`}</td>` +
+        `<td class="r">${money(x.px)}</td>` +
+        `<td class="r">${money(v)}</td>` +
+        `<td class="r wm-gl2">${g == null ? '<span class="faint">—</span>' : `<span class="${g >= 0 ? 'up' : 'down'}">${money(g, { sign: true })}</span><small class="num ${g >= 0 ? 'up' : 'down'}">${gp >= 0 ? '+' : '−'}${Math.abs(gp).toFixed(1)}%</small>`}</td>` +
+        `<td class="wm-wt"><span class="wm-wbar"><span><i style="width:${pct(v).toFixed(1)}%"></i></span></span><span class="num">${pct(v).toFixed(0)}%</span></td>` +
+        `<td class="wm-srccell">${srcTag(you)}${h.button('', { variant: 'icon', size: 'sm', icon: 'pen', attrs: `data-basis="${x.t}" aria-label="Edit cost basis for ${x.t}" data-tip="Edit cost basis"` })}</td></tr>`;
+    }).join('') + `<tr tabindex="0"${ai('Cash in brokerage (SPAXX)\n' + usd(cash) + ', the money market sweep. From Plaid.', 'account')}><td><div class="wm-course"><b>Cash</b><span>Money market sweep</span></div></td><td class="r faint">—</td><td class="r faint">—</td><td class="r faint">—</td><td class="r">${money(cash)}</td><td class="r faint">—</td>` +
+      `<td class="wm-wt"><span class="wm-wbar"><span><i style="width:${pct(cash).toFixed(1)}%"></i></span></span><span class="num">${pct(cash).toFixed(0)}%</span></td><td class="wm-srccell">${srcTag(false)}<span class="wm-iconpad"></span></td></tr>`;
+    const nvda = basisOf(HOLD[2]);
+    const hold = h.panel('Holdings', '4 positions and cash',
+      `<div class="wm-tscroll"><table class="table wm-hold"><thead><tr><th>Holding</th><th class="r">Shares</th><th class="r">Cost basis</th><th class="r">Price</th><th class="r">Market value</th><th class="r">Unrealized</th><th>Allocation</th><th>Source</th></tr></thead><tbody>${rows}</tbody>` +
+      `<tfoot><tr><td colspan="2">Total</td><td class="r">${money(costAll)}</td><td></td><td class="r">${money(valAll + cash)}</td><td class="r wm-gl2"><span class="up">${money(gainAll, { sign: true })}</span><small class="num up">+${(gainAll / costAll * 100).toFixed(1)}%</small></td><td colspan="2"></td></tr></tfoot></table></div>`,
+      { status: nvda.cost == null ? 'you' : 'ok', foot: plaidFoot(`Shares, prices and values from Plaid Investments, synced ${SYNC}. Fidelity had no cost basis for NVDA, so the figures you entered are used.`) });
+
+    const val = t => { const x = HOLD.find(y => y.t === t); return x.sh * x.px; };
+    const alloc = [['US stocks', val('VTI') + val('QQQM'), 'VTI and QQQM'], ['International', val('VXUS'), 'VXUS'], ['Single stock', val('NVDA'), 'NVDA'], ['Cash', cash, 'Money market sweep']];
+    const sum1 = h.panel('Fidelity brokerage', 'Oct 19 close',
+      `<div class="wm-hero" tabindex="0"${ai('Fidelity brokerage $18,430.12\nUp 1.10% ($' + dayChg.toFixed(2) + ') at the Oct 19 close. Up 18.2% over 12 months versus 14.6% for the S&P 500.', 'account', 'What moved today?')}>` +
+        `<span class="wm-hero-v num">${money(BROK)}</span><span class="wm-hero-d">${h.delta(1.10)} <span class="muted">+${usd(dayChg)} on Oct 19</span></span></div>` +
+      `<div class="wm-sub-h"><span>Allocation</span></div><div class="wm-hbars wm-cmp">${alloc.map(([k, v, d]) =>
+        `<div class="wm-hb" tabindex="0"${ai(`${k}, ${Math.round(v / BROK * 100)}% of the brokerage\n${usd(v)}. ${d}.`, 'metric')}><span class="k">${esc(k)}</span><span class="b"><i style="width:${(v / BROK * 100).toFixed(1)}%"></i></span><span class="v num">${Math.round(v / BROK * 100)}%</span></div>`).join('')}</div>` +
+      `<div class="wm-kpis two">${aiStat(`Unrealized gain ${usd(gainAll)}\n${(gainAll / costAll * 100).toFixed(1)}% on a cost basis of ${usd(costAll)}. NVDA's basis was entered by you.`, `+${usd(gainAll, false)}`, 'Unrealized gain', `${(gainAll / costAll * 100).toFixed(1)}% on cost basis`)}${aiStat(`Cost basis ${usd(costAll)}\nThree holdings from Plaid, NVDA entered by you.`, usd(costAll, false), 'Cost basis', 'NVDA entered by you')}</div>`,
+      { status: 'ok', cls: 'wm-brk-sum' });
+    return h.pageHead('Brokerage', `${usd(BROK)} at Fidelity, up 1.10% on Oct 19. Over 12 months it’s up 18.2%, ahead of the S&P 500’s 14.6%.`, access('Investments')) +
+      `<div class="stack"><div class="wm-fin-top rev">${perf}${sum1}</div>${hold}</div>`;
+  }
+
+  /* ---------- retirement ---------- */
+  function retirementView() {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar', 'Apr'];
+    const amt = [350, 350, 350, 1050, 350, 350, 350, 350, 350, 350, 467, 467, 467, 467, 467, 465];
+    const cols = columns(months.map((m, i) => ({
+      v: amt[i], l: m.charAt(0), state: i < 10 ? '' : 'plan',
+      tip: `${m} ${i < 12 ? 2026 : 2027}, ${i < 10 ? 'put in ' : 'planned '}${usd(amt[i], false)}`, cap: i === 3 ? '$1,050' : ''
+    })), { tick: v => '$' + v.toLocaleString(), aria: 'Roth IRA contributions toward 2026: $4,200 put in from January to October, $2,800 planned from November to April 15, 2027', height: 110, max: 1050 });
+    const roth = h.panel('Roth IRA, 2026 contributions', 'Deadline Apr 15, 2027',
+      `<div class="wm-hero" tabindex="0"${ai('Roth IRA 2026 contributions\n$4,200 of $7,000 put in. $2,800 left before April 15, 2027. $350 goes in automatically on the 1st.', 'account', 'How do I fill the rest?')}>` +
+        `<span class="wm-hero-v num">${money(4200, { cents: false })}<span class="wm-of"> of $7,000</span></span><span class="wm-hero-d"><span class="ember">$2,800 left</span> <span class="muted">for 2026</span></span></div>` +
+      h.progress(60, { steps: 14, label: 'Roth IRA 2026 contributions', meta: '$350 goes in on the 1st each month. April included $700 from your tax refund.' }) +
+      `<div class="wm-sub-h"><span>By month</span><span class="wm-legend"><span><i class="sw"></i>Put in</span><span><i class="sw plan"></i>Planned at $467</span></span></div>` + cols +
+      `<div class="wm-acts">${remindBtn('roth', 'Nov 1', 'Raise the Roth IRA transfer to $467 in Fidelity', 'primary')}${ask('Raise now or wait?', 'Should I raise the monthly Roth transfer to $467 or wait for my tax refund? Explain the trade-off, no advice.')}</div>`,
+      { status: 'you', cls: 'wm-rothd', foot: plaidFoot('The $350 monthly transfer is set up at Fidelity. Change it there; Helios only reminds you.') });
+    const bal = h.panel('Roth IRA', 'Fidelity',
+      `<div class="wm-hero sm" tabindex="0"${ai('Roth IRA balance $9,870.33\nFidelity. FZROX $7,410.20 and FZILX $2,460.13. Opened 2023.', 'account', 'How has this grown?')}><span class="wm-hero-v num">${money(9870.33)}</span></div>` +
+      `<div class="mk" tabindex="0"${ai('FZROX, Fidelity ZERO total market index\n$7,410.20 in the Roth IRA.', 'metric')}><div class="n">FZROX, total market<b>${money(7410.20)}</b></div>${h.delta(0.44)}${h.spark('fzrox', true)}</div>` +
+      `<div class="mk" tabindex="0"${ai('FZILX, Fidelity ZERO international index\n$2,460.13 in the Roth IRA.', 'metric')}><div class="n">FZILX, international<b>${money(2460.13)}</b></div>${h.delta(0.28)}${h.spark('fzilx', true)}</div>`,
+      { status: 'ok' });
+    const k = h.panel('401(k)', 'Calder Analytics',
+      `<div class="wm-hero sm" tabindex="0"${ai('401(k) $600.00\nFrom the summer 2026 internship at Calder Analytics. Held at Empower in a target-date fund. No new contributions since August.', 'account', 'Explain my rollover options')}><span class="wm-hero-v num">${money(600)}</span></div>` +
+      `<p class="t-body muted wm-p">From your summer internship. No new money since August. You can leave it, or roll it into an IRA at Fidelity.</p>` +
+      `<div class="wm-acts">${ask('Explain my options', 'Explain my options for the $600 401(k) from my Calder Analytics internship, including fees and taxes.')}</div>`,
+      { status: 'off' });
+    return h.pageHead('Retirement', '$10,470.33 across the Roth IRA and the internship 401(k). You’ve put $4,200 of $7,000 into the Roth for 2026.', access('Investments')) +
+      `<div class="wm-ret">${roth}<div class="stack">${bal}${k}</div></div>`;
+  }
+
+  /* ---------- register ---------- */
+  const navNew = (el) => {
+    const b = el.querySelector('[data-new-project]');
+    if (!b) return;
+    const f = () => H.dialogs && H.dialogs.addProject && H.dialogs.addProject();
+    b.addEventListener('click', f);
+    return () => b.removeEventListener('click', f);
+  };
+  /* rows in the accounts table open their account page on click (links inside still work) */
+  const rowLinks = (el) => {
+    const f = (e) => {
+      const tr = e.target.closest('tr[data-href]');
+      if (!tr || e.target.closest('a,button') || e.button !== 0) return;
+      location.hash = tr.dataset.href;
+    };
+    el.addEventListener('click', f);
+    return () => el.removeEventListener('click', f);
+  };
+
+  H.addViews('pillars', {
+    'professional': view(professionalView, mountRunway),
+    'professional:Career': view(careerView),
+    'professional:Academic': view(academicView),
+    'professional:Clubs': view(clubsView),
+    'professional:Research': view(researchView),
+    'professional:Personal projects': view(projectsView, navNew),
+    'financial': view(financialView, rowLinks),
+    'financial:Credit cards': view(cardsView),
+    'financial:HYSA': view(hysaView),
+    'financial:Checking': view(checkingView),
+    /* QA flag: ?basis=NVDA opens the cost basis dialog for headless screenshots */
+    'financial:Brokerage': view(brokerageView, () => { const q = H.query && H.query.basis; if (q && !document.querySelector('.wm-dlg')) setTimeout(() => editBasis(String(q).toUpperCase()), 0); }),
+    'financial:Retirement': view(retirementView)
+  });
+})();

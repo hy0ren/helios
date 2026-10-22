@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Assemble the Helios prototype into one HTML file.
+
+    python3 assemble.py [--only unit1,unit2] [--out path]
+
+shell.html is the document skeleton plus the design-system CSS. Into it go:
+  <!--@@SHELL_BODY@@-->  <- shell/body.html
+  /*@@SHELL_CSS@@*/      <- shell/*.css (alphabetical)
+  <!--@@SHELL_JS@@-->    <- shell/*.js (alphabetical, one <script> each)
+  /*@@SECTION_CSS@@*/    <- sections/<unit>.css
+  <!--@@SECTION_JS@@-->  <- sections/<unit>.js (one <script> each)
+Sections: every unit when --only is omitted (files starting with "_" are
+skipped). Missing files are skipped, so a unit may ship CSS only or JS only.
+Default output: dist/helios.html.
+"""
+import argparse
+import pathlib
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+MARKS = ("<!--@@SHELL_BODY@@-->", "/*@@SHELL_CSS@@*/", "<!--@@SHELL_JS@@-->", "/*@@SECTION_CSS@@*/", "<!--@@SECTION_JS@@-->")
+
+
+def script(path: pathlib.Path, label: str) -> str:
+    # A literal </script inside a string would end the tag early.
+    body = path.read_text(encoding="utf-8").replace("</script", "<\\/script")
+    return f"<script>/* ---- {label} ---- */\n{body}\n</script>"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--only", help="comma-separated section units, e.g. command,agents")
+    ap.add_argument("--out", default=str(HERE / "dist" / "helios.html"))
+    args = ap.parse_args()
+
+    shell = (HERE / "shell.html").read_text(encoding="utf-8")
+    for mark in MARKS:
+        if shell.count(mark) != 1:
+            print(f"shell.html must contain {mark} exactly once", file=sys.stderr)
+            return 1
+
+    parts = HERE / "shell"
+    body = parts / "body.html"
+    shell_css = [f"/* ---- shell/{p.name} ---- */\n{p.read_text(encoding='utf-8')}" for p in sorted(parts.glob("*.css"))]
+    shell_js = [script(p, f"shell/{p.name}") for p in sorted(parts.glob("*.js"))]
+
+    sec = HERE / "sections"
+    if args.only:
+        units = [u.strip() for u in args.only.split(",") if u.strip()]
+    else:
+        units = sorted({p.stem for p in sec.glob("*") if p.suffix in (".css", ".js") and not p.stem.startswith("_")})
+    css, js, used = [], [], []
+    for u in units:
+        c, j = sec / f"{u}.css", sec / f"{u}.js"
+        if c.exists():
+            css.append(f"/* ---- sections/{u}.css ---- */\n{c.read_text(encoding='utf-8')}")
+        if j.exists():
+            js.append(script(j, f"sections/{u}.js"))
+        if c.exists() or j.exists():
+            used.append(u)
+
+    out = (shell
+           .replace(MARKS[0], body.read_text(encoding="utf-8") if body.exists() else "")
+           .replace(MARKS[1], "\n".join(shell_css))
+           .replace(MARKS[2], "\n".join(shell_js))
+           .replace(MARKS[3], "\n".join(css))
+           .replace(MARKS[4], "\n".join(js)))
+    dest = pathlib.Path(args.out)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(out, encoding="utf-8")
+    missing = [n for n in ("body.html", "10-core.js", "20-orb.js", "30-panel.js", "40-assist.js") if not (parts / n).exists()]
+    print(f"{dest}  (sections: {', '.join(used) if used else 'none'}"
+          + (f"; missing shell parts: {', '.join(missing)}" if missing else "") + ")")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

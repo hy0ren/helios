@@ -1,0 +1,204 @@
+/* Projects: every selector is scoped under .sec-projects.
+   --tint is each project's own hue, drawn from the orb's orange and blue shell. It colours the project mark
+   only (ring, icon, faint fill). Never data or status: data series use --arc (telemetry) so every project
+   reads the same way, and the ember border stays reserved for Needs you. */
+.sec-projects{--tint:var(--ink-2)}
+.sec-projects.view-p-helios{--tint:color-mix(in srgb,var(--ember-hi) 60%,var(--ink-2))}
+.sec-projects.view-p-print{--tint:var(--arc-hi)}
+.sec-projects.view-p-clothing{--tint:#E8B98A}
+.sec-projects.view-p-channel{--tint:#BFE3FF}
+.sec-projects.view-p-resale,.sec-projects.view-p-tutor{--tint:var(--ink-2)}
+
+/* head: project mark + name; status pill leads the description */
+.sec-projects .page-head h1{display:flex;align-items:center;flex-wrap:wrap;column-gap:16px}
+.sec-projects .pj-title{display:inline-flex;align-items:center;gap:14px;border-radius:var(--r-display)}
+.sec-projects .pj-mark{width:44px;height:44px;flex:none;border-radius:50%;display:grid;place-items:center;color:var(--tint);
+  background:color-mix(in srgb,var(--tint) 8%,transparent);border:1px solid color-mix(in srgb,var(--tint) 30%,transparent)}
+.sec-projects .pj-mark .ic{width:22px;height:22px}
+.sec-projects .page-head .sub{padding-left:58px;max-width:none}
+.sec-projects .pj-status{display:inline-flex;vertical-align:2px;margin-right:12px}
+.sec-projects .pj-status .pill{font:500 var(--t-sm)/1 var(--ui)}
+
+/* signature display */
+.sec-projects .pj-hero{padding-bottom:16px}
+.sec-projects .pj-read{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:2px 0 18px}
+.sec-projects .pj-ro{padding:2px 16px;border-left:1px solid var(--line);border-radius:var(--r-ctl)}
+.sec-projects .pj-ro:first-child{padding-left:0;border-left:0}
+.sec-projects .pj-ro .stat-value{font-size:var(--t-xl);min-height:var(--t-2xl);display:flex;align-items:flex-end} /* every label sits on the lead readout's baseline */
+.sec-projects .pj-ro .stat.lg .stat-value{font-size:var(--t-2xl)}
+.sec-projects .pj-ro .stat-sub{margin-top:1px}
+
+.sec-projects .pj-cols{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:var(--gap);align-items:start;margin-top:var(--gap)}
+
+/* milestone track: measured time axis */
+.sec-projects .pj-track{position:relative;height:128px;margin:0 6px}
+.sec-projects .pj-line{position:absolute;left:0;right:0;top:54px;height:3px;border-radius:2px;background:var(--line)}
+.sec-projects .pj-line i{position:absolute;inset:0 auto 0 0;border-radius:2px;background:var(--arc)}
+.sec-projects .pj-tk{position:absolute;top:48px;width:1px;height:15px;background:var(--tick)}
+.sec-projects .pj-mo{position:absolute;top:66px;padding-left:5px;font-size:var(--t-xs);color:var(--ink-3);white-space:nowrap}
+.sec-projects .pj-mo small{font-size:var(--t-xs)}
+.sec-projects .pj-today{position:absolute;top:42px;bottom:0;width:0}
+.sec-projects .pj-today i{position:absolute;left:-1px;top:0;width:2px;height:27px;border-radius:1px;background:var(--ink)}
+.sec-projects .pj-today span{position:absolute;top:-3px;right:6px;font-size:var(--t-xs);font-weight:600;color:var(--ink);white-space:nowrap}
+.sec-projects .pj-ms{position:absolute;top:0;bottom:0;width:0;outline-offset:6px}
+.sec-projects .pj-node{position:absolute;top:50px;left:-6px;width:11px;height:11px;border-radius:50%;background:var(--display);box-shadow:inset 0 0 0 1.5px var(--tick-hi)}
+.sec-projects .pj-ms.done .pj-node{background:var(--go);box-shadow:none}
+.sec-projects .pj-ms.now .pj-node{background:var(--display);box-shadow:inset 0 0 0 2px var(--arc),0 0 0 3px var(--display)}
+.sec-projects .pj-ms.now .pj-node::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--arc)}
+.sec-projects .pj-ms.goal .pj-node{top:47px;left:-9px;width:17px;height:17px;box-shadow:inset 0 0 0 2px var(--arc-hi)}
+.sec-projects .pj-ms.goal .pj-node::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--arc-hi)}
+.sec-projects .pj-ml{position:absolute;display:grid;gap:1px;width:max-content;max-width:150px;padding-left:9px;border-left:1px solid var(--tick);line-height:1.25}
+.sec-projects .pj-ml time{font-size:var(--t-sm);font-weight:600;color:var(--ink-2)}
+.sec-projects .pj-ml span{font-size:var(--t-sm);color:var(--ink)}
+.sec-projects .pj-ms.up .pj-ml{bottom:90px;padding-bottom:2px}
+.sec-projects .pj-ms.dn .pj-ml{top:86px}
+.sec-projects .pj-ms.up .pj-ml::after{content:"";position:absolute;left:-1px;top:100%;height:14px;border-left:1px solid var(--tick)}
+.sec-projects .pj-ms.rt .pj-ml{right:0;padding:0 9px 0 0;border-left:0;border-right:1px solid var(--tick);text-align:right}
+.sec-projects .pj-ms.rt.up .pj-ml::after{left:auto;right:-1px}
+.sec-projects .pj-ms.done .pj-ml span{color:var(--ink-2)}
+.sec-projects .pj-ms.now .pj-ml time{color:var(--arc-hi)}
+.sec-projects .pj-ms.goal .pj-ml time{color:var(--arc-hi)}
+.sec-projects .pj-ms.goal .pj-ml span{font-weight:600}
+
+/* vertical milestone rail: date, node on a rail, title */
+.sec-projects .pj-msl{display:grid;margin:2px 0 0}
+.sec-projects .pj-msl .pj-ms{position:relative;display:grid;grid-template-columns:52px 20px minmax(0,1fr);align-items:start;gap:0 8px;padding:7px 0;width:auto;outline-offset:0}
+.sec-projects .pj-msl .pj-ms::before{content:"";position:absolute;left:69px;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--line)}
+.sec-projects .pj-msl .pj-ms:first-child::before{top:14px}
+.sec-projects .pj-msl .pj-ms:last-child::before{bottom:auto;height:14px}
+.sec-projects .pj-msl .pj-ms.done::before{background:var(--arc)}
+.sec-projects .pj-msl time{font:600 var(--t-md)/1.3 var(--num);color:var(--ink-2);text-align:right}
+.sec-projects .pj-msl .pj-node{position:relative;top:4px;left:4px}
+.sec-projects .pj-msl .pj-ms.goal .pj-node{top:1px;left:1px}
+.sec-projects .pj-mt{display:grid;gap:1px;line-height:1.3;color:var(--ink)}
+.sec-projects .pj-mt small{font-size:var(--t-sm);color:var(--ink-2)}
+.sec-projects .pj-mt .btn{justify-self:start;margin-top:6px}
+.sec-projects .pj-msl .pj-ms.done .pj-mt{color:var(--ink-2)}
+.sec-projects .pj-msl .pj-ms.now time{color:var(--arc-hi)}
+.sec-projects .pj-msl .pj-ms.goal time{color:var(--arc-hi)}
+.sec-projects .pj-msl .pj-ms.goal .pj-mt{font-weight:600}
+
+/* line chart with HTML labels */
+.sec-projects .pj-chart{position:relative;padding-left:44px}
+.sec-projects .pj-plot{position:relative;height:var(--ch)}
+.sec-projects .pj-plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.sec-projects .pj-plot polyline{fill:none;stroke-linejoin:round;stroke-linecap:round}
+.sec-projects .pj-plot .main{stroke:var(--arc);stroke-width:2.5}
+.sec-projects .pj-plot .ref{stroke:var(--tick-hi);stroke-width:1.4;stroke-dasharray:4 4}
+.sec-projects .pj-plot .proj{stroke:var(--arc);stroke-width:1.4;stroke-dasharray:1.5 4;opacity:.8}
+.sec-projects .pj-plot .g{stroke:var(--line);stroke-width:1}
+.sec-projects .pj-plot .now{stroke:var(--ink);stroke-width:1.5;opacity:.85}
+.sec-projects .pj-gl{position:absolute;left:-44px;width:38px;transform:translateY(-50%);text-align:right;font-size:var(--t-xs);color:var(--ink-3)}
+.sec-projects .pj-end{position:absolute;width:0;height:0}
+.sec-projects .pj-end i{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:var(--arc-hi);box-shadow:0 0 0 3px var(--display)}
+.sec-projects .pj-end b{position:absolute;right:10px;bottom:6px;font-size:var(--t-lg);font-weight:600;color:var(--ink);white-space:nowrap}
+.sec-projects .pj-end.ref i{background:var(--tick-hi)}
+.sec-projects .pj-end.ref b{font-size:var(--t-sm);font-weight:500;color:var(--ink-3);right:auto;left:-30px;bottom:auto;top:8px}
+.sec-projects .pj-end.proj i{width:7px;height:7px;left:-3.5px;top:-3.5px;background:var(--display);box-shadow:inset 0 0 0 1.5px var(--arc-hi),0 0 0 3px var(--display)}
+.sec-projects .pj-end.proj b{font-size:var(--t-sm);font-weight:500;color:var(--arc-hi);bottom:7px}
+.sec-projects .pj-xaxis{position:relative;height:22px;margin-top:6px}
+.sec-projects .pj-xl{position:absolute;top:0;transform:translateX(-50%);font-size:var(--t-xs);color:var(--ink-3);white-space:nowrap}
+.sec-projects .pj-xl:first-child{transform:none}
+.sec-projects .pj-xl:last-child{transform:translateX(-100%)}
+.sec-projects .pj-legend{display:flex;gap:18px;font-size:var(--t-xs);color:var(--ink-2)}
+.sec-projects .pj-legend .k{display:inline-flex;align-items:center;gap:7px}
+.sec-projects .pj-legend .k::before{content:"";width:16px;height:0;border-top:2.5px solid var(--arc)}
+.sec-projects .pj-legend .k.ref::before{border-top:1.5px dashed var(--tick-hi)}
+.sec-projects .pj-legend .k.proj::before{border-top:1.5px dotted var(--arc)}
+
+/* past: monthly columns under the ledger line */
+.sec-projects .pj-months{position:absolute;bottom:4px;height:calc(var(--ch) - 12px);left:0;right:0;display:flex;align-items:flex-end;gap:3px}
+.sec-projects .pj-months i{position:relative;flex:1;background:var(--line-2);border-top:1px solid var(--tick);border-radius:2px 2px 0 0}
+.sec-projects .pj-months i.b{background:var(--tick);border-top-color:var(--tick-hi)}
+.sec-projects .pj-months i.z{background:transparent;border:0;border-bottom:1px dashed var(--tick)}
+.sec-projects .pj-legend .k.bars::before{width:10px;height:10px;border:0;border-radius:2px;background:var(--line-2);box-shadow:inset 0 1px 0 var(--tick)}
+.sec-projects .pj-past-hero .pj-end b{font-size:var(--t-md)}
+.sec-projects .pj-best{margin-left:auto;color:var(--ink-2)}
+.sec-projects .pj-best b{font-weight:600;color:var(--ink)}
+
+/* upload cadence: a measurement strip. Uploaded = neutral fill, missed = outline with a stop tick, next = ember (needs you) */
+.sec-projects .pj-weeks{display:grid;grid-template-columns:repeat(17,minmax(0,1fr));gap:3px;margin:4px 0 30px}
+.sec-projects .pj-wk{position:relative;height:13px;border-radius:2px;background:var(--tick-hi);outline-offset:2px}
+.sec-projects .pj-wk.miss{background:transparent;box-shadow:inset 0 0 0 1px var(--line-2)}
+.sec-projects .pj-wk.miss::after{content:"";position:absolute;left:50%;top:3px;bottom:3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--stop)}
+.sec-projects .pj-wk.next{background:transparent;box-shadow:inset 0 0 0 1.5px var(--ember)}
+.sec-projects .pj-wk span{position:absolute;top:19px;left:0;font-size:var(--t-xs);color:var(--ink-3);white-space:nowrap}
+.sec-projects .pj-wk.next span{left:auto;right:0;color:var(--ember-hi)}
+.sec-projects .pj-legend .k.upl::before{width:10px;height:10px;border:0;border-radius:2px;background:var(--tick-hi)}
+.sec-projects .pj-legend .k.miss{position:relative}
+.sec-projects .pj-legend .k.miss::before{width:10px;height:10px;border:0;border-radius:2px;box-shadow:inset 0 0 0 1px var(--line-2)}
+.sec-projects .pj-legend .k.miss::after{content:"";position:absolute;left:4px;top:50%;width:2px;height:6px;margin-top:-3px;border-radius:1px;background:var(--stop)}
+.sec-projects .pj-legend .k.next::before{width:10px;height:10px;border:0;border-radius:2px;box-shadow:inset 0 0 0 1.5px var(--ember)}
+
+/* Helios build order: a 7-segment rail with each phase under its segment */
+.sec-projects .pj-phases{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:repeat(5,auto);column-gap:4px}
+.sec-projects .pj-ph{display:grid;grid-row:span 5;grid-template-rows:subgrid;align-content:start;row-gap:4px;padding:0 10px 2px 0;border-radius:var(--r-ctl);outline-offset:3px;min-width:0}
+.sec-projects .pj-seg{position:relative;height:6px;border-radius:3px;background:var(--line);margin-bottom:10px;margin-right:-10px}
+.sec-projects .pj-seg i{position:absolute;inset:0;border-radius:3px}
+.sec-projects .pj-ph.done .pj-seg i{background:var(--arc)}
+.sec-projects .pj-ph.now .pj-seg i{right:auto;background:var(--arc)}
+.sec-projects .pj-ph-n{font:600 var(--t-xl)/1 var(--num);color:var(--ink-3)}
+.sec-projects .pj-ph.now .pj-ph-n{color:var(--arc-hi)}
+.sec-projects .pj-ph.done .pj-ph-n{color:var(--ink-2)}
+.sec-projects .pj-ph b{font-weight:600;font-size:14px;line-height:1.25;color:var(--ink);text-wrap:balance}
+.sec-projects .pj-ph.later b{color:var(--ink-2)}
+.sec-projects .pj-ph-s .pill{font-size:var(--t-xs)}
+.sec-projects .pj-ph-c{font-size:var(--t-xs);line-height:1.35;color:var(--ink-2);margin-top:2px}
+
+/* rows and tables */
+.sec-projects .pj-role{font-weight:400;font-size:var(--t-sm);color:var(--ink-3);margin-left:4px}
+.sec-projects .pj-agent{align-items:flex-start}
+.sec-projects .pj-agent .row-lead,.sec-projects .pj-agent .row-trail{padding-top:2px}
+.sec-projects .pj-ap{display:block;max-width:320px}
+.sec-projects .pj-ap .pl{margin-top:6px}
+.sec-projects .pj-ap .pl:not(:has(.pmeta)) .pct{grid-row:auto}
+.sec-projects .pj-table td:first-child{font-weight:500;white-space:nowrap}
+.sec-projects .pj-table tr[tabindex]{cursor:default}
+.sec-projects .pj-table tr:focus-visible{outline-offset:-2px}
+.sec-projects .pj-total td{border-top:1px solid var(--line-2);font-weight:600}
+.sec-projects .pj-total .r{font-size:var(--t-lg)}
+.sec-projects .pj-ellip{max-width:0;width:52%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-projects .pj-listing .row-main{flex:0 1 210px}
+.sec-projects .pj-bar{flex:1;height:6px;border-radius:3px;background:var(--line);position:relative;min-width:40px}
+.sec-projects .pj-bar i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--tick-hi)}
+.sec-projects .pj-listing .row-trail{width:20px;justify-content:flex-end;font-size:var(--t-lg)}
+.sec-projects .pj-req{display:flex;justify-content:space-between;align-items:baseline;padding:4px 0}
+.sec-projects .pj-req .num{font-size:var(--t-lg)}
+.sec-projects .pj-req .num .muted{font-size:var(--t-sm)}
+.sec-projects .mfd .row-trail .t-lg{font-weight:600}
+
+/* retrospective: a definition list, label column then text */
+.sec-projects .pj-retro{display:grid;margin:0}
+.sec-projects .pj-retro>div{display:grid;grid-template-columns:132px minmax(0,1fr);gap:16px;padding:12px 0;border-top:1px solid var(--line);border-radius:var(--r-ctl)}
+.sec-projects .pj-retro>div:first-child{border-top:0;padding-top:2px}
+.sec-projects .pj-retro dt{font-weight:600;font-size:14px;color:var(--ink)}
+.sec-projects .pj-retro dd{margin:0;color:var(--ink-2);line-height:1.5;max-width:62ch}
+
+/* narrower canvases */
+@container main (max-width:860px){
+  .sec-projects .pj-ph b{font-size:var(--t-sm)}
+  .sec-projects .pj-ph{padding-right:6px}
+  .sec-projects .pj-ml{max-width:118px}
+  .sec-projects .pj-yr{display:none}
+}
+@container main (max-width:760px){
+  .sec-projects .pj-cols{grid-template-columns:minmax(0,1fr)}
+  .sec-projects .pj-phases{grid-template-columns:minmax(0,1fr);grid-template-rows:none;gap:0}
+  .sec-projects .pj-ph{grid-row:auto;grid-template-rows:none;grid-template-columns:28px minmax(0,1fr) auto;column-gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+  .sec-projects .pj-ph:first-child{border-top:0}
+  .sec-projects .pj-seg{display:none}
+  .sec-projects .pj-ph{row-gap:2px;align-items:baseline}
+  .sec-projects .pj-ph-n{grid-row:1/3;align-self:start;font-size:var(--t-lg);line-height:1.25}
+  .sec-projects .pj-ph-c{grid-column:2/-1;margin-top:0}
+  .sec-projects .page-head .sub{padding-left:0}
+}
+@container main (max-width:560px){
+  .sec-projects .pj-read{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:14px}
+  .sec-projects .pj-ro:nth-child(3){padding-left:0;border-left:0}
+  .sec-projects .pj-track{overflow:hidden}
+  .sec-projects .pj-ml{max-width:96px}
+  .sec-projects .pj-retro>div{grid-template-columns:minmax(0,1fr);gap:4px}
+  .sec-projects .pj-weeks span{display:none}
+  .sec-projects .pj-weeks{margin-bottom:12px}
+}
+.sec-projects .page-head .sub{text-wrap:pretty}

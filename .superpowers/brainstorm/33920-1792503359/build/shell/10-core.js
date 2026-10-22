@@ -1,0 +1,856 @@
+/* Helios shell core: events, icons, helpers, sections, routing, tree, tooltips, toasts, dialogs, generic view.
+   Defines window.Helios. Other shell parts (20-orb, 30-panel, 40-assist) extend it; sections call Helios.addViews. */
+(function () {
+  'use strict';
+  const H = window.Helios = window.Helios || {};
+  const record = (m) => (window.__heliosRecord ? __heliosRecord(m) : console.error(m));
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+
+  /* ---------- events ---------- */
+  const subs = {};
+  H.on = (evt, fn) => { (subs[evt] || (subs[evt] = [])).push(fn); };
+  H.emit = (evt, data) => {
+    (subs[evt] || []).slice().forEach(fn => {
+      try { fn(data); } catch (e) { record(`Helios '${evt}' handler failed: ${e && (e.stack || e.message) || e}`); }
+    });
+  };
+
+  /* ---------- icons (viewBox 24, stroke 1.5, round caps, currentColor) ---------- */
+  const F = 'fill="currentColor" stroke="none"';
+  const PATHS = {
+    command: `<circle cx="12" cy="12" r="3"/><path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5M12 20.5A8.5 8.5 0 0 1 3.5 12M17 7a7 7 0 0 0-10 0" opacity=".55"/>`,
+    briefing: `<path d="M5 17a7 7 0 0 1 14 0M2 17h20M5 21h14M12 4v3M4.2 9.2l2 2M19.8 9.2l-2 2"/>`,
+    pillars: `<path d="M4 20h16M6 4h3M10.5 4h3M15 4h3M7.5 4v16M12 4v16M16.5 4v16"/>`,
+    projects: `<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>`,
+    flag: `<path d="M5.5 21V4M5.5 4.5h11l-2.2 4 2.2 4h-11"/>`,
+    agents: `<path d="M2.5 21h19M4 21v-7l3-2.5 3 2.5v7M10 21V7l3.5-2.5L17 7v14M13.5 4.5V2M17 21v-9h3.5v9M7 16.5v.01M13.5 10v.01M13.5 13.5v.01M13.5 17v.01"/>`,
+    building: `<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M9 7.5h1M14 7.5h1M9 11h1M14 11h1M9 14.5h1M14 14.5h1M10.5 20.5V18h3v2.5"/>`,
+    plus: `<path d="M12 5v14M5 12h14"/>`,
+    'chevron-right': `<path d="m9.5 6 6 6-6 6"/>`,
+    'chevron-left': `<path d="m14.5 6-6 6 6 6"/>`,
+    'chevron-down': `<path d="m6 9.5 6 6 6-6"/>`,
+    'chevron-up': `<path d="m6 14.5 6-6 6 6"/>`,
+    x: `<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>`,
+    send: `<path d="M12 19V5.5M6.5 11 12 5.5l5.5 5.5"/>`,
+    mic: `<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>`,
+    reticle: `<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1" ${F}/>`,
+    lines: `<path d="M4 6h16M4 10h16M4 14h10M4 18h7"/>`,
+    help: `<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M12 17v.01"/>`,
+    'folder-plus': `<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5zM12 11v6M9 14h6"/>`,
+    eye: `<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>`,
+    search: `<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>`,
+    folder: `<path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2.2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>`,
+    note: `<path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z"/><path d="M14 3.5V8h4.5M9 12.5h6M9 16h4"/>`,
+    'panel-right': `<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/>`,
+    sidebar: `<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/>`,
+    maximize: `<path d="M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6"/>`,
+    minimize: `<path d="M19.5 4.5 14 10M14 5.5V10h4.5M4.5 19.5 10 14M10 18.5V14H5.5"/>`,
+    copy: `<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>`,
+    check: `<path d="m5 12.5 4.5 4.5L19 7.5"/>`,
+    'arrow-up': `<path d="M12 19V5M6 11l6-6 6 6"/>`,
+    'arrow-down': `<path d="M12 5v14M6 13l6 6 6-6"/>`,
+    external: `<path d="M14 4.5h5.5V10M19.5 4.5l-8 8M18 14v4a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>`,
+    pause: `<path d="M9 6.5v11M15 6.5v11"/>`,
+    play: `<path d="M8 5.5v13l10.5-6.5z"/>`,
+    message: `<path d="M5.5 5h13a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H11l-4.5 3.5V17h-1a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/>`,
+    user: `<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>`,
+    users: `<circle cx="9" cy="9" r="3.25"/><path d="M3 19.5a6 6 0 0 1 12 0M15.5 5.9a3.25 3.25 0 0 1 0 6.2M17.5 14.2a6 6 0 0 1 3.5 5.3"/>`,
+    mail: `<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="m4.5 7.5 7.5 5.5 7.5-5.5"/>`,
+    calendar: `<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>`,
+    card: `<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/>`,
+    chart: `<path d="M4 19.5h16M5 15l4.5-4.5 3.5 3 6-6.5"/>`,
+    clock: `<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>`,
+    pin: `<path d="M9 4.5h6M10 4.5v5.2L7 13h10l-3-3.3V4.5M12 13v6.5"/>`,
+    location: `<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.25"/>`,
+    settings: `<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`,
+    more: `<circle cx="6" cy="12" r="1.3" ${F}/><circle cx="12" cy="12" r="1.3" ${F}/><circle cx="18" cy="12" r="1.3" ${F}/>`,
+    heart: `<path d="M12 19.5s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 7.5 2.5c0 5.4-7.5 10-7.5 10Z"/>`,
+    wallet: `<path d="M4 8a2.5 2.5 0 0 1 2.5-2.5h10.5v3"/><rect x="4" y="8.5" width="16.5" height="11" rx="2.5"/><path d="M16 14h1.5"/>`,
+    activity: `<path d="M3.5 12h4l2.5-6 4 12 2.5-6h4"/>`,
+    book: `<path d="M5 18.5V6a2.5 2.5 0 0 1 2.5-2.5H19v13H7.5A2.5 2.5 0 0 0 5 19a2.5 2.5 0 0 0 2.5 2.5H19"/>`,
+    cpu: `<rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/>`,
+    database: `<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>`,
+    globe: `<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5s1.2-6.1 3.5-8.5Z"/>`,
+    warning: `<path d="M10.3 4.6a2 2 0 0 1 3.4 0l7 12.1a2 2 0 0 1-1.7 3H5a2 2 0 0 1-1.7-3z"/><path d="M12 10v3.5M12 16.5v.01"/>`,
+    info: `<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.01"/>`,
+    refresh: `<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9"/><path d="M19.5 4.5V9H15"/>`,
+    filter: `<path d="M4 6.5h16M7 12h10M10 17.5h4"/>`,
+    grip: `<circle cx="9" cy="6" r="1.2" ${F}/><circle cx="15" cy="6" r="1.2" ${F}/><circle cx="9" cy="12" r="1.2" ${F}/><circle cx="15" cy="12" r="1.2" ${F}/><circle cx="9" cy="18" r="1.2" ${F}/><circle cx="15" cy="18" r="1.2" ${F}/>`,
+    grid: `<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>`,
+    sun: `<circle cx="12" cy="12" r="3.5"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/>`,
+    moon: `<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/>`,
+    briefcase: `<rect x="3.5" y="7" width="17" height="12.5" rx="2.5"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3.5 12.5h17"/>`,
+    tools: `<path d="M14.6 6.4a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3-3a5.5 5.5 0 0 1-7.3 7.3l-6.6 6.6a2 2 0 0 1-2.9-2.9l6.6-6.6a5.5 5.5 0 0 1 7.3-7.3z"/>`,
+    shirt: `<path d="M8.5 4 4 6.5l1.5 4 2-.6V20h9V9.9l2 .6 1.5-4L15.5 4c-.6 1.4-1.9 2.3-3.5 2.3S9.1 5.4 8.5 4Z"/>`,
+    video: `<rect x="3.5" y="6" width="12.5" height="12" rx="2.5"/><path d="m16 10.5 4.5-2.5v8L16 13.5"/>`,
+    map: `<path d="M9 5 3.5 7v12L9 17l6 2 5.5-2V5L15 7z"/><path d="M9 5v12M15 7v12"/>`,
+    archive: `<rect x="3.5" y="4.5" width="17" height="4.5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>`,
+    plane: `<path d="m10 13.5-6-2.3 1.4-1.4 6.6.4 4.2-4.4a1.8 1.8 0 0 1 2.5 2.5L14.3 12l.4 6.6-1.4 1.4L11 14z"/>`,
+    home: `<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path d="M9.5 20.5v-6h5v6"/>`,
+    camera: `<path d="M4 8.5a2 2 0 0 1 2-2h2l1.5-2h5l1.5 2h2a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/>`,
+    link: `<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`,
+    pen: `<path d="M15 5.5l3.5 3.5L8.5 19H5v-3.5z"/>`,
+    attach: `<path d="M19 11.5l-7 7a4.5 4.5 0 0 1-6.4-6.4l7.5-7.5a3 3 0 0 1 4.2 4.2L9.9 16.2a1.5 1.5 0 0 1-2.1-2.1l6.8-6.8"/>`,
+    bolt: `<path d="M13 3 5.5 13.5h6L10.5 21 18 10.5h-6z"/>`,
+    history: `<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9M12 8v4l2.5 1.5"/>`,
+    trash: `<path d="M4.5 7h15M9.5 7V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2M6.5 7l.8 11.5a2 2 0 0 0 2 1.5h5.4a2 2 0 0 0 2-1.5L17.5 7"/>`,
+    dot: `<circle cx="12" cy="12" r="2.5" ${F}/>`
+  };
+  PATHS.sparkle = PATHS.reticle;
+  H.icon = (name, extraClass) =>
+    `<svg class="ic${extraClass ? ' ' + extraClass : ''}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${PATHS[name] || PATHS.dot}</svg>`;
+  H.icons = {};
+  Object.keys(PATHS).forEach(k => { H.icons[k] = H.icon(k); });
+  const icon = H.icon;
+
+  /* ---------- helpers (all take HTML strings; pass user text through h.esc) ---------- */
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ai = (desc, kind, actions) => desc ? ` data-ai="${esc(desc)}"${kind ? ` data-ai-kind="${esc(kind)}"` : ''}${actions ? ` data-ai-actions="${esc([].concat(actions).join('|'))}"` : ''}` : '';
+  function rng(seed) {
+    let s = typeof seed === 'number' ? (seed * 2654435761) >>> 0 : String(seed).split('').reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) >>> 0, 7);
+    return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+  }
+    const VARIANT = { primary: 'btn-primary', ai: 'btn-arc', arc: 'btn-arc', ghost: 'btn-ghost', quiet: '', secondary: '', danger: 'btn-danger', icon: 'btn-icon' };
+
+  H.h = {
+    esc,
+    ai,
+    icon,
+    pageHead(title, sub, actionsHtml) {
+      return `<header class="page-head"><div class="page-head-text"><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>` +
+        (actionsHtml ? `<div class="actions">${actionsHtml}</div>` : '') + `</header>`;
+    },
+    /* A display (MFD). opts: status ok|run|you|warn|off|none (title dot; 'you' also adds the ember border),
+       cls, ai, kind (data-ai-kind), actions (data-ai-actions), bare (no surface), head (HTML at the head's right), id, foot (HTML footer line) */
+    panel(title, meta, bodyHtml, opts) {
+      const o = opts || {};
+      const st = o.status || 'ok';
+      const cls = ['mfd', o.bare ? 'bare' : '', st === 'you' ? 'attn' : '', o.cls || ''].filter(Boolean).join(' ');
+      const tone = st === 'you' ? ' ember' : '';
+      const head = (title || meta || o.head) ? `<header class="mfd-head">${title ? `<h3>${title}</h3>` : '<span></span>'}${meta ? `<span class="ro${tone}">${meta}</span>` : ''}${o.head ? `<div class="mfd-actions">${o.head}</div>` : ''}</header>` : '';
+      return `<section class="${cls}" data-s="${esc(st)}"${o.id ? ` id="${esc(o.id)}"` : ''}${ai(o.ai, o.kind, o.actions)}${o.ai ? ' tabindex="0"' : ''}>${head}${bodyHtml || ''}${o.foot ? `<div class="mfd-foot">${o.foot}</div>` : ''}</section>`;
+    },
+    /* status word with a dot. tone: (none)=nominal, run, need, done, block, warn, sched, tag */
+    pill(text, tone) {
+      return `<span class="pill${tone ? ' ' + tone : ''}">${text}</span>`;
+    },
+    /* opts: variant primary|ai|ghost|quiet|danger|icon, size sm|lg, icon (name), glyph (Helios mark before label), attrs (raw), cls */
+    button(label, opts) {
+      const o = opts || {};
+      const cls = ['btn', VARIANT[o.variant || 'quiet'], o.size || '', o.cls || ''].filter(Boolean).join(' ');
+      /* every "ask Helios" button (variant ai) carries the ember ring glyph; the reticle is reserved for the assist field */
+      const askMark = (o.variant === 'ai' || o.variant === 'arc') && (!o.icon || o.icon === 'reticle' || o.icon === 'sparkle');
+      const ic = askMark ? '' : o.icon;
+      return `<button type="button" class="${cls}"${o.attrs ? ' ' + o.attrs : ''}>${o.glyph || askMark ? '<span class="glyph" aria-hidden="true"></span>' : ''}${ic ? icon(ic) : ''}${label || ''}</button>`;
+    },
+    avatar(initials, tone, size) {
+      return `<span class="avatar${tone ? ' ' + tone : ''}${size ? ' ' + size : ''}" aria-hidden="true">${esc(initials)}</span>`;
+    },
+    /* inline entity (reads as underlined text, right-clickable). opts: ai, kind, attrs */
+    token(label, opts) {
+      const o = opts || {};
+      return `<span class="token" tabindex="0" role="button"${ai(o.ai || label, o.kind)}${o.attrs ? ' ' + o.attrs : ''}>${label}</span>`;
+    },
+    /* sparkline with a dashed baseline at the reference value (the first point, e.g. previous close); end dot green or red */
+    spark(seed, up, w, h) {
+      w = w || 56; h = h || 22; if (up === undefined) up = true;
+      const r = rng(seed), n = 24, vals = [];
+      let v = 0;
+      for (let i = 0; i < n; i++) { v += (r() - .5) * 1.4 + (up ? .14 : -.14); vals.push(v); }
+      if ((vals[n - 1] > 0) !== !!up) vals[n - 1] = up ? Math.abs(vals[n - 1]) + .3 : -Math.abs(vals[n - 1]) - .3;
+      const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), y = p => (h - 2 - (p - lo) / (hi - lo || 1) * (h - 4)).toFixed(1);
+      const pts = vals.map((p, i) => `${(i * w / (n - 1)).toFixed(1)},${y(p)}`).join(' ');
+      return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">` +
+        `<line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" style="stroke:var(--tick);stroke-width:1;stroke-dasharray:2 2"/>` +
+        `<polyline points="${pts}" style="fill:none;stroke:var(--ink-2);stroke-width:1.2;stroke-linejoin:round"/>` +
+        `<circle cx="${w}" cy="${y(vals[n - 1])}" r="2" style="fill:${up ? 'var(--go)' : 'var(--stop)'}"/></svg>`;
+    },
+    /* job progress with step ticks. opts: steps (one tick per step, else every 10%), label (aria), meta (line under the bar), size 'sm' */
+    progress(pct, opts) {
+      const o = opts || {}, p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0))), n = o.steps || 10;
+      return `<div class="pl${o.size ? ' ' + o.size : ''}"><div class="prog" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"${o.label ? ` aria-label="${esc(o.label)}"` : ''}>` +
+        `<i style="width:${p}%"></i><span class="ticks">${'<b></b>'.repeat(n + 1)}</span></div><b class="pct num">${p}%</b>` +
+        `${o.meta ? `<div class="pmeta">${o.meta}</div>` : ''}</div>`;
+    },
+    /* capacity arc gauge (270 degree sweep, ticks every 5%, redline 90-100%, white index needle). frac 0..1 */
+    gauge(frac, value, unit, label, attrs) {
+      return `<div class="gauge" data-frac="${Number(frac) || 0}"${attrs ? ' ' + attrs : ''}>${gaugeSvg(Number(frac) || 0)}<div class="v num">${value}${unit ? `<small>${unit}</small>` : ''}</div>${label ? `<div class="l">${label}</div>` : ''}</div>`;
+    },
+    /* segment strip for counts of discrete things: strip({w: working, q: waiting, x: failed, n: idle}) */
+    strip(c) {
+      c = c || {};
+      const seg = (k, n) => `<i${k ? ` class="${k}"` : ''}></i>`.repeat(Math.max(0, n || 0));
+      return `<div class="strip" aria-hidden="true">${seg('w', c.w)}${seg('q', c.q)}${seg('x', c.x)}${seg('', c.n)}</div>`;
+    },
+    /* items: [[text, done, aiDescription?]] */
+    checklist(items) {
+      return `<div class="checklist">` + (items || []).map(([t, done, d]) =>
+        `<label class="check"${ai(d || 'Task: ' + String(t).replace(/<[^>]+>/g, ''))}><input type="checkbox"${done ? ' checked' : ''}><span class="check-box">${icon('check')}</span><span class="check-text">${t}</span></label>`
+      ).join('') + `</div>`;
+    },
+    /* tone: run | need (colours the value), lg (34px value); combine with a space */
+    stat(value, label, sub, tone) {
+      /* instrument readout: the value first, its label under it */
+      return `<div class="stat${tone ? ' ' + tone : ''}"><div class="stat-value">${value}</div>${label ? `<div class="stat-label">${label}</div>` : ''}${sub ? `<div class="stat-sub">${sub}</div>` : ''}</div>`;
+    },
+    /* empty state: one line of direction plus the action that fixes it */
+    empty(text, actionHtml) {
+      return `<div class="empty"><p>${text}</p>${actionHtml ? `<div class="acts">${actionHtml}</div>` : ''}</div>`;
+    },
+    /* $1,284.17 with the cents in --ink-2. opts: cents (default true), sign (prefix + for positives) */
+    money(n, opts) {
+      const o = opts || {};
+      const neg = n < 0, abs = Math.abs(Number(n) || 0);
+      const s = abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const [whole, cents] = s.split('.');
+      return `<span class="num">${neg ? '−' : (o.sign ? '+' : '')}$${whole}${o.cents === false ? '' : `<span class="cents">.${cents}</span>`}</span>`;
+    },
+    /* signed percent delta, green up / red down: delta(0.42) -> +0.42% */
+    delta(pct, digits, suffix) {
+      const d = digits == null ? 2 : digits, v = Number(pct) || 0;
+      const dir = v > 0 ? 'up' : v < 0 ? 'down' : 'flat';
+      const txt = (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d) + (suffix == null ? '%' : suffix);
+      return `<span class="delta ${dir}">${txt}</span>`;
+    }
+  };
+  /* gauge drawing shared by h.gauge and the sidebar footer */
+  function arcPath(cx, cy, r, a0, a1) {
+    const p = a => [(cx + r * Math.cos(a)).toFixed(2), (cy + r * Math.sin(a)).toFixed(2)], [x0, y0] = p(a0), [x1, y1] = p(a1);
+    return `M${x0} ${y0}A${r} ${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1} ${y1}`;
+  }
+  function gaugeSvg(f, inner) {
+    const cx = 50, cy = 44, r = 33, A0 = Math.PI * .75, SW = Math.PI * 1.5, ang = v => A0 + SW * Math.max(0, Math.min(1, v));
+    let out = `<path d="${arcPath(cx, cy, r, A0, A0 + SW)}" style="stroke:var(--line);stroke-width:3;fill:none;stroke-linecap:round"/>` +
+      `<path d="${arcPath(cx, cy, r + 6, ang(.9), ang(1))}" style="stroke:var(--stop);stroke-width:1.5;fill:none;opacity:.7"/>` +
+      (f > 0 ? `<path d="${arcPath(cx, cy, r, A0, ang(f))}" style="stroke:var(--arc);stroke-width:3;fill:none;stroke-linecap:round"/>` : '');
+    for (let i = 0; i <= 20; i++) {
+      const a = ang(i / 20), major = i % 10 === 0, r0 = r + 4, r1 = r + (major ? 10 : i % 2 ? 6 : 8);
+      out += `<line x1="${(cx + r0 * Math.cos(a)).toFixed(2)}" y1="${(cy + r0 * Math.sin(a)).toFixed(2)}" x2="${(cx + r1 * Math.cos(a)).toFixed(2)}" y2="${(cy + r1 * Math.sin(a)).toFixed(2)}" style="stroke:${major ? 'var(--tick-hi)' : 'var(--tick)'};stroke-width:${major ? 1.2 : .8}"/>`;
+    }
+    const a = ang(f);
+    out += `<path d="M${(cx + (r + 3) * Math.cos(a)).toFixed(2)} ${(cy + (r + 3) * Math.sin(a)).toFixed(2)}L${(cx + (r + 11) * Math.cos(a)).toFixed(2)} ${(cy + (r + 11) * Math.sin(a)).toFixed(2)}" style="stroke:var(--ink);stroke-width:1.6;stroke-linecap:round"/>`;
+    return inner ? out : `<svg viewBox="0 0 100 80" aria-hidden="true">${out}</svg>`;
+  }
+  H.gaugeSvg = gaugeSvg;
+  const h = H.h;
+
+  /* ---------- sections ----------
+     section: {id, label, icon, def, tree, user?}
+     tree node: page {id, label, icon?, badge?: {text, tone run|need|warn, live?, label}, kids?: [page], desc?, isNew?, ai?, kind?}
+                group {group: true, label, items: [page]}
+                add row {add: 'pillar'|'project', label} */
+  const kids = (parent, labels) => labels.map(l => ({ id: parent + ':' + l, label: l }));
+  H.sections = [
+    { id: 'command', label: 'Command center', icon: 'command', def: 'overview', tree: [
+      { id: 'overview', label: 'Overview', icon: 'grid' },
+      { id: 'jobs', label: 'Jobs', icon: 'activity', kind: 'job', badge: { text: '2 running', tone: 'run' } },
+      { id: 'tools', label: 'Tool hub', icon: 'tools', badge: { text: '3 differ', tone: 'need', label: '3 tools have settings that differ' } },
+      { id: 'models', label: 'Local models', icon: 'cpu' },
+      { id: 'knowledge', label: 'Offline knowledge', icon: 'book' },
+      { group: true, label: 'Recent chats', items: [
+        { id: 'chat-print', label: 'Print shop landing page', icon: 'message', kind: 'note' },
+        { id: 'chat-intern', label: 'Internship research', icon: 'message', kind: 'note' },
+        { id: 'chat-tri', label: 'Triathlon base plan', icon: 'message', kind: 'note' }
+      ] }
+    ] },
+    { id: 'briefing', label: 'Briefings', icon: 'briefing', def: 'today', tree: [
+      { id: 'today', label: 'Today', icon: 'sun' },
+      { id: 'week', label: 'This week', icon: 'calendar' },
+      { id: 'year', label: '2026 so far', icon: 'chart' },
+      { group: true, label: 'Past briefings', items: [
+        { id: 'day-1019', label: 'Mon, Oct 19', icon: 'note', kind: 'note' },
+        { id: 'day-1018', label: 'Sun, Oct 18', icon: 'note', kind: 'note' },
+        { id: 'day-1017', label: 'Sat, Oct 17', icon: 'note', kind: 'note' }
+      ] }
+    ] },
+    { id: 'pillars', label: 'Pillars', icon: 'pillars', def: 'social:Friendship', tree: [
+      { id: 'professional', label: 'Professional', icon: 'briefcase', kids: kids('professional', ['Career', 'Academic', 'Clubs', 'Research', 'Personal projects']) },
+      { id: 'social', label: 'Social', icon: 'users', kids: kids('social', ['Friendship', 'Family', 'Professional network', 'Mentorship']) },
+      { id: 'romantic', label: 'Romantic', icon: 'heart', kids: kids('romantic', ['Alex']) },
+      { id: 'financial', label: 'Financial', icon: 'wallet', kids: kids('financial', ['Credit cards', 'HYSA', 'Checking', 'Brokerage', 'Retirement']) },
+      { id: 'wellness', label: 'Wellness', icon: 'activity', kids: kids('wellness', ['Health', 'Fitness', 'Appearance', 'Mental']) },
+      { add: 'pillar', label: 'New pillar' }
+    ] },
+    { id: 'projects', label: 'Projects', icon: 'projects', def: 'p-clothing', tree: [
+      { group: true, label: 'Active', items: [
+        { id: 'p-helios', label: 'Helios', icon: 'command', kind: 'project' },
+        { id: 'p-print', label: 'Print shop', icon: 'map', kind: 'project' },
+        { id: 'p-clothing', label: 'Clothing line', icon: 'shirt', kind: 'project' },
+        { id: 'p-channel', label: 'Running channel', icon: 'video', kind: 'project' }
+      ] },
+      { group: true, label: 'Past', items: [
+        { id: 'p-resale', label: 'Sneaker resale', icon: 'archive', kind: 'project' },
+        { id: 'p-tutor', label: 'Calc tutoring', icon: 'archive', kind: 'project' }
+      ] },
+      { add: 'project', label: 'New project' }
+    ] },
+    { id: 'agents', label: 'Agent city', icon: 'agents', def: 'city', tree: [
+      { id: 'city', label: 'City view', icon: 'agents' },
+      { group: true, label: 'Buildings', items: [
+        /* agent canon (13): working Scout, Ledger, Builder, Recruiter, Librarian; waiting on you Sync; the other 7 scheduled */
+        { id: 'b-clothing', label: 'Clothing line', icon: 'building', kind: 'building', badge: { text: '2 working', tone: 'run', label: '3 agents: Scout and Ledger working, Sketch scheduled' } },
+        { id: 'b-print', label: 'Print shop', icon: 'building', kind: 'building', badge: { text: '1 working', tone: 'run', label: '2 agents: Builder working, Lister scheduled' } },
+        { id: 'b-career', label: 'Career office', icon: 'building', kind: 'building', badge: { text: 'Needs you', tone: 'need', label: '2 agents: Recruiter has 3 applications for you to review, Tailor scheduled' } },
+        { id: 'b-research', label: 'Research lab', icon: 'building', kind: 'building' },
+        { id: 'b-hq', label: 'Helios HQ', icon: 'building', kind: 'building', badge: { text: 'Needs you', tone: 'need', label: '4 agents: Sync is waiting on you, Librarian working, Herald and Triage scheduled' } }
+      ] },
+      { id: 'activity', label: 'Live activity', icon: 'activity' },
+      { id: 'schedules', label: 'Schedules', icon: 'clock' }
+    ] }
+  ];
+  const section = (id) => H.sections.find(s => s.id === id);
+  /* walk every page node of a section: fn(node, parent) */
+  function eachPage(sec, fn) {
+    (function walk(list, parent) {
+      (list || []).forEach(n => {
+        if (n.group) walk(n.items, parent);
+        else if (!n.add) { fn(n, parent); if (n.kids) walk(n.kids, n); }
+      });
+    })(sec && sec.tree, null);
+  }
+  function findNode(sec, pageId) {
+    let hit = null;
+    eachPage(sec, (n, parent) => { if (!hit && n.id === pageId) hit = { node: n, parent }; });
+    return hit;
+  }
+  H.findPage = (sectionId, pageId) => findNode(section(sectionId), pageId);
+  /* flat [{id, label}] of a section's pages, e.g. H.listPages('projects') */
+  H.listPages = (sectionId) => { const out = []; eachPage(section(sectionId), n => out.push({ id: n.id, label: n.label })); return out; };
+
+  /* ---------- views ---------- */
+  const views = {};
+  H.addViews = (sectionId, map) => {
+    const v = views[sectionId] || (views[sectionId] = {});
+    Object.keys(map || {}).forEach(k => {
+      const x = map[k];
+      v[k] = typeof x === 'function' ? { render: x } : x;
+    });
+  };
+
+  /* ---------- routing ---------- */
+  H.state = H.state || {};
+  H.query = {};
+  H.current = { section: null, page: null };
+  const lastPage = {};
+  let cleanup = null;
+
+  function parseHash() {
+    const raw = location.hash.replace(/^#\/?/, '');
+    const qi = raw.indexOf('?');
+    const path = qi < 0 ? raw : raw.slice(0, qi), qs = qi < 0 ? '' : raw.slice(qi + 1);
+    const slash = path.indexOf('/');
+    const sid = slash < 0 ? path : path.slice(0, slash);
+    let pid = slash < 0 ? '' : path.slice(slash + 1);
+    try { pid = decodeURIComponent(pid); } catch (e) { /* keep raw */ }
+    const query = {};
+    new URLSearchParams(qs).forEach((v, k) => { query[k] = v; });
+    return { sid, pid, query, qs };
+  }
+  const hashFor = (sid, pid) => '#/' + sid + '/' + encodeURIComponent(pid);
+
+  H.navigate = (sectionId, pageId) => {
+    const sec = section(sectionId) || H.sections[0];
+    const pid = pageId || lastPage[sec.id] || sec.def;
+    const target = hashFor(sec.id, pid);
+    if (location.hash === target) render(true);
+    else location.hash = target;
+  };
+  H.rerender = () => render(false);
+
+  function route() {
+    const { sid, pid, query, qs } = parseHash();
+    const sec = section(sid) || H.sections[0];
+    const page = pid || lastPage[sec.id] || sec.def;
+    const canonical = hashFor(sec.id, page) + (qs ? '?' + qs : '');
+    if (location.hash !== canonical) history.replaceState(null, '', canonical);
+    H.query = query;
+    const changed = H.current.section !== sec.id || H.current.page !== page;
+    const secChanged = H.current.section !== sec.id;
+    H.current = { section: sec.id, page };
+    lastPage[sec.id] = page;
+    if (query.noagent) closePanel(true);
+    if (changed) H.emit('navigate', { section: sec.id, page });
+    if (secChanged) buildTree(true);
+    render(true);
+  }
+
+  /* ---------- rendering ---------- */
+  const rootClass = (pid) => (String(pid).split(':')[0].replace(/[^a-zA-Z0-9]+/g, '-') || 'page');
+  function labelFor(sec, page, hit) {
+    if (hit) return hit.node.label;
+    const sub = page.includes(':') ? page.slice(page.indexOf(':') + 1) : page;
+    return sub.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
+  }
+
+  function render(fromNav) {
+    const sec = section(H.current.section);
+    if (!sec) return;
+    const page = H.current.page;
+    const ci = page.indexOf(':');
+    const root = ci < 0 ? page : page.slice(0, ci), sub = ci < 0 ? '' : page.slice(ci + 1);
+    const hit = findNode(sec, page);
+    const ctx = { section: sec.id, page, root, sub, state: H.state, navigate: H.navigate,
+      sectionLabel: sec.label, node: hit ? hit.node : null, parent: hit ? hit.parent : null, label: labelFor(sec, page, hit) };
+
+    if (cleanup) { try { cleanup(); } catch (e) { record('View cleanup failed: ' + (e.stack || e.message)); } cleanup = null; }
+    const v = views[sec.id] || {};
+    const view = v[page] || v[root] || GENERIC;
+    let html;
+    try { html = view.render(ctx); }
+    catch (e) { record(`View ${sec.id}/${page} failed: ${e.stack || e.message}`); html = errorView(ctx, e); }
+
+    const scroller = $('#main-scroll');
+    const keep = fromNav ? 0 : scroller.scrollTop;
+    const el = document.createElement('div');
+    el.className = `page sec-${sec.id} view-${rootClass(page)}${fromNav ? ' fade-in' : ''}`;
+    el.innerHTML = html || '';
+    scroller.replaceChildren(el);
+    scroller.scrollTop = keep;
+
+    if (view.mount) {
+      try { const c = view.mount(el, ctx); if (typeof c === 'function') cleanup = c; }
+      catch (e) { record(`View ${sec.id}/${page} mount failed: ${e.stack || e.message}`); }
+    }
+    document.title = ctx.label + ' - Helios';
+    markCurrent();
+    H.emit('render', { section: sec.id, page, el, query: H.query });
+  }
+
+  function errorView(ctx, e) {
+    return `<div class="err-view">${h.pageHead(esc(ctx.label), 'This page hit an error while rendering. The rest of Helios still works.',
+      h.button('Reload page', { variant: 'quiet', icon: 'refresh', attrs: 'data-reload' }))}<pre class="inset code">${esc(e && (e.message || e))}</pre></div>`;
+  }
+
+  /* ---------- switcher ---------- */
+  function buildSwitcher() {
+    const nav = $('#switcher');
+    nav.innerHTML = `<div class="sw-list">` + H.sections.map((s, i) =>
+      `<button type="button" class="sw-btn" data-sec="${esc(s.id)}" aria-label="${esc(s.label)}" data-tip="${esc(s.label)}"${i < 9 ? ` data-keys="⌘ ${i + 1}"` : ''}>${icon(s.icon)}</button>`
+    ).join('') + `</div><button type="button" class="sw-btn sw-add" data-add="section" aria-label="Add section" data-tip="Add section">${icon('plus')}</button>`;
+    markCurrent();
+  }
+
+  /* ---------- tree ---------- */
+  const collapsed = new Set();   // "<section>/<node id or group label>"
+  // parents with kids start folded; the one holding the current page opens itself (markCurrent)
+  H.sections.forEach(s => s.tree.forEach(n => { if (n.kids) collapsed.add(s.id + '/' + n.id); }));
+  function rowHtml(sec, n, kid) {
+    const b = n.badge;
+    const badge = b ? `<span class="t-count ${b.tone || ''}">${esc(b.text)}${b.label ? `<span class="sr-only">, ${esc(b.label)}</span>` : ''}</span>` : '';
+    const desc = n.ai || `${sec.label}: ${kid ? kid.label + ', ' : ''}${n.label}`;
+    return `<a class="t-row${kid ? ' kid' : ''}" href="${hashFor(sec.id, n.id)}" data-page="${esc(n.id)}"${b && b.label ? ` data-tip="${esc(b.label)}"` : ''}${ai(desc, n.kind)}>` +
+      `${kid ? '' : icon(n.icon || 'note')}<span class="t-label">${esc(n.label)}</span>${badge}</a>`;
+  }
+  function nodeHtml(sec, n) {
+    if (n.add) return `<button type="button" class="t-row new" data-add="${esc(n.add)}">${icon('plus')}<span class="t-label">${esc(n.label)}</span></button>`;
+    if (n.group) {
+      const key = sec.id + '/' + n.label, open = !collapsed.has(key);
+      const body = (n.items || []).length ? n.items.map(x => nodeHtml(sec, x)).join('') : `<div class="t-empty">Nothing here yet</div>`;
+      return `<div class="tree-group"><button type="button" class="tree-ghead" data-key="${esc(key)}" aria-expanded="${open}">${icon('chevron-right')}<span>${esc(n.label)}</span></button>` +
+        `<div class="t-gbody"${open ? '' : ' hidden'}>${body}</div></div>`;
+    }
+    if (n.kids && n.kids.length) {
+      const key = sec.id + '/' + n.id, open = !collapsed.has(key);
+      return `<div class="t-item">${rowHtml(sec, n)}<button type="button" class="t-toggle" data-key="${esc(key)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(n.label)}">${icon('chevron-right')}</button>` +
+        `<div class="t-kids" role="group"${open ? '' : ' hidden'}>${n.kids.map(k => rowHtml(sec, k, n)).join('')}</div></div>`;
+    }
+    return rowHtml(sec, n);
+  }
+  function buildTree(fade) {
+    const sec = section(H.current.section), tree = $('#tree');
+    if (!sec || !tree) return;
+    tree.innerHTML = `<div class="tree-head">${esc(sec.label)}</div>` + sec.tree.map(n => nodeHtml(sec, n)).join('');
+    if (fade) { tree.style.animation = 'none'; void tree.offsetWidth; tree.style.animation = ''; }
+    markCurrent();
+  }
+  function setOpen(btn, open) {
+    const key = btn.dataset.key;
+    if (open) collapsed.delete(key); else collapsed.add(key);
+    btn.setAttribute('aria-expanded', open);
+    if (btn.classList.contains('t-toggle')) btn.setAttribute('aria-label', (open ? 'Collapse ' : 'Expand ') + btn.parentElement.querySelector('.t-label').textContent);
+    const body = btn.nextElementSibling;
+    if (body) body.hidden = !open;
+  }
+  function markCurrent() {
+    const { section: sid, page } = H.current;
+    $$('#switcher .sw-btn[data-sec]').forEach(b => {
+      if (b.dataset.sec === sid) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    $$('#tree .t-row[data-page]').forEach(r => {
+      const on = r.dataset.page === page;
+      if (on) {
+        r.setAttribute('aria-current', 'page');
+        // open whatever folds hide the current row
+        let p = r.parentElement;
+        while (p && p.id !== 'tree') {
+          if (p.hidden && p.previousElementSibling && p.previousElementSibling.dataset.key) setOpen(p.previousElementSibling, true);
+          p = p.parentElement;
+        }
+      } else r.removeAttribute('aria-current');
+    });
+  }
+
+  /* ---------- tooltips: any [data-tip], optional data-keys="⌘ 1" ---------- */
+  let tipEl = null, tipFor = null, tipTimer = 0, tipHiddenAt = 0;
+  function showTip(el) {
+    if (!el.isConnected) return;
+    if (!tipEl) { tipEl = document.createElement('div'); tipEl.className = 'tip'; tipEl.setAttribute('role', 'tooltip'); }
+    const keys = el.dataset.keys ? `<span class="keys">${el.dataset.keys.split(' ').map(k => `<span class="kbd">${esc(k)}</span>`).join('')}</span>` : '';
+    tipEl.innerHTML = `<span>${esc(el.dataset.tip)}</span>${keys}`;
+    ($('#layer') || document.body).appendChild(tipEl);
+    const r = el.getBoundingClientRect(), t = tipEl.getBoundingClientRect();
+    const narrowRail = innerWidth < 820 && el.closest('.side');
+    let x, y;
+    if (narrowRail) { x = r.right + 8; y = r.top + (r.height - t.height) / 2; }
+    else {
+      x = r.left + (r.width - t.width) / 2;
+      y = r.bottom + 8;
+      if (y + t.height > innerHeight - 8) y = r.top - t.height - 8;
+    }
+    x = Math.max(8, Math.min(innerWidth - t.width - 8, x));
+    tipEl.style.left = x + 'px'; tipEl.style.top = Math.max(8, y) + 'px';
+    tipFor = el;
+  }
+  function hideTip() {
+    clearTimeout(tipTimer);
+    if (tipEl && tipEl.isConnected) { tipEl.remove(); tipHiddenAt = Date.now(); }
+    tipFor = null;
+  }
+  function wireTips() {
+    document.addEventListener('pointerover', (e) => {
+      const el = e.target.closest && e.target.closest('[data-tip]');
+      if (el === tipFor) return;
+      hideTip();
+      if (!el) return;
+      const warm = Date.now() - tipHiddenAt < 300;
+      tipTimer = setTimeout(() => showTip(el), warm ? 0 : 400);
+    });
+    document.addEventListener('pointerout', (e) => {
+      if (tipFor && (!e.relatedTarget || !tipFor.contains(e.relatedTarget))) hideTip();
+      else if (!tipFor) clearTimeout(tipTimer);
+    });
+    document.addEventListener('focusin', (e) => {
+      const el = e.target.closest && e.target.closest('[data-tip]');
+      hideTip();
+      if (el && el.matches(':focus-visible')) showTip(el);
+    });
+    ['pointerdown', 'keydown', 'focusout'].forEach(t => document.addEventListener(t, hideTip, true));
+    addEventListener('scroll', hideTip, true);
+  }
+
+  /* ---------- toasts: Helios.toast(msg, {action: {label, run}}) ---------- */
+  H.toast = (msg, opts) => {
+    const box = $('#toasts');
+    if (!box) return;
+    const sheet = $('#main-sheet').getBoundingClientRect();
+    box.style.left = (sheet.left + sheet.width / 2) + 'px';
+    box.style.bottom = (innerHeight - sheet.bottom + 24) + 'px';
+    const a = opts && opts.action;
+    const t = document.createElement('div');
+    t.className = 'toast' + (a ? '' : ' solo');
+    t.innerHTML = `<span class="toast-msg">${esc(msg)}</span>` + (a ? `<button type="button" class="btn btn-ghost sm">${esc(a.label)}</button>` : '');
+    box.appendChild(t);
+    while (box.children.length > 3) box.firstElementChild.remove();
+    let left = 5000, started = Date.now(), timer = 0;
+    const dismiss = () => { clearTimeout(timer); t.classList.add('out'); setTimeout(() => t.remove(), 140); };
+    const arm = () => { started = Date.now(); timer = setTimeout(dismiss, left); };
+    t.addEventListener('mouseenter', () => { clearTimeout(timer); left -= Date.now() - started; });
+    t.addEventListener('mouseleave', () => { left = Math.max(left, 1200); arm(); });
+    if (a) t.querySelector('button').addEventListener('click', () => { dismiss(); try { a.run && a.run(); } catch (e) { record(e.stack || e.message); } });
+    arm();
+    return { dismiss };
+  };
+
+  /* ---------- panel helpers (the panel part owns the real behaviour) ---------- */
+  function closePanel(instant) {
+    if (H.panel && H.panel.close) H.panel.close({ instant });
+    else $('#app').classList.add('panel-hidden');
+  }
+  function togglePanel() {
+    if (H.panel && H.panel.toggle) H.panel.toggle();
+    else $('#app').classList.toggle('panel-hidden');
+  }
+  function syncChrome() {
+    const app = $('#app'), hidden = app.classList.contains('panel-hidden');
+    const pb = $('#tb-panel');
+    pb.setAttribute('aria-pressed', String(!hidden));
+    pb.setAttribute('aria-label', hidden ? 'Show Helios panel' : 'Hide Helios panel');
+    const sideHidden = app.classList.contains('side-hidden');
+    const sb = $('#tb-side');
+    sb.setAttribute('aria-pressed', String(!sideHidden));
+    sb.setAttribute('aria-label', sideHidden ? 'Show sidebar' : 'Hide sidebar');
+  }
+  function toggleSide() {
+    if (innerWidth < 820) { $('#side').classList.toggle('tree-open'); return; }
+    $('#app').classList.toggle('side-hidden');
+  }
+
+  /* ---------- dialogs ---------- */
+  let dlgN = 0;
+  /* opt: {title, text, fields (HTML), submit (label), onSubmit(form) -> true | error message, init(dialog)} */
+  function openDialog(opt) {
+    const id = 'dlg-t' + (++dlgN);
+    const d = document.createElement('dialog');
+    d.className = 'dlg';
+    d.setAttribute('aria-labelledby', id);
+    d.innerHTML = `<form novalidate><h2 id="${id}">${esc(opt.title)}</h2>${opt.text ? `<p class="dlg-text">${opt.text}</p>` : ''}` +
+      `<div class="dlg-fields">${opt.fields}</div><p class="field error dlg-error" role="alert" hidden></p>` +
+      `<div class="dlg-foot"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">${esc(opt.submit)}</button></div></form>`;
+    document.body.appendChild(d);
+    const back = document.activeElement;
+    const form = d.querySelector('form'), err = d.querySelector('.dlg-error');
+    d.addEventListener('close', () => { d.remove(); if (back && back.isConnected && back.focus) back.focus(); });
+    d.addEventListener('click', (e) => {
+      if (e.target.closest('[data-cancel]')) { d.close(); return; }
+      if (e.target === d) {
+        const r = d.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+      }
+      const pick = e.target.closest('[data-pick]');
+      if (pick) {
+        $$(`[data-pick="${pick.dataset.pick}"]`, d).forEach(b => b.setAttribute('aria-pressed', String(b === pick)));
+      }
+    });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const res = opt.onSubmit(form, d);
+      if (res === true) { d.close(); return; }
+      err.textContent = res; err.hidden = false;
+      const first = form.querySelector('input'); if (first) first.focus();
+    });
+    form.addEventListener('input', () => { err.hidden = true; });
+    d.showModal();
+    const first = d.querySelector('input'); if (first) first.focus();
+    if (opt.init) opt.init(d);
+    return d;
+  }
+  const val = (form, name) => (form.querySelector(`[name="${name}"]`) || {}).value || '';
+  const picked = (d, group) => { const b = d.querySelector(`[data-pick="${group}"][aria-pressed="true"]`); return b ? b.dataset.value : ''; };
+  const field = (label, name, ph, hint) => `<label class="field"><span>${label}</span><input class="input" name="${name}" autocomplete="off" placeholder="${esc(ph)}">${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
+  function uniqueId(sec, base) {
+    const ids = new Set(); eachPage(sec, n => ids.add(n.id));
+    let id = base, i = 2;
+    while (ids.has(id)) id = base + '-' + i++;
+    return id;
+  }
+  const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'new';
+
+  const NEW_ICONS = ['folder', 'book', 'globe', 'plane', 'home', 'heart', 'users', 'wallet', 'activity', 'note', 'camera', 'map'];
+  const STARTS = {
+    blank: () => [{ id: 'home', label: 'Home', icon: 'note' }],
+    people: () => [{ id: 'home', label: 'Overview', icon: 'grid' }, { id: 'people', label: 'People', icon: 'users' }, { id: 'notes', label: 'Notes', icon: 'note' }],
+    money: () => [{ id: 'home', label: 'Overview', icon: 'grid' }, { id: 'accounts', label: 'Accounts', icon: 'wallet' }, { id: 'budget', label: 'Budget', icon: 'chart' }],
+    projects: () => [{ id: 'home', label: 'Overview', icon: 'grid' }, { id: 'active', label: 'Active', icon: 'flag' }, { id: 'ideas', label: 'Ideas', icon: 'bolt' }]
+  };
+
+  function addSectionDialog() {
+    openDialog({
+      title: 'Add section',
+      text: 'A section gets its own icon, page tree and folder in your vault. Fill it in yourself or let Helios set it up.',
+      fields: field('Name', 'name', 'Travel, Reading, Car') +
+        `<div class="field"><span class="field-label" id="dlg-ic-l">Icon</span><div class="icon-grid" role="group" aria-labelledby="dlg-ic-l">` +
+        NEW_ICONS.map((n, i) => `<button type="button" data-pick="icon" data-value="${n}" aria-pressed="${i === 0}" aria-label="${n}">${icon(n)}</button>`).join('') + `</div></div>` +
+        `<div class="field"><span class="field-label" id="dlg-st-l">Start from</span><div class="seg" role="group" aria-labelledby="dlg-st-l">` +
+        [['blank', 'Blank'], ['people', 'People'], ['money', 'Money'], ['projects', 'Projects']].map(([v, l], i) =>
+          `<button type="button" data-pick="start" data-value="${v}" aria-pressed="${i === 0}">${l}</button>`).join('') + `</div></div>`,
+      submit: 'Add section',
+      onSubmit(form, d) {
+        const name = val(form, 'name').trim();
+        if (!name) return 'Give the section a name.';
+        if (H.sections.some(s => s.label.toLowerCase() === name.toLowerCase())) return `You already have a section called ${name}.`;
+        let id = 'u-' + slug(name), i = 2;
+        while (section(id)) id = 'u-' + slug(name) + '-' + i++;
+        const tree = STARTS[picked(d, 'start') || 'blank']();
+        tree.forEach(n => { n.isNew = true; });
+        H.sections.push({ id, label: name, icon: picked(d, 'icon') || 'folder', def: 'home', tree, user: true });
+        buildSwitcher();
+        H.navigate(id, 'home');
+        H.toast(`Added ${name} to your sections`);
+        return true;
+      }
+    });
+  }
+
+  function addPillarDialog() {
+    const sec = section('pillars');
+    openDialog({
+      title: 'Add pillar',
+      text: 'Pillars are the big areas of your life. Each one gets a folder in your vault, and Helios keeps an eye on it in your briefings.',
+      fields: field('Name', 'name', 'Creative, Faith, Learning') +
+        field('Areas', 'areas', 'Writing, Photography', 'Optional. Separate areas with commas; each becomes a page, like Friendship under Social.'),
+      submit: 'Add pillar',
+      onSubmit(form) {
+        const name = val(form, 'name').trim();
+        if (!name) return 'Give the pillar a name.';
+        const id = uniqueId(sec, slug(name));
+        const areas = val(form, 'areas').split(',').map(s => s.trim()).filter(Boolean);
+        const node = { id, label: name, icon: 'pillars', isNew: true, kids: areas.map(a => ({ id: id + ':' + a, label: a, isNew: true })) };
+        const at = sec.tree.findIndex(n => n.add);
+        sec.tree.splice(at < 0 ? sec.tree.length : at, 0, node);
+        H.navigate('pillars', id);
+        if (H.current.section === 'pillars') buildTree(false);
+        H.toast(`Added ${name} to Pillars`);
+        return true;
+      }
+    });
+  }
+
+  function addProjectDialog() {
+    const sec = section('projects');
+    openDialog({
+      title: 'Add project',
+      text: 'A project gets a page, a folder in your vault and a spot in Agent city when you give it agents.',
+      fields: field('Name', 'name', 'Race-day nutrition guide') + field('What it is', 'desc', 'One line, so Helios knows what to help with', 'Optional.'),
+      submit: 'Add project',
+      onSubmit(form) {
+        const name = val(form, 'name').trim();
+        if (!name) return 'Give the project a name.';
+        const id = uniqueId(sec, 'p-' + slug(name));
+        let active = sec.tree.find(n => n.group && n.label === 'Active');
+        if (!active) { active = { group: true, label: 'Active', items: [] }; sec.tree.unshift(active); }
+        active.items.push({ id, label: name, icon: 'folder', kind: 'project', isNew: true, desc: val(form, 'desc').trim() });
+        H.navigate('projects', id);
+        if (H.current.section === 'projects') buildTree(false);
+        H.toast(`Added ${name} to Projects`);
+        return true;
+      }
+    });
+  }
+  H.dialogs = { addSection: addSectionDialog, addPillar: addPillarDialog, addProject: addProjectDialog };
+
+  /* ---------- generic vault-folder view (new or unbuilt pages) ---------- */
+  const SUGGEST = {
+    pillars: ['A weekly check-in for {x}', 'Goals for the rest of 2026', 'People and threads to keep up with'],
+    projects: ['Goals and first milestones', 'A task list for this week', 'Links, files and research'],
+    briefing: ['A summary of this period', 'Wins and open loops', 'What to carry into next week'],
+    agents: ['A list of the agents here', 'Today’s handoffs', 'A schedule for each agent'],
+    command: ['A short overview of {x}', 'Related notes from the vault', 'A checklist to get started']
+  };
+  function noteKey(ctx) { return ctx.section + '/' + ctx.page; }
+  const GENERIC = {
+    render(ctx) {
+      const sec = section(ctx.section);
+      const label = esc(ctx.label);
+      const isNew = (ctx.node && ctx.node.isNew) || sec.user;
+      const crumbs = ['Helios vault', sec.label, ctx.parent && ctx.parent.label, ctx.node || !ctx.sub ? ctx.label : ctx.sub]
+        .filter((x, i, a) => x && a.indexOf(x) === i);
+      const notes = (H.state.gvNotes && H.state.gvNotes[noteKey(ctx)]) || [];
+      const desc = ctx.node && ctx.node.desc ? esc(ctx.node.desc)
+        : isNew ? `New in ${esc(sec.label)}. Add notes here, or let Helios lay it out from what is already in your vault.`
+        : `This folder in your vault doesn’t have its own view yet.`;
+      const sugg = (SUGGEST[ctx.section] || SUGGEST.command).map(s => s.replace('{x}', ctx.label));
+
+      const count = notes.length ? notes.length + (notes.length === 1 ? ' note' : ' notes') : 'Empty';
+      const noteBody = notes.length
+        ? `<div class="rows">` + notes.map((n, i) =>
+          `<div class="row" tabindex="0"${ai(`Note in ${ctx.label}: ${n.title}`, 'note')}><span class="row-lead">${icon('note')}</span>` +
+          `<div class="row-main"><div class="row-title">${esc(n.title)}</div><div class="row-meta">Created ${esc(n.when)}</div></div>` +
+          `<div class="row-trail">${h.button('', { variant: 'icon', size: 'sm', icon: 'trash', cls: 'on-hover', attrs: `data-gv="del" data-i="${i}" aria-label="Delete ${esc(n.title)}"` })}</div></div>`
+        ).join('') + `</div>`
+        : '';
+      const acts = h.button('New note', { variant: 'primary', size: notes.length ? 'sm' : '', icon: 'plus', attrs: 'data-gv="note"' }) +
+        h.button('Ask Helios to set this up', { variant: 'ai', size: notes.length ? 'sm' : '', attrs: 'data-gv="setup"' });
+      /* empty: direction plus the actions in the body; with notes: the actions move up into the header */
+      const folder = h.panel('Notes', count, noteBody || h.empty(`Notes you add here land in this folder. Helios can also lay it out for you from related notes, people, events and links already in your vault.`, acts), {
+        status: notes.length ? 'ok' : 'off', ai: `${ctx.label} folder\n${sec.label}, ${notes.length ? count.toLowerCase() : 'no notes yet'}`, kind: 'note',
+        head: notes.length ? acts : ''
+      });
+
+      const side = h.panel('Folder', isNew ? 'Created today' : '', `<div class="gv-path">${crumbs.map((c, i) => i === crumbs.length - 1 ? `<b>${esc(c)}</b>` : esc(c)).join(' / ')}</div>`, { status: 'none' }) +
+        h.panel('Helios could start with', '', `<div class="rows">` + sugg.map(s =>
+          `<button type="button" class="row click" data-gv="suggest" data-text="${esc(s)}"${ai(`Suggested start for ${ctx.label}: ${s}`, 'note')}>` +
+          `<span class="row-main"><span class="row-title">${esc(s)}</span></span><span class="row-lead">${icon('chevron-right', 's16')}</span></button>`
+        ).join('') + `</div>`, { status: 'none' });
+
+      return h.pageHead(label, desc, '') +
+        `<div class="gv"><div class="gv-main">${folder}</div><aside class="gv-side">${side}</aside></div>`;
+    },
+    mount(el, ctx) {
+      const onClick = (e) => {
+        const b = e.target.closest('[data-gv]');
+        if (!b) return;
+        const kind = b.dataset.gv, key = noteKey(ctx);
+        const store = H.state.gvNotes || (H.state.gvNotes = {});
+        const list = store[key] || (store[key] = []);
+        if (kind === 'note') {
+          list.unshift({ title: `Untitled note ${list.length + 1}`, when: 'just now' });
+          H.rerender();
+          H.toast(`Created a note in ${ctx.label}`, { action: { label: 'Undo', run: () => { list.shift(); H.rerender(); } } });
+        } else if (kind === 'del') {
+          const [gone] = list.splice(Number(b.dataset.i), 1);
+          H.rerender();
+          H.toast(`Deleted ${gone.title}`, { action: { label: 'Undo', run: () => { list.splice(Number(b.dataset.i), 0, gone); H.rerender(); } } });
+        } else {
+          const what = kind === 'setup'
+            ? `Setting up ${ctx.label}. I’ll pull related notes, people and dates from your vault into this folder and suggest a layout you can edit.`
+            : `Drafting ${b.dataset.text.charAt(0).toLowerCase() + b.dataset.text.slice(1)} in ${ctx.label}. I’ll drop it in the folder when it’s ready.`;
+          if (H.panel && H.panel.open && !H.panel.isOpen()) H.panel.open();
+          if (H.say) H.say(what, { context: `${ctx.sectionLabel}: ${ctx.label}` });
+          else H.toast(what);
+        }
+      };
+      el.addEventListener('click', onClick);
+      return () => el.removeEventListener('click', onClick);
+    }
+  };
+
+  /* ---------- wiring ---------- */
+  function wire() {
+    const app = $('#app'), side = $('#side');
+    $$('[data-icon]').forEach(el => { el.outerHTML = icon(el.dataset.icon); });
+    $$('#side-foot .gauge').forEach(g => { const s = g.querySelector('svg'); if (s) s.innerHTML = gaugeSvg(+g.dataset.frac || 0, true); });
+
+    $('#switcher').addEventListener('click', (e) => {
+      const b = e.target.closest('.sw-btn');
+      if (!b) return;
+      if (b.dataset.add) { addSectionDialog(); return; }
+      const same = b.dataset.sec === H.current.section;
+      if (innerWidth < 820) side.classList.toggle('tree-open', same ? !side.classList.contains('tree-open') : true);
+      if (!same) H.navigate(b.dataset.sec);
+    });
+    $('#tree').addEventListener('click', (e) => {
+      const fold = e.target.closest('.tree-ghead, .t-toggle');
+      if (fold) { setOpen(fold, fold.getAttribute('aria-expanded') !== 'true'); return; }
+      const add = e.target.closest('[data-add]');
+      if (add) { (add.dataset.add === 'pillar' ? addPillarDialog : addProjectDialog)(); return; }
+      if (e.target.closest('.t-row')) side.classList.remove('tree-open');
+    });
+    document.addEventListener('click', (e) => {
+      if (side.classList.contains('tree-open') && !side.contains(e.target)) side.classList.remove('tree-open');
+      if (e.target.closest('[data-reload]')) H.rerender();
+    });
+    $('#tb-side').addEventListener('click', toggleSide);
+    $('#tb-panel').addEventListener('click', togglePanel);
+    $('#tb-back').addEventListener('click', () => history.back());
+    $('#tb-fwd').addEventListener('click', () => history.forward());
+    $('#scrim').addEventListener('click', () => closePanel(false));
+    new MutationObserver(syncChrome).observe(app, { attributes: true, attributeFilter: ['class'] });
+
+    document.addEventListener('keydown', (e) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (e.key === 'Escape' && side.classList.contains('tree-open')) { side.classList.remove('tree-open'); return; }
+      if (!mod || e.altKey || document.querySelector('dialog[open]')) return;
+      const k = e.key.toLowerCase();
+      if (/^[1-9]$/.test(k) && !e.shiftKey) {
+        const s = H.sections[Number(k) - 1];
+        if (s) { e.preventDefault(); H.navigate(s.id); }
+      } else if (k === 'j' || k === '\\') { e.preventDefault(); togglePanel(); }
+      else if (k === 'b' && !e.shiftKey) { e.preventDefault(); toggleSide(); }
+    });
+    wireTips();
+  }
+
+  /* ---------- start ---------- */
+  H.start = () => {
+    try {
+      wire();
+      buildSwitcher();
+      H.emit('start');
+      if (innerWidth < 1100) closePanel(true);   // the panel is an overlay drawer at this width
+      syncChrome();
+      addEventListener('hashchange', route);
+      route();
+    } catch (e) { record('Helios start failed: ' + (e.stack || e.message)); }
+  };
+})();
