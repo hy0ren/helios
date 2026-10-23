@@ -95,7 +95,14 @@
     bolt: `<path d="M13 3 5.5 13.5h6L10.5 21 18 10.5h-6z"/>`,
     history: `<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9M12 8v4l2.5 1.5"/>`,
     trash: `<path d="M4.5 7h15M9.5 7V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2M6.5 7l.8 11.5a2 2 0 0 0 2 1.5h5.4a2 2 0 0 0 2-1.5L17.5 7"/>`,
-    dot: `<circle cx="12" cy="12" r="2.5" ${F}/>`
+    dot: `<circle cx="12" cy="12" r="2.5" ${F}/>`,
+    plug: `<path d="M9 3.5V8M15 3.5V8M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5v4"/>`,
+    puzzle: `<path d="M5 8.5h3.5a2 2 0 1 1 4 0H16v3.5a2 2 0 1 1 0 4V19.5H12.5a2 2 0 1 0-4 0H5V16a2 2 0 1 0 0-4z"/>`,
+    terminal: `<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4"/>`,
+    bell: `<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5zM10 20.5h4"/>`,
+    studio: `<rect x="3.5" y="9" width="17" height="9.5" rx="2"/><path d="M7 15h2M15.5 15h1.5M6 9l1-3h10l1 3"/>`,
+    download: `<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/>`,
+    upload: `<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 19.5h14"/>`
   };
   PATHS.sparkle = PATHS.reticle;
   H.icon = (name, extraClass) =>
@@ -245,11 +252,11 @@
     { id: 'command', label: 'Command center', icon: 'command', def: 'overview', tree: [
       { id: 'overview', label: 'Overview', icon: 'grid' },
       { id: 'jobs', label: 'Jobs', icon: 'activity', kind: 'job', badge: { text: '2 running', tone: 'run' } },
-      { id: 'tools', label: 'Tool hub', icon: 'tools', badge: { text: '3 differ', tone: 'need', label: '3 tools have settings that differ' } },
+      { id: 'system', label: 'Studio health', icon: 'studio' },
       { id: 'models', label: 'Local models', icon: 'cpu' },
       { id: 'knowledge', label: 'Offline knowledge', icon: 'book' },
       { group: true, label: 'Recent chats', items: [
-        { id: 'chat-print', label: 'Print shop landing page', icon: 'message', kind: 'note' },
+        { id: 'chat-print', label: 'Photography portfolio', icon: 'message', kind: 'note' },
         { id: 'chat-intern', label: 'Internship research', icon: 'message', kind: 'note' },
         { id: 'chat-tri', label: 'Triathlon base plan', icon: 'message', kind: 'note' }
       ] }
@@ -272,16 +279,22 @@
       { id: 'wellness', label: 'Wellness', icon: 'activity', kids: kids('wellness', ['Health', 'Fitness', 'Appearance', 'Mental']) },
       { add: 'pillar', label: 'New pillar' }
     ] },
-    { id: 'projects', label: 'Projects', icon: 'projects', def: 'p-clothing', tree: [
+    { id: 'projects', label: 'Projects', icon: 'projects', def: 'p-overview', tree: [
+      { id: 'p-overview', label: 'Overview', icon: 'grid' },
       { group: true, label: 'Active', items: [
-        { id: 'p-helios', label: 'Helios', icon: 'command', kind: 'project' },
-        { id: 'p-print', label: 'Print shop', icon: 'map', kind: 'project' },
-        { id: 'p-clothing', label: 'Clothing line', icon: 'shirt', kind: 'project' },
-        { id: 'p-channel', label: 'Running channel', icon: 'video', kind: 'project' }
+        { id: 'p-clothing', label: 'VYCE / Solace', icon: 'shirt', kind: 'project' },
+        { id: 'p-tutor', label: 'Ivy West', icon: 'book', kind: 'project' },
+        { id: 'p-roblox', label: 'Roblox Games', icon: 'grid', kind: 'project' },
+        { id: 'p-drone', label: 'Drone', icon: 'plane', kind: 'project' },
+        { id: 'p-brand', label: 'Personal Brand', icon: 'user', kind: 'project' },
+        { id: 'p-faceless', label: 'Faceless Reels + Instagram', icon: 'video', kind: 'project' },
+        { id: 'p-books', label: 'Amazon AI Books', icon: 'book', kind: 'project' },
+        { id: 'p-photo', label: 'Photography Business', icon: 'camera', kind: 'project' },
+        { id: 'p-helios', label: 'Project HELIOS', icon: 'command', kind: 'project' }
       ] },
       { group: true, label: 'Past', items: [
         { id: 'p-resale', label: 'Sneaker resale', icon: 'archive', kind: 'project' },
-        { id: 'p-tutor', label: 'Calc tutoring', icon: 'archive', kind: 'project' }
+        { id: 'p-tutor-past', label: 'Calc tutoring', icon: 'archive', kind: 'project' }
       ] },
       { add: 'project', label: 'New project' }
     ] },
@@ -289,16 +302,45 @@
       { id: 'city', label: 'City view', icon: 'agents' },
       { group: true, label: 'Buildings', items: [
         /* agent canon (13): working Scout, Ledger, Builder, Recruiter, Librarian; waiting on you Sync; the other 7 scheduled */
-        { id: 'b-clothing', label: 'Clothing line', icon: 'building', kind: 'building', badge: { text: '2 working', tone: 'run', label: '3 agents: Scout and Ledger working, Sketch scheduled' } },
-        { id: 'b-print', label: 'Print shop', icon: 'building', kind: 'building', badge: { text: '1 working', tone: 'run', label: '2 agents: Builder working, Lister scheduled' } },
+        { id: 'b-clothing', label: 'VYCE / Solace', icon: 'building', kind: 'building', badge: { text: '2 working', tone: 'run', label: '3 agents: Scout and Ledger working, Sketch scheduled' } },
+        { id: 'b-print', label: 'Photography', icon: 'building', kind: 'building', badge: { text: '1 working', tone: 'run', label: '2 agents: Builder working, Lister scheduled' } },
         { id: 'b-career', label: 'Career office', icon: 'building', kind: 'building', badge: { text: 'Needs you', tone: 'need', label: '2 agents: Recruiter has 3 applications for you to review, Tailor scheduled' } },
         { id: 'b-research', label: 'Research lab', icon: 'building', kind: 'building' },
         { id: 'b-hq', label: 'Helios HQ', icon: 'building', kind: 'building', badge: { text: 'Needs you', tone: 'need', label: '4 agents: Sync is waiting on you, Librarian working, Herald and Triage scheduled' } }
       ] },
       { id: 'activity', label: 'Live activity', icon: 'activity' },
       { id: 'schedules', label: 'Schedules', icon: 'clock' }
+    ] },
+    { id: 'connectors', label: 'Connectors', icon: 'plug', def: 'linked', tree: [
+      { id: 'linked', label: 'Linked accounts', icon: 'link' },
+      { id: 'health', label: 'Connection health', icon: 'activity', badge: { text: '1 issue', tone: 'need', label: 'Garmin Connect needs you to sign in again' } },
+      { id: 'recommended', label: 'Recommended', icon: 'bolt' },
+      { group: true, label: 'By pillar', items: [
+        { id: 'pillar-briefing', label: 'Briefing', icon: 'briefing' },
+        { id: 'pillar-social', label: 'Social', icon: 'users' },
+        { id: 'pillar-wellness', label: 'Wellness', icon: 'heart' },
+        { id: 'pillar-financial', label: 'Financial', icon: 'wallet' },
+        { id: 'pillar-professional', label: 'Professional', icon: 'briefcase' },
+        { id: 'pillar-projects', label: 'Projects', icon: 'projects' }
+      ] }
+    ] },
+    { id: 'plugins', label: 'Plugins', icon: 'puzzle', def: 'overview', tree: [
+      { id: 'overview', label: 'Overview', icon: 'grid', badge: { text: '3 differ', tone: 'need', label: '3 tools have settings that differ' } },
+      { id: 'mcp', label: 'MCP servers', icon: 'database' },
+      { id: 'skills', label: 'Skills', icon: 'book' },
+      { id: 'tools', label: 'Tools', icon: 'tools' },
+      { id: 'instructions', label: 'Instructions', icon: 'note' },
+      { group: true, label: 'Coding tools', items: [
+        { id: 'tool-claude', label: 'Claude Code', icon: 'terminal' },
+        { id: 'tool-codex', label: 'Codex', icon: 'terminal' },
+        { id: 'tool-cursor', label: 'Cursor', icon: 'terminal' },
+        { id: 'tool-antigravity', label: 'Antigravity', icon: 'terminal' },
+        { id: 'tool-opencode', label: 'OpenCode', icon: 'terminal' }
+      ] }
     ] }
   ];
+  /* old hashes that moved: '<section>/<page>' -> [section, page] */
+  const MOVED = { 'command/tools': ['plugins', 'overview'] };
   const section = (id) => H.sections.find(s => s.id === id);
   /* walk every page node of a section: fn(node, parent) */
   function eachPage(sec, fn) {
@@ -359,7 +401,9 @@
   H.rerender = () => render(false);
 
   function route() {
-    const { sid, pid, query, qs } = parseHash();
+    let { sid, pid, query, qs } = parseHash();
+    const moved = MOVED[sid + '/' + pid];
+    if (moved) [sid, pid] = moved;
     const sec = section(sid) || H.sections[0];
     const page = pid || lastPage[sec.id] || sec.def;
     const canonical = hashFor(sec.id, page) + (qs ? '?' + qs : '');
@@ -402,15 +446,36 @@
 
     const scroller = $('#main-scroll');
     const keep = fromNav ? 0 : scroller.scrollTop;
+    // Local updates retain keyboard focus instead of throwing it back to the body.
+    const focused = !fromNav && scroller.contains(document.activeElement) ? document.activeElement : null;
+    const identity = focused ? Array.from(focused.attributes).filter(a => a.name === 'id' || a.name === 'name' || a.name.startsWith('data-')) : [];
+    const selection = focused && typeof focused.selectionStart === 'number' ? [focused.selectionStart, focused.selectionEnd] : null;
     const el = document.createElement('div');
-    el.className = `page sec-${sec.id} view-${rootClass(page)}${fromNav ? ' fade-in' : ''}`;
+    el.className = `page sec-${sec.id} view-${rootClass(page)}`;
     el.innerHTML = html || '';
+    scroller.getAnimations({ subtree: true }).forEach(a => a.cancel());
     scroller.replaceChildren(el);
     scroller.scrollTop = keep;
 
     if (view.mount) {
       try { const c = view.mount(el, ctx); if (typeof c === 'function') cleanup = c; }
       catch (e) { record(`View ${sec.id}/${page} mount failed: ${e.stack || e.message}`); }
+    }
+    if (focused && identity.length) {
+      const replacement = Array.from(el.querySelectorAll(focused.tagName)).find(node =>
+        identity.every(a => node.getAttribute(a.name) === a.value));
+      if (replacement) {
+        replacement.focus({ preventScroll: true });
+        if (selection && replacement.setSelectionRange) replacement.setSelectionRange(...selection);
+      }
+    }
+    if (H.motion) {
+      if (fromNav) H.motion.animate(el, [
+        { opacity: .25, transform: 'translateY(7px)' },
+        { opacity: 1, transform: 'translateY(0)' }
+      ], { duration: 280 });
+      else if (!focused || !focused.matches('input,textarea,select'))
+        H.motion.animate(el, [{ opacity: .94 }, { opacity: 1 }], { duration: 160 });
     }
     document.title = ctx.label + ' - Helios';
     markCurrent();
@@ -422,12 +487,12 @@
       h.button('Reload page', { variant: 'quiet', icon: 'refresh', attrs: 'data-reload' }))}<pre class="inset code">${esc(e && (e.message || e))}</pre></div>`;
   }
 
-  /* ---------- switcher ---------- */
+  /* ---------- icon rail (sections; user-added ones sit above the "+") ---------- */
   function buildSwitcher() {
-    const nav = $('#switcher');
-    nav.innerHTML = `<div class="sw-list">` + H.sections.map((s, i) =>
-      `<button type="button" class="sw-btn" data-sec="${esc(s.id)}" aria-label="${esc(s.label)}" data-tip="${esc(s.label)}"${i < 9 ? ` data-keys="⌘ ${i + 1}"` : ''}>${icon(s.icon)}</button>`
-    ).join('') + `</div><button type="button" class="sw-btn sw-add" data-add="section" aria-label="Add section" data-tip="Add section">${icon('plus')}</button>`;
+    $('#rail-secs').innerHTML = H.sections.map((s, i) =>
+      `<button type="button" class="rail-btn" data-sec="${esc(s.id)}" aria-label="${esc(s.label)}" data-tip="${esc(s.label)}"${i < 9 ? ` data-keys="⌘ ${i + 1}"` : ''}>${icon(s.icon)}</button>`
+    ).join('') + `<span class="rail-sep" role="separator"></span>` +
+      `<button type="button" class="rail-btn rail-add" data-add="section" aria-label="Add section" data-tip="Add section">${icon('plus')}</button>`;
     markCurrent();
   }
 
@@ -460,9 +525,30 @@
   function buildTree(fade) {
     const sec = section(H.current.section), tree = $('#tree');
     if (!sec || !tree) return;
-    tree.innerHTML = `<div class="tree-head">${esc(sec.label)}</div>` + sec.tree.map(n => nodeHtml(sec, n)).join('');
-    if (fade) { tree.style.animation = 'none'; void tree.offsetWidth; tree.style.animation = ''; }
+    $('#side-name').textContent = sec.label;
+    closeFind();
+    tree.innerHTML = sec.tree.map(n => nodeHtml(sec, n)).join('');
+    if (fade && H.motion) H.motion.animate(tree, [
+      { opacity: .3, transform: 'translateX(-4px)' },
+      { opacity: 1, transform: 'translateX(0)' }
+    ]);
     markCurrent();
+  }
+  /* tree filter: the search button in the tree head swaps the section name for a field */
+  function filterTree(q) {
+    q = q.trim().toLowerCase();
+    const tree = $('#tree');
+    tree.classList.toggle('filtering', !!q);
+    $$('.t-row[data-page]', tree).forEach(r => r.classList.toggle('miss', !!q && !r.querySelector('.t-label').textContent.toLowerCase().includes(q)));
+  }
+  function closeFind() {
+    const head = $('#side-head'), f = $('#side-find');
+    if (!head.classList.contains('finding')) return;
+    head.classList.remove('finding'); f.value = ''; filterTree('');
+  }
+  function openFind() {
+    $('#side-head').classList.add('finding');
+    $('#side-find').focus();
   }
   function setOpen(btn, open) {
     const key = btn.dataset.key;
@@ -470,11 +556,15 @@
     btn.setAttribute('aria-expanded', open);
     if (btn.classList.contains('t-toggle')) btn.setAttribute('aria-label', (open ? 'Collapse ' : 'Expand ') + btn.parentElement.querySelector('.t-label').textContent);
     const body = btn.nextElementSibling;
-    if (body) body.hidden = !open;
+    if (body) {
+      if (!open && body.contains(document.activeElement)) btn.focus({ preventScroll: true });
+      if (H.motion) H.motion.disclosure(body, open);
+      else body.hidden = !open;
+    }
   }
   function markCurrent() {
     const { section: sid, page } = H.current;
-    $$('#switcher .sw-btn[data-sec]').forEach(b => {
+    $$('#rail .rail-btn[data-sec]').forEach(b => {
       if (b.dataset.sec === sid) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
     $$('#tree .t-row[data-page]').forEach(r => {
@@ -500,9 +590,8 @@
     tipEl.innerHTML = `<span>${esc(el.dataset.tip)}</span>${keys}`;
     ($('#layer') || document.body).appendChild(tipEl);
     const r = el.getBoundingClientRect(), t = tipEl.getBoundingClientRect();
-    const narrowRail = innerWidth < 820 && el.closest('.side');
     let x, y;
-    if (narrowRail) { x = r.right + 8; y = r.top + (r.height - t.height) / 2; }
+    if (el.closest('.rail')) { x = r.right + 8; y = r.top + (r.height - t.height) / 2; }
     else {
       x = r.left + (r.width - t.width) / 2;
       y = r.bottom + 8;
@@ -539,6 +628,22 @@
     addEventListener('scroll', hideTip, true);
   }
 
+  /* ---------- hold Control to talk: Helios.holdCtrl(when, start, stop) -> off ----------
+     a short delay so Ctrl+T / Ctrl+W chords never open the mic; any other key cancels */
+  H.holdCtrl = (when, start, stop) => {
+    let t = 0, held = false;
+    const up = () => { clearTimeout(t); if (held) { held = false; stop(); } };
+    const kd = (e) => {
+      if (e.key !== 'Control') { clearTimeout(t); return; }
+      if (e.repeat || held || !when(e)) return;
+      t = setTimeout(() => { held = true; start(); }, 200);
+    };
+    const ku = (e) => { if (e.key === 'Control') up(); };
+    document.addEventListener('keydown', kd); document.addEventListener('keyup', ku); addEventListener('blur', up);
+    return () => { document.removeEventListener('keydown', kd); document.removeEventListener('keyup', ku); removeEventListener('blur', up); };
+  };
+  H.inPanel = () => { const p = $('#helios-panel'); return !!p && (p.contains(document.activeElement) || p.matches(':hover')); };
+
   /* ---------- toasts: Helios.toast(msg, {action: {label, run}}) ---------- */
   H.toast = (msg, opts) => {
     const box = $('#toasts');
@@ -553,10 +658,18 @@
     box.appendChild(t);
     while (box.children.length > 3) box.firstElementChild.remove();
     let left = 5000, started = Date.now(), timer = 0;
-    const dismiss = () => { clearTimeout(timer); t.classList.add('out'); setTimeout(() => t.remove(), 140); };
+    let dismissed = false;
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
+      clearTimeout(timer);
+      t.inert = true;
+      if (H.motion) H.motion.exit(t, () => t.remove());
+      else t.remove();
+    };
     const arm = () => { started = Date.now(); timer = setTimeout(dismiss, left); };
     t.addEventListener('mouseenter', () => { clearTimeout(timer); left -= Date.now() - started; });
-    t.addEventListener('mouseleave', () => { left = Math.max(left, 1200); arm(); });
+    t.addEventListener('mouseleave', () => { if (!dismissed) { left = Math.max(left, 1200); arm(); } });
     if (a) t.querySelector('button').addEventListener('click', () => { dismiss(); try { a.run && a.run(); } catch (e) { record(e.stack || e.message); } });
     arm();
     return { dismiss };
@@ -576,7 +689,11 @@
     const pb = $('#tb-panel');
     pb.setAttribute('aria-pressed', String(!hidden));
     pb.setAttribute('aria-label', hidden ? 'Show Helios panel' : 'Hide Helios panel');
-    const sideHidden = app.classList.contains('side-hidden');
+    const side = $('#side');
+    const sideHidden = innerWidth < 820 ? !side.classList.contains('tree-open') : app.classList.contains('side-hidden');
+    if (sideHidden && side.contains(document.activeElement)) $('#tb-side').focus({ preventScroll: true });
+    side.inert = sideHidden;
+    $('#panel-wrap').inert = hidden;
     const sb = $('#tb-side');
     sb.setAttribute('aria-pressed', String(!sideHidden));
     sb.setAttribute('aria-label', sideHidden ? 'Show sidebar' : 'Hide sidebar');
@@ -598,6 +715,7 @@
       `<div class="dlg-fields">${opt.fields}</div><p class="field error dlg-error" role="alert" hidden></p>` +
       `<div class="dlg-foot"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">${esc(opt.submit)}</button></div></form>`;
     document.body.appendChild(d);
+    if (H.motion) H.motion.dialog(d);
     const back = document.activeElement;
     const form = d.querySelector('form'), err = d.querySelector('.dlg-error');
     d.addEventListener('close', () => { d.remove(); if (back && back.isConnected && back.focus) back.focus(); });
@@ -650,11 +768,33 @@
       text: 'A section gets its own icon, page tree and folder in your vault. Fill it in yourself or let Helios set it up.',
       fields: field('Name', 'name', 'Travel, Reading, Car') +
         `<div class="field"><span class="field-label" id="dlg-ic-l">Icon</span><div class="icon-grid" role="group" aria-labelledby="dlg-ic-l">` +
-        NEW_ICONS.map((n, i) => `<button type="button" data-pick="icon" data-value="${n}" aria-pressed="${i === 0}" aria-label="${n}">${icon(n)}</button>`).join('') + `</div></div>` +
+        NEW_ICONS.map((n, i) => `<button type="button" data-pick="icon" data-value="${n}" aria-pressed="${i === 0}" aria-label="${n}">${icon(n)}</button>`).join('') +
+        `<button type="button" data-upload aria-label="Upload your own icon" data-tip="Upload your own">${icon('upload')}</button>` +
+        `<input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp,image/gif" hidden></div></div>` +
         `<div class="field"><span class="field-label" id="dlg-st-l">Start from</span><div class="seg" role="group" aria-labelledby="dlg-st-l">` +
         [['blank', 'Blank'], ['people', 'People'], ['money', 'Money'], ['projects', 'Projects']].map(([v, l], i) =>
           `<button type="button" data-pick="start" data-value="${v}" aria-pressed="${i === 0}">${l}</button>`).join('') + `</div></div>`,
       submit: 'Add section',
+      init(d) {
+        /* an uploaded image becomes a named icon, so the rail, menus and tree draw it like any other */
+        const file = d.querySelector('.icon-grid input[type=file]'), err = d.querySelector('.dlg-error');
+        d.querySelector('[data-upload]').addEventListener('click', () => file.click());
+        file.addEventListener('change', () => {
+          const f = file.files[0]; file.value = '';
+          if (!f) return;
+          if (!/^image\//.test(f.type) || f.size > 512 * 1024) { err.textContent = 'Pick an image under 512 KB.'; err.hidden = false; return; }
+          const r = new FileReader();
+          r.onload = () => {
+            const name = 'up-' + (++dlgN);
+            PATHS[name] = `<image href="${esc(r.result)}" x="2" y="2" width="20" height="20" preserveAspectRatio="xMidYMid meet"/>`;
+            const b = document.createElement('button');
+            b.type = 'button'; b.dataset.pick = 'icon'; b.dataset.value = name; b.setAttribute('aria-label', f.name); b.innerHTML = icon(name);
+            d.querySelector('[data-upload]').before(b);
+            b.click();
+          };
+          r.readAsDataURL(f);
+        });
+      },
       onSubmit(form, d) {
         const name = val(form, 'name').trim();
         if (!name) return 'Give the section a name.';
@@ -718,6 +858,8 @@
     });
   }
   H.dialogs = { addSection: addSectionDialog, addPillar: addPillarDialog, addProject: addProjectDialog };
+  H.openDialog = openDialog;   /* sections build their own dialogs on the shell's (Agent city's New agent) */
+  H.buildTree = buildTree;   /* after a section adds a page to its own tree */
 
   /* ---------- generic vault-folder view (new or unbuilt pages) ---------- */
   const SUGGEST = {
@@ -725,7 +867,9 @@
     projects: ['Goals and first milestones', 'A task list for this week', 'Links, files and research'],
     briefing: ['A summary of this period', 'Wins and open loops', 'What to carry into next week'],
     agents: ['A list of the agents here', 'Today’s handoffs', 'A schedule for each agent'],
-    command: ['A short overview of {x}', 'Related notes from the vault', 'A checklist to get started']
+    command: ['A short overview of {x}', 'Related notes from the vault', 'A checklist to get started'],
+    connectors: ['What each account shares with Helios', 'When each account last synced', 'Accounts worth linking next'],
+    plugins: ['What each tool has installed', 'Settings that differ between tools', 'A checklist to sync them']
   };
   function noteKey(ctx) { return ctx.section + '/' + ctx.page; }
   const GENERIC = {
@@ -801,14 +945,42 @@
     $$('[data-icon]').forEach(el => { el.outerHTML = icon(el.dataset.icon); });
     $$('#side-foot .gauge').forEach(g => { const s = g.querySelector('svg'); if (s) s.innerHTML = gaugeSvg(+g.dataset.frac || 0, true); });
 
-    $('#switcher').addEventListener('click', (e) => {
-      const b = e.target.closest('.sw-btn');
+    const rail = $('#rail');
+    const menu = (anchor, items, pick) => H.popMenu ? H.popMenu(anchor, items, pick) : null;
+    rail.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.add) { addSectionDialog(); return; }
+      if (b.id === 'rail-sync') { H.toast('Vault and connectors synced just now'); return; }
+      if (b.id === 'rail-me') {
+        menu(b, [{ label: 'Settings', icon: 'settings' }, { label: 'Theme', icon: 'moon', sub: 'Flight deck, dark' }, { label: 'Sign out', icon: 'user', disabled: true }], (it) => {
+          H.toast(it.label === 'Theme' ? 'Flight deck is the only theme for now' : 'Settings open here in a later build');
+        });
+        return;
+      }
       const same = b.dataset.sec === H.current.section;
       if (innerWidth < 820) side.classList.toggle('tree-open', same ? !side.classList.contains('tree-open') : true);
       if (!same) H.navigate(b.dataset.sec);
     });
+    $('#side-head').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.id === 'side-title') {
+        menu(b, H.sections.map(s => ({ label: s.label, icon: s.icon, id: s.id, checked: s.id === H.current.section })), (it) => H.navigate(it.id));
+      } else if (b.id === 'side-bell') {
+        H.toast('Garmin Connect needs you to sign in again', { action: { label: 'Open', run: () => H.navigate('connectors', 'health') } });
+      } else if (b.id === 'side-search') openFind();
+    });
+    const find = $('#side-find');
+    find.addEventListener('input', () => filterTree(find.value));
+    find.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); closeFind(); $('#side-search').focus(); }
+      else if (e.key === 'Enter') {
+        const hit = $('#tree .t-row[data-page]:not(.miss)');
+        if (hit) { location.hash = hit.getAttribute('href'); closeFind(); }
+      }
+    });
+    find.addEventListener('blur', () => { if (!find.value) closeFind(); });
     $('#tree').addEventListener('click', (e) => {
       const fold = e.target.closest('.tree-ghead, .t-toggle');
       if (fold) { setOpen(fold, fold.getAttribute('aria-expanded') !== 'true'); return; }
@@ -817,7 +989,7 @@
       if (e.target.closest('.t-row')) side.classList.remove('tree-open');
     });
     document.addEventListener('click', (e) => {
-      if (side.classList.contains('tree-open') && !side.contains(e.target)) side.classList.remove('tree-open');
+      if (side.classList.contains('tree-open') && !side.contains(e.target) && !rail.contains(e.target) && !e.target.closest('.menu,#tb-side')) side.classList.remove('tree-open');
       if (e.target.closest('[data-reload]')) H.rerender();
     });
     $('#tb-side').addEventListener('click', toggleSide);
@@ -826,6 +998,8 @@
     $('#tb-fwd').addEventListener('click', () => history.forward());
     $('#scrim').addEventListener('click', () => closePanel(false));
     new MutationObserver(syncChrome).observe(app, { attributes: true, attributeFilter: ['class'] });
+    new MutationObserver(syncChrome).observe(side, { attributes: true, attributeFilter: ['class'] });
+    matchMedia('(max-width:819px)').addEventListener('change', syncChrome);
 
     document.addEventListener('keydown', (e) => {
       const mod = e.metaKey || e.ctrlKey;

@@ -82,7 +82,7 @@ The Helios panel on the right supports **multiple chat tabs** (like Cursor's age
 
 A Cursor-style switcher sits at the top left, and **+** adds sections.
 1. **Command center.** The overview is a voice console with the **orb at the center**, which Daniel talks to. Around it: running jobs, items needing approval, today, markets, Agent city status and people. Other pages: Jobs, Tool hub, Local models, Offline knowledge, and chat history.
-2. **Briefings.** A daily briefing written at 5:30 AM, plus weekly and yearly reviews. It covers email to act on (with drafted replies), calendar, markets, holdings and gold, politics and world news (neutral, with why it matters), today's wellness goals, and people to reach out to. Past briefings are archived as notes.
+2. **Briefings.** A **Calendar** page (day / week / month, add, edit and remove events, two-way sync with Google Calendar) and a daily briefing written at 5:30 AM, plus weekly and yearly reviews. It covers email to act on (with drafted replies), calendar, markets, holdings and gold, politics and world news (neutral, with why it matters), today's wellness goals, and people to reach out to. Past briefings are archived as notes.
 3. **Pillars.** Daniel can add more pillars.
    - **Professional:** career pipeline and resume versions, academics, clubs, research, personal projects.
    - **Social:** people and groups, last hangout, birthdays, things to bring up, and drifting friendships.
@@ -142,7 +142,7 @@ All of the following are confirmed (Oct 22):
 - **Projects:** Etsy (print shop orders and revenue), YouTube Analytics (running channel), Shopify (clothing line, once it launches).
 - **Briefing:** a market-data feed and a news source (builder's choice).
 
-Every connector is read-only unless a later plan explicitly adds a write action, and any write goes through approval.
+Every connector is read-only unless a later plan explicitly adds a write action, and any write goes through approval. **One exception, decided Oct 23: Google Calendar is read + write.** Briefings has a Calendar page where Daniel adds, edits and removes events, and those changes sync both ways with Google Calendar automatically, because his own edits count as his approval. An agent that wants to create, move or delete an event still asks first through "Needs you" (§7d).
 
 ## 8. Calls made without Daniel (marked as my call; check these)
 

@@ -21,7 +21,7 @@
     building: { name: 'Building', icon: 'building', acts: [['Add an agent', 'plus'], ['Pause all agents', 'pause']] }
   };
   const COMMON = [['Summarize', 'lines'], ['Explain', 'help']];
-  const FALLBACK_PROJECTS = [['p-helios', 'Helios'], ['p-print', 'Print shop'], ['p-clothing', 'Clothing line'], ['p-channel', 'Running channel']];
+  const FALLBACK_PROJECTS = [['p-clothing', 'VYCE / Solace'], ['p-tutor', 'Ivy West'], ['p-roblox', 'Roblox Games'], ['p-drone', 'Drone'], ['p-brand', 'Personal Brand'], ['p-faceless', 'Faceless Reels + Instagram'], ['p-books', 'Amazon AI Books'], ['p-photo', 'Photography Business'], ['p-helios', 'Project HELIOS']];
   const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ic = (n, c) => (H.icon ? H.icon(n, c) : '');
@@ -79,7 +79,7 @@
       if (Array.isArray(node)) { node.forEach(n => walk(n, skip)); return; }
       const kids = node.items || node.kids || node.children || node.tree;
       const isPast = /^past$/i.test(node.label || '');
-      if (!skip && !isPast && !node.add && !node.group && typeof node.id === 'string' && node.label) out.push([node.id, node.label]);
+      if (!skip && !isPast && node.kind === 'project' && !node.add && !node.group && typeof node.id === 'string' && node.label) out.push([node.id, node.label]);
       if (kids) walk(kids, skip || isPast);
     })(sec ? (sec.tree || sec.items || sec.children || sec) : null, false);
     return out.length ? out : FALLBACK_PROJECTS;
@@ -124,8 +124,8 @@
   }
   function dropRing(ring) {
     if (!ring) return;
-    ring.classList.add('out');
-    setTimeout(() => ring.remove(), 90);
+    if (H.motion) H.motion.exit(ring, () => ring.remove());
+    else ring.remove();
   }
   /* Quadratic curve from the edge of rect a to the nearest edge midpoint of rect b (null when they overlap). */
   function tetherPath(a, b) {
@@ -218,7 +218,7 @@
     getLayer().appendChild(m);
     const box = el.closest('.mfd:not(.bare)');   /* from a display: stop near its right edge so the neighbours stay readable */
     const x0 = pt ? pt.x : el.getBoundingClientRect().left + 12;
-    if (box) { const cap = box.getBoundingClientRect().right + 12 - x0; if (cap < 280 && cap >= 216) m.style.width = cap + 'px'; }
+    if (box) { const cap = box.getBoundingClientRect().right + 12 - x0; if (cap < 260 && cap >= 208) m.style.width = cap + 'px'; }
     placeMenu(m, pt, el.getBoundingClientRect());
     const path = newPath();
     setTether(path, ring.style.visibility ? null : rectOf(ring), rectOf(m));
@@ -233,7 +233,9 @@
     if (!menu) return null;
     const m = menu; menu = null;
     m.path.remove();
-    if (instant) m.el.remove(); else { m.el.classList.add('closing'); setTimeout(() => m.el.remove(), 90); }
+    m.el.inert = true;
+    if (instant || !H.motion) m.el.remove();
+    else H.motion.exit(m.el, () => m.el.remove());
     if (restore) {
       const back = m.back && m.back.isConnected && m.back !== document.body ? m.back : m.it.el;
       if (back && back.focus) back.focus({ preventScroll: true });
@@ -352,7 +354,7 @@
 
   /* ---------- mini chats ---------- */
   const chats = [];
-  const MAX_CHATS = 3, CW = 360, CH = 460;
+  const MAX_CHATS = 3, CW = 340, CH = 440;
   let chatSeq = 0;
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const sentence = s => (/[.!?]$/.test(s) ? s : s + '.');
@@ -372,16 +374,19 @@
     }
     return pick;
   }
-  /* FLIP between the source rect and the window; returns the Animation (or null). */
+  /* Hint at the source direction without stretching text from the entire card. */
   function grow(w, from, closing) {
-    if (!w.animate) return null;
-    if (!from || reduce()) return w.animate([{ opacity: closing ? 1 : 0 }, { opacity: closing ? 0 : 1 }], { duration: 80, fill: 'forwards' });
+    if (!w.animate || reduce()) return null;
     const to = rectOf(w);
-    const t = `translate(${from.left - to.left}px,${from.top - to.top}px) scale(${Math.max(from.width, 40) / to.width},${Math.max(from.height, 32) / to.height})`;
-    const f = [{ transform: t, opacity: 0.15 }, { transform: 'none', opacity: 1 }];
-    return w.animate(closing ? f.reverse() : f, closing
-      ? { duration: 180, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }
-      : { duration: 260, easing: 'cubic-bezier(.16,1,.3,1)' });
+    const x = from ? clamp((from.left + from.width / 2 - to.left - to.width / 2) * .05, -12, 12) : 0;
+    const y = from ? clamp((from.top + from.height / 2 - to.top - to.height / 2) * .05, -12, 12) : 8;
+    const style = getComputedStyle(w);
+    const collapsed = { transform: `translate(${x}px,${y}px) scale(.975)`, opacity: 0 };
+    const expanded = { transform: 'translate(0,0) scale(1)', opacity: 1 };
+    const frames = closing ? [{ transform: style.transform, opacity: style.opacity }, collapsed] : [collapsed, expanded];
+    const options = closing ? { duration: 160, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }
+      : { duration: 280, easing: 'cubic-bezier(.22,1,.36,1)' };
+    return H.motion ? H.motion.animate(w, frames, options) : w.animate(frames, options);
   }
   function chatHtml(it, id) {
     const k = KINDS[it.kind];
@@ -443,7 +448,8 @@
     c.el.style.pointerEvents = 'none';
     const from = !instant && c.src && c.src.isConnected ? c.src.getBoundingClientRect() : null;
     const anim = instant ? null : grow(c.el, from && onScreen(from) ? from : null, true);
-    if (anim) { anim.onfinish = () => c.el.remove(); setTimeout(() => c.el.remove(), 260); } else c.el.remove();
+    if (anim) anim.finished.then(() => c.el.remove(), () => c.el.remove());
+    else c.el.remove();
     if (hadFocus) {
       const next = chats[chats.length - 1];
       if (next) { focusChat(next); next.el.querySelector('textarea').focus({ preventScroll: true }); }
@@ -464,6 +470,7 @@
     d.innerHTML = '<div class="who"><b>Daniel</b><span>9:52 AM</span></div><p></p>';
     d.querySelector('p').textContent = text;
     c.body.appendChild(d);
+    if (H.motion) H.motion.enter(d);
     scrollDown(c);
   }
   async function addH(c, text, stream) {
@@ -471,6 +478,7 @@
     d.className = 'entry ai';
     d.innerHTML = '<div class="who"><b>Helios</b><span>9:52 AM</span></div>';
     c.body.appendChild(d);
+    if (H.motion) H.motion.enter(d);
     const paras = String(text).split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
     if (!stream || reduce()) {
       d.insertAdjacentHTML('beforeend', paras.map(p => `<p>${esc(p)}</p>`).join(''));

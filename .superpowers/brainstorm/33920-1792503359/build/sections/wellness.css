@@ -24,7 +24,7 @@
 .wl-ref.left span{right:auto;left:0;padding:0 6px 0 0}
 .wl-ref.gutter span{right:calc(100% + 10px);bottom:auto;top:-8px;padding:0;background:none;color:var(--ink-2);font-family:var(--num)}
 .wl-cols{position:absolute;inset:0;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));z-index:2}
-.wl-c{position:relative;height:100%;border-radius:4px;cursor:default}
+.wl-c{position:relative;height:100%;border-radius:var(--r-ctl);cursor:default}
 .wl-c:hover,.wl-c:focus-visible{background:rgba(147,161,174,.07)}
 .wl-c:focus-visible{outline-offset:0}
 /* thin bars; past values are neutral, arc marks only "now" (last night, this week) */
@@ -92,8 +92,8 @@
 .wl-le{padding-left:12px;font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
 .wl-le b{font-weight:600;color:var(--ink)}
 .wl-ll{font-size:var(--t-sm);color:var(--ink-2)}
-.wl-track{position:relative;height:28px;border-radius:6px;background:var(--bezel)}
-.wl-blk{position:absolute;top:3px;bottom:3px;min-width:6px;display:flex;align-items:center;padding:0 8px;overflow:hidden;border-radius:5px;cursor:default}
+.wl-track{position:relative;height:26px;border-radius:var(--r-sharp);background:var(--bezel)}
+.wl-blk{position:absolute;top:3px;bottom:3px;min-width:6px;display:flex;align-items:center;padding:0 8px;overflow:hidden;border-radius:var(--r-sharp);cursor:default}
 .wl-blk span{font-size:var(--t-xs);font-weight:600;white-space:nowrap}
 .wl-blk.sleep{background:var(--arc);color:var(--arc-ink)}
 /* calendar and planned blocks are time spans like sleep: full height, label outside when the hour is too narrow */
@@ -133,7 +133,7 @@
 .wl-sleep{display:grid;grid-template-columns:auto minmax(170px,.9fr) minmax(0,1.1fr);gap:22px;align-items:end}
 .wl-hero{align-self:start;border-radius:var(--r-ctl);padding:4px 6px;margin:-4px -6px}
 .wl-hl{font-size:var(--t-sm);color:var(--ink-2);margin-bottom:4px}
-.wl-big{font-size:var(--t-2xl);font-weight:500;line-height:1;color:var(--ink);letter-spacing:-.01em;white-space:nowrap}
+.wl-big{font-size:var(--t-figure-lg);font-weight:500;line-height:1;color:var(--ink);letter-spacing:-.01em;white-space:nowrap}
 .wl-big small{font-size:var(--t-lg);font-weight:500;color:var(--ink-2);margin-left:2px}
 .wl-hsub{margin-top:8px;font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
 .wl-readouts{display:grid}
@@ -179,7 +179,7 @@
 
 /* ---------- fitness ---------- */
 .wl-count{display:flex;align-items:center;gap:12px;padding-left:16px;border-left:1px solid var(--line-2);border-radius:0}
-.wl-count b{font:500 var(--t-2xl)/1 var(--num);color:var(--ink)}
+.wl-count b{font:500 var(--t-xl)/1 var(--num);color:var(--ink)}
 .wl-count span{font-size:var(--t-sm);color:var(--ink-2);line-height:1.35;white-space:nowrap}
 .wl-sess{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:14px;align-items:center;padding:7px 8px;margin:0 -8px;border-top:1px solid var(--line);border-radius:0}
 .wl-sess:first-child{border-top-color:transparent}
@@ -258,9 +258,8 @@
 .wl-lvl i.on{background:var(--ink-2)}
 .wl-lvl span{margin-left:5px;min-width:40px}
 .wl-sdate{font-size:var(--t-xs);color:var(--ink-3)}
-.wl-addnote{display:flex;gap:8px;margin-top:10px;padding-top:12px;border-top:1px solid var(--line)}
+.wl-addnote{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:12px;border-top:1px solid var(--line)}
 .wl-addnote .input{flex:1}
-.wl-addnote .btn{height:36px}
 .wl-journal{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px;align-items:start}
 .wl-prompt{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 16px;padding:10px 0;border-top:1px solid var(--line);border-radius:0}
 .wl-prompt:first-child{border-top:0;padding-top:2px}

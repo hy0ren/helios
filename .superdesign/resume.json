@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "targets": {
+    "header-wordmark": {
+      "targetKind": "new-target",
+      "projectId": "dd31e40a-0e38-4705-a9d9-eba6da4c7afb",
+      "activeDraftId": "bb7feefc-1c6c-4ec0-ad9a-6ea017124bca",
+      "designSystemPath": ".superdesign/design-system.md",
+      "contextFiles": [
+        ".superdesign/design-system.md",
+        ".superpowers/brainstorm/33920-1792503359/build/shell.html:26:40",
+        ".superpowers/brainstorm/33920-1792503359/build/shell/body.html"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "96cf7467ff280c9c96d9b0b14be3239e5c27239551902005009439d73b7c00eb",
+        ".superpowers/brainstorm/33920-1792503359/build/shell.html": "a6f3082bbd3e2a58b3f002517778ab7362490fabcdae2d8d47bba64787ccede6",
+        ".superpowers/brainstorm/33920-1792503359/build/shell/body.html": "3d89c89a68196e7aeb4406622049a3965c5d9bf5fbd40b3eef3d6a4dada2f374"
+      },
+      "drafts": {
+        "bb7feefc-1c6c-4ec0-ad9a-6ea017124bca": {
+          "title": "HELIOS Wordmark System",
+          "visualDirection": "Angular arc-blue vector wordmark with amber calibration underline; corrected letterforms in implementation",
+          "currentVersion": 1
+        }
+      },
+      "updatedAt": "2026-10-23T05:29:11.169653+00:00"
+    }
+  }
+}

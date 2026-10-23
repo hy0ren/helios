@@ -1,7 +1,7 @@
 /* Agent city. Every selector is scoped under .sec-agents.
    City: an isometric city on a round table. Lit ribbon windows are agents at work (arc) or waiting on you (ember),
    dark glass is scheduled. The table's rim is today's dial: one tick per 15 minutes, lit up to now.
-   Buildings: a cutaway, one floor per agent, the facade glass on the left wall lit the same way. */
+   Buildings: a cutaway with shared floors dedicated to a purpose, the facade glass on the left wall lit the same way. */
 .sec-agents > .mfd,.sec-agents > .ac-trio{margin-top:var(--gap)}
 .sec-agents .ac-dim{font-weight:400;color:var(--ink-2)}
 .sec-agents .mfd-foot a{font-weight:500}
@@ -38,6 +38,7 @@
 .sec-agents .cv-edge{fill:none;stroke:#35475A;stroke-width:1;stroke-linejoin:round}
 .sec-agents .cv-top{fill:#1C2936;stroke:#3E5062;stroke-width:1;stroke-linejoin:round}
 .sec-agents .cv-slab{fill:none;stroke:#0A1016;stroke-width:1}
+.sec-agents .cv-glass{mix-blend-mode:screen}
 .sec-agents .cv-mast{stroke:#4C5B6A;stroke-width:1}
 .sec-agents .cv-lead{stroke:#3A4856;stroke-width:1;stroke-dasharray:2 3}
 .sec-agents .cv-beacon{fill:#64727F}
@@ -49,7 +50,7 @@
 .sec-agents .cv-ping{fill:none;stroke:var(--arc-hi);stroke-width:1.2}
 .sec-agents .cv-arc{fill:none;stroke:var(--arc);stroke-width:1.2;stroke-dasharray:3 4;opacity:.7;transition:opacity 1.2s linear}
 .sec-agents .cv-arc.gone{opacity:0}
-.sec-agents .cv-b,.sec-agents .cv-lab,.sec-agents .cv-orb{transition:opacity 140ms linear}
+.sec-agents .cv-b,.sec-agents .cv-lab,.sec-agents .cv-orb{transition:opacity var(--motion-ui) var(--ease-out)}
 .sec-agents .cv-stage[data-hover] .cv-b:not(.on),.sec-agents .cv-stage[data-hover] .cv-lab:not(.on),.sec-agents .cv-stage[data-hover] .cv-orb:not(.on){opacity:.35}
 .sec-agents .cv-orb{position:absolute;aspect-ratio:1;transform:translate(-50%,-50%);pointer-events:none}
 .sec-agents .cv-hot{position:absolute;border-radius:12px}
@@ -115,7 +116,7 @@
 /* ---------- a building: the cutaway ---------- */
 .sec-agents .bd{padding-bottom:12px}
 .sec-agents .bd-cut{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 22px;align-items:start;margin-top:6px}
-/* the section: the building cut open, one room per agent floor, held in view while the rooms scroll */
+/* the section: the building cut open, with shared rooms held in view while the floors scroll */
 .sec-agents .bd-elev{position:sticky;top:14px;max-width:28cqi}
 .sec-agents .bd-elev svg{display:block;width:100%;height:auto;overflow:visible}
 .sec-agents .bd-shell{fill:#223040}
@@ -123,24 +124,11 @@
 .sec-agents .bd-lobby{fill:#0A0F14}
 .sec-agents .bd-gnd{stroke:var(--tick);stroke-width:1}
 .sec-agents .bd-hatch{fill:none;stroke:var(--line-2);stroke-width:1}
-.sec-agents .bd-desk{fill:none;stroke:#4C5B6A;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.sec-agents .bd-figure{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .sec-agents .bd-mast{stroke:#4C5B6A;stroke-width:1}
 .sec-agents .bd-beacon{fill:#64727F}
 .sec-agents .bd-beacon.run{fill:var(--arc)}
 .sec-agents .bd-beacon.need{fill:var(--ember)}
 .sec-agents .bd-pad{stroke:rgba(255,138,31,.6);stroke-width:2;stroke-linecap:round}
-.sec-agents .bd-fl,.sec-agents .bd-fl-lab{cursor:pointer;transition:opacity 140ms linear}
-.sec-agents .bd-ring{fill:none;stroke:var(--ink);stroke-width:1.2;opacity:0}
-.sec-agents .bd-fl.on .bd-ring{opacity:1}
-.sec-agents .bd-elev[data-floor] .bd-fl:not(.on){opacity:.55}
-.sec-agents .bd-fl-lab path{stroke:var(--tick);stroke-width:1}
-.sec-agents .bd-fl-lab text{font:500 12px var(--ui);fill:var(--ink-2)}
-.sec-agents .bd-fl-lab .n{font-family:var(--num);fill:var(--ink-3)}
-.sec-agents .bd-fl-lab.run text{fill:var(--arc-hi)}
-.sec-agents .bd-fl-lab.need text{fill:var(--ember-hi)}
-.sec-agents .bd-fl-lab.on text{fill:var(--ink);font-weight:600}
-.sec-agents .bd-fl-lab.on path{stroke:var(--ink-2)}
 .sec-agents .bd-orb{position:absolute;aspect-ratio:1;transform:translate(-50%,-50%);pointer-events:none}
 .sec-agents .bd-bldg{min-width:0}
 .sec-agents .bd-room{position:relative;padding:16px 4px 18px 18px;border-top:1px solid var(--line)}
@@ -321,7 +309,7 @@
 .sec-agents .ac-last .num{color:var(--ink);margin-right:8px;white-space:nowrap}
 .sec-agents .ac-last.down,.sec-agents .ac-last.down .num{color:var(--stop)}
 .sec-agents .ac-sw{position:relative;display:inline-block;width:36px;height:20px;border-radius:10px;background:var(--line-2);vertical-align:middle}
-.sec-agents .ac-sw i{position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--ink-2);transition:transform 120ms ease}
+.sec-agents .ac-sw i{position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--ink-2);transition:transform var(--motion-ui) var(--ease-out),background-color var(--motion-fast) var(--ease-out)}
 .sec-agents .ac-sw[aria-checked="true"]{background:#1F4C74}
 .sec-agents .ac-sw[aria-checked="true"] i{transform:translateX(16px);background:var(--arc-hi)}
 .sec-agents .ac-sw:focus-visible{border-radius:10px}
@@ -375,3 +363,88 @@
   .sec-agents .ac-ev-r{display:none}
 }
 .sec-agents .bd-t td:first-child{white-space:nowrap}
+/* New agent dialog: the Blender model library as a picker, styled like the shell's icon grid */
+.cv-newb{display:grid;gap:16px}
+.cv-models{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-height:268px;overflow:auto;padding:2px}
+.cv-models button{display:grid;justify-items:center;gap:2px;padding:6px 4px 8px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--display);color:var(--ink-3)}
+.cv-models button:hover{background:var(--hover);color:var(--ink)}
+.cv-models button[aria-pressed="true"]{background:var(--raised);color:var(--ink);border-color:var(--arc);box-shadow:0 0 0 1px var(--arc-wash)}
+.cv-models img{width:100%;height:64px;object-fit:contain}
+.cv-models b{font-size:var(--t-xs);font-weight:600}
+.cv-models small{font-size:11px;color:var(--ink-3)}
+
+/* Connections in the city: a quiet dotted arc per building pair, lit with either building */
+.sec-agents .cv-link{fill:none;stroke:var(--arc);stroke-width:1;stroke-linecap:round;stroke-dasharray:.5 5;opacity:.45;transition:opacity var(--motion-ui) var(--ease-out)}
+.sec-agents .cv-link.on{opacity:1;stroke-width:1.4}
+
+.sec-agents .bd-ph{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0;min-height:26px;margin-bottom:6px}
+.sec-agents .bd-ph b{font:600 var(--t-sm)/1 var(--ui);color:var(--ink)}
+.sec-agents .bd-ph span{font-size:var(--t-xs);color:var(--ink-3)}
+.sec-agents .bd-floor-title{display:flex;flex:1 1 160px;align-items:baseline;gap:6px;min-width:0}
+.sec-agents .bd-floor-title b{flex:none}
+.sec-agents .bd-floor-title strong{min-width:0;font:600 var(--t-sm)/1.35 var(--ui);color:var(--ink);overflow-wrap:anywhere}
+.sec-agents .bd-floor-count{min-width:0;line-height:1.4;overflow-wrap:anywhere}
+.sec-agents .bd-ph .btn{flex:none;margin-left:0}
+.sec-agents .bd-ph [data-ac="edit-floor"]{margin-left:auto}
+.sec-agents .bd-focus{margin:0 0 8px;font-size:var(--t-xs);line-height:1.4;color:var(--ink-2);overflow-wrap:anywhere}
+.sec-agents .bd-fa{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.cv-floor-help{margin:0;font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}
+.sec-agents .bd-tile{display:flex;align-items:center;gap:9px;min-width:0;padding:6px 10px 6px 6px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--raised);text-align:left;cursor:grab}
+.sec-agents .bd-tile:hover{background:var(--hover)}
+.sec-agents .bd-tile[aria-pressed="true"]{border-color:var(--arc);box-shadow:inset 0 0 0 1px var(--arc)}
+.sec-agents .bd-tile.need{border-color:var(--ember-line)}
+.sec-agents .bd-tile.lift{opacity:.4}
+.sec-agents .bd-tile .t{display:grid;flex:1;min-width:0}
+.sec-agents .bd-tile b{font:600 var(--t-sm)/1.2 var(--ui);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sec-agents .bd-tile small{font-size:var(--t-xs);line-height:1.3;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sec-agents .bd-tile.off b,.sec-agents .bd-tile.off small{color:var(--ink-3)}
+.sec-agents .bd-lk{display:inline-flex;align-items:center;gap:2px;font:500 var(--t-xs) var(--num);color:var(--arc-hi)}
+.sec-agents .bd-hint{align-self:center;font-size:var(--t-sm);color:var(--ink-3)}
+.sec-agents .bd-detail{margin-top:14px;padding-top:4px;border-top:1px solid var(--line)}
+.sec-agents .bd-detail .bd-room{border-top:0}
+.sec-agents .bd-place{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 14px;margin-top:12px}
+.sec-agents .bd-sel{display:grid;flex:0 1 220px;gap:3px;min-width:0;max-width:100%;font-size:var(--t-xs);color:var(--ink-3)}
+.sec-agents .bd-sel .input{width:100%;max-width:100%;height:30px;min-width:0;font-size:var(--t-sm);text-overflow:ellipsis}
+.sec-agents .bd-conn{display:grid;gap:4px;flex:1 1 260px;min-width:0}
+.sec-agents .bd-conn li{display:grid;padding:4px 0 4px 10px;border-left:2px solid var(--tick);font-size:var(--t-sm);color:var(--ink-2)}
+.sec-agents .bd-conn li.out{border-left-color:var(--arc)}
+.sec-agents .bd-conn b{font-weight:600;color:var(--ink)}
+.sec-agents .bd-conn small{font-size:var(--t-xs);color:var(--ink-3)}
+.sec-agents .bd-conn-none{flex:1 1 260px;align-self:center;font-size:var(--t-sm);color:var(--ink-3)}
+.sec-agents .bd-links{display:grid}
+.sec-agents .bd-lrow{display:grid;grid-template-columns:minmax(110px,auto) 24px minmax(110px,auto) minmax(0,1fr) auto;align-items:center;gap:12px;padding:9px 0;border-top:1px solid var(--line);border-radius:6px}
+.sec-agents .bd-lrow:first-child{border-top:0}
+.sec-agents .bd-who{display:grid}
+.sec-agents .bd-who b{font:600 var(--t-sm)/1.2 var(--ui);color:var(--ink)}
+.sec-agents .bd-who small{font-size:var(--t-xs);color:var(--ink-3)}
+.sec-agents .bd-arrow{width:24px;height:12px;fill:none;stroke:var(--arc);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.sec-agents .bd-lrow p{font-size:var(--t-sm);line-height:1.35;color:var(--ink-2)}
+@media (max-width:760px){
+  .sec-agents .bd-lrow{grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr) auto}
+  .sec-agents .bd-lrow p{grid-column:1/-1;grid-row:2}
+}
+@media (prefers-reduced-motion:reduce){.sec-agents .cv-link,.sec-agents .bd-plate{transition:none}}
+
+/* Building page: the building in section. Each floor row is its room (drawn on .bd-int behind) beside its strip of agents */
+.sec-agents .bd-house{margin-top:4px}
+.sec-agents .bd-roof,.sec-agents .bd-plate{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:0 18px}
+.sec-agents .bd-crown{position:relative;height:30px}
+.sec-agents .bd-crown.hq{height:120px}
+.sec-agents .bd-mastl{position:absolute;left:50%;bottom:0;width:1.5px;height:20px;background:var(--tick-hi)}
+.sec-agents .bd-crown .bd-beacon{position:absolute;left:50%;bottom:18px;width:7px;height:7px;margin-left:-2.75px;border-radius:50%;background:var(--tick-hi)}
+.sec-agents .bd-crown .bd-beacon.run{background:var(--arc);box-shadow:0 0 8px var(--arc)}
+.sec-agents .bd-crown .bd-beacon.need{background:var(--ember);box-shadow:0 0 8px var(--ember)}
+.sec-agents .bd-padl{position:absolute;left:50%;bottom:0;width:110px;height:2px;margin-left:-55px;border-radius:1px;background:rgba(255,138,31,.6)}
+.sec-agents .bd-crown .bd-orb{left:50%;top:44%;width:140px}
+.sec-agents .bd-stack{position:relative;display:grid}
+.sec-agents .bd-int{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.sec-agents .bd-win{aspect-ratio:1.75;min-height:190px;max-height:320px}
+.sec-agents .bd-plate.over .bd-win{box-shadow:inset 0 0 0 2px var(--arc)}
+.sec-agents .bd-side{min-width:0;padding:10px 0 12px;border-top:1px solid var(--line)}
+.sec-agents .bd-plate.over .bd-side{background:var(--arc-wash)}
+.sec-agents .bd-tiles{display:grid;gap:6px}
+.sec-agents .bd-base{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:var(--t-xs);color:var(--ink-3)}
+@media (max-width:900px){
+  .sec-agents .bd-roof,.sec-agents .bd-plate{grid-template-columns:minmax(0,1fr)}
+  .sec-agents .bd-side{padding:8px 0 14px;border-top:0}
+}

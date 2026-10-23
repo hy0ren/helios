@@ -401,7 +401,7 @@ kbd{display:inline-block;min-width:22px;padding:1px 7px;border:1px solid var(--l
           </div>
           <div class="talk">
             <button class="mic" id="mic" aria-pressed="false" aria-label="Start talking to Helios"><svg class="i"><use href="#i-mic"/></svg></button>
-            <div class="hint" id="hint">Click or hold <kbd>Space</kbd>, or say <b>“Helios”</b></div>
+            <div class="hint" id="hint">Click or hold <kbd>Ctrl</kbd>, or say <b>“Helios”</b></div>
           </div>
         </section>
 
@@ -670,13 +670,13 @@ function startListening() {
   if (listening) return; listening = true; talking = 0;
   mic.setAttribute('aria-pressed', 'true'); mic.setAttribute('aria-label', 'Stop talking');
   setState('listen', 'Listening'); capWho.textContent = 'You'; capWho.classList.add('you');
-  $('#hint').innerHTML = 'Click again or let go of <kbd>Space</kbd> to stop';
+  $('#hint').innerHTML = 'Click again or let go of <kbd>Ctrl</kbd> to stop';
   capText.textContent = '…'; setTimeout(() => listening && typeOut(HEARD, 70), 500);
 }
 function stopListening() {
   if (!listening) return; listening = false; clearTimeout(typer);
   mic.setAttribute('aria-pressed', 'false'); mic.setAttribute('aria-label', 'Start talking to Helios');
-  $('#hint').innerHTML = 'Click or hold <kbd>Space</kbd>, or say <b>“Helios”</b>';
+  $('#hint').innerHTML = 'Click or hold <kbd>Ctrl</kbd>, or say <b>“Helios”</b>';
   capText.textContent = HEARD; logEntry('Daniel', HEARD); setState('think', 'Working on it');
   setTimeout(() => {
     setState('speak', 'Speaking'); capWho.textContent = 'Helios'; capWho.classList.remove('you');
@@ -691,8 +691,9 @@ function stopListening() {
 mic.onclick = () => listening ? stopListening() : startListening();
 $('#panelMic').onclick = mic.onclick;
 const typing = e => e.target.closest('input,textarea,button,[contenteditable]');
-addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat && !typing(e) && $('#ctx').hidden) { e.preventDefault(); startListening(); } });
-addEventListener('keyup', e => { if (e.code === 'Space' && !typing(e) && listening) { e.preventDefault(); stopListening(); } });
+let ctrlT = 0;
+addEventListener('keydown', e => { if (e.key !== 'Control') { clearTimeout(ctrlT); return; } if (!e.repeat && $('#ctx').hidden) ctrlT = setTimeout(startListening, 200); });
+addEventListener('keyup', e => { if (e.key === 'Control') { clearTimeout(ctrlT); if (listening) stopListening(); } });
 
 /* ---------- Panel ---------- */
 const body = $('#body');

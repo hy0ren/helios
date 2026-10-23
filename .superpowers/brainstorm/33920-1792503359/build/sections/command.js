@@ -1,4 +1,4 @@
-/* Command center: overview (voice console), jobs, tool hub, local models, offline knowledge, recent chats.
+/* Command center: overview (voice console), jobs, Studio health, local models, offline knowledge, recent chats.
    Views only; the shell owns the frame, the panel, the orb renderer and right-click assist. */
 (function () {
   'use strict';
@@ -34,47 +34,47 @@
 
   /* ================= shared data ================= */
   const JOBS = [
-    { id: 'landing', t: 'Landing page build', agent: 'Builder', proj: 'Print shop', tool: 'Claude Code', cat: 'cc', st: 'run', pct: 58, steps: 7, step: 4,
-      prog: 'Step 4 of 7', appr: 'Approved', when: 'Started 9:14 AM', ctx: 'Builder is laying out the product grid in Claude Code. Preview link after step 5, the checkout embed.' },
+    { id: 'landing', t: 'Photography portfolio build', agent: 'Builder', proj: 'Photography Business', tool: 'Claude Code', cat: 'cc', st: 'run', pct: 58, steps: 7, step: 4,
+      prog: 'Step 4 of 7', appr: 'Approved', when: 'Started 9:14 AM', ctx: 'Builder is laying out the portfolio grid in Claude Code. Preview link after step 5, the client booking form.' },
     { id: 'intern', t: 'Internship search', agent: 'Recruiter', proj: 'Career', tool: 'Codex', cat: 'codex', st: 'run', pct: 30, boards: 12,
       prog: '12 of 40 boards', appr: 'Not needed', when: 'Started 9:30 AM', ctx: 'Recruiter is scanning 40 job boards for summer 2027 quant and fintech internships in Austin, NYC or remote.' },
     { id: 'apps', t: 'Send 3 internship applications', agent: 'Recruiter', proj: 'Career', tool: 'Codex', cat: 'codex', st: 'need',
       prog: '3 of 3 drafted', appr: 'review', when: 'Ready 9:40 AM', acts: 'Review applications|Send all 3|Edit cover letters', ctx: 'Fathom Systems, Brightline Energy and Northbeam Analytics. Tailor matched your resume to each posting. Nothing is sent until you approve.' },
-    { id: 'mcp', t: 'Install Google Calendar MCP in Cursor', agent: 'Sync', proj: 'Helios', tool: 'Helios Coder 80B', cat: 'local', st: 'need',
+    { id: 'mcp', t: 'Install Google Calendar MCP in Cursor', agent: 'Sync', proj: 'Project HELIOS', tool: 'Helios Coder 80B', cat: 'local', st: 'need',
       prog: 'Ready to install', appr: 'approve', when: 'Asked 9:22 AM', acts: 'Approve install|See what it can access', ctx: 'Sync wants to add the Google Calendar MCP server to Cursor so it matches Claude Code and Codex. It can read and create events.' },
     { id: 'tailor', t: 'Tailor resume for 3 postings', agent: 'Tailor', proj: 'Career', tool: 'Codex', cat: 'codex', st: 'sched',
       prog: 'After your review', appr: 'Not needed', when: 'Today 11:00 AM', ctx: 'Runs after you review the applications.' },
-    { id: 'seo', t: 'Etsy listing SEO refresh', agent: 'Lister', proj: 'Print shop', tool: 'OpenCode', cat: 'opencode', st: 'sched',
-      prog: '12 listings', appr: 'Not needed', when: 'Fri 7:00 AM', ctx: 'Rewrites titles and tags on the 12 listings with the fewest views, then retries Saturday’s photo upload.' },
-    { id: 'mockups', t: 'Pace Club mockups, last 3 of 9', agent: 'Sketch', proj: 'Clothing line', tool: 'Claude Code', cat: 'cc', st: 'sched',
-      prog: '3 designs', appr: 'Not needed', when: 'Thu 9:00 PM', ctx: 'The last 3 of 9 mockups for the Pace Club line-up.' },
+    { id: 'seo', t: 'Photography gallery SEO refresh', agent: 'Lister', proj: 'Photography Business', tool: 'OpenCode', cat: 'opencode', st: 'sched',
+      prog: '12 galleries', appr: 'Not needed', when: 'Fri 7:00 AM', ctx: 'Rewrites titles and alt text on 12 portfolio galleries, then retries Saturday’s photo export.' },
+    { id: 'mockups', t: 'VYCE / Solace mockups, last 3 of 9', agent: 'Sketch', proj: 'VYCE / Solace', tool: 'Claude Code', cat: 'cc', st: 'sched',
+      prog: '3 designs', appr: 'Not needed', when: 'Thu 9:00 PM', ctx: 'The last 3 of 9 mockups for the VYCE / Solace line-up.' },
     { id: 'digest', t: 'arXiv and PubMed digest', agent: 'Reader', proj: 'Research', tool: 'Helios General 235B', cat: 'local', st: 'sched',
       prog: 'Daily', appr: 'Not needed', when: 'Tomorrow 6:00 AM', ctx: 'Daily digest for the paper with Dr. Reyes.' },
     { id: 'methods', t: 'Draft the Results section', agent: 'Scribe', proj: 'Research', tool: 'Claude Code', cat: 'cc', st: 'sched',
       prog: '1,980 of 3,000 words', appr: 'Not needed', when: 'Today 9:00 PM', ctx: 'The paper draft for Dr. Reyes is due Nov 15. The methods section is with her now.' },
-    { id: 'brief-next', t: 'Morning briefing', agent: 'Herald', proj: 'Helios', tool: 'Helios General 235B', cat: 'local', st: 'sched',
+    { id: 'brief-next', t: 'Morning briefing', agent: 'Herald', proj: 'Project HELIOS', tool: 'Helios General 235B', cat: 'local', st: 'sched',
       prog: 'Daily', appr: 'Not needed', when: 'Tomorrow 5:30 AM', ctx: 'Herald writes the briefing every day at 5:30 AM.' },
-    { id: 'triage-next', t: 'Inbox triage', agent: 'Triage', proj: 'Helios', tool: 'Helios General 235B', cat: 'local', st: 'sched',
+    { id: 'triage-next', t: 'Inbox triage', agent: 'Triage', proj: 'Project HELIOS', tool: 'Helios General 235B', cat: 'local', st: 'sched',
       prog: 'Every 15 min', appr: 'Not needed', when: 'Next 10:00 AM', ctx: 'Sorts new mail every 15 minutes.' },
-    { id: 'triage', t: 'Inbox triage', agent: 'Triage', proj: 'Helios', tool: 'Helios General 235B', cat: 'local', st: 'done',
+    { id: 'triage', t: 'Inbox triage', agent: 'Triage', proj: 'Project HELIOS', tool: 'Helios General 235B', cat: 'local', st: 'done',
       prog: 'Sorted 12 emails', appr: 'Not needed', when: '9:45 AM', ctx: 'Sorted 12 emails; 2 need replies.' },
-    { id: 'skillsync', t: 'Skill and MCP sync check', agent: 'Sync', proj: 'Helios', tool: 'Helios Coder 80B', cat: 'local', st: 'done',
+    { id: 'skillsync', t: 'Skill and MCP sync check', agent: 'Sync', proj: 'Project HELIOS', tool: 'Helios Coder 80B', cat: 'local', st: 'done',
       prog: 'Found 3 differences', appr: 'Not needed', when: '8:00 AM', ctx: 'Compared the hub with 5 coding tools.' },
-    { id: 'brief', t: 'Morning briefing', agent: 'Herald', proj: 'Helios', tool: 'Helios General 235B', cat: 'local', st: 'done',
+    { id: 'brief', t: 'Morning briefing', agent: 'Herald', proj: 'Project HELIOS', tool: 'Helios General 235B', cat: 'local', st: 'done',
       prog: 'Done in 3 min', appr: 'Not needed', when: '5:33 AM', ctx: '2 emails need replies, 3 events, 1 birthday this week.' },
-    { id: 'vault', t: 'Link new vault notes', agent: 'Librarian', proj: 'Helios', tool: 'Helios General 235B', cat: 'local', st: 'done',
+    { id: 'vault', t: 'Link new vault notes', agent: 'Librarian', proj: 'Project HELIOS', tool: 'Helios General 235B', cat: 'local', st: 'done',
       prog: '214 notes linked', appr: 'Not needed', when: '3:10 AM', ctx: 'Linked 214 notes in the Obsidian vault overnight.' },
-    { id: 'competitors', t: 'Running apparel competitor scan', agent: 'Scout', proj: 'Clothing line', tool: 'Claude Code', cat: 'cc', st: 'done',
-      prog: '18 brands', appr: 'Not needed', when: 'Mon 4:12 PM', ctx: 'Compared 18 running apparel brands on price, fabric and drop cadence.' },
-    { id: 'quotes', t: 'Singlet quotes, first 2 of 5', agent: 'Ledger', proj: 'Clothing line', tool: 'OpenCode', cat: 'opencode', st: 'done',
-      prog: '$15.90 and $21.80 a unit', appr: 'Not needed', when: 'Mon 2:05 PM', ctx: 'Northbound Apparel and Fernway Mills quoted the Tempo singlet at 150 pieces. Atlas Knit came in at $14.20 this morning.' },
-    { id: 'photos', t: 'Export listing photos to Etsy', agent: 'Lister', proj: 'Print shop', tool: 'OpenCode', cat: 'opencode', st: 'fail',
-      prog: 'Stopped at 9 of 23', appr: 'retry', why: 'Etsy rate limit at photo 9', acts: 'Retry|Show the log', when: 'Sat 7:20 PM', ctx: 'Etsy rate-limited the upload. Lister retries it Friday at 7:00 AM.' }
+    { id: 'competitors', t: 'Streetwear competitor scan', agent: 'Scout', proj: 'VYCE / Solace', tool: 'Claude Code', cat: 'cc', st: 'done',
+      prog: '18 brands', appr: 'Not needed', when: 'Mon 4:12 PM', ctx: 'Compared 18 streetwear brands on price, fabric and drop cadence.' },
+    { id: 'quotes', t: 'Heavyweight tee quotes, first 2 of 5', agent: 'Ledger', proj: 'VYCE / Solace', tool: 'OpenCode', cat: 'opencode', st: 'done',
+      prog: '$15.90 and $21.80 a unit', appr: 'Not needed', when: 'Mon 2:05 PM', ctx: 'Northbound Apparel and Fernway Mills quoted the heavyweight tee at 150 pieces. Atlas Knit came in at $14.20 this morning.' },
+    { id: 'photos', t: 'Export photography portfolio selects', agent: 'Lister', proj: 'Photography Business', tool: 'OpenCode', cat: 'opencode', st: 'fail',
+      prog: 'Stopped at 9 of 23', appr: 'retry', why: 'Source files unavailable at photo 9', acts: 'Retry|Show the log', when: 'Sat 7:20 PM', ctx: 'The source files became unavailable during export. Lister retries it Friday at 7:00 AM.' }
   ];
   const TOOL_CATS = [['all', 'All tools'], ['cc', 'Claude Code'], ['codex', 'Codex'], ['opencode', 'OpenCode'], ['local', 'Local models']];
   const STATUS = [['all', 'All'], ['run', 'Running'], ['need', 'Needs you'], ['sched', 'Scheduled'], ['done', 'Done'], ['fail', 'Failed']];
   const PILL = { run: ['Running', 'run'], need: ['Needs you', 'need'], sched: ['Scheduled', 'sched'], done: ['Done', 'done'], fail: ['Failed', 'warn'] };
-  const LANDING_STEPS = ['Scaffold', 'Hero', 'Copy', 'Grid', 'Checkout', 'Mobile', 'Deploy'];
+  const LANDING_STEPS = ['Scaffold', 'Hero', 'Copy', 'Gallery', 'Booking', 'Mobile', 'Deploy'];
   const job = (id) => JOBS.find(j => j.id === id);
   /* every job is a job item; approvals and the failed run list their own actions first */
   const jobAi = (j, extra) => h.ai(`${j.t}\n${j.agent} in ${j.tool}, for ${j.proj}. ${j.ctx}${extra ? ' ' + extra : ''}`, 'job', effSt(j) === 'need' || j.st === 'fail' ? j.acts : '');
@@ -104,11 +104,12 @@
   const scheduledCount = () => SCHEDULED.filter(id => !paused(id)).length;
   const waitingCount = () => 2 - (S.mcpApproved ? 1 : 0);
 
-  function approveMcp(after) {
+  /* shared with Plugins (H.approveMcp): one approval for Sync's Calendar MCP install in Cursor */
+  const approveMcp = H.approveMcp = function (after) {
     S.mcpApproved = true;
     after && after();
     H.toast('Approved the Google Calendar MCP install', { action: { label: 'Undo', run: () => { S.mcpApproved = false; after && after(); } } });
-  }
+  };
   function reviewApps() {
     S.jobFilter = { tool: 'all', status: 'need' };
     H.navigate('command', 'jobs');
@@ -136,7 +137,7 @@
     const a = job('landing'), b = job('intern');
     const items =
       `<div class="item" tabindex="0"${jobAi(a, 'Step 4 of 7, 58%.')}><div class="t">${a.t}</div><div class="s">Builder in Claude Code</div>` +
-      h.progress(58, { steps: 7, meta: 'Step 4 of 7', label: 'Landing page build progress' }) + `</div>` +
+      h.progress(58, { steps: 7, meta: 'Step 4 of 7', label: 'Photography portfolio build progress' }) + `</div>` +
       `<div class="item" tabindex="0" data-live-prog="intern"${jobAi(b)}><div class="t">${b.t}</div><div class="s">Recruiter in Codex</div>` +
       h.progress(internPct(), { meta: `<span data-live-meta="intern">${S.boards} of 40 boards</span>`, label: 'Internship search progress' }) + `</div>`;
     const foot = `<span class="ov-long">Scout, Ledger and Librarian are on background tasks.</span><span class="ov-short" data-tip="Scout, Ledger and Librarian">3 agents on background tasks.</span> <a href="#/command/jobs" class="nw">See all jobs</a>`;
@@ -178,20 +179,35 @@
       h.panel('People', '1 birthday<span class="ov-hide-800"> this week</span>', people);
   }
 
+  /* readouts on the outer ring: top, bottom and the four diagonals (angle in degrees, clockwise from 12) */
+  const READOUTS = () => [
+    ['Next event', '8 min', 0, 'Research sync with Dr. Reyes at 10:00 in Lab 214.'],
+    ['Load', '42%', 45, 'Mac Studio CPU load, 42% across 32 cores.'],
+    ['Agents', `${workingCount()}/13`, 135, `${workingCount()} of 13 agents are working.`],
+    ['Uptime', '4d 6h', 180, 'The Mac Studio has been up 4 days 6 hours, since the Oct 16 update.'],
+    ['Inbox', '31', 225, '31 unread emails; Triage sorts them every 15 minutes, 2 need replies.'],
+    ['Memory', '67%', 315, '171 of 256 GB of unified memory in use, mostly the two local models.']
+  ];
+  function ovReadouts() {
+    return READOUTS().map(([l, v, a, d]) => `<div class="ov-ro" role="listitem" data-a="${a}" tabindex="0"${h.ai(`${l}, ${v}\n${d}`, 'metric')}><span>${l}</span><b class="num">${v}</b></div>`).join('');
+  }
   const overview = {
     render() {
       const clock = `<div class="ov-clock"><b class="num">9:52 AM</b><span>Tuesday, October 20, 2026</span></div>`;
       return h.pageHead('Good morning, Daniel.', `<span class="ov-status">${ovStatus()}</span>`, clock) +
         `<div class="ov-deck">` +
           `<div class="ov-col ov-left">${ovLeft()}</div>` +
-          `<section class="ov-console" aria-label="Talk to Helios">` +
-            `<div class="ov-stage" data-state="idle"><canvas class="ov-orb" aria-hidden="true"></canvas><canvas class="ov-ring" aria-hidden="true"></canvas>` +
-              `<div class="ov-state"><span class="dot"></span><span class="ov-state-t">Standing by</span></div></div>` +
+          `<section class="ov-console" aria-label="Talk to Helios" data-state="idle">` +
+            `<div class="ov-stage"><canvas class="ov-orb" aria-hidden="true"></canvas><canvas class="ov-ring" aria-hidden="true"></canvas>` +
+              `<svg class="ov-rings" aria-hidden="true"><circle class="in"></circle><circle class="out"></circle></svg>` +
+              `<div class="ov-ros" role="list" aria-label="Mac Studio readouts">${ovReadouts()}</div></div>` +
+            `<div class="ov-sys"><div class="ov-word"><span class="dot"></span><span class="ov-state-t">Standing by</span></div>` +
+              `</div>` +
             `<div class="ov-meter"><canvas class="ov-bars" aria-hidden="true"></canvas>` +
               `<div class="ov-anno"><span>Mic input<b class="num ov-level">−48 dB</b></span><span>Wake word<b class="num">On</b></span></div></div>` +
             `<div class="ov-caption" aria-live="polite"><div class="ov-who">Helios</div><p class="ov-cap dim">I’ll nudge you at 9:57 to head over to Lab 214.</p></div>` +
             `<div class="ov-talk"><button type="button" class="ov-mic" aria-pressed="false" aria-label="Start talking to Helios">${ic('mic')}</button>` +
-              `<div class="ov-hint">Click or hold <kbd>Space</kbd>, or say <b>“Helios”</b></div></div>` +
+              `<div class="ov-hint">Click or hold <kbd>Ctrl</kbd>, or say <b>“Helios”</b></div></div>` +
           `</section>` +
           `<div class="ov-col ov-right">${ovRight()}</div>` +
         `</div>`;
@@ -199,10 +215,13 @@
     mount(el) {
       const $ = (s) => el.querySelector(s);
       const stage = $('.ov-stage'), ring = $('.ov-ring'), mic = $('.ov-mic'), who = $('.ov-who'), cap = $('.ov-cap'),
-        hint = $('.ov-hint'), stateT = $('.ov-state-t'), level = $('.ov-level');
-      const big = H.makeOrb($('.ov-orb'), $('.ov-bars'), { count: 2600 });
+        hint = $('.ov-hint'), stateT = $('.ov-state-t'), level = $('.ov-level'), orbC = $('.ov-orb'), con = $('.ov-console');
+      const circles = el.querySelectorAll('.ov-rings circle'), ros = [...el.querySelectorAll('.ov-ro')];
+      const WORD = { idle: 'Standing by', listen: 'Listening', speak: 'Speaking', think: 'Working on it' };
+      const curSt = () => voice !== 'idle' ? voice : (H.orb.state === 'listening' ? 'listen' : H.orb.state === 'talking' ? 'speak' : 'idle');
+      const big = H.makeOrb(orbC, $('.ov-bars'), { count: 2600 });
       const rtx = ring.getContext('2d');
-      let voice = 'idle', listening = false, typer = 0, raf = 0, iv = 0, iv2 = 0, alive = true, dirty = true, frame = 0, n = S.scriptN || 0;
+      let voice = 'idle', shown = '', laid = '', listening = false, typer = 0, raf = 0, iv = 0, iv2 = 0, alive = true, dirty = true, frame = 0, n = S.scriptN || 0;
       const timers = [];
       const later = (fn, ms) => timers.push(setTimeout(fn, reduced ? 0 : ms));
 
@@ -211,9 +230,16 @@
         const dpr = Math.min(devicePixelRatio || 1, 2), w = ring.clientWidth, hh = ring.clientHeight;
         if (!w || !hh) return;
         if (ring.width !== w * dpr || ring.height !== hh * dpr) { ring.width = w * dpr; ring.height = hh * dpr; }
-        const R = Math.min(w, hh) * .34, cx = w / 2, cy = hh / 2 - 8, Rr = R * 1.4, amp = big ? big.amp : 0;
-        const st = voice !== 'idle' ? voice : (H.orb.state === 'listening' ? 'listen' : H.orb.state === 'talking' ? 'speak' : 'idle');
-        stage.style.setProperty('--rr', Rr + 'px');
+        /* the orb canvas is inset inside the stage (CSS), which leaves room for the readout rings outside the dial */
+        const R = Math.min(orbC.clientWidth, orbC.clientHeight) * .34, cx = w / 2, cy = hh / 2 - 8, Rr = R * 1.4, amp = big ? big.amp : 0;
+        const st = curSt();
+        if (st !== shown) { shown = st; con.dataset.state = st; stateT.textContent = WORD[st]; }
+        const key = w + 'x' + hh;
+        if (key !== laid) {   /* two thin rings outside the ticks; each readout sits on the outer one */
+          laid = key;
+          [Rr + 18, Rr + 30].forEach((rad, i) => { circles[i].setAttribute('cx', cx); circles[i].setAttribute('cy', cy); circles[i].setAttribute('r', rad); });
+          ros.forEach(n => { const a = n.dataset.a * Math.PI / 180; n.style.left = (cx + Math.sin(a) * (Rr + 30)) + 'px'; n.style.top = (cy - Math.cos(a) * (Rr + 30)) + 'px'; });
+        }
         rtx.setTransform(dpr, 0, 0, dpr, 0, 0); rtx.clearRect(0, 0, w, hh);
         const hot = st === 'listen' ? '63,169,255' : '255,138,31';
         rtx.lineWidth = 1; rtx.strokeStyle = st === 'idle' ? '#1B2530' : `rgba(${hot},.45)`;
@@ -229,15 +255,17 @@
         }
         rtx.fillStyle = st === 'idle' ? '#93A1AE' : `rgb(${hot})`;
         rtx.beginPath(); rtx.moveTo(cx, cy - Rr + 5); rtx.lineTo(cx - 5, cy - Rr - 4); rtx.lineTo(cx + 5, cy - Rr - 4); rtx.fill();
-        if (++frame % 6 === 0 || reduced) level.textContent = '−' + Math.round(48 - Math.min(1, amp) * 40) + ' dB';
+        if (++frame % 6 === 0 || reduced) {
+          level.textContent = '−' + Math.round(48 - Math.min(1, amp) * 40) + ' dB';
+        }
       }
       if (!reduced) (function f() { if (!alive) return; drawRing(); raf = requestAnimationFrame(f); })();
       else {
         requestAnimationFrame(drawRing);
-        iv = setInterval(() => { if (dirty || voice !== 'idle' || H.orb.state !== 'idle') { drawRing(); dirty = false; } }, 125);
+        iv = setInterval(() => { if (dirty || voice !== 'idle' || H.orb.state !== 'idle' || curSt() !== shown || ring.clientWidth + 'x' + ring.clientHeight !== laid) {   /* size: relayout the readouts after a resize */ drawRing(); dirty = false; } }, 125);
       }
 
-      function setState(s, label) { voice = s; stage.dataset.state = s; stateT.textContent = label; dirty = true; }
+      function setState(s) { voice = s; dirty = true; }   /* the word under the orb follows in drawRing */
       function typeOut(text, speed, done) {
         clearTimeout(typer); cap.classList.remove('dim');
         if (reduced) { cap.textContent = text; done && done(); return; }
@@ -251,7 +279,7 @@
         listening = true; H.orb.listen(true);
         mic.setAttribute('aria-pressed', 'true'); mic.setAttribute('aria-label', 'Stop talking');
         setState('listen', 'Listening'); who.textContent = 'You'; who.classList.add('you');
-        hint.innerHTML = 'Click again or let go of <kbd>Space</kbd> to stop';
+        hint.innerHTML = 'Click again or let go of <kbd>Ctrl</kbd> to stop';
         cap.classList.remove('dim'); cap.textContent = '…';
         later(() => { if (listening) typeOut(script().heard, 70); }, 500);
       }
@@ -260,7 +288,7 @@
         listening = false; H.orb.listen(false); clearTimeout(typer);
         const sc = script(); n++; S.scriptN = n;
         mic.setAttribute('aria-pressed', 'false'); mic.setAttribute('aria-label', 'Start talking to Helios');
-        hint.innerHTML = 'Click or hold <kbd>Space</kbd>, or say <b>“Helios”</b>';
+        hint.innerHTML = 'Click or hold <kbd>Ctrl</kbd>, or say <b>“Helios”</b>';
         cap.textContent = sc.heard; logMe(sc.heard); setState('think', 'Working on it');
         later(() => {
           if (!alive) return;
@@ -276,12 +304,8 @@
       mic.addEventListener('click', () => (listening ? stop() : start()));
       iv2 = setInterval(() => tickBoards(el), 4000);
 
-      const typing = (t) => t && t.closest && t.closest('input, textarea, select, button, a, [contenteditable]');
       const blocked = () => document.querySelector('#layer .menu, dialog[open]');
-      const kd = (e) => { if (e.code !== 'Space' || e.repeat || typing(e.target) || blocked()) return; e.preventDefault(); start(); };
-      const ku = (e) => { if (e.code === 'Space' && listening && !typing(e.target)) { e.preventDefault(); stop(); } };
-      document.addEventListener('keydown', kd);
-      document.addEventListener('keyup', ku);
+      const offKey = H.holdCtrl(() => !blocked() && !H.inPanel(), start, stop);   /* the chat panel owns Ctrl while you're in it */
 
       el.addEventListener('click', (e) => {
         const b = e.target.closest('[data-act]');
@@ -298,7 +322,7 @@
 
       return () => {
         alive = false; cancelAnimationFrame(raf); clearInterval(iv); clearInterval(iv2); clearTimeout(typer); timers.forEach(clearTimeout);
-        document.removeEventListener('keydown', kd); document.removeEventListener('keyup', ku);
+        offKey();
         if (listening) H.orb.listen(false);
       };
     }
@@ -330,9 +354,9 @@
       const stepsHtml = `<span class="jb-steps" aria-hidden="true">` + LANDING_STEPS.map((s, i) =>
         `<span class="${i < 3 ? 'done' : i === 3 ? 'now' : ''}">${s}</span>`).join('') + `</span>`;
       const running =
-        `<div class="item jb-run" tabindex="0"${jobAi(a, 'Step 4 of 7, 58%.')}><div class="jb-run-h"><div><div class="t">${a.t}</div><div class="s">Builder in Claude Code, for Print shop</div></div><span class="s nw">Started 9:14 AM</span></div>` +
-          h.progress(58, { steps: 7, meta: stepsHtml, label: 'Landing page build, step 4 of 7' }) +
-          `<p class="jb-now">Now: laying out the product grid. A preview link comes after step 5, the checkout embed.</p></div>` +
+        `<div class="item jb-run" tabindex="0"${jobAi(a, 'Step 4 of 7, 58%.')}><div class="jb-run-h"><div><div class="t">${a.t}</div><div class="s">Builder in Claude Code, for Photography Business</div></div><span class="s nw">Started 9:14 AM</span></div>` +
+          h.progress(58, { steps: 7, meta: stepsHtml, label: 'Photography portfolio build, step 4 of 7' }) +
+          `<p class="jb-now">Now: laying out the portfolio grid. A preview link comes after step 5, the client booking form.</p></div>` +
         `<div class="item jb-run" tabindex="0" data-live-prog="intern"${jobAi(b)}><div class="jb-run-h"><div><div class="t">${b.t}</div><div class="s">Recruiter in Codex, for Career</div></div><span class="s nw">Started 9:30 AM</span></div>` +
           h.progress(internPct(), { meta: `<span data-live-meta="intern" data-long="1">${S.boards} of 40 job boards scanned</span>, 37 postings matched so far`, label: 'Internship search progress' }) + `</div>`;
       const runFoot = `Scout, Ledger and Librarian are on background tasks, not jobs. <a href="#/agents/activity">See live activity</a>`;
@@ -378,7 +402,7 @@
         else if (t.dataset.status) { f.status = t.dataset.status; H.rerender(); }
         else if (t.dataset.act === 'clear') { f.tool = 'all'; f.status = 'all'; H.rerender(); }
         else if (t.dataset.act === 'approve') approveMcp(() => H.current.page === 'jobs' && H.rerender());
-        else if (t.dataset.act === 'retry') H.toast('Retrying the Etsy photo export from photo 9 of 23');
+        else if (t.dataset.act === 'retry') H.toast('Retrying the photography export from photo 9 of 23');
         else if (t.dataset.act === 'review' || t.dataset.act === 'review-open') {
           const it = t.closest('[data-ai]');
           H.openMiniChat({ anchor: it, question: 'Walk me through the 3 applications' });
@@ -389,148 +413,75 @@
     }
   };
 
-  /* ================= Tool hub ================= */
-  const TOOLS = ['Claude Code', 'Codex', 'Cursor', 'Antigravity', 'OpenCode'];
-  const MCP_PATHS = ['~/.claude.json', '~/.codex/config.toml', '~/.cursor/mcp.json', '~/.gemini/settings.json', '~/.config/opencode/opencode.json'];
-  const skillPaths = (n) => [`~/.claude/skills/${n}/`, `~/.codex/skills/${n}/`, `~/.cursor/skills/${n}/`, `~/.gemini/skills/${n}/`, `~/.config/opencode/skills/${n}/`];
-  const HUB = [
-    { g: 'Instruction files', id: 'agents-md', name: 'Global instructions', sub: 'AGENTS.md', kind: 'Instruction file', st: ['ok', 'diff', 'ok', 'ok', 'ok'], upd: 'Oct 18',
-      what: 'The rules every coding tool follows: stage changes but never commit or push, ask before production deploys, write UI copy in sentence case.',
-      paths: ['~/.claude/CLAUDE.md', '~/.codex/AGENTS.md', '~/.cursor/rules/global.mdc', '~/.gemini/GEMINI.md', '~/.config/opencode/AGENTS.md'],
-      diff: ['Codex copy from Oct 2', [[' ', '## Git'], ['-', 'Commit when a task is done.'], ['+', 'Stage changes with git add. Never commit or push;'], ['+', 'Daniel reviews and commits himself.'], [' ', '## Deploys'], ['+', 'Ask before any production deploy. Previews are fine.']]] },
-    { g: 'Instruction files', id: 'helios-md', name: 'Helios repo', sub: 'helios/AGENTS.md', kind: 'Instruction file', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 15',
-      what: 'Project rules for this app: the Flight deck design system, the locked orb renderer, and how sections plug into the shell.',
-      paths: ['helios/CLAUDE.md', 'helios/AGENTS.md', 'helios/.cursor/rules/helios.mdc', 'helios/GEMINI.md', 'helios/AGENTS.md'] },
-    { g: 'Instruction files', id: 'print-md', name: 'Print shop repo', sub: 'print-shop/AGENTS.md', kind: 'Instruction file', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 20',
-      what: 'Rules for the print shop landing page: static site on Vercel, checkout goes to Etsy, previews only until you say ship.',
-      paths: ['print-shop/CLAUDE.md', 'print-shop/AGENTS.md', 'print-shop/.cursor/rules/shop.mdc', 'print-shop/GEMINI.md', 'print-shop/AGENTS.md'] },
-    { g: 'Skills', id: 'frontend-design', name: 'frontend-design', sub: 'v2.3', kind: 'Skill', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 12',
-      what: 'Design guidance for building interfaces with a clear point of view instead of template defaults.' },
-    { g: 'Skills', id: 'pdf', name: 'pdf', sub: 'v1.4', kind: 'Skill', st: ['ok', 'ok', 'ok', 'ok', 'diff'], upd: 'Oct 9',
-      what: 'Reads, fills and exports PDFs, including form fields and tables.',
-      diff: ['OpenCode copy, v1.2', [['-', 'version: 1.2.0'], ['+', 'version: 1.4.0'], [' ', 'Extract tables page by page.'], ['+', 'Fill form fields one by one and flatten on export.']]] },
-    { g: 'Skills', id: 'docx', name: 'docx', sub: 'v1.1', kind: 'Skill', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Sep 28', what: 'Creates and edits Word documents with tracked changes.' },
-    { g: 'Skills', id: 'obsidian-notes', name: 'obsidian-notes', sub: 'v0.9', kind: 'Skill', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 17', what: 'Writes notes into the Helios vault with the right links, tags and folders.' },
-    { g: 'Skills', id: 'resume-tailor', name: 'resume-tailor', sub: 'v1.0', kind: 'Skill', st: ['ok', 'ok', 'ok', 'miss', 'ok'], upd: 'Oct 14', what: 'Tailors your fall 2026 resume to a posting without inventing experience. Tailor uses it.' },
-    { g: 'Skills', id: 'etsy-seo', name: 'etsy-listing-seo', sub: 'v0.4', kind: 'Skill', st: ['ok', 'miss', 'ok', 'ok', 'ok'], upd: 'Oct 16', what: 'Writes Etsy titles, tags and descriptions for the trail-map prints. Lister uses it.' },
-    { g: 'Skills', id: 'race-plan', name: 'race-plan', sub: 'v0.6', kind: 'Skill', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 1', what: 'Builds training blocks around the Dec 6 marathon and the spring sprint triathlon.' },
-    { g: 'MCP servers', id: 'obsidian', name: 'Obsidian vault', sub: 'Local', kind: 'MCP server', st: ['ok', 'ok', 'ok', 'diff', 'ok'], upd: 'Oct 11',
-      what: 'Lets each tool search and write notes in the Helios vault on the Mac Studio.',
-      diff: ['Antigravity copy', [[' ', '"obsidian": {'], ['-', '  "vault": "~/Documents/Obsidian/Old vault",'], ['+', '  "vault": "~/Helios/Vault",'], [' ', '  "readOnly": false']]] },
-    { g: 'MCP servers', id: 'gcal', name: 'Google Calendar', sub: 'Remote', kind: 'MCP server', st: ['ok', 'ok', 'wait', 'ok', 'ok'], upd: 'Oct 20',
-      what: 'Reads and creates calendar events. Sync asked at 9:22 AM to install it in Cursor and is waiting on you.' },
-    { g: 'MCP servers', id: 'gmail', name: 'Gmail', sub: 'Remote', kind: 'MCP server', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 3', what: 'Reads mail and writes drafts. It never sends without you.' },
-    { g: 'MCP servers', id: 'github', name: 'GitHub', sub: 'Remote', kind: 'MCP server', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Sep 30', what: 'Issues, pull requests and repo search for helios and print-shop.' },
-    { g: 'MCP servers', id: 'files', name: 'Mac Studio files', sub: 'Local', kind: 'MCP server', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Sep 30', what: 'Read and write access to ~/Projects and ~/Helios on the Mac Studio.' },
-    { g: 'MCP servers', id: 'kiwix', name: 'Offline library', sub: 'Local', kind: 'MCP server', st: ['ok', 'ok', 'ok', 'miss', 'ok'], upd: 'Oct 6', what: 'Searches Wikipedia, Stack Overflow, DevDocs and the other Kiwix libraries without the internet.' }
+  /* ================= Studio health: the Mac Studio's live system monitor ================= */
+  /* live minis: [key, title, meta, base, swing, max, format, sub, ai] */
+  const MINIS = [
+    ['gpu', 'GPU', '80-core', 38, 12, 100, v => Math.round(v) + '%', 'M3 Ultra, mostly Helios General', 'GPU load\nAbout 38% while Helios General 235B and Helios Coder 80B serve requests.'],
+    ['mem', 'Unified memory', '256 GB', 171, 1.5, 256, v => Math.round(v) + '<small> of 256 GB</small>', '67% in use, 85 GB free', 'Unified memory\n171 of 256 GB in use: Helios General 122 GB, Helios Coder 44 GB, Whisper and Helios Voice 5 GB.'],
+    ['cpu', 'CPU', '32 cores', 42, 10, 100, v => Math.round(v) + '%', 'Load across 24 performance cores', 'CPU load\nAbout 42% across 32 cores; the model server and the brain service use the most.'],
+    ['net', 'Network', 'Tailscale', 12.4, 6, 40, v => v.toFixed(1) + '<small> MB/s</small>', 'Down, 1.1 MB/s up', 'Network\nAbout 12 MB/s down over Tailscale, mostly the internship board scan and model downloads.']
   ];
-  const FOUND = [
-    { g: 'Skills', id: 'tdd-guard', name: 'tdd-guard', sub: 'v0.3', kind: 'Skill', st: ['ok', 'miss', 'miss', 'miss', 'miss'], upd: 'Today', what: 'Found in Claude Code. Makes the agent write a failing test before the fix.' },
-    { g: 'Skills', id: 'notion-export', name: 'notion-export', sub: 'v1.0', kind: 'Skill', st: ['miss', 'miss', 'ok', 'miss', 'miss'], upd: 'Today', what: 'Found in Cursor. Exports Notion pages to Markdown for the vault.' }
+  const PROCS = [
+    ['Helios General 235B', 'Model server', 18.2, 122], ['Helios Coder 80B', 'Model server', 6.4, 44], ['Kiwix', 'Offline libraries', 0.8, 3.1],
+    ['brain service', 'Helios', 3.6, 2.4], ['Builder', 'Agent in Claude Code', 4.7, 1.2], ['Recruiter', 'Agent in Codex', 2.9, 0.9]
   ];
-  const WORDS = { ok: 'Installed', diff: 'Differs from hub', miss: 'Missing', wait: 'Waiting on you' };
-  function hubItems() {
-    const list = HUB.concat(S.imported ? FOUND : []);
-    const ov = S.hubOverride || (S.hubOverride = {});
-    return list.map(it => ({ ...it, st: it.st.map((s, i) => ov[it.id + ':' + i] || (s === 'wait' && S.mcpApproved ? 'ok' : s)) }));
-  }
-  const pathsOf = (it) => it.paths || (it.kind === 'Skill' ? skillPaths(it.name) : MCP_PATHS);
-  const cell = (s) => s === 'ok' ? `<span class="th-c ok">${ic('check', 's16')}<span class="sr-only">Installed</span></span>`
-    : `<span class="th-c ${s}"><i></i><span class="sr-only">${WORDS[s]}</span></span>`;
-
-  function hubDrawer(it) {
-    const odd = it.st.map((s, i) => [s, i]).filter(([s]) => s !== 'ok');
-    const where = `<div class="th-where">` + TOOLS.map((t, i) =>
-      `<div class="th-w"><div class="th-wt">${t}<span class="th-ws ${it.st[i]}">${it.st[i] === 'ok' ? 'Installed' : WORDS[it.st[i]]}</span></div><code>${esc(pathsOf(it)[i])}</code></div>`).join('') + `</div>`;
-    let block = '', acts = '';
-    const d = odd.find(([s]) => s === 'diff');
-    if (d && it.diff) {
-      block = `<h4 class="th-h4">Difference in ${TOOLS[d[1]]}</h4><div class="th-diffmeta">Hub, updated ${it.upd}, against the ${esc(it.diff[0])}</div>` +
-        `<pre class="cx-code th-diff" tabindex="0"${h.ai(`${it.name} difference in ${TOOLS[d[1]]}\n${it.diff[1].map(l => l.join(' ')).join('\n')}`, 'note')}>` +
-        it.diff[1].map(([m, l]) => `<span class="ln ${m === '+' ? 'add' : m === '-' ? 'del' : ''}"><span class="gut">${m === ' ' ? '' : m === '-' ? '−' : '+'}</span><span class="tx">${esc(l)}</span></span>`).join('') + `</pre>`;
-      acts = h.button(`Push hub version to ${TOOLS[d[1]]}`, { variant: 'primary', attrs: `data-th="push" data-i="${d[1]}"` }) +
-        h.button(`Keep the ${TOOLS[d[1]]} version`, { attrs: `data-th="keep" data-i="${d[1]}"` });
-    } else if (odd.length) {
-      const [s, i] = odd[0];
-      acts = s === 'wait'
-        ? h.button(`Approve install in ${TOOLS[i]}`, { variant: 'primary', attrs: `data-th="approve"` })
-        : h.button(`Install in ${odd.map(([, j]) => TOOLS[j]).join(' and ')}`, { attrs: `data-th="install"` });
-    } else acts = `<p class="th-ok"><span class="dot ok"></span>In sync with all 5 tools</p>` + h.button('Ask Helios about it', { variant: 'ai', attrs: 'data-th="ask"' });
-    const where2 = (s) => { const t = odd.filter(([x]) => x === s).map(([, i]) => TOOLS[i]); return t.length > 2 ? t.length + ' tools' : andList(t); };
-    const meta = odd.some(([s]) => s === 'diff') ? 'Differs in ' + where2('diff') : odd.some(([s]) => s === 'wait') ? 'Waiting on you'
-      : odd.length ? 'Missing in ' + where2('miss') : 'In sync';
-    return h.panel(esc(it.name), esc(meta), `<div class="th-dsub">${esc(it.kind)}, ${esc(it.sub)}, updated in the hub ${it.upd}</div><p class="th-what">${esc(it.what)}</p>` +
-      `<div class="th-acts">${acts}</div><h4 class="th-h4">Where each tool keeps it</h4>${where}${block}`,
-      { status: odd.some(([s]) => s !== 'miss') ? 'you' : odd.length ? 'off' : 'ok', cls: 'th-drawer', id: 'th-drawer' });
+  const SERVICES = [
+    ['Brain', 'Up 4 days 6 hours', 'Running', ''], ['Model server', '2 models loaded, 24 tok/s', 'Running', ''], ['Kiwix', '7 libraries, 412 GB', 'Running', ''],
+    ['Tailscale', 'Connected, 3 devices', 'Connected', ''], ['Backup', 'Time Machine 9:00 AM, off-site 3:00 AM', 'Backed up', 'done']
+  ];
+  const WN = 48;   /* samples per waveform */
+  /* one step of a reading: noise around its base, pulled back toward it so it never drifts off */
+  const stepV = (last, base, sw, max) => Math.min(max, Math.max(0, last + (Math.random() - .5) * sw + (base - last) * .2));
+  /* plotted range per waveform, default 0 to max. Memory sits near 171 of 256 GB, so plot it over 164 to 178 GB or the line is flat */
+  const PLOT = { mem: [164, 178] };
+  const wavePts = (vals, max, k) => { const [lo, hi] = PLOT[k] || [0, max];
+    return vals.map((v, i) => `${(i / (WN - 1) * 200).toFixed(1)},${(38 - Math.min(1, Math.max(0, (v - lo) / (hi - lo))) * 34).toFixed(1)}`).join(' '); };
+  function healthRing(temp) {
+    const r = 46, C = 2 * Math.PI * r, ticks = Array.from({ length: 48 }, (_, i) => { const a = i / 48 * 2 * Math.PI;
+      return `<line x1="${60 + Math.sin(a) * 54}" y1="${60 - Math.cos(a) * 54}" x2="${60 + Math.sin(a) * (i % 12 ? 56 : 59)}" y2="${60 - Math.cos(a) * (i % 12 ? 56 : 59)}"/>`; }).join('');
+    return `<div class="sh-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><g class="tk">${ticks}</g><circle class="tr" cx="60" cy="60" r="${r}"/>` +
+      `<circle class="fl" cx="60" cy="60" r="${r}" stroke-dasharray="${(C * .96).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 60 60)"/></svg>` +
+      `<div class="sh-rv"><b class="num">96</b><span>Health</span></div></div>` +
+      `<div class="sh-facts"><div><span>Uptime</span><b class="num">4d 6h</b></div><div><span>Chip</span><b class="num" data-temp>${temp} °C</b></div><div><span>Fans</span><b class="num">1,240 rpm</b></div></div>`;
   }
 
-  const tools = {
+  const system = {
     render() {
-      const items = hubItems();
-      const sel = items.find(x => x.id === S.hubSel) || items[0];
-      const all = items.flatMap(x => x.st), nDiff = all.filter(s => s === 'diff').length, nMiss = all.filter(s => s === 'miss').length, nWait = all.filter(s => s === 'wait').length, nOk = all.filter(s => s === 'ok').length;
-      let g = '';
-      const rows = items.map(it => {
-        const head = it.g !== g ? `<tr class="th-group"><th colspan="6" scope="colgroup">${(g = it.g)}</th></tr>` : '';
-        const odd = it.st.some(s => s !== 'ok');
-        return head + `<tr tabindex="0" class="th-row${it.id === sel.id ? ' sel' : ''}" data-hub="${it.id}"${it.id === sel.id ? ' aria-current="true"' : ''}` +
-          h.ai(`${it.name}\n${it.kind}. ${it.what} ${TOOLS.map((t, i) => t + ': ' + WORDS[it.st[i]].toLowerCase()).join(', ')}.`, '', odd ? 'Sync this everywhere|Show the difference' : 'Show where it lives') + `>` +
-          `<th scope="row"><span class="th-name">${esc(it.name)}</span><span class="th-sub">${esc(it.sub)}</span></th>` +
-          it.st.map(s => `<td>${cell(s)}</td>`).join('') + `</tr>`;
-      }).join('');
-      const legend = `<span class="th-legend"><span>${cell('ok')}Installed</span><span>${cell('diff')}Differs</span><span>${cell('miss')}Missing</span><span>${cell('wait')}Needs approval</span></span>`;
-      const matrix = `<table class="table th-table"><thead><tr><th><span class="sr-only">Item</span></th>${TOOLS.map(t => `<th>${t}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
-      return h.pageHead('Tool hub', `Your skills, MCP servers and instruction files, synced to 5 coding tools. ${andList([
-          nDiff && plural(nDiff, 'copy differs', 'copies differ'),
-          nMiss && `${nMiss} ${nMiss === 1 ? 'is' : 'are'} missing`,
-          nWait && `${nWait} ${nWait === 1 ? 'needs' : 'need'} approval`]) || 'Everything matches the hub'}.`,
-        h.button('Import from tools', { icon: 'arrow-down', attrs: 'data-th="import"' }) + h.button('Sync all', { variant: 'primary', icon: 'refresh', attrs: 'data-th="sync"' })) +
-        `<div class="th-grid">` +
-          h.panel('Hub', `${nOk} of ${all.length} in sync`, `${legend}<div class="th-scroll">${matrix}</div>`, { status: 'none', cls: 'th-hub' }) +
-          `<aside class="th-side">${hubDrawer(sel)}</aside>` +
-        `</div>`;
+      const W = S.waves || (S.waves = {});
+      MINIS.forEach(([k, , , base, sw]) => { if (!W[k]) { let v = base; W[k] = Array.from({ length: WN }, () => (v = stepV(v, base, sw, Infinity))); } });
+      const minis = MINIS.map(([k, t, meta, , , max, fmt, sub, d]) => h.panel(t, meta,
+        `<div class="sh-v"><b class="num" data-v="${k}">${fmt(W[k][WN - 1])}</b><span>${sub}</span></div>` +
+        `<svg class="sh-wave" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="200" y1="38" y2="38"/><polyline data-w="${k}" points="${wavePts(W[k], max, k)}"/></svg>`,
+        { status: 'run', cls: 'sh-mini', ai: d, kind: 'metric' })).join('');
+      const health = h.panel('Mac Studio', 'All systems nominal', healthRing(52), { status: 'ok', cls: 'sh-health',
+        ai: 'Mac Studio health\nHealth 96 of 100. Up 4 days 6 hours, chip at 52 °C, fans at 1,240 rpm. No warnings.', kind: 'metric' });
+      const procs = `<div class="sh-scroll"><table class="table sh-table"><thead><tr><th>Process</th><th>Kind</th><th class="r">CPU</th><th class="r">Memory</th></tr></thead><tbody>` +
+        PROCS.map(([n, k, c, m]) => `<tr tabindex="0"${h.ai(`${n}\n${k}. ${c}% CPU, ${m} GB of memory.`, 'metric')}><td class="sh-pn">${n}</td><td class="sh-k">${k}</td>` +
+          `<td class="r num">${c.toFixed(1)}%</td><td class="r"><span class="sh-mem"><i style="width:${Math.max(2, m / 122 * 100)}%"></i></span><span class="num">${m} GB</span></td></tr>`).join('') + `</tbody></table></div>`;
+      const svc = `<div class="rows">` + SERVICES.map(([n, d, st, tone]) =>
+        `<div class="row" tabindex="0"${h.ai(`${n}\n${d}. ${st}.`, 'metric')}><span class="row-main"><span class="row-title">${n}</span><span class="row-meta">${d}</span></span><span class="row-trail">${h.pill(st, tone)}</span></div>`).join('') + `</div>`;
+      return h.pageHead('Studio health', 'The Mac Studio is healthy: 171 of 256 GB of memory in use, chip at 52 °C, and last night’s backups finished.',
+        h.button('Ask Helios about it', { variant: 'ai', attrs: 'data-sh="ask"' })) +
+        `<div class="sh-top">${health}<div class="sh-minis">${minis}</div></div>` +
+        `<div class="sh-bot">${h.panel('Top processes', '6 of 214', procs, { status: 'run' })}${h.panel('Services', `${SERVICES.length} healthy`, svc, { status: 'ok' })}</div>`;
     },
     mount(el) {
-      /* below 760px the drawer drops under the matrix: scroll it into view so the selection visibly lands */
-      const showDrawer = () => { const m = document.getElementById('main-scroll'), d = document.getElementById('th-drawer');
-        if (m && d && m.clientWidth <= 760) d.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' }); };
-      const select = (id) => { S.hubSel = id; H.rerender(); showDrawer(); };
-      const setCells = (it, fn) => { it.st.forEach((s, i) => { const v = fn(s, i); if (v) S.hubOverride[it.id + ':' + i] = v; }); };
+      const W = S.waves;
+      /* stream a new sample into every waveform; the interval stops when the page unmounts */
+      const iv = setInterval(() => {
+        MINIS.forEach(([k, , , base, sw, max, fmt]) => {
+          const a = W[k], v = stepV(a[a.length - 1], base, sw, max);
+          a.push(v); a.shift();
+          const pl = el.querySelector(`[data-w="${k}"]`), out = el.querySelector(`[data-v="${k}"]`);
+          if (pl) pl.setAttribute('points', wavePts(a, max, k));
+          if (out) out.innerHTML = fmt(v);
+        });
+        const t = el.querySelector('[data-temp]'); if (t) t.textContent = (51 + Math.round(Math.random() * 2)) + ' °C';
+      }, reduced ? 3000 : 1000);
       el.addEventListener('click', (e) => {
-        const r = e.target.closest('tr[data-hub]');
-        const b = e.target.closest('[data-th]');
-        if (b) {
-          const it = hubItems().find(x => x.id === (S.hubSel || HUB[0].id)) || hubItems()[0];
-          const act = b.dataset.th, i = +b.dataset.i;
-          const snap = JSON.stringify(S.hubOverride || {});
-          const undo = { label: 'Undo', run: () => { S.hubOverride = JSON.parse(snap); H.current.page === 'tools' && H.rerender(); } };
-          if (act === 'sync') {
-            let n = 0; const touched = new Set();
-            hubItems().forEach(x => setCells(x, (s, j) => { if (s === 'diff' || s === 'miss') { n++; touched.add(TOOLS[j]); return 'ok'; } }));
-            H.rerender();
-            H.toast(n ? `Synced ${n} copies to ${[...touched].join(', ').replace(/, ([^,]*)$/, ' and $1')}` : 'Everything already matches the hub', n ? { action: undo } : undefined);
-          } else if (act === 'import') {
-            if (S.imported) { H.toast('No new items found in your tools'); return; }
-            H.toast('Found 2 skills that aren’t in the hub: tdd-guard in Claude Code and notion-export in Cursor', {
-              action: { label: 'Add both', run: () => { S.imported = true; S.hubSel = 'tdd-guard'; H.current.page === 'tools' && H.rerender(); H.toast('Added 2 skills to the hub'); } } });
-          } else if (act === 'push') { S.hubOverride[it.id + ':' + i] = 'ok'; H.rerender(); H.toast(`Pushed ${it.name} to ${TOOLS[i]}`, { action: undo }); }
-          else if (act === 'keep') { setCells(it, (s, j) => j === i ? null : null); S.hubOverride[it.id + ':' + i] = 'ok'; H.rerender(); H.toast(`Kept the ${TOOLS[i]} version and copied it to the hub`, { action: undo }); }
-          else if (act === 'install') { const names = []; setCells(it, (s, j) => { if (s === 'miss') { names.push(TOOLS[j]); return 'ok'; } }); H.rerender(); H.toast(`Installed ${it.name} in ${names.join(' and ')}`, { action: undo }); }
-          else if (act === 'approve') approveMcp(() => H.current.page === 'tools' && H.rerender());
-          else if (act === 'ask') H.panel.ask(`What does ${it.name} do, and which agents use it?`, { title: it.name, context: it.what });
-          return;
-        }
-        if (r && !e.target.closest('button')) select(r.dataset.hub);
+        if (e.target.closest('[data-sh="ask"]')) H.panel.ask('How is the Mac Studio doing?', { title: 'Studio health', context: 'Health 96, 171 of 256 GB memory, chip 52 °C' });
       });
-      el.addEventListener('keydown', (e) => {
-        const r = e.target.closest && e.target.closest('tr[data-hub]');
-        if (!r) return;
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); S.hubSel = r.dataset.hub; H.rerender(); const n = document.querySelector(`tr[data-hub="${r.dataset.hub}"]`); n && n.focus({ preventScroll: true }); showDrawer(); }
-        else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-          const all = [...el.querySelectorAll('tr[data-hub]')], k = all.indexOf(r) + (e.key === 'ArrowDown' ? 1 : -1);
-          if (all[k]) { e.preventDefault(); all[k].focus(); }
-        }
-      });
+      return () => clearInterval(iv);
     }
   };
 
@@ -738,28 +689,27 @@
 
   const CHATS = {
     'chat-print': {
-      title: 'Print shop landing page', sub: 'Today from 9:10 AM. Builder is running it in Claude Code.',
+      title: 'Photography portfolio', sub: 'Today from 9:10 AM. Builder is running it in Claude Code.',
       body: () => `<div class="day">Today</div>` +
-        me('9:10 AM', 'Build a landing page for the print shop. Minimal, same feel as the prints. Shopify, or a static page that links to Etsy?') +
-        ai('9:11 AM', P('A static page on Vercel that sends checkout to Etsy is the fastest path. You keep your Etsy reviews and skip the Shopify fee until volume justifies it. Here’s the plan I’d give Builder:') +
-          plan('Landing page plan, 7 steps', [['Scaffold the site in the print-shop repo', 'done'], ['Hero with one full-bleed print', 'done'], ['Copy from your best-selling listings', 'done'], ['Product grid with sizes and prices', 'now'], ['Checkout embed that hands off to Etsy'], ['Mobile pass'], ['Deploy a preview on Vercel']],
-            'Landing page plan, 7 steps\nScaffold, hero, copy (done); product grid (now); checkout embed, mobile pass, preview deploy.') +
-          `<div class="cx-note">${h.pill('Approved by you at 9:14 AM', 'done')}</div>`, 'Landing page plan from Helios\nStatic site on Vercel, checkout through Etsy, 7 steps.') +
-        me('9:14 AM', 'Go. Use the River loop print as the hero.') +
+        me('9:10 AM', 'Build the Photography Business portfolio. Keep it minimal, lead with the work, and make it easy for clients to enquire about a session.') +
+        ai('9:11 AM', P('A focused portfolio with portrait, brand and event collections gives each client a clear path to the right work. Here’s the plan I’d give Builder:') +
+          plan('Portfolio plan, 7 steps', [['Scaffold the photography site', 'done'], ['Hero with a full-bleed portrait', 'done'], ['Service copy and client process', 'done'], ['Portfolio grid with curated collections', 'now'], ['Client booking enquiry form'], ['Mobile pass'], ['Deploy a preview on Vercel']],
+            'Portfolio plan, 7 steps\nScaffold, hero, copy (done); portfolio grid (now); client booking, mobile pass, preview deploy.') +
+          `<div class="cx-note">${h.pill('Approved by you at 9:14 AM', 'done')}</div>`, 'Portfolio plan from Helios\nPhotography portfolio and client booking form, 7 steps.') +
+        me('9:14 AM', 'Go. Use the portrait collection for the hero.') +
         ai('9:14 AM', P('Started. Builder is running it in Claude Code and will check in after each step.') +
-          card(job('landing'), h.progress(58, { steps: 7, meta: 'Step 4 of 7, product grid', label: 'Landing page build progress', size: 'sm' }), h.button('Open job', { size: 'sm', attrs: 'data-cx="jobs"' }))) +
-        ai('9:31 AM', P('Step 3 is done. Builder wrote the copy from your best-selling listings and pulled sizes and prices from Etsy. This month’s orders, by size:') +
-          table([['Size'], ['Paper'], ['Price', 1], ['Orders', 1], ['Revenue', 1]], [
-            { c: ['8 × 10 in', 'Matte, 230 gsm', h.money(20, { cents: false }), '12', h.money(240, { cents: false })], ai: 'Print size 8 × 10 in\n$20, 12 orders this month, $240.', kind: 'product' },
-            { c: ['12 × 16 in', 'Matte, 230 gsm', h.money(30, { cents: false }), '7', h.money(210, { cents: false })], ai: 'Print size 12 × 16 in\n$30, 7 orders this month, $210.', kind: 'product' },
-            { c: ['18 × 24 in', 'Archival, 310 gsm', h.money(45, { cents: false }), '3', h.money(135, { cents: false })], ai: 'Print size 18 × 24 in\n$45, 3 orders this month, $135.', kind: 'product' },
-            { c: ['24 × 36 in', 'Archival, 310 gsm', h.money(55, { cents: false }), '1', h.money(55, { cents: false })], ai: 'Print size 24 × 36 in\n$55, 1 order this month, $55.', kind: 'product' }
-          ], { foot: `<span>23 orders this month</span><b class="num">$640</b>` })) +
+          card(job('landing'), h.progress(58, { steps: 7, meta: 'Step 4 of 7, portfolio grid', label: 'Photography portfolio build progress', size: 'sm' }), h.button('Open job', { size: 'sm', attrs: 'data-cx="jobs"' }))) +
+        ai('9:31 AM', P('Step 3 is done. Builder wrote the service copy and grouped the first 23 selects into these collections:') +
+          table([['Collection'], ['Focus'], ['Selects', 1]], [
+            { c: ['Portraits', 'Individuals and personal stories', '8'], ai: 'Portrait collection\n8 photographs selected for the portfolio.', kind: 'note' },
+            { c: ['Brand stories', 'Products, people and spaces', '6'], ai: 'Brand stories collection\n6 photographs selected for the portfolio.', kind: 'note' },
+            { c: ['Events', 'Candid moments and atmosphere', '9'], ai: 'Events collection\n9 photographs selected for the portfolio.', kind: 'note' }
+          ], { foot: `<span>3 collections</span><b class="num">23 selects</b>` })) +
         me('9:40 AM', 'Make the grid 3 columns on desktop and 2 on mobile.') +
-        ai('9:41 AM', P('Done in ProductGrid.tsx. Builder is on step 4 now.') +
-          code('src/components/ProductGrid.tsx', [[' ', 'export function ProductGrid({ prints }: Props) {'], [' ', '  return ('], ['-', '    <div className="grid grid-cols-2 gap-6">'], ['+', '    <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 lg:gap-6">'], [' ', '      {prints.map((p) => ('], [' ', '        <PrintCard key={p.slug} print={p} />'], [' ', '      ))}']],
-            'ProductGrid.tsx change\nGrid goes from 2 columns to 2 on mobile and 3 on desktop, with a tighter gap on mobile.')) +
-        ai('9:46 AM', P('You’ll get a preview link after step 5, the checkout embed. I’ll ping you here and on your phone.'))
+        ai('9:41 AM', P('Done in PortfolioGrid.tsx. Builder is on step 4 now.') +
+          code('src/components/PortfolioGrid.tsx', [[' ', 'export function PortfolioGrid({ photos }: Props) {'], [' ', '  return ('], ['-', '    <div className="grid grid-cols-2 gap-6">'], ['+', '    <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 lg:gap-6">'], [' ', '      {photos.map((photo) => ('], [' ', '        <PhotoCard key={photo.slug} photo={photo} />'], [' ', '      ))}']],
+            'PortfolioGrid.tsx change\nGrid goes from 2 columns to 2 on mobile and 3 on desktop, with a tighter gap on mobile.')) +
+        ai('9:46 AM', P('You’ll get a preview link after step 5, the client booking form. I’ll post it here for your review.'))
     },
     'chat-intern': {
       title: 'Internship research', sub: 'Today from 9:29 AM. Recruiter is searching in Codex.',
@@ -808,6 +758,9 @@
     }
   };
 
+  /* the composer's menus are the Helios panel's own lists (shell/30-panel.js sets H.MODELS and H.EFFORTS) */
+  const CX_MODELS = H.MODELS, CX_EFFORTS = H.EFFORTS;
+
   function chatView(id) {
     const c = CHATS[id];
     return {
@@ -816,8 +769,10 @@
           h.pageHead(esc(c.title), c.sub, h.button('Save to vault', { icon: 'archive', attrs: 'data-cx="save"' })) +
           `<div class="cx-log" role="log" aria-label="${esc(c.title)}">${c.body()}<div class="cx-new"></div></div>` +
           `<div class="cx-dock"><div class="composer cx-composer"><label class="sr-only" for="cx-in">Reply in ${esc(c.title)}</label><textarea id="cx-in" rows="2" placeholder="Reply in ${esc(c.title)}"></textarea>` +
-            `<div class="comp-foot"><button class="comp-chip" type="button" aria-label="Model: Auto" data-tip="Model">Auto${ic('chevron-down')}</button><span class="spacer"></span>` +
-            `<button class="round-btn" type="button" aria-label="Attach context" data-tip="Attach">${ic('attach')}</button>` +
+            /* same foot as the Helios panel's composer: + on the left; model, effort, mic and send on the right */
+            `<div class="comp-foot"><button class="round-btn" type="button" aria-label="Attach context" data-tip="Attach a file or this page" data-cx="attach">${ic('plus')}</button><span class="spacer"></span>` +
+            `<button class="comp-chip" type="button" aria-haspopup="menu" aria-label="Model: ${S.cxModel || 'Auto'}" data-cx="model"><span>${S.cxModel || 'Auto'}</span>${ic('chevron-down')}</button>` +
+            `<button class="comp-chip eff" type="button" aria-haspopup="menu" aria-label="Effort: ${S.cxEffort || 'Medium'}" data-tip="How hard Helios thinks" data-cx="effort">${S.cxEffort || 'Medium'}</button>` +
             `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button>` +
             `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button></div></div>` +
             `<p class="cx-hint">Type <span class="kbd">/</span> for skills, <span class="kbd">@</span> for context</p></div>` +
@@ -857,6 +812,14 @@
           if (!b) return;
           const act = b.dataset.cx;
           if (act === 'send') send();
+          else if (act === 'model' || act === 'effort') {
+            const list = act === 'model' ? CX_MODELS : CX_EFFORTS, key = act === 'model' ? 'cxModel' : 'cxEffort', cur = S[key] || (act === 'model' ? 'Auto' : 'Medium');
+            H.popMenu && H.popMenu(b, list.map(([label, sub]) => ({ label, sub, checked: label === cur })), (it) => {
+              S[key] = it.label; b.setAttribute('aria-label', (act === 'model' ? 'Model: ' : 'Effort: ') + it.label);
+              (b.querySelector('span') || b).textContent = it.label;
+            });
+          }
+          else if (act === 'attach') H.popMenu && H.popMenu(b, [{ label: 'This chat: ' + c.title, sub: 'The whole transcript', icon: 'note' }, { label: 'A file', sub: 'From the Mac Studio', icon: 'attach' }], () => ta.focus());
           else if (act === 'mic') {
             const on = b.getAttribute('aria-pressed') !== 'true';
             b.setAttribute('aria-pressed', String(on)); H.orb.listen(on);
@@ -886,7 +849,7 @@
   }
 
   H.addViews('command', {
-    overview, jobs, tools, models, knowledge,
+    overview, jobs, system, models, knowledge,
     'chat-print': chatView('chat-print'),
     'chat-intern': chatView('chat-intern'),
     'chat-tri': chatView('chat-tri')

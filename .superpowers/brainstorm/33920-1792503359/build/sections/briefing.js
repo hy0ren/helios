@@ -4,6 +4,13 @@
   const H = window.Helios, h = H.h, esc = h.esc, ai = h.ai;
   const S = () => H.state.briefing || (H.state.briefing = { sent: {}, open: null, handed: false, supp: {} });
 
+  /* Calendar page (sections/calendar.js) sits right after Today. Section scripts run before Helios.start() builds the tree,
+     so adding the node here is enough for the tree, routing (#/briefing/calendar) and findPage. */
+  const brief = H.sections.find(s => s.id === 'briefing');
+  if (brief && !brief.tree.some(n => n.id === 'calendar')) {
+    brief.tree.splice(brief.tree.findIndex(n => n.id === 'today') + 1, 0, { id: 'calendar', label: 'Calendar', icon: 'calendar' });
+  }
+
   /* ---------- day ruler: one line from 6:00 to 24:00, events hang below it ---------- */
   const R0 = 6 * 60, R1 = 24 * 60;
   const pos = m => +(((m - R0) / (R1 - R0)) * 100).toFixed(2);
@@ -210,7 +217,7 @@
         <div tabindex="0"${ai('Easy pace\n9:12 a mile this week, 6 seconds faster than last week.', 'metric')}>${h.stat('9:12', 'Easy pace a mile', '6 sec faster than last week')}</div>
       </div></div><p class="br-legend"><i class="act"></i>Run<i class="plan"></i>Planned</p>`, { status: 'ok' });
 
-    const cats = [['Groceries', 86, 90], ['Dining out', 74, 60], ['Print shop supplies', 76, 100], ['Fun', 45, 60], ['Running gear', 39, 40], ['Transport', 22, 40]];
+    const cats = [['Groceries', 86, 90], ['Dining out', 74, 60], ['VYCE / Solace samples', 76, 100], ['Fun', 45, 60], ['Running gear', 39, 40], ['Transport', 22, 40]];
     const spending = h.panel('Spending', '$342 of $390', `<div class="br-spend">${cats.map(([n, s, p]) => {
       const over = s > p, w = Math.min(s / p, 1.5) / 1.5 * 100;
       return `<div class="br-sp" tabindex="0"${ai(`${n}\n$${s} spent of a $${p} weekly plan${over ? `, $${s - p} over` : ''}.`, 'metric')}>
@@ -228,7 +235,7 @@
 
     const wl = (cls, list) => `<ul class="br-wl">${list.map(([t, d]) => `<li tabindex="0"${ai(`${t}\n${d}`, 'note')}><span class="dot ${cls}" aria-hidden="true"></span><span><b>${t}</b><span>${d}</span></span></li>`).join('')}</ul>`;
     const wins = h.panel('Wins and misses', '4 wins, 3 misses', `<div class="br-wm">
-      <div><h4>Wins</h4>${wl('ok', [['18-mile long run', 'Your longest yet, at 8:49 a mile.'], ['Methods section sent', 'Dr. Reyes has it ahead of the Nov 15 draft.'], ['Print shop: 7 orders, $196', 'Two repeat buyers.'], ['$400 saved', 'Savings for 2026 at $11,920 of $15,000.']])}</div>
+      <div><h4>Wins</h4>${wl('ok', [['18-mile long run', 'Your longest yet, at 8:49 a mile.'], ['Methods section sent', 'Dr. Reyes has it ahead of the Nov 15 draft.'], ['Photography: 23 portfolio selects', 'Portrait, brand and event collections shortlisted.'], ['$400 saved', 'Savings for 2026 at $11,920 of $15,000.']])}</div>
       <div><h4>Misses</h4>${wl('warn', [['In bed by 11:15 PM on 4 of 7 nights', 'Wednesday ran to 12:50 AM after lab work.'], ['Tempo run cut short', '7 of 8 miles on Wednesday.'], ['Dining $14 over plan', 'Two takeout nights during lab crunch.']])}</div>
     </div>`, { status: 'none' });
 
@@ -258,7 +265,7 @@
       ['Run 1,500 miles', '1,212 mi run', 1212 / 1500],
       ['Save and invest $15,000', '$11,920 put away across accounts', 11920 / 15000],
       ['Max the Roth IRA', '$4,200 of $7,000', 4200 / 7000, '$2,800 left; $467 a month gets you there by Apr 15'],
-      ['Print shop: $5,000 in sales', '$3,420 so far', 3420 / 5000],
+      ['Photography: publish the portfolio', '3 of 7 build stages complete', 3 / 7],
       ['Read 20 books', '14 read', 14 / 20],
       ['In bed by 11:15 PM on 200 nights', '151 nights', 151 / 200]
     ];
@@ -310,11 +317,11 @@
 
     const hl = h.panel('Highlights so far', '', `<div class="br-hl">${[
       ['Apr', 'Half marathon PR, 1:41:20', 'note'], ['Jun', 'Two years with Alex', 'note'], ['Aug', 'Finished the summer internship', 'job'],
-      ['Jul', 'Started building Helios', 'project'], ['Aug', 'Print shop hit 50 orders', 'project'], ['Oct', 'Longest run yet, 18 mi', 'note']
+      ['Jul', 'Started building Helios', 'project'], ['Aug', 'VYCE / Solace: first capsule planned', 'project'], ['Oct', 'Longest run yet, 18 mi', 'note']
     ].sort((a, b) => MON.indexOf(a[0]) - MON.indexOf(b[0])).map(([m, t, k]) => `<div class="ev" tabindex="0"${ai(`${t}\n${m} 2026.`, k)}><time>${m}</time><div class="t">${t}</div></div>`).join('')}</div>`, { status: 'none' });
 
     return h.pageHead('2026 so far',
-      `Day ${DOY} of 365. Miles and savings are on pace; the Roth, the print shop, reading and bedtime are behind.`,
+      `Day ${DOY} of 365. Miles and savings are on pace; the Roth, the photography portfolio, reading and bedtime are behind.`,
       h.button('Ask Helios to plan the rest of 2026', { variant: 'ai', icon: 'reticle', attrs: 'data-act="ask" data-q="Plan the rest of 2026 so I catch up on the goals that are behind"' })) +
       yline + `<div class="br-pair wide">${marathon}${intern}</div>` + `<div class="br-pair wide">${matrix}${hl}</div>`;
   }

@@ -8,7 +8,7 @@ Your files are `sections/<unit>.css` and `sections/<unit>.js`. Never edit `shell
 
 **Feel.** It should read as a glass-cockpit display, flat and very dark, with high contrast, confident type and data first. One bold element per screen at most. On Command center > Overview that element is the orb. Everything else stays quiet.
 
-**Never.** Gradients (only the orb renderer has them), glow, neon, drop shadows on displays, blur or glass, tinted capsule badges, gradient pill buttons, sparkle icons, chat bubbles, chamfered or square-cut corners, hard brutalist boxes, scanlines, glitch, decorative grids, fake coordinates, monospace data labels, ALL CAPS or tracked-out eyebrows, "→" on buttons, middle-dot meta strings (`A · B`), lorem ipsum, or any name for the assistant other than Helios.
+**Never.** Gradients (only the orb renderer has them), glow, neon, drop shadows on displays, blur or glass, tinted capsule badges, gradient pill buttons, sparkle icons, chat bubbles, chamfered corners, hard brutalist boxes (heavy outlines, thick borders), scanlines, glitch, decorative grids, fake coordinates, monospace data labels, ALL CAPS or tracked-out eyebrows, "→" on buttons, middle-dot meta strings (`A · B`), lorem ipsum, or any name for the assistant other than Helios.
 
 ### Colour means something
 
@@ -41,22 +41,35 @@ Use only two families. **Barlow** (400/500/600, `--ui`) sets all UI text. **Barl
 
 | Size | Role | Class or helper |
 |---|---|---|
-| 34px/600 | Page title or greeting, clock | `h.pageHead` h1, `.t-2xl` |
-| 24px/600 num | Primary readout (job %, counters) | `h.stat`, `.t-xl`, `.pl .pct` |
-| 18px | Status line under the title, live caption, event times, market values, gauge values | `.page-head .sub`, `.t-lg`, `.ev time`, `.mk .n b` |
-| 15px | Body and rows | default, `.t-md`, `.t-body` (68ch max) |
-| 14px/600 | Display titles. Keep them small so values carry the hierarchy | `.mfd-head h3`, `.t-title` |
-| 13px | Meta, readouts, buttons (600) | `.t-sm`, `.t-meta`, `.ro`, `.btn` |
-| 12px | Units, instrument labels, timestamps | `.t-xs` |
+| 32px/600 | Command center greeting, clock (30px at 1360 or less) | Overview h1, `.t-2xl` (`--t-2xl`) |
+| 22px/600 | Page title (20px at 1360 or less) | `h.pageHead` h1 (`--t-h1`) |
+| 24px/600 num | Primary readout (job %, counters); `.stat.lg` is 28px. Big figures stay 24 to 28px | `h.stat`, `.t-xl`, `.pl .pct` |
+| 15px | Live caption, event times, market values, gauge values, dialog titles | `.t-lg`, `.ev time`, `.mk .n b` |
+| 13px | Body, rows, tree rows, menu items, status line under the title, display titles (600) | default, `.t-md`, `.t-body` (68ch max), `.page-head .sub`, `.mfd-head h3`, `.t-title` |
+| 12px | Dense text: meta, row meta, buttons (600), chips, seg | `.t-sm`, `.t-meta`, `.btn` |
+| 11px | Readouts, units, instrument labels, timestamps, table headers, tree group heads | `.t-xs`, `.ro` |
+
+The scale was tightened on Oct 23 (about 15 to 20% smaller than before). Don't size section text above these roles; a hard-coded 15px body or 34px title in a section is a bug.
 
 Names, times and short phrases that must not split get `.nw` (`<span class="nw">Dr. Ana Reyes</span>`). `--ink-3` is for labels and placeholders, never body copy.
 
 ### Shape, surface and line
 
-- **Radii**: controls 8px (`--r-ctl`); displays, menus, dialogs and mini chat 12px (`--r-display`); dots, avatars and the mic are fully round. Nothing is square-cut.
+- **Corners by role.** Not everything is rounded. Pick the radius from what the thing is:
+
+| Role | Radius | Token | Examples |
+|---|---|---|---|
+| Sharp | 0 to 2px | `--r-sharp` 2px, `--r-display` 2px | `.mfd` displays and instrument panels, tables, readouts, meters, `.prog` bars, `.strip` segments, gauges, chart wells, `.task-card`, `.pill.tag` |
+| Small | 4 to 6px | `--r-ctl` 5px | Buttons, inputs, chips, `.seg` (6px outer, 4px inner), tabs, menu items, row and tree hovers, rail buttons, tooltips, keycaps and checkboxes (3px) |
+| Medium | 10 to 12px | `--r-float` 10px | Floating layers: menus, submenus, mini chat, dialogs, toasts, the narrow tree popover, and the composer |
+| Round | full | `50%`, `--r-pill` | Only the orb, avatars, dots and the mic |
+
+  Never chamfer or cut corners, and never use a radius larger than 12px.
 - **Surfaces**: `--void` canvas, then `.mfd` displays on `--display`, then `--raised` for selected rows, secondary buttons and menus. Don't nest displays. Inside a display, separate rows with 1px `--line` dividers, never with cards.
-- **Lines**: 1px borders and dividers. Primary data strokes (gauge fill, progress) are 3–6px with round caps. Instrument ticks are 0.8–1.4px in `--tick` or `--tick-hi`.
+- **Lines**: 1px borders and dividers. Primary data strokes (gauge fill, progress) are 3–6px with square ends (sharp corners, like the meters they belong to). Instrument ticks are 0.8–1.4px in `--tick` or `--tick-hi`.
 - **Shadow**: only floating layers (menus, mini chat, dialogs, toasts) carry `--shadow-float`.
+- **Motion**: use `--motion-fast` (160ms) for controls, `--motion-ui` (220ms) for small surfaces, and `--motion-panel` (320ms) for columns, with `--ease-out`. Keep movement small and animate explicit properties. `shell/90-motion.css` applies these across all sections.
+- **JavaScript motion**: `Helios.motion.enter(el)`, `animate(el, keyframes, options)`, and `exit(el, onFinish)` cancel an interrupted animation on the same element and honor the current reduced-motion preference. `disclosure(el, open)` handles reversible height changes; dialogs use `dialog(el)` automatically. Update content immediately; never delay an action to wait for its entrance animation.
 
 ### Precision-instrument seasoning: where and how much
 
@@ -94,9 +107,9 @@ The shell renders your view inside `#main-scroll` (an inline-size container name
 
 Here `root` is the page id before `:` with every run of non-alphanumerics turned into `-`: `social:Friendship` becomes `view-social`, `p-clothing` becomes `view-p-clothing`, and `day-1019` becomes `view-day-1019`.
 
-**Every selector in your CSS starts with `.sec-<id>` or `.view-<root>`.** To be safe, use both: `.sec-command.view-overview .clock {…}`. Never restyle a shell class globally. Scoped overrides are fine (`.sec-agents .mfd {…}`). For responsive layout inside the canvas, prefer `@container main (max-width: …px)` over media queries. The canvas is about 936px wide at 1440 and 824px at 1280 with the panel open, and 1200px or more with it hidden.
+**Every selector in your CSS starts with `.sec-<id>` or `.view-<root>`.** To be safe, use both: `.sec-command.view-overview .clock {…}`. Never restyle a shell class globally. Scoped overrides are fine (`.sec-agents .mfd {…}`). For responsive layout inside the canvas, prefer `@container main (max-width: …px)` over media queries. The canvas is about 852px wide at 1440 and 732px at 1280 with the panel open, and 1200px or more with it hidden.
 
-Start a page with `h.pageHead(title, statusLine, actions)`. Then lay out displays with `.cols`, `.stack` or your own scoped grid. `.page` already pads 22px 24px (16px at 1360 or less).
+Start a page with `h.pageHead(title, statusLine, actions)`. Then lay out displays with `.cols`, `.stack` or your own scoped grid. `.page` already pads 18px 20px (14px 16px at 1360 or less).
 
 ## 3. Component reference (shared CSS classes)
 
@@ -158,36 +171,36 @@ Start a page with `h.pageHead(title, statusLine, actions)`. Then lay out display
 <button class="btn btn-ghost" type="button">Cancel</button>
 <button class="btn btn-danger" type="button">Remove</button>
 <button class="btn btn-icon" type="button" aria-label="More">${Helios.icon('more')}</button>
-<!-- sizes: .sm (28px), default 32px, .lg (40px) -->
+<!-- sizes: .sm (24px), default 28px, .lg (32px) -->
 <div class="seg" role="group"><button type="button" aria-pressed="true">Week</button><button type="button" aria-pressed="false">Month</button></div>
 <div class="chips"><button class="chip" type="button" aria-pressed="true">All <span class="count">12</span></button></div>
 <label class="field"><span>Name</span><input class="input" placeholder="Travel, Reading"><span class="hint">Optional.</span></label>
 <span class="kbd">⌘</span><span class="kbd">K</span>
 ```
 
-Heights line up: `.btn.sm` and the tab strip are 28px, `.btn`, `.chip` and `.seg` (outer) are 32px, `.input` is 36px and `.btn.lg` 40px. Buttons nudge down 1px while pressed; disabled controls dim to 45% and ignore hover. The shell does not toggle `aria-pressed` on `.seg` or `.chip` buttons. Do that in your `mount`. `.field .error` is a 13px stop-coloured message. `textarea.input` grows from 76px.
+Heights line up: `.btn.sm` and panel tabs are 24px, `.btn`, `.seg` (outer) and icon buttons are 28px, `.chip` is 26px, `.input` is 30px and `.btn.lg` 32px. List rows are 34px, tree rows 28px (26px for nested pages), menu items 28px and table rows 32px. Buttons nudge down 1px while pressed; disabled controls dim to 45% and ignore hover. The shell does not toggle `aria-pressed` on `.seg` or `.chip` buttons. Do that in your `mount`. `.field .error` is a 12px stop-coloured message. `textarea.input` grows from 64px.
 
 ### Status, people, inline entities
 
 - `.dot`: a 7px dot. Tones are `.ok`/`.go` (green), `.run`/`.live` (arc), `.need` (ember), `.warn`/`.bad` (stop) and `.off` (hollow).
-- `.pill`: a dot plus a word, with no fill. Tones are none (nominal, green), `.run`, `.need`, `.done`, `.block`/`.warn`, `.sched` (hollow, dim) and `.tag` (an outlined 22px label for categories like "Pace Club", with no dot).
-- `.avatar`: a 28px outlined circle with initials. `.avatar.ember` and `.avatar.arc` tint it; `.avatar.xs` is 18px and `.avatar.lg` is 40px.
+- `.pill`: a dot plus a word, with no fill. Tones are none (nominal, green), `.run`, `.need`, `.done`, `.block`/`.warn`, `.sched` (hollow, dim) and `.tag` (an outlined 20px label with sharp corners for categories like "Pace Club", with no dot).
+- `.avatar`: a 26px outlined circle with initials. `.avatar.ember` and `.avatar.arc` tint it; `.avatar.xs` is 18px and `.avatar.lg` is 36px.
 - `.token`: an inline entity that reads as underlined text and is right-clickable.
 
 ### Instruments
 
-- `.pl`: a progress line holding `.prog` (a 6px track; `i` is the arc fill, `.ticks > b` are step ticks), then `.pct` (24px arc-hi) and `.pmeta`. `.pl.sm` makes `.pct` 18px.
+- `.pl`: a progress line holding `.prog` (a 5px square-ended track; `i` is the arc fill, `.ticks > b` are step ticks), then `.pct` (24px arc-hi) and `.pmeta`. `.pl.sm` makes `.pct` 18px.
 - `.gauge`: a 270° capacity gauge with `svg`, then `.v` (value, with `small` for the unit) and `.l` (label).
-- `.strip > i`: 14px segments. `.w` is working (arc), `.q` is waiting on you (ember), `.x` is failed (stop) and a bare `i` is idle (outlined).
+- `.strip > i`: 12px segments. `.w` is working (arc), `.q` is waiting on you (ember), `.x` is failed (stop) and a bare `i` is idle (outlined).
 - `svg.spark`: a sparkline.
 
 Build all of these with the helpers in section 4, not by hand.
 
 ### Readouts, empty states, layout, transcript
 
-- `.stat` holds `.stat-value` (24px num), `.stat-label` and `.stat-sub`. `.stat.run` and `.stat.need` colour the value; `.stat.lg` makes it 34px.
+- `.stat` holds `.stat-value` (24px num), `.stat-label` and `.stat-sub`. `.stat.run` and `.stat.need` colour the value; `.stat.lg` makes it 28px.
 - `.empty` holds a `p` (direction) and `.acts` (buttons).
-- `.stack` is a flex column with `--gap`. `.hstack` is a centred row with a 12px gap. `.deck` is a grid with `--gap` and no columns, so set `grid-template-columns` in your scoped CSS. `.cols.cols-2|3|4` is an equal-column grid (use both classes). 3 and 4 columns become 2 when the canvas is 760px or narrower, and everything becomes 1 at 560px or narrower. `.span-2` and `.span-all` span columns.
+- `.stack` is a flex column with `--gap`. `.hstack` is a centred row with a 10px gap. `.deck` is a grid with `--gap` and no columns, so set `grid-template-columns` in your scoped CSS. `.cols.cols-2|3|4` is an equal-column grid (use both classes). 3 and 4 columns become 2 when the canvas is 760px or narrower, and everything becomes 1 at 560px or narrower. `.span-2` and `.span-all` span columns.
 - Text helpers: `.t-2xl .t-xl .t-lg .t-md .t-sm .t-xs .t-title .t-body .t-meta .num .muted .faint .ember .arc .up .down .nw .cents`, plus `.delta.up|down|flat` and `code`.
 - Composer context: an attached item shows as a full-width chip above the composer text (`#hp-ctx`), never squeezed into the button row.
 - Transcript (any conversation on a page): a `.day` divider, then `.entry.ai` or `.entry.me`, each holding `.who` (`<b>Helios</b><span>9:41 AM</span>`) and `p`. Use `ul > li > b` for counted lists and `.acts` for secondary buttons. `.task-card` is a job card inside a transcript, holding `.tc-title`, `.tc-meta` and `h.progress(…, {size:'sm'})`. Never use bubbles.
@@ -202,14 +215,14 @@ Pass any text that did not come from you through `h.esc`. Every helper below is 
 | `esc(str)` | HTML-escaped string |
 | `ai(desc, kind?, actions?)` | Attribute string with a leading space: ` data-ai="…" data-ai-kind="…" data-ai-actions="A\|B"` (`actions` may be an array). Returns `''` when `desc` is empty |
 | `icon(name, cls?)` | `<svg class="ic [cls]">`. 18px, stroke 1.5, `currentColor`. Size classes are `s14`, `s16` and `s20` |
-| `pageHead(title, sub?, actionsHtml?)` | `<header class="page-head">` with an h1 (34px; 30px at 1360 or less), `p.sub` (18px status line, balanced, 62ch max) and `.actions` on the right. `title` is not escaped |
+| `pageHead(title, sub?, actionsHtml?)` | `<header class="page-head">` with an h1 (22px; 20px at 1360 or less; the Command center greeting is 32px), `p.sub` (13px status line, balanced, 62ch max) and `.actions` on the right. `title` is not escaped |
 | `panel(title, meta?, bodyHtml?, opts?)` | `<section class="mfd" data-s="ok">` with `.mfd-head` (`h3` plus `.ro` meta) and the body. opts: `status` (`ok` default, `run`, `you` (adds `.attn` and an ember readout), `warn`, `off`, `none`); `head` (HTML in `.mfd-actions`); `foot` (HTML in `.mfd-foot`); `bare`; `cls`; `id`; `ai`, `kind` and `actions` (makes the display itself right-clickable and focusable). The head is omitted when title, meta and head are all empty |
-| `button(label, opts?)` | `<button type="button" class="btn …">`. variant: `quiet` or `secondary` (default), `primary`, `ai` or `arc` (ember outline), `ghost`, `danger`, `icon` (32px square; add `aria-label` via attrs). Other opts: `size` (`sm` or `lg`), `icon` (name, drawn before the label), `glyph` (small ember ring mark), `attrs` (raw attribute string, e.g. `'data-act="send" aria-label="…"'`), `cls` |
+| `button(label, opts?)` | `<button type="button" class="btn …">`. variant: `quiet` or `secondary` (default), `primary`, `ai` or `arc` (ember outline), `ghost`, `danger`, `icon` (28px square; add `aria-label` via attrs). Other opts: `size` (`sm` or `lg`), `icon` (name, drawn before the label), `glyph` (small ember ring mark), `attrs` (raw attribute string, e.g. `'data-act="send" aria-label="…"'`), `cls` |
 | `pill(text, tone?)` | `<span class="pill [tone]">`, a dot plus a word. tone: none, `run`, `need`, `done`, `block`, `warn`, `sched`, `tag` |
 | `avatar(initials, tone?, size?)` | `<span class="avatar">`, `aria-hidden`. tone `ember` or `arc`; size `xs` or `lg` |
 | `token(label, {ai, kind, attrs}?)` | `<span class="token" tabindex="0" role="button" data-ai>`. `ai` defaults to the label |
 | `spark(seed, up=true, w=56, h=22)` | `<svg class="spark">` with a deterministic series for `seed` (number or string), a dashed baseline at the start value, and the end point above or below it as `up` says, with a green or red end dot |
-| `progress(pct, {steps, meta, label, size}?)` | `.pl`: the 6px arc bar with one tick per step (`steps`, else every 10%), a 24px `pct%` and an optional `.pmeta` line. `label` sets the `aria-label` on `role="progressbar"`. `size:'sm'` gives an 18px pct |
+| `progress(pct, {steps, meta, label, size}?)` | `.pl`: the 5px arc bar with one tick per step (`steps`, else every 10%), a 24px `pct%` and an optional `.pmeta` line. `label` sets the `aria-label` on `role="progressbar"`. `size:'sm'` gives an 18px pct |
 | `gauge(frac, value, unit?, label?, attrs?)` | `.gauge`: a 270° arc (fill to `frac` 0..1, ticks every 5%, majors at 0/50/100, redline 90–100%, white needle), the value over the unit, and the label. Add `role="meter" aria-label aria-valuenow…` via `attrs` |
 | `strip({w, q, x, n})` | `.strip`, `aria-hidden`: `w` working, `q` waiting on you, `x` failed, `n` idle segments. Always pair it with readable counts (`h.stat`) |
 | `checklist([[text, done, aiDesc?], …])` | `.checklist` of `label.check` rows with real checkboxes (arc when checked; done text dims and strikes through). Each row is right-clickable (`data-ai` defaults to "Task: text") |
@@ -243,13 +256,13 @@ Pass any text that did not come from you through `h.esc`. Every helper below is 
 | `Helios.icon(name, cls?)`, `Helios.icons[name]` | Inline SVG strings |
 | `Helios.dialogs` | `addSection()`, `addPillar()`, `addProject()` (the shell's own dialogs) |
 
-**Icons** (24px grid, 1.5 stroke, round caps): `command briefing pillars projects agents building flag plus chevron-right chevron-left chevron-down chevron-up x send arrow-up arrow-down mic reticle lines help folder folder-plus note eye search panel-right sidebar maximize minimize copy check external pause play message user users mail calendar card chart clock pin location settings more heart wallet activity book cpu database globe warning info refresh filter grip grid sun moon briefcase tools shirt video map archive plane home camera link pen attach bolt history trash dot`. `sparkle` is an alias that draws the reticle, and unknown names draw `dot`. Reserve `reticle` for "ask Helios" affordances.
+**Icons** (24px grid, 1.5 stroke, round caps): `command briefing pillars projects agents building flag plus chevron-right chevron-left chevron-down chevron-up x send arrow-up arrow-down mic reticle lines help folder folder-plus note eye search panel-right sidebar maximize minimize copy check external pause play message user users mail calendar card chart clock pin location settings more heart wallet activity book cpu database globe warning info refresh filter grip grid sun moon briefcase tools shirt video map archive plane home camera link pen attach bolt history trash dot plug puzzle terminal bell studio download`. `sparkle` is an alias that draws the reticle, and unknown names draw `dot`. Reserve `reticle` for "ask Helios" affordances.
 
 ## 5a. Helios panel chat tabs
 
-The panel holds several conversations, like browser or Cursor agent tabs. A 38px strip sits under the panel header:
+The panel holds several conversations, like browser or Cursor agent tabs. A 34px strip sits under the panel header:
 
-- Each tab is 28px tall with an 8px radius: an optional 6px status dot, the title (ellipsized, full title in its tooltip) and a close button. The selected tab gets `--raised` and always shows its close button; other tabs show it on hover. Middle-click also closes.
+- Each tab is 24px tall with a 5px radius: an optional 6px status dot, the title (ellipsized, full title in its tooltip) and a close button. The selected tab gets `--raised` and always shows its close button; other tabs show it on hover. Middle-click also closes.
 - The dot follows the status colours: **arc** while Helios is answering in that tab, **ember** when a reply landed in a tab you are not looking at (it clears when you open the tab). No dot means nothing new.
 - When the tabs don't fit, the strip scrolls sideways (the wheel works), the hidden edge fades, and an "All chats" chevron appears with a menu of every tab. The chevron carries an arc or ember dot when a tab scrolled out of view is busy or has a new reply.
 - `+` opens a new chat. A new chat is named after the first thing you ask in it.
@@ -264,15 +277,23 @@ The panel holds several conversations, like browser or Cursor agent tabs. A 38px
 | `Helios.panel.tabs.select(id)`, `close(id)` | Select or close a tab. Both return `false` for an unknown id |
 | `Helios.panel.tabs.next()`, `prev()` | Cycle through tabs |
 
+**Header, messages and composer**
+
+- **Context meter**: in the header row, left of Recent chats, a 36×3px sharp bar plus "Context 31%" (11px, the figure in `--num`). It belongs to the selected tab: a fixed base of 23% (instructions and vault memory) plus the thread's length, so it rises as messages stream in. The bar is arc, and ember at 80% or more. Seeded Today reads 31%.
+- **Message actions**: every Helios entry the panel writes carries four 20px icon buttons in its `.who` row, beside the time (the time uses `--num` tabular figures, not monospace): Copy (copies the text, toast "Copied message"), Branch (opens "Branch of <tab>" right after the source tab, seeded with the thread up to and including that message, toast "Branched to a new tab"), Pin to vault (toast "Pinned to Helios/Pinned") and Read aloud (the orb talks for the message's length). They are invisible until the entry is hovered or holds focus. Entries that sections or mini chats build by hand don't get them.
+- **Quick commands**: a row of 24px chips with 5px corners between the thread and the composer: Brief me, Status, Agents, Calendar, Draft. A chip sends its prompt in the current tab; `Helios.compose` has a reply for each (Status is a systems and jobs summary, Calendar lists today's three events, and Draft on its own drafts the reply to Chris Novak). The row scrolls sideways if the panel is narrow.
+- **Composer foot**, Codex style: "+" (attach a file or this page) on the left; on the right the model chip "Auto ⌄", the dimmer effort label "Medium" (a menu of Low, Medium and High), the mic and send.
+
 `#hp-thread` is always the visible tab's thread, so a section that appends its own `.entry.me` to `#hp-thread` writes into the current tab. `Helios.say()` streams into the current tab too. The mini chat's "Open in Helios panel" button calls `Helios.panel.ask` with the item's label, so the conversation continues in a tab named after the item.
 
 ## 5b. Floating layers the shell owns
 
-- **Assist menu and lock-on**: see section 6. Menus are `--raised` with a `--line-2` border, `--shadow-float`, 12px radius and 34px items (46px when they carry a sub line). A radio item that is selected shows a small ember dot on the right.
-- **Mini chat** (`Helios.openMiniChat`): a 360×460 window with a 46px draggable header (ember dot, the item name, Pin, Open in Helios panel, Close), a one-line Context row, the transcript and a compact composer. Up to a few can be open; the oldest unpinned one closes first. A dashed ember tether links it to the locked item.
-- **Dialogs** (`Helios.dialogs.*`): 480px, 24px padding, a 24px title, a 15px explanation, `.field` rows and a right-aligned footer with Cancel (ghost) and one primary button named for the result ("Add pillar").
-- **Toasts** (`Helios.toast`): bottom centre over the canvas, 38px, `--raised`. The message reuses the verb ("Closed Internship research") and an optional action button ("Undo"). They last 5s, and at most 3 show at once.
+- **Assist menu and lock-on**: see section 6. Menus are `--raised` with a `--line-2` border, `--shadow-float`, 10px radius and 28px items (38px when they carry a sub line). A radio item that is selected shows a small ember dot on the right.
+- **Mini chat** (`Helios.openMiniChat`): a 340×440 window with a 10px radius and a 38px draggable header (ember dot, the item name, Pin, Open in Helios panel, Close), a one-line Context row, the transcript and a compact composer. Up to a few can be open; the oldest unpinned one closes first. A dashed ember tether links it to the locked item.
+- **Dialogs** (`Helios.dialogs.*`): 440px, 18px padding, 10px radius, a 15px title, a 13px explanation, `.field` rows and a right-aligned footer with Cancel (ghost) and one primary button named for the result ("Add pillar").
+- **Toasts** (`Helios.toast`): bottom centre over the canvas, at least 32px tall, `--raised`, 10px radius. The message reuses the verb ("Closed Internship research") and an optional action button ("Undo"). They last 5s, and at most 3 show at once.
 - **Tooltips**: any element with `data-tip="…"` gets one after a short hover or on keyboard focus. Add `data-keys="⌘ T"` to show the shortcut as keycaps. Keep tips to a few words.
+- **Icon rail and tree column** (Codex-style): a 48px rail runs the full height on the far left, under the title bar. Top to bottom: the section icons in `Helios.sections` order (Command center, Briefings, Pillars, Projects, Agent city, Connectors, Plugins, then any sections Daniel adds), each with a tooltip and its ⌘1–⌘9 keycap; a divider and the "+" that adds a section; then, pinned to the bottom, an arc sync-status button and the ember "DM" avatar, which opens a menu (Settings, Theme, Sign out, disabled). The active section gets a `--raised` fill and a 2px ember bar on the rail's left edge. Rail buttons are 32px with 5px corners. To the right sits the tree column (200px at every width above 819): a 40px head with the section name and a chevron (a menu of all sections), an Alerts bell with an ember dot and a Filter pages button that swaps the name for a field, then the tree, then the Memory and Storage gauges. ⌘B hides only the tree column; the rail stays. The old hash `#/command/tools` redirects to `#/plugins/overview`.
 - **Generic view**: any page without a registered view (including pillars, projects and sections Daniel adds) renders as a vault folder: the page head, a Notes display with an empty state that says what to add, a Folder display with the vault path and a short "Helios could start with" list.
 
 ## 6. Right-click assist: `data-ai`
@@ -326,7 +347,7 @@ So pages agree with the shell (tree badges, panel transcript, title bar):
   - 7 scheduled: Sketch, Lister, Tailor, Reader, Scribe, Herald (5:30 AM) and Triage (every 15 min).
   - Recruiter also has "Send 3 internship applications" waiting for Daniel's review.
   - The reference screen's "Scheduler", "Coach" and "12 agents" predate this canon. Use Sync, Librarian and 13.
-- **Tree badges**: Jobs "2 running"; Tool hub "3 differ"; Clothing line "2 working"; Print shop "1 working"; Career office and Helios HQ "Needs you".
+- **Tree badges**: Jobs "2 running"; Plugins Overview "3 differ"; Connection health "1 issue" (Garmin Connect needs you to sign in again); Clothing line "2 working"; Print shop "1 working"; Career office and Helios HQ "Needs you".
 - **Panel transcript**: the sample clock is **9:52 AM, Tuesday, October 20, 2026**. Herald's 5:30 AM briefing counts 2 emails needing replies, 3 events and 1 birthday this week.
 - **Mac Studio**: 171 of 256 GB memory, 1.9 of 4 TB storage, Helios General 235B loaded.
 - **Agent schedules** (Agent city owns them; other pages quote them): Scout Mondays 4:00 PM, Ledger hourly supplier checks (3 of 5 quotes back, Atlas Knit $14.20), Sketch Thu 9:00 PM (last 3 of 9 mockups), Builder on approved jobs, Lister Fri 7:00 AM (12 listings, retries Saturday's failed photo upload), Recruiter nightly 1:00 AM, Tailor 11:00 AM after your review, Reader 2:00 AM index and 6:00 AM digest, Scribe 9:00 PM (Results section), Herald 5:30 AM, Librarian round the clock (214 notes today), Sync daily 8:00 AM, Triage every 15 min. 107 runs in the last 24 hours, none failed.
@@ -335,15 +356,31 @@ So pages agree with the shell (tree badges, panel transcript, title bar):
 - **Shared state**: `Helios.state.command.mcpApproved` is the one Calendar MCP approval (Overview, Jobs, Projects and Agent city all read it). `Helios.state.command.boards` is Recruiter's live board count (12 of 40 at load).
 - **Person links**: any link with `data-person="marcus"` (also priya, jordan, sam, taylor, mom, dad, reyes, chris, elena) opens that person on their Social page.
 
+### Agent city organization
+
+Agent city shows which agents are working and organizes them around their work. A building can represent a business (Ivy West tutoring) or a shared capability (Research). Each floor is a named workspace for a task or area of work and can hold multiple agents. Its optional project or business label is independent of the building: a Research floor named "Pricing and user analytics", labeled "Ivy West", serves the Ivy West business while its agents work in Research.
+
+Choose an existing occupied or empty floor when adding an agent or moving it between buildings; creating another agent must not require another floor. Each floor provides Add agent and Edit floor controls. Keep the existing city models, cutaway rooms and status colors, with a visible tile and desk for each agent. Connections let agents share context across floors and buildings, so research can reach the business agents that use it.
+
+Local saving retains city organization across reloads: custom buildings, named floors and project labels, agent placement, building models, agent connections and pauses. Storage is browser-local; the live work and progress remain prototype data.
+
 ## 9. Layout and breakpoints the shell handles
 
 | Width | Shell behaviour |
 |---|---|
-| More than 1360 | 240px sidebar, 264px panel, 24px page padding, 16px gaps |
-| 1360 or less | 224px sidebar, 232px panel (status word hidden), 16px padding, 12px gaps, 30px page title |
+| More than 1360 | 48px icon rail plus a 200px tree column, 340px panel, 20px page padding, 12px gaps |
+| 1360 or less | 48px rail plus a 200px tree column, 300px panel (status word hidden), 16px padding, 10px gaps, 20px page title (30px greeting) |
 | 1099 or less | The panel becomes an overlay drawer (closed by default) with a scrim |
-| 819 or less | The sidebar becomes a 58px icon rail, and the tree opens as a popover |
+| 819 or less | Only the rail shows; clicking a section opens the tree column as a popover beside it |
 | 639 or less | The drawer is full width and the title bar status is hidden |
 | Height 840 or less | Displays tighten their padding |
 
 Focus is always a 2px arc outline with a 2px offset (`:focus-visible`). Don't remove it. If you build a custom control, make it a real `button` or give it `tabindex="0"`, a role and key handling.
+
+## 10. Section notes (what each newer page holds)
+
+- **Command center > Overview, orb readouts.** Two thin rings sit outside the calibrated dial. Six readouts ride the outer ring at 12, 1:30, 4:30, 6, 7:30 and 10:30 (Next event, Load, Agents, Uptime, Inbox, Memory): an 11px label over a `--num` value, each a `data-ai` metric. Under the state word sit four 8-segment sub-meters (Voice, Model, Agents, Network); Voice follows the mic level live. Segments are sharp.
+- **Command center > Studio health** (`system`). The Mac Studio's live monitor: a Mac Studio display with a ticked health ring (96) and Uptime, Chip and Fans facts; four live mini displays (GPU, Unified memory, CPU, Network), each a value plus a 48-sample waveform on a baseline; a Processes table (CPU and memory, with a sharp inline memory bar); and a Services list with status pills. One action, "Ask Helios about it".
+- **Plugins** (`plugins`, 7th in the rail). The former Tool hub. Overview is the sync matrix of instruction files, skills and MCP servers against the 5 coding tools (Claude Code, Codex, Cursor, Antigravity, OpenCode), with a side display for the selected item and a diff for copies that differ (tree badge "3 differ"). MCP servers, Skills, Tools and Instructions are filtered lists of the same data; each Coding tools page shows what the hub installs in that tool. The Calendar MCP approval is shared with Command center through `Helios.state.command`.
+- **Connectors** (`connectors`, 6th in the rail). Linked accounts lists every account in rows grouped by where the data may go (Local only, Summary to cloud, Cloud OK), each with a 28px logo tile (a one-colour brand mark or a monogram, 5px corners), what it reads, the pillars it feeds, access (`.pill.tag`), last sync and status; Shopify sits under "Not linked yet". A line after the money rows says Helios can never move money. Connection health shows the same rows by status with "Test all connections" (Garmin Connect needs a new sign-in). Recommended is a deck of displays: why, feeds, where data goes, setup and a Link button. The By pillar pages filter both lists.
+

@@ -30,7 +30,7 @@
 
 /* hero readout: one big number per display */
 .sec-pillars .wm-hero{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;padding:2px 4px 4px;margin:0 -4px;border-radius:var(--r-ctl)}
-.sec-pillars .wm-hero-v{font:500 var(--t-2xl)/1.05 var(--num);color:var(--ink);letter-spacing:-.01em;white-space:nowrap}
+.sec-pillars .wm-hero-v{font:500 var(--t-figure-lg)/1.05 var(--num);color:var(--ink);letter-spacing:-.01em;white-space:nowrap}
 .sec-pillars .wm-hero-v .cents{font-size:.6em;color:var(--ink-2)}
 .sec-pillars .wm-hero.sm .wm-hero-v{font-size:var(--t-xl);font-weight:600}
 .sec-pillars .wm-hero-d{font-size:var(--t-sm);color:var(--ink-2)}
@@ -48,7 +48,7 @@
 .sec-pillars .key.arc{background:var(--arc)}
 .sec-pillars .key.dim{background:repeating-linear-gradient(90deg,var(--ink-3) 0 4px,transparent 4px 7px)}
 .sec-pillars .wm-plot{position:relative;margin-left:44px;cursor:crosshair;border-radius:0}
-.sec-pillars .wm-plot:focus-visible{outline-offset:4px;border-radius:4px}
+.sec-pillars .wm-plot:focus-visible{outline-offset:4px;border-radius:var(--r-sharp)}
 .sec-pillars .wm-plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .sec-pillars .wm-plot polyline{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .sec-pillars .wm-plot polyline.arc{stroke:var(--arc)}
@@ -69,8 +69,8 @@
 /* ---------- column chart ---------- */
 .sec-pillars .wm-colchart{margin-top:12px}
 .sec-pillars .wm-colplot{position:relative;height:var(--h);margin-left:44px;display:flex;align-items:flex-end;gap:4px;border-bottom:1px solid var(--line-2)}
-.sec-pillars .wm-col{position:relative;z-index:1;flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center;border-radius:4px}
-.sec-pillars .wm-col i{position:relative;display:block;width:100%;max-width:22px;min-height:2px;background:var(--tick-hi);border-radius:4px 4px 0 0}
+.sec-pillars .wm-col{position:relative;z-index:1;flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center;border-radius:var(--r-ctl)}
+.sec-pillars .wm-col i{position:relative;display:block;width:100%;max-width:22px;min-height:2px;background:var(--tick-hi);border-radius:var(--r-sharp) var(--r-sharp) 0 0}
 .sec-pillars .wm-col:hover i,.sec-pillars .wm-col:focus-visible i{background:var(--arc)}
 .sec-pillars .wm-col.partial i{background:var(--arc-wash);box-shadow:inset 0 0 0 1px var(--arc)}
 .sec-pillars .wm-col.plan i{background:transparent;box-shadow:inset 0 0 0 1px var(--tick-hi)}
@@ -78,7 +78,7 @@
 .sec-pillars .wm-col b{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin-bottom:4px;font-weight:500;font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap}
 .sec-pillars .wm-colx{display:flex;gap:4px;margin:6px 0 0 44px;font-size:var(--t-xs);color:var(--ink-3)}
 .sec-pillars .wm-colx span{flex:1;text-align:center}
-.sec-pillars .wm-legend .sw{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--tick-hi)}
+.sec-pillars .wm-legend .sw{display:inline-block;width:10px;height:10px;border-radius:var(--r-sharp);background:var(--tick-hi)}
 .sec-pillars .wm-legend .sw.plan{background:transparent;box-shadow:inset 0 0 0 1px var(--tick-hi)}
 
 /* ---------- professional root: runway ---------- */
@@ -89,7 +89,7 @@
 .sec-pillars .wm-rw-m::after{content:"";position:absolute;left:-4px;bottom:-4px;width:7px;height:7px;border-radius:50%;background:var(--ink-2);box-shadow:0 0 0 2px var(--display)}
 .sec-pillars .wm-rw-m.need{border-left-color:var(--ember-line)}
 .sec-pillars .wm-rw-m.need::after{background:var(--ember)}
-.sec-pillars .wm-rw-m .lab{position:absolute;z-index:1;top:0;left:0;background:var(--display);padding:0 6px;height:20px;line-height:20px;white-space:nowrap;font-size:var(--t-sm);color:var(--ink);border-radius:6px;cursor:default}
+.sec-pillars .wm-rw-m .lab{position:absolute;z-index:1;top:0;left:0;background:var(--display);padding:0 6px;height:20px;line-height:20px;white-space:nowrap;font-size:var(--t-sm);color:var(--ink);border-radius:var(--r-ctl);cursor:default}
 .sec-pillars .wm-rw-m.right .lab{left:auto;right:0}
 .sec-pillars .wm-rw-m .lab b{font-weight:500;color:var(--ink-2);margin-right:2px}
 .sec-pillars .wm-rw-m.need .lab b{color:var(--ember-hi)}
@@ -107,7 +107,7 @@
 .sec-pillars .wm-lane:first-child{border-left:0}
 .sec-pillars .wm-lane-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 0 8px;margin-bottom:4px;border-bottom:1px solid var(--line-2);font-size:var(--t-sm);font-weight:500;color:var(--ink-2)}
 .sec-pillars .wm-lane-h b{font:600 var(--t-lg)/1 var(--num);color:var(--ink)}
-.sec-pillars .wm-app{position:relative;padding:9px 6px;margin:0 -6px;border-top:1px solid var(--line);border-radius:6px;cursor:default}
+.sec-pillars .wm-app{position:relative;padding:9px 6px;margin:0 -6px;border-top:1px solid var(--line);border-radius:var(--r-ctl);cursor:default}
 .sec-pillars .wm-lane-h+.wm-app{border-top:0}
 .sec-pillars .wm-app:hover{background:var(--hover)}
 .sec-pillars .wm-app .t{font-weight:500;color:var(--ink);line-height:1.25}
@@ -119,27 +119,27 @@
 .sec-pillars .wm-app-act{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
 .sec-pillars .wm-app-act .s{margin:0;font-size:var(--t-xs)}
 .sec-pillars .wm-trio{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:var(--gap);align-items:start}
-.sec-pillars .wm-more{display:block;width:calc(100% + 12px);margin:0 -6px;padding:0 6px;height:36px;border:0;border-top:1px solid var(--line);border-radius:6px;background:none;font:inherit;font-size:var(--t-sm);color:var(--ink-2);text-align:left;cursor:pointer}
+.sec-pillars .wm-more{display:block;width:calc(100% + 12px);margin:0 -6px;padding:0 6px;height:36px;border:0;border-top:1px solid var(--line);border-radius:var(--r-ctl);background:none;font:inherit;font-size:var(--t-sm);color:var(--ink-2);text-align:left;cursor:pointer}
 .sec-pillars .wm-more:hover{background:var(--hover);color:var(--ink)}
 .sec-pillars .wm-more:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
 .sec-pillars .row-trail .on-hover .btn{font-family:var(--ui)}
 
 /* ---------- academic ---------- */
-.sec-pillars .wm-courses td{height:52px}
+.sec-pillars .wm-courses td{height:44px}
 .sec-pillars .wm-courses .wm-sc{width:30%;min-width:140px}
 .sec-pillars .wm-scale-h{position:relative;display:block;height:14px;margin:0 8px}
 .sec-pillars .wm-scale-h span{position:absolute;top:0;transform:translateX(-50%);font-size:var(--t-xs);font-weight:400;color:var(--ink-3)}
 .sec-pillars .wm-scale-h span:first-child{transform:none}
 .sec-pillars .wm-scale-h span:last-child{transform:translateX(-100%)}
-.sec-pillars .wm-scale{position:relative;height:6px;margin:0 8px;border-radius:3px;background:var(--line)}
-.sec-pillars .wm-scale .fill{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--arc)}
+.sec-pillars .wm-scale{position:relative;height:6px;margin:0 8px;border-radius:var(--r-sharp);background:var(--line)}
+.sec-pillars .wm-scale .fill{position:absolute;inset:0 auto 0 0;border-radius:var(--r-sharp);background:var(--arc)}
 .sec-pillars .wm-scale.warn .fill{background:var(--ember)}
 .sec-pillars .wm-scale>b{position:absolute;top:-4px;width:1px;height:14px;background:var(--tick-hi)}
 .sec-pillars .wm-scale .needle{position:absolute;top:-6px;width:2px;height:18px;margin-left:-1px;border-radius:1px;background:var(--ink)}
 .sec-pillars .wm-g{font:500 var(--t-md)/1 var(--num);color:var(--ink)}
 .sec-pillars .wm-g.warn{color:var(--ember-hi)}
 .sec-pillars .wm-l{font-family:var(--num);color:var(--ink-2);width:56px}
-.sec-pillars .wm-dl{display:grid;grid-template-columns:86px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--line);border-radius:4px}
+.sec-pillars .wm-dl{display:grid;grid-template-columns:86px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--line);border-radius:var(--r-ctl)}
 .sec-pillars .wm-dl:first-of-type,.sec-pillars .mfd-head+.wm-dl{border-top:0;padding-top:2px}
 .sec-pillars .wm-dl-d{font-weight:500;font-size:var(--t-md);color:var(--ink);line-height:1.3}
 .sec-pillars .wm-dl-d.ember{color:var(--ember-hi)}
@@ -176,13 +176,13 @@
 /* ---------- financial root ---------- */
 .sec-pillars .wm-fin-top{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:var(--gap);align-items:stretch}
 .sec-pillars .wm-fin-top.rev{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
-.sec-pillars .wm-due{border-radius:4px}
+.sec-pillars .wm-due{border-radius:var(--r-ctl)}
 .sec-pillars .wm-due-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .sec-pillars .wm-due-h .t{font-weight:500}
 .sec-pillars .wm-due-h>.num{font:500 var(--t-lg)/1.1 var(--num);color:var(--ink)}
 .sec-pillars .wm-due-h>.num.up{color:var(--go)}
 .sec-pillars .wm-due .wm-acts{margin-top:8px}
-.sec-pillars .wm-accts tfoot td{height:44px;border-top:1px solid var(--line-2);font-weight:600;color:var(--ink)}
+.sec-pillars .wm-accts tfoot td{height:36px;border-top:1px solid var(--line-2);font-weight:600;color:var(--ink)}
 .sec-pillars .wm-accts tfoot td.r{font-size:var(--t-lg)}
 .sec-pillars .wm-accts td a{color:var(--ink)}
 .sec-pillars .wm-accts tr:hover td a{color:var(--arc-hi)}
@@ -190,8 +190,8 @@
 /* ---------- credit cards ---------- */
 .sec-pillars .wm-mask{font-family:var(--num);font-weight:400;color:var(--ink-3);margin-left:2px}
 .sec-pillars .wm-card{padding:2px 4px 2px;margin:0 -4px;border-radius:var(--r-ctl)}
-.sec-pillars .wm-card-main{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;min-height:104px}
-.sec-pillars .wm-bal{font:500 var(--t-2xl)/1.05 var(--num);color:var(--ink);white-space:nowrap}
+.sec-pillars .wm-card-main{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;min-height:88px}
+.sec-pillars .wm-bal{font:500 var(--t-figure-lg)/1.05 var(--num);color:var(--ink);white-space:nowrap}
 .sec-pillars .wm-bal .cents{font-size:.6em}
 .sec-pillars .wm-card-main .s{font-size:var(--t-sm);color:var(--ink-2);margin-top:6px}
 .sec-pillars .wm-card-main .s .ember{color:var(--ember-hi)}
@@ -205,11 +205,11 @@
 .sec-pillars .wm-dl2 dd span{display:block;font-size:var(--t-xs);color:var(--ink-2)}
 .sec-pillars .wm-cardsub{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--gap);align-items:start}
 .sec-pillars .wm-hbars{display:grid;gap:2px}
-.sec-pillars .wm-hb{display:grid;grid-template-columns:104px minmax(0,1fr) 76px;align-items:center;gap:12px;height:32px;padding:0 4px;margin:0 -4px;border-radius:6px}
+.sec-pillars .wm-hb{display:grid;grid-template-columns:104px minmax(0,1fr) 76px;align-items:center;gap:12px;height:32px;padding:0 4px;margin:0 -4px;border-radius:var(--r-ctl)}
 .sec-pillars .wm-hb:hover{background:var(--hover)}
 .sec-pillars .wm-hb .k{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sec-pillars .wm-hb .b{display:block;height:6px}
-.sec-pillars .wm-hb .b i{display:block;height:100%;min-width:6px;border-radius:3px;background:var(--tick-hi)}
+.sec-pillars .wm-hb .b i{display:block;height:100%;min-width:6px;border-radius:var(--r-sharp);background:var(--tick-hi)}
 .sec-pillars .wm-hb:hover .b i,.sec-pillars .wm-hb:focus-visible .b i{background:var(--arc)}
 .sec-pillars .wm-hb .v{text-align:right;font-size:var(--t-sm);color:var(--ink)}
 
@@ -223,8 +223,8 @@
 .sec-pillars .wm-flow .stat-value{font-size:var(--t-lg)}
 .sec-pillars .wm-flowbar{display:flex;gap:2px;height:8px;margin-top:10px}
 .sec-pillars .wm-flowbar i{display:block;height:100%}
-.sec-pillars .wm-flowbar .in{background:var(--go);border-radius:4px 0 0 4px}
-.sec-pillars .wm-flowbar .out{flex:1;background:var(--tick-hi);border-radius:0 4px 4px 0}
+.sec-pillars .wm-flowbar .in{background:var(--go);border-radius:var(--r-sharp) 0 0 var(--r-sharp)}
+.sec-pillars .wm-flowbar .out{flex:1;background:var(--tick-hi);border-radius:0 var(--r-sharp) var(--r-sharp) 0}
 
 /* ---------- brokerage ---------- */
 .sec-pillars .wm-perfd .wm-legend{margin:0 0 -4px 44px}
@@ -293,7 +293,7 @@
 .sec-pillars .wm-hysa-k{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 .sec-pillars .wm-cardpair .wm-card{flex:1;display:flex;flex-direction:column}
 .sec-pillars .wm-cardpair .wm-card>.wm-acts{margin-top:auto;padding-top:12px}
-.sec-pillars .wm-kpis .stat[tabindex]{border-radius:6px}
+.sec-pillars .wm-kpis .stat[tabindex]{border-radius:var(--r-ctl)}
 @container main (max-width:720px){
   .sec-pillars .wm-cardsub{grid-template-columns:minmax(0,1fr)}
 }
@@ -338,11 +338,11 @@
   .sec-pillars .wm-trio,.sec-pillars .wm-pro-grid{grid-template-columns:minmax(0,1fr)}
 }
 .sec-pillars .wm-app-act>.wm-app-m{margin-top:0}
-.sec-pillars .wm-card .wm-card-side{max-width:none;white-space:nowrap;padding:2px 4px;margin:0 -4px;border-radius:6px}
+.sec-pillars .wm-card .wm-card-side{max-width:none;white-space:nowrap;padding:2px 4px;margin:0 -4px;border-radius:var(--r-ctl)}
 
 /* ---------- read-only access model (Plaid) ---------- */
 /* page-head readout: an instrument label, not a badge */
-.sec-pillars .wm-access{display:inline-flex;align-items:center;gap:10px;min-height:40px;padding:5px 12px 5px 10px;border:1px solid var(--line-2);border-radius:var(--r-ctl);color:var(--ink-2);cursor:default;white-space:nowrap}
+.sec-pillars .wm-access{display:inline-flex;align-items:center;gap:10px;min-height:32px;padding:4px 10px 4px 8px;border:1px solid var(--line-2);border-radius:var(--r-sharp);color:var(--ink-2);cursor:default;white-space:nowrap}
 .sec-pillars .wm-access>.ic{color:var(--arc);flex:none}
 .sec-pillars .wm-access>span{display:grid;gap:1px;line-height:1.25}
 .sec-pillars .wm-access b{font-weight:600;font-size:var(--t-sm);color:var(--ink)}
@@ -370,7 +370,7 @@
 .sec-pillars .wm-tscroll{overflow-x:auto;margin:0 -4px;padding:0 4px}
 .sec-pillars .wm-hold{min-width:820px}
 .sec-pillars .wm-hold th{white-space:nowrap}
-.sec-pillars .wm-hold td{height:52px;white-space:nowrap}
+.sec-pillars .wm-hold td{height:44px;white-space:nowrap}
 .sec-pillars .wm-hold .wm-wt{width:13%}
 .sec-pillars .wm-hold .wm-wt>.wm-wbar{width:calc(100% - 42px);min-width:36px}
 .sec-pillars .wm-gl2 small{display:block;font-size:var(--t-xs);line-height:1.2;margin-top:2px}
@@ -382,7 +382,7 @@
 .sec-pillars .wm-iconpad{display:inline-block;width:32px;vertical-align:middle}
 .sec-pillars .wm-src{vertical-align:middle;color:var(--ink-2)}
 .sec-pillars .wm-src.you{color:var(--ember-hi);border-color:var(--ember-line)}
-.sec-pillars .wm-hold tfoot td{height:44px;border-top:1px solid var(--line-2);font-weight:600;color:var(--ink)}
+.sec-pillars .wm-hold tfoot td{height:36px;border-top:1px solid var(--line-2);font-weight:600;color:var(--ink)}
 
 /* edit cost basis dialog (lives in <body>, carries .sec-pillars for scoping) */
 .sec-pillars.wm-dlg{width:560px}

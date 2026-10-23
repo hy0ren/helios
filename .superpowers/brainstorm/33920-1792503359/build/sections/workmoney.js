@@ -464,24 +464,29 @@
 
   /* ---------- personal projects ---------- */
   const PROJ = [
-    { id: 'p-print', name: 'Print shop', meta: 'Etsy store of minimalist trail-map prints', k: '$640', kl: 'this month, 23 orders', st: h.pill('Active') , resume: 'Ran an Etsy store: 23 orders and $640 in October' },
-    { id: 'p-clothing', name: 'Clothing line', meta: 'Pace Club running apparel', k: 'Pre-launch', kl: 'Scout, Sketch and Ledger on it', st: h.pill('Building', 'run'), resume: 'Founding a running apparel brand, supplier quotes in progress' },
-    { id: 'p-helios', name: 'Helios', meta: 'This app, a local AI hub on the Mac Studio', k: '13', kl: 'agents, 5 working now', st: h.pill('Building', 'run'), resume: 'Built a local multi-agent assistant on a 235B model' },
-    { id: 'p-channel', name: 'Running channel', meta: 'YouTube, marathon build to Dec 6', k: '2,340', kl: 'subscribers', st: h.pill('Active'), resume: '' },
+    { id: 'p-clothing', name: 'VYCE / Solace', meta: 'Clothing line, exploring 10 naming concepts', k: 'Brand direction', kl: 'Shortlist the name and first collection', st: h.pill('Planning', 'sched'), resume: 'Developing a clothing brand from identity and product concepts to a launch plan' },
+    { id: 'p-tutor', name: 'Ivy West', meta: 'Tutoring service, lessons and student progress', k: 'Intake', kl: 'Shape the offer and first lesson plan', st: h.pill('Building', 'run'), resume: 'Building a tutoring service with structured lessons and individual student plans' },
+    { id: 'p-roblox', name: 'Roblox Games', meta: 'Game concepts, development and playtests', k: 'Prototype', kl: 'Choose the first core game loop', st: h.pill('Building', 'run'), resume: '' },
+    { id: 'p-drone', name: 'Drone', meta: 'Flight practice, equipment and aerial projects', k: 'Flight plan', kl: 'Plan the next practice session', st: h.pill('Planning', 'sched'), resume: '' },
+    { id: 'p-brand', name: 'Personal Brand', meta: 'Positioning, content and audience', k: 'Positioning', kl: 'Define the story and content pillars', st: h.pill('Building', 'run'), resume: '' },
+    { id: 'p-faceless', name: 'Faceless Reels + Instagram', meta: 'Short-form content without appearing on camera', k: 'Production', kl: 'Script and queue the first content batch', st: h.pill('Building', 'run'), resume: '' },
+    { id: 'p-books', name: 'Amazon AI Books', meta: 'Book ideas, manuscripts and Amazon publishing', k: 'Outline', kl: 'Validate a niche and outline the first book', st: h.pill('Planning', 'sched'), resume: '' },
+    { id: 'p-photo', name: 'Photography Business', meta: 'Portfolio, bookings and client delivery', k: 'Portfolio', kl: 'Select the first client-ready collection', st: h.pill('Building', 'run'), resume: '' },
+    { id: 'p-helios', name: 'Project HELIOS', meta: 'This app, a local AI hub on the Mac Studio', k: 'Building', kl: 'Bring the project workspaces together', st: h.pill('Building', 'run'), resume: 'Building a local multi-agent assistant with project workspaces and a shared command center' },
     { id: 'p-resale', name: 'Sneaker resale', meta: '2023 to 2024', k: '$2,860', kl: 'net profit, wrapped', st: h.pill('Past', 'sched'), past: true, resume: '' },
-    { id: 'p-tutor', name: 'Calc tutoring', meta: '2023 to 2024', k: '9', kl: 'students, wrapped', st: h.pill('Past', 'sched'), past: true, resume: '' }
+    { id: 'p-tutor-past', name: 'Calc tutoring', meta: '2023 to 2024', k: '9', kl: 'students, wrapped', st: h.pill('Past', 'sched'), past: true, resume: '' }
   ];
   function projectsView() {
     const list = (arr) => `<div class="rows">${arr.map(p =>
       `<a class="row wm-prow" href="#/projects/${p.id}"${ai(`${p.name}\n${p.meta}. ${p.k} ${p.kl}.`, 'project')}>` +
       `<span class="row-main"><span class="row-title">${p.name}</span><span class="row-meta">${p.meta}</span></span>` +
       `<span class="wm-pk"><b class="num">${p.k}</b><span>${p.kl}</span></span><span class="row-trail">${p.st}${h.icon('chevron-right', 's16')}</span></a>`).join('')}</div>`;
-    const active = h.panel('Active', '4 projects', list(PROJ.filter(p => !p.past)), { status: 'run', head: btn('New project', 'ghost', 'data-new-project="1"') });
+    const active = h.panel('Active', '9 projects', list(PROJ.filter(p => !p.past)), { status: 'run', head: btn('New project', 'ghost', 'data-new-project="1"') });
     const past = h.panel('Past', '2 wrapped', list(PROJ.filter(p => p.past)), { status: 'off' });
     const lines = h.panel('On your resume', 'Master version 14',
       PROJ.filter(p => p.resume).map(p => `<div class="item" tabindex="0"${ai(`Resume line: ${p.name}\n${p.resume}.`, 'note', 'Make this line stronger|Add a metric')}><div class="t">${p.resume}</div><div class="s">${p.name}</div></div>`).join('') +
-      `<div class="wm-acts">${ask('Strengthen these lines', 'Rewrite my three project resume lines for quant and data roles, with numbers.')}</div>`, { status: 'none' });
-    return h.pageHead('Personal projects', 'Four active and two wrapped. The print shop gives you the strongest resume numbers this term.', btn('Open Projects', null, 'data-go="projects/p-clothing"', '')) +
+      `<div class="wm-acts">${ask('Strengthen these lines', 'Rewrite my three project resume lines for quant and data roles. Ask for evidence before adding metrics.')}</div>`, { status: 'none' });
+    return h.pageHead('Personal projects', 'Nine active projects across business, creative work and technology, with two past projects in the archive.', btn('Open Projects', null, 'data-go="projects/p-overview"', '')) +
       `<div class="wm-projgrid"><div class="stack">${active}${past}</div>${lines}</div>`;
   }
 

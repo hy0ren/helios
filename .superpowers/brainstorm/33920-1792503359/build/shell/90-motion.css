@@ -1,0 +1,75 @@
+/* One motion language for the shell and every section. Explicit properties keep
+   charts, dragging and layout measurements independent of hover feedback. */
+:root{
+  --motion-fast:160ms;--motion-ui:220ms;--motion-panel:320ms;
+  --ease-out:cubic-bezier(.22,1,.36,1);--ease-in-out:cubic-bezier(.4,0,.2,1);
+}
+:where(button,a,input,textarea,select,[role="button"],.row,.item,.mfd,.token,.pill){
+  transition:background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),border-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-ui) var(--ease-out),opacity var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out),scale var(--motion-fast) var(--ease-out);
+}
+:where(button:not(:disabled),a.btn):active{scale:.98;transition-duration:80ms}
+:where(button:disabled,[aria-disabled="true"]){scale:1}
+.btn:active{transform:translateY(.5px)}
+.on-hover,.hp-tab-x,.msg-acts{transition:opacity var(--motion-fast) var(--ease-out)}
+:where(.tree-ghead .ic,.t-toggle .ic){transition:transform var(--motion-ui) var(--ease-out)}
+:where(.hp-tab){transition:background-color var(--motion-fast) var(--ease-out),flex-grow var(--motion-ui) var(--ease-out)}
+:where(.composer,.cm-ask){transition:border-color var(--motion-fast) var(--ease-out),box-shadow var(--motion-ui) var(--ease-out)}
+:where(.meter>i,.track>i,.progress>i),.hp-cm-bar i{transition:width var(--motion-panel) var(--ease-out)}
+/* Tables and chart bars have their own hover targets rather than buttons. */
+:where(.page td,.page th,.cn-row,.pj-identity-option,.pj-concept,.pj-work-card,.pj-session,.pj-gear-row,.pj-package,.wm-col i,.wm-hb .b i,.wm-rw-m .lab,.ov-ro b){
+  transition:background-color var(--motion-fast) var(--ease-out),color var(--motion-fast) var(--ease-out),box-shadow var(--motion-fast) var(--ease-out);
+}
+
+/* Keep the columns mounted so reversing a toggle continues from its current width. */
+@media(min-width:820px){
+  .side{overflow:clip;transition:width var(--motion-panel) var(--ease-out),opacity var(--motion-ui) var(--ease-out),visibility 0s}
+  .side>*{min-width:var(--side-w)}
+  .app.side-hidden .side:not(.tree-open){display:flex;width:0;border-right:0;opacity:0;visibility:hidden;pointer-events:none;
+    transition:width var(--motion-panel) var(--ease-out),opacity var(--motion-fast) var(--ease-out),visibility 0s var(--motion-panel)}
+}
+@media(min-width:1100px){
+  .panel-wrap{overflow:clip;transition:width var(--motion-panel) var(--ease-out),border-color var(--motion-ui) var(--ease-out)}
+  .panel-grip{left:0}
+  .helios-panel{left:auto;width:var(--panel-w);transition:opacity var(--motion-ui) var(--ease-out),transform var(--motion-panel) var(--ease-out),visibility 0s}
+  .app.panel-hidden .helios-panel{opacity:0;transform:translateX(16px);visibility:hidden;
+    transition:opacity var(--motion-fast) var(--ease-out),transform var(--motion-panel) var(--ease-out),visibility 0s var(--motion-panel)}
+}
+.orb-fab{display:grid;opacity:0;scale:.9;visibility:hidden;pointer-events:none;
+  transition:opacity var(--motion-ui) var(--ease-out),scale var(--motion-panel) var(--ease-out),visibility 0s var(--motion-ui),border-color var(--motion-fast) var(--ease-out)}
+.app.panel-hidden .orb-fab{opacity:1;scale:1;visibility:visible;pointer-events:auto;transition-delay:0s}
+.scrim{display:block;opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity var(--motion-ui) var(--ease-out),visibility 0s var(--motion-panel)}
+@media(max-width:1099px){
+  .panel-wrap{transition:transform var(--motion-panel) var(--ease-out),visibility 0s}
+  .app.panel-hidden .panel-wrap{transition:transform var(--motion-panel) var(--ease-out),visibility 0s var(--motion-panel)}
+  .app.panel-hidden .helios-panel{visibility:visible}
+  .app:not(.panel-hidden)~.scrim{opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s}
+}
+@media(max-width:819px){
+  .side,.app.side-hidden .side:not(.tree-open){display:flex;opacity:0;visibility:hidden;pointer-events:none;transform:translateX(-8px) scale(.985);
+    transform-origin:top left;transition:opacity var(--motion-ui) var(--ease-out),transform var(--motion-ui) var(--ease-out),visibility 0s var(--motion-ui)}
+  .side.tree-open{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition-delay:0s}
+}
+/* Direct manipulation must follow the pointer without easing behind it. */
+.app.resizing .panel-wrap,.app.resizing .helios-panel,.app.instant .panel-wrap,.app.instant .helios-panel{transition:none!important}
+
+@keyframes surface-in{from{opacity:0;transform:translateY(5px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes hint-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+@keyframes veil-in{from{opacity:0}to{opacity:1}}
+.menu,.submenu{transform-origin:var(--ox,50%) var(--oy,0%);animation:surface-in var(--motion-ui) var(--ease-out)}
+.menu.closing{animation:none;opacity:0;transform:translateY(3px) scale(.985);pointer-events:none;
+  transition:opacity 140ms var(--ease-in-out),transform 140ms var(--ease-in-out)}
+.tip{animation:hint-in var(--motion-fast) var(--ease-out)}
+.toast{animation:surface-in var(--motion-ui) var(--ease-out);transition:opacity var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+.toast.out{animation:none;opacity:0;transform:translateY(5px);pointer-events:none;transition:opacity 140ms var(--ease-in-out),transform 140ms var(--ease-in-out)}
+.dlg[open]{animation:surface-in 280ms var(--ease-out)}
+.dlg[open]::backdrop{animation:veil-in var(--motion-ui) var(--ease-out)}
+
+@media(prefers-reduced-motion:reduce){
+  :root{--motion-fast:0ms;--motion-ui:0ms;--motion-panel:0ms}
+  *,*::before,*::after{animation-delay:0s!important;transition-delay:0s!important}
+  button:active,a.btn:active{scale:1;transform:none}
+}
