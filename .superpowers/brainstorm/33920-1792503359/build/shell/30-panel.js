@@ -653,7 +653,7 @@
     $('#hp-hide').addEventListener('click', function () { H.panel.close(); });
     $('#hp-history').addEventListener('click', function () {
       popMenu(this, RECENT.map(function (r) { return { label: r[0], id: r[1], icon: 'message' }; }), function (it) {
-        if (H.navigate) H.navigate('command', it.id);
+        if (H.navigate) H.navigate('chats', it.id);
       });
     });
     el.more.addEventListener('click', function () {

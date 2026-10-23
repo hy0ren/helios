@@ -21,7 +21,7 @@
     building: { name: 'Building', icon: 'building', acts: [['Add an agent', 'plus'], ['Pause all agents', 'pause']] }
   };
   const COMMON = [['Summarize', 'lines'], ['Explain', 'help']];
-  const FALLBACK_PROJECTS = [['p-clothing', 'VYCE / Solace'], ['p-tutor', 'Ivy West'], ['p-roblox', 'Roblox Games'], ['p-drone', 'Drone'], ['p-brand', 'Personal Brand'], ['p-faceless', 'Faceless Reels + Instagram'], ['p-books', 'Amazon AI Books'], ['p-photo', 'Photography Business'], ['p-helios', 'Project HELIOS']];
+  const FALLBACK_PROJECTS = [['p-clothing', 'VYCE / Solace'], ['p-tutor', 'Ivy West'], ['p-roblox', 'Roblox Games'], ['p-drone', 'Drone'], ['p-brand', 'Personal Brand'], ['p-faceless', 'Faceless Reels + Instagram'], ['p-books', 'Amazon AI Books'], ['p-photo', 'Photography Business'], ['p-posting', 'Posting'], ['p-helios', 'Project HELIOS']];
   const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ic = (n, c) => (H.icon ? H.icon(n, c) : '');

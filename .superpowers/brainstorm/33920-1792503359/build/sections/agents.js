@@ -42,50 +42,7 @@
 
   /* ---------- agents. s: run (working), need (waiting on you), sched (scheduled).
      since: start, in minutes after midnight. grp: Schedules group (always, sched, ask). last: [when, result] ---------- */
-  const A = {
-    scout: { n: 'Scout', b: 'b-clothing', role: 'Market research', s: 'run', tool: 'Claude Code', pct: 64, read: '64%', since: 485,
-      task: 'Comparing price ladders across 14 streetwear brands', meta: '9 of 14 brands priced',
-      cadence: 'Every Monday at 4:00 PM, and when you ask', grp: 'sched', next: 'Mon 4:00 PM',
-      last: ['Mon 4:40 PM', 'Weekly market scan, 3 new brands to watch'], uses: 'obsidian-notes, web search' },
-    ledger: { n: 'Ledger', b: 'b-clothing', role: 'Supplier quotes', s: 'run', tool: 'OpenCode', pct: 60, steps: 5, read: '3 of 5', since: 450,
-      task: 'Collecting quotes for 150 heavyweight tees', meta: '3 of 5 quotes back, 2 due Oct 31',
-      cadence: 'Every hour, 8:00 AM to 10:00 PM', grp: 'sched', next: '10:00 AM',
-      last: ['8:12 AM', 'Atlas Knit quoted $14.20 a tee'], uses: 'Gmail, obsidian-notes' },
-    sketch: { n: 'Sketch', b: 'b-clothing', role: 'Mockup designs', s: 'sched', tool: 'Claude Code', read: 'Thu 9:00 PM',
-      task: 'Draws the last 3 of 9 VYCE / Solace mockups', cadence: 'Every Thursday at 9:00 PM', grp: 'sched', next: 'Thu 9:00 PM',
-      last: ['Fri 12:40 AM', 'Drew the crew tee mockup v3'], uses: 'frontend-design, Mac Studio files' },
-    builder: { n: 'Builder', b: 'b-print', role: 'Portfolio site', s: 'run', tool: 'Claude Code', pct: 58, steps: 7, read: '58%', since: 554,
-      task: 'Building the photography portfolio and booking page', meta: 'Step 4 of 7, the portfolio grid',
-      cadence: 'When you approve a job', grp: 'ask', next: 'Your review at step 5',
-      last: ['Thu 3:10 PM', 'Fixed the booking form on mobile'], uses: 'frontend-design, GitHub' },
-    lister: { n: 'Lister', b: 'b-print', role: 'Gallery SEO', s: 'sched', tool: 'OpenCode', read: 'Fri 7:00 AM', warn: true,
-      task: 'Refreshes titles and alt text on 12 galleries, then retries Saturday’s photo export', cadence: 'Every Friday at 7:00 AM', grp: 'sched', next: 'Fri 7:00 AM',
-      last: ['Sat 7:20 PM', 'Photo export stopped at 9 of 23'], uses: 'gallery-seo' },
-    recruiter: { n: 'Recruiter', b: 'b-career', role: 'Internship search', s: 'run', tool: 'Codex', read: '30%', since: 570,
-      task: 'Scanning 40 job boards for summer 2027 roles', cadence: 'Every night at 1:00 AM, and when you ask', grp: 'sched', next: '1:00 AM',
-      last: ['1:00 AM', 'Found 4 new internship postings'], uses: 'Gmail, Obsidian vault' },
-    tailor: { n: 'Tailor', b: 'b-career', role: 'Resume tailoring', s: 'sched', tool: 'Codex', read: '11:00 AM',
-      task: 'Fits your resume to each posting you approve', cadence: 'After you approve a posting', grp: 'ask', next: '11:00 AM, after your review',
-      last: ['9:40 AM', 'Matched your resume to 3 drafts'], uses: 'resume-tailor, docx, pdf' },
-    reader: { n: 'Reader', b: 'b-research', role: 'Paper digests', s: 'sched', tool: 'Helios General 235B', read: '2:00 AM',
-      task: 'Builds the daily arXiv and PubMed digest for the lactate threshold paper', cadence: 'Every night at 2:00 AM, digest at 6:00 AM', grp: 'sched', next: '2:00 AM',
-      last: ['6:00 AM', 'Picked 3 papers from 186 abstracts'], uses: 'Offline library, obsidian-notes' },
-    scribe: { n: 'Scribe', b: 'b-research', role: 'Paper drafting', s: 'sched', tool: 'Claude Code', read: '9:00 PM',
-      task: 'Drafts the Results section, 1,980 of 3,000 words', cadence: 'Weeknights at 9:00 PM until Nov 15', grp: 'sched', next: '9:00 PM',
-      last: ['Mon 9:48 PM', 'Added 640 words to Results'], uses: 'docx, Obsidian vault' },
-    herald: { n: 'Herald', b: 'b-hq', role: 'Briefing', s: 'sched', tool: 'Helios General 235B', read: '5:30 AM',
-      task: 'Writes the morning briefing', cadence: 'Every day at 5:30 AM, weekly review on Sundays', grp: 'sched', next: '5:30 AM',
-      last: ['5:33 AM', 'Wrote today’s briefing in 3 minutes'], uses: 'Google Calendar, Gmail, Obsidian vault' },
-    librarian: { n: 'Librarian', b: 'b-hq', role: 'Vault', s: 'run', tool: 'Helios General 235B', read: '214 filed', always: true,
-      task: 'Filing and linking notes in the Obsidian vault', cadence: 'Always on', grp: 'always', next: 'Always on',
-      last: ['9:36 AM', 'Filed Ledger’s quote sheet'], uses: 'obsidian-notes, Obsidian vault' },
-    sync: { n: 'Sync', b: 'b-hq', role: 'Configs', s: 'need', tool: 'Helios Coder 80B', read: 'Needs you', since: 562,
-      task: 'Wants to install the Google Calendar MCP in Cursor', cadence: 'Every day at 8:00 AM', grp: 'sched', next: 'Wed 8:00 AM',
-      last: ['8:00 AM', 'Found 3 differences across 5 coding tools'], uses: 'Tool hub, 5 coding tools' },
-    triage: { n: 'Triage', b: 'b-hq', role: 'Inbox', s: 'sched', tool: 'Helios General 235B', read: '10:00 AM',
-      task: 'Sorts new mail and flags what needs a reply', cadence: 'Every 15 minutes', grp: 'sched', next: '10:00 AM',
-      last: ['9:45 AM', 'Sorted 12 emails, 2 need replies'], uses: 'Gmail' }
-  };
+  const A = H.data.object('agents', H.fixtures.agents);
   const IDS = Object.keys(A);
 
   /* Floors are shared workspaces. Their project belongs to the work, independently of the building's specialty. */
@@ -268,7 +225,8 @@
     let i = s.cursor[scope] || 0;
     for (let k = 0; k < n; k++, i = (i + 1) % n) {
       const f = FEED[i];
-      if (s.paused[f.id] || (f.on && !f.on())) continue;
+      const capability=f.bump === 'notes' ? 'local.write' : f.id==='sketch'||f.id==='scribe'||f.id==='herald' ? 'draft' : 'read';
+      if (s.paused[f.id] || H.policy.decision(f.id,capability)!=='allow' || (f.to && H.policy.decision(f.to,'local.write')!=='allow') || (f.on && !f.on())) continue;
       if (scope !== 'all' && A[f.id].b !== scope && !(f.to && A[f.to].b === scope)) continue;
       s.cursor[scope] = (i + 1) % n;
       if (f.bump === 'boards') CMD().boards = boards() + 1;
@@ -300,7 +258,9 @@
   const xy = (p) => f1(p[0]) + ',' + f1(p[1]);
   const pc = (v, of) => f1(v / of * 100) + '%';
   /* tiers from the ground up: footprint (w x d with corner radius r, or c = round), base z, height h, lobby, agent floors n */
-  const MODELS = () => window.HeliosCityArt || {};
+  /* by day (Apollo) the daytime sprite set, when it has loaded; same keys, tiers and beacons, only the images differ */
+  const ART = () => (window.HeliosTheme && HeliosTheme.resolved() === 'apollo' && window.HeliosCityArtDay) || window.HeliosCityArt || {};
+  const MODELS = ART;
   const model = (bid) => MODELS()[B[bid].model];
   const floorsOf = (mid) => MODELS()[mid].tiers.reduce((n, t) => n + t.n, 0);
   const EMPTY = { s: 'off' };   /* a floor with no agent yet: dark glass */
@@ -328,12 +288,12 @@
   }
   /* city space to stage space (the table itself never scales) */
   const sx = (v) => CX + CK * (v - CX), sy = (v) => CY + CK * (v - CY);
-  const BODY = { l: '#0F1821', r: '#18242F' };
-  const GLASS = {
-    run: { l: '#2470AE', r: '#3592DA', m: '#1B5283', fig: '#F2F9FF' },
-    need: { l: '#A65817', r: '#DB7521', m: '#6B380C', fig: '#FFF3E6' },
-    sched: { l: '#1A2734', r: '#263646', m: '#0F1821' },
-    off: { l: '#0E151C', r: '#121A22', m: '#1B2530' }
+  /* colours from the --cv- / --bd- tokens in agents.css, by key: wallL reads --bd-wall-l. Read at render, since pages draw again on a theme change */
+  const tones = (pre, keys) => Object.fromEntries(keys.split(' ').map(k => [k, HeliosTheme.css(pre + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()))]));
+  let BODY, GLASS, CV;
+  const tint = () => {
+    BODY = tones('--cv-body-', 'l r'); CV = tones('--cv-', 'rimL rimR dome domeShade edge');
+    GLASS = { run: tones('--cv-glass-run-', 'l r m fig'), need: tones('--cv-glass-need-', 'l r m fig'), sched: tones('--cv-glass-sched-', 'l r m'), off: tones('--cv-glass-off-', 'l r m') };
   };
   const hex = (c) => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
   const mix = (a, b, t) => { const x = hex(a), y = hex(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`; };
@@ -421,8 +381,8 @@
         `<path class="cv-top" d="M${pts.map(p => xy(P(p[0], p[1], z1))).join('L')}Z"/>`;
       if (t.dome) {
         const c = P(cx, cy, z1), rx = t.dome * 1.2247, ry = t.dome * 0.7071, hz = t.dome * 0.85, L0 = [c[0] - rx, c[1]], R0 = [c[0] + rx, c[1]];
-        s += `<path d="M${xy(L0)}A${f1(rx)} ${f1(ry + hz)} 0 0 1 ${xy(R0)}A${f1(rx)} ${f1(ry)} 0 0 1 ${xy(L0)}Z" fill="#1E2C3A" stroke="#35475A"/>` +
-          `<path d="M${xy(L0)}A${f1(rx)} ${f1(ry + hz)} 0 0 1 ${f1(c[0])},${f1(c[1] - ry - hz)}L${f1(c[0])},${f1(c[1] + ry)}A${f1(rx)} ${f1(ry)} 0 0 1 ${xy(L0)}Z" fill="#141F2A"/>` +
+        s += `<path d="M${xy(L0)}A${f1(rx)} ${f1(ry + hz)} 0 0 1 ${xy(R0)}A${f1(rx)} ${f1(ry)} 0 0 1 ${xy(L0)}Z" fill="${CV.dome}" stroke="${CV.edge}"/>` +
+          `<path d="M${xy(L0)}A${f1(rx)} ${f1(ry + hz)} 0 0 1 ${f1(c[0])},${f1(c[1] - ry - hz)}L${f1(c[0])},${f1(c[1] + ry)}A${f1(rx)} ${f1(ry)} 0 0 1 ${xy(L0)}Z" fill="${CV.domeShade}"/>` +
           `<path class="cv-edge" d="M${xy(L0)}A${f1(rx)} ${f1(ry + hz)} 0 0 1 ${xy(R0)}"/>`;
         top = [c[0], c[1] - ry - hz];
       } else top = P(cx, cy, z1);
@@ -452,7 +412,7 @@
   function table() {
     const pts = circ(0, 0, RG, 120), rx = RG * 1.2247, ry = RG * 0.7071, now = nowMin() / 1440;
     const on = (f, k) => [CX + k * rx * Math.sin(f * 2 * Math.PI), CY - k * ry * Math.cos(f * 2 * Math.PI)];
-    let s = band(front(pts), -9, 0, '#070B10', '#0C131B') + `<path class="cv-table" d="${line(pts, 0)}Z"/>`;
+    let s = band(front(pts), -9, 0, CV.rimL, CV.rimR) + `<path class="cv-table" d="${line(pts, 0)}Z"/>`;
     /* the survey grid: one line every 23.5 ground units (8 to a block), every 4th heavier, so the buildings sit on its majors */
     const GR = RG * 0.88, G = D / 8;
     let gm = '', gM = '';
@@ -516,9 +476,9 @@
         `<div class="t">Install Google Calendar MCP in Cursor</div><div class="s">Cursor is the only coding tool without it</div>` +
         `<div class="act"><span class="s">From Sync, 9:22 AM</span>${h.button('Approve', { variant: 'primary', attrs: 'data-ac="approve"' })}</div></div>`;
     const apps = s.reviewed
-      ? `<div class="item" tabindex="0"${ai('Send 3 internship applications\nYou opened the drafts. Recruiter sends them when you say so.', 'job')}><div class="t">Send 3 internship applications</div><div class="s">Drafts opened. Recruiter sends them when you say so.</div></div>`
-      : `<div class="item" tabindex="0"${ai('Send 3 internship applications\nRecruiter drafted applications to Fathom Systems, Brightline Energy and Northbeam Analytics; Tailor matched your resume to each. Nothing is sent until you review.', 'job', 'Review applications|Send all 3')}>` +
-        `<div class="t">Send 3 internship applications</div><div class="s">Fathom Systems, Brightline Energy and Northbeam Analytics</div>` +
+      ? `<div class="item" tabindex="0"${ai('Review 3 internship applications\nYou opened the drafts. Recruiter never sends them. Review the drafts, then send them yourself in the source app.', 'job')}><div class="t">Review 3 internship applications</div><div class="s">Drafts opened. Recruiter never sends them. Review the drafts, then send them yourself in the source app.</div></div>`
+      : `<div class="item" tabindex="0"${ai('Review 3 internship applications\nRecruiter drafted applications to Fathom Systems, Brightline Energy and Northbeam Analytics; Tailor matched your resume to each. Recruiter drafts only. Send reviewed applications yourself in the source app.', 'job', 'Review applications|Open source app to send')}>` +
+        `<div class="t">Review 3 internship applications</div><div class="s">Fathom Systems, Brightline Energy and Northbeam Analytics</div>` +
         `<div class="act"><span class="s">From Recruiter, 9:40 AM</span>${h.button('Review', { variant: 'primary', attrs: 'data-ac="review"' })}</div></div>`;
     const n = (approved() ? 0 : 1) + (s.reviewed ? 0 : 1);
     return h.panel('Needs you', n ? `${n} waiting` : 'All clear', apps + sync, { status: n ? 'you' : 'ok', foot: 'Agents never send, buy or install anything without your approval.' });
@@ -527,7 +487,7 @@
   /* ---------- City view ---------- */
   function cityView() {
     FIGS.length = 0;
-    layout();
+    tint(); layout();
     const c = counts(), built = {}, labs = [], hots = [];
     let leads = '';
     PAINT.forEach(b => { built[b] = building(b); });
@@ -550,7 +510,7 @@
     /* where trails start and end: each roof (on HQ, the pad's centre; route() moves the end to the rim) */
     TOPS = {}; ORDER.forEach(b => { TOPS[b] = built[b].roof; });
     const hand = lastHand();
-    const stage = `<div class="cv-stage">` +
+    const stage = `<div class="cv-stage${window.HeliosCityArtDay && ART() === window.HeliosCityArtDay ? ' day' : ''}">` +
       `<svg class="cv-svg" viewBox="0 0 ${VW} ${VH}" aria-hidden="true" focusable="false">${table()}` +
       `<g transform="translate(${f1(CX * (1 - CK))} ${f1(CY * (1 - CK))}) scale(${f1(CK * 1000) / 1000})">${routes()}` +
       PAINT.map(b => `<g class="cv-b" data-b="${b}">${built[b].svg}</g>`).join('') +
@@ -631,7 +591,7 @@
       `<div class="bd-fail"${it('Saturday’s photo export', 'Stopped at 9 of 23 photos when the source files became unavailable. Friday’s run retries the other 14.', 'Retry it now')}><div class="bd-bar"><i style="width:${f1(9 / 23 * 100)}%"></i></div><span>Photo export stopped at 9 of 23 on Saturday. Friday’s run retries.</span></div>`],
     recruiter: () => ['Best fits so far', [['Fathom Systems', 'Data science intern', '92%'], ['Brightline Energy', 'Quant analyst intern', '88%'], ['Northbeam Analytics', 'Analytics intern', '85%']]
       .map(([n, r, fit]) => `<div class="bd-q two"${it(`${n}, ${r.toLowerCase()}`, `${fit} fit. Recruiter drafted this application; it waits for your review.`, 'Show me the draft|Tailor my resume for this')}><span>${n}<small>${r}</small></span><b class="num">${fit}</b></div>`).join('') +
-      (S().reviewed ? `<p class="bd-cap">You opened the 3 drafts. Recruiter sends them when you say so.</p>` : `<p class="bd-cap ember">3 drafts wait for your review.</p>`)],
+      (S().reviewed ? `<p class="bd-cap">You opened the 3 drafts. Recruiter never sends them. Review the drafts, then send them yourself in the source app.</p>` : `<p class="bd-cap ember">3 drafts wait for your review.</p>`)],
     tailor: () => ['Resume versions', [['For Fathom Systems', 'Today'], ['For Brightline Energy', 'Today'], ['For Northbeam Analytics', 'Today'], ['Quant research, for Kestrel Partners', 'Oct 14']]
       .map(([n, v]) => qrow(n, v, '', 'dim', it(`Resume ${lc(n)}`, `Tailored by Tailor, ${v === 'Today' ? 'today at 9:40 AM' : 'Oct 14'}. It never invents experience.`, 'Open the resume|Compare with my master resume'))).join('')],
     reader: () => ['This morning’s digest, 3 of 186', [['Lactate threshold drift across a 12-week marathon block', 'PubMed'], ['Heart-rate variability as a field marker of the second threshold', 'arXiv'], ['Critical speed against lab-tested threshold in trained runners', 'PubMed']]
@@ -666,7 +626,7 @@
     const sub = a.s === 'run' && a.pct != null ? h.progress(a.pct, { steps: a.steps, size: 'sm', label: `${a.n} progress`, meta: esc(a.meta) })
       : `<p class="bd-sub${a.s === 'need' ? ' ember' : ''}">${a.s === 'need' ? `Waiting on you since ${fm(a.since)}` : a.s === 'off' ? 'Paused. Resume it to put it back on its schedule.' : esc(a.cadence)}</p>`;
     /* quiet controls first, the strongest at the right end: Pause, Open in chat, Give instructions, then Approve or Review */
-    const acts = h.button(a.paused ? 'Resume' : 'Pause', { variant: 'ghost', size: 'sm', icon: a.paused ? 'play' : 'pause', attrs: `data-ac="pause" data-id="${a.id}" aria-label="${a.paused ? 'Resume' : 'Pause'} ${esc(a.n)}"` }) +
+    const acts = h.button('Permissions', {variant:'ghost', size:'sm', attrs:`data-permission-open="${a.id}"`}) + h.button(a.paused ? 'Resume' : 'Pause', { variant: 'ghost', size: 'sm', icon: a.paused ? 'play' : 'pause', attrs: `data-ac="pause" data-id="${a.id}" aria-label="${a.paused ? 'Resume' : 'Pause'} ${esc(a.n)}"` }) +
       h.button('Open in chat', { variant: 'ghost', size: 'sm', icon: 'message', attrs: `data-ac="chat" data-id="${a.id}" aria-label="Open ${esc(a.n)} in chat"` }) +
       h.button('Give instructions', { size: 'sm', attrs: `data-ac="tell" data-id="${a.id}"` }) +
       (a.s === 'need' ? h.button('Approve', { variant: 'primary', size: 'sm', attrs: 'data-ac="approve"' }) : drafts ? h.button('Review', { variant: 'primary', size: 'sm', attrs: 'data-ac="review"' }) : '');
@@ -682,15 +642,16 @@
      World units: x runs along the right back wall, y along the left back wall, z up */
   const OS = 140;
   const C30 = 0.866, S30 = 0.5, HW = 46, EW = 28, WALK = 34, K = 1.35;   /* wall height, lift footprint, walking speed, figure scale */
-  const IC = { floor: '#151E28', grid: '#1B2632', lip: '#0B1117', lip2: '#111921', wallL: '#0D141B', wallR: '#131C26', edge: '#2A3744', sky: '#05080C',
-    town: '#0F1720', desk: '#3A4856', top: '#56636F', side: '#2A3744', chair: '#1E2933', ink: '#93A1AE', head: '#EAF0F5', leg: '#3A4856', plant: '#2F5A4A' };
-  const SCREEN = { run: '#3FA9FF', need: '#FF8A1F', sched: '#1E3448', off: '#0E141B' };
-  const CLOTH = { run: '#8CCBFF', need: '#FFB15C', sched: '#64727F', off: '#3A4856' };
   const seeded = (t) => { let x = [...t].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7); return () => (x = (x * 1664525 + 1013904223) >>> 0) / 4294967296; };
   function interior(el, bid) {
     const cv = el.querySelector('.bd-int');
     if (!cv) return null;
     const stack = cv.parentElement, g = cv.getContext('2d'), still = reduced(), font = getComputedStyle(document.body).fontFamily;
+    /* the theme's colours, read once: a theme change rebuilds the page, which starts interior() again */
+    const IC = tones('--bd-', 'floor grid lip lip2 wallL wallR edge sky town litCool litWarm door poolRun poolNeed rug empty top desk side chair chairL chairR ' +
+      'tableTop tableL tableR tableItem potTop potL potR plant shelfTop shelfL shelfR books sofaTop sofaL sofaR kitTop kitL kitR ledCool ledWarm paper paperSide ' +
+      'screenBack screenLine glowRun glowNeed head headOff headLine leg ink labelMe sel carry carryInk mark markInk lift liftGlass cable carTop carL carR carStrip');
+    const SCREEN = tones('--bd-screen-', 'run need sched off'), CLOTH = tones('--bd-cloth-', 'run need sched off');
     const sel = (el.querySelector('.bd-tile[aria-pressed="true"]') || { dataset: {} }).dataset.id;
     const lv = onFloors(bid), R = {}, people = [], car = { y: 0, q: [], job: null, hold: 0 };
     let W = 0, Hh = 0, raf = 0, last = 0, T = 0, Lw = 200, Ld = 120, hovered = null;
@@ -786,22 +747,22 @@
         const q = (t, z) => (alongX ? p(t, 0, z) : p(0, t, z));
         poly([q(a0, 14), q(a1, 14), q(a1, HW - 6), q(a0, HW - 6)], IC.sky);
         for (let t = a0 + 2; t < a1 - 4; t += 5 + rnd() * 8) { const th = 3 + rnd() * (HW - 24), tw = 3 + rnd() * 5; poly([q(t, 14), q(t + tw, 14), q(t + tw, 14 + th), q(t, 14 + th)], IC.town); }
-        for (let i = 0; i < (a1 - a0) / 9; i++) { const t = a0 + rnd() * (a1 - a0), z = 16 + rnd() * (HW - 26), pt = q(t, z), on = Math.sin(T * 0.5 + i * 5.1 + r.f) > 0.55; g.fillStyle = on ? 'rgba(140,203,255,.6)' : 'rgba(255,177,92,.28)'; g.fillRect(pt[0], pt[1], 1.3, 1.3); }
+        for (let i = 0; i < (a1 - a0) / 9; i++) { const t = a0 + rnd() * (a1 - a0), z = 16 + rnd() * (HW - 26), pt = q(t, z), on = Math.sin(T * 0.5 + i * 5.1 + r.f) > 0.55; g.fillStyle = on ? IC.litCool : IC.litWarm; g.fillRect(pt[0], pt[1], 1.3, 1.3); }
         g.strokeStyle = IC.edge; g.lineWidth = 1.2; g.beginPath();
         for (let t = a0; t <= a1 + 0.1; t += (a1 - a0) / Math.max(1, Math.round((a1 - a0) / 26))) { const u = q(t, 14), v = q(t, HW - 6); g.moveTo(u[0], u[1]); g.lineTo(v[0], v[1]); }
         const s0 = q(a0, 14), s1 = q(a1, 14), t0 = q(a0, HW - 6), t1 = q(a1, HW - 6); g.moveTo(s0[0], s0[1]); g.lineTo(s1[0], s1[1]); g.moveTo(t0[0], t0[1]); g.lineTo(t1[0], t1[1]); g.stroke();
       };
       if (r.f >= 0) { win(EW + 8, Lw - 8, true); win(EW + 6, Ld - 8, false); }
-      else { win(EW + 8, Lw * 0.45, true); poly([p(Lw * 0.62, 0, 0), p(Lw * 0.82, 0, 0), p(Lw * 0.82, 0, HW - 8), p(Lw * 0.62, 0, HW - 8)], 'rgba(140,203,255,.12)'); }
+      else { win(EW + 8, Lw * 0.45, true); poly([p(Lw * 0.62, 0, 0), p(Lw * 0.82, 0, 0), p(Lw * 0.82, 0, HW - 8), p(Lw * 0.62, 0, HW - 8)], IC.door); }
       g.strokeStyle = IC.edge; g.lineWidth = 2; g.beginPath();
       [[p(0, Ld, HW), p(0, 0, HW)], [p(0, 0, HW), p(Lw, 0, HW)], [p(0, 0, 0), p(0, 0, HW)]].forEach(([u, v]) => { g.moveTo(u[0], u[1]); g.lineTo(v[0], v[1]); }); g.stroke();
       /* light pools under working desks */
       people.filter(q => q.home === r.f && (q.a.s === 'run' || q.a.s === 'need')).forEach(q => {
         const d = desk(q), c = P(r, d.x, d.y, 0), lg = g.createRadialGradient(c[0], c[1], 2, c[0], c[1], 46);
-        lg.addColorStop(0, q.a.s === 'need' ? 'rgba(255,138,31,.17)' : 'rgba(63,169,255,.15)'); lg.addColorStop(1, 'rgba(0,0,0,0)');
+        lg.addColorStop(0, q.a.s === 'need' ? IC.poolNeed : IC.poolRun); lg.addColorStop(1, 'transparent');
         g.fillStyle = lg; g.beginPath(); g.ellipse(c[0], c[1], 48, 26, 0, 0, 7); g.fill();
       });
-      if (r.f >= 0 && !lv[r.f].length) { g.fillStyle = 'rgba(147,161,174,.55)'; g.font = `500 12px ${font}`; g.textAlign = 'center'; const c = P(r, Lw / 2, Ld / 2, 0); g.fillText('Open floor', c[0], c[1] + 4); }
+      if (r.f >= 0 && !lv[r.f].length) { g.fillStyle = IC.empty; g.font = `500 12px ${font}`; g.textAlign = 'center'; const c = P(r, Lw / 2, Ld / 2, 0); g.fillText('Open floor', c[0], c[1] + 4); }
     }
     /* the things on a floor, each with a depth key so nearer things draw over farther ones */
     function things(r) {
@@ -809,26 +770,26 @@
       const add = (key, fn) => out.push({ key, fn });
       /* the lift: a glass cab in the back corner */
       add(0, () => {
-        box(r, 0, 0, 0, EW, EW, 0.5, '#0B1117', '#0B1117', '#0B1117');
-        g.strokeStyle = 'rgba(140,203,255,.28)'; g.lineWidth = 1; const p = (a, b, c) => P(r, a, b, c), e = [p(EW, 0, 0), p(EW, EW, 0), p(0, EW, 0), p(EW, EW, HW), p(EW, 0, HW), p(0, EW, HW)];
+        box(r, 0, 0, 0, EW, EW, 0.5, IC.lift, IC.lift, IC.lift);
+        g.strokeStyle = IC.liftGlass; g.lineWidth = 1; const p = (a, b, c) => P(r, a, b, c), e = [p(EW, 0, 0), p(EW, EW, 0), p(0, EW, 0), p(EW, EW, HW), p(EW, 0, HW), p(0, EW, HW)];
         g.beginPath(); [[0, 4], [1, 3], [2, 5], [4, 3], [3, 5]].forEach(([i, j]) => { g.moveTo(e[i][0], e[i][1]); g.lineTo(e[j][0], e[j][1]); }); g.stroke();
         g.fillStyle = IC.ink; g.font = `500 10px ${font}`; g.textAlign = 'center'; const lab = p(EW / 2, 0, HW + 4); g.fillText(r.f < 0 ? 'L' : String(r.f + 1), lab[0], lab[1]);
       });
       if (r.f >= 0) {
         /* a rug under the desks, and a meeting table with chairs where agents gather */
-        add(-1, () => { const p = (a, b) => P(r, a, b, 0.2), x0 = meet() ? Lw * 0.38 : EW + 18; poly([p(x0, 14), p(Lw - 14, 14), p(Lw - 14, Ld - 8), p(x0, Ld - 8)], 'rgba(63,169,255,.05)'); });
+        add(-1, () => { const p = (a, b) => P(r, a, b, 0.2), x0 = meet() ? Lw * 0.38 : EW + 18; poly([p(x0, 14), p(Lw - 14, 14), p(Lw - 14, Ld - 8), p(x0, Ld - 8)], IC.rug); });
         if (meet()) {
           const mx = EW + 22, my = Ld * 0.42, mw = Lw * 0.38 - EW - 34;
-          [[0.2, -1], [0.55, -1], [0.2, 1], [0.55, 1]].forEach(([t, side]) => { const cx = mx + mw * t + 4, cy = side < 0 ? my - 8 : my + 22; add(cx + cy, () => box(r, cx - 3.5, cy - 3, 0, 7, 6, 6, IC.chair, '#151E28', '#1B2530')); });
-          add(mx + mw / 2 + my + 10, () => { box(r, mx, my, 0, mw, 16, 10, '#4C5B6A', '#2A3744', '#3A4856'); const c = P(r, mx + mw / 2, my + 8, 10.2); g.fillStyle = 'rgba(234,240,245,.5)'; g.fillRect(c[0] - 4, c[1] - 1, 8, 2); });
+          [[0.2, -1], [0.55, -1], [0.2, 1], [0.55, 1]].forEach(([t, side]) => { const cx = mx + mw * t + 4, cy = side < 0 ? my - 8 : my + 22; add(cx + cy, () => box(r, cx - 3.5, cy - 3, 0, 7, 6, 6, IC.chair, IC.chairL, IC.chairR)); });
+          add(mx + mw / 2 + my + 10, () => { box(r, mx, my, 0, mw, 16, 10, IC.tableTop, IC.tableL, IC.tableR); const c = P(r, mx + mw / 2, my + 8, 10.2); g.fillStyle = IC.tableItem; g.fillRect(c[0] - 4, c[1] - 1, 8, 2); });
         }
-        add(Lw - 12 + 10, () => { box(r, Lw - 18, 6, 0, 10, 10, 6, '#3A4856', '#2A3744', '#323F4D'); const c = P(r, Lw - 13, 11, 13); g.fillStyle = IC.plant; [[0, 0, 6], [-4, 3, 4.5], [4, 3, 4.5]].forEach(([dx, dy, rr]) => { g.beginPath(); g.arc(c[0] + dx, c[1] + dy, rr, 0, 7); g.fill(); }); });
-        if (rnd() < 0.7) add(2 + Ld * 0.5, () => { box(r, 2, Ld * 0.38, 0, 6, 26, 32, '#2A3744', '#1B2530', '#222E3A'); for (let z = 6; z < 30; z += 8) { const a = P(r, 8, Ld * 0.38 + 3, z), b = P(r, 8, Ld * 0.38 + 23, z); g.strokeStyle = '#4C5B6A'; g.lineWidth = 3; g.setLineDash([2, 1.5]); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.setLineDash([]); } });
-        if (rnd() < 0.6) add(EW + 10 + Ld - 14, () => { box(r, EW + 8, Ld - 18, 0, 30, 10, 5, '#2C3B4B', '#1E2933', '#243241'); box(r, EW + 8, Ld - 18, 5, 30, 3, 8, '#2C3B4B', '#1E2933', '#243241'); });
-        add(Lw - 16 + Ld * 0.5, () => { box(r, Lw - 20, Ld * 0.42, 0, 9, 9, 14, '#56636F', '#2A3744', '#3A4856'); const c = P(r, Lw - 16, Ld * 0.46, 19); g.fillStyle = rnd() < 0.5 ? 'rgba(140,203,255,.6)' : '#FF8A1F'; g.fillRect(c[0] - 1.5, c[1] - 2, 3, 3); });
+        add(Lw - 12 + 10, () => { box(r, Lw - 18, 6, 0, 10, 10, 6, IC.potTop, IC.potL, IC.potR); const c = P(r, Lw - 13, 11, 13); g.fillStyle = IC.plant; [[0, 0, 6], [-4, 3, 4.5], [4, 3, 4.5]].forEach(([dx, dy, rr]) => { g.beginPath(); g.arc(c[0] + dx, c[1] + dy, rr, 0, 7); g.fill(); }); });
+        if (rnd() < 0.7) add(2 + Ld * 0.5, () => { box(r, 2, Ld * 0.38, 0, 6, 26, 32, IC.shelfTop, IC.shelfL, IC.shelfR); for (let z = 6; z < 30; z += 8) { const a = P(r, 8, Ld * 0.38 + 3, z), b = P(r, 8, Ld * 0.38 + 23, z); g.strokeStyle = IC.books; g.lineWidth = 3; g.setLineDash([2, 1.5]); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.setLineDash([]); } });
+        if (rnd() < 0.6) add(EW + 10 + Ld - 14, () => { box(r, EW + 8, Ld - 18, 0, 30, 10, 5, IC.sofaTop, IC.sofaL, IC.sofaR); box(r, EW + 8, Ld - 18, 5, 30, 3, 8, IC.sofaTop, IC.sofaL, IC.sofaR); });
+        add(Lw - 16 + Ld * 0.5, () => { box(r, Lw - 20, Ld * 0.42, 0, 9, 9, 14, IC.kitTop, IC.kitL, IC.kitR); const c = P(r, Lw - 16, Ld * 0.46, 19); g.fillStyle = rnd() < 0.5 ? IC.ledCool : IC.ledWarm; g.fillRect(c[0] - 1.5, c[1] - 2, 3, 3); });
       } else {
-        add(Lw * 0.5 + Ld * 0.5, () => { box(r, Lw * 0.42, Ld * 0.42, 0, 40, 12, 12, '#56636F', '#2A3744', '#3A4856'); });
-        add(Lw - 12 + 10, () => { box(r, Lw - 18, 6, 0, 10, 10, 6, '#3A4856', '#2A3744', '#323F4D'); const c = P(r, Lw - 13, 11, 13); g.fillStyle = IC.plant; g.beginPath(); g.arc(c[0], c[1], 6, 0, 7); g.fill(); });
+        add(Lw * 0.5 + Ld * 0.5, () => { box(r, Lw * 0.42, Ld * 0.42, 0, 40, 12, 12, IC.kitTop, IC.kitL, IC.kitR); });
+        add(Lw - 12 + 10, () => { box(r, Lw - 18, 6, 0, 10, 10, 6, IC.potTop, IC.potL, IC.potR); const c = P(r, Lw - 13, 11, 13); g.fillStyle = IC.plant; g.beginPath(); g.arc(c[0], c[1], 6, 0, 7); g.fill(); });
       }
       /* a desk per agent: a monitor at the back lit by what the agent is doing, a chair in front */
       people.filter(p => p.home === r.f).forEach(p => {
@@ -836,12 +797,12 @@
         add(d.x + d.y + d.d / 2, () => {
           box(r, d.x - d.w / 2, d.y - d.d / 2, 0, d.w, d.d, 11, IC.top, IC.desk, IC.side);
           const mw = Math.min(18, d.w * 0.5);
-          if (st === 'run' || st === 'need') { const c = P(r, d.x, d.y, 18), sg = g.createRadialGradient(c[0], c[1], 1, c[0], c[1], 24); sg.addColorStop(0, st === 'need' ? 'rgba(255,138,31,.3)' : 'rgba(63,169,255,.3)'); sg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = sg; g.fillRect(c[0] - 24, c[1] - 24, 48, 48); }
-          box(r, d.x - mw / 2, d.y - d.d / 2 + 1, 11, mw, 1.5, 12, '#05080C', SCREEN[st], '#05080C');
-          if (st === 'run' && !still) { const a = P(r, d.x - mw / 2 + 2, d.y - d.d / 2 + 2.5, 13 + ((T * 6) % 6)); g.fillStyle = 'rgba(234,246,255,.8)'; g.fillRect(a[0], a[1], mw * 0.5, 1); }
-          box(r, d.x - d.w / 2 + 2, d.y - 1, 11, 6, 4, 0.6, '#C9D1D8', '#9AA6B1', '#9AA6B1');   /* papers */
+          if (st === 'run' || st === 'need') { const c = P(r, d.x, d.y, 18), sg = g.createRadialGradient(c[0], c[1], 1, c[0], c[1], 24); sg.addColorStop(0, st === 'need' ? IC.glowNeed : IC.glowRun); sg.addColorStop(1, 'transparent'); g.fillStyle = sg; g.fillRect(c[0] - 24, c[1] - 24, 48, 48); }
+          box(r, d.x - mw / 2, d.y - d.d / 2 + 1, 11, mw, 1.5, 12, IC.screenBack, SCREEN[st], IC.screenBack);
+          if (st === 'run' && !still) { const a = P(r, d.x - mw / 2 + 2, d.y - d.d / 2 + 2.5, 13 + ((T * 6) % 6)); g.fillStyle = IC.screenLine; g.fillRect(a[0], a[1], mw * 0.5, 1); }
+          box(r, d.x - d.w / 2 + 2, d.y - 1, 11, 6, 4, 0.6, IC.paper, IC.paperSide, IC.paperSide);   /* papers */
         });
-        add(cx + cy - 0.5, () => { box(r, cx - 5, cy - 3, 0, 10, 7, 7, IC.chair, '#151E28', '#1B2530'); box(r, cx - 5, cy + 3, 7, 10, 1.5, 9, IC.chair, '#151E28', '#1B2530'); });
+        add(cx + cy - 0.5, () => { box(r, cx - 5, cy - 3, 0, 10, 7, 7, IC.chair, IC.chairL, IC.chairR); box(r, cx - 5, cy + 3, 7, 10, 1.5, 9, IC.chair, IC.chairL, IC.chairR); });
       });
       /* people, by where they stand */
       people.forEach(p => {
@@ -857,7 +818,7 @@
       let head;
       local(pt[0], pt[1], () => {
         g.lineCap = 'round'; g.lineJoin = 'round';
-        if (me) { g.strokeStyle = '#3FA9FF'; g.lineWidth = 1.4; g.beginPath(); g.ellipse(0, sit ? 5 : 0, 10, 5, 0, 0, 7); g.stroke(); }
+        if (me) { g.strokeStyle = IC.sel; g.lineWidth = 1.4; g.beginPath(); g.ellipse(0, sit ? 5 : 0, 10, 5, 0, 0, 7); g.stroke(); }
         if (sit) {   /* seated with their back to us, facing the screen; shoulders move as they type */
           const bob = st === 'run' && !still ? Math.sin(T * 14 + p.k) * 0.7 : 0, slump = st === 'off' ? 2 : 0;
           g.strokeStyle = cloth; g.lineWidth = 6; g.beginPath(); g.moveTo(0, -1); g.lineTo(0, -12 + slump); g.stroke();
@@ -868,17 +829,18 @@
           g.strokeStyle = IC.leg; g.lineWidth = 3; g.beginPath(); g.moveTo(-sw - 1, 0); g.lineTo(0, -11); g.lineTo(sw + 1, 0); g.stroke();
           g.strokeStyle = cloth; g.lineWidth = 6; g.beginPath(); g.moveTo(0, -11); g.lineTo(0, -23); g.stroke();
           g.lineWidth = 2.4; g.beginPath(); g.moveTo(0, -20); g.lineTo(p.carry ? 6 * dir : -sw, p.carry ? -18 : -12); g.stroke();
-          if (p.carry) { g.fillStyle = '#EAF0F5'; g.fillRect(6 * dir - 3, -23, 6, 8); g.fillStyle = '#3FA9FF'; g.fillRect(6 * dir - 2, -21, 4, 1); g.fillRect(6 * dir - 2, -19, 3, 1); }
+          if (p.carry) { g.fillStyle = IC.carry; g.fillRect(6 * dir - 3, -23, 6, 8); g.fillStyle = IC.carryInk; g.fillRect(6 * dir - 2, -21, 4, 1); g.fillRect(6 * dir - 2, -19, 3, 1); }
           head = [0, -28];
         }
-        g.fillStyle = st === 'off' ? '#64727F' : IC.head; g.beginPath(); g.arc(head[0], head[1], 4.3, 0, 7); g.fill();
+        g.fillStyle = st === 'off' ? IC.headOff : IC.head; g.beginPath(); g.arc(head[0], head[1], 4.3, 0, 7); g.fill();
+        g.strokeStyle = IC.headLine; g.lineWidth = 0.8; g.stroke();   /* by day a light head needs an edge against light floors; transparent at night */
       });
       const hx = pt[0] + head[0] * K, hy = pt[1] + head[1] * K;
       if (st === 'need') {   /* waiting on you: an ember marker that breathes */
-        const k = still ? 1 : 0.65 + 0.35 * Math.sin(T * 3); g.globalAlpha = k; g.fillStyle = '#FF8A1F'; g.beginPath(); g.arc(hx, hy - 15, 6, 0, 7); g.fill();
-        g.globalAlpha = 1; g.fillStyle = '#1A0C00'; g.fillRect(hx - 1, hy - 19, 2, 4.6); g.fillRect(hx - 1, hy - 13, 2, 1.7);
+        const k = still ? 1 : 0.65 + 0.35 * Math.sin(T * 3); g.globalAlpha = k; g.fillStyle = IC.mark; g.beginPath(); g.arc(hx, hy - 15, 6, 0, 7); g.fill();
+        g.globalAlpha = 1; g.fillStyle = IC.markInk; g.fillRect(hx - 1, hy - 19, 2, 4.6); g.fillRect(hx - 1, hy - 13, 2, 1.7);
       } else if (st === 'sched' && sit && !still) { const z = (T * 0.5 + p.k * 0.37) % 1; g.globalAlpha = 1 - z; g.fillStyle = IC.ink; g.font = `600 ${9 + z * 3}px ${font}`; g.textAlign = 'left'; g.fillText('z', hx + 6 + z * 4, hy - 6 - z * 10); g.globalAlpha = 1; }
-      g.font = `${me ? 600 : 500} 11px ${font}`; g.textAlign = 'center'; g.fillStyle = me ? '#EAF0F5' : IC.ink;
+      g.font = `${me ? 600 : 500} 11px ${font}`; g.textAlign = 'center'; g.fillStyle = me ? IC.labelMe : IC.ink;
       /* Shared floors keep full names in the tile list; label the selected or hovered figure when desks are close. */
       if (p.n <= 2 || me || hovered === p.a.id) g.fillText(p.a.n, hx, hy - (st === 'need' ? 25 : 9));
       p.hit = [hx, hy];
@@ -888,14 +850,14 @@
       const rs = Object.values(R).sort((a, b) => a.cell.y - b.cell.y);
       if (!rs.length) return;
       /* the lift's cables run between the stacked floors, behind them; the car rides them */
-      g.strokeStyle = 'rgba(140,203,255,.22)'; g.lineWidth = 1; g.beginPath();
+      g.strokeStyle = IC.cable; g.lineWidth = 1; g.beginPath();
       for (let i = 0; i < rs.length - 1; i++) { [[4, 4], [EW - 4, EW - 4]].forEach(([a, b]) => { const u = P(rs[i], a, b, 0), v = P(rs[i + 1], a, b, HW); g.moveTo(u[0], u[1] + 7); g.lineTo(v[0], v[1]); }); }
       g.stroke();
       rs.forEach(r => { shell(r); things(r).forEach(t => t.fn()); });
       const c = carPt(car.y), r0 = rs[0];
       g.save(); g.translate(c[0] - P(r0, EW / 2, EW / 2, 0)[0], c[1] - P(r0, EW / 2, EW / 2, 0)[1]);
-      box(r0, 5, 5, 0, EW - 10, EW - 10, 34, '#243241', '#1A232D', '#202B37');
-      const strip = P(r0, EW - 5, EW / 2, 30); g.fillStyle = '#3FA9FF'; g.fillRect(strip[0] - 4, strip[1], 8, 1.5);
+      box(r0, 5, 5, 0, EW - 10, EW - 10, 34, IC.carTop, IC.carL, IC.carR);
+      const strip = P(r0, EW - 5, EW / 2, 30); g.fillStyle = IC.carStrip; g.fillRect(strip[0] - 4, strip[1], 8, 1.5);
       g.restore();
       people.filter(p => p.mode === 'ride').forEach(p => person(p, [c[0], c[1] - 2]));
     }
@@ -1263,23 +1225,26 @@
         for (let i = 2; A[id]; i++) id = slug(name) + '-' + i;
         A[id] = { n: name, b: bid, role, s: 'sched', tool: 'Claude Code', read: 'When you ask', task: role, cadence: 'When you ask', grp: 'ask', next: 'When you ask',
           last: ['Not yet', 'No runs yet'], uses: 'Nothing connected yet', fl: targetFloor };
-        IDS.push(id); B[bid].agents.push(id); S().sel[bid] = id;
+        IDS.push(id); B[bid].agents.push(id); S().sel[bid] = id; H.data.touch('agents',A[id]);
         cityChanged();
         H.toast(`Added ${name} to ${B[bid].name}, ${floorName(bid, targetFloor)}`);
         return true;
       }
     });
   }
+  H.agents = {list: () => IDS.map(ag), get:ag, pause:(id,on) => { if (!Object.hasOwn(A,id)) return false; pause(id,on); return true; }, open(id) { if (!A[id]) return; S().sel[A[id].b]=id; H.navigate('agents',A[id].b); H.rerender(); }};
+  H.data.live('agents', () => IDS.map(ag));
+  H.data.guard('agents', rows => { rows.forEach(a => { if (!Object.hasOwn(B,a.b) || !Number.isInteger(a.fl) || !B[a.b].floors[a.fl]) throw new TypeError('Agent needs a known building and floor'); }); });
+  H.on('data', ({type}) => { if(type !== 'agents' || H.data.status(type).status !== 'ready') return; IDS.splice(0,IDS.length,...Object.keys(A)); ORDER.forEach(bid=>{B[bid].agents=IDS.filter(id=>A[id].b===bid);}); syncBuildings(); });
   function pause(id, on) { const s = S(); if (on) s.paused[id] = true; else delete s.paused[id]; cityChanged(); }
   function act(b, el, ctx) {
     const s = S(), a = b.dataset.ac, id = b.dataset.id, item = b.closest('[data-ai]');
     if (a === 'approve') {
-      CMD().mcpApproved = true; H.rerender();
-      H.toast('Approved the Google Calendar MCP install', { action: { label: 'Undo', run: () => { CMD().mcpApproved = false; H.rerender(); } } });
+      H.approveMcp(() => H.rerender());
     } else if (a === 'review') {
       s.reviewed = true; H.rerender();
-      const t = document.querySelector('#main-scroll [data-ai^="Send 3 internship"]') || document.querySelector('#main-scroll [data-agent="recruiter"]');
-      H.openMiniChat({ anchor: t || b.getBoundingClientRect(), title: 'Send 3 internship applications', context: 'Fathom Systems, Brightline Energy and Northbeam Analytics, drafted by Recruiter and tailored by Tailor.', question: 'Walk me through the 3 applications' });
+      const t = document.querySelector('#main-scroll [data-ai^="Review 3 internship"]') || document.querySelector('#main-scroll [data-agent="recruiter"]');
+      H.openMiniChat({ anchor: t || b.getBoundingClientRect(), title: 'Review 3 internship applications', context: 'Fathom Systems, Brightline Energy and Northbeam Analytics, drafted by Recruiter and tailored by Tailor.', question: 'Walk me through the 3 applications' });
     } else if (a === 'pause') {
       const on = !s.paused[id];
       pause(id, on);

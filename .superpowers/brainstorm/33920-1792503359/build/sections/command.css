@@ -42,6 +42,10 @@
 .sec-command .ov-stage canvas.ov-orb{inset:auto;left:11%;top:11%;width:78%;height:78%}
 .sec-command .ov-rings{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .sec-command .ov-rings circle{fill:none;stroke:var(--line-2);stroke-width:1}
+/* dial ticks drawn on canvas (command.js reads these): majors, and the minors outside the level sector */
+.sec-command{--ring-major:#4C5B6A;--ring-minor:#232D38}
+:root[data-theme="luna"] .sec-command{--ring-major:#3A444F;--ring-minor:#171D24}
+:root[data-theme="apollo"] .sec-command{--ring-major:#8C98A5;--ring-minor:#CBD3DB}
 .sec-command .ov-rings .out{stroke:var(--line);stroke-dasharray:2 4}
 /* readouts sit on the outer ring, masking it like a label on an instrument dial */
 .sec-command .ov-ro{position:absolute;left:-200px;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:1px;padding:2px 6px;
@@ -67,12 +71,12 @@
 .sec-command .ov-cap{font-size:var(--t-lg);line-height:1.35;color:var(--ink);margin:2px 0 0;text-wrap:balance;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .sec-command .ov-cap.dim{color:var(--ink-2)}
 .sec-command .ov-talk{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:8px}
-.sec-command .ov-mic{position:relative;display:grid;place-items:center;width:52px;height:52px;border-radius:50%;border:1.5px solid var(--ember);color:var(--ember);background:rgba(255,138,31,.06);cursor:pointer}
+.sec-command .ov-mic{position:relative;display:grid;place-items:center;width:52px;height:52px;border-radius:50%;border:1.5px solid var(--ember);color:var(--ember);background:color-mix(in srgb,var(--ember) 6%,transparent);cursor:pointer}
 .sec-command .ov-mic .ic{width:22px;height:22px;stroke-width:1.6}
 .sec-command .ov-mic:hover{background:var(--ember-wash)}
 .sec-command .ov-mic:focus-visible{border-radius:50%;outline-offset:3px}
 .sec-command .ov-mic[aria-pressed="true"]{background:var(--arc);border-color:var(--arc);color:var(--arc-ink)}
-.sec-command .ov-mic[aria-pressed="true"]::after{content:"";position:absolute;inset:-7px;border-radius:50%;border:1px solid rgba(63,169,255,.5);animation:ov-halo 1.6s ease-out infinite}
+.sec-command .ov-mic[aria-pressed="true"]::after{content:"";position:absolute;inset:-7px;border-radius:50%;border:1px solid color-mix(in srgb,var(--arc) 50%,transparent);animation:ov-halo 1.6s ease-out infinite}
 @keyframes ov-halo{from{transform:scale(.92);opacity:1}to{transform:scale(1.25);opacity:0}}
 .sec-command .ov-hint{font-size:var(--t-sm);color:var(--ink-2);line-height:1.6;white-space:nowrap;text-align:center}
 .sec-command .ov-hint b{color:var(--ink);font-weight:500}
@@ -190,7 +194,7 @@
 .sec-command .cx-code .add{color:var(--ink)}
 .sec-command .cx-code .add .gut{color:var(--go)}
 .sec-command .cx-code .del{color:var(--ink-3)}
-.sec-command .cx-code .del .tx{text-decoration:line-through;text-decoration-color:rgba(255,92,92,.45)}
+.sec-command .cx-code .del .tx{text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--stop) 45%,transparent)}
 .sec-command .cx-code .del .gut{color:var(--stop)}
 
 /* ================= Studio health ================= */
@@ -242,6 +246,8 @@
 .sec-command .mm-seg{display:block;height:100%;min-width:3px;border-radius:3px;cursor:default}
 .sec-command .mm-seg:focus-visible{outline-offset:2px}
 .sec-command{--arc-2:#2D7FC2;--arc-3:#5D84A6;--arc-4:#46627A}
+:root[data-theme="luna"] .sec-command{--arc-2:#6E9CC4;--arc-3:#5F7C96;--arc-4:#45596B}
+:root[data-theme="apollo"] .sec-command{--arc-2:#4C8FE0;--arc-3:#7A9CC0;--arc-4:#9DB3C9}
 .sec-command .t-a{background:var(--arc)}
 .sec-command .t-b{background:var(--arc-2)}
 .sec-command .t-c{background:var(--arc-hi)}
@@ -386,3 +392,49 @@
   .sec-command .jb-mbar{width:60px}
 }
 .sec-command .jb-title+.jb-sub{white-space:normal}
+
+/* ================= Phone (under 640px wide) ================= */
+@media (max-width:639px){
+  /* Overview: greeting, then the orb console filling the first screen above the tab bar.
+     The phone's own status bar shows the time, so the big clock steps aside. */
+  .sec-command.view-overview{padding-top:14px}
+  .sec-command.view-overview .page-head{margin-bottom:4px}
+  .sec-command.view-overview .page-head h1{font-size:28px}
+  .sec-command .ov-clock{display:none}
+  .sec-command .ov-console{height:clamp(500px,calc(100dvh - 44px - 56px - 128px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),660px);padding-top:28px}
+  .sec-command .ov-stage{height:min(calc(100cqh - 232px),calc(100cqw + 8px))}
+  .sec-command .ov-mic{width:64px;height:64px}
+  .sec-command .ov-mic .ic{width:26px;height:26px}
+  .sec-command .ov-meter{max-width:none}
+
+  /* Jobs: the table becomes one stacked row per job; the filters scroll sideways */
+  .sec-command .jb-filters{flex-wrap:nowrap;flex-direction:column;align-items:stretch}
+  .sec-command .jb-filters .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -12px;padding:0 12px}
+  .sec-command .jb-filters .chip{flex:none;min-height:36px}
+  .sec-command .jb-filters .seg{align-self:flex-start;max-width:100%;overflow-x:auto;scrollbar-width:none}
+  .sec-command .jb-filters .seg button{min-height:36px;white-space:nowrap;flex:none}
+  .sec-command .jb-scroll{overflow:visible;margin:0;padding:0}
+  .sec-command .jb-table{min-width:0;display:block}
+  .sec-command .jb-table thead{display:none}
+  .sec-command .jb-table tbody{display:block}
+  .sec-command .jb-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .sec-command .jb-table tr:last-child{border-bottom:0}
+  .sec-command .jb-table td{display:block;height:auto;padding:0;border:0;width:auto}
+  .sec-command .jb-table td:nth-child(2){grid-column:1;grid-row:1}
+  .sec-command .jb-table .jb-state{grid-column:2;grid-row:1;align-self:start}
+  .sec-command .jb-table .jb-tool{display:none}
+  .sec-command .jb-table td:nth-child(4){grid-column:1;grid-row:2}
+  .sec-command .jb-table .jb-when{grid-column:2;grid-row:2;text-align:right;align-self:start}
+  .sec-command .jb-table td:nth-child(5){grid-column:1/-1;grid-row:3}
+  .sec-command .jb-table td:nth-child(5):empty{display:none}
+  .sec-command .jb-title{min-width:0}
+  .sec-command .jb-sub{white-space:normal}
+  .sec-command .jb-in{display:inline}
+  .sec-command .jb-table .btn,.sec-command .act .btn{min-height:36px}
+}
+/* a phone has no Ctrl key: the hint names the touch gestures instead */
+@media (max-width:639px) and (hover:none){
+  .sec-command .ov-hint{font-size:0}
+  .sec-command .ov-hint>*{display:none}
+  .sec-command .ov-hint::before{content:"Tap to talk, or say \201CHelios\201D";font-size:var(--t-sm)}
+}

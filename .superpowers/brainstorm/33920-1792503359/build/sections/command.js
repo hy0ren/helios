@@ -33,51 +33,14 @@
   }
 
   /* ================= shared data ================= */
-  const JOBS = [
-    { id: 'landing', t: 'Photography portfolio build', agent: 'Builder', proj: 'Photography Business', tool: 'Claude Code', cat: 'cc', st: 'run', pct: 58, steps: 7, step: 4,
-      prog: 'Step 4 of 7', appr: 'Approved', when: 'Started 9:14 AM', ctx: 'Builder is laying out the portfolio grid in Claude Code. Preview link after step 5, the client booking form.' },
-    { id: 'intern', t: 'Internship search', agent: 'Recruiter', proj: 'Career', tool: 'Codex', cat: 'codex', st: 'run', pct: 30, boards: 12,
-      prog: '12 of 40 boards', appr: 'Not needed', when: 'Started 9:30 AM', ctx: 'Recruiter is scanning 40 job boards for summer 2027 quant and fintech internships in Austin, NYC or remote.' },
-    { id: 'apps', t: 'Send 3 internship applications', agent: 'Recruiter', proj: 'Career', tool: 'Codex', cat: 'codex', st: 'need',
-      prog: '3 of 3 drafted', appr: 'review', when: 'Ready 9:40 AM', acts: 'Review applications|Send all 3|Edit cover letters', ctx: 'Fathom Systems, Brightline Energy and Northbeam Analytics. Tailor matched your resume to each posting. Nothing is sent until you approve.' },
-    { id: 'mcp', t: 'Install Google Calendar MCP in Cursor', agent: 'Sync', proj: 'Project HELIOS', tool: 'Helios Coder 80B', cat: 'local', st: 'need',
-      prog: 'Ready to install', appr: 'approve', when: 'Asked 9:22 AM', acts: 'Approve install|See what it can access', ctx: 'Sync wants to add the Google Calendar MCP server to Cursor so it matches Claude Code and Codex. It can read and create events.' },
-    { id: 'tailor', t: 'Tailor resume for 3 postings', agent: 'Tailor', proj: 'Career', tool: 'Codex', cat: 'codex', st: 'sched',
-      prog: 'After your review', appr: 'Not needed', when: 'Today 11:00 AM', ctx: 'Runs after you review the applications.' },
-    { id: 'seo', t: 'Photography gallery SEO refresh', agent: 'Lister', proj: 'Photography Business', tool: 'OpenCode', cat: 'opencode', st: 'sched',
-      prog: '12 galleries', appr: 'Not needed', when: 'Fri 7:00 AM', ctx: 'Rewrites titles and alt text on 12 portfolio galleries, then retries Saturday’s photo export.' },
-    { id: 'mockups', t: 'VYCE / Solace mockups, last 3 of 9', agent: 'Sketch', proj: 'VYCE / Solace', tool: 'Claude Code', cat: 'cc', st: 'sched',
-      prog: '3 designs', appr: 'Not needed', when: 'Thu 9:00 PM', ctx: 'The last 3 of 9 mockups for the VYCE / Solace line-up.' },
-    { id: 'digest', t: 'arXiv and PubMed digest', agent: 'Reader', proj: 'Research', tool: 'Helios General 235B', cat: 'local', st: 'sched',
-      prog: 'Daily', appr: 'Not needed', when: 'Tomorrow 6:00 AM', ctx: 'Daily digest for the paper with Dr. Reyes.' },
-    { id: 'methods', t: 'Draft the Results section', agent: 'Scribe', proj: 'Research', tool: 'Claude Code', cat: 'cc', st: 'sched',
-      prog: '1,980 of 3,000 words', appr: 'Not needed', when: 'Today 9:00 PM', ctx: 'The paper draft for Dr. Reyes is due Nov 15. The methods section is with her now.' },
-    { id: 'brief-next', t: 'Morning briefing', agent: 'Herald', proj: 'Project HELIOS', tool: 'Helios General 235B', cat: 'local', st: 'sched',
-      prog: 'Daily', appr: 'Not needed', when: 'Tomorrow 5:30 AM', ctx: 'Herald writes the briefing every day at 5:30 AM.' },
-    { id: 'triage-next', t: 'Inbox triage', agent: 'Triage', proj: 'Project HELIOS', tool: 'Helios General 235B', cat: 'local', st: 'sched',
-      prog: 'Every 15 min', appr: 'Not needed', when: 'Next 10:00 AM', ctx: 'Sorts new mail every 15 minutes.' },
-    { id: 'triage', t: 'Inbox triage', agent: 'Triage', proj: 'Project HELIOS', tool: 'Helios General 235B', cat: 'local', st: 'done',
-      prog: 'Sorted 12 emails', appr: 'Not needed', when: '9:45 AM', ctx: 'Sorted 12 emails; 2 need replies.' },
-    { id: 'skillsync', t: 'Skill and MCP sync check', agent: 'Sync', proj: 'Project HELIOS', tool: 'Helios Coder 80B', cat: 'local', st: 'done',
-      prog: 'Found 3 differences', appr: 'Not needed', when: '8:00 AM', ctx: 'Compared the hub with 5 coding tools.' },
-    { id: 'brief', t: 'Morning briefing', agent: 'Herald', proj: 'Project HELIOS', tool: 'Helios General 235B', cat: 'local', st: 'done',
-      prog: 'Done in 3 min', appr: 'Not needed', when: '5:33 AM', ctx: '2 emails need replies, 3 events, 1 birthday this week.' },
-    { id: 'vault', t: 'Link new vault notes', agent: 'Librarian', proj: 'Project HELIOS', tool: 'Helios General 235B', cat: 'local', st: 'done',
-      prog: '214 notes linked', appr: 'Not needed', when: '3:10 AM', ctx: 'Linked 214 notes in the Obsidian vault overnight.' },
-    { id: 'competitors', t: 'Streetwear competitor scan', agent: 'Scout', proj: 'VYCE / Solace', tool: 'Claude Code', cat: 'cc', st: 'done',
-      prog: '18 brands', appr: 'Not needed', when: 'Mon 4:12 PM', ctx: 'Compared 18 streetwear brands on price, fabric and drop cadence.' },
-    { id: 'quotes', t: 'Heavyweight tee quotes, first 2 of 5', agent: 'Ledger', proj: 'VYCE / Solace', tool: 'OpenCode', cat: 'opencode', st: 'done',
-      prog: '$15.90 and $21.80 a unit', appr: 'Not needed', when: 'Mon 2:05 PM', ctx: 'Northbound Apparel and Fernway Mills quoted the heavyweight tee at 150 pieces. Atlas Knit came in at $14.20 this morning.' },
-    { id: 'photos', t: 'Export photography portfolio selects', agent: 'Lister', proj: 'Photography Business', tool: 'OpenCode', cat: 'opencode', st: 'fail',
-      prog: 'Stopped at 9 of 23', appr: 'retry', why: 'Source files unavailable at photo 9', acts: 'Retry|Show the log', when: 'Sat 7:20 PM', ctx: 'The source files became unavailable during export. Lister retries it Friday at 7:00 AM.' }
-  ];
+  const JOBS = H.data.collection('jobs', H.fixtures.jobs);
   const TOOL_CATS = [['all', 'All tools'], ['cc', 'Claude Code'], ['codex', 'Codex'], ['opencode', 'OpenCode'], ['local', 'Local models']];
   const STATUS = [['all', 'All'], ['run', 'Running'], ['need', 'Needs you'], ['sched', 'Scheduled'], ['done', 'Done'], ['fail', 'Failed']];
   const PILL = { run: ['Running', 'run'], need: ['Needs you', 'need'], sched: ['Scheduled', 'sched'], done: ['Done', 'done'], fail: ['Failed', 'warn'] };
   const LANDING_STEPS = ['Scaffold', 'Hero', 'Copy', 'Gallery', 'Booking', 'Mobile', 'Deploy'];
-  const job = (id) => JOBS.find(j => j.id === id);
+  const job = (id) => JOBS.find(j => j.id === id) || {id,t:'Job unavailable',agent:'',tool:'',proj:'',ctx:'This source has no matching job.',st:'sched',prog:'Unavailable',appr:'',when:''};
   /* every job is a job item; approvals and the failed run list their own actions first */
-  const jobAi = (j, extra) => h.ai(`${j.t}\n${j.agent} in ${j.tool}, for ${j.proj}. ${j.ctx}${extra ? ' ' + extra : ''}`, 'job', effSt(j) === 'need' || j.st === 'fail' ? j.acts : '');
+  const jobAi = (j, extra) => h.ai(`${esc(j.t)}\n${esc(j.agent)} in ${esc(j.tool)}, for ${esc(j.proj)}. ${esc(j.ctx)}${extra ? ' ' + extra : ''}`, 'job', effSt(j) === 'need' || j.st === 'fail' ? j.acts : '');
 
   /* live state shared by Overview and Jobs */
   if (S.boards == null) S.boards = 12;
@@ -85,7 +48,7 @@
   const internPct = () => Math.round(S.boards / 40 * 100);
   /* Recruiter scans one more board every few seconds; Overview and Jobs both show it live */
   function tickBoards(el) {
-    if (S.boards >= 40) return;
+    if (S.boards >= 40 || ((H.state.agents || {}).paused || {}).recruiter || H.policy.decision('recruiter','read') !== 'allow') return;
     S.boards++;
     const p = internPct();
     el.querySelectorAll('[data-live-meta="intern"]').forEach(n => { n.textContent = n.closest('.jb-mini, td') ? S.boards + ' of 40 boards' : n.dataset.long ? S.boards + ' of 40 job boards scanned' : S.boards + ' of 40 boards'; });
@@ -106,7 +69,8 @@
 
   /* shared with Plugins (H.approveMcp): one approval for Sync's Calendar MCP install in Cursor */
   const approveMcp = H.approveMcp = function (after) {
-    S.mcpApproved = true;
+    if (S.mcpApproved) return;
+    if (!H.policy.execute('sync', 'install', {approved: true, detail:'Install Google Calendar MCP in Cursor; read and create events'}, () => { S.mcpApproved = true; }).ok) return;
     after && after();
     H.toast('Approved the Google Calendar MCP install', { action: { label: 'Undo', run: () => { S.mcpApproved = false; after && after(); } } });
   };
@@ -125,8 +89,8 @@
   ];
 
   function ovNeeds() {
-    const apps = `<div class="item" tabindex="0"${h.ai('Send 3 internship applications\nPrepared by Recruiter in Codex for Fathom Systems, Brightline Energy and Northbeam Analytics. Tailor matched your resume to each posting. Nothing is sent until you review.', 'job', 'Review applications|Send all 3|Edit cover letters')}>` +
-      `<div class="t">Send 3 internship applications</div><div class="act"><span class="s">From Recruiter</span>${h.button('Review', { variant: 'primary', attrs: 'data-act="review"' })}</div></div>`;
+    const apps = `<div class="item" tabindex="0"${h.ai('Review 3 internship applications\nPrepared by Recruiter in Codex for Fathom Systems, Brightline Energy and Northbeam Analytics. Tailor matched your resume to each posting. Recruiter drafts only. Send reviewed applications yourself in the source app.', 'job', 'Review applications|Open source app to send|Edit cover letters')}>` +
+      `<div class="t">Review 3 internship applications</div><div class="act"><span class="s">From Recruiter</span>${h.button('Review', { variant: 'primary', attrs: 'data-act="review"' })}</div></div>`;
     const mcp = S.mcpApproved
       ? `<div class="item" tabindex="0"${h.ai('Google Calendar MCP in Cursor\nApproved. Sync is installing it now.', 'job')}><div class="t">Google Calendar MCP</div><div class="s">Approved. Sync is installing it in Cursor.</div></div>`
       : `<div class="item" tabindex="0"${h.ai('Install Google Calendar MCP in Cursor\nSync wants to add the Google Calendar MCP server to Cursor so it matches Claude Code and Codex. It can read and create events.', 'job', 'Approve install|See what it can access')}>` +
@@ -136,9 +100,9 @@
   function ovRunning() {
     const a = job('landing'), b = job('intern');
     const items =
-      `<div class="item" tabindex="0"${jobAi(a, 'Step 4 of 7, 58%.')}><div class="t">${a.t}</div><div class="s">Builder in Claude Code</div>` +
+      `<div class="item" tabindex="0"${jobAi(a, 'Step 4 of 7, 58%.')}><div class="t">${esc(a.t)}</div><div class="s">Builder in Claude Code</div>` +
       h.progress(58, { steps: 7, meta: 'Step 4 of 7', label: 'Photography portfolio build progress' }) + `</div>` +
-      `<div class="item" tabindex="0" data-live-prog="intern"${jobAi(b)}><div class="t">${b.t}</div><div class="s">Recruiter in Codex</div>` +
+      `<div class="item" tabindex="0" data-live-prog="intern"${jobAi(b)}><div class="t">${esc(b.t)}</div><div class="s">Recruiter in Codex</div>` +
       h.progress(internPct(), { meta: `<span data-live-meta="intern">${S.boards} of 40 boards</span>`, label: 'Internship search progress' }) + `</div>`;
     const foot = `<span class="ov-long">Scout, Ledger and Librarian are on background tasks.</span><span class="ov-short" data-tip="Scout, Ledger and Librarian">3 agents on background tasks.</span> <a href="#/command/jobs" class="nw">See all jobs</a>`;
     return h.panel('Running now', '2 jobs', items, { status: 'run', foot });
@@ -221,6 +185,9 @@
       const curSt = () => voice !== 'idle' ? voice : (H.orb.state === 'listening' ? 'listen' : H.orb.state === 'talking' ? 'speak' : 'idle');
       const big = H.makeOrb(orbC, $('.ov-bars'), { count: 2600 });
       const rtx = ring.getContext('2d');
+      /* ring colours from tokens; a theme change mounts the page again */
+      const tok = (n) => getComputedStyle(el).getPropertyValue(n).trim(), rgb = (n) => tok(n).match(/\w\w/g).map(x => parseInt(x, 16)).join(',');
+      const RC = { arc: rgb('--arc'), ember: rgb('--ember'), line: tok('--line'), line2: tok('--line-2'), major: tok('--ring-major'), minor: tok('--ring-minor'), idle: tok('--ink-2') };
       let voice = 'idle', shown = '', laid = '', listening = false, typer = 0, raf = 0, iv = 0, iv2 = 0, alive = true, dirty = true, frame = 0, n = S.scriptN || 0;
       const timers = [];
       const later = (fn, ms) => timers.push(setTimeout(fn, reduced ? 0 : ms));
@@ -241,19 +208,19 @@
           ros.forEach(n => { const a = n.dataset.a * Math.PI / 180; n.style.left = (cx + Math.sin(a) * (Rr + 30)) + 'px'; n.style.top = (cy - Math.cos(a) * (Rr + 30)) + 'px'; });
         }
         rtx.setTransform(dpr, 0, 0, dpr, 0, 0); rtx.clearRect(0, 0, w, hh);
-        const hot = st === 'listen' ? '63,169,255' : '255,138,31';
-        rtx.lineWidth = 1; rtx.strokeStyle = st === 'idle' ? '#1B2530' : `rgba(${hot},.45)`;
+        const hot = st === 'listen' ? RC.arc : RC.ember;
+        rtx.lineWidth = 1; rtx.strokeStyle = st === 'idle' ? RC.line : `rgba(${hot},.45)`;
         rtx.beginPath(); rtx.arc(cx, cy, Rr - 7, 0, 6.2832); rtx.stroke();
         for (let i = 0; i < 120; i++) {
           const a = i / 120 * 6.2832 - Math.PI / 2, major = i % 10 === 0;
           let d = Math.abs(((a - Math.PI / 2 + 9.4248) % 6.2832) - Math.PI) / (Math.PI / 3.2);
           d = 1 - d; const inSector = d > 0, lit = inSector && (1 - d) < amp * 1.3;
           const len = major ? 11 : inSector ? 7 : 4;
-          rtx.strokeStyle = lit ? `rgba(${hot},${.5 + .5 * d})` : major ? '#4C5B6A' : inSector ? '#2A3744' : '#232D38';
+          rtx.strokeStyle = lit ? `rgba(${hot},${.5 + .5 * d})` : major ? RC.major : inSector ? RC.line2 : RC.minor;
           rtx.lineWidth = major || lit ? 1.4 : 1;
           rtx.beginPath(); rtx.moveTo(cx + Math.cos(a) * (Rr - 2), cy + Math.sin(a) * (Rr - 2)); rtx.lineTo(cx + Math.cos(a) * (Rr + len), cy + Math.sin(a) * (Rr + len)); rtx.stroke();
         }
-        rtx.fillStyle = st === 'idle' ? '#93A1AE' : `rgb(${hot})`;
+        rtx.fillStyle = st === 'idle' ? RC.idle : `rgb(${hot})`;
         rtx.beginPath(); rtx.moveTo(cx, cy - Rr + 5); rtx.lineTo(cx - 5, cy - Rr - 4); rtx.lineTo(cx + 5, cy - Rr - 4); rtx.fill();
         if (++frame % 6 === 0 || reduced) {
           level.textContent = '−' + Math.round(48 - Math.min(1, amp) * 40) + ' dB';
@@ -333,7 +300,7 @@
     if (j.st === 'run') {
       const pct = j.id === 'intern' ? internPct() : j.pct;
       return `<div class="jb-mini" data-live="${j.id === 'intern' ? 'intern' : ''}"><span class="jb-mbar"><i style="width:${pct}%"></i></span><b class="num jb-mpct">${pct}%</b></div>` +
-        `<div class="jb-sub" data-live-meta="${j.id === 'intern' ? 'intern' : ''}">${j.id === 'intern' ? S.boards + ' of 40 boards' : j.prog}</div>`;
+        `<div class="jb-sub" data-live-meta="${j.id === 'intern' ? 'intern' : ''}">${j.id === 'intern' ? S.boards + ' of 40 boards' : esc(j.prog)}</div>`;
     }
     return `<span class="jb-plain">${esc(j.prog)}</span>`;
   }
@@ -342,7 +309,7 @@
     if (j.appr === 'approve') return S.mcpApproved ? `<span class="jb-plain">Approved</span>` : h.button('Approve', { size: 'sm', attrs: 'data-act="approve"' });
     if (j.appr === 'retry') return h.button('Retry', { size: 'sm', attrs: `data-act="retry" aria-label="Retry ${esc(j.t)}"` });
     if (j.appr === 'Not needed') return `<span class="sr-only">No approval needed</span>`;
-    return `<span class="jb-plain">${j.appr}</span>`;
+    return `<span class="jb-plain">${esc(j.appr)}</span>`;
   }
   function effSt(j) { return j.id === 'mcp' && S.mcpApproved ? 'run' : j.st; }
 
@@ -354,14 +321,14 @@
       const stepsHtml = `<span class="jb-steps" aria-hidden="true">` + LANDING_STEPS.map((s, i) =>
         `<span class="${i < 3 ? 'done' : i === 3 ? 'now' : ''}">${s}</span>`).join('') + `</span>`;
       const running =
-        `<div class="item jb-run" tabindex="0"${jobAi(a, 'Step 4 of 7, 58%.')}><div class="jb-run-h"><div><div class="t">${a.t}</div><div class="s">Builder in Claude Code, for Photography Business</div></div><span class="s nw">Started 9:14 AM</span></div>` +
+        `<div class="item jb-run" tabindex="0"${jobAi(a, 'Step 4 of 7, 58%.')}><div class="jb-run-h"><div><div class="t">${esc(a.t)}</div><div class="s">Builder in Claude Code, for Photography Business</div></div><span class="s nw">Started 9:14 AM</span></div>` +
           h.progress(58, { steps: 7, meta: stepsHtml, label: 'Photography portfolio build, step 4 of 7' }) +
           `<p class="jb-now">Now: laying out the portfolio grid. A preview link comes after step 5, the client booking form.</p></div>` +
-        `<div class="item jb-run" tabindex="0" data-live-prog="intern"${jobAi(b)}><div class="jb-run-h"><div><div class="t">${b.t}</div><div class="s">Recruiter in Codex, for Career</div></div><span class="s nw">Started 9:30 AM</span></div>` +
+        `<div class="item jb-run" tabindex="0" data-live-prog="intern"${jobAi(b)}><div class="jb-run-h"><div><div class="t">${esc(b.t)}</div><div class="s">Recruiter in Codex, for Career</div></div><span class="s nw">Started 9:30 AM</span></div>` +
           h.progress(internPct(), { meta: `<span data-live-meta="intern" data-long="1">${S.boards} of 40 job boards scanned</span>, 37 postings matched so far`, label: 'Internship search progress' }) + `</div>`;
       const runFoot = `Scout, Ledger and Librarian are on background tasks, not jobs. <a href="#/agents/activity">See live activity</a>`;
       const needs =
-        `<div class="item" tabindex="0"${jobAi(job('apps'))}><div class="t">Send 3 internship applications</div><div class="s">Fathom Systems, Brightline Energy and Northbeam Analytics</div>` +
+        `<div class="item" tabindex="0"${jobAi(job('apps'))}><div class="t">Review 3 internship applications</div><div class="s">Fathom Systems, Brightline Energy and Northbeam Analytics</div>` +
           `<div class="act"><span class="s">From Recruiter, 9:40 AM</span>${h.button('Review', { variant: 'primary', attrs: 'data-act="review-open"' })}</div></div>` +
         (S.mcpApproved
           ? `<div class="item" tabindex="0"${jobAi(job('mcp'), 'Approved; installing now.')}><div class="t">Google Calendar MCP</div><div class="s">Approved. Sync is installing it in Cursor.</div></div>`
@@ -375,8 +342,8 @@
         `<button type="button" data-status="${k}"${pressed(f.status === k)}>${l}</button>`).join('') + `</div>`;
       const rows = list.map(j => {
         const st = effSt(j), [pl, tone] = PILL[st];
-        return `<tr tabindex="0"${jobAi(j)} data-job="${j.id}"><td class="jb-state">${h.pill(pl, tone)}</td>` +
-          `<td><div class="jb-title" title="${esc(j.t)}">${esc(j.t)}</div><div class="jb-sub">${j.agent}<span class="jb-in"> in ${esc(j.tool)}</span>, ${j.proj}${j.why ? '. ' + esc(j.why) : ''}</div></td>` +
+        return `<tr tabindex="0"${jobAi(j)} data-job="${esc(j.id)}"><td class="jb-state">${h.pill(pl, tone)}</td>` +
+          `<td><div class="jb-title" title="${esc(j.t)}">${esc(j.t)}</div><div class="jb-sub">${esc(j.agent)}<span class="jb-in"> in ${esc(j.tool)}</span>, ${esc(j.proj)}${j.why ? '. ' + esc(j.why) : ''}</div></td>` +
           `<td class="jb-tool">${esc(j.tool)}</td><td>${jobProgressCell(j)}</td><td>${jobApprovalCell(j)}</td><td class="r jb-when">${esc(j.when)}</td></tr>`;
       }).join('');
       const nameOf = (arr, k) => arr.find(x => x[0] === k)[1];
@@ -588,22 +555,8 @@
     { id: 'osm', name: 'OpenStreetMap', short: 'Maps', note: 'North America', size: 95, items: 'Maps and trails', upd: 'Sep 30' },
     { id: 'papers', name: 'arXiv and PubMed', short: 'Papers', note: 'Abstracts, refreshed nightly', size: 61, items: '38M abstracts', upd: 'Today 2:00 AM' }
   ];
-  const CORPUS = [
-    { lib: 'wikipedia', t: 'Tapering (sport)', s: 'Cutting training volume in the one to three weeks before a race so the body can recover while keeping its fitness.', m: 'Article, 2,140 words' },
-    { lib: 'papers', t: 'Effects of tapering on performance: a meta-analysis', s: 'A two-week taper that cuts volume by 41 to 60% while keeping intensity gave the largest gains in endurance performance.', m: 'PubMed abstract, 2007' },
-    { lib: 'wikipedia', t: 'Marathon', s: 'Most training plans peak with a long run of 18 to 22 miles, followed by a taper of two to three weeks.', m: 'Article, 9,800 words' },
-    { lib: 'wikimed', t: 'Carbohydrate loading', s: 'Raising carbohydrate intake during the taper week fills muscle glycogen stores before an endurance race.', m: 'Medical article' },
-    { lib: 'papers', t: 'Creatine supplementation and endurance performance', s: 'At 3 to 5 g a day, creatine had no effect on running economy and a small benefit for repeated sprints.', m: 'PubMed abstract, 2021' },
-    { lib: 'wikimed', t: 'Iliotibial band syndrome', s: 'A common cause of outer knee pain in runners. It usually eases with lower mileage and hip strengthening.', m: 'Medical article' },
-    { lib: 'wikimed', t: 'Vitamin D', s: 'Adults commonly take 1,000 to 2,000 IU a day; levels drop in autumn and winter at northern latitudes.', m: 'Medical article' },
-    { lib: 'stackoverflow', t: 'How do I debounce a function in TypeScript?', s: 'Wrap the call in a closure that clears and resets a timer, and type the returned function with Parameters<T>.', m: '412 votes, accepted answer' },
-    { lib: 'devdocs', t: 'CSS grid-template-columns', s: 'repeat(auto-fill, minmax(240px, 1fr)) lays out as many columns as fit.', m: 'MDN, CSS' },
-    { lib: 'devdocs', t: 'Array.prototype.flatMap()', s: 'Maps each element, then flattens the result one level deep.', m: 'MDN, JavaScript' },
-    { lib: 'osm', t: 'River loop trail', s: 'A 6.1 mile paved loop along the river with mile markers and two water fountains.', m: 'Trail, 6.1 mi' },
-    { lib: 'gutenberg', t: 'Meditations by Marcus Aurelius', s: 'Personal notes on discipline and calm, written by a Roman emperor while on campaign.', m: 'Book, 1634 translation' },
-    { lib: 'papers', t: 'Sleep extension and athletic performance', s: 'Adding about two hours of sleep a night for several weeks improved sprint times and reaction time in college athletes.', m: 'PubMed abstract, 2011' }
-  ];
-  const libName = (id) => LIBS.find(l => l.id === id).name;
+  const CORPUS = H.data.collection('knowledge', H.fixtures.knowledge);
+  const libName = (id) => (LIBS.find(l => l.id === id) || {name:esc(id)}).name;
   function hits(q, scope) {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return [];
@@ -622,7 +575,7 @@
     if (!r.length) return h.empty(`Nothing in ${scope === 'all' ? 'the offline libraries' : libName(scope)} matches “${esc(q)}”. Try fewer words${scope === 'all' ? '' : ', or search all libraries'}.`,
       scope === 'all' ? '' : h.button('Search all libraries', { attrs: 'data-kn="all"' }));
     return `<div class="kn-count">${plural(r.length, 'result')} in ${scope === 'all' ? new Set(r.map(x => x.lib)).size + ' ' + (new Set(r.map(x => x.lib)).size === 1 ? 'library' : 'libraries') : libName(scope)}</div><div class="rows kn-results">` + r.map(c =>
-      `<a class="row kn-hit" href="#" data-kn="open" data-t="${esc(c.t)}"${h.ai(`${c.t}\nFrom ${libName(c.lib)} offline. ${c.s}`, 'note', 'Save it to the vault|Find related sources')}>` +
+      `<a class="row kn-hit" href="#" data-kn="open" data-t="${esc(c.t)}"${h.ai(`${esc(c.t)}\nFrom ${libName(c.lib)} offline. ${esc(c.s)}`, 'note', 'Save it to the vault|Find related sources')}>` +
       `<span class="row-main"><span class="kn-src">${libName(c.lib)}<span class="faint">, ${esc(c.m)}</span></span><span class="kn-t">${mark(c.t, q)}</span><span class="kn-s">${mark(c.s, q)}</span></span></a>`).join('') + `</div>`;
   }
 
@@ -684,8 +637,8 @@
     rows.map(r => `<tr${r.ai ? h.ai(r.ai, r.kind || '', r.actions) + ' tabindex="0"' : ''}>${r.c.map((c, i) => `<td${head[i][1] ? ' class="r"' : ''}>${c}</td>`).join('')}</tr>`).join('') + `</tbody></table>${opts && opts.foot ? `<div class="cx-bf">${opts.foot}</div>` : ''}</div>`;
   const code = (file, lines, desc) => `<div class="cx-block cx-codeblock" tabindex="0"${h.ai(desc, 'note', 'Explain this change')}><div class="cx-bh">${ic('note', 's14')}${file}<span class="faint">${lines.filter(l => l[0] === '+').length} added, ${lines.filter(l => l[0] === '-').length} removed</span></div>` +
     `<pre class="cx-code">${lines.map(([m, l]) => `<span class="ln ${m === '+' ? 'add' : m === '-' ? 'del' : ''}"><span class="gut">${m === ' ' ? '' : m === '-' ? '−' : '+'}</span><span class="tx">${esc(l)}</span></span>`).join('')}</pre></div>`;
-  const card = (j, inner, acts) => `<div class="task-card cx-card" tabindex="0"${jobAi(j)}><div class="tc-top"><span class="tc-title">${j.t}</span>${h.pill(PILL[effSt(j)][0], PILL[effSt(j)][1])}</div>` +
-    `<div class="tc-meta">${j.agent} in ${j.tool}, for ${j.proj}</div>${inner || ''}${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
+  const card = (j, inner, acts) => `<div class="task-card cx-card" tabindex="0"${jobAi(j)}><div class="tc-top"><span class="tc-title">${esc(j.t)}</span>${h.pill(PILL[effSt(j)][0], PILL[effSt(j)][1])}</div>` +
+    `<div class="tc-meta">${esc(j.agent)} in ${esc(j.tool)}, for ${esc(j.proj)}</div>${inner || ''}${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
 
   const CHATS = {
     'chat-print': {
@@ -727,7 +680,7 @@
             { c: ['Aster Labs', 'Data science intern', 'Remote', 'Jan 10', '74%'], ai: 'Aster Labs, data science intern\nRemote, apply by Jan 10. 74% fit.', kind: 'job', actions: 'Tailor my resume for this|Draft an application|Add to Career' }
           ])) +
         ai('9:40 AM', P('Recruiter drafted applications for the top three, and Tailor matched your resume to each posting. Nothing goes out until you review them.') +
-          `<div class="task-card cx-card need" tabindex="0"${jobAi(job('apps'))}><div class="tc-top"><span class="tc-title">Send 3 internship applications</span>${h.pill('Needs you', 'need')}</div>` +
+          `<div class="task-card cx-card need" tabindex="0"${jobAi(job('apps'))}><div class="tc-top"><span class="tc-title">Review 3 internship applications</span>${h.pill('Needs you', 'need')}</div>` +
           `<div class="tc-meta">Fathom Systems, Brightline Energy and Northbeam Analytics</div><div class="acts">${h.button('Review', { variant: 'primary', size: 'sm', attrs: 'data-cx="review"' })}${h.button('Edit cover letters', { size: 'sm', attrs: 'data-cx="letters"' })}</div></div>`) +
         me('9:44 AM', 'Chris Novak from Kestrel emailed me about a chat next week. Should I mention the Harbor & Pine offer?') +
         ai('9:45 AM', P('Yes, briefly. Lead with times, then one line that you have an offer with a Nov 6 deadline. Recruiters move faster when they know your timeline.') +
@@ -758,16 +711,19 @@
     }
   };
 
+  const chatRecords = H.data.collection('chats', H.fixtures.chats);
+  H.chatText = id => { const c=H.data.list('chats').find(x=>x.id===id); if(!c)return ''; return c.messages ? c.messages.map(m=>m.text).join(' ') : CHATS[id] ? CHATS[id].body().replace(/<[^>]*>/g,' ') : ''; };
   /* the composer's menus are the Helios panel's own lists (shell/30-panel.js sets H.MODELS and H.EFFORTS) */
   const CX_MODELS = H.MODELS, CX_EFFORTS = H.EFFORTS;
 
   function chatView(id) {
-    const c = CHATS[id];
+    const currentChat = () => { const record=H.data.list('chats').find(c=>c.id===id); return record && {...CHATS[id],...record}; };
     return {
       render() {
+        const c=currentChat(); if(!c)return h.empty('This chat is no longer available.');
         return `<div class="cx-wrap">` +
-          h.pageHead(esc(c.title), c.sub, h.button('Save to vault', { icon: 'archive', attrs: 'data-cx="save"' })) +
-          `<div class="cx-log" role="log" aria-label="${esc(c.title)}">${c.body()}<div class="cx-new"></div></div>` +
+          h.pageHead(esc(c.title), esc(c.sub), h.button('Save to vault', { icon: 'archive', attrs: 'data-cx="save"' })) +
+          `<div class="cx-log" role="log" aria-label="${esc(c.title)}">${Array.isArray(c.messages) ? c.messages.map(m => `<div class="entry ${m.role === 'user' ? 'me' : 'ai'}"><p>${esc(m.text)}</p></div>`).join('') : c.body()}<div class="cx-new"></div></div>` +
           `<div class="cx-dock"><div class="composer cx-composer"><label class="sr-only" for="cx-in">Reply in ${esc(c.title)}</label><textarea id="cx-in" rows="2" placeholder="Reply in ${esc(c.title)}"></textarea>` +
             /* same foot as the Helios panel's composer: + on the left; model, effort, mic and send on the right */
             `<div class="comp-foot"><button class="round-btn" type="button" aria-label="Attach context" data-tip="Attach a file or this page" data-cx="attach">${ic('plus')}</button><span class="spacer"></span>` +
@@ -779,6 +735,7 @@
           `</div>`;
       },
       mount(el) {
+        const c=currentChat(); if(!c)return;
         const ta = el.querySelector('#cx-in'), log = el.querySelector('.cx-new'), timers = [];
         /* the canvas is the one conversation surface here: tuck the Helios panel away on the way in,
            bring it back when Daniel leaves the chats (re-renders and chat-to-chat moves keep it as he left it) */
@@ -832,12 +789,12 @@
           else if (act === 'chris') H.panel.ask('Draft the reply to Chris Novak', { title: 'Chris Novak', context: 'Recruiter at Kestrel Partners. Asked for times to chat next week about the quant research internship.' });
           else if (act === 'swims') { S.swimsAdded = true; H.rerender(); H.toast('Added 14 swim sessions to your calendar', { action: { label: 'Undo', run: () => { S.swimsAdded = false; H.current.page === 'chat-tri' && H.rerender(); } } }); }
           else if (act === 'swimtimes') H.openMiniChat({ anchor: b.closest('[data-ai]'), question: 'Move the swims to evenings' });
-          else if (act === 'save') H.toast(`Saved ${c.title} to Helios vault / Chats`);
+          else if (act === 'save') H.toast(`Saved ${esc(c.title)} to Helios vault / Chats`);
         });
         return () => {
           timers.forEach(clearTimeout);
           setTimeout(() => {
-            if (H.current.section === 'command' && /^chat-/.test(H.current.page)) return;
+            if (H.current.section === 'chats' && /^chat-/.test(H.current.page)) return;
             S.inChat = false;
             if (S.chatHidPanel && !H.panel.isOpen() && innerWidth >= 1100) H.panel.open();
             S.chatHidPanel = false;
@@ -849,7 +806,10 @@
   }
 
   H.addViews('command', {
-    overview, jobs, system, models, knowledge,
+    overview, jobs, system, models, knowledge
+  });
+  H.on('data',({type})=>{if(type==='chats')H.addViews('chats',Object.fromEntries(H.data.list('chats').map(c=>[c.id,chatView(c.id)])));});
+  H.addViews('chats', {
     'chat-print': chatView('chat-print'),
     'chat-intern': chatView('chat-intern'),
     'chat-tri': chatView('chat-tri')

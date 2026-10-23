@@ -25,7 +25,7 @@
 .wl-ref.gutter span{right:calc(100% + 10px);bottom:auto;top:-8px;padding:0;background:none;color:var(--ink-2);font-family:var(--num)}
 .wl-cols{position:absolute;inset:0;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));z-index:2}
 .wl-c{position:relative;height:100%;border-radius:var(--r-ctl);cursor:default}
-.wl-c:hover,.wl-c:focus-visible{background:rgba(147,161,174,.07)}
+.wl-c:hover,.wl-c:focus-visible{background:color-mix(in srgb,var(--ink-2) 7%,transparent)}
 .wl-c:focus-visible{outline-offset:0}
 /* thin bars; past values are neutral, arc marks only "now" (last night, this week) */
 .wl-b{position:absolute;left:max(30%,calc(50% - 6px));right:max(30%,calc(50% - 6px));background:var(--tick-hi);border-radius:2px 2px 0 0;min-height:2px}

@@ -69,7 +69,7 @@
 .sec-plugins .cx-code .add{color:var(--ink)}
 .sec-plugins .cx-code .add .gut{color:var(--go)}
 .sec-plugins .cx-code .del{color:var(--ink-3)}
-.sec-plugins .cx-code .del .tx{text-decoration:line-through;text-decoration-color:rgba(255,92,92,.45)}
+.sec-plugins .cx-code .del .tx{text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--stop) 45%,transparent)}
 .sec-plugins .cx-code .del .gut{color:var(--stop)}
 
 /* ================= List pages: MCP servers, Skills, Tools, Instructions, per tool ================= */

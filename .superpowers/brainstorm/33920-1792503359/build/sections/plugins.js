@@ -18,37 +18,7 @@
   const TOOLS = ['Claude Code', 'Codex', 'Cursor', 'Antigravity', 'OpenCode'];
   const MCP_PATHS = ['~/.claude.json', '~/.codex/config.toml', '~/.cursor/mcp.json', '~/.gemini/settings.json', '~/.config/opencode/opencode.json'];
   const skillPaths = (n) => [`~/.claude/skills/${n}/`, `~/.codex/skills/${n}/`, `~/.cursor/skills/${n}/`, `~/.gemini/skills/${n}/`, `~/.config/opencode/skills/${n}/`];
-  const HUB = [
-    { g: 'Instruction files', id: 'agents-md', name: 'Global instructions', sub: 'AGENTS.md', kind: 'Instruction file', st: ['ok', 'diff', 'ok', 'ok', 'ok'], upd: 'Oct 18',
-      what: 'The rules every coding tool follows: stage changes but never commit or push, ask before production deploys, write UI copy in sentence case.',
-      paths: ['~/.claude/CLAUDE.md', '~/.codex/AGENTS.md', '~/.cursor/rules/global.mdc', '~/.gemini/GEMINI.md', '~/.config/opencode/AGENTS.md'],
-      diff: ['Codex copy from Oct 2', [[' ', '## Git'], ['-', 'Commit when a task is done.'], ['+', 'Stage changes with git add. Never commit or push;'], ['+', 'Daniel reviews and commits himself.'], [' ', '## Deploys'], ['+', 'Ask before any production deploy. Previews are fine.']]] },
-    { g: 'Instruction files', id: 'helios-md', name: 'Helios repo', sub: 'helios/AGENTS.md', kind: 'Instruction file', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 15',
-      what: 'Project rules for this app: the Flight deck design system, the locked orb renderer, and how sections plug into the shell.',
-      paths: ['helios/CLAUDE.md', 'helios/AGENTS.md', 'helios/.cursor/rules/helios.mdc', 'helios/GEMINI.md', 'helios/AGENTS.md'] },
-    { g: 'Instruction files', id: 'print-md', name: 'Photography repo', sub: 'photography/AGENTS.md', kind: 'Instruction file', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 20',
-      what: 'Rules for the photography portfolio and client booking page: static site on Vercel, previews only until you say ship.',
-      paths: ['photography/CLAUDE.md', 'photography/AGENTS.md', 'photography/.cursor/rules/shop.mdc', 'photography/GEMINI.md', 'photography/AGENTS.md'] },
-    { g: 'Skills', id: 'frontend-design', name: 'frontend-design', sub: 'v2.3', kind: 'Skill', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 12',
-      what: 'Design guidance for building interfaces with a clear point of view instead of template defaults.' },
-    { g: 'Skills', id: 'pdf', name: 'pdf', sub: 'v1.4', kind: 'Skill', st: ['ok', 'ok', 'ok', 'ok', 'diff'], upd: 'Oct 9',
-      what: 'Reads, fills and exports PDFs, including form fields and tables.',
-      diff: ['OpenCode copy, v1.2', [['-', 'version: 1.2.0'], ['+', 'version: 1.4.0'], [' ', 'Extract tables page by page.'], ['+', 'Fill form fields one by one and flatten on export.']]] },
-    { g: 'Skills', id: 'docx', name: 'docx', sub: 'v1.1', kind: 'Skill', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Sep 28', what: 'Creates and edits Word documents with tracked changes.' },
-    { g: 'Skills', id: 'obsidian-notes', name: 'obsidian-notes', sub: 'v0.9', kind: 'Skill', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 17', what: 'Writes notes into the Helios vault with the right links, tags and folders.' },
-    { g: 'Skills', id: 'resume-tailor', name: 'resume-tailor', sub: 'v1.0', kind: 'Skill', st: ['ok', 'ok', 'ok', 'miss', 'ok'], upd: 'Oct 14', what: 'Tailors your fall 2026 resume to a posting without inventing experience. Tailor uses it.' },
-    { g: 'Skills', id: 'etsy-seo', name: 'gallery-seo', sub: 'v0.4', kind: 'Skill', st: ['ok', 'miss', 'ok', 'ok', 'ok'], upd: 'Oct 16', what: 'Writes gallery titles, alt text and descriptions for the photography portfolio. Lister uses it.' },
-    { g: 'Skills', id: 'race-plan', name: 'race-plan', sub: 'v0.6', kind: 'Skill', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 1', what: 'Builds training blocks around the Dec 6 marathon and the spring sprint triathlon.' },
-    { g: 'MCP servers', id: 'obsidian', name: 'Obsidian vault', sub: 'Local', kind: 'MCP server', st: ['ok', 'ok', 'ok', 'diff', 'ok'], upd: 'Oct 11',
-      what: 'Lets each tool search and write notes in the Helios vault on the Mac Studio.',
-      diff: ['Antigravity copy', [[' ', '"obsidian": {'], ['-', '  "vault": "~/Documents/Obsidian/Old vault",'], ['+', '  "vault": "~/Helios/Vault",'], [' ', '  "readOnly": false']]] },
-    { g: 'MCP servers', id: 'gcal', name: 'Google Calendar', sub: 'Remote', kind: 'MCP server', st: ['ok', 'ok', 'wait', 'ok', 'ok'], upd: 'Oct 20',
-      what: 'Reads and creates calendar events. Sync asked at 9:22 AM to install it in Cursor and is waiting on you.' },
-    { g: 'MCP servers', id: 'gmail', name: 'Gmail', sub: 'Remote', kind: 'MCP server', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Oct 3', what: 'Reads mail and writes drafts. It never sends without you.' },
-    { g: 'MCP servers', id: 'github', name: 'GitHub', sub: 'Remote', kind: 'MCP server', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Sep 30', what: 'Issues, pull requests and repo search for Project HELIOS and photography.' },
-    { g: 'MCP servers', id: 'files', name: 'Mac Studio files', sub: 'Local', kind: 'MCP server', st: ['ok', 'ok', 'ok', 'ok', 'ok'], upd: 'Sep 30', what: 'Read and write access to ~/Projects and ~/Helios on the Mac Studio.' },
-    { g: 'MCP servers', id: 'kiwix', name: 'Offline library', sub: 'Local', kind: 'MCP server', st: ['ok', 'ok', 'ok', 'miss', 'ok'], upd: 'Oct 6', what: 'Searches Wikipedia, Stack Overflow, DevDocs and the other Kiwix libraries without the internet.' }
-  ];
+  const HUB = H.data.collection('tools', H.fixtures.tools);
   const FOUND = [
     { g: 'Skills', id: 'tdd-guard', name: 'tdd-guard', sub: 'v0.3', kind: 'Skill', st: ['ok', 'miss', 'miss', 'miss', 'miss'], upd: 'Today', what: 'Found in Claude Code. Makes the agent write a failing test before the fix.' },
     { g: 'Skills', id: 'notion-export', name: 'notion-export', sub: 'v1.0', kind: 'Skill', st: ['miss', 'miss', 'ok', 'miss', 'miss'], upd: 'Today', what: 'Found in Cursor. Exports Notion pages to Markdown for the vault.' }
@@ -79,8 +49,8 @@
     let block = '', acts = '';
     const d = odd.find(([s]) => s === 'diff');
     if (d && it.diff) {
-      block = `<h4 class="th-h4">Difference in ${TOOLS[d[1]]}</h4><div class="th-diffmeta">Hub, updated ${it.upd}, against the ${esc(it.diff[0])}</div>` +
-        diffPre(it.diff[1], `${it.name} difference in ${TOOLS[d[1]]}`);
+      block = `<h4 class="th-h4">Difference in ${TOOLS[d[1]]}</h4><div class="th-diffmeta">Hub, updated ${esc(it.upd)}, against the ${esc(it.diff[0])}</div>` +
+        diffPre(it.diff[1], `${esc(it.name)} difference in ${TOOLS[d[1]]}`);
       acts = h.button(`Push hub version to ${TOOLS[d[1]]}`, { variant: 'primary', attrs: `data-th="push" data-i="${d[1]}"` }) +
         h.button(`Keep the ${TOOLS[d[1]]} version`, { attrs: `data-th="keep" data-i="${d[1]}"` });
     } else if (odd.length) {
@@ -92,7 +62,7 @@
     const where2 = (s) => { const t = odd.filter(([x]) => x === s).map(([, i]) => TOOLS[i]); return t.length > 2 ? t.length + ' tools' : andList(t); };
     const meta = odd.some(([s]) => s === 'diff') ? 'Differs in ' + where2('diff') : odd.some(([s]) => s === 'wait') ? 'Waiting on you'
       : odd.length ? 'Missing in ' + where2('miss') : 'In sync';
-    return h.panel(esc(it.name), esc(meta), `<div class="th-dsub">${esc(it.kind)}, ${esc(it.sub)}, updated in the hub ${it.upd}</div><p class="th-what">${esc(it.what)}</p>` +
+    return h.panel(esc(it.name), esc(meta), `<div class="th-dsub">${esc(it.kind)}, ${esc(it.sub)}, updated in the hub ${esc(it.upd)}</div><p class="th-what">${esc(it.what)}</p>` +
       `<div class="th-acts">${acts}</div><h4 class="th-h4">Where each tool keeps it</h4>${where}${block}`,
       { status: odd.some(([s]) => s !== 'miss') ? 'you' : odd.length ? 'off' : 'ok', cls: 'th-drawer', id: 'th-drawer' });
   }
@@ -106,8 +76,8 @@
       const rows = items.map(it => {
         const head = it.g !== g ? `<tr class="th-group"><th colspan="6" scope="colgroup">${(g = it.g)}</th></tr>` : '';
         const odd = it.st.some(s => s !== 'ok');
-        return head + `<tr tabindex="0" class="th-row${it.id === sel.id ? ' sel' : ''}" data-hub="${it.id}"${it.id === sel.id ? ' aria-current="true"' : ''}` +
-          h.ai(`${it.name}\n${it.kind}. ${it.what} ${TOOLS.map((t, i) => t + ': ' + WORDS[it.st[i]].toLowerCase()).join(', ')}.`, '', odd ? 'Sync this everywhere|Show the difference' : 'Show where it lives') + `>` +
+        return head + `<tr tabindex="0" class="th-row${it.id === sel.id ? ' sel' : ''}" data-hub="${esc(it.id)}"${it.id === sel.id ? ' aria-current="true"' : ''}` +
+          h.ai(`${esc(it.name)}\n${esc(it.kind)}. ${esc(it.what)} ${TOOLS.map((t, i) => t + ': ' + WORDS[it.st[i]].toLowerCase()).join(', ')}.`, '', odd ? 'Sync this everywhere|Show the difference' : 'Show where it lives') + `>` +
           `<th scope="row"><span class="th-name">${esc(it.name)}</span><span class="th-sub">${esc(it.sub)}</span></th>` +
           it.st.map(s => `<td>${cell(s)}</td>`).join('') + `</tr>`;
       }).join('');
@@ -146,11 +116,11 @@
             if (S.imported) { H.toast('No new items found in your tools'); return; }
             H.toast('Found 2 skills that aren’t in the hub: tdd-guard in Claude Code and notion-export in Cursor', {
               action: { label: 'Add both', run: () => { S.imported = true; S.hubSel = 'tdd-guard'; onHub() && H.rerender(); H.toast('Added 2 skills to the hub'); } } });
-          } else if (act === 'push') { S.hubOverride[it.id + ':' + i] = 'ok'; H.rerender(); H.toast(`Pushed ${it.name} to ${TOOLS[i]}`, { action: undo }); }
+          } else if (act === 'push') { S.hubOverride[it.id + ':' + i] = 'ok'; H.rerender(); H.toast(`Pushed ${esc(it.name)} to ${TOOLS[i]}`, { action: undo }); }
           else if (act === 'keep') { setCells(it, (s, j) => j === i ? null : null); S.hubOverride[it.id + ':' + i] = 'ok'; H.rerender(); H.toast(`Kept the ${TOOLS[i]} version and copied it to the hub`, { action: undo }); }
-          else if (act === 'install') { const names = []; setCells(it, (s, j) => { if (s === 'miss') { names.push(TOOLS[j]); return 'ok'; } }); H.rerender(); H.toast(`Installed ${it.name} in ${names.join(' and ')}`, { action: undo }); }
+          else if (act === 'install') { const names = []; setCells(it, (s, j) => { if (s === 'miss') { names.push(TOOLS[j]); return 'ok'; } }); H.rerender(); H.toast(`Installed ${esc(it.name)} in ${names.join(' and ')}`, { action: undo }); }
           else if (act === 'approve') approveMcp(() => onHub() && H.rerender());
-          else if (act === 'ask') H.panel.ask(`What does ${it.name} do, and which agents use it?`, { title: it.name, context: it.what });
+          else if (act === 'ask') H.panel.ask(`What does ${esc(it.name)} do, and which agents use it?`, { title: it.name, context: it.what });
           return;
         }
         if (r && !e.target.closest('button')) select(r.dataset.hub);
@@ -208,7 +178,7 @@
         `<label class="field"><span>Secret name</span><input class="input" name="sec" autocomplete="off" placeholder="Strava API token"><span class="hint">Optional. Helios asks for the value in a Keychain prompt.</span></label>` +
         `<div class="field"><span class="field-label" id="mcp-to-l">Install in</span><div class="chips" role="group" aria-labelledby="mcp-to-l">` +
           TOOLS.map((t, i) => `<button type="button" class="chip" data-tool="${i}" aria-pressed="true">${t}</button>`).join('') + `</div></div>`,
-      submit: 'Add server',
+      submit: 'Approve install',
       init(d) {
         d.addEventListener('click', (e) => { const c = e.target.closest('[data-tool]'); if (c) c.setAttribute('aria-pressed', String(c.getAttribute('aria-pressed') !== 'true')); });
       },
@@ -221,6 +191,7 @@
         if (!run) return tr === 'Remote URL' ? 'Add the server’s URL.' : 'Add the command that starts it.';
         if (mcpItems().some(x => x.name.toLowerCase() === name.toLowerCase())) return `You already have a server called ${name}.`;
         if (!on.some(Boolean)) return 'Pick at least one tool to install it in.';
+        if (!H.policy.execute('sync','install',{approved:true,detail:'Install '+name+' in '+on.map((v,i)=>v?TOOLS[i]:null).filter(Boolean).join(', ')},()=>{}).ok) return 'This install is forbidden by Sync’s permissions.';
         /* "a b" and "a-b" slug the same, so suffix until the id is free */
         const base = 'mcp-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), taken = new Set(hubItems().map(x => x.id));
         let id = base;
@@ -247,7 +218,7 @@
       const rows = items.map(it => {
         const m = metaOf(it), sp = spread(it.st);
         return `<tr tabindex="0" class="pl-row${it.id === sel.id ? ' sel' : ''}" data-mcp="${esc(it.id)}"${it.id === sel.id ? ' aria-current="true"' : ''}` +
-          h.ai(`${it.name} MCP server\n${m.tr}. ${it.what} ${sp.text}. ${m.sec ? m.sec + ' is in the Keychain.' : 'No secrets.'}`, '', 'Show where it lives|Test the connection') + `>` +
+          h.ai(`${esc(it.name)} MCP server\n${m.tr}. ${esc(it.what)} ${sp.text}. ${m.sec ? m.sec + ' is in the Keychain.' : 'No secrets.'}`, '', 'Show where it lives|Test the connection') + `>` +
           `<td><span class="pl-name">${esc(it.name)}</span><span class="pl-sub">${esc(m.tr || '')}${m.sec ? ', secret in Keychain' : ''}</span></td>` +
           `<td>${h.pill(esc(sp.text), sp.tone)}</td></tr>`;
       }).join('');
@@ -272,7 +243,7 @@
         const it = mcpItems().find(x => x.id === S.mcpSel) || mcpItems()[0];
         if (b.dataset.mc === 'add') addMcpDialog();
         else if (b.dataset.mc === 'approve') approveMcp(() => onPage('mcp') && H.rerender());
-        else if (b.dataset.mc === 'test') H.toast(`${it.name} answered in ${it.sub === 'Local' ? '40' : '310'} ms`);
+        else if (b.dataset.mc === 'test') H.toast(`${esc(it.name)} answered in ${it.sub === 'Local' ? '40' : '310'} ms`);
       });
     }
   };
@@ -318,9 +289,9 @@
           `<button type="button" class="chip" data-sf="${k}" aria-pressed="${f === k}">${l} <span class="count">${n}</span></button>`).join('') + `</div>`;
       const rows = items.map(it => {
         const sp = spread(it.st);
-        const act = it.src === 'hermes' && !it.shared ? h.button('Add to the hub', { size: 'sm', attrs: `data-share="${it.id}"` })
-          : sp.tone === 'sched' && it.src !== 'hermes' ? h.button('Install everywhere', { size: 'sm', attrs: `data-inst="${it.id}"` }) : '';
-        return `<tr tabindex="0"${h.ai(`${it.name} skill (SKILL.md), ${it.sub}\n${it.what} Source: ${SRC_WORD[it.src]}${it.from ? ' from ' + it.from : ''}. Linked into ${linkedInto(it)}.`, '', 'Show the SKILL.md|Which agents use it')}>` +
+        const act = it.src === 'hermes' && !it.shared ? h.button('Add to the hub', { size: 'sm', attrs: `data-share="${esc(it.id)}"` })
+          : sp.tone === 'sched' && it.src !== 'hermes' ? h.button('Install everywhere', { size: 'sm', attrs: `data-inst="${esc(it.id)}"` }) : '';
+        return `<tr tabindex="0"${h.ai(`${esc(it.name)} skill (SKILL.md), ${esc(it.sub)}\n${esc(it.what)} Source: ${SRC_WORD[it.src]}${it.from ? ' from ' + it.from : ''}. Linked into ${linkedInto(it)}.`, '', 'Show the SKILL.md|Which agents use it')}>` +
           `<td><span class="pl-name">${esc(it.name)}</span><span class="pl-sub">${esc(it.sub)}, ${esc(it.upd)}</span></td>` +
           `<td class="pl-what">${esc(it.what)}</td>` +
           `<td>${h.pill(SRC_WORD[it.src], 'tag')}</td>` +
@@ -344,7 +315,7 @@
           const id = ins.dataset.inst, it = hubItems().find(x => x.id === id), ov = S.hubOverride || (S.hubOverride = {}), names = [];
           it.st.forEach((s, i) => { if (s === 'miss') { ov[id + ':' + i] = 'ok'; names.push(TOOLS[i]); } });
           H.rerender();
-          H.toast(`Installed ${it.name} in ${andList(names)}`, { action: { label: 'Undo', run: () => { names.forEach(n => delete ov[id + ':' + TOOLS.indexOf(n)]); onPage('skills') && H.rerender(); } } });
+          H.toast(`Installed ${esc(it.name)} in ${andList(names)}`, { action: { label: 'Undo', run: () => { names.forEach(n => delete ov[id + ':' + TOOLS.indexOf(n)]); onPage('skills') && H.rerender(); } } });
         } else if (imp) {
           if (S.imported) { H.toast('No new skills found in your tools'); return; }
           S.imported = true; H.rerender(); H.toast('Imported 2 skills: tdd-guard from Claude Code and notion-export from Cursor');
@@ -443,7 +414,7 @@
         let g = '';
         const rows = items.map(it => {
           const s = it.st[i], head = it.g !== g ? `<tr class="th-group"><th colspan="3" scope="colgroup">${(g = it.g)}</th></tr>` : '';
-          return head + `<tr tabindex="0"${h.ai(`${it.name} in ${T}\n${it.kind}: ${WORDS[s]}. Kept at ${pathsOf(it)[i]}.`, '', s === 'ok' ? 'Show the file' : 'Fix it in ' + T)}>` +
+          return head + `<tr tabindex="0"${h.ai(`${esc(it.name)} in ${T}\n${esc(it.kind)}: ${WORDS[s]}. Kept at ${pathsOf(it)[i]}.`, '', s === 'ok' ? 'Show the file' : 'Fix it in ' + T)}>` +
             `<th scope="row"><span class="th-name">${esc(it.name)}</span><span class="th-sub">${esc(it.sub)}</span></th>` +
             `<td class="pl-path"><code>${esc(pathsOf(it)[i])}</code></td>` +
             `<td class="pl-st"><span class="th-ws ${s}">${cell(s)}${s === 'ok' ? 'Installed' : WORDS[s]}</span></td></tr>`;

@@ -7,6 +7,9 @@
 .sec-projects.view-p-print{--tint:var(--arc-hi)}
 .sec-projects.view-p-clothing{--tint:#E8B98A}
 .sec-projects.view-p-channel{--tint:#BFE3FF}
+/* the two pale tints carry text, so on Apollo's white they go deep */
+:root[data-theme="apollo"] .sec-projects.view-p-clothing{--tint:#93582A}
+:root[data-theme="apollo"] .sec-projects.view-p-channel{--tint:#2C6A9C}
 .sec-projects.view-p-resale,.sec-projects.view-p-tutor{--tint:var(--ink-2)}
 
 /* head: project mark + name; status pill leads the description */
@@ -305,7 +308,7 @@
 .sec-projects .pj-gear-row input[type="checkbox"]{appearance:none;position:relative;width:16px;height:16px;flex:none;margin:0;padding:0;border:1.5px solid var(--tick-hi);border-radius:3px;background:transparent;cursor:pointer}
 .sec-projects .pj-gear-row:hover input[type="checkbox"]{border-color:var(--ink-2)}
 .sec-projects .pj-gear-row input[type="checkbox"]:checked{background:var(--arc);border-color:var(--arc)}
-.sec-projects .pj-gear-row input[type="checkbox"]:checked::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border:solid var(--arc-ink,#061522);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.sec-projects .pj-gear-row input[type="checkbox"]:checked::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border:solid var(--arc-ink);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .sec-projects .pj-gear-row input[type="checkbox"]:focus-visible{outline:2px solid var(--arc);outline-offset:3px}
 
 /* Brand and faceless channels: comparable measurements share one baseline. */

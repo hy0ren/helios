@@ -12,7 +12,7 @@
   /* ---------- shared pieces ---------- */
   function head(p, actions) {
     const title = `<span class="pj-title" tabindex="0"${h.ai(p.name + '\n' + p.ctx, 'project')}><span class="pj-mark">${h.icon(p.icon)}</span>${esc(p.name)}</span>`;
-    return h.pageHead(title, `<span class="pj-status">${h.pill(p.status[0], p.status[1])}</span>${p.line}`, actions || (
+    return h.pageHead(title, `<span class="pj-status">${h.pill(p.status[0], p.status[1])}</span>${esc(p.line)}`, actions || (
       h.button('View vault notes', { attrs: 'data-pj="vault"' }) +
       h.button('Hand to Helios', { variant: 'ai', glyph: true, attrs: 'data-pj="hand"' })));
   }
@@ -69,7 +69,7 @@
       return [esc(t), d, 'Next step for ' + p.name + ': ' + t];
     });
     const open = items.filter(x => !x[1]).length;
-    return h.panel('Next steps', `${open} open`, `<div class="pj-checks" data-pj-checks="${p.id}">${h.checklist(items)}</div>`,
+    return h.panel('Next steps', `${open} open`, `<div class="pj-checks" data-pj-checks="${esc(p.id)}">${h.checklist(items)}</div>`,
       { foot: h.button('Ask Helios for the next step', { variant: 'ghost', size: 'sm', glyph: true, attrs: 'data-pj="next"' }) });
   }
 
@@ -83,7 +83,7 @@
   function filesPanel(p) {
     return h.panel('Files', `${p.files.length} files`, `<div class="rows">${p.files.map(([t, size, m, ic]) =>
       `<button class="row" type="button" data-pj="file" data-title="${esc(t)}"${h.ai(t + '\nFile in ' + p.name + ', ' + size + ', ' + m, '', ['Summarize this file', 'Show me where it is used'])}>` +
-      `<span class="row-lead">${h.icon(ic || 'attach', 's16')}</span><span class="row-main"><span class="row-title">${esc(t)}</span><span class="row-meta">${esc(m)}</span></span><span class="row-trail t-sm muted">${size}</span></button>`).join('')}</div>`,
+      `<span class="row-lead">${h.icon(ic || 'attach', 's16')}</span><span class="row-main"><span class="row-title">${esc(t)}</span><span class="row-meta">${esc(m)}</span></span><span class="row-trail t-sm muted">${esc(size)}</span></button>`).join('')}</div>`,
       { status: 'none' });
   }
 
@@ -104,15 +104,15 @@
     const rows = list.map(a => {
       const tone = a.s === 'run' ? 'arc' : ''; /* the Needs you pill carries the ember, not the avatar */
       const pill = a.s === 'run' ? h.pill('Working', 'run') : a.s === 'need' ? h.pill('Needs you', 'need') : h.pill(a.s === 'off' ? 'Paused' : a.when || 'Scheduled', 'sched');
-      return `<a class="row pj-agent" href="${href}"${h.ai(a.n + '\n' + a.role + ' agent in the ' + b[1] + ' building. ' + a.task + '.' + (a.meta ? ' ' + a.meta + '.' : ''), 'agent')}>` +
+      return `<a class="row pj-agent" href="${esc(href)}"${h.ai(a.n + '\n' + a.role + ' agent in the ' + b[1] + ' building. ' + a.task + '.' + (a.meta ? ' ' + a.meta + '.' : ''), 'agent')}>` +
         `<span class="row-lead">${h.avatar(a.n[0], tone)}</span>` +
-        `<span class="row-main"><span class="row-title">${a.n} <span class="pj-role">${a.role}</span></span><span class="row-meta">${a.task}</span>` +
+        `<span class="row-main"><span class="row-title">${esc(a.n)} <span class="pj-role">${esc(a.role)}</span></span><span class="row-meta">${esc(a.task)}</span>` +
         (a.pct != null ? `<span class="pj-ap">${h.progress(a.pct, { steps: a.steps, size: 'sm', meta: a.meta, label: a.n + ' progress' })}</span>` : '') +
         `</span><span class="row-trail">${pill}</span></a>`;
     }).join('');
     return h.panel('Agents on it', `${working} working` + (needs ? `, <span class="ember">${needs} needs you</span>` : ''), `<div class="rows">${rows}</div>`, {
-      status: working ? 'run' : 'ok', head: `<a class="btn sm" href="${href}">Open the building</a>`,
-      foot: p.nextRun ? `Next run: ${p.nextRun}` : ''
+      status: working ? 'run' : 'ok', head: `<a class="btn sm" href="${esc(href)}">Open the building</a>`,
+      foot: p.nextRun ? `Next run: ${esc(p.nextRun)}` : ''
     });
   }
 
@@ -121,163 +121,8 @@
   }
 
   /* ---------- data ---------- */
-  const P = {};
-
-  P['p-helios'] = {
-    id: 'p-helios', name: 'Helios', icon: 'command', status: ['Building', 'run'],
-    line: 'Your personal AI hub and second brain on the Mac Studio. Phase 4 of 7, the Social pillar, is underway.',
-    nextRun: 'Triage at 10:00, then Herald at 5:30 AM',
-    ctx: 'Helios, this app. 7-phase build order; phases 1 to 3 done, phase 4 (Social pillar) 70%; targets: phase 5 Nov 20, phase 6 Jan 2027, phase 7 Mar 2027. Helios HQ agents: Herald, Librarian, Sync, Triage.',
-    building: ['b-hq', 'Helios HQ'],
-    agents: [
-      { n: 'Sync', role: 'Configs', s: 'need', task: 'Wants to install the Google Calendar MCP in Cursor' },
-      { n: 'Librarian', role: 'Vault', s: 'run', task: 'Organizing the Obsidian vault, 214 notes filed today' },
-      { n: 'Herald', role: 'Briefing', s: 'sched', when: '5:30 AM', task: 'Writes the morning briefing every day' },
-      { n: 'Triage', role: 'Inbox', s: 'sched', when: 'Every 15 min', task: 'Sorts the inbox, next run at 10:00' }
-    ],
-    steps: [
-      ['Wire Recruiter into the Jobs page', false],
-      ['Finish last-seen tracking for the Social pillar', false],
-      ['Write the agent job schema for phase 5', false],
-      ['Pick a wake word sensitivity', false],
-      ['Index Project Gutenberg in Kiwix', true]
-    ],
-    notes: [
-      ['Helios build plan', 'Edited today at 8:12 AM', 'The 7-phase build order.'],
-      ['Vault structure', 'From Librarian, yesterday', ''],
-      ['Agent city design', 'Edited Oct 11', 'Buildings, agents and schedules.'],
-      ['Voice: model shortlist', 'Edited Oct 3', 'Whisper large for listening, a local voice model for speaking.']
-    ],
-    files: [
-      ['helios-prototype.html', '412 KB', 'Edited today', 'globe'],
-      ['mcp-configs.json', '14 KB', 'From Sync, today', 'settings'],
-      ['vault-structure.canvas', '96 KB', 'From Librarian, yesterday', 'grid'],
-      ['orb-v5.html', '38 KB', 'Locked Oct 8', 'sun']
-    ],
-    phases: [
-      ['Brain, vault and app shell', 'done', 'Done Aug 14', 'Obsidian vault, memory and this window'],
-      ['Local AI and offline knowledge', 'done', 'Done Sep 6', 'Helios General 235B, Whisper and 7 offline libraries'],
-      ['Morning briefing', 'done', 'Done Sep 28', 'Herald writes it at 5:30 AM'],
-      ['Social pillar', 'now', '70%', 'People, birthdays and last seen'],
-      ['Agent jobs and tool hub', 'next', 'Target Nov 20', 'Agent city and 5 coding tools in sync'],
-      ['Other pillars and projects', 'later', 'Target Jan 2027', 'Professional, Romantic, Financial, Wellness'],
-      ['Voice', 'later', 'Target Mar 2027', 'Talk to Helios through the orb, from any room']
-    ]
-  };
-
-  P['p-resale'] = {
-    id: 'p-resale', name: 'Sneaker resale', icon: 'archive', status: ['Ended April 2024', 'sched'],
-    line: 'Resold running and lifestyle sneakers for 14 months.',
-    ctx: 'Past side hustle, March 2023 to April 2024. $2,860 net profit on 61 pairs. Ended when fees rose and margins fell to about $20 a pair.',
-    span: 'Mar 2023 to Apr 2024', start: [2, 2023],
-    monthly: [80, 140, 210, 160, 230, 310, 190, 260, 420, 180, 240, 190, 140, 110],
-    read: [['$2,860', 'net profit'], ['61', 'pairs sold'], ['$47', 'average per pair'], ['$16', 'per hour', 'About 180 hours']],
-    ledger: [['Sales', 11940], ['Pairs bought', -7860], ['Platform fees and shipping', -1220]],
-    retro: [
-      ['What worked', 'Buying sizes 8 to 9.5 in running silhouettes I already knew. Those sold within a week, while hyped pairs sat for a month.'],
-      ['What I learned', 'Track every cost from day one; fees took 10% before I noticed. Small, steady margins beat chasing hyped drops.'],
-      ['Why it ended', 'Platform fees went up and hyped drops sold out to bots in seconds. By spring 2024 margins were down to about $20 a pair, and marathon training needed my weekends.']
-    ],
-    carry: ['Photography Business', 'p-photo', 'Reuse the product-photo setup and the habit of tracking every cost.'],
-    notes: [
-      ['Resale retro', 'Written May 2, 2024', ''],
-      ['Pricing sheet', 'Last edited Apr 2024', 'Cost, fees and profit per pair.'],
-      ['Size and model notes', 'Last edited Feb 2024', '']
-    ]
-  };
-
-  P['p-tutor-past'] = {
-    id: 'p-tutor-past', name: 'Calc tutoring', icon: 'archive', status: ['Ended December 2024', 'sched'],
-    line: 'Tutored Calculus I and II for three semesters, mostly first-year students.',
-    ctx: 'Past side hustle, September 2023 to December 2024. $4,130 from 124 hours, 9 students: 42 hours at $30 in fall 2023, then 82 hours at $35 from January 2024. Ended when Daniel joined Dr. Ana Reyes’s research lab.',
-    span: 'Sep 2023 to Dec 2024', start: [8, 2023],
-    monthly: [175, 315, 350, 420, 280, 385, 350, 455, 280, 0, 0, 0, 245, 350, 420, 105],
-    read: [['$4,130', 'earned'], ['124', 'hours'], ['9', 'students'], ['$33', 'average per hour', '$30, then $35 from Jan 2024']],
-    ledger: [['Fall 2023', 1260], ['Spring 2024', 1750], ['Fall 2024', 1120]],
-    retro: [
-      ['What worked', 'Referrals from my first two students filled the calendar by October. Weekly sets of five problems beat long cram sessions.'],
-      ['What I learned', 'Explaining a proof out loud is the fastest way to find the gap in my own understanding. Charging per term cut no-shows to almost zero.'],
-      ['Why it ended', 'I joined Dr. Ana Reyes’s research lab in January 2025, and lab hours took the evenings I used to tutor in.']
-    ],
-    carry: ['Ivy West', 'p-tutor', 'Reuse the problem bank and the habit of explaining one idea at a time.'],
-    notes: [
-      ['Tutoring retro', 'Written Dec 20, 2024', ''],
-      ['Problem set bank', 'Last edited Dec 2024', '64 problems, tagged by topic.'],
-      ['Student list', 'Last edited Nov 2024', '']
-    ]
-  };
-
-  const ACTIVE = ['p-clothing', 'p-tutor', 'p-roblox', 'p-drone', 'p-brand', 'p-faceless', 'p-books', 'p-photo', 'p-helios'];
-  const CONCEPTS = [
-    ['Old Habits', 'never die'], ['Blank Theory', 'nothing is permanent'],
-    ['Vanta Club', 'Not For Everyone'], ['Lowlife Society', ''], ['Halo District', ''],
-    ['AFTERHOURS', ''], ['False Idols', ''], ['No Saints', ''], ['Monochrome', ''], ['ATELIER ZERO', '']
-  ];
-  function project(id, name, icon, stage, line, next, steps, notes, files, extra) {
-    P[id] = Object.assign({ id, name, icon, status: [stage, 'run'], line, next,
-      ctx: name + '. ' + line + ' Next: ' + next + '.',
-      building: null, agents: [], noAgents: 'Choose a repeatable task for Helios to help with ' + name + '.',
-      steps: steps.map(t => [t, false]),
-      notes: notes.map(([t, c]) => [t, 'Project reference', c]),
-      files: files.map(([t, c, ic]) => [t, 'Draft', c, ic || 'note'])
-    }, extra || {});
-  }
-  project('p-clothing', 'VYCE / Solace', 'shirt', 'Brand direction',
-    'A clothing line taking shape. Compare VYCE and Solace, explore the names, and build the first collection.',
-    'Choose a brand direction and shortlist a name',
-    ['Choose between VYCE and Solace', 'Shortlist a collection name', 'Build the first capsule moodboard', 'Request heavyweight tee samples'],
-    [['Brand direction', 'VYCE explores sharper streetwear. Solace explores quieter everyday essentials. Both directions are open.'], ['First capsule', 'Start with a heavyweight tee, a relaxed hoodie and a cap. Set the palette after the brand direction is chosen.'], ['Name exploration', 'Keep the ten concepts together while comparing names and taglines.']],
-    [['brand-directions.canvas', 'VYCE and Solace references', 'grid'], ['first-capsule.md', 'Initial product brief'], ['supplier-shortlist.csv', 'Sample suppliers', 'chart']],
-    { building: ['b-clothing', 'VYCE / Solace'], nextRun: 'Sketch, Thu 9:00 PM',
-      agents: [{n:'Scout',role:'Brand research',s:'run',task:'Comparing streetwear positioning and first-drop pricing',pct:64}, {n:'Ledger',role:'Supplier quotes',s:'run',task:'Comparing heavyweight tee and hoodie samples',pct:60,steps:5}, {n:'Sketch',role:'Collection concepts',s:'sched',when:'Thu 9:00 PM',task:'Explores the first capsule after the direction is chosen'}] });
-  project('p-tutor', 'Ivy West', 'book', 'Intake',
-    'A tutoring service built around clear learning plans, focused sessions and steady student progress.',
-    'Finalize the student intake and lesson format',
-    ['Finalize the student intake questions', 'Choose the first subjects to offer', 'Prepare a diagnostic lesson', 'Set the weekly session availability'],
-    [['Ivy West service brief', 'A tutoring service with individual learning plans, a short diagnostic and consistent weekly sessions.'], ['Lesson structure', 'Start with a recap, work through one concept together, then let the student solve a fresh problem.']],
-    [['ivy-west-intake.md', 'Student goals and availability'], ['diagnostic-lesson.pdf', 'First-session worksheet'], ['lesson-planner.xlsx', 'Weekly preparation', 'chart']]);
-  project('p-roblox', 'Roblox Games', 'grid', 'Prototype',
-    'A development workspace for game ideas, playable loops and feedback from the next playtest.',
-    'Make the first core loop playable',
-    ['Finish the first playable core loop', 'Test the tutorial with a new player', 'Balance the first five minutes', 'Prepare a small playtest'],
-    [['Game ideas', 'Compare an obstacle course, a social hangout and a tycoon concept. Prototype one core loop before expanding.'], ['Playtest notes', 'Watch where a new player pauses. Record unclear objectives, friction and the first moment they want to play again.']],
-    [['core-loop.md', 'Prototype goals'], ['playtest-checklist.md', 'Feedback prompts'], ['asset-list.csv', 'Environment and interface assets', 'grid']]);
-  project('p-drone', 'Drone', 'plane', 'Flight plan',
-    'Flight practice, shot planning and an organized library of aerial footage.',
-    'Prepare the next practice flight',
-    ['Choose the next practice location', 'Check the flight area and conditions', 'Charge batteries and clear the memory card', 'Practice a slow reveal and orbit'],
-    [['Flight checklist', 'Review the location, conditions, equipment and return-to-home setup before each session.'], ['Aerial shot library', 'Build confidence with a reveal, a slow orbit and a steady tracking shot. Keep notes on camera settings after each flight.']],
-    [['preflight-checklist.md', 'Equipment preparation'], ['aerial-shot-list.md', 'Practice sequence'], ['flight-log.csv', 'Flight sessions', 'chart']]);
-  project('p-brand', 'Personal Brand', 'user', 'Positioning',
-    'A home for your voice, public presence and the work you choose to share.',
-    'Write the positioning statement',
-    ['Write a one-sentence positioning statement', 'Choose three content pillars', 'Refresh the profile bio', 'Publish the first build-in-public update'],
-    [['Positioning', 'Share the projects you build, what you learn and the process behind the work. Keep the voice consistent across channels.'], ['Content pillars', 'Building in public, learning and creative work are the starting pillars. Review them after the first month.']],
-    [['brand-voice.md', 'Voice and writing references'], ['content-calendar.csv', 'Draft publishing calendar', 'calendar'], ['profile-bio.md', 'Profile copy']]);
-  project('p-faceless', 'Faceless Reels + Instagram', 'video', 'Production',
-    'Two faceless content channels sharing a production workflow, from the first hook to the final edit.',
-    'Finish the first batch of short-form content',
-    ['Choose a niche for each channel', 'Write three short-form hooks', 'Build the caption and editing template', 'Prepare the first weekly batch'],
-    [['Channel directions', 'Faceless Reels and Faceless Instagram share research and editing resources while keeping separate content plans.'], ['Production workflow', 'Research, write, voice, edit, review, then schedule. Save reusable source links and caption treatments.']],
-    [['hooks-and-scripts.md', 'Short-form script drafts'], ['editing-template.md', 'Captions, audio and pacing'], ['content-queue.csv', 'Channel production queue', 'chart']]);
-  project('p-books', 'Amazon AI Books', 'book', 'Outline',
-    'An AI-assisted publishing workspace for book research, manuscripts, editorial review and release preparation.',
-    'Finish the first book outline',
-    ['Choose the first book concept', 'Complete the chapter outline', 'Review the first draft for accuracy and originality', 'Prepare the cover and publishing checklist'],
-    [['Publishing brief', 'Use AI to support research and drafting. Review every manuscript, source and illustration before release.'], ['Editorial checklist', 'Check the structure, factual claims, originality, consistency and reading experience. Keep publication details with the title.']],
-    [['book-01-outline.md', 'Chapter outline'], ['editorial-checklist.md', 'Manuscript review'], ['cover-brief.md', 'Cover direction']]);
-  project('p-photo', 'Photography Business', 'camera', 'Portfolio',
-    'A photography studio workspace for inquiries, shoots, client galleries and delivery.',
-    'Build the portfolio and define the first packages',
-    ['Choose the first portfolio images', 'Define portrait and brand packages', 'Prepare the client inquiry form', 'Build a shoot-to-delivery checklist'],
-    [['Studio brief', 'Start with portraits and personal brand sessions. Keep booking, preparation, gallery review and delivery in one workflow.'], ['Client experience', 'Confirm the brief, plan the shoot, share a proof gallery and deliver the selected edits.']],
-    [['portfolio-selects', 'Image selection folder', 'folder'], ['client-inquiry.md', 'Session brief'], ['session-packages.md', 'Package drafts']],
-    { building: ['b-print', 'Photography Business'], nextRun:'Lister, Fri 7:00 AM',
-      agents:[{n:'Builder',role:'Portfolio website',s:'run',task:'Building the photography portfolio and inquiry page',pct:58,steps:7,meta:'Step 4 of 7, review at step 5'}, {n:'Lister',role:'Gallery SEO',s:'sched',when:'Fri 7:00 AM',task:'Prepares gallery titles and image descriptions'}] });
-  P['p-helios'].name = 'Project HELIOS';
-  P['p-helios'].next = 'Finish the Social pillar';
-
-  /* Project-specific workspaces share the shell's controls and data language. */
+  const projectSeed = H.fixtures.projects();
+  const P = H.data.object('projects', projectSeed.P), ACTIVE = projectSeed.ACTIVE, CONCEPTS = projectSeed.CONCEPTS;
   function table(headers, rows) {
     return `<div class="pj-table-wrap"><table class="table pj-content-table"><thead><tr>${headers.map(t => `<th>${esc(t)}</th>`).join('')}</tr></thead><tbody>${rows.map(cells => `<tr>${cells.map(t => `<td>${t}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
@@ -291,18 +136,18 @@
     return `<div class="pj-detail"><div class="pj-detail-head"><b>${esc(title)}</b>${action ? h.button(action, {size:'sm',attrs}) : ''}</div><p class="t-body muted">${esc(text)}</p></div>`;
   }
   function currentProjects() {
-    const section = H.sections.find(s => s.id === 'projects');
-    const group = section && section.tree.find(n => n.group && n.label === 'Active');
-    return (group ? group.items.filter(n => n.kind === 'project') : ACTIVE.map(id => ({id}))).map(n =>
-      P[n.id] || {id:n.id, name:n.label, icon:n.icon || 'folder', status:['Planning','sched'], next:n.desc || 'Set the first milestone', ctx:n.label + '. ' + (n.desc || 'Set the first milestone')});
+    const section=H.sections.find(s=>s.id==='projects'),group=section&&section.tree.find(n=>n.group&&n.label==='Active');
+    const records=Object.values(P).filter(p=>!p.span);
+    (group?group.items:[]).filter(n=>n.isNew&&!P[n.id]).forEach(n=>records.push({id:n.id,name:n.label,icon:n.icon||'folder',status:['Planning','sched'],next:n.desc||'Set the first milestone',ctx:n.label+'. '+(n.desc||'Set the first milestone')}));
+    return records;
   }
   function overview() {
     const projects = currentProjects();
     const rows = projects.map(p => {
       const id = p.id;
-      return `<a class="pj-project-row" href="#/projects/${id}"><span class="pj-project-icon">${h.icon(p.icon)}</span><span class="pj-project-info"><b>${esc(p.name)}</b><small>${esc(({ 'p-clothing':'Clothing line','p-tutor':'Tutoring service','p-roblox':'Game development','p-drone':'Aerial footage','p-brand':'Public presence','p-faceless':'Short-form content','p-books':'Publishing','p-photo':'Client photography','p-helios':'Personal AI hub' })[id] || 'Personal project')}</small></span><span class="pj-project-stage">${h.pill(p.status[0],p.status[1])}</span><span class="pj-project-next">${esc(p.next)}</span>${h.icon('chevron-right','s14')}</a>`;
+      return `<a class="pj-project-row" href="#/projects/${id}"><span class="pj-project-icon">${h.icon(p.icon)}</span><span class="pj-project-info"><b>${esc(p.name)}</b><small>${esc(({ 'p-clothing':'Clothing line','p-tutor':'Tutoring service','p-roblox':'Game development','p-drone':'Aerial footage','p-brand':'Public presence','p-faceless':'Short-form content','p-books':'Publishing','p-photo':'Client photography','p-posting':'Medium, Substack and LinkedIn','p-helios':'Personal AI hub' })[id] || 'Personal project')}</small></span><span class="pj-project-stage">${h.pill(p.status[0],p.status[1])}</span><span class="pj-project-next">${esc(p.next)}</span>${h.icon('chevron-right','s14')}</a>`;
     }).join('');
-    const focus = ['p-clothing','p-tutor','p-helios'].map(id => item(P[id].name, P[id].next, `<a class="btn sm" href="#/projects/${id}">Open project</a>`)).join('');
+    const focus = ['p-clothing','p-tutor','p-helios'].filter(id=>P[id]).map(id => item(P[id].name, P[id].next, `<a class="btn sm" href="#/projects/${id}">Open project</a>`)).join('');
     return h.pageHead('Current projects', 'Your businesses, creative work and builds, together in HELIOS.', h.button('Plan my next steps',{variant:'ai',attrs:'data-pj="portfolio-plan"'})) +
       h.panel('Project portfolio', projects.length+' active', readouts([[String(projects.length),'current projects','One workspace for each','lg'],['2','clothing directions','VYCE and Solace'],['10','name concepts','Explore the clothing shortlist'],['1','shared hub','Project HELIOS']]) + `<div class="pj-portfolio">${rows}</div>`, {status:'run'}) +
       cols(h.panel('Next decisions', 'Start here', `<div class="pj-overview-focus">${focus}</div>`,{status:'you'}), h.panel('Connected by HELIOS','',item('One place to keep moving','Each project has its own working view, next steps, notes and files. Ask Helios with the project context already attached.') + item('Previous projects','Your earlier work is still available in Past, including the original calculus tutoring project.'),{status:'none'}));
@@ -438,7 +283,7 @@
       readouts(p.read.map(([v, l, s], i) => [v, l, s, i === 0 ? 'lg' : '', l + ': ' + v + (s ? ', ' + s : '')])) +
       chart({
         n, max: top, h: 130, grid: [top / 4, top / 2, top * 3 / 4, top], fmtY: v => '$' + v.toLocaleString('en-US'),
-        label: `Cumulative earnings, ${p.span}, ending at $${total.toLocaleString('en-US')}`,
+        label: `Cumulative earnings, ${esc(p.span)}, ending at $${total.toLocaleString('en-US')}`,
         series: [{ cls: 'main', vals: c }],
         xlabels: xl, ends: [{ i: n - 1, v: total, t: '$' + total.toLocaleString('en-US'), cls: 'main' }],
         under: `<div class="pj-months" style="--bw:${(100 / (n - 1)).toFixed(3)}%" aria-hidden="true">${p.monthly.map((v, i) => `<i style="height:${Math.max(1, v / best * 32).toFixed(2)}%"${v ? (i === bi ? ' class="b"' : '') : ' class="z"'}></i>`).join('')}</div>`
@@ -452,7 +297,7 @@
     const isTerms = id === 'p-tutor-past';
     const ledger = h.panel(isTerms ? 'By semester' : 'The numbers', '', `<table class="table pj-table"><tbody>${
       p.ledger.map(([k, v]) => `<tr tabindex="0"${h.ai(k + ': ' + (v < 0 ? 'minus ' : '') + '$' + Math.abs(v).toLocaleString('en-US') + '\n' + p.name, 'metric')}><td>${k}</td><td class="r">${h.money(v, { cents: false })}</td></tr>`).join('') +
-      `<tr class="pj-total" tabindex="0"${h.ai(`${isTerms ? 'Total' : 'Net profit'}: $${total.toLocaleString('en-US')}\n${p.name}, ${p.span}`, 'metric')}><td>${isTerms ? 'Total' : 'Net profit'}</td><td class="r">${h.money(total, { cents: false })}</td></tr>`
+      `<tr class="pj-total" tabindex="0"${h.ai(`${isTerms ? 'Total' : 'Net profit'}: $${total.toLocaleString('en-US')}\n${esc(p.name)}, ${esc(p.span)}`, 'metric')}><td>${isTerms ? 'Total' : 'Net profit'}</td><td class="r">${h.money(total, { cents: false })}</td></tr>`
     }</tbody></table>`, { status: 'none' });
 
     return head(p, h.button('Ask Helios what to reuse', { variant: 'ai', glyph: true, attrs: 'data-pj="reuse"' })) +
@@ -517,10 +362,10 @@
       else if(act==='vault') preview(p.name+' / Vault notes',p.notes.map(n=>n[0]+': '+(n[2]||n[1])).join('\n\n'));
       else if(act==='note') {const note=p.notes.find(n=>n[0]===title);preview(title,note?(note[2]||note[1]):p.ctx);}
       else if(act==='file') {const file=p.files.find(f=>f[0]===title);preview(title,file?file[2]+' / '+p.name:p.ctx);}
-      else if(act==='chat') H.navigate('command','chat-print');
+      else if(act==='chat') H.navigate('chats','chat-print');
       else if(act==='city') H.navigate('agents','city');
       else if(act==='suggest') ask('Suggest an agent that could help with '+p.name+'.');
-      else if(act==='approve') {cmd().mcpApproved=true;H.toast('Approved. Sync is installing the Google Calendar MCP in Cursor',{action:{label:'Undo',run:()=>{cmd().mcpApproved=false;H.rerender();}}});refresh(b);}
+      else if(act==='approve') { H.approveMcp(() => refresh(b)); }
     };
     const onChange=e=>{
       const control=e.target;
@@ -543,11 +388,14 @@
     el.addEventListener('click',onClick);el.addEventListener('change',onChange);
     return()=>{el.removeEventListener('click',onClick);el.removeEventListener('change',onChange);};
   }
-  const view=render=>({render,mount});
+  const view=render=>({render(ctx){if(ctx.page!=='p-overview'&&ctx.page.startsWith('p-')&&!P[ctx.page])return h.empty('This project is no longer available from the source.');return render(ctx);},mount});
+  const knownProjects=new Set(Object.keys(P));
+  H.on('data',({type})=>{if(type!=='projects')return;H.data.list('projects').forEach(p=>{if(!knownProjects.has(p.id))H.addViews('projects',{[p.id]:view(()=>head(P[p.id])+stepsPanel(P[p.id])+notesPanel(P[p.id])+filesPanel(P[p.id]))});});});
   H.addViews('projects',{
     'p-overview':view(overview),'p-clothing':view(clothing),'p-tutor':view(tutor),
     'p-roblox':view(roblox),'p-drone':view(drone),'p-brand':view(brand),
     'p-faceless':view(faceless),'p-books':view(books),'p-photo':view(photo),
+    'p-posting':view(()=>head(P['p-posting'])+stepsPanel(P['p-posting'])+notesPanel(P['p-posting'])+filesPanel(P['p-posting'])),
     'p-helios':view(()=>`<a class="pj-project-nav" href="#/projects/p-overview">${h.icon('chevron-left','s14')}Current projects</a>`+helios()),
     'p-resale':view(()=>past('p-resale')),'p-tutor-past':view(()=>past('p-tutor-past'))
   });

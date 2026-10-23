@@ -62,11 +62,7 @@
     ['Sat', 24, 'Long run', 'Last 3 mi at goal pace, 8:34/mi', 19, 'plan'],
     ['Sun', 25, 'Recovery and bike', '20 mi easy spin after', 3, 'plan']
   ];
-  const TRI = [
-    { k: 'Swim', unit: 'yd', wk: [2400, 3000, 1800, 3200, 3600, 1800], now: 0, plan: 1800, note: '1:58 per 100 yd', next: 'First swim Thu', race: '750 m' },
-    { k: 'Bike', unit: 'mi', wk: [18, 0, 22, 20, 24, 22], now: 0, plan: 20, note: '16.8 mph average', next: 'Ride Sun', race: '20 km' },
-    { k: 'Run', unit: 'mi', wk: [30, 35, 26, 37, 38, 42], now: 4, plan: 44, note: 'Marathon block', next: 'Run tonight', race: '5 km' }
-  ];
+  const TRI = H.data.collection('training', H.fixtures.training);
   const MACROS = [['Calories', 1240, 2900, 'kcal'], ['Protein', 64, 160, 'g'], ['Carbs', 172, 380, 'g'], ['Fat', 41, 85, 'g']];
   const MEALS = [
     ['7:20', 'Breakfast', 'Oats, whey and a banana', 42, true], ['9:30', 'Snack', 'Greek yogurt and berries', 22, true],

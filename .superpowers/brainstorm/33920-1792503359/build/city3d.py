@@ -2,6 +2,7 @@
 
     /Applications/Blender.app/Contents/MacOS/Blender -b -P city3d.py            # every model's sprite
     /Applications/Blender.app/Contents/MacOS/Blender -b -P city3d.py -- preview # all models on one contact sheet
+    ... -- day / -- preview day: the same in daylight for the Apollo (light) theme -> sections/agents-art-day.js, preview-day.png
 
 Also runs in a live Blender over the Blender MCP (exec this file under another __name__, then call scene() and build(model_id)).
 The camera is the city's isometric projection P() from sections/agents.js. Each model renders alone at the city centre;
@@ -23,9 +24,11 @@ from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
 
 HERE = pathlib.Path(__file__).resolve().parent
-OUT = HERE / 'sections' / 'agents-art.js'
+ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+PREVIEW, DAY = 'preview' in ARGS, 'day' in ARGS     # day: Apollo's daylight; night (Helios, Luna) stays the default
+OUT = HERE / 'sections' / ('agents-art-day.js' if DAY else 'agents-art.js')
 TMP = HERE / 'shots' / 'city3d'
-PREVIEW = 'preview' in sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else False
+PRE = 'day-' if DAY else ''             # day scratch renders sit beside the night ones
 
 S = 2                                   # sprite px per viewBox unit
 VW, VH, CX, CY, KC, KS = 900, 522, 450, 282, 0.866, 0.5
@@ -148,7 +151,7 @@ def grain(m, scale, bump=0.0, var=0.0):
     return m
 
 
-def offices(m):
+def offices(m, strength=0.55):
     """Rooms behind the glass: some lit warm, some dim, most dark, so each floor reads as occupied space, not a black strip.
     Object space snapped to 9 x 9 x FH cells, one random value per room. The SVG screens the agent's colour over this."""
     nt, p = m.node_tree, bsdf(m)
@@ -165,7 +168,7 @@ def offices(m):
     e.color = lin('#8CCBFF')
     nt.links.new(wn.outputs['Value'], rp.inputs['Fac'])
     nt.links.new(rp.outputs['Color'], p.inputs['Emission Color'])
-    p.inputs['Emission Strength'].default_value = 0.55
+    p.inputs['Emission Strength'].default_value = strength
     return m
 
 
@@ -182,6 +185,19 @@ MAT_SPEC = lambda: {                    # Helios tokens: graphite --raised/--lin
     'dark': mat('dark', '#05080C', rough=0.8),
     'led': mat('led', '#04121F', emit='#3FA9FF', strength=5),
     'lamp': mat('lamp', '#04121F', emit='#3FA9FF', strength=18),
+}
+DAY_SPEC = lambda: {                    # Apollo tokens: porcelain #E6EAEF / #F4F6F9, navy ink #0E1A26, cobalt #1F6FD6
+    'body': grain(mat('body', '#D3D9E0', rough=0.8), 0.35, bump=0.25, var=0.1),    # light architectural concrete
+    'trim': grain(mat('trim', '#B4BCC4', metal=0.9, rough=0.3), 1.5, var=0.06),   # brushed aluminium
+    'glass': offices(mat('glass', '#2B3F55', rough=0.04, coat=0.6), 0.06),       # daylight glass: reflects the sky, rooms barely show
+    'lobby': offices(mat('lobby', '#2B3F55', rough=0.04, coat=1.0), 0.06),
+    'roof': grain(mat('roof', '#74716D', rough=0.9), 1.2, bump=0.5, var=0.15),   # warm-grey membrane
+    'plant': grain(mat('plant', '#C6CCD2', metal=0.5, rough=0.45), 0.8, var=0.08),
+    'dome': grain(mat('dome', '#C9D0D7', metal=0.9, rough=0.35), 0.6, var=0.06),
+    'pad': grain(mat('pad', '#535B65', rough=0.6), 1.0, bump=0.2, var=0.15),
+    'dark': mat('dark', '#2A3038', rough=0.8),
+    'led': mat('led', '#1F6FD6', rough=0.4, emit='#1F6FD6', strength=0.4),      # painted cobalt line, not a light
+    'lamp': mat('lamp', '#1F6FD6', rough=0.4, emit='#1F6FD6', strength=1.5),
 }
 
 
@@ -350,7 +366,7 @@ def scene():
     for ob in list(bpy.data.objects):     # not read_factory_settings: that unloads add-ons, the Blender MCP server among them
         bpy.data.objects.remove(ob)
     bpy.data.orphans_purge(do_recursive=True)
-    MATS.update(MAT_SPEC())
+    MATS.update((DAY_SPEC if DAY else MAT_SPEC)())
     sc = bpy.context.scene
     r = sc.render
     r.engine = 'CYCLES'
@@ -386,9 +402,10 @@ def scene():
     nt.links.new(tc.outputs['Generated'], sep.inputs[0])
     nt.links.new(sep.outputs['Z'], ramp.inputs['Fac'])
     nt.links.new(ramp.outputs['Color'], bg.inputs['Color'])
-    ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[0].color = 0.45, lin('#05090E')
-    ramp.color_ramp.elements[1].position, ramp.color_ramp.elements[1].color = 0.95, lin('#24384D')
-    bg.inputs['Strength'].default_value = 0.9
+    sky = ((0.0, '#CBD6E1'), (0.9, '#94BAE2'), 1.0) if DAY else ((0.45, '#05090E'), (0.95, '#24384D'), 0.9)   # day: hazy horizon, pale blue zenith
+    for el, (pos, col) in zip(ramp.color_ramp.elements, sky[:2]):
+        el.position, el.color = pos, lin(col)
+    bg.inputs['Strength'].default_value = sky[2]
 
     def light(kind, name, at, energy, col, size=0.0, angle=None):
         ld = bpy.data.lights.new(name, kind)
@@ -401,11 +418,16 @@ def scene():
         sc.collection.objects.link(ob)
         ob.location = at
         ob.rotation_euler = (Vector((0, 0, 0)) - Vector(at)).to_track_quat('-Z', 'Y').to_euler()
+        return ob
     # key from the front right (the SVG lights right faces), short shadows that stay off the neighbours
     # high (about 63 degrees) so shadows stay short; from the right so right faces are lit and left faces sit in shade
-    light('SUN', 'key', V(500, -100, 1000), 6.0, '#FFE6CC', angle=2.5)
-    light('AREA', 'fill', V(-150, 700, 420), 1.1e6, '#7FA6CF', size=600)
-    light('AREA', 'rim', V(-700, -700, 520), 0.7e6, '#9FB8D6', size=400)
+    if DAY:                                 # the same key direction so shadows read the same; the sky does most of the fill
+        light('SUN', 'key', V(500, -100, 1000), 8.0, '#FFF4E6', angle=3)
+        light('AREA', 'fill', V(-150, 700, 420), 0.15e6, '#C9DCF0', size=600)
+    else:
+        light('SUN', 'key', V(500, -100, 1000), 6.0, '#FFE6CC', angle=2.5)
+        light('AREA', 'fill', V(-150, 700, 420), 1.1e6, '#7FA6CF', size=600)
+        light('AREA', 'rim', V(-700, -700, 520), 0.7e6, '#9FB8D6', size=400)
 
     # the table catches shadows only; the SVG draws the table itself
     me = bpy.data.meshes.new('table')
@@ -416,7 +438,12 @@ def scene():
     tb = bpy.data.objects.new('table', me)
     sc.collection.objects.link(tb)
     tb.is_shadow_catcher = True
-    me.materials.append(mat('table', '#0A1118', rough=0.55))   # what the glass reflects and the walls pick up from below
+    me.materials.append(mat('table', '#5C636B' if DAY else '#0A1118', rough=0.55))   # what the glass reflects and the walls pick up from below
+    if DAY:                                 # the page's own daylight: lights only the table, unshadowed, so cast shadows read soft grey, not black
+        ob = light('SUN', 'page', V(0, 0, 1000), 9.0, '#FFFFFF')
+        ob.data.use_shadow = False
+        ob.light_linking.receiver_collection = bpy.data.collections.new('table-only')
+        ob.light_linking.receiver_collection.objects.link(tb)
 
     # P(x, y, z) = [CX + (x - y)·KC, CY + (x + y)·KS - z] is a true isometric view at 1.2247 px per unit
     e = math.asin(1 / math.sqrt(3))
@@ -444,17 +471,17 @@ def main():
         for i, mid in enumerate(MODELS):
             build(mid, ((i % 6 - 2.5) * 150, (i // 6 - 1.5) * 150))
         sc.camera.data.ortho_scale *= 2.1
-        sc.render.filepath = str(TMP / 'preview.png')
+        sc.render.filepath = str(TMP / f'{PRE}preview.png')
         bpy.ops.render.render(write_still=True)
         img = bpy.data.images.load(sc.render.filepath)    # over the table colour, as the page shows it
         px = np.empty(len(img.pixels), np.float32)
         img.pixels.foreach_get(px)
         px = px.reshape(-1, 4)
         a = px[:, 3:4]
-        px[:, :3] = px[:, :3] * a + np.array([0x0A, 0x11, 0x18]) / 255 * (1 - a)
+        px[:, :3] = px[:, :3] * a + np.array([0xE6, 0xEA, 0xEF] if DAY else [0x0A, 0x11, 0x18]) / 255 * (1 - a)
         px[:, 3] = 1
         img.pixels.foreach_set(px.ravel())
-        img.filepath_raw = str(TMP / 'preview-dark.png')
+        img.filepath_raw = str(TMP / ('preview-day.png' if DAY else 'preview-dark.png'))
         img.save()
         print('wrote', img.filepath_raw)
         return
@@ -464,7 +491,7 @@ def main():
         for m2, (o2, _) in built.items():
             for ob in o2:
                 ob.hide_render = m2 != mid
-        png = TMP / f'{mid}.png'
+        png = TMP / f'{PRE}{mid}.png'
         sc.render.filepath = str(png)
         bpy.ops.render.render(write_still=True)
         img = bpy.data.images.load(str(png))
@@ -478,7 +505,7 @@ def main():
         x1, y1 = x1 + x1 % 2, y1 + y1 % 2
         out = bpy.data.images.new(mid, int(x1 - x0), int(y1 - y0), alpha=True)
         out.pixels.foreach_set(np.ascontiguousarray(px[y0:y1, x0:x1]).ravel())
-        webp = TMP / f'{mid}.webp'
+        webp = TMP / f'{PRE}{mid}.webp'
         out.filepath_raw, out.file_format = str(webp), 'WEBP'
         out.save(quality=86)
         M = MODELS[mid]
@@ -489,7 +516,7 @@ def main():
     OUT.write_text('/* Agent city building models, rendered in Blender by city3d.py. Generated: do not edit.\n'
                    '   Per model: tiers and beacon in building-local ground units; x, y, w, h: the sprite in the city viewBox\n'
                    '   with the model at the centre site (agents.js shifts it to its own site). */\n'
-                   f'window.HeliosCityArt = {{\n{rows}\n}};\n', encoding='utf-8')
+                   f'window.HeliosCityArt{"Day" if DAY else ""} = {{\n{rows}\n}};\n', encoding='utf-8')
     print('wrote', OUT, f'({OUT.stat().st_size // 1024} KB)')
 
 

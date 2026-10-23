@@ -3,6 +3,8 @@
 
 /* calendar colours: four muted hues, kept well under ember and arc in chroma */
 .sec-briefing.view-calendar,.cal-pop,.dlg.cal-dlg{--c-personal:#A3ADB8;--c-training:#7DB59B;--c-school:#93A0D4;--c-social:#C99AA6}
+/* on Apollo's light paper the same hues go deeper so swatches and event edges still show */
+:root[data-theme="apollo"] :is(.sec-briefing.view-calendar,.cal-pop,.dlg.cal-dlg){--c-personal:#7D8894;--c-training:#4E9273;--c-school:#6873B5;--c-social:#A8707F}
 .sec-briefing.view-calendar .c-personal,.cal-pop.c-personal{--c:var(--c-personal)}
 .sec-briefing.view-calendar .c-training,.cal-pop.c-training{--c:var(--c-training)}
 .sec-briefing.view-calendar .c-school,.cal-pop.c-school{--c:var(--c-school)}
@@ -56,7 +58,7 @@
 .sec-briefing.view-calendar .cal-hours span{position:absolute;right:8px;transform:translateY(-50%);white-space:nowrap}
 .sec-briefing.view-calendar .cal-hours span.now{color:var(--ink);font-weight:600}
 .sec-briefing.view-calendar .cal-col{position:relative;border-left:1px solid var(--line);cursor:copy}
-.sec-briefing.view-calendar .cal-col.today{background:rgba(234,240,245,.025)}
+.sec-briefing.view-calendar .cal-col.today{background:color-mix(in srgb,var(--ink) 2.5%,transparent)}
 .sec-briefing.view-calendar .cal-now{position:absolute;left:-1px;right:0;height:2px;margin-top:-1px;background:var(--ink);pointer-events:none;z-index:3}
 .sec-briefing.view-calendar .cal-now::before{content:"";position:absolute;left:-3px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--ink)}
 

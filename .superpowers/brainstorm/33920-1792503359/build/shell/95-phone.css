@@ -1,0 +1,75 @@
+/* Helios on a phone (under 640px). The rail becomes a bottom tab bar (shell/96-phone.js builds it),
+   the titlebar shrinks to the wordmark, the page list and the Helios panel become sheets,
+   and every control is at least 44px to touch. Safe-area insets keep it clear of the notch and home bar. */
+.ph-tabs{display:none}
+
+@media (max-width:639px){
+  :root{--ph-bar:56px}
+  html,body{overscroll-behavior:none}
+  .app{grid-template-rows:calc(44px + env(safe-area-inset-top)) minmax(0,1fr) auto}
+
+  /* titlebar: page list on the left, wordmark in the middle, room for one status chip on the right */
+  .titlebar{gap:8px;padding:env(safe-area-inset-top) max(6px,env(safe-area-inset-right)) 0 max(6px,env(safe-area-inset-left));-webkit-app-region:no-drag}
+  .lights,#tb-back,#tb-fwd,#tb-panel,.tb-sample{display:none}
+  .titlebar .btn-icon{width:44px;height:44px}
+  .titlebar .btn-icon .ic{width:20px;height:20px}
+  .tb-wordmark{width:96px;height:20px}
+  .tb-right{gap:4px;overflow:hidden}
+  /* the connection chip (shell/16-conn.css) keeps its own look; it just needs a 44px tap height here */
+  .titlebar .tb-conn{min-height:44px}
+
+  /* the rail's job moves to the tab bar */
+  .rail{display:none}
+  .main-scroll{overscroll-behavior:contain;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+
+  .ph-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:relative;z-index:30;
+    padding:0 max(4px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px,env(safe-area-inset-left));
+    background:var(--bezel);border-top:1px solid var(--line)}
+  .ph-tab{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:var(--ph-bar);
+    color:var(--ink-3);font:500 var(--t-xs)/1 var(--ui)}
+  .ph-tab .ic{width:22px;height:22px}
+  .ph-ic{position:relative;display:grid;place-items:center;width:44px;height:28px;border-radius:var(--r-pill)}
+  .ph-tab:active .ph-ic{background:var(--hover)}
+  .ph-tab[aria-current="page"]{color:var(--ink)}
+  .ph-tab[aria-current="page"] .ph-ic{background:var(--raised)}
+  /* the rail's ember marker, turned to sit on the bar's top edge */
+  .ph-tab[aria-current="page"]::before{content:"";position:absolute;top:-1px;left:50%;width:28px;height:2px;margin-left:-14px;background:var(--ember)}
+  .ph-tab[aria-expanded="true"]{color:var(--ink)}
+  .ph-dot{position:absolute;top:2px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--ember);box-shadow:0 0 0 2px var(--bezel)}
+
+  /* the section's page list: a sheet above the tab bar */
+  .side{left:8px;right:8px;top:auto;bottom:calc(var(--ph-bar) + env(safe-area-inset-bottom) + 8px);width:auto;max-height:min(70dvh,560px)}
+  .side-head{height:52px}
+  .side-head .btn-icon{width:44px;height:44px}
+  .side-title{height:40px;padding:0 10px;font-size:var(--t-lg)}
+  .side-find{height:40px;font-size:16px}   /* 16px stops iOS zooming in on focus */
+  .t-row{height:44px;font-size:var(--t-lg)}
+  .tree-ghead{height:36px}
+
+  /* menus: thumb-sized rows */
+  .menu{width:min(300px,calc(100vw - 16px))}
+  .menu-item{height:44px;font-size:var(--t-lg)}
+  .menu-item.tall{min-height:52px}
+
+  /* Helios: a full-screen sheet over everything */
+  .panel-wrap,.app.panel-hidden .panel-wrap{top:0;bottom:0;left:0;right:0;width:auto;z-index:50;border-left:0;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  .app.panel-hidden .panel-wrap{transform:translateY(100%)}
+  .helios-panel input,.helios-panel textarea{font-size:16px}
+
+  /* the floating Helios button rides above the tab bar; Overview has the orb itself, so it stays out of the way there */
+  .orb-fab{right:12px;bottom:12px;width:52px;height:52px}
+  .orb-fab canvas{width:50px;height:50px}
+  .app.panel-hidden:has(.view-overview) .orb-fab{display:none}
+
+  .toasts{width:calc(100vw - 24px)}   /* core places it above the main sheet, so above the tab bar */
+  .toast{max-width:100%}
+  .dlg input,.dlg textarea,.dlg select{font-size:16px}
+}
+@media (max-width:639px){
+  /* pages scroll clear of the floating Helios button */
+  .app.panel-hidden .main-scroll>.page{padding-bottom:84px}
+}
+@media (max-width:639px){
+  .hp-head .btn-icon{width:40px;height:40px}
+}

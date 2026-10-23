@@ -1,0 +1,31 @@
+/* Command center > Notifications: a flight log of what Helios and the agents reported */
+.sec-command.view-inbox .nf-chips{margin:0 0 var(--gap, 12px)}
+
+/* row: tone dot, a time column (time over source), title and detail, then the action */
+.sec-command.view-inbox .nf-row{align-items:flex-start;gap:12px;padding:9px 8px}
+.sec-command.view-inbox .nf-row .row-lead{height:18px}
+.sec-command.view-inbox .nf-dot{--c:var(--arc);width:7px;height:7px;border-radius:50%;background:var(--c)}
+.sec-command.view-inbox .nf-dot.need{--c:var(--ember)}
+.sec-command.view-inbox .nf-dot.ok{--c:var(--go)}
+.sec-command.view-inbox .nf-dot.warn{--c:var(--stop)}
+/* read: the tone stays as a hollow ring, the title steps down */
+.sec-command.view-inbox .nf-row.read .nf-dot{background:transparent;box-shadow:inset 0 0 0 1.5px var(--c);opacity:.75}
+.sec-command.view-inbox .nf-when{flex:none;width:84px;display:flex;flex-direction:column;gap:2px;line-height:18px}
+.sec-command.view-inbox .nf-when .num{font-size:var(--t-md);color:var(--ink-2);white-space:nowrap}
+.sec-command.view-inbox .nf-when span+span{font-size:var(--t-xs);line-height:1.2;color:var(--ink-3)}
+.sec-command.view-inbox .nf-row .row-title,.sec-command.view-inbox .nf-row .row-meta{white-space:normal;line-height:18px}
+.sec-command.view-inbox .nf-row:not(.read) .row-title{font-weight:600}
+.sec-command.view-inbox .nf-row:not(.read) .nf-when .num{color:var(--ink)}
+.sec-command.view-inbox .nf-row.read .row-title{font-weight:400;color:var(--ink-2)}
+.sec-command.view-inbox .nf-row .row-trail{align-self:center}
+
+@container main (max-width: 560px){
+  .sec-command.view-inbox .nf-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .sec-command.view-inbox .nf-chips .chip{flex:none}
+  .sec-command.view-inbox .nf-row{flex-wrap:wrap;gap:4px 10px}
+  /* time and source share one line above the title */
+  .sec-command.view-inbox .nf-when{width:auto;flex-direction:row;gap:8px;line-height:18px}
+  .sec-command.view-inbox .nf-when span+span{line-height:18px}
+  .sec-command.view-inbox .nf-row .row-main{flex:1 0 calc(100% - 20px);margin-left:17px}
+  .sec-command.view-inbox .nf-row .row-trail{margin-left:17px}
+}

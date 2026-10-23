@@ -217,7 +217,7 @@
 .sec-pillars .wm-chk{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:var(--gap);align-items:start}
 .sec-pillars .wm-tx td:first-child{width:64px}
 .sec-pillars .wm-tx td .pill{margin-left:8px;font-size:var(--t-xs)}
-.sec-pillars .wm-tx tr.flag td{background:rgba(255,138,31,.05)}
+.sec-pillars .wm-tx tr.flag td{background:color-mix(in srgb,var(--ember) 5%,transparent)}
 .sec-pillars .wm-tx tr.flag:hover td{background:var(--hover)}
 .sec-pillars .wm-flow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
 .sec-pillars .wm-flow .stat-value{font-size:var(--t-lg)}

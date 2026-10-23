@@ -31,44 +31,7 @@
   const TIER = Object.fromEntries(TIERS.map(([k, l]) => [k, l]));
   const PILLARS = { briefing: 'Briefing', social: 'Social', wellness: 'Wellness', financial: 'Financial', professional: 'Professional', projects: 'Projects' };
   /* err: errors per day for the last 7 days, oldest first */
-  const LINKED = [
-    { id: 'garmin', name: 'Garmin Connect', logo: 'Ga', what: 'Runs, heart rate, sleep and training load from the watch', pillars: ['wellness'], access: 'Read-only', tier: 'local',
-      last: '2 days ago', next: 'Paused', expiry: 'Expired Oct 21', err: [0, 0, 0, 0, 0, 3, 4], need: 'Token expired 2 days ago' },
-    { id: 'plaid-bank', name: 'Plaid: bank accounts', logo: 'Pl', what: 'Chase checking and Ally savings. Balances and transactions', pillars: ['financial'], access: 'Read-only', tier: 'local', money: true,
-      last: '6:02 AM', next: 'Every 6 hours', expiry: 'No expiry', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'plaid-cards', name: 'Plaid: credit cards', logo: 'Pl', what: 'Chase and Amex statement balance and due date, through Plaid Liabilities', pillars: ['financial'], access: 'Read-only', tier: 'local', money: true,
-      last: '6:02 AM', next: 'Every 6 hours', expiry: 'No expiry', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'plaid-invest', name: 'Plaid: investments', logo: 'Pl', what: 'Fidelity holdings through Plaid Investments, with your manual cost-basis overrides', pillars: ['financial'], access: 'Read-only', tier: 'local', money: true,
-      last: '6:02 AM', next: 'Every 6 hours', expiry: 'No expiry', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'health', name: 'Apple Health', logo: 'health', what: 'Steps, sleep, HRV and workouts through Health Auto Export', pillars: ['wellness'], access: 'Read-only', tier: 'local',
-      last: '9:40 AM', next: 'Every hour', expiry: 'Local, no token', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'strava', name: 'Strava', logo: 'strava', what: 'Activities, segments and your running groups', pillars: ['wellness', 'social'], access: 'Read-only', tier: 'local',
-      last: '9:12 AM', next: 'After each upload', expiry: 'Refreshes itself', err: [0, 0, 1, 0, 0, 0, 0] },
-    { id: 'imessage', name: 'iMessage', logo: 'imessage', what: 'Who you talk to and when, read on this Mac only', pillars: ['social'], access: 'Read-only', tier: 'local',
-      last: 'Live', next: 'Live', expiry: 'Local, no token', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'contacts', name: 'Apple Contacts', logo: 'contacts', what: 'Names, birthdays and how you know people', pillars: ['social'], access: 'Read-only', tier: 'local',
-      last: '8:00 AM', next: 'Daily, 8:00 AM', expiry: 'Local, no token', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'obsidian', name: 'Obsidian vault', logo: 'Ob', what: 'Notes, memory and briefings in ~/Helios/Vault', pillars: ['briefing', 'projects'], access: 'Writes with approval', tier: 'local',
-      last: 'Live', next: 'Live', expiry: 'Local, no token', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'gmail', name: 'Gmail', logo: 'gmail', what: 'Inbox triage and drafts. Never sends without you', pillars: ['briefing', 'professional'], access: 'Read-only', tier: 'summary',
-      last: '9:44 AM', next: 'Every 5 min', expiry: 'Refreshes itself', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'gcal', name: 'Google Calendar', logo: 'gcal', what: 'Events, travel time and free blocks', pillars: ['briefing', 'social', 'professional'], access: 'Read + write (your edits)', tier: 'summary',
-      last: '9:44 AM', next: 'Every 5 min', expiry: 'Refreshes itself', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'github', name: 'GitHub', logo: 'GH', what: 'Issues, pull requests and commits for Project HELIOS and photography', pillars: ['projects', 'professional'], access: 'Read-only', tier: 'cloud',
-      last: '9:30 AM', next: 'Every 15 min', expiry: 'Jan 14, 2027', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'linkedin', name: 'LinkedIn export', logo: 'in', what: 'Your profile, positions and connections from the data export', pillars: ['professional'], access: 'Read-only', tier: 'cloud',
-      last: 'Oct 1', next: 'Manual export', expiry: 'No token', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'etsy', name: 'Etsy', logo: 'Et', what: 'Archived store orders, views and listing stats', pillars: ['projects', 'financial'], access: 'Read-only', tier: 'cloud',
-      last: '9:00 AM', next: 'Every hour', expiry: 'Dec 30', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'youtube', name: 'YouTube Analytics', logo: 'youtube', what: 'Views, watch time and subscribers for your channel', pillars: ['projects'], access: 'Read-only', tier: 'cloud',
-      last: '7:00 AM', next: 'Daily, 7:00 AM', expiry: 'Refreshes itself', err: [0, 0, 0, 1, 0, 0, 0] },
-    { id: 'claude', name: 'Claude', logo: 'Cl', what: 'Cloud model for drafting, research and coding agents', pillars: ['projects', 'professional'], access: 'Subscription', tier: 'cloud',
-      last: '9:41 AM', next: 'On use', expiry: 'Renews Nov 8', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'codex', name: 'Codex', logo: 'Cx', what: 'Coding agents for Photography Business and Project HELIOS', pillars: ['projects'], access: 'Subscription', tier: 'cloud',
-      last: '9:20 AM', next: 'On use', expiry: 'Renews Nov 12', err: [0, 0, 0, 0, 0, 0, 0] },
-    { id: 'tailscale', name: 'Tailscale', logo: 'tailscale', what: 'Reach the Mac Studio from your phone and laptop', pillars: [], access: 'Read-only', tier: 'cloud',
-      last: 'Live', next: 'Live', expiry: 'Key expires Mar 3, 2027', err: [0, 0, 0, 0, 0, 0, 0] }
-  ];
+  const LINKED = H.data.collection('connectors', H.fixtures.connectors);
   const PENDING = { id: 'shopify', name: 'Shopify', logo: 'Sh', what: 'Orders and inventory for VYCE / Solace', pillars: ['projects', 'financial'] };
   const RECS = [
     { id: 'weather', name: 'Weather', logo: 'weather', why: 'Rain and heat in the morning briefing, and the best window for your run.', pillars: ['briefing', 'wellness'], tier: 'cloud', effort: '1 min, no account' },
@@ -80,12 +43,12 @@
     { id: 'oura', name: 'Oura or Whoop', logo: 'O', why: 'Only if you get one: readiness and overnight HRV for marathon training.', pillars: ['wellness'], tier: 'local', effort: 'Needs the ring or strap first' }
   ];
   const errs = (c) => c.err.reduce((a, b) => a + b, 0);
-  const needs = LINKED.filter(c => c.need);
+  const needs = () => LINKED.filter(c => c.need);
   const realApp = (what) => H.toast(what);
   const andList = (a) => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a.join('');
-  const signIn = (c) => `Opens ${c.name} sign-in in the real app`;
+  const signIn = (c) => `Opens ${esc(c.name)} sign-in in the real app`;
   /* "Garmin Connect needs you to sign in again", or the count when more than one does */
-  const needSay = needs.length === 1 ? `${needs[0].name} needs you to sign in again` : `${needs.length} accounts need you to sign in again`;
+  const needSay = () => needs().length === 1 ? `${esc(needs()[0].name)} needs you to sign in again` : `${needs().length} accounts need you to sign in again`;
   /* next token expiry: the soonest dated expiry on a token (skips expired rows and subscription renewals).
      ponytail: dates without a year are read as the prototype's year, 2026 */
   const nextExpiry = LINKED.filter(c => !c.need && c.access !== 'Subscription').map(c => {
@@ -104,9 +67,9 @@
   };
   const tierWord = (t) => `<span class="cn-tier-w ${t}">${TIER[t]}</span>`;
   const status = (c) => c.need
-    ? h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: `data-cn="reconnect" data-id="${c.id}"` })
+    ? h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: `data-cn="reconnect" data-id="${esc(c.id)}"` })
     : h.pill('Healthy');
-  const rowAi = (c) => h.ai(`${c.name}\n${c.what}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[p])) : 'the system'}. ${c.access}, ${TIER[c.tier].toLowerCase()}. Last sync ${c.last}.${c.need ? ' ' + c.need + '.' : ''}${c.money ? ' ' + NO_PAY : ''}`,
+  const rowAi = (c) => h.ai(`${esc(c.name)}\n${esc(c.what)}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[p])) : 'the system'}. ${esc(c.access)}, ${TIER[c.tier].toLowerCase()}. Last sync ${esc(c.last)}.${c.need ? ' ' + c.need + '.' : ''}${c.money ? ' ' + NO_PAY : ''}`,
     'connector', c.need ? 'Reconnect|Test this connection' : 'Test this connection|What does it share?');
   /* one connector row. mode 'feeds' shows the pillars it feeds (Linked), 'data' shows where its data goes (pillar pages) */
   const row = (c, mode) => `<div class="cn-row${c.need ? ' need' : ''}" tabindex="0"${rowAi(c)}>${logo(c.logo)}` +
@@ -136,7 +99,7 @@
       const b = e.target.closest('[data-cn]');
       if (!b) return;
       const act = b.dataset.cn;
-      if (act === 'reconnect') realApp(signIn(LINKED.find(c => c.id === b.dataset.id) || needs[0]));
+      if (act === 'reconnect') realApp(signIn(LINKED.find(c => c.id === b.dataset.id) || needs()[0]));
       else if (act === 'link' || act === 'add') realApp('Opens setup in the real app');
       else if (act === 'later') realApp(`Reminder set: link ${PENDING.name} when VYCE / Solace launches`);
       else if (act === 'test') testAll();
@@ -148,8 +111,8 @@
     const done = () => {
       S.testing = false; S.tested = true;
       if (H.current.section === 'connectors') H.rerender();
-      H.toast(`Tested ${LINKED.length} connections: ${LINKED.length - needs.length} passed` + (needs.length ? `, ${needSay}` : ''),
-        needs.length ? { action: { label: 'Reconnect', run: () => realApp(signIn(needs[0])) } } : undefined);
+      H.toast(`Tested ${LINKED.length} connections: ${LINKED.length - needs().length} passed` + (needs().length ? `, ${needSay()}` : ''),
+        needs().length ? { action: { label: 'Reconnect', run: () => realApp(signIn(needs()[0])) } } : undefined);
     };
     matchMedia('(prefers-reduced-motion: reduce)').matches ? done() : setTimeout(done, 1200);
   }
@@ -161,7 +124,7 @@
         const list = LINKED.filter(c => c.tier === k);
         return `<div class="cn-group"><div class="cn-ghead"><h4>${label}</h4><span class="ro">${list.length} accounts</span><p>${desc}</p></div>${rows(list, 'feeds')}</div>`;
       }).join('') + `<div class="cn-group"><div class="cn-ghead"><h4>Not linked yet</h4></div>${pending('feeds')}</div>`;
-      return h.pageHead('Linked accounts', `${LINKED.length} linked, ${needs.length} needs attention. Every account is read-only unless you approve more.`,
+      return h.pageHead('Linked accounts', `${LINKED.length} linked, ${needs().length} needs attention. Every account is read-only unless you approve more.`,
         h.button('Add account', { icon: 'plus', attrs: 'data-cn="add"' })) +
         h.panel('Accounts', `${LINKED.length} linked`, colHead('feeds') + groups, { status: 'none', cls: 'cn-list' });
     },
@@ -181,11 +144,11 @@
         `<td class="num">${esc(c.last)}</td><td>${esc(c.next)}</td><td class="cn-dcell">${days(c)}</td>` +
         `<td class="${c.need ? 'cn-exp' : ''}">${esc(c.expiry)}</td><td class="cn-st">${status(c)}</td></tr>`).join('');
       /* "Garmin 7, Strava 1, YouTube 1": first word of each name with errors, most first */
-      const errList = LINKED.filter(errs).sort((a, b) => errs(b) - errs(a)).map(c => `${c.name.split(' ')[0]} ${errs(c)}`).join(', ');
-      const stats = `<div class="cn-stats">${h.stat(LINKED.length - needs.length, 'Healthy')}${h.stat(needs.length, 'Needs you', esc(andList(needs.map(c => c.name))), needs.length ? 'need' : '')}` +
+      const errList = LINKED.filter(errs).sort((a, b) => errs(b) - errs(a)).map(c => `${esc(c.name.split(' ')[0])} ${errs(c)}`).join(', ');
+      const stats = `<div class="cn-stats">${h.stat(LINKED.length - needs().length, 'Healthy')}${h.stat(needs().length, 'Needs you', esc(andList(needs().map(c => c.name))), needs().length ? 'need' : '')}` +
         `${h.stat(total, 'Errors in 7 days', errList || 'None')}${nextExpiry ? h.stat(nextExpiry.label, 'Next token expiry', esc(nextExpiry.c.name)) : h.stat('None', 'Next token expiry')}</div>`;
       const btn = S.testing ? h.button(`Testing ${LINKED.length} connections…`, { icon: 'refresh', attrs: 'disabled' }) : h.button('Test all connections', { icon: 'refresh', attrs: 'data-cn="test"' });
-      return h.pageHead('Connection health', `${LINKED.length - needs.length} healthy${needs.length ? ', ' + needSay : ''}. ${S.tested ? 'Tested all just now.' : 'Last full test Oct 22, 9:00 PM.'}`, btn) +
+      return h.pageHead('Connection health', `${LINKED.length - needs().length} healthy${needs().length ? ', ' + needSay() : ''}. ${S.tested ? 'Tested all just now.' : 'Last full test Oct 22, 9:00 PM.'}`, btn) +
         h.panel('Last 7 days', '', stats, { status: 'you', cls: 'cn-summary' }) +
         h.panel('Every connection', `${LINKED.length} linked`, `<div class="cn-scroll"><table class="table cn-table"><thead><tr><th>Connector</th><th class="r">Last sync</th><th>Next sync</th><th>Errors, Oct 17 to 23</th><th>Token</th><th>Status</th></tr></thead><tbody>${tbody}</tbody></table></div>`, { status: 'none' });
     },

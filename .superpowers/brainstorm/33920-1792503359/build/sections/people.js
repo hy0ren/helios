@@ -18,82 +18,18 @@
   const CAD = { 7: 'Every week', 14: 'Every 2 weeks', 21: 'Every 3 weeks', 30: 'Every month', 60: 'Every 2 months' };
 
   /* ---------- sample cast ---------- */
-  const SEED = [
-    { id: 'marcus', name: 'Marcus Lee', ini: 'ML', circle: 'Friendship', groups: ['College', 'Gym crew'], verb: 'saw',
-      line: 'New fintech job in Austin. Training for his first half marathon.',
-      last: '2026-09-15', lastWhat: 'Coffee at Blue Bottle', cadence: 21, bday: '2026-10-23', turns: 24,
-      bring: [['Birthday Friday: dinner with the Gym crew, or just the two of you?', false], ['How the half training is going; offer your 10-week plan', false], ['Austin move in January. Does he want help packing?', false]],
-      updates: [['2026-10-12', 'Signed up for his first half marathon, Austin, Feb 21'], ['2026-09-30', 'Accepted a fintech job in Austin. Starts remote Nov 2, moves in January'], ['2026-08-21', 'Finished his summer internship']],
-      log: [['2026-09-15', 'Coffee at Blue Bottle', 'Downtown'], ['2026-08-29', 'Long run, 14 mi', 'River loop'], ['2026-08-08', 'Gym crew barbecue', 'Sam’s place'], ['2026-07-11', 'Climbing day', 'The Spot']] },
-    { id: 'priya', name: 'Priya Shah', ini: 'PS', circle: 'Friendship', groups: ['College'], verb: 'saw',
-      line: 'Applying to PhD programs. Pottery class on Thursdays.',
-      last: '2026-10-09', lastWhat: 'Study session and tacos', cadence: 21, bday: '2027-03-14', turns: 23,
-      bring: [['Which programs she’s most excited about', false], ['Offer to read her statement of purpose', true], ['Ask to see the mugs from pottery', false]],
-      updates: [['2026-10-15', 'Submitted the first of six PhD applications'], ['2026-09-10', 'Started a wheel-throwing class on Thursdays']],
-      log: [['2026-10-09', 'Study session and tacos', 'Library, then Taqueria Sol'], ['2026-09-19', 'Farmers market', 'Old town'], ['2026-08-30', 'Board game night', 'Her apartment']] },
-    { id: 'jordan', name: 'Jordan Ellis', ini: 'JE', circle: 'Friendship', groups: ['Hometown'], verb: 'saw',
-      line: 'Got engaged to Casey in August. You’ve only texted since.',
-      last: '2026-07-18', lastWhat: 'Lake day back home', cadence: 60, bday: '2027-05-02', turns: 24,
-      bring: [['Congratulate properly on the engagement; ask how Casey asked', false], ['Wedding date and where', false], ['Thanksgiving: you’re both home that week', false]],
-      updates: [['2026-08-22', 'Got engaged to Casey'], ['2026-06-01', 'Started as a physical therapist at the clinic back home']],
-      log: [['2026-07-18', 'Lake day', 'Hometown'], ['2025-12-26', 'Holiday bar night', 'Hometown']] },
-    { id: 'sam', name: 'Sam Ortiz', ini: 'SO', circle: 'Friendship', groups: ['Gym crew'], verb: 'saw',
-      line: 'Cutting for a powerlifting meet on Dec 12.',
-      last: '2026-10-15', lastWhat: 'Thursday lift', cadence: 7, bday: '2027-07-09', turns: 25,
-      bring: [['Weigh-in progress, and skip food-centric plans until the meet', false], ['Whether you can make the meet on Dec 12', false]],
-      updates: [['2026-10-01', 'Registered for the Dec 12 meet, 83 kg class']],
-      log: [['2026-10-15', 'Thursday lift', 'Iron Works gym'], ['2026-10-13', 'Tuesday lift', 'Iron Works gym'], ['2026-10-08', 'Thursday lift', 'Iron Works gym']] },
-    { id: 'taylor', name: 'Taylor Kim', ini: 'TK', circle: 'Friendship', groups: ['Research lab'], verb: 'saw',
-      line: 'Co-author on your poster. Bouldering most weekends.',
-      last: '2026-10-17', lastWhat: 'Bouldering', cadence: 7, bday: '2027-04-27', turns: 24,
-      bring: [['Figure 3 revisions before the Dec 4 symposium', false], ['Bouldering Saturday?', false]],
-      updates: [['2026-10-09', 'Shared the news: your joint poster is in the Dec 4 symposium']],
-      log: [['2026-10-17', 'Bouldering', 'Granite gym'], ['2026-10-02', 'Poster session dry run', 'Lab 214']] },
-    { id: 'mom', name: 'Mom', ini: 'M', circle: 'Family', groups: ['Family'], verb: 'talked',
-      line: 'Running the kitchen remodel. Planning Thanksgiving around it.',
-      last: '2026-10-11', lastWhat: 'Sunday call', cadence: 7, bday: '2027-02-08',
-      bring: [['Confirm Alex is coming for Thanksgiving', false], ['Ask whether the cabinets arrived', false], ['Your flight or drive home, Nov 25', false]],
-      updates: [['2026-10-06', 'Ordered the cabinets; the kitchen should be done mid-November'], ['2026-09-20', 'Decided on Thanksgiving at home if the kitchen is done, Aunt Carol’s if not']],
-      log: [['2026-10-11', 'Sunday call', 'Phone, 40 min'], ['2026-10-04', 'Sunday call', 'Phone, 25 min'], ['2026-08-15', 'Weekend visit', 'Home']] },
-    { id: 'dad', name: 'Dad', ini: 'D', circle: 'Family', groups: ['Family'], verb: 'talked',
-      line: 'Tiling the new kitchen himself. Wants to see your marathon.',
-      last: '2026-10-11', lastWhat: 'Sunday call', cadence: 7, bday: '2027-06-19',
-      bring: [['How the tiling is going', false], ['Dec 6 marathon: where to stand, mile 20', false]],
-      updates: [['2026-10-11', 'Booked a hotel for your Dec 6 marathon']],
-      log: [['2026-10-11', 'Sunday call', 'Phone, 40 min'], ['2026-08-15', 'Weekend visit', 'Home']] },
-    { id: 'reyes', name: 'Dr. Ana Reyes', ini: 'AR', circle: 'Mentorship', groups: ['Mentorship', 'Research lab'], verb: 'met',
-      line: 'Your research mentor. Paper draft due Nov 15; she’s writing your recommendation letter.',
-      last: '2026-10-13', lastWhat: 'Weekly research sync', cadence: 7, bday: null,
-      next: ['Today, 10:00', 'Research sync, Lab 214', 'in 8 min'],
-      fact: ['Nov 15', 'Paper draft due', 'Methods still open'],
-      bring: [['Methods section status for the Nov 15 draft', false], ['Recommendation letter: send her your resume and the Nov 1 deadline', false], ['Poster with Taylor for Dec 4', false]],
-      updates: [['2026-10-13', 'Agreed to write your recommendation letter'], ['2026-09-29', 'Set the paper draft deadline for Nov 15']],
-      log: [['2026-10-13', 'Weekly research sync', 'Lab 214'], ['2026-10-06', 'Weekly research sync', 'Lab 214'], ['2026-09-29', 'Weekly research sync', 'Lab 214']] },
-    { id: 'chris', name: 'Chris Novak', ini: 'CN', circle: 'Professional network', groups: ['Professional network'], verb: 'met',
-      line: 'Recruiter at Kestrel Partners, a quant firm. Asked for times to chat next week.',
-      last: '2026-09-24', lastWhat: 'Career fair', cadence: 30, bday: null,
-      next: ['Next week', 'Intro call, not scheduled', 'reply needed'],
-      fact: ['Summer 2027', 'Quant research internship', 'Ask on the call'],
-      bring: [['Send times: Tuesday or Thursday after 2', false], ['Ask about the summer 2027 quant research internship', false]],
-      updates: [['2026-10-19', 'Asked for times to chat next week'], ['2026-09-24', 'Met you at the fall career fair']],
-      log: [['2026-09-24', 'Career fair', 'Student center']] },
-    { id: 'elena', name: 'Elena Park', ini: 'EP', circle: 'Professional network', groups: ['Professional network'], verb: 'talked',
-      line: 'Your manager from the summer internship.',
-      last: '2026-08-14', lastWhat: 'Farewell coffee', cadence: 60, bday: null,
-      fact: ['Sep 1', 'Promoted to engineering lead', 'Congratulate her'],
-      bring: [['Ask her to be a reference before recruiting season', false], ['Share the poster acceptance', false]],
-      updates: [['2026-09-01', 'Got promoted to engineering lead']],
-      log: [['2026-08-14', 'Farewell coffee', 'Office café']] }
-  ];
+  const SEED = H.data.collection('people', H.fixtures.people);
   const GROUPS = { Friendship: ['College', 'Hometown', 'Gym crew', 'Research lab'], Family: ['Family'], 'Professional network': ['Professional network'], Mentorship: ['Mentorship'] };
   const SHORT = { 'Professional network': 'Network' };
   const DEF_SEL = { Friendship: 'marcus', Family: 'mom', 'Professional network': 'chris', Mentorship: 'reyes' };
 
   function S() {
-    if (!H.state.people) H.state.people = { list: JSON.parse(JSON.stringify(SEED)), sel: Object.assign({}, DEF_SEL), filter: {}, custom: [], memories: null };
+    if (!H.state.people) H.state.people = { list: SEED, sel: Object.assign({}, DEF_SEL), filter: {}, custom: [], memories: null };
     return H.state.people;
   }
   const people = () => S().list;
+  H.data.live('people', people);
+  H.people = { list: people, open(id) { const p = byId(id); if (!p) return; S().sel[p.circle] = id; H.navigate('pillars', 'social:' + p.circle); H.rerender(); } };
   const byId = (id) => people().find(p => p.id === id);
   const ratio = (p) => since(p.last) / p.cadence;
   const status = (p) => { const r = ratio(p); return r > 1.3 ? 'drift' : r > 1 ? 'due' : 'ok'; };
@@ -285,10 +221,11 @@
         const name = v('name');
         if (!name) return 'Give their name.';
         if (!/^\d{4}-\d{2}-\d{2}$/.test(v('when')) || parse(v('when')) > TODAY) return 'Pick a date on or before today.';
-        const id = 'm' + people().length;
+        const id = 'person-' + crypto.randomUUID();
         people().push({ id, name, ini: name.replace(/^Dr\.\s*/, '').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase(), circle, groups: [circle], verb: 'met',
           line: v('line') || 'One of the people you learn from.', last: v('when'), lastWhat: 'Meeting', cadence: +v('cad'), bday: null,
           bring: [], updates: [], log: [[v('when'), 'Meeting', 'Not noted']] });
+        H.data.touch('people',people().find(p=>p.id===id));
         S().sel[circle] = id;
         H.rerender();
         H.toast(`Added ${name}`);

@@ -1,0 +1,55 @@
+/* Connection and sync status (shell/12-conn.js): titlebar chip, its popover, the main-sheet banner, the rail sync button.
+   Hierarchy: nominal = go dot, quiet ink; offline = ember (attention, degraded but working); unreachable = stop (cut off, read only);
+   syncing = arc (the machine at work). Colour sits on the dot and the label, never on a fill. */
+
+/* chip */
+.titlebar .tb-conn{display:inline-flex;height:26px;padding:0 6px 0 8px;gap:7px;margin-right:-4px;color:var(--ink-2)}
+.tb-conn:hover,.tb-conn[aria-expanded="true"]{background:var(--hover);color:var(--ink)}
+.tb-conn .tc-w{display:none}
+.tb-conn .tc-t{color:var(--ink-3);font-size:var(--t-xs)}
+.tb-conn .tc-c{width:12px;height:12px;color:var(--ink-3);margin-left:-2px}
+.tb-conn[data-conn="offline"] .tc-l,.tb-conn[data-conn="offline"] .tc-w{color:var(--ember-hi)}
+.tb-conn[data-conn="unreachable"] .tc-l,.tb-conn[data-conn="unreachable"] .tc-w{color:var(--stop)}
+.tb-conn[data-conn="syncing"] .tc-l,.tb-conn[data-conn="syncing"] .tc-w{color:var(--arc-hi)}
+.tb-conn[data-conn="syncing"] .dot,#rail-sync[data-conn="syncing"] .ic{animation:conn-blink 900ms var(--ease-out, ease-out) infinite alternate}
+@keyframes conn-blink{to{opacity:.35}}
+
+/* rail sync button follows the same state */
+#rail-sync[data-conn="unreachable"]{color:var(--stop);background:color-mix(in srgb,var(--stop) 12%,transparent)}
+#rail-sync[data-conn="offline"]{color:var(--ember-hi);background:var(--ember-wash)}
+
+/* banner across the top of the main sheet: one line, wraps on phones */
+.conn-banner{flex:none;display:flex;align-items:center;gap:8px;min-height:34px;padding:5px 10px 5px var(--pad-x);
+  background:var(--display);border-bottom:1px solid var(--line);font-size:var(--t-sm);color:var(--ink-2)}
+.conn-banner[hidden]{display:none}
+.conn-banner[data-conn="unreachable"]{border-bottom-color:color-mix(in srgb,var(--stop) 40%,transparent)}
+.conn-banner[data-conn="offline"]{border-bottom-color:var(--ember-line)}
+.conn-banner b{font-weight:600;color:var(--ink);white-space:nowrap}
+.conn-banner[data-conn="unreachable"] b{color:var(--stop)}
+.conn-banner[data-conn="offline"] b{color:var(--ember-hi)}
+.conn-banner .cb-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conn-banner .cb-act{display:flex;gap:4px;flex:none}
+
+/* popover */
+.conn-pop{position:fixed;z-index:60;width:320px;max-width:calc(100vw - 16px);padding:12px 12px 10px;border-radius:var(--r-float);font-size:var(--t-sm)}
+.conn-pop .cp-head{display:flex;align-items:center;gap:8px;font-size:var(--t-md)}
+.conn-pop .cp-head b{font-weight:600}
+.conn-pop .cp-sum{margin:4px 0 8px;color:var(--ink-2);line-height:1.4}
+.conn-pop .cp-rows{margin:0;border-top:1px solid var(--line-2)}
+.conn-pop .cp-rows>div{display:grid;grid-template-columns:96px 1fr;gap:8px;padding:6px 0;border-bottom:1px solid var(--line-2)}
+.conn-pop dt{color:var(--ink-3)}
+.conn-pop dd{margin:0;display:flex;align-items:baseline;gap:7px;color:var(--ink);min-width:0}
+.conn-pop dd .dot{width:6px;height:6px;transform:translateY(-1px)}
+.conn-pop .cp-foot{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
+
+@media (max-width:819px){
+  .tb-conn .tc-t{display:none}
+}
+@media (max-width:639px){
+  .titlebar .tb-conn{display:inline-flex;margin-right:0;gap:6px}
+  .tb-conn .tc-l,.tb-conn .tc-c{display:none}
+  .tb-conn .tc-w{display:inline}
+  .conn-banner{flex-wrap:wrap;row-gap:4px;padding:6px var(--pad-x)}
+  .conn-banner .cb-t{flex-basis:100%;order:3;white-space:normal;line-height:1.35}
+  .conn-banner .cb-act{margin-left:auto}
+}

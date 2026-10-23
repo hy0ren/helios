@@ -26,37 +26,13 @@
   const when = o => `${dayShort(o.date)}, ${o.allDay ? 'all day' : `${t12(o.s)} to ${t12(o.e)}`}`;
 
   /* ---------- sample calendar (agrees with Today, This week and the shared canon) ---------- */
-  const ev = (id, date, s, e, title, cal, loc = '', notes = '', repeat = 'none') => ({ id, date, s, e, allDay: s == null, title, cal, loc, notes, repeat });
-  const SEED = () => [
-    ev('rs', '2026-10-20', 600, 660, 'Research sync with Dr. Ana Reyes', 'school', 'Lab 214', 'Bring three highlights for her recommendation letter.'),
-    ev('cf', '2026-10-20', 810, 870, 'Career fair prep', 'school', 'Zoom', 'The fair is Thursday. Upload your resume tonight.'),
-    ev('er', '2026-10-20', 1080, 1130, 'Easy run, 6 mi', 'training', 'River loop', 'Zone 2, about 9:15 a mile.'),
-    ev('lec', '2026-10-19', 570, 645, 'Lecture: Stochastic processes', 'school', 'Hall 3', '', 'weekly'),
-    ev('lab', '2026-10-19', 900, 960, 'Lab meeting', 'school', 'Lab 214', '', 'weekly'),
-    ev('rr', '2026-10-19', 1050, 1090, 'Recovery run, 4 mi', 'training', 'River loop'),
-    ev('lr18', '2026-10-18', 480, 639, 'Long run, 18 mi', 'training', 'Greenway trail', 'Your longest yet, 8:49 a mile.'),
-    ev('br', '2026-10-18', 780, 855, 'Brunch with Alex', 'social', 'Juniper Café'),
-    ev('pr', '2026-10-18', 1140, 1185, 'Call with Priya', 'social', 'Phone', 'Her PhD applications.'),
-    ev('tp', '2026-10-21', 420, 485, 'Tempo run, 8 mi', 'training', 'Track'),
-    ev('dn', '2026-10-21', 1170, 1260, 'Dinner with Alex', 'social', 'Osteria Lupa'),
-    ev('fair', '2026-10-22', 600, 780, 'Career fair', 'school', 'Student union', 'Six firms on your list.'),
-    ev('lp', '2026-10-22', 840, 900, 'Lattice Pay, round 2', 'school', 'Video call'),
-    ev('ml', '2026-10-23', null, null, 'Marcus Lee’s birthday', 'social', '', 'Nothing planned yet.'),
-    ev('fm', '2026-10-24', 600, 690, 'Farmers market with Alex', 'social', 'Main Street'),
-    ev('mom', '2026-10-25', 1080, 1110, 'Call with Mom', 'personal', 'Phone', 'Thanksgiving dates.'),
-    ev('lr20', '2026-10-31', 420, 600, 'Long run, 20 mi', 'training', 'Greenway trail', 'First 20-mile peak.'),
-    ev('lr20b', '2026-11-14', 420, 600, 'Long run, 20 mi', 'training', 'Greenway trail', 'Second 20-mile peak.'),
-    ev('paper', '2026-11-15', null, null, 'Paper draft due', 'school', '', 'To Dr. Reyes.'),
-    ev('tg', '2026-11-26', null, null, 'Thanksgiving with family', 'personal', 'Home'),
-    ev('mar', '2026-12-06', null, null, 'Marathon', 'training', '', 'Goal under 3:45.')
-  ];
-  const PROPS = () => [
-    { id: 'p-lr', agent: 'Herald', why: 'Your plan has 19 miles on Saturday. Starting at 7:00 gets you back before the farmers market.',
-      ev: ev('lr19', '2026-10-24', 420, 590, 'Long run, 19 mi', 'training', 'Greenway trail', 'Last 3 miles at goal pace.') },
-    { id: 'p-cn', agent: 'Recruiter', why: 'Chris Novak asked for times next week. You are free Tuesday after 2:00 PM.',
-      ev: ev('cn', '2026-10-27', 840, 870, 'Call with Chris Novak, Kestrel Partners', 'school', 'Video call', 'Summer quant research internship.') }
-  ];
+  const seed = H.fixtures.calendar();
+  const SEED = () => H.data.collection('events', seed.events);
+  const PROPS = () => H.data.collection('proposals', seed.proposals);
   const S = () => H.state.calendar || (H.state.calendar = { events: SEED(), props: PROPS(), view: 'week', anchor: TODAY, sync: 'ok', syncing: {}, scroll: 7 * HH, n: 0 });
+
+  H.data.live('events', () => S().events);
+  H.data.live('proposals', () => S().props);
 
   /* occurrences of every event (repeats expanded) between two date keys, inclusive */
   function between(from, to) {
@@ -251,7 +227,8 @@
         const data = { title: v('title'), date: v('date'), s: ns, e: ne, allDay, cal: pick('cal'), loc: v('loc'), notes: v('notes'), repeat: pick('rep') };
         let id;
         if (orig) { Object.assign(st.events.find(x => x.id === orig.id), data); id = orig.id; }
-        else { id = 'u' + (++st.n); st.events.push({ id, ...data }); }
+        else { id = 'event-' + crypto.randomUUID(); st.events.push({ id, ...data }); }
+        H.data.touch('events',st.events.find(e=>e.id===id));
         if (st.view !== 'month' && !allDay) st.scroll = Math.max(0, ns / 60 * HH - 2 * HH);
         st.anchor = data.date;
         H.rerender(); sync(id);
@@ -263,19 +240,24 @@
 
   function remove(id) {
     const st = S(), i = st.events.findIndex(x => x.id === id), o = st.events[i];
+    if (i < 0) return;
     st.events.splice(i, 1);
     H.rerender(); sync();
     H.toast(`Deleted ${o.title}`, { action: { label: 'Undo', run: () => { st.events.splice(i, 0, o); if (H.current.page === 'calendar') H.rerender(); sync(o.id); } } });
   }
   function approve(pid) {
     const st = S(), p = st.props.find(x => x.id === pid);
-    st.props = st.props.filter(x => x !== p);
-    st.events.push(p.ev);
+    if (!p) return;
+    if (!H.policy.execute(p.agent.toLowerCase(), 'calendar.write', {approved: true, detail: p.ev.title}, () => {
+      st.props.splice(st.props.indexOf(p), 1);
+      st.events.push(p.ev);
+    }).ok) return;
     H.rerender(); sync(p.ev.id);
     H.toast(`Approved ${p.ev.title}. Added to Google Calendar.`);
   }
   function dismiss(pid) {
     const st = S(), i = st.props.findIndex(x => x.id === pid), p = st.props[i];
+    if (i < 0) return;
     st.props.splice(i, 1); H.rerender();
     H.toast(`Dismissed ${p.ev.title}`, { action: { label: 'Undo', run: () => { st.props.splice(i, 0, p); if (H.current.page === 'calendar') H.rerender(); } } });
   }

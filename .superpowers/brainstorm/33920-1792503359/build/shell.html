@@ -2,7 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0A0E13">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Helios">
 <title>Helios</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -55,7 +60,7 @@ a{color:var(--arc-hi);text-decoration:none}
 a:hover{text-decoration:underline}
 :focus{outline:none}
 :focus-visible{outline:2px solid var(--arc);outline-offset:2px;border-radius:var(--r-ctl)}
-::selection{background:rgba(63,169,255,.3);color:var(--ink)}
+::selection{background:color-mix(in srgb,var(--arc) 30%,transparent);color:var(--ink)}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
 ::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:999px}
@@ -93,11 +98,11 @@ code,.code{font:500 var(--t-sm)/1.5 var(--num);font-variant-ligatures:none;color
 .tb-left{gap:2px}
 .tb-right{justify-content:flex-end;gap:18px}
 .lights{display:flex;gap:8px;margin-right:14px}
-.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57}
+.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57}  /* macOS window controls keep Apple's colours in every theme */
 .lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
 /* Angular HUD lettering stays vector-sharp without loading another font. */
 .tb-title{display:flex;align-items:center;justify-content:center;color:var(--arc-hi);pointer-events:none}
-.tb-wordmark{display:block;width:116px;height:24px;filter:drop-shadow(0 0 4px rgba(140,203,255,.25))}
+.tb-wordmark{display:block;width:116px;height:24px;filter:drop-shadow(0 0 4px var(--glow-title))}
 @media(max-width:480px){
   .tb-wordmark{width:100px}
   #tb-back,#tb-fwd{display:none}
@@ -192,7 +197,7 @@ code,.code{font:500 var(--t-sm)/1.5 var(--num);font-variant-ligatures:none;color
 .panel-grip{position:absolute;left:-4px;top:0;bottom:0;width:7px;cursor:col-resize;z-index:3}
 .panel-grip:hover,.panel-grip.dragging{background:linear-gradient(90deg,transparent 3px,var(--arc) 3px,var(--arc) 4px,transparent 4px)}
 .app.resizing{cursor:col-resize;user-select:none}
-.scrim{position:fixed;inset:0;z-index:38;background:rgba(2,4,8,.6);display:none}
+.scrim{position:fixed;inset:0;z-index:38;background:var(--scrim);display:none}
 
 /* ================= Helios panel ================= */
 .hp-head{position:relative;height:44px;flex:none;display:flex;align-items:center;gap:6px;padding:0 6px 0 12px;border-bottom:1px solid var(--line)}
@@ -347,8 +352,8 @@ code,.code{font:500 var(--t-sm)/1.5 var(--num);font-variant-ligatures:none;color
 .btn-arc:hover{background:var(--ember-wash)}
 .btn-ghost,.btn-icon{border-color:transparent;background:transparent;color:var(--ink-2)}
 .btn-ghost:hover,.btn-icon:hover{background:var(--hover);color:var(--ink)}
-.btn-danger{background:transparent;border-color:rgba(255,92,92,.4);color:var(--stop)}
-.btn-danger:hover{background:rgba(255,92,92,.1)}
+.btn-danger{background:transparent;border-color:color-mix(in srgb,var(--stop) 40%,transparent);color:var(--stop)}
+.btn-danger:hover{background:color-mix(in srgb,var(--stop) 10%,transparent)}
 .btn-icon{width:28px;padding:0}
 .btn-icon.sm{width:24px}
 .btn:active:not(:disabled){transform:translateY(1px)}
@@ -379,7 +384,7 @@ code,.code{font:500 var(--t-sm)/1.5 var(--num);font-variant-ligatures:none;color
 .avatar.lg{width:36px;height:36px;font-size:13px}
 .avatar.xs{width:18px;height:18px;font-size:8.5px;letter-spacing:0}
 .avatar.ember{border-color:var(--ember-line);color:var(--ember-hi)}
-.avatar.arc{border-color:rgba(63,169,255,.45);color:var(--arc-hi)}
+.avatar.arc{border-color:color-mix(in srgb,var(--arc) 45%,transparent);color:var(--arc-hi)}
 
 /* inline entity: reads as text, right-clickable */
 .token{display:inline;color:var(--ink);font-weight:500;cursor:pointer;text-decoration:underline;text-decoration-color:var(--tick);text-underline-offset:3px;border-radius:4px}
@@ -582,7 +587,7 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
 .submenu{position:absolute;z-index:2;width:208px;padding:4px;border-radius:var(--r-float);background:var(--raised);border:1px solid var(--line-2);box-shadow:var(--shadow-float)}
 
 /* lock-on reticle: 1px ember outline, four corner brackets, no glow */
-.lock-ring{position:fixed;z-index:45;pointer-events:none;border:1px solid rgba(255,138,31,.6);border-radius:3px;transition:opacity 120ms linear}
+.lock-ring{position:fixed;z-index:45;pointer-events:none;border:1px solid color-mix(in srgb,var(--ember) 60%,transparent);border-radius:3px;transition:opacity 120ms linear}
 .lock-ring i{position:absolute;width:10px;height:10px;border:0 solid var(--ember)}
 .lock-ring i:nth-child(1){left:-1px;top:-1px;border-left-width:2px;border-top-width:2px;border-top-left-radius:3px}
 .lock-ring i:nth-child(2){right:-1px;top:-1px;border-right-width:2px;border-top-width:2px;border-top-right-radius:3px}
@@ -591,7 +596,7 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
 .lock-ring.dim{opacity:.55}
 .lock-ring.out{opacity:0}
 .tethers{position:fixed;inset:0;z-index:44;pointer-events:none;width:100%;height:100%}
-.tethers path{fill:none;stroke:rgba(255,138,31,.4);stroke-width:1;stroke-dasharray:3 3}
+.tethers path{fill:none;stroke:color-mix(in srgb,var(--ember) 40%,transparent);stroke-width:1;stroke-dasharray:3 3}
 
 /* mini chat */
 .minichat{position:fixed;z-index:50;width:340px;height:440px;display:flex;flex-direction:column;border-radius:var(--r-float);overflow:hidden;
@@ -612,7 +617,7 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
 
 /* dialog */
 .dlg{width:440px;max-width:calc(100vw - 32px);padding:18px;border-radius:var(--r-float);color:var(--ink);margin:auto;background:var(--bezel);border:1px solid var(--line-2);box-shadow:var(--shadow-float)}
-.dlg::backdrop{background:rgba(2,4,8,.7)}
+.dlg::backdrop{background:var(--scrim-strong)}
 .dlg h2{font:600 var(--t-lg)/1.2 var(--ui)}
 .dlg .dlg-text{margin-top:4px;color:var(--ink-2);max-width:60ch;line-height:1.45}
 .dlg-fields{display:grid;gap:12px;margin-top:14px}

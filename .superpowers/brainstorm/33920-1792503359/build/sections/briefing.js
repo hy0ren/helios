@@ -74,22 +74,7 @@
   const agent = (name, where) => h.token(name, { ai: `${name}\nAgent in ${where}.`, kind: 'agent' });
 
   /* ================= Today ================= */
-  const MAIL = [
-    { id: 'chris', from: 'Chris Novak', when: 'Mon 6:12 PM', subj: 'Times to chat next week?', urgent: true, due: 'Reply before noon',
-      sum: 'Recruiter at Kestrel Partners. He’d like two 30-minute slots next week to talk about their summer quant research internship.',
-      draft: 'Hi Chris,\n\nThanks for reaching out, I’d love to talk. Tuesday, Oct 27 or Thursday, Oct 29 after 2:00 PM both work for me, by video or phone.\n\nBest,\nDaniel' },
-    { id: 'reyes', from: 'Dr. Ana Reyes', when: 'Mon 9:40 PM', subj: 'Your recommendation letter', urgent: true, due: 'Reply before noon',
-      sum: 'She’s writing your letter this week and wants three highlights from your time in the lab, plus your first deadline.',
-      draft: 'Hi Dr. Reyes,\n\nThank you again for writing this. Three highlights: I built the data pipeline for the sleep cohort study, co-authored the poster with Taylor Kim, and drafted the methods section of our paper. My first deadline is Nov 1. I’ll bring the full list to our sync at 10.\n\nBest,\nDaniel' },
-    { id: 'career', from: 'Career Center', when: 'Mon 4:05 PM', subj: 'Upload your resume before Thursday’s fair', due: 'Due tonight at 11:59 PM', hand: true,
-      sum: 'Employers see resumes before the fair. Tailor can fit yours to the 6 firms on your list.' },
-    { id: 'etsy', from: 'Hannah Cole, Etsy', when: 'Sun 8:31 PM', subj: 'Custom print of the Bear Creek trail?', due: 'Reply by Wednesday',
-      sum: 'A buyer wants an 18 × 24 print of a trail that isn’t in your shop, as a gift by Nov 20. Lister suggests $58.',
-      draft: 'Hi Hannah,\n\nThanks for asking! I can make an 18 × 24 print of the Bear Creek trail for $58 and ship it by Nov 13, so it arrives well before the 20th. I’ll send you a proof by Friday.\n\nDaniel' },
-    { id: 'mom', from: 'Mom', when: 'Sat 7:15 PM', subj: 'Thanksgiving dates?', due: 'Reply today',
-      sum: 'Dad wants to book your flight this week. She also sent photos of the kitchen remodel.',
-      draft: 'Hi Mom!\n\nI can fly in Wednesday the 25th after my last class and head back Sunday the 29th. Tell Dad thank you. The kitchen looks amazing.\n\nLove,\nDaniel' }
-  ];
+  const MAIL = H.data.collection('mail', H.fixtures.mail);
 
   function mailItem(m, st) {
     const sent = st.sent[m.id], open = st.open === m.id;
@@ -417,7 +402,7 @@
         if (d) d.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' });
       } else if (act === 'send') {
         const m = MAIL.find(x => x.id === b.dataset.id);
-        st.sent[m.id] = '9:52 AM'; st.open = null;
+        if (!m || !H.policy.execute('triage','send',{approved:true,detail:'Send reply to '+m.from},()=>{ st.sent[m.id] = '9:52 AM'; st.open = null; }).ok) return;
         H.rerender();
         H.toast(`Sent your reply to ${m.from}`, { action: { label: 'Undo', run: () => { delete st.sent[m.id]; H.rerender(); } } });
       } else if (act === 'hand') {

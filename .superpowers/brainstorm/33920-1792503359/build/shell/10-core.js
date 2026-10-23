@@ -9,7 +9,7 @@
 
   /* ---------- events ---------- */
   const subs = {};
-  H.on = (evt, fn) => { (subs[evt] || (subs[evt] = [])).push(fn); };
+  H.on = (evt, fn) => { (subs[evt] || (subs[evt] = [])).push(fn); return () => { const at=(subs[evt]||[]).indexOf(fn); if(at>=0)subs[evt].splice(at,1); }; };
   H.emit = (evt, data) => {
     (subs[evt] || []).slice().forEach(fn => {
       try { fn(data); } catch (e) { record(`Helios '${evt}' handler failed: ${e && (e.stack || e.message) || e}`); }
@@ -140,7 +140,7 @@
     },
     /* status word with a dot. tone: (none)=nominal, run, need, done, block, warn, sched, tag */
     pill(text, tone) {
-      return `<span class="pill${tone ? ' ' + tone : ''}">${text}</span>`;
+      return `<span class="pill${tone && /^(run|need|done|block|warn|sched|tag)$/.test(tone) ? ' ' + tone : ''}">${esc(text)}</span>`;
     },
     /* opts: variant primary|ai|ghost|quiet|danger|icon, size sm|lg, icon (name), glyph (Helios mark before label), attrs (raw), cls */
     button(label, opts) {
@@ -255,7 +255,12 @@
       { id: 'system', label: 'Studio health', icon: 'studio' },
       { id: 'models', label: 'Local models', icon: 'cpu' },
       { id: 'knowledge', label: 'Offline knowledge', icon: 'book' },
-      { group: true, label: 'Recent chats', items: [
+      { id: 'inbox', label: 'Notifications', icon: 'bell' },
+      { id: 'log', label: 'Activity log', icon: 'history' }
+    ] },
+    /* cls: chat transcripts reuse Command center's styles */
+    { id: 'chats', label: 'Chats', icon: 'message', def: 'chat-print', cls: 'sec-command', tree: [
+      { group: true, label: 'Recent', items: [
         { id: 'chat-print', label: 'Photography portfolio', icon: 'message', kind: 'note' },
         { id: 'chat-intern', label: 'Internship research', icon: 'message', kind: 'note' },
         { id: 'chat-tri', label: 'Triathlon base plan', icon: 'message', kind: 'note' }
@@ -290,6 +295,7 @@
         { id: 'p-faceless', label: 'Faceless Reels + Instagram', icon: 'video', kind: 'project' },
         { id: 'p-books', label: 'Amazon AI Books', icon: 'book', kind: 'project' },
         { id: 'p-photo', label: 'Photography Business', icon: 'camera', kind: 'project' },
+        { id: 'p-posting', label: 'Posting', icon: 'pen', kind: 'project' },
         { id: 'p-helios', label: 'Project HELIOS', icon: 'command', kind: 'project' }
       ] },
       { group: true, label: 'Past', items: [
@@ -340,7 +346,7 @@
     ] }
   ];
   /* old hashes that moved: '<section>/<page>' -> [section, page] */
-  const MOVED = { 'command/tools': ['plugins', 'overview'] };
+  const MOVED = { 'command/tools': ['plugins', 'overview'], 'command/chat-print': ['chats', 'chat-print'], 'command/chat-intern': ['chats', 'chat-intern'], 'command/chat-tri': ['chats', 'chat-tri'] };
   const section = (id) => H.sections.find(s => s.id === id);
   /* walk every page node of a section: fn(node, parent) */
   function eachPage(sec, fn) {
@@ -451,7 +457,7 @@
     const identity = focused ? Array.from(focused.attributes).filter(a => a.name === 'id' || a.name === 'name' || a.name.startsWith('data-')) : [];
     const selection = focused && typeof focused.selectionStart === 'number' ? [focused.selectionStart, focused.selectionEnd] : null;
     const el = document.createElement('div');
-    el.className = `page sec-${sec.id} view-${rootClass(page)}`;
+    el.className = `page sec-${sec.id}${sec.cls ? ' ' + sec.cls : ''} view-${rootClass(page)}`;
     el.innerHTML = html || '';
     scroller.getAnimations({ subtree: true }).forEach(a => a.cancel());
     scroller.replaceChildren(el);
@@ -850,6 +856,7 @@
         let active = sec.tree.find(n => n.group && n.label === 'Active');
         if (!active) { active = { group: true, label: 'Active', items: [] }; sec.tree.unshift(active); }
         active.items.push({ id, label: name, icon: 'folder', kind: 'project', isNew: true, desc: val(form, 'desc').trim() });
+        if(H.data)H.data.replace('projects',[...H.data.list('projects'),{id,name,icon:'folder',status:['Planning','sched'],line:val(form,'desc').trim(),ctx:name,next:'Set the first milestone',steps:[],notes:[],files:[]}],'user');
         H.navigate('projects', id);
         if (H.current.section === 'projects') buildTree(false);
         H.toast(`Added ${name} to Projects`);
@@ -879,7 +886,7 @@
       const isNew = (ctx.node && ctx.node.isNew) || sec.user;
       const crumbs = ['Helios vault', sec.label, ctx.parent && ctx.parent.label, ctx.node || !ctx.sub ? ctx.label : ctx.sub]
         .filter((x, i, a) => x && a.indexOf(x) === i);
-      const notes = (H.state.gvNotes && H.state.gvNotes[noteKey(ctx)]) || [];
+      const notes = H.data ? H.data.list('notes').filter(n=>n.folder===noteKey(ctx)) : (H.state.gvNotes && H.state.gvNotes[noteKey(ctx)]) || [];
       const desc = ctx.node && ctx.node.desc ? esc(ctx.node.desc)
         : isNew ? `New in ${esc(sec.label)}. Add notes here, or let Helios lay it out from what is already in your vault.`
         : `This folder in your vault doesn’t have its own view yet.`;
@@ -890,7 +897,7 @@
         ? `<div class="rows">` + notes.map((n, i) =>
           `<div class="row" tabindex="0"${ai(`Note in ${ctx.label}: ${n.title}`, 'note')}><span class="row-lead">${icon('note')}</span>` +
           `<div class="row-main"><div class="row-title">${esc(n.title)}</div><div class="row-meta">Created ${esc(n.when)}</div></div>` +
-          `<div class="row-trail">${h.button('', { variant: 'icon', size: 'sm', icon: 'trash', cls: 'on-hover', attrs: `data-gv="del" data-i="${i}" aria-label="Delete ${esc(n.title)}"` })}</div></div>`
+          `<div class="row-trail">${h.button('', { variant: 'icon', size: 'sm', icon: 'trash', cls: 'on-hover', attrs: `data-gv="del" data-note-id="${esc(n.id)}" aria-label="Delete ${esc(n.title)}"` })}</div></div>`
         ).join('') + `</div>`
         : '';
       const acts = h.button('New note', { variant: 'primary', size: notes.length ? 'sm' : '', icon: 'plus', attrs: 'data-gv="note"' }) +
@@ -918,13 +925,16 @@
         const store = H.state.gvNotes || (H.state.gvNotes = {});
         const list = store[key] || (store[key] = []);
         if (kind === 'note') {
-          list.unshift({ title: `Untitled note ${list.length + 1}`, when: 'just now' });
+          list.unshift({ id: 'note-' + crypto.randomUUID(), folder: key, title: `Untitled note ${list.length + 1}`, when: 'just now', createdAt:new Date().toISOString(), updatedAt:new Date().toISOString(), provenance:{kind:'user',ref:key} });
+          H.data.touch('notes');
           H.rerender();
           H.toast(`Created a note in ${ctx.label}`, { action: { label: 'Undo', run: () => { list.shift(); H.rerender(); } } });
         } else if (kind === 'del') {
-          const [gone] = list.splice(Number(b.dataset.i), 1);
+          const source = list.some(n=>n.id===b.dataset.noteId) ? list : H.data.stored('notes');
+          const at=source.findIndex(n=>n.id===b.dataset.noteId);if(at<0)return;
+          const [gone] = source.splice(at, 1);
           H.rerender();
-          H.toast(`Deleted ${gone.title}`, { action: { label: 'Undo', run: () => { list.splice(Number(b.dataset.i), 0, gone); H.rerender(); } } });
+          H.toast(`Deleted ${gone.title}`, { action: { label: 'Undo', run: () => { source.splice(at, 0, gone); H.rerender(); } } });
         } else {
           const what = kind === 'setup'
             ? `Setting up ${ctx.label}. I’ll pull related notes, people and dates from your vault into this folder and suggest a layout you can edit.`
@@ -951,10 +961,17 @@
       const b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.add) { addSectionDialog(); return; }
-      if (b.id === 'rail-sync') { H.toast('Vault and connectors synced just now'); return; }
+      if (b.id === 'rail-sync') { H.conn.sync(); return; }
       if (b.id === 'rail-me') {
-        menu(b, [{ label: 'Settings', icon: 'settings' }, { label: 'Theme', icon: 'moon', sub: 'Flight deck, dark' }, { label: 'Sign out', icon: 'user', disabled: true }], (it) => {
-          H.toast(it.label === 'Theme' ? 'Flight deck is the only theme for now' : 'Settings open here in a later build');
+        const T = window.HeliosTheme, now = T.get() === 'auto' ? `Auto, ${T.NAMES[T.resolved()]} now` : T.NAMES[T.get()];
+        menu(b, [{ label: 'Settings', icon: 'settings' }, { label: 'Theme', icon: 'moon', sub: now }, { label: 'Sign out', icon: 'user', disabled: true }], (it) => {
+          if (it.label !== 'Theme') { if (it.label === 'Settings') H.openSettings(); return; }
+          /* the themes, as a second menu on the same button */
+          menu(b, [['helios', 'Dark, the flight deck'], ['luna', 'Darker, for night'], ['apollo', 'Light, for day'], ['auto', 'Apollo by day, Helios at dusk, Luna at night']]
+            .map(([id, sub]) => ({ id, label: T.NAMES[id], sub, checked: T.get() === id })), (t) => {
+            T.set(t.id);
+            H.toast(t.id === 'auto' ? `Theme follows the clock: ${T.NAMES[T.resolved()]} now` : `Switched to ${t.label}`);
+          });
         });
         return;
       }
@@ -968,7 +985,7 @@
       if (b.id === 'side-title') {
         menu(b, H.sections.map(s => ({ label: s.label, icon: s.icon, id: s.id, checked: s.id === H.current.section })), (it) => H.navigate(it.id));
       } else if (b.id === 'side-bell') {
-        H.toast('Garmin Connect needs you to sign in again', { action: { label: 'Open', run: () => H.navigate('connectors', 'health') } });
+        H.navigate('command', 'inbox');
       } else if (b.id === 'side-search') openFind();
     });
     const find = $('#side-find');
