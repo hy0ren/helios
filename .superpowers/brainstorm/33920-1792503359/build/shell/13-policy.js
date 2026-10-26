@@ -4,6 +4,8 @@
   const H = window.Helios, KEY = 'helios.permissions.v1';
   const actions = {'read':'Read connected sources','draft':'Prepare drafts','local.write':'Organize local notes','send':'Send messages or applications','calendar.write':'Change calendar events','install':'Install tools or skills','purchase':'Buy products or subscriptions','money.move':'Move money or trade','delete':'Delete source records','publish':'Publish externally'};
   const builtins = new Set(['scout','ledger','sketch','builder','lister','recruiter','tailor','reader','scribe','herald','librarian','sync','triage']);
+  // Finances are read-only: no agent spends or moves money, whatever is saved or approved.
+  const MONEY = ['purchase','money.move'];
   let saved = {};
   const validId = id => typeof id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && !['constructor','prototype','__proto__'].includes(id);
   function validate(value) {
@@ -19,12 +21,12 @@
   const known = id => H.data.list('agents').some(a => a.id === id);
   function decision(id, action) {
     if (!known(id) || !Object.hasOwn(actions, action)) return 'deny';
-    if ((id === 'recruiter' && action === 'send') || (id === 'ledger' && action === 'money.move')) return 'deny';
+    if ((id === 'recruiter' && action === 'send') || MONEY.includes(action)) return 'deny';
     const override = saved[id] && saved[id][action];
-    if (['install','purchase'].includes(action)) return override === 'deny' ? 'deny' : 'ask';
+    if (action === 'install') return override === 'deny' ? 'deny' : 'ask';
     return override || (builtins.has(id) && ['read','draft','local.write'].includes(action) ? 'allow' : 'ask');
   }
-  const reason = (id, action, verdict) => id === 'recruiter' && action === 'send' ? 'Recruiter drafts applications and messages, but never sends them. Send them yourself in the source app.' : id === 'ledger' && action === 'money.move' ? 'Ledger can read bank data, but never moves money or trades. Use your bank or broker.' : verdict === 'deny' ? 'This action is forbidden by the agent’s permissions.' : 'Your explicit approval is required for this action.';
+  const reason = (id, action, verdict) => id === 'recruiter' && action === 'send' ? 'Recruiter drafts applications and messages, but never sends them. Send them yourself in the source app.' : MONEY.includes(action) ? 'Finances are read-only. No agent can buy, pay, move money or trade. Do it yourself in your bank, broker or the store.' : verdict === 'deny' ? 'This action is forbidden by the agent’s permissions.' : 'Your explicit approval is required for this action.';
   const audit = [];
   function execute(id, action, options, run) {
     const verdict = decision(id, action), ok = verdict === 'allow' || (verdict === 'ask' && options && options.approved === true);
@@ -54,17 +56,17 @@
     if (!agent) return H.h.empty('This agent no longer exists.');
     const groups = [['allow','Autonomous'],['ask','Needs your approval'],['deny','Never']];
     const panels = groups.map(([verdict,label]) => H.h.panel(label,'', '<ul>' + Object.entries(actions).filter(([a])=>decision(id,a)===verdict).map(([,text])=>'<li>'+esc(text)+'</li>').join('') + '</ul>',{status:'none'})).join('');
-    return H.h.pageHead(esc(agent.n) + ' permissions','These rules apply whenever this agent dispatches an action.',H.h.button('Edit limits',{attrs:'data-permission-edit="'+esc(id)+'"'})) + '<p class="permission-invariants">Every agent needs approval for installs and purchases. Recruiter never sends. Ledger never moves money.</p><div class="permission-grid">'+panels+'</div>';
+    return H.h.pageHead(esc(agent.n) + ' permissions','These rules apply whenever this agent dispatches an action.',H.h.button('Edit limits',{attrs:'data-permission-edit="'+esc(id)+'"'})) + '<p class="permission-invariants">Every agent needs approval for installs. No agent buys, pays, moves money or trades. Recruiter never sends.</p><div class="permission-grid">'+panels+'</div>';
   }
   function edit(id) {
     const agent = H.data.list('agents').find(a=>a.id===id); if (!agent) return;
     H.openDialog({title:agent.n+' permissions',text:'Choose a limit for each action. Protected rules remain enforced.', fields:Object.entries(actions).map(([a,label])=>{
-      const fixed = (id==='recruiter'&&a==='send') || (id==='ledger'&&a==='money.move');
-      return '<label class="field"><span>'+esc(label)+'</span><select class="input" name="'+a+'"'+(fixed?' disabled':'')+'>'+['allow','ask','deny'].filter(v=>!(['install','purchase'].includes(a)&&v==='allow')&&(!fixed||v==='deny')).map(v=>'<option value="'+v+'"'+(decision(id,a)===v?' selected':'')+'>'+({allow:'Autonomous',ask:'Ask me',deny:'Never'})[v]+'</option>').join('')+'</select></label>';
+      const fixed = (id==='recruiter'&&a==='send') || MONEY.includes(a);
+      return '<label class="field"><span>'+esc(label)+'</span><select class="input" name="'+a+'"'+(fixed?' disabled':'')+'>'+['allow','ask','deny'].filter(v=>!(a==='install'&&v==='allow')&&(!fixed||v==='deny')).map(v=>'<option value="'+v+'"'+(decision(id,a)===v?' selected':'')+'>'+({allow:'Autonomous',ask:'Ask me',deny:'Never'})[v]+'</option>').join('')+'</select></label>';
     }).join(''),submit:'Save permissions',onSubmit(form){set(id,Object.fromEntries(Object.keys(actions).map(a=>[a,form.elements.namedItem(a).value])));H.rerender();return true;}});
   }
   function settings() {
-    H.openDialog({title:'Settings',text:'Agent permissions',fields:'<p>Installs and purchases always need your approval. Recruiter drafts but never sends applications or messages. Ledger reads bank data but never moves money.</p><p>Review or edit each agent’s autonomous actions, approval requirements and forbidden actions in Agent city.</p><div class="rows">'+H.data.list('agents').map(a=>'<button type="button" class="row" data-permission-open="'+esc(a.id)+'">'+esc(a.n)+' permissions</button>').join('')+'</div>',submit:'Done',onSubmit(){return true;}});
+    H.openDialog({title:'Settings',text:'Agent permissions',fields:'<p>Installs always need your approval. Finances are read-only: no agent buys, pays, moves money or trades. Recruiter drafts but never sends applications or messages.</p><p>Review or edit each agent’s autonomous actions, approval requirements and forbidden actions in Agent city.</p><div class="rows">'+H.data.list('agents').map(a=>'<button type="button" class="row" data-permission-open="'+esc(a.id)+'">'+esc(a.n)+' permissions</button>').join('')+'</div>',submit:'Done',onSubmit(){return true;}});
   }
   H.openSettings = settings;
   H.openPermissions = id => { if (!known(id)) return; H.addViews('agents',{['permissions:'+id]:{render:permissionView}});H.navigate('agents','permissions:'+id); };
@@ -89,8 +91,8 @@
     H.compose=function(prompt,context){
       const q=String(prompt||''), c=typeof context==='string'?context:JSON.stringify(context||{});
       if(/^\s*send\b/i.test(q) && /recruit|intern|application|fathom|brightline|northbeam/i.test(c+' '+q))return reason('recruiter','send','deny');
-      if(/^\s*(transfer|pay|trade|move money)\b/i.test(q) && /ledger|bank|checking|broker|money/i.test(c+' '+q))return reason('ledger','money.move','deny');
-      if(/^\s*(install|buy|purchase)\b/i.test(q))return 'This action needs your explicit approval. Open the tool or agent page to review the exact action and approve it there.';
+      if(/^\s*(transfer|pay|trade|move money|buy|purchase)\b/i.test(q))return reason('ledger','money.move','deny');
+      if(/^\s*install\b/i.test(q))return 'This action needs your explicit approval. Open the tool or agent page to review the exact action and approve it there.';
       return base.apply(this,arguments);
     };
   });

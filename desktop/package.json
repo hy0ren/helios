@@ -1,0 +1,13 @@
+{
+  "name": "helios-desktop",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron main.mjs",
+    "test": "node test.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.0.0"
+  }
+}

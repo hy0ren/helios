@@ -1,0 +1,53 @@
+import { appendFile, readFile, mkdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type { Vault } from './vault.ts';
+
+export type Action = 'read'|'draft'|'local.write'|'send'|'calendar.write'|'install'|'purchase'|'money.move'|'delete'|'publish';
+
+export interface HeliosEvent {
+  id: string; at: string;
+  type: 'run'|'action'|'approval'|'notify'|'notify.read'|'system'|'warn';
+  agent?: string; action?: Action; tool?: string;
+  outcome?: 'run'|'done'|'fail'|'need'|'cancel'|'pause';
+  title: string; detail?: string; steps?: [string, string][]; touched?: string[]; link?: [string, string];
+  ids?: string[]; // notify.read: ids of the notify events marked read
+  tone?: 'need'|'done'|'warn'|'info';
+  source?: 'agent'|'job'|'connector'|'system'; by?: string; // notify: who it came from
+}
+
+const p2 = (n: number) => String(n).padStart(2, '0');
+const localDay = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+
+export class EventLog {
+  #vault: Vault;
+  #chain: Promise<unknown> = Promise.resolve();
+  #listeners: ((e: HeliosEvent) => void)[] = [];
+  constructor(vault: Vault) { this.#vault = vault; }
+
+  append(e: Omit<HeliosEvent, 'id' | 'at'>): Promise<HeliosEvent> {
+    const now = new Date();
+    const ev: HeliosEvent = { ...e, id: randomUUID(), at: now.toISOString() };
+    const run = async () => {
+      const file = await this.#vault.resolve(`System/Log/${localDay(now)}.jsonl`);
+      await mkdir(dirname(file), { recursive: true });
+      await appendFile(file, JSON.stringify(ev) + '\n');
+      for (const fn of this.#listeners) { try { fn(ev); } catch { /* listener errors never fail an append */ } }
+      return ev;
+    };
+    const res = this.#chain.then(run);
+    this.#chain = res.catch(() => {}); // failed append must not break the chain
+    return res;
+  }
+
+  async day(date: string): Promise<HeliosEvent[]> {
+    let raw: string;
+    try { raw = await readFile(await this.#vault.resolve(`System/Log/${date}.jsonl`), 'utf8'); }
+    catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; throw err; }
+    const out: HeliosEvent[] = [];
+    for (const l of raw.split('\n')) { if (!l) continue; try { out.push(JSON.parse(l)); } catch { /* skip corrupt */ } }
+    return out;
+  }
+
+  on(fn: (e: HeliosEvent) => void): void { this.#listeners.push(fn); }
+}

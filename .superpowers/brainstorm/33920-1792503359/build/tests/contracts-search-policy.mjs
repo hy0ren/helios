@@ -22,7 +22,7 @@ try {
     const H=Helios,P=H.policy;let calls=0;const check=(v,m)=>{if(!v)throw new Error(m);};
     check(P.decision('unknown','read')==='deny','unknown agent');check(P.decision('recruiter','unknown')==='deny','unknown action');
     check(!P.execute('recruiter','send',{approved:true},()=>calls++).ok,'recruiter denied');check(!P.execute('ledger','money.move',{approved:true},()=>calls++).ok,'ledger denied');
-    check(!P.execute('sync','install',{},()=>calls++).ok,'ask needs consent');P.set('sync',{install:'allow',purchase:'allow'});check(P.decision('sync','install')==='ask'&&P.decision('sync','purchase')==='ask','ceilings');
+    check(!P.execute('sync','install',{},()=>calls++).ok,'ask needs consent');P.set('sync',{install:'allow',purchase:'allow'});check(P.decision('sync','install')==='ask'&&P.decision('sync','purchase')==='deny','ceilings');check(!P.execute('scout','purchase',{approved:true},()=>calls++).ok&&!P.execute('builder','money.move',{approved:true},()=>calls++).ok,'finances read-only for every agent');
     P.set('recruiter',{send:'allow'});P.set('ledger',{'money.move':'allow'});check(P.decision('recruiter','send')==='deny'&&P.decision('ledger','money.move')==='deny','protected saved invariants');check(calls===0,'blocked callbacks');
     const people=H.data.list('people'),person=people[0],before=JSON.stringify(people);let rejected=false;try{H.data.replace('people',[{...person,cadence:'bad'}]);}catch{rejected=true;}check(rejected&&JSON.stringify(people)===before,'atomic typed rejection');
     rejected=false;try{H.data.replace('people',[{...person,id:undefined}]);}catch{rejected=true;}check(rejected,'external stable ID required');

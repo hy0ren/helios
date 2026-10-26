@@ -77,24 +77,68 @@ It has four jobs:
 
 ## 5. Sections (what's in the app)
 
-The Helios panel on the right supports **multiple chat tabs** (like Cursor's agent tabs).
+This section mirrors the prototype's left icon rail, top to bottom. Each section has a page list in the sidebar; **+** at the bottom of the rail adds a section, and pillars and projects have their own "New" rows. ⌘1 to ⌘8 jump to the sections in this order.
 
+### 5.1 Command center
+- **Overview:** the voice console with the **orb at the center**, which Daniel talks to (click or hold Ctrl; tap or say "Helios" on the phone). A greeting line says what's running and what needs him, with gauges around the orb (next event, memory, load, inbox, agents, uptime).
+- **Jobs:** every agent job, filterable by status: running, waiting on you, scheduled, finished and failed. Approvals happen inline.
+- **Studio health:** Mac Studio memory, chip temperature, storage, backups and services (including Tailscale).
+- **Local models:** which models are loaded, memory free, load and unload, and which model is the offline default for each kind of work.
+- **Offline knowledge:** the libraries kept on the Studio (Kiwix Wikipedia, Stack Overflow, WikiMed, Gutenberg, DevDocs, OpenStreetMap, arXiv / PubMed), their sizes and updates. Helios searches them first for facts.
+- **Notifications:** every alert kept in one list, grouped Needs you / Today / Earlier, with filters (All, Needs you, Agents, System), Mark all read and inline Approve / Review. Toasts are recorded here so nothing disappears. The sidebar bell shows the unread count.
+- **Activity log:** the system-wide history of what Helios and its agents did. An "Overnight" summary and 11 PM to 7 AM timeline answer "what happened while I slept"; below it, a day-grouped timeline with search and agent / tool / outcome filters. Each entry expands to its steps and what it touched, with "Open result" and "Ask Helios why".
 
-A Cursor-style switcher sits at the top left, and **+** adds sections.
-1. **Command center.** The overview is a voice console with the **orb at the center**, which Daniel talks to. Around it: running jobs, items needing approval, today, markets, Agent city status and people. Other pages: Jobs, Tool hub, Local models, Offline knowledge, and chat history.
-2. **Briefings.** A **Calendar** page (day / week / month, add, edit and remove events, two-way sync with Google Calendar) and a daily briefing written at 5:30 AM, plus weekly and yearly reviews. It covers email to act on (with drafted replies), calendar, markets, holdings and gold, politics and world news (neutral, with why it matters), today's wellness goals, and people to reach out to. Past briefings are archived as notes.
-3. **Pillars.** Daniel can add more pillars.
-   - **Professional:** career pipeline and resume versions, academics, clubs, research, personal projects.
-   - **Social:** people and groups, last hangout, birthdays, things to bring up, and drifting friendships.
-   - **Romantic:** Alex. Dates, ideas, gifts, things to remember.
-   - **Financial:** credit cards, HYSA, checking, brokerage, retirement. Balances, due dates, fees, APY, contributions.
-   - **Wellness:** health and sleep, fitness (marathon and triathlon training, diet), appearance routines (skin, hair, shower, oral, lotion, products and reorders), supplements and daily intake, mental.
-4. **Projects.** Side hustles and creative projects, current and past. Each has a status, next steps, metrics, milestones, notes and its agents, and can be handed to Helios. Daniel can add more.
-5. **Agent city.** A live view of every sub-agent. Agents live in "digital buildings" per domain (for example, a Clothing line building with a market-research agent and a mockup-design agent). Each shows what it's doing, its live log, its outputs and its schedule, and Daniel can pause or redirect it.
+### 5.2 Chats
+Past conversations with Helios, moved out of the Command center into their own rail button. Each chat is a full-width transcript with rich blocks (plans, tables, code diffs, job cards), a reply box and "Save to vault". The Helios panel's history menu opens the same chats.
 
-**Across everything:**
+### 5.3 Briefings
+- **Today:** Herald's 5:30 AM briefing: email to act on (with drafted replies and an explicit Send), calendar, markets, holdings and gold, politics and world news (neutral, with why it matters), today's wellness goals, and people to reach out to.
+- **Calendar:** day, week and month views of Google Calendar with two-way sync. Add, edit and delete events; events that agents propose wait for approval.
+- **This week** and **2026 so far:** the weekly and yearly reviews (training, spending, savings, goals on and off pace).
+- **Past briefings:** archived daily briefings as notes.
+
+### 5.4 Pillars
+Daniel can add more pillars.
+- **Professional:** Career (role pipeline, offers, recruiter threads, resume versions), Academic (classes, GPA, exams), Clubs, Research (the paper with Dr. Reyes) and Personal projects (links to Projects).
+- **Social:** Friendship, Family, Professional network and Mentorship. People and groups, last hangout, cadence (every 7 to 60 days), birthdays, things to bring up, and drifting friendships.
+- **Romantic:** Alex. Relationship timeline, dates, ideas, gifts, things to remember.
+- **Financial:** Credit cards, HYSA, Checking, Brokerage and Retirement. Balances, due dates and autopay, fees, APY, flagged charges, holdings against the S&P 500, and contributions.
+- **Wellness:** Health (sleep, resting heart rate), Fitness (marathon and triathlon training plan), Appearance (routines, products and reorders) and Mental (mood, stressors).
+
+### 5.5 Projects
+Side hustles and creative projects, current and past. Daniel can add more.
+- **Overview:** every project with its stage and next step.
+- **Active:** VYCE / Solace, Ivy West, Roblox Games, Drone, Personal Brand, Faceless Reels + Instagram, Amazon AI Books, Photography Business, **Posting** (long-form writing for Medium, Substack and LinkedIn from one draft) and Project HELIOS.
+- **Past:** Sneaker resale and Calc tutoring, each with a retro and what carries forward.
+- Each project has a status, next steps, notes from the vault, files, its agents (linked to its Agent city building), and can be handed to Helios.
+
+### 5.6 Agent city
+A live view of every sub-agent (13 to start). Agents live in **buildings** per domain (VYCE / Solace, Photography, Career office, Research lab, Helios HQ); each building has floors where agents share a task.
+- **City view:** the 3D city with each agent's state (working, waiting on you, scheduled, paused), plus Needs you, latest activity and next runs. On the phone it becomes a status list.
+- **Buildings:** each agent's task, live log, outputs and schedule. Daniel can pause, redirect or brief it, and **New agent** adds one.
+- **Live activity** (right now) and **Schedules** (what runs next, timers and always-on agents).
+- **Permissions:** every agent has a written page of what it may do on its own, what needs approval and what it must never do (§7d). Settings links to each.
+
+### 5.7 Connectors
+The accounts Helios reads from. Every account is read-only unless Daniel approves more.
+- **Linked accounts**, **Connection health** (sign-ins that expired, last full test) and **Recommended** (accounts worth linking next).
+- **By pillar:** which linked accounts feed Briefing, Social, Wellness, Financial, Professional and Projects, and what's worth adding to each.
+
+### 5.8 Plugins (tool hub)
+One master set of skills, MCP servers and instruction files, synced to Claude Code, Codex, Cursor, Antigravity and OpenCode.
+- **Overview** (what's in sync, differs, missing or waiting on approval), **MCP servers** (secrets in the macOS Keychain), **Skills**, **Tools** (what Helios can hand work to) and **Instructions** (AGENTS.md / CLAUDE.md, edited once and written into each tool's format).
+- **Coding tools:** one page per tool showing what the hub installed there.
+
+### 5.9 Across everything
+- **The Helios panel** is docked on the right (⌘J): the orb, multiple chat tabs (like Cursor's agent tabs), quick actions (Brief me, Status, Agents, Calendar, Draft), attachments, `/` for skills, `@` for context, and a model and effort picker.
 - **Right-click AI assist:** right-click any item for Helios actions (ask, summarize, draft, explain, add to a project) or a floating mini chat about that item.
-- **The Helios panel** is docked on the right, with the orb, the chat and a model picker.
+- **Search and command palette (⌘K):** one box that searches pages, people, projects, agents, notes and chats, and runs commands.
+- **One connection status** in the title bar (nominal, syncing, Studio unreachable, or offline on local models), with a banner on every page when something is wrong. Commands queue while the Studio is unreachable. "Sync now" lives in its popover and on the rail.
+- **Toasts with Undo** for every change, and empty, loading and error states on every page.
+- **Sidebar footer gauges:** Studio memory and storage.
+- **Themes:** Helios (dark, the flight deck), Luna (darker, for night), Apollo (light, for day) and Auto, which follows the clock. Reduced motion is respected.
+- **Phone layout** (under 640px): a bottom tab bar (Command, Alerts, Agents, Chats, More), a compact title bar, the page list and Helios panel as sheets, and 44px touch targets. Command overview, Jobs, Agent status, Notifications and the Activity log are designed for the phone; other pages just fit. It installs as a home-screen web app.
+- **Data and permissions boundary:** pages read shared records rather than their own copies, so swapping mock data for the vault or the brain service doesn't change the UI (`build/DATA-CONTRACTS.md`, `build/models.d.ts`). Every agent action passes the permission check before it runs.
 
 ## 6. Visual design (decided)
 
@@ -120,7 +164,8 @@ A Cursor-style switcher sits at the top left, and **+** adds sections.
 - **Credit card bills: visible, never payable.** Plaid Liabilities shows each card's current statement balance, minimum payment, due date, last payment and APR. Helios shows the bill and reminds Daniel before the due date, but has no way to pay it: no payment product is enabled and no card or bank login is stored. Daniel pays in his bank's own app.
 - **Investments: read-only through Plaid Investments.** Helios pulls holdings, share counts, prices, investment transactions and broker-reported cost basis. Plaid has no trading capability, so no trade or purchase is possible. Broker developer APIs (Schwab, Alpaca, IBKR and similar) are never used, because their keys can place orders.
 - **Manual cost-basis overrides.** Aggregator cost basis is often missing or wrong, for example on old lots, transfers or reinvested dividends. Daniel can fill in or override cost basis per holding or lot, and his numbers win. Every figure shows its source: "from Plaid" or "entered by you".
-- Agents may read financial data for briefings and the Financial pillar. They can never initiate a payment, transfer, purchase or trade.
+- Agents may read financial data for briefings and the Financial pillar. They can never initiate a payment, transfer, purchase or trade, even with Daniel's approval.
+- **Later, maybe: a dedicated agent spending account** (decided Oct 24). Daniel may open a separate account just for agents to spend from. Until then everything stays read-only. If it's added, it is the only money agents can touch, it gets its own limits and rules written here first, and every other account stays read-only.
 
 ## 7b. What data may leave the Studio (decided Oct 22: "some")
 
@@ -166,7 +211,7 @@ Every connector is read-only unless a later plan explicitly adds a write action,
 Every agent has a **realm**: the job, workspace and tools it was created for. For example, Builder's realm is the print shop repo and Claude Code; Scout's is web research for the clothing line.
 - **Inside its realm, an agent works freely.** It can read and write files in its own workspace, run shell commands and install packages there, use its assigned tools, and do research.
 - **Outside its realm, Daniel briefs it first.** This covers anything touching another domain or personal data: opening bank or brokerage documents, reading or writing email (including drafts), messaging anyone, reading another agent's workspace or local-only vault folders, deleting files outside its workspace, and changing system settings. The agent stops, appears in "Needs you" with what it wants and why, and proceeds only after Daniel approves or gives instructions.
-- **Always forbidden:** payments, transfers, purchases and trades, whoever asks (§7a).
+- **Always forbidden:** payments, transfers, purchases and trades, whoever asks and even with Daniel's approval. Finances are read-only (§7a).
 - Realms are edited in Agent city. A one-time brief can be turned into a standing permission for that agent.
 
 ## 7e. Hermes Agent (decided Oct 23)

@@ -1,0 +1,145 @@
+import { lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { parse, stringify } from 'yaml';
+
+export type Sensitivity = 'local' | 'summary' | 'cloud';
+export interface Frontmatter {
+  id: string;
+  type: string;
+  created: string;
+  updated: string;
+  source: { kind: 'vault' | 'service' | 'user'; ref: string };
+  sensitivity: Sensitivity;
+  [k: string]: unknown;
+}
+export interface Note { path: string; fm: Frontmatter; body: string }
+
+export const FOLDERS: Record<string, Sensitivity> = {
+  'Chats': 'cloud',
+  'Briefings/Daily': 'cloud',
+  'Briefings/Weekly': 'cloud',
+  'Briefings/Yearly': 'cloud',
+  'Calendar': 'summary',
+  'People': 'local',
+  'Pillars/Professional': 'cloud',
+  'Pillars/Financial': 'local',
+  'Pillars/Wellness': 'local',
+  'Projects': 'cloud',
+  'Agents': 'cloud',
+  'Knowledge': 'cloud',
+  'System/Log': 'cloud',
+};
+
+const LEVELS = ['local', 'summary', 'cloud'];
+let counter = 0;
+const enoent = (e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; return undefined; };
+
+// Real path of the nearest existing ancestor (or of p itself); a dangling symlink is refused.
+async function realOf(p: string): Promise<string> {
+  for (let cur = p; ; cur = dirname(cur)) {
+    try {
+      return await realpath(cur);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+      if (await lstat(cur).then(() => true, () => false)) throw new Error('Outside Helios folder');
+      if (dirname(cur) === cur) throw e;
+    }
+  }
+}
+
+export class Vault {
+  root: string;
+  // hooks: test-only seams for the tmp-write path
+  hooks: { tmpName?: (abs: string) => string; beforeRename?: (abs: string) => Promise<void> };
+  constructor(root: string, hooks: Vault['hooks'] = {}) { this.root = resolve(root); this.hooks = hooks; }
+
+  async resolve(rel: string): Promise<string> {
+    if (isAbsolute(rel)) throw new Error('Outside Helios folder');
+    const abs = resolve(this.root, rel);
+    const r = relative(this.root, abs);
+    if (r === '..' || r.startsWith('..' + sep) || isAbsolute(r)) throw new Error('Outside Helios folder');
+    const realRoot = await realOf(this.root);
+    const real = await realOf(abs);
+    if (real !== realRoot && !real.startsWith(realRoot + sep)) throw new Error('Outside Helios folder');
+    return abs;
+  }
+
+  async read(rel: string): Promise<Note> {
+    const abs = await this.resolve(rel);
+    const text = await readFile(abs, 'utf8');
+    const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
+    let fm: unknown;
+    try {
+      if (!m) throw new Error('missing frontmatter block');
+      fm = parse(m[1]);
+    } catch (e) {
+      throw new Error(`Invalid frontmatter: ${rel}: ${(e as Error).message}`);
+    }
+    if (fm === null || typeof fm !== 'object' || Array.isArray(fm)) throw new Error(`Invalid frontmatter: ${rel}`);
+    return { path: rel, fm: fm as Frontmatter, body: m![2] };
+  }
+
+  async write(rel: string, fm: Omit<Frontmatter, 'created' | 'updated'> & Partial<Frontmatter>, body: string): Promise<Note> {
+    const abs = await this.resolve(rel);
+    const bad = !fm.id ? 'id' : !fm.type ? 'type' : !LEVELS.includes(fm.sensitivity) ? 'sensitivity'
+      : !fm.source || !fm.source.kind || !fm.source.ref ? 'source' : '';
+    if (bad) throw new Error(`Invalid frontmatter: ${bad}`);
+    const now = new Date().toISOString();
+    const prev = await this.read(rel).then((n) => n.fm.created, enoent);
+    const full = { ...fm, created: prev ?? fm.created ?? now, updated: now } as Frontmatter;
+    await mkdir(dirname(abs), { recursive: true });
+    const tmp = this.hooks.tmpName?.(abs) ?? `${abs}.tmp-${process.pid}-${counter++}-${randomUUID()}`;
+    try {
+      await writeFile(tmp, `---\n${stringify(full)}---\n${body}`, { flag: 'wx' });
+      await this.hooks.beforeRename?.(abs);
+      await rename(tmp, abs);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') await unlink(tmp).catch(() => {}); // EEXIST: not ours
+      throw e;
+    }
+    return { path: rel, fm: full, body };
+  }
+
+  async list(folder: string): Promise<Note[]> {
+    const dir = await this.resolve(folder);
+    const names = await readdir(dir, { withFileTypes: true }).catch((e) => {
+      if (e.code === 'ENOENT') return [];
+      throw e;
+    });
+    const files = names.filter((d) => d.isFile() && d.name.endsWith('.md')).map((d) => join(folder, d.name)).sort();
+    return Promise.all(files.map((f) => this.read(f)));
+  }
+
+  async ensureLayout(): Promise<void> {
+    for (const f of Object.keys(FOLDERS)) await mkdir(await this.resolve(f), { recursive: true });
+  }
+
+  // Strictest of the note's own level and its folder level (local > summary > cloud).
+  async sensitivityFor(rel: string): Promise<Sensitivity> {
+    const canon = relative(this.root, await this.resolve(rel));
+    const level = (v: unknown): Sensitivity | undefined => (LEVELS.includes(v as string) ? (v as Sensitivity) : undefined);
+    const safe = async (f: string) => this.read(f).then((n) => n.fm, (e) => {
+      if (e.code === 'ENOENT') return undefined;
+      if (String(e.message).startsWith('Invalid frontmatter')) return { sensitivity: 'local', folders: {} } as Partial<Frontmatter>;
+      throw e;
+    });
+    const own = (await safe(canon))?.sensitivity;
+    const cfg = await safe('System/Sensitivity.md');
+    if (cfg?.id === undefined && cfg?.sensitivity === 'local') return 'local'; // unparseable override file: fail protective
+    const over = (cfg?.folders ?? {}) as Record<string, unknown>;
+    let folder: Sensitivity = 'cloud';
+    // APFS is case-insensitive: match folders case-insensitively (stricter on case-sensitive disks)
+    const lc = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v]));
+    const overL = lc(over);
+    const defL = lc(FOLDERS) as Record<string, Sensitivity>;
+    const parts = canon.split(sep).slice(0, -1);
+    for (let i = parts.length; i > 0; i--) {
+      const dir = parts.slice(0, i).join('/').toLowerCase();
+      const l = level(overL[dir]) ?? defL[dir];
+      if (l) { folder = l; break; }
+    }
+    const ownL: Sensitivity | undefined = own === undefined ? undefined : (level(own) ?? 'local');
+    return LEVELS.indexOf(ownL ?? 'cloud') < LEVELS.indexOf(folder) ? ownL! : folder;
+  }
+}

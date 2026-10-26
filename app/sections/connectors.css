@@ -1,0 +1,89 @@
+/* Connectors. Every selector is scoped under .sec-connectors. */
+
+/* logo tile: one size, one ink colour, small corners (it sits with controls, not with avatars) */
+.sec-connectors .cn-logo{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;border:1px solid var(--line-2);border-radius:var(--r-ctl);background:var(--raised);color:var(--ink-2)}
+.sec-connectors .cn-logo .cn-mark,.sec-connectors .cn-logo .ic{width:16px;height:16px}
+.sec-connectors .cn-logo b{font:600 var(--t-sm)/1 var(--ui);letter-spacing:-.01em;color:var(--ink-2)}
+
+/* ---------- connector rows (Linked accounts, pillar pages) ---------- */
+.sec-connectors .cn-row{display:grid;grid-template-columns:28px minmax(0,1fr) 150px 118px 64px 96px;align-items:center;column-gap:12px;min-height:36px;padding:4px 8px;border-top:1px solid var(--line);border-radius:var(--r-sharp)}
+.sec-connectors .cn-row:not(.cn-cols):hover{background:var(--hover)}
+.sec-connectors .cn-row:focus-visible{outline-offset:-2px}
+.sec-connectors .cn-cols{min-height:24px;padding-top:0;padding-bottom:6px;border-top:0;font-size:var(--t-xs);color:var(--ink-3)}
+.sec-connectors .cn-main{min-width:0}
+.sec-connectors .cn-name{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sec-connectors .cn-what{font-size:var(--t-sm);line-height:1.35;color:var(--ink-2);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}
+.sec-connectors .cn-feeds{display:flex;flex-wrap:nowrap;overflow:hidden;gap:4px;min-width:0}
+.sec-connectors .cn-more{flex:none;padding:0 5px;color:var(--ink-3);font-family:var(--num);font-variant-numeric:tabular-nums;cursor:default}
+/* access, with where the data goes under it */
+.sec-connectors .cn-acc{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:0}
+.sec-connectors .cn-acc .cn-tier-w{font-size:var(--t-xs);color:var(--ink-3)}
+.sec-connectors .cn-sync{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
+.sec-connectors .cn-st{display:flex;align-items:center;justify-content:flex-end;gap:8px;white-space:nowrap}
+.sec-connectors .cn-row.need .cn-sync,.sec-connectors .cn-what em{color:var(--ember-hi);font-style:normal}
+.sec-connectors .cn-row.pending .cn-logo{background:none;border-style:dashed}
+.sec-connectors .cn-row.pending .cn-name{color:var(--ink-2)}
+
+/* group heads: where the data may go */
+.sec-connectors .cn-group+.cn-group{margin-top:10px}
+.sec-connectors .cn-ghead{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:10px 8px 6px;border-top:1px solid var(--line-2)}
+.sec-connectors .cn-ghead h4{margin:0;font:600 var(--t-sm)/1.2 var(--ui);color:var(--ink)}
+.sec-connectors .cn-ghead p{flex-basis:100%;margin:0;font-size:var(--t-sm);color:var(--ink-3)}
+.sec-connectors .cn-tier-w{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
+.sec-connectors .cn-tier-w::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;vertical-align:1px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--tick-hi)}
+.sec-connectors .cn-tier-w.local::before{background:var(--ink-2);box-shadow:none}
+
+/* the money promise, right under the Plaid rows */
+.sec-connectors .cn-nopay{display:flex;align-items:center;gap:8px;margin:0;padding:6px 8px 8px 48px;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-connectors .cn-nopay .ic{flex:none;color:var(--arc)}
+
+/* narrower canvases: drop the sync column, then stack meta under the name */
+@container main (max-width:640px){
+  .sec-connectors .cn-row{grid-template-columns:28px minmax(0,1fr) 140px 112px 96px}
+  .sec-connectors .cn-sync{display:none}
+  .sec-connectors .cn-cols span:nth-child(5){display:none}
+}
+@container main (max-width:520px){
+  .sec-connectors .cn-row{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px}
+  .sec-connectors .cn-feeds,.sec-connectors .cn-acc{grid-column:2}
+  .sec-connectors .cn-st{grid-column:3;grid-row:1}
+  .sec-connectors .cn-cols{display:none}
+}
+
+/* ---------- Connection health ---------- */
+.sec-connectors .cn-summary{margin-bottom:var(--gap)}
+.sec-connectors .cn-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--gap)}
+@container main (max-width:640px){.sec-connectors .cn-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sec-connectors .cn-scroll{overflow-x:auto}
+.sec-connectors .cn-table{min-width:680px}
+.sec-connectors .cn-table td{height:36px;font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
+.sec-connectors .cn-table td:first-child{color:var(--ink);font-size:var(--t-md)}
+.sec-connectors .cn-hname{display:inline-flex;align-items:center;gap:8px;font-weight:500}
+.sec-connectors .cn-hname .cn-logo{width:22px;height:22px}
+.sec-connectors .cn-hname .cn-logo .cn-mark,.sec-connectors .cn-hname .cn-logo .ic{width:13px;height:13px}
+.sec-connectors .cn-hname .cn-logo b{font-size:10px}
+.sec-connectors .cn-days{display:inline-flex;gap:2px;vertical-align:middle}
+.sec-connectors .cn-days i{width:10px;height:10px;border-radius:1px;background:var(--line-2)}
+.sec-connectors .cn-days i.e{background:var(--stop)}
+.sec-connectors .cn-ecount{display:inline-block;min-width:16px;margin-left:8px;font-family:var(--num);font-variant-numeric:tabular-nums;color:var(--ink-3);text-align:right}
+.sec-connectors .cn-ecount.bad{color:var(--stop)}
+.sec-connectors .cn-exp{color:var(--ember-hi)!important}
+
+/* ---------- Recommended cards ---------- */
+.sec-connectors .cn-deck{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:var(--gap)}
+.sec-connectors .cn-rec{gap:8px}
+.sec-connectors .cn-rec:focus-visible{outline-offset:-2px}
+.sec-connectors .cn-rec-head{display:flex;align-items:center;gap:10px}
+.sec-connectors .cn-rec-head h3{margin:0;font:600 var(--t-md)/1.2 var(--ui);color:var(--ink)}
+.sec-connectors .cn-why{margin:0;font-size:var(--t-md);line-height:1.45;color:var(--ink)}
+.sec-connectors .cn-facts{display:grid;gap:6px;margin:0;padding-top:8px;border-top:1px solid var(--line)}
+.sec-connectors .cn-facts>div{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:8px}
+.sec-connectors .cn-facts dt{font-size:var(--t-xs);color:var(--ink-3)}
+.sec-connectors .cn-facts dd{display:flex;flex-wrap:wrap;gap:4px;margin:0;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-connectors .cn-rec-foot{margin-top:auto;padding-top:4px}
+.sec-connectors .cn-h2{margin:20px 0 10px;font:600 var(--t-md)/1.2 var(--ui);color:var(--ink)}
+.sec-connectors .cn-cols span:last-child,.sec-connectors .cn-table th:last-child{text-align:right}
+.sec-connectors .cn-table td{vertical-align:middle}
+.sec-connectors .cn-table td.cn-st{display:table-cell;text-align:right;line-height:0;padding-right:8px}
+.sec-connectors .cn-table th:last-child{padding-right:8px}
+.sec-connectors .cn-table td.cn-st>*{vertical-align:middle}

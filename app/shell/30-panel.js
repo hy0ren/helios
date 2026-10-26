@@ -1,0 +1,898 @@
+/* Helios shell: the Helios panel (right dock), Helios.say, Helios.compose and Helios.panel.
+   Builds into #helios-panel on 'start'. Owns .app.panel-hidden, #orb-fab, #panel-grip
+   and .helios-panel.collapsed. Emits 'panel' {open} whenever the panel opens or closes. */
+(function () {
+  var H = window.Helios = window.Helios || {};
+  var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function $(s, r) { return (r || document).querySelector(s); }
+  function esc(s) {
+    return (H.h && H.h.esc) ? H.h.esc(s) : String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function ic(name, cls) { return H.icon ? H.icon(name, cls) : ''; }
+
+  /* ---------- canned replies ---------- */
+  var REPLIES = {
+    briefing: 'Research sync with Dr. Reyes at 10:00 in Lab 214, career fair prep at 1:30 on Zoom, and an easy 6 miles on the River loop at 6:00. Two emails want replies before noon, and Marcus’s birthday is Friday.',
+    progress: 'It’s on track. Each step posts to Live activity as it finishes, and anything that needs your approval waits here for you. Nothing goes out on its own.',
+    bill: 'Chase Sapphire ••4412 has a $1,284.17 statement due Nov 3, on autopay from checking. Amex Gold ••1007 has $678.40 due Nov 9, and autopay is off. I can read your card statements but can’t make payments, so pay the Amex in its app and I’ll confirm when it posts.',
+    email: 'Two need you before noon. Chris Novak wants times to chat next week; I’d offer Tuesday or Thursday after 2. Dr. Reyes wants three highlights for your recommendation letter. Triage sorted the other 12 at 9:45.',
+    run: 'Tonight is an easy 6 miles on the River loop, conversational pace. You’re 47 days out from the Dec 6 marathon with an 18 mile long run behind you, so under 3:45 is still realistic. Getting to bed by 11:15 will help more than any extra mile this week.',
+    money: 'Net worth is about $42,180. Chase Sapphire has $1,284.17 due Nov 3 and Amex Gold $678.40 due Nov 9, and checking at $3,380.55 covers both. You’ve put $4,200 of $7,000 into the Roth for 2026, so $2,800 of room is left.',
+    invest: 'Your Fidelity brokerage closed at $18,430.12 yesterday, up 1.10%, and the S&P 500 was up 0.42%. I can track and explain the numbers, but I’m not a licensed advisor, so I won’t tell you what to buy or sell.',
+    people: 'Marcus’s birthday is Friday and it’s been five weeks. He just started the fintech job in Austin and is training for his first half marathon, so a call plus something for race day would land. Want a draft that beats “hbd”?',
+    agents: '5 of 13 agents are working and 7 are scheduled. Sync is waiting on you to approve the Google Calendar MCP install in Cursor, and Recruiter has 3 internship applications ready for your review. Herald writes tomorrow’s briefing at 5:30 AM.',
+    build: 'Builder is on step 4 of 7 of the photography portfolio in Claude Code, laying out the portfolio grid. You’ll get a preview link after step 5, the client booking form.',
+    status: 'All systems nominal. The Mac Studio is online with the local model loaded, and 5 agents are working. Builder is on step 4 of 7 of the landing page, and Recruiter has scanned 12 of 40 boards. One thing waits on you: which photo leads the portfolio hero.',
+    calendar: 'Three events today: research sync with Dr. Reyes at 10:00 in Lab 214, career fair prep at 1:30 on Zoom, and an easy 6 miles on the River loop at 6:00. You’re free from 11:00 to 1:30 if you want to get the replies done.',
+    fallback: 'Got it. I’ll check your vault and calendar and come back with a short answer. If you want it handled end to end, say so and I’ll hand it to an agent.'
+  };
+  var KEYS = [
+    ['status', /^(status|system status)\b/],
+    ['invest', /\b(invest|stock|portfolio|brokerage|fidelity|s&p|nasdaq|dow|market|gold|buy|sell)\b/],
+    ['progress', /\b(how far|far along|progress|waiting on|how (much )?long(er)?|eta|status)\b/],
+    ['bill', /\b(bills?|statements?|pay(ment|ing)?|minimum due)\b/],
+    ['email', /\b(e-?mails?|inbox|repl(y|ies)|mail|thread|chris|novak)\b/],
+    ['run', /\b(run|runs|running|train|training|marathon|miles?|triathlon|race|pace|workout|sleep|protein|supplements?)\b/],
+    ['money', /(\$|\bmoney\b|balance|budget|card|chase|amex|spend|net worth|sav(e|ing)|hysa|ally|checking|roth|ira|401|due\b|bill)/],
+    ['people', /\b(marcus|priya|jordan|sam|taylor|mom|dad|alex|reyes|birthday|friend|friends|people|text|call)\b/],
+    /* after email and people, so "meeting with Marcus" or "Chris's meeting" reach the person, not the day's calendar */
+    ['calendar', /\b(calendar|events?|meetings?)\b/],
+    ['agents', /\b(agents?|scout|sketch|ledger|lister|builder|recruiter|tailor|reader|scribe|herald|librarian|sync|triage|city)\b/],
+    ['build', /\b(build|landing|page|site|website|code|deploy|claude code|codex|cursor|job)\b/],
+    ['briefing', /\b(today|brief( me)?|briefing|morning|schedule|calendar|day|plan|agenda|what'?s on)\b/]
+  ];
+  function bucket(text) {
+    for (var i = 0; i < KEYS.length; i++) if (KEYS[i][1].test(text)) return KEYS[i][0];
+    return '';
+  }
+  function normCtx(c) {
+    if (!c) return { title: '', text: '' };
+    if (typeof c === 'string') return { title: c, text: '' };
+    return { title: c.title || c.label || '', text: c.context || c.text || c.description || '' };
+  }
+  var DRAFTS = {
+    people: 'Happy early birthday! Free for a run or dinner this weekend? It’s been way too long.',
+    email: 'Thanks for reaching out. I’m free Tuesday or Thursday after 2 next week. Does either work for you?',
+    run: 'Moving tonight’s easy run to tomorrow morning; keeping it at 6 miles, conversational pace.',
+    fallback: 'Quick update: I’m on it and will have more by Friday.'
+  };
+
+  /* Project actions keep their workspace context ahead of the general demo reply buckets. */
+  function projectReply(prompt, c) {
+    var title = c.title.toLowerCase().trim(), text = String(prompt || '');
+    var projects = ['current projects', 'vyce / solace', 'ivy west', 'roblox games', 'drone', 'personal brand', 'faceless reels + instagram', 'amazon ai books', 'photography business', 'project helios'];
+    if (projects.indexOf(title) < 0) return '';
+    if (title === 'current projects') return 'Choose one concrete outcome for each project, then give the next work block to the earliest decision.\n\nStart with the VYCE / Solace direction, Ivy West’s diagnostic lesson, and the Social pillar in Project HELIOS. Keep the other steps small: one Roblox core loop, one Drone practice flight, one Personal Brand update, three Faceless scripts, one Amazon AI Books outline, and the Photography portfolio selects. Pick one to finish before opening the next.';
+    if (/suggest an agent/i.test(text)) {
+      var agents = {
+        'vyce / solace': 'Scout can compare positioning while Ledger tracks sample costs. Give Sketch the chosen direction and one capsule brief.',
+        'ivy west': 'A lesson-prep agent can turn each student’s topic into a diagnostic, worked example and exit ticket for your review.',
+        'roblox games': 'A playtest agent can organize observations by tutorial friction, first reward and reasons to replay.',
+        'drone': 'A footage librarian can label clips by location, shot type and camera settings after each practice session.',
+        'personal brand': 'An editorial agent can turn one project note into a draft update in your voice, ready for your review.',
+        'faceless reels + instagram': 'A production agent can keep source notes, hook variants, scripts and edit checklists together for each piece.',
+        'amazon ai books': 'An editorial agent can check the outline for missing steps and repetition, then flag claims that need sources.',
+        'photography business': 'Builder can finish the portfolio and inquiry flow. Lister can prepare gallery titles and image descriptions.',
+        'project helios': 'Give Librarian the project notes and Sync the tool configuration checks; keep the next build task focused on the Social pillar.'
+      };
+      return agents[title] + '\n\nStart with one repeatable task and review its output before expanding the brief.';
+    }
+    if (title === 'vyce / solace') {
+      var direction = (c.text.match(/(?:Working|Selected) direction:\s*([^\n.]+)/i) || [])[1] || 'undecided';
+      var concept = (c.text.match(/(?:Shortlist|Selected (?:name|concept)):\s*([^\n.]+)/i) || [])[1] || 'none';
+      var picked = /^(VYCE|Solace)$/i.test(direction), named = concept !== 'none';
+      var state = 'Working direction: ' + direction + '. Name shortlist: ' + concept + '.';
+      if (/compare/i.test(text)) return 'VYCE suits sharper streetwear, bolder graphics and statement pieces. Solace suits quieter essentials, softer color and everyday comfort.\n\n' + state + '\n\n' + (picked ? 'Use ' + direction + ' as the visual test for the heavyweight tee, relaxed hoodie and cap.' : 'Build the same tee, hoodie and cap moodboard in each direction, then choose the one you would wear consistently.') + (named ? ' Test “' + concept + '” on the neck label and one graphic treatment before committing.' : 'Shortlist two name concepts after comparing the moodboards.');
+      return state + '\n\n' + (!picked ? 'Choose VYCE or Solace as the working direction, then shortlist one name concept.' : !named ? 'Choose a name concept that fits ' + direction + ', then apply it to a tee, hoodie and cap moodboard.' : 'Create one ' + direction + ' capsule moodboard around “' + concept + '”: a heavyweight tee, relaxed hoodie and cap. Set fit, palette and graphic treatment, then request the tee samples.');
+    }
+    if (title === 'ivy west') {
+      var lesson = text.match(/one-hour (.*?) lesson for (.*?), focused on (.*?)\.?$/i);
+      if (!lesson) return 'For Ivy West, finish the intake questions and prepare one diagnostic lesson. Capture the student’s goal, current topic and availability; use a short independent problem to choose the next four lessons. Then confirm the weekly session format.';
+      var subject = lesson[1], student = lesson[2], focus = lesson[3].replace(/\.$/, '');
+      var practice = /calculus/i.test(subject) ? 'Compare a table and graph near a point, then explain the difference between a limit and the value at that point. Use one removable discontinuity as the worked example.' : /algebra/i.test(subject) ? 'Model each step of a linear equation, then ask the student to explain why the same operation applies to both sides. Finish with a fresh multi-step equation.' : 'Turn the coming week’s deadlines into a realistic study plan. Practice breaking one assignment into short blocks and choosing a specific time for the first block.';
+      return 'Ivy West: ' + student + ' / ' + subject + '\nFocus: ' + focus + '.\n\n0–5 min: recap and goal.\n5–15 min: short diagnostic.\n15–30 min: one worked example.\n30–50 min: independent practice with feedback.\n50–60 min: exit ticket and the next practice task.\n\n' + practice;
+    }
+    if (title === 'roblox games') {
+      var game = (text.match(/playtest for (.*?)\. Focus/i) || c.text.match(/Selected game:\s*([^\n.]+)/i) || [])[1] || 'Checkpoint rush';
+      var goal = /tycoon/i.test(game) ? 'make the first purchase and understand how it leads to the next upgrade' : /hangout/i.test(game) ? 'find an activity and start one social interaction' : 'reach the first checkpoint, understand failure and retry without help';
+      return game + ': run a five-minute first-session test with 3–5 new players. Ask them to ' + goal + '.\n\nWatch silently before offering help. Record time to the first action, unclear instructions, the first reward, and whether they choose to keep playing. Ask “What did you think the goal was?” and “Where did you get stuck?” Fix the most repeated obstacle before the next test.';
+    }
+    if (title === 'drone') return 'Prepare one 25-minute Drone practice session: 5 minutes for setup, 15 for the slow reveal, controlled orbit and steady tracking, then 5 to review the clips.\n\nConfirm the practice location and conditions, charged batteries, memory-card space and return-to-home setup. In the log, record the location, settings, best clip from each shot, and one movement to improve next time.';
+    if (title === 'personal brand') return 'Positioning draft: “I build businesses, tools and creative projects in public, sharing the experiments and lessons behind the work.”\n\nUse three starting pillars: building, learning and creative work. For the first update, show one specific decision from a current project, the reason behind it, and what you will test next. Keep the same promise in your bio and the next three posts.';
+    if (title === 'faceless reels + instagram') {
+      var piece = (text.match(/[“"]([^”"]+)[”"]/) || c.text.match(/Selected (?:content|piece):\s*([^\n.]+)/i) || [])[1] || '';
+      if (/batch/i.test(text) || !piece) return 'Plan a batch of three pieces around one researched topic. Keep the source notes with each script.\n\n1. Write two hooks per piece and choose the clearest.\n2. Draft a short script with one useful idea and a concrete example.\n3. Record the voice and collect matching visuals.\n4. Edit a Reels version and adapt the captions or carousel for Instagram.\n5. Review the facts, pacing, captions and final frame before scheduling.\n\nFinish one complete piece before duplicating the template across the batch.';
+      var production = /first three seconds/i.test(piece) ? 'Write two openings: “Here is a simpler way to [specific outcome]” and “Why does [common problem] keep happening?” Keep the rest of the script identical and compare which opening makes the point clearer.' : /one idea, one story/i.test(piece) ? 'Use a three-part voice draft: “I used to [problem]. Then I tried [one change]. Here is what happened: [specific result].” Pair each sentence with a simple visual and matching captions.' : /loop worth watching/i.test(piece) ? 'Set the opening and closing frames side by side. Match their composition and motion, then trim the final transition so the return to the opening feels continuous. Check captions at normal playback speed.' : 'Draft a four-slide carousel: the problem, one clear explanation, a practical example, and a short checklist. Check the source notes and read each slide on a phone before scheduling.';
+      return piece + ': next production step\n\n' + production;
+    }
+    if (title === 'amazon ai books') {
+      var book = text.match(/Help move (.*?), a (.*?), through the (.*?) stage\.?$/i);
+      var selectedBook = c.text.match(/Selected title:\s*([^,\n]+),\s*([^,\n]+),\s*([^\n.]+)/i);
+      var format = book ? book[2] : selectedBook ? selectedBook[2] : 'practical guide', name = book ? book[1] : selectedBook ? selectedBook[1] : 'First title';
+      if (/journal/i.test(format)) return name + ': define the guided journal’s reader and intended habit first. Research comparable formats, then sketch a daily prompt, a weekly reflection and a progress page. Test one week of prompts before expanding the manuscript.';
+      if (/story/i.test(format)) return name + ': choose the short story collection’s theme, audience and point of view. Draft three original story premises with a character, conflict and change; compare them for variety before writing the first complete story.';
+      return name + ': start the practical guide outline with a specific reader and one outcome.\n\n1. The problem and the result the reader can expect.\n2. The essential ideas and tools.\n3. A step-by-step method.\n4. A worked example and common mistakes.\n5. A checklist for putting it into practice.\n\nGive each chapter a reader outcome and one example. Mark factual claims for source checking before drafting.';
+    }
+    if (title === 'photography business') {
+      if (!/shoot|session|booking|brief/i.test(text)) return 'For Photography Business, choose the first portfolio images and finish the client inquiry form. Keep portraits, personal brand and product work in distinct collections. Builder is on the portfolio grid; review the preview when the booking form is ready, then confirm the package scope and delivery process.';
+      var selectedPackage = (c.text.match(/Selected package:\s*([^\n.]+)/i) || [])[1] || 'Portraits';
+      var pack = /product/i.test(text) ? 'Product' : /personal brand/i.test(text) ? 'Personal brand' : /portrait/i.test(text) ? 'Portraits' : selectedPackage;
+      var shots = pack === 'Product' ? 'hero angles, detail frames, scale, packaging and one lifestyle setup' : pack === 'Personal brand' ? 'a clean headshot, an environmental portrait, working scenes, useful details and horizontal crops for the website' : 'a wide environmental portrait, a natural mid-shot, a close-up, movement and a few expression variations';
+      return pack + ' shoot brief\n\nConfirm the client, purpose, location, visual references and where the images will be used. Plan ' + shots + '.\n\nAgree the session length, final edited-image count, proofing process and delivery date before confirming the booking. After the shoot: back up the files, make selects, share proofs, edit the agreed images and deliver the gallery.';
+    }
+    return 'Project HELIOS: finish the Social pillar before opening the next build phase. Verify last-seen tracking, birthdays and the people detail flow, then wire Recruiter into Jobs and define the agent job schema.\n\nKeep the next build brief to one working interaction and record what changed in the project notes.';
+  }
+
+  /* Believable canned reply for a prompt, optionally about an item ({title, context} or a title string). */
+  H.compose = function (prompt, context) {
+    var c = normCtx(context), p = String(prompt || '').toLowerCase();
+    var project = projectReply(prompt, c);
+    if (project) return project;
+    var b = bucket(p) || bucket((c.title + ' ' + c.text).toLowerCase());
+    var body = REPLIES[b] || REPLIES.fallback;
+    if (!c.title && /^draft[.!]?$/.test(p.trim())) {   /* "Draft" on its own drafts the most pressing reply */
+      return 'Here’s a first draft of your reply to Chris Novak, the one due before noon:\n\n“' + DRAFTS.email + '”\n\nWant it warmer, shorter, or sent as is?';
+    }
+    if (!c.title && /^draft\b/.test(p)) {   /* "draft a note to Marcus": a draft for what it's about, never the Chris Novak reply */
+      return 'Here’s a first draft:\n\n“' + (DRAFTS[b] || DRAFTS.fallback) + '”\n\nWant it warmer, shorter, or sent as is?';
+    }
+    if (!c.title) return body;
+    var detail = c.text ? ' ' + c.text.replace(/\s+$/, '').replace(/([^.!?])$/, '$1.') : '';
+    var t = c.title.replace(/([^.!?])$/, '$1.');   /* a title that ends in ? or . keeps its own mark */
+    if (/^summar/.test(p)) return 'Here’s the short version of ' + t + detail + (b ? ' ' + body : '');
+    if (/^explain/.test(p)) return c.title + ', explained.' + detail + ' ' + body;
+    if (/^(draft|write)\b/.test(p)) return 'Here’s a first draft about ' + c.title + ':\n\n“' + (DRAFTS[b] || DRAFTS.fallback) + '”\n\nWant it warmer, shorter, or sent as is?';
+    if (!b) return 'About ' + c.title + ':' + (detail || ' I have it in your vault.') + ' Tell me what you need and I’ll take it from there.';
+    return body;
+  };
+
+  /* ---------- markup ---------- */
+  var NOW = '9:52 AM'; /* the prototype's sample clock (Tuesday, October 20, 2026) */
+  function token(name, nav, ai, kind, pid) {
+    return '<a class="token" href="#" data-nav="' + esc(nav) + '"' + (pid ? ' data-person="' + esc(pid) + '"' : '') + ' data-ai="' + esc(ai) + '" data-ai-kind="' + (kind || 'person') +
+      '" data-ai-label="' + esc(name) + '" data-ai-context="' + esc(ai) + '">' + esc(name) + '</a>';
+  }
+  /* message actions: show on hover or focus of a Helios entry, beside its timestamp */
+  /* icons the shared set (H.icon) lacks. They belong in 10-core.js's icon set; kept here while another session owns that file */
+  var SVG = function (d) { return '<svg class="ic s14" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + d + '</svg>'; };
+  var PANEL_ICONS = {
+    branch: SVG('<circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8.5" r="2"/><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6"/>'),
+    speaker: SVG('<path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>')
+  };
+  var MSG_ACTS = [
+    ['copy', 'Copy', ic('copy', 's14')],
+    ['branch', 'Branch to a new tab', PANEL_ICONS.branch],
+    ['pin', 'Pin to vault', ic('pin', 's14')],
+    ['read', 'Read aloud', PANEL_ICONS.speaker]
+  ];
+  var ACTS_HTML = '<span class="msg-acts">' + MSG_ACTS.map(function (a) {
+    return '<button class="msg-act" type="button" data-act="' + a[0] + '" aria-label="' + a[1] + '" data-tip="' + a[1] + '">' + a[2] + '</button>';
+  }).join('') + '</span>';
+  function who(name, time) {
+    var ai = !name || name === 'Helios';
+    return '<div class="who"><b>' + esc(name || 'Helios') + '</b>' + (ai ? ACTS_HTML : '') + '<span class="ts">' + esc(time || NOW) + '</span></div>';
+  }
+  function entry(me, time) { return '<div class="entry ' + (me ? 'me' : 'ai') + '">' + who(me ? 'Daniel' : 'Helios', time); }
+
+  var SEED = [
+    '<div class="day">Today</div>',
+    '<div class="entry ai" data-ai="Morning briefing from Herald, 5:30 AM: 2 emails need replies, 3 events on your calendar, 1 birthday this week" data-ai-kind="note" tabindex="0">' + who('Helios', '5:30 AM') +
+      '<p>Herald’s morning briefing is ready. Markets closed up, and gold slipped.</p>' +
+      '<ul><li><b>2</b>emails need replies</li><li><b>3</b>events on your calendar</li><li><b>1</b>birthday this week</li></ul>' +
+      '<div class="acts"><button class="btn sm" type="button" data-nav="briefing|today">Open briefing</button></div></div>',
+    entry(true, '9:41 AM') + '<p>What’s on today?</p></div>',
+    entry(false, '9:41 AM') +
+      '<p>Research sync with ' + token('Dr. Ana Reyes', 'pillars|social:Mentorship', 'Dr. Ana Reyes, your mentor and research lab lead. Research sync today at 10:00 in Lab 214; paper draft due Nov 15.', 'person', 'reyes') +
+      ' at 10:00 in Lab 214. Two emails want replies before noon, one from ' +
+      token('Chris Novak', 'pillars|social:Professional network', 'Chris Novak, recruiter at Kestrel Partners, a quant firm. Asked for times to chat next week.', 'person', 'chris') + '.</p>' +
+      '<p>Easy 6 miles on the River loop at 6:00. ' +
+      token('Marcus Lee', 'pillars|social:Friendship', 'Marcus Lee, from College and the Gym crew. Birthday Friday, Oct 23. Last seen 5 weeks ago.', 'person', 'marcus') +
+      '’s birthday is Friday, and it’s been five weeks.</p>' +
+      '<div class="acts"><button class="btn sm" type="button" data-nav="pillars|social:Friendship" data-person="marcus">Plan something with Marcus</button></div></div>'
+  ].join('');
+
+  var MODELS = [
+    ['Auto', 'Helios picks the best model for each task'],
+    ['Claude', 'Claude in the cloud, for long reasoning'],
+    ['Codex', 'Codex in the cloud, for code changes'],
+    ['Local general', 'Helios General 235B on the Mac Studio'],
+    ['Local coder', 'Helios Coder 80B on the Mac Studio']
+  ];
+  var EFFORTS = [['Low', 'Fast answers for quick questions'], ['Medium', 'Balanced, the default'], ['High', 'Slower, thinks it through']];
+  H.MODELS = MODELS; H.EFFORTS = EFFORTS;   /* one list: Command center's chat reuses these */
+  var QUICK = [['Brief me', 'Brief me'], ['Status', 'Status'], ['Agents', 'What are my agents doing?'], ['Calendar', 'What’s on my calendar today?'], ['Draft', 'Draft']];
+  var ATTACH = [
+    ['VYCE - Solace tech pack.pdf', 'VYCE / Solace, edited yesterday', 'note'],
+    ['Photography shot list.csv', 'Photography Business, edited Oct 16', 'note'],
+    ['Resume, fall 2026.pdf', 'Career, edited Oct 14', 'note']
+  ];
+  var RECENT = [['Photography portfolio', 'chat-print'], ['Internship research', 'chat-intern'], ['Triathlon base plan', 'chat-tri']];
+
+  /* seeded tabs 2 and 3: a running job that needs one decision, and a live research thread */
+  function card(title, meta, pct, steps, nav) {
+    var pr = H.h && H.h.progress ? H.h.progress(pct, { steps: steps, size: 'sm', label: title + ' progress' }) : '';
+    return '<div class="task-card" tabindex="0" data-ai="' + esc(title + '\n' + meta) + '" data-ai-kind="job">' +
+      '<div class="tc-top"><span class="tc-title">' + esc(title) + '</span></div><div class="tc-meta">' + esc(meta) + '</div>' + pr +
+      '<div class="acts"><button class="btn sm" type="button" data-nav="' + nav + '">Open job</button></div></div>';
+  }
+  function seedPrint() {
+    return '<div class="day">Today</div>' +
+      entry(true, '9:12 AM') + '<p>Build the photography portfolio in Claude Code. Portfolio grid, client booking form, mobile first.</p></div>' +
+      entry(false, '9:14 AM') + '<p>Builder picked it up in Claude Code. It’s seven steps, and you’ll get a preview link after step 5, the client booking form.</p>' +
+        card('Photography portfolio build', 'Builder in Claude Code, step 4 of 7', 58, 7, 'command|jobs') + '</div>' +
+      entry(false, '9:48 AM') + '<p>Builder needs one decision before step 5: which photo leads the hero? The portrait collection has 8 selects ready to review.</p>' +
+        '<div class="acts"><button class="btn sm" type="button" data-q="Use the portrait collection for the hero">Use portraits</button>' +
+        '<button class="btn sm" type="button" data-q="Show me the hero options">Show options</button></div></div>';
+  }
+  function seedIntern() {
+    return '<div class="day">Today</div>' +
+      entry(true, '9:30 AM') + '<p>Find summer 2027 quant and fintech internships. Austin, NYC or remote.</p></div>' +
+      entry(false, '9:31 AM') + '<p>Recruiter is scanning 40 job boards in Codex. I’ll post matches here as they land.</p>' +
+        card('Internship search', 'Recruiter in Codex, 12 of 40 boards', 30, 0, 'command|jobs') + '</div>';
+  }
+  var INTERN_UPDATE = 'Two new matches since 9:30: the quant research intern at Kestrel Partners, where Chris Novak recruits, and a payments data intern at Meridian Clearing in Austin. Want both on the board?';
+
+  var el = {}, model = 'Auto', effort = 'Medium', pending = 0, built = false;
+  var tabs = [], active = null, tabSeq = 0, closed = null;
+
+  function build() {
+    if (built) return; built = true;
+    var panel = $('#helios-panel');
+    if (!panel) return;
+    panel.innerHTML =
+      '<div class="hp-head">' +
+        '<h2 class="hp-title">Helios</h2>' +
+        '<span class="hp-st" id="hp-state" aria-live="polite"><span class="dot"></span><span class="hp-st-t">Ready</span></span><span class="spacer"></span>' +
+        '<span class="hp-cm" id="hp-cm" role="meter" aria-label="Context used" aria-valuemin="0" aria-valuemax="100" data-tip="How much of this chat’s memory is in use">' +
+          '<span class="hp-cm-bar"><i></i></span><span class="hp-cm-t">Context <b>0%</b></span></span>' +
+        '<button class="btn btn-icon sm" type="button" id="hp-history" aria-label="Recent chats" aria-haspopup="menu" data-tip="Recent chats">' + ic('clock') + '</button>' +
+        '<button class="btn btn-icon sm" type="button" id="hp-hide" aria-label="Hide Helios" data-tip="Hide Helios" data-keys="⌘ J">' + ic('panel-right') + '</button>' +
+      '</div>' +
+      '<div class="hp-tabs" id="hp-tabs">' +
+        '<div class="hp-tabs-list" id="hp-tabs-list" role="tablist" aria-label="Chats"></div>' +
+        '<button class="hp-tabs-btn" type="button" id="hp-tabs-more" aria-haspopup="menu" aria-label="All chats" data-tip="All chats" hidden>' + ic('chevron-down', 's16') + '</button>' +
+        '<button class="hp-tabs-btn" type="button" id="hp-new" aria-label="New chat" data-tip="New chat" data-keys="⌘ T">' + ic('plus', 's16') + '</button>' +
+      '</div>' +
+      '<div class="hp-orb" aria-hidden="true"><canvas class="orb"></canvas><canvas class="bars"></canvas></div>' +
+      '<div class="hp-threads" id="hp-threads"></div>' +
+      '<div class="hp-quick" id="hp-quick" role="group" aria-label="Quick commands">' + QUICK.map(function (q) {
+        return '<button class="hp-qc" type="button" data-q="' + esc(q[1]) + '">' + esc(q[0]) + '</button>';
+      }).join('') + '</div>' +
+      '<div class="composer" id="hp-composer">' +
+        '<div id="hp-ctx"></div>' +
+        '<label class="sr-only" for="hp-input">Message Helios</label>' +
+        '<textarea id="hp-input" rows="2" placeholder="Ask Helios"></textarea>' +
+        '<div class="comp-foot">' +
+          '<button class="round-btn" type="button" id="hp-attach" aria-haspopup="menu" aria-label="Attach context" data-tip="Attach a file or this page">' + ic('plus') + '</button>' +
+          '<span class="spacer"></span>' +
+          '<button class="comp-chip" type="button" id="hp-model" aria-haspopup="menu" aria-label="Model: Auto"><span>Auto</span>' + ic('chevron-down') + '</button>' +
+          '<button class="comp-chip eff" type="button" id="hp-effort" aria-haspopup="menu" aria-label="Effort: Medium" data-tip="How hard Helios thinks">Medium</button>' +
+          '<button class="round-btn mic" type="button" id="hp-mic" aria-pressed="false" aria-label="Talk to Helios" data-tip="Talk to Helios">' + ic('mic') + '</button>' +
+          '<button class="round-btn send" type="button" id="hp-send" aria-label="Send" data-tip="Send">' + ic('arrow-up') + '</button>' +
+        '</div>' +
+      '</div>' +
+      '<p class="hp-hint">Type <span class="kbd">/</span> for skills, <span class="kbd">@</span> for context</p>';
+    el.panel = panel;
+    el.threads = $('#hp-threads');
+    el.tabs = $('#hp-tabs-list');
+    el.more = $('#hp-tabs-more');
+    el.input = $('#hp-input');
+    el.composer = $('#hp-composer');
+    el.state = $('#hp-state');
+    el.head = $('.hp-head', panel);
+    el.mic = $('#hp-mic');
+    el.model = $('#hp-model');
+    el.ctx = $('#hp-ctx');
+    el.cm = $('#hp-cm');
+    if (H.makeOrb) H.makeOrb($('.hp-orb .orb', panel), $('.hp-orb .bars', panel), { count: 1100 });
+    var today = newTab('Today', SEED, { activate: true });
+    newTab('Photography', seedPrint(), { status: 'need' });
+    var intern = newTab('Internships', seedIntern());
+    wire();
+    dock();
+    fab();
+    grip();
+    activate(today);
+    /* Helios posts Recruiter's latest matches into the background tab: its dot runs arc, then turns ember */
+    setTimeout(function () { stream(INTERN_UPDATE, null, intern, true); }, reduced ? 0 : 1400);
+    if (innerWidth < 1100) H.panel.close({ instant: true });
+  }
+
+  /* ---------- tabs ---------- */
+  function tabTitle(t) { return t.title || 'New chat'; }
+  function newTab(title, html, opts) {
+    opts = opts || {};
+    var t = { id: 't' + (++tabSeq), title: title || '', draft: '', ctx: null, status: opts.status || '', busy: 0, scroll: null };
+    t.thread = document.createElement('div');
+    t.thread.className = 'hp-thread';
+    t.thread.id = 'hp-thread-' + t.id;
+    t.thread.setAttribute('role', 'log');
+    t.thread.setAttribute('aria-label', 'Conversation: ' + tabTitle(t));
+    t.thread.hidden = true;
+    t.thread.innerHTML = html != null ? html :
+      '<div class="day">New chat</div>' + entry(false) + '<p>Ask anything, or type <span class="kbd">@</span> to bring in a page, a person or a file. This chat stays separate from your other tabs.</p></div>';
+    if (el.threads) el.threads.appendChild(t.thread);
+    watchScroll(t.thread);
+    tabs.splice(opts.at != null ? opts.at : tabs.length, 0, t);
+    if (opts.activate && el.input) activate(t);
+    else renderTabs();
+    return t;
+  }
+  function activate(t) {
+    if (!t) return;
+    var switching = active !== t;
+    if (active && active !== t) {
+      active.draft = el.input.value;
+      active.scroll = active.thread.scrollTop;
+      active.thread.hidden = true;
+      active.thread.id = 'hp-thread-' + active.id;
+    }
+    active = t;
+    t.thread.hidden = false;
+    t.thread.id = 'hp-thread';          /* #hp-thread is always the visible conversation */
+    el.thread = t.thread;
+    if (t.status === 'need') t.status = '';
+    el.input.value = t.draft || '';
+    grow();
+    renderCtx();
+    renderMeter();
+    renderTabs();
+    if (t.scroll == null) toLatest(t); else t.thread.scrollTop = t.scroll;
+    if (switching && H.motion) H.motion.enter(t.thread, { duration: 220 });
+    setPill();
+  }
+  function closeTab(t, quiet) {
+    var i = tabs.indexOf(t);
+    if (i < 0) return;
+    if (t === active) t.draft = el.input.value;
+    tabs.splice(i, 1);
+    t.thread.remove();
+    if (!tabs.length) newTab('', null);
+    if (t === active) { active = null; activate(tabs[Math.min(i, tabs.length - 1)]); }
+    else renderTabs();
+    closed = { tab: t, at: i };
+    if (!quiet && H.toast) H.toast('Closed ' + tabTitle(t), { action: { label: 'Undo', run: reopen } });
+  }
+  function reopen() {
+    if (!closed) return;
+    var c = closed; closed = null;
+    el.threads.appendChild(c.tab.thread);
+    c.tab.thread.hidden = true;
+    tabs.splice(Math.min(c.at, tabs.length), 0, c.tab);
+    activate(c.tab);
+  }
+  function step(d) {
+    if (tabs.length < 2) return;
+    activate(tabs[(tabs.indexOf(active) + d + tabs.length) % tabs.length]);
+  }
+  function tabState(t) { return t.busy ? 'run' : t.status; }
+  function renderTabs() {
+    if (!el.tabs) return;
+    var focused = el.tabs.contains(document.activeElement);
+    el.tabs.innerHTML = tabs.map(function (t) {
+      var on = t === active, st = tabState(t), name = tabTitle(t);
+      var word = st === 'run' ? ', Helios is answering' : st === 'need' ? ', new reply' : '';
+      return '<div class="hp-tab' + (on ? ' on' : '') + '" data-id="' + t.id + '">' +
+        '<button class="hp-tab-b" type="button" role="tab" id="hp-tab-' + t.id + '" aria-selected="' + on + '" aria-controls="hp-thread-' + t.id + '"' +
+          ' tabindex="' + (on ? 0 : -1) + '" data-tip="' + esc(name) + '" aria-label="' + esc(name + word) + '">' +
+          (st ? '<span class="dot ' + st + '" aria-hidden="true"></span>' : '') + '<span class="hp-tab-t">' + esc(name) + '</span></button>' +
+        '<button class="hp-tab-x" type="button" tabindex="-1" aria-label="Close ' + esc(name) + '" data-tip="Close" data-keys="⌘ W">' + ic('x', 's14') + '</button></div>';
+    }).join('');
+    if (active) active.thread.setAttribute('aria-labelledby', 'hp-tab-' + active.id);
+    var on = el.tabs.querySelector('.hp-tab.on');
+    if (on) {   /* keep the active tab in view without scrolling the page */
+      var l = on.offsetLeft, r = l + on.offsetWidth, sl = el.tabs.scrollLeft, w = el.tabs.clientWidth;
+      if (l < sl + 28) el.tabs.scrollLeft = l - 28; else if (r > sl + w - 28) el.tabs.scrollLeft = r - w + 28;
+    }
+    syncOver();
+    if (focused && on) on.querySelector('.hp-tab-b').focus();
+  }
+  /* overflow: show the All chats menu and fade whichever edge hides more tabs */
+  function syncOver() {
+    var l = el.tabs, over = l.scrollWidth > l.clientWidth + 1;
+    el.more.hidden = !over;
+    l.parentNode.classList.toggle('fade-r', over && l.scrollLeft + l.clientWidth < l.scrollWidth - 2);
+    l.parentNode.classList.toggle('fade-l', over && l.scrollLeft > 2);
+    /* the All chats button carries the most urgent state among tabs scrolled out of view */
+    var st = '';
+    if (over) [].forEach.call(l.children, function (n) {
+      var out = n.offsetLeft < l.scrollLeft - 2 || n.offsetLeft + n.offsetWidth > l.scrollLeft + l.clientWidth + 2;
+      var t = out && tabs.filter(function (x) { return x.id === n.dataset.id; })[0];
+      var s2 = t ? tabState(t) : '';
+      if (s2 === 'need' || (s2 === 'run' && !st)) st = s2;
+    });
+    if (st) el.more.setAttribute('data-st', st); else el.more.removeAttribute('data-st');
+  }
+  function setStatus(t) { if (t) renderTabs(); }
+
+  /* ---------- thread ---------- */
+  function setPill() {
+    if (!el.state) return;
+    var s = H.orb ? H.orb.state : 'idle', state = 'idle', text = 'Ready';
+    if (pending) { state = 'thinking'; text = 'Working on it'; }
+    else if (s === 'talking') { state = 'talking'; text = 'Speaking'; }
+    else if (s === 'listening') { state = 'listening'; text = 'Listening'; }
+    el.head.setAttribute('data-state', state);
+    el.state.lastChild.textContent = text;
+  }
+  /* context meter: a fixed base (instructions and vault memory) plus the thread's length.
+     ponytail: characters stand in for tokens, swap in a real token count when a model is wired up */
+  var CTX_BASE = 23, CTX_CHARS = 55;
+  function ctxPct(t) { return Math.min(99, Math.round(CTX_BASE + t.thread.textContent.replace(/\s+/g, ' ').length / CTX_CHARS)); }
+  function renderMeter() {
+    if (!el.cm || !active) return;
+    var p = ctxPct(active);
+    el.cm.setAttribute('aria-valuenow', String(p));
+    el.cm.classList.toggle('hi', p >= 80);
+    el.cm.querySelector('i').style.width = p + '%';
+    el.cm.querySelector('b').textContent = p + '%';
+  }
+  /* open a chat at the start of the latest exchange, never mid-message */
+  function toLatest(t) {
+    var th = t.thread, me = th.querySelectorAll('.entry.me'), last = me[me.length - 1];
+    if (th.scrollHeight <= th.clientHeight + 4) { th.scrollTop = 0; return; }
+    th.scrollTop = last ? Math.max(0, last.offsetTop - th.offsetTop - 12) : th.scrollHeight;
+  }
+  function toBottom(t) { var th = t ? t.thread : el.thread; if (th) th.scrollTop = th.scrollHeight; }
+  function add(html, t) {
+    t = t || active;
+    var wrap = document.createElement('div');
+    wrap.innerHTML = html;
+    var node = wrap.firstChild;
+    t.thread.appendChild(node);
+    if (t === active && H.motion) H.motion.enter(node);
+    toBottom(t);
+    if (t === active) renderMeter();
+    return node;
+  }
+  function addMe(text, t) {
+    t = t || active;
+    var n = add(entry(true) + '<p></p></div>', t); n.querySelector('p').textContent = text; toBottom(t);
+    if (t === active) renderMeter();
+    if (!t.title) {   /* a new chat takes its name from the first thing you ask */
+      t.title = text.replace(/\s+/g, ' ').trim().split(' ').slice(0, 5).join(' ').replace(/[.?!,;:]+$/, '');
+      t.thread.setAttribute('aria-label', 'Conversation: ' + t.title);
+      renderTabs();
+    }
+    return n;
+  }
+  function talk(text) { if (H.orb) H.orb.talk(String(text).split(/\s+/).length * .045 + .4); }
+
+  /* Streams `text` into a new Helios message in tab `t` (default: the active one). Paragraphs split on blank lines.
+     `silent` keeps the orbs still (background updates). Resolves when done. */
+  function stream(text, msg, t, silent) {
+    t = t || active;
+    msg = msg || add(entry(false) + '</div>', t);
+    var p = msg.querySelector('p.caret') || msg.appendChild(document.createElement('p'));
+    p.classList.add('caret');
+    var parts = String(text).split(/(\s+)/), i = 0;
+    if (!silent) talk(text);
+    t.busy++; setStatus(t);
+    return new Promise(function (done) {
+      function next() {
+        var words = 0;
+        while (i < parts.length && (reduced || words < 1)) {
+          var s = parts[i++];
+          if (/\n\s*\n/.test(s)) {
+            p.classList.remove('caret');
+            p = msg.appendChild(document.createElement('p'));
+            p.classList.add('caret');
+          } else {
+            p.appendChild(document.createTextNode(s));
+            if (s.trim()) words++;
+          }
+        }
+        if (t === active) { toBottom(t); renderMeter(); } else t.scroll = null;
+        if (i < parts.length) setTimeout(next, 45);
+        else {
+          p.classList.remove('caret');
+          t.busy--;
+          if (t !== active) t.status = 'need';
+          setStatus(t);
+          done();
+        }
+      }
+      next();
+    });
+  }
+
+  function reply(prompt, t) {
+    t = t || active;
+    pending++;
+    t.busy++;
+    setPill(); setStatus(t);
+    el.composer.classList.add('thinking');
+    var msg = add(entry(false) + '<p class="caret"></p></div>', t);
+    var text = H.compose(prompt, t.ctx);
+    setTimeout(function () {
+      pending--;
+      t.busy--;
+      if (!pending) el.composer.classList.remove('thinking');
+      setPill();
+      stream(text, msg, t);
+    }, reduced ? 0 : 700);
+  }
+
+  function send() {
+    var text = el.input.value.trim();
+    if (!text) { el.input.focus(); return; }
+    addMe(text);
+    el.input.value = '';
+    active.draft = '';
+    grow();
+    reply(text);
+  }
+  function grow() { el.input.style.height = 'auto'; el.input.style.height = Math.min(el.input.scrollHeight, 160) + 'px'; }
+
+  function setCtx(c, t) {
+    t = t || active;
+    t.ctx = c && c.title ? c : null;
+    if (t === active) renderCtx();
+  }
+  function renderCtx() {
+    var c = active && active.ctx;
+    el.ctx.innerHTML = c ? '<span class="comp-chip ctx" title="' + esc(c.context || c.title) + '"><span>' + esc(c.title) + '</span>' +
+      '<button class="x" type="button" aria-label="Remove ' + esc(c.title) + ' from context">' + ic('x', 's14') + '</button></span>' : '';
+  }
+  /* ---------- message actions ---------- */
+  function msgText(entryEl) {
+    return [].map.call(entryEl.querySelectorAll(':scope > p, :scope > ul > li'), function (n) {
+      return n.tagName === 'LI' ? [].map.call(n.childNodes, function (c) { return c.textContent.trim(); }).join(' ') : n.textContent.trim();
+    }).filter(Boolean).join('\n');
+  }
+  function msgAct(kind, entryEl) {
+    if (!entryEl || !active) return;
+    var text = msgText(entryEl);
+    if (kind === 'copy') {
+      var said = function (msg) { return function () { if (H.toast) H.toast(msg); }; };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(said('Copied message'), said('Couldn’t copy'));
+      else said('Couldn’t copy')();
+    } else if (kind === 'pin') {
+      if (H.toast) H.toast('Pinned to Helios/Pinned');
+    } else if (kind === 'read') {
+      talk(text);
+    } else if (kind === 'branch') {
+      var from = active, html = '', top = entryEl;
+      while (top && top.parentNode !== from.thread) top = top.parentNode;   /* the entry may sit inside a wrapper */
+      if (!top) return;
+      for (var n = from.thread.firstElementChild; n; n = n.nextElementSibling) {
+        html += n.outerHTML;
+        if (n === top) break;
+      }
+      var t = newTab('Branch of ' + tabTitle(from), html +
+        '<div class="day">Branched from ' + esc(tabTitle(from)) + '</div>', { activate: true, at: tabs.indexOf(from) + 1 });
+      [].forEach.call(t.thread.querySelectorAll('.caret'), function (p) { p.classList.remove('caret'); });
+      t.ctx = from.ctx; renderCtx(); renderMeter();
+      if (H.toast) H.toast('Branched to a new tab');
+    }
+  }
+
+  /* ---------- pop menus (model, recent chats) ---------- */
+  var openMenu = null;
+  function closeMenu(refocus) {
+    if (!openMenu) return;
+    var m = openMenu; openMenu = null;
+    m.anchor.setAttribute('aria-expanded', 'false');
+    m.node.inert = true;
+    if (H.motion) H.motion.exit(m.node, function () { m.node.remove(); });
+    else m.node.remove();
+    document.removeEventListener('pointerdown', m.outside, true);
+    if (refocus) m.anchor.focus();
+  }
+  function popMenu(anchor, items, pick) {
+    if (openMenu && openMenu.anchor === anchor) { closeMenu(true); return; }
+    closeMenu();
+    var node = document.createElement('div');
+    node.className = 'menu float';
+    node.setAttribute('role', 'menu');
+    node.innerHTML = items.map(function (it, i) {
+      return '<button class="menu-item' + (it.sub ? ' tall' : '') + '" type="button" role="menuitem' + (it.checked != null ? 'radio' : '') + '"' +
+        (it.checked != null ? ' aria-checked="' + !!it.checked + '"' : '') + (it.disabled ? ' disabled' : '') + ' data-i="' + i + '">' + (it.icon ? ic(it.icon) : '') +
+        '<span class="mi-text"><span>' + esc(it.label) + '</span>' + (it.sub ? '<span class="mi-sub">' + esc(it.sub) + '</span>' : '') + '</span></button>';
+    }).join('');
+    ($('#layer') || document.body).appendChild(node);
+    var r = anchor.getBoundingClientRect(), w = node.offsetWidth, h = node.offsetHeight;
+    var left = Math.max(8, Math.min(r.left, innerWidth - w - 8)), above = r.top - h - 6 > 8;
+    node.style.left = left + 'px';
+    node.style.top = (above ? r.top - h - 6 : r.bottom + 6) + 'px';
+    node.style.setProperty('--ox', (r.left - left + 12) + 'px');
+    node.style.setProperty('--oy', above ? '100%' : '0');
+    var btns = [].slice.call(node.querySelectorAll('.menu-item:not(:disabled)'));
+    node.addEventListener('click', function (e) {
+      var b = e.target.closest('.menu-item'); if (!b) return;
+      closeMenu(true); pick(items[+b.dataset.i]);
+    });
+    node.addEventListener('keydown', function (e) {
+      var i = btns.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        btns[(i + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length].focus();
+      } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); btns[e.key === 'Home' ? 0 : btns.length - 1].focus(); }
+      else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
+    });
+    var outside = function (e) { if (!node.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
+    document.addEventListener('pointerdown', outside, true);
+    anchor.setAttribute('aria-expanded', 'true');
+    openMenu = { node: node, anchor: anchor, outside: outside };
+    (node.querySelector('[aria-checked="true"]') || btns[0]).focus();
+  }
+  H.popMenu = popMenu;   /* the shell's rail (avatar, section name) reuses these menus */
+
+  /* ---------- wiring ---------- */
+  function newChat() {
+    newTab('', null, { activate: true });
+    el.panel.classList.remove('collapsed');
+    if (!H.panel.isOpen()) H.panel.open();
+    el.input.focus();
+  }
+
+  /* scrolling a thread by hand docks the orb into the header; programmatic scrolls never do */
+  var collapsed = false, handAt = 0;
+  function watchScroll(th) {
+    ['wheel', 'touchmove', 'keydown', 'pointerdown'].forEach(function (t) {
+      th.addEventListener(t, function () { handAt = Date.now(); }, { passive: true });
+    });
+    th.addEventListener('scroll', function () {
+      if (Date.now() - handAt > 800 || !el.panel) return;
+      var t = th.scrollTop, room = th.scrollHeight - th.clientHeight;
+      if (!collapsed && t > 24 && room > 150) { collapsed = true; el.panel.classList.add('collapsed'); }
+      else if (collapsed && t < 4) { collapsed = false; el.panel.classList.remove('collapsed'); }
+    }, { passive: true });
+  }
+
+  function wire() {
+    el.input.addEventListener('input', function () { grow(); if (active) active.draft = el.input.value; });
+    el.input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    });
+    $('#hp-send').addEventListener('click', send);
+    $('#hp-new').addEventListener('click', newChat);
+    $('#hp-hide').addEventListener('click', function () { H.panel.close(); });
+    $('#hp-history').addEventListener('click', function () {
+      popMenu(this, RECENT.map(function (r) { return { label: r[0], id: r[1], icon: 'message' }; }), function (it) {
+        if (H.navigate) H.navigate('chats', it.id);
+      });
+    });
+    el.more.addEventListener('click', function () {
+      popMenu(el.more, tabs.map(function (t) {
+        var st = tabState(t);
+        return { label: tabTitle(t), sub: st === 'run' ? 'Helios is answering' : st === 'need' ? 'New reply' : '', checked: t === active, tab: t };
+      }), function (it) { activate(it.tab); });
+    });
+    el.tabs.addEventListener('click', function (e) {
+      var row = e.target.closest('.hp-tab'); if (!row) return;
+      var t = tabs.filter(function (x) { return x.id === row.dataset.id; })[0]; if (!t) return;
+      if (e.target.closest('.hp-tab-x')) closeTab(t); else activate(t);
+    });
+    el.tabs.addEventListener('auxclick', function (e) {   /* middle-click closes, like a browser */
+      var row = e.target.closest('.hp-tab');
+      if (e.button === 1 && row) { e.preventDefault(); closeTab(tabs.filter(function (x) { return x.id === row.dataset.id; })[0]); }
+    });
+    el.tabs.addEventListener('keydown', function (e) {
+      if (!e.target.closest('.hp-tab-b')) return;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1); }
+      else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); activate(tabs[e.key === 'Home' ? 0 : tabs.length - 1]); }
+      else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); closeTab(active); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); el.input.focus(); }
+    });
+    el.tabs.addEventListener('wheel', function (e) {   /* a vertical wheel scrolls the strip sideways */
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.tabs.scrollLeft += e.deltaY; e.preventDefault(); }
+    }, { passive: false });
+    el.tabs.addEventListener('scroll', syncOver, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(syncOver).observe(el.tabs);
+    /* Cmd/Ctrl+T new chat, Cmd/Ctrl+W close chat, Cmd/Ctrl+Shift+[ and ] switch (the desktop app owns these keys) */
+    document.addEventListener('keydown', function (e) {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || document.querySelector('dialog[open]')) return;
+      var k = e.key.toLowerCase();
+      if (k === 't' && !e.shiftKey) { e.preventDefault(); newChat(); }
+      else if (k === 'w' && !e.shiftKey && H.panel.isOpen()) { e.preventDefault(); closeTab(active); }
+      else if (e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && H.panel.isOpen()) {
+        e.preventDefault(); step(e.code === 'BracketRight' ? 1 : -1);
+      }
+    });
+    el.effort = $('#hp-effort');
+    el.effort.addEventListener('click', function () {
+      popMenu(el.effort, EFFORTS.map(function (m) { return { label: m[0], sub: m[1], checked: m[0] === effort }; }), function (it) {
+        effort = it.label;
+        el.effort.textContent = effort;
+        el.effort.setAttribute('aria-label', 'Effort: ' + effort);
+      });
+    });
+    /* quick commands send their prompt in the current tab */
+    $('#hp-quick').addEventListener('click', function (e) {
+      var q = e.target.closest('[data-q]'); if (!q) return;
+      addMe(q.getAttribute('data-q')); reply(q.getAttribute('data-q'));
+    });
+    el.model.addEventListener('click', function () {
+      popMenu(el.model, MODELS.map(function (m) { return { label: m[0], sub: m[1], checked: m[0] === model }; }), function (it) {
+        model = it.label;
+        el.model.firstChild.textContent = model;
+        el.model.setAttribute('aria-label', 'Model: ' + model);
+      });
+    });
+    $('#hp-attach').addEventListener('click', function () {
+      var here = H.current && H.findPage ? H.findPage(H.current.section, H.current.page) : null;
+      var items = ATTACH.map(function (a) { return { label: a[0], sub: a[1], icon: a[2] }; });
+      if (here) items.unshift({ label: 'This page: ' + here.node.label, sub: 'What you are looking at now', icon: 'note', page: here.node.label });
+      popMenu(this, items, function (it) {
+        setCtx({ title: it.page || it.label, context: it.sub });
+        el.input.focus();
+      });
+    });
+    el.mic.addEventListener('click', function () {
+      var on = el.mic.getAttribute('aria-pressed') !== 'true';
+      el.mic.setAttribute('aria-pressed', String(on));
+      el.mic.setAttribute('aria-label', on ? 'Stop listening' : 'Talk to Helios');
+      el.composer.classList.toggle('listening', on);
+      if (H.orb) H.orb.listen(on);
+      if (!on && !el.input.value.trim()) {
+        el.input.value = 'Move tonight’s easy run to tomorrow morning'; /* stands in for Whisper dictation */
+        grow();
+      }
+      if (!on) el.input.focus();
+    });
+    /* hold Control in the chat to dictate, let go to stop */
+    var micOn = function () { return el.mic.getAttribute('aria-pressed') === 'true'; };
+    H.holdCtrl(function () { return H.panel.isOpen() && H.inPanel() && !document.querySelector('dialog[open]'); },
+      function () { if (!micOn()) el.mic.click(); }, function () { if (micOn()) el.mic.click(); });
+    el.ctx.addEventListener('click', function (e) { if (e.target.closest('.x')) { setCtx(null); el.input.focus(); } });
+    el.threads.addEventListener('click', function (e) {
+      var act = e.target.closest('.msg-act');
+      if (act) { msgAct(act.getAttribute('data-act'), act.closest('.entry')); return; }
+      var q = e.target.closest('[data-q]');
+      if (q) { e.preventDefault(); addMe(q.getAttribute('data-q')); reply(q.getAttribute('data-q')); return; }
+      var t = e.target.closest('[data-nav]');
+      if (!t) return;
+      e.preventDefault();
+      var nav = t.getAttribute('data-nav').split('|');
+      if (H.navigate) H.navigate(nav[0], nav[1]);
+      if (innerWidth < 1100) H.panel.close();
+    });
+    el.threads.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && e.target.matches('a.token')) { e.preventDefault(); e.target.click(); }
+    });
+    requestAnimationFrame(function () { toBottom(); });
+    el.panel.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && innerWidth < 1100 && !openMenu) H.panel.close();
+    });
+    var scrim = $('#scrim');
+    if (scrim) scrim.addEventListener('click', function () { if (innerWidth < 1100) H.panel.close(); });
+    if (H.on) H.on('orb', setPill);
+    if (H.on) H.on('panel', function (d) { if (d && d.open) requestAnimationFrame(renderTabs); });
+  }
+
+  function dock() {
+    function sync() {
+      var c = H.current || {};
+      /* the big orb lives in the Command center console; the panel always carries the small live orb in its header */
+      el.panel.classList.add('docked');
+    }
+    if (H.on) { H.on('navigate', sync); H.on('render', sync); }
+    sync();
+  }
+
+  function fab() {
+    var b = $('#orb-fab');
+    if (!b) return;
+    var cv = b.querySelector('canvas');
+    if (!cv) { cv = document.createElement('canvas'); cv.setAttribute('aria-hidden', 'true'); b.appendChild(cv); }
+    if (H.makeOrb) H.makeOrb(cv, null, { count: 320 });
+    b.setAttribute('data-tip', 'Show Helios');
+    b.setAttribute('data-keys', '⌘ J');
+    b.addEventListener('click', function () { H.panel.open({ focus: true }); });
+  }
+
+  function grip() {
+    var g = $('#panel-grip'), wrap = $('#panel-wrap'), app = $('#app');
+    if (!g || !wrap || !app) return;
+    g.tabIndex = 0;
+    g.setAttribute('role', 'separator');
+    g.setAttribute('aria-orientation', 'vertical');
+    g.setAttribute('aria-label', 'Resize Helios panel');
+    g.setAttribute('aria-valuemin', '232');
+    g.setAttribute('aria-valuemax', '440');
+    function maxW() {
+      var side = $('#side'), sw = side ? side.offsetWidth : 256;
+      return Math.max(232, Math.min(440, innerWidth - sw - 560));
+    }
+    function setW(w) {
+      w = Math.round(Math.max(232, Math.min(maxW(), w)));
+      app.style.setProperty('--panel-w', w + 'px');
+      g.setAttribute('aria-valuenow', String(w));
+      if (H.state) H.state.panelWidth = w;
+    }
+    var startX = 0, startW = 0;
+    g.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      startX = e.clientX; startW = wrap.offsetWidth;
+      g.setPointerCapture(e.pointerId);
+      app.classList.add('resizing'); g.classList.add('dragging');
+    });
+    g.addEventListener('pointermove', function (e) { if (g.classList.contains('dragging')) setW(startW + startX - e.clientX); });
+    function end() { app.classList.remove('resizing'); g.classList.remove('dragging'); }
+    g.addEventListener('pointerup', end);
+    g.addEventListener('pointercancel', end);
+    g.addEventListener('dblclick', function () { app.style.removeProperty('--panel-w'); g.removeAttribute('aria-valuenow'); });
+    g.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      setW(wrap.offsetWidth + (e.key === 'ArrowLeft' ? 16 : -16));
+    });
+  }
+
+  /* ---------- public API ---------- */
+  function app() { return $('#app'); }
+  var focusTimer = 0;
+  H.panel = {
+    isOpen: function () { var a = app(); return !!a && !a.classList.contains('panel-hidden'); },
+    open: function (opts) {
+      var a = app(); if (!a) return;
+      var was = H.panel.isOpen();
+      clearTimeout(focusTimer);
+      $('#panel-wrap').inert = false;
+      a.classList.remove('panel-hidden');
+      if (opts && opts.focus && el.input) focusTimer = setTimeout(function () {
+        if (H.panel.isOpen()) el.input.focus({ preventScroll: true });
+      }, H.motion && H.motion.reduced() ? 0 : 60);
+      if (!was && H.emit) H.emit('panel', { open: true });
+    },
+    close: function (opts) {
+      var a = app(); if (!a) return;
+      var was = H.panel.isOpen();
+      clearTimeout(focusTimer);
+      if (opts && opts.instant) {
+        a.classList.add('instant');
+        requestAnimationFrame(function () { requestAnimationFrame(function () { a.classList.remove('instant'); }); });
+      }
+      closeMenu();
+      var hadFocus = el.panel && el.panel.contains(document.activeElement);
+      a.classList.add('panel-hidden');
+      $('#panel-wrap').inert = true;
+      if (hadFocus) { var f = $('#orb-fab'); if (f) f.focus(); }
+      if (was && H.emit) H.emit('panel', { open: false });
+    },
+    toggle: function () { if (H.panel.isOpen()) H.panel.close(); else H.panel.open({ focus: true }); },
+    /* Opens the panel and asks `question`. With a title, the question goes to that item's own tab
+       (reused if one with the same title is open, else a new one) with {title, context} attached as a context chip. */
+    ask: function (question, opts) {
+      build();
+      H.panel.open();
+      var t = active;
+      if (opts && opts.title) {
+        t = tabs.filter(function (x) { return x.title === opts.title; })[0] ||
+          newTab(opts.title, '<div class="day">About ' + esc(opts.title) + '</div>');
+        activate(t);
+        setCtx({ title: opts.title, context: opts.context || '' }, t);
+      }
+      if (question) { addMe(question, t); reply(question, t); }
+      else if (el.input) el.input.focus();
+      return t && t.id;
+    },
+    /* Tabs: list() -> [{id, title, status, active}], open(title?, {activate}) -> id, select(id), close(id), next(), prev() */
+    tabs: {
+      list: function () { return tabs.map(function (t) { return { id: t.id, title: tabTitle(t), status: tabState(t), active: t === active }; }); },
+      open: function (title, o) { build(); var t = newTab(title || '', null, { activate: !o || o.activate !== false }); return t.id; },
+      select: function (id) { var t = tabs.filter(function (x) { return x.id === id; })[0]; if (t) activate(t); return !!t; },
+      close: function (id) { var t = tabs.filter(function (x) { return x.id === id; })[0]; if (t) closeTab(t); return !!t; },
+      next: function () { step(1); },
+      prev: function () { step(-1); }
+    }
+  };
+
+  /* Streams a Helios message into the panel and makes every orb talk. Returns a Promise. */
+  H.say = function (text, opts) {
+    build();
+    if (!el.thread) { talk(text); return Promise.resolve(); }
+    var c = normCtx(opts && opts.context);
+    var msg = add(entry(false) + (c.title ? '<div class="about">About <b>' + esc(c.title) + '</b></div>' : '') + '</div>');
+    return stream(text, msg);
+  };
+
+  if (H.on) H.on('start', build);
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);
+  else build();
+})();

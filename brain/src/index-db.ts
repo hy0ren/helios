@@ -1,0 +1,146 @@
+import { DatabaseSync } from 'node:sqlite';
+import { readdir } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import type { Vault } from './vault.ts';
+import type { EventLog, HeliosEvent } from './log.ts';
+import { COLLECTIONS } from './collections.ts';
+
+const p2 = (n: number) => String(n).padStart(2, '0');
+const localDay = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+const clock = (d: Date) => `${d.getHours() % 12 || 12}:${p2(d.getMinutes())} ${d.getHours() >= 12 ? 'PM' : 'AM'}`;
+const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const OUTCOMES = ['run', 'done', 'fail', 'need', 'cancel', 'pause'];
+const pick = <T>(v: unknown, ok: readonly T[], dflt: T): T => (ok.includes(v as T) ? (v as T) : dflt);
+const str = (v: unknown, dflt: string) => (typeof v === 'string' ? v : dflt);
+const pair = (v: unknown) => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'string') ? v as [string, string] : undefined);
+const arr = (v: unknown) => (Array.isArray(v) ? v : []);
+
+/** The one mapping from a log event to the app's wire record (app/models.d.ts AgentRun / Notification), or null.
+    `d` and `day` are relative to `now`: they go stale past midnight until the next rebuild (restart). */
+export function eventToRecord(e: HeliosEvent, now = new Date()): [string, Record<string, unknown>] | null {
+  if (e === null || typeof e !== 'object' || typeof e.id !== 'string' || !e.id) return null;
+  const at = new Date(e.at);
+  if (Number.isNaN(at.getTime())) return null;
+  const ago = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  const base = { createdAt: at.toISOString(), updatedAt: at.toISOString(), provenance: { kind: 'vault', ref: `System/Log/${localDay(at)}.jsonl#${e.id}` } };
+  if (e.type === 'run') {
+    const link = pair(e.link);
+    return ['runs', {
+      key: e.id, id: str(e.agent, 'helios'), d: -ago, t: clock(at), tool: str(e.tool, 'gen'), out: pick(e.outcome, OUTCOMES, 'done'),
+      x: str(e.title, '') || str(e.detail, ''), steps: arr(e.steps), touched: arr(e.touched),
+      go: link && /^[a-z0-9-]+$/.test(link[0]) ? ['Open', `#/${link[0]}/${encodeURIComponent(link[1])}`] : ['Open activity log', '#/command/log'],
+      ...base,
+    }];
+  }
+  if (e.type === 'notify') {
+    const link = pair(e.link);
+    return ['notifications', {
+      id: e.id, day: ago === 0 ? 'Today' : WEEKDAY[at.getDay()], time: clock(at),
+      tone: pick(e.tone, ['need', 'done', 'warn', 'info'], 'info'), source: pick(e.source, ['agent', 'job', 'connector', 'system'], 'system'),
+      by: str(e.by, 'Helios'), title: str(e.title, ''), ...(typeof e.detail === 'string' ? { detail: e.detail } : {}), ...(link ? { link } : {}),
+      read: false, ...base,
+    }];
+  }
+  return null;
+}
+
+// Cache only: everything here is rebuildable from the vault + log.
+export class Index {
+  #db: DatabaseSync;
+  #listeners: ((type: string) => void)[] = [];
+  #emit(type: string): void { for (const fn of this.#listeners) { try { fn(type); } catch { /* listener errors never fail the index */ } } }
+  constructor(file: string) {
+    this.#db = new DatabaseSync(file);
+    this.#db.exec('CREATE TABLE IF NOT EXISTS records(type TEXT, id TEXT, json TEXT, updated TEXT, PRIMARY KEY(type,id))');
+  }
+
+  onChange(fn: (type: string) => void): void { this.#listeners.push(fn); }
+
+  #put(type: string, rec: { id?: unknown; key?: unknown; updatedAt?: unknown }): void {
+    const id = type === 'runs' ? rec.key : rec.id; // runs: `id` is the agent, `key` the run (app keyOf)
+    if (typeof id !== 'string' || !id) throw new Error('Record needs an id');
+    this.#db.prepare('INSERT OR REPLACE INTO records VALUES (?,?,?,?)')
+      .run(type, id, JSON.stringify(rec), rec.updatedAt == null ? null : String(rec.updatedAt));
+  }
+
+  /** Runtime log listener (main.ts): notify/run upsert, notify.read marks read. Sync; never throws. */
+  apply(e: HeliosEvent): void {
+    try {
+      if (e?.type === 'notify.read') {
+        const get = this.#db.prepare("SELECT json FROM records WHERE type='notifications' AND id=?");
+        let hit = false;
+        for (const id of arr(e.ids)) {
+          const row = typeof id === 'string' ? get.get(id) : undefined;
+          if (row) { this.#put('notifications', { ...JSON.parse(row.json as string), read: true }); hit = true; }
+        }
+        if (hit) this.#emit('notifications');
+        return;
+      }
+      const r = eventToRecord(e);
+      if (r) this.upsert(...r);
+    } catch (err) { console.error('helios: log event not indexed', e?.id, err); }
+  }
+
+  upsert(type: string, rec: object): void {
+    if (!Object.hasOwn(COLLECTIONS, type)) throw new Error(`Unknown collection: ${type}`);
+    this.#put(type, rec);
+    this.#emit(type);
+  }
+
+  remove(type: string, id: string): void {
+    this.#db.prepare('DELETE FROM records WHERE type=? AND id=?').run(type, id);
+    this.#emit(type);
+  }
+
+  list(type: string): object[] {
+    if (!Object.hasOwn(COLLECTIONS, type)) throw new Error(`Unknown collection: ${type}`);
+    return this.#db.prepare('SELECT json FROM records WHERE type=? ORDER BY updated, id').all(type)
+      .map((r) => JSON.parse(r.json as string));
+  }
+
+  async rebuild(vault: Vault, log: EventLog, days = 30): Promise<{ records: number; skipped: string[] }> {
+    const skipped: string[] = [];
+    const rows: [string, { id?: unknown; key?: unknown; updatedAt?: unknown }][] = [];
+    for (const [type, col] of Object.entries(COLLECTIONS)) {
+      if (!col.folder) continue;
+      const dir = await vault.resolve(col.folder);
+      const names = await readdir(dir, { recursive: true }).catch((e) => {
+        if (e.code === 'ENOENT') return [];
+        throw e;
+      });
+      for (const name of names.filter((f) => f.endsWith('.md')).sort()) {
+        const rel = relative(vault.root, join(dir, name));
+        try {
+          const rec = col.toRecord(await vault.read(rel)) as { id?: unknown };
+          if (typeof rec.id !== 'string' || !rec.id) throw new Error('Missing id');
+          rows.push([type, rec]);
+        }
+        catch (e) {
+          skipped.push(rel);
+          await log.append({ type: 'warn', title: `Skipped unreadable note ${rel}`, detail: (e as Error).message });
+        }
+      }
+    }
+    const events: HeliosEvent[] = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(); d.setDate(d.getDate() - i);
+      events.push(...await log.day(localDay(d)));
+    }
+    const ok = events.filter((e) => e !== null && typeof e === 'object'); // log lines may be hand-edited
+    const read = new Set(ok.filter((e) => e.type === 'notify.read').flatMap((e) => (Array.isArray(e.ids) ? e.ids : [])));
+    for (const e of ok) {
+      const r = eventToRecord(e);
+      if (r && r[0] === 'notifications') r[1].read = read.has(e.id);
+      if (r) rows.push(r);
+    }
+    this.#db.exec('BEGIN');
+    try {
+      this.#db.exec('DELETE FROM records');
+      for (const [t, r] of rows) this.#put(t, r);
+      this.#db.exec('COMMIT');
+    } catch (e) { this.#db.exec('ROLLBACK'); throw e; }
+    Object.keys(COLLECTIONS).forEach((t) => this.#emit(t));
+    return { records: rows.length, skipped };
+  }
+}

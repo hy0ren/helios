@@ -1,0 +1,163 @@
+#!/usr/bin/env node
+/* Live mode against a real brain on a temp vault (no fixtures, no test bypass).
+   Sign-in goes through the real screen with a Chrome DevTools virtual WebAuthn authenticator.
+   Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/live-source.mjs */
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir, homedir } from 'node:os';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+
+const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), require = createRequire(import.meta.url);
+let chromium;
+for (const c of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(n => { try { return require.resolve(n); } catch { return null; } }), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
+  try { ({ chromium } = await import(pathToFileURL(c).href)); if (chromium) break; } catch {}
+}
+assert(chromium, 'Playwright required');
+
+const built = spawnSync('python3', [join(app, 'assemble.py'), '--out', join(app, 'dist/index.html')], { encoding: 'utf8' });
+assert.equal(built.status, 0, built.stderr);
+
+const work = await mkdtemp(join(tmpdir(), 'helios-live-'));
+const vault = join(work, 'vault'), home = join(work, 'home');
+await mkdir(home);
+const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const env = { ...process.env, HELIOS_VAULT: vault, HELIOS_PORT: String(port), HOME: home };
+
+let brain;
+function startBrain() {
+  brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let err = '';
+  brain.stderr.on('data', d => { err += d; });
+  return new Promise((ok, bad) => {
+    brain.stdout.on('data', d => { if (/listening/.test(d)) ok(); });
+    brain.once('exit', c => bad(new Error('brain exited ' + c + '\n' + err)));
+  });
+}
+const stopBrain = () => new Promise(ok => { if (!brain || brain.exitCode !== null) return ok(); brain.once('exit', ok); brain.kill('SIGTERM'); });
+const person = (id, name) => `---
+id: ${id}
+type: person
+created: "2026-10-24T09:00:00Z"
+updated: "2026-10-24T09:00:00Z"
+source: {kind: user, ref: obsidian}
+sensitivity: local
+name: ${name}
+ini: QT
+circle: Friendship
+last: "2026-10-20"
+lastWhat: Coffee
+verb: saw
+line: Met at the lab.
+cadence: 14
+groups: [College]
+bring: []
+updates: []
+log: []
+---
+Notes.
+`;
+
+let browser;
+try {
+  const dataDir = join(home, 'Library/Application Support/Helios');
+  await mkdir(dataDir, { recursive: true, mode: 0o755 });   /* pre-existing and too open: the brain tightens it */
+  await startBrain();
+  assert.equal((await stat(dataDir)).mode & 0o777, 0o700, 'data dir is 0700');
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(10000);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+
+  await page.goto(`http://localhost:${port}/`);
+  await page.locator('.signin-go').click();
+  await page.locator('.signin').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => Helios.current.section);
+
+  const TYPES = ['agents', 'mail', 'events', 'proposals', 'chats', 'jobs', 'knowledge', 'connectors', 'runs', 'people', 'tools', 'projects', 'training', 'accounts', 'cards', 'holdings', 'transactions', 'notifications', 'notes'];
+  await page.waitForFunction(T => T.every(t => Helios.data.status(t).status === 'ready'), TYPES);
+  assert.equal(await page.evaluate(T => T.reduce((n, t) => n + Helios.data.stored(t).length, 0), TYPES), 0, 'empty vault: no fixture records in live mode');
+  assert.equal(await page.locator('.tb-sample').count(), 1, 'Sample data chip stays while any page renders built-in sample content');
+  assert.ok(await page.evaluate(() => sessionStorage.length === 0 && /^[A-Za-z0-9_-]{43}$/.test(localStorage.getItem('helios.session'))), 'session header token kept in localStorage');
+
+  // Every page of every section renders on an empty vault without throwing.
+  const pages = await page.evaluate(() => Helios.data.list('pages').map(p => [p.section, p.page]));
+  assert(pages.length > 20);
+  const failed = [];
+  for (const [s, p] of pages) {
+    const before = (await page.locator('#helios-errors').textContent()).length;
+    await page.evaluate(([s, p]) => Helios.navigate(s, p), [s, p]);
+    await page.waitForFunction(([s, p]) => Helios.current.section === s && Helios.current.page === p, [s, p]);
+    const caught = (await page.locator('#helios-errors').textContent()).slice(before).trim();
+    if (caught) failed.push(`${s}/${p}: ${caught.split('\n').slice(0, 3).join(' | ')}`);
+  }
+  assert.deepEqual(failed, [], 'pages that threw on an empty vault');
+  // Collection-driven lists show their empty state.
+  for (const [s, p] of [['pillars', 'social:Friendship'], ['command', 'inbox'], ['command', 'log']]) {
+    await page.evaluate(([s, p]) => Helios.navigate(s, p), [s, p]);
+    await page.locator('#main-scroll .empty').first().waitFor();
+  }
+
+  // Pages that still render prototype literals carry a Sample badge; collection-driven ones don't.
+  await page.evaluate(() => Helios.navigate('briefing', 'today'));
+  await page.locator('#main-scroll .page-head h1 .page-sample', { hasText: 'Sample' }).waitFor();
+  assert.equal(await page.locator('.tb-sample').count(), 1, 'chip on the briefing page');
+  await page.evaluate(() => Helios.navigate('command', 'inbox'));
+  await page.waitForFunction(() => Helios.current.page === 'inbox');
+  assert.equal(await page.locator('#main-scroll .page-sample').count(), 0, 'no badge on a collection-driven page');
+  // The connection popover shows only what the brain reports: no invented latency, agents, models or connector counts.
+  await page.waitForFunction(() => Helios.conn.health);
+  await page.locator('#tb-conn').click();
+  const pop = await page.locator('.conn-pop').textContent();
+  assert.doesNotMatch(pop, /\d+\s*ms|Claude Code and Codex online|loaded|\d+ synced|Online, up 4 days/, 'no invented conn values: ' + pop);
+  assert.match(pop, /Not connected yet/);
+  await page.keyboard.press('Escape');
+  await page.locator('.conn-pop').waitFor({ state: 'detached' });
+
+  // An Obsidian edit reaches the open page without a reload.
+  await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));
+  await writeFile(join(vault, 'Helios/People/quinn.md'), person('quinn', 'Quinn Tester'));
+  await page.locator('#main-scroll', { hasText: 'Quinn Tester' }).waitFor();
+
+  // Brain down: unreachable within 15 s. A note written meanwhile shows after the restart (reload on reconnect).
+  // Studio health reads /api/health; its status rows follow H.conn.
+  await page.waitForFunction(() => Helios.conn.settled !== 'unreachable' && Helios.conn.health);
+  await page.evaluate(() => Helios.navigate('command', 'system'));
+  await page.locator('[data-up]', { hasText: /^\d+[dh] \d+[hm]$/ }).waitFor();
+  const studio = await page.locator('#main-scroll').textContent();
+  assert.doesNotMatch(studio, /4d 6h|171 of 256/, 'no sample Studio readings in live mode');
+  await stopBrain();
+  const t0 = Date.now();
+  await page.locator('#conn-banner[data-conn="unreachable"]:not([hidden])').waitFor({ timeout: 15000 });
+  console.log(`unreachable after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  await page.locator('#main-scroll .sh-health', { hasText: 'Unreachable' }).waitFor();
+  await page.locator('#main-scroll .row', { hasText: 'No link' }).waitFor();
+  await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));
+  await writeFile(join(vault, 'Helios/People/rae.md'), person('rae', 'Rae Offline'));
+  await startBrain();
+  await page.waitForFunction(() => Helios.conn.settled !== 'unreachable', null, { timeout: 20000 });
+  await page.locator('#main-scroll', { hasText: 'Rae Offline' }).waitFor();
+  assert.notEqual(await page.locator('#conn-banner').getAttribute('data-conn') === 'unreachable' && await page.locator('#conn-banner').isVisible(), true, 'banner cleared');
+
+  assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
+  assert.deepEqual(errors, []);
+
+  // Session gone (signed out elsewhere / expired): the next brain call answers 401 and the page returns to sign-in.
+  await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
+  await page.locator('.signin-go', { hasText: 'Sign in with Touch ID' }).waitFor({ timeout: 10000 });
+  await page.locator('.signin-go').click();
+  await page.locator('.signin').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => Helios.data.list('people').length === 2);
+  console.log('live-source: PASS');
+} finally {
+  await browser?.close();
+  await stopBrain();
+  await rm(work, { recursive: true, force: true });
+}

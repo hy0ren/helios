@@ -1,0 +1,104 @@
+// Thin Electron window onto the brain. Plain ESM (not main.ts): Electron's bundled Node does not strip types.
+// The window talks to the brain over its owner-only Unix socket (helios://app is proxied there by the main
+// process), so the OS vouches for Daniel's macOS user and no passkey is needed in the desktop app.
+import { app, BrowserWindow, protocol, session, shell } from 'electron';
+import { request } from 'node:http';
+import { homedir } from 'node:os';
+import { lstatSync, statSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { Readable } from 'node:stream';
+
+const SOCKET = process.env.HELIOS_SOCKET || `${homedir()}/Library/Application Support/Helios/brain.sock`;
+const ORIGIN = 'helios://app', BASE = ORIGIN + '/';
+protocol.registerSchemesAsPrivileged([{ scheme: 'helios', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+const RETRY_MS = Number(process.env.HELIOS_RETRY_MS) || 2000;
+const TEST = process.env.HELIOS_TEST_NO_EXTERNAL === '1' && !!process.env.HELIOS_SOCKET; // test hook only in test runs
+if (TEST) globalThis.__heliosExternal = [];
+if (process.env.ELECTRON_USER_DATA) app.setPath('userData', process.env.ELECTRON_USER_DATA);
+
+const external = (u) => { if (!TEST) return shell.openExternal(u); const l = globalThis.__heliosExternal; l.push(u); if (l.length > 50) l.shift(); };
+const WAITING = 'data:text/html;charset=utf-8,' + encodeURIComponent(
+  '<!doctype html><meta charset=utf-8><title>Helios</title><body style="margin:0;height:100vh;display:grid;place-items:center;background:#0A0E13;color:#8A94A3;font:15px -apple-system,system-ui,sans-serif;-webkit-app-region:drag">Starting Helios…');
+const ALLOWED = new Set(['clipboard-sanitized-write']); // UI only copies (navigator.clipboard.writeText); WebAuthn needs no grant
+
+let win, timer;
+// Node's URL treats helios: as non-special (origin 'null'), so compare scheme and host instead of .origin.
+const isBrain = (u) => { try { const x = new URL(u); return x.protocol === 'helios:' && x.host === 'app'; } catch { return false; } };
+
+const HOP = new Set(['set-cookie', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']);
+// Only talk to a socket that is Daniel's, in a folder only Daniel can enter: otherwise another user could stand up
+// a fake brain at that path while the real one is down.
+function ownSocket() {
+  try {
+    const uid = process.getuid(), sock = lstatSync(SOCKET), dir = statSync(dirname(SOCKET));
+    return sock.isSocket() && sock.uid === uid && dir.uid === uid && (dir.mode & 0o077) === 0;
+  } catch { return false; }
+}
+
+// Forward one helios://app request to the brain's socket and stream the answer back (SSE included).
+function toBrain(req, timeoutMs) {
+  const u = new URL(req.url);
+  if (!isBrain(req.url)) return Promise.resolve(new Response('Not found', { status: 404 }));
+  if (!ownSocket()) return Promise.resolve(new Response('Helios brain is not running', { status: 502 }));
+  // Writes only from the app itself (defence in depth: CSP and the navigation lock already keep other pages out).
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers.get('origin') !== ORIGIN) return Promise.resolve(new Response('Forbidden', { status: 403 }));
+  return (req.body ? req.arrayBuffer() : Promise.resolve(null)).then((body) => new Promise((ok) => {
+    const headers = Object.fromEntries(req.headers);
+    delete headers.cookie; // the socket needs no session
+    for (const k of Object.keys(headers)) if (k.startsWith('x-helios-')) delete headers[k]; // reserved for the main process (Phase 5 approvals)
+    const r = request({ socketPath: SOCKET, path: u.pathname + u.search, method: req.method, headers: { ...headers, host: 'localhost' } }, (res) => {
+      const h = new Headers();
+      for (const [k, v] of Object.entries(res.headers)) if (v !== undefined && !HOP.has(k)) h.set(k, Array.isArray(v) ? v.join(', ') : String(v));
+      const nobody = req.method === 'HEAD' || res.statusCode === 204 || res.statusCode === 304;
+      ok(new Response(nobody ? null : Readable.toWeb(res), { status: res.statusCode, headers: h }));
+    });
+    if (timeoutMs) r.setTimeout(timeoutMs, () => r.destroy(new Error('timeout')));
+    r.on('error', () => ok(new Response('Helios brain is not running', { status: 502 })));
+    r.end(body ? Buffer.from(body) : undefined);
+  }));
+}
+
+let loading = false; // single-flight: one probe/load/retry chain at a time
+async function load() {
+  if (loading || win.isDestroyed()) return;
+  loading = true; clearTimeout(timer);
+  try {
+    const r = await toBrain(new Request(BASE), 1500);
+    if (r.status >= 500) throw new Error(String(r.status));
+    await win.loadURL(BASE);
+  } catch {
+    if (win.isDestroyed()) return;
+    if (!win.webContents.getURL().startsWith('data:')) await win.loadURL(WAITING).catch(() => {});
+    timer = setTimeout(load, RETRY_MS);
+  } finally { loading = false; }
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1440, height: 900, backgroundColor: '#0A0E13', show: false,
+    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 }, // titlebar is 40px; lights are 12px
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.once('ready-to-show', () => win.show());
+  win.on('closed', () => clearTimeout(timer));
+  const wc = win.webContents;
+  const guard = (e) => { if (!isBrain(e.url)) e.preventDefault(); };
+  for (const ev of ['will-navigate', 'will-redirect', 'will-frame-navigate']) wc.on(ev, guard);
+  wc.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) external(url); return { action: 'deny' }; });
+  // Brain went away mid-session (failed main-frame load): fall back to the waiting page and retry.
+  wc.on('did-fail-load', (_e, _c, _d, u, main) => { if (main && isBrain(u)) load(); });
+  load();
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(() => {
+    protocol.handle('helios', (req) => toBrain(req));
+    session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, d) => cb(ALLOWED.has(perm) && isBrain(d.requestingUrl)));
+    session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => ALLOWED.has(perm) && isBrain(origin));
+    createWindow();
+    app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+  });
+  app.on('window-all-closed', () => app.quit());
+}

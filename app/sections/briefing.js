@@ -1,0 +1,432 @@
+/* Briefings section: Today (Herald's 5:30 AM briefing), This week, 2026 so far, and archived days.
+   Views only; the tree, panel, assist menu and helpers come from the shell. */
+(function () {
+  const H = window.Helios, h = H.h, esc = h.esc, ai = h.ai;
+  const S = () => H.state.briefing || (H.state.briefing = { sent: {}, open: null, handed: false, supp: {} });
+
+  /* Calendar page (sections/calendar.js) sits right after Today. Section scripts run before Helios.start() builds the tree,
+     so adding the node here is enough for the tree, routing (#/briefing/calendar) and findPage. */
+  const brief = H.sections.find(s => s.id === 'briefing');
+  if (brief && !brief.tree.some(n => n.id === 'calendar')) {
+    brief.tree.splice(brief.tree.findIndex(n => n.id === 'today') + 1, 0, { id: 'calendar', label: 'Calendar', icon: 'calendar' });
+  }
+
+  /* ---------- day ruler: one line from 6:00 to 24:00, events hang below it ---------- */
+  const R0 = 6 * 60, R1 = 24 * 60;
+  const pos = m => +(((m - R0) / (R1 - R0)) * 100).toFixed(2);
+  const hm = m => `${Math.floor(m / 60) % 24}:${String(m % 60).padStart(2, '0')}`;
+  /* 24-hour numerals only on the ruler and .ev time columns; prose and readouts use 12-hour */
+  const h12 = m => { const hr = Math.floor(m / 60) % 24; return `${hr % 12 || 12}:${String(m % 60).padStart(2, '0')} ${hr < 12 ? 'AM' : 'PM'}`; };
+
+  function ruler(o) {
+    const now = o.now == null ? null : o.now;
+    let ticks = '';
+    for (let m = R0; m <= R1; m += 15) {
+      const x = m - R0, hour = m % 60 === 0;
+      ticks += `<line x1="${x}" x2="${x}" y1="${hour ? 0 : 5}" y2="10" style="stroke:var(${hour ? '--tick-hi' : '--tick'})"/>`;
+    }
+    const bed = (o.marks || [])[0];
+    let scale = '';
+    for (let m = R0; m < R1; m += 120) {
+      /* keep the now label clear: it hangs to the left of the needle, so clear more room on that side */
+      if (now != null && pos(m) - pos(now) > -16 && pos(m) - pos(now) < 5) continue;
+      /* the bedtime label hangs to the left of its mark in this row and replaces the scale label it would crowd */
+      if (bed && pos(bed.t) - pos(m) < 12) continue;
+      scale += `<span style="left:${pos(m)}%">${hm(m)}</span>`;
+    }
+    const bars = o.events.map(e => `<i class="${e.next ? 'next' : ''}${now != null && e.t + e.d <= now ? ' past' : ''}${now == null ? ' past' : ''}" style="left:${pos(e.t)}%;width:${pos(e.t + e.d) - pos(e.t)}%"></i>`).join('');
+    /* label lanes (events only): a label that would crowd the previous one drops to the next lane */
+    const last = [];
+    const items = o.events.map(e => {
+      const x = pos(e.t);
+      let lane = 0;
+      while (last[lane] != null && x - last[lane] < 13) lane++;
+      last[lane] = x;
+      return { e, x, lane };
+    });
+    const lanes = Math.max(1, ...items.map(i => i.lane + 1));
+    /* room to the right: lane 0 stops at the next leader in any lane (lower lanes' leaders cross it), lower lanes at the next label in their lane */
+    items.forEach(it => {
+      const after = items.filter(o => o !== it && o.x > it.x && (it.lane === 0 || o.lane === it.lane));
+      it.w = (after.length ? Math.min(...after.map(o => o.x)) : 100) - it.x;
+    });
+    const label = ({ e, x, lane, w }) =>
+      `<div class="br-lab${e.next ? ' next' : ''}" style="--x:${x};--lane:${lane};--w:${w.toFixed(2)}" tabindex="0"${ai(e.ai, 'event')}>` +
+      `<time class="num">${hm(e.t)}</time><div class="t">${e.title}</div>${e.meta ? `<div class="s">${e.meta}</div>` : ''}</div>`;
+    const list = o.events.concat(o.marks || []).map(e =>
+      `<div class="ev${e.next ? ' next' : ''}" tabindex="0"${ai(e.ai, e.mark ? 'metric' : 'event')}><time>${hm(e.t)}</time><div><div class="t">${e.title}</div>${e.meta ? `<div class="s">${e.meta}</div>` : ''}</div></div>`).join('');
+    return `<div class="br-ruler" style="--lanes:${lanes}">` +
+      `<div class="br-scale" aria-hidden="true">${scale}</div>` +
+      (bed ? `<div class="br-bed" style="right:${(100 - pos(bed.t)).toFixed(2)}%" tabindex="0"${ai(bed.ai, 'metric')}>${bed.title} <span class="num">${hm(bed.t)}</span></div>` : '') +
+      `<svg class="br-ticks" viewBox="0 0 ${R1 - R0} 10" preserveAspectRatio="none" aria-hidden="true">${ticks}</svg>` +
+      `<div class="br-track" aria-hidden="true">${now != null ? `<b style="width:${pos(now)}%"></b>` : ''}${bars}${(o.marks || []).map(m => `<u style="left:${pos(m.t)}%"></u>`).join('')}</div>` +
+      (now != null ? `<div class="br-now" style="left:${pos(now)}%" aria-hidden="true"><span class="num">Now ${hm(now)}</span></div>` : '') +
+      `<div class="br-labels">${items.map(label).join('')}</div>` +
+      `<div class="br-list">${list}</div></div>`;
+  }
+
+  /* ---------- shared bits ---------- */
+  const mk = (name, val, d, seed, desc) =>
+    `<div class="mk" tabindex="0"${ai(desc, 'metric')}><div class="n">${name}<b>${val}</b></div>${h.delta(d)}${h.spark(seed, d >= 0)}</div>`;
+  const readBtn = (text) => h.button('<span>Read it to me</span>', { variant: 'primary', icon: 'play', attrs: `data-act="read" data-say="${esc(text)}"` });
+  const news = ([t, s, why]) => `<div class="item br-news" tabindex="0"${ai(`${t}\n${s} Why it matters to Daniel: ${why}`, '', ['What does this mean for me?', 'Find more coverage'])}>
+        <div class="t">${t}</div><div class="s">${s}</div><p class="br-why"><b>For you</b>${why}</p></div>`;
+  const agent = (name, where) => h.token(name, { ai: `${name}\nAgent in ${where}.`, kind: 'agent' });
+
+  /* ================= Today ================= */
+  const MAIL = H.data.collection('mail', H.fixtures.mail);
+
+  function mailItem(m, st) {
+    const sent = st.sent[m.id], open = st.open === m.id;
+    const desc = `Email from ${m.from}: ${m.subj}\nReceived ${m.when}. ${m.due}. ${m.sum}${m.draft ? ' Helios has a draft reply ready.' : ''}`;
+    /* urgent replies get the full summary; the rest are quiet one-line rows. The display's readout carries the deadline */
+    let btn;
+    if (sent) btn = h.pill(`Sent at ${sent}`, 'done');
+    else if (m.hand) btn = st.handed ? h.pill('Tailor is on it', 'run') : h.button('Hand to Tailor', { size: 'sm', attrs: 'data-act="hand"' });
+    else btn = h.button(open ? 'Hide draft' : 'Review draft', { size: 'sm', attrs: `data-act="draft" data-id="${m.id}" aria-expanded="${open}" aria-controls="br-d-${m.id}"` });
+    const draft = m.draft && !sent ? `<div class="br-draft" id="br-d-${m.id}"${open ? '' : ' hidden'}>
+      ${m.urgent ? '' : `<p class="br-sum">${m.sum}</p>`}
+      <div class="br-draft-who">Draft by Helios, in your voice</div>
+      <p>${esc(m.draft)}</p>
+      <div class="acts">${h.button('Send reply', { variant: 'primary', size: 'sm', icon: 'send', attrs: `data-act="send" data-id="${m.id}"` })}${h.button('Revise with Helios', { variant: 'ai', size: 'sm', attrs: `data-act="chat" data-q="Help me revise this draft reply"` })}</div>
+    </div>` : '';
+    if (!m.urgent) return `<div class="item br-mail br-mini${sent ? ' sent' : ''}" tabindex="0"${ai(desc, 'email')}>
+      <div class="br-line"><span class="row-main"><span class="row-title t">${m.subj}</span><span class="row-meta">${m.from}. ${m.due}</span></span>
+      <span class="br-trail">${btn}</span></div>${draft}</div>`;
+    return `<div class="item br-mail${sent ? ' sent' : ''}" tabindex="0"${ai(desc, 'email')}>
+      <div class="br-mail-top"><span class="br-from">${m.from}</span><time class="num">${m.when}</time></div>
+      <div class="br-urgent"><div><div class="t">${m.subj}</div><p class="br-sum">${m.sum}</p></div><span class="br-trail">${btn}</span></div>${draft}</div>`;
+  }
+
+  const TODAY_SAY = 'Good morning, Daniel. It’s Tuesday, October 20.\n\nYou have a research sync with Dr. Reyes at 10 in Lab 214, career fair prep at 1:30, and an easy six miles at 6.\n\nTwo emails need replies before noon: Chris Novak wants times to chat next week, and Dr. Reyes asked for highlights for your recommendation letter. Drafts for both are ready.\n\nMarkets closed up, and your brokerage gained 1.1 percent. Marcus’s birthday is Friday, and you haven’t seen him in five weeks. Lights out by 11:15.';
+
+  function today() {
+    const st = S();
+    const left = MAIL.filter(m => m.urgent && !st.sent[m.id]).length;
+    const events = [
+      { t: 600, d: 60, next: true, title: 'Research sync with <span class="nw">Dr. Reyes</span>', meta: 'Lab 214, <em>in 8 min</em>',
+        ai: 'Research sync with Dr. Ana Reyes\nToday 10:00 to 11:00 AM in Lab 214. Paper draft due Nov 15; she is also writing your recommendation letter.' },
+      { t: 810, d: 60, title: 'Career fair prep', meta: 'Zoom',
+        ai: 'Career fair prep\nToday 1:30 PM on Zoom. The career fair is Thursday; resume upload due tonight.' },
+      { t: 1080, d: 50, title: 'Easy run, 6&nbsp;mi', meta: 'River loop',
+        ai: 'Easy run, 6 mi\nToday 6:00 PM on the River loop. Zone 2, about 9:15 a mile. Marathon Dec 6, goal under 3:45.' }
+    ];
+    const marks = [{ t: 1395, mark: true, title: 'In bed', ai: 'Bedtime target 11:15 PM\nAlarm at 6:45 AM gives 7 h 30 min of sleep.' }];
+
+    const cal = h.panel('Calendar', '3 events', ruler({ now: 592, events, marks }), { cls: 'br-day',
+      foot: `Overnight, ${agent('Reader', 'Research lab')} picked 3 papers from 186 new abstracts, ${agent('Librarian', 'Helios HQ')} filed 214 notes, and ${agent('Recruiter', 'Career office')} found 4 new internship postings. <a class="nw" href="#/agents/activity">See live activity</a>` });
+
+    const mail = h.panel('Email to act on', `${left ? `${left} before noon, ` : ''}5 of 31 unread`, MAIL.map(m => mailItem(m, st)).join(''), {
+      status: left ? 'you' : 'ok',
+      foot: `${agent('Triage', 'Helios HQ')} sorted the other 26: 19 newsletters, 5 receipts, 2 shipping updates.`
+    });
+
+    const world = h.panel('Politics and world', '3 stories', [
+      ['Fed meets next week; markets expect a quarter-point cut', 'Policymakers meet Oct 27 and 28. Futures put the odds of a cut at about 70%.',
+        'Savings rates tend to follow. Your Ally HYSA at 4.10% APY could slip within weeks.'],
+      ['Congress extends government funding to Dec 12', 'The stopgap passed both chambers with votes from both parties, so agencies stay open into December.',
+        'Federal research grants keep paying out, including the grant that funds Dr. Reyes’s lab.'],
+      ['Airlines expect record Thanksgiving travel', 'Carriers project about 3% more passengers than last year, and fares for the Wednesday before are rising.',
+        'Mom asked about dates. Booking this week will likely cost less than waiting.']
+    ].map(news).join(''), { status: 'none' });
+
+    const markets = h.panel('Markets', 'Oct 19 close',
+      `<div class="br-hero" tabindex="0"${ai('Your brokerage\nFidelity brokerage $18,430.12, up 1.10% (+$200.52) at the Oct 19 close.', 'account')}>
+        <div class="n">Your brokerage<b>${h.money(18430.12)}</b><span class="num"><span class="delta up">+1.10%</span> <span class="muted">+$200.52 today</span></span></div>
+        ${h.spark('brokerage', true, 88, 34)}</div>` +
+      mk('S&amp;P 500', '6,812.40', 0.42, 'sp500', 'S&P 500\n6,812.40, up 0.42% at the Oct 19 close.') +
+      mk('Nasdaq', '22,915.06', 0.71, 'nasdaq', 'Nasdaq\n22,915.06, up 0.71% at the Oct 19 close.') +
+      mk('Dow', '48,120.55', 0.18, 'dow', 'Dow\n48,120.55, up 0.18% at the Oct 19 close.') +
+      mk('Gold', '$4,212.30<small>/oz</small>', -0.35, 'gold', 'Gold\n$4,212.30 an ounce, down 0.35% at the Oct 19 close.'),
+      { foot: '<span class="br-moved"><b>Why it moved.</b> Chip makers led after strong earnings, lifting the Nasdaq most. Gold slipped as the dollar firmed.</span>' });
+
+    const supp = [['Creatine', '5 g', true], ['Vitamin D', '2,000 IU', true], ['Fish oil', '1 g', true], ['Magnesium glycinate', 'at bedtime', false]];
+    const wellness = h.panel('Wellness', 'Marathon in 47 days',
+      `<div class="br-goals">
+        ${[['6 <small>mi</small>', 'Easy run at 6:00 PM', 'Zone 2, about 9:15 a mile', 'Easy run, 6 mi\nToday at 6:00 PM on the River loop, zone 2.'],
+           ['1.6 <small>of 3.5 L</small>', 'Water', '1.9 L to go on a run day', 'Water today\n1.6 of 3.5 L so far.'],
+           ['64 <small>of 160 g</small>', 'Protein', 'Breakfast and a snack', 'Protein today\n64 of 160 g so far.'],
+           ['11:15 <small>PM</small>', 'In bed by', 'Alarm 6:45 AM, <span class="nw">7 h 30 min</span>', 'Bedtime target\nIn bed by 11:15 PM.']]
+          .map(([v, l, s, d]) => `<div tabindex="0"${ai(d, 'metric')}>${h.stat(v, l, s)}</div>`).join('')}
+      </div>
+      <div class="checklist br-supp">${supp.map(([n, dose, done], i) => {
+        const on = st.supp[i] != null ? st.supp[i] : done;
+        return `<label class="check"${ai(`${n}, ${dose}\nDaily supplement.`, 'product')}><input type="checkbox" data-supp="${i}"${on ? ' checked' : ''}><span class="check-box">${h.icon('check')}</span><span class="check-text">${n} <span class="muted">${dose}</span></span></label>`;
+      }).join('')}</div>`);
+
+    const people = h.panel('Reach out', '3 people', `<div class="rows br-people">${[
+      ['marcus', 'ML', 'Marcus Lee', 'Birthday Friday. <span class="nw">Last seen 5 weeks ago.</span>', 'Draft a text', 'Draft a birthday text to Marcus and suggest a plan for Friday',
+        'Marcus Lee\nCollege and Gym crew. Birthday Fri Oct 23, last seen 5 weeks ago. New fintech job in Austin, training for his first half marathon.'],
+      ['jordan', 'JE', 'Jordan Ellis', 'Engaged in August. <span class="nw">Last seen 3 months ago.</span>', 'Plan a call', 'Help me plan a catch-up call with Jordan this week',
+        'Jordan Ellis\nHometown friend. Engaged in August, last seen 3 months ago.'],
+      ['chris', 'CN', 'Chris Novak', 'Wants a call <span class="nw">next week.</span>', 'Suggest times', 'Suggest times next week for a call with Chris Novak',
+        'Chris Novak\nProfessional network. Recruiter at Kestrel Partners; asked for times to chat next week.']
+    ].map(([id, ini, n, m, b, q, d]) => `<div class="row" tabindex="0"${ai(d, 'person')}><span class="row-lead">${h.avatar(ini)}</span>
+        <span class="row-main"><a class="row-title br-plink" href="#/pillars/${encodeURIComponent(id === 'chris' ? 'social:Professional network' : 'social:Friendship')}" data-person="${id}">${n}</a><span class="row-meta">${m}</span></span>
+        <span class="row-trail">${h.button(b, { size: 'sm', attrs: `data-act="chat" data-q="${esc(q)}"` })}</span></div>`).join('')}</div>`);
+
+    const bills = h.panel('Card bills', '$1,962.57 due by Nov 9', `<div class="rows br-bills">${[
+      ['Chase Sapphire Preferred', '4412', 1284.17, 'Due Nov 3, <span class="nw">in 14 days</span>', 'Statement closed Oct 7. $95 annual fee posts in February.'],
+      ['Amex Gold', '1007', 678.40, 'Due Nov 9, <span class="nw">in 20 days</span>', 'Statement closed Oct 13.']
+    ].map(([n, last4, amt, due, note]) => `<div class="row" tabindex="0"${ai(`${n} ••${last4}\nStatement balance $${amt.toFixed(2)}. ${due.replace(/<[^>]+>/g, '')}. ${note} Helios can read the bill but cannot pay it.`, 'account')}>
+        <span class="row-lead">${h.icon('card')}</span>
+        <span class="row-main"><span class="row-title">${n}<span class="br-mask">••${last4}</span></span><span class="row-meta">${due}</span></span>
+        <span class="row-trail">${h.money(amt)}${h.button('Show bill', { size: 'sm', attrs: `data-act="chat" data-q="${esc(`Show me the current ${n} bill`)}"` })}</span></div>`).join('')}</div>`,
+      { foot: 'Helios reads your statements but never pays them. Pay in the Chase or Amex app.' });
+
+    const counts = [[left, 'Replies due before noon', 'Chris Novak and Dr. Reyes; drafts are ready', 'Review both drafts|Which one first?'], [3, 'Events today', 'Next at 10:00 in Lab 214', 'Prep me for the day'],
+      [1, 'Birthday this week', 'Marcus Lee on Friday', 'Plan his birthday|Draft a text'], [47, 'Days to the marathon', 'Dec 6, goal under 3:45', 'Am I on track?']];
+    return h.pageHead('Tuesday, October 20',
+      'Herald wrote this at 5:30 AM. Two replies due before noon, then an easy 6 miles at 6:00 PM.',
+      readBtn(TODAY_SAY) + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: 'data-act="ask" data-q="What should I focus on today?"' })) +
+      `<div class="br-counts">${counts.map(([v, l, d, a]) => `<div tabindex="0"${ai(`${v} ${l.toLowerCase()}\n${d}.`, '', a)}>${h.stat(v, l)}</div>`).join('')}</div>` +
+      cal +
+      `<div class="br-grid"><div class="stack">${mail}${world}${bills}</div><div class="stack">${wellness}${people}${markets}</div></div>`;
+  }
+
+  /* ================= This week ================= */
+  const WEEK_SAY = 'Here’s your review of October 12 to 18.\n\nTraining hit 42 of 43 planned miles, including an 18-mile long run, your longest yet. Wednesday’s tempo came up a mile short.\n\nYou spent $342 of a $390 plan. Dining ran $14 over.\n\nYou saw Alex, Sam, Taylor and Priya, but not Marcus or Jordan. This week is 44 miles with 19 on Saturday, plus the career fair Thursday and Marcus’s birthday Friday.';
+
+  function week() {
+    const days = [['Mon', 12, 0, 0, 'Rest'], ['Tue', 13, 6, 6], ['Wed', 14, 8, 7, 'Tempo'], ['Thu', 15, 6, 6], ['Fri', 16, 0, 0, 'Swim 2,000\u00a0m'], ['Sat', 17, 5, 5], ['Sun', 18, 18, 18, 'Long run']];
+    const Y = 20;
+    const chart = `<div class="br-chart" role="group" aria-label="Miles run each day, Oct 12 to 18: 42 of 43 planned">
+      <div class="br-axis" aria-hidden="true">${[20, 15, 10, 5, 0].map(v => `<span style="bottom:${v / Y * 100}%">${v}</span>`).join('')}</div>
+      <div class="br-cols">${days.map(([d, n, plan, act, note]) =>
+        `<div class="br-col" tabindex="0"${ai(`${d}, Oct ${n}\n${note ? note + '. ' : ''}${act} of ${plan} miles planned.`, 'metric')}>
+          <div class="br-bar">${act ? `<i class="act" style="height:${act / Y * 100}%"></i>` : `<em>${note}</em>`}${plan ? `<u style="bottom:${plan / Y * 100}%"></u>` : ''}${act ? `<b class="num" style="bottom:${Math.max(act, plan) / Y * 100}%">${act}${act < plan ? `<small> of ${plan}</small>` : ''}</b>` : ''}</div>
+          <div class="br-dl">${d} <span class="num">${n}</span></div></div>`).join('')}</div></div>`;
+    const training = h.panel('Training', '42 of 43 mi', `<div class="br-train">${chart}<div class="br-train-stats">
+        <div tabindex="0"${ai('Run last week\n42 of 43 planned miles, Oct 12 to 18. 1 mile short on Wednesday’s tempo.', 'metric')}>${h.stat('42 <small>mi</small>', 'Run last week', '1 mi short on Wednesday’s tempo', 'lg')}</div>
+        <div tabindex="0"${ai('Longest run yet\n18 miles on Sunday, Oct 18, at 8:49 a mile.', 'metric')}>${h.stat('18 <small>mi</small>', 'Longest run yet', 'Sunday, 8:49 a mile')}</div>
+        <div tabindex="0"${ai('Easy pace\n9:12 a mile this week, 6 seconds faster than last week.', 'metric')}>${h.stat('9:12', 'Easy pace a mile', '6 sec faster than last week')}</div>
+      </div></div><p class="br-legend"><i class="act"></i>Run<i class="plan"></i>Planned</p>`, { status: 'ok' });
+
+    const cats = [['Groceries', 86, 90], ['Dining out', 74, 60], ['VYCE / Solace samples', 76, 100], ['Fun', 45, 60], ['Running gear', 39, 40], ['Transport', 22, 40]];
+    const spending = h.panel('Spending', '$342 of $390', `<div class="br-spend">${cats.map(([n, s, p]) => {
+      const over = s > p, w = Math.min(s / p, 1.5) / 1.5 * 100;
+      return `<div class="br-sp" tabindex="0"${ai(`${n}\n$${s} spent of a $${p} weekly plan${over ? `, $${s - p} over` : ''}.`, 'metric')}>
+        <span class="n">${n}</span><span class="trk"><i class="${over ? 'over' : ''}" style="width:${w}%"></i><u></u></span>
+        <span class="v num">$${s}<span class="muted"> of $${p}</span></span></div>`;
+    }).join('')}</div>`, { foot: 'The tick marks each plan. Dining ran <b class="down">$14 over</b>; everything else came in under.' });
+
+    const hangouts = h.panel('Hangouts', '7 with 4 people', `<div class="rows br-people">${[
+      ['A', 'Alex', 'Dinner Wednesday, farmers market Saturday, brunch Sunday', 3, 'Alex\nPartner, together since June 2024.'],
+      ['SO', 'Sam Ortiz', 'Gym Tuesday and Thursday', 2, 'Sam Ortiz\nGym crew. Cutting for a December meet.'],
+      ['TK', 'Taylor Kim', 'Bouldering Saturday', 1, 'Taylor Kim\nResearch lab, poster co-author. Loves bouldering.'],
+      ['PS', 'Priya Shah', 'Call Sunday about her PhD applications', 1, 'Priya Shah\nCollege. Applying to PhD programs; does pottery.']
+    ].map(([i, n, m, c, d]) => `<div class="row" tabindex="0"${ai(d, 'person')}><span class="row-lead">${h.avatar(i)}</span><span class="row-main"><span class="row-title">${n}</span><span class="row-meta">${m}</span></span><span class="row-trail">${['Once', 'Twice', '3 times'][c - 1]}</span></div>`).join('')}</div>`,
+      { foot: `Not this week: <a class="token" href="#/pillars/social%3AFriendship" data-person="marcus" data-ai="Marcus Lee&#10;Last seen 5 weeks ago. Birthday Fri Oct 23." data-ai-kind="person">Marcus</a>, 5 weeks, and <a class="token" href="#/pillars/social%3AFriendship" data-person="jordan" data-ai="Jordan Ellis&#10;Last seen 3 months ago. Engaged in August." data-ai-kind="person">Jordan</a>, 3 months.` });
+
+    const wl = (cls, list) => `<ul class="br-wl">${list.map(([t, d]) => `<li tabindex="0"${ai(`${t}\n${d}`, 'note')}><span class="dot ${cls}" aria-hidden="true"></span><span><b>${t}</b><span>${d}</span></span></li>`).join('')}</ul>`;
+    const wins = h.panel('Wins and misses', '4 wins, 3 misses', `<div class="br-wm">
+      <div><h4>Wins</h4>${wl('ok', [['18-mile long run', 'Your longest yet, at 8:49 a mile.'], ['Methods section sent', 'Dr. Reyes has it ahead of the Nov 15 draft.'], ['Photography: 23 portfolio selects', 'Portrait, brand and event collections shortlisted.'], ['$400 saved', 'Savings for 2026 at $11,920 of $15,000.']])}</div>
+      <div><h4>Misses</h4>${wl('warn', [['In bed by 11:15 PM on 4 of 7 nights', 'Wednesday ran to 12:50 AM after lab work.'], ['Tempo run cut short', '7 of 8 miles on Wednesday.'], ['Dining $14 over plan', 'Two takeout nights during lab crunch.']])}</div>
+    </div>`, { status: 'none' });
+
+    const ahead = h.panel('This week, Oct 19 to 25', '44 mi planned', [
+      ['Mon', 19, 'Recovery run 4 mi, lab meeting', 'Done', 'done'],
+      ['Tue', 20, 'Research sync and an easy 6 mi', 'Today. Upload your resume by tonight', 'need'],
+      ['Thu', 22, 'Career fair 10:00 AM to 1:00 PM, Lattice Pay at 2:00 PM', 'Six firms on your list', ''],
+      ['Fri', 23, 'Marcus’s birthday', 'Nothing planned yet', 'need'],
+      ['Sat', 24, 'Long run, 19 mi', 'Last 3 at goal pace', '']
+    ].map(([d, n, t, m, tone]) => `<div class="ev br-ahead${tone === 'done' ? ' done' : ''}" tabindex="0"${ai(`${d}, Oct ${n}: ${t}\n${m}.`, 'event')}><time>${n}<small>${d}</small></time><div><div class="t">${t}</div><div class="s${tone === 'need' ? ' ember' : ''}">${m}</div></div></div>`).join(''));
+
+    return h.pageHead('Week in review',
+      'Oct 12 to 18, written by Herald on Sunday night. Training hit 42 of 43 miles; dining ran $14 over.',
+      readBtn(WEEK_SAY)) +
+      training +
+      `<div class="br-pair">${spending}${hangouts}</div><div class="br-pair wide">${wins}${ahead}</div>`;
+  }
+
+  /* ================= 2026 so far ================= */
+  const DOY = 293, EXP = DOY / 365;   // Oct 20 is day 293
+  const MSTART = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const MONTH = MON.map((m, i) => new Date(2026, i, 1).toLocaleString('en-US', { month: 'long' }));
+
+  function year() {
+    const goals = [
+      ['Run 1,500 miles', '1,212 mi run', 1212 / 1500],
+      ['Save and invest $15,000', '$11,920 put away across accounts', 11920 / 15000],
+      ['Max the Roth IRA', '$4,200 of $7,000', 4200 / 7000, '$2,800 left; $467 a month gets you there by Apr 15'],
+      ['Photography: publish the portfolio', '3 of 7 build stages complete', 3 / 7],
+      ['Read 20 books', '14 read', 14 / 20],
+      ['In bed by 11:15 PM on 200 nights', '151 nights', 151 / 200]
+    ];
+    const status = p => p >= EXP + 0.03 ? ['Ahead', 'done'] : p >= EXP - 0.03 ? ['On pace', ''] : ['Behind', 'warn'];
+    const behind = goals.filter(g => status(g[2])[0] === 'Behind').length;
+    const scale = MON.map((m, i) => `<span data-s="${m[0]}" style="left:${MSTART[i] / 365 * 100}%;width:${(MSTART[i + 1] - MSTART[i]) / 365 * 100}%">${m}</span>`).join('');
+    const yline = h.panel('2026 goals', `${behind} of ${goals.length} behind`, `<div class="br-yl" style="--today:${(EXP * 100).toFixed(2)}%">
+      <div class="br-yl-row br-yl-head" aria-hidden="true"><span></span><span class="trk">${scale}<em class="num">Oct 20</em></span><span></span><span></span></div>
+      ${goals.map(([n, m, p, note]) => {
+        const [s, tone] = status(p);
+        return `<div class="br-yl-row" tabindex="0"${ai(`${n}\n${m}, ${Math.round(p * 100)}% of the goal with ${Math.round(EXP * 100)}% of the year gone. ${s}.${note ? ' ' + note + '.' : ''}`, 'metric')}>
+          <span class="n"><b>${n}</b><span>${note && s === 'Behind' ? note : m}</span></span>
+          <span class="trk"><i style="width:${(p * 100).toFixed(1)}%"></i></span>
+          <span class="v num">${Math.round(p * 100)}%</span><span class="st">${h.pill(s, tone)}</span></div>`;
+      }).join('')}
+    </div>`, { status: behind ? 'warn' : 'ok', foot: 'The white line is today. A bar that reaches it is on pace.' });
+
+    const months = [82, 95, 110, 121, 128, 118, 140, 156, 172, 90];
+    const marathon = h.panel('Marathon under 3:45', 'Dec 6', `<div class="br-mara">
+        ${h.stat('47 <small>days</small>', 'To race day', 'Week 12 of an 18-week block', 'lg')}
+        ${h.stat('3:41', 'Predicted finish', '4 min under goal, from Sunday’s 18', 'lg run')}
+        ${h.stat('18 <small>mi</small>', 'Longest run', 'Peak 20 mi on Oct 31', 'lg')}
+      </div>
+      <div class="br-months-l">Miles each month</div>
+      <div class="br-months" role="group" aria-label="Miles run each month in 2026, January to October so far">${months.map((v, i) =>
+        `<div class="${i === 9 ? 'now' : ''}" tabindex="0"${ai(`${MONTH[i]}\n${v} miles${i === 9 ? ' so far, through Oct 20' : ''}.`, 'metric')}><i style="height:${Math.round(v / 180 * 72)}px"></i><b class="num">${v}</b><span>${MON[i]}</span></div>`).join('')}
+        ${MON.slice(10).map(m => `<div class="future"><i></i><b></b><span>${m}</span></div>`).join('')}</div>`,
+      { status: 'run', ai: 'Marathon under 3:45\nDec 6, 47 days out. Predicted 3:41 from recent long runs. Longest run 18 mi; peak 20 mi on Oct 31.', kind: 'project' });
+
+    const intern = h.panel('Internships', 'Recruiter is searching', `
+      <div class="item" tabindex="0"${ai('Summer 2026 internship\nDone. Data analytics intern, June to August; started a 401(k) with $600.', 'job')}>
+        <div class="act"><span class="t">Summer 2026 internship</span>${h.pill('Done', 'done')}</div>
+        <div class="s">Data analytics intern, June to August.</div></div>
+      <div class="item" tabindex="0"${ai('Summer 2027 internship\n8 applications, 2 interviews and 1 offer, from Harbor & Pine, to answer by Nov 6. Recruiter is searching in Codex; Tailor tailors each resume.', 'job')}>
+        <div class="act"><span class="t">Summer 2027 internship</span>${h.pill('In progress', 'run')}</div>
+        <div class="br-funnel">${h.stat('8', 'Applied')}${h.stat('2', 'Interviews')}${h.stat('1', 'Offer')}</div>
+        <div class="s">Next: Lattice Pay round 2 on Thursday. Chris Novak at Kestrel Partners wants to talk.</div></div>`,
+      { status: 'run' });
+
+    const friends = [['Marcus', 'Marcus Lee', '1111101110'], ['Priya', 'Priya Shah', '1101111111'], ['Jordan', 'Jordan Ellis', '1001011000'], ['Sam', 'Sam Ortiz', '1111111111'], ['Taylor', 'Taylor Kim', '1111110111']];
+    const seen = friends.reduce((a, f) => a + f[2].split('').filter(c => c === '1').length, 0);
+    const matrix = h.panel('Every close friend, every month', `${seen} of 50 so far`, `<div class="br-mx">
+      <div class="br-mx-row br-mx-head" aria-hidden="true"><span></span>${MON.map(m => `<span data-s="${m[0]}">${m}</span>`).join('')}<span></span></div>
+      ${friends.map(([n, full, s]) => {
+        const c = s.split('').filter(x => x === '1').length;
+        const cells = MON.map((m, i) => i < 9 ? `<i class="${s[i] === '1' ? 'y' : ''}"></i>` : i === 9 ? `<i class="${s[i] === '1' ? 'y' : 'q'}"></i>` : '<i class="f"></i>').join('');
+        return `<div class="br-mx-row"${n === 'Marcus' ? ' id="br-mx-marcus"' : ''} tabindex="0"${ai(`${full}\nSeen in ${c} of 10 months this year.${s[9] === '1' ? '' : ' Not seen yet in October.'}`, 'person')}><span class="n">${n}</span>${cells}<span class="v num">${c}/10</span></div>`;
+      }).join('')}</div>`, { status: 'you', foot: `<span>Marcus and Jordan are still open for October. Marcus’s birthday Friday covers one.</span>${h.button('Plan Friday with Marcus', { variant: 'primary', size: 'sm', attrs: 'data-act="chat" data-anchor="#br-mx-marcus" data-q="Plan Friday with Marcus for his birthday"' })}`, cls: 'br-mx-panel' });
+
+    const hl = h.panel('Highlights so far', '', `<div class="br-hl">${[
+      ['Apr', 'Half marathon PR, 1:41:20', 'note'], ['Jun', 'Two years with Alex', 'note'], ['Aug', 'Finished the summer internship', 'job'],
+      ['Jul', 'Started building Helios', 'project'], ['Aug', 'VYCE / Solace: first capsule planned', 'project'], ['Oct', 'Longest run yet, 18 mi', 'note']
+    ].sort((a, b) => MON.indexOf(a[0]) - MON.indexOf(b[0])).map(([m, t, k]) => `<div class="ev" tabindex="0"${ai(`${t}\n${m} 2026.`, k)}><time>${m}</time><div class="t">${t}</div></div>`).join('')}</div>`, { status: 'none' });
+
+    return h.pageHead('2026 so far',
+      `Day ${DOY} of 365. Miles and savings are on pace; the Roth, the photography portfolio, reading and bedtime are behind.`,
+      h.button('Ask Helios to plan the rest of 2026', { variant: 'ai', icon: 'reticle', attrs: 'data-act="ask" data-q="Plan the rest of 2026 so I catch up on the goals that are behind"' })) +
+      yline + `<div class="br-pair wide">${marathon}${intern}</div>` + `<div class="br-pair wide">${matrix}${hl}</div>`;
+  }
+
+  /* ================= Archived days ================= */
+  const CLOSE16 = { label: 'Oct 16 close', rows: [['S&amp;P 500', '6,783.91', -0.21, 'sp500-16'], ['Nasdaq', '22,753.51', -0.34, 'nasdaq-16'], ['Dow', '48,034.09', 0.05, 'dow-16'], ['Gold', '$4,227.10<small>/oz</small>', 0.62, 'gold-16'], ['Your brokerage', '$18,229.60', -0.40, 'brk-16']] };
+  const DAYS = {
+    'day-1019': { title: 'Monday, October 19', prev: 'day-1018', next: 'today',
+      sub: 'Herald wrote this at 5:30 AM. A light Monday: a lecture, lab meeting at <span class="nw">3:00 PM</span> and an easy 4 miles. Reply to Dr. Reyes about figure 2 before lab meeting.',
+      say: 'Good morning, Daniel. It’s Monday, October 19.\n\nA light day: stochastic processes at 9:30, lab meeting at 3 in Lab 214, and a four-mile recovery run at 5:30. Dr. Reyes left comments on figure 2, so reply before lab meeting. Career fair registration closes tonight.\n\nMarkets dipped on Friday and your brokerage gave back 0.4 percent. Marcus’s birthday is Friday. Lights out by 11:15.',
+      world: [['Senate votes this week on funding through Dec 12', 'The House passed the stopgap on Friday. Leaders of both parties expect it to clear the Senate by Wednesday.',
+          'Federal research grants keep paying out, including the grant that funds Dr. Reyes’s lab.'],
+        ['Chip makers report earnings this week', 'Three of the largest report Tuesday through Thursday, after a soft Friday for tech stocks.',
+          'Your brokerage’s index funds lean on tech, so expect bigger swings than usual.']],
+      night: [['Reader', 'Research lab', 'picked 2 papers from 141 new abstracts'], ['Librarian', 'Helios HQ', 'filed 176 notes'], ['Recruiter', 'Career office', 'found 3 new internship postings']],
+      events: [[570, 75, 'Lecture: Stochastic processes', 'Hall 3'], [900, 60, 'Lab meeting', 'Lab 214'], [1050, 40, 'Recovery run, 4 mi', 'River loop']],
+      went: [['Replied to Dr. Reyes about figure 2 before lab meeting', 'Done', 'done'], ['Registered for Thursday’s career fair', 'Done', 'done'],
+        ['Recovery run, 4 mi at 9:18 a mile', 'Done', 'done'], ['In bed at 11:20 PM, 5 minutes late', 'Missed', 'warn'], ['Marcus’s birthday is Friday; nothing planned yet', 'Carried to today', 'need']],
+      mail: [['Dr. Ana Reyes', 'Figure 2 comments', 'Replied 8:40 AM'], ['Career Center', 'Fair registration closes tonight', 'Registered'], ['Etsy', '3 new orders', 'Queued to pack']],
+      markets: { ...CLOSE16, note: 'Friday was a soft day for tech; gold rose on rate-cut talk.' },
+      well: [['4 mi', 'Recovery run', '9:18 a mile', true], ['11:20 <small>PM</small>', 'In bed', 'Goal 11:15 PM', false], ['2.6 L', 'Water', 'Goal 3.5 L on a run day', false], ['152 g', 'Protein', 'Goal 160 g', false]] },
+    'day-1018': { title: 'Sunday, October 18', prev: 'day-1017', next: 'day-1019',
+      sub: 'Herald wrote this at 5:30 AM. Long run day: 18 easy miles at <span class="nw">8:00 AM</span>, brunch with Alex, then a call with Priya. Mom is waiting on Thanksgiving dates.',
+      say: 'Good morning, Daniel. It’s Sunday, October 18.\n\nLong run day: 18 easy miles on the Greenway trail at 8, about 2 hours 40. Take two gels and finish with fuel for brunch with Alex at 1. You have a call with Priya at 7 about her PhD applications.\n\nMom asked about Thanksgiving dates last night. Your Chase statement is ready: $1,284.17, due November 3. Lights out by 11:15.',
+      world: [['September inflation came in cooler than expected', 'Prices rose 0.2% for the month. Economists now see a rate cut at the Fed’s late-October meeting as likely.',
+          'A cut would lower savings rates. Your Ally HYSA at 4.10% APY would likely follow within weeks.'],
+        ['Gas prices fall for a fourth straight week', 'The national average is down about 9 cents since late September as demand eases after summer.',
+          'Your transport spending is running under plan this month.']],
+      night: [['Reader', 'Research lab', 'picked 4 papers from 97 new abstracts'], ['Librarian', 'Helios HQ', 'filed 152 notes'], ['Triage', 'Helios HQ', 'cleared 22 emails']],
+      events: [[480, 159, 'Long run, 18 mi', 'Greenway trail'], [780, 75, 'Brunch with Alex', 'Juniper Café'], [1140, 45, 'Call with Priya', 'Phone']],
+      went: [['18-mile long run in 2:38:46, your longest yet', 'Done', 'done'], ['Brunch with Alex', 'Done', 'done'], ['45-minute call with Priya about her PhD applications', 'Done', 'done'],
+        ['Mom’s Thanksgiving question', 'Snoozed to Tuesday', 'need'], ['Weekly review written', 'Done', 'done', 'week']],
+      mail: [['Mom', 'Thanksgiving dates?', 'Snoozed to Tuesday', 'need'], ['Chase', 'Statement ready: $1,284.17 due Nov 3', 'Reminder set for Nov 1']],
+      markets: { ...CLOSE16, label: 'Closed, Friday’s close', note: 'Markets were closed for the weekend.' },
+      well: [['18 mi', 'Long run', '8:49 a mile', true], ['11:25 <small>PM</small>', 'In bed', 'Goal 11:15 PM', false], ['3.6 L', 'Water', 'Goal 3.5 L on a run day', true], ['171 g', 'Protein', 'Goal 160 g', true]] },
+    'day-1017': { title: 'Saturday, October 17', prev: null, next: 'day-1018',
+      sub: 'Herald wrote this at 5:30 AM. An easy 5 miles, the farmers market with Alex, then 7 print shop orders to pack before bouldering with Taylor.',
+      say: 'Good morning, Daniel. It’s Saturday, October 17.\n\nAn easy five miles on the River loop at 7:30, then the farmers market with Alex at 10. Seven print shop orders are ready to pack at 1, and bouldering with Taylor is at 4.\n\nTaylor sent edits to the poster abstract. Tomorrow is your 18-mile long run, so get to bed early tonight.',
+      world: [['House passes stopgap funding through Dec 12', 'The bill passed with votes from both parties and now goes to the Senate next week.',
+          'Federal research grants keep paying out, including the grant that funds Dr. Reyes’s lab.'],
+        ['September retail sales beat forecasts', 'Sales rose 0.6%, led by online shopping, ahead of the holiday season.',
+          'Holiday orders for the print shop usually pick up in early November.']],
+      night: [['Reader', 'Research lab', 'picked 2 papers from 88 new abstracts'], ['Librarian', 'Helios HQ', 'filed 131 notes'], ['Recruiter', 'Career office', 'found 2 new internship postings']],
+      events: [[450, 45, 'Recovery run, 5 mi', 'River loop'], [600, 90, 'Farmers market with Alex', 'Main Street'], [780, 90, 'Pack 7 print shop orders', 'Home'], [960, 120, 'Bouldering with Taylor', 'Granite gym']],
+      went: [['Packed and shipped 7 print shop orders', 'Done', 'done'], ['Sent poster abstract edits to Taylor after bouldering', 'Done', 'done'],
+        ['In bed at 10:30 PM, early for Sunday’s long run', 'Done', 'done'], ['Chase statement flagged for Sunday', 'Carried over', 'need']],
+      mail: [['Etsy', '7 orders ready to ship', 'Shipped'], ['Taylor Kim', 'Poster abstract edits', 'Replied 5:50 PM']],
+      markets: { ...CLOSE16, label: 'Closed, Friday’s close', note: 'Markets were closed for the weekend.' },
+      well: [['5 mi', 'Recovery run', '9:40 a mile', true], ['10:30 <small>PM</small>', 'In bed', 'Goal 11:15 PM', true], ['2.2 L', 'Water', 'Goal 3.5 L on a run day', false], ['138 g', 'Protein', 'Goal 160 g', false]] }
+  };
+
+  function day(ctx) {
+    const d = DAYS[ctx.page];
+    const short = d.title.replace(/,.*/, '');
+    const events = d.events.map(([t, dur, title, place]) => ({ t, d: dur, title, meta: place, ai: `${title}\n${short} at ${h12(t)}, ${place}. Done.` }));
+    const nav = h.button('Previous day', { icon: 'chevron-left', attrs: d.prev ? `data-act="go" data-page="${d.prev}"` : 'disabled aria-disabled="true"' }) +
+      h.button(d.next === 'today' ? 'Today' : 'Next day', { icon: 'chevron-right', cls: 'br-next', attrs: `data-act="go" data-page="${d.next}"` });
+    const night = d.night.map(([n, w, did]) => `${agent(n, w)} ${did}`);
+    const cal = h.panel('Calendar', `${events.length} events`, ruler({ events }), { cls: 'br-day', status: 'off',
+      foot: `Overnight, ${night.slice(0, -1).join(', ')}, and ${night[night.length - 1]}.` });
+    const world = h.panel('Politics and world', `${d.world.length} stories`, d.world.map(news).join(''), { status: 'none' });
+    const went = h.panel('How it went', 'Written 11:40 PM', d.went.map(([t, s, tone, link]) =>
+      `<div class="item" tabindex="0"${ai(`${t}\n${short}: ${s}.`, 'note')}><div class="act"><span class="t">${t}</span>${link ? `<a class="pill done" href="#/briefing/${link}">${s}</a>` : h.pill(s, tone === 'done' ? 'done' : tone)}</div></div>`).join(''));
+    const mail = h.panel('Email that morning', `${d.mail.length} flagged`, d.mail.map(([f, s, o, tone = 'done']) =>
+      `<div class="item" tabindex="0"${ai(`Email from ${f}: ${s}\n${o}.`, 'email')}><div class="br-mail-top"><span class="br-from">${f}</span></div><div class="act"><span class="t">${s}</span>${h.pill(o, tone)}</div></div>`).join(''), { status: 'none' });
+    const markets = h.panel('Markets', d.markets.label, d.markets.rows.map(([n, v, dl, seed]) =>
+      mk(n, v, dl, seed, `${n.replace('&amp;', '&')}\n${v.replace(/<[^>]+>/g, '')}, ${dl >= 0 ? 'up' : 'down'} ${Math.abs(dl)}% at the Oct 16 close.`)).join(''),
+      { foot: d.markets.note });
+    const well = h.panel('Wellness', `${d.well.filter(w => w[3]).length} of ${d.well.length} goals met`, `<div class="br-goals">${d.well.map(([v, l, s, ok]) =>
+      `<div tabindex="0"${ai(`${l} on ${short}\n${v.replace(/<[^>]+>/g, '')}. ${s}. ${ok ? 'Met' : 'Missed'}.`, 'metric')}>${h.stat(v.replace(/ (mi|L|g)$/, ' <small>$1</small>'), `<span class="dot ${ok ? 'ok' : 'off'}" aria-hidden="true"></span>${l}`, s)}</div>`).join('')}</div>`);
+    return h.pageHead(d.title, d.sub, readBtn(d.say) + nav) + cal +
+      `<div class="br-grid"><div class="stack">${mail}${world}${went}</div><div class="stack">${well}${markets}</div></div>`;
+  }
+
+  /* ================= behaviour ================= */
+  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function mount(el) {
+    const onClick = (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b || !el.contains(b)) return;
+      const st = S(), act = b.dataset.act, item = b.closest('[data-ai]');
+      if (act === 'read') {
+        if (b.getAttribute('aria-pressed') === 'true') return;
+        const lab = b.querySelector('span');
+        b.setAttribute('aria-pressed', 'true'); lab.textContent = 'Reading aloud';
+        if (!H.panel.isOpen() && innerWidth > 1099) H.panel.open();
+        Promise.resolve(H.say(b.dataset.say, { context: 'Briefing: ' + document.querySelector('.page-head h1').textContent }))
+          .finally(() => { if (b.isConnected) { b.setAttribute('aria-pressed', 'false'); lab.textContent = 'Read it to me'; } });
+      } else if (act === 'draft') {
+        st.open = st.open === b.dataset.id ? null : b.dataset.id;
+        H.rerender();
+        const d = st.open && el.ownerDocument.getElementById('br-d-' + st.open);
+        if (d) d.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' });
+      } else if (act === 'send') {
+        const m = MAIL.find(x => x.id === b.dataset.id);
+        if (!m || !H.policy.execute('triage','send',{approved:true,detail:'Send reply to '+m.from},()=>{ st.sent[m.id] = '9:52 AM'; st.open = null; }).ok) return;
+        H.rerender();
+        H.toast(`Sent your reply to ${m.from}`, { action: { label: 'Undo', run: () => { delete st.sent[m.id]; H.rerender(); } } });
+      } else if (act === 'hand') {
+        st.handed = true; H.rerender();
+        H.toast('Handed to Tailor. Your resume will be ready by 3:00 PM.');
+      } else if (act === 'chat') {
+        H.openMiniChat({ anchor: (b.dataset.anchor && el.querySelector(b.dataset.anchor)) || item || b, question: b.dataset.q });
+      } else if (act === 'ask') {
+        H.panel.ask(b.dataset.q, { title: document.querySelector('.page-head h1').textContent, context: 'Briefing page' });
+      } else if (act === 'go') {
+        H.navigate('briefing', b.dataset.page);
+      }
+    };
+    const onChange = (e) => { const i = e.target.dataset && e.target.dataset.supp; if (i != null) S().supp[i] = e.target.checked; };
+    el.addEventListener('click', onClick);
+    el.addEventListener('change', onChange);
+  }
+
+  H.addViews('briefing', {
+    today: { render: today, mount },
+    week: { render: week, mount },
+    year: { render: year, mount },
+    'day-1019': { render: day, mount },
+    'day-1018': { render: day, mount },
+    'day-1017': { render: day, mount }
+  });
+})();
