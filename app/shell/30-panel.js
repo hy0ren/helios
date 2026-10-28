@@ -149,6 +149,145 @@
     return body;
   };
 
+  document.addEventListener('click', function (event) {
+    var link = event.target.closest('a[data-chat-source]');
+    if (!link) return;
+    event.preventDefault(); H.chat.readSource(link.getAttribute('href'), link.textContent);
+  });
+
+  /* One streaming transport and plain-text reply renderer for all three chat surfaces. */
+  H.chat = {
+    header: function (meta, forceLocal) {
+      var target = { 'local-general': 'Local general', 'local-coder': 'Local coder', claude: 'Claude', codex: 'Codex' }[meta.target] || meta.target || 'Helios';
+      return target + (forceLocal ? ' · stays on the Studio' : meta.reason ? ' · ' + meta.reason : '');
+    },
+    sources: function (sources) {
+      return (sources || []).map(function (source) {
+        var ref = String(source.ref || ''), label = esc(source.t || source.lib || ref), url;
+        try { url = new URL(ref, 'https://helios.invalid'); } catch (_) {}
+        var local = H.chat.sourcePath(ref);
+        if (local) return '<a href="' + esc(local) + '" data-chat-source="true">' + label + '</a> ';
+        return url && url.protocol === 'https:' && !url.username && !url.password && /^https:\/\//i.test(ref) ? '<a href="' + esc(url.href) + '" target="_blank" rel="noopener noreferrer">' + label + '</a> ' : '<span>' + label + '</span> ';
+      }).join('');
+    },
+    sourcePath: function (ref) {
+      if (typeof ref !== 'string' || !ref.startsWith('/kiwix/content/') || /[\\\x00-\x20]/.test(ref)) return null;
+      try { var url = new URL(ref, 'https://helios.invalid'); return url.origin === 'https://helios.invalid' && url.pathname.startsWith('/kiwix/content/') ? url.pathname + url.search + url.hash : null; } catch (_) { return null; }
+    },
+    readSource: function (ref, title) {
+      var path = H.chat.sourcePath(ref); if (!path) return;
+      document.querySelector('.chat-source-reader')?.remove();
+      var dialog = document.createElement('dialog'); dialog.className = 'chat-source-reader'; dialog.setAttribute('aria-label', 'Library source');
+      var bar = document.createElement('div'), heading = document.createElement('h2'), close = document.createElement('button'), frame = document.createElement('iframe');
+      heading.textContent = title || 'Library source'; close.textContent = 'Close'; close.type = 'button';
+      frame.title = heading.textContent; frame.setAttribute('sandbox', 'allow-same-origin'); frame.referrerPolicy = 'no-referrer'; frame.src = path;
+      close.addEventListener('click', function () { dialog.close(); }); dialog.addEventListener('close', function () { dialog.remove(); });
+      bar.append(heading, close); dialog.append(bar, frame); document.body.appendChild(dialog); dialog.showModal(); close.focus();
+    },
+    context: function (text, section) {
+      section = section || [H.current.section, H.current.page].join('/');
+      var local = /financial|wellness|social|romantic|people/i.test(section);
+      return { context: [], forceLocal: local, inlineContext: text ? [{ text: text, section: section, sensitivity: local ? 'local' : /mail|calendar|briefing|event/i.test(section) ? 'summary' : 'cloud' }] : [] };
+    },
+    notes: async function (query) {
+      if (H.live && query.trim().length >= 2) {
+        try {
+          var response = await fetch('/api/search?q=' + encodeURIComponent(query.trim()), { credentials: 'same-origin', cache: 'no-store', headers: H.auth.headers() });
+          if (!response.ok) throw new Error('Notes unavailable');
+          var data = await response.json();
+          return (data.notes || []).map(function (note) { return { id: note.path, title: note.title, provenance: { kind: 'vault', ref: note.path } }; });
+        } catch (_) { /* canonical notes remain available when search is offline */ }
+      }
+      return H.data.list('notes').filter(function (note) {
+        return note.provenance && /\.md$/i.test(note.provenance.ref) && String(note.title || note.id).toLowerCase().includes(query.toLowerCase());
+      }).slice(0, 8);
+    },
+    bindNotes: function (input, id, pick) {
+      var revision = 0;
+      function close() { if (openMenu && openMenu.anchor === input) closeMenu(); }
+      async function update() {
+        var current = ++revision, end = input.selectionStart, before = input.value.slice(0, end), match = before.match(/(?:^|\s)@([^\s@]*)$/);
+        close();
+        if (!match) return;
+        var notes = await H.chat.notes(match[1]);
+        if (current !== revision || !input.isConnected || input.value.slice(0, input.selectionStart) !== before || !notes.length) return;
+        var start = end - match[1].length - 1;
+        popMenu(input, notes.map(function (note) { return { label: note.title || note.id, sub: note.provenance.ref, note: note }; }), function (item) {
+          input.value = input.value.slice(0, start) + input.value.slice(end);
+          input.setSelectionRange(start, start);
+          pick({ title: item.label, ref: item.note.provenance.ref });
+          input.dispatchEvent(new Event('input', { bubbles: true })); input.focus();
+        });
+        openMenu.node.id = id; input.setAttribute('aria-controls', id); input.focus();
+      }
+      function key(event) {
+        if (!openMenu || openMenu.anchor !== input) return;
+        if (event.key === 'ArrowDown' || event.key === 'Enter') {
+          event.preventDefault();
+          var first = openMenu.node.querySelector('.menu-item');
+          if (event.key === 'Enter') first.click(); else first.focus();
+        } else if (event.key === 'Escape') { event.preventDefault(); ++revision; close(); }
+      }
+      input.addEventListener('input', update); input.addEventListener('keydown', key);
+      return function () { ++revision; close(); input.removeEventListener('input', update); input.removeEventListener('keydown', key); };
+    },
+    request: async function (body, receive, signal) {
+      var response = await fetch('/api/chat', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers()), body: JSON.stringify(body), signal: signal });
+      if (!response.ok) throw new Error((await response.json()).error || 'Chat request failed');
+      var reader = response.body.getReader(), decoder = new TextDecoder(), buffer = '', terminal = false;
+      function frame(raw) {
+        var event = '', data = [];
+        raw.split('\n').forEach(function (line) { if (line.startsWith('event:')) event = line.slice(6).trim(); else if (line.startsWith('data:')) data.push(line.slice(5).trimStart()); });
+        if (!data.length) return;
+        var payload = JSON.parse(data.join('\n'));
+        if (event === 'done' || event === 'error') terminal = true;
+        receive(event, payload);
+      }
+      try {
+        while (true) {
+          var chunk = await reader.read(); buffer += decoder.decode(chunk.value, { stream: !chunk.done });
+          buffer = buffer.replace(/\r\n/g, '\n');
+          var split;
+          while ((split = buffer.indexOf('\n\n')) >= 0) { frame(buffer.slice(0, split)); buffer = buffer.slice(split + 2); }
+          if (chunk.done) break;
+        }
+        if (!terminal) throw new Error('Reply ended before completion');
+      } finally { reader.releaseLock(); }
+    },
+    reply: async function (state, body, host, scroll) {
+      var node = document.createElement('div'); node.className = 'entry ai chat-reply';
+      var head = document.createElement('div'); head.className = 'who'; head.textContent = 'Helios · Working on it';
+      var text = document.createElement('p'); text.style.whiteSpace = 'pre-wrap';
+      var sources = document.createElement('div'); sources.className = 'chat-sources';
+      node.append(head, text, sources); host.appendChild(node);
+      async function run(local) {
+        if (state.busy) return;
+        state.busy = true; text.textContent = ''; sources.replaceChildren(); node.querySelector('button')?.remove();
+        var request = Object.assign({}, body, { chatId: state.chatId || body.chatId });
+        if (local) request.forceLocal = true;
+        var failed;
+        try {
+          await H.chat.request(request, function (event, data) {
+            if (event === 'meta') {
+              state.chatId = data.chatId;
+              head.textContent = H.chat.header(data, request.forceLocal);
+              sources.innerHTML = H.chat.sources(data.sources);
+            } else if (event === 'text') { text.textContent += data.t; }
+            else if (event === 'error') failed = data.message;
+            if (scroll) scroll();
+          });
+        } catch (error) { failed = error.message; }
+        finally { state.busy = false; }
+        if (failed) {
+          var error = document.createElement('span'); error.className = 'faint'; error.textContent = failed; sources.append(error);
+          var retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.textContent = 'Retry locally'; retry.onclick = function () { run(true); }; node.appendChild(retry);
+        }
+      }
+      await run(false);
+      return node;
+    }
+  };
+
   /* ---------- markup ---------- */
   var NOW = '9:52 AM'; /* the prototype's sample clock (Tuesday, October 20, 2026) */
   function token(name, nav, ai, kind, pid) {
@@ -267,7 +406,7 @@
         '<textarea id="hp-input" rows="2" placeholder="Ask Helios"></textarea>' +
         '<div class="comp-foot">' +
           '<button class="round-btn" type="button" id="hp-attach" aria-haspopup="menu" aria-label="Attach context" data-tip="Attach a file or this page">' + ic('plus') + '</button>' +
-          '<span class="spacer"></span>' +
+          '<button class="comp-chip" type="button" id="hp-force-local" aria-pressed="false">Force local</button><span class="spacer"></span>' +
           '<button class="comp-chip" type="button" id="hp-model" aria-haspopup="menu" aria-label="Model: Auto"><span>Auto</span>' + ic('chevron-down') + '</button>' +
           '<button class="comp-chip eff" type="button" id="hp-effort" aria-haspopup="menu" aria-label="Effort: Medium" data-tip="How hard Helios thinks">Medium</button>' +
           '<button class="round-btn mic" type="button" id="hp-mic" aria-pressed="false" aria-label="Talk to Helios" data-tip="Talk to Helios">' + ic('mic') + '</button>' +
@@ -288,16 +427,16 @@
     el.ctx = $('#hp-ctx');
     el.cm = $('#hp-cm');
     if (H.makeOrb) H.makeOrb($('.hp-orb .orb', panel), $('.hp-orb .bars', panel), { count: 1100 });
-    var today = newTab('Today', SEED, { activate: true });
-    newTab('Photography', seedPrint(), { status: 'need' });
-    var intern = newTab('Internships', seedIntern());
+    var today = newTab(H.live ? '' : 'Today', H.live ? null : SEED, { activate: true });
+    if (!H.live) newTab('Photography', seedPrint(), { status: 'need' });
+    var intern = !H.live && newTab('Internships', seedIntern());
     wire();
     dock();
     fab();
     grip();
     activate(today);
     /* Helios posts Recruiter's latest matches into the background tab: its dot runs arc, then turns ember */
-    setTimeout(function () { stream(INTERN_UPDATE, null, intern, true); }, reduced ? 0 : 1400);
+    if (!H.live) setTimeout(function () { stream(INTERN_UPDATE, null, intern, true); }, reduced ? 0 : 1400);
     if (innerWidth < 1100) H.panel.close({ instant: true });
   }
 
@@ -324,6 +463,7 @@
   function activate(t) {
     if (!t) return;
     var switching = active !== t;
+    if (switching && openMenu && openMenu.anchor === el.input) closeMenu();
     if (active && active !== t) {
       active.draft = el.input.value;
       active.scroll = active.thread.scrollTop;
@@ -501,6 +641,15 @@
 
   function reply(prompt, t) {
     t = t || active;
+    if (H.live) {
+      if (t.busy) return;
+      var context = t.ctx || {}, inline = H.chat.context(context.context || context.title || '', context.section);
+      if (context.ref) { inline.context = [context.ref]; inline.inlineContext = []; }
+      var request = Object.assign(inline, { text: prompt, choice: model, effort: effort, forceLocal: inline.forceLocal || $('#hp-force-local').getAttribute('aria-pressed') === 'true' });
+      pending++; setPill();
+      H.chat.reply(t, request, t.thread, function () { if (t === active) toBottom(t); setStatus(t); }).finally(function () { pending--; setPill(); setStatus(t); });
+      return;
+    }
     pending++;
     t.busy++;
     setPill(); setStatus(t);
@@ -519,6 +668,7 @@
   function send() {
     var text = el.input.value.trim();
     if (!text) { el.input.focus(); return; }
+    if (H.live && active.busy) return;
     addMe(text);
     el.input.value = '';
     active.draft = '';
@@ -529,6 +679,7 @@
 
   function setCtx(c, t) {
     t = t || active;
+    if (c && !c.section) c.section = [H.current.section, H.current.page].join('/');
     t.ctx = c && c.title ? c : null;
     if (t === active) renderCtx();
   }
@@ -644,15 +795,17 @@
   }
 
   function wire() {
+    if (H.live) H.chat.bindNotes(el.input, 'hp-note-picker', function (note) { setCtx(note); });
     el.input.addEventListener('input', function () { grow(); if (active) active.draft = el.input.value; });
     el.input.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+      if (!e.defaultPrevented && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     });
+    $('#hp-force-local').addEventListener('click', function () { this.setAttribute('aria-pressed', String(this.getAttribute('aria-pressed') !== 'true')); });
     $('#hp-send').addEventListener('click', send);
     $('#hp-new').addEventListener('click', newChat);
     $('#hp-hide').addEventListener('click', function () { H.panel.close(); });
     $('#hp-history').addEventListener('click', function () {
-      popMenu(this, RECENT.map(function (r) { return { label: r[0], id: r[1], icon: 'message' }; }), function (it) {
+      popMenu(this, (H.live ? H.data.list('chats').slice().sort(function(a,b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); }).slice(0,5).map(function(c) { return [c.title,c.id]; }) : RECENT).map(function (r) { return { label: r[0], id: r[1], icon: 'message' }; }), function (it) {
         if (H.navigate) H.navigate('chats', it.id);
       });
     });
@@ -703,7 +856,7 @@
     });
     /* quick commands send their prompt in the current tab */
     $('#hp-quick').addEventListener('click', function (e) {
-      var q = e.target.closest('[data-q]'); if (!q) return;
+      var q = e.target.closest('[data-q]'); if (!q || (H.live && active.busy)) return;
       addMe(q.getAttribute('data-q')); reply(q.getAttribute('data-q'));
     });
     el.model.addEventListener('click', function () {
@@ -715,10 +868,10 @@
     });
     $('#hp-attach').addEventListener('click', function () {
       var here = H.current && H.findPage ? H.findPage(H.current.section, H.current.page) : null;
-      var items = ATTACH.map(function (a) { return { label: a[0], sub: a[1], icon: a[2] }; });
+      var items = H.live ? H.data.list('notes').filter(function(n) { return n.provenance && /\.md$/i.test(n.provenance.ref); }).map(function(n) { return { label:n.title || n.id, ref:n.provenance.ref, icon:'note' }; }) : ATTACH.map(function (a) { return { label: a[0], sub: a[1], icon: a[2] }; });
       if (here) items.unshift({ label: 'This page: ' + here.node.label, sub: 'What you are looking at now', icon: 'note', page: here.node.label });
       popMenu(this, items, function (it) {
-        setCtx({ title: it.page || it.label, context: it.sub });
+        setCtx({ title: it.page || it.label, context: it.page && H.live ? $('#main-scroll').textContent : it.sub, ref: it.ref });
         el.input.focus();
       });
     });
@@ -866,9 +1019,9 @@
         t = tabs.filter(function (x) { return x.title === opts.title; })[0] ||
           newTab(opts.title, '<div class="day">About ' + esc(opts.title) + '</div>');
         activate(t);
-        setCtx({ title: opts.title, context: opts.context || '' }, t);
+        setCtx({ title: opts.title, context: opts.context || '', section: opts.section, ref: opts.ref }, t);
       }
-      if (question) { addMe(question, t); reply(question, t); }
+      if (question && !(H.live && t.busy)) { addMe(question, t); reply(question, t); }
       else if (el.input) el.input.focus();
       return t && t.id;
     },

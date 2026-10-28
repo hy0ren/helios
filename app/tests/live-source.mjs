@@ -25,7 +25,7 @@ const work = await mkdtemp(join(tmpdir(), 'helios-live-'));
 const vault = join(work, 'vault'), home = join(work, 'home');
 await mkdir(home);
 const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-const env = { ...process.env, HELIOS_VAULT: vault, HELIOS_PORT: String(port), HOME: home };
+const env = { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home };
 
 let brain;
 function startBrain() {
@@ -83,7 +83,10 @@ try {
 
   const TYPES = ['agents', 'mail', 'events', 'proposals', 'chats', 'jobs', 'knowledge', 'connectors', 'runs', 'people', 'tools', 'projects', 'training', 'accounts', 'cards', 'holdings', 'transactions', 'notifications', 'notes'];
   await page.waitForFunction(T => T.every(t => Helios.data.status(t).status === 'ready'), TYPES);
-  assert.equal(await page.evaluate(T => T.reduce((n, t) => n + Helios.data.stored(t).length, 0), TYPES), 0, 'empty vault: no fixture records in live mode');
+  assert.equal(await page.evaluate(T => T.reduce((n, t) => n + (t === 'knowledge' ? 0 : Helios.data.stored(t).length), 0), TYPES), 0, 'empty vault: no fixture records in live mode');
+  const libraries = await page.evaluate(() => Helios.data.stored('knowledge'));
+  assert.deepEqual(libraries.map(l => l.id), ['wikipedia', 'stackoverflow', 'wikimed', 'gutenberg', 'devdocs', 'papers', 'osm']);
+  assert.ok(libraries.every(l => l.name && l.status === 'not installed' && l.sizeGB === null && l.updated === null));
   assert.equal(await page.locator('.tb-sample').count(), 1, 'Sample data chip stays while any page renders built-in sample content');
   assert.ok(await page.evaluate(() => sessionStorage.length === 0 && /^[A-Za-z0-9_-]{43}$/.test(localStorage.getItem('helios.session'))), 'session header token kept in localStorage');
 
@@ -106,9 +109,13 @@ try {
   }
 
   // Pages that still render prototype literals carry a Sample badge; collection-driven ones don't.
+  // Today now reads Herald's notes; the archived sample days still render prototype content.
   await page.evaluate(() => Helios.navigate('briefing', 'today'));
+  await page.locator('#main-scroll', { hasText: "Herald hasn't written a briefing yet" }).waitFor();
+  assert.equal(await page.locator('#main-scroll .page-sample').count(), 0, 'Today is live');
+  await page.evaluate(() => Helios.navigate('briefing', 'day-1019'));
   await page.locator('#main-scroll .page-head h1 .page-sample', { hasText: 'Sample' }).waitFor();
-  assert.equal(await page.locator('.tb-sample').count(), 1, 'chip on the briefing page');
+  assert.equal(await page.locator('.tb-sample').count(), 1, 'chip on a sample briefing page');
   await page.evaluate(() => Helios.navigate('command', 'inbox'));
   await page.waitForFunction(() => Helios.current.page === 'inbox');
   assert.equal(await page.locator('#main-scroll .page-sample').count(), 0, 'no badge on a collection-driven page');

@@ -1,0 +1,3 @@
+import { tool } from './types.ts';
+export interface KnowledgeBroker { search(q:string,options?:{limit?:number}):Promise<{results:unknown[]}> }
+export function knowledgeTool(knowledge?:KnowledgeBroker){return tool('knowledge_search','read',{properties:{q:{type:'string'}},required:['q']},async(i)=>{if(i.q.length>2000)throw new Error('Query too long');},async(i,c)=>{if(!knowledge)throw new Error('Knowledge unavailable');const results=(await knowledge.search(i.q,{limit:20})).results.slice(0,20);await c.onSensitivity?.('cloud');return {ok:true,output:JSON.stringify(results),sources:results,sensitivity:'cloud'};});}

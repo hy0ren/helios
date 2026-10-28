@@ -140,6 +140,85 @@ One master set of skills, MCP servers and instruction files, synced to Claude Co
 - **Phone layout** (under 640px): a bottom tab bar (Command, Alerts, Agents, Chats, More), a compact title bar, the page list and Helios panel as sheets, and 44px touch targets. Command overview, Jobs, Agent status, Notifications and the Activity log are designed for the phone; other pages just fit. It installs as a home-screen web app.
 - **Data and permissions boundary:** pages read shared records rather than their own copies, so swapping mock data for the vault or the brain service doesn't change the UI (`build/DATA-CONTRACTS.md`, `build/models.d.ts`). Every agent action passes the permission check before it runs.
 
+### 5.10 The `helios` CLI (added Oct 26)
+An agentic harness in the terminal, working the way Claude Code does: Daniel types a task in a project folder, and Helios reads and edits files, runs commands, searches, and asks before anything risky, streaming every step. On top of that, it is an orchestrator: it can split work across subagents, each on the model that suits it, and save those setups as **teams**.
+- **One engine, two clients.** Sessions run inside the brain, so they keep going when the terminal closes and can be reattached (`helios attach`). The terminal UI and the app's chat panel are two views of the same sessions.
+- **Models (subscription-only, §3).** Helios runs its own tool loop on local models (the general and coder models, through their OpenAI-compatible servers). Claude and Codex can't be called as raw APIs, so when a session or subagent uses them, Helios drives a headless Claude Code or Codex session and shows its tool calls and permission prompts in Helios's own UI, as if they were Helios's. The router (§4) and sensitivity rules (§7b) choose and restrict the model exactly as for chat.
+- **Tools:** read, write, edit, glob, grep, bash, knowledge search, vault search, then (from Phase 5) the tool hub's skills and MCP servers, and `task` for subagents.
+- **Permissions, like Claude Code:** modes `default` (ask before edits and commands), `acceptEdits` and `plan` (read-only); allow and deny rules per project; access limited to the working folder plus folders Daniel adds. Outward actions (send, install, publish) still go through the permission engine and a Touch ID check (§7d); money is never possible.
+- **Teams (after Phase 5):** a team is an orchestrator model plus member roles, each with a model, tools and a review level, saved as a vault note. `helios run --team <name> "<task>"` uses one; Helios can propose a team from the task, its sensitivity, connectivity and how past jobs went, and Daniel edits or approves it. A team run can go to the background as a normal job (agents user, approvals on the phone, everything in the Activity log).
+- **Scripting:** `helios -p "<task>" --output json` for one-shot, non-interactive use.
+
+#### Look and feel
+The CLI is the flight deck in a terminal: the same restraint, the same two signal colors, and instrument-panel readouts instead of chat bubbles. It must look like the Helios app, not like a generic AI terminal tool.
+
+**Palette** (the app's tokens, 24-bit color, falling back to the nearest 256-color values):
+
+| Token | Hex | Used for |
+|---|---|---|
+| Ember | `#FF8A1F` | Helios itself, the core glyph, anything that needs Daniel (permission cards, approvals) |
+| Arc | `#3FA9FF` | Machines working: a running tool, a subagent in progress, live readouts |
+| Ink | `#EAF0F5` | Daniel's text and Helios's replies |
+| Ink 2 | `#93A1AE` | Tool lines, labels in the status strip |
+| Tick | `#3A4856` | Rails, rules, the context gauge's empty cells |
+| Go / Stop | `#3DDC97` / `#FF5C5C` | Passed and failed, used only on a status dot, never as a fill |
+
+The terminal's own background is kept (no painted panels). On a light terminal (detected from the terminal's reported background, or `--theme apollo`), the palette switches to the app's Apollo tokens. `NO_COLOR` and `--plain` drop all color and box drawing, leaving plain text that reads well in logs and screen readers.
+
+**The one memorable thing: the core.** A single braille-cell glyph beside Helios's replies stands in for the locked orb. It breathes slowly in ember while Helios is thinking (with a quiet "thinking on <model>" line before any text arrives), turns arc and steady while a tool runs, holds steady ember while a "Needs you" card waits, and rests in tick when idle. Everything else on screen stays still: no spinners, no animated banners, no color cycling.
+
+**Layout.** Content is left-aligned on one column, with a 7-character gutter for speaker and status marks so text lines up like an instrument panel. Tool steps hang off a hairline rail, with right-aligned readouts (line counts, match counts, elapsed time, `+48 −3`). The status strip at the bottom is a row of readouts, with a dim label and a bright value, separated by spacing, never by dots or pipes.
+
+```
+ ⣾ helios                                         ~/code/portfolio  main
+
+ you    add a booking form under the portfolio grid
+
+ ⣷      I'll add the form as its own component and post it to the existing
+        contact route.
+          read    src/components/PortfolioGrid.tsx                142 lines
+          search  "contact" in src/                                6 matches
+          edit    src/components/BookingForm.tsx                +48  new file
+          run     npm test                                     0:04  passed ●
+
+ ╭ Needs you ───────────────────────────────────────────────────────────╮
+ │ Run  npm install react-hook-form                                     │
+ │ Adds a dependency to package.json and package-lock.json.             │
+ │                                                                      │
+ │ y  allow once      a  always allow npm install      n  deny          │
+ ╰──────────────────────────────────────────────────────────────────────╯
+
+ ›
+
+ studio online    model local coder    edits ask first    context ▮▮▮▯▯▯▯▯ 31%
+```
+
+Teams show as a crew roster, one line per member, with live state and time on task:
+
+```
+ team  web-build                                      orchestrator  claude
+   builder    claude code    edit, run      light review    ● working   2:14
+   tester     local coder    run            no review       ○ waiting
+   reviewer   codex          read           full review     ○ queued
+```
+
+**Details that keep it quiet:**
+- Permission cards are the only boxed element on screen, in ember, so a request is never missed in a long transcript.
+- Diffs show line numbers, with added lines in Go and removed lines in Stop at reduced brightness; long diffs fold after 20 lines with "34 more lines".
+- Finished tool steps collapse to one line; the latest step stays expanded while it runs. Only commands carry a passed/failed dot; any failed step keeps its one-line reason. While a turn runs, the prompt shows "esc to interrupt" at its right edge.
+- `--plain` / `NO_COLOR` writes "helios" in the gutter instead of the glyph, so logs and screen readers read cleanly.
+- The wordmark shows once, on the first launch in a folder, as the app's angular HELIOS letters drawn in three rows of block characters; after that the header is one line.
+- Works at 80 columns: readouts drop from the right (time first, then counts) rather than wrapping.
+- Copy follows the app's voice: sentence case, plain verbs, errors that say what to do next ("The brain isn't running. Start it with `npm start` in the Helios folder.").
+
+#### What makes it useful day to day
+- **Project memory:** `HELIOS.md` in a project (plus any `AGENTS.md` / `CLAUDE.md` from the tool hub) is loaded into every session there; `/init` drafts one by reading the project.
+- **Context from anywhere in Helios:** `@file`, `@note:<vault note>` (subject to sensitivity), `@briefing`, `@project:<name>` pull Helios's own data into a coding session.
+- **Picks up where you left off:** sessions survive closing the terminal; `helios -c`, `--resume`, `attach`; the same session opens in the app's chat panel.
+- **Knows the subscription limits:** the status strip shows when Claude or Codex is near or at its cap and which model a turn actually ran on, and why.
+- **Tells you when it's done:** a long turn that finishes while the terminal isn't focused rings the terminal bell and posts a macOS notification (and a phone push for background team runs).
+- **Small conveniences:** `/copy` copies the last reply, Ctrl+R searches prompt history, `!<command>` runs a shell command yourself without the model.
+
 ## 6. Visual design (decided)
 
 - **Direction:** "Flight deck with a mild touch of Precision instrument." It looks like a modern spacecraft or glass cockpit: very dark, flat and high contrast, with confident type, rounded touch-size controls, and a clear status hierarchy (nominal / attention / action). The seasoning is fine technical line work: gauges, tick marks, telemetry.

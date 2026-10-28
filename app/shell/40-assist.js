@@ -48,7 +48,7 @@
     }
     const ctx = el.getAttribute('data-ai-context') || rest;
     const custom = (el.getAttribute('data-ai-actions') || '').split('|').map(s => s.trim()).filter(Boolean);
-    return { el, label, ctx, kind, custom, full: [desc || label, el.getAttribute('data-ai-context')].filter(Boolean).join('. ').replace(/\.\.\s/g, '. ') };
+    return { el, label, ctx, kind, custom, section: el.getAttribute('data-ai-section') || [H.current.section, H.current.page].join('/'), full: [desc || label, el.getAttribute('data-ai-context')].filter(Boolean).join('. ').replace(/\.\.\s/g, '. ') };
   }
   function firstName(label) {
     const w = label.split(/\s+/);
@@ -513,12 +513,16 @@
   async function ask(c, q) {
     q = (q || '').trim();
     if (!q || c.busy) return;
-    c.busy = true;
+    if (!H.live) c.busy = true;
     c.asked.push(q);
     c.body.querySelectorAll('.mc-suggest').forEach(n => n.remove());
     addMe(c, q);
     const comp = c.el.querySelector('.composer');
     comp.classList.add('thinking');
+    if (H.live) {
+      await H.chat.reply(c, Object.assign(H.chat.context(c.it.full || c.it.ctx || c.it.label, c.it.section), { text: q, choice: 'Auto', effort: 'Medium' }), c.body, () => scrollDown(c));
+      comp.classList.remove('thinking'); return;
+    }
     await wait(reduce() ? 0 : 480);
     let reply = null;
     try { reply = H.compose ? await Promise.resolve(H.compose(q, { title: c.it.label, context: c.it.ctx })) : null; } catch (err) { reply = null; }
@@ -560,7 +564,7 @@
         b.setAttribute('aria-label', c.pinned ? 'Unpin this chat' : 'Pin this chat');
       } else if (b.dataset.mc === 'panel') {
         const q = c.asked[c.asked.length - 1] || `Tell me about ${c.it.label}`;
-        if (H.panel && H.panel.ask) { H.panel.ask(q, { title: c.it.label, context: c.it.full }); closeChat(c); }
+        if (H.panel && H.panel.ask) { H.panel.ask(q, { title: c.it.label, context: c.it.full, section: c.it.section }); closeChat(c); }
         else toast('The Helios panel is still loading. Try again in a moment.');
       }
     });
@@ -698,6 +702,7 @@
     const a = o.anchor;
     const el = a instanceof Element ? a : null;
     const it = el && el.hasAttribute('data-ai') ? info(el) : { el, label: 'Helios', ctx: '', kind: '', custom: [] };
+    it.section = o.section || it.section || [H.current.section, H.current.page].join('/');
     if (o.title) it.label = o.title;
     if (o.context) it.ctx = o.context;
     if (o.kind) it.kind = o.kind;

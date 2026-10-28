@@ -8,14 +8,15 @@ import { Vault } from '../src/vault.ts';
 import { Index } from '../src/index-db.ts';
 import { watchVault } from '../src/watch.ts';
 
-const until = async (ok: () => boolean, ms = 4000) => {
+// fs events can lag well past a second on a busy machine; waiting longer only costs time when broken.
+const until = async (ok: () => boolean, ms = 15000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) if (ok()) return;
   assert.fail('timed out');
 };
 const note = (id: string, name: string) =>
   `---\nid: ${id}\ntype: person\ncreated: 2026-10-24T00:00:00Z\nupdated: 2026-10-24T00:00:00Z\nsource: {kind: user, ref: obsidian}\nsensitivity: local\nname: ${name}\n---\nbody`;
 
-test('vault edits reach the index: add, change, delete, ignore non-collection files', async () => {
+test('vault edits reach the index: add, change, delete, index unmapped notes too', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'watch-'));
   const v = new Vault(join(dir, 'Helios'));
   await v.ensureLayout();
@@ -28,15 +29,28 @@ test('vault edits reach the index: add, change, delete, ignore non-collection fi
     await writeFile(file, note('ana', 'Ana'));
     await until(() => (ix.list('people') as any[]).some((p) => p.name === 'Ana'));
     assert.ok(changed.includes('people'));
+    assert.equal(ix.search('Ana')[0].path, 'People/ana.md');
 
     await writeFile(file, note('ana', 'Ana Lima'));
     await until(() => (ix.list('people') as any[])[0]?.name === 'Ana Lima');
 
     await writeFile(await v.resolve('People/broken.md'), '---\n: : [\n---\n'); // half-written: ignored, no throw
-    await writeFile(await v.resolve('Briefings/Daily/x.md'), note('x', 'X')); // no collection for this folder
+    await writeFile(await v.resolve('Briefings/Daily/x.md'), note('x', 'X') + ' unmappedword'); // no collection for this folder
+    await until(() => ix.search('unmappedword').length === 1);
+    await writeFile(await v.resolve('Knowledge/no-id.md'), '---\ntitle: No id\n---\nwatchword');
+    await until(() => ix.search('watchword').length === 1);
+
+    await writeFile(await v.resolve('Pillars/Financial/private.md'), note('finance', 'Hidden body') + ' axolotl');
+    await until(() => ix.search('axolotl').length === 1);
+    await writeFile(await v.resolve('Pillars/Financial/private.md'), note('finance', 'Updated') + ' narwhal');
+    await until(() => ix.search('narwhal').length === 1);
+    assert.equal(ix.search('axolotl').length, 0);
+    await unlink(await v.resolve('Pillars/Financial/private.md'));
+    await until(() => ix.search('narwhal').length === 0);
 
     await unlink(file);
     await until(() => ix.list('people').length === 0);
+    assert.equal(ix.search('Ana').length, 0);
   } finally { w.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -79,7 +93,25 @@ test('events during the startup rebuild are held and replayed after it, so the r
     await writeFile(await v.resolve('People/ana.md'), note('ana', 'Ana'));
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(ix.list('people').length, 0, 'held while rebuilding');
+    assert.equal(ix.search('Ana').length, 0, 'FTS also held');
     done();
     await until(() => (ix.list('people') as any[])[0]?.name === 'Ana');
+    assert.equal(ix.search('Ana').length, 1);
   } finally { w.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('shared connector note keeps its FTS row when a connector record is removed', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'watch-connectors-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  const index = new Index(join(dir, 'index.db')), watcher = watchVault(vault, index, 10);
+  t.after(() => watcher.close());
+  const entry = (id: string) => ({ id, name: id, logo: id, what: '', pillars: [], tier: 'local', access: 'Read-only', every: '' });
+  const write = (connectors: any[]) => vault.write('System/Connectors.md', { id: 'connectors', type: 'connectors', sensitivity: 'local', source: { kind: 'vault', ref: 'test' }, title: 'Connector health', connectors }, 'sharedsearchword');
+  await write([entry('one'), entry('two')]); await until(() => index.list('connectors').length === 2);
+  assert.equal(index.search('sharedsearchword').length, 1);
+  await write([entry('two')]); await until(() => index.list('connectors').length === 1);
+  assert.equal(index.search('sharedsearchword').length, 1);
+  await unlink(await vault.resolve('System/Connectors.md')); await until(() => index.list('connectors').length === 0);
+  assert.equal(index.search('sharedsearchword').length, 0);
 });

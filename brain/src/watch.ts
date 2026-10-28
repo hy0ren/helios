@@ -9,25 +9,36 @@ import { COLLECTIONS } from './collections.ts';
 // arrive meanwhile are queued and replayed once it settles.
 export function watchVault(vault: Vault, index: Index, delayMs = 300, watchFn: typeof watch = watch, ready: Promise<unknown> = Promise.resolve()): { close(): void } {
   const timers = new Map<string, NodeJS.Timeout>();
-  const typeOf = (rel: string) => Object.entries(COLLECTIONS).find(([, c]) => c.folder && rel.startsWith(c.folder + sep))?.[0];
+  // Longest folder wins, so Calendar/Proposals is not mistaken for Calendar.
+  const typeOf = (rel: string) => Object.entries(COLLECTIONS).sort(([, a], [, b]) => (b.folder?.length ?? 0) - (a.folder?.length ?? 0)).find(([, c]) => c.file === rel || c.folder && rel.startsWith(c.folder + sep))?.[0];
 
-  async function sync(rel: string, type: string) {
+  async function sync(rel: string, type: string | undefined) {
     try {
       try {
-        const rec = COLLECTIONS[type].toRecord(await vault.read(rel)) as { id?: unknown };
-        if (typeof rec.id === 'string' && rec.id) index.upsert(type, rec);
+        const note = await vault.read(rel);
+        if (type) {
+          const collection = COLLECTIONS[type];
+          const records = (collection.toRecords ? collection.toRecords(note) : [collection.toRecord(note)]) as { id?: unknown }[];
+          if (collection.file) for (const old of index.list(type) as { id: string }[]) {
+            if (!records.some(r => r.id === old.id)) index.remove(type, old.id);
+          }
+          for (const rec of records) if (typeof rec.id === 'string' && rec.id) index.upsert(type, rec);
+        }
+        index.upsertNote(note);
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return; // half-written or invalid: the next save retries
-        const gone = (index.list(type) as { id: string; provenance?: { ref?: string } }[]).find((r) => r.provenance?.ref === rel);
-        if (gone) index.remove(type, gone.id);
+        index.removeNote(rel);
+        if (!type) return;
+        const gone = (index.list(type) as { id: string; provenance?: { ref?: string } }[]).filter((r) => r.provenance?.ref === rel);
+        for (const record of gone) index.remove(type, record.id);
       }
     } catch (e) { console.error('helios: vault watch sync failed', rel, e); }
   }
 
   const w = watchFn(vault.root, { recursive: true }, (_ev, name) => {
     const rel = name?.toString();
-    const type = rel?.endsWith('.md') && typeOf(rel);
-    if (!rel || !type) return;
+    const type = rel ? typeOf(rel) : undefined;
+    if (!rel || !rel.toLowerCase().endsWith('.md')) return;
     clearTimeout(timers.get(rel));
     timers.set(rel, setTimeout(() => { timers.delete(rel); void ready.then(() => sync(rel, type), () => sync(rel, type)); }, delayMs));
   });

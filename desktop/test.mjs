@@ -27,7 +27,7 @@ const origin = 'helios://app', socket = join(work, 'b.sock'); // short path: mac
 let brain, app;
 const at = (u) => { const x = new URL(String(u)); return x.protocol + '//' + x.host; }; // helios: is non-special, so URL.origin is 'null'
 const startBrain = () => {
-  brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env: { ...process.env, HELIOS_VAULT: vault, HELIOS_PORT: String(port), HOME: home, HELIOS_SOCKET: socket }, stdio: ['ignore', 'pipe', 'pipe'] });
+  brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env: { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_SOCKET: socket }, stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((ok, bad) => { brain.stdout.on('data', d => /listening/.test(d) && ok()); brain.once('exit', c => bad(new Error('brain exited ' + c))); });
 };
 try {

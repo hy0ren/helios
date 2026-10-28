@@ -12,6 +12,13 @@
 | 6 | [Everything else](2026-10-24-phase-6-pillars-projects-city.md) | Agent city on real agents, Hermes Agent, Professional, Financial, Wellness pillars, Projects | Every rail section runs on real data |
 | 7 | [Voice](2026-10-24-phase-7-voice.md) | Local speech-to-text, text-to-speech, "Helios" wake word, through the orb | A spoken back-and-forth works at the desk and on the phone |
 
+**Two tracks share one brain.** Phases 1–7 build the brain plus the app (the Electron window on the Mac and the phone web app). The `helios` CLI is a separate track with its own two parts, building a third client on the same brain, so each part waits for the brain pieces it needs:
+
+| CLI part | Plan | Delivers | Can start after |
+|---|---|---|---|
+| A | [CLI harness](2026-10-26-cli-harness.md) | `helios` in the terminal: a Claude Code-style agent (read, edit, run, search, permission prompts) on local models, Claude or Codex; sessions survive closing the terminal | Phase 2 (router, local models, chat) |
+| B | [CLI harness](2026-10-26-cli-harness.md) | Subagents, saved teams, team proposals, background team runs, hub skills and MCP servers, Touch ID for outward actions | Phase 5 (agents user, jobs, approvals, tool hub) |
+
 Phases run in order. Each one leaves Helios usable. Agents can't touch anything real until phase 5, when approvals and permissions exist.
 
 ## Before each phase (decisions from spec §8 / §10)

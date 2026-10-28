@@ -1,4 +1,4 @@
-import { appendFile, readFile, mkdir } from 'node:fs/promises';
+import { appendFile, readFile, mkdir, readdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Vault } from './vault.ts';
@@ -11,6 +11,8 @@ export interface HeliosEvent {
   agent?: string; action?: Action; tool?: string;
   outcome?: 'run'|'done'|'fail'|'need'|'cancel'|'pause';
   title: string; detail?: string; steps?: [string, string][]; touched?: string[]; link?: [string, string];
+  jobId?: string; schedule?: string; occurrence?: string; scheduledAt?: string;
+  connectorTransition?: string; // durable deduplication key for connector sign-in transitions
   ids?: string[]; // notify.read: ids of the notify events marked read
   tone?: 'need'|'done'|'warn'|'info';
   source?: 'agent'|'job'|'connector'|'system'; by?: string; // notify: who it came from
@@ -47,6 +49,17 @@ export class EventLog {
     const out: HeliosEvent[] = [];
     for (const l of raw.split('\n')) { if (!l) continue; try { out.push(JSON.parse(l)); } catch { /* skip corrupt */ } }
     return out;
+  }
+
+  // Durable scheduler replay reads the source log, independent of the index cache.
+  async all(): Promise<HeliosEvent[]> {
+    await this.#chain;
+    const names = await readdir(await this.#vault.resolve('System/Log')).catch((e) => {
+      if (e.code === 'ENOENT') return [];
+      throw e;
+    });
+    const days = names.filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).sort();
+    return (await Promise.all(days.map(n => this.day(n.slice(0, -6))))).flat();
   }
 
   on(fn: (e: HeliosEvent) => void): void { this.#listeners.push(fn); }

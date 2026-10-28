@@ -9,11 +9,11 @@ import { Vault } from '../src/vault.ts';
 import { EventLog } from '../src/log.ts';
 import { Index } from '../src/index-db.ts';
 import { createPolicy } from '../src/policy.ts';
-import { startServer } from '../src/server.ts';
+import { startServer, type Deps } from '../src/server.ts';
 import { Authenticator, Client } from './helpers/authenticator.ts';
 
 let cookie = '', session = '';
-const setup = async () => {
+const setup = async (connectors?: Deps['connectors']) => {
   const dir = await mkdtemp(join(tmpdir(), 'srv-'));
   const vault = new Vault(join(dir, 'Helios'));
   await vault.ensureLayout();
@@ -23,7 +23,7 @@ const setup = async () => {
   await (await import('node:fs/promises')).mkdir(appDir);
   await writeFile(join(appDir, 'index.html'), '<html>hi</html>');
   const config = { vault: dir, root: join(dir, 'Helios'), port: 0, dataDir: dir, owner: '', hosts: [] };
-  const srv = await startServer({ config, vault, log, index, policy: createPolicy(log), appDir, probe: async () => true, version: '1.2.3' });
+  const srv = await startServer({ config, vault, log, index, policy: createPolicy(log), appDir, probe: async () => true, version: '1.2.3', connectors });
   // R3: every /api route needs a session; sign in once with a software passkey.
   const mac = new Client(srv.url, `localhost:${new URL(srv.url).port}`);
   const passkey = new Authenticator();
@@ -165,5 +165,78 @@ test('session needs cookie AND matching X-Helios-Session; /api/stream is cookie-
     assert.equal(await st(h(mine.cookie, other.session)), 401, 'header from another session');
     assert.equal(await st(h(mine.cookie, mine.session)), 200, 'cookie + header');
     assert.equal(await st(h(mine.cookie), '/api/stream', 'HEAD'), 200, 'stream with cookie only');
+  } finally { await srv.close(); }
+});
+
+test('Kiwix navigation accepts session cookie alone and confines upstream content', async t => {
+  const { createServer } = await import('node:http');
+  let seen: any;
+  const upstream = createServer((req, res) => {
+    seen = req;
+    if (req.url === '/script') return res.writeHead(200, { 'content-type': 'text/javascript' }).end('parent.hacked=true');
+    if (req.url === '/css') return res.writeHead(200, { 'content-type': 'text/css' }).end('@import "/skin/base.css"; a{background:url(/skin/icon.png)}');
+    if (req.url === '/foreign') return res.writeHead(302, { location: 'https://evil.example/' }).end();
+    if (req.url === '/redirect') return res.writeHead(302, { location: '/content/book/Next' }).end();
+    res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'bad=1' }).end('<script>parent.hacked=true</script><a href="/content/book/Next?x=1&amp;y=2">Next</a><img src="/skin/icon.png"><a href="/api/chats">Bad</a>');
+  });
+  await new Promise<void>(r => upstream.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise<void>(r => { upstream.close(() => r()); upstream.closeAllConnections(); }));
+  const f = await setup(); t.after(() => f.srv.close());
+  // Reuse the temp fixture but create a second brain with a fixed-target fetch transport seam.
+  const srv = await startServer({ config: { vault: f.dir, root: join(f.dir, 'Helios'), port: 0, dataDir: f.dir, owner: '', hosts: [] }, vault: new Vault(join(f.dir, 'Helios')), log: f.log, index: f.index, policy: createPolicy(f.log), appDir: f.appDir,
+    kiwixFetch: (url, opts) => { const u = new URL(String(url)); assert.equal(u.origin, 'http://127.0.0.1:4110'); return fetch(`http://127.0.0.1:${(upstream.address() as any).port}${u.pathname}${u.search}`, opts); } });
+  t.after(() => srv.close());
+  const client = new Client(srv.url, `localhost:${new URL(srv.url).port}`);
+  assert.equal((await client.get('/kiwix/content/book/Article')).status, 401);
+  await client.login(f.passkey); client.session = '';
+  assert.equal((await client.get('/api/chats')).status, 401);
+  const result = await client.get('/kiwix/content/book/Article');
+  assert.equal(result.status, 200); assert.match(result.body, /href="\/kiwix\/content\/book\/Next\?x=1&amp;y=2"/); assert.match(result.body, /src="\/kiwix\/skin\/icon.png"/);
+  assert.match(result.body, /href="\/kiwix\/api\/chats"/); assert.equal(seen.headers.cookie, undefined); assert.equal(seen.headers['x-helios-session'], undefined); assert.equal(result.setCookie.length, 0);
+  const response = await fetch(srv.url + '/kiwix/content/book/Article', { headers: { cookie: client.cookie } });
+  assert.match(response.headers.get('content-security-policy')!, /sandbox allow-same-origin;.*script-src 'none'/);
+  assert.equal((await client.get('/kiwix/foreign')).status, 502);
+  assert.equal((await client.get('/kiwix/script')).status, 502);
+  const css = await client.get('/kiwix/css'); assert.match(css.body, /@import "\/kiwix\/skin\/base.css"/); assert.match(css.body, /url\("\/kiwix\/skin\/icon.png"\)/);
+  assert.equal((await client.post('/kiwix/content/book/Article')).status, 405);
+  assert.equal((await client.get('/kiwix/content/book/Article', { host: 'evil.example' })).status, 421);
+  const redirect = await fetch(srv.url + '/kiwix/redirect', { headers: { cookie: client.cookie }, redirect: 'manual' });
+  assert.equal(redirect.headers.get('location'), '/kiwix/content/book/Next');
+  assert.equal((await client.req('HEAD', '/kiwix/content/book/Article')).body, '');
+});
+
+
+test('connector routes retain session/header/origin guards and safe methods/statuses', async () => {
+  let syncs = 0, closed = 0, fail = false;
+  const connectors = { records: () => [{ id: 'one', name: 'One' }] as any, sync: async () => { syncs++; if (fail) throw Error('RAW TOKEN'); }, close: async () => { closed++; } };
+  const { srv } = await setup(connectors);
+  const headers = { cookie, 'x-helios-session': session, origin: srv.url };
+  try {
+    assert.equal((await fetch(srv.url + '/api/connectors')).status, 401);
+    assert.equal((await fetch(srv.url + '/api/connectors', { headers: { cookie } })).status, 401);
+    assert.deepEqual(await (await fetch(srv.url + '/api/connectors', { headers })).json(), [{ id: 'one', name: 'One' }]);
+    for (const route of ['/api/connectors', '/api/connectors/one/sync']) {
+      assert.equal((await fetch(srv.url + route, { method: 'POST', headers: { ...headers, origin: 'http://evil.example' } })).status, 403);
+      assert.equal((await fetch(srv.url + route, { method: 'POST', headers: { origin: srv.url } })).status, 401);
+    }
+    assert.equal(syncs, 0);
+    assert.equal((await fetch(srv.url + '/api/connectors/one/sync', { headers })).status, 405);
+    assert.equal((await fetch(srv.url + '/api/connectors', { method: 'POST', headers })).status, 405);
+    assert.equal((await fetch(srv.url + '/api/connectors/missing/sync', { method: 'POST', headers })).status, 404);
+    assert.equal((await fetch(srv.url + '/api/connectors/one/sync', { method: 'POST', headers })).status, 200);
+    fail = true;
+    const failed = await fetch(srv.url + '/api/connectors/one/sync', { method: 'POST', headers });
+    assert.equal(failed.status, 409); assert.deepEqual(await failed.json(), { error: 'Connector sync failed' });
+    assert.equal(syncs, 2);
+  } finally { await srv.close(); }
+  assert.equal(closed, 1);
+});
+
+test('connector routes return unavailable without an optional registry', async () => {
+  const { srv } = await setup();
+  try {
+    const headers = { cookie, 'x-helios-session': session, origin: srv.url };
+    assert.equal((await fetch(srv.url + '/api/connectors', { headers })).status, 503);
+    assert.equal((await fetch(srv.url + '/api/connectors/one/sync', { method: 'POST', headers })).status, 503);
   } finally { await srv.close(); }
 });

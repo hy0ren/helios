@@ -47,6 +47,15 @@
   const realApp = (what) => H.toast(what);
   const andList = (a) => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a.join('');
   const signIn = (c) => `Opens ${esc(c.name)} sign-in in the real app`;
+  /* Live: Google accounts (Gmail, Calendar) sign in through Google's own page; banks through Plaid Link. */
+  const GOOGLE = ['gmail', 'gcal'], PLAID = ['plaid', 'bank', 'banks'];
+  async function connect(id, name) {
+    if (GOOGLE.includes(id)) {
+      try { const { url } = await H.call('GET', '/api/google/connect'); window.open(url, '_blank', 'noopener'); H.toast('Finish signing in with Google in the window that opened.'); }
+      catch (err) { H.toast(`Couldn't start Google sign-in: ${err.message}`); }
+    } else if (PLAID.includes(id) || /bank|plaid/i.test(name || '')) H.plaidLink();
+    else H.toast(`Linking ${name || 'this account'} comes in a later version of Helios.`);
+  }
   /* "Garmin Connect needs you to sign in again", or the count when more than one does */
   const needSay = () => needs().length === 1 ? `${esc(needs()[0].name)} needs you to sign in again` : `${needs().length} accounts need you to sign in again`;
   /* next token expiry: the soonest dated expiry on a token (skips expired rows and subscription renewals).
@@ -99,7 +108,10 @@
       const b = e.target.closest('[data-cn]');
       if (!b) return;
       const act = b.dataset.cn;
-      if (act === 'reconnect') realApp(signIn(LINKED.find(c => c.id === b.dataset.id) || needs()[0]));
+      if (H.live && (act === 'reconnect' || act === 'link' || act === 'add')) {
+        const c = LINKED.find(x => x.id === b.dataset.id) || (act === 'reconnect' ? needs()[0] : null) || RECS.find(r => r.id === b.dataset.id);
+        connect(b.dataset.id || (c && c.id), c && c.name);
+      } else if (act === 'reconnect') realApp(signIn(LINKED.find(c => c.id === b.dataset.id) || needs()[0]));
       else if (act === 'link' || act === 'add') realApp('Opens setup in the real app');
       else if (act === 'later') realApp(`Reminder set: link ${PENDING.name} when VYCE / Solace launches`);
       else if (act === 'test') testAll();
@@ -108,6 +120,16 @@
   function testAll() {
     if (S.testing) return;
     S.testing = true; H.rerender();
+    if (H.live) {
+      /* A real sync of each linked account; the brain records health and any sign-in need. */
+      Promise.allSettled(LINKED.map(c => H.call('POST', `/api/connectors/${c.id}/sync`, {}))).then(results => {
+        S.testing = false; S.tested = true;
+        if (H.current.section === 'connectors') H.rerender();
+        const failed = results.filter(r => r.status === 'rejected').length;
+        H.toast(`Tested ${LINKED.length} connections: ${LINKED.length - failed} passed${failed ? `, ${failed} need attention` : ''}`);
+      });
+      return;
+    }
     const done = () => {
       S.testing = false; S.tested = true;
       if (H.current.section === 'connectors') H.rerender();
@@ -175,6 +197,7 @@
     mount(el) { mount(el); el.addEventListener('click', (e) => { if (e.target.closest('[data-nav]')) H.navigate('connectors', 'recommended'); }); }
   });
 
+  linked.live = health.live = true;   /* both read the brain's real connector records when live */
   H.addViews('connectors', Object.assign({ linked, health, recommended },
     Object.fromEntries(Object.keys(PILLARS).map(p => ['pillar-' + p, pillarView(p)]))));
 })();

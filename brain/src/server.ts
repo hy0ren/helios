@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { chmod, lstat, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { connect } from 'node:net';
@@ -6,18 +7,41 @@ import type { AddressInfo } from 'node:net';
 import type { Config } from './config.ts';
 import type { Vault } from './vault.ts';
 import type { EventLog } from './log.ts';
+import { proxyKiwix } from './kiwix.ts';
+import { validateChatRequest, type ChatService } from './chat.ts';
+import type { Knowledge } from './knowledge.ts';
+import type { ModelManager } from './models.ts';
+import type { Caps } from './caps.ts';
 import type { Index } from './index-db.ts';
 import type { createPolicy } from './policy.ts';
 import { createHealth, realProbe, type Probe } from './health.ts';
 import { createAuth, HttpError, type Auth } from './auth.ts';
+import { harnessHttp } from './harness/http.ts';
+import { CalendarError, type Gcal } from './connectors/gcal.ts';
+import { PlaidError } from './connectors/plaid.ts';
+import type { Harness } from './harness/session.ts';
+import type { ConnectorRegistry } from './connectors/base.ts';
+import { MailError, type Gmail } from './connectors/gmail.ts';
+import { OAuthError, type GoogleOAuth } from './google/oauth.ts';
 
 export interface Deps {
   config: Config; vault: Vault; log: EventLog; index: Index;
   policy: ReturnType<typeof createPolicy>; appDir: string;
+  models?: Pick<ModelManager, 'status' | 'load' | 'unload' | 'close'>;
+  chat?: ChatService;
+  harness?: Harness;
+  gcal?: Gcal;
+  plaid?: { linkToken(): Promise<string>; exchange(publicToken: unknown): Promise<{ itemId: string }>; transactions(): object[] };
+  google?: GoogleOAuth;
+  gmail?: Gmail;
+  connectors?: Pick<ConnectorRegistry, 'records' | 'sync' | 'close'>;
+  caps?: Pick<Caps, 'snapshot'>;
+  kiwixFetch?: typeof fetch;
+  knowledge?: Pick<Knowledge, 'registry' | 'search' | 'update'>;
   probe?: Probe; heartbeatMs?: number; version?: string; now?: () => number;
 }
 
-const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'";
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com/link/v2/stable/link-initialize.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' https://cdn.plaid.com; frame-ancestors 'none'";
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
@@ -64,9 +88,139 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     res.writeHead(200, { 'content-type': type, ...(type.startsWith('text/html') ? { 'content-security-policy': CSP } : {}) }).end(data);
   }
 
+  async function body(req: IncomingMessage, limit = 64 * 1024): Promise<unknown> {
+    let size = 0; const chunks: Buffer[] = [];
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) { size += chunk.length; if (size > limit) { req.resume(); throw new HttpError(413, 'Request too large'); } chunks.push(chunk); }
+    try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'Invalid request'); }
+  }
+
   // Single dispatch point for /api/* (behind the session guard below).
   async function api(path: string, req: IncomingMessage, res: ServerResponse) {
+    if (path === '/api/google/connect') {
+      res.setHeader('cache-control', 'no-store');
+      res.setHeader('referrer-policy', 'no-referrer');
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.google) return json(res, 503, { error: 'Google OAuth unavailable' });
+      return json(res, 200, { url: await deps.google.connect(String(req.headers['x-helios-session'] ?? 'desktop')) });
+    }
+    const mailSend = /^\/api\/mail\/(mail-[a-f0-9]{64})\/send$/.exec(path);
+    if (mailSend) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.gmail) return json(res, 503, { error: 'Mail unavailable' });
+      await auth.requireStepUp(req);
+      let input: any, size = 0; const chunks: Buffer[] = [];
+      try {
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) { size += chunk.length; if (size > 4096) { req.resume(); return json(res, 413, { error: 'Request too large' }); } chunks.push(chunk); }
+        input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => k !== 'version') || typeof input.version !== 'string') throw new Error();
+      } catch { return json(res, 400, { error: 'Invalid send request' }); }
+      const result = await deps.gmail.send(mailSend[1], input.version, async detail => ({ id: randomUUID(), agent: 'triage', action: 'send', detail, at: new Date(deps.now?.() ?? Date.now()).toISOString(), by: 'passkey' }));
+      return json(res, 200, result);
+    }
+    if (path.startsWith('/api/harness/')) return harnessHttp(deps.harness, path, req, res);
+    const event = /^\/api\/events(?:\/(ev-[0-9a-f]{32}))?$/.exec(path);
+    if (event && req.method !== 'GET') {
+      if (!deps.gcal) return json(res, 503, { error: 'Calendar unavailable' });
+      const [, id] = event;
+      if (req.method === 'POST' && !id) return json(res, 201, await deps.gcal.create(await body(req)));
+      if (req.method === 'PATCH' && id) return json(res, 200, await deps.gcal.update(id, await body(req)));
+      if (req.method === 'DELETE' && id) { await deps.gcal.remove(id); return json(res, 200, { ok: true }); }
+      return json(res, 405, { error: 'Method not allowed' });
+    }
+    if (path === '/api/plaid/link-token' || path === '/api/plaid/exchange') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.plaid) return json(res, 503, { error: 'Plaid unavailable' });
+      if (path === '/api/plaid/link-token') return json(res, 200, { linkToken: await deps.plaid.linkToken() });
+      const input = await body(req, 4096) as any;
+      if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'publicToken')) return json(res, 400, { error: 'Invalid request' });
+      const result = await deps.plaid.exchange(input.publicToken); send('accounts'); return json(res, 200, result);
+    }
+    if (path === '/api/transactions' && deps.plaid && req.method === 'GET') return json(res, 200, deps.plaid.transactions());
+    const approveProposal = /^\/api\/proposals\/([A-Za-z0-9-]{1,80})\/approve$/.exec(path);
+    if (approveProposal) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.gcal) return json(res, 503, { error: 'Calendar unavailable' });
+      await auth.requireStepUp(req);
+      return json(res, 200, await deps.gcal.approve(approveProposal[1], async (detail, agent) => ({ id: randomUUID(), agent, action: 'calendar.write', detail, at: new Date(deps.now?.() ?? Date.now()).toISOString(), by: 'passkey' })));
+    }
+    if (path === '/api/connectors') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.connectors) return json(res, 503, { error: 'Connectors unavailable' });
+      return json(res, 200, deps.connectors.records());
+    }
+    const connectorSync = /^\/api\/connectors\/([a-z0-9-]+)\/sync$/.exec(path);
+    if (connectorSync) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.connectors) return json(res, 503, { error: 'Connectors unavailable' });
+      if (!deps.connectors.records().some(c => c.id === connectorSync[1])) return json(res, 404, { error: 'Unknown connector' });
+      try { await deps.connectors.sync(connectorSync[1]); return json(res, 200, deps.connectors.records()); }
+      catch { return json(res, 409, { error: 'Connector sync failed' }); }
+    }
+    const knowledgeUpdate = /^\/api\/knowledge\/([^/]+)\/update$/.exec(path);
+    if (knowledgeUpdate) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.knowledge) return json(res, 503, { error: 'Knowledge unavailable' });
+      if (!(await deps.knowledge.registry()).some(l => l.id === knowledgeUpdate[1])) return json(res, 404, { error: 'Unknown library' });
+      try { await deps.knowledge.update(knowledgeUpdate[1]); send('knowledge'); return json(res, 200, await deps.knowledge.registry()); }
+      catch { return json(res, 409, { error: 'Library update failed' }); }
+    }
+    if (path === '/api/chat') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.chat) return json(res, 503, { error: 'Chat unavailable' });
+      let input;
+      try {
+        let size = 0; const chunks: Buffer[] = [];
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          size += chunk.length;
+          if (size > 1024 * 1024) { req.resume(); return json(res, 413, { error: 'Chat request too large' }); }
+          chunks.push(chunk);
+        }
+        input = validateChatRequest(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch { return json(res, 400, { error: 'Invalid chat request' }); }
+      const controller = new AbortController(); const abort = () => controller.abort();
+      res.on('close', abort);
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      try {
+        for await (const event of deps.chat.stream(input, controller.signal)) {
+          if (!res.destroyed) res.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);
+        }
+      } catch { if (!res.destroyed) res.write('event: error\ndata: {"message":"Chat unavailable","retryLocal":false}\n\n'); }
+      finally { res.removeListener('close', abort); res.end(); }
+      return;
+    }
+    const modelAction = /^\/api\/models\/([^/]+)\/(load|unload)$/.exec(path);
+    if (modelAction) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.models) return json(res, 503, { error: 'Models unavailable' });
+      if (!deps.models.status().some(m => m.id === modelAction[1])) return json(res, 404, { error: 'Unknown model' });
+      try {
+        await deps.models[modelAction[2] as 'load' | 'unload'](modelAction[1]);
+        return json(res, 200, deps.models.status());
+      } catch (e) { return json(res, 409, { error: (e as Error).message }); }
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
+    if (path === '/api/search') {
+      const q = new URL(req.url!, 'http://x').searchParams.get('q') ?? '';
+      if (q.length > 2000) return json(res, 400, { error: 'Query too long' });
+      if (q.trim().length < 2) return json(res, 200, { notes: [], knowledge: [] });
+      const notes = index.search(q);
+      let knowledge: unknown[] = [];
+      try { knowledge = (await deps.knowledge?.search(q, { limit: 8 }))?.results.slice(0, 8) ?? []; }
+      catch { /* available vault results survive an unavailable public library */ }
+      return json(res, 200, { notes, knowledge });
+    }
+    if (path === '/api/knowledge') {
+      if (!deps.knowledge) return json(res, 503, { error: 'Knowledge unavailable' });
+      const params = new URL(req.url!, 'http://x').searchParams;
+      if (!params.has('q')) return json(res, 200, await deps.knowledge.registry());
+      if ((params.get('q') ?? '').length > 2000) return json(res, 400, { error: 'Query too long' });
+      return json(res, 200, await deps.knowledge.search(params.get('q') ?? '', { libs: params.has('libs') ? params.get('libs')!.split(',') : undefined, limit: Number(params.get('limit') ?? 10) }));
+    }
+    if (path === '/api/caps') {
+      if (!deps.caps) return json(res, 503, { error: 'Caps unavailable' });
+      return json(res, 200, deps.caps.snapshot());
+    }
+    if (path === '/api/models') return json(res, 200, deps.models?.status() ?? []);
     if (path === '/api/stream') {
       if (req.method === 'HEAD') return res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }).end();
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
@@ -77,6 +231,12 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return;
     }
     if (path === '/api/health') return json(res, 200, await health());
+    // Herald's briefings and reviews, newest first, for the Briefings pages.
+    const folder = path === '/api/notes' ? new URL(req.url!, 'http://x').searchParams.get('folder') : null;
+    if (folder !== null) {
+      if (!/^Briefings\/(Daily|Weekly|Yearly)$/.test(folder)) return json(res, 400, { error: 'Unknown folder' });
+      return json(res, 200, (await deps.vault.list(folder)).reverse().slice(0, 30).map(n => ({ ...n.fm, path: n.path, body: n.body })));
+    }
     const m = /^\/api\/([^/]+)$/.exec(path);
     if (m) {
       try { return json(res, 200, index.list(m[1])); }
@@ -93,11 +253,27 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!local) auth.checkOwner(req);
       if (!req.url?.startsWith('/')) return json(res, 400, { error: 'Bad request' });
       const path = new URL(req.url ?? '/', 'http://x').pathname;
+      if (path === '/oauth/google/callback') {
+        res.setHeader('cache-control', 'no-store');
+        res.setHeader('referrer-policy', 'no-referrer');
+        if (local || !deps.google) return json(res, 404, { error: 'Not found' });
+        if (req.headers.host !== new URL(deps.google.redirectUri).host) return json(res, 421, { error: 'Misdirected request' });
+        if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+        if ((req.url?.length ?? 0) > 20_000) return json(res, 400, { error: 'Invalid Google callback' });
+        await deps.google.callback(new URL(req.url!, 'http://x').searchParams);
+        return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end('Google connected. You can close this window and return to Helios.');
+      }
       const isApi = path.startsWith('/api/');
-      if (req.method === 'POST' && isApi) { if (!local) auth.checkOrigin(req); }
+      // PATCH and DELETE exist only for Daniel's calendar edits, under the same Origin check as POST.
+      if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE'))) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
+      if (path.startsWith('/kiwix/')) {
+        if (!local) await auth.requireSession(req, false);
+        return await proxyKiwix(req, res, deps.kiwixFetch);
+      }
       if (!isApi) return await serveStatic(path, res);
       if (local) {
+        if (/^\/api\/mail\/[^/]+\/send$/.test(path) || /^\/api\/proposals\/[^/]+\/approve$/.test(path)) return json(res, 403, { error: 'Passkey step-up required in browser' });
         if (path === '/api/auth/session') return json(res, 200, { signedIn: true, local: true });
         if (path.startsWith('/api/auth/')) return json(res, 404, { error: 'Not found' }); // passkeys are for network clients
         return await api(path, req, res);
@@ -107,8 +283,9 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       auth.refreshCookie(req, res);
       await api(path, req, res);
     } catch (err) {
+      if (err instanceof MailError || err instanceof OAuthError || err instanceof CalendarError || err instanceof PlaidError) { if (!res.headersSent) json(res, err.status, { error: err.message }); else res.end(); return; }
       if (err instanceof HttpError) { if (!res.headersSent) json(res, err.status, { error: err.message }); else res.end(); return; }
-      console.error('helios: request failed', req.method, req.url, err);
+      console.error('helios: request failed', req.method, req.url?.split('?')[0], 'Internal error');
       if (!res.headersSent) json(res, 500, { error: 'Internal error' }); else res.end();
     }
   };
@@ -130,6 +307,6 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   return {
     url: `http://127.0.0.1:${port}`,
     auth,
-    close: async () => { for (const c of clients) c.end(); await Promise.all(servers.map(closeOne)); },
+    close: async () => { deps.google?.close(); for (const c of clients) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), deps.harness?.close()]); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
   };
 }

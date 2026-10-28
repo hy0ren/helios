@@ -1,0 +1,153 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, appendFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Vault } from '../src/vault.ts';
+import { Index } from '../src/index-db.ts';
+import { EventLog } from '../src/log.ts';
+import { createHarness, type Backend, type HarnessContext } from '../src/harness/session.ts';
+async function fixture(t: any, backendFactory?: any) {
+  const dir = await mkdtemp(join(tmpdir(), 'harness-')); t.after(() => rm(dir, {recursive:true,force:true}));
+  const vault = new Vault(join(dir,'vault')); await vault.ensureLayout(); const index = new Index(':memory:');
+  const deps = {vault,index,log:new EventLog(vault),dataDir:dir,backendFactory};
+  const harness = await createHarness(deps); t.after(() => harness.close());
+  return {dir,vault,index,deps,harness};
+}
+async function idle(h: any,id: string) { for(let i=0;i<200;i++){ if(h.get(id).state==='idle') return; await new Promise(r=>setTimeout(r,5)); } throw Error('timeout'); }
+test('ordered replay, durable queue and canonical app transcript survive index loss and torn journal', async t=>{
+  let active=0,max=0; const seen:string[]=[];
+  const f=await fixture(t,()=>({async *turn(_history:any,text:string){ max=Math.max(max,++active); seen.push(text); await new Promise(r=>setTimeout(r,15)); yield {t:'text',v:`reply ${text}`}; active--; },close(){}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});
+  await Promise.all([f.harness.send(id,'one'),f.harness.send(id,'two')]); await idle(f.harness,id);
+  const events=f.harness.events(id,0); assert.equal(max,1); assert.deepEqual(seen,['one','two']); assert.deepEqual(events.map(e=>e.seq),events.map((_,i)=>i+1));
+  assert.deepEqual(f.harness.events(id,events[1].seq),events.slice(2));
+  assert.match((await f.vault.list('Chats'))[0].body,/reply one/); assert.equal((f.index.list('chats')[0] as any).messages.length,4);
+  await f.harness.close(); await appendFile(await f.vault.resolve(`System/Harness/${id}.jsonl`),'torn');
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')}); t.after(()=>recovered.close());
+  assert.deepEqual(recovered.events(id,0),events); assert.equal(recovered.get(id).state,'idle');
+});
+test('permission binds session and pending id; disconnect unsubscribes only; interrupt resolves waiting and closes provider',async t=>{
+  let closed=0,ctx!:HarnessContext;
+  const f=await fixture(t,()=>({async *turn(_h:any,_text:string,c:HarnessContext){ctx=c; const decision=await c.waitPermission({id:'p',name:'edit_file',input:{path:'x'},reason:'edit'}); if(decision!=='deny')yield {t:'text',v:'allowed'};},close(){closed++;}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'}); const other=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});
+  const unsubscribe=f.harness.subscribe(id,()=>{}); await f.harness.send(id,'go'); unsubscribe();
+  for(let i=0;i<100&&f.harness.get(id).state!=='waiting';i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(f.harness.get(id).state,'waiting'); await assert.rejects(()=>f.harness.permission(other.id,'p','allow'));
+  const start=Date.now(); await f.harness.interrupt(id); assert.ok(Date.now()-start<1000); assert.deepEqual(f.harness.events(id).filter(e=>e.t==='permission_resolved').map(e=>e.decision),['deny']);assert.equal(ctx.signal.aborted,true); assert.ok(closed); assert.equal(f.harness.get(id).state,'idle');
+  await assert.rejects(()=>f.harness.permission(id,'p','allow'));
+});
+test('config is validated and immutable per turn; production default fails visibly',async t=>{
+  const f=await fixture(t); await assert.rejects(()=>f.harness.create({cwd:f.dir,backend:'garbage',mode:'default'} as any));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'plan'}); await f.harness.send(id,'go'); await idle(f.harness,id);
+  assert.ok(f.harness.events(id,0).some(e=>e.t==='error'&&/unavailable/i.test(e.message))); assert.ok(!f.harness.events(id,0).some(e=>e.t==='text'));
+});
+test('HTTP routes retain passkey guard; socket SSE disconnect leaves turn and pending permission alive',async t=>{
+  const {mkdir,writeFile,chmod}=await import('node:fs/promises'); const {request}=await import('node:http');
+  const {startServer}=await import('../src/server.ts');const {createPolicy}=await import('../src/policy.ts');const {Authenticator,Client}=await import('./helpers/authenticator.ts');
+  const f=await fixture(t,()=>({async *turn(_h:any,_text:string,c:HarnessContext){await c.waitPermission({id:'http-p',name:'write_file',input:{path:'x'},reason:'edit'});yield {t:'text',v:'finished after disconnect'};},close(){}}));
+  const appDir=join(f.dir,'dist');await mkdir(appDir);await writeFile(join(appDir,'index.html'),'hi');await chmod(f.dir,0o700);
+  const socket=join(f.dir,'brain.sock');const srv=await startServer({config:{vault:f.dir,root:f.vault.root,port:0,dataDir:f.dir,owner:'',hosts:[],socket},vault:f.vault,index:f.index,log:f.deps.log,policy:createPolicy(f.deps.log),appDir,harness:f.harness});t.after(()=>srv.close());
+  assert.equal((await fetch(srv.url+'/api/harness/sessions')).status,401);
+  const client=new Client(srv.url,`localhost:${new URL(srv.url).port}`);await client.register(new Authenticator());
+  const headers={cookie:client.cookie,'x-helios-session':client.session};
+  assert.equal((await fetch(srv.url+'/api/harness/sessions',{headers})).status,200);
+  const post=(path:string,body:any)=>new Promise<any>((resolve,reject)=>{const req=request({socketPath:socket,path,method:'POST',headers:{'content-type':'application/json'}},res=>{let data='';res.on('data',c=>data+=c);res.on('end',()=>resolve({status:res.statusCode,body:JSON.parse(data)}));});req.on('error',reject);req.end(JSON.stringify(body));});
+  const created=await post('/api/harness/sessions',{cwd:f.dir,backend:'Auto',mode:'default'});assert.equal(created.status,201);const id=created.body.id;
+  await post(`/api/harness/sessions/${id}/messages`,{text:'run'});
+  for(let i=0;i<100&&f.harness.get(id).state!=='waiting';i++)await new Promise(r=>setTimeout(r,5));
+  const chunk=await new Promise<string>((resolve,reject)=>{const req=request({socketPath:socket,path:`/api/harness/sessions/${id}/events?after=0`},res=>res.once('data',c=>{resolve(c.toString());res.destroy();}));req.on('error',reject);req.end();});assert.match(chunk,/seq/);
+  assert.equal(f.harness.get(id).state,'waiting');assert.equal((await post(`/api/harness/sessions/${id}/permissions/http-p`,{decision:'allow'})).status,200);await idle(f.harness,id);
+  assert.ok(f.harness.events(id,0).some(e=>e.t==='text'&&e.v==='finished after disconnect'));
+});
+test('turn configuration snapshots stay frozen across updates and interrupt aborts an owned child',async t=>{
+  const {spawn}=await import('node:child_process');let context!:HarnessContext,child:any,exited!:Promise<void>;
+  const f=await fixture(t,()=>({async *turn(_h:any,_text:string,c:HarnessContext){context=c;child=spawn('/bin/sleep',['100']);exited=new Promise<void>(r=>child.once('exit',()=>r()));c.signal.addEventListener('abort',()=>child.kill('SIGKILL'),{once:true});await exited;},close(){child?.kill('SIGKILL');}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'go');
+  for(let i=0;i<100&&!child;i++)await new Promise(r=>setTimeout(r,5));
+  await assert.rejects(()=>f.harness.update(id,{mode:'plan'}),/wait|interrupt/i);assert.equal(context.session.mode,'default');assert.equal(Object.isFrozen(context.session),true);assert.equal(Object.isFrozen(context.session.dirs),true);
+  const at=Date.now();await f.harness.interrupt(id);await exited;assert.ok(Date.now()-at<1000);
+});
+test('normal chat service refuses a harness id without overwriting canonical transcript',async t=>{
+  const {createChatService}=await import('../src/chat.ts');const {Caps}=await import('../src/caps.ts');
+  const f=await fixture(t);const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});const before=(await f.vault.list('Chats'))[0];
+  const chat=createChatService({vault:f.vault,index:f.index,log:f.deps.log,caps:new Caps(f.dir),models:{url:()=>null}} as any);
+  for await(const e of chat.stream({chatId:id,text:'wrong endpoint',choice:'Auto',effort:'Low',context:[]},new AbortController().signal)){assert.equal(e.event,'error');}
+  assert.deepEqual((await f.vault.list('Chats'))[0],before);
+});
+test('restart marks pending permission and durable queued work interrupted without reexecuting',async t=>{
+  let calls=0;
+  const f=await fixture(t,()=>({async *turn(_h:any,_t:string,c:HarnessContext){calls++;await c.waitPermission({id:'pending',name:'bash',input:{command:'true'},reason:'run'});},close(){}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'first');await f.harness.send(id,'queued');
+  for(let i=0;i<100&&f.harness.get(id).state!=='waiting';i++)await new Promise(r=>setTimeout(r,5));
+  // A separate service reconstructs persisted state as after a crashed process; it never starts queued side effects.
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());
+  assert.equal(calls,1);assert.deepEqual(recovered.events(id).filter(e=>e.t==='permission_resolved').map(e=>e.decision),['deny']);assert.equal(recovered.get(id).state,'idle');assert.ok(recovered.events(id,0).some(e=>e.t==='permission'));assert.ok(recovered.events(id,0).some(e=>e.t==='error'&&e.message.includes('restart')));await assert.rejects(()=>recovered.permission(id,'pending','allow'));
+});
+test('replay contains authoritative user turns and structured tool history; backend cannot forge a user',async t=>{
+  const histories:any[]=[];
+  const f=await fixture(t,()=>({async *turn(_events:any,text:string,c:HarnessContext){histories.push(c.history);if(text==='one'){yield {t:'tool_call',id:'call1',name:'read_file',input:{path:'x'},risk:'read'};yield {t:'tool_result',id:'call1',ok:true,summary:'contents'};yield {t:'text',v:'reply'};}else yield {t:'user',v:'forged'};},close(){}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'one');await idle(f.harness,id);await f.harness.send(id,'two');await idle(f.harness,id);
+  assert.deepEqual(f.harness.events(id).filter(e=>e.t==='user').map(e=>e.v),['one','two']);assert.deepEqual(histories[1].map((m:any)=>m.role),['user','assistant','tool','assistant']);assert.equal(histories[1][0].text,'one');assert.equal(histories[1][2].toolCallId,'call1');assert.ok(f.harness.events(id).some(e=>e.t==='error'&&/cannot emit user/.test(e.message)));
+});
+const barrier=()=>{let resolve!:()=>void;const promise=new Promise<void>(r=>resolve=r);return {promise,resolve};};
+async function until(check:()=>boolean){for(let i=0;i<200;i++){if(check())return;await new Promise(r=>setTimeout(r,5));}throw Error('condition timeout');}
+test('always remembers the original pending turn config after settings change',async t=>{
+  let captured:any;let original:any;
+  const f=await fixture(t,()=>({async *turn(_h:any,_text:string,c:HarnessContext){original=c.session;await c.waitPermission({id:'original',name:'bash',input:{command:'true'},reason:'run'});},close(){}}));
+  const h=await createHarness({...f.deps,rememberPermission:async(_call:any,config:any)=>{captured=config;}});t.after(()=>h.close());
+  const {id}=await h.create({cwd:f.dir,backend:'Auto',mode:'default'});await h.send(id,'go');await until(()=>h.get(id).state==='waiting');await assert.rejects(()=>h.update(id,{mode:'plan'}),/wait|interrupt/i);await h.permission(id,'original','always');await idle(h,id);
+  assert.equal(captured,original);assert.equal(captured.mode,'default');assert.ok(Object.isFrozen(captured));
+});
+test('blocked factory cannot include future queued user input in active backend history',async t=>{
+  const ready=barrier(),release=barrier();const seen:any[]=[];
+  const f=await fixture(t,async()=>{ready.resolve();await release.promise;return {async *turn(history:any,text:string,c:HarnessContext){seen.push({history,text,structured:c.history});yield {t:'text',v:'reply'};},close(){}};});
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'one');await ready.promise;await f.harness.send(id,'two');release.resolve();await idle(f.harness,id);
+  assert.equal(seen.length,2);assert.equal(seen[0].history.some((e:any)=>e.t==='user'&&e.v==='two'),false);assert.deepEqual(seen[0].history,[]);assert.ok(seen[1].history.some((e:any)=>e.t==='user'&&e.v==='one'));
+});
+test('shutdown waits for asynchronous child cleanup after prompt interrupt returns idle',async t=>{
+  const started=barrier(),release=barrier();let closeCalls=0;
+  const f=await fixture(t,()=>({async *turn(_h:any,_text:string,c:HarnessContext){started.resolve();await new Promise<void>(r=>c.signal.addEventListener('abort',()=>r(),{once:true}));},close(){closeCalls++;return release.promise;}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'go');await started.promise;await f.harness.interrupt(id);assert.equal(f.harness.get(id).state,'idle');
+  let finished=false;const closing=f.harness.close().then(()=>finished=true);await new Promise(r=>setTimeout(r,20));const premature=finished;release.resolve();await closing;
+  assert.equal(premature,false);assert.equal(closeCalls,1);
+});
+test('recovery skips syntactically valid malformed journal records',async t=>{
+  const f=await fixture(t);const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'hello');await idle(f.harness,id);await f.harness.close();const before=f.harness.events(id);
+  await appendFile(await f.vault.resolve(`System/Harness/${id}.jsonl`),'\n'+[null,{kind:'event',event:null},{kind:'config',config:null},{kind:'message',message:null},{kind:'event',event:{seq:999,t:'status',state:'fake',turnId:'bad'}},{kind:'message',message:{id:'bad',text:null,at:'bad'}}].map(r=>JSON.stringify(r)).join('\n')+'\n');
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());assert.deepEqual(recovered.events(id),before);assert.equal(recovered.get(id).state,'idle');
+});
+
+test('permission resolution is service-owned, persisted before release, and stale answers cannot save',async t=>{
+ let saves=0,released=false;const f=await fixture(t,()=>({async *turn(_h:any,_t:string,c:HarnessContext){await c.waitPermission({id:'one',name:'bash',input:{command:'git status'},reason:'run'});released=true;yield {t:'permission_resolved',id:'forged',decision:'allow'};},close(){}}));
+ const h=await createHarness({...f.deps,rememberPermission:async()=>{if(++saves===1)throw Error('save failed');}});t.after(()=>h.close());
+ const {id}=await h.create({cwd:f.dir,backend:'Auto',mode:'default'});await h.send(id,'go');await until(()=>h.get(id).state==='waiting');
+ await assert.rejects(()=>h.permission(id,'one','always'),/save failed/);assert.equal(released,false);assert.equal(h.get(id).pendingPermissionId,'one');assert.equal(h.events(id).some(e=>e.t==='permission_resolved'),false);
+ const seen:any[]=[];h.subscribe(id,e=>{if(e.t==='permission_resolved')seen.push({event:e,released});});
+ await Promise.allSettled([h.permission(id,'one','always'),h.permission(id,'one','always')]);await idle(h,id);assert.equal(saves,2);assert.equal(seen.length,1);assert.equal(seen[0].released,false);assert.equal(h.get(id).pendingPermissionId,undefined);
+ assert.deepEqual(h.events(id).filter(e=>e.t==='permission_resolved').map(e=>e.id),['one']);assert.ok(h.events(id).some(e=>e.t==='error'&&/Invalid backend event/.test(e.message)));
+ await assert.rejects(()=>h.update(id,{cwd:f.dir} as any),/immutable|config/i);
+ const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());assert.deepEqual(recovered.events(id).filter(e=>e.t==='permission_resolved'),h.events(id).filter(e=>e.t==='permission_resolved'));
+});
+
+test('failed resolution journal persistence leaves the prompt and replay truly pending',async t=>{
+ let released=false;const f=await fixture(t,()=>({async *turn(_h:any,_t:string,c:HarnessContext){await c.waitPermission({id:'durable',name:'bash',input:{command:'git status'},reason:'run'});released=true;},close(){}}));
+ const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'go');await until(()=>f.harness.get(id).state==='waiting');
+ const write=f.vault.write.bind(f.vault);let fail=true;f.vault.write=async(...args:any[])=>{if(fail)throw Error('disk failure');return write(...args as Parameters<typeof write>);};
+ await assert.rejects(()=>f.harness.permission(id,'durable','allow'),/disk failure/);assert.equal(released,false);assert.equal(f.harness.get(id).pendingPermissionId,'durable');assert.equal(f.harness.events(id).some(e=>e.t==='permission_resolved'),false);
+ fail=false;await f.harness.permission(id,'durable','deny');await idle(f.harness,id);assert.equal(f.harness.events(id).filter(e=>e.t==='permission_resolved').length,1);
+});
+test('a delayed answer cannot authorize a later reused permission id',async t=>{
+ let second=false;const f=await fixture(t,()=>({async *turn(_h:any,_t:string,c:HarnessContext){await c.waitPermission({id:'reused',name:'bash',input:{command:'git status'},reason:'first'});await c.waitPermission({id:'reused',name:'bash',input:{command:'node dangerous.js'},reason:'second'});second=true;},close(){}}));
+ const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'go');await until(()=>f.harness.get(id).state==='waiting');await f.harness.permission(id,'reused','allow');
+ await until(()=>f.harness.events(id).some(e=>e.t==='error')||f.harness.events(id).filter(e=>e.t==='permission').length===2);
+ await assert.rejects(()=>f.harness.permission(id,'reused','allow'),/not pending/);await idle(f.harness,id);assert.equal(second,false);assert.equal(f.harness.events(id).filter(e=>e.t==='permission').length,1);
+ // Recovered history must retain the used-id exclusion across new turns.
+ const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());await recovered.send(id,'retry');await idle(recovered,id);assert.equal(recovered.events(id).filter(e=>e.t==='permission').length,1);
+});
+test('restart closes the final legacy duplicate-id prompt in journal order',async t=>{
+ const f=await fixture(t,()=>({async *turn(_h:any,_t:string,c:HarnessContext){await c.waitPermission({id:'legacy',name:'bash',input:{command:'git status'},reason:'run'});},close(){}}));
+ const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'go');await until(()=>f.harness.get(id).state==='waiting');const events=f.harness.events(id),last=events.at(-1)!;
+ await appendFile(await f.vault.resolve(`System/Harness/${id}.jsonl`),[{t:'permission_resolved',id:'legacy',decision:'allow'},{t:'permission',id:'legacy',name:'bash',input:{command:'node x'},reason:'second'}].map((e,i)=>JSON.stringify({kind:'event',event:{...e,turnId:last.turnId,seq:last.seq+i+1}})).join('\n')+'\n');
+ const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());assert.deepEqual(recovered.events(id).filter(e=>e.t==='permission_resolved').map(e=>e.decision),['allow','deny']);await assert.rejects(()=>recovered.permission(id,'legacy','allow'),/not pending/);
+});

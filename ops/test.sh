@@ -8,6 +8,16 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 for f in install.sh backup.sh test.sh; do bash -n "$f" || fail "syntax $f"; done
 if command -v shellcheck >/dev/null; then shellcheck install.sh backup.sh test.sh || fail shellcheck; else echo "skip shellcheck"; fi
 
+mkdir -p "$T/home"
+HOME="$T/home" bash install.sh --print "$T/render" >/dev/null || fail "install.sh --print isolated HOME"
+[ ! -e "$T/home/.local" ] || fail "print must not install CLI"
+[ ! -e "$T/home/Library" ] || fail "print must not change system directories"
+bash -n ../cli/bin/helios || fail "CLI shim syntax"
+[ -x ../cli/bin/helios ] || fail "CLI shim executable"
+grep -qF '/opt/homebrew/opt/node@24/bin/node' ../cli/bin/helios || fail "CLI Node24"
+# Match the literal installation command, without expanding its variables.
+# shellcheck disable=SC2016
+grep -qF 'ln -sfn "$REPO/cli/bin/helios" "$HOME/.local/bin/helios"' install.sh || fail "CLI installation link"
 bash install.sh --print "$T" >/dev/null || fail "install.sh --print"
 for p in com.helios.brain com.helios.backup; do
   plutil -lint "$T/$p.plist" >/dev/null || fail "plutil $p"
@@ -15,6 +25,8 @@ for p in com.helios.brain com.helios.backup; do
 done
 grep -q 'node@24/bin/node' "$T/com.helios.brain.plist" || fail "brain node path"
 grep -q 'KeepAlive' "$T/com.helios.brain.plist" || fail "KeepAlive"
+# launchd-run brain finds llama-server (Homebrew) and claude (~/.local/bin)
+grep -qF "<string>/opt/homebrew/bin:$HOME/.local/bin:" "$T/com.helios.brain.plist" || fail "brain PATH"
 
 out=$(bash backup.sh --dry-run) || fail "backup --dry-run exit"
 for s in 'restic backup' 'restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune' RESTIC_PASSWORD_COMMAND; do

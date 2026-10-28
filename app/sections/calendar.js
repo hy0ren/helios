@@ -1,5 +1,6 @@
 /* Briefings > Calendar: day, week and month views of Daniel's Google Calendar. Add, edit and delete events, and approve
-   what agents propose. Google sync is simulated: each change reads "Syncing" for about a second, then "Synced".
+   what agents propose. Live, edits go to Google through the brain and approvals need a passkey; in mock mode sync is
+   simulated: each change reads "Syncing" for about a second, then "Synced".
    The tree node is added in sections/briefing.js. */
 (function () {
   const H = window.Helios, h = H.h, esc = h.esc, ai = h.ai;
@@ -225,6 +226,7 @@
         const ns = allDay ? null : fromTime(v('s') || '00:00'), ne = allDay ? null : fromTime(v('e') || '00:00');
         if (!allDay && ne <= ns) return 'The event has to end after it starts.';
         const data = { title: v('title'), date: v('date'), s: ns, e: ne, allDay, cal: pick('cal'), loc: v('loc'), notes: v('notes'), repeat: pick('rep') };
+        if (H.live) { saveLive(orig, data); return true; }
         let id;
         if (orig) { Object.assign(st.events.find(x => x.id === orig.id), data); id = orig.id; }
         else { id = 'event-' + crypto.randomUUID(); st.events.push({ id, ...data }); }
@@ -238,9 +240,24 @@
     });
   }
 
+  /* Live: Google first, then the brain rewrites the note and the stream refreshes this page. */
+  async function saveLive(orig, data) {
+    const st = S(); st.anchor = data.date; st.sync = 'run'; paintSync();
+    try {
+      await (orig ? H.call('PATCH', `/api/events/${orig.id}`, data) : H.call('POST', '/api/events', data));
+      st.sync = 'ok'; H.toast(`${orig ? 'Saved' : 'Added'} ${data.title} to Google Calendar.`);
+    } catch (err) { st.sync = 'ok'; H.toast(`Couldn't save ${data.title}: ${err.message}`); }
+    paintSync();
+  }
   function remove(id) {
     const st = S(), i = st.events.findIndex(x => x.id === id), o = st.events[i];
     if (i < 0) return;
+    if (H.live) {
+      st.sync = 'run'; paintSync();
+      H.call('DELETE', `/api/events/${id}`).then(() => H.toast(`Deleted ${o.title} from Google Calendar.`), err => H.toast(`Couldn't delete ${o.title}: ${err.message}`))
+        .finally(() => { st.sync = 'ok'; paintSync(); });
+      return;
+    }
     st.events.splice(i, 1);
     H.rerender(); sync();
     H.toast(`Deleted ${o.title}`, { action: { label: 'Undo', run: () => { st.events.splice(i, 0, o); if (H.current.page === 'calendar') H.rerender(); sync(o.id); } } });
@@ -248,6 +265,13 @@
   function approve(pid) {
     const st = S(), p = st.props.find(x => x.id === pid);
     if (!p) return;
+    if (H.live) {
+      /* An agent's event needs a fresh passkey; the brain checks it and records the approval. */
+      H.auth.stepUp().then(token => H.call('POST', `/api/proposals/${pid}/approve`, {}, { 'X-Helios-StepUp': token }))
+        .then(() => H.toast(`Approved ${p.ev.title}. Added to Google Calendar.`),
+          err => H.toast(`Not approved: ${/not found|404/i.test(err.message) ? 'approve agent events in the browser with your passkey' : err.message}`));
+      return;
+    }
     if (!H.policy.execute(p.agent.toLowerCase(), 'calendar.write', {approved: true, detail: p.ev.title}, () => {
       st.props.splice(st.props.indexOf(p), 1);
       st.events.push(p.ev);

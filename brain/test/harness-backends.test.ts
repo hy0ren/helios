@@ -1,0 +1,208 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Vault } from '../src/vault.ts';
+import { Index } from '../src/index-db.ts';
+import { EventLog } from '../src/log.ts';
+import { createHarness } from '../src/harness/session.ts';
+import { createDispatcher } from '../src/harness/dispatch.ts';
+import { createBackendFactory } from '../src/harness/backends/index.ts';
+import { parseProposal } from '../src/harness/backends/cloud.ts';
+import { createContext } from '../src/harness/backends/context.ts';
+import { writeFile } from 'node:fs/promises';
+import type { Tool } from '../src/harness/tools/index.ts';
+
+const sse = (events: unknown[]) => events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
+const delta = (d: object) => ({ choices: [{ delta: d }] });
+
+async function fakeModel(t: any, replies: (string | Buffer)[][], seen: any[] = []) {
+  let i = 0;
+  const server = createServer(async (req, res) => {
+    let body = ''; for await (const c of req) body += c; seen.push(JSON.parse(body));
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (const chunk of replies[Math.min(i, replies.length - 1)]) res.write(chunk);
+    i++; res.end();
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); t.after(() => server.close());
+  return `http://127.0.0.1:${(server.address() as any).port}`;
+}
+const fakeTool = (name: string, risk: Tool['risk'], result: { output: string; sensitivity?: 'cloud' | 'local' } = { output: 'file contents' }, calls: unknown[] = []): Tool => ({
+  name, description: name, risk, schema: { type: 'object', properties: { path: { type: 'string' } } },
+  preflight: async () => {}, run: async input => { calls.push(input); return { ok: true, ...result }; },
+});
+const permissions = { check: async (tool: Tool) => tool.risk === 'read' ? 'allow' as const : 'ask' as const };
+
+async function fixture(t: any, o: { url?: string; tools: Tool[]; claude?: any; codex?: any; capped?: boolean; context?: boolean }) {
+  const dir = await mkdtemp(join(tmpdir(), 'harness-backends-'));
+  const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
+  const hits: string[] = [];
+  const caps = { capped: () => !!o.capped, hit: (target: string) => { hits.push(target); } };
+  const harness = await createHarness({ vault, index: new Index(':memory:'), log: new EventLog(vault), dataDir: dir,
+    runTool: createDispatcher({ tools: o.tools, permissions }),
+    backendFactory: createBackendFactory({ models: { url: () => o.url ?? null }, caps, tools: o.tools, internet: async () => true, claude: o.claude, codex: o.codex, ...(o.context ? { context: createContext({ vault }) } : {}) }) });
+  t.after(async () => { await harness.close(); await rm(dir, { recursive: true, force: true }); });
+  return { dir, harness, hits, vault };
+}
+async function settle(h: any, id: string) {
+  for (let i = 0; i < 400; i++) { if (h.events(id).some((e: any) => e.t === 'done') && h.get(id).state === 'idle') return h.events(id); await new Promise(r => setTimeout(r, 5)); }
+  throw Error('timeout');
+}
+const provider = (replies: string[], prompts: string[] = []) => async function* (opts: { prompt: string }) {
+  prompts.push(opts.prompt); const reply = replies[Math.min(prompts.length - 1, replies.length - 1)];
+  yield { kind: 'text' as const, text: reply }; yield { kind: 'done' as const };
+};
+
+test('local tool round trip: fragmented arguments and split UTF-8 become call, result and final text', async t => {
+  const calls: unknown[] = [], seen: any[] = [];
+  const first = sse([delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'read_file', arguments: '{"pa' } }] }), delta({ tool_calls: [{ index: 0, function: { arguments: 'th":"a.txt"}' } }] })]);
+  const final = Buffer.from(sse([delta({ content: 'Read it — café' })]));
+  const split = final.indexOf(Buffer.from('é')) + 1;
+  const url = await fakeModel(t, [[first], [final.subarray(0, split), final.subarray(split)]], seen);
+  const f = await fixture(t, { url, tools: [fakeTool('read_file', 'read', undefined, calls)] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'default' });
+  const { turnId } = await f.harness.send(id, 'read a.txt');
+  const events = (await settle(f.harness, id)).filter((e: any) => e.turnId === turnId);
+  assert.deepEqual(events.filter((e: any) => ['tool_call', 'tool_result', 'text'].includes(e.t)).map((e: any) => e.t), ['tool_call', 'tool_result', 'text']);
+  assert.deepEqual(calls, [{ path: 'a.txt' }]); assert.equal(events.find((e: any) => e.t === 'text').v, 'Read it — café');
+  assert.equal(events.find((e: any) => e.t === 'done').outcome, 'success');
+  assert.equal(seen[1].messages.at(-1).role, 'tool'); assert.equal(seen[1].messages.at(-1).content, 'file contents');
+  assert.ok(seen[0].tools.some((x: any) => x.function.name === 'read_file'));
+});
+
+test('40 executed steps stop the turn with Step limit reached', async t => {
+  const url = await fakeModel(t, [[sse([delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'read_file', arguments: '{}' } }] })])]]);
+  const calls: unknown[] = []; const f = await fixture(t, { url, tools: [fakeTool('read_file', 'read', undefined, calls)] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local general', mode: 'default' }); await f.harness.send(id, 'loop');
+  const events = await settle(f.harness, id);
+  assert.equal(calls.length, 40); assert.ok(events.some((e: any) => e.t === 'error' && e.message === 'Step limit reached'));
+  assert.equal(events.find((e: any) => e.t === 'done').outcome, 'error');
+});
+
+test('cloud proposals run through Helios: tool calls map to events and a write waits for Daniel', async t => {
+  const prompts: string[] = [], calls: unknown[] = [];
+  const claude = provider(['{"tool":{"name":"write_file","input":{"path":"b.txt"}}}', '{"final":"Wrote b.txt"}'], prompts);
+  const f = await fixture(t, { tools: [fakeTool('write_file', 'write', { output: 'ok' }, calls)], claude });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default' }); await f.harness.send(id, 'write b');
+  for (let i = 0; i < 200 && f.harness.get(id).state !== 'waiting'; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal(calls.length, 0); const pending = f.harness.events(id).find((e: any) => e.t === 'permission');
+  assert.equal(pending.name, 'write_file'); await f.harness.permission(id, pending.id, 'allow');
+  const events = await settle(f.harness, id);
+  assert.deepEqual(calls, [{ path: 'b.txt' }]); assert.equal(events.find((e: any) => e.t === 'text').v, 'Wrote b.txt');
+  assert.ok(prompts[1].includes('Tool result (ok): ok')); assert.ok(!prompts[0].includes('Tool result'));
+});
+
+test('a private tool result switches to local before the next cloud call, and later turns never spawn Claude', async t => {
+  const prompts: string[] = [];
+  const claude = provider(['{"tool":{"name":"read_file","input":{"path":"Financial/x.md"}}}'], prompts);
+  const url = await fakeModel(t, [[sse([delta({ content: 'Handled locally' })])]]);
+  const f = await fixture(t, { url, tools: [fakeTool('read_file', 'read', { output: 'PRIVATE BALANCE', sensitivity: 'local' })], claude });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default' }); await f.harness.send(id, 'check');
+  let events = await settle(f.harness, id);
+  assert.equal(prompts.length, 1); assert.ok(!prompts.join('').includes('PRIVATE BALANCE'));
+  assert.deepEqual(events.filter((e: any) => e.t === 'backend').map((e: any) => e.target), ['claude', 'local-general']);
+  assert.equal(events.find((e: any) => e.t === 'text').v, 'Handled locally'); assert.equal(f.harness.get(id).sensitivity, 'local');
+  await f.harness.send(id, 'again'); events = await settle(f.harness, id);
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(prompts.length, 1);
+});
+
+test('print mode refuses asked operations without a prompt, and plan mode keeps the denial after final text', async t => {
+  const calls: unknown[] = [];
+  const codex = provider(['{"tool":{"name":"write_file","input":{"path":"c.txt"}}}', '{"final":"Could not write"}']);
+  const f = await fixture(t, { tools: [fakeTool('write_file', 'write', { output: 'ok' }, calls)], codex });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Codex', mode: 'default', noninteractive: true } as any); await f.harness.send(id, 'write c');
+  const events = await settle(f.harness, id);
+  assert.equal(calls.length, 0); assert.ok(!events.some((e: any) => e.t === 'permission'));
+  const done = events.find((e: any) => e.t === 'done'); assert.equal(done.outcome, 'permission_denied'); assert.deepEqual(done.deniedTools, ['write_file']);
+});
+
+test('Auto at its cloud limit falls back locally with the reason; explicit choice waits on limit', async t => {
+  const capped = async function* () { yield { kind: 'error' as const, message: 'usage limit', cap: { resetsAt: '2030-01-01T00:00:00Z' } }; };
+  const url = await fakeModel(t, [[sse([delta({ content: 'local answer' })])]]);
+  const f = await fixture(t, { url, tools: [], codex: capped, claude: capped });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'default' }); await f.harness.send(id, 'hi');
+  const events = await settle(f.harness, id);
+  assert.deepEqual(f.hits, ['codex']); assert.equal(events.filter((e: any) => e.t === 'backend').at(-1).reason, 'Codex is at its limit');
+  assert.equal(events.find((e: any) => e.t === 'text').v, 'local answer');
+  const explicit = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default' }); await f.harness.send(explicit.id, 'hi');
+  assert.ok((await settle(f.harness, explicit.id)).some((e: any) => e.t === 'error' && e.message === 'Waiting on limit'));
+});
+
+test('only a complete, known JSON proposal can execute', () => {
+  const tools = [{ name: 'bash' }];
+  assert.deepEqual(parseProposal('{"tool":{"name":"bash","input":{"command":"ls"}}}', tools), { tools: [{ name: 'bash', input: { command: 'ls' } }] });
+  assert.deepEqual(parseProposal('I will run it now.\n{"tool":{"name":"bash","input":{"command":"ls"}}}', tools), { tools: [{ name: 'bash', input: { command: 'ls' } }] });
+  assert.deepEqual(parseProposal('Checking.\n```json\n{"tool":{"name":"bash","input":{"command":"ls"}}}\n```', tools), { tools: [{ name: 'bash', input: { command: 'ls' } }] });
+  assert.deepEqual(parseProposal('{"tool":{"name":"bash","input":{"command":"ls"}', tools), { tools: [{ name: 'bash', input: { command: 'ls' } }] });
+  assert.deepEqual(parseProposal('Running it.\n\n{"tool":{"name":"bash","input":{"command":"ls","timeout_s":60}}', tools), { tools: [{ name: 'bash', input: { command: 'ls', timeout_s: 60 } }] });
+  const read = { name: 'read_file' }, both = [...tools, read];
+  assert.deepEqual(parseProposal('{"say":"Reading both files.","tools":[{"name":"read_file","input":{"path":"a"}},{"name":"bash","input":{"command":"ls"}}]}', both),
+    { say: 'Reading both files.', tools: [{ name: 'read_file', input: { path: 'a' } }, { name: 'bash', input: { command: 'ls' } }] });
+  // One bad call in a batch means none run; batches are capped.
+  assert.ok('final' in parseProposal('{"tools":[{"name":"read_file","input":{"path":"a"}},{"name":"rm","input":{}}]}', both));
+  assert.ok('final' in parseProposal(JSON.stringify({ tools: Array.from({ length: 9 }, () => ({ name: 'bash', input: { command: 'ls' } })) }), both));
+  assert.ok('final' in parseProposal('{"tool":{"name":"bash","input":{}},"tools":[{"name":"bash","input":{}}]}', both));
+  for (const text of ['{"tool":{"name":"rm","input":{}}}', '{"tool":{"name":"bash","input":{"command":"ls"', '{"tool":{"name":"bash","input":{"command":"ls"}}}}', 'Example:\n{"tool":{"name":"bash","input":{"command":"ls"}}}\nThat is how it looks.', 'Sure, running {"tool":{"name":"bash","input":{}}}', '{"tool":{"name":"bash","input":{},"risk":"read"}}'])
+    assert.ok('final' in parseProposal(text, tools), text);
+});
+
+test('HELIOS.md and AGENTS.md in the folder reach the system prompt', async t => {
+  const seen: any[] = []; const url = await fakeModel(t, [[sse([delta({ content: 'ok' })])]], seen);
+  const f = await fixture(t, { url, tools: [], context: true });
+  await writeFile(join(f.dir, 'HELIOS.md'), 'Run tests with npm test.'); await writeFile(join(f.dir, 'AGENTS.md'), 'Never commit.');
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'default' }); await f.harness.send(id, 'hi'); await settle(f.harness, id);
+  assert.match(seen[0].messages[0].content, /Run tests with npm test\./); assert.match(seen[0].messages[0].content, /Never commit\./);
+});
+
+test('@note: on a Financial note flips the session to local before any cloud call', async t => {
+  const prompts: string[] = []; const claude = provider(['{"final":"cloud"}'], prompts);
+  const seen: any[] = []; const url = await fakeModel(t, [[sse([delta({ content: 'local' })])]], seen);
+  const f = await fixture(t, { url, tools: [], claude, context: true });
+  await f.vault.write('Pillars/Financial/budget.md', { id: 'budget', type: 'note', sensitivity: 'local', source: { kind: 'user', ref: 'budget' } }, 'BALANCE 1234');
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default' }); await f.harness.send(id, 'summarize @note:budget');
+  const events = await settle(f.harness, id);
+  assert.equal(prompts.length, 0); assert.equal(events.find((e: any) => e.t === 'backend').target, 'local-coder'); assert.match(events.find((e: any) => e.t === 'backend').reason, /stays on the Studio/);
+  assert.match(seen[0].messages[0].content, /BALANCE 1234/); assert.equal(f.harness.get(id).sensitivity, 'local');
+});
+
+test('a batched reply runs every call in one model round; older tool output is trimmed in later prompts', async t => {
+  const prompts: string[] = [], calls: unknown[] = [];
+  const big = 'x'.repeat(5000);
+  const replies = ['{"say":"Reading three files.","tools":[{"name":"read_file","input":{"path":"a"}},{"name":"read_file","input":{"path":"b"}},{"name":"read_file","input":{"path":"c"}}]}',
+    ...Array.from({ length: 6 }, (_, i) => `{"tool":{"name":"read_file","input":{"path":"n${i}"}}}`), '{"final":"Done."}'];
+  const claude = provider(replies, prompts);
+  const f = await fixture(t, { tools: [fakeTool('read_file', 'read', { output: big }, calls)], claude });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default' }); await f.harness.send(id, 'read them');
+  const events = await settle(f.harness, id);
+  assert.equal(calls.length, 9); assert.equal(prompts.length, 8, 'three reads cost one model call');
+  assert.match(events.filter((e: any) => e.t === 'text').map((e: any) => e.v).join(''), /^Reading three files\.\nDone\.$/);
+  const last = prompts.at(-1)!;
+  assert.match(last, /more characters trimmed/); assert.ok(last.length < 9 * 5000, 'the prompt stays bounded');
+});
+
+test('the brief tells the model its mode; plan mode asks for a plan, not changes', async t => {
+  const prompts: string[] = []; const claude = provider(['{"final":"Plan: ..."}'], prompts);
+  const f = await fixture(t, { tools: [], claude });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'plan' }); await f.harness.send(id, 'refactor'); await settle(f.harness, id);
+  assert.match(prompts[0], /Read-only/); assert.match(prompts[0], /concrete plan/); assert.match(prompts[0], new RegExp(f.dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('switching models mid-turn applies from the next turn; mode changes still wait', async t => {
+  let release!: () => void; const gate = new Promise<void>(r => { release = r; });
+  const seen: string[] = [];
+  const claude = async function* (opts: { prompt: string }) { seen.push('claude'); await gate; yield { kind: 'text' as const, text: '{"final":"from claude"}' }; yield { kind: 'done' as const }; };
+  const codex = async function* () { seen.push('codex'); yield { kind: 'text' as const, text: '{"final":"from codex"}' }; yield { kind: 'done' as const }; };
+  const f = await fixture(t, { tools: [], claude, codex });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default' }); await f.harness.send(id, 'one');
+  for (let i = 0; i < 200 && !seen.length; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal((await f.harness.update(id, { backend: 'Codex' })).backend, 'Codex');
+  await assert.rejects(f.harness.update(id, { mode: 'plan' }), /mode or folders/);
+  release(); await settle(f.harness, id);
+  await f.harness.send(id, 'two');
+  for (let i = 0; i < 400 && f.harness.events(id).filter((e: any) => e.t === 'done').length < 2; i++) await new Promise(r => setTimeout(r, 5));
+  assert.deepEqual(seen, ['claude', 'codex']);
+  assert.deepEqual(f.harness.events(id).filter((e: any) => e.t === 'text').map((e: any) => e.v), ['from claude', 'from codex']);
+});

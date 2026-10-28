@@ -25,6 +25,7 @@ export const FOLDERS: Record<string, Sensitivity> = {
   'Pillars/Professional': 'cloud',
   'Pillars/Financial': 'local',
   'Pillars/Wellness': 'local',
+  'Pillars/Romantic': 'local',
   'Projects': 'cloud',
   'Agents': 'cloud',
   'Knowledge': 'cloud',
@@ -99,6 +100,12 @@ export class Vault {
       throw e;
     }
     return { path: rel, fm: full, body };
+  }
+
+  // Deletes one note (connectors remove the notes they own, e.g. a cancelled event). Missing is fine.
+  async remove(rel: string): Promise<void> {
+    if (!rel.toLowerCase().endsWith('.md')) throw new Error('Only notes can be removed');
+    await unlink(await this.resolve(rel)).catch(enoent);
   }
 
   async list(folder: string): Promise<Note[]> {

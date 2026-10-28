@@ -1,1 +1,13 @@
 /* Helios panel extras: everything now lives in shell.html. */
+
+.composer .comp-foot{flex-wrap:wrap}
+.composer .comp-chip[aria-pressed="true"]{background:var(--ember-wash);color:var(--ember)}
+.chat-sources{font-size:var(--t-sm);color:var(--ink-3)}
+.chat-sources a{color:var(--arc-hi);text-decoration:underline}
+
+.chat-source-reader{width:min(1000px,94vw);height:85vh;padding:16px;border:1px solid var(--line);border-radius:18px;background:var(--display);color:var(--ink);overflow:hidden}
+.chat-source-reader::backdrop{background:#000a}
+.chat-source-reader>div{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}
+.chat-source-reader h2{font-size:var(--t-sm);margin:0}
+.chat-source-reader button{padding:8px 16px;border-radius:12px;cursor:pointer}
+.chat-source-reader iframe{width:100%;height:calc(100% - 48px);border:0;border-radius:10px;background:white}

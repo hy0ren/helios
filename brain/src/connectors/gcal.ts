@@ -1,0 +1,150 @@
+import { createHash } from 'node:crypto';
+import type { Vault, Note } from '../vault.ts';
+import type { Index } from '../index-db.ts';
+import type { EventLog } from '../log.ts';
+import type { createPolicy, Approval } from '../policy.ts';
+import type { ConnectorDef } from './base.ts';
+import { calendarsFrom, fromGoogle, toGoogle, validEvent, eventRecord, eventId, type CalendarConfig, type CalendarEvent } from '../calendar.ts';
+
+export class CalendarError extends Error { status: number; constructor(status = 503, message = 'Calendar unavailable') { super(message); this.status = status; } }
+interface Options {
+  vault: Vault; index: Pick<Index, 'upsert' | 'remove' | 'list'>; log: EventLog; policy: Pick<ReturnType<typeof createPolicy>, 'execute'>;
+  google: { googleToken(): Promise<string>; invalidate(): void }; fetch?: typeof fetch; now?: () => number;
+}
+const API = 'https://www.googleapis.com/calendar/v3/calendars/';
+const CONFIG = 'System/Calendars.md';
+
+export function createGcal(o: Options) {
+  const fetcher = o.fetch ?? fetch, now = o.now ?? Date.now;
+  let chain: Promise<unknown> = Promise.resolve();
+  // One writer at a time: sync, Daniel's edits and approvals never interleave.
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
+
+  async function call(path: string, init: { method?: string; body?: object; etag?: string; signal?: AbortSignal } = {}): Promise<{ status: number; value: any }> {
+    let token = await o.google.googleToken();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let r: Response;
+      try {
+        r = await fetcher(API + path, { method: init.method ?? 'GET', redirect: 'error', signal: init.signal ?? AbortSignal.timeout(30_000),
+          headers: { authorization: `Bearer ${token}`, ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.etag ? { 'if-match': init.etag } : {}) },
+          body: init.body ? JSON.stringify(init.body) : undefined });
+      } catch { throw new CalendarError(); }
+      if (r.status === 401 && attempt === 0) { await r.body?.cancel(); o.google.invalidate(); token = await o.google.googleToken(); continue; }
+      const text = await r.text(); if (text.length > 4_000_000) throw new CalendarError();
+      let value: any = null; if (text) { try { value = JSON.parse(text); } catch { throw new CalendarError(); } }
+      return { status: r.status, value };
+    }
+    throw new CalendarError();
+  }
+  const config = async (): Promise<{ note?: Note; calendars: CalendarConfig[] }> => {
+    const note = await o.vault.read(CONFIG).catch(e => { if (e.code === 'ENOENT') return undefined; throw e; });
+    return { note, calendars: calendarsFrom(note) };
+  };
+  const existing = (id: string): string | undefined => (o.index.list('events') as any[]).find(r => r.id === id)?.provenance?.ref;
+  async function apply(g: any, calendar: CalendarConfig): Promise<Note | null> {
+    const mapped = fromGoogle(g, calendar);
+    const id = mapped?.id ?? eventId(calendar.googleId, g.id), prior = existing(id);
+    if (!mapped) { if (prior) await o.vault.remove(prior); o.index.remove('events', id); return null; }
+    const note = await o.vault.write(mapped.path, mapped.fm as any, mapped.body);
+    // A date change moves the note between month folders; the old copy goes after the new one is safe.
+    if (prior && prior !== mapped.path) await o.vault.remove(prior);
+    o.index.upsert('events', eventRecord(note), note);
+    return note;
+  }
+
+  async function syncCalendar(calendar: CalendarConfig, state: Record<string, string>, signal?: AbortSignal) {
+    const base = `${encodeURIComponent(calendar.googleId)}/events?maxResults=250&showDeleted=true`;
+    let token = state[calendar.googleId], page = '', pages = 0;
+    while (true) {
+      if (++pages > 40) throw new CalendarError();
+      const r = await call(base + (token ? `&syncToken=${encodeURIComponent(token)}` : '') + (page ? `&pageToken=${encodeURIComponent(page)}` : ''), { signal });
+      if (r.status === 410 && token) {
+        // Sync token expired: drop this calendar's imported notes and pull everything again.
+        for (const rec of o.index.list('events') as any[]) {
+          const note = await o.vault.read(rec.provenance.ref).catch(() => null);
+          if (note?.fm.calendarId === calendar.googleId) { await o.vault.remove(note.path); o.index.remove('events', rec.id); }
+        }
+        token = ''; page = ''; pages = 0; continue;
+      }
+      if (r.status !== 200 || !Array.isArray(r.value?.items)) throw new CalendarError();
+      if (signal?.aborted) throw new CalendarError();
+      for (const g of r.value.items) await apply(g, calendar);
+      if (r.value.nextPageToken) { page = r.value.nextPageToken; continue; }
+      if (typeof r.value.nextSyncToken !== 'string') throw new CalendarError();
+      return r.value.nextSyncToken as string;
+    }
+  }
+  const sync = (options: { signal?: AbortSignal } = {}) => serial(async () => {
+    const { note, calendars } = await config();
+    if (!calendars.length) return;
+    const state: Record<string, string> = { ...(note?.fm.syncState as Record<string, string> ?? {}) };
+    for (const calendar of calendars) state[calendar.googleId] = await syncCalendar(calendar, state, options.signal);
+    // The cursor is committed only after every page was applied.
+    await o.vault.write(CONFIG, { ...note!.fm, syncState: state } as any, note!.body);
+  });
+
+  async function calendarFor(cal: CalendarEvent['cal']): Promise<CalendarConfig> {
+    const c = (await config()).calendars.find(x => x.cal === cal);
+    if (!c) throw new CalendarError(409, `No Google calendar is set up for ${cal} events`);
+    return c;
+  }
+  async function noteFor(id: string): Promise<Note> {
+    const path = existing(id); if (!path) throw new CalendarError(404, 'Event not found');
+    return o.vault.read(path);
+  }
+  // Daniel's own edits: straight to Google, then the note is rewritten from Google's reply.
+  const create = (ev: unknown) => serial(async () => {
+    if (!validEvent(ev)) throw new CalendarError(400, 'Invalid event');
+    const calendar = await calendarFor(ev.cal);
+    const r = await call(`${encodeURIComponent(calendar.googleId)}/events`, { method: 'POST', body: toGoogle(ev) });
+    if (r.status !== 200) throw new CalendarError();
+    return eventRecord((await apply(r.value, calendar))!);
+  });
+  const update = (id: string, ev: unknown) => serial(async () => {
+    if (!validEvent(ev)) throw new CalendarError(400, 'Invalid event');
+    const note = await noteFor(id), calendar = (await config()).calendars.find(c => c.googleId === note.fm.calendarId);
+    if (!calendar) throw new CalendarError(409, 'That calendar is no longer synced');
+    const path = `${encodeURIComponent(calendar.googleId)}/events/${encodeURIComponent(String(note.fm.googleId))}`, attemptAt = now();
+    let r = await call(path, { method: 'PATCH', body: toGoogle({ ...ev, cal: calendar.cal }), etag: String(note.fm.etag) });
+    if (r.status === 412) {
+      // Changed in Google since our copy: the newer change wins and the other is logged.
+      const remote = await call(path);
+      if (remote.status !== 200) throw new CalendarError();
+      if (Date.parse(remote.value.updated) > attemptAt) {
+        await o.log.append({ type: 'warn', title: 'Calendar edit lost to a newer change in Google', detail: `event ${id}` });
+        return eventRecord((await apply(remote.value, calendar))!);
+      }
+      r = await call(path, { method: 'PATCH', body: toGoogle({ ...ev, cal: calendar.cal }), etag: String(remote.value.etag) });
+      await o.log.append({ type: 'warn', title: 'Calendar edit replaced an older change in Google', detail: `event ${id}` });
+    }
+    if (r.status !== 200) throw new CalendarError();
+    return eventRecord((await apply(r.value, calendar))!);
+  });
+  const remove = (id: string) => serial(async () => {
+    const note = await noteFor(id);
+    const r = await call(`${encodeURIComponent(String(note.fm.calendarId))}/events/${encodeURIComponent(String(note.fm.googleId))}`, { method: 'DELETE', etag: String(note.fm.etag) });
+    if (![200, 204, 404, 410].includes(r.status)) throw new CalendarError(r.status === 412 ? 409 : 503, r.status === 412 ? 'Event changed in Google; refresh and try again' : 'Calendar unavailable');
+    await o.vault.remove(note.path); o.index.remove('events', id);
+  });
+  // Agent proposals reach Google only through policy with a fresh passkey approval.
+  const approve = (id: string, approve: (detail: string, agent: string) => Promise<Approval>) => serial(async () => {
+    if (!/^[A-Za-z0-9-]{1,80}$/.test(id)) throw new CalendarError(404, 'Proposal not found');
+    const note = await o.vault.read(`Calendar/Proposals/${id}.md`).catch(() => { throw new CalendarError(404, 'Proposal not found'); });
+    if (note.fm.type !== 'proposal' || note.fm.status === 'approved' || typeof note.fm.agent !== 'string' || !validEvent(note.fm.ev)) throw new CalendarError(409, 'Proposal unavailable');
+    const ev = note.fm.ev as CalendarEvent, calendar = await calendarFor(ev.cal);
+    const detail = createHash('sha256').update(JSON.stringify([id, ev])).digest('hex');
+    const result = await o.policy.execute(note.fm.agent, 'calendar.write', { detail, approval: await approve(detail, note.fm.agent) }, async () => {
+      const r = await call(`${encodeURIComponent(calendar.googleId)}/events`, { method: 'POST', body: toGoogle(ev) });
+      if (r.status !== 200) throw new CalendarError();
+      const saved = await apply(r.value, calendar);
+      await o.vault.write(note.path, { ...note.fm, status: 'approved', eventId: saved?.fm.id } as any, note.body);
+      o.index.remove('proposals', id);
+      return eventRecord(saved!);
+    });
+    if (!result.ok) throw new CalendarError(403, 'Approval required');
+    return result.value;
+  });
+  const definition: ConnectorDef = { id: 'gcal', name: 'Google Calendar', logo: 'calendar', what: 'Events, both ways', pillars: ['Personal'], tier: 'summary', access: 'Read · your edits · approved proposals', every: 'every 5m', sync: c => sync({ signal: c.signal }) };
+  return { sync, create, update, remove, approve, definition };
+}
+export type Gcal = ReturnType<typeof createGcal>;

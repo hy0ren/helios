@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readdir } from 'node:fs/promises';
-import { join, relative } from 'node:path';
-import type { Vault } from './vault.ts';
+import { join, relative, dirname, basename } from 'node:path';
+import type { Vault, Note } from './vault.ts';
 import type { EventLog, HeliosEvent } from './log.ts';
 import { COLLECTIONS } from './collections.ts';
 
@@ -52,6 +52,7 @@ export class Index {
   #emit(type: string): void { for (const fn of this.#listeners) { try { fn(type); } catch { /* listener errors never fail the index */ } } }
   constructor(file: string) {
     this.#db = new DatabaseSync(file);
+    this.#db.exec('CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(path UNINDEXED, title, body)');
     this.#db.exec('CREATE TABLE IF NOT EXISTS records(type TEXT, id TEXT, json TEXT, updated TEXT, PRIMARY KEY(type,id))');
   }
 
@@ -82,15 +83,40 @@ export class Index {
     } catch (err) { console.error('helios: log event not indexed', e?.id, err); }
   }
 
-  upsert(type: string, rec: object): void {
+  upsert(type: string, rec: object, note?: Note): void {
     if (!Object.hasOwn(COLLECTIONS, type)) throw new Error(`Unknown collection: ${type}`);
     this.#put(type, rec);
+    if (note) this.upsertNote(note);
     this.#emit(type);
   }
 
   remove(type: string, id: string): void {
+    const row = this.#db.prepare('SELECT json FROM records WHERE type=? AND id=?').get(type, id);
+    if (row) {
+      const ref = JSON.parse(String(row.json)).provenance?.ref;
+      if (typeof ref === 'string') this.removeNote(ref);
+    }
     this.#db.prepare('DELETE FROM records WHERE type=? AND id=?').run(type, id);
     this.#emit(type);
+  }
+
+  upsertNote(note: Note): void {
+    this.removeNote(note.path);
+    const title = typeof note.fm.title === 'string' ? note.fm.title : typeof note.fm.name === 'string' ? note.fm.name : basename(note.path, '.md');
+    this.#db.prepare('INSERT INTO notes_fts(path,title,body) VALUES (?,?,?)').run(note.path, title, note.body);
+  }
+
+  removeNote(path: string): void {
+    this.#db.prepare('DELETE FROM notes_fts WHERE path=?').run(path);
+  }
+
+  search(q: string): { path: string; title: string; folder: string; snippet: string }[] {
+    if (q.trim().length < 2) return [];
+    const terms = q.slice(0, 2000).match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (!terms.length) return [];
+    const match = terms.slice(0, 32).map(t => '"' + t + '"*').join(' AND ');
+    return this.#db.prepare("SELECT path,title,snippet(notes_fts,2,'','',' … ',32) AS snippet FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank,path LIMIT 8").all(match)
+      .map(r => ({ path: String(r.path), title: String(r.title), folder: dirname(String(r.path)), snippet: String(r.snippet) }));
   }
 
   list(type: string): object[] {
@@ -103,6 +129,11 @@ export class Index {
     const skipped: string[] = [];
     const rows: [string, { id?: unknown; key?: unknown; updatedAt?: unknown }][] = [];
     for (const [type, col] of Object.entries(COLLECTIONS)) {
+      if (col.file && col.toRecords) {
+        try { for (const rec of col.toRecords(await vault.read(col.file))) rows.push([type, rec]); }
+        catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+        continue;
+      }
       if (!col.folder) continue;
       const dir = await vault.resolve(col.folder);
       const names = await readdir(dir, { recursive: true }).catch((e) => {
@@ -112,9 +143,11 @@ export class Index {
       for (const name of names.filter((f) => f.endsWith('.md')).sort()) {
         const rel = relative(vault.root, join(dir, name));
         try {
-          const rec = col.toRecord(await vault.read(rel)) as { id?: unknown };
-          if (typeof rec.id !== 'string' || !rec.id) throw new Error('Missing id');
-          rows.push([type, rec]);
+          const note = await vault.read(rel);
+          for (const rec of (col.toRecords ? col.toRecords(note) : [col.toRecord(note)]) as { id?: unknown }[]) {
+            if (typeof rec.id !== 'string' || !rec.id) throw new Error('Missing id');
+            rows.push([type, rec]);
+          }
         }
         catch (e) {
           skipped.push(rel);
@@ -122,6 +155,26 @@ export class Index {
         }
       }
     }
+    const notes: Note[] = [];
+    // Walk through resolved directories so symlinks never escape the vault.
+    const walk = async (folder: string) => {
+      const dir = await vault.resolve(folder);
+      const entries = await readdir(dir, { withFileTypes: true });
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        const path = join(folder, entry.name);
+        if (entry.isDirectory()) await walk(path);
+        else if (entry.name.toLowerCase().endsWith('.md')) {
+          try { notes.push(await vault.read(path)); }
+          catch (e) {
+            if (!skipped.includes(path)) {
+              skipped.push(path);
+              await log.append({ type: 'warn', title: `Skipped unreadable note ${path}`, detail: (e as Error).message });
+            }
+          }
+        }
+      }
+    };
+    await walk('');
     const events: HeliosEvent[] = [];
     for (let i = days - 1; i >= 0; i--) {
       const d = new Date(); d.setDate(d.getDate() - i);
@@ -136,7 +189,8 @@ export class Index {
     }
     this.#db.exec('BEGIN');
     try {
-      this.#db.exec('DELETE FROM records');
+      this.#db.exec('DELETE FROM records; DELETE FROM notes_fts');
+      for (const note of notes) this.upsertNote(note);
       for (const [t, r] of rows) this.#put(t, r);
       this.#db.exec('COMMIT');
     } catch (e) { this.#db.exec('ROLLBACK'); throw e; }

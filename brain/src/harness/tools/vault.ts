@@ -1,0 +1,6 @@
+import type { Sensitivity } from './types.ts';
+import { tool } from './types.ts';
+export interface VaultBroker { root:string; resolve(path:string):Promise<string>; sensitivityFor(path:string):Promise<Sensitivity> }
+export interface SearchIndex { search(q:string):unknown[] }
+export const strictest=(a:Sensitivity,b:Sensitivity):Sensitivity=>a==='local'||b==='local'?'local':a==='summary'||b==='summary'?'summary':'cloud';
+export function vaultTool(vault?:VaultBroker,index?:SearchIndex){return tool('vault_search','read',{properties:{q:{type:'string'}},required:['q']},async(i)=>{if(i.q.length>2000)throw new Error('Query too long');},async(i,c)=>{if(!vault||!index)throw new Error('Vault search unavailable');let sensitivity:Sensitivity='cloud';const sources=[];for(const row of index.search(i.q).slice(0,200)){if(!row||typeof row!=='object'||typeof (row as any).path!=='string')throw new Error('Invalid vault result');const path=(row as any).path;await vault.resolve(path);const level=await vault.sensitivityFor(path);sensitivity=strictest(sensitivity,level);sources.push({...row,sensitivity:level});}await c.onSensitivity?.(sensitivity);return {ok:true,output:JSON.stringify(sources),sources,sensitivity};});}

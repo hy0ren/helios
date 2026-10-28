@@ -1,0 +1,101 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Delta } from '../../cli/stream.ts';
+import type { Tool } from '../tools/index.ts';
+import type { HarnessContext, HarnessEvent } from '../session.ts';
+import { MAX_STEPS } from './local.ts';
+
+export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal }) => AsyncIterable<Delta>;
+export class CapHit extends Error { resetsAt?: string; constructor(resetsAt?: string) { super('Usage limit reached'); this.resetsAt = resetsAt; } }
+export class SensitivityRaised extends Error {}
+
+// Claude and Codex stay tool-free (Phase 2 adapters); they answer with one JSON reply per call,
+// which may batch several tool calls, and Helios's dispatcher executes each one.
+export const MAX_BATCH = 8;
+export function protocol(tools: Pick<Tool, 'name' | 'schema'>[]): string {
+  return `Your own built-in tools are switched off on purpose. Helios runs the tools below for you and sends back the results.
+Reply with exactly one JSON object and nothing else:
+- To use tools: {"say":"<optional one short line for Daniel>","tools":[{"name":"<tool>","input":{...}}, ...]}. Batch up to ${MAX_BATCH} independent calls (for example several reads) in one reply; they run in order.
+- When the task is done: {"final":"<your answer for Daniel>"}.
+Tools:
+${tools.map(t => `- ${t.name}: ${JSON.stringify(t.schema)}`).join('\n')}`;
+}
+export type Call = { name: string; input: Record<string, unknown> };
+export type Proposal = { say?: string; tools: Call[] } | { final: string };
+const callOf = (t: any, tools: Pick<Tool, 'name'>[]): Call | null =>
+  t && typeof t === 'object' && !Array.isArray(t) && Object.keys(t).every(k => k === 'name' || k === 'input') && typeof t.name === 'string'
+    && tools.some(x => x.name === t.name) && t.input && typeof t.input === 'object' && !Array.isArray(t.input) ? { name: t.name, input: t.input } : null;
+export function parseProposal(text: string, tools: Pick<Tool, 'name'>[]): Proposal {
+  // The proposal is the whole reply, or a JSON block that starts on its own line and ends the reply
+  // (models often narrate a sentence first). JSON inside a sentence is never a proposal.
+  const unfence = (t: string) => /^\s*```(?:json)?\s*([\s\S]*?)```\s*$/.exec(t)?.[1] ?? t;
+  let value: any;
+  for (const start of [0, ...[...text.matchAll(/\n(?=\s*(?:```(?:json)?\s*)?\{)/g)].map(m => m.index! + 1)]) {
+    // Codex often drops the final closing brace; only that (at most two, at the very end) is repaired.
+    const body = unfence(text.slice(start)).trim();
+    for (const fix of ['', '}', '}}']) { try { value = JSON.parse(body + fix); break; } catch {} }
+    if (value !== undefined) break;
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const keys = Object.keys(value);
+    if (keys.length === 1 && typeof value.final === 'string') return { final: value.final };
+    const say = typeof value.say === 'string' && value.say.length <= 500 ? value.say.trim() : undefined;
+    if (keys.every(k => ['say', 'tool', 'tools'].includes(k)) && (value.say === undefined || say !== undefined)) {
+      // {"tool":{...}} is the single-call form; {"tools":[...]} batches. Every call must be valid, or none run.
+      const list = 'tools' in value ? value.tools : 'tool' in value ? [value.tool] : null;
+      if (Array.isArray(list) && list.length >= 1 && list.length <= MAX_BATCH && !('tool' in value && 'tools' in value)) {
+        const calls = list.map(t => callOf(t, tools));
+        if (calls.every(Boolean)) return { ...(say ? { say } : {}), tools: calls as Call[] };
+      }
+    }
+  }
+  // Anything else is shown as text and never executed.
+  return { final: text.trim() };
+}
+
+async function ask(provider: Provider, prompt: string, signal: AbortSignal): Promise<string> {
+  const cwd = await mkdtemp(join(tmpdir(), 'helios-harness-'));
+  try {
+    let text = '', done = false;
+    for await (const d of provider({ prompt, cwd, signal })) {
+      if (d.kind === 'text') { text += d.text; if (text.length > 200_000) throw new Error('Cloud reply too large'); }
+      else if (d.kind === 'error') { if (d.cap) throw new CapHit(d.cap.resetsAt); throw new Error('Model request failed'); }
+      else done = true;
+    }
+    if (!done) throw new Error('Model request failed');
+    return text;
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+}
+
+// Older tool output is trimmed so each step's prompt stays bounded; the newest results stay whole.
+const KEEP_WHOLE = 6, TRIMMED = 1500;
+function render(entries: { text: string; result?: boolean }[]): string {
+  const results = entries.filter(e => e.result).length;
+  let seen = 0;
+  return entries.map(e => {
+    if (!e.result || results - ++seen < KEEP_WHOLE || e.text.length <= TRIMMED) return e.text;
+    return e.text.slice(0, TRIMMED) + `\n[${e.text.length - TRIMMED} more characters trimmed; run the tool again if you need them]`;
+  }).join('\n\n');
+}
+
+export async function* cloudTurn(provider: Provider, tools: Tool[], system: string, ctx: HarnessContext, text: string, steps = { used: 0 }): AsyncIterable<HarnessEvent> {
+  const entries: { text: string; result?: boolean }[] = [];
+  for (const h of ctx.history) entries.push(h.toolCall ? { text: `Helios used ${h.toolCall.name} ${JSON.stringify(h.toolCall.input)}` }
+    : { text: `${h.role === 'user' ? 'Daniel' : h.role === 'tool' ? 'Tool result' : 'Helios'}: ${h.text}`, result: h.role === 'tool' });
+  entries.push({ text: `Daniel: ${text}` });
+  while (true) {
+    // Every call rechecks: a private result must never reach the next cloud prompt.
+    if (ctx.getSensitivity() !== 'cloud') throw new SensitivityRaised();
+    const reply = await ask(provider, `${system}\n\n${protocol(tools)}\n\n${render(entries)}`, ctx.signal);
+    const proposal = parseProposal(reply, tools);
+    if ('final' in proposal) { if (proposal.final) yield { t: 'text', v: proposal.final }; return; }
+    if (proposal.say) { yield { t: 'text', v: proposal.say + '\n' }; entries.push({ text: `Helios: ${proposal.say}` }); }
+    for (const call of proposal.tools) {
+      if (steps.used >= MAX_STEPS) throw new Error('Step limit reached');
+      steps.used++;
+      const result = await ctx.runTool(call.name, call.input) as { ok: boolean; output: string };
+      entries.push({ text: `Helios used ${call.name} ${JSON.stringify(call.input)}` }, { text: `Tool result (${result.ok ? 'ok' : 'failed'}): ${result.output}`, result: true });
+    }
+  }
+}

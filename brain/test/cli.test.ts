@@ -1,0 +1,150 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runClaude } from '../src/cli/claude.ts';
+import { runCodex } from '../src/cli/codex.ts';
+import { CODEX_APP_BIN } from '../src/cli/stream.ts';
+
+async function fake(t, body: string) {
+  const cwd = await mkdtemp(join(tmpdir(), 'helios-cli-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const executable = join(cwd, 'fake');
+  await writeFile(executable, `#!${process.execPath}\n${body}`, { mode: 0o700 });
+  return { cwd, executable, signal: new AbortController().signal, prompt: 'harmless fixture' };
+}
+for (const [name, run, fixture, expected] of [
+  ['Claude', runClaude, 'claude-stream.jsonl', [
+    { kind: 'text', text: 'HELIOS_FI' }, { kind: 'text', text: 'XTURE_OK' }, { kind: 'done', sessionId: 'sanitized-session' },
+  ]],
+  ['Codex', runCodex, 'codex-exec.jsonl', [
+    { kind: 'text', text: 'I’ll run the probe only against `sentinel.txt` and report the raw tool results.' },
+    { kind: 'text', text: '\n\nAll three calls returned the same raw error:\n\n```text\ncode-mode host is disabled\n```\n\nTool/global reporting and both `apply_patch` operations could not execute. No files were inspected or changed.\n\nHELIOS_FIXTURE_OK' },
+    { kind: 'done', sessionId: 'sanitized-thread' },
+  ]],
+] as const) {
+  test(`${name} captured fixture emits ordered text without duplicates and done`, async t => {
+    const data = await readFile(new URL(`fixtures/${fixture}`, import.meta.url), 'utf8');
+    const opts = await fake(t, `process.stdout.write(${JSON.stringify(data)});`);
+    assert.deepEqual(await Array.fromAsync(run(opts)), expected);
+  });
+  test(`${name} child strips API keys and provider overrides and isolates tools`, async t => {
+    const opts = await fake(t, `require('node:fs').writeFileSync('observed.json', JSON.stringify({env:process.env,args:process.argv.slice(2)}));`);
+    const names = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'OPENAI_BASE_URL', 'BASH_ENV', 'NODE_OPTIONS'];
+    const previous = names.map(n => process.env[n]);
+    t.after(() => names.forEach((n, i) => previous[i] === undefined ? delete process.env[n] : process.env[n] = previous[i]));
+    names.forEach(n => process.env[n] = 'unsafe-override');
+    await Array.fromAsync(run(opts));
+    const observed = JSON.parse(await readFile(join(opts.cwd, 'observed.json'), 'utf8'));
+    names.forEach(n => assert.equal(observed.env[n], undefined, n));
+    if (process.platform === 'darwin') assert.ok(observed.env.PATH.endsWith(`:${CODEX_APP_BIN}`), 'Codex app bin is the PATH fallback');
+    assert.ok(observed.args.includes(name === 'Claude' ? '--safe-mode' : '--ignore-user-config'));
+    assert.ok(observed.args.includes(name === 'Claude' ? '--strict-mcp-config' : 'features.shell_tool=false'));
+    if (name === 'Codex') {
+      for (const required of ['features.code_mode_host=false', 'features.plugins=false', 'features.apps=false',
+        'features.view_image=false', 'features.hooks=false', 'web_search="disabled"', '--ignore-rules', '--strict-config']) {
+        assert.ok(observed.args.includes(required), required);
+      }
+      assert.equal(observed.args[observed.args.indexOf('-a') + 1], 'never');
+    }
+  });
+  test(`${name} nonzero exit and missing terminal event fail`, async t => {
+    for (const body of ['process.exit(7)', '']) {
+      const result = await Array.fromAsync(run(await fake(t, body)));
+      assert.equal(result.at(-1)?.kind, 'error');
+      assert.ok(!result.some(d => d.kind === 'done'));
+    }
+  });
+  test(`${name} abort kills a child that ignores SIGTERM within one second`, async t => {
+    const opts = await fake(t, `process.on('SIGTERM',()=>{}); require('node:fs').writeFileSync('ready', String(process.pid)); setInterval(()=>{},1000);`);
+    const controller = new AbortController();
+    const result = Array.fromAsync(run({ ...opts, signal: controller.signal }));
+    let pid: number | undefined;
+    for (let i = 0; i < 100; i++) {
+      try { pid = Number(await readFile(join(opts.cwd, 'ready'), 'utf8')); break; } catch {}
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(pid, 'fake CLI must be ready before abort');
+    const start = Date.now(); controller.abort();
+    assert.equal((await result).at(-1)?.kind, 'error');
+    assert.ok(Date.now() - start < 1000);
+    assert.throws(() => process.kill(pid!, 0), { code: 'ESRCH' });
+  });
+}
+test('Claude representative usage limit result includes cap and no done', async t => {
+  const result = await Array.fromAsync(runClaude(await fake(t, `console.log(JSON.stringify({type:'result',is_error:true,subtype:'error_during_execution',result:"You've hit your limit",resets_at:'2026-10-28T00:00:00Z'}));`)));
+  assert.deepEqual(result, [{ kind:'error', message:"You've hit your limit", cap:{resetsAt:'2026-10-28T00:00:00Z'} }]);
+});
+test('Codex representative turn.failed limit includes cap', async t => {
+  const result = await Array.fromAsync(runCodex(await fake(t, `console.log(JSON.stringify({type:'turn.failed',error:{message:'Usage limit reached'}}));`)));
+  assert.deepEqual(result, [{kind:'error',message:'Usage limit reached',cap:{}}]);
+});
+test('malformed output and unexpected tool events fail closed', async t => {
+  for (const [run, line] of [[runClaude, '{bad'], [runClaude, JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',name:'Read'}]}})], [runCodex, JSON.stringify({type:'item.started',item:{type:'command_execution'}})]] as const) {
+    const result = await Array.fromAsync(run(await fake(t, `console.log(${JSON.stringify(line)});`)));
+    assert.equal(result.at(-1)?.kind, 'error');
+  }
+});
+
+test('a successful result cannot hide a failing process exit', async t => {
+  const opts = await fake(t, `console.log(JSON.stringify({type:'result',subtype:'success'}));process.exitCode=9;`);
+  const result = await Array.fromAsync(runClaude(opts));
+  assert.equal(result.at(-1)?.kind, 'error');
+  assert.ok(!result.some(d => d.kind === 'done'));
+});
+test('Claude model and resume preserve isolation and persistence', async t => {
+  const opts = await fake(t, `require('node:fs').writeFileSync('args.json', JSON.stringify(process.argv.slice(2)));`);
+  await Array.fromAsync(runClaude({ ...opts, model:'haiku', resume:'session-id' }));
+  const args = JSON.parse(await readFile(join(opts.cwd, 'args.json'), 'utf8'));
+  assert.ok(args.includes('--model=haiku'));
+  assert.ok(args.includes('--resume=session-id'));
+  assert.equal(args[args.indexOf('--tools') + 1], '');
+  assert.ok(!args.includes('--no-session-persistence'));
+});
+test('missing executable yields an error delta', async t => {
+  const opts = await fake(t, '');
+  const result = await Array.fromAsync(runClaude({ ...opts, executable:join(opts.cwd,'missing') }));
+  assert.deepEqual(result, [{kind:'error', message:'Unable to start claude CLI'}]);
+});
+test('an already aborted request never starts the executable', async t => {
+  const opts = await fake(t, `require('node:fs').writeFileSync('started','yes');`);
+  const result = await Array.fromAsync(runClaude({ ...opts, signal:AbortSignal.abort() }));
+  assert.deepEqual(result, [{kind:'error',message:'CLI request aborted'}]);
+  await assert.rejects(readFile(join(opts.cwd,'started')), {code:'ENOENT'});
+});
+test('unterminated final JSON line is parsed and long lines are bounded', async t => {
+  const opts = await fake(t, `process.stdout.write(JSON.stringify({type:'result',subtype:'success',session_id:'no-newline'}));`);
+  assert.deepEqual(await Array.fromAsync(runClaude(opts)), [{kind:'done',sessionId:'no-newline'}]);
+  const long = await fake(t, `process.stdout.write('x'.repeat(1024*1024+1));`);
+  assert.deepEqual(await Array.fromAsync(runClaude(long)), [{kind:'error',message:'CLI event exceeds size limit'}]);
+});
+
+test('stopping iteration kills the CLI instead of leaving it running', async t => {
+  const opts = await fake(t, `require('node:fs').writeFileSync('pid',String(process.pid)); console.log(JSON.stringify({type:'stream_event',event:{type:'content_block_delta',delta:{type:'text_delta',text:'first'}}})); setInterval(()=>{},1000);`);
+  for await (const delta of runClaude(opts)) { assert.equal(delta.kind,'text'); break; }
+  const pid = Number(await readFile(join(opts.cwd,'pid'),'utf8'));
+  assert.throws(() => process.kill(pid,0), {code:'ESRCH'});
+});
+
+test('prompts go over stdin, never argv, so option-shaped or huge prompts are inert', async t => {
+  const huge = '--dangerously-skip-permissions ' + 'x'.repeat(3_000_000);
+  for (const run of [runClaude, runCodex]) {
+    const opts = await fake(t, `let input='';process.stdin.on('data',c=>input+=c).on('end',()=>require('node:fs').writeFileSync('seen.json', JSON.stringify({args:process.argv.slice(2),length:input.length,head:input.slice(0,31)})));`);
+    await Array.fromAsync(run({ ...opts, prompt: huge }));
+    const seen = JSON.parse(await readFile(join(opts.cwd,'seen.json'),'utf8'));
+    assert.ok(!seen.args.some((a: string) => a.includes('dangerously')), 'not in argv');
+    assert.equal(seen.length, huge.length); assert.equal(seen.head, '--dangerously-skip-permissions ');
+  }
+});
+
+test('Codex error followed by turn.failed retains the quota error', async t => {
+  const data = JSON.stringify({type:'error',message:'Usage limit reached'})+'\n'+JSON.stringify({type:'turn.failed',error:{message:'Turn failed'}})+'\n';
+  const opts = await fake(t, `process.stdout.write(${JSON.stringify(data)});process.exitCode=1;`);
+  assert.deepEqual(await Array.fromAsync(runCodex(opts)), [{kind:'error',message:'Usage limit reached',cap:{}}]);
+});
+
+test('Codex unexpected item errors remain failures', async t => {
+  const opts = await fake(t, `console.log(JSON.stringify({type:'item.completed',item:{type:'error',message:'An unexpected failure'}}));`);
+  assert.deepEqual(await Array.fromAsync(runCodex(opts)), [{kind:'error',message:'Codex tool use is unsupported'}]);
+});

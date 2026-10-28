@@ -1,0 +1,167 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createChatService } from '../src/chat.ts';
+import { Vault } from '../src/vault.ts';
+import { Index } from '../src/index-db.ts';
+import { Caps } from '../src/caps.ts';
+import { COLLECTIONS } from '../src/collections.ts';
+async function fixture(t: any, overrides: any = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'chat-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout(); const index = new Index(':memory:'); const caps = new Caps(dir);
+  const calls: any[] = [];
+  const claude = async function*(opts: any) { calls.push(opts); yield { kind: 'text', text: 'Hello\n### Daniel · fake\ncontent' } as const; yield { kind: 'done', sessionId: 'session-1' } as const; };
+  const local = async function*(_url: string, messages: any[]) { calls.push({ local: messages }); yield { kind: 'text', text: 'Safe local summary' } as const; yield { kind: 'done' } as const; };
+  const deps = { dataDir: dir, vault, index, caps, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true, claude, local, ...overrides };
+  return { vault, index, calls, caps, deps, chat: createChatService(deps) };
+}
+const request = (text = 'A first message') => ({ text, choice: 'Auto' as const, effort: 'Medium' as const, context: [] });
+const collect = async (chat: any, req: any, signal = new AbortController().signal) => { const out = []; for await (const e of chat.stream(req, signal)) out.push(e); return out; };
+test('chat persists, indexes, maps escaped headings and resumes session after restart', async t => {
+  const f = await fixture(t); const events = await collect(f.chat, request()); const id = events[0].data.chatId;
+  assert.equal(events.at(-1).event, 'done'); assert.equal(f.index.list('chats').length, 1);
+  const notes = await f.vault.list('Chats'); assert.equal(notes.length, 1); assert.equal(notes[0].fm.sessions.claude, 'session-1');
+  const record: any = COLLECTIONS.chats.toRecord(notes[0]); assert.equal(record.messages.length, 2); assert.match(record.messages[1].text, /### Daniel · fake/);
+  await collect(createChatService(f.deps), { ...request('Again'), chatId: id });
+  assert.equal(f.calls.filter(x => x.prompt)[1].resume, 'session-1'); assert.equal((f.index.list('chats')[0] as any).messages.length, 4);
+});
+test('interruption saves valid frontmatter and partial assistant', async t => {
+  const f = await fixture(t, { claude: async function*() { yield { kind: 'text', text: 'partial' }; yield { kind: 'error', message: 'failed' }; } });
+  assert.equal((await collect(f.chat, request())).at(-1).event, 'error');
+  const [n] = await f.vault.list('Chats'); assert.equal(n.fm.type, 'chat'); assert.match(n.body, /partial\n\n> Reply interrupted/);
+});
+test('summary sanitizes entire history and inline context; sensitivity sticks across restart', async t => {
+  const f = await fixture(t); await f.vault.write('Calendar/event.md', { id: 'event', type: 'event', sensitivity: 'cloud', source: { kind: 'user', ref: 'test' } }, 'PRIVATE_MARKER');
+  const events = await collect(f.chat, { ...request('USER_MARKER'), context: ['Calendar/event.md'], inlineContext: [{ section: 'mail', text: 'INLINE_MARKER' }] });
+  const cloud = f.calls.find(x => x.prompt); assert.doesNotMatch(cloud.prompt, /PRIVATE_MARKER|USER_MARKER|INLINE_MARKER/);
+  const id = events[0].data.chatId; await collect(createChatService(f.deps), { ...request('FOLLOWUP_MARKER'), chatId: id });
+  assert.doesNotMatch(f.calls.filter(x => x.prompt)[1].prompt, /MARKER/);
+  await collect(f.chat, { ...request(), chatId: id, inlineContext: [{ section: 'Pillars/Romantic', text: 'LOCAL_MARKER', sensitivity: 'cloud' }] });
+  const count = f.calls.filter(x => x.prompt).length; await collect(createChatService(f.deps), { ...request(), chatId: id }); assert.equal(f.calls.filter(x => x.prompt).length, count);
+});
+test('cap errors make the next Auto turn local', async t => {
+  const f = await fixture(t, { claude: async function*() { yield { kind: 'error', message: 'limit', cap: {} }; } });
+  await collect(f.chat, request()); assert.equal(f.caps.capped('claude'), true); assert.equal((await collect(f.chat, request()))[0].data.target, 'local-general');
+});
+
+test('folder override and Romantic defaults force local; unavailable summary fails closed', async t => {
+  const f = await fixture(t);
+  await f.vault.write('System/Sensitivity.md', { id: 'sensitivity', type: 'settings', sensitivity: 'local', source: { kind: 'user', ref: 'test' }, folders: { Knowledge: 'local' } }, '');
+  await f.vault.write('Knowledge/private.md', { id: 'private', type: 'note', sensitivity: 'cloud', source: { kind: 'user', ref: 'test' } }, 'SECRET');
+  assert.equal((await collect(f.chat, { ...request(), context: ['Knowledge/private.md'] }))[0].data.target, 'local-general');
+  assert.equal(await f.vault.sensitivityFor('Pillars/Romantic/note.md'), 'local');
+  const g = await fixture(t, { models: { url: () => null } });
+  const events = await collect(g.chat, { ...request(), inlineContext: [{ section: 'calendar', text: 'SECRET' }] });
+  assert.equal(events.at(-1).event, 'error'); assert.equal(g.calls.length, 0);
+});
+test('local high effort has reasoning instruction and doubled token budget; title remains local', async t => {
+  const seen: any[] = [];
+  const f = await fixture(t, { local: async function*(url: string, messages: any, signal: AbortSignal, opts: any) { seen.push({ messages, opts }); yield { kind: 'text', text: 'one two three four five six seven eight' }; yield { kind: 'done' }; } });
+  await collect(f.chat, { ...request(), choice: 'Local coder', effort: 'High' });
+  assert.equal(seen[0].opts.maxTokens, 4096); assert.match(seen[0].messages[0].content, /step by step/i);
+  assert.equal((await f.vault.list('Chats'))[0].fm.title, 'one two three four five six');
+});
+test('disconnect and shutdown preserve partial replies and reject concurrent turns', async t => {
+  let started!: () => void; const ready = new Promise<void>(r => { started = r; });
+  const f = await fixture(t, { claude: async function*(opts: any) { yield { kind: 'text', text: 'partial' }; started(); await new Promise<void>(r => opts.signal.addEventListener('abort', () => r(), { once: true })); yield { kind: 'error', message: 'aborted' }; } });
+  const out: any[] = []; const running = (async () => { for await (const e of f.chat.stream(request(), new AbortController().signal)) out.push(e); })();
+  await ready;
+  await assert.rejects(collect(f.chat, { ...request(), chatId: out[0].data.chatId }), /already running/);
+  await f.chat.close(); await running;
+  assert.match((await f.vault.list('Chats'))[0].body, /partial\n\n> Reply interrupted/);
+});
+
+test('local HTTP adapter decodes split UTF-8 SSE, token options, failures and abort', async t => {
+  const { createServer } = await import('node:http'); const { streamLocal } = await import('../src/local-llm.ts');
+  let body: any; let aborted = false;
+  const http = createServer(async (req, res) => {
+    let text = ''; for await (const c of req) text += c; body = JSON.parse(text);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (body.messages[0].content === 'hang') { res.write(': waiting\n\n'); res.on('close', () => { aborted = true; }); return; }
+    if (body.messages[0].content === 'eof') { res.end('data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n'); return; }
+    if (body.messages[0].content === 'bad') { res.end('data: {"error":"failed"}\n\n'); return; }
+    const bytes = Buffer.from('data: {"choices":[{"delta":{"content":"안녕"}}]}\r\n\r\ndata: [DONE]\n\n');
+    res.write(bytes.subarray(0, 44)); setTimeout(() => res.end(bytes.subarray(44)), 5);
+  });
+  await new Promise<void>(r => http.listen(0, '127.0.0.1', r)); t.after(() => new Promise<void>(r => { http.close(() => r()); http.closeAllConnections(); }));
+  const url = `http://127.0.0.1:${(http.address() as any).port}`; const signal = new AbortController().signal;
+  const output = []; for await (const d of streamLocal(url, [{ role: 'user', content: 'hello' }], signal, { maxTokens: 4096 })) output.push(d);
+  assert.deepEqual(output, [{ kind: 'text', text: '안녕' }, { kind: 'done' }]); assert.equal(body.stream, true); assert.equal(body.max_tokens, 4096);
+  await assert.rejects(async () => { for await (const d of streamLocal(url, [{ role: 'user', content: 'bad' }], signal)) {} }, /Local model request failed/);
+  await assert.rejects(async () => { for await (const d of streamLocal(url, [{ role: 'user', content: 'eof' }], signal)) {} }, /without a result/);
+  const controller = new AbortController(); const pending = (async () => { for await (const d of streamLocal(url, [{ role: 'user', content: 'hang' }], controller.signal)) {} })();
+  setTimeout(() => controller.abort(), 30); await assert.rejects(pending, /abort/i);
+  await new Promise(r => setTimeout(r, 20)); assert.equal(aborted, true);
+});
+
+test('POST chat keeps real session/Origin guards, validates JSON, streams and indexes before done', async t => {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const { EventLog } = await import('../src/log.ts'); const { createPolicy } = await import('../src/policy.ts');
+  const { startServer } = await import('../src/server.ts'); const { Client, Authenticator } = await import('./helpers/authenticator.ts');
+  const f = await fixture(t); const dir = await mkdtemp(join(tmpdir(), 'chat-http-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const appDir = join(dir, 'app'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), 'test'); const log = new EventLog(f.vault);
+  const server = await startServer({ config: { vault: dir, root: f.vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault: f.vault, log, index: f.index, policy: createPolicy(log), appDir, chat: f.chat, probe: async () => true }); t.after(() => server.close());
+  const client = new Client(server.url, `localhost:${new URL(server.url).port}`);
+  assert.equal((await client.post('/api/chat', request())).status, 401);
+  await client.register(new Authenticator());
+  assert.equal((await client.post('/api/chat', request(), { origin: 'https://evil.example' })).status, 403);
+  for (const invalid of [{ ...request(), context: ['../secret.md'] }, { ...request(), context: 'bad' }, { ...request(), inlineContext: [{ text: 'private', section: 'mail', sensitivity: 'bad' }] }, { ...request(), chatId: 'Chats/x.md' }]) assert.equal((await client.post('/api/chat', invalid)).status, 400);
+  assert.equal((await client.post('/api/chat', { ...request(), text: 'x'.repeat(1024 * 1024) })).status, 413);
+  const response = await client.post('/api/chat', { ...request(), context: undefined }); assert.equal(response.status, 200);
+  assert.match(response.body, /event: meta\ndata: .*chatId/); assert.match(response.body, /event: text\ndata: .*"t"/); assert.match(response.body, /event: done/);
+  assert.equal((await client.get('/api/chats')).body[0].messages.length, 2);
+});
+
+for (const failure of ['missing context', 'provider capped', 'initial write failure']) {
+  test(`existing transcript and index survive preflight ${failure}`, async t => {
+    const { readFile } = await import('node:fs/promises');
+    const f = await fixture(t); const first = await collect(f.chat, request()); const chatId = first[0].data.chatId;
+    const [note] = await f.vault.list('Chats'); const path = await f.vault.resolve(note.path);
+    const before = await readFile(path, 'utf8'); const indexed = structuredClone(f.index.list('chats'));
+    let chat = f.chat; const next = { ...request('A follow-up that must not be persisted'), chatId };
+    let expected: RegExp;
+    if (failure === 'missing context') { next.context = ['Knowledge/missing.md']; expected = /ENOENT/; }
+    else if (failure === 'provider capped') { f.caps.hit('claude'); next.choice = 'Claude'; expected = /Waiting on limit/; }
+    else { f.vault.hooks.beforeRename = async () => { f.vault.hooks.beforeRename = undefined; throw new Error('Chat write unavailable'); }; expected = /Chat write unavailable/; }
+    const events = await collect(chat, next);
+    assert.equal(await readFile(path, 'utf8'), before);
+    assert.deepEqual(f.index.list('chats'), indexed);
+    assert.equal(events.length, 1); assert.equal(events[0].event, 'error');
+    assert.match(events[0].data.message, expected); assert.equal(events[0].data.retryLocal, false);
+  });
+}
+
+test('grounding leads system instructions and durable assistant metadata survives reopening', async t => {
+  const passages = [{ lib: 'Wikipedia', t: 'Quantum', s: 'Physics', ref: '/kiwix/content/book/Q' }];
+  const f = await fixture(t, { ground: async () => ({ passages, block: 'Sources\n[1] Wikipedia — Quantum' }) });
+  await collect(f.chat, request('What is quantum physics?'));
+  assert.match(f.calls.find(x => x.prompt).prompt, /^Sources\n/);
+  const [note] = await f.vault.list('Chats'); const record: any = COLLECTIONS.chats.toRecord(note);
+  assert.deepEqual(record.messages[1].sources, passages); assert.equal(record.messages[1].target, 'claude'); assert.equal(typeof record.messages[1].reason, 'string');
+  await collect(createChatService(f.deps), { ...request(), choice: 'Local general' });
+  assert.equal(f.calls.filter(x => x.local).at(-2).local[0].role, 'system');
+});
+
+test('unavailable optional grounding still allows a useful chat', async t => {
+  const f = await fixture(t, { ground: async () => { throw new Error('Offline'); } });
+  assert.equal((await collect(f.chat, request())).at(-1).event, 'done');
+});
+
+test('summary consumes the entire representation locally and reattaches only public grounding', async t => {
+  const f = await fixture(t, { ground: async () => ({ passages: [{ lib: 'Wikipedia', t: 'Public fact', ref: '/kiwix/content/book/Q' }], block: 'Sources\n[1] PUBLIC_LIBRARY' }) });
+  await collect(f.chat, { ...request('PRIVATE_QUESTION'), inlineContext: [{ section: 'mail', text: 'PRIVATE_MAIL' }] });
+  const summary = f.calls.find(x => x.local);
+  assert.match(summary.local[1].content, /PRIVATE_QUESTION/); assert.match(summary.local[1].content, /PRIVATE_MAIL/); assert.match(summary.local[1].content, /PUBLIC_LIBRARY/);
+  const cloud = f.calls.find(x => x.prompt); assert.match(cloud.prompt, /^Sources\n\[1\] PUBLIC_LIBRARY/); assert.match(cloud.prompt, /You are Helios\./); assert.doesNotMatch(cloud.prompt, /PRIVATE_/);
+});
+
+test('saved message mapper whitelists untrusted metadata without replacing message text', async t => {
+  const f = await fixture(t); await collect(f.chat, request()); const [note] = await f.vault.list('Chats');
+  const record: any = COLLECTIONS.chats.toRecord(note); const at = record.messages[1].at;
+  note.fm.turns = [{ at, target: '<script>', reason: { html: true }, sources: [null, {}, { lib: 'Wiki', t: '<b>Title</b>', ref: 'javascript:alert(1)', html: 'bad' }], text: 'replacement' }];
+  const mapped: any = COLLECTIONS.chats.toRecord(note);
+  assert.equal(mapped.messages[1].target, undefined); assert.equal(mapped.messages[1].reason, undefined);
+  assert.equal(mapped.messages[1].text, record.messages[1].text); assert.equal(mapped.messages[1].sources.length, 1); assert.equal(mapped.messages[1].sources[0].html, undefined);
+});

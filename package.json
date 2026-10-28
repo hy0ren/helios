@@ -9,13 +9,19 @@
     "test": "node --test \"brain/test/**/*.test.ts\"",
     "build:app": "python3 app/assemble.py --out app/dist/index.html",
     "start": "node brain/src/main.ts",
-    "desktop": "desktop/node_modules/.bin/electron desktop/main.mjs"
+    "desktop": "desktop/node_modules/.bin/electron desktop/main.mjs",
+    "cli": "npm run start --workspace @helios/cli --"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.0.3",
+    "diff": "^9.0.0",
+    "fast-xml-parser": "^5.11.2",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@simplewebauthn/browser": "14.0.0"
-  }
+  },
+  "workspaces": [
+    "cli"
+  ]
 }

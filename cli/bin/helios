@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+# Resolve installation symlinks so the CLI works from any working directory.
+script=$0
+while [ -L "$script" ]; do
+  base=$(CDPATH= cd -- "$(dirname -- "$script")" && pwd)
+  target=$(readlink "$script")
+  case "$target" in /*) script=$target ;; *) script=$base/$target ;; esac
+done
+base=$(CDPATH= cd -- "$(dirname -- "$script")/.." && pwd)
+exec /opt/homebrew/opt/node@24/bin/node "$base/src/main.ts" "$@"

@@ -381,6 +381,100 @@
       `<div class="br-grid"><div class="stack">${mail}${world}${went}</div><div class="stack">${well}${markets}</div></div>`;
   }
 
+
+  /* ================= Live: Herald's notes from the brain ================= */
+  /* Today, This week, 2026 so far and past days render the briefing notes Herald writes into the vault
+     (Briefings/Daily, Weekly, Yearly). Nothing here is sample data; a missing note says when the next one comes. */
+  const KINDS = ['Daily', 'Weekly', 'Yearly'];
+  const LS = () => S().live || (S().live = { notes: {}, loading: {} });
+  function notes(kind) {
+    const L = LS();
+    if (!L.notes[kind] && !L.loading[kind]) {
+      L.loading[kind] = true;
+      H.call('GET', `/api/notes?folder=Briefings/${kind}`).then(list => { L.notes[kind] = list; if (kind === 'Daily') pastTree(list); },
+        err => { L.notes[kind] = []; L.error = err.message; }).finally(() => { L.loading[kind] = false; if (H.current.section === 'briefing') H.rerender(); });
+    }
+    return L.notes[kind];
+  }
+  const dateTitle = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const paras = text => String(text || '').trim().split(/\n{2,}/).map(p => `<p>${esc(p)}</p>`).join('');
+  const pct = v => v == null ? '<span class="muted">unavailable</span>' : `<span class="delta ${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+  const SYM = { '^spx': 'S&amp;P 500', '^ndq': 'Nasdaq', '^dji': 'Dow' };
+  const waiting = (title, when) => h.pageHead(title, LS().error ? `Briefings are unavailable: ${esc(LS().error)}` : when) + h.empty('Nothing here yet.');
+
+  function pastTree(list) {
+    const brief = H.sections.find(x => x.id === 'briefing'), group = brief && brief.tree.find(n => n.group);
+    if (!group) return;
+    const days = list.slice(1, 8);
+    group.items = days.map(n => ({ id: 'past-' + n.date, label: new Date(n.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }), icon: 'note', kind: 'note' }));
+    H.addViews('briefing', Object.fromEntries(days.map(n => ['past-' + n.date, { render: () => liveDay(n, false), mount, live: true }])));
+    if (H.current.section === 'briefing') H.buildTree();
+  }
+
+  function liveDay(n, isToday) {
+    const st = S();
+    const events = H.data.collection('events', []).filter(e => e.date === n.date && !e.allDay && e.s != null)
+      .sort((a, b) => a.s - b.s).map(e => ({ t: e.s, d: Math.max(15, e.e - e.s), title: esc(e.title), meta: esc(e.loc), ai: `${e.title}\n${h12(e.s)}${e.loc ? ', ' + e.loc : ''}.` }));
+    const cal = h.panel('Calendar', `${events.length} event${events.length === 1 ? '' : 's'}`, events.length ? ruler({ events }) : h.empty('Nothing on the calendar.'), { cls: 'br-day' });
+    const mailRows = (n.mail || []).map(x => {
+      const m = MAIL.find(r => r.id === x.id) || x, sent = st.sent[x.id] || m.status === 'sent';
+      const draft = x.draft && !sent ? `<div class="br-draft"><div class="br-draft-who">Draft by Helios, in your voice</div><p>${esc(x.draft)}</p>
+        <div class="acts">${isToday ? h.button('Send reply', { variant: 'primary', size: 'sm', icon: 'send', attrs: `data-act="send-live" data-id="${esc(x.id)}"` }) : ''}</div></div>` : '';
+      return `<div class="item br-mail${sent ? ' sent' : ''}" tabindex="0"${ai(`Email from ${x.from}: ${x.subj}`, 'email')}>
+        <div class="br-mail-top"><span class="br-from">${esc(x.from)}</span>${x.due ? `<time class="num">Due ${esc(x.due)}</time>` : ''}</div>
+        <div class="act"><span class="t">${esc(x.subj)}</span>${sent ? h.pill('Sent', 'done') : ''}</div>${draft}</div>`;
+    }).join('');
+    const mail = h.panel('Email to act on', `${(n.mail || []).length} flagged`, mailRows || h.empty('No email needs you.'), { status: (n.mail || []).length ? 'you' : 'ok' });
+    const marketRows = (n.markets || []).map(m => `<div class="mk" tabindex="0"><div class="n">${SYM[m.sym] || esc(m.sym)}<b>${pct(m.pct)}</b></div></div>`).join('') +
+      `<div class="mk" tabindex="0"><div class="n">Gold<b>${pct(n.gold)}</b></div></div>`;
+    const hold = n.holdings || {};
+    const markets = h.panel('Markets', 'Last close', `<div class="br-hero" tabindex="0"><div class="n">Your holdings<b>${h.money(hold.total || 0)}</b><span class="num">${pct(hold.dayPct)} today</span></div></div>` + marketRows);
+    const world = h.panel('News', `${(n.news || []).length} stories`, (n.news || []).map(x =>
+      `<div class="item br-news" tabindex="0"${ai(`${x.title}\n${x.source}. ${x.why}`, '', ['What does this mean for me?'])}><div class="t">${/^https?:\/\//.test(x.link) ? `<a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>` : esc(x.title)}</div>
+        <div class="s">${esc(x.source || '')}</div>${x.why ? `<p class="br-why"><b>For you</b>${esc(x.why)}</p>` : ''}</div>`).join('') || h.empty('No news came in.'), { status: 'none' });
+    const prose = h.panel("Herald's briefing", 'Written by Local general', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
+    return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '') + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: 'data-act="ask" data-q="What should I focus on today?"' })) +
+      cal + `<div class="br-grid"><div class="stack">${prose}${mail}${world}</div><div class="stack">${markets}</div></div>`;
+  }
+  function liveToday() {
+    const list = notes('Daily');
+    if (!list) return h.pageHead('Today', 'Loading the briefing…');
+    if (!list.length) return waiting('Today', "Herald hasn't written a briefing yet. The next one arrives at 5:30 AM.");
+    return liveDay(list[0], true);
+  }
+  function liveWeek() {
+    const list = notes('Weekly');
+    if (!list) return h.pageHead('This week', 'Loading…');
+    const n = list[0]; if (!n) return waiting('This week', 'The weekly review is written Sunday night.');
+    const rows = (n.spending || []).map(x => `<tr><td>${esc(x.category)}</td><td class="r num">${h.money(x.spent)}</td><td class="r num">${x.budget == null ? '—' : h.money(x.budget)}</td></tr>`).join('');
+    return h.pageHead('This week', `${esc(n.weekStart)} to ${esc(n.weekEnd)}. ${n.events} event${n.events === 1 ? '' : 's'} on the calendar.`) +
+      h.panel('Spending', 'Against your weekly budget', rows ? `<table class="table"><thead><tr><th>Category</th><th class="r">Spent</th><th class="r">Budget</th></tr></thead><tbody>${rows}</tbody></table>` : h.empty('No spending recorded.')) +
+      h.panel('Review', 'Written by Herald', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
+  }
+  function liveYear() {
+    const list = notes('Yearly');
+    if (!list) return h.pageHead('2026 so far', 'Loading…');
+    const n = list[0]; if (!n) return waiting('2026 so far', 'Refreshed with the weekly review on Sunday night.');
+    const rows = (n.goals || []).map(g => `<div class="item" tabindex="0"${ai(`${g.label}\n${g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${g.unit}, ${g.status}`}.`, 'metric')}>
+      <div class="act"><span class="t">${esc(g.label)}</span>${h.pill(g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${esc(g.unit)}, ${g.status}`, g.status === 'on pace' ? 'done' : g.status === 'behind' ? 'need' : 'off')}</div></div>`).join('');
+    return h.pageHead('2026 so far', `Day ${n.day} of 365.`) + h.panel('Goals', 'Pace against the year', rows || h.empty('Add goals in System/Goals.md.'));
+  }
+  async function sendLive(m) {
+    try {
+      const token = await H.auth.stepUp();
+      await H.call('POST', `/api/mail/${m.id}/send`, { version: m.version }, { 'X-Helios-StepUp': token });
+      S().sent[m.id] = true; H.rerender(); H.toast(`Sent your reply to ${m.send.to}`);
+    } catch (err) { H.toast(/not found|404/i.test(err.message) ? 'Send replies from the browser, where your passkey works.' : `Not sent: ${err.message}`); }
+  }
+  /* The exact account, recipient, subject and body the brain will send, shown before the passkey. */
+  function confirmSend(id) {
+    const m = MAIL.find(r => r.id === id);
+    if (!m || !m.send) { H.toast('This draft is no longer available.'); return; }
+    H.openDialog({ title: 'Send this reply?', text: `Sends from ${esc(m.send.account)} after your passkey.`, submit: 'Send with passkey',
+      fields: `<dl class="br-send"><dt>To</dt><dd>${esc(m.send.to)}</dd><dt>Subject</dt><dd>${esc(m.send.subject)}</dd></dl><p class="br-send-body">${esc(m.send.body)}</p>`,
+      onSubmit() { sendLive(m); return true; } });
+  }
+
   /* ================= behaviour ================= */
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   function mount(el) {
@@ -405,6 +499,8 @@
         if (!m || !H.policy.execute('triage','send',{approved:true,detail:'Send reply to '+m.from},()=>{ st.sent[m.id] = '9:52 AM'; st.open = null; }).ok) return;
         H.rerender();
         H.toast(`Sent your reply to ${m.from}`, { action: { label: 'Undo', run: () => { delete st.sent[m.id]; H.rerender(); } } });
+      } else if (act === 'send-live') {
+        confirmSend(b.dataset.id);
       } else if (act === 'hand') {
         st.handed = true; H.rerender();
         H.toast('Handed to Tailor. Your resume will be ready by 3:00 PM.');
@@ -422,9 +518,9 @@
   }
 
   H.addViews('briefing', {
-    today: { render: today, mount },
-    week: { render: week, mount },
-    year: { render: year, mount },
+    today: { render: () => H.live ? liveToday() : today(), mount, live: true },
+    week: { render: () => H.live ? liveWeek() : week(), mount, live: true },
+    year: { render: () => H.live ? liveYear() : year(), mount, live: true },
     'day-1019': { render: day, mount },
     'day-1018': { render: day, mount },
     'day-1017': { render: day, mount }

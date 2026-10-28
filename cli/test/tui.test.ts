@@ -1,0 +1,114 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createElement as h } from 'react';
+import { render } from 'ink-testing-library';
+import { App } from '../src/tui/App.ts';
+import { createTheme } from '../src/tui/theme.ts';
+import { completeFiles } from '../src/interactive.ts';
+import { row } from '../src/tui/components.ts';
+
+// Wait for a condition, not a fixed delay: the suite must hold up on a busy machine.
+async function until(check: () => unknown, what: string, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (true) {
+    try { if (check()) return; } catch {}
+    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+    await new Promise(r => setTimeout(r, 10));
+  }
+}
+const last = (calls: any[], want: any[]) => () => JSON.stringify(calls.at(-1)) === JSON.stringify(want);
+// A fake brain session: replays scripted events, records every call.
+function fakeApi(events: any[]) {
+  const calls: any[] = [];
+  return { calls, api: {
+    async *events(_id: string, _after: number, signal: AbortSignal) { for (const e of events) yield e; await new Promise(r => signal.addEventListener('abort', r)); },
+    send: async (id: string, text: string) => { calls.push(['send', text]); return { turnId: 't2' }; },
+    permission: async (_id: string, pid: string, decision: string) => { calls.push(['permission', pid, decision]); },
+    interrupt: async () => { calls.push(['interrupt']); },
+    config: async (_id: string, patch: any) => { calls.push(['config', patch]); return { mode: patch.mode, backend: 'Auto' }; },
+    get: async () => ({}), list: async () => [], create: async () => ({ id: 'x' }),
+  } as any };
+}
+const diff = 'Index: src/BookingForm.tsx\n===\n--- src/BookingForm.tsx\n+++ src/BookingForm.tsx\n@@ -0,0 +1,2 @@\n+export function BookingForm() {\n+}\n';
+// The spec's example transcript, as brain events.
+const example = [
+  { seq: 1, turnId: 't', t: 'user', v: 'add a booking form under the portfolio grid' },
+  { seq: 2, turnId: 't', t: 'status', state: 'thinking' },
+  { seq: 3, turnId: 't', t: 'backend', target: 'local-coder', reason: 'Local model selected' },
+  { seq: 4, turnId: 't', t: 'text', v: "I'll add the form as its own component and post it to the existing\ncontact route." },
+  { seq: 5, turnId: 't', t: 'tool_call', id: 'a', name: 'read_file', input: { path: 'src/components/PortfolioGrid.tsx' }, risk: 'read' },
+  { seq: 6, turnId: 't', t: 'tool_result', id: 'a', ok: true, summary: '142 lines' },
+  { seq: 7, turnId: 't', t: 'tool_call', id: 'b', name: 'edit_file', input: { path: 'src/components/BookingForm.tsx' }, risk: 'write' },
+  { seq: 8, turnId: 't', t: 'tool_result', id: 'b', ok: true, summary: 'edited', diff },
+  { seq: 9, turnId: 't', t: 'permission', id: 'p1', name: 'bash', input: { command: 'npm install react-hook-form' }, reason: 'Adds a dependency to package.json and package-lock.json.' },
+  { seq: 10, turnId: 't', t: 'status', state: 'waiting' },
+];
+const app = (t: any, api: any, o: { plain?: boolean; columns?: number } = {}) => { const r = render(h(App, {
+  api, id: 'chat-1', cwd: '/Users/daniel/code/portfolio', theme: createTheme(o.plain ? ['--plain'] : [], {}), first: false,
+  files: async () => [], mode: 'default', backend: 'Auto', online: true, columns: o.columns ?? 80,
+})); t.after(() => r.unmount()); return r; };
+const rendered = (r: any, text: string) => () => r.lastFrame()?.includes(text);
+
+test('scripted events render text, tool lines, a diff and the Needs you card', async t => {
+  const { api } = fakeApi(example); const r = app(t, api, { plain: true }); await until(rendered(r, 'n  deny'), 'the permission card');
+  const frame = r.lastFrame()!;
+  for (const s of ['you', 'add a booking form', 'contact route.', 'read', 'src/components/PortfolioGrid.tsx', '142 lines', 'edit', '+2 −0', '  1 + export function BookingForm() {', 'Needs you', 'Run  npm install react-hook-form', 'y  allow once', 'n  deny', 'model local coder', 'edits ask first', 'context —'])
+    assert.ok(frame.includes(s), s);
+  // Only commands report passed; reads stay quiet. No "always" key when no safe rule exists.
+  assert.ok(!/PortfolioGrid\.tsx.*passed/.test(frame)); assert.ok(!frame.includes('always'));
+});
+
+test('y allows, Esc interrupts, Shift+Tab cycles the mode', async t => {
+  const f = fakeApi(example); const r = app(t, f.api); await until(rendered(r, 'Needs you'), 'the permission card');
+  r.stdin.write('y'); await until(last(f.calls, ['permission', 'p1', 'allow']), 'allow');
+  r.stdin.write('\x1b'); await until(last(f.calls, ['interrupt']), 'interrupt');
+  r.stdin.write('\x1b[Z'); await until(last(f.calls, ['config', { mode: 'acceptEdits' }]), 'acceptEdits');
+  r.stdin.write('\x1b[Z'); await until(last(f.calls, ['config', { mode: 'plan' }]), 'plan');
+});
+
+test('typing and Enter sends; a trailing backslash starts a new line; keys faster than a render are kept', async t => {
+  const f = fakeApi([]); const r = app(t, f.api); await until(rendered(r, '›'), 'the prompt');
+  r.stdin.write('first\\'); r.stdin.write('\r'); r.stdin.write('second'); r.stdin.write('\r');
+  await until(last(f.calls, ['send', 'first\nsecond']), 'the multiline send');
+  r.stdin.write('sec'); await until(rendered(r, '› sec'), 'typed text'); r.stdin.write('\x12'); await until(rendered(r, '› first'), 'Ctrl+R recall'); r.stdin.write('\r');
+  await until(() => f.calls.filter(c => c[0] === 'send').length === 2, 'the second send');
+  assert.deepEqual(f.calls.at(-1), ['send', 'first\nsecond']);
+});
+
+test('@ completion offers existing files in the folder only', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-tui-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, 'src')); await writeFile(join(dir, 'src/app.ts'), ''); await writeFile(join(dir, 'src/api.ts'), ''); await writeFile(join(dir, 'src/b.ts'), '');
+  assert.deepEqual(await completeFiles(dir, 'src/a'), ['src/api.ts', 'src/app.ts']);
+  assert.deepEqual(await completeFiles(dir, 'src/missing'), []);
+  assert.deepEqual(await completeFiles(dir, '../'), []); assert.deepEqual(await completeFiles(dir, '/etc/'), []);
+});
+
+test('thinking before any output shows the core and the model; a failed step keeps its reason', async t => {
+  const r = app(t, fakeApi([{ seq: 1, turnId: 't', t: 'user', v: 'hi' }, { seq: 2, turnId: 't', t: 'status', state: 'thinking' }, { seq: 3, turnId: 't', t: 'backend', target: 'claude', reason: 'x' }]).api, { plain: true });
+  await until(rendered(r, 'thinking on claude'), 'the thinking line'); assert.match(r.lastFrame()!, /esc to interrupt/);
+  const failed = app(t, fakeApi([{ seq: 1, turnId: 't', t: 'tool_call', id: 'x', name: 'bash', input: { command: 'npm test' }, risk: 'exec' }, { seq: 2, turnId: 't', t: 'tool_result', id: 'x', ok: false, summary: '2 failing: checkout total' }, { seq: 3, turnId: 't', t: 'text', v: 'Two fail.' }]).api, { plain: true });
+  await until(rendered(failed, 'Two fail.'), 'the reply'); assert.match(failed.lastFrame()!, /failed/); assert.match(failed.lastFrame()!, /2 failing: checkout total/);
+});
+
+test('at 80 columns no line is wider than the terminal; readouts drop from the right', async t => {
+  const long = [...example.slice(0, 4), { seq: 5, turnId: 't', t: 'tool_call', id: 'x', name: 'bash', input: { command: 'npm test -- --reporter=spec --run-a-very-long-command-line-that-goes-on' }, risk: 'exec' },
+    { seq: 6, turnId: 't', t: 'tool_result', id: 'x', ok: true, summary: 'passed' }];
+  const r = app(t, fakeApi(long).api, { plain: true, columns: 80 }); await until(rendered(r, 'passed'), 'the tool line');
+  for (const line of r.lastFrame()!.split('\n')) assert.ok(line.length <= 80, `${line.length}: ${line}`);
+  const options = [['12 lines', '0:04', 'passed'], ['12 lines', 'passed'], ['passed']];
+  assert.equal(row('left', options, 30), 'left    12 lines  0:04  passed');
+  assert.equal(row('left', options, 26), 'left      12 lines  passed'); assert.equal(row('left', options, 14), 'left    passed');
+});
+
+test('NO_COLOR output has no escape codes; the example frame matches its snapshot', async t => {
+  assert.equal(createTheme([], { NO_COLOR: '1' }).color, null);
+  const r = app(t, fakeApi(example).api, { plain: true }); await until(rendered(r, 'n  deny'), 'the full frame');
+  const frame = r.lastFrame()!; assert.ok(!frame.includes('\x1b'));
+  const file = new URL('./__snapshots__/example-transcript.txt', import.meta.url);
+  const saved = await readFile(file, 'utf8').catch(() => null);
+  if (saved === null) { await mkdir(new URL('./__snapshots__/', import.meta.url), { recursive: true }); await writeFile(file, frame); }
+  else assert.equal(frame, saved);
+});

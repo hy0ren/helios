@@ -1,0 +1,83 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Vault } from '../src/vault.ts';
+import { Index } from '../src/index-db.ts';
+import { EventLog } from '../src/log.ts';
+import { ConnectorCache } from '../src/connector-cache.ts';
+import { createPlaid } from '../src/connectors/plaid.ts';
+
+function fakePlaid() {
+  const calls: { path: string; body: any }[] = []; let mutateOnce = false;
+  const fetcher: typeof fetch = async (input, init) => {
+    const u = new URL(String(input)), body = JSON.parse(String(init?.body)); calls.push({ path: u.pathname, body });
+    assert.equal(u.origin, 'https://sandbox.plaid.com'); assert.equal(body.secret, 'shh');
+    switch (u.pathname) {
+      case '/item/public_token/exchange': return Response.json({ access_token: 'access-sandbox-1', item_id: 'item1' });
+      case '/accounts/get': return Response.json({ accounts: [
+        { account_id: 'brk', name: 'Brokerage', mask: '0001', type: 'investment', balances: { available: 1200, current: 1200, iso_currency_code: 'USD' } },
+        { account_id: 'chk', name: 'Checking', mask: '0002', type: 'depository', balances: { available: 900, current: 950, iso_currency_code: 'USD' } },
+        { account_id: 'eur', name: 'Euro account', type: 'depository', balances: { current: 50, iso_currency_code: 'EUR' } },
+        { account_id: 'cc', name: 'Card', mask: '0003', type: 'credit', balances: { current: 300, limit: 5000, iso_currency_code: 'USD' } } ] });
+      case '/investments/holdings/get': return Response.json({
+        securities: [{ security_id: 's1', ticker_symbol: 'VTI', name: 'Vanguard Total', iso_currency_code: 'USD' }, { security_id: 'cash', is_cash_equivalent: true, iso_currency_code: 'USD' }],
+        holdings: [{ account_id: 'brk', security_id: 's1', quantity: 10, institution_price: 250, cost_basis: 2000, iso_currency_code: 'USD', institution_price_as_of: '2026-10-27' }, { account_id: 'brk', security_id: 'cash', quantity: 1200, iso_currency_code: 'USD' }] });
+      case '/transactions/sync':
+        if (body.cursor === 'page2' && mutateOnce) { mutateOnce = false; return Response.json({ error_code: 'TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION' }, { status: 400 }); }
+        if (!body.cursor) return Response.json({ added: [{ transaction_id: 't1', account_id: 'chk', date: '2026-10-19', amount: 12.5, iso_currency_code: 'USD', merchant_name: 'Cafe' }], modified: [], removed: [], next_cursor: 'page2', has_more: true });
+        return Response.json({ added: [{ transaction_id: 't2', account_id: 'chk', date: '2026-10-20', amount: -212.4, iso_currency_code: 'USD', name: 'Etsy payout' }, { transaction_id: 't3', account_id: 'eur', date: '2026-10-20', amount: 5, iso_currency_code: 'EUR' }], modified: [], removed: [], next_cursor: 'done', has_more: false });
+      case '/liabilities/get': return Response.json({ liabilities: { credit: [{ account_id: 'cc', minimum_payment_amount: 35, next_payment_due_date: '2026-11-15', aprs: [{ apr_percentage: 24.99 }] }] } });
+      default: return Response.json({ error_code: 'UNEXPECTED' }, { status: 400 });
+    }
+  };
+  return { calls, fetcher, mutate: () => { mutateOnce = true; } };
+}
+
+async function fixture(t: any) {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-plaid-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  const index = new Index(join(dir, 'index.db')), cache = new ConnectorCache(join(dir, 'index.db')), log = new EventLog(vault), p = fakePlaid();
+  const store = new Map([['plaid-client', JSON.stringify({ client_id: 'id', secret: 'shh', env: 'sandbox' })]]);
+  const secrets = { get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: string) => { store.set(k, v); }, del: async (k: string) => { store.delete(k); } };
+  const plaid = createPlaid({ vault, index, log, secrets, cache, fetch: p.fetcher, now: () => new Date('2026-10-28T12:00:00Z') });
+  t.after(() => cache.close());
+  return { vault, index, log, store, plaid, p };
+}
+
+test('holdings map to the Holding shape with Plaid basis; accounts, cards and signed transactions sync', async t => {
+  const f = await fixture(t);
+  await f.plaid.exchange('public-sandbox-abc'); assert.equal(f.store.get('plaid-item1'), 'access-sandbox-1');
+  assert.ok(!JSON.stringify((await f.vault.read('System/Plaid.md')).fm).includes('access-sandbox'));
+  await f.plaid.sync();
+  const [h] = f.index.list('holdings') as any[];
+  assert.deepEqual({ t: h.t, sh: h.sh, px: h.px, plaid: h.plaid }, { t: 'VTI', sh: 10, px: 250, plaid: [{ sh: 10, px: 200, date: '2026-10-27' }] });
+  assert.deepEqual((f.index.list('accounts') as any[]).map(a => a.name).sort(), ['Brokerage', 'Card', 'Checking']);
+  const card = (f.index.list('cards') as any[])[0]; assert.equal(card.min, 35); assert.equal(card.apr, '24.99%'); assert.equal(card.days, 18);
+  const tx = f.plaid.transactions() as any[];
+  assert.deepEqual(tx.map(x => [x.merchant, x.amount]), [['Etsy payout', 212.4], ['Cafe', -12.5]]);
+  assert.equal((await f.vault.read('System/Plaid.md')).fm.cursors.item1, 'done');
+});
+
+test("Daniel's basisOverride survives a sync; non-USD is skipped with a warning", async t => {
+  const f = await fixture(t); await f.plaid.exchange('public-sandbox-abc'); await f.plaid.sync();
+  const [h] = f.index.list('holdings') as any[], note = await f.vault.read(h.provenance.ref);
+  const override = [{ sh: 10, px: 180, date: '2025-01-02' }];
+  await f.vault.write(note.path, { ...note.fm, basisOverride: override } as any, note.body);
+  await f.plaid.sync();
+  assert.deepEqual((f.index.list('holdings') as any[])[0].plaid, override);
+  assert.deepEqual((await f.vault.read(note.path)).fm.basisOverride, override);
+  assert.ok((await f.log.all()).some(e => e.type === 'warn' && /Euro account/.test(e.title)));
+  assert.ok(!(f.plaid.transactions() as any[]).some(x => x.currency !== 'USD'));
+});
+
+test('a change during transaction paging restarts from the saved cursor', async t => {
+  const f = await fixture(t); await f.plaid.exchange('public-sandbox-abc'); f.p.mutate(); await f.plaid.sync();
+  assert.equal((f.plaid.transactions() as any[]).length, 2);
+});
+
+test('the Plaid connector source never names a money-moving product', async () => {
+  const source = await readFile(new URL('../src/connectors/plaid.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /transfer|payment_initiation/i);
+});

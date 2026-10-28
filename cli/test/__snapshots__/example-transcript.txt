@@ -1,0 +1,19 @@
+ helios                                            /Users/daniel/code/portfolio
+
+ you     add a booking form under the portfolio grid
+
+ helios  I'll add the form as its own component and post it to the existing
+         contact route.
+         read    src/components/PortfolioGrid.tsx                      142 lines
+         edit    src/components/BookingForm.tsx                            +2 −0
+           1 + export function BookingForm() {
+           2 + }
+
+ Needs you
+ Run  npm install react-hook-form
+ Adds a dependency to package.json and package-lock.json.
+ y  allow once      n  deny
+
+ ›
+
+ studio online    model local coder    edits ask first    context —

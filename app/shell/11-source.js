@@ -40,6 +40,14 @@
     if (es.readyState === EventSource.CLOSED && healthOk) connect();   /* a non-200 answer stops EventSource retrying */
     settle();
   }
+  /* Writes to the brain (calendar edits, approvals, sends): session header, brain's own error text on failure. */
+  H.call = async (method, path, body, headers) => {
+    const r = await fetch(path, { method, credentials: 'same-origin', cache: 'no-store',
+      headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), headers), body: body === undefined ? undefined : JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status);
+    return j;
+  };
   H.source = { reload, poll };
   H.on('start', () => {
     /* the chip stays while any page still renders built-in sample content (those pages carry a Sample badge) */

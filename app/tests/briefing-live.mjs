@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+/* Briefings, Connectors and Calendar in live mode against a real brain on a temp vault with fixture notes.
+   Sign-in and the send step-up use a Chrome DevTools virtual authenticator; Google is never contacted
+   (sends and calendar writes are intercepted at the page's network layer).
+   Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/briefing-live.mjs */
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir, homedir } from 'node:os';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+
+const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), require = createRequire(import.meta.url);
+let chromium;
+for (const c of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(n => { try { return require.resolve(n); } catch { return null; } }), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
+  try { ({ chromium } = await import(pathToFileURL(c).href)); if (chromium) break; } catch {}
+}
+assert(chromium, 'Playwright required');
+assert.equal(spawnSync('python3', [join(app, 'assemble.py'), '--out', join(app, 'dist/index.html')], { encoding: 'utf8' }).status, 0);
+
+const work = await mkdtemp(join(tmpdir(), 'helios-briefing-live-'));
+const vault = join(work, 'vault'), home = join(work, 'home'), root = join(vault, 'Helios');
+const mailId = 'mail-' + 'a'.repeat(64);
+const note = (fm, body = '') => `---\n${fm.trim()}\ncreated: "2026-10-28T05:30:00Z"\nupdated: "2026-10-28T05:30:00Z"\n---\n${body}`;
+const files = {
+  'Briefings/Daily/2026-10-28.md': note(`
+id: briefing-2026-10-28
+type: briefing
+sensitivity: local
+source: {kind: service, ref: herald}
+date: "2026-10-28"
+headline: A quiet Wednesday with one reply due
+mail: [{id: ${mailId}, from: Alex Kim, subj: "Lunch?", due: "", draft: "Sure, Thursday works."}]
+today: []
+markets: [{sym: "^spx", pct: 0.5}]
+gold: -0.2
+holdings: {total: 2500, dayPct: 1.2}
+news: [{title: Trade deal signed, why: Prices may ease., link: "https://bbc.test/1", source: BBC World}]
+wellness: []
+people: []`, 'Alex asked about lunch; a draft is ready.\n\nMarkets closed up.\n'),
+  'Briefings/Daily/2026-10-27.md': note(`
+id: briefing-2026-10-27
+type: briefing
+sensitivity: local
+source: {kind: service, ref: herald}
+date: "2026-10-27"
+headline: Tuesday was steady
+mail: []
+today: []
+markets: []
+gold: null
+holdings: {total: 0, dayPct: null}
+news: []
+wellness: []
+people: []`, 'Nothing pressing.\n'),
+  [`Mail/${mailId}.md`]: note(`
+id: ${mailId}
+type: mail
+sensitivity: local
+source: {kind: service, ref: "gmail:x"}
+from: Alex Kim <alex@example.test>
+when: "2026-10-28T04:00:00.000Z"
+subj: "Lunch?"
+sum: Wants lunch Thursday.
+due: null
+urgent: false
+needsReply: true
+version: v1
+status: draft
+payload: {account: owner@example.test, threadId: t1, to: desk@example.test, subject: "Re: Lunch?", messageId: "<m1@example.test>", references: "", body: "Sure, Thursday works."}`, 'Wants lunch Thursday.\n'),
+  'System/Connectors.md': note(`
+id: connectors
+type: connectors
+sensitivity: local
+source: {kind: vault, ref: System/Connectors.md}
+connectors: [{id: gmail, name: Gmail, logo: mail, what: Inbox summaries and reviewed replies, pillars: [Professional], tier: summary, access: Read inbox, every: every 15m, need: Sign in again, needKey: k1, last: "", next: "", expiry: ""}]`),
+};
+for (const [path, text] of Object.entries(files)) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), text); }
+await mkdir(home);
+const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const env = { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home };
+const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+let browser;
+try {
+  await new Promise((ok, bad) => { let err = ''; brain.stderr.on('data', d => { err += d; }); brain.stdout.on('data', d => { if (/listening/.test(d)) ok(); }); brain.once('exit', c => bad(new Error('brain exited ' + c + err))); });
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(10000);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  const sends = [], writes = [];
+  await page.route('**/api/mail/*/send', async r => { sends.push({ headers: r.request().headers(), body: r.request().postDataJSON() }); await r.fulfill({ json: { id: mailId, status: 'sent' } }); });
+  await page.route('**/api/events', async r => { if (r.request().method() !== 'POST') return r.continue(); writes.push(r.request().postDataJSON()); await r.fulfill({ status: 201, json: { id: 'ev-' + 'b'.repeat(32) } }); });
+
+  await page.goto(`http://localhost:${port}/`);
+  await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => Helios.current.section && Helios.data.list('mail').length === 1);
+
+  // Today: Herald's note, not sample content.
+  await page.evaluate(() => Helios.navigate('briefing', 'today'));
+  const main = page.locator('#main-scroll');
+  await main.getByText('A quiet Wednesday with one reply due').waitFor().catch(async e => { console.error('PAGE:', (await main.textContent()).slice(0, 600), errors, await page.evaluate(() => JSON.stringify(Helios.state.briefing))); throw e; });
+  for (const s of ['Lunch?', 'Trade deal signed', 'Prices may ease.', 'Alex asked about lunch']) await main.getByText(s, { exact: false }).first().waitFor();
+  assert.equal(await main.locator('.page-sample').count(), 0, 'Today is live, not Sample');
+
+  // Send shows the exact recipient and subject, then asks for the passkey.
+  await main.locator('[data-act="send-live"]').click();
+  const dlg = page.locator('dialog.dlg');
+  await dlg.getByText('desk@example.test').waitFor(); await dlg.getByText('Re: Lunch?').waitFor();
+  await dlg.locator('button[type="submit"]').click();
+  await page.waitForFunction(() => document.querySelector('#main-scroll').textContent.includes('Sent'));
+  assert.equal(sends.length, 1); assert.deepEqual(sends[0].body, { version: 'v1' }); assert.ok(sends[0].headers['x-helios-stepup'], 'step-up token sent');
+
+  // Past briefings in the tree come from the vault.
+  await page.locator('#tree').getByText('Tue, Oct 27').click();
+  await main.getByText('Tuesday was steady').waitFor();
+
+  // Connection health: the connector that needs sign-in, with its button.
+  await page.evaluate(() => Helios.navigate('connectors', 'health'));
+  await main.getByText('Sign in again').first().waitFor();
+  assert.ok(await main.locator('[data-cn="reconnect"]').count() >= 1);
+  assert.equal(await main.locator('.page-sample').count(), 0, 'Connection health is live');
+
+  // Calendar: a new event goes to the brain's API, not into a fixture.
+  await page.evaluate(() => Helios.navigate('briefing', 'calendar'));
+  await page.evaluate(() => document.querySelector('[data-c="add"], [data-act="add"]')?.click());
+  if (!(await page.locator('dialog.dlg').count())) await main.getByRole('button', { name: /new event|add event/i }).first().click();
+  await page.locator('dialog.dlg input[name="title"]').fill('Coffee with Alex');
+  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.waitForFunction(() => document.body.textContent.includes('to Google Calendar'));
+  assert.equal(writes.length, 1); assert.equal(writes[0].title, 'Coffee with Alex'); assert.equal(writes[0].cal, 'personal');
+
+  assert.deepEqual(errors, []);
+  console.log('briefing-live: PASS');
+} finally {
+  await browser?.close();
+  await new Promise(ok => { if (brain.exitCode !== null) return ok(); brain.once('exit', ok); brain.kill('SIGTERM'); });
+  await rm(work, { recursive: true, force: true });
+}
