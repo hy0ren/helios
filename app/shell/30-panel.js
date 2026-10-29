@@ -186,8 +186,9 @@
     },
     context: function (text, section) {
       section = section || [H.current.section, H.current.page].join('/');
-      var local = /financial|wellness|social|romantic|people/i.test(section);
-      return { context: [], forceLocal: local, inlineContext: text ? [{ text: text, section: section, sensitivity: local ? 'local' : /mail|calendar|briefing|event/i.test(section) ? 'summary' : 'cloud' }] : [] };
+      /* briefings include people derived from Messages: local models only (the brain enforces this too) */
+      var local = /financial|wellness|social|romantic|people|briefing/i.test(section);
+      return { context: [], forceLocal: local, inlineContext: text ? [{ text: text, section: section, sensitivity: local ? 'local' : /mail|calendar|event/i.test(section) ? 'summary' : 'cloud' }] : [] };
     },
     notes: async function (query) {
       if (H.live && query.trim().length >= 2) {
@@ -270,6 +271,7 @@
           await H.chat.request(request, function (event, data) {
             if (event === 'meta') {
               state.chatId = data.chatId;
+              if (state === active && H.emit) H.emit('desktop-selection');
               head.textContent = H.chat.header(data, request.forceLocal);
               sources.innerHTML = H.chat.sources(data.sources);
             } else if (event === 'text') { text.textContent += data.t; }
@@ -388,7 +390,6 @@
         '<span class="hp-cm" id="hp-cm" role="meter" aria-label="Context used" aria-valuemin="0" aria-valuemax="100" data-tip="How much of this chat’s memory is in use">' +
           '<span class="hp-cm-bar"><i></i></span><span class="hp-cm-t">Context <b>0%</b></span></span>' +
         '<button class="btn btn-icon sm" type="button" id="hp-history" aria-label="Recent chats" aria-haspopup="menu" data-tip="Recent chats">' + ic('clock') + '</button>' +
-        '<button class="btn btn-icon sm" type="button" id="hp-hide" aria-label="Hide Helios" data-tip="Hide Helios" data-keys="⌘ J">' + ic('panel-right') + '</button>' +
       '</div>' +
       '<div class="hp-tabs" id="hp-tabs">' +
         '<div class="hp-tabs-list" id="hp-tabs-list" role="tablist" aria-label="Chats"></div>' +
@@ -471,6 +472,7 @@
       active.thread.id = 'hp-thread-' + active.id;
     }
     active = t;
+    if (H.emit) H.emit('desktop-selection');
     t.thread.hidden = false;
     t.thread.id = 'hp-thread';          /* #hp-thread is always the visible conversation */
     el.thread = t.thread;
@@ -681,7 +683,7 @@
     t = t || active;
     if (c && !c.section) c.section = [H.current.section, H.current.page].join('/');
     t.ctx = c && c.title ? c : null;
-    if (t === active) renderCtx();
+    if (t === active) { renderCtx(); if (H.emit) H.emit('desktop-selection'); }
   }
   function renderCtx() {
     var c = active && active.ctx;
@@ -803,7 +805,6 @@
     $('#hp-force-local').addEventListener('click', function () { this.setAttribute('aria-pressed', String(this.getAttribute('aria-pressed') !== 'true')); });
     $('#hp-send').addEventListener('click', send);
     $('#hp-new').addEventListener('click', newChat);
-    $('#hp-hide').addEventListener('click', function () { H.panel.close(); });
     $('#hp-history').addEventListener('click', function () {
       popMenu(this, (H.live ? H.data.list('chats').slice().sort(function(a,b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); }).slice(0,5).map(function(c) { return [c.title,c.id]; }) : RECENT).map(function (r) { return { label: r[0], id: r[1], icon: 'message' }; }), function (it) {
         if (H.navigate) H.navigate('chats', it.id);
@@ -981,6 +982,7 @@
   function app() { return $('#app'); }
   var focusTimer = 0;
   H.panel = {
+    selection: function () { return active ? { chatId: active.chatId, projectRef: active.ctx && /^Projects\//.test(active.ctx.ref || '') ? active.ctx.ref : undefined } : {}; },
     isOpen: function () { var a = app(); return !!a && !a.classList.contains('panel-hidden'); },
     open: function (opts) {
       var a = app(); if (!a) return;

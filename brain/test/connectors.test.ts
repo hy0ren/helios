@@ -9,6 +9,7 @@ import { Vault } from '../src/vault.ts';
 import { EventLog } from '../src/log.ts';
 import { Index } from '../src/index-db.ts';
 import { Scheduler } from '../src/scheduler.ts';
+import { connectorRecords } from '../src/collections.ts';
 
 const fakeSecrets = { get: async () => null, set: async () => {}, del: async () => {} };
 const def = (id: string, sync: ConnectorDef['sync']): ConnectorDef => ({ id, name: id, logo: id, what: 'Test data', pillars: ['briefing'], tier: 'local', access: 'Read-only', every: 'every 15m', sync });
@@ -254,4 +255,20 @@ test('legacy Apple bare even hex output requires replacement instead of silently
     const secrets = createSecrets({ run: async () => ({ code: 0, stdout: output + '\n', stderr: '' }) });
     await assert.rejects(secrets.get('legacy'), /legacy value requires replacement/);
   }
+});
+
+test('NeedsSignIn with a custom need shows that text; plain detail stays redacted as Sign in again', async t => {
+  const f = await fixture(t), need = 'Needs Full Disk Access: System Settings › Privacy & Security › Full Disk Access › add node';
+  await f.registry.register(def('disk', async () => { throw new NeedsSignIn({ need }); }));
+  await assert.rejects(f.registry.sync('disk'), (e: any) => e instanceof NeedsSignIn && e.need === need);
+  assert.equal(f.registry.records()[0].need, need); assert.equal((f.index.list('connectors')[0] as any).need, need);
+  await f.registry.register(def('google', async () => { throw new NeedsSignIn('RAW TOKEN'); }));
+  await assert.rejects(f.registry.sync('google'), (e: any) => e instanceof NeedsSignIn && e.need === undefined);
+  assert.equal(f.registry.records()[1].need, 'Sign in again'); assert.ok(!JSON.stringify(f.registry.records()).includes('RAW TOKEN'));
+  // The watcher and a restart re-map System/Connectors.md through connectorRecords: the custom text must survive.
+  const rebuilt = connectorRecords(await f.vault.read('System/Connectors.md')) as any[];
+  assert.deepEqual(rebuilt.map(r => r.need), [need, 'Sign in again']); assert.ok(!JSON.stringify(rebuilt).includes('RAW TOKEN'));
+  // The notification names the real problem, not a sign-in.
+  const titles = (await f.log.all()).filter(e => e.type === 'notify').map(e => e.title);
+  assert.ok(titles.some(t => /needs Full Disk Access$/.test(t)), JSON.stringify(titles)); assert.ok(titles.some(t => /needs sign-in$/.test(t)));
 });

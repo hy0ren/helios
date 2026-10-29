@@ -110,3 +110,11 @@ test('commands can discard output to /dev/null and use the Apple developer git a
  r=await bash.run({command:"git init -q && git status --short && python3 -c 'print(2+3)'"},ctx);assert.equal(r.ok,true,r.output);assert.match(r.output,/^5$/m);
  r=await bash.run({command:"python3 -c 'import urllib.request as u; u.urlopen(\"https://example.com\", timeout=3)'"},ctx);assert.equal(r.ok,false,'network stays blocked');
 });
+
+test('Messages and Contacts databases are outside every session tool, whatever the folder', async () => {
+ const { protectionPolicy, deniedByPolicy } = await import('../src/harness/protected.ts');
+ const policy = protectionPolicy('/Users/someone');
+ for (const p of ['/Users/someone/Library/Messages/chat.db', '/Users/someone/library/messages/Attachments/x.heic', '/Users/someone/Library/Application Support/AddressBook/AddressBook-v22.abcddb'])
+  assert.equal(deniedByPolicy(p, policy), true, p);
+ assert.equal(deniedByPolicy('/Users/someone/code/messages-app/src/index.ts', policy), false);
+});

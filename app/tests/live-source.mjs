@@ -48,9 +48,7 @@ sensitivity: local
 name: ${name}
 ini: QT
 circle: Friendship
-last: "2026-10-20"
-lastWhat: Coffee
-verb: saw
+lastContact: {at: "2026-10-20T12:00:00.000Z", via: calendar}
 line: Met at the lab.
 cadence: 14
 groups: [College]

@@ -34,3 +34,20 @@ test('calendar config is explicit; invalid edits are rejected', () => {
   assert.equal(validEvent({ date: '2026-11-03', s: 600, e: 500, allDay: false, title: 'x', cal: 'personal', loc: '', notes: '', repeat: 'none' }), false);
   assert.equal(validEvent({ date: '2026-11-03', s: null, e: null, allDay: true, title: 'x', cal: 'personal', loc: '', notes: '', repeat: 'none' }), true);
 });
+
+test('attendee emails are stored lowercased, without the calendar owner (R11)', () => {
+  const g = { ...google({ date: '2026-11-03', s: 600, e: 660, allDay: false, title: 'Lunch', cal: 'personal', loc: '', notes: '', repeat: 'none' }, 'g1'),
+    attendees: [{ email: 'daniel@example.com', self: true }, { email: ' Alex@Example.com ' }, { displayName: 'no email' }] };
+  assert.deepEqual(fromGoogle(g, cal)!.fm.attendees, ['alex@example.com']);
+  const r = eventRecord({ path: 'x', fm: fromGoogle(g, cal)!.fm, body: '' } as any) as any;
+  assert.equal(r.attendees, undefined, 'the wire record does not change');
+});
+
+test('timed notes keep the canonical end instant while the wire retains clipped local minutes', () => {
+  for (const end of ['2026-10-28T03:00:00Z', '2026-10-30T02:30:15+09:00']) {
+    const note = fromGoogle({ id: end, summary: 'Trip', start: { dateTime: '2026-10-27T00:00:00Z' }, end: { dateTime: end } }, cal)!;
+    assert.equal(note.fm.endAt, new Date(end).toISOString());
+    assert.equal(note.fm.e, 1440);
+    assert.equal((eventRecord({ ...note } as any) as any).endAt, undefined);
+  }
+});

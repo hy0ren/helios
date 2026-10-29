@@ -1,6 +1,7 @@
 import type { Note } from './vault.ts';
 import { eventRecord, proposalRecord } from './calendar.ts';
 import { accountRecord, holdingRecord, cardRecord } from './finance.ts';
+import { personRecord } from './people.ts';
 
 export interface Collection { folder: string | null; file?: string; toRecord(n: Note): object; toRecords?(n: Note): object[] }
 
@@ -43,7 +44,7 @@ export function connectorRecord(entry: ConnectorEntry, note?: Note, now = new Da
     const value = entry.errors?.[key]; return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
   });
   return { id: entry.id, name: entry.name, logo: entry.logo, what: entry.what, pillars: [...entry.pillars], tier: entry.tier, access: entry.access,
-    last: entry.last ?? '', next: entry.next ?? '', expiry: entry.expiry ?? '', err, ...(entry.need ? { need: 'Sign in again' } : {}),
+    last: entry.last ?? '', next: entry.next ?? '', expiry: entry.expiry ?? '', err, ...(entry.need ? { need: entry.need } : {}),
     createdAt: note?.fm.created ?? now.toISOString(), updatedAt: note?.fm.updated ?? now.toISOString(),
     provenance: { kind: 'vault', ref: 'System/Connectors.md' } };
 }
@@ -63,7 +64,7 @@ export const COLLECTIONS: Record<string, Collection> = {
   proposals: { folder: 'Calendar/Proposals', toRecord: proposalRecord, toRecords: n => n.fm.type === 'proposal' && n.fm.status !== 'approved' ? [proposalRecord(n)] : [] }, chats: { folder: 'Chats', toRecord: chatRecord },
   jobs: c(null), knowledge: c(null), connectors: { folder: null, file: 'System/Connectors.md', toRecord: generic, toRecords: connectorRecords },
   runs: c(null), // derived from the log (type 'run')
-  people: c('People'), tools: c(null), projects: c('Projects'), training: c(null),
+  people: { folder: 'People', toRecord: personRecord, toRecords: n => n.fm.type === 'person' ? [personRecord(n)] : [] }, tools: c(null), projects: c('Projects'), training: c(null),
   accounts: { folder: 'Pillars/Financial/Accounts', toRecord: accountRecord, toRecords: n => n.fm.type === 'account' ? [accountRecord(n)] : [] },
   cards: { folder: 'Pillars/Financial/Cards', toRecord: cardRecord, toRecords: n => n.fm.type === 'card' ? [cardRecord(n)] : [] },
   holdings: { folder: 'Pillars/Financial/Holdings', toRecord: holdingRecord, toRecords: n => n.fm.type === 'holding' ? [holdingRecord(n)] : [] },

@@ -386,13 +386,31 @@
   /* Today, This week, 2026 so far and past days render the briefing notes Herald writes into the vault
      (Briefings/Daily, Weekly, Yearly). Nothing here is sample data; a missing note says when the next one comes. */
   const KINDS = ['Daily', 'Weekly', 'Yearly'];
-  const LS = () => S().live || (S().live = { notes: {}, loading: {} });
+  const LS = () => S().live || (S().live = { notes: {}, loading: {}, errors: {}, generation: 0 });
+  let refreshTimer;
+  function invalidate(defer = false) {
+    const L = LS();
+    L.generation++; L.notes = {}; L.loading = {}; L.errors = {}; L.refreshing = defer;
+    clearTimeout(refreshTimer);
+    const render = () => { L.refreshing = false; if (H.current.section === 'briefing') H.rerender(); };
+    if (defer) refreshTimer = setTimeout(render, 50); else render();
+  }
+  H.on('source', ({ type }) => { if (type === 'notes' || type === 'reconnect') invalidate(true); });
   function notes(kind) {
     const L = LS();
-    if (!L.notes[kind] && !L.loading[kind]) {
+    if (L.refreshing) return;
+    if (!L.notes[kind] && !L.loading[kind] && !L.errors[kind]) {
+      const generation = L.generation;
       L.loading[kind] = true;
-      H.call('GET', `/api/notes?folder=Briefings/${kind}`).then(list => { L.notes[kind] = list; if (kind === 'Daily') pastTree(list); },
-        err => { L.notes[kind] = []; L.error = err.message; }).finally(() => { L.loading[kind] = false; if (H.current.section === 'briefing') H.rerender(); });
+      H.call('GET', `/api/notes?folder=Briefings/${kind}`).then(list => {
+        if (generation !== L.generation) return;
+        L.notes[kind] = list; if (kind === 'Daily') pastTree(list);
+      }, err => {
+        if (generation === L.generation) { L.notes[kind] = []; L.errors[kind] = err.message; }
+      }).finally(() => {
+        if (generation !== L.generation) return;
+        L.loading[kind] = false; if (H.current.section === 'briefing') H.rerender();
+      });
     }
     return L.notes[kind];
   }
@@ -400,14 +418,15 @@
   const paras = text => String(text || '').trim().split(/\n{2,}/).map(p => `<p>${esc(p)}</p>`).join('');
   const pct = v => v == null ? '<span class="muted">unavailable</span>' : `<span class="delta ${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
   const SYM = { '^spx': 'S&amp;P 500', '^ndq': 'Nasdaq', '^dji': 'Dow' };
-  const waiting = (title, when) => h.pageHead(title, LS().error ? `Briefings are unavailable: ${esc(LS().error)}` : when) + h.empty('Nothing here yet.');
+  const waiting = (title, when, kind = 'Daily') => h.pageHead(title, LS().errors[kind] ? `Briefings are unavailable: ${esc(LS().errors[kind])}` : when) + h.empty('Nothing here yet.', LS().errors[kind] ? h.button('Retry', { attrs: 'data-act="retry-notes"' }) : '');
+  const localDate = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
   function pastTree(list) {
     const brief = H.sections.find(x => x.id === 'briefing'), group = brief && brief.tree.find(n => n.group);
     if (!group) return;
-    const days = list.slice(1, 8);
+    const days = list.filter(n => n.date < localDate()).slice(0, 7);
     group.items = days.map(n => ({ id: 'past-' + n.date, label: new Date(n.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }), icon: 'note', kind: 'note' }));
-    H.addViews('briefing', Object.fromEntries(days.map(n => ['past-' + n.date, { render: () => liveDay(n, false), mount, live: true }])));
+    H.addViews('briefing', Object.fromEntries(days.map(n => ['past-' + n.date, { render: () => { const current = notes('Daily'); const found = current && current.find(x => x.date === n.date); return found ? liveDay(found, false) : waiting('Past briefing', 'This briefing is no longer available.'); }, mount, live: true }])));
     if (H.current.section === 'briefing') H.buildTree();
   }
 
@@ -432,20 +451,27 @@
     const world = h.panel('News', `${(n.news || []).length} stories`, (n.news || []).map(x =>
       `<div class="item br-news" tabindex="0"${ai(`${x.title}\n${x.source}. ${x.why}`, '', ['What does this mean for me?'])}><div class="t">${/^https?:\/\//.test(x.link) ? `<a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>` : esc(x.title)}</div>
         <div class="s">${esc(x.source || '')}</div>${x.why ? `<p class="br-why"><b>For you</b>${esc(x.why)}</p>` : ''}</div>`).join('') || h.empty('No news came in.'), { status: 'none' });
+    const roster = H.data.collection('people', []), reach = n.people || [];
+    const people = h.panel('Reach out', `${reach.length} ${reach.length === 1 ? 'person' : 'people'}`, reach.length ? `<div class="rows br-people">${reach.map(x => {
+      const p = roster.find(r => r.id === x.id), ini = p ? p.ini : String(x.name || '').split(/\s+/).slice(0, 2).map(w => w.charAt(0).toUpperCase()).join('');
+      return `<div class="row" tabindex="0"${ai(`${x.name}\n${x.why}`, 'person')}><span class="row-lead">${h.avatar(ini)}</span>
+        <span class="row-main"><a class="row-title br-plink" href="#/pillars/${encodeURIComponent('social:' + (p ? p.circle : 'Friendship'))}" data-person="${esc(x.id)}">${esc(x.name)}</a><span class="row-meta">${esc(x.why)}</span></span></div>`;
+    }).join('')}</div>` : h.empty('Nobody to reach out to today.'));
     const prose = h.panel("Herald's briefing", 'Written by Local general', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
     return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '') + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: 'data-act="ask" data-q="What should I focus on today?"' })) +
-      cal + `<div class="br-grid"><div class="stack">${prose}${mail}${world}</div><div class="stack">${markets}</div></div>`;
+      cal + `<div class="br-grid"><div class="stack">${prose}${mail}${world}</div><div class="stack">${people}${markets}</div></div>`;
   }
   function liveToday() {
     const list = notes('Daily');
     if (!list) return h.pageHead('Today', 'Loading the briefing…');
-    if (!list.length) return waiting('Today', "Herald hasn't written a briefing yet. The next one arrives at 5:30 AM.");
-    return liveDay(list[0], true);
+    const n = list.find(n => n.date === localDate());
+    if (!n) return waiting('Today', "Herald hasn't written a briefing yet. The next one arrives at 5:30 AM.");
+    return liveDay(n, true);
   }
   function liveWeek() {
     const list = notes('Weekly');
     if (!list) return h.pageHead('This week', 'Loading…');
-    const n = list[0]; if (!n) return waiting('This week', 'The weekly review is written Sunday night.');
+    const n = list[0]; if (!n) return waiting('This week', 'The weekly review is written Sunday night.', 'Weekly');
     const rows = (n.spending || []).map(x => `<tr><td>${esc(x.category)}</td><td class="r num">${h.money(x.spent)}</td><td class="r num">${x.budget == null ? '—' : h.money(x.budget)}</td></tr>`).join('');
     return h.pageHead('This week', `${esc(n.weekStart)} to ${esc(n.weekEnd)}. ${n.events} event${n.events === 1 ? '' : 's'} on the calendar.`) +
       h.panel('Spending', 'Against your weekly budget', rows ? `<table class="table"><thead><tr><th>Category</th><th class="r">Spent</th><th class="r">Budget</th></tr></thead><tbody>${rows}</tbody></table>` : h.empty('No spending recorded.')) +
@@ -454,7 +480,7 @@
   function liveYear() {
     const list = notes('Yearly');
     if (!list) return h.pageHead('2026 so far', 'Loading…');
-    const n = list[0]; if (!n) return waiting('2026 so far', 'Refreshed with the weekly review on Sunday night.');
+    const n = list[0]; if (!n) return waiting('2026 so far', 'Refreshed with the weekly review on Sunday night.', 'Yearly');
     const rows = (n.goals || []).map(g => `<div class="item" tabindex="0"${ai(`${g.label}\n${g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${g.unit}, ${g.status}`}.`, 'metric')}>
       <div class="act"><span class="t">${esc(g.label)}</span>${h.pill(g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${esc(g.unit)}, ${g.status}`, g.status === 'on pace' ? 'done' : g.status === 'behind' ? 'need' : 'off')}</div></div>`).join('');
     return h.pageHead('2026 so far', `Day ${n.day} of 365.`) + h.panel('Goals', 'Pace against the year', rows || h.empty('Add goals in System/Goals.md.'));
@@ -482,7 +508,8 @@
       const b = e.target.closest('[data-act]');
       if (!b || !el.contains(b)) return;
       const st = S(), act = b.dataset.act, item = b.closest('[data-ai]');
-      if (act === 'read') {
+      if (act === 'retry-notes') { invalidate();
+      } else if (act === 'read') {
         if (b.getAttribute('aria-pressed') === 'true') return;
         const lab = b.querySelector('span');
         b.setAttribute('aria-pressed', 'true'); lab.textContent = 'Reading aloud';

@@ -18,7 +18,7 @@ function fakeGoogle() {
   const put = (e: any) => { version++; const ev = { ...e, etag: `"${version}"`, updated: new Date(Date.now() + version).toISOString(), v: version }; events.set(e.id, ev); return ev; };
   const fetcher: typeof fetch = async (input, init) => {
     const u = new URL(String(input)), method = init?.method ?? 'GET', h = (init?.headers ?? {}) as Record<string, string>;
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined; calls.push({ method, path: u.pathname, ifMatch: h['if-match'], body });
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined; calls.push({ method, path: u.pathname + u.search, ifMatch: h['if-match'], body });
     assert.equal(u.origin, 'https://www.googleapis.com'); assert.equal(init?.redirect, 'error');
     const id = u.pathname.split('/events/')[1];
     if (method === 'GET' && !id) {
@@ -93,4 +93,17 @@ test('approving an agent proposal needs a fresh passkey step-up; with it, exactl
   const again = await client.post('/api/proposals/p1/approve', {}, { 'x-helios-stepup': (await client.stepUp(a)).body.stepUpToken });
   assert.equal(again.status, 409); assert.equal(f.g.calls.filter(c => c.method === 'POST').length, 1);
   assert.deepEqual((f.index.list('proposals') as any[]), []); assert.deepEqual(titles(f.index), ['Interview']);
+});
+
+test('event notes synced before attendees were stored are refilled by one full pull', async t => {
+  const f = await fixture(t);
+  f.g.put({ id: 'a', ...timed('Dinner') });
+  const cfg = await f.vault.read('System/Calendars.md');
+  await f.vault.write(cfg.path, { ...cfg.fm, syncState: { primary: 'tok-old' } } as any, cfg.body);
+  await f.gcal.sync();
+  const firstPull = f.g.calls.find(c => c.method === 'GET')!;
+  assert.ok(!firstPull.path.includes('syncToken'), 'no sync token on the backfill pull');
+  assert.equal((await f.vault.read('System/Calendars.md')).fm.attendeesStored, true);
+  await f.gcal.sync();
+  assert.equal(titles(f.index).length, 1);
 });

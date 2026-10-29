@@ -34,6 +34,43 @@ test('resolve refuses escapes, absolute paths and symlinks out', async () => {
   await v.resolve('Knowledge/f.md');
 });
 
+for (const kind of ['file', 'ancestor']) {
+  test(`resolve retries ${kind} appearing after a missing realpath`, async () => {
+    const v = await mk();
+    await v.ensureLayout();
+    const appeared = join(v.root, 'Knowledge', kind);
+    let calls = 0;
+    v.hooks.afterMissingRealpath = async (abs) => {
+      if (abs !== appeared) return;
+      calls++;
+      if (kind === 'file') await writeFile(abs, 'complete');
+      else await mkdir(abs);
+    };
+    const rel = `Knowledge/${kind}${kind === 'ancestor' ? '/new.md' : ''}`;
+    assert.equal(await v.resolve(rel), join(v.root, rel));
+    assert.equal(calls, 1);
+  });
+}
+
+test('resolve still refuses outside and dangling symlinks appearing after a missing realpath', async () => {
+  for (const kind of ['outside', 'dangling']) {
+    for (const descendant of ['', '/new.md']) {
+      const v = await mk();
+      await v.ensureLayout();
+      const outside = await mkdtemp(join(tmpdir(), 'vault-outside-'));
+      const appeared = join(v.root, 'Knowledge', 'link');
+      let calls = 0;
+      v.hooks.afterMissingRealpath = async (abs) => {
+        if (abs !== appeared) return;
+        calls++;
+        await symlink(kind === 'outside' ? outside : join(outside, 'missing'), abs);
+      };
+      await assert.rejects(v.resolve(`Knowledge/link${descendant}`), /Outside Helios folder/);
+      assert.equal(calls, 1);
+    }
+  }
+});
+
 test('write validates required frontmatter', async () => {
   const v = await mk();
   for (const k of ['id', 'type', 'sensitivity', 'source'])

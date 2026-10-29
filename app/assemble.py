@@ -13,6 +13,7 @@ Sections: every unit when --only is omitted (files starting with "_" are
 skipped). Missing files are skipped, so a unit may ship CSS only or JS only.
 Default output: dist/helios.html.
 """
+import base64
 import argparse
 import pathlib
 import sys
@@ -59,8 +60,12 @@ def main() -> int:
         if c.exists() or j.exists():
             used.append(u)
 
+    mark = (HERE / "brand" / "helios-mark.svg").read_text(encoding="utf-8")
+    body_text = body.read_text(encoding="utf-8").replace("<!--@@HELIOS_MARK@@-->", mark.replace("<svg ", '<svg class="tb-mark" aria-hidden="true" focusable="false" ', 1))
+    favicon = base64.b64encode((HERE / "brand" / "helios-app-icon.svg").read_bytes()).decode()
+    shell = shell.replace("<!--@@HELIOS_FAVICON@@-->", f'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,{favicon}">')
     out = (shell
-           .replace(MARKS[0], body.read_text(encoding="utf-8") if body.exists() else "")
+           .replace(MARKS[0], body_text)
            .replace(MARKS[1], "\n".join(shell_css))
            .replace(MARKS[2], "\n".join(shell_js))
            .replace(MARKS[3], "\n".join(css))

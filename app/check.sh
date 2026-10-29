@@ -14,7 +14,10 @@ abs="$(cd "$(dirname "$file")" && pwd)/$(basename "$file")"
 prof=$(mktemp -d "${TMPDIR:-/tmp}/helios-check.XXXXXX")
 trap 'rm -rf "$prof"' EXIT
 
-"$CHROME" --headless=new --disable-gpu --hide-scrollbars --user-data-dir="$prof" \
+# Fonts are cosmetic: keep this offline smoke check independent of external CSS/DNS.
+"$CHROME" --disable-background-networking --use-mock-keychain \
+  --host-resolver-rules="MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND" \
+  --headless=new --disable-gpu --hide-scrollbars --user-data-dir="$prof" \
   --no-first-run --no-default-browser-check --virtual-time-budget=2500 \
   --window-size=1440,900 --dump-dom "file://${abs// /%20}$hash" > "$prof/dom.html" 2>/dev/null || true
 

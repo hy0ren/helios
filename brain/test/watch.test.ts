@@ -115,3 +115,27 @@ test('shared connector note keeps its FTS row when a connector record is removed
   await unlink(await vault.resolve('System/Connectors.md')); await until(() => index.list('connectors').length === 0);
   assert.equal(index.search('sharedsearchword').length, 0);
 });
+
+test('unmapped briefing and Romantic edits notify live readers after indexing', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'watch-live-notes-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  const index = new Index(join(dir, 'cache.db')), watcher = watchVault(vault, index, 10);
+  t.after(() => watcher.close());
+  const changes: string[] = []; index.onChange(type => changes.push(type));
+  for (const [path, id] of [['Briefings/Daily/live.md', 'live-briefing'], ['Pillars/Romantic/live.md', 'live-romantic']]) {
+    const fm = { id, type: 'note', sensitivity: 'local' as const, source: { kind: 'user', ref: 'test' } };
+    changes.length = 0;
+    await vault.write(path, fm, 'firstliveword');
+    await until(() => index.search('firstliveword').some(row => row.path === path));
+    assert.ok(changes.includes('notes'), `${path} create must notify readers`);
+    changes.length = 0;
+    await vault.write(path, fm, 'updatedliveword');
+    await until(() => index.search('updatedliveword').some(row => row.path === path));
+    assert.ok(changes.includes('notes'), `${path} update must notify readers`);
+    changes.length = 0;
+    await unlink(await vault.resolve(path));
+    await until(() => !index.search('updatedliveword').some(row => row.path === path));
+    assert.ok(changes.includes('notes'), `${path} removal must notify readers`);
+  }
+});

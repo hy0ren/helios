@@ -1,25 +1,41 @@
 /* Helios section unit "people": Social and Romantic pillars.
    Pages: social, social:Friendship, social:Family, social:Professional network, social:Mentorship, romantic, romantic:Alex.
-   Sample clock: Tuesday, October 20, 2026, 9:52 AM. */
+   Sample clock: Tuesday, October 20, 2026, 9:52 AM. Live (H.live): people come from the brain, today is today, and
+   cadence, bring-up, log and circle changes go to PATCH /api/people/:id; nothing sample is shown. */
 (function () {
   'use strict';
   const H = window.Helios, h = H.h, esc = h.esc;
 
   /* ---------- dates ---------- */
-  const TODAY = Date.UTC(2026, 9, 20);
+  /* live: read the clock on each use, so a window left open past midnight stays right */
+  const today = () => H.live ? (d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()))(new Date()) : Date.UTC(2026, 9, 20);
+  const todayS = () => new Date(today()).toISOString().slice(0, 10);
   const DAY = 864e5;
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
-  const since = (s) => Math.round((TODAY - parse(s)) / DAY);
+  /* never contacted (live, fresh from Contacts) counts as infinitely long ago */
+  const since = (s) => s ? Math.round((today() - parse(s)) / DAY) : Infinity;
   const md = (s) => { const t = new Date(parse(s)); return `${MON[t.getUTCMonth()]} ${t.getUTCDate()}`; };
   const wmd = (s) => { const t = new Date(parse(s)); return `${WD[t.getUTCDay()]}, ${md(s)}`; };
-  const ago = (d) => d === 0 ? 'today' : d === 1 ? 'yesterday' : d < 14 ? `${d} days ago` : d < 60 ? `${Math.round(d / 7)} weeks ago` : `${Math.round(d / 30)} months ago`;
+  const ago = (d) => d === Infinity ? 'no contact yet' : d === 0 ? 'today' : d === 1 ? 'yesterday' : d < 14 ? `${d} days ago` : d < 60 ? `${Math.round(d / 7)} weeks ago` : `${Math.round(d / 30)} months ago`;
+  /* the next birthday as a date: fixtures store it that way; the brain stores MM-DD or YYYY-MM-DD (birth year) */
+  const leap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  function nb(p) {
+    if (!p.bday || !H.live) return p.bday || null;
+    const [m, d] = p.bday.slice(-5).split('-'), y = +todayS().slice(0, 4);
+    const at = (yy) => `${yy}-${m}-${m === '02' && d === '29' && !leap(yy) ? '28' : d}`;
+    return parse(at(y)) >= today() ? at(y) : at(y + 1);
+  }
+  const turns = (p) => H.live ? (/^\d{4}-/.test(p.bday || '') ? +nb(p).slice(0, 4) - +p.bday.slice(0, 4) : 0) : p.turns;
+  const until = (n) => n === 0 ? 'today' : n === 1 ? 'tomorrow' : n < 14 ? `in ${n} days` : `in ${Math.round(n / 7)} weeks`;
   const CAD = { 7: 'Every week', 14: 'Every 2 weeks', 21: 'Every 3 weeks', 30: 'Every month', 60: 'Every 2 months' };
 
   /* ---------- sample cast ---------- */
   const SEED = H.data.collection('people', H.fixtures.people);
   const GROUPS = { Friendship: ['College', 'Hometown', 'Gym crew', 'Research lab'], Family: ['Family'], 'Professional network': ['Professional network'], Mentorship: ['Mentorship'] };
+  /* live: groups are whatever Contacts says the people in that circle belong to */
+  const groupsOf = (c) => H.live ? [...new Set(people().filter(p => p.circle === c).flatMap(p => p.groups))].sort() : GROUPS[c] || [];
   const SHORT = { 'Professional network': 'Network' };
   const DEF_SEL = { Friendship: 'marcus', Family: 'mom', 'Professional network': 'chris', Mentorship: 'reyes' };
 
@@ -32,10 +48,11 @@
   H.people = { list: people, open(id) { const p = byId(id); if (!p) return; S().sel[p.circle] = id; H.navigate('pillars', 'social:' + p.circle); H.rerender(); } };
   const byId = (id) => people().find(p => p.id === id);
   const ratio = (p) => since(p.last) / p.cadence;
-  const status = (p) => { const r = ratio(p); return r > 1.3 ? 'drift' : r > 1 ? 'due' : 'ok'; };
+  /* live uses the briefing's rule (brain/src/social.ts rhythm): due at the goal, drifting at twice it */
+  const status = (p) => { const r = ratio(p); return H.live ? (r >= 2 ? 'drift' : r >= 1 ? 'due' : 'ok') : (r > 1.3 ? 'drift' : r > 1 ? 'due' : 'ok'); };
   const first = (p) => p.name.startsWith('Dr.') ? 'Dr. ' + p.name.split(' ').pop() : p.name.split(' ')[0];
-  const bdaySoon = (p) => p.bday && (parse(p.bday) - TODAY) / DAY <= 7 && parse(p.bday) >= TODAY;
-  const aiPerson = (p) => `${p.name}\n${p.groups.join(' and ')}. ${p.line} Last ${p.verb === 'saw' ? 'saw' : p.verb} ${ago(since(p.last))} (${p.lastWhat}, ${md(p.last)}); wants to ${p.verb === 'saw' ? 'see' : 'talk'} ${CAD[p.cadence].toLowerCase()}.${p.bday ? ' Birthday ' + md(p.bday) + '.' : ''}`;
+  const bdaySoon = (p) => p.bday && (parse(nb(p)) - today()) / DAY <= 7 && parse(nb(p)) >= today();
+  const aiPerson = (p) => `${p.name}\n${p.groups.join(' and ')}. ${p.line} Last ${p.verb === 'saw' ? 'saw' : p.verb} ${ago(since(p.last))}${p.last ? ` (${p.lastWhat}, ${md(p.last)})` : ''}; wants to ${p.verb === 'saw' ? 'see' : 'talk'} ${CAD[p.cadence].toLowerCase()}.${p.bday ? ' Birthday ' + md(nb(p)) + '.' : ''}`;
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   const STATUS_PILL = { drift: () => h.pill('Drifting', 'need'), due: () => h.pill('Due', 'sched'), ok: () => '' };
   const NUMW = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
@@ -51,6 +68,8 @@
 
   /* ---------- cadence meter (the one instrument on a person) ---------- */
   function meter(p) {
+    if (!p.last) return `<div class="pp-meter drift"><div class="pp-m-read"><b class="num">–</b><span>No contact with ${esc(first(p))} yet<em>Messages and hangouts show here once Helios sees them</em></span></div>
+      <p class="pp-m-note">${CAD[p.cadence]} is the goal. <button type="button" class="pp-link" data-pp="goal" data-id="${p.id}">Change goal</button></p></div>`;
     const d = since(p.last), t = p.cadence;
     const max = Math.max(t * 2, Math.ceil(d * 1.15 / 7) * 7);
     const pc = (x) => (Math.min(x, max) / max * 100).toFixed(2) + '%';
@@ -83,18 +102,18 @@
     const st = status(p);
     const personal = p.circle === 'Friendship' || p.circle === 'Family';
     const bd = p.bday
-      ? h.stat(wmd(p.bday), 'Birthday', bdaySoon(p) ? `<span class="ember">In ${(parse(p.bday) - TODAY) / DAY} days</span>${p.turns ? `, turns ${p.turns}` : ''}` : `${Math.round((parse(p.bday) - TODAY) / DAY / 7)} weeks out${p.turns ? `, turns ${p.turns}` : ''}`)
+      ? h.stat(wmd(nb(p)), 'Birthday', bdaySoon(p) ? `<span class="ember">In ${(parse(nb(p)) - today()) / DAY} days</span>${turns(p) ? `, turns ${turns(p)}` : ''}` : `${Math.round((parse(nb(p)) - today()) / DAY / 7)} weeks out${turns(p) ? `, turns ${turns(p)}` : ''}`)
       : p.fact ? h.stat(esc(p.fact[0]), esc(p.fact[1]), esc(p.fact[2]))
       : !personal ? h.stat(CAD[p.cadence], 'Your goal', '')
       : `<div class="stat"><div class="stat-value faint">Not saved</div><div class="stat-label">Birthday</div><div class="stat-sub"><button type="button" class="pp-link" data-pp="bday" data-id="${p.id}">Add birthday</button></div></div>`;
     const nx = p.next ? `<div class="stat"><div class="stat-value pp-next">${esc(p.next[0])}</div><div class="stat-label">${esc(p.next[1])}</div><div class="stat-sub"><span class="ember">${esc(p.next[2])}</span></div></div>` : '';
     const upd = p.updates.length ? `<ol class="pp-tl">${p.updates.map(([d, t]) =>
-      `<li tabindex="0"${h.ai(`${first(p)}: ${t}\nLife update, ${md(d)}, 2026`, '', 'Bring it up next time|Draft a reply')}><time class="num">${md(d)}</time><span>${esc(t)}</span></li>`).join('')}</ol>`
+      `<li tabindex="0"${h.ai(`${first(p)}: ${t}\nLife update, ${md(d)}, ${d.slice(0, 4)}`, '', 'Bring it up next time|Draft a reply')}><time class="num">${md(d)}</time><span>${esc(t)}</span></li>`).join('')}</ol>`
       : h.empty(`Nothing new from ${esc(first(p))} yet. Updates you mention to Helios land here.`);
     const log = `<table class="table pp-log"><thead><tr><th>Date</th><th>What</th><th>Where or how</th></tr></thead><tbody>${p.log.map(([d, w, at]) =>
       `<tr tabindex="0"${h.ai(`${w} with ${p.name}\n${wmd(d)}, ${at}`, '', 'Log another like this|Plan the next one')}><td class="pp-d nw">${md(d)}</td><td>${esc(w)}</td><td class="muted">${esc(at)}</td></tr>`).join('')}</tbody></table>`;
-    const thisYear = p.log.filter(([d]) => d.startsWith('2026')).length;
-    return `<section class="mfd pp-dossier" data-s="none" tabindex="0"${h.ai(aiPerson(p), 'person', p.circle === 'Friendship' && bdaySoon(p) ? 'Plan his birthday' : '')} aria-label="${esc(p.name)}">
+    const thisYear = p.log.filter(([d]) => d.startsWith(todayS().slice(0, 4))).length;
+    return `<section class="mfd pp-dossier" data-s="none" data-id="${p.id}" tabindex="0"${h.ai(aiPerson(p), 'person', p.circle === 'Friendship' && bdaySoon(p) ? 'Plan his birthday' : '')} aria-label="${esc(p.name)}">
       <header class="pp-who">
         ${h.avatar(p.ini, '', 'lg')}
         <div class="pp-who-t">
@@ -121,7 +140,7 @@
     const st = status(p), d = since(p.last);
     const trail = st === 'ok' ? `<span class="pp-days num">${d}d</span>` : STATUS_PILL[st]();
     const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const meta = bdaySoon(p) ? `Birthday ${DAYS[new Date(parse(p.bday)).getUTCDay()]}` : cap(ago(d));
+    const meta = bdaySoon(p) ? `Birthday ${DAYS[new Date(parse(nb(p))).getUTCDay()]}` : cap(ago(d));
     return `<button type="button" class="row" data-pp="sel" data-id="${p.id}" aria-current="${p.id === sel}"${h.ai(aiPerson(p), 'person')}>
       <span class="row-lead">${h.avatar(p.ini)}</span>
       <span class="row-main"><span class="row-title">${esc(p.name)}</span><span class="row-meta">${meta}</span></span>
@@ -138,7 +157,7 @@
     document.body.appendChild(d);
     const back = document.activeElement, form = d.querySelector('form'), err = d.querySelector('.error');
     d.addEventListener('close', () => { d.remove(); if (back && back.isConnected) back.focus(); });
-    d.addEventListener('click', (e) => { if (e.target.closest('[data-cancel]')) d.close(); });
+    d.addEventListener('click', (e) => { if (e.target.closest('[data-cancel], a[data-person]')) d.close(); });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const v = (n) => (form.elements[n] ? form.elements[n].value.trim() : '');
@@ -149,19 +168,28 @@
     const f = d.querySelector('input,select'); if (f) f.focus();
   }
   const field = (label, inner, hint) => `<label class="field"><span>${label}</span>${inner}${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
+  /* live: Daniel's fields go to the brain, which writes the note; the brain's record replaces the row */
+  async function save(p, patch, done) {
+    try { Object.assign(p, await H.call('PATCH', '/api/people/' + encodeURIComponent(p.id), patch)); H.toast(done); }
+    catch (e) { H.toast(`Couldn’t save: ${e.message}`); }
+    H.rerender();
+  }
+  const fromContacts = (what) => { H.toast(`${what} in Contacts. Helios picks it up on the next sync.`); return true; };
 
   function logHangout(preId, circle) {
     const L = lv(circle);
     const opts = people().map(p => `<option value="${p.id}"${p.id === preId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
     dialog(L.btn, 'Helios updates when you last connected and adds it to their log.',
       field('Who', `<select class="input" name="who">${opts}</select>`) +
-      field('When', `<input class="input" type="date" name="when" value="2026-10-20" max="2026-10-20">`) +
+      field('When', `<input class="input" type="date" name="when" value="${todayS()}" max="${todayS()}">`) +
       field('What you did', `<input class="input" name="what" autocomplete="off" placeholder="${L.ph}">`) +
       field('Where or how', `<input class="input" name="where" autocomplete="off" placeholder="Optional">`),
       `Log ${L.noun}`, (v) => {
         const p = byId(v('who'));
+        if (!p) return 'Pick who you saw.';
         if (!v('what')) return 'Say what you did, like “Coffee”.';
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(v('when')) || parse(v('when')) > TODAY) return 'Pick a date on or before today.';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v('when')) || parse(v('when')) > today()) return 'Pick a date on or before today.';
+        if (H.live) { save(p, { log: [[v('when'), v('what'), v('where') || 'Not noted'], ...p.log].sort((a, b) => parse(b[0]) - parse(a[0])) }, `Logged a ${L.noun} with ${p.name}`); return true; }
         p.log.unshift([v('when'), v('what'), v('where') || 'Not noted']);
         p.log.sort((a, b) => parse(b[0]) - parse(a[0]));
         if (parse(v('when')) >= parse(p.last)) { p.last = v('when'); p.lastWhat = v('what'); }
@@ -170,14 +198,18 @@
         return true;
       });
   }
-  /* groups are friend groups: a new one lives on Friendship, so the page always shows it (empty, with directions) */
+  /* Contacts owns live groups; mock groups stay in the prototype session. */
   function newGroup() {
+    if (H.live) {
+      dialog('Manage groups in Contacts', 'Open Contacts on your Mac, create or edit a list, and add its members. Helios shows Contacts lists as groups after the next Contacts sync.', '', 'Done', () => true);
+      return;
+    }
     dialog('New group', 'Groups filter your people, like College or Gym crew. Add people to it from their profile.',
       field('Name', `<input class="input" name="name" autocomplete="off" placeholder="Run club, Book club">`),
       'Add group', (v) => {
         const n = v('name');
         if (!n) return 'Give the group a name.';
-        const all = Object.values(GROUPS).flat().concat(S().custom);
+        const all = Object.keys(GROUPS).flatMap(groupsOf).concat(S().custom);
         if (all.some(g => g.toLowerCase() === n.toLowerCase())) return `You already have a group called ${n}.`;
         S().custom.push(n);
         S().filter.Friendship = n;
@@ -191,8 +223,9 @@
       field('Birthday', `<input class="input" type="date" name="d">`),
       'Save birthday', (v) => {
         if (!v('d')) return 'Pick a date.';
+        if (H.live) return fromContacts(`Add ${p.name}’s birthday`);
         const [, m, d] = v('d').split('-');
-        const y = Date.UTC(2026, m - 1, d) >= TODAY ? 2026 : 2027;
+        const y = Date.UTC(2026, m - 1, d) >= today() ? 2026 : 2027;
         p.bday = `${y}-${m}-${d}`;
         H.rerender();
         H.toast(`Saved ${p.name}’s birthday`);
@@ -202,9 +235,10 @@
 
   const cadOpts = (cur) => Object.entries(CAD).map(([d, l]) => `<option value="${d}"${+d === cur ? ' selected' : ''}>${l}</option>`).join('');
   function goal(p) {
-    dialog(`Change ${first(p)}’s goal`, 'Helios nudges you once you pass it, and marks them drifting a third past it.',
+    dialog(`Change ${first(p)}’s goal`, `Helios nudges you once you pass it, and marks them drifting ${H.live ? 'at twice' : 'a third past'} it.`,
       field(`How often you want to ${p.verb === 'saw' ? 'see' : p.verb === 'met' ? 'meet' : 'talk to'} ${esc(first(p))}`, `<select class="input" name="cad">${cadOpts(p.cadence)}</select>`),
       'Change goal', (v) => {
+        if (H.live) { save(p, { cadence: +v('cad') }, `Changed ${first(p)}’s goal to ${CAD[+v('cad')].toLowerCase()}`); return true; }
         p.cadence = +v('cad');
         H.rerender();
         H.toast(`Changed ${first(p)}’s goal to ${CAD[p.cadence].toLowerCase()}`);
@@ -215,12 +249,13 @@
     dialog('Add a mentor', 'Helios tracks when you last met and what to bring up next time.',
       field('Name', `<input class="input" name="name" autocomplete="off" placeholder="Coach Rivera">`) +
       field('Who they are', `<input class="input" name="line" autocomplete="off" placeholder="Running coach, former professor">`, 'Optional.') +
-      field('Last time you met', `<input class="input" type="date" name="when" value="2026-10-20" max="2026-10-20">`) +
+      field('Last time you met', `<input class="input" type="date" name="when" value="${todayS()}" max="${todayS()}">`) +
       field('How often you want to meet', `<select class="input" name="cad">${cadOpts(30)}</select>`),
       'Add mentor', (v) => {
         const name = v('name');
         if (!name) return 'Give their name.';
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(v('when')) || parse(v('when')) > TODAY) return 'Pick a date on or before today.';
+        if (H.live) return fromContacts(`Add ${name}`);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v('when')) || parse(v('when')) > today()) return 'Pick a date on or before today.';
         const id = 'person-' + crypto.randomUUID();
         people().push({ id, name, ini: name.replace(/^Dr\.\s*/, '').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase(), circle, groups: [circle], verb: 'met',
           line: v('line') || 'One of the people you learn from.', last: v('when'), lastWhat: 'Meeting', cadence: +v('cad'), bday: null,
@@ -236,6 +271,12 @@
   /* ---------- shared click handling ---------- */
   const refocus = (sel) => { const n = document.querySelector('#main-scroll ' + sel); if (n) n.focus(); };
   function wire(el, ctx) {
+    el.addEventListener('change', (e) => {
+      const box = e.target.closest('.pp-dossier .check input'), card = box && box.closest('.pp-dossier'), p = card && byId(card.dataset.id);
+      if (!p || !H.live) return;
+      const i = [...card.querySelectorAll('.check input')].indexOf(box);
+      save(p, { bring: p.bring.map((b, j) => j === i ? [b[0], box.checked] : b) }, box.checked ? 'Marked as brought up' : 'Back on the list');
+    });
     el.addEventListener('click', (e) => {
       const row = e.target.closest('[data-pp-person]');
       if (row) { const p = byId(row.dataset.ppPerson); S().sel[p.circle] = p.id; S().filter[p.circle] = 'All'; return; }
@@ -252,7 +293,12 @@
       else if (a === 'mentor') addMentor(ctx.sub);
       else if (a === 'plan') H.openMiniChat({ anchor: card && card.contains(b) ? card : b.closest('[data-ai]') || b, question: b.dataset.q || `Plan something with ${p.name}` });
       else if (a === 'text') H.openMiniChat({ anchor: card && card.contains(b) ? card : b.closest('[data-ai]') || b, question: `Draft a text to ${p.name}` });
-      else if (a === 'nav') { const c = b.dataset.page.slice(7); if (GROUPS[c].length > 1) S().filter[c] = b.dataset.g; H.navigate('pillars', b.dataset.page); }
+      else if (a === 'nav' && H.live) {
+        const members = people().filter(p => p.groups.includes(b.dataset.g));
+        dialog(b.dataset.g, `${members.length} people across all circles. Group membership is managed in Contacts.`,
+          `<div class="rows">${members.map(p => `<a class="row" href="#/pillars/${encodeURIComponent('social:' + p.circle)}" data-person="${esc(p.id)}"><span class="row-main"><span class="row-title">${esc(p.name)}</span><span class="row-meta">${esc(p.circle)}</span></span></a>`).join('')}</div>`, 'Done', () => true);
+      }
+      else if (a === 'nav') { const c = b.dataset.page.slice(7); if (groupsOf(c).length > 1) S().filter[c] = b.dataset.g; H.navigate('pillars', b.dataset.page); }
     });
   }
 
@@ -266,7 +312,7 @@
   function circleView(ctx) {
     const c = ctx.sub, st = S();
     const inCircle = people().filter(p => p.circle === c);
-    const groups = (GROUPS[c] || []).concat(c === 'Friendship' ? st.custom : []);
+    const groups = groupsOf(c).concat(!H.live && c === 'Friendship' ? st.custom : []);
     const f = groups.length > 1 ? (st.filter[c] || 'All') : 'All';
     const shown = (f === 'All' ? inCircle : f === 'Drifting' ? inCircle.filter(p => status(p) === 'drift') : inCircle.filter(p => p.groups.includes(f)))
       .slice().sort((a, b) => ratio(b) - ratio(a));
@@ -279,10 +325,10 @@
     const chips = single ? '' : `<div class="chips pp-chips" role="group" aria-label="Filter by group">` + chip('All', inCircle.length) +
       groups.map(g => chip(g, inCircle.filter(p => p.groups.includes(g)).length)).join('') +
       (drifting ? chip('Drifting', drifting) : '') +
-      `<button type="button" class="chip pp-addchip" data-pp="group">${h.icon('plus', 's16')}New group</button></div>`;
+      `<button type="button" class="chip pp-addchip" data-pp="group">${h.icon('plus', 's16')}${H.live ? 'Manage groups' : 'New group'}</button></div>`;
     const count = `${inCircle.length} ${inCircle.length === 1 ? 'person' : 'people'}`;
     const detail = sel ? dossier(byId(sel)) : h.panel('', '', h.empty('Pick a person to see their profile.'), { status: 'none' });
-    const head = h.pageHead(esc(c), SUBLINE[c] || `${count} in ${esc(c)}.`,
+    const head = h.pageHead(esc(c), (!H.live && SUBLINE[c]) || `${count} in ${esc(c)}.`,
       (c === 'Mentorship' ? h.button('Add a mentor', { variant: 'quiet', icon: 'plus', attrs: 'data-pp="mentor"' }) : '') +
       h.button(lv(c).btn, { variant: 'primary', icon: 'plus', attrs: `data-pp="log" data-id="${sel || ''}"` }));
     if (inCircle.length === 1) return head + detail;
@@ -293,13 +339,13 @@
     const roster = h.panel(esc(c === 'Friendship' ? 'Friends' : c), f === 'All' ? count : `${shown.length} of ${inCircle.length}`,
       shown.length ? `<div class="rows">${shown.map(p => rosterRow(p, sel)).join('')}</div>`
         : f === 'Drifting' ? h.empty('Nobody is drifting. Everyone here is inside the rhythm you set.', `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`)
-          : h.empty(`No one is in ${esc(f)} yet. Open a person and add the group to their profile, or log a hangout with someone new.`, `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`),
+          : h.empty(H.live ? `No one is in ${esc(f)}. Manage this group’s members in Contacts, then let Helios sync.` : `No one is in ${esc(f)} yet. Open a person and add the group to their profile, or log a hangout with someone new.`, `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`),
       { status: 'none', cls: 'pp-roster' });
-    const bdays = inCircle.filter(p => p.bday).sort((a, b) => parse(a.bday) - parse(b.bday)).slice(0, 3).map(p => {
-      const n = Math.round((parse(p.bday) - TODAY) / DAY);
+    const bdays = inCircle.filter(p => p.bday).sort((a, b) => parse(nb(a)) - parse(nb(b))).slice(0, 3).map(p => {
+      const n = Math.round((parse(nb(p)) - today()) / DAY);
       const when = n <= 7 ? `<span class="ember">In ${n} days</span>` : n < 60 ? `In ${Math.round(n / 7)} weeks` : `In ${Math.round(n / 30)} months`;
-      return `<div class="row" tabindex="0"${h.ai(`${p.name}’s birthday\n${wmd(p.bday)}${p.turns ? `, turns ${p.turns}` : ''}.`, '', 'Plan something|Find a gift idea')}>
-        <span class="row-main"><span class="row-title">${esc(p.name)}</span><span class="row-meta">${when}</span></span><span class="row-trail">${md(p.bday)}</span></div>`;
+      return `<div class="row" tabindex="0"${h.ai(`${p.name}’s birthday\n${wmd(nb(p))}${turns(p) ? `, turns ${turns(p)}` : ''}.`, '', 'Plan something|Find a gift idea')}>
+        <span class="row-main"><span class="row-title">${esc(p.name)}</span><span class="row-meta">${when}</span></span><span class="row-trail">${md(nb(p))}</span></div>`;
     }).join('');
     const side = `<div class="pp-col">${roster}${bdays ? h.panel('Birthdays', 'Next three', `<div class="rows">${bdays}</div>`, { status: 'none', cls: 'pp-bdays' }) : ''}</div>`;
     return head + chips + `<div class="pp-split">${side}${detail}</div>`;
@@ -317,8 +363,8 @@
       return `<a class="pp-b-row ${st}" href="#/pillars/${encodeURIComponent('social:' + p.circle)}" data-pp-person="${p.id}"${h.ai(aiPerson(p), 'person')}>
         <span class="pp-b-name"><b>${esc(p.name)}</b><small>${esc(SHORT[p.groups[0]] || p.groups[0])}</small></span>
         <span class="pp-b-track" aria-hidden="true"><i class="goal" style="left:${pc(t)}"></i><b class="in" style="width:${pc(Math.min(d, t))}"></b>${d > t ? `<b class="over" style="left:${pc(t)};width:calc(${pc(d)} - ${pc(t)})"></b>` : ''}<s style="left:${pc(d)}"></s></span>
-        <span class="pp-b-val num">${d}<small>d</small></span>
-        <span class="sr-only">${d} days, goal ${CAD[t].toLowerCase()}, ${st === 'ok' ? 'on track' : st === 'due' ? 'due' : 'drifting'}</span></a>`;
+        <span class="pp-b-val num">${p.last ? d : '–'}<small>d</small></span>
+        <span class="sr-only">${p.last ? d + ' days' : 'No contact yet'}, goal ${CAD[t].toLowerCase()}, ${st === 'ok' ? 'on track' : st === 'due' ? 'due' : 'drifting'}</span></a>`;
     }).join('');
     return h.panel('Time since you last connected', 'Sorted by drift',
       `<div class="pp-board"><div class="pp-b-head" aria-hidden="true"><span></span><span class="pp-b-axis">${axis}</span><span></span></div>${rows}</div>`,
@@ -332,12 +378,14 @@
       marcus: 'His birthday on Friday is the easy opening, and he moves to Austin in January.'
     };
     const driftBody = drift.map(p => `<div class="item" tabindex="0"${h.ai(aiPerson(p), 'person')}>
-        <div class="pp-d-top">${h.avatar(p.ini)}<div><div class="t">${esc(p.name)}</div><div class="s">${esc(p.lastWhat)}, ${ago(since(p.last))}</div></div></div>
+        <div class="pp-d-top">${h.avatar(p.ini)}<div><div class="t">${esc(p.name)}</div><div class="s">${p.last ? `${esc(p.lastWhat)}, ${ago(since(p.last))}` : 'No contact yet'}</div></div></div>
         <p class="pp-d-why">${nudge[p.id] || ''}</p>
         <div class="pp-d-acts">${p.id === 'jordan'
           ? h.button('Find a time to call', { variant: 'ai', icon: 'reticle', size: 'sm', attrs: `data-pp="plan" data-id="jordan" data-q="Find a time to call Jordan this week"` })
           : h.button('Plan something', { variant: 'ai', icon: 'reticle', size: 'sm', attrs: `data-pp="plan" data-id="${p.id}"` })}</div></div>`).join('');
-    const up = [
+    const soon = L.filter(p => p.bday && parse(nb(p)) - today() <= 60 * DAY).sort((a, b) => parse(nb(a)) - parse(nb(b)));
+    const liveUp = soon.map(p => `<div class="ev" tabindex="0"${h.ai(`${p.name}’s birthday\n${wmd(nb(p))}${turns(p) ? `, turns ${turns(p)}` : ''}.`, 'event')}><time>${md(nb(p))}</time><div><div class="t">${esc(first(p))}’s birthday</div><div class="s">${turns(p) ? `Turns ${turns(p)}, ` : ''}${until(-since(nb(p)))}</div></div></div>`).join('');
+    const up = H.live ? liveUp : [
       ['10:00', 'Research sync with <span class="nw">Dr. Ana Reyes</span>', 'Lab 214, <em>in 8 min</em>', 'Research sync with Dr. Ana Reyes\nToday 10:00 in Lab 214. Ask about the recommendation letter.', true],
       ['Oct 23', 'Marcus turns 24', 'Friday, nothing planned yet', 'Marcus Lee’s birthday\nFriday, Oct 23. He turns 24. Nothing planned yet.'],
       ['Oct 27', 'Intro call with <span class="nw">Chris Novak</span>', '<em>Send him your times</em>', 'Intro call with Chris Novak\nRecruiter at Kestrel Partners; asked for times next week.'],
@@ -345,8 +393,8 @@
       ['Nov 26', 'Thanksgiving with Mom and Dad', 'Alex is coming; kitchen permitting', 'Thanksgiving with Mom and Dad\nNov 26. Alex is coming. At home if the kitchen is done, Aunt Carol’s if not.']
     ].map(([t, a, s, d, next]) => `<div class="ev${next ? ' next' : ''}" tabindex="0"${h.ai(d, 'event')}><time>${t}</time><div><div class="t">${a}</div><div class="s">${s}</div></div></div>`).join('');
     const news = L.flatMap(p => p.updates.map(([d, t]) => ({ p, d, t }))).sort((a, b) => parse(b.d) - parse(a.d)).slice(0, 6)
-      .map(({ p, d, t }) => `<div class="pp-f" tabindex="0"${h.ai(`${first(p)}: ${t}\nLife update, ${md(d)}, 2026`, '', 'Bring it up next time|Draft a reply')}><time class="num">${md(d)}</time><div><b>${esc(first(p))}</b> ${esc(t.charAt(0).toLowerCase() + t.slice(1))}</div></div>`).join('');
-    const gl = Object.entries(GROUPS).flatMap(([c, gs]) => gs.map(g => [c, g])).concat(S().custom.map(g => ['Friendship', g]));
+      .map(({ p, d, t }) => `<div class="pp-f" tabindex="0"${h.ai(`${first(p)}: ${t}\nLife update, ${md(d)}, ${d.slice(0, 4)}`, '', 'Bring it up next time|Draft a reply')}><time class="num">${md(d)}</time><div><b>${esc(first(p))}</b> ${esc(t.charAt(0).toLowerCase() + t.slice(1))}</div></div>`).join('');
+    const gl = Object.keys(GROUPS).flatMap(c => groupsOf(c).map(g => [c, g])).filter(([, g], i, a) => a.findIndex(x => x[1] === g) === i).concat(H.live ? [] : S().custom.map(g => ['Friendship', g]));
     const groups = gl.map(([c, g]) => {
       const m = L.filter(p => p.groups.includes(g));
       return `<button type="button" class="row" data-pp="nav" data-page="social:${esc(c)}" data-g="${esc(g)}"${h.ai(`${g} group\n${m.length ? m.map(p => p.name).join(', ') : 'No one in it yet'}`, '')}>
@@ -354,10 +402,12 @@
         <span class="row-trail num">${m.length}</span></button>`;
     }).join('');
     const driftLine = drift.length ? `${numw(drift.length)} ${drift.length === 1 ? 'friend is' : 'friends are'} drifting` : 'Nobody is drifting';
-    return h.pageHead('Social', `${L.length} people across ${numw(gl.length).toLowerCase()} groups. ${driftLine}, and Marcus’s birthday is Friday.`,
-      h.button('New group', { variant: 'quiet', attrs: 'data-pp="group"' }) + h.button('Log a hangout', { variant: 'primary', icon: 'plus', attrs: 'data-pp="log" data-id="marcus"' })) +
+    const next = soon.find(bdaySoon), WDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const bdayLine = !H.live ? ', and Marcus’s birthday is Friday' : next ? `, and ${first(next)}’s birthday is ${since(nb(next)) === 0 ? 'today' : WDAY[new Date(parse(nb(next))).getUTCDay()]}` : '';
+    return h.pageHead('Social', `${L.length} ${L.length === 1 ? 'person' : 'people'} across ${numw(gl.length).toLowerCase()} ${gl.length === 1 ? 'group' : 'groups'}. ${driftLine}${bdayLine}.`,
+      h.button(H.live ? 'Manage groups' : 'New group', { variant: 'quiet', attrs: 'data-pp="group"' }) + h.button('Log a hangout', { variant: 'primary', icon: 'plus', attrs: `data-pp="log" data-id="${H.live ? '' : 'marcus'}"` })) +
       `<div class="pp-ov"><div class="pp-ov-main">${board()}<div class="pp-ov-pair">` +
-      h.panel('Coming up', '5 dates', up, { cls: 'pp-up' }) +
+      h.panel('Coming up', H.live ? `${soon.length} ${soon.length === 1 ? 'date' : 'dates'}` : '5 dates', up || h.empty('No birthdays in the next two months.'), { cls: 'pp-up' }) +
       h.panel('Life updates', 'Latest first', news, { cls: 'pp-news' }) +
       `</div></div><div class="pp-ov-side">` +
       h.panel('Drifting', `${drift.length} people`, driftBody || h.empty('Nobody is drifting. Everyone is inside the rhythm you set.'), { status: 'you', cls: 'pp-drift', foot: (() => { const due = L.filter(p => status(p) === 'due'); return due.length ? `Past your rhythm: <b>${due.map(p => esc(first(p))).join(', ')}</b>. Not drifting yet.` : ''; })() }) +
@@ -443,15 +493,65 @@
         foot: st.memories.length > 3 ? h.button(memAll ? 'Show fewer' : `Show all ${st.memories.length}`, { variant: 'ghost', size: 'sm', attrs: 'data-al="memall"' }) : '' }) +
       `</div></div>`;
   }
+  /* Invalidate on actual source changes, never on collection loading/rerender events. */
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  let romanticRefreshTimer;
+  function invalidateRomantic(defer = false) {
+    const st = S(); st.romGeneration = (st.romGeneration || 0) + 1;
+    st.romLoaded = false; st.romLoading = false; st.romErr = ''; st.romRefreshing = defer;
+    clearTimeout(romanticRefreshTimer);
+    const render = () => { st.romRefreshing = false; if (/^romantic/.test(H.current.page || '')) H.rerender(); };
+    if (defer) romanticRefreshTimer = setTimeout(render, 50); else render();
+  }
+  H.on('source', ({ type }) => { if (['notes', 'people', 'reconnect'].includes(type)) invalidateRomantic(true); });
+  function alexLive() {
+    const st = S();
+    if (!st.romRefreshing && !st.romLoaded && !st.romLoading && !st.romErr) {
+      const generation = st.romGeneration;
+      st.romLoading = true;
+      H.call('GET', '/api/romantic').then(v => {
+        if (generation !== st.romGeneration) return;
+        st.rom = v; st.romLoaded = true; st.romErr = '';
+      }, e => { if (generation === st.romGeneration) st.romErr = e.message; }).finally(() => {
+        if (generation !== st.romGeneration) return;
+        st.romLoading = false; if (/^romantic/.test(H.current.page || '')) H.rerender();
+      });
+    }
+    if (st.romErr) return h.pageHead('Romantic', `Couldn’t load this page: ${esc(st.romErr)}`,
+      h.button('Retry', { attrs: 'data-al="retry"' }));
+    const r = st.rom;
+    if (!st.romLoaded || !r) return h.pageHead('Romantic', 'Loading…');
+    if (!r.person) return h.pageHead('Romantic', 'No partner on this page yet.') +
+      h.panel('', '', h.empty('Add <code>romantic: true</code> and <code>since: YYYY-MM</code> to their note in People, and Helios builds this page from it.'), { status: 'none' });
+    const name = r.person.name, fn = esc(name.split(/\s+/)[0]), [y, m] = String(r.since || '').split('-').map(Number);
+    const line = r.since ? `Together since ${MONTHS[m - 1]} ${y}, ${esc(r.together)}.` : `Add <code>since: YYYY-MM</code> to ${fn}’s note to count your time together.`;
+    const up = r.upcoming[0];
+    const list = (items, empty) => items.length ? `<div class="rows">${items.map(i => `<div class="row" tabindex="0"${h.ai(i.title + (i.date ? '\n' + wmd(i.date) : ''), i.date ? 'event' : '')}>
+        <span class="row-main"><span class="row-title">${esc(i.title)}</span></span>${i.date ? `<span class="row-trail">${md(i.date)}</span>` : ''}</div>`).join('')}</div>` : h.empty(empty);
+    const kind = (k) => `Add a note to Pillars/Romantic with <code>kind: ${k}</code>.`;
+    return h.pageHead(h.token(esc(name), { ai: `${name}\n${line.replace(/<[^>]+>/g, '')}`, kind: 'person' }), line + (up ? ` Next up: ${esc(up.title)}, ${md(up.date)}.` : ''),
+      h.button('Plan a date', { variant: 'ai', icon: 'reticle', attrs: `data-al="plan" data-q="${esc(`Plan a date with ${name} this month`)}"` })) +
+      `<div class="pp-alex">` +
+      h.panel('Coming up', 'Next 30 days', list(r.upcoming, 'Nothing dated in the next 30 days.'), { status: r.upcoming.length ? 'you' : 'none', cls: 'pp-coming' }) +
+      `<div class="pp-a-main">` +
+      h.panel('Date ideas', `${r.ideas.length} saved`, list(r.ideas, kind('idea')), { status: 'none', cls: 'pp-ideas' }) +
+      h.panel('Gift ideas', `${r.gifts.length} saved`, list(r.gifts, kind('gift')), { status: 'none' }) +
+      `</div><div class="pp-a-side">` +
+      h.panel('Things to remember', `${r.remember.length} notes`, list(r.remember, kind('remember')), { status: 'none' }) +
+      `</div></div>`;
+  }
   function alexMount(el) {
     el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-al]');
       if (!b) return;
-      if (b.dataset.al === 'plan') H.openMiniChat({ title: 'Alex', context: 'Partner since June 2024. Likes live jazz, film photography, mystery novels, farmers markets. Oat flat white. Big presentation Nov 12.', anchor: b.closest('[data-ai]') || b, question: b.dataset.q });
+      const rom = H.live && S().rom && S().rom.person;
+      if (b.dataset.al === 'retry') { invalidateRomantic(); return; }
+      if (b.dataset.al === 'plan') H.openMiniChat(rom ? { title: rom.name, context: S().rom.since ? 'Partner since ' + S().rom.since : 'Partner', anchor: b.closest('[data-ai]') || b, question: b.dataset.q }
+        : { title: 'Alex', context: 'Partner since June 2024. Likes live jazz, film photography, mystery novels, farmers markets. Oat flat white. Big presentation Nov 12.', anchor: b.closest('[data-ai]') || b, question: b.dataset.q });
       if (b.dataset.al === 'memall') { S().memAll = !S().memAll; H.rerender(); const n = document.querySelector('#main-scroll [data-al="memall"]'); if (n) n.focus(); }
       if (b.dataset.al === 'mem') {
         dialog('Add a memory', 'Saved to Alex’s page in your vault. Helios uses these for date and gift ideas.',
-          field('When', `<input class="input" type="date" name="when" value="2026-10-20" max="2026-10-20">`) +
+          field('When', `<input class="input" type="date" name="when" value="${todayS()}" max="${todayS()}">`) +
           field('What happened', `<input class="input" name="what" autocomplete="off" placeholder="Sunday pancakes, the new bakery">`) +
           field('Worth remembering', `<textarea class="input" name="note" placeholder="Optional"></textarea>`),
           'Add memory', (v) => {
@@ -540,9 +640,10 @@
     if (p) { S().sel[p.circle] = p.id; S().filter[p.circle] = 'All'; }
   }, true);
 
-  const social = { render: socialView, mount: socialMount };
-  const circle = { render: circleView, mount: wire };
-  const alex = { render: alexView, mount: alexMount };
+  /* live: true — in live mode these render only brain data (mock mode never shows the Sample badge) */
+  const social = { render: socialView, mount: socialMount, live: true };
+  const circle = { render: circleView, mount: wire, live: true };
+  const alex = { render: () => H.live ? alexLive() : alexView(), mount: alexMount, live: true };
   H.addViews('pillars', {
     social,
     'social:Friendship': circle,

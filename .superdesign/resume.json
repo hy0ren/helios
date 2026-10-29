@@ -24,6 +24,38 @@
         }
       },
       "updatedAt": "2026-10-23T05:29:11.169653+00:00"
+    },
+    "desktop-companion": {
+      "targetKind": "new-target",
+      "projectId": "dd31e40a-0e38-4705-a9d9-eba6da4c7afb",
+      "activeDraftId": "421e300f-879b-4fcd-9ae6-662b7b586a77",
+      "designSystemPath": ".superdesign/design-system.md",
+      "contextFiles": [
+        ".superdesign/design-system.md",
+        "app/DESIGN.md",
+        "app/shell.html:30:82",
+        "app/shell/20-orb.js",
+        "app/shell/06-themes.css",
+        "app/shell/10-core.js:15:113",
+        "app/shell/30-panel.js:381:430"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "96cf7467ff280c9c96d9b0b14be3239e5c27239551902005009439d73b7c00eb",
+        "app/DESIGN.md": "300fc310c3584aa1fcedc4ba4f0366865c6eb30e6925148740e63032eec4b8ce",
+        "app/shell.html": "43cf18e448604fd7c37a8c45854158ce8e5a5a81790816c64964befa2a2c5f61",
+        "app/shell/20-orb.js": "0f08e050013c4e9b1ca899b1976f386f6445a496850965fb150c71cbff26c426",
+        "app/shell/06-themes.css": "e02fc561ad928ed4ebe957683a16942ae40a4da9807ec1dfe2c2f4b58210b1ca",
+        "app/shell/10-core.js": "d1a6772af169550b815f5ae40968e23b10b3213a467f2cb6248d4f3fc4244206",
+        "app/shell/30-panel.js": "87ed703cb7a04737c41b28c2f617d281ee2c4e387e38522c3b4bb4335b82294d"
+      },
+      "drafts": {
+        "421e300f-879b-4fcd-9ae6-662b7b586a77": {
+          "title": "Helios Desktop Popup",
+          "visualDirection": "400x500 compact floating chat; existing locked particle orb; flight-deck palette; explicit foreground context; dictation composer",
+          "currentVersion": 3
+        }
+      },
+      "updatedAt": "2026-10-29T16:43:08.252712+00:00"
     }
   }
 }

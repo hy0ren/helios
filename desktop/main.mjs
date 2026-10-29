@@ -1,13 +1,17 @@
 // Thin Electron window onto the brain. Plain ESM (not main.ts): Electron's bundled Node does not strip types.
 // The window talks to the brain over its owner-only Unix socket (helios://app is proxied there by the main
 // process), so the OS vouches for Daniel's macOS user and no passkey is needed in the desktop app.
-import { app, BrowserWindow, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, protocol, session, shell, nativeImage } from 'electron';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { lstatSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { createCompanion, companionAsset, preload } from './companion.mjs';
 
+const APP_ICON = fileURLToPath(new URL('../app/brand/helios-app-icon.png', import.meta.url));
+app.setName('Helios');
 const SOCKET = process.env.HELIOS_SOCKET || `${homedir()}/Library/Application Support/Helios/brain.sock`;
 const ORIGIN = 'helios://app', BASE = ORIGIN + '/';
 protocol.registerSchemesAsPrivileged([{ scheme: 'helios', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -21,7 +25,8 @@ const WAITING = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   '<!doctype html><meta charset=utf-8><title>Helios</title><body style="margin:0;height:100vh;display:grid;place-items:center;background:#0A0E13;color:#8A94A3;font:15px -apple-system,system-ui,sans-serif;-webkit-app-region:drag">Starting Helios…');
 const ALLOWED = new Set(['clipboard-sanitized-write']); // UI only copies (navigator.clipboard.writeText); WebAuthn needs no grant
 
-let win, timer;
+let win, timer, companion;
+const owned = new Set();
 // Node's URL treats helios: as non-special (origin 'null'), so compare scheme and host instead of .origin.
 const isBrain = (u) => { try { const x = new URL(u); return x.protocol === 'helios:' && x.host === 'app'; } catch { return false; } };
 
@@ -40,8 +45,9 @@ function toBrain(req, timeoutMs) {
   const u = new URL(req.url);
   if (!isBrain(req.url)) return Promise.resolve(new Response('Not found', { status: 404 }));
   if (!ownSocket()) return Promise.resolve(new Response('Helios brain is not running', { status: 502 }));
-  // Writes only from the app itself (defence in depth: CSP and the navigation lock already keep other pages out).
-  if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers.get('origin') !== ORIGIN) return Promise.resolve(new Response('Forbidden', { status: 403 }));
+  // Chromium supplies initiatorOrigin; custom-scheme Origin headers can be null or absent.
+  // The session guard also confines writes to our main frame; headers/referrers never grant trust.
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.initiatorOrigin !== ORIGIN) return Promise.resolve(new Response('Forbidden', { status: 403 }));
   return (req.body ? req.arrayBuffer() : Promise.resolve(null)).then((body) => new Promise((ok) => {
     const headers = Object.fromEntries(req.headers);
     delete headers.cookie; // the socket needs no session
@@ -76,9 +82,13 @@ async function load() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1440, height: 900, backgroundColor: '#0A0E13', show: false,
+    icon: APP_ICON,
     titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 }, // titlebar is 40px; lights are 12px
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  const managed = win;
+  owned.add(managed);
+  managed.on('closed', () => owned.delete(managed));
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => clearTimeout(timer));
   const wc = win.webContents;
@@ -94,11 +104,29 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
-    protocol.handle('helios', (req) => toBrain(req));
-    session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, d) => cb(ALLOWED.has(perm) && isBrain(d.requestingUrl)));
-    session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => ALLOWED.has(perm) && isBrain(origin));
+    if (process.platform === 'darwin' && app.dock) app.dock.setIcon(nativeImage.createFromPath(APP_ICON));
+    // This app owns the default session's single onBeforeRequest listener. Keep future interception here.
+    session.defaultSession.webRequest.onBeforeRequest((details, cb) => {
+      if (!isBrain(details.url) || details.method === 'GET' || details.method === 'HEAD') return cb({});
+      const wc = [...owned].find(w => !w.isDestroyed() && w.webContents.id === details.webContentsId)?.webContents;
+      const trusted = wc && details.webContentsId === wc.id && details.frame === wc.mainFrame &&
+        isBrain(details.frame.url) && details.initiatorOrigin === ORIGIN;
+      cb({ cancel: !trusted });
+    });
+    protocol.handle('helios', async (req) => (isBrain(req.url) && await companionAsset(req)) || toBrain(req));
     createWindow();
-    app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+    if (!TEST || process.env.HELIOS_TEST_COMPANION === '1') {
+      companion = createCompanion({ app, owned, getMain: () => { if (!win || win.isDestroyed()) createWindow(); return win; }, external, test: TEST });
+      if (TEST) globalThis.__heliosCompanion = companion;
+    }
+    // Audio input is restricted to the companion's top-level page. No camera or screen permission via Chromium.
+    const mic = (wc, url) => companion && wc === companion.window.webContents && url === ORIGIN + '/__companion/index.html';
+    session.defaultSession.setPermissionRequestHandler((wc, perm, cb, d) => cb(
+      (ALLOWED.has(perm) && isBrain(d.requestingUrl)) ||
+      (perm === 'media' && d.isMainFrame && mic(wc, d.requestingUrl) && d.mediaTypes?.length === 1 && d.mediaTypes[0] === 'audio')));
+    session.defaultSession.setPermissionCheckHandler((wc, perm, origin, d) =>
+      (ALLOWED.has(perm) && isBrain(origin)) || (perm === 'media' && d.mediaType === 'audio' && mic(wc, d.requestingUrl) && d.isMainFrame));
+    app.on('activate', () => { if (!win || win.isDestroyed()) createWindow(); else win.show(); });
   });
   app.on('window-all-closed', () => app.quit());
 }

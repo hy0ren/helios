@@ -77,10 +77,12 @@ export function createGcal(o: Options) {
   const sync = (options: { signal?: AbortSignal } = {}) => serial(async () => {
     const { note, calendars } = await config();
     if (!calendars.length) return;
-    const state: Record<string, string> = { ...(note?.fm.syncState as Record<string, string> ?? {}) };
+    // Event notes gained attendee emails in Phase 4; one full pull refills them for events already synced.
+    const backfill = note?.fm.attendeesStored !== true;
+    const state: Record<string, string> = backfill ? {} : { ...(note?.fm.syncState as Record<string, string> ?? {}) };
     for (const calendar of calendars) state[calendar.googleId] = await syncCalendar(calendar, state, options.signal);
     // The cursor is committed only after every page was applied.
-    await o.vault.write(CONFIG, { ...note!.fm, syncState: state } as any, note!.body);
+    await o.vault.write(CONFIG, { ...note!.fm, syncState: state, attendeesStored: true } as any, note!.body);
   });
 
   async function calendarFor(cal: CalendarEvent['cal']): Promise<CalendarConfig> {

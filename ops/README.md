@@ -26,11 +26,23 @@ Initialise once, then test:
     restic init
     bash ops/backup.sh
 
-Runs nightly at 03:00 (keep 7 daily / 4 weekly / 12 monthly). Failures go to stderr, which launchd writes to `backup.log`.
+Runs nightly at 03:00 (keep 7 daily / 4 weekly / 12 monthly).
+
+Nothing derived from Messages ever goes to an outside provider. Everything stays in the vault on the Mac and in Time Machine, but an off-site repo (any repo that isn't a local path, such as `b2:`) skips `People/`, `Briefings/Daily/`, and chats and CLI sessions marked local-only; a restic repo on a local disk gets everything. The dry run lists the exact skipped files. If the vault itself is ever synced by a cloud service (iCloud Drive, Obsidian Sync, Dropbox), the same notes would leave the Mac that way, so keep the vault out of those. Failures go to stderr, which launchd writes to `backup.log`.
 `bash ops/backup.sh --dry-run` prints the commands without touching anything.
 
 ## Time Machine
 Enable in System Settings > General > Time Machine and include the vault. Complements restic (local vs off-site).
+
+## Contacts
+    bash tools/contacts/build.sh    # builds ~/Helios/bin/helios-contacts
+    ~/Helios/bin/helios-contacts > /dev/null
+The first run asks for Contacts access: allow it (System Settings › Privacy & Security › Contacts ›
+helios-contacts). Without it the Contacts connector shows "Needs Contacts access".
+Known risk, check on the Studio: run from Terminal, macOS may credit the grant to Terminal rather
+than the helper. The grant must hold when the brain (node under launchd) runs it, so after the
+brain's first Contacts sync confirm the connector is not showing "Needs Contacts access"; if it is,
+allow the entry macOS lists for the brain (node or helios-contacts) in the same Contacts pane.
 
 ## Touch ID
 The desktop app needs no passkey: it talks to the brain over an owner-only Unix socket

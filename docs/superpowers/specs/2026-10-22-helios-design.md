@@ -255,6 +255,8 @@ Every vault folder and connector carries a sensitivity level, and the model rout
 
 Defaults are my call; Daniel can change the level per folder or source, and a single message can be forced local from the composer.
 
+**Text messages (Daniel, Oct 28, fixed, not a default).** Only a local model may ever access anything from Messages: the text itself, who he messages, handles, dates, counts, "last contacted", and anything computed from them (drifting friends, reach-out reasons, the briefing's people list). None of it is exported, sent to Claude, Codex or any other provider, or summarized for the cloud; summarize-first never applies to it. Anything that carries it (People notes, Social and Romantic pages, the daily briefing) is local-only for chat, assist and the CLI. Only the brain's read-only connector opens the Messages database; CLI and agent tools can never read it, whatever folder they work in. Connector errors and the activity log never include handles, names or dates from Messages. It is stored normally in the Obsidian vault on the Mac (and in Time Machine); it just never goes to an outside service, so the off-site restic backup skips People notes, daily briefings and local-only chats.
+
 ## 7c. Data sources
 
 Confirmed: **Gmail, Google Calendar, Obsidian vault** (the vault is Helios's own store, so it's always on), **Plaid** (read-only).
@@ -305,3 +307,7 @@ OpenClaw is not used.
 ## 10. Open questions for Daniel
 
 - **Local models:** the plan uses whatever is strongest at the time. Current candidates for 256 GB are listed in `helios-master-plan-notes.md`; pick at build time.
+
+### Desktop companion addition (October 30, 2026)
+
+Daniel requested and confirmed a persistent Helios orb across all Mac apps and Spaces. Control + Shift + Space opens a compact chat with dictation. It continues the selected ordinary Helios chat and project-note context, or explicitly attaches visible foreground-window text through local OCR. Audio and screen-derived context stay local; sending remains explicit. This brings the dictation entry point forward from Phase 7 without adding wake-word listening, TTS, new model APIs, tool permissions or approvals. See `docs/desktop-companion.md` and `docs/superpowers/plans/2026-10-30-desktop-companion.md`.

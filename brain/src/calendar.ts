@@ -26,11 +26,15 @@ function repeatOf(recurrence: unknown): CalendarEvent['repeat'] {
   return freq === 'DAILY' ? 'daily' : freq === 'WEEKLY' ? 'weekly' : 'none';
 }
 
+// R11: attendee emails for hangouts, minus the calendar owner.
+const attendeesOf = (list: unknown): string[] => Array.isArray(list)
+  ? list.filter((a: any) => a && !a.self && typeof a.email === 'string' && a.email.trim()).map((a: any) => a.email.trim().toLowerCase()) : [];
+
 // Google event JSON → event note. Returns null for a cancelled event (its note is deleted).
 export function fromGoogle(g: any, calendar: CalendarConfig): { id: string; path: string; fm: Record<string, unknown>; body: string } | null {
   if (!g || typeof g.id !== 'string' || !g.id) throw new Error('Invalid Google event');
   if (g.status === 'cancelled') return null;
-  let ev: CalendarEvent;
+  let ev: CalendarEvent, endAt: string | undefined;
   const base = { title: String(g.summary ?? '(No title)'), cal: calendar.cal, loc: String(g.location ?? ''), notes: String(g.description ?? ''), repeat: repeatOf(g.recurrence) };
   if (typeof g.start?.date === 'string') {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(g.start.date)) throw new Error('Invalid Google event');
@@ -38,6 +42,7 @@ export function fromGoogle(g: any, calendar: CalendarConfig): { id: string; path
   } else {
     const start = new Date(g.start?.dateTime), end = new Date(g.end?.dateTime);
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end < start) throw new Error('Invalid Google event');
+    endAt = end.toISOString();
     const s = start.getHours() * 60 + start.getMinutes();
     // Local minutes, end exclusive; an event past midnight ends at 24:00 on its start day.
     const e = localDate(end) === localDate(start) ? end.getHours() * 60 + end.getMinutes() : 1440;
@@ -46,8 +51,8 @@ export function fromGoogle(g: any, calendar: CalendarConfig): { id: string; path
   const id = eventId(calendar.googleId, g.id);
   return { id, path: eventPath(id, ev.date), body: ev.notes,
     fm: { id, type: 'event', sensitivity: 'summary', source: { kind: 'service', ref: `gcal:${calendar.googleId}` }, ...ev,
-      calendarId: calendar.googleId, googleId: g.id, etag: String(g.etag ?? ''), googleUpdated: String(g.updated ?? ''),
-      ...(g.end?.date ? { endDate: g.end.date } : {}) } };
+      calendarId: calendar.googleId, googleId: g.id, attendees: attendeesOf(g.attendees), etag: String(g.etag ?? ''), googleUpdated: String(g.updated ?? ''),
+      ...(g.end?.date ? { endDate: g.end.date } : {}), ...(endAt ? { endAt } : {}) } };
 }
 
 function offset(d: Date): string {

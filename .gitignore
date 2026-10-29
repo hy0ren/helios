@@ -7,3 +7,7 @@
 app/dist/
 node_modules/
 app/shots/
+tools/desktop/bin/
+
+# Local companion design previews
+.superdesign/tmp/

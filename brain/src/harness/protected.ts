@@ -14,6 +14,9 @@ export function protectionPolicy(home = homedir()): ProtectionPolicy {
   readPatterns: [
    credentialPattern,
    `/${casePattern('Library/Application Support/Helios')}(/|$)`,
+   // Messages and Contacts databases: only the brain's read-only connectors open them, never a session's tools.
+   `/${casePattern('Library/Messages')}(/|$)`,
+   `/${casePattern('Library/Application Support/AddressBook')}(/|$)`,
    `^${casePattern(resolve(home, 'Helios'))}(/|$)`,
   ],
   writePatterns: [permissionPattern],

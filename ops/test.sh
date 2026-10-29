@@ -44,4 +44,14 @@ done
 # 3: b2 keys documented in dry-run
 grep -q 'b2-account-key' <<<"$out" || fail "dry-run b2"
 ! grep -v "^ *#" install.sh | grep -q "tailscale serve" || fail "install.sh must not run tailscale serve (Phase 5)"
+# Off-site backups never include Messages-derived notes: People, daily briefings, local-only chats and their journals
+V=$T/vault/Helios; mkdir -p "$V/People" "$V/Briefings/Daily" "$V/Briefings/Weekly" "$V/Chats" "$V/System/Harness"
+printf -- '---\nid: chat-1111\ntype: chat\nsensitivity: local\n---\n' > "$V/Chats/private.md"
+printf -- '---\nid: chat-2222\ntype: chat\nsensitivity: cloud\n---\n' > "$V/Chats/public.md"
+dout=$(HELIOS_VAULT="$T/vault" bash backup.sh --dry-run)
+for want in "$V/People" "$V/Briefings/Daily" "$V/Chats/private.md" "$V/System/Harness/chat-1111.jsonl"; do
+  grep -qF "#   $want" <<<"$dout" || fail "off-site exclude missing: $want"
+done
+! grep -qF "public.md" <<<"$dout" || fail "cloud chat must still be backed up"
+! grep -qF "Briefings/Weekly" <<<"$dout" || fail "weekly reviews must still be backed up"
 echo "ops tests passed"

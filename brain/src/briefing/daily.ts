@@ -9,6 +9,7 @@ import type { Headline } from '../connectors/news.ts';
 export interface Sources {
   mail(): Promise<any[]>; events(date: string): Promise<any[]>; holdings(): Promise<any[]>;
   quotes(symbols: string[]): Promise<Quote[]>; headlines(): Promise<Headline[]>;
+  people?(date: string): Promise<{ id: string; name: string; why: string }[]>;
 }
 export interface DailyOptions {
   vault: Pick<Vault, 'write'>; log: Pick<EventLog, 'append'>; sources: Sources;
@@ -17,7 +18,7 @@ export interface DailyOptions {
   // Only for asserting the routing; a briefing is always a summarize request.
   route?: typeof route;
 }
-const UNAVAILABLE: Record<keyof Sources, string> = { mail: 'Email', events: 'Calendar', holdings: 'Holdings', quotes: 'Markets', headlines: 'News' };
+const UNAVAILABLE: Record<keyof Sources, string> = { mail: 'Email', events: 'Calendar', holdings: 'Holdings', quotes: 'Markets', headlines: 'News', people: 'People' };
 async function attempt<T>(name: keyof Sources, fn: () => Promise<T>, missing: string[]): Promise<T | null> {
   try { return await fn(); }
   catch (e) { missing.push(`${UNAVAILABLE[name]} unavailable: ${(e as Error).message}`); return null; }
@@ -51,6 +52,7 @@ export function createDaily(o: DailyOptions) {
     const tickers = holdings.map(h => `${String(h.t).toLowerCase()}.us`);
     const quotes = await attempt('quotes', () => o.sources.quotes(tickers), missing) ?? [];
     const news = (await attempt('headlines', o.sources.headlines, missing) ?? []).slice(0, 6);
+    const people = o.sources.people ? await attempt('people', () => o.sources.people!(date), missing) ?? [] : [];
     const pct = (sym: string) => quotes.find(q => q.sym === sym)?.pct ?? null;
     const total = holdings.reduce((sum, h) => sum + (Number(h.sh) || 0) * (Number(h.px) || 0), 0);
     // Day change weighted by value, from holdings that have a quote; null when none do.
@@ -63,9 +65,9 @@ export function createDaily(o: DailyOptions) {
       markets: ['^spx', '^ndq', '^dji'].map(sym => ({ sym, pct: pct(sym) })).filter(m => m.pct !== null),
       gold: pct('xauusd'),
       holdings: { total: Math.round(total * 100) / 100, dayPct },
-      wellness: [], people: [],
+      wellness: [], people,
     };
-    const input = { date, unavailable: missing, needsReply: fm.mail, events: events.map(e => ({ title: e.title, s: e.s, e: e.e, allDay: e.allDay })), markets: fm.markets, gold: fm.gold, holdings: fm.holdings, news: news.map(n => ({ source: n.source, title: n.title })) };
+    const input = { date, unavailable: missing, needsReply: fm.mail, events: events.map(e => ({ title: e.title, s: e.s, e: e.e, allDay: e.allDay })), markets: fm.markets, gold: fm.gold, holdings: fm.holdings, news: news.map(n => ({ source: n.source, title: n.title })), reachOut: people };
     const written = await compose(input, signal);
     const body = [written.prose.trim(), ...missing].join('\n\n') + '\n';
     const note = await o.vault.write(`Briefings/Daily/${date}.md`, {

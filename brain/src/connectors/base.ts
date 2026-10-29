@@ -14,7 +14,11 @@ export interface ConnectorDef {
   sync(context: ConnectorContext): Promise<void>;
 }
 export type ConnectorMetadata = Pick<ConnectorEntry, 'accountId' | 'itemId' | 'secretRef' | 'syncState' | 'expiry'>;
-export class NeedsSignIn extends Error { constructor(_detail?: string) { super('Connector needs sign-in'); this.name = 'NeedsSignIn'; } }
+// A string detail is never shown (it may hold a token); { need } is user-facing text shown instead of 'Sign in again'.
+export class NeedsSignIn extends Error {
+  need?: string;
+  constructor(detail?: string | { need: string }) { super('Connector needs sign-in'); this.name = 'NeedsSignIn'; if (typeof detail === 'object') this.need = detail.need; }
+}
 interface Options extends Omit<ConnectorContext, 'signal'> { enabled?: boolean; scheduler: Pick<Scheduler, 'add' | 'remove' | 'nextRun'>; now?: () => Date }
 // Machine-managed snapshot: external edits require a stopped brain and restart.
 const path = 'System/Connectors.md';
@@ -59,7 +63,7 @@ export async function createConnectorRegistry(options: Options) {
     if (!entry.needKey) return;
     try {
       if ((await log.all()).some(e => e.type === 'notify' && e.connectorTransition === entry.needKey)) return;
-      await log.append({ type: 'notify', source: 'connector', by: entry.name, tone: 'need', title: `${entry.name} needs sign-in`, link: ['connectors', 'health'], connectorTransition: entry.needKey });
+      await log.append({ type: 'notify', source: 'connector', by: entry.name, tone: 'need', title: entry.need && entry.need !== 'Sign in again' ? `${entry.name} ${entry.need.split(':')[0].replace(/^Needs/, 'needs')}` : `${entry.name} needs sign-in`, link: ['connectors', 'health'], connectorTransition: entry.needKey });
     } catch { throw new Error('Connector state saved; notification unavailable'); }
   };
   for (const record of records()) index.upsert('connectors', record);
@@ -87,11 +91,11 @@ export async function createConnectorRegistry(options: Options) {
           entry.errors[today] = (entry.errors[today] ?? 0) + 1;
           const days = new Set(Array.from({ length: 7 }, (_, i) => { const d = new Date(now()); d.setDate(d.getDate() - i); return dateKey(d); }));
           for (const day of Object.keys(entry.errors)) if (!days.has(day)) delete entry.errors[day];
-          if (failure instanceof NeedsSignIn) { entry.need = 'Sign in again'; entry.needKey ??= randomUUID(); }
+          if (failure instanceof NeedsSignIn) { entry.need = failure.need ?? 'Sign in again'; entry.needKey ??= randomUUID(); }
         }
         await persist(next); await notify(entry);
       });
-      if (failure) throw failure instanceof NeedsSignIn ? new NeedsSignIn() : new Error('Connector sync failed');
+      if (failure) throw failure instanceof NeedsSignIn ? new NeedsSignIn(failure.need ? { need: failure.need } : undefined) : new Error('Connector sync failed');
     })().finally(() => { running.delete(id); context.signal?.removeEventListener('abort', abort); });
     running.set(id, { promise, controller }); return promise;
   }

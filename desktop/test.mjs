@@ -3,8 +3,9 @@
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/test.mjs */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -22,9 +23,33 @@ assert.equal(built.status, 0, built.stderr);
 const work = await mkdtemp(join(tmpdir(), 'helios-desktop-'));
 const vault = join(work, 'vault'), home = join(work, 'home');
 await mkdir(home);
+const personPath = join(vault, 'Helios/People/Desktop Avery.md');
+await mkdir(dirname(personPath), { recursive: true });
+await writeFile(personPath, `---
+id: desktop-avery
+type: person
+sensitivity: local
+source: {kind: user, ref: fixture}
+name: Desktop Avery
+handles: []
+groups: [Fixture friends]
+circle: Friendship
+cadence: 30
+bring: [["Ask about the fixture", false]]
+log: []
+updates: []
+created: "2026-10-01T09:00:00Z"
+updated: "2026-10-01T09:00:00Z"
+---
+Private fixture notes.
+`);
 const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const origin = 'helios://app', socket = join(work, 'b.sock'); // short path: macOS caps socket paths at 104 bytes
 let brain, app;
+let foreignHits = 0;
+const foreignServer = createHttpServer((_req, res) => { foreignHits++; res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>Foreign fixture</title>'); });
+await new Promise(ok => foreignServer.listen(0, '127.0.0.1', ok));
+const foreignURL = `http://127.0.0.1:${foreignServer.address().port}/`;
 const at = (u) => { const x = new URL(String(u)); return x.protocol + '//' + x.host; }; // helios: is non-special, so URL.origin is 'null'
 const startBrain = () => {
   brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env: { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_SOCKET: socket }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -35,7 +60,7 @@ try {
   app = await _electron.launch({
     executablePath: createRequire(join(here, 'package.json'))('electron'),
     args: [join(here, 'main.mjs')],
-    env: { ...process.env, HELIOS_SOCKET: socket, HELIOS_TEST_NO_EXTERNAL: '1', HELIOS_RETRY_MS: '500', ELECTRON_USER_DATA: join(work, 'ud') },
+    env: { ...process.env, HOME: home, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: socket, HELIOS_TEST_NO_EXTERNAL: '1', HELIOS_RETRY_MS: '500', ELECTRON_USER_DATA: join(work, 'ud') },
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
@@ -53,6 +78,97 @@ try {
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await page.evaluate(() => typeof process), 'undefined');
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+
+  // Exercise the actual renderer -> custom protocol -> owner-only socket write path.
+  await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));
+  await page.locator('.pp-dossier', { hasText: 'Desktop Avery' }).waitFor();
+  await page.locator('.pp-dossier [data-pp="goal"]').click();
+  await page.locator('dialog.dlg select[name="cad"]').selectOption('14');
+  const saved = page.waitForResponse(r => r.url().endsWith('/api/people/desktop-avery') && r.request().method() === 'PATCH');
+  await page.locator('dialog.dlg button[type="submit"]').click();
+  const response = await saved;
+  assert.equal(response.status(), 200, `real Electron cadence save: ${await response.text()}`);
+  assert.match(await readFile(personPath, 'utf8'), /cadence: 14/);
+  await page.locator('.pp-dossier', { hasText: 'Every 2 weeks' }).waitFor();
+  const brought = page.waitForResponse(r => r.url().endsWith('/api/people/desktop-avery') && r.request().method() === 'PATCH');
+  await page.locator('.pp-dossier .check', { hasText: 'Ask about the fixture' }).click();
+  assert.equal((await brought).status(), 200);
+  assert.match(await readFile(personPath, 'utf8'), /Ask about the fixture[\s\S]*true/);
+  console.log('desktop local writes ok');
+
+  // A renderer-chosen Origin is not provenance. Browser-started requests have no initiating frame.
+  assert.equal(await app.evaluate(() => process.versions.electron), '45.0.0');
+  for (const claimed of [undefined, 'null', 'file://', 'https://foreign.invalid', origin]) {
+    const status = await app.evaluate(async ({ net }, claimed) => {
+      const headers = { 'content-type': 'application/json' };
+      if (claimed !== undefined) headers.origin = claimed;
+      try {
+        const r = await net.fetch('helios://app/api/people/desktop-avery', {
+          method: 'PATCH', headers, body: JSON.stringify({ cadence: 60 }),
+        });
+        return r.status;
+      } catch (e) {
+        if (String(e).includes('ERR_BLOCKED_BY_CLIENT')) return 'blocked';
+        throw e;
+      }
+    }, claimed);
+    assert.equal(status, 'blocked', `unbound request with claimed Origin ${claimed}`);
+  }
+
+  // Opaque sandboxed children have no app authority, even when about:blank inherits a request factory.
+  const attached = page.waitForEvent('frameattached');
+  await page.evaluate(() => { const frame = document.createElement('iframe'); frame.id = 'write-probe'; frame.sandbox = 'allow-scripts'; document.body.append(frame); });
+  const child = await attached;
+  assert.equal(await child.evaluate(() => window === window.top), false);
+  assert.equal(await child.evaluate(async () => {
+    try { return (await fetch('helios://app/api/people/desktop-avery', { method: 'PATCH', headers: { 'content-type': 'application/json', origin: 'helios://app' }, body: '{"cadence":60}' })).status; }
+    catch { return 'blocked'; }
+  }), 'blocked');
+  await page.locator('#write-probe').evaluate(el => el.remove());
+
+  // The real source reader uses allow-same-origin without scripts. Its presence cannot block app writes.
+  const readerAttached = page.waitForEvent('frameattached');
+  await page.evaluate(() => { const frame = document.createElement('iframe'); frame.id = 'reader-probe'; frame.sandbox = 'allow-same-origin'; frame.src = '/api/people'; document.body.append(frame); });
+  const reader = await readerAttached;
+  await reader.waitForURL('helios://app/api/people');
+  assert.equal(await page.evaluate(async () => (await fetch('/api/people/desktop-avery', {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{"cadence":14}',
+  })).status), 200, 'parent remains writable while source reader exists');
+  assert.equal(await reader.evaluate(async () => {
+    try { return (await fetch('helios://app/api/people/desktop-avery', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{"cadence":60}' })).status; }
+    catch { return 'blocked'; }
+  }), 'blocked', 'read-only sandboxed source frame cannot write');
+  await page.locator('#reader-probe').evaluate((el, url) => { el.src = url; }, foreignURL);
+  await page.waitForTimeout(300);
+  assert.notEqual(reader.url(), foreignURL, 'foreign child navigation is blocked');
+  assert.equal(foreignHits, 0, 'foreign child navigation never reaches the foreign server');
+  await page.locator('#reader-probe').evaluate(el => el.remove());
+
+  // Untrusted top-level documents (opaque data, file, and foreign HTTP) also cannot write.
+  const foreignFile = join(work, 'foreign.html');
+  await writeFile(foreignFile, '<!doctype html><title>Foreign fixture</title>');
+  for (const url of ['data:text/html,<title>Opaque fixture</title>', pathToFileURL(foreignFile).href, foreignURL]) {
+    const result = await app.evaluate(async ({ BrowserWindow }, url) => {
+      const probe = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+      try {
+        await probe.loadURL(url);
+        return await probe.webContents.executeJavaScript(`(async () => {
+          try { return (await fetch('helios://app/api/people/desktop-avery', { method: 'PATCH', headers: { 'content-type': 'application/json', origin: 'helios://app' }, body: '{"cadence":60}' })).status; }
+          catch { return 'blocked'; }
+        })()`);
+      } finally { probe.destroy(); }
+    }, url);
+    assert.equal(result, 'blocked', `foreign document ${url}`);
+  }
+  assert.match(await readFile(personPath, 'utf8'), /cadence: 14/, 'rejected writes leave the vault unchanged');
+
+  // Local editing never mints a privileged approval, even with forged reserved headers.
+  for (const url of ['/api/mail/mail-' + 'a'.repeat(64) + '/send', '/api/proposals/fixture/approve']) {
+    assert.equal(await page.evaluate(async url => (await fetch(url, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approval': 'forged', 'x-helios-session': 'forged' }, body: '{}',
+    })).status, url), 403);
+  }
+  console.log('desktop write provenance security ok (Electron 45.0.0)');
 
   // Same-origin reload (11-source.js does this on 401) must still work.
   await page.evaluate(() => { window.__marker = 1; });
@@ -83,5 +199,6 @@ try {
 } finally {
   await app?.close().catch(() => {});
   if (brain && brain.exitCode === null) await new Promise(ok => { brain.once('exit', ok); brain.kill('SIGTERM'); });
+  await new Promise(ok => foreignServer.close(ok));
   await rm(work, { recursive: true, force: true });
 }

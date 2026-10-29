@@ -51,3 +51,18 @@ test('only summarize routing, always Local general; running twice overwrites', a
   assert.ok(f.routed.every(r => r.kind === 'summarize')); assert.equal(f.routed.length, 2);
   assert.equal((await f.vault.list('Briefings/Daily')).length, 1);
 });
+
+test('the briefing lists people to reach out to, and the local model sees them', async t => {
+  const people = [{ id: 'person-a', name: 'Ann Lee', why: 'Birthday Oct 30, turns 30' }, { id: 'person-b', name: 'Ben Ode', why: '70 days since you talked' }];
+  const asked: string[] = [];
+  const f = await fixture(t, { people: async date => { asked.push(date); return people; } });
+  const note = await f.daily.writeDaily('2026-10-28');
+  assert.deepEqual(asked, ['2026-10-28']); assert.deepEqual(note.fm.people, people);
+  assert.deepEqual(JSON.parse(f.prompts[0]).reachOut, people);
+});
+
+test('People failing becomes one "People unavailable" line', async t => {
+  const f = await fixture(t, { people: async () => { throw new Error('index closed'); } });
+  const note = await f.daily.writeDaily('2026-10-28');
+  assert.deepEqual(note.fm.people, []); assert.match(note.body, /People unavailable: index closed/);
+});

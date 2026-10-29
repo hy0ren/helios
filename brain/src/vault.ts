@@ -37,13 +37,16 @@ let counter = 0;
 const enoent = (e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; return undefined; };
 
 // Real path of the nearest existing ancestor (or of p itself); a dangling symlink is refused.
-async function realOf(p: string): Promise<string> {
+async function realOf(p: string, afterMissingRealpath?: (abs: string) => Promise<void>): Promise<string> {
   for (let cur = p; ; cur = dirname(cur)) {
     try {
       return await realpath(cur);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
-      if (await lstat(cur).then(() => true, () => false)) throw new Error('Outside Helios folder');
+      await afterMissingRealpath?.(cur);
+      const appeared = await lstat(cur).catch(enoent);
+      if (appeared?.isSymbolicLink()) throw new Error('Outside Helios folder');
+      if (appeared) return await realpath(cur);
       if (dirname(cur) === cur) throw e;
     }
   }
@@ -51,8 +54,8 @@ async function realOf(p: string): Promise<string> {
 
 export class Vault {
   root: string;
-  // hooks: test-only seams for the tmp-write path
-  hooks: { tmpName?: (abs: string) => string; beforeRename?: (abs: string) => Promise<void> };
+  // hooks: test-only seams for filesystem races and the tmp-write path
+  hooks: { tmpName?: (abs: string) => string; beforeRename?: (abs: string) => Promise<void>; afterMissingRealpath?: (abs: string) => Promise<void> };
   constructor(root: string, hooks: Vault['hooks'] = {}) { this.root = resolve(root); this.hooks = hooks; }
 
   async resolve(rel: string): Promise<string> {
@@ -60,8 +63,8 @@ export class Vault {
     const abs = resolve(this.root, rel);
     const r = relative(this.root, abs);
     if (r === '..' || r.startsWith('..' + sep) || isAbsolute(r)) throw new Error('Outside Helios folder');
-    const realRoot = await realOf(this.root);
-    const real = await realOf(abs);
+    const realRoot = await realOf(this.root, this.hooks.afterMissingRealpath);
+    const real = await realOf(abs, this.hooks.afterMissingRealpath);
     if (real !== realRoot && !real.startsWith(realRoot + sep)) throw new Error('Outside Helios folder');
     return abs;
   }

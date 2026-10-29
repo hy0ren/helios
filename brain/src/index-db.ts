@@ -101,13 +101,18 @@ export class Index {
   }
 
   upsertNote(note: Note): void {
-    this.removeNote(note.path);
+    this.#putNote(note);
+    this.#emit('notes');
+  }
+
+  #putNote(note: Note): void {
+    this.#db.prepare('DELETE FROM notes_fts WHERE path=?').run(note.path);
     const title = typeof note.fm.title === 'string' ? note.fm.title : typeof note.fm.name === 'string' ? note.fm.name : basename(note.path, '.md');
     this.#db.prepare('INSERT INTO notes_fts(path,title,body) VALUES (?,?,?)').run(note.path, title, note.body);
   }
 
   removeNote(path: string): void {
-    this.#db.prepare('DELETE FROM notes_fts WHERE path=?').run(path);
+    if (this.#db.prepare('DELETE FROM notes_fts WHERE path=?').run(path).changes) this.#emit('notes');
   }
 
   search(q: string): { path: string; title: string; folder: string; snippet: string }[] {
@@ -190,7 +195,7 @@ export class Index {
     this.#db.exec('BEGIN');
     try {
       this.#db.exec('DELETE FROM records; DELETE FROM notes_fts');
-      for (const note of notes) this.upsertNote(note);
+      for (const note of notes) this.#putNote(note);
       for (const [t, r] of rows) this.#put(t, r);
       this.#db.exec('COMMIT');
     } catch (e) { this.#db.exec('ROLLBACK'); throw e; }

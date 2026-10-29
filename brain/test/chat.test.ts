@@ -165,3 +165,10 @@ test('saved message mapper whitelists untrusted metadata without replacing messa
   assert.equal(mapped.messages[1].target, undefined); assert.equal(mapped.messages[1].reason, undefined);
   assert.equal(mapped.messages[1].text, record.messages[1].text); assert.equal(mapped.messages[1].sources.length, 1); assert.equal(mapped.messages[1].sources[0].html, undefined);
 });
+
+test('briefing and people context is local-only: message-derived data never reaches a cloud model, even as a summary', async () => {
+  const { inlineSensitivity } = await import('../src/chat.ts');
+  for (const section of ['briefing/today', 'Briefings', 'pillars/social:Friendship', 'pillars/romantic:Alex', 'people']) assert.equal(inlineSensitivity(section), 'local', section);
+  assert.equal(inlineSensitivity('briefing/calendar'), 'local');
+  assert.equal(inlineSensitivity('mail'), 'summary');
+});

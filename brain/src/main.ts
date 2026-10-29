@@ -33,6 +33,11 @@ import { createDaily } from './briefing/daily.ts';
 import { createReviews } from './briefing/review.ts';
 import { streamLocal } from './local-llm.ts';
 import { createGoogleOAuth } from './google/oauth.ts';
+import { createContacts } from './connectors/contacts.ts';
+import { createImessage } from './connectors/imessage.ts';
+import { syncPeople, hangoutsFromCalendar } from './people.ts';
+import { reachOut } from './social.ts';
+import { createRomantic } from './romantic.ts';
 
 const config = loadConfig(process.env);
 const vault = new Vault(config.root);
@@ -75,8 +80,25 @@ const google = connectorsEnabled ? createGoogleOAuth({ secrets, redirectUri: `ht
 const connectorCache = new ConnectorCache(`${config.dataDir}/index.db`);
 const gmail = google ? createGmail({ vault, index, cache: connectorCache, policy, google, models }) : undefined;
 if (gmail) await connectors.register(gmail.definition);
+// People notes have one writer at a time: the Contacts and iMessage syncs, calendar hangouts and Daniel's edits.
+let peopleChain: Promise<unknown> = Promise.resolve();
+const peopleQueue = <T>(fn: () => Promise<T>): Promise<T> => { const p = peopleChain.then(fn); peopleChain = p.catch(() => {}); return p; };
 const gcal = google ? createGcal({ vault, index, log, policy, google }) : undefined;
-if (gcal) await connectors.register(gcal.definition);
+// R14: hangout failures are logged without names, handles or dates.
+if (gcal) await connectors.register({ ...gcal.definition, sync: async c => {
+  await gcal.definition.sync(c);
+  await peopleQueue(() => hangoutsFromCalendar({ vault, index })).catch(() => console.error('helios: calendar hangouts failed'));
+} });
+const contacts = connectorsEnabled ? createContacts() : undefined;
+const imessage = connectorsEnabled ? createImessage() : undefined;
+if (contacts) await connectors.register({ ...contacts.definition, sync: () => peopleQueue(async () => {
+  // Without Full Disk Access People still import from Contacts, just without last-contacted dates.
+  await syncPeople({ vault, index, contacts: contacts.readContacts, lastContacts: async () => { try { return imessage?.read() ?? null; } catch { return null; } } });
+}) });
+if (contacts && imessage) await connectors.register({ ...imessage.definition, sync: () => peopleQueue(async () => {
+  const last = imessage.read(); // throws NeedsSignIn('Needs Full Disk Access …') without access
+  await syncPeople({ vault, index, contacts: contacts.readContacts, lastContacts: async () => last });
+}) });
 const plaid = connectorsEnabled ? createPlaid({ vault, index, log, secrets, cache: connectorCache }) : undefined;
 if (plaid) await connectors.register(plaid.definition);
 // Herald: a source that needs sign-in becomes one "unavailable" line in the briefing.
@@ -88,6 +110,7 @@ const herald = createDaily({ vault, log, models, local: streamLocal, sources: {
   holdings: async () => index.list('holdings') as any[],
   quotes: symbols => quotes(symbols),
   headlines: () => headlines(),
+  people: async date => reachOut(index.list('people') as any[], date),
 } });
 const reviews = createReviews({ vault, sources: {
   transactions: async (from, to) => (plaid?.transactions() as any[] ?? []).filter(t => t.date >= from && t.date <= to),
@@ -97,7 +120,7 @@ const reviews = createReviews({ vault, sources: {
 if (connectorsEnabled) scheduler.add({ id: 'herald-daily', when: 'daily 05:30', run: async ({ signal }) => { await herald.writeDaily(today(), signal); } });
 if (connectorsEnabled) scheduler.add({ id: 'herald-weekly', when: 'weekly sun 21:00', run: async () => { await reviews.writeWeekly(today()); await reviews.writeYearly(today()); } });
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, models, caps, chat, knowledge, harness, connectors, google, gmail, gcal, plaid }); }
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, models, caps, chat, knowledge, harness, connectors, google, gmail, gcal, plaid, romantic: createRomantic(vault), peopleQueue }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }
 scheduler.start();
 const { url } = server;

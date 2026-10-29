@@ -27,11 +27,11 @@
   }
   function connect() {
     es = new EventSource('/api/stream');
-    es.onopen = () => { sseOpen = true; if (opened) reload(); opened = true; settle(); };
+    es.onopen = () => { sseOpen = true; if (opened) { H.emit('source', { type: 'reconnect' }); reload(); } opened = true; settle(); };
     es.onerror = () => { sseOpen = false; settle(); };
     es.addEventListener('data', (e) => {
       let type; try { type = JSON.parse(e.data).type; } catch { return; }
-      if (TYPES.includes(type)) H.data.load(type, brain);
+      if (TYPES.includes(type)) { H.emit('source', { type }); H.data.load(type, brain); }
     });
   }
   async function poll() {

@@ -23,6 +23,7 @@ import type { Harness } from './harness/session.ts';
 import type { ConnectorRegistry } from './connectors/base.ts';
 import { MailError, type Gmail } from './connectors/gmail.ts';
 import { OAuthError, type GoogleOAuth } from './google/oauth.ts';
+import { peopleNotes, personRecord } from './people.ts';
 
 export interface Deps {
   config: Config; vault: Vault; log: EventLog; index: Index;
@@ -38,6 +39,9 @@ export interface Deps {
   caps?: Pick<Caps, 'snapshot'>;
   kiwixFetch?: typeof fetch;
   knowledge?: Pick<Knowledge, 'registry' | 'search' | 'update'>;
+  romantic?: { view(): Promise<object> };
+  // Serializes People note writes with the Contacts/iMessage/calendar syncs so neither overwrites the other.
+  peopleQueue?: <T>(fn: () => Promise<T>) => Promise<T>;
   probe?: Probe; heartbeatMs?: number; version?: string; now?: () => number;
 }
 
@@ -46,6 +50,26 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
 };
+
+// Only Daniel's own fields, strictly shaped (R2). Returns null when anything else is present or malformed.
+const CIRCLES = ['Friendship', 'Family', 'Professional network', 'Mentorship'];
+const str = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
+// A real calendar day (round-trips, so no 2026-02-31), not in the future.
+const day = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+  && new Date(Date.parse(`${v}T00:00:00Z`) || 0).toISOString().startsWith(v) && Date.parse(`${v}T00:00:00`) <= Date.now();
+const tuples = (v: unknown, ok: (t: unknown[]) => boolean) => Array.isArray(v) && v.length <= 500 && v.every(t => Array.isArray(t) && ok(t));
+const PERSON_FIELDS: Record<string, (v: unknown) => boolean> = {
+  circle: v => CIRCLES.includes(v as string),
+  cadence: v => [7, 14, 21, 30, 60].includes(v as number),
+  bring: v => tuples(v, t => t.length === 2 && str(t[0], 500) && (t[0] as string).trim() !== '' && typeof t[1] === 'boolean'),
+  log: v => tuples(v, t => t.length === 3 && day(t[0]) && str(t[1], 200) && str(t[2], 500)),
+  romantic: v => typeof v === 'boolean',
+};
+function personPatch(input: unknown): Record<string, unknown> | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const keys = Object.keys(input);
+  return keys.length && keys.every(k => Object.hasOwn(PERSON_FIELDS, k) && PERSON_FIELDS[k]((input as any)[k])) ? input as Record<string, unknown> : null;
+}
 
 const json = (res: ServerResponse, code: number, body: unknown) => {
   res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body));
@@ -118,6 +142,26 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return json(res, 200, result);
     }
     if (path.startsWith('/api/harness/')) return harnessHttp(deps.harness, path, req, res);
+    const personId = /^\/api\/people\/([A-Za-z0-9-]{1,80})$/.exec(path)?.[1];
+    if (personId) {
+      if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
+      const patch = personPatch(await body(req, 256 * 1024));
+      if (!patch) return json(res, 400, { error: 'Only circle, cadence, bring, log and romantic can change' });
+      const queue = deps.peopleQueue ?? (fn => fn());
+      const record = await queue(async () => {
+        const n = (await peopleNotes(deps.vault)).notes.find(x => x.fm.type === 'person' && x.fm.id === personId);
+        if (!n) return null;
+        const fm: Record<string, unknown> = { ...n.fm, ...patch };
+        // A logged hangout newer than the last known contact becomes the last contact.
+        const latest = (patch.log as string[][] | undefined)?.map(l => l[0]).sort().pop();
+        const at = latest && new Date(`${latest}T12:00:00`).toISOString(), prev = Date.parse(String((n.fm.lastContact as any)?.at));
+        if (at && !(prev >= Date.parse(at))) fm.lastContact = { at, via: 'manual' };
+        const note = await deps.vault.write(n.path, fm as never, n.body);
+        index.upsert('people', personRecord(note), note);
+        return personRecord(note);
+      });
+      return record ? json(res, 200, record) : json(res, 404, { error: 'Unknown person' });
+    }
     const event = /^\/api\/events(?:\/(ev-[0-9a-f]{32}))?$/.exec(path);
     if (event && req.method !== 'GET') {
       if (!deps.gcal) return json(res, 503, { error: 'Calendar unavailable' });
@@ -231,6 +275,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return;
     }
     if (path === '/api/health') return json(res, 200, await health());
+    if (path === '/api/romantic' && req.method === 'GET') return deps.romantic ? json(res, 200, await deps.romantic.view()) : json(res, 503, { error: 'Romantic unavailable' });
     // Herald's briefings and reviews, newest first, for the Briefings pages.
     const folder = path === '/api/notes' ? new URL(req.url!, 'http://x').searchParams.get('folder') : null;
     if (folder !== null) {
@@ -264,8 +309,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end('Google connected. You can close this window and return to Helios.');
       }
       const isApi = path.startsWith('/api/');
-      // PATCH and DELETE exist only for Daniel's calendar edits, under the same Origin check as POST.
-      if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE'))) && isApi) { if (!local) auth.checkOrigin(req); }
+      // PATCH and DELETE exist only for Daniel's calendar and People edits, under the same Origin check as POST.
+      if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || (/^\/api\/people\//.test(path) && req.method === 'PATCH')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
       if (path.startsWith('/kiwix/')) {
         if (!local) await auth.requireSession(req, false);

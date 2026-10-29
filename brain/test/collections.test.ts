@@ -22,7 +22,7 @@ test('has the 19 collections', () => {
   assert.equal(Object.keys(COLLECTIONS).length, 19);
 });
 
-test('rebuild indexes People notes (recursive) and generic mapping', async () => {
+test('rebuild indexes People notes (recursive)', async () => {
   const { v, log, db } = await mk();
   await person(v, 'People/a.md', 'a');
   await person(v, 'People/sub/b.md', 'b');
@@ -31,7 +31,7 @@ test('rebuild indexes People notes (recursive) and generic mapping', async () =>
   const p = ix.list('people') as any[];
   assert.equal(p.length, 2);
   assert.deepEqual(p[0].provenance, { kind: 'vault', ref: p[0].provenance.ref });
-  assert.equal(p[0].createdAt, p[0].created);
+  assert.ok(p[0].createdAt);
 });
 
 test('broken note is skipped with a warn event; others still index', async () => {

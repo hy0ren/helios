@@ -1,0 +1,6 @@
+[
+  { "contactId": "A1B2C3:ABPerson", "name": "Alex Rivera", "birthday": "1995-03-14", "groups": ["Family"], "phones": ["(512) 555-0100"], "emails": ["  Alex@Example.COM ", "alex@example.com"] },
+  { "contactId": "D4E5F6:ABPerson", "name": "Sam Lee", "birthday": "07-04", "groups": [], "phones": ["+1 512-555-0100", "(512) 555-0100", "1 (512) 555-0199", "+44 20 7946 0958"], "emails": [] },
+  { "contactId": "G7H8I9:ABPerson", "name": "", "birthday": null, "groups": [], "phones": ["555-0123"], "emails": [] },
+  { "contactId": "J0K1L2:ABPerson", "name": "Jo", "birthday": null, "groups": ["Work", "Climbing"], "phones": ["555-0123"], "emails": [] }
+]

@@ -28,8 +28,9 @@ const rank = { cloud: 0, summary: 1, local: 2 };
 const stricter = (a: Sensitivity, b: Sensitivity): Sensitivity => rank[a] >= rank[b] ? a : b;
 export function inlineSensitivity(section: string): Sensitivity {
   const parts = section.toLowerCase().split(/[^a-z]+/);
-  if (parts.some(s => ['financial', 'wellness', 'social', 'romantic', 'people'].includes(s))) return 'local';
-  if (parts.some(s => ['mail', 'email', 'calendar', 'events', 'briefing', 'briefings'].includes(s))) return 'summary';
+  // Briefings carry people and contact rhythm derived from Messages, which only a local model may see.
+  if (parts.some(s => ['financial', 'wellness', 'social', 'romantic', 'people', 'briefing', 'briefings'].includes(s))) return 'local';
+  if (parts.some(s => ['mail', 'email', 'calendar', 'events'].includes(s))) return 'summary';
   return 'local';
 }
 export function validateChatRequest(value: unknown): ChatRequest {

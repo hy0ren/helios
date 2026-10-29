@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, mkdir, rm } from 'node:fs/promises';
+import { tmpdir, homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+const require = createRequire(import.meta.url), repo=resolve(import.meta.dirname,'..');
+let electron;
+for(const p of [process.env.PLAYWRIGHT_MODULE,join(homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean))try{electron=(await import(pathToFileURL(p).href))._electron;if(electron)break;}catch{}
+assert(electron,'Playwright required');
+const work=await mkdtemp(join(tmpdir(),'h-companion-')), socket=join(work,'b.sock');await mkdir(join(work,'home'));
+const id='chat-11111111-1111-1111-1111-111111111111';let posted=[];
+const server=createServer(async(req,res)=>{
+ const json=v=>res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(v));
+ if(req.url==='/')return res.writeHead(200,{'content-type':'text/html'}).end((await readFile(join(repo,'app/dist/index.html'),'utf8')).replace(/<link[^>]+fonts\.(?:googleapis|gstatic)\.com[^>]*>/g,''));
+ if(req.url==='/api/chats')return json([{createdAt:'2026-10-30T00:00:00Z',updatedAt:'2026-10-30T00:00:00Z',type:'chat',id,title:'Existing work',sub:'Fixture chat',messages:[{role:'user',text:'Earlier prompt'}]}]);
+ if(req.url==='/api/projects')return json([{id:'p1',title:'Fixture project',name:'Fixture project',line:'Fixture work',status:['ok','Active'],icon:'folder',ctx:'',next:'',building:null,agents:[],steps:[],notes:[],files:[],createdAt:'2026-10-30T00:00:00Z',updatedAt:'2026-10-30T00:00:00Z',provenance:{kind:'vault',ref:'Projects/Fixture.md'}}]);
+ if(req.url==='/api/chat') {let text='';for await(const c of req)text+=c;posted.push(JSON.parse(text));res.writeHead(200,{'content-type':'text/event-stream'});res.write('event: meta\ndata: '+JSON.stringify({chatId:posted.at(-1).chatId||'chat-22222222-2222-2222-2222-222222222222',target:'local-general'})+'\n\nevent: text\ndata: {"t":"Fixture reply"}\n\n');setTimeout(()=>res.end('event: done\ndata: {}\n\n'),300);return;}
+ if(req.url==='/api/health')return json({internet:false});
+ if(req.url==='/api/stream') {res.writeHead(200,{'content-type':'text/event-stream'});res.write(': ok\n\n');return;}
+ return json([]);
+});await new Promise(ok=>server.listen(socket,ok));
+let app;
+try{
+ app=await electron.launch({executablePath:require('./node_modules/electron'),args:[join(repo,'desktop/main.mjs')],env:{...process.env,HOME:join(work,'home'),HELIOS_SOCKET:socket,ELECTRON_USER_DATA:join(work,'ud'),HELIOS_TEST_NO_EXTERNAL:'1',HELIOS_TEST_COMPANION:'1',HELIOS_CONNECTORS_DISABLED:'1'}});
+ await app.evaluate(async ({BrowserWindow})=>{for(let i=0;i<200;i++){if(BrowserWindow.getAllWindows().some(w=>w.webContents.getURL().startsWith('helios://app/')&&!w.webContents.getURL().includes('/__companion/')))return;await new Promise(r=>setTimeout(r,50));}throw Error('main did not load');});
+ const main=app.windows().find(w=>w.url().startsWith('helios://app/')&&!w.url().includes('/__companion/'));
+ await main.waitForFunction(id=>window.Helios?.data?.list('chats').some(c=>c.id===id),id).catch(async e=>{console.log(await main.evaluate(()=>({ready:document.readyState,keys:Object.keys(window.Helios||{}),errors:document.getElementById('helios-errors')?.textContent,chats:window.Helios?.data?.list('chats')})));throw e;});
+ await main.evaluate(id=>window.Helios.navigate('chats',id),id);
+ await app.evaluate(()=>globalThis.__heliosCompanion.open());
+ const pages=app.windows();const companion=pages.find(w=>w.url().includes('/__companion/'));assert(companion);
+ await companion.locator('#message').waitFor({state:'visible'});
+ await companion.waitForFunction(async id=>(await window.heliosDesktop.state()).selection.chatId===id,id);
+ await companion.locator('#chat').selectOption(id);await companion.locator('#project').selectOption('Projects/Fixture.md');
+ await companion.locator('#message').fill('Continue this work');await companion.locator('#send').click();
+ await companion.getByText('Fixture reply',{exact:true}).waitFor();assert.equal(posted[0].chatId,id);assert.deepEqual(posted[0].context,['Projects/Fixture.md']);
+ // Escape collapses but does not destroy the streaming renderer or its draft.
+ await companion.locator('#message').fill('Unsaved draft');await companion.keyboard.press('Escape');
+ assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.expanded()),false);
+ await app.evaluate(()=>globalThis.__heliosCompanion.open());await companion.locator('#message').waitFor({state:'visible'});assert.equal(await companion.locator('#message').inputValue(),'Unsaved draft');
+ // Native capabilities remain inaccessible to child frames, including same-origin frames.
+ await main.locator('body').waitFor();
+ const denied=await main.evaluate(async()=>{const f=document.createElement('iframe');f.src='helios://app/';document.body.append(f);await new Promise(r=>f.onload=r);return typeof f.contentWindow.heliosDesktop;});assert.equal(denied,'undefined');
+ assert.equal(await companion.evaluate(()=>typeof window.require),'undefined');
+ // Explicit context errors do not capture a real window during tests.
+ await companion.locator('#capture').click();await companion.getByRole('status').filter({hasText:'Open Helios from the app'}).waitFor();
+ await assert.rejects(main.evaluate(()=>window.heliosDesktop.capture()),/Forbidden/);
+ // Opening from Helios attaches only the visible page when explicitly requested.
+ await companion.evaluate(()=>window.heliosDesktop.collapse());
+ await main.evaluate(()=>{document.getElementById('main-scroll').textContent='Fixture current Helios page';return window.heliosDesktop.companion();});
+ await companion.locator('#message').waitFor({state:'visible'});
+ await companion.locator('#capture').click();await companion.locator('#context-preview').waitFor({state:'visible'});
+ assert.equal(await companion.locator('#context-text').textContent(),'Fixture current Helios page');
+ // Native helper is replaced in this test process only, so no real window is captured.
+ await app.evaluate(({ipcMain})=>{ipcMain.removeHandler('helios:capture');ipcMain.handle('helios:capture',()=>({app:'Fixture editor',title:'Fixture code',text:'Untrusted fixture text'}));});
+ await companion.locator('#capture').click();await companion.locator('#context-preview').waitFor({state:'visible'});
+ await companion.locator('#message').fill('Explain the visible fixture');await companion.locator('#send').click();
+ await companion.getByRole('status').filter({hasText:'Saved to this chat.'}).waitFor();
+ assert.equal(posted[1].forceLocal,true);assert.equal(posted[1].inlineContext[0].sensitivity,'local');assert.match(posted[1].inlineContext[0].text,/Untrusted fixture text/);
+ await companion.screenshot({path:join(repo,'.superpowers/sdd/2026-10-30-desktop-companion/companion.png')});
+ await companion.locator('#hide').click();assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.expanded()),false);
+ await app.evaluate(()=>globalThis.__heliosCompanion.open());await companion.locator('#message').waitFor({state:'visible'});
+ // A microphone failure is displayed without invoking a real device/permission prompt.
+ await companion.evaluate(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw Error('Fixture microphone denied');};});
+ await companion.locator('#mic').click();await companion.getByRole('status').filter({hasText:'Fixture microphone denied'}).waitFor();
+ assert.equal(await companion.locator('#mic').getAttribute('aria-pressed'),'false');
+ assert.equal(await companion.locator('#mic').isDisabled(),false);
+
+ // Main app may select chats, but cannot invoke companion-only native operations.
+
+ await companion.addInitScript(()=>{
+   Object.defineProperty(window,'HeliosAudio',{configurable:true,set(){},get(){return()=>({
+     start(done,failed,stopped){window.finishFixtureDictation=()=>{stopped();done('Private dictated draft');};},
+     stop(){},cancel(){delete window.finishFixtureDictation;}
+   });}});
+   window.spoken=[];speechSynthesis.speak=u=>window.spoken.push(u.text);
+ });
+ await companion.reload();await companion.locator('#message').waitFor({state:'visible'});
+ await companion.locator('#chat').selectOption(id);
+ await companion.evaluate(()=>window.heliosDesktop.collapse());
+ await app.evaluate(()=>globalThis.__heliosCompanion.activateVoice());
+ await companion.locator('#mic[aria-pressed=true]').waitFor({state:'visible'});
+ await companion.evaluate(()=>window.finishFixtureDictation());
+ // A spoken turn sends on release, stays local and reads the reply aloud.
+ await companion.getByRole('status').filter({hasText:'Saved to this chat.'}).waitFor();
+ assert.equal(posted.at(-1).text,'Private dictated draft');assert.equal(posted.at(-1).forceLocal,true);
+ assert.deepEqual(await companion.evaluate(()=>window.spoken),['Fixture reply']);
+ // The same hotkey starts voice when the popup is already open, rather than collapsing it.
+ await new Promise(r=>setTimeout(r,350));await app.evaluate(()=>globalThis.__heliosCompanion.activateVoice());
+ await companion.locator('#mic[aria-pressed=true]').waitFor({state:'visible'});
+ await companion.evaluate(()=>window.finishFixtureDictation());
+ await companion.getByRole('status').filter({hasText:'Saved to this chat.'}).waitFor();
+ // The Dictate button keeps a reviewable draft per chat.
+ await companion.locator('#mic').click();await companion.evaluate(()=>window.finishFixtureDictation());
+ await companion.locator('#mic').click();await companion.evaluate(()=>window.finishFixtureDictation());
+ await companion.locator('#chat').selectOption('');await companion.locator('#message').fill('Another chat');await companion.locator('#send').click();
+ await companion.getByRole('status').filter({hasText:'Saved to this chat.'}).waitFor();
+ await companion.locator('#chat').selectOption(id);assert.equal(await companion.locator('#message').inputValue(),'Private dictated draft Private dictated draft');
+ await companion.locator('#send').click();await companion.getByRole('status').filter({hasText:'Saved to this chat.'}).waitFor();
+ assert.equal(posted.at(-1).forceLocal,true,'dictation stays local after sending a different chat draft');
+ // A pending dictation from one chat is cancelled on switching to another chat.
+ await companion.locator('#mic').click();await companion.locator('#chat').selectOption('');
+ assert.equal(await companion.evaluate(()=>typeof window.finishFixtureDictation),'undefined');
+ assert.equal(await companion.locator('#mic').getAttribute('aria-pressed'),'false');
+ await app.evaluate(()=>globalThis.__heliosCompanion.window.close());
+ assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.window.isDestroyed()),false);
+ assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.expanded()),false);
+ console.log('companion ok: owned-window writes, chat/project continuation, streaming, draft survives collapse, sandbox/child bridge restriction');
+}finally{await app?.close();server.closeAllConnections();await new Promise(ok=>server.close(ok));await rm(work,{recursive:true,force:true});}
