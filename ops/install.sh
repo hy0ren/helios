@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: install.sh            render plists into ~/Library/LaunchAgents and load them
 #        install.sh --print DIR  render plists into DIR only (no system changes)
+#        install.sh --mcp DIR    copy the agents' Helios MCP server into DIR only
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
@@ -13,10 +14,25 @@ render() { # $1 label, $2 outdir
   if [ -n "${HELIOS_VAULT:-}" ]; then
     env="$env<key>HELIOS_VAULT</key><string>$(xml "$HELIOS_VAULT")</string>"
   fi
+  # Phone access: the brain answers only to this tailnet name and only for this Tailscale login.
+  if [ -n "${HELIOS_TS_HOST:-}" ]; then
+    env="$env<key>HELIOS_TS_HOST</key><string>$(xml "$HELIOS_TS_HOST")</string><key>HELIOS_OWNER</key><string>$(xml "${HELIOS_OWNER:?HELIOS_OWNER is your Tailscale login, needed with HELIOS_TS_HOST}")</string>"
+  fi
   env=$(printf '  <key>EnvironmentVariables</key><dict>%s</dict>' "$env" | sedesc)
   sed -e "s|__REPO__|$repo|g" -e "s|__HOME__|$home|g" -e "s|__ENV__|$env|" \
     "$REPO/ops/$1.plist" > "$2/$1.plist"
 }
+
+# Agents run as helios-agent, which can't read Daniel's 0700 home, so their MCP server is copied outside it:
+# readable by everyone, writable only by Daniel (an agent must never edit its own gatekeeper).
+mcp() { # $1 dir
+  rm -rf "$1"; mkdir -p "$1/bin" "$1/src/mcp"
+  cp "$REPO/brain/bin/helios-mcp.ts" "$1/bin/"; cp "$REPO/brain/src/mcp/server.ts" "$1/src/mcp/"
+  cp "$REPO/package.json" "$1/"; cp -R "$REPO/node_modules" "$1/node_modules"
+  chmod -R u+rwX,go+rX,go-w "$1"
+}
+
+if [ "${1:-}" = --mcp ]; then mcp "${2:?--mcp needs a directory}"; exit 0; fi
 
 if [ "${1:-}" = --print ]; then
   d=${2:?--print needs a directory}
@@ -24,6 +40,11 @@ if [ "${1:-}" = --print ]; then
   for l in com.helios.brain com.helios.backup; do render "$l" "$d"; cat "$d/$l.plist"; done
   exit 0
 fi
+
+# /Users/Shared is world-writable: refuse a Helios folder someone else made (an agent user could swap the gatekeeper).
+mkdir -p /Users/Shared/Helios && chmod 755 /Users/Shared/Helios
+[ "$(stat -f %u /Users/Shared/Helios)" = "$(id -u)" ] || { echo "install.sh: /Users/Shared/Helios is not yours; remove it and run again" >&2; exit 1; }
+mcp /Users/Shared/Helios/mcp
 
 mkdir -p "$HOME/.local/bin"
 ln -sfn "$REPO/cli/bin/helios" "$HOME/.local/bin/helios"
@@ -34,7 +55,9 @@ for l in com.helios.brain com.helios.backup; do
   launchctl bootout "gui/$(id -u)/$l" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$l.plist"
 done
-# No `tailscale serve` here: phone access over the tailnet is Phase 5. Helios stays on 127.0.0.1.
+# Phone access: tailscale serve terminates HTTPS on the tailnet and forwards to the TCP port only.
+# Never the Unix socket: the socket trusts whoever connects, the TCP port needs a passkey.
+if [ -n "${HELIOS_TS_HOST:-}" ]; then tailscale serve --bg --https=443 http://127.0.0.1:4100; fi
 
 cat <<MSG
 Installed. Next:

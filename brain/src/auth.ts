@@ -47,7 +47,7 @@ async function load<T>(file: string, empty: T, corruptOk: boolean): Promise<T> {
   }
 }
 
-export async function createAuth(config: Config, now: () => number = Date.now) {
+export async function createAuth(config: Config, now: () => number = Date.now, setupCode?: string) {
   await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
   const sessionsFile = `${config.dataDir}/sessions.json`, passkeysFile = `${config.dataDir}/passkeys.json`;
   const sessions = new Map(Object.entries(await load<Record<string, Omit<Session, 'hash'>>>(sessionsFile, {}, true)));
@@ -171,7 +171,25 @@ export async function createAuth(config: Config, now: () => number = Date.now) {
 
   const creds = (rpID: string) => passkeys.rps[rpID] ?? [];
   // A passkey may be added without a session only to bootstrap the Mac: localhost RP, none yet, not via tailscale.
-  const canBootstrap = (req: IncomingMessage, rpID: string) => rpID === 'localhost' && creds(rpID).length === 0 && !viaTailscale(req);
+  // Once agents exist (a local user that could race Daniel), the first passkey also needs the setup code printed in the brain log.
+  let code = setupCode;
+  const codeOk = (req: IncomingMessage) => !code || req.headers['x-helios-setup'] === code;
+  // Phone pairing: a one-time code (10 minutes) minted on the Mac lets one device add its passkey for the Tailscale RP.
+  const PAIR_MS = 10 * 60_000, pairing = new Map<string, number>(); // code hash → expiry
+  const pairCode = (req: IncomingMessage) => { const c = req.headers['x-helios-pair']; return typeof c === 'string' && c.length <= 100 ? c : undefined; };
+  const pairOk = (req: IncomingMessage, rpID: string) => {
+    const c = pairCode(req), exp = c ? pairing.get(sha(c)) : undefined;
+    return !!tsHost && rpID === tsHost.split(':')[0] && exp !== undefined && exp > now();
+  };
+  function pair(): { url: string; expiresAt: string } {
+    if (!tsHost) throw new HttpError(503, 'Phone access needs Tailscale set up first');
+    for (const [k, exp] of pairing) if (exp <= now()) pairing.delete(k);
+    const c = token(), exp = now() + PAIR_MS;
+    pairing.set(sha(c), exp);
+    return { url: `https://${tsHost.split(':')[0]}/#/pair/${c}`, expiresAt: new Date(exp).toISOString() };
+  }
+  if (code && !creds('localhost').length) console.log(`helios: first passkey setup code: ${code} (single use; enter it on the Set up Helios screen)`);
+  const canBootstrap = (req: IncomingMessage, rpID: string, checkCode = true) => rpID === 'localhost' && creds(rpID).length === 0 && !viaTailscale(req) && (!checkCode || codeOk(req));
 
   async function assertion(req: IncomingMessage, rpID: string, kind: 'login' | 'stepup', body: AuthenticationResponseJSON, s: Session | null) {
     const expectedChallenge = redeem(kind, rpID, body?.response?.clientDataJSON, s);
@@ -203,7 +221,8 @@ export async function createAuth(config: Config, now: () => number = Date.now) {
     if (path === '/api/auth/session' && req.method === 'GET') {
       const cur = await session(req);
       if (cur && headerOk(req, cur)) { refreshCookie(req, res); return send(res, 200, { signedIn: true }); }
-      return send(res, 401, { signedIn: false, registered: creds(rpID ?? 'localhost').length > 0 });
+      const registered = creds(rpID ?? 'localhost').length > 0;
+      return send(res, 401, { signedIn: false, registered, ...(!registered && code ? { setupCode: true } : {}) });
     }
     if (req.method !== 'POST') throw new HttpError(405, 'Method not allowed');
     const body = await readBody(req);
@@ -217,7 +236,7 @@ export async function createAuth(config: Config, now: () => number = Date.now) {
     const s = await session(req);
     switch (path) {
       case '/api/auth/register/options': {
-        if (!s && !canBootstrap(req, rpID)) throw new HttpError(403, 'Adding a passkey needs a signed-in session');
+        if (!s && !canBootstrap(req, rpID, false) && !pairOk(req, rpID)) throw new HttpError(403, 'Adding a passkey needs a signed-in session');
         const o = await generateRegistrationOptions({
           rpName: 'Helios', rpID, userName: config.owner || 'owner', userDisplayName: 'Daniel',
           userID: Buffer.from(passkeys.userID, 'base64url'), attestationType: 'none',
@@ -231,6 +250,8 @@ export async function createAuth(config: Config, now: () => number = Date.now) {
         const r = body as RegistrationResponseJSON;
         const expectedChallenge = redeem('register', rpID, r?.response?.clientDataJSON, s);
         if (s) await requireStepUp(req);
+        else if (pairOk(req, rpID)) { /* checked again, and used up, right before the passkey is stored */ }
+        else if (!codeOk(req)) throw new HttpError(403, 'Enter the setup code from the Helios brain log');
         else if (!canBootstrap(req, rpID)) throw new HttpError(403, 'Adding a passkey needs a signed-in session');
         let v;
         try { v = await verifyRegistrationResponse({ response: r, expectedChallenge, expectedOrigin: originOf(req), expectedRPID: rpID, requireUserVerification: true }); }
@@ -238,10 +259,21 @@ export async function createAuth(config: Config, now: () => number = Date.now) {
         if (!v.verified) throw new HttpError(400, 'Verification failed');
         const { id, publicKey, counter, transports } = v.registrationInfo.credential;
         if (creds(rpID).some((c) => c.id === id)) throw new HttpError(400, 'Passkey already registered');
+        // Checked again with no await before the push: two ceremonies verified in parallel can't both win.
+        if (!s) {
+          if (pairOk(req, rpID)) pairing.delete(sha(pairCode(req)!)); // single use
+          else if (canBootstrap(req, rpID)) code = undefined; // single use
+          else throw new HttpError(403, 'Adding a passkey needs a signed-in session');
+        }
         (passkeys.rps[rpID] ??= []).push({ id, publicKey: Buffer.from(publicKey).toString('base64url'), counter, transports });
         await save(passkeysFile, passkeys);
         if (!s) return send(res, 200, { ok: true, session: await newSession(req, res, rpID) }); // setting up Touch ID signs you in
         return send(res, 200, { ok: true });
+      }
+      case '/api/auth/pair': {
+        if (!s) throw new HttpError(401, 'Sign in required');
+        await requireStepUp(req);
+        return send(res, 200, pair());
       }
       case '/api/auth/login/options':
       case '/api/auth/stepup/options': {
@@ -270,7 +302,7 @@ export async function createAuth(config: Config, now: () => number = Date.now) {
     throw new HttpError(404, 'Not found');
   }
 
-  return { checkOwner, checkOrigin, requireSession, requireStepUp, refreshCookie, route };
+  return { checkOwner, checkOrigin, requireSession, requireStepUp, refreshCookie, route, pair };
 }
 
 export type Auth = Awaited<ReturnType<typeof createAuth>>;

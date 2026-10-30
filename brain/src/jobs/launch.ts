@@ -1,0 +1,88 @@
+import { failure, type Event } from '../cli/stream.ts';
+import type { AgentDef, AgentTool } from '../agents.ts';
+
+export interface McpCommand { command: string; args: string[] }
+export interface LaunchSpec { cmd: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; input: string; files: Record<string, string> }
+export type Parsed = { steps: [string, string[]][]; end?: { ok: true } | { ok: false; message: string; cap?: { resetsAt?: string } } };
+
+// Agents on Claude or Codex run as helios-agent; agents on local models as helios-agent-local, whose workspaces (holding
+// local-only data) and job tokens the cloud agents' user can't read. The token and URL travel in the environment
+// (sudo --preserve-env), never in argv.
+export const agentUser = (agent: AgentDef) => (agent.tool === 'local-coder' || agent.tool === 'local-general' ? 'helios-agent-local' : 'helios-agent');
+export const AGENT_USERS = ['helios-agent', 'helios-agent-local'];
+const WAIT_MS = 12 * 3_600_000; // a tool call may wait as long as an approval does
+
+export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
+  o: { jobDir: string; token: string; url: string; mcp: McpCommand; localUrl?: string | null }): LaunchSpec {
+  const input = `${agent.brief}\n\nTask: ${task}\n`;
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: process.env.LANG ?? 'en_US.UTF-8', HELIOS_JOB_TOKEN: o.token, HELIOS_URL: o.url };
+  const keep = ['HELIOS_JOB_TOKEN', 'HELIOS_URL'];
+  const SUDO = ['-n', '-u', agentUser(agent), '-H'];
+  const cwd = agent.realm.workspace;
+  if (target === 'claude') {
+    const files = {
+      'mcp.json': JSON.stringify({ mcpServers: { helios: { command: o.mcp.command, args: o.mcp.args } } }),
+      // The bash sandbox writes only inside the working directory, the agent's workspace.
+      'settings.json': JSON.stringify({ sandbox: { enabled: true, autoAllowBashIfSandboxed: true } }),
+    };
+    // --setting-sources '': user and project settings (a .claude/settings.json the agent wrote) never apply; only --settings does.
+    return { cmd: 'sudo', cwd, env: { ...env, MCP_TOOL_TIMEOUT: String(WAIT_MS) }, input, files, args: [...SUDO, `--preserve-env=${[...keep, 'MCP_TOOL_TIMEOUT']}`, 'claude', '-p', '--output-format', 'stream-json', '--verbose',
+      '--setting-sources', '', '--strict-mcp-config', '--mcp-config', `${o.jobDir}/mcp.json`, '--permission-prompt-tool', 'mcp__helios__approve', '--settings', `${o.jobDir}/settings.json`] };
+  }
+  if (target === 'codex') {
+    return { cmd: 'sudo', cwd, env, input, files: {}, args: [...SUDO, `--preserve-env=${keep}`, 'codex', 'exec', '--json', '--sandbox', 'workspace-write',
+      '--skip-git-repo-check', '-C', cwd, '-c', `mcp_servers.helios.command=${JSON.stringify(o.mcp.command)}`,
+      '-c', `mcp_servers.helios.args=${JSON.stringify(o.mcp.args)}`, '-c', `mcp_servers.helios.env_vars=${JSON.stringify(keep)}`,
+      '-c', `mcp_servers.helios.tool_timeout_sec=${WAIT_MS / 1000}`, '-'] };
+  }
+  const files = { 'opencode.json': JSON.stringify({
+    provider: { helios: { npm: '@ai-sdk/openai-compatible', options: { baseURL: `${o.localUrl ?? 'http://127.0.0.1:0'}/v1` }, models: { [target]: {} } } },
+    mcp: { helios: { type: 'local', command: [o.mcp.command, ...o.mcp.args], environment: { HELIOS_JOB_TOKEN: '{env:HELIOS_JOB_TOKEN}', HELIOS_URL: '{env:HELIOS_URL}' } } },
+    // OpenCode has no OS sandbox here: local agents hold local-only data, so no shell, no web, nothing outside the workspace.
+    // Everything outward goes through the Helios MCP tools, which ask Daniel.
+    permission: { edit: 'allow', bash: 'deny', webfetch: 'deny', external_directory: 'deny' },
+  }) };
+  return { cmd: 'sudo', cwd, input, files, env: { ...env, OPENCODE_CONFIG: `${o.jobDir}/opencode.json` },
+    args: [...SUDO, `--preserve-env=${[...keep, 'OPENCODE_CONFIG']}`, 'opencode', 'run', '--format', 'json', '--model', `helios/${target}`] };
+}
+
+const short = (s: string) => (s.length > 120 ? s.slice(0, 117) + '…' : s);
+function step(name: string, input: any): [string, string[]] {
+  const path = typeof input?.file_path === 'string' ? input.file_path : typeof input?.filePath === 'string' ? input.filePath : typeof input?.path === 'string' ? input.path : undefined;
+  const arg = path ?? [input?.command, input?.pattern, input?.url, input?.query].find(v => typeof v === 'string') ?? '';
+  return [short(`${name} ${arg}`.trim()), path && /^(Edit|Write|MultiEdit|NotebookEdit|edit|write|patch)$/.test(name) ? [path] : []];
+}
+
+// One line of a tool's JSON stream → the steps it shows and, at the end, how the run finished.
+export function parseEvent(target: AgentTool, e: Event): Parsed {
+  if (target === 'claude') {
+    if (e.type === 'assistant' && Array.isArray(e.message?.content))
+      return { steps: e.message.content.filter((b: any) => b.type === 'tool_use').map((b: any) => step(b.name, b.input)) };
+    if (e.type === 'result') {
+      if (e.is_error || e.subtype !== 'success') {
+        const f = failure(typeof e.result === 'string' ? e.result : 'Claude stopped with an error', e.resets_at);
+        return { steps: [], end: { ok: false, message: (f as any).message, ...((f as any).cap ? { cap: (f as any).cap } : {}) } };
+      }
+      return { steps: [], end: { ok: true } };
+    }
+    return { steps: [] };
+  }
+  if (target === 'codex') {
+    const item = e.item;
+    if (e.type === 'item.completed' && item) {
+      if (item.type === 'command_execution') return { steps: [[short(`Ran ${item.command ?? ''}`), []]] };
+      if (item.type === 'file_change') { const paths = (item.changes ?? []).map((c: any) => c.path).filter((p: unknown) => typeof p === 'string'); return { steps: [[short(`Edited ${paths.join(', ')}`), paths]] }; }
+      if (item.type === 'mcp_tool_call') return { steps: [[`${item.server}.${item.tool}`, []]] };
+      if (item.type === 'web_search') return { steps: [[short(`Searched ${item.query ?? 'the web'}`), []]] };
+    }
+    if (e.type === 'turn.completed') return { steps: [], end: { ok: true } };
+    if (e.type === 'turn.failed' || e.type === 'error') {
+      const f = failure(e.error?.message ?? e.message ?? 'Codex stopped with an error', e.error?.resets_at) as any;
+      return { steps: [], end: { ok: false, message: f.message, ...(f.cap ? { cap: f.cap } : {}) } };
+    }
+    return { steps: [] };
+  }
+  if (e.type === 'tool_use' && e.part) return { steps: [step(String(e.part.tool ?? 'tool'), e.part.state?.input)] };
+  if (e.type === 'error') return { steps: [], end: { ok: false, message: String(e.error?.data?.message ?? e.error?.message ?? 'OpenCode stopped with an error') } };
+  return { steps: [] };
+}

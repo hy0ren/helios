@@ -97,7 +97,7 @@ export function createCompanion({ app, owned, getMain, external, test = false })
     // A menu-bar escape hatch keeps a hidden orb and a shortcut conflict recoverable.
     const icon=nativeImage.createFromPath(fileURLToPath(new URL('../app/brand/helios-tray.png',import.meta.url)));
     icon.setTemplateImage(true);
-    tray=new Tray(icon);tray.setTitle('Helios');tray.setToolTip('Helios companion');
+    tray=new Tray(icon);tray.setToolTip('Helios companion');
     tray.setContextMenu(Menu.buildFromTemplate([{label:'Ask Helios',click:()=>open()},{label:'Show orb',click:collapse},{label:'Hide orb',click:hide},{label:'Open Helios',click:showMain},{type:'separator'},{label:'Quit Helios',click:()=>app.quit()}]));
   }
   screen.on('display-metrics-changed',position);screen.on('display-removed',position);

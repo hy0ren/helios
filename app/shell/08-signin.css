@@ -11,3 +11,11 @@
 .signin-go{margin-top:8px;width:100%}
 .signin-err{min-height:1.4em;font-size:var(--t-sm);color:var(--stop)}
 .signin-err:empty{min-height:0}
+.signin-code{display:flex;flex-direction:column;gap:6px;width:100%;margin-top:4px;font-size:var(--t-sm);color:var(--ink-2)}
+.signin-code .input{background:var(--raised);font-variant-numeric:tabular-nums}
+.signin-hint{font-size:var(--t-xs);color:var(--ink-3)}
+/* Settings › Phone: the one-time pairing link (shell/13-policy.js) */
+.dlg .set-h{margin-top:14px;font-size:var(--t-md);font-weight:600}
+.dlg .set-pair:not(:empty){display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:10px}
+.set-link{display:flex;flex-direction:column;gap:4px;width:100%;font-size:var(--t-sm);color:var(--ink-2)}
+.set-hint{font-size:var(--t-xs);color:var(--ink-3)}

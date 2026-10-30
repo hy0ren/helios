@@ -15,6 +15,9 @@
   const pm = (t) => { const [, a, b, p] = t.match(/(\d+):(\d+) (AM|PM)/); return (+a % 12 + (p === 'PM' ? 12 : 0)) * 60 + +b; };
 
   const TOOLS = { cc: 'Claude Code', codex: 'Codex', oc: 'OpenCode', gen: 'Helios General 235B', coder: 'Helios Coder 80B', mcp: 'MCP servers' };
+  /* agent jobs from the brain name their target, not the prototype's tool keys */
+  const LIVE_TOOLS = { claude: 'Claude Code', 'local-coder': 'Helios Coder', 'local-general': 'Helios General' };
+  const toolName = (t) => TOOLS[t] || LIVE_TOOLS[t] || t;
   const OUT = { run: ['Running', 'run'], done: ['Done', 'done'], fail: ['Failed', 'warn'], need: ['Waiting on you', 'need'], cancel: ['Cancelled', 'sched'], pause: ['Paused by you', 'sched'] };
   /* agent: [name, usual tool, building] (Agent city canon, plus Helios itself) */
   const AG = { helios: ['Helios', 'gen', 'b-hq'], scout: ['Scout', 'cc', 'b-clothing'], ledger: ['Ledger', 'oc', 'b-clothing'], sketch: ['Sketch', 'cc', 'b-clothing'],
@@ -59,8 +62,8 @@
 
   const ON = -60, OFF = 420; /* overnight: 11 PM to 7 AM */
   const match = (e) => (L.agent === 'all' || e.id === L.agent) && (L.tool === 'all' || e.tool === L.tool) && (L.out === 'all' || e.out === L.out) &&
-    (!L.q.trim() || [ag(e.id)[0], TOOLS[e.tool], e.via, e.x, OUT[e.out][0]].concat(e.touched, e.steps.map(s => s.join(' '))).join(' ').toLowerCase().includes(L.q.trim().toLowerCase()));
-  const aiOf = (e) => h.ai(`${ag(e.id)[0]}, ${e.d ? dayOf(e.d).split(',')[0] + ' ' : ''}${esc(e.t)}\n${esc(e.x)}. ${OUT[e.out][0]}, in ${e.via || TOOLS[e.tool]}. Touched: ${e.touched.join(', ') || 'nothing'}.`, 'agent',
+    (!L.q.trim() || [ag(e.id)[0], toolName(e.tool), e.via, e.x, OUT[e.out][0]].concat(e.touched, e.steps.map(s => s.join(' '))).join(' ').toLowerCase().includes(L.q.trim().toLowerCase()));
+  const aiOf = (e) => h.ai(`${ag(e.id)[0]}, ${e.d ? dayOf(e.d).split(',')[0] + ' ' : ''}${esc(e.t)}\n${esc(e.x)}. ${OUT[e.out][0]}, in ${e.via || toolName(e.tool)}. Touched: ${e.touched.join(', ') || 'nothing'}.`, 'agent',
     e.out === 'fail' || e.out === 'cancel' ? 'Why did this happen?|Retry it' : 'Why did it do this?');
 
   /* the overnight tape: 8 hours of ticks, one mark per run */
@@ -85,7 +88,7 @@
     return `<li class="lg-row ${esc(e.out)}${open ? ' open' : ''}" data-key="${esc(e.key)}"${aiOf(e)}>` +
       `<button type="button" class="lg-head" aria-expanded="${open}" aria-controls="lg-d-${esc(e.key)}">` +
         `<time class="num">${esc(e.t)}</time><i class="lg-dot" aria-hidden="true"></i>` +
-        `<span class="lg-main"><span class="lg-x"><b>${esc(ag(e.id)[0])}</b> ${esc(e.x)}</span><span class="lg-tool">${esc(e.via || TOOLS[e.tool])}</span></span>` +
+        `<span class="lg-main"><span class="lg-x"><b>${esc(ag(e.id)[0])}</b> ${esc(e.x)}</span><span class="lg-tool">${esc(e.via || toolName(e.tool))}</span></span>` +
         `${h.pill(ol, tone)}${ic('chevron-down', 's16 lg-chev')}</button>` +
       `<div class="lg-detail" id="lg-d-${esc(e.key)}"${open ? '' : ' hidden'}><ol class="lg-steps">${steps}</ol>${touched}` +
         `<div class="lg-acts"><a class="btn sm" href="${esc(e.go[1])}">${ic('external', 's14')}${esc(e.go[0])}</a>` +
@@ -112,12 +115,13 @@
     return `<div class="lg-filters">` +
       `<label class="lg-q">${ic('search', 's16')}<span class="sr-only">Search the log</span><input class="input" type="search" data-lgf="q" autocomplete="off" placeholder="Search runs, files, accounts" value="${esc(L.q)}"></label>` +
       `<label class="lg-sel"><span class="sr-only">Agent</span><select class="input" data-lgf="agent">${opt([['all', 'All agents']].concat(agents), L.agent)}</select></label>` +
-      `<label class="lg-sel"><span class="sr-only">Tool</span><select class="input" data-lgf="tool">${opt([['all', 'All tools']].concat(Object.entries(TOOLS)), L.tool)}</select></label>` +
+      `<label class="lg-sel"><span class="sr-only">Tool</span><select class="input" data-lgf="tool">${opt([['all', 'All tools']].concat(H.live ? [...new Set(all.map(e => e.tool))].map(t => [t, toolName(t)]) : Object.entries(TOOLS)), L.tool)}</select></label>` +
       `<label class="lg-sel"><span class="sr-only">Outcome</span><select class="input" data-lgf="out">${opt([['all', 'All outcomes']].concat(Object.entries(OUT).map(([k, v]) => [k, v[0]])), L.out)}</select></label></div>`;
   }
 
   H.addViews('command', {
     log: {
+      live: true,   /* runs come from the brain's event log in live mode */
       render() {
         sync();
         const all = entries(), night = all.filter(e => e.at >= ON && e.at < OFF), wait = all.filter(e => e.out === 'need').length;

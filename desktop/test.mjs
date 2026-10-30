@@ -52,7 +52,7 @@ await new Promise(ok => foreignServer.listen(0, '127.0.0.1', ok));
 const foreignURL = `http://127.0.0.1:${foreignServer.address().port}/`;
 const at = (u) => { const x = new URL(String(u)); return x.protocol + '//' + x.host; }; // helios: is non-special, so URL.origin is 'null'
 const startBrain = () => {
-  brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env: { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_SOCKET: socket }, stdio: ['ignore', 'pipe', 'pipe'] });
+  brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env: { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_SOCKET: socket, HELIOS_TEST_AGENT_CLI: join(repo, 'app/tests/fixtures/fake-agent.mjs'), HELIOS_JOBS_DIR: join(work, 'jobs') }, stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((ok, bad) => { brain.stdout.on('data', d => /listening/.test(d) && ok()); brain.once('exit', c => bad(new Error('brain exited ' + c))); });
 };
 try {
@@ -95,6 +95,27 @@ try {
   assert.equal((await brought).status(), 200);
   assert.match(await readFile(personPath, 'utf8'), /Ask about the fixture[\s\S]*true/);
   console.log('desktop local writes ok');
+
+  // Approvals on the socket: the renderer can't approve (even forging the marker); main approves only after Touch ID.
+  const started = await page.evaluate(async () => (await fetch('/api/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'scout', task: 'check the hosts file' }) })).status);
+  assert.equal(started, 201);
+  const pending = async () => page.evaluate(async () => (await (await fetch('/api/approvals')).json()));
+  let asks = [];
+  for (let i = 0; i < 100 && !asks.length; i++) { asks = await pending(); if (!asks.length) await new Promise(r => setTimeout(r, 100)); }
+  assert.equal(asks.length, 1);
+  const forged = await page.evaluate(async id => (await fetch(`/api/approvals/${id}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'touchid' }, body: JSON.stringify({ decision: 'approve' }) })).status, asks[0].id);
+  assert.equal(forged, 403, 'the proxy strips x-helios-* from the renderer');
+  await app.evaluate(() => { globalThis.__heliosTouchId = false; });
+  assert.deepEqual(await page.evaluate(id => window.heliosDesktop.approve(id, 'approve'), asks[0].id), { ok: false, cancelled: true });
+  assert.equal((await pending()).length, 1, 'a cancelled Touch ID approves nothing');
+  await app.evaluate(() => { globalThis.__heliosTouchId = true; });
+  assert.deepEqual(await page.evaluate(id => window.heliosDesktop.approve(id, 'approve'), asks[0].id), { ok: true });
+  for (let i = 0; i < 100 && !(await page.evaluate(async () => (await (await fetch('/api/jobs')).json()).some(j => j.st === 'done'))); i++) await new Promise(r => setTimeout(r, 100));
+  assert.ok(await page.evaluate(async () => (await (await fetch('/api/jobs')).json()).some(j => j.st === 'done')), 'the approved job finishes');
+  // Add phone: the renderer can't mint a pairing link; main does after Touch ID (no tailnet here, so it says so).
+  assert.equal(await page.evaluate(async () => (await fetch('/api/pair', { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'touchid' }, body: '{}' })).status), 403);
+  assert.deepEqual(await page.evaluate(() => window.heliosDesktop.pair()), { ok: false, error: 'Phone access needs Tailscale set up first' });
+  console.log('desktop approvals ok');
 
   // A renderer-chosen Origin is not provenance. Browser-started requests have no initiating frame.
   assert.equal(await app.evaluate(() => process.versions.electron), '45.0.0');

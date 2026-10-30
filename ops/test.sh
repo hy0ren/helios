@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# Never the real home or vault: backup.sh --dry-run reads the vault's Chats frontmatter to build off-site excludes.
+mkdir -p "$T/home"; export HOME="$T/home" HELIOS_VAULT="$T/vault"
 
 for f in install.sh backup.sh test.sh; do bash -n "$f" || fail "syntax $f"; done
 if command -v shellcheck >/dev/null; then shellcheck install.sh backup.sh test.sh || fail shellcheck; else echo "skip shellcheck"; fi
@@ -43,7 +45,13 @@ for p in com.helios.brain com.helios.backup; do
 done
 # 3: b2 keys documented in dry-run
 grep -q 'b2-account-key' <<<"$out" || fail "dry-run b2"
-! grep -v "^ *#" install.sh | grep -q "tailscale serve" || fail "install.sh must not run tailscale serve (Phase 5)"
+# tailscale serve only ever targets the passkey-guarded TCP port, never the owner-only socket.
+[ "$(grep -v '^ *#' install.sh | grep -c 'tailscale serve')" = 1 ] || fail "one tailscale serve line"
+grep -v '^ *#' install.sh | grep 'tailscale serve' | grep -q -- '--https=443 http://127.0.0.1:4100;' || fail "tailscale serve must target 127.0.0.1:4100"
+! grep -v '^ *#' install.sh | grep 'tailscale serve' | grep -qi 'sock' || fail "tailscale serve must never target the socket"
+HELIOS_TS_HOST=studio.tail1.ts.net HELIOS_OWNER=me@example.com bash install.sh --print "$T/ts" >/dev/null || fail "print with tailnet"
+grep -qF '<key>HELIOS_TS_HOST</key><string>studio.tail1.ts.net</string>' "$T/ts/com.helios.brain.plist" || fail "tailnet host in plist"
+plutil -lint "$T/ts/com.helios.brain.plist" >/dev/null || fail "plutil tailnet plist"
 # Off-site backups never include Messages-derived notes: People, daily briefings, local-only chats and their journals
 V=$T/vault/Helios; mkdir -p "$V/People" "$V/Briefings/Daily" "$V/Briefings/Weekly" "$V/Chats" "$V/System/Harness"
 printf -- '---\nid: chat-1111\ntype: chat\nsensitivity: local\n---\n' > "$V/Chats/private.md"
@@ -54,4 +62,8 @@ for want in "$V/People" "$V/Briefings/Daily" "$V/Chats/private.md" "$V/System/Ha
 done
 ! grep -qF "public.md" <<<"$dout" || fail "cloud chat must still be backed up"
 ! grep -qF "Briefings/Weekly" <<<"$dout" || fail "weekly reviews must still be backed up"
+# The agents' MCP server copy: complete, and writable by no one but its owner.
+bash install.sh --mcp "$T/mcp" || fail "install.sh --mcp"
+for f in bin/helios-mcp.ts src/mcp/server.ts node_modules/@modelcontextprotocol/sdk/package.json; do [ -f "$T/mcp/$f" ] || fail "mcp copy missing $f"; done
+[ -z "$(find "$T/mcp" -perm -g+w -o -perm -o+w | head -1)" ] || fail "mcp copy must not be group/world writable"
 echo "ops tests passed"

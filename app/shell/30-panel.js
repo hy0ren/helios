@@ -645,6 +645,10 @@
     t = t || active;
     if (H.live) {
       if (t.busy) return;
+      /* "ask <agent> to …" starts a job for that agent instead of a chat reply */
+      var job = /^ask\s+([a-z]+)\s+to\s+([\s\S]+)$/i.exec(prompt.trim());
+      var agent = job && H.data.list('agents').filter(function (a) { return a.n.toLowerCase() === job[1].toLowerCase(); })[0];
+      if (agent) { startJob(agent, job[2].trim(), t); return; }
       var context = t.ctx || {}, inline = H.chat.context(context.context || context.title || '', context.section);
       if (context.ref) { inline.context = [context.ref]; inline.inlineContext = []; }
       var request = Object.assign(inline, { text: prompt, choice: model, effort: effort, forceLocal: inline.forceLocal || $('#hp-force-local').getAttribute('aria-pressed') === 'true' });
@@ -667,6 +671,12 @@
     }, reduced ? 0 : 700);
   }
 
+  function startJob(agent, task, t) {
+    fetch('/api/jobs', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers()), body: JSON.stringify({ agent: agent.id, task: task }) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status); return j; }); })
+      .then(function () { stream('Started a job for ' + agent.n + ': ' + task + '. Follow it in Jobs.', null, t, true); },
+        function (e) { stream('Couldn’t start that job. ' + e.message, null, t, true); });
+  }
   function send() {
     var text = el.input.value.trim();
     if (!text) { el.input.focus(); return; }

@@ -1,0 +1,117 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { EventLog } from '../log.ts';
+import type { createPolicy } from '../policy.ts';
+import type { Approvals } from '../approvals.ts';
+import { SECRET, type McpServer, type ToolAdapter, type ToolState, type Master } from './master.ts';
+
+export interface Change { key: string; tool: string; item: string; change: 'add' | 'update' | 'remove'; diff: string; createdByHub: boolean }
+const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', opencode: 'OpenCode' };
+// Diffs reach the event log, Notifications, the phone and the API: a literal secret in a tool's config is never shown.
+const shown = (v: unknown) => (v && typeof v === 'object' && (v as McpServer).env
+  ? { ...(v as McpServer), env: Object.fromEntries(Object.entries((v as McpServer).env!).map(([k, x]) => [k, SECRET.test(k) && !x.startsWith('keychain:') ? '(hidden)' : x])) } : v);
+const lines = (v: unknown) => (v === undefined || v === null ? [] : (typeof v === 'string' ? v.replace(/\n$/, '') : JSON.stringify(v, null, 2)).split('\n'));
+const diffOf = (head: string, before: unknown, after: unknown) => [head, ...lines(shown(before)).map(l => '- ' + l), ...lines(shown(after)).map(l => '+ ' + l)].join('\n');
+
+export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: EventLog; approvals: Approvals; policy: ReturnType<typeof createPolicy>; secretExec: string }) {
+  const waiting = new Set<string>(); // change keys inside an apply that waits on Daniel
+
+  // Secrets reach a tool only as Keychain item names: helios-secret-exec reads them when the server starts.
+  function toolForm(s: McpServer): McpServer {
+    const secret = Object.entries(s.env ?? {}).filter(([, v]) => v.startsWith('keychain:'));
+    if (!secret.length || !s.command) return s;
+    const env = Object.fromEntries(Object.entries(s.env!).filter(([, v]) => !v.startsWith('keychain:')));
+    return { command: d.secretExec, args: [...secret.map(([k, v]) => `${k}=${v.slice(9)}`), '--', s.command, ...(s.args ?? [])], ...(Object.keys(env).length ? { env } : {}) };
+  }
+
+  async function plan(): Promise<{ changes: Change[]; onlyIn: Record<string, string[]>; states: ToolState[] }> {
+    const m = await d.master.read(), created = await d.master.created(), states = await Promise.all(d.adapters.map(a => a.read()));
+    const changes: Change[] = [], onlyIn: Record<string, string[]> = {};
+    const push = (tool: string, item: string, change: Change['change'], diff: string) =>
+      changes.push({ key: `${tool}:${item}`, tool, item, change, diff, createdByHub: (created[tool] ?? []).includes(item) });
+    for (const [i, a] of d.adapters.entries()) {
+      const s = states[i], mine = created[a.id] ?? [], own: string[] = [...s.untranslatable];
+      for (const [name, server] of Object.entries(m.mcp)) {
+        const want = toolForm(server), have = s.mcp[name];
+        if (!have) push(a.id, name, 'add', diffOf(`${a.id}: add ${name}`, undefined, want));
+        else if (!isDeepStrictEqual(have, want)) push(a.id, name, 'update', diffOf(`${a.id}: update ${name}`, have, want));
+      }
+      // Never removed unless the hub put it there; everything else is the tool's own and only listed.
+      for (const name of Object.keys(s.mcp)) if (!m.mcp[name]) (mine.includes(name) ? push(a.id, name, 'remove', diffOf(`${a.id}: remove ${name}`, s.mcp[name], undefined)) : own.push(name));
+      if (a.has.skills) {
+        for (const name of m.skills) {
+          const want = await d.master.skill(name), have = s.skills.includes(name) ? await a.skill(name) : null;
+          if (have === null) push(a.id, `skill:${name}`, 'add', diffOf(`${a.id}: add skill ${name}`, undefined, want));
+          else if (have !== want) push(a.id, `skill:${name}`, 'update', diffOf(`${a.id}: update skill ${name}`, have, want));
+        }
+        for (const name of s.skills) if (!m.skills.includes(name) && !mine.includes(`skill:${name}`)) own.push(`skill:${name}`);
+      }
+      if (a.has.instructions && m.instructions !== null && s.instructions !== m.instructions)
+        push(a.id, 'instructions', s.instructions === null ? 'add' : 'update', diffOf(`${a.id}: ${s.instructions === null ? 'add' : 'update'} instructions`, s.instructions, m.instructions));
+      if (own.length) onlyIn[a.id] = own;
+    }
+    return { changes, onlyIn, states };
+  }
+
+  async function write(approved: Change[]) {
+    const { changes, states } = await plan(), m = await d.master.read(), created = await d.master.created();
+    // Only what Daniel saw: a change whose diff moved since the approval is skipped, never written blind.
+    const now = changes.filter(c => approved.some(a => a.key === c.key && a.diff === c.diff));
+    for (const [i, a] of d.adapters.entries()) {
+      const mine = now.filter(c => c.tool === a.id);
+      if (!mine.length) continue;
+      const state: ToolState = { ...states[i], mcp: { ...states[i].mcp }, instructions: m.instructions };
+      for (const c of mine) if (!c.item.startsWith('skill:') && c.item !== 'instructions') { if (c.change === 'remove') delete state.mcp[c.item]; else state.mcp[c.item] = toolForm(m.mcp[c.item]); }
+      await a.write(state, mine.map(c => c.item));
+      const set = new Set(created[a.id] ?? []);
+      for (const c of mine) (c.change === 'remove' ? set.delete(c.item) : set.add(c.item));
+      created[a.id] = [...set].sort();
+      await d.log.append({ type: 'run', agent: 'sync', tool: a.id, outcome: 'done', title: `Synced ${mine.length} ${mine.length === 1 ? 'item' : 'items'} to ${NAMES[a.id]}`,
+        steps: mine.map(c => [c.change, c.item] as [string, string]), touched: [a.paths.mcp] });
+    }
+    await d.master.setCreated(created);
+  }
+
+  // One approval for the whole set (install always asks); the tools are written only after it, under the policy.
+  async function apply(keys: string[]): Promise<{ approvalId: string }> {
+    const { changes } = await plan(), chosen = changes.filter(c => keys.includes(c.key));
+    if (!keys.length || chosen.length !== new Set(keys).size) throw new Error('Some changes are out of date. Reload and try again.');
+    const detail = chosen.map(c => c.diff).join('\n\n').slice(0, 20_000);
+    const tools = [...new Set(chosen.map(c => NAMES[c.tool]))];
+    const { id, result } = await d.approvals.ask({ agent: 'sync', action: 'install', detail, why: `Sync ${chosen.length} ${chosen.length === 1 ? 'change' : 'changes'} to ${tools.join(', ')}` });
+    chosen.forEach(c => waiting.add(c.key));
+    void result.then(async r => {
+      try { if (typeof r === 'object') await d.policy.execute('sync', 'install', { approval: r.approval, detail }, () => write(chosen)); }
+      catch (e) { await d.log.append({ type: 'warn', agent: 'sync', title: 'Tool sync failed', detail: (e as Error).message }); }
+      finally { chosen.forEach(c => waiting.delete(c.key)); }
+    });
+    return { approvalId: id };
+  }
+
+  // The prototype's Tool rows: one per hub item, a state per tool (ok, diff, miss, wait).
+  async function records() {
+    const { changes } = await plan(), m = await d.master.read(), at = new Date().toISOString();
+    const st = (item: string) => d.adapters.map(a => {
+      const c = changes.find(x => x.key === `${a.id}:${item}`);
+      if (waiting.has(`${a.id}:${item}`)) return 'wait';
+      if (!c) return 'ok'; // in sync, or a kind this tool doesn't keep
+      return c.change === 'add' ? 'miss' : 'diff';
+    });
+    const base = (id: string) => ({ id, upd: 'Now', createdAt: at, updatedAt: at, provenance: { kind: 'vault', ref: id.startsWith('skill:') ? 'Tools/skills' : id === 'instructions' ? 'Tools/AGENTS.md' : 'Tools/mcp.json' } });
+    return [
+      ...(m.instructions !== null ? [{ ...base('instructions'), g: 'Instruction files', name: 'AGENTS.md', sub: 'Global', kind: 'Instructions', st: st('instructions'), what: 'Your global instructions for every coding tool.' }] : []),
+      ...m.skills.map(n => ({ ...base(`skill:${n}`), g: 'Skills', name: n, sub: 'Skill', kind: 'Skill', st: st(`skill:${n}`), what: 'A skill in the hub.' })),
+      ...Object.entries(m.mcp).map(([n, s]) => ({ ...base(`mcp:${n}`), id: `mcp:${n}`, g: 'MCP servers', name: n, sub: s.url ? 'Remote' : 'Local', kind: 'MCP server',
+        st: st(n), what: s.url ? `Connects to ${s.url}` : `Runs ${[s.command, ...(s.args ?? [])].join(' ')}` })),
+    ];
+  }
+
+  // Sync's daily check: report differences, change nothing.
+  async function check() {
+    const { changes } = await plan();
+    if (changes.length) await d.log.append({ type: 'notify', tone: 'need', source: 'agent', by: 'Sync', title: `${changes.length} ${changes.length === 1 ? 'difference' : 'differences'} across the 5 coding tools`, link: ['plugins', 'overview'] });
+    return changes.length;
+  }
+
+  return { plan: async () => { const { changes, onlyIn } = await plan(); return { changes, onlyIn }; }, apply, records, check };
+}
+export type Hub = ReturnType<typeof createHub>;

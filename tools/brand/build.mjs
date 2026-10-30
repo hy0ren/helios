@@ -12,9 +12,10 @@ const mark=await readFile(join(brand,'helios-mark.svg'),'utf8');
 const paths=mark.replace(/<\/?svg[^>]*>/g,'').replace(/var\(--[^,]+,\s*(#[a-fA-F0-9]{6})\)/g,'$1');
 const icon=`<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">\n<rect x="8" y="8" width="240" height="240" rx="54" fill="#0A0E13" stroke="#27313B" stroke-width="1"/>\n<g transform="translate(24 24) scale(.8125)">${paths}</g>\n</svg>\n`;
 await writeFile(join(brand,'helios-app-icon.svg'),icon);
-const template=`<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 256 256">${paths.replace(/fill="#[a-fA-F0-9]{6}"/g,'fill="#000000"')}</svg>\n`;
+const template=`<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 256 256">${paths.replace(/fill="#[a-fA-F0-9]{6}"/g,'fill="#000000"')}</svg>\n`;
 await writeFile(join(brand,'helios-tray.svg'),template);
 await run('/usr/bin/sips',['-s','format','png',join(brand,'helios-tray.svg'),'--out',join(brand,'helios-tray.png')]);
+await run('/usr/bin/sips',['-s','format','png','-z','36','36',join(brand,'helios-tray.svg'),'--out',join(brand,'helios-tray@2x.png')]);
 await run('/usr/bin/sips',['-s','format','png',join(brand,'helios-app-icon.svg'),'--out',join(brand,'helios-app-icon.png')]);
 const work=await mkdtemp(join(tmpdir(),'helios-icon-'));
 try{

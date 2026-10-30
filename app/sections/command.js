@@ -313,8 +313,92 @@
   }
   function effSt(j) { return j.id === 'mcp' && S.mcpApproved ? 'run' : j.st; }
 
+  /* ---------- live Jobs: the brain's agent jobs and the requests waiting on Daniel ---------- */
+  const CAT = { 'Claude Code': 'cc', Codex: 'codex', 'Helios Coder': 'opencode', 'Helios General': 'local' };
+  const VERB = { read: 'read a note', 'local.write': 'work outside its workspace', send: 'send an email', 'calendar.write': 'change your calendar', install: 'install something', delete: 'delete files', publish: 'publish', draft: 'draft' };
+  const PROTECTED = ['install', 'purchase', 'money.move'];
+  const api = (path, body) => fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
+    headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), body && body.stepUp ? { 'X-Helios-StepUp': body.stepUp } : {}),
+    body: body ? JSON.stringify(body.json || {}) : undefined }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status); return j; });
+  async function refreshAsks() {
+    try {
+      const next = await api('/api/approvals');
+      if (JSON.stringify(next) !== JSON.stringify(S.asks || [])) { S.asks = next; if (H.current.page === 'jobs') H.rerender(); }
+    } catch (e) { /* the connection banner reports an unreachable brain */ }
+  }
+  // Approve and Deny: Touch ID through Electron's main process on the Mac, a passkey step-up in a browser or on the phone.
+  async function decide(id, decision, remember) {
+    try {
+      if (window.heliosDesktop && window.heliosDesktop.approve) {
+        const r = await window.heliosDesktop.approve(id, decision, { remember });
+        if (!r.ok) { if (!r.cancelled) H.toast(r.error); return; }
+      } else await api(`/api/approvals/${id}`, { stepUp: await H.auth.stepUp(), json: { decision, remember } });
+      H.toast(decision === 'approve' ? 'Approved' : 'Denied');
+    } catch (e) { H.toast(e && e.name === 'NotAllowedError' ? 'Touch ID was cancelled. Nothing was approved.' : (e && e.message) || 'Couldn’t send your answer'); }
+    refreshAsks();
+  }
+  function liveJobs() {
+    const f = S.jobFilter || (S.jobFilter = { tool: 'all', status: 'all' });
+    const all = JOBS.slice().sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))), asks = S.asks || [];
+    const catOf = j => CAT[j.tool] || 'local', count = k => all.filter(j => j.st === k).length;
+    const by = j => `${esc(j.agent)} in ${esc(j.tool)}${j.proj ? ', for ' + esc(j.proj) : ''}`;
+    const running = all.filter(j => j.st === 'run');
+    const runItems = running.length ? running.map(j =>
+      `<div class="item jb-run" tabindex="0" data-job="${esc(j.id)}"><div class="jb-run-h"><div><div class="t">${esc(j.t)}</div><div class="s">${by(j)}</div></div><span class="s nw">Started ${esc(j.when)}</span></div>` +
+      `<p class="jb-now">${j.acts ? 'Now: ' + esc(j.acts) : esc(j.prog)}</p><div class="act"><span class="s num">${esc(j.prog)}</span>${h.button('Cancel', { size: 'sm', attrs: `data-act="cancel" data-id="${esc(j.id)}" aria-label="Cancel ${esc(j.t)}"` })}</div></div>`).join('')
+      : h.empty('No jobs are running. Ask an agent from the Helios panel, for example “ask Scout to compare 3 brands”.');
+    // At most two ember buttons per screen: later requests get a secondary Approve.
+    const askItems = asks.length ? asks.map((p, i) =>
+      `<div class="item jb-ask" tabindex="0" data-ask="${esc(p.id)}"><div class="t">${esc(p.by)} asks to ${esc(VERB[p.action] || p.action)}</div><div class="s">${esc(p.detail)}</div>` +
+      `<div class="s">${esc(p.why)}</div><div class="act">${PROTECTED.includes(p.action) ? '' : `<label class="jb-remember"><input type="checkbox" data-remember> Allow from now on</label>`}` +
+      `${h.button('Deny', { size: 'sm', attrs: `data-act="deny" data-id="${esc(p.id)}"` })}${h.button('Approve', { size: 'sm', variant: i < 2 ? 'primary' : undefined, attrs: `data-act="approve-live" data-id="${esc(p.id)}"` })}</div></div>`).join('')
+      : h.empty('Nothing needs you right now.');
+    const list = all.filter(j => (f.tool === 'all' || catOf(j) === f.tool) && (f.status === 'all' || j.st === f.status));
+    const chips = `<div class="chips" role="group" aria-label="Filter by tool">` + TOOL_CATS.map(([k, l]) =>
+      `<button type="button" class="chip" data-tool="${k}"${pressed(f.tool === k)}>${l} <span class="count">${k === 'all' ? all.length : all.filter(j => catOf(j) === k).length}</span></button>`).join('') + `</div>`;
+    const seg = `<div class="seg" role="group" aria-label="Filter by status">` + STATUS.map(([k, l]) => `<button type="button" data-status="${k}"${pressed(f.status === k)}>${l}</button>`).join('') + `</div>`;
+    const action = j => j.st === 'run' ? h.button('Cancel', { size: 'sm', attrs: `data-act="cancel" data-id="${esc(j.id)}" aria-label="Cancel ${esc(j.t)}"` })
+      : j.st === 'fail' ? h.button('Resume', { size: 'sm', attrs: `data-act="resume" data-id="${esc(j.id)}" aria-label="Resume ${esc(j.t)}"` })
+      : j.st === 'need' ? `<span class="jb-plain">Needs you</span>` : `<span class="sr-only">No action</span>`;
+    const rows = list.map(j => { const [pl, tone] = j.out === 'cancel' ? ['Cancelled', 'off'] : PILL[j.st];
+      return `<tr tabindex="0" data-job="${esc(j.id)}"><td class="jb-state">${h.pill(pl, tone)}</td><td><div class="jb-title" title="${esc(j.t)}">${esc(j.t)}</div><div class="jb-sub">${by(j)}</div></td>` +
+        `<td class="jb-tool">${esc(j.tool)}</td><td><span class="jb-plain">${esc(j.prog)}</span></td><td>${action(j)}</td><td class="r jb-when">${esc(j.when)}</td></tr>`; }).join('');
+    const table = list.length
+      ? `<div class="jb-scroll"><table class="table jb-table"><thead><tr><th>State</th><th>Job</th><th>Tool</th><th>Progress</th><th>Action</th><th class="r jb-when">Started</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : all.length ? h.empty('No jobs match these filters.', h.button('Clear filters', { attrs: 'data-act="clear"' })) : h.empty('No jobs yet. Ask an agent from the Helios panel to start one.');
+    return h.pageHead('Jobs', `${count('run')} running, ${asks.length} waiting on you, ${count('done')} done and ${count('fail')} stopped.`,
+      h.button('New job', { icon: 'plus', attrs: 'data-act="new"' })) +
+      `<div class="jb-top">` + h.panel('Running now', plural(running.length, 'job'), runItems, { status: running.length ? 'run' : 'off' }) +
+        h.panel('Needs you', `${asks.length} waiting`, askItems, { status: asks.length ? 'you' : 'off' }) + `</div>` +
+      h.panel('All jobs', `${list.length} of ${all.length}`, `<div class="jb-filters">${chips}${seg}</div>${table}`, { status: 'none', cls: 'jb-all' });
+  }
+  function mountLiveJobs(el) {
+    el.addEventListener('click', async (e) => {
+      const t = e.target.closest('[data-tool],[data-status],[data-act]');
+      if (!t) return;
+      const f = S.jobFilter, id = t.dataset.id, act = t.dataset.act;
+      if (t.dataset.tool) { f.tool = t.dataset.tool; H.rerender(); }
+      else if (t.dataset.status) { f.status = t.dataset.status; H.rerender(); }
+      else if (act === 'clear') { f.tool = 'all'; f.status = 'all'; H.rerender(); }
+      else if (act === 'new') H.panel.ask('', { title: 'New job', context: 'Ask an agent, for example “ask Scout to compare 3 brands”.' });
+      else if (act === 'approve-live' || act === 'deny') {
+        const remember = !!(t.closest('.jb-ask')?.querySelector('[data-remember]')?.checked);
+        t.disabled = true; await decide(id, act === 'deny' ? 'deny' : 'approve', act !== 'deny' && remember); t.disabled = false;
+      } else if (act === 'cancel' || act === 'resume') {
+        t.disabled = true;
+        try { await api(`/api/jobs/${id}/${act}`, { json: {} }); H.toast(act === 'cancel' ? 'Cancelled the job' : 'Resumed the job'); }
+        catch (err) { H.toast(err.message); t.disabled = false; }
+      }
+    });
+    refreshAsks();
+    const iv = setInterval(refreshAsks, 4000);
+    return () => clearInterval(iv);
+  }
+
   const jobs = {
+    live: true,
     render() {
+      if (H.live) return liveJobs();
       const f = S.jobFilter || (S.jobFilter = { tool: 'all', status: 'all' });
       const count = (k) => JOBS.filter(j => effSt(j) === k).length;
       const a = job('landing'), b = job('intern');
@@ -361,6 +445,7 @@
         h.panel('All jobs', `${list.length} of ${JOBS.length}`, `<div class="jb-filters">${chips}${seg}</div>${table}`, { status: 'none', cls: 'jb-all' });
     },
     mount(el) {
+      if (H.live) return mountLiveJobs(el);
       el.addEventListener('click', (e) => {
         const t = e.target.closest('[data-tool],[data-status],[data-act]');
         if (!t) return;

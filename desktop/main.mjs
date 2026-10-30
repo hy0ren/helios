@@ -9,6 +9,7 @@ import { dirname } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createCompanion, companionAsset, preload } from './companion.mjs';
+import { registerApprovals } from './approve.mjs';
 
 const APP_ICON = fileURLToPath(new URL('../app/brand/helios-app-icon.png', import.meta.url));
 app.setName('Helios');
@@ -79,6 +80,13 @@ async function load() {
   } finally { loading = false; }
 }
 
+function showDock() {
+  if (process.platform !== 'darwin' || !app.dock) return;
+  app.setActivationPolicy('regular');
+  void app.dock.show().then(() => app.dock.setIcon(nativeImage.createFromPath(APP_ICON)))
+    .catch(error => console.error('helios: could not show Dock icon', error));
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1440, height: 900, backgroundColor: '#0A0E13', show: false,
@@ -89,6 +97,7 @@ function createWindow() {
   const managed = win;
   owned.add(managed);
   managed.on('closed', () => owned.delete(managed));
+  win.on('show', showDock);
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => clearTimeout(timer));
   const wc = win.webContents;
@@ -115,10 +124,15 @@ else {
     });
     protocol.handle('helios', async (req) => (isBrain(req.url) && await companionAsset(req)) || toBrain(req));
     createWindow();
+    // Only the main window's own page may ask; the companion never approves.
+    registerApprovals({ socket: SOCKET, ownSocket, test: TEST, trusted: e => !!win && !win.isDestroyed() && e.sender === win.webContents
+      && e.senderFrame === e.sender.mainFrame && isBrain(e.senderFrame.url) && !e.senderFrame.url.includes('/__companion/') });
     if (!TEST || process.env.HELIOS_TEST_COMPANION === '1') {
       companion = createCompanion({ app, owned, getMain: () => { if (!win || win.isDestroyed()) createWindow(); return win; }, external, test: TEST });
       if (TEST) globalThis.__heliosCompanion = companion;
     }
+    // The all-workspace companion can transform the process into a menu-bar-only app.
+    showDock();
     // Audio input is restricted to the companion's top-level page. No camera or screen permission via Chromium.
     const mic = (wc, url) => companion && wc === companion.window.webContents && url === ORIGIN + '/__companion/index.html';
     session.defaultSession.setPermissionRequestHandler((wc, perm, cb, d) => cb(

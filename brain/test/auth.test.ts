@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, stat, chmod, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,7 +14,7 @@ const TS = 'studio.tail1.ts.net';
 const OWNER = 'me@example.com';
 const DAY = 86_400_000;
 
-async function boot(dir?: string, clock = { t: Date.parse('2026-10-25T12:00:00Z') }, owner = OWNER) {
+async function boot(dir?: string, clock = { t: Date.parse('2026-10-25T12:00:00Z') }, owner = OWNER, extra: Record<string, unknown> = {}) {
   dir ??= await mkdtemp(join(tmpdir(), 'auth-'));
   const vault = new Vault(join(dir, 'Helios'));
   await vault.ensureLayout();
@@ -24,7 +24,7 @@ async function boot(dir?: string, clock = { t: Date.parse('2026-10-25T12:00:00Z'
   await mkdir(appDir, { recursive: true });
   await writeFile(join(appDir, 'index.html'), '<html>hi</html>');
   const config = { vault: dir, root: join(dir, 'Helios'), port: 0, dataDir: join(dir, 'data'), owner, hosts: [TS] };
-  const srv = await startServer({ config, vault, log, index, policy: createPolicy(log), appDir, probe: async () => true, now: () => clock.t });
+  const srv = await startServer({ config, vault, log, index, policy: createPolicy(log), appDir, probe: async () => true, now: () => clock.t, ...extra });
   const port = new URL(srv.url).port;
   const mac = () => new Client(srv.url, `localhost:${port}`);
   const phone = (login = OWNER) => new Client(srv.url, TS, `https://${TS}`, { 'tailscale-user-login': login });
@@ -290,4 +290,49 @@ test('corrupt passkeys.json fails loudly instead of reopening bootstrap', async 
   await mkdir(join(dir, 'data'), { recursive: true });
   await writeFile(join(dir, 'data', 'passkeys.json'), '{"userID":');
   await assert.rejects(boot(dir), (e: Error) => e.message.includes('passkeys.json') && /corrupt/.test(e.message));
+});
+
+test('two concurrent first-passkey ceremonies: only one registers (bootstrap TOCTOU)', async () => {
+  const { srv, mac } = await boot();
+  after(() => srv.close());
+  const a = mac(), b = mac(), ka = new Authenticator(), kb = new Authenticator();
+  const [oa, ob] = await Promise.all([a.post('/api/auth/register/options', {}), b.post('/api/auth/register/options', {})]);
+  const [ra, rb] = await Promise.all([a.post('/api/auth/register/verify', ka.register(oa.body, a.origin)), b.post('/api/auth/register/verify', kb.register(ob.body, b.origin))]);
+  assert.deepEqual([ra.status, rb.status].sort(), [200, 403]);
+});
+
+test('with agents set up, the first passkey needs the one-time setup code from the brain log', async () => {
+  const { srv, mac } = await boot(undefined, undefined, OWNER, { setupCode: 'K7Q2-9XPD' });
+  after(() => srv.close());
+  const c = mac(), k = new Authenticator();
+  const session = await c.get('/api/auth/session');
+  assert.equal(session.body.setupCode, true, 'the sign-in screen knows to ask for the code');
+  assert.equal((await c.register(k)).status, 403);
+  assert.equal((await c.register(k, { 'x-helios-setup': 'WRONG' })).status, 403);
+  assert.equal((await c.register(k, { 'x-helios-setup': 'K7Q2-9XPD' })).status, 200);
+  const other = mac();
+  assert.equal((await other.register(new Authenticator(), { 'x-helios-setup': 'K7Q2-9XPD' })).status, 403, 'once a passkey exists, bootstrap is closed');
+});
+
+test('a phone pairs once with a 10-minute code from the Mac; without one, a Tailscale registration is 403', async () => {
+  const clock = { t: Date.parse('2026-10-25T12:00:00Z') };
+  const { srv, mac } = await boot(undefined, clock);
+  after(() => srv.close());
+  const c = mac(), a = new Authenticator();
+  await c.register(a);
+  const viaTs = () => new Client(srv.url, TS, `https://${TS}`, { 'tailscale-user-login': OWNER });
+  assert.equal((await viaTs().register(new Authenticator())).status, 403, 'no pairing code');
+  assert.equal((await c.post('/api/auth/pair', {})).status, 403, 'pairing needs a step-up');
+  const pair = await c.post('/api/auth/pair', {}, { 'x-helios-stepup': (await c.stepUp(a)).body.stepUpToken });
+  assert.equal(pair.status, 200);
+  const code = new URL(pair.body.url).hash.split('/').pop();
+  assert.equal(new URL(pair.body.url).host, TS);
+  const phoneKey = new Authenticator(), p = viaTs();
+  const r = await p.register(phoneKey, { 'x-helios-pair': code });
+  assert.equal(r.status, 200);
+  assert.equal(typeof r.body.session, 'string', 'pairing signs the phone in');
+  assert.equal((await viaTs().register(new Authenticator(), { 'x-helios-pair': code })).status, 403, 'single use');
+  const late = await c.post('/api/auth/pair', {}, { 'x-helios-stepup': (await c.stepUp(a)).body.stepUpToken });
+  clock.t += 10 * 60_000 + 1;
+  assert.equal((await viaTs().register(new Authenticator(), { 'x-helios-pair': new URL(late.body.url).hash.split('/').pop() })).status, 403, 'expired after 10 minutes');
 });

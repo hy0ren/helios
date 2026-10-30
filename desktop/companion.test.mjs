@@ -25,6 +25,8 @@ let app;
 try{
  app=await electron.launch({executablePath:require('./node_modules/electron'),args:[join(repo,'desktop/main.mjs')],env:{...process.env,HOME:join(work,'home'),HELIOS_SOCKET:socket,ELECTRON_USER_DATA:join(work,'ud'),HELIOS_TEST_NO_EXTERNAL:'1',HELIOS_TEST_COMPANION:'1',HELIOS_CONNECTORS_DISABLED:'1'}});
  await app.evaluate(async ({BrowserWindow})=>{for(let i=0;i<200;i++){if(BrowserWindow.getAllWindows().some(w=>w.webContents.getURL().startsWith('helios://app/')&&!w.webContents.getURL().includes('/__companion/')))return;await new Promise(r=>setTimeout(r,50));}throw Error('main did not load');});
+ if(process.platform==='darwin')assert.equal(await app.evaluate(({app})=>app.dock.isVisible()),true,'Helios must stay visible in the Dock after creating its floating companion');
+ if(process.platform==='darwin')assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.window.isVisibleOnAllWorkspaces()),true,'Restoring the Dock must preserve the all-workspace orb');
  const main=app.windows().find(w=>w.url().startsWith('helios://app/')&&!w.url().includes('/__companion/'));
  await main.waitForFunction(id=>window.Helios?.data?.list('chats').some(c=>c.id===id),id).catch(async e=>{console.log(await main.evaluate(()=>({ready:document.readyState,keys:Object.keys(window.Helios||{}),errors:document.getElementById('helios-errors')?.textContent,chats:window.Helios?.data?.list('chats')})));throw e;});
  await main.evaluate(id=>window.Helios.navigate('chats',id),id);
@@ -38,6 +40,7 @@ try{
  // Escape collapses but does not destroy the streaming renderer or its draft.
  await companion.locator('#message').fill('Unsaved draft');await companion.keyboard.press('Escape');
  assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.expanded()),false);
+ if(process.platform==='darwin')assert.equal(await app.evaluate(({app})=>app.dock.isVisible()),true,'Collapsing the companion must not hide Helios from the Dock');
  await app.evaluate(()=>globalThis.__heliosCompanion.open());await companion.locator('#message').waitFor({state:'visible'});assert.equal(await companion.locator('#message').inputValue(),'Unsaved draft');
  // Native capabilities remain inaccessible to child frames, including same-origin frames.
  await main.locator('body').waitFor();

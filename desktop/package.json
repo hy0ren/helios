@@ -4,8 +4,10 @@
   "type": "module",
   "main": "main.mjs",
   "scripts": {
-    "start": "electron main.mjs",
-    "test": "node test.mjs"
+    "start": "node build-app.mjs --open",
+    "test": "node test.mjs",
+    "build": "node build-app.mjs",
+    "test:package": "node package.test.mjs"
   },
   "devDependencies": {
     "electron": "45.0.0"

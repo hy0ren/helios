@@ -24,6 +24,12 @@ import type { ConnectorRegistry } from './connectors/base.ts';
 import { MailError, type Gmail } from './connectors/gmail.ts';
 import { OAuthError, type GoogleOAuth } from './google/oauth.ts';
 import { peopleNotes, personRecord } from './people.ts';
+import { agentRecord, type Agents } from './agents.ts';
+import type { Runner } from './jobs/runner.ts';
+import type { Approvals } from './approvals.ts';
+import type { Push } from './push.ts';
+import type { Hub } from './hub/sync.ts';
+import { createAgentApi } from './agent-api.ts';
 
 export interface Deps {
   config: Config; vault: Vault; log: EventLog; index: Index;
@@ -42,6 +48,12 @@ export interface Deps {
   romantic?: { view(): Promise<object> };
   // Serializes People note writes with the Contacts/iMessage/calendar syncs so neither overwrites the other.
   peopleQueue?: <T>(fn: () => Promise<T>) => Promise<T>;
+  agents?: Agents;
+  runner?: Runner;
+  approvals?: Approvals;
+  push?: Push;
+  hub?: { sync: Hub; importAll(): Promise<object>; refresh(): Promise<void> };
+  setupCode?: string; // required for the first passkey once the helios-agent user exists
   probe?: Probe; heartbeatMs?: number; version?: string; now?: () => number;
 }
 
@@ -49,6 +61,7 @@ const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.p
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json',
 };
 
 // Only Daniel's own fields, strictly shaped (R2). Returns null when anything else is present or malformed.
@@ -97,7 +110,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const health = createHealth(deps.probe ?? realProbe, deps.version ?? '0.0.0');
   const root = resolve(deps.appDir);
   const realRoot = await realpath(root);
-  const auth = await createAuth(config, deps.now);
+  const auth = await createAuth(config, deps.now, deps.setupCode);
+  const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals }) : undefined;
 
   async function serveStatic(path: string, res: ServerResponse) {
     let file: string, data: Buffer;
@@ -119,7 +133,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   }
 
   // Single dispatch point for /api/* (behind the session guard below).
-  async function api(path: string, req: IncomingMessage, res: ServerResponse) {
+  async function api(path: string, req: IncomingMessage, res: ServerResponse, local = false) {
     if (path === '/api/google/connect') {
       res.setHeader('cache-control', 'no-store');
       res.setHeader('referrer-policy', 'no-referrer');
@@ -161,6 +175,96 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return personRecord(note);
       });
       return record ? json(res, 200, record) : json(res, 404, { error: 'Unknown person' });
+    }
+    // One notify.read event per Mark read; no ids marks every unread notification.
+    if (path === '/api/notifications/read') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      const input = await body(req, 64 * 1024) as any;
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => k !== 'ids')
+        || ('ids' in input && (!Array.isArray(input.ids) || input.ids.length > 1000 || input.ids.some((x: unknown) => typeof x !== 'string' || x.length > 100))))
+        return json(res, 400, { error: 'Give ids, or nothing to mark all read' });
+      const unread = (index.list('notifications') as { id: string; read: boolean }[]).filter(n => !n.read).map(n => n.id);
+      const ids = input.ids ? input.ids.filter((id: string) => unread.includes(id)) : unread;
+      if (ids.length) await deps.log.append({ type: 'notify.read', title: `Marked ${ids.length} read`, ids });
+      return json(res, 200, { read: ids.length });
+    }
+    if (path === '/api/jobs' && req.method === 'POST') {
+      if (!deps.runner) return json(res, 503, { error: 'Jobs unavailable' });
+      const input = await body(req, 16 * 1024) as any;
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['agent', 'task', 'project', 'needs'].includes(k))
+        || typeof input.agent !== 'string' || typeof input.task !== 'string' || !input.task.trim() || input.task.length > 4000
+        || ('project' in input && (typeof input.project !== 'string' || input.project.length > 200)) || ('needs' in input && !['claude', 'codex'].includes(input.needs)))
+        return json(res, 400, { error: 'Give an agent and a task' });
+      try { return json(res, 201, await deps.runner.createJob({ agent: input.agent, task: input.task.trim(), project: input.project, needs: input.needs })); }
+      catch (e) { return json(res, 400, { error: (e as Error).message }); }
+    }
+    const jobAct = /^\/api\/jobs\/(job-[0-9a-f-]{36})\/(cancel|resume)$/.exec(path);
+    if (jobAct) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.runner) return json(res, 503, { error: 'Jobs unavailable' });
+      const ok = jobAct[2] === 'cancel' ? await deps.runner.cancelJob(jobAct[1]) : await deps.runner.resumeJob(jobAct[1]);
+      return ok ? json(res, 200, { ok: true }) : json(res, 409, { error: jobAct[2] === 'cancel' ? 'That job isn\'t running' : 'That job can\'t be resumed' });
+    }
+    if (path.startsWith('/api/hub/')) {
+      if (!deps.hub) return json(res, 503, { error: 'Tool hub unavailable' });
+      if (path === '/api/hub/plan' && req.method === 'GET') return json(res, 200, await deps.hub.sync.plan());
+      if (path === '/api/hub/import' && req.method === 'POST') { const r = await deps.hub.importAll(); await deps.hub.refresh(); return json(res, 200, r); }
+      if (path === '/api/hub/apply' && req.method === 'POST') {
+        const input = await body(req, 64 * 1024) as any;
+        if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'items') || !Array.isArray(input.items) || !input.items.length
+          || input.items.length > 500 || input.items.some((x: unknown) => typeof x !== 'string' || x.length > 200)) return json(res, 400, { error: 'Give the items to sync' });
+        try { const r = await deps.hub.sync.apply(input.items); await deps.hub.refresh(); return json(res, 202, r); }
+        catch (e) { return json(res, 409, { error: (e as Error).message }); }
+      }
+      return json(res, 404, { error: 'Not found' });
+    }
+    if (path === '/api/push/key') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.push) return json(res, 503, { error: 'Push unavailable' });
+      return json(res, 200, { publicKey: await deps.push.publicKey() });
+    }
+    if (path === '/api/push/subscribe') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.push) return json(res, 503, { error: 'Push unavailable' });
+      try { await deps.push.subscribe(await body(req, 8 * 1024)); } catch (e) { if (e instanceof HttpError) throw e; return json(res, 400, { error: 'Invalid push subscription' }); }
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/pair') {
+      if (!local) return json(res, 404, { error: 'Not found' }); // browsers pair through /api/auth/pair with a step-up
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (req.headers['x-helios-approver'] !== 'touchid') return json(res, 403, { error: 'Touch ID required' });
+      return json(res, 200, auth.pair());
+    }
+    if (path === '/api/approvals') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      return json(res, 200, deps.approvals?.pending() ?? []);
+    }
+    const approvalId = /^\/api\/approvals\/([0-9a-f-]{36})$/.exec(path)?.[1];
+    if (approvalId) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      // Socket: only Electron's main process sets x-helios-* (the proxy strips them from the renderer), after Touch ID.
+      if (local) { if (req.headers['x-helios-approver'] !== 'touchid') return json(res, 403, { error: 'Touch ID required' }); }
+      else await auth.requireStepUp(req);
+      if (!deps.approvals) return json(res, 503, { error: 'Approvals unavailable' });
+      const input = await body(req, 8 * 1024) as any;
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['decision', 'remember', 'note'].includes(k))
+        || !['approve', 'deny'].includes(input.decision) || ('remember' in input && typeof input.remember !== 'boolean')
+        || ('note' in input && (typeof input.note !== 'string' || input.note.length > 4000))) return json(res, 400, { error: 'Invalid decision' });
+      const r = await deps.approvals.decide(approvalId, input);
+      if (r === 'unknown') return json(res, 404, { error: 'No such request, or it was already decided' });
+      if (r === 'ended') return json(res, 409, { error: 'That job already ended' });
+      return json(res, 200, { ok: true });
+    }
+    const agentId = /^\/api\/agents\/([a-z0-9-]{1,40})$/.exec(path)?.[1];
+    if (agentId) {
+      if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.agents) return json(res, 503, { error: 'Agents unavailable' });
+      const def = await deps.agents.patch(agentId, await body(req, 64 * 1024));
+      if (def === 'invalid') return json(res, 400, { error: 'Only paused, limits, realm, cadence and brief can change' });
+      if (!def) return json(res, 404, { error: 'Unknown agent' });
+      const note = await deps.vault.read(def.path), record = agentRecord(note);
+      index.upsert('agents', record, note);
+      return json(res, 200, record);
     }
     const event = /^\/api\/events(?:\/(ev-[0-9a-f]{32}))?$/.exec(path);
     if (event && req.method !== 'GET') {
@@ -309,8 +413,18 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end('Google connected. You can close this window and return to Helios.');
       }
       const isApi = path.startsWith('/api/');
-      // PATCH and DELETE exist only for Daniel's calendar and People edits, under the same Origin check as POST.
-      if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || (/^\/api\/people\//.test(path) && req.method === 'PATCH')) && isApi) { if (!local) auth.checkOrigin(req); }
+      // Agents (helios-mcp as helios-agent) authenticate with their job token only: no cookie, no Origin, never the socket.
+      if (path.startsWith('/api/agent/')) {
+        if (local) return json(res, 404, { error: 'Not found' });
+        const job = deps.runner && /^Job ([0-9a-zA-Z-]{1,200})$/.exec(String(req.headers.authorization ?? ''))?.[1];
+        const ctx = job ? deps.runner!.byToken(job) : undefined;
+        if (!ctx || !agentApi) return json(res, 401, { error: 'A running job token is required' });
+        if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+        const result = await agentApi.handle(path.slice('/api/agent/'.length), await body(req, 256 * 1024), ctx);
+        return result ? json(res, 200, result) : json(res, 404, { error: 'Unknown tool' });
+      }
+      // PATCH and DELETE exist only for Daniel's calendar, People and agent edits, under the same Origin check as POST.
+      if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || (/^\/api\/(people|agents)\//.test(path) && req.method === 'PATCH')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
       if (path.startsWith('/kiwix/')) {
         if (!local) await auth.requireSession(req, false);
@@ -321,7 +435,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         if (/^\/api\/mail\/[^/]+\/send$/.test(path) || /^\/api\/proposals\/[^/]+\/approve$/.test(path)) return json(res, 403, { error: 'Passkey step-up required in browser' });
         if (path === '/api/auth/session') return json(res, 200, { signedIn: true, local: true });
         if (path.startsWith('/api/auth/')) return json(res, 404, { error: 'Not found' }); // passkeys are for network clients
-        return await api(path, req, res);
+        return await api(path, req, res, true);
       }
       if (path.startsWith('/api/auth/')) return await auth.route(path, req, res);
       await auth.requireSession(req, path !== '/api/stream'); // R3: no personal data for unauthenticated local processes, GET included

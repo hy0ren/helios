@@ -1,0 +1,5 @@
+---
+name: pdf
+description: Read and fill PDFs
+---
+Use pdftotext.

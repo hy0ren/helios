@@ -1,0 +1,17 @@
+# Codex settings (hand-written; keep this comment)
+model = "gpt-5"
+
+[profiles.fast]
+model = "gpt-5-mini"
+
+# The vault server
+[mcp_servers.obsidian]
+command = "npx"
+args = ["-y", "obsidian-mcp"]
+
+[mcp_servers.github]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-github", "--read-only"]
+
+[mcp_servers.github.env]
+GITHUB_TOKEN = "ghp_fixtureSecret123"

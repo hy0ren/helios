@@ -22,6 +22,7 @@ function parse(when: string): Schedule {
   if (!match) throw new Error('Invalid schedule');
   return { kind: match[2] ? 'weekly' : 'daily', weekday: match[2] ? weekdays.indexOf(match[2]) : undefined, hour: +match[3], minute: +match[4] };
 }
+export const isSchedule = (when: string): boolean => { try { parse(when); return true; } catch { return false; } };
 function localSlot(date: Date, schedule: Exclude<Schedule, { kind: 'every' }>): Slot {
   const at = new Date(date.getFullYear(), date.getMonth(), date.getDate(), schedule.hour, schedule.minute);
   // A nonexistent wall time runs at the first valid minute after the DST gap.

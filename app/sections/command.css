@@ -438,3 +438,7 @@
   .sec-command .ov-hint>*{display:none}
   .sec-command .ov-hint::before{content:"Tap to talk, or say \201CHelios\201D";font-size:var(--t-sm)}
 }
+/* live Jobs: requests waiting on Daniel */
+.sec-command .jb-ask .act{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.sec-command .jb-remember{display:inline-flex;align-items:center;gap:6px;margin-right:auto;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-command .jb-run .act{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}

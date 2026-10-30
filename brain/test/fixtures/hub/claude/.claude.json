@@ -1,0 +1,27 @@
+{
+  "numStartups": 12,
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-github"
+      ],
+      "env": {
+        "GITHUB_TOKEN": "ghp_fixtureSecret123"
+      }
+    },
+    "obsidian": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "obsidian-mcp"
+      ]
+    }
+  },
+  "projects": {
+    "/Users/me/code": {
+      "mcpServers": {}
+    }
+  }
+}

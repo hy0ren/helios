@@ -1,0 +1,68 @@
+import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import type { McpServer, ToolState, Master } from '../master.ts';
+
+// Shared by the five adapters: read a tool's files, and write back only what changed, atomically.
+export const readText = (p: string) => readFile(p, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
+export async function writeIfChanged(p: string, text: string): Promise<void> {
+  if (await readText(p) === text) return;
+  await mkdir(dirname(p), { recursive: true });
+  const tmp = `${p}.tmp-${process.pid}-${randomUUID()}`;
+  try { await writeFile(tmp, text, { flag: 'wx' }); await rename(tmp, p); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
+}
+
+export async function listSkills(dir: string | null): Promise<string[]> {
+  if (!dir) return [];
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const out: string[] = [];
+  for (const e of entries) if (e.isDirectory() && await readText(join(dir, e.name, 'SKILL.md')) !== null) out.push(e.name);
+  return out.sort();
+}
+
+// Skills copy SKILL.md from the master; instructions replace the tool's file. Nothing the master lacks is touched.
+export async function writeShared(o: { skills: string | null; instructions: string | null }, master: Pick<Master, 'skill'>, state: ToolState, only: string[]) {
+  for (const item of only) {
+    if (item.startsWith('skill:') && o.skills) {
+      const name = item.slice(6), body = await master.skill(name);
+      if (body !== null && /^[\w.-]{1,80}$/.test(name)) await writeIfChanged(join(o.skills, name, 'SKILL.md'), body);
+    }
+    if (item === 'instructions' && o.instructions && state.instructions !== null) await writeIfChanged(o.instructions, state.instructions);
+  }
+}
+
+// JSON configs keyed by server name (Claude Code, Cursor, Antigravity, OpenCode). Unchanged servers keep their exact JSON.
+export function jsonServers(file: string, key: string, from: (raw: any) => McpServer | null, to: (s: McpServer) => object) {
+  async function load() { const t = await readText(file); return { text: t, obj: t === null ? {} : JSON.parse(t) }; }
+  return {
+    async read(): Promise<{ mcp: Record<string, McpServer>; odd: string[] }> {
+      const servers = (await load()).obj[key] ?? {}, mcp: Record<string, McpServer> = {}, odd: string[] = [];
+      for (const [name, raw] of Object.entries(servers)) { const s = from(raw); if (s) mcp[name] = s; else odd.push(name); }
+      return { mcp, odd };
+    },
+    async write(state: ToolState, only: string[]): Promise<void> {
+      const { text, obj } = await load(), servers = obj[key] ?? {};
+      let changed = false;
+      for (const name of only.filter(n => !n.startsWith('skill:') && n !== 'instructions')) {
+        const want = state.mcp[name];
+        if (!want) { if (name in servers) { delete servers[name]; changed = true; } continue; }
+        if (servers[name] && isDeepStrictEqual(from(servers[name]), want)) continue;
+        servers[name] = to(want); changed = true;
+      }
+      if (!changed) return;
+      obj[key] = servers;
+      const indent = /\n( +|\t)"/.exec(text ?? '')?.[1] ?? '  ';
+      await writeIfChanged(file, JSON.stringify(obj, null, indent) + (text === null || text.endsWith('\n') ? '\n' : ''));
+    },
+  };
+}
+
+// The common Claude/Cursor/Antigravity shape: {command, args, env} or {url}.
+export function standard(raw: any): McpServer | null {
+  if (!raw || typeof raw !== 'object') return null;
+  if (typeof raw.url === 'string') return { url: raw.url };
+  if (typeof raw.command !== 'string') return null;
+  return { command: raw.command, ...(Array.isArray(raw.args) ? { args: raw.args.map(String) } : {}), ...(raw.env && typeof raw.env === 'object' ? { env: raw.env } : {}) };
+}
+export const toStandard = (s: McpServer): object => s.url ? { url: s.url } : { command: s.command, ...(s.args ? { args: s.args } : {}), ...(s.env ? { env: s.env } : {}) };

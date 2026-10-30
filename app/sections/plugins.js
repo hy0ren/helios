@@ -67,10 +67,46 @@
       { status: odd.some(([s]) => s !== 'miss') ? 'you' : odd.length ? 'off' : 'ok', cls: 'th-drawer', id: 'th-drawer' });
   }
 
+  /* ---------- live: the brain's tool hub (plan, then one install approval, then the tools are written) ---------- */
+  const IDS = ['claude', 'codex', 'cursor', 'antigravity', 'opencode'];
+  const itemOf = (rec) => rec.id.startsWith('mcp:') ? rec.id.slice(4) : rec.id;
+  const brain = (path, body, extra) => fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
+    headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), extra || {}), body: body ? JSON.stringify(body) : undefined })
+    .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status); return j; });
+  async function liveSync(pick, label) {
+    let plan;
+    try { plan = await brain('/api/hub/plan'); } catch (e) { H.toast(e.message); return; }
+    const changes = plan.changes.filter(pick);
+    if (!changes.length) { H.toast('Everything already matches the hub'); return; }
+    const lines = changes.flatMap(c => c.diff.split('\n').map(l => [l.startsWith('+ ') ? '+' : l.startsWith('- ') ? '-' : ' ', l.replace(/^[+-] /, '')]));
+    H.openDialog({ title: label, text: `${plural(changes.length, 'change')} to ${andList([...new Set(changes.map(c => TOOLS[IDS.indexOf(c.tool)]))])}. Review it, then approve.`,
+      fields: diffPre(lines, label), submit: 'Approve and sync', onSubmit() {
+        (async () => {
+          try {
+            const desktop = window.heliosDesktop && window.heliosDesktop.approve;
+            const stepUp = desktop ? null : await H.auth.stepUp(); // first, while the tap still counts
+            const { approvalId } = await brain('/api/hub/apply', { items: changes.map(c => c.key) });
+            if (desktop) { const r = await window.heliosDesktop.approve(approvalId, 'approve'); if (!r.ok) { H.toast(r.cancelled ? 'Not approved. Nothing changed in your tools.' : r.error); return; } }
+            else await brain(`/api/approvals/${approvalId}`, { decision: 'approve' }, { 'X-Helios-StepUp': stepUp });
+            H.toast(`Approved. Syncing ${plural(changes.length, 'change')}`);
+          } catch (e) { H.toast(e && e.name === 'NotAllowedError' ? 'Touch ID was cancelled. Nothing changed in your tools.' : (e && e.message) || 'Couldn’t sync'); }
+        })();
+        return true;
+      } });
+  }
+  async function liveImport() {
+    try {
+      const r = await brain('/api/hub/import', {});
+      H.toast(r.added.length ? `Added ${plural(r.added.length, 'item')} to the hub${r.differ.length ? `. ${andList(r.differ)} differ between tools and stay where they are` : ''}`
+        : r.differ.length ? `Nothing new. ${andList(r.differ)} differ between tools and stay where they are` : 'No new items found in your tools');
+    } catch (e) { H.toast(e.message); }
+  }
+
   const overview = {
+    live: true,
     render() {
       const items = hubItems();
-      if (!items.length) return h.pageHead('Plugins', 'Your skills, MCP servers and instruction files, synced to 5 coding tools.') + h.empty('Nothing in the hub yet. Skills, MCP servers and instruction files you add to the hub show up here.');
+      if (!items.length) return h.pageHead('Plugins', 'Your skills, MCP servers and instruction files, synced to 5 coding tools.') + h.empty('Nothing in the hub yet. Import the skills, MCP servers and instruction files your coding tools already have.', h.button('Import from tools', { icon: 'arrow-down', attrs: 'data-th="import"' }));
       const sel = items.find(x => x.id === S.hubSel) || items[0];
       const all = items.flatMap(x => x.st), nDiff = all.filter(s => s === 'diff').length, nMiss = all.filter(s => s === 'miss').length, nWait = all.filter(s => s === 'wait').length, nOk = all.filter(s => s === 'ok').length;
       let g = '';
@@ -104,8 +140,16 @@
         const r = e.target.closest('tr[data-hub]');
         const b = e.target.closest('[data-th]');
         if (b) {
-          const it = hubItems().find(x => x.id === (S.hubSel || HUB[0].id)) || hubItems()[0];
+          const it = hubItems().find(x => x.id === (S.hubSel || (HUB[0] && HUB[0].id))) || hubItems()[0];
           const act = b.dataset.th, i = +b.dataset.i;
+          if (H.live) {
+            if (act === 'sync') liveSync(() => true, 'Sync all');
+            else if (act === 'import') liveImport();
+            else if (act === 'install' || act === 'push') liveSync(c => c.item === itemOf(it) && (act === 'install' || c.tool === IDS[i]), `Sync ${it.name}`);
+            else if (act === 'approve') H.navigate('command', 'jobs');
+            else if (act === 'ask') H.panel.ask(`What does ${esc(it.name)} do, and which agents use it?`, { title: it.name, context: it.what });
+            return;
+          }
           const snap = JSON.stringify(S.hubOverride || {});
           const undo = { label: 'Undo', run: () => { S.hubOverride = JSON.parse(snap); onHub() && H.rerender(); } };
           if (act === 'sync') {

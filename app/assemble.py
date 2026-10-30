@@ -14,6 +14,7 @@ skipped). Missing files are skipped, so a unit may ship CSS only or JS only.
 Default output: dist/helios.html.
 """
 import base64
+import shutil
 import argparse
 import pathlib
 import sys
@@ -73,6 +74,10 @@ def main() -> int:
     dest = pathlib.Path(args.out)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(out, encoding="utf-8")
+    # The phone's home-screen app: manifest, icons and service worker sit next to the page the brain serves.
+    for name in ("manifest.webmanifest", "sw.js"):
+        shutil.copyfile(HERE / name, dest.parent / name)
+    shutil.copytree(HERE / "icons", dest.parent / "icons", dirs_exist_ok=True)
     missing = [n for n in ("body.html", "10-core.js", "20-orb.js", "30-panel.js", "40-assist.js") if not (parts / n).exists()]
     print(f"{dest}  (sections: {', '.join(used) if used else 'none'}"
           + (f"; missing shell parts: {', '.join(missing)}" if missing else "") + ")")

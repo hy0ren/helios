@@ -25,9 +25,9 @@
     const o = await post('/api/auth/login/options');
     keep((await post('/api/auth/login/verify', await W().startAuthentication({ optionsJSON: o }))).session);
   };
-  const setUp = async () => {
-    const o = await post('/api/auth/register/options');
-    keep((await post('/api/auth/register/verify', await W().startRegistration({ optionsJSON: o }))).session);
+  const setUp = async (extra) => {
+    const o = await post('/api/auth/register/options', {}, extra);
+    keep((await post('/api/auth/register/verify', await W().startRegistration({ optionsJSON: o }), extra)).session);
   };
   // A fresh passkey assertion for one approval: single-use token, valid 60 s, sent as X-Helios-StepUp.
   const stepUp = async () => {
@@ -41,23 +41,29 @@
 
   const reason = (e) => e && e.name === 'NotAllowedError' ? 'Touch ID was cancelled or timed out. Try again.' : (e && e.message) || 'Sign-in failed. Try again.';
 
-  function screen(registered, start) {
+  function screen(registered, start, needCode) {
     const onMac = location.hostname === 'localhost';
     const el = document.createElement('div');
     el.className = 'signin';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-modal', 'true');
     el.setAttribute('aria-labelledby', 'signin-title');
-    const pairFirst = !registered && !onMac;
+    /* a pairing link from the Mac (Settings, Add phone): #/pair/<one-time code> */
+    const pairing = !onMac ? (/^#\/pair\/([A-Za-z0-9_-]{20,100})$/.exec(location.hash) || [])[1] : undefined;
+    if (pairing) registered = false;
+    const pairFirst = !registered && !onMac && !pairing;
     el.innerHTML =
       `<div class="signin-card">
         <div class="signin-mark"></div>
         <p class="signin-status"><i class="dot"></i>Locked</p>
-        <h1 id="signin-title">${registered ? 'Sign in to Helios' : pairFirst ? 'Pair this device' : 'Set up Helios'}</h1>
+        <h1 id="signin-title">${registered ? 'Sign in to Helios' : pairFirst || pairing ? 'Pair this device' : 'Set up Helios'}</h1>
         <p class="signin-sub">${registered ? 'Touch ID unlocks Helios on this device.'
-          : pairFirst ? 'Add this device from Helios on your Mac first.'
+          : pairing ? 'Create a passkey on this phone. From then on, Face ID unlocks Helios.'
+          : pairFirst ? 'On your Mac, open Settings and choose Add phone, then open the link here.'
           : 'Create a passkey on this Mac. From then on, Touch ID unlocks Helios.'}</p>
-        ${pairFirst ? '' : `<button type="button" class="btn btn-primary lg signin-go">${registered ? 'Sign in with Touch ID' : 'Set up Touch ID'}</button>`}
+        ${!registered && !pairFirst && needCode ? `<label class="signin-code">Setup code<input class="input" type="text" autocomplete="one-time-code" spellcheck="false" aria-describedby="signin-code-hint"></label>
+        <p class="signin-hint" id="signin-code-hint">Helios printed a one-time code in its log when it started.</p>` : ''}
+        ${pairFirst ? '' : `<button type="button" class="btn btn-primary lg signin-go">${registered ? 'Sign in with Touch ID' : pairing ? 'Set up Face ID' : 'Set up Touch ID'}</button>`}
         <p class="signin-err" role="alert"></p>
       </div>`;
     const mark = document.querySelector('.tb-wordmark');
@@ -65,18 +71,19 @@
     const app = document.getElementById('app');
     if (app) app.inert = true;
     document.body.append(el);
-    const go = el.querySelector('.signin-go'), err = el.querySelector('.signin-err');
+    const go = el.querySelector('.signin-go'), err = el.querySelector('.signin-err'), code = el.querySelector('.signin-code input');
     if (!go) return;
     go.addEventListener('click', async () => {
       go.disabled = true; err.textContent = '';
       try {
-        await (registered ? signIn() : setUp());
+        await (registered && !pairing ? signIn() : setUp(pairing ? { 'X-Helios-Pair': pairing } : code && code.value.trim() ? { 'X-Helios-Setup': code.value.trim() } : {}));
+        if (pairing) history.replaceState(null, '', location.pathname + '#/command/overview'); /* the one-time code leaves the address bar */
         el.remove();
         if (app) app.inert = false;
         start();
       } catch (e) { err.textContent = reason(e); go.disabled = false; go.focus(); }
     });
-    go.focus();
+    (code || go).focus();
   }
 
   async function gate(start) {
@@ -89,7 +96,7 @@
     // WebAuthn needs a domain RP ID, and the session cookie lives on localhost.
     if (location.hostname === '127.0.0.1') { location.replace(location.href.replace('//127.0.0.1', '//localhost')); return; }
     const body = await r.json().catch(() => ({}));
-    screen(!!body.registered, start);
+    screen(!!body.registered, start, !!body.setupCode);
   }
 
   H.auth = { signIn, stepUp, gate, mock, headers, forget };

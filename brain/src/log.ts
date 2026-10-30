@@ -15,7 +15,9 @@ export interface HeliosEvent {
   connectorTransition?: string; // durable deduplication key for connector sign-in transitions
   ids?: string[]; // notify.read: ids of the notify events marked read
   tone?: 'need'|'done'|'warn'|'info';
-  source?: 'agent'|'job'|'connector'|'system'; by?: string; // notify: who it came from
+  source?: 'agent'|'job'|'connector'|'system'; by?: string; // notify: who it came from; agent jobs: the agent's name
+  proj?: string; needs?: 'claude'|'codex'; prog?: string; // agent jobs: project, required target, progress line
+  approvalId?: string; // approval: the request it belongs to (detail stays the action detail)
 }
 
 const p2 = (n: number) => String(n).padStart(2, '0');

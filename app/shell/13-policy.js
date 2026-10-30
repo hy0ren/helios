@@ -66,8 +66,22 @@
     }).join(''),submit:'Save permissions',onSubmit(form){set(id,Object.fromEntries(Object.keys(actions).map(a=>[a,form.elements.namedItem(a).value])));H.rerender();return true;}});
   }
   function settings() {
-    H.openDialog({title:'Settings',text:'Agent permissions',fields:'<p>Installs always need your approval. Finances are read-only: no agent buys, pays, moves money or trades. Recruiter drafts but never sends applications or messages.</p><p>Review or edit each agent’s autonomous actions, approval requirements and forbidden actions in Agent city.</p><div class="rows">'+H.data.list('agents').map(a=>'<button type="button" class="row" data-permission-open="'+esc(a.id)+'">'+esc(a.n)+' permissions</button>').join('')+'</div>',submit:'Done',onSubmit(){return true;}});
+    H.openDialog({title:'Settings',text:'Agent permissions',fields:'<p>Installs always need your approval. Finances are read-only: no agent buys, pays, moves money or trades. Recruiter drafts but never sends applications or messages.</p><p>Review or edit each agent’s autonomous actions, approval requirements and forbidden actions in Agent city.</p><div class="rows">'+H.data.list('agents').map(a=>'<button type="button" class="row" data-permission-open="'+esc(a.id)+'">'+esc(a.n)+' permissions</button>').join('')+'</div>'+(H.live?'<h3 class="set-h">Phone</h3><p>Add your iPhone. It opens Helios over Tailscale and signs in with Face ID.</p><button type="button" class="btn sm" data-pair>Add phone</button><div class="set-pair" aria-live="polite"></div>':''),submit:'Done',onSubmit(){return true;}});
   }
+  // Add phone: Touch ID (desktop, in Electron's main process) or a passkey step-up mints a one-time link, valid 10 minutes.
+  document.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-pair]');if(!b)return;
+    const out=b.parentElement.querySelector('.set-pair');b.disabled=true;out.textContent='';
+    try{
+      let r;
+      if(window.heliosDesktop&&window.heliosDesktop.pair){r=await window.heliosDesktop.pair();if(!r.ok){if(!r.cancelled)throw new Error(r.error);return;}}
+      else{const res=await fetch('/api/auth/pair',{method:'POST',credentials:'same-origin',headers:Object.assign({'content-type':'application/json','X-Helios-StepUp':await H.auth.stepUp()},H.auth.headers()),body:'{}'});r=await res.json().catch(()=>({}));if(!res.ok)throw new Error(r.error||'Helios answered '+res.status);}
+      const until=new Date(r.expiresAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+      out.innerHTML='<label class="set-link">Pairing link<input class="input" readonly value="'+esc(r.url)+'"></label><p class="set-hint">Open it on your iPhone with Tailscale on, before '+esc(until)+'. It works once.</p><button type="button" class="btn sm" data-pair-copy>Copy link</button>';
+    }catch(err){out.textContent=err&&err.name==='NotAllowedError'?'Touch ID was cancelled. No link was made.':(err&&err.message)||'Couldn’t make a pairing link';}
+    finally{b.disabled=false;}
+  });
+  document.addEventListener('click',e=>{const b=e.target.closest('[data-pair-copy]');if(!b)return;const v=b.parentElement.querySelector('.set-link input').value;navigator.clipboard.writeText(v).then(()=>H.toast('Copied pairing link'),()=>H.toast('Couldn’t copy. Select the link and copy it.'));});
   H.openSettings = settings;
   H.openPermissions = id => { if (!known(id)) return; H.addViews('agents',{['permissions:'+id]:{render:permissionView}});H.navigate('agents','permissions:'+id); };
   document.addEventListener('click',e=>{
@@ -77,7 +91,7 @@
   // Bulk sync and linking skills can install software: show the exact requested scope first.
   const approvedEvents = new WeakSet();
   document.addEventListener('click', e => {
-    if(approvedEvents.has(e))return;
+    if(approvedEvents.has(e)||H.live)return; // live: the brain's install approval guards tool sync (Plugins)
     const b=e.target.closest('[data-th="sync"],[data-th="push"],[data-th="install"],[data-inst],[data-share],[data-tv="sync"]');
     if(!b)return;
     e.preventDefault();e.stopImmediatePropagation();

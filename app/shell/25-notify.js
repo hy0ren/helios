@@ -39,12 +39,34 @@
     resolved,
     push(n) { const x = make(n); LIST.unshift(x); changed(); return x; },
     /* one id, or every notification when id is omitted */
-    markRead(id) { LIST.forEach(n => { if (id == null || n.id === id) n.read = true; }); changed(); },
+    markRead(id) {
+      const ids = LIST.filter(n => !n.read && (id == null || n.id === id)).map(n => n.id);
+      LIST.forEach(n => { if (id == null || n.id === id) n.read = true; }); changed();
+      /* live: the brain records it (one notify.read event), so read state survives reloads and reaches the phone */
+      if (H.live && ids.length) fetch('/api/notifications/read', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers()), body: JSON.stringify(id == null ? {} : { ids }) }).catch(() => {});
+    },
     sync: changed   /* after shared state (an approval) changes what counts as unread */
   };
 
   const toast = H.toast;
   H.toast = (msg, opts) => { H.notify.push({ title: String(msg), read: true }); return toast(msg, opts); };
+
+  /* Web push on the paired phone (or any browser off the Mac): the service worker shows alerts that need Daniel, finished
+     jobs and warnings. iOS asks for permission only from a tap, so the Notifications page offers the button. */
+  const pushable = () => H.live && location.protocol === 'https:' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const b64 = (s) => { const p = (s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(p), c => c.charCodeAt(0)); };
+  H.notify.canPush = () => pushable() && Notification.permission === 'default';
+  H.notify.enablePush = async () => {
+    if (!pushable()) return false;
+    if (await Notification.requestPermission() !== 'granted') return false;
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    const auth = H.auth.headers(), key = await (await fetch('/api/push/key', { credentials: 'same-origin', headers: auth })).json();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(key.publicKey) });
+    const r = await fetch('/api/push/subscribe', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'content-type': 'application/json' }, auth), body: JSON.stringify(sub.toJSON()) });
+    return r.ok;
+  };
+  if (pushable()) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
   H.on('start', sync);
   H.on('render', sync);   /* catches approvals undone elsewhere without a toast */

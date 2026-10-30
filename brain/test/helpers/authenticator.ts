@@ -94,7 +94,7 @@ export class Client {
   post(path: string, body: unknown = {}, headers?: Record<string, string>) { return this.req('POST', path, body, headers); }
 
   async register(a: Authenticator, headers?: Record<string, string>) {
-    const o = await this.post('/api/auth/register/options', {});
+    const o = await this.post('/api/auth/register/options', {}, headers);
     if (o.status !== 200) return o;
     return this.post('/api/auth/register/verify', a.register(o.body, this.origin), headers);
   }

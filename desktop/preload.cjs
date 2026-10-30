@@ -8,5 +8,7 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld('heliosDesktop', Object
   selection: value => ipcRenderer.invoke('helios:selection', value),
   capture: () => ipcRenderer.invoke('helios:capture'),
   transcribe: audio => ipcRenderer.invoke('helios:dictation', audio),
+  approve: (id, decision, options = {}) => ipcRenderer.invoke('helios:approve', { id, decision, ...options }),
+  pair: () => ipcRenderer.invoke('helios:pair'),
   onOpen: callback => { const fn = (_event, value) => callback(value); ipcRenderer.on('helios:open', fn); return () => ipcRenderer.removeListener('helios:open', fn); }
 }));

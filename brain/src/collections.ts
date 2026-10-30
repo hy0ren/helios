@@ -2,6 +2,7 @@ import type { Note } from './vault.ts';
 import { eventRecord, proposalRecord } from './calendar.ts';
 import { accountRecord, holdingRecord, cardRecord } from './finance.ts';
 import { personRecord } from './people.ts';
+import { agentRecord, agentRecords } from './agents.ts';
 
 export interface Collection { folder: string | null; file?: string; toRecord(n: Note): object; toRecords?(n: Note): object[] }
 
@@ -60,7 +61,7 @@ export function mailRecord(n: Note): object {
     createdAt: f.created, updatedAt: f.updated, provenance: { kind: 'vault', ref: n.path } };
 }
 export const COLLECTIONS: Record<string, Collection> = {
-  agents: c('Agents'), mail: { folder: 'Mail', toRecord: mailRecord, toRecords: n => n.fm.type === 'mail' ? [mailRecord(n)] : [] }, events: { folder: 'Calendar', toRecord: eventRecord, toRecords: n => n.fm.type === 'event' ? [eventRecord(n)] : [] },
+  agents: { folder: 'Agents', toRecord: agentRecord, toRecords: agentRecords }, mail: { folder: 'Mail', toRecord: mailRecord, toRecords: n => n.fm.type === 'mail' ? [mailRecord(n)] : [] }, events: { folder: 'Calendar', toRecord: eventRecord, toRecords: n => n.fm.type === 'event' ? [eventRecord(n)] : [] },
   proposals: { folder: 'Calendar/Proposals', toRecord: proposalRecord, toRecords: n => n.fm.type === 'proposal' && n.fm.status !== 'approved' ? [proposalRecord(n)] : [] }, chats: { folder: 'Chats', toRecord: chatRecord },
   jobs: c(null), knowledge: c(null), connectors: { folder: null, file: 'System/Connectors.md', toRecord: generic, toRecords: connectorRecords },
   runs: c(null), // derived from the log (type 'run')

@@ -4,6 +4,7 @@ import { join, relative, dirname, basename } from 'node:path';
 import type { Vault, Note } from './vault.ts';
 import type { EventLog, HeliosEvent } from './log.ts';
 import { COLLECTIONS } from './collections.ts';
+import { isAgentJob, foldJob, foldJobs } from './jobs/store.ts';
 
 const p2 = (n: number) => String(n).padStart(2, '0');
 const localDay = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
@@ -24,7 +25,7 @@ export function eventToRecord(e: HeliosEvent, now = new Date()): [string, Record
   if (Number.isNaN(at.getTime())) return null;
   const ago = Math.round((midnight(now) - midnight(at)) / 86_400_000);
   const base = { createdAt: at.toISOString(), updatedAt: at.toISOString(), provenance: { kind: 'vault', ref: `System/Log/${localDay(at)}.jsonl#${e.id}` } };
-  if (e.type === 'run') {
+  if (e.type === 'run' && !isAgentJob(e)) {
     const link = pair(e.link);
     return ['runs', {
       key: e.id, id: str(e.agent, 'helios'), d: -ago, t: clock(at), tool: str(e.tool, 'gen'), out: pick(e.outcome, OUTCOMES, 'done'),
@@ -76,6 +77,14 @@ export class Index {
           if (row) { this.#put('notifications', { ...JSON.parse(row.json as string), read: true }); hit = true; }
         }
         if (hit) this.#emit('notifications');
+        return;
+      }
+      if (isAgentJob(e)) {
+        const get = (type: string) => this.#db.prepare('SELECT json FROM records WHERE type=? AND id=?').get(type, e.jobId!);
+        const job = get('jobs'), run = get('runs');
+        const next = foldJob(job && run ? { job: JSON.parse(String(job.json)), run: JSON.parse(String(run.json)) } : undefined, e);
+        this.#put('jobs', next.job); this.#put('runs', next.run);
+        this.#emit('jobs'); this.#emit('runs');
         return;
       }
       const r = eventToRecord(e);
@@ -187,6 +196,9 @@ export class Index {
     }
     const ok = events.filter((e) => e !== null && typeof e === 'object'); // log lines may be hand-edited
     const read = new Set(ok.filter((e) => e.type === 'notify.read').flatMap((e) => (Array.isArray(e.ids) ? e.ids : [])));
+    const folded = foldJobs(ok);
+    for (const job of folded.jobs.values()) rows.push(['jobs', job as never]);
+    for (const run of folded.runs.values()) rows.push(['runs', run as never]);
     for (const e of ok) {
       const r = eventToRecord(e);
       if (r && r[0] === 'notifications') r[1].read = read.has(e.id);

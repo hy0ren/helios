@@ -56,6 +56,7 @@
 
       return h.pageHead('Notifications',
         c ? `${waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you, ` : ''}${c} unread since this morning’s briefing.` : 'You’re caught up. New finishes and approvals land here.',
+        (N.canPush && N.canPush() ? h.button('Turn on phone alerts', { attrs: 'data-nf-act="push"' }) : '') +
         h.button('Mark all read', { icon: 'check', attrs: `data-nf-act="all"${c ? '' : ' disabled'}` })) +
         chips + `<div class="stack nf-list">${body}</div>`;
     },
@@ -73,6 +74,7 @@
         if (t.dataset.nfFilter) { S.filter = t.dataset.nfFilter; H.rerender(); }
         else if (t.dataset.nfGo) H.navigate('command', 'jobs');
         else if (a === 'all') N.markRead();
+        else if (a === 'push') N.enablePush().then(ok => { H.toast(ok ? 'Phone alerts are on' : 'Phone alerts are off. You can turn them on in iPhone Settings, Notifications, Helios.'); H.rerender(); }, () => H.toast('Couldn’t turn on phone alerts'));
         else if (a === 'apps') {
           N.markRead(t.dataset.id);
           (H.state.command || (H.state.command = {})).jobFilter = { tool: 'all', status: 'need' };
