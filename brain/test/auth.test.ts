@@ -43,7 +43,7 @@ test('every /api route except auth needs a session; POST included', async () => 
     assert.equal((await c.register(a)).status, 200);
     assert.deepEqual((await c.get('/api/auth/session')).body, { signedIn: true });
     assert.equal((await c.get('/api/people')).status, 200);
-    assert.equal((await c.post('/api/people')).status, 405);
+    assert.equal((await c.post('/api/people')).status, 400, 'signed in, an empty add is refused');
   } finally { await srv.close(); }
 });
 

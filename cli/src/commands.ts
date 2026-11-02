@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { latestFor, type Sessions, type SessionSummary } from './session.ts';
+import { latestFor, type Sessions, type SessionSummary, type TeamDetail } from './session.ts';
 import { MODES } from './tui/theme.ts';
 
-export const COMMANDS = ['/model', '/mode', '/add-dir', '/clear', '/resume', '/status', '/init', '/copy', '/help', '/exit'];
+export const COMMANDS = ['/model', '/effort', '/team', '/skill', '/mode', '/add-dir', '/clear', '/resume', '/status', '/init', '/copy', '/help', '/exit'];
 export const CHOICES = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder'];
 // Short names people actually type: /model claude, /model local, /model coder.
 const ALIASES: Record<string, string> = { auto: 'Auto', claude: 'Claude', sonnet: 'Claude', anthropic: 'Claude', codex: 'Codex', gpt: 'Codex', openai: 'Codex',
@@ -18,7 +18,7 @@ export interface CommandContext {
   lastReply(): string; send(text: string): Promise<void>;
   copy?: (text: string) => Promise<void>; shell?: (command: string, cwd: string) => Promise<string>;
 }
-export const HELP = 'Commands: /model [claude|codex|local|general|auto], /mode <default|acceptEdits|plan>, /add-dir <path>, /clear, /resume [id], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
+export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|local <id>|general|auto], /model add <repo> <file> <general|coder> [name], /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan>, /add-dir <path>, /clear, /resume [id], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
 const INIT = 'Read this project (its layout, package files, scripts and any existing README or AGENTS.md) and write HELIOS.md in the project root: what the project is, how to build and test it, its layout, and conventions to follow. Keep it short and factual.';
 
 // User-run shell command: bounded output, never sent to the model.
@@ -39,11 +39,59 @@ export async function runCommand(input: string, c: CommandContext): Promise<void
   try {
     switch (name) {
       case '/model': {
-        if (!arg) { const s = await c.api.get(c.id); return c.say(`Model: ${s.backend}. Switch with /model claude, codex, local, general or auto.`); }
-        const choice = choiceFor(arg);
+        if (!arg) {
+          const [s, v] = await Promise.all([c.api.get(c.id), c.api.choices()]), name = (id: string) => v.local.find(m => m.id === id)?.name ?? id;
+          return c.say(`Model: ${s.backend}\nClaude: ${v.choices.claude}\nCodex: ${v.choices.codex || 'Codex default'}\nLocal general: ${name(v.choices.general)}\nLocal coder: ${name(v.choices.coder)}`
+            + `\nSwitch with /model claude [opus|sonnet|haiku], /model codex [name], /model local <id> (${v.local.map(m => m.id).join(', ')}), /model general or /model auto.`);
+        }
+        if (/^add(\s|$)/i.test(arg)) {
+          // /model add <repo> <file> <general|coder> [name]: the brain checks it on Hugging Face and downloads it in the background.
+          const [, repo, file, role, ...name] = arg.split(/\s+/);
+          if (!repo || !file || !['general', 'coder'].includes(role)) return c.say('Usage: /model add <repo> <file.gguf> <general|coder> [name]', 'error');
+          const m = await c.api.addModel({ repo, file, role, name: name.join(' ') || file.split('/').pop()!.replace(/\.gguf$/i, '') });
+          return c.say(`Downloading ${m.name}. When it's in, switch to it with /model local ${m.id}.`);
+        }
+        // A name after the provider is saved as that provider's model (shared with the app), then the session switches to it.
+        let choice = choiceFor(arg);
+        const [provider, ...rest] = arg.split(/\s+/), named = choice ? '' : rest.join(' '), p = provider.toLowerCase();
+        if (named && (p === 'claude' || p === 'codex')) { await c.api.choose({ [p]: named }); choice = p === 'claude' ? 'Claude' : 'Codex'; }
+        else if (named && p === 'local') {
+          const m = (await c.api.choices()).local.find(x => x.id === named);
+          if (!m) return c.say(`No local model "${named}". See /model for the list.`, 'error');
+          await c.api.choose({ [m.role]: m.id }); choice = m.role === 'general' ? 'Local general' : 'Local coder';
+        }
         if (!choice) return c.say(`No model called "${arg}". Choose claude, codex, local (coder), general or auto.`, 'error');
         const s = await c.api.config(c.id, { backend: choice }); c.configured?.(s);
-        return c.say(`Model: ${s.backend}${(await c.api.get(c.id)).state !== 'idle' ? ', from the next turn' : ''}.`);
+        return c.say(`Model: ${s.backend}${named ? ` (${named})` : ''}${(await c.api.get(c.id)).state !== 'idle' ? ', from the next turn' : ''}.`);
+      }
+      case '/team': {
+        if (!arg) { const teams = await c.api.teams(); return c.say(teams.length ? teams.map(t => 'error' in t ? `${t.name}: ${t.error}` : `${t.name}: ${t.when} (${t.members.map(m => m.role).join(', ')})`).join('\n') + '\nUse one with /team <name>, stop with /team off.' : 'No teams yet. Add notes to Helios/Teams.'); }
+        if (arg === 'off') { const s = await c.api.config(c.id, { team: '' }); c.configured?.(s); return c.say('No team'); }
+        const shown = (t: TeamDetail) => `Led by ${t.orchestrator.model}\n${t.members.map(m => `  ${m.role}: ${m.model} (${m.tools.join(', ')}; review ${m.review})`).join('\n')}`;
+        if (/^propose\s+\S/.test(arg)) {
+          // A proposal is saved as the team "proposal": change members with /team set, then use it.
+          const p = await c.api.propose(arg.replace(/^propose\s+/, ''), c.cwd);
+          return c.say(`${shown(p.team)}\nWhy:\n${p.why.map(w => `- ${w}`).join('\n')}\nUse it with /team proposal. Change a member first with /team set <role|orchestrator> <model>.`);
+        }
+        if (/^set\s/.test(arg)) {
+          const [, who, ...model] = arg.split(/\s+/), name = choiceFor(model.join(' '));
+          if (!who || !name) return c.say('Usage: /team set <role|orchestrator> <claude|codex|general|coder|auto>', 'error');
+          return c.say(shown(await c.api.setTeamModel('proposal', who, name)));
+        }
+        const team = (await c.api.teams()).find(t => t.name === arg);
+        if (!team) return c.say(`No team called ${arg}. See /team for the list.`, 'error');
+        if ('error' in team) return c.say(team.error, 'error');
+        // The orchestrator runs on the team's model; members bring their own when it hands them work.
+        const s = await c.api.config(c.id, { team: team.name, backend: team.orchestrator.model }); c.configured?.(s);
+        return c.say(`Team: ${team.name}, led by ${team.orchestrator.model}`);
+      }
+      case '/skill': {
+        if (!/^[A-Za-z0-9][\w.-]{0,60}$/.test(arg)) return c.say('Usage: /skill <name> (the hub skills in Helios/Tools/skills)', 'error');
+        return c.send(`Use the ${arg} skill for this: load it with load_skill (name "${arg}"), then follow it.`);
+      }
+      case '/effort': {
+        if (!['low', 'medium', 'high'].includes(arg)) return c.say('Choose one of: low, medium, high', 'error');
+        const s = await c.api.config(c.id, { effort: arg }); return c.say(`Effort: ${s.effort}`);
       }
       case '/mode': {
         if (!(MODES as readonly string[]).includes(arg)) return c.say(`Choose one of: ${MODES.join(', ')}`, 'error');

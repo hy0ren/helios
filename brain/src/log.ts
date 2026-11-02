@@ -7,7 +7,7 @@ export type Action = 'read'|'draft'|'local.write'|'send'|'calendar.write'|'insta
 
 export interface HeliosEvent {
   id: string; at: string;
-  type: 'run'|'action'|'approval'|'notify'|'notify.read'|'system'|'warn';
+  type: 'run'|'action'|'approval'|'notify'|'notify.read'|'system'|'warn'|'team-run';
   agent?: string; action?: Action; tool?: string;
   outcome?: 'run'|'done'|'fail'|'need'|'cancel'|'pause';
   title: string; detail?: string; steps?: [string, string][]; touched?: string[]; link?: [string, string];

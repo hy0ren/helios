@@ -3,7 +3,7 @@ import type { AgentDef, AgentTool } from '../agents.ts';
 
 export interface McpCommand { command: string; args: string[] }
 export interface LaunchSpec { cmd: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; input: string; files: Record<string, string> }
-export type Parsed = { steps: [string, string[]][]; end?: { ok: true } | { ok: false; message: string; cap?: { resetsAt?: string } } };
+export type Parsed = { steps: [string, string[]][]; end?: { ok: true } | { ok: false; message: string; cap?: { resetsAt?: string } }; text?: string };
 
 // Agents on Claude or Codex run as helios-agent; agents on local models as helios-agent-local, whose workspaces (holding
 // local-only data) and job tokens the cloud agents' user can't read. The token and URL travel in the environment
@@ -13,11 +13,12 @@ export const AGENT_USERS = ['helios-agent', 'helios-agent-local'];
 const WAIT_MS = 12 * 3_600_000; // a tool call may wait as long as an approval does
 
 export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
-  o: { jobDir: string; token: string; url: string; mcp: McpCommand; localUrl?: string | null }): LaunchSpec {
+  o: { jobDir: string; token: string; url: string; mcp: McpCommand; localUrl?: string | null; user?: string }): LaunchSpec {
   const input = `${agent.brief}\n\nTask: ${task}\n`;
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: process.env.LANG ?? 'en_US.UTF-8', HELIOS_JOB_TOKEN: o.token, HELIOS_URL: o.url };
   const keep = ['HELIOS_JOB_TOKEN', 'HELIOS_URL'];
-  const SUDO = ['-n', '-u', agentUser(agent), '-H'];
+  // A team run picks the user for the whole team (CLI Task 12); otherwise the agent's model decides.
+  const SUDO = ['-n', '-u', o.user ?? agentUser(agent), '-H'];
   const cwd = agent.realm.workspace;
   if (target === 'claude') {
     const files = {
@@ -69,7 +70,7 @@ export function parseEvent(target: AgentTool, e: Event): Parsed {
         const f = failure(typeof e.result === 'string' ? e.result : 'Claude stopped with an error', e.resets_at);
         return { steps: [], end: { ok: false, message: (f as any).message, ...((f as any).cap ? { cap: (f as any).cap } : {}) } };
       }
-      return { steps: [], end: { ok: true } };
+      return { steps: [], end: { ok: true }, ...(typeof e.result === 'string' ? { text: e.result } : {}) };
     }
     return { steps: [] };
   }
@@ -80,6 +81,7 @@ export function parseEvent(target: AgentTool, e: Event): Parsed {
       if (item.type === 'file_change') { const paths = (item.changes ?? []).map((c: any) => c.path).filter((p: unknown) => typeof p === 'string'); return { steps: [[short(`Edited ${paths.join(', ')}`), paths]] }; }
       if (item.type === 'mcp_tool_call') return { steps: [[`${item.server}.${item.tool}`, []]] };
       if (item.type === 'web_search') return { steps: [[short(`Searched ${item.query ?? 'the web'}`), []]] };
+      if (item.type === 'agent_message' && typeof item.text === 'string') return { steps: [], text: item.text };
     }
     if (e.type === 'turn.completed') return { steps: [], end: { ok: true } };
     if (e.type === 'turn.failed' || e.type === 'error') {
@@ -90,6 +92,7 @@ export function parseEvent(target: AgentTool, e: Event): Parsed {
   }
   if (target === 'hermes') return { steps: [] }; // plain text out; the run ends with its exit code
   if (e.type === 'tool_use' && e.part) return { steps: [step(String(e.part.tool ?? 'tool'), e.part.state?.input)] };
+  if (e.type === 'text' && typeof e.part?.text === 'string') return { steps: [], text: e.part.text };
   if (e.type === 'error') return { steps: [], end: { ok: false, message: String(e.error?.data?.message ?? e.error?.message ?? 'OpenCode stopped with an error') } };
   return { steps: [] };
 }

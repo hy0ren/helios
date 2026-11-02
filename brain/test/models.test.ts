@@ -36,7 +36,7 @@ test('load waits for health, loopback arguments, status/url and unload', async t
   await Promise.all([manager.load('general'), manager.load('general')]);
   const { args, pid } = JSON.parse(await readFile(join(dir, 'args'), 'utf8'));
   assert.deepEqual(args, ['-m', await realpath(join(dir, 'weights/owner/model/model.gguf')), '--host', '127.0.0.1', '--port', String(model.port), '-c', '1024', '--jinja']);
-  assert.deepEqual(manager.status(), [{ id: 'general', name: 'Helios General', role: 'general', loaded: true, port: model.port, memGB: 1.1, sizeGB: 1 }]);
+  assert.deepEqual(manager.status(), [{ id: 'general', name: 'Helios General', role: 'general', loaded: true, port: model.port, memGB: 1.1, sizeGB: 1, state: 'ready' }]);
   assert.equal(manager.url('general'), `http://127.0.0.1:${model.port}`);
   await manager.unload('general'); assert.equal(manager.status()[0].loaded, false);
   assert.throws(() => process.kill(pid, 0));

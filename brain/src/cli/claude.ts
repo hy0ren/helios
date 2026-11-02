@@ -1,6 +1,7 @@
 import { stream, failure, type Delta, type Event, type RunOptions } from './stream.ts';
 export type { Delta } from './stream.ts';
-interface ClaudeOptions extends RunOptions { model?: 'opus' | 'sonnet' | 'haiku'; resume?: string }
+// model: an alias (opus, sonnet, haiku) or a full name, validated by the model manager; effort is passed through as is.
+interface ClaudeOptions extends RunOptions { model?: string; effort?: 'low' | 'medium' | 'high'; resume?: string }
 
 export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
   let partial = false, sessionId: string | undefined;
@@ -36,6 +37,7 @@ export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands',
     '--no-chrome', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'];
   if (opts.model) args.push(`--model=${opts.model}`);
+  if (opts.effort) args.push(`--effort=${opts.effort}`);
   if (opts.resume) args.push(`--resume=${opts.resume}`);
   // No prompt argument: claude -p reads it from stdin (see stream.ts).
   return stream('claude', args, opts, parse);

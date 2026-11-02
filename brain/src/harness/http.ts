@@ -8,6 +8,18 @@ async function body(req:IncomingMessage) {
 }
 export async function harnessHttp(harness:Harness|undefined,path:string,req:IncomingMessage,res:ServerResponse) {
   if(!harness)return json(res,503,{error:'Harness unavailable'});
+  // Teams: list (GET), propose one for a task (POST propose {task, cwd}), change a member's model (POST <name>/model {who, model}).
+  const team=/^\/api\/harness\/teams(?:\/(propose)|\/([a-z0-9][a-z0-9-]{0,40})\/model)?$/.exec(path);
+  if(team){
+    try{
+      if(!team[1]&&!team[2])return req.method==='GET'?json(res,200,await harness.teams()):json(res,405,{error:'Method not allowed'});
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      const input=await body(req);
+      if(team[1]){if(Object.keys(input).some(k=>!['task','cwd'].includes(k))||typeof input.cwd!=='string')throw Error('Invalid proposal request');return json(res,200,await harness.propose(input.task,input.cwd));}
+      if(Object.keys(input).some(k=>!['who','model'].includes(k))||typeof input.who!=='string'||typeof input.model!=='string')throw Error('Invalid team change');
+      return json(res,200,await harness.setTeamModel(team[2],input.who,input.model));
+    }catch(e){return json(res,400,{error:(e as Error).message});}
+  }
   const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;

@@ -90,3 +90,31 @@ test('PATCH keeps the guards: session and Origin on TCP, the owner-only socket t
   assert.equal(viaSocket, 200);
   assert.equal((await f.vault.read('People/Ann Lee.md')).fm.cadence, 7);
 });
+
+test('POST /api/people adds someone to a circle with their relationship; an existing name is updated, not duplicated', async t => {
+  const f = await setup(t);
+  const post = (body: unknown) => f.mac.post('/api/people', body);
+  const mom = await post({ name: 'Linda Mastick', circle: 'Family', relation: 'Mother', cadence: 7, bday: '1968-04-02', email: 'Linda@Example.com' });
+  assert.equal(mom.status, 201);
+  assert.deepEqual([mom.body.name, mom.body.circle, mom.body.relation, mom.body.cadence, mom.body.bday, mom.body.inContacts], ['Linda Mastick', 'Family', 'Mother', 7, '1968-04-02', false]);
+  const saved = await f.vault.read(mom.body.provenance.ref);
+  assert.deepEqual([saved.path, saved.fm.sensitivity, saved.fm.handles], ['People/Linda Mastick.md', 'local', ['linda@example.com']]);
+  assert.ok(f.index.list('people').some((p: any) => p.id === mom.body.id));
+  // Ann came from Contacts: adding her by name moves her into Mentorship with a relationship, and keeps her note.
+  const ann = await post({ name: 'ann lee', circle: 'Mentorship', relation: 'Mentor' });
+  assert.equal(ann.status, 200); assert.deepEqual([ann.body.id, ann.body.circle, ann.body.relation], ['person-ann', 'Mentorship', 'Mentor']);
+  assert.equal((await f.vault.read('People/Ann Lee.md')).body, 'Her notes.\n');
+  for (const bad of [{ name: '', circle: 'Family' }, { name: 'X', circle: 'Coworkers' }, { name: 'X', circle: 'Family', relation: 'x'.repeat(41) }, { name: 'X', circle: 'Family', cadence: 3 },
+    { name: 'X', circle: 'Family', bday: '2026-02-31' }, { name: 'X', circle: 'Romantic', since: '2024' }, { name: 'X', circle: 'Family', email: 'nope' }, { name: 'X', circle: 'Family', extra: 1 }])
+    assert.equal((await post(bad)).status, 400, JSON.stringify(bad));
+});
+
+test('a partner is added to Romantic with since; relationship and since can change later; Contacts still owns its birthdays', async t => {
+  const f = await setup(t);
+  const alex = await f.mac.post('/api/people', { name: 'Alex Kim', circle: 'Romantic', relation: 'Partner', since: '2024-06' });
+  assert.deepEqual([alex.status, alex.body.circle, alex.body.romantic, alex.body.since, alex.body.cadence], [201, 'Romantic', true, '2024-06', 7]);
+  const r = await f.patch(alex.body.id, { relation: 'Fiancée', since: '2024-05', bday: '01-17' });
+  assert.deepEqual([r.status, r.body.relation, r.body.since, r.body.bday], [200, 'Fiancée', '2024-05', '01-17']);
+  assert.equal((await f.patch('person-ann', { bday: '05-01' })).status, 400, 'a Contacts person’s birthday is changed in Contacts');
+  assert.equal((await f.patch(alex.body.id, { since: 'June' })).status, 400);
+});

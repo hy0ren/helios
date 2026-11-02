@@ -7,6 +7,7 @@ import { Index } from './index-db.ts';
 import { createPolicy } from './policy.ts';
 import { createAgents } from './agents.ts';
 import { createRunner } from './jobs/runner.ts';
+import { createTeamRuns, type TeamRuns } from './jobs/team-run.ts';
 import { createApprovals } from './approvals.ts';
 import { createCity } from './city.ts';
 import { createPush } from './push.ts';
@@ -30,6 +31,12 @@ import { createTools } from './harness/tools/index.ts';
 import { createPermissions } from './harness/permissions.ts';
 import { createDispatcher } from './harness/dispatch.ts';
 import { createBackendFactory } from './harness/backends/index.ts';
+import { createTaskTool } from './harness/tools/task.ts';
+import { createTeams, type Team } from './harness/teams.ts';
+import { createSkills, skillTool } from './harness/skills.ts';
+import { createMcpTools } from './harness/mcp-client.ts';
+import { proposeTeam, type TeamRun } from './harness/propose.ts';
+import { isAbsolute, relative } from 'node:path';
 import { createContext } from './harness/backends/context.ts';
 import { roots } from './harness/scope.ts';
 import { realProbe } from './health.ts';
@@ -87,7 +94,10 @@ await policy.replayUsed();
 const agents = createAgents({ vault, log });
 await agents.seed();
 await agents.load();
-policy.setAgentLookup(id => agents.get(id));
+// 'helios' is the CLI harness (Daniel at the terminal): its outward actions (send, publish, install) always need an approval.
+// A background team run's orchestrator and members are definitions made for that run (jobs/team-run.ts).
+let teamRuns: TeamRuns | undefined;
+policy.setAgentLookup(id => agents.get(id) ?? teamRuns?.agent(id) ?? (id === 'helios' ? { id: 'helios', builtin: false, limits: {} } : undefined));
 const version = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '0.0.0';
 const appDir = fileURLToPath(new URL('../../app/dist', import.meta.url));
 const models = await ModelManager.create(vault, log);
@@ -96,11 +106,26 @@ const caps = new Caps(config.dataDir);
 const chat = createChatService({ vault, index, models, caps, dataDir: config.dataDir, ground: createGround(knowledge) });
 // Brain data (sessions, passkeys, socket) is never inside a harness tool's reach.
 const protectedPaths = [config.dataDir];
-const tools = createTools({ vault, index, knowledge, protectedPaths });
 const permissions = createPermissions({ vault, protectedPaths });
-const harness = await createHarness({ vault, index, log, dataDir: config.dataDir,
-  runTool: createDispatcher({ tools, permissions, protectedPaths }),
-  backendFactory: createBackendFactory({ models, caps, tools, internet: realProbe, context: createContext({ vault }) }),
+// The task tool (subagents) runs child turns through the same dispatcher and backends, so those are bound late.
+const teams = createTeams({ vault, tools: () => tools.map(t => t.name) });
+const task = createTaskTool({ backendFactory: () => backendFactory, runTool: (name, input, ctx) => runTool(name, input, ctx), tools: () => tools, teams });
+const skills = createSkills({ vault });
+// Shared and mutable: the hub's MCP tools join it once their servers start (below).
+const tools = [...createTools({ vault, index, knowledge, protectedPaths }), task, skillTool(skills)];
+const runTool = createDispatcher({ tools, permissions, protectedPaths });
+const backendFactory = createBackendFactory({ models, caps, tools, internet: realProbe, context: createContext({ vault }), teams, skills });
+await teams.seed();
+// Team proposals: the task's folder decides its sensitivity; past team runs come from the event log.
+// A folder inside the vault has its vault level; any other folder is cloud.
+const folderSensitivity = async (cwd: string) => { const rel = isAbsolute(cwd) ? relative(vault.root, cwd) : '..'; return rel.startsWith('..') || isAbsolute(rel) ? 'cloud' as const : vault.sensitivityFor(`${rel}/.team-run.md`); };
+const propose = async (task: string, cwd: string) => {
+  const sensitivity = await folderSensitivity(cwd);
+  const runs = (await log.all()).filter(e => e.type === 'team-run') as unknown as TeamRun[];
+  const usable = (await teams.list()).filter((x): x is Team => !('error' in x) && x.name !== 'proposal');
+  return proposeTeam(task, { cwd, sensitivity, internet: await realProbe().catch(() => false), caps: { capped: t => caps.capped(t as never) } }, usable, runs);
+};
+const harness = await createHarness({ vault, index, log, dataDir: config.dataDir, runTool, backendFactory, teams, propose,
   rememberPermission: (call, c) => permissions.remember({ name: call.name, input: call.input }, { cwd: c.cwd, dirs: c.dirs, mode: c.mode }),
   canonicalizeDirs: async (cwd, dirs) => (await roots({ cwd, dirs, protectedPaths })).filter(d => d !== cwd) });
 const scheduler = new Scheduler(log);
@@ -202,8 +227,11 @@ const push = createPush({ secrets, dataDir: config.dataDir, subject: config.owne
 log.on(e => { void push.notify(e).catch(err => console.error('helios: push', err)); });
 // Tool hub: the master set in the vault, synced to the five coding tools' configs under this user's home.
 const hubMaster = createMaster({ vault, secrets }), hubAdapters = createAdapters({ home: homedir(), master: hubMaster });
-const hubSync = createHub({ adapters: hubAdapters, master: hubMaster, log, approvals, policy,
-  secretExec: fileURLToPath(new URL('../../tools/secret-exec/helios-secret-exec.sh', import.meta.url)) });
+const secretExec = fileURLToPath(new URL('../../tools/secret-exec/helios-secret-exec.sh', import.meta.url));
+const hubSync = createHub({ adapters: hubAdapters, master: hubMaster, log, approvals, policy, secretExec });
+// The hub's MCP servers as CLI harness tools; a server that won't start is a warning, never a stopped brain.
+const mcpTools = createMcpTools({ servers: async () => (await hubMaster.read()).mcp, secretExec, approvals, policy });
+void mcpTools.refresh(tools).then(problems => Promise.all(problems.map(detail => log.append({ type: 'warn', title: 'An MCP server didn’t start for the CLI', detail }))), e => console.error('helios: mcp', (e as Error).message));
 const refreshTools = async () => {
   try {
     const rows = await hubSync.records(), ids = new Set(rows.map(r => r.id));
@@ -235,13 +263,20 @@ if (agentUser) for (const a of agents.list()) {
     if (now && !now.paused && now.cadence === a.cadence) await runner.createJob({ agent: a.id, task: `Scheduled ${now.role.toLowerCase()} run` });
   } });
 }
-// New agents get a workspace from ops/agent-user.sh (run as root through sudoers, Daniel's ops step); before the agent users exist there is nothing to own it.
-const agentScript = fileURLToPath(new URL('../../ops/agent-user.sh', import.meta.url));
+// New agents get a workspace from ops/agent-user.sh, as root through sudoers (Daniel's ops step). Always the root-owned
+// copy setup installs: sudoers allows only that one, never the repo's, which anything running as Daniel could edit.
+const agentScript = '/usr/local/libexec/helios/agent-user.sh';
 const city = createCity({ vault, log, agents, approvals, jobs: () => index.list('jobs') as any[], nextRun: id => scheduler.nextRun(id),
   ...(agentUser ? { makeWorkspace: async (id: string, workspace: string, tool: string) => {
     await promisify(execFile)('sudo', ['-n', agentScript, 'workspace', id, workspace, tool.startsWith('local-') ? 'helios-agent-local' : 'helios-agent']);
   } } : {}) });
 await city.seed();
+// Background team runs (CLI Task 12) need the agent users: before ops/agent-user.sh setup there is no one to run them.
+if (agentUser) teamRuns = createTeamRuns({ runner, teams, log, jobsDir: process.env.HELIOS_JOBS_DIR ?? '/Users/Shared/Helios/Jobs', dataDir: config.dataDir,
+  makeWorkspace: async (id, path, user) => { await promisify(execFile)('sudo', ['-n', agentScript, 'workspace', id, path, user]); },
+  exec: async ([cmd, ...args]) => { await promisify(execFile)(cmd, args); },
+  execOut: async ([cmd, ...args]) => (await promisify(execFile)(cmd, args, { maxBuffer: 64 * 1024 * 1024 })).stdout,
+  sensitivityOf: folderSensitivity });
 // Product reorder reminders, five days before a product runs out. Like Herald, off with connectors (tests), so a fresh brain logs no catch-up run.
 if (connectorsEnabled) scheduler.add({ id: 'wellness-reorders', when: 'daily 09:00', run: async () => { await remindReorders(vault, log, localDay()); } });
 // The Financial pages' figures: read-only, from Plaid's notes and cached transactions (two years).
@@ -251,7 +286,7 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, models, caps, chat, knowledge, harness, connectors, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, approvals, push, hub,
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, models, caps, chat, knowledge, harness, teamRuns, connectors, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, approvals, push, hub,
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }
 scheduler.start();
@@ -259,7 +294,7 @@ const { url } = server;
 let stopping = false;
 const stop = async () => {
   if (stopping) return;
-  stopping = true; watcher.close(); clearInterval(capsTimer);
+  stopping = true; watcher.close(); clearInterval(capsTimer); await mcpTools.close();
   await scheduler.close();
   await server.close();
   connectorCache.close();

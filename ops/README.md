@@ -85,3 +85,32 @@ Health data reaches the Studio by push from the phone; it stays local-only (Pill
 
 ## Tests
 `bash ops/test.sh` (offline; never touches launchd, Keychain or restic).
+
+## Models from chat
+In the chat panel's model menu (or the CLI's `/model`) you choose the Claude model (Opus, Sonnet, Haiku or a full
+name), the Codex model, and which local model serves general and coder chats; the choices are saved in
+`System/Models.md`. **Add a local model…** (or `/model add <repo> <file> <general|coder> [name]`) pins the Hugging Face
+commit and downloads the GGUF to `~/Helios/Models` in the background. It needs the Hugging Face CLI (`hf`) on the
+brain's PATH (Homebrew's bin or `~/.local/bin`), and enough disk for the weights; gated repos also need `hf auth login`.
+Check on the Studio: Codex accepts `-m <model>` and `-c model_reasoning_effort="high"` (not verified on the MacBook).
+
+## Agent users (before any agent or background team run)
+Agents never run as you. Once, on the Studio, from your own account:
+
+    sudo bash ops/agent-user.sh setup
+
+It creates `helios-agent` (agents on Claude, Codex and Hermes) and `helios-agent-local` (agents on local models), both
+hidden and unable to log in; makes your home folder 0700; creates `/Users/Shared/Helios` (Workspaces, Jobs, mcp);
+installs a root-owned copy of the script in `/usr/local/libexec/helios` (the only thing Helios may run as root); and
+installs `/etc/sudoers.d/helios-agent` after `visudo` checks it. Then sign the CLIs in as the agent user:
+`sudo -u helios-agent -H claude` and `sudo -u helios-agent -H codex login`. Check every boundary with
+`bash ops/test-agent-user.sh` (the agents can't read your vault or home, reach the brain's socket, use sudo, or touch
+each other's workspaces). Restart the brain afterwards so it sees the agent users.
+
+## Background team runs
+`helios run --bg --team web-build "add a booking form"` in a git repository: the team works as an agent user in
+`/Users/Shared/Helios/Workspaces/team-<id>` on a copy of what git would commit (ignored files, like secrets, stay
+behind). Your folder is never written. Questions and risky steps arrive as "Needs you" approvals on the Mac and the
+phone; `helios jobs` lists runs and `helios attach <job-id>` follows one. When it ends, the changes are a patch in
+`~/Library/Application Support/Helios/team-runs/`, and the notice gives the `git apply` command. After updating Helios,
+refresh the agents' MCP copy (it gained `delegate`): `bash ops/install.sh --mcp /Users/Shared/Helios/mcp`.

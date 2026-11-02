@@ -1,7 +1,7 @@
 import { stream, failure, type Delta, type Event, type RunOptions } from './stream.ts';
 export type { Delta } from './stream.ts';
 
-export function runCodex(opts: RunOptions): AsyncIterable<Delta> {
+export function runCodex(opts: RunOptions & { model?: string; effort?: 'low' | 'medium' | 'high' }): AsyncIterable<Delta> {
   let sessionId: string | undefined, startupDiagnostic = false, textStarted = false;
   function parse(event: Event): Delta[] {
     if (event.type === 'thread.started' && typeof event.thread_id === 'string') sessionId = event.thread_id;
@@ -33,6 +33,7 @@ export function runCodex(opts: RunOptions): AsyncIterable<Delta> {
     'features.multi_agent=false', 'features.goals=false', 'features.code_mode.enabled=false', 'agents.enabled=false',
     'apps._default.enabled=false', 'analytics.enabled=false', 'web_search="disabled"', 'project_doc_max_bytes=0', 'history.persistence="none"'];
   const args = ['--no-daemon', '-a', 'never', 'exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
-    '--ephemeral', '--sandbox', 'read-only', '--strict-config', '-C', opts.cwd, ...settings.flatMap(s => ['-c', s]), '-']; // '-': read the prompt from stdin
+    '--ephemeral', '--sandbox', 'read-only', '--strict-config', '-C', opts.cwd, ...(opts.model ? ['-m', opts.model] : []),
+    ...[...settings, ...(opts.effort ? [`model_reasoning_effort="${opts.effort}"`] : [])].flatMap(s => ['-c', s]), '-']; // '-': read the prompt from stdin
   return stream('codex', args, opts, parse);
 }

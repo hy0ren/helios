@@ -118,7 +118,7 @@
         ${h.avatar(p.ini, '', 'lg')}
         <div class="pp-who-t">
           <h2>${esc(p.name)}</h2>
-          <div class="pp-tags">${p.groups.map(g => h.pill(esc(g), 'tag')).join('')}${STATUS_PILL[st]()}</div>
+          <div class="pp-tags">${p.relation ? h.pill(esc(p.relation), 'tag') : ''}${p.groups.map(g => h.pill(esc(g), 'tag')).join('')}${STATUS_PILL[st]()}<button type="button" class="pp-link" data-pp="rel" data-id="${p.id}">${p.relation ? 'Change' : 'How you know them'}</button></div>
         </div>
         <div class="pp-who-acts">
           ${h.button('Draft a text', { variant: 'quiet', attrs: `data-pp="text" data-id="${p.id}"` })}
@@ -245,28 +245,73 @@
         return true;
       });
   }
-  function addMentor(circle) {
-    dialog('Add a mentor', 'Helios tracks when you last met and what to bring up next time.',
-      field('Name', `<input class="input" name="name" autocomplete="off" placeholder="Coach Rivera">`) +
-      field('Who they are', `<input class="input" name="line" autocomplete="off" placeholder="Running coach, former professor">`, 'Optional.') +
-      field('Last time you met', `<input class="input" type="date" name="when" value="${todayS()}" max="${todayS()}">`) +
-      field('How often you want to meet', `<select class="input" name="cad">${cadOpts(30)}</select>`),
-      'Add mentor', (v) => {
+  /* ---------- adding people and their relationship ----------
+     Daniel adds people himself (and partners from the sidebar's Romantic, right-click). A name already in People is
+     that person: they move into the circle. Hangouts on the calendar with them log themselves (brain: people.ts). */
+  const ADD = { Friendship: 'Add a friend', Family: 'Add a family member', 'Professional network': 'Add to your network', Mentorship: 'Add a mentor', Romantic: 'Add romantic partner' };
+  const REL = {
+    Friendship: ['Best friend', 'Close friend', 'Friend', 'College friend', 'Childhood friend', 'Roommate'],
+    Family: ['Mother', 'Father', 'Sister', 'Brother', 'Grandmother', 'Grandfather', 'Aunt', 'Uncle', 'Cousin', 'Son', 'Daughter', 'In-law'],
+    'Professional network': ['Coworker', 'Manager', 'Recruiter', 'Classmate', 'Client', 'Collaborator'],
+    Mentorship: ['Mentor', 'Mentee', 'Advisor', 'Coach', 'Professor'],
+    Romantic: ['Partner', 'Girlfriend', 'Boyfriend', 'Fiancée', 'Fiancé', 'Wife', 'Husband']
+  };
+  const relField = (circle, cur) => field('Relationship', `<input class="input" name="relation" list="pp-rel" autocomplete="off" maxlength="40" placeholder="${esc(REL[circle][0])}"${cur ? ` value="${esc(cur)}"` : ''}><datalist id="pp-rel">${REL[circle].map(r => `<option value="${esc(r)}">`).join('')}</datalist>`, 'Pick one or type your own.');
+  function addPerson(circle) {
+    const romantic = circle === 'Romantic', month = todayS().slice(0, 7);
+    dialog(ADD[circle], romantic ? 'Helios builds their page from your notes and calendar. Someone already in People becomes your partner.'
+      : `Someone already in People moves into ${esc(circle)}. Hangouts on your calendar with them log themselves.`,
+      field('Name', `<input class="input" name="name" list="pp-known" autocomplete="off" maxlength="100"><datalist id="pp-known">${people().map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>`) +
+      relField(circle) +
+      (romantic ? field('Together since', `<input class="input" type="month" name="since" max="${month}">`, 'Optional.')
+        : field('How often you want to connect', `<select class="input" name="cad">${cadOpts(circle === 'Family' ? 14 : 30)}</select>`)) +
+      field('Birthday', `<input class="input" type="date" name="bday" max="${todayS()}">`, 'Optional. Contacts keeps the birthday of anyone from Contacts.') +
+      field('Email', `<input class="input" type="email" name="email" autocomplete="off">`, 'Optional. Lets Helios spot them in calendar invites.'),
+      'Add', (v) => {
         const name = v('name');
         if (!name) return 'Give their name.';
-        if (H.live) return fromContacts(`Add ${name}`);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(v('when')) || parse(v('when')) > today()) return 'Pick a date on or before today.';
-        const id = 'person-' + crypto.randomUUID();
-        people().push({ id, name, ini: name.replace(/^Dr\.\s*/, '').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase(), circle, groups: [circle], verb: 'met',
-          line: v('line') || 'One of the people you learn from.', last: v('when'), lastWhat: 'Meeting', cadence: +v('cad'), bday: null,
-          bring: [], updates: [], log: [[v('when'), 'Meeting', 'Not noted']] });
-        H.data.touch('people',people().find(p=>p.id===id));
+        if (v('email') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('email'))) return 'That email doesn’t look right.';
+        if (H.live) {
+          const body = { name, circle, ...(v('relation') ? { relation: v('relation') } : {}), ...(romantic ? (v('since') ? { since: v('since') } : {}) : { cadence: +v('cad') }),
+            ...(v('bday') ? { bday: v('bday') } : {}), ...(v('email') ? { email: v('email') } : {}) };
+          H.call('POST', '/api/people', body).then(rec => {
+            H.toast(`Added ${rec.name}`);
+            if (romantic) H.navigate('pillars', 'romantic:' + rec.id); else { S().sel[circle] = rec.id; S().filter[circle] = 'All'; H.navigate('pillars', 'social:' + circle); }
+          }, e => H.toast(`Couldn’t add ${name}: ${e.message}`));
+          return true;
+        }
+        const id = 'person-' + crypto.randomUUID(), when = todayS();
+        people().push({ id, name, ini: name.replace(/^Dr\.\s*/, '').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase(), circle, groups: [circle], verb: circle === 'Mentorship' ? 'met' : 'talked',
+          relation: v('relation'), line: 'Added by you.', last: when, lastWhat: 'Added', cadence: romantic ? 7 : +v('cad'), bday: v('bday') || null, bring: [], updates: [], log: [], romantic });
+        H.data.touch('people', people().find(p => p.id === id));
         S().sel[circle] = id;
-        H.rerender();
+        if (!romantic) H.navigate('pillars', 'social:' + circle); else H.rerender();
         H.toast(`Added ${name}`);
         return true;
       });
   }
+  function relation(p) {
+    dialog(`How you know ${first(p)}`, 'Shown on their profile and used when Helios suggests plans.', relField(p.circle, p.relation),
+      'Save', (v) => {
+        if (H.live) { save(p, { relation: v('relation') }, v('relation') ? `${first(p)}: ${v('relation')}` : `Cleared ${first(p)}’s relationship`); return true; }
+        p.relation = v('relation'); H.rerender(); return true;
+      });
+  }
+  /* the sidebar: right-click a circle or Romantic to add someone; Romantic lists the partners in the vault */
+  const pillarsTree = () => H.sections.find(s => s.id === 'pillars').tree;
+  pillarsTree().find(n => n.id === 'romantic').actions = [ADD.Romantic];
+  pillarsTree().find(n => n.id === 'social').kids.forEach(k => { k.actions = [ADD[k.label]]; });
+  H.menuActions = Object.assign(H.menuActions || {}, Object.fromEntries(Object.entries(ADD).map(([c, l]) => [l, () => addPerson(c)])));
+  function syncPartners() {
+    if (!H.live) return;
+    const node = pillarsTree().find(n => n.id === 'romantic');
+    const kids = H.data.list('people').filter(p => p.romantic).map(p => ({ id: 'romantic:' + p.id, label: p.name, actions: [ADD.Romantic] }));
+    if (JSON.stringify(kids) === JSON.stringify(node.kids)) return;
+    node.kids = kids;
+    if (H.current.section === 'pillars') H.buildTree();
+  }
+  H.on('start', syncPartners);
+  H.on('data', ({ type }) => { if (type === 'people') syncPartners(); });
 
   /* ---------- shared click handling ---------- */
   const refocus = (sel) => { const n = document.querySelector('#main-scroll ' + sel); if (n) n.focus(); };
@@ -290,7 +335,8 @@
       else if (a === 'group') newGroup();
       else if (a === 'bday') birthday(p);
       else if (a === 'goal') goal(p);
-      else if (a === 'mentor') addMentor(ctx.sub);
+      else if (a === 'add') addPerson(ctx.sub);
+      else if (a === 'rel') relation(p);
       else if (a === 'plan') H.openMiniChat({ anchor: card && card.contains(b) ? card : b.closest('[data-ai]') || b, question: b.dataset.q || `Plan something with ${p.name}` });
       else if (a === 'text') H.openMiniChat({ anchor: card && card.contains(b) ? card : b.closest('[data-ai]') || b, question: `Draft a text to ${p.name}` });
       else if (a === 'nav' && H.live) {
@@ -328,9 +374,11 @@
       `<button type="button" class="chip pp-addchip" data-pp="group">${h.icon('plus', 's16')}${H.live ? 'Manage groups' : 'New group'}</button></div>`;
     const count = `${inCircle.length} ${inCircle.length === 1 ? 'person' : 'people'}`;
     const detail = sel ? dossier(byId(sel)) : h.panel('', '', h.empty('Pick a person to see their profile.'), { status: 'none' });
-    const head = h.pageHead(esc(c), (!H.live && SUBLINE[c]) || `${count} in ${esc(c)}.`,
-      (c === 'Mentorship' ? h.button('Add a mentor', { variant: 'quiet', icon: 'plus', attrs: 'data-pp="mentor"' }) : '') +
-      h.button(lv(c).btn, { variant: 'primary', icon: 'plus', attrs: `data-pp="log" data-id="${sel || ''}"` }));
+    /* hangouts come from the calendar on their own; logging by hand is there for what the calendar never saw */
+    const head = h.pageHead(esc(c), (!H.live && SUBLINE[c]) || `${count} in ${esc(c)}. Hangouts on your calendar log themselves.`,
+      h.button(lv(c).btn, { variant: 'quiet', attrs: `data-pp="log" data-id="${sel || ''}"` }) +
+      h.button(ADD[c], { variant: 'primary', icon: 'plus', attrs: 'data-pp="add"' }));
+    if (!inCircle.length) return head + h.panel('', '', h.empty(`No one in ${esc(c)} yet. Add someone, or move them here from another circle.`, `<button type="button" class="btn sm" data-pp="add">${ADD[c]}</button>`), { status: 'none' });
     if (inCircle.length === 1) return head + detail;
     /* small circles: a person switcher above a full-width dossier instead of a mostly empty list column */
     if (inCircle.length <= 3) {
@@ -405,7 +453,7 @@
     const next = soon.find(bdaySoon), WDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const bdayLine = !H.live ? ', and Marcus’s birthday is Friday' : next ? `, and ${first(next)}’s birthday is ${since(nb(next)) === 0 ? 'today' : WDAY[new Date(parse(nb(next))).getUTCDay()]}` : '';
     return h.pageHead('Social', `${L.length} ${L.length === 1 ? 'person' : 'people'} across ${numw(gl.length).toLowerCase()} ${gl.length === 1 ? 'group' : 'groups'}. ${driftLine}${bdayLine}.`,
-      h.button(H.live ? 'Manage groups' : 'New group', { variant: 'quiet', attrs: 'data-pp="group"' }) + h.button('Log a hangout', { variant: 'primary', icon: 'plus', attrs: `data-pp="log" data-id="${H.live ? '' : 'marcus'}"` })) +
+      h.button(H.live ? 'Manage groups' : 'New group', { variant: 'quiet', attrs: 'data-pp="group"' }) + h.button('Log a hangout', { variant: 'quiet', attrs: `data-pp="log" data-id="${H.live ? '' : 'marcus'}"` })) +
       `<div class="pp-ov"><div class="pp-ov-main">${board()}<div class="pp-ov-pair">` +
       h.panel('Coming up', H.live ? `${soon.length} ${soon.length === 1 ? 'date' : 'dates'}` : '5 dates', up || h.empty('No birthdays in the next two months.'), { cls: 'pp-up' }) +
       h.panel('Life updates', 'Latest first', news, { cls: 'pp-news' }) +
@@ -504,12 +552,15 @@
     if (defer) romanticRefreshTimer = setTimeout(render, 50); else render();
   }
   H.on('source', ({ type }) => { if (['notes', 'people', 'reconnect'].includes(type)) invalidateRomantic(true); });
+  /* the partner on this page: romantic:<person id>, or the first partner on plain Romantic */
+  const partnerId = () => { const id = String(H.current.page || '').split(':')[1]; return id && H.data.list('people').some(p => p.romantic && p.id === id) ? id : ''; };
   function alexLive() {
-    const st = S();
+    const st = S(), pid = partnerId();
+    if (st.romFor !== pid) { st.romFor = pid; invalidateRomantic(); }
     if (!st.romRefreshing && !st.romLoaded && !st.romLoading && !st.romErr) {
       const generation = st.romGeneration;
       st.romLoading = true;
-      H.call('GET', '/api/romantic').then(v => {
+      H.call('GET', '/api/romantic' + (pid ? '?person=' + encodeURIComponent(pid) : '')).then(v => {
         if (generation !== st.romGeneration) return;
         st.rom = v; st.romLoaded = true; st.romErr = '';
       }, e => { if (generation === st.romGeneration) st.romErr = e.message; }).finally(() => {
@@ -521,8 +572,8 @@
       h.button('Retry', { attrs: 'data-al="retry"' }));
     const r = st.rom;
     if (!st.romLoaded || !r) return h.pageHead('Romantic', 'Loading…');
-    if (!r.person) return h.pageHead('Romantic', 'No partner on this page yet.') +
-      h.panel('', '', h.empty('Add <code>romantic: true</code> and <code>since: YYYY-MM</code> to their note in People, and Helios builds this page from it.'), { status: 'none' });
+    if (!r.person) return h.pageHead('Romantic', 'No partner here yet.', h.button(ADD.Romantic, { variant: 'primary', icon: 'plus', attrs: 'data-al="add"' })) +
+      h.panel('', '', h.empty('Add your partner, or right-click Romantic in the sidebar. Their page fills in from your notes and calendar.'), { status: 'none' });
     const name = r.person.name, fn = esc(name.split(/\s+/)[0]), [y, m] = String(r.since || '').split('-').map(Number);
     const line = r.since ? `Together since ${MONTHS[m - 1]} ${y}, ${esc(r.together)}.` : `Add <code>since: YYYY-MM</code> to ${fn}’s note to count your time together.`;
     const up = r.upcoming[0];
@@ -546,6 +597,7 @@
       if (!b) return;
       const rom = H.live && S().rom && S().rom.person;
       if (b.dataset.al === 'retry') { invalidateRomantic(); return; }
+      if (b.dataset.al === 'add') { addPerson('Romantic'); return; }
       if (b.dataset.al === 'plan') H.openMiniChat(rom ? { title: rom.name, context: S().rom.since ? 'Partner since ' + S().rom.since : 'Partner', anchor: b.closest('[data-ai]') || b, question: b.dataset.q }
         : { title: 'Alex', context: 'Partner since June 2024. Likes live jazz, film photography, mystery novels, farmers markets. Oat flat white. Big presentation Nov 12.', anchor: b.closest('[data-ai]') || b, question: b.dataset.q });
       if (b.dataset.al === 'memall') { S().memAll = !S().memAll; H.rerender(); const n = document.querySelector('#main-scroll [data-al="memall"]'); if (n) n.focus(); }

@@ -6,7 +6,7 @@ import type { Tool } from '../tools/index.ts';
 import type { HarnessContext, HarnessEvent } from '../session.ts';
 import { MAX_STEPS, type LocalMessage } from './local.ts';
 
-export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal }) => AsyncIterable<Delta>;
+export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal; model?: string; effort?: 'low' | 'medium' | 'high' }) => AsyncIterable<Delta>;
 export class CapHit extends Error { resetsAt?: string; constructor(resetsAt?: string) { super('Usage limit reached'); this.resetsAt = resetsAt; } }
 export class SensitivityRaised extends Error {}
 

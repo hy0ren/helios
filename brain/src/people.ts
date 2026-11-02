@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type { Note, Vault } from './vault.ts';
@@ -82,7 +82,50 @@ export function personRecord(n: Note): object {
     line: typeof f.line === 'string' ? f.line : '', last: at ? at.toLocaleDateString('sv') : '', lastWhat: at && lc?.via ? WHAT[lc.via] ?? '' : '',
     cadence: typeof f.cadence === 'number' ? f.cadence : 30, bday: typeof f.bday === 'string' ? f.bday : null,
     bring: arr(f.bring), updates: arr(f.updates), log: arr(f.log), romantic: f.romantic === true, inContacts: f.inContacts !== false,
+    relation: typeof f.relation === 'string' ? f.relation : '', since: typeof f.since === 'string' ? f.since : null,
     createdAt: f.created, updatedAt: f.updated, provenance: { kind: f.source?.kind, ref: n.path } };
+}
+
+// The circles a person can be in; Romantic is a partner's (the Romantic pillar).
+export const CIRCLES = ['Friendship', 'Family', 'Professional network', 'Mentorship', 'Romantic'];
+const CADENCE: Record<string, number> = { Romantic: 7, Family: 14 };
+// A birthday: MM-DD, or YYYY-MM-DD with the birth year; a real date either way.
+export const validBday = (v: unknown) => { const m = typeof v === 'string' ? /^(?:(\d{4})-)?(\d{2})-(\d{2})$/.exec(v) : null; if (!m) return false;
+  const y = Number(m[1] ?? 2000), d = new Date(Date.UTC(y, Number(m[2]) - 1, Number(m[3]))); return d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]); };
+export const validSince = (v: unknown) => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+const validEmail = (v: unknown) => typeof v === 'string' && v.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+
+// Daniel adds someone himself (not from Contacts): a friend, family member, contact, mentor or partner, with how he's
+// related to them. A name already in People is that person: they move into the circle instead of being duplicated
+// (Contacts keeps owning a contact's name and birthday).
+export async function addPerson(vault: Vault, input: any): Promise<{ record: object; created: boolean } | string> {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['name', 'circle', 'relation', 'cadence', 'bday', 'since', 'email'].includes(k)))
+    return 'Give a name and a circle';
+  const name = typeof input.name === 'string' ? input.name.trim().replace(/\s+/g, ' ') : '';
+  if (!name || name.length > 100) return 'Give their name';
+  if (!CIRCLES.includes(input.circle)) return `The circle is one of ${CIRCLES.join(', ')}`;
+  if (input.relation !== undefined && !(typeof input.relation === 'string' && input.relation.length <= 40)) return 'Keep the relationship under 40 characters';
+  if (input.cadence !== undefined && ![7, 14, 21, 30, 60].includes(input.cadence)) return 'How often is every 7, 14, 21, 30 or 60 days';
+  if (input.bday !== undefined && !validBday(input.bday)) return 'Give the birthday as a real date';
+  if (input.since !== undefined && !validSince(input.since)) return 'Give when you got together as a month';
+  if (input.email !== undefined && !validEmail(input.email)) return 'That email doesn’t look right';
+  const fields: Record<string, unknown> = { circle: input.circle, ...(input.relation !== undefined ? { relation: input.relation.trim() } : {}),
+    ...(input.cadence ? { cadence: input.cadence } : {}), ...(input.since ? { since: input.since } : {}), ...(input.circle === 'Romantic' ? { romantic: true } : {}) };
+  const email = input.email ? normalizeEmail(input.email) : '';
+  const { notes, paths } = await peopleNotes(vault);
+  const same = notes.find(n => n.fm.type === 'person' && typeof n.fm.name === 'string' && n.fm.name.trim().toLowerCase() === name.toLowerCase());
+  if (same) {
+    const handles = [...new Set([...arr(same.fm.handles), ...(email ? [email] : [])])];
+    const note = await vault.write(same.path, { ...same.fm, ...fields, handles, ...(input.bday && !same.fm.contactId ? { bday: input.bday } : {}) } as never, same.body);
+    return { record: personRecord(note), created: false };
+  }
+  const taken = new Set(paths.map(p => p.toLowerCase()));
+  let rel = `People/${safeName(name)}.md`;
+  for (let i = 2; taken.has(rel.toLowerCase()); i++) rel = `People/${safeName(name)} ${i}.md`;
+  const note = await vault.write(rel, { id: `person-${randomUUID()}`, type: 'person', name, cadence: CADENCE[input.circle] ?? 30, ...fields,
+    bday: input.bday ?? null, groups: [], handles: email ? [email] : [], bring: [], log: [], updates: [], line: '', inContacts: false,
+    sensitivity: 'local', source: { kind: 'user', ref: rel } } as never, '');
+  return { record: personRecord(note), created: true };
 }
 
 const words = (s: string) => s.toLowerCase().split(/\s+/).filter(Boolean);

@@ -213,7 +213,7 @@ test('people mapper fills the Person wire shape from a sparse note', () => {
     lastContact: { at: '2026-10-20T11:00:00.000Z', via: 'calendar' } } }) as any; // 20 Oct from UTC-11 to UTC+12
   assert.equal(r.last, '2026-10-20', 'local YYYY-MM-DD');
   assert.deepEqual({ ...r, last: undefined }, { id: 'p1', name: 'jo', ini: 'J', circle: 'Friendship', groups: [], verb: 'saw', line: '',
-    last: undefined, lastWhat: 'Hangout', cadence: 30, bday: null, bring: [], updates: [], log: [], romantic: false, inContacts: true,
+    last: undefined, lastWhat: 'Hangout', cadence: 30, bday: null, bring: [], updates: [], log: [], romantic: false, inContacts: true, relation: '', since: null,
     createdAt: 'c', updatedAt: 'u', provenance: { kind: 'service', ref: 'People/x.md' } });
   const e = COLLECTIONS.people.toRecord({ path: 'People/y.md', body: '', fm: { id: 'p2', name: '\u{1F600}x zed' } }) as any;
   assert.equal(e.ini, '\u{1F600}Z', 'initials take whole code points');

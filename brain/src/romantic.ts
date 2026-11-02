@@ -18,17 +18,22 @@ export function together(since: string, today: string): string {
   return [y && count(y, 'year'), m && count(m, 'month')].filter(Boolean).join(' and ');
 }
 
-export async function romanticView(vault: Vault, today: string) {
-  const alex = (await peopleNotes(vault)).notes.find(n => n.fm.type === 'person' && n.fm.romantic === true);
-  const items: Item[] = (await vault.list('Pillars/Romantic')).map(n => ({
+// Every partner (a person with romantic: true), and one partner's page: notes in Pillars/Romantic belong to every
+// partner unless they name one with `partner: <person id>`.
+export async function romanticView(vault: Vault, today: string, personId?: string) {
+  const partners = (await peopleNotes(vault)).notes.filter(n => n.fm.type === 'person' && n.fm.romantic === true)
+    .map(n => ({ id: String(n.fm.id), name: String(n.fm.name), since: typeof n.fm.since === 'string' ? n.fm.since : null, relation: typeof n.fm.relation === 'string' ? n.fm.relation : '' }));
+  const person = personId ? partners.find(p => p.id === personId) ?? null : partners[0] ?? null;
+  const items: Item[] = (await vault.list('Pillars/Romantic')).filter(n => typeof n.fm.partner !== 'string' || n.fm.partner === person?.id).map(n => ({
     id: n.fm.id, title: String(n.fm.title ?? n.path.split('/').pop()!.replace(/\.md$/, '')), kind: String(n.fm.kind),
     ...(typeof n.fm.date === 'string' ? { date: n.fm.date } : {}),
   }));
   const until = plusDays(today, 30);
   const undated = (kind: string) => items.filter(i => !i.date && i.kind === kind);
-  const since = typeof alex?.fm.since === 'string' ? alex.fm.since : null;
+  const since = person?.since ?? null;
   return {
-    person: alex ? { id: alex.fm.id, name: String(alex.fm.name) } : null,
+    partners,
+    person: person ? { id: person.id, name: person.name, relation: person.relation } : null,
     since,
     together: since ? together(since, today) : '',
     upcoming: items.filter(i => i.date && i.date >= today && i.date <= until).sort((a, b) => a.date!.localeCompare(b.date!)),
@@ -36,4 +41,4 @@ export async function romanticView(vault: Vault, today: string) {
   };
 }
 
-export const createRomantic = (vault: Vault, now = Date.now) => ({ view: () => romanticView(vault, localDate(new Date(now()))) });
+export const createRomantic = (vault: Vault, now = Date.now) => ({ view: (personId?: string) => romanticView(vault, localDate(new Date(now())), personId) });

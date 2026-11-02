@@ -120,3 +120,29 @@ test("attach from another folder uses the session's folder for the header, ! com
   assert.equal(p.cwd, a);
   assert.deepEqual(await p.files('only'), ['only-in-a.txt']);
 });
+
+test('a subagent shows as one task line, and its own steps sit indented under it with its role', async t => {
+  const events = [
+    { seq: 1, turnId: 't', t: 'user', v: 'review the form' },
+    { seq: 2, turnId: 't', t: 'tool_call', id: 'k', name: 'task', input: { role: 'reviewer', prompt: 'Review src/Form.tsx for bugs' }, risk: 'read' },
+    { seq: 3, turnId: 't', t: 'tool_call', id: 'c1', name: 'read_file', input: { path: 'src/Form.tsx' }, risk: 'read', sub: 'reviewer' },
+    { seq: 4, turnId: 't', t: 'tool_result', id: 'c1', ok: true, summary: '40 lines', sub: 'reviewer' },
+    { seq: 5, turnId: 't', t: 'tool_result', id: 'k', ok: true, summary: 'Two bugs found' },
+  ];
+  const r = app(t, fakeApi(events).api, { plain: true }); await until(rendered(r, 'src/Form.tsx'), 'the child step');
+  const lines = r.lastFrame()!.split('\n');
+  const task = lines.find((l: string) => /task\s+reviewer/.test(l)), step = lines.find((l: string) => l.includes('src/Form.tsx') && !/task/.test(l));
+  assert.ok(task, 'task line names the role'); assert.ok(step);
+  assert.ok(step!.indexOf('read') > task!.indexOf('task'), 'the child step is indented under the task');
+  assert.match(step!, /reviewer/);
+});
+
+test('an outward action shows that it is waiting for approval in Helios, not a terminal prompt', async t => {
+  const events = [
+    { seq: 1, turnId: 't', t: 'user', v: 'post the update' },
+    { seq: 2, turnId: 't', t: 'tool_call', id: 'm', name: 'mcp__slack__send_message', input: { text: 'hi' }, risk: 'exec' },
+    { seq: 3, turnId: 't', t: 'approval', id: 'a1', action: 'send', detail: 'mcp__slack__send_message {"text":"hi"}' },
+  ];
+  const r = app(t, fakeApi(events).api, { plain: true }); await until(rendered(r, 'Waiting for your approval in Helios'), 'the waiting line');
+  assert.match(r.lastFrame()!, /Waiting for your approval in Helios: send/); assert.ok(!r.lastFrame()!.includes('n  deny'));
+});

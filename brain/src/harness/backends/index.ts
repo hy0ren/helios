@@ -2,19 +2,24 @@ import { route, type Target } from '../../router.ts';
 import { runClaude } from '../../cli/claude.ts';
 import { runCodex } from '../../cli/codex.ts';
 import type { Caps } from '../../caps.ts';
+import { DEFAULT_CHOICES, type ModelChoices } from '../../models.ts';
+import { teamPrompt, type Teams } from '../teams.ts';
+import type { Skills } from '../skills.ts';
 import type { Tool } from '../tools/index.ts';
 import type { Backend, HarnessConfig, HarnessContext, HarnessEvent } from '../session.ts';
 import { localHistory, localTurn, type LocalMessage } from './local.ts';
 import { cloudTurn, CapHit, SensitivityRaised, type Provider } from './cloud.ts';
 
 export interface BackendOptions {
-  models: { url(role: 'general' | 'coder'): string | null };
+  models: { url(role: 'general' | 'coder'): string | null; choices?(): Promise<ModelChoices> };
   caps: Pick<Caps, 'capped' | 'hit'>;
   tools: Tool[];
   internet: () => Promise<boolean>;
   claude?: Provider; codex?: Provider;
   // Task 7 hook: classified project memory and @context, never tool authority.
   context?: (config: Readonly<HarnessConfig>, ctx: HarnessContext, text: string) => Promise<string>;
+  teams?: Pick<Teams, 'get'>;
+  skills?: Pick<Skills, 'list'>;
 }
 const LOCAL = { reason: 'stays on the Studio' };
 const CONTINUE = 'Continue this turn from the tool results above; don’t redo steps that already ran.';
@@ -39,7 +44,7 @@ How to work:
 
 export function createBackendFactory(o: BackendOptions) {
   const providers: Record<'claude' | 'codex', Provider> = {
-    claude: o.claude ?? (opts => runClaude({ ...opts, model: 'sonnet' })),
+    claude: o.claude ?? runClaude,
     codex: o.codex ?? runCodex,
   };
   return (config: Readonly<HarnessConfig>): Backend => {
@@ -48,10 +53,19 @@ export function createBackendFactory(o: BackendOptions) {
       async *turn(_history, text, ctx): AsyncIterable<HarnessEvent> {
         const signal = AbortSignal.any([ctx.signal, controller.signal]);
         const scoped = { ...ctx, signal } as HarnessContext;
-        const system = instructions(config) + (o.context ? '\n\n' + await o.context(config, scoped, text) : '');
+        // A team session's orchestrator sees its members (Task 10).
+        const team = config.team && o.teams ? '\n\n' + teamPrompt(await o.teams.get(config.team)) : '';
+        // Skills: names and descriptions only; a body comes in through load_skill.
+        const listed = o.skills ? await o.skills.list().catch(() => []) : [];
+        const skills = listed.length ? `\n\nSkills (load one with load_skill when it fits the task):\n${listed.map(k => `- ${k.name}: ${k.description}`).join('\n')}` : '';
+        const system = instructions(config) + team + skills + (o.context ? '\n\n' + await o.context(config, scoped, text) : '');
         // done: this turn's cloud tool calls and results, so a local fallback continues from them instead of redoing them.
         const steps = { used: 0 }, done: LocalMessage[] = [];
-        const local = (role: 'general' | 'coder', extra: string[] = []) => localTurn(() => o.models.url(role) ?? o.models.url('general'), o.tools, [...localHistory(scoped, system, text), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
+        async function* local(role: 'general' | 'coder', extra: string[] = []): AsyncIterable<HarnessEvent> {
+          // An unloaded coder falls back to the general model; say so rather than switch silently.
+          if (role === 'coder' && !o.models.url('coder') && o.models.url('general')) yield { t: 'backend', target: 'local-general', reason: "Local coder isn't loaded; using Local general" };
+          yield* localTurn(() => o.models.url(role) ?? o.models.url('general'), o.tools, [...localHistory(scoped, system, text), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
+        }
         // Summary-level context never goes to a cloud harness turn; it stays local.
         const level = ctx.getSensitivity() === 'cloud' ? 'cloud' : 'local';
         const r = route({ kind: 'code', choice: config.backend, sensitivity: level, internet: await o.internet().catch(() => false), caps: o.caps });
@@ -59,7 +73,10 @@ export function createBackendFactory(o: BackendOptions) {
         let target: Target = r.target;
         yield { t: 'backend', target, reason: r.reason };
         if (target === 'claude' || target === 'codex') {
-          try { yield* cloudTurn(providers[target], o.tools, system, scoped, text, steps, done); return; }
+          // Daniel's saved model for this provider and the session's effort, read at the start of each turn.
+          const chosen = await o.models.choices?.() ?? DEFAULT_CHOICES, model = target === 'claude' ? chosen.claude : chosen.codex || undefined, cloud = providers[target];
+          const provider: Provider = opts => cloud({ ...opts, ...(model ? { model } : {}), effort: config.effort ?? 'medium' });
+          try { yield* cloudTurn(provider, o.tools, system, scoped, text, steps, done); return; }
           catch (e) {
             if (e instanceof SensitivityRaised) {
               yield { t: 'backend', target: 'local-general', ...LOCAL };

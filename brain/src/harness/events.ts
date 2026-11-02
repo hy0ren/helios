@@ -5,6 +5,7 @@ export type HarnessEvent =
   | { t: 'permission'; id: string; name: string; input: unknown; reason: string }
   | { t: 'status'; state: 'thinking' | 'running' | 'waiting' | 'idle' }
   | { t: 'backend'; target: string; reason: string }
+  | { t: 'approval'; id: string; action: string; detail: string }   // an outward action waiting for Daniel in Helios
   | { t: 'error'; message: string }
   | { t: 'done'; outcome?: Outcome; deniedTools?: string[] };
 // Service-owned turn result; a backend's own done never decides it.

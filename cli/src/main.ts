@@ -3,6 +3,7 @@ import { brain, BrainUnavailable } from './brain.ts';
 import { sessions } from './session.ts';
 import { runPrint, readStdin } from './print.ts';
 import { choiceFor } from './commands.ts';
+import { startBackground, listJobs, followJob } from './jobs.ts';
 import { MODES } from './tui/theme.ts';
 
 const value = (args: string[], flag: string) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
@@ -41,6 +42,28 @@ async function main(args: string[]): Promise<void> {
       if (!done) throw new Error('Helios reply ended before completion');
       process.stdout.write('\n');
     } finally { process.removeListener('SIGINT', abort); process.removeListener('SIGTERM', abort); }
+    return;
+  }
+  // helios run --team <name> "<task>": one-shot like -p, with a team leading on its orchestrator model.
+  if (args[0] === 'run') {
+    const team = value(args, '--team'), task = args.filter((a, i) => i > 0 && !a.startsWith('--') && !['--team', '--model', '--mode', '--output'].includes(args[i - 1])).join(' ');
+    if (!team || !task.trim()) throw new Error('Usage: helios run [--bg] --team <name> "<task>" [--mode <mode>] [--model <name>] [--output text|json|stream-json]');
+    // --bg: a background team run as an agent user in its own workspace (Task 12); this folder is never touched.
+    if (args.includes('--bg')) { console.log(await startBackground(brain, { team, task, cwd: await realpath(process.cwd()) })); return; }
+    const runMode = value(args, '--mode') ?? 'default', output = value(args, '--output') ?? 'text';
+    if (!(MODES as readonly string[]).includes(runMode)) throw new Error(`--mode must be one of: ${MODES.join(', ')}`);
+    if (!['text', 'json', 'stream-json'].includes(output)) throw new Error('--output must be text, json or stream-json');
+    const api = sessions(), found = (await api.teams()).find(t => t.name === team);
+    if (found && 'error' in found) throw new Error(found.error);
+    const controller = new AbortController(); process.once('SIGINT', () => controller.abort());
+    process.exitCode = await runPrint(api, { task, cwd: await realpath(process.cwd()), mode: runMode, team, backend: choice(value(args, '--model'), found?.orchestrator.model ?? 'Auto'), output: output as any },
+      { out: s => process.stdout.write(s), err: s => process.stderr.write(s) }, controller.signal);
+    return;
+  }
+  if (args[0] === 'jobs' && args.length === 1) { console.log(await listJobs(brain)); return; }
+  if (args[0] === 'attach' && /^job-/.test(args[1] ?? '') && args.length === 2) {
+    const controller = new AbortController(); process.once('SIGINT', () => controller.abort());
+    process.exitCode = await followJob(brain, args[1], line => console.log(line), { signal: controller.signal });
     return;
   }
   const mode = value(args, '--mode') ?? 'default';

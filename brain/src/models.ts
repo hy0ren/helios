@@ -1,4 +1,5 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { realpath, stat } from 'node:fs/promises';
 import { freemem, homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -13,12 +14,21 @@ export interface Model {
 }
 export interface ModelStatus {
   id: string; name: string; role: 'general' | 'coder'; loaded: boolean; port: number; memGB: number; sizeGB: number;
+  state: 'ready' | 'downloading' | 'failed'; error?: string;
 }
 export const DEFAULT_MODELS: Model[] = [
   { id: 'local-general', name: 'Helios General', role: 'general', repo: 'huihui-ai/Huihui-Qwen3.5-122B-A10B-abliterated-GGUF', file: 'Q4_K-GGUF/Q4_K-GGUF-00001-of-00008.gguf', sizeGB: 74.208240960, ctx: 32768, port: 4111, offlineDefaultFor: ['chat', 'summarize'], revision: '5d378336d96a1e40b5458b566bb5556ab44b64c2' },
   { id: 'local-coder', name: 'Helios Coder', role: 'coder', repo: 'unsloth/Qwen3-Coder-Next-GGUF', file: 'Qwen3-Coder-Next-Q4_K_M.gguf', sizeGB: 48.528320544, ctx: 32768, port: 4112, offlineDefaultFor: ['code'], revision: 'ce09c67b53bc8739eef83fe67b2f5d293c270632' },
 ];
-interface Options { modelsDir?: string; executable?: string; freeMemory?: () => number; timeoutMs?: number }
+// Daniel's chosen model per provider and per local role (System/Models.md `choices`). Claude: an alias or full name;
+// Codex: '' for its own default, or a model name; general/coder: a registry id with that role.
+export interface ModelChoices { claude: string; codex: string; general: string; coder: string }
+export const DEFAULT_CHOICES: ModelChoices = { claude: 'sonnet', codex: '', general: 'local-general', coder: 'local-coder' };
+const NAME = /^[A-Za-z0-9][\w.:-]{0,79}$/;
+interface Options {
+  // Adding models (Task 15): Hugging Face lookups, whether `hf` is installed, and the download itself; tests inject all three.
+  fetch?: typeof fetch; hasHf?: () => boolean; download?: (repo: string, file: string, revision: string) => Promise<void>;
+  modelsDir?: string; executable?: string; freeMemory?: () => number; timeoutMs?: number }
 interface Running { child: ChildProcess; loaded: boolean; stopping: boolean; exited: Promise<void>; error?: Error }
 
 // macOS counts reclaimable cache as used, so os.freemem() alone refuses loads that would fit.
@@ -31,6 +41,20 @@ export function availableMemory(): number {
   if (process.platform !== 'darwin') return freemem();
   try { return parseVmStat(execFileSync('/usr/bin/vm_stat', { encoding: 'utf8' })) ?? freemem(); } catch { return freemem(); }
 }
+
+// A split model is named <prefix>-00001-of-0000N.gguf; every shard has to be present.
+function shardNames(first: string): string[] {
+  const split = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/.exec(first);
+  if (split && (Number(split[2]) < 1 || Number(split[2]) > Number(split[3]) || Number(split[3]) > 1024)) throw new Error('Invalid model shard count');
+  return split ? Array.from({ length: Number(split[3]) }, (_, i) => `${split[1]}-${String(i + 1).padStart(5, '0')}-of-${split[3]}.gguf`) : [first];
+}
+const DOWNLOAD = fileURLToPath(new URL('../../tools/models/download.sh', import.meta.url));
+const hasHf = () => spawnSync('/bin/sh', ['-c', 'command -v hf'], { stdio: 'ignore' }).status === 0;
+const downloader = (modelsDir: string) => (repo: string, file: string, revision: string) => new Promise<void>((ok, bad) => {
+  const child = spawn('bash', [DOWNLOAD, repo, file, revision], { env: { ...process.env, HELIOS_MODELS_DIR: modelsDir }, stdio: ['ignore', 'ignore', 'pipe'] });
+  let err = ''; child.stderr.on('data', d => { if (err.length < 4096) err += d; });
+  child.on('error', bad); child.on('close', code => (code === 0 ? ok() : bad(new Error(err.trim() || `Download exited ${code}`))));
+});
 
 function validate(models: unknown): asserts models is Model[] {
   if (!Array.isArray(models)) throw new Error('Invalid model registry');
@@ -47,27 +71,91 @@ function validate(models: unknown): asserts models is Model[] {
 }
 
 export class ModelManager {
-  #models: Model[]; #log: EventLog; #options: Options;
-  #running = new Map<string, Running>(); #queue: Promise<unknown> = Promise.resolve(); #closed = false;
-  private constructor(models: Model[], log: EventLog, options: Options) { this.#models = models; this.#log = log; this.#options = options; }
+  #models: Model[]; #log: EventLog; #options: Options; #vault: Vault; #choices: ModelChoices; #codexUsed: string[];
+  #downloads = new Map<string, { state: 'downloading' | 'failed'; error?: string }>();
+  #running = new Map<string, Running>(); #queue: Promise<unknown> = Promise.resolve(); #writes: Promise<unknown> = Promise.resolve(); #closed = false;
+  private constructor(models: Model[], log: EventLog, options: Options, vault: Vault, choices: ModelChoices, codexUsed: string[]) {
+    this.#models = models; this.#log = log; this.#options = options; this.#vault = vault; this.#choices = choices; this.#codexUsed = codexUsed;
+  }
 
   static async create(vault: Vault, log: EventLog, options: Options = {}): Promise<ModelManager> {
-    let models: unknown;
-    try { models = (await vault.read('System/Models.md')).fm.models; }
+    let models: unknown, fm: Record<string, any> = {};
+    try { fm = (await vault.read('System/Models.md')).fm; models = fm.models; }
     catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
       models = structuredClone(DEFAULT_MODELS);
       await vault.write('System/Models.md', { id: 'models', type: 'models', source: { kind: 'service', ref: 'helios:models' }, sensitivity: 'local', models }, '# Local models\n');
     }
     validate(models);
-    return new ModelManager(models, log, options);
+    const saved = fm.choices && typeof fm.choices === 'object' ? fm.choices : {};
+    const choices = Object.fromEntries(Object.entries(DEFAULT_CHOICES).map(([k, v]) => [k, typeof saved[k] === 'string' ? saved[k] : v])) as unknown as ModelChoices;
+    const used = Array.isArray(fm.codexUsed) ? fm.codexUsed.filter((n: unknown): n is string => typeof n === 'string' && NAME.test(n)).slice(0, 20) : [];
+    return new ModelManager(models, log, options, vault, choices, used);
+  }
+
+  // Daniel adds a model from chat: the commit is pinned now, shard sizes come from Hugging Face, and the weights download
+  // in the background; it can't load until they're in. Returns its status, or a reason for Daniel.
+  async add(input: { repo: string; file: string; name: string; role: 'general' | 'coder' }): Promise<ModelStatus | string> {
+    const { repo, file, name, role } = input ?? ({} as never);
+    if (typeof name !== 'string' || !name.trim() || name.length > 80 || !['general', 'coder'].includes(role)) return 'Give the model a name and a role (general or coder)';
+    try { validate([{ id: 'new', name, role, repo, file, sizeGB: 1, ctx: 1, port: 1024, offlineDefaultFor: [] }]); shardNames(file); }
+    catch { return 'Use a Hugging Face repo like owner/name and a .gguf file in it'; }
+    if (!(this.#options.hasHf ?? hasHf)()) return 'Install the Hugging Face CLI (hf) first';
+    const get = (url: string) => (this.#options.fetch ?? fetch)(url, { redirect: 'error', signal: AbortSignal.timeout(15_000) }).then(r => (r.ok ? r.json() : null), () => null);
+    const info = await get(`https://huggingface.co/api/models/${repo}`);
+    if (typeof info?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(info.sha)) return `Hugging Face has no model ${repo}`;
+    const tree = await get(`https://huggingface.co/api/models/${repo}/tree/${info.sha}?recursive=true`);
+    const sizes = new Map<string, number>((Array.isArray(tree) ? tree : []).filter((f: any) => f?.type === 'file' && typeof f.path === 'string').map((f: any) => [f.path, Number(f.lfs?.size ?? f.size)]));
+    const shards = shardNames(file);
+    if (shards.some(f => !Number.isFinite(sizes.get(f)))) return `${file} isn't in ${repo}`;
+    const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'model';
+    let id = `local-${slug}`; for (let i = 2; this.#models.some(m => m.id === id); i++) id = `local-${slug}-${i}`;
+    let port = 4113; while (this.#models.some(m => m.port === port)) port++;
+    const m: Model = { id, name: name.trim(), role, repo, file, revision: info.sha, sizeGB: Math.round(shards.reduce((s, f) => s + sizes.get(f)!, 0) / 1e6) / 1e3, ctx: 32768, port, offlineDefaultFor: [] };
+    validate([...this.#models, m]);
+    this.#models.push(m); this.#downloads.set(id, { state: 'downloading' }); await this.#save();
+    await this.#log.append({ type: 'system', title: `Downloading ${m.name}`, detail: `${repo} (${m.sizeGB} GB)` });
+    void (this.#options.download ?? downloader(this.#options.modelsDir ?? join(homedir(), 'Helios/Models')))(repo, file, info.sha).then(
+      () => this.#log.append({ type: 'system', title: `${m.name} downloaded` }).catch(() => {}).then(() => { this.#downloads.delete(id); }),
+      e => { const error = String((e as Error).message).split('\n')[0].slice(0, 200);
+        return this.#log.append({ type: 'warn', title: `${m.name} didn't download`, detail: error }).catch(() => {}).then(() => { this.#downloads.set(id, { state: 'failed', error }); }); });
+    return this.status().find(x => x.id === id)!;
+  }
+
+  async choices(): Promise<ModelChoices> { return { ...this.#choices }; }
+  codexUsed(): string[] { return [...this.#codexUsed]; }
+  // Saves Daniel's choice; a local model chosen for a role starts loading if it isn't already.
+  async choose(patch: Partial<ModelChoices>): Promise<ModelChoices | 'invalid'> {
+    const role = (id: unknown, r: string) => typeof id === 'string' && this.#models.some(m => m.id === id && m.role === r);
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).some(k => !(k in DEFAULT_CHOICES))
+      || ('claude' in patch && !(typeof patch.claude === 'string' && NAME.test(patch.claude)))
+      || ('codex' in patch && !(patch.codex === '' || (typeof patch.codex === 'string' && NAME.test(patch.codex))))
+      || ('general' in patch && !role(patch.general, 'general')) || ('coder' in patch && !role(patch.coder, 'coder'))) return 'invalid';
+    this.#choices = { ...this.#choices, ...patch };
+    if (patch.codex) this.#codexUsed = [patch.codex, ...this.#codexUsed.filter(n => n !== patch.codex)].slice(0, 20);
+    await this.#save();
+    for (const id of [patch.general, patch.coder]) if (id && !this.#running.has(id))
+      void this.load(id).catch(e => this.#log.append({ type: 'warn', title: `${this.#model(id).name} unavailable`, detail: (e as Error).message }).catch(() => {}));
+    return this.choices();
+  }
+  // One writer for System/Models.md: the registry, the choices and the Codex names used.
+  #save(): Promise<void> {
+    const next = this.#writes.then(async () => {
+      const prev = await this.#vault.read('System/Models.md').catch(() => null);
+      await this.#vault.write('System/Models.md', { id: 'models', type: 'models', source: { kind: 'service', ref: 'helios:models' }, sensitivity: 'local', ...prev?.fm,
+        models: this.#models, choices: this.#choices, codexUsed: this.#codexUsed } as never, prev?.body ?? '# Local models\n');
+    });
+    this.#writes = next.catch(() => {}); return next;
   }
 
   status(): ModelStatus[] {
-    return this.#models.map(({ id, name, role, port, sizeGB }) => ({ id, name, role, loaded: this.#running.get(id)?.loaded ?? false, port, sizeGB, memGB: this.#running.has(id) ? sizeGB * 1.1 : 0 }));
+    return this.#models.map(({ id, name, role, port, sizeGB }) => {
+      const d = this.#downloads.get(id);
+      return { id, name, role, loaded: this.#running.get(id)?.loaded ?? false, port, sizeGB, memGB: this.#running.has(id) ? sizeGB * 1.1 : 0, state: d?.state ?? 'ready', ...(d?.error ? { error: d.error } : {}) };
+    });
   }
   url(role: 'general' | 'coder'): string | null {
-    const m = this.status().find(m => m.role === role && m.loaded);
+    const loaded = this.status().filter(m => m.role === role && m.loaded), m = loaded.find(m => m.id === this.#choices[role]) ?? loaded[0];
     return m ? `http://127.0.0.1:${m.port}` : null;
   }
   #model(id: string): Model { const m = this.#models.find(m => m.id === id); if (!m) throw new Error(`Unknown model: ${id}`); return m; }
@@ -76,10 +164,7 @@ export class ModelManager {
   }
   async #files(m: Model): Promise<string> {
     const root = await realpath(this.#options.modelsDir ?? join(homedir(), 'Helios/Models'));
-    const first = resolve(root, m.repo, m.file);
-    const split = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/.exec(first);
-    if (split && (Number(split[2]) < 1 || Number(split[2]) > Number(split[3]) || Number(split[3]) > 1024)) throw new Error('Invalid model shard count');
-    const files = split ? Array.from({ length: Number(split[3]) }, (_, i) => `${split[1]}-${String(i + 1).padStart(5, '0')}-of-${split[3]}.gguf`) : [first];
+    const first = resolve(root, m.repo, m.file), files = shardNames(first);
     for (const f of files) {
       const actual = await realpath(f);
       if (!actual.startsWith(root + sep) || !(await stat(actual)).isFile()) throw new Error('Invalid model file path');
@@ -89,6 +174,8 @@ export class ModelManager {
   load(id: string): Promise<void> { return this.#serial(async () => {
     if (this.#closed) throw new Error('Model manager closed');
     const m = this.#model(id); if (this.#running.get(id)?.loaded) return;
+    const d = this.#downloads.get(id);
+    if (d) throw new Error(d.state === 'downloading' ? `${m.name}: Still downloading` : `${m.name}: download failed (${d.error})`);
     const file = await this.#files(m);
     // Serialize loads so two processes cannot both reserve the same free memory snapshot.
     const needs = m.sizeGB * 1.1, free = (this.#options.freeMemory ?? availableMemory)() / 1e9;

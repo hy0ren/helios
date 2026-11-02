@@ -52,11 +52,75 @@ test('a repeated event from replay and live stream is delivered once', async () 
 
 test('/model takes short names, reports the current model, and updates the strip at once', async () => {
   const patches: any[] = []; let configured: any;
-  const api = { config: async (_id: string, p: any) => { patches.push(p); return { backend: p.backend, mode: 'default' }; }, get: async () => ({ backend: 'Claude', state: 'running' }) };
+  const api = { config: async (_id: string, p: any) => { patches.push(p); return { backend: p.backend, mode: 'default' }; }, get: async () => ({ backend: 'Claude', state: 'running' }),
+    choices: async () => ({ choices: { claude: 'sonnet', codex: '', general: 'local-general', coder: 'local-coder' }, claude: [], codex: [], local: [] }) };
   const { c, said } = context(api); c.configured = s => { configured = s; };
   await runCommand('/model codex', c); assert.deepEqual(patches.at(-1), { backend: 'Codex' }); assert.equal(configured.backend, 'Codex'); assert.match(said.at(-1)![0], /Codex, from the next turn/);
   await runCommand('/model local', c); assert.deepEqual(patches.at(-1), { backend: 'Local coder' });
   await runCommand('/model Local General', c); assert.deepEqual(patches.at(-1), { backend: 'Local general' });
-  await runCommand('/model', c); assert.match(said.at(-1)![0], /^Model: Claude\. Switch with/);
+  await runCommand('/model', c); assert.match(said.at(-1)![0], /^Model: Claude\nClaude: sonnet/);
   await runCommand('/model gpt-9000', c); assert.equal(said.at(-1)![1], 'error'); assert.equal(patches.length, 3);
+});
+
+test('/model names the model each provider uses, and /model claude haiku saves it and switches', async () => {
+  let choices = { claude: 'sonnet', codex: '', general: 'local-general', coder: 'local-coder' }, backend = 'Auto';
+  const local = [{ id: 'local-general', name: 'Helios General', role: 'general', loaded: true }, { id: 'qwen-small', name: 'Qwen small', role: 'coder', loaded: false }];
+  const api = { get: async () => ({ backend, state: 'idle' }), config: async (_: string, p: any) => { backend = p.backend ?? backend; return { backend }; },
+    choices: async () => ({ choices, claude: ['opus', 'sonnet', 'haiku'], codex: [], local }),
+    choose: async (p: any) => { choices = { ...choices, ...p }; return { choices, claude: [], codex: [], local }; } };
+  const { c, said } = context(api);
+  await runCommand('/model', c); assert.match(said.at(-1)![0], /Claude: sonnet[\s\S]*Codex: Codex default[\s\S]*Local general: Helios General/);
+  await runCommand('/model claude haiku', c); assert.equal(choices.claude, 'haiku'); assert.equal(backend, 'Claude'); assert.match(said.at(-1)![0], /Claude \(haiku\)/);
+  await runCommand('/model codex gpt-5.5-codex', c); assert.equal(choices.codex, 'gpt-5.5-codex'); assert.equal(backend, 'Codex');
+  await runCommand('/model local qwen-small', c); assert.equal(choices.coder, 'qwen-small'); assert.equal(backend, 'Local coder');
+  await runCommand('/model local nope', c); assert.equal(said.at(-1)![1], 'error');
+  await runCommand('/model claude', c); assert.equal(backend, 'Claude'); assert.equal(choices.claude, 'haiku', 'no name: the saved one stays');
+});
+
+test('/effort sets the session effort; anything else is refused', async () => {
+  let effort = 'medium';
+  const { c, said } = context({ config: async (_: string, p: any) => { effort = p.effort; return { effort }; } });
+  await runCommand('/effort high', c); assert.equal(effort, 'high'); assert.match(said.at(-1)![0], /Effort: high/);
+  await runCommand('/effort max', c); assert.equal(said.at(-1)![1], 'error'); assert.equal(effort, 'high');
+});
+
+test('/model add sends the repo, file, role and name, and shows the brain’s reason when it can’t', async () => {
+  const bodies: any[] = [];
+  const { c, said } = context({ addModel: async (b: any) => { bodies.push(b); if (b.file === 'missing.gguf') throw new Error("missing.gguf isn't in owner/x"); return { ...b, id: 'local-small', state: 'downloading' }; } });
+  await runCommand('/model add owner/small-GGUF small.gguf coder Small coder', c);
+  assert.deepEqual(bodies[0], { repo: 'owner/small-GGUF', file: 'small.gguf', role: 'coder', name: 'Small coder' });
+  assert.match(said.at(-1)![0], /Downloading Small coder.*\/model local local-small/);
+  await runCommand('/model add owner/x missing.gguf general', c); assert.deepEqual(said.at(-1), ["missing.gguf isn't in owner/x", 'error']);
+  assert.equal(bodies[1].name, 'missing', 'no name: the file name without .gguf');
+  await runCommand('/model add owner/x', c); assert.equal(said.at(-1)![1], 'error'); assert.equal(bodies.length, 2);
+});
+
+test('/team lists teams; /team <name> uses one with its orchestrator model; /team off stops', async () => {
+  const patches: any[] = [];
+  const list = [{ name: 'web-build', when: 'Building a website', orchestrator: { model: 'Claude' }, members: [{ role: 'builder' }, { role: 'tester' }] }, { name: 'broken', error: 'Team broken: deployer has no tool "deploy"' }];
+  const { c, said } = context({ teams: async () => list, config: async (_: string, p: any) => { patches.push(p); return { backend: p.backend ?? 'Claude', team: p.team || undefined }; }, get: async () => ({ backend: 'Claude', state: 'idle' }) });
+  await runCommand('/team', c); assert.match(said.at(-1)![0], /web-build: Building a website \(builder, tester\)[\s\S]*broken: Team broken: deployer has no tool/);
+  await runCommand('/team web-build', c); assert.deepEqual(patches.at(-1), { team: 'web-build', backend: 'Claude' }); assert.match(said.at(-1)![0], /Team: web-build/);
+  await runCommand('/team broken', c); assert.equal(said.at(-1)![1], 'error');
+  await runCommand('/team nope', c); assert.equal(said.at(-1)![1], 'error');
+  await runCommand('/team off', c); assert.deepEqual(patches.at(-1), { team: '' }); assert.equal(patches.length, 2);
+});
+
+test('/team propose shows the proposed team and why; /team set changes a member model before running', async () => {
+  const calls: any[] = [];
+  const team = { name: 'proposal', when: 'Building a website', orchestrator: { model: 'Claude' }, members: [{ role: 'builder', model: 'Local coder', tools: ['write_file'], review: 'full' }] };
+  const { c, said } = context({
+    propose: async (task: string, cwd: string) => { calls.push(['propose', task, cwd]); return { team, why: ['Code task: web-build fits', 'Codex is at its limit: tester moves to Local coder'] }; },
+    setTeamModel: async (name: string, who: string, model: string) => { calls.push(['set', name, who, model]); return { ...team, members: [{ ...team.members[0], model }] }; } });
+  await runCommand('/team propose add a booking form', c);
+  assert.deepEqual(calls[0], ['propose', 'add a booking form', '/w']);
+  assert.match(said.at(-1)![0], /Led by Claude[\s\S]*builder: Local coder[\s\S]*Code task: web-build fits[\s\S]*\/team proposal/);
+  await runCommand('/team set builder claude', c); assert.deepEqual(calls[1], ['set', 'proposal', 'builder', 'Claude']); assert.match(said.at(-1)![0], /builder: Claude/);
+  await runCommand('/team set builder gpt-9', c); assert.equal(said.at(-1)![1], 'error'); assert.equal(calls.length, 2);
+});
+
+test('/skill <name> asks the session to load and follow that skill', async () => {
+  const { c, said, sent } = context();
+  await runCommand('/skill release-notes', c); assert.match(sent[0], /load_skill[\s\S]*release-notes/);
+  await runCommand('/skill', c); assert.equal(said.at(-1)![1], 'error'); assert.equal(sent.length, 1);
 });

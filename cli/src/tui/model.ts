@@ -3,7 +3,7 @@ export interface WireEvent { seq: number; turnId: string; t: string; [k: string]
 export type Item =
   | { kind: 'you'; text: string }
   | { kind: 'helios'; text: string }
-  | { kind: 'tool'; id: string; name: string; input: any; ok?: boolean; summary?: string; diff?: string; started: number; ended?: number }
+  | { kind: 'tool'; id: string; name: string; input: any; ok?: boolean; summary?: string; diff?: string; started: number; ended?: number; sub?: string }
   | { kind: 'note'; text: string; tone: 'error' | 'info' };
 export interface Permission { id: string; name: string; input: any; reason: string }
 export interface View { items: Item[]; seq: number; state: string; permission: Permission | null; backend: string; backendSeq: number; reason: string; outcome?: string }
@@ -16,12 +16,15 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
   switch (e.t) {
     case 'user': v.items.push({ kind: 'you', text: e.v }); v.outcome = undefined; break;
     case 'text': if (last?.kind === 'helios') v.items[v.items.length - 1] = { ...last, text: last.text + e.v }; else v.items.push({ kind: 'helios', text: e.v }); break;
-    case 'tool_call': v.items.push({ kind: 'tool', id: e.id, name: e.name, input: e.input, started: now }); break;
+    // sub: the role of the subagent that ran this step; it renders under that subagent's task line.
+    case 'tool_call': v.items.push({ kind: 'tool', id: e.id, name: e.name, input: e.input, started: now, ...(typeof (e as any).sub === 'string' ? { sub: (e as any).sub } : {}) }); break;
     case 'tool_result': v.items = v.items.map(i => i.kind === 'tool' && i.id === e.id ? { ...i, ok: e.ok, summary: e.summary, diff: e.diff, ended: now } : i); break;
     case 'permission': v.permission = { id: e.id, name: e.name, input: e.input, reason: e.reason }; break;
     case 'permission_resolved': if (v.permission?.id === e.id) v.permission = null; break;
     case 'status': v.state = e.state; if (e.state === 'idle') v.permission = null; break;
     case 'backend': v.backend = e.target; v.backendSeq = e.seq; v.reason = e.reason; break;
+    // An outward action (send, publish, install) waits for Daniel in the app or on the phone; the terminal can't approve it.
+    case 'approval': v.items.push({ kind: 'note', text: `Waiting for your approval in Helios: ${e.action} (${String(e.detail).slice(0, 120)})`, tone: 'info' }); break;
     case 'error': v.items.push({ kind: 'note', text: e.message, tone: 'error' }); break;
     case 'done': v.outcome = e.outcome; break;
   }
@@ -38,6 +41,7 @@ export function toolLine(name: string, input: any): [string, string] {
     case 'glob': return ['find', s(input?.pattern)];
     case 'grep': return ['search', `"${s(input?.pattern)}"${input?.path ? ` in ${s(input.path)}` : ''}`];
     case 'bash': return ['run', s(input?.command)];
+    case 'task': return ['task', s(input?.role)];
     case 'knowledge_search': return ['library', s(input?.q)];
     case 'vault_search': return ['vault', s(input?.q)];
     default: return [name, JSON.stringify(input ?? {}).slice(0, 60)];

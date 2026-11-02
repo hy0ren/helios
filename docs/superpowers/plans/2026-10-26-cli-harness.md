@@ -157,6 +157,40 @@ All of the overview's Global constraints, plus:
 
 ## Part B: orchestration and teams (after Phase 5)
 
+> **Model choice (added Nov 2, Daniel).** Daniel picks the exact model for each provider, and adds local models, from the app's chat panel and from the CLI. Tasks 14 and 15 run first: subagents (Task 9) and teams (Task 10) name models with the same vocabulary.
+
+### Task 14: Model choice in the app chat and the CLI
+
+**Files:**
+- Create: `brain/src/model-prefs.ts`, `brain/test/model-prefs.test.ts`
+- Modify: `brain/src/models.ts` (`url(role)` serves the chosen model), `brain/src/cli/claude.ts` (`effort`), `brain/src/cli/codex.ts` (`model`, `effort`), `brain/src/chat.ts`, `brain/src/harness/backends/index.ts`, `brain/src/harness/session.ts` (session `effort`), `brain/src/server.ts`, `app/shell/30-panel.js`, `cli/src/commands.ts`
+
+**Interfaces:**
+- Produces:
+  - Saved choices in `System/Models.md` frontmatter `choices: {claude: string, codex: string, general: string, coder: string}`. Claude: an alias (`opus`, `sonnet`, `haiku`) or a full name `claude-…`. Codex: `''` (Codex's own default) or a model name. general/coder: a local model id from the registry with that role. Validated: `^[\w.:-]{1,80}$`; unknown local ids and wrong roles refused.
+  - `GET /api/model-choices` → `{choices, claude: ['opus','sonnet','haiku'], codex: [names used before], local: ModelStatus[]}`; `PATCH /api/model-choices` (session; socket for the CLI) merges and saves. Choosing a local model that isn't loaded loads it.
+  - Effort (Low, Medium, High) is per request in the app and per session in the CLI (`/effort`). It is passed through, never used to swap the model: Claude `--effort <low|medium|high>`, Codex `-c model_reasoning_effort="<…>"`, local models ignore it.
+  - Claude runs with `--model=<choice>`, Codex with `-m <choice>` when set. Chat and harness sessions both read the saved choice at the start of each turn.
+  - App: the panel's model menu shows each provider with its chosen model and a submenu to change it (Claude: the three aliases and "Other…"; Codex: "Codex default", names used before and "Other…"; Local: every registry model with its role and loaded state).
+  - CLI: `/model` shows backend and every choice; `/model claude opus`, `/model codex <name>`, `/model local <id>` switch the backend and save the choice; `/effort <low|medium|high>`.
+
+- [ ] **Step 1:** Tests: a saved `claude: opus` makes a chat and a harness turn spawn `claude --model=opus` with `--effort high` for High effort; Codex gets `-m` and the reasoning effort; `general: <id>` makes `url('general')` serve that model when loaded; a coder id for `general` and a name with spaces are refused; the CLI `/model claude haiku` saves the choice and switches the backend.
+- [ ] **Step 2–5:** FAIL → implement → PASS → **Stage.**
+
+### Task 15: Adding a local model from chat
+
+**Files:**
+- Modify: `brain/src/models.ts` (`add`, download status), `tools/models/download.sh` (optional pinned revision), `brain/src/server.ts`, `app/shell/30-panel.js`, `cli/src/commands.ts`
+- Create: `brain/test/models-add.test.ts`
+
+**Interfaces:**
+- Produces: `POST /api/models` `{repo, file, name, role}` (session; socket for the CLI). The brain asks Hugging Face (`https://huggingface.co/api/models/<repo>` for the commit, `/tree/<commit>` for shard sizes) and refuses a missing file. It appends `{id, name, role, repo, file, revision: <commit>, sizeGB: <sum of shards>, ctx: 32768, port: <next free from 4113>, offlineDefaultFor: []}` to the registry (validated as today) and starts `tools/models/download.sh <repo> <file> <commit>` in the background. `GET /api/models` adds `state: 'downloading'|'ready'|'failed'` and a failure line; the app and CLI show it. The weights are never loaded until the download finished.
+  - App: "Add a local model" in the Local submenu (repo, file, name, role). CLI: `/model add <repo> <file> <general|coder> [name]`.
+  - No `hf` on the Mac: the add fails before writing the registry, saying "Install the Hugging Face CLI (hf) first".
+
+- [ ] **Step 1:** Tests (fake Hugging Face and a fake download script): an added model lands in `System/Models.md` with the commit, summed shard size and a free port, its download runs with that commit, and it can't load until the download finishes; a repo with `..`, a non-gguf file or a file missing on Hugging Face is refused and nothing is written; a failed download shows `failed` with its first error line.
+- [ ] **Step 2–5:** FAIL → implement → PASS → **Stage.**
+
 ### Task 9: Subagents (`task` tool)
 
 **Files:**
@@ -193,14 +227,16 @@ All of the overview's Global constraints, plus:
 
 ### Task 12: Background team runs
 
+> **Design (Nov 2, Daniel chose it).** Needs Phase 5 Task 1 (`ops/agent-user.sh`). The project crosses into the agent's workspace as a tar of its tracked and untracked (not ignored) files, written to the job folder Daniel owns and agents can read, and unpacked there by the agent user, which commits it as the base. The result crosses back as a patch the brain reads from `git diff` run as the agent user; it lands in `<dataDir>/team-runs/<jobId>.patch` for Daniel to apply. Nothing is ever written into the original folder. Members run as their own jobs, started through a new Helios MCP tool, `delegate`.
+
 **Files:**
-- Modify: `brain/src/jobs/runner.ts` (a job can run a team), `cli/src/main.ts` (`helios run --bg`, `helios jobs`, `helios attach <job>`)
-- Create: `brain/test/team-jobs.test.ts`
+- Create: `brain/src/jobs/team-run.ts`, `brain/test/team-jobs.test.ts`
+- Modify: `brain/src/jobs/runner.ts` (run a given definition, as a given user, with a parent; capture the final answer; cancelling a job cancels its children), `brain/src/jobs/launch.ts`, `brain/src/agent-api.ts` + `brain/src/mcp/server.ts` (`delegate`), `brain/src/server.ts` (`POST /api/team-jobs`), `cli/src/main.ts` (`helios run --bg`, `helios jobs`, `helios attach <job>`)
 
 **Interfaces:**
-- Produces: `helios run --bg --team <name> "<task>"` creates a Phase 5 job: the orchestrator and members run as `helios-agent` in a workspace (the project is copied or worktree-checked-out there; results come back as a branch or a diff for Daniel to apply), permission prompts become "Needs you" approvals with phone push, and every step is in the Activity log. `helios jobs` lists them; `attach` follows one live.
+- Produces: `POST /api/team-jobs {team, task, cwd}` (session or socket) → `{jobId}`. The folder must be a git repository. A team whose models are all local runs as `helios-agent-local`, any other as `helios-agent`; a folder whose data is local-only refuses a team with Claude or Codex. The orchestrator is a job (its brief: the team prompt plus "hand work to members with delegate"); `delegate {role, prompt}` starts the member as a child job in the same workspace and returns its final answer. Permission prompts are the agents' usual approvals ("Needs you", phone push); every step is in the Activity log. When the orchestrator ends, the brain saves the patch and the finish notice says how to apply it. `helios run --bg --team <name> "<task>"` starts one; `helios jobs` lists jobs; `helios attach <job-id>` follows one until it ends.
 
-- [ ] **Step 1:** Tests: a `--bg` run creates a job owned by `helios-agent` and never touches the original folder; a permission inside it becomes a pending approval; cancelling the job kills every member process.
+- [ ] **Step 1:** Tests: a `--bg` run creates a job owned by `helios-agent` and never touches the original folder; a permission inside it becomes a pending approval; cancelling the job kills every member process; the finished run's patch is saved.
 - [ ] **Step 2–5:** FAIL → implement → PASS → **Stage.**
 
 ### Task 13: Skills, MCP servers and outward approvals in the CLI

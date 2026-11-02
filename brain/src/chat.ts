@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Vault, Sensitivity, Note } from './vault.ts';
 import type { Index } from './index-db.ts';
 import type { Caps } from './caps.ts';
-import type { ModelManager } from './models.ts';
+import { DEFAULT_CHOICES, type ModelManager } from './models.ts';
 import { route, sensitivityOf, type RouteRequest } from './router.ts';
 import { runClaude } from './cli/claude.ts';
 import { runCodex } from './cli/codex.ts';
@@ -20,7 +20,7 @@ export interface ChatRequest {
 export interface ChatEvent { event: 'meta' | 'text' | 'done' | 'error'; data: Record<string, unknown> }
 export interface ChatSource { lib: string; t: string; ref: string; s?: string }
 interface Dependencies {
-  dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'>; caps: Caps; models: Pick<ModelManager, 'url'>;
+  dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'>; caps: Caps; models: Pick<ModelManager, 'url'> & Partial<Pick<ModelManager, 'choices'>>;
   local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; internet?: () => Promise<boolean>;
   ground?: (text: string) => Promise<{ passages: ChatSource[]; block: string }>;
 }
@@ -99,11 +99,13 @@ export function createChatService(deps: Dependencies) {
       if (routing.summarizeFirst) prompt = await localText([{ role: 'system', content: 'Produce a privacy-preserving summary of this conversation and context for a cloud assistant. Remove private source details and identifiers; retain only the abstract request and necessary non-sensitive context.' }, { role: 'user', content: `${grounded.block}\n\n${prompt}` }], controller.signal);
       const system = (grounded.block ? grounded.block + '\n\n' : '') + 'You are Helios.' + (req.effort === 'High' ? '\n\nThink step by step.' : '');
       const cliPrompt = `${system}\n\n${prompt}`;
+      // Daniel's saved model per provider; effort is passed through, never a model swap.
+      const choices = await deps.models.choices?.() ?? DEFAULT_CHOICES, effort = req.effort.toLowerCase() as 'low' | 'medium' | 'high';
       const cwd = deps.dataDir ? join(deps.dataDir, 'chat-cwd', id) : await mkdtemp(join(tmpdir(), 'helios-chat-'));
       await mkdir(cwd, { recursive: true, mode: 0o700 });
       let output;
-      if (target === 'claude') output = (deps.claude ?? runClaude)({ prompt: cliPrompt, cwd, signal: controller.signal, model: { Low: 'haiku', Medium: 'sonnet', High: 'opus' }[req.effort] as 'haiku' | 'sonnet' | 'opus', ...(!routing.summarizeFirst && typeof (note.fm.sessions as any)?.claude === 'string' ? { resume: (note.fm.sessions as any).claude } : {}) });
-      else if (target === 'codex') output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal });
+      if (target === 'claude') output = (deps.claude ?? runClaude)({ prompt: cliPrompt, cwd, signal: controller.signal, model: choices.claude, effort, ...(!routing.summarizeFirst && typeof (note.fm.sessions as any)?.claude === 'string' ? { resume: (note.fm.sessions as any).claude } : {}) });
+      else if (target === 'codex') output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal, ...(choices.codex ? { model: choices.codex } : {}), effort });
       else {
         const url = deps.models.url(target === 'local-coder' ? 'coder' : 'general'); if (!url) throw new Error(NOT_LOADED);
         output = local(url, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: req.effort === 'High' ? 4096 : 2048 });

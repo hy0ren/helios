@@ -2,7 +2,11 @@ import { brain as defaultBrain, type createBrain } from './brain.ts';
 import type { WireEvent } from './tui/model.ts';
 
 export type Brain = ReturnType<typeof createBrain>;
-export interface SessionSummary { id: string; cwd: string; dirs: string[]; backend: string; mode: string; sensitivity: string; title: string; state: string; pendingPermissionId?: string; updatedAt?: string }
+export interface TeamDetail { name: string; when: string; orchestrator: { model: string }; members: { role: string; model: string; tools: string[]; review: string }[] }
+// A team the brain can use, or why it can't (a broken note).
+export type TeamSummary = { name: string; when: string; orchestrator: { model: string }; members: { role: string }[] } | { name: string; error: string };
+export interface SessionSummary { id: string; cwd: string; dirs: string[]; backend: string; mode: string; effort?: string; team?: string; sensitivity: string; title: string; state: string; pendingPermissionId?: string; updatedAt?: string }
+export interface ModelChoices { choices: { claude: string; codex: string; general: string; coder: string }; claude: string[]; codex: string[]; local: { id: string; name: string; role: 'general' | 'coder'; loaded: boolean }[] }
 const base = '/api/harness/sessions';
 
 // Thin client for the brain's harness sessions; all authority stays in the brain.
@@ -10,9 +14,16 @@ export function sessions(brain: Brain = defaultBrain) {
   return {
     list: (): Promise<SessionSummary[]> => brain.get(base),
     get: (id: string): Promise<SessionSummary> => brain.get(`${base}/${id}`),
-    create: (body: { cwd: string; backend: string; mode: string; dirs?: string[]; noninteractive?: boolean }): Promise<{ id: string }> => brain.post(base, body),
+    create: (body: { cwd: string; backend: string; mode: string; dirs?: string[]; team?: string; noninteractive?: boolean }): Promise<{ id: string }> => brain.post(base, body),
+    teams: (): Promise<TeamSummary[]> => brain.get('/api/harness/teams'),
+    propose: (task: string, cwd: string): Promise<{ team: TeamDetail; why: string[] }> => brain.post('/api/harness/teams/propose', { task, cwd }),
+    setTeamModel: (name: string, who: string, model: string): Promise<TeamDetail> => brain.post(`/api/harness/teams/${encodeURIComponent(name)}/model`, { who, model }),
     send: (id: string, text: string): Promise<{ turnId: string }> => brain.post(`${base}/${id}/messages`, { text }),
-    config: (id: string, patch: { backend?: string; mode?: string; dirs?: string[] }): Promise<SessionSummary> => brain.post(`${base}/${id}/config`, patch),
+    config: (id: string, patch: { backend?: string; mode?: string; dirs?: string[]; effort?: string; team?: string }): Promise<SessionSummary> => brain.post(`${base}/${id}/config`, patch),
+    // Daniel's saved model per provider, shared with the app's chat.
+    choices: (): Promise<ModelChoices> => brain.get('/api/model-choices'),
+    choose: (patch: Partial<ModelChoices['choices']>): Promise<ModelChoices> => brain.patch('/api/model-choices', patch),
+    addModel: (body: { repo: string; file: string; role: string; name: string }): Promise<{ id: string; name: string; state: string }> => brain.post('/api/models', body),
     interrupt: (id: string) => brain.post(`${base}/${id}/interrupt`, {}),
     permission: (id: string, pid: string, decision: 'allow' | 'always' | 'deny') => brain.post(`${base}/${id}/permissions/${encodeURIComponent(pid)}`, { decision }),
     async *events(id: string, after = 0, signal?: AbortSignal): AsyncIterable<WireEvent> {

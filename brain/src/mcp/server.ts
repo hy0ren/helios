@@ -26,5 +26,6 @@ export function createHeliosMcp(env: { HELIOS_JOB_TOKEN?: string; HELIOS_URL?: s
   tool('send_email', 'Ask to send a drafted email. Always needs Daniel.', { draftId: z.string() });
   tool('notify', 'Tell Daniel something in Notifications.', { title: z.string(), detail: z.string().optional() });
   tool('ask_daniel', 'Ask Daniel a question and wait for his answer.', { question: z.string() });
+  tool('delegate', 'In a team run: hand a part of the work to a team member by its role. Waits for the member and returns its answer.', { role: z.string(), prompt: z.string() });
   return server;
 }

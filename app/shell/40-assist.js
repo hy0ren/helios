@@ -324,6 +324,9 @@
   function act(label, typed) {
     if (!menu) return;
     const it = menu.it;
+    /* a section can give an item a real action (H.menuActions[label]), like Add a friend on a sidebar circle */
+    const own = H.menuActions && H.menuActions[label];
+    if (own) { closeMenu(false, false, true); own(it.el); return; }
     if (label === 'Copy') { closeMenu(false, false, true); copy(it.label); return; }
     if (/^Pause/.test(label)) {
       closeMenu(false, false, true);

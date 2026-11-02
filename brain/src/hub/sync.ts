@@ -14,16 +14,19 @@ const shown = (v: unknown) => (v && typeof v === 'object' && (v as McpServer).en
 const lines = (v: unknown) => (v === undefined || v === null ? [] : (typeof v === 'string' ? v.replace(/\n$/, '') : JSON.stringify(v, null, 2)).split('\n'));
 const diffOf = (head: string, before: unknown, after: unknown) => [head, ...lines(shown(before)).map(l => '- ' + l), ...lines(shown(after)).map(l => '+ ' + l)].join('\n');
 
+// Secrets reach a tool only as Keychain item names: helios-secret-exec reads them when the server starts. Shared with
+// the CLI harness, which launches the same servers.
+export function secretForm(s: McpServer, secretExec: string): McpServer {
+  const secret = Object.entries(s.env ?? {}).filter(([, v]) => v.startsWith('keychain:'));
+  if (!secret.length || !s.command) return s;
+  const env = Object.fromEntries(Object.entries(s.env!).filter(([, v]) => !v.startsWith('keychain:')));
+  return { command: secretExec, args: [...secret.map(([k, v]) => `${k}=${v.slice(9)}`), '--', s.command, ...(s.args ?? [])], ...(Object.keys(env).length ? { env } : {}) };
+}
+
 export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: EventLog; approvals: Approvals; policy: ReturnType<typeof createPolicy>; secretExec: string }) {
   const waiting = new Set<string>(); // change keys inside an apply that waits on Daniel
 
-  // Secrets reach a tool only as Keychain item names: helios-secret-exec reads them when the server starts.
-  function toolForm(s: McpServer): McpServer {
-    const secret = Object.entries(s.env ?? {}).filter(([, v]) => v.startsWith('keychain:'));
-    if (!secret.length || !s.command) return s;
-    const env = Object.fromEntries(Object.entries(s.env!).filter(([, v]) => !v.startsWith('keychain:')));
-    return { command: d.secretExec, args: [...secret.map(([k, v]) => `${k}=${v.slice(9)}`), '--', s.command, ...(s.args ?? [])], ...(Object.keys(env).length ? { env } : {}) };
-  }
+  const toolForm = (s: McpServer) => secretForm(s, d.secretExec);
 
   async function plan(): Promise<{ changes: Change[]; onlyIn: Record<string, string[]>; states: ToolState[] }> {
     const m = await d.master.read(), created = await d.master.created(), states = await Promise.all(d.adapters.map(a => a.read()));

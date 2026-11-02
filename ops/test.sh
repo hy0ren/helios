@@ -10,6 +10,24 @@ mkdir -p "$T/home"; export HOME="$T/home" HELIOS_VAULT="$T/vault"
 for f in install.sh backup.sh test.sh; do bash -n "$f" || fail "syntax $f"; done
 if command -v shellcheck >/dev/null; then shellcheck install.sh backup.sh test.sh || fail shellcheck; else echo "skip shellcheck"; fi
 
+# Agent users (Phase 5 Task 1): only syntax, the rendered sudoers and argument checks here; ops/test-agent-user.sh is the
+# Studio part. Nothing below runs as root or creates a user.
+for f in agent-user.sh test-agent-user.sh; do bash -n "$f" || fail "syntax $f"; done
+if command -v shellcheck >/dev/null; then shellcheck agent-user.sh test-agent-user.sh || fail "shellcheck agent-user"; fi
+bash agent-user.sh sudoers daniel >"$T/sudoers" || fail "sudoers render"
+visudo -cf "$T/sudoers" >/dev/null || fail "sudoers syntax"
+grep -qF 'daniel ALL=(root) NOPASSWD: /usr/local/libexec/helios/agent-user.sh workspace *' "$T/sudoers" || fail "root only through the installed helper"
+grep -qF 'env_keep += "HELIOS_JOB_TOKEN HELIOS_URL MCP_TOOL_TIMEOUT OPENCODE_CONFIG"' "$T/sudoers" || fail "job env kept"
+! bash agent-user.sh sudoers 'x ALL=(ALL) ALL' >/dev/null 2>&1 || fail "sudoers user name not checked"
+for bad in "x /tmp/x helios-agent" "x /Users/Shared/Helios/Workspaces/../x helios-agent" "x /Users/Shared/Helios/Workspaces/a/b helios-agent" "X /Users/Shared/Helios/Workspaces/x helios-agent" "x /Users/Shared/Helios/Workspaces/x root"; do
+  read -r -a args <<<"$bad"
+  set +e; bash agent-user.sh workspace "${args[@]}" >/dev/null 2>&1; code=$?; set -e
+  [ "$code" = 2 ] || fail "workspace accepted: $bad"
+done
+set +e; out=$(bash agent-user.sh workspace scout /Users/Shared/Helios/Workspaces/scout helios-agent 2>&1); code=$?; set -e
+if [ "$code" != 1 ] || ! grep -q 'run with sudo' <<<"$out"; then fail "a valid workspace call must still need root"; fi
+grep -qF "'/usr/local/libexec/helios/agent-user.sh'" ../brain/src/main.ts || fail "the brain must call the installed helper, not the repo copy"
+
 mkdir -p "$T/home"
 HOME="$T/home" bash install.sh --print "$T/render" >/dev/null || fail "install.sh --print isolated HOME"
 [ ! -e "$T/home/.local" ] || fail "print must not install CLI"

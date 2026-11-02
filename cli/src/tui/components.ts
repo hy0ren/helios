@@ -83,8 +83,10 @@ export function ToolBlock(p: { item: Extract<Item, { kind: 'tool' }>; theme: The
   const status = running ? '' : !p.item.ok ? 'failed' : command ? 'passed' : '';
   const time = command ? elapsed((p.item.ended ?? p.now) - p.item.started) : '';
   const counts = diffCounts(p.item.diff) || (p.item.summary && /^\d+ (lines?|matches|files?)\b/.test(p.item.summary) ? p.item.summary.split(' ').slice(0, 2).join(' ') : '');
+  // A subagent's own steps sit two columns in, after its role.
+  const sub = p.item.sub ? `  ${p.item.sub}  ` : '';
   const dot = status && !p.theme.plain ? 2 : 0, width = p.width - INDENT - dot;
-  const line = row(pad(verb, 8) + target, [[counts, time, status], [counts, status], [status]], width);
+  const line = row(sub + pad(verb, 8) + target, [[counts, time, status], [counts, status], [status]], width);
   const at = status ? line.lastIndexOf(status) : line.length;
   const body = running ? tint(p.theme, 'arc') : tint(p.theme, 'ink2');
   return h(Box, { flexDirection: 'column' },

@@ -143,7 +143,7 @@ try {
 
   // The brain refuses anything but Daniel's fields.
   const refused = await page.evaluate(() => Helios.call('PATCH', '/api/people/person-ann', { name: 'Someone else' }).then(() => 'ok', e => e.message));
-  assert.match(refused, /Only circle, cadence, bring, log and romantic/);
+  assert.match(refused, /Only circle, cadence, bring, log, romantic, relation, since and birthday/);
   assert.match(await read('People/Ann Lee.md'), /name: Ann Lee/);
 
   // Today: the reach-out list from Herald's note, linking to the person.
@@ -224,6 +224,45 @@ try {
   const alex = await main.textContent();
   assert.doesNotMatch(alex, /Maya|Osteria Nove|cashew|Portra/, 'no sample Alex content');
   assert.equal(await main.locator('.page-sample').count(), 0, 'Alex is live');
+
+  // The sidebar's Romantic entries are the partners in the vault (no sample Alex); right-click Romantic adds one.
+  const romanticKids = () => page.evaluate(() => Helios.sections.find(s => s.id === 'pillars').tree.find(n => n.id === 'romantic').kids.map(k => [k.id, k.label]));
+  await until(async () => JSON.stringify(await romanticKids()) === JSON.stringify([['romantic:person-alex', 'Alex Fixture']]), 'the sidebar lists the vault’s partner, renamed');
+  const tree = page.locator('#tree');
+  await tree.locator('.t-row[data-page="romantic"]').click({ button: 'right' });
+  await page.locator('.menu.float .menu-item', { hasText: 'Add romantic partner' }).click();
+  const dlg = page.locator('dialog.dlg');
+  await dlg.locator('input[name="name"]').fill('Jamie Rivera');
+  await dlg.locator('input[name="relation"]').fill('Partner');
+  await dlg.locator('input[name="since"]').fill('2025-03');
+  await dlg.locator('button[type="submit"]').click();
+  await until(async () => /romantic: true/.test(await read('People/Jamie Rivera.md').catch(() => '')), 'partner note written');
+  const jamie = await notes.read('People/Jamie Rivera.md');
+  assert.deepEqual([jamie.fm.circle, jamie.fm.since, jamie.fm.relation, jamie.fm.sensitivity], ['Romantic', '2025-03', 'Partner', 'local']);
+  await page.waitForFunction(id => decodeURIComponent(location.hash).endsWith('romantic:' + id), jamie.fm.id);
+  await main.getByText('Together since March 2025', { exact: false }).waitFor();
+  await until(async () => (await romanticKids()).some(([, l]) => l === 'Jamie Rivera'), 'partner in the sidebar');
+
+  // Circles: Daniel adds people himself, with how he's related; hangouts on the calendar log themselves.
+  await page.evaluate(() => Helios.navigate('pillars', 'social:Family'));
+  await main.getByText(/on your calendar log themselves/).first().waitFor();
+  assert.match(await main.locator('.page-head .btn-primary').first().textContent(), /Add a family member/, 'adding is the main action, not logging');
+  await main.getByRole('button', { name: 'Add a family member' }).click();
+  await dlg.locator('input[name="name"]').fill('Linda Fox');
+  await dlg.locator('input[name="relation"]').fill('Mother');
+  await dlg.locator('button[type="submit"]').click();
+  await until(async () => /relation: Mother/.test(await read('People/Linda Fox.md').catch(() => '')), 'family member written');
+  assert.deepEqual([(await notes.read('People/Linda Fox.md')).fm.circle, (await notes.read('People/Linda Fox.md')).fm.inContacts], ['Family', false]);
+  const linda = main.locator('.pp-dossier', { hasText: 'Linda Fox' });
+  await linda.getByText('Mother', { exact: true }).waitFor();
+  await linda.locator('[data-pp="rel"]').click();
+  await dlg.locator('input[name="relation"]').fill('Stepmother');
+  await dlg.locator('button[type="submit"]').click();
+  await until(async () => /relation: Stepmother/.test(await read('People/Linda Fox.md')), 'relationship changed');
+  await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));
+  await tree.locator('.t-row[data-page="social:Friendship"]').click({ button: 'right' });
+  await page.locator('.menu.float .menu-item', { hasText: 'Add a friend' }).waitFor();
+  await page.keyboard.press('Escape');
 
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);

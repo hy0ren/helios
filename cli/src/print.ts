@@ -1,13 +1,13 @@
 import type { Sessions } from './session.ts';
 import type { WireEvent } from './tui/model.ts';
 
-export interface PrintOptions { task: string; cwd: string; mode: string; backend: string; output: 'text' | 'json' | 'stream-json' }
+export interface PrintOptions { task: string; cwd: string; mode: string; backend: string; team?: string; output: 'text' | 'json' | 'stream-json' }
 export interface PrintIO { out(s: string): void; err(s: string): void }
 
 // One-shot, no prompts: anything that would ask is refused by the brain and reported.
 // Exit codes: 0 success, 1 error or interruption, 3 a needed permission was denied.
 export async function runPrint(api: Sessions, o: PrintOptions, io: PrintIO, signal?: AbortSignal): Promise<number> {
-  const { id } = await api.create({ cwd: o.cwd, backend: o.backend, mode: o.mode, noninteractive: true });
+  const { id } = await api.create({ cwd: o.cwd, backend: o.backend, mode: o.mode, ...(o.team ? { team: o.team } : {}), noninteractive: true });
   const { turnId } = await api.send(id, o.task);
   let result = '', backend = '', done: WireEvent | undefined; const tools: { name: string; input: unknown; ok?: boolean }[] = [], errors: string[] = [];
   for await (const e of api.events(id, 0, signal)) {

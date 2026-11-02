@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $# != 2 ]]; then echo 'Usage: download.sh <repo> <file>' >&2; exit 2; fi
+if [[ $# != 2 && $# != 3 ]]; then echo 'Usage: download.sh <repo> <file> [commit]' >&2; exit 2; fi
 repo=$1
 file=$2
 if [[ ! "$repo" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ || "$repo" == *'..'* || "$file" != *.gguf || "$file" == /* || "$file" == *'..'* || "$file" == *\\* ]]; then
   echo 'Invalid model repo or file' >&2; exit 2
 fi
 revision=main
-case "$repo" in
+# A model added from chat passes the commit Helios pinned when it was added.
+if [[ $# == 3 ]]; then
+  if [[ ! "$3" =~ ^[0-9a-f]{40}$ ]]; then echo 'Invalid commit' >&2; exit 2; fi
+  revision=$3
+fi
+[[ $# == 3 ]] || case "$repo" in
   huihui-ai/Huihui-Qwen3.5-122B-A10B-abliterated-GGUF) revision=5d378336d96a1e40b5458b566bb5556ab44b64c2 ;;
   unsloth/Qwen3-Coder-Next-GGUF) revision=ce09c67b53bc8739eef83fe67b2f5d293c270632 ;;
 esac

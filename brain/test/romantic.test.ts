@@ -43,7 +43,7 @@ test('together in words', () => {
 test('view: Alex, upcoming in 30 days in order, undated items in their lists', async () => {
   const { vault } = await fixture();
   const v = await romanticView(vault, '2026-10-24');
-  assert.deepEqual(v.person, { id: 'alex', name: 'Alex' });
+  assert.deepEqual(v.person, { id: 'alex', name: 'Alex', relation: '' });
   assert.equal(v.since, '2024-06');
   assert.equal(v.together, 'two years and four months');
   assert.deepEqual(v.upcoming.map(i => i.title), ['Dinner at Lupa', 'Anniversary']);
@@ -59,14 +59,14 @@ test('view finds Alex in a People subfolder and skips a plain note without front
   await writeFile(join(vault.root, 'People', 'Close', 'Alex.md'), (await import('node:fs')).readFileSync(join(vault.root, 'People', 'Alex.md')));
   await vault.remove('People/Alex.md');
   await writeFile(join(vault.root, 'People', 'plain.md'), 'just text');
-  assert.deepEqual((await romanticView(vault, '2026-10-24')).person, { id: 'alex', name: 'Alex' });
+  assert.deepEqual((await romanticView(vault, '2026-10-24')).person, { id: 'alex', name: 'Alex', relation: '' });
 });
 
 test('view without a romantic person is empty, not an error', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'rom-'));
   const vault = new Vault(join(dir, 'Helios'));
   const v = await romanticView(vault, '2026-10-24');
-  assert.deepEqual(v, { person: null, since: null, together: '', upcoming: [], ideas: [], gifts: [], remember: [] });
+  assert.deepEqual(v, { partners: [], person: null, since: null, together: '', upcoming: [], ideas: [], gifts: [], remember: [] });
 });
 
 test('GET /api/romantic needs a session', async () => {
@@ -86,4 +86,16 @@ test('GET /api/romantic needs a session', async () => {
     assert.equal(r.status, 200);
     assert.equal((await r.json()).together, 'two years and four months');
   } finally { await srv.close(); }
+});
+
+test('every partner is listed, and each has a view; notes for one partner stay on that partner’s page', async () => {
+  const { vault } = await fixture();
+  await vault.write('People/Sam.md', { id: 'sam', type: 'person', name: 'Sam', romantic: true, since: '2026-01', sensitivity: 'local', source: { kind: 'user', ref: 'x' } }, '');
+  await note(vault, 'Pillars/Romantic/sam-gift.md', { kind: 'gift', title: 'Climbing shoes', partner: 'sam' });
+  const all = await romanticView(vault, '2026-10-20');
+  assert.deepEqual(all.partners.map((p: any) => [p.id, p.name]), [['alex', 'Alex'], ['sam', 'Sam']]);
+  const sam = await romanticView(vault, '2026-10-20', 'sam');
+  assert.equal(sam.person!.name, 'Sam'); assert.deepEqual(sam.gifts.map((g: any) => g.title).sort(), ['Climbing shoes', 'Green scarf']);
+  assert.ok(!(await romanticView(vault, '2026-10-20', 'alex')).gifts.some((g: any) => g.title === 'Climbing shoes'));
+  assert.equal((await romanticView(vault, '2026-10-20', 'nobody')).person, null);
 });

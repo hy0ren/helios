@@ -869,8 +869,8 @@
 
   const chatRecords = H.data.collection('chats', H.fixtures.chats);
   H.chatText = id => { const c=H.data.list('chats').find(x=>x.id===id); if(!c)return ''; return c.messages ? c.messages.map(m=>m.text).join(' ') : CHATS[id] ? CHATS[id].body().replace(/<[^>]*>/g,' ') : ''; };
-  /* the composer's menus are the Helios panel's own lists (shell/30-panel.js sets H.MODELS and H.EFFORTS) */
-  const CX_MODELS = H.MODELS, CX_EFFORTS = H.EFFORTS;
+  /* the composer's menus are the Helios panel's own (shell/30-panel.js sets H.modelMenu, H.MODELS and H.EFFORTS) */
+  const CX_EFFORTS = H.EFFORTS;
 
   const liveChats = new Map();
   H.on('navigate', ({section,page}) => { for (const [id,state] of liveChats) if (!state.busy && (section !== 'chats' || page !== id)) liveChats.delete(id); });
@@ -949,11 +949,10 @@
           if (act === 'send') send();
           else if (act === 'local') { S.cxLocal = !S.cxLocal; b.setAttribute('aria-pressed', String(S.cxLocal)); }
           else if (act === 'model' || act === 'effort') {
-            const list = act === 'model' ? CX_MODELS : CX_EFFORTS, key = act === 'model' ? 'cxModel' : 'cxEffort', cur = S[key] || (act === 'model' ? 'Auto' : 'Medium');
-            H.popMenu && H.popMenu(b, list.map(([label, sub]) => ({ label, sub, checked: label === cur })), (it) => {
-              S[key] = it.label; b.setAttribute('aria-label', (act === 'model' ? 'Model: ' : 'Effort: ') + it.label);
-              (b.querySelector('span') || b).textContent = it.label;
-            });
+            const key = act === 'model' ? 'cxModel' : 'cxEffort', cur = S[key] || (act === 'model' ? 'Auto' : 'Medium');
+            const set = label => { S[key] = label; b.setAttribute('aria-label', (act === 'model' ? 'Model: ' : 'Effort: ') + label); (b.querySelector('span') || b).textContent = label; };
+            if (act === 'model' && H.modelMenu) H.modelMenu(b, cur, set);   // the panel's menu: in live mode, each provider's saved model
+            else H.popMenu && H.popMenu(b, (act === 'model' ? H.MODELS : CX_EFFORTS).map(([label, sub]) => ({ label, sub, checked: label === cur })), it => set(it.label));
           }
           else if (act === 'attach') H.popMenu && H.popMenu(b, [{ label: 'This chat: ' + c.title, sub: 'The whole transcript', icon: 'note' }, { label: 'A file', sub: 'From the Mac Studio', icon: 'attach' }], () => ta.focus());
           else if (act === 'mic') {

@@ -23,7 +23,7 @@ import type { Harness } from './harness/session.ts';
 import type { ConnectorRegistry } from './connectors/base.ts';
 import { MailError, type Gmail } from './connectors/gmail.ts';
 import { OAuthError, type GoogleOAuth } from './google/oauth.ts';
-import { peopleNotes, personRecord } from './people.ts';
+import { peopleNotes, personRecord, addPerson, CIRCLES, validBday, validSince } from './people.ts';
 import { agentRecord, type Agents } from './agents.ts';
 import { setBasis } from './finance.ts';
 import type { Runner } from './jobs/runner.ts';
@@ -39,7 +39,8 @@ interface OAuthFlow { connect(): Promise<string>; callback(params: URLSearchPara
 export interface Deps {
   config: Config; vault: Vault; log: EventLog; index: Index;
   policy: ReturnType<typeof createPolicy>; appDir: string;
-  models?: Pick<ModelManager, 'status' | 'load' | 'unload' | 'close'>;
+  teamRuns?: { start(o: { team: string; task: string; cwd: string }): Promise<{ jobId: string }>; delegate(c: any, a: unknown): Promise<Record<string, unknown>> };
+  models?: Pick<ModelManager, 'status' | 'load' | 'unload' | 'close' | 'choices' | 'choose' | 'codexUsed' | 'add'>;
   chat?: ChatService;
   harness?: Harness;
   gcal?: Gcal;
@@ -50,7 +51,7 @@ export interface Deps {
   caps?: Pick<Caps, 'snapshot'>;
   kiwixFetch?: typeof fetch;
   knowledge?: Pick<Knowledge, 'registry' | 'search' | 'update'>;
-  romantic?: { view(): Promise<object> };
+  romantic?: { view(personId?: string): Promise<object> };
   finance?: { view(): Promise<object> };
   wellness?: { view(): Promise<object>; check(body: unknown): Promise<object | 'invalid'>; mood(body: unknown): Promise<object | 'invalid'> };
   strava?: OAuthFlow; etsy?: OAuthFlow;
@@ -78,7 +79,6 @@ const TYPES: Record<string, string> = {
 };
 
 // Only Daniel's own fields, strictly shaped (R2). Returns null when anything else is present or malformed.
-const CIRCLES = ['Friendship', 'Family', 'Professional network', 'Mentorship'];
 const str = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
 // A real calendar day (round-trips, so no 2026-02-31), not in the future.
 const day = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
@@ -90,6 +90,9 @@ const PERSON_FIELDS: Record<string, (v: unknown) => boolean> = {
   bring: v => tuples(v, t => t.length === 2 && str(t[0], 500) && (t[0] as string).trim() !== '' && typeof t[1] === 'boolean'),
   log: v => tuples(v, t => t.length === 3 && day(t[0]) && str(t[1], 200) && str(t[2], 500)),
   romantic: v => typeof v === 'boolean',
+  relation: v => str(v, 40),
+  since: v => validSince(v),
+  bday: v => validBday(v),
 };
 function personPatch(input: unknown): Record<string, unknown> | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
@@ -124,7 +127,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const root = resolve(deps.appDir);
   const realRoot = await realpath(root);
   const auth = await createAuth(config, deps.now, deps.setupCode);
-  const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals }) : undefined;
+  const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}) }) : undefined;
 
   async function serveStatic(path: string, res: ServerResponse) {
     let file: string, data: Buffer;
@@ -169,16 +172,27 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return json(res, 200, result);
     }
     if (path.startsWith('/api/harness/')) return harnessHttp(deps.harness, path, req, res);
+    // Daniel adds someone himself: a new note, or the person of that name moved into the circle.
+    if (path === '/api/people' && req.method === 'POST') {
+      const input = await body(req, 16 * 1024), queue = deps.peopleQueue ?? (fn => fn());
+      const r = await queue(() => addPerson(deps.vault, input));
+      if (typeof r === 'string') return json(res, 400, { error: r });
+      index.upsert('people', r.record as never, await deps.vault.read((r.record as any).provenance.ref));
+      return json(res, r.created ? 201 : 200, r.record);
+    }
     const personId = /^\/api\/people\/([A-Za-z0-9-]{1,80})$/.exec(path)?.[1];
     if (personId) {
       if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
       const patch = personPatch(await body(req, 256 * 1024));
-      if (!patch) return json(res, 400, { error: 'Only circle, cadence, bring, log and romantic can change' });
+      if (!patch) return json(res, 400, { error: 'Only circle, cadence, bring, log, romantic, relation, since and birthday can change' });
       const queue = deps.peopleQueue ?? (fn => fn());
       const record = await queue(async () => {
         const n = (await peopleNotes(deps.vault)).notes.find(x => x.fm.type === 'person' && x.fm.id === personId);
         if (!n) return null;
+        if (patch.bday !== undefined && n.fm.contactId) return 'contacts' as const;   // Contacts owns a contact's birthday
         const fm: Record<string, unknown> = { ...n.fm, ...patch };
+        // Moving into Romantic makes them a partner; moving out ends it.
+        if (patch.circle !== undefined && patch.romantic === undefined) fm.romantic = patch.circle === 'Romantic';
         // A logged hangout newer than the last known contact becomes the last contact.
         const latest = (patch.log as string[][] | undefined)?.map(l => l[0]).sort().pop();
         const at = latest && new Date(`${latest}T12:00:00`).toISOString(), prev = Date.parse(String((n.fm.lastContact as any)?.at));
@@ -187,6 +201,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         index.upsert('people', personRecord(note), note);
         return personRecord(note);
       });
+      if (record === 'contacts') return json(res, 400, { error: 'Change their birthday in Contacts; Helios picks it up on the next sync' });
       return record ? json(res, 200, record) : json(res, 404, { error: 'Unknown person' });
     }
     // One notify.read event per Mark read; no ids marks every unread notification.
@@ -439,6 +454,31 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return json(res, 200, deps.models.status());
       } catch (e) { return json(res, 409, { error: (e as Error).message }); }
     }
+    // A background team run (CLI Task 12): the CLI over the socket, or a signed-in session.
+    if (path === '/api/team-jobs') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.teamRuns) return json(res, 503, { error: 'Background team runs need the agent users: run sudo bash ops/agent-user.sh setup' });
+      const input = await body(req, 64 * 1024) as any;
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['team', 'task', 'cwd'].includes(k))
+        || typeof input.team !== 'string' || typeof input.task !== 'string' || typeof input.cwd !== 'string') return json(res, 400, { error: 'Give a team, a task and a folder' });
+      try { return json(res, 201, await deps.teamRuns.start(input)); }
+      catch (e) { return json(res, 400, { error: (e as Error).message }); }
+    }
+    // Daniel adds a local model from chat (app or CLI): Helios pins it and downloads it in the background.
+    if (path === '/api/models' && req.method === 'POST') {
+      if (!deps.models) return json(res, 503, { error: 'Models unavailable' });
+      const r = await deps.models.add(await body(req, 8 * 1024) as never);
+      return typeof r === 'string' ? json(res, 400, { error: r }) : json(res, 201, r);
+    }
+    // Daniel's model per provider and per local role, shared by the app's chat and the CLI.
+    if (path === '/api/model-choices') {
+      if (!deps.models) return json(res, 503, { error: 'Models unavailable' });
+      const view = async () => ({ choices: await deps.models!.choices(), claude: ['opus', 'sonnet', 'haiku'], codex: deps.models!.codexUsed(), local: deps.models!.status() });
+      if (req.method === 'GET') return json(res, 200, await view());
+      if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
+      if (await deps.models.choose(await body(req, 8 * 1024) as never) === 'invalid') return json(res, 400, { error: 'Invalid model choice' });
+      return json(res, 200, await view());
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
     if (path === '/api/search') {
       const q = new URL(req.url!, 'http://x').searchParams.get('q') ?? '';
@@ -475,7 +515,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     if (path === '/api/wellness' && req.method === 'GET') return deps.wellness ? json(res, 200, await deps.wellness.view()) : json(res, 503, { error: 'Wellness unavailable' });
     if (path === '/api/finance' && req.method === 'GET') return deps.finance ? json(res, 200, await deps.finance.view()) : json(res, 503, { error: 'Finance unavailable' });
     if (path === '/api/professional' && req.method === 'GET') return deps.professional ? json(res, 200, await deps.professional.view()) : json(res, 503, { error: 'Professional unavailable' });
-    if (path === '/api/romantic' && req.method === 'GET') return deps.romantic ? json(res, 200, await deps.romantic.view()) : json(res, 503, { error: 'Romantic unavailable' });
+    if (path === '/api/romantic' && req.method === 'GET') return deps.romantic ? json(res, 200, await deps.romantic.view(new URL(req.url!, 'http://x').searchParams.get('person') ?? undefined)) : json(res, 503, { error: 'Romantic unavailable' });
     // Herald's briefings and reviews, newest first, for the Briefings pages.
     const folder = path === '/api/notes' ? new URL(req.url!, 'http://x').searchParams.get('folder') : null;
     if (folder !== null) {
@@ -545,8 +585,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       // An ingest token is not a session: anywhere else it is refused outright, before Origin or session checks.
       if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens /api/ingest' });
-      // PATCH and DELETE exist only for Daniel's calendar, People, agent and cost-basis edits, ingest-token revokes, under the same Origin check as POST.
-      if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || (/^\/api\/(people|agents|holdings|projects)\//.test(path) && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
+      // PATCH and DELETE exist only for Daniel's calendar, People, agent, cost-basis and model-choice edits, ingest-token revokes, under the same Origin check as POST.
+      if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/(people|agents|holdings|projects)\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
       if (path.startsWith('/kiwix/')) {
         if (!local) await auth.requireSession(req, false);

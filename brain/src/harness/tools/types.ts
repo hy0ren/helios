@@ -5,10 +5,14 @@ export interface ToolContext extends ScopeContext {
  onSensitivity?: (level: Sensitivity) => void | Promise<void>;
  // Trusted test seam; never accepted from model tool input.
  beforeIO?: () => void | Promise<void>;
+ // The running turn (set by the dispatcher, never by a model): the task tool starts subagents from it.
+ harness?: unknown;
 }
 export interface ToolResult { ok: boolean; output: string; diff?: string; touched?: string[]; sensitivity?: Sensitivity; sources?: unknown[] }
 export interface Tool {
  name: string; description: string; schema: Record<string, unknown>; risk: 'read' | 'write' | 'exec';
+ // An outward MCP tool (send, publish, install): it asks Daniel in Helios itself, so the dispatcher doesn't ask in the terminal.
+ outward?: 'send' | 'publish' | 'install';
  preflight: (input: unknown, ctx: ToolContext) => Promise<void>;
  run: (input: unknown, ctx: ToolContext) => Promise<ToolResult>;
 }

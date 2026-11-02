@@ -9,13 +9,13 @@ const MAX_OUTPUT = 30_000;
 // The one gate every backend's tool use passes through. Risk, scope, mode and
 // ids come from Helios, never from model output.
 export function createDispatcher(o: { tools: Tool[]; permissions: Pick<ReturnType<typeof createPermissions>, 'check'>; protectedPaths?: string[] }) {
-  const byName = new Map(o.tools.map(t => [t.name, t]));
   return async function run(name: string, input: unknown, ctx: HarnessContext): Promise<ToolOutcome> {
-    const tool = byName.get(name);
+    // Looked up on each call: MCP tools join the list once their servers start.
+    const tool = o.tools.find(t => t.name === name);
     if (!tool) return { ok: false, output: `Unknown tool: ${String(name).slice(0, 80)}` };
     const config = ctx.session;
     const toolCtx: ToolContext = { cwd: config.cwd, dirs: [...config.dirs], protectedPaths: [...(o.protectedPaths ?? [])], signal: ctx.signal,
-      onSensitivity: level => ctx.updateSensitivity(level) };
+      onSensitivity: level => ctx.updateSensitivity(level), harness: ctx };
     const permissionConfig = { cwd: config.cwd, dirs: config.dirs, mode: config.mode, protectedPaths: o.protectedPaths };
     const id = `call-${randomUUID()}`;
     // A refused call still shows in the transcript, as a failed call with its reason.
@@ -27,6 +27,7 @@ export function createDispatcher(o: { tools: Tool[]; permissions: Pick<ReturnTyp
     let decision: 'allow' | 'ask' | 'deny';
     try { decision = await o.permissions.check(tool, input, permissionConfig); }
     catch (e) { return refuse((e as Error).message); }
+    if (decision === 'ask' && tool.outward) decision = 'allow';   // its own approval, in Helios, is the ask
     if (decision === 'ask') {
       const answer = await ctx.waitPermission({ id, name, input, reason: `${tool.risk === 'exec' ? 'Run' : 'Change'}: ${name}` });
       // A late answer cannot outlive a deny rule or path change made while waiting.

@@ -28,7 +28,9 @@ export function workspaceProblem(ws: unknown, others: Pick<AgentDef, 'n' | 'real
   const lc = ws.toLowerCase(), root = WORKSPACES.toLowerCase() + '/';
   if (!lc.startsWith(root) || lc.length === root.length) return `Workspaces are folders inside ${WORKSPACES}`;
   const clash = others.find(a => { const o = a.realm.workspace.toLowerCase(); return o === lc || lc.startsWith(o + '/') || o.startsWith(lc + '/'); });
-  return clash ? `Workspace overlaps ${clash.n}` : null;
+  if (clash) return `Workspace overlaps ${clash.n}`;
+  // ops/agent-user.sh makes only these (a nested one could sit inside a folder an agent owns, and so be a link).
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(ws.slice(root.length)) ? null : `Workspaces are one folder directly inside ${WORKSPACES}, named with letters, numbers, dots, dashes and underscores`;
 }
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(s => typeof s === 'string');
 const validCadence = (v: unknown): v is string => typeof v === 'string' && (v === 'ask' || v === 'always' || isSchedule(v));

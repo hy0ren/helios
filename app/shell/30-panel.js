@@ -870,13 +870,70 @@
       var q = e.target.closest('[data-q]'); if (!q || (H.live && active.busy)) return;
       addMe(q.getAttribute('data-q')); reply(q.getAttribute('data-q'));
     });
-    el.model.addEventListener('click', function () {
-      popMenu(el.model, MODELS.map(function (m) { return { label: m[0], sub: m[1], checked: m[0] === model }; }), function (it) {
-        model = it.label;
-        el.model.firstChild.textContent = model;
-        el.model.setAttribute('aria-label', 'Model: ' + model);
+    function setModel(label) {
+      model = label;
+      el.model.firstChild.textContent = model;
+      el.model.setAttribute('aria-label', 'Model: ' + model);
+    }
+    el.model.addEventListener('click', function () { H.modelMenu(el.model, model, setModel); });
+    /* The model menu, for this panel and Command center's chat. Live: each provider shows the model Daniel chose for it
+       (saved in the brain, shared with the CLI), and can change it. */
+    H.modelMenu = function (anchor, current, set) {
+      var plain = function () { popMenu(anchor, MODELS.map(function (m) { return { label: m[0], sub: m[1], checked: m[0] === current }; }), function (it) { set(it.label); }); };
+      if (!H.live) return plain();
+      H.call('GET', '/api/model-choices').then(function (v) {
+        var c = v.choices, local = function (id) { var m = v.local.filter(function (x) { return x.id === id; })[0]; return m ? m.name : id; };
+        var uses = { Claude: cap(c.claude), Codex: c.codex || 'Codex default', 'Local general': local(c.general), 'Local coder': local(c.coder) };
+        popMenu(anchor, MODELS.map(function (m) { return { label: m[0], sub: uses[m[0]] ? 'Uses ' + uses[m[0]] : m[1], checked: m[0] === current }; })
+          .concat([{ label: 'Claude model…', icon: 'cpu', act: 'claude' }, { label: 'Codex model…', icon: 'cpu', act: 'codex' }, { label: 'Local models…', icon: 'cpu', act: 'local' }]),
+          function (it) { if (it.act) chooseModel(anchor, it.act, v); else set(it.label); });
+      }, plain);   /* no saved choices (models unavailable): the backend list still works */
+    };
+    function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+    function saveChoice(patch) {
+      H.call('PATCH', '/api/model-choices', patch).then(function () { H.toast('Model saved'); }, function (e) { H.toast(e.message); });
+    }
+    function otherModel(key, title) {
+      H.openDialog({ title: title, text: 'The model name exactly as the ' + (key === 'claude' ? 'claude' : 'codex') + ' command takes it.',
+        fields: '<label class="field">Model<input class="input" name="model" autocomplete="off" spellcheck="false" required></label>', submit: 'Use model',
+        onSubmit: function (form) {
+          var name = form.querySelector('[name="model"]').value.trim();
+          if (!/^[A-Za-z0-9][\w.:-]{0,79}$/.test(name)) return 'Use letters, numbers, dots, dashes and colons only.';
+          var patch = {}; patch[key] = name; saveChoice(patch); return true;
+        } });
+    }
+    /* A new local model from Hugging Face: the brain pins the commit, checks the file and downloads it in the background. */
+    function addModel() {
+      H.openDialog({ title: 'Add a local model', text: 'A GGUF model from Hugging Face. Helios downloads it to the Mac Studio, then you can choose it.',
+        fields: '<label class="field">Repository<input class="input" name="repo" placeholder="owner/name-GGUF" autocomplete="off" spellcheck="false" required></label>' +
+          '<label class="field">File<input class="input" name="file" placeholder="model-Q4_K_M.gguf, or the first shard" autocomplete="off" spellcheck="false" required></label>' +
+          '<label class="field">Name<input class="input" name="name" placeholder="What Helios calls it" autocomplete="off" required></label>' +
+          '<label class="field">Role<select class="input" name="role"><option value="general">General: chat and writing</option><option value="coder">Coder: code</option></select></label>',
+        submit: 'Add and download',
+        onSubmit: function (form) {
+          var get = function (n) { return form.querySelector('[name="' + n + '"]').value.trim(); }, body = { repo: get('repo'), file: get('file'), name: get('name'), role: get('role') };
+          if (!body.repo || !body.file || !body.name) return 'Fill in the repository, file and name.';
+          if (!/\.gguf$/i.test(body.file)) return 'Helios runs GGUF files: the file name ends in .gguf.';
+          H.call('POST', '/api/models', body).then(function (m) { H.toast('Downloading ' + m.name + '. Choose it once it’s in.'); }, function (e) { H.toast(e.message); });
+          return true;
+        } });
+    }
+    function chooseModel(anchor, kind, v) {
+      var c = v.choices, items;
+      if (kind === 'claude') items = v.claude.map(function (a) { return { label: cap(a), value: a, checked: a === c.claude }; })
+        .concat([{ label: 'Other…', other: true, checked: v.claude.indexOf(c.claude) < 0 ? true : null }]);
+      else if (kind === 'codex') items = [{ label: 'Codex default', sub: 'Whatever Codex picks', value: '', checked: !c.codex }]
+        .concat(v.codex.map(function (n) { return { label: n, value: n, checked: n === c.codex }; }), [{ label: 'Other…', other: true }]);
+      else items = v.local.map(function (m) {
+        var state = m.state === 'downloading' ? ', downloading' : m.state === 'failed' ? ', download failed: ' + (m.error || '') : m.loaded ? ', loaded' : ', not loaded';
+        return { label: m.name, sub: (m.role === 'general' ? 'General' : 'Coder') + state, value: m.id, role: m.role, checked: c[m.role] === m.id, disabled: m.state === 'downloading' };
+      }).concat([{ label: 'Add a local model…', sub: 'From Hugging Face', icon: 'plus', add: true }]);
+      popMenu(anchor, items, function (it) {
+        if (it.add) return addModel();
+        if (it.other) return otherModel(kind, kind === 'claude' ? 'Claude model' : 'Codex model');
+        var patch = {}; patch[kind === 'local' ? it.role : kind] = it.value; saveChoice(patch);
       });
-    });
+    }
     $('#hp-attach').addEventListener('click', function () {
       var here = H.current && H.findPage ? H.findPage(H.current.section, H.current.page) : null;
       var items = H.live ? H.data.list('notes').filter(function(n) { return n.provenance && /\.md$/i.test(n.provenance.ref); }).map(function(n) { return { label:n.title || n.id, ref:n.provenance.ref, icon:'note' }; }) : ATTACH.map(function (a) { return { label: a[0], sub: a[1], icon: a[2] }; });

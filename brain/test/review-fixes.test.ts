@@ -96,3 +96,10 @@ test('I6: a staged Apple Watch night (asleep 0, totalSleep and stages) counts it
   await ingestHealth(vault, night({ asleep: 0, core: 4, deep: 1, rem: 2 }));
   assert.equal((await vault.read('Pillars/Wellness/Daily/2026-10-20.md')).fm.sleepMin, 420, 'stages only: their sum');
 });
+
+test('a workspace is one folder directly inside Workspaces, as ops/agent-user.sh creates it', async () => {
+  const { workspaceProblem } = await import('../src/agents.ts');
+  assert.match(String(workspaceProblem('/Users/Shared/Helios/Workspaces/courier/site', [])), /one folder directly inside/);
+  assert.match(String(workspaceProblem('/Users/Shared/Helios/Workspaces/has space', [])), /one folder directly inside/);
+  assert.equal(workspaceProblem('/Users/Shared/Helios/Workspaces/courier-2', []), null);
+});

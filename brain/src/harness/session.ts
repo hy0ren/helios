@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, stat, writeFile, unlink } from 'node:fs/promises';
 import { dirname, relative, isAbsolute } from 'node:path';
+import type { Team, Teams } from './teams.ts';
+import { taskKind } from './propose.ts';
 import type { Vault, Sensitivity, Note } from '../vault.ts';
 import type { Index } from '../index-db.ts';
 import type { EventLog } from '../log.ts';
@@ -9,7 +11,9 @@ import type { HarnessEvent, SessionEvent, WireEvent } from './events.ts';
 export type { HarnessEvent, WireEvent } from './events.ts';
 export type Choice = 'Auto' | 'Claude' | 'Codex' | 'Local general' | 'Local coder';
 export type Mode = 'default' | 'acceptEdits' | 'plan';
-export interface HarnessConfig { id: string; cwd: string; dirs: readonly string[]; backend: Choice; mode: Mode; sensitivity: Sensitivity; noninteractive?: boolean }
+export type Effort = 'low' | 'medium' | 'high';
+const efforts: Effort[] = ['low', 'medium', 'high'];
+export interface HarnessConfig { id: string; cwd: string; dirs: readonly string[]; backend: Choice; mode: Mode; sensitivity: Sensitivity; effort?: Effort; team?: string; noninteractive?: boolean }
 export type PermissionCall = Omit<Extract<HarnessEvent, {t:'permission'}>, 't'>;
 export type Decision = 'allow' | 'always' | 'deny';
 export interface HistoryMessage {
@@ -34,6 +38,8 @@ interface Dependencies {
   runTool?: (name: string,input: unknown,ctx: HarnessContext) => Promise<unknown>;
   rememberPermission?: (call: PermissionCall,config: Readonly<HarnessConfig>) => Promise<void>;
   canonicalizeDirs?: (cwd: string,dirs: string[]) => Promise<string[]>;
+  teams?: Pick<Teams,'get'|'list'|'save'|'setModel'>;
+  propose?: (task: string, cwd: string) => Promise<{ team: Team; why: string[] }>;
 }
 type Message = {id:string;text:string;at:string};
 type RecordLine = {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
@@ -51,6 +57,7 @@ function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
     case 'permission':return typeof e.id==='string'&&typeof e.name==='string'&&typeof e.reason==='string'&&Object.hasOwn(e,'input');
     case 'status':return ['thinking','running','waiting','idle'].includes(e.state);
     case 'backend':return typeof e.target==='string'&&typeof e.reason==='string';
+    case 'approval':return typeof e.id==='string'&&typeof e.action==='string'&&typeof e.detail==='string';
     case 'error':return typeof e.message==='string';
     case 'done':return (e.outcome===undefined||['success','error','permission_denied','interrupted'].includes(e.outcome))&&(e.deniedTools===undefined||Array.isArray(e.deniedTools)&&e.deniedTools.every((n:unknown)=>typeof n==='string'));
     default:return false;
@@ -77,7 +84,7 @@ export async function createHarness(deps: Dependencies) {
       for(const e of events){if(e.t==='text')reply+=e.v;else if(e.t==='tool_call')reply+=`\n> Tool: ${e.name}\n`;else if(e.t==='tool_result')reply+=`\n> ${e.ok?'Done':'Failed'}: ${e.summary}\n`;else if(e.t==='error')reply+=`\n> ${e.message}\n`;}
       if(events.length)body+=`### Helios · ${m.at} · ${s.config.backend}\n\n${escapeBody(reply)}\n\n`;
     }
-    const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
+    const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,effort:s.config.effort??'medium',...(s.config.team?{team:s.config.team}:{}),sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
     deps.index.upsert('chats',COLLECTIONS.chats.toRecord(note),note);
     const temp=`${file}.tmp-${randomUUID()}`;
     try {await writeFile(temp,s.records.map(r=>JSON.stringify(r)).join('\n')+'\n',{flag:'wx',mode:0o600});await rename(temp,file);} catch(e){await unlink(temp).catch(()=>{});throw e;}
@@ -89,22 +96,25 @@ export async function createHarness(deps: Dependencies) {
     return wire;
   }
   async function validate(raw:any,previous?:HarnessConfig):Promise<HarnessConfig> {
-    if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!(previous?['backend','mode','dirs']:['cwd','backend','mode','dirs','noninteractive']).includes(k))||(!previous&&raw.noninteractive!==undefined&&typeof raw.noninteractive!=='boolean'))throw Error('Invalid harness config');
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!(previous?['backend','mode','dirs','effort','team']:['cwd','backend','mode','dirs','effort','team','noninteractive']).includes(k))||(!previous&&raw.noninteractive!==undefined&&typeof raw.noninteractive!=='boolean'))throw Error('Invalid harness config');
     const c={...previous,...raw};
-    if(typeof c.cwd!=='string'||!isAbsolute(c.cwd)||!choices.includes(c.backend)||!['default','acceptEdits','plan'].includes(c.mode)||!Array.isArray(c.dirs??[])||(c.dirs??[]).length>32||(c.dirs??[]).some((d:any)=>typeof d!=='string'||!isAbsolute(d)))throw Error('Invalid harness config');
+    if(typeof c.cwd!=='string'||!isAbsolute(c.cwd)||!choices.includes(c.backend)||!['default','acceptEdits','plan'].includes(c.mode)||(c.effort!==undefined&&!efforts.includes(c.effort))||(c.team!==undefined&&(typeof c.team!=='string'||(c.team!==''&&!/^[a-z0-9][a-z0-9-]{0,40}$/.test(c.team))))||!Array.isArray(c.dirs??[])||(c.dirs??[]).length>32||(c.dirs??[]).some((d:any)=>typeof d!=='string'||!isAbsolute(d)))throw Error('Invalid harness config');
     if(previous&&c.cwd!==previous.cwd)throw Error('Working folder is immutable');
     const cwd=await realpath(c.cwd);if(!(await stat(cwd)).isDirectory())throw Error('Invalid working folder');
     const dirs=deps.canonicalizeDirs?await deps.canonicalizeDirs(cwd,c.dirs??[]):await Promise.all((c.dirs??[]).map(async(d:string)=>{const p=await realpath(d);if(!(await stat(p)).isDirectory())throw Error('Invalid added directory');return p;}));
     let sensitivity: Sensitivity=previous?.sensitivity??'cloud';
     for(const p of [cwd,...dirs]){const rel=relative(deps.vault.root,p);if(!rel.startsWith('..')&&!isAbsolute(rel)){const level=await deps.vault.sensitivityFor(`${rel}/.harness-sensitivity.md`);if(levels.indexOf(level)>levels.indexOf(sensitivity))sensitivity=level;}}
     if(sensitivity==='local'&&['Claude','Codex'].includes(c.backend))throw Error('Local session cannot use cloud backend');
-    return {id:previous?.id??`chat-${randomUUID()}`,cwd,dirs:[...new Set(dirs)] as string[],backend:c.backend,mode:c.mode,sensitivity,...(c.noninteractive?{noninteractive:true}:{})};
+    if(c.team){if(!deps.teams)throw Error('Teams unavailable');await deps.teams.get(c.team);}
+    return {id:previous?.id??`chat-${randomUUID()}`,cwd,dirs:[...new Set(dirs)] as string[],backend:c.backend,mode:c.mode,sensitivity,effort:c.effort??'medium',...(c.team?{team:c.team}:{}),...(c.noninteractive?{noninteractive:true}:{})};
   }
   async function pump(s:Session) {
     if(closed||s.active||!s.queue.length)return;
     const m=s.queue.shift()!; const active={id:m.id,controller:new AbortController(),denied:[],failed:false} as NonNullable<Session['active']>;s.active=active;
     const config=snapshot(s); const current=()=>s.active===active&&!active.controller.signal.aborted;
-    const publish=(e:HarnessEvent)=>mutate(async()=>{if(!['text','tool_call','tool_result','permission','status','backend','error','done'].includes(e.t))throw Error('Invalid backend event');if(current()){if(e.t==='error')active.failed=true;await emit(s,e,m.id);}});
+    const publish=(e:HarnessEvent)=>mutate(async()=>{if(!['text','tool_call','tool_result','permission','approval','status','backend','error','done'].includes(e.t))throw Error('Invalid backend event');if(current()){if(e.t==='error')active.failed=true;await emit(s,e,m.id);}});
+    // A team session's turns are its runs: team proposals (Task 11) rank teams by how these went.
+    const teamRun=async(outcome:string)=>{if(config.team)await deps.log.append({type:'team-run',team:config.team,kind:taskKind(m.text),outcome}).catch(()=>{});};
     const priorMessages=s.messages.slice(0,s.messages.indexOf(m));
     const priorIds=new Set(priorMessages.map(message=>message.id));
     const eventHistory=structuredClone(s.events.filter(e=>priorIds.has(e.turnId)));
@@ -142,8 +152,8 @@ export async function createHarness(deps: Dependencies) {
         if(event.t==='done'||event.t==='status'&&event.state==='idle')continue;
         await publish(event);
       }
-      if(current())await publish({t:'done',outcome:active.failed?'error':active.denied.length?'permission_denied':'success',...(active.denied.length?{deniedTools:[...active.denied]}:{})});
-    } catch(e){if(current()){await publish({t:'error',message:(e as Error).message});await publish({t:'done',outcome:'error',...(active.denied.length?{deniedTools:[...active.denied]}:{})});}}
+      if(current()){const outcome=active.failed?'error':active.denied.length?'permission_denied':'success';await publish({t:'done',outcome,...(active.denied.length?{deniedTools:[...active.denied]}:{})});await teamRun(outcome);}
+    } catch(e){if(current()){await publish({t:'error',message:(e as Error).message});await publish({t:'done',outcome:'error',...(active.denied.length?{deniedTools:[...active.denied]}:{})});await teamRun('error');}}
     finally {
       void closeBackend(active.backend).catch(()=>{});
       await mutate(async()=>{if(s.active===active){if(active.permission){await emit(s,{t:'permission_resolved',id:active.permission.call.id,decision:'deny'},m.id);active.permission.resolve('deny');}s.active=undefined;await emit(s,{t:'status',state:'idle'},m.id);}});
@@ -160,7 +170,7 @@ export async function createHarness(deps: Dependencies) {
       if(r.kind==='clear'){records.push(r);continue;}
       if(r.kind==='config'){
         const c=r.config;
-        if(c&&typeof c==='object'&&c.id===note.fm.id&&typeof r.title==='string'&&typeof c.cwd==='string'&&isAbsolute(c.cwd)&&Array.isArray(c.dirs)&&c.dirs.every((d:unknown)=>typeof d==='string'&&isAbsolute(d))&&choices.includes(c.backend)&&['default','acceptEdits','plan'].includes(c.mode)&&levels.includes(c.sensitivity)&&(c.noninteractive===undefined||typeof c.noninteractive==='boolean'))records.push(r);
+        if(c&&typeof c==='object'&&c.id===note.fm.id&&typeof r.title==='string'&&typeof c.cwd==='string'&&isAbsolute(c.cwd)&&Array.isArray(c.dirs)&&c.dirs.every((d:unknown)=>typeof d==='string'&&isAbsolute(d))&&choices.includes(c.backend)&&['default','acceptEdits','plan'].includes(c.mode)&&levels.includes(c.sensitivity)&&(c.effort===undefined||efforts.includes(c.effort))&&(c.team===undefined||(typeof c.team==='string'&&/^[a-z0-9][a-z0-9-]{0,40}$/.test(c.team)))&&(c.noninteractive===undefined||typeof c.noninteractive==='boolean'))records.push(r);
       }else if(r.kind==='message'){
         const m=r.message;
         if(m&&typeof m==='object'&&typeof m.id==='string'&&/^[0-9a-f-]{36}$/.test(m.id)&&!recoveredIds.has(m.id)&&typeof m.text==='string'&&m.text.trim()&&m.text.length<=200_000&&typeof m.at==='string'&&Number.isFinite(Date.parse(m.at))){records.push(r);recoveredIds.add(m.id);}
@@ -180,11 +190,14 @@ export async function createHarness(deps: Dependencies) {
     await save(s);
   }
   return {
-    create:(raw:{cwd:string;backend:Choice;mode:Mode;dirs?:string[]})=>mutate(async()=>{if(closed)throw Error('Harness closed');const config=await validate(raw);const s:Session={config,title:'New harness session',updatedAt:new Date().toISOString(),path:`Chats/${new Date().toISOString().slice(0,10)}-${config.id}.md`,records:[],events:[],messages:[],queue:[],state:'idle',listeners:new Set()};s.records.push({kind:'config',config,title:s.title});await save(s);sessions.set(config.id,s);return {id:config.id};}),
-    list:()=>[...sessions.values()].map(summary),get:(id:string)=>summary(getSession(id)),
-    update:(id:string,patch:Partial<Pick<HarnessConfig,'backend'|'mode'|'dirs'>>)=>mutate(async()=>{const s=getSession(id);
-      // A model switch is safe mid-turn (the running turn keeps its frozen config); mode and folders change authority, so they wait.
-      const onlyBackend=patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length===1&&'backend' in patch;
+    create:(raw:{cwd:string;backend:Choice;mode:Mode;dirs?:string[];effort?:Effort;team?:string})=>mutate(async()=>{if(closed)throw Error('Harness closed');const config=await validate(raw);const s:Session={config,title:'New harness session',updatedAt:new Date().toISOString(),path:`Chats/${new Date().toISOString().slice(0,10)}-${config.id}.md`,records:[],events:[],messages:[],queue:[],state:'idle',listeners:new Set()};s.records.push({kind:'config',config,title:s.title});await save(s);sessions.set(config.id,s);return {id:config.id};}),
+    list:()=>[...sessions.values()].map(summary),teams:async()=>deps.teams?await deps.teams.list():[],
+    // A proposal is saved as the team "proposal": Daniel can change its members' models, then use it like any team.
+    propose:async(task:string,cwd:string)=>{if(!deps.propose||!deps.teams)throw Error('Teams unavailable');if(typeof task!=='string'||!task.trim()||task.length>20_000)throw Error('Describe the task');const p=await deps.propose(task,cwd);const team=await deps.teams.save({...p.team,name:'proposal'},`Proposed for: ${task.slice(0,500)}\n\nWhy:\n${p.why.map(w=>`- ${w}`).join('\n')}\n`);return {team,why:p.why};},
+    setTeamModel:async(name:string,who:string,model:string)=>{if(!deps.teams)throw Error('Teams unavailable');return deps.teams.setModel(name,who,model);},get:(id:string)=>summary(getSession(id)),
+    update:(id:string,patch:Partial<Pick<HarnessConfig,'backend'|'mode'|'dirs'|'effort'|'team'>>)=>mutate(async()=>{const s=getSession(id);
+      // A model or effort switch is safe mid-turn (the running turn keeps its frozen config); mode and folders change authority, so they wait.
+      const onlyBackend=patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length>=1&&Object.keys(patch).every(k=>k==='backend'||k==='effort'||k==='team');
       if((s.active||s.queue.length)&&!onlyBackend)throw Error('Wait for the turn to finish or interrupt before changing mode or folders');s.config=await validate(patch,s.config);s.records.push({kind:'config',config:s.config,title:s.title});await save(s);return summary(s);}),
     send:async(id:string,text:string):Promise<{turnId:string}>=>{const turnId=await mutate(async()=>{if(closed||typeof text!=='string'||!text.trim()||text.length>200_000)throw Error('Invalid harness message');const s=getSession(id);const m={id:randomUUID(),text,at:new Date().toISOString()};s.messages.push(m);s.queue.push(m);s.updatedAt=m.at;s.records.push({kind:'message',message:m});if(s.messages.length===1){s.title=text.trim().slice(0,100);s.records.push({kind:'config',config:s.config,title:s.title});}await emit(s,{t:'user',v:text},m.id);return m.id;});start(getSession(id));return {turnId};},
     events:(id:string,after=0)=>{if(!Number.isSafeInteger(after)||after<0)throw Error('Invalid event cursor');return structuredClone(getSession(id).events.filter(e=>e.seq>after));},

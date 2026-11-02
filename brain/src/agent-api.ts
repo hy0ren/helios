@@ -8,7 +8,7 @@ import type { AgentDef, AgentTool } from './agents.ts';
 import { validEvent } from './calendar.ts';
 
 export interface JobContext { jobId: string; agent: AgentDef; target: AgentTool }
-export const AGENT_TOOLS = ['approve', 'vault_read', 'vault_write', 'propose_event', 'draft_email', 'send_email', 'notify', 'ask_daniel'] as const;
+export const AGENT_TOOLS = ['approve', 'vault_read', 'vault_write', 'propose_event', 'draft_email', 'send_email', 'notify', 'ask_daniel', 'delegate'] as const;
 type Result = Record<string, unknown>;
 
 // Hermes runs on a local model but is sandboxed like a cloud agent (§7e): no local-only folders, ever.
@@ -20,7 +20,8 @@ const OUTSIDE = 'reading another agent\'s workspace or local-only vault folders 
 const CONFIG = /(^|\/)(\.claude(\/|$)|\.mcp\.json$|CLAUDE\.md$|AGENTS\.md$|\.git\/hooks(\/|$)|\.codex(\/|$)|opencode\.json$)/;
 const safePath = (p: unknown): p is string => typeof p === 'string' && p.length <= 500 && /\.md$/i.test(p) && !p.startsWith('/') && !p.split(/[\\/]/).some(s => s === '..' || s === '');
 
-export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnType<typeof createPolicy>; approvals: Approvals; sendDraft?: (draft: Result) => Promise<void> }) {
+export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnType<typeof createPolicy>; approvals: Approvals; sendDraft?: (draft: Result) => Promise<void>;
+  delegate?: (c: JobContext, a: unknown) => Promise<Result> }) {
   // The agent stops and asks (spec §7d), and waits: a CLI turn can't come back later for an answer.
   async function ask(c: JobContext, action: Action, detail: string, why: string): Promise<Approval | Result> {
     const r = await d.approvals.request({ agent: c.agent.id, action, detail, why, jobId: c.jobId });
@@ -121,6 +122,8 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
       const r = await result;
       return typeof r === 'object' ? { status: 'answered', answer: r.note ?? 'Yes' } : { status: r };
     },
+    // A team run's orchestrator hands work to a member, which runs as its own job (CLI Task 12).
+    async delegate(c, a) { return d.delegate ? d.delegate(c, a) : { status: 'error', reason: 'delegate works only in a team run' }; },
   };
 
   async function handle(tool: string, input: unknown, c: JobContext): Promise<Result | null> {
