@@ -4,6 +4,8 @@ import { NeedsSignIn } from '../connectors/base.ts';
 export { NeedsSignIn } from '../connectors/base.ts';
 
 export const GOOGLE_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/calendar.events'];
+// Asked for at sign-in but never required: without them only the YouTube Analytics connector needs a reconnect.
+export const YOUTUBE_SCOPES = ['https://www.googleapis.com/auth/youtube.readonly', 'https://www.googleapis.com/auth/yt-analytics.readonly'];
 export class OAuthError extends Error {
   status: number;
   constructor(message = 'Google OAuth unavailable', status = 503) { super(message); this.name = 'OAuthError'; this.status = status; }
@@ -86,7 +88,7 @@ export function createGoogleOAuth(options: Options) {
       const state = randomBytes(32).toString('base64url'), verifier = randomBytes(32).toString('base64url');
       pending.set(state, { verifier, expires: now() + 10 * 60_000, binding, client: credentials });
       const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-      url.search = new URLSearchParams({ client_id: credentials.id, redirect_uri: redirectUri, response_type: 'code', scope: GOOGLE_SCOPES.join(' '), access_type: 'offline', prompt: 'consent', state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' }).toString();
+      url.search = new URLSearchParams({ client_id: credentials.id, redirect_uri: redirectUri, response_type: 'code', scope: [...GOOGLE_SCOPES, ...YOUTUBE_SCOPES].join(' '), access_type: 'offline', prompt: 'consent', state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' }).toString();
       return url.href;
     },
     async callback(params: URLSearchParams): Promise<void> {

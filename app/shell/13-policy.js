@@ -21,6 +21,8 @@
   const known = id => H.data.list('agents').some(a => a.id === id);
   function decision(id, action) {
     if (!known(id) || !Object.hasOwn(actions, action)) return 'deny';
+    // Live: the brain's policy.decision for this agent, sent with its record.
+    if (H.live) { const a = H.data.list('agents').find(x => x.id === id); return (a && a.perms && a.perms[action]) || 'deny'; }
     if ((id === 'recruiter' && action === 'send') || MONEY.includes(action)) return 'deny';
     const override = saved[id] && saved[id][action];
     if (action === 'install') return override === 'deny' ? 'deny' : 'ask';
@@ -43,6 +45,7 @@
   }
   function set(id, limits) {
     if (!known(id) || !validId(id) || !limits || typeof limits !== 'object' || Object.entries(limits).some(([a,v]) => !Object.hasOwn(actions,a) || !['allow','ask','deny'].includes(v))) throw new TypeError('Invalid agent permissions');
+    if (H.live) { H.call('PATCH','/api/agents/'+id,{limits}).then(()=>H.toast('Saved permissions')).catch(e=>H.toast(e.message)); return; }
     saved[id] = {...limits};
     // Persist only effective values, so protected rules cannot be weakened through storage or editing.
     Object.keys(saved[id]).forEach(a => { saved[id][a] = decision(id,a); });
@@ -68,7 +71,7 @@
   function settings() {
     H.openDialog({title:'Settings',text:'Agent permissions',fields:'<p>Installs always need your approval. Finances are read-only: no agent buys, pays, moves money or trades. Recruiter drafts but never sends applications or messages.</p><p>Review or edit each agent’s autonomous actions, approval requirements and forbidden actions in Agent city.</p><div class="rows">'+H.data.list('agents').map(a=>'<button type="button" class="row" data-permission-open="'+esc(a.id)+'">'+esc(a.n)+' permissions</button>').join('')+'</div>'+(H.live?'<h3 class="set-h">Phone</h3><p>Add your iPhone. It opens Helios over Tailscale and signs in with Face ID.</p><button type="button" class="btn sm" data-pair>Add phone</button><div class="set-pair" aria-live="polite"></div>':''),submit:'Done',onSubmit(){return true;}});
   }
-  // Add phone: Touch ID (desktop, in Electron's main process) or a passkey step-up mints a one-time link, valid 10 minutes.
+  // Add phone: a native dialog (desktop, in Electron's main process) or a passkey step-up mints a one-time link, valid 10 minutes.
   document.addEventListener('click',async e=>{
     const b=e.target.closest('[data-pair]');if(!b)return;
     const out=b.parentElement.querySelector('.set-pair');b.disabled=true;out.textContent='';
@@ -78,7 +81,7 @@
       else{const res=await fetch('/api/auth/pair',{method:'POST',credentials:'same-origin',headers:Object.assign({'content-type':'application/json','X-Helios-StepUp':await H.auth.stepUp()},H.auth.headers()),body:'{}'});r=await res.json().catch(()=>({}));if(!res.ok)throw new Error(r.error||'Helios answered '+res.status);}
       const until=new Date(r.expiresAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
       out.innerHTML='<label class="set-link">Pairing link<input class="input" readonly value="'+esc(r.url)+'"></label><p class="set-hint">Open it on your iPhone with Tailscale on, before '+esc(until)+'. It works once.</p><button type="button" class="btn sm" data-pair-copy>Copy link</button>';
-    }catch(err){out.textContent=err&&err.name==='NotAllowedError'?'Touch ID was cancelled. No link was made.':(err&&err.message)||'Couldn’t make a pairing link';}
+    }catch(err){out.textContent=err&&err.name==='NotAllowedError'?'The passkey check was cancelled. No link was made.':(err&&err.message)||'Couldn’t make a pairing link';}
     finally{b.disabled=false;}
   });
   document.addEventListener('click',e=>{const b=e.target.closest('[data-pair-copy]');if(!b)return;const v=b.parentElement.querySelector('.set-link input').value;navigator.clipboard.writeText(v).then(()=>H.toast('Copied pairing link'),()=>H.toast('Couldn’t copy. Select the link and copy it.'));});

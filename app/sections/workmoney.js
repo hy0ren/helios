@@ -670,7 +670,7 @@
   const ACCOUNTS = H.data.collection('accounts',H.fixtures.accounts);
   /* your own lots override Plaid's; NVDA starts with the two buys you entered */
   const userLots = () => (S().lots = S().lots || { NVDA: [{ sh: 8, px: 118.40, date: '2024-03-14' }, { sh: 6, px: 142.75, date: '2024-11-04' }] });
-  const lotsOf = (x) => { const u = userLots()[x.t]; return u ? { lots: u, you: true } : { lots: x.plaid, you: false }; };
+  const lotsOf = (x) => { if (H.live) return { lots: x.plaid, you: x.basisSource === 'you' }; const u = userLots()[x.t]; return u ? { lots: u, you: true } : { lots: x.plaid, you: false }; };
   const basisOf = (x) => { if(!x)return {cost:null,you:false}; const L = lotsOf(x); return L.lots ? { cost: sum(L.lots.map(l => l.sh * l.px)), you: L.you } : { cost: null, you: false }; };
   const srcTag = (you) => `<span class="pill tag wm-src${you ? ' you' : ''}">${you ? 'entered by you' : 'from Plaid'}</span>`;
   const fmtDate = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${MON[m - 1]} ${d}, ${y}`; };
@@ -713,7 +713,10 @@
       if (b.hasAttribute('data-cancel')) d.close();
       else if (b.dataset.add) { lots = read().concat({ sh: '', px: '', date: '' }); draw(); tb.rows[tb.rows.length - 1].querySelector('input').focus(); }
       else if (b.dataset.del) { lots = read(); lots.splice(+b.dataset.del, 1); if (!lots.length) lots = [{ sh: '', px: '', date: '' }]; draw(); }
-      else if (b.dataset.revert) { delete userLots()[x.t]; d.close(); H.rerender(); H.toast(`Using Plaid’s cost basis for ${esc(x.t)}`); }
+      else if (b.dataset.revert) {
+        if (H.live) { H.call('PATCH', `/api/holdings/${encodeURIComponent(x.id)}/basis`, { lots: null }).then(() => { d.close(); H.toast(`Using Plaid’s cost basis for ${x.t}`); }, e2 => { err.textContent = e2.message; err.hidden = false; }); return; }
+        delete userLots()[x.t]; d.close(); H.rerender(); H.toast(`Using Plaid’s cost basis for ${esc(x.t)}`);
+      }
     });
     d.querySelector('form').addEventListener('submit', e => {
       e.preventDefault();
@@ -723,7 +726,9 @@
       const msg = bad >= 0 ? `Lot ${bad + 1} needs shares, a cost per share and a date.`
         : Math.abs(n - x.sh) > 1e-6 ? `The lots add up to ${+n.toFixed(4)} shares. Fidelity reports ${esc(x.sh)}, so they need to match.` : '';
       if (msg) { err.textContent = msg; err.hidden = false; return; }
-      userLots()[x.t] = ls.map(l => ({ sh: +l.sh, px: +l.px, date: l.date }));
+      const lots = ls.map(l => ({ sh: +l.sh, px: +l.px, date: l.date }));
+      if (H.live) { H.call('PATCH', `/api/holdings/${encodeURIComponent(x.id)}/basis`, { lots }).then(() => { d.close(); H.toast(`Saved the ${x.t} cost basis`); }, e2 => { err.textContent = e2.message; err.hidden = false; }); return; }
+      userLots()[x.t] = lots;
       d.close(); H.rerender(); H.toast(`Saved the ${esc(x.t)} cost basis`);
     });
     d.showModal();
@@ -849,19 +854,192 @@
     return () => el.removeEventListener('click', f);
   };
 
+  /* =====================================================================
+     PROFESSIONAL, live: /api/professional builds every page from Daniel's notes under Pillars/Professional
+     (Career/Roles, Academic/Classes, Clubs, Research) and the GitHub connector's Projects notes.
+     ===================================================================== */
+  const PRO = { v: null, err: '', loading: false, gen: 0 };
+  H.on('source', ({ type }) => { if (['notes', 'people', 'connectors', 'reconnect'].includes(type)) { PRO.gen++; PRO.v = null; PRO.err = ''; PRO.loading = false; /* a newer request replaces one in flight */ if (/^professional/.test(H.current.page || '')) H.rerender(); } });
+  function pro() {
+    if (!PRO.v && !PRO.loading && !PRO.err) {
+      const gen = PRO.gen; PRO.loading = true;
+      H.call('GET', '/api/professional').then(v => { if (gen === PRO.gen) PRO.v = v; }, e => { if (gen === PRO.gen) PRO.err = e.message; })
+        .finally(() => { if (gen !== PRO.gen) return; PRO.loading = false; if (/^professional/.test(H.current.page || '')) H.rerender(); });
+    }
+    return PRO.v;
+  }
+  const TPL = 'Copy a template from Pillars/Professional/Templates into';
+  const inDays = (n) => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+  const dmd = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${MON[m - 1]} ${dd}`; };
+  function proPage(title, body) {
+    const v = pro();
+    if (PRO.err) return h.pageHead(title, `Couldn’t load this page: ${esc(PRO.err)}`);
+    if (!v) return h.pageHead(title, 'Loading…');
+    return body(v);
+  }
+  const rowsOf = (items, row) => `<div class="rows">${items.map(row).join('')}</div>`;
+  const row = (title, meta, trail, desc) => `<div class="row" tabindex="0"${ai(desc || title, 'note')}><span class="row-main"><span class="row-title">${esc(title)}</span>${meta ? `<span class="row-meta">${esc(meta)}</span>` : ''}</span>${trail ? `<span class="row-trail">${trail}</span>` : ''}</div>`;
+  const answerPanel = (v) => h.panel('Answer by', v.answerBy.length ? `${v.answerBy.length} due in two weeks` : 'Nothing due',
+    v.answerBy.length ? rowsOf(v.answerBy, r => row(r.name, `${r.stage[0].toUpperCase()}${r.stage.slice(1)}${r.contact ? ', ' + r.contact : ''}`, h.pill(`${dmd(r.deadline)}, ${inDays(r.days)}`, r.days <= 3 ? 'need' : ''), `${r.name}\nAnswer by ${dmd(r.deadline)}.`))
+      : h.empty('No role needs an answer in the next two weeks.'), { status: v.answerBy.length ? 'you' : 'ok' });
+  const STAGES = [['applied', 'Applied'], ['interview', 'Interviewing'], ['offer', 'Offer'], ['accepted', 'Accepted'], ['rejected', 'Rejected']];
+  function proCareer() {
+    return proPage('Career', v => {
+      const open = v.roles.filter(r => ['applied', 'interview', 'offer'].includes(r.stage));
+      const lanes = STAGES.map(([k, l]) => { const list = v.roles.filter(r => r.stage === k);
+        return `<div class="wm-lane" role="group" aria-label="${l}, ${list.length}"><div class="wm-lane-h"><span>${l}</span><b class="num">${list.length}</b></div>` +
+          list.map(r => `<div class="wm-app" tabindex="0"${ai(`${r.name}\nStage: ${l}.${r.deadline ? ' Deadline ' + dmd(r.deadline) + '.' : ''}`, null)}><div class="t">${esc(r.name)}</div>${r.deadline ? `<div class="wm-app-m">Deadline ${dmd(r.deadline)}</div>` : ''}</div>`).join('') + `</div>`; }).join('');
+      const board = h.panel('Applications', `${open.length} roles in play`, v.roles.length ? `<div class="wm-board">${lanes}</div>` : h.empty(`${TPL} Career/Roles, one note per role.`), { status: 'ok', cls: 'wm-boardd' });
+      const linkedin = h.panel('Network', 'LinkedIn', `<p class="faint">Upload your LinkedIn data export (the zip). New connections join People in Professional network; people you already have keep their circle.</p>` +
+        `<label class="btn sm ghost">Import LinkedIn export<input type="file" accept=".zip,application/zip" data-linkedin hidden></label>`, { status: 'none' });
+      return h.pageHead('Career', `${word(open.length)} ${open.length === 1 ? 'role' : 'roles'} in play${v.answerBy.length ? `, ${v.answerBy.length} to answer within two weeks` : ''}.`) +
+        `<div class="stack"><div class="wm-trio"><div class="stack">${answerPanel(v)}</div><div class="stack">${linkedin}</div></div>${board}</div>`;
+    });
+  }
+  const word = (n) => n === 0 ? 'No' : String(n);
+  function proAcademic() {
+    return proPage('Academic', v => {
+      const g = v.gpa, tbl = v.classes.length ? `<div class="ac-tablewrap"><table class="table"><thead><tr><th>Class</th><th class="r">Credits</th><th class="r">So far</th><th class="r">Grade</th></tr></thead><tbody>` +
+        v.classes.map(c => `<tr tabindex="0"${ai(`${c.name}\n${c.credits} credits${c.pct === null ? ', nothing graded yet' : `, ${c.pct}% so far (${c.letter})`}.`, 'note')}><td>${esc(c.name)}</td><td class="r num">${c.credits}</td><td class="r num">${c.pct === null ? '—' : c.pct + '%'}</td><td class="r">${esc(c.letter || '—')}</td></tr>`).join('') + `</tbody></table></div>`
+        : h.empty(`${TPL} Academic/Classes, one note per course with its credits and grades.`);
+      return h.pageHead('Academic', g.projected ? `Projected term GPA is ${g.projected.toFixed(2)}.${g.lowest ? ` ${esc(g.lowest)} is your lowest class.` : ''}` : 'No grades yet this term.') +
+        `<div class="stack">${h.panel('This term', '', `<div class="wm-kpis two">${aiStat(`Projected term GPA ${g.projected.toFixed(2)}`, g.projected.toFixed(2), 'Projected GPA')}${aiStat(`${v.classes.length} classes`, String(v.classes.length), 'Classes')}</div>`, { status: 'none' })}${h.panel('Classes', `${v.classes.length}`, tbl, { status: 'none' })}</div>`;
+    });
+  }
+  function proClubs() {
+    return proPage('Clubs', v => {
+      const hrs = v.clubs.reduce((n, c) => n + c.hoursPerWeek, 0);
+      return h.pageHead('Clubs', v.clubs.length ? `${v.clubs.length} ${v.clubs.length === 1 ? 'role' : 'roles'}, about ${hrs} hours a week.` : 'No clubs yet.') +
+        h.panel('Roles', `${hrs} h a week`, v.clubs.length ? rowsOf(v.clubs, c => row(c.name, c.role, `<span class="num">${c.hoursPerWeek} h/wk</span>`)) : h.empty(`${TPL} Clubs, one note per club.`), { status: 'none' });
+    });
+  }
+  function proResearch() {
+    return proPage('Research', v => h.pageHead('Research', v.papers.length ? v.papers.map(p => `${esc(p.name)}: ${p.targetWords ? Math.round(p.words / p.targetWords * 100) + '% written' : p.words + ' words'}${p.due ? `, due ${dmd(p.due)}` : ''}.`).join(' ') : 'No papers yet.') +
+      h.panel('Papers', `${v.papers.length}`, v.papers.length ? v.papers.map(p => `<div class="item" tabindex="0"${ai(`${p.name}\n${p.words} of ${p.targetWords} words.${p.due ? ' Due ' + dmd(p.due) + '.' : ''}`, 'note')}><div class="t">${esc(p.name)}</div>` +
+        `<div class="s">${p.due ? `Due ${dmd(p.due)}, ${p.days < 0 ? 'past due' : inDays(p.days)}` : 'No due date'}</div>${p.targetWords ? h.progress(Math.min(100, Math.round(p.words / p.targetWords * 100)), { label: `${p.name} progress`, meta: `${p.words.toLocaleString()} of ${p.targetWords.toLocaleString()} words` }) : ''}</div>`).join('')
+        : h.empty(`${TPL} Research, with draftPath pointing at the draft note.`), { status: 'none' }));
+  }
+  function proProjects() {
+    return proPage('Personal projects', v => h.pageHead('Personal projects', v.repos.length ? `${v.repos.length} repositories on GitHub. Side projects live in Projects.` : 'Connect GitHub in Connectors to list your repositories.') +
+      h.panel('Repositories', 'From GitHub', v.repos.length ? rowsOf(v.repos, r => row(r.name, r.description || (r.lastPush ? 'Pushed ' + new Date(r.lastPush).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''), r.openPRs ? h.pill(`${r.openPRs} open PR${r.openPRs === 1 ? '' : 's'}`, '') : ''))
+        : h.empty('No repositories yet.', '<a class="btn sm" href="#/connectors/overview">Open Connectors</a>'), { status: 'none', foot: '<a href="#/projects/p-overview">Open Projects</a>' }));
+  }
+  function proOverview() {
+    return proPage('Professional', v => {
+      const open = v.roles.filter(r => ['applied', 'interview', 'offer'].includes(r.stage)).length, hrs = v.clubs.reduce((n, c) => n + c.hoursPerWeek, 0);
+      return h.pageHead('Professional', `${word(open)} ${open === 1 ? 'role' : 'roles'} in play${v.gpa.projected ? `, projected GPA ${v.gpa.projected.toFixed(2)}` : ''}.`) +
+        `<div class="stack">${h.panel('At a glance', '', `<div class="wm-kpis">${aiStat(`${open} roles in play`, String(open), 'Roles in play')}${aiStat(`Projected GPA ${v.gpa.projected.toFixed(2)}`, v.gpa.projected ? v.gpa.projected.toFixed(2) : '—', 'Projected GPA')}${aiStat(`${hrs} hours a week on clubs`, String(hrs), 'Club hours a week')}</div>`, { status: 'none' })}${answerPanel(v)}</div>`;
+    });
+  }
+  /* =====================================================================
+     FINANCIAL, live: the Plaid collections (accounts, cards, holdings, transactions) plus /api/finance (flags, cushion,
+     interest, the S&P 500 comparison, yearly limits from System/Goals.md). Read-only: nothing here pays or moves money.
+     ===================================================================== */
+  const FIN = { v: null, err: '', loading: false, gen: 0 };
+  H.on('source', ({ type }) => { if (['accounts', 'cards', 'holdings', 'transactions', 'notes', 'reconnect'].includes(type)) { FIN.gen++; FIN.v = null; FIN.err = ''; FIN.loading = false; /* a newer request replaces one in flight */ if (/^financial/.test(H.current.page || '')) H.rerender(); } });
+  function fin() {
+    if (!FIN.v && !FIN.loading && !FIN.err) {
+      const gen = FIN.gen; FIN.loading = true;
+      H.call('GET', '/api/finance').then(v => { if (gen === FIN.gen) FIN.v = v; }, e => { if (gen === FIN.gen) FIN.err = e.message; })
+        .finally(() => { if (gen !== FIN.gen) return; FIN.loading = false; if (/^financial/.test(H.current.page || '')) H.rerender(); });
+    }
+    return FIN.v;
+  }
+  /* the read-only promise on every Financial page; its context also keeps assist on these pages local */
+  const liveAccess = (what) => `<span class="wm-access" tabindex="0"${ai(`Read-only via Plaid\n${what}. Helios can see balances, transactions, holdings and bills. It can't pay, transfer, trade or change anything at your bank.`, null, 'What can Helios see?|What can’t it do?')}>` +
+    `${h.icon('eye', 's16')}<span><b>Read-only via Plaid</b><span>${what}</span></span></span>`;
+  const PLAID_WHAT = { Financial: 'Balance, Transactions, Investments and Liabilities', 'Credit cards': 'Liabilities', HYSA: 'Balance and Transactions', Checking: 'Balance and Transactions', Brokerage: 'Investments', Retirement: 'Investments' };
+  function finPage(title, body) {
+    const v = fin(), what = PLAID_WHAT[title];
+    if (FIN.err) return h.pageHead(title, `Couldn’t load this page: ${esc(FIN.err)}`, liveAccess(what));
+    if (!v) return h.pageHead(title, 'Loading…', liveAccess(what));
+    return body(v, liveAccess(what));
+  }
+  const noPlaid = () => h.empty('Connect your bank through Plaid (read-only) in Connectors.', '<a class="btn sm" href="#/connectors/overview">Open Connectors</a>');
+  const roOnly = 'Read-only: Helios can’t pay, transfer or trade.';
+  const isRet = (a) => /ira|401|403|retirement|pension/i.test(a.sub + ' ' + a.name);
+  const pctTxt = (p) => p == null ? '—' : `${p > 0 ? '+' : ''}${p.toFixed(1)}%`;
+  function finOverview() {
+    return finPage('Financial', (v, acc) => {
+      const dep = ACCOUNTS.filter(a => a.kind === 'depository'), cash = sum(dep.map(a => a.current)), inv = sum(HOLD.map(x => x.sh * x.px)), owed = sum(CARDS.map(c => c.bal));
+      const flagged = v.flags.dup.length + v.flags.up.length;
+      const bills = CARDS.slice().sort((a, b) => a.days - b.days);
+      return h.pageHead('Financial', ACCOUNTS.length ? `${usd(cash, false)} in cash, ${usd(inv, false)} invested${owed ? `, ${usd(owed, false)} owed on cards` : ''}. ${roOnly}` : `Nothing connected yet. ${roOnly}`, acc) +
+        `<div class="stack">${h.panel('At a glance', '', `<div class="wm-kpis four">${aiStat(`Cash ${usd(cash)}`, money(cash, { cents: false }), 'Cash')}${aiStat(`Invested ${usd(inv)}`, money(inv, { cents: false }), 'Invested')}${aiStat(`Owed on cards ${usd(owed)}`, money(owed, { cents: false }), 'Owed on cards')}${aiStat(`Emergency cushion ${v.cushion ?? '—'} months`, v.cushion == null ? '—' : String(v.cushion), 'Months of cushion')}</div>`, { status: 'none' })}` +
+        h.panel('Bills', bills.length ? `${bills.length} cards` : '', bills.length ? rowsOf(bills, c => row(`${c.name} ${c.mask}`, `Minimum ${usd(c.min)}${c.auto ? ', autopay on' : ''}`, h.pill(`Due ${c.due}, in ${c.days} days`, !c.auto && c.days <= 5 ? 'need' : ''))) : noPlaid(), { status: 'none', foot: 'Pay in your bank’s own app.' }) +
+        h.panel('Flagged charges', flagged ? `${flagged} to look at` : 'Nothing flagged', flagged ? `<a href="${pg('financial:Checking')}">Open Checking</a>` : h.empty('No duplicate charges or price rises.'), { status: flagged ? 'you' : 'ok' }) +
+        h.panel('Accounts', `${ACCOUNTS.length}`, ACCOUNTS.length ? rowsOf(ACCOUNTS, a => row(`${a.name}${a.mask ? ' ' + a.mask : ''}`, a.sub || a.kind, `<span class="num">${usd(a.current)}</span>`)) : noPlaid(), { status: 'none' }) + `</div>`;
+    });
+  }
+  function finCards() {
+    return finPage('Credit cards', (v, acc) => h.pageHead('Credit cards', CARDS.length ? `${CARDS.length} ${CARDS.length === 1 ? 'card' : 'cards'}, ${usd(sum(CARDS.map(c => c.bal)))} on statements. ${roOnly}` : `No cards yet. ${roOnly}`, acc) +
+      (CARDS.length ? `<div class="stack">${CARDS.map(c => h.panel(`${esc(c.name)}<span class="wm-mask">${esc(c.mask)}</span>`, c.auto ? 'Autopay on' : 'Autopay off',
+        `<div class="wm-card" tabindex="0"${ai(`${c.name} ${c.mask}\nStatement ${usd(c.bal)}, minimum ${usd(c.min)}, due ${c.due}. APR ${c.apr}.`, 'account')}><div class="wm-bal num">${money(c.bal)}</div>` +
+        `<dl class="wm-dl2"><div><dt>Due</dt><dd><b class="num">${esc(c.due)}</b><span>In ${esc(c.days)} days</span></dd></div><div><dt>Minimum</dt><dd><b class="num">${usd(c.min)}</b></dd></div><div><dt>APR</dt><dd><b class="num">${esc(c.apr)}</b></dd></div></dl></div>`, { status: 'none' })).join('')}</div>` : h.panel('', '', noPlaid(), { status: 'none' })));
+  }
+  function finHysa() {
+    return finPage('HYSA', (v, acc) => {
+      const sav = ACCOUNTS.filter(a => a.sub === 'savings'), goal = v.monthlySpend * v.goals.emergencyMonths;
+      const earned = sum(Object.values(v.interestYTD));
+      return h.pageHead('HYSA', sav.length ? `${usd(v.hysa)} in savings${v.cushion != null ? `, about ${v.cushion} months of spending` : ''}. It has earned ${usd(earned)} in interest this year.` : 'No savings account connected.', acc) +
+        h.panel('Savings', sav.length ? `${sav.length}` : '', sav.length ? `<div class="wm-kpis two">${aiStat(`Interest this year ${usd(earned)}`, usd(earned), 'Interest this year')}${aiStat(`Monthly spending ${usd(v.monthlySpend)}`, usd(v.monthlySpend, false), 'Spent a month')}</div>` +
+          (goal ? h.progress(Math.min(100, Math.round(v.hysa / goal * 100)), { label: 'Emergency cushion', meta: `${usd(v.hysa, false)} of ${usd(goal, false)}, ${v.goals.emergencyMonths} months of spending` }) : '') +
+          rowsOf(sav, a => row(a.name, a.mask, `<span class="num">${usd(a.current)}</span>`)) : noPlaid(), { status: 'none' });
+    });
+  }
+  function finChecking() {
+    return finPage('Checking', (v, acc) => {
+      const dup = new Set(v.flags.dup), up = new Map(v.flags.up.map(u => [u.merchant, u])), shown = TX.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
+      const table = shown.length ? `<div class="ac-tablewrap"><table class="table"><thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th class="r">Amount</th></tr></thead><tbody>` +
+        shown.map(t => `<tr tabindex="0"${dup.has(t.id) ? ' class="flag"' : ''}${ai(`${t.merchant} ${usd(t.amount)}\n${t.displayDate || t.date}, ${t.category}.${dup.has(t.id) ? ' Possible duplicate charge.' : ''}`, null)}><td class="muted wm-date">${esc(t.displayDate || t.date)}</td><td>${esc(t.merchant)}</td>` +
+          `<td class="muted">${dup.has(t.id) ? '<span class="pill need">Possible duplicate</span>' : up.has(t.merchant) && t.amount === -up.get(t.merchant).to ? `<span class="pill sched">Up from ${usd(up.get(t.merchant).from)}</span>` : esc(t.category)}</td><td class="r num">${usd(t.amount)}</td></tr>`).join('') + `</tbody></table></div>` : noPlaid();
+      const flagged = h.panel('Flagged', `${dup.size + up.size}`, dup.size || up.size ? rowsOf([...TX.filter(t => dup.has(t.id)).map(t => [`${t.merchant} ${usd(t.amount)}`, `Possible duplicate, ${t.displayDate || t.date}`]), ...[...up.values()].map(u => [u.merchant, `Price went from ${usd(u.from)} to ${usd(u.to)}`])], ([a, b]) => row(a, b))
+        : h.empty('No duplicate charges or price rises.'), { status: dup.size || up.size ? 'you' : 'ok', foot: 'Dispute a charge in your bank’s app.' });
+      return h.pageHead('Checking', `${TX.length} transactions in the last two years. ${roOnly}`, acc) + `<div class="wm-chk">${h.panel('Transactions', 'Latest', table, { status: 'none' })}<div class="stack">${flagged}</div></div>`;
+    });
+  }
+  function finBrokerage() {
+    return finPage('Brokerage', (v, acc) => {
+      const total = sum(HOLD.map(x => x.sh * x.px)), b = v.benchmark;
+      const table = HOLD.length ? `<div class="ac-tablewrap"><table class="table"><thead><tr><th>Holding</th><th class="r">Shares</th><th class="r">Value</th><th class="r">Cost basis</th><th>Source</th></tr></thead><tbody>` +
+        HOLD.map(x => { const bs = basisOf(x); return `<tr tabindex="0"${ai(`${x.t} ${x.n}\n${x.sh} shares, ${usd(x.sh * x.px)}.`, 'metric')}><td><b>${esc(x.t)}</b> <span class="muted">${esc(x.n)}</span></td><td class="r num">${+x.sh.toFixed(4)}</td><td class="r num">${usd(x.sh * x.px)}</td>` +
+          `<td class="r num">${bs.cost == null ? '—' : usd(bs.cost)}</td><td class="wm-srccell">${bs.cost == null ? '<span class="muted">Missing</span>' : srcTag(bs.you)}${h.button('', { variant: 'icon', size: 'sm', icon: 'pen', attrs: `data-basis="${esc(x.t)}" aria-label="Edit cost basis for ${esc(x.t)}" data-tip="Edit cost basis"` })}</td></tr>`; }).join('') + `</tbody></table></div>` : noPlaid();
+      return h.pageHead('Brokerage', HOLD.length ? `${usd(total)} across ${HOLD.length} holdings. Over 12 months ${pctTxt(b.portfolioPct)} against the S&P 500’s ${pctTxt(b.spxPct)}. ${roOnly}` : `No holdings yet. ${roOnly}`, acc) +
+        `<div class="stack">${h.panel('Against the S&P 500', '12 months, at today’s shares', `<div class="wm-kpis two">${aiStat(`Your holdings ${pctTxt(b.portfolioPct)}`, pctTxt(b.portfolioPct), 'Your holdings')}${aiStat(`S&P 500 ${pctTxt(b.spxPct)}`, pctTxt(b.spxPct), 'S&P 500')}</div>`, { status: 'none' })}${h.panel('Holdings', `${HOLD.length}`, table, { status: 'none', foot: 'Your cost basis wins over Plaid’s and is labeled “entered by you”.' })}</div>`;
+    });
+  }
+  function finRetirement() {
+    return finPage('Retirement', (v, acc) => {
+      const ret = ACCOUNTS.filter(isRet), limit = v.goals.limits.iraContribution;
+      return h.pageHead('Retirement', ret.length ? `${usd(sum(ret.map(a => a.current)))} across ${ret.length} retirement ${ret.length === 1 ? 'account' : 'accounts'}.${limit ? ` The IRA limit this year is ${usd(limit, false)}.` : ''}` : 'No retirement account connected.', acc) +
+        h.panel('Accounts', `${ret.length}`, ret.length ? rowsOf(ret, a => row(a.name, a.sub, `<span class="num">${usd(a.current)}</span>`)) : noPlaid(), { status: 'none', foot: limit ? `Limits come from System/Goals.md; update them each January.` : 'Add limits to System/Goals.md.' });
+    });
+  }
+  /* LinkedIn export upload: the zip goes to the brain as is */
+  document.addEventListener('change', async (e) => {
+    const input = e.target.closest && e.target.closest('[data-linkedin]'); if (!input || !input.files[0]) return;
+    try {
+      const r = await fetch('/api/import/linkedin', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'content-type': 'application/zip' }, H.auth.headers()), body: input.files[0] });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status);
+      H.toast(`Imported LinkedIn: ${j.created} new in Professional network, ${j.matched} already in People`);
+    } catch (err) { H.toast(err.message); } finally { input.value = ''; }
+  });
+  const live = (mock, real, extra) => Object.assign(view(() => (H.live ? real() : mock()), extra), { live: true });
+
   H.addViews('pillars', {
-    'professional': view(professionalView, mountRunway),
-    'professional:Career': view(careerView),
-    'professional:Academic': view(academicView),
-    'professional:Clubs': view(clubsView),
-    'professional:Research': view(researchView),
-    'professional:Personal projects': view(projectsView, navNew),
-    'financial': view(financialView, rowLinks),
-    'financial:Credit cards': view(cardsView),
-    'financial:HYSA': view(hysaView),
-    'financial:Checking': view(checkingView),
+    'professional': live(professionalView, proOverview, mountRunway),
+    'professional:Career': live(careerView, proCareer),
+    'professional:Academic': live(academicView, proAcademic),
+    'professional:Clubs': live(clubsView, proClubs),
+    'professional:Research': live(researchView, proResearch),
+    'professional:Personal projects': live(projectsView, proProjects, navNew),
+    'financial': live(financialView, finOverview, rowLinks),
+    'financial:Credit cards': live(cardsView, finCards),
+    'financial:HYSA': live(hysaView, finHysa),
+    'financial:Checking': live(checkingView, finChecking),
     /* QA flag: ?basis=NVDA opens the cost basis dialog for headless screenshots */
-    'financial:Brokerage': view(brokerageView, () => { const q = H.query && H.query.basis; if (q && !document.querySelector('.wm-dlg')) setTimeout(() => editBasis(String(q).toUpperCase()), 0); }),
-    'financial:Retirement': view(retirementView)
+    'financial:Brokerage': live(brokerageView, finBrokerage, () => { const q = H.query && H.query.basis; if (q && !document.querySelector('.wm-dlg')) setTimeout(() => editBasis(String(q).toUpperCase()), 0); }),
+    'financial:Retirement': live(retirementView, finRetirement)
   });
 })();

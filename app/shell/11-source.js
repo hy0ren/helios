@@ -50,9 +50,8 @@
   };
   H.source = { reload, poll };
   H.on('start', () => {
-    /* the chip stays while any page still renders built-in sample content (those pages carry a Sample badge) */
-    const allLive = H.data.list('pages').every(p => H.viewFor(p.section, p.page).live);
-    document.querySelectorAll('.tb-sample').forEach(n => { if (allLive) n.remove(); else n.dataset.tip = 'Pages marked Sample still show built-in prototype content'; });
+    /* live: no sample data anywhere (a page still built on prototype content carries its own Sample badge) */
+    document.querySelectorAll('.tb-sample').forEach(n => n.remove());
     TYPES.forEach(t => H.data.replace(t, []));   /* never show a fixture as live data, even if a load fails */
     reload(); connect(); poll(); setInterval(poll, 5000);
   });

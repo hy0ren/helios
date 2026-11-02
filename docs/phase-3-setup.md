@@ -38,7 +38,7 @@ With the brain running, sign in through localhost using a passkey. The authentic
 
 `System/Connectors.md` is a machine-managed durable snapshot. Stop the brain before editing it and restart afterward; running connector changes otherwise replace external edits. Secret values never belong in this note. The vault and event log retain connector state; the SQLite index can be rebuilt.
 
-Mail sends and agent calendar approvals require a fresh passkey step-up. The owner-only desktop socket cannot mint approval from page content; those actions use the browser passkey path until the Phase 5 Electron main-process Touch ID flow exists. Daniel's direct calendar edits count as consent under the design spec.
+Mail sends and agent calendar approvals require a fresh passkey step-up. The owner-only desktop socket cannot mint approval from page content; those actions use the browser passkey path until the Phase 5 Electron main-process approval dialog exists. Daniel's direct calendar edits count as consent under the design spec.
 
 ## Google Calendar
 

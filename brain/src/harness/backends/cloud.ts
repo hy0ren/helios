@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Delta } from '../../cli/stream.ts';
 import type { Tool } from '../tools/index.ts';
 import type { HarnessContext, HarnessEvent } from '../session.ts';
-import { MAX_STEPS } from './local.ts';
+import { MAX_STEPS, type LocalMessage } from './local.ts';
 
 export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal }) => AsyncIterable<Delta>;
 export class CapHit extends Error { resetsAt?: string; constructor(resetsAt?: string) { super('Usage limit reached'); this.resetsAt = resetsAt; } }
@@ -79,7 +79,7 @@ function render(entries: { text: string; result?: boolean }[]): string {
   }).join('\n\n');
 }
 
-export async function* cloudTurn(provider: Provider, tools: Tool[], system: string, ctx: HarnessContext, text: string, steps = { used: 0 }): AsyncIterable<HarnessEvent> {
+export async function* cloudTurn(provider: Provider, tools: Tool[], system: string, ctx: HarnessContext, text: string, steps = { used: 0 }, done: LocalMessage[] = []): AsyncIterable<HarnessEvent> {
   const entries: { text: string; result?: boolean }[] = [];
   for (const h of ctx.history) entries.push(h.toolCall ? { text: `Helios used ${h.toolCall.name} ${JSON.stringify(h.toolCall.input)}` }
     : { text: `${h.role === 'user' ? 'Daniel' : h.role === 'tool' ? 'Tool result' : 'Helios'}: ${h.text}`, result: h.role === 'tool' });
@@ -96,6 +96,8 @@ export async function* cloudTurn(provider: Provider, tools: Tool[], system: stri
       steps.used++;
       const result = await ctx.runTool(call.name, call.input) as { ok: boolean; output: string };
       entries.push({ text: `Helios used ${call.name} ${JSON.stringify(call.input)}` }, { text: `Tool result (${result.ok ? 'ok' : 'failed'}): ${result.output}`, result: true });
+      const id = `cloud-${steps.used}`;
+      done.push({ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input) } }] }, { role: 'tool', tool_call_id: id, content: result.output });
     }
   }
 }

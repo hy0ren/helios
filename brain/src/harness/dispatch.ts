@@ -17,16 +17,22 @@ export function createDispatcher(o: { tools: Tool[]; permissions: Pick<ReturnTyp
     const toolCtx: ToolContext = { cwd: config.cwd, dirs: [...config.dirs], protectedPaths: [...(o.protectedPaths ?? [])], signal: ctx.signal,
       onSensitivity: level => ctx.updateSensitivity(level) };
     const permissionConfig = { cwd: config.cwd, dirs: config.dirs, mode: config.mode, protectedPaths: o.protectedPaths };
+    const id = `call-${randomUUID()}`;
+    // A refused call still shows in the transcript, as a failed call with its reason.
+    const refuse = async (output: string) => {
+      await ctx.emit({ t: 'tool_call', id, name, input, risk: tool.risk });
+      await ctx.emit({ t: 'tool_result', id, ok: false, summary: output.slice(0, 200) });
+      return { ok: false, output };
+    };
     let decision: 'allow' | 'ask' | 'deny';
     try { decision = await o.permissions.check(tool, input, permissionConfig); }
-    catch (e) { return { ok: false, output: (e as Error).message }; }
-    const id = `call-${randomUUID()}`;
+    catch (e) { return refuse((e as Error).message); }
     if (decision === 'ask') {
       const answer = await ctx.waitPermission({ id, name, input, reason: `${tool.risk === 'exec' ? 'Run' : 'Change'}: ${name}` });
       // A late answer cannot outlive a deny rule or path change made while waiting.
       decision = answer === 'deny' ? 'deny' : await o.permissions.check(tool, input, permissionConfig).then(d => d === 'deny' ? 'deny' : 'allow', () => 'deny' as const);
     }
-    if (decision === 'deny') { ctx.denied(name); return { ok: false, output: `Permission denied: ${name}` }; }
+    if (decision === 'deny') { ctx.denied(name); return refuse(`Permission denied: ${name}`); }
     await ctx.emit({ t: 'tool_call', id, name, input, risk: tool.risk });
     const result = await tool.run(input, toolCtx);
     if (result.sensitivity) await ctx.updateSensitivity(result.sensitivity);

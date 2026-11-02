@@ -96,24 +96,27 @@ try {
   assert.match(await readFile(personPath, 'utf8'), /Ask about the fixture[\s\S]*true/);
   console.log('desktop local writes ok');
 
-  // Approvals on the socket: the renderer can't approve (even forging the marker); main approves only after Touch ID.
+  // Approvals on the socket: the renderer can't approve (even forging the marker); main approves only after its native dialog.
   const started = await page.evaluate(async () => (await fetch('/api/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'scout', task: 'check the hosts file' }) })).status);
   assert.equal(started, 201);
   const pending = async () => page.evaluate(async () => (await (await fetch('/api/approvals')).json()));
   let asks = [];
   for (let i = 0; i < 100 && !asks.length; i++) { asks = await pending(); if (!asks.length) await new Promise(r => setTimeout(r, 100)); }
   assert.equal(asks.length, 1);
-  const forged = await page.evaluate(async id => (await fetch(`/api/approvals/${id}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'touchid' }, body: JSON.stringify({ decision: 'approve' }) })).status, asks[0].id);
+  const forged = await page.evaluate(async id => (await fetch(`/api/approvals/${id}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'desktop' }, body: JSON.stringify({ decision: 'approve' }) })).status, asks[0].id);
   assert.equal(forged, 403, 'the proxy strips x-helios-* from the renderer');
-  await app.evaluate(() => { globalThis.__heliosTouchId = false; });
+  await app.evaluate(() => { globalThis.__heliosApproveDialog = 1; });
   assert.deepEqual(await page.evaluate(id => window.heliosDesktop.approve(id, 'approve'), asks[0].id), { ok: false, cancelled: true });
-  assert.equal((await pending()).length, 1, 'a cancelled Touch ID approves nothing');
-  await app.evaluate(() => { globalThis.__heliosTouchId = true; });
+  assert.equal((await pending()).length, 1, 'Cancel in the dialog approves nothing');
+  await app.evaluate(() => { globalThis.__heliosApproveDialog = 0; });
   assert.deepEqual(await page.evaluate(id => window.heliosDesktop.approve(id, 'approve'), asks[0].id), { ok: true });
   for (let i = 0; i < 100 && !(await page.evaluate(async () => (await (await fetch('/api/jobs')).json()).some(j => j.st === 'done'))); i++) await new Promise(r => setTimeout(r, 100));
   assert.ok(await page.evaluate(async () => (await (await fetch('/api/jobs')).json()).some(j => j.st === 'done')), 'the approved job finishes');
-  // Add phone: the renderer can't mint a pairing link; main does after Touch ID (no tailnet here, so it says so).
-  assert.equal(await page.evaluate(async () => (await fetch('/api/pair', { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'touchid' }, body: '{}' })).status), 403);
+  // Add phone: the renderer can't mint a pairing link; main does after its native dialog (no tailnet here, so it says so).
+  assert.equal(await page.evaluate(async () => (await fetch('/api/pair', { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'desktop' }, body: '{}' })).status), 403);
+  await app.evaluate(() => { globalThis.__heliosPairDialog = 1; });
+  assert.deepEqual(await page.evaluate(() => window.heliosDesktop.pair()), { ok: false, cancelled: true });
+  await app.evaluate(() => { globalThis.__heliosPairDialog = 0; });
   assert.deepEqual(await page.evaluate(() => window.heliosDesktop.pair()), { ok: false, error: 'Phone access needs Tailscale set up first' });
   console.log('desktop approvals ok');
 

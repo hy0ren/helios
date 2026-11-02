@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, symlink, readFile, rm, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tmpdir as osTmp } from 'node:os';
+import { realpathSync } from 'node:fs';
+const tmpdir = () => realpathSync(osTmp()); // scope grants are canonical, as a session stores them
 import { join } from 'node:path';
 import { createTools } from '../src/harness/tools/index.ts';
 import { developerDir } from '../src/harness/tools/sandbox.ts';
@@ -117,4 +119,12 @@ test('Messages and Contacts databases are outside every session tool, whatever t
  for (const p of ['/Users/someone/Library/Messages/chat.db', '/Users/someone/library/messages/Attachments/x.heic', '/Users/someone/Library/Application Support/AddressBook/AddressBook-v22.abcddb'])
   assert.equal(deniedByPolicy(p, policy), true, p);
  assert.equal(deniedByPolicy('/Users/someone/code/messages-app/src/index.ts', policy), false);
+});
+test('a granted folder later replaced by a symlink grants nothing outside it',async()=>{
+ const {mkdir,rename}=await import('node:fs/promises');const {resolve}=await import('../src/harness/scope.ts');
+ const root=await realpath(await mkdtemp(join(tmpdir(),'helios-swap-')));const cwd=join(root,'project'),outside=join(root,'outside');
+ await mkdir(cwd);await mkdir(outside);await writeFile(join(outside,'secret.txt'),'SECRET');
+ assert.equal(await resolve('secret.txt',{cwd,dirs:[]}).catch(()=>'refused'),join(cwd,'secret.txt'));
+ await rename(cwd,join(root,'old-project'));await symlink(outside,cwd);
+ await assert.rejects(resolve('secret.txt',{cwd,dirs:[]}),/Outside the working folder/);
 });

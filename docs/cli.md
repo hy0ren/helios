@@ -47,4 +47,4 @@ Project rules use `<cwd>/.helios/settings.json`:
 
 Top-level `allow`/`deny` arrays are also accepted. Missing files mean no saved grants; malformed settings fail closed. YAML frontmatter permission keys are not interpreted. The trusted Always action preserves unrelated project settings and saves only conservative supported rules. For example, `git status --short` saves `bash(git status*)`; a compound command cannot inherit that grant. Unsupported prefixes require allow-once. Model file and shell tools cannot write permission settings.
 
-See [Harness decisions](cli-harness-decisions.md) for confinement, sensitivity and the subscription-provider tool boundary. Part B teams, background agent jobs, MCP/skills and CLI Touch ID wait for Phase 5.
+See [Harness decisions](cli-harness-decisions.md) for confinement, sensitivity and the subscription-provider tool boundary. Part B teams, background agent jobs, MCP/skills and CLI outward approvals wait for Phase 5.

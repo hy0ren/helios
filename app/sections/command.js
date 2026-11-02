@@ -153,14 +153,65 @@
     ['Memory', '67%', 315, '171 of 256 GB of unified memory in use, mostly the two local models.']
   ];
   function ovReadouts() {
-    return READOUTS().map(([l, v, a, d]) => `<div class="ov-ro" role="listitem" data-a="${a}" tabindex="0"${h.ai(`${l}, ${v}\n${d}`, 'metric')}><span>${l}</span><b class="num">${v}</b></div>`).join('');
+    return (H.live ? liveReadouts() : READOUTS()).map(([l, v, a, d]) => `<div class="ov-ro" role="listitem" data-a="${a}" tabindex="0"${h.ai(`${l}, ${v}\n${d}`, 'metric')}><span>${l}</span><b class="num">${v}</b></div>`).join('');
+  }
+  /* ---------- Overview, live: the same console; the side columns read the brain (jobs, Agent city, today's events, people
+     due a catch-up) and the mic opens the chat panel until voice arrives (Phase 7). ---------- */
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const hm = m => `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, '0')} ${m >= 720 ? 'PM' : 'AM'}`;
+  const jobsByState = () => { const j = H.data.list('jobs'); return { need: j.filter(x => x.st === 'need'), run: j.filter(x => x.st === 'run') }; };
+  const liveAgents = () => { const a = H.agents ? H.agents.list() : []; const c = s => a.filter(x => x.s === s).length; return { all: a.length, w: c('run'), q: c('need'), n: c('sched'), p: c('off') }; };
+  const todayEvents = () => { const t = ymd(new Date()); return H.data.list('events').filter(e => e.date === t).sort((a, b) => (a.allDay ? -1 : a.s) - (b.allDay ? -1 : b.s)); };
+  function dueFriends() {
+    const now = Date.now();
+    return H.data.list('people').filter(p => p.last && p.cadence).map(p => ({ p, over: Math.floor((now - Date.parse(p.last + 'T12:00:00')) / 864e5) - p.cadence }))
+      .filter(x => x.over > 0).sort((a, b) => b.over - a.over).slice(0, 3);
+  }
+  function liveStatus() {
+    const { need } = jobsByState(), a = liveAgents(), words = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
+    return `${words[a.w] || a.w} ${a.w === 1 ? 'agent is' : 'agents are'} working. ${need.length ? `${words[need.length] || need.length} ${need.length === 1 ? 'thing needs' : 'things need'} you.` : 'Nothing needs you.'}`;
+  }
+  function liveLeft() {
+    const { need, run } = jobsByState(), a = liveAgents();
+    const needs = h.panel('Needs you', need.length ? `${need.length} waiting` : 'All clear', need.length ? need.map(j => `<div class="item" tabindex="0"${jobAi(j)}><div class="t">${esc(j.t)}</div>` +
+      `<div class="act"><span class="s">${esc(j.agent)}${j.appr ? ': ' + esc(j.appr) : ''}</span><a class="btn sm" href="#/command/jobs">Open Jobs</a></div></div>`).join('') : h.empty('Nothing needs you right now.'), { status: need.length ? 'you' : 'ok' });
+    const running = h.panel('Running now', `${run.length} ${run.length === 1 ? 'job' : 'jobs'}`, run.length ? run.map(j => `<div class="item" tabindex="0"${jobAi(j)}><div class="t">${esc(j.t)}</div><div class="s">${esc(j.agent)} in ${esc(j.tool)}, ${esc(j.prog)}</div></div>`).join('')
+      : h.empty('No jobs are running.'), { status: run.length ? 'run' : 'off', foot: '<a href="#/command/jobs">Open Jobs</a>' });
+    const city = h.panel('Agent city', `${a.all} agents`, h.strip({ w: a.w, q: a.q, n: a.n + a.p }) +
+      `<div class="ov-legend"><div class="w"><b class="num">${a.w}</b>working</div><div class="q"><b class="num">${a.q}</b>waiting</div><div><b class="num">${a.n}</b>${a.p ? `scheduled, ${a.p} paused` : 'scheduled'}</div></div>`,
+      { status: 'run', cls: 'ov-city', foot: '<a href="#/agents/city">Open Agent city</a>' });
+    return needs + running + city;
+  }
+  function liveRight() {
+    const evs = todayEvents(), due = dueFriends();
+    const today = evs.length ? evs.map(e => `<div class="ev" tabindex="0"${h.ai(`${e.title}\n${e.allDay ? 'All day' : hm(e.s)}${e.loc ? ', ' + e.loc : ''}.`, 'event')}><time>${e.allDay ? 'All day' : hm(e.s).replace(/ [AP]M/, '')}</time><div><div class="t">${esc(e.title)}</div>${e.loc ? `<div class="s">${esc(e.loc)}</div>` : ''}</div></div>`).join('')
+      : h.empty('Nothing on your calendar today.');
+    const people = due.length ? due.map(({ p, over }) => `<div class="item" tabindex="0"${h.ai(`${p.name}\n${p.circle}. Last ${p.verb || 'talked'} ${p.last}, ${over} days past your ${p.cadence}-day cadence.`, 'person')}><div class="t">${esc(p.name)}</div><div class="s">${over} days past your ${p.cadence}-day catch-up</div></div>`).join('')
+      : h.empty('Everyone is within their catch-up rhythm.');
+    return h.panel('Today', `${evs.length} ${evs.length === 1 ? 'event' : 'events'}`, today, { foot: '<a href="#/briefing/today">Open today’s briefing</a>' }) +
+      h.panel('People', due.length ? `${due.length} to catch up with` : 'All caught up', people, { foot: '<a href="#/pillars/social%3AFriendship">Open Social</a>' });
+  }
+  function liveReadouts() {
+    const hl = H.conn.health, a = liveAgents(), next = todayEvents().filter(e => !e.allDay && e.s > new Date().getHours() * 60 + new Date().getMinutes())[0];
+    const gb = n => Math.round(n / 1073741824), mins = next ? next.s - (new Date().getHours() * 60 + new Date().getMinutes()) : null;
+    return [
+      ['Next event', next ? (mins < 60 ? `${mins} min` : hm(next.s)) : '—', 0, next ? `${next.title} at ${hm(next.s)}.` : 'Nothing else on your calendar today.'],
+      ['Disk', hl ? `${Math.round(hl.studio.diskUsed / hl.studio.diskTotal * 100)}%` : '—', 45, hl ? `${gb(hl.studio.diskUsed)} of ${gb(hl.studio.diskTotal)} GB of disk in use.` : 'Waiting for the brain.'],
+      ['Agents', `${a.w}/${a.all}`, 135, `${a.w} of ${a.all} agents are working.`],
+      ['Uptime', hl ? H.conn.upFor(hl.studio.uptime) : '—', 180, hl ? `The Mac has been up ${H.conn.upFor(hl.studio.uptime)}.` : 'Waiting for the brain.'],
+      ['Inbox', String(H.data.list('mail').length), 225, `${H.data.list('mail').length} emails summarized in Inbox.`],
+      ['Memory', hl ? `${Math.round(hl.studio.memUsed / hl.studio.memTotal * 100)}%` : '—', 315, hl ? `${gb(hl.studio.memUsed)} of ${gb(hl.studio.memTotal)} GB of memory in use.` : 'Waiting for the brain.']
+    ];
   }
   const overview = {
+    live: true,
     render() {
-      const clock = `<div class="ov-clock"><b class="num">9:52 AM</b><span>Tuesday, October 20, 2026</span></div>`;
-      return h.pageHead('Good morning, Daniel.', `<span class="ov-status">${ovStatus()}</span>`, clock) +
+      const now = new Date(), part = now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening';
+      const clock = H.live ? `<div class="ov-clock"><b class="num">${hm(now.getHours() * 60 + now.getMinutes())}</b><span>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span></div>`
+        : `<div class="ov-clock"><b class="num">9:52 AM</b><span>Tuesday, October 20, 2026</span></div>`;
+      return h.pageHead(H.live ? `Good ${part}, Daniel.` : 'Good morning, Daniel.', `<span class="ov-status">${H.live ? liveStatus() : ovStatus()}</span>`, clock) +
         `<div class="ov-deck">` +
-          `<div class="ov-col ov-left">${ovLeft()}</div>` +
+          `<div class="ov-col ov-left">${H.live ? liveLeft() : ovLeft()}</div>` +
           `<section class="ov-console" aria-label="Talk to Helios" data-state="idle">` +
             `<div class="ov-stage"><canvas class="ov-orb" aria-hidden="true"></canvas><canvas class="ov-ring" aria-hidden="true"></canvas>` +
               `<svg class="ov-rings" aria-hidden="true"><circle class="in"></circle><circle class="out"></circle></svg>` +
@@ -168,12 +219,12 @@
             `<div class="ov-sys"><div class="ov-word"><span class="dot"></span><span class="ov-state-t">Standing by</span></div>` +
               `</div>` +
             `<div class="ov-meter"><canvas class="ov-bars" aria-hidden="true"></canvas>` +
-              `<div class="ov-anno"><span>Mic input<b class="num ov-level">−48 dB</b></span><span>Wake word<b class="num">On</b></span></div></div>` +
-            `<div class="ov-caption" aria-live="polite"><div class="ov-who">Helios</div><p class="ov-cap dim">I’ll nudge you at 9:57 to head over to Lab 214.</p></div>` +
+              `<div class="ov-anno"><span>Mic input<b class="num ov-level">−48 dB</b></span><span>Wake word<b class="num">${H.live ? 'Off' : 'On'}</b></span></div></div>` +
+            `<div class="ov-caption" aria-live="polite"><div class="ov-who">Helios</div><p class="ov-cap dim">${H.live ? 'Ask me anything. I’m listening in the chat panel.' : 'I’ll nudge you at 9:57 to head over to Lab 214.'}</p></div>` +
             `<div class="ov-talk"><button type="button" class="ov-mic" aria-pressed="false" aria-label="Start talking to Helios">${ic('mic')}</button>` +
-              `<div class="ov-hint">Click or hold <kbd>Ctrl</kbd>, or say <b>“Helios”</b></div></div>` +
+              `<div class="ov-hint">${H.live ? 'Click or hold <kbd>Ctrl</kbd> to open the chat' : 'Click or hold <kbd>Ctrl</kbd>, or say <b>“Helios”</b>'}</div></div>` +
           `</section>` +
-          `<div class="ov-col ov-right">${ovRight()}</div>` +
+          `<div class="ov-col ov-right">${H.live ? liveRight() : ovRight()}</div>` +
         `</div>`;
     },
     mount(el) {
@@ -268,11 +319,12 @@
           });
         }, 700);
       }
-      mic.addEventListener('click', () => (listening ? stop() : start()));
-      iv2 = setInterval(() => tickBoards(el), 4000);
+      /* live: no voice yet (Phase 7); the mic and Ctrl open the chat panel instead of the prototype's scripted exchange */
+      if (H.live) mic.addEventListener('click', () => H.panel.open({ focus: true }));
+      else { mic.addEventListener('click', () => (listening ? stop() : start())); iv2 = setInterval(() => tickBoards(el), 4000); }
 
       const blocked = () => document.querySelector('#layer .menu, dialog[open]');
-      const offKey = H.holdCtrl(() => !blocked() && !H.inPanel(), start, stop);   /* the chat panel owns Ctrl while you're in it */
+      const offKey = H.live ? H.holdCtrl(() => !blocked() && !H.inPanel(), () => H.panel.open({ focus: true }), () => {}) : H.holdCtrl(() => !blocked() && !H.inPanel(), start, stop);   /* the chat panel owns Ctrl while you're in it */
 
       el.addEventListener('click', (e) => {
         const b = e.target.closest('[data-act]');
@@ -326,7 +378,7 @@
       if (JSON.stringify(next) !== JSON.stringify(S.asks || [])) { S.asks = next; if (H.current.page === 'jobs') H.rerender(); }
     } catch (e) { /* the connection banner reports an unreachable brain */ }
   }
-  // Approve and Deny: Touch ID through Electron's main process on the Mac, a passkey step-up in a browser or on the phone.
+  // Approve and Deny: a native dialog owned by Electron's main process on the Mac, a passkey step-up in a browser or on the phone.
   async function decide(id, decision, remember) {
     try {
       if (window.heliosDesktop && window.heliosDesktop.approve) {
@@ -334,7 +386,7 @@
         if (!r.ok) { if (!r.cancelled) H.toast(r.error); return; }
       } else await api(`/api/approvals/${id}`, { stepUp: await H.auth.stepUp(), json: { decision, remember } });
       H.toast(decision === 'approve' ? 'Approved' : 'Denied');
-    } catch (e) { H.toast(e && e.name === 'NotAllowedError' ? 'Touch ID was cancelled. Nothing was approved.' : (e && e.message) || 'Couldn’t send your answer'); }
+    } catch (e) { H.toast(e && e.name === 'NotAllowedError' ? 'The passkey check was cancelled. Nothing was approved.' : (e && e.message) || 'Couldn’t send your answer'); }
     refreshAsks();
   }
   function liveJobs() {

@@ -4,7 +4,7 @@ import type { Index } from '../index-db.ts';
 import type { EventLog } from '../log.ts';
 import type { createPolicy, Approval } from '../policy.ts';
 import type { ConnectorDef } from './base.ts';
-import { calendarsFrom, fromGoogle, toGoogle, validEvent, eventRecord, eventId, type CalendarConfig, type CalendarEvent } from '../calendar.ts';
+import { calendarsFrom, fromGoogle, toGoogle, patchFor, validEvent, eventRecord, eventId, type CalendarConfig, type CalendarEvent } from '../calendar.ts';
 
 export class CalendarError extends Error { status: number; constructor(status = 503, message = 'Calendar unavailable') { super(message); this.status = status; } }
 interface Options {
@@ -107,16 +107,18 @@ export function createGcal(o: Options) {
     const note = await noteFor(id), calendar = (await config()).calendars.find(c => c.googleId === note.fm.calendarId);
     if (!calendar) throw new CalendarError(409, 'That calendar is no longer synced');
     const path = `${encodeURIComponent(calendar.googleId)}/events/${encodeURIComponent(String(note.fm.googleId))}`, attemptAt = now();
-    let r = await call(path, { method: 'PATCH', body: toGoogle({ ...ev, cal: calendar.cal }), etag: String(note.fm.etag) });
+    let r = await call(path, { method: 'PATCH', body: patchFor(note.fm, { ...ev, cal: calendar.cal }), etag: String(note.fm.etag) });
     if (r.status === 412) {
       // Changed in Google since our copy: the newer change wins and the other is logged.
       const remote = await call(path);
       if (remote.status !== 200) throw new CalendarError();
       if (Date.parse(remote.value.updated) > attemptAt) {
-        await o.log.append({ type: 'warn', title: 'Calendar edit lost to a newer change in Google', detail: `event ${id}` });
+        // Your version is kept in the log, so it can be re-entered by hand.
+        const mine = ev as CalendarEvent, when = mine.allDay ? mine.date : `${mine.date} ${Math.floor(mine.s! / 60)}:${String(mine.s! % 60).padStart(2, '0')}`;
+        await o.log.append({ type: 'warn', title: 'Calendar edit lost to a newer change in Google', detail: `Your version: "${mine.title}" on ${when}. Google's newer one was kept.`, lost: mine, event: id });
         return eventRecord((await apply(remote.value, calendar))!);
       }
-      r = await call(path, { method: 'PATCH', body: toGoogle({ ...ev, cal: calendar.cal }), etag: String(remote.value.etag) });
+      r = await call(path, { method: 'PATCH', body: patchFor(note.fm, { ...ev, cal: calendar.cal }), etag: String(remote.value.etag) });
       await o.log.append({ type: 'warn', title: 'Calendar edit replaced an older change in Google', detail: `event ${id}` });
     }
     if (r.status !== 200) throw new CalendarError();
@@ -136,7 +138,10 @@ export function createGcal(o: Options) {
     const ev = note.fm.ev as CalendarEvent, calendar = await calendarFor(ev.cal);
     const detail = createHash('sha256').update(JSON.stringify([id, ev])).digest('hex');
     const result = await o.policy.execute(note.fm.agent, 'calendar.write', { detail, approval: await approve(detail, note.fm.agent) }, async () => {
-      const r = await call(`${encodeURIComponent(calendar.googleId)}/events`, { method: 'POST', body: toGoogle(ev) });
+      // A fixed Google id per proposal: a retry after a failed note write finds the first insert instead of adding another.
+      const googleId = 'hp' + createHash('sha256').update(id).digest('hex').slice(0, 40), events = `${encodeURIComponent(calendar.googleId)}/events`;
+      let r = await call(events, { method: 'POST', body: { ...toGoogle(ev), id: googleId } });
+      if (r.status === 409) r = await call(`${events}/${googleId}`);
       if (r.status !== 200) throw new CalendarError();
       const saved = await apply(r.value, calendar);
       await o.vault.write(note.path, { ...note.fm, status: 'approved', eventId: saved?.fm.id } as any, note.body);

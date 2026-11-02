@@ -1,25 +1,35 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
-import type { Vault, Note } from './vault.ts';
+import { FOLDERS, type Vault, type Note } from './vault.ts';
 import type { EventLog, Action } from './log.ts';
-import type { Verdict } from './policy.ts';
+import { decision, type Verdict } from './policy.ts';
 import { isSchedule } from './scheduler.ts';
 
-export type AgentTool = 'claude' | 'codex' | 'local-coder' | 'local-general';
+export type AgentTool = 'claude' | 'codex' | 'local-coder' | 'local-general' | 'hermes';
 export interface Realm { workspace: string; folders: string[]; tools: string[] }
 export interface AgentDef {
   id: string; n: string; b: string; fl: number; role: string; tool: AgentTool; realm: Realm; cadence: string;
   grp: 'always' | 'sched' | 'ask'; builtin: boolean; limits: Partial<Record<Action, Verdict>>; paused: boolean; brief: string; path: string;
 }
 
-const TOOLS = new Set<string>(['claude', 'codex', 'local-coder', 'local-general']);
+const TOOLS = new Set<string>(['claude', 'codex', 'local-coder', 'local-general', 'hermes']);
 const ACTIONS = new Set<string>(['read', 'draft', 'local.write', 'send', 'calendar.write', 'install', 'purchase', 'money.move', 'delete', 'publish']);
 const VERDICTS = new Set<string>(['allow', 'ask', 'deny']);
 const SEEDS = fileURLToPath(new URL('../seed/agents/', import.meta.url));
-const LABEL: Record<AgentTool, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Helios Coder', 'local-general': 'Helios General' };
+const LABEL: Record<AgentTool, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Helios Coder', 'local-general': 'Helios General', hermes: 'Hermes Agent' };
 
+// Every workspace is its own folder in the shared Workspaces folder: the agent users can't reach Daniel's home, and
+// ops/agent-user.sh (run as root) is only ever handed a path in here. APFS is case-insensitive, so overlap is too.
+export const WORKSPACES = '/Users/Shared/Helios/Workspaces';
+export function workspaceProblem(ws: unknown, others: Pick<AgentDef, 'n' | 'realm'>[]): string | null {
+  if (typeof ws !== 'string' || !ws.startsWith('/') || resolve(ws) !== ws) return 'Give the workspace as a full path';
+  const lc = ws.toLowerCase(), root = WORKSPACES.toLowerCase() + '/';
+  if (!lc.startsWith(root) || lc.length === root.length) return `Workspaces are folders inside ${WORKSPACES}`;
+  const clash = others.find(a => { const o = a.realm.workspace.toLowerCase(); return o === lc || lc.startsWith(o + '/') || o.startsWith(lc + '/'); });
+  return clash ? `Workspace overlaps ${clash.n}` : null;
+}
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(s => typeof s === 'string');
 const validCadence = (v: unknown): v is string => typeof v === 'string' && (v === 'ask' || v === 'always' || isSchedule(v));
 const validRealm = (v: any): v is Realm => !!v && typeof v === 'object' && !Array.isArray(v) && typeof v.workspace === 'string' && v.workspace.startsWith('/')
@@ -57,7 +67,7 @@ export function agentRecord(n: Note): object {
   const d = toDef(n);
   if (typeof d === 'string') return {};
   return { id: d.id, n: d.n, b: d.b, fl: d.fl, role: d.role, s: d.paused ? 'off' : 'sched', tool: LABEL[d.tool], read: d.paused ? 'Paused' : '',
-    task: d.brief.split('\n')[0], cadence: describeCadence(d.cadence), grp: d.grp, next: '', last: ['', ''], uses: d.realm.tools.join(', '), paused: d.paused,
+    task: d.brief.split('\n')[0], cadence: describeCadence(d.cadence), perms: Object.fromEntries([...ACTIONS].map(a => [a, decision(d, a as Action)])), grp: d.grp, next: '', last: ['', ''], uses: d.realm.tools.join(', '), paused: d.paused,
     createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: 'vault', ref: n.path } };
 }
 export const agentRecords = (n: Note): object[] => typeof toDef(n) === 'string' ? [] : [agentRecord(n)];
@@ -93,6 +103,16 @@ export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string 
     return created;
   }
 
+  // A folder whose notes, and every folder under it with its own level, are all cloud.
+  async function cloudOnly(folder: string): Promise<boolean> {
+    const f = folder.replace(/\/+$/, '');
+    if (!f || f.split('/').some(s => s === '' || s === '.' || s === '..')) return false;
+    const over = (await d.vault.read('System/Sensitivity.md').catch(() => null))?.fm.folders;
+    const below = [...Object.keys(FOLDERS), ...Object.keys(over && typeof over === 'object' ? over : {})].filter(k => k.toLowerCase().startsWith(f.toLowerCase() + '/'));
+    for (const k of [f, ...below]) if (await d.vault.sensitivityFor(`${k}/x.md`) !== 'cloud') return false;
+    return true;
+  }
+
   async function load(): Promise<AgentDef[]> {
     const next = new Map<string, AgentDef>();
     for (const n of await d.vault.list('Agents')) {
@@ -104,11 +124,14 @@ export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string 
     return [...byId.values()];
   }
 
-  async function patch(id: string, input: unknown): Promise<AgentDef | null | 'invalid'> {
+  async function patch(id: string, input: unknown): Promise<AgentDef | null | 'invalid' | 'local-folder' | 'workspace'> {
     const p = agentPatch(input);
     if (!p) return 'invalid';
     const cur = byId.get(id);
     if (!cur) return null;
+    if (p.realm && p.realm.workspace !== cur.realm.workspace && workspaceProblem(p.realm.workspace, [...byId.values()].filter(a => a.id !== id))) return 'workspace';
+    // §7e: Hermes never gets a local-only (or summarize-first) folder in its realm, nor a folder holding one.
+    if (cur.tool === 'hermes' && p.realm) for (const f of p.realm.folders) if (!(await cloudOnly(f))) return 'local-folder';
     const note = await d.vault.read(cur.path);
     const { brief, ...fm } = p;
     const written = await d.vault.write(cur.path, { ...note.fm, ...fm } as never, brief === undefined ? note.body : brief.trimEnd() + '\n');

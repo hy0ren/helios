@@ -1,0 +1,31 @@
+{
+  "data": {
+    "metrics": [
+      { "name": "step_count", "units": "count", "data": [
+        { "date": "2026-10-19 00:00:00 -0500", "qty": 4100 },
+        { "date": "2026-10-19 12:00:00 -0500", "qty": 5023 },
+        { "date": "2026-10-20 00:00:00 -0500", "qty": 812 }
+      ] },
+      { "name": "resting_heart_rate", "units": "count/min", "data": [
+        { "date": "2026-10-19 00:00:00 -0500", "qty": 52 },
+        { "date": "2026-10-20 00:00:00 -0500", "qty": 51 }
+      ] },
+      { "name": "heart_rate_variability", "units": "ms", "data": [
+        { "date": "2026-10-20 00:00:00 -0500", "qty": 68.4 }
+      ] },
+      { "name": "weight_body_mass", "units": "lb", "data": [
+        { "date": "2026-10-20 07:01:00 -0500", "qty": 165.0 }
+      ] },
+      { "name": "sleep_analysis", "units": "hr", "data": [
+        { "date": "2026-10-19 00:00:00 -0500", "sleepStart": "2026-10-19 23:12:00 -0500", "sleepEnd": "2026-10-20 06:48:00 -0500", "asleep": 7.1, "inBed": 7.6, "core": 4.0, "deep": 1.2, "rem": 1.9 }
+      ] },
+      { "name": "vo2_max_mystery_metric", "units": "x", "data": [
+        { "date": "2026-10-20 00:00:00 -0500", "qty": 1 }
+      ] }
+    ],
+    "workouts": [
+      { "id": "A1B2", "name": "Outdoor Run", "start": "2026-10-20 06:02:00 -0500", "end": "2026-10-20 06:47:00 -0500", "duration": 2700,
+        "distance": { "qty": 5.2, "units": "mi" }, "activeEnergyBurned": { "qty": 610, "units": "kcal" } }
+    ]
+  }
+}

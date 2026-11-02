@@ -78,8 +78,13 @@
     group.items = ORDER.map(bid => { const [text, tone] = bStatus(bid); return { id: bid, label: B[bid].name, icon: 'building', kind: 'building', badge: { text, tone, label: bDesc(bid) } }; });
     if (H.current.section === 'agents') H.buildTree(false);
   }
-  function cityChanged() { saveCity(); syncBuildings(); H.rerender(); }
+  function cityChanged() {
+    if (H.live) IDS.filter(id => !!S().paused[id] !== !!A[id].paused).forEach(id => H.call('PATCH', '/api/agents/' + id, { paused: !!S().paused[id] }).catch(e => H.toast(e.message)));
+    else saveCity();
+    syncBuildings(); H.rerender();
+  }
   function restoreCity() {
+    if (H.live) return;   /* the brain's buildings and agent notes are the city */
     try {
       const saved = JSON.parse(localStorage.getItem(CITY_KEY));
       if (!saved || saved.version !== 1) return;
@@ -115,6 +120,7 @@
   /* live view of an agent: the shared board count, the Calendar MCP approval and pauses change it */
   function ag(id) {
     const a = Object.assign({ id }, A[id]);
+    if (H.live) { if (S().paused[id]) { a.paused = true; a.s = 'off'; a.read = 'Paused'; } return a; }
     if (id === 'recruiter') { a.pct = Math.round(boards() / 40 * 100); a.read = a.pct + '%'; a.meta = `${boards()} of 40 boards, ${matches()} postings match so far`; }
     if (id === 'scout') { a.pct = Math.round(S().brands / 14 * 100); a.read = a.pct + '%'; a.meta = `${S().brands} of 14 brands priced`; }
     if (id === 'librarian') { a.read = S().notes + ' filed'; a.task = `Filing and linking notes in the Obsidian vault, ${S().notes} so far today`;
@@ -221,6 +227,7 @@
   ];
   /* next event for a scope ('all' or a building id); each page keeps its own place in the feed */
   function nextEvent(scope) {
+    if (H.live) return null;
     const s = S(), n = FEED.length;
     let i = s.cursor[scope] || 0;
     for (let k = 0; k < n; k++, i = (i + 1) % n) {
@@ -242,7 +249,12 @@
     }
     return null;
   }
-  const allLog = () => S().live.concat(LOG).filter(e => A[e.id] && (!e.to || A[e.to]));   /* sample log rows only for agents the source has */
+  /* live: the brain's runs (one row per job or scheduler run), newest first */
+  const KIND = { run: 'run', done: 'done', need: 'need', fail: 'warn', cancel: 'warn', pause: 'warn' };
+  const dayOf = (d) => { if (d === 0) return 'Today'; if (d === -1) return 'Yesterday'; const x = new Date(); x.setDate(x.getDate() + d); return x.toLocaleDateString('en-US', { weekday: 'long' }); };
+  const liveLog = () => H.data.list('runs').filter(r => A[r.id]).slice().sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+    .map(r => ({ d: dayOf(r.d), t: r.t, id: r.id, x: r.x, k: KIND[r.out] || 'done' }));
+  const allLog = () => H.live ? liveLog() : S().live.concat(LOG).filter(e => A[e.id] && (!e.to || A[e.to]));   /* sample log rows only for agents the source has */
   /* an agent's own log, including what others handed to it */
   const logFor = (id) => allLog().filter(e => e.id === id || (e.to === id && !S().paused[id])).map(e => (e.id === id ? e : Object.assign({}, e, { x: e.rx, k: 'got', from: e.id })));
 
@@ -469,6 +481,12 @@
   }
 
   function needsPanel() {
+    if (H.live) {   /* agents stopped on a question or an approval; the decision itself is on Jobs */
+      const waiting = IDS.map(ag).filter(a => a.s === 'need');
+      return h.panel('Needs you', waiting.length ? `${waiting.length} waiting` : 'All clear', waiting.length ? waiting.map(a => `<div class="item" tabindex="0"${aiAgent(a)}><div class="t">${esc(a.n)} needs you</div>` +
+        `<div class="act"><span class="s">${esc(a.task)}</span><a class="btn sm" href="#/command/jobs">Open Jobs</a></div></div>`).join('') : h.empty('Nothing needs you right now.'),
+        { status: waiting.length ? 'you' : 'ok', foot: 'Agents never send, buy or install anything without your approval.' });
+    }
     const s = S();
     const sync = approved()
       ? `<div class="item" tabindex="0"${ai('Google Calendar MCP in Cursor\nApproved. Sync is installing it now.', 'job')}><div class="t">Google Calendar MCP</div><div class="s">Approved. Sync is installing it in Cursor.</div></div>`
@@ -520,9 +538,9 @@
       hots.join('') + `<div class="cv-labs" aria-hidden="true">${labs.join('')}</div><div class="cv-co" role="status" hidden></div></div>`;
 
     const keys = `<span class="cv-keys" aria-hidden="true"><span class="cv-key run">Working</span><span class="cv-key need">Needs you</span><span class="cv-key">Scheduled</span><span class="cv-key trail">Handoff</span></span>`;
-    const foot = `<div class="cv-status" tabindex="0"${ai(`Agent city status\n${IDS.length} agents: ${c.w} working, ${c.q} waiting on you, ${c.n} scheduled, ${c.p} idle. 107 runs in the last 24 hours, none failed.`, 'metric')}>` +
+    const foot = `<div class="cv-status" tabindex="0"${ai(`Agent city status\n${IDS.length} agents: ${c.w} working, ${c.q} waiting on you, ${c.n} scheduled, ${c.p} idle.`, 'metric')}>` +
       `${h.strip({ w: c.w, q: c.q, n: c.n + c.p })}<span><b class="num arc">${c.w}</b> working</span><span><b class="num ember">${c.q}</b> waiting on you</span>` +
-      `<span><b class="num">${c.n}</b> scheduled</span><span><b class="num">${c.p}</b> idle</span></div><span class="cv-runs">107 runs in the last 24 hours, none failed.</span>`;
+      `<span><b class="num">${c.n}</b> scheduled</span><span><b class="num">${c.p}</b> idle</span></div><span class="cv-runs">${H.live ? dayRuns() : '107 runs in the last 24 hours, none failed.'}</span>`;
     const city = h.panel('City', `${IDS.length} agents in ${ORDER.length} buildings`, stage, { status: 'run', cls: 'cv', head: keys, foot });
 
     const latest = h.panel('Latest activity', 'Live', `<div class="ac-log ac-compact" data-feed="city">${allLog().slice(0, 5).map(e => logRow(e, { compact: true })).join('')}</div>`,
@@ -533,8 +551,12 @@
       const a = ag(id), [t, u] = fm(m).split(' ');
       return `<div class="ev" tabindex="0"${ai(`${a.n} ${what}\nNext run ${fm(m)}. ${sub}. ${a.cadence}.`, 'agent')}><time>${t}<small>${u}</small></time><div><div class="t">${a.n} <span class="ac-dim">${what}</span></div><div class="s">${sub}</div></div></div>`;
     }).join('');
-    const upcoming = h.panel('Next runs', `From ${fm(nowMin())}`, next, { foot: `<a href="#/agents/schedules">Open schedules</a>` });
-    const sub = `${word(c.w)} ${c.w === 1 ? 'agent is' : 'agents are'} working${c.q ? ' and Sync is waiting on you' : ''}. Herald writes tomorrow’s briefing at 5:30 AM.`;
+    const soon = IDS.map(ag).filter(a => !a.paused && a.at).sort((x, y) => x.at.localeCompare(y.at)).slice(0, 5);
+    const upcoming = H.live ? h.panel('Next runs', 'Scheduled', soon.length ? soon.map(a => `<div class="ev" tabindex="0"${aiAgent(a)}><time>${esc(a.next)}</time><div><div class="t">${esc(a.n)}</div><div class="s">${esc(a.cadence)}</div></div></div>`).join('')
+      : h.empty('Nothing is scheduled. Agents that run when you ask wait for a job.'), { foot: `<a href="#/agents/schedules">Open schedules</a>` })
+      : h.panel('Next runs', `From ${fm(nowMin())}`, next, { foot: `<a href="#/agents/schedules">Open schedules</a>` });
+    const sub = H.live ? `${word(c.w)} ${c.w === 1 ? 'agent is' : 'agents are'} working${c.q ? `, ${c.q} waiting on you` : ''}.`
+      : `${word(c.w)} ${c.w === 1 ? 'agent is' : 'agents are'} working${c.q ? ' and Sync is waiting on you' : ''}. Herald writes tomorrow’s briefing at 5:30 AM.`;
     return h.pageHead('Agent city', sub,
       h.button(c.p === IDS.length ? 'Resume all' : 'Pause all', { variant: 'ghost', icon: c.p === IDS.length ? 'play' : 'pause', attrs: 'data-ac="pause-all"' }) +
       h.button('New agent', { icon: 'plus', attrs: 'data-ac="new"' })) +
@@ -619,11 +641,12 @@
 
   const logLine = (e, fresh) => `<li class="${e.k}${fresh ? ' fresh' : ''}"><time class="num">${e.d === 'Today' ? e.t : `${e.d} ${e.t}`}</time><span>${esc(e.x)}</span></li>`;
   function room(a, extra) {
-    const drafts = a.id === 'recruiter' && !S().reviewed && !a.paused, [ot, ob] = (OUT[a.id] || (() => ['Output', `<p class="bd-sub">Nothing yet. ${esc(a.n)} files its results here after its first run.</p>`]))();
-    const tele = [['Engine', a.tool],
+    const drafts = !H.live && a.id === 'recruiter' && !S().reviewed && !a.paused, [ot, ob] = ((!H.live && OUT[a.id]) || (() => ['Output', `<p class="bd-sub">Nothing yet. ${esc(a.n)} files its results here after its first run.</p>`]))();
+    const lastRun = H.live && liveLog().find(e => e.id === a.id);
+    const tele = H.live ? [['Engine', a.tool], ['Last run', lastRun ? `${lastRun.d === 'Today' ? '' : lastRun.d + ' '}${lastRun.t}` : 'Not yet'], ['Next run', a.s === 'off' ? 'Paused' : a.next], ['Uses', a.uses]] : [['Engine', a.tool],
       a.s === 'run' ? ['Uptime', a.always ? '6 days' : dur(nowMin() - a.since)] : a.s === 'need' ? ['Waiting', dur(nowMin() - a.since)] : ['Last run', a.last[0]],
       ['Next run', a.s === 'off' ? 'Paused' : a.next], ['Uses', a.uses]];
-    const sub = a.s === 'run' && a.pct != null ? h.progress(a.pct, { steps: a.steps, size: 'sm', label: `${a.n} progress`, meta: esc(a.meta) })
+    const sub = H.live ? `<p class="bd-sub${a.s === 'need' ? ' ember' : ''}">${a.s === 'need' ? 'Waiting on you' : a.s === 'off' ? 'Paused. Resume it to put it back on its schedule.' : esc(a.cadence)}</p>` : a.s === 'run' && a.pct != null ? h.progress(a.pct, { steps: a.steps, size: 'sm', label: `${a.n} progress`, meta: esc(a.meta) })
       : `<p class="bd-sub${a.s === 'need' ? ' ember' : ''}">${a.s === 'need' ? `Waiting on you since ${fm(a.since)}` : a.s === 'off' ? 'Paused. Resume it to put it back on its schedule.' : esc(a.cadence)}</p>`;
     /* quiet controls first, the strongest at the right end: Pause, Open in chat, Give instructions, then Approve or Review */
     const acts = h.button('Permissions', {variant:'ghost', size:'sm', attrs:`data-permission-open="${a.id}"`}) + h.button(a.paused ? 'Resume' : 'Pause', { variant: 'ghost', size: 'sm', icon: a.paused ? 'play' : 'pause', attrs: `data-ac="pause" data-id="${a.id}" aria-label="${a.paused ? 'Resume' : 'Pause'} ${esc(a.n)}"` }) +
@@ -901,7 +924,7 @@
   };
   function buildingView(ctx) {
     const bid = ctx.page, b = B[bid], list = b.agents.map(ag), n = list.length, lv = onFloors(bid), L = lv.length;
-    const w = list.filter(a => a.s === 'run').length, qa = list.filter(a => a.s === 'need').length, drafts = bHas(bid, 'recruiter') && !S().reviewed && !S().paused.recruiter;
+    const w = list.filter(a => a.s === 'run').length, qa = list.filter(a => a.s === 'need').length, drafts = !H.live && bHas(bid, 'recruiter') && !S().reviewed && !S().paused.recruiter;
     /* the selected agent: your last pick here, else whoever waits on you, else the top floor's first */
     const sel = list.find(a => a.id === S().sel[bid]) || list.find(a => a.s === 'need') || lv.slice().reverse().flat()[0];
     /* the building in section: each floor row is the room itself beside its strip of agent tiles; the lobby at the bottom */
@@ -953,7 +976,7 @@
     const who = `<label class="ac-who"><span class="sr-only">Show one agent</span><select class="input" data-who><option value="all">All agents</option>` +
       IDS.filter(id => s.filter === 'all' || A[id].b === s.filter).map(id => `<option value="${id}"${s.who === id ? ' selected' : ''}>${esc(A[id].n)}</option>`).join('') + `</select></label>`;
     let day = '', body = '';
-    rows.forEach(e => { if (e.d !== day) { day = e.d; body += `<div class="day">${DAYS[day]}</div>`; } body += logRow(e); });
+    rows.forEach(e => { if (e.d !== day) { day = e.d; body += `<div class="day">${DAYS[day] || day}</div>`; } body += logRow(e); });
     const log = h.panel('Feed', `${rows.length} events`, `<div class="ac-tools">${chips}</div><div class="ac-log ac-full" aria-live="polite">` +
       (body || h.empty('Nothing from this agent in this building yet. Pick another agent or show everything.', `<button type="button" class="btn sm" data-ac="filter" data-f="all">Show everything</button>`)) + `</div>`,
       { status: s.hold ? 'off' : 'run', cls: 'ac-logd', head: who });
@@ -961,10 +984,14 @@
     const now = h.panel('Working now', `${working.length} agents`, `<div class="ac-nowrow" style="--n:${working.length || 1}">` +
       (working.map(nowCell).join('') || h.empty('Nothing is running. Resume an agent on Schedules, or start a job.', '<a class="btn sm" href="#/agents/schedules">Open schedules</a>')) + `</div>`,
       { status: working.length ? 'run' : 'off' });
-    return h.pageHead('Live activity', `${word(c.w)} ${c.w === 1 ? 'agent is' : 'agents are'} working right now${c.q ? ', and ' + (c.q === 1 ? 'one waits' : c.q + ' wait') + ' on you' : ''}. 107 runs in the last 24 hours, none failed.`,
+    return h.pageHead('Live activity', `${word(c.w)} ${c.w === 1 ? 'agent is' : 'agents are'} working right now${c.q ? ', and ' + (c.q === 1 ? 'one waits' : c.q + ' wait') + ' on you' : ''}. ${H.live ? dayRuns() : '107 runs in the last 24 hours, none failed.'}`,
       h.button(s.hold ? 'Resume feed' : 'Pause feed', { variant: 'ghost', icon: s.hold ? 'play' : 'pause', attrs: 'data-ac="hold"' })) + now + log;
   }
 
+  function dayRuns() {
+    const r = H.data.list('runs').filter(x => x.d === 0), bad = r.filter(x => x.out === 'fail').length;
+    return `${word(r.length)} ${r.length === 1 ? 'run' : 'runs'} today${r.length ? bad ? `, ${bad} failed.` : ', none failed.' : '.'}`;
+  }
   /* ================= Schedules: the next 26 hours as a timeline, then every agent in plain language ================= */
   const TL0 = 465, TL1 = 2040; /* Tue 7:45 AM to Wed 10:00 AM, in minutes from Tue 0:00; the 15 spare minutes give 8:00 AM runs room */
   const X = (m) => ((Math.max(TL0, Math.min(TL1, m)) - TL0) / (TL1 - TL0) * 100).toFixed(3);
@@ -1052,6 +1079,11 @@
     return h.panel('Every agent', `${IDS.length} agents`, `<div class="ac-tablewrap"><table class="table ac-table"><thead><tr><th>Agent</th><th>Runs</th><th>Next run</th><th>Last result</th><th class="r">On</th></tr></thead>${body}</table></div>`, { status: 'none' });
   }
   function schedulesView() {
+    if (H.live) {
+      const next = IDS.map(ag).filter(a => !a.paused && a.at).sort((x, y) => x.at.localeCompare(y.at))[0];
+      return h.pageHead('Schedules', next ? `Next up: ${next.n}, ${next.next}.` : 'Nothing is scheduled. Agents that run when you ask wait for a job.',
+        h.button('Change a schedule', { variant: 'ai', attrs: 'data-ac="edit"' })) + schedTable();
+    }
     const tl = h.panel('Next 26 hours', `Now ${fm(NOW0)}`, timeline(), {
       status: 'run', cls: 'ac-tld',
       foot: `<span class="ac-keys"><span class="ac-key"><i class="run"></i>Working</span><span class="ac-key"><i class="ahead"></i>Expected</span><span class="ac-key"><i class="pt"></i>Scheduled run</span><span class="ac-key"><i class="long"></i>Longer run</span><span class="ac-key"><i class="cmb"></i>Recurring check</span><span class="ac-key"><i class="need"></i>Needs you</span><span class="ac-key"><i class="now"></i>Now</span></span><span>Agents hold messages during quiet hours, 11:15 PM to 7:00 AM.</span>`
@@ -1206,6 +1238,14 @@
         if (!isNew && !B[bid]) return 'Choose a building.';
         const targetFloor = isNew ? 0 : floorValue(form, bid);
         if (!Number.isInteger(targetFloor) || targetFloor < 0 || (!isNew && targetFloor > levels(bid))) return 'Choose a floor.';
+        if (H.live) {   /* the brain writes the agent note, its workspace and any new building or floor; the city reloads from it */
+          const bn = v('bname');
+          if (isNew && !bn) return 'Give the new building a name.';
+          const body = Object.assign({ n: name, role }, isNew ? { building: { name: bn, style: pickedModel(d) } } : { b: bid },
+            newFloor ? { floor: Object.assign({ task: f.name }, f.project ? { project: f.project } : {}) } : { fl: targetFloor });
+          H.call('POST', '/api/agents', body).then(r => H.toast(`Added ${r.n}`)).catch(e => H.toast(e.message));
+          return true;
+        }
         if (bid === 'new') {
           const bn = v('bname'), mid = pickedModel(d);
           if (!bn) return 'Give the new building a name.';
@@ -1234,8 +1274,38 @@
   }
   H.agents = {list: () => IDS.map(ag), get:ag, pause:(id,on) => { if (!Object.hasOwn(A,id)) return false; pause(id,on); return true; }, open(id) { if (!A[id]) return; S().sel[A[id].b]=id; H.navigate('agents',A[id].b); H.rerender(); }};
   H.data.live('agents', () => IDS.map(ag));
-  H.data.guard('agents', rows => { rows.forEach(a => { if (!Object.hasOwn(B,a.b) || !Number.isInteger(a.fl) || !B[a.b].floors[a.fl]) throw new TypeError('Agent needs a known building and floor'); }); });
-  H.on('data', ({type}) => { if(type !== 'agents' || H.data.status(type).status !== 'ready') return; IDS.splice(0,IDS.length,...Object.keys(A)); LINKS.splice(0,LINKS.length,...LINKS.filter(l=>A[l.f]&&A[l.t])); ORDER.forEach(bid=>{B[bid].agents=IDS.filter(id=>A[id].b===bid);}); syncBuildings(); });
+  /* live: buildings, floors and each agent's state (working, needs you, next run) come from /api/city */
+  const whenNext = (iso, a) => { if (!iso) return a.grp === 'always' ? 'Always on' : a.grp === 'ask' ? 'When you ask' : 'Not scheduled';
+    const d = new Date(iso), today = new Date().toDateString() === d.toDateString(), t = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return today ? t : `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${t}`; };
+  let pulling = null;
+  async function pullCity() {
+    const city = await H.call('GET', '/api/city');
+    ORDER.splice(0, ORDER.length, ...city.map(b => b.id));
+    Object.keys(B).forEach(k => { if (!ORDER.includes(k)) delete B[k]; });
+    city.forEach(b => {
+      const was = B[b.id] || {};
+      B[b.id] = { model: b.style, name: b.name, agents: [], link: was.link, about: `${b.name}: shared workspaces for your agents.`, floors: b.floors.map(f => ({ name: f.task, project: f.project || '' })) };
+      if (!was.name) H.addViews('agents', { [b.id]: view(buildingView) });
+      b.floors.forEach(f => f.agents.forEach(x => { if (A[x.id]) Object.assign(A[x.id], { b: b.id, fl: f.fl, s: x.s, task: x.task, at: x.next || '', next: whenNext(x.next, A[x.id]),
+        read: x.s === 'off' ? 'Paused' : x.s === 'need' ? 'Needs you' : x.s === 'run' ? 'Working' : whenNext(x.next, A[x.id]) }); }));
+    });
+    placeAgents();
+  }
+  function placeAgents() {
+    IDS.splice(0, IDS.length, ...Object.keys(A).filter(id => B[A[id].b] && B[A[id].b].floors[A[id].fl]));
+    LINKS.splice(0, LINKS.length, ...LINKS.filter(l => IDS.includes(l.f) && IDS.includes(l.t)));
+    ORDER.forEach(bid => { B[bid].agents = IDS.filter(id => A[id].b === bid); });
+    if (H.live) S().paused = Object.fromEntries(IDS.filter(id => A[id].paused).map(id => [id, true]));
+    syncBuildings(); if (H.current.section === 'agents') H.rerender();
+  }
+  const refreshCity = () => { if (!pulling) pulling = pullCity().catch(e => H.toast('Couldn’t load Agent city: ' + e.message)).finally(() => { pulling = null; }); };
+  H.data.guard('agents', rows => { if (H.live) return; /* live agents may name buildings /api/city hasn't sent yet; placeAgents shows them once it has */ rows.forEach(a => { if (!Object.hasOwn(B,a.b) || !Number.isInteger(a.fl) || !B[a.b].floors[a.fl]) throw new TypeError('Agent needs a known building and floor'); }); });
+  H.on('data', ({type}) => {
+    if (H.data.status(type).status !== 'ready') return;
+    if (type === 'agents') placeAgents();
+    if (H.live && ['agents', 'jobs', 'runs', 'notifications'].includes(type)) refreshCity();
+  });
   function pause(id, on) { const s = S(); if (on) s.paused[id] = true; else delete s.paused[id]; cityChanged(); }
   function act(b, el, ctx) {
     const s = S(), a = b.dataset.ac, id = b.dataset.id, item = b.closest('[data-ai]');
@@ -1494,7 +1564,7 @@
     return base.apply(this, arguments);
   };
 
-  const view = (render) => ({ render, mount });
+  const view = (render) => ({ render, mount, live: true });
   const views = { city: view(cityView), activity: view(activityView), schedules: view(schedulesView) };
   ORDER.forEach(bid => { views[bid] = view(buildingView); });
   H.addViews('agents', views);

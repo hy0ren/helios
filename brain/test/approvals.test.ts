@@ -51,10 +51,12 @@ test('only a passkey session with a fresh step-up can decide', async t => {
   const anon = new Client(f.srv.url, f.host);
   assert.equal((await anon.post(`/api/approvals/${id}`, { decision: 'approve' }, { authorization: 'Job abc' })).status, 401);
   assert.equal((await f.decide(id, { decision: 'approve' }, false)).status, 403);
-  assert.equal(await f.viaSocket(`/api/approvals/${id}`, { decision: 'approve' }), 403, 'the desktop renderer cannot approve without the main-process Touch ID marker');
+  assert.equal(await f.viaSocket(`/api/approvals/${id}`, { decision: 'approve' }), 403, 'the desktop renderer cannot approve without the main-process marker');
+  assert.equal(await f.viaSocket(`/api/approvals/${id}`, { decision: 'approve' }, { 'x-helios-approver': 'touchid' }), 403, 'the old Touch ID marker is gone');
   assert.equal(f.approvals.pending().length, 1);
   const list = await f.mac.get('/api/approvals?state=pending');
   assert.equal(list.status, 200); assert.equal(list.body[0].id, id); assert.equal(list.body[0].agent, 'scout');
+  assert.equal(await f.viaSocket(`/api/approvals/${id}`, { decision: 'deny' }, { 'x-helios-approver': 'desktop' }), 200, 'main posts after its native dialog');
 });
 
 test('approve resolves the waiting call once, marks the job, and the action runs once', async t => {

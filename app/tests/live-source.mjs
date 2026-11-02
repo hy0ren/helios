@@ -81,12 +81,13 @@ try {
 
   const TYPES = ['agents', 'mail', 'events', 'proposals', 'chats', 'jobs', 'knowledge', 'connectors', 'runs', 'people', 'tools', 'projects', 'training', 'accounts', 'cards', 'holdings', 'transactions', 'notifications', 'notes'];
   await page.waitForFunction(T => T.every(t => Helios.data.status(t).status === 'ready'), TYPES);
-  assert.equal(await page.evaluate(T => T.reduce((n, t) => n + (t === 'knowledge' || t === 'agents' ? 0 : Helios.data.stored(t).length), 0), TYPES), 0, 'empty vault: no fixture records in live mode');
-  assert.equal(await page.evaluate(() => Helios.data.stored('agents').length), 13, 'a new vault is seeded with the 13 canon agents');
+  assert.equal(await page.evaluate(T => T.reduce((n, t) => n + (t === 'knowledge' || t === 'agents' || t === 'projects' ? 0 : Helios.data.stored(t).length), 0), TYPES), 0, 'empty vault: no fixture records in live mode');
+  await page.waitForFunction(() => Helios.data.stored('projects').length === 12); // the starter projects are notes in the vault, not fixtures
+  assert.equal(await page.evaluate(() => Helios.data.stored('agents').length), 14, 'a new vault is seeded with the 13 canon agents and Hermes');
   const libraries = await page.evaluate(() => Helios.data.stored('knowledge'));
   assert.deepEqual(libraries.map(l => l.id), ['wikipedia', 'stackoverflow', 'wikimed', 'gutenberg', 'devdocs', 'papers', 'osm']);
   assert.ok(libraries.every(l => l.name && l.status === 'not installed' && l.sizeGB === null && l.updated === null));
-  assert.equal(await page.locator('.tb-sample').count(), 1, 'Sample data chip stays while any page renders built-in sample content');
+  assert.equal(await page.locator('.tb-sample').count(), 0, 'no Sample data chip in live mode');
   assert.ok(await page.evaluate(() => sessionStorage.length === 0 && /^[A-Za-z0-9_-]{43}$/.test(localStorage.getItem('helios.session'))), 'session header token kept in localStorage');
 
   // Every page of every section renders on an empty vault without throwing.
@@ -107,14 +108,14 @@ try {
     await page.locator('#main-scroll .empty').first().waitFor();
   }
 
-  // Pages that still render prototype literals carry a Sample badge; collection-driven ones don't.
-  // Today now reads Herald's notes; the archived sample days still render prototype content.
+  // Today reads Herald's notes.
   await page.evaluate(() => Helios.navigate('briefing', 'today'));
   await page.locator('#main-scroll', { hasText: "Herald hasn't written a briefing yet" }).waitFor();
   assert.equal(await page.locator('#main-scroll .page-sample').count(), 0, 'Today is live');
+  // The prototype's sample days are not briefings in the vault: a direct link says so, with no sample content.
   await page.evaluate(() => Helios.navigate('briefing', 'day-1019'));
-  await page.locator('#main-scroll .page-head h1 .page-sample', { hasText: 'Sample' }).waitFor();
-  assert.equal(await page.locator('.tb-sample').count(), 1, 'chip on a sample briefing page');
+  await page.locator('#main-scroll', { hasText: 'This briefing isn’t in your vault.' }).waitFor();
+  assert.equal(await page.locator('#main-scroll .page-sample').count() + await page.locator('.tb-sample').count(), 0, 'no sample badge or chip');
   await page.evaluate(() => Helios.navigate('command', 'inbox'));
   await page.waitForFunction(() => Helios.current.page === 'inbox');
   assert.equal(await page.locator('#main-scroll .page-sample').count(), 0, 'no badge on a collection-driven page');
@@ -157,7 +158,7 @@ try {
 
   // Session gone (signed out elsewhere / expired): the next brain call answers 401 and the page returns to sign-in.
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
-  await page.locator('.signin-go', { hasText: 'Sign in with Touch ID' }).waitFor({ timeout: 10000 });
+  await page.locator('.signin-go', { hasText: 'Sign in with passkey' }).waitFor({ timeout: 10000 });
   await page.locator('.signin-go').click();
   await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.data.list('people').length === 2);

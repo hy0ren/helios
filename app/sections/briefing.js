@@ -458,7 +458,7 @@
         <span class="row-main"><a class="row-title br-plink" href="#/pillars/${encodeURIComponent('social:' + (p ? p.circle : 'Friendship'))}" data-person="${esc(x.id)}">${esc(x.name)}</a><span class="row-meta">${esc(x.why)}</span></span></div>`;
     }).join('')}</div>` : h.empty('Nobody to reach out to today.'));
     const prose = h.panel("Herald's briefing", 'Written by Local general', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
-    return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '') + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: 'data-act="ask" data-q="What should I focus on today?"' })) +
+    return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '') + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: `data-act="ask" data-q="What should I focus on today?" data-ref="${esc(n.path || '')}"` })) +
       cal + `<div class="br-grid"><div class="stack">${prose}${mail}${world}</div><div class="stack">${people}${markets}</div></div>`;
   }
   function liveToday() {
@@ -482,7 +482,7 @@
     if (!list) return h.pageHead('2026 so far', 'Loading…');
     const n = list[0]; if (!n) return waiting('2026 so far', 'Refreshed with the weekly review on Sunday night.', 'Yearly');
     const rows = (n.goals || []).map(g => `<div class="item" tabindex="0"${ai(`${g.label}\n${g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${g.unit}, ${g.status}`}.`, 'metric')}>
-      <div class="act"><span class="t">${esc(g.label)}</span>${h.pill(g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${esc(g.unit)}, ${g.status}`, g.status === 'on pace' ? 'done' : g.status === 'behind' ? 'need' : 'off')}</div></div>`).join('');
+      <div class="act"><span class="t">${esc(g.label)}</span>${h.pill(g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${esc(g.unit)}, ${g.status}`, g.status === 'on pace' ? 'done' : g.status === 'behind' || g.status === 'over' ? 'need' : 'off')}</div></div>`).join('');
     return h.pageHead('2026 so far', `Day ${n.day} of 365.`) + h.panel('Goals', 'Pace against the year', rows || h.empty('Add goals in System/Goals.md.'));
   }
   async function sendLive(m) {
@@ -534,7 +534,7 @@
       } else if (act === 'chat') {
         H.openMiniChat({ anchor: (b.dataset.anchor && el.querySelector(b.dataset.anchor)) || item || b, question: b.dataset.q });
       } else if (act === 'ask') {
-        H.panel.ask(b.dataset.q, { title: document.querySelector('.page-head h1').textContent, context: 'Briefing page' });
+        H.panel.ask(b.dataset.q, { title: document.querySelector('.page-head h1').textContent, context: 'Briefing page', ref: b.dataset.ref || undefined });
       } else if (act === 'go') {
         H.navigate('briefing', b.dataset.page);
       }
@@ -548,8 +548,8 @@
     today: { render: () => H.live ? liveToday() : today(), mount, live: true },
     week: { render: () => H.live ? liveWeek() : week(), mount, live: true },
     year: { render: () => H.live ? liveYear() : year(), mount, live: true },
-    'day-1019': { render: day, mount },
-    'day-1018': { render: day, mount },
-    'day-1017': { render: day, mount }
+    ...Object.fromEntries(['day-1019', 'day-1018', 'day-1017'].map(id => [id, { render: ctx => H.live ? waiting('Past briefing', 'This briefing isn’t in your vault.') : day(ctx), mount, live: true }]))
   });
+  /* live: past briefings are Herald's notes (pastTree fills the group); the prototype's sample days never show */
+  if (H.live) H.on('start', () => { const g = H.sections.find(x => x.id === 'briefing').tree.find(n => n.group); if (g && g.items.some(n => /^day-/.test(n.id))) g.items = []; });
 })();

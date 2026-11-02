@@ -862,6 +862,11 @@
       onSubmit(form) {
         const name = val(form, 'name').trim();
         if (!name) return 'Give the project a name.';
+        if (H.live) {   /* the brain makes Projects/<Name>/Project.md; the sidebar and page follow from the projects collection */
+          H.call('POST', '/api/projects', Object.assign({ name }, val(form, 'desc').trim() ? { line: val(form, 'desc').trim() } : {}))
+            .then(p => { H.toast(`Added ${p.name} to Projects`); H.navigate('projects', p.id); }, e => H.toast(e.message));
+          return true;
+        }
         const id = uniqueId(sec, 'p-' + slug(name));
         let active = sec.tree.find(n => n.group && n.label === 'Active');
         if (!active) { active = { group: true, label: 'Active', items: [] }; sec.tree.unshift(active); }

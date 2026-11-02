@@ -6,7 +6,7 @@
 
 **Architecture:** The agent loop lives in the brain as a *harness session*, so it survives the terminal closing and the app can show the same session. The CLI is a thin Ink (React for terminals) client that talks to the brain over the owner-only Unix socket. Each session has one *backend*: Helios's own tool loop over a local model (OpenAI-compatible tool calling on `llama-server`), or a headless Claude Code / Codex session whose events and permission prompts are translated into the same event stream. Subagents (`task` tool) are child sessions; teams are vault notes describing which backend and tools each role uses.
 
-**Tech Stack:** Node 24 (brain and CLI), `ink` + `react` (TUI), `diff` (edit previews), `@modelcontextprotocol/sdk` (client, Part B), Claude Code CLI (`--input-format stream-json`), Codex CLI (`exec --json`, `exec resume`), ripgrep (`rg`) when installed, a small Swift helper for Touch ID.
+**Tech Stack:** Node 24 (brain and CLI), `ink` + `react` (TUI), `diff` (edit previews), `@modelcontextprotocol/sdk` (client, Part B), Claude Code CLI (`--input-format stream-json`), Codex CLI (`exec --json`, `exec resume`), ripgrep (`rg`) when installed.
 
 **Spec:** `docs/superpowers/specs/2026-10-22-helios-design.md` §5.10 (this feature), §3, §4, §7b, §7d. Shared decisions: `2026-10-24-phases-overview.md`.
 
@@ -17,7 +17,7 @@
 All of the overview's Global constraints, plus:
 - Claude and OpenAI are reached only through the `claude` and `codex` CLIs on Daniel's subscriptions; the harness never calls the Anthropic or OpenAI HTTP APIs and never sets `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` (§3).
 - Sensitivity (§7b) applies per session: once a session has read a `local` note or file under a `local` vault folder, every later turn and subagent in it runs on a local model.
-- Interactive tools act as Daniel inside the working folder plus folders he adds (`/add-dir`); anything outside is refused, not asked. Outward actions (send, install, publish) go through `policy.execute` and need Touch ID; `purchase` / `money.move` are always denied (§7a, §7d).
+- Interactive tools act as Daniel inside the working folder plus folders he adds (`/add-dir`); anything outside is refused, not asked. Outward actions (send, install, publish) go through `policy.execute` and wait for an approval Daniel gives in the app or on the phone; `purchase` / `money.move` are always denied (§7a, §7d).
 - Permission modes are exactly `default` (ask before edits and commands), `acceptEdits` (edits allowed, commands asked) and `plan` (read-only); there is no "skip all permissions" mode.
 - The CLI reaches the brain only over the owner-only socket (`<dataDir>/brain.sock`), never TCP; background agent work still runs as `helios-agent` (Phase 5).
 - Look and feel exactly as spec §5.10 "Look and feel": the app's tokens (ember `#FF8A1F`, arc `#3FA9FF`, ink `#EAF0F5`, ink 2 `#93A1AE`, tick `#3A4856`, go `#3DDC97`, stop `#FF5C5C`), the core glyph as the only animation, permission cards as the only boxed element, readouts separated by spacing (no dots or pipes), sentence case, works at 80 columns, Apollo palette on light terminals, `NO_COLOR` / `--plain` support.
@@ -85,7 +85,7 @@ All of the overview's Global constraints, plus:
 - Produces:
   - `check(tool, input, ctx: {mode, rules}): 'allow'|'ask'|'deny'`: `plan` → only `read` risk allowed, others `deny`; `acceptEdits` → `write` allowed, `exec` asked; `default` → `write` and `exec` asked. Rules come from `Helios/System/CLI.md` (global) and `<cwd>/.helios/settings.json` (project): `allow`/`deny` lists like `"bash(git status*)"`, `"edit_file(src/**)"`, deny wins.
   - "Always" on a prompt appends an allow rule to the project file (the exact command prefix up to the first argument that varies, never a bare `bash(*)`).
-  - Outward tools (Part B) never use these rules: they go to `policy.execute` and Touch ID.
+  - Outward tools (Part B) never use these rules: they go to `policy.execute` and the approvals queue.
 
 - [ ] **Step 1:** Tests: `plan` denies `write_file`; `acceptEdits` allows `edit_file` and asks for `bash`; a deny rule beats an allow rule; "always" for `git status --short` stores `bash(git status*)`.
 - [ ] **Step 2–5:** FAIL → implement → PASS → **Stage.**
@@ -203,17 +203,17 @@ All of the overview's Global constraints, plus:
 - [ ] **Step 1:** Tests: a `--bg` run creates a job owned by `helios-agent` and never touches the original folder; a permission inside it becomes a pending approval; cancelling the job kills every member process.
 - [ ] **Step 2–5:** FAIL → implement → PASS → **Stage.**
 
-### Task 13: Skills, MCP servers and Touch ID in the CLI
+### Task 13: Skills, MCP servers and outward approvals in the CLI
 
 **Files:**
-- Create: `brain/src/harness/mcp-client.ts`, `brain/src/harness/skills.ts`, `tools/touchid/touchid.swift`, `brain/test/harness-mcp.test.ts`
+- Create: `brain/src/harness/mcp-client.ts`, `brain/src/harness/skills.ts`, `brain/test/harness-mcp.test.ts`
 - Modify: `brain/src/harness/backends/*.ts`, `cli/src/tui/PermissionPrompt.tsx`
 
 **Interfaces:**
 - Produces:
   - The tool hub's MCP servers (Phase 5 master set, launched through `helios-secret-exec`) become tools in the local loop via the MCP client, named `mcp__<server>__<tool>`, risk `exec` unless the hub marks them read-only; Claude and Codex backends get the same servers in their config.
   - Skills: `Helios/Tools/skills/*/SKILL.md` are listed to the model by name and description and loaded on demand (`/skill <name>` or the model calling `load_skill`).
-  - Outward actions (send, install, publish) prompt in the CLI, then `helios-touchid "<reason>"` (LocalAuthentication, exits 0 on success) must pass before the CLI posts the approval with the main-process marker header defined in Phase 5 Task 5.
+  - Outward actions (send, install, publish) become normal approvals (Phase 5 Task 5): the CLI shows "Waiting for your approval in Helios" and runs the action only once Daniel approves it in the desktop app's native dialog or with a passkey step-up on the phone. The CLI never posts an approval itself (it can't set the main-process marker).
 
-- [ ] **Step 1:** Tests: a fake MCP server's tool appears and runs under permissions; an install action without a Touch ID success is never posted; a skill's body isn't in the context until loaded.
+- [ ] **Step 1:** Tests: a fake MCP server's tool appears and runs under permissions; an install action never runs until its approval is decided, and the CLI can't approve it; a skill's body isn't in the context until loaded.
 - [ ] **Step 2–5:** FAIL → implement → PASS → **Stage.**

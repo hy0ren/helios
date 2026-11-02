@@ -11,7 +11,8 @@ export interface JobContext { jobId: string; agent: AgentDef; target: AgentTool 
 export const AGENT_TOOLS = ['approve', 'vault_read', 'vault_write', 'propose_event', 'draft_email', 'send_email', 'notify', 'ask_daniel'] as const;
 type Result = Record<string, unknown>;
 
-const CLOUD = new Set(['claude', 'codex']);
+// Hermes runs on a local model but is sandboxed like a cloud agent (§7e): no local-only folders, ever.
+const CLOUD = new Set(['claude', 'codex', 'hermes']);
 const ACTION_OF: Record<string, Action> = { vault_read: 'read', vault_write: 'local.write', draft_email: 'draft', send_email: 'send', propose_event: 'calendar.write' };
 // §7d: outside its realm an agent stops and asks.
 const OUTSIDE = 'reading another agent\'s workspace or local-only vault folders needs you';
@@ -57,13 +58,22 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
       if (!safePath(a?.path)) return { status: 'error', reason: 'Give a vault-relative path to a note, like Projects/VYCE.md' };
       // Local-only data stays on the Studio: a Claude or Codex run is refused before any approval could send it out.
       // A cloud agent is refused even on its local fallback: its workspace and next run are Claude's or Codex's.
-      if ((CLOUD.has(c.target) || CLOUD.has(c.agent.tool)) && await d.vault.sensitivityFor(a.path) !== 'cloud') return { status: 'denied', reason: 'Local-only notes are never sent to Claude or Codex.' };
+      if ((CLOUD.has(c.target) || CLOUD.has(c.agent.tool)) && await d.vault.sensitivityFor(a.path) !== 'cloud') {
+        // Logged by folder only: a note's name can be a person's.
+        await d.log.append({ type: 'action', agent: c.agent.id, action: 'read', outcome: 'fail', tone: 'warn', title: `${c.agent.id} read: deny → denied (local-only)`, detail: `${a.path.split('/')[0]}/…` });
+        return { status: 'denied', reason: `Local-only notes are never sent to ${c.agent.tool === 'hermes' ? 'Hermes' : 'Claude or Codex'}.` };
+      }
       let approval: Approval | undefined;
       if (!inRealm(c, a.path)) { const r = await ask(c, 'read', a.path, `${c.agent.n} wants to read ${a.path}, outside its realm (${OUTSIDE})`); if (!isApproval(r)) return r; approval = r; }
       return act(c, 'read', a.path, `${c.agent.n} wants to read ${a.path}`, async () => { const n = await d.vault.read(a.path); return { title: n.fm.title ?? n.path, body: n.body }; }, approval);
     },
     async vault_write(c, a) {
       if (!safePath(a?.path) || typeof a?.body !== 'string' || a.body.length > 200_000) return { status: 'error', reason: 'Give a vault-relative note path and a body' };
+      // §7e: Hermes never touches local-only folders, reading or writing, whatever its realm or limits say.
+      if (c.agent.tool === 'hermes' && await d.vault.sensitivityFor(a.path) !== 'cloud') {
+        await d.log.append({ type: 'action', agent: c.agent.id, action: 'local.write', outcome: 'fail', tone: 'warn', title: `${c.agent.id} local.write: deny → denied (local-only)`, detail: `${a.path.split('/')[0]}/…` });
+        return { status: 'denied', reason: 'Hermes never writes local-only notes.' };
+      }
       let approval: Approval | undefined;
       if (!inRealm(c, a.path)) { const r = await ask(c, 'local.write', a.path, `${c.agent.n} wants to write ${a.path}, outside its realm`); if (!isApproval(r)) return r; approval = r; }
       return act(c, 'local.write', a.path, `${c.agent.n} wants to write ${a.path}`, async () => {

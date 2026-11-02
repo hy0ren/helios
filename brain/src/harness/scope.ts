@@ -30,8 +30,9 @@ export async function protectedRoots(ctx: ScopeContext) {
 export async function roots(ctx: ScopeContext) {
  const paths = await Promise.all([ctx.cwd, ...ctx.dirs].map(async p => {
   if (deniedByPolicy(absolute(p), await protection(ctx))) throw new Error('Outside the working folder');
+  // Grants are stored canonical: one that now resolves elsewhere was swapped for a link and grants nothing.
   const r = await realpath(p);
-  if (!(await stat(r)).isDirectory() || r === parse(r).root || r === homedir()
+  if (r !== absolute(p) || !(await stat(r)).isDirectory() || r === parse(r).root || r === homedir()
    || /^\/(?:System|usr|bin|sbin|etc|opt|Library)(?:\/|$)/.test(r)
    || /^\/(?:var|private)\/?$/.test(r) || deniedByPolicy(r, await protection(ctx))) throw new Error('Outside the working folder');
   return r;

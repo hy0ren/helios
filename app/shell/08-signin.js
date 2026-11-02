@@ -39,7 +39,7 @@
     new URLSearchParams(location.search).get('mock') === '1' ||
     new URLSearchParams(location.hash.split('?')[1] || '').get('mock') === '1';
 
-  const reason = (e) => e && e.name === 'NotAllowedError' ? 'Touch ID was cancelled or timed out. Try again.' : (e && e.message) || 'Sign-in failed. Try again.';
+  const reason = (e) => e && e.name === 'NotAllowedError' ? 'Sign-in was cancelled or timed out. Try again.' : (e && e.message) || 'Sign-in failed. Try again.';
 
   function screen(registered, start, needCode) {
     const onMac = location.hostname === 'localhost';
@@ -57,13 +57,13 @@
         <div class="signin-mark"></div>
         <p class="signin-status"><i class="dot"></i>Locked</p>
         <h1 id="signin-title">${registered ? 'Sign in to Helios' : pairFirst || pairing ? 'Pair this device' : 'Set up Helios'}</h1>
-        <p class="signin-sub">${registered ? 'Touch ID unlocks Helios on this device.'
+        <p class="signin-sub">${registered ? 'Your passkey unlocks Helios on this device.'
           : pairing ? 'Create a passkey on this phone. From then on, Face ID unlocks Helios.'
           : pairFirst ? 'On your Mac, open Settings and choose Add phone, then open the link here.'
-          : 'Create a passkey on this Mac. From then on, Touch ID unlocks Helios.'}</p>
+          : 'Create a passkey on this Mac. From then on, it unlocks Helios.'}</p>
         ${!registered && !pairFirst && needCode ? `<label class="signin-code">Setup code<input class="input" type="text" autocomplete="one-time-code" spellcheck="false" aria-describedby="signin-code-hint"></label>
         <p class="signin-hint" id="signin-code-hint">Helios printed a one-time code in its log when it started.</p>` : ''}
-        ${pairFirst ? '' : `<button type="button" class="btn btn-primary lg signin-go">${registered ? 'Sign in with Touch ID' : pairing ? 'Set up Face ID' : 'Set up Touch ID'}</button>`}
+        ${pairFirst ? '' : `<button type="button" class="btn btn-primary lg signin-go">${registered ? 'Sign in with passkey' : pairing ? 'Set up Face ID' : 'Create passkey'}</button>`}
         <p class="signin-err" role="alert"></p>
       </div>`;
     const mark = document.querySelector('.tb-wordmark');

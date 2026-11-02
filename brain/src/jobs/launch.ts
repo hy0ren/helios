@@ -29,6 +29,12 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
     return { cmd: 'sudo', cwd, env: { ...env, MCP_TOOL_TIMEOUT: String(WAIT_MS) }, input, files, args: [...SUDO, `--preserve-env=${[...keep, 'MCP_TOOL_TIMEOUT']}`, 'claude', '-p', '--output-format', 'stream-json', '--verbose',
       '--setting-sources', '', '--strict-mcp-config', '--mcp-config', `${o.jobDir}/mcp.json`, '--permission-prompt-tool', 'mcp__helios__approve', '--settings', `${o.jobDir}/settings.json`] };
   }
+  if (target === 'hermes') {
+    // Its config (model, the helios MCP server, no skills hub) is ops/hermes.sh's, in helios-agent's ~/.hermes. The prompt
+    // is a job file, so argv (visible in ps) holds only a pointer to it.
+    return { cmd: 'sudo', cwd, env, input: '', files: { 'task.md': input }, args: [...SUDO, `--preserve-env=${keep}`, 'hermes', 'chat', '-q',
+      `Your brief and task are in ${o.jobDir}/task.md. Read it and do the task. Use only the helios tools for the vault and to ask Daniel.`] };
+  }
   if (target === 'codex') {
     return { cmd: 'sudo', cwd, env, input, files: {}, args: [...SUDO, `--preserve-env=${keep}`, 'codex', 'exec', '--json', '--sandbox', 'workspace-write',
       '--skip-git-repo-check', '-C', cwd, '-c', `mcp_servers.helios.command=${JSON.stringify(o.mcp.command)}`,
@@ -82,6 +88,7 @@ export function parseEvent(target: AgentTool, e: Event): Parsed {
     }
     return { steps: [] };
   }
+  if (target === 'hermes') return { steps: [] }; // plain text out; the run ends with its exit code
   if (e.type === 'tool_use' && e.part) return { steps: [step(String(e.part.tool ?? 'tool'), e.part.state?.input)] };
   if (e.type === 'error') return { steps: [], end: { ok: false, message: String(e.error?.data?.message ?? e.error?.message ?? 'OpenCode stopped with an error') } };
   return { steps: [] };

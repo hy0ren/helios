@@ -650,12 +650,89 @@
     return () => tipEl.remove();
   }
 
-  const view = render => ({ render, mount });
+  /* =====================================================================
+     Live: /api/wellness (each day's local-only note: Health, Garmin, routine checks, mood; routines; products) and the
+     `training` collection. Daniel's checks and mood post back to the brain.
+     ===================================================================== */
+  const WEL = { v: null, err: '', loading: false, gen: 0 };
+  H.on('source', ({ type }) => { if (['notes', 'training', 'reconnect'].includes(type)) { WEL.gen++; WEL.v = null; WEL.err = ''; WEL.loading = false; if (/^wellness/.test(H.current.page || '')) H.rerender(); } });
+  function wel() {
+    if (!WEL.v && !WEL.loading && !WEL.err) {
+      const gen = WEL.gen; WEL.loading = true;
+      H.call('GET', '/api/wellness').then(v => { if (gen === WEL.gen) WEL.v = v; }, e => { if (gen === WEL.gen) WEL.err = e.message; })
+        .finally(() => { if (gen !== WEL.gen) return; WEL.loading = false; if (/^wellness/.test(H.current.page || '')) H.rerender(); });
+    }
+    return WEL.v;
+  }
+  const page = (title, body) => { const v = wel(); return WEL.err ? h.pageHead(title, `Couldn’t load this page: ${esc(WEL.err)}`) : !v ? h.pageHead(title, 'Loading…') : body(v); };
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const md = d => `${MON[+d.slice(5, 7) - 1]} ${+d.slice(8)}`;
+  const last = (v, k) => { for (let i = v.days.length - 1; i >= 0; i--) if (v.days[i][k] != null) return v.days[i]; return null; };
+  const none = text => h.empty(text);
+  const HAE = 'Set up Health Auto Export on your phone (see ops/README.md) and each day lands here.';
+  const kpi = (desc, value, label) => h.stat(value, label).replace('<div class="stat', `<div tabindex="0"${ai(desc, 'metric')} class="stat`);
+  function liveOverview() {
+    return page('Wellness', v => {
+      const s = last(v, 'sleepMin'), r = last(v, 'rhr'), st = v.days.find(d => d.date === v.today), m = last(v, 'mood');
+      return h.pageHead('Wellness', v.days.length ? `${s ? `Slept ${dur(s.sleepMin)} on ${md(s.date)}. ` : ''}${r ? `Resting heart rate ${r.rhr}.` : ''}` : 'No health data yet.') +
+        h.panel('Today', md(v.today), `<div class="wm-kpis four">${kpi('Last night’s sleep', s ? dur(s.sleepMin) : '—', 'Sleep')}${kpi('Resting heart rate', r ? String(r.rhr) : '—', 'Resting HR')}${kpi('Steps today', st && st.steps != null ? fmt(st.steps) : '—', 'Steps')}${kpi('Latest mood', m ? MOOD_W[m.mood] : '—', 'Mood')}</div>` +
+          (v.days.length ? '' : none(HAE)), { status: 'none' }) +
+        h.panel('Pages', '', ['Health', 'Fitness', 'Appearance', 'Mental'].map(p => `<a class="btn sm ghost" href="${href(p)}">${p}</a>`).join(' '), { status: 'none' });
+    });
+  }
+  function liveHealth() {
+    return page('Health', v => {
+      const rows = v.days.slice().reverse().filter(d => d.sleepMin != null || d.rhr != null || d.steps != null);
+      const sleeps = v.days.filter(d => d.sleepMin != null), avg = sleeps.length ? sleeps.reduce((a, d) => a + d.sleepMin, 0) / sleeps.length : null;
+      const table = rows.length ? `<div class="ac-tablewrap"><table class="table"><thead><tr><th>Day</th><th class="r">Sleep</th><th class="r">Resting HR</th><th class="r">HRV</th><th class="r">Steps</th><th class="r">Weight</th></tr></thead><tbody>` +
+        rows.map(d => `<tr tabindex="0"${ai(`${md(d.date)}\n${d.sleepMin != null ? 'Slept ' + dur(d.sleepMin) + '. ' : ''}${d.rhr != null ? 'Resting HR ' + d.rhr + '.' : ''}`, 'metric')}><td>${md(d.date)}</td><td class="r num">${d.sleepMin != null ? dur(d.sleepMin) : '—'}</td><td class="r num">${d.rhr ?? '—'}</td><td class="r num">${d.hrv ?? '—'}</td><td class="r num">${d.steps != null ? fmt(d.steps) : '—'}</td><td class="r num">${d.weightKg != null ? d.weightKg + ' kg' : '—'}</td></tr>`).join('') + `</tbody></table></div>` : none(HAE);
+      return h.pageHead('Health', avg ? `You’ve averaged ${dur(avg)} of sleep over the last ${sleeps.length} nights.` : 'No sleep data yet.') + h.panel('Last 30 days', 'From Apple Health and Garmin', table, { status: 'none' });
+    });
+  }
+  function liveFitness() {
+    return page('Fitness', v => {
+      const tri = H.data.list('training'), work = v.days.flatMap(d => d.workouts).slice(-10).reverse();
+      const sports = tri.length ? tri.map(t => h.panel(esc(t.k), t.note || '', `<div class="wm-kpis two">${kpi(`${t.k} this week`, `${t.now} ${t.unit}`, 'This week')}${kpi(`${t.k} plan`, t.plan ? `${t.plan} ${t.unit}` : '—', 'Planned')}</div>` +
+        `<p class="faint">Last six weeks: ${t.wk.map(x => `${x}`).join(', ')} ${esc(t.unit)}${t.next ? '. ' + esc(t.next) : ''}</p>`, { status: 'none' })).join('') : h.panel('Training', '', none('Connect Strava or Garmin in Connectors, and add Pillars/Wellness/Training/Plan.md for your plan.'), { status: 'none' });
+      const race = tri.find(t => t.race);
+      return h.pageHead('Fitness', race ? `${esc(race.note)}. Training for ${esc(race.race)}.` : 'Your training from Strava and Garmin.') + `<div class="stack">${sports}` +
+        h.panel('Recent workouts', 'From Apple Health', work.length ? `<div class="rows">${work.map(w => `<div class="row"><span class="row-main"><span class="row-title">${esc(w.type)}</span><span class="row-meta">${md(w.start)}, ${w.min} min${w.km ? ', ' + w.km + ' km' : ''}</span></span></div>`).join('')}</div>` : none('No workouts yet.'), { status: 'none' }) + `</div>`;
+    });
+  }
+  function liveAppearance() {
+    return page('Appearance', v => {
+      const list = k => v.routines[k].length ? `<div class="rows">${v.routines[k].map(([step, done]) => `<label class="check"><input type="checkbox" data-wl-check="${k}" data-step="${esc(step)}"${done ? ' checked' : ''}><span class="check-box">${h.icon('check')}</span><span>${esc(step)}</span></label>`).join('')}</div>`
+        : none(`Add ${k} steps to Pillars/Wellness/Appearance/Routines.md.`);
+      const prods = v.products.length ? `<div class="rows">${v.products.map(p => `<div class="row" tabindex="0"${ai(`${p.name}\n${p.runsOut ? 'Runs out ' + md(p.runsOut) + '.' : 'Add size, use and opened date to estimate when it runs out.'}`, 'product')}><span class="row-main"><span class="row-title">${esc(p.name)}</span><span class="row-meta">${p.runsOut ? 'Runs out ' + md(p.runsOut) : 'No estimate'}</span></span>${p.remindOn && v.today >= p.remindOn ? `<span class="row-trail">${h.pill('Reorder', 'need')}</span>` : ''}</div>`).join('')}</div>`
+        : none('Add products to Pillars/Wellness/Appearance/Products with sizeMl, perUseMl, usesPerDay and openedOn.');
+      const n = k => v.routines[k].filter(x => x[1]).length;
+      return h.pageHead('Appearance', `Morning ${n('morning')} of ${v.routines.morning.length}, night ${n('night')} of ${v.routines.night.length} today.`) +
+        `<div class="stack">${h.panel('Morning', `${n('morning')} of ${v.routines.morning.length}`, list('morning'), { status: 'none' })}${h.panel('Night', `${n('night')} of ${v.routines.night.length}`, list('night'), { status: 'none' })}${h.panel('Products', `${v.products.length}`, prods, { status: 'none', foot: 'Helios reminds you five days before one runs out.' })}</div>`;
+    });
+  }
+  function liveMental() {
+    return page('Mental', v => {
+      const today = v.days.find(d => d.date === v.today), moods = v.days.filter(d => d.mood != null).slice(-14).reverse();
+      const picker = `<div class="chips" role="group" aria-label="Today’s mood">${[1, 2, 3, 4, 5].map(n => `<button type="button" class="chip" data-wl-setmood="${n}" aria-pressed="${today && today.mood === n}">${MOOD_W[n]}</button>`).join('')}</div>`;
+      return h.pageHead('Mental', today && today.mood ? `Today: ${MOOD_W[today.mood]}.` : 'How are you today?') +
+        `<div class="stack">${h.panel('Check in', md(v.today), picker, { status: 'none' })}${h.panel('Recent', `${moods.length} days`, moods.length ? `<div class="rows">${moods.map(d => `<div class="row"><span class="row-main"><span class="row-title">${md(d.date)}: ${MOOD_W[d.mood]}</span>${d.moodNote ? `<span class="row-meta">${esc(d.moodNote)}</span>` : ''}</span></div>`).join('')}</div>` : none('No check-ins yet.'), { status: 'none' })}</div>`;
+    });
+  }
+  document.addEventListener('change', e => {
+    const c = e.target.closest && e.target.closest('[data-wl-check]'); if (!c || !H.live) return;
+    H.call('POST', '/api/routines/check', { routine: c.dataset.wlCheck, step: c.dataset.step, done: c.checked }).catch(err => { c.checked = !c.checked; H.toast(err.message); });
+  });
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('[data-wl-setmood]'); if (!b || !H.live) return;
+    H.call('POST', '/api/mood', { score: Number(b.dataset.wlSetmood) }).then(() => H.toast(`Checked in: ${MOOD_W[Number(b.dataset.wlSetmood)]}`), err => H.toast(err.message));
+  });
+
+  const view = (render, real) => ({ render: () => (H.live ? real() : render()), mount, live: true });
   H.addViews('pillars', {
-    wellness: view(overview),
-    'wellness:Health': view(health),
-    'wellness:Fitness': view(fitness),
-    'wellness:Appearance': view(appearance),
-    'wellness:Mental': view(mental)
+    wellness: view(overview, liveOverview),
+    'wellness:Health': view(health, liveHealth),
+    'wellness:Fitness': view(fitness, liveFitness),
+    'wellness:Appearance': view(appearance, liveAppearance),
+    'wellness:Mental': view(mental, liveMental)
   });
 })();

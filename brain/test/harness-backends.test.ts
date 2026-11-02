@@ -206,3 +206,37 @@ test('switching models mid-turn applies from the next turn; mode changes still w
   assert.deepEqual(seen, ['claude', 'codex']);
   assert.deepEqual(f.harness.events(id).filter((e: any) => e.t === 'text').map((e: any) => e.v), ['from claude', 'from codex']);
 });
+
+test('project memory is not read through a working folder swapped for a link', async () => {
+  const { mkdir, rename, symlink, writeFile, realpath } = await import('node:fs/promises');
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'helios-mem-'))), cwd = join(root, 'project'), outside = join(root, 'outside');
+  await mkdir(cwd); await mkdir(outside); await writeFile(join(outside, 'CLAUDE.md'), 'OUTSIDE MEMORY');
+  await rename(cwd, join(root, 'old')); await symlink(outside, cwd);
+  const ctx = createContext({ vault: { list: async () => [], read: async () => { throw new Error('none'); }, sensitivityFor: async () => 'cloud' } as never });
+  assert.ok(!(await ctx({ cwd, dirs: [] } as never, { updateSensitivity: async () => {} } as never, 'hi')).includes('OUTSIDE MEMORY'));
+});
+
+test('a refused tool call still shows in the transcript as a failed call', async () => {
+  const emitted: any[] = [];
+  const ctx = { session: { cwd: '/x', dirs: [], mode: 'default' }, emit: async (e: any) => { emitted.push(e); }, denied: () => {}, updateSensitivity: async () => {}, waitPermission: async () => 'deny' } as never;
+  const outside = createDispatcher({ tools: [fakeTool('read_file', 'read')], permissions: { check: async () => { throw new Error('Outside the working folder'); } } });
+  assert.deepEqual(await outside('read_file', { path: '/etc/passwd' }, ctx), { ok: false, output: 'Outside the working folder' });
+  const denied = createDispatcher({ tools: [fakeTool('bash', 'exec')], permissions });
+  assert.equal((await denied('bash', { command: 'rm -rf x' }, ctx)).ok, false);
+  assert.deepEqual(emitted.map(e => [e.t, e.name ?? e.summary, e.ok]), [
+    ['tool_call', 'read_file', undefined], ['tool_result', 'Outside the working folder', false],
+    ['tool_call', 'bash', undefined], ['tool_result', 'Permission denied: bash', false]]);
+});
+
+test('falling back to local mid-turn keeps the tool calls and results already done in that turn', async t => {
+  const seen: any[] = [];
+  const claude = provider(['{"tool":{"name":"read_file","input":{"path":"Financial/x.md"}}}']);
+  const url = await fakeModel(t, [[sse([delta({ content: 'Handled locally' })])]], seen);
+  const f = await fixture(t, { url, tools: [fakeTool('read_file', 'read', { output: 'PRIVATE BALANCE', sensitivity: 'local' })], claude });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default' }); await f.harness.send(id, 'check');
+  await settle(f.harness, id);
+  const msgs = seen[0].messages;
+  assert.ok(msgs.some((m: any) => m.role === 'assistant' && m.tool_calls?.[0]?.function.name === 'read_file'), 'the call');
+  assert.ok(msgs.some((m: any) => m.role === 'tool' && m.content === 'PRIVATE BALANCE'), 'its result');
+  assert.equal(msgs.at(-1).role, 'user');
+});

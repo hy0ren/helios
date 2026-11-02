@@ -11,3 +11,5 @@ tools/desktop/bin/
 
 # Local companion design previews
 .superdesign/tmp/
+tools/garmin/.venv/
+__pycache__/

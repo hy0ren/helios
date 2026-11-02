@@ -47,7 +47,7 @@ export function createApprovals(d: { log: EventLog; agents: Pick<Agents, 'get' |
     if (p.jobId) await d.jobs?.fail(p.jobId, 'No answer in 12 hours');
   }
 
-  // Called only after the server verified a passkey step-up (TCP) or the main-process Touch ID marker (socket).
+  // Called only after the server verified a passkey step-up (TCP) or the main-process marker, set after its native dialog (socket).
   async function decide(id: string, o: { decision: 'approve' | 'deny'; remember?: boolean; note?: string }): Promise<'ok' | 'unknown' | 'ended'> {
     const p = pending.get(id);
     if (!p) return 'unknown';

@@ -33,3 +33,34 @@ test('weekly totals spending against the budget; yearly shows No data yet for go
   const yearly = await reviews.writeYearly('2026-10-20');
   assert.match(yearly.body, /^Day 293 of 365\./); assert.match(yearly.body, /Run 1,200 miles: No data yet/); assert.match(yearly.body, /Read 20 books: 17 of 20 books, on pace/);
 });
+
+test('yearly goals: refunds net against spending, training goals count activities, leap years have 366 days', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-review-y-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  await vault.write('System/Goals.md', { id: 'goals', type: 'goals', sensitivity: 'local', source: { kind: 'user', ref: 'goals' },
+    goals: [{ id: 'dine', label: 'Dining', target: 1000, unit: 'dollars', source: 'transactions', category: 'Food' }, { id: 'miles', label: 'Run 1,200 miles', target: 1200, unit: 'miles', source: 'training', category: 'Run' }] }, '');
+  const reviews = createReviews({ vault, sources: {
+    transactions: async () => [{ date: '2028-03-01', category: 'Food', amount: -100 }, { date: '2028-03-02', category: 'Food', amount: 30 }],
+    events: async () => [],
+    activities: async () => [{ sport: 'Run', start: '2028-05-01T07:00:00Z', distM: 16093.44, durS: 3600 }, { sport: 'Bike', start: '2028-05-02T07:00:00Z', distM: 40000, durS: 3600 }],
+  } as never });
+  const y = await reviews.writeYearly('2028-12-31');
+  assert.match(y.body, /^Day 366 of 366\./);
+  assert.deepEqual((y.fm.goals as any[]).map(g => [g.id, g.actual]), [['dine', 70], ['miles', 10]]);
+});
+
+test('weekly spending nets a refund against its category; a limit goal under its line is on pace', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-review-w-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  await vault.write('System/Goals.md', { id: 'goals', type: 'goals', sensitivity: 'local', source: { kind: 'user', ref: 'goals' },
+    goals: [{ id: 'dine', label: 'Dining under $1,000', target: 1000, unit: 'dollars', source: 'transactions', category: 'Food', limit: true },
+      { id: 'fun', label: 'Fun under $100', target: 100, unit: 'dollars', source: 'transactions', category: 'Fun', limit: true }] }, '');
+  const reviews = createReviews({ vault, sources: {
+    transactions: async () => [{ date: '2026-10-27', category: 'Food', amount: -100 }, { date: '2026-10-28', category: 'Food', amount: 30 }, { date: '2026-10-28', category: 'Fun', amount: -90 }],
+    events: async () => [],
+  } });
+  assert.deepEqual((await reviews.writeWeekly('2026-10-28')).fm.spending, [{ category: 'Food', spent: 70, budget: null }, { category: 'Fun', spent: 90, budget: null }]);
+  const y = await reviews.writeYearly('2026-10-28');
+  assert.deepEqual((y.fm.goals as any[]).map(g => g.status), ['on pace', 'over']);
+  assert.match(y.body, /Dining under \$1,000: 70 of 1000 dollars, on pace/);
+});

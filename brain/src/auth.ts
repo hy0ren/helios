@@ -267,7 +267,7 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
         }
         (passkeys.rps[rpID] ??= []).push({ id, publicKey: Buffer.from(publicKey).toString('base64url'), counter, transports });
         await save(passkeysFile, passkeys);
-        if (!s) return send(res, 200, { ok: true, session: await newSession(req, res, rpID) }); // setting up Touch ID signs you in
+        if (!s) return send(res, 200, { ok: true, session: await newSession(req, res, rpID) }); // creating the first passkey signs you in
         return send(res, 200, { ok: true });
       }
       case '/api/auth/pair': {

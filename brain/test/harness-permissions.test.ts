@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,writeFile,rm,symlink,rename} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { tmpdir as osTmp } from 'node:os';
+import { realpathSync } from 'node:fs';
+const tmpdir = () => realpathSync(osTmp()); // scope grants are canonical, as a session stores them
 import {join} from 'node:path';
 import {createPermissions,check,rememberRule} from '../src/harness/permissions.ts';
 import {createTools} from '../src/harness/tools/index.ts';

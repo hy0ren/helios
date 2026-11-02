@@ -8,11 +8,12 @@ import { createPolicy } from './policy.ts';
 import { createAgents } from './agents.ts';
 import { createRunner } from './jobs/runner.ts';
 import { createApprovals } from './approvals.ts';
+import { createCity } from './city.ts';
 import { createPush } from './push.ts';
 import { homedir } from 'node:os';
 import { createAdapters } from './hub/adapters/index.ts';
 import { createMaster, importAll } from './hub/master.ts';
-import { createHub } from './hub/sync.ts';
+import { createHub, linkHermesSkills } from './hub/sync.ts';
 import { isSchedule } from './scheduler.ts';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -50,6 +51,19 @@ import { createImessage } from './connectors/imessage.ts';
 import { syncPeople, hangoutsFromCalendar } from './people.ts';
 import { reachOut } from './social.ts';
 import { createRomantic } from './romantic.ts';
+import { professionalView, seedProfessional } from './professional.ts';
+import { createFinance, readGoals } from './finance.ts';
+import { createIngestAuth } from './ingest-auth.ts';
+import { ingestHealth } from './connectors/health.ts';
+import { createStrava } from './connectors/strava.ts';
+import { createGarmin } from './connectors/garmin.ts';
+import { mergeActivities, readPlan, trainingRecords, wellnessLines } from './training.ts';
+import { checkRoutine, localDay, remindReorders, setMood, wellnessView } from './routines.ts';
+import { createProject, patchProject, projectRecords, seedProjects } from './projects.ts';
+import { createEtsy } from './connectors/etsy.ts';
+import { createYoutube } from './connectors/youtube.ts';
+import { createGithub } from './connectors/github.ts';
+import { importLinkedIn } from './connectors/linkedin.ts';
 
 const config = loadConfig(process.env);
 const vault = new Vault(config.root);
@@ -97,6 +111,7 @@ const google = connectorsEnabled ? createGoogleOAuth({ secrets, redirectUri: `ht
 const connectorCache = new ConnectorCache(`${config.dataDir}/index.db`);
 const gmail = google ? createGmail({ vault, index, cache: connectorCache, policy, google, models }) : undefined;
 if (gmail) await connectors.register(gmail.definition);
+if (google) await connectors.register(createYoutube({ token: () => google.googleToken() }).definition);
 // People notes have one writer at a time: the Contacts and iMessage syncs, calendar hangouts and Daniel's edits.
 let peopleChain: Promise<unknown> = Promise.resolve();
 const peopleQueue = <T>(fn: () => Promise<T>): Promise<T> => { const p = peopleChain.then(fn); peopleChain = p.catch(() => {}); return p; };
@@ -116,6 +131,38 @@ if (contacts && imessage) await connectors.register({ ...imessage.definition, sy
   const last = imessage.read(); // throws NeedsSignIn('Needs Full Disk Access …') without access
   await syncPeople({ vault, index, contacts: contacts.readContacts, lastContacts: async () => last });
 }) });
+if (connectorsEnabled) await connectors.register(createGithub().definition);
+// Training: Strava activities and Garmin's (metrics, HRV, sleep, body battery), merged by time into the `training`
+// records the Wellness pages read; refreshed after either sync and when the plan note changes.
+const refreshTraining = async () => {
+  try {
+    const plan = readPlan(await vault.read('Pillars/Wellness/Training/Plan.md').catch(() => null)), all = connectorCache.activities();
+    const rows = trainingRecords(plan, mergeActivities(all.filter(a => a.source === 'strava'), all.filter(a => a.source === 'garmin')), new Date()) as { id: string }[];
+    for (const old of index.list('training') as { id: string }[]) if (!rows.some(r => r.id === old.id)) index.remove('training', old.id);
+    for (const r of rows) index.upsert('training', r);
+  } catch (e) { console.error('helios: training', (e as Error).message); }
+};
+await refreshTraining();
+// Projects: one record per Projects/<Name>/ folder (its Project.md, notes and files); the prototype's projects are
+// starter notes on first run. Refreshed with training when notes change.
+await seedProjects(vault);
+const refreshProjects = async () => {
+  try {
+    const rows = await projectRecords(vault) as { id: string }[];
+    for (const old of index.list('projects') as { id: string }[]) if (!rows.some(r => r.id === old.id)) index.remove('projects', old.id);
+    for (const r of rows) index.upsert('projects', r);
+  } catch (e) { console.error('helios: projects', (e as Error).message); }
+};
+await refreshProjects();
+let noteTimer: ReturnType<typeof setTimeout> | undefined; // a sync writing many notes refreshes once
+index.onChange(type => { if (type === 'notes') { clearTimeout(noteTimer); noteTimer = setTimeout(() => { void refreshTraining(); void refreshProjects(); }, 500); noteTimer.unref(); } });
+const strava = connectorsEnabled ? createStrava({ secrets, cache: connectorCache, redirectUri: `http://127.0.0.1:${config.port}/oauth/strava/callback` }) : undefined;
+if (strava) await connectors.register({ ...strava.definition, sync: async c => { await strava.definition.sync(c); await refreshTraining(); } });
+const etsy = connectorsEnabled ? createEtsy({ secrets, redirectUri: `http://127.0.0.1:${config.port}/oauth/etsy/callback` }) : undefined;
+if (etsy) await connectors.register(etsy.definition);
+const garmin = connectorsEnabled ? createGarmin({ cache: connectorCache }) : undefined;
+if (garmin) await connectors.register({ ...garmin.definition, sync: async c => { try { await garmin.definition.sync(c); } finally { await refreshTraining(); } } });
+await seedProfessional(vault);
 const plaid = connectorsEnabled ? createPlaid({ vault, index, log, secrets, cache: connectorCache }) : undefined;
 if (plaid) await connectors.register(plaid.definition);
 // Herald: a source that needs sign-in becomes one "unavailable" line in the briefing.
@@ -128,10 +175,16 @@ const herald = createDaily({ vault, log, models, local: streamLocal, sources: {
   quotes: symbols => quotes(symbols),
   headlines: () => headlines(),
   people: async date => reachOut(index.list('people') as any[], date),
+  wellness: async date => {
+    const plan = readPlan(await vault.read('Pillars/Wellness/Training/Plan.md').catch(() => null));
+    const day = (await vault.read(`Pillars/Wellness/Daily/${date}.md`).catch(() => null))?.fm as any;
+    return wellnessLines(plan, day?.garmin ?? (day?.hrv !== undefined ? { hrv: day.hrv } : null), new Date(`${date}T12:00:00`));
+  },
 } });
 const reviews = createReviews({ vault, sources: {
   transactions: async (from, to) => (plaid?.transactions() as any[] ?? []).filter(t => t.date >= from && t.date <= to),
   events: async (from, to) => (index.list('events') as any[]).filter(e => e.date >= from && e.date <= to),
+  activities: async (from, to) => { const all = connectorCache.activities(); return mergeActivities(all.filter(a => a.source === 'strava'), all.filter(a => a.source === 'garmin')).filter(a => a.start.slice(0, 10) >= from && a.start.slice(0, 10) <= to); },
 } });
 // Herald fetches news and quotes, so it is off whenever connectors are (tests, offline setups).
 if (connectorsEnabled) scheduler.add({ id: 'herald-daily', when: 'daily 05:30', run: async ({ signal }) => { await herald.writeDaily(today(), signal); } });
@@ -141,7 +194,7 @@ if (connectorsEnabled) scheduler.add({ id: 'herald-weekly', when: 'weekly sun 21
 const testCli = process.env.HELIOS_TEST_AGENT_CLI;
 const runner = createRunner({ log, agents, caps, jobsDir: process.env.HELIOS_JOBS_DIR ?? '/Users/Shared/Helios/Jobs', url: `http://127.0.0.1:${config.port}`,
   mcp: { command: process.execPath, args: ['/Users/Shared/Helios/mcp/bin/helios-mcp.ts'] }, localUrl: role => models.url(role),
-  guard: ['/Users/Shared/Helios', '/Users/Shared/Helios/mcp', '/Users/Shared/Helios/mcp/bin', '/Users/Shared/Helios/mcp/src', '/Users/Shared/Helios/mcp/src/mcp'],
+  guard: ['/Users/Shared/Helios', '/Users/Shared/Helios/hermes-skills', '/Users/Shared/Helios/mcp', '/Users/Shared/Helios/mcp/bin', '/Users/Shared/Helios/mcp/src', '/Users/Shared/Helios/mcp/src/mcp'],
   ...(testCli ? { spawn: (_cmd: string, _args: string[], opts: object) => spawn(process.execPath, [testCli], { ...opts, cwd: undefined }) } : {}) });
 const approvals = createApprovals({ log, agents, jobs: runner });
 // Web push to paired phones: VAPID keys in the Keychain, subscriptions in the data dir; touched only once a phone subscribes.
@@ -164,6 +217,12 @@ const hub = { sync: hubSync, importAll: () => importAll(hubAdapters, hubMaster),
 runner.onEnd(id => { void approvals.dropJob(id).catch(e => console.error('helios: approvals', e)); });
 const agentUser = await promisify(execFile)('id', ['-u', 'helios-agent']).then(() => true, () => false);
 await runner.recover(agentUser);
+// Hermes's skills dir holds exactly the hub skills its realm links (skill:<name> in realm.tools); refreshed when the hub
+// or an agent note changes. Only once the agent users exist: before that there is no Hermes, and tests never touch /Users/Shared.
+const hermesSkills = () => { if (agentUser) void linkHermesSkills({ master: hubMaster, dir: '/Users/Shared/Helios/hermes-skills',
+  linked: (agents.get('hermes')?.realm.tools ?? []).filter(t => t.startsWith('skill:')).map(t => t.slice(6)) }).catch(e => console.error('helios: hermes skills', (e as Error).message)); };
+hermesSkills();
+index.onChange(type => { if (type === 'agents' || type === 'tools') hermesSkills(); });
 const capsTimer = setInterval(() => { void runner.tick().catch(e => console.error('helios: waiting jobs', e)); }, 60_000);
 capsTimer.unref();
 // Herald's and Sync's schedules are native jobs (the briefing; the tool hub check); 'ask' and 'always' agents run on request.
@@ -176,8 +235,23 @@ if (agentUser) for (const a of agents.list()) {
     if (now && !now.paused && now.cadence === a.cadence) await runner.createJob({ agent: a.id, task: `Scheduled ${now.role.toLowerCase()} run` });
   } });
 }
+// New agents get a workspace from ops/agent-user.sh (run as root through sudoers, Daniel's ops step); before the agent users exist there is nothing to own it.
+const agentScript = fileURLToPath(new URL('../../ops/agent-user.sh', import.meta.url));
+const city = createCity({ vault, log, agents, approvals, jobs: () => index.list('jobs') as any[], nextRun: id => scheduler.nextRun(id),
+  ...(agentUser ? { makeWorkspace: async (id: string, workspace: string, tool: string) => {
+    await promisify(execFile)('sudo', ['-n', agentScript, 'workspace', id, workspace, tool.startsWith('local-') ? 'helios-agent-local' : 'helios-agent']);
+  } } : {}) });
+await city.seed();
+// Product reorder reminders, five days before a product runs out. Like Herald, off with connectors (tests), so a fresh brain logs no catch-up run.
+if (connectorsEnabled) scheduler.add({ id: 'wellness-reorders', when: 'daily 09:00', run: async () => { await remindReorders(vault, log, localDay()); } });
+// The Financial pages' figures: read-only, from Plaid's notes and cached transactions (two years).
+await readGoals(vault);
+const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
+  transactions: () => { const d = new Date(); d.setFullYear(d.getFullYear() - 2); return connectorCache.transactions(d.toISOString().slice(0, 10)); } });
+// Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
+const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, models, caps, chat, knowledge, harness, connectors, google, gmail, gcal, plaid, romantic: createRomantic(vault), peopleQueue, agents, runner, approvals, push, hub,
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, models, caps, chat, knowledge, harness, connectors, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, approvals, push, hub,
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }
 scheduler.start();

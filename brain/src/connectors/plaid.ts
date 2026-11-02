@@ -13,7 +13,7 @@ type Endpoint = typeof ENDPOINTS[number];
 const HOSTS: Record<string, string> = { sandbox: 'https://sandbox.plaid.com', production: 'https://production.plaid.com' };
 const ITEMS = 'System/Plaid.md';
 export class PlaidError extends Error { status: number; constructor(status = 503, message = 'Plaid unavailable') { super(message); this.status = status; } }
-interface Options { vault: Vault; index: Pick<Index, 'upsert' | 'remove' | 'list'>; log: EventLog; secrets: Secrets; cache: Pick<ConnectorCache, 'putTransactions' | 'transactions'>; fetch?: typeof fetch; now?: () => Date }
+interface Options { vault: Vault; index: Pick<Index, 'upsert' | 'remove' | 'list'>; log: EventLog; secrets: Secrets; cache: Pick<ConnectorCache, 'putTransactions' | 'transactions' | 'cursor'>; fetch?: typeof fetch; now?: () => Date }
 const short = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
 const local = (ref: string) => ({ sensitivity: 'local' as const, source: { kind: 'service' as const, ref } });
 const num = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -43,13 +43,13 @@ export function createPlaid(o: Options) {
     }
     return value;
   }
-  const items = async (): Promise<{ note?: Note; ids: string[]; cursors: Record<string, string> }> => {
+  const items = async (): Promise<{ note?: Note; ids: string[] }> => {
     const note = await o.vault.read(ITEMS).catch(e => { if (e.code === 'ENOENT') return undefined; throw e; });
     const ids = Array.isArray(note?.fm.items) ? (note!.fm.items as unknown[]).filter((i): i is string => typeof i === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(i)) : [];
-    return { note, ids, cursors: { ...(note?.fm.cursors as Record<string, string> ?? {}) } };
+    return { note, ids };
   };
-  const saveItems = (ids: string[], cursors: Record<string, string>) =>
-    o.vault.write(ITEMS, { id: 'plaid', type: 'plaid', ...local('plaid'), items: ids, cursors }, 'Linked Plaid items. Access tokens live in the Keychain, never here.\n');
+  const saveItems = (ids: string[]) =>
+    o.vault.write(ITEMS, { id: 'plaid', type: 'plaid', ...local('plaid'), items: ids }, 'Linked Plaid items. Access tokens live in the Keychain, never here.\n');
   const warn = (title: string) => o.log.append({ type: 'warn', title });
 
   const linkToken = async (): Promise<string> => (await post('/link/token/create', {
@@ -61,18 +61,31 @@ export function createPlaid(o: Options) {
     const r = await post('/item/public_token/exchange', { public_token: publicToken });
     if (typeof r.access_token !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(r.item_id ?? '')) throw new PlaidError();
     await o.secrets.set(`plaid-${r.item_id}`, r.access_token);
-    const { ids, cursors } = await items();
-    await saveItems([...new Set([...ids, r.item_id])], cursors);
+    const { ids } = await items();
+    await saveItems([...new Set([...ids, r.item_id])]);
     return { itemId: r.item_id as string };
   });
 
-  async function write(folder: string, type: string, id: string, fm: Record<string, unknown>, collection: string, record: (n: Note) => object) {
+  async function save(folder: string, type: string, id: string, fm: Record<string, unknown>, collection: string, record: (n: Note) => object) {
     const path = `Pillars/Financial/${folder}/${id}.md`;
     const prev = await o.vault.read(path).catch(() => undefined);
-    const note = await o.vault.write(path, { ...prev?.fm, id, type, ...local(`plaid:${id}`), ...fm }, prev?.body ?? '');
+    const next: Record<string, unknown> = { ...prev?.fm, id, type, ...local(`plaid:${id}`), ...fm }; delete next.gone;
+    const note = await o.vault.write(path, next as never, prev?.body ?? '');
     o.index.upsert(collection, record(note), note);
   }
-  async function syncItem(itemId: string, cursors: Record<string, string>) {
+  // After a complete snapshot, this item's notes Plaid no longer lists (sold, closed) are marked gone and leave the
+  // totals. The note stays, with anything Daniel added to it.
+  async function close(folder: string, collection: string, itemId: string, seen: Set<string>) {
+    for (const n of await o.vault.list(`Pillars/Financial/${folder}`).catch(() => [] as Note[])) {
+      if (n.fm.item !== itemId || n.fm.gone || seen.has(String(n.fm.id))) continue;
+      await o.vault.write(n.path, { ...n.fm, gone: true } as never, n.body); o.index.remove(collection, String(n.fm.id));
+    }
+  }
+  async function syncItem(itemId: string) {
+    const seen = { Accounts: new Set<string>(), Holdings: new Set<string>(), Cards: new Set<string>() };
+    const write = (folder: keyof typeof seen, type: string, id: string, fm: Record<string, unknown>, collection: string, record: (n: Note) => object) => {
+      seen[folder].add(id); return save(folder, type, id, { ...fm, item: itemId }, collection, record);
+    };
     const access_token = await o.secrets.get(`plaid-${itemId}`);
     if (!access_token) throw new NeedsSignIn();
     const { accounts = [] } = await post('/accounts/get', { access_token });
@@ -81,8 +94,9 @@ export function createPlaid(o: Options) {
       // USD only: anything else is skipped before it can enter a total.
       if (a.balances?.iso_currency_code !== 'USD') { await warn(`Skipped ${a.name ?? 'an account'}: only USD accounts are supported`); continue; }
       usd.add(a.account_id);
-      await write('Accounts', 'account', `acct-${short(itemId, a.account_id)}`, { name: String(a.name ?? 'Account'), mask: String(a.mask ?? ''), kind: String(a.type ?? ''), sub: String(a.subtype ?? ''), currency: 'USD', cash: num(a.balances.available) ?? num(a.balances.current), current: num(a.balances.current) }, 'accounts', accountRecord);
+      await write('Accounts', 'account', `acct-${short(itemId, a.account_id)}`, { name: String(a.name ?? 'Account'), account: String(a.account_id), mask: String(a.mask ?? ''), kind: String(a.type ?? ''), sub: String(a.subtype ?? ''), currency: 'USD', cash: num(a.balances.available) ?? num(a.balances.current), current: num(a.balances.current) }, 'accounts', accountRecord);
     }
+    await close('Accounts', 'accounts', itemId, seen.Accounts);
     try {
       const h = await post('/investments/holdings/get', { access_token });
       const securities = new Map((h.securities ?? []).map((s: any) => [s.security_id, s]));
@@ -98,10 +112,14 @@ export function createPlaid(o: Options) {
           account: x.account_id,
         }, 'holdings', holdingRecord);
       }
-    } catch (e) { if (!['PRODUCTS_NOT_SUPPORTED', 'NO_INVESTMENT_ACCOUNTS', 'PRODUCT_NOT_READY'].includes((e as any).code)) throw e; }
+      await close('Holdings', 'holdings', itemId, seen.Holdings);
+    } catch (e) {
+      if ((e as any).code === 'NO_INVESTMENT_ACCOUNTS') await close('Holdings', 'holdings', itemId, seen.Holdings);
+      else if (!['PRODUCTS_NOT_SUPPORTED', 'PRODUCT_NOT_READY'].includes((e as any).code)) throw e;
+    }
     // Transactions: page through from the saved cursor; a change mid-pagination restarts from it.
     for (let restart = 0; ; restart++) {
-      const rows: TransactionRow[] = [], removed: string[] = []; let cursor = cursors[itemId] ?? '', pages = 0;
+      const rows: TransactionRow[] = [], removed: string[] = []; let cursor = o.cache.cursor(itemId), pages = 0;
       try {
         while (true) {
           if (++pages > 200) throw new PlaidError();
@@ -116,7 +134,7 @@ export function createPlaid(o: Options) {
           if (!r.has_more) break;
         }
       } catch (e) { if ((e as any).code === 'TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION' && restart < 3) continue; throw e; }
-      o.cache.putTransactions(rows, removed); cursors[itemId] = cursor; break;
+      o.cache.putTransactions(rows, removed, itemId, cursor); break;
     }
     try {
       const l = await post('/liabilities/get', { access_token });
@@ -131,12 +149,14 @@ export function createPlaid(o: Options) {
           limit: num(a.balances.limit), closed: String(c.last_statement_issue_date ?? ''), dueS: due, aprNote: '', fee: '', feeNext: '', pts: '', ptsName: '', ptsVal: 0,
         }, 'cards', cardRecord);
       }
-    } catch (e) { if (!['PRODUCTS_NOT_SUPPORTED', 'NO_LIABILITY_ACCOUNTS', 'PRODUCT_NOT_READY'].includes((e as any).code)) throw e; }
+      await close('Cards', 'cards', itemId, seen.Cards);
+    } catch (e) {
+      if ((e as any).code === 'NO_LIABILITY_ACCOUNTS') await close('Cards', 'cards', itemId, seen.Cards);
+      else if (!['PRODUCTS_NOT_SUPPORTED', 'PRODUCT_NOT_READY'].includes((e as any).code)) throw e;
+    }
   }
   const sync = () => serial(async () => {
-    const { ids, cursors } = await items();
-    for (const id of ids) await syncItem(id, cursors);
-    if (ids.length) await saveItems(ids, cursors);
+    for (const id of (await items()).ids) await syncItem(id);
   });
   const transactions = () => { const d = now(); d.setMonth(d.getMonth() - 24); return o.cache.transactions(d.toISOString().slice(0, 10)).map(({ item, account, ...t }) => ({ ...t, displayDate: new Date(t.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), createdAt: t.date, updatedAt: t.date, provenance: { kind: 'service', ref: `plaid/${t.id}` } })); };
   const definition: ConnectorDef = { id: 'plaid', name: 'Plaid', logo: 'bank', what: 'Balances, holdings, cards and transactions', pillars: ['Financial'], tier: 'local', access: 'Read only', every: 'daily 05:00', sync: () => sync() };

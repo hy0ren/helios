@@ -25,12 +25,17 @@ import { MailError, type Gmail } from './connectors/gmail.ts';
 import { OAuthError, type GoogleOAuth } from './google/oauth.ts';
 import { peopleNotes, personRecord } from './people.ts';
 import { agentRecord, type Agents } from './agents.ts';
+import { setBasis } from './finance.ts';
 import type { Runner } from './jobs/runner.ts';
 import type { Approvals } from './approvals.ts';
 import type { Push } from './push.ts';
 import type { Hub } from './hub/sync.ts';
+import type { City } from './city.ts';
+import { SCOPES, type IngestAuth } from './ingest-auth.ts';
 import { createAgentApi } from './agent-api.ts';
 
+// A connector's own OAuth sign-in (Strava, Etsy): connect gives the provider URL; its callback carries a one-time state.
+interface OAuthFlow { connect(): Promise<string>; callback(params: URLSearchParams): Promise<void> }
 export interface Deps {
   config: Config; vault: Vault; log: EventLog; index: Index;
   policy: ReturnType<typeof createPolicy>; appDir: string;
@@ -46,9 +51,17 @@ export interface Deps {
   kiwixFetch?: typeof fetch;
   knowledge?: Pick<Knowledge, 'registry' | 'search' | 'update'>;
   romantic?: { view(): Promise<object> };
+  finance?: { view(): Promise<object> };
+  wellness?: { view(): Promise<object>; check(body: unknown): Promise<object | 'invalid'>; mood(body: unknown): Promise<object | 'invalid'> };
+  strava?: OAuthFlow; etsy?: OAuthFlow;
+  projects?: { create(body: unknown): Promise<{ project: object } | { error: string; status: number }>; patch(id: string, body: unknown): Promise<object | null | 'invalid'> };
+  ingestAuth?: IngestAuth;
+  ingest?: Partial<Record<string, (body: unknown) => Promise<object>>>;
+  professional?: { view(): Promise<object>; importLinkedIn(zip: Buffer): Promise<object> };
   // Serializes People note writes with the Contacts/iMessage/calendar syncs so neither overwrites the other.
   peopleQueue?: <T>(fn: () => Promise<T>) => Promise<T>;
   agents?: Agents;
+  city?: City;
   runner?: Runner;
   approvals?: Approvals;
   push?: Push;
@@ -232,7 +245,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     if (path === '/api/pair') {
       if (!local) return json(res, 404, { error: 'Not found' }); // browsers pair through /api/auth/pair with a step-up
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-      if (req.headers['x-helios-approver'] !== 'touchid') return json(res, 403, { error: 'Touch ID required' });
+      if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' });
       return json(res, 200, auth.pair());
     }
     if (path === '/api/approvals') {
@@ -242,8 +255,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     const approvalId = /^\/api\/approvals\/([0-9a-f-]{36})$/.exec(path)?.[1];
     if (approvalId) {
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-      // Socket: only Electron's main process sets x-helios-* (the proxy strips them from the renderer), after Touch ID.
-      if (local) { if (req.headers['x-helios-approver'] !== 'touchid') return json(res, 403, { error: 'Touch ID required' }); }
+      // Socket: only Electron's main process sets x-helios-* (the proxy strips them from the renderer), after its native dialog.
+      if (local) { if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' }); }
       else await auth.requireStepUp(req);
       if (!deps.approvals) return json(res, 503, { error: 'Approvals unavailable' });
       const input = await body(req, 8 * 1024) as any;
@@ -255,12 +268,92 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (r === 'ended') return json(res, 409, { error: 'That job already ended' });
       return json(res, 200, { ok: true });
     }
+    // Daniel's cost basis for a holding; read-only finance otherwise (no payment, transfer or trade route exists).
+    const basisId = /^\/api\/holdings\/([A-Za-z0-9-]{1,120})\/basis$/.exec(path)?.[1];
+    if (basisId) {
+      if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
+      const input = await body(req, 64 * 1024) as any;
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => k !== 'lots') || !('lots' in input)) return json(res, 400, { error: 'Give lots, or null to use Plaid’s figures' });
+      const r = await setBasis(deps.vault, index, basisId, input.lots);
+      if (r === 'invalid') return json(res, 400, { error: 'Each lot needs shares above 0, a cost per share and a date' });
+      return r ? json(res, 200, r) : json(res, 404, { error: 'Unknown holding' });
+    }
+    // The LinkedIn data export, as uploaded: a zip, read for Connections.csv only. People writes share the People queue.
+    if (path === '/api/import/linkedin') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.professional) return json(res, 503, { error: 'Professional unavailable' });
+      if (!/^application\/(zip|x-zip-compressed|octet-stream)$/.test(String(req.headers['content-type'] ?? '').split(';')[0])) return json(res, 415, { error: 'Upload the LinkedIn export zip' });
+      let size = 0; const chunks: Buffer[] = [];
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) { size += chunk.length; if (size > 20 * 1024 * 1024) { req.resume(); return json(res, 413, { error: 'That file is too large for a LinkedIn export' }); } chunks.push(chunk); }
+      const queue = deps.peopleQueue ?? (fn => fn());
+      try { return json(res, 200, await queue(() => deps.professional!.importLinkedIn(Buffer.concat(chunks)))); }
+      catch (e) { return json(res, 400, { error: /LinkedIn export/.test((e as Error).message) ? (e as Error).message : 'Couldn’t read that LinkedIn export' }); }
+    }
+    // Ingest tokens: minted with a passkey step-up, shown once; listing never shows a token.
+    if (path === '/api/ingest-tokens') {
+      if (!deps.ingestAuth) return json(res, 503, { error: 'Ingest unavailable' });
+      if (req.method === 'GET') return json(res, 200, await deps.ingestAuth.list());
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      await auth.requireStepUp(req);
+      const input = await body(req, 1024) as any;
+      if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'scope') || !SCOPES.includes(input.scope)) return json(res, 400, { error: 'Give a scope: health' });
+      return json(res, 201, await deps.ingestAuth.mint(input.scope));
+    }
+    const ingestTokenId = /^\/api\/ingest-tokens\/([0-9a-f-]{36})$/.exec(path)?.[1];
+    if (ingestTokenId) {
+      if (req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.ingestAuth) return json(res, 503, { error: 'Ingest unavailable' });
+      return await deps.ingestAuth.revoke(ingestTokenId) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'Unknown token' });
+    }
+    // Daniel's own Wellness entries: a routine step checked, or today's mood. Both land on today's local-only note.
+    if (path === '/api/routines/check' || path === '/api/mood') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.wellness) return json(res, 503, { error: 'Wellness unavailable' });
+      const r = await deps.wellness[path === '/api/mood' ? 'mood' : 'check'](await body(req, 8 * 1024));
+      return r === 'invalid' ? json(res, 400, { error: path === '/api/mood' ? 'Mood is a whole number from 1 to 5' : 'Give a step from your morning or night routine' }) : json(res, 200, r);
+    }
+    const oauthConnect = /^\/api\/(strava|etsy)\/connect$/.exec(path)?.[1] as 'strava' | 'etsy' | undefined;
+    if (oauthConnect) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      const flow = deps[oauthConnect];
+      if (!flow) return json(res, 503, { error: 'Unavailable' });
+      res.setHeader('cache-control', 'no-store');
+      return json(res, 200, { url: await flow.connect() });
+    }
+    if (path === '/api/projects' && req.method === 'POST') { // GET is the projects collection, below
+      if (!deps.projects) return json(res, 503, { error: 'Projects unavailable' });
+      const r = await deps.projects.create(await body(req, 8 * 1024));
+      if ('error' in r) return json(res, r.status, { error: r.error });
+      index.upsert('projects', r.project as never);
+      return json(res, 201, r.project);
+    }
+    const projectId = /^\/api\/projects\/(p-[a-z0-9-]{1,80})$/.exec(path)?.[1];
+    if (projectId) {
+      if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.projects) return json(res, 503, { error: 'Projects unavailable' });
+      const r = await deps.projects.patch(projectId, await body(req, 64 * 1024));
+      if (r === 'invalid') return json(res, 400, { error: 'Only steps, stage, next, status and line can change' });
+      if (!r) return json(res, 404, { error: 'Unknown project' });
+      index.upsert('projects', r as never);
+      return json(res, 200, r);
+    }
+    if (path === '/api/city' && req.method === 'GET') return deps.city ? json(res, 200, await deps.city.view()) : json(res, 503, { error: 'Agent city unavailable' });
+    if (path === '/api/agents' && req.method === 'POST') {
+      if (!deps.city) return json(res, 503, { error: 'Agent city unavailable' });
+      const r = await deps.city.create(await body(req, 16 * 1024));
+      if ('error' in r) return json(res, r.status, { error: r.error });
+      const note = await deps.vault.read(`Agents/${r.agent.id}.md`);
+      index.upsert('agents', agentRecord(note), note);
+      return json(res, 201, agentRecord(note));
+    }
     const agentId = /^\/api\/agents\/([a-z0-9-]{1,40})$/.exec(path)?.[1];
     if (agentId) {
       if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.agents) return json(res, 503, { error: 'Agents unavailable' });
       const def = await deps.agents.patch(agentId, await body(req, 64 * 1024));
       if (def === 'invalid') return json(res, 400, { error: 'Only paused, limits, realm, cadence and brief can change' });
+      if (def === 'local-folder') return json(res, 400, { error: 'Hermes can’t have local-only folders' });
+      if (def === 'workspace') return json(res, 400, { error: 'A workspace is its own folder inside /Users/Shared/Helios/Workspaces, apart from every other agent’s' });
       if (!def) return json(res, 404, { error: 'Unknown agent' });
       const note = await deps.vault.read(def.path), record = agentRecord(note);
       index.upsert('agents', record, note);
@@ -379,6 +472,9 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return;
     }
     if (path === '/api/health') return json(res, 200, await health());
+    if (path === '/api/wellness' && req.method === 'GET') return deps.wellness ? json(res, 200, await deps.wellness.view()) : json(res, 503, { error: 'Wellness unavailable' });
+    if (path === '/api/finance' && req.method === 'GET') return deps.finance ? json(res, 200, await deps.finance.view()) : json(res, 503, { error: 'Finance unavailable' });
+    if (path === '/api/professional' && req.method === 'GET') return deps.professional ? json(res, 200, await deps.professional.view()) : json(res, 503, { error: 'Professional unavailable' });
     if (path === '/api/romantic' && req.method === 'GET') return deps.romantic ? json(res, 200, await deps.romantic.view()) : json(res, 503, { error: 'Romantic unavailable' });
     // Herald's briefings and reviews, newest first, for the Briefings pages.
     const folder = path === '/api/notes' ? new URL(req.url!, 'http://x').searchParams.get('folder') : null;
@@ -412,6 +508,17 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         await deps.google.callback(new URL(req.url!, 'http://x').searchParams);
         return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end('Google connected. You can close this window and return to Helios.');
       }
+      // A provider's redirect back (the browser carries no session across it; the one-time state proves it's ours).
+      const oauthBack = /^\/oauth\/(strava|etsy)\/callback$/.exec(path)?.[1] as 'strava' | 'etsy' | undefined;
+      if (oauthBack) {
+        res.setHeader('cache-control', 'no-store'); res.setHeader('referrer-policy', 'no-referrer');
+        const flow = deps[oauthBack], label = oauthBack === 'strava' ? 'Strava' : 'Etsy';
+        if (local || !flow) return json(res, 404, { error: 'Not found' });
+        if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+        try { await flow.callback(new URL(req.url!, 'http://x').searchParams); }
+        catch (e) { const st = (e as { status?: number }).status; return res.writeHead(st && st < 500 ? st : 502, { 'content-type': 'text/plain; charset=utf-8' }).end(st ? (e as Error).message : `${label} sign-in failed. Try again from Connectors.`); }
+        return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(`${label} connected. You can close this window and return to Helios.`);
+      }
       const isApi = path.startsWith('/api/');
       // Agents (helios-mcp as helios-agent) authenticate with their job token only: no cookie, no Origin, never the socket.
       if (path.startsWith('/api/agent/')) {
@@ -423,8 +530,23 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         const result = await agentApi.handle(path.slice('/api/agent/'.length), await body(req, 256 * 1024), ctx);
         return result ? json(res, 200, result) : json(res, 404, { error: 'Unknown tool' });
       }
-      // PATCH and DELETE exist only for Daniel's calendar, People and agent edits, under the same Origin check as POST.
-      if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || (/^\/api\/(people|agents)\//.test(path) && req.method === 'PATCH')) && isApi) { if (!local) auth.checkOrigin(req); }
+      // Devices that push data (the phone's Health Auto Export) carry an ingest token: it opens POST /api/ingest/<scope>
+      // and nothing else, and no session or cookie ever opens these routes. Never over the socket.
+      if (path.startsWith('/api/ingest/')) {
+        if (local || !deps.ingestAuth) return json(res, 404, { error: 'Not found' });
+        const scope = path.slice('/api/ingest/'.length);
+        await deps.ingestAuth.requireIngest(req, scope);
+        if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+        const fn = deps.ingest?.[scope];
+        if (!fn) return json(res, 404, { error: 'Not found' });
+        const input = await body(req, 20 * 1024 * 1024);
+        try { return json(res, 200, await fn(input)); }
+        catch (e) { return json(res, 400, { error: /^Not a /.test((e as Error).message) ? (e as Error).message : 'Couldn’t read that payload' }); }
+      }
+      // An ingest token is not a session: anywhere else it is refused outright, before Origin or session checks.
+      if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens /api/ingest' });
+      // PATCH and DELETE exist only for Daniel's calendar, People, agent and cost-basis edits, ingest-token revokes, under the same Origin check as POST.
+      if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || (/^\/api\/(people|agents|holdings|projects)\//.test(path) && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
       if (path.startsWith('/kiwix/')) {
         if (!local) await auth.requireSession(req, false);
@@ -432,7 +554,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       if (!isApi) return await serveStatic(path, res);
       if (local) {
-        if (/^\/api\/mail\/[^/]+\/send$/.test(path) || /^\/api\/proposals\/[^/]+\/approve$/.test(path)) return json(res, 403, { error: 'Passkey step-up required in browser' });
+        if (/^\/api\/mail\/[^/]+\/send$/.test(path) || /^\/api\/proposals\/[^/]+\/approve$/.test(path) || (path === '/api/ingest-tokens' && req.method === 'POST')) return json(res, 403, { error: 'Passkey step-up required in browser' });
         if (path === '/api/auth/session') return json(res, 200, { signedIn: true, local: true });
         if (path.startsWith('/api/auth/')) return json(res, 404, { error: 'Not found' }); // passkeys are for network clients
         return await api(path, req, res, true);

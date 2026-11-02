@@ -65,10 +65,10 @@ export const COLLECTIONS: Record<string, Collection> = {
   proposals: { folder: 'Calendar/Proposals', toRecord: proposalRecord, toRecords: n => n.fm.type === 'proposal' && n.fm.status !== 'approved' ? [proposalRecord(n)] : [] }, chats: { folder: 'Chats', toRecord: chatRecord },
   jobs: c(null), knowledge: c(null), connectors: { folder: null, file: 'System/Connectors.md', toRecord: generic, toRecords: connectorRecords },
   runs: c(null), // derived from the log (type 'run')
-  people: { folder: 'People', toRecord: personRecord, toRecords: n => n.fm.type === 'person' ? [personRecord(n)] : [] }, tools: c(null), projects: c('Projects'), training: c(null),
-  accounts: { folder: 'Pillars/Financial/Accounts', toRecord: accountRecord, toRecords: n => n.fm.type === 'account' ? [accountRecord(n)] : [] },
-  cards: { folder: 'Pillars/Financial/Cards', toRecord: cardRecord, toRecords: n => n.fm.type === 'card' ? [cardRecord(n)] : [] },
-  holdings: { folder: 'Pillars/Financial/Holdings', toRecord: holdingRecord, toRecords: n => n.fm.type === 'holding' ? [holdingRecord(n)] : [] },
+  people: { folder: 'People', toRecord: personRecord, toRecords: n => n.fm.type === 'person' ? [personRecord(n)] : [] }, tools: c(null), projects: c(null), training: c(null), // projects: one record per Projects/<Name>/ folder, refreshed by main.ts
+  accounts: { folder: 'Pillars/Financial/Accounts', toRecord: accountRecord, toRecords: n => n.fm.type === 'account' && !n.fm.gone ? [accountRecord(n)] : [] },
+  cards: { folder: 'Pillars/Financial/Cards', toRecord: cardRecord, toRecords: n => n.fm.type === 'card' && !n.fm.gone ? [cardRecord(n)] : [] },
+  holdings: { folder: 'Pillars/Financial/Holdings', toRecord: holdingRecord, toRecords: n => n.fm.type === 'holding' && !n.fm.gone ? [holdingRecord(n)] : [] },
   transactions: c(null), // served from the Plaid cache (rebuildable from Plaid)
   notifications: c(null), // derived from the log (type 'notify' + 'notify.read')
   notes: c('Knowledge'),

@@ -7,7 +7,7 @@ const p2 = (n: number) => String(n).padStart(2, '0');
 const clock = (d: Date) => `${d.getHours() % 12 || 12}:${p2(d.getMinutes())} ${d.getHours() >= 12 ? 'PM' : 'AM'}`;
 const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 const localDay = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-const LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Helios Coder', 'local-general': 'Helios General' };
+const LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Helios Coder', 'local-general': 'Helios General', hermes: 'Hermes Agent' };
 const TERMINAL = new Set(['done', 'fail', 'cancel']);
 
 export interface JobRecord {

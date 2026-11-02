@@ -30,7 +30,10 @@ function fakeGoogle() {
       return Response.json({ items, nextSyncToken: next });
     }
     if (method === 'GET') return Response.json(events.get(id));
-    if (method === 'POST') return Response.json(put({ ...body, id: `g${events.size + 1}`, status: 'confirmed' }));
+    if (method === 'POST') {   // like Google: a client-chosen id is kept, and a second insert with it is 409
+      if (body.id && events.has(body.id)) return Response.json({}, { status: 409 });
+      return Response.json(put({ ...body, id: body.id ?? `g${events.size + 1}`, status: 'confirmed' }));
+    }
     const current = events.get(id);
     if (h['if-match'] && h['if-match'] !== current.etag) return Response.json({}, { status: 412 });
     if (method === 'PATCH') return Response.json(put({ ...current, ...body }));
@@ -75,7 +78,8 @@ test("Daniel's edit goes to Google first; a stale etag resolves to the newer ver
   f.g.events.get(g.id).updated = new Date(Date.now() + 60_000).toISOString();
   const result: any = await f.gcal.update(created.id, { ...created, title: 'Coffee (local)' });
   assert.equal(result.title, 'Coffee with Alex'); assert.ok(f.g.calls.some(c => c.method === 'PATCH' && c.ifMatch));
-  assert.ok((await f.log.all()).some(e => e.type === 'warn' && /lost to a newer change/.test(e.title)));
+  const lost = (await f.log.all()).find(e => e.type === 'warn' && /lost to a newer change/.test(e.title)) as any;
+  assert.ok(lost); assert.equal(lost.lost.title, 'Coffee (local)', 'your version is kept in the log'); assert.match(lost.detail, /Coffee \(local\)/);
   await f.gcal.remove(created.id); assert.deepEqual(titles(f.index), []);
 });
 
@@ -106,4 +110,32 @@ test('event notes synced before attendees were stored are refilled by one full p
   assert.equal((await f.vault.read('System/Calendars.md')).fm.attendeesStored, true);
   await f.gcal.sync();
   assert.equal(titles(f.index).length, 1);
+});
+
+test('a title-only edit keeps a multi-day span and the full recurrence rule; moving it keeps the span', async t => {
+  const f = await fixture(t);
+  const rule = ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261231T000000Z', 'EXDATE;VALUE=DATE:20261117'];
+  f.g.put({ id: 'trip', summary: 'Trip', start: { date: '2026-11-03' }, end: { date: '2026-11-08' }, recurrence: rule, status: 'confirmed' });
+  await f.gcal.sync();
+  const ev: any = (f.index.list('events') as any[])[0];
+  await f.gcal.update(ev.id, { ...ev, title: 'Trip to Busan' });
+  const g = f.g.events.get('trip');
+  assert.deepEqual([g.summary, g.start, g.end, g.recurrence], ['Trip to Busan', { date: '2026-11-03' }, { date: '2026-11-08' }, rule]);
+  const moved: any = (f.index.list('events') as any[])[0];
+  await f.gcal.update(moved.id, { ...moved, date: '2026-11-10' });
+  assert.deepEqual([f.g.events.get('trip').start, f.g.events.get('trip').end], [{ date: '2026-11-10' }, { date: '2026-11-15' }]);
+});
+
+test('a proposal whose note write failed after the insert is approved again without a second Google event', async t => {
+  const f = await fixture(t);
+  const ev = { date: '2026-11-07', s: 840, e: 900, allDay: false, title: 'Interview', cal: 'personal', loc: '', notes: '', repeat: 'none' };
+  await f.vault.write('Calendar/Proposals/p2.md', { id: 'p2', type: 'proposal', sensitivity: 'summary', source: { kind: 'service', ref: 'agent:recruiter' }, agent: 'recruiter', why: 'Interview slot', ev }, '');
+  const write = f.vault.write.bind(f.vault); let fail = true;
+  (f.vault as any).write = async (path: string, ...rest: any[]) => { if (fail && path === 'Calendar/Proposals/p2.md') { fail = false; throw new Error('disk full'); } return (write as any)(path, ...rest); };
+  const approval = async () => ({ ok: true }) as any;
+  (f.policy as any).execute = async (_a: string, _k: string, _o: unknown, run: () => Promise<unknown>) => ({ ok: true, value: await run() });
+  await assert.rejects(f.gcal.approve('p2', approval), /disk full/);
+  await f.gcal.approve('p2', approval);
+  assert.equal([...f.g.events.values()].filter(e => e.summary === 'Interview').length, 1);
+  assert.equal((await f.vault.read('Calendar/Proposals/p2.md')).fm.status, 'approved');
 });

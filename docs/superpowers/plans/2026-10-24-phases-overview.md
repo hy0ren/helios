@@ -17,7 +17,7 @@
 | CLI part | Plan | Delivers | Can start after |
 |---|---|---|---|
 | A | [CLI harness](2026-10-26-cli-harness.md) | `helios` in the terminal: a Claude Code-style agent (read, edit, run, search, permission prompts) on local models, Claude or Codex; sessions survive closing the terminal | Phase 2 (router, local models, chat) |
-| B | [CLI harness](2026-10-26-cli-harness.md) | Subagents, saved teams, team proposals, background team runs, hub skills and MCP servers, Touch ID for outward actions | Phase 5 (agents user, jobs, approvals, tool hub) |
+| B | [CLI harness](2026-10-26-cli-harness.md) | Subagents, saved teams, team proposals, background team runs, hub skills and MCP servers, approvals for outward actions | Phase 5 (agents user, jobs, approvals, tool hub) |
 
 Phases run in order. Each one leaves Helios usable. Agents can't touch anything real until phase 5, when approvals and permissions exist.
 
@@ -45,7 +45,7 @@ Phases run in order. Each one leaves Helios usable. Agents can't touch anything 
 - **Event log:** every action, run, notification and approval is appended as one JSON line to `<vault>/Helios/System/Log/YYYY-MM-DD.jsonl`. The Activity log, Notifications and the audit trail are views of it.
 - **API shape:** `GET /api/<collection>` returns the records the UI's `Helios.data.load(type, source)` already expects (`build/DATA-CONTRACTS.md`, `build/models.d.ts`), for the 19 collections: agents, mail, events, proposals, chats, jobs, knowledge, connectors, runs, people, tools, projects, training, accounts, cards, holdings, transactions, notifications, notes. `GET /api/stream` is the SSE channel that tells the UI which collection changed.
 - **Secrets:** macOS Keychain through the `security` CLI, service name `helios`. Never in the vault, the repo or the index.
-- **Who can act:** the desktop app reaches the brain over an owner-only Unix socket (`<dataDir>/brain.sock`, dir 0700, socket 0600): macOS proves the caller is Daniel's user, so no passkey is needed there. Browsers and the phone use TCP with a passkey session (Face ID on the phone). Every approval needs a fresh check: a passkey step-up over TCP, or a Touch ID prompt owned by Electron's main process on the socket. Agents run as a separate macOS user, `helios-agent`, with no read access to Daniel's home (vault, Helios data dir, Messages); they can still reach `127.0.0.1:4100`, so a request without a passkey-backed session can never read or approve anything (phase 1 builds this; phase 5 creates the user).
+- **Who can act:** the desktop app reaches the brain over an owner-only Unix socket (`<dataDir>/brain.sock`, dir 0700, socket 0600): macOS proves the caller is Daniel's user, so no passkey is needed there. Browsers and the phone use TCP with a passkey session (Face ID on the phone). Every approval needs a fresh check: a passkey step-up over TCP, or a native confirm dialog owned by Electron's main process on the socket. Agents run as a separate macOS user, `helios-agent`, with no read access to Daniel's home (vault, Helios data dir, Messages); they can still reach `127.0.0.1:4100`, so a request without a passkey-backed session can never read or approve anything (phase 1 builds this; phase 5 creates the user).
 
 ## Global constraints (every phase)
 

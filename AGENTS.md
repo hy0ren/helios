@@ -65,7 +65,7 @@ Run the tests that cover what you changed, and the full set before you stage. Te
   - Every `/api/*` route on TCP needs a passkey session: cookie plus `X-Helios-Session` header. The exceptions are `/api/auth/*` and the cookie-only `/api/stream`.
   - The Unix socket is trusted only because its folder is `0700` and owned by Daniel. Keep the ownership checks in `brain/src/server.ts` (`prepareSocket`) and `desktop/main.mjs` (`ownSocket`).
   - Never expose the socket over the network.
-- **Approvals:** single-use, scoped to agent, action and detail, valid 10 minutes, recorded in the log before the action runs. They are minted only from a fresh passkey step-up (TCP) or a Touch ID check owned by Electron's main process (socket). Never mint them from a request body or from page content.
+- **Approvals:** single-use, scoped to agent, action and detail, valid 10 minutes, recorded in the log before the action runs. They are minted only from a fresh passkey step-up (TCP) or a native confirm dialog owned by Electron's main process (socket). Never mint them from a request body or from page content.
 - **Network:** bind `127.0.0.1` only. Nothing listens publicly. Tailscale phone access waits for Phase 5.
 - **Secrets:** macOS Keychain only (service `helios`). Never in the vault, the repo, logs, URLs or process arguments.
 - **Resilience:** the SQLite index is a cache. Deleting it must lose nothing; the vault and the daily event log are the truth.

@@ -63,7 +63,9 @@ const at = (date: string, minutes: number) => {
   const [y, mo, d] = date.split('-').map(Number), when = new Date(y, mo - 1, d, 0, minutes);
   return `${localDate(when)}T${two(when.getHours())}:${two(when.getMinutes())}:00${offset(when)}`;
 };
-const nextDay = (date: string) => { const [y, m, d] = date.split('-').map(Number); return localDate(new Date(y, m - 1, d + 1)); };
+const addDays = (date: string, n: number) => { const [y, m, d] = date.split('-').map(Number); return localDate(new Date(y, m - 1, d + n)); };
+const nextDay = (date: string) => addDays(date, 1);
+const daysFrom = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
 
 export function validEvent(v: any): v is CalendarEvent {
   return v && typeof v === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(v.date) && typeof v.title === 'string' && v.title.length <= 1000 && CALS.includes(v.cal)
@@ -78,6 +80,19 @@ export function toGoogle(ev: CalendarEvent): Record<string, unknown> {
     recurrence: ev.repeat === 'none' ? [] : [`RRULE:FREQ=${ev.repeat.toUpperCase()}`] };
 }
 
+// An edit as a PATCH carrying only what changed, so Google keeps what Helios doesn't model: a multi-day span and the
+// full recurrence rule (BYDAY, UNTIL, EXDATE). Moving only the date shifts the original end by the same days.
+export function patchFor(fm: Record<string, any>, ev: CalendarEvent): Record<string, unknown> {
+  const body = toGoogle(ev), was = wire(fm), sameTimes = ev.allDay === was.allDay && ev.s === was.s && ev.e === was.e;
+  if (sameTimes && ev.date === was.date) { delete body.start; delete body.end; }
+  else if (sameTimes && ev.allDay && typeof fm.endDate === 'string') body.end = { date: addDays(fm.endDate, daysFrom(was.date, ev.date)) };
+  else if (sameTimes && typeof fm.endAt === 'string') {
+    const end = new Date(fm.endAt), at0 = localDate(end);
+    body.end = { dateTime: at(addDays(at0, daysFrom(was.date, ev.date)), end.getHours() * 60 + end.getMinutes()) };
+  }
+  if (ev.repeat === was.repeat) delete body.recurrence;
+  return body;
+}
 const wire = (fm: Record<string, any>): CalendarEvent => ({ date: fm.date, s: fm.s ?? null, e: fm.e ?? null, allDay: !!fm.allDay, title: fm.title, cal: fm.cal, loc: fm.loc ?? '', notes: fm.notes ?? '', repeat: fm.repeat ?? 'none' });
 export function eventRecord(n: Note): object {
   return { id: n.fm.id, ...wire(n.fm), createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: n.fm.source?.kind ?? 'vault', ref: n.path } };

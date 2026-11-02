@@ -4,7 +4,7 @@ import { runCodex } from '../../cli/codex.ts';
 import type { Caps } from '../../caps.ts';
 import type { Tool } from '../tools/index.ts';
 import type { Backend, HarnessConfig, HarnessContext, HarnessEvent } from '../session.ts';
-import { localHistory, localTurn } from './local.ts';
+import { localHistory, localTurn, type LocalMessage } from './local.ts';
 import { cloudTurn, CapHit, SensitivityRaised, type Provider } from './cloud.ts';
 
 export interface BackendOptions {
@@ -17,6 +17,7 @@ export interface BackendOptions {
   context?: (config: Readonly<HarnessConfig>, ctx: HarnessContext, text: string) => Promise<string>;
 }
 const LOCAL = { reason: 'stays on the Studio' };
+const CONTINUE = 'Continue this turn from the tool results above; don’t redo steps that already ran.';
 const MODES = {
   default: 'Edits and commands ask Daniel first; a refused step is final for this turn.',
   acceptEdits: 'File edits are allowed without asking; commands still ask Daniel first.',
@@ -48,8 +49,9 @@ export function createBackendFactory(o: BackendOptions) {
         const signal = AbortSignal.any([ctx.signal, controller.signal]);
         const scoped = { ...ctx, signal } as HarnessContext;
         const system = instructions(config) + (o.context ? '\n\n' + await o.context(config, scoped, text) : '');
-        const steps = { used: 0 };
-        const local = (role: 'general' | 'coder', extra: string[] = []) => localTurn(() => o.models.url(role) ?? o.models.url('general'), o.tools, [...localHistory(scoped, system, text), ...extra.map(content => ({ role: 'user' as const, content }))], scoped, steps);
+        // done: this turn's cloud tool calls and results, so a local fallback continues from them instead of redoing them.
+        const steps = { used: 0 }, done: LocalMessage[] = [];
+        const local = (role: 'general' | 'coder', extra: string[] = []) => localTurn(() => o.models.url(role) ?? o.models.url('general'), o.tools, [...localHistory(scoped, system, text), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
         // Summary-level context never goes to a cloud harness turn; it stays local.
         const level = ctx.getSensitivity() === 'cloud' ? 'cloud' : 'local';
         const r = route({ kind: 'code', choice: config.backend, sensitivity: level, internet: await o.internet().catch(() => false), caps: o.caps });
@@ -57,11 +59,11 @@ export function createBackendFactory(o: BackendOptions) {
         let target: Target = r.target;
         yield { t: 'backend', target, reason: r.reason };
         if (target === 'claude' || target === 'codex') {
-          try { yield* cloudTurn(providers[target], o.tools, system, scoped, text, steps); return; }
+          try { yield* cloudTurn(providers[target], o.tools, system, scoped, text, steps, done); return; }
           catch (e) {
             if (e instanceof SensitivityRaised) {
               yield { t: 'backend', target: 'local-general', ...LOCAL };
-              yield* local('general', ['Continue this turn. Earlier tool results are in this session; re-read anything you need.']); return;
+              yield* local('general', [CONTINUE]); return;
             }
             if (e instanceof CapHit) {
               o.caps.hit(target, e.resetsAt);
@@ -71,7 +73,7 @@ export function createBackendFactory(o: BackendOptions) {
             } else throw e;
           }
         }
-        yield* local(target === 'local-general' ? 'general' : 'coder');
+        yield* local(target === 'local-general' ? 'general' : 'coder', [CONTINUE]);
       },
       close() { controller.abort(); },
     };

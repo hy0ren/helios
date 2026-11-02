@@ -120,6 +120,13 @@ try {
   await main.getByText('A quiet Wednesday with one reply due').waitFor().catch(async e => { console.error('PAGE:', (await main.textContent()).slice(0, 600), errors, await page.evaluate(() => JSON.stringify(Helios.state.briefing))); throw e; });
   for (const s of ['Lunch?', 'Trade deal signed', 'Prices may ease.', 'Alex asked about lunch']) await main.getByText(s, { exact: false }).first().waitFor();
   assert.equal(await main.locator('.page-sample').count(), 0, 'Today is live, not Sample');
+  // Ask about this briefing sends the note itself (the brain reads it and keeps it on a local model).
+  let asked = null;
+  await page.route('**/api/chat', r => { asked = r.request().postDataJSON(); return r.fulfill({ status: 503, json: { error: 'fixture' } }); });
+  await main.getByRole('button', { name: 'Ask about this briefing' }).click();
+  for (let i = 0; i < 50 && !asked; i++) await page.waitForTimeout(100);
+  assert.ok(asked && asked.context.length === 1 && /^Briefings\/Daily\/[\d-]+\.md$/.test(asked.context[0]), 'the briefing note is the context: ' + JSON.stringify(asked));
+  await page.unroute('**/api/chat');
 
   // Send shows the exact recipient and subject, then asks for the passkey.
   await main.locator('[data-act="send-live"]').click();
@@ -210,6 +217,16 @@ try {
   await page.locator('dialog.dlg button[type="submit"]').click();
   await page.waitForFunction(() => document.body.textContent.includes('to Google Calendar'));
   assert.equal(writes.length, 1); assert.equal(writes[0].title, 'Coffee with Alex'); assert.equal(writes[0].cal, 'personal');
+  // Left open past midnight, the calendar's today moves with the clock.
+  const tomorrow = await page.evaluate(() => {
+    const Real = Date, off = 864e5;
+    window.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [Real.now() + off])); } static now() { return Real.now() + off; } };
+    const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  await page.keyboard.press('Escape');
+  await main.locator('[data-c="today"]').first().click();
+  await page.waitForTimeout(200);
+  assert.equal(await main.locator('.cal-col.today').first().getAttribute('data-slot'), tomorrow, 'today follows the clock');
 
   assert.deepEqual(errors, []);
   console.log('briefing-live: PASS');

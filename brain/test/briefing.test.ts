@@ -66,3 +66,18 @@ test('People failing becomes one "People unavailable" line', async t => {
   const note = await f.daily.writeDaily('2026-10-28');
   assert.deepEqual(note.fm.people, []); assert.match(note.body, /People unavailable: index closed/);
 });
+
+test('the wellness list comes from the training plan and today’s recovery, and reaches the local model', async t => {
+  const f = await fixture(t, { wellness: async date => { assert.equal(date, '2026-10-28'); return ['Week 12 of 18: 41 mi planned, long run 15 mi']; } });
+  const note = await f.daily.writeDaily('2026-10-28');
+  assert.deepEqual(note.fm.wellness, ['Week 12 of 18: 41 mi planned, long run 15 mi']);
+  assert.match(f.prompts[0], /long run 15 mi/);
+});
+
+test('mail already answered, or last heard from days ago, is not carried into every later briefing', async t => {
+  const f = await fixture(t, { mail: async () => [
+    { id: 'mail-1', from: 'Alex', subj: 'Lunch?', hand: true, when: '2026-10-27T20:00:00Z' },
+    { id: 'mail-2', from: 'Sam', subj: 'Replied', hand: true, status: 'sent', when: '2026-10-27T20:00:00Z' },
+    { id: 'mail-3', from: 'Old', subj: 'From last month', urgent: true, when: '2026-09-20T09:00:00Z' }] });
+  assert.deepEqual((await f.daily.writeDaily('2026-10-28')).fm.mail.map((m: any) => m.id), ['mail-1']);
+});

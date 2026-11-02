@@ -337,6 +337,7 @@
       H.openDialog({title,text:esc(text),fields:'',submit:'Done',onSubmit:()=>true});
     }
     const onClick=e=>{
+      if(e.target.closest('[data-new-project]')){if(H.dialogs)H.dialogs.addProject();return;}
       const b=e.target.closest('[data-pj]');
       if(!b || !el.contains(b)) return;
       const act=b.dataset.pj, value=b.dataset.value, title=b.dataset.title, s=st();
@@ -382,15 +383,42 @@
       if(!box)return;
       const wrap=box.closest('[data-pj-checks]'),i=[...wrap.querySelectorAll('input[type=checkbox]')].indexOf(box);
       st().checks[wrap.dataset.pjChecks+':'+i]=box.checked;
+      if(H.live){const p=P[wrap.dataset.pjChecks];if(p)H.call('PATCH','/api/projects/'+encodeURIComponent(p.id),{steps:p.steps.map((x,j)=>j===i?[x[0],box.checked]:x)}).catch(e=>{box.checked=!box.checked;H.toast(e.message);});}
       const ro=wrap.closest('.mfd').querySelector('.mfd-head .ro');
       if(ro)ro.textContent=wrap.querySelectorAll('input:not(:checked)').length+' open';
     };
     el.addEventListener('click',onClick);el.addEventListener('change',onChange);
     return()=>{el.removeEventListener('click',onClick);el.removeEventListener('change',onChange);};
   }
-  const view=render=>({render(ctx){if(ctx.page!=='p-overview'&&ctx.page.startsWith('p-')&&!P[ctx.page])return h.empty('This project is no longer available from the source.');return render(ctx);},mount});
+  /* live: every project is its folder in the vault (Projects/<Name>/), so each page is the same workspace: status, metrics
+     from Etsy or YouTube, next steps (checks write back), notes and files. The sidebar groups them Active and Past. */
+  const METRIC = { orders30d: 'orders, 30 days', revenue30d: 'revenue, 30 days', subscribers: 'subscribers', views30d: 'views, 30 days', views: 'views, all time' };
+  function liveProject(p) {
+    const m = p.metrics && Object.keys(METRIC).filter(k => typeof p.metrics[k] === 'number');
+    const metrics = m && m.length ? h.panel(p.metrics.source === 'etsy' ? 'Etsy' : 'YouTube', p.metrics.at ? 'Updated ' + new Date(p.metrics.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '',
+      readouts(m.map(k => [k === 'revenue30d' ? '$' + p.metrics[k].toLocaleString('en-US', { maximumFractionDigits: 0 }) : p.metrics[k].toLocaleString('en-US'), METRIC[k]])), { status: 'none' }) : '';
+    return `<a class="pj-project-nav" href="#/projects/p-overview">${h.icon('chevron-left', 's14')}Current projects</a>` + head(p) + metrics +
+      cols(stepsPanel(p), (p.notes.length ? notesPanel(p) : h.panel('Notes from the vault', '0 notes', h.empty(`Notes you add to Projects/${esc(p.name)} show here.`), { status: 'none' })) + (p.files.length ? filesPanel(p) : ''));
+  }
+  function liveOverview() {
+    const all = H.data.list('projects'), active = all.filter(p => !p.past), past = all.filter(p => p.past);
+    const rows = list => list.map(p => `<a class="pj-project-row" href="#/projects/${p.id}"><span class="pj-project-icon">${h.icon(p.icon)}</span><span class="pj-project-info"><b>${esc(p.name)}</b><small>${esc(p.line)}</small></span><span class="pj-project-stage">${h.pill(p.status[0], p.status[1])}</span><span class="pj-project-next">${esc(p.next)}</span>${h.icon('chevron-right', 's14')}</a>`).join('');
+    return h.pageHead('Current projects', all.length ? `${active.length} active, ${past.length} past. Each lives in a folder under Projects in your vault.` : 'No projects yet.', h.button('New project', { attrs: 'data-new-project="1"' })) +
+      h.panel('Active', `${active.length}`, active.length ? `<div class="pj-portfolio">${rows(active)}</div>` : h.empty('Add a project to get started.'), { status: 'run' }) +
+      (past.length ? h.panel('Past', `${past.length}`, `<div class="pj-portfolio">${rows(past)}</div>`, { status: 'off' }) : '');
+  }
+  function liveTree() {
+    const section = H.sections.find(x => x.id === 'projects'); if (!section) return;
+    const all = H.data.list('projects'), item = p => ({ id: p.id, label: p.name, icon: p.icon || 'folder', kind: 'project' });
+    section.tree = [section.tree.find(n => n.id === 'p-overview'), { group: true, label: 'Active', items: all.filter(p => !p.past).map(item) },
+      ...(all.some(p => p.past) ? [{ group: true, label: 'Past', items: all.filter(p => p.past).map(item) }] : []), section.tree.find(n => n.add === 'project')].filter(Boolean);
+    if (H.current.section === 'projects') H.buildTree(false);
+  }
+  const view=render=>({live:true,render(ctx){
+    if(H.live){if(ctx.page==='p-overview')return liveOverview();return P[ctx.page]?liveProject(P[ctx.page]):h.empty('This project is no longer in your vault.');}
+    if(ctx.page!=='p-overview'&&ctx.page.startsWith('p-')&&!P[ctx.page])return h.empty('This project is no longer available from the source.');return render(ctx);},mount});
   const knownProjects=new Set(Object.keys(P));
-  H.on('data',({type})=>{if(type!=='projects')return;H.data.list('projects').forEach(p=>{if(!knownProjects.has(p.id))H.addViews('projects',{[p.id]:view(()=>head(P[p.id])+stepsPanel(P[p.id])+notesPanel(P[p.id])+filesPanel(P[p.id]))});});});
+  H.on('data',({type})=>{if(type!=='projects')return;if(H.live)liveTree();H.data.list('projects').forEach(p=>{if(!knownProjects.has(p.id))H.addViews('projects',{[p.id]:view(()=>head(P[p.id])+stepsPanel(P[p.id])+notesPanel(P[p.id])+filesPanel(P[p.id]))});});});
   H.addViews('projects',{
     'p-overview':view(overview),'p-clothing':view(clothing),'p-tutor':view(tutor),
     'p-roblox':view(roblox),'p-drone':view(drone),'p-brand':view(brand),

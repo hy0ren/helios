@@ -45,7 +45,8 @@ test('plan mode that tries to edit exits 3 and names the tool; json output parse
   const r = await run(f.socket, ['-p', 'edit a.txt', '--mode', 'plan', '--output', 'json']);
   assert.equal(r.code, 3, r.err); assert.match(r.err, /edit_file/);
   const json = JSON.parse(r.out); assert.equal(json.result, 'Finished.'); assert.equal(json.backend, 'local-coder');
-  assert.deepEqual(json.deniedTools, ['edit_file']); assert.match(json.sessionId, /^chat-/); assert.deepEqual(json.tools, []);
+  assert.deepEqual(json.deniedTools, ['edit_file']); assert.match(json.sessionId, /^chat-/);
+  assert.deepEqual(json.tools, [{ name: 'edit_file', input: { path: 'a.txt' }, ok: false }], 'the refused call is in the outcome');
 });
 
 test('an asked permission is refused without a prompt; success exits 0; failure exits 1', async t => {

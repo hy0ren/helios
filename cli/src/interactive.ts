@@ -33,6 +33,13 @@ async function firstLaunch(cwd: string): Promise<boolean> {
   return true;
 }
 
+// Everything the TUI does in a folder (header, ! commands, @ completion) uses the session's own folder, never the
+// one helios was launched from: attach and --resume can pick a session made elsewhere.
+export async function folderProps(session: { cwd?: string }, launched: string) {
+  const cwd = session.cwd ?? launched;
+  return { cwd, first: await firstLaunch(cwd), branch: await branchOf(cwd), files: (p: string) => completeFiles(cwd, p) };
+}
+
 export async function interactive(o: { args: string[]; cwd: string; mode: string; backend: string; resume?: string; continue: boolean }) {
   const api = sessions(), theme = createTheme(o.args);
   const session = await pickSession(api, o.cwd, { resume: o.resume, continue: o.continue, backend: o.backend, mode: o.mode });
@@ -48,7 +55,7 @@ export async function interactive(o: { args: string[]; cwd: string; mode: string
     process.stdout.write('\x07');
     spawn('osascript', ['-e', 'display notification "Helios finished a turn" with title "Helios"'], { stdio: 'ignore' }).on('error', () => {});
   };
-  const app = render(h(App, { api, id: summary.id, cwd: o.cwd, theme, first: await firstLaunch(o.cwd), branch: await branchOf(o.cwd), files: p => completeFiles(o.cwd, p),
+  const app = render(h(App, { api, id: summary.id, theme, ...await folderProps(summary, o.cwd),
     online: health ? !!health.internet : null, caps: capped, mode: summary.mode, backend: summary.backend, onTurnEnd }), { exitOnCtrlC: false });
   try { await app.waitUntilExit(); }
   finally { if (process.stdout.isTTY) process.stdout.write('\x1b[?1004l'); process.stdin.off('data', onData); }

@@ -5,7 +5,11 @@
 (function () {
   const H = window.Helios, h = H.h, esc = h.esc, ai = h.ai;
   const HH = 44;                                   // px per hour in day and week views
-  const NOW_M = 9 * 60 + 52, TODAY = '2026-10-20';   // the shared sample clock: Tue Oct 20, 9:52 AM
+  // Live: the real clock, read again on every render and click (the app stays open for days). Mock: the shared sample
+  // clock, Tue Oct 20, 9:52 AM.
+  let NOW_M = 9 * 60 + 52, TODAY = '2026-10-20';
+  const tick = () => { if (!H.live) return; const n = new Date(); NOW_M = n.getHours() * 60 + n.getMinutes(); TODAY = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; };
+  tick();
   const CALS = { personal: 'Personal', training: 'Training', school: 'School and research', social: 'Social' };
   const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const DAYN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -30,7 +34,7 @@
   const seed = H.fixtures.calendar();
   const SEED = () => H.data.collection('events', seed.events);
   const PROPS = () => H.data.collection('proposals', seed.proposals);
-  const S = () => H.state.calendar || (H.state.calendar = { events: SEED(), props: PROPS(), view: 'week', anchor: TODAY, sync: 'ok', syncing: {}, scroll: 7 * HH, n: 0 });
+  const S = () => (tick(), H.state.calendar) || (H.state.calendar = { events: SEED(), props: PROPS(), view: 'week', anchor: TODAY, sync: 'ok', syncing: {}, scroll: 7 * HH, n: 0 });
 
   H.data.live('events', () => S().events);
   H.data.live('proposals', () => S().props);
@@ -368,5 +372,5 @@
     return () => closePop();
   }
 
-  H.addViews('briefing', { calendar: { render, mount } });
+  H.addViews('briefing', { calendar: { render, mount, live: true } });
 })();

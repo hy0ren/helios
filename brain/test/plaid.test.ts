@@ -57,7 +57,7 @@ test('holdings map to the Holding shape with Plaid basis; accounts, cards and si
   const card = (f.index.list('cards') as any[])[0]; assert.equal(card.min, 35); assert.equal(card.apr, '24.99%'); assert.equal(card.days, 18);
   const tx = f.plaid.transactions() as any[];
   assert.deepEqual(tx.map(x => [x.merchant, x.amount]), [['Etsy payout', 212.4], ['Cafe', -12.5]]);
-  assert.equal((await f.vault.read('System/Plaid.md')).fm.cursors.item1, 'done');
+  assert.equal((await f.vault.read('System/Plaid.md')).fm.cursors, undefined, 'cursors live with the cache, not the vault');
 });
 
 test("Daniel's basisOverride survives a sync; non-USD is skipped with a warning", async t => {
@@ -80,4 +80,53 @@ test('a change during transaction paging restarts from the saved cursor', async 
 test('the Plaid connector source never names a money-moving product', async () => {
   const source = await readFile(new URL('../src/connectors/plaid.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /transfer|payment_initiation/i);
+});
+
+test('a basis Daniel enters survives the next Plaid sync and shows as his', async t => {
+  const f = await fixture(t);
+  await f.plaid.exchange('public-sandbox-abc'); await f.plaid.sync();
+  const { setBasis } = await import('../src/finance.ts');
+  const [h] = f.index.list('holdings') as any[];
+  assert.equal(h.basisSource, 'plaid');
+  assert.equal(await setBasis(f.vault, f.index, h.id, [{ sh: 4, px: 150, date: '2024-03-01' }, { sh: 6, px: 210 }] as never), 'invalid');
+  assert.equal(await setBasis(f.vault, f.index, 'hold-nope', [{ sh: 10, px: 1, date: '2024-03-01' }]), null);
+  await setBasis(f.vault, f.index, h.id, [{ sh: 4, px: 150, date: '2024-03-01' }, { sh: 6, px: 210, date: '2025-01-02' }]);
+  await f.plaid.sync();
+  const after = (f.index.list('holdings') as any[])[0];
+  assert.equal(after.basisSource, 'you');
+  assert.deepEqual(after.plaid, [{ sh: 4, px: 150, date: '2024-03-01' }, { sh: 6, px: 210, date: '2025-01-02' }]);
+  await setBasis(f.vault, f.index, h.id, null);
+  assert.equal((f.index.list('holdings') as any[])[0].basisSource, 'plaid');
+});
+
+test('deleting the cache loses no transaction history: the next sync starts over', async t => {
+  const f = await fixture(t); await f.plaid.exchange('public-sandbox-abc'); await f.plaid.sync();
+  const dir = await mkdtemp(join(tmpdir(), 'helios-plaid-fresh-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const cache = new ConnectorCache(join(dir, 'index.db')); t.after(() => cache.close());   // as if index.db was deleted
+  const secrets = { get: async (k: string) => f.store.get(k) ?? null, set: async () => {}, del: async () => {} };
+  const again = createPlaid({ vault: f.vault, index: f.index, log: f.log, secrets, cache, fetch: f.p.fetcher, now: () => new Date('2026-10-28T12:00:00Z') });
+  await again.sync();
+  assert.deepEqual((again.transactions() as any[]).map(x => x.merchant), ['Etsy payout', 'Cafe']);
+});
+
+test('a sold holding and a closed account or card leave the totals after the next sync, and stay out after a rebuild', async t => {
+  const f = await fixture(t); await f.plaid.exchange('public-sandbox-abc'); await f.plaid.sync();
+  let gone = false;
+  const fetcher: typeof fetch = async (input, init) => {
+    const r = await f.p.fetcher(input, init), path = new URL(String(input)).pathname;
+    if (!gone || !['/accounts/get', '/investments/holdings/get', '/liabilities/get'].includes(path)) return r;
+    const j: any = await r.json();
+    if (j.accounts) j.accounts = j.accounts.filter((a: any) => a.account_id !== 'cc');
+    if (j.holdings) j.holdings = j.holdings.filter((h: any) => h.security_id !== 's1');
+    if (j.liabilities) j.liabilities.credit = [];
+    return Response.json(j);
+  };
+  const secrets = { get: async (k: string) => f.store.get(k) ?? null, set: async () => {}, del: async () => {} };
+  const cache = new ConnectorCache(join(await mkdtemp(join(tmpdir(), 'helios-plaid-c-')), 'c.db')); t.after(() => cache.close());
+  const later = createPlaid({ vault: f.vault, index: f.index, log: f.log, secrets, cache, fetch: fetcher, now: () => new Date('2026-10-29T12:00:00Z') });
+  gone = true; await later.sync();
+  const now = () => [(f.index.list('holdings') as any[]).length, (f.index.list('accounts') as any[]).map(a => a.name).sort(), (f.index.list('cards') as any[]).length];
+  assert.deepEqual(now(), [0, ['Brokerage', 'Checking'], 0]);
+  await f.index.rebuild(f.vault, f.log);
+  assert.deepEqual(now(), [0, ['Brokerage', 'Checking'], 0]);
 });

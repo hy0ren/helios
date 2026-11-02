@@ -1,7 +1,7 @@
 // Approvals from the desktop app. The renderer shows agent-written text, so it can't be trusted to approve:
-// main fetches the request itself, shows it in a native dialog, checks Touch ID, and only then posts the decision
+// main fetches the request itself, shows it in a native dialog, and only after Daniel clicks there posts the decision
 // with the x-helios-approver marker, which the helios:// proxy strips from every renderer request.
-import { BrowserWindow, dialog, ipcMain, systemPreferences } from 'electron';
+import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { request } from 'node:http';
 
 function brain(socket, method, path, body, headers = {}) {
@@ -17,15 +17,16 @@ function brain(socket, method, path, body, headers = {}) {
 }
 
 export function registerApprovals({ socket, ownSocket, trusted, test = false }) {
-  // Adding a phone hands out a sign-up link, so it needs Touch ID like an approval.
+  // Adding a phone hands out a sign-up link, so it needs the native dialog like an approval.
   ipcMain.handle('helios:pair', async event => {
     if (!trusted(event)) throw Error('Forbidden');
     if (!ownSocket()) throw Error('Helios brain is not running');
-    try {
-      if (test) { if (globalThis.__heliosTouchId === false) throw Error('cancelled'); }
-      else await systemPreferences.promptTouchID('add a phone to Helios');
-    } catch { return { ok: false, cancelled: true }; }
-    const r = await brain(socket, 'POST', '/api/pair', {}, { 'x-helios-approver': 'touchid' });
+    const confirm = test ? { response: globalThis.__heliosPairDialog ?? 0 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+      type: 'question', buttons: ['Add phone', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+      message: 'Add a phone to Helios?', detail: 'Helios makes a one-time sign-up link, valid 10 minutes.',
+    });
+    if (confirm.response !== 0) return { ok: false, cancelled: true };
+    const r = await brain(socket, 'POST', '/api/pair', {}, { 'x-helios-approver': 'desktop' });
     return r.status === 200 ? { ok: true, ...r.json } : { ok: false, error: r.json.error ?? `Helios answered ${r.status}` };
   });
   ipcMain.handle('helios:approve', async (event, input) => {
@@ -44,12 +45,8 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
         message: `Approve ${p.by}: ${p.action}?`, detail: `${p.detail}\n\n${p.why}${remember ? '\n\nHelios will remember this for future requests.' : ''}`,
       });
       if (confirm.response !== 0) return { ok: false, cancelled: true };
-      try {
-        if (test) { if (globalThis.__heliosTouchId === false) throw Error('cancelled'); }
-        else await systemPreferences.promptTouchID(`approve ${p.by} ${p.action}`);
-      } catch { return { ok: false, cancelled: true }; }
     }
-    const r = await brain(socket, 'POST', `/api/approvals/${id}`, { decision, remember, ...(note ? { note } : {}) }, { 'x-helios-approver': 'touchid' });
+    const r = await brain(socket, 'POST', `/api/approvals/${id}`, { decision, remember, ...(note ? { note } : {}) }, { 'x-helios-approver': 'desktop' });
     return r.status === 200 ? { ok: true } : { ok: false, error: r.json.error ?? `Helios answered ${r.status}` };
   });
 }

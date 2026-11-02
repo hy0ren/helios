@@ -19,21 +19,21 @@ async function setup() {
 }
 const today = async (log: EventLog) => log.day(new Date().toLocaleDateString('en-CA'));
 
-test('seeding twice creates the 13 canon agents once', async () => {
+test('seeding twice creates the 13 canon agents and Hermes once', async () => {
   const { vault, agents } = await setup();
-  assert.equal(await agents.seed(), 13);
+  assert.equal(await agents.seed(), 14);
   const first = await vault.read('Agents/herald.md');
   assert.equal(await agents.seed(), 0);
-  assert.equal((await vault.list('Agents')).length, 13);
+  assert.equal((await vault.list('Agents')).length, 14);
   assert.equal((await vault.read('Agents/herald.md')).fm.updated, first.fm.updated);
   await agents.load();
   assert.equal(agents.get('herald')?.cadence, 'daily 05:30');
-  assert.equal(agents.list().length, 13);
+  assert.equal(agents.list().length, 14);
   // Floors index the building's floor list in the Agent city (app/sections/agents.js FLOORS), from 0.
   const floors = Object.fromEntries(agents.list().map(a => [a.id, `${a.b}/${a.fl}`]));
   assert.deepEqual(floors, { sketch: 'b-clothing/0', scout: 'b-clothing/1', ledger: 'b-clothing/1', lister: 'b-print/0', builder: 'b-print/1',
     tailor: 'b-career/0', recruiter: 'b-career/0', reader: 'b-research/0', scribe: 'b-research/0',
-    triage: 'b-hq/0', herald: 'b-hq/0', sync: 'b-hq/1', librarian: 'b-hq/2' });
+    triage: 'b-hq/0', herald: 'b-hq/0', sync: 'b-hq/1', librarian: 'b-hq/2', hermes: 'b-hermes/0' });
 });
 
 test('Ledger reads Financial in its realm, but a saved money.move limit is ignored', async () => {

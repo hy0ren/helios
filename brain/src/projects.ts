@@ -1,0 +1,117 @@
+import { readdir, stat } from 'node:fs/promises';
+import { basename } from 'node:path';
+import type { Note, Vault } from './vault.ts';
+import { SEED_BUILDINGS } from './city.ts';
+
+// A project is a folder under Projects/ with a Project.md; its other notes are the project's notes, other files its files.
+export interface ProjectFm { name: string; icon: string; stage: string; status: 'active' | 'past'; line: string; next: string; steps: [string, boolean][]; building?: string; metrics?: Record<string, unknown> }
+const ROOT = 'Projects';
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const edited = (d: Date) => `Edited ${MON[d.getMonth()]} ${d.getDate()}`;
+const size = (b: number) => (b >= 1024 * 1024 ? `${Math.round(b / 1024 / 1024 * 10) / 10} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+const safeFolder = (s: string) => s.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' - ').replace(/\s+/g, ' ').replace(/^[\s.-]+/, '').trim().slice(0, 80);
+const steps = (v: unknown): v is [string, boolean][] => Array.isArray(v) && v.length <= 200 && v.every(s => Array.isArray(s) && s.length === 2 && typeof s[0] === 'string' && s[0].length <= 500 && typeof s[1] === 'boolean');
+const text = (v: unknown, max = 500) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
+
+async function folders(vault: Vault): Promise<{ folder: string; note: Note }[]> {
+  const dirs = await readdir(await vault.resolve(ROOT), { withFileTypes: true }).catch(() => []);
+  const out: { folder: string; note: Note }[] = [];
+  for (const d of dirs.filter(d => d.isDirectory() && !d.name.startsWith('.'))) {
+    const note = await vault.read(`${ROOT}/${d.name}/Project.md`).catch(() => null);
+    if (note?.fm.type === 'project' && typeof note.fm.id === 'string') out.push({ folder: d.name, note });
+  }
+  return out;
+}
+
+async function buildingNames(vault: Vault): Promise<Map<string, string>> {
+  const list = (await vault.read('System/Buildings.md').catch(() => null))?.fm.buildings;
+  return new Map((Array.isArray(list) ? list : SEED_BUILDINGS).map((b: any) => [String(b.id), String(b.name)]));
+}
+
+// The `projects` collection: active ones first (by name), then past ones.
+export async function projectRecords(vault: Vault): Promise<object[]> {
+  const names = await buildingNames(vault), out: any[] = [];
+  for (const { folder, note } of await folders(vault)) {
+    const f = note.fm as unknown as ProjectFm & { id: string; created: string; updated: string };
+    const dir = await vault.resolve(`${ROOT}/${folder}`), entries = await readdir(dir, { withFileTypes: true });
+    const notes: string[][] = [], files: string[][] = [];
+    for (const e of entries.filter(e => e.isFile() && !e.name.startsWith('.') && e.name !== 'Project.md').sort((a, b) => a.name.localeCompare(b.name))) {
+      const st = await stat(`${dir}/${e.name}`);
+      if (e.name.endsWith('.md')) { const n = await vault.read(`${ROOT}/${folder}/${e.name}`).catch(() => null); notes.push([basename(e.name, '.md'), edited(st.mtime), (n?.body.trim().split('\n')[0] ?? '').slice(0, 200)]); }
+      else files.push([e.name, size(st.size), edited(st.mtime), 'note']);
+    }
+    const past = f.status === 'past', line = String(f.line ?? ''), next = String(f.next ?? ''), name = String(f.name ?? folder);
+    out.push({ id: f.id, name, icon: String(f.icon ?? 'folder'), stage: String(f.stage ?? ''), status: [String(f.stage || (past ? 'Ended' : 'Active')), past ? 'sched' : 'run'], past,
+      line, next, ctx: `${name}. ${line}${next ? ` Next: ${next}.` : ''}`, building: f.building && names.has(f.building) ? [f.building, names.get(f.building)!] : null,
+      agents: [], steps: steps(f.steps) ? f.steps : [], notes, files, ...(f.metrics && typeof f.metrics === 'object' ? { metrics: f.metrics } : {}),
+      createdAt: f.created, updatedAt: f.updated, provenance: { kind: 'vault', ref: note.path } });
+  }
+  return out.sort((a, b) => Number(a.past) - Number(b.past) || a.name.localeCompare(b.name));
+}
+
+const STARTERS: [string, string, string, string, string, string, Partial<ProjectFm>?][] = [
+  ['p-clothing', 'VYCE / Solace', 'shirt', 'Brand direction', 'A clothing line taking shape: compare VYCE and Solace, explore the names, and build the first collection.', 'Choose a brand direction and shortlist a name', { building: 'b-clothing' }],
+  ['p-tutor', 'Ivy West', 'book', 'Intake', 'A tutoring service built around clear learning plans, focused sessions and steady student progress.', 'Finalize the student intake and lesson format'],
+  ['p-roblox', 'Roblox Games', 'grid', 'Prototype', 'Game ideas, playable loops and feedback from the next playtest.', 'Make the first core loop playable'],
+  ['p-drone', 'Drone', 'plane', 'Flight plan', 'Flight practice, shot planning and an organized library of aerial footage.', 'Prepare the next practice flight'],
+  ['p-brand', 'Personal Brand', 'user', 'Positioning', 'Your voice, public presence and the work you choose to share, including the running channel.', 'Write the positioning statement', { metrics: { source: 'youtube' } }],
+  ['p-faceless', 'Faceless Reels + Instagram', 'video', 'Production', 'Two faceless content channels sharing a production workflow.', 'Finish the first batch of short-form content'],
+  ['p-books', 'Amazon AI Books', 'book', 'Outline', 'Book research, manuscripts, editorial review and release preparation.', 'Finish the first book outline'],
+  ['p-photo', 'Photography Business', 'camera', 'Portfolio', 'Inquiries, shoots, client galleries, delivery, and the print shop.', 'Build the portfolio and define the first packages', { building: 'b-print', metrics: { source: 'etsy' } }],
+  ['p-posting', 'Posting', 'pen', 'Setup', 'Long-form writing published to Medium, Substack and LinkedIn from one draft, adapted for each platform.', 'Pick the first three topics and set the cadence'],
+  ['p-helios', 'Project HELIOS', 'command', 'Building', 'Your personal AI hub and second brain on the Mac Studio.', 'Finish Phase 6', { building: 'b-hq' }],
+  ['p-resale', 'Sneaker resale', 'archive', 'Ended April 2024', 'Resold running and lifestyle sneakers for 14 months.', '', { status: 'past' }],
+  ['p-tutor-past', 'Calc tutoring', 'archive', 'Ended December 2024', 'Tutored Calculus I and II for three semesters.', '', { status: 'past' }],
+];
+const write = (vault: Vault, folder: string, id: string, fm: ProjectFm, body = '') =>
+  vault.write(`${ROOT}/${folder}/Project.md`, { id, type: 'project', sensitivity: 'cloud', source: { kind: 'user', ref: `${ROOT}/${folder}` }, ...fm } as never, body);
+
+// The prototype's projects, as starter notes, on the first run only (System/Seeded.md records it), and never over a
+// folder or project id that already exists: a starter Daniel renamed or deleted stays that way.
+const SEEDED = 'System/Seeded.md';
+export async function seedProjects(vault: Vault): Promise<number> {
+  const marker = await vault.read(SEEDED).catch(() => null);
+  if (marker?.fm.projects === true) return 0;
+  const have = new Set((await readdir(await vault.resolve(ROOT)).catch(() => [] as string[])).map(n => n.toLowerCase()));
+  const ids = new Set((await folders(vault)).map(p => p.note.fm.id));
+  let n = 0;
+  for (const [id, name, icon, stage, line, next, extra] of STARTERS) {
+    const folder = safeFolder(name);
+    if (have.has(folder.toLowerCase()) || ids.has(id)) continue;
+    await write(vault, folder, id, { name, icon, stage, status: 'active', line, next, steps: [], ...extra });
+    n++;
+  }
+  await vault.write(SEEDED, { ...marker?.fm, id: 'seeded', type: 'seeded', sensitivity: 'cloud', source: { kind: 'vault', ref: SEEDED }, projects: true } as never, 'What Helios has seeded once, so it never seeds it again.\n');
+  return n;
+}
+
+export async function createProject(vault: Vault, input: any): Promise<{ project: object } | { error: string; status: number }> {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['name', 'line', 'icon'].includes(k)) || !text(input.name, 80)
+    || ('line' in input && typeof input.line !== 'string') || ('icon' in input && !/^[a-z-]{1,30}$/.test(input.icon))) return { error: 'Give the project a name', status: 400 };
+  const name = input.name.trim(), folder = safeFolder(name), id = `p-${slug(name)}`;
+  if (!slug(name) || !folder || folder !== name.replace(/\s+/g, ' ')) return { error: 'Give the project a name with letters or numbers', status: 400 };
+  const all = await folders(vault), taken = new Set((await readdir(await vault.resolve(ROOT)).catch(() => [] as string[])).map(n => n.toLowerCase()));
+  if (taken.has(folder.toLowerCase()) || all.some(p => p.note.fm.id === id)) return { error: `You already have a project called ${name}`, status: 409 };
+  await write(vault, folder, id, { name, icon: input.icon ?? 'folder', stage: 'Planning', status: 'active', line: (input.line ?? '').trim().slice(0, 500), next: 'Set the first milestone', steps: [] });
+  return { project: (await projectRecords(vault) as any[]).find(p => p.id === id) };
+}
+
+// Daniel's edits from the page: steps, stage, next step, active/past, the one-liner.
+export async function patchProject(vault: Vault, id: string, input: any): Promise<object | null | 'invalid'> {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.keys(input).length || Object.keys(input).some(k => !['steps', 'stage', 'next', 'status', 'line'].includes(k))
+    || ('steps' in input && !steps(input.steps)) || ('stage' in input && !text(input.stage, 80)) || ('next' in input && typeof input.next !== 'string')
+    || ('status' in input && !['active', 'past'].includes(input.status)) || ('line' in input && typeof input.line !== 'string')) return 'invalid';
+  const hit = (await folders(vault)).find(p => p.note.fm.id === id);
+  if (!hit) return null;
+  await vault.write(hit.note.path, { ...hit.note.fm, ...input } as never, hit.note.body);
+  return (await projectRecords(vault) as any[]).find(p => p.id === id);
+}
+
+// A connector's daily figures onto every project whose metrics name it as their source; nothing else changes.
+export async function writeMetrics(vault: Vault, source: string, figures: Record<string, number>) {
+  for (const { note } of await folders(vault)) {
+    if ((note.fm.metrics as any)?.source !== source) continue;
+    await vault.write(note.path, { ...note.fm, metrics: { source, ...figures, at: new Date().toISOString() } } as never, note.body);
+  }
+}

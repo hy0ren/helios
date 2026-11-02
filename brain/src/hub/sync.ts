@@ -1,3 +1,5 @@
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { EventLog } from '../log.ts';
 import type { createPolicy } from '../policy.ts';
@@ -115,3 +117,18 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
   return { plan: async () => { const { changes, onlyIn } = await plan(); return { changes, onlyIn }; }, apply, records, check };
 }
 export type Hub = ReturnType<typeof createHub>;
+
+// Hermes reads skills only from its external dir (read-only to it, Daniel's): exactly the hub skills its realm links
+// (`skill:<name>` in realm.tools). Nothing from a skill marketplace ever lands here.
+export async function linkHermesSkills(d: { master: Pick<Master, 'skill'>; dir: string; linked: string[] }) {
+  await mkdir(d.dir, { recursive: true, mode: 0o755 });
+  const keep = new Set<string>();
+  for (const name of d.linked) {
+    const text = /^[\w.-]{1,80}$/.test(name) ? await d.master.skill(name) : null;
+    if (text === null) continue;
+    await mkdir(join(d.dir, name), { recursive: true, mode: 0o755 });
+    await writeFile(join(d.dir, name, 'SKILL.md'), text, { mode: 0o644 });
+    keep.add(name);
+  }
+  for (const e of await readdir(d.dir)) if (!keep.has(e)) await rm(join(d.dir, e), { recursive: true, force: true });
+}

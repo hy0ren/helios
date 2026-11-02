@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FOLDERS, type Vault } from '../../vault.ts';
@@ -7,7 +8,7 @@ const MEMORY = ['HELIOS.md', 'AGENTS.md', 'CLAUDE.md'], LIMIT = 64 * 1024;
 async function bounded(path: string): Promise<string | null> {
   const info = await lstat(path).catch(() => null);
   if (!info?.isFile()) return null;
-  const handle = await open(path, 'r');
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try { const buf = Buffer.alloc(LIMIT); const { bytesRead } = await handle.read(buf, 0, LIMIT, 0); return buf.subarray(0, bytesRead).toString('utf8'); }
   finally { await handle.close(); }
 }
@@ -17,8 +18,9 @@ async function bounded(path: string): Promise<string | null> {
 export function createContext(o: { vault: Pick<Vault, 'list' | 'read' | 'sensitivityFor'> }) {
   return async (config: Readonly<HarnessConfig>, ctx: HarnessContext, text: string): Promise<string> => {
     const parts: string[] = [];
-    const cwd = await realpath(config.cwd);
-    for (const name of MEMORY) {
+    // The session stored cwd canonical; if it now resolves elsewhere it was swapped for a link: no memory from there.
+    const cwd = await realpath(config.cwd).catch(() => null);
+    if (cwd === config.cwd) for (const name of MEMORY) {
       const body = await bounded(join(cwd, name));
       if (body?.trim()) parts.push(`Project memory (${name}):\n${body}`);
     }

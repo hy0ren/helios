@@ -89,7 +89,7 @@
             if (desktop) { const r = await window.heliosDesktop.approve(approvalId, 'approve'); if (!r.ok) { H.toast(r.cancelled ? 'Not approved. Nothing changed in your tools.' : r.error); return; } }
             else await brain(`/api/approvals/${approvalId}`, { decision: 'approve' }, { 'X-Helios-StepUp': stepUp });
             H.toast(`Approved. Syncing ${plural(changes.length, 'change')}`);
-          } catch (e) { H.toast(e && e.name === 'NotAllowedError' ? 'Touch ID was cancelled. Nothing changed in your tools.' : (e && e.message) || 'Couldn’t sync'); }
+          } catch (e) { H.toast(e && e.name === 'NotAllowedError' ? 'The passkey check was cancelled. Nothing changed in your tools.' : (e && e.message) || 'Couldn’t sync'); }
         })();
         return true;
       } });
@@ -257,6 +257,7 @@
   }
 
   const mcp = {
+    live: true,
     render() {
       const items = mcpItems(), sel = items.find(x => x.id === S.mcpSel) || items[0];
       if (!sel) return h.pageHead('MCP servers', 'Shared across your 5 coding tools. Secrets stay in the macOS Keychain.') + h.empty('No MCP servers in the hub yet.');
@@ -274,7 +275,7 @@
         `<dl class="pl-kv"><dt>Runs as</dt><dd>${esc(m.tr || '')}</dd><dt>Starts with</dt><dd><code>${esc(m.run || '')}</code></dd>` +
         `<dt>Secrets</dt><dd>${m.sec ? esc(m.sec) + ', in the macOS Keychain' : 'None needed'}</dd><dt>Updated</dt><dd>${esc(sel.upd)}</dd></dl>` +
         `<div class="th-acts">${waits ? h.button(`Approve install in ${TOOLS[sel.st.indexOf('wait')]}`, { variant: 'primary', attrs: 'data-mc="approve"' }) : ''}` +
-        h.button('Test the connection', { attrs: 'data-mc="test"' }) + `</div>` +
+        h.button(H.live ? 'Sync to every tool' : 'Test the connection', { attrs: 'data-mc="test"' }) + `</div>` +
         `<h4 class="th-h4">Where each tool keeps it</h4><div class="th-where">` + TOOLS.map((t, i) =>
           `<div class="th-w"><div class="th-wt">${t}<span class="th-ws ${sel.st[i]}">${WORDS[sel.st[i]]}</span></div><code>${esc(MCP_PATHS[i])}</code></div>`).join('') + `</div>`,
         { status: waits ? 'you' : sel.st.every(s => s === 'ok') ? 'ok' : 'off', cls: 'th-drawer', ai: `${sel.name} MCP server\n${m.tr}. ${sel.what} ${spread(sel.st).text}.` });
@@ -287,6 +288,12 @@
       el.addEventListener('click', (e) => {
         const b = e.target.closest('[data-mc]'); if (!b) return;
         const it = mcpItems().find(x => x.id === S.mcpSel) || mcpItems()[0];
+        if (H.live) {   /* the vault's Tools/mcp.json is the master: add servers there or import them from a tool */
+          if (b.dataset.mc === 'add') H.toast('Add the server to Tools/mcp.json in your vault, or import it from a tool on Overview.');
+          else if (b.dataset.mc === 'approve') H.navigate('command', 'jobs');
+          else if (b.dataset.mc === 'test') liveSync(c => c.item === itemOf(it), `Sync ${it.name}`);
+          return;
+        }
         if (b.dataset.mc === 'add') addMcpDialog();
         else if (b.dataset.mc === 'approve') approveMcp(() => onPage('mcp') && H.rerender());
         else if (b.dataset.mc === 'test') H.toast(`${esc(it.name)} answered in ${it.sub === 'Local' ? '40' : '310'} ms`);
@@ -326,6 +333,7 @@
   }
 
   const skills = {
+    live: true,
     render() {
       const all = skillItems(), f = S.skillFilter || 'all';
       const items = f === 'all' ? all : all.filter(x => x.src === f);
@@ -354,7 +362,11 @@
       el.addEventListener('click', (e) => {
         const f = e.target.closest('[data-sf]'), sh = e.target.closest('[data-share]'), ins = e.target.closest('[data-inst]'), imp = e.target.closest('[data-sk="import"]');
         if (f) { S.skillFilter = f.dataset.sf; H.rerender(); }
-        else if (sh) {
+        else if (H.live && (sh || ins || imp)) {   /* Hermes's links are its realm's skill:<name> entries; installs go through the hub's approval */
+          if (imp) liveImport();
+          else if (ins) liveSync(c => c.item === 'skill:' + ins.dataset.inst.replace(/^skill:/, '') || c.item === ins.dataset.inst, `Install ${ins.dataset.inst.replace(/^skill:/, '')}`);
+          else H.toast('Link a skill to Hermes by adding skill:<name> to its realm tools in Agent city.');
+        } else if (sh) {
           const id = sh.dataset.share; (S.hermesShared || (S.hermesShared = {}))[id] = true; H.rerender();
           H.toast(`Added ${id} to the hub and linked it into all 5 tools`, { action: { label: 'Undo', run: () => { delete S.hermesShared[id]; onPage('skills') && H.rerender(); } } });
         } else if (ins) {
@@ -378,8 +390,25 @@
     { id: 'coder', name: 'Local coder', kind: 'Helios Coder 80B', auth: 'No account', authSub: 'Runs on the model server', ver: 'Oct 12 build', realm: 'Offline builds', agent: 'any agent when offline' },
     { id: 'hermes', name: 'Hermes', kind: 'Nous Research Hermes Agent', auth: 'No account', authSub: 'Sandboxed, local model', ver: '0.9.2', realm: 'Its own building in Agent city', agent: 'Hermes' }
   ];
+  /* live: the agent CLIs the job runner can launch, and which agents use each (no versions: the brain doesn't read them) */
+  const LIVE_TOOLS = [['claude', 'Claude Code', 'Coding agent CLI', 'Subscription', 'Your Claude plan, signed in as helios-agent', 'tool-claude'],
+    ['codex', 'Codex', 'Coding agent CLI', 'Subscription', 'Your ChatGPT plan, signed in as helios-agent', 'tool-codex'],
+    ['local', 'OpenCode', 'Coding agent CLI on local models', 'No account', 'Helios Coder and Helios General on the Studio', 'tool-opencode'],
+    ['hermes', 'Hermes', 'Nous Research Hermes Agent', 'No account', 'Sandboxed, local model, Helios MCP only', '']];
+  const toolUsers = (k) => (H.agents ? H.agents.list() : []).filter(a => k === 'claude' ? a.tool === 'Claude Code' : k === 'codex' ? a.tool === 'Codex' : k === 'hermes' ? a.tool === 'Hermes Agent' : /^Helios (Coder|General)$/.test(a.tool)).map(a => a.n);
   const tools = {
+    live: true,
     render() {
+      if (H.live) {
+        const rows = LIVE_TOOLS.map(([k, name, kind, auth, sub, page]) => { const who = toolUsers(k);
+          return `<tr tabindex="0"${h.ai(`${name}, ${kind}\nSign-in: ${auth} (${sub}). Used by ${who.length ? andList(who) : 'no agent yet'}.`, '')}>` +
+            `<td><span class="pl-name">${page ? `<a href="#/plugins/${page}">${esc(name)}</a>` : esc(name)}</span><span class="pl-sub">${esc(kind)}</span></td>` +
+            `<td>${h.pill(esc(auth), auth === 'Subscription' ? '' : 'sched')}<span class="pl-sub">${esc(sub)}</span></td>` +
+            `<td><span class="pl-name pl-n4">${who.length ? esc(andList(who)) : 'No agent yet'}</span></td></tr>`; }).join('');
+        return h.pageHead('Tools', `${plural(LIVE_TOOLS.length, 'tool')} Helios can hand work to. Each agent uses the one its note names.`) +
+          h.panel('Callable tools', '', `<div class="th-scroll"><table class="table pl-table"><thead><tr><th>Tool</th><th>Sign-in</th><th>Used by</th></tr></thead><tbody>${rows}</tbody></table></div>`,
+            { status: 'none', foot: 'Cursor and Antigravity are editors you drive yourself. Helios keeps their plugins in sync but doesn’t call them.' });
+      }
       const rows = AGENT_TOOLS.map(t => `<tr tabindex="0"${h.ai(`${t.name}, ${t.kind}\nSign-in: ${t.auth} (${t.authSub}). Version ${t.ver}. Default realm: ${t.realm}, used by ${t.agent}.`, '', 'Check for updates|Change the default realm')}>` +
         `<td><span class="pl-name">${t.page ? `<a href="#/plugins/${t.page}">${esc(t.name)}</a>` : esc(t.name)}</span><span class="pl-sub">${esc(t.kind)}</span></td>` +
         `<td>${h.pill(esc(t.auth), t.auth === 'Subscription' ? '' : 'sched')}<span class="pl-sub">${esc(t.authSub)}</span></td>` +
@@ -391,7 +420,7 @@
           { status: 'ok', foot: 'Cursor and Antigravity are editors you drive yourself. Helios keeps their plugins in sync but doesn’t call them.' });
     },
     mount(el) {
-      el.addEventListener('click', (e) => { if (e.target.closest('[data-tl="upd"]')) H.toast('All 5 tools are on their latest version'); });
+      el.addEventListener('click', (e) => { if (!H.live && e.target.closest('[data-tl="upd"]')) H.toast('All 5 tools are on their latest version'); });
     }
   };
 
@@ -404,14 +433,15 @@
   /* the tool being compared: your pick for this file, else the first that differs, else Claude Code */
   const toolFor = (f) => S.instrTool && S.instrTool.id === f.id ? S.instrTool.i : Math.max(0, f.st.indexOf('diff'));
   const instructions = {
+    live: true,
     render() {
-      const files = hubItems().filter(x => x.kind === 'Instruction file');
+      const files = hubItems().filter(x => x.kind === 'Instruction file' || x.kind === 'Instructions');
       const sel = files.find(x => x.id === S.instrSel) || files[0];
       if (!sel) return h.pageHead('Instructions', 'The AGENTS.md and CLAUDE.md files every coding tool reads.') + h.empty('No instruction files in the hub yet.');
       const ti = toolFor(sel);
       /* unsaved edits (instrDraft) survive switching files; Save moves them into instrEdit */
       const draft = (S.instrDraft || {})[sel.id];
-      const text = draft != null ? draft : (S.instrEdit || {})[sel.id] || INSTR_TEXT[sel.id] || '';
+      const text = H.live ? '' : draft != null ? draft : (S.instrEdit || {})[sel.id] || INSTR_TEXT[sel.id] || '';
       const list = `<div class="rows">` + files.map(f => { const sp = spread(f.st);
         return `<div class="row click${f.id === sel.id ? ' sel' : ''}" tabindex="0" data-ins="${f.id}"${f.id === sel.id ? ' aria-current="true"' : ''}${h.ai(`${f.name}, ${f.sub}\n${f.what} ${sp.text}.`, 'note')}>` +
           `<span class="row-main"><span class="row-title">${esc(f.name)}</span><span class="row-meta">${esc(f.sub)}</span></span>` +
@@ -421,6 +451,10 @@
         ? `<p class="pl-dim pl-cmp">${esc(TOOLS[ti])} keeps an older copy at <code>${esc(sel.paths[ti])}</code>.</p>` + diffPre(sel.diff[1], `${sel.name}: hub against ${TOOLS[ti]}`) +
           `<div class="th-acts pl-row-acts">${h.button(`Push hub version to ${TOOLS[ti]}`, { variant: 'primary', attrs: `data-in="push"` })}${h.button(`Keep the ${TOOLS[ti]} version`, { attrs: 'data-in="keep"' })}</div>`
         : `<p class="th-ok pl-cmp"><span class="dot ok"></span>${esc(TOOLS[ti])}’s copy at <code>${esc(sel.paths[ti])}</code> matches the hub.</p>`;
+      if (H.live) return h.pageHead('Instructions', 'The AGENTS.md and CLAUDE.md files every coding tool reads. The hub copy is Tools/AGENTS.md in your vault; edit it there and sync.') +
+        `<div class="pl-ins">` + h.panel('Files', plural(files.length, 'file'), list, { status: 'none' }) +
+        `<div class="stack">` + h.panel('Each tool’s copy', esc(spread(sel.st).text), seg + (sel.st[ti] === 'ok' ? `<p class="th-ok pl-cmp"><span class="dot ok"></span>${esc(TOOLS[ti])}’s copy matches the hub.</p>`
+          : `<div class="th-acts pl-row-acts">${h.button(`Push hub version to ${TOOLS[ti]}`, { variant: 'primary', attrs: 'data-in="push"' })}</div>`), { status: sel.st.includes('diff') ? 'you' : 'ok' }) + `</div></div>`;
       return h.pageHead('Instructions', 'The AGENTS.md and CLAUDE.md files every coding tool reads. Edit the hub copy here and Helios writes it into each tool’s format.') +
         `<div class="pl-ins">` + h.panel('Files', plural(files.length, 'file'), list, { status: 'none' }) +
         `<div class="stack">` + h.panel(esc(sel.sub), `Hub copy, updated ${esc(sel.upd)}`,
@@ -434,8 +468,9 @@
       el.addEventListener('click', (e) => {
         const t = e.target.closest('[data-it]'); if (t) { S.instrTool = { id: S.instrSel || 'agents-md', i: +t.dataset.it }; H.rerender(); return; }
         const b = e.target.closest('[data-in]'); if (!b) return;
-        const files = hubItems().filter(x => x.kind === 'Instruction file'), sel = files.find(x => x.id === S.instrSel) || files[0];
+        const files = hubItems().filter(x => x.kind === 'Instruction file' || x.kind === 'Instructions'), sel = files.find(x => x.id === S.instrSel) || files[0];
         const ti = toolFor(sel), ov = S.hubOverride || (S.hubOverride = {});
+        if (H.live) { if (b.dataset.in === 'push') liveSync(c => c.item === 'instructions' && c.tool === IDS[ti], `Push ${sel.sub} to ${TOOLS[ti]}`); return; }
         const undo = (k) => ({ label: 'Undo', run: () => { delete ov[k]; onPage('instructions') && H.rerender(); } });
         if (b.dataset.in === 'save') { (S.instrEdit || (S.instrEdit = {}))[sel.id] = el.querySelector('#pl-ed').value; delete (S.instrDraft || {})[sel.id]; H.toast(`Saved ${sel.sub} and synced it to 5 tools`); }
         else if (b.dataset.in === 'push') { ov[sel.id + ':' + ti] = 'ok'; H.rerender(); H.toast(`Pushed ${sel.sub} to ${TOOLS[ti]}`, { action: undo(sel.id + ':' + ti) }); }
@@ -456,6 +491,7 @@
   function toolView(i) {
     const T = TOOLS[i], cfg = TOOL_SETUP[i], page = 'tool-' + cfg.id;
     return {
+      live: true,
       render() {
         const items = hubItems(), n = (k) => items.filter(x => x.st[i] === k).length;
         let g = '';
@@ -471,14 +507,19 @@
         const status = `${n('ok')} of ${items.length} in sync` + (odd ? ', ' + odd : '') + '.';
         const waiting = items.filter(x => x.st[i] === 'wait');
         const kv = `<dl class="pl-kv"><dt>MCP config</dt><dd><code>${esc(cfg.cfg)}</code></dd><dt>Skills</dt><dd><code>${esc(cfg.skills)}</code></dd>` +
-          `<dt>Instructions</dt><dd><code>${esc(cfg.instr)}</code></dd><dt>Sign-in</dt><dd>${esc(cfg.auth)}</dd><dt>Version</dt><dd class="num">${esc(cfg.ver)}</dd></dl>`;
+          `<dt>Instructions</dt><dd><code>${esc(cfg.instr)}</code></dd>${H.live ? '' : `<dt>Sign-in</dt><dd>${esc(cfg.auth)}</dd><dt>Version</dt><dd class="num">${esc(cfg.ver)}</dd>`}</dl>`;
         return h.pageHead(esc(T), `Everything the hub installs in ${esc(T)}. ${status}`,
           (waiting.length ? h.button(`Approve ${esc(andList(waiting.map(x => x.name)))} install`, { variant: 'primary', attrs: 'data-tv="approve"' }) : '') + h.button(`Sync ${T} to the hub`, { variant: off ? 'primary' : 'quiet', icon: 'refresh', attrs: 'data-tv="sync"' })) +
           `<div class="th-grid">` + h.panel('Installed here', `${n('ok')} of ${items.length}`, `<div class="th-scroll"><table class="table th-table pl-tool"><thead class="sr-only"><tr><th>Item</th><th>Path</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div>`, { status: 'none' }) +
-          `<aside class="th-side">` + h.panel('Setup', 'Config path', kv, { status: 'ok', ai: `${T} setup\nConfig at ${cfg.cfg}. ${cfg.auth}. Version ${cfg.ver}.` }) + `</aside></div>`;
+          `<aside class="th-side">` + h.panel('Setup', 'Config path', kv, { status: 'ok', ai: `${T} setup\nConfig at ${cfg.cfg}.${H.live ? '' : ` ${cfg.auth}. Version ${cfg.ver}.`}` }) + `</aside></div>`;
       },
       mount(el) {
         el.addEventListener('click', (e) => {
+          if (H.live) {
+            if (e.target.closest('[data-tv="approve"]')) H.navigate('command', 'jobs');
+            else if (e.target.closest('[data-tv="sync"]')) liveSync(c => c.tool === IDS[i], `Sync ${T} to the hub`);
+            return;
+          }
           if (e.target.closest('[data-tv="approve"]')) { approveMcp(() => onPage(page) && H.rerender()); return; }
           if (!e.target.closest('[data-tv="sync"]')) return;
           const ov = S.hubOverride || (S.hubOverride = {}), keys = [];

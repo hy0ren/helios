@@ -7,7 +7,7 @@ import { createElement as h } from 'react';
 import { render } from 'ink-testing-library';
 import { App } from '../src/tui/App.ts';
 import { createTheme } from '../src/tui/theme.ts';
-import { completeFiles } from '../src/interactive.ts';
+import { completeFiles, folderProps } from '../src/interactive.ts';
 import { row } from '../src/tui/components.ts';
 
 // Wait for a condition, not a fixed delay: the suite must hold up on a busy machine.
@@ -111,4 +111,12 @@ test('NO_COLOR output has no escape codes; the example frame matches its snapsho
   const saved = await readFile(file, 'utf8').catch(() => null);
   if (saved === null) { await mkdir(new URL('./__snapshots__/', import.meta.url), { recursive: true }); await writeFile(file, frame); }
   else assert.equal(frame, saved);
+});
+
+test("attach from another folder uses the session's folder for the header, ! commands and @ completion", async t => {
+  const root = await mkdtemp(join(tmpdir(), 'helios-attach-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const a = join(root, 'a'), b = join(root, 'b'); await mkdir(a); await mkdir(b); await writeFile(join(a, 'only-in-a.txt'), ''); await writeFile(join(b, 'only-in-b.txt'), '');
+  const p = await folderProps({ cwd: a }, b);
+  assert.equal(p.cwd, a);
+  assert.deepEqual(await p.files('only'), ['only-in-a.txt']);
 });

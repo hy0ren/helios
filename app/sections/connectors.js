@@ -70,7 +70,7 @@
   /* at most 2 pillar tags, then a "+N" chip that names the rest (a third tag would be cut mid-word in the 150px column) */
   const tags = (ps) => {
     if (!ps.length) return '<span class="pill tag">System</span>';
-    const names = ps.map(p => PILLARS[p]), more = names.slice(2);
+    const names = ps.map(p => esc(PILLARS[String(p).toLowerCase()] || p)), more = names.slice(2);
     return names.slice(0, 2).map(n => `<span class="pill tag">${n}</span>`).join('') +
       (more.length ? `<span class="pill tag cn-more" title="${esc(andList(names))}" aria-label="and ${esc(andList(more))}">+${more.length}</span>` : '');
   };
@@ -78,7 +78,7 @@
   const status = (c) => c.need
     ? h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: `data-cn="reconnect" data-id="${esc(c.id)}"` })
     : h.pill('Healthy');
-  const rowAi = (c) => h.ai(`${esc(c.name)}\n${esc(c.what)}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[p])) : 'the system'}. ${esc(c.access)}, ${TIER[c.tier].toLowerCase()}. Last sync ${esc(c.last)}.${c.need ? ' ' + c.need + '.' : ''}${c.money ? ' ' + NO_PAY : ''}`,
+  const rowAi = (c) => h.ai(`${esc(c.name)}\n${esc(c.what)}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[String(p).toLowerCase()] || p)) : 'the system'}. ${esc(c.access)}, ${TIER[c.tier].toLowerCase()}. Last sync ${esc(c.last)}.${c.need ? ' ' + c.need + '.' : ''}${c.money ? ' ' + NO_PAY : ''}`,
     'connector', c.need ? 'Reconnect|Test this connection' : 'Test this connection|What does it share?');
   /* one connector row. mode 'feeds' shows the pillars it feeds (Linked), 'data' shows where its data goes (pillar pages) */
   const row = (c, mode) => `<div class="cn-row${c.need ? ' need' : ''}" tabindex="0"${rowAi(c)}>${logo(c.logo)}` +
@@ -154,7 +154,11 @@
   };
 
   /* ---------- Connection health ---------- */
-  const DAYS = ['Oct 17', 'Oct 18', 'Oct 19', 'Oct 20', 'Oct 21', 'Oct 22', 'Oct 23'];
+  /* the error strip's seven days: the last week in live mode, the sample week in the prototype */
+  const DAYS = H.live ? Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); })
+    : ['Oct 17', 'Oct 18', 'Oct 19', 'Oct 20', 'Oct 21', 'Oct 22', 'Oct 23'];
+  /* live records name pillars as the brain does ("Financial"); the prototype's are ids ("financial") */
+  const feeds = (c, p) => c.pillars.some(x => String(x).toLowerCase() === p);
   const days = (c) => {
     const n = errs(c), say = c.err.map((x, i) => x ? `${x} on ${DAYS[i]}` : '').filter(Boolean).join(', ');
     return `<span class="cn-days" role="img" aria-label="${n ? say : 'No errors'}">${c.err.map(x => `<i class="${x ? 'e' : ''}"></i>`).join('')}</span><span class="cn-ecount${n ? ' bad' : ''}">${n}</span>`;
@@ -170,9 +174,9 @@
       const stats = `<div class="cn-stats">${h.stat(LINKED.length - needs().length, 'Healthy')}${h.stat(needs().length, 'Needs you', esc(andList(needs().map(c => c.name))), needs().length ? 'need' : '')}` +
         `${h.stat(total, 'Errors in 7 days', errList || 'None')}${nextExpiry ? h.stat(nextExpiry.label, 'Next token expiry', esc(nextExpiry.c.name)) : h.stat('None', 'Next token expiry')}</div>`;
       const btn = S.testing ? h.button(`Testing ${LINKED.length} connections…`, { icon: 'refresh', attrs: 'disabled' }) : h.button('Test all connections', { icon: 'refresh', attrs: 'data-cn="test"' });
-      return h.pageHead('Connection health', `${LINKED.length - needs().length} healthy${needs().length ? ', ' + needSay() : ''}. ${S.tested ? 'Tested all just now.' : 'Last full test Oct 22, 9:00 PM.'}`, btn) +
+      return h.pageHead('Connection health', `${LINKED.length - needs().length} healthy${needs().length ? ', ' + needSay() : ''}. ${S.tested ? 'Tested all just now.' : H.live ? '' : 'Last full test Oct 22, 9:00 PM.'}`, btn) +
         h.panel('Last 7 days', '', stats, { status: 'you', cls: 'cn-summary' }) +
-        h.panel('Every connection', `${LINKED.length} linked`, `<div class="cn-scroll"><table class="table cn-table"><thead><tr><th>Connector</th><th class="r">Last sync</th><th>Next sync</th><th>Errors, Oct 17 to 23</th><th>Token</th><th>Status</th></tr></thead><tbody>${tbody}</tbody></table></div>`, { status: 'none' });
+        h.panel('Every connection', `${LINKED.length} linked`, `<div class="cn-scroll"><table class="table cn-table"><thead><tr><th>Connector</th><th class="r">Last sync</th><th>Next sync</th><th>Errors, ${DAYS[0]} to ${DAYS[6]}</th><th>Token</th><th>Status</th></tr></thead><tbody>${tbody}</tbody></table></div>`, { status: 'none' });
     },
     mount
   };
@@ -187,8 +191,9 @@
 
   /* ---------- By pillar ---------- */
   const pillarView = (p) => ({
+    live: true,
     render() {
-      const P = PILLARS[p], list = LINKED.filter(c => c.pillars.includes(p)), recs = RECS.filter(r => r.pillars.includes(p));
+      const P = PILLARS[p], list = LINKED.filter(c => feeds(c, p)), recs = RECS.filter(r => r.pillars.includes(p));
       const pend = PENDING.pillars.includes(p);
       return h.pageHead(`${P} connectors`, `${list.length} linked accounts feed ${P}${recs.length ? `, and ${recs.length} more ${recs.length === 1 ? 'is' : 'are'} worth adding` : ''}.`) +
         h.panel('Linked', `${list.length} accounts`, colHead('data') + rows(list, 'data') + (pend ? pending('data') : ''), { status: list.some(c => c.need) ? 'you' : 'none', cls: 'cn-list' }) +
@@ -197,7 +202,7 @@
     mount(el) { mount(el); el.addEventListener('click', (e) => { if (e.target.closest('[data-nav]')) H.navigate('connectors', 'recommended'); }); }
   });
 
-  linked.live = health.live = true;   /* both read the brain's real connector records when live */
+  linked.live = health.live = recommended.live = true;   /* the brain's real connector records when live; recommendations are suggestions, not data */
   H.addViews('connectors', Object.assign({ linked, health, recommended },
     Object.fromEntries(Object.keys(PILLARS).map(p => ['pillar-' + p, pillarView(p)]))));
 })();

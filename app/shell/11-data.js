@@ -52,8 +52,8 @@
   function normalize(type, rows, origin = 'mock') {
     return rows.map((r, i) => {
       const previous=type==='projects' && stores.has(type) ? stores.get(type).value.find(x=>x.id===r.id) : null;
-      const localExtensions=previous ? Object.fromEntries(Object.entries(previous).filter(([k])=>!['id','name','icon','status','line','ctx','next','building','agents','steps','notes','files','createdAt','updatedAt','provenance'].includes(k))) : {};
-      const wireProject=origin==='mock'?r:Object.fromEntries(Object.entries(r).filter(([k])=>['id','name','icon','status','line','ctx','next','building','agents','steps','notes','files','createdAt','updatedAt','provenance'].includes(k)));
+      const localExtensions=previous ? Object.fromEntries(Object.entries(previous).filter(([k])=>!['id','name','icon','status','line','ctx','next','building','agents','steps','notes','files','past','stage','metrics','createdAt','updatedAt','provenance'].includes(k))) : {};
+      const wireProject=origin==='mock'?r:Object.fromEntries(Object.entries(r).filter(([k])=>['id','name','icon','status','line','ctx','next','building','agents','steps','notes','files','past','stage','metrics','createdAt','updatedAt','provenance'].includes(k)));
       const x = type === 'projects' ? {...localExtensions,building:null,agents:[],steps:[],notes:[],files:[],...wireProject} : {...r};
       if(type==='proposals' && x.ev)x.ev=normalize('events',[x.ev],origin)[0];
       if (type !== 'runs' && !x.id) x.id = type === 'holdings' ? x.t : type + '-' + (i + 1);
