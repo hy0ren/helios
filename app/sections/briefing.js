@@ -68,7 +68,7 @@
   /* ---------- shared bits ---------- */
   const mk = (name, val, d, seed, desc) =>
     `<div class="mk" tabindex="0"${ai(desc, 'metric')}><div class="n">${name}<b>${val}</b></div>${h.delta(d)}${h.spark(seed, d >= 0)}</div>`;
-  const readBtn = (text) => h.button('<span>Read it to me</span>', { variant: 'primary', icon: 'play', attrs: `data-act="read" data-say="${esc(text)}"` });
+  const readBtn = (text, note) => h.button('<span>Read it to me</span>', { variant: 'primary', icon: 'play', attrs: `data-act="read" data-say="${esc(text)}"${note ? ` data-note="${esc(note)}"` : ''}` });
   const news = ([t, s, why]) => `<div class="item br-news" tabindex="0"${ai(`${t}\n${s} Why it matters to Daniel: ${why}`, '', ['What does this mean for me?', 'Find more coverage'])}>
         <div class="t">${t}</div><div class="s">${s}</div><p class="br-why"><b>For you</b>${why}</p></div>`;
   const agent = (name, where) => h.token(name, { ai: `${name}\nAgent in ${where}.`, kind: 'agent' });
@@ -458,7 +458,7 @@
         <span class="row-main"><a class="row-title br-plink" href="#/pillars/${encodeURIComponent('social:' + (p ? p.circle : 'Friendship'))}" data-person="${esc(x.id)}">${esc(x.name)}</a><span class="row-meta">${esc(x.why)}</span></span></div>`;
     }).join('')}</div>` : h.empty('Nobody to reach out to today.'));
     const prose = h.panel("Herald's briefing", 'Written by Local general', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
-    return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '') + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: `data-act="ask" data-q="What should I focus on today?" data-ref="${esc(n.path || '')}"` })) +
+    return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '', H.live && n.path) + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: `data-act="ask" data-q="What should I focus on today?" data-ref="${esc(n.path || '')}"` })) +
       cal + `<div class="br-grid"><div class="stack">${prose}${mail}${world}</div><div class="stack">${people}${markets}</div></div>`;
   }
   function liveToday() {
@@ -510,11 +510,23 @@
       const st = S(), act = b.dataset.act, item = b.closest('[data-ai]');
       if (act === 'retry-notes') { invalidate();
       } else if (act === 'read') {
-        if (b.getAttribute('aria-pressed') === 'true') return;
+        const liveRead = b.dataset.note && H.voice;
+        if (b.getAttribute('aria-pressed') === 'true') { if (liveRead) H.voice.stop(); return; }
         const lab = b.querySelector('span');
-        b.setAttribute('aria-pressed', 'true'); lab.textContent = 'Reading aloud';
-        if (!H.panel.isOpen() && innerWidth > 1099) H.panel.open();
-        Promise.resolve(H.say(b.dataset.say, { context: 'Briefing: ' + document.querySelector('.page-head h1').textContent }))
+        b.setAttribute('aria-pressed', 'true'); lab.textContent = liveRead ? 'Stop reading' : 'Reading aloud';
+        /* live: the brain reads Herald's note aloud (local voice); done when playback ends or fails */
+        let spoken;
+        if (liveRead) {
+          const reading = H.voice.read(b.dataset.note); /* stops any earlier playback first, synchronously */
+          spoken = new Promise(r => {
+            const off = H.on('voice', ({ state }) => { if (state === 'standing-by' || state === 'blocked') { off(); r(); } });
+            Promise.resolve(reading).catch(() => { off(); r(); });
+          });
+        } else {
+          if (!H.panel.isOpen() && innerWidth > 1099) H.panel.open();
+          spoken = H.say(b.dataset.say, { context: 'Briefing: ' + document.querySelector('.page-head h1').textContent });
+        }
+        Promise.resolve(spoken)
           .finally(() => { if (b.isConnected) { b.setAttribute('aria-pressed', 'false'); lab.textContent = 'Read it to me'; } });
       } else if (act === 'draft') {
         st.open = st.open === b.dataset.id ? null : b.dataset.id;

@@ -127,9 +127,12 @@
       sync.dataset.conn = C.state; sync.dataset.tip = t; sync.setAttribute('aria-label', 'Sync now. ' + t);
     }
     if (banner) {
-      const on = C.settled !== 'nominal';
-      banner.hidden = !on;
-      if (on) {
+      const on = C.settled !== 'nominal', stale = !on && !!C.health?.restartNeeded;
+      banner.hidden = !on && !stale;
+      if (stale) {
+        banner.dataset.conn = 'restart';
+        banner.innerHTML = `<span class="dot need"></span><b>Helios needs a restart</b><span class="cb-t">The brain is older than its code, so some saves may fail until you restart it.</span>`;
+      } else if (on) {
         const un = C.settled === 'unreachable';
         banner.dataset.conn = C.settled;
         banner.innerHTML = `<span class="dot ${un ? 'warn' : 'need'}"></span><b>${un ? 'Studio unreachable' : 'Offline'}</b>` +
@@ -182,6 +185,7 @@
     pop.querySelector('[data-cp="sync"]').focus();
   }
 
+  H.on('health', paint);
   H.on('start', () => {
     chip = $('#tb-conn');
     const main = $('#main-sheet');

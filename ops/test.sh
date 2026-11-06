@@ -84,4 +84,15 @@ done
 bash install.sh --mcp "$T/mcp" || fail "install.sh --mcp"
 for f in bin/helios-mcp.ts src/mcp/server.ts node_modules/@modelcontextprotocol/sdk/package.json; do [ -f "$T/mcp/$f" ] || fail "mcp copy missing $f"; done
 [ -z "$(find "$T/mcp" -perm -g+w -o -perm -o+w | head -1)" ] || fail "mcp copy must not be group/world writable"
+# Optional voice plists render without installation, and the listener receives its token over stdin.
+bash install.sh --print-voice "$T/voice" >/dev/null || fail "voice template render"
+for service in whisper tts listener; do
+  p="$T/voice/com.helios.$service.plist"
+  plutil -lint "$p" >/dev/null || fail "plutil $service"
+  ! grep -q '__[A-Z]*__' "$p" || fail "unrendered voice placeholder in $service"
+done
+grep -qF '127.0.0.1' "$T/voice/com.helios.whisper.plist" || fail "Whisper must bind loopback"
+grep -qF -- '-a voice-listener -w | exec' com.helios.listener.plist || fail "listener token must be piped from the Keychain"
+HELIOS_STUDIO_LISTENER=1 bash install.sh --print "$T/voice-enabled" >/dev/null || fail "listener opt-in render"
+grep -qF '<key>HELIOS_STUDIO_LISTENER</key><string>1</string>' "$T/voice-enabled/com.helios.brain.plist" || fail "brain listener opt-in missing"
 echo "ops tests passed"

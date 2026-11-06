@@ -33,7 +33,7 @@
   const ct = Math.cos(.32), st = Math.sin(.32);
   function proj(x, y, z, R, cx, cy) { const y2 = y * ct - z * st, z2 = y * st + z * ct, s = R * 3.2 / (3.2 - z2); return [cx + x * s, cy - y2 * s, z2]; }
   function sph(lat, lon, r) { const c = Math.cos(lat); return [r * c * Math.cos(lon), r * Math.sin(lat), r * c * Math.sin(lon)]; }
-  let talking = 0, listening = false;
+  let talking = 0, listening = false, voiceAnalyser = null;
   function drawOrb(o, t, target) {
     const c = o.canvas, dpr = Math.min(devicePixelRatio || 1, 2), w = c.clientWidth, h = c.clientHeight;
     if (!w || !h) return;
@@ -90,10 +90,17 @@
       }
     }
   }
+  function voiceAmplitude(fallback) {
+    if (!voiceAnalyser) return fallback;
+    const samples = new Float32Array(voiceAnalyser.fftSize);
+    voiceAnalyser.getFloatTimeDomainData(samples);
+    return Math.min(1, Math.sqrt(samples.reduce((sum, n) => sum + n * n, 0) / samples.length) * 8);
+  }
   function loop(ms) {
     const t = ms / 1000;
     let target = .04 + .03 * Math.sin(t * 1.3);
     if (talking > t || listening) target = Math.max(0, .55 + .35 * Math.sin(t * 9.1) * Math.sin(t * 3.3) + .25 * Math.sin(t * 17.7) - (Math.sin(t * .9) > .85 ? .6 : 0));
+    target = voiceAmplitude(target);
     for (let i = Orbs.length - 1; i >= 0; i--) { if (!Orbs[i].canvas.isConnected) { Orbs.splice(i, 1); continue; } drawOrb(Orbs[i], t, target); }
     requestAnimationFrame(loop);
   }
@@ -133,6 +140,7 @@
   }
   var orb = H.orb = {
     state: 'idle',
+    envelope: function (analyser) { voiceAnalyser = analyser; },
     /* Make every orb talk for `seconds` (extends a talk already in progress). */
     talk: function (seconds) {
       var end = now() + Math.max(.3, +seconds || 2);
@@ -157,7 +165,7 @@
       if (Orbs.some(function (o) { return o.amp > .05; })) Orbs.forEach(function (o) { o.amp = .04; drawOrb(o, 12.4, .04); });
       return;
     }
-    var t = now(), target = Math.max(0, .55 + .35 * Math.sin(t * 9.1) * Math.sin(t * 3.3) + .25 * Math.sin(t * 17.7));
+    var t = now(), target = voiceAmplitude(Math.max(0, .55 + .35 * Math.sin(t * 9.1) * Math.sin(t * 3.3) + .25 * Math.sin(t * 17.7)));
     for (var i = Orbs.length - 1; i >= 0; i--) { if (!Orbs[i].canvas.isConnected) { Orbs.splice(i, 1); continue; } drawOrb(Orbs[i], t, target); }
   }, 125);
 })();

@@ -1,0 +1,152 @@
+const LIMIT = 8192;
+const CODE = 'I put the code in the chat.';
+
+export class SentenceSplitter {
+  private sentence = '';
+  private word = '';
+  private droppingWord = false;
+  private mode: 'text' | 'label' | 'afterLabel' | 'destination' | 'inline' | 'code' = 'text';
+  private depth = 0;
+  private codeLine = '';
+  private codeOverflow = false;
+  private ticks = 0;
+  private marker = '`';
+  private fence = 0;
+  private prefix: string | null = '';
+  private list = false;
+  private output: string[] = [];
+
+  push(text: string): string[] {
+    this.output = [];
+    for (const char of text) this.character(char);
+    return this.output;
+  }
+
+  flush(): string[] {
+    this.output = [];
+    this.finishTicks();
+    this.finishWord();
+    if (this.prefix) this.append(this.prefix);
+    this.emit();
+    this.mode = 'text';
+    this.depth = this.fence = this.ticks = 0;
+    this.prefix = '';
+    this.list = false;
+    return this.output;
+  }
+
+  private character(char: string) {
+    if (this.mode === 'code') {
+      if (char === '\n') {
+        const closing = new RegExp('^ {0,3}' + this.marker + '{' + this.fence + ',}[ \t]*$');
+        if (!this.codeOverflow && closing.test(this.codeLine)) { this.mode = 'text'; this.prefix = ''; }
+        this.codeLine = ''; this.codeOverflow = false;
+      } else if (this.codeLine.length < LIMIT) this.codeLine += char;
+      else this.codeOverflow = true;
+      return;
+    }
+    if ((char === '`' || char === '~') && this.mode !== 'destination'
+      && (this.mode !== 'code' && this.mode !== 'inline' || char === this.marker)) {
+      if (this.ticks && char !== this.marker) this.finishTicks();
+      this.marker = char; this.ticks++; return;
+    }
+    this.finishTicks();
+    if (this.mode === 'code') { if (char === '\n') this.codeLine = ''; return; }
+    if (this.mode === 'inline') return;
+    if (this.mode === 'destination') {
+      if (char === '(') this.depth = Math.min(LIMIT, this.depth + 1);
+      if (char === ')' && --this.depth === 0) this.mode = 'text';
+      return;
+    }
+    if (this.mode === 'afterLabel') {
+      this.mode = char === '(' ? 'destination' : 'text';
+      if (char === '(') { this.depth = 1; return; }
+    }
+    if (this.mode === 'label' && char === ']') {
+      this.finishWord(); this.mode = 'afterLabel'; return;
+    }
+    if (char === '[') { this.finishWord(); this.mode = 'label'; return; }
+    if (this.prefix !== null) {
+      if (/^[ \t\d.)*+#>-]$/.test(char) && this.prefix.length < 32) {
+        this.prefix += char; return;
+      }
+      const prefix = this.prefix;
+      this.prefix = null;
+      this.list = /^\s*(?:[-+*]|\d+[.)])\s+$/.test(prefix);
+      if (!this.list && !/^\s*#+\s+$/.test(prefix)) this.append(prefix.replace(/[*_~]/g, ''));
+    }
+    if (char === '\n') {
+      this.finishWord();
+      if (this.list && this.sentence.trim() && !/[.!?]$/.test(this.sentence.trim())) this.append('.');
+      this.append(' ');
+      this.prefix = ''; this.list = false;
+    } else if (/\s/.test(char)) {
+      this.finishWord(); this.append(' ');
+    } else if (char !== '*' && char !== '_' && char !== '~') {
+      if (this.word.length < LIMIT) this.word += char;
+      else this.droppingWord = true;
+    }
+  }
+
+  private finishTicks() {
+    if (!this.ticks) return;
+    const ticks = this.ticks; this.ticks = 0;
+    this.finishWord();
+    if (this.mode === 'code') {
+      if (ticks >= this.fence) { this.mode = 'text'; this.prefix = ''; }
+    } else if (this.mode === 'inline') {
+      if (ticks >= this.fence) this.mode = 'text';
+    } else {
+      if (this.marker === '~' && ticks < 3) return;
+      this.fence = ticks;
+      if (ticks >= 3) {
+        this.emit(); this.output.push(CODE); this.mode = 'code'; this.codeLine = 'opening'; this.codeOverflow = false;
+      } else this.mode = 'inline';
+    }
+  }
+
+  private finishWord() {
+    const word = this.word;
+    this.word = '';
+    if (!this.droppingWord && !/^[<(]*(?:https?:\/\/|www\.)/i.test(word)) this.append(word);
+    this.droppingWord = false;
+  }
+
+  private append(text: string) {
+    for (const char of text) {
+      if (/\s/.test(char)) {
+        const trimmed = this.sentence.trim();
+        if (/[.!?]["'”’)]*$/.test(trimmed) && !this.abbreviation(trimmed)) this.emit();
+        else if (this.sentence && !this.sentence.endsWith(' ')) {
+          if (this.sentence.length === LIMIT) this.emitFragment();
+          if (this.sentence) this.sentence += ' ';
+        }
+      } else {
+        if (this.sentence.length + char.length > LIMIT) this.emitFragment();
+        this.sentence += char;
+      }
+    }
+  }
+
+  private emitFragment() {
+    let boundary = this.sentence.lastIndexOf(' ');
+    while (boundary > 0) {
+      const before = this.sentence.slice(Math.max(0, boundary - 12), boundary);
+      if (!this.abbreviation(before) && !/\b\d{1,2}:\d{2}$/.test(before)) break;
+      boundary = this.sentence.lastIndexOf(' ', boundary - 1);
+    }
+    if (boundary <= 0) { this.emit(); return; }
+    this.output.push(this.sentence.slice(0, boundary));
+    this.sentence = this.sentence.slice(boundary + 1);
+  }
+
+  private abbreviation(text: string) {
+    return /(?:\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|St|vs|etc)\.|\b[ap]\.m\.|\be\.g\.|\bi\.e\.|\b[A-Z]\.)$/i.test(text);
+  }
+
+  private emit() {
+    const text = this.sentence.trim();
+    if (text) this.output.push(text);
+    this.sentence = '';
+  }
+}

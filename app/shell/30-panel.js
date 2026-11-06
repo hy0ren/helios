@@ -641,6 +641,14 @@
     });
   }
 
+  /* typed and spoken turns share context and Force local (the chip, or a private section) */
+  function routing(t) {
+    var context = (t && t.ctx) || {}, inline = H.chat.context(context.context || context.title || '', context.section);
+    if (context.ref) { inline.context = [context.ref]; inline.inlineContext = []; }
+    inline.forceLocal = inline.forceLocal || $('#hp-force-local').getAttribute('aria-pressed') === 'true';
+    return inline;
+  }
+
   function reply(prompt, t) {
     t = t || active;
     if (H.live) {
@@ -649,9 +657,7 @@
       var job = /^ask\s+([a-z]+)\s+to\s+([\s\S]+)$/i.exec(prompt.trim());
       var agent = job && H.data.list('agents').filter(function (a) { return a.n.toLowerCase() === job[1].toLowerCase(); })[0];
       if (agent) { startJob(agent, job[2].trim(), t); return; }
-      var context = t.ctx || {}, inline = H.chat.context(context.context || context.title || '', context.section);
-      if (context.ref) { inline.context = [context.ref]; inline.inlineContext = []; }
-      var request = Object.assign(inline, { text: prompt, choice: model, effort: effort, forceLocal: inline.forceLocal || $('#hp-force-local').getAttribute('aria-pressed') === 'true' });
+      var request = Object.assign(routing(t), { text: prompt, choice: model, effort: effort });
       pending++; setPill();
       H.chat.reply(t, request, t.thread, function () { if (t === active) toBottom(t); setStatus(t); }).finally(function () { pending--; setPill(); setStatus(t); });
       return;
@@ -943,7 +949,9 @@
         el.input.focus();
       });
     });
+    /* sample mode only: live voice (41-voice.js) owns the mic and Ctrl */
     el.mic.addEventListener('click', function () {
+      if (H.live) return;
       var on = el.mic.getAttribute('aria-pressed') !== 'true';
       el.mic.setAttribute('aria-pressed', String(on));
       el.mic.setAttribute('aria-label', on ? 'Stop listening' : 'Talk to Helios');
@@ -957,7 +965,7 @@
     });
     /* hold Control in the chat to dictate, let go to stop */
     var micOn = function () { return el.mic.getAttribute('aria-pressed') === 'true'; };
-    H.holdCtrl(function () { return H.panel.isOpen() && H.inPanel() && !document.querySelector('dialog[open]'); },
+    H.holdCtrl(function () { return !H.live && H.panel.isOpen() && H.inPanel() && !document.querySelector('dialog[open]'); },
       function () { if (!micOn()) el.mic.click(); }, function () { if (micOn()) el.mic.click(); });
     el.ctx.addEventListener('click', function (e) { if (e.target.closest('.x')) { setCtx(null); el.input.focus(); } });
     el.threads.addEventListener('click', function (e) {
@@ -1049,6 +1057,27 @@
   function app() { return $('#app'); }
   var focusTimer = 0;
   H.panel = {
+    voiceTurn: function () {
+      var t = active;
+      if (!t) return;
+      var r = routing(t), reply;
+      return {
+        request: { chatId: t.chatId, choice: model, effort: effort, context: r.context, inlineContext: r.inlineContext, forceLocal: r.forceLocal || undefined },
+        receive: function (event, data) {
+          if (!tabs.includes(t)) return;
+          if (event === 'heard' && data.text) addMe(data.text, t);
+          if (event === 'meta') {
+            t.chatId = data.chatId;
+            if (t === active) H.emit('desktop-selection');
+          }
+          if (event === 'text') {
+            if (!reply) reply = add(entry(false) + '<p style="white-space:pre-wrap"></p></div>', t).querySelector('p');
+            reply.textContent += data.t;
+            if (t === active) toBottom(t);
+          }
+        }
+      };
+    },
     selection: function () { return active ? { chatId: active.chatId, projectRef: active.ctx && /^Projects\//.test(active.ctx.ref || '') ? active.ctx.ref : undefined } : {}; },
     isOpen: function () { var a = app(); return !!a && !a.classList.contains('panel-hidden'); },
     open: function (opts) {

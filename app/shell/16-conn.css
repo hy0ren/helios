@@ -23,10 +23,10 @@
   background:var(--display);border-bottom:1px solid var(--line);font-size:var(--t-sm);color:var(--ink-2)}
 .conn-banner[hidden]{display:none}
 .conn-banner[data-conn="unreachable"]{border-bottom-color:color-mix(in srgb,var(--stop) 40%,transparent)}
-.conn-banner[data-conn="offline"]{border-bottom-color:var(--ember-line)}
+.conn-banner[data-conn="offline"],.conn-banner[data-conn="restart"]{border-bottom-color:var(--ember-line)}
 .conn-banner b{font-weight:600;color:var(--ink);white-space:nowrap}
 .conn-banner[data-conn="unreachable"] b{color:var(--stop)}
-.conn-banner[data-conn="offline"] b{color:var(--ember-hi)}
+.conn-banner[data-conn="offline"] b,.conn-banner[data-conn="restart"] b{color:var(--ember-hi)}
 .conn-banner .cb-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .conn-banner .cb-act{display:flex;gap:4px;flex:none}
 

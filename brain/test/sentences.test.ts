@@ -1,0 +1,75 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { SentenceSplitter } from '../src/voice/sentences.ts';
+
+function split(text: string, size = 3) {
+  const splitter = new SentenceSplitter();
+  const result: string[] = [];
+  for (let i = 0; i < text.length; i += size) result.push(...splitter.push(text.slice(i, i + size)));
+  return [...result, ...splitter.flush()];
+}
+
+test('streams sentences without splitting names, times, decimals or abbreviations', () => {
+  assert.deepEqual(split('Hi. Dr. Reyes is at 10:00 in Lab 214. Ready?'), ['Hi.', 'Dr. Reyes is at 10:00 in Lab 214.', 'Ready?']);
+  for (let size = 1; size < 30; size++) {
+    assert.deepEqual(split('Dr. Reyes arrives at 9:41 a.m. with 3.81 liters, e.g. water. Ready?!', size),
+      ['Dr. Reyes arrives at 9:41 a.m. with 3.81 liters, e.g. water.', 'Ready?!']);
+  }
+});
+
+test('flush emits a trailing fragment once and permits reuse', () => {
+  const splitter = new SentenceSplitter();
+  assert.deepEqual(splitter.push('A trailing fragment'), []);
+  assert.deepEqual(splitter.flush(), ['A trailing fragment']);
+  assert.deepEqual(splitter.flush(), []);
+  assert.deepEqual(splitter.push('Hello. Next'), ['Hello.']);
+  assert.deepEqual(splitter.flush(), ['Next']);
+});
+
+test('markdown is safe across every chunk size', () => {
+  const text = '**See** [the guide](https://example.com/a_(b)).\n- First item\n2. Second item\n```js\nsecret(); https://private.example\n```\nDone.';
+  for (let size = 1; size <= text.length; size++) {
+    assert.deepEqual(split(text, size), ['See the guide.', 'First item.', 'Second item.', 'I put the code in the chat.', 'Done.']);
+  }
+});
+
+test('raw URLs and inline or unclosed code never become speech', () => {
+  for (let size = 1; size < 20; size++) {
+    assert.deepEqual(split('Visit https://secret.example/path now. Use `secret()` here.\n```js\nprivate', size),
+      ['Visit now.', 'Use here.', 'I put the code in the chat.']);
+  }
+});
+
+test('unclosed markdown and huge code or destinations stay bounded and private', () => {
+  assert.deepEqual(split('[guide](https://secret.example/' + 'x'.repeat(20000)), ['guide']);
+  assert.deepEqual(split('```\n' + 'x'.repeat(20000)), ['I put the code in the chat.']);
+});
+
+test('tilde fences and parenthesized ordered lists are transformed', () => {
+  assert.deepEqual(split('1) Item\n~~~js\nprivate()\n~~~\nDone.'), ['Item.', 'I put the code in the chat.', 'Done.']);
+});
+
+test('fence markers inside code strings cannot expose code', () => {
+  const text = '```js\nconst marker = "```";\nsecret();\n```\nDone.';
+  for (let size = 1; size < 20; size++) assert.deepEqual(split(text, size), ['I put the code in the chat.', 'Done.']);
+});
+
+test('Markdown autolinks never speak their destination', () => {
+  for (let size = 1; size < 20; size++) assert.deepEqual(split('Visit <https://secret.example/path> now.', size), ['Visit now.']);
+});
+
+test('empty fenced blocks preserve following prose', () => {
+  for (let size = 1; size < 15; size++) assert.deepEqual(split('```\n```\nDone.', size), ['I put the code in the chat.', 'Done.']);
+});
+
+test('long prose streams bounded fragments without losing words or splitting an abbreviation', () => {
+  const prose = 'word '.repeat(1637) + 'Dr. Reyes arrives at 9:41 a.m. with ' + 'more words '.repeat(500) + 'news.';
+  for (const size of [1, 17, prose.length]) {
+    const spoken = split(prose, size);
+    assert.ok(spoken.length > 1);
+    assert.ok(spoken.every(fragment => fragment.length <= 8192));
+    assert.ok(spoken.some(fragment => fragment.includes('Dr. Reyes')));
+    assert.equal(spoken.join(' '), prose);
+  }
+  assert.deepEqual(split('Before ' + 'x'.repeat(20000) + ' after.'), ['Before after.']);
+});

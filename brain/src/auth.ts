@@ -102,6 +102,11 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
     return m ? m[1] : null;
   }
 
+  function sessionActive(req: IncomingMessage): boolean {
+    const id = cookieId(req);
+    return !!id && (sessions.get(sha(id))?.expires ?? 0) > now();
+  }
+
   async function session(req: IncomingMessage): Promise<Session | null> {
     const id = cookieId(req);
     if (!id) return null;
@@ -302,7 +307,7 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
     throw new HttpError(404, 'Not found');
   }
 
-  return { checkOwner, checkOrigin, requireSession, requireStepUp, refreshCookie, route, pair };
+  return { checkOwner, checkOrigin, requireSession, sessionActive, requireStepUp, refreshCookie, route, pair };
 }
 
 export type Auth = Awaited<ReturnType<typeof createAuth>>;

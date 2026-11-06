@@ -32,6 +32,7 @@ PATH=/opt/homebrew/opt/node@24/bin:$PATH npm test                       # brain 
 python3 app/assemble.py --out app/dist/index.html                       # build the app
 bash app/check.sh app/dist/index.html '#/command/overview?mock=1'       # must print OK
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/live-source.mjs # live app against a real brain
+PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/voice-live.mjs # voice on a real brain, Chrome's fake mic, fake speech services
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/contracts-search-policy.mjs
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/agent-city.mjs
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/calendar.mjs

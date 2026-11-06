@@ -1,3 +1,6 @@
+import { MAX_AUDIO_BYTES, type Speech } from './voice/speech.ts';
+import type { VoiceTurn } from './voice/turn.ts';
+import { MAX_STUDIO_AUDIO_BYTES, type Studio, type StudioState } from './voice/studio.ts';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { chmod, lstat, readFile, realpath, stat, unlink } from 'node:fs/promises';
@@ -42,6 +45,10 @@ export interface Deps {
   teamRuns?: { start(o: { team: string; task: string; cwd: string }): Promise<{ jobId: string }>; delegate(c: any, a: unknown): Promise<Record<string, unknown>> };
   models?: Pick<ModelManager, 'status' | 'load' | 'unload' | 'close' | 'choices' | 'choose' | 'codexUsed' | 'add'>;
   chat?: ChatService;
+  speech?: Speech;
+  voice?: VoiceTurn;
+  codeDir?: string;
+  studio?: Studio;
   harness?: Harness;
   gcal?: Gcal;
   plaid?: { linkToken(): Promise<string>; exchange(publicToken: unknown): Promise<{ itemId: string }>; transactions(): object[] };
@@ -120,14 +127,24 @@ async function prepareSocket(path: string) {
 export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth; close(): Promise<void> }> {
   const { config, index } = deps;
   const hosts = new Set(config.hosts);
-  const clients = new Set<ServerResponse>();
-  const send = (type: string) => { for (const c of clients) c.write(`event: data\ndata: ${JSON.stringify({ type })}\n\n`); };
+  const clients = new Map<ServerResponse, IncomingMessage | null>();
+  const send = (type: string) => { for (const c of clients.keys()) c.write(`event: data\ndata: ${JSON.stringify({ type })}\n\n`); };
   index.onChange(send); // log events reach clients via Index.apply (wired in main.ts) -> onChange
-  const health = createHealth(deps.probe ?? realProbe, deps.version ?? '0.0.0');
+  const health = createHealth(deps.probe ?? realProbe, deps.version ?? '0.0.0', undefined, deps.codeDir);
   const root = resolve(deps.appDir);
   const realRoot = await realpath(root);
   const auth = await createAuth(config, deps.now, deps.setupCode);
   const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}) }) : undefined;
+
+  function broadcastVoice(state: StudioState, text: string) {
+    const event = `event: voice\ndata: ${JSON.stringify({ state, text })}\n\n`;
+    for (const [client, req] of clients) {
+      if (req && !auth.sessionActive(req)) {
+        clients.delete(client);
+        client.end();
+      } else client.write(event);
+    }
+  }
 
   async function serveStatic(path: string, res: ServerResponse) {
     let file: string, data: Buffer;
@@ -146,6 +163,24 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     let size = 0; const chunks: Buffer[] = [];
     for await (const chunk of req.iterator({ destroyOnReturn: false })) { size += chunk.length; if (size > limit) { req.resume(); throw new HttpError(413, 'Request too large'); } chunks.push(chunk); }
     try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'Invalid request'); }
+  }
+
+  async function voiceEvents(res: ServerResponse, events: (signal: AbortSignal) => AsyncIterable<{ event: string; data: unknown }>) {
+    const controller = new AbortController(); const abort = () => controller.abort();
+    res.on('close', abort);
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+    try {
+      for await (const event of events(controller.signal)) {
+        if (res.destroyed) break;
+        if (!res.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`)) {
+          await new Promise<void>(resolve => {
+            const finish = () => { res.removeListener('drain', finish); res.removeListener('close', finish); resolve(); };
+            res.once('drain', finish); res.once('close', finish);
+          });
+        }
+      }
+    } catch { if (!res.destroyed) res.write('event: error\ndata: {"message":"Voice unavailable"}\n\n'); }
+    finally { res.removeListener('close', abort); res.end(); }
   }
 
   // Single dispatch point for /api/* (behind the session guard below).
@@ -420,6 +455,64 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       try { await deps.knowledge.update(knowledgeUpdate[1]); send('knowledge'); return json(res, 200, await deps.knowledge.registry()); }
       catch { return json(res, 409, { error: 'Library update failed' }); }
     }
+    if (path === '/api/voice/settings') {
+      if (!deps.speech) return json(res, 503, { error: 'Speech unavailable' });
+      if (req.method === 'GET') return json(res, 200, await deps.speech.settings());
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      try {
+        const patch = await body(req, 4096);
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid settings');
+        return json(res, 200, await deps.speech.saveSettings(patch));
+      } catch { return json(res, 400, { error: 'Invalid voice settings' }); }
+    }
+    if (path === '/api/voice/turn') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.voice) return json(res, 503, { error: 'Voice unavailable' });
+      const audioType = /^audio\/(webm|mp4|mpeg|ogg|wav|x-wav)(;.*)?$/i;
+      let mime = req.headers['content-type'] ?? '';
+      const multipart = /^multipart\/form-data;/i.test(mime);
+      if (!multipart && !audioType.test(mime)) return json(res, 415, { error: 'Unsupported audio type' });
+      let input, audio;
+      try {
+        const params = new URL(req.url!, 'http://localhost').searchParams;
+        const request = { text: 'voice', choice: params.get('choice') ?? 'Auto', effort: params.get('effort') ?? 'Medium',
+          ...(params.has('chatId') ? { chatId: params.get('chatId') } : {}), ...(params.has('forceLocal') ? { forceLocal: JSON.parse(params.get('forceLocal')!) } : {}), context: params.has('context') ? JSON.parse(params.get('context')!) : [] };
+        const maxContext = 1024 * 1024;
+        const limit = MAX_AUDIO_BYTES + (multipart ? maxContext + 4096 : 0);
+        let size = 0; const chunks: Buffer[] = [];
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          size += chunk.length;
+          if (size > limit) { req.resume(); return json(res, 413, { error: 'Voice request too large' }); }
+          chunks.push(chunk);
+        }
+        audio = Buffer.concat(chunks);
+        let inlineContext: unknown;
+        if (multipart) {
+          // Page context can contain private text. Keep it in the authenticated body alongside the recording.
+          const form = await new Response(audio, { headers: { 'content-type': mime } }).formData();
+          const clip = form.get('audio'), context = form.get('inlineContext');
+          if ([...form.keys()].length !== 2 || !(clip instanceof File) || typeof context !== 'string') throw new Error('Invalid voice form');
+          if (!audioType.test(clip.type)) return json(res, 415, { error: 'Unsupported audio type' });
+          if (clip.size > MAX_AUDIO_BYTES || Buffer.byteLength(context) > maxContext) return json(res, 413, { error: 'Voice request too large' });
+          audio = Buffer.from(await clip.arrayBuffer());
+          mime = clip.type;
+          inlineContext = JSON.parse(context);
+        }
+        input = validateChatRequest({ ...request, inlineContext });
+      } catch { return json(res, 400, { error: 'Invalid voice request' }); }
+      return voiceEvents(res, signal => deps.voice!.stream(audio, mime, input, signal));
+    }
+    // A note's body read aloud (Briefings "Read it to me"): Vault.resolve keeps noteId inside the vault; no chat turn.
+    if (path === '/api/voice/read') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.voice) return json(res, 503, { error: 'Voice unavailable' });
+      const noteId = (await body(req, 4096) as any)?.noteId;
+      if (typeof noteId !== 'string' || !/\.md$/i.test(noteId)) return json(res, 400, { error: 'Invalid note' });
+      let note;
+      try { note = await deps.vault.read(noteId); }
+      catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? json(res, 404, { error: 'Note not found' }) : json(res, 400, { error: 'Invalid note' }); }
+      return voiceEvents(res, signal => deps.voice!.read(note.body, signal));
+    }
     if (path === '/api/chat') {
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.chat) return json(res, 503, { error: 'Chat unavailable' });
@@ -506,7 +599,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (req.method === 'HEAD') return res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }).end();
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       res.write(': ok\n\n');
-      clients.add(res);
+      clients.set(res, local ? null : req);
       const hb = setInterval(() => res.write(': hb\n\n'), deps.heartbeatMs ?? 15_000);
       req.on('close', () => { clearInterval(hb); clients.delete(res); });
       return;
@@ -583,8 +676,31 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         try { return json(res, 200, await fn(input)); }
         catch (e) { return json(res, 400, { error: /^Not a /.test((e as Error).message) ? (e as Error).message : 'Couldn’t read that payload' }); }
       }
+      // The Studio microphone listener carries its own Keychain token: it opens these two routes and nothing else,
+      // and no session or cookie ever opens them. Never over the socket; a browser Origin is refused.
+      if (path === '/api/voice/studio' || path === '/api/voice/listener-state') {
+        if (local || !deps.studio) return json(res, 404, { error: 'Not found' });
+        if (!await deps.studio.authorized(req)) return json(res, 401, { error: 'A valid listener token is required' });
+        if (req.headers.host !== `127.0.0.1:${req.socket.localPort}` || req.headers['tailscale-user-login'] !== undefined) return json(res, 403, { error: 'Studio listener requires loopback' });
+        if (req.headers.origin !== undefined) return json(res, 403, { error: 'Bad origin' });
+        if (path === '/api/voice/listener-state') return req.method === 'GET' ? json(res, 200, await deps.studio.state()) : json(res, 405, { error: 'Method not allowed' });
+        if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+        if (!/^audio\/(wav|x-wav)$/i.test(String(req.headers['content-type'] ?? ''))) return json(res, 415, { error: 'Unsupported audio type' });
+        if ((await deps.studio.state()).state === 'paused') return json(res, 409, { error: 'Wake word is paused' });
+        let size = 0; const chunks: Buffer[] = [];
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) { size += chunk.length; if (size > MAX_STUDIO_AUDIO_BYTES) { req.resume(); return json(res, 413, { error: 'Audio too large' }); } chunks.push(chunk); }
+        const controller = new AbortController(), abort = () => { if (!res.writableFinished) controller.abort(); };
+        res.on('close', abort);
+        if (res.destroyed) abort();
+        try {
+          const result = await deps.studio.turn(Buffer.concat(chunks), broadcastVoice, controller.signal);
+          if (result === 'busy') return json(res, 409, { error: 'A studio turn is already running' });
+          if (result === 'paused') return json(res, 409, { error: 'Wake word is paused' });
+          return json(res, 'error' in result ? 502 : 200, result);
+        } finally { res.removeListener('close', abort); }
+      }
       // An ingest token is not a session: anywhere else it is refused outright, before Origin or session checks.
-      if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens /api/ingest' });
+      if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens its own route' });
       // PATCH and DELETE exist only for Daniel's calendar, People, agent, cost-basis and model-choice edits, ingest-token revokes, under the same Origin check as POST.
       if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/(people|agents|holdings|projects)\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
@@ -628,6 +744,6 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   return {
     url: `http://127.0.0.1:${port}`,
     auth,
-    close: async () => { deps.google?.close(); for (const c of clients) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), deps.harness?.close()]); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
+    close: async () => { deps.voice?.close(); deps.google?.close(); for (const c of clients.keys()) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), deps.harness?.close()]); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
   };
 }

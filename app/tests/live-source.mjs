@@ -127,6 +127,12 @@ try {
   assert.match(pop, /Not connected yet/);
   await page.keyboard.press('Escape');
   await page.locator('.conn-pop').waitFor({ state: 'detached' });
+  // A brain older than its code on disk says so, and the banner clears once it's current.
+  assert.equal(await page.evaluate(() => Helios.conn.health.restartNeeded), false, 'unchanged code needs no restart');
+  await page.evaluate(() => Helios.emit('health', Object.assign(Helios.conn.health, { restartNeeded: true })));
+  await page.locator('#conn-banner', { hasText: 'Helios needs a restart' }).waitFor();
+  await page.evaluate(() => Helios.emit('health', Object.assign(Helios.conn.health, { restartNeeded: false })));
+  await page.locator('#conn-banner').waitFor({ state: 'hidden' });
 
   // An Obsidian edit reaches the open page without a reload.
   await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));

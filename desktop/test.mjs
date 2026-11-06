@@ -106,12 +106,43 @@ try {
   const forged = await page.evaluate(async id => (await fetch(`/api/approvals/${id}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'desktop' }, body: JSON.stringify({ decision: 'approve' }) })).status, asks[0].id);
   assert.equal(forged, 403, 'the proxy strips x-helios-* from the renderer');
   await app.evaluate(() => { globalThis.__heliosApproveDialog = 1; });
+  await page.evaluate(() => Helios.navigate('command', 'jobs'));
+  await page.locator('[data-act="approve-live"]').waitFor();
+  await page.evaluate(() => Helios.reviewSpokenApproval());
+  assert.equal((await pending()).length, 1, 'spoken approval still needs the native confirmation');
   assert.deepEqual(await page.evaluate(id => window.heliosDesktop.approve(id, 'approve'), asks[0].id), { ok: false, cancelled: true });
   assert.equal((await pending()).length, 1, 'Cancel in the dialog approves nothing');
   await app.evaluate(() => { globalThis.__heliosApproveDialog = 0; });
   assert.deepEqual(await page.evaluate(id => window.heliosDesktop.approve(id, 'approve'), asks[0].id), { ok: true });
   for (let i = 0; i < 100 && !(await page.evaluate(async () => (await (await fetch('/api/jobs')).json()).some(j => j.st === 'done'))); i++) await new Promise(r => setTimeout(r, 100));
   assert.ok(await page.evaluate(async () => (await (await fetch('/api/jobs')).json()).some(j => j.st === 'done')), 'the approved job finishes');
+  // Synthetic empty recordings exercise the real renderer and owner socket without accessing a microphone or speech service.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
+    window.AudioContext = class {
+      async resume() {}
+      createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+      createAnalyser() { return { fftSize: 512, getFloatTimeDomainData() {} }; }
+    };
+    window.MediaRecorder = class {
+      static isTypeSupported() { return true; }
+      mimeType = 'audio/webm';
+      state = 'inactive';
+      start() { this.state = 'recording'; }
+      stop() { this.state = 'inactive'; this.onstop?.(); }
+    };
+  });
+  for (const inline of [false, true]) {
+    await page.evaluate(context => context
+      ? Helios.panel.ask('', { title: 'Calendar', context: 'Fixture context', section: 'calendar' })
+      : Helios.panel.tabs.open('Raw voice fixture'), inline);
+    const received = page.waitForResponse(r => r.url().includes('/api/voice/turn?'));
+    await page.evaluate(async () => { await Helios.voice.start(); Helios.voice.finish(); });
+    const response = await received;
+    assert.match(response.request().headers()['content-type'], inline ? /^multipart\/form-data;.*boundary=/ : /^audio\/webm$/);
+    assert.equal(response.status(), 200);
+    await page.waitForFunction(() => Helios.voice.state === 'standing-by');
+  }
   // Add phone: the renderer can't mint a pairing link; main does after its native dialog (no tailnet here, so it says so).
   assert.equal(await page.evaluate(async () => (await fetch('/api/pair', { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'desktop' }, body: '{}' })).status), 403);
   await app.evaluate(() => { globalThis.__heliosPairDialog = 1; });

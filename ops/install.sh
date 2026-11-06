@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: install.sh            render plists into ~/Library/LaunchAgents and load them
 #        install.sh --print DIR  render plists into DIR only (no system changes)
+#        install.sh --print-voice DIR  render the optional voice service plists only
 #        install.sh --mcp DIR    copy the agents' Helios MCP server into DIR only
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -13,6 +14,9 @@ render() { # $1 label, $2 outdir
   env="<key>PATH</key><string>$(xml "/opt/homebrew/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")</string>"
   if [ -n "${HELIOS_VAULT:-}" ]; then
     env="$env<key>HELIOS_VAULT</key><string>$(xml "$HELIOS_VAULT")</string>"
+  fi
+  if [ "$1" = com.helios.brain ] && [ "${HELIOS_STUDIO_LISTENER:-}" = 1 ]; then
+    env="$env<key>HELIOS_STUDIO_LISTENER</key><string>1</string>"
   fi
   # Phone access: the brain answers only to this tailnet name and only for this Tailscale login.
   if [ -n "${HELIOS_TS_HOST:-}" ]; then
@@ -34,10 +38,12 @@ mcp() { # $1 dir
 
 if [ "${1:-}" = --mcp ]; then mcp "${2:?--mcp needs a directory}"; exit 0; fi
 
-if [ "${1:-}" = --print ]; then
-  d=${2:?--print needs a directory}
+if [ "${1:-}" = --print ] || [ "${1:-}" = --print-voice ]; then
+  d=${2:?print mode needs a directory}
   mkdir -p "$d"
-  for l in com.helios.brain com.helios.backup; do render "$l" "$d"; cat "$d/$l.plist"; done
+  labels=(com.helios.brain com.helios.backup)
+  if [ "$1" = --print-voice ]; then labels=(com.helios.whisper com.helios.tts com.helios.listener); fi
+  for l in "${labels[@]}"; do render "$l" "$d"; cat "$d/$l.plist"; done
   exit 0
 fi
 

@@ -219,10 +219,10 @@
             `<div class="ov-sys"><div class="ov-word"><span class="dot"></span><span class="ov-state-t">Standing by</span></div>` +
               `</div>` +
             `<div class="ov-meter"><canvas class="ov-bars" aria-hidden="true"></canvas>` +
-              `<div class="ov-anno"><span>Mic input<b class="num ov-level">−48 dB</b></span><span>Wake word<b class="num">${H.live ? 'Off' : 'On'}</b></span></div></div>` +
-            `<div class="ov-caption" aria-live="polite"><div class="ov-who">Helios</div><p class="ov-cap dim">${H.live ? 'Ask me anything. I’m listening in the chat panel.' : 'I’ll nudge you at 9:57 to head over to Lab 214.'}</p></div>` +
+              `<div class="ov-anno"><span>Mic input<b class="num ov-level">−48 dB</b></span><span>Wake word<b class="num ov-wake">${H.live ? 'Off' : 'On'}</b></span></div></div>` +
+            `<div class="ov-caption" aria-live="polite"><div class="ov-who">Helios</div><p class="ov-cap dim">${H.live ? 'Click or hold Ctrl to talk to Helios.' : 'I’ll nudge you at 9:57 to head over to Lab 214.'}</p></div>` +
             `<div class="ov-talk"><button type="button" class="ov-mic" aria-pressed="false" aria-label="Start talking to Helios">${ic('mic')}</button>` +
-              `<div class="ov-hint">${H.live ? 'Click or hold <kbd>Ctrl</kbd> to open the chat' : 'Click or hold <kbd>Ctrl</kbd>, or say <b>“Helios”</b>'}</div></div>` +
+              `${H.live ? '<button type="button" class="btn sm" data-voice-wake aria-pressed="false">Wake word off</button>' : ''}<div class="ov-hint">${H.live ? 'Click or hold <kbd>Ctrl</kbd> to talk to Helios' : 'Click or hold <kbd>Ctrl</kbd> to talk to Helios'}</div></div>` +
           `</section>` +
           `<div class="ov-col ov-right">${H.live ? liveRight() : ovRight()}</div>` +
         `</div>`;
@@ -233,7 +233,7 @@
         hint = $('.ov-hint'), stateT = $('.ov-state-t'), level = $('.ov-level'), orbC = $('.ov-orb'), con = $('.ov-console');
       const circles = el.querySelectorAll('.ov-rings circle'), ros = [...el.querySelectorAll('.ov-ro')];
       const WORD = { idle: 'Standing by', listen: 'Listening', speak: 'Speaking', think: 'Working on it' };
-      const curSt = () => voice !== 'idle' ? voice : (H.orb.state === 'listening' ? 'listen' : H.orb.state === 'talking' ? 'speak' : 'idle');
+      const curSt = () => H.voice && H.voice.displayState() !== 'standing-by' ? ({ listening: 'listen', thinking: 'think', speaking: 'speak', blocked: 'idle' }[H.voice.displayState()] || 'idle') : voice !== 'idle' ? voice : (H.orb.state === 'listening' ? 'listen' : H.orb.state === 'talking' ? 'speak' : 'idle');
       const big = H.makeOrb(orbC, $('.ov-bars'), { count: 2600 });
       const rtx = ring.getContext('2d');
       /* ring colours from tokens; a theme change mounts the page again */
@@ -274,7 +274,7 @@
         rtx.fillStyle = st === 'idle' ? RC.idle : `rgb(${hot})`;
         rtx.beginPath(); rtx.moveTo(cx, cy - Rr + 5); rtx.lineTo(cx - 5, cy - Rr - 4); rtx.lineTo(cx + 5, cy - Rr - 4); rtx.fill();
         if (++frame % 6 === 0 || reduced) {
-          level.textContent = '−' + Math.round(48 - Math.min(1, amp) * 40) + ' dB';
+          level.textContent = H.live ? Math.round(20 * Math.log10(Math.max(1e-3, H.voice.micLevel()))) + ' dB' : '−' + Math.round(48 - Math.min(1, amp) * 40) + ' dB';
         }
       }
       if (!reduced) (function f() { if (!alive) return; drawRing(); raf = requestAnimationFrame(f); })();
@@ -306,7 +306,7 @@
         listening = false; H.orb.listen(false); clearTimeout(typer);
         const sc = script(); n++; S.scriptN = n;
         mic.setAttribute('aria-pressed', 'false'); mic.setAttribute('aria-label', 'Start talking to Helios');
-        hint.innerHTML = 'Click or hold <kbd>Ctrl</kbd>, or say <b>“Helios”</b>';
+        hint.innerHTML = 'Click or hold <kbd>Ctrl</kbd> to talk to Helios';
         cap.textContent = sc.heard; logMe(sc.heard); setState('think', 'Working on it');
         later(() => {
           if (!alive) return;
@@ -319,13 +319,11 @@
           });
         }, 700);
       }
-      /* live: no voice yet (Phase 7); the mic and Ctrl open the chat panel instead of the prototype's scripted exchange */
-      if (H.live) mic.addEventListener('click', () => H.panel.open({ focus: true }));
-      else { mic.addEventListener('click', () => (listening ? stop() : start())); iv2 = setInterval(() => tickBoards(el), 4000); }
-
+      /* sample mode: the prototype's scripted exchange; live voice (41-voice.js) owns the mic and Ctrl */
+      if (H.live) { H.voice.paint(); H.voice.syncWake(); }
+      if (!H.live) { mic.addEventListener('click', () => (listening ? stop() : start())); iv2 = setInterval(() => tickBoards(el), 4000); }
       const blocked = () => document.querySelector('#layer .menu, dialog[open]');
-      const offKey = H.live ? H.holdCtrl(() => !blocked() && !H.inPanel(), () => H.panel.open({ focus: true }), () => {}) : H.holdCtrl(() => !blocked() && !H.inPanel(), start, stop);   /* the chat panel owns Ctrl while you're in it */
-
+      const offKey = H.live ? () => {} : H.holdCtrl(() => !blocked() && !H.inPanel(), start, stop);   /* the chat panel owns Ctrl while you're in it */
       el.addEventListener('click', (e) => {
         const b = e.target.closest('[data-act]');
         if (!b) return;
@@ -389,6 +387,24 @@
     } catch (e) { H.toast(e && e.name === 'NotAllowedError' ? 'The passkey check was cancelled. Nothing was approved.' : (e && e.message) || 'Couldn’t send your answer'); }
     refreshAsks();
   }
+  H.reviewSpokenApproval = () => {
+    const visible = [...document.querySelectorAll('[data-act="approve-live"]')].filter(b => b.getClientRects().length);
+    if (visible.length > 1) { H.navigate('command', 'jobs'); H.toast('Choose the request you want to approve.'); return; }
+    const ask = visible.length === 1 && (S.asks || []).find(p => p.id === visible[0].dataset.id);
+    if (!ask || document.querySelector('dialog[open]')) return;
+    if (window.heliosDesktop?.approve) return decide(ask.id, 'approve', false);
+    H.openDialog({
+      title: 'Review approval',
+      text: esc(`${ask.by} asks to ${VERB[ask.action] || ask.action}`),
+      fields: `<p>${esc(ask.detail)}</p>`, submit: 'Continue with passkey',
+      init: dialog => dialog.querySelector('[data-cancel]').focus(),
+      onSubmit() {
+        if (!(S.asks || []).some(p => p.id === ask.id && p.action === ask.action && p.detail === ask.detail)) return 'This request is no longer pending.';
+        void decide(ask.id, 'approve', false);
+        return true;
+      }
+    });
+  };
   function liveJobs() {
     const f = S.jobFilter || (S.jobFilter = { tool: 'all', status: 'all' });
     const all = JOBS.slice().sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))), asks = S.asks || [];
@@ -912,6 +928,27 @@
         if (!S.inChat) { S.inChat = true; if (H.panel.isOpen()) { S.chatHidPanel = true; H.panel.close({ instant: true }); } }
         const scroll = () => { if (H.current.section !== 'chats' || H.current.page !== id) return; const s = document.getElementById('main-scroll'); if (s) s.scrollTop = s.scrollHeight; };
         requestAnimationFrame(scroll);
+        if (live && H.voice) H.voice.bind(el.querySelector('[data-cx="mic"]'), () => {
+          let reply;
+          const append = (role, text) => {
+            const node = document.createElement('div'); node.className = 'entry ' + role;
+            const p = document.createElement('p'); p.style.whiteSpace = 'pre-wrap'; p.textContent = text;
+            node.appendChild(p); live.nodes.push(node);
+            if (H.current.section === 'chats' && H.current.page === id) document.querySelector('.cx-new')?.appendChild(node);
+            return p;
+          };
+          return {
+            request: { chatId: id, choice: S.cxModel || 'Auto', effort: S.cxEffort || 'Medium', forceLocal: S.cxLocal || undefined, context: live.contextNote ? [live.contextNote.ref] : [] },
+            receive(event, data) {
+              if (event === 'heard' && data.text) append('me', data.text);
+              if (event === 'text') {
+                if (!reply) reply = append('ai', '');
+                reply.textContent += data.t;
+              }
+              scroll();
+            }
+          };
+        });
         function send() {
           const text = ta.value.trim();
           if (!text) { ta.focus(); return; }
@@ -955,7 +992,7 @@
             else H.popMenu && H.popMenu(b, (act === 'model' ? H.MODELS : CX_EFFORTS).map(([label, sub]) => ({ label, sub, checked: label === cur })), it => set(it.label));
           }
           else if (act === 'attach') H.popMenu && H.popMenu(b, [{ label: 'This chat: ' + c.title, sub: 'The whole transcript', icon: 'note' }, { label: 'A file', sub: 'From the Mac Studio', icon: 'attach' }], () => ta.focus());
-          else if (act === 'mic') {
+          else if (act === 'mic' && !H.live) {
             const on = b.getAttribute('aria-pressed') !== 'true';
             b.setAttribute('aria-pressed', String(on)); H.orb.listen(on);
             if (!on && !ta.value.trim()) ta.value = id === 'chat-tri' ? 'Can I swim the day after a long run?' : id === 'chat-print' ? 'Use the Bear Lake print in the hero instead' : 'Which of these pays the most?';

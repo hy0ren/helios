@@ -15,7 +15,7 @@ import { COLLECTIONS } from './collections.ts';
 
 export interface ChatRequest {
   chatId?: string; text: string; choice: RouteRequest['choice']; effort: 'Low' | 'Medium' | 'High';
-  context: string[]; forceLocal?: boolean; inlineContext?: { text: string; section: string; sensitivity?: Sensitivity }[];
+  context: string[]; via?: 'voice'; forceLocal?: boolean; inlineContext?: { text: string; section: string; sensitivity?: Sensitivity }[];
 }
 export interface ChatEvent { event: 'meta' | 'text' | 'done' | 'error'; data: Record<string, unknown> }
 export interface ChatSource { lib: string; t: string; ref: string; s?: string }
@@ -41,6 +41,7 @@ export function validateChatRequest(value: unknown): ChatRequest {
     || !['Auto', 'Claude', 'Codex', 'Local general', 'Local coder'].includes(r.choice) || !['Low', 'Medium', 'High'].includes(r.effort)
     || !Array.isArray(r.context) || r.context.length > 50 || r.context.some(p => typeof p !== 'string' || !p.endsWith('.md') || p.includes('\\') || p.startsWith('/') || p.split('/').some(x => !x || x === '.' || x === '..'))
     || (r.chatId !== undefined && (typeof r.chatId !== 'string' || !/^chat-[0-9a-f-]{36}$/.test(r.chatId)))
+    || (r.via !== undefined && r.via !== 'voice')
     || (r.forceLocal !== undefined && typeof r.forceLocal !== 'boolean')
     || (r.inlineContext !== undefined && (!Array.isArray(r.inlineContext) || r.inlineContext.length > 50 || r.inlineContext.some(c => !c || typeof c.text !== 'string' || c.text.length > 200_000 || typeof c.section !== 'string' || !c.section || (c.sensitivity !== undefined && !['cloud', 'summary', 'local'].includes(c.sensitivity)))))) throw new Error('Invalid chat request');
   return r;
@@ -90,7 +91,7 @@ export function createChatService(deps: Dependencies) {
       const at = new Date().toISOString();
       const title = typeof note?.fm.title === 'string' ? note.fm.title : fallbackTitle(req.text);
       const path = note?.path ?? `Chats/${at.slice(0, 10)}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50) || 'chat'}-${id.slice(5)}.md`;
-      body = (note?.body ?? '') + block('Daniel', at, req.text);
+      body = (note?.body ?? '') + block('Daniel', at, req.text, req.via);
       note = await deps.vault.write(path, { ...note?.fm, id, type: 'chat', title, sensitivity: level, source: { kind: 'user', ref: id } }, body);
       turnSaved = true;
       deps.index.upsert('chats', COLLECTIONS.chats.toRecord(note), note);
@@ -132,7 +133,7 @@ export function createChatService(deps: Dependencies) {
           let stamp = Date.now();
           while (turns.some((turn: any) => turn?.at === new Date(stamp).toISOString())) stamp++;
           const at = new Date(stamp).toISOString();
-          const saved = await deps.vault.write(note.path, { ...note.fm, sessions, turns: [...turns, { at, target, reason, sources }] }, body + block('Helios', at, reply, target) + (success ? '' : '> Reply interrupted\n'));
+          const saved = await deps.vault.write(note.path, { ...note.fm, sessions, turns: [...turns, { at, target, reason, sources, ...(req.via ? { via: req.via } : {}) }] }, body + block('Helios', at, reply, target) + (success ? '' : '> Reply interrupted\n'));
           deps.index.upsert('chats', COLLECTIONS.chats.toRecord(saved), saved);
         }
       } finally { signal.removeEventListener('abort', abort); active.delete(id); pending.delete(finished); release(); }

@@ -1,0 +1,8 @@
+mlx-audio==0.6.4
+
+# Kokoro English phonemization (required by the chosen TTS model).
+misaki[en]==0.9.4
+
+# Studio microphone listener and speaker (listener.py, play.py). The listener uses openWakeWord's own Silero VAD.
+openwakeword==0.6.0
+sounddevice==0.5.3

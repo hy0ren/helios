@@ -133,8 +133,10 @@ else {
     }
     // The all-workspace companion can transform the process into a menu-bar-only app.
     showDock();
-    // Audio input is restricted to the companion's top-level page. No camera or screen permission via Chromium.
-    const mic = (wc, url) => companion && wc === companion.window.webContents && url === ORIGIN + '/__companion/index.html';
+    // Only Helios's main-window and companion documents may use audio input.
+    const mic = (wc, url) => typeof url === 'string' && (
+      (win && !win.isDestroyed() && wc === win.webContents && url.split('#')[0] === BASE) ||
+      (companion && !companion.window.isDestroyed() && wc === companion.window.webContents && url === ORIGIN + '/__companion/index.html'));
     session.defaultSession.setPermissionRequestHandler((wc, perm, cb, d) => cb(
       (ALLOWED.has(perm) && isBrain(d.requestingUrl)) ||
       (perm === 'media' && d.isMainFrame && mic(wc, d.requestingUrl) && d.mediaTypes?.length === 1 && d.mediaTypes[0] === 'audio')));

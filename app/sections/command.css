@@ -73,6 +73,7 @@
 .sec-command .ov-talk{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:8px}
 .sec-command .ov-mic{position:relative;display:grid;place-items:center;width:52px;height:52px;border-radius:50%;border:1.5px solid var(--ember);color:var(--ember);background:color-mix(in srgb,var(--ember) 6%,transparent);cursor:pointer}
 .sec-command .ov-mic .ic{width:22px;height:22px;stroke-width:1.6}
+.ov-mic, #hp-mic, [data-cx="mic"]{touch-action:none;-webkit-touch-callout:none}
 .sec-command .ov-mic:hover{background:var(--ember-wash)}
 .sec-command .ov-mic:focus-visible{border-radius:50%;outline-offset:3px}
 .sec-command .ov-mic[aria-pressed="true"]{background:var(--arc);border-color:var(--arc);color:var(--arc-ink)}
