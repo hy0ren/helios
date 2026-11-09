@@ -1,5 +1,5 @@
 // Native menus send a fixed command to the main app; editing and window roles stay native.
-export function installMenu({ Menu, getMain, showMain, getCompanion, platform = process.platform }) {
+export function installMenu({ Menu, getMain, showMain, getCompanion, restartActions = [], platform = process.platform }) {
   const commands = [];
   function ready() {
     const window = getMain();
@@ -17,6 +17,7 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, platform = 
       { role: 'about', label: 'About Helios' }, { type: 'separator' },
       action('settings', 'Settings…', 'CmdOrCtrl+,'),
       { id: 'ask-helios', label: 'Ask Helios', click: () => getCompanion()?.open(false, true) },
+      { type: 'separator' }, ...restartActions,
       ...(platform === 'darwin' ? [{ type: 'separator' }, { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }] : []),
       { type: 'separator' }, { role: 'quit', label: 'Quit Helios' },
     ] },

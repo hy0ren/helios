@@ -211,3 +211,10 @@
 .sec-pillars.view-romantic .pp-gift .row-trail{font-size:var(--t-md);color:var(--ink);padding-top:1px}
 .sec-pillars.view-romantic .pp-mems .mfd-foot .btn{margin-left:-10px}
 .sec-pillars.view-romantic .pp-idea .s,.sec-pillars.view-romantic .pp-mem .s,.sec-pillars.view-romantic .pp-kv dd{text-wrap:pretty}
+
+@container main (max-width:560px){
+  .sec-pillars.view-romantic .pp-r-ev .lab{white-space:normal;max-width:62px}
+  /* the last label drops a row: on a phone the dates sit too close to share one */
+  .sec-pillars.view-romantic .pp-r-ev.end .lab{max-width:none;white-space:nowrap;position:relative;top:44px}
+  .sec-pillars.view-romantic .pp-ribbon{margin-bottom:40px}
+}

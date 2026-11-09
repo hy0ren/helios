@@ -2,7 +2,7 @@
 /* Electron window against a real brain on a temp vault.
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/test.mjs */
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
@@ -45,7 +45,7 @@ Private fixture notes.
 `);
 const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const origin = 'helios://app', socket = join(work, 'b.sock'); // short path: macOS caps socket paths at 104 bytes
-let brain, app;
+let brain, app, replacement;
 let foreignHits = 0;
 const foreignServer = createHttpServer((_req, res) => { foreignHits++; res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>Foreign fixture</title>'); });
 await new Promise(ok => foreignServer.listen(0, '127.0.0.1', ok));
@@ -82,6 +82,8 @@ try {
   // Native menu actions cross the preload bridge once and use the existing app controls.
   await page.waitForFunction(() => Helios.current.section && !Helios.booting);
   assert.deepEqual(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(item => item.label)), ['Helios', 'File', 'Edit', 'View', 'Window']);
+  assert.deepEqual(await app.evaluate(({ Menu }) => ['restart-brain', 'restart-helios'].map(id => Menu.getApplicationMenu().getMenuItemById(id).label)), ['Restart brain', 'Restart Helios']);
+  assert.equal(await page.evaluate(async () => (await fetch('/api/restart', { method: 'POST', headers: { 'x-helios-control': 'restart' } })).status), 403, 'a renderer cannot forge the native restart marker');
   const chatCount = await page.evaluate(() => Helios.panel.tabs.list().length);
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('new-chat').click());
   await page.waitForFunction(n => Helios.panel.tabs.list().length === n + 1, chatCount);
@@ -267,10 +269,39 @@ try {
   const [w, h] = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
   assert.deepEqual([w, h], [1440, 900]);
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.lights')).visibility), 'hidden');
-  console.log('desktop ok');
+  // The native menu restarts a real brain and reloads the same page after reconnection.
+  const beforeRestart = await page.evaluate(async () => (await (await fetch('/api/health')).json()).brainStartedAt);
+  const previousURL = page.url();
+  await page.evaluate(() => { window.__beforeNativeRestart = true; });
+  await app.evaluate(async ({ Menu, dialog }) => {
+    dialog.showErrorBox = (title, message) => { globalThis.__restartError = { title, message }; };
+    const item = Menu.getApplicationMenu().getMenuItemById('restart-brain');
+    await item.click(item);
+  });
+  await page.waitForFunction(() => !window.__beforeNativeRestart, undefined, { timeout: 60000 }).catch(async error => {
+    console.error('Native restart state:', await app.evaluate(({ Menu, BrowserWindow }) => ({ error: globalThis.__restartError, label: Menu.getApplicationMenu().getMenuItemById('restart-brain').label, windows: BrowserWindow.getAllWindows().map(w => ({ id: w.id, url: w.webContents.getURL(), destroyed: w.isDestroyed() })) })));
+    throw error;
+  });
+  await page.waitForFunction(() => window.Helios?.current?.section && !Helios.booting);
+  assert.equal(page.url(), previousURL);
+  assert.notEqual(await page.evaluate(async () => (await (await fetch('/api/health')).json()).brainStartedAt), beforeRestart);
+  replacement = Number(execFileSync('/usr/sbin/lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim());
+  assert(Number.isInteger(replacement) && replacement > 1 && replacement !== brain.pid);
+  assert.equal(brain.exitCode, 0);
+  console.log('desktop ok, including native brain restart and reconnection');
 } finally {
   await app?.close().catch(() => {});
   if (brain && brain.exitCode === null) await new Promise(ok => { brain.once('exit', ok); brain.kill('SIGTERM'); });
+  if (!replacement && brain?.exitCode === 0) {
+    try { replacement = Number(execFileSync('/usr/sbin/lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim()); } catch {}
+  }
+  if (Number.isInteger(replacement) && replacement > 1 && replacement !== brain?.pid) {
+    try { process.kill(replacement, 'SIGTERM'); } catch {}
+    for (let i = 0; i < 100; i++) {
+      try { process.kill(replacement, 0); } catch { break; }
+      await new Promise(ok => setTimeout(ok, 50));
+    }
+  }
   await new Promise(ok => foreignServer.close(ok));
   await rm(work, { recursive: true, force: true });
 }

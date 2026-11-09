@@ -46,6 +46,7 @@ import { createAgentApi } from './agent-api.ts';
 interface OAuthFlow { connect(): Promise<string>; callback(params: URLSearchParams): Promise<void> }
 export interface Deps {
   config: Config; vault: Vault; log: EventLog; index: Index;
+  restart?: () => void;
   policy: ReturnType<typeof createPolicy>; appDir: string;
   teamRuns?: { start(o: { team: string; task: string; cwd: string }): Promise<{ jobId: string }>; delegate(c: any, a: unknown): Promise<Record<string, unknown>> };
   models?: Pick<ModelManager, 'status' | 'load' | 'unload' | 'close' | 'choices' | 'choose' | 'codexUsed' | 'add'>;
@@ -64,6 +65,11 @@ export interface Deps {
   knowledge?: Pick<Knowledge, 'registry' | 'search' | 'update'>;
   romantic?: { view(personId?: string): Promise<object> };
   finance?: { view(): Promise<object> };
+  live?: { view(id: string, range: 'day' | '5d' | '1mo' | '90d' | '1y' | '5y'): Promise<object | null> };
+  research?: { search(q: string): Promise<object>; board(id: string): Promise<object | null>; pulse(): Promise<object>; consensus(): Promise<object>; profile(symbol: string): Promise<object | null> };
+  marketMood?: { sentiment(): Promise<object>; heatmap(): Promise<object> };
+  markets?: { view(): object; refresh(): Promise<void>; setKeys(keys: { fred?: unknown; eia?: unknown }): Promise<void> };
+  weather?: { view(): Promise<object>; cities(): Promise<object>; setup(input: { key?: unknown; city?: unknown }): Promise<object> };
   wellness?: { view(): Promise<object>; check(body: unknown): Promise<object | 'invalid'>; mood(body: unknown): Promise<object | 'invalid'> };
   strava?: OAuthFlow; etsy?: OAuthFlow;
   projects?: { create(body: unknown): Promise<{ project: object } | { error: string; status: number }>; patch(id: string, body: unknown): Promise<object | null | 'invalid' | 'taken'>; trash(id: string): Promise<string[] | null> };
@@ -181,6 +187,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const usage = createUsage();
   const touched = (paths: string[]) => Promise.all([...new Set(paths)].map(p => syncNote(deps.vault, index, p)));
   async function api(path: string, req: IncomingMessage, res: ServerResponse, local = false) {
+    if (path === '/api/restart') {
+      if (!local || req.headers['x-helios-control'] !== 'restart') return json(res, 403, { error: 'Use the native Helios restart menu' });
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.restart) return json(res, 503, { error: 'Restart unavailable' });
+      res.once('finish', () => setImmediate(() => deps.restart?.()));
+      return json(res, 202, { ok: true });
+    }
     if (path === '/api/google/connect') {
       res.setHeader('cache-control', 'no-store');
       res.setHeader('referrer-policy', 'no-referrer');
@@ -710,6 +723,48 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     }
     if (path === '/api/health') return json(res, 200, await health());
     if (path === '/api/wellness' && req.method === 'GET') return deps.wellness ? json(res, 200, await deps.wellness.view()) : json(res, 503, { error: 'Wellness unavailable' });
+    if (path === '/api/weather' || path === '/api/weather/cities' || path === '/api/weather/setup') {
+      if (!deps.weather) return json(res, 503, { error: 'Weather unavailable' });
+      if (path !== '/api/weather/setup') return req.method === 'GET' ? json(res, 200, await (path === '/api/weather' ? deps.weather.view() : deps.weather.cities())) : json(res, 405, { error: 'Method not allowed' });
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      const input = await body(req, 4 * 1024) as { key?: unknown; city?: unknown } | null;
+      return json(res, 200, await deps.weather.setup(input ?? {}).catch(e => { throw new HttpError(400, /OpenWeather|Enter a city/.test(e.message) ? e.message : 'Could not save weather'); }));
+    }
+    if (path === '/api/markets/sentiment' || path === '/api/markets/heatmap') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.marketMood) return json(res, 503, { error: 'Market sentiment and heat map are off' });
+      return json(res, 200, await (path.endsWith('/sentiment') ? deps.marketMood.sentiment() : deps.marketMood.heatmap()));
+    }
+    if (path === '/api/markets/live') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.live) return json(res, 503, { error: 'Live prices are off' });
+      const params = new URL(req.url!, 'http://x').searchParams, view = await deps.live.view(params.get('id') ?? '', (['5d', '1mo', '90d', '1y', '5y'] as const).find(r => r === params.get('range')) ?? 'day');
+      return view ? json(res, 200, view) : json(res, 404, { error: 'Unknown market' });
+    }
+    if (/^\/api\/markets\/(search|board|pulse|consensus|profile)$/.test(path)) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.research) return json(res, 503, { error: 'Market research is off' });
+      const params = new URL(req.url!, 'http://x').searchParams, what = path.split('/').pop();
+      try {
+        if (what === 'profile') {
+          const symbol = params.get('symbol') ?? ''; if (!/^[A-Z0-9^][A-Z0-9^=.\-]{0,19}$/.test(symbol)) return json(res, 400, { error: 'Not a valid symbol' });
+          const view = await deps.research.profile(symbol); return view ? json(res, 200, view) : json(res, 404, { error: 'Could not find that symbol' });
+        }
+        if (what === 'board') { const view = await deps.research.board(params.get('section') ?? ''); return view ? json(res, 200, view) : json(res, 404, { error: 'Unknown section' }); }
+        return json(res, 200, await (what === 'search' ? deps.research.search(params.get('q') ?? '') : what === 'pulse' ? deps.research.pulse() : deps.research.consensus()));
+      } catch { return json(res, 503, { error: 'Market data is unavailable right now' }); }
+    }
+    if (path === '/api/markets' || path === '/api/markets/refresh' || path === '/api/markets/keys') {
+      if (!deps.markets) return json(res, 503, { error: 'Markets unavailable' });
+      if (path === '/api/markets') return req.method === 'GET' ? json(res, 200, deps.markets.view()) : json(res, 405, { error: 'Method not allowed' });
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (path === '/api/markets/keys') {
+        const input = await body(req, 4 * 1024) as { fred?: unknown; eia?: unknown } | null;
+        await deps.markets.setKeys(input ?? {}).catch(e => { throw new HttpError(400, /look like/.test(e.message) ? e.message : 'Could not save the key'); });
+      }
+      await deps.markets.refresh();
+      return json(res, 200, deps.markets.view());
+    }
     if (path === '/api/finance' && req.method === 'GET') return deps.finance ? json(res, 200, await deps.finance.view()) : json(res, 503, { error: 'Finance unavailable' });
     if (path === '/api/professional' && req.method === 'GET') return deps.professional ? json(res, 200, await deps.professional.view()) : json(res, 503, { error: 'Professional unavailable' });
     if (path === '/api/romantic' && req.method === 'GET') return deps.romantic ? json(res, 200, await deps.romantic.view(new URL(req.url!, 'http://x').searchParams.get('person') ?? undefined)) : json(res, 503, { error: 'Romantic unavailable' });

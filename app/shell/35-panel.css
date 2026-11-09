@@ -1,23 +1,24 @@
 /* Chat composer shared by the panel and the full conversation. */
 
 .composer.chat-compose{border:0;border-radius:0;background:none}
-.chat-compose .comp-input{display:flex;align-items:center;gap:4px;padding:6px 8px;min-width:0;border:1px solid var(--line-2);border-radius:22px;background:var(--raised);transition:border-color .15s}
+.chat-compose .comp-input{display:flex;align-items:flex-end;gap:2px;padding:3px 5px;min-width:0;border:1px solid var(--line-2);border-radius:12px;background:var(--raised);transition:border-color .15s}
 .chat-compose .comp-input:focus-within,.chat-compose.listening .comp-input{border-color:var(--arc)}
 .chat-compose.thinking .comp-input{border-color:var(--arc)}
-.chat-compose textarea{flex:1;min-width:0;width:0;min-height:42px;padding:11px 4px;font-size:var(--t-lg);line-height:20px}
-.chat-compose .round-btn{width:32px;height:36px;border-radius:12px;color:var(--ink)}
-.chat-compose .round-btn .ic{width:22px;height:22px}
+.chat-compose textarea{flex:1;min-width:0;width:0;min-height:32px;padding:6px 4px;font-size:var(--t-md);line-height:20px}
+.chat-compose .round-btn{width:30px;height:32px;border-radius:var(--r-ctl);color:var(--ink-2)}
+.chat-compose .round-btn:hover{color:var(--ink)}
+.chat-compose .round-btn .ic{width:18px;height:18px}
 .chat-compose .round-btn.send{background:none;border:0}
 .chat-compose .round-btn.send:hover{background:var(--hover);color:var(--ember)}
 .chat-compose .round-btn:disabled{opacity:.4;cursor:default}
 .comp-stop-mark{width:12px;height:12px;border-radius:3px;background:currentColor}
-.chat-compose .comp-foot{padding:8px 4px 0;gap:4px}
-.chat-compose .comp-chip{height:28px;padding:0 7px;font-size:var(--t-md)}
+.chat-compose .comp-foot{padding:4px 2px 0;gap:4px}
+.chat-compose .comp-chip{height:24px;padding:0 6px;font-size:var(--t-sm)}
 .chat-compose .comp-chip.eff{color:var(--ink-3)}
 .chat-compose #hp-ctx,.chat-compose #cx-ctx{padding:0 6px 8px}
 .chat-compose #cx-ctx:empty{display:none}
 .chat-compose+.hp-hint,.cx-dock .cx-hint{font-size:var(--t-xs);color:var(--ink-3)}
-@media (max-width:639px){.chat-compose .round-btn{width:36px;height:40px}.chat-compose .comp-chip{min-height:36px}}
+@media (max-width:639px){.chat-compose .round-btn{width:36px;height:40px}.chat-compose .comp-chip{min-height:36px}.chat-compose textarea{min-height:40px;padding:10px 4px;font-size:16px}}
 
 .composer .comp-foot{flex-wrap:wrap}
 .composer .comp-chip[aria-pressed="true"]{background:var(--ember-wash);color:var(--ember)}

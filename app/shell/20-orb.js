@@ -41,7 +41,7 @@
     const ctx = o.ctx; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
     o.amp += (target - o.amp) * (target > o.amp ? .35 : .12);
     const amp = o.amp; o.rot += .0035 + amp * .01;
-    const cx = w / 2, cy = h / 2 - (o.barsCanvas ? 8 : 0), R = Math.min(w, h) * .34;
+    const cx = w / 2, cy = h / 2 - (o.barsCanvas && h > 48 ? 8 : 0), R = Math.min(w, h) * .34;
     ctx.globalCompositeOperation = C.blend;
     ctx.strokeStyle = C.ring; ctx.lineWidth = 1; const rr = R * 1.22, ro = t * .05;
     ctx.beginPath(); ctx.arc(cx, cy, rr, ro + 2.4, ro + 4.6); ctx.stroke();

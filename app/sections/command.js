@@ -128,11 +128,10 @@
       `<div class="ev next" tabindex="0"${h.ai('Research sync with Dr. Ana Reyes\nToday 10:00 in Lab 214, in 8 minutes. Paper draft due Nov 15; she is writing your recommendation letter.', 'event')}><time>10:00</time><div><div class="t">Research sync with <span class="nw">Dr. <span class="ov-hide-800">Ana </span>Reyes</span></div><div class="s">Lab 214, <em>in 8 min</em></div></div></div>` +
       `<div class="ev" data-ev="fair" tabindex="0"${h.ai(`Career fair prep\nToday ${fair} on Zoom.${S.fairMoved ? ' Moved from 13:30 by voice; Recruiter has the new time.' : ''}`, 'event')}><time>${fair}</time><div><div class="t">Career fair prep</div><div class="s">Zoom</div></div></div>` +
       `<div class="ev" tabindex="0"${h.ai('Easy run, 6 mi\nToday 18:00 on the River loop. Marathon Dec 6, goal under 3:45.', 'event')}><time>18:00</time><div><div class="t">Easy run, 6 mi</div><div class="s">River loop</div></div></div>`;
-    const mk = (name, val, d, seed, ctx) =>
-      `<div class="mk" tabindex="0"${h.ai(`${name}, ${val}\n${ctx}`, 'metric')}><div class="n">${esc(name)}<b>${val}</b></div>${h.delta(d)}${h.spark(seed, d > 0)}</div>`;
-    const markets = mk('S&P 500', '6,812.40', 0.42, 'sp500', 'Up 0.42% at the Oct 19 close.') +
-      mk('Nasdaq', '22,915.06', 0.71, 'nasdaq', 'Up 0.71% at the Oct 19 close.') +
-      mk('Gold, per oz', '$4,212.30', -0.35, 'gold', 'Down 0.35% at the Oct 19 close.') +
+    const mk = (name, val, d, seed, ctx, quote) => H.markets.tile(name, val, h.delta(d), h.spark(seed, d > 0), ctx, quote);
+    const markets = mk('S&P 500', '6,812.40', 0.42, 'sp500', 'Up 0.42% at the Oct 19 close.', '^GSPC') +
+      mk('Nasdaq', '22,915.06', 0.71, 'nasdaq', 'Up 0.71% at the Oct 19 close.', '^IXIC') +
+      mk('Gold, per oz', '$4,212.30', -0.35, 'gold', 'Down 0.35% at the Oct 19 close.', 'GC=F') +
       mk('Brokerage', '$18,430.12', 1.10, 'brokerage', 'Fidelity brokerage, up 1.10% at the Oct 19 close.');
     const people =
       `<div class="item" tabindex="0" data-person="marcus"${h.ai('Marcus Lee\nCollege and Gym crew. Birthday Fri Oct 23. Last seen 5 weeks ago (Sep 15, coffee at Blue Bottle). New fintech job in Austin, training for his first half marathon.', 'person', 'Plan his birthday')}>` +
@@ -189,6 +188,7 @@
     const people = due.length ? due.map(({ p, over }) => `<div class="item" tabindex="0"${h.ai(`${p.name}\n${p.circle}. Last ${p.verb || 'talked'} ${p.last}, ${over} days past your ${p.cadence}-day cadence.`, 'person')}><div class="t">${esc(p.name)}</div><div class="s">${over} days past your ${p.cadence}-day catch-up</div></div>`).join('')
       : h.empty('Everyone is within their catch-up rhythm.');
     return h.panel('Today', `${evs.length} ${evs.length === 1 ? 'event' : 'events'}`, today, { foot: '<a href="#/briefing/today">Open today’s briefing</a>' }) +
+      H.markets.shell() +
       h.panel('People', due.length ? `${due.length} to catch up with` : 'All caught up', people, { foot: '<a href="#/pillars/social%3AFriendship">Open Social</a>' });
   }
   function liveReadouts() {
@@ -209,7 +209,7 @@
       const now = new Date(), part = now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening';
       const clock = H.live ? `<div class="ov-clock"><b class="num">${hm(now.getHours() * 60 + now.getMinutes())}</b><span>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span></div>`
         : `<div class="ov-clock"><b class="num">9:52 AM</b><span>Tuesday, October 20, 2026</span></div>`;
-      return h.pageHead(H.live ? `Good ${part}, Daniel.` : 'Good morning, Daniel.', `<span class="ov-status">${H.live ? liveStatus() : ovStatus()}</span>`, clock) +
+      return h.pageHead(H.live ? `Good ${part}, Daniel.` : 'Good morning, Daniel.', `<span class="ov-status">${H.live ? liveStatus() : ovStatus()}</span>`, (H.weather ? H.weather.slot() : '') + clock) +
         `<div class="ov-deck">` +
           `<div class="ov-col ov-left">${H.live ? liveLeft() : ovLeft()}</div>` +
           `<section class="ov-console" aria-label="Talk to Helios" data-state="idle">` +
@@ -240,7 +240,7 @@
       const tok = (n) => getComputedStyle(el).getPropertyValue(n).trim(), rgb = (n) => tok(n).match(/\w\w/g).map(x => parseInt(x, 16)).join(',');
       const RC = { arc: rgb('--arc'), ember: rgb('--ember'), line: tok('--line'), line2: tok('--line-2'), major: tok('--ring-major'), minor: tok('--ring-minor'), idle: tok('--ink-2') };
       let voice = 'idle', shown = '', laid = '', listening = false, typer = 0, raf = 0, iv = 0, iv2 = 0, alive = true, dirty = true, frame = 0, n = S.scriptN || 0;
-      const timers = [];
+      const timers = [], stopWeather = H.weather ? H.weather.watch(el) : () => {};
       const later = (fn, ms) => timers.push(setTimeout(fn, reduced ? 0 : ms));
 
       /* calibrated ring: 3 degree ticks, 30 degree majors, index at 12, a level sector at 6 o'clock */
@@ -321,6 +321,7 @@
       }
       /* sample mode: the prototype's scripted exchange; live voice (41-voice.js) owns the mic and Ctrl */
       if (H.live) H.voice.paint();
+      if (H.live) H.markets.fillOverview(el);
       if (!H.live) { mic.addEventListener('click', () => (listening ? stop() : start())); iv2 = setInterval(() => tickBoards(el), 4000); }
       const blocked = () => document.querySelector('#layer .menu, dialog[open]');
       const offKey = H.live ? () => {} : H.holdCtrl(() => !blocked() && !H.inPanel(), start, stop);   /* the chat panel owns Ctrl while you're in it */
@@ -338,7 +339,7 @@
       });
 
       return () => {
-        alive = false; cancelAnimationFrame(raf); clearInterval(iv); clearInterval(iv2); clearTimeout(typer); timers.forEach(clearTimeout);
+        alive = false; cancelAnimationFrame(raf); clearInterval(iv); clearInterval(iv2); clearTimeout(typer); timers.forEach(clearTimeout); stopWeather();
         offKey();
         if (listening) H.orb.listen(false);
       };
@@ -905,7 +906,7 @@
             `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button></div>` +
             `<div class="comp-foot"><button class="comp-chip" type="button" data-cx="local" aria-pressed="${!!S.cxLocal}">Force local</button><span class="spacer"></span>` +
             H.modelChip('data-cx="model"', S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort()) + `</div></div>` +
-            `<p class="cx-hint" id="cx-compose-hint">Enter to send · Shift + Enter for a new line · / for commands · @ for context</p></div>` +
+            `<p class="cx-hint" id="cx-compose-hint">/ for commands, @ for context</p></div>` +
           `</div>`;
       },
       mount(el) {

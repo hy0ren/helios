@@ -314,3 +314,8 @@
 }
 
 }
+
+/* Narrow: the lanes keep their marks; the list below them names each one. */
+@container main (max-width:560px){
+  :is(.wl-blk,.wl-pin,.wl-mk):is(.lab-l,.lab-r) span{display:none}
+}

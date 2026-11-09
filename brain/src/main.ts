@@ -1,4 +1,5 @@
 import { createSpeech } from './voice/speech.ts';
+import { createRestart } from './restart.ts';
 import { createVoiceTurn } from './voice/turn.ts';
 import { chmod, mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -49,7 +50,11 @@ import { ConnectorCache } from './connector-cache.ts';
 import { createGmail } from './connectors/gmail.ts';
 import { createGcal } from './connectors/gcal.ts';
 import { createPlaid } from './connectors/plaid.ts';
-import { quotes } from './connectors/markets.ts';
+import { createMarkets } from './connectors/markets.ts';
+import { createLive } from './connectors/live-prices.ts';
+import { createResearch } from './connectors/research.ts';
+import { createMarketMood } from './connectors/market-mood.ts';
+import { createWeather } from './weather.ts';
 import { headlines } from './connectors/news.ts';
 import { createDaily } from './briefing/daily.ts';
 import { createReviews } from './briefing/review.ts';
@@ -197,6 +202,15 @@ if (garmin) await connectors.register({ ...garmin.definition, sync: async c => {
 await seedProfessional(vault);
 const plaid = connectorsEnabled ? createPlaid({ vault, index, log, secrets, cache: connectorCache }) : undefined;
 if (plaid) await connectors.register(plaid.definition);
+const markets = createMarkets({ secrets, cache: connectorCache, envFile: connectorsEnabled ? fileURLToPath(new URL('../../.env', import.meta.url)) : undefined });
+const weather = connectorsEnabled ? createWeather({ secrets }) : undefined;
+const live = connectorsEnabled ? createLive() : undefined;
+const research = connectorsEnabled ? createResearch() : undefined;
+const marketMood = connectorsEnabled ? createMarketMood() : undefined;
+if (connectorsEnabled) {
+  scheduler.add({ id: 'markets', when: 'every 6h', run: async () => { await markets.refresh(); } });
+  if (markets.isStale()) void markets.refresh().catch(e => console.error('helios: market refresh failed', e.message));
+}
 // Herald: a source that needs sign-in becomes one "unavailable" line in the briefing.
 const needs = (id: string) => { const c = connectors.records().find(r => r.id === id) as { need?: string } | undefined; if (c?.need) throw new Error(`${c.id === 'gmail' ? 'Gmail' : 'Google Calendar'} needs you to sign in again`); };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -204,7 +218,7 @@ const herald = createDaily({ vault, log, models, local: streamLocal, sources: {
   mail: async () => { needs('gmail'); return index.list('mail') as any[]; },
   events: async date => { needs('gcal'); return (index.list('events') as any[]).filter(e => e.date === date); },
   holdings: async () => index.list('holdings') as any[],
-  quotes: symbols => quotes(symbols),
+  quotes: () => markets.quotes(),
   headlines: () => headlines(),
   people: async date => reachOut(index.list('people') as any[], date),
   wellness: async date => {
@@ -293,7 +307,8 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, chat, speech, voice, knowledge, harness, teamRuns, connectors, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, approvals, push, hub,
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, chat, speech, voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, approvals, push, hub,
+  restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }
 scheduler.start();
@@ -306,6 +321,7 @@ const stop = async () => {
   await server.close();
   connectorCache.close();
 };
+const restart = createRestart(stop);
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => {
   void stop().then(() => process.exit(0), e => { console.error('helios: shutdown failed', e); process.exit(1); });
 });

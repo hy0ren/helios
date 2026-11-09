@@ -220,6 +220,7 @@ Teams show as a crew roster, one line per member, with live state and time on ta
 - **Small conveniences:** `/copy` copies the last reply, Ctrl+R searches prompt history, `!<command>` runs a shell command yourself without the model.
 
 ### 5.11 Added after the first build (November)
+- **Mac menu bar:** the Helios icon and application menu offer separate **Restart brain** and **Restart Helios** commands. Brain restart preserves its configuration, closes resources cleanly and reconnects the desktop; app restart relaunches the desktop only. Restart controls belong to Electron's main process, with no renderer or phone restart access.
 - **Settings:** every preference on one page; each control saves itself.
 - **Usage:** a button by Sync summarizes each coding subscription's limits, and a page shows the detail.
 - **Spaces:** sections and pillars added in the app, with their pages and notes, kept in the vault.
@@ -276,6 +277,16 @@ All of the following are confirmed (Oct 22):
 - **Briefing:** a market-data feed and a news source (builder's choice).
 
 Every connector is read-only unless a later plan explicitly adds a write action, and any write goes through approval. **One exception, decided Oct 23: Google Calendar is read + write.** Briefings has a Calendar page where Daniel adds, edits and removes events, and those changes sync both ways with Google Calendar automatically, because his own edits count as his approval. An agent that wants to create, move or delete an event still asks first through "Needs you" (§7d).
+
+### Possible future book and media archive (Nov 9; undecided)
+
+Helios may eventually parse Anna's Archive and other sources to identify books and other media that Daniel and Helios consider important to preserve, and save selected material locally for offline access and reference. This remains an exploratory idea: whether to pursue it, which sources to use, what to retain and how to store it are undecided. No parser, connector or automatic download is approved or implemented by this note.
+
+**Movies and flight viewing (Daniel, Nov 9; likely future workflow):** download movies Daniel wants onto the Studio, keep a local library there, then transfer selected movies to the device he takes on flights before departure. The travel copies should play entirely offline, without needing another internet download or a connection to the Studio. Device choice, transfer method, storage budget, playback app and any format conversion remain undecided. A future implementation should account for subtitles, audio tracks, file size and device compatibility, and verify that transferred movies play offline before a trip.
+
+**Movie research reference:** Daniel supplied the [r/Piracy Movies & TV megathread](https://www.reddit.com/r/Piracy/wiki/megathread/movies_and_tv/) (reviewed Nov 9). It groups resources into desktop applications, direct downloads, streaming sites, torrent sites, live TV/sports and regional drama, plus discovery, tracking and subtitle tools. For the local-library workflow, it lists Plex and Jellyfin as media servers and Kodi as a player; Stremio and WebTorrent Desktop are also listed among desktop applications. Discovery/tracking references include JustWatch, Trakt and Letterboxd; subtitle references include OpenSubtitles, Subdl and Addic7ed. These are research leads from that page, with no tool or source selected or independently validated. Downloading, library management and transferring travel copies remain future work.
+
+**Broader project research reference (Daniel, Nov 9; exploratory):** retain the [main r/Piracy megathread](https://www.reddit.com/r/Piracy/wiki/megathread/) as another discovery reference for resources Daniel may want to download or consult when building something. The page indexes books, software, tools, games, emulators, mobile resources, music, movies/TV and other media, and links to broader directories such as FMHY. Potential use in Helios includes saving useful reference material locally so a downloaded, locally running model can retrieve and cite that material while helping build a project (§7f, RAG compatibility). Exact resources, model use and integrations remain undecided; the link is a research reference, not an instruction to download or execute anything. Existing model-access, sensitivity and agent-permission rules still apply.
 
 ## 8. Calls made without Daniel (marked as my call; check these)
 

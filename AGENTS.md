@@ -80,7 +80,7 @@ Run the tests that cover what you changed, and the full set before you stage. Te
   - Never expose the socket over the network.
 - **Approvals:** single-use, scoped to agent, action and detail, valid 10 minutes, recorded in the log before the action runs. They are minted only from a fresh passkey step-up (TCP) or a native confirm dialog owned by Electron's main process (socket). Never mint them from a request body or from page content.
 - **Network:** bind `127.0.0.1` only. Nothing listens publicly. The phone reaches the brain only through `tailscale serve` to the TCP port, set up by `ops/install.sh` when `HELIOS_TS_HOST` is set.
-- **Secrets:** macOS Keychain only (service `helios`). Never in the vault, the repo, logs, URLs or process arguments.
+- **Secrets:** macOS Keychain only (service `helios`). Never in the vault, the repo, logs, URLs or process arguments. One exception, Daniel's call on Nov 9: the FRED and EIA keys go in the request URL because those services accept them nowhere else, only over HTTPS to `api.stlouisfed.org` and `api.eia.gov` from `brain/src/connectors/markets.ts`, and never in logs or error text. Those two keys may also live in the gitignored `.env` at the repo root (`FRED_API_KEY`, `EIA_API_KEY`); only `markets.ts` reads it, and it is never loaded into the process environment, so agents can't inherit it.
 - **Resilience:** the SQLite index is a cache. Deleting it must lose nothing; the vault and the daily event log are the truth.
 
 ## Style

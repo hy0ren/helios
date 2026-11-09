@@ -95,6 +95,22 @@ try {
     }finally{window.fetch=original;}
   });
   assert.deepEqual(stream.events,[['delta',{text:'한글 🪐'}],['done',{}]]);assert.match(stream.eof,/before completion/);
+  /* Weather: no OpenWeather here, so the brain's two read routes are stubbed; the page and the Overview readout are what's under test */
+  const wxDay=(date,low,high)=>({date,low,high,pop:30,icon:'10d',desc:'Light rain'}),wxCity=(city,tz,temp,home)=>({city,country:'XX',home,tz,temp,feels:temp-2,desc:'Clear sky',icon:'01d',low:temp-5,high:temp+5,humidity:50,wind:4,pressure:1012,visibility:6,sunrise:1794200000,sunset:1794240000,hours:Array.from({length:8},(_,i)=>({at:1794200000+i*10800,temp:temp+i,pop:i?0:40,icon:'04n'})),days:['2026-11-09','2026-11-10','2026-11-11','2026-11-12','2026-11-13'].map((d,i)=>wxDay(d,temp-6,temp+i))});
+  await page.route('**/api/weather/cities',r=>r.fulfill({json:{cities:[wxCity('Moscow',10800,28,false),wxCity('Homeville',-21600,41,true),wxCity('Singapore',28800,86,false)]}}));
+  await page.route('**/api/weather',r=>r.fulfill({json:wxCity('Homeville',-21600,41,true)}));
+  await page.goto(server.url+'/#/briefing/weather');await page.waitForSelector('.wx-row');
+  assert.deepEqual(await page.locator('.wx-row .wx-where b').allTextContents(),['HomevilleHome','Singapore','Moscow'],'home first, then the day moving west');
+  assert.equal(await page.locator('.wx-open').count(),0,'every city starts folded');
+  await page.locator('.wx-row[data-wx-city="Moscow"]').click();
+  assert.equal(await page.locator('.wx-open .wx-day').count(),5);assert.equal(await page.locator('.wx-open .wx-hours>div').count(),8);
+  await page.locator('.wx-row[data-wx-city="Singapore"]').click();
+  assert.equal(await page.locator('.wx-open').count(),1,'one city open at a time');
+  await page.locator('.wx-row[data-wx-city="Singapore"]').click();
+  assert.equal(await page.locator('.wx-open').count(),0,'clicking the open city folds it');
+  await page.goto(server.url+'/#/command/overview');await page.waitForSelector('.ov-wx');
+  assert.match(await page.locator('.ov-wx-now').innerText(),/41°\s*Clear sky/);
+  await page.unroute('**/api/weather/cities');await page.unroute('**/api/weather');
   await page.setViewportSize({width:390,height:844});await page.evaluate(()=>Helios.panel.open());
   for(const id of ['hp-force-local','hp-send']){const rect=await page.locator('#'+id).boundingBox();assert.ok(rect&&rect.x>=0&&rect.x+rect.width<=390&&rect.y+rect.height<=844,JSON.stringify({id,rect}));}
   assert.equal(await page.locator('#hp-composer').evaluate(el=>el.scrollWidth<=el.clientWidth),true);

@@ -546,3 +546,7 @@
   .sec-agents .page-head .actions .btn{min-height:40px}
   .sec-agents .act .btn{min-height:36px}
 }
+
+@container main (max-width:560px){
+  .sec-agents .ac-tl-axis span:not(.mid):not(:nth-child(3n+1)){display:none}
+}

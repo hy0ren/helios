@@ -466,7 +466,7 @@
           H.modelChip('id="hp-model"', model, effort, 'hp-effort') +
         '</div>' +
       '</div>' +
-      '<p class="hp-hint" id="hp-compose-hint">Enter to send · Shift + Enter for a new line · / for commands · @ for context</p>';
+      '<p class="hp-hint" id="hp-compose-hint">/ for commands, @ for context</p>';
     el.panel = panel;
     el.threads = $('#hp-threads');
     el.tabs = $('#hp-tabs-list');

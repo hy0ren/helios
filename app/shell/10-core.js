@@ -283,6 +283,8 @@
       { id: 'today', label: 'Today', icon: 'sun' },
       { id: 'week', label: 'This week', icon: 'calendar' },
       { id: 'year', label: '2026 so far', icon: 'chart' },
+      { id: 'markets', label: 'Markets', icon: 'activity' },
+      { id: 'weather', label: 'Weather', icon: 'sun' },
       { group: true, label: 'Past briefings', items: [
         { id: 'day-1019', label: 'Mon, Oct 19', icon: 'note', kind: 'note' },
         { id: 'day-1018', label: 'Sun, Oct 18', icon: 'note', kind: 'note' },
@@ -359,7 +361,7 @@
     ] }
   ];
   /* old hashes that moved: '<section>/<page>' -> [section, page] */
-  const MOVED = { 'command/tools': ['plugins', 'overview'], 'command/chat-print': ['chats', 'chat-print'], 'command/chat-intern': ['chats', 'chat-intern'], 'command/chat-tri': ['chats', 'chat-tri'] };
+  const MOVED = { 'command/tools': ['plugins', 'overview'], 'command/chat-print': ['chats', 'chat-print'], 'command/chat-intern': ['chats', 'chat-intern'], 'command/chat-tri': ['chats', 'chat-tri'], 'briefing/markets': ['markets', 'overview'] };
   const section = (id) => H.sections.find(s => s.id === id);
   /* walk every page node of a section: fn(node, parent) */
   function eachPage(sec, fn) {

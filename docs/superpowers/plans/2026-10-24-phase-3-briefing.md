@@ -8,7 +8,7 @@ Changed from this plan:
 - Google OAuth starts from a guarded route and returns to a one-shot PKCE callback at `/oauth/google/callback`, outside `/api`, because provider redirects can't send the session header.
 - Connector records, sync state and summaries live in the vault or log; SQLite is only a cache.
 - Full Gmail drafts live in local Mail notes, while the UI shows summaries.
-- Markets use Stooq CSV and news uses three RSS feeds.
+- Markets use FRED and EIA since Nov 9, 2026 (Stooq's free CSV endpoint stopped working); news uses three RSS feeds.
 - An independent check after completion found real blockers. The Nov 2 audit fixed the calendar, proposal, Plaid cache, briefing and CLI scope items, and its record lists only Phase 5 and 6 minors as still open (see the end of the Phase 6 log).
 
 **Not verified:** real Google and Plaid accounts, Plaid Link, and a real 5:30 AM run.

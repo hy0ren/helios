@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { Activity } from './training.ts';
+import type { MarketSnapshot } from './connectors/markets.ts';
 
 export interface TransactionRow { id: string; item: string; account: string; date: string; merchant: string; category: string; amount: number; currency: 'USD' }
 export interface MailRaw { id: string; account: string; threadId: string; version: string; fetchedAt: string; messages: { id: string; text: string }[] }
@@ -11,8 +12,12 @@ export class ConnectorCache {
     this.#db.exec('CREATE TABLE IF NOT EXISTS mail_raw (id TEXT PRIMARY KEY, json TEXT NOT NULL)');
     this.#db.exec('CREATE TABLE IF NOT EXISTS transactions (id TEXT PRIMARY KEY, item TEXT NOT NULL, date TEXT NOT NULL, json TEXT NOT NULL)');
     this.#db.exec('CREATE TABLE IF NOT EXISTS plaid_cursors (item TEXT PRIMARY KEY, cursor TEXT NOT NULL)');
+    this.#db.exec('CREATE TABLE IF NOT EXISTS market_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL)');
     this.#db.exec('CREATE TABLE IF NOT EXISTS activities (source TEXT NOT NULL, id TEXT NOT NULL, start TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY (source, id))');
   }
+  // The last good market prices: rebuildable from FRED and EIA, kept so the page still works offline.
+  marketSnapshot(): MarketSnapshot | undefined { const r = this.#db.prepare('SELECT json FROM market_snapshot WHERE id=1').get(); return r ? JSON.parse(String(r.json)) : undefined; }
+  putMarketSnapshot(s: MarketSnapshot): void { this.#db.prepare('INSERT OR REPLACE INTO market_snapshot(id,json) VALUES (1,?)').run(JSON.stringify(s)); }
   // Strava and Garmin activities: rebuildable from either service, so they live here.
   putActivities(source: Activity['source'], rows: Activity[]): void {
     const put = this.#db.prepare('INSERT OR REPLACE INTO activities(source,id,start,json) VALUES (?,?,?,?)');

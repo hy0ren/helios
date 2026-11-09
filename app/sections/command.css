@@ -55,7 +55,7 @@
 .sec-command .ov-ro:hover b{color:var(--arc-hi)}
 /* under the orb: the state word */
 .sec-command .ov-sys{display:grid;justify-items:center;gap:6px;margin-top:4px}
-.sec-command .ov-word{display:flex;align-items:center;gap:7px;font:500 var(--t-xs)/1 var(--ui);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-2);white-space:nowrap}
+.sec-command .ov-word{display:flex;align-items:center;gap:7px;font:500 var(--t-xs)/1 var(--ui);color:var(--ink-2);white-space:nowrap}
 .sec-command .ov-word .dot{background:var(--ink-2)}
 .sec-command .ov-console[data-state="listen"] .ov-word{color:var(--arc-hi)}
 .sec-command .ov-console[data-state="listen"] .ov-word .dot{background:var(--arc)}

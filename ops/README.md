@@ -70,6 +70,7 @@ Health data reaches the Studio by push from the phone; it stays local-only (Pill
 - Strava: create an API app at strava.com/settings/api with Authorization Callback Domain `127.0.0.1`, then store
   `{"client_id":"…","client_secret":"…"}` in the Keychain as `strava-client` (service `helios`). Connect from Connectors
   (`GET /api/strava/connect`); allow "View data about your private activities". Tokens land in the Keychain as `strava-tokens`.
+- Live market charts: `python3 -m venv tools/markets/.venv && tools/markets/.venv/bin/pip install -r tools/markets/requirements.txt`.
 - Garmin: `python3 -m venv tools/garmin/.venv && tools/garmin/.venv/bin/pip install -r tools/garmin/requirements.txt`,
   then store `{"email":"…","password":"…"}` in the Keychain as `garmin`. If Garmin asks for MFA, run
   `tools/garmin/.venv/bin/python tools/garmin/export.py` once in Terminal (login JSON on stdin) to cache a session in ~/.garminconnect.

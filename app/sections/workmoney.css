@@ -427,3 +427,10 @@
 /* critic round 4 */
 .sec-pillars .wm-due-h>.up{font:500 var(--t-lg)/1.1 var(--num);font-variant-numeric:tabular-nums;color:var(--go)}
 .sec-pillars .wm-cardsub{align-items:start}
+
+/* Narrow: one column, and only the axis labels that fit. */
+@container main (max-width:640px){
+  .sec-pillars .wm-fin-top,.sec-pillars .wm-fin-top.rev{grid-template-columns:minmax(0,1fr)}
+  .sec-pillars .wm-xl span:not(.start):not(.end){display:none}
+  .sec-pillars .wm-rw-ruler span.num:nth-of-type(even){display:none}
+}

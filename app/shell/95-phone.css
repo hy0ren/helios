@@ -1,9 +1,15 @@
 /* Helios on a phone (under 640px). The rail becomes a bottom tab bar (shell/96-phone.js builds it),
    the titlebar shrinks to the wordmark, the page list and the Helios panel become sheets,
-   and every control is at least 44px to touch. Safe-area insets keep it clear of the notch and home bar. */
+   and navigation is at least 44px to touch, every other control at least 36px. Safe-area insets keep it clear of the notch and home bar. */
 .ph-tabs{display:none}
 
 @media (max-width:639px){
+  .btn{min-height:40px;min-width:40px}
+  .btn.sm,.seg button,.chip{min-height:36px}
+  .page-head .actions{flex-wrap:wrap;max-width:100%}
+  .input{min-height:40px}
+  .mfd-head{flex-wrap:wrap}
+  .main-scroll .mfd table:not(.sr-only){display:block;max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
   :root{--ph-bar:56px}
   html,body{overscroll-behavior:none}
   .app{grid-template-rows:calc(44px + env(safe-area-inset-top)) minmax(0,1fr) auto}
@@ -16,7 +22,7 @@
   .tb-wordmark{width:96px;height:20px}
   .tb-right{gap:4px;overflow:hidden}
   /* the connection chip (shell/16-conn.css) keeps its own look; it just needs a 44px tap height here */
-  .titlebar .tb-conn{min-height:44px}
+  .titlebar .tb-conn{min-height:44px;min-width:28px;justify-content:center;gap:0;font-size:0}   /* the dot says it; search needs the room */
 
   /* the rail's job moves to the tab bar */
   .rail{display:none}
@@ -60,7 +66,7 @@
   /* the floating Helios button rides above the tab bar; Overview has the orb itself, so it stays out of the way there */
   .orb-fab{right:12px;bottom:12px;width:52px;height:52px}
   .orb-fab canvas{width:50px;height:50px}
-  .app.panel-hidden:has(.view-overview) .orb-fab{display:none}
+  .app.panel-hidden:has(.sec-command.view-overview) .orb-fab{display:none}
 
   .toasts{width:calc(100vw - 24px)}   /* core places it above the main sheet, so above the tab bar */
   .toast{max-width:100%}

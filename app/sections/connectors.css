@@ -61,7 +61,7 @@
 .sec-connectors .cn-hname{display:inline-flex;align-items:center;gap:8px;font-weight:500}
 .sec-connectors .cn-hname .cn-logo{width:22px;height:22px}
 .sec-connectors .cn-hname .cn-logo .cn-mark,.sec-connectors .cn-hname .cn-logo .ic{width:13px;height:13px}
-.sec-connectors .cn-hname .cn-logo b{font-size:10px}
+.sec-connectors .cn-hname .cn-logo b{font-size:var(--t-xs)}
 .sec-connectors .cn-days{display:inline-flex;gap:2px;vertical-align:middle}
 .sec-connectors .cn-days i{width:10px;height:10px;border-radius:1px;background:var(--line-2)}
 .sec-connectors .cn-days i.e{background:var(--stop)}

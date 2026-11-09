@@ -64,7 +64,7 @@ try {
     }
     const app = join(resources, 'app');
     await mkdir(join(app, 'desktop'), { recursive: true });
-    for (const name of ['main.mjs', 'menu.mjs', 'preload.cjs', 'approve.mjs', 'companion.mjs', 'context.mjs', 'dictation.mjs', 'companion']) {
+    for (const name of ['main.mjs', 'menu.mjs', 'restart.mjs', 'preload.cjs', 'approve.mjs', 'companion.mjs', 'context.mjs', 'dictation.mjs', 'companion']) {
       await cp(join(repo, 'desktop', name), join(app, 'desktop', name), { recursive: true });
     }
     await cp(join(repo, 'app/brand'), join(app, 'app/brand'), { recursive: true });

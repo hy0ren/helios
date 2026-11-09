@@ -18,7 +18,7 @@ export async function companionAsset(req) {
   return new Response(await readFile(new URL(asset[0], import.meta.url)),{headers:{'content-type':asset[1]+'; charset=utf-8',
     'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src helios://app; img-src 'self'; media-src blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'cache-control':'no-store'}});
 }
-export function createCompanion({ app, owned, getMain, external, test = false }) {
+export function createCompanion({ app, owned, getMain, external, test = false, restartActions = [] }) {
   let quitting = false;
   app.on('before-quit',()=>{quitting=true;});
   let window, expanded = false, selection = {}, target = null, contextError = '', shortcut = false, tray, transcribing = false, capturing = false, opening = false;
@@ -97,8 +97,8 @@ export function createCompanion({ app, owned, getMain, external, test = false })
     // A menu-bar escape hatch keeps a hidden orb and a shortcut conflict recoverable.
     const icon=nativeImage.createFromPath(fileURLToPath(new URL('../app/brand/helios-tray.png',import.meta.url)));
     icon.setTemplateImage(true);
-    tray=new Tray(icon);tray.setToolTip('Helios companion');
-    tray.setContextMenu(Menu.buildFromTemplate([{label:'Ask Helios',click:()=>open()},{label:'Show orb',click:collapse},{label:'Hide orb',click:hide},{label:'Open Helios',click:showMain},{type:'separator'},{label:'Quit Helios',click:()=>app.quit()}]));
+    tray=new Tray(icon);tray.setToolTip('Helios');
+    tray.setContextMenu(Menu.buildFromTemplate([{label:'Ask Helios',click:()=>open()},{label:'Show orb',click:collapse},{label:'Hide orb',click:hide},{label:'Open Helios',click:showMain},{type:'separator'},...restartActions,{type:'separator'},{label:'Quit Helios',click:()=>app.quit()}]));
   }
   screen.on('display-metrics-changed',position);screen.on('display-removed',position);
   app.on('will-quit',()=>{globalShortcut.unregister('Command+Alt+Space');tray?.destroy();});

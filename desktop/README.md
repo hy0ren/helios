@@ -44,3 +44,24 @@ until the main app has loaded and leave an open dialog intact.
 
 After changing desktop code, quit Helios and run the build/open command above to
 update the packaged app. A page reload alone does not replace the native menu code.
+
+The Helios icon near the macOS clock also offers **Restart brain** and **Restart
+Helios**. Both commands are available under the **Helios** application menu.
+Restart brain stops the current brain cleanly, releases its models and connections,
+then starts it again with the same runtime, working directory and configuration.
+An installed launchd service uses its existing KeepAlive policy; a manually started
+brain launches a detached replacement. The desktop waits for the new brain and
+reloads its current page. Restart Helios relaunches only the desktop app.
+
+Restart commands run in Electron's main process. Web pages, the phone and agent
+HTTP tools cannot invoke them. A stopped or unresponsive brain must still be
+started manually with `npm start`; the menu reports a failure instead of killing
+unrelated processes. Existing brains need one manual restart after this update to
+load the new control route.
+
+Restart checks with disposable data:
+
+```sh
+PATH=/opt/homebrew/opt/node@24/bin:$PATH node --test desktop/restart.test.mjs brain/test/restart.test.ts brain/test/socket.test.ts
+PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/restart-live.mjs
+```

@@ -17,3 +17,5 @@ __pycache__/
 # Wake-word recordings (Daniel's voice, Studio audio): never commit
 tools/voice/recordings/
 tools/voice/.venv/
+.env
+tools/markets/.venv/

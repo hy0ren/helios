@@ -1,7 +1,7 @@
 // Thin Electron window onto the brain. Plain ESM (not main.ts): Electron's bundled Node does not strip types.
 // The window talks to the brain over its owner-only Unix socket (helios://app is proxied there by the main
 // process), so the OS vouches for Daniel's macOS user and no passkey is needed in the desktop app.
-import { app, BrowserWindow, protocol, session, shell, nativeImage, Menu } from 'electron';
+import { app, BrowserWindow, protocol, session, shell, nativeImage, Menu, dialog } from 'electron';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { lstatSync, statSync } from 'node:fs';
@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createCompanion, companionAsset, preload } from './companion.mjs';
 import { registerApprovals } from './approve.mjs';
 import { installMenu } from './menu.mjs';
+import { createRestartActions, restartBrain } from './restart.mjs';
 
 const APP_ICON = fileURLToPath(new URL('../app/brand/helios-app-icon.png', import.meta.url));
 app.setName('Helios');
@@ -125,6 +126,14 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
+    const restartActions = createRestartActions({ app, dialog,
+      restartBrain: () => restartBrain({ socket: SOCKET, ownSocket }),
+      reload: async () => {
+        if (!win || win.isDestroyed()) return;
+        if (isBrain(win.webContents.getURL())) win.webContents.reload();
+        else await win.loadURL(BASE);
+      },
+    });
     if (process.platform === 'darwin' && app.dock) app.dock.setIcon(nativeImage.createFromPath(APP_ICON));
     // This app owns the default session's single onBeforeRequest listener. Keep future interception here.
     session.defaultSession.webRequest.onBeforeRequest((details, cb) => {
@@ -140,10 +149,10 @@ else {
     registerApprovals({ socket: SOCKET, ownSocket, test: TEST, trusted: e => !!win && !win.isDestroyed() && e.sender === win.webContents
       && e.senderFrame === e.sender.mainFrame && isBrain(e.senderFrame.url) && !e.senderFrame.url.includes('/__companion/') });
     if (!TEST || process.env.HELIOS_TEST_COMPANION === '1') {
-      companion = createCompanion({ app, owned, getMain: () => { if (!win || win.isDestroyed()) createWindow(); return win; }, external, test: TEST });
+      companion = createCompanion({ app, owned, getMain: () => { if (!win || win.isDestroyed()) createWindow(); return win; }, external, test: TEST, restartActions });
       if (TEST) globalThis.__heliosCompanion = companion;
     }
-    refreshMenu = installMenu({ Menu, getMain: () => win, showMain, getCompanion: () => companion });
+    refreshMenu = installMenu({ Menu, getMain: () => win, showMain, getCompanion: () => companion, restartActions });
     // The all-workspace companion can transform the process into a menu-bar-only app.
     showDock();
     // Only Helios's main-window and companion documents may use audio input.
