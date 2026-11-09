@@ -1,16 +1,16 @@
 import type { Vault } from './vault.ts';
 import type { EventLog } from './log.ts';
-import { WORKSPACES, workspaceProblem, type Agents, type AgentTool } from './agents.ts';
+import { TOOLS, WORKSPACES, workspaceProblem, type Agents, type AgentTool } from './agents.ts';
 import type { Approvals } from './approvals.ts';
 
-// Buildings reuse one of the five rendered styles: the city art is fixed Blender work, never generated at runtime.
-export const STYLES = ['clothing', 'print', 'career', 'research', 'hq'] as const;
+// Buildings reuse a rendered style: the city art is fixed Blender work, never generated at runtime. Every model the New agent dialog offers must be here.
+export const STYLES = ['clothing', 'print', 'career', 'research', 'slab', 'spire', 'rotunda', 'ziggurat', 'twin', 'drum', 'pavilion', 'needle', 'setback', 'cube', 'workshop', 'observatory', 'oval', 'terrace', 'relay', 'heli', 'cantilever', 'campus', 'hq'] as const;
 export interface Floor { fl: number; task: string; project?: string }
 export interface Building { id: string; name: string; style: typeof STYLES[number]; floors: Floor[] }
+export interface Link { f: string; t: string; what: string }
 interface JobRow { agentId: string; st: string; t: string; updatedAt?: string }
 
 const FILE = 'System/Buildings.md';
-const TOOLS = new Set<string>(['claude', 'codex', 'local-coder', 'local-general']);
 const floors = (...f: [string, string][]) => f.map(([task, project], fl) => ({ fl, task, project }));
 export const SEED_BUILDINGS: Building[] = [
   { id: 'b-clothing', name: 'VYCE / Solace', style: 'clothing', floors: floors(['Design studio', 'VYCE / Solace'], ['Market & suppliers', 'VYCE / Solace']) },
@@ -36,11 +36,20 @@ export function createCity(d: { vault: Vault; log: EventLog; agents: Agents; app
     const list = n?.fm.buildings;
     return Array.isArray(list) ? list.filter((b: any) => b && text(b.id) && text(b.name) && STYLES.includes(b.style) && Array.isArray(b.floors)) : [];
   }
-  const save = (list: Building[]) => d.vault.write(FILE, { id: 'buildings', type: 'buildings', sensitivity: 'cloud', source: { kind: 'vault', ref: 'seed:buildings' }, buildings: list } as never,
+  async function links(): Promise<Link[]> {
+    const list = (await d.vault.read(FILE).catch(() => null))?.fm.links;
+    return Array.isArray(list) ? list.filter((l: any) => l && text(l.f) && text(l.t) && text(l.what, 300)) : [];
+  }
+  const save = async (list: Building[], connections?: Link[]) => d.vault.write(FILE, { id: 'buildings', type: 'buildings', sensitivity: 'cloud', source: { kind: 'vault', ref: 'seed:buildings' }, buildings: list, links: connections ?? await links() } as never,
     'Agent city buildings. Each floor is a shared task; agents name their building (`b`) and floor (`fl`).\n');
 
   // Written once; Daniel's edits are never overwritten.
-  async function seed() { if (!(await d.vault.read(FILE).catch(() => null))) await save(SEED_BUILDINGS); }
+  // An older city can miss a building its agents already name; bring just that one back, or those agents vanish from the map.
+  async function seed() {
+    if (!(await d.vault.read(FILE).catch(() => null))) return void await save(SEED_BUILDINGS);
+    const list = await buildings(), lost = SEED_BUILDINGS.filter(s => !list.some(b => b.id === s.id) && d.agents.list().some(a => a.b === s.id));
+    if (lost.length) await save([...list, ...lost]);
+  }
 
   async function view() {
     const jobs = d.jobs(), pending = d.approvals?.pending() ?? [];
@@ -93,6 +102,60 @@ export function createCity(d: { vault: Vault; log: EventLog; agents: Agents; app
     });
   }
 
-  return { seed, buildings, view, create };
+  // A building on its own: agents can move in later. Its first floor is required because the map draws floors.
+  async function addBuilding(input: any): Promise<{ id: string } | Err> {
+    if (!input || typeof input !== 'object' || !text(input.name, 60) || !input.floor || !text(input.floor.task) || (input.floor.project && !text(input.floor.project))) return { error: 'Give the building a name and a first floor', status: 400 };
+    if (!STYLES.includes(input.style)) return { error: 'Unknown building style', status: 400 };
+    return serial(async () => {
+      const list = await buildings(), name = input.name.trim();
+      if (list.some(b => b.name.toLowerCase() === name.toLowerCase())) return { error: `You already have a building called ${name}`, status: 409 };
+      let id = `b-${slug(name)}`;
+      for (let i = 2; list.some(b => b.id === id); i++) id = `b-${slug(name)}-${i}`;
+      await save([...list, { id, name, style: input.style, floors: [{ fl: 0, task: input.floor.task.trim(), ...(input.floor.project ? { project: input.floor.project.trim() } : {}) }] }]);
+      await d.log.append({ type: 'system', title: `Built ${name}` });
+      return { id };
+    });
+  }
+  async function removeBuilding(id: string): Promise<{ ok: true } | Err> {
+    if (id === 'b-hq') return { error: 'Helios HQ stays', status: 409 };
+    return serial(async () => {
+      const list = await buildings(), b = list.find(x => x.id === id);
+      if (!b) return { error: 'Unknown building', status: 404 };
+      const inside = d.agents.list().filter(a => a.b === id).length;
+      if (inside) return { error: `Move or delete its ${inside === 1 ? 'agent' : `${inside} agents`} first`, status: 409 };
+      await save(list.filter(x => x.id !== id));
+      await d.log.append({ type: 'system', title: `Removed ${b.name}` });
+      return { ok: true };
+    });
+  }
+
+  // Edits from the Agent city page: styles, floors, who sits where, connections. Buildings and agents it doesn't mention
+  // stay as they are, so another device's new building survives. ponytail: last save wins on floor edits made at once on two devices.
+  async function layout(input: any): Promise<{ moved: string[] } | Err> {
+    const bad = (error: string, status = 400): Err => ({ error, status });
+    if (!input || typeof input !== 'object' || !Array.isArray(input.buildings) || !input.agents || typeof input.agents !== 'object' || Array.isArray(input.agents) || !Array.isArray(input.links) || input.links.length > 500) return bad('Invalid city');
+    for (const b of input.buildings) {
+      if (!b || !text(b.id) || !STYLES.includes(b.style)) return bad('Unknown building style');
+      if (!Array.isArray(b.floors) || !b.floors.length || b.floors.length > 60) return bad('A building needs at least one floor');
+      if (b.floors.some((f: any) => !f || !text(f.task) || (f.project !== undefined && f.project !== '' && !text(f.project)))) return bad('Give every floor a name');
+    }
+    if (input.links.some((l: any) => !l || !text(l.f) || !text(l.t) || !text(l.what, 300) || l.f === l.t)) return bad('Say what each connection shares');
+    return serial(async () => {
+      const edits = new Map<string, any>(input.buildings.map((b: any) => [b.id, b]));
+      const next = (await buildings()).map(b => { const e = edits.get(b.id); return e ? { ...b, style: e.style, floors: e.floors.map((f: any, fl: number) => ({ fl, task: f.task.trim(), ...(f.project ? { project: f.project.trim() } : {}) })) } : b; });
+      const seats = new Map(d.agents.list().map(a => [a.id, Object.hasOwn(input.agents, a.id) ? input.agents[a.id] : { b: a.b, fl: a.fl }]));
+      const seated = (list: Building[], s: any) => !!s && !!list.find(b => b.id === s.b)?.floors.some(f => f.fl === s.fl);
+      const before = await buildings();
+      // Only a seat this edit breaks: an agent already off the map must not block every other change.
+      for (const a of d.agents.list()) { const s = seats.get(a.id); if (!seated(next, s) && (Object.hasOwn(input.agents, a.id) || seated(before, s))) return bad(`${a.n} would be left without a floor`, 409); }
+      await save(next, input.links.filter((l: Link) => seats.has(l.f) && seats.has(l.t)).map((l: Link) => ({ f: l.f, t: l.t, what: l.what.trim() })));
+      const moved: string[] = [];
+      for (const id of Object.keys(input.agents)) if (seats.has(id) && await d.agents.place(id, input.agents[id].b, input.agents[id].fl)) moved.push(id);
+      await d.log.append({ type: 'system', title: 'Updated Agent city' });
+      return { moved };
+    });
+  }
+
+  return { seed, buildings, links, view, create, addBuilding, removeBuilding, layout };
 }
 export type City = ReturnType<typeof createCity>;

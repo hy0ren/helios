@@ -4,6 +4,8 @@
    QA: a ?theme=luna query in the hash shows that theme without saving it. */
 (function () {
   'use strict';
+  /* The web font arrives after the page is up: a slow or blocked connection must never hold Helios back. */
+  addEventListener('load', () => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@400;500;600&display=swap'; document.head.append(l); }, { once: true });
   const KEY = 'helios.theme', NAMES = { helios: 'Helios', luna: 'Luna', apollo: 'Apollo', auto: 'Auto' };
   /* Auto: Apollo through the day, Helios in the evening, Luna late at night, by the local clock */
   const byClock = (d) => { const h = d.getHours(); return h >= 7 && h < 18 ? 'apollo' : h >= 18 && h < 22 ? 'helios' : 'luna'; };

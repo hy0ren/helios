@@ -35,7 +35,6 @@ try {
     window.EventSource = class extends EventTarget {
       constructor() {
         super(); this.readyState = 1;
-        window.__studioSend = data => this.dispatchEvent(new MessageEvent('voice', { data: JSON.stringify(data) }));
         setTimeout(() => this.onopen?.(), 0);
       }
     };
@@ -84,7 +83,7 @@ try {
       if (!u.pathname.startsWith('/api/')) return route.fulfill({ contentType: 'text/html', body: built });
       if (u.pathname === '/api/stream') return route.fulfill({ contentType: 'text/event-stream', body: '' });
       if (u.pathname === '/api/approvals') return json(asks);
-      if (u.pathname === '/api/voice/settings') { if (route.request().method() === 'POST') Object.assign(settings, JSON.parse(route.request().postData())); return json({ wakeWord: false, ...settings }); }
+      if (u.pathname === '/api/voice/settings') { if (route.request().method() === 'POST') Object.assign(settings, JSON.parse(route.request().postData())); return json({ ...settings }); }
       if (u.pathname.startsWith('/api/approvals/')) { brain.posts.push({ path: u.pathname, stepUp: route.request().headers()['x-helios-stepup'], remember: JSON.parse(route.request().postData()).remember }); return json({ ok: true }); }
       if (u.pathname.startsWith('/api/auth/stepup')) { brain.posts.push({ path: u.pathname }); return json({}); }
       if (u.pathname === '/api/health') return route.fulfill({ status: 503, body: '' });
@@ -107,29 +106,16 @@ try {
     await mock.keyboard.down('Control'); await mock.waitForTimeout(400); await mock.keyboard.up('Control');
     assert.equal(await mock.evaluate(() => window.__mics), 0, 'sample mode never grabs the mic');
     assert.equal(await mock.evaluate(() => Helios.voice.state), 'standing-by');
-    assert.equal(await mock.locator('[data-voice-wake]').count(), 0);
     assert.deepEqual(errors, [], 'sample mode mic and Ctrl run without page errors');
     await mock.close();
     console.log('voice sample mode scripted exchange OK');
   }
 
-  const { p: page } = await brainPage([], { wakeWord: true });
+  const { p: page } = await brainPage([]);
   await page.goto('http://helios.test/#/command/overview');
   await page.waitForFunction(() => Helios.live);
   await page.locator('.ov-mic').waitFor();
-  // The wake-word button and annotation follow the saved setting.
-  await page.waitForFunction(() => document.querySelector('[data-voice-wake]').getAttribute('aria-pressed') === 'true');
-  assert.equal(await page.locator('[data-voice-wake]').textContent(), 'Wake word on');
-  assert.equal(await page.locator('.ov-wake').textContent(), 'On');
-  await page.locator('[data-voice-wake]').click();
-  await page.waitForFunction(() => document.querySelector('.ov-wake').textContent === 'Off');
-  assert.equal(await page.locator('[data-voice-wake]').getAttribute('aria-pressed'), 'false');
-  await page.evaluate(() => window.__studioSend({ state: 'speaking', text: 'Studio reply' }));
-  await page.waitForFunction(() => document.querySelector('.ov-state-t').textContent === 'Speaking');
-  assert.equal(await page.locator('.ov-cap').textContent(), 'Studio reply');
-  assert.equal(await page.locator('.ov-mic').getAttribute('aria-pressed'), 'false', 'Studio events leave the local microphone idle');
-  await page.evaluate(() => window.__studioSend({ state: 'standing-by' }));
-  await page.waitForFunction(() => document.querySelector('.ov-state-t').textContent === 'Standing by');
+  assert.equal(await page.locator('[data-voice-wake], .ov-wake').count(), 0, 'no wake word controls');
   // Ctrl chords and taps never send a voice turn.
   await page.locator('#hp-input').focus();
   await page.keyboard.press('Control+c');
@@ -249,7 +235,7 @@ try {
     await p.waitForTimeout(300);
     return { p, brain };
   }
-  const ask = id => ({ id, by: 'Scout', action: 'send', detail: 'Email to Sam', why: 'You asked for it' });
+  const ask = id => ({ id, by: 'Scout', action: 'calendar.write', detail: 'Email to Sam', why: 'You asked for it', rememberable: true });
   {
     const { p, brain } = await livePage([ask('a1')], 'yes, do it');
     assert.equal(await p.evaluate(() => window.__stepUps), 0, 'voice never starts the passkey without a tap');
@@ -259,7 +245,7 @@ try {
     assert.equal(await p.evaluate(() => window.__stepUps), 1, 'passkey prompt opened by the tap');
     assert.deepEqual(brain.posts, [], 'nothing approved before the passkey resolves');
     await p.evaluate(() => window.__passkey('step-token'));
-    await p.waitForTimeout(200);
+    for (let i = 0; i < 50 && !brain.posts.length; i++) await p.waitForTimeout(100);
     assert.deepEqual(brain.posts, [{ path: '/api/approvals/a1', stepUp: 'step-token', remember: false }], 'approved through the normal flow, never remembered by voice');
     await p.close();
   }
@@ -268,26 +254,6 @@ try {
     assert.equal(await p.getByRole('dialog', { name: 'Review approval' }).count(), 0);
     assert.equal(await p.evaluate(() => window.__stepUps), 0, asks.length + ' requests: no passkey prompt');
     assert.deepEqual(brain.posts, [], asks.length + ' requests: nothing approved');
-    await p.close();
-  }
-  {
-    const { p, brain } = await brainPage([ask('a1')]);
-    await p.goto('http://helios.test/#/command/jobs');
-    await p.locator('[data-act="approve-live"]').waitFor();
-    await p.evaluate(() => {
-      const event = { state: 'thinking', text: 'Helios, approve' };
-      window.__studioSend(event); // a remote browser shows the Studio state without being prompted
-      window.__studioSend({ state: 'standing-by' });
-    });
-    assert.equal(await p.getByRole('dialog', { name: 'Review approval' }).count(), 0);
-    await p.evaluate(() => {
-      window.__nativeRequests = [];
-      window.heliosDesktop = { approve: async (...args) => { window.__nativeRequests.push(args); return { ok: false, cancelled: true }; } };
-      const event = { state: 'thinking', text: 'Helios, approve' };
-      window.__studioSend(event); window.__studioSend(event);
-    });
-    assert.deepEqual(await p.evaluate(() => window.__nativeRequests), [['a1', 'approve', { remember: false }]]);
-    assert.deepEqual(brain.posts, [], 'Studio speech only opened the native confirmation');
     await p.close();
   }
   console.log('voice approval review requires a passkey gesture OK');

@@ -3,6 +3,7 @@ import { eventRecord, proposalRecord } from './calendar.ts';
 import { accountRecord, holdingRecord, cardRecord } from './finance.ts';
 import { personRecord } from './people.ts';
 import { agentRecord, agentRecords } from './agents.ts';
+import { noteRecord, spaceRecords } from './spaces.ts';
 
 export interface Collection { folder: string | null; file?: string; toRecord(n: Note): object; toRecords?(n: Note): object[] }
 
@@ -71,5 +72,6 @@ export const COLLECTIONS: Record<string, Collection> = {
   holdings: { folder: 'Pillars/Financial/Holdings', toRecord: holdingRecord, toRecords: n => n.fm.type === 'holding' && !n.fm.gone ? [holdingRecord(n)] : [] },
   transactions: c(null), // served from the Plaid cache (rebuildable from Plaid)
   notifications: c(null), // derived from the log (type 'notify' + 'notify.read')
-  notes: c('Knowledge'),
+  notes: { folder: 'Spaces', toRecord: noteRecord, toRecords: n => n.fm.type === 'page-note' ? [noteRecord(n)] : [] }, // the notes on pages without a view of their own
+  spaces: { folder: null, file: 'System/Spaces.md', toRecord: generic, toRecords: spaceRecords },
 };

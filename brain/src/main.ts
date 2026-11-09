@@ -1,10 +1,9 @@
 import { createSpeech } from './voice/speech.ts';
 import { createVoiceTurn } from './voice/turn.ts';
-import { createStudio, pipePlayer } from './voice/studio.ts';
 import { chmod, mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.ts';
-import { Vault } from './vault.ts';
+import { Vault, vaultProblem } from './vault.ts';
 import { EventLog, type HeliosEvent } from './log.ts';
 import { Index } from './index-db.ts';
 import { createPolicy } from './policy.ts';
@@ -69,13 +68,15 @@ import { createStrava } from './connectors/strava.ts';
 import { createGarmin } from './connectors/garmin.ts';
 import { mergeActivities, readPlan, trainingRecords, wellnessLines } from './training.ts';
 import { checkRoutine, localDay, remindReorders, setMood, wellnessView } from './routines.ts';
-import { createProject, patchProject, projectRecords, seedProjects } from './projects.ts';
+import { createProject, patchProject, projectRecords, seedProjects, trashProject } from './projects.ts';
 import { createEtsy } from './connectors/etsy.ts';
 import { createYoutube } from './connectors/youtube.ts';
 import { createGithub } from './connectors/github.ts';
 import { importLinkedIn } from './connectors/linkedin.ts';
 
 const config = loadConfig(process.env);
+const unsafeVault = vaultProblem(config.vault);
+if (unsafeVault) throw new Error(`Refusing to start: ${unsafeVault}. The vault must stay local. Move it or set HELIOS_VAULT.`);
 const vault = new Vault(config.root);
 await vault.ensureLayout();
 const log = new EventLog(vault);
@@ -136,17 +137,7 @@ const harness = await createHarness({ vault, index, log, dataDir: config.dataDir
   canonicalizeDirs: async (cwd, dirs) => (await roots({ cwd, dirs, protectedPaths })).filter(d => d !== cwd) });
 const scheduler = new Scheduler(log);
 const secrets = createSecrets();
-// The Studio listener's token lives only in the Keychain (helios / voice-listener); the brain mints it at startup if missing.
-let listenerToken: Promise<string> | undefined;
-const studioToken = () => listenerToken ??= (async () => {
-  const saved = await secrets.get('voice-listener');
-  if (saved) return saved;
-  const token = randomBytes(32).toString('base64url'); await secrets.set('voice-listener', token); return token;
-})().catch(e => { listenerToken = undefined; throw e; });
 const connectorsEnabled = process.env.HELIOS_CONNECTORS_DISABLED !== '1';
-const voiceTools = (f: string) => fileURLToPath(new URL(`../../tools/voice/${f}`, import.meta.url));
-const studio = connectorsEnabled && process.env.HELIOS_STUDIO_LISTENER === '1'
-  ? createStudio({ voice, speech, token: studioToken, play: pipePlayer(voiceTools('.venv/bin/python'), voiceTools('play.py')) }) : undefined;
 const connectors = await createConnectorRegistry({ vault, index, log, secrets, scheduler, enabled: connectorsEnabled });
 const google = connectorsEnabled ? createGoogleOAuth({ secrets, redirectUri: `http://127.0.0.1:${config.port}/oauth/google/callback` }) : undefined;
 const connectorCache = new ConnectorCache(`${config.dataDir}/index.db`);
@@ -302,11 +293,10 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, chat, speech, voice, studio, knowledge, harness, teamRuns, connectors, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, approvals, push, hub,
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, chat, speech, voice, knowledge, harness, teamRuns, connectors, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, approvals, push, hub,
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }
 scheduler.start();
-if (studio) studioToken().catch(() => console.error('helios: listener token unavailable from the Keychain'));
 const { url } = server;
 let stopping = false;
 const stop = async () => {

@@ -6,7 +6,7 @@ import { realpathSync } from 'node:fs';
 const tmpdir = () => realpathSync(osTmp()); // scope grants are canonical, as a session stores them
 import { join } from 'node:path';
 import { createTools } from '../src/harness/tools/index.ts';
-import { developerDir } from '../src/harness/tools/sandbox.ts';
+import { developerDir, runtimePaths } from '../src/harness/tools/sandbox.ts';
 test('owned tools enforce scope and exact edit uniqueness', async () => {
  const root=await mkdtemp(join(tmpdir(),'helios-tools-')); const cwd=join(root,'cwd');
  const {mkdir}=await import('node:fs/promises'); await mkdir(cwd); await writeFile(join(root,'outside'),'SECRET'); await symlink(join(root,'outside'),join(cwd,'escape'));
@@ -34,6 +34,9 @@ test('sandbox runs Node but confines hidden filesystem paths, caps output and ca
  const pid=Number(await readFile(join(cwd,'child.pid'),'utf8'));await new Promise(r=>setTimeout(r,250));assert.throws(()=>process.kill(pid,0),/ESRCH/);
  const ac=new AbortController();setTimeout(()=>ac.abort(),100);const began=Date.now();result=await bash.run({command:'sleep 100',timeout_s:10},{...ctx,signal:ac.signal});assert.equal(result.ok,false);assert.ok(Date.now()-began<1100,result.output);
  }finally{await rm(root,{recursive:true,force:true});}
+});
+test('the Node runtime is resolved once per process, not on every tool call',{skip:process.platform!=='darwin'},async()=>{
+ assert.equal(await runtimePaths(),await runtimePaths());
 });
 test('validation rejects unsafe operands and configuration before permission, reads are bounded',async()=>{
  const root=await mkdtemp(join(tmpdir(),'helios-tools-'));const ctx={cwd:root,dirs:[],signal:new AbortController().signal};const tools=createTools();const get=(n:string)=>tools.find(t=>t.name===n)!;

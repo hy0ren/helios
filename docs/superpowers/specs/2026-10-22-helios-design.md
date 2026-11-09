@@ -1,13 +1,13 @@
 # Helios: master design
 
-Status: **approved by Daniel** (Oct 23). The clickable prototype in `.superpowers/brainstorm/33920-1792503359/build/` is the visual reference. Running notes from brainstorming are in `helios-master-plan-notes.md`.
+Status: **approved by Daniel** (Oct 23). The clickable prototype in `.superpowers/brainstorm/33920-1792503359/build/` is the visual reference. Later changes are dated where they appear. What each phase actually delivered is recorded at the top of its plan.
 
 ## 1. Intent
 
 Helios is Daniel's personal AI hub and second brain. It is where he starts the day and does his work. It runs entirely on his M5 Mac Studio Ultra (256 GB RAM, 4 TB storage), and he reaches it from his phone.
 
 It has four jobs:
-1. **Run agents for him.** He gives a command ("build this website", "research internships") from the desk or the phone. The work runs on the Studio, keeps going after he walks away, and asks before doing anything outward-facing. Long-term the feel is JARVIS: a voice back-and-forth with an assistant named **Helios**.
+1. **Run agents for him.** He gives a command ("build this website", "research internships") from the desk or the phone. The work runs on the Studio, keeps going after he walks away, and asks before doing anything outward-facing. Long-term the feel is Iron Man's JARVIS crossed with Spider-Man's suit AI (Karen / EDITH): a voice back-and-forth with an assistant named **Helios**.
 2. **Brief him.** Every morning, plus weekly and yearly summaries: email action items, calendar, markets and his holdings, gold, political news, fitness goals, friends to reach out to.
 3. **Keep his life organized** around five pillars: Professional, Social, Romantic (Alex), Financial and Wellness. He can add more.
 4. **Track projects and side hustles,** current and past, and hand them to agents.
@@ -39,7 +39,7 @@ It has four jobs:
 ## 3. Constraints
 
 - **Hardware:** the M5 Mac Studio Ultra is always on. The phone is the remote.
-- **Model access:** Claude and OpenAI come only through Daniel's **subscriptions**, never API keys. That means the Claude Code CLI and Codex CLI, signed in and run headless. Local models come from Hugging Face; the general chat model will be an abliterated one, chosen as whatever is strongest at the time and swappable.
+- **Model access:** Claude and OpenAI come only through Daniel's **subscriptions**, never API keys. That means the Claude Code CLI and Codex CLI, signed in and run headless. Agents may also run on `cursor-agent` and `opencode` on those tools' own sign-ins (Daniel, Nov 7); both are walled off from local-only notes, and OpenCode has the Anthropic and OpenAI providers disabled. Local models come from Hugging Face; the general chat model will be an abliterated one, chosen as whatever is strongest at the time and swappable.
 - **Coding tools he uses:** Claude Code, Codex, Cursor, Antigravity, OpenCode.
 - **Git policy:** stage only. Daniel commits and pushes himself.
 - **Clean rewrite.** The old Python/PySide Helios app was deliberately removed. It's kept in git history and a stash (`pre-wipe backup`), and nothing is ported from it unless a later plan says so.
@@ -58,7 +58,7 @@ It has four jobs:
                                             │  · connectors: Gmail, Calendar,  │
                                             │    markets, news                 │
                                             │  · tool-hub sync                 │
-                                            │  · voice (later): STT/TTS/wake   │
+                                            │  · voice: STT/TTS, push to talk  │
                                             ├──────────────────────────────────┤
                                             │  Obsidian vault (markdown)       │
                                             │  Offline knowledge (Kiwix etc.)  │
@@ -80,7 +80,7 @@ It has four jobs:
 This section mirrors the prototype's left icon rail, top to bottom. Each section has a page list in the sidebar; **+** at the bottom of the rail adds a section, and pillars and projects have their own "New" rows. ⌘1 to ⌘8 jump to the sections in this order.
 
 ### 5.1 Command center
-- **Overview:** the voice console with the **orb at the center**, which Daniel talks to (click or hold Ctrl; tap or say "Helios" on the phone). A greeting line says what's running and what needs him, with gauges around the orb (next event, memory, load, inbox, agents, uptime).
+- **Overview:** the voice console with the **orb at the center**, which Daniel talks to (click or hold Ctrl; tap on the phone). A greeting line says what's running and what needs him, with gauges around the orb (next event, memory, load, inbox, agents, uptime).
 - **Jobs:** every agent job, filterable by status: running, waiting on you, scheduled, finished and failed. Approvals happen inline.
 - **Studio health:** Mac Studio memory, chip temperature, storage, backups and services (including Tailscale).
 - **Local models:** which models are loaded, memory free, load and unload, and which model is the offline default for each kind of work.
@@ -113,7 +113,7 @@ Side hustles and creative projects, current and past. Daniel can add more.
 - Each project has a status, next steps, notes from the vault, files, its agents (linked to its Agent city building), and can be handed to Helios.
 
 ### 5.6 Agent city
-A live view of every sub-agent (13 to start). Agents live in **buildings** per domain (VYCE / Solace, Photography, Career office, Research lab, Helios HQ); each building has floors where agents share a task.
+A live view of every sub-agent (14 to start, counting Hermes). Agents live in **buildings** per domain (VYCE / Solace, Photography, Career office, Research lab, Helios HQ); each building has floors where agents share a task.
 - **City view:** the 3D city with each agent's state (working, waiting on you, scheduled, paused), plus Needs you, latest activity and next runs. On the phone it becomes a status list.
 - **Buildings:** each agent's task, live log, outputs and schedule. Daniel can pause, redirect or brief it, and **New agent** adds one.
 - **Live activity** (right now) and **Schedules** (what runs next, timers and always-on agents).
@@ -138,7 +138,7 @@ One master set of skills, MCP servers and instruction files, synced to Claude Co
 - **Sidebar footer gauges:** Studio memory and storage.
 - **Themes:** Helios (dark, the flight deck), Luna (darker, for night), Apollo (light, for day) and Auto, which follows the clock. Reduced motion is respected.
 - **Phone layout** (under 640px): a bottom tab bar (Command, Alerts, Agents, Chats, More), a compact title bar, the page list and Helios panel as sheets, and 44px touch targets. Command overview, Jobs, Agent status, Notifications and the Activity log are designed for the phone; other pages just fit. It installs as a home-screen web app.
-- **Data and permissions boundary:** pages read shared records rather than their own copies, so swapping mock data for the vault or the brain service doesn't change the UI (`build/DATA-CONTRACTS.md`, `build/models.d.ts`). Every agent action passes the permission check before it runs.
+- **Data and permissions boundary:** pages read shared records rather than their own copies, so swapping mock data for the vault or the brain service doesn't change the UI (`app/DATA-CONTRACTS.md`, `app/models.d.ts`). Every agent action passes the permission check before it runs.
 
 ### 5.10 The `helios` CLI (added Oct 26)
 An agentic harness in the terminal, working the way Claude Code does: Daniel types a task in a project folder, and Helios reads and edits files, runs commands, searches, and asks before anything risky, streaming every step. On top of that, it is an orchestrator: it can split work across subagents, each on the model that suits it, and save those setups as **teams**.
@@ -219,12 +219,19 @@ Teams show as a crew roster, one line per member, with live state and time on ta
 - **Tells you when it's done:** a long turn that finishes while the terminal isn't focused rings the terminal bell and posts a macOS notification (and a phone push for background team runs).
 - **Small conveniences:** `/copy` copies the last reply, Ctrl+R searches prompt history, `!<command>` runs a shell command yourself without the model.
 
+### 5.11 Added after the first build (November)
+- **Settings:** every preference on one page; each control saves itself.
+- **Usage:** a button by Sync summarizes each coding subscription's limits, and a page shows the detail.
+- **Spaces:** sections and pillars added in the app, with their pages and notes, kept in the vault.
+- **Trash:** deleted spaces, pages and notes can be restored until purged.
+- **Chats** lists the real saved chats, the same store the Helios panel writes to.
+
 ## 6. Visual design (decided)
 
 - **Direction:** "Flight deck with a mild touch of Precision instrument." It looks like a modern spacecraft or glass cockpit: very dark, flat and high contrast, with confident type, rounded touch-size controls, and a clear status hierarchy (nominal / attention / action). The seasoning is fine technical line work: gauges, tick marks, telemetry.
 - **Colors:** ember orange means Helios or Daniel (and things needing him). Arc blue means machines working and live data.
-- **The orb is locked:** a holographic fragment sphere with voice bars.
-- **Specs:** `build/style/FLIGHTDECK.md` and `build/DESIGN.md`. Reference screen: `build/style/flightdeck.html`.
+- **The orb is locked:** a holographic fragment sphere (white-hot orange core, mixed orange and blue shell) with voice bars. Prototype: `.superpowers/brainstorm/*/content/orb-v5.html`.
+- **Specs:** `app/style/FLIGHTDECK.md` and `app/DESIGN.md`. Reference screen: `build/style/flightdeck.html` in the frozen prototype.
 - **Rejected:** v1 brutalist HUD, v2 soft "AI-startup" look.
 
 ## 7. Build order (decided)
@@ -235,7 +242,7 @@ Teams show as a crew roster, one line per member, with live state and time on ta
 4. Social pillar: people, groups and hangouts, from notes.
 5. Agent jobs (Claude Code, Codex, local coder), approvals, phone access, and the tool hub.
 6. Agent city, the remaining pillars, and projects.
-7. Voice: speech-to-text, text-to-speech and wake word, through the orb console.
+7. Voice: speech-to-text and text-to-speech, push to talk through the orb console. No wake word (Daniel's decision, Nov 9).
 
 ## 7a. Financial data access (decided Oct 22)
 
@@ -302,11 +309,42 @@ Hermes Agent (Nous Research) runs as a **dedicated agent in Agent city**, in its
 - It has no community skill marketplace; it uses only its self-written skills and skills from the Tool hub.
 - It follows the same "Needs you" approvals as every other agent.
 
+**As built:** Hermes is treated like a cloud agent for vault access, even on a local model. Its `terminal` toolset is removed and the skills hub is off by configuration, so it can research and write through the Helios tools but can't run shell commands. Its messaging gateway and its own cron are not part of this setup.
+
 OpenClaw is not used.
+
+## 7f. Agent stack notes (context, Nov 9; not decisions)
+
+Daniel pasted an AI-generated answer on building "Jarvis-style" agent setups: research, video, Etsy shops and Roblox games on DeepSeek-V4.1-Flash. It is recorded here as input. Claims were spot-checked on Nov 9, mostly against secondary sources. Where it conflicts with the rules above, those rules win, and adopting any of it needs Daniel's decision. Helios keeps its own name for all of this.
+
+| Layer | The suggestion | Helios today | Take |
+|---|---|---|---|
+| **Model** | DeepSeek-V4.1-Flash on llama.cpp or MLX, on the 256 GB Studio | `ModelManager` runs `llama-server`; `POST /api/models` adds a GGUF from Hugging Face | **Unproven on 256 GB.** [Unsloth](https://unsloth.ai/docs/models/deepseek-v4.1-flash) lists about 250 GB for its smallest (1-bit) quant and about 508 GB for 8-bit. Part of the model can stay on SSD, but the brain requires 1.1 × the whole file free, about 275 GB, so it would refuse to load today. Reports also conflict on llama.cpp support. See the comparison below. |
+| **Router** | LiteLLM to assign models per agent | The brain's router enforces §7b; agents and team members already pick models | Don't add it. A second router is a path around the sensitivity rules. |
+| **Orchestrator** | Hermes or OpenClaw as the central daemon | The brain owns jobs, the scheduler, teams and the log; Hermes is one sandboxed agent (§7e) | Keep the brain as orchestrator. OpenClaw stays out. Hermes's own cron would bypass the Activity log. |
+| **Coding harness** | OpenCode for building, with Hermes delegating to it | OpenCode runs as an agent tool, but with `bash` and web denied; Hermes has no shell to call it | OpenCode jobs here can edit files only. Work that must run commands fits the `helios` CLI, which runs local models in its sandbox, or Claude and Codex jobs. Team runs handle delegation. |
+| **Phone** | Telegram, Discord, Slack or WhatsApp gateways | Tailscale web app and web push | Don't add them. They would carry Helios's data through third parties (§7b). |
+| **Research** | Search, scraping and browser MCP servers saving reports | Tool hub, agent realms, Scout and Hermes | Good first workflow. It needs only a hub entry and a schedule. |
+| **Video** | Scripts chaining local TTS, image or video models and ffmpeg | Kokoro and ffmpeg are already part of voice setup | Workable for Faceless Reels as a tool in an agent's realm. Posting stays an approval. |
+| **Etsy** | Etsy API v3 to draft and publish listings | `connectors/etsy.ts` is read-only (`shops_r transactions_r`) | Drafts could be a new write action with approval. **Publishing costs money:** Etsy charges [$0.20 per listing](https://www.etsy.com/legal/fees), reportedly on publish, and `purchase` is always denied (§7a). Agents stop at a draft and Daniel publishes. |
+| **Roblox** | Rojo plus Studio MCP servers | Roblox Games is a starter project; the hub can hold MCP servers | Roblox has an [official Studio MCP server](https://create.roblox.com/docs/studio/mcp) with `execute_luau`; Rojo is a separate community tool. **Open question:** Studio runs in Daniel's login and agents run as other macOS users, so the connection across users needs a design. |
+| **Dashboard** | A Next.js or React "mission control" | Command center, Jobs, Agent city, Activity log, Usage | Already built. Don't start a second UI. |
+
+### Local coding model candidates (checked Nov 9)
+
+A second pasted answer compared three open models for the 256 GB Studio. None has been tested on the Studio, and Helios Coder stays Qwen3-Coder-Next until one has.
+
+| Model | The claim | What sources say | For Helios |
+|---|---|---|---|
+| **Qwen3.8-Flash-Next** | 75–100 GB; 58.7% DeepSWE v1.1, 62.5% SWE-bench Pro | About [110 GB at 4-bit](https://www.datacamp.com/vi/tutorial/run-qwen3-8-flash-next-locally). The scores are vendor-reported, with no independent replication found. | **Best candidate to replace Helios Coder.** Unsloth publishes a GGUF, which suits `llama-server`. With Helios General loaded too, the 1.1 × rule reserves about 203 GB. Confirm the `llama-server` build supports it. |
+| **GLM-5.3-Flash** | 180–186 GB at 4-bit MLX; 84.3% Terminal-Bench 2.1 | One 4-bit MLX build is [about 204 GB](https://www.orcarouter.ai/ar/blog/how-to-run-glm-5-3-flash-on-macbook-pro). The 84.3% is the maker's figure; [Vals AI's independent score](https://benchlm.ai/md/models/glm-5-3-flash.md) is 62.9%. | Skip. `ModelManager` runs GGUF through `llama-server`, so MLX needs new work, and the model would take most of the machine. |
+| **DeepSeek-V4.1-Flash-1017** | Fits through SSD offload and a 2–3 bit quant | SSD offload is real: the [110–203 GB Engram table](https://unsloth.ai/docs/jp/moderu/deepseek-v4.1-flash.md) can stay on disk. Only a 1-bit build (250 GB) was found, no tested 256 GB Mac report turned up, and [one guide](https://www.modemguides.com/blogs/ai-infrastructure/run-deepseek-v4-1-flash-locally-hardware-reality-check) rules 256 GB out. The claim that it beats Fable is unconfirmed. | An experiment, not a plan. A trial needs the memory check to allow for what stays on disk. |
+
+**Sensible order, once the Studio and agent users are set up:** a scheduled research job that files a report in the vault, then Roblox, then video. Etsy comes last because of the money rule.
 
 ## 10. Open questions for Daniel
 
-- **Local models:** the plan uses whatever is strongest at the time. Current candidates for 256 GB are listed in `helios-master-plan-notes.md`; pick at build time.
+- **Local models (resolved in Phase 2):** Helios General is Huihui Qwen3.5-122B-A10B abliterated (Q4_K, 74 GB) and Helios Coder is Qwen3-Coder-Next (Q4_K_M, 48.5 GB). Both are swappable, and new ones can be added from Hugging Face. Also considered on Oct 22: Huihui-DeepSeek-V4-Flash-abliterated and Qwen3.6 27B. Kimi K3 and full DeepSeek V4 were too big to run locally.
 
 ### Desktop companion addition (October 30, 2026)
 

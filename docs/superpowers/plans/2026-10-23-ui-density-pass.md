@@ -1,5 +1,16 @@
 # Helios prototype: icon rail, Connectors, Plugins, density and top-pick features
 
+## As built (checked Nov 9, 2026)
+
+**Status: done.** All seven tasks and the cleanup pass landed in the prototype on Oct 23, before the app moved to `app/`.
+
+- Agent city was left out because another session was editing it, so `.ac-who` and `.bd-sel` inputs stayed at 30px against the new 28px.
+- Connectors shows 18 linked accounts because Plaid counts as three rows (bank, cards, investments). Rows with a name and description are about 43px, not 36px.
+- Parked: the third tag on the Google Calendar row in Connectors is cut off mid-word.
+- `app/DESIGN.md` still had a few old sizes when this pass ended (tabs, toasts, progress caps).
+
+This note is the status record; the step checkboxes below were never ticked. Full log, local and not in git: `.superpowers/sdd/2026-10-23-ui-density-pass/progress.md`.
+
 **Spec:** `docs/superpowers/specs/2026-10-22-helios-design.md`. Daniel's requests of Oct 23 (binding):
 1. "a lot of the fonts and boxes are too big. also not everything needs a rounded edge. some things can have sharper corners." The *style* of the UI stays his: this is a size and corner fix, not a redesign.
 2. "add your top picks":

@@ -1,5 +1,21 @@
 # Phase 2: Offline Core Implementation Plan
 
+## As built (checked Nov 9, 2026)
+
+**Status: built.** Rulings and limits are in [phase-2-decisions.md](../../phase-2-decisions.md); setup is in [phase-2-setup.md](../../phase-2-setup.md).
+
+Changed from this plan:
+- **Models chosen:** Huihui Qwen3.5-122B-A10B abliterated (Q4_K, 74.2 GB) and Unsloth Qwen3-Coder-Next (Q4_K_M, 48.5 GB), starting at a 32,768 context.
+- A chat stays at the strictest sensitivity of everything in it, including earlier turns. Inline assist context is classified on the server.
+- Chat adapters explicitly turn off tools and inherited MCP servers.
+- An explicit Local general or Local coder choice is kept offline. Offline fallback applies only to Auto and cloud choices.
+- Knowledge search returns `{results, offline, libraries}`; the unqueried registry stays an array.
+
+**Not verified:** real model speed and memory, library downloads and an internet-off demonstration on the Studio.
+**Deferred:** five small UI items (recovered polling alert, poll lag, search keyboard reset, duplicate note reader, unreachable subtitle wording).
+
+This note is the status record; the step checkboxes below were never ticked. Full log, local and not in git: `.superpowers/sdd/2026-10-24-phase-2-offline-core/progress.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Helios answers in the panel with the internet off: local models, a model router that enforces data sensitivity, Claude/Codex through their CLIs when online, chats saved to the vault, offline knowledge and ⌘K search.

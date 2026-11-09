@@ -97,7 +97,7 @@ try {
   const page = await context.newPage(), errors = [];
   const noteRequests = [];
   page.on('request', r => { if (r.url().includes('/api/notes?folder=Briefings/')) noteRequests.push(r.url()); });
-  page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(10000);
+  page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type { Note, Vault } from './vault.ts';
+import { moveToTrash } from './trash.ts';
 import type { Index } from './index-db.ts';
 import { normalizeEmail, normalizePhone, type Contact } from './connectors/contacts.ts';
 import type { LastContact } from './connectors/imessage.ts';
@@ -27,12 +28,27 @@ export async function peopleNotes(vault: Vault): Promise<{ notes: Note[]; paths:
 }
 
 // R1/R2: imported fields are refreshed; Daniel's fields and the note path never change after creation.
+// Deleting someone who came from Contacts remembers them here, or the next sync would bring them back.
+const DISMISSED = 'System/Dismissed.md';
+const dismissed = async (vault: Vault) => ((await vault.read(DISMISSED).catch(() => null))?.fm.contactIds ?? []) as string[];
+const dismiss = (vault: Vault, contactIds: string[]) =>
+  vault.write(DISMISSED, { id: 'dismissed', type: 'dismissed', sensitivity: 'local', source: { kind: 'vault', ref: DISMISSED }, contactIds } as never, 'Contacts deleted in Helios, so they are not imported again.\n');
+export async function trashPerson(vault: Vault, id: string): Promise<string[] | null> {
+  const n = (await peopleNotes(vault)).notes.find(x => x.fm.type === 'person' && x.fm.id === id);
+  if (!n) return null;
+  const contactId = typeof n.fm.contactId === 'string' ? n.fm.contactId : undefined;
+  const paths = await moveToTrash(vault, n.path, String(n.fm.name ?? id), contactId ? { contactId } : undefined);
+  if (contactId) await dismiss(vault, [...new Set([...await dismissed(vault), contactId])]);
+  return paths;
+}
+export const undismiss = async (vault: Vault, contactId: string) => dismiss(vault, (await dismissed(vault)).filter(c => c !== contactId));
+
 export async function syncPeople(d: Deps): Promise<{ created: number; updated: number }> {
   const contacts = await d.contacts(), last = await d.lastContacts();
   const all = await peopleNotes(d.vault), notes = all.notes.filter(n => n.fm.type === 'person');
   const byId = new Map(notes.filter(n => typeof n.fm.contactId === 'string').map(n => [n.fm.contactId as string, n]));
   const taken = new Set(all.paths.map(p => p.toLowerCase()));
-  const seen = new Set<string>();
+  const seen = new Set<string>(await dismissed(d.vault));
   let created = 0, updated = 0;
   const save = async (n: Note | undefined, rel: string, fm: Record<string, unknown>) => {
     if (n && JSON.stringify(Object.keys(fm).map(k => n.fm[k])) === JSON.stringify(Object.values(fm))) return;

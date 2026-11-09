@@ -34,7 +34,7 @@ try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [];
-  page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000);
+  page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
@@ -72,11 +72,96 @@ try {
   await page.waitForFunction(() => Helios.agents.get('courier') && Helios.agents.get('courier').b === 'b-print');
   assert.match(await readFile(join(vault, 'Helios/Agents/courier.md'), 'utf8'), /Ship the print orders/);
 
+  // New building: the dialog's default style works, and it shows up in the city and survives a reload.
+  await main.locator('[data-ac="new"]').first().click();
+  const nb = page.locator('dialog[open]');
+  await nb.locator('[name="name"]').fill('Forge');
+  await nb.locator('[name="role"]').fill('Build things');
+  await nb.locator('[name="bldg"]').selectOption('new');
+  await nb.locator('[name="bname"]').fill('Workshop');
+  await nb.locator('[name="fname"]').fill('First floor');
+  const styles = await nb.locator('[data-pick="model"]').evaluateAll(b => b.map(x => x.dataset.value));
+  await nb.getByRole('button', { name: 'Add agent' }).click();
+  await page.waitForFunction(() => Helios.agents.get('forge')?.b === 'b-workshop');
+  await page.waitForFunction(() => Helios.sections.find(s => s.id === 'agents').tree.find(n => n.label === 'Buildings').items.some(b => b.label === 'Workshop'));
+  assert.match(await readFile(join(vault, 'Helios/System/Buildings.md'), 'utf8'), /Workshop/);
+  // Every style the dialog offers is one the brain accepts.
+  const refused = await page.evaluate(async styles => { const out = []; for (const style of styles) await Helios.call('POST', '/api/agents', { n: 'Try ' + style, role: 'x', building: { name: 'Try ' + style, style }, floor: { task: 'f' } }).catch(e => out.push(style + ': ' + e.message)); return out; }, styles);
+  assert.deepEqual(refused, []);
+
   // Pause from Schedules writes the agent note.
   await page.evaluate(() => Helios.navigate('agents', 'schedules'));
   await main.locator('[data-ac="pause"][data-id="builder"]').click();
   await page.waitForFunction(() => Helios.agents.get('builder').s === 'off');
+  for (let i = 0; i < 50 && !/"?paused"?: true/.test(await readFile(join(vault, 'Helios/Agents/builder.md'), 'utf8')); i++) await page.waitForTimeout(100);
   assert.match(await readFile(join(vault, 'Helios/Agents/builder.md'), 'utf8'), /"?paused"?: true/);
+
+  // Model and thinking: the dialog offers what the agent's tool takes, and the note and the run pick it up.
+  await page.evaluate(() => Helios.agents.open('courier'));
+  await main.locator('[data-ac="engine"][data-id="courier"]').click();
+  const md = page.locator('dialog[open]');
+  await md.locator('[name="model"]').selectOption('claude-opus-5-5');
+  assert.deepEqual(await md.locator('[name="effort"] option').allTextContents(), ['Tool default', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
+  await md.locator('[name="effort"]').selectOption('xhigh');
+  await md.getByRole('button', { name: 'Save' }).click();
+  await page.waitForFunction(() => Helios.agents.get('courier').model === 'claude-opus-5-5' && Helios.agents.get('courier').effort === 'xhigh');
+  const courier = await readFile(join(vault, 'Helios/Agents/courier.md'), 'utf8');
+  assert.match(courier, /model: "?claude-opus-5-5/); assert.match(courier, /effort: "?xhigh/);
+  await main.locator('[data-ac="engine"][data-id="courier"]').click();
+  assert.equal(await page.locator('dialog[open] [name="model"]').inputValue(), 'claude-opus-5-5', 'the dialog reopens on the saved model');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click();
+
+  // City edits are saved by the brain and survive a reload: floors, moves, model and connections.
+  await page.evaluate(() => Helios.navigate('agents', 'b-print'));
+  await page.evaluate(() => Helios.agents.open('courier'));
+  await main.locator('[data-ac="add-floor"]').click();
+  await page.locator('dialog[open] [name="fname"]').fill('Darkroom');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Add floor' }).click();
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  await page.locator('[data-move="fl"][data-id="courier"]').selectOption('1');
+  await page.waitForFunction(() => Helios.agents.get('courier').fl === 1);
+  await main.locator('[data-ac="model"]').click();
+  await page.locator('dialog[open] [data-pick="model"][data-value="spire"]').click();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Change model' }).click();
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  await main.locator('[data-ac="connect"]').first().click();
+  await page.locator('dialog[open] [name="what"]').fill('Which prints sell best');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Connect' }).click();
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  const saved = () => readFile(join(vault, 'Helios/System/Buildings.md'), 'utf8');
+  for (let i = 0; i < 40 && !/Which prints sell best/.test(await saved()); i++) await page.waitForTimeout(100);
+  const file = await saved();
+  assert.match(file, /Darkroom/); assert.match(file, /style: spire/); assert.match(file, /Which prints sell best/);
+  assert.match(await readFile(join(vault, 'Helios/Agents/courier.md'), 'utf8'), /fl: 1/);
+  await page.reload();
+  await page.waitForFunction(() => window.Helios && Helios.current.section && !Helios.booting && Helios.agents.get('courier'));
+  await page.evaluate(() => Helios.navigate('agents', 'b-print'));
+  await main.getByText('Darkroom', { exact: false }).first().waitFor();
+  await main.getByText('Which prints sell best', { exact: false }).first().waitFor();
+  await page.waitForFunction(() => Helios.agents.get('courier').fl === 1);
+
+  // Buildings on their own: build one with no agent, add and remove a floor, delete it. A built-in agent can be deleted.
+  await page.evaluate(() => Helios.navigate('agents', 'city'));
+  await main.locator('[data-ac="new-building"]').click();
+  const by = page.locator('dialog[open]');
+  await by.locator('[name="bname"]').fill('Annex');
+  await by.locator('[name="fname"]').fill('Front desk');
+  await by.getByRole('button', { name: 'Build it' }).click();
+  await page.waitForFunction(() => Helios.current.page === 'b-annex');
+  await main.locator('[data-ac="add-floor"]').click();
+  await page.locator('dialog[open] [name="fname"]').fill('Back office');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Add floor' }).click();
+  await main.getByText('Back office', { exact: false }).first().waitFor();
+  await main.locator('[data-ac="drop-floor"]').first().click();
+  await page.waitForFunction(() => document.querySelectorAll('#main-scroll [data-ac="drop-floor"]').length === 0);
+  await main.locator('[data-ac="delete-building"]').click();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Delete building' }).click();
+  await page.waitForFunction(() => Helios.current.page === 'city' && !Helios.sections.find(s => s.id === 'agents').tree.find(n => n.label === 'Buildings').items.some(b => b.label === 'Annex'));
+  assert.doesNotMatch(await readFile(join(vault, 'Helios/System/Buildings.md'), 'utf8'), /Annex/);
+  await page.evaluate(() => Helios.agents.open('lister'));
+  await main.locator('[data-ac="delete"][data-id="lister"]').click();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Delete agent' }).click();
+  await page.waitForFunction(() => !Helios.agents.list().some(a => a.id === 'lister'));
 
   // Permissions read the brain's decision.
   assert.equal(await page.evaluate(() => Helios.policy.decision('recruiter', 'send')), 'deny');

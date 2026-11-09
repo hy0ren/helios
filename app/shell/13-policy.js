@@ -68,9 +68,7 @@
       return '<label class="field"><span>'+esc(label)+'</span><select class="input" name="'+a+'"'+(fixed?' disabled':'')+'>'+['allow','ask','deny'].filter(v=>!(a==='install'&&v==='allow')&&(!fixed||v==='deny')).map(v=>'<option value="'+v+'"'+(decision(id,a)===v?' selected':'')+'>'+({allow:'Autonomous',ask:'Ask me',deny:'Never'})[v]+'</option>').join('')+'</select></label>';
     }).join(''),submit:'Save permissions',onSubmit(form){set(id,Object.fromEntries(Object.keys(actions).map(a=>[a,form.elements.namedItem(a).value])));H.rerender();return true;}});
   }
-  function settings() {
-    H.openDialog({title:'Settings',text:'Agent permissions',fields:'<p>Installs always need your approval. Finances are read-only: no agent buys, pays, moves money or trades. Recruiter drafts but never sends applications or messages.</p><p>Review or edit each agent’s autonomous actions, approval requirements and forbidden actions in Agent city.</p><div class="rows">'+H.data.list('agents').map(a=>'<button type="button" class="row" data-permission-open="'+esc(a.id)+'">'+esc(a.n)+' permissions</button>').join('')+'</div>'+(H.live?'<h3 class="set-h">Phone</h3><p>Add your iPhone. It opens Helios over Tailscale and signs in with Face ID.</p><button type="button" class="btn sm" data-pair>Add phone</button><div class="set-pair" aria-live="polite"></div>':''),submit:'Done',onSubmit(){return true;}});
-  }
+  const settings = () => H.navigate('command', 'settings');
   // Add phone: a native dialog (desktop, in Electron's main process) or a passkey step-up mints a one-time link, valid 10 minutes.
   document.addEventListener('click',async e=>{
     const b=e.target.closest('[data-pair]');if(!b)return;

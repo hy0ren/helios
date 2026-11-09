@@ -313,7 +313,6 @@
       ['Wire Recruiter into the Jobs page', false],
       ['Finish last-seen tracking for the Social pillar', false],
       ['Write the agent job schema for phase 5', false],
-      ['Pick a wake word sensitivity', false],
       ['Index Project Gutenberg in Kiwix', true]
     ],
     notes: [

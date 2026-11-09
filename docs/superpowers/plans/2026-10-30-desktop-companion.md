@@ -1,5 +1,9 @@
 # Desktop companion addition
 
+## As built (checked Nov 9, 2026)
+
+**Status: built,** with its own local log in `.superpowers/sdd/2026-10-30-desktop-companion/`. The Control + Shift + Space orb, foreground-window OCR and local dictation are in place. Installing the speech service and granting macOS permissions are Daniel's steps. Setup is in [desktop-companion.md](../../desktop-companion.md). It grants no tool execution or approvals.
+
 User request: an orb across all Mac apps, with Control + Shift + Space opening a compact chat and voice dictation, continuing the selected project/chat or asking about foreground content. These platform and shortcut preferences were confirmed on October 30, 2026. This adds the dictation entry point ahead of Phase 7; the rest of that phase remains unchanged.
 
 1. Preserve Phase 4 cleanup and its staged work. Verify its full suite and document remaining separate CLI/Plaid/calendar issues.

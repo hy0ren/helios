@@ -18,8 +18,8 @@ const mk = async () => {
 const person = (v: Vault, rel: string, id: string) =>
   v.write(rel, { id, type: 'person', sensitivity: 'local', source: src, name: id }, 'b');
 
-test('has the 19 collections', () => {
-  assert.equal(Object.keys(COLLECTIONS).length, 19);
+test('has the 20 collections', () => {
+  assert.equal(Object.keys(COLLECTIONS).length, 20);
 });
 
 test('rebuild indexes People notes (recursive)', async () => {

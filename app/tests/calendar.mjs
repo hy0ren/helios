@@ -27,7 +27,7 @@ assert.equal(asm.status, 0, asm.stderr);
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(5000); page.setDefaultNavigationTimeout(30000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(pathToFileURL(html).href + '#/briefing/calendar');

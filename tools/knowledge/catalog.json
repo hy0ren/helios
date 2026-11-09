@@ -1,0 +1,281 @@
+[
+ {
+  "id": "se-math",
+  "name": "Mathematics Stack Exchange",
+  "group": "Research and study",
+  "dir": "stack_exchange",
+  "stem": "math.stackexchange.com_en_all",
+  "sizeGB": 6.9,
+  "why": "Worked proofs and solved problems"
+ },
+ {
+  "id": "se-stats",
+  "name": "Cross Validated",
+  "group": "Research and study",
+  "dir": "stack_exchange",
+  "stem": "stats.stackexchange.com_en_all",
+  "sizeGB": 1.5,
+  "why": "Statistics and experiment design answers"
+ },
+ {
+  "id": "se-physics",
+  "name": "Physics Stack Exchange",
+  "group": "Research and study",
+  "dir": "stack_exchange",
+  "stem": "physics.stackexchange.com_en_all",
+  "sizeGB": 1.7,
+  "why": "Physics questions answered in depth"
+ },
+ {
+  "id": "se-academia",
+  "name": "Academia Stack Exchange",
+  "group": "Research and study",
+  "dir": "stack_exchange",
+  "stem": "academia.stackexchange.com_en_all",
+  "sizeGB": 0.28,
+  "why": "Grad school, publishing and advisors"
+ },
+ {
+  "id": "lt-math",
+  "name": "LibreTexts Mathematics",
+  "group": "Research and study",
+  "dir": "libretexts",
+  "stem": "libretexts.org_en_math",
+  "sizeGB": 0.79,
+  "why": "Open college math textbooks"
+ },
+ {
+  "id": "lt-stats",
+  "name": "LibreTexts Statistics",
+  "group": "Research and study",
+  "dir": "libretexts",
+  "stem": "libretexts.org_en_stats",
+  "sizeGB": 0.21,
+  "why": "Open statistics textbooks"
+ },
+ {
+  "id": "lt-physics",
+  "name": "LibreTexts Physics",
+  "group": "Research and study",
+  "dir": "libretexts",
+  "stem": "libretexts.org_en_phys",
+  "sizeGB": 0.53,
+  "why": "Open college physics textbooks"
+ },
+ {
+  "id": "lt-biology",
+  "name": "LibreTexts Biology",
+  "group": "Research and study",
+  "dir": "libretexts",
+  "stem": "libretexts.org_en_bio",
+  "sizeGB": 2.1,
+  "why": "Open biology and physiology textbooks"
+ },
+ {
+  "id": "lt-chemistry",
+  "name": "LibreTexts Chemistry",
+  "group": "Research and study",
+  "dir": "libretexts",
+  "stem": "libretexts.org_en_chem",
+  "sizeGB": 2.0,
+  "why": "Open chemistry textbooks"
+ },
+ {
+  "id": "wikibooks",
+  "name": "Wikibooks",
+  "group": "Research and study",
+  "dir": "wikibooks",
+  "stem": "wikibooks_en_all_maxi",
+  "sizeGB": 4.4,
+  "why": "Free textbooks and how-to guides"
+ },
+ {
+  "id": "wikiversity",
+  "name": "Wikiversity",
+  "group": "Research and study",
+  "dir": "wikiversity",
+  "stem": "wikiversity_en_all_maxi",
+  "sizeGB": 2.0,
+  "why": "Course notes and learning projects"
+ },
+ {
+  "id": "se-unix",
+  "name": "Unix and Linux Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "unix.stackexchange.com_en_all",
+  "sizeGB": 1.2,
+  "why": "Shell, processes and system tools"
+ },
+ {
+  "id": "se-serverfault",
+  "name": "Server Fault",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "serverfault.com_en_all",
+  "sizeGB": 1.5,
+  "why": "Running servers and networks"
+ },
+ {
+  "id": "se-security",
+  "name": "Information Security Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "security.stackexchange.com_en_all",
+  "sizeGB": 0.42,
+  "why": "Practical security answers"
+ },
+ {
+  "id": "se-codereview",
+  "name": "Code Review Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "codereview.stackexchange.com_en_all",
+  "sizeGB": 0.53,
+  "why": "Real code with expert critique"
+ },
+ {
+  "id": "se-softeng",
+  "name": "Software Engineering Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "softwareengineering.stackexchange.com_en_all",
+  "sizeGB": 0.46,
+  "why": "Design and architecture trade-offs"
+ },
+ {
+  "id": "se-datascience",
+  "name": "Data Science Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "datascience.stackexchange.com_en_all",
+  "sizeGB": 0.26,
+  "why": "Modeling and data work"
+ },
+ {
+  "id": "se-ai",
+  "name": "Artificial Intelligence Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "ai.stackexchange.com_en_all",
+  "sizeGB": 0.1,
+  "why": "How machine learning systems work"
+ },
+ {
+  "id": "archwiki",
+  "name": "Arch Linux Wiki",
+  "group": "Coding and systems",
+  "dir": "other",
+  "stem": "archlinux_en_all_maxi",
+  "sizeGB": 0.04,
+  "why": "The best general Linux reference, and tiny"
+ },
+ {
+  "id": "freecodecamp",
+  "name": "freeCodeCamp",
+  "group": "Coding and systems",
+  "dir": "freecodecamp",
+  "stem": "freecodecamp_en_all",
+  "sizeGB": 0.01,
+  "why": "Programming lessons and exercises"
+ },
+ {
+  "id": "se-fitness",
+  "name": "Physical Fitness Stack Exchange",
+  "group": "Health and training",
+  "dir": "stack_exchange",
+  "stem": "fitness.stackexchange.com_en_all",
+  "sizeGB": 0.08,
+  "why": "Training, recovery and form"
+ },
+ {
+  "id": "lt-medicine",
+  "name": "LibreTexts Medicine",
+  "group": "Health and training",
+  "dir": "libretexts",
+  "stem": "libretexts.org_en_med",
+  "sizeGB": 1.1,
+  "why": "Anatomy, nutrition and health sciences"
+ },
+ {
+  "id": "se-workplace",
+  "name": "The Workplace Stack Exchange",
+  "group": "Work, money and photography",
+  "dir": "stack_exchange",
+  "stem": "workplace.stackexchange.com_en_all",
+  "sizeGB": 0.23,
+  "why": "Interviews, offers and office situations"
+ },
+ {
+  "id": "se-money",
+  "name": "Personal Finance Stack Exchange",
+  "group": "Work, money and photography",
+  "dir": "stack_exchange",
+  "stem": "money.stackexchange.com_en_all",
+  "sizeGB": 0.24,
+  "why": "Taxes, investing and budgeting explained"
+ },
+ {
+  "id": "lt-business",
+  "name": "LibreTexts Business",
+  "group": "Work, money and photography",
+  "dir": "libretexts",
+  "stem": "libretexts.org_en_biz",
+  "sizeGB": 0.8,
+  "why": "Accounting, marketing and management textbooks"
+ },
+ {
+  "id": "se-photo",
+  "name": "Photography Stack Exchange",
+  "group": "Work, money and photography",
+  "dir": "stack_exchange",
+  "stem": "photo.stackexchange.com_en_all",
+  "sizeGB": 0.43,
+  "why": "Gear, light and technique"
+ },
+ {
+  "id": "wikivoyage",
+  "name": "Wikivoyage",
+  "group": "Everyday reference",
+  "dir": "wikivoyage",
+  "stem": "wikivoyage_en_all_maxi",
+  "sizeGB": 1.0,
+  "why": "Travel guides that work without signal"
+ },
+ {
+  "id": "wikisource",
+  "name": "Wikisource",
+  "group": "Everyday reference",
+  "dir": "wikisource",
+  "stem": "wikisource_en_all_maxi",
+  "sizeGB": 8.0,
+  "why": "Original texts, documents and speeches"
+ },
+ {
+  "id": "se-cooking",
+  "name": "Seasoned Advice",
+  "group": "Everyday reference",
+  "dir": "stack_exchange",
+  "stem": "cooking.stackexchange.com_en_all",
+  "sizeGB": 0.23,
+  "why": "Cooking technique and food safety"
+ },
+ {
+  "id": "se-diy",
+  "name": "Home Improvement Stack Exchange",
+  "group": "Everyday reference",
+  "dir": "stack_exchange",
+  "stem": "diy.stackexchange.com_en_all",
+  "sizeGB": 1.9,
+  "why": "Home repairs and wiring"
+ },
+ {
+  "id": "ifixit",
+  "name": "iFixit",
+  "group": "Everyday reference",
+  "dir": "ifixit",
+  "stem": "ifixit_en_all",
+  "sizeGB": 3.3,
+  "why": "Repair guides for devices and appliances"
+ }
+]

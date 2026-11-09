@@ -75,7 +75,7 @@ V=$T/vault/Helios; mkdir -p "$V/People" "$V/Briefings/Daily" "$V/Briefings/Weekl
 printf -- '---\nid: chat-1111\ntype: chat\nsensitivity: local\n---\n' > "$V/Chats/private.md"
 printf -- '---\nid: chat-2222\ntype: chat\nsensitivity: cloud\n---\n' > "$V/Chats/public.md"
 dout=$(HELIOS_VAULT="$T/vault" bash backup.sh --dry-run)
-for want in "$V/People" "$V/Briefings/Daily" "$V/Chats/private.md" "$V/System/Harness/chat-1111.jsonl"; do
+for want in "$V/People" "$V/Briefings/Daily" "$V/.trash" "$V/Chats/private.md" "$V/System/Harness/chat-1111.jsonl"; do
   grep -qF "#   $want" <<<"$dout" || fail "off-site exclude missing: $want"
 done
 ! grep -qF "public.md" <<<"$dout" || fail "cloud chat must still be backed up"
@@ -84,15 +84,18 @@ done
 bash install.sh --mcp "$T/mcp" || fail "install.sh --mcp"
 for f in bin/helios-mcp.ts src/mcp/server.ts node_modules/@modelcontextprotocol/sdk/package.json; do [ -f "$T/mcp/$f" ] || fail "mcp copy missing $f"; done
 [ -z "$(find "$T/mcp" -perm -g+w -o -perm -o+w | head -1)" ] || fail "mcp copy must not be group/world writable"
-# Optional voice plists render without installation, and the listener receives its token over stdin.
+# Optional voice plists render without installation.
 bash install.sh --print-voice "$T/voice" >/dev/null || fail "voice template render"
-for service in whisper tts listener; do
+for service in whisper tts; do
   p="$T/voice/com.helios.$service.plist"
   plutil -lint "$p" >/dev/null || fail "plutil $service"
   ! grep -q '__[A-Z]*__' "$p" || fail "unrendered voice placeholder in $service"
 done
 grep -qF '127.0.0.1' "$T/voice/com.helios.whisper.plist" || fail "Whisper must bind loopback"
-grep -qF -- '-a voice-listener -w | exec' com.helios.listener.plist || fail "listener token must be piped from the Keychain"
-HELIOS_STUDIO_LISTENER=1 bash install.sh --print "$T/voice-enabled" >/dev/null || fail "listener opt-in render"
-grep -qF '<key>HELIOS_STUDIO_LISTENER</key><string>1</string>' "$T/voice-enabled/com.helios.brain.plist" || fail "brain listener opt-in missing"
+# The Claude usage link edits one status line once, and the script still runs.
+printf "#!/bin/bash\ninput=\$(cat)\necho ok\n" > "$T/status.sh"
+bash claude-usage-link.sh "$T/status.sh" >/dev/null || fail "usage link"
+bash claude-usage-link.sh "$T/status.sh" >/dev/null || fail "usage link twice"
+[ "$(grep -c helios-usage "$T/status.sh")" = 1 ] || fail "usage link must add one line"
+bash -n "$T/status.sh" || fail "usage link broke the script"
 echo "ops tests passed"

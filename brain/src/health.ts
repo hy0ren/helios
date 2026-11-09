@@ -1,6 +1,10 @@
 import { totalmem, freemem, uptime } from 'node:os';
 import { readdir, stat, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
+
+// Node gives each address 250 ms by default, so a slow first connection reads as "no internet" long before the probe's 3 s.
+setDefaultAutoSelectFamilyAttemptTimeout(1000);
 
 export type Probe = () => Promise<boolean>;
 
@@ -19,9 +23,14 @@ async function codeChanged(dir: string, since: number): Promise<boolean> {
 }
 
 export function createHealth(probe: Probe, version: string, startedAt = new Date().toISOString(), codeDir?: string) {
-  let cache: { at: number; ok: boolean } | null = null;
+  let internet: boolean | undefined, checkedAt = 0, checking: Promise<void> | undefined;
+  const check = () => checking ??= probe().catch(() => false).then(ok => { internet = ok; checkedAt = Date.now(); checking = undefined; });
   return async () => {
-    if (!cache || Date.now() - cache.at > 30_000) cache = { at: Date.now(), ok: await probe().catch(() => false) };
+    // The check can take 3 s and the app gives up on health after 4, so it runs beside the answer, not in front of it.
+    if (Date.now() - checkedAt > 30_000) {
+      const running = check();
+      if (internet === undefined) await Promise.race([running, new Promise(ok => setTimeout(ok, 250))]);
+    }
     const fs = await statfs('/');
     return {
       studio: {
@@ -29,7 +38,7 @@ export function createHealth(probe: Probe, version: string, startedAt = new Date
         diskUsed: (fs.blocks - fs.bfree) * fs.bsize, diskTotal: fs.blocks * fs.bsize,
         uptime: uptime(), chipTempC: null,
       },
-      internet: cache.ok, brainStartedAt: startedAt, version,
+      internet: internet ?? true, brainStartedAt: startedAt, version,
       restartNeeded: codeDir ? await codeChanged(codeDir, Date.parse(startedAt)).catch(() => false) : false,
     };
   };

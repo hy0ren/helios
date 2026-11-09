@@ -19,7 +19,7 @@ test('speech sends both browser MIME formats through the converter and uses loca
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     const vault = new Vault(dir);
-    await vault.write('System/Voice.md', { id: 'voice', type: 'settings', sensitivity: 'local', source: { kind: 'user', ref: 'test' }, voice: 'am_adam', speed: 1.2, wakeWord: true }, '');
+    await vault.write('System/Voice.md', { id: 'voice', type: 'settings', sensitivity: 'local', source: { kind: 'user', ref: 'test' }, voice: 'am_adam', speed: 1.2 }, '');
     const converter = join(dir, 'ffmpeg');
     const argumentsFile = join(dir, 'arguments');
     await writeFile(converter, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argumentsFile}'\ncat >/dev/null\nprintf RIFFconvertedWAVE\n`, { mode: 0o700 });
@@ -34,9 +34,10 @@ test('speech sends both browser MIME formats through the converter and uses loca
     assert.equal(requests.length, 2);
     await speech.tts('Hello');
     assert.deepEqual(JSON.parse(requests[2].body.toString()), { text: 'Hello', voice: 'am_adam', speed: 1.2 });
-    assert.deepEqual(await speech.settings(), { voice: 'am_adam', speed: 1.2, wakeWord: true, wakeThreshold: 0.5 });
+    assert.deepEqual(await speech.settings(), { voice: 'am_adam', speed: 1.2 });
     await assert.rejects(speech.saveSettings({ speed: 0 }), /Invalid/);
-    assert.equal((await speech.saveSettings({ wakeWord: false })).wakeWord, false);
+    assert.equal((await speech.saveSettings({ speed: 1.5 })).speed, 1.5);
+    await assert.rejects(speech.saveSettings({ wakeWord: true } as never), /Invalid voice settings/);
     await assert.rejects(speech.stt(Buffer.from('a'), 'text/plain'), /Unsupported/);
     await assert.rejects(speech.tts('a'.repeat(8001)), /large/);
     await assert.rejects(speech.tts('hi', { signal: AbortSignal.abort() }));
@@ -44,9 +45,9 @@ test('speech sends both browser MIME formats through the converter and uses loca
   } finally { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); await rm(dir, { recursive: true, force: true }); }
 });
 
-test('missing settings use disabled wake word defaults', async () => {
+test('missing settings use the defaults', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'helios-speech-'));
-  try { assert.deepEqual(await createSpeech({ vault: new Vault(dir) }).settings(), { voice: 'af_heart', speed: 1, wakeWord: false, wakeThreshold: 0.5 }); }
+  try { assert.deepEqual(await createSpeech({ vault: new Vault(dir) }).settings(), { voice: 'af_heart', speed: 1 }); }
   finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -101,11 +102,10 @@ test('ffmpeg decodes WebM/Opus and fragmented MP4/AAC to mono 16 kHz WAV', { ski
   }
 });
 
-test('concurrent voice settings changes preserve a wake-word disable and speed edit', async t => {
+test('concurrent voice settings changes keep both edits', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'helios-voice-settings-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const speech = createSpeech({ vault: new Vault(dir) });
-  await speech.saveSettings({ wakeWord: true });
-  await Promise.all([speech.saveSettings({ wakeWord: false }), speech.saveSettings({ speed: 1.2 })]);
-  assert.deepEqual(await speech.settings(), { voice: 'af_heart', speed: 1.2, wakeWord: false, wakeThreshold: 0.5 });
+  await Promise.all([speech.saveSettings({ voice: 'am_adam' }), speech.saveSettings({ speed: 1.2 })]);
+  assert.deepEqual(await speech.settings(), { voice: 'am_adam', speed: 1.2 });
 });

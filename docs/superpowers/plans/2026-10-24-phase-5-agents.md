@@ -1,5 +1,25 @@
 # Phase 5: Agents, Approvals and Phone Implementation Plan
 
+## As built (checked Nov 9, 2026)
+
+**Status: built.** Task 1 is written as `ops/agent-user.sh`, but running it on the Studio is Daniel's step, and agents can't run until then.
+
+Changed from this plan:
+- **Two agent users:** cloud agents run as `helios-agent` and local-model agents as `helios-agent-local`, so a cloud agent can't read local agents' data through the operating system.
+- **Asks block:** realm and policy asks wait up to 12 hours for Daniel, replacing the plan's `{status:'needs-you'}` return.
+- Sensitivity is checked before the realm: a cloud agent is refused local notes even inside its realm.
+- Prompts go over stdin or a job file, and tokens through the environment, never argv.
+- Job configs and the MCP server live in `/Users/Shared/Helios`, because the agent users can't read Daniel's home.
+- **Touch ID removed (Nov 2):** desktop approvals use the native dialog in `desktop/approve.mjs`.
+- Add phone shows a one-time link with the code in the URL fragment, not a QR code.
+- Agents may also run on `cursor-agent` and `opencode` on those tools' own sign-ins (Nov 7). Both are walled off from local-only notes.
+
+**Open gap:** an approved agent `send_email` fails with "not connected yet", because nothing passes `sendDraft` to the agent API.
+**Not verified:** iPhone pairing and push, tool-hub config paths on a real machine, and OpenCode's permission config.
+**Deferred:** the "remember" option is too broad on some prompts, Deny can race a slow "remember" save, push bodies can exceed about 4 KB, hub writes don't keep the file mode, and Resume only sees today and yesterday.
+
+This note is the status record; the step checkboxes below were never ticked. Full log, local and not in git: `.superpowers/sdd/2026-10-24-phase-5-agents/progress.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Agents defined in the vault run jobs on Claude Code, Codex or the local coder, keep going overnight, stop and ask on Daniel's phone before anything outward-facing, and every step lands in the Activity log; the tool hub keeps skills, MCP servers and instructions in sync across his five coding tools.

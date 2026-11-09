@@ -1,5 +1,18 @@
 # Phase 7: Voice Implementation Plan
 
+## As built (checked Nov 9, 2026)
+
+**Status: built for push to talk. The wake word was dropped by Daniel on Nov 9.** Setup is in [phase-7-setup.md](../../phase-7-setup.md).
+
+- **Removed (staged):** the Studio microphone listener, Studio speaker playback, wake-word training and evaluation, `brain/src/voice/studio.ts` and its plist. Task 5, Task 6 and every wake-word mention below are out of date.
+- **Kept:** local Whisper and Kokoro, voice turns through the normal chat router, sentence-by-sentence speech, interruption, and "Read it to me" for briefings.
+- "Approve" by voice only opens the existing confirmation: the native dialog on the desktop, or a passkey tap on the phone.
+- Desktop dictation arrived earlier, through the [desktop companion](2026-10-30-desktop-companion.md).
+
+**Tested** with synthetic audio, real ffmpeg decoding and fake speech services. **Not verified:** real Whisper and Kokoro, a real microphone, the iPhone, and the 1.5 s and 300 ms targets.
+
+This note is the status record; the step checkboxes below were never ticked. Full log, local and not in git: `.superpowers/sdd/2026-10-24-phase-7-voice/progress.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A spoken back-and-forth with Helios through the orb: hold or click to talk on the desk and the phone, "Helios" as a wake word on the Studio's own microphone, replies spoken back as they're written.

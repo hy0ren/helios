@@ -463,14 +463,14 @@
   }
   function liveToday() {
     const list = notes('Daily');
-    if (!list) return h.pageHead('Today', 'Loading the briefing…');
+    if (!list) return h.skeleton('Today');
     const n = list.find(n => n.date === localDate());
     if (!n) return waiting('Today', "Herald hasn't written a briefing yet. The next one arrives at 5:30 AM.");
     return liveDay(n, true);
   }
   function liveWeek() {
     const list = notes('Weekly');
-    if (!list) return h.pageHead('This week', 'Loading…');
+    if (!list) return h.skeleton('This week');
     const n = list[0]; if (!n) return waiting('This week', 'The weekly review is written Sunday night.', 'Weekly');
     const rows = (n.spending || []).map(x => `<tr><td>${esc(x.category)}</td><td class="r num">${h.money(x.spent)}</td><td class="r num">${x.budget == null ? '—' : h.money(x.budget)}</td></tr>`).join('');
     return h.pageHead('This week', `${esc(n.weekStart)} to ${esc(n.weekEnd)}. ${n.events} event${n.events === 1 ? '' : 's'} on the calendar.`) +
@@ -479,7 +479,7 @@
   }
   function liveYear() {
     const list = notes('Yearly');
-    if (!list) return h.pageHead('2026 so far', 'Loading…');
+    if (!list) return h.skeleton('2026 so far');
     const n = list[0]; if (!n) return waiting('2026 so far', 'Refreshed with the weekly review on Sunday night.', 'Yearly');
     const rows = (n.goals || []).map(g => `<div class="item" tabindex="0"${ai(`${g.label}\n${g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${g.unit}, ${g.status}`}.`, 'metric')}>
       <div class="act"><span class="t">${esc(g.label)}</span>${h.pill(g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${esc(g.unit)}, ${g.status}`, g.status === 'on pace' ? 'done' : g.status === 'behind' || g.status === 'over' ? 'need' : 'off')}</div></div>`).join('');

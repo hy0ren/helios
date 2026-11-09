@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readdir } from 'node:fs/promises';
 import { join, relative, dirname, basename } from 'node:path';
-import type { Vault, Note } from './vault.ts';
+import { TRASH, type Vault, type Note } from './vault.ts';
 import type { EventLog, HeliosEvent } from './log.ts';
 import { COLLECTIONS } from './collections.ts';
 import { isAgentJob, foldJob, foldJobs } from './jobs/store.ts';
@@ -176,7 +176,7 @@ export class Index {
       const entries = await readdir(dir, { withFileTypes: true });
       for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         const path = join(folder, entry.name);
-        if (entry.isDirectory()) await walk(path);
+        if (entry.isDirectory()) { if (path !== TRASH) await walk(path); }
         else if (entry.name.toLowerCase().endsWith('.md')) {
           try { notes.push(await vault.read(path)); }
           catch (e) {

@@ -1,4 +1,5 @@
 import { lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse, stringify } from 'yaml';
@@ -27,6 +28,7 @@ export const FOLDERS: Record<string, Sensitivity> = {
   'Pillars/Wellness': 'local',
   'Pillars/Romantic': 'local',
   'Projects': 'cloud',
+  'Spaces': 'local',
   'Agents': 'cloud',
   'Knowledge': 'cloud',
   'System/Log': 'cloud',
@@ -34,6 +36,8 @@ export const FOLDERS: Record<string, Sensitivity> = {
 
 const LEVELS = ['local', 'summary', 'cloud'];
 let counter = 0;
+// Deleted projects wait here, outside search and every collection, until Daniel restores or empties them.
+export const TRASH = '.trash';
 const enoent = (e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; return undefined; };
 
 // Real path of the nearest existing ancestor (or of p itself); a dangling symlink is refused.
@@ -49,6 +53,17 @@ async function realOf(p: string, afterMissingRealpath?: (abs: string) => Promise
       if (appeared) return await realpath(cur);
       if (dirname(cur) === cur) throw e;
     }
+  }
+}
+
+// The vault stays on this Mac: never inside a git repository (a commit could publish it) or a cloud-synced folder.
+export function vaultProblem(path: string): string | null {
+  let dir = resolve(path);
+  try { dir = realpathSync(dir); } catch { /* not created yet: check the path as given */ }
+  if (/\/Library\/(Mobile Documents|CloudStorage)\//.test(`${dir}/`)) return `${dir} is in a cloud-synced folder`;
+  for (let cur = dir; ; cur = dirname(cur)) {
+    if (existsSync(join(cur, '.git'))) return `${dir} is inside the git repository at ${cur}`;
+    if (dirname(cur) === cur) return null;
   }
 }
 

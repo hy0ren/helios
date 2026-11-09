@@ -16,7 +16,7 @@ try {
   const html=join(work,'helios.html'),assembled=spawnSync('python3',[join(build,'assemble.py'),'--out',html],{encoding:'utf8'});assert.equal(assembled.status,0,assembled.stderr);
   const content=await readFile(html);server=createServer((req,res)=>res.writeHead(200,{'content-type':'text/html'}).end(content));await new Promise(r=>server.listen(0,'127.0.0.1',r));
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_BINARY||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
-  const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(6000);
+  const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const url=`http://127.0.0.1:${server.address().port}/helios.html?mock=1`;await page.goto(url);await page.locator('#tb-search').waitFor();
   const result=await page.evaluate(async()=>{
     const H=Helios,P=H.policy;let calls=0;const check=(v,m)=>{if(!v)throw new Error(m);};

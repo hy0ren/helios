@@ -82,7 +82,7 @@ test('creating an agent writes its note and workspace; overlaps, duplicates and 
   assert.equal((await vault.read('Agents/courier.md')).fm.b, 'b-print');
 });
 
-test('a new agent can open a new building in one of the five styles, with a new floor', async () => {
+test('a new agent can open a new building in a rendered style, with a new floor', async () => {
   const { city } = await setup();
   assert.deepEqual(await city.create({ n: 'Tutor', role: 'Tutoring prices', building: { name: 'Ivy West', style: 'castle' }, floor: { task: 'Pricing' } }),
     { error: 'Unknown building style', status: 400 });
@@ -112,6 +112,11 @@ test('GET /api/city and POST /api/agents over a passkey session', async t => {
   const ok = await post({ n: 'Courier', role: 'Ship orders', b: 'b-print', fl: 0 });
   assert.equal(ok.status, 201);
   assert.ok((index.list('agents') as any[]).some(a => a.id === 'courier'));
+  const layout = { buildings: [], agents: { courier: { b: 'b-print', fl: 1 } }, links: [] };
+  assert.equal((await mac.req('POST', '/api/city', layout, { origin: 'http://evil.example' })).status, 403);
+  assert.equal((await new Client(srv.url, host).req('POST', '/api/city', layout, { origin: `http://${host}` })).status, 401);
+  assert.equal((await mac.req('POST', '/api/city', layout, { origin: `http://${host}` })).status, 200);
+  assert.equal((index.list('agents') as any[]).find(a => a.id === 'courier').fl, 1, 'the index follows a move');
 });
 
 test('agent records carry the brain policy decision for every action (the permissions page)', async () => {
@@ -121,4 +126,68 @@ test('agent records carry the brain policy decision for every action (the permis
   const perms = async (id: string) => (agentRecord(await vault.read(`Agents/${id}.md`)) as any).perms;
   assert.deepEqual(await perms('scout'), { read: 'allow', draft: 'allow', 'local.write': 'allow', send: 'allow', 'calendar.write': 'ask', install: 'ask', purchase: 'deny', 'money.move': 'deny', delete: 'ask', publish: 'ask' });
   assert.equal((await perms('recruiter')).send, 'deny');
+});
+
+test('a new agent can run on any tool the dialog offers', async () => {
+  const { city } = await setup();
+  for (const tool of ['claude', 'codex', 'cursor', 'opencode', 'hermes', 'local-coder', 'local-general']) {
+    const r = await city.create({ n: `Agent ${tool}`, role: 'Help', tool, b: 'b-hq', fl: 0 }) as any;
+    assert.equal(r.error, undefined, tool);
+  }
+});
+
+const layoutOf = async (city: any, agents: any) => ({ buildings: (await city.buildings()).map((b: any) => ({ id: b.id, style: b.style, floors: b.floors.map((f: any) => ({ task: f.task, project: f.project })) })),
+  agents: Object.fromEntries(agents.list().map((a: any) => [a.id, { b: a.b, fl: a.fl }])), links: [] as any[] });
+
+test('Agent city edits save: style, floors, moves and connections, and a new agent keeps the connections', async () => {
+  const { city, agents, vault } = await setup();
+  const l = await layoutOf(city, agents), print = l.buildings.find((b: any) => b.id === 'b-print')!;
+  print.style = 'spire'; print.floors.push({ task: 'Darkroom', project: 'Photography' });
+  const who = agents.list()[0].id; l.agents[who] = { b: 'b-print', fl: 2 };
+  l.links = [{ f: who, t: agents.list()[1].id, what: 'Print orders' }];
+  assert.deepEqual(await city.layout(l), { moved: [who] });
+  const saved = (await city.buildings()).find(b => b.id === 'b-print')!;
+  assert.equal(saved.style, 'spire'); assert.deepEqual(saved.floors[2], { fl: 2, task: 'Darkroom', project: 'Photography' });
+  assert.deepEqual([agents.get(who)!.b, agents.get(who)!.fl], ['b-print', 2]);
+  assert.equal((await vault.read(agents.get(who)!.path)).fm.fl, 2);
+  await city.create({ n: 'Later', role: 'x', b: 'b-hq', fl: 0 });
+  assert.equal((await city.links()).length, 1, 'adding an agent keeps connections');
+});
+
+test('a layout can\'t strand an agent, invent a style, or wipe what it doesn\'t mention', async () => {
+  const { city, agents } = await setup();
+  const base = await layoutOf(city, agents), who = agents.list()[0];
+  const noFloor = structuredClone(base); noFloor.agents[who.id] = { b: who.b, fl: 99 };
+  assert.equal(((await city.layout(noFloor)) as any).status, 409);
+  const unmentioned = structuredClone(base); unmentioned.agents = {}; unmentioned.buildings.find((b: any) => b.id === who.b)!.floors = [{ task: 'Only' }];
+  if (who.fl > 0) assert.equal(((await city.layout(unmentioned)) as any).status, 409, 'an unlisted agent still counts');
+  const style = structuredClone(base); style.buildings[0].style = 'castle';
+  assert.equal(((await city.layout(style)) as any).error, 'Unknown building style');
+  const partial = structuredClone(base); partial.buildings = [partial.buildings[0]]; partial.agents = {};
+  await city.layout(partial);
+  assert.equal((await city.buildings()).length, base.buildings.length, 'a building this device hasn\'t seen survives');
+});
+
+test('a building can be built on its own and deleted once empty; HQ stays', async () => {
+  const { city } = await setup();
+  assert.equal(((await city.addBuilding({ name: 'Annex', style: 'castle', floor: { task: 'Desk' } })) as any).error, 'Unknown building style');
+  assert.equal(((await city.addBuilding({ name: 'Annex', style: 'slab' })) as any).status, 400);
+  const r = await city.addBuilding({ name: 'Annex', style: 'slab', floor: { task: 'Desk', project: 'Side work' } }) as any;
+  assert.equal(r.id, 'b-annex'); assert.deepEqual((await city.buildings()).find(b => b.id === r.id)!.floors, [{ fl: 0, task: 'Desk', project: 'Side work' }]);
+  assert.equal(((await city.addBuilding({ name: 'annex', style: 'slab', floor: { task: 'x' } })) as any).status, 409);
+  assert.match(((await city.removeBuilding('b-print')) as any).error, /Move or delete/);
+  assert.equal(((await city.removeBuilding('b-hq')) as any).status, 409);
+  assert.deepEqual(await city.removeBuilding(r.id), { ok: true });
+  assert.equal((await city.buildings()).some(b => b.id === r.id), false);
+});
+
+test('an agent already off the map can\'t block edits, and its missing built-in building comes back', async () => {
+  const { city, agents, vault } = await setup();
+  const note = await vault.read('System/Buildings.md');
+  await vault.write(note.path, { ...note.fm, buildings: (note.fm.buildings as any[]).filter(b => b.id !== 'b-hermes') } as never, note.body);
+  const l = await layoutOf(city, agents); delete l.agents.hermes;
+  l.buildings.find((b: any) => b.id === 'b-print')!.floors.push({ task: 'Darkroom' });
+  assert.deepEqual(await city.layout(l), { moved: [] }, 'this used to refuse every edit');
+  await city.seed();
+  assert.ok((await city.buildings()).some(b => b.id === 'b-hermes'), 'hermes is back on the map');
 });

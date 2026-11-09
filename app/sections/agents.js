@@ -78,9 +78,21 @@
     group.items = ORDER.map(bid => { const [text, tone] = bStatus(bid); return { id: bid, label: B[bid].name, icon: 'building', kind: 'building', badge: { text, tone, label: bDesc(bid) } }; });
     if (H.current.section === 'agents') H.buildTree(false);
   }
+  /* Live: every city edit, and its Undo, goes through cityChanged, so the whole layout is saved from one place. */
+  const cityLayout = () => JSON.stringify({ buildings: ORDER.map(id => ({ id, style: B[id].model, floors: B[id].floors.map(f => ({ task: f.name, project: f.project || '' })) })),
+    agents: Object.fromEntries(IDS.map(id => [id, { b: A[id].b, fl: A[id].fl }])), links: LINKS });
+  let savedLayout = '', saving = Promise.resolve();
+  function saveLayout() {
+    const body = cityLayout();
+    if (body === savedLayout) return;
+    savedLayout = body;
+    saving = saving.then(() => H.call('POST', '/api/city', JSON.parse(body))).catch(e => { H.toast('Couldn’t save that change: ' + e.message); savedLayout = ''; })
+      .then(() => pulling).then(refreshCity);   /* the screen ends on what the brain actually holds */
+  }
   function cityChanged() {
     if (H.live) IDS.filter(id => !!S().paused[id] !== !!A[id].paused).forEach(id => H.call('PATCH', '/api/agents/' + id, { paused: !!S().paused[id] }).catch(e => H.toast(e.message)));
     else saveCity();
+    if (H.live) saveLayout();
     syncBuildings(); H.rerender();
   }
   function restoreCity() {
@@ -136,6 +148,7 @@
   const word = (n) => ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen'][n] || String(n);
   const stWord = (a) => (a.s === 'run' ? 'working' : a.s === 'need' ? 'waiting on you' : a.s === 'off' ? 'paused' : 'scheduled');
   const pillFor = (a) => a.s === 'run' ? h.pill('Working', 'run') : a.s === 'need' ? h.pill('Needs you', 'need') : a.s === 'off' ? h.pill('Paused', 'sched') : h.pill('Scheduled', 'sched');
+  const MODEL_TOOLS = ['claude', 'codex', 'cursor', 'opencode'], LEVEL_NAME = (l) => ({ none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }[l] || l);
   const aiAgent = (a) => ai(`${a.n}\n${a.role} agent in the ${B[a.b].name} building, ${workplace(a)}, running in ${a.tool}. ${a.paused ? 'Paused. ' : ''}${a.task}.` +
     `${a.pct != null && a.s === 'run' ? ' ' + a.pct + '% done.' : ''} Last: ${a.last[1]}, ${a.last[0]}.`, 'agent');
   function counts() {
@@ -559,7 +572,7 @@
       : `${word(c.w)} ${c.w === 1 ? 'agent is' : 'agents are'} working${c.q ? ' and Sync is waiting on you' : ''}. Herald writes tomorrow’s briefing at 5:30 AM.`;
     return h.pageHead('Agent city', sub,
       h.button(c.p === IDS.length ? 'Resume all' : 'Pause all', { variant: 'ghost', icon: c.p === IDS.length ? 'play' : 'pause', attrs: 'data-ac="pause-all"' }) +
-      h.button('New agent', { icon: 'plus', attrs: 'data-ac="new"' })) +
+      (H.live ? h.button('New building', { variant: 'ghost', icon: 'building', attrs: 'data-ac="new-building"' }) : '') + h.button('New agent', { icon: 'plus', attrs: 'data-ac="new"' })) +
       city + `<div class="ac-trio">${needsPanel()}${latest}${upcoming}</div>` + cityList();
   }
   let TOPS = {};
@@ -643,15 +656,16 @@
   function room(a, extra) {
     const drafts = !H.live && a.id === 'recruiter' && !S().reviewed && !a.paused, [ot, ob] = ((!H.live && OUT[a.id]) || (() => ['Output', `<p class="bd-sub">Nothing yet. ${esc(a.n)} files its results here after its first run.</p>`]))();
     const lastRun = H.live && liveLog().find(e => e.id === a.id);
-    const tele = H.live ? [['Engine', a.tool], ['Last run', lastRun ? `${lastRun.d === 'Today' ? '' : lastRun.d + ' '}${lastRun.t}` : 'Not yet'], ['Next run', a.s === 'off' ? 'Paused' : a.next], ['Uses', a.uses]] : [['Engine', a.tool],
+    const tele = H.live ? [['Engine', a.tool], ...(MODEL_TOOLS.includes(a.toolId) ? [['Model', (a.model || 'Tool default') + (a.effort ? `, ${LEVEL_NAME(a.effort).toLowerCase()} thinking` : '')]] : []), ['Last run', lastRun ? `${lastRun.d === 'Today' ? '' : lastRun.d + ' '}${lastRun.t}` : 'Not yet'], ['Next run', a.s === 'off' ? 'Paused' : a.next], ['Uses', a.uses]] : [['Engine', a.tool],
       a.s === 'run' ? ['Uptime', a.always ? '6 days' : dur(nowMin() - a.since)] : a.s === 'need' ? ['Waiting', dur(nowMin() - a.since)] : ['Last run', a.last[0]],
       ['Next run', a.s === 'off' ? 'Paused' : a.next], ['Uses', a.uses]];
     const sub = H.live ? `<p class="bd-sub${a.s === 'need' ? ' ember' : ''}">${a.s === 'need' ? 'Waiting on you' : a.s === 'off' ? 'Paused. Resume it to put it back on its schedule.' : esc(a.cadence)}</p>` : a.s === 'run' && a.pct != null ? h.progress(a.pct, { steps: a.steps, size: 'sm', label: `${a.n} progress`, meta: esc(a.meta) })
       : `<p class="bd-sub${a.s === 'need' ? ' ember' : ''}">${a.s === 'need' ? `Waiting on you since ${fm(a.since)}` : a.s === 'off' ? 'Paused. Resume it to put it back on its schedule.' : esc(a.cadence)}</p>`;
     /* quiet controls first, the strongest at the right end: Pause, Open in chat, Give instructions, then Approve or Review */
-    const acts = h.button('Permissions', {variant:'ghost', size:'sm', attrs:`data-permission-open="${a.id}"`}) + h.button(a.paused ? 'Resume' : 'Pause', { variant: 'ghost', size: 'sm', icon: a.paused ? 'play' : 'pause', attrs: `data-ac="pause" data-id="${a.id}" aria-label="${a.paused ? 'Resume' : 'Pause'} ${esc(a.n)}"` }) +
+    const acts = (H.live && MODEL_TOOLS.includes(a.toolId) ? h.button('Model', { variant: 'ghost', size: 'sm', attrs: `data-ac="engine" data-id="${a.id}" aria-label="Model and thinking for ${esc(a.n)}"` }) : '') + h.button('Permissions', {variant:'ghost', size:'sm', attrs:`data-permission-open="${a.id}"`}) + h.button(a.paused ? 'Resume' : 'Pause', { variant: 'ghost', size: 'sm', icon: a.paused ? 'play' : 'pause', attrs: `data-ac="pause" data-id="${a.id}" aria-label="${a.paused ? 'Resume' : 'Pause'} ${esc(a.n)}"` }) +
       h.button('Open in chat', { variant: 'ghost', size: 'sm', icon: 'message', attrs: `data-ac="chat" data-id="${a.id}" aria-label="Open ${esc(a.n)} in chat"` }) +
       h.button('Give instructions', { size: 'sm', attrs: `data-ac="tell" data-id="${a.id}"` }) +
+      (H.live ? h.button('Delete', { variant: 'ghost', size: 'sm', attrs: `data-ac="delete" data-id="${a.id}"` }) : '') +
       (a.s === 'need' ? h.button('Approve', { variant: 'primary', size: 'sm', attrs: 'data-ac="approve"' }) : drafts ? h.button('Review', { variant: 'primary', size: 'sm', attrs: 'data-ac="review"' }) : '');
     return `<section class="bd-room ${a.s}${a.s === 'need' || drafts ? ' attn' : ''}" tabindex="0" data-agent="${a.id}" aria-label="${esc(workplace(a))}, ${esc(a.n)}"${aiAgent(a)}>` +
       `<header class="bd-rh">${h.avatar(ini(a.n), tone(a.s), 'lg')}<div class="bd-id"><h3>${esc(a.n)}</h3><div class="bd-role">${pillFor(a)}<span>${esc(a.role)}</span></div></div><div class="bd-ctl">${acts}</div></header>${extra || ''}` +
@@ -933,7 +947,7 @@
       `<div class="bd-win" data-drop="${i}" role="img" aria-label="${esc(roomLabel(bid, fl, i))}"></div><div class="bd-side">` +
       `<header class="bd-ph"><div class="bd-floor-title"><b>Floor ${i + 1}</b><strong>${esc(floorAt(bid, i).name)}</strong></div><span class="bd-floor-count">${fl.length} ${fl.length === 1 ? 'agent' : 'agents'}${fl.some(a => a.s === 'run') ? ' · ' + fl.filter(a => a.s === 'run').length + ' working' : ''}${fl.some(a => a.s === 'need') ? ' · needs you' : ''}</span>` +
       h.button('Edit', { variant: 'ghost', size: 'sm', attrs: `data-ac="edit-floor" data-i="${i}" aria-label="Edit floor ${i + 1}"` }) +
-      (!fl.length && L > 1 ? h.button('Remove floor', { variant: 'ghost', size: 'sm', attrs: `data-ac="drop-floor" data-i="${i}"` }) : '') + `</header>` +
+      ((H.live ? L > 1 : !fl.length && L > 1) ? h.button('Remove floor', { variant: 'ghost', size: 'sm', attrs: `data-ac="drop-floor" data-i="${i}"` }) : '') + `</header>` +
       (floorAt(bid, i).project ? `<p class="bd-focus">${esc(floorAt(bid, i).project)}</p>` : '') +
       `<div class="bd-tiles" data-drop="${i}">${fl.length ? fl.map(a => tile(a, sel && a.id === sel.id)).join('') : '<p class="bd-hint">Add agents to this workspace, or drag them here.</p>'}</div>` +
       `<div class="bd-fa">${h.button('Add agent', { variant: 'ghost', size: 'sm', icon: 'plus', attrs: `data-ac="add" data-i="${i}" aria-label="Add agent to floor ${i + 1}"` })}</div></div></section>`).join('');
@@ -954,7 +968,7 @@
       h.button('Remove', { variant: 'ghost', size: 'sm', attrs: `data-ac="unlink" data-i="${i}" aria-label="Remove the connection from ${esc(A[l.f].n)} to ${esc(A[l.t].n)}"` }) + `</div>`).join('')}</div>`
       : `<p class="bd-hint">No connections yet. Connect an agent here to one in another building, so research reaches the work that needs it.</p>`;
     return h.pageHead(esc(b.name), esc(buildingSummary(bid)), (b.link ? `<a class="btn" href="${b.link[1]}">${b.link[0]}</a>` : '') +
-      (bid === 'b-hq' ? '' : h.button('Change model', { variant: 'ghost', icon: 'building', attrs: 'data-ac="model"' })) +
+      (bid === 'b-hq' ? '' : h.button('Change model', { variant: 'ghost', icon: 'building', attrs: 'data-ac="model"' }) + (H.live ? h.button('Delete building', { variant: 'ghost', size: 'sm', attrs: 'data-ac="delete-building"' }) : '')) +
       h.button('Connect agents', { variant: 'ghost', icon: 'link', attrs: 'data-ac="connect"' }) + h.button('Add an agent', { variant: 'ai', attrs: 'data-ac="add"' })) +
       h.panel('Floors', meta, cut, { status: qa ? 'need' : w ? 'run' : 'ok', cls: 'bd', foot: 'Floors are shared workspaces. Group agents by task and label the project they support.' }) +
       h.panel('Connections', `${mine.length} ${mine.length === 1 ? 'connection' : 'connections'}`, links, { foot: h.button('Connect agents', { variant: 'ghost', size: 'sm', icon: 'link', attrs: 'data-ac="connect"' }) });
@@ -1063,6 +1077,33 @@
     return `<div class="ac-tl" style="--now:${X(NOW0)}%" role="img" aria-label="Agent runs from 7:45 AM today to 10:00 AM tomorrow. Now is ${fm(NOW0)}.">` +
       `<div></div><div class="ac-tl-axis" aria-hidden="true">${axis}</div>${rows}` +
       `<div class="ac-tl-layer" aria-hidden="true">${quiet}<div class="ac-tl-now" style="left:${X(NOW0)}%"></div></div></div>`;
+  }
+  /* Which model and how hard it thinks, per agent: the options are the ones that agent's own tool offers. */
+  function modelDialog(a) {
+    H.call('GET', '/api/agent-models').then(o => {
+      const t = o[a.toolId], known = t.models.some(m => m.id === a.model), other = !!a.model && !known;
+      const model = t.models.length ? `<label class="field"><span>Model</span><select class="input" name="model"><option value="">Tool default</option>${t.models.map(m => `<option value="${esc(m.id)}"${m.id === a.model ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}<option value="other"${other ? ' selected' : ''}>Another model…</option></select></label>` : '';
+      H.openDialog({ title: `${a.n}’s model`, text: `Runs on ${a.tool}. Tool default uses whatever ${a.tool} is set to.`,
+        fields: model + `<label class="field" data-other${t.models.length && !other ? ' hidden' : ''}><span>Model name</span><input class="input" name="custom" value="${esc(a.model)}" autocomplete="off" spellcheck="false" placeholder="${a.toolId === 'opencode' ? 'provider/model' : 'Exactly as the tool lists it'}"></label>` +
+          (t.efforts.length ? `<label class="field"><span>Thinking</span><select class="input" name="effort"></select></label>` : `<p class="bd-sub">${esc(a.tool)} has no thinking setting. Pick a model name that includes it, if your plan has one.</p>`),
+        submit: 'Save', init(d) {
+          const m = d.querySelector('[name="model"]'), e = d.querySelector('[name="effort"]'), row = d.querySelector('[data-other]');
+          const sync = () => {
+            if (m) row.hidden = m.value !== 'other';
+            if (!e) return;
+            const was = e.value || a.effort, levels = (t.models.find(x => m && x.id === m.value) || t).efforts;
+            e.innerHTML = '<option value="">Tool default</option>' + levels.map(l => `<option value="${l}"${l === was ? ' selected' : ''}>${LEVEL_NAME(l)}</option>`).join('');
+          };
+          if (m) m.addEventListener('change', sync); sync();
+        },
+        onSubmit(form) {
+          const pick = form.querySelector('[name="model"]'), custom = form.querySelector('[name="custom"]').value.trim();
+          const next = !pick || pick.value === 'other' ? custom : pick.value, effort = form.querySelector('[name="effort"]');
+          if (pick && pick.value === 'other' && !next) return 'Type the model name.';
+          H.call('PATCH', '/api/agents/' + encodeURIComponent(a.id), { model: next, effort: effort ? effort.value : '' }).then(() => H.toast(`Saved ${a.n}’s model`), err => H.toast(err.message));
+          return true;
+        } });
+    }, e => H.toast(e.message));
   }
   const GROUPS = [['always', 'Always on'], ['sched', 'Runs on a timer'], ['ask', 'Runs when you approve']];
   function schedTable() {
@@ -1211,6 +1252,19 @@
   function moveBuilding(id, to) {
     if (A[id] && to !== A[id].b) { H.rerender(); moveDialog(id, to); }
   }
+  function newBuilding() {
+    const used = new Set(ORDER.map(b => B[b].model)), mids = Object.keys(MODELS()).filter(m => m !== 'hq');
+    H.openDialog({ title: 'New building', text: 'Group a business or specialty. Agents can move in whenever you like.',
+      fields: field('Name', 'bname', '', 'Ivy West') + modelGrid(mids.find(m => !used.has(m)) || mids[0]) + floorFields(), submit: 'Build it',
+      onSubmit(form, d) {
+        const name = form.querySelector('[name="bname"]').value.trim(), f = readFloor(form);
+        if (!name) return 'Give the building a name.';
+        if (!f.name) return 'Give its first floor a name.';
+        H.call('POST', '/api/city/buildings', { name, style: pickedModel(d), floor: { task: f.name, ...(f.project ? { project: f.project } : {}) } })
+          .then(async r => { await (pulling || Promise.resolve()); await pullCity(); H.navigate('agents', r.id); H.toast(`Built ${name}`); }).catch(e => H.toast(e.message));
+        return true;
+      } });
+  }
   function newAgent(pre, preFloor = 0) {
     const used = new Set(ORDER.map(b => B[b].model)), mids = Object.keys(MODELS()).filter(m => m !== 'hq');
     const first = mids.find(m => !used.has(m)) || mids[0];
@@ -1222,6 +1276,7 @@
       fields: field('Name', 'name', '', 'Scout, Ledger, Courier') + field('Job', 'role', '', 'Research tutoring prices') +
         `<label class="field"><span>Building</span><select class="input" name="bldg">${opts}</select></label>` +
         `<div class="cv-newb">${field('Building name', 'bname', '', 'Ivy West')}${modelGrid(first)}</div>` +
+        (H.live ? `<label class="field"><span>Runs on</span><select class="input" name="tool">${[['claude', 'Claude Code'], ['codex', 'Codex'], ['cursor', 'Cursor'], ['opencode', 'OpenCode'], ['hermes', 'Hermes Agent'], ['local-coder', 'Helios Coder (local)'], ['local-general', 'Helios General (local)']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>` : '') +
         `<label class="field"><span>Floor</span><select class="input" name="floor"></select><span class="cv-floor-help">Join an existing workspace or create one for a new task.</span></label>` +
         `<div class="cv-newfloor">${floorFields()}</div>`,
       submit: 'Add agent',
@@ -1241,7 +1296,7 @@
         if (H.live) {   /* the brain writes the agent note, its workspace and any new building or floor; the city reloads from it */
           const bn = v('bname');
           if (isNew && !bn) return 'Give the new building a name.';
-          const body = Object.assign({ n: name, role }, isNew ? { building: { name: bn, style: pickedModel(d) } } : { b: bid },
+          const body = Object.assign({ n: name, role, tool: v('tool') }, isNew ? { building: { name: bn, style: pickedModel(d) } } : { b: bid },
             newFloor ? { floor: Object.assign({ task: f.name }, f.project ? { project: f.project } : {}) } : { fl: targetFloor });
           H.call('POST', '/api/agents', body).then(r => H.toast(`Added ${r.n}`)).catch(e => H.toast(e.message));
           return true;
@@ -1280,7 +1335,8 @@
     return today ? t : `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${t}`; };
   let pulling = null;
   async function pullCity() {
-    const city = await H.call('GET', '/api/city');
+    const [city, links] = await Promise.all([H.call('GET', '/api/city'), H.call('GET', '/api/city/links')]);
+    LINKS.splice(0, LINKS.length, ...links);
     ORDER.splice(0, ORDER.length, ...city.map(b => b.id));
     Object.keys(B).forEach(k => { if (!ORDER.includes(k)) delete B[k]; });
     city.forEach(b => {
@@ -1297,6 +1353,7 @@
     LINKS.splice(0, LINKS.length, ...LINKS.filter(l => IDS.includes(l.f) && IDS.includes(l.t)));
     ORDER.forEach(bid => { B[bid].agents = IDS.filter(id => A[id].b === bid); });
     if (H.live) S().paused = Object.fromEntries(IDS.filter(id => A[id].paused).map(id => [id, true]));
+    if (H.live) savedLayout = cityLayout();   /* what the brain sent is already saved; only your edits differ from it */
     syncBuildings(); if (H.current.section === 'agents') H.rerender();
   }
   const refreshCity = () => { if (!pulling) pulling = pullCity().catch(e => H.toast('Couldn’t load Agent city: ' + e.message)).finally(() => { pulling = null; }); };
@@ -1324,6 +1381,10 @@
       IDS.forEach(k => { if (all) delete s.paused[k]; else s.paused[k] = true; });
       cityChanged();
       H.toast(`${all ? 'Resumed' : 'Paused'} all ${IDS.length} agents`, { action: { label: 'Undo', run: () => { s.paused = before; cityChanged(); } } });
+    } else if (a === 'delete') {
+      const who = A[id]; H.openDialog({ title: `Delete ${who.n}?`, text: 'It stops running and moves to Trash in Command center, so you can still restore it.', fields: '', submit: 'Delete agent', onSubmit() { H.call('DELETE', '/api/agents/' + encodeURIComponent(id)).then(() => H.toast(`Deleted ${who.n}`), e => H.toast(e.message)); return true; } });
+    } else if (a === 'engine') {
+      modelDialog(A[id]);
     } else if (a === 'tell') {
       H.openMiniChat({ anchor: item || b, question: 'Give instructions' });
     } else if (a === 'chat') {
@@ -1337,6 +1398,15 @@
     } else if (a === 'hold') {
       s.hold = !s.hold; H.rerender();
       H.toast(s.hold ? 'Paused the feed' : 'Resumed the feed');
+    } else if (a === 'new-building') {
+      newBuilding();
+    } else if (a === 'delete-building') {
+      const bid = ctx.page, b0 = B[bid];
+      if (b0.agents.length) return H.toast(`Move or delete the ${b0.agents.length === 1 ? 'agent' : b0.agents.length + ' agents'} in ${b0.name} first`);
+      H.openDialog({ title: `Delete ${b0.name}?`, text: 'Its floors go with it. No agents are affected.', fields: '', submit: 'Delete building', onSubmit() {
+        H.call('DELETE', '/api/city/buildings/' + encodeURIComponent(bid)).then(() => { H.navigate('agents', 'city'); H.toast(`Deleted ${b0.name}`); return (pulling || Promise.resolve()).then(pullCity); }).catch(e => H.toast(e.message));
+        return true;
+      } });
     } else if (a === 'add' || a === 'new') {
       newAgent(B[ctx.page] ? ctx.page : 'new', b.dataset.i == null ? 0 : Number(b.dataset.i));
     } else if (a === 'sel') {
@@ -1348,7 +1418,8 @@
       editFloor(ctx.page, Number(b.dataset.i));
     } else if (a === 'drop-floor') {
       const bid = ctx.page, i = Number(b.dataset.i);
-      if (!Number.isInteger(i) || !floorAt(bid, i) || levels(bid) <= 1 || onFloors(bid)[i].length) return;
+      if (!Number.isInteger(i) || !floorAt(bid, i) || levels(bid) <= 1) return;
+      if (onFloors(bid)[i].length) return H.toast(`Move or delete the agents on ${floorAt(bid, i).name} first`);
       B[bid].floors.splice(i, 1); B[bid].agents.forEach(k => { if (A[k].fl > i) A[k].fl--; }); cityChanged();
     } else if (a === 'model') {
       changeModel(ctx.page);

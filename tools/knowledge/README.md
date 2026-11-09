@@ -12,7 +12,7 @@ bash tools/knowledge/fetch.sh osm
 ```
 
 Supported ids: `wikipedia`, `stackoverflow`, `wikimed`, `gutenberg`, `devdocs`,
-`papers`, `osm`. Default root is `~/Helios/Knowledge`, outside the vault. Each ZIM
+`papers`, `osm`, plus every id in `catalog.json` (the suggested libraries). Default root is `~/Helios/Knowledge`, outside the vault. Each ZIM
 uses a stable `<id>.zim`; papers and places use `papers.db` and `places.db`.
 ZIM discovery reads official directory listings at runtime and chooses the newest
 complete exact family. DevDocs installs one available English documentation book,

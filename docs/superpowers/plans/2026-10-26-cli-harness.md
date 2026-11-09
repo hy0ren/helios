@@ -1,5 +1,22 @@
 # `helios` CLI: Agentic Harness Implementation Plan
 
+## As built (checked Nov 9, 2026)
+
+**Status: Parts A and B built,** plus Tasks 14 and 15 (model choice, added by Daniel). Usage is in [cli.md](../../cli.md) and authority rules in [cli-harness-decisions.md](../../cli-harness-decisions.md).
+
+Changed from this plan:
+- **Cloud models get no native tools.** Claude and Codex run tool-free and propose calls through a Helios-owned, validated loop, because native execution couldn't prove its permission limits.
+- `bash` runs in a default-deny macOS sandbox, with no network, Keychain or IPC.
+- A subagent is an in-memory child turn of its parent session, not a saved session.
+- Outward actions go to the approvals queue instead of a Touch ID helper. A hub entry declares which tools are outward or read-only; a server's own hint is never trusted.
+- **Background team runs (Task 12):** the project goes in as a tar of git-listed files and the result comes out as a patch in `<dataDir>/team-runs/<jobId>.patch`. The original folder is never written.
+- MCP results count as cloud data unless the session is local.
+
+**Not verified:** Codex model and effort flags, and `hf` on the Studio.
+**Deferred:** a brain restart mid-run collects no patch, and team workspaces and tars are never cleaned up.
+
+This note is the status record; the step checkboxes below were never ticked. Full log, local and not in git: `.superpowers/sdd/2026-10-26-cli-harness/progress.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A `helios` terminal command that works like Claude Code (a streaming agent that reads, edits, runs and searches in a project folder, asking before risky steps) and grows into an orchestrator that splits work across subagents on the best model for each part, with reusable teams.

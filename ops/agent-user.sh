@@ -80,6 +80,7 @@ setup() {
   rm -f "$tmp"
   echo "Agent users ready. Sign Claude Code and Codex in as helios-agent:"
   echo "  sudo -u helios-agent -H claude    and    sudo -u helios-agent -H codex login"
+  echo "Optional: for agents on Cursor, install its CLI for helios-agent, then bash ops/cursor-agent.sh"
   echo "Then check: bash ops/test-agent-user.sh"
 }
 

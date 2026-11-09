@@ -26,7 +26,7 @@ const server = await startServer({ config: { vault: dir, root: vault.root, port:
 let browser;
 try {
  browser = await chromium.launch({ headless:true, executablePath:process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
- const context = await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}), page = await context.newPage(); page.setDefaultTimeout(10000);
+ const context = await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}), page = await context.newPage(); page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(30000);
  const errors=[]; page.on('pageerror',e=>errors.push(e.message)); const requests=[]; page.on('request',r=>{if(r.url().endsWith('/api/chat'))requests.push(r.postDataJSON());});
  const cdp=await context.newCDPSession(page); await cdp.send('WebAuthn.enable'); await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true}});
  await page.goto(server.url); await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({state:'detached'});

@@ -1,5 +1,20 @@
 # Phase 4: Social Pillar Implementation Plan
 
+## As built (checked Nov 9, 2026)
+
+**Status: built,** after a cleanup pass that repaired gaps in the first version. Setup is in [phase-4-setup.md](../../phase-4-setup.md).
+
+Changed from this plan:
+- Imported group membership belongs to Apple Contacts, so it is managed there and not in Helios.
+- A unique first name counts as a hangout only in a clear social title ("Coffee with Will", not "Will call bank").
+- A timed event's real end is stored separately from the clipped UI minutes.
+- Desktop writes need request provenance owned by Electron's main process.
+- The Oct 28 rule on text messages is stricter than this plan: anything derived from Messages is local-only (spec §7b).
+
+**Not verified:** real Contacts, Messages and calendar data.
+
+This note is the status record; the step checkboxes below were never ticked. Full log, local and not in git: `.superpowers/sdd/2026-10-24-phase-4-social/progress.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** People, groups and hangouts come from Apple Contacts, iMessage dates and the calendar, so "drifting friends" and birthdays surface automatically in the Social pillar, Alex's Romantic page and the morning briefing.

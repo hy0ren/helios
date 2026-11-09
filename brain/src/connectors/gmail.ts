@@ -66,7 +66,15 @@ const encodedSubject = (value: string) => {
   if (chunk) words.push('=?UTF-8?B?' + Buffer.from(chunk).toString('base64') + '?=');
   return words.join('\r\n ');
 };
-const mime = (p: Payload) => Buffer.from(`To: ${p.to}\r\nSubject: ${encodedSubject(p.subject)}\r\nIn-Reply-To: ${p.messageId}\r\nReferences: ${[...p.references.split(/\s+/).filter(Boolean), p.messageId].join('\r\n ')}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(p.body).toString('base64').match(/.{1,76}/g)?.join('\r\n')}\r\n`).toString('base64url');
+const mime = (p: Pick<Payload, 'to' | 'subject' | 'body'> & Partial<Payload>) => Buffer.from(`To: ${p.to}\r\nSubject: ${encodedSubject(p.subject)}\r\n${p.messageId ? `In-Reply-To: ${p.messageId}\r\nReferences: ${[...(p.references ?? '').split(/\s+/).filter(Boolean), p.messageId].join('\r\n ')}\r\n` : ''}MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(p.body).toString('base64').match(/.{1,76}/g)?.join('\r\n')}\r\n`).toString('base64url');
+
+// A new message an agent wrote (Mail/Drafts). Its fields come from a vault note, so they are checked before any header is built.
+export function outgoing(n: Pick<Note, 'fm' | 'body'>) {
+  const { type, to, subject, status } = n.fm as Record<string, unknown>;
+  if (type !== 'draft' || status || !header(subject) || !subject.trim() || !text(n.body, 100000) || !n.body.trim()) throw new MailError(409, 'Draft unavailable');
+  const recipient = address(to);
+  return { to: recipient, subject, body: n.body, version: hash([recipient, subject, n.body]) };
+}
 
 export function createGmail(o: Options) {
   const fetcher = o.fetch ?? fetch, local = o.local ?? streamLocal, now = o.now ?? Date.now;
@@ -168,7 +176,24 @@ export function createGmail(o: Options) {
       if (!result.ok) throw new MailError(403, 'Approval required'); return result.value;
     });
   }
+  // Runs inside the agent's approved policy.execute. version is what Daniel was shown; anything else is refused.
+  async function sendDraft(draftId: string, version: string) {
+    const path = `Mail/Drafts/${draftId}.md`;
+    await locked(draftId, async () => {
+      const s = await session(AbortSignal.any([shutdown.signal, AbortSignal.timeout(30000)]));
+      const current = await o.vault.read(path), p = outgoing(current);
+      if (p.version !== version) throw new MailError(409, 'Draft changed');
+      const note = await o.vault.write(path, { ...current.fm, status: 'sending', attempt: { key: version, at: new Date(now()).toISOString() } } as Note['fm'], current.body);
+      try {
+        const r = await s.send({ raw: mime(p) });
+        if (r.status !== 200 || !safeId(r.value?.id)) throw new MailError();
+        await o.vault.write(path, { ...note.fm, status: 'sent', sentId: r.value.id } as Note['fm'], note.body);
+      } catch {
+        await o.vault.write(path, { ...note.fm, status: 'uncertain' } as Note['fm'], note.body); throw new MailError(409, 'Mail send uncertain');
+      }
+    });
+  }
   const definition: ConnectorDef = { id: 'gmail', name: 'Gmail', logo: 'mail', what: 'Inbox summaries and reviewed replies', pillars: ['Professional'], tier: 'summary', access: 'Read inbox · approved replies', every: 'every 15m', sync: context => sync({ signal: context.signal }) };
-  return { sync, send, definition, async close() { closed = true; shutdown.abort(); await Promise.allSettled([...locks.values()]); } };
+  return { sync, send, sendDraft, definition, async close() { closed = true; shutdown.abort(); await Promise.allSettled([...locks.values()]); } };
 }
 export type Gmail = ReturnType<typeof createGmail>;

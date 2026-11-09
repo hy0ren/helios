@@ -1,5 +1,23 @@
 # Phase 6: Agent City, Remaining Pillars and Projects Implementation Plan
 
+## As built (checked Nov 9, 2026)
+
+**Status: built.** Hermes and agent-user steps wait on the Studio.
+
+Changed from this plan:
+- Seeds are now 14 agents and 6 buildings, counting Hermes.
+- **Hermes is treated like a cloud agent:** local-only notes are refused and logged by top folder only. Its `terminal` toolset was removed so it can't install skills from a shell, and the skills hub is off by configuration.
+- Workspaces must be one folder inside `/Users/Shared/Helios/Workspaces`.
+- `projects` is a derived collection with 12 starter projects, seeded once. Live Projects is one generic workspace.
+- Live Professional, Financial and Wellness pages are compact renderers. Prototype extras (performance and sleep charts, resume panels) exist only under `?mock=1`.
+- Workouts are stored in the day's note. Day notes share one write queue so concurrent updates aren't lost.
+- Fixture code still ships in the single assembled file but is unused in live mode (`no-fixtures.mjs` checks this).
+
+**Not verified:** a Hermes job end to end, the Garmin exporter, a real Health Auto Export payload and real Etsy and YouTube data.
+**Deferred:** Agent city floor moves and restyles revert on the next pull, IRA contributions aren't computed, the S&P comparison fetches one holding at a time, activities deleted on Strava keep counting, and GitHub sync rewrites every repo note daily.
+
+This note is the status record; the step checkboxes below were never ticked. Full log, local and not in git: `.superpowers/sdd/2026-10-24-phase-6-pillars-projects-city/progress.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Every rail section runs on real data: Agent city on the real agents (plus Hermes Agent in its own building), the Professional, Financial and Wellness pillars, and Projects.

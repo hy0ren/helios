@@ -83,7 +83,11 @@ test('deny resolves denied; remember saves allow, but never for install', async 
   const denied = f.ask();
   assert.equal((await f.decide(await f.pendingId(), { decision: 'deny' })).status, 200);
   assert.equal(await denied, 'denied');
-  const draft = f.ask({ action: 'calendar.write', detail: 'Hold Thu 2 PM' });
+  const once = f.ask({ action: 'calendar.write', detail: 'Hold Wed 2 PM' });
+  await f.decide(await f.pendingId(), { decision: 'approve', remember: true });
+  await once;
+  assert.equal(f.agents.get('scout')!.limits['calendar.write'], undefined, 'a prompt that offers no standing permission saves none, whatever the client sends');
+  const draft = f.ask({ action: 'calendar.write', detail: 'Hold Thu 2 PM', rememberable: true });
   await f.decide(await f.pendingId(), { decision: 'approve', remember: true });
   await draft;
   assert.equal(f.agents.get('scout')!.limits['calendar.write'], 'allow');

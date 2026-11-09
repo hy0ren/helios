@@ -74,6 +74,25 @@ test('I4: Hermes realm folders can’t contain a local folder, and Hermes can’
   assert.ok(events.some(e => e.type === 'action' && e.agent === 'hermes' && e.outcome === 'fail'));
 });
 
+test('allow from now on is offered only on a plain policy prompt', async () => {
+  const { vault, log, agents } = await vaultWithAgents();
+  await agents.patch('scout', { limits: { read: 'ask' } });
+  const policy = createPolicy(log); policy.setAgentLookup(id => agents.get(id));
+  const approvals = createApprovals({ log, agents }), api = createAgentApi({ vault, log, policy, approvals });
+  const scout = agents.get('scout')!, agent = { ...scout, tool: 'local-general' as const, realm: { ...scout.realm, folders: ['Projects'], tools: ['vault_read', 'ask_daniel'] } };
+  const c = { jobId: 'job-1', agent, target: 'local-general' as const };
+  const offered = async (tool: string, input: object) => {
+    const answer = api.handle(tool, input, c);
+    for (let i = 0; i < 500 && !approvals.pending().length; i++) await new Promise(r => setTimeout(r, 2));
+    const p = approvals.pending()[0]; await approvals.decide(p.id, { decision: 'deny' }); await answer;
+    return !!p.rememberable;
+  };
+  assert.equal(await offered('vault_read', { path: 'Projects/a.md' }), true, 'in-realm policy prompt');
+  assert.equal(await offered('vault_read', { path: 'Knowledge/a.md' }), false, 'outside the realm');
+  assert.equal(await offered('ask_daniel', { question: 'Which brand?' }), false, 'a question');
+  assert.equal(await offered('approve', { tool_name: 'Bash', input: { command: 'ls' } }), false, 'Claude permission prompt');
+});
+
 test('I5: starter projects are seeded once; a renamed or deleted one doesn’t come back', async () => {
   const vault = new Vault(join(await mkdtemp(join(tmpdir(), 'review-p-')), 'Helios')); await vault.ensureLayout();
   assert.equal(await seedProjects(vault), 12);

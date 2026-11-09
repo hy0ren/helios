@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../src/vault.ts';
@@ -9,7 +9,7 @@ import { Index } from '../src/index-db.ts';
 import { createPolicy } from '../src/policy.ts';
 import { startServer } from '../src/server.ts';
 import { NeedsSignIn } from '../src/connectors/base.ts';
-import { projectRecords, seedProjects, createProject, patchProject, writeMetrics } from '../src/projects.ts';
+import { projectRecords, seedProjects, createProject, patchProject, trashProject, writeMetrics } from '../src/projects.ts';
 import { createEtsy } from '../src/connectors/etsy.ts';
 import { createYoutube } from '../src/connectors/youtube.ts';
 import { Authenticator, Client } from './helpers/authenticator.ts';
@@ -70,7 +70,7 @@ test('creating a project: a folder from the New project dialog; an existing name
   assert.equal(await patchProject(vault, 'p-race-day-nutrition-guide', { steps: [['Outline', true]], stage: 'Drafting' }) !== null, true);
   const p = (await projectRecords(vault) as any[]).find(x => x.id === 'p-race-day-nutrition-guide');
   assert.deepEqual([p.steps, p.status[0]], [[['Outline', true]], 'Drafting']);
-  assert.equal(await patchProject(vault, 'p-race-day-nutrition-guide', { name: 'x' }), 'invalid');
+  assert.equal(await patchProject(vault, 'p-posting', { icon: 'x' }), 'invalid');
   assert.equal(await patchProject(vault, 'p-nope', { stage: 'x' }), null);
 });
 
@@ -117,7 +117,7 @@ test('POST /api/projects and PATCH /api/projects/:id over a passkey session', as
   const appDir = join(dir, 'dist'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), '<html></html>');
   const srv = await startServer({ config: { vault: dir, root: join(dir, 'Helios'), port: 0, dataDir: dir, owner: '', hosts: [], socket: join(dir, 'b.sock') } as never,
     vault, log, index, policy: createPolicy(log), appDir, probe: async () => true,
-    projects: { create: (b: unknown) => createProject(vault, b), patch: (id: string, b: unknown) => patchProject(vault, id, b) } });
+    projects: { create: (b: unknown) => createProject(vault, b), patch: (id: string, b: unknown) => patchProject(vault, id, b), trash: (id: string) => trashProject(vault, id) } });
   t.after(() => srv.close());
   const host = `localhost:${new URL(srv.url).port}`, mac = new Client(srv.url, host);
   await mac.register(new Authenticator());
@@ -129,4 +129,33 @@ test('POST /api/projects and PATCH /api/projects/:id over a passkey session', as
   const list = await mac.get('/api/projects');
   assert.equal(list.status, 200, 'GET still lists the collection');
   assert.ok(list.body.some((p: any) => p.id === 'p-kite'));
+  assert.equal((await mac.req('DELETE', '/api/projects/p-kite', undefined, { origin: 'http://evil.example' })).status, 403);
+  await vault.write('Projects/Kite/Plan.md', { id: 'kite-plan', type: 'note', sensitivity: 'cloud', source: { kind: 'user', ref: 'x' } } as never, 'kiteword');
+  await index.rebuild(vault, log);
+  assert.equal(index.search('kiteword').length, 1);
+  assert.equal((await mac.req('DELETE', '/api/projects/p-kite', undefined, { origin: `http://${host}` })).status, 200);
+  assert.equal((await mac.req('DELETE', '/api/projects/p-kite', undefined, { origin: `http://${host}` })).status, 404);
+  assert.ok(!(await mac.get('/api/projects')).body.some((p: any) => p.id === 'p-kite'), 'gone from the collection');
+  assert.equal(index.search('kiteword').length, 0, 'its notes leave search at once');
+  await index.rebuild(vault, log);
+  assert.equal(index.search('kiteword').length, 0, 'and stay out after a rebuild, though they are kept in the trash');
+});
+
+test('a deleted project moves whole into the vault trash and stays deleted after seeding', async () => {
+  const { dir, vault } = await setup();
+  await seedProjects(vault);
+  await writeFile(join(dir, 'Helios/Projects/Drone/shots.pdf'), 'pdf bytes');
+  assert.equal(await trashProject(vault, 'p-nope'), null);
+  const paths = await trashProject(vault, 'p-drone');
+  assert.deepEqual(paths, ['Projects/Drone/Project.md']);
+  assert.ok(!(await projectRecords(vault) as any[]).some(p => p.id === 'p-drone'));
+  const [kept] = await readdir(join(dir, 'Helios/.trash/Projects'));
+  assert.match(kept, /^Drone \d+$/);
+  assert.equal(await readFile(join(dir, 'Helios/.trash/Projects', kept, 'shots.pdf'), 'utf8'), 'pdf bytes', 'files are kept');
+  await seedProjects(vault);
+  assert.ok(!(await projectRecords(vault) as any[]).some(p => p.id === 'p-drone'), 'a starter stays deleted');
+  const second = await createProject(vault, { name: 'Drone' });
+  assert.ok('project' in second, 'the name is free again');
+  await trashProject(vault, 'p-drone');
+  assert.equal((await readdir(join(dir, 'Helios/.trash/Projects'))).filter(f => !f.endsWith('.json')).length, 2, 'a second delete never overwrites the first');
 });

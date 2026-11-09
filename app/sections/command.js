@@ -12,7 +12,7 @@
     const l = document.createElement('link');
     l.id = 'cx-mono'; l.rel = 'stylesheet';
     l.href = 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap';
-    document.head.appendChild(l);
+    addEventListener('load', () => document.head.appendChild(l), { once: true });   /* never hold the page back for a web font */
   }
 
   /* aria-pressed groups (.seg / .chips): mark the pressed one */
@@ -34,7 +34,7 @@
 
   /* ================= shared data ================= */
   const JOBS = H.data.collection('jobs', H.fixtures.jobs);
-  const TOOL_CATS = [['all', 'All tools'], ['cc', 'Claude Code'], ['codex', 'Codex'], ['opencode', 'OpenCode'], ['local', 'Local models']];
+  const TOOL_CATS = [['all', 'All tools'], ['cc', 'Claude Code'], ['codex', 'Codex'], ['cursor', 'Cursor'], ['opencode', 'OpenCode'], ['hermes', 'Hermes'], ['local', 'Local models']];
   const STATUS = [['all', 'All'], ['run', 'Running'], ['need', 'Needs you'], ['sched', 'Scheduled'], ['done', 'Done'], ['fail', 'Failed']];
   const PILL = { run: ['Running', 'run'], need: ['Needs you', 'need'], sched: ['Scheduled', 'sched'], done: ['Done', 'done'], fail: ['Failed', 'warn'] };
   const LANDING_STEPS = ['Scaffold', 'Hero', 'Copy', 'Gallery', 'Booking', 'Mobile', 'Deploy'];
@@ -219,10 +219,10 @@
             `<div class="ov-sys"><div class="ov-word"><span class="dot"></span><span class="ov-state-t">Standing by</span></div>` +
               `</div>` +
             `<div class="ov-meter"><canvas class="ov-bars" aria-hidden="true"></canvas>` +
-              `<div class="ov-anno"><span>Mic input<b class="num ov-level">−48 dB</b></span><span>Wake word<b class="num ov-wake">${H.live ? 'Off' : 'On'}</b></span></div></div>` +
+              `<div class="ov-anno"><span>Mic input<b class="num ov-level">−48 dB</b></span></div></div>` +
             `<div class="ov-caption" aria-live="polite"><div class="ov-who">Helios</div><p class="ov-cap dim">${H.live ? 'Click or hold Ctrl to talk to Helios.' : 'I’ll nudge you at 9:57 to head over to Lab 214.'}</p></div>` +
             `<div class="ov-talk"><button type="button" class="ov-mic" aria-pressed="false" aria-label="Start talking to Helios">${ic('mic')}</button>` +
-              `${H.live ? '<button type="button" class="btn sm" data-voice-wake aria-pressed="false">Wake word off</button>' : ''}<div class="ov-hint">${H.live ? 'Click or hold <kbd>Ctrl</kbd> to talk to Helios' : 'Click or hold <kbd>Ctrl</kbd> to talk to Helios'}</div></div>` +
+              `<div class="ov-hint">${H.live ? 'Click or hold <kbd>Ctrl</kbd> to talk to Helios' : 'Click or hold <kbd>Ctrl</kbd> to talk to Helios'}</div></div>` +
           `</section>` +
           `<div class="ov-col ov-right">${H.live ? liveRight() : ovRight()}</div>` +
         `</div>`;
@@ -320,7 +320,7 @@
         }, 700);
       }
       /* sample mode: the prototype's scripted exchange; live voice (41-voice.js) owns the mic and Ctrl */
-      if (H.live) { H.voice.paint(); H.voice.syncWake(); }
+      if (H.live) H.voice.paint();
       if (!H.live) { mic.addEventListener('click', () => (listening ? stop() : start())); iv2 = setInterval(() => tickBoards(el), 4000); }
       const blocked = () => document.querySelector('#layer .menu, dialog[open]');
       const offKey = H.live ? () => {} : H.holdCtrl(() => !blocked() && !H.inPanel(), start, stop);   /* the chat panel owns Ctrl while you're in it */
@@ -364,9 +364,8 @@
   function effSt(j) { return j.id === 'mcp' && S.mcpApproved ? 'run' : j.st; }
 
   /* ---------- live Jobs: the brain's agent jobs and the requests waiting on Daniel ---------- */
-  const CAT = { 'Claude Code': 'cc', Codex: 'codex', 'Helios Coder': 'opencode', 'Helios General': 'local' };
+  const CAT = { 'Claude Code': 'cc', Codex: 'codex', Cursor: 'cursor', OpenCode: 'opencode', 'Hermes Agent': 'hermes', 'Helios Coder': 'local', 'Helios General': 'local' };
   const VERB = { read: 'read a note', 'local.write': 'work outside its workspace', send: 'send an email', 'calendar.write': 'change your calendar', install: 'install something', delete: 'delete files', publish: 'publish', draft: 'draft' };
-  const PROTECTED = ['install', 'purchase', 'money.move'];
   const api = (path, body) => fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
     headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), body && body.stepUp ? { 'X-Helios-StepUp': body.stepUp } : {}),
     body: body ? JSON.stringify(body.json || {}) : undefined }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status); return j; });
@@ -418,7 +417,7 @@
     // At most two ember buttons per screen: later requests get a secondary Approve.
     const askItems = asks.length ? asks.map((p, i) =>
       `<div class="item jb-ask" tabindex="0" data-ask="${esc(p.id)}"><div class="t">${esc(p.by)} asks to ${esc(VERB[p.action] || p.action)}</div><div class="s">${esc(p.detail)}</div>` +
-      `<div class="s">${esc(p.why)}</div><div class="act">${PROTECTED.includes(p.action) ? '' : `<label class="jb-remember"><input type="checkbox" data-remember> Allow from now on</label>`}` +
+      `<div class="s">${esc(p.why)}</div><div class="act">${p.rememberable ? `<label class="jb-remember"><input type="checkbox" data-remember> Allow from now on</label>` : ''}` +
       `${h.button('Deny', { size: 'sm', attrs: `data-act="deny" data-id="${esc(p.id)}"` })}${h.button('Approve', { size: 'sm', variant: i < 2 ? 'primary' : undefined, attrs: `data-act="approve-live" data-id="${esc(p.id)}"` })}</div></div>`).join('')
       : h.empty('Nothing needs you right now.');
     const list = all.filter(j => (f.tool === 'all' || catOf(j) === f.tool) && (f.status === 'all' || j.st === f.status));
@@ -898,13 +897,13 @@
         const c=currentChat(); if(!c)return h.empty('This chat is no longer available.');
         if (H.live && liveChats.has(id) && liveChats.get(id).nodes.length) c.messages = liveChats.get(id).baseline;
         return `<div class="cx-wrap">` +
-          h.pageHead(esc(c.title), esc(c.sub), h.button('Save to vault', { icon: 'archive', attrs: 'data-cx="save"' })) +
+          h.pageHead(esc(c.title), esc(c.sub), (H.live ? h.button('Rename', { variant: 'ghost', size: 'sm', attrs: 'data-cx="rename"' }) + h.button('Delete', { variant: 'ghost', size: 'sm', attrs: 'data-cx="delete"' }) : '') + h.button('Save to vault', { icon: 'archive', attrs: 'data-cx="save"' })) +
           `<div class="cx-log" role="log" aria-label="${esc(c.title)}">${Array.isArray(c.messages) ? c.messages.map(m => `<div class="entry ${m.role === 'user' ? 'me' : 'ai'}">${m.target ? `<div class="who">${esc(H.chat.header(m))}</div>` : ''}<p style="white-space:pre-wrap">${esc(m.text)}</p>${m.sources ? `<div class="chat-sources">${H.chat.sources(m.sources)}</div>` : ''}</div>`).join('') : c.body()}<div class="cx-new"></div></div>` +
           `<div class="cx-dock"><div class="composer cx-composer"><div id="cx-ctx"></div><label class="sr-only" for="cx-in">Reply in ${esc(c.title)}</label><textarea id="cx-in" rows="2" placeholder="Reply in ${esc(c.title)}"></textarea>` +
             /* same foot as the Helios panel's composer: + on the left; model, effort, mic and send on the right */
             `<div class="comp-foot"><button class="round-btn" type="button" aria-label="Attach context" data-tip="Attach a file or this page" data-cx="attach">${ic('plus')}</button><button class="comp-chip" type="button" data-cx="local" aria-pressed="${!!S.cxLocal}">Force local</button><span class="spacer"></span>` +
-            `<button class="comp-chip" type="button" aria-haspopup="menu" aria-label="Model: ${S.cxModel || 'Auto'}" data-cx="model"><span>${S.cxModel || 'Auto'}</span>${ic('chevron-down')}</button>` +
-            `<button class="comp-chip eff" type="button" aria-haspopup="menu" aria-label="Effort: ${S.cxEffort || 'Medium'}" data-tip="How hard Helios thinks" data-cx="effort">${S.cxEffort || 'Medium'}</button>` +
+            `<button class="comp-chip" type="button" aria-haspopup="menu" aria-label="Model: ${S.cxModel || H.prefs.model()}" data-cx="model"><span>${S.cxModel || H.prefs.model()}</span>${ic('chevron-down')}</button>` +
+            `<button class="comp-chip eff" type="button" aria-haspopup="menu" aria-label="Effort: ${S.cxEffort || H.prefs.effort()}" data-tip="How hard Helios thinks" data-cx="effort">${S.cxEffort || H.prefs.effort()}</button>` +
             `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button>` +
             `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button></div></div>` +
             `<p class="cx-hint">Type <span class="kbd">/</span> for skills, <span class="kbd">@</span> for context</p></div>` +
@@ -938,7 +937,7 @@
             return p;
           };
           return {
-            request: { chatId: id, choice: S.cxModel || 'Auto', effort: S.cxEffort || 'Medium', forceLocal: S.cxLocal || undefined, context: live.contextNote ? [live.contextNote.ref] : [] },
+            request: { chatId: id, choice: S.cxModel || H.prefs.model(), effort: S.cxEffort || H.prefs.effort(), forceLocal: S.cxLocal || undefined, context: live.contextNote ? [live.contextNote.ref] : [] },
             receive(event, data) {
               if (event === 'heard' && data.text) append('me', data.text);
               if (event === 'text') {
@@ -958,7 +957,7 @@
             liveChats.set(id,live); live.draft='';
             const user = document.createElement('div'); user.className = 'entry me'; const p=document.createElement('p'); p.textContent=text; p.style.whiteSpace='pre-wrap'; user.appendChild(p); live.nodes.push(user); log.appendChild(user);
             const host = document.createElement('div'); live.nodes.push(host); log.appendChild(host);
-            H.chat.reply(live, { chatId:id, text, choice:S.cxModel || 'Auto', effort:S.cxEffort || 'Medium', forceLocal:!!S.cxLocal, context:live.contextNote ? [live.contextNote.ref] : [] }, host, scroll);
+            H.chat.reply(live, { chatId:id, text, choice:S.cxModel || H.prefs.model(), effort:S.cxEffort || H.prefs.effort(), forceLocal:!!S.cxLocal, context:live.contextNote ? [live.contextNote.ref] : [] }, host, scroll);
             return;
           }
           const m = document.createElement('div');
@@ -985,8 +984,10 @@
           const act = b.dataset.cx;
           if (act === 'send') send();
           else if (act === 'local') { S.cxLocal = !S.cxLocal; b.setAttribute('aria-pressed', String(S.cxLocal)); }
+          else if (act === 'rename') H.openDialog({ title: 'Rename chat', fields: H.dialogField('Name', 'title', '', '', (currentChat() || {}).title || ''), submit: 'Rename', onSubmit(form) { const title = form.querySelector('[name="title"]').value.trim(); if (!title) return 'Give the chat a name.'; H.call('PATCH', '/api/chats/' + id, { title }).catch(e => H.toast(e.message)); return true; } });
+          else if (act === 'delete') H.openDialog({ title: 'Delete this chat?', text: 'It moves to Trash in Command center, so you can still restore it.', fields: '', submit: 'Delete chat', onSubmit() { H.call('DELETE', '/api/chats/' + id).then(() => H.toast('Moved to Trash'), e => H.toast(e.message)); return true; } });
           else if (act === 'model' || act === 'effort') {
-            const key = act === 'model' ? 'cxModel' : 'cxEffort', cur = S[key] || (act === 'model' ? 'Auto' : 'Medium');
+            const key = act === 'model' ? 'cxModel' : 'cxEffort', cur = S[key] || (act === 'model' ? H.prefs.model() : H.prefs.effort());
             const set = label => { S[key] = label; b.setAttribute('aria-label', (act === 'model' ? 'Model: ' : 'Effort: ') + label); (b.querySelector('span') || b).textContent = label; };
             if (act === 'model' && H.modelMenu) H.modelMenu(b, cur, set);   // the panel's menu: in live mode, each provider's saved model
             else H.popMenu && H.popMenu(b, (act === 'model' ? H.MODELS : CX_EFFORTS).map(([label, sub]) => ({ label, sub, checked: label === cur })), it => set(it.label));
@@ -1032,7 +1033,7 @@
   function liveModelsRender() {
     const rows = S.liveModels;
     const memory = HL() ? `${GB(HL().studio.memUsed)} of ${GB(HL().studio.memTotal)} GiB in use on this Mac` : 'Memory unavailable';
-    const table = !rows ? h.empty('Loading model registry…') : !rows.length ? h.empty('No models registered.') :
+    const table = !rows ? h.skeletonRows(4) : !rows.length ? h.empty('No models registered.') :
       `<div class="mm-scroll"><table class="table mm-table"><thead><tr><th>Model</th><th>Weights</th><th>Memory estimate</th><th>State</th><th>Action</th></tr></thead><tbody>` + rows.map(m =>
         `<tr><td><div class="mm-name">${esc(m.name)}</div><div class="mm-sub">${esc(m.role)}</div></td><td>${decimalGB(m.sizeGB)}</td><td>${decimalGB(m.memGB)}</td><td>${h.pill(m.loaded ? 'Loaded' : 'Not loaded', m.loaded ? 'done' : 'sched')}</td><td>${h.button(m.loaded ? 'Unload' : 'Load', {size:'sm',attrs:`data-model-action="${m.loaded ? 'unload' : 'load'}" data-id="${esc(m.id)}" aria-label="${m.loaded ? 'Unload' : 'Load'} ${esc(m.name)}"${S.modelBusy ? ' disabled' : ''}`})}</td></tr>`).join('') + '</tbody></table></div>';
     return h.pageHead('Local models', memory) + `<div class="stack"><p role="alert">${esc(S.modelError || '')}</p>${h.panel('On this Mac', 'Memory values are estimates, not measured process RSS', table, {status:'none'})}</div>`;
@@ -1057,18 +1058,31 @@
     return () => { alive = false; abort.abort(); clearInterval(timer); };
   }
   function liveKnowledgeRender() {
-    return h.pageHead('Offline knowledge', 'Search installed libraries on the Mac. Missing libraries stay listed.') +
-      `<div class="stack"><div data-live-libraries></div><form class="kn-search" role="search" data-live-knowledge><label class="sr-only" for="kn-q">Search the offline libraries</label>${ic('search','s20')}<input id="kn-q" class="kn-input" placeholder="Search offline libraries" value="${esc(S.liveKnowledgeQuery || '')}"><button type="submit" class="btn">Search</button></form><p role="status" data-knowledge-status></p><div data-live-results></div></div>`;
+    return h.pageHead('Offline knowledge', 'Search installed libraries on the Mac, and add more below.') +
+      `<div class="stack"><div data-live-libraries>${h.panel('Libraries', '', h.skeletonRows(5), { status: 'none' })}</div><form class="kn-search" role="search" data-live-knowledge><label class="sr-only" for="kn-q">Search the offline libraries</label>${ic('search','s20')}<input id="kn-q" class="kn-input" placeholder="Search offline libraries" value="${esc(S.liveKnowledgeQuery || '')}"><button type="submit" class="btn">Search</button></form><p role="status" data-knowledge-status></p><div data-live-results></div><div data-live-suggested></div></div>`;
   }
   function liveKnowledgeMount(el) {
     let alive = true, revision = 0; const abort = new AbortController(), busy = new Set();
     let libraries = [], found = { results: [], offline: [] };
     const name = id => (libraries.find(l => l.id === id) || { name:id }).name;
     const status = text => { if (alive) el.querySelector('[data-knowledge-status]').textContent = text; };
+    const shortGB = v => (v < 1 ? Math.max(1, Math.round(v * 1000 / 10) * 10) + ' MB' : v + ' GB');
     function registry() {
       if (!alive) return;
-      el.querySelector('[data-live-libraries]').innerHTML = h.panel('Libraries', `${libraries.length} registered`, '<div class="rows">' + libraries.map(l =>
+      const added = l => l.status === 'installed', shown = libraries.filter(l => !l.suggested || added(l)), offered = libraries.filter(l => l.suggested && !added(l));
+      el.querySelector('[data-live-libraries]').innerHTML = h.panel('Libraries', `${shown.length} registered`, '<div class="rows">' + shown.map(l =>
         `<div class="row" data-library="${esc(l.id)}"><span class="row-main"><span class="row-title">${esc(l.name)}</span><span class="row-meta">${esc(l.status)}, ${decimalGB(l.sizeGB)}, ${esc(l.updated || 'Unknown date')}</span></span><span class="row-trail">${h.button(busy.has(l.id) ? 'Updating…' : 'Update',{size:'sm',attrs:`data-update-library="${esc(l.id)}" aria-label="Update ${esc(l.name)}"${busy.has(l.id) ? ' disabled' : ''}`})}</span></div>`).join('') + '</div>',{status:'none'});
+      const groups = [...new Set(offered.map(l => l.group))];
+      el.querySelector('[data-live-suggested]').innerHTML = offered.length ? h.panel('Worth adding', `${offered.length} libraries, ${Math.round(offered.reduce((a, l) => a + l.downloadGB, 0))} GB in all`,
+        groups.map(g => `<h3 class="kn-group">${esc(g)}</h3><div class="rows">` + offered.filter(l => l.group === g).map(l =>
+          `<div class="row" data-suggested="${esc(l.id)}"><span class="row-main"><span class="row-title">${esc(l.name)}</span><span class="row-meta">${esc(l.why)}</span></span><span class="row-trail"><span class="num faint">${shortGB(l.downloadGB)}</span>${h.button(busy.has(l.id) ? 'Downloading…' : 'Download',{size:'sm',attrs:`data-add-library="${esc(l.id)}" aria-label="Download ${esc(l.name)}"${busy.has(l.id) ? ' disabled' : ''}`})}</span></div>`).join('') + '</div>').join(''),
+        { status: 'none', foot: 'Sizes are from the Kiwix catalog. Once downloaded, Helios searches a library like any other, offline.' }) : '';
+    }
+    async function install(id) {
+      busy.add(id); registry(); status('Downloading ' + name(id) + '…');
+      try { await commandApi('/api/knowledge/' + encodeURIComponent(id) + '/update', 'POST', abort.signal); if (alive) { await refresh(); status(name(id) + ' is ready to search.'); } }
+      catch (e) { status(e.message); }
+      finally { busy.delete(id); registry(); }
     }
     function results() {
       if (!alive) return;
@@ -1078,6 +1092,7 @@
     async function search() {
       const current = ++revision, q = el.querySelector('#kn-q').value.trim(); S.liveKnowledgeQuery = q;
       status('Searching…');
+      el.querySelector('[data-live-results]').innerHTML = h.skeletonRows(3);
       try {
         const data = await commandApi('/api/knowledge?q=' + encodeURIComponent(q), 'GET', abort.signal);
         if (!alive || current !== revision) return; found = data; results();
@@ -1089,6 +1104,11 @@
       catch (e) { status(e.message); }
     }
     el.addEventListener('submit', e => { if (e.target.matches('[data-live-knowledge]')) { e.preventDefault(); search(); } });
+    el.addEventListener('click', e => {
+      const add = e.target.closest('[data-add-library]'); if (!add) return;
+      const l = libraries.find(x => x.id === add.dataset.addLibrary); if (!l || busy.has(l.id)) return;
+      H.openDialog({ title: `Download ${l.name}?`, text: `About ${shortGB(l.downloadGB)} from the Kiwix catalog. Keep Helios open until it finishes.`, fields: '', submit: 'Download', onSubmit() { install(l.id); return true; } });
+    });
     el.addEventListener('click', async e => {
       const button = e.target.closest('[data-update-library]'); if (!button) return;
       const id = button.dataset.updateLibrary; if (busy.has(id)) return;

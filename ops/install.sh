@@ -11,12 +11,9 @@ render() { # $1 label, $2 outdir
   local env repo home
   repo=$(xml "$REPO" | sedesc); home=$(xml "$HOME" | sedesc)
   # launchd's default PATH lacks Homebrew (llama-server) and ~/.local/bin (claude).
-  env="<key>PATH</key><string>$(xml "/opt/homebrew/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")</string>"
+  env="<key>PATH</key><string>$(xml "/opt/homebrew/bin:$HOME/.local/bin:/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")</string>"
   if [ -n "${HELIOS_VAULT:-}" ]; then
     env="$env<key>HELIOS_VAULT</key><string>$(xml "$HELIOS_VAULT")</string>"
-  fi
-  if [ "$1" = com.helios.brain ] && [ "${HELIOS_STUDIO_LISTENER:-}" = 1 ]; then
-    env="$env<key>HELIOS_STUDIO_LISTENER</key><string>1</string>"
   fi
   # Phone access: the brain answers only to this tailnet name and only for this Tailscale login.
   if [ -n "${HELIOS_TS_HOST:-}" ]; then
@@ -42,7 +39,7 @@ if [ "${1:-}" = --print ] || [ "${1:-}" = --print-voice ]; then
   d=${2:?print mode needs a directory}
   mkdir -p "$d"
   labels=(com.helios.brain com.helios.backup)
-  if [ "$1" = --print-voice ]; then labels=(com.helios.whisper com.helios.tts com.helios.listener); fi
+  if [ "$1" = --print-voice ]; then labels=(com.helios.whisper com.helios.tts); fi
   for l in "${labels[@]}"; do render "$l" "$d"; cat "$d/$l.plist"; done
   exit 0
 fi

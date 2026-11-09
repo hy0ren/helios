@@ -342,7 +342,10 @@
     ['Local general', 'Helios General 235B on the Mac Studio'],
     ['Local coder', 'Helios Coder 80B on the Mac Studio']
   ];
-  var EFFORTS = [['Low', 'Fast answers for quick questions'], ['Medium', 'Balanced, the default'], ['High', 'Slower, thinks it through']];
+  var EFFORTS = [['Low', 'Fast answers for quick questions'], ['Medium', 'Balanced, the default'], ['High', 'Slower, thinks it through'], ['Extra high', 'For hard problems'], ['Max', 'Takes as long as it needs']];
+  var saved = function (k, d) { try { return localStorage.getItem('helios.' + k) || d; } catch (e) { return d; } };
+  H.prefs = { model: function () { return saved('model', 'Auto'); }, effort: function () { return saved('effort', 'Medium'); },
+    set: function (k, v) { try { localStorage.setItem('helios.' + k, v); } catch (e) {} H.emit('prefs', { key: k, value: v }); } };
   H.MODELS = MODELS; H.EFFORTS = EFFORTS;   /* one list: Command center's chat reuses these */
   var QUICK = [['Brief me', 'Brief me'], ['Status', 'Status'], ['Agents', 'What are my agents doing?'], ['Calendar', 'What’s on my calendar today?'], ['Draft', 'Draft']];
   var ATTACH = [
@@ -376,7 +379,7 @@
   }
   var INTERN_UPDATE = 'Two new matches since 9:30: the quant research intern at Kestrel Partners, where Chris Novak recruits, and a payments data intern at Meridian Clearing in Austin. Want both on the board?';
 
-  var el = {}, model = 'Auto', effort = 'Medium', pending = 0, built = false;
+  var el = {}, model = H.prefs.model(), effort = H.prefs.effort(), pending = 0, built = false;
   var tabs = [], active = null, tabSeq = 0, closed = null;
 
   function build() {
@@ -408,8 +411,8 @@
         '<div class="comp-foot">' +
           '<button class="round-btn" type="button" id="hp-attach" aria-haspopup="menu" aria-label="Attach context" data-tip="Attach a file or this page">' + ic('plus') + '</button>' +
           '<button class="comp-chip" type="button" id="hp-force-local" aria-pressed="false">Force local</button><span class="spacer"></span>' +
-          '<button class="comp-chip" type="button" id="hp-model" aria-haspopup="menu" aria-label="Model: Auto"><span>Auto</span>' + ic('chevron-down') + '</button>' +
-          '<button class="comp-chip eff" type="button" id="hp-effort" aria-haspopup="menu" aria-label="Effort: Medium" data-tip="How hard Helios thinks">Medium</button>' +
+          '<button class="comp-chip" type="button" id="hp-model" aria-haspopup="menu" aria-label="Model: ' + esc(model) + '"><span>' + esc(model) + '</span>' + ic('chevron-down') + '</button>' +
+          '<button class="comp-chip eff" type="button" id="hp-effort" aria-haspopup="menu" aria-label="Thinking: ' + esc(effort) + '" data-tip="How hard Helios thinks">' + esc(effort) + '</button>' +
           '<button class="round-btn mic" type="button" id="hp-mic" aria-pressed="false" aria-label="Talk to Helios" data-tip="Talk to Helios">' + ic('mic') + '</button>' +
           '<button class="round-btn send" type="button" id="hp-send" aria-label="Send" data-tip="Send">' + ic('arrow-up') + '</button>' +
         '</div>' +
@@ -788,6 +791,18 @@
     openMenu = { node: node, anchor: anchor, outside: outside };
     (node.querySelector('[aria-checked="true"]') || btns[0]).focus();
   }
+  function setEffort(v) { effort = v; if (el.effort) { el.effort.textContent = v; el.effort.setAttribute('aria-label', 'Thinking: ' + v); } }
+  H.on('prefs', function (p) { if (p.key === 'effort') setEffort(p.value); else if (p.key === 'model' && el.model) setModel(p.value); });
+  /* A chat continued on the Chats page shows up in its open tab here too. */
+  H.on('data', function (d) {
+    if (d.type !== 'chats' || !H.live || pending) return;
+    tabs.forEach(function (t) {
+      if (!t.chatId || !t.thread) return;
+      var rec = H.data.list('chats').find(function (c) { return c.id === t.chatId; });
+      if (!rec || !Array.isArray(rec.messages) || rec.messages.length <= t.thread.querySelectorAll('.entry').length) return;
+      t.thread.innerHTML = rec.messages.map(function (m) { var e = entry(m.role === 'user'); var p = document.createElement('p'); p.style.whiteSpace = 'pre-wrap'; p.textContent = m.text; return e + p.outerHTML + '</div>'; }).join('');
+    });
+  });
   H.popMenu = popMenu;   /* the shell's rail (avatar, section name) reuses these menus */
 
   /* ---------- wiring ---------- */
@@ -866,9 +881,7 @@
     el.effort = $('#hp-effort');
     el.effort.addEventListener('click', function () {
       popMenu(el.effort, EFFORTS.map(function (m) { return { label: m[0], sub: m[1], checked: m[0] === effort }; }), function (it) {
-        effort = it.label;
-        el.effort.textContent = effort;
-        el.effort.setAttribute('aria-label', 'Effort: ' + effort);
+        setEffort(it.label); H.prefs.set('effort', it.label);
       });
     });
     /* quick commands send their prompt in the current tab */

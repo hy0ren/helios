@@ -4,7 +4,7 @@
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/live-source.mjs */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
@@ -69,7 +69,7 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
@@ -85,7 +85,7 @@ try {
   await page.waitForFunction(() => Helios.data.stored('projects').length === 12); // the starter projects are notes in the vault, not fixtures
   assert.equal(await page.evaluate(() => Helios.data.stored('agents').length), 14, 'a new vault is seeded with the 13 canon agents and Hermes');
   const libraries = await page.evaluate(() => Helios.data.stored('knowledge'));
-  assert.deepEqual(libraries.map(l => l.id), ['wikipedia', 'stackoverflow', 'wikimed', 'gutenberg', 'devdocs', 'papers', 'osm']);
+  assert.deepEqual(libraries.filter(l => !l.suggested).map(l => l.id), ['wikipedia', 'stackoverflow', 'wikimed', 'gutenberg', 'devdocs', 'papers', 'osm']);
   assert.ok(libraries.every(l => l.name && l.status === 'not installed' && l.sizeGB === null && l.updated === null));
   assert.equal(await page.locator('.tb-sample').count(), 0, 'no Sample data chip in live mode');
   assert.ok(await page.evaluate(() => sessionStorage.length === 0 && /^[A-Za-z0-9_-]{43}$/.test(localStorage.getItem('helios.session'))), 'session header token kept in localStorage');
@@ -127,12 +127,52 @@ try {
   assert.match(pop, /Not connected yet/);
   await page.keyboard.press('Escape');
   await page.locator('.conn-pop').waitFor({ state: 'detached' });
+  // Deleting a project asks first, then it leaves the sidebar and collection; its folder waits in the vault trash.
+  await page.evaluate(() => Helios.navigate('projects', 'p-drone'));
+  await page.locator('[data-pj="delete"]').click();
+  await page.locator('dialog.dlg button[type="submit"]', { hasText: 'Delete project' }).click();
+  await page.waitForFunction(() => Helios.current.page === 'p-overview' && !Helios.data.stored('projects').some(p => p.id === 'p-drone'));
+  assert.equal(await page.locator('#main-scroll .pj-project-row', { hasText: 'Drone' }).count(), 0);
+  assert.equal((await readdir(join(vault, 'Helios/.trash/Projects'))).filter(f => !f.endsWith('.json')).length, 1);
+  // Sections, pages and notes made in the UI are vault files: they survive a reload, then rename, delete and restore.
+  await page.evaluate(() => Helios.dialogs.addSection());
+  await page.locator('dialog.dlg [name="name"]').fill('Travel');
+  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.waitForFunction(() => Helios.current.section === 'u-travel');
+  await page.locator('[data-gv="note"]').first().click();
+  await page.locator('dialog.dlg [name="title"]').fill('Packing');
+  await page.locator('dialog.dlg [name="body"]').fill('Umbrella');
+  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.locator('.gv .row-title', { hasText: 'Packing' }).waitFor();
+  assert.match(await readFile(join(vault, 'Helios/Spaces/Travel/Home/Packing.md'), 'utf8'), /sensitivity: local[\s\S]*Umbrella/);
+  await page.reload();
+  await page.waitForFunction(() => window.Helios && Helios.current.section === 'u-travel');
+  await page.locator('.gv .row-title', { hasText: 'Packing' }).waitFor();
+  await page.locator('[data-gv="rename-space"]').click();
+  await page.locator('dialog.dlg [name="name"]').fill('Trips');
+  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.waitForFunction(() => Helios.sections.some(s => s.label === 'Trips'));
+  await page.locator('.gv .row-title', { hasText: 'Packing' }).waitFor();
+  await page.locator('[data-gv="del-space"]').click();
+  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.waitForFunction(() => !Helios.sections.some(s => s.user) && Helios.current.section === 'command');
+  await page.evaluate(() => Helios.navigate('command', 'trash'));
+  await page.locator('#trash-list .row-title', { hasText: 'Trips' }).waitFor();
+  await page.locator('[data-tr="restore"][aria-label="Restore Trips"]').click();
+  await page.waitForFunction(() => Helios.sections.some(s => s.label === 'Trips'));
+  await page.locator('[data-tr="purge"][aria-label="Delete Drone for good"]').click();
+  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.locator('#trash-list .row-title', { hasText: 'Drone' }).waitFor({ state: 'detached' });
   // A brain older than its code on disk says so, and the banner clears once it's current.
+  // The Offline banner outranks this one, so the check can't depend on this machine's real internet.
+  await page.route('**/api/health', async r => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), internet: true } }); });
+  await page.waitForFunction(() => Helios.conn.settled === 'nominal');
   assert.equal(await page.evaluate(() => Helios.conn.health.restartNeeded), false, 'unchanged code needs no restart');
   await page.evaluate(() => Helios.emit('health', Object.assign(Helios.conn.health, { restartNeeded: true })));
   await page.locator('#conn-banner', { hasText: 'Helios needs a restart' }).waitFor();
   await page.evaluate(() => Helios.emit('health', Object.assign(Helios.conn.health, { restartNeeded: false })));
   await page.locator('#conn-banner').waitFor({ state: 'hidden' });
+  await page.unroute('**/api/health');
 
   // An Obsidian edit reaches the open page without a reload.
   await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));
@@ -158,6 +198,22 @@ try {
   await page.waitForFunction(() => Helios.conn.settled !== 'unreachable', null, { timeout: 20000 });
   await page.locator('#main-scroll', { hasText: 'Rae Offline' }).waitFor();
   assert.notEqual(await page.locator('#conn-banner').getAttribute('data-conn') === 'unreachable' && await page.locator('#conn-banner').isVisible(), true, 'banner cleared');
+
+  // Skeletons: a slow first load shows placeholders, never an empty page, and they clear when the data lands.
+  await page.route('**/api/projects', async r => { await new Promise(ok => setTimeout(ok, 3000)); await r.continue(); });
+  await page.reload();
+  await page.locator('.sk-page[aria-busy="true"]').waitFor();
+  await page.locator('.sk-page').waitFor({ state: 'detached' });
+  await page.unroute('**/api/projects');
+
+  // Worth adding: suggestions are grouped with a size, and leave the installed list alone.
+  await page.evaluate(() => Helios.navigate('command', 'knowledge'));
+  await page.locator('[data-suggested="se-fitness"]').waitFor();
+  assert.match(await page.locator('[data-suggested="se-fitness"]').textContent(), /Physical Fitness Stack Exchange[\s\S]*80 MB/);
+  assert.equal(await page.locator('[data-library="se-fitness"]').count(), 0);
+  await page.locator('[data-add-library="se-fitness"]').click();
+  await page.locator('dialog[open]').getByText('About 80 MB').waitFor();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click();
 
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);

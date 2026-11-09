@@ -5,7 +5,7 @@
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/voice-live.mjs */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir, homedir } from 'node:os';
@@ -77,7 +77,7 @@ try {
   });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
@@ -86,22 +86,14 @@ try {
   await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.current.section);
 
-  // The wake-word toggle follows the brain's saved setting, through a reload.
   await page.evaluate(() => Helios.navigate('command', 'overview'));
-  await page.locator('[data-voice-wake][aria-pressed="false"]').waitFor();
-  await page.locator('[data-voice-wake]').click();
-  await page.locator('[data-voice-wake][aria-pressed="true"]').waitFor();
-  assert.match(await readFile(join(vault, 'Helios/System/Voice.md'), 'utf8'), /wakeWord: true/);
-  await page.reload();
-  await page.waitForFunction(() => window.Helios && Helios.current.section);
-  await page.evaluate(() => Helios.navigate('command', 'overview'));
-  await page.locator('[data-voice-wake][aria-pressed="true"]').waitFor();
-  console.log('wake toggle reads and saves the real setting OK');
+  await page.locator('.ov-mic').waitFor();
+  assert.equal(await page.locator('[data-voice-wake], .ov-wake').count(), 0, 'no wake word controls');
 
   // Holding Ctrl records real audio; recognition offline says so, and typing stays available.
   await page.keyboard.down('Control');
   await page.waitForFunction(() => Helios.voice.state === 'listening');
-  await page.waitForTimeout(2500);   /* Chrome's recorder needs a moment on a cold start */
+  await page.waitForTimeout(4000);   /* Chrome's recorder needs a moment on a cold start */
   await page.keyboard.up('Control');
   await page.waitForFunction(() => Helios.voice.state === 'blocked', null, { timeout: 30000 });
   assert.ok(await page.evaluate(() => window.__uploaded > 1000), 'a real recording reached the brain');

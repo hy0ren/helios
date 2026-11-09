@@ -13,8 +13,11 @@ import { streamLocal, type Message } from './local-llm.ts';
 import { realProbe } from './health.ts';
 import { COLLECTIONS } from './collections.ts';
 
+const EFFORT = { Low: 'low', Medium: 'medium', High: 'high', 'Extra high': 'xhigh', Max: 'max' } as const;
+const deep = (e: string) => e === 'High' || e === 'Extra high' || e === 'Max';
+
 export interface ChatRequest {
-  chatId?: string; text: string; choice: RouteRequest['choice']; effort: 'Low' | 'Medium' | 'High';
+  chatId?: string; text: string; choice: RouteRequest['choice']; effort: 'Low' | 'Medium' | 'High' | 'Extra high' | 'Max';
   context: string[]; via?: 'voice'; forceLocal?: boolean; inlineContext?: { text: string; section: string; sensitivity?: Sensitivity }[];
 }
 export interface ChatEvent { event: 'meta' | 'text' | 'done' | 'error'; data: Record<string, unknown> }
@@ -38,7 +41,7 @@ export function validateChatRequest(value: unknown): ChatRequest {
   const raw = value as ChatRequest;
   const r = { ...raw, context: raw.context === undefined ? [] : raw.context };
   if (!r || typeof r !== 'object' || Array.isArray(r) || typeof r.text !== 'string' || !r.text.trim() || r.text.length > 200_000
-    || !['Auto', 'Claude', 'Codex', 'Local general', 'Local coder'].includes(r.choice) || !['Low', 'Medium', 'High'].includes(r.effort)
+    || !['Auto', 'Claude', 'Codex', 'Local general', 'Local coder'].includes(r.choice) || !['Low', 'Medium', 'High', 'Extra high', 'Max'].includes(r.effort)
     || !Array.isArray(r.context) || r.context.length > 50 || r.context.some(p => typeof p !== 'string' || !p.endsWith('.md') || p.includes('\\') || p.startsWith('/') || p.split('/').some(x => !x || x === '.' || x === '..'))
     || (r.chatId !== undefined && (typeof r.chatId !== 'string' || !/^chat-[0-9a-f-]{36}$/.test(r.chatId)))
     || (r.via !== undefined && r.via !== 'voice')
@@ -98,10 +101,10 @@ export function createChatService(deps: Dependencies) {
       yield { event: 'meta', data: { chatId: id, target, reason: routing.reason, sources } };
       let prompt = `${body}\nContext:\n${contexts.join('\n\n')}`;
       if (routing.summarizeFirst) prompt = await localText([{ role: 'system', content: 'Produce a privacy-preserving summary of this conversation and context for a cloud assistant. Remove private source details and identifiers; retain only the abstract request and necessary non-sensitive context.' }, { role: 'user', content: `${grounded.block}\n\n${prompt}` }], controller.signal);
-      const system = (grounded.block ? grounded.block + '\n\n' : '') + 'You are Helios.' + (req.effort === 'High' ? '\n\nThink step by step.' : '');
+      const system = (grounded.block ? grounded.block + '\n\n' : '') + 'You are Helios.' + (deep(req.effort) ? '\n\nThink step by step.' : '');
       const cliPrompt = `${system}\n\n${prompt}`;
       // Daniel's saved model per provider; effort is passed through, never a model swap.
-      const choices = await deps.models.choices?.() ?? DEFAULT_CHOICES, effort = req.effort.toLowerCase() as 'low' | 'medium' | 'high';
+      const choices = await deps.models.choices?.() ?? DEFAULT_CHOICES, effort = EFFORT[req.effort];
       const cwd = deps.dataDir ? join(deps.dataDir, 'chat-cwd', id) : await mkdtemp(join(tmpdir(), 'helios-chat-'));
       await mkdir(cwd, { recursive: true, mode: 0o700 });
       let output;
@@ -109,7 +112,7 @@ export function createChatService(deps: Dependencies) {
       else if (target === 'codex') output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal, ...(choices.codex ? { model: choices.codex } : {}), effort });
       else {
         const url = deps.models.url(target === 'local-coder' ? 'coder' : 'general'); if (!url) throw new Error(NOT_LOADED);
-        output = local(url, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: req.effort === 'High' ? 4096 : 2048 });
+        output = local(url, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048 });
       }
       for await (const delta of output) {
         if (controller.signal.aborted) throw new Error('Reply interrupted');

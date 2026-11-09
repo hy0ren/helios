@@ -523,7 +523,7 @@
     const comp = c.el.querySelector('.composer');
     comp.classList.add('thinking');
     if (H.live) {
-      await H.chat.reply(c, Object.assign(H.chat.context(c.it.full || c.it.ctx || c.it.label, c.it.section), { text: q, choice: 'Auto', effort: 'Medium' }), c.body, () => scrollDown(c));
+      await H.chat.reply(c, Object.assign(H.chat.context(c.it.full || c.it.ctx || c.it.label, c.it.section), { text: q, choice: H.prefs.model(), effort: H.prefs.effort() }), c.body, () => scrollDown(c));
       comp.classList.remove('thinking'); return;
     }
     await wait(reduce() ? 0 : 480);

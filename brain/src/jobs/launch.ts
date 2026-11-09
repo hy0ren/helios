@@ -20,6 +20,8 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
   // A team run picks the user for the whole team (CLI Task 12); otherwise the agent's model decides.
   const SUDO = ['-n', '-u', o.user ?? agentUser(agent), '-H'];
   const cwd = agent.realm.workspace;
+  // Only on the agent's own tool: a capped Claude agent falling back to the local coder can't take a Claude model name.
+  const model = target === agent.tool ? agent.model : undefined, effort = target === agent.tool ? agent.effort : undefined;
   if (target === 'claude') {
     const files = {
       'mcp.json': JSON.stringify({ mcpServers: { helios: { command: o.mcp.command, args: o.mcp.args } } }),
@@ -28,7 +30,8 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
     };
     // --setting-sources '': user and project settings (a .claude/settings.json the agent wrote) never apply; only --settings does.
     return { cmd: 'sudo', cwd, env: { ...env, MCP_TOOL_TIMEOUT: String(WAIT_MS) }, input, files, args: [...SUDO, `--preserve-env=${[...keep, 'MCP_TOOL_TIMEOUT']}`, 'claude', '-p', '--output-format', 'stream-json', '--verbose',
-      '--setting-sources', '', '--strict-mcp-config', '--mcp-config', `${o.jobDir}/mcp.json`, '--permission-prompt-tool', 'mcp__helios__approve', '--settings', `${o.jobDir}/settings.json`] };
+      '--setting-sources', '', '--strict-mcp-config', '--mcp-config', `${o.jobDir}/mcp.json`, '--permission-prompt-tool', 'mcp__helios__approve', '--settings', `${o.jobDir}/settings.json`,
+      ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])] };
   }
   if (target === 'hermes') {
     // Its config (model, the helios MCP server, no skills hub) is ops/hermes.sh's, in helios-agent's ~/.hermes. The prompt
@@ -36,21 +39,27 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
     return { cmd: 'sudo', cwd, env, input: '', files: { 'task.md': input }, args: [...SUDO, `--preserve-env=${keep}`, 'hermes', 'chat', '-q',
       `Your brief and task are in ${o.jobDir}/task.md. Read it and do the task. Use only the helios tools for the vault and to ask Daniel.`] };
   }
+  if (target === 'cursor') {
+    // Its Helios MCP server is ops/cursor-agent.sh's, in helios-agent's ~/.cursor. --force only auto-runs inside the OS sandbox.
+    return { cmd: 'sudo', cwd, env, input: '', files: { 'task.md': input }, args: [...SUDO, `--preserve-env=${keep}`, 'cursor-agent', '-p', '--output-format', 'stream-json',
+      '--workspace', cwd, '--sandbox', 'enabled', '--force', '--approve-mcps', ...(model ? ['--model', model] : []), `Your brief and task are in ${o.jobDir}/task.md. Read it and do the task. Use only the helios tools for the vault and to ask Daniel.`] };
+  }
   if (target === 'codex') {
     return { cmd: 'sudo', cwd, env, input, files: {}, args: [...SUDO, `--preserve-env=${keep}`, 'codex', 'exec', '--json', '--sandbox', 'workspace-write',
-      '--skip-git-repo-check', '-C', cwd, '-c', `mcp_servers.helios.command=${JSON.stringify(o.mcp.command)}`,
+      '--skip-git-repo-check', '-C', cwd, ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '-c', `mcp_servers.helios.command=${JSON.stringify(o.mcp.command)}`,
       '-c', `mcp_servers.helios.args=${JSON.stringify(o.mcp.args)}`, '-c', `mcp_servers.helios.env_vars=${JSON.stringify(keep)}`,
       '-c', `mcp_servers.helios.tool_timeout_sec=${WAIT_MS / 1000}`, '-'] };
   }
+  const own = target === 'opencode';   // its own model on helios-agent's sign-in; Claude and OpenAI stay behind their own CLIs
   const files = { 'opencode.json': JSON.stringify({
-    provider: { helios: { npm: '@ai-sdk/openai-compatible', options: { baseURL: `${o.localUrl ?? 'http://127.0.0.1:0'}/v1` }, models: { [target]: {} } } },
+    ...(own ? { disabled_providers: ['anthropic', 'openai'] } : { provider: { helios: { npm: '@ai-sdk/openai-compatible', options: { baseURL: `${o.localUrl ?? 'http://127.0.0.1:0'}/v1` }, models: { [target]: {} } } } }),
     mcp: { helios: { type: 'local', command: [o.mcp.command, ...o.mcp.args], environment: { HELIOS_JOB_TOKEN: '{env:HELIOS_JOB_TOKEN}', HELIOS_URL: '{env:HELIOS_URL}' } } },
     // OpenCode has no OS sandbox here: local agents hold local-only data, so no shell, no web, nothing outside the workspace.
     // Everything outward goes through the Helios MCP tools, which ask Daniel.
     permission: { edit: 'allow', bash: 'deny', webfetch: 'deny', external_directory: 'deny' },
   }) };
   return { cmd: 'sudo', cwd, input, files, env: { ...env, OPENCODE_CONFIG: `${o.jobDir}/opencode.json` },
-    args: [...SUDO, `--preserve-env=${[...keep, 'OPENCODE_CONFIG']}`, 'opencode', 'run', '--format', 'json', '--model', `helios/${target}`] };
+    args: [...SUDO, `--preserve-env=${[...keep, 'OPENCODE_CONFIG']}`, 'opencode', 'run', '--format', 'json', ...(own ? [...(model ? ['--model', model] : []), ...(effort ? ['--variant', effort] : [])] : ['--model', `helios/${target}`])] };
 }
 
 const short = (s: string) => (s.length > 120 ? s.slice(0, 117) + '…' : s);
@@ -91,6 +100,14 @@ export function parseEvent(target: AgentTool, e: Event): Parsed {
     return { steps: [] };
   }
   if (target === 'hermes') return { steps: [] }; // plain text out; the run ends with its exit code
+  if (target === 'cursor') {
+    if (e.type === 'tool_call' && e.subtype === 'started') { const [kind, call] = Object.entries(e.tool_call ?? {})[0] ?? ['tool', {}]; return { steps: [step(String(kind).replace(/ToolCall$/, ''), (call as any)?.args)] }; }
+    if (e.type === 'result') {
+      if (e.is_error || e.subtype !== 'success') return { steps: [], end: { ok: false, message: typeof e.result === 'string' ? e.result : 'Cursor stopped with an error' } };
+      return { steps: [], end: { ok: true }, ...(typeof e.result === 'string' ? { text: e.result } : {}) };
+    }
+    return { steps: [] };
+  }
   if (e.type === 'tool_use' && e.part) return { steps: [step(String(e.part.tool ?? 'tool'), e.part.state?.input)] };
   if (e.type === 'text' && typeof e.part?.text === 'string') return { steps: [], text: e.part.text };
   if (e.type === 'error') return { steps: [], end: { ok: false, message: String(e.error?.data?.message ?? e.error?.message ?? 'OpenCode stopped with an error') } };

@@ -1,6 +1,7 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, rename, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { Note, Vault } from './vault.ts';
+import { moveToTrash } from './trash.ts';
 import { SEED_BUILDINGS } from './city.ts';
 
 // A project is a folder under Projects/ with a Project.md; its other notes are the project's notes, other files its files.
@@ -98,14 +99,31 @@ export async function createProject(vault: Vault, input: any): Promise<{ project
 }
 
 // Daniel's edits from the page: steps, stage, next step, active/past, the one-liner.
-export async function patchProject(vault: Vault, id: string, input: any): Promise<object | null | 'invalid'> {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.keys(input).length || Object.keys(input).some(k => !['steps', 'stage', 'next', 'status', 'line'].includes(k))
+export async function patchProject(vault: Vault, id: string, input: any): Promise<object | null | 'invalid' | 'taken'> {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.keys(input).length || Object.keys(input).some(k => !['name', 'steps', 'stage', 'next', 'status', 'line'].includes(k))
+    || ('name' in input && (!text(input.name, 80) || !slug(input.name) || !safeFolder(input.name)))
     || ('steps' in input && !steps(input.steps)) || ('stage' in input && !text(input.stage, 80)) || ('next' in input && typeof input.next !== 'string')
     || ('status' in input && !['active', 'past'].includes(input.status)) || ('line' in input && typeof input.line !== 'string')) return 'invalid';
   const hit = (await folders(vault)).find(p => p.note.fm.id === id);
   if (!hit) return null;
-  await vault.write(hit.note.path, { ...hit.note.fm, ...input } as never, hit.note.body);
+  let path = hit.note.path;
+  if (input.name) {
+    const folder = safeFolder(input.name.trim());
+    if (folder.toLowerCase() !== hit.folder.toLowerCase()) {
+      const taken = (await readdir(await vault.resolve(ROOT))).map(n => n.toLowerCase());
+      if (taken.includes(folder.toLowerCase())) return 'taken';
+    }
+    if (folder !== hit.folder) { await rename(await vault.resolve(`${ROOT}/${hit.folder}`), await vault.resolve(`${ROOT}/${folder}`)); path = `${ROOT}/${folder}/Project.md`; }
+    input = { ...input, name: input.name.trim(), source: { kind: 'user', ref: `${ROOT}/${folder}` } };
+  }
+  await vault.write(path, { ...hit.note.fm, ...input } as never, hit.note.body);
   return (await projectRecords(vault) as any[]).find(p => p.id === id);
+}
+
+// Delete from the page: the whole folder goes to the vault's trash. Returns its notes' paths.
+export async function trashProject(vault: Vault, id: string): Promise<string[] | null> {
+  const hit = (await folders(vault)).find(p => p.note.fm.id === id);
+  return hit ? moveToTrash(vault, `${ROOT}/${hit.folder}`, String(hit.note.fm.name ?? hit.folder)) : null;
 }
 
 // A connector's daily figures onto every project whose metrics name it as their source; nothing else changes.

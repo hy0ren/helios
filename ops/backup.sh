@@ -11,7 +11,7 @@ PW_CMD='security find-generic-password -s helios -a restic-password -w'
 # model saw about people, so they stay local too (with their session journals).
 offsite_excludes() {
   local root="$VAULT/Helios" f id
-  printf '%s\n' "$root/People" "$root/Briefings/Daily"
+  printf '%s\n' "$root/People" "$root/Briefings/Daily" "$root/.trash"
   for f in "$root"/Chats/*.md; do
     [ -f "$f" ] || continue
     if sed -n '2,60p' "$f" | grep -q '^sensitivity: local'; then

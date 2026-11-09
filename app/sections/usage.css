@@ -1,0 +1,7 @@
+.us-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;align-items:start}
+.us-win{display:grid;gap:6px;margin-bottom:14px}
+.us-wh{display:flex;justify-content:space-between;gap:12px}
+.us-reset,.us-note,.us-foot{color:var(--ink-2);font-size:13px;margin:0}
+.us-foot{margin-top:14px}
+.us-sub{font-size:13px;font-weight:600;margin:6px 0 8px}
+.us-bank{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}

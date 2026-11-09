@@ -1,5 +1,20 @@
 # Phase 3: Morning Briefing Implementation Plan
 
+## As built (checked Nov 9, 2026)
+
+**Status: built.** Setup is in [phase-3-setup.md](../../phase-3-setup.md).
+
+Changed from this plan:
+- Google OAuth starts from a guarded route and returns to a one-shot PKCE callback at `/oauth/google/callback`, outside `/api`, because provider redirects can't send the session header.
+- Connector records, sync state and summaries live in the vault or log; SQLite is only a cache.
+- Full Gmail drafts live in local Mail notes, while the UI shows summaries.
+- Markets use Stooq CSV and news uses three RSS feeds.
+- An independent check after completion found real blockers. The Nov 2 audit fixed the calendar, proposal, Plaid cache, briefing and CLI scope items, and its record lists only Phase 5 and 6 minors as still open (see the end of the Phase 6 log).
+
+**Not verified:** real Google and Plaid accounts, Plaid Link, and a real 5:30 AM run.
+
+This note is the status record; the step checkboxes below were never ticked. Full log, local and not in git: `.superpowers/sdd/2026-10-24-phase-3-briefing/progress.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Herald writes a real briefing into the vault at 5:30 AM every day from Gmail, Google Calendar, Plaid holdings, markets, gold and news, plus weekly and yearly reviews; the Calendar page syncs both ways; the Connectors section shows real accounts and their health.

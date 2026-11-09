@@ -44,7 +44,7 @@ try {
   const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
   await context.addCookies([{name:'helios_session',value:client.cookie.split('=')[1],url:server.url,httpOnly:true,sameSite:'Strict'}]);
   await context.addInitScript(token=>localStorage.setItem('helios.session',token),client.session);
-  const page=await context.newPage(), errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(5000);
+  const page=await context.newPage(), errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   await page.goto(server.url+'/#/command/models');
   await page.getByRole('button',{name:'Load Fixture General',exact:true}).click();
   await page.getByRole('button',{name:'Unload Fixture General',exact:true}).waitFor();

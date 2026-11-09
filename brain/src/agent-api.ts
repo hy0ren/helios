@@ -1,3 +1,4 @@
+import { WALLED } from './agents.ts';
 import { randomUUID } from 'node:crypto';
 import { resolve as resolvePath } from 'node:path';
 import type { Vault } from './vault.ts';
@@ -6,25 +7,26 @@ import type { Approval, createPolicy } from './policy.ts';
 import type { Approvals } from './approvals.ts';
 import type { AgentDef, AgentTool } from './agents.ts';
 import { validEvent } from './calendar.ts';
+import { MailError, outgoing } from './connectors/gmail.ts';
 
 export interface JobContext { jobId: string; agent: AgentDef; target: AgentTool }
 export const AGENT_TOOLS = ['approve', 'vault_read', 'vault_write', 'propose_event', 'draft_email', 'send_email', 'notify', 'ask_daniel', 'delegate'] as const;
 type Result = Record<string, unknown>;
 
 // Hermes runs on a local model but is sandboxed like a cloud agent (§7e): no local-only folders, ever.
-const CLOUD = new Set(['claude', 'codex', 'hermes']);
+const CLOUD = new Set(['claude', 'codex', ...WALLED]);
 const ACTION_OF: Record<string, Action> = { vault_read: 'read', vault_write: 'local.write', draft_email: 'draft', send_email: 'send', propose_event: 'calendar.write' };
 // §7d: outside its realm an agent stops and asks.
 const OUTSIDE = 'reading another agent\'s workspace or local-only vault folders needs you';
 // Files that would change how the next run behaves (its permissions, hooks, MCP servers, instructions) always ask.
-const CONFIG = /(^|\/)(\.claude(\/|$)|\.mcp\.json$|CLAUDE\.md$|AGENTS\.md$|\.git\/hooks(\/|$)|\.codex(\/|$)|opencode\.json$)/;
+const CONFIG = /(^|\/)(\.claude(\/|$)|\.mcp\.json$|CLAUDE\.md$|AGENTS\.md$|\.git\/hooks(\/|$)|\.codex(\/|$)|\.cursor(\/|$)|opencode\.json$)/;
 const safePath = (p: unknown): p is string => typeof p === 'string' && p.length <= 500 && /\.md$/i.test(p) && !p.startsWith('/') && !p.split(/[\\/]/).some(s => s === '..' || s === '');
 
-export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnType<typeof createPolicy>; approvals: Approvals; sendDraft?: (draft: Result) => Promise<void>;
+export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnType<typeof createPolicy>; approvals: Approvals; sendDraft?: (draftId: string, version: string) => Promise<void>;
   delegate?: (c: JobContext, a: unknown) => Promise<Result> }) {
   // The agent stops and asks (spec §7d), and waits: a CLI turn can't come back later for an answer.
-  async function ask(c: JobContext, action: Action, detail: string, why: string): Promise<Approval | Result> {
-    const r = await d.approvals.request({ agent: c.agent.id, action, detail, why, jobId: c.jobId });
+  async function ask(c: JobContext, action: Action, detail: string, why: string, rememberable = false): Promise<Approval | Result> {
+    const r = await d.approvals.request({ agent: c.agent.id, action, detail, why, jobId: c.jobId, rememberable });
     return typeof r === 'object' ? r.approval : { status: r === 'expired' ? 'expired' : 'denied', reason: r === 'expired' ? 'Daniel did not answer in time.' : 'Daniel said no.' };
   }
   const isApproval = (x: Approval | Result): x is Approval => (x as Approval).by === 'passkey';
@@ -32,7 +34,7 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
   // Policy decides; "ask" waits for Daniel. One approval covers both a realm check and the policy (same agent, action, detail).
   async function act<T>(c: JobContext, action: Action, detail: string, why: string, run: () => Promise<T>, approval?: Approval): Promise<Result> {
     if (!approval && d.policy.decision(c.agent, action) === 'ask') {
-      const got = await ask(c, action, detail, why);
+      const got = await ask(c, action, detail, why, true);
       if (!isApproval(got)) return got;
       approval = got;
     }
@@ -62,7 +64,7 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
       if ((CLOUD.has(c.target) || CLOUD.has(c.agent.tool)) && await d.vault.sensitivityFor(a.path) !== 'cloud') {
         // Logged by folder only: a note's name can be a person's.
         await d.log.append({ type: 'action', agent: c.agent.id, action: 'read', outcome: 'fail', tone: 'warn', title: `${c.agent.id} read: deny → denied (local-only)`, detail: `${a.path.split('/')[0]}/…` });
-        return { status: 'denied', reason: `Local-only notes are never sent to ${c.agent.tool === 'hermes' ? 'Hermes' : 'Claude or Codex'}.` };
+        return { status: 'denied', reason: `Local-only notes are never sent to ${WALLED.has(c.agent.tool) ? c.agent.tool === 'hermes' ? 'Hermes' : 'third-party agents' : 'Claude or Codex'}.` };
       }
       let approval: Approval | undefined;
       if (!inRealm(c, a.path)) { const r = await ask(c, 'read', a.path, `${c.agent.n} wants to read ${a.path}, outside its realm (${OUTSIDE})`); if (!isApproval(r)) return r; approval = r; }
@@ -71,9 +73,9 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     async vault_write(c, a) {
       if (!safePath(a?.path) || typeof a?.body !== 'string' || a.body.length > 200_000) return { status: 'error', reason: 'Give a vault-relative note path and a body' };
       // §7e: Hermes never touches local-only folders, reading or writing, whatever its realm or limits say.
-      if (c.agent.tool === 'hermes' && await d.vault.sensitivityFor(a.path) !== 'cloud') {
+      if (WALLED.has(c.agent.tool) && await d.vault.sensitivityFor(a.path) !== 'cloud') {
         await d.log.append({ type: 'action', agent: c.agent.id, action: 'local.write', outcome: 'fail', tone: 'warn', title: `${c.agent.id} local.write: deny → denied (local-only)`, detail: `${a.path.split('/')[0]}/…` });
-        return { status: 'denied', reason: 'Hermes never writes local-only notes.' };
+        return { status: 'denied', reason: `${c.agent.tool === 'hermes' ? 'Hermes' : 'Third-party agents'} never write local-only notes.` };
       }
       let approval: Approval | undefined;
       if (!inRealm(c, a.path)) { const r = await ask(c, 'local.write', a.path, `${c.agent.n} wants to write ${a.path}, outside its realm`); if (!isApproval(r)) return r; approval = r; }
@@ -102,12 +104,20 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     },
     async send_email(c, a) {
       if (typeof a?.draftId !== 'string' || !/^draft-[0-9a-f-]{36}$|^draft-[\w-]{1,40}$/.test(a.draftId)) return { status: 'error', reason: 'Give the draftId from draft_email' };
-      return act(c, 'send', a.draftId, `${c.agent.n} wants to send ${a.draftId}`, async () => {
-        const n = await d.vault.read(`Mail/Drafts/${a.draftId}.md`);
-        if (!d.sendDraft) throw new Error('Sending new email is not connected yet');
-        await d.sendDraft({ ...n.fm, body: n.body });
-        return { sent: a.draftId };
-      });
+      // A hard refusal (Recruiter) answers with the policy's own reason, before the draft is read.
+      if (d.policy.decision(c.agent, 'send') === 'deny') return act(c, 'send', a.draftId, '', async () => ({}));
+      if (!d.sendDraft) return { status: 'error', reason: 'Gmail isn\'t connected, so new email can\'t go out yet' };
+      const sendDraft = d.sendDraft;
+      let draft: ReturnType<typeof outgoing>;
+      try { draft = outgoing(await d.vault.read(`Mail/Drafts/${a.draftId}.md`)); }
+      catch { return { status: 'error', reason: 'That draft is missing, already sent, or not one address with a subject and a body' }; }
+      const detail = `Email to ${draft.to}: ${draft.subject}`.slice(0, 500);
+      const more = draft.body.length > 1000 ? ` … and ${draft.body.length - 1000} more characters, in Mail/Drafts/${a.draftId}.md` : '';
+      // §4: every outward action is a "Needs you" item, so a send asks each time, even with a saved limit.
+      const got = await ask(c, 'send', detail, `${c.agent.n} wants to email ${draft.to}. Subject: ${draft.subject}. Message: ${draft.body.slice(0, 1000)}${more}`);
+      if (!isApproval(got)) return got;
+      return act(c, 'send', detail, '', async () => { await sendDraft(a.draftId, draft.version); return { sent: a.draftId }; }, got)
+        .catch(e => ({ status: 'error', reason: e instanceof MailError ? e.message : 'Sending failed' }));
     },
     async notify(c, a) {
       if (typeof a?.title !== 'string') return { status: 'error', reason: 'Give a title' };

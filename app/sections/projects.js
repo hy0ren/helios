@@ -14,7 +14,8 @@
     const title = `<span class="pj-title" tabindex="0"${h.ai(p.name + '\n' + p.ctx, 'project')}><span class="pj-mark">${h.icon(p.icon)}</span>${esc(p.name)}</span>`;
     return h.pageHead(title, `<span class="pj-status">${h.pill(p.status[0], p.status[1])}</span>${esc(p.line)}`, actions || (
       h.button('View vault notes', { attrs: 'data-pj="vault"' }) +
-      h.button('Hand to Helios', { variant: 'ai', glyph: true, attrs: 'data-pj="hand"' })));
+      h.button('Hand to Helios', { variant: 'ai', glyph: true, attrs: 'data-pj="hand"' }) +
+      (H.live ? h.button('Edit project', { variant: 'ghost', attrs: `data-pj="edit" data-id="${esc(p.id)}"` }) + h.button('Delete project', { variant: 'ghost', attrs: `data-pj="delete" data-id="${esc(p.id)}"` }) : '')));
   }
 
   function readouts(list) {
@@ -341,7 +342,9 @@
       const b=e.target.closest('[data-pj]');
       if(!b || !el.contains(b)) return;
       const act=b.dataset.pj, value=b.dataset.value, title=b.dataset.title, s=st();
-      if(act==='portfolio-plan') ask('Help me choose the next concrete step across my current projects.');
+      if(act==='edit'){const p=P[b.dataset.id];if(!p)return;const f=H.dialogField;H.openDialog({title:'Edit project',fields:f('Name','name','','',p.name)+f('What it is','line','','',p.line)+f('Stage','stage','','',p.status[0])+f('Next step','next','','',p.next),submit:'Save',onSubmit(form){const v=k=>form.querySelector(`[name=${k}]`).value.trim();if(!v('name'))return 'Give the project a name.';const patch={name:v('name'),line:v('line'),next:v('next'),...(v('stage')?{stage:v('stage')}:{})};H.call('PATCH','/api/projects/'+encodeURIComponent(p.id),patch).then(()=>H.toast('Saved'),e=>H.toast(e.message));return true;}});}
+      else if(act==='delete'){const p=P[b.dataset.id];if(!p)return;H.openDialog({title:`Delete ${p.name}?`,text:'Its notes and files go with it. It moves to Trash in Command center, so you can still restore it.',fields:'',submit:'Delete project',onSubmit(){H.navigate('projects','p-overview');H.call('DELETE','/api/projects/'+encodeURIComponent(p.id)).then(()=>H.toast(`Deleted ${p.name}`),err=>H.toast(`Couldn't delete ${p.name}: ${err.message}`));return true;}});}
+      else if(act==='portfolio-plan') ask('Help me choose the next concrete step across my current projects.');
       else if(act==='direction' || act==='concept') {s[act]=s[act]===value?'':value;s.checks['p-clothing:'+(act==='direction'?0:1)]=!!s[act];refresh(b);}
       else if(['session','book'].includes(act)) {s[act]=Number(value); refresh(b);}
       else if(['game','content','package','platform'].includes(act)) {s[act==='package'?'photoPackage':act]=value; if(act==='platform') s.content=''; refresh(b);}

@@ -34,7 +34,7 @@ try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [];
-  page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000);
+  page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
@@ -51,6 +51,7 @@ try {
   const asking = main.locator('.jb-ask', { hasText: 'Scout asks to work outside its workspace' });
   await asking.waitFor();
   assert.match(await asking.textContent(), /Write \/etc\/hosts/);
+  assert.equal(await asking.locator('[data-remember]').count(), 0, 'work outside the workspace is never a standing permission');
   assert.equal(await main.locator('.page-sample').count(), 0, 'Jobs is live');
   await main.locator('tr', { hasText: 'check the hosts file' }).locator('.pill', { hasText: 'Needs you' }).waitFor();
 
@@ -61,6 +62,17 @@ try {
   await main.getByText('Nothing needs you right now.').waitFor();
   const run = await page.evaluate(() => Helios.data.list('runs').find(r => r.x === 'check the hosts file' || r.x === 'Done.' || /hosts/.test(r.x)));
   assert.ok(run && run.steps.length >= 3, 'the run keeps its steps for the Activity log');
+
+  // Allow from now on: a plain policy prompt becomes a saved limit, so the next write doesn't ask.
+  await page.evaluate(() => Helios.call('PATCH', '/api/agents/scout', { limits: { 'local.write': 'ask' } }));
+  await ask('ask Scout to save a note');
+  const saving = main.locator('.jb-ask', { hasText: 'wants to write Projects/scout-' });
+  await saving.locator('[data-remember]').check();
+  await saving.getByRole('button', { name: 'Approve' }).click();
+  await main.locator('tr', { hasText: 'save a note' }).locator('.pill', { hasText: 'Done' }).waitFor();
+  await ask('ask Scout to save a note again');
+  await main.locator('tr', { hasText: 'save a note again' }).locator('.pill', { hasText: 'Done' }).waitFor();
+  assert.equal(await main.locator('.jb-ask').count(), 0, 'the saved limit answers without asking');
 
   // Cancel: a running job moves to finished as Cancelled.
   await ask('ask Scout to wait around');

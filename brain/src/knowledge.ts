@@ -2,12 +2,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { lstat, realpath, stat, readFile, writeFile, mkdir, rename, unlink, open, link } from 'node:fs/promises';
+import { lstat, realpath, stat, statfs, readFile, writeFile, mkdir, rename, unlink, open, link } from 'node:fs/promises';
 import { dirname, resolve, relative, isAbsolute, sep, join } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { XMLParser, XMLValidator, XMLBuilder } from 'fast-xml-parser';
 import type { Vault } from './vault.ts';
+import catalog from '../../tools/knowledge/catalog.json' with { type: 'json' };
 
 export interface KnowledgeHit { lib: string; t: string; s: string; m: string; ref: string }
 export interface Library { id: string; name: string; kind: 'zim' | 'fts'; file: string; sizeGB: number | null; updated: string | null; book?: string }
@@ -21,7 +22,9 @@ const DEFAULTS: Library[] = [
   ['wikipedia', 'Wikipedia', 'zim', 'wikipedia.zim'], ['stackoverflow', 'Stack Overflow', 'zim', 'stackoverflow.zim'],
   ['wikimed', 'WikiMed', 'zim', 'wikimed.zim'], ['gutenberg', 'Project Gutenberg', 'zim', 'gutenberg.zim'],
   ['devdocs', 'DevDocs', 'zim', 'devdocs.zim'], ['papers', 'Research papers', 'fts', 'papers.db'], ['osm', 'OpenStreetMap places', 'fts', 'places.db'],
+  ...catalog.map(c => [c.id, c.name, 'zim', `${c.id}.zim`]),   // suggested: listed for download, not searched until installed
 ].map(([id, name, kind, file]) => ({ id, name, kind: kind as Library['kind'], file, sizeGB: null, updated: null }));
+const SUGGESTED = new Map(catalog.map(c => [c.id, c]));
 const xml = new XMLParser({ ignoreAttributes: false, processEntities: true, htmlEntities: true, parseTagValue: false });
 const orderedXML = new XMLParser({ preserveOrder: true, processEntities: true, htmlEntities: true, parseTagValue: false, trimValues: false });
 const array = <T>(v: T | T[] | undefined): T[] => v === undefined ? [] : Array.isArray(v) ? v : [v];
@@ -88,7 +91,7 @@ export class Knowledge {
   async registry() {
     return Promise.all(this.libraries.map(async l => {
       const s = await stat(await this.path(l.file)).catch(e => { if (e.code === 'ENOENT') return null; throw e; });
-      return { ...l, lib: l.id, t: l.name, s: s?.isFile() ? 'Installed offline library' : 'Library not installed', m: l.kind === 'zim' ? 'Kiwix archive' : 'Local full-text index', sizeGB: s?.isFile() ? s.size / 1e9 : null, status: s?.isFile() ? 'installed' : 'not installed' };
+      return { ...l, lib: l.id, t: l.name, s: s?.isFile() ? 'Installed offline library' : 'Library not installed', m: l.kind === 'zim' ? 'Kiwix archive' : 'Local full-text index', sizeGB: s?.isFile() ? s.size / 1e9 : null, ...(SUGGESTED.has(l.id) ? { suggested: true, group: SUGGESTED.get(l.id)!.group, why: SUGGESTED.get(l.id)!.why, downloadGB: SUGGESTED.get(l.id)!.sizeGB } : {}), status: s?.isFile() ? 'installed' : 'not installed' };
     }));
   }
   private async book(library: Library) {
@@ -129,7 +132,10 @@ export class Knowledge {
           const ref = articleRef(field('link')); if (ref) results.push({ lib: l.id, t: plain(field('title')), s: plain(field('description')), m: l.name, ref });
         }
         return { results: results.slice(0, limit) };
-      } catch { return { results: [] as KnowledgeHit[], offline: l.id }; }
+      } catch {
+        const notAdded = SUGGESTED.has(l.id) && !(await stat(await this.path(l.file)).catch(() => null));
+        return { results: [] as KnowledgeHit[], ...(notAdded ? {} : { offline: l.id }) };
+      }
     }));
     // Interleave libraries so one large corpus cannot hide every other source.
     const results: KnowledgeHit[] = [];
@@ -146,6 +152,10 @@ export class Knowledge {
   }
   private async replace(library: Library) {
     const file = await this.path(library.file); await mkdir(dirname(file), { recursive: true });
+    // Fail before a multi-gigabyte download, not after it.
+    if (library.kind === 'zim' && !this.options.command) await promisify(execFile)('kiwix-manage', ['--version']).catch(e => { if (e.code === 'ENOENT') throw Object.assign(new Error('install'), { say: 'The Kiwix tools aren’t installed yet, so Helios can’t add libraries. See docs/phase-2-setup.md' }); });
+    const need = SUGGESTED.get(library.id)?.sizeGB;
+    if (need) { const { bavail, bsize } = await statfs(dirname(file)), free = bavail * bsize / 1e9; if (free < need * 1.1 + 2) throw Object.assign(new Error('disk'), { say: `${library.name} needs about ${need} GB and this Mac has ${free.toFixed(1)} GB free` }); }
     const staged = file + '.part-' + randomUUID(); const libraryXML = await this.path('library.xml'); const stagedXML = libraryXML + '.part-' + randomUUID();
     const command = this.options.command ?? (async (exe: string, args: string[]) => { await promisify(execFile)(exe, args, { env: { ...process.env, HELIOS_KNOWLEDGE_DIR: this.root }, maxBuffer: 1024 * 1024 }); });
     const publish = this.options.publish ?? rename;

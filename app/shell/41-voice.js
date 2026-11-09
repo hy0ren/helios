@@ -3,16 +3,16 @@
   const H = Helios;
   let generation = 0, stream, recorder, context, input, meter, playbackMeter, timer, abort, sources = [], tail = 0, ended = false;
   let lastSpeech = 0, speechSince = 0, started = 0, chunks = [], message = '', holding = false;
-  let turn, pointer, studioState = 'standing-by', studioText = '', studioReviewed = false, micLevel = 0, heardNothing = false;
+  let turn, pointer, micLevel = 0, heardNothing = false;
   const approvalPhrase = /^(helios,?\s*)?(approve|yes,? do it|send it)\b/i;
   const selector = '.ov-mic, #hp-mic, [data-cx="mic"]';
   const bound = new WeakMap();
-  const V = H.voice = { state: 'standing-by', start, stop, finish, read, paint, studio,
+  const V = H.voice = { state: 'standing-by', start, stop, finish, read, paint,
     bind(button, makeTurn) { bound.set(button, makeTurn); },
-    displayState: () => V.state === 'standing-by' ? studioState : V.state,
+    displayState: () => V.state,
     micLevel: () => micLevel };
   function paint() {
-    const value = V.displayState(), caption = V.state === 'standing-by' ? studioText || message : message;
+    const value = V.displayState(), caption = message;
     const labels = { listening: 'Listening…', thinking: 'Working on it…', speaking: 'Helios', 'standing-by': 'Click or hold Ctrl to talk to Helios.' };
     document.querySelectorAll(selector).forEach(b => {
       b.setAttribute('aria-pressed', String(V.state === 'listening'));
@@ -23,27 +23,11 @@
       n.textContent = value === 'blocked' ? caption : V.state === 'listening' ? 'Release or click again to send' : 'Click or hold Ctrl to talk to Helios';
     });
   }
-  function studio(data) {
-    if (!['standing-by', 'listening', 'thinking', 'speaking'].includes(data?.state)) return;
-    studioState = data.state; studioText = typeof data.text === 'string' ? data.text : '';
-    if (studioState === 'standing-by' || studioState === 'listening') studioReviewed = false;
-    if (V.state !== 'standing-by') return;
-    showStudio();
-    if (studioState === 'thinking' && !studioReviewed && window.heliosDesktop && approvalPhrase.test(studioText)) {
-      studioReviewed = true;
-      H.reviewSpokenApproval?.();
-    }
-  }
-  function showStudio() {
-    H.orb.listen(studioState === 'listening');
-    if (studioState === 'speaking') H.orb.talk(300);
-    else H.orb.stop();
-    paint();
-  }
   function state(value, text) {
     V.state = value; message = text || '';
-    if (value === 'standing-by') showStudio();
-    else { H.orb.listen(value === 'listening'); paint(); }
+    H.orb.listen(value === 'listening');
+    if (value === 'standing-by') H.orb.stop();
+    paint();
     H.emit('voice', { state: value, message });
   }
   function release() {
@@ -152,16 +136,6 @@
   }
   function complete(token) { if (token === generation && ended && !sources.length) { release(); H.orb.envelope?.(null); state('standing-by', heardNothing ? 'I didn’t catch that. Try again.' : ''); } }
   async function read(noteId) { stop(); const token = generation; heardNothing = false; context = context || new AudioContext(); await context.resume(); if (token !== generation) return; state('thinking'); return consume('/api/voice/read', JSON.stringify({ noteId }), 'application/json', token); }
-  /* the Overview's wake-word button and its annotation follow the brain's saved setting */
-  function wake(on) {
-    document.querySelectorAll('[data-voice-wake]').forEach(b => { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Wake word on' : 'Wake word off'; });
-    document.querySelectorAll('.ov-wake').forEach(n => { n.textContent = on ? 'On' : 'Off'; });
-  }
-  V.syncWake = async () => { try { const r = await fetch('/api/voice/settings', { credentials: 'same-origin', headers: H.auth.headers() }); if (r.ok) wake(!!(await r.json()).wakeWord); } catch (_) {} };
-  document.addEventListener('click', async e => {
-    const button = e.target.closest('[data-voice-wake]'); if (!button) return;
-    try { const on = button.getAttribute('aria-pressed') !== 'true'; const r = await fetch('/api/voice/settings', { method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers()), body: JSON.stringify({ wakeWord: on }) }); if (!r.ok) throw new Error('Couldn’t save wake word'); wake(!!(await r.json()).wakeWord); } catch (error) { H.toast(error.message); }
-  });
   document.addEventListener('click', e => { if (e.target.closest('[data-action="signout"], [data-act="signout"]')) stop(); });
   document.addEventListener('pointerdown', e => {
     const button = e.target.closest(selector);

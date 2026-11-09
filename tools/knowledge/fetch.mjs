@@ -6,6 +6,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import catalog from './catalog.json' with { type: 'json' };
 const here = dirname(fileURLToPath(import.meta.url));
 const families = {
   wikipedia: ['wikipedia', /^wikipedia_en_all_maxi_\d{4}-\d{2}\.zim$/],
@@ -14,6 +15,7 @@ const families = {
   gutenberg: ['gutenberg', /^gutenberg_en_all_\d{4}-\d{2}\.zim$/],
   devdocs: ['devdocs', /^devdocs_en_[a-z0-9_.+-]+_\d{4}-\d{2}\.zim$/],
 };
+for (const c of catalog) families[c.id] = [c.dir, new RegExp(`^${c.stem.replaceAll('.', '\\.')}_\\d{4}-\\d{2}\\.zim$`)];
 const args = process.argv.slice(2); const id = args.shift(); let output; let yes = false;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--yes') yes = true;

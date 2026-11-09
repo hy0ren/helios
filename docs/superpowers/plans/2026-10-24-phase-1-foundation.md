@@ -1,5 +1,20 @@
 # Phase 1: Foundation Implementation Plan
 
+## As built (checked Nov 9, 2026)
+
+**Status: built.** Running `ops/install.sh` and registering the first passkey are Daniel's steps.
+
+Changed from this plan:
+- **Desktop sign-in (Oct 26):** the Electron app reaches the brain through an owner-only Unix socket and a `helios://` scheme, because unsigned Electron can't use passkeys. Browsers and the phone keep passkeys over TCP.
+- **Touch ID removed (Nov 2):** desktop approvals and Add phone use a native dialog owned by Electron's main process, marked `x-helios-approver: desktop`. Every "Touch ID" step below is out of date.
+- **All API reads need a session,** not only POSTs. A second token in `X-Helios-Session` backs the cookie, because cookies aren't isolated by port.
+- `Vault.resolve` is async. A note's effective sensitivity is the strictest of its own level and its folder's.
+- An index rebuild drops anything not backed by the vault or log, so durable data must live there.
+- Agents run as separate macOS users (see Phase 5), not as Daniel.
+- UI tests sign in with a virtual WebAuthn authenticator. The brain has no test bypass.
+
+This note is the status record; the step checkboxes below were never ticked. Full log, local and not in git: `.superpowers/sdd/2026-10-24-phase-1-foundation/progress.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A brain service on the Studio that owns the vault, the event log and the permission engine, serving the ported prototype UI to an Electron window, signed in with a passkey.

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { Vault } from '../vault.ts';
 
-export interface VoiceSettings { voice: string; speed: number; wakeWord: boolean; wakeThreshold: number }
+export interface VoiceSettings { voice: string; speed: number }
 export interface SpeechOptions { signal?: AbortSignal }
 export interface Speech {
   stt(audio: Buffer, mime: string, options?: SpeechOptions): Promise<string>;
@@ -10,7 +10,7 @@ export interface Speech {
   saveSettings(patch: Partial<VoiceSettings>): Promise<VoiceSettings>;
 }
 export interface SpeechConfig { vault: Vault; sttUrl?: string; ttsUrl?: string; ffmpegPath?: string; timeoutMs?: number }
-export const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({ voice: 'af_heart', speed: 1, wakeWord: false, wakeThreshold: 0.5 });
+export const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({ voice: 'af_heart', speed: 1 });
 export const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const MAX_WAV_BYTES = 24 * 1024 * 1024;
 const MAX_TEXT = 8000;
@@ -56,19 +56,15 @@ export function createSpeech(config: SpeechConfig): Speech {
     return {
       voice: typeof fm.voice === 'string' && /^[abefhijpz][fm]_[a-z0-9_]{1,48}$/.test(fm.voice) ? fm.voice : DEFAULT_VOICE_SETTINGS.voice,
       speed: typeof fm.speed === 'number' && Number.isFinite(fm.speed) && fm.speed >= 0.5 && fm.speed <= 2 ? fm.speed : 1,
-      wakeWord: fm.wakeWord === true,
-      wakeThreshold: typeof fm.wakeThreshold === 'number' && Number.isFinite(fm.wakeThreshold) && fm.wakeThreshold > 0 && fm.wakeThreshold <= 1 ? fm.wakeThreshold : 0.5,
     };
   }
   return {
     settings,
     async saveSettings(patch) {
       const keys = Object.keys(patch);
-      if (keys.some(key => !['voice', 'speed', 'wakeWord', 'wakeThreshold'].includes(key)) ||
+      if (keys.some(key => !['voice', 'speed'].includes(key)) ||
           (patch.voice !== undefined && (typeof patch.voice !== 'string' || !/^[abefhijpz][fm]_[a-z0-9_]{1,48}$/.test(patch.voice))) ||
-          (patch.speed !== undefined && (typeof patch.speed !== 'number' || !Number.isFinite(patch.speed) || patch.speed < 0.5 || patch.speed > 2)) ||
-          (patch.wakeWord !== undefined && typeof patch.wakeWord !== 'boolean') ||
-          (patch.wakeThreshold !== undefined && (typeof patch.wakeThreshold !== 'number' || !Number.isFinite(patch.wakeThreshold) || patch.wakeThreshold <= 0 || patch.wakeThreshold > 1))) throw new Error('Invalid voice settings');
+          (patch.speed !== undefined && (typeof patch.speed !== 'number' || !Number.isFinite(patch.speed) || patch.speed < 0.5 || patch.speed > 2))) throw new Error('Invalid voice settings');
       const update = saving.then(async () => {
         const previous = await readSettings();
         const next = { ...values(previous?.fm), ...patch };

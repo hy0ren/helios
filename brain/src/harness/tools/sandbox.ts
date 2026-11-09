@@ -6,7 +6,12 @@ import { protectionPolicy } from '../protected.ts';
 import type { ProtectionPolicy } from '../protected.ts';
 const exec = promisify(execFile), quote = (path: string) => JSON.stringify(path);
 export interface Runtime { node: string; paths: string[] }
-export async function runtimePaths(): Promise<Runtime> {
+let resolvedRuntime: Promise<Runtime> | undefined;
+// ponytail: resolved once per process (it runs ~60 otool calls); a brew upgrade of Node's libraries needs a brain restart.
+export function runtimePaths(): Promise<Runtime> {
+ return resolvedRuntime ??= findRuntime().catch(error => { resolvedRuntime = undefined; throw error; });
+}
+async function findRuntime(): Promise<Runtime> {
  const node = await realpath(process.execPath);
  if (!node.includes('/node@24/') && !node.startsWith('/usr/')) throw new Error('Unsupported Node runtime: use Node 24');
  const found = new Set<string>(), aliases = new Set<string>(), queue = [node];

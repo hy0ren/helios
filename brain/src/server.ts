@@ -1,6 +1,5 @@
 import { MAX_AUDIO_BYTES, type Speech } from './voice/speech.ts';
 import type { VoiceTurn } from './voice/turn.ts';
-import { MAX_STUDIO_AUDIO_BYTES, type Studio, type StudioState } from './voice/studio.ts';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { chmod, lstat, readFile, realpath, stat, unlink } from 'node:fs/promises';
@@ -18,6 +17,12 @@ import type { Caps } from './caps.ts';
 import type { Index } from './index-db.ts';
 import type { createPolicy } from './policy.ts';
 import { createHealth, realProbe, type Probe } from './health.ts';
+import { syncNote } from './watch.ts';
+import { addPage, createNote, createSpace, noteRecord, patchNote, patchSpace, renamePage, restoreItem, trashNote, trashPage, trashSpace } from './spaces.ts';
+import { emptyTrash, listTrash, moveToTrash, purgeFromTrash } from './trash.ts';
+import { createUsage } from './usage.ts';
+import { FOLDERS } from './vault.ts';
+import { trashPerson } from './people.ts';
 import { createAuth, HttpError, type Auth } from './auth.ts';
 import { harnessHttp } from './harness/http.ts';
 import { CalendarError, type Gcal } from './connectors/gcal.ts';
@@ -27,7 +32,7 @@ import type { ConnectorRegistry } from './connectors/base.ts';
 import { MailError, type Gmail } from './connectors/gmail.ts';
 import { OAuthError, type GoogleOAuth } from './google/oauth.ts';
 import { peopleNotes, personRecord, addPerson, CIRCLES, validBday, validSince } from './people.ts';
-import { agentRecord, type Agents } from './agents.ts';
+import { agentRecord, modelOptions, type Agents } from './agents.ts';
 import { setBasis } from './finance.ts';
 import type { Runner } from './jobs/runner.ts';
 import type { Approvals } from './approvals.ts';
@@ -48,7 +53,6 @@ export interface Deps {
   speech?: Speech;
   voice?: VoiceTurn;
   codeDir?: string;
-  studio?: Studio;
   harness?: Harness;
   gcal?: Gcal;
   plaid?: { linkToken(): Promise<string>; exchange(publicToken: unknown): Promise<{ itemId: string }>; transactions(): object[] };
@@ -62,7 +66,7 @@ export interface Deps {
   finance?: { view(): Promise<object> };
   wellness?: { view(): Promise<object>; check(body: unknown): Promise<object | 'invalid'>; mood(body: unknown): Promise<object | 'invalid'> };
   strava?: OAuthFlow; etsy?: OAuthFlow;
-  projects?: { create(body: unknown): Promise<{ project: object } | { error: string; status: number }>; patch(id: string, body: unknown): Promise<object | null | 'invalid'> };
+  projects?: { create(body: unknown): Promise<{ project: object } | { error: string; status: number }>; patch(id: string, body: unknown): Promise<object | null | 'invalid' | 'taken'>; trash(id: string): Promise<string[] | null> };
   ingestAuth?: IngestAuth;
   ingest?: Partial<Record<string, (body: unknown) => Promise<object>>>;
   professional?: { view(): Promise<object>; importLinkedIn(zip: Buffer): Promise<object> };
@@ -134,17 +138,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const root = resolve(deps.appDir);
   const realRoot = await realpath(root);
   const auth = await createAuth(config, deps.now, deps.setupCode);
-  const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}) }) : undefined;
-
-  function broadcastVoice(state: StudioState, text: string) {
-    const event = `event: voice\ndata: ${JSON.stringify({ state, text })}\n\n`;
-    for (const [client, req] of clients) {
-      if (req && !auth.sessionActive(req)) {
-        clients.delete(client);
-        client.end();
-      } else client.write(event);
-    }
-  }
+  const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.gmail ? { sendDraft: deps.gmail.sendDraft } : {}), ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}) }) : undefined;
 
   async function serveStatic(path: string, res: ServerResponse) {
     let file: string, data: Buffer;
@@ -184,6 +178,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   }
 
   // Single dispatch point for /api/* (behind the session guard below).
+  const usage = createUsage();
+  const touched = (paths: string[]) => Promise.all([...new Set(paths)].map(p => syncNote(deps.vault, index, p)));
   async function api(path: string, req: IncomingMessage, res: ServerResponse, local = false) {
     if (path === '/api/google/connect') {
       res.setHeader('cache-control', 'no-store');
@@ -217,6 +213,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     }
     const personId = /^\/api\/people\/([A-Za-z0-9-]{1,80})$/.exec(path)?.[1];
     if (personId) {
+      if (req.method === 'DELETE') {
+        const queue = deps.peopleQueue ?? (fn => fn());
+        const paths = await queue(() => trashPerson(deps.vault, personId));
+        if (!paths) return json(res, 404, { error: 'Unknown person' });
+        await touched(paths);
+        return json(res, 200, { ok: true });
+      }
       if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
       const patch = personPatch(await body(req, 256 * 1024));
       if (!patch) return json(res, 400, { error: 'Only circle, cadence, bring, log, romantic, relation, since and birthday can change' });
@@ -379,29 +382,130 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     }
     const projectId = /^\/api\/projects\/(p-[a-z0-9-]{1,80})$/.exec(path)?.[1];
     if (projectId) {
+      if (req.method === 'DELETE') {
+        if (!deps.projects) return json(res, 503, { error: 'Projects unavailable' });
+        const paths = await deps.projects.trash(projectId);
+        if (!paths) return json(res, 404, { error: 'Unknown project' });
+        index.remove('projects', projectId);
+        await touched(paths);
+        return json(res, 200, { ok: true });
+      }
       if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.projects) return json(res, 503, { error: 'Projects unavailable' });
       const r = await deps.projects.patch(projectId, await body(req, 64 * 1024));
-      if (r === 'invalid') return json(res, 400, { error: 'Only steps, stage, next, status and line can change' });
+      if (r === 'invalid') return json(res, 400, { error: 'Only name, steps, stage, next, status and line can change' });
+      if (r === 'taken') return json(res, 409, { error: 'You already have a project with that name' });
       if (!r) return json(res, 404, { error: 'Unknown project' });
       index.upsert('projects', r as never);
       return json(res, 200, r);
     }
+    // Sections, pillars and their notes; every change lands in the vault, then those files in the index.
+    const finish = async <T>(r: { result: T; paths: string[] } | { error: string; status: number }, ok = 200) => {
+      if ('error' in r) return json(res, r.status, { error: r.error });
+      await touched(r.paths);
+      return json(res, ok, r.result ?? { ok: true });
+    };
+    if (path === '/api/spaces' && req.method === 'POST') return finish(await createSpace(deps.vault, await body(req, 16 * 1024)), 201);
+    const spaceRoute = /^\/api\/spaces\/(u-[a-z0-9-]{1,80})(?:\/pages(?:\/([a-z0-9-]{1,60}))?)?$/.exec(path);
+    if (spaceRoute) {
+      const [, id, page] = spaceRoute, pages = path.includes('/pages');
+      if (!pages && req.method === 'PATCH') return finish(await patchSpace(deps.vault, id, await body(req, 16 * 1024)));
+      if (!pages && req.method === 'DELETE') return finish(await trashSpace(deps.vault, id));
+      if (pages && !page && req.method === 'POST') return finish(await addPage(deps.vault, id, await body(req, 16 * 1024)), 201);
+      if (page && req.method === 'PATCH') return finish(await renamePage(deps.vault, id, page, await body(req, 16 * 1024)));
+      if (page && req.method === 'DELETE') return finish(await trashPage(deps.vault, id, page));
+      return json(res, 405, { error: 'Method not allowed' });
+    }
+    if (path === '/api/notes' && req.method === 'POST') {
+      const r = await createNote(deps.vault, await body(req, 2 * 1024 * 1024));
+      if ('error' in r) return json(res, r.status, { error: r.error });
+      await touched([r.path]);
+      return json(res, 201, noteRecord(r));
+    }
+    const noteId = /^\/api\/notes\/(note-[0-9a-f-]{36})$/.exec(path)?.[1];
+    if (noteId) {
+      if (req.method === 'DELETE') return finish(await trashNote(deps.vault, noteId));
+      if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
+      const r = await patchNote(deps.vault, noteId, await body(req, 2 * 1024 * 1024));
+      return finish('error' in r ? r : { result: noteRecord(r.result), paths: r.paths });
+    }
+    if (path === '/api/trash') {
+      if (req.method === 'GET') return json(res, 200, await listTrash(deps.vault));
+      if (req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
+      await emptyTrash(deps.vault);
+      return json(res, 200, { ok: true });
+    }
+    const trashed = /^\/api\/trash\/([A-Za-z0-9_-]{1,800})(\/restore)?$/.exec(path);
+    if (trashed) {
+      if (trashed[2] && req.method === 'POST') {
+        const r = await restoreItem(deps.vault, trashed[1]);
+        if ('error' in r) return json(res, r.status, { error: r.error });
+        await touched(r.paths); await deps.agents?.load();
+        return json(res, 200, { ok: true });
+      }
+      if (trashed[2] || req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
+      return await purgeFromTrash(deps.vault, trashed[1]) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'That’s no longer in the trash' });
+    }
     if (path === '/api/city' && req.method === 'GET') return deps.city ? json(res, 200, await deps.city.view()) : json(res, 503, { error: 'Agent city unavailable' });
+    if (path === '/api/usage') return req.method === 'GET' ? json(res, 200, await usage.get(new URL(req.url!, 'http://x').searchParams.has('fresh'))) : json(res, 405, { error: 'Method not allowed' });
+    if (path === '/api/settings/privacy' && req.method === 'GET') {
+      const over = (await deps.vault.read('System/Sensitivity.md').catch(() => null))?.fm.folders;
+      return json(res, 200, { folders: { ...FOLDERS, ...(over && typeof over === 'object' ? over : {}) } });
+    }
+    const chatRoute = /^\/api\/chats\/(chat-[0-9a-z-]{1,60})$/.exec(path)?.[1];
+    if (chatRoute && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      const note = (await deps.vault.list('Chats')).find(n => n.fm.id === chatRoute);
+      if (!note) return json(res, 404, { error: 'That chat is gone' });
+      if (req.method === 'DELETE') { await touched(await moveToTrash(deps.vault, note.path, String(note.fm.title ?? 'Chat'))); send('chats'); return json(res, 200, { ok: true }); }
+      const title = (await body(req, 4096) as any)?.title;
+      if (typeof title !== 'string' || !title.trim() || title.length > 120) return json(res, 400, { error: 'Give the chat a name' });
+      await touched([(await deps.vault.write(note.path, { ...note.fm, title: title.trim() } as never, note.body)).path]); send('chats');
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/city/buildings' && req.method === 'POST') {
+      if (!deps.city) return json(res, 503, { error: 'Agent city unavailable' });
+      const r = await deps.city.addBuilding(await body(req, 16 * 1024));
+      if ('error' in r) return json(res, r.status, { error: r.error });
+      send('agents'); return json(res, 201, r);
+    }
+    const buildingId = /^\/api\/city\/buildings\/(b-[a-z0-9-]{1,60})$/.exec(path)?.[1];
+    if (buildingId && req.method === 'DELETE') {
+      if (!deps.city) return json(res, 503, { error: 'Agent city unavailable' });
+      const r = await deps.city.removeBuilding(buildingId);
+      if ('error' in r) return json(res, r.status, { error: r.error });
+      send('agents'); return json(res, 200, r);
+    }
+    if (path === '/api/city/links' && req.method === 'GET') return deps.city ? json(res, 200, await deps.city.links()) : json(res, 503, { error: 'Agent city unavailable' });
+    if (path === '/api/city' && req.method === 'POST') {
+      if (!deps.city) return json(res, 503, { error: 'Agent city unavailable' });
+      const r = await deps.city.layout(await body(req, 256 * 1024));
+      if ('error' in r) return json(res, r.status, { error: r.error });
+      for (const id of r.moved) { const note = await deps.vault.read(`Agents/${id}.md`); index.upsert('agents', agentRecord(note), note); }
+      send('agents');
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/agent-models') return req.method === 'GET' ? json(res, 200, await modelOptions()) : json(res, 405, { error: 'Method not allowed' });
     if (path === '/api/agents' && req.method === 'POST') {
       if (!deps.city) return json(res, 503, { error: 'Agent city unavailable' });
       const r = await deps.city.create(await body(req, 16 * 1024));
       if ('error' in r) return json(res, r.status, { error: r.error });
       const note = await deps.vault.read(`Agents/${r.agent.id}.md`);
-      index.upsert('agents', agentRecord(note), note);
+      index.upsert('agents', agentRecord(note), note); send('agents');
       return json(res, 201, agentRecord(note));
     }
     const agentId = /^\/api\/agents\/([a-z0-9-]{1,40})$/.exec(path)?.[1];
     if (agentId) {
-      if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
+      if (req.method !== 'PATCH' && req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.agents) return json(res, 503, { error: 'Agents unavailable' });
+      if (req.method === 'DELETE') {
+        const r = await deps.agents.remove(agentId);
+        if (!r) return json(res, 404, { error: 'Unknown agent' });
+        await touched(r); send('agents');
+        return json(res, 200, { ok: true });
+      }
       const def = await deps.agents.patch(agentId, await body(req, 64 * 1024));
-      if (def === 'invalid') return json(res, 400, { error: 'Only paused, limits, realm, cadence and brief can change' });
+      if (def === 'invalid') return json(res, 400, { error: 'Only paused, limits, realm, cadence, brief, model and effort can change' });
+      if (def === 'model') return json(res, 400, { error: 'This agent’s tool doesn’t take that model or thinking level' });
       if (def === 'local-folder') return json(res, 400, { error: 'Hermes can’t have local-only folders' });
       if (def === 'workspace') return json(res, 400, { error: 'A workspace is its own folder inside /Users/Shared/Helios/Workspaces, apart from every other agent’s' });
       if (!def) return json(res, 404, { error: 'Unknown agent' });
@@ -453,7 +557,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!deps.knowledge) return json(res, 503, { error: 'Knowledge unavailable' });
       if (!(await deps.knowledge.registry()).some(l => l.id === knowledgeUpdate[1])) return json(res, 404, { error: 'Unknown library' });
       try { await deps.knowledge.update(knowledgeUpdate[1]); send('knowledge'); return json(res, 200, await deps.knowledge.registry()); }
-      catch { return json(res, 409, { error: 'Library update failed' }); }
+      catch (e) { return json(res, 409, { error: (e as { say?: string }).say ?? 'Library update failed' }); }
     }
     if (path === '/api/voice/settings') {
       if (!deps.speech) return json(res, 503, { error: 'Speech unavailable' });
@@ -676,33 +780,10 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         try { return json(res, 200, await fn(input)); }
         catch (e) { return json(res, 400, { error: /^Not a /.test((e as Error).message) ? (e as Error).message : 'Couldn’t read that payload' }); }
       }
-      // The Studio microphone listener carries its own Keychain token: it opens these two routes and nothing else,
-      // and no session or cookie ever opens them. Never over the socket; a browser Origin is refused.
-      if (path === '/api/voice/studio' || path === '/api/voice/listener-state') {
-        if (local || !deps.studio) return json(res, 404, { error: 'Not found' });
-        if (!await deps.studio.authorized(req)) return json(res, 401, { error: 'A valid listener token is required' });
-        if (req.headers.host !== `127.0.0.1:${req.socket.localPort}` || req.headers['tailscale-user-login'] !== undefined) return json(res, 403, { error: 'Studio listener requires loopback' });
-        if (req.headers.origin !== undefined) return json(res, 403, { error: 'Bad origin' });
-        if (path === '/api/voice/listener-state') return req.method === 'GET' ? json(res, 200, await deps.studio.state()) : json(res, 405, { error: 'Method not allowed' });
-        if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-        if (!/^audio\/(wav|x-wav)$/i.test(String(req.headers['content-type'] ?? ''))) return json(res, 415, { error: 'Unsupported audio type' });
-        if ((await deps.studio.state()).state === 'paused') return json(res, 409, { error: 'Wake word is paused' });
-        let size = 0; const chunks: Buffer[] = [];
-        for await (const chunk of req.iterator({ destroyOnReturn: false })) { size += chunk.length; if (size > MAX_STUDIO_AUDIO_BYTES) { req.resume(); return json(res, 413, { error: 'Audio too large' }); } chunks.push(chunk); }
-        const controller = new AbortController(), abort = () => { if (!res.writableFinished) controller.abort(); };
-        res.on('close', abort);
-        if (res.destroyed) abort();
-        try {
-          const result = await deps.studio.turn(Buffer.concat(chunks), broadcastVoice, controller.signal);
-          if (result === 'busy') return json(res, 409, { error: 'A studio turn is already running' });
-          if (result === 'paused') return json(res, 409, { error: 'Wake word is paused' });
-          return json(res, 'error' in result ? 502 : 200, result);
-        } finally { res.removeListener('close', abort); }
-      }
       // An ingest token is not a session: anywhere else it is refused outright, before Origin or session checks.
       if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens its own route' });
-      // PATCH and DELETE exist only for Daniel's calendar, People, agent, cost-basis and model-choice edits, ingest-token revokes, under the same Origin check as POST.
-      if ((req.method === 'POST' || (/^\/api\/events\//.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/(people|agents|holdings|projects)\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
+      // PATCH and DELETE exist only for Daniel's calendar, project, People, agent, cost-basis and model-choice edits, ingest-token revokes, under the same Origin check as POST.
+      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|city|chats)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
       if (path.startsWith('/kiwix/')) {
         if (!local) await auth.requireSession(req, false);

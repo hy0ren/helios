@@ -203,6 +203,15 @@
       return `<div class="stat${tone ? ' ' + tone : ''}"><div class="stat-value">${value}</div>${label ? `<div class="stat-label">${label}</div>` : ''}${sub ? `<div class="stat-sub">${sub}</div>` : ''}</div>`;
     },
     /* empty state: one line of direction plus the action that fixes it */
+    /* Placeholder lines while data is on its way; hidden from screen readers, which get the page's status instead. */
+    skeletonRows(n = 4) {
+      return `<div class="sk-rows" aria-hidden="true">` + Array.from({ length: n }, (_, i) => `<div class="sk-row"><span class="sk" style="width:${[46, 62, 38, 54][i % 4]}%"></span><span class="sk sk-thin" style="width:${[72, 58, 66, 80][i % 4]}%"></span></div>`).join('') + `</div>`;
+    },
+    skeleton(title, actionsHtml) {
+      return h.pageHead(title, '', actionsHtml) + `<div class="sk-page" role="status" aria-busy="true"><span class="sr-only">Loading ${title}</span>` +
+        `<div class="sk-cards" aria-hidden="true">${'<div class="sk-card"><span class="sk sk-thin" style="width:44%"></span><span class="sk sk-big"></span></div>'.repeat(3)}</div>` +
+        h.panel('', '', h.skeletonRows(5), { status: 'none' }) + `</div>`;
+    },
     empty(text, actionHtml) {
       return `<div class="empty"><p>${text}</p>${actionHtml ? `<div class="acts">${actionHtml}</div>` : ''}</div>`;
     },
@@ -257,7 +266,10 @@
       { id: 'models', label: 'Local models', icon: 'cpu' },
       { id: 'knowledge', label: 'Offline knowledge', icon: 'book' },
       { id: 'inbox', label: 'Notifications', icon: 'bell' },
-      { id: 'log', label: 'Activity log', icon: 'history' }
+      { id: 'log', label: 'Activity log', icon: 'history' },
+      { id: 'trash', label: 'Trash', icon: 'trash' },
+      { id: 'usage', label: 'Usage', icon: 'chart' },
+      { id: 'settings', label: 'Settings', icon: 'settings' }
     ] },
     /* cls: chat transcripts reuse Command center's styles */
     { id: 'chats', label: 'Chats', icon: 'message', def: 'chat-print', cls: 'sec-command', tree: [
@@ -442,6 +454,8 @@
     const sec = section(H.current.section);
     if (!sec) return;
     const page = H.current.page;
+    const booting = H.live && H.booting, skKey = sec.id + '/' + page;
+    if (booting && $('#main-scroll').dataset.sk === skKey) return;   /* each collection that lands re-renders: leave the shimmer running */
     const ci = page.indexOf(':');
     const root = ci < 0 ? page : page.slice(0, ci), sub = ci < 0 ? '' : page.slice(ci + 1);
     const hit = findNode(sec, page);
@@ -449,7 +463,7 @@
       sectionLabel: sec.label, node: hit ? hit.node : null, parent: hit ? hit.parent : null, label: labelFor(sec, page, hit) };
 
     if (cleanup) { try { cleanup(); } catch (e) { record('View cleanup failed: ' + (e.stack || e.message)); } cleanup = null; }
-    const view = H.viewFor(sec.id, page);
+    const view = booting ? { live: true, render: (c) => h.skeleton(c.label) } : H.viewFor(sec.id, page);
     let html;
     try { html = view.render(ctx); }
     catch (e) { record(`View ${sec.id}/${page} failed: ${e.stack || e.message}`); html = errorView(ctx, e); }
@@ -471,6 +485,7 @@
     }
     scroller.getAnimations({ subtree: true }).forEach(a => a.cancel());
     scroller.replaceChildren(el);
+    scroller.dataset.sk = booting ? skKey : '';
     scroller.scrollTop = keep;
 
     if (view.mount) {
@@ -763,7 +778,7 @@
   }
   const val = (form, name) => (form.querySelector(`[name="${name}"]`) || {}).value || '';
   const picked = (d, group) => { const b = d.querySelector(`[data-pick="${group}"][aria-pressed="true"]`); return b ? b.dataset.value : ''; };
-  const field = (label, name, ph, hint) => `<label class="field"><span>${label}</span><input class="input" name="${name}" autocomplete="off" placeholder="${esc(ph)}">${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
+  const field = (label, name, ph, hint, value) => `<label class="field"><span>${label}</span><input class="input" name="${name}" autocomplete="off" placeholder="${esc(ph)}"${value ? ` value="${esc(value)}"` : ''}>${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
   function uniqueId(sec, base) {
     const ids = new Set(); eachPage(sec, n => ids.add(n.id));
     let id = base, i = 2;
@@ -787,14 +802,15 @@
       fields: field('Name', 'name', 'Travel, Reading, Car') +
         `<div class="field"><span class="field-label" id="dlg-ic-l">Icon</span><div class="icon-grid" role="group" aria-labelledby="dlg-ic-l">` +
         NEW_ICONS.map((n, i) => `<button type="button" data-pick="icon" data-value="${n}" aria-pressed="${i === 0}" aria-label="${n}">${icon(n)}</button>`).join('') +
-        `<button type="button" data-upload aria-label="Upload your own icon" data-tip="Upload your own">${icon('upload')}</button>` +
-        `<input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp,image/gif" hidden></div></div>` +
+        (H.live ? '' : `<button type="button" data-upload aria-label="Upload your own icon" data-tip="Upload your own">${icon('upload')}</button>` +
+        `<input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp,image/gif" hidden>`) + `</div></div>` +
         `<div class="field"><span class="field-label" id="dlg-st-l">Start from</span><div class="seg" role="group" aria-labelledby="dlg-st-l">` +
         [['blank', 'Blank'], ['people', 'People'], ['money', 'Money'], ['projects', 'Projects']].map(([v, l], i) =>
           `<button type="button" data-pick="start" data-value="${v}" aria-pressed="${i === 0}">${l}</button>`).join('') + `</div></div>`,
       submit: 'Add section',
       init(d) {
         /* an uploaded image becomes a named icon, so the rail, menus and tree draw it like any other */
+        if (H.live) return;
         const file = d.querySelector('.icon-grid input[type=file]'), err = d.querySelector('.dlg-error');
         d.querySelector('[data-upload]').addEventListener('click', () => file.click());
         file.addEventListener('change', () => {
@@ -820,6 +836,7 @@
         let id = 'u-' + slug(name), i = 2;
         while (section(id)) id = 'u-' + slug(name) + '-' + i++;
         const tree = STARTS[picked(d, 'start') || 'blank']();
+        if (H.live) { H.spaces.create('section', name, picked(d, 'icon') || 'folder', tree.map(({ label, icon }) => ({ label, icon }))); return true; }
         tree.forEach(n => { n.isNew = true; });
         H.sections.push({ id, label: name, icon: picked(d, 'icon') || 'folder', def: 'home', tree, user: true });
         buildSwitcher();
@@ -841,8 +858,9 @@
       onSubmit(form) {
         const name = val(form, 'name').trim();
         if (!name) return 'Give the pillar a name.';
-        const id = uniqueId(sec, slug(name));
         const areas = val(form, 'areas').split(',').map(s => s.trim()).filter(Boolean);
+        if (H.live) { H.spaces.create('pillar', name, 'pillars', areas.map(label => ({ label }))); return true; }
+        const id = uniqueId(sec, slug(name));
         const node = { id, label: name, icon: 'pillars', isNew: true, kids: areas.map(a => ({ id: id + ':' + a, label: a, isNew: true })) };
         const at = sec.tree.findIndex(n => n.add);
         sec.tree.splice(at < 0 ? sec.tree.length : at, 0, node);
@@ -882,7 +900,7 @@
     });
   }
   H.dialogs = { addSection: addSectionDialog, addPillar: addPillarDialog, addProject: addProjectDialog };
-  H.openDialog = openDialog;   /* sections build their own dialogs on the shell's (Agent city's New agent) */
+  H.openDialog = openDialog; H.dialogField = field; H.buildSwitcher = buildSwitcher;   /* sections build their own dialogs on the shell's (Agent city's New agent) */
   H.buildTree = buildTree;   /* after a section adds a page to its own tree */
 
   /* ---------- generic vault-folder view (new or unbuilt pages) ---------- */
@@ -913,8 +931,8 @@
       const count = notes.length ? notes.length + (notes.length === 1 ? ' note' : ' notes') : 'Empty';
       const noteBody = notes.length
         ? `<div class="rows">` + notes.map((n, i) =>
-          `<div class="row" tabindex="0"${ai(`Note in ${ctx.label}: ${n.title}`, 'note')}><span class="row-lead">${icon('note')}</span>` +
-          `<div class="row-main"><div class="row-title">${esc(n.title)}</div><div class="row-meta">Created ${esc(n.when)}</div></div>` +
+          `<div class="row" tabindex="0"${H.live ? ` data-gv="open" data-note-id="${esc(n.id)}"` : ''}${ai(`Note in ${ctx.label}: ${n.title}`, 'note')}><span class="row-lead">${icon('note')}</span>` +
+          `<div class="row-main"><div class="row-title">${esc(n.title)}</div><div class="row-meta">${H.live ? '' : 'Created '}${esc(n.when)}</div></div>` +
           `<div class="row-trail">${h.button('', { variant: 'icon', size: 'sm', icon: 'trash', cls: 'on-hover', attrs: `data-gv="del" data-note-id="${esc(n.id)}" aria-label="Delete ${esc(n.title)}"` })}</div></div>`
         ).join('') + `</div>`
         : '';
@@ -932,7 +950,7 @@
           `<span class="row-main"><span class="row-title">${esc(s)}</span></span><span class="row-lead">${icon('chevron-right', 's16')}</span></button>`
         ).join('') + `</div>`, { status: 'none' });
 
-      return h.pageHead(label, desc, '') +
+      return h.pageHead(label, desc, H.live ? H.spaces.actions(ctx) : '') +
         `<div class="gv"><div class="gv-main">${folder}</div><aside class="gv-side">${side}</aside></div>`;
     },
     mount(el, ctx) {
@@ -940,6 +958,13 @@
         const b = e.target.closest('[data-gv]');
         if (!b) return;
         const kind = b.dataset.gv, key = noteKey(ctx);
+        if (H.live) {
+          const n = H.data.list('notes').find(x => x.id === b.dataset.noteId);
+          if (kind === 'note') { H.spaces.note(key); return; }
+          if (kind === 'open' && n) { H.spaces.note(key, n); return; }
+          if (kind === 'del' && n) { e.stopPropagation(); H.spaces.delNote(n); return; }
+          if (H.spaces.act(kind, ctx)) return;
+        }
         const store = H.state.gvNotes || (H.state.gvNotes = {});
         const list = store[key] || (store[key] = []);
         if (kind === 'note') {
@@ -980,10 +1005,11 @@
       if (!b) return;
       if (b.dataset.add) { addSectionDialog(); return; }
       if (b.id === 'rail-sync') { H.conn.sync(); return; }
+      if (b.id === 'rail-usage') { H.navigate('command', 'usage'); return; }
       if (b.id === 'rail-me') {
         const T = window.HeliosTheme, now = T.get() === 'auto' ? `Auto, ${T.NAMES[T.resolved()]} now` : T.NAMES[T.get()];
-        menu(b, [{ label: 'Settings', icon: 'settings' }, { label: 'Theme', icon: 'moon', sub: now }, { label: 'Sign out', icon: 'user', disabled: true }], (it) => {
-          if (it.label !== 'Theme') { if (it.label === 'Settings') H.openSettings(); return; }
+        menu(b, [{ label: 'Settings', icon: 'settings' }, { label: 'Theme', icon: 'moon', sub: now }, { label: 'Sign out', icon: 'user', disabled: !H.live || !!window.heliosDesktop }], (it) => {
+          if (it.label !== 'Theme') { if (it.label === 'Settings') H.openSettings(); else if (it.label === 'Sign out') H.signOut(); return; }
           /* the themes, as a second menu on the same button */
           menu(b, [['helios', 'Dark, the flight deck'], ['luna', 'Darker, for night'], ['apollo', 'Light, for day'], ['auto', 'Apollo by day, Helios at dusk, Luna at night']]
             .map(([id, sub]) => ({ id, label: T.NAMES[id], sub, checked: T.get() === id })), (t) => {
@@ -1020,7 +1046,7 @@
       const fold = e.target.closest('.tree-ghead, .t-toggle');
       if (fold) { setOpen(fold, fold.getAttribute('aria-expanded') !== 'true'); return; }
       const add = e.target.closest('[data-add]');
-      if (add) { (add.dataset.add === 'pillar' ? addPillarDialog : addProjectDialog)(); return; }
+      if (add) { if (add.dataset.add === 'page') H.spaces.addPage(); else (add.dataset.add === 'pillar' ? addPillarDialog : addProjectDialog)(); return; }
       if (e.target.closest('.t-row')) side.classList.remove('tree-open');
     });
     document.addEventListener('click', (e) => {

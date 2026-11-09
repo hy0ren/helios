@@ -3,14 +3,15 @@ import type { EventLog, Action } from './log.ts';
 import type { Approval } from './policy.ts';
 import type { Agents } from './agents.ts';
 
-export interface ApprovalRequest { agent: string; action: Action; detail: string; why: string; jobId?: string }
+// rememberable: a saved limit means exactly what this prompt asks. Only a plain in-realm policy prompt does; realm, tool and question prompts don't.
+export interface ApprovalRequest { agent: string; action: Action; detail: string; why: string; jobId?: string; rememberable?: boolean }
 export type ApprovalResult = { approval: Approval; note?: string } | 'denied' | 'expired';
-export interface PendingApproval { id: string; agent: string; by: string; action: Action; detail: string; why: string; jobId?: string; at: string }
+export interface PendingApproval { id: string; agent: string; by: string; action: Action; detail: string; why: string; jobId?: string; at: string; rememberable?: boolean }
 interface JobControl { isRunning(id: string): boolean; mark(id: string, state: 'need' | 'run', detail?: string): Promise<void>; fail(id: string, detail: string): Promise<void> }
 
 const WAIT_MS = 12 * 3_600_000;
 // Saved limits can never relax these (policy.ts enforces the same ceilings at decision time).
-const protectedAction = (agent: string, action: Action) => ['install', 'purchase', 'money.move'].includes(action) || (agent === 'recruiter' && action === 'send');
+const protectedAction = (action: Action) => ['install', 'purchase', 'money.move', 'send'].includes(action);
 
 export function createApprovals(d: { log: EventLog; agents: Pick<Agents, 'get' | 'patch'>; jobs?: JobControl; now?: () => number }) {
   const now = d.now ?? Date.now;
@@ -27,7 +28,7 @@ export function createApprovals(d: { log: EventLog; agents: Pick<Agents, 'get' |
     if (r.jobId) await d.jobs?.mark(r.jobId, 'need', `${r.action}: ${r.detail}`);
     const timer = setTimeout(() => { void expire(id); }, WAIT_MS);
     timer.unref?.();
-    pending.set(id, { id, agent: r.agent, by, action: r.action, detail: r.detail, why: r.why, jobId: r.jobId, at: new Date(now()).toISOString(), settle, timer });
+    pending.set(id, { id, agent: r.agent, by, action: r.action, detail: r.detail, why: r.why, jobId: r.jobId, at: new Date(now()).toISOString(), rememberable: !!r.rememberable && !protectedAction(r.action), settle, timer });
     return { id, result };
   }
   const request = async (r: ApprovalRequest): Promise<ApprovalResult> => (await ask(r)).result;
@@ -55,7 +56,7 @@ export function createApprovals(d: { log: EventLog; agents: Pick<Agents, 'get' |
     if (o.decision === 'deny') {
       await close(id, 'fail', 'denied', `Denied: ${p.by} ${p.action}`);
     } else {
-      if (o.remember && !protectedAction(p.agent, p.action)) {
+      if (o.remember && p.rememberable) {
         const limits = { ...(d.agents.get(p.agent)?.limits ?? {}), [p.action]: 'allow' };
         await d.agents.patch(p.agent, { limits });
       }

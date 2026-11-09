@@ -12,6 +12,8 @@ import { ConnectorCache } from '../src/connector-cache.ts';
 import { createGmail } from '../src/connectors/gmail.ts';
 import { createConnectorRegistry, NeedsSignIn } from '../src/connectors/base.ts';
 import { startServer } from '../src/server.ts';
+import { createApprovals } from '../src/approvals.ts';
+import { createAgentApi } from '../src/agent-api.ts';
 import { Authenticator, Client } from './helpers/authenticator.ts';
 
 async function fixture(t: any) {
@@ -41,6 +43,73 @@ async function fixture(t: any) {
   return { dir, vault, index, cache, log, policy, google, gmail, calls, sent, modelCalls: () => modelCalls, sends: () => sends, invalidations: () => invalidations,
     modelUnavailable: () => { modelAvailable = false; }, needSignIn: () => { needsSignIn = true; }, badHeader: () => { badHeader = true; }, setOutput: (v: string) => { output = v; }, setAccount: (v: string) => { account = v; }, change: () => { generation++; }, setReplyTo: (v: string) => { replyTo = v; }, setSubject: (v: string) => { subject = v; }, setCharset: (v: string) => { charset = v; }, fail: () => { failSend = true; }, unauthorized: (n: number) => { unauthorized = n; } };
 }
+
+async function agentMail(t: any, limits: Record<string, string> = {}, connected = true) {
+  const f = await fixture(t); let patches = 0;
+  const agent: any = { id: 'scout', n: 'Scout', tool: 'claude', builtin: true, limits, realm: { folders: [], workspace: '/tmp/scout', tools: ['draft_email', 'send_email'] } };
+  f.policy.setAgentLookup(id => id === 'scout' ? agent : undefined);
+  const approvals = createApprovals({ log: f.log, agents: { get: () => agent, patch: async () => { patches++; return 'ok'; } } as never });
+  const api = createAgentApi({ vault: f.vault, log: f.log, policy: f.policy, approvals, ...(connected ? { sendDraft: f.gmail.sendDraft } : {}) });
+  const c = { jobId: 'job-1', agent, target: 'claude' as const };
+  const draft = async (to = 'friend@example.test', subject = 'Hello', body = 'Line one') => (await api.handle('draft_email', { to, subject, body }, c))!.draftId as string;
+  const prompt = async () => { for (let i = 0; i < 1000; i++) { const p = approvals.pending()[0]; if (p) return p; await new Promise(r => setTimeout(r, 2)); } throw new Error('Daniel was never asked'); };
+  const send = (draftId: string) => api.handle('send_email', { draftId }, c);
+  return { ...f, approvals, draft, prompt, send, patches: () => patches };
+}
+
+test('an approved agent email goes out as a new message, once, and Daniel saw what it says', async t => {
+  const f = await agentMail(t), id = await f.draft('Friend <Friend@example.test>', 'Héllo', 'Line one');
+  const sending = f.send(id), p = await f.prompt();
+  assert.match(p.why, /friend@example\.test/); assert.match(p.why, /Héllo/); assert.match(p.why, /Line one/);
+  await f.approvals.decide(p.id, { decision: 'approve' });
+  assert.equal((await sending)!.status, 'ok'); assert.equal(f.sends(), 1); assert.equal(f.sent[0].threadId, undefined);
+  const raw = Buffer.from(f.sent[0].raw, 'base64url').toString();
+  assert.match(raw, /^To: friend@example\.test\r\n/); assert.doesNotMatch(raw, /In-Reply-To|References/);
+  assert.equal(Buffer.from(raw.split('\r\n\r\n')[1], 'base64').toString(), 'Line one');
+  assert.equal((await f.vault.read(`Mail/Drafts/${id}.md`)).fm.status, 'sent');
+  assert.equal((await f.send(id))!.status, 'error'); assert.equal(f.approvals.pending().length, 0); assert.equal(f.sends(), 1);
+});
+
+test('a denied agent email is not sent', async t => {
+  const f = await agentMail(t), sending = f.send(await f.draft()), p = await f.prompt();
+  await f.approvals.decide(p.id, { decision: 'deny' });
+  assert.equal((await sending)!.status, 'denied'); assert.equal(f.sends(), 0);
+});
+
+test('an agent email with a header in its address or subject never reaches a prompt', async t => {
+  const f = await agentMail(t);
+  for (const [to, subject] of [['a@example.test\r\nBcc: victim@example.test', 'Hi'], ['a@example.test', 'Hi\r\nBcc: victim@example.test'], ['one@example.test, two@example.test', 'Hi']]) {
+    assert.equal((await f.send(await f.draft(to, subject)))!.status, 'error', to + subject);
+  }
+  assert.equal(f.approvals.pending().length, 0); assert.equal(f.sends(), 0);
+});
+
+test('a draft edited while Daniel decides is not sent', async t => {
+  const f = await agentMail(t), id = await f.draft(), path = `Mail/Drafts/${id}.md`, sending = f.send(id), p = await f.prompt();
+  const n = await f.vault.read(path); await f.vault.write(path, n.fm, 'Something else');
+  await f.approvals.decide(p.id, { decision: 'approve' });
+  assert.equal((await sending)!.status, 'error'); assert.equal(f.sends(), 0);
+});
+
+test('a saved allow never lets an agent email skip the prompt, and allow from now on is not saved', async t => {
+  const f = await agentMail(t, { send: 'allow' }), sending = f.send(await f.draft()), p = await f.prompt();
+  assert.equal(f.sends(), 0);
+  await f.approvals.decide(p.id, { decision: 'approve', remember: true });
+  assert.equal((await sending)!.status, 'ok'); assert.equal(f.patches(), 0);
+});
+
+test('a send that fails midway is marked uncertain and never retried', async t => {
+  const f = await agentMail(t), id = await f.draft(); f.fail();
+  const sending = f.send(id); await f.approvals.decide((await f.prompt()).id, { decision: 'approve' });
+  assert.equal((await sending)!.status, 'error');
+  assert.equal((await f.vault.read(`Mail/Drafts/${id}.md`)).fm.status, 'uncertain');
+  assert.equal((await f.send(id))!.status, 'error'); assert.equal(f.sends(), 1);
+});
+
+test('without Gmail connected an agent email stops before asking Daniel', async t => {
+  const f = await agentMail(t, {}, false);
+  assert.equal((await f.send(await f.draft()))!.status, 'error'); assert.equal(f.approvals.pending().length, 0);
+});
 
 test('two threads summarize locally, raw cache stays out of records, durable unchanged versions survive cache deletion', async t => {
   const f = await fixture(t); await f.gmail.sync();

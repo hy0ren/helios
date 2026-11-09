@@ -1,24 +1,49 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { parse } from 'yaml';
 import { FOLDERS, type Vault, type Note } from './vault.ts';
+import { moveToTrash } from './trash.ts';
 import type { EventLog, Action } from './log.ts';
 import { decision, type Verdict } from './policy.ts';
 import { isSchedule } from './scheduler.ts';
 
-export type AgentTool = 'claude' | 'codex' | 'local-coder' | 'local-general' | 'hermes';
+export type AgentTool = 'claude' | 'codex' | 'local-coder' | 'local-general' | 'hermes' | 'cursor' | 'opencode';
+// Third-party agents: no local-only folder in their realm, no reading or writing one, whatever their limits say (§7e).
+export const WALLED = new Set<string>(['hermes', 'cursor', 'opencode']);
 export interface Realm { workspace: string; folders: string[]; tools: string[] }
 export interface AgentDef {
   id: string; n: string; b: string; fl: number; role: string; tool: AgentTool; realm: Realm; cadence: string;
   grp: 'always' | 'sched' | 'ask'; builtin: boolean; limits: Partial<Record<Action, Verdict>>; paused: boolean; brief: string; path: string;
+  model?: string; effort?: string;   // handed to the tool's own flags; unset means the tool's default
 }
 
-const TOOLS = new Set<string>(['claude', 'codex', 'local-coder', 'local-general', 'hermes']);
+export const TOOLS = new Set<string>(['claude', 'codex', 'local-coder', 'local-general', 'hermes', 'cursor', 'opencode']);
 const ACTIONS = new Set<string>(['read', 'draft', 'local.write', 'send', 'calendar.write', 'install', 'purchase', 'money.move', 'delete', 'publish']);
 const VERDICTS = new Set<string>(['allow', 'ask', 'deny']);
+// These reach a command line, so they are allowlisted here and again on every read of the note. Cursor has no level: thinking is part of its model name.
+const MODEL = /^[A-Za-z0-9][\w.:\/-]{0,99}$/;
+const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'], CODEX_LEVELS = ['none', 'minimal', ...CLAUDE_LEVELS, 'ultra'];
+const LEVELS: Partial<Record<AgentTool, string[]>> = { claude: CLAUDE_LEVELS, codex: CODEX_LEVELS, opencode: CODEX_LEVELS, cursor: [] };
+const CLAUDE_MODELS = [['claude-fable-5-1', 'Fable 5.1'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
+const validModel = (tool: AgentTool, m: unknown): m is string => tool in LEVELS && typeof m === 'string' && MODEL.test(m);
+const validEffort = (tool: AgentTool, e: unknown): e is string => typeof e === 'string' && !!LEVELS[tool]?.includes(e);
+
+// What the Model dialog offers. Codex's own cache says which models this account has and the levels each takes.
+export async function modelOptions(home = homedir()) {
+  const codex = await readFile(join(home, '.codex/models_cache.json'), 'utf8').then(s => (JSON.parse(s).models as any[]).filter(m => m.visibility === 'list')
+    .map(m => ({ id: String(m.slug), label: String(m.slug), efforts: (m.supported_reasoning_levels as any[]).map(x => x.effort).filter(e => CODEX_LEVELS.includes(e)) }))).catch(() => []);
+  return {
+    claude: { models: CLAUDE_MODELS.map(([id, label]) => ({ id, label, efforts: CLAUDE_LEVELS })), efforts: CLAUDE_LEVELS },
+    codex: { models: codex, efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+    cursor: { models: [], efforts: [] },   // the names depend on the Cursor plan: typed exactly as `cursor-agent models` lists them
+    opencode: { models: [], efforts: ['low', 'medium', 'high', 'max'] },   // provider/model, with a provider-specific variant
+  };
+}
+
 const SEEDS = fileURLToPath(new URL('../seed/agents/', import.meta.url));
-const LABEL: Record<AgentTool, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Helios Coder', 'local-general': 'Helios General', hermes: 'Hermes Agent' };
+const LABEL: Record<AgentTool, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Helios Coder', 'local-general': 'Helios General', hermes: 'Hermes Agent', cursor: 'Cursor', opencode: 'OpenCode' };
 
 // Every workspace is its own folder in the shared Workspaces folder: the agent users can't reach Daniel's home, and
 // ops/agent-user.sh (run as root) is only ever handed a path in here. APFS is case-insensitive, so overlap is too.
@@ -47,7 +72,8 @@ function toDef(n: Note): AgentDef | string {
   if (!validCadence(f.cadence)) return `invalid cadence ${JSON.stringify(f.cadence)}`;
   if (!['always', 'sched', 'ask'].includes(f.grp)) return 'invalid grp';
   return { id: f.id, n: String(f.n ?? f.id), b: String(f.b ?? 'b-hq'), fl: Number.isInteger(f.fl) && f.fl >= 0 ? f.fl : 0, role: String(f.role ?? ''), tool: f.tool, realm: f.realm,
-    cadence: f.cadence, grp: f.grp, builtin: f.builtin === true, limits: validLimits(f.limits) ? f.limits : {}, paused: f.paused === true, brief: n.body.trim(), path: n.path };
+    cadence: f.cadence, grp: f.grp, builtin: f.builtin === true, limits: validLimits(f.limits) ? f.limits : {}, paused: f.paused === true, brief: n.body.trim(), path: n.path,
+    ...(validModel(f.tool, f.model) ? { model: f.model } : {}), ...(validEffort(f.tool, f.effort) ? { effort: f.effort } : {}) };
 }
 
 const pad = (s: string) => s.padStart(2, '0');
@@ -68,22 +94,23 @@ export function describeCadence(c: string): string {
 export function agentRecord(n: Note): object {
   const d = toDef(n);
   if (typeof d === 'string') return {};
-  return { id: d.id, n: d.n, b: d.b, fl: d.fl, role: d.role, s: d.paused ? 'off' : 'sched', tool: LABEL[d.tool], read: d.paused ? 'Paused' : '',
-    task: d.brief.split('\n')[0], cadence: describeCadence(d.cadence), perms: Object.fromEntries([...ACTIONS].map(a => [a, decision(d, a as Action)])), grp: d.grp, next: '', last: ['', ''], uses: d.realm.tools.join(', '), paused: d.paused,
+  return { id: d.id, n: d.n, b: d.b, fl: d.fl, role: d.role, s: d.paused ? 'off' : 'sched', tool: LABEL[d.tool], toolId: d.tool, model: d.model ?? '', effort: d.effort ?? '', read: d.paused ? 'Paused' : '',
+    builtIn: String(n.fm.source?.ref ?? '').startsWith('seed:'), task: d.brief.split('\n')[0], cadence: describeCadence(d.cadence), perms: Object.fromEntries([...ACTIONS].map(a => [a, decision(d, a as Action)])), grp: d.grp, next: '', last: ['', ''], uses: d.realm.tools.join(', '), paused: d.paused,
     createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: 'vault', ref: n.path } };
 }
 export const agentRecords = (n: Note): object[] => typeof toDef(n) === 'string' ? [] : [agentRecord(n)];
 
 // Only these change over PATCH; the tool, identity and builtin flag are fixed by the note.
-export function agentPatch(input: unknown): Partial<Pick<AgentDef, 'paused' | 'limits' | 'realm' | 'cadence'>> & { brief?: string } | null {
+export function agentPatch(input: unknown): Partial<Pick<AgentDef, 'paused' | 'limits' | 'realm' | 'cadence' | 'model' | 'effort'>> & { brief?: string } | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const o = input as Record<string, unknown>, keys = Object.keys(o);
-  if (!keys.length || keys.some(k => !['paused', 'limits', 'realm', 'cadence', 'brief'].includes(k))) return null;
+  if (!keys.length || keys.some(k => !['paused', 'limits', 'realm', 'cadence', 'brief', 'model', 'effort'].includes(k))) return null;
   if ('paused' in o && typeof o.paused !== 'boolean') return null;
   if ('limits' in o && !validLimits(o.limits)) return null;
   if ('realm' in o && !validRealm(o.realm)) return null;
   if ('cadence' in o && !validCadence(o.cadence)) return null;
   if ('brief' in o && (typeof o.brief !== 'string' || o.brief.length > 20_000)) return null;
+  if (('model' in o && typeof o.model !== 'string') || ('effort' in o && typeof o.effort !== 'string')) return null;
   return o as never;
 }
 
@@ -91,10 +118,15 @@ export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string 
   let byId = new Map<string, AgentDef>();
   const seedDir = d.seedDir ?? SEEDS;
 
+  const REMOVED = 'System/RemovedAgents.md';
+  const removed = async (): Promise<string[]> => { const ids = (await d.vault.read(REMOVED).catch(() => null))?.fm.ids; return Array.isArray(ids) ? ids.filter(i => typeof i === 'string') : []; };
+
   // Creates each canon agent only if its note is missing; Daniel's edits are never overwritten.
   async function seed(): Promise<number> {
     let created = 0;
+    const gone = await removed();
     for (const name of (await readdir(seedDir)).filter(f => f.endsWith('.md')).sort()) {
+      if (gone.includes(name.slice(0, -3))) continue;
       const rel = `Agents/${name}`;
       if (await d.vault.read(rel).then(() => true, (e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return false; throw e; })) continue;
       const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(await readFile(join(seedDir, name), 'utf8'));
@@ -126,14 +158,15 @@ export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string 
     return [...byId.values()];
   }
 
-  async function patch(id: string, input: unknown): Promise<AgentDef | null | 'invalid' | 'local-folder' | 'workspace'> {
+  async function patch(id: string, input: unknown): Promise<AgentDef | null | 'invalid' | 'local-folder' | 'workspace' | 'model'> {
     const p = agentPatch(input);
     if (!p) return 'invalid';
     const cur = byId.get(id);
     if (!cur) return null;
+    if ((p.model && !validModel(cur.tool, p.model)) || (p.effort && !validEffort(cur.tool, p.effort))) return 'model';   // '' goes back to the tool's default
     if (p.realm && p.realm.workspace !== cur.realm.workspace && workspaceProblem(p.realm.workspace, [...byId.values()].filter(a => a.id !== id))) return 'workspace';
     // §7e: Hermes never gets a local-only (or summarize-first) folder in its realm, nor a folder holding one.
-    if (cur.tool === 'hermes' && p.realm) for (const f of p.realm.folders) if (!(await cloudOnly(f))) return 'local-folder';
+    if (WALLED.has(cur.tool) && p.realm) for (const f of p.realm.folders) if (!(await cloudOnly(f))) return 'local-folder';
     const note = await d.vault.read(cur.path);
     const { brief, ...fm } = p;
     const written = await d.vault.write(cur.path, { ...note.fm, ...fm } as never, brief === undefined ? note.body : brief.trimEnd() + '\n');
@@ -145,6 +178,27 @@ export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string 
     return def;
   }
 
-  return { seed, load, patch, get: (id: string) => byId.get(id), list: () => [...byId.values()], note: (id: string) => byId.get(id)?.path };
+  // Where the agent sits in Agent city: its building and floor, and nothing about what it may do.
+  async function place(id: string, b: string, fl: number): Promise<boolean> {
+    const cur = byId.get(id);
+    if (!cur || (cur.b === b && cur.fl === fl)) return false;
+    const note = await d.vault.read(cur.path);
+    byId.set(id, toDef(await d.vault.write(cur.path, { ...note.fm, b, fl } as never, note.body)) as AgentDef);
+    return true;
+  }
+
+  // A canon agent Daniel deletes is remembered, so the next start doesn't seed it straight back. Trash restores its note.
+  async function remove(id: string): Promise<string[] | null> {
+    const cur = byId.get(id);
+    if (!cur) return null;
+    if (String((await d.vault.read(cur.path)).fm.source?.ref ?? '').startsWith('seed:'))
+      await d.vault.write(REMOVED, { id: 'removed-agents', type: 'settings', sensitivity: 'cloud', source: { kind: 'user', ref: REMOVED }, ids: [...new Set([...await removed(), id])] } as never, 'Built-in agents Daniel deleted. Helios does not recreate these.\n');
+    const paths = await moveToTrash(d.vault, cur.path, cur.n);
+    byId.delete(id);
+    await d.log.append({ type: 'system', agent: id, title: `Deleted ${cur.n}` });
+    return paths;
+  }
+
+  return { seed, load, patch, place, remove, get: (id: string) => byId.get(id), list: () => [...byId.values()], note: (id: string) => byId.get(id)?.path };
 }
 export type Agents = ReturnType<typeof createAgents>;

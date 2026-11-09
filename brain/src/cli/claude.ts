@@ -1,7 +1,7 @@
 import { stream, failure, type Delta, type Event, type RunOptions } from './stream.ts';
 export type { Delta } from './stream.ts';
 // model: an alias (opus, sonnet, haiku) or a full name, validated by the model manager; effort is passed through as is.
-interface ClaudeOptions extends RunOptions { model?: string; effort?: 'low' | 'medium' | 'high'; resume?: string }
+interface ClaudeOptions extends RunOptions { model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; resume?: string }
 
 export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
   let partial = false, sessionId: string | undefined;

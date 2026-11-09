@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Knowledge } from '../src/knowledge.ts';
 import { Vault } from '../src/vault.ts';
+import catalog from '../../tools/knowledge/catalog.json' with { type: 'json' };
 
 function database(path: string, title = 'Quantum title') {
   const db = new DatabaseSync(path);
@@ -25,9 +26,9 @@ async function fixture(t: any, opts: object = {}) {
 test('seven real registry rows persist with unknown metadata and absent status', async t => {
   const { knowledge, vault } = await fixture(t);
   const rows = await knowledge.registry();
-  assert.deepEqual(rows.map(r => r.id), ['wikipedia', 'stackoverflow', 'wikimed', 'gutenberg', 'devdocs', 'papers', 'osm']);
+  assert.deepEqual(rows.filter(r => !r.suggested).map(r => r.id), ['wikipedia', 'stackoverflow', 'wikimed', 'gutenberg', 'devdocs', 'papers', 'osm']);
   assert.ok(rows.every(r => r.sizeGB === null && r.updated === null && r.status === 'not installed'));
-  assert.equal((await vault.read('System/Knowledge.md')).fm.libraries.length, 7);
+  assert.equal((await vault.read('System/Knowledge.md')).fm.libraries.length, rows.length);
 });
 test('weighted title FTS survives missing Kiwix and safely quotes punctuation', async t => {
   const { knowledge, root } = await fixture(t); database(join(root, 'papers.db'));
@@ -82,7 +83,7 @@ test('knowledge routes protect registry, query and update with full session guar
     const res = await fetch(server.url + path, { method: path.endsWith('update') ? 'POST' : 'GET', headers: { origin: server.url } }); assert.equal(res.status, 401);
   }
   const client = new Client(server.url, `localhost:${new URL(server.url).port}`); await client.register(new Authenticator());
-  assert.equal((await client.get('/api/knowledge')).body.length, 7);
+  assert.ok((await client.get('/api/knowledge')).body.filter((l: any) => !l.suggested).length === 7);
   assert.equal((await client.post('/api/knowledge/papers/update')).status, 200);
   assert.equal((await client.get('/api/knowledge?q=Quantum')).body.results[0].t, 'Quantum title');
   assert.equal((await client.post('/api/knowledge/nope/update')).status, 404);
@@ -201,4 +202,30 @@ test('update crosses actual fetch.sh staged-output contract with fake acquisitio
   assert.deepEqual(await readFile(join(root, 'wikipedia.zim')), Buffer.from([90, 73, 77, 4, 0, 0, 0, 0]));
   assert.equal((await knowledge.search('fixture', { libs: ['wikipedia'] })).results[0].t, 'Fixture article');
   assert.ok((await readdir(root)).every(file => !file.includes('.part-') && !file.includes('.backup-')));
+});
+
+test('suggested libraries are offered with a reason and size, and stay out of search until added', async t => {
+  const { knowledge, root } = await fixture(t);
+  const rows = await knowledge.registry(), physics = rows.find(r => r.id === 'se-physics')!;
+  assert.ok(rows.filter(r => r.suggested).length >= 25);
+  assert.ok(physics.group && physics.why && physics.downloadGB > 0); assert.equal(physics.status, rows.find(r => r.id === 'wikipedia')!.status, 'not installed yet');
+  const found = await knowledge.search('water');
+  assert.ok(found.offline.includes('wikipedia'), 'a core library that is missing is still reported');
+  assert.ok(!found.offline.includes('se-physics'), 'a suggestion you never added is not an outage');
+  await writeFile(join(root, 'se-physics.zim'), 'ZIM\x04test');
+  assert.ok((await knowledge.search('water')).offline.includes('se-physics'), 'once installed it is expected to answer');
+});
+
+test('the catalog only names downloadable stems and every id is safe as a file name', () => {
+  for (const c of catalog) { assert.match(c.id, /^[a-z0-9-]+$/); assert.match(c.stem, /^[a-z0-9._-]+$/); assert.ok(c.why && c.group && c.sizeGB > 0); }
+  assert.equal(new Set(catalog.map(c => c.id)).size, catalog.length);
+});
+
+test('a library too big for the disk says so before downloading anything', async t => {
+  let downloads = 0;
+  const { knowledge } = await fixture(t, { download: async () => { downloads++; }, command: async () => {} });
+  const huge = catalog.find(c => c.id === 'wikisource')!, was = huge.sizeGB; huge.sizeGB = 1e9;
+  t.after(() => { huge.sizeGB = was; });
+  await assert.rejects(knowledge.update('wikisource'), (e: any) => /needs about 1000000000 GB/.test(e.say));
+  assert.equal(downloads, 0);
 });

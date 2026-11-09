@@ -23,7 +23,7 @@ The CLI profiles were checked against the installed binaries with harmless text 
 
 Public acquisition helpers require compatible operator-installed executables. DevDocs starts with one selected English archive; arXiv snapshots and PubMed baseline files are supplied by the operator. The OSM importer indexes named place nodes, excluding polygon-only and relation-only places. Helpers stage and verify data before replacing installed files; ordinary publication failures restore backups. A process or machine crash between multiple filesystem publications can still need operator recovery.
 
-See [the setup guide](phase-2-setup.md) for commands and prerequisites. Phase 3 and the separate CLI track were not started.
+See [the setup guide](phase-2-setup.md) for commands and prerequisites.
 
 ## Nonblocking follow-ups
 

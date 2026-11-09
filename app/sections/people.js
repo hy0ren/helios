@@ -123,6 +123,7 @@
         <div class="pp-who-acts">
           ${h.button('Draft a text', { variant: 'quiet', attrs: `data-pp="text" data-id="${p.id}"` })}
           ${h.button('Plan something', { variant: 'ai', icon: 'reticle', attrs: `data-pp="plan" data-id="${p.id}"` })}
+          ${H.live ? h.button('Delete', { variant: 'ghost', attrs: `data-pp="delete" data-id="${p.id}"` }) : ''}
         </div>
       </header>
       <p class="pp-line">${esc(p.line)}</p>
@@ -333,6 +334,7 @@
       else if (a === 'chip') { S().filter[ctx.sub] = b.dataset.v; H.rerender(); refocus(`[data-pp="chip"][data-v="${CSS.escape(b.dataset.v)}"]`); }
       else if (a === 'log') logHangout(b.dataset.id || (S().sel[ctx.sub] || ''), ctx.sub);
       else if (a === 'group') newGroup();
+      else if (a === 'delete') H.openDialog({ title: `Delete ${p.name}?`, text: 'They leave Helios and won’t be imported from Contacts again. It moves to Trash in Command center, so you can still restore them.', fields: '', submit: 'Delete', onSubmit() { H.call('DELETE', '/api/people/' + encodeURIComponent(p.id)).then(() => { delete S().sel[ctx.sub]; H.toast(`Deleted ${p.name}`); }, e => H.toast(e.message)); return true; } });
       else if (a === 'bday') birthday(p);
       else if (a === 'goal') goal(p);
       else if (a === 'add') addPerson(ctx.sub);
@@ -571,7 +573,7 @@
     if (st.romErr) return h.pageHead('Romantic', `Couldn’t load this page: ${esc(st.romErr)}`,
       h.button('Retry', { attrs: 'data-al="retry"' }));
     const r = st.rom;
-    if (!st.romLoaded || !r) return h.pageHead('Romantic', 'Loading…');
+    if (!st.romLoaded || !r) return h.skeleton('Romantic');
     if (!r.person) return h.pageHead('Romantic', 'No partner here yet.', h.button(ADD.Romantic, { variant: 'primary', icon: 'plus', attrs: 'data-al="add"' })) +
       h.panel('', '', h.empty('Add your partner, or right-click Romantic in the sidebar. Their page fills in from your notes and calendar.'), { status: 'none' });
     const name = r.person.name, fn = esc(name.split(/\s+/)[0]), [y, m] = String(r.since || '').split('-').map(Number);

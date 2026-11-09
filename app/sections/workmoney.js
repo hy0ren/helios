@@ -874,7 +874,7 @@
   function proPage(title, body) {
     const v = pro();
     if (PRO.err) return h.pageHead(title, `Couldn’t load this page: ${esc(PRO.err)}`);
-    if (!v) return h.pageHead(title, 'Loading…');
+    if (!v) return h.skeleton(title);
     return body(v);
   }
   const rowsOf = (items, row) => `<div class="rows">${items.map(row).join('')}</div>`;
@@ -952,7 +952,7 @@
   function finPage(title, body) {
     const v = fin(), what = PLAID_WHAT[title];
     if (FIN.err) return h.pageHead(title, `Couldn’t load this page: ${esc(FIN.err)}`, liveAccess(what));
-    if (!v) return h.pageHead(title, 'Loading…', liveAccess(what));
+    if (!v) return h.skeleton(title, liveAccess(what));
     return body(v, liveAccess(what));
   }
   const noPlaid = () => h.empty('Connect your bank through Plaid (read-only) in Connectors.', '<a class="btn sm" href="#/connectors/overview">Open Connectors</a>');

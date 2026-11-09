@@ -1,0 +1,6 @@
+.usage-pop{position:fixed;z-index:90;min-width:250px;max-width:320px;padding:12px 14px;display:grid;gap:9px;background:var(--panel,var(--bg-2,#11161c));border:1px solid var(--line-2);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.4);pointer-events:none;font-size:13px;color:var(--ink)}
+.usage-pop[hidden]{display:none}
+.usage-pop .up-h{font-weight:600}
+.usage-pop .up-row{display:grid;grid-template-columns:auto 1fr;gap:2px 14px}
+.usage-pop .up-row .num{text-align:right}
+.usage-pop small{grid-column:1/-1;color:var(--ink-3,var(--ink-2));font-size:11.5px}

@@ -443,3 +443,6 @@
 .sec-command .jb-ask .act{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .sec-command .jb-remember{display:inline-flex;align-items:center;gap:6px;margin-right:auto;font-size:var(--t-sm);color:var(--ink-2)}
 .sec-command .jb-run .act{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.sec-command .kn-group{font:500 var(--t-sm)/1.2 var(--sans,inherit);color:var(--ink-2);margin:14px 0 2px}
+.sec-command .kn-group:first-child{margin-top:0}
+.sec-command [data-suggested] .row-trail{display:flex;align-items:center;gap:12px}
