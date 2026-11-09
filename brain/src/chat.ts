@@ -7,7 +7,7 @@ import type { Index } from './index-db.ts';
 import type { Caps } from './caps.ts';
 import { DEFAULT_CHOICES, type ModelManager } from './models.ts';
 import { route, sensitivityOf, type RouteRequest } from './router.ts';
-import { runClaude } from './cli/claude.ts';
+import { runClaude, CLAUDE_LOGIN_REQUIRED } from './cli/claude.ts';
 import { runCodex } from './cli/codex.ts';
 import { streamLocal, type Message } from './local-llm.ts';
 import { realProbe } from './health.ts';
@@ -117,7 +117,7 @@ export function createChatService(deps: Dependencies) {
       for await (const delta of output) {
         if (controller.signal.aborted) throw new Error('Reply interrupted');
         if (delta.kind === 'text') { reply += delta.text; yield { event: 'text', data: { t: delta.text } }; }
-        else if (delta.kind === 'error') { if (delta.cap && (target === 'claude' || target === 'codex')) deps.caps.hit(target, delta.cap.resetsAt); throw new Error('Model request failed'); }
+        else if (delta.kind === 'error') { if (delta.cap && (target === 'claude' || target === 'codex')) deps.caps.hit(target, delta.cap.resetsAt); throw new Error(target === 'claude' && delta.message === CLAUDE_LOGIN_REQUIRED ? CLAUDE_LOGIN_REQUIRED : 'Model request failed'); }
         else { success = true; sessionId = delta.sessionId; }
       }
       if (!success || controller.signal.aborted) throw new Error('Reply interrupted');
@@ -127,7 +127,8 @@ export function createChatService(deps: Dependencies) {
       if (controller.signal.aborted) throw new Error('Reply interrupted');
     } catch (e) {
       success = false;
-      yield { event: 'error', data: { message: (e as Error).message === NOT_LOADED ? NOT_LOADED : turnSaved ? 'Reply interrupted' : (e as Error).message, retryLocal: turnSaved && !target.startsWith('local') } };
+      const message = (e as Error).message;
+      yield { event: 'error', data: { message: message === NOT_LOADED || message === CLAUDE_LOGIN_REQUIRED ? message : turnSaved ? 'Reply interrupted' : message, retryLocal: turnSaved && !target.startsWith('local') } };
     } finally {
       try {
         if (turnSaved && note) {

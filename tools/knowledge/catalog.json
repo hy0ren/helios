@@ -36,6 +36,33 @@
   "why": "Grad school, publishing and advisors"
  },
  {
+  "id": "se-electronics",
+  "name": "Electrical Engineering Stack Exchange",
+  "group": "Research and study",
+  "dir": "stack_exchange",
+  "stem": "electronics.stackexchange.com_en_all",
+  "sizeGB": 4.3,
+  "why": "Circuits, power and components"
+ },
+ {
+  "id": "se-robotics",
+  "name": "Robotics Stack Exchange",
+  "group": "Research and study",
+  "dir": "stack_exchange",
+  "stem": "robotics.stackexchange.com_en_all",
+  "sizeGB": 0.24,
+  "why": "Motors, control and sensors"
+ },
+ {
+  "id": "wiktionary",
+  "name": "Wiktionary",
+  "group": "Research and study",
+  "dir": "wiktionary",
+  "stem": "wiktionary_en_all_nopic",
+  "sizeGB": 15,
+  "why": "Definitions, word origins and translations"
+ },
+ {
   "id": "lt-math",
   "name": "LibreTexts Mathematics",
   "group": "Research and study",
@@ -277,5 +304,347 @@
   "stem": "ifixit_en_all",
   "sizeGB": 3.3,
   "why": "Repair guides for devices and appliances"
+ },
+ {
+  "id": "zimgit-post-disaster",
+  "name": "Post-disaster collection",
+  "group": "Survival and medicine",
+  "dir": "other",
+  "stem": "zimgit-post-disaster_en",
+  "sizeGB": 0.64,
+  "why": "Shelter, sanitation and recovery after a disaster"
+ },
+ {
+  "id": "zimgit-water",
+  "name": "Water collection",
+  "group": "Survival and medicine",
+  "dir": "other",
+  "stem": "zimgit-water_en",
+  "sizeGB": 0.02,
+  "why": "Finding, treating and storing safe water"
+ },
+ {
+  "id": "zimgit-food",
+  "name": "Food preparation collection",
+  "group": "Survival and medicine",
+  "dir": "other",
+  "stem": "zimgit-food-preparation_en",
+  "sizeGB": 0.1,
+  "why": "Cooking and preserving food with little equipment"
+ },
+ {
+  "id": "zimgit-knots",
+  "name": "Knots collection",
+  "group": "Survival and medicine",
+  "dir": "other",
+  "stem": "zimgit-knots_en",
+  "sizeGB": 0.03,
+  "why": "Knots and how to tie them"
+ },
+ {
+  "id": "zimgit-medicine",
+  "name": "Medicine collection",
+  "group": "Survival and medicine",
+  "dir": "other",
+  "stem": "zimgit-medicine_en",
+  "sizeGB": 0.07,
+  "why": "Community and field medicine references"
+ },
+ {
+  "id": "fas-military-medicine",
+  "name": "Military medicine",
+  "group": "Survival and medicine",
+  "dir": "zimit",
+  "stem": "irp.fas.org_en_military-medicine",
+  "sizeGB": 0.06,
+  "why": "Emergency and field care manuals"
+ },
+ {
+  "id": "medlineplus",
+  "name": "MedlinePlus",
+  "group": "Survival and medicine",
+  "dir": "zimit",
+  "stem": "medlineplus.gov_en_all",
+  "sizeGB": 1.94,
+  "why": "Conditions, medicines and tests in plain language"
+ },
+ {
+  "id": "nhs-medicines",
+  "name": "NHS medicines",
+  "group": "Survival and medicine",
+  "dir": "zimit",
+  "stem": "nhs.uk_en_medicines",
+  "sizeGB": 0.02,
+  "why": "What common medicines do and their side effects"
+ },
+ {
+  "id": "ready-gov",
+  "name": "Ready.gov",
+  "group": "Survival and medicine",
+  "dir": "zimit",
+  "stem": "ready.gov_en_all",
+  "sizeGB": 2.06,
+  "why": "Emergency plans for disasters and outages"
+ },
+ {
+  "id": "armypubs",
+  "name": "US Army publications",
+  "group": "Survival and medicine",
+  "dir": "zimit",
+  "stem": "armypubs_en_all",
+  "sizeGB": 8.23,
+  "why": "Field manuals on survival, first aid and equipment"
+ },
+ {
+  "id": "cd3wd",
+  "name": "CD3WD",
+  "group": "Building and off-grid",
+  "dir": "zimit",
+  "stem": "cd3wdproject.org_en_all",
+  "sizeGB": 0.57,
+  "why": "Low-tech farming, water and building"
+ },
+ {
+  "id": "appropedia",
+  "name": "Appropedia",
+  "group": "Building and off-grid",
+  "dir": "other",
+  "stem": "appropedia_en_all_maxi",
+  "sizeGB": 0.58,
+  "why": "Practical, low-cost technology projects"
+ },
+ {
+  "id": "energypedia",
+  "name": "Energypedia",
+  "group": "Building and off-grid",
+  "dir": "other",
+  "stem": "energypedia_en_all_maxi",
+  "sizeGB": 0.8,
+  "why": "Solar, wind and off-grid power"
+ },
+ {
+  "id": "lowtech-magazine",
+  "name": "Low-tech Magazine",
+  "group": "Building and off-grid",
+  "dir": "zimit",
+  "stem": "solar.lowtechmagazine.com_mul_all",
+  "sizeGB": 0.7,
+  "why": "Older technologies that still work"
+ },
+ {
+  "id": "se-mechanics",
+  "name": "Motor Vehicle Maintenance Stack Exchange",
+  "group": "Fixing and making",
+  "dir": "stack_exchange",
+  "stem": "mechanics.stackexchange.com_en_all",
+  "sizeGB": 0.34,
+  "why": "Diagnosing and repairing cars"
+ },
+ {
+  "id": "se-woodworking",
+  "name": "Woodworking Stack Exchange",
+  "group": "Fixing and making",
+  "dir": "stack_exchange",
+  "stem": "woodworking.stackexchange.com_en_all",
+  "sizeGB": 0.11,
+  "why": "Tools, joints and finishes"
+ },
+ {
+  "id": "se-gardening",
+  "name": "Gardening Stack Exchange",
+  "group": "Fixing and making",
+  "dir": "stack_exchange",
+  "stem": "gardening.stackexchange.com_en_all",
+  "sizeGB": 0.93,
+  "why": "Growing food and keeping plants alive"
+ },
+ {
+  "id": "se-outdoors",
+  "name": "The Great Outdoors Stack Exchange",
+  "group": "Fixing and making",
+  "dir": "stack_exchange",
+  "stem": "outdoors.stackexchange.com_en_all",
+  "sizeGB": 0.14,
+  "why": "Camping, navigation and wilderness skills"
+ },
+ {
+  "id": "se-ham",
+  "name": "Amateur Radio Stack Exchange",
+  "group": "Fixing and making",
+  "dir": "stack_exchange",
+  "stem": "ham.stackexchange.com_en_all",
+  "sizeGB": 0.08,
+  "why": "Radios and antennas when networks fail"
+ },
+ {
+  "id": "se-bicycles",
+  "name": "Bicycles Stack Exchange",
+  "group": "Fixing and making",
+  "dir": "stack_exchange",
+  "stem": "bicycles.stackexchange.com_en_all",
+  "sizeGB": 0.5,
+  "why": "Repairing and maintaining bikes"
+ },
+ {
+  "id": "se-sustainability",
+  "name": "Sustainable Living Stack Exchange",
+  "group": "Fixing and making",
+  "dir": "stack_exchange",
+  "stem": "sustainability.stackexchange.com_en_all",
+  "sizeGB": 0.03,
+  "why": "Reducing what you depend on"
+ },
+ {
+  "id": "se-3dprinting",
+  "name": "3D Printing Stack Exchange",
+  "group": "Fixing and making",
+  "dir": "stack_exchange",
+  "stem": "3dprinting.stackexchange.com_en_all",
+  "sizeGB": 0.12,
+  "why": "Printers, materials and printed parts"
+ },
+ {
+  "id": "lt-engineering",
+  "name": "LibreTexts Engineering",
+  "group": "Research and study",
+  "dir": "libretexts",
+  "stem": "libretexts.org_en_eng",
+  "sizeGB": 0.68,
+  "why": "Open college engineering textbooks"
+ },
+ {
+  "id": "lt-k12",
+  "name": "LibreTexts K-12",
+  "group": "Research and study",
+  "dir": "libretexts",
+  "stem": "libretexts.org_en_k12",
+  "sizeGB": 0.37,
+  "why": "School-level math and science"
+ },
+ {
+  "id": "lt-workforce",
+  "name": "LibreTexts Workforce",
+  "group": "Research and study",
+  "dir": "libretexts",
+  "stem": "libretexts.org_en_workforce",
+  "sizeGB": 0.51,
+  "why": "Technical and trade courses"
+ },
+ {
+  "id": "phet",
+  "name": "PhET simulations",
+  "group": "Research and study",
+  "dir": "phet",
+  "stem": "phet_en_all",
+  "sizeGB": 0.11,
+  "why": "Interactive math and science simulations"
+ },
+ {
+  "id": "se-engineering",
+  "name": "Engineering Stack Exchange",
+  "group": "Research and study",
+  "dir": "stack_exchange",
+  "stem": "engineering.stackexchange.com_en_all",
+  "sizeGB": 0.26,
+  "why": "Mechanical, civil and structural answers"
+ },
+ {
+  "id": "se-chemistry",
+  "name": "Chemistry Stack Exchange",
+  "group": "Research and study",
+  "dir": "stack_exchange",
+  "stem": "chemistry.stackexchange.com_en_all",
+  "sizeGB": 0.42,
+  "why": "Reactions, materials and lab technique"
+ },
+ {
+  "id": "se-biology",
+  "name": "Biology Stack Exchange",
+  "group": "Research and study",
+  "dir": "stack_exchange",
+  "stem": "biology.stackexchange.com_en_all",
+  "sizeGB": 0.43,
+  "why": "How living systems work"
+ },
+ {
+  "id": "se-earthscience",
+  "name": "Earth Science Stack Exchange",
+  "group": "Research and study",
+  "dir": "stack_exchange",
+  "stem": "earthscience.stackexchange.com_en_all",
+  "sizeGB": 0.13,
+  "why": "Weather, geology and climate"
+ },
+ {
+  "id": "se-arduino",
+  "name": "Arduino Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "arduino.stackexchange.com_en_all",
+  "sizeGB": 0.26,
+  "why": "Microcontroller projects and wiring"
+ },
+ {
+  "id": "se-raspberrypi",
+  "name": "Raspberry Pi Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "raspberrypi.stackexchange.com_en_all",
+  "sizeGB": 0.3,
+  "why": "Small computers and their hardware"
+ },
+ {
+  "id": "se-superuser",
+  "name": "Super User",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "superuser.com_en_all",
+  "sizeGB": 4.01,
+  "why": "Fixing computers and everyday software"
+ },
+ {
+  "id": "se-askubuntu",
+  "name": "Ask Ubuntu",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "askubuntu.com_en_all",
+  "sizeGB": 2.77,
+  "why": "Installing and repairing Linux"
+ },
+ {
+  "id": "se-cs",
+  "name": "Computer Science Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "cs.stackexchange.com_en_all",
+  "sizeGB": 0.28,
+  "why": "Algorithms and how computing works"
+ },
+ {
+  "id": "se-network",
+  "name": "Network Engineering Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "networkengineering.stackexchange.com_en_all",
+  "sizeGB": 0.13,
+  "why": "Building and fixing networks"
+ },
+ {
+  "id": "se-dsp",
+  "name": "Signal Processing Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "dsp.stackexchange.com_en_all",
+  "sizeGB": 0.38,
+  "why": "Filters, audio and radio signals"
+ },
+ {
+  "id": "se-retrocomputing",
+  "name": "Retrocomputing Stack Exchange",
+  "group": "Coding and systems",
+  "dir": "stack_exchange",
+  "stem": "retrocomputing.stackexchange.com_en_all",
+  "sizeGB": 0.13,
+  "why": "Keeping old hardware alive"
  }
 ]

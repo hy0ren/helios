@@ -16,6 +16,12 @@ API keys. The current general/coder defaults use context 32768 on loopback ports
 4111/4112. Registries are `<vault>/Helios/System/Models.md` and
 `<vault>/Helios/System/Knowledge.md`; library/model payloads stay outside the vault.
 
+If Claude replies "Not logged in", check `claude auth status` in Terminal on the
+Mac and run `claude auth login` yourself to restore the subscription sign-in.
+Then retry the chat; no API key is needed. Chat and CLI harness sessions use
+Daniel's sign-in. Agent city jobs use the separate `helios-agent` sign-in described
+in [Operations setup](../ops/README.md).
+
 `hf` must already be available for these operator-run weight downloads:
 
 ```sh

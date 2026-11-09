@@ -267,7 +267,9 @@ html.electron .lights{visibility:hidden}  /* native traffic lights sit here */
 .hp-qc{flex:none;height:24px;padding:0 8px;border:1px solid var(--line-2);border-radius:var(--r-ctl);font:500 var(--t-xs)/1 var(--ui);color:var(--ink-2);white-space:nowrap}
 .hp-qc:hover{background:var(--hover);color:var(--ink)}
 .hp-quick+.composer{margin-top:6px}
-.comp-chip.eff{color:var(--ink-3)}
+.comp-chip.eff,.comp-chip .cc-e{color:var(--ink-3)}
+.comp-chip.model-chip{gap:6px}
+.composer.compact .model-chip{flex:none;height:26px;align-self:center}
 .comp-chip.eff:hover{color:var(--ink)}
 .hp-hint{flex:none;font-size:var(--t-xs);color:var(--ink-2);padding:0 12px 10px}
 .hp-hint .kbd{min-width:18px;padding:0 5px}
@@ -568,6 +570,7 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
 
 /* menus (assist, model picker, recent chats) */
 .menu{position:fixed;z-index:60;width:260px;padding:4px;border-radius:var(--r-float)}
+.menu.float{max-height:min(440px,calc(100vh - 16px));overflow-y:auto}
 .menu.closing{opacity:0;pointer-events:none;transition:opacity 80ms linear}
 .cm-ask{display:flex;align-items:center;gap:8px;height:30px;padding:0 4px 0 8px;border:1px solid var(--line-2);border-radius:var(--r-ctl);background:var(--display);margin-bottom:4px}
 .cm-ask:focus-within{border-color:var(--ember)}
@@ -586,6 +589,12 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
 .menu-item .mi-text{display:grid;gap:1px;text-align:left;min-width:0}
 .menu-item .mi-sub{font-size:var(--t-xs);color:var(--ink-3);overflow:hidden;text-overflow:ellipsis}
 .menu-item.tall{height:auto;min-height:38px;padding:5px 8px}
+.menu-item .mi-note{margin-left:auto;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-3);font-size:var(--t-xs)}
+.menu-item .mi-key{margin-left:auto;min-width:10px;text-align:right;color:var(--ink-3);font-size:var(--t-xs)}
+.menu-item .mi-note+.mi-key,.menu-item .mi-note+.mi-more{margin-left:0}
+.menu-item>.ic.mi-more{margin-left:auto;width:14px;height:14px;color:var(--ink-3)}
+.menu-item[aria-checked="true"] .mi-key{display:none}
+.menu-item:has(.mi-note)[aria-checked="true"]::after{margin-left:0}
 .menu-item[aria-checked="true"]::after{content:"";width:6px;height:6px;margin-left:auto;border-radius:50%;background:var(--ember);flex:none}
 .submenu{position:absolute;z-index:2;width:208px;padding:4px;border-radius:var(--r-float);background:var(--raised);border:1px solid var(--line-2);box-shadow:var(--shadow-float)}
 

@@ -1,7 +1,7 @@
 // Thin Electron window onto the brain. Plain ESM (not main.ts): Electron's bundled Node does not strip types.
 // The window talks to the brain over its owner-only Unix socket (helios://app is proxied there by the main
 // process), so the OS vouches for Daniel's macOS user and no passkey is needed in the desktop app.
-import { app, BrowserWindow, protocol, session, shell, nativeImage } from 'electron';
+import { app, BrowserWindow, protocol, session, shell, nativeImage, Menu } from 'electron';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { lstatSync, statSync } from 'node:fs';
@@ -10,6 +10,7 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createCompanion, companionAsset, preload } from './companion.mjs';
 import { registerApprovals } from './approve.mjs';
+import { installMenu } from './menu.mjs';
 
 const APP_ICON = fileURLToPath(new URL('../app/brand/helios-app-icon.png', import.meta.url));
 app.setName('Helios');
@@ -27,6 +28,7 @@ const WAITING = 'data:text/html;charset=utf-8,' + encodeURIComponent(
 const ALLOWED = new Set(['clipboard-sanitized-write']); // UI only copies (navigator.clipboard.writeText); WebAuthn needs no grant
 
 let win, timer, companion;
+let refreshMenu = () => {};
 const owned = new Set();
 // Node's URL treats helios: as non-special (origin 'null'), so compare scheme and host instead of .origin.
 const isBrain = (u) => { try { const x = new URL(u); return x.protocol === 'helios:' && x.host === 'app'; } catch { return false; } };
@@ -87,6 +89,12 @@ function showDock() {
     .catch(error => console.error('helios: could not show Dock icon', error));
 }
 
+function showMain() {
+  if (!win || win.isDestroyed()) createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1440, height: 900, backgroundColor: '#0A0E13', show: false,
@@ -101,6 +109,10 @@ function createWindow() {
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => clearTimeout(timer));
   const wc = win.webContents;
+  wc.on('did-finish-load', () => refreshMenu());
+  wc.on('did-start-loading', () => refreshMenu());
+  managed.on('always-on-top-changed', () => refreshMenu());
+  managed.on('closed', () => refreshMenu());
   const guard = (e) => { if (!isBrain(e.url)) e.preventDefault(); };
   for (const ev of ['will-navigate', 'will-redirect', 'will-frame-navigate']) wc.on(ev, guard);
   wc.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) external(url); return { action: 'deny' }; });
@@ -131,6 +143,7 @@ else {
       companion = createCompanion({ app, owned, getMain: () => { if (!win || win.isDestroyed()) createWindow(); return win; }, external, test: TEST });
       if (TEST) globalThis.__heliosCompanion = companion;
     }
+    refreshMenu = installMenu({ Menu, getMain: () => win, showMain, getCompanion: () => companion });
     // The all-workspace companion can transform the process into a menu-bar-only app.
     showDock();
     // Only Helios's main-window and companion documents may use audio input.

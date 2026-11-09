@@ -55,6 +55,15 @@ const provider = (replies: string[], prompts: string[] = []) => async function* 
   yield { kind: 'text' as const, text: reply }; yield { kind: 'done' as const };
 };
 
+test('Claude sign-in guidance reaches headless harness sessions', async t => {
+  const message = 'Claude is not signed in. Run claude auth login in Terminal on the Mac, then retry.';
+  const f = await fixture(t, { tools: [], claude: async function*() { yield { kind: 'error', message }; } });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default' });
+  await f.harness.send(id, 'hello');
+  const events = await settle(f.harness, id);
+  assert.ok(events.some((e: any) => e.t === 'error' && e.message === message), JSON.stringify(events));
+});
+
 test('local tool round trip: fragmented arguments and split UTF-8 become call, result and final text', async t => {
   const calls: unknown[] = [], seen: any[] = [];
   const first = sse([delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'read_file', arguments: '{"pa' } }] }), delta({ tool_calls: [{ index: 0, function: { arguments: 'th":"a.txt"}' } }] })]);

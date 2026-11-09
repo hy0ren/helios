@@ -30,10 +30,8 @@ All seven phases and both CLI parts are built and tested on temporary data. Each
 | Run `ops/install.sh`, `ops/agent-user.sh` and `ops/hermes.sh`; register the passkey | Daniel, on the Studio |
 | Download models and libraries; connect real accounts; pair the iPhone; grant microphone and screen permissions | Daniel, on the Studio |
 | Check everything marked "Not verified" against real hardware and data | Daniel, on the Studio |
-| Wire `sendDraft` so an approved agent can send new email | Build (Phase 5 gap) |
-| Commit the staged work | Daniel |
 
-**Staged since Phase 7, no phase plan:** Settings, the Usage page and button, Spaces (sections, pillars and notes added in the app), Trash, the real Chats list, and `cursor-agent` and `opencode` as agent tools. See spec §5.11.
+**Built since Phase 7, no phase plan:** Settings, the Usage page and button, Spaces (sections, pillars and notes added in the app), Trash, the real Chats list, and `cursor-agent` and `opencode` as agent tools. See spec §5.11.
 
 ## Before each phase (decisions from spec §8 / §10)
 

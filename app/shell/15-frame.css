@@ -1,1 +1,11 @@
 /* frame extras: everything now lives in shell.html. Kept so assemble.py order stays stable. */
+
+.t-chat>.t-row{padding-right:32px}
+.t-chat-trash{position:absolute;right:2px;top:0;display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-ctl);color:var(--ink-3);opacity:0}
+.t-chat:hover .t-chat-trash,.t-chat:focus-within .t-chat-trash{opacity:1}
+.t-chat-trash:hover{background:var(--hover);color:var(--ember)}
+.t-chat-trash .ic{width:15px;height:15px}
+.t-chat-trash:disabled{opacity:.4;cursor:wait}
+.tree.filtering .t-chat:has(>.miss){display:none}
+@media (hover:none),(max-width:819px){.t-chat-trash{opacity:1}}
+@media (max-width:639px){.t-chat>.t-row{padding-right:44px}.t-chat-trash{width:44px;height:44px}}

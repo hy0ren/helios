@@ -43,27 +43,27 @@ try {
 
   // The menu says what each provider uses.
   await page.locator('#hp-model').click();
-  await item('Claude').filter({ hasText: 'Uses Sonnet' }).waitFor();
-  await item('Local general').filter({ hasText: 'Uses Helios General' }).waitFor();
+  await item('Claude').filter({ hasText: 'Sonnet' }).waitFor();
+  await item('Local general').filter({ hasText: 'Helios General' }).waitFor();
   // Claude: pick Opus from its list.
-  await item('Claude model').click();
+  await item('More models').click(); await item('Claude model').click();
   await item('Opus').click();
   await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.claude === 'opus');
   // Codex: a name typed under Other is saved and listed next time.
-  await page.locator('#hp-model').click(); await item('Codex model').click(); await item('Other').click();
+  await page.locator('#hp-model').click(); await item('More models').click(); await item('Codex model').click(); await item('Other').click();
   await page.locator('dialog.dlg input[name="model"]').fill('gpt-5.5-codex');
   await page.locator('dialog.dlg button[type="submit"]').click();
   await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.codex === 'gpt-5.5-codex');
-  await page.locator('#hp-model').click(); await item('Codex model').click();
+  await page.locator('#hp-model').click(); await item('More models').click(); await item('Codex model').click();
   await item('gpt-5.5-codex').waitFor(); await item('Codex default').click();
   await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.codex === '');
   // Local: every registry model, with its role.
-  await page.locator('#hp-model').click(); await item('Local models').click();
+  await page.locator('#hp-model').click(); await item('More models').click(); await item('Local models').click();
   await item('Helios Coder').filter({ hasText: 'Coder' }).waitFor(); await page.keyboard.press('Escape');
   // Adding a local model: the dialog's fields go to the brain (intercepted here: no Hugging Face from tests).
   let added = null;
   await page.route('**/api/models', r => { if (r.request().method() !== 'POST') return r.continue(); added = r.request().postDataJSON(); return r.fulfill({ status: 201, json: { id: 'local-small', name: 'Small', role: 'coder', state: 'downloading', loaded: false } }); });
-  await page.locator('#hp-model').click(); await item('Local models').click(); await item('Add a local model').click();
+  await page.locator('#hp-model').click(); await item('More models').click(); await item('Local models').click(); await item('Add a local model').click();
   await page.locator('dialog.dlg input[name="repo"]').fill('owner/small-GGUF');
   await page.locator('dialog.dlg input[name="file"]').fill('small.gguf');
   await page.locator('dialog.dlg input[name="name"]').fill('Small');
@@ -74,8 +74,8 @@ try {
   await page.getByText(/Downloading Small/).first().waitFor();
   await page.unroute('**/api/models');
   // Choosing the backend still works and the menu reflects the saved Claude model.
-  await page.locator('#hp-model').click(); await item('Claude').filter({ hasText: 'Uses Opus' }).click();
-  assert.equal(await page.locator('#hp-model').textContent(), 'Claude');
+  await page.locator('#hp-model').click(); await item('Claude').filter({ hasText: 'Opus' }).click();
+  assert.equal(await page.locator('#hp-model .cc-m').textContent(), 'Claude');
   assert.equal((await saved()).claude, 'opus');
   assert.match(await readFile(join(vault, 'Helios/System/Models.md'), 'utf8'), /claude: opus/);
   assert.deepEqual(errors, []);

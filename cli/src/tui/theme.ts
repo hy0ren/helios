@@ -1,6 +1,6 @@
 // The app's tokens (spec §5.10). Ink/chalk downsample 24-bit to 256 colors itself.
-const deck = { ember: '#FF8A1F', arc: '#3FA9FF', ink: '#EAF0F5', ink2: '#93A1AE', tick: '#3A4856', go: '#3DDC97', stop: '#FF5C5C' };
-const apollo = { ember: '#D96A00', arc: '#1F7FD1', ink: '#16202A', ink2: '#5B6875', tick: '#B8C2CC', go: '#1E9E6A', stop: '#D13B3B' };
+const deck = { ember: '#FF8A1F', flare: '#FFC46B', arc: '#3FA9FF', ink: '#EAF0F5', ink2: '#93A1AE', tick: '#3A4856', go: '#3DDC97', stop: '#FF5C5C' };
+const apollo = { ember: '#D96A00', flare: '#A84A00', arc: '#1F7FD1', ink: '#16202A', ink2: '#5B6875', tick: '#B8C2CC', go: '#1E9E6A', stop: '#D13B3B' };
 export type Palette = typeof deck;
 export interface Theme { plain: boolean; motion: boolean; color: Palette | null }
 
@@ -30,12 +30,22 @@ export function core(theme: Theme, state: CoreState, frame: number): Core {
   return { color: tint(theme, 'tick'), dim: false };
 }
 export const GUTTER = 7;
-// The app's angular HELIOS, three rows of block characters.
+// HELIOS in large shadowed block letters, for the first screen.
 export const WORDMARK = [
-  '█ █ █▀▀ █   ▀█▀ █▀█ █▀▀',
-  '█▀█ █▀  █    █  █ █ ▀▀█',
-  '▀ ▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀',
+  '██╗  ██╗███████╗██╗     ██╗ ██████╗ ███████╗',
+  '██║  ██║██╔════╝██║     ██║██╔═══██╗██╔════╝',
+  '███████║█████╗  ██║     ██║██║   ██║███████╗',
+  '██╔══██║██╔══╝  ██║     ██║██║   ██║╚════██║',
+  '██║  ██║███████╗███████╗██║╚██████╔╝███████║',
+  '╚═╝  ╚═╝╚══════╝╚══════╝╚═╝ ╚═════╝ ╚══════╝',
 ];
+export const WORDMARK_WIDTH = WORDMARK[0].length;
+// Ember into flare across the letters; t runs 0 to 1.
+export function glow(theme: Theme, t: number): string | undefined {
+  if (!theme.color) return undefined;
+  const channels = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)), a = channels(theme.color.ember), b = channels(theme.color.flare);
+  return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
 export const MODES = ['default', 'acceptEdits', 'plan'] as const;
 export const modeLabel = { default: 'edits ask first', acceptEdits: 'edits allowed', plan: 'read only' } as const;
 export function gauge(percent: number | null): string {

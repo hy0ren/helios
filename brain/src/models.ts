@@ -42,6 +42,10 @@ export function availableMemory(): number {
   try { return parseVmStat(execFileSync('/usr/bin/vm_stat', { encoding: 'utf8' })) ?? freemem(); } catch { return freemem(); }
 }
 
+// llama-server reserves the whole context's cache at launch, on top of the weights.
+// ponytail: about 150 KB per token, typical for small and mid-size models; read the GGUF header if a model's cache is far off.
+const footprintGB = (m: Pick<Model, 'sizeGB' | 'ctx'>) => Math.round((m.sizeGB * 1.1 + m.ctx * 150_000 / 1e9) * 100) / 100;
+
 // A split model is named <prefix>-00001-of-0000N.gguf; every shard has to be present.
 function shardNames(first: string): string[] {
   const split = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/.exec(first);
@@ -111,7 +115,7 @@ export class ModelManager {
     const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'model';
     let id = `local-${slug}`; for (let i = 2; this.#models.some(m => m.id === id); i++) id = `local-${slug}-${i}`;
     let port = 4113; while (this.#models.some(m => m.port === port)) port++;
-    const m: Model = { id, name: name.trim(), role, repo, file, revision: info.sha, sizeGB: Math.round(shards.reduce((s, f) => s + sizes.get(f)!, 0) / 1e6) / 1e3, ctx: 32768, port, offlineDefaultFor: [] };
+    const m: Model = { id, name: name.trim(), role, repo, file, revision: info.sha, sizeGB: Math.round(shards.reduce((s, f) => s + sizes.get(f)!, 0) / 1e6) / 1e3, ctx: 8192, port, offlineDefaultFor: [] };
     validate([...this.#models, m]);
     this.#models.push(m); this.#downloads.set(id, { state: 'downloading' }); await this.#save();
     await this.#log.append({ type: 'system', title: `Downloading ${m.name}`, detail: `${repo} (${m.sizeGB} GB)` });
@@ -149,9 +153,9 @@ export class ModelManager {
   }
 
   status(): ModelStatus[] {
-    return this.#models.map(({ id, name, role, port, sizeGB }) => {
+    return this.#models.map(({ id, name, role, port, sizeGB, ctx }) => {
       const d = this.#downloads.get(id);
-      return { id, name, role, loaded: this.#running.get(id)?.loaded ?? false, port, sizeGB, memGB: this.#running.has(id) ? sizeGB * 1.1 : 0, state: d?.state ?? 'ready', ...(d?.error ? { error: d.error } : {}) };
+      return { id, name, role, loaded: this.#running.get(id)?.loaded ?? false, port, sizeGB, memGB: this.#running.has(id) ? footprintGB({ sizeGB, ctx }) : 0, state: d?.state ?? 'ready', ...(d?.error ? { error: d.error } : {}) };
     });
   }
   url(role: 'general' | 'coder'): string | null {
@@ -178,7 +182,7 @@ export class ModelManager {
     if (d) throw new Error(d.state === 'downloading' ? `${m.name}: Still downloading` : `${m.name}: download failed (${d.error})`);
     const file = await this.#files(m);
     // Serialize loads so two processes cannot both reserve the same free memory snapshot.
-    const needs = m.sizeGB * 1.1, free = (this.#options.freeMemory ?? availableMemory)() / 1e9;
+    const needs = footprintGB(m), free = (this.#options.freeMemory ?? availableMemory)() / 1e9;
     if (needs > free) throw new Error(`Not enough memory: needs ${needs.toFixed(2)} GB, ${free.toFixed(2)} GB free`);
     const probe = createServer();
     await new Promise<void>((ok, bad) => { probe.once('error', bad); probe.listen(m.port, '127.0.0.1', ok); });

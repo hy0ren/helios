@@ -1,7 +1,7 @@
 import { createElement as h } from 'react';
 import { render } from 'ink';
 import { spawn } from 'node:child_process';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { brain } from './brain.ts';
 import { sessions } from './session.ts';
@@ -25,19 +25,11 @@ export async function branchOf(cwd: string): Promise<string | undefined> {
     if (dirname(dir) === dir) return undefined;
   }
 }
-// First launch in a folder shows the wordmark; the marker lives with project settings.
-async function firstLaunch(cwd: string): Promise<boolean> {
-  const marker = join(cwd, '.helios', 'launched');
-  if (await stat(marker).then(() => true, () => false)) return false;
-  await mkdir(dirname(marker), { recursive: true, mode: 0o700 }).then(() => writeFile(marker, new Date().toISOString() + '\n')).catch(() => {});
-  return true;
-}
-
 // Everything the TUI does in a folder (header, ! commands, @ completion) uses the session's own folder, never the
 // one helios was launched from: attach and --resume can pick a session made elsewhere.
 export async function folderProps(session: { cwd?: string }, launched: string) {
   const cwd = session.cwd ?? launched;
-  return { cwd, first: await firstLaunch(cwd), branch: await branchOf(cwd), files: (p: string) => completeFiles(cwd, p) };
+  return { cwd, first: true, branch: await branchOf(cwd), files: (p: string) => completeFiles(cwd, p) };
 }
 
 export async function interactive(o: { args: string[]; cwd: string; mode: string; backend: string; resume?: string; continue: boolean }) {

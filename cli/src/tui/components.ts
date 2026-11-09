@@ -1,6 +1,6 @@
 import { createElement as h, type ReactNode } from 'react';
 import { Box, Text } from 'ink';
-import { tint, CORE_GLYPH, GUTTER, WORDMARK, modeLabel, gauge, type Theme, type Core } from './theme.ts';
+import { tint, glow, CORE_GLYPH, GUTTER, WORDMARK, WORDMARK_WIDTH, modeLabel, gauge, type Theme, type Core } from './theme.ts';
 import { toolLine, diffCounts, elapsed, type Item, type Permission } from './model.ts';
 
 // Three levels carry the hierarchy: ink for content, ink 2 for labels and readouts, tick for structure.
@@ -27,8 +27,9 @@ export function Header(p: { theme: Theme; cwd: string; branch?: string; first: b
   const folder = p.cwd.replace(process.env.HOME ?? '\0', '~');
   const where = fit(folder, p.width - 12 - (p.branch ? p.branch.length + 2 : 0)) + (p.branch ? '  ' : '');
   const place = [h(Text, { key: 'f', color: tint(p.theme, 'ink2') }, where), ...(p.branch ? [h(Text, { key: 'b', color: tint(p.theme, 'ink') }, p.branch)] : [])];
-  if (p.first && p.width >= 40) return h(Box, { flexDirection: 'column' },
-    ...WORDMARK.map((line, i) => h(Text, { key: i, color: tint(p.theme, 'ember') }, ' ' + line)),
+  if (p.first && !p.theme.plain && p.width > WORDMARK_WIDTH + 1) return h(Box, { flexDirection: 'column' },
+    // Four columns to a shade: smooth enough, and a handful of spans per row.
+    ...WORDMARK.map((line, i) => h(Text, { key: i }, ' ', ...(line.match(/.{1,4}/g) ?? []).map((part, j) => h(Text, { key: j, color: glow(p.theme, j * 4 / WORDMARK_WIDTH) }, part)))),
     h(Text, {}, ' ', ...place));
   const gap = Math.max(2, p.width - 10 - where.length - (p.branch?.length ?? 0));
   // Plain output (logs, screen readers) names Helios instead of drawing the glyph.
@@ -160,6 +161,13 @@ export function StatusLine(p: { theme: Theme; width: number; online: boolean | n
     parts.push(h(Text, { key: label + value, color: tint(p.theme, tone) }, value + '    '));
   }
   return h(Box, { marginTop: 1 }, h(Text, {}, ' '), ...parts);
+}
+
+// What / or @ would do, under the prompt while the word is being typed.
+export function Suggestions(p: { theme: Theme; options: [string, string][]; width: number }) {
+  const widest = Math.max(...p.options.map(([name]) => name.length));
+  return h(Box, { flexDirection: 'column' }, ...p.options.slice(0, 6).map(([name, what], i) => h(Text, { key: i }, '   ',
+    h(Text, { color: tint(p.theme, i ? 'ink2' : 'ember') }, pad(name, widest)), h(Text, { color: tint(p.theme, 'ink2') }, what ? '  ' + fit(what, Math.max(1, p.width - widest - 5)) : ''))));
 }
 
 export function Prompt(p: { theme: Theme; lines: string[]; hint: string; width: number; busy: boolean }) {

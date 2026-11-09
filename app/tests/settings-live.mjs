@@ -71,7 +71,7 @@ try {
 
   // Thinking level on the right-hand chat: every level, it sticks, and it goes out with the message.
   const chip = page.locator('#hp-effort');
-  await chip.click();
+  await page.locator('#hp-model').click(); await page.getByRole('menuitem', { name: /^Effort/ }).click();
   assert.deepEqual(await page.locator('[role="menu"] [role^="menuitem"]').evaluateAll(i => i.map(x => x.innerText.split('\n')[0])), ['Low', 'Medium', 'High', 'Extra high', 'Max']);
   await page.locator('[role="menu"] [role^="menuitem"]').filter({ hasText: 'Extra high' }).click();
   assert.equal(await chip.textContent(), 'Extra high');
@@ -92,7 +92,7 @@ try {
   await page.locator('dialog[open]').getByRole('button', { name: 'Rename' }).click();
   await page.waitForFunction(() => Helios.sections.find(s => s.id === 'chats').tree[0].items[0]?.label === 'Taxes');
   await main.locator('[data-cx="delete"]').click();
-  await page.locator('dialog[open]').getByRole('button', { name: 'Delete chat' }).click();
+  assert.equal(await page.locator('dialog[open]').count(), 0, 'a chat moves to Trash without a confirmation');
   await page.waitForFunction(() => Helios.current.page === 'start');
   await main.getByText('No chats yet', { exact: false }).waitFor();
 

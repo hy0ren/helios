@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const families = {
   wikipedia: ['wikipedia', /^wikipedia_en_all_maxi_\d{4}-\d{2}\.zim$/],
   stackoverflow: ['stack_exchange', /^stackoverflow.com_en_all_\d{4}-\d{2}\.zim$/],
-  wikimed: ['mdwiki', /^mdwiki_en_all_\d{4}-\d{2}\.zim$/],
+  wikimed: ['other', /^mdwiki_en_all_\d{4}-\d{2}\.zim$/],
   gutenberg: ['gutenberg', /^gutenberg_en_all_\d{4}-\d{2}\.zim$/],
   devdocs: ['devdocs', /^devdocs_en_[a-z0-9_.+-]+_\d{4}-\d{2}\.zim$/],
 };

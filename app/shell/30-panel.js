@@ -156,6 +156,44 @@
   });
 
   /* One streaming transport and plain-text reply renderer for all three chat surfaces. */
+  /* The / and @ previews: a menu above the box while the word is typed. Enter or Tab takes the top row, the arrows walk it.
+     Esc hides it until that word is gone, and leaves the text alone. */
+  function typeahead(input, id, trigger, load, done) {
+    var revision = 0, hidden = -1, at = -1, mine = null;   /* / and @ share a box: each only touches the menu it opened */
+    function open() { return openMenu && openMenu.node === mine; }
+    function close() { if (open()) closeMenu(false, true); }   /* instant: it is rebuilt on every key */
+    async function update() {
+      var current = ++revision, end = input.selectionStart, before = input.value.slice(0, end), match = before.match(trigger);
+      close();
+      if (!match) { hidden = -1; return; }
+      var start = end - match[1].length - 1;
+      if (hidden === start) return;
+      hidden = -1;
+      var items = await load(match[1]);
+      if (current !== revision || !input.isConnected || input.value.slice(0, input.selectionStart) !== before || !items.length) return;
+      at = start;
+      popMenu(input, items, function (item) {
+        input.value = input.value.slice(0, start) + input.value.slice(end);
+        input.setSelectionRange(start, start);
+        input.dispatchEvent(new Event('input', { bubbles: true })); input.focus();
+        done(item);
+      });
+      mine = openMenu.node; mine.id = id; input.setAttribute('aria-controls', id);
+      mine.querySelector('.menu-item').classList.add('open');
+      mine.addEventListener('keydown', function (e) { if (e.key === 'Escape') hidden = start; }, true);
+      input.focus();
+    }
+    function key(event) {
+      if (!open() || event.isComposing) return;
+      var first = mine.querySelector('.menu-item');
+      if (event.key === 'ArrowDown') { event.preventDefault(); first.focus(); }
+      else if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey) { event.preventDefault(); first.click(); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); hidden = at; ++revision; close(); }
+    }
+    input.addEventListener('input', update); input.addEventListener('keydown', key);
+    return function () { ++revision; close(); input.removeEventListener('input', update); input.removeEventListener('keydown', key); };
+  }
+
   H.chat = {
     header: function (meta, forceLocal) {
       var target = { 'local-general': 'Local general', 'local-coder': 'Local coder', claude: 'Claude', codex: 'Codex' }[meta.target] || meta.target || 'Helios';
@@ -204,33 +242,18 @@
       }).slice(0, 8);
     },
     bindNotes: function (input, id, pick) {
-      var revision = 0;
-      function close() { if (openMenu && openMenu.anchor === input) closeMenu(); }
-      async function update() {
-        var current = ++revision, end = input.selectionStart, before = input.value.slice(0, end), match = before.match(/(?:^|\s)@([^\s@]*)$/);
-        close();
-        if (!match) return;
-        var notes = await H.chat.notes(match[1]);
-        if (current !== revision || !input.isConnected || input.value.slice(0, input.selectionStart) !== before || !notes.length) return;
-        var start = end - match[1].length - 1;
-        popMenu(input, notes.map(function (note) { return { label: note.title || note.id, sub: note.provenance.ref, note: note }; }), function (item) {
-          input.value = input.value.slice(0, start) + input.value.slice(end);
-          input.setSelectionRange(start, start);
-          pick({ title: item.label, ref: item.note.provenance.ref });
-          input.dispatchEvent(new Event('input', { bubbles: true })); input.focus();
-        });
-        openMenu.node.id = id; input.setAttribute('aria-controls', id); input.focus();
-      }
-      function key(event) {
-        if (!openMenu || openMenu.anchor !== input) return;
-        if (event.key === 'ArrowDown' || event.key === 'Enter') {
-          event.preventDefault();
-          var first = openMenu.node.querySelector('.menu-item');
-          if (event.key === 'Enter') first.click(); else first.focus();
-        } else if (event.key === 'Escape') { event.preventDefault(); ++revision; close(); }
-      }
-      input.addEventListener('input', update); input.addEventListener('keydown', key);
-      return function () { ++revision; close(); input.removeEventListener('input', update); input.removeEventListener('keydown', key); };
+      return typeahead(input, id, /(?:^|\s)@([^\s@]*)$/, async function (word) {
+        return (await H.chat.notes(word)).map(function (note) { return { label: note.title || note.id, sub: note.provenance.ref, note: note }; });
+      }, function (item) { pick({ title: item.label, ref: item.note.provenance.ref }); });
+    },
+    /* What / offers in a chat box. act: model, effort, local, send, and newChat where a box can start one. */
+    bindCommands: function (input, id, act) {
+      var list = [['/model', 'Choose a model and how hard it thinks', act.model], ['/effort', 'Change how hard Helios thinks', act.effort], ['/local', 'Keep this chat on the Mac Studio', act.local]]
+        .concat(act.newChat ? [['/new', 'Start a new chat', act.newChat]] : [])
+        .concat(QUICK.map(function (q) { return ['/' + q[0].split(' ')[0].toLowerCase(), q[1], function () { input.value = q[1]; act.send(); }]; }));
+      return typeahead(input, id, /^\/(\S*)$/, function (word) {
+        return list.filter(function (c) { return c[0].indexOf('/' + word.toLowerCase()) === 0; }).map(function (c) { return { label: c[0], sub: c[1], run: c[2] }; });
+      }, function (item) { item.run(); });
     },
     request: async function (body, receive, signal) {
       var response = await fetch('/api/chat', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers()), body: JSON.stringify(body), signal: signal });
@@ -255,6 +278,16 @@
         if (!terminal) throw new Error('Reply ended before completion');
       } finally { reader.releaseLock(); }
     },
+    controls: function (composer, state) {
+      if (!composer) return;
+      var busy = !!state.busy, button = composer.querySelector('#hp-send, [data-cx="send"]');
+      composer.classList.toggle('thinking', busy);
+      if (!button) return;
+      var label = busy ? 'Stop reply' : 'Send';
+      button.setAttribute('aria-label', label); button.setAttribute('data-tip', label);
+      button.innerHTML = busy ? '<span class="comp-stop-mark" aria-hidden="true"></span>' : ic('arrow-up');
+      button.disabled = busy && !state.controller;
+    },
     reply: async function (state, body, host, scroll) {
       var node = document.createElement('div'); node.className = 'entry ai chat-reply';
       var head = document.createElement('div'); head.className = 'who'; head.textContent = 'Helios · Working on it';
@@ -263,7 +296,10 @@
       node.append(head, text, sources); host.appendChild(node);
       async function run(local) {
         if (state.busy) return;
-        state.busy = true; text.textContent = ''; sources.replaceChildren(); node.querySelector('button')?.remove();
+        state.busy = true; state.controller = new AbortController();
+        var controller = state.controller;
+        text.textContent = ''; sources.replaceChildren(); node.querySelector('button')?.remove();
+        if (scroll) scroll();
         var request = Object.assign({}, body, { chatId: state.chatId || body.chatId });
         if (local) request.forceLocal = true;
         var failed;
@@ -277,13 +313,17 @@
             } else if (event === 'text') { text.textContent += data.t; }
             else if (event === 'error') failed = data.message;
             if (scroll) scroll();
-          });
-        } catch (error) { failed = error.message; }
-        finally { state.busy = false; }
+          }, controller.signal);
+        } catch (error) { failed = controller.signal.aborted ? 'Reply stopped' : error.message; }
+        finally { state.busy = false; state.controller = null; }
+        if (controller.signal.aborted) failed = 'Reply stopped';
         if (failed) {
           var error = document.createElement('span'); error.className = 'faint'; error.textContent = failed; sources.append(error);
-          var retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.textContent = 'Retry locally'; retry.onclick = function () { run(true); }; node.appendChild(retry);
+          if (!controller.signal.aborted) {
+            var retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.textContent = 'Retry locally'; retry.onclick = function () { run(true); }; node.appendChild(retry);
+          }
         }
+        if (scroll) scroll();
       }
       await run(false);
       return node;
@@ -347,6 +387,14 @@
   H.prefs = { model: function () { return saved('model', 'Auto'); }, effort: function () { return saved('effort', 'Medium'); },
     set: function (k, v) { try { localStorage.setItem('helios.' + k, v); } catch (e) {} H.emit('prefs', { key: k, value: v }); } };
   H.MODELS = MODELS; H.EFFORTS = EFFORTS;   /* one list: Command center's chat reuses these */
+  /* One chip for every chat box: the model, then how hard it thinks. H.modelMenu opens it. */
+  H.modelChip = function (attrs, model, effort, effortId) {
+    return '<button class="comp-chip model-chip" type="button" aria-haspopup="menu" aria-label="Model: ' + esc(model) + ', thinking: ' + esc(effort) + '" ' + attrs + '><span class="cc-m">' + esc(model) + '</span><span class="cc-e"' + (effortId ? ' id="' + effortId + '"' : '') + '>' + esc(effort) + '</span></button>';
+  };
+  H.paintModelChip = function (chip, model, effort) {
+    chip.querySelector('.cc-m').textContent = model; chip.querySelector('.cc-e').textContent = effort;
+    chip.setAttribute('aria-label', 'Model: ' + model + ', thinking: ' + effort);
+  };
   var QUICK = [['Brief me', 'Brief me'], ['Status', 'Status'], ['Agents', 'What are my agents doing?'], ['Calendar', 'What’s on my calendar today?'], ['Draft', 'Draft']];
   var ATTACH = [
     ['VYCE - Solace tech pack.pdf', 'VYCE / Solace, edited yesterday', 'note'],
@@ -404,20 +452,21 @@
       '<div class="hp-quick" id="hp-quick" role="group" aria-label="Quick commands">' + QUICK.map(function (q) {
         return '<button class="hp-qc" type="button" data-q="' + esc(q[1]) + '">' + esc(q[0]) + '</button>';
       }).join('') + '</div>' +
-      '<div class="composer" id="hp-composer">' +
+      '<div class="composer chat-compose" id="hp-composer">' +
         '<div id="hp-ctx"></div>' +
+        '<div class="comp-input">' +
+        '<button class="round-btn" type="button" id="hp-attach" aria-haspopup="menu" aria-label="Attach context" data-tip="Attach a file or this page">' + ic('plus') + '</button>' +
         '<label class="sr-only" for="hp-input">Message Helios</label>' +
-        '<textarea id="hp-input" rows="2" placeholder="Ask Helios"></textarea>' +
+        '<textarea id="hp-input" rows="1" placeholder="Ask Helios…" aria-describedby="hp-compose-hint"></textarea>' +
+        '<button class="round-btn send" type="button" id="hp-send" aria-label="Send" data-tip="Send">' + ic('arrow-up') + '</button>' +
+        '<button class="round-btn mic" type="button" id="hp-mic" aria-pressed="false" aria-label="Talk to Helios" data-tip="Talk to Helios">' + ic('mic') + '</button>' +
+        '</div>' +
         '<div class="comp-foot">' +
-          '<button class="round-btn" type="button" id="hp-attach" aria-haspopup="menu" aria-label="Attach context" data-tip="Attach a file or this page">' + ic('plus') + '</button>' +
           '<button class="comp-chip" type="button" id="hp-force-local" aria-pressed="false">Force local</button><span class="spacer"></span>' +
-          '<button class="comp-chip" type="button" id="hp-model" aria-haspopup="menu" aria-label="Model: ' + esc(model) + '"><span>' + esc(model) + '</span>' + ic('chevron-down') + '</button>' +
-          '<button class="comp-chip eff" type="button" id="hp-effort" aria-haspopup="menu" aria-label="Thinking: ' + esc(effort) + '" data-tip="How hard Helios thinks">' + esc(effort) + '</button>' +
-          '<button class="round-btn mic" type="button" id="hp-mic" aria-pressed="false" aria-label="Talk to Helios" data-tip="Talk to Helios">' + ic('mic') + '</button>' +
-          '<button class="round-btn send" type="button" id="hp-send" aria-label="Send" data-tip="Send">' + ic('arrow-up') + '</button>' +
+          H.modelChip('id="hp-model"', model, effort, 'hp-effort') +
         '</div>' +
       '</div>' +
-      '<p class="hp-hint">Type <span class="kbd">/</span> for skills, <span class="kbd">@</span> for context</p>';
+      '<p class="hp-hint" id="hp-compose-hint">Enter to send · Shift + Enter for a new line · / for commands · @ for context</p>';
     el.panel = panel;
     el.threads = $('#hp-threads');
     el.tabs = $('#hp-tabs-list');
@@ -485,6 +534,7 @@
     renderCtx();
     renderMeter();
     renderTabs();
+    H.chat.controls(el.composer, t);
     if (t.scroll == null) toLatest(t); else t.thread.scrollTop = t.scroll;
     if (switching && H.motion) H.motion.enter(t.thread, { duration: 220 });
     setPill();
@@ -551,7 +601,7 @@
     });
     if (st) el.more.setAttribute('data-st', st); else el.more.removeAttribute('data-st');
   }
-  function setStatus(t) { if (t) renderTabs(); }
+  function setStatus(t) { if (t) renderTabs(); if (active) H.chat.controls(el.composer, active); }
 
   /* ---------- thread ---------- */
   function setPill() {
@@ -687,9 +737,9 @@
         function (e) { stream('Couldn’t start that job. ' + e.message, null, t, true); });
   }
   function send() {
+    if (H.live && active.busy) return;
     var text = el.input.value.trim();
     if (!text) { el.input.focus(); return; }
-    if (H.live && active.busy) return;
     addMe(text);
     el.input.value = '';
     active.draft = '';
@@ -744,12 +794,12 @@
 
   /* ---------- pop menus (model, recent chats) ---------- */
   var openMenu = null;
-  function closeMenu(refocus) {
+  function closeMenu(refocus, instant) {
     if (!openMenu) return;
     var m = openMenu; openMenu = null;
     m.anchor.setAttribute('aria-expanded', 'false');
     m.node.inert = true;
-    if (H.motion) H.motion.exit(m.node, function () { m.node.remove(); });
+    if (H.motion && !instant) H.motion.exit(m.node, function () { m.node.remove(); });
     else m.node.remove();
     document.removeEventListener('pointerdown', m.outside, true);
     if (refocus) m.anchor.focus();
@@ -761,9 +811,11 @@
     node.className = 'menu float';
     node.setAttribute('role', 'menu');
     node.innerHTML = items.map(function (it, i) {
+      if (it.sep) return '<div class="menu-sep" role="separator"></div>';
       return '<button class="menu-item' + (it.sub ? ' tall' : '') + '" type="button" role="menuitem' + (it.checked != null ? 'radio' : '') + '"' +
         (it.checked != null ? ' aria-checked="' + !!it.checked + '"' : '') + (it.disabled ? ' disabled' : '') + ' data-i="' + i + '">' + (it.icon ? ic(it.icon) : '') +
-        '<span class="mi-text"><span>' + esc(it.label) + '</span>' + (it.sub ? '<span class="mi-sub">' + esc(it.sub) + '</span>' : '') + '</span></button>';
+        '<span class="mi-text"><span>' + esc(it.label) + '</span>' + (it.sub ? '<span class="mi-sub">' + esc(it.sub) + '</span>' : '') + '</span>' +
+        (it.note ? '<span class="mi-note">' + esc(it.note) + '</span>' : '') + (it.key ? '<span class="mi-key">' + esc(it.key) + '</span>' : '') + (it.more ? ic('chevron-right', 'mi-more') : '') + '</button>';
     }).join('');
     ($('#layer') || document.body).appendChild(node);
     var r = anchor.getBoundingClientRect(), w = node.offsetWidth, h = node.offsetHeight;
@@ -784,6 +836,10 @@
         btns[(i + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length].focus();
       } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); btns[e.key === 'Home' ? 0 : btns.length - 1].focus(); }
       else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
+      else {
+        var keyed = items.filter(function (it) { return it.key && it.key === e.key; })[0];
+        if (keyed) { e.preventDefault(); closeMenu(true); pick(keyed); }
+      }
     });
     var outside = function (e) { if (!node.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
     document.addEventListener('pointerdown', outside, true);
@@ -791,7 +847,8 @@
     openMenu = { node: node, anchor: anchor, outside: outside };
     (node.querySelector('[aria-checked="true"]') || btns[0]).focus();
   }
-  function setEffort(v) { effort = v; if (el.effort) { el.effort.textContent = v; el.effort.setAttribute('aria-label', 'Thinking: ' + v); } }
+  function setEffort(v) { effort = v; if (el.model) H.paintModelChip(el.model, model, effort); }
+  function setModel(v) { model = v; if (el.model) H.paintModelChip(el.model, model, effort); }
   H.on('prefs', function (p) { if (p.key === 'effort') setEffort(p.value); else if (p.key === 'model' && el.model) setModel(p.value); });
   /* A chat continued on the Chats page shows up in its open tab here too. */
   H.on('data', function (d) {
@@ -829,12 +886,19 @@
 
   function wire() {
     if (H.live) H.chat.bindNotes(el.input, 'hp-note-picker', function (note) { setCtx(note); });
+    /* before Enter-to-send below: an open preview takes the key */
+    H.chat.bindCommands(el.input, 'hp-slash-picker', {
+      model: function () { H.modelMenu(el.model, model, setModel, effort, saveEffort); },
+      effort: function () { H.effortMenu(el.model, effort, saveEffort); },
+      local: function () { $('#hp-force-local').click(); },
+      newChat: newChat, send: send
+    });
     el.input.addEventListener('input', function () { grow(); if (active) active.draft = el.input.value; });
     el.input.addEventListener('keydown', function (e) {
       if (!e.defaultPrevented && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     });
     $('#hp-force-local').addEventListener('click', function () { this.setAttribute('aria-pressed', String(this.getAttribute('aria-pressed') !== 'true')); });
-    $('#hp-send').addEventListener('click', send);
+    $('#hp-send').addEventListener('click', function () { if (H.live && active.busy) active.controller?.abort(); else send(); });
     $('#hp-new').addEventListener('click', newChat);
     $('#hp-history').addEventListener('click', function () {
       popMenu(this, (H.live ? H.data.list('chats').slice().sort(function(a,b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); }).slice(0,5).map(function(c) { return [c.title,c.id]; }) : RECENT).map(function (r) { return { label: r[0], id: r[1], icon: 'message' }; }), function (it) {
@@ -878,35 +942,32 @@
         e.preventDefault(); step(e.code === 'BracketRight' ? 1 : -1);
       }
     });
-    el.effort = $('#hp-effort');
-    el.effort.addEventListener('click', function () {
-      popMenu(el.effort, EFFORTS.map(function (m) { return { label: m[0], sub: m[1], checked: m[0] === effort }; }), function (it) {
-        setEffort(it.label); H.prefs.set('effort', it.label);
-      });
-    });
     /* quick commands send their prompt in the current tab */
     $('#hp-quick').addEventListener('click', function (e) {
       var q = e.target.closest('[data-q]'); if (!q || (H.live && active.busy)) return;
       addMe(q.getAttribute('data-q')); reply(q.getAttribute('data-q'));
     });
-    function setModel(label) {
-      model = label;
-      el.model.firstChild.textContent = model;
-      el.model.setAttribute('aria-label', 'Model: ' + model);
-    }
-    el.model.addEventListener('click', function () { H.modelMenu(el.model, model, setModel); });
+    function saveEffort(v) { setEffort(v); H.prefs.set('effort', v); }
+    el.model.addEventListener('click', function () { H.modelMenu(el.model, model, setModel, effort, saveEffort); });
     /* The model menu, for this panel and Command center's chat. Live: each provider shows the model Daniel chose for it
        (saved in the brain, shared with the CLI), and can change it. */
-    H.modelMenu = function (anchor, current, set) {
-      var plain = function () { popMenu(anchor, MODELS.map(function (m) { return { label: m[0], sub: m[1], checked: m[0] === current }; }), function (it) { set(it.label); }); };
-      if (!H.live) return plain();
+    H.modelMenu = function (anchor, current, set, thinking, setThinking) {
+      var open = function (uses, more) {
+        popMenu(anchor, MODELS.map(function (m, i) { return { label: m[0], note: uses[m[0]], key: String(i + 1), checked: m[0] === current }; })
+          .concat([{ sep: true }, { label: 'Effort', note: thinking, more: true, act: 'effort' }], more ? [{ label: 'More models', more: true, act: 'more' }] : []),
+          function (it) { if (it.act === 'effort') H.effortMenu(anchor, thinking, setThinking); else if (it.act === 'more') more(); else set(it.label); });
+      };
+      if (!H.live) return open({});
       H.call('GET', '/api/model-choices').then(function (v) {
         var c = v.choices, local = function (id) { var m = v.local.filter(function (x) { return x.id === id; })[0]; return m ? m.name : id; };
-        var uses = { Claude: cap(c.claude), Codex: c.codex || 'Codex default', 'Local general': local(c.general), 'Local coder': local(c.coder) };
-        popMenu(anchor, MODELS.map(function (m) { return { label: m[0], sub: uses[m[0]] ? 'Uses ' + uses[m[0]] : m[1], checked: m[0] === current }; })
-          .concat([{ label: 'Claude model…', icon: 'cpu', act: 'claude' }, { label: 'Codex model…', icon: 'cpu', act: 'codex' }, { label: 'Local models…', icon: 'cpu', act: 'local' }]),
-          function (it) { if (it.act) chooseModel(anchor, it.act, v); else set(it.label); });
-      }, plain);   /* no saved choices (models unavailable): the backend list still works */
+        open({ Claude: cap(c.claude), Codex: c.codex || 'Codex default', 'Local general': local(c.general), 'Local coder': local(c.coder) }, function () {
+          popMenu(anchor, [{ label: 'Claude model…', icon: 'cpu', act: 'claude' }, { label: 'Codex model…', icon: 'cpu', act: 'codex' }, { label: 'Local models…', icon: 'cpu', act: 'local' }],
+            function (it) { chooseModel(anchor, it.act, v); });
+        });
+      }, function () { open({}); });   /* no saved choices (models unavailable): the backend list still works */
+    };
+    H.effortMenu = function (anchor, current, set) {
+      popMenu(anchor, EFFORTS.map(function (m) { return { label: m[0], sub: m[1], checked: m[0] === current }; }), function (it) { set(it.label); });
     };
     function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
     function saveChoice(patch) {

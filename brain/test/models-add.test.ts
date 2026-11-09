@@ -37,7 +37,7 @@ test('an added model is pinned, sized and given a free port, and downloads with 
   const added = await f.manager.add({ repo: 'owner/small-GGUF', file: 'Q4/small-00001-of-00002.gguf', name: 'Small coder', role: 'coder' });
   assert.equal(typeof added, 'object');
   const m = ((await f.vault.read('System/Models.md')).fm.models as any[]).find(x => x.name === 'Small coder');
-  assert.deepEqual([m.id, m.revision, m.sizeGB, m.port, m.ctx, m.offlineDefaultFor], ['local-small-coder', SHA, 4.5, 4113, 32768, []]);
+  assert.deepEqual([m.id, m.revision, m.sizeGB, m.port, m.ctx, m.offlineDefaultFor], ['local-small-coder', SHA, 4.5, 4113, 8192, []]);
   assert.deepEqual(calls, [['owner/small-GGUF', 'Q4/small-00001-of-00002.gguf', SHA]]);
   assert.equal(f.manager.status().find(x => x.id === 'local-small-coder')!.state, 'downloading');
   await assert.rejects(f.manager.load('local-small-coder'), /Still downloading/);

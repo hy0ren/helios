@@ -76,6 +76,16 @@ test('Claude representative usage limit result includes cap and no done', async 
   const result = await Array.fromAsync(runClaude(await fake(t, `console.log(JSON.stringify({type:'result',is_error:true,subtype:'error_during_execution',result:"You've hit your limit",resets_at:'2026-10-28T00:00:00Z'}));`)));
   assert.deepEqual(result, [{ kind:'error', message:"You've hit your limit", cap:{resetsAt:'2026-10-28T00:00:00Z'} }]);
 });
+test('Claude sign-in failures are actionable and never emitted as assistant text', async t => {
+  for (const events of [
+    [{ type: 'assistant', is_api_error_message: true, error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } }, { type: 'result', is_error: true, subtype: 'success', result: 'Not logged in · Please run /login' }],
+    [{ type: 'assistant', isApiErrorMessage: true, error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } }, { type: 'result', is_error: true, subtype: 'error_during_execution', result: 'Not logged in · Please run /login' }],
+    [{ type: 'result', is_error: true, subtype: 'error_during_execution', errors: ['Not logged in · Please run /login'] }],
+  ]) {
+    const opts = await fake(t, `process.stdout.write(${JSON.stringify(events.map(e => JSON.stringify(e)).join('\n'))});process.exitCode=1;`);
+    assert.deepEqual(await Array.fromAsync(runClaude(opts)), [{ kind: 'error', message: 'Claude is not signed in. Run claude auth login in Terminal on the Mac, then retry.' }]);
+  }
+});
 test('Codex representative turn.failed limit includes cap', async t => {
   const result = await Array.fromAsync(runCodex(await fake(t, `console.log(JSON.stringify({type:'turn.failed',error:{message:'Usage limit reached'}}));`)));
   assert.deepEqual(result, [{kind:'error',message:'Usage limit reached',cap:{}}]);

@@ -19,9 +19,13 @@ const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
 const index = new Index(':memory:'), log = new EventLog(vault);
 await vault.write('Knowledge/private.md', {id:'private-note',type:'note',title:'Private balance',folder:'command/knowledge',sensitivity:'local',source:{kind:'user',ref:'fixture'}}, 'PRIVATE_NOTE_BODY');
 await index.rebuild(vault, log);
-let fail = false, cloudCalls = 0;
-const local = async function*() { yield { kind: 'text', text: 'Stream <img src=x onerror=alert(1)> ' }; await new Promise(r => setTimeout(r, 180)); yield { kind: 'text', text: '안녕 complete' }; yield { kind: 'done' }; };
-const chat = createChatService({ vault, index, caps: new Caps(dir), dataDir: dir, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true, local, claude: async function*() { cloudCalls++; if (fail) { fail = false; yield { kind: 'error', message: 'Injected failure' }; } else { yield* local(); } }, ground: async () => ({ passages: [{ lib: 'Library', t: 'Safe source', ref: 'https://example.com/source' }, {lib:'Unsafe',t:'Unsafe source',ref:'javascript:alert(1)'}], block: '' }) });
+let fail = false, cloudCalls = 0, hold = false, stopped = false;
+const local = async function*(_url, _messages, signal) {
+ yield { kind: 'text', text: 'Stream <img src=x onerror=alert(1)> ' };
+ if (hold) { await new Promise(resolve => { if (signal.aborted) resolve(); else signal.addEventListener('abort', resolve, { once: true }); }); stopped = true; return; }
+ await new Promise(r => setTimeout(r, 180)); yield { kind: 'text', text: '안녕 complete' }; yield { kind: 'done' };
+};
+const chat = createChatService({ vault, index, caps: new Caps(dir), dataDir: dir, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true, local, claude: async function*(opts) { cloudCalls++; if (fail) { fail = false; yield { kind: 'error', message: 'Injected failure' }; } else { yield* local(null, null, opts.signal); } }, ground: async () => ({ passages: [{ lib: 'Library', t: 'Safe source', ref: 'https://example.com/source' }, {lib:'Unsafe',t:'Unsafe source',ref:'javascript:alert(1)'}], block: '' }) });
 const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: new URL('../dist', import.meta.url).pathname, chat, probe: async () => true });
 let browser;
 try {
@@ -31,7 +35,31 @@ try {
  const cdp=await context.newCDPSession(page); await cdp.send('WebAuthn.enable'); await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true}});
  await page.goto(server.url); await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({state:'detached'});
  await page.evaluate(()=>Helios.panel.open());
- await page.locator('#hp-model').click(); await page.getByRole('menuitemradio',{name:/^Claude/}).click(); await page.locator('#hp-effort').click(); await page.getByRole('menuitemradio',{name:/^High/}).click();
+ await page.locator('#hp-model').click(); await page.getByRole('menuitemradio',{name:/^Claude/}).click(); await page.locator('#hp-model').click(); await page.getByRole('menuitem',{name:/^Effort/}).click(); await page.getByRole('menuitemradio',{name:/^High/}).click();
+ assert.equal((await page.locator('#hp-model').innerText()).replace(/\s+/g,' '),'Claude High','one chip shows the model and how hard it thinks');
+ // One menu: models with number keys, then effort and more models.
+ await page.locator('#hp-model').click(); await page.getByRole('menuitem',{name:/^Effort/}).waitFor();
+ assert.deepEqual(await page.locator('[role="menu"] .mi-key').allTextContents(),['1','2','3','4','5']);
+ await page.keyboard.press('2');
+ assert.equal(await page.locator('[role="menu"]').count(),0,'a number picks and closes');
+ // / previews commands; Esc hides them for that word and keeps the text; Enter then sends what was typed.
+ const box=page.locator('#hp-input'), slash=page.locator('#hp-slash-picker');
+ await box.pressSequentially('/mo'); await slash.filter({hasText:'Choose a model'}).waitFor();
+ await page.keyboard.press('Escape'); await slash.waitFor({state:'detached'});
+ assert.equal(await box.inputValue(),'/mo','Esc keeps what was typed');
+ assert.equal(await page.evaluate(()=>Helios.panel.isOpen()),true,'Esc only closes the preview');
+ await box.pressSequentially('d'); await page.waitForTimeout(50);
+ assert.equal(await slash.count(),0,'stays hidden while you finish the word');
+ await box.fill(''); await box.pressSequentially('/mo'); await slash.waitFor();
+ await page.keyboard.press('Enter'); await page.getByRole('menuitem',{name:/^Effort/}).waitFor();
+ assert.equal(await box.inputValue(),'','the command is not left in the box'); await page.keyboard.press('Escape');
+ // @ previews notes the same way, and Esc leaves it alone.
+ await page.evaluate(()=>{window.realNotes=Helios.chat.notes;Helios.chat.notes=async()=>[{id:'a',title:'Base plan',provenance:{kind:'vault',ref:'Wellness/Base plan.md'}}];});
+ const at=page.locator('#hp-note-picker');
+ await box.fill(''); await box.pressSequentially('see @ba'); await at.filter({hasText:'Wellness/Base plan.md'}).waitFor();
+ await page.keyboard.press('Escape'); await at.waitFor({state:'detached'});
+ await box.pressSequentially('s'); await page.waitForTimeout(50); assert.equal(await at.count(),0); await box.fill('');
+ await page.evaluate(()=>{Helios.chat.notes=window.realNotes;});
  await page.locator('#hp-force-local').click(); await page.locator('#hp-input').fill('Panel question'); await page.locator('#hp-send').click();
  await page.locator('#hp-thread', {hasText:'안녕 complete'}).waitFor();
  assert.equal(requests[0].choice,'Claude'); assert.equal(requests[0].effort,'High'); assert.equal(requests[0].forceLocal,true);
@@ -90,5 +118,25 @@ try {
  await page.waitForFunction(()=>Helios.data.list('chats').some(c=>c.messages[0].text==='Selected context refresh'));
  assert.equal(await page.locator('#cx-in').inputValue(),'Chat note context'); assert.match(await page.locator('#cx-ctx').innerText(),/Private balance/);
  await page.locator('[data-cx="send"]').click(); await page.locator('.cx-new',{hasText:'안녕 complete'}).waitFor(); assert.deepEqual(requests.at(-1).context,['Knowledge/private.md']);
+ await page.waitForFunction(()=>!document.querySelector('.cx-composer.thinking'));
+ // Stop cancels the provider while preserving the next draft, in both chat surfaces.
+ for (const surface of ['panel', 'full']) {
+   if (surface === 'panel') await page.evaluate(()=>{Helios.panel.open(); Helios.panel.tabs.open();});
+   else await page.evaluate(id=>Helios.navigate('chats',id),noteId);
+   const input=page.locator(surface === 'panel' ? '#hp-input' : '#cx-in');
+   const send=page.locator(surface === 'panel' ? '#hp-send' : '[data-cx="send"]');
+   hold=true; stopped=false;
+   await input.fill('Stop fixture'); await send.click();
+   await page.waitForFunction(selector=>document.querySelector(selector)?.getAttribute('aria-label')==='Stop reply',surface === 'panel' ? '#hp-send' : '[data-cx="send"]');
+   await input.fill('Keep this unsent draft'); await input.press('Enter');
+   assert.equal(await input.inputValue(),'Keep this unsent draft','Enter while busy preserves the draft');
+   await send.click();
+   await page.waitForFunction(selector=>document.querySelector(selector)?.getAttribute('aria-label')==='Send',surface === 'panel' ? '#hp-send' : '[data-cx="send"]');
+   for (let i=0;i<100 && !stopped;i++) await new Promise(r=>setTimeout(r,20));
+   assert.equal(stopped,true,'stop reaches the provider');
+   assert.equal(await input.inputValue(),'Keep this unsent draft');
+   assert.match(await page.locator(surface === 'panel' ? '#hp-thread' : '.cx-new').innerText(),/Reply stopped/);
+   hold=false;
+ }
  assert.deepEqual(errors,[]); console.log('chat: PASS');
 } finally { await browser?.close(); await server.close(); await rm(dir,{recursive:true,force:true}); }

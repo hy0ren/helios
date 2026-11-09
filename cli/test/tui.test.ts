@@ -8,7 +8,7 @@ import { render } from 'ink-testing-library';
 import { App } from '../src/tui/App.ts';
 import { createTheme } from '../src/tui/theme.ts';
 import { completeFiles, folderProps } from '../src/interactive.ts';
-import { row } from '../src/tui/components.ts';
+import { Header, row } from '../src/tui/components.ts';
 
 // Wait for a condition, not a fixed delay: the suite must hold up on a busy machine.
 async function until(check: () => unknown, what: string, ms = 10_000) {
@@ -46,9 +46,9 @@ const example = [
   { seq: 9, turnId: 't', t: 'permission', id: 'p1', name: 'bash', input: { command: 'npm install react-hook-form' }, reason: 'Adds a dependency to package.json and package-lock.json.' },
   { seq: 10, turnId: 't', t: 'status', state: 'waiting' },
 ];
-const app = (t: any, api: any, o: { plain?: boolean; columns?: number } = {}) => { const r = render(h(App, {
+const app = (t: any, api: any, o: { plain?: boolean; columns?: number; files?: (q: string) => Promise<string[]> } = {}) => { const r = render(h(App, {
   api, id: 'chat-1', cwd: '/Users/daniel/code/portfolio', theme: createTheme(o.plain ? ['--plain'] : [], {}), first: false,
-  files: async () => [], mode: 'default', backend: 'Auto', online: true, columns: o.columns ?? 80,
+  files: o.files ?? (async () => []), mode: 'default', backend: 'Auto', online: true, columns: o.columns ?? 80,
 })); t.after(() => r.unmount()); return r; };
 const rendered = (r: any, text: string) => () => r.lastFrame()?.includes(text);
 
@@ -67,6 +67,27 @@ test('y allows, Esc interrupts, Shift+Tab cycles the mode', async t => {
   r.stdin.write('\x1b'); await until(last(f.calls, ['interrupt']), 'interrupt');
   r.stdin.write('\x1b[Z'); await until(last(f.calls, ['config', { mode: 'acceptEdits' }]), 'acceptEdits');
   r.stdin.write('\x1b[Z'); await until(last(f.calls, ['config', { mode: 'plan' }]), 'plan');
+});
+
+test('the first screen spells HELIOS in large block letters; a narrow terminal gets the short header', t => {
+  const header = (width: number) => { const r = render(h(Header, { theme: createTheme([], {}), cwd: '/x', first: true, width })); t.after(() => r.unmount()); return r.lastFrame()!; };
+  const big = header(80).split('\n');
+  assert.ok(big[0].includes('██╗  ██╗███████╗██╗     ██╗ ██████╗ ███████╗'));
+  assert.ok(big[5].includes('╚═╝  ╚═╝╚══════╝╚══════╝╚═╝ ╚═════╝ ╚══════╝'));
+  const narrow = header(40); assert.ok(!narrow.includes('██╗')); assert.ok(narrow.includes('helios'));
+});
+
+test('/ and @ preview what they do; Esc hides the preview, keeps the text and interrupts nothing', async t => {
+  const f = fakeApi([]); const r = app(t, f.api, { files: async q => ['src/app.ts', 'docs/plan.md'].filter(x => x.startsWith(q)) });
+  await until(rendered(r, '›'), 'the prompt');
+  r.stdin.write('/mo'); await until(rendered(r, 'Choose a model'), 'the command preview');
+  r.stdin.write('\x1b'); await until(() => !r.lastFrame()!.includes('Choose a model'), 'Esc hides it');
+  assert.ok(r.lastFrame()!.includes('› /mo'), 'the text stays'); assert.deepEqual(f.calls, []);
+  r.stdin.write('d'); await until(rendered(r, '› /mod'), 'more typing'); assert.ok(!r.lastFrame()!.includes('Choose a model'), 'hidden until the word is gone');
+  for (let i = 0; i < 4; i++) r.stdin.write('\x7f');
+  await until(() => !r.lastFrame()!.includes('/m'), 'cleared');
+  r.stdin.write('see @sr'); await until(rendered(r, '@src/app.ts'), 'the file preview');
+  assert.ok(!r.lastFrame()!.includes('docs/plan.md'));
 });
 
 test('typing and Enter sends; a trailing backslash starts a new line; keys faster than a render are kept', async t => {

@@ -1,9 +1,9 @@
 import { createElement as h, useEffect, useRef, useState } from 'react';
 import { Box, useApp, useInput, useStdout } from 'ink';
 import { apply, emptyView, type View } from './model.ts';
-import { Header, Transcript, PermissionCard, StatusLine, Prompt } from './components.ts';
+import { Header, Transcript, PermissionCard, StatusLine, Prompt, Suggestions } from './components.ts';
 import { core, MODES, type Theme } from './theme.ts';
-import { COMMANDS, runCommand, type CommandContext } from '../commands.ts';
+import { COMMANDS, DESCRIBE, runCommand, type CommandContext } from '../commands.ts';
 import type { Sessions } from '../session.ts';
 
 export interface AppProps {
@@ -33,6 +33,7 @@ export function App(p: AppProps) {
   const [lines, setShown] = useState(['']), buffer = useRef(['']);
   const setLines = (next: string[]) => { buffer.current = next; setShown(next); };
   const [hint, setHint] = useState('');
+  const [hidden, setHidden] = useState(''), [found, setFound] = useState<string[]>([]);
   const [mode, setMode] = useState(p.mode ?? 'default'), modeRef = useRef(p.mode ?? 'default');
   // The chosen model shows at once; the strip switches to what actually ran once the next turn reports it.
   const [chosen, setChosen] = useState<{ backend: string; seq: number }>({ backend: p.backend ?? '', seq: 0 });
@@ -89,6 +90,18 @@ export function App(p: AppProps) {
     setHint(matches.length > 1 ? matches.slice(0, 8).join('  ') : matches.length ? '' : 'No matching files');
   }
 
+  // The word being typed that / or @ can preview. Esc hides its preview until the word is gone.
+  const word = lines.length === 1 && /^\/\S*$/.test(lines[0]) ? lines[0] : /(?:^|\s)(@[^\s:]*)$/.exec(lines.at(-1)!)?.[1] ?? '';
+  useEffect(() => {
+    if (!word) setHidden('');
+    if (!word.startsWith('@')) { setFound([]); return; }
+    let live = true;
+    p.files(word.slice(1)).then(names => { if (live) setFound(names); }, () => { if (live) setFound([]); });
+    return () => { live = false; };
+  }, [word]);
+  const options: [string, string][] = !word || (hidden && word.startsWith(hidden)) ? []
+    : word.startsWith('/') ? COMMANDS.filter(c => c.startsWith(word)).map(c => [c, DESCRIBE[c]]) : found.map(f => ['@' + f, '']);
+
   useInput((input, key) => {
     if (key.ctrl && input === 'c') {
       if (buffer.current.join('')) { setLines(['']); return; }
@@ -103,6 +116,7 @@ export function App(p: AppProps) {
       return;
     }
     const view = viewRef.current;
+    if (key.escape && options.length) { setHidden(word); return; }
     if (key.escape) { if (view.state !== 'idle') void p.api.interrupt(id).catch(e => say(e.message, 'error')); return; }
     if (key.tab && key.shift) {
       const prev = modeRef.current, next = MODES[(MODES.indexOf(prev as any) + 1) % MODES.length]; modeRef.current = next;
@@ -136,5 +150,6 @@ export function App(p: AppProps) {
     h(Transcript, { items: view.items, theme: p.theme, width, core: glow, busy, thinking: view.state === 'thinking', on: model.toLowerCase(), now }),
     view.permission ? h(PermissionCard, { permission: view.permission, theme: p.theme, width, rule: ruleFor(view.permission.name, view.permission.input) }) : null,
     h(Prompt, { theme: p.theme, lines, hint, width, busy: busy && !view.permission }),
+    options.length ? h(Suggestions, { theme: p.theme, options, width }) : null,
     h(StatusLine, { theme: p.theme, width, online: p.online ?? null, model: model.toLowerCase(), mode: mode as any, context: null, caps: p.caps ?? '' }));
 }

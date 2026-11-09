@@ -14,9 +14,9 @@ Changed from this plan:
 - Add phone shows a one-time link with the code in the URL fragment, not a QR code.
 - Agents may also run on `cursor-agent` and `opencode` on those tools' own sign-ins (Nov 7). Both are walled off from local-only notes.
 
-**Open gap:** an approved agent `send_email` fails with "not connected yet", because nothing passes `sendDraft` to the agent API.
-**Not verified:** iPhone pairing and push, tool-hub config paths on a real machine, and OpenCode's permission config.
-**Deferred:** the "remember" option is too broad on some prompts, Deny can race a slow "remember" save, push bodies can exceed about 4 KB, hub writes don't keep the file mode, and Resume only sees today and yesterday.
+**Email:** `send_email` works once approved (Nov 9), but no agent has it yet. To allow one, add it to that agent's realm tools in its vault note.
+**Not verified:** iPhone pairing and push, tool-hub config paths on a real machine, OpenCode's permission config, and a real Gmail send.
+**Deferred:** Deny can race a slow "remember" save, push bodies can exceed about 4 KB, hub writes don't keep the file mode, and Resume only sees today and yesterday.
 
 This note is the status record; the step checkboxes below were never ticked. Full log, local and not in git: `.superpowers/sdd/2026-10-24-phase-5-agents/progress.md`.
 

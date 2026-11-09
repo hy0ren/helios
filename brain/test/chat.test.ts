@@ -32,6 +32,16 @@ test('interruption saves valid frontmatter and partial assistant', async t => {
   assert.equal((await collect(f.chat, request())).at(-1).event, 'error');
   const [n] = await f.vault.list('Chats'); assert.equal(n.fm.type, 'chat'); assert.match(n.body, /partial\n\n> Reply interrupted/);
 });
+test('Claude sign-in guidance reaches chat without exposing arbitrary provider errors', async t => {
+  const message = 'Claude is not signed in. Run claude auth login in Terminal on the Mac, then retry.';
+  for (const detail of [message, 'PRIVATE_PROVIDER_DETAIL']) {
+    const f = await fixture(t, { claude: async function*() { yield { kind: 'error', message: detail }; } });
+    const events = await collect(f.chat, request());
+    assert.equal(events.at(-1).data.message, detail === message ? message : 'Reply interrupted');
+    assert.equal(events.at(-1).data.retryLocal, true);
+    assert.doesNotMatch(JSON.stringify(events), /PRIVATE_PROVIDER_DETAIL/);
+  }
+});
 test('summary sanitizes entire history and inline context; sensitivity sticks across restart', async t => {
   const f = await fixture(t); await f.vault.write('Calendar/event.md', { id: 'event', type: 'event', sensitivity: 'cloud', source: { kind: 'user', ref: 'test' } }, 'PRIVATE_MARKER');
   const events = await collect(f.chat, { ...request('USER_MARKER'), context: ['Calendar/event.md'], inlineContext: [{ section: 'mail', text: 'INLINE_MARKER' }] });

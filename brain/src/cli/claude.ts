@@ -2,11 +2,18 @@ import { stream, failure, type Delta, type Event, type RunOptions } from './stre
 export type { Delta } from './stream.ts';
 // model: an alias (opus, sonnet, haiku) or a full name, validated by the model manager; effort is passed through as is.
 interface ClaudeOptions extends RunOptions { model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; resume?: string }
+export const CLAUDE_LOGIN_REQUIRED = 'Claude is not signed in. Run claude auth login in Terminal on the Mac, then retry.';
+const needsLogin = (message: string) => /not logged in|please (?:run )?\/login|authentication_(?:failed|error)|invalid authentication credentials|oauth token (?:has expired|is invalid)/i.test(message);
 
 export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
-  let partial = false, sessionId: string | undefined;
+  let partial = false, loginRequired = false, sessionId: string | undefined;
   function parse(event: Event): Delta[] {
     if (typeof event.session_id === 'string') sessionId = event.session_id;
+    if (event.type === 'assistant' && (event.is_api_error_message || event.isApiErrorMessage) &&
+      (needsLogin(String(event.error ?? '')) || event.message?.content?.some(b => b.type === 'text' && needsLogin(String(b.text))))) {
+      loginRequired = true;
+      return [failure(CLAUDE_LOGIN_REQUIRED)];
+    }
     if (event.type === 'system' && event.subtype === 'init' &&
       ((event.tools?.length ?? 0) || (event.mcp_servers?.length ?? 0))) throw new Error('Claude exposed unsupported tools');
     if (event.type === 'stream_event') {
@@ -26,11 +33,17 @@ export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
       return deltas;
     }
     if (event.type === 'result') {
-      if (event.is_error || event.subtype !== 'success') return [failure(typeof event.result === 'string' ? event.result : 'Claude request failed', event.resets_at)];
+      if (event.is_error || event.subtype !== 'success') {
+        const message = typeof event.result === 'string' ? event.result : 'Claude request failed';
+        return [failure(loginRequired || needsLogin(message) || (Array.isArray(event.errors) && event.errors.some(e => typeof e === 'string' && needsLogin(e))) ? CLAUDE_LOGIN_REQUIRED : message, event.resets_at)];
+      }
       if (event.permission_denials?.length) return [failure('Claude attempted unsupported tool use')];
       return [{ kind: 'done', ...(sessionId ? { sessionId } : {}) }];
     }
-    if (event.type === 'error') return [failure(typeof event.error?.message === 'string' ? event.error.message : 'Claude request failed', event.error?.resets_at)];
+    if (event.type === 'error') {
+      const message = typeof event.error?.message === 'string' ? event.error.message : 'Claude request failed';
+      return [failure(needsLogin(message) ? CLAUDE_LOGIN_REQUIRED : message, event.error?.resets_at)];
+    }
     return [];
   }
   const args = ['-p', '--safe-mode', '--restricted', '--tools', '', '--disallowedTools', '*',

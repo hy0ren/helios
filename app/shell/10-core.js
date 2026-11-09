@@ -535,8 +535,9 @@
     const b = n.badge;
     const badge = b ? `<span class="t-count ${b.tone || ''}">${esc(b.text)}${b.label ? `<span class="sr-only">, ${esc(b.label)}</span>` : ''}</span>` : '';
     const desc = n.ai || `${sec.label}: ${kid ? kid.label + ', ' : ''}${n.label}`;
-    return `<a class="t-row${kid ? ' kid' : ''}" href="${hashFor(sec.id, n.id)}" data-page="${esc(n.id)}"${b && b.label ? ` data-tip="${esc(b.label)}"` : ''}${ai(desc, n.kind, n.actions)}>` +
+    const row = `<a class="t-row${kid ? ' kid' : ''}" href="${hashFor(sec.id, n.id)}" data-page="${esc(n.id)}"${b && b.label ? ` data-tip="${esc(b.label)}"` : ''}${ai(desc, n.kind, n.actions)}>` +
       `${kid ? '' : icon(n.icon || 'note')}<span class="t-label">${esc(n.label)}</span>${badge}</a>`;
+    return H.live && sec.id === 'chats' ? `<div class="t-item t-chat">${row}<button class="t-chat-trash" type="button" data-chat-trash="${esc(n.id)}" aria-label="Move ${esc(n.label)} to Trash" data-tip="Move to Trash">${icon('trash')}</button></div>` : row;
   }
   function nodeHtml(sec, n) {
     if (n.add) return `<button type="button" class="t-row new" data-add="${esc(n.add)}">${icon('plus')}<span class="t-label">${esc(n.label)}</span></button>`;

@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+import { installMenu } from '../../desktop/menu.mjs';
+
+function fixture() {
+  let url = 'helios://app/', loading = false, destroyed = false, top = false, installed: any;
+  const sent: unknown[] = [], windows: string[] = [], companions: string[] = [];
+  const main = { isDestroyed: () => destroyed, isAlwaysOnTop: () => top, setAlwaysOnTop: (value: boolean) => { top = value; },
+    webContents: { getURL: () => url, isLoadingMainFrame: () => loading, send: (...args: unknown[]) => sent.push(args) } };
+  const companion = { open: () => companions.push('open'), collapse: () => companions.push('collapse'), hide: () => companions.push('hide') };
+  const Menu = { buildFromTemplate: (items: any[]) => {
+    const find = (list: any[], id: string): any => list.map(item => item.id === id ? item : item.submenu && find(item.submenu, id)).find(Boolean);
+    return { items, getMenuItemById: (id: string) => find(items, id) };
+  }, setApplicationMenu: (value: any) => { installed = value; } };
+  const refresh = installMenu({ Menu, platform: 'darwin', getMain: () => main, showMain: () => windows.push('show'), getCompanion: () => companion });
+  return { sent, windows, companions, refresh, menu: () => installed, item: (id: string) => installed.getMenuItemById(id),
+    url: (value: string) => { url = value; refresh(); }, loading: (value: boolean) => { loading = value; refresh(); }, destroy: () => { destroyed = true; refresh(); } };
+}
+
+test('native menus provide app actions, standard editing roles and distinct chat/window shortcuts', () => {
+  const f = fixture();
+  assert.deepEqual(f.menu().items.map((m: any) => m.label), ['Helios', 'File', 'Edit', 'View', 'Window']);
+  assert.equal(f.item('new-chat').accelerator, 'CmdOrCtrl+N');
+  assert.equal(f.item('new-chat-tab').accelerator, 'CmdOrCtrl+T');
+  assert.equal(f.item('close-chat').accelerator, 'CmdOrCtrl+W');
+  assert.equal(f.item('close-window').accelerator, 'CmdOrCtrl+Shift+W');
+  const roles = f.menu().items.flatMap((m: any) => m.submenu || []).map((m: any) => m.role);
+  for (const role of ['undo', 'redo', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'selectAll', 'reload', 'resetZoom', 'zoomIn', 'zoomOut', 'togglefullscreen', 'minimize', 'zoom']) assert.ok(roles.includes(role), role);
+  for (const id of ['new-chat', 'new-project', 'new-section', 'new-pillar', 'search', 'settings', 'toggle-sidebar', 'toggle-panel', 'go-trash', 'go-chats', 'next-chat', 'previous-chat']) {
+    f.item(id).click(); assert.deepEqual(f.sent.at(-1), ['helios:menu', id]);
+  }
+});
+
+test('menu commands never reach startup, companion, foreign or loading documents', () => {
+  const f = fixture();
+  for (const url of ['data:text/html,Starting', 'helios://app/__companion/index.html', 'https://example.com/', 'helios://app.evil/', 'helios://app/other']) {
+    f.url(url); assert.equal(f.item('new-chat').enabled, false); f.item('new-chat').click();
+  }
+  assert.deepEqual(f.sent, []);
+  f.url('helios://app/#/chats/start'); f.loading(true);
+  assert.equal(f.item('new-chat').enabled, false); f.item('new-chat').click(); assert.deepEqual(f.sent, []);
+  f.loading(false); assert.equal(f.item('new-chat').enabled, true); f.item('new-chat').click();
+  assert.deepEqual(f.sent, [['helios:menu', 'new-chat']]);
+  f.destroy(); assert.equal(f.item('new-chat').enabled, false);
+});
+
+test('companion and window menu controls use native actions without renderer privileges', () => {
+  const f = fixture(); f.item('ask-helios').click(); f.item('show-orb').click(); f.item('hide-orb').click(); f.item('show-main').click();
+  assert.deepEqual(f.companions, ['open', 'collapse', 'hide']); assert.deepEqual(f.windows, ['show']); assert.deepEqual(f.sent, []);
+  f.item('always-on-top').click({ checked: true }); f.refresh(); assert.equal(f.item('always-on-top').checked, true);
+});
+
+const bridgeSource = await readFile(new URL('../../app/shell/48-desktop.js', import.meta.url), 'utf8');
+test('renderer menu commands use existing UI actions and ignore unknown or modal-blocked commands', () => {
+  let receive: any, modal = false;
+  const calls: any[] = [], buttons = new Map(['tb-side', 'tb-back', 'tb-fwd'].map(id => [id, { click: () => calls.push(id) }]));
+  const H = { current: { section: 'chats', page: 'start' }, on() {}, dialogs: { addProject: () => calls.push('project'), addSection: () => calls.push('section'), addPillar: () => calls.push('pillar') },
+    navigate: (...args: unknown[]) => calls.push(args), openSettings: () => calls.push('settings'), search: { open: () => calls.push('search') },
+    panel: { isOpen: () => true, open: () => calls.push('open-panel'), toggle: () => calls.push('toggle-panel'), ask: () => calls.push('focus-chat'),
+      tabs: { open: () => calls.push('new-chat'), list: () => [{ id: 'tab-1', active: true }], close: (id: string) => calls.push(['close', id]), next: () => calls.push('next'), prev: () => calls.push('prev') } } };
+  const desktop = { onMenu: (fn: any) => { receive = fn; } };
+  runInNewContext(bridgeSource, { window: { Helios: H, heliosDesktop: desktop, addEventListener() {} }, document: { querySelector: () => modal ? {} : null, getElementById: (id: string) => buttons.get(id) } });
+  receive('new-chat'); assert.deepEqual(calls, ['new-chat', 'focus-chat']);
+  receive('new-project'); receive('search'); receive('toggle-sidebar'); receive('go-trash'); receive('next-chat'); receive('close-chat');
+  assert.ok(calls.includes('project')); assert.ok(calls.includes('search')); assert.ok(calls.includes('tb-side')); assert.ok(calls.includes('next'));
+  assert.deepEqual(calls.at(-1), ['close', 'tab-1']);
+  const count = calls.length; receive('arbitrary-code'); modal = true; receive('new-chat'); receive('go-trash'); assert.equal(calls.length, count);
+});

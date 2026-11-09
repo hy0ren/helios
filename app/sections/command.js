@@ -885,7 +885,6 @@
   const chatRecords = H.data.collection('chats', H.fixtures.chats);
   H.chatText = id => { const c=H.data.list('chats').find(x=>x.id===id); if(!c)return ''; return c.messages ? c.messages.map(m=>m.text).join(' ') : CHATS[id] ? CHATS[id].body().replace(/<[^>]*>/g,' ') : ''; };
   /* the composer's menus are the Helios panel's own (shell/30-panel.js sets H.modelMenu, H.MODELS and H.EFFORTS) */
-  const CX_EFFORTS = H.EFFORTS;
 
   const liveChats = new Map();
   H.on('navigate', ({section,page}) => { for (const [id,state] of liveChats) if (!state.busy && (section !== 'chats' || page !== id)) liveChats.delete(id); });
@@ -899,21 +898,25 @@
         return `<div class="cx-wrap">` +
           h.pageHead(esc(c.title), esc(c.sub), (H.live ? h.button('Rename', { variant: 'ghost', size: 'sm', attrs: 'data-cx="rename"' }) + h.button('Delete', { variant: 'ghost', size: 'sm', attrs: 'data-cx="delete"' }) : '') + h.button('Save to vault', { icon: 'archive', attrs: 'data-cx="save"' })) +
           `<div class="cx-log" role="log" aria-label="${esc(c.title)}">${Array.isArray(c.messages) ? c.messages.map(m => `<div class="entry ${m.role === 'user' ? 'me' : 'ai'}">${m.target ? `<div class="who">${esc(H.chat.header(m))}</div>` : ''}<p style="white-space:pre-wrap">${esc(m.text)}</p>${m.sources ? `<div class="chat-sources">${H.chat.sources(m.sources)}</div>` : ''}</div>`).join('') : c.body()}<div class="cx-new"></div></div>` +
-          `<div class="cx-dock"><div class="composer cx-composer"><div id="cx-ctx"></div><label class="sr-only" for="cx-in">Reply in ${esc(c.title)}</label><textarea id="cx-in" rows="2" placeholder="Reply in ${esc(c.title)}"></textarea>` +
-            /* same foot as the Helios panel's composer: + on the left; model, effort, mic and send on the right */
-            `<div class="comp-foot"><button class="round-btn" type="button" aria-label="Attach context" data-tip="Attach a file or this page" data-cx="attach">${ic('plus')}</button><button class="comp-chip" type="button" data-cx="local" aria-pressed="${!!S.cxLocal}">Force local</button><span class="spacer"></span>` +
-            `<button class="comp-chip" type="button" aria-haspopup="menu" aria-label="Model: ${S.cxModel || H.prefs.model()}" data-cx="model"><span>${S.cxModel || H.prefs.model()}</span>${ic('chevron-down')}</button>` +
-            `<button class="comp-chip eff" type="button" aria-haspopup="menu" aria-label="Effort: ${S.cxEffort || H.prefs.effort()}" data-tip="How hard Helios thinks" data-cx="effort">${S.cxEffort || H.prefs.effort()}</button>` +
-            `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button>` +
-            `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button></div></div>` +
-            `<p class="cx-hint">Type <span class="kbd">/</span> for skills, <span class="kbd">@</span> for context</p></div>` +
+          `<div class="cx-dock"><div class="composer cx-composer chat-compose"><div id="cx-ctx"></div><div class="comp-input">` +
+            `<button class="round-btn" type="button" aria-label="Attach context" aria-haspopup="menu" data-tip="Attach a file or this page" data-cx="attach">${ic('plus')}</button>` +
+            `<label class="sr-only" for="cx-in">Reply in ${esc(c.title)}</label><textarea id="cx-in" rows="1" placeholder="Ask Helios…" aria-describedby="cx-compose-hint"></textarea>` +
+            `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button>` +
+            `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button></div>` +
+            `<div class="comp-foot"><button class="comp-chip" type="button" data-cx="local" aria-pressed="${!!S.cxLocal}">Force local</button><span class="spacer"></span>` +
+            H.modelChip('data-cx="model"', S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort()) + `</div></div>` +
+            `<p class="cx-hint" id="cx-compose-hint">Enter to send · Shift + Enter for a new line · / for commands · @ for context</p></div>` +
           `</div>`;
       },
       mount(el) {
         const c=currentChat(); if(!c)return;
         const ta = el.querySelector('#cx-in'), log = el.querySelector('.cx-new'), timers = [];
+        const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
+        ta.addEventListener('input', grow);
         const live = H.live ? (liveChats.get(id) || { chatId: id, baseline: c.messages || [], nodes: [] }) : null;
         if (live) { liveChats.set(id, live); if (!live.nodes.length && !live.busy) live.baseline = c.messages || []; live.nodes.forEach(n=>log.appendChild(n)); ta.value=live.draft || ''; ta.addEventListener('input',()=>{live.draft=ta.value;}); }
+        grow();
+        H.chat.controls(el.querySelector('.cx-composer'), live || {});
         function renderNote() {
           const host=el.querySelector('#cx-ctx'); host.replaceChildren();
           if (!live || !live.contextNote) return;
@@ -922,10 +925,14 @@
         }
         renderNote();
         const unbindNotes=live ? H.chat.bindNotes(ta,'cx-note-picker',note=>{live.contextNote=note; renderNote();}) : null;
+        const chip=()=>el.querySelector('[data-cx="model"]'), paint=()=>H.paintModelChip(chip(), S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort());
+        const setEffort=label=>{ S.cxEffort=label; paint(); };
+        const openPicker=b=>H.modelMenu(b, S.cxModel || H.prefs.model(), label=>{ S.cxModel=label; paint(); }, S.cxEffort || H.prefs.effort(), setEffort);
+        const unbindSlash=H.chat.bindCommands(ta,'cx-slash-picker',{ model:()=>openPicker(chip()), effort:()=>H.effortMenu(chip(), S.cxEffort || H.prefs.effort(), setEffort), local:()=>el.querySelector('[data-cx="local"]').click(), send:()=>send() });
         /* the canvas is the one conversation surface here: tuck the Helios panel away on the way in,
            bring it back when Daniel leaves the chats (re-renders and chat-to-chat moves keep it as he left it) */
         if (!S.inChat) { S.inChat = true; if (H.panel.isOpen()) { S.chatHidPanel = true; H.panel.close({ instant: true }); } }
-        const scroll = () => { if (H.current.section !== 'chats' || H.current.page !== id) return; const s = document.getElementById('main-scroll'); if (s) s.scrollTop = s.scrollHeight; };
+        const scroll = () => { if (H.current.section !== 'chats' || H.current.page !== id) return; H.chat.controls(document.querySelector('.cx-composer'), live || {}); const s = document.getElementById('main-scroll'); if (s) s.scrollTop = s.scrollHeight; };
         requestAnimationFrame(scroll);
         if (live && H.voice) H.voice.bind(el.querySelector('[data-cx="mic"]'), () => {
           let reply;
@@ -953,6 +960,7 @@
           if (!text) { ta.focus(); return; }
           if (live && live.busy) return;
           ta.value = '';
+          grow();
           if (live) {
             liveChats.set(id,live); live.draft='';
             const user = document.createElement('div'); user.className = 'entry me'; const p=document.createElement('p'); p.textContent=text; p.style.whiteSpace='pre-wrap'; user.appendChild(p); live.nodes.push(user); log.appendChild(user);
@@ -982,16 +990,11 @@
           const b = e.target.closest('[data-cx]');
           if (!b) return;
           const act = b.dataset.cx;
-          if (act === 'send') send();
+          if (act === 'send') { if (live && live.busy) live.controller?.abort(); else send(); }
           else if (act === 'local') { S.cxLocal = !S.cxLocal; b.setAttribute('aria-pressed', String(S.cxLocal)); }
           else if (act === 'rename') H.openDialog({ title: 'Rename chat', fields: H.dialogField('Name', 'title', '', '', (currentChat() || {}).title || ''), submit: 'Rename', onSubmit(form) { const title = form.querySelector('[name="title"]').value.trim(); if (!title) return 'Give the chat a name.'; H.call('PATCH', '/api/chats/' + id, { title }).catch(e => H.toast(e.message)); return true; } });
-          else if (act === 'delete') H.openDialog({ title: 'Delete this chat?', text: 'It moves to Trash in Command center, so you can still restore it.', fields: '', submit: 'Delete chat', onSubmit() { H.call('DELETE', '/api/chats/' + id).then(() => H.toast('Moved to Trash'), e => H.toast(e.message)); return true; } });
-          else if (act === 'model' || act === 'effort') {
-            const key = act === 'model' ? 'cxModel' : 'cxEffort', cur = S[key] || (act === 'model' ? H.prefs.model() : H.prefs.effort());
-            const set = label => { S[key] = label; b.setAttribute('aria-label', (act === 'model' ? 'Model: ' : 'Effort: ') + label); (b.querySelector('span') || b).textContent = label; };
-            if (act === 'model' && H.modelMenu) H.modelMenu(b, cur, set);   // the panel's menu: in live mode, each provider's saved model
-            else H.popMenu && H.popMenu(b, (act === 'model' ? H.MODELS : CX_EFFORTS).map(([label, sub]) => ({ label, sub, checked: label === cur })), it => set(it.label));
-          }
+          else if (act === 'delete') { b.disabled = true; H.trashChat(id).finally(() => { b.disabled = false; }); }
+          else if (act === 'model') openPicker(b);
           else if (act === 'attach') H.popMenu && H.popMenu(b, [{ label: 'This chat: ' + c.title, sub: 'The whole transcript', icon: 'note' }, { label: 'A file', sub: 'From the Mac Studio', icon: 'attach' }], () => ta.focus());
           else if (act === 'mic' && !H.live) {
             const on = b.getAttribute('aria-pressed') !== 'true';
@@ -1008,7 +1011,7 @@
           else if (act === 'save') H.toast(`Saved ${esc(c.title)} to Helios vault / Chats`);
         });
         return () => {
-          if (unbindNotes) unbindNotes();
+          if (unbindNotes) unbindNotes(); unbindSlash();
           timers.forEach(clearTimeout);
           setTimeout(() => {
             if (H.current.section === 'chats' && /^chat-/.test(H.current.page)) return;

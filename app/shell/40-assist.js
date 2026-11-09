@@ -401,6 +401,7 @@
       `<div class="mc-ctx"><span>Context</span><b title="${esc(about)}">${esc(about)}</b></div>` +
       '<div class="mc-body" aria-live="polite"></div>' +
       `<form class="composer compact"><textarea rows="1" placeholder="Ask a follow-up" aria-label="Message Helios about ${esc(it.label)}"></textarea>` +
+      H.modelChip('data-mc="model"', H.prefs.model(), H.prefs.effort()) +
       `<button type="button" class="round-btn mic" aria-pressed="false" aria-label="Dictate" data-tip="Dictate">${ic('mic')}</button>` +
       `<button type="submit" class="round-btn send" aria-label="Send">${ic('arrow-up')}</button></form>`;
   }
@@ -561,6 +562,10 @@
       const b = e.target.closest('[data-mc]');
       if (!b) return;
       if (b.dataset.mc === 'close') closeChat(c);
+      else if (b.dataset.mc === 'model') {
+        const paint = () => H.paintModelChip(b, H.prefs.model(), H.prefs.effort());
+        H.modelMenu(b, H.prefs.model(), v => { H.prefs.set('model', v); paint(); }, H.prefs.effort(), v => { H.prefs.set('effort', v); paint(); });
+      }
       else if (b.dataset.mc === 'pin') {
         c.pinned = !c.pinned;
         b.setAttribute('aria-pressed', String(c.pinned));

@@ -102,5 +102,5 @@ export function createCompanion({ app, owned, getMain, external, test = false })
   }
   screen.on('display-metrics-changed',position);screen.on('display-removed',position);
   app.on('will-quit',()=>{globalShortcut.unregister('Command+Alt+Space');tray?.destroy();});
-  return {window,open,activateVoice,expanded:()=>expanded};
+  return {window,open,collapse,hide,activateVoice,expanded:()=>expanded};
 }

@@ -15,10 +15,10 @@ const port = async () => {
   const p = (s.address() as { port: number }).port;
   await new Promise<void>(r => s.close(() => r())); return p;
 };
-async function fixture(t: any, opts: object = {}, script = '') {
+async function fixture(t: any, opts: object = {}, script = '', over: object = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'models-'));
   const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
-  const model = { id: 'general', name: 'Helios General', role: 'general', repo: 'owner/model', file: 'model.gguf', sizeGB: 1, ctx: 1024, port: await port(), offlineDefaultFor: ['chat'] };
+  const model = { id: 'general', name: 'Helios General', role: 'general', repo: 'owner/model', file: 'model.gguf', sizeGB: 1, ctx: 1024, port: await port(), offlineDefaultFor: ['chat'], ...over };
   await vault.write('System/Models.md', { id: 'models', type: 'models', source: { kind: 'user', ref: 'test' }, sensitivity: 'local', models: [model] }, '');
   await mkdir(join(dir, 'weights/owner/model'), { recursive: true });
   await writeFile(join(dir, 'weights/owner/model/model.gguf'), 'fake');
@@ -36,7 +36,7 @@ test('load waits for health, loopback arguments, status/url and unload', async t
   await Promise.all([manager.load('general'), manager.load('general')]);
   const { args, pid } = JSON.parse(await readFile(join(dir, 'args'), 'utf8'));
   assert.deepEqual(args, ['-m', await realpath(join(dir, 'weights/owner/model/model.gguf')), '--host', '127.0.0.1', '--port', String(model.port), '-c', '1024', '--jinja']);
-  assert.deepEqual(manager.status(), [{ id: 'general', name: 'Helios General', role: 'general', loaded: true, port: model.port, memGB: 1.1, sizeGB: 1, state: 'ready' }]);
+  assert.deepEqual(manager.status(), [{ id: 'general', name: 'Helios General', role: 'general', loaded: true, port: model.port, memGB: 1.25, sizeGB: 1, state: 'ready' }]);
   assert.equal(manager.url('general'), `http://127.0.0.1:${model.port}`);
   await manager.unload('general'); assert.equal(manager.status()[0].loaded, false);
   assert.throws(() => process.kill(pid, 0));
@@ -45,8 +45,13 @@ test('load waits for health, loopback arguments, status/url and unload', async t
 
 test('memory refuses before spawn and unknown IDs reject', async t => {
   const { manager, dir } = await fixture(t, { freeMemory: () => 1e9 });
-  await assert.rejects(manager.load('general'), /Not enough memory: needs 1.10 GB, 1.00 GB free/);
+  await assert.rejects(manager.load('general'), /Not enough memory: needs 1.25 GB, 1.00 GB free/);
   await assert.rejects(readFile(join(dir, 'args')), { code: 'ENOENT' });
+});
+
+test('memory counts the context window the server reserves, not just the file', async t => {
+  const { manager } = await fixture(t, { freeMemory: () => 3e9 }, '', { ctx: 32768 });
+  await assert.rejects(manager.load('general'), /Not enough memory: needs 6.02 GB, 3.00 GB free/);
   await assert.rejects(manager.load('missing'), /Unknown model/);
 });
 

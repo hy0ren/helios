@@ -79,6 +79,23 @@ try {
   assert.equal(await page.evaluate(() => typeof process), 'undefined');
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
 
+  // Native menu actions cross the preload bridge once and use the existing app controls.
+  await page.waitForFunction(() => Helios.current.section && !Helios.booting);
+  assert.deepEqual(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(item => item.label)), ['Helios', 'File', 'Edit', 'View', 'Window']);
+  const chatCount = await page.evaluate(() => Helios.panel.tabs.list().length);
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('new-chat').click());
+  await page.waitForFunction(n => Helios.panel.tabs.list().length === n + 1, chatCount);
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+t' : 'Control+t');
+  await page.waitForFunction(n => Helios.panel.tabs.list().length === n + 2, chatCount);
+  assert.equal(await page.evaluate(() => Helios.panel.tabs.list().length), chatCount + 2, 'the native shortcut opens exactly one tab');
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('go-trash').click());
+  await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'trash');
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('settings').click());
+  await page.waitForFunction(() => Helios.current.page === 'settings');
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('new-project').click());
+  await page.locator('dialog[open]').waitFor();
+  await page.locator('dialog[open] [data-cancel]').click();
+
   // Exercise the actual renderer -> custom protocol -> owner-only socket write path.
   await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));
   await page.locator('.pp-dossier', { hasText: 'Desktop Avery' }).waitFor();

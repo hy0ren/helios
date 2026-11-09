@@ -26,3 +26,21 @@ PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/package.test.mjs
 ```
 
 The packaged-app test uses a temporary home, data directory and socket. It checks the actual bundle identity, icon, isolated desktop startup and Dock visibility.
+
+The native menu bar provides:
+
+| Menu | Actions |
+| --- | --- |
+| Helios | About, Settings, Ask Helios, Services, Hide, Quit |
+| File | New chat or chat tab, project, section or pillar; close chat tab or window |
+| Edit | Undo, redo, clipboard commands, select all, Search Helios, macOS speech |
+| View | Sidebar and panel toggles, history, section shortcuts, reload, zoom, full screen |
+| Window | Minimize, zoom, keep on top, next/previous chat, main window and floating orb |
+
+Common shortcuts: ⌘N new chat, ⌘T new chat tab, ⌘W close the active panel chat tab,
+⇧⌘W close the window, ⌘K search, ⌘B sidebar, ⌘J panel, and ⌘, Settings.
+Closing a chat tab leaves its saved conversation in Chats. Renderer actions wait
+until the main app has loaded and leave an open dialog intact.
+
+After changing desktop code, quit Helios and run the build/open command above to
+update the packaged app. A page reload alone does not replace the native menu code.

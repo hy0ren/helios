@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Delta } from '../../cli/stream.ts';
+import { CLAUDE_LOGIN_REQUIRED } from '../../cli/claude.ts';
 import type { Tool } from '../tools/index.ts';
 import type { HarnessContext, HarnessEvent } from '../session.ts';
 import { MAX_STEPS, type LocalMessage } from './local.ts';
@@ -60,7 +61,7 @@ async function ask(provider: Provider, prompt: string, signal: AbortSignal): Pro
     let text = '', done = false;
     for await (const d of provider({ prompt, cwd, signal })) {
       if (d.kind === 'text') { text += d.text; if (text.length > 200_000) throw new Error('Cloud reply too large'); }
-      else if (d.kind === 'error') { if (d.cap) throw new CapHit(d.cap.resetsAt); throw new Error('Model request failed'); }
+      else if (d.kind === 'error') { if (d.cap) throw new CapHit(d.cap.resetsAt); throw new Error(d.message === CLAUDE_LOGIN_REQUIRED ? CLAUDE_LOGIN_REQUIRED : 'Model request failed'); }
       else done = true;
     }
     if (!done) throw new Error('Model request failed');

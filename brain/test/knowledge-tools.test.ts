@@ -46,6 +46,12 @@ test('fetch discovers latest exact family, prints final HEAD size, refuses conse
   result = spawnSync('bash', [...args, '--yes'], { encoding: 'utf8', env });
   assert.notEqual(result.status, 0); assert.equal(await readFile(join(root, 'wikipedia.zim'), 'utf8'), 'old');
 });
+test('WikiMed is looked up in the folder Kiwix serves it from', async t => {
+  const dir = await fixture(t), curl = join(dir, 'curl');
+  await writeFile(curl, `#!${process.execPath}\nconst a=process.argv.slice(2);\nif(a.includes('--head')) console.log('HTTP/2 200\\r\\nContent-Length: 5\\r\\n');\nelse if(a.at(-1).endsWith('/zim/other/')) console.log('<a href="mdwiki_en_all_2025-11.zim">new</a>');\nelse process.exit(22);\n`, { mode: 0o700 });
+  const result = spawnSync('bash', ['tools/knowledge/fetch.sh', 'wikimed'], { encoding: 'utf8', input: 'no\n', env: { ...process.env, CURL: curl, HELIOS_KNOWLEDGE_DIR: dir } });
+  assert.match(result.stdout, /zim\/other\/mdwiki_en_all_2025-11\.zim/, result.stderr);
+});
 test('successful staged ZIM validates kiwix XML without publishing; invalid XML preserves installed archive', async t => {
   const dir = await fixture(t); const root = join(dir, 'root'); await mkdir(root); const curl = join(dir, 'curl'); const manage = join(dir, 'kiwix-manage');
   const initialXml = '<library version="1.0"><book id="stale" name="stale-book" path="wikipedia.zim"/></library>';

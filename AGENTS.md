@@ -46,6 +46,7 @@ PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/agent-city.mjs
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/calendar.mjs
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/settings-live.mjs # settings, usage, chat thinking levels, Chats list
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/perf.mjs        # startup and API latency budgets on a 3,000-note vault
+for f in app/tests/*.mjs; do PATH=/opt/homebrew/opt/node@24/bin:$PATH node "$f" || echo "FAIL $f"; done # every browser suite, part of the full set
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/test.mjs          # Electron window
 bash ops/test.sh                                                        # ops scripts (offline)
 ```

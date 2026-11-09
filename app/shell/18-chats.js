@@ -2,6 +2,24 @@
 (function () {
   'use strict';
   const H = window.Helios;
+  const deleting = new Set();
+  H.trashChat = async id => {
+    if (!H.live || deleting.has(id)) return;
+    deleting.add(id);
+    try {
+      await H.call('DELETE', '/api/chats/' + encodeURIComponent(id));
+      H.toast('Moved chat to Trash', { action: { label: 'View Trash', run: () => H.navigate('command', 'trash') } });
+    } catch (e) { H.toast(e.message); }
+    finally { deleting.delete(id); }
+  };
+  H.on('start', () => {
+    document.querySelector('#tree').addEventListener('click', e => {
+      const button = e.target.closest('[data-chat-trash]');
+      if (!button) return;
+      e.preventDefault(); button.disabled = true;
+      H.trashChat(button.dataset.chatTrash).finally(() => { button.disabled = false; });
+    });
+  });
   H.on('data', ({ type }) => {
     if (type !== 'chats' || !H.live) return;
     const sec = H.sections.find(s => s.id === 'chats'), list = H.data.list('chats').slice().sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));

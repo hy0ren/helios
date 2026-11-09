@@ -4,7 +4,13 @@ import { resolve } from 'node:path';
 import { latestFor, type Sessions, type SessionSummary, type TeamDetail } from './session.ts';
 import { MODES } from './tui/theme.ts';
 
-export const COMMANDS = ['/model', '/effort', '/team', '/skill', '/mode', '/add-dir', '/clear', '/resume', '/status', '/init', '/copy', '/help', '/exit'];
+// What each command does, shown as you type it.
+export const DESCRIBE: Record<string, string> = {
+  '/model': 'Choose a model', '/effort': 'Change how hard Helios thinks', '/team': 'Work with a team of agents', '/skill': 'Use a skill',
+  '/mode': 'Choose what needs your OK', '/add-dir': 'Let Helios work in another folder', '/clear': 'Start a new chat', '/resume': 'Go back to an earlier chat',
+  '/status': 'Show this chat and its model', '/init': 'Write HELIOS.md for this project', '/copy': 'Copy the last reply', '/help': 'List every command', '/exit': 'Leave. The chat keeps running',
+};
+export const COMMANDS = Object.keys(DESCRIBE);
 export const CHOICES = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder'];
 // Short names people actually type: /model claude, /model local, /model coder.
 const ALIASES: Record<string, string> = { auto: 'Auto', claude: 'Claude', sonnet: 'Claude', anthropic: 'Claude', codex: 'Codex', gpt: 'Codex', openai: 'Codex',

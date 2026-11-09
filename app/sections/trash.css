@@ -1,0 +1,17 @@
+.sec-command.view-trash .trash-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.sec-command.view-trash .trash-tools .spacer{flex:1}
+.sec-command.view-trash .trash-check{display:flex;align-items:center;gap:8px;min-height:32px;cursor:pointer;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-command.view-trash .trash-check input{width:16px;height:16px;margin:0;accent-color:var(--arc);cursor:pointer}
+.sec-command.view-trash .trash-check:has(:disabled){cursor:default}
+.sec-command.view-trash #trash-count{color:var(--ink-3);font-size:var(--t-sm)}
+.sec-command.view-trash .trash-row{gap:12px}
+.sec-command.view-trash .trash-row:has(:checked){background:var(--arc-wash)}
+.sec-command.view-trash .trash-error{color:var(--ember);font-size:var(--t-sm);margin:12px 0}
+.trash-confirm{max-height:180px;overflow:auto;margin:0;padding-left:20px;color:var(--ink-2);font-size:var(--t-sm)}
+.trash-confirm li{padding:3px 0;overflow-wrap:anywhere}
+@media (max-width:639px){
+  .sec-command.view-trash .trash-row{flex-wrap:wrap}
+  .sec-command.view-trash .trash-row .row-trail{width:100%;padding-left:28px}
+  .sec-command.view-trash .trash-check{min-height:44px}
+  .sec-command.view-trash .trash-tools .btn,.sec-command.view-trash .trash-row .btn{min-height:44px}
+}
