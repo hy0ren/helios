@@ -6,7 +6,7 @@ import type { Vault } from '../vault.ts';
 import type { Secrets } from '../secrets.ts';
 
 export interface McpServer { command?: string; args?: string[]; env?: Record<string, string>; url?: string }
-export interface ToolState { mcp: Record<string, McpServer>; skills: string[]; instructions: string | null; untranslatable: string[] }
+export interface ToolState { mcp: Record<string, McpServer>; skills: string[]; instructions: string | null; untranslatable: string[]; skillBodies?: ReadonlyMap<string, string | null> }
 /** `only` names what to write: MCP server names, `skill:<name>`, `instructions`. Everything else in the tool's files is left as is. */
 export interface ToolAdapter {
   id: string; has: { skills: boolean; instructions: boolean }; paths: { mcp: string; skills?: string; instructions?: string };

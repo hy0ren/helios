@@ -2,6 +2,8 @@ import { readdir } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { Note, Vault } from './vault.ts';
 import type { EventLog } from './log.ts';
+import { localDay } from './dates.ts';
+export { localDay } from './dates.ts';
 
 // Wellness: Daniel's routines and products (Pillars/Wellness/Appearance), and each day's note (Pillars/Wellness/Daily),
 // which Health, Garmin, routine checks and mood all write to. Everything here is local-only.
@@ -14,7 +16,6 @@ const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:
 const pos = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const md = (d: string) => `${MON[+d.slice(5, 7) - 1]} ${+d.slice(8)}`;
-export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 export function runsOutOn(p: Partial<Product>): { runsOut: string; remindOn: string } | null {
   if (!pos(p.sizeMl) || !pos(p.perUseMl) || !pos(p.usesPerDay) || !ymd(p.openedOn)) return null;

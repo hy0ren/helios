@@ -1,12 +1,9 @@
 import type { HeliosEvent } from '../log.ts';
+import { localDay, localClock, localMidnight } from '../dates.ts';
 
 // Agent jobs are folded from their `run` events (one record per job, not per event); scheduler runs use other ids.
 export const isAgentJob = (e: HeliosEvent): boolean => e?.type === 'run' && typeof e.jobId === 'string' && /^job-[0-9a-f-]{36}$/.test(e.jobId);
 
-const p2 = (n: number) => String(n).padStart(2, '0');
-const clock = (d: Date) => `${d.getHours() % 12 || 12}:${p2(d.getMinutes())} ${d.getHours() >= 12 ? 'PM' : 'AM'}`;
-const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-const localDay = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Helios Coder', 'local-general': 'Helios General', hermes: 'Hermes Agent', cursor: 'Cursor', opencode: 'OpenCode' };
 const TERMINAL = new Set(['done', 'fail', 'cancel']);
 
@@ -27,18 +24,19 @@ export function foldJob(prev: { job: JobRecord; run: RunRecord } | undefined, e:
   const touched = [...new Set([...(prev?.run.touched ?? []), ...(Array.isArray(e.touched) ? e.touched : [])])];
   const task = prev?.job.t ?? e.title;
   const terminal = TERMINAL.has(out);
-  const x = terminal ? (e.detail ?? (out === 'cancel' ? 'Cancelled' : task)) : e.prog === 'Waiting on limit' ? 'Waiting on limit' : task;
-  const st = out === 'need' ? 'need' : out === 'done' ? 'done' : out === 'run' ? (e.prog === 'Waiting on limit' ? 'sched' : 'run') : 'fail';
+  const waiting = e.prog === 'Waiting on limit' || (!e.outcome && prev?.job.st === 'sched');
+  const x = terminal ? (e.detail ?? (!e.outcome ? prev?.run.x : undefined) ?? (out === 'cancel' ? 'Cancelled' : task)) : waiting ? 'Waiting on limit' : task;
+  const st = out === 'need' ? 'need' : out === 'done' ? 'done' : out === 'run' ? (waiting ? 'sched' : 'run') : 'fail';
   const prog = e.prog ?? (out === 'need' ? 'Needs you' : out === 'done' ? 'Done' : out === 'cancel' ? 'Cancelled' : out === 'fail' ? x : steps.length ? `Step ${steps.length}` : 'Starting');
   const tool = e.tool ? LABEL[e.tool] ?? e.tool : prev?.job.tool ?? '';
   const base = { createdAt: started.toISOString(), updatedAt: at.toISOString(), provenance: { kind: 'vault', ref: `System/Log/${localDay(started)}.jsonl#${e.jobId}` } };
   const job: JobRecord = {
     id: e.jobId!, t: task, agent: e.by ?? prev?.job.agent ?? e.agent ?? '', agentId: e.agent ?? prev?.job.agentId ?? '', proj: e.proj ?? prev?.job.proj ?? '',
-    tool, cat: prev?.job.cat ?? '', st, prog, appr: out === 'need' ? (e.detail ?? '') : '', when: clock(started), ctx: e.proj ?? prev?.job.ctx ?? '',
+    tool, cat: prev?.job.cat ?? '', st, prog, appr: out === 'need' ? (e.detail ?? prev?.job.appr ?? '') : '', when: localClock(started), ctx: e.proj ?? prev?.job.ctx ?? '',
     steps: steps.length, step: steps.length, acts: steps.at(-1)?.[1] ?? '', ...(e.needs ?? prev?.job.needs ? { needs: e.needs ?? prev?.job.needs } : {}), out, ...base,
   };
   const run: RunRecord = {
-    key: e.jobId!, id: job.agentId || 'helios', d: -Math.round((midnight(now) - midnight(started)) / 86_400_000), t: clock(started),
+    key: e.jobId!, id: job.agentId || 'helios', d: -Math.round((localMidnight(now) - localMidnight(started)) / 86_400_000), t: localClock(started),
     tool: e.tool ?? prev?.run.tool ?? 'gen', out: out === 'run' && e.prog === 'Waiting on limit' ? 'run' : out, x, steps, touched,
     go: ['Open job', '#/command/jobs'], ...base,
   };

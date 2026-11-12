@@ -90,14 +90,19 @@ try {
   assert.equal(await page.locator('.tb-sample').count(), 0, 'no Sample data chip in live mode');
   assert.ok(await page.evaluate(() => sessionStorage.length === 0 && /^[A-Za-z0-9_-]{43}$/.test(localStorage.getItem('helios.session'))), 'session header token kept in localStorage');
 
-  // Every page of every section renders on an empty vault without throwing.
-  const pages = await page.evaluate(() => Helios.data.list('pages').map(p => [p.section, p.page]));
+  // Every page renders without errors or prototype content on an empty vault.
+  const pages = await page.evaluate(() => Helios.sections.flatMap(s => Helios.listPages(s.id).map(p => [s.id, p.id])));
+  const prototypeNames = ['Marcus Lee', 'Chris Novak', 'Fathom', 'Kestrel', 'Harbor & Pine', 'Lattice Pay', 'Halyard', 'Brightline', 'Northbeam', 'Chase Sapphire', 'Amex Gold',
+    'Ally', 'Fidelity', 'Atlas Knit', 'Anthelios', 'Taylor Kim', 'Northline', 'Fernway', 'Coastline Mfg', 'Kiehl', 'CeraVe', 'Philadelphia', 'Sensodyne', 'FZROX'];
   assert(pages.length > 20);
   const failed = [];
   for (const [s, p] of pages) {
     const before = (await page.locator('#helios-errors').textContent()).length;
     await page.evaluate(([s, p]) => Helios.navigate(s, p), [s, p]);
     await page.waitForFunction(([s, p]) => Helios.current.section === s && Helios.current.page === p, [s, p]);
+    const main = page.locator('#main-scroll'), text = await main.textContent();
+    assert.deepEqual(prototypeNames.filter(name => text.includes(name)), [], `${s}/${p}: prototype names`);
+    assert.equal(await main.locator('.page-sample').count(), 0, `${s}/${p}: Sample badge`);
     const caught = (await page.locator('#helios-errors').textContent()).slice(before).trim();
     if (caught) failed.push(`${s}/${p}: ${caught.split('\n').slice(0, 3).join(' | ')}`);
   }

@@ -16,9 +16,9 @@ window.HeliosAudio = function (bridge) {
   return {
     async start(done, failed, stopped) {
       if(current)return;
-      const session={cancelled:false};current=session;
+      const session={cancelled:false,done,stopped(){if(!session.reportedStop){session.reportedStop=true;stopped();}}};current=session;
       const live=()=>current===session&&!session.cancelled;
-      const fail=e=>{cleanup(session);if(live()){current=null;stopped();failed(e);}};
+      const fail=e=>{cleanup(session);if(live()){current=null;session.stopped();failed(e);}};
       try {
         session.stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
         if(!live()){cleanup(session);return;}
@@ -26,7 +26,7 @@ window.HeliosAudio = function (bridge) {
         recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
         recorder.onerror=()=>fail(Error('Microphone recording failed'));
         recorder.onstop=async()=>{
-          cleanup(session);if(!live())return;stopped();
+          cleanup(session);if(!live())return;session.stopped();
           try {
             const audio=await wav(new Blob(chunks,{type:recorder.mimeType}));if(!live())return;
             const text=await bridge.transcribe(audio);if(!live())return;
@@ -36,7 +36,11 @@ window.HeliosAudio = function (bridge) {
         recorder.start();session.timer=setTimeout(()=>this.stop(),30000);
       }catch(e){fail(e);}
     },
-    stop() {if(current?.recorder?.state==='recording')current.recorder.stop();},
+    stop() {
+      const session=current;if(!session)return;
+      if(!session.recorder){this.cancel();session.stopped();session.done('');}
+      else if(session.recorder.state==='recording')session.recorder.stop();
+    },
     cancel() {const session=current;if(!session)return;session.cancelled=true;current=null;if(session.recorder?.state==='recording')session.recorder.stop();cleanup(session);}
   };
 };

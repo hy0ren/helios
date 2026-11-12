@@ -144,9 +144,12 @@
     return da.getMonth() === db.getMonth() ? `${MON[da.getMonth()]} ${da.getDate()} to ${db.getDate()}, ${db.getFullYear()}`
       : `${MON[da.getMonth()]} ${da.getDate()} to ${MON[db.getMonth()]} ${db.getDate()}, ${db.getFullYear()}`;
   }
-  const syncInner = st => st.sync === 'run'
-    ? `<span class="dot run" aria-hidden="true"></span><span>Syncing with Google Calendar…</span>`
-    : `<span class="dot ok" aria-hidden="true"></span><span>Synced with Google Calendar</span><span class="cal-sync-t">just now</span>`;
+  let pendingWrites = 0, writeFailed = false;
+  function syncInner(st) {
+    if (H.live ? pendingWrites : st.sync === 'run') return `<span class="dot run" aria-hidden="true"></span><span>Syncing with Google Calendar…</span>`;
+    if (H.live && writeFailed) return `<span class="dot warn" aria-hidden="true"></span><span>Changes couldn’t sync with Google Calendar.</span>`;
+    return `<span class="dot ok" aria-hidden="true"></span><span>Synced with Google Calendar</span><span class="cal-sync-t">just now</span>`;
+  }
 
   function render() {
     const st = S(), q = H.query || {};
@@ -245,21 +248,25 @@
   }
 
   /* Live: Google first, then the brain rewrites the note and the stream refreshes this page. */
-  async function saveLive(orig, data) {
-    const st = S(); st.anchor = data.date; st.sync = 'run'; paintSync();
+  async function writeLive(operation, success, failure) {
+    if (!pendingWrites) writeFailed = false;
+    pendingWrites++; paintSync();
     try {
-      await (orig ? H.call('PATCH', `/api/events/${orig.id}`, data) : H.call('POST', '/api/events', data));
-      st.sync = 'ok'; H.toast(`${orig ? 'Saved' : 'Added'} ${data.title} to Google Calendar.`);
-    } catch (err) { st.sync = 'ok'; H.toast(`Couldn't save ${data.title}: ${err.message}`); }
-    paintSync();
+      await operation(); H.toast(success);
+    } catch (err) {
+      writeFailed = true; H.toast(failure(err.message));
+    } finally { pendingWrites--; paintSync(); }
+  }
+  function saveLive(orig, data) {
+    S().anchor = data.date;
+    writeLive(() => orig ? H.call('PATCH', `/api/events/${orig.id}`, data) : H.call('POST', '/api/events', data),
+      `${orig ? 'Saved' : 'Added'} ${data.title} to Google Calendar.`, message => `Couldn't save ${data.title}: ${message}`);
   }
   function remove(id) {
     const st = S(), i = st.events.findIndex(x => x.id === id), o = st.events[i];
     if (i < 0) return;
     if (H.live) {
-      st.sync = 'run'; paintSync();
-      H.call('DELETE', `/api/events/${id}`).then(() => H.toast(`Deleted ${o.title} from Google Calendar.`), err => H.toast(`Couldn't delete ${o.title}: ${err.message}`))
-        .finally(() => { st.sync = 'ok'; paintSync(); });
+      writeLive(() => H.call('DELETE', `/api/events/${id}`), `Deleted ${o.title} from Google Calendar.`, message => `Couldn't delete ${o.title}: ${message}`);
       return;
     }
     st.events.splice(i, 1);
@@ -271,9 +278,9 @@
     if (!p) return;
     if (H.live) {
       /* An agent's event needs a fresh passkey; the brain checks it and records the approval. */
-      H.auth.stepUp().then(token => H.call('POST', `/api/proposals/${pid}/approve`, {}, { 'X-Helios-StepUp': token }))
-        .then(() => H.toast(`Approved ${p.ev.title}. Added to Google Calendar.`),
-          err => H.toast(`Not approved: ${/not found|404/i.test(err.message) ? 'approve agent events in the browser with your passkey' : err.message}`));
+      const failure = message => `Not approved: ${/not found|404/i.test(message) ? 'approve agent events in the browser with your passkey' : message}`;
+      H.auth.stepUp().then(token => writeLive(() => H.call('POST', `/api/proposals/${pid}/approve`, {}, { 'X-Helios-StepUp': token }),
+        `Approved ${p.ev.title}. Added to Google Calendar.`, failure), err => H.toast(failure(err.message)));
       return;
     }
     if (!H.policy.execute(p.agent.toLowerCase(), 'calendar.write', {approved: true, detail: p.ev.title}, () => {

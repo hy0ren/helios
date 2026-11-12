@@ -76,6 +76,20 @@ test('creating a project: a folder from the New project dialog; an existing name
 
 const secretsWith = (m: Record<string, string>) => { const s = new Map(Object.entries(m)); return { get: async (k: string) => s.get(k) ?? null, set: async (k: string, v: string) => { s.set(k, v); }, del: async (k: string) => { s.delete(k); } }; };
 
+test('concurrent step edits merge and a reordered step is refused', async () => {
+  const { vault } = await setup();
+  await proj(vault, 'Drone', { steps: [['Frame', false], ['Controller', false]] });
+  await Promise.all([
+    patchProject(vault, 'p-drone', { step: [0, 'Frame', true] }),
+    patchProject(vault, 'p-drone', { step: [1, 'Controller', true] }),
+    patchProject(vault, 'p-drone', { stage: 'Assembly' }),
+  ]);
+  assert.equal(await patchProject(vault, 'p-drone', { step: [0, 'Controller', false] }), 'stale-step');
+  const note = await vault.read('Projects/Drone/Project.md');
+  assert.deepEqual(note.fm.steps, [['Frame', true], ['Controller', true]]);
+  assert.equal(note.fm.stage, 'Assembly');
+});
+
 test('Etsy: orders and revenue onto projects whose metrics come from Etsy; 401 → need and the page still renders', async () => {
   const { dir, vault, log } = await setup();
   await seedProjects(vault);

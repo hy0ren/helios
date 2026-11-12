@@ -12,7 +12,8 @@ import { createAgents } from '../src/agents.ts';
 import { createRunner } from '../src/jobs/runner.ts';
 import { foldJobs } from '../src/jobs/store.ts';
 import { launchSpec } from '../src/jobs/launch.ts';
-import { chmod, mkdir } from 'node:fs/promises';
+import { localDay } from '../src/dates.ts';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 
 const FAKE = fileURLToPath(new URL('./fixtures/jobs/fake-cli.mjs', import.meta.url));
 
@@ -30,6 +31,7 @@ async function setup(o: { scenario?: string; capped?: { claude: boolean }; guard
     log, agents, caps, jobsDir: join(dir, 'jobs'), url: 'http://127.0.0.1:4100', mcp: { command: '/node', args: ['/mcp.ts'] },
     spawn: (cmd, args, opts) => {
       const call = { cmd, args, env: opts.env ?? {}, input: '' }; calls.push(call);
+      if (o.scenario === 'spawn-fails') throw Error('test spawn failure');
       const child = spawn(process.execPath, [FAKE, o.scenario ?? 'ok', '/ws'], { stdio: ['pipe', 'pipe', 'pipe'] });
       const end = child.stdin.end.bind(child.stdin);
       child.stdin.end = ((chunk: any) => { call.input += chunk ?? ''; return end(chunk); }) as never;
@@ -75,6 +77,55 @@ test('cancel kills the child and records cancel', async () => {
   assert.equal(foldJobs(f.events).runs.get(created.id)!.out, 'cancel');
 });
 
+test('cancel during launch preparation prevents a child from starting', async t => {
+  const f = await setup({ scenario: 'hang' });
+  t.after(() => f.children.forEach(child => child.kill()));
+  let cancelled: Promise<boolean> | undefined;
+  f.log.on(event => {
+    if (event.type === 'run' && event.outcome === 'run') cancelled ??= f.runner.cancelJob(event.jobId!);
+  });
+  const created = await f.runner.createJob({ agent: 'scout', task: 'Cancel during launch' });
+  assert.equal(await cancelled, true);
+  assert.equal(f.job(created.id)?.out, 'cancel');
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.runner.token(created.id), undefined);
+});
+
+test('overlapping Resume requests launch only one attempt', async t => {
+  const f = await setup({ scenario: 'hang' });
+  t.after(() => f.children.forEach(child => child.kill()));
+  const id = 'job-11111111-1111-1111-1111-111111111111';
+  await f.log.append({ type: 'run', jobId: id, agent: 'scout', outcome: 'fail', title: 'Retry me' });
+  const results = await Promise.all([f.runner.resumeJob(id), f.runner.resumeJob(id)]);
+  assert.deepEqual(results.sort(), [false, true]);
+  assert.equal(f.calls.length, 1);
+});
+
+test('synchronous launch failure records a failed job and releases it for resume', async () => {
+  const f = await setup({ scenario: 'spawn-fails' });
+  const created = await f.runner.createJob({ agent: 'scout', task: 'Fail to launch' });
+  assert.equal(created.out, 'fail');
+  assert.equal(f.runner.token(created.id), undefined);
+  assert.equal(await f.runner.resumeJob(created.id), true);
+  assert.equal(f.job(created.id)?.out, 'fail');
+});
+
+test('progress while a job needs an answer retains the pending state and detail', async t => {
+  const f = await setup({ scenario: 'hang' });
+  t.after(() => f.children.forEach(child => child.kill()));
+  let marked: Promise<void> | undefined;
+  f.log.on(event => {
+    if (event.type === 'run' && event.outcome === 'run' && !event.steps) {
+      marked ??= f.runner.mark(event.jobId!, 'need', 'Answer the question');
+    }
+  });
+  const created = await f.runner.createJob({ agent: 'scout', task: 'Ask while working' });
+  await marked;
+  await f.until(() => f.job(created.id)?.steps === 1);
+  assert.equal(f.job(created.id)?.st, 'need');
+  assert.equal(f.job(created.id)?.appr, 'Answer the question');
+});
+
 test('a capped needs:claude job waits on the limit, then runs when it clears', async () => {
   const capped = { claude: true };
   const f = await setup({ capped });
@@ -101,6 +152,24 @@ test('on start, an open job becomes Interrupted and leftover agent processes are
   await f.runner.resumeJob('job-11111111-1111-1111-1111-111111111111');
   await f.until(() => f.job('job-11111111-1111-1111-1111-111111111111')?.st === 'done');
   assert.match(f.calls[0].input, /Old task/);
+});
+
+test('recovery and Resume use the durable history for jobs older than two days', async t => {
+  const f = await setup({ scenario: 'hang' });
+  t.after(() => f.children.forEach(child => child.kill()));
+  const old = new Date();
+  old.setDate(old.getDate() - 3);
+  const id = 'job-11111111-1111-1111-1111-111111111111';
+  const file = await f.vault.resolve(`System/Log/${localDay(old)}.jsonl`);
+  await mkdir(await f.vault.resolve('System/Log'), { recursive: true });
+  await writeFile(file, JSON.stringify({
+    id: 'old-event', at: old.toISOString(), type: 'run', jobId: id, agent: 'scout',
+    outcome: 'run', title: 'Old task', proj: 'Example',
+  }) + '\n');
+  await f.runner.recover(false);
+  assert.equal(f.job(id)?.out, 'fail');
+  assert.equal(await f.runner.resumeJob(id), true);
+  assert.equal(f.job(id)?.proj, 'Example');
 });
 
 test('the index folds a job\'s events into one jobs record and one runs record', async () => {

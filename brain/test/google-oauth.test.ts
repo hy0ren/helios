@@ -190,6 +190,22 @@ test('concurrent callbacks publish coherent refresh/access pairs in serialized c
   assert.deepEqual(writes, ['first-refresh', 'second-refresh']); assert.equal(stored, 'second-refresh'); assert.equal(await f.oauth.googleToken(), 'second-access');
 });
 
+test('restarting sign-in for a binding supersedes its unfinished callback', async () => {
+  const older = deferred<Response>(), started = deferred<void>();
+  const f = fixture({ fetch: async (_url: string, init: RequestInit) => {
+    const code = new URLSearchParams(String(init.body)).get('code');
+    if (code === 'first') { started.resolve(); return older.promise; }
+    return grant('second-access', 'second-refresh');
+  } });
+  const first = f.oauth.callback(callback(await f.oauth.connect('session'), 'code=first'));
+  await started.promise;
+  await f.oauth.callback(callback(await f.oauth.connect('session'), 'code=second'));
+  older.resolve(grant('first-access', 'first-refresh'));
+  await assert.rejects(first, (e: unknown) => e instanceof OAuthError && e.status === 409);
+  assert.equal(f.values.get('google-refresh'), 'second-refresh');
+  assert.equal(await f.oauth.googleToken(), 'second-access');
+});
+
 test('close while secret persistence is pending prevents queued secret writes and cache publication', async () => {
   const started = deferred<void>(), release = deferred<void>(); const writes: string[] = [];
   const f = fixture({ secrets: {

@@ -79,20 +79,27 @@
     if (H.current.section === 'agents') H.buildTree(false);
   }
   /* Live: every city edit, and its Undo, goes through cityChanged, so the whole layout is saved from one place. */
-  const cityLayout = () => JSON.stringify({ buildings: ORDER.map(id => ({ id, style: B[id].model, floors: B[id].floors.map(f => ({ task: f.name, project: f.project || '' })) })),
+  const cityLayout = () => ({ buildings: ORDER.map(id => ({ id, style: B[id].model, floors: B[id].floors.map(f => ({ task: f.name, project: f.project || '' })) })),
     agents: Object.fromEntries(IDS.map(id => [id, { b: A[id].b, fl: A[id].fl }])), links: LINKS });
-  let savedLayout = '', saving = Promise.resolve();
+  let savedLayout = '', saving = Promise.resolve(), layoutVersion = 0, pendingSeats = null;
+  const pauseWrites = new Map();
   function saveLayout() {
-    const body = cityLayout();
+    const layout = cityLayout(), body = JSON.stringify(layout);
     if (body === savedLayout) return;
-    savedLayout = body;
-    saving = saving.then(() => H.call('POST', '/api/city', JSON.parse(body))).catch(e => { H.toast('Couldn’t save that change: ' + e.message); savedLayout = ''; })
-      .then(() => pulling).then(refreshCity);   /* the screen ends on what the brain actually holds */
+    const version = ++layoutVersion;
+    savedLayout = body; pendingSeats = layout.agents;
+    saving = saving.then(async () => {
+      try { await H.call('POST', '/api/city', JSON.parse(body)); }
+      catch (e) { if (version === layoutVersion) savedLayout = ''; H.toast('Couldn’t save that change: ' + e.message); }
+      if (version !== layoutVersion) return;
+      pendingSeats = null;
+      await pulling;
+      if (version === layoutVersion) refreshCity();
+    });
   }
   function cityChanged() {
-    if (H.live) IDS.filter(id => !!S().paused[id] !== !!A[id].paused).forEach(id => H.call('PATCH', '/api/agents/' + id, { paused: !!S().paused[id] }).catch(e => H.toast(e.message)));
-    else saveCity();
     if (H.live) saveLayout();
+    else saveCity();
     syncBuildings(); H.rerender();
   }
   function restoreCity() {
@@ -1261,7 +1268,7 @@
         if (!name) return 'Give the building a name.';
         if (!f.name) return 'Give its first floor a name.';
         H.call('POST', '/api/city/buildings', { name, style: pickedModel(d), floor: { task: f.name, ...(f.project ? { project: f.project } : {}) } })
-          .then(async r => { await (pulling || Promise.resolve()); await pullCity(); H.navigate('agents', r.id); H.toast(`Built ${name}`); }).catch(e => H.toast(e.message));
+          .then(async r => { await saving; await pulling; await pullCity(); H.navigate('agents', r.id); H.toast(`Built ${name}`); }).catch(e => H.toast(e.message));
         return true;
       } });
   }
@@ -1333,9 +1340,12 @@
   const whenNext = (iso, a) => { if (!iso) return a.grp === 'always' ? 'Always on' : a.grp === 'ask' ? 'When you ask' : 'Not scheduled';
     const d = new Date(iso), today = new Date().toDateString() === d.toDateString(), t = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     return today ? t : `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${t}`; };
-  let pulling = null;
+  let pulling = null, pullAgain = false;
   async function pullCity() {
+    if (pendingSeats) return;
+    const version = layoutVersion;
     const [city, links] = await Promise.all([H.call('GET', '/api/city'), H.call('GET', '/api/city/links')]);
+    if (version !== layoutVersion) return;
     LINKS.splice(0, LINKS.length, ...links);
     ORDER.splice(0, ORDER.length, ...city.map(b => b.id));
     Object.keys(B).forEach(k => { if (!ORDER.includes(k)) delete B[k]; });
@@ -1346,24 +1356,58 @@
       b.floors.forEach(f => f.agents.forEach(x => { if (A[x.id]) Object.assign(A[x.id], { b: b.id, fl: f.fl, s: x.s, task: x.task, at: x.next || '', next: whenNext(x.next, A[x.id]),
         read: x.s === 'off' ? 'Paused' : x.s === 'need' ? 'Needs you' : x.s === 'run' ? 'Working' : whenNext(x.next, A[x.id]) }); }));
     });
-    placeAgents();
+    placeAgents(true);
   }
-  function placeAgents() {
+  function syncPaused() {
+    S().paused = Object.fromEntries(IDS.filter(id => pauseWrites.get(id)?.paused ?? A[id].paused).map(id => [id, true]));
+  }
+  function placeAgents(authoritative = false) {
+    if (pendingSeats) for (const [id, seat] of Object.entries(pendingSeats)) if (A[id]) Object.assign(A[id], seat);
     IDS.splice(0, IDS.length, ...Object.keys(A).filter(id => B[A[id].b] && B[A[id].b].floors[A[id].fl]));
     LINKS.splice(0, LINKS.length, ...LINKS.filter(l => IDS.includes(l.f) && IDS.includes(l.t)));
     ORDER.forEach(bid => { B[bid].agents = IDS.filter(id => A[id].b === bid); });
-    if (H.live) S().paused = Object.fromEntries(IDS.filter(id => A[id].paused).map(id => [id, true]));
-    if (H.live) savedLayout = cityLayout();   /* what the brain sent is already saved; only your edits differ from it */
+    if (H.live) syncPaused();
+    if (authoritative) savedLayout = JSON.stringify(cityLayout());
     syncBuildings(); if (H.current.section === 'agents') H.rerender();
   }
-  const refreshCity = () => { if (!pulling) pulling = pullCity().catch(e => H.toast('Couldn’t load Agent city: ' + e.message)).finally(() => { pulling = null; }); };
+  function refreshCity() {
+    if (pendingSeats) return;
+    if (pulling) { pullAgain = true; return; }
+    pulling = pullCity().catch(e => H.toast('Couldn’t load Agent city: ' + e.message)).finally(() => {
+      pulling = null;
+      if (pullAgain) { pullAgain = false; refreshCity(); }
+    });
+  }
   H.data.guard('agents', rows => { if (H.live) return; /* live agents may name buildings /api/city hasn't sent yet; placeAgents shows them once it has */ rows.forEach(a => { if (!Object.hasOwn(B,a.b) || !Number.isInteger(a.fl) || !B[a.b].floors[a.fl]) throw new TypeError('Agent needs a known building and floor'); }); });
   H.on('data', ({type}) => {
     if (H.data.status(type).status !== 'ready') return;
     if (type === 'agents') placeAgents();
     if (H.live && ['agents', 'jobs', 'runs', 'notifications'].includes(type)) refreshCity();
   });
-  function pause(id, on) { const s = S(); if (on) s.paused[id] = true; else delete s.paused[id]; cityChanged(); }
+  function setPauses(pauses) {
+    S().paused = pauses;
+    if (H.live) {
+      IDS.forEach(id => {
+        const previous = pauseWrites.get(id), paused = !!pauses[id];
+        if (paused === (previous?.paused ?? !!A[id].paused)) return;
+        const write = { paused };
+        write.done = Promise.resolve(previous?.done).then(async () => {
+          try { const record = await H.call('PATCH', '/api/agents/' + id, { paused }); if (A[id]) A[id].paused = record.paused; }
+          catch (e) { H.toast(e.message); }
+          if (pauseWrites.get(id) !== write) return;
+          pauseWrites.delete(id); syncPaused();
+          syncBuildings(); if (H.current.section === 'agents') H.rerender();
+        });
+        pauseWrites.set(id, write);
+      });
+    } else saveCity();
+    syncBuildings(); H.rerender();
+  }
+  function pause(id, on) {
+    const pauses = { ...S().paused };
+    if (on) pauses[id] = true; else delete pauses[id];
+    setPauses(pauses);
+  }
   function act(b, el, ctx) {
     const s = S(), a = b.dataset.ac, id = b.dataset.id, item = b.closest('[data-ai]');
     if (a === 'approve') {
@@ -1378,9 +1422,8 @@
       H.toast(`${on ? 'Paused' : 'Resumed'} ${A[id].n}`, { action: { label: 'Undo', run: () => pause(id, !on) } });
     } else if (a === 'pause-all') {
       const all = IDS.every(k => s.paused[k]), before = Object.assign({}, s.paused);
-      IDS.forEach(k => { if (all) delete s.paused[k]; else s.paused[k] = true; });
-      cityChanged();
-      H.toast(`${all ? 'Resumed' : 'Paused'} all ${IDS.length} agents`, { action: { label: 'Undo', run: () => { s.paused = before; cityChanged(); } } });
+      setPauses(all ? {} : Object.fromEntries(IDS.map(k => [k, true])));
+      H.toast(`${all ? 'Resumed' : 'Paused'} all ${IDS.length} agents`, { action: { label: 'Undo', run: () => setPauses(before) } });
     } else if (a === 'delete') {
       const who = A[id]; H.openDialog({ title: `Delete ${who.n}?`, text: 'It stops running and moves to Trash in Command center, so you can still restore it.', fields: '', submit: 'Delete agent', onSubmit() { H.call('DELETE', '/api/agents/' + encodeURIComponent(id)).then(() => H.toast(`Deleted ${who.n}`), e => H.toast(e.message)); return true; } });
     } else if (a === 'engine') {
@@ -1404,7 +1447,7 @@
       const bid = ctx.page, b0 = B[bid];
       if (b0.agents.length) return H.toast(`Move or delete the ${b0.agents.length === 1 ? 'agent' : b0.agents.length + ' agents'} in ${b0.name} first`);
       H.openDialog({ title: `Delete ${b0.name}?`, text: 'Its floors go with it. No agents are affected.', fields: '', submit: 'Delete building', onSubmit() {
-        H.call('DELETE', '/api/city/buildings/' + encodeURIComponent(bid)).then(() => { H.navigate('agents', 'city'); H.toast(`Deleted ${b0.name}`); return (pulling || Promise.resolve()).then(pullCity); }).catch(e => H.toast(e.message));
+        H.call('DELETE', '/api/city/buildings/' + encodeURIComponent(bid)).then(async () => { H.navigate('agents', 'city'); H.toast(`Deleted ${b0.name}`); await saving; await pulling; await pullCity(); }).catch(e => H.toast(e.message));
         return true;
       } });
     } else if (a === 'add' || a === 'new') {

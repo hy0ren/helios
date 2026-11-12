@@ -19,6 +19,17 @@ test('recognition failure and empty speech never call chat', async () => {
   }
 });
 
+test('a chat stream that ends before done reports the interruption without speaking a trailing fragment', async () => {
+  const spoken: string[] = [];
+  const voice = createVoiceTurn({
+    chat: { async *stream() { yield { event: 'text', data: { t: 'An unfinished reply' } }; } },
+    speech: { stt: async () => 'Hello', tts: async text => { spoken.push(text); return Buffer.from(text); } },
+  });
+  const events = await Array.fromAsync(voice.stream(Buffer.from('audio'), 'audio/wav', input, new AbortController().signal));
+  assert.deepEqual(events.map(e => e.event), ['heard', 'text', 'error']);
+  assert.deepEqual(spoken, []);
+});
+
 test('typed and voice share private routing and voice provenance survives persistence', async t => {
   const { mkdtemp, rm } = await import('node:fs/promises'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
   const { Vault } = await import('../src/vault.ts'); const { Index } = await import('../src/index-db.ts'); const { Caps } = await import('../src/caps.ts'); const { createChatService } = await import('../src/chat.ts');

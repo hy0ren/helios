@@ -4,6 +4,7 @@ import { accountRecord, holdingRecord, cardRecord } from './finance.ts';
 import { personRecord } from './people.ts';
 import { agentRecord, agentRecords } from './agents.ts';
 import { noteRecord, spaceRecords } from './spaces.ts';
+import { localDay } from './dates.ts';
 
 export interface Collection { folder: string | null; file?: string; toRecord(n: Note): object; toRecords?(n: Note): object[] }
 
@@ -42,7 +43,7 @@ export interface ConnectorEntry {
 export function connectorRecord(entry: ConnectorEntry, note?: Note, now = new Date()) {
   const err = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(now); d.setDate(d.getDate() - (6 - i));
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const key = localDay(d);
     const value = entry.errors?.[key]; return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
   });
   return { id: entry.id, name: entry.name, logo: entry.logo, what: entry.what, pillars: [...entry.pillars], tier: entry.tier, access: entry.access,

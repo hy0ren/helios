@@ -15,17 +15,23 @@
   }
   const view = { live: true,
     render() {
-      const d = H.usage.get();
-      return h.pageHead('Usage', d ? `Your coding subscriptions, read ${ago(d.at)}.` : 'Your coding subscriptions.', h.button('Refresh', { size: 'sm', attrs: 'data-us="refresh"' })) +
-        `<div class="us-grid">${d ? d.tools.map(card).join('') : h.panel('', '', h.skeletonRows(4), { status: 'none' })}</div>` +
+      const d = H.usage.get(), status = H.usage.status(), loading = status === 'loading';
+      return h.pageHead('Usage', d ? `Your coding subscriptions, read ${ago(d.at)}.` : 'Your coding subscriptions.', h.button(loading ? 'Refreshing…' : 'Refresh', { size: 'sm', attrs: `data-us="refresh"${loading ? ' disabled' : ''}` })) +
+        `<div class="us-grid">${d ? d.tools.map(card).join('') : h.panel('', '', status === 'error' ? h.empty('Usage couldn’t be loaded.') : h.skeletonRows(4), { status: 'none' })}</div>` +
         `<p class="us-foot">Helios reads these from each tool’s own app on this Mac. Nothing here spends any of your limits.</p>`;
     },
     mount(el) {
-      if (!H.usage.get()) H.usage.load().then(() => { if (H.current.page === 'usage') H.rerender(); });
-      const tick = setInterval(() => { if (H.current.page === 'usage') H.rerender(); }, 60000);
-      const click = e => { if (e.target.closest('[data-us="refresh"]')) { e.target.closest('button').textContent = 'Refreshing…'; H.usage.load(true).then(() => H.rerender()); } };
+      const off = H.on('usage', () => H.rerender());
+      if (H.usage.status() === 'idle') H.usage.load();
+      const tick = setInterval(() => H.rerender(), 60000);
+      const click = e => {
+        const button = e.target.closest('[data-us="refresh"]'); if (!button) return;
+        button.disabled = true; button.textContent = 'Refreshing…';
+        H.usage.load(true);
+        if (!H.live) H.rerender();
+      };
       el.addEventListener('click', click);
-      return () => clearInterval(tick);
+      return () => { off(); clearInterval(tick); };
     } };
   H.addViews('command', { usage: view });
 })();

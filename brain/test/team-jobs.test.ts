@@ -101,6 +101,18 @@ test('a permission inside the run becomes a pending approval, and cancelling the
   await f.until(() => f.children.every(c => c.exitCode !== null || c.signalCode !== null));
 });
 
+test('an exited orchestrator ends outstanding delegates', async t => {
+  const f = await setup(t, () => 'hang');
+  const { jobId } = await f.teamRuns.start({ team: 'web-build', task: 'build a form', cwd: f.repo });
+  const ctx = f.runner.byToken(f.runner.token(jobId)!)!;
+  const delegated = f.teamRuns.delegate(ctx, { role: 'tester', prompt: 'run tests' });
+  await f.until(() => f.calls.length === 2);
+  f.children[0].kill();
+  await f.until(() => f.children[1].signalCode !== null);
+  assert.equal((await delegated).status, 'error');
+  await f.until(() => f.job(jobId)?.out === 'fail');
+});
+
 test('local-only data never goes to a cloud team; a cloud-led team runs as helios-agent; the folder must be a git repo', async t => {
   const local = await setup(t, () => 'ok', { sensitivity: 'local' });
   await assert.rejects(local.teamRuns.start({ team: 'web-build', task: 'x', cwd: local.repo }), /local-only data/);

@@ -77,6 +77,7 @@ export function createChatService(deps: Dependencies) {
     let sources: ChatSource[] = [], reason = '';
     let note: Note | undefined, body = '', reply = '', target = 'local-general', success = false, turnSaved = false, sessionId: string | undefined;
     try {
+      if (controller.signal.aborted) throw new Error('Reply interrupted');
       if (req.chatId) { note = (await deps.vault.list('Chats')).find(n => n.fm.id === id); if (!note || note.fm.type !== 'chat') throw new Error('Chat not found'); }
       let level: Sensitivity = note ? await deps.vault.sensitivityFor(note.path) : 'cloud';
       const grounded = await (deps.ground?.(req.text) ?? Promise.resolve({ passages: [], block: '' })).catch(() => ({ passages: [], block: '' }));
@@ -90,6 +91,7 @@ export function createChatService(deps: Dependencies) {
       for (const c of req.inlineContext ?? []) { level = stricter(level, stricter(inlineSensitivity(c.section), c.sensitivity ?? 'cloud')); contexts.push(`${c.section}\n${c.text}`); }
       if (req.forceLocal) level = 'local';
       const routing = route({ kind: 'chat', choice: req.choice, sensitivity: level, internet: await (deps.internet ?? realProbe)().catch(() => false), caps: deps.caps });
+      if (controller.signal.aborted) throw new Error('Reply interrupted');
       if ('wait' in routing) throw new Error(routing.reason); target = routing.target; reason = routing.reason;
       const at = new Date().toISOString();
       const title = typeof note?.fm.title === 'string' ? note.fm.title : fallbackTitle(req.text);
@@ -107,6 +109,7 @@ export function createChatService(deps: Dependencies) {
       const choices = await deps.models.choices?.() ?? DEFAULT_CHOICES, effort = EFFORT[req.effort];
       const cwd = deps.dataDir ? join(deps.dataDir, 'chat-cwd', id) : await mkdtemp(join(tmpdir(), 'helios-chat-'));
       await mkdir(cwd, { recursive: true, mode: 0o700 });
+      if (controller.signal.aborted) throw new Error('Reply interrupted');
       let output;
       if (target === 'claude') output = (deps.claude ?? runClaude)({ prompt: cliPrompt, cwd, signal: controller.signal, model: choices.claude, effort, ...(!routing.summarizeFirst && typeof (note.fm.sessions as any)?.claude === 'string' ? { resume: (note.fm.sessions as any).claude } : {}) });
       else if (target === 'codex') output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal, ...(choices.codex ? { model: choices.codex } : {}), effort });

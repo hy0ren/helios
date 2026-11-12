@@ -1,4 +1,5 @@
 import type { EventLog } from './log.ts';
+import { localDay } from './dates.ts';
 
 export interface JobContext { signal: AbortSignal; occurrence: string; scheduledAt: string }
 export interface ScheduledJob { id: string; when: string; run: (context: JobContext) => Promise<void> }
@@ -9,7 +10,6 @@ export interface SchedulerOptions {
 type Schedule = { kind: 'daily' | 'weekly'; hour: number; minute: number; weekday?: number } | { kind: 'every'; ms: number };
 type Slot = { at: number; key: string };
 type Entry = { job: ScheduledJob; schedule: Schedule; next: Slot | null; controller?: AbortController };
-const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const weekdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 function parse(when: string): Schedule {
   const interval = /^every ([1-9]\d*)(m|h)$/.exec(when);
@@ -29,13 +29,13 @@ function localSlot(date: Date, schedule: Exclude<Schedule, { kind: 'every' }>): 
   if (at.getHours() !== schedule.hour || at.getMinutes() !== schedule.minute) {
     for (;;) {
       const previous = new Date(+at - 60_000);
-      if (day(previous) !== day(date) || previous.getHours() * 60 + previous.getMinutes() < schedule.hour * 60 + schedule.minute) break;
+      if (localDay(previous) !== localDay(date) || previous.getHours() * 60 + previous.getMinutes() < schedule.hour * 60 + schedule.minute) break;
       at.setTime(+previous);
     }
   }
   const keyDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   if (schedule.kind === 'weekly') keyDate.setDate(keyDate.getDate() - (keyDate.getDay() + 6) % 7);
-  return { at: +at, key: day(keyDate) };
+  return { at: +at, key: localDay(keyDate) };
 }
 function slots(schedule: Schedule, now: Date): { due: Slot | null; next: Slot } {
   if (schedule.kind === 'every') {
@@ -88,7 +88,7 @@ export class Scheduler {
     const now = this.#now();
     const { due, next } = slots(entry.schedule, now);
     const latest = this.#latest.get(this.#scheduleKey(entry));
-    const firstDailyBeforeDue = entry.schedule.kind === 'daily' && !latest && due?.key !== day(now);
+    const firstDailyBeforeDue = entry.schedule.kind === 'daily' && !latest && due?.key !== localDay(now);
     entry.next = entry.schedule.kind === 'every' || firstDailyBeforeDue ? next : due ?? next;
   }
   start(): void {

@@ -11,7 +11,7 @@ export class OAuthError extends Error {
   constructor(message = 'Google OAuth unavailable', status = 503) { super(message); this.name = 'OAuthError'; this.status = status; }
 }
 interface Options { secrets: Secrets; fetch?: typeof fetch; now?: () => number; redirectUri?: string; enabled?: boolean }
-interface Pending { verifier: string; expires: number; binding: string; client: { id: string; secret: string } }
+interface Pending { verifier: string; expires: number; binding: string; client: { id: string; secret: string }; exchanging?: boolean }
 const unavailable = () => new OAuthError();
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 16_384 && !/[\x00-\x1f\x7f]/.test(value);
 
@@ -62,9 +62,10 @@ export function createGoogleOAuth(options: Options) {
     } catch (e) { if (e instanceof OAuthError || e instanceof NeedsSignIn) throw e; throw unavailable(); }
     finally { clearTimeout(timeout); controllers.delete(controller); }
   };
-  const save = (result: Awaited<ReturnType<typeof exchange>>, refreshGeneration?: number) => {
+  const save = (result: Awaited<ReturnType<typeof exchange>>, refreshGeneration?: number, checkFlow?: () => void) => {
     const work = mutations.then(async () => {
       enabled();
+      checkFlow?.();
       if (refreshGeneration !== undefined && refreshGeneration !== generation) return;
       const publishing = refreshGeneration ?? ++generation;
       if (refreshGeneration === undefined) cached = undefined;
@@ -83,7 +84,7 @@ export function createGoogleOAuth(options: Options) {
     async connect(binding: string): Promise<string> {
       enabled(); if (!binding) throw new OAuthError('Invalid Google initiation', 400);
       const credentials = await client(); enabled();
-      for (const [state, flow] of pending) if (flow.expires <= now() || flow.binding === binding) pending.delete(state);
+      for (const [state, flow] of pending) if (flow.binding === binding || (!flow.exchanging && flow.expires <= now())) pending.delete(state);
       if (pending.size >= 32) throw new OAuthError('Too many Google sign-in attempts', 429);
       const state = randomBytes(32).toString('base64url'), verifier = randomBytes(32).toString('base64url');
       pending.set(state, { verifier, expires: now() + 10 * 60_000, binding, client: credentials });
@@ -92,11 +93,17 @@ export function createGoogleOAuth(options: Options) {
       return url.href;
     },
     async callback(params: URLSearchParams): Promise<void> {
-      enabled(); const state = params.get('state') ?? '', flow = pending.get(state); pending.delete(state);
-      if (!flow || flow.expires <= now() || params.getAll('state').length !== 1 || params.getAll('code').length !== 1 || params.has('error') || !text(params.get('code'))) throw new OAuthError('Invalid Google callback', 400);
-      const result = await exchange(new URLSearchParams({ client_id: flow.client.id, client_secret: flow.client.secret, code: params.get('code')!, code_verifier: flow.verifier, redirect_uri: redirectUri, grant_type: 'authorization_code' }), true);
-      enabled(); if (!result.refresh) throw new NeedsSignIn();
-      await save(result);
+      enabled(); const state = params.get('state') ?? '', flow = pending.get(state);
+      if (!flow || flow.exchanging) throw new OAuthError('Invalid Google callback', 400);
+      flow.exchanging = true;
+      try {
+        if (flow.expires <= now() || params.getAll('state').length !== 1 || params.getAll('code').length !== 1 || params.has('error') || !text(params.get('code'))) throw new OAuthError('Invalid Google callback', 400);
+        const result = await exchange(new URLSearchParams({ client_id: flow.client.id, client_secret: flow.client.secret, code: params.get('code')!, code_verifier: flow.verifier, redirect_uri: redirectUri, grant_type: 'authorization_code' }), true);
+        enabled(); if (!result.refresh) throw new NeedsSignIn();
+        await save(result, undefined, () => {
+          if (pending.get(state) !== flow) throw new OAuthError('Google sign-in superseded', 409);
+        });
+      } finally { pending.delete(state); }
     },
     async googleToken(): Promise<string> {
       while (true) {

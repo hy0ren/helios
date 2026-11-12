@@ -8,6 +8,7 @@
   H.sections.splice(H.sections.indexOf(brief) + 1, 0, { id: 'markets', label: 'Markets', icon: 'chart', def: 'overview', tree: [
     { id: 'overview', label: 'Overview', icon: 'grid' },
     { id: 'heatmap', label: 'Heat map', icon: 'grid' },
+    { id: 'real-estate', label: 'Real estate', icon: 'building' },
     { id: 'domestic', label: 'Domestic', icon: 'flag' },
     { id: 'international', label: 'International', icon: 'globe' },
     { id: 'oil', label: 'Oil and energy', icon: 'bolt' },
@@ -34,10 +35,23 @@
   const QUOTE = { SP500: '^GSPC', NASDAQCOM: '^IXIC', DJIA: '^DJI', NIKKEI225: '^N225', CBBTCUSD: 'BTC-USD', CBETHUSD: 'ETH-USD', CBLTCUSD: 'LTC-USD', CBBCHUSD: 'BCH-USD', NASDAQQGLDI: 'GC=F', NASDAQQSLVO: 'SI=F', DCOILWTICO: 'CL=F', DCOILBRENTEU: 'BZ=F', DHHNGSP: 'NG=F', PCOPPUSDM: 'HG=F', PWHEAMTUSDM: 'ZW=F', DEXUSEU: 'EURUSD=X', DEXUSUK: 'GBPUSD=X', DEXJPUS: 'JPY=X', DEXCHUS: 'CNY=X', DGS10: '^TNX', DGS30: '^TYX' };
   const line = r => { const quote = QUOTE[r.id], tag = quote ? 'a' : 'div'; return `<${tag} class="mr" ${quote ? `href="${esc(mk.href(quote))}"` : 'tabindex="0"'}${ai(`${r.name}, ${value(r)}\nAs of ${day(r.date)}, from ${r.source}.`, 'metric')}><span class="mr-n">${esc(r.name)}</span>${spark(r.points, rise(r))}<b class="num">${value(r)}</b>${delta(r)}</${tag}>`; };
   const asOf = list => list.length ? day(list.reduce((a, r) => r.date > a ? r.date : a, list[0].date)) : '';
-  const group = (title, list, cls, foot, close = true) => list.length ? h.panel(title, asOf(list) + (close ? ' close' : ''), list.map(line).join(''), { cls, foot }) : '';
+  const group = (title, list, cls, foot, close = true, lead = '') => list.length ? h.panel(title, asOf(list) + (close ? ' close' : ''), lead + list.map(line).join(''), { cls, foot }) : '';
+  /* Fed funds and the 2, 10 and 30-year yields as points on one line, with the 10-year minus 2-year said plainly */
+  function curve(list) {
+    const by = id => list.find(r => r.id === id), pts = [['DFF', 'Fed funds'], ['DGS2', '2-year'], ['DGS10', '10-year'], ['DGS30', '30-year']].filter(([id]) => by(id)).map(([id, name]) => [name, by(id).value]);
+    if (pts.length < 3) return '';
+    const W = 380, H = 64, vals = pts.map(p => p[1]), lo = Math.min(...vals), hi = Math.max(...vals), x = i => (i + .5) / pts.length * W, y = v => (H - 8 - (v - lo) / (hi - lo || 1) * (H - 16)).toFixed(1);
+    const [two, ten] = [by('DGS2'), by('DGS10')], gap = two && ten ? Math.round((ten.value - two.value) * 100) / 100 : null;
+    const said = gap === null ? '' : gap < 0 ? `The curve is inverted by ${number(-gap, 2)} points` : gap > 0 ? `The 10-year yields ${number(gap, 2)} points more than the 2-year` : 'The 10-year and the 2-year yield the same';
+    return `<div class="mkt-curve"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Yield curve, ${pts.map(p => p[0] + ' ' + number(p[1]) + '%').join(', ')}"><polyline points="${pts.map((p, i) => x(i).toFixed(1) + ',' + y(p[1])).join(' ')}"/>${pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p[1])}" r="3"/>`).join('')}</svg>` +
+      `<div class="mkt-curve-x" style="--n:${pts.length}">${pts.map(p => `<span>${p[0]}<b class="num">${number(p[1])}%</b></span>`).join('')}</div>${said ? `<p>${said}.</p>` : ''}</div>`;
+  }
 
   /* The page's one large instrument: candlesticks for one market, updating while it's on screen. */
   const SYMBOLS = [['^GSPC', 'S&P 500'], ['^IXIC', 'Nasdaq'], ['GC=F', 'Gold'], ['SI=F', 'Silver'], ['PL=F', 'Platinum'], ['PA=F', 'Palladium'], ['^N225', 'Nikkei 225'], ['^FTSE', 'FTSE 100'], ['^GDAXI', 'DAX'], ['^HSI', 'Hang Seng'], ['BTC-USD', 'Bitcoin'], ['ETH-USD', 'Ethereum'], ['LTC-USD', 'Litecoin'], ['BCH-USD', 'Bitcoin Cash']];
+  const GROUPS = [['indexes', 'Indexes', ['^GSPC', '^IXIC']], ['metals', 'Metals', ['GC=F', 'SI=F', 'PL=F', 'PA=F']], ['international', 'International', ['^N225', '^FTSE', '^GDAXI', '^HSI']], ['crypto', 'Crypto', ['BTC-USD', 'ETH-USD', 'LTC-USD', 'BCH-USD']]];
+  const groupOf = id => GROUPS.find(g => g[2].includes(id));
+  const kept = v => { try { return v === undefined ? localStorage.getItem('helios-mk-group') : localStorage.setItem('helios-mk-group', v); } catch { return null; } };
   const live = { id: null, range: 'day', candles: [] };
   const shown = d => (d.id.startsWith('^') ? '' : '$') + number(d.price);
   const EVERY = { '5d': '15 minute', '1mo': 'Hourly', '5y': 'Weekly' };
@@ -48,16 +62,18 @@
     return d.kind === 'crypto' ? `Live, updated ${at}` : `Market open, refreshes about every minute, last at ${at}`;
   };
   function liveBody(d) {
-    if (!d || d.status === 'unavailable' || !d.candles.length) return h.empty(`Helios couldn’t load ${esc(d ? d.name : 'this market')} just now. It keeps trying while this page is open.`);
-    live.candles = d.candles;
+    live.candles = d?.candles || [];
+    if (!d || d.status === 'unavailable' || !live.candles.length) return h.empty(`Helios couldn’t load ${esc(d ? d.name : 'this market')} just now. It keeps trying while this page is open.`);
     const period = d.pct === null ? '' : d.range !== 'day' ? mk.over(d.range) : d.kind === 'crypto' ? '24 hours' : '';
     return `<div class="mkt-read"><span>${esc(d.name)}${/=F$/.test(d.id) ? ' <small>per ounce</small>' : ''}</span><b class="num">${shown(d)}</b>${d.pct === null ? '' : h.delta(d.pct)}${period ? `<small>${period}</small>` : ''}<span class="mkt-live-st"><i class="dot ${d.status === 'live' ? '' : 'off'}"></i>${esc(liveWord(d))}</span></div>` + mk.chart(d.candles, d.range);
   }
   const nameOf = id => SYMBOLS.find(s => s[0] === id)[1];
   const openAttrs = id => `data-live-open href="${esc(mk.href(id))}" aria-label="Open ${esc(nameOf(id))}" data-tip="Open ${esc(nameOf(id))}"`;
+  const groupSeg = () => `<div class="seg" role="group" aria-label="Market group">${GROUPS.map(([id, name]) => `<button type="button" data-live-group="${id}" aria-pressed="${id === groupOf(live.id)[0]}">${name}</button>`).join('')}</div>`;
+  const chips = () => groupOf(live.id)[2].map(id => `<button type="button" class="chip" data-live-id="${esc(id)}" aria-pressed="${id === live.id}">${esc(nameOf(id))}</button>`).join('');
   function liveShell() {
-    if (live.id === null) live.id = SYMBOLS[0][0];
-    return h.panel('Live', '', `<div class="mkt-controls"><div class="chips" role="group" aria-label="Market">${SYMBOLS.map(([id, name]) => `<button type="button" class="chip" data-live-id="${esc(id)}" aria-pressed="${id === live.id}">${esc(name)}</button>`).join('')}</div>${mk.rangeSeg(live.range)}</div><div data-live-body>${h.skeletonRows(5)}</div>`,
+    if (live.id === null) live.id = (GROUPS.find(g => g[0] === kept()) || GROUPS[0])[2][0];
+    return h.panel('Live', '', `<div class="mkt-controls">${groupSeg()}${mk.rangeSeg(live.range)}</div><div class="chips" role="group" aria-label="Market" data-live-chips>${chips()}</div><div data-live-body>${h.skeletonRows(5)}</div>`,
       { cls: 'mkt-full', status: 'run', head: `<a class="btn sm" ${openAttrs(live.id)}>Open</a>` });
   }
   function sampleLive(id, range) {
@@ -67,12 +83,6 @@
     return { id, name, kind: crypto ? 'crypto' : 'market', range, status: range === 'day' ? 'live' : 'daily', price: out.at(-1).c, pct: range === 'day' ? .42 : +((out.at(-1).c / out[0].o - 1) * 100).toFixed(2), candles: out, updatedAt: '2026-10-19T14:52:00Z' };
   }
   const getLive = (id, range) => H.live ? H.call('GET', `/api/markets/live?id=${encodeURIComponent(id)}&range=${range}`) : Promise.resolve(sampleLive(id, range));
-  let reread = () => {};   /* set when the page mounts: the hover readout survives a poll's redraw */
-  async function tick(root) {
-    const box = root.querySelector('[data-live-body]'); if (!box || !live.id) return;
-    const { id, range } = live, d = await getLive(id, range).catch(() => null);
-    if (box.isConnected && id === live.id && range === live.range) { box.innerHTML = liveBody(d); reread(); }
-  }
 
   function summary(rows) {
     const sp = rows.find(r => r.id === 'SP500'), crude = rows.find(r => r.id === 'WCESTUS1'), bits = [];
@@ -93,15 +103,15 @@
     if (!v.rows.length) {
       const blank = h.pageHead('Markets', 'Stocks, metals, crypto, energy, currencies and rates in one place.');
       if (v.loading) return blank + h.panel('Fetching market data', '', `<p class="mkt-why">Getting the latest figures from FRED and EIA. This takes about 15 seconds.</p>${h.skeletonRows(4)}`, { status: 'run' });
-      if (v.need.length) return blank + `<div class="mkt-grid">${setup(v.need)}${mk.mood()}${mk.research()}</div>`;
-      return blank + `<div class="mkt-grid">${h.panel('Market data unavailable', '', h.empty('Helios couldn’t reach FRED or EIA. Check your connection, then try again.', h.button('Check again', { attrs: 'data-mkt="refresh"' })), { status: 'warn', cls: 'mkt-full' })}${mk.mood()}${mk.research()}</div>`;
+      if (v.need.length) return blank + `<div class="mkt-grid">${setup(v.need)}${mk.research('pulse')}${mk.mood()}${mk.research('cons')}</div>`;
+      return blank + `<div class="mkt-grid">${h.panel('Market data unavailable', '', h.empty('Helios couldn’t reach FRED or EIA. Check your connection, then try again.', h.button('Check again', { attrs: 'data-mkt="refresh"' })), { status: 'warn', cls: 'mkt-full' })}${mk.research('pulse')}${mk.mood()}${mk.research('cons')}</div>`;
     }
     return h.pageHead('Markets', esc(summary(v.rows)), action) + `<div class="mkt-grid">` + (v.need.length && !v.loading ? setup(v.need) : '') +
-      liveShell(v) + mk.mood() + mk.research() + group('US stocks', of('us'), '') + group('Rates', of('rates'), 'mkt-calm') +
+      liveShell(v) + mk.research('pulse') + mk.mood() + mk.research('cons') + `<div class="mkt-full mkt-tables">` + group('US stocks', of('us'), '') + group('Rates', of('rates'), 'mkt-calm', null, true, curve(of('rates'))) +
       group('Metals', of('metals'), '', 'Indexes that track each metal. For price per ounce, and platinum and palladium, use Live above.') +
       group('Crypto', of('crypto'), '', null, false) +
       group('Foreign markets', of('foreign'), '', 'For the FTSE 100, DAX and Hang Seng, use Live above.') +
-      group('Oil and energy', of('energy'), '') + group('Commodities', of('commodities'), '', null, false) + group('Currencies', of('currencies'), '') +
+      group('Oil and energy', of('energy'), '') + group('Commodities', of('commodities'), '', null, false) + group('Currencies', of('currencies'), '') + `</div>` +
       mk.supplyPanel(of('supply')) +
       `</div>${missing}<p class="mkt-note">Daily closes, not live prices. This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.</p>`;
   }
@@ -133,23 +143,38 @@
     render: () => mk.searchBox() + (!H.live ? `<div data-mkt-root>${page(sample())}</div>` : `<div data-mkt-root>${last ? page(last) : h.pageHead('Markets', 'Loading the latest closes.') + h.panel('', '', h.skeletonRows(6), { status: 'none' })}</div>`),
     mount(el) {
       mk.wireSearch(el);
-      const root = el.querySelector('[data-mkt-root]'), paint = v => { last = v; if (root.isConnected) { root.innerHTML = page(v); tick(root); mk.drawMaps(root); } };
+      const root = el.querySelector('[data-mkt-root]');
+      const reread = mk.wireChart(root, () => live.candles, () => live.range);
+      let selection = 0, asked = 0, drawn = 0;
+      async function tick() {
+        const box = root.querySelector('[data-live-body]'); if (!box || !live.id) return;
+        const mine = ++asked, selected = selection;
+        const d = await getLive(live.id, live.range).catch(() => null);
+        if (!box.isConnected || selected !== selection || mine < drawn) return;
+        drawn = mine; box.innerHTML = liveBody(d); reread();
+      }
+      const paint = v => { if (root.isConnected) { last = v; root.innerHTML = page(v); tick(); mk.drawMaps(root); } };
       root.addEventListener('click', e => {
-        const pick = e.target.closest('[data-live-id],[data-live-range]'); if (!pick) return;
-        if (pick.dataset.liveId) live.id = pick.dataset.liveId; else live.range = pick.dataset.liveRange;
-        root.querySelectorAll('[data-live-id]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.liveId === live.id)));
+        const pick = e.target.closest('[data-live-id],[data-live-range],[data-live-group]'); if (!pick) return;
+        const id = pick.dataset.liveId || (pick.dataset.liveGroup && groupOf(live.id)[0] !== pick.dataset.liveGroup ? GROUPS.find(g => g[0] === pick.dataset.liveGroup)[2][0] : live.id), range = pick.dataset.liveRange || live.range;
+        if (id !== live.id || range !== live.range) {
+          ++selection; live.id = id; live.range = range; live.candles = [];
+          root.querySelector('[data-live-body]').innerHTML = h.skeletonRows(5);
+        }
+        kept(groupOf(live.id)[0]);
+        root.querySelector('[data-live-chips]').innerHTML = chips();
+        root.querySelectorAll('[data-live-group]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.liveGroup === groupOf(live.id)[0])));
         root.querySelectorAll('[data-live-range]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.liveRange === live.range)));
         const open = root.querySelector('[data-live-open]');
         open.href = mk.href(live.id); open.setAttribute('aria-label', 'Open ' + nameOf(live.id)); open.dataset.tip = 'Open ' + nameOf(live.id);
-        tick(root);
+        tick();
       });
-      reread = mk.wireChart(root, () => live.candles, () => live.range);
-      tick(root);
+      tick();
       const stopMood = mk.loadMood(root);
       if (!H.live) return stopMood;
       const stopResearch = mk.loadResearch(root);
-      const poll = setInterval(() => { if (!document.hidden) tick(root); }, 5000);
-      const fail = e => { if (root.isConnected) root.innerHTML = h.pageHead('Markets', '') + `<div class="mkt-grid">${h.panel('', '', h.empty(`Helios couldn’t load market data: ${esc(e.message)}`), { status: 'warn', cls: 'mkt-full' })}${mk.mood()}${mk.research()}</div>`; };
+      const poll = setInterval(() => { if (!document.hidden) tick(); }, 5000);
+      const fail = e => { if (root.isConnected) root.innerHTML = h.pageHead('Markets', '') + `<div class="mkt-grid">${h.panel('', '', h.empty(`Helios couldn’t load market data: ${esc(e.message)}`), { status: 'warn', cls: 'mkt-full' })}${mk.research('pulse')}${mk.mood()}${mk.research('cons')}</div>`; };
       let timer;
       const load = () => H.call('GET', '/api/markets').then(v => { paint(v); if (v.loading && root.isConnected) timer = setTimeout(load, 2000); }, fail);
       load();

@@ -3,12 +3,13 @@
   const H = Helios;
   let generation = 0, stream, recorder, context, input, meter, playbackMeter, timer, abort, sources = [], tail = 0, ended = false;
   let lastSpeech = 0, speechSince = 0, started = 0, chunks = [], message = '', holding = false;
-  let turn, pointer, micLevel = 0, heardNothing = false;
+  let turn, pointer, reading, micLevel = 0, heardNothing = false;
   const approvalPhrase = /^(helios,?\s*)?(approve|yes,? do it|send it)\b/i;
   const selector = '.ov-mic, #hp-mic, [data-cx="mic"]';
   const bound = new WeakMap();
   const V = H.voice = { state: 'standing-by', start, stop, finish, read, paint,
     bind(button, makeTurn) { bound.set(button, makeTurn); },
+    reading: () => reading,
     displayState: () => V.state,
     micLevel: () => micLevel };
   function paint() {
@@ -38,7 +39,11 @@
     stream = null; input?.disconnect(); input = null; meter = null;
   }
   function silence() { sources.forEach(s => { try { s.stop(); } catch (_) {} }); sources = []; tail = 0; H.orb.stop(); H.orb.envelope?.(null); }
-  function stop() { generation++; abort?.abort(); release(); silence(); holding = false; pointer = null; turn = null; state('standing-by'); }
+  function stop() {
+    generation++; abort?.abort(); abort = null; release(); silence();
+    holding = false; pointer = null; turn = null; reading = null; state('standing-by');
+  }
+  function fail(error) { stop(); state('blocked', error.message + '. You can still type in the chat.'); }
   async function start(makeTurn) {
     stop(); const token = generation;
     turn = (makeTurn || H.panel?.voiceTurn)?.();
@@ -46,6 +51,7 @@
     state('listening');
     try {
       context = context || new AudioContext(); await context.resume();
+      if (token !== generation) return;
       const captured = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
       if (token !== generation) { captured.getTracks().forEach(t => t.stop()); return; }
       stream = captured; input = context.createMediaStreamSource(stream); meter = context.createAnalyser(); meter.fftSize = 512; input.connect(meter);
@@ -68,8 +74,8 @@
     }
   }
   function finish() {
-    if (!recorder) { stop(); return; }
     if (V.state !== 'listening') return;
+    if (!recorder) { stop(); return; }
     const token = generation, r = recorder;
     state('thinking');
     r.onstop = () => {
@@ -87,7 +93,8 @@
     r.stop();
   }
   async function consume(url, body, type, token, onEvent) {
-    abort = new AbortController(); ended = false;
+    const controller = abort = new AbortController(); ended = false;
+    let reader;
     try {
       if (window.heliosDesktop && (body instanceof Blob || body instanceof FormData)) {
         // Electron's custom protocol can forward bytes. Chromium-managed upload blobs can fail before reaching it.
@@ -97,21 +104,32 @@
         if (token !== generation) return;
       }
       const headers = { ...H.auth.headers() }; if (type) headers['content-type'] = type;
-      const r = await fetch(url, { method: 'POST', credentials: 'same-origin', headers, body, signal: abort.signal });
+      const r = await fetch(url, { method: 'POST', credentials: 'same-origin', headers, body, signal: controller.signal });
       if (!r.ok) throw new Error('Voice request failed (' + r.status + ')');
-      const reader = r.body.getReader(), decoder = new TextDecoder(); let buffer = '';
+      reader = r.body.getReader();
+      const decoder = new TextDecoder(); let buffer = '';
       while (token === generation) {
         const chunk = await reader.read(); buffer += decoder.decode(chunk.value, { stream: !chunk.done }); buffer = buffer.replace(/\r\n/g, '\n');
         let split;
         while ((split = buffer.indexOf('\n\n')) >= 0) {
           const frame = buffer.slice(0, split); buffer = buffer.slice(split + 2);
           const event = /^event: *(.+)$/m.exec(frame)?.[1], data = frame.split('\n').filter(s => s.startsWith('data:')).map(s => s.slice(5).trim()).join('\n');
-          if (event && data && token === generation) await receive(event, JSON.parse(data), token, onEvent);
+          if (!event || !data || token !== generation) continue;
+          await receive(event, JSON.parse(data), token, onEvent);
+          if (event === 'done') {
+            if (token === generation) { ended = true; complete(token); }
+            return;
+          }
         }
         if (chunk.done) break;
       }
-      if (token === generation) { ended = true; complete(token); }
-    } catch (e) { if (token === generation) { stop(); state('blocked', e.message + '. You can still type in the chat.'); } }
+      if (token === generation) throw new Error('Voice reply interrupted');
+    } catch (e) {
+      if (token === generation) fail(e);
+    } finally {
+      if (abort === controller) abort = null;
+      await reader?.cancel().catch(() => {});
+    }
   }
   async function receive(event, data, token, onEvent) {
     if (event === 'heard') {
@@ -120,6 +138,7 @@
       if (approvalPhrase.test(data.text)) H.reviewSpokenApproval?.();
     }
     onEvent?.(event, data);
+    if (token !== generation) return;
     if (event === 'text') state(V.state, data.t);
     if (event === 'error') throw new Error(data.message || 'Voice failed');
     if (event === 'audio') {
@@ -134,8 +153,19 @@
       state('speaking'); H.orb.talk(Math.max(.3, tail - context.currentTime)); H.orb.envelope?.(playbackMeter); source.start(when);
     }
   }
-  function complete(token) { if (token === generation && ended && !sources.length) { release(); H.orb.envelope?.(null); state('standing-by', heardNothing ? 'I didn’t catch that. Try again.' : ''); } }
-  async function read(noteId) { stop(); const token = generation; heardNothing = false; context = context || new AudioContext(); await context.resume(); if (token !== generation) return; state('thinking'); return consume('/api/voice/read', JSON.stringify({ noteId }), 'application/json', token); }
+  function complete(token) {
+    if (token !== generation || !ended || sources.length) return;
+    release(); reading = null; H.orb.envelope?.(null);
+    state('standing-by', heardNothing ? 'I didn’t catch that. Try again.' : '');
+  }
+  async function read(noteId) {
+    stop(); const token = generation; heardNothing = false; reading = noteId;
+    state('thinking');
+    try {
+      context = context || new AudioContext(); await context.resume();
+      if (token === generation) return consume('/api/voice/read', JSON.stringify({ noteId }), 'application/json', token);
+    } catch (e) { if (token === generation) fail(e); }
+  }
   document.addEventListener('click', e => { if (e.target.closest('[data-action="signout"], [data-act="signout"]')) stop(); });
   document.addEventListener('pointerdown', e => {
     const button = e.target.closest(selector);
@@ -159,10 +189,16 @@
     V.state === 'listening' ? finish() : start(bound.get(button));
   });
   /* live only (sample mode keeps the prototype's scripted mic); hold Ctrl anywhere, the chat panel included; a tap or a chord sends nothing */
+  let ctrlGeneration;
   H.holdCtrl(() => H.live && !document.querySelector('dialog[open]'), () => {
-    start(!H.inPanel() ? bound.get(document.querySelector('[data-cx="mic"]')) : undefined); holding = true;
-  },
-    () => { holding = false; recorder && Date.now() - started >= 250 ? finish() : stop(); }, () => { holding = false; stop(); });
+    start(!H.inPanel() ? bound.get(document.querySelector('[data-cx="mic"]')) : undefined);
+    ctrlGeneration = generation; holding = true;
+  }, () => {
+    if (ctrlGeneration !== generation || V.state !== 'listening') return;
+    holding = false;
+    if (recorder && Date.now() - started >= 250) finish();
+    else stop();
+  }, () => { if (ctrlGeneration === generation && V.state === 'listening') stop(); });
   window.addEventListener?.('hashchange', stop);
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
 })();

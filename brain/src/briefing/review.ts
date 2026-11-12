@@ -1,4 +1,5 @@
 import type { Vault, Note } from '../vault.ts';
+import { localDay } from '../dates.ts';
 
 // limit: true means stay under the target (a spending cap), so lower is better.
 export interface Goal { id: string; label: string; target: number; unit: string; source: 'training' | 'transactions' | 'manual'; category?: string; actual?: number; limit?: boolean }
@@ -6,7 +7,6 @@ export interface ReviewSources { transactions(from: string, to: string): Promise
   activities?(from: string, to: string): Promise<{ sport: string; start: string; distM: number; durS: number }[]> }
 const GOALS = 'System/Goals.md';
 const two = (n: number) => String(n).padStart(2, '0');
-const day = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 const parse = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 
 // Monday–Sunday, local time.
@@ -16,7 +16,7 @@ export function weekOf(date: string): { start: string; end: string; label: strin
   // ISO week: the week containing that Monday's Thursday.
   const thursday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 3), jan1 = new Date(thursday.getFullYear(), 0, 1);
   const week = Math.floor((thursday.getTime() - jan1.getTime()) / 864e5 / 7) + 1;
-  return { start: day(monday), end: day(sunday), label: `${thursday.getFullYear()}-W${two(week)}` };
+  return { start: localDay(monday), end: localDay(sunday), label: `${thursday.getFullYear()}-W${two(week)}` };
 }
 export const dayOfYear = (date: string) => { const d = parse(date); return Math.round((d.getTime() - new Date(d.getFullYear(), 0, 1).getTime()) / 864e5) + 1; };
 export const daysInYear = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 366 : 365;

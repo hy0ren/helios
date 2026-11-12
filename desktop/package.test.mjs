@@ -44,6 +44,7 @@ try {
   for (const [key, expected] of [
     ['CFBundleName', 'Helios'], ['CFBundleDisplayName', 'Helios'], ['CFBundleExecutable', 'Helios'],
     ['CFBundleIdentifier', 'com.helios.desktop'], ['CFBundleIconFile', 'helios.icns'], ['LSUIElement', 'false'], ['LSBackgroundOnly', 'false'],
+    ['NSLocationUsageDescription', 'Helios uses your location to show the weather where you are.'], ['NSLocationWhenInUseUsageDescription', 'Helios uses your location to show the weather where you are.'],
   ]) assert.equal((await run('/usr/libexec/PlistBuddy', ['-c', 'Print :' + key, info])).stdout.trim(), expected);
   const manifest = JSON.parse(await readFile(join(resources, 'app/package.json'), 'utf8'));
   assert.equal(manifest.heliosBuild, true); assert.equal(manifest.main, 'desktop/main.mjs');

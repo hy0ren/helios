@@ -26,10 +26,10 @@ export function sessions(brain: Brain = defaultBrain) {
     addModel: (body: { repo: string; file: string; role: string; name: string }): Promise<{ id: string; name: string; state: string }> => brain.post('/api/models', body),
     interrupt: (id: string) => brain.post(`${base}/${id}/interrupt`, {}),
     permission: (id: string, pid: string, decision: 'allow' | 'always' | 'deny') => brain.post(`${base}/${id}/permissions/${encodeURIComponent(pid)}`, { decision }),
-    async *events(id: string, after = 0, signal?: AbortSignal): AsyncIterable<WireEvent> {
+    async *events(id: string, after = 0, signal?: AbortSignal, onOpen?: () => void): AsyncIterable<WireEvent> {
       // An event saved while the replay is read can arrive twice (replay, then live); seq makes it once.
       let seen = after;
-      for await (const e of brain.stream(`${base}/${id}/events?after=${after}`, { method: 'GET', signal })) {
+      for await (const e of brain.stream(`${base}/${id}/events?after=${after}`, { method: 'GET', signal, onOpen })) {
         const event = e.data as WireEvent;
         if (event.seq <= seen) continue;
         seen = event.seq; yield event;

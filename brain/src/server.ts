@@ -67,12 +67,13 @@ export interface Deps {
   finance?: { view(): Promise<object> };
   live?: { view(id: string, range: 'day' | '5d' | '1mo' | '90d' | '1y' | '5y'): Promise<object | null> };
   research?: { search(q: string): Promise<object>; board(id: string): Promise<object | null>; pulse(): Promise<object>; consensus(): Promise<object>; profile(symbol: string): Promise<object | null> };
+  realEstate?: { view(): Promise<object> };
   marketMood?: { sentiment(): Promise<object>; heatmap(): Promise<object> };
   markets?: { view(): object; refresh(): Promise<void>; setKeys(keys: { fred?: unknown; eia?: unknown }): Promise<void> };
-  weather?: { view(): Promise<object>; cities(): Promise<object>; setup(input: { key?: unknown; city?: unknown }): Promise<object> };
+  weather?: { view(at?: { lat: unknown; lon: unknown }): Promise<object>; cities(at?: { lat: unknown; lon: unknown }): Promise<object>; setup(input: { city?: unknown }): Promise<object> };
   wellness?: { view(): Promise<object>; check(body: unknown): Promise<object | 'invalid'>; mood(body: unknown): Promise<object | 'invalid'> };
   strava?: OAuthFlow; etsy?: OAuthFlow;
-  projects?: { create(body: unknown): Promise<{ project: object } | { error: string; status: number }>; patch(id: string, body: unknown): Promise<object | null | 'invalid' | 'taken'>; trash(id: string): Promise<string[] | null> };
+  projects?: { create(body: unknown): Promise<{ project: object } | { error: string; status: number }>; patch(id: string, body: unknown): Promise<object | null | 'invalid' | 'taken' | 'stale-step'>; trash(id: string): Promise<string[] | null> };
   ingestAuth?: IngestAuth;
   ingest?: Partial<Record<string, (body: unknown) => Promise<object>>>;
   professional?: { view(): Promise<object>; importLinkedIn(zip: Buffer): Promise<object> };
@@ -407,6 +408,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!deps.projects) return json(res, 503, { error: 'Projects unavailable' });
       const r = await deps.projects.patch(projectId, await body(req, 64 * 1024));
       if (r === 'invalid') return json(res, 400, { error: 'Only name, steps, stage, next, status and line can change' });
+      if (r === 'stale-step') return json(res, 409, { error: 'This project step changed. Try again.' });
       if (r === 'taken') return json(res, 409, { error: 'You already have a project with that name' });
       if (!r) return json(res, 404, { error: 'Unknown project' });
       index.upsert('projects', r as never);
@@ -689,6 +691,17 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (await deps.models.choose(await body(req, 8 * 1024) as never) === 'invalid') return json(res, 400, { error: 'Invalid model choice' });
       return json(res, 200, await view());
     }
+    if (path === '/api/weather' || path === '/api/weather/cities' || path === '/api/weather/setup') {
+      if (!deps.weather) return json(res, 503, { error: 'Weather unavailable' });
+      if (path !== '/api/weather/setup') {
+        if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+        const params = new URL(req.url!, 'http://x').searchParams, at = params.has('lat') || params.has('lon') ? { lat: params.get('lat'), lon: params.get('lon') } : undefined;
+        return json(res, 200, await (path === '/api/weather' ? deps.weather.view(at) : deps.weather.cities(at)).catch(e => { throw e?.message === 'Bad location' ? new HttpError(400, 'Bad location') : /^OpenWeather/.test(e?.message) ? new HttpError(502, e.message) : e; }));
+      }
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      const input = await body(req, 4 * 1024) as { city?: unknown } | null;
+      return json(res, 200, await deps.weather.setup(input ?? {}).catch(e => { throw new HttpError(400, /OpenWeather|Enter a city|\.env/.test(e.message) ? e.message : 'Could not save weather'); }));
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
     if (path === '/api/search') {
       const q = new URL(req.url!, 'http://x').searchParams.get('q') ?? '';
@@ -723,12 +736,9 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     }
     if (path === '/api/health') return json(res, 200, await health());
     if (path === '/api/wellness' && req.method === 'GET') return deps.wellness ? json(res, 200, await deps.wellness.view()) : json(res, 503, { error: 'Wellness unavailable' });
-    if (path === '/api/weather' || path === '/api/weather/cities' || path === '/api/weather/setup') {
-      if (!deps.weather) return json(res, 503, { error: 'Weather unavailable' });
-      if (path !== '/api/weather/setup') return req.method === 'GET' ? json(res, 200, await (path === '/api/weather' ? deps.weather.view() : deps.weather.cities())) : json(res, 405, { error: 'Method not allowed' });
-      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-      const input = await body(req, 4 * 1024) as { key?: unknown; city?: unknown } | null;
-      return json(res, 200, await deps.weather.setup(input ?? {}).catch(e => { throw new HttpError(400, /OpenWeather|Enter a city/.test(e.message) ? e.message : 'Could not save weather'); }));
+    if (path === '/api/markets/real-estate') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      return deps.realEstate ? json(res, 200, await deps.realEstate.view()) : json(res, 503, { error: 'Real estate data is off' });
     }
     if (path === '/api/markets/sentiment' || path === '/api/markets/heatmap') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });

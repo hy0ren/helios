@@ -40,7 +40,7 @@ export function createVoiceTurn(deps: { speech: Pick<Speech, 'stt' | 'tts'>; cha
         const task = deps.speech.tts(sentence, { signal: local }).then(b => ({ event: 'audio' as const, data: { seq: n, b64: b.toString('base64') } }));
         task.catch(() => {}); pending.push(task);
       };
-      let ended = false, success = false;
+      let ended = false;
       while (!local.aborted && (!ended || pending.length)) {
         if (!ended && !nextChat) nextChat = iterator.next().then(result => ({ kind: 'chat', result }));
         const winner = await Promise.race([...(nextChat ? [nextChat] : []), ...(pending.length ? [pending[0].then(event => ({ kind: 'audio', event }))] : [])]);
@@ -48,8 +48,9 @@ export function createVoiceTurn(deps: { speech: Pick<Speech, 'stt' | 'tts'>; cha
         if (winner.kind === 'audio') { pending.shift(); yield winner.event; continue; }
         nextChat = undefined;
         const { done, value } = winner.result;
-        if (done || value.event === 'done') {
-          ended = true; success = done ? success : true;
+        if (done) throw new Error('Voice source ended without a terminal event');
+        if (value.event === 'done') {
+          ended = true;
           for (const sentence of splitter.flush().flatMap(speechChunks)) { while (pending.length >= 2) { const event = await pending.shift()!; if (local.aborted) return; yield event; } enqueue(sentence); }
           continue;
         }
@@ -67,7 +68,7 @@ export function createVoiceTurn(deps: { speech: Pick<Speech, 'stt' | 'tts'>; cha
           }
         }
       }
-      if (!local.aborted && success) yield { event: 'done', data: {} };
+      if (!local.aborted) yield { event: 'done', data: {} };
     } catch { if (!local.aborted) yield { event: 'error', data: { message: 'Voice reply unavailable' } }; }
     finally {
       stop();

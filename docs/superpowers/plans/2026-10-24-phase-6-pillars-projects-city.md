@@ -11,7 +11,7 @@ Changed from this plan:
 - `projects` is a derived collection with 12 starter projects, seeded once. Live Projects is one generic workspace.
 - Live Professional, Financial and Wellness pages are compact renderers. Prototype extras (performance and sleep charts, resume panels) exist only under `?mock=1`.
 - Workouts are stored in the day's note. Day notes share one write queue so concurrent updates aren't lost.
-- Fixture code still ships in the single assembled file but is unused in live mode (`no-fixtures.mjs` checks this).
+- Fixture code still ships in the single assembled file but is unused in live mode (`live-source.mjs` checks this; the separate `no-fixtures.mjs` sweep was consolidated during the November 10 test audit).
 
 **Not verified:** a Hermes job end to end, the Garmin exporter, a real Health Auto Export payload and real Etsy and YouTube data.
 **Deferred:** Agent city floor moves and restyles revert on the next pull, IRA contributions aren't computed, the S&P comparison fetches one holding at a time, activities deleted on Strava keep counting, and GitHub sync rewrites every repo note daily.

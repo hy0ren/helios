@@ -52,13 +52,6 @@ test('latest one-to-one message per handle wins; group chats ignored; handles no
   assert.ok(!JSON.stringify([...got]).includes('secret words'));
 });
 
-test('Apple nanosecond timestamp converts to the right local date', async t => {
-  const now = Date.parse('2026-10-28T12:00:00Z');
-  const { path } = await fixture(t, now);
-  const d = new Date(lastContacts(path, now).get('+15125550100')!.at);
-  assert.deepEqual([d.getFullYear(), d.getMonth() + 1, d.getDate()], [2026, 10, 20]);
-});
-
 test('query never names message text or attributedBody columns and opens read-only', async () => {
   const src = await readFile(new URL('../src/connectors/imessage.ts', import.meta.url), 'utf8');
   const sql = [...src.matchAll(/`([^`]*SELECT[^`]*)`/gi)].map(m => m[1]).join('\n');

@@ -12,6 +12,8 @@ import { createPolicy } from '../../brain/src/policy.ts';
 import { startServer } from '../../brain/src/server.ts';
 import { createHarness, type HarnessContext } from '../../brain/src/harness/session.ts';
 import { createDispatcher } from '../../brain/src/harness/dispatch.ts';
+import { runPrint } from '../src/print.ts';
+import type { Sessions } from '../src/session.ts';
 
 const shim = fileURLToPath(new URL('../bin/helios', import.meta.url));
 const run = (socket: string, args: string[], stdin?: string) => new Promise<{ code: number | null; out: string; err: string }>((resolve, reject) => {
@@ -61,6 +63,22 @@ test('stdin piped in is appended to the task; stream-json is one event per line'
   const r = await run(f.socket, ['-p', 'review this', '--output', 'stream-json'], 'diff --git a b\n+line');
   assert.equal(r.code, 0, r.err); assert.equal(f.texts.at(-1), 'review this\n\ndiff --git a b\n+line');
   const events = r.out.trim().split('\n').map(l => JSON.parse(l)); assert.equal(events.at(-1).t, 'done'); assert.ok(events.every(e => typeof e.seq === 'number'));
+});
+
+test('JSON tool results follow call IDs when several calls are outstanding', async () => {
+  const api = {
+    create: async () => ({ id: 'chat' }), send: async () => ({ turnId: 'turn' }),
+    async *events() {
+      yield { seq: 1, turnId: 'turn', t: 'tool_call', id: 'a', name: 'first', input: {} };
+      yield { seq: 2, turnId: 'turn', t: 'tool_call', id: 'b', name: 'second', input: {} };
+      yield { seq: 3, turnId: 'turn', t: 'tool_result', id: 'a', ok: true };
+      yield { seq: 4, turnId: 'turn', t: 'tool_result', id: 'b', ok: false };
+      yield { seq: 5, turnId: 'turn', t: 'done', outcome: 'success' };
+    },
+  } as Sessions;
+  let output = '';
+  await runPrint(api, { task: 'Inspect fixtures', cwd: '/tmp', mode: 'plan', backend: 'Auto', output: 'json' }, { out: s => { output += s; }, err: () => {} });
+  assert.deepEqual(JSON.parse(output).tools, [{ name: 'first', input: {}, ok: true }, { name: 'second', input: {}, ok: false }]);
 });
 
 test('helios run --team <name> "<task>" runs the task with that team on its orchestrator model', async t => {

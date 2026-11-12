@@ -17,7 +17,7 @@ offsite_excludes() {
     if sed -n '2,60p' "$f" | grep -q '^sensitivity: local'; then
       echo "$f"
       id=$(sed -n '2,60p' "$f" | sed -n 's/^id: //p' | head -1)
-      [[ $id =~ ^chat-[0-9a-f-]+$ ]] && echo "$root/System/Harness/$id.jsonl"
+      if [[ $id =~ ^chat-[0-9a-f-]+$ ]]; then echo "$root/System/Harness/$id.jsonl"; fi
     fi
   done
 }

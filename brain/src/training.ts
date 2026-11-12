@@ -1,4 +1,5 @@
 import type { Note } from './vault.ts';
+import { localMidnight } from './dates.ts';
 
 // Garmin is the source of truth for training metrics, Strava for activities (and kudos); one session recorded by both
 // is one activity. All of it is local-only (§7c).
@@ -18,11 +19,10 @@ export function mergeActivities(strava: Activity[], garmin: Activity[]): Activit
   return [...out, ...strava.filter(s => !used.has(s.id))].sort((a, b) => a.start.localeCompare(b.start));
 }
 
-const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 const planStart = (p: Plan) => { const [y, m, d] = p.start.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
 export function planWeek(plan: Plan | null, now: Date): { wk: number; of: number } | null {
   if (!plan || !/^\d{4}-\d{2}-\d{2}$/.test(plan.start) || !plan.weeks.length) return null;
-  const days = Math.round((midnight(now) - planStart(plan)) / DAY);
+  const days = Math.round((localMidnight(now) - planStart(plan)) / DAY);
   const wk = Math.floor(days / 7) + 1;
   return days < 0 || wk > plan.weeks.length ? null : { wk, of: plan.weeks.length };
 }
@@ -33,7 +33,7 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 export function trainingRecords(plan: Plan | null, acts: Activity[], now: Date): object[] {
   const pw = planWeek(plan, now);
   // Weeks line up with the plan's start; with no plan, with Monday.
-  const anchor = pw ? planStart(plan!) + (pw.wk - 1) * 7 * DAY : midnight(now) - ((new Date(now).getDay() + 6) % 7) * DAY;
+  const anchor = pw ? planStart(plan!) + (pw.wk - 1) * 7 * DAY : localMidnight(now) - ((new Date(now).getDay() + 6) % 7) * DAY;
   const at = new Date(now).toISOString();
   return (Object.keys(UNIT) as (keyof typeof UNIT)[]).filter(k => (k === 'Run' && pw) || acts.some(a => a.sport === k)).map(k => {
     const [unit, per] = UNIT[k], mine = acts.filter(a => a.sport === k);

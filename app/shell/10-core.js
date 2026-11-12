@@ -665,18 +665,23 @@
   /* ---------- hold Control to talk: Helios.holdCtrl(when, start, stop, cancel) -> off ----------
      a short delay so Ctrl+T / Ctrl+W chords never open the mic; any other key, a click or leaving the window cancels */
   H.holdCtrl = (when, start, stop, cancel = stop) => {
-    let t = 0, held = false;
-    const up = () => { clearTimeout(t); if (held) { held = false; stop(); } };
-    const chord = () => { clearTimeout(t); if (held) { held = false; cancel(); } };
+    let t = 0, held = false, control = null;
+    const end = (done) => {
+      clearTimeout(t); control = null;
+      const started = held; held = false;
+      if (started) done?.();
+    };
+    const chord = () => end(cancel);
     const kd = (e) => {
       if (e.key !== 'Control') return chord();
-      if (e.repeat || held || !when(e)) return;
-      t = setTimeout(() => { held = true; start(); }, 200);
+      if (e.repeat || control !== null || !when(e)) return;
+      control = e.code;
+      t = setTimeout(() => { if (when(e)) { held = true; start(); } }, 200);
     };
-    const ku = (e) => { if (e.key === 'Control') up(); };
+    const ku = (e) => { if (e.key === 'Control' && e.code === control) end(stop); };
     const pd = (e) => { if (e.ctrlKey) chord(); };
     document.addEventListener('keydown', kd); document.addEventListener('keyup', ku); document.addEventListener('pointerdown', pd, true); addEventListener('blur', chord);
-    return () => { document.removeEventListener('keydown', kd); document.removeEventListener('keyup', ku); document.removeEventListener('pointerdown', pd, true); removeEventListener('blur', chord); };
+    return () => { end(); document.removeEventListener('keydown', kd); document.removeEventListener('keyup', ku); document.removeEventListener('pointerdown', pd, true); removeEventListener('blur', chord); };
   };
   H.inPanel = () => { const p = $('#helios-panel'); return !!p && (p.contains(document.activeElement) || p.matches(':hover')); };
 

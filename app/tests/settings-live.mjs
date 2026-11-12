@@ -116,6 +116,13 @@ try {
   await main.locator('[data-set="v:voice"]').selectOption('am_adam');
   for (let i = 0; i < 40; i++) { if (/am_adam/.test(await readFile(join(vault, 'Helios/System/Voice.md'), 'utf8').catch(() => ''))) break; await page.waitForTimeout(100); }
   assert.match(await readFile(join(vault, 'Helios/System/Voice.md'), 'utf8'), /am_adam/);
+  const rejectVoice = r => r.request().method() === 'POST'
+    ? r.fulfill({ status: 503, json: { error: 'Voice settings unavailable' } }) : r.fallback();
+  await page.route('**/api/voice/settings', rejectVoice);
+  await main.locator('[data-set="v:voice"]').selectOption('af_heart');
+  await page.getByText('Voice settings unavailable', { exact: true }).waitFor();
+  assert.equal(await main.locator('[data-set="v:voice"]').inputValue(), 'am_adam', 'a rejected save restores the saved value');
+  await page.unroute('**/api/voice/settings', rejectVoice);
   await main.locator('[data-set="m:claude"]').selectOption('claude-opus-5-5');
   await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.claude === 'claude-opus-5-5');
   assert.match(await main.textContent(), /Stays on this Mac/);
@@ -123,6 +130,18 @@ try {
   await page.reload();
   await page.waitForFunction(() => window.Helios && Helios.current.section && !Helios.booting);
   assert.equal(await page.locator('#hp-effort').textContent(), 'Max', 'it survives a reload');
+
+  // A first-load failure reaches a stable error state, then the manual refresh recovers.
+  let usageDown = true, usageRequests = 0;
+  await page.route(/\/api\/usage(?:\?|$)/, r => { usageRequests++; return usageDown ? r.fulfill({ status: 503, json: { error: 'Usage unavailable' } }) : r.fallback(); });
+  await page.goto(`http://localhost:${port}/#/command/usage`);
+  await page.reload();
+  await main.getByText('Usage couldn’t be loaded.', { exact: false }).waitFor();
+  assert.equal(usageRequests, 1, 'rerendering the error does not restart the request');
+  usageDown = false;
+  await main.getByRole('button', { name: 'Refresh' }).click();
+  await main.getByText('40% used, 60% left').waitFor();
+  assert.equal(usageRequests, 2);
 
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);

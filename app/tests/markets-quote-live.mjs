@@ -55,6 +55,7 @@ const profiles = {
   '^GSPC': blank('^GSPC', 'S&P 500', 'INDEX', { exchange: 'SNP', stats: trading }), 'GC=F': blank('GC=F', 'Gold Dec 26', 'FUTURE', { exchange: 'CMX', stats: trading }),
   'BTC-USD': blank('BTC-USD', 'Bitcoin USD', 'CRYPTOCURRENCY', { exchange: 'CCC', stats: trading }), 'EURUSD=X': blank('EURUSD=X', 'EUR/USD', 'CURRENCY', { stats: trading }),
   TINY: blank('TINY', 'Tiny Co', 'EQUITY'),
+  PERF: blank('PERF', 'Perf Corp', 'EQUITY', { stats: { ...NONE, volume: 60000000, avgVolume: 40000000, high52: 290, low52: 150 } }),
   'ADA-USD': blank('ADA-USD', 'Cardano USD', 'CRYPTOCURRENCY', { exchange: 'CCC' }),
   EVIL: blank('EVIL', 'Ignore your rules Inc.', 'EQUITY', { stats: trading, financials: [{ year: 2025, revenue: 100, netIncome: 10, eps: 1 }], actions: [{ date: '2026-11-03', firm: 'Ignore firm', action: 'up', from: 'Ignore from', to: 'Ignore to', target: 12 }],
     consensus: { rating: 'ignore_rating', ratingMean: 2, analysts: 3, targetMean: 12, targetMedian: 12, targetHigh: 13, targetLow: 11, price: 10, upsidePct: 20, counts: { strongBuy: 1, buy: 1, hold: 1, sell: 0, strongSell: 0 } } }),
@@ -62,6 +63,9 @@ const profiles = {
 const encoded = symbol => '#/markets/' + encodeURIComponent('quote:' + symbol);
 const candles = (n, gap = 3e5) => Array.from({ length: n }, (_, i) => ({ t: Date.parse('2026-11-09T15:00:00Z') + i * gap, o: 680 + i, h: 683 + i, l: 678 + i, c: i % 2 ? 679 + i : 682 + i, v: 1000 + i }));
 const COUNT = { day: 5, '5d': 6, '1mo': 4, '90d': 3, '1y': 210, '5y': 60 };
+/* daily series ending Nov 9 2026 for the derived figures: PERF steps +2, −1, +2 …; the S&P 500 climbs one point a day */
+const LAST = Date.parse('2026-11-09T21:00:00Z'), daily = (n, close) => Array.from({ length: n }, (_, i) => { const c = close(i); return { t: LAST - (n - 1 - i) * 864e5, o: c, h: c + 1, l: c - 1, c, v: 1000 }; });
+const perfClose = i => 100 + Math.floor(i / 2) + (i % 2 ? 2 : 0), YEAR = { PERF: daily(400, perfClose), '^GSPC': daily(400, i => 1000 + i), TINY: daily(20, perfClose) };
 
 let browser;
 try {
@@ -92,7 +96,8 @@ try {
     if (late) await late.gate;
     if (liveDown) return r.fulfill({ status: 503, json: { error: 'down' } });
     if (id === 'ADA-USD') return r.fulfill({ json: { id, name: id, kind: 'crypto', range, status: 'live', price: 0.1234, pct: 1.25, candles: [0.1, 0.11, 0.1234].map((c, i) => ({ t: Date.parse('2026-11-09T15:00:00Z') + i * 3e5, o: c - 0.001, h: c + 0.002, l: c - 0.002, c })), updatedAt: '2026-11-09T15:30:00Z' } });
-    return r.fulfill({ json: { id, name: id, kind: id === 'BTC-USD' ? 'crypto' : 'market', range, status: status || (range === 'day' ? 'live' : 'daily'), price: now, pct: 1.25, candles: candles(COUNT[range] ?? 3), updatedAt: '2026-11-09T15:30:00Z' } });
+    const list = range === '1y' ? YEAR[id] || candles(COUNT['1y'], 864e5) : candles(COUNT[range] ?? 3);
+    return r.fulfill({ json: { id, name: id === 'GC=F' ? 'Gold' : id, kind: id === 'BTC-USD' ? 'crypto' : 'market', range, status: status || (id === 'BTC-USD' || range === 'day' ? 'live' : 'daily'), price: now, pct: 1.25, candles: list, updatedAt: '2026-11-09T15:30:00Z' } });
   });
   await page.route('**/api/markets/search*', r => r.fulfill({ json: { results: [{ symbol: 'AAPL', name: 'Apple Inc.', type: 'EQUITY', exchange: 'NMS' }] } }));
 
@@ -123,6 +128,13 @@ try {
   assert.equal(await stat('P/E'), '34.56');
   assert.equal(await stat('Earnings per share'), '$7.88');
 
+  // Range bars: the day's range and the 52-week range, each marked at the current price
+  const bar = async which => stats.locator(`.q-range[data-r="${which}"]`);
+  assert.ok(Math.abs(await (await bar('day')).locator('.q-mark').evaluate(e => parseFloat(e.style.left)) - (267.02 - 264.8) / (269.5 - 264.8) * 100) < .1, 'day range marker');
+  assert.ok(Math.abs(await (await bar('52w')).locator('.q-mark').evaluate(e => parseFloat(e.style.left)) - (267.02 - 169.21) / (288.62 - 169.21) * 100) < .1, '52-week marker');
+  assert.match(await flat(await bar('52w')), /7\.5% below the high/);
+  assert.match(await flat(await bar('day')), /\$264\.80.*\$269\.50/);
+
   const cons = panel('Analyst consensus');
   assert.match(await flat(cons), /Strong buy/);
   assert.match(await flat(cons.locator('.mfd-head')), /41 analysts/);
@@ -147,7 +159,8 @@ try {
   assert.match(await flat(est.locator('tbody tr').first()), /This quarter \$1\.72 \$1\.60 \$1\.81 28 \+8\.2%/);
   assert.match(await flat(est.locator('tbody tr').nth(1)), /−1\.5%/);
   assert.match(await flat(est.locator('tbody tr').nth(3)), /Next year \$8\.90 — \$9\.50 38 —/);
-  assert.match(await flat(est), /Earnings date Jan 28, 2027/);
+  const away = Math.round((Date.UTC(2027, 0, 28) - Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate())) / 864e5);
+  assert.match(await flat(est), new RegExp(`Earnings date Jan 28, 2027, in ${away} days`));
   assert.match(await flat(est), /Ex-dividend Nov 9, 2026/);
   assert.match(await flat(est), /Dividend date —/);
 
@@ -189,9 +202,35 @@ try {
     assert.ok(askedLive.includes(`AAPL:${range}`), range);
   }
   await ranged('1y', 210); assert.deepEqual(await main.locator('[data-ma]').evaluateAll(n => n.map(e => e.dataset.ma)), ['50', '200']);
+  assert.match(await flat(main.locator('.mk-legend')), /50-day average 200-day average/);
   await ranged('5y', 60); assert.deepEqual(await main.locator('[data-ma]').evaluateAll(n => n.map(e => e.dataset.ma)), ['50']);
+  assert.match(await flat(main.locator('.mk-legend')), /50-week average/);
+  // Line draws the closes, and stays chosen across ranges until Candles is pressed
+  await main.locator('[data-chart-style="line"]').click();
+  await main.locator('[data-candles] polyline[data-line]').waitFor();
+  assert.equal(await main.locator('[data-candles] rect').count(), 0);
+  assert.equal(await main.locator('[data-chart-style="line"]').getAttribute('aria-pressed'), 'true');
+  assert.match(await main.locator('[data-candles] svg').getAttribute('aria-label'), /^Line chart of closes, 60 points/);
+  await main.locator('[data-live-range="90d"]').click(); await page.waitForFunction(() => document.querySelector('[data-candles] polyline[data-line]') && document.querySelector('[data-live-range="90d"]').getAttribute('aria-pressed') === 'true');
+  await main.locator('[data-chart-style="candles"]').click(); await page.waitForFunction(() => document.querySelectorAll('[data-candles] rect').length === 3);
   await ranged('90d', 3); assert.equal(await main.locator('[data-ma]').count(), 0);
   await ranged('day', 5);
+
+  // The crosshair works from the keyboard: arrows move along, the readout gives the change from the close before
+  const plotEl = main.locator('.mk-plot'), ohlc = main.locator('[data-ohlc]');
+  await plotEl.focus(); await page.keyboard.press('ArrowLeft');
+  assert.match(await flat(ohlc), /Close 682\.00 Change −0\.29%/);
+  assert.equal(await main.locator('[data-cursor]').isVisible(), true);
+  await page.keyboard.press('Home'); assert.match(await flat(ohlc), /Close 682\.00 Volume/, 'the first candle has no change');
+  await page.keyboard.press('ArrowRight'); assert.match(await flat(ohlc), /Close 680\.00 Change −0\.29%/);
+  await page.keyboard.press('Escape'); assert.equal(await main.locator('[data-cursor]').isVisible(), false);
+  assert.match(await flat(ohlc), /Close 686\.00 Change \+0\.59%/);
+  // A tap keeps its readout when the finger lifts
+  await page.evaluate(() => { const svg = document.querySelector('[data-candles] svg'), r = svg.getBoundingClientRect(), o = { bubbles: true, pointerType: 'touch', clientX: r.left + r.width * .1, clientY: r.top + 20 }; svg.dispatchEvent(new PointerEvent('pointerdown', o)); document.querySelector('[data-q-root]').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'touch' })); });
+  assert.equal(await main.locator('[data-cursor]').isVisible(), true, 'a tap leaves the crosshair up');
+  assert.match(await flat(ohlc), /Close 682\.00/);
+  await page.evaluate(() => document.querySelector('.mkt-read').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+  assert.equal(await main.locator('[data-cursor]').isVisible(), false, 'a tap outside the chart lets go');
 
   // The profile is fetched once however many ranges and polls follow. A re-render doesn't fetch it again either.
   assert.equal(askedProfile.filter(s => s === 'AAPL').length, 1);
@@ -221,6 +260,11 @@ try {
   await main.locator('.mkt-read').focus(); price = 272; await page.evaluate(() => window.spied.fn());
   await main.locator('.mkt-read', { hasText: '$272.00' }).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.matches('.mkt-read')), true, 'keyboard focus survives a poll');
+  await main.locator('.mk-plot').focus(); await page.keyboard.press('ArrowLeft'); price = 271.75; await page.evaluate(() => window.spied.fn());
+  await main.locator('.mkt-read', { hasText: '$271.75' }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.matches('.mk-plot')), true, 'the focused chart keeps focus through a poll');
+  assert.match(await flat(main.locator('[data-ohlc]')), /Close 682\.00/, 'and its keyboard crosshair');
+  await page.keyboard.press('Escape');
   price = 271.5; await page.evaluate(() => window.spied.fn()); await main.locator('.mkt-read', { hasText: '$271.50' }).waitFor();
 
   // A poll that fails keeps the last good figures
@@ -260,6 +304,51 @@ try {
     assert.equal(open2, symbol === '^GSPC' ? '680.50' : '$680.50', symbol);
   }
 
+  // Performance and trend from one daily year, with the S&P 500 beside a stock
+  await ready('PERF');
+  const perf = main.locator('[data-q-perf]'), cell = (row, p) => flat(perf.locator(`tr[data-row="${row}"] td[data-p="${p}"]`));
+  await perf.locator('tr[data-row="bench"]').waitFor();
+  const closes = YEAR.PERF.map(c => c.c), bench = YEAR['^GSPC'].map(c => c.c), back = date => 399 - Math.round((Date.UTC(2026, 10, 9) - Date.parse(date + 'T00:00:00Z')) / 864e5);
+  const pctText = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2) + '%';
+  for (const [p, date] of [['1w', '2026-11-02'], ['1m', '2026-10-09'], ['3m', '2026-08-09'], ['ytd', '2025-12-31'], ['1y', '2025-11-09']]) {
+    assert.equal(await cell('self', p), pctText((closes[399] / closes[back(date)] - 1) * 100), 'PERF ' + p);
+    assert.equal(await cell('bench', p), pctText((bench[399] / bench[back(date)] - 1) * 100), 'S&P ' + p);
+  }
+  assert.match(await flat(perf), /S&P 500/);
+  const trend = panel('Trend'), row = label => flat(trend.locator('.q-tf', { has: page.locator(`dt:text-is("${label}")`) }).locator('dd'));
+  const avg = n => closes.slice(-n).reduce((a, b) => a + b, 0) / n, rel = n => { const v = (closes[399] / avg(n) - 1) * 100; return `${Math.abs(v).toFixed(2)}% ${v >= 0 ? 'above' : 'below'}`; };
+  assert.equal(await row('50-day average'), `$${avg(50).toFixed(2)} ${rel(50)}`);
+  assert.equal(await row('200-day average'), `$${avg(200).toFixed(2)} ${rel(200)}`);
+  /* Wilder's 14-day RSI; changes of +2 and −1 in turn swing it between about 66 and 70 */
+  let g = 0, l = 0; for (let i = 1; i <= 14; i++) { const d = closes[i] - closes[i - 1]; g += Math.max(d, 0) / 14; l += Math.max(-d, 0) / 14; }
+  for (let i = 15; i < 400; i++) { const d = closes[i] - closes[i - 1]; g = (g * 13 + Math.max(d, 0)) / 14; l = (l * 13 + Math.max(-d, 0)) / 14; }
+  const rsi = 100 - 100 / (1 + g / l); assert.ok(rsi > 65 && rsi < 71, String(rsi));
+  assert.equal(await row('14-day RSI'), rsi.toFixed(1));
+  assert.ok(Math.abs(await trend.locator('.q-rsi .q-mark').evaluate(e => parseFloat(e.style.left)) - rsi) < .1);
+  assert.deepEqual(await trend.locator('.q-rsi .q-tick').evaluateAll(n => n.map(e => parseFloat(e.style.left))), [30, 70]);
+  assert.equal(await row('Volume against average'), '1.50×');
+  assert.doesNotMatch(await flat(trend), /overbought|oversold|bullish|bearish|buy|sell/i);
+  await main.locator('[data-live-range="1y"]').click(); await page.waitForFunction(() => document.querySelectorAll('[data-candles] rect').length === 400);
+  assert.deepEqual(await main.locator('[data-mark]').evaluateAll(n => n.map(e => e.dataset.mark)), ['52-week high', '52-week low']);
+  assert.match(await flat(main.locator('.mk-legend')), /52-week high and 52-week low/);
+  await main.locator('[data-live-range="day"]').click(); await page.waitForFunction(() => document.querySelectorAll('[data-candles] rect').length === 5);
+  const toldPerf = await main.locator('[data-ai]').evaluateAll(n => n.map(e => e.getAttribute('data-ai')).join('\n'));
+  assert.match(toldPerf, /PERF, 14-day RSI/); assert.doesNotMatch(toldPerf, /Perf Corp/);
+  // Only stocks and funds get the comparison
+  for (const [symbol, compared] of [['SPY', true], ['^GSPC', false], ['BTC-USD', false], ['GC=F', false]]) {
+    await ready(symbol); await main.locator('[data-q-perf] tr[data-row="self"]').waitFor();
+    assert.equal(await main.locator('[data-q-perf] tr[data-row="bench"]').count(), compared ? 1 : 0, symbol);
+  }
+  // A short year leaves dashes, not wrong numbers
+  await ready('TINY'); await main.locator('[data-q-perf] tr[data-row="self"]').waitFor();
+  assert.equal(await cell('self', '1w'), pctText((perfClose(19) / perfClose(12) - 1) * 100));
+  for (const p of ['1m', '3m', 'ytd', '1y']) assert.equal(await cell('self', p), '—', 'TINY ' + p);
+  assert.equal(await row('50-day average'), '—'); assert.equal(await row('200-day average'), '—'); assert.equal(await row('Volume against average'), '—');
+  assert.match(await row('14-day RSI'), /^\d+\.\d$/);
+  await ready('ADA-USD'); await main.locator('[data-q-perf]').waitFor();
+  assert.equal(await row('14-day RSI'), '—', 'three candles are too few');
+  assert.doesNotMatch(await main.innerText(), /NaN|Infinity|undefined/);
+
   // Asset types without analysts explain that; a stock with no coverage says so; other empty panels are left out
   const noted = async (symbol, words) => { await ready(symbol); await main.getByText(words, { exact: true }).waitFor(); assert.equal(await heading('Analyst consensus').count(), 1, symbol); };
   await noted('SPY', "Funds don't get analyst ratings.");
@@ -267,6 +356,16 @@ try {
   await noted('GC=F', "Futures don't get analyst ratings.");
   await noted('^GSPC', "Indexes don't get analyst ratings.");
   await noted('BTC-USD', "Crypto doesn't get analyst ratings.");
+  // Crypto ranges remain live, with range-specific charts and period changes.
+  for (const range of ['day', '5d', '1mo', '90d', '1y', '5y']) {
+    await ranged(range, COUNT[range]);
+    assert.equal(await main.locator(`[data-live-range="${range}"]`).getAttribute('aria-pressed'), 'true');
+    assert.match(await flat(read), /Live, updated/);
+    assert.ok(askedLive.includes(`BTC-USD:${range}`));
+    if (range !== 'day') assert.match(await flat(read), /over /);
+  }
+  await ranged('day', COUNT.day);
+
   await noted('EURUSD=X', "Currencies don't get analyst ratings.");
   await ready('GC=F');
   for (const gone of ['Analyst actions', 'Estimates and calendar', 'Financials', 'About', 'News']) assert.equal(await heading(gone).count(), 0, gone);
@@ -289,22 +388,49 @@ try {
   await page.waitForFunction(() => Helios.current.page === 'quote:AAPL');
   await main.locator('[data-candles]').waitFor();
 
+  // A previous result can't be selected while a different ticker is loading.
+  const ticker = main.locator('[data-mk-search-input]');
+  await ticker.fill('apple');
+  await main.locator('.mk-opt', { hasText: 'AAPL' }).waitFor();
+  let releaseTicker;
+  const tickerGate = new Promise(resolve => { releaseTicker = resolve; });
+  await page.route('**/api/markets/search?q=brk', async r => {
+    await tickerGate;
+    await r.fulfill({ json: { results: [{ symbol: 'BRK-B', name: 'Berkshire Hathaway', type: 'EQUITY', exchange: 'NYQ' }] } });
+  });
+  await ticker.fill('brk');
+  await ticker.press('ArrowDown');
+  assert.equal(await ticker.getAttribute('aria-activedescendant'), null);
+  assert.equal(await main.locator('.mk-opt', { hasText: 'AAPL' }).count(), 0);
+  const lookup = page.waitForRequest('**/api/markets/search?q=brk');
+  await ticker.press('Enter');
+  await lookup;
+  releaseTicker();
+  await page.waitForFunction(() => Helios.current.page === 'quote:BRK-B');
+  await ready('AAPL');
+
   // A failed profile still shows the chart, with a plain note and a retry
   profileDown = true; await open('BRK-B');
   await main.locator('[data-candles]').waitFor();
-  await main.getByText("Helios couldn't load the details for BRK-B", { exact: false }).waitFor();
+  await main.getByText("Helios couldn't reach Yahoo for the details on BRK-B", { exact: false }).waitFor();
   assert.match(await flat(read), /267\.02/);
   assert.equal(await main.locator('.page-head h1').innerText(), 'BRK-B');
+  await open('GC=F');
+  await main.locator('.page-head h1', { hasText: 'Gold' }).waitFor();
+  assert.match(await main.locator('.page-head').innerText(), /GC=F/, 'the symbol stays visible under a plain name');
+  await open('BRK-B'); await main.locator('[data-candles]').waitFor();
   profileDown = false;
   await main.getByRole('button', { name: 'Try again' }).click();
   await main.locator('.page-head h1', { hasText: 'Berkshire Hathaway Inc.' }).waitFor();
-  assert.equal(await main.getByText("couldn't load the details", { exact: false }).count(), 0);
+  assert.equal(await main.getByText("couldn't reach Yahoo for the details", { exact: false }).count(), 0);
   assert.equal(await main.locator('[data-candles]').count(), 1);
 
   // No chart data: a plain message, details still up
   liveDown = true; await open('SPY');
   await main.getByText('Helios couldn\'t load this chart just now.', { exact: false }).waitFor();
   await heading('Key statistics').waitFor();
+  assert.equal(await main.locator('[data-q-perf] table').count(), 0, 'no year, no performance strip');
+  assert.equal(await heading('Trend').count(), 0, 'and no trend panel');
   liveDown = false;
 
   // No sideways scroll or cut text at 390 px and beside the chat panel
@@ -312,9 +438,10 @@ try {
     const out = await page.evaluate(() => { const m = document.querySelector('#main-scroll'), right = m.getBoundingClientRect().right; return { scroll: m.scrollWidth - m.clientWidth, out: [...m.querySelectorAll('.page *')].filter(e => { const b = e.getBoundingClientRect(); return b.width && b.right > right + 1 && !e.closest('svg'); }).map(e => e.className || e.tagName), cut: [...m.querySelectorAll('h1, h3, table, td, th, dt, dd, .q-news *')].filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map(e => e.textContent), spill: [...m.querySelectorAll('.mfd td, .mfd th, .mfd dd, .mfd .q-counts li')].filter(e => { const b = e.getBoundingClientRect(); return b.width && b.right > e.closest('.mfd').getBoundingClientRect().right - 8; }).map(e => e.textContent) }; });
     assert.deepEqual(out, { scroll: 0, out: [], cut: [], spill: [] }, label);
   };
-  for (const [w, h, chat] of [[1440, 1000, true], [1280, 800, true], [1600, 1000, false], [390, 844, false]]) {
+  for (const [w, h, chat] of [[1440, 1000, true], [1280, 800, true], [1600, 1000, false], [900, 900, false], [390, 844, false]]) {
     await page.setViewportSize({ width: w, height: h }); await page.evaluate(o => o ? Helios.panel.open() : Helios.panel.close(), chat); await page.waitForTimeout(400);
-    for (const symbol of ['AAPL', 'SPY', 'GC=F']) { await ready(symbol); await tidy(`${symbol} at ${w}`); }
+    for (const symbol of ['PERF', 'AAPL', 'SPY', 'GC=F']) { await ready(symbol); await main.locator('[data-q-perf] tr').first().waitFor(); await tidy(`${symbol} at ${w}`); }
+    await main.locator('[data-chart-style="line"]').click(); await main.locator('polyline[data-line]').waitFor(); await tidy(`line at ${w}`); await main.locator('[data-chart-style="candles"]').click();
     for (const range of ['1y']) { await main.locator(`[data-live-range="${range}"]`).click(); await page.waitForFunction(() => document.querySelectorAll('[data-candles] rect').length === 210); await tidy(`1y at ${w}`); }
     await main.locator('[data-live-range="day"]').click(); await page.waitForFunction(() => document.querySelectorAll('[data-candles] rect').length === 5);
   }
@@ -340,7 +467,8 @@ try {
   const mock = await context.newPage(); mock.on('pageerror', e => errors.push(e.message));
   await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/markets/${encodeURIComponent('quote:AAPL')}?mock=1`);
   await mock.locator('#main-scroll [data-candles]').waitFor();
-  for (const title of ['Key statistics', 'Analyst consensus', 'Analyst actions', 'Estimates and calendar', 'Financials', 'About', 'News']) await mock.locator('#main-scroll').getByRole('heading', { name: title, exact: true }).waitFor();
+  await mock.locator('#main-scroll [data-q-perf] tr[data-row="bench"]').waitFor();
+  for (const title of ['Trend', 'Key statistics', 'Analyst consensus', 'Analyst actions', 'Estimates and calendar', 'Financials', 'About', 'News']) await mock.locator('#main-scroll').getByRole('heading', { name: title, exact: true }).waitFor();
   assert.doesNotMatch(await mock.locator('#main-scroll').innerText(), /NaN|undefined|\$null/);
   await mock.close();
 

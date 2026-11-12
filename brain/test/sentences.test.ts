@@ -62,6 +62,19 @@ test('empty fenced blocks preserve following prose', () => {
   for (let size = 1; size < 15; size++) assert.deepEqual(split('```\n```\nDone.', size), ['I put the code in the chat.', 'Done.']);
 });
 
+test('inline code closes only at a matching delimiter, and CRLF closes fences', () => {
+  for (let size = 1; size < 15; size++) {
+    assert.deepEqual(split('Use ``one ``` two`` here.\r\n```js\r\nexample();\r\n```\r\nDone.', size),
+      ['Use here.', 'I put the code in the chat.', 'Done.']);
+  }
+});
+
+test('escaped parentheses stay inside a link destination', () => {
+  for (let size = 1; size < 15; size++) {
+    assert.deepEqual(split('Read [the guide](https://example.test/a\\)path) today.', size), ['Read the guide today.']);
+  }
+});
+
 test('long prose streams bounded fragments without losing words or splitting an abbreviation', () => {
   const prose = 'word '.repeat(1637) + 'Dr. Reyes arrives at 9:41 a.m. with ' + 'more words '.repeat(500) + 'news.';
   for (const size of [1, 17, prose.length]) {

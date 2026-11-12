@@ -75,23 +75,30 @@ export async function createHarness(deps: Dependencies) {
     const cleanup=Promise.resolve().then(()=>backend.close());backendClosures.set(backend,cleanup);cleanups.add(cleanup);
     void cleanup.then(()=>cleanups.delete(cleanup),()=>cleanups.delete(cleanup));return cleanup;
   }
-  async function save(s:Session) {
+  async function save(s:Session, event?: WireEvent) {
     const file=await deps.vault.resolve(`System/Harness/${s.config.id}.jsonl`); await mkdir(dirname(file),{recursive:true,mode:0o700});
+    const events = event ? [...s.events, event] : s.events;
+    const records = event ? [...s.records, {kind:'event',event}] : s.records;
     let body='';
     for(const m of s.messages){
       body+=`### Daniel · ${m.at}\n\n${escapeBody(m.text)}\n\n`;
-      const events=s.events.filter(e=>e.turnId===m.id); let reply='';
-      for(const e of events){if(e.t==='text')reply+=e.v;else if(e.t==='tool_call')reply+=`\n> Tool: ${e.name}\n`;else if(e.t==='tool_result')reply+=`\n> ${e.ok?'Done':'Failed'}: ${e.summary}\n`;else if(e.t==='error')reply+=`\n> ${e.message}\n`;}
-      if(events.length)body+=`### Helios · ${m.at} · ${s.config.backend}\n\n${escapeBody(reply)}\n\n`;
+      const turnEvents=events.filter(e=>e.turnId===m.id); let reply='';
+      for(const e of turnEvents){if(e.t==='text')reply+=e.v;else if(e.t==='tool_call')reply+=`\n> Tool: ${e.name}\n`;else if(e.t==='tool_result')reply+=`\n> ${e.ok?'Done':'Failed'}: ${e.summary}\n`;else if(e.t==='error')reply+=`\n> ${e.message}\n`;}
+      if(turnEvents.length)body+=`### Helios · ${m.at} · ${s.config.backend}\n\n${escapeBody(reply)}\n\n`;
     }
-    const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,effort:s.config.effort??'medium',...(s.config.team?{team:s.config.team}:{}),sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
-    deps.index.upsert('chats',COLLECTIONS.chats.toRecord(note),note);
     const temp=`${file}.tmp-${randomUUID()}`;
-    try {await writeFile(temp,s.records.map(r=>JSON.stringify(r)).join('\n')+'\n',{flag:'wx',mode:0o600});await rename(temp,file);} catch(e){await unlink(temp).catch(()=>{});throw e;}
+    try {
+      await writeFile(temp,records.map(r=>JSON.stringify(r)).join('\n')+'\n',{flag:'wx',mode:0o600});
+      const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,effort:s.config.effort??'medium',...(s.config.team?{team:s.config.team}:{}),sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
+      await rename(temp,file);
+      try { deps.index.upsert('chats',COLLECTIONS.chats.toRecord(note),note); }
+      catch { console.error('helios: could not index harness session', s.config.id); }
+    } catch(e){await unlink(temp).catch(()=>{});throw e;}
   }
   async function emit(s:Session,event:SessionEvent,turnId:string) {
-    const wire={...event,seq:s.events.length+1,turnId} as WireEvent;s.events.push(wire);s.records.push({kind:'event',event:wire});
-    try{await save(s);}catch(e){s.events.pop();s.records.pop();throw e;}if(event.t==='status')s.state=event.state;for(const fn of s.listeners){try{fn(structuredClone(wire));}catch{}}
+    const wire={...event,seq:s.events.length+1,turnId} as WireEvent;
+    await save(s,wire);
+    s.events.push(wire);s.records.push({kind:'event',event:wire});if(event.t==='status')s.state=event.state;for(const fn of s.listeners){try{fn(structuredClone(wire));}catch{}}
     if(event.t==='tool_call'||event.t==='tool_result')await deps.log.append({type:'run',agent:'Helios',title:'Harness tool step',outcome:event.t==='tool_call'?'run':event.ok?'done':'fail',link:['Chat',s.config.id]});
     return wire;
   }
@@ -111,7 +118,7 @@ export async function createHarness(deps: Dependencies) {
   async function pump(s:Session) {
     if(closed||s.active||!s.queue.length)return;
     const m=s.queue.shift()!; const active={id:m.id,controller:new AbortController(),denied:[],failed:false} as NonNullable<Session['active']>;s.active=active;
-    const config=snapshot(s); const current=()=>s.active===active&&!active.controller.signal.aborted;
+    const config=snapshot(s); const current=()=>!closed&&s.active===active&&!active.controller.signal.aborted;
     const publish=(e:HarnessEvent)=>mutate(async()=>{if(!['text','tool_call','tool_result','permission','approval','status','backend','error','done'].includes(e.t))throw Error('Invalid backend event');if(current()){if(e.t==='error')active.failed=true;await emit(s,e,m.id);}});
     // A team session's turns are its runs: team proposals (Task 11) rank teams by how these went.
     const teamRun=async(outcome:string)=>{if(config.team)await deps.log.append({type:'team-run',team:config.team,kind:taskKind(m.text),outcome}).catch(()=>{});};
@@ -130,19 +137,26 @@ export async function createHarness(deps: Dependencies) {
     const ctx:HarnessContext={signal:active.controller.signal,session:config,history:Object.freeze(history.map(value=>Object.freeze(value))),emit:publish,getSensitivity:()=>s.config.sensitivity,denied:name=>{if(typeof name==='string'&&!active.denied.includes(name))active.denied.push(name);},
       runTool:async(name,input)=>{if(!current())throw Error('Turn interrupted');if(!deps.runTool)throw Error('Tools unavailable');return deps.runTool(name,input,ctx);},
       waitPermission:async(call)=>{
-        if(!current()||active.permission)throw Error('Permission unavailable');
-        // Print mode never leaves an unanswered prompt: asking is refusing.
-        if(config.noninteractive){ctx.denied(call?.name);return 'deny';}
-        // Ids are single-use per session, so a late answer can never approve a later prompt.
-        if(typeof call?.id!=='string'||s.events.some(e=>e.t==='permission'&&e.id===call.id))throw Error('Permission id reused');
-        let resolve!:(d:Decision)=>void;const answer=new Promise<Decision>(r=>resolve=r);active.permission={call:structuredClone(call),config,resolve};
-        await publish({t:'permission',...call});await publish({t:'status',state:'waiting'});return answer;
+        const {answer} = await mutate(async () => {
+          if(!current()||active.permission)throw Error('Permission unavailable');
+          // Print mode never leaves an unanswered prompt: asking is refusing.
+          if(config.noninteractive){ctx.denied(call?.name);return {answer:'deny' as const};}
+          if(typeof call?.id!=='string'||s.events.some(e=>e.t==='permission'&&e.id===call.id))throw Error('Permission id reused');
+          let resolve!:(d:Decision)=>void;
+          const answer=new Promise<Decision>(r=>resolve=r);
+          await emit(s,{t:'permission',...call},m.id);
+          active.permission={call:structuredClone(call),config,resolve};
+          await emit(s,{t:'status',state:'waiting'},m.id);
+          return {answer};
+        });
+        return answer;
       },
       updateSensitivity:level=>mutate(async()=>{if(!levels.includes(level))throw Error('Invalid sensitivity');if(!current())throw Error('Turn interrupted');if(levels.indexOf(level)>levels.indexOf(s.config.sensitivity)){s.config={...s.config,sensitivity:level};s.records.push({kind:'config',config:s.config,title:s.title});await save(s);}}),
       readNote:async path=>{const level=await deps.vault.sensitivityFor(path);await ctx.updateSensitivity(level);if(config.sensitivity!==level&&levels.indexOf(level)>levels.indexOf(config.sensitivity))throw Error('Sensitivity changed; start a new turn');return deps.vault.read(path);},
     };
     try {
       await publish({t:'status',state:'thinking'});
+      if(!current())return;
       const backend=await (deps.backendFactory?.(config)??Promise.reject(Error('Harness backend unavailable')));active.backend=backend;
       if(!current()){await closeBackend(backend);return;}
       for await(const event of backend.turn(eventHistory,m.text,ctx)){
@@ -156,7 +170,7 @@ export async function createHarness(deps: Dependencies) {
     } catch(e){if(current()){await publish({t:'error',message:(e as Error).message});await publish({t:'done',outcome:'error',...(active.denied.length?{deniedTools:[...active.denied]}:{})});await teamRun('error');}}
     finally {
       void closeBackend(active.backend).catch(()=>{});
-      await mutate(async()=>{if(s.active===active){if(active.permission){await emit(s,{t:'permission_resolved',id:active.permission.call.id,decision:'deny'},m.id);active.permission.resolve('deny');}s.active=undefined;await emit(s,{t:'status',state:'idle'},m.id);}});
+      await mutate(async()=>{if(!closed&&s.active===active){if(active.permission){await emit(s,{t:'permission_resolved',id:active.permission.call.id,decision:'deny'},m.id);active.permission.resolve('deny');}s.active=undefined;await emit(s,{t:'status',state:'idle'},m.id);}});
       start(s);
     }
   }
@@ -199,12 +213,47 @@ export async function createHarness(deps: Dependencies) {
       // A model or effort switch is safe mid-turn (the running turn keeps its frozen config); mode and folders change authority, so they wait.
       const onlyBackend=patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length>=1&&Object.keys(patch).every(k=>k==='backend'||k==='effort'||k==='team');
       if((s.active||s.queue.length)&&!onlyBackend)throw Error('Wait for the turn to finish or interrupt before changing mode or folders');s.config=await validate(patch,s.config);s.records.push({kind:'config',config:s.config,title:s.title});await save(s);return summary(s);}),
-    send:async(id:string,text:string):Promise<{turnId:string}>=>{const turnId=await mutate(async()=>{if(closed||typeof text!=='string'||!text.trim()||text.length>200_000)throw Error('Invalid harness message');const s=getSession(id);const m={id:randomUUID(),text,at:new Date().toISOString()};s.messages.push(m);s.queue.push(m);s.updatedAt=m.at;s.records.push({kind:'message',message:m});if(s.messages.length===1){s.title=text.trim().slice(0,100);s.records.push({kind:'config',config:s.config,title:s.title});}await emit(s,{t:'user',v:text},m.id);return m.id;});start(getSession(id));return {turnId};},
+    send:async(id:string,text:string):Promise<{turnId:string}>=>{
+      const turnId=await mutate(async()=>{
+        if(closed||typeof text!=='string'||!text.trim()||text.length>200_000)throw Error('Invalid harness message');
+        const s=getSession(id), m={id:randomUUID(),text,at:new Date().toISOString()};
+        const {title,updatedAt}=s, recordCount=s.records.length;
+        s.messages.push(m);s.updatedAt=m.at;s.records.push({kind:'message',message:m});
+        if(s.messages.length===1){s.title=text.trim().slice(0,100);s.records.push({kind:'config',config:s.config,title:s.title});}
+        try { await emit(s,{t:'user',v:text},m.id); }
+        catch(error){s.messages.pop();s.records.length=recordCount;s.title=title;s.updatedAt=updatedAt;throw error;}
+        s.queue.push(m);
+        return m.id;
+      });
+      start(getSession(id));return {turnId};
+    },
     events:(id:string,after=0)=>{if(!Number.isSafeInteger(after)||after<0)throw Error('Invalid event cursor');return structuredClone(getSession(id).events.filter(e=>e.seq>after));},
     subscribe:(id:string,fn:(e:WireEvent)=>void)=>{const s=getSession(id);s.listeners.add(fn);return ()=>s.listeners.delete(fn);},
     permission:(id:string,pid:string,decision:Decision)=>mutate(async()=>{if(!['allow','always','deny'].includes(decision))throw Error('Invalid decision');const s=getSession(id),p=s.active?.permission;if(!p||p.call.id!==pid)throw Error('Permission not pending');if(decision==='always'){if(!deps.rememberPermission)throw Error('Persistent permission unavailable');await deps.rememberPermission(p.call,p.config);}await emit(s,{t:'permission_resolved',id:pid,decision},s.active!.id);s.active!.permission=undefined;p.resolve(decision);await emit(s,{t:'status',state:'running'},s.active!.id);}),
     interrupt:(id:string)=>mutate(async()=>{const s=getSession(id),a=s.active;const queued=s.queue.splice(0);if(a){if(a.permission){await emit(s,{t:'permission_resolved',id:a.permission.call.id,decision:'deny'},a.id);a.permission.resolve('deny');a.permission=undefined;}a.controller.abort();s.active=undefined;void closeBackend(a.backend).catch(()=>{});}s.records.push({kind:'clear'});for(const m of queued){await emit(s,{t:'error',message:'Queued message cancelled by interrupt'},m.id);await emit(s,{t:'done',outcome:'interrupted'},m.id);await emit(s,{t:'status',state:'idle'},m.id);}if(a){await emit(s,{t:'error',message:'Turn interrupted'},a.id);await emit(s,{t:'done',outcome:'interrupted'},a.id);await emit(s,{t:'status',state:'idle'},a.id);}else await save(s);}),
-    close:async()=>{closed=true;for(const s of sessions.values()){const a=s.active;if(a){await mutate(async()=>{if(a.permission){await emit(s,{t:'permission_resolved',id:a.permission.call.id,decision:'deny'},a.id);a.permission.resolve('deny');a.permission=undefined;}a.controller.abort();void closeBackend(a.backend).catch(()=>{});});}}await Promise.allSettled([...tasks]);await Promise.allSettled([...cleanups]);await chain;},
+    close:async()=>{
+      closed=true;
+      const results=await Promise.allSettled([...sessions.values()].map(s=>mutate(async()=>{
+        const a=s.active;
+        if(a){
+          a.controller.abort();
+          void closeBackend(a.backend).catch(()=>{});
+          s.active=undefined;
+          if(a.permission){
+            try{await emit(s,{t:'permission_resolved',id:a.permission.call.id,decision:'deny'},a.id);}
+            finally{a.permission.resolve('deny');}
+          }
+          if(!s.events.some(e=>e.turnId===a.id&&e.t==='done')){
+            await emit(s,{t:'error',message:'Turn interrupted by brain shutdown'},a.id);
+            await emit(s,{t:'done',outcome:'interrupted'},a.id);
+          }
+          await emit(s,{t:'status',state:'idle'},a.id);
+        }
+      })));
+      await Promise.allSettled([...tasks]);await Promise.allSettled([...cleanups]);await chain;
+      const failed=results.find(r=>r.status==='rejected');
+      if(failed?.status==='rejected')throw failed.reason;
+    },
   };
 }
 export type Harness = Awaited<ReturnType<typeof createHarness>>;

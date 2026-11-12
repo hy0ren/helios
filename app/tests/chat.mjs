@@ -59,6 +59,18 @@ try {
  await box.fill(''); await box.pressSequentially('see @ba'); await at.filter({hasText:'Wellness/Base plan.md'}).waitFor();
  await page.keyboard.press('Escape'); await at.waitFor({state:'detached'});
  await box.pressSequentially('s'); await page.waitForTimeout(50); assert.equal(await at.count(),0); await box.fill('');
+ // Esc and focus changes also dismiss lookups that haven't returned yet.
+ for (const dismiss of ['escape', 'blur']) {
+   await page.evaluate(()=>{Helios.chat.notes=()=>new Promise(resolve=>{window.releaseNoteLookup=resolve;});});
+   await box.fill('@ba');
+   if (dismiss === 'escape') await box.press('Escape');
+   else await page.locator('#hp-model').focus();
+   await page.evaluate(async()=>{window.releaseNoteLookup([{id:'a',title:'Base plan',provenance:{ref:'Wellness/Base plan.md'}}]); await new Promise(requestAnimationFrame);});
+   assert.equal(await at.count(),0,'a dismissed lookup cannot reopen the picker');
+   assert.equal(await box.inputValue(),'@ba');
+   assert.equal(await page.evaluate(()=>Helios.panel.isOpen()),true);
+   await box.fill('');
+ }
  await page.evaluate(()=>{Helios.chat.notes=window.realNotes;});
  await page.locator('#hp-force-local').click(); await page.locator('#hp-input').fill('Panel question'); await page.locator('#hp-send').click();
  await page.locator('#hp-thread', {hasText:'안녕 complete'}).waitFor();
@@ -75,7 +87,7 @@ try {
  await page.waitForFunction(()=>Helios.data.list('chats').length===2);
  assert.equal(await page.locator('#cx-in').inputValue(),'Unsent draft before first send','unsent draft survives real collection refresh');
  await page.locator('#cx-in').fill('Full chat question'); await page.locator('[data-cx="send"]').click();
- await page.locator('.cx-new',{hasText:'안녕 complete'}).waitFor(); assert.equal(requests.at(-1).chatId,id); assert.equal(requests.at(-1).text,'Full chat question');
+ await page.locator('.cx-log .entry.ai p',{hasText:'안녕 complete'}).nth(1).waitFor(); assert.equal(requests.at(-1).chatId,id); assert.equal(requests.at(-1).text,'Full chat question');
  await page.evaluate(()=>{Helios.panel.open(); Helios.panel.tabs.open();});
  await page.locator('#hp-force-local').click(); fail=true;
  await page.locator('#hp-input').fill('Failure question'); await page.locator('#hp-send').click();
@@ -117,7 +129,7 @@ try {
  for await (const event of chat.stream({text:'Selected context refresh',choice:'Local general',effort:'Low',context:[]},new AbortController().signal)) {}
  await page.waitForFunction(()=>Helios.data.list('chats').some(c=>c.messages[0].text==='Selected context refresh'));
  assert.equal(await page.locator('#cx-in').inputValue(),'Chat note context'); assert.match(await page.locator('#cx-ctx').innerText(),/Private balance/);
- await page.locator('[data-cx="send"]').click(); await page.locator('.cx-new',{hasText:'안녕 complete'}).waitFor(); assert.deepEqual(requests.at(-1).context,['Knowledge/private.md']);
+ await page.locator('[data-cx="send"]').click(); await page.locator('.cx-log .entry.ai p',{hasText:'안녕 complete'}).nth(1).waitFor(); assert.deepEqual(requests.at(-1).context,['Knowledge/private.md']);
  await page.waitForFunction(()=>!document.querySelector('.cx-composer.thinking'));
  // Stop cancels the provider while preserving the next draft, in both chat surfaces.
  for (const surface of ['panel', 'full']) {

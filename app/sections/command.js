@@ -888,6 +888,23 @@
   /* the composer's menus are the Helios panel's own (shell/30-panel.js sets H.modelMenu, H.MODELS and H.EFFORTS) */
 
   const liveChats = new Map();
+  function reconcileChat(live, messages) {
+    if (!live?.nodes.length || live.busy || !messages) return false;
+    let consumed = 0, at = live.baseline.length;
+    while (consumed + 1 < live.nodes.length) {
+      const [user, reply] = live.nodes.slice(consumed, consumed + 2);
+      if (!user.matches('.me') || reply.matches('.me') || reply.querySelector('button')) break;
+      const prompt = user.querySelector('p')?.textContent.trimEnd(), answer = reply.querySelector('p')?.textContent.trimEnd();
+      const start = messages.findIndex((message, i) => i >= at && message.role === 'user' && message.text === prompt &&
+        messages[i + 1]?.role === 'assistant' && messages[i + 1].text === answer);
+      if (start < 0) break;
+      at = start + 2; consumed += 2;
+    }
+    if (!consumed) return false;
+    live.nodes.splice(0, consumed);
+    live.baseline = live.nodes.length ? messages.slice(0, at) : messages;
+    return true;
+  }
   H.on('navigate', ({section,page}) => { for (const [id,state] of liveChats) if (!state.busy && (section !== 'chats' || page !== id)) liveChats.delete(id); });
   function chatView(id) {
     const currentChat = () => { const record=H.data.list('chats').find(c=>c.id===id); return record && {...CHATS[id],...record}; };
@@ -895,7 +912,9 @@
       live: true,
       render() {
         const c=currentChat(); if(!c)return h.empty('This chat is no longer available.');
-        if (H.live && liveChats.has(id) && liveChats.get(id).nodes.length) c.messages = liveChats.get(id).baseline;
+        const live = liveChats.get(id);
+        reconcileChat(live, c.messages);
+        if (live?.nodes.length) c.messages = live.baseline;
         return `<div class="cx-wrap">` +
           h.pageHead(esc(c.title), esc(c.sub), (H.live ? h.button('Rename', { variant: 'ghost', size: 'sm', attrs: 'data-cx="rename"' }) + h.button('Delete', { variant: 'ghost', size: 'sm', attrs: 'data-cx="delete"' }) : '') + h.button('Save to vault', { icon: 'archive', attrs: 'data-cx="save"' })) +
           `<div class="cx-log" role="log" aria-label="${esc(c.title)}">${Array.isArray(c.messages) ? c.messages.map(m => `<div class="entry ${m.role === 'user' ? 'me' : 'ai'}">${m.target ? `<div class="who">${esc(H.chat.header(m))}</div>` : ''}<p style="white-space:pre-wrap">${esc(m.text)}</p>${m.sources ? `<div class="chat-sources">${H.chat.sources(m.sources)}</div>` : ''}</div>`).join('') : c.body()}<div class="cx-new"></div></div>` +
@@ -933,7 +952,12 @@
         /* the canvas is the one conversation surface here: tuck the Helios panel away on the way in,
            bring it back when Daniel leaves the chats (re-renders and chat-to-chat moves keep it as he left it) */
         if (!S.inChat) { S.inChat = true; if (H.panel.isOpen()) { S.chatHidPanel = true; H.panel.close({ instant: true }); } }
-        const scroll = () => { if (H.current.section !== 'chats' || H.current.page !== id) return; H.chat.controls(document.querySelector('.cx-composer'), live || {}); const s = document.getElementById('main-scroll'); if (s) s.scrollTop = s.scrollHeight; };
+        const scroll = () => {
+          if (H.current.section !== 'chats' || H.current.page !== id) return;
+          if (reconcileChat(live, currentChat()?.messages)) { H.rerender(); return; }
+          H.chat.controls(document.querySelector('.cx-composer'), live || {});
+          const s = document.getElementById('main-scroll'); if (s) s.scrollTop = s.scrollHeight;
+        };
         requestAnimationFrame(scroll);
         if (live && H.voice) H.voice.bind(el.querySelector('[data-cx="mic"]'), () => {
           let reply;
@@ -956,6 +980,7 @@
             }
           };
         });
+        if (live && H.voice) H.voice.paint();
         function send() {
           const text = ta.value.trim();
           if (!text) { ta.focus(); return; }

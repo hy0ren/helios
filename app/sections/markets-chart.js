@@ -25,36 +25,46 @@
     let sum = 0;
     return list.map((c, i) => { sum += c.c; if (i >= period) sum -= list[i - period].c; return i >= period - 1 ? sum / period : null; });
   }
-  const readout = (c, range, d) => `<span>${mk.stamp(c.t, range)}</span><span>Open <b>${number(c.o, d)}</b></span><span>High <b>${number(c.h, d)}</b></span><span>Low <b>${number(c.l, d)}</b></span><span>Close <b>${number(c.c, d)}</b></span>${c.v == null ? '' : `<span>Volume <b>${compact(c.v)}</b></span>`}`;
+  mk.average = average;
+  /* the hovered candle's change is from the close before it, so the first candle has none */
+  const readout = (list, i, range, d) => { const c = list[i], prev = list[i - 1]; return `<span>${mk.stamp(c.t, range)}</span><span>Open <b>${number(c.o, d)}</b></span><span>High <b>${number(c.h, d)}</b></span><span>Low <b>${number(c.l, d)}</b></span><span>Close <b>${number(c.c, d)}</b></span>${prev && prev.c ? `<span>Change ${h.delta((c.c / prev.c - 1) * 100)}</span>` : ''}${c.v == null ? '' : `<span>Volume <b>${compact(c.v)}</b></span>`}`; };
+  const unit = range => range === '5y' ? 'week' : 'day';
 
-  /* opts.averages: false leaves the 50 and 200 period lines off a long range */
+  /* opts.averages: false leaves the 50 and 200 period lines off a long range. opts.line draws closes instead of candles.
+     opts.marks: [[label, value]] for quiet dashed levels on a long range, such as the 52-week high and low, left off where they'd sit on the chart's own top or bottom */
   mk.chart = (list, range, opts = {}) => {
     if (!list.length) return h.empty('No candles for this range yet. Try another range.');
-    const W = 900, TALL = 260, TOP = 8, maxV = Math.max(0, ...list.map(c => c.v || 0)), floor = maxV ? TALL - 56 : TALL - TOP, VOL = 44;
-    const lo = Math.min(...list.map(c => c.l)), hi = Math.max(...list.map(c => c.h)), y = v => floor - (v - lo) / (hi - lo || 1) * (floor - TOP), step = W / list.length, body = Math.max(1, step * .64), last = list.at(-1), mid = list[Math.floor(list.length / 2)], d = places(last.c);
-    const x = i => step * (i + .5), rule = (at, style) => `<line x1="0" x2="${W}" y1="${at.toFixed(1)}" y2="${at.toFixed(1)}" style="${style}" vector-effect="non-scaling-stroke"/>`;
+    const line = !!opts.line, W = 900, TALL = 260, TOP = 8, maxV = Math.max(0, ...list.map(c => c.v || 0)), floor = maxV ? TALL - 56 : TALL - TOP, VOL = 44;
+    const lo = Math.min(...list.map(c => line ? c.c : c.l)), hi = Math.max(...list.map(c => line ? c.c : c.h)), y = v => floor - (v - lo) / (hi - lo || 1) * (floor - TOP), step = W / list.length, body = Math.max(1, step * .64), last = list.at(-1), mid = list[Math.floor(list.length / 2)], d = places(last.c);
+    const x = i => step * (i + .5), rule = (at, style, attr = '') => `<line${attr} x1="0" x2="${W}" y1="${at.toFixed(1)}" y2="${at.toFixed(1)}" style="${style}" vector-effect="non-scaling-stroke"/>`;
     const grid = [0, 1, 2, 3].map(i => rule(TOP + i * (floor - TOP) / 3, 'stroke:var(--line);stroke-width:1')).join('');
-    const bars = list.map((c, i) => { const tone = c.c >= c.o ? 'var(--go)' : 'var(--stop)', a = y(Math.max(c.o, c.c)), b = y(Math.min(c.o, c.c)); return `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${y(c.h).toFixed(1)}" y2="${y(c.l).toFixed(1)}" style="stroke:${tone};stroke-width:1" vector-effect="non-scaling-stroke"/><rect x="${(x(i) - body / 2).toFixed(1)}" y="${a.toFixed(1)}" width="${body.toFixed(1)}" height="${Math.max(1, b - a).toFixed(1)}" style="fill:${tone}"/>`; }).join('');
+    const bars = line ? `<polyline data-line points="${list.map((c, i) => x(i).toFixed(1) + ',' + y(c.c).toFixed(1)).join(' ')}" style="fill:none;stroke:${last.c >= list[0].c ? 'var(--go)' : 'var(--stop)'};stroke-width:1.6;stroke-linejoin:round" vector-effect="non-scaling-stroke"/>`
+      : list.map((c, i) => { const tone = c.c >= c.o ? 'var(--go)' : 'var(--stop)', a = y(Math.max(c.o, c.c)), b = y(Math.min(c.o, c.c)); return `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${y(c.h).toFixed(1)}" y2="${y(c.l).toFixed(1)}" style="stroke:${tone};stroke-width:1" vector-effect="non-scaling-stroke"/><rect x="${(x(i) - body / 2).toFixed(1)}" y="${a.toFixed(1)}" width="${body.toFixed(1)}" height="${Math.max(1, b - a).toFixed(1)}" style="fill:${tone}"/>`; }).join('');
     const volume = maxV ? `<path data-volume d="${list.map((c, i) => `M${(x(i) - body / 2).toFixed(1)} ${(TALL - (c.v || 0) / maxV * VOL).toFixed(1)}h${body.toFixed(1)}V${TALL}h-${body.toFixed(1)}z`).join('')}" style="fill:var(--tick)"/>` : '';
     const periods = opts.averages !== false && LONG(range) ? [50, 200].filter(n => list.length >= n) : [];
     const lines = periods.map(n => `<polyline data-ma="${n}" class="mk-ma${n}" points="${average(list, n).map((v, i) => v === null ? '' : x(i).toFixed(1) + ',' + y(v).toFixed(1)).filter(Boolean).join(' ')}" vector-effect="non-scaling-stroke"/>`).join('');
+    const marks = LONG(range) ? (opts.marks || []).filter(([, v]) => v != null && v >= lo && v <= hi && Math.abs(y(v) - y(hi)) > 6 && Math.abs(y(v) - y(lo)) > 6) : [];
+    const levels = marks.map(([label, v]) => rule(y(v), 'stroke:var(--ink-3);stroke-width:1;stroke-dasharray:1 4', ` data-mark="${label}"`)).join('');
     const tag = (cls, value, at) => `<span class="num ${cls}" style="top:${(at / TALL * 100).toFixed(2)}%">${number(value, d)}</span>`, clear = at => Math.abs(at - y(last.c)) > 22;
-    const legend = periods.length ? `<div class="mk-legend">${periods.map(n => `<span><i class="mk-ma${n}"></i>${n} period average</span>`).join('')}</div>` : '';
-    return `<div class="mk-chart" data-candles><div class="mk-plot"><svg viewBox="0 0 ${W} ${TALL}" preserveAspectRatio="none" role="img" aria-label="Candlestick chart, ${list.length} candles, latest close ${number(last.c, d)}">${grid}${rule(y(last.c), 'stroke:var(--tick-hi);stroke-width:1;stroke-dasharray:3 3')}${volume}${bars}${lines}</svg><i class="mk-cursor" data-cursor hidden></i></div>` +
+    const legend = periods.length || marks.length ? `<div class="mk-legend">${periods.map(n => `<span><i class="mk-ma${n}"></i>${n}-${unit(range)} average</span>`).join('')}${marks.length ? `<span><i class="mk-level"></i>${marks.map(m => m[0]).join(' and ')}</span>` : ''}</div>` : '';
+    const what = line ? `Line chart of closes, ${list.length} points` : `Candlestick chart, ${list.length} candles`;
+    return `<div class="mk-chart${line ? ' line' : ''}" data-candles><div class="mk-plot" tabindex="0" aria-describedby="mk-keys"><svg viewBox="0 0 ${W} ${TALL}" preserveAspectRatio="none" role="img" aria-label="${what}, latest close ${number(last.c, d)}">${grid}${levels}${rule(y(last.c), 'stroke:var(--tick-hi);stroke-width:1;stroke-dasharray:3 3')}${volume}${bars}${lines}</svg><i class="mk-cursor" data-cursor hidden></i></div>` +
       (clear(y(hi)) ? tag('', hi, y(hi)) : '') + tag('last', last.c, y(last.c)) + (clear(y(lo)) ? tag('', lo, y(lo)) : '') + `</div>` +
-      `<div class="mk-time num"><span>${axis(list[0].t, range)}</span><span>${axis(mid.t, range)}</span><span>${axis(last.t, range)}</span></div>${legend}<div class="mk-ohlc" data-ohlc>${readout(last, range, d)}</div>`;
+      `<div class="mk-time num"><span>${axis(list[0].t, range)}</span><span>${axis(mid.t, range)}</span><span>${axis(last.t, range)}</span></div>${legend}<div class="mk-ohlc" data-ohlc aria-live="polite">${readout(list, list.length - 1, range, d)}</div><span class="sr-only" id="mk-keys">Left and right arrow keys move along the chart, Home and End jump to either end, Escape returns to the latest.</span>`;
   };
 
   /* Delegated, so call it once per root however often the chart inside is redrawn. range can be a getter.
-     Returns a function to call after a redraw: it puts the readout back where the pointer is. */
+     Returns a function to call after a redraw: it puts the readout back where the pointer or keys left it, and focus on the plot. */
   mk.wireChart = (root, getCandles, range) => {
-    let at = null;
+    let at = null, keep = false;
     const read = () => {
       const out = root.querySelector('[data-ohlc]'), cursor = root.querySelector('[data-candles] [data-cursor]'), list = getCandles();
       if (!out || !cursor || !list.length) return;
       const i = at === null ? list.length - 1 : Math.min(list.length - 1, Math.floor(at * list.length));
-      out.innerHTML = readout(list[i], typeof range === 'function' ? range() : range, places(list.at(-1).c));
+      out.innerHTML = readout(list, i, typeof range === 'function' ? range() : range, places(list.at(-1).c));
       cursor.hidden = at === null; cursor.style.left = (i + .5) / list.length * 100 + '%';
+      const plot = root.querySelector('.mk-plot');
+      if (keep && plot && (!document.activeElement || document.activeElement === document.body)) plot.focus({ preventScroll: true });
     };
     const point = e => {
       const chart = e.target.closest('[data-candles]');
@@ -64,7 +74,19 @@
     };
     root.addEventListener('pointermove', point);
     root.addEventListener('pointerdown', point);
-    root.addEventListener('pointerleave', () => { at = null; read(); });
+    /* a finger lifting fires pointerleave; the readout stays on the tapped candle until a tap elsewhere */
+    root.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') { at = null; read(); } });
+    root.addEventListener('keydown', e => {
+      if (!e.target.matches('.mk-plot')) return;
+      const n = getCandles().length, i = at === null ? n - 1 : Math.min(n - 1, Math.floor(at * n));
+      const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: n - 1, PageUp: i - 10, PageDown: i + 10 }[e.key];
+      if (e.key === 'Escape') { at = null; read(); return; }
+      if (to === undefined || !n) return;
+      e.preventDefault(); at = (Math.max(0, Math.min(n - 1, to)) + .5) / n; read();
+    });
+    root.addEventListener('focusin', e => { if (e.target.matches('.mk-plot')) keep = true; });
+    /* a redraw removes the focused plot; only a real move elsewhere, with the plot still on the page, lets go */
+    root.addEventListener('focusout', e => { if (!e.target.matches('.mk-plot')) return; const t = e.target; setTimeout(() => { if (t.isConnected) keep = false; }); });
     return read;
   };
 })();

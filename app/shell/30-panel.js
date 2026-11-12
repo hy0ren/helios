@@ -159,19 +159,25 @@
   /* The / and @ previews: a menu above the box while the word is typed. Enter or Tab takes the top row, the arrows walk it.
      Esc hides it until that word is gone, and leaves the text alone. */
   function typeahead(input, id, trigger, load, done) {
-    var revision = 0, hidden = -1, at = -1, mine = null;   /* / and @ share a box: each only touches the menu it opened */
+    var revision = 0, hidden = -1, at = -1, mine = null, pending = false;   /* / and @ share a box: each only touches the menu it opened */
     function open() { return openMenu && openMenu.node === mine; }
     function close() { if (open()) closeMenu(false, true); }   /* instant: it is rebuilt on every key */
+    function cancel() { ++revision; pending = false; close(); }
+    function reset() { hidden = -1; cancel(); }
     async function update() {
-      var current = ++revision, end = input.selectionStart, before = input.value.slice(0, end), match = before.match(trigger);
-      close();
+      cancel();
+      var current = revision, end = input.selectionStart, before = input.value.slice(0, end), match = before.match(trigger);
       if (!match) { hidden = -1; return; }
       var start = end - match[1].length - 1;
       if (hidden === start) return;
       hidden = -1;
-      var items = await load(match[1]);
-      if (current !== revision || !input.isConnected || input.value.slice(0, input.selectionStart) !== before || !items.length) return;
       at = start;
+      pending = true;
+      var items = [];
+      try { items = await load(match[1]); } catch (_) { /* no suggestions */ }
+      if (current !== revision) return;
+      pending = false;
+      if (!input.isConnected || document.activeElement !== input || input.value.slice(0, input.selectionStart) !== before || !items.length) return;
       popMenu(input, items, function (item) {
         input.value = input.value.slice(0, start) + input.value.slice(end);
         input.setSelectionRange(start, start);
@@ -184,14 +190,25 @@
       input.focus();
     }
     function key(event) {
-      if (!open() || event.isComposing) return;
+      if (event.isComposing) return;
+      if (event.key === 'Escape' && (open() || pending)) {
+        event.preventDefault(); event.stopPropagation(); hidden = at; cancel(); return;
+      }
+      if (!open()) return;
       var first = mine.querySelector('.menu-item');
       if (event.key === 'ArrowDown') { event.preventDefault(); first.focus(); }
       else if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey) { event.preventDefault(); first.click(); }
-      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); hidden = at; ++revision; close(); }
+    }
+    function blur(event) {
+      if (openMenu && openMenu.anchor === input && openMenu.node.contains(event.relatedTarget)) return;
+      cancel();
     }
     input.addEventListener('input', update); input.addEventListener('keydown', key);
-    return function () { ++revision; close(); input.removeEventListener('input', update); input.removeEventListener('keydown', key); };
+    input.addEventListener('focusout', blur); input.addEventListener('helios:composer-reset', reset);
+    return function () {
+      reset(); input.removeEventListener('input', update); input.removeEventListener('keydown', key);
+      input.removeEventListener('focusout', blur); input.removeEventListener('helios:composer-reset', reset);
+    };
   }
 
   H.chat = {
@@ -516,7 +533,7 @@
   function activate(t) {
     if (!t) return;
     var switching = active !== t;
-    if (switching && openMenu && openMenu.anchor === el.input) closeMenu();
+    if (switching) el.input.dispatchEvent(new Event('helios:composer-reset'));
     if (active && active !== t) {
       active.draft = el.input.value;
       active.scroll = active.thread.scrollTop;
@@ -1173,6 +1190,7 @@
         a.classList.add('instant');
         requestAnimationFrame(function () { requestAnimationFrame(function () { a.classList.remove('instant'); }); });
       }
+      el.input?.dispatchEvent(new Event('helios:composer-reset'));
       closeMenu();
       var hadFocus = el.panel && el.panel.contains(document.activeElement);
       a.classList.add('panel-hidden');

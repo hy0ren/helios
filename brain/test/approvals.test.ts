@@ -41,7 +41,7 @@ async function setup(t: any) {
   });
   const ask = (o: Partial<Parameters<typeof approvals.request>[0]> = {}) => approvals.request({ agent: 'scout', action: 'send', detail: 'Email to Atlas Knit', why: 'Ask for a sample', jobId: 'job-11111111-1111-1111-1111-111111111111', ...o });
   const pendingId = async () => { for (let i = 0; i < 100 && !approvals.pending().length; i++) await new Promise(r => setTimeout(r, 5)); return approvals.pending()[0].id; };
-  return { srv, mac, decide, approvals, policy, agents, events, running, marks, failed, ask, pendingId, viaSocket, host };
+  return { srv, mac, decide, approvals, policy, agents, log, events, running, marks, failed, ask, pendingId, viaSocket, host };
 }
 
 test('only a passkey session with a fresh step-up can decide', async t => {
@@ -106,6 +106,48 @@ test('a decision after the job ended returns 409 and runs nothing', async t => {
   const r = await f.decide(id, { decision: 'approve' });
   assert.equal(r.status, 409);
   assert.equal(r.body.error, 'That job already ended');
+  assert.equal(await waiting, 'denied');
+});
+
+test('answering one request keeps the job waiting on its other request', async t => {
+  const f = await setup(t);
+  const base = { agent: 'scout', action: 'read' as const, why: 'Question', jobId: [...f.running][0] };
+  const first = await f.approvals.ask({ ...base, detail: 'A question' });
+  const second = await f.approvals.ask({ ...base, detail: 'Another question' });
+  assert.equal(await f.approvals.decide(first.id, { decision: 'deny' }), 'ok');
+  assert.equal(await first.result, 'denied');
+  assert.match(f.marks.at(-1) ?? '', /:need$/);
+  assert.equal(await f.approvals.decide(second.id, { decision: 'deny' }), 'ok');
+  assert.equal(await second.result, 'denied');
+  assert.match(f.marks.at(-1) ?? '', /:run$/);
+});
+
+test('a job ending during an approval request leaves no pending question', async t => {
+  const f = await setup(t);
+  const [jobId] = f.running;
+  let dropping: Promise<void> | undefined;
+  f.log.on(event => {
+    if (event.type !== 'approval' || event.outcome !== 'need') return;
+    f.running.delete(jobId);
+    dropping = f.approvals.dropJob(jobId);
+  });
+  const ask = await f.approvals.ask({ agent: 'scout', action: 'read', detail: 'A question', why: 'Question', jobId });
+  await dropping;
+  assert.equal(f.approvals.pending().length, 0);
+  assert.equal(await ask.result, 'denied');
+});
+
+test('a failed decision append leaves the request pending for retry', async t => {
+  const f = await setup(t);
+  const waiting = f.ask();
+  const id = await f.pendingId();
+  const append = f.log.append.bind(f.log);
+  f.log.append = event => event.type === 'approval' && event.outcome === 'fail'
+    ? Promise.reject(new Error('test log failure')) : append(event);
+  await assert.rejects(f.approvals.decide(id, { decision: 'deny' }), /test log failure/);
+  assert.equal(f.approvals.pending()[0]?.id, id);
+  f.log.append = append;
+  assert.equal(await f.approvals.decide(id, { decision: 'deny' }), 'ok');
   assert.equal(await waiting, 'denied');
 });
 

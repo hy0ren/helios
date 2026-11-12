@@ -1,4 +1,5 @@
 import { createElement as h, useEffect, useRef, useState } from 'react';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Box, useApp, useInput, useStdout } from 'ink';
 import { apply, emptyView, type View } from './model.ts';
 import { Header, Transcript, PermissionCard, StatusLine, Prompt, Suggestions } from './components.ts';
@@ -14,6 +15,7 @@ export interface AppProps {
   onTurnEnd?(ms: number): void;
   columns?: number; branch?: string;
 }
+type ConfigPatch = Parameters<Sessions['config']>[1];
 // Same rule the brain will save, shown on the card before Daniel presses "a".
 export function ruleFor(name: string, input: any): string | null {
   const m = name === 'bash' ? /^git (status|diff|log|show)(\s|$)/.exec(String(input?.command ?? '')) : null;
@@ -25,7 +27,9 @@ export function ruleFor(name: string, input: any): string | null {
 export function App(p: AppProps) {
   const { exit } = useApp(); const { stdout } = useStdout();
   const width = Math.max(40, p.columns ?? stdout?.columns ?? 80);
-  const [id, setId] = useState(p.id);
+  const [session, setSession] = useState(() => ({ id: p.id })), active = useRef(session);
+  const { id } = session;
+  const currentSession = () => active.current === session;
   // Like the buffer, the key handler reads the newest view from a ref, never a render-old copy.
   const [view, setViewState] = useState<View>(emptyView), viewRef = useRef<View>(emptyView());
   const setView = (next: View | ((v: View) => View)) => { const n = typeof next === 'function' ? next(viewRef.current) : next; viewRef.current = n; setViewState(n); };
@@ -33,8 +37,11 @@ export function App(p: AppProps) {
   const [lines, setShown] = useState(['']), buffer = useRef(['']);
   const setLines = (next: string[]) => { buffer.current = next; setShown(next); };
   const [hint, setHint] = useState('');
+  const [streamError, setStreamError] = useState('');
   const [hidden, setHidden] = useState(''), [found, setFound] = useState<string[]>([]);
-  const [mode, setMode] = useState(p.mode ?? 'default'), modeRef = useRef(p.mode ?? 'default');
+  const [mode, setShownMode] = useState(p.mode ?? 'default'), modeRef = useRef(p.mode ?? 'default');
+  const setMode = (next: string) => { modeRef.current = next; setShownMode(next); };
+  const configTail = useRef(Promise.resolve());
   // The chosen model shows at once; the strip switches to what actually ran once the next turn reports it.
   const [chosen, setChosen] = useState<{ backend: string; seq: number }>({ backend: p.backend ?? '', seq: 0 });
   const [frame, setFrame] = useState(0);
@@ -42,13 +49,23 @@ export function App(p: AppProps) {
   const history = useRef<string[]>([]), cursor = useRef(-1), lastCtrlC = useRef(0), turnStart = useRef(0);
 
   useEffect(() => {
-    const controller = new AbortController(); setView(emptyView());
+    const controller = new AbortController();
+    const live = () => !controller.signal.aborted && currentSession();
+    const connected = () => { if (live()) setStreamError(''); };
     (async () => {
-      try { for await (const e of p.api.events(id, 0, controller.signal)) setView(v => apply(v, e)); }
-      catch (e) { if (!controller.signal.aborted) setView(v => ({ ...v, items: [...v.items, { kind: 'note', text: (e as Error).message, tone: 'error' }] })); }
+      while (live()) {
+        try {
+          for await (const e of p.api.events(id, viewRef.current.seq, controller.signal, connected)) {
+            if (!live()) return;
+            connected(); setView(v => apply(v, e));
+          }
+          if (live()) setStreamError('Event stream closed. Reconnecting…');
+        } catch (e) { if (live()) setStreamError(`${(e as Error).message} Reconnecting…`); }
+        if (live()) await delay(1000, undefined, { signal: controller.signal }).catch(() => {});
+      }
     })();
     return () => controller.abort();
-  }, [id]);
+  }, [session]);
   // Only the core moves: ember breathing while thinking.
   useEffect(() => {
     if (view.state === 'idle') return;
@@ -60,11 +77,30 @@ export function App(p: AppProps) {
     if (view.state === 'idle' && turnStart.current) { p.onTurnEnd?.(Date.now() - turnStart.current); turnStart.current = 0; }
   }, [view.state]);
 
-  const say = (text: string, tone: 'info' | 'error' = 'info') => setView(v => ({ ...v, items: [...v.items, { kind: 'note', text, tone }] }));
+  const say = (text: string, tone: 'info' | 'error' = 'info') => { if (currentSession()) setView(v => ({ ...v, items: [...v.items, { kind: 'note', text, tone }] })); };
   const send = async (text: string) => { try { await p.api.send(id, text); } catch (e) { say((e as Error).message, 'error'); } };
   const lastReply = () => [...view.items].reverse().find(i => i.kind === 'helios')?.text ?? '';
-  const configured = (s: { backend: string; mode: string }) => { setChosen({ backend: s.backend, seq: viewRef.current.seq }); modeRef.current = s.mode; setMode(s.mode); };
-  const ctx: CommandContext = { api: p.api, id, cwd: p.cwd, say, switchTo: setId, exit, lastReply, send, shell: p.shell, copy: p.copy, configured };
+  const configured = (s: { backend: string }) => {
+    if (!currentSession()) return;
+    setChosen({ backend: s.backend, seq: viewRef.current.seq });
+  };
+  const configure = (patch: ConfigPatch | (() => ConfigPatch)) => {
+    const request = configTail.current.then(async () => {
+      if (!currentSession()) throw new Error('The session has changed.');
+      const summary = await p.api.config(id, typeof patch === 'function' ? patch() : patch);
+      if (currentSession()) setMode(summary.mode);
+      return summary;
+    });
+    configTail.current = request.then(() => {}, () => {});
+    return request;
+  };
+  const switchTo: CommandContext['switchTo'] = next => {
+    if (!currentSession() || next.id === id) return;
+    turnStart.current = 0; setView(emptyView()); setStreamError(''); configured(next); setMode(next.mode);
+    configTail.current = Promise.resolve();
+    active.current = { id: next.id }; setSession(active.current);
+  };
+  const ctx: CommandContext = { api: { ...p.api, config: (_id, patch) => configure(patch) }, id, cwd: p.cwd, say, switchTo, exit, lastReply, send, shell: p.shell, copy: p.copy, configured };
 
   async function submit() {
     const text = buffer.current.join('\n'); if (!text.trim()) return;
@@ -72,7 +108,7 @@ export function App(p: AppProps) {
     if (text.startsWith('/') || text.startsWith('!')) await runCommand(text.trim(), ctx); else await send(text);
   }
   async function complete() {
-    const current = buffer.current.at(-1)!;
+    const draft = buffer.current, current = draft.at(-1)!;
     const arg = /^\/model\s+(\S*)$/.exec(current);
     if (buffer.current.length === 1 && arg) {
       const names = ['claude', 'codex', 'local', 'general', 'auto'].filter(n => n.startsWith(arg[1].toLowerCase()));
@@ -85,8 +121,9 @@ export function App(p: AppProps) {
       return;
     }
     const at = /(^|\s)@([^\s]*)$/.exec(current); if (!at || at[2].includes(':')) return;
-    const matches = await p.files(at[2]);
-    if (matches.length === 1) setLines([...buffer.current.slice(0, -1), current.slice(0, current.length - at[2].length) + matches[0]]);
+    const matches = await p.files(at[2]).catch(() => []);
+    if (!currentSession() || draft !== buffer.current) return;
+    if (matches.length === 1) setLines([...draft.slice(0, -1), current.slice(0, current.length - at[2].length) + matches[0]]);
     setHint(matches.length > 1 ? matches.slice(0, 8).join('  ') : matches.length ? '' : 'No matching files');
   }
 
@@ -103,6 +140,7 @@ export function App(p: AppProps) {
     : word.startsWith('/') ? COMMANDS.filter(c => c.startsWith(word)).map(c => [c, DESCRIBE[c]]) : found.map(f => ['@' + f, '']);
 
   useInput((input, key) => {
+    if (!currentSession()) return;
     if (key.ctrl && input === 'c') {
       if (buffer.current.join('')) { setLines(['']); return; }
       // Leaving the terminal never stops the session; it keeps running in the brain.
@@ -119,8 +157,8 @@ export function App(p: AppProps) {
     if (key.escape && options.length) { setHidden(word); return; }
     if (key.escape) { if (view.state !== 'idle') void p.api.interrupt(id).catch(e => say(e.message, 'error')); return; }
     if (key.tab && key.shift) {
-      const prev = modeRef.current, next = MODES[(MODES.indexOf(prev as any) + 1) % MODES.length]; modeRef.current = next;
-      void p.api.config(id, { mode: next }).then(s => { setMode(s.mode); }, e => { modeRef.current = prev; say(e.message, 'error'); });
+      void configure(() => ({ mode: MODES[((MODES as readonly string[]).indexOf(modeRef.current) + 1) % MODES.length] }))
+        .catch(e => say(e.message, 'error'));
       return;
     }
     if (view.permission && !buffer.current.join('')) {
@@ -149,7 +187,7 @@ export function App(p: AppProps) {
     h(Header, { theme: p.theme, cwd: p.cwd, branch: p.branch, first: p.first, width }),
     h(Transcript, { items: view.items, theme: p.theme, width, core: glow, busy, thinking: view.state === 'thinking', on: model.toLowerCase(), now }),
     view.permission ? h(PermissionCard, { permission: view.permission, theme: p.theme, width, rule: ruleFor(view.permission.name, view.permission.input) }) : null,
-    h(Prompt, { theme: p.theme, lines, hint, width, busy: busy && !view.permission }),
+    h(Prompt, { theme: p.theme, lines, hint: streamError || hint, width, busy: busy && !view.permission }),
     options.length ? h(Suggestions, { theme: p.theme, options, width }) : null,
     h(StatusLine, { theme: p.theme, width, online: p.online ?? null, model: model.toLowerCase(), mode: mode as any, context: null, caps: p.caps ?? '' }));
 }

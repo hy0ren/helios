@@ -30,7 +30,7 @@ const data = { fetchedAt: '2026-11-07T12:00:00Z', need: [], failed: ['Wheat, mon
   row('SP500', 'S&P 500', 'us', 'index', 7376.86, 7350, 0.37), row('NASDAQCOM', 'Nasdaq', 'us', 'index', 24579.42, 24700, -0.49), row('DJIA', 'Dow Jones', 'us', 'index', 46000, 45900, 0.22),
   row('NIKKEI225', 'Nikkei 225', 'foreign', 'index', 58775.5, 58000, 1.34), row('NASDAQQGLDI', 'Gold index', 'metals', 'index', 3120.5, 3100, 0.66), row('NASDAQQSLVO', 'Silver index', 'metals', 'index', 820.1, 830, -1.19),
   row('CBBTCUSD', 'Bitcoin', 'crypto', 'usd', 101234.56, 100000, 1.23), row('CBETHUSD', 'Ethereum', 'crypto', 'usd', 3456.78, 3500, -1.23), row('DCOILWTICO', 'WTI crude', 'energy', 'usd', 87.42, 88.12, -0.79),
-  row('PCOPPUSDM', 'Copper, monthly', 'commodities', 'usd', 10500, 10400, 0.96, '2026-09-01'), row('DEXUSEU', 'Dollars per euro', 'currencies', 'fx', 1.1206, 1.1192, 0.13), row('DGS10', '10-year Treasury', 'rates', 'rate', 4.84, 4.95, null),
+  row('PCOPPUSDM', 'Copper, monthly', 'commodities', 'usd', 10500, 10400, 0.96, '2026-09-01'), row('DEXUSEU', 'Dollars per euro', 'currencies', 'fx', 1.1206, 1.1192, 0.13), row('DGS10', '10-year Treasury', 'rates', 'rate', 4.84, 4.95, null), row('DFF', 'Fed funds', 'rates', 'rate', 4.33, 4.33, null), row('DGS2', '2-year Treasury', 'rates', 'rate', 4.96, 4.9, null), row('DGS30', '30-year Treasury', 'rates', 'rate', 5.02, 5, null),
   row('WCESTUS1', 'Crude stocks, excluding reserve', 'supply', 'barrels', 419200, 420400, -0.29, '2026-10-31'), row('WCRFPUS2', 'Crude production', 'supply', 'flow', 13500, 13400, 0.75, '2026-10-31'), row('WPULEUS3', 'Refinery utilization', 'supply', 'percent', 91.2, 90.1, 1.22, '2026-10-31'),
 ] };
 let browser;
@@ -49,16 +49,17 @@ try {
   const main = page.locator('#main-scroll');
 
   let moodDown = false, mapStale = false;
-  const mood = { source: 'CNN', status: 'ok', fetchedAt: '2026-11-10T15:00:00Z', data: { score: 24.7, rating: 'Extreme fear', asOf: '2026-11-10T14:55:00Z', previousClose: 30, week: 42, month: 61, year: 50 } };
+  const mood = { source: 'FearGreedChart', status: 'ok', fetchedAt: '2026-11-10T15:00:00Z', data: { score: 41, rating: 'Neutral', asOf: '2026-11-10T14:55:00Z', previousClose: 30, week: 42, month: 61, year: 50 } };
   const mapRows = Array.from({ length: 503 }, (_, i) => ({ symbol: i === 0 ? 'AAPL' : i === 1 ? 'BRK-B' : `S${i}`, name: i === 0 ? '<img src=x onerror=alert(1)>' : `Company ${i}`, sector: i < 200 ? 'Technology' : i < 400 ? 'Financial' : 'Energy', industry: i % 2 ? 'Industry A' : 'Industry B', marketCap: i === 0 ? 4e12 : i === 1 ? 1e12 : 1e11 / (1 + i / 30), pct: i === 0 ? -3.15 : i === 1 ? null : i % 3 ? 1.5 : -2 }));
-  await page.route('**/api/markets/sentiment', r => r.fulfill({ json: moodDown ? { source: 'CNN', status: 'unavailable', fetchedAt: null, data: null } : mood }));
+  await page.route('**/api/markets/sentiment', r => r.fulfill({ json: moodDown ? { source: 'FearGreedChart', status: 'unavailable', fetchedAt: null, data: null } : mood }));
   await page.route('**/api/markets/heatmap', r => r.fulfill({ json: { source: 'Finviz', status: mapStale ? 'stale' : 'ok', fetchedAt: '2026-11-10T15:00:00Z', data: { rows: mapRows } } }));
 
   // Yahoo boards, the pulse and the consensus, faked at the browser from before the first Markets page opens.
-  const yahoo = (symbol, name, price, pct) => ({ symbol, name, price, change: pct === null ? null : 1.5, pct, currency: 'USD', points: [10, 12, 11, 13] });
+  const yahoo = (symbol, name, price, pct, points = [10, 12, 11, 13]) => ({ symbol, name, price, change: pct === null ? null : 1.5, pct, currency: 'USD', points });
+  const long = Array.from({ length: 63 }, (_, i) => i === 0 ? 80 : i === 41 ? 125 : 100);   // 1 month ago 125, 3 months ago 80, now 100
   const board = (id, title, groups) => ({ id, title, groups: groups.map(([t, rows]) => ({ title: t, rows })), breadth: { up: 9, down: 3, flat: 0 }, asOf: '2026-11-09T15:30:00Z' });
   const boards = {
-    domestic: board('domestic', 'Domestic markets', [['Indexes', [yahoo('^GSPC', 'S&P 500', 6812.4, 0.42), yahoo('^VIX', 'Volatility index', null, null)]], ['Sectors', [yahoo('XLK', 'Technology', 254.1, 1.1), yahoo('XLE', 'Energy', 90.5, -2.25)]]]),
+    domestic: board('domestic', 'Domestic markets', [['Indexes', [yahoo('^VIX', 'Volatility index', null, null), yahoo('^GSPC', 'S&P 500', 6812.4, 0.42, long)]], ['Sectors', [yahoo('XLE', 'Energy', 90.5, -2.25), yahoo('XLK', 'Technology', 254.1, 1.1)]]]),
     international: board('international', 'International markets', [['Europe', [yahoo('^FTSE', 'FTSE 100', 10766, 0.3)]], ['Asia-Pacific', [yahoo('000001.SS', 'Shanghai Composite', 3900.5, -0.2)]], ['Americas', [yahoo('^BVSP', 'Bovespa', 150000, 0.1)]]]),
     oil: board('oil', 'Oil and energy', [['Prices', [yahoo('CL=F', 'WTI crude', 74.32, -0.79)]], ['Companies', [yahoo('XOM', 'Exxon Mobil', 118.2, 0.4)]], ['Fund', [yahoo('XLE', 'Energy fund', 90.5, 0.2)]]]),
     materials: board('materials', 'Materials', [['Industrial', [yahoo('HG=F', 'Copper', 4.8, 1)]], ['Agriculture', [yahoo('ZC=F', 'Corn', 4.3, -1)]], ['Companies', [yahoo('FCX', 'Freeport-McMoRan', 48, 2)]], ['Fund', [yahoo('XLB', 'Materials fund', 90, 0.1)]]]),
@@ -77,7 +78,7 @@ try {
   // The rail has a Markets section with Overview, Domestic, International, Oil and energy, Materials, Precious metals and Crypto
   await page.locator('#rail-secs [data-sec="markets"]').waitFor();
   const tree = await page.evaluate(() => { const ids = Helios.sections.map(s => s.id), m = Helios.sections.find(s => s.id === 'markets'); return { after: ids[ids.indexOf('markets') - 1], icon: m.icon, def: m.def, labels: m.tree.map(n => n.label), ids: m.tree.map(n => n.id), left: Helios.sections.find(s => s.id === 'briefing').tree.some(n => n.id === 'markets') }; });
-  assert.deepEqual(tree, { after: 'briefing', icon: 'chart', def: 'overview', labels: ['Overview', 'Heat map', 'Domestic', 'International', 'Oil and energy', 'Materials', 'Precious metals', 'Crypto'], ids: ['overview', 'heatmap', 'domestic', 'international', 'oil', 'materials', 'metals', 'crypto'], left: false });
+  assert.deepEqual(tree, { after: 'briefing', icon: 'chart', def: 'overview', labels: ['Overview', 'Heat map', 'Real estate', 'Domestic', 'International', 'Oil and energy', 'Materials', 'Precious metals', 'Crypto'], ids: ['overview', 'heatmap', 'real-estate', 'domestic', 'international', 'oil', 'materials', 'metals', 'crypto'], left: false });
   // #/briefing/markets redirects to #/markets/overview
   await page.evaluate(() => { location.hash = '#/briefing/markets'; });
   await page.waitForFunction(() => location.hash === '#/markets/overview');
@@ -92,9 +93,10 @@ try {
   await main.locator('#ov-markets', { hasText: 'Add your market keys' }).waitFor();
 
   // Candles, faked at the browser. Prices can change between polls.
-  let btc = 74500; const asked = [];
-  await page.route('**/api/markets/live*', r => { const u = new URL(r.request().url()), id = u.searchParams.get('id'), range = u.searchParams.get('range'); asked.push(`${id}:${range}`);
+  let btc = 74500, holdBtc; const asked = [];
+  await page.route('**/api/markets/live*', async r => { const u = new URL(r.request().url()), id = u.searchParams.get('id'), range = u.searchParams.get('range'); asked.push(`${id}:${range}`);
     const n = { day: 5, '5d': 6, '1mo': 4, '1y': 210, '5y': 60 }[range] ?? 3, volume = n > 6, price = id === 'BTC-USD' ? btc : 681.5, candles = Array.from({ length: n }, (_, i) => ({ t: Date.parse('2026-11-09T15:00:00Z') + i * 3e5, o: 680 + i, h: 683 + i, l: 678 + i, c: i % 2 ? 679 + i : 682 + i, ...(volume ? { v: 1000 + i } : {}) }));
+    if (id === 'BTC-USD' && holdBtc) { const held = holdBtc; holdBtc = null; held.arrived(); await held.gate; }
     return r.fulfill({ json: { id, name: id === 'BTC-USD' ? 'Bitcoin' : 'S&P 500', kind: id === 'BTC-USD' ? 'crypto' : 'market', range, status: range === 'day' ? 'live' : 'daily', price, pct: 0.5, candles, updatedAt: '2026-11-09T15:30:00Z' } }); });
   // The first fetch takes a while: no false "add your keys", and the page updates by itself when it lands.
   let ready = false;
@@ -130,6 +132,8 @@ try {
   assert.equal(await main.locator('[data-volume]').count(), 0, 'no volume in the data, no volume drawn');
   assert.doesNotMatch(await main.locator('.mkt-read').innerText(), /over /, 'today is change from the previous close');
   assert.deepEqual(await main.locator('[data-live-range]').allInnerTexts(), ['Today', '5 days', '1 month', '90 days', '1 year', '5 years']);
+  const LIVE_GROUPS = { indexes: ['^GSPC', '^IXIC'], metals: ['GC=F', 'SI=F', 'PL=F', 'PA=F'], international: ['^N225', '^FTSE', '^GDAXI', '^HSI'], crypto: ['BTC-USD', 'ETH-USD', 'LTC-USD', 'BCH-USD'] };
+  const pickLive = async id => { if (!await main.locator(`[data-live-id="${id}"]`).count()) await main.locator(`[data-live-group="${Object.keys(LIVE_GROUPS).find(g => LIVE_GROUPS[g].includes(id))}"]`).click(); await main.locator(`[data-live-id="${id}"]`).click(); };
   const ranged = async (range, candles) => { await main.locator(`[data-live-range="${range}"]`).click(); await page.waitForFunction(n => document.querySelectorAll('[data-candles] rect').length === n, candles); };
   await ranged('90d', 3);
   assert.match(await main.locator('.mkt-read').innerText(), /\+0\.50%[\s\S]*over 90 days[\s\S]*Daily candles through/);
@@ -147,13 +151,29 @@ try {
   // Every Live tab links to its quote page, with the symbol surviving the URL.
   assert.equal(await main.locator('[data-live-open]').innerText(), 'Open');
   assert.equal(await main.locator('[data-live-open]').getAttribute('href'), '#/markets/quote%3A%5EGSPC');
-  await main.locator('[data-live-id="GC=F"]').click();
+  await pickLive('GC=F');
   assert.equal(await main.locator('[data-live-open]').getAttribute('href'), '#/markets/quote%3AGC%3DF');
-  await main.locator('[data-live-id="^GSPC"]').click();
-  await main.locator('[data-live-id="BTC-USD"]').click(); await main.locator('.mkt-read', { hasText: '$74,500.00' }).waitFor();
+  await pickLive('^GSPC');
+  await pickLive('BTC-USD'); await main.locator('.mkt-read', { hasText: '$74,500.00' }).waitFor();
   assert.match(await main.locator('.mkt-read').innerText(), /24 hours[\s\S]*Live, updated/);
   btc = 74999.5; await main.locator('.mkt-read', { hasText: '$74,999.50' }).waitFor({ timeout: 8000 });   // the poll, nothing clicked
-  await main.locator('[data-live-id="^GSPC"]').click(); await main.locator('.mkt-read', { hasText: 'S&P 500' }).waitFor();
+  await pickLive('^GSPC'); await main.locator('.mkt-read', { hasText: 'S&P 500' }).waitFor();
+  let releaseBtc, arrived;
+  holdBtc = { gate: new Promise(resolve => { releaseBtc = resolve; }), arrived: () => arrived() };
+  const btcRequested = new Promise(resolve => { arrived = resolve; });
+  btc = 71000;
+  await pickLive('BTC-USD'); await btcRequested;
+  assert.equal(await main.locator('.mkt-read').count(), 0, 'the old market is hidden while the new one loads');
+  await pickLive('^GSPC');
+  btc = 72000;
+  await pickLive('BTC-USD');
+  const bitcoinRead = main.locator('.mkt-read', { hasText: '$72,000.00' });
+  await bitcoinRead.waitFor();
+  const earlierBtc = page.waitForResponse(async r => r.url().includes('/api/markets/live?id=BTC-USD') && (await r.json()).price === 71000);
+  releaseBtc(); await earlierBtc;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await bitcoinRead.count(), 1, 'an old response cannot replace a newer visit to the same market');
+  await pickLive('^GSPC'); await main.locator('.mkt-read', { hasText: 'S&P 500' }).waitFor();
   for (const title of ['US stocks', 'Metals', 'Crypto', 'Foreign markets', 'Oil and energy', 'Commodities', 'Currencies', 'Rates', 'US oil supply']) await main.getByRole('heading', { name: title, exact: true }).waitFor();
   const rowText = name => main.locator('.mr', { hasText: name }).innerText().then(t => t.replace(/\s+/g, ' '));
   assert.match(await rowText('Bitcoin'), /\$101,234\.56 \+1\.23%/);
@@ -174,7 +194,29 @@ try {
   assert.equal(await fredLink('Crude stocks'), 'none');
   await main.getByText('Wheat, monthly', { exact: false }).waitFor();
   await main.getByText('platinum and palladium, use Live above', { exact: false }).waitFor();
-  for (const name of ['Platinum', 'Palladium', 'Nikkei 225', 'FTSE 100', 'DAX', 'Hang Seng']) await main.locator('[data-live-id]', { hasText: name }).waitFor();
+  // The 14 markets sit in four groups: one group's chips at a time, the choice remembered, and the chart stays near the top.
+  assert.deepEqual(await main.locator('[data-live-group]').allInnerTexts(), ['Indexes', 'Metals', 'International', 'Crypto']);
+  for (const [g, names] of [['metals', ['Gold', 'Silver', 'Platinum', 'Palladium']], ['international', ['Nikkei 225', 'FTSE 100', 'DAX', 'Hang Seng']], ['crypto', ['Bitcoin', 'Ethereum', 'Litecoin', 'Bitcoin Cash']], ['indexes', ['S&P 500', 'Nasdaq']]]) {
+    await main.locator(`[data-live-group="${g}"]`).click();
+    assert.deepEqual(await main.locator('[data-live-id]').allInnerTexts(), names, g);
+    assert.equal(await main.locator(`[data-live-group="${g}"]`).getAttribute('aria-pressed'), 'true');
+    assert.equal(await main.locator('[data-live-id][aria-pressed="true"]').count(), 1, 'the group opens on one selected market');
+  }
+  await main.locator('[data-live-group="metals"]').click(); await page.evaluate(() => Helios.rerender()); await main.locator('.mkt-read').waitFor();
+  assert.deepEqual(await main.locator('[data-live-id]').allInnerTexts(), ['Gold', 'Silver', 'Platinum', 'Palladium'], 'the group survives a repaint');
+  await pickLive('^GSPC'); await main.locator('.mkt-read', { hasText: 'S&P 500' }).waitFor();
+  assert.ok(await main.locator('[data-live-body]').evaluate(e => e.getBoundingClientRect().top - document.querySelector('#main-scroll').getBoundingClientRect().top) < 330, 'the chart is reachable without scrolling past the chips');
+  // Rates: the curve and one plain sentence about the 10-year minus 2-year spread.
+  const curveBox = main.locator('.mkt-curve');
+  assert.equal(await curveBox.locator('svg circle').count(), 4);
+  assert.match(await curveBox.innerText(), /Fed funds[\s\S]*4\.33%[\s\S]*2-year[\s\S]*4\.96%[\s\S]*10-year[\s\S]*4\.84%[\s\S]*30-year[\s\S]*5\.02%/);
+  assert.match(await curveBox.innerText(), /The curve is inverted by 0\.12 points/);
+  // The eight tables pack into columns without blank holes, in the reading order Live, Pulse, mood, consensus, tables.
+  const holes = () => main.locator('.mkt-tables').evaluate(t => { const cols = {}; for (const p of t.children) { const r = p.getBoundingClientRect(); (cols[Math.round(r.left)] ||= []).push(r); } return Object.values(cols).map(c => c.sort((a, b) => a.top - b.top).slice(1).map((r, i) => Math.round(r.top - c[i].bottom))).flat().filter(g => g > 32 || g < 0); });
+  assert.deepEqual(await holes(), [], 'no gaps between tables');
+  assert.equal(await page.evaluate(() => { const top = s => document.querySelector(s).getBoundingClientRect().top, order = ['[data-live-body]', '[data-mb-slot="pulse"]', '[data-mood-slot="sentiment"]', '[data-mood-slot="heatmap"]', '[data-mb-slot="cons"]', '.mkt-tables'].map(top); return order.every((t, i) => i === 0 || t >= order[i - 1] - 1); }), true, 'now first, reference data last');
+  for (const w of [900]) { await page.setViewportSize({ width: w, height: 1000 }); await page.waitForTimeout(300); assert.deepEqual(await holes(), [], 'no gaps at ' + w); }
+  await page.setViewportSize({ width: 1440, height: 1000 }); await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => { const m = document.querySelector('#main-scroll'); return m.scrollWidth - m.clientWidth; }), 0, 'no sideways scroll');
   // Names stay readable beside the open chat panel, and in a narrow window.
   for (const open of [true, false]) {
@@ -258,7 +300,7 @@ try {
   boardDown = 'materials';
   await page.evaluate(() => Helios.navigate('markets', 'materials'));
   await main.locator('.page-head h1', { hasText: 'Materials' }).waitFor();
-  await main.getByText('Helios couldn’t load Materials', { exact: false }).waitFor();
+  await main.getByText('Helios couldn’t reach Yahoo for Materials', { exact: false }).waitFor();
   assert.equal(await main.locator('a.mr').count(), 0);
   await input.pressSequentially('aap'); await options.first().waitFor(); await input.press('Escape'); await input.fill('');
   boardDown = null;
@@ -281,8 +323,26 @@ try {
     assert.equal((await main.innerText()).match(/9 up, 3 down/g).length, 1, 'one breadth line on ' + id);
   }
   await section('domestic');
-  assert.match(await flat(main.locator('a.mr', { hasText: 'Technology' })), /Technology XLK \$254\.10 \+1\.10%/);
-  assert.match(await flat(main.locator('a.mr', { hasText: 'S&P 500' })), /S&P 500 \^GSPC 6,812\.40 \+0\.42%/);
+  assert.match(await flat(main.locator('a.mr', { hasText: 'Technology' })), /Technology XLK — — \$254\.10 \+1\.10%/, 'short history is a dash');
+  assert.match(await flat(main.locator('a.mr', { hasText: 'S&P 500' })), /S&P 500 \^GSPC −20\.00% \+25\.00% 6,812\.40 \+0\.42%/, '1 and 3 month change from the points');
+  assert.deepEqual(await main.locator('.mr-h').first().innerText().then(t => t.split(/\s+/).filter(Boolean)), ['1', 'mo', '3', 'mo', 'Price', 'Today']);
+  // the number columns line up from group to group
+  const edges = await main.locator('a.mr').evaluateAll(rows => rows.map(r => [...r.querySelectorAll('b.num, .delta')].map(e => Math.round(e.getBoundingClientRect().right))));
+  assert.equal(new Set(edges.map(e => e.join())).size, 1, 'every row ends its price and change on the same x');
+  // sort by today's change or name; the default is the listed order
+  const order = () => main.locator('a.mr').evaluateAll(a => a.map(e => decodeURIComponent(e.getAttribute('href')).split(':')[1]));
+  assert.deepEqual(await order(), ['^VIX', '^GSPC', 'XLE', 'XLK']);
+  await main.locator('[data-mb-sort="change"]').click();
+  assert.deepEqual(await order(), ['^GSPC', '^VIX', 'XLK', 'XLE'], 'biggest rise first, no change last');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.mbSort), 'change', 'the control keeps focus');
+  await main.locator('[data-mb-sort="name"]').click();
+  assert.deepEqual(await order(), ['^GSPC', '^VIX', 'XLE', 'XLK']);
+  await main.locator('[data-mb-sort="listed"]').click();
+  assert.deepEqual(await order(), ['^VIX', '^GSPC', 'XLE', 'XLK']);
+  assert.deepEqual(await main.locator('.mr-x').first().isVisible(), true);
+  await page.setViewportSize({ width: 390, height: 844 }); await page.evaluate(() => Helios.panel.close()); await page.waitForTimeout(300);
+  assert.equal(await main.locator('.mr-x').first().isVisible(), false, 'the extra columns leave a phone');
+  await page.setViewportSize({ width: 1440, height: 1000 }); await page.evaluate(() => Helios.panel.open()); await page.waitForTimeout(300);
   assert.equal(await main.locator('a.mr', { hasText: 'Technology' }).locator('svg.spark polyline').count(), 1, 'sparkline from points');
   // A null price or change is a dash.
   assert.match(await flat(main.locator('a.mr', { hasText: 'Volatility index' })), /Volatility index \^VIX — —/);
@@ -319,6 +379,11 @@ try {
   boardDown = null;
   await main.getByRole('button', { name: 'Try again' }).click();
   await main.getByText('From Yahoo, updated', { exact: false }).waitFor();
+  boards.crypto.source = 'Coinbase';
+  await page.evaluate(() => Helios.navigate('markets', 'crypto'));
+  await main.getByText('From Coinbase, because Yahoo isn’t answering', { exact: false }).waitFor();
+  assert.match(await main.locator('a.mr').first().getAttribute('data-ai') ?? 'From Coinbase', /Coinbase/);
+  delete boards.crypto.source;
 
   // the overview shows one pulse card per section and each opens that section
   await home();
@@ -375,10 +440,11 @@ try {
 
   // Nothing truncated or sideways beside the open chat panel, and on a phone.
   const tidy = async label => { const out = await page.evaluate(() => { const m = document.querySelector('#main-scroll'), right = m.getBoundingClientRect().right; return { scroll: m.scrollWidth - m.clientWidth, cut: [...m.querySelectorAll('.mr-n, .mb-pulse span, .mb-cons td')].filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map(e => e.textContent), out: [...m.querySelectorAll('a.mr, a.mb-pulse, .mb-cons tr')].filter(e => e.getBoundingClientRect().right > right + 1).length }; }); assert.deepEqual(out, { scroll: 0, cut: [], out: 0 }, label); };
-  for (const [w, h, open] of [[1440, 1000, true], [1280, 800, true], [390, 844, false]]) {
+  for (const [w, h, open] of [[1440, 1000, true], [1280, 800, true], [900, 800, false], [390, 844, false]]) {
     await page.setViewportSize({ width: w, height: h }); await page.evaluate(o => o ? Helios.panel.open() : Helios.panel.close(), open); await page.waitForTimeout(400);
     for (const id of Object.keys(boards)) { await section(id); await tidy(`${id} at ${w}`); }
     await home(); await cards.first().waitFor(); await tidy(`overview at ${w}`);
+    await page.evaluate(() => Helios.navigate('markets', 'heatmap')); await main.locator('.mm-tile').first().waitFor(); await tidy(`heat map at ${w}`);
   }
 
   // On a phone the Helios button stays on Markets Overview, and stays out of the orb's way on Command center.
@@ -397,6 +463,10 @@ try {
     if (id !== 'overview') await mock.locator('#main-scroll .page-head .sub', { hasText: /\d+ up, \d+ down/ }).waitFor();
   }
   assert.equal(await mock.locator('#main-scroll').innerText().then(t => /NaN|\$null/.test(t)), false);
+  await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/markets/overview?mock=1`); await mock.locator('.mkt-curve').waitFor();
+  assert.match(await mock.locator('.mkt-curve').innerText(), /The 10-year yields 0\.39 points more than the 2-year/);
+  await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/markets/heatmap?mock=1`); await mock.locator('.mm-mv').first().waitFor();
+  assert.ok(await mock.locator('.mm-sectors tbody tr').count() >= 5);
   await mock.close();
 
   // Phone width: nothing runs off the side.
@@ -407,12 +477,19 @@ try {
 
   // US sentiment and the full weighted S&P 500 map, with no provider traffic in tests.
   await home();
-  await main.locator('[data-mood-score]', { hasText: '25' }).waitFor();
-  assert.match(await main.locator('[data-mood-slot="sentiment"]').innerText(), /Extreme fear/);
+  await main.locator('[data-mood-score]', { hasText: '41' }).waitFor();
+  assert.match(await main.locator('.mm-score').innerText(), /Neutral/);
+  const sentimentPanel = main.locator('[data-mood-slot="sentiment"]');
+  assert.match(await sentimentPanel.innerText(), /Independent five-signal/);
+  assert.match(await sentimentPanel.innerText(), /15 minutes/);
+  assert.equal(await sentimentPanel.getByRole('link', { name: 'FearGreedChart' }).getAttribute('href'), 'https://feargreedchart.com/');
+  assert.doesNotMatch(await sentimentPanel.innerText(), /CNN|Seven stock-market/);
   await page.evaluate(() => Helios.navigate('markets', 'heatmap'));
   await main.locator('.mm-tile').first().waitFor();
   assert.equal(await main.locator('.mm-tile').count(), 503);
   assert.equal(await main.locator('.mm-tile img').count(), 0);
+  assert.equal(await page.evaluate(() => { const [a, b] = ['heatmap', 'sentiment'].map(k => document.querySelector(`[data-mood-slot="${k}"]`)); return !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); }), true, 'the map leads its own page');
+  assert.deepEqual(await main.locator('.mm-panels').evaluate(n => [...new Set([...n.querySelectorAll('*')].filter(e => e.childNodes.length && [...e.childNodes].some(c => c.nodeType === 3 && c.textContent.trim()) && parseFloat(getComputedStyle(e).fontSize) < 11).map(e => e.className || e.tagName))]), [], 'nothing on the map is under the 11px floor');
   const apple = main.locator('.mm-tile[data-symbol="AAPL"]');
   assert.match(await apple.getAttribute('aria-label'), /-3.15%/);
   assert.equal(await main.locator('.mm-tile[data-symbol="BRK-B"]').getAttribute('data-tone'), 'missing');
@@ -424,20 +501,79 @@ try {
   await main.locator('[data-map-sector]').selectOption('Energy');
   await page.waitForFunction(() => document.querySelectorAll('.mm-tile').length === 103);
   await main.locator('[data-map-sector]').selectOption('');
+  // Tile tooltip: a styled card on hover and on focus, name escaped, and no slow native title.
+  assert.equal(await apple.getAttribute('title'), null);
+  const tip = main.locator('[data-map-tip]');
+  await page.mouse.move(2, 500); assert.equal(await tip.isVisible(), false);
+  await apple.hover(); await tip.waitFor();
+  assert.match(await tip.innerText(), /AAPL[\s\S]*<img src=x onerror=alert\(1\)>[\s\S]*-3\.15%[\s\S]*Technology[\s\S]*Market cap/);
+  assert.equal(await tip.locator('img').count(), 0);
+  await page.mouse.move(2, 500); await tip.waitFor({ state: 'hidden' });
+  await main.locator('.mm-tile[data-symbol="BRK-B"]').focus(); await tip.waitFor();
+  assert.match(await tip.innerText(), /BRK-B[\s\S]*No change data/);
+  assert.equal(await tip.evaluate(t => { const a = t.getBoundingClientRect(), b = t.parentElement.getBoundingClientRect(); return a.left >= b.left - 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }), true, 'the card stays inside the map');
+  await main.locator('.mm-tile[data-symbol="BRK-B"]').blur(); await tip.waitFor({ state: 'hidden' });
+  // Biggest movers: five each way from the loaded rows, each a link to its quote.
+  const gain = main.locator('.mm-mv-col').nth(0).locator('a.mm-mv'), lose = main.locator('.mm-mv-col').nth(1).locator('a.mm-mv');
+  assert.equal(await gain.count(), 5); assert.equal(await lose.count(), 5);
+  assert.deepEqual(await gain.locator('.delta').allInnerTexts(), Array(5).fill('+1.50%'));
+  assert.match(await flat(lose.first()), /^AAPL <img src=x onerror=alert\(1\)> −3\.15%$/);
+  assert.match(await flat(lose.nth(1)), /−2\.00%$/);
+  assert.equal(await lose.first().getAttribute('href'), '#/markets/quote%3AAAPL');
+  assert.equal(await main.locator('.mm-movers img').count(), 0);
+  // Sectors: up, down and a cap-weighted average; a click filters the map and a second click clears it.
+  const want = Object.fromEntries(['Technology', 'Financial', 'Energy'].map(n => { const r = mapRows.filter(x => x.sector === n && x.pct !== null), cap = r.reduce((a, x) => a + x.marketCap, 0); return [n, `${n} ${r.filter(x => x.pct > 0).length} ${r.filter(x => x.pct < 0).length} ${(r.reduce((a, x) => a + x.pct * x.marketCap, 0) / cap).toFixed(2).replace('-', '−').replace(/^(\d)/, '+$1')}%`]; }));
+  for (const n of Object.keys(want)) assert.equal(await flat(main.locator(`tr:has([data-sector-pick="${n}"])`)), want[n], n);
+  assert.deepEqual(await main.locator('.mm-sectors th').allInnerTexts(), ['Sector', 'Up', 'Down', 'Average change']);
+  await main.locator('[data-sector-pick="Energy"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('.mm-tile').length === 103);
+  assert.equal(await main.locator('[data-map-sector]').inputValue(), 'Energy');
+  assert.equal(await main.locator('[data-sector-pick="Energy"]').getAttribute('aria-pressed'), 'true');
+  await main.locator('[data-sector-pick="Energy"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('.mm-tile').length === 503);
+  assert.equal(await main.locator('[data-map-sector]').inputValue(), '');
+  // Fear & Greed sits beside the movers on a wide page, and under them on a phone.
+  await page.evaluate(() => Helios.panel.close()); await page.setViewportSize({ width: 1440, height: 1000 }); await page.waitForTimeout(400);
+  const tops = () => page.evaluate(() => ['sentiment', 'movers'].map(k => Math.round(document.querySelector(`[data-mood-slot="${k}"]`).getBoundingClientRect().top)));
+  const [a1, b1] = await tops(); assert.ok(Math.abs(a1 - b1) <= 2, 'beside each other at 1440');
+  await page.setViewportSize({ width: 390, height: 900 }); await page.waitForTimeout(400);
+  const [a2, b2] = await tops(); assert.ok(b2 > a2 + 100, 'stacked on a phone');
+  await page.setViewportSize({ width: 1440, height: 1000 }); await page.evaluate(() => Helios.panel.open()); await page.waitForTimeout(300);
   for (const width of [1440, 900, 390]) {
     await page.setViewportSize({ width, height: 1000 }); await page.waitForTimeout(200);
     assert.equal(await main.evaluate(m => m.scrollWidth > m.clientWidth + 1), false, `map fits ${width}`);
     assert.equal(await main.locator('.mm-tile').count(), 503);
     const bounds = await main.locator('.mm-map').evaluate(n => { const b = n.getBoundingClientRect(); return [...n.querySelectorAll('.mm-tile')].every(t => { const a = t.getBoundingClientRect(); return a.left >= b.left - 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }); });
     assert.equal(bounds, true, `tiles fit ${width}`);
+    assert.ok(await main.locator('.mm-sectors').evaluate(n => { const t = n.querySelector('table'); return t.offsetWidth - [...t.rows[1].cells].reduce((w, c) => w + c.offsetWidth, 0); }) <= 2, `sector table fills its panel at ${width}`);
   }
   mapStale = true; moodDown = true;
   await page.evaluate(() => Helios.navigate('markets', 'domestic'));
   await page.evaluate(() => Helios.navigate('markets', 'heatmap'));
   await main.getByText(/Couldn’t refresh.*last good/i).waitFor();
-  await main.getByText(/CNN.*unavailable/i).waitFor();
+  await main.getByText(/FearGreedChart.*unavailable/i).waitFor();
   assert.equal(await main.locator('[data-mood-score]').count(), 0, 'no fake live score');
   await page.screenshot({ path: join(work, 'heatmap-phone.png') });
+
+  // Simultaneous sentiment/map refreshes both run; leaving releases both timers.
+  const refresh = await page.evaluate(async () => {
+    const original = { call: Helios.call, interval: window.setInterval, clear: window.clearInterval };
+    const timers = new Map(), calls = []; let id = 0;
+    const root = document.createElement('div'); document.body.append(root); let stop;
+    try {
+      Helios.call = async (method, path) => { calls.push(path); return { status: 'unavailable', data: null }; };
+      window.setInterval = (fn, ms) => { timers.set(++id, { fn, ms }); return id; };
+      window.clearInterval = key => timers.delete(key);
+      stop = Helios.mk.loadMood(root);
+      await new Promise(ok => setTimeout(ok, 0)); calls.length = 0;
+      const intervals = [...timers.values()].map(t => t.ms).sort((a, b) => a - b);
+      for (const t of timers.values()) t.fn();
+      await new Promise(ok => setTimeout(ok, 0));
+      stop(); stop = null;
+      return { intervals, calls: calls.sort(), remaining: timers.size };
+    } finally { stop?.(); root.remove(); Helios.call = original.call; window.setInterval = original.interval; window.clearInterval = original.clear; }
+  });
+  assert.deepEqual(refresh, { intervals: [300000, 900000], calls: ['/api/markets/heatmap', '/api/markets/sentiment'], remaining: 0 });
 
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);

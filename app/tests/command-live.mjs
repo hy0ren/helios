@@ -95,22 +95,111 @@ try {
     }finally{window.fetch=original;}
   });
   assert.deepEqual(stream.events,[['delta',{text:'한글 🪐'}],['done',{}]]);assert.match(stream.eof,/before completion/);
-  /* Weather: no OpenWeather here, so the brain's two read routes are stubbed; the page and the Overview readout are what's under test */
-  const wxDay=(date,low,high)=>({date,low,high,pop:30,icon:'10d',desc:'Light rain'}),wxCity=(city,tz,temp,home)=>({city,country:'XX',home,tz,temp,feels:temp-2,desc:'Clear sky',icon:'01d',low:temp-5,high:temp+5,humidity:50,wind:4,pressure:1012,visibility:6,sunrise:1794200000,sunset:1794240000,hours:Array.from({length:8},(_,i)=>({at:1794200000+i*10800,temp:temp+i,pop:i?0:40,icon:'04n'})),days:['2026-11-09','2026-11-10','2026-11-11','2026-11-12','2026-11-13'].map((d,i)=>wxDay(d,temp-6,temp+i))});
-  await page.route('**/api/weather/cities',r=>r.fulfill({json:{cities:[wxCity('Moscow',10800,28,false),wxCity('Homeville',-21600,41,true),wxCity('Singapore',28800,86,false)]}}));
-  await page.route('**/api/weather',r=>r.fulfill({json:wxCity('Homeville',-21600,41,true)}));
-  await page.goto(server.url+'/#/briefing/weather');await page.waitForSelector('.wx-row');
-  assert.deepEqual(await page.locator('.wx-row .wx-where b').allTextContents(),['HomevilleHome','Singapore','Moscow'],'home first, then the day moving west');
+  /* Weather: no OpenWeather here, so the brain's two read routes are stubbed; the page, the location fix and the Overview readout are what's under test */
+  const wxDay=(date,low,high)=>({date,low,high,pop:30,icon:'10d',desc:'Light rain'}),wxCity=(city,tz,temp,home,here=false,lat=0,lon=0)=>({city,country:'XX',lat,lon,home,here,tz,temp,feels:temp-2,desc:'Clear sky',icon:'01d',low:temp-5,high:temp+5,humidity:50,wind:4,pressure:1012,visibility:6,sunrise:1794200000,sunset:1794240000,hours:Array.from({length:8},(_,i)=>({at:1794200000+i*10800,temp:temp+i,pop:i?0:40,icon:'04n'})),days:['2026-11-09','2026-11-10','2026-11-11','2026-11-12','2026-11-13'].map((d,i)=>wxDay(d,temp-6,temp+i))});
+  let home = wxCity('Homeville',-21600,41,true,false,41.9,-87.6), holdWeather;
+  const here = wxCity('Here Town',-28800,58,false,true,37.4,-122.1), wxAsked = [], hasFix = r => new URL(r.request().url()).searchParams.has('lat');
+  await page.route(/\/api\/weather\/cities(\?|$)/,r=>{wxAsked.push(r.request().url());r.fulfill({json:{cities:[...(hasFix(r)?[here]:[]),wxCity('Moscow',10800,28,false,false,55.75,37.6),home,wxCity('Singapore',28800,86,false,false,1.3,103.8)]}});});
+  await page.route(/\/api\/weather(\?|$)/,async r=>{
+    wxAsked.push(r.request().url());
+    const reading=hasFix(r)?here:home, held=holdWeather; holdWeather=null;
+    if (held) { held.arrived(); await held.gate; }
+    await r.fulfill({json:reading});
+  });
+  /* location allowed: the forecast where Daniel is leads, and the brain gets his coordinates rounded to two places */
+  await context.grantPermissions(['geolocation'],{origin:server.url});await context.setGeolocation({latitude:41.8781,longitude:-87.6298});
+  await page.goto(server.url+'/#/briefing/weather');await page.locator('.wx-lead').filter({hasText:'Here Town'}).waitFor();
+  assert.ok(wxAsked.some(u=>u.endsWith('/api/weather/cities?lat=41.88&lon=-87.63')),wxAsked.join(' '));
+  assert.match(await page.locator('.wx-lead .ro').innerText(),/Where you are/);
+  assert.equal(await page.getByRole('button',{name:'Use my location'}).count(),0,'no location offer while the fix works');
+  assert.deepEqual(await page.locator('.wx-row .wx-where b').allTextContents(),['HomevilleHome','Singapore','Moscow'],'home first, then the day moving west; the lead city is not repeated');
   assert.equal(await page.locator('.wx-open').count(),0,'every city starts folded');
-  await page.locator('.wx-row[data-wx-city="Moscow"]').click();
+  await page.locator('.wx-row[data-wx-city="Moscow,XX"]').click();
   assert.equal(await page.locator('.wx-open .wx-day').count(),5);assert.equal(await page.locator('.wx-open .wx-hours>div').count(),8);
-  await page.locator('.wx-row[data-wx-city="Singapore"]').click();
+  await page.locator('.wx-row[data-wx-city="Singapore,XX"]').click();
   assert.equal(await page.locator('.wx-open').count(),1,'one city open at a time');
-  await page.locator('.wx-row[data-wx-city="Singapore"]').click();
+  await page.locator('.wx-row[data-wx-city="Singapore,XX"]').click();
   assert.equal(await page.locator('.wx-open').count(),0,'clicking the open city folds it');
-  await page.goto(server.url+'/#/command/overview');await page.waitForSelector('.ov-wx');
-  assert.match(await page.locator('.ov-wx-now').innerText(),/41°\s*Clear sky/);
-  await page.unroute('**/api/weather/cities');await page.unroute('**/api/weather');
+  /* Global view: every city is a marker (here included), a marker opens its forecast under the map, and the choice sticks */
+  await page.getByRole('button',{name:'Global',exact:true}).click();
+  await page.locator('.wx-map').waitFor();
+  assert.deepEqual((await page.locator('[data-wx-pick]').evaluateAll(n=>n.map(b=>b.dataset.wxPick))).sort(),['Here Town,XX','Homeville,XX','Moscow,XX','Singapore,XX']);
+  assert.equal(await page.locator('.wx-mk.here').count(),1,'where you are is marked');
+  assert.match(await page.locator('[data-wx-pick="Singapore,XX"]').getAttribute('aria-label'),/^Singapore, 86°, clear sky, \d+:\d\d [AP]M$/);
+  await page.locator('[data-wx-pick="Singapore,XX"]').click();
+  await page.locator('.wx-sel').filter({hasText:'Singapore'}).waitFor();
+  assert.equal(await page.locator('.wx-sel .wx-day').count(),5);assert.equal(await page.locator('.wx-sel .wx-hours>div').count(),8);
+  assert.equal(await page.locator('[data-wx-pick="Singapore,XX"]').getAttribute('aria-pressed'),'true');
+  await page.getByRole('button',{name:'Close Singapore'}).click();
+  assert.equal(await page.locator('.wx-sel').count(),0,'closing the forecast clears the selection');
+  await page.getByRole('button',{name:'Zoom in'}).click();await page.getByRole('button',{name:'Zoom in'}).click();
+  assert.equal(await page.locator('.wx-map.wx-named').count(),1,'names show once zoomed in');
+  await page.getByRole('button',{name:'Show the whole world'}).click();
+  assert.equal(await page.getByRole('button',{name:'Zoom out'}).isDisabled(),true,'back at the whole world');
+  const mapBox=await page.locator('.wx-map').boundingBox();await page.mouse.move(mapBox.x+mapBox.width/2,mapBox.y+mapBox.height/2);await page.mouse.wheel(0,-400);
+  assert.equal(await page.getByRole('button',{name:'Zoom out'}).isDisabled(),false,'the wheel zooms the map');
+  await page.reload();await page.locator('.wx-map').waitFor();
+  assert.equal(await page.getByRole('button',{name:'Global',exact:true}).getAttribute('aria-pressed'),'true','the view choice survives a reload');
+  await page.getByRole('button',{name:'List',exact:true}).click();await page.locator('.wx-row').first().waitFor();
+  await page.goto(server.url+'/#/command/overview');await page.locator('.ov-wx').filter({hasText:'Here Town'}).waitFor();
+  assert.match(await page.locator('.ov-wx-now').innerText(),/58°\s*Here Town, clear sky/);
+  assert.match(await page.locator('.ov-wx').getAttribute('aria-label'),/Here Town, where you are/);
+  assert.ok(wxAsked.some(u=>u.endsWith('/api/weather?lat=41.88&lon=-87.63')),'the Overview asks for the weather where Daniel is');
+  /* location refused: the home city leads, no coordinates go out, the refusal is remembered and "Use my location" is the way back */
+  await context.clearPermissions();await page.evaluate(()=>localStorage.removeItem('helios.weather.fix'));wxAsked.length=0;
+  await page.goto(server.url+'/#/briefing/weather');await page.locator('.wx-lead').filter({hasText:'Homeville'}).waitFor();
+  assert.match(await page.locator('.wx-lead .ro').innerText(),/Home city/);
+  await page.getByRole('button',{name:'Use my location'}).waitFor();
+  assert.ok(wxAsked.length&&wxAsked.every(u=>!u.includes('lat=')),wxAsked.join(' '));
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('helios.weather.fix')).denied),true);
+  await page.goto(server.url+'/#/command/overview');await page.locator('.ov-wx').filter({hasText:'Homeville'}).waitFor();
+  assert.match(await page.locator('.ov-wx').getAttribute('aria-label'),/Homeville, your home city/);
+  let oldArrived, releaseOld;
+  const oldReading = new Promise(resolve=>{oldArrived=resolve;});
+  holdWeather = { arrived:oldArrived, gate:new Promise(resolve=>{releaseOld=resolve;}) };
+  await page.evaluate(()=>Helios.rerender()); await oldReading;
+  await page.evaluate(()=>Helios.navigate('briefing','weather'));
+  await page.getByRole('button',{name:'Home city'}).click();
+  const weatherDialog=page.locator('dialog[open]');
+  assert.deepEqual(await weatherDialog.locator('input').evaluateAll(n=>n.map(i=>i.name)),['city'],'the Home city dialog has no key field');
+  await weatherDialog.locator('[name="city"]').fill('New Home');
+  let releaseSetup, sawSetup, setups=0;
+  const setupGate=new Promise(resolve=>{releaseSetup=resolve;}), setupSent=new Promise(resolve=>{sawSetup=resolve;});
+  await page.route('**/api/weather/setup',async r=>{
+    setups++; sawSetup(); await setupGate;
+    home=wxCity('New Home',-18000,65,true); await r.fulfill({json:home});
+  });
+  await weatherDialog.locator('form').evaluate(form=>{form.requestSubmit(); form.requestSubmit();});
+  await setupSent;
+  assert.equal(await weatherDialog.getByRole('button',{name:'Save'}).isDisabled(),true,'a pending setup locks the submit action');
+  releaseSetup();
+  await weatherDialog.waitFor({state:'detached'});
+  await page.locator('.wx-lead').filter({hasText:'New Home'}).waitFor();
+  assert.equal(setups,1,'a second submit cannot start another setup');
+  const oldResponse=page.waitForResponse(async r=>r.url().endsWith('/api/weather') && (await r.json()).city==='Homeville');
+  releaseOld(); await oldResponse;
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  let newArrived, releaseNew;
+  const newReading=new Promise(resolve=>{newArrived=resolve;});
+  holdWeather={arrived:newArrived,gate:new Promise(resolve=>{releaseNew=resolve;})};
+  await page.evaluate(()=>Helios.navigate('command','overview')); await newReading;
+  assert.match(await page.locator('.ov-wx-now').innerText(),/65°/,'a read from the old Overview must not replace the newly saved home');
+  releaseNew();
+  await page.unroute('**/api/weather/setup');
+  await context.grantPermissions(['geolocation'],{origin:server.url});
+  await page.evaluate(()=>Helios.navigate('briefing','weather'));await page.getByRole('button',{name:'Use my location'}).click();
+  await page.locator('.wx-lead').filter({hasText:'Here Town'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Use my location'}).count(),0,'a fresh fix retires the offer');
+  /* no key in .env: the page says where it goes, with no field to paste one, and the Overview shows no weather at all */
+  await page.unroute(/\/api\/weather\/cities(\?|$)/);await page.unroute(/\/api\/weather(\?|$)/);
+  await page.route(/\/api\/weather(\/cities)?(\?|$)/,r=>r.fulfill({json:{need:'setup'}}));
+  await page.reload();await page.locator('.empty').filter({hasText:'Add OPENWEATHER_API_KEY to the .env file in the Helios folder, then try again.'}).waitFor();
+  await page.getByRole('button',{name:'Try again'}).waitFor();
+  assert.equal(await page.locator('#main-scroll input').count(),0,'no key field on the page');
+  await page.evaluate(()=>Helios.navigate('command','overview'));await page.locator('.ov-wx-slot').waitFor();
+  await page.waitForFunction(()=>!document.querySelector('.ov-wx-wait'));
+  assert.equal(await page.locator('.ov-wx-slot').innerHTML(),'','the Overview shows nothing for weather without a key');
+  await page.unroute(/\/api\/weather(\/cities)?(\?|$)/);await context.clearPermissions();
   await page.setViewportSize({width:390,height:844});await page.evaluate(()=>Helios.panel.open());
   for(const id of ['hp-force-local','hp-send']){const rect=await page.locator('#'+id).boundingBox();assert.ok(rect&&rect.x>=0&&rect.x+rect.width<=390&&rect.y+rect.height<=844,JSON.stringify({id,rect}));}
   assert.equal(await page.locator('#hp-composer').evaluate(el=>el.scrollWidth<=el.clientWidth),true);

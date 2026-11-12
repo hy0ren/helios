@@ -58,8 +58,9 @@ export function createTeamRuns(d: {
     const brief = teamPrompt(team).replace('with the task tool', 'with the helios delegate tool (its role and a prompt)')
       + `\nYou and your members share the workspace ${ws}, a copy of Daniel's project. Leave your changes there: Helios turns them into a patch for Daniel.`;
     const orchestrator = def(`team-${short}`, `${team.name} team`, TOOL[team.orchestrator.model], ws, brief, ['delegate', 'notify', 'ask_daniel']);
-    const jobId = await d.runner.startDef(orchestrator, o.task, { user, proj: team.name });
-    runs.set(jobId, { team, short, ws, user, root });
+    const jobId = await d.runner.startDef(orchestrator, o.task, {
+      user, proj: team.name, onCreate: id => runs.set(id, { team, short, ws, user, root }),
+    });
     return { jobId };
   }
 
@@ -82,6 +83,7 @@ export function createTeamRuns(d: {
   async function delegate(c: JobContext, a: any): Promise<Record<string, unknown>> {
     const run = runs.get(c.jobId);
     if (!run) return { status: 'error', reason: 'delegate works only in a team run' };
+    if (!d.runner.isRunning(c.jobId)) return { status: 'error', reason: 'The orchestrator has stopped' };
     const member = run.team.members.find(m => m.role === a?.role);
     if (!member) return { status: 'error', reason: `No member ${String(a?.role)}. Members: ${run.team.members.map(m => m.role).join(', ')}` };
     if (typeof a.prompt !== 'string' || !a.prompt.trim() || a.prompt.length > 100_000) return { status: 'error', reason: 'Give the member a prompt' };

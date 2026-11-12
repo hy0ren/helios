@@ -60,14 +60,14 @@ test('a Hermes vault_read of a People note is denied without asking, and the ref
   assert.ok(!JSON.stringify(refusal).includes('Alex'), 'the log names the folder, not the note');
 });
 
-test('the Hermes config has exactly one MCP server, helios, and no skills hub', async () => {
+test('the Hermes config has only the Helios MCP server and no terminal or skills hub', async () => {
   const { stdout } = await promisify(execFile)('bash', [SCRIPT, 'config']);
   const cfg = parse(stdout);
   assert.deepEqual(Object.keys(cfg.mcp_servers), ['helios']);
   assert.equal(cfg.model.provider, 'custom');
   assert.match(cfg.model.base_url, /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
   const toolsets = Object.values(cfg.platform_toolsets).flat() as string[];
-  assert.ok(toolsets.length && !toolsets.includes('skills_hub'), 'the skills hub toolset is off');
+  assert.ok(toolsets.length && !toolsets.includes('terminal') && !toolsets.includes('skills_hub'), 'terminal and skills hub toolsets are off');
   assert.ok(!/skills_hub/.test(stdout.replace(/^#.*$/gm, '')), 'no skills hub anywhere in the config');
   assert.deepEqual(cfg.skills.external_dirs, ['/Users/Shared/Helios/hermes-skills']);
 });

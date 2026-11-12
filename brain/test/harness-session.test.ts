@@ -8,10 +8,11 @@ import { Index } from '../src/index-db.ts';
 import { EventLog } from '../src/log.ts';
 import { createHarness, type Backend, type HarnessContext } from '../src/harness/session.ts';
 async function fixture(t: any, backendFactory?: any) {
-  const dir = await mkdtemp(join(tmpdir(), 'harness-')); t.after(() => rm(dir, {recursive:true,force:true}));
+  const dir = await mkdtemp(join(tmpdir(), 'harness-'));
   const vault = new Vault(join(dir,'vault')); await vault.ensureLayout(); const index = new Index(':memory:');
   const deps = {vault,index,log:new EventLog(vault),dataDir:dir,backendFactory};
-  const harness = await createHarness(deps); t.after(() => harness.close());
+  const harness = await createHarness(deps);
+  t.after(async () => { await harness.close(); await rm(dir, {recursive:true,force:true}); });
   return {dir,vault,index,deps,harness};
 }
 async function idle(h: any,id: string) { for(let i=0;i<200;i++){ if(h.get(id).state==='idle') return; await new Promise(r=>setTimeout(r,5)); } throw Error('timeout'); }
@@ -104,6 +105,65 @@ test('blocked factory cannot include future queued user input in active backend 
   const f=await fixture(t,async()=>{ready.resolve();await release.promise;return {async *turn(history:any,text:string,c:HarnessContext){seen.push({history,text,structured:c.history});yield {t:'text',v:'reply'};},close(){}};});
   const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'one');await ready.promise;await f.harness.send(id,'two');release.resolve();await idle(f.harness,id);
   assert.equal(seen.length,2);assert.equal(seen[0].history.some((e:any)=>e.t==='user'&&e.v==='two'),false);assert.deepEqual(seen[0].history,[]);assert.ok(seen[1].history.some((e:any)=>e.t==='user'&&e.v==='one'));
+});
+test('a rejected message never runs when a later message succeeds', async t => {
+  const seen: string[] = [];
+  const f = await fixture(t, () => ({
+    async *turn(_history: unknown, message: string) { seen.push(message); },
+    close() {},
+  }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'default' });
+  const write = f.vault.write.bind(f.vault);
+  f.vault.write = async () => { throw Error('test write failure'); };
+  await assert.rejects(f.harness.send(id, 'rejected'), /test write failure/);
+  assert.equal(f.harness.get(id).state, 'idle');
+  assert.equal(f.harness.get(id).title, 'New harness session');
+  f.vault.write = write;
+  await f.harness.send(id, 'accepted');
+  await idle(f.harness, id);
+  assert.deepEqual(seen, ['accepted']);
+  assert.deepEqual(f.harness.events(id).filter(e => e.t === 'user').map(e => e.v), ['accepted']);
+});
+test('a prompt answered as soon as it appears leaves the turn running', async t => {
+  const resumed = barrier(), release = barrier();
+  const f = await fixture(t, () => ({
+    async *turn(_history: unknown, _message: string, ctx: HarnessContext) {
+      await ctx.waitPermission({ id: 'quick', name: 'read_file', input: { path: 'x' }, reason: 'read' });
+      resumed.resolve();
+      await release.promise;
+    },
+    close() { release.resolve(); },
+  }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'default' });
+  let answered: Promise<void> | undefined;
+  f.harness.subscribe(id, event => {
+    if (event.t === 'permission') answered = f.harness.permission(id, event.id, 'deny');
+  });
+  await f.harness.send(id, 'go');
+  await resumed.promise;
+  await answered;
+  try {
+    assert.equal(f.harness.get(id).state, 'running');
+    assert.equal(f.harness.get(id).pendingPermissionId, undefined);
+  } finally { release.resolve(); }
+});
+test('graceful shutdown records an interrupted outcome for the active turn', async t => {
+  const started = barrier();
+  const f = await fixture(t, () => ({
+    async *turn(_history: unknown, _message: string, ctx: HarnessContext) {
+      started.resolve();
+      await new Promise<void>(resolve => ctx.signal.addEventListener('abort', () => resolve(), { once: true }));
+    },
+    close() {},
+  }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'default' });
+  const { turnId } = await f.harness.send(id, 'go');
+  await started.promise;
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  const outcome = recovered.events(id).find(event => event.t === 'done' && event.turnId === turnId);
+  assert.equal(outcome?.t === 'done' ? outcome.outcome : undefined, 'interrupted');
 });
 test('shutdown waits for asynchronous child cleanup after prompt interrupt returns idle',async t=>{
   const started=barrier(),release=barrier();let closeCalls=0;

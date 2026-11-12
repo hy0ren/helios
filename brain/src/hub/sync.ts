@@ -24,12 +24,21 @@ export function secretForm(s: McpServer, secretExec: string): McpServer {
 }
 
 export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: EventLog; approvals: Approvals; policy: ReturnType<typeof createPolicy>; secretExec: string }) {
-  const waiting = new Set<string>(); // change keys inside an apply that waits on Daniel
+  const waiting = new Map<string, number>();
+  let writes: Promise<unknown> = Promise.resolve();
+  function markWaiting(chosen: Change[], delta: number) {
+    for (const { key } of chosen) {
+      const count = (waiting.get(key) ?? 0) + delta;
+      if (count > 0) waiting.set(key, count);
+      else waiting.delete(key);
+    }
+  }
 
   const toolForm = (s: McpServer) => secretForm(s, d.secretExec);
 
-  async function plan(): Promise<{ changes: Change[]; onlyIn: Record<string, string[]>; states: ToolState[] }> {
+  async function plan() {
     const m = await d.master.read(), created = await d.master.created(), states = await Promise.all(d.adapters.map(a => a.read()));
+    const skillBodies = new Map(await Promise.all(m.skills.map(async name => [name, await d.master.skill(name)] as const)));
     const changes: Change[] = [], onlyIn: Record<string, string[]> = {};
     const push = (tool: string, item: string, change: Change['change'], diff: string) =>
       changes.push({ key: `${tool}:${item}`, tool, item, change, diff, createdByHub: (created[tool] ?? []).includes(item) });
@@ -43,8 +52,9 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
       // Never removed unless the hub put it there; everything else is the tool's own and only listed.
       for (const name of Object.keys(s.mcp)) if (!m.mcp[name]) (mine.includes(name) ? push(a.id, name, 'remove', diffOf(`${a.id}: remove ${name}`, s.mcp[name], undefined)) : own.push(name));
       if (a.has.skills) {
-        for (const name of m.skills) {
-          const want = await d.master.skill(name), have = s.skills.includes(name) ? await a.skill(name) : null;
+        for (const [name, want] of skillBodies) {
+          if (want === null) continue;
+          const have = s.skills.includes(name) ? await a.skill(name) : null;
           if (have === null) push(a.id, `skill:${name}`, 'add', diffOf(`${a.id}: add skill ${name}`, undefined, want));
           else if (have !== want) push(a.id, `skill:${name}`, 'update', diffOf(`${a.id}: update skill ${name}`, have, want));
         }
@@ -54,26 +64,26 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
         push(a.id, 'instructions', s.instructions === null ? 'add' : 'update', diffOf(`${a.id}: ${s.instructions === null ? 'add' : 'update'} instructions`, s.instructions, m.instructions));
       if (own.length) onlyIn[a.id] = own;
     }
-    return { changes, onlyIn, states };
+    return { changes, onlyIn, states, m, created, skillBodies };
   }
 
   async function write(approved: Change[]) {
-    const { changes, states } = await plan(), m = await d.master.read(), created = await d.master.created();
+    const { changes, states, m, created, skillBodies } = await plan();
     // Only what Daniel saw: a change whose diff moved since the approval is skipped, never written blind.
     const now = changes.filter(c => approved.some(a => a.key === c.key && a.diff === c.diff));
     for (const [i, a] of d.adapters.entries()) {
       const mine = now.filter(c => c.tool === a.id);
       if (!mine.length) continue;
-      const state: ToolState = { ...states[i], mcp: { ...states[i].mcp }, instructions: m.instructions };
+      const state: ToolState = { ...states[i], mcp: { ...states[i].mcp }, instructions: m.instructions, skillBodies };
       for (const c of mine) if (!c.item.startsWith('skill:') && c.item !== 'instructions') { if (c.change === 'remove') delete state.mcp[c.item]; else state.mcp[c.item] = toolForm(m.mcp[c.item]); }
       await a.write(state, mine.map(c => c.item));
       const set = new Set(created[a.id] ?? []);
       for (const c of mine) (c.change === 'remove' ? set.delete(c.item) : set.add(c.item));
       created[a.id] = [...set].sort();
+      await d.master.setCreated(created);
       await d.log.append({ type: 'run', agent: 'sync', tool: a.id, outcome: 'done', title: `Synced ${mine.length} ${mine.length === 1 ? 'item' : 'items'} to ${NAMES[a.id]}`,
         steps: mine.map(c => [c.change, c.item] as [string, string]), touched: [a.paths.mcp] });
     }
-    await d.master.setCreated(created);
   }
 
   // One approval for the whole set (install always asks); the tools are written only after it, under the policy.
@@ -82,19 +92,25 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
     if (!keys.length || chosen.length !== new Set(keys).size) throw new Error('Some changes are out of date. Reload and try again.');
     const detail = chosen.map(c => c.diff).join('\n\n').slice(0, 20_000);
     const tools = [...new Set(chosen.map(c => NAMES[c.tool]))];
-    const { id, result } = await d.approvals.ask({ agent: 'sync', action: 'install', detail, why: `Sync ${chosen.length} ${chosen.length === 1 ? 'change' : 'changes'} to ${tools.join(', ')}` });
-    chosen.forEach(c => waiting.add(c.key));
+    markWaiting(chosen, 1);
+    const { id, result } = await d.approvals.ask({ agent: 'sync', action: 'install', detail, why: `Sync ${chosen.length} ${chosen.length === 1 ? 'change' : 'changes'} to ${tools.join(', ')}` })
+      .catch(error => { markWaiting(chosen, -1); throw error; });
     void result.then(async r => {
-      try { if (typeof r === 'object') await d.policy.execute('sync', 'install', { approval: r.approval, detail }, () => write(chosen)); }
+      try {
+        if (typeof r !== 'object') return;
+        const work = writes.then(() => d.policy.execute('sync', 'install', { approval: r.approval, detail }, () => write(chosen)));
+        writes = work.catch(() => {});
+        await work;
+      }
       catch (e) { await d.log.append({ type: 'warn', agent: 'sync', title: 'Tool sync failed', detail: (e as Error).message }); }
-      finally { chosen.forEach(c => waiting.delete(c.key)); }
+      finally { markWaiting(chosen, -1); }
     });
     return { approvalId: id };
   }
 
   // The prototype's Tool rows: one per hub item, a state per tool (ok, diff, miss, wait).
   async function records() {
-    const { changes } = await plan(), m = await d.master.read(), at = new Date().toISOString();
+    const { changes, m } = await plan(), at = new Date().toISOString();
     const st = (item: string) => d.adapters.map(a => {
       const c = changes.find(x => x.key === `${a.id}:${item}`);
       if (waiting.has(`${a.id}:${item}`)) return 'wait';

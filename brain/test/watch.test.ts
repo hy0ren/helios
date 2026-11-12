@@ -100,6 +100,26 @@ test('events during the startup rebuild are held and replayed after it, so the r
   } finally { w.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('closing the watcher discards events already waiting for the startup rebuild', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'watch-close-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'Helios'));
+  await vault.ensureLayout();
+  const index = new Index(':memory:');
+  const {promise: ready, resolve: rebuilt} = Promise.withResolvers<void>();
+  const fake = Object.assign(new EventEmitter(), { close() {} });
+  let change!: () => void;
+  const watchFn = ((_root, _options, cb) => { change = () => cb('change', 'People/ana.md'); return fake; }) as typeof import('node:fs').watch;
+  const watcher = watchVault(vault, index, 0, watchFn, ready);
+  await writeFile(await vault.resolve('People/ana.md'), note('ana', 'Ana'));
+  change();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  watcher.close();
+  rebuilt();
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(index.list('people').length, 0);
+});
+
 test('shared connector note keeps its FTS row when a connector record is removed', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'watch-connectors-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

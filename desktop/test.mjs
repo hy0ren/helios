@@ -78,6 +78,9 @@ try {
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await page.evaluate(() => typeof process), 'undefined');
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+  // Location (weather) is granted to the main window's own top frame only.
+  const geoState = (name) => navigator.permissions.query({ name }).then(s => s.state, () => 'denied');
+  assert.equal(await page.evaluate(geoState, 'geolocation'), 'granted');
 
   // Native menu actions cross the preload bridge once and use the existing app controls.
   await page.waitForFunction(() => Helios.current.section && !Helios.booting);
@@ -194,6 +197,7 @@ try {
   await page.evaluate(() => { const frame = document.createElement('iframe'); frame.id = 'write-probe'; frame.sandbox = 'allow-scripts'; document.body.append(frame); });
   const child = await attached;
   assert.equal(await child.evaluate(() => window === window.top), false);
+  assert.notEqual(await child.evaluate(geoState, 'geolocation'), 'granted', 'subframes never get location');
   assert.equal(await child.evaluate(async () => {
     try { return (await fetch('helios://app/api/people/desktop-avery', { method: 'PATCH', headers: { 'content-type': 'application/json', origin: 'helios://app' }, body: '{"cadence":60}' })).status; }
     catch { return 'blocked'; }
@@ -227,6 +231,8 @@ try {
       try {
         await probe.loadURL(url);
         return await probe.webContents.executeJavaScript(`(async () => {
+          const geo = await new Promise(ok => navigator.geolocation.getCurrentPosition(() => ok('granted'), e => ok(e.code === 1 ? 'denied' : 'error ' + e.code), { timeout: 5000 }));
+          if (geo !== 'denied') return 'geolocation ' + geo;
           try { return (await fetch('helios://app/api/people/desktop-avery', { method: 'PATCH', headers: { 'content-type': 'application/json', origin: 'helios://app' }, body: '{"cadence":60}' })).status; }
           catch { return 'blocked'; }
         })()`);
@@ -303,5 +309,5 @@ try {
     }
   }
   await new Promise(ok => foreignServer.close(ok));
-  await rm(work, { recursive: true, force: true });
+  await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

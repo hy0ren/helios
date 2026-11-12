@@ -60,11 +60,31 @@ try {
   await page.waitForFunction(() => Helios.current.page === 'p-kite' && document.querySelector('#main-scroll').textContent.includes('Kite'));
   assert.match(await readFile(join(vault, 'Helios/Projects/Kite/Project.md'), 'utf8'), /stage: Planning/);
 
-  await page.evaluate(() => Helios.call('PATCH', '/api/projects/p-posting', { steps: [['Pick three topics', false]] }));
+  await page.evaluate(() => Helios.call('PATCH', '/api/projects/p-posting', { steps: [['Pick three topics', false], ['Set the cadence', false]] }));
   await page.evaluate(() => Helios.navigate('projects', 'p-posting'));
-  await main.locator('.pj-checks input[type=checkbox]').first().check();
-  await page.waitForFunction(async () => (await Helios.call('GET', '/api/projects')).find(p => p.id === 'p-posting').steps[0][1] === true);
-  assert.match(await readFile(join(vault, 'Helios/Projects/Posting/Project.md'), 'utf8'), /- true/);
+  const steps = main.locator('.pj-checks input[type=checkbox]');
+  await steps.nth(1).waitFor();
+  const { promise: firstWrite, resolve: writing } = Promise.withResolvers();
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  let writes = 0;
+  await page.route('**/api/projects/p-posting', async route => {
+    if (route.request().method() === 'PATCH' && ++writes === 1) { writing(); await held; }
+    await route.continue();
+  });
+  try {
+    await steps.first().check();
+    await firstWrite;
+    await steps.nth(1).check();
+  } finally { release(); }
+  await page.waitForFunction(() => Helios.data.list('projects').find(p => p.id === 'p-posting').steps.every(([, done]) => done));
+  assert.equal((await readFile(join(vault, 'Helios/Projects/Posting/Project.md'), 'utf8')).match(/- true/g)?.length, 2);
+
+  await page.unroute('**/api/projects/p-posting');
+  await page.route('**/api/projects/p-posting', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Test save failed"}' }));
+  await steps.first().uncheck();
+  await page.getByText('Test save failed', { exact: true }).waitFor();
+  await page.evaluate(() => Helios.rerender());
+  assert.equal(await steps.first().isChecked(), true, 'a failed edit reverts after a rerender');
 
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);

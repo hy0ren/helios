@@ -7,7 +7,7 @@ export class BrainUnavailable extends Error {
   constructor() { super("The brain isn't running. Start it with `npm start` in the Helios folder."); }
 }
 export interface BrainEvent { event: string; data: Record<string, unknown> }
-export interface StreamOptions { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown; signal?: AbortSignal }
+export interface StreamOptions { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown; signal?: AbortSignal; onOpen?(): void }
 type SocketStats = { uid: number; mode: number; isSocket?: () => boolean };
 type Inspect = { lstat(path: string): Promise<SocketStats>; stat(path: string): Promise<SocketStats> };
 
@@ -47,8 +47,8 @@ export function createBrain(options: { socket?: string; timeoutMs?: number } = {
       req.end(body);
     });
   }
-  async function json(path: string, body?: unknown, method?: 'PATCH'): Promise<any> {
-    const res = await open(path, { body, method });
+  async function json(path: string, body?: unknown, method?: 'PATCH', signal?: AbortSignal): Promise<any> {
+    const res = await open(path, { body, method, signal });
     try {
       let text = '';
       res.setEncoding('utf8');
@@ -60,6 +60,7 @@ export function createBrain(options: { socket?: string; timeoutMs?: number } = {
     const res = await open(path, options_);
     try {
       if (!res.headers['content-type']?.startsWith('text/event-stream')) throw new Error('Expected Helios event stream');
+      options_.onOpen?.();
       res.setEncoding('utf8');
       let pending = '', event = 'message', data: string[] = [];
       const line = (value: string): BrainEvent | undefined => {
@@ -88,7 +89,7 @@ export function createBrain(options: { socket?: string; timeoutMs?: number } = {
       if (pending || data.length) throw new Error('Incomplete Helios stream event');
     } finally { res.destroy(); }
   }
-  return { get: (path: string) => json(path), post: (path: string, body: unknown) => json(path, body), patch: (path: string, body: unknown) => json(path, body, 'PATCH'), stream };
+  return { get: (path: string, signal?: AbortSignal) => json(path, undefined, undefined, signal), post: (path: string, body: unknown) => json(path, body), patch: (path: string, body: unknown) => json(path, body, 'PATCH'), stream };
 }
 
 export const brain = createBrain();

@@ -26,9 +26,10 @@ if (process.env.ELECTRON_USER_DATA) app.setPath('userData', process.env.ELECTRON
 const external = (u) => { if (!TEST) return shell.openExternal(u); const l = globalThis.__heliosExternal; l.push(u); if (l.length > 50) l.shift(); };
 const WAITING = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   '<!doctype html><meta charset=utf-8><title>Helios</title><body style="margin:0;height:100vh;display:grid;place-items:center;background:#0A0E13;color:#8A94A3;font:15px -apple-system,system-ui,sans-serif;-webkit-app-region:drag">Starting Helios…');
+const GEO = new Set(['geolocation', 'geolocation-approximate']);
 const ALLOWED = new Set(['clipboard-sanitized-write']); // UI only copies (navigator.clipboard.writeText); WebAuthn needs no grant
 
-let win, timer, companion;
+let win, companion;
 let refreshMenu = () => {};
 const owned = new Set();
 // Node's URL treats helios: as non-special (origin 'null'), so compare scheme and host instead of .origin.
@@ -68,21 +69,6 @@ function toBrain(req, timeoutMs) {
   }));
 }
 
-let loading = false; // single-flight: one probe/load/retry chain at a time
-async function load() {
-  if (loading || win.isDestroyed()) return;
-  loading = true; clearTimeout(timer);
-  try {
-    const r = await toBrain(new Request(BASE), 1500);
-    if (r.status >= 500) throw new Error(String(r.status));
-    await win.loadURL(BASE);
-  } catch {
-    if (win.isDestroyed()) return;
-    if (!win.webContents.getURL().startsWith('data:')) await win.loadURL(WAITING).catch(() => {});
-    timer = setTimeout(load, RETRY_MS);
-  } finally { loading = false; }
-}
-
 function showDock() {
   if (process.platform !== 'darwin' || !app.dock) return;
   app.setActivationPolicy('regular');
@@ -104,12 +90,27 @@ function createWindow() {
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   const managed = win;
+  let loading = false, timer;
+  async function load() {
+    if (loading || managed.isDestroyed()) return;
+    loading = true; clearTimeout(timer);
+    try {
+      const response = await toBrain(new Request(BASE), 1500);
+      await response.body?.cancel();
+      if (response.status >= 500) throw new Error(String(response.status));
+      if (!managed.isDestroyed()) await managed.loadURL(BASE);
+    } catch {
+      if (managed.isDestroyed()) return;
+      if (!managed.webContents.getURL().startsWith('data:')) await managed.loadURL(WAITING).catch(() => {});
+      if (!managed.isDestroyed()) timer = setTimeout(load, RETRY_MS);
+    } finally { loading = false; }
+  }
   owned.add(managed);
   managed.on('closed', () => owned.delete(managed));
-  win.on('show', showDock);
-  win.once('ready-to-show', () => win.show());
-  win.on('closed', () => clearTimeout(timer));
-  const wc = win.webContents;
+  managed.on('show', showDock);
+  managed.once('ready-to-show', () => managed.show());
+  managed.on('closed', () => clearTimeout(timer));
+  const wc = managed.webContents;
   wc.on('did-finish-load', () => refreshMenu());
   wc.on('did-start-loading', () => refreshMenu());
   managed.on('always-on-top-changed', () => refreshMenu());
@@ -124,7 +125,7 @@ function createWindow() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.on('second-instance', () => { if (app.isReady()) showMain(); });
   app.whenReady().then(() => {
     const restartActions = createRestartActions({ app, dialog,
       restartBrain: () => restartBrain({ socket: SOCKET, ownSocket }),
@@ -155,15 +156,16 @@ else {
     refreshMenu = installMenu({ Menu, getMain: () => win, showMain, getCompanion: () => companion, restartActions });
     // The all-workspace companion can transform the process into a menu-bar-only app.
     showDock();
-    // Only Helios's main-window and companion documents may use audio input.
-    const mic = (wc, url) => typeof url === 'string' && (
-      (win && !win.isDestroyed() && wc === win.webContents && url.split('#')[0] === BASE) ||
-      (companion && !companion.window.isDestroyed() && wc === companion.window.webContents && url === ORIGIN + '/__companion/index.html'));
+    // Only Helios's main-window and companion documents may use audio input; only the main window may read location (weather).
+    const main = (wc, url) => typeof url === 'string' && !!win && !win.isDestroyed() && wc === win.webContents && url.split('#')[0] === BASE;
+    const mic = (wc, url) => main(wc, url) || (typeof url === 'string' &&
+      companion && !companion.window.isDestroyed() && wc === companion.window.webContents && url === ORIGIN + '/__companion/index.html');
+    const geo = (perm, wc, d) => GEO.has(perm) && d.isMainFrame && main(wc, d.requestingUrl);
     session.defaultSession.setPermissionRequestHandler((wc, perm, cb, d) => cb(
-      (ALLOWED.has(perm) && isBrain(d.requestingUrl)) ||
+      (ALLOWED.has(perm) && isBrain(d.requestingUrl)) || geo(perm, wc, d) ||
       (perm === 'media' && d.isMainFrame && mic(wc, d.requestingUrl) && d.mediaTypes?.length === 1 && d.mediaTypes[0] === 'audio')));
     session.defaultSession.setPermissionCheckHandler((wc, perm, origin, d) =>
-      (ALLOWED.has(perm) && isBrain(origin)) || (perm === 'media' && d.mediaType === 'audio' && mic(wc, d.requestingUrl) && d.isMainFrame));
+      (ALLOWED.has(perm) && isBrain(origin)) || geo(perm, wc, d) || (perm === 'media' && d.mediaType === 'audio' && mic(wc, d.requestingUrl) && d.isMainFrame));
     app.on('activate', () => { if (!win || win.isDestroyed()) createWindow(); else win.show(); });
   });
   app.on('window-all-closed', () => app.quit());

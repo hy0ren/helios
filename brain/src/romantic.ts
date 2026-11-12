@@ -1,13 +1,12 @@
 import type { Vault } from './vault.ts';
 import { peopleNotes } from './people.ts';
+import { localDay } from './dates.ts';
 
 type Item = { id: string; title: string; kind: string; date?: string };
 
 const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 const count = (n: number, unit: string) => `${WORDS[n] ?? n} ${unit}${n === 1 ? '' : 's'}`;
-const two = (n: number) => String(n).padStart(2, '0');
-const localDate = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-const plusDays = (date: string, n: number) => { const [y, m, d] = date.split('-').map(Number); return localDate(new Date(y, m - 1, d + n)); };
+const plusDays = (date: string, n: number) => { const [y, m, d] = date.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)); };
 
 // `since` is 'YYYY-MM'; whole months elapsed from its first day to `today` ('YYYY-MM-DD').
 export function together(since: string, today: string): string {
@@ -41,4 +40,4 @@ export async function romanticView(vault: Vault, today: string, personId?: strin
   };
 }
 
-export const createRomantic = (vault: Vault, now = Date.now) => ({ view: (personId?: string) => romanticView(vault, localDate(new Date(now())), personId) });
+export const createRomantic = (vault: Vault, now = Date.now) => ({ view: (personId?: string) => romanticView(vault, localDay(new Date(now())), personId) });

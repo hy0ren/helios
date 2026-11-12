@@ -3,7 +3,7 @@
 .sec-markets .mkt-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap);align-items:start}
 .sec-markets .mkt-full{grid-column:1/-1}
 
-.sec-markets .mr{display:grid;grid-template-columns:minmax(0,1fr) 56px minmax(84px,auto) 62px;align-items:center;gap:10px;min-height:32px;padding:4px 0;border-top:1px solid var(--line)}
+.sec-markets .mr{display:grid;grid-template-columns:minmax(0,1fr) 56px 88px 62px;align-items:center;gap:10px;min-height:32px;padding:4px 0;border-top:1px solid var(--line)}
 .sec-markets .mfd-head+.mr,.sec-markets .mkt-two>.mr:nth-child(-n+2){border-top:0}
 .sec-markets .mr-n{min-width:0;color:var(--ink-2)}
 .sec-markets .mr b{font:500 var(--t-md)/1.2 var(--num);color:var(--ink);text-align:right;white-space:nowrap}
@@ -20,7 +20,7 @@
 .sec-markets .mkt-live-st{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap}
 .sec-markets .mkt-live-st .dot{background:var(--go)}
 .sec-markets .mkt-live-st .dot.off{background:var(--ink-3)}
-.sec-markets .mkt-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.sec-markets .mkt-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
 .sec-markets .mk-chart{position:relative;height:260px;padding-right:var(--mk-axis);touch-action:pan-y}
 .sec-markets .mk-plot{position:relative;height:100%}
 .sec-markets .mk-plot svg{display:block;width:100%;height:100%}
@@ -41,6 +41,21 @@
 
 /* Section pages: the columns fall to one when a row couldn't hold its name and sparkline */
 .sec-markets .mb-board{columns:var(--n) 360px;column-gap:var(--gap)}
+.sec-markets .mr-x,.sec-markets .mr-h{display:none}
+.sec-markets .mr-x{text-align:right}
+.sec-markets .mr-h{font-size:var(--t-xs);line-height:1.2;color:var(--ink-3);text-align:right;padding:0 0 2px}
+
+/* The overview's eight tables flow into two columns, so a short panel never leaves a hole beside a tall one */
+.sec-markets .mkt-tables{columns:2;column-gap:var(--gap)}
+.sec-markets .mkt-tables>.mfd{break-inside:avoid;margin-bottom:var(--gap)}
+.sec-markets .mkt-curve{margin:2px 0 8px}
+.sec-markets .mkt-curve svg{display:block;width:100%;height:auto}
+.sec-markets .mkt-curve polyline{fill:none;stroke:var(--ink-2);stroke-width:1.4;stroke-linejoin:round}
+.sec-markets .mkt-curve circle{fill:var(--ink);stroke:var(--display);stroke-width:1.5}
+.sec-markets .mkt-curve-x{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));text-align:center;font-size:var(--t-xs);color:var(--ink-3)}
+.sec-markets .mkt-curve-x b{display:block;font:500 var(--t-sm)/1.4 var(--num);color:var(--ink)}
+.sec-markets .mkt-curve p{margin:6px 0 0;color:var(--ink-2)}
+.sec-markets .mkt-controls+.chips{margin-bottom:12px}
 .sec-markets .mb-board>.mfd{break-inside:avoid;margin-bottom:var(--gap)}
 .sec-markets .mb-board+.mfd{margin-top:var(--gap)}
 .sec-markets a.mr,.sec-command.view-overview a.mk{position:relative;isolation:isolate;color:inherit;text-decoration:none}
@@ -91,13 +106,25 @@
 .sec-markets .mkt-keys-go{grid-column:1/-1;display:flex;align-items:center;gap:12px}
 .sec-markets .mkt-err{font-size:var(--t-sm);color:var(--ink-2)}
 
+/* with room for them, the boards add 1 and 3 month change and a header; each column then needs about 540px */
+@container main (min-width:701px){
+  .sec-markets .mb-board{columns:var(--n) 540px}
+  .sec-markets .mb-board .mr{grid-template-columns:minmax(0,1fr) 56px 64px 64px 88px 62px}
+  .sec-markets .mb-board .mr-h{display:grid;grid-template-columns:minmax(0,1fr) 56px 64px 64px 88px 62px;gap:10px}
+  .sec-markets .mr-x{display:block}
+}
+@container main (max-width:1150px){
+  .sec-markets .mb-board .mkt-two{grid-template-columns:minmax(0,1fr)}
+  .sec-markets .mb-board .mkt-two>.mr-h:nth-child(2){display:none}
+  .sec-markets .mb-board .mkt-two>.mr:nth-child(2){border-top:1px solid var(--line)}
+}
 @container main (max-width:1180px){
   .sec-markets .mkt-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 /* beside the chat panel a two-column row can't hold a name and a sparkline */
 @container main (min-width:601px) and (max-width:800px){
   .sec-markets .mkt-grid .mr .spark{display:none}
-  .sec-markets .mkt-grid .mr{grid-template-columns:minmax(0,1fr) minmax(84px,auto) 62px}
+  .sec-markets .mkt-grid .mr{grid-template-columns:minmax(0,1fr) 88px 62px}
   .sec-markets .mb-pulses{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container main (max-width:600px){
@@ -109,14 +136,15 @@
   .sec-markets .mk-ranges>button{flex:1 1 auto;justify-content:center;padding:0 4px;white-space:nowrap}
   .sec-markets .mkt-grid,.sec-markets .mkt-two,.sec-markets .mkt-keys{grid-template-columns:minmax(0,1fr)}
   .sec-markets .mkt-two>.mr:nth-child(2){border-top:1px solid var(--line)}
-  .sec-markets .mr{grid-template-columns:minmax(0,1fr) 44px minmax(74px,auto) 56px;gap:8px}
+  .sec-markets .mr{grid-template-columns:minmax(0,1fr) 44px 84px 56px;gap:8px}
   .sec-markets .mr .spark{width:44px}
   .sec-markets .mb-pulses{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container main (max-width:800px){
-  .sec-markets .mb-board .mkt-two,.sec-markets .mb-board+.mfd .mkt-two{grid-template-columns:minmax(0,1fr)}
-  .sec-markets .mb-board .mkt-two>.mr:nth-child(2),.sec-markets .mb-board+.mfd .mkt-two>.mr:nth-child(2){border-top:1px solid var(--line)}
+  .sec-markets .mb-board+.mfd .mkt-two{grid-template-columns:minmax(0,1fr)}
+  .sec-markets .mb-board+.mfd .mkt-two>.mr:nth-child(2){border-top:1px solid var(--line)}
 }
+@container main (max-width:640px){.sec-markets .mkt-tables{columns:1}}
 @container main (max-width:520px){
   .sec-markets .mb-pulses{grid-template-columns:minmax(0,1fr)}
   .sec-markets .mb-cons thead{display:none}

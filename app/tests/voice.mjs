@@ -3,9 +3,10 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 const source = await readFile(new URL('../shell/41-voice.js', import.meta.url), 'utf8');
 let resolveMic, stopped = 0;
+let resume = () => {};
 const H = { holdCtrl() {}, auth: { headers: () => ({}) }, orb: { listen() {}, stop() {}, envelope() {} }, emit() {} };
 const document = { addEventListener() {}, querySelectorAll: () => [], querySelector: () => null };
-const scope = { Helios: H, document, window: {}, navigator: { mediaDevices: { getUserMedia: () => new Promise(r => { resolveMic = r; }) } }, AudioContext: class { resume() {} }, MediaRecorder: class {}, setTimeout, clearTimeout, setInterval, clearInterval, AbortController, URLSearchParams, Blob, console };
+const scope = { Helios: H, document, window: {}, navigator: { mediaDevices: { getUserMedia: () => new Promise(r => { resolveMic = r; }) } }, AudioContext: class { resume() { return resume(); } }, MediaRecorder: class {}, setTimeout, clearTimeout, setInterval, clearInterval, AbortController, URLSearchParams, Blob, console };
 vm.runInNewContext(source, scope);
 const pending = H.voice.start();
 await Promise.resolve();
@@ -17,6 +18,17 @@ assert.equal(H.voice.state, 'standing-by');
 scope.navigator.mediaDevices.getUserMedia = async () => { throw new Error('denied'); };
 await H.voice.start();
 assert.equal(H.voice.state, 'blocked');
+let resumeContext, requested = 0;
+resume = () => new Promise(r => { resumeContext = r; });
+scope.navigator.mediaDevices.getUserMedia = async () => { requested++; throw new Error('unexpected permission request'); };
+const starting = H.voice.start();
+H.voice.stop();
+resumeContext();
+await starting;
+assert.equal(requested, 0, 'cancelled audio startup does not request microphone permission');
+resume = async () => { throw new Error('Playback unavailable'); };
+await H.voice.read('Briefings/Daily/today.md');
+assert.equal(H.voice.state, 'blocked', 'audio setup failures end a read aloud');
 console.log('voice lifecycle OK');
 // Run the assembled UI with browser media APIs replaced, never granting real permissions.
 const { spawnSync } = await import('node:child_process');
@@ -106,6 +118,15 @@ try {
     await mock.keyboard.down('Control'); await mock.waitForTimeout(400); await mock.keyboard.up('Control');
     assert.equal(await mock.evaluate(() => window.__mics), 0, 'sample mode never grabs the mic');
     assert.equal(await mock.evaluate(() => Helios.voice.state), 'standing-by');
+    const lateHold = await mock.evaluate(async () => {
+      let starts = 0;
+      const off = Helios.holdCtrl(() => true, () => { starts++; }, () => {});
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', code: 'ControlLeft' }));
+      off();
+      await new Promise(r => setTimeout(r, 250));
+      return starts;
+    });
+    assert.equal(lateHold, 0, 'disposing a view cancels its scheduled hold');
     assert.deepEqual(errors, [], 'sample mode mic and Ctrl run without page errors');
     await mock.close();
     console.log('voice sample mode scripted exchange OK');
@@ -145,6 +166,16 @@ try {
   assert.equal(await page.evaluate(() => Helios.voice.state), 'listening');
   await page.evaluate(() => Helios.voice.stop());
   assert.equal(await page.evaluate(() => Helios.voice.state), 'standing-by');
+  // Releasing Ctrl after the recording limit must leave the submitted turn alone.
+  await page.evaluate(() => { window.__level = 0; });
+  await page.keyboard.down('Control');
+  await page.waitForFunction(() => Helios.voice.state === 'listening');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => Helios.voice.finish());
+  await page.waitForFunction(() => Helios.voice.state === 'speaking');
+  await page.keyboard.up('Control');
+  assert.equal(await page.evaluate(() => Helios.voice.state), 'speaking');
+  await page.evaluate(() => Helios.voice.stop());
   // Force local applies to spoken turns exactly as to typed ones.
   await page.evaluate(() => { Helios.panel.open(); document.querySelector('#hp-force-local').click(); });
   await page.keyboard.down('Control'); await page.waitForFunction(() => Helios.voice.state === 'listening'); await page.waitForTimeout(300); await page.keyboard.up('Control');
@@ -168,14 +199,22 @@ try {
     window.__voiceSend('meta', { chatId: 'voice-original' });
     window.__voiceSend('text', { t: 'Spoken reply' });
     window.__voiceSend('done', {});
-    window.__voiceDone(); window.__streamVoice = false;
+    window.__voiceSend('text', { t: 'Unexpected late reply' });
   });
   await page.waitForFunction(() => Helios.voice.state === 'standing-by');
   assert.doesNotMatch(await page.locator('#hp-thread').textContent(), /Spoken prompt|Spoken reply/);
   assert.equal(await page.evaluate(() => Helios.panel.selection().chatId), undefined);
   await page.evaluate(id => Helios.panel.tabs.select(id), sourceTab);
   assert.match(await page.locator('#hp-thread').textContent(), /Spoken prompt.*Spoken reply/s);
+  assert.doesNotMatch(await page.locator('#hp-thread').textContent(), /Unexpected late reply/);
   assert.equal(await page.evaluate(() => Helios.panel.selection().chatId), 'voice-original');
+  await page.evaluate(() => { window.__voiceSend = null; });
+  await page.locator('#hp-mic').click();
+  await page.locator('#hp-mic').click();
+  await page.waitForFunction(() => window.__voiceSend);
+  await page.evaluate(() => { window.__voiceDone(); window.__streamVoice = false; });
+  await page.waitForFunction(() => Helios.voice.state === 'blocked');
+  assert.match(await page.locator('.ov-cap').textContent(), /interrupted/i);
   await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new Error('denied'); }; });
   await page.locator('.ov-mic').click();
   await page.waitForFunction(() => Helios.voice.state === 'blocked');
@@ -207,12 +246,24 @@ try {
   assert.equal(saved.searchParams.get('chatId'), id);
   assert.equal(saved.searchParams.get('forceLocal'), 'true', 'saved-chat microphone respects its own Force local toggle');
   assert.match(await surfaces.locator('.cx-new').textContent(), /hello Helios.*Hello Daniel/s);
+  await surfaces.evaluate(() => {
+    const [chat] = Helios.data.list('chats');
+    Helios.data.replace('chats', [{ ...chat, messages: [
+      { role: 'user', text: 'hello Helios' },
+      { role: 'assistant', text: 'Hello Daniel', target: 'local-general' },
+      { role: 'user', text: 'Follow-up from another client' }
+    ] }]);
+  });
+  assert.equal(await surfaces.locator('.cx-log').getByText('Hello Daniel', { exact: true }).count(), 1);
+  await surfaces.locator('.cx-log').getByText('Follow-up from another client').waitFor({ timeout: 3000 });
+  assert.equal(await surfaces.locator('.cx-new').textContent(), '', 'persisted turns no longer cover the saved transcript');
   await surfaces.evaluate(() => Helios.navigate('briefing', 'today'));
   const micsBeforeRead = await surfaces.evaluate(() => window.__mics);
   await surfaces.getByRole('button', { name: 'Read it to me' }).click();
   await surfaces.waitForFunction(() => Helios.voice.state === 'speaking');
   assert.deepEqual(await surfaces.evaluate(() => window.__readRequest), { noteId: briefing });
   assert.equal(await surfaces.evaluate(() => window.__mics), micsBeforeRead, 'reading a briefing never starts the mic');
+  await surfaces.evaluate(() => Helios.rerender());
   await surfaces.getByRole('button', { name: 'Stop reading' }).click();
   assert.equal(await surfaces.evaluate(() => Helios.voice.state), 'standing-by');
   await surfaces.getByRole('button', { name: 'Read it to me' }).waitFor();

@@ -19,7 +19,8 @@
     const text = () => input.value.trim();
     const show = on => { list.hidden = !on; input.setAttribute('aria-expanded', String(on)); if (!on) { active = -1; input.removeAttribute('aria-activedescendant'); } };
     const note = msg => { list.innerHTML = `<div class="mk-note" role="option" aria-disabled="true">${esc(msg)}</div>`; show(true); };
-    const open = r => { clearTimeout(timer); seq++; pending = enter = false; show(false); mk.go(r.symbol); };
+    const cancel = () => { clearTimeout(timer); timer = 0; seq++; pending = enter = false; };
+    const open = r => { cancel(); show(false); mk.go(r.symbol); };
     const mark = () => {
       list.querySelectorAll('[role="option"]').forEach((o, i) => o.setAttribute('aria-selected', String(i === active)));
       if (active < 0) return input.removeAttribute('aria-activedescendant');
@@ -30,8 +31,11 @@
       active = -1; show(true); mark();
     };
     async function run() {
+      timer = 0;
+      if (!input.isConnected) return;
       const q = text(), mine = ++seq;
-      if (!items.length) note('Searching…');
+      pending = true;
+      note('Searching…');
       let found = null;
       try { found = await lookup(q); } catch { /* said below */ }
       if (mine !== seq || !input.isConnected) return;   /* a newer search owns the list now */
@@ -45,8 +49,8 @@
     const now = () => { clearTimeout(timer); run(); };
 
     input.addEventListener('input', () => {
-      held = input.value; clearTimeout(timer); seq++; enter = false; active = -1; mark();
-      if (!text()) { pending = false; items = []; list.innerHTML = ''; show(false); return; }
+      held = input.value; cancel(); items = []; list.innerHTML = ''; show(false);
+      if (!text()) return;
       pending = true; timer = setTimeout(run, 200);
     });
     input.addEventListener('click', () => { if (items.length && text() && !pending) show(true); });
@@ -61,13 +65,11 @@
         e.preventDefault();
         if (!list.hidden && active >= 0) open(items[active]);
         else if (items[0] && !pending) open(items[0]);
-        else if (text()) { enter = true; now(); }
+        else if (text()) { enter = true; if (timer || !pending) now(); }
       } else if (e.key === 'Escape') {
         e.preventDefault();
         if (!list.hidden) e.stopPropagation();
-        clearTimeout(timer);
-        if (pending) { seq++; pending = false; items = []; }
-        enter = false; show(false);
+        cancel(); show(false);
       }
     });
     list.addEventListener('mousedown', e => e.preventDefault());   /* keeps the input focused while a result is clicked */
@@ -75,6 +77,6 @@
       const o = e.target.closest('[data-i]'); if (!o) return;
       e.preventDefault(); open(items[Number(o.dataset.i)]);
     });
-    box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget)) show(false); });
+    box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget)) { cancel(); show(false); } });
   };
 })();

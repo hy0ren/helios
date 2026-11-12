@@ -2,6 +2,7 @@ import { appendFile, readFile, mkdir, readdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Vault } from './vault.ts';
+import { localDay } from './dates.ts';
 
 export type Action = 'read'|'draft'|'local.write'|'send'|'calendar.write'|'install'|'purchase'|'money.move'|'delete'|'publish';
 
@@ -19,9 +20,6 @@ export interface HeliosEvent {
   proj?: string; needs?: 'claude'|'codex'; prog?: string; // agent jobs: project, required target, progress line
   approvalId?: string; // approval: the request it belongs to (detail stays the action detail)
 }
-
-const p2 = (n: number) => String(n).padStart(2, '0');
-const localDay = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 
 export class EventLog {
   #vault: Vault;

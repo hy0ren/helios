@@ -27,7 +27,7 @@ async function setup() {
   const hub = createHub({ adapters, master, log, approvals, policy: createPolicy(log), secretExec: '/opt/helios/helios-secret-exec' });
   await importAll(adapters, master);
   const cursorFile = join(home, '.cursor/mcp.json');
-  return { home, master, hub, approvals, events, cursorFile };
+  return { home, master, hub, approvals, events, cursorFile, adapters };
 }
 const until = async (fn: () => Promise<boolean> | boolean) => { for (let i = 0; i < 200 && !(await fn()); i++) await new Promise(r => setTimeout(r, 10)); assert.ok(await fn(), 'timed out'); };
 
@@ -71,6 +71,39 @@ test('a denied apply writes nothing; out-of-date keys are refused', async () => 
   await new Promise(r => setTimeout(r, 50));
   assert.equal(await readFile(f.cursorFile, 'utf8'), before);
   await assert.rejects(f.hub.apply(['cursor:not-a-thing']), /out of date/);
+});
+
+test('an overlapping decision leaves a second tool sync visible as pending', async () => {
+  const f = await setup();
+  const first = await f.hub.apply(['cursor:linear']);
+  const second = await f.hub.apply(['cursor:linear']);
+  await f.approvals.decide(first.approvalId, { decision: 'deny' });
+  assert.equal((await f.hub.records()).find(r => r.id === 'mcp:linear')!.st[2], 'wait');
+  await f.approvals.decide(second.approvalId, { decision: 'deny' });
+  assert.equal((await f.hub.records()).find(r => r.id === 'mcp:linear')!.st[2], 'miss');
+});
+
+test('concurrent tool sync decisions keep both ownership records', async () => {
+  const f = await setup();
+  const cursor = f.adapters.find(a => a.id === 'cursor')!, write = cursor.write;
+  const { promise: entered, resolve: enteredWrite } = Promise.withResolvers<void>();
+  const { promise: blocked, resolve: release } = Promise.withResolvers<void>();
+  cursor.write = async (state, only) => { enteredWrite(); await blocked; await write(state, only); };
+  const first = await f.hub.apply(['cursor:linear']);
+  const second = await f.hub.apply(['claude:linear']);
+  try {
+    await f.approvals.decide(first.approvalId, { decision: 'approve' });
+    await entered;
+    await f.approvals.decide(second.approvalId, { decision: 'approve' });
+    // Give an unqueued second apply time to read and publish the old ownership snapshot.
+    await Promise.race([
+      new Promise<void>(r => setTimeout(r, 100)),
+      until(async () => (await f.master.created()).claude?.includes('linear')).catch(() => {}),
+    ]);
+  } finally { release(); }
+  await until(() => f.events.filter(e => e.type === 'action' && e.agent === 'sync' && e.outcome === 'done').length === 2);
+  const created = await f.master.created();
+  assert.deepEqual({ cursor: created.cursor, claude: created.claude }, { cursor: ['linear'], claude: ['linear'] });
 });
 
 test('servers that use secrets sync through helios-secret-exec, never with the value', async () => {

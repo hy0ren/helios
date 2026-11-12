@@ -74,8 +74,9 @@ plutil -lint "$T/ts/com.helios.brain.plist" >/dev/null || fail "plutil tailnet p
 V=$T/vault/Helios; mkdir -p "$V/People" "$V/Briefings/Daily" "$V/Briefings/Weekly" "$V/Chats" "$V/System/Harness"
 printf -- '---\nid: chat-1111\ntype: chat\nsensitivity: local\n---\n' > "$V/Chats/private.md"
 printf -- '---\nid: chat-2222\ntype: chat\nsensitivity: cloud\n---\n' > "$V/Chats/public.md"
+printf -- '---\ntype: chat\nsensitivity: local\n---\n' > "$V/Chats/zz-no-id.md"
 dout=$(HELIOS_VAULT="$T/vault" bash backup.sh --dry-run)
-for want in "$V/People" "$V/Briefings/Daily" "$V/.trash" "$V/Chats/private.md" "$V/System/Harness/chat-1111.jsonl"; do
+for want in "$V/People" "$V/Briefings/Daily" "$V/.trash" "$V/Chats/private.md" "$V/System/Harness/chat-1111.jsonl" "$V/Chats/zz-no-id.md"; do
   grep -qF "#   $want" <<<"$dout" || fail "off-site exclude missing: $want"
 done
 ! grep -qF "public.md" <<<"$dout" || fail "cloud chat must still be backed up"

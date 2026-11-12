@@ -37,14 +37,23 @@ export async function syncNote(vault: Vault, index: Index, rel: string) {
 
 export function watchVault(vault: Vault, index: Index, delayMs = 300, watchFn: typeof watch = watch, ready: Promise<unknown> = Promise.resolve()): { close(): void } {
   const timers = new Map<string, NodeJS.Timeout>();
+  let closed = false;
 
   const w = watchFn(vault.root, { recursive: true }, (_ev, name) => {
     const rel = name?.toString();
-    if (!rel || !rel.toLowerCase().endsWith('.md') || rel.startsWith(TRASH + sep)) return;
+    if (closed || !rel || !rel.toLowerCase().endsWith('.md') || rel.startsWith(TRASH + sep)) return;
     clearTimeout(timers.get(rel));
-    timers.set(rel, setTimeout(() => { timers.delete(rel); void ready.then(() => syncNote(vault, index, rel), () => syncNote(vault, index, rel)); }, delayMs));
+    timers.set(rel, setTimeout(() => {
+      timers.delete(rel);
+      const sync = () => { if (!closed) return syncNote(vault, index, rel); };
+      void ready.then(sync, sync);
+    }, delayMs));
   });
-  const close = () => { w.close(); timers.forEach(clearTimeout); };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    w.close(); timers.forEach(clearTimeout); timers.clear();
+  };
   // EMFILE/ENOSPC/root removed: log and stop watching; the index stays valid and a restart rebuilds it.
   w.on('error', (e) => { console.error('helios: vault watcher stopped', e); close(); });
   return { close };

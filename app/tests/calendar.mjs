@@ -77,6 +77,28 @@ try {
   assert.equal(await page.locator('.cal-agenda').isVisible(), true, 'agenda shows at narrow width');
   const over = await page.evaluate(() => { const m = document.querySelector('#main-scroll'); return m.scrollWidth - m.clientWidth; });
   assert.ok(over <= 1, `no horizontal overflow in the canvas (${over}px)`);
+
+  // Live writes can overlap. Finishing one must leave the other visible as syncing.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForFunction(() => /Synced/.test(document.querySelector('[data-cal-sync]').textContent));
+  await page.evaluate(() => {
+    Helios.live = true;
+    window.calendarWrites = {};
+    Helios.call = (method, path, data) => new Promise((resolve, reject) => { window.calendarWrites[data.title] = { resolve, reject }; });
+  });
+  for (const title of ['First live save', 'Second live save']) {
+    await page.locator('[data-c="new"]').click();
+    await dlg.locator('[name="title"]').fill(title);
+    await dlg.locator('button[type="submit"]').click();
+    await dlg.waitFor({ state: 'detached' });
+  }
+  assert.match(await sync.textContent(), /Syncing/);
+  await page.evaluate(() => window.calendarWrites['First live save'].resolve());
+  await page.getByText('Added First live save to Google Calendar.', { exact: true }).waitFor();
+  assert.match(await sync.textContent(), /Syncing/);
+  await page.evaluate(() => window.calendarWrites['Second live save'].reject(new Error('Calendar unavailable')));
+  await page.getByText('Changes couldn’t sync with Google Calendar.', { exact: true }).waitFor();
+
   assert.deepEqual(errors, []);
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   console.log('calendar: all checks passed');

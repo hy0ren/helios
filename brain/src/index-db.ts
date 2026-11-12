@@ -5,11 +5,8 @@ import { TRASH, type Vault, type Note } from './vault.ts';
 import type { EventLog, HeliosEvent } from './log.ts';
 import { COLLECTIONS } from './collections.ts';
 import { isAgentJob, foldJob, foldJobs } from './jobs/store.ts';
+import { localDay, localClock, localMidnight } from './dates.ts';
 
-const p2 = (n: number) => String(n).padStart(2, '0');
-const localDay = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-const clock = (d: Date) => `${d.getHours() % 12 || 12}:${p2(d.getMinutes())} ${d.getHours() >= 12 ? 'PM' : 'AM'}`;
-const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const OUTCOMES = ['run', 'done', 'fail', 'need', 'cancel', 'pause'];
 const pick = <T>(v: unknown, ok: readonly T[], dflt: T): T => (ok.includes(v as T) ? (v as T) : dflt);
@@ -23,12 +20,12 @@ export function eventToRecord(e: HeliosEvent, now = new Date()): [string, Record
   if (e === null || typeof e !== 'object' || typeof e.id !== 'string' || !e.id) return null;
   const at = new Date(e.at);
   if (Number.isNaN(at.getTime())) return null;
-  const ago = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  const ago = Math.round((localMidnight(now) - localMidnight(at)) / 86_400_000);
   const base = { createdAt: at.toISOString(), updatedAt: at.toISOString(), provenance: { kind: 'vault', ref: `System/Log/${localDay(at)}.jsonl#${e.id}` } };
   if (e.type === 'run' && !isAgentJob(e)) {
     const link = pair(e.link);
     return ['runs', {
-      key: e.id, id: str(e.agent, 'helios'), d: -ago, t: clock(at), tool: str(e.tool, 'gen'), out: pick(e.outcome, OUTCOMES, 'done'),
+      key: e.id, id: str(e.agent, 'helios'), d: -ago, t: localClock(at), tool: str(e.tool, 'gen'), out: pick(e.outcome, OUTCOMES, 'done'),
       x: str(e.title, '') || str(e.detail, ''), steps: arr(e.steps), touched: arr(e.touched),
       go: link && /^[a-z0-9-]+$/.test(link[0]) ? ['Open', `#/${link[0]}/${encodeURIComponent(link[1])}`] : ['Open activity log', '#/command/log'],
       ...base,
@@ -37,7 +34,7 @@ export function eventToRecord(e: HeliosEvent, now = new Date()): [string, Record
   if (e.type === 'notify') {
     const link = pair(e.link);
     return ['notifications', {
-      id: e.id, day: ago === 0 ? 'Today' : WEEKDAY[at.getDay()], time: clock(at),
+      id: e.id, day: ago === 0 ? 'Today' : WEEKDAY[at.getDay()], time: localClock(at),
       tone: pick(e.tone, ['need', 'done', 'warn', 'info'], 'info'), source: pick(e.source, ['agent', 'job', 'connector', 'system'], 'system'),
       by: str(e.by, 'Helios'), title: str(e.title, ''), ...(typeof e.detail === 'string' ? { detail: e.detail } : {}), ...(link ? { link } : {}),
       read: false, ...base,
@@ -50,6 +47,7 @@ export function eventToRecord(e: HeliosEvent, now = new Date()): [string, Record
 export class Index {
   #db: DatabaseSync;
   #listeners: ((type: string) => void)[] = [];
+  #heldEvents: HeliosEvent[] | undefined;
   #emit(type: string): void { for (const fn of this.#listeners) { try { fn(type); } catch { /* listener errors never fail the index */ } } }
   constructor(file: string) {
     this.#db = new DatabaseSync(file);
@@ -68,6 +66,7 @@ export class Index {
 
   /** Runtime log listener (main.ts): notify/run upsert, notify.read marks read. Sync; never throws. */
   apply(e: HeliosEvent): void {
+    if (this.#heldEvents) { this.#heldEvents.push(e); return; }
     try {
       if (e?.type === 'notify.read') {
         const get = this.#db.prepare("SELECT json FROM records WHERE type='notifications' AND id=?");
@@ -140,6 +139,21 @@ export class Index {
   }
 
   async rebuild(vault: Vault, log: EventLog, days = 30): Promise<{ records: number; skipped: string[] }> {
+    if (this.#heldEvents) throw new Error('Index rebuild already running');
+    const held: HeliosEvent[] = [];
+    this.#heldEvents = held;
+    let included: Set<string> | undefined;
+    try {
+      const { records, skipped, eventIds } = await this.#rebuild(vault, log, days);
+      included = eventIds;
+      return { records, skipped };
+    } finally {
+      this.#heldEvents = undefined;
+      for (const event of held) if (!included?.has(event?.id)) this.apply(event);
+    }
+  }
+
+  async #rebuild(vault: Vault, log: EventLog, days: number) {
     const skipped: string[] = [];
     const rows: [string, { id?: unknown; key?: unknown; updatedAt?: unknown }][] = [];
     for (const [type, col] of Object.entries(COLLECTIONS)) {
@@ -212,6 +226,6 @@ export class Index {
       this.#db.exec('COMMIT');
     } catch (e) { this.#db.exec('ROLLBACK'); throw e; }
     Object.keys(COLLECTIONS).forEach((t) => this.#emit(t));
-    return { records: rows.length, skipped };
+    return { records: rows.length, skipped, eventIds: new Set(ok.map(event => event.id)) };
   }
 }

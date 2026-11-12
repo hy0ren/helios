@@ -1,5 +1,5 @@
-/* Briefings: Weather. One board of cities on a shared temperature scale, the full forecast for the picked city beside it,
-   and the small readout beside the Overview clock. */
+/* Briefings: Weather. The forecast where Daniel is (his home city when location is off) leads, then one board of cities on a
+   shared temperature scale, and the small readout beside the Overview clock. */
 (function () {
   'use strict';
   const H = window.Helios;
@@ -45,20 +45,21 @@
   const summary = (c) => `${c.city}\n${c.desc}, ${c.temp}°, feels like ${c.feels}°. Next 24 hours ${c.low}° to ${c.high}°. Humidity ${c.humidity}%, wind ${c.wind} mph.`;
 
   /* ---------- the board ---------- */
+  const place = (c) => `${c.city},${c.country}`;   /* London GB and London, Ontario are different rows */
   const ordered = (list) => [...list].sort((a, b) => b.home - a.home || b.tz - a.tz || a.city.localeCompare(b.city));   /* home, then the day moving west */
   const shortDay = (date) => new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
   const ahead = (c) => c.days.slice(1, 5).map(d => `<span class="wx-mini">${glyph(d.icon)}<span><small>${shortDay(d.date)}</small><b class="num">${d.high}°</b></span></span>`).join('');
-  function board(list, open) {
+  function board(list, open, head) {
     const min = Math.min(...list.map(c => c.low)), max = Math.max(...list.map(c => c.high));
-    const rows = list.map(c => `<button type="button" class="wx-row" data-wx-city="${esc(c.city)}" aria-expanded="${c.city === open}"${h.ai(summary(c), 'metric')}>` +
+    const rows = list.map(c => `<button type="button" class="wx-row" data-wx-city="${esc(place(c))}" aria-expanded="${place(c) === open}"${h.ai(summary(c), 'metric')}>` +
       `<span class="wx-where"><b>${esc(c.city)}${c.home ? '<small>Home</small>' : ''}</b><span class="num wx-meta">${liveClock(c.tz)}, <span class="wx-desc">${esc(c.desc)}</span></span></span>` +
       glyph(c.icon) + `<b class="num wx-now">${c.temp}°</b>` +
       `<span class="num wx-lo">${c.low}°</span>${track(c.low, c.high, min, max, c.temp)}<span class="num wx-hi">${c.high}°</span>` +
-      `<span class="wx-ahead">${ahead(c)}</span></button>${c.city === open ? detail(c) : ''}`).join('');
-    return h.panel('Cities', `Next 24 hours, ${min}° to ${max}°`, `<div class="wx-rows">${rows}</div>`, { status: 'none', cls: 'wx-board' });
+      `<span class="wx-ahead">${ahead(c)}</span></button>${place(c) === open ? forecast(c, 'wx-open') : ''}`).join('');
+    return h.panel('Cities', `Next 24 hours, ${min}° to ${max}°`, `<div class="wx-rows">${rows}</div>`, { status: 'none', cls: 'wx-board', head });
   }
 
-  /* ---------- the picked city ---------- */
+  /* ---------- one city's forecast: the lead display and a board row's opened detail share it ---------- */
   function hours(c) {
     const n = c.hours.length, temps = c.hours.map(x => x.temp), min = Math.min(...temps), span = Math.max(Math.max(...temps) - min, 1);
     const x = (i) => (i + .5) / n * 100, y = (t) => 88 - (t - min) / span * 58;
@@ -76,99 +77,409 @@
         `<span class="num wx-lo">${d.low}°</span>${track(d.low, d.high, min, max)}<span class="num wx-hi">${d.high}°</span></div>`;
     }).join('');
   }
-  function detail(c) {
+  function forecast(c, cls) {
     const facts = [['Humidity', c.humidity + '%'], ['Wind', c.wind + ' mph'], ['Pressure', c.pressure + ' hPa'], ['Visibility', c.visibility === null ? '—' : c.visibility + ' mi'], ['Sunrise', clock(at(c.sunrise, c.tz))], ['Sunset', clock(at(c.sunset, c.tz))]];
-    return `<div class="wx-open"><div>` +
-      `<div class="wx-hero">${glyph(c.icon)}<b class="num">${c.temp}°</b><div><div class="wx-sky">${esc(c.desc)}</div><div class="wx-feels">Feels like <span class="num">${c.feels}°</span></div></div></div>` +
+    return `<div class="wx-fore ${cls}"><div>` +
+      `<div class="wx-hero">${glyph(c.icon)}<b class="num">${c.temp}°</b><div><div class="wx-sky">${esc(c.desc)}</div>` +
+      `<div class="wx-feels">Feels like <span class="num">${c.feels}°</span>, low <span class="num">${c.low}°</span>, high <span class="num">${c.high}°</span></div></div></div>` +
       `<h4 class="wx-sub">Next 24 hours</h4>${hours(c)}</div>` +
       `<div><h4 class="wx-sub">Next ${c.days.length} days</h4><div class="wx-week">${week(c)}</div></div>` +
       `<div class="wx-facts">${facts.map(([l, v]) => `<div><span>${l}</span><b class="num">${v}</b></div>`).join('')}</div></div>`;
   }
+  const marker = (c, cls) => H.icon(c.here ? 'location' : 'home', cls);
+  const lead = (c) => h.panel(`${marker(c, 's16 wx-pin')}${esc(c.city)}`, c.here ? 'Where you are' : 'Home city', forecast(c, 'wx-lead-body'),
+    { status: 'none', cls: 'wx-lead', ai: summary(c), kind: 'metric' });
+  function outlook(c) {
+    const wet = c.hours.reduce((a, p) => (p.pop > a.pop ? p : a));
+    if (wet.pop < 30) return `Dry in ${esc(c.city)} for the next 24 hours.`;
+    return `${String(wet.icon).startsWith('13') ? 'Snow' : 'Rain'} ${wet.pop >= 60 ? 'likely' : 'possible'} in ${esc(c.city)} around <span class="nw">${hour(at(wet.at, c.tz))}</span>, <span class="num">${wet.pop}%</span> chance.`;
+  }
+
+  /* ---------- where Daniel is ---------- */
+  /* The last fix answers at once and a fresh one is asked for behind it, for next time; a refusal is remembered so Helios
+     never asks again on its own ("Use my location" does). ponytail: one stale read after travelling, until the next refresh. */
+  const FIX = 'helios.weather.fix', MOCK_FIX = { lat: 41.88, lon: -87.63 };
+  const recall = () => { try { return JSON.parse(localStorage.getItem(FIX)); } catch { return null; } };
+  const remember = (v) => { try { if (v) localStorage.setItem(FIX, JSON.stringify(v)); else localStorage.removeItem(FIX); } catch {} };
+  const canLocate = () => H.live && !!navigator.geolocation;
+  let asking = null;
+  function locate() {
+    asking = asking || new Promise((resolve) => navigator.geolocation.getCurrentPosition(
+      (p) => { const fix = { lat: +p.coords.latitude.toFixed(2), lon: +p.coords.longitude.toFixed(2) }; remember(fix); resolve(fix); },
+      (e) => { if (e.code === 1) remember({ denied: true }); resolve(null); },
+      { enableHighAccuracy: false, maximumAge: 30 * 60_000, timeout: 10_000 })).finally(() => { asking = null; });
+    return asking;
+  }
+  async function where() {
+    if (!H.live) return MOCK_FIX;
+    if (!canLocate()) return null;
+    const last = recall();
+    if (last && last.denied) return null;
+    if (last && Number.isFinite(last.lat) && Number.isFinite(last.lon)) { locate(); return last; }
+    return Promise.race([locate(), new Promise(r => setTimeout(() => r(null), 8000))]);   /* an unanswered prompt or a Mac that never finds itself still gets home weather */
+  }
+  /* coords the brain refuses fall back to the home city */
+  const near = (path, fix) => !fix ? H.call('GET', path) :
+    H.call('GET', `${path}?lat=${fix.lat}&lon=${fix.lon}`).catch((e) => { if (e.message !== 'Bad location') throw e; return H.call('GET', path); });
+
+  /* every mounted reader; a saved home city or a new fix reloads them all, and gen drops answers that left before it */
+  const reloads = new Set();
+  let gen = 0;
+  const reloadAll = () => { gen++; reloads.forEach(f => f()); };
+  async function useLocation() {
+    remember(null);
+    const fix = await locate();
+    if (!fix) return H.toast('Couldn’t get your location. Allow location for Helios, then try again.');
+    S.fix = fix; reloadAll();
+  }
 
   /* ---------- sample board for mock mode ---------- */
   function sample() {
-    const places = [['Chicago', 'US', -6, 41, 1], ['Tokyo', 'JP', 9, 58], ['Seoul', 'KR', 9, 47], ['Shanghai', 'CN', 8, 60], ['Singapore', 'SG', 8, 84], ['Hong Kong', 'HK', 8, 74], ['Moscow', 'RU', 3, 30], ['Paris', 'FR', 1, 49], ['London', 'GB', 0, 50], ['New York', 'US', -5, 46], ['Miami', 'US', -5, 78], ['San Francisco', 'US', -8, 60]];
+    const places = [['Chicago', 'US', -6, 41, 41.88, -87.63, 1], ['Tokyo', 'JP', 9, 58, 35.68, 139.69], ['Seoul', 'KR', 9, 47, 37.57, 126.98], ['Shanghai', 'CN', 8, 60, 31.23, 121.47], ['Singapore', 'SG', 8, 84, 1.29, 103.85], ['Hong Kong', 'HK', 8, 74, 22.29, 114.16],
+      ['Moscow', 'RU', 3, 30, 55.75, 37.62], ['Paris', 'FR', 1, 49, 48.85, 2.35], ['London', 'GB', 0, 50, 51.51, -0.13], ['New York', 'US', -5, 46, 40.71, -74.01], ['Miami', 'US', -5, 78, 25.77, -80.19], ['San Francisco', 'US', -8, 60, 37.77, -122.42]];
     const skies = [['01d', 'Clear sky'], ['02d', 'Few clouds'], ['04d', 'Overcast clouds'], ['10d', 'Light rain'], ['13d', 'Light snow'], ['50d', 'Mist']];
     const t0 = Math.floor(Date.now() / 1000), slot = (i, n) => skies[(i + n) % skies.length];
-    return { cities: places.map(([city, country, off, base, home], i) => {
+    return { cities: places.map(([city, country, off, base, lat, lon, home], i) => {
       const hrs = Array.from({ length: 8 }, (_, n) => ({ at: t0 + n * 10800, temp: Math.round(base + 6 * Math.sin((n + i) / 2.4)), pop: (n + i) % 4 ? 0 : 40, icon: slot(i, n >> 1)[0] }));
       const temps = hrs.map(x => x.temp), tz = off * 3600;
-      return { city, country, home: !!home, tz, temp: temps[0], feels: temps[0] - 3, desc: slot(i, 0)[1], icon: slot(i, 0)[0], low: Math.min(...temps), high: Math.max(...temps), humidity: 62, wind: 7 + i, pressure: 1016, visibility: 6, sunrise: t0 - 3 * 3600, sunset: t0 + 6 * 3600, hours: hrs,
+      return { city, country, lat, lon, home: !!home, here: !!home, tz, temp: temps[0], feels: temps[0] - 3, desc: slot(i, 0)[1], icon: slot(i, 0)[0], low: Math.min(...temps), high: Math.max(...temps), humidity: 62, wind: 7 + i, pressure: 1016, visibility: 6, sunrise: t0 - 3 * 3600, sunset: t0 + 6 * 3600, hours: hrs,
         days: Array.from({ length: 5 }, (_, n) => ({ date: new Date((t0 + tz) * 1000 + n * 864e5).toISOString().slice(0, 10), low: base - 5 + (n * 3 % 5), high: base + 6 + (n * 2 % 5), pop: n % 2 ? 50 : 0, icon: slot(i, n)[0], desc: slot(i, n)[1] })) };
     }) };
   }
 
-  /* ---------- page ---------- */
+  /* ---------- home city; the OpenWeather key lives only in .env, never in the app ---------- */
   const data = () => (H.live ? S.data : sample());
+  let settingUp = false;
+  const checking = 'Checking with OpenWeather…';
   function setupDialog() {
+    if (settingUp) return;
     const home = S.data && S.data.cities && S.data.cities.find(c => c.home);
     H.openDialog({
-      title: home ? 'Change home city' : 'Add weather',
-      text: home ? 'Your home city leads the board and shows beside the Overview clock.' : 'Helios keeps your OpenWeather key in the Keychain and asks OpenWeather for the forecast.',
-      fields: (home ? '' : `<label class="field"><span>OpenWeather key</span><input class="input" name="key" type="password" autocomplete="off"></label>`) +
-        H.dialogField('Home city', 'city', 'Chicago, IL, US', 'City, state and country work best', home ? `${home.city}, ${home.country}` : ''),
+      title: 'Home city',
+      text: 'Helios shows this city when your location is off, and keeps it at the top of the board.',
+      fields: H.dialogField('Home city', 'city', 'Chicago, IL, US', 'City, state and country work best', home ? `${home.city}, ${home.country}` : ''),
       submit: 'Save',
       onSubmit(form, d) {
-        const value = (name) => (form.querySelector(`[name="${name}"]`) || {}).value || '';
-        H.call('POST', '/api/weather/setup', { key: value('key'), city: value('city') })
-          .then((home) => { S.home = home; delete S.city; d.close(); H.toast('Saved weather'); S.reload && S.reload(); })
-          .catch((e) => { const err = d.querySelector('.dlg-error'); err.textContent = e.message; err.hidden = false; });
-        return 'Checking with OpenWeather…';
+        if (settingUp) return checking;
+        const submit = form.querySelector('button[type="submit"]');
+        settingUp = true; submit.disabled = true;
+        H.call('POST', '/api/weather/setup', { city: form.querySelector('[name="city"]').value })
+          .then((home) => { if (!S.fix) S.reading = home; delete S.city; d.close(); H.toast('Saved home city'); reloadAll(); })
+          .catch((e) => { const err = d.querySelector('.dlg-error'); err.textContent = e.message; err.hidden = false; })
+          .finally(() => { settingUp = false; submit.disabled = false; });
+        return checking;
       },
     });
   }
+
+  /* ---------- global view: every city on one map, with night where it is night right now ---------- */
+  const MODE = 'helios.weather.view';
+  const mode = () => { try { return localStorage.getItem(MODE) === 'map' && H.weatherMap ? 'map' : 'list'; } catch { return 'list'; } };
+  const seg = (m) => `<div class="seg" role="group" aria-label="Show cities as">${[['list', 'List'], ['map', 'Global']].map(([v, l]) => `<button type="button" data-wx-mode="${v}" aria-pressed="${m === v}">${l}</button>`).join('')}</div>`;
+  const lower = (s) => String(s).charAt(0).toLowerCase() + String(s).slice(1);
+  const pinLabel = (c) => `${c.city}, ${c.temp}°, ${lower(c.desc)}, ${clock(nowIn(c.tz))}${c.here ? ', where you are' : c.home ? ', home city' : ''}`;
+  const mapped = (list) => list.filter(c => Number.isFinite(c.lat) && Number.isFinite(c.lon));
+
+  /* The night side from the subsolar point (declination by day of year, no equation of time: a few minutes off at most). Along
+     each meridian the terminator sits at atan(-cos(hour angle) / tan(declination)); night runs from it to the pole turned away
+     from the sun, closed down the 180th meridian so the clip to the outline leaves no sliver. */
+  const RAD = Math.PI / 180;
+  function night(M, t = Date.now()) {
+    const y = new Date(t).getUTCFullYear(), day = (t - Date.UTC(y, 0, 1)) / 864e5;
+    let dec = -23.44 * Math.cos(2 * Math.PI / 365 * (day + 10));
+    if (Math.abs(dec) < 0.1) dec = dec < 0 ? -0.1 : 0.1;   /* at the equinox the terminator is a meridian pair; keep tan finite */
+    const sun = -15 * ((t / 36e5) % 24 - 12), pole = dec < 0 ? 90 : -90;
+    const edge = (lon) => Math.atan(-Math.cos((lon - sun) * RAD) / Math.tan(dec * RAD)) / RAD;
+    const ring = [], along = (lon, a, b) => { for (let i = 0; i <= 24; i++) ring.push([lon, a + (b - a) * i / 24]); };
+    for (let lon = -180; lon <= 180; lon += 2) ring.push([lon, edge(lon)]);
+    along(180, edge(180), pole); along(-180, pole, edge(-180));
+    return 'M' + ring.map(([lo, la]) => M.project(lo, la).map(v => v.toFixed(1)).join(' ')).join('L') + 'Z';
+  }
+  const dot = (cls) => `<i class="wx-key ${cls}" aria-hidden="true"></i>`;
+  function globe(list) {
+    const M = H.weatherMap, all = mapped(list), sel = all.find(c => place(c) === S.city), home = all.find(c => c.home && !c.here);
+    return `<div class="wx-globe"><div class="wx-map" data-wx-map><svg viewBox="0 0 ${M.w} ${M.h}" aria-hidden="true">` +
+      `<defs><clipPath id="wx-clip"><path d="${M.sphere}"/></clipPath></defs><path class="wx-sea" d="${M.sphere}"/><path class="wx-land" d="${M.land}"/>` +
+      `<path class="wx-night" clip-path="url(#wx-clip)" d="${night(M)}"/><path class="wx-rim" d="${M.sphere}"/></svg>` +
+      `<div class="wx-mks" role="group" aria-label="Cities on the map"></div><div class="wx-tip" hidden></div></div>` +
+      `<div class="wx-zoom">${[['in', 'plus', 'Zoom in'], ['out', 'minus', 'Zoom out'], ['world', 'globe', 'Show the whole world']].map(([z, ic, l]) =>
+        `<button type="button" class="btn btn-icon" data-wx-zoom="${z}" aria-label="${l}" data-tip="${z === 'world' ? 'World' : l}">${ic === 'minus' ? '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/></svg>' : H.icon(ic)}</button>`).join('')}</div>` +
+      `<p class="wx-legend"><span>${dot('here')}Where you are</span>${home ? `<span>${dot('home')}Home city</span>` : ''}<span>${dot('')}City</span><span><i class="wx-key night" aria-hidden="true"></i>Night now</span></p></div>` +
+      (sel ? picked(sel) : '');
+  }
+  const picked = (c) => `<div class="wx-sel"><div class="wx-sel-head"><b>${esc(c.city)}</b><span class="num">${liveClock(c.tz)}</span>` +
+    `<button type="button" class="btn btn-icon sm" data-wx-unpick aria-label="Close ${esc(c.city)}" data-tip="Close">${H.icon('x')}</button></div>${forecast(c, 'wx-sel-body')}</div>`;
+
+  /* markers live in screen space over the SVG, so they keep their size while the map zooms and stay real buttons */
+  const GAP = 14, KMAX = 8, NAMES = 2.5;
+  function wireGlobe(el) {
+    const box = el.querySelector('[data-wx-map]');
+    if (!box) return () => {};
+    const M = H.weatherMap, wrap = box.parentElement, svg = box.querySelector('svg'), layer = box.querySelector('.wx-mks'), tip = box.querySelector('.wx-tip');
+    const cities = mapped(data().cities).map(c => ({ c, id: place(c), p: M.project(c.lon, c.lat) }));
+    const v = S.map || (S.map = { x: 0, y: 0, k: 1 });
+    let drawn = '', groups = new Map(), raf = 0, drag = null, swallow = false;
+    const px = () => box.clientWidth / (M.w / v.k);
+    const clamp = () => {
+      v.k = Math.min(KMAX, Math.max(1, v.k));
+      v.x = Math.min(Math.max(v.x, 0), M.w - M.w / v.k); v.y = Math.min(Math.max(v.y, 0), M.h - M.h / v.k);
+    };
+    /* merge the closest pair until none overlap: two dots closer than GAP px, or a cluster ring (22px) within 24px of anything.
+       At full zoom nothing merges any more and a tight group fans out around its centre instead. ponytail: O(n³), fine for a
+       board of a few dozen cities */
+    function cluster() {
+      const s = px(), at = (p) => [(p[0] - v.x) * s, (p[1] - v.y) * s];
+      let gs = cities.map(m => ({ near: [{ ...m, at: at(m.p) }], at: at(m.p) }));
+      for (;;) {
+        let best = null;
+        gs.forEach((a, i) => gs.slice(i + 1).forEach(b => {
+          const d = Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]);
+          if (d < (a.near.length + b.near.length > 2 ? 24 : GAP) && (!best || d < best.d)) best = { a, b, d };
+        }));
+        if (!best) break;
+        const near = [...best.a.near, ...best.b.near];
+        gs = gs.filter(g => g !== best.a && g !== best.b).concat({ near, at: [0, 1].map(k => near.reduce((t, m) => t + m.at[k], 0) / near.length) });
+      }
+      /* the lock-on never hides inside a cluster: it keeps its own spot and whatever it gathered sits just beside it */
+      const out = [], mine = gs.find(g => g.near.length > 1 && g.near.some(m => m.c.here));
+      if (mine) {
+        const you = mine.near.find(m => m.c.here), rest = mine.near.filter(m => m !== you);
+        out.push({ id: you.id, m: you, at: you.at });
+        gs = gs.filter(g => g !== mine).concat({ near: rest, at: [you.at[0] + 22, you.at[1] + 14], moved: true });
+      }
+      gs.forEach(({ near, at: [cx, cy], moved }) => {
+        if (near.length === 1) out.push({ id: near[0].id, m: near[0], at: moved ? [cx, cy] : near[0].at });
+        else if (v.k >= KMAX) near.forEach((m, i) => out.push({ id: m.id, m, at: [cx + 11 * Math.cos(2 * Math.PI * i / near.length), cy + 11 * Math.sin(2 * Math.PI * i / near.length)] }));
+        else out.push({ id: near.map(m => m.id).sort().join('|'), near, at: [cx, cy] });
+      });
+      return out.sort((a, b) => a.at[0] - b.at[0]);   /* Tab moves west to east */
+    }
+    const pin = (g) => {
+      if (g.near) {
+        const names = g.near.map(m => m.c.city), you = g.near.some(m => m.c.here);
+        return `<button type="button" class="wx-mk wx-cl${you ? ' here' : ''}" data-wx-group="${esc(g.id)}" aria-label="${esc(`${names.length} cities: ${names.join(', ')}. Zoom in`)}"><b class="num">${names.length}</b></button>`;
+      }
+      const c = g.m.c;
+      return `<button type="button" class="wx-mk${c.here ? ' here' : c.home ? ' home' : ''}" data-wx-pick="${esc(g.id)}" aria-pressed="${g.id === S.city}" aria-label="${esc(pinLabel(c))}"${h.ai(summary(c), 'metric')}>` +
+        `<i></i><b class="num">${c.temp}°</b><span>${esc(c.city)}</span></button>`;
+    };
+    function draw() {
+      clamp();
+      svg.setAttribute('viewBox', `${v.x} ${v.y} ${M.w / v.k} ${M.h / v.k}`);
+      box.classList.toggle('wx-named', v.k >= NAMES); box.classList.toggle('wx-zoomed', v.k > 1);
+      wrap.querySelector('[data-wx-zoom="in"]').disabled = v.k >= KMAX;
+      wrap.querySelector('[data-wx-zoom="out"]').disabled = wrap.querySelector('[data-wx-zoom="world"]').disabled = v.k <= 1;
+      const list = cluster(), key = list.map(g => g.id).join(',');
+      if (key !== drawn) {
+        const focus = document.activeElement && layer.contains(document.activeElement) ? document.activeElement.dataset.wxPick || document.activeElement.dataset.wxGroup : null;
+        layer.innerHTML = list.map(pin).join(''); drawn = key; hideTip();
+        if (focus) { const back = [...layer.children].find(b => (b.dataset.wxPick || b.dataset.wxGroup) === focus); if (back) back.focus({ preventScroll: true }); }
+      }
+      groups = new Map(list.map(g => [g.id, g]));
+      /* a label goes right of its dot, or left when a neighbour sits there; with both sides taken only the dot shows */
+      const named = v.k >= NAMES, taken = (g, x0, x1) => list.some(o => o !== g && Math.abs(o.at[1] - g.at[1]) < 12 && o.at[0] > x0 && o.at[0] < x1);
+      [...layer.children].forEach(b => {
+        const g = groups.get(b.dataset.wxPick || b.dataset.wxGroup), [x, y] = g.at;
+        let side = '';
+        if (g.m) {
+          const c = g.m.c, w = 8 + `${c.temp}°`.length * 6.5 + (named || g.id === S.city ? 4 + c.city.length * 6 : 0);
+          side = !taken(g, x + 4, x + 10 + w) ? '' : !taken(g, x - 10 - w, x - 4) ? 'flip' : 'mute';
+        }
+        b.classList.toggle('flip', side === 'flip'); b.classList.toggle('mute', side === 'mute');
+        b.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)${side === 'flip' ? ' translateX(calc(20px - 100%))' : ''}`;
+      });
+    }
+    const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+    /* animate the viewBox rectangle itself (left, top, width), so zoom and pan arrive together */
+    function go(k, cx, cy) {
+      cancelAnimationFrame(raf);
+      k = Math.min(KMAX, Math.max(1, k));
+      const to = { k, x: cx - M.w / k / 2, y: cy - M.h / k / 2 }, from = { w: M.w / v.k, x: v.x, y: v.y };
+      if (still()) { Object.assign(v, to); return draw(); }
+      const t0 = performance.now(), ease = (t) => 1 - Math.pow(1 - t, 3);
+      const step = (now) => {
+        const t = Math.min(1, (now - t0) / 260), e = ease(t), w = from.w + (M.w / k - from.w) * e;
+        Object.assign(v, { k: M.w / w, x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e });
+        draw(); if (t < 1) raf = requestAnimationFrame(step);
+      };
+      raf = requestAnimationFrame(step);
+    }
+    const centre = () => [v.x + M.w / v.k / 2, v.y + M.h / v.k / 2];
+    /* keep the map point under the pointer where it is */
+    function zoomAt(k, clientX, clientY) {
+      const r = box.getBoundingClientRect(), fx = (clientX - r.left) / r.width, fy = (clientY - r.top) / r.height;
+      const mx = v.x + fx * M.w / v.k, my = v.y + fy * M.h / v.k;
+      v.k = Math.min(KMAX, Math.max(1, k)); v.x = mx - fx * M.w / v.k; v.y = my - fy * M.h / v.k; draw();
+    }
+    /* a cluster opens to the zoom that pulls its two closest cities GAP+ px apart, at least twice the current zoom */
+    function open(g) {
+      const pts = g.near.map(m => m.p), s1 = box.clientWidth / M.w;
+      let close = Infinity;
+      pts.forEach((a, i) => pts.slice(i + 1).forEach(b => { close = Math.min(close, Math.hypot(a[0] - b[0], a[1] - b[1])); }));
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      go(Math.max(v.k * 2, (GAP + 10) / (close * s1)), (Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2);
+    }
+
+    function showTip(b) {
+      const g = groups.get(b.dataset.wxPick);
+      if (!g) return;
+      const c = g.m.c;
+      tip.innerHTML = `<b>${esc(c.city)}</b><span class="num">${clock(nowIn(c.tz))}</span><span><b class="num">${c.temp}°</b> ${esc(c.desc)}</span>`;
+      tip.hidden = false;
+      const w = tip.offsetWidth, hgt = tip.offsetHeight, x = Math.min(Math.max(g.at[0] - w / 2, 4), box.clientWidth - w - 4);
+      const y = g.at[1] - hgt - 12 >= 4 ? g.at[1] - hgt - 12 : g.at[1] + 14;
+      tip.style.transform = `translate(${x.toFixed(0)}px,${y.toFixed(0)}px)`;
+    }
+    function hideTip() { tip.hidden = true; }
+    const overPin = (e) => { const b = e.target.closest('[data-wx-pick]'); if (b && !drag) showTip(b); };
+    const outPin = (e) => { if (e.target.closest('[data-wx-pick]') && !(e.relatedTarget && e.target.closest('[data-wx-pick]').contains(e.relatedTarget))) hideTip(); };
+
+    function select(id) {
+      S.city = S.city === id ? null : id;
+      layer.querySelectorAll('[data-wx-pick]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wxPick === S.city))); draw();
+      const board = box.closest('.wx-board'), was = board.querySelector('.wx-sel'), c = cities.find(m => m.id === S.city);
+      if (was) was.remove();
+      if (!c) return;
+      board.insertAdjacentHTML('beforeend', picked(c.c));
+      const now = board.querySelector('.wx-sel');
+      if (H.motion) H.motion.enter(now);
+      now.querySelector('.wx-sel-head').scrollIntoView({ block: 'nearest' });
+    }
+    const onClick = (e) => {
+      if (swallow) { swallow = false; return; }
+      const z = e.target.closest('[data-wx-zoom]');
+      if (z) { const [cx, cy] = centre(); return z.dataset.wxZoom === 'world' ? go(1, M.w / 2, M.h / 2) : go(v.k * (z.dataset.wxZoom === 'in' ? 2 : .5), cx, cy); }
+      const g = e.target.closest('[data-wx-group]');
+      if (g && groups.get(g.dataset.wxGroup)) return open(groups.get(g.dataset.wxGroup));
+      const p = e.target.closest('[data-wx-pick]');
+      if (p) return select(p.dataset.wxPick);
+      if (e.target.closest('[data-wx-unpick]')) { const id = S.city; select(id); const b = layer.querySelector(`[data-wx-pick="${CSS.escape(id)}"]`); if (b) b.focus({ preventScroll: true }); }
+    };
+    const onDouble = (e) => {
+      if (e.target.closest('.wx-mk')) return;
+      const r = box.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+      go(v.k * 2, v.x + fx * M.w / v.k, v.y + fy * M.h / v.k);
+    };
+    /* wheel zooms around the pointer; at either limit a plain wheel scrolls the page again. ctrl+wheel is a trackpad pinch,
+       always kept from zooming the whole window */
+    const onWheel = (e) => {
+      const k = Math.min(KMAX, Math.max(1, v.k * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 16 : 1) * (e.ctrlKey ? .01 : .002))));
+      if (e.ctrlKey || k !== v.k) e.preventDefault();
+      if (k === v.k) return;
+      cancelAnimationFrame(raf); zoomAt(k, e.clientX, e.clientY);
+    };
+    /* a press only becomes a drag past 4px, so a click on a marker stays a click */
+    const onDown = (e) => {
+      if (e.button !== 0) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: v.x, vy: v.y, on: false };
+    };
+    const onMove = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.on) {
+        if (Math.hypot(dx, dy) < 4 || v.k <= 1) return;
+        drag.on = true; box.setPointerCapture(e.pointerId); box.classList.add('wx-drag'); hideTip(); cancelAnimationFrame(raf);
+      }
+      const s = px(); v.x = drag.vx - dx / s; v.y = drag.vy - dy / s; draw();
+    };
+    const onUp = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (drag.on) { swallow = true; setTimeout(() => { swallow = false; }, 0); box.classList.remove('wx-drag'); }
+      drag = null;
+    };
+    const board = box.closest('.wx-board');
+    board.addEventListener('click', onClick);
+    box.addEventListener('dblclick', onDouble);
+    box.addEventListener('wheel', onWheel, { passive: false });
+    box.addEventListener('pointerdown', onDown); box.addEventListener('pointermove', onMove);
+    box.addEventListener('pointerup', onUp); box.addEventListener('pointercancel', onUp);
+    layer.addEventListener('pointerover', overPin); layer.addEventListener('pointerout', outPin);
+    layer.addEventListener('focusin', overPin); layer.addEventListener('focusout', hideTip);
+    const sized = new ResizeObserver(() => draw());
+    sized.observe(box);
+    const ticks = setInterval(() => layer.querySelectorAll('[data-wx-pick]').forEach(b => { const g = groups.get(b.dataset.wxPick); if (g) b.setAttribute('aria-label', pinLabel(g.m.c)); }), TICK);
+    draw();
+    return () => {
+      cancelAnimationFrame(raf); sized.disconnect(); clearInterval(ticks);
+      board.removeEventListener('click', onClick); box.removeEventListener('dblclick', onDouble); box.removeEventListener('wheel', onWheel);
+      box.removeEventListener('pointerdown', onDown); box.removeEventListener('pointermove', onMove); box.removeEventListener('pointerup', onUp); box.removeEventListener('pointercancel', onUp);
+    };
+  }
+
+  /* ---------- page ---------- */
+  const same = (a, b) => a.city === b.city && a.country === b.country;
+  function cityBoard(cities, first) {
+    const m = mode(), rest = ordered(cities.filter(c => !same(c, first)));
+    if (m === 'list') return rest.length ? board(rest, S.city, seg(m)) : '';
+    const all = mapped(cities), light = all.filter(c => !String(c.icon).endsWith('n')).length;
+    return h.panel('Cities', `${light} of ${all.length} in daylight`, globe(cities), { status: 'none', cls: 'wx-board wx-global', head: seg(m) });
+  }
   function page() {
     const d = data();
-    if (S.error && !d) return h.pageHead('Weather', '') + h.panel('Cities', '', h.empty(`OpenWeather isn’t answering. ${esc(S.error)}`, h.button('Try again', { attrs: 'data-wx-retry' })), { status: 'warn' });
-    if (!d) return h.pageHead('Weather', '') + h.panel('Cities', '', h.skeletonRows(10), { status: 'none' });
-    if (d.need) return h.pageHead('Weather', '') + h.panel('Cities', '', h.empty('Add an OpenWeather key and your home city to fill this board.', h.button('Add weather', { variant: 'primary', attrs: 'data-wx-setup' })), { status: 'off' });
-    const list = ordered(d.cities), by = [...list].sort((a, b) => b.temp - a.temp), hot = by[0], cold = by[by.length - 1];
-    return h.pageHead('Weather', `Warmest is ${esc(hot.city)} at <span class="num">${hot.temp}°</span>. Coldest is ${esc(cold.city)} at <span class="num">${cold.temp}°</span>.`, H.live ? h.button('Change home city', { attrs: 'data-wx-setup' }) : '') +
-      board(list, S.city);
+    if (S.error && !d) return h.pageHead('Weather', '') + h.panel('Weather', '', h.empty(`Weather didn’t load: ${esc(S.error)}`, h.button('Try again', { attrs: 'data-wx-retry' })), { status: 'warn' });
+    if (!d) return h.pageHead('Weather', '') + `<div class="stack">${h.panel('', '', h.skeletonRows(4), { status: 'none' })}${h.panel('Cities', '', h.skeletonRows(8), { status: 'none' })}</div>`;
+    if (d.need === 'setup') return h.pageHead('Weather', '') + h.panel('Weather', '', h.empty('Add <code>OPENWEATHER_API_KEY</code> to the <code>.env</code> file in the Helios folder, then try again.', h.button('Try again', { attrs: 'data-wx-retry' })), { status: 'off' });
+    const cities = d.cities || [], first = cities.find(c => c.here) || cities.find(c => c.home);
+    const locateBtn = canLocate() && !S.fix ? h.button('Use my location', { icon: 'location', attrs: 'data-wx-locate' }) : '';
+    if (!first) return h.pageHead('Weather', '') + h.panel('Weather', '', h.empty('Set your home city, or use your location, to see your weather here.', h.button('Set home city', { variant: 'primary', attrs: 'data-wx-setup' }) + locateBtn), { status: 'off' });
+    const hot = cities.filter(c => !same(c, first)).sort((a, b) => b.temp - a.temp)[0];
+    return h.pageHead('Weather', outlook(first) + (hot ? ` Warmest on the board is ${esc(hot.city)} at <span class="num">${hot.temp}°</span>.` : ''),
+      locateBtn + (H.live ? h.button('Home city', { icon: 'home', attrs: 'data-wx-setup' }) : '')) +
+      `<div class="stack">${lead(first)}${cityBoard(cities, first)}</div>`;
   }
   H.addViews('briefing', { weather: {
     live: true,
     render: page,
     mount(el) {
-      let alive = true;
-      const paint = () => { if (alive) el.innerHTML = page(); };
+      let alive = true, unglobe = wireGlobe(el);
+      const paint = () => { if (!alive) return; unglobe(); el.innerHTML = page(); unglobe = wireGlobe(el); };
       const load = async () => {
-        try { S.data = await H.call('GET', '/api/weather/cities'); S.error = null; }
-        catch (e) { S.error = e.message; }
+        const g = gen;
+        const fix = await where();
+        try {
+          const d = await near('/api/weather/cities', fix);
+          if (g === gen) { S.fix = fix; S.data = d; S.error = null; }
+        } catch (e) { if (g === gen) S.error = e.message; }
         paint();
       };
-      S.reload = load;
+      reloads.add(load);
       if (H.live) load();
       const onClick = (e) => {
         if (e.target.closest('[data-wx-setup]')) return setupDialog();
+        if (e.target.closest('[data-wx-locate]')) return useLocation();
         if (e.target.closest('[data-wx-retry]')) return load();
+        const pick = e.target.closest('[data-wx-mode]');
+        if (pick) { if (pick.getAttribute('aria-pressed') !== 'true') { try { localStorage.setItem(MODE, pick.dataset.wxMode); } catch {} paint(); el.querySelector(`[data-wx-mode="${pick.dataset.wxMode}"]`).focus(); } return; }
         const row = e.target.closest('[data-wx-city]');
         if (!row) return;
-        const opening = row.getAttribute('aria-expanded') !== 'true', city = data().cities.find(c => c.city === row.dataset.wxCity);
+        const opening = row.getAttribute('aria-expanded') !== 'true', city = data().cities.find(c => place(c) === row.dataset.wxCity);
         el.querySelectorAll('.wx-open').forEach(n => n.remove());
         el.querySelectorAll('[data-wx-city]').forEach(b => b.setAttribute('aria-expanded', String(opening && b === row)));
-        S.city = opening ? city.city : null;
+        S.city = opening ? place(city) : null;
         if (!opening) return;
-        row.insertAdjacentHTML('afterend', detail(city));
+        row.insertAdjacentHTML('afterend', forecast(city, 'wx-open'));
         if (H.motion) H.motion.enter(row.nextElementSibling);
         row.scrollIntoView({ block: 'nearest' });
       };
       el.addEventListener('click', onClick);
       const clocks = setInterval(() => el.querySelectorAll('[data-wx-clock]').forEach(n => { n.textContent = clock(nowIn(Number(n.dataset.wxClock))); }), TICK);
       const refresh = H.live ? setInterval(load, REFRESH) : 0;
-      return () => { alive = false; S.reload = null; el.removeEventListener('click', onClick); clearInterval(clocks); clearInterval(refresh); };
+      return () => { alive = false; unglobe(); reloads.delete(load); el.removeEventListener('click', onClick); clearInterval(clocks); clearInterval(refresh); };
     },
   } });
 
-  /* ---------- Overview readout: a thermometer tape beside the clock ---------- */
+  /* ---------- Overview readout: a thermometer tape, the reading, and where it is, beside the clock ---------- */
+  const MOCK = { city: 'Chicago', here: true, temp: 41, feels: 37, desc: 'Few clouds', low: 36, high: 48, humidity: 62, wind: 8 };
   function readout() {
-    const w = H.live ? S.home : { city: 'Chicago', temp: 41, feels: 37, desc: 'Few clouds', low: 36, high: 48, humidity: 62, wind: 8 };
-    if (!w) return '';
-    if (w.need) return `<a class="btn sm ov-wx-add" href="#/briefing/weather">Add weather</a>`;
+    const w = H.live ? S.reading : MOCK;
+    if (w === undefined) return `<span class="ov-wx ov-wx-wait" aria-hidden="true"><span class="sk"></span><span class="sk sk-thin"></span></span>`;
+    if (!w) return '';   /* the clock stands alone until the brain can answer */
+    if (w.need === 'setup') return '';   /* no key in .env: the Weather page says so; the Overview stays quiet */
+    if (w.need) return `<button type="button" class="btn sm ov-wx-add" data-wx-setup>Set weather city</button>`;
     const fill = Math.round((w.temp - w.low) / Math.max(w.high - w.low, 1) * 100);
-    return `<a class="ov-wx" href="#/briefing/weather"${h.ai(summary(w) + ' Open Weather for the forecast.', 'metric')} aria-label="${esc(w.desc)}, ${w.temp} degrees in ${esc(w.city)}. Open Weather.">` +
+    return `<a class="ov-wx" href="#/briefing/weather"${h.ai(summary(w) + ' Open Weather for the forecast.', 'metric')} aria-label="${esc(w.desc)}, ${w.temp} degrees in ${esc(w.city)}, ${w.here ? 'where you are' : 'your home city'}. Open Weather.">` +
       `<span class="ov-tape" aria-hidden="true"><span class="ov-tape-l num"><span>${w.high}°</span><span>${w.low}°</span></span><span class="ov-tape-t"><i style="height:${fill}%"></i></span></span>` +
-      `<span class="ov-wx-now"><b class="num">${w.temp}°</b><span>${esc(w.desc)}</span></span></a>`;
+      `<span class="ov-wx-now"><b class="num">${w.temp}°</b><span class="ov-wx-at">${marker(w, 's14')}<span>${esc(w.city)}, ${esc(lower(w.desc))}</span></span></span></a>`;
   }
   H.weather = {
     slot: () => `<div class="ov-wx-slot">${readout()}</div>`,
@@ -176,13 +487,21 @@
       if (!H.live) return () => {};
       let alive = true;
       const load = async () => {
-        try { S.home = await H.call('GET', '/api/weather'); } catch (e) { return; }   /* the clock stands alone until the brain can answer */
-        const slot = alive && el.querySelector('.ov-wx-slot');
+        const g = gen;
+        const fix = await where();
+        let w;
+        try { w = await near('/api/weather', fix); } catch (e) { w = S.reading || null; }
+        if (!alive || g !== gen) return;   /* left the page, or a newer home city or fix is already on its way */
+        S.fix = fix; S.reading = w;
+        const slot = el.querySelector('.ov-wx-slot');
         if (slot) slot.innerHTML = readout();
       };
+      const onClick = (e) => { if (e.target.closest('[data-wx-setup]')) setupDialog(); };
+      el.addEventListener('click', onClick);
+      reloads.add(load);
       load();
       const t = setInterval(load, REFRESH);
-      return () => { alive = false; clearInterval(t); };
+      return () => { alive = false; reloads.delete(load); el.removeEventListener('click', onClick); clearInterval(t); };
     },
   };
 })();

@@ -91,6 +91,25 @@ try {
 
   // Pause from Schedules writes the agent note.
   await page.evaluate(() => Helios.navigate('agents', 'schedules'));
+  const pauseRequests = [];
+  let releasePause, sawPause;
+  const pauseGate = new Promise(resolve => { releasePause = resolve; });
+  const firstPause = new Promise(resolve => { sawPause = resolve; });
+  const holdPause = async r => {
+    if (r.request().method() !== 'PATCH') return r.fallback();
+    pauseRequests.push(r.request().postDataJSON().paused);
+    if (pauseRequests.length === 1) { sawPause(); await pauseGate; }
+    await r.fallback();
+  };
+  await page.route('**/api/agents/builder', holdPause);
+  await main.locator('[data-ac="pause"][data-id="builder"]').click(); await firstPause;
+  await page.getByRole('button', { name: 'Undo', exact: true }).last().click();
+  assert.deepEqual(pauseRequests, [true], 'Undo waits for the in-flight pause');
+  const resumed = page.waitForResponse(r => r.url().endsWith('/api/agents/builder') && r.request().postDataJSON()?.paused === false && r.ok(), { timeout: 5000 });
+  releasePause(); await resumed;
+  await page.waitForFunction(() => Helios.agents.get('builder').s !== 'off');
+  assert.deepEqual(pauseRequests, [true, false]);
+  await page.unroute('**/api/agents/builder', holdPause);
   await main.locator('[data-ac="pause"][data-id="builder"]').click();
   await page.waitForFunction(() => Helios.agents.get('builder').s === 'off');
   for (let i = 0; i < 50 && !/"?paused"?: true/.test(await readFile(join(vault, 'Helios/Agents/builder.md'), 'utf8')); i++) await page.waitForTimeout(100);
@@ -114,10 +133,35 @@ try {
   // City edits are saved by the brain and survive a reload: floors, moves, model and connections.
   await page.evaluate(() => Helios.navigate('agents', 'b-print'));
   await page.evaluate(() => Helios.agents.open('courier'));
+  let releaseCityRead, releaseCityWrite, capturedCity;
+  const cityReadGate = new Promise(resolve => { releaseCityRead = resolve; });
+  const cityWriteGate = new Promise(resolve => { releaseCityWrite = resolve; });
+  const staleCity = new Promise(resolve => { capturedCity = resolve; });
+  let heldRead = false, heldWrite = false;
+  const holdCity = async r => {
+    const method = r.request().method();
+    if (method === 'GET' && !heldRead) {
+      heldRead = true;
+      const response = await r.fetch(); capturedCity(); await cityReadGate;
+      await r.fulfill({ response });
+      return;
+    }
+    if (method === 'POST' && !heldWrite) { heldWrite = true; await cityWriteGate; }
+    await r.fallback();
+  };
+  await page.route('**/api/city', holdCity);
+  const refreshRequest = page.waitForRequest(r => r.url().endsWith('/api/city') && r.method() === 'GET');
+  await page.waitForFunction(() => Helios.data.status('runs').status === 'ready');
+  await page.evaluate(() => Helios.emit('data', { type: 'runs' }));
+  await refreshRequest; await staleCity;
   await main.locator('[data-ac="add-floor"]').click();
   await page.locator('dialog[open] [name="fname"]').fill('Darkroom');
   await page.locator('dialog[open]').getByRole('button', { name: 'Add floor' }).click();
   await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  const readArrives = page.waitForResponse(r => r.url().endsWith('/api/city') && r.request().method() === 'GET');
+  releaseCityRead(); await readArrives;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.ok(await main.getByText('Darkroom', { exact: false }).count(), 'a stale refresh cannot remove an unsaved floor');
   await page.locator('[data-move="fl"][data-id="courier"]').selectOption('1');
   await page.waitForFunction(() => Helios.agents.get('courier').fl === 1);
   await main.locator('[data-ac="model"]').click();
@@ -128,11 +172,13 @@ try {
   await page.locator('dialog[open] [name="what"]').fill('Which prints sell best');
   await page.locator('dialog[open]').getByRole('button', { name: 'Connect' }).click();
   await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  releaseCityWrite();
   const saved = () => readFile(join(vault, 'Helios/System/Buildings.md'), 'utf8');
   for (let i = 0; i < 40 && !/Which prints sell best/.test(await saved()); i++) await page.waitForTimeout(100);
   const file = await saved();
   assert.match(file, /Darkroom/); assert.match(file, /style: spire/); assert.match(file, /Which prints sell best/);
   assert.match(await readFile(join(vault, 'Helios/Agents/courier.md'), 'utf8'), /fl: 1/);
+  await page.unroute('**/api/city', holdCity);
   await page.reload();
   await page.waitForFunction(() => window.Helios && Helios.current.section && !Helios.booting && Helios.agents.get('courier'));
   await page.evaluate(() => Helios.navigate('agents', 'b-print'));

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Note } from './vault.ts';
+import { localDay } from './dates.ts';
 
 export type Cal = 'personal' | 'training' | 'school' | 'social';
 export interface CalendarEvent { date: string; s: number | null; e: number | null; allDay: boolean; title: string; cal: Cal; loc: string; notes: string; repeat: 'none' | 'daily' | 'weekly' }
@@ -7,7 +8,6 @@ export interface CalendarConfig { googleId: string; name: string; cal: Cal }
 export const CALS: Cal[] = ['personal', 'training', 'school', 'social'];
 
 const two = (n: number) => String(n).padStart(2, '0');
-const localDate = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 // Composite identity: the same event id can exist in two calendars.
 export const eventId = (calendarId: string, googleId: string) => 'ev-' + createHash('sha256').update(JSON.stringify([calendarId, googleId])).digest('hex').slice(0, 32);
 export const eventPath = (id: string, date: string) => `Calendar/${date.slice(0, 4)}/${date.slice(5, 7)}/${id}.md`;
@@ -45,8 +45,8 @@ export function fromGoogle(g: any, calendar: CalendarConfig): { id: string; path
     endAt = end.toISOString();
     const s = start.getHours() * 60 + start.getMinutes();
     // Local minutes, end exclusive; an event past midnight ends at 24:00 on its start day.
-    const e = localDate(end) === localDate(start) ? end.getHours() * 60 + end.getMinutes() : 1440;
-    ev = { ...base, date: localDate(start), s, e, allDay: false };
+    const e = localDay(end) === localDay(start) ? end.getHours() * 60 + end.getMinutes() : 1440;
+    ev = { ...base, date: localDay(start), s, e, allDay: false };
   }
   const id = eventId(calendar.googleId, g.id);
   return { id, path: eventPath(id, ev.date), body: ev.notes,
@@ -61,9 +61,9 @@ function offset(d: Date): string {
 }
 const at = (date: string, minutes: number) => {
   const [y, mo, d] = date.split('-').map(Number), when = new Date(y, mo - 1, d, 0, minutes);
-  return `${localDate(when)}T${two(when.getHours())}:${two(when.getMinutes())}:00${offset(when)}`;
+  return `${localDay(when)}T${two(when.getHours())}:${two(when.getMinutes())}:00${offset(when)}`;
 };
-const addDays = (date: string, n: number) => { const [y, m, d] = date.split('-').map(Number); return localDate(new Date(y, m - 1, d + n)); };
+const addDays = (date: string, n: number) => { const [y, m, d] = date.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)); };
 const nextDay = (date: string) => addDays(date, 1);
 const daysFrom = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
 
@@ -87,7 +87,7 @@ export function patchFor(fm: Record<string, any>, ev: CalendarEvent): Record<str
   if (sameTimes && ev.date === was.date) { delete body.start; delete body.end; }
   else if (sameTimes && ev.allDay && typeof fm.endDate === 'string') body.end = { date: addDays(fm.endDate, daysFrom(was.date, ev.date)) };
   else if (sameTimes && typeof fm.endAt === 'string') {
-    const end = new Date(fm.endAt), at0 = localDate(end);
+    const end = new Date(fm.endAt), at0 = localDay(end);
     body.end = { dateTime: at(addDays(at0, daysFrom(was.date, ev.date)), end.getHours() * 60 + end.getMinutes()) };
   }
   if (ev.repeat === was.repeat) delete body.recurrence;

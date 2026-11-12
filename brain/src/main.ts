@@ -5,7 +5,7 @@ import { chmod, mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.ts';
 import { Vault, vaultProblem } from './vault.ts';
-import { EventLog, type HeliosEvent } from './log.ts';
+import { EventLog } from './log.ts';
 import { Index } from './index-db.ts';
 import { createPolicy } from './policy.ts';
 import { createAgents } from './agents.ts';
@@ -54,6 +54,7 @@ import { createMarkets } from './connectors/markets.ts';
 import { createLive } from './connectors/live-prices.ts';
 import { createResearch } from './connectors/research.ts';
 import { createMarketMood } from './connectors/market-mood.ts';
+import { createRealEstate } from './connectors/real-estate.ts';
 import { createWeather } from './weather.ts';
 import { headlines } from './connectors/news.ts';
 import { createDaily } from './briefing/daily.ts';
@@ -72,12 +73,13 @@ import { ingestHealth } from './connectors/health.ts';
 import { createStrava } from './connectors/strava.ts';
 import { createGarmin } from './connectors/garmin.ts';
 import { mergeActivities, readPlan, trainingRecords, wellnessLines } from './training.ts';
-import { checkRoutine, localDay, remindReorders, setMood, wellnessView } from './routines.ts';
+import { checkRoutine, remindReorders, setMood, wellnessView } from './routines.ts';
 import { createProject, patchProject, projectRecords, seedProjects, trashProject } from './projects.ts';
 import { createEtsy } from './connectors/etsy.ts';
 import { createYoutube } from './connectors/youtube.ts';
 import { createGithub } from './connectors/github.ts';
 import { importLinkedIn } from './connectors/linkedin.ts';
+import { localDay } from './dates.ts';
 
 const config = loadConfig(process.env);
 const unsafeVault = vaultProblem(config.vault);
@@ -88,15 +90,11 @@ const log = new EventLog(vault);
 await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
 await chmod(config.dataDir, 0o700); // mkdir's mode is ignored when the directory already exists
 const index = new Index(`${config.dataDir}/index.db`);
-// Watcher and log listener start before rebuild so nothing is missed, but their events are held until rebuild
-// finishes (it wipes the table) and then replayed; replaying an event already in the rebuild is an idempotent upsert.
+// Buffer live log and file changes until the rebuilt index is ready.
+log.on(e => index.apply(e));
 const rebuilt = index.rebuild(vault, log);
 const watcher = watchVault(vault, index, 300, undefined, rebuilt);
-let held: HeliosEvent[] | null = [];
-log.on((e) => { if (held) held.push(e); else index.apply(e); });
 await rebuilt;
-for (const e of held) index.apply(e);
-held = null;
 const policy = createPolicy(log);
 await policy.replayUsed();
 // Agent notes are the source of each agent's realm and saved limits; the policy reads them, never a built-in list.
@@ -203,17 +201,17 @@ await seedProfessional(vault);
 const plaid = connectorsEnabled ? createPlaid({ vault, index, log, secrets, cache: connectorCache }) : undefined;
 if (plaid) await connectors.register(plaid.definition);
 const markets = createMarkets({ secrets, cache: connectorCache, envFile: connectorsEnabled ? fileURLToPath(new URL('../../.env', import.meta.url)) : undefined });
-const weather = connectorsEnabled ? createWeather({ secrets }) : undefined;
+const weather = connectorsEnabled ? createWeather({ secrets, envFile: fileURLToPath(new URL('../../.env', import.meta.url)) }) : undefined;
 const live = connectorsEnabled ? createLive() : undefined;
-const research = connectorsEnabled ? createResearch() : undefined;
+const research = connectorsEnabled ? createResearch({ coin: id => live!.view(id, '90d') }) : undefined;
 const marketMood = connectorsEnabled ? createMarketMood() : undefined;
+const realEstate = connectorsEnabled ? createRealEstate() : undefined;
 if (connectorsEnabled) {
   scheduler.add({ id: 'markets', when: 'every 6h', run: async () => { await markets.refresh(); } });
   if (markets.isStale()) void markets.refresh().catch(e => console.error('helios: market refresh failed', e.message));
 }
 // Herald: a source that needs sign-in becomes one "unavailable" line in the briefing.
 const needs = (id: string) => { const c = connectors.records().find(r => r.id === id) as { need?: string } | undefined; if (c?.need) throw new Error(`${c.id === 'gmail' ? 'Gmail' : 'Google Calendar'} needs you to sign in again`); };
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const herald = createDaily({ vault, log, models, local: streamLocal, sources: {
   mail: async () => { needs('gmail'); return index.list('mail') as any[]; },
   events: async date => { needs('gcal'); return (index.list('events') as any[]).filter(e => e.date === date); },
@@ -233,8 +231,8 @@ const reviews = createReviews({ vault, sources: {
   activities: async (from, to) => { const all = connectorCache.activities(); return mergeActivities(all.filter(a => a.source === 'strava'), all.filter(a => a.source === 'garmin')).filter(a => a.start.slice(0, 10) >= from && a.start.slice(0, 10) <= to); },
 } });
 // Herald fetches news and quotes, so it is off whenever connectors are (tests, offline setups).
-if (connectorsEnabled) scheduler.add({ id: 'herald-daily', when: 'daily 05:30', run: async ({ signal }) => { await herald.writeDaily(today(), signal); } });
-if (connectorsEnabled) scheduler.add({ id: 'herald-weekly', when: 'weekly sun 21:00', run: async () => { await reviews.writeWeekly(today()); await reviews.writeYearly(today()); } });
+if (connectorsEnabled) scheduler.add({ id: 'herald-daily', when: 'daily 05:30', run: async ({ signal }) => { await herald.writeDaily(localDay(), signal); } });
+if (connectorsEnabled) scheduler.add({ id: 'herald-weekly', when: 'weekly sun 21:00', run: async () => { await reviews.writeWeekly(localDay()); await reviews.writeYearly(localDay()); } });
 // Agents run as helios-agent (ops Task 1). The MCP entry lives outside Daniel's 0700 home so that user can read it.
 // HELIOS_TEST_AGENT_CLI swaps the agent CLI for a fixture script (app tests); HELIOS_JOBS_DIR keeps their job folders in a temp dir.
 const testCli = process.env.HELIOS_TEST_AGENT_CLI;
@@ -307,7 +305,7 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, chat, speech, voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, approvals, push, hub,
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, chat, speech, voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, approvals, push, hub,
   restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }

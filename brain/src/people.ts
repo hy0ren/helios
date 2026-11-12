@@ -41,7 +41,6 @@ export async function trashPerson(vault: Vault, id: string): Promise<string[] | 
   if (contactId) await dismiss(vault, [...new Set([...await dismissed(vault), contactId])]);
   return paths;
 }
-export const undismiss = async (vault: Vault, contactId: string) => dismiss(vault, (await dismissed(vault)).filter(c => c !== contactId));
 
 export async function syncPeople(d: Deps): Promise<{ created: number; updated: number }> {
   const contacts = await d.contacts(), last = await d.lastContacts();

@@ -83,6 +83,17 @@ test('disconnect and shutdown preserve partial replies and reject concurrent tur
   assert.match((await f.vault.list('Chats'))[0].body, /partial\n\n> Reply interrupted/);
 });
 
+test('cancelling during chat preparation leaves no new turn or model request', async t => {
+  const controller = new AbortController();
+  const f = await fixture(t, {
+    internet: async () => { controller.abort(); return true; },
+  });
+  const events = await collect(f.chat, request(), controller.signal);
+  assert.deepEqual(events.map(e => e.event), ['error']);
+  assert.deepEqual(await f.vault.list('Chats'), []);
+  assert.equal(f.calls.length, 0);
+});
+
 test('local HTTP adapter decodes split UTF-8 SSE, token options, failures and abort', async t => {
   const { createServer } = await import('node:http'); const { streamLocal } = await import('../src/local-llm.ts');
   let body: any; let aborted = false;

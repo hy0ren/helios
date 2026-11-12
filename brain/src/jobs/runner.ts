@@ -7,11 +7,13 @@ import type { EventLog, HeliosEvent } from '../log.ts';
 import type { Agents, AgentDef, AgentTool } from '../agents.ts';
 import { launchSpec, parseEvent, AGENT_USERS, type McpCommand } from './launch.ts';
 import { foldJobs, type JobRecord } from './store.ts';
+import { localDay, localClock } from '../dates.ts';
 
 type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 interface Running {
   id: string; agent: AgentDef; task: string; proj?: string; needs?: 'claude' | 'codex';
-  target?: AgentTool; child?: ChildProcess; token?: string; waiting?: boolean; finished?: boolean;
+  phase: 'starting' | 'waiting' | 'running' | 'ending';
+  target?: AgentTool; child?: ChildProcess; closed?: Promise<void>; token?: string; end?: Promise<void>;
   user?: string; parent?: string; final?: string;   // team runs (CLI Task 12): run-as user, the orchestrator's job, the last answer
 }
 export interface JobEnd { outcome: 'done' | 'fail' | 'cancel'; detail?: string; text?: string }
@@ -23,13 +25,11 @@ export interface RunnerDeps {
   guard?: string[]; // folders the agents read (job configs, the MCP server): each must be Daniel's and writable only by him
 }
 
-const p2 = (n: number) => String(n).padStart(2, '0');
-const localDay = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-
 export function createRunner(d: RunnerDeps) {
   const spawn = d.spawn ?? ((cmd, args, opts) => nodeSpawn(cmd, args, opts));
   const exec = d.exec ?? (async ([cmd, ...args]) => { await promisify(execFile)(cmd, args); });
   const active = new Map<string, Running>(), tokens = new Map<string, string>();
+  const resuming = new Set<string>();
   const ended: ((jobId: string) => void)[] = [];
   const waiters = new Map<string, ((e: JobEnd) => void)[]>(), results = new Map<string, JobEnd>();
 
@@ -48,50 +48,89 @@ export function createRunner(d: RunnerDeps) {
     return tool;
   }
 
-  async function finish(r: Running, outcome: 'done' | 'fail' | 'cancel', detail?: string) {
-    if (r.finished) return;
-    r.finished = true;
+  async function terminate(r: Running) {
+    const child = r.child;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    child.kill('SIGTERM'); // sudo relays it to the agent CLI
+    const timer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 5000);
+    timer.unref();
+    try { await r.closed; } finally { clearTimeout(timer); }
+  }
+
+  function finish(r: Running, outcome: JobEnd['outcome'], detail?: string, stopChild = false): Promise<void> {
+    if (r.end) return r.end;
+    r.phase = 'ending';
     if (r.token) tokens.delete(r.token);
-    active.delete(r.id);
-    await event(r, { outcome, tool: r.target, ...(detail ? { detail } : {}) });
-    const end: JobEnd = { outcome, ...(detail ? { detail } : {}), ...(r.final ? { text: r.final } : {}) };
-    const wait = waiters.get(r.id); waiters.delete(r.id);
-    if (wait) wait.forEach(fn => fn(end)); else if (r.parent) results.set(r.id, end);   // only a member is waited on
-    // Finished and failed jobs reach Notifications (and the phone); a cancel was Daniel's own doing. A team member's
-    // end goes to its orchestrator instead.
-    if (outcome !== 'cancel' && !r.parent) await d.log.append({ type: 'notify', tone: outcome === 'done' ? 'done' : 'warn', source: 'job', by: r.agent.n,
-      title: outcome === 'done' ? `${r.agent.n} finished: ${r.task}` : `${r.agent.n} stopped: ${r.task}`, ...(detail ? { detail } : {}), link: ['command', 'jobs'] });
-    for (const fn of ended) { try { fn(r.id); } catch { /* a listener never blocks the job's end */ } }
+    r.token = undefined;
+    r.end = (async () => {
+      const members = [...active.values()].filter(c => c.parent === r.id);
+      const stoppingMembers = Promise.allSettled(members.map(c => finish(c, outcome === 'fail' ? 'fail' : 'cancel', detail, true)));
+      let end: JobEnd = { outcome, ...(detail ? { detail } : {}), ...(r.final ? { text: r.final } : {}) };
+      try {
+        await event(r, { outcome, tool: r.target, ...(detail ? { detail } : {}) });
+      } catch (error) {
+        end = { outcome: 'fail', detail: 'The job could not record its result' };
+        throw error;
+      } finally {
+        try {
+          await Promise.all([stoppingMembers, stopChild ? terminate(r) : r.closed]);
+        } finally {
+          active.delete(r.id);
+          const wait = waiters.get(r.id); waiters.delete(r.id);
+          if (wait) wait.forEach(fn => fn(end)); else if (r.parent) results.set(r.id, end);
+          for (const fn of ended) { try { fn(r.id); } catch { /* a listener never blocks the job's end */ } }
+        }
+      }
+      // A team member reports to its orchestrator. Standalone jobs notify Daniel when they finish or fail.
+      if (outcome !== 'cancel' && !r.parent) await d.log.append({ type: 'notify', tone: outcome === 'done' ? 'done' : 'warn', source: 'job', by: r.agent.n,
+        title: outcome === 'done' ? `${r.agent.n} finished: ${r.task}` : `${r.agent.n} stopped: ${r.task}`, ...(detail ? { detail } : {}), link: ['command', 'jobs'] });
+    })();
+    return r.end;
   }
 
   async function start(r: Running): Promise<void> {
     active.set(r.id, r);
     const t = target(r);
     if (t === 'wait') {
-      if (!r.waiting) { r.waiting = true; await event(r, { outcome: 'run', prog: 'Waiting on limit', proj: r.proj, needs: r.needs, tool: r.needs }); }
+      if (r.phase !== 'waiting') {
+        r.phase = 'waiting';
+        try { await event(r, { outcome: 'run', prog: 'Waiting on limit', proj: r.proj, needs: r.needs, tool: r.needs }); }
+        catch (error) { if (!r.end) active.delete(r.id); throw error; }
+      }
       return;
     }
-    r.waiting = false; r.target = t;
-    // /Users/Shared is world-writable: a folder an agent user created first could swap the MCP gatekeeper or job configs.
-    for (const dir of [...(d.guard ?? []), d.jobsDir]) {
-      const s = await lstat(dir).catch(() => null);
-      if (s && (!s.isDirectory() || s.uid !== process.getuid!() || (s.mode & 0o022))) {
-        await event(r, { outcome: 'run', tool: t, proj: r.proj, needs: r.needs });
-        return finish(r, 'fail', `${dir} is not safe: it must be your folder and writable only by you`);
+    r.phase = 'starting'; r.target = t;
+    const startFailure = 'The agent could not start. Is the helios-agent user set up?';
+    const token = randomBytes(32).toString('hex');
+    let child: ChildProcess, input: string;
+    try {
+      await event(r, { outcome: 'run', tool: t, proj: r.proj, needs: r.needs });
+      // /Users/Shared is world-writable: a folder an agent user created first could swap the MCP gatekeeper or job configs.
+      for (const dir of [...(d.guard ?? []), d.jobsDir]) {
+        const s = await lstat(dir).catch(() => null);
+        if (r.end) return r.end;
+        if (s && (!s.isDirectory() || s.uid !== process.getuid!() || (s.mode & 0o022))) {
+          return finish(r, 'fail', `${dir} is not safe: it must be your folder and writable only by you`);
+        }
       }
+      const jobDir = join(d.jobsDir, `${r.id}-${randomUUID().slice(0, 8)}`); // Resume gets a fresh launch directory.
+      const spec = launchSpec(r.agent, t, r.task, { jobDir, token, url: d.url, mcp: d.mcp, localUrl: d.localUrl?.(t === 'local-coder' ? 'coder' : 'general'), user: r.user });
+      // Job configs hold no secrets; helios-agent must be able to read them, so they live outside Daniel's home.
+      await mkdir(d.jobsDir, { recursive: true, mode: 0o755 });
+      await mkdir(jobDir, { mode: 0o755 }); // never a folder that already exists
+      for (const [name, text] of Object.entries(spec.files)) await writeFile(join(jobDir, name), text, { mode: 0o644, flag: 'wx' });
+      if (r.end) return r.end;
+      child = spawn(spec.cmd, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['pipe', 'pipe', 'pipe'] });
+      input = spec.input;
+    } catch {
+      return finish(r, 'fail', startFailure);
     }
-    r.token = randomBytes(32).toString('hex'); tokens.set(r.token, r.id);
-    const jobDir = join(d.jobsDir, `${r.id}-${randomUUID().slice(0, 8)}`); // one folder per launch, so Resume gets a fresh one too
-    const spec = launchSpec(r.agent, t, r.task, { jobDir, token: r.token, url: d.url, mcp: d.mcp, localUrl: d.localUrl?.(t === 'local-coder' ? 'coder' : 'general'), user: r.user });
-    // Job configs hold no secrets; helios-agent must be able to read them, so they live outside Daniel's home.
-    await mkdir(d.jobsDir, { recursive: true, mode: 0o755 });
-    await mkdir(jobDir, { mode: 0o755 }); // never a folder that already exists
-    for (const [name, text] of Object.entries(spec.files)) await writeFile(join(jobDir, name), text, { mode: 0o644, flag: 'wx' });
-    await event(r, { outcome: 'run', tool: t, proj: r.proj, needs: r.needs });
-    const child = spawn(spec.cmd, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['pipe', 'pipe', 'pipe'] });
     r.child = child;
+    r.closed = new Promise(resolve => child.once('close', () => resolve()));
+    r.phase = 'running';
+    r.token = token; tokens.set(token, r.id);
     child.stdin?.on('error', () => {});
-    child.stdin?.end(spec.input);
+    child.stdin?.end(input);
     child.stderr?.resume(); // never relayed: it can hold workspace paths and prompts
     let ended: { ok: boolean; message?: string } | undefined, buffer = '', chain: Promise<unknown> = Promise.resolve();
     child.stdout?.setEncoding('utf8');
@@ -100,11 +139,15 @@ export function createRunner(d: RunnerDeps) {
       let i: number;
       while ((i = buffer.indexOf('\n')) !== -1) {
         const line = buffer.slice(0, i).trim(); buffer = buffer.slice(i + 1);
-        if (!line || r.finished) continue;
+        if (!line || r.phase !== 'running') continue;
         let parsed;
         try { parsed = parseEvent(t, JSON.parse(line)); } catch { continue; }
-        const at = new Date(), stamp = `${at.getHours() % 12 || 12}:${p2(at.getMinutes())} ${at.getHours() >= 12 ? 'PM' : 'AM'}`;
-        for (const [summary, touched] of parsed.steps) chain = chain.then(() => event(r, { outcome: 'run', steps: [[stamp, summary]], touched }));
+        const at = new Date(), stamp = localClock(at);
+        for (const [summary, touched] of parsed.steps) {
+          chain = chain.then(() => {
+            if (r.phase === 'running') return event(r, { steps: [[stamp, summary]], touched });
+          }).catch(() => { console.error('helios: could not record job progress', r.id); });
+        }
         if (parsed.text) r.final = parsed.text.slice(0, 100_000);
         if (parsed.end) {
           ended = parsed.end;
@@ -112,12 +155,13 @@ export function createRunner(d: RunnerDeps) {
         }
       }
     });
-    child.on('error', () => { chain = chain.then(() => finish(r, 'fail', 'The agent could not start. Is the helios-agent user set up?')); });
+    const reportEndFailure = () => { console.error('helios: could not record job result', r.id); };
+    child.on('error', () => { chain = chain.then(() => finish(r, 'fail', startFailure)).catch(reportEndFailure); });
     child.on('close', code => {
       chain = chain.then(() => {
         if (ended?.ok || (!ended && code === 0 && t !== 'claude' && t !== 'codex')) return finish(r, 'done');
         return finish(r, 'fail', ended?.message ?? 'The agent stopped unexpectedly');
-      });
+      }).catch(reportEndFailure);
     });
   }
 
@@ -126,39 +170,35 @@ export function createRunner(d: RunnerDeps) {
     const agent = d.agents.get(o.agent);
     if (!agent) throw new Error('Unknown agent');
     if (agent.paused) throw new Error(`${agent.n} is paused`);
-    const r: Running = { id: `job-${randomUUID()}`, agent, task: o.task, proj: o.project, needs: o.needs };
+    const r: Running = { id: `job-${randomUUID()}`, agent, task: o.task, proj: o.project, needs: o.needs, phase: 'starting' };
     await start(r);
     return foldJobs(await recent()).jobs.get(r.id)!;
   }
 
   async function cancelJob(id: string, outcome: 'cancel' | 'fail' = 'cancel', detail?: string): Promise<boolean> {
     const r = active.get(id);
-    if (!r) return false;
-    // A team run's members go with it.
-    for (const c of [...active.values()]) if (c.parent === id) await cancelJob(c.id, outcome, detail);
-    const child = r.child;
-    await finish(r, outcome, detail); // recorded first, so a slow exit can't report done
-    if (child && child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGTERM'); // sudo relays it to the agent CLI
-      setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 5000).unref();
-    }
+    if (!r || r.phase === 'ending') return false;
+    await finish(r, outcome, detail, true);
     return true;
   }
 
   async function resumeJob(id: string): Promise<boolean> {
-    if (active.has(id)) return false;
-    const job = foldJobs(await recent()).jobs.get(id);
-    if (!job || !['fail', 'cancel'].includes(job.out)) return false;
-    await d.agents.load();
-    const agent = d.agents.get(job.agentId);
-    if (!agent || agent.paused) return false;
-    await start({ id, agent, task: job.t, proj: job.proj || undefined, needs: job.needs as Running['needs'] });
-    return true;
+    if (active.has(id) || resuming.has(id)) return false;
+    resuming.add(id);
+    try {
+      const job = foldJobs(await d.log.all()).jobs.get(id);
+      if (!job || !['fail', 'cancel'].includes(job.out)) return false;
+      await d.agents.load();
+      const agent = d.agents.get(job.agentId);
+      if (!agent || agent.paused) return false;
+      await start({ id, agent, task: job.t, proj: job.proj || undefined, needs: job.needs as Running['needs'], phase: 'starting' });
+      return true;
+    } finally { resuming.delete(id); }
   }
 
   // Jobs left open by a previous brain can't still be reporting; leftover agent processes are stopped.
   async function recover(killAgents = true): Promise<void> {
-    for (const job of foldJobs(await recent()).jobs.values()) {
+    for (const job of foldJobs(await d.log.all()).jobs.values()) {
       if (active.has(job.id) || !['run', 'need'].includes(job.out)) continue;
       await d.log.append({ type: 'run', jobId: job.id, agent: job.agentId, by: job.agent, title: job.t, outcome: 'fail', detail: 'Interrupted when Helios restarted' });
     }
@@ -166,14 +206,16 @@ export function createRunner(d: RunnerDeps) {
   }
 
   async function tick(): Promise<void> {
-    for (const r of [...active.values()]) if (r.waiting) await start(r);
+    for (const r of [...active.values()]) if (r.phase === 'waiting') await start(r);
   }
 
   return {
     createJob, cancelJob: (id: string) => cancelJob(id), resumeJob, recover, tick,
     // Team runs (CLI Task 12): a definition built for the run (not an agent note), as the run's user, under its orchestrator.
-    async startDef(agent: AgentDef, task: string, o: { user?: string; parent?: string; proj?: string } = {}): Promise<string> {
-      const r: Running = { id: `job-${randomUUID()}`, agent, task, proj: o.proj, user: o.user, parent: o.parent };
+    async startDef(agent: AgentDef, task: string, o: { user?: string; parent?: string; proj?: string; onCreate?: (id: string) => void } = {}): Promise<string> {
+      if (o.parent && active.get(o.parent)?.phase !== 'running') throw Error('The orchestrator has stopped');
+      const r: Running = { id: `job-${randomUUID()}`, agent, task, proj: o.proj, user: o.user, parent: o.parent, phase: 'starting' };
+      o.onCreate?.(r.id);
       await start(r); return r.id;
     },
     waitEnd: (id: string) => new Promise<JobEnd>(ok => {
@@ -181,12 +223,12 @@ export function createRunner(d: RunnerDeps) {
       waiters.set(id, [...(waiters.get(id) ?? []), ok]);
     }),
     // Approvals (approvals.ts) drive these: a job waits on Daniel, resumes, or fails when no answer comes.
-    isRunning: (id: string) => { const r = active.get(id); return !!r && !r.waiting && !r.finished; },
-    mark: async (id: string, state: 'need' | 'run', detail?: string) => { const r = active.get(id); if (r && !r.finished) await event(r, { outcome: state, ...(detail ? { detail } : {}) }); },
+    isRunning: (id: string) => active.get(id)?.phase === 'running',
+    mark: async (id: string, state: 'need' | 'run', detail?: string) => { const r = active.get(id); if (r && r.phase !== 'ending') await event(r, { outcome: state, ...(detail ? { detail } : {}) }); },
     fail: async (id: string, detail: string) => { await cancelJob(id, 'fail', detail); },
     onEnd: (fn: (jobId: string) => void) => { ended.push(fn); },
     token: (id: string) => active.get(id)?.token,
-    byToken: (token: string) => { const id = tokens.get(token), r = id ? active.get(id) : undefined; return r && r.target && !r.finished ? { jobId: r.id, agent: r.agent, target: r.target } : undefined; },
+    byToken: (token: string) => { const id = tokens.get(token), r = id ? active.get(id) : undefined; return r?.phase === 'running' && r.target ? { jobId: r.id, agent: r.agent, target: r.target } : undefined; },
   };
 }
 export type Runner = ReturnType<typeof createRunner>;

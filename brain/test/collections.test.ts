@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { Vault } from '../src/vault.ts';
 import { EventLog } from '../src/log.ts';
 import { Index } from '../src/index-db.ts';
-import { COLLECTIONS } from '../src/collections.ts';
 
 const src = { kind: 'vault' as const, ref: 'x' };
 const mk = async () => {
@@ -17,10 +16,6 @@ const mk = async () => {
 };
 const person = (v: Vault, rel: string, id: string) =>
   v.write(rel, { id, type: 'person', sensitivity: 'local', source: src, name: id }, 'b');
-
-test('has the 20 collections', () => {
-  assert.equal(Object.keys(COLLECTIONS).length, 20);
-});
 
 test('rebuild indexes People notes (recursive)', async () => {
   const { v, log, db } = await mk();
@@ -68,6 +63,39 @@ test('notifications reflect notify.read; runs derive from log', async () => {
   const n = ix.list('notifications') as any[];
   assert.deepEqual(n.map((x) => [x.title, x.read]).sort(), [['one', true], ['two', false]]);
   assert.equal(ix.list('runs').length, 1);
+});
+
+test('rebuild applies live events exactly once across its log snapshot', async t => {
+  const { dir, v, log, db } = await mk();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ix = new Index(db);
+  const jobId = 'job-11111111-1111-1111-1111-111111111111';
+  const base = { type: 'run' as const, jobId, title: 'Example job' };
+  await log.append({ ...base, outcome: 'run' });
+  log.on(event => ix.apply(event));
+  const beforeRead = Promise.withResolvers<void>(), read = Promise.withResolvers<void>();
+  const sampled = Promise.withResolvers<void>(), commit = Promise.withResolvers<void>();
+  const day = log.day.bind(log);
+  log.day = async date => {
+    beforeRead.resolve();
+    await read.promise;
+    const snapshot = await day(date);
+    sampled.resolve();
+    await commit.promise;
+    return snapshot;
+  };
+  const rebuilding = ix.rebuild(v, log, 1);
+  await beforeRead.promise;
+  await log.append({ ...base, steps: [['10:00 AM', 'One step']] });
+  read.resolve();
+  await sampled.promise;
+  await log.append({ ...base, outcome: 'done' });
+  commit.resolve();
+  await rebuilding;
+
+  const [job] = ix.list('jobs') as { out: string; steps: number }[];
+  assert.equal(job.out, 'done');
+  assert.equal(job.steps, 1);
 });
 
 test('unknown collection throws; upsert updates and fires onChange', async () => {

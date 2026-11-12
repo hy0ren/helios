@@ -87,6 +87,8 @@ try {
       ['CFBundleVersion', 'string', '1.0.0'], ['CFBundleShortVersionString', 'string', '0.0.0'],
       ['LSUIElement', 'bool', 'false'], ['LSBackgroundOnly', 'bool', 'false'],
       ['NSMicrophoneUsageDescription', 'string', 'Helios uses the microphone only when you start dictation.'],
+      ['NSLocationUsageDescription', 'string', 'Helios uses your location to show the weather where you are.'],
+      ['NSLocationWhenInUseUsageDescription', 'string', 'Helios uses your location to show the weather where you are.'],
     ]) await plist(info, key, type, value);
     await cp(join(repo, 'app/brand/helios.icns'), join(resources, 'helios.icns'));
     for (const name of ['com.apple.FinderInfo', 'com.apple.ResourceFork']) await run('/usr/bin/xattr', ['-r', '-d', name, bundle]).catch(() => {});

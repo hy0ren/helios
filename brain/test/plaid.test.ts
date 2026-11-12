@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../src/vault.ts';
@@ -75,11 +75,6 @@ test("Daniel's basisOverride survives a sync; non-USD is skipped with a warning"
 test('a change during transaction paging restarts from the saved cursor', async t => {
   const f = await fixture(t); await f.plaid.exchange('public-sandbox-abc'); f.p.mutate(); await f.plaid.sync();
   assert.equal((f.plaid.transactions() as any[]).length, 2);
-});
-
-test('the Plaid connector source never names a money-moving product', async () => {
-  const source = await readFile(new URL('../src/connectors/plaid.ts', import.meta.url), 'utf8');
-  assert.doesNotMatch(source, /transfer|payment_initiation/i);
 });
 
 test('a basis Daniel enters survives the next Plaid sync and shows as his', async t => {

@@ -9,6 +9,7 @@ import { App } from '../src/tui/App.ts';
 import { createTheme } from '../src/tui/theme.ts';
 import { completeFiles, folderProps } from '../src/interactive.ts';
 import { Header, row } from '../src/tui/components.ts';
+import { apply, emptyView } from '../src/tui/model.ts';
 
 // Wait for a condition, not a fixed delay: the suite must hold up on a busy machine.
 async function until(check: () => unknown, what: string, ms = 10_000) {
@@ -69,6 +70,42 @@ test('y allows, Esc interrupts, Shift+Tab cycles the mode', async t => {
   r.stdin.write('\x1b[Z'); await until(last(f.calls, ['config', { mode: 'plan' }]), 'plan');
 });
 
+test('a shortcut waits for an earlier mode command before choosing the next mode', async t => {
+  const f = fakeApi([]);
+  let acknowledge: () => void = () => {};
+  f.api.config = async (_id: string, patch: { mode: string }) => {
+    f.calls.push(patch.mode);
+    if (f.calls.length === 1) await new Promise<void>(resolve => { acknowledge = resolve; });
+    return { mode: patch.mode, backend: 'Auto' };
+  };
+  const r = app(t, f.api, { plain: true });
+  r.stdin.write('/mode acceptEdits'); r.stdin.write('\r');
+  await until(() => f.calls.length === 1, 'the mode command');
+  r.stdin.write('\x1b[Z');
+  acknowledge();
+  await until(() => f.calls.length === 2, 'the queued shortcut');
+  assert.deepEqual(f.calls, ['acceptEdits', 'plan']);
+  await until(rendered(r, 'read only'), 'the confirmed mode');
+});
+
+test('a queued shortcut cycles from the confirmed mode after a failed request', async t => {
+  const f = fakeApi([]);
+  let fail: (error: Error) => void = () => {};
+  f.api.config = async (_id: string, patch: { mode: string }) => {
+    f.calls.push(patch.mode);
+    if (f.calls.length === 1) await new Promise<void>((_, reject) => { fail = reject; });
+    return { mode: patch.mode, backend: 'Auto' };
+  };
+  const r = app(t, f.api, { plain: true });
+  r.stdin.write('\x1b[Z');
+  await until(() => f.calls.length === 1, 'the first shortcut');
+  r.stdin.write('\x1b[Z');
+  fail(Error('Mode update failed'));
+  await until(() => f.calls.length === 2, 'the next shortcut');
+  assert.deepEqual(f.calls, ['acceptEdits', 'acceptEdits']);
+  await until(rendered(r, 'edits allowed'), 'the confirmed mode');
+});
+
 test('the first screen spells HELIOS in large block letters; a narrow terminal gets the short header', t => {
   const header = (width: number) => { const r = render(h(Header, { theme: createTheme([], {}), cwd: '/x', first: true, width })); t.after(() => r.unmount()); return r.lastFrame()!; };
   const big = header(80).split('\n');
@@ -97,6 +134,67 @@ test('typing and Enter sends; a trailing backslash starts a new line; keys faste
   r.stdin.write('sec'); await until(rendered(r, '› sec'), 'typed text'); r.stdin.write('\x12'); await until(rendered(r, '› first'), 'Ctrl+R recall'); r.stdin.write('\r');
   await until(() => f.calls.filter(c => c[0] === 'send').length === 2, 'the second send');
   assert.deepEqual(f.calls.at(-1), ['send', 'first\nsecond']);
+});
+
+test('a file completion cannot overwrite text entered while it was looking up matches', async t => {
+  const f = fakeApi([]);
+  let calls = 0, finish: (matches: string[]) => void = () => {};
+  const r = app(t, f.api, { files: q => q === 'src' && ++calls === 2 ? new Promise(resolve => { finish = resolve; }) : Promise.resolve([]) });
+  r.stdin.write('@src'); await until(() => calls === 1, 'the preview lookup');
+  r.stdin.write('\t'); await until(() => calls === 2, 'the completion lookup');
+  r.stdin.write('draft'); await until(rendered(r, '@srcdraft'), 'the updated prompt');
+  finish(['src/app.ts']); await new Promise(resolve => setImmediate(resolve));
+  r.stdin.write('\r'); await until(() => f.calls.some(c => c[0] === 'send'), 'the sent prompt');
+  assert.deepEqual(f.calls.at(-1), ['send', '@srcdraft']);
+});
+
+test('resuming another session replaces its mode and model, and stale events cannot reach its transcript', async t => {
+  const f = fakeApi([]);
+  let finish: () => void = () => {};
+  f.api.list = async () => [{ id: 'other', cwd: '/Users/daniel/code/portfolio', mode: 'plan', backend: 'Codex' }];
+  f.api.events = async function* (id: string, _after: number, signal: AbortSignal) {
+    if (id === 'chat-1') {
+      yield { seq: 1, turnId: 'a', t: 'status', state: 'thinking' };
+      await new Promise<void>(resolve => { finish = resolve; });
+      yield { seq: 50, turnId: 'a', t: 'text', v: 'Stale reply' };
+      return;
+    }
+    yield { seq: 1, turnId: 'b', t: 'text', v: 'Resumed transcript' };
+    await new Promise(resolve => signal.addEventListener('abort', resolve));
+  };
+  const r = app(t, f.api, { plain: true });
+  await until(rendered(r, 'thinking'), 'the original turn');
+  r.stdin.write('/resume other'); r.stdin.write('\r');
+  await until(rendered(r, 'Resumed transcript'), 'the resumed session');
+  finish(); await new Promise(resolve => setTimeout(resolve, 30));
+  assert.match(r.lastFrame()!, /model codex.*read only/);
+  assert.doesNotMatch(r.lastFrame()!, /Stale reply/);
+  r.stdin.write('\x1b[Z');
+  await until(last(f.calls, ['config', { mode: 'default' }]), 'cycle from the resumed mode');
+});
+
+test('a closed event stream resumes after the last displayed event', async t => {
+  const f = fakeApi([]), offsets: number[] = [];
+  f.api.events = async function* (_id: string, after: number, signal: AbortSignal) {
+    offsets.push(after);
+    if (!after) { yield { seq: 1, turnId: 't', t: 'text', v: 'First words' }; return; }
+    yield { seq: 2, turnId: 't', t: 'text', v: ' and the rest' };
+    await new Promise(resolve => signal.addEventListener('abort', resolve));
+  };
+  const r = app(t, f.api, { plain: true });
+  await until(rendered(r, 'and the rest'), 'the resumed event stream', 2500);
+  assert.deepEqual(offsets, [0, 1]);
+  assert.equal(r.lastFrame()!.split('First words').length, 2);
+});
+
+test('tool results update only the call in the matching turn', () => {
+  const items = [
+    { seq: 1, turnId: 'a', t: 'tool_call', id: 'call', name: 'read_file' },
+    { seq: 2, turnId: 'a', t: 'tool_result', id: 'call', ok: true, summary: 'first' },
+    { seq: 3, turnId: 'b', t: 'tool_call', id: 'call', name: 'read_file' },
+    { seq: 4, turnId: 'b', t: 'tool_result', id: 'call', ok: false, summary: 'second' },
+  ].reduce((view, event) => apply(view, event), emptyView()).items;
+  assert.deepEqual(items.map(i => i.kind === 'tool' && [i.ok, i.summary]), [[true, 'first'], [false, 'second']]);
 });
 
 test('@ completion offers existing files in the folder only', async t => {

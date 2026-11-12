@@ -14,7 +14,7 @@
 .view-weather .wx-row:first-child{border-top-color:transparent}
 .view-weather .wx-row:hover{background:var(--hover)}
 .view-weather .wx-row[aria-expanded="true"]{background:var(--raised)}
-.view-weather .wx-row:focus-visible,.view-weather .wx-day:focus-visible,.sec-command .ov-wx:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
+.view-weather .wx-row:focus-visible,.view-weather .wx-day:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
 .view-weather .wx-where{min-width:0}
 .view-weather .wx-where b{display:block;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .view-weather .wx-where small{margin-left:8px;font-size:var(--t-xs);font-weight:500;color:var(--ink-3)}
@@ -27,10 +27,20 @@
 .view-weather .wx-mini small{display:block;font-size:var(--t-xs);color:var(--ink-3)}
 .view-weather .wx-mini b{display:block;font-size:var(--t-sm);font-weight:500;color:var(--ink-2)}
 
-/* forecast, opened under its row */
-.view-weather .wx-open{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 28px;padding:6px 8px 14px;background:var(--raised);border-radius:0 0 var(--r-ctl) var(--r-ctl)}
-.view-weather .wx-open .wx-sub:first-child{border-top:0;padding-top:12px}
+/* one city's forecast: the lead display, or opened under its board row */
+.view-weather .wx-fore{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 28px}
+.view-weather .wx-fore .wx-sub:first-child{border-top:0;padding-top:12px}
 .view-weather .wx-facts{grid-column:1 / -1}
+.view-weather .wx-open{padding:6px 8px 14px;background:var(--raised);border-radius:0 0 var(--r-ctl) var(--r-ctl)}
+
+/* the lead: where Daniel is. Its 24-hour curve is the page's one bold element */
+.view-weather .wx-lead .mfd-head h3{display:flex;align-items:center;gap:7px}
+.view-weather .wx-lead .wx-pin{color:var(--ink-2)}
+.view-weather .wx-lead-body .wx-hero{padding:2px 0 14px}
+.view-weather .wx-lead-body .wx-hero .wx-g{width:40px;height:40px}
+.view-weather .wx-lead-body .wx-curve{height:104px}
+.view-weather .wx-lead-body .wx-curve polyline{stroke-width:2.5}
+.view-weather .wx-lead-body .wx-sub:first-child{padding-top:0}
 .view-weather .wx-hero{display:flex;align-items:center;gap:12px;padding:4px 0 12px}
 .view-weather .wx-hero .wx-g{width:34px;height:34px;stroke-width:1.2}
 .view-weather .wx-hero>b{font-size:28px;font-weight:500;line-height:1;color:var(--ink)}
@@ -57,11 +67,63 @@
 .view-weather .wx-facts span{display:block;font-size:var(--t-xs);color:var(--ink-2)}
 .view-weather .wx-facts b{display:block;margin-top:2px;font-size:var(--t-lg);font-weight:500;color:var(--ink)}
 
+/* global view: one flat map. The night side is its memorable element; land, sea and outline stay a step apart in neutrals */
+.view-weather{--wx-night:var(--void);--wx-night-a:.6}
+:root[data-theme="apollo"] .view-weather{--wx-night:var(--ink);--wx-night-a:.12}
+.view-weather .wx-globe{position:relative}
+.view-weather .wx-map{position:relative;aspect-ratio:1000/437.4;overflow:clip;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.view-weather .wx-map.wx-zoomed{touch-action:none;cursor:grab}
+.view-weather .wx-map.wx-drag{cursor:grabbing}
+.view-weather .wx-map>svg{position:absolute;inset:0;display:block;width:100%;height:100%}
+.view-weather .wx-sea{fill:var(--bezel)}
+.view-weather .wx-land{fill:var(--line-2);stroke:var(--tick);stroke-width:1;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.view-weather .wx-night{fill:var(--wx-night);fill-opacity:var(--wx-night-a);stroke:var(--line-2);stroke-width:1;vector-effect:non-scaling-stroke}
+.view-weather .wx-rim{fill:none;stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.view-weather .wx-mks{position:absolute;inset:0;pointer-events:none}
+.view-weather .wx-mk{position:absolute;left:0;top:0;display:flex;align-items:center;gap:2px;height:20px;margin:-10px 0 0 -10px;padding:0 5px 0 0;background:none;border:0;border-radius:var(--r-ctl);color:var(--ink);font:inherit;white-space:nowrap;cursor:pointer;pointer-events:auto}
+.view-weather .wx-mk:focus-visible{outline:2px solid var(--arc);outline-offset:1px}
+.view-weather .wx-mk:hover,.view-weather .wx-mk:focus-visible,.view-weather .wx-mk[aria-pressed="true"]{z-index:1}
+.view-weather .wx-mk.flip{flex-direction:row-reverse;padding:0 0 0 5px}
+.view-weather .wx-mk.flip span{margin:0 3px 0 0}
+.view-weather .wx-mk.mute:not(:hover):not(:focus-visible):not([aria-pressed="true"]) b{visibility:hidden}
+.view-weather .wx-mk i{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%}
+.view-weather .wx-mk i::before,.view-weather .wx-key{content:"";width:7px;height:7px;border-radius:50%;background:var(--arc);box-shadow:0 0 0 1.5px var(--display)}
+.view-weather .wx-mk.here i::before,.view-weather .wx-key.here{background:var(--ember);box-shadow:0 0 0 1.5px var(--display),0 0 0 3px var(--ember)}
+.view-weather .wx-mk.home i::before,.view-weather .wx-key.home{box-shadow:0 0 0 1.5px var(--display),0 0 0 3px var(--ink)}
+.view-weather .wx-mk[aria-pressed="true"] i{outline:2px solid var(--arc);outline-offset:-1px}
+.view-weather .wx-mk b{font-size:var(--t-xs);font-weight:500;line-height:1}
+.view-weather .wx-mk span{display:none;margin-left:3px;font-size:var(--t-xs);color:var(--ink-2)}
+.view-weather .wx-named .wx-mk span,.view-weather .wx-mk[aria-pressed="true"] span{display:inline}
+.view-weather .wx-mk:hover b,.view-weather .wx-mk[aria-pressed="true"] b{color:var(--arc-hi)}
+.view-weather .wx-mk[aria-pressed="true"] span{color:var(--ink)}
+.view-weather .wx-cl{justify-content:center;width:22px;height:22px;margin:-11px 0 0 -11px;padding:0;background:var(--display);border:1.5px solid var(--arc);border-radius:50%}
+.view-weather .wx-cl.here{border-color:var(--ember)}
+.view-weather .wx-cl b{font-size:var(--t-xs);font-weight:600}
+.view-weather .wx-cl:hover{background:var(--raised)}
+.view-weather .wx-cl:focus-visible{outline-offset:2px}
+.view-weather .wx-tip{position:absolute;left:0;top:0;z-index:2;display:grid;gap:1px;padding:6px 9px;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-ctl);font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap;pointer-events:none}
+.view-weather .wx-tip>b{font-weight:600;color:var(--ink)}
+.view-weather .wx-tip span b{font-weight:500;color:var(--ink)}
+.view-weather .wx-zoom{position:absolute;top:6px;right:6px;display:flex;gap:4px}
+.view-weather .wx-zoom .btn{background:var(--display);border:1px solid var(--line-2);color:var(--ink-2)}
+.view-weather .wx-zoom .btn:hover:not(:disabled){background:var(--raised);color:var(--ink)}
+.view-weather .wx-legend{display:flex;flex-wrap:wrap;gap:4px 18px;margin:10px 0 0;font-size:var(--t-xs);color:var(--ink-2)}
+.view-weather .wx-legend span{display:inline-flex;align-items:center;gap:7px}
+.view-weather .wx-key{display:inline-block;flex:none}
+.view-weather .wx-key.here,.view-weather .wx-key.home{margin:0 1.5px}
+.view-weather .wx-key.night{position:relative;width:14px;height:9px;border-radius:var(--r-sharp);background:var(--raised);box-shadow:inset 0 0 0 1px var(--line-2)}
+.view-weather .wx-key.night::after{content:"";position:absolute;inset:0;background:var(--wx-night);opacity:var(--wx-night-a)}
+.view-weather .wx-sel{margin-top:12px;border-top:1px solid var(--line)}
+.view-weather .wx-sel-head{display:flex;align-items:baseline;gap:10px;padding:10px 0 2px}
+.view-weather .wx-sel-head>b{font-size:var(--t-lg);font-weight:600;color:var(--ink)}
+.view-weather .wx-sel-head>span{font-size:var(--t-sm);color:var(--ink-2)}
+.view-weather .wx-sel-head .btn{margin-left:auto;align-self:center}
+
 /* the four-day strip goes first as the canvas narrows; the opened forecast still has every day */
 @container main (max-width:760px){
   .view-weather .wx-row{grid-template-columns:minmax(0,1fr) 18px 42px 36px minmax(64px,1fr) 36px}
   .view-weather .wx-ahead{display:none}
-  .view-weather .wx-open{grid-template-columns:minmax(0,1fr)}
+  .view-weather .wx-fore{grid-template-columns:minmax(0,1fr)}
   .view-weather .wx-facts{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @container main (max-width:440px){
@@ -70,7 +132,7 @@
   .view-weather .wx-row{grid-template-columns:minmax(0,1fr) 18px 38px 30px minmax(36px,.6fr) 30px;gap:7px}
 }
 
-/* ---------- Overview: thermometer tape, reading, then the clock ---------- */
+/* ---------- Overview: thermometer tape, reading and where it is, then the clock ---------- */
 .sec-command.view-overview .page-head .actions:has(.ov-clock){align-items:stretch;gap:0}
 .sec-command .ov-wx-slot{display:flex;align-items:center}
 .sec-command .ov-wx-add{margin-right:18px}
@@ -81,10 +143,24 @@
 .sec-command .ov-tape-t i{position:absolute;left:0;right:0;bottom:0;background:var(--arc)}
 .sec-command .ov-tape-t i::after{content:"";position:absolute;top:-1px;left:-3px;width:9px;height:2px;background:var(--ink)}
 .sec-command .ov-wx-now b{display:block;font:500 var(--t-2xl)/1 var(--num);color:var(--ink)}
-.sec-command .ov-wx-now span{display:block;margin-top:4px;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-command .ov-wx-at{display:flex;align-items:center;gap:4px;max-width:210px;margin-top:4px;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-command .ov-wx-at .ic{flex:none;margin-left:-1px}
+.sec-command .ov-wx-at span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .sec-command .ov-wx:hover .ov-wx-now b{color:var(--arc-hi)}
+.sec-command .ov-wx:focus-visible{outline:2px solid var(--arc);outline-offset:4px;border-radius:var(--r-ctl)}
+/* while the first reading is on its way: the same footprint, so nothing beside it moves */
+.sec-command .ov-wx-wait{flex-direction:column;justify-content:center;gap:10px;width:132px}
+.sec-command .ov-wx-wait .sk{width:56px;height:22px}
+.sec-command .ov-wx-wait .sk-thin{width:100%;height:10px}
 
 @media (max-width:639px){
+  /* the map is only about 157px tall here, so its controls move under it, beside the legend */
+  .view-weather .wx-globe{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+  .view-weather .wx-map{flex:1 0 100%}
+  .view-weather .wx-legend{flex:1;margin:0;order:1}
+  .view-weather .wx-zoom{position:static;order:2}
+  .view-weather .wx-zoom .btn{width:32px;height:32px;min-height:32px}
   .sec-command .ov-wx{margin:6px 0 0;padding:0;border:0}
+  .sec-command .ov-wx-wait{display:none}
   .sec-command .ov-wx-add{margin:6px 0 0}
 }

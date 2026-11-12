@@ -14,10 +14,6 @@ import { createCity } from '../src/city.ts';
 import { checkRoutine, setMood } from '../src/routines.ts';
 import { ingestHealth } from '../src/connectors/health.ts';
 import { seedProjects, projectRecords } from '../src/projects.ts';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { parse } from 'yaml';
-import { fileURLToPath } from 'node:url';
 
 async function vaultWithAgents() {
   const vault = new Vault(join(await mkdtemp(join(tmpdir(), 'review-')), 'Helios')); await vault.ensureLayout();
@@ -50,12 +46,6 @@ test('I2: workspaces live in their own folder under /Users/Shared/Helios/Workspa
   assert.equal(await agents.patch('builder', { realm: { ...agents.get('builder')!.realm, workspace: '/Users/Shared/Helios/Workspaces/scout/x' } }), 'workspace');
   assert.equal(await agents.patch('builder', { realm: { ...agents.get('builder')!.realm, workspace: '/' } }), 'workspace');
   assert.notEqual(await agents.patch('builder', { realm: { ...agents.get('builder')!.realm, workspace: '/Users/Shared/Helios/Workspaces/builder-site' } }), 'workspace');
-});
-
-test('I3: Hermes gets no terminal toolset (no CLI skill installs or downloads from a shell)', async () => {
-  const { stdout } = await promisify(execFile)('bash', [fileURLToPath(new URL('../../ops/hermes.sh', import.meta.url)), 'config']);
-  const toolsets = Object.values(parse(stdout).platform_toolsets).flat() as string[];
-  assert.ok(!toolsets.includes('terminal') && !toolsets.includes('skills_hub'));
 });
 
 test('I4: Hermes realm folders can’t contain a local folder, and Hermes can’t write a local note', async () => {

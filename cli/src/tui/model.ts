@@ -3,7 +3,7 @@ export interface WireEvent { seq: number; turnId: string; t: string; [k: string]
 export type Item =
   | { kind: 'you'; text: string }
   | { kind: 'helios'; text: string }
-  | { kind: 'tool'; id: string; name: string; input: any; ok?: boolean; summary?: string; diff?: string; started: number; ended?: number; sub?: string }
+  | { kind: 'tool'; id: string; turnId: string; name: string; input: any; ok?: boolean; summary?: string; diff?: string; started: number; ended?: number; sub?: string }
   | { kind: 'note'; text: string; tone: 'error' | 'info' };
 export interface Permission { id: string; name: string; input: any; reason: string }
 export interface View { items: Item[]; seq: number; state: string; permission: Permission | null; backend: string; backendSeq: number; reason: string; outcome?: string }
@@ -17,8 +17,13 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
     case 'user': v.items.push({ kind: 'you', text: e.v }); v.outcome = undefined; break;
     case 'text': if (last?.kind === 'helios') v.items[v.items.length - 1] = { ...last, text: last.text + e.v }; else v.items.push({ kind: 'helios', text: e.v }); break;
     // sub: the role of the subagent that ran this step; it renders under that subagent's task line.
-    case 'tool_call': v.items.push({ kind: 'tool', id: e.id, name: e.name, input: e.input, started: now, ...(typeof (e as any).sub === 'string' ? { sub: (e as any).sub } : {}) }); break;
-    case 'tool_result': v.items = v.items.map(i => i.kind === 'tool' && i.id === e.id ? { ...i, ok: e.ok, summary: e.summary, diff: e.diff, ended: now } : i); break;
+    case 'tool_call': v.items.push({ kind: 'tool', id: e.id, turnId: e.turnId, name: e.name, input: e.input, started: now, ...(typeof e.sub === 'string' ? { sub: e.sub } : {}) }); break;
+    case 'tool_result': {
+      const index = v.items.findLastIndex(i => i.kind === 'tool' && i.turnId === e.turnId && i.id === e.id && i.ended === undefined);
+      const item = v.items[index];
+      if (item?.kind === 'tool') v.items[index] = { ...item, ok: e.ok, summary: e.summary, diff: e.diff, ended: now };
+      break;
+    }
     case 'permission': v.permission = { id: e.id, name: e.name, input: e.input, reason: e.reason }; break;
     case 'permission_resolved': if (v.permission?.id === e.id) v.permission = null; break;
     case 'status': v.state = e.state; if (e.state === 'idle') v.permission = null; break;

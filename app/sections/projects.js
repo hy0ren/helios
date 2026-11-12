@@ -6,6 +6,30 @@
   const D = (m, d, y) => new Date(y || 2026, m - 1, d);
   const fmt = d => MON[d.getMonth()] + ' ' + d.getDate();
   const st = () => (H.state.projects = H.state.projects || { checks: {} });
+  const pendingSteps = new Map();
+  let savingSteps = Promise.resolve();
+  function stepDone(id, i, label, done) {
+    const key = id + ':' + i;
+    if (!H.live) return st().checks[key] ?? done;
+    const pending = pendingSteps.get(key);
+    return pending?.label === label ? pending.done : done;
+  }
+  function saveStep(id, i, label, done) {
+    const key = id + ':' + i, change = { label, done };
+    pendingSteps.set(key, change);
+    savingSteps = savingSteps.then(async () => {
+      try {
+        await H.call('PATCH', '/api/projects/' + encodeURIComponent(id), { step: [i, label, done] });
+        await H.data.load('projects', { list: () => H.call('GET', '/api/projects') });
+      } catch (error) { H.toast(error.message); }
+      finally {
+        if (pendingSteps.get(key) === change) {
+          pendingSteps.delete(key);
+          if (H.current.section === 'projects') H.rerender();
+        }
+      }
+    });
+  }
   /* the Calendar MCP approval is shared with Command center and Agent city */
   const cmd = () => H.state.command || (H.state.command = {});
 
@@ -65,10 +89,7 @@
   const cum = a => a.reduce((o, v) => (o.push((o.length ? o[o.length - 1] : 0) + v), o), []);
 
   function stepsPanel(p) {
-    const s = st(), items = p.steps.map(([t, done], i) => {
-      const k = p.id + ':' + i, d = k in s.checks ? s.checks[k] : done;
-      return [esc(t), d, 'Next step for ' + p.name + ': ' + t];
-    });
+    const items = p.steps.map(([t, done], i) => [esc(t), stepDone(p.id, i, t, done), 'Next step for ' + p.name + ': ' + t]);
     const open = items.filter(x => !x[1]).length;
     return h.panel('Next steps', `${open} open`, `<div class="pj-checks" data-pj-checks="${esc(p.id)}">${h.checklist(items)}</div>`,
       { foot: h.button('Ask Helios for the next step', { variant: 'ghost', size: 'sm', glyph: true, attrs: 'data-pj="next"' }) });
@@ -328,7 +349,7 @@
       if (p.id === 'p-faceless') extra.push('Selected channel: '+(s.platform||'All channels')+'.');
       if (p.id === 'p-books') {const book=BOOKS[Number.isInteger(s.book)?s.book:0];extra.push('Selected title: '+book[0]+', '+book[1]+', '+book[3]+'.');}
       if (p.id === 'p-photo') extra.push('Selected package: '+(s.photoPackage||'Portraits')+'.');
-      if (p.steps) extra.push('Open next steps: '+p.steps.filter(([t,d],i)=>!(p.id+':'+i in s.checks?s.checks[p.id+':'+i]:d)).map(([t])=>t).join('; '));
+      if (p.steps) extra.push('Open next steps: '+p.steps.filter(([t,d],i)=>!stepDone(p.id,i,t,d)).map(([t])=>t).join('; '));
       return p.ctx+'\n'+extra.join('\n');
     }
     function ask(prompt, context) {
@@ -385,8 +406,11 @@
       const box=control.closest('.pj-checks input[type=checkbox]');
       if(!box)return;
       const wrap=box.closest('[data-pj-checks]'),i=[...wrap.querySelectorAll('input[type=checkbox]')].indexOf(box);
-      st().checks[wrap.dataset.pjChecks+':'+i]=box.checked;
-      if(H.live){const p=P[wrap.dataset.pjChecks];if(p)H.call('PATCH','/api/projects/'+encodeURIComponent(p.id),{steps:p.steps.map((x,j)=>j===i?[x[0],box.checked]:x)}).catch(e=>{box.checked=!box.checked;H.toast(e.message);});}
+      const id = wrap.dataset.pjChecks;
+      if (H.live) {
+        const step = P[id]?.steps[i];
+        if (step) saveStep(id, i, step[0], box.checked);
+      } else st().checks[id+':'+i]=box.checked;
       const ro=wrap.closest('.mfd').querySelector('.mfd-head .ro');
       if(ro)ro.textContent=wrap.querySelectorAll('input:not(:checked)').length+' open';
     };

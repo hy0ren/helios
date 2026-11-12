@@ -10,7 +10,7 @@
   const price = r => r.price == null ? '—' : (r.currency === 'USD' && !r.symbol.startsWith('^') ? '$' : '') + number(r.price, Math.abs(r.price) < 1 ? 4 : 2);
   const breadth = s => `${s.up} up, ${s.down} down`;
   const retry = what => h.button('Try again', { attrs: `data-mb-retry="${what}"` });
-  const failed = (heading, name, what) => h.panel(heading, '', h.empty(`Helios couldn’t load ${esc(name)} just now. Check your connection, then try again.`, retry(what)), { status: 'warn' });
+  const failed = (heading, name, what) => h.panel(heading, '', h.empty(`Helios couldn’t reach Yahoo for ${esc(name)}. Try again in a few minutes.`, retry(what)), { status: 'warn' });
 
   /* a refresh redraws the rows: whoever was on one with the keyboard stays there */
   function swap(node, html) {
@@ -19,7 +19,14 @@
     if (at) [...node.querySelectorAll('a[href]')].find(a => a.getAttribute('href') === at)?.focus({ preventScroll: true });
   }
 
-  const row = r => `<a class="mr" href="${esc(mk.href(r.symbol))}"${ai(`${r.name}, ${price(r)}\n${r.symbol}${r.pct == null ? '' : `, ${signed(r.pct)} on the day`}. From Yahoo.`, 'metric')}><span class="mr-n">${esc(r.name)}<small>${esc(r.symbol)}</small></span>${mk.spark(r.points, (r.pct ?? 0) >= 0)}<b class="num">${price(r)}</b>${change(r.pct)}</a>`;
+  /* the daily closes run about three months: the last month is 21 sessions back, the quarter is the first close */
+  const since = (pts, n) => Array.isArray(pts) && pts.length > n && pts.at(-1 - n) ? (pts.at(-1) / pts.at(-1 - n) - 1) * 100 : null;
+  const month = pts => since(pts, 21), quarter = pts => pts?.length >= 55 ? since(pts, pts.length - 1) : null;
+  const SORTS = [['listed', 'Default'], ['change', 'Today’s change'], ['name', 'Name']];
+  const sorted = (rows, how) => how === 'change' ? [...rows].sort((a, b) => (b.pct ?? -Infinity) - (a.pct ?? -Infinity) || 0) : how === 'name' ? [...rows].sort((a, b) => a.name.localeCompare(b.name)) : rows;
+  const sortSeg = how => `<div class="seg" role="group" aria-label="Sort rows">${SORTS.map(([id, label]) => `<button type="button" data-mb-sort="${id}" aria-pressed="${id === how}">${label}</button>`).join('')}</div>`;
+  const colHead = '<div class="mr-h" aria-hidden="true"><span></span><span></span><span>1 mo</span><span>3 mo</span><span>Price</span><span>Today</span></div>';
+  const row = (r, source) => `<a class="mr" href="${esc(mk.href(r.symbol))}"${ai(`${r.name}, ${price(r)}\n${r.symbol}${r.pct == null ? '' : `, ${signed(r.pct)} on the day`}. From ${source}.`, 'metric')}><span class="mr-n">${esc(r.name)}<small>${esc(r.symbol)}</small></span>${mk.spark(r.points, (r.pct ?? 0) >= 0)}<span class="mr-x">${change(month(r.points))}</span><span class="mr-x">${change(quarter(r.points))}</span><b class="num">${price(r)}</b>${change(r.pct)}</a>`;
   function summary(v) {
     const top = v.groups.flatMap(g => g.rows).filter(r => r.pct != null).reduce((a, r) => !a || Math.abs(r.pct) > Math.abs(a.pct) ? r : a, null);
     return breadth(v.breadth) + (top ? `, with ${esc(top.name)} moving most at ${signed(top.pct)}.` : '.');
@@ -27,9 +34,9 @@
   function page(id, s = {}) {
     const title = TITLES[id], groups = s.view ? s.view.groups.filter(g => g.rows.length) : [];
     if (!groups.length) return h.pageHead(title, s.view || s.failed ? '' : 'Loading the latest prices.') + (s.view || s.failed ? failed('Prices unavailable', title, 'board') : h.panel('', '', h.skeletonRows(6), { status: 'none' }));
-    const one = groups.length === 1, panels = groups.map(g => { const rows = g.rows.map(row).join(''); return h.panel(esc(g.title), '', one ? `<div class="mkt-two">${rows}</div>` : rows); }).join('');
-    const note = s.failed ? `<p class="mkt-note">Couldn’t update just now. Showing prices from ${clock(s.view.asOf)}. ${retry('board')}</p>` : `<p class="mkt-note">From Yahoo, updated ${clock(s.view.asOf)}.</p>`;
-    return h.pageHead(title, summary(s.view)) + `<div class="mb-board" style="--n:${Math.min(groups.length, 3)}">${panels}</div>${mk.supplyPanel(s.supply || [])}${note}`;
+    const one = groups.length === 1, panels = groups.map(g => { const rows = sorted(g.rows, s.sort).map(r => row(r, s.view.source || 'Yahoo')).join(''); return h.panel(esc(g.title), '', one ? `<div class="mkt-two">${colHead + colHead}${rows}</div>` : colHead + rows); }).join('');
+    const note = s.failed ? `<p class="mkt-note">Couldn’t update just now. Showing prices from ${clock(s.view.asOf)}. ${retry('board')}</p>` : `<p class="mkt-note">${s.view.source ? `From ${esc(s.view.source)}, because Yahoo isn’t answering. Updated` : 'From Yahoo, updated'} ${clock(s.view.asOf)}.</p>`;
+    return h.pageHead(title, summary(s.view), sortSeg(s.sort || 'listed')) + `<div class="mb-board" style="--n:${Math.min(groups.length, 3)}">${panels}</div>${mk.supplyPanel(s.supply || [])}${note}`;
   }
 
   /* sample mode: a few rows per page, so every page renders without a brain */
@@ -41,7 +48,7 @@
     metals: [['Metals', [['GC=F', 'Gold', 4212.3, -.35], ['SI=F', 'Silver', 52.18, .84], ['PL=F', 'Platinum', 1610.4, .22]]], ['Funds', [['GLD', 'SPDR Gold Shares', 390.2, -.3], ['SLV', 'iShares Silver Trust', 47.9, .8]]], ['Miners', [['GDX', 'Gold miners fund', 71.4, 1.2], ['NEM', 'Newmont', 60.25, 1.48]]]],
     crypto: [['Largest coins', [['BTC-USD', 'Bitcoin', 98420.15, 1.24], ['ETH-USD', 'Ethereum', 3540.72, -.88], ['SOL-USD', 'Solana', 212.5, 2.3], ['XRP-USD', 'XRP', 2.41, -.6], ['DOGE-USD', 'Dogecoin', .1834, .5], ['LTC-USD', 'Litecoin', 92.4, .35]]]],
   };
-  const sampleRow = ([symbol, name, price, pct], seed) => ({ symbol, name, price, change: pct === null ? null : price * pct / 100, pct, currency: symbol.endsWith('.SS') ? 'CNY' : 'USD', points: Array.from({ length: 24 }, (_, i) => +(price * (1 + (pct ?? 0) / 100 * (i / 23 - 1) + Math.sin(i * .9 + seed) * .004)).toFixed(4)) });
+  const sampleRow = ([symbol, name, price, pct], seed) => ({ symbol, name, price, change: pct === null ? null : price * pct / 100, pct, currency: symbol.endsWith('.SS') ? 'CNY' : 'USD', points: Array.from({ length: 63 }, (_, i) => +(price * (1 + (pct ?? 0) / 100 * (i / 62 - 1) + Math.sin(i * .5 + seed) * .02 * (1 - i / 62))).toFixed(4)) });
   function sampleBoard(id) {
     const groups = SAMPLE[id].map(([title, rows]) => ({ title, rows: rows.map(sampleRow) })), all = groups.flatMap(g => g.rows);
     return { id, title: TITLES[id], groups, breadth: { up: all.filter(r => r.pct > 0).length, down: all.filter(r => r.pct < 0).length, flat: all.filter(r => !r.pct).length }, asOf: '2026-10-19T14:52:00Z' };
@@ -64,7 +71,11 @@
         s.failed = !view; if (view) s.view = view; s.supply = supply;
         if (root.isConnected) swap(root, page(id, s));
       };
-      root.addEventListener('click', e => { if (e.target.closest('[data-mb-retry]')) load(); });
+      root.addEventListener('click', e => {
+        if (e.target.closest('[data-mb-retry]')) load();
+        const how = e.target.closest('[data-mb-sort]')?.dataset.mbSort; if (!how || !s.view) return;
+        s.sort = how; root.innerHTML = page(id, s); root.querySelector(`[data-mb-sort="${how}"]`).focus({ preventScroll: true });
+      });
       load();
       const poll = setInterval(() => { if (!document.hidden) load(); }, EVERY_MINUTE);
       return () => clearInterval(poll);
@@ -90,9 +101,9 @@
     const body = over.cons.rows.length ? `<table class="table"><thead><tr><th>Company</th><th>Rating</th><th class="r">Analysts</th><th class="r">Target</th><th class="r">Upside</th></tr></thead><tbody>${over.cons.rows.map(consRow).join('')}</tbody></table>` : h.empty('Yahoo has no analyst opinions for these companies right now.');
     return h.panel('Analyst consensus', 'Large companies by size', body, { cls: 'mb-cons mkt-calm', status: 'none', foot: esc("Analyst opinions collected by Yahoo. Helios doesn't recommend trades.") });
   }
-  mk.research = () => {
+  mk.research = which => {
     if (!H.live) { over.pulse = over.pulse || samplePulse(); over.cons = SAMPLE_CONSENSUS; }
-    return `<div class="mkt-full" data-mb-slot="pulse">${pulsePanel()}</div><div class="mkt-full" data-mb-slot="cons">${consPanel()}</div>`;
+    return `<div class="mkt-full" data-mb-slot="${which}">${which === 'pulse' ? pulsePanel() : consPanel()}</div>`;
   };
   /* Delegated from the root, which the overview repaints; returns the cleanup */
   mk.loadResearch = root => {

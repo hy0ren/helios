@@ -14,6 +14,13 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 const safeFolder = (s: string) => s.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' - ').replace(/\s+/g, ' ').replace(/^[\s.-]+/, '').trim().slice(0, 80);
 const steps = (v: unknown): v is [string, boolean][] => Array.isArray(v) && v.length <= 200 && v.every(s => Array.isArray(s) && s.length === 2 && typeof s[0] === 'string' && s[0].length <= 500 && typeof s[1] === 'boolean');
 const text = (v: unknown, max = 500) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
+const mutations = new WeakMap<Vault, Promise<unknown>>();
+function mutate<T>(vault: Vault, work: () => Promise<T>): Promise<T> {
+  const next = (mutations.get(vault) ?? Promise.resolve()).then(work);
+  const tail = next.catch(() => {});
+  mutations.set(vault, tail);
+  return next.finally(() => { if (mutations.get(vault) === tail) mutations.delete(vault); });
+}
 
 async function folders(vault: Vault): Promise<{ folder: string; note: Note }[]> {
   const dirs = await readdir(await vault.resolve(ROOT), { withFileTypes: true }).catch(() => []);
@@ -87,7 +94,11 @@ export async function seedProjects(vault: Vault): Promise<number> {
   return n;
 }
 
-export async function createProject(vault: Vault, input: any): Promise<{ project: object } | { error: string; status: number }> {
+export function createProject(vault: Vault, input: any): Promise<{ project: object } | { error: string; status: number }> {
+  return mutate(vault, () => addProject(vault, input));
+}
+
+async function addProject(vault: Vault, input: any): Promise<{ project: object } | { error: string; status: number }> {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['name', 'line', 'icon'].includes(k)) || !text(input.name, 80)
     || ('line' in input && typeof input.line !== 'string') || ('icon' in input && !/^[a-z-]{1,30}$/.test(input.icon))) return { error: 'Give the project a name', status: 400 };
   const name = input.name.trim(), folder = safeFolder(name), id = `p-${slug(name)}`;
@@ -99,13 +110,26 @@ export async function createProject(vault: Vault, input: any): Promise<{ project
 }
 
 // Daniel's edits from the page: steps, stage, next step, active/past, the one-liner.
-export async function patchProject(vault: Vault, id: string, input: any): Promise<object | null | 'invalid' | 'taken'> {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.keys(input).length || Object.keys(input).some(k => !['name', 'steps', 'stage', 'next', 'status', 'line'].includes(k))
+type ProjectPatch = object | null | 'invalid' | 'taken' | 'stale-step';
+export function patchProject(vault: Vault, id: string, input: any): Promise<ProjectPatch> {
+  return mutate(vault, () => editProject(vault, id, input));
+}
+
+async function editProject(vault: Vault, id: string, input: any): Promise<ProjectPatch> {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.keys(input).length || Object.keys(input).some(k => !['name', 'steps', 'step', 'stage', 'next', 'status', 'line'].includes(k))
     || ('name' in input && (!text(input.name, 80) || !slug(input.name) || !safeFolder(input.name)))
     || ('steps' in input && !steps(input.steps)) || ('stage' in input && !text(input.stage, 80)) || ('next' in input && typeof input.next !== 'string')
+    || ('step' in input && ('steps' in input || !Array.isArray(input.step) || input.step.length !== 3
+      || !Number.isInteger(input.step[0]) || input.step[0] < 0 || !steps([input.step.slice(1)])))
     || ('status' in input && !['active', 'past'].includes(input.status)) || ('line' in input && typeof input.line !== 'string')) return 'invalid';
   const hit = (await folders(vault)).find(p => p.note.fm.id === id);
   if (!hit) return null;
+  if ('step' in input) {
+    const { step: [at, label, done], ...patch } = input;
+    const current = hit.note.fm.steps;
+    if (!steps(current) || current[at]?.[0] !== label) return 'stale-step';
+    input = { ...patch, steps: current.map((step, i) => i === at ? [label, done] : step) };
+  }
   let path = hit.note.path;
   if (input.name) {
     const folder = safeFolder(input.name.trim());
@@ -121,15 +145,19 @@ export async function patchProject(vault: Vault, id: string, input: any): Promis
 }
 
 // Delete from the page: the whole folder goes to the vault's trash. Returns its notes' paths.
-export async function trashProject(vault: Vault, id: string): Promise<string[] | null> {
-  const hit = (await folders(vault)).find(p => p.note.fm.id === id);
-  return hit ? moveToTrash(vault, `${ROOT}/${hit.folder}`, String(hit.note.fm.name ?? hit.folder)) : null;
+export function trashProject(vault: Vault, id: string): Promise<string[] | null> {
+  return mutate(vault, async () => {
+    const hit = (await folders(vault)).find(p => p.note.fm.id === id);
+    return hit ? moveToTrash(vault, `${ROOT}/${hit.folder}`, String(hit.note.fm.name ?? hit.folder)) : null;
+  });
 }
 
 // A connector's daily figures onto every project whose metrics name it as their source; nothing else changes.
-export async function writeMetrics(vault: Vault, source: string, figures: Record<string, number>) {
-  for (const { note } of await folders(vault)) {
-    if ((note.fm.metrics as any)?.source !== source) continue;
-    await vault.write(note.path, { ...note.fm, metrics: { source, ...figures, at: new Date().toISOString() } } as never, note.body);
-  }
+export function writeMetrics(vault: Vault, source: string, figures: Record<string, number>) {
+  return mutate(vault, async () => {
+    for (const { note } of await folders(vault)) {
+      if ((note.fm.metrics as any)?.source !== source) continue;
+      await vault.write(note.path, { ...note.fm, metrics: { source, ...figures, at: new Date().toISOString() } } as never, note.body);
+    }
+  });
 }

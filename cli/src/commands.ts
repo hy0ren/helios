@@ -19,7 +19,7 @@ export const choiceFor = (raw: string): string | undefined => ALIASES[raw.trim()
 export interface CommandContext {
   api: Sessions; id: string; cwd: string;
   say(text: string, tone?: 'info' | 'error'): void;
-  switchTo(id: string): void; exit(): void;
+  switchTo(session: Pick<SessionSummary, 'id' | 'mode' | 'backend'>): void; exit(): void;
   configured?(s: SessionSummary): void;
   lastReply(): string; send(text: string): Promise<void>;
   copy?: (text: string) => Promise<void>; shell?: (command: string, cwd: string) => Promise<string>;
@@ -111,11 +111,11 @@ export async function runCommand(input: string, c: CommandContext): Promise<void
       case '/clear': {
         const current = await c.api.get(c.id);
         const { id } = await c.api.create({ cwd: current.cwd, backend: current.backend, mode: current.mode, dirs: current.dirs });
-        return c.switchTo(id);
+        return c.switchTo({ id, mode: current.mode, backend: current.backend });
       }
       case '/resume': {
         const list = (await c.api.list()).filter(s => s.cwd === c.cwd);
-        if (arg) { if (!list.some(s => s.id === arg)) return c.say('No session with that id in this folder', 'error'); return c.switchTo(arg); }
+        if (arg) { const s = list.find(s => s.id === arg); if (!s) return c.say('No session with that id in this folder', 'error'); return c.switchTo(s); }
         return c.say(list.length ? list.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).map(s => `${s.id}  ${s.title}`).join('\n') + '\nResume with /resume <id>' : 'No sessions in this folder yet');
       }
       case '/status': { const s = await c.api.get(c.id); return c.say(`Session ${s.id}\nFolder ${s.cwd}${s.dirs.length ? ' + ' + s.dirs.join(', ') : ''}\nModel ${s.backend}  mode ${s.mode}  data ${s.sensitivity}`); }

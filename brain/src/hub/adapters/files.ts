@@ -25,8 +25,8 @@ export async function listSkills(dir: string | null): Promise<string[]> {
 export async function writeShared(o: { skills: string | null; instructions: string | null }, master: Pick<Master, 'skill'>, state: ToolState, only: string[]) {
   for (const item of only) {
     if (item.startsWith('skill:') && o.skills) {
-      const name = item.slice(6), body = await master.skill(name);
-      if (body !== null && /^[\w.-]{1,80}$/.test(name)) await writeIfChanged(join(o.skills, name, 'SKILL.md'), body);
+      const name = item.slice(6), body = state.skillBodies ? state.skillBodies.get(name) : await master.skill(name);
+      if (typeof body === 'string' && /^[\w.-]{1,80}$/.test(name)) await writeIfChanged(join(o.skills, name, 'SKILL.md'), body);
     }
     if (item === 'instructions' && o.instructions && state.instructions !== null) await writeIfChanged(o.instructions, state.instructions);
   }

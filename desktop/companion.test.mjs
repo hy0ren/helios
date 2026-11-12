@@ -10,10 +10,14 @@ let electron;
 for(const p of [process.env.PLAYWRIGHT_MODULE,join(homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean))try{electron=(await import(pathToFileURL(p).href))._electron;if(electron)break;}catch{}
 assert(electron,'Playwright required');
 const work=await mkdtemp(join(tmpdir(),'h-companion-')), socket=join(work,'b.sock');await mkdir(join(work,'home'));
-const id='chat-11111111-1111-1111-1111-111111111111';let posted=[];
+const id='chat-11111111-1111-1111-1111-111111111111';let posted=[], onPage;
 const server=createServer(async(req,res)=>{
  const json=v=>res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(v));
- if(req.url==='/')return res.writeHead(200,{'content-type':'text/html'}).end((await readFile(join(repo,'app/dist/index.html'),'utf8')).replace(/<link[^>]+fonts\.(?:googleapis|gstatic)\.com[^>]*>/g,''));
+ if(req.url==='/'){
+  const pending=onPage;onPage=null;
+  if(pending)await new Promise(resolve=>pending(resolve));
+  return res.writeHead(200,{'content-type':'text/html'}).end((await readFile(join(repo,'app/dist/index.html'),'utf8')).replace(/<link[^>]+fonts\.(?:googleapis|gstatic)\.com[^>]*>/g,''));
+ }
  if(req.url==='/api/chats')return json([{createdAt:'2026-10-30T00:00:00Z',updatedAt:'2026-10-30T00:00:00Z',type:'chat',id,title:'Existing work',sub:'Fixture chat',messages:[{role:'user',text:'Earlier prompt'}]}]);
  if(req.url==='/api/projects')return json([{id:'p1',title:'Fixture project',name:'Fixture project',line:'Fixture work',status:['ok','Active'],icon:'folder',ctx:'',next:'',building:null,agents:[],steps:[],notes:[],files:[],createdAt:'2026-10-30T00:00:00Z',updatedAt:'2026-10-30T00:00:00Z',provenance:{kind:'vault',ref:'Projects/Fixture.md'}}]);
  if(req.url==='/api/chat') {let text='';for await(const c of req)text+=c;posted.push(JSON.parse(text));res.writeHead(200,{'content-type':'text/event-stream'});res.write('event: meta\ndata: '+JSON.stringify({chatId:posted.at(-1).chatId||'chat-22222222-2222-2222-2222-222222222222',target:'local-general'})+'\n\nevent: text\ndata: {"t":"Fixture reply"}\n\n');setTimeout(()=>res.end('event: done\ndata: {}\n\n'),300);return;}
@@ -30,6 +34,8 @@ try{
  const main=app.windows().find(w=>w.url().startsWith('helios://app/')&&!w.url().includes('/__companion/'));
  await main.waitForFunction(id=>window.Helios?.data?.list('chats').some(c=>c.id===id),id).catch(async e=>{console.log(await main.evaluate(()=>({ready:document.readyState,keys:Object.keys(window.Helios||{}),errors:document.getElementById('helios-errors')?.textContent,chats:window.Helios?.data?.list('chats')})));throw e;});
  await main.evaluate(id=>window.Helios.navigate('chats',id),id);
+ // The companion takes macOS focus. Keep physical keystrokes out of this scripted fixture.
+ await app.evaluate(()=>{globalThis.__heliosCompanion.window.webContents.on('before-input-event',event=>event.preventDefault());});
  await app.evaluate(()=>globalThis.__heliosCompanion.open());
  const pages=app.windows();const companion=pages.find(w=>w.url().includes('/__companion/'));assert(companion);
  await companion.locator('#message').waitFor({state:'visible'});
@@ -38,7 +44,9 @@ try{
  await companion.locator('#message').fill('Continue this work');await companion.locator('#send').click();
  await companion.getByText('Fixture reply',{exact:true}).waitFor();assert.equal(posted[0].chatId,id);assert.deepEqual(posted[0].context,['Projects/Fixture.md']);
  // Escape collapses but does not destroy the streaming renderer or its draft.
- await companion.locator('#message').fill('Unsaved draft');await companion.keyboard.press('Escape');
+ await companion.locator('#message').fill('Unsaved draft');
+ await companion.evaluate(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',cancelable:true})));
+ await companion.locator('#launcher').waitFor({state:'visible'});
  assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.expanded()),false);
  if(process.platform==='darwin')assert.equal(await app.evaluate(({app})=>app.dock.isVisible()),true,'Collapsing the companion must not hide Helios from the Dock');
  await app.evaluate(()=>globalThis.__heliosCompanion.open());await companion.locator('#message').waitFor({state:'visible'});assert.equal(await companion.locator('#message').inputValue(),'Unsaved draft');
@@ -109,5 +117,40 @@ try{
  await app.evaluate(()=>globalThis.__heliosCompanion.window.close());
  assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.window.isDestroyed()),false);
  assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.expanded()),false);
+
+ // Releasing the shortcut before chat selection loads must not start a late recording.
+ await companion.evaluate(()=>{
+   window.oldFixtureChatButton=document.querySelector('#chat-list button');
+   const fetcher=window.fetch;window.fetch=async(input,init)=>{
+     if(input==='/api/chats')await new Promise(resolve=>{window.releaseFixtureChats=resolve;});
+     return fetcher(input,init);
+   };
+ });
+ await app.evaluate(()=>globalThis.__heliosCompanion.activateVoice());
+ await companion.waitForFunction(()=>typeof window.releaseFixtureChats==='function');
+ await companion.evaluate(()=>{
+   window.dispatchEvent(new KeyboardEvent('keyup',{code:'Space'}));window.releaseFixtureChats();
+ });
+ await companion.waitForFunction(()=>document.querySelector('#chat-list button')!==window.oldFixtureChatButton);
+ assert.equal(await companion.locator('#mic').getAttribute('aria-pressed'),'false');
+
+ // The replacement main window starts its own probe while the closed window's probe is outstanding.
+ const closeMain=()=>app.evaluate(({BrowserWindow})=>new Promise(resolve=>{
+   const window=BrowserWindow.getAllWindows().find(w=>w!==globalThis.__heliosCompanion.window);
+   window.once('closed',resolve);window.close();
+ }));
+ const showMain=()=>companion.evaluate(()=>window.heliosDesktop.showApp());
+ const probe=async (timeout,label)=>{
+   const page=new Promise(resolve=>{onPage=resolve;});
+   await showMain();
+   return Promise.race([page,new Promise((_,reject)=>setTimeout(()=>reject(Error(label)),timeout).unref())]);
+ };
+ await closeMain();
+ const releaseFirst=await probe(5000,'Reopened main window did not start its probe');
+ try {
+   await closeMain();
+   const releaseSecond=await probe(1000,'Replacement main window did not start its own probe');
+   releaseSecond();
+ } finally {releaseFirst();}
  console.log('companion ok: owned-window writes, chat/project continuation, streaming, draft survives collapse, sandbox/child bridge restriction');
 }finally{await app?.close();server.closeAllConnections();await new Promise(ok=>server.close(ok));await rm(work,{recursive:true,force:true});}

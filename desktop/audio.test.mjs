@@ -48,6 +48,13 @@ test('cancelled pending microphone acquisition stops late tracks without disturb
   assert.deepEqual(f.calls.done, []); assert.deepEqual(f.calls.failed, []);
 });
 
+test('stopping before microphone access resolves ends the turn without recording', async () => {
+  const media = deferred(), f = fixture({ media }); const pending = f.start();
+  f.audio.stop(); media.resolve(f.stream); await pending;
+  assert(f.tracks[0].stops > 0); assert.equal(f.recorders.length, 0);
+  assert.equal(f.calls.stopped, 1); assert.deepEqual(f.calls.done, ['']); assert.equal(f.calls.transcribe, 0);
+});
+
 test('cancelling while decoding never submits audio or appends a late transcript', async () => {
   const decode = deferred(), f = fixture({ decode }); await f.start(); f.audio.stop();
   const ending = f.recorders[0].onstop(); await tick(); f.audio.cancel(); decode.resolve(f.decoded); await ending;

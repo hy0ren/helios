@@ -10,6 +10,39 @@ function harness(handler: (args: string[], stdin?: string) => any) {
 }
 const boardOut = (args: string[]) => ({ rows: args[1].split(',').map((s, i) => row(s.split('|')[0], i % 3 === 0 ? 1.5 : i % 3 === 1 ? -2 : 0)) });
 
+const coinView = (id: string, closes: number[]) => ({ id, name: id, kind: 'crypto', range: '90d', status: 'live', price: closes.at(-1)!, pct: 3, candles: closes.map((c, t) => ({ t, o: c, h: c, l: c, c })), updatedAt: null }) as any;
+function coinHarness(handler: (args: string[]) => any, coin: (id: string) => Promise<any>, cryptoWait?: number) {
+  const calls: string[][] = [], asked: string[] = [];
+  const r = createResearch({ now: () => Date.parse('2026-11-10T15:00:00Z'), cryptoWait, coin: id => { asked.push(id); return coin(id); }, run: async args => { calls.push(args); const v = handler(args); if (v instanceof Error) throw v; if (v === 'hang') return new Promise<string>(() => {}); return JSON.stringify(v); } });
+  return { r, calls, asked };
+}
+
+test('the crypto board uses Yahoo when it answers, with no source note and no Coinbase calls', async () => {
+  const h = coinHarness(boardOut, async id => coinView(id, [100, 110]));
+  const b = (await h.r.board('crypto'))! as any;
+  assert.equal(h.asked.length, 0); assert.equal(b.source, undefined); assert.equal(b.groups[0].rows.length, 11);
+});
+
+test('the crypto board falls back to Coinbase when Yahoo fails, using daily closes for the move', async () => {
+  const h = coinHarness(() => new Error('blocked'), async id => id === 'DOGE-USD' ? { ...coinView(id, []), status: 'unavailable', price: null } : coinView(id, [90, 100, 125]));
+  const b = (await h.r.board('crypto'))! as any, btc = b.groups[0].rows[0];
+  assert.equal(b.source, 'Coinbase');
+  assert.deepEqual(btc, { symbol: 'BTC-USD', name: 'Bitcoin', price: 125, change: 25, pct: 25, currency: null, points: [90, 100, 125] });
+  assert.equal(b.groups[0].rows.length, 10, 'a coin Coinbase has no answer for is left out');
+  assert.deepEqual(b.breadth, { up: 10, down: 0, flat: 0 });
+});
+
+test('a hung Yahoo does not hold the crypto board past the wait', async () => {
+  const h = coinHarness(() => 'hang', async id => coinView(id, [100, 110]), 5);
+  assert.equal(((await h.r.board('crypto'))! as any).source, 'Coinbase');
+});
+
+test('Yahoo and Coinbase both down still fails the board, and other boards never ask Coinbase', async () => {
+  const h = coinHarness(() => new Error('blocked'), async () => { throw new Error('down'); });
+  await assert.rejects(h.r.board('crypto'));
+  await assert.rejects(h.r.board('oil')); assert.equal(h.asked.filter(s => !s.endsWith('-USD')).length, 0); assert.equal(h.asked.length, 11);
+});
+
 test('validSymbol accepts ^GSPC GC=F BTC-USD BRK-B 000001.SS and rejects lowercase, -rf, spaces, $( )', () => {
   for (const s of ['^GSPC', 'GC=F', 'BTC-USD', 'BRK-B', '000001.SS']) assert.ok(validSymbol(s), s);
   for (const s of ['aapl', '-rf', 'A B', '$(id)', '', 'A'.repeat(21)]) assert.ok(!validSymbol(s), s);

@@ -5,6 +5,7 @@ import type { EventLog } from '../log.ts';
 import type { Scheduler } from '../scheduler.ts';
 import type { Secrets } from '../secrets.ts';
 import { connectorRecord, type ConnectorEntry } from '../collections.ts';
+import { localDay } from '../dates.ts';
 export type { Secrets } from '../secrets.ts';
 
 export interface ConnectorContext { vault: Vault; index: Index; log: EventLog; secrets: Secrets; signal?: AbortSignal }
@@ -22,7 +23,6 @@ export class NeedsSignIn extends Error {
 interface Options extends Omit<ConnectorContext, 'signal'> { enabled?: boolean; scheduler: Pick<Scheduler, 'add' | 'remove' | 'nextRun'>; now?: () => Date }
 // Machine-managed snapshot: external edits require a stopped brain and restart.
 const path = 'System/Connectors.md';
-const dateKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const validId = (id: string) => /^[a-z0-9][a-z0-9-]{0,79}$/.test(id);
 
 export async function createConnectorRegistry(options: Options) {
@@ -87,9 +87,9 @@ export async function createConnectorRegistry(options: Options) {
         const entry = next.get(id)!;
         if (!failure) { entry.last = now().toISOString(); delete entry.need; delete entry.needKey; }
         else {
-          const today = dateKey(now()); entry.errors ??= {};
+          const today = localDay(now()); entry.errors ??= {};
           entry.errors[today] = (entry.errors[today] ?? 0) + 1;
-          const days = new Set(Array.from({ length: 7 }, (_, i) => { const d = new Date(now()); d.setDate(d.getDate() - i); return dateKey(d); }));
+          const days = new Set(Array.from({ length: 7 }, (_, i) => { const d = new Date(now()); d.setDate(d.getDate() - i); return localDay(d); }));
           for (const day of Object.keys(entry.errors)) if (!days.has(day)) delete entry.errors[day];
           if (failure instanceof NeedsSignIn) { entry.need = failure.need ?? 'Sign in again'; entry.needKey ??= randomUUID(); }
         }

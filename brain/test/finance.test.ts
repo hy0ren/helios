@@ -53,9 +53,12 @@ test('yearly limits come from System/Goals.md, seeded once', async () => {
 });
 
 test('finance code has no payment, transfer or trading endpoint', async () => {
-  for (const f of ['../src/finance.ts', '../src/connectors/plaid.ts']) {
+  for (const [f, forbidden] of [
+    ['../src/finance.ts', /\/transfer|payment_initiation|\/orders|place_order|bill_pay/i],
+    ['../src/connectors/plaid.ts', /transfer|payment_initiation|\/orders|place_order|bill_pay/i],
+  ] as const) {
     const source = await readFile(new URL(f, import.meta.url), 'utf8');
-    assert.doesNotMatch(source, /\/transfer|payment_initiation|\/orders|place_order|bill_pay/i, f);
+    assert.doesNotMatch(source, forbidden, f);
   }
 });
 

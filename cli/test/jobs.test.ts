@@ -35,3 +35,26 @@ test('helios attach <job> prints each new step once and stops when the job ends'
   assert.match(lines.at(-1)!, /Done: Built the form/);
   assert.equal(await followJob({ get: async () => [] } as any, 'job-x', () => {}, { intervalMs: 1 }), 1);
 });
+
+test('a later approval with the same text is shown again', async () => {
+  const states = ['need', 'need', 'run', 'need', 'done'];
+  let poll = 0;
+  const brain = { get: async (path: string) => {
+    if (path === '/api/runs') return [];
+    const out = states[poll++];
+    return [{ id: 'job-b', st: out, out, appr: 'Read the report', prog: out }];
+  } };
+  const lines: string[] = [];
+  assert.equal(await followJob(brain, 'job-b', s => lines.push(s), { intervalMs: 1 }), 0);
+  assert.equal(lines.filter(line => line.startsWith('Needs you')).length, 2);
+});
+
+test('aborting during the poll interval ends the follow promptly', { timeout: 1000 }, async () => {
+  const controller = new AbortController();
+  const brain = { get: async (path: string) => {
+    if (path === '/api/runs') return [];
+    setImmediate(() => controller.abort());
+    return [{ id: 'job-b', st: 'run', out: 'run' }];
+  } };
+  assert.equal(await followJob(brain, 'job-b', () => {}, { signal: controller.signal, intervalMs: 2500 }), 1);
+});

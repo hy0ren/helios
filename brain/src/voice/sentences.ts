@@ -7,6 +7,7 @@ export class SentenceSplitter {
   private droppingWord = false;
   private mode: 'text' | 'label' | 'afterLabel' | 'destination' | 'inline' | 'code' = 'text';
   private depth = 0;
+  private destinationEscape = false;
   private codeLine = '';
   private codeOverflow = false;
   private ticks = 0;
@@ -30,6 +31,7 @@ export class SentenceSplitter {
     this.emit();
     this.mode = 'text';
     this.depth = this.fence = this.ticks = 0;
+    this.destinationEscape = false;
     this.prefix = '';
     this.list = false;
     return this.output;
@@ -38,7 +40,7 @@ export class SentenceSplitter {
   private character(char: string) {
     if (this.mode === 'code') {
       if (char === '\n') {
-        const closing = new RegExp('^ {0,3}' + this.marker + '{' + this.fence + ',}[ \t]*$');
+        const closing = new RegExp('^ {0,3}' + this.marker + '{' + this.fence + ',}[ \t]*\r?$');
         if (!this.codeOverflow && closing.test(this.codeLine)) { this.mode = 'text'; this.prefix = ''; }
         this.codeLine = ''; this.codeOverflow = false;
       } else if (this.codeLine.length < LIMIT) this.codeLine += char;
@@ -54,8 +56,10 @@ export class SentenceSplitter {
     if (this.mode === 'code') { if (char === '\n') this.codeLine = ''; return; }
     if (this.mode === 'inline') return;
     if (this.mode === 'destination') {
-      if (char === '(') this.depth = Math.min(LIMIT, this.depth + 1);
-      if (char === ')' && --this.depth === 0) this.mode = 'text';
+      if (this.destinationEscape) this.destinationEscape = false;
+      else if (char === '\\') this.destinationEscape = true;
+      else if (char === '(') this.depth++;
+      else if (char === ')' && --this.depth === 0) this.mode = 'text';
       return;
     }
     if (this.mode === 'afterLabel') {
@@ -95,7 +99,7 @@ export class SentenceSplitter {
     if (this.mode === 'code') {
       if (ticks >= this.fence) { this.mode = 'text'; this.prefix = ''; }
     } else if (this.mode === 'inline') {
-      if (ticks >= this.fence) this.mode = 'text';
+      if (ticks === this.fence) this.mode = 'text';
     } else {
       if (this.marker === '~' && ticks < 3) return;
       this.fence = ticks;

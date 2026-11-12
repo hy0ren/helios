@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createMemo, validSymbol } from './live-prices.ts';
+import { createMemo } from './memo.ts';
+import { validSymbol, type LiveView } from './live-prices.ts';
 
 // Stock search, boards, analyst consensus and profiles for the Markets pages, through yfinance (tools/markets/research.py).
 // Yahoo's analyst data is shown as data only; Helios never turns it into advice.
@@ -32,29 +33,48 @@ export const BOARDS: { id: string; title: string; groups: Group[] }[] = [
     { title: 'Largest coins', symbols: [['BTC-USD', 'Bitcoin'], ['ETH-USD', 'Ethereum'], ['BNB-USD', 'BNB'], ['SOL-USD', 'Solana'], ['XRP-USD', 'XRP'], ['DOGE-USD', 'Dogecoin'], ['ADA-USD', 'Cardano'], ['AVAX-USD', 'Avalanche'], ['LINK-USD', 'Chainlink'], ['LTC-USD', 'Litecoin'], ['BCH-USD', 'Bitcoin Cash']] }] },
 ];
 const CONSENSUS = ['AAPL|Apple', 'MSFT|Microsoft', 'NVDA|NVIDIA', 'GOOGL|Alphabet', 'AMZN|Amazon', 'META|Meta Platforms', 'TSLA|Tesla', 'BRK-B|Berkshire Hathaway', 'JPM|JPMorgan Chase', 'XOM|Exxon Mobil', 'UNH|UnitedHealth', 'LLY|Eli Lilly'];
-const SEARCH_MS = 10 * 60_000, BOARD_MS = 3 * 60_000, PROFILE_MS = 30 * 60_000, UNKNOWN_MS = 2 * 60_000, CONSENSUS_MS = 6 * 3600e3, PARTIAL_MS = 10 * 60_000;
+const SEARCH_MS = 10 * 60_000, BOARD_MS = 3 * 60_000, PROFILE_MS = 30 * 60_000, UNKNOWN_MS = 2 * 60_000, CONSENSUS_MS = 6 * 3600e3, PARTIAL_MS = 10 * 60_000, CRYPTO_WAIT_MS = 8_000;
 const PYTHON = fileURLToPath(new URL('../../../tools/markets/.venv/bin/python', import.meta.url)), SCRIPT = fileURLToPath(new URL('../../../tools/markets/research.py', import.meta.url));
 const defaultRun = (args: string[], stdin?: string) => new Promise<string>((ok, bad) => {
   const child = execFile(PYTHON, [SCRIPT, ...args], { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 }, (e, out) => e ? bad(e) : ok(out));
   child.stdin?.on('error', () => {}); child.stdin?.end(stdin ?? '');
 });
 
-export function createResearch(d: { run?: (args: string[], stdin?: string) => Promise<string>; now?: () => number } = {}) {
+export function createResearch(d: { run?: (args: string[], stdin?: string) => Promise<string>; now?: () => number; coin?: (id: string) => Promise<LiveView | null>; cryptoWait?: number } = {}) {
   const run = d.run ?? defaultRun, now = d.now ?? Date.now, { memo, kept } = createMemo(now);
   const call = async (args: string[], stdin?: string) => { try { return JSON.parse(await run(args, stdin)); } catch (e) { throw Object.assign(new Error('Market data unavailable'), { code: (e as { code?: unknown })?.code }); } };
   const iso = () => new Date(now()).toISOString();
   const spec = (id: string) => BOARDS.find(b => b.id === id);
 
+  type Board = (typeof BOARDS)[number];
+  const grouped = (b: Board, by: Map<string, Row>) => {
+    const groups = b.groups.map(g => ({ title: g.title, rows: g.symbols.map(([s]) => by.get(s)).filter((r): r is Row => !!r) }));
+    if (!groups.some(g => g.rows.length)) throw new Error('Market data unavailable');   // yfinance reports a block as an empty answer
+    return groups;
+  };
+  async function yahoo(b: Board) {
+    const out = await call(['board', b.groups.flatMap(g => g.symbols.map(([s, n]) => `${s}|${n}`)).join(',')]);
+    return { groups: grouped(b, new Map<string, Row>((Array.isArray(out?.rows) ? out.rows : []).map((r: Row) => [r.symbol, r]))) };
+  }
+  async function coinbase(b: Board) {
+    const by = new Map<string, Row>();
+    for (const [symbol, name] of b.groups.flatMap(g => g.symbols)) {   // one at a time: Coinbase allows about 10 requests a second
+      const v = await d.coin!(symbol).catch(() => null), closes = (v?.candles ?? []).map(c => c.c), prev = closes.at(-2), price = v?.price;
+      if (price == null || !prev) continue;
+      by.set(symbol, { symbol, name, price, change: price - prev, pct: (price / prev - 1) * 100, currency: null, points: closes });
+    }
+    return { groups: grouped(b, by), source: 'Coinbase' };
+  }
+  // Yahoo's board carries the full list, so it goes first; a block can hang for a minute, so it only gets a few seconds.
+  const within = <T,>(work: Promise<T>, ms: number) => new Promise<T>((ok, bad) => { const timer = setTimeout(() => bad(new Error('Market data unavailable')), ms); work.then(ok, bad).finally(() => clearTimeout(timer)); });
+
   async function board(id: string) {
     const b = spec(id); if (!b) return null;
     return memo(`board:${id}`, BOARD_MS, async () => {
-      const out = await call(['board', b.groups.flatMap(g => g.symbols.map(([s, n]) => `${s}|${n}`)).join(',')]);
-      const by = new Map<string, Row>((Array.isArray(out?.rows) ? out.rows : []).map((r: Row) => [r.symbol, r]));
-      const groups = b.groups.map(g => ({ title: g.title, rows: g.symbols.map(([s]) => by.get(s)).filter((r): r is Row => !!r) }));
-      if (!groups.some(g => g.rows.length)) throw new Error('Market data unavailable');   // yfinance reports a block as an empty answer
+      const got: { groups: { title: string; rows: Row[] }[]; source?: string } = id === 'crypto' && d.coin ? await within(yahoo(b), d.cryptoWait ?? CRYPTO_WAIT_MS).catch(() => coinbase(b)) : await yahoo(b);
       const breadth = { up: 0, down: 0, flat: 0 };
-      for (const r of groups.flatMap(g => g.rows)) breadth[r.pct != null && r.pct > 0 ? 'up' : r.pct != null && r.pct < 0 ? 'down' : 'flat']++;
-      return { id, title: b.title, groups, breadth, asOf: iso() };
+      for (const r of got.groups.flatMap(g => g.rows)) breadth[r.pct != null && r.pct > 0 ? 'up' : r.pct != null && r.pct < 0 ? 'down' : 'flat']++;
+      return { id, title: b.title, groups: got.groups, breadth, asOf: iso(), ...(got.source ? { source: got.source } : {}) };
     });
   }
   return {

@@ -21,31 +21,40 @@ export async function companionAsset(req) {
 export function createCompanion({ app, owned, getMain, external, test = false, restartActions = [] }) {
   let quitting = false;
   app.on('before-quit',()=>{quitting=true;});
-  let window, expanded = false, selection = {}, target = null, contextError = '', shortcut = false, tray, transcribing = false, capturing = false, opening = false;
+  let window, view = 'orb', selection = {}, target = null, contextError = '', shortcut = false, tray, transcribing = false, capturing = false;
+  let opening, ready = false, dictateOnLoad = false;
+  const expanded = () => view === 'expanded';
   const trusted = event => owned.has(BrowserWindow.fromWebContents(event.sender)) && event.senderFrame === event.sender.mainFrame && event.senderFrame.url.startsWith(ORIGIN + '/');
   const onlyCompanion = event => trusted(event) && event.sender === window?.webContents && event.senderFrame.url === ROOT+'index.html';
-  const state = () => ({selection, target: target ? {app:target.app,title:target.title} : null, expanded, shortcut, contextError});
+  const state = () => ({selection, target: target ? {app:target.app,title:target.title} : null, expanded:expanded(), shortcut, contextError});
   function position() {
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     // Top centre, hanging just under the menu bar and notch like an island.
-    const width = expanded ? Math.min(440, area.width) : 48, height = expanded ? Math.min(460,area.height) : 48;
+    const width = expanded() ? Math.min(440, area.width) : 48, height = expanded() ? Math.min(460,area.height) : 48;
     window.setBounds({x:Math.round(area.x+(area.width-width)/2),y:area.y+4,width,height});
   }
-  function emit() { if (window && !window.isDestroyed()) window.webContents.send('helios:open',state()); }
+  function emit(dictate = false) {
+    if(window.isDestroyed())return;
+    if(ready)window.webContents.send('helios:open',{...state(),dictate});
+    else dictateOnLoad=dictate;
+  }
   async function open(dictate = false, fromMain = false) {
-    if (opening) return; opening = true;
+    if (opening) return; const intent = {}; opening = intent;
     try {
       // Read the target before Helios takes focus; no screen pixels are captured here.
-      if (!expanded) {
-        contextError='';
-        if(fromMain || !test && [...owned].some(w=>w!==window&&!w.isDestroyed()&&w.isFocused()))target={kind:'helios',app:'Helios',title:'Current page'};
-        else try { target = test ? null : await foreground(); } catch(e) { target = null;contextError=e.message; }
+      if (!expanded()) {
+        let nextTarget = null, error = '';
+        if(fromMain || !test && [...owned].some(w=>w!==window&&!w.isDestroyed()&&w.isFocused()))nextTarget={kind:'helios',app:'Helios',title:'Current page'};
+        else try { nextTarget = test ? null : await foreground(); } catch(e) { error=e.message; }
+        if(opening!==intent||window.isDestroyed())return;
+        target=nextTarget;contextError=error;
       }
-      expanded = true; position(); window.show(); window.focus(); window.webContents.send('helios:open', {...state(),dictate});
-    } finally { opening = false; }
+      if(window.isDestroyed())return;
+      view='expanded';position();window.show();window.focus();emit(dictate);
+    } finally { if(opening===intent)opening=null; }
   }
-  function collapse() { expanded = false;position();window.showInactive();emit(); }
-  function hide() { expanded=false;emit();window.hide(); }
+  function collapse() { opening=null;view='orb';position();window.showInactive();emit(); }
+  function hide() { opening=null;view='hidden';emit();window.hide(); }
   function showMain() { let main = getMain(); if (!main || main.isDestroyed()) return; if(main.isMinimized())main.restore();main.show();main.focus(); }
   window = new BrowserWindow({width:64,height:64,frame:false,transparent:true,resizable:false,show:false,alwaysOnTop:true,skipTaskbar:true,hasShadow:false,
     webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
@@ -54,7 +63,11 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
   window.setVisibleOnAllWorkspaces(true,{visibleOnFullScreen:true});
   window.webContents.setWindowOpenHandler(({url})=>{if(/^https?:/i.test(url))external(url);return{action:'deny'};});
   for(const name of ['will-navigate','will-redirect','will-frame-navigate']) window.webContents.on(name,e=>{if(e.url!==ROOT+'index.html')e.preventDefault();});
-  window.webContents.once('did-finish-load',()=>{position();window.showInactive();emit();});
+  window.webContents.on('did-start-loading',()=>{ready=false;});
+  window.webContents.on('did-finish-load',()=>{
+    ready=true;position();if(view==='orb')window.showInactive();
+    const dictate=dictateOnLoad;dictateOnLoad=false;emit(dictate);
+  });
   window.loadURL(ROOT+'index.html');
   ipcMain.handle('helios:companion',(event,action)=>{
     if(!trusted(event))throw Error('Forbidden');
@@ -75,7 +88,7 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
     selection={...value};
   });
   ipcMain.handle('helios:capture',async event=>{
-    if(!onlyCompanion(event)||!expanded)throw Error('Forbidden');
+    if(!onlyCompanion(event)||!expanded())throw Error('Forbidden');
     if(target?.kind==='helios') {
       const main=getMain();if(!main||main.isDestroyed()||!main.webContents.getURL().startsWith(ORIGIN+'/'))throw Error('Open a Helios page first.');
       return main.webContents.executeJavaScript(`(() => ({app:'Helios',title:document.querySelector('.page-head h1')?.textContent || 'Current page',text:(document.getElementById('main-scroll')?.innerText || '').slice(0,60000)}))()`);
@@ -85,7 +98,7 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
     try{return await capture(target.windowId,target.ownerPid);}finally{capturing=false;}
   });
   ipcMain.handle('helios:dictation',async(event,audio)=>{
-    if(!onlyCompanion(event)||!expanded)throw Error('Forbidden');
+    if(!onlyCompanion(event)||!expanded())throw Error('Forbidden');
     if(transcribing)throw Error('Dictation is already processing');transcribing=true;
     try{return await transcribe(audio);}finally{transcribing=false;}
   });
@@ -102,5 +115,5 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
   }
   screen.on('display-metrics-changed',position);screen.on('display-removed',position);
   app.on('will-quit',()=>{globalShortcut.unregister('Command+Alt+Space');tray?.destroy();});
-  return {window,open,collapse,hide,activateVoice,expanded:()=>expanded};
+  return {window,open,collapse,hide,activateVoice,expanded};
 }
