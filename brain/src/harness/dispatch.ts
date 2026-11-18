@@ -38,7 +38,7 @@ export function createDispatcher(o: { tools: Tool[]; permissions: Pick<ReturnTyp
     const result = await tool.run(input, toolCtx);
     if (result.sensitivity) await ctx.updateSensitivity(result.sensitivity);
     const output = result.output.length > MAX_OUTPUT ? result.output.slice(0, MAX_OUTPUT) + '\n[output truncated]' : result.output;
-    await ctx.emit({ t: 'tool_result', id, ok: result.ok, summary: output.split('\n')[0].slice(0, 200), ...(result.diff ? { diff: result.diff } : {}) });
+    await ctx.emit({ t: 'tool_result', id, ok: result.ok, summary: output.split('\n')[0].slice(0, 200), ...(result.diff ? { diff: result.diff } : {}), ...(result.session ? { session: result.session } : {}) });
     return { ok: result.ok, output };
   };
 }

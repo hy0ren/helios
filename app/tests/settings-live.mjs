@@ -85,16 +85,16 @@ try {
   // The Chats list is the real store: no sample chats, and rename and delete work.
   await page.evaluate(() => Helios.navigate('chats', Helios.sections.find(s => s.id === 'chats').def));
   await main.getByText('April 15.').waitFor();
-  const tree = () => page.evaluate(() => Helios.sections.find(s => s.id === 'chats').tree[0].items.map(i => i.label));
+  const tree = () => page.evaluate(() => Helios.sections.find(s => s.id === 'chats').tree.find(g => g.label === 'Recent').items.map(i => i.label));
   assert.deepEqual(await tree(), ['Tax question']);
-  await main.locator('[data-cx="rename"]').click();
+  await main.locator('.ws-win.focus [data-ws="menu"]').click(); await page.getByRole('menuitem', { name: 'Rename' }).click();
   await page.locator('dialog[open] [name="title"]').fill('Taxes');
   await page.locator('dialog[open]').getByRole('button', { name: 'Rename' }).click();
-  await page.waitForFunction(() => Helios.sections.find(s => s.id === 'chats').tree[0].items[0]?.label === 'Taxes');
-  await main.locator('[data-cx="delete"]').click();
+  await page.waitForFunction(() => Helios.sections.find(s => s.id === 'chats').tree.find(g => g.label === 'Recent').items[0]?.label === 'Taxes');
+  await main.locator('.ws-win.focus [data-ws="menu"]').click(); await page.getByRole('menuitem', { name: 'Move to Trash' }).click();
   assert.equal(await page.locator('dialog[open]').count(), 0, 'a chat moves to Trash without a confirmation');
   await page.waitForFunction(() => Helios.current.page === 'start');
-  await main.getByText('No chats yet', { exact: false }).waitFor();
+  await main.getByText('Ask anything, or type @ to bring in a note.').waitFor();
 
   // Usage: hover for the summary, click for the details.
   await page.locator('#rail-usage').hover();

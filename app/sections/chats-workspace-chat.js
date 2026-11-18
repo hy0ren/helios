@@ -1,0 +1,151 @@
+/* Chat windows for the Chats workspace: one saved chat (or a new one) per window, with its own model,
+   effort and Force local. Replies stream through H.chat.reply into nodes this pane owns. */
+(function () {
+  'use strict';
+  const H = window.Helios;
+  if (!H || !H.workspace) return;
+  const ic = H.icon;
+  let count = 0;
+  /* the record's copy of a reply: as shown, or, for a stopped or failed one, what arrived (maybe a little more) then the brain's marker */
+  const CUT = '> Reply interrupted';
+  const saved = (text, shown) => text === shown || (text.endsWith(CUT) && text.slice(0, -CUT.length).trimEnd().startsWith(shown));
+  /* Helios's turns render as Markdown; Daniel's stay as typed */
+  function entry(role, text) {
+    const node = document.createElement('div');
+    node.className = 'entry ' + role;
+    if (role === 'ai') { node.dataset.wsReply = ''; H.markdown(node, text, true); return node; }
+    const p = node.appendChild(document.createElement('p'));
+    p.style.whiteSpace = 'pre-wrap'; p.textContent = text;
+    return node;
+  }
+  H.workspace.register('chat', (leaf, win) => {
+    const n = ++count, st = { chatId: leaf.id || undefined };
+    let model = H.prefs.model(), effort = H.prefs.effort(), local = false, note = null, nodes = [], baseline = null, shown = null;
+    const record = () => st.chatId && H.data.list('chats').find(c => c.id === st.chatId);
+    const node = document.createElement('div');
+    node.className = 'ws-pane';
+    node.innerHTML = `<div class="ws-log cx-log" role="log"><div class="ws-rec"></div><div class="cx-new"></div></div>` +
+      `<div class="ws-dock"><div class="composer chat-compose"><div class="ws-ctx"></div><div class="comp-input">` +
+      `<label class="sr-only" for="ws-in-${n}">Message</label><textarea id="ws-in-${n}" rows="1" placeholder="Ask Helios…"></textarea>` +
+      `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button>` +
+      `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button></div>` +
+      `<div class="comp-foot"><button class="comp-chip" type="button" data-cx="local" aria-pressed="false">Force local</button><span class="spacer"></span>` +
+      H.modelChip('data-cx="model"', model, effort) + `</div></div></div>`;
+    const log = node.querySelector('.ws-log'), rec = node.querySelector('.ws-rec'), live = node.querySelector('.cx-new'), ta = node.querySelector('textarea');
+    const composer = node.querySelector('.composer'), chip = node.querySelector('[data-cx="model"]'), localChip = node.querySelector('[data-cx="local"]');
+    const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
+    const paintChips = () => { H.paintModelChip(chip, model, effort); localChip.setAttribute('aria-pressed', String(local)); };
+
+    /* the saved transcript, then this window's turns until the record holds them. A saved turn replaces every live turn before it:
+       those are saved earlier or never will be (a failed send, a briefing read aloud). A failed turn keeps its Retry while it is the latest. */
+    function settle(messages) {
+      if (!nodes.length || st.busy || !messages) return;
+      let used = 0, at = baseline.length;
+      for (let s = 0; s < nodes.length;) {
+        const user = nodes[s], reply = nodes[s + 1]?.matches('.me') === false ? nodes[s + 1] : null, end = s + (reply ? 2 : 1);   /* a spoken turn may have no reply */
+        const prompt = user.querySelector('p')?.textContent.trimEnd(), answer = reply?._md?.trimEnd() || '';
+        const i = reply?.querySelector('button') ? -1 : messages.findIndex((m, k) => k >= at && m.role === 'user' && m.text === prompt && messages[k + 1]?.role === 'assistant' && saved(messages[k + 1].text, answer));
+        if (i >= 0) { at = i + 2; used = end; }
+        s = end;
+      }
+      if (!used) return;
+      nodes.splice(0, used).forEach(x => x.remove());
+      baseline = nodes.length ? messages.slice(0, at) : messages;
+    }
+    function draw() {
+      const messages = record()?.messages;
+      settle(messages);
+      const list = nodes.length ? baseline : messages || [];
+      if (list !== shown || list.length !== rec.childElementCount) {
+        shown = list;
+        rec.replaceChildren(...list.map(m => {
+          const e = entry(m.role === 'user' ? 'me' : 'ai', m.text);
+          if (m.target) { const who = document.createElement('div'); who.className = 'who'; who.textContent = H.chat.header(m); e.prepend(who); }
+          if (m.sources) { const s = document.createElement('div'); s.className = 'chat-sources'; s.innerHTML = H.chat.sources(m.sources); e.appendChild(s); }
+          return e;
+        }));
+      }
+      if (!list.length && !nodes.length) rec.innerHTML = '<p class="ws-empty">Ask anything, or type @ to bring in a note.</p>';
+    }
+    const scroll = () => {
+      if (!st.busy) draw();   /* a reply that ends after the record reloaded settles now, not at the next reload */
+      if (st.chatId && st.chatId !== win.leaf.id) win.rekey({ kind: 'chat', id: st.chatId });
+      H.chat.controls(composer, st); win.refresh();
+      log.scrollTop = log.scrollHeight;
+    };
+    function turn(user) {
+      if (!nodes.length) baseline = record()?.messages || [];
+      rec.querySelector('.ws-empty')?.remove();
+      const u = entry('me', user); nodes.push(u); live.appendChild(u);
+      return u;
+    }
+    function send() {
+      const text = ta.value.trim();
+      if (!text) { ta.focus(); return; }
+      if (st.busy) return;
+      ta.value = ''; grow();
+      turn(text);
+      H.chat.reply(st, { chatId: st.chatId, text, choice: model, effort, forceLocal: local, context: note ? [note.ref] : [] }, live, scroll);   /* it renders the Markdown itself */
+      const r = live.lastElementChild;   /* the reply itself carries _md, which settle() compares with the record */
+      nodes.push(r); r.dataset.wsReply = '';
+      if (local) r.dataset.wsLocal = '';   /* a forced-local turn stays local even if the chip is turned off */
+      scroll();
+    }
+    function renderNote() {
+      const box = node.querySelector('.ws-ctx'); box.replaceChildren();
+      if (!note) return;
+      const c = document.createElement('span'), x = document.createElement('button');
+      c.className = 'comp-chip ctx'; c.textContent = note.title;
+      x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove note context'); x.onclick = () => { note = null; renderNote(); };
+      c.appendChild(x); box.appendChild(c);
+    }
+    const setEffort = v => { effort = v; paintChips(); };
+    const openPicker = () => H.modelMenu(chip, model, v => { model = v; paintChips(); }, effort, setEffort);
+    const unbindNotes = H.chat.bindNotes(ta, 'ws-note-' + n, picked => { note = picked; renderNote(); });
+    const unbindSlash = H.chat.bindCommands(ta, 'ws-slash-' + n, { model: openPicker, effort: () => H.effortMenu(chip, effort, setEffort), local: () => localChip.click(), send,
+      newChat: () => H.workspace.open({ kind: 'chat', id: '' }, 'right'), project: H.workspace.newProject && (() => H.workspace.newProject()) });
+    ta.addEventListener('input', grow);
+    ta.addEventListener('keydown', e => { if (!e.defaultPrevented && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+    node.addEventListener('click', e => {
+      const b = e.target.closest('[data-cx]');
+      if (!b) return;
+      if (b.dataset.cx === 'send') { if (st.busy) st.controller?.abort(); else send(); }
+      else if (b.dataset.cx === 'local') { local = !local; paintChips(); }
+      else if (b.dataset.cx === 'model') openPicker();
+    });
+    if (H.voice) H.voice.bind(node.querySelector('[data-cx="mic"]'), () => {
+      let reply;
+      return {
+        request: { chatId: st.chatId, choice: model, effort, forceLocal: local || undefined, context: note ? [note.ref] : [] },
+        receive(event, data) {
+          if (event === 'heard' && data.text) turn(data.text);
+          if (event === 'text') { if (!reply) { reply = entry('ai', ''); nodes.push(reply); live.appendChild(reply); } H.markdown(reply, reply._md + data.t, true); }   /* spoken replies come in a few sentences: paint each at once */
+          scroll();
+        }
+      };
+    });
+    const off = H.on('data', ({ type }) => { if (type === 'chats') { draw(); H.chat.controls(composer, st); } });
+    draw(); H.chat.controls(composer, st);
+    return {
+      node,
+      title: () => record()?.title || 'New chat',
+      state: () => st.busy ? 'run' : '',
+      menu: () => st.chatId ? [
+        { label: 'Rename', run: () => H.openDialog({ title: 'Rename chat', fields: H.dialogField('Name', 'title', '', '', record()?.title || ''), submit: 'Rename',
+          onSubmit(form) { const title = form.querySelector('[name="title"]').value.trim(); if (!title) return 'Give the chat a name.'; H.call('PATCH', '/api/chats/' + encodeURIComponent(st.chatId), { title }).catch(e => H.toast(e.message)); return true; } }) },
+        { label: 'Move to Trash', icon: 'trash', run: () => H.trashChat(st.chatId) }
+      ] : [{ label: 'Nothing to rename yet', disabled: true, run() {} }],
+      appendDraft(text) { ta.value += text; grow(); ta.focus(); },
+      level: () => local ? 'local' : record()?.sensitivity || 'cloud',
+      takesLocal: () => true,
+      forceLocal() { local = true; paintChips(); },
+      save: () => ({ model, effort, local }),
+      restore(saved) {
+        if (typeof saved.model === 'string') model = saved.model;
+        if (typeof saved.effort === 'string') effort = saved.effort;
+        local = saved.local === true; paintChips();
+      },
+      destroy() { off(); unbindNotes(); unbindSlash(); }
+    };
+  });
+})();

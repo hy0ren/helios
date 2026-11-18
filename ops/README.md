@@ -108,6 +108,22 @@ installs `/etc/sudoers.d/helios-agent` after `visudo` checks it. Then sign the C
 `bash ops/test-agent-user.sh` (the agents can't read your vault or home, reach the brain's socket, use sudo, or touch
 each other's workspaces). Restart the brain afterwards so it sees the agent users.
 
+## Folder grants (project windows on Cursor, OpenCode, Hermes, Antigravity)
+These four tools work on their own: in a granted folder their edits and commands run as `helios-agent` without asking.
+Only you can grant a folder, from your own account:
+
+    bash ops/grant-folder.sh check ~/code/site          # what it would do; changes nothing
+    sudo bash ops/grant-folder.sh grant ~/code/site
+    sudo bash ops/grant-folder.sh revoke ~/code/site
+    bash ops/grant-folder.sh list
+
+`grant` gives `helios-agent` (and you, so its files stay editable) an inheritable read/write ACL on the folder,
+search-only on each parent up to your home, marks it a git `safe.directory` for `helios-agent`, and adds the resolved
+path to `/Users/Shared/Helios/grants` (root's, 644), which the brain reads. It refuses your home, the vault, the brain's
+data folder, anything inside or containing those, and anything outside your home or not yours. Don't grant a folder that
+holds secrets (`.env` files included): the tools can read and send anything in it. `revoke` removes the ACLs and the
+line; a parent keeps its search entry while another grant below it needs it.
+
 ## Background team runs
 `helios run --bg --team web-build "add a booking form"` in a git repository: the team works as an agent user in
 `/Users/Shared/Helios/Workspaces/team-<id>` on a copy of what git would commit (ignored files, like secrets, stay

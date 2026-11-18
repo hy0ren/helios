@@ -25,8 +25,9 @@ sudoers() {
 # Helios (ops/agent-user.sh), installed as /etc/sudoers.d/helios-agent.
 # $owner may run commands as the two agent users: a step down, since they can read nothing of $owner's. The job token
 # and URL travel in the environment, never in argv.
-Defaults>helios-agent env_keep += "HELIOS_JOB_TOKEN HELIOS_URL MCP_TOOL_TIMEOUT OPENCODE_CONFIG"
-Defaults>helios-agent-local env_keep += "HELIOS_JOB_TOKEN HELIOS_URL MCP_TOOL_TIMEOUT OPENCODE_CONFIG"
+# OpenCode (a job or a project window) gets its config inline, with the folder's own opencode.json switched off.
+Defaults>helios-agent env_keep += "HELIOS_JOB_TOKEN HELIOS_URL MCP_TOOL_TIMEOUT OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG"
+Defaults>helios-agent-local env_keep += "HELIOS_JOB_TOKEN HELIOS_URL MCP_TOOL_TIMEOUT OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG"
 Defaults>helios-agent secure_path="/Users/helios-agent/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 Defaults>helios-agent-local secure_path="/Users/helios-agent-local/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 $owner ALL=(helios-agent, helios-agent-local) NOPASSWD: ALL

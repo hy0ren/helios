@@ -17,7 +17,11 @@ if command -v shellcheck >/dev/null; then shellcheck agent-user.sh test-agent-us
 bash agent-user.sh sudoers daniel >"$T/sudoers" || fail "sudoers render"
 visudo -cf "$T/sudoers" >/dev/null || fail "sudoers syntax"
 grep -qF 'daniel ALL=(root) NOPASSWD: /usr/local/libexec/helios/agent-user.sh workspace *' "$T/sudoers" || fail "root only through the installed helper"
-grep -qF 'env_keep += "HELIOS_JOB_TOKEN HELIOS_URL MCP_TOOL_TIMEOUT OPENCODE_CONFIG"' "$T/sudoers" || fail "job env kept"
+# OpenCode gets its config inline with the project's own opencode.json switched off, as either agent user (local-model jobs run as helios-agent-local).
+for u in helios-agent helios-agent-local; do
+  grep -qF "Defaults>$u env_keep += \"HELIOS_JOB_TOKEN HELIOS_URL MCP_TOOL_TIMEOUT OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG\"" "$T/sudoers" || fail "job env kept for $u"
+done
+if grep -qE 'OPENCODE_CONFIG[ "]' "$T/sudoers"; then fail "OPENCODE_CONFIG is no longer kept"; fi
 ! bash agent-user.sh sudoers 'x ALL=(ALL) ALL' >/dev/null 2>&1 || fail "sudoers user name not checked"
 for bad in "x /tmp/x helios-agent" "x /Users/Shared/Helios/Workspaces/../x helios-agent" "x /Users/Shared/Helios/Workspaces/a/b helios-agent" "X /Users/Shared/Helios/Workspaces/x helios-agent" "x /Users/Shared/Helios/Workspaces/x root"; do
   read -r -a args <<<"$bad"
@@ -27,6 +31,30 @@ done
 set +e; out=$(bash agent-user.sh workspace scout /Users/Shared/Helios/Workspaces/scout helios-agent 2>&1); code=$?; set -e
 if [ "$code" != 1 ] || ! grep -q 'run with sudo' <<<"$out"; then fail "a valid workspace call must still need root"; fi
 grep -qF "'/usr/local/libexec/helios/agent-user.sh'" ../brain/src/main.ts || fail "the brain must call the installed helper, not the repo copy"
+
+# Folder grants (harness windows Task 1): only `check`, on temp folders; it validates and prints, never changes.
+bash -n grant-folder.sh || fail "syntax grant-folder.sh"
+if command -v shellcheck >/dev/null; then shellcheck grant-folder.sh || fail "shellcheck grant-folder"; fi
+G=$(cd "$T" && pwd -P)/g; mkdir -p "$G/home/notes/vault" "$G/home/Library/Application Support/Helios" "$G/home/code/proj/sub" "$G/home/notes/vault2" "$G/outside"
+touch "$G/home/code/file"; ln -s "$G/home/notes/vault" "$G/home/code/link"
+gcheck() { HELIOS_HOME="$G/home" HELIOS_VAULT="$G/home/notes/vault" HELIOS_DATA="$G/home/Library/Application Support/Helios" bash grant-folder.sh check "$1"; }
+for bad in "$G/home" "$G/home/notes/vault" "$G/home/notes" "$G/home/notes/vault/x" "$G/home/Library/Application Support/Helios" \
+  "$G/home/Library" "$G/home/code/file" "$G/home/code/missing" "$G/home/code/link" "$G/outside" "$G/home/code/proj/../../notes" "$G/home/code/a
+b" ""; do
+  [ "$bad" = "$G/home/notes/vault/x" ] && mkdir -p "$bad"
+  if gcheck "$bad" >/dev/null 2>&1; then fail "grant check accepted: $bad"; fi
+done
+gout=$(gcheck "$G/home/code/proj/sub/..") || fail "grant check refused a good folder"
+P="$G/home/code/proj"
+for want in "chmod -R +a 'user:helios-agent allow list," "chmod -R +a 'user:$(id -un) allow list," "file_inherit,directory_inherit' $P" \
+  "chmod +a 'user:helios-agent allow search' $G/home/code" "chmod +a 'user:helios-agent allow search' $G/home" \
+  "safe.directory $P" "add $P to /Users/Shared/Helios/grants"; do
+  grep -qF -- "$want" <<<"$gout" || fail "grant plan missing: $want"
+done
+[ "$(grep -c 'allow search' <<<"$gout")" = 2 ] || fail "grant plan: search on each parent up to home only"
+gcheck "$G/home/notes/vault2" >/dev/null || fail "vault2 only shares a prefix with the vault"
+set +e; out=$(bash grant-folder.sh grant "$P" 2>&1); code=$?; set -e
+if [ "$code" != 1 ] || ! grep -q 'run with sudo' <<<"$out"; then fail "grant must need root"; fi
 
 mkdir -p "$T/home"
 HOME="$T/home" bash install.sh --print "$T/render" >/dev/null || fail "install.sh --print isolated HOME"

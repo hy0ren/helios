@@ -8,7 +8,7 @@ export interface ToolContext extends ScopeContext {
  // The running turn (set by the dispatcher, never by a model): the task tool starts subagents from it.
  harness?: unknown;
 }
-export interface ToolResult { ok: boolean; output: string; diff?: string; touched?: string[]; sensitivity?: Sensitivity; sources?: unknown[] }
+export interface ToolResult { ok: boolean; output: string; diff?: string; touched?: string[]; sensitivity?: Sensitivity; sources?: unknown[]; session?: string }
 export interface Tool {
  name: string; description: string; schema: Record<string, unknown>; risk: 'read' | 'write' | 'exec';
  // An outward MCP tool (send, publish, install): it asks Daniel in Helios itself, so the dispatcher doesn't ask in the terminal.

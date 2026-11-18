@@ -42,7 +42,7 @@ try {
   await page.waitForFunction(id => !Helios.data.list('chats').some(c => c.id === id), ids[1]);
   assert.equal(await page.evaluate(() => Helios.current.page), ids[0], 'deleting another sidebar chat keeps the current chat open');
   assert.equal(await page.locator('dialog[open]').count(), 0, 'moving a chat to Trash takes one click');
-  await page.locator('#main-scroll [data-cx="delete"]').click();
+  await page.locator('.ws-win.focus [data-ws="menu"]').click(); await page.getByRole('menuitem', { name: 'Move to Trash' }).click();
   await page.waitForFunction(() => Helios.data.list('chats').length === 1);
   await page.locator(`#tree [data-chat-trash="${ids[2]}"]`).click();
   await page.waitForFunction(() => Helios.current.page === 'start');

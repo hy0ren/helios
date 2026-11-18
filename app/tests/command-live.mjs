@@ -99,7 +99,9 @@ try {
   const wxDay=(date,low,high)=>({date,low,high,pop:30,icon:'10d',desc:'Light rain'}),wxCity=(city,tz,temp,home,here=false,lat=0,lon=0)=>({city,country:'XX',lat,lon,home,here,tz,temp,feels:temp-2,desc:'Clear sky',icon:'01d',low:temp-5,high:temp+5,humidity:50,wind:4,pressure:1012,visibility:6,sunrise:1794200000,sunset:1794240000,hours:Array.from({length:8},(_,i)=>({at:1794200000+i*10800,temp:temp+i,pop:i?0:40,icon:'04n'})),days:['2026-11-09','2026-11-10','2026-11-11','2026-11-12','2026-11-13'].map((d,i)=>wxDay(d,temp-6,temp+i))});
   let home = wxCity('Homeville',-21600,41,true,false,41.9,-87.6), holdWeather;
   const here = wxCity('Here Town',-28800,58,false,true,37.4,-122.1), wxAsked = [], hasFix = r => new URL(r.request().url()).searchParams.has('lat');
-  await page.route(/\/api\/weather\/cities(\?|$)/,r=>{wxAsked.push(r.request().url());r.fulfill({json:{cities:[...(hasFix(r)?[here]:[]),wxCity('Moscow',10800,28,false,false,55.75,37.6),home,wxCity('Singapore',28800,86,false,false,1.3,103.8)]}});});
+  const moscow = {...wxCity('Moscow',10800,28,false,false,55.75,37.6), icon:'13d', desc:'Snow'};
+  const singapore = {...wxCity('Singapore',28800,86,false,false,1.3,103.8), icon:'01n'};
+  await page.route(/\/api\/weather\/cities(\?|$)/,r=>{wxAsked.push(r.request().url());r.fulfill({json:{cities:[...(hasFix(r)?[here]:[]),moscow,home,singapore],list:['Moscow,RU','Singapore,SG']}});});
   await page.route(/\/api\/weather(\?|$)/,async r=>{
     wxAsked.push(r.request().url());
     const reading=hasFix(r)?here:home, held=holdWeather; holdWeather=null;
@@ -107,6 +109,7 @@ try {
     await r.fulfill({json:reading});
   });
   /* location allowed: the forecast where Daniel is leads, and the brain gets his coordinates rounded to two places */
+  await page.clock.setFixedTime(new Date('2026-11-18T12:00:00Z'));
   await context.grantPermissions(['geolocation'],{origin:server.url});await context.setGeolocation({latitude:41.8781,longitude:-87.6298});
   await page.goto(server.url+'/#/briefing/weather');await page.locator('.wx-lead').filter({hasText:'Here Town'}).waitFor();
   assert.ok(wxAsked.some(u=>u.endsWith('/api/weather/cities?lat=41.88&lon=-87.63')),wxAsked.join(' '));
@@ -114,10 +117,29 @@ try {
   assert.equal(await page.getByRole('button',{name:'Use my location'}).count(),0,'no location offer while the fix works');
   assert.deepEqual(await page.locator('.wx-row .wx-where b').allTextContents(),['HomevilleHome','Singapore','Moscow'],'home first, then the day moving west; the lead city is not repeated');
   assert.equal(await page.locator('.wx-open').count(),0,'every city starts folded');
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await page.locator('.wx-row[data-wx-city="Moscow,XX"]').click();
   assert.equal(await page.locator('.wx-open .wx-day').count(),5);assert.equal(await page.locator('.wx-open .wx-hours>div').count(),8);
+  const snow = page.locator('.wx-open .wx-scene[data-wx-sky="snow"][data-wx-light="day"]');
+  assert.equal(await snow.getAttribute('aria-hidden'), 'true');
+  assert.ok(await snow.evaluate(el => el.getAnimations({subtree:true}).length > 0), 'snow animates in the expanded forecast');
+  assert.ok(await snow.locator('.wx-clouds').evaluate(el =>
+    el.getAnimations({subtree:true}).filter(a => a.animationName === 'wx-cloud-drift').length === 2), 'both cloud layers drift');
+  // NASA JPL Horizons at 12:00 UTC: Moscow Sun 218.91° azimuth, 7.23° elevation.
+  const diskPosition = (disc) => disc.evaluate(el =>
+    ['--wx-x', '--wx-y'].map(key => parseFloat(el.style.getPropertyValue(key))));
+  const [sunX, sunY] = await diskPosition(snow.locator('.wx-sun'));
+  assert.ok(Math.abs(sunX - 59.51) < .2 && Math.abs(sunY - 80.05) < .3, 'the Moscow sun is low in the southwest');
   await page.locator('.wx-row[data-wx-city="Singapore,XX"]').click();
   assert.equal(await page.locator('.wx-open').count(),1,'one city open at a time');
+  const nightSky = page.locator('.wx-open .wx-scene[data-wx-sky="clear"][data-wx-light="night"]');
+  await nightSky.locator('.wx-meteor').first().waitFor({state:'attached'});
+  // NASA JPL Horizons at 12:00 UTC: Singapore Moon 195.37° azimuth, 80.50° elevation.
+  const [moonX, moonY] = await diskPosition(nightSky.locator('.wx-moon'));
+  assert.ok(Math.abs(moonX - 53.76) < 1 && Math.abs(moonY - 19.81) < .5, 'the Singapore moon is high in the south');
+  assert.equal(await nightSky.locator('.wx-sun').isVisible(), false, 'the sun is below Singapore’s horizon');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.equal(await nightSky.evaluate(el => el.getAnimations({subtree:true}).length), 0, 'reduced motion keeps the sky still');
   await page.locator('.wx-row[data-wx-city="Singapore,XX"]').click();
   assert.equal(await page.locator('.wx-open').count(),0,'clicking the open city folds it');
   /* Global view: every city is a marker (here included), a marker opens its forecast under the map, and the choice sticks */
@@ -129,6 +151,7 @@ try {
   await page.locator('[data-wx-pick="Singapore,XX"]').click();
   await page.locator('.wx-sel').filter({hasText:'Singapore'}).waitFor();
   assert.equal(await page.locator('.wx-sel .wx-day').count(),5);assert.equal(await page.locator('.wx-sel .wx-hours>div').count(),8);
+  assert.equal(await page.locator('.wx-sel .wx-scene[data-wx-light="night"]').count(),1,'map selection shows the same city sky');
   assert.equal(await page.locator('[data-wx-pick="Singapore,XX"]').getAttribute('aria-pressed'),'true');
   await page.getByRole('button',{name:'Close Singapore'}).click();
   assert.equal(await page.locator('.wx-sel').count(),0,'closing the forecast clears the selection');
@@ -190,6 +213,17 @@ try {
   await page.evaluate(()=>Helios.navigate('briefing','weather'));await page.getByRole('button',{name:'Use my location'}).click();
   await page.locator('.wx-lead').filter({hasText:'Here Town'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Use my location'}).count(),0,'a fresh fix retires the offer');
+  /* the board's cities: remove one, add one with Enter, save sends the new list */
+  await page.getByRole('button',{name:'Edit cities'}).first().click();
+  const editor=page.locator('dialog[open]');
+  assert.deepEqual(await editor.locator('.wx-ed li').evaluateAll(n=>n.map(l=>l.dataset.q)),['Moscow,RU','Singapore,SG']);
+  assert.deepEqual(await editor.locator('input').evaluateAll(n=>n.map(i=>i.name)),['add'],'the cities dialog asks for nothing but a city');
+  await editor.getByRole('button',{name:'Remove Moscow, RU'}).click();
+  await editor.locator('[name="add"]').fill('Berlin , DE'); await editor.locator('[name="add"]').press('Enter');
+  let sentList; await page.route('**/api/weather/list',async r=>{sentList=r.request().postDataJSON(); await r.fulfill({json:{list:sentList.cities}});});
+  await editor.getByRole('button',{name:'Save'}).click(); await editor.waitFor({state:'detached'});
+  assert.deepEqual(sentList,{cities:['Berlin,DE','Singapore,SG']});
+  await page.unroute('**/api/weather/list');
   /* no key in .env: the page says where it goes, with no field to paste one, and the Overview shows no weather at all */
   await page.unroute(/\/api\/weather\/cities(\?|$)/);await page.unroute(/\/api\/weather(\?|$)/);
   await page.route(/\/api\/weather(\/cities)?(\?|$)/,r=>r.fulfill({json:{need:'setup'}}));

@@ -255,7 +255,7 @@
   /* ---------- sections ----------
      section: {id, label, icon, def, tree, user?}
      tree node: page {id, label, icon?, badge?: {text, tone run|need|warn, live?, label}, kids?: [page], desc?, isNew?, ai?, kind?}
-                group {group: true, label, items: [page]}
+                group {group: true, label, items: [page], key?, icon?, tip?, badge?} (Chats nests them for project folders)
                 add row {add: 'pillar'|'project', label} */
   const kids = (parent, labels) => labels.map(l => ({ id: parent + ':' + l, label: l }));
   H.sections = [
@@ -533,9 +533,9 @@
   const collapsed = new Set();   // "<section>/<node id or group label>"
   // parents with kids start folded; the one holding the current page opens itself (markCurrent)
   H.sections.forEach(s => s.tree.forEach(n => { if (n.kids) collapsed.add(s.id + '/' + n.id); }));
+  const badgeHtml = b => b ? `<span class="t-count ${b.tone || ''}">${esc(b.text)}${b.label ? `<span class="sr-only">, ${esc(b.label)}</span>` : ''}</span>` : '';
   function rowHtml(sec, n, kid) {
-    const b = n.badge;
-    const badge = b ? `<span class="t-count ${b.tone || ''}">${esc(b.text)}${b.label ? `<span class="sr-only">, ${esc(b.label)}</span>` : ''}</span>` : '';
+    const b = n.badge, badge = badgeHtml(b);
     const desc = n.ai || `${sec.label}: ${kid ? kid.label + ', ' : ''}${n.label}`;
     const row = `<a class="t-row${kid ? ' kid' : ''}" href="${hashFor(sec.id, n.id)}" data-page="${esc(n.id)}"${b && b.label ? ` data-tip="${esc(b.label)}"` : ''}${ai(desc, n.kind, n.actions)}>` +
       `${kid ? '' : icon(n.icon || 'note')}<span class="t-label">${esc(n.label)}</span>${badge}</a>`;
@@ -544,9 +544,9 @@
   function nodeHtml(sec, n) {
     if (n.add) return `<button type="button" class="t-row new" data-add="${esc(n.add)}">${icon('plus')}<span class="t-label">${esc(n.label)}</span></button>`;
     if (n.group) {
-      const key = sec.id + '/' + n.label, open = !collapsed.has(key);
+      const key = sec.id + '/' + (n.key || n.label), open = !collapsed.has(key);
       const body = (n.items || []).length ? n.items.map(x => nodeHtml(sec, x)).join('') : `<div class="t-empty">Nothing here yet</div>`;
-      return `<div class="tree-group"><button type="button" class="tree-ghead" data-key="${esc(key)}" aria-expanded="${open}">${icon('chevron-right')}<span>${esc(n.label)}</span></button>` +
+      return `<div class="tree-group"><button type="button" class="tree-ghead" data-key="${esc(key)}" aria-expanded="${open}"${n.tip ? ` data-tip="${esc(n.tip)}"` : ''}>${icon('chevron-right')}${n.icon ? icon(n.icon) : ''}<span>${esc(n.label)}</span>${badgeHtml(n.badge)}</button>` +
         `<div class="t-gbody"${open ? '' : ' hidden'}>${body}</div></div>`;
     }
     if (n.kids && n.kids.length) {
@@ -556,7 +556,8 @@
     }
     return rowHtml(sec, n);
   }
-  function buildTree(fade) {
+  /* reveal false: a rebuild that isn't a navigation leaves folds as Daniel set them */
+  function buildTree(fade, reveal) {
     const sec = section(H.current.section), tree = $('#tree');
     if (!sec || !tree) return;
     $('#side-name').textContent = sec.label;
@@ -566,7 +567,7 @@
       { opacity: .3, transform: 'translateX(-4px)' },
       { opacity: 1, transform: 'translateX(0)' }
     ]);
-    markCurrent();
+    markCurrent(reveal);
   }
   /* tree filter: the search button in the tree head swaps the section name for a field */
   function filterTree(q) {
@@ -596,7 +597,7 @@
       else body.hidden = !open;
     }
   }
-  function markCurrent() {
+  function markCurrent(reveal) {
     const { section: sid, page } = H.current;
     $$('#rail .rail-btn[data-sec]').forEach(b => {
       if (b.dataset.sec === sid) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -608,7 +609,7 @@
         // open whatever folds hide the current row
         let p = r.parentElement;
         while (p && p.id !== 'tree') {
-          if (p.hidden && p.previousElementSibling && p.previousElementSibling.dataset.key) setOpen(p.previousElementSibling, true);
+          if (reveal !== false && p.hidden && p.previousElementSibling && p.previousElementSibling.dataset.key) setOpen(p.previousElementSibling, true);
           p = p.parentElement;
         }
       } else r.removeAttribute('aria-current');

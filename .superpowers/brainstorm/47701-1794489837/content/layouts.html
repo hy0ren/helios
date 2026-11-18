@@ -1,0 +1,92 @@
+<style>
+.fd{--void:#07090c;--bezel:#0d1117;--display:#11161d;--raised:#1a212b;--line:#232c38;--ink:#e8edf3;--ink2:#a9b4c2;--ink3:#6b7686;--ember:#FF8A1F;--arc:#3FA9FF;--go:#3DDC97;
+  font-family:Barlow,system-ui,sans-serif;background:var(--void);color:var(--ink);border-radius:6px;padding:10px;font-size:12px;line-height:1.4}
+.fd *{box-sizing:border-box}
+.fd .app{display:flex;height:360px;gap:6px}
+.fd .side{width:150px;background:var(--bezel);border-radius:2px;padding:8px;display:flex;flex-direction:column;gap:2px}
+.fd .side h5{margin:0 0 6px;font-size:11px;color:var(--ink3);font-weight:500}
+.fd .row{padding:5px 6px;border-radius:5px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fd .row.on{background:var(--raised);color:var(--ink)}
+.fd .row .d{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:6px;background:var(--ink3)}
+.fd .d.run{background:var(--arc)} .fd .d.you{background:var(--ember)} .fd .d.ok{background:var(--go)}
+.fd .ws{flex:1;display:grid;gap:6px}
+.fd .pane{background:var(--display);border-radius:2px;display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid transparent}
+.fd .pane.focus{border-color:#3FA9FF55}
+.fd .ph{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line)}
+.fd .ph b{font-weight:600;font-size:12px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fd .chip{border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--ink2);font-size:11px;white-space:nowrap}
+.fd .x{color:var(--ink3)}
+.fd .body{flex:1;padding:8px;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+.fd .me{color:var(--ink2)} .fd .me::before{content:"Daniel  ";color:var(--ink3)}
+.fd .ai::before{content:"Helios  ";color:var(--ember)}
+.fd .sub{background:var(--raised);border-radius:2px;padding:6px;display:flex;align-items:center;gap:6px;color:var(--ink2)}
+.fd .sub .bar{flex:1;height:3px;background:var(--line)} .fd .sub .bar i{display:block;height:3px;width:55%;background:var(--arc)}
+.fd .comp{margin:6px;border:1px solid var(--line);border-radius:10px;padding:6px 8px;color:var(--ink3);display:flex;justify-content:space-between}
+.fd .menu{position:absolute;background:var(--raised);border-radius:10px;padding:4px;box-shadow:0 8px 24px #0008;width:170px;z-index:2}
+.fd .menu div{padding:5px 8px;border-radius:5px;color:var(--ink)} .fd .menu div:first-child{background:#ffffff10}
+.fd .menu .k{float:right;color:var(--ink3)}
+.fd .rel{position:relative}
+.fd .mini .body{gap:3px} .fd .mini .ph{padding:5px 8px}
+</style>
+
+<h2>How should several chats share the screen?</h2>
+<p class="subtitle">All three live on the Chats page, with your chats listed on the left. ⌘-click or right-click a chat to open it beside or below the one you're in. Each window picks its own harness and model and can start subagents (the arc rows). Click the one that feels closest.</p>
+
+<div class="options">
+ <div class="option" data-choice="a" onclick="toggleSelect(this)">
+  <div class="letter">A</div>
+  <div class="content">
+   <h3>Tiles: split right or down, as many as fit</h3>
+   <p>Like split editors in an IDE. Every window is equal and you drag the dividers. The right-click menu is shown open.</p>
+   <div class="fd"><div class="app">
+    <div class="side rel"><h5>Chats</h5>
+     <div class="row on"><span class="d ok"></span>Portfolio redesign</div>
+     <div class="row"><span class="d run"></span>Internship search</div>
+     <div class="row"><span class="d you"></span>Helios refactor</div>
+     <div class="row"><span class="d"></span>Triathlon base plan</div>
+     <div class="menu" style="left:70px;top:88px"><div>Open to the right<span class="k">⌘ click</span></div><div>Open below<span class="k">⌥⌘ click</span></div><div>Open in this window</div><div>Move to Trash</div></div>
+    </div>
+    <div class="ws" style="grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr">
+     <div class="pane focus" style="grid-row:span 2"><div class="ph"><span class="row d ok" style="padding:0"></span><b>Portfolio redesign</b><span class="chip">Claude High</span><span class="x">✕</span></div>
+      <div class="body"><div class="me">Rebuild the booking form, mobile first</div><div class="ai">Splitting this up. Two subagents on it.</div>
+       <div class="sub"><span class="d run" style="display:inline-block;width:6px;height:6px;border-radius:50%"></span>Builder, Codex<div class="bar"><i></i></div></div>
+       <div class="sub"><span class="d ok" style="display:inline-block;width:6px;height:6px;border-radius:50%"></span>Reviewer, Local coder, done</div></div>
+      <div class="comp"><span>Ask Helios…</span><span class="chip">Claude High</span></div></div>
+     <div class="pane"><div class="ph"><b>Internship search</b><span class="chip">cursor-agent</span><span class="x">✕</span></div><div class="body"><div class="ai">12 of 40 boards checked…</div></div><div class="comp"><span>Ask…</span></div></div>
+     <div class="pane"><div class="ph"><b>Helios refactor</b><span class="chip">opencode</span><span class="x">✕</span></div><div class="body"><div class="ai">Needs your OK to run the tests.</div></div><div class="comp"><span>Ask…</span></div></div>
+    </div></div></div>
+  </div>
+ </div>
+
+ <div class="option" data-choice="b" onclick="toggleSelect(this)">
+  <div class="letter">B</div>
+  <div class="content">
+   <h3>Columns: a row of chats that scrolls sideways</h3>
+   <p>Each chat is a fixed-width column; add as many as you like and scroll across. No stacking up and down.</p>
+   <div class="fd"><div class="app">
+    <div class="side"><h5>Chats</h5><div class="row on"><span class="d ok"></span>Portfolio redesign</div><div class="row on"><span class="d run"></span>Internship search</div><div class="row on"><span class="d you"></span>Helios refactor</div><div class="row on"><span class="d"></span>Triathlon plan</div></div>
+    <div class="ws" style="grid-template-columns:repeat(4,200px);overflow:hidden">
+     <div class="pane focus"><div class="ph"><b>Portfolio redesign</b><span class="chip">Claude</span></div><div class="body"><div class="me">Rebuild the booking form</div><div class="sub">Builder, Codex<div class="bar"><i></i></div></div></div><div class="comp"><span>Ask…</span></div></div>
+     <div class="pane"><div class="ph"><b>Internship search</b><span class="chip">cursor</span></div><div class="body"><div class="ai">12 of 40 boards…</div></div><div class="comp"><span>Ask…</span></div></div>
+     <div class="pane"><div class="ph"><b>Helios refactor</b><span class="chip">opencode</span></div><div class="body"><div class="ai">Needs your OK.</div></div><div class="comp"><span>Ask…</span></div></div>
+     <div class="pane"><div class="ph"><b>Triathlon plan</b><span class="chip">Local</span></div><div class="body"></div><div class="comp"><span>Ask…</span></div></div>
+    </div></div></div>
+  </div>
+ </div>
+
+ <div class="option" data-choice="c" onclick="toggleSelect(this)">
+  <div class="letter">C</div>
+  <div class="content">
+   <h3>Focus and watch: one big chat, the rest as small live windows</h3>
+   <p>You type in the big one; the others keep streaming in a stack on the right. Click a small one to swap it into focus.</p>
+   <div class="fd"><div class="app">
+    <div class="side"><h5>Chats</h5><div class="row on"><span class="d ok"></span>Portfolio redesign</div><div class="row"><span class="d run"></span>Internship search</div><div class="row"><span class="d you"></span>Helios refactor</div></div>
+    <div class="ws" style="grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr 1fr">
+     <div class="pane focus" style="grid-row:span 3"><div class="ph"><b>Portfolio redesign</b><span class="chip">Claude High</span></div><div class="body"><div class="me">Rebuild the booking form, mobile first</div><div class="ai">Splitting this up. Two subagents on it.</div><div class="sub">Builder, Codex<div class="bar"><i></i></div></div></div><div class="comp"><span>Ask Helios…</span><span class="chip">Claude High</span></div></div>
+     <div class="pane mini"><div class="ph"><span class="d run" style="display:inline-block;width:6px;height:6px;border-radius:50%"></span><b>Internship search</b></div><div class="body"><div class="ai">12 of 40 boards…</div></div></div>
+     <div class="pane mini"><div class="ph"><span class="d you" style="display:inline-block;width:6px;height:6px;border-radius:50%"></span><b>Helios refactor</b></div><div class="body"><div class="ai">Needs your OK.</div></div></div>
+     <div class="pane mini"><div class="ph"><span class="d ok" style="display:inline-block;width:6px;height:6px;border-radius:50%"></span><b>Builder (subagent)</b></div><div class="body"><div class="ai">Step 4 of 7</div></div></div>
+    </div></div></div>
+  </div>
+ </div>
+</div>

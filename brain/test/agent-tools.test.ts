@@ -21,7 +21,7 @@ test('Cursor runs sandboxed as helios-agent, with the brief and token out of arg
 });
 
 test('OpenCode on its own models: no Claude or OpenAI providers, no shell, and never the local model URL', () => {
-  const s = launchSpec(agent, 'opencode', 'x', o), cfg = JSON.parse(s.files['opencode.json']);
+  const s = launchSpec(agent, 'opencode', 'x', o), cfg = JSON.parse(s.env.OPENCODE_CONFIG_CONTENT!);
   assert.deepEqual(cfg.disabled_providers, ['anthropic', 'openai']);
   assert.equal(cfg.provider, undefined);
   assert.equal(cfg.permission.bash, 'deny');

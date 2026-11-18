@@ -13,6 +13,8 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
   if (e.seq <= view.seq) return view;
   const v: View = { ...view, seq: e.seq, items: [...view.items] };
   const last = v.items.at(-1);
+  // A subagent's own conversation (sub-tagged text and messages) belongs to its window in the app, not this transcript.
+  if ((e.t === 'text' || e.t === 'user') && e.sub !== undefined) return v;
   switch (e.t) {
     case 'user': v.items.push({ kind: 'you', text: e.v }); v.outcome = undefined; break;
     case 'text': if (last?.kind === 'helios') v.items[v.items.length - 1] = { ...last, text: last.text + e.v }; else v.items.push({ kind: 'helios', text: e.v }); break;

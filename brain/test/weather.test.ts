@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWeather, dailyFrom, CITIES } from '../src/weather.ts';
@@ -16,12 +16,13 @@ function harness(respond: (url: string) => Response = body, env = `OPENWEATHER_A
   const store: Record<string, string> = {}, calls: { url: string; key: string }[] = []; let clock = 1_000_000;
   const envFile = join(mkdtempSync(join(tmpdir(), 'helios-weather-')), '.env');
   writeFileSync(envFile, env);
+  const listFile = join(mkdtempSync(join(tmpdir(), 'helios-weather-list-')), 'weather.json');
   const weather = createWeather({
-    envFile,
-    secrets: { get: async k => store[k] ?? null, set: async (k, v) => { store[k] = v; }, del: async () => {} }, now: () => clock,
+    envFile, listFile,
+    secrets: { get: async k => store[k] ?? null, set: async (k, v) => { store[k] = v; }, del: async () => {} }, now: () => clock, sleep: async ms => { clock += ms; },
     fetch: (async (u: any, init: any) => { const url = String(u); calls.push({ url, key: init.headers['x-api-key'] }); return respond(url); }) as typeof fetch,
   });
-  return { weather, store, calls, tick: (ms: number) => { clock += ms; } };
+  return { weather, store, calls, listFile, tick: (ms: number) => { clock += ms; }, at: () => clock };
 }
 const inCity = (url: string, city: string) => decodeURIComponent(url).includes(`q=${city}&`);
 
@@ -134,4 +135,30 @@ test('a failing place waits a minute before asking again, and a new city keeps t
   await weather.setup({ city: 'Boston' });
   await weather.cities();
   assert.equal(calls.length - before, 2);   // only Boston's own check; the board stays warm
+});
+
+test('the board list is editable: new names are checked, saved to its file, and reset brings back the defaults', async () => {
+  const h = harness(url => inCity(url, 'Atlantis') ? new Response('{}', { status: 404 }) : body(url));
+  await assert.rejects(h.weather.setCities({ cities: ['Berlin, DE', 'Atlantis'] }), /couldn’t find "Atlantis"/);
+  assert.deepEqual(await h.weather.setCities({ cities: ['Berlin, DE', ' berlin,de ', 'Tokyo,JP'] }), { list: ['Berlin,DE', 'Tokyo,JP'] });
+  assert.deepEqual(JSON.parse(readFileSync(h.listFile, 'utf8')), { cities: ['Berlin,DE', 'Tokyo,JP'] });
+  const r = await h.weather.cities() as { list: string[]; cities: { q?: string }[] };
+  assert.deepEqual(r.list, ['Berlin,DE', 'Tokyo,JP']);
+  assert(r.cities.every(c => c.q && r.list.includes(c.q)));
+  await assert.rejects(h.weather.setCities({ cities: Array.from({ length: 41 }, (_, i) => `City ${i}`) }), /40 cities/);
+  assert.deepEqual(await h.weather.setCities({ reset: true }), { list: CITIES });
+  assert.deepEqual((await h.weather.cities() as { list: string[] }).list, CITIES);
+});
+
+test('OpenWeather is asked at most 55 times a minute, and a slow board answers with what it has', async () => {
+  const h = harness();
+  await h.weather.setup({ city: 'Chicago' });
+  const start = h.at();
+  await h.weather.cities();
+  const firstMinute = h.calls.filter((_, i) => i < 55).length;
+  assert.equal(firstMinute, 55); assert(h.at() - start >= 60_000, 'the 56th call waited for the window');
+  let hold: (() => void) | undefined;
+  const slow = harness(url => { if (inCity(url, 'Tokyo,JP')) return new Promise<Response>(ok => { hold = () => ok(body(url)); }) as unknown as Response; return body(url); });
+  const r = await slow.weather.cities() as { cities: unknown[]; pending: number };
+  assert.equal(r.pending, 1); hold!();
 });

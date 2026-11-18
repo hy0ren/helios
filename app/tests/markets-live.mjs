@@ -96,7 +96,7 @@ try {
   let btc = 74500, holdBtc; const asked = [];
   await page.route('**/api/markets/live*', async r => { const u = new URL(r.request().url()), id = u.searchParams.get('id'), range = u.searchParams.get('range'); asked.push(`${id}:${range}`);
     const n = { day: 5, '5d': 6, '1mo': 4, '1y': 210, '5y': 60 }[range] ?? 3, volume = n > 6, price = id === 'BTC-USD' ? btc : 681.5, candles = Array.from({ length: n }, (_, i) => ({ t: Date.parse('2026-11-09T15:00:00Z') + i * 3e5, o: 680 + i, h: 683 + i, l: 678 + i, c: i % 2 ? 679 + i : 682 + i, ...(volume ? { v: 1000 + i } : {}) }));
-    if (id === 'BTC-USD' && holdBtc) { const held = holdBtc; holdBtc = null; held.arrived(); await held.gate; }
+    if (id === 'BTC-USD' && holdBtc) { const held = holdBtc; held.arrived(); await held.gate; }   // every request while the hold is on: picking across groups sends two
     return r.fulfill({ json: { id, name: id === 'BTC-USD' ? 'Bitcoin' : 'S&P 500', kind: id === 'BTC-USD' ? 'crypto' : 'market', range, status: range === 'day' ? 'live' : 'daily', price, pct: 0.5, candles, updatedAt: '2026-11-09T15:30:00Z' } }); });
   // The first fetch takes a while: no false "add your keys", and the page updates by itself when it lands.
   let ready = false;
@@ -164,6 +164,7 @@ try {
   btc = 71000;
   await pickLive('BTC-USD'); await btcRequested;
   assert.equal(await main.locator('.mkt-read').count(), 0, 'the old market is hidden while the new one loads');
+  holdBtc = null;
   await pickLive('^GSPC');
   btc = 72000;
   await pickLive('BTC-USD');

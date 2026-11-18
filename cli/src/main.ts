@@ -30,9 +30,11 @@ async function main(args: string[]): Promise<void> {
   if (args[0] === 'ask' && args.length === 2 && args[1].trim()) {
     const controller = new AbortController(), abort = () => controller.abort();
     process.once('SIGINT', abort); process.once('SIGTERM', abort);
+    let chatId = '';
     try {
       let done = false;
       for await (const event of brain.stream('/api/chat', { method: 'POST', body: { text: args[1], choice: 'Auto', effort: 'Medium', context: [] }, signal: controller.signal })) {
+        if (event.event === 'meta' && typeof event.data.chatId === 'string') chatId = event.data.chatId;
         if (event.event === 'text') {
           if (typeof event.data.t !== 'string') throw new Error('Invalid Helios text event');
           process.stdout.write(event.data.t);
@@ -41,7 +43,10 @@ async function main(args: string[]): Promise<void> {
       }
       if (!done) throw new Error('Helios reply ended before completion');
       process.stdout.write('\n');
-    } finally { process.removeListener('SIGINT', abort); process.removeListener('SIGTERM', abort); }
+    } finally {
+      process.removeListener('SIGINT', abort); process.removeListener('SIGTERM', abort);
+      if (controller.signal.aborted && chatId) await brain.post('/api/chat/stop', { chatId }).catch(() => {});   /* once saved, a reply runs on unless stopped */
+    }
     return;
   }
   // helios run --team <name> "<task>": one-shot like -p, with a team leading on its orchestrator model.

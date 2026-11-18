@@ -19,8 +19,14 @@ const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
 const index = new Index(':memory:'), log = new EventLog(vault);
 await vault.write('Knowledge/private.md', {id:'private-note',type:'note',title:'Private balance',folder:'command/knowledge',sensitivity:'local',source:{kind:'user',ref:'fixture'}}, 'PRIVATE_NOTE_BODY');
 await index.rebuild(vault, log);
-let fail = false, cloudCalls = 0, hold = false, stopped = false;
+let fail = false, cloudCalls = 0, hold = false, stopped = false, script = null;
+const pieces = (s, n) => s.match(new RegExp('[\\s\\S]{1,' + n + '}', 'g'));
+const MD = ['### Plan', '', 'Here is **the short version** with a [docs link](https://example.com/docs).', '', '- First item', '- Second item', '',
+ '| Name | Qty |', '| --- | --: |', '| Apples | 12 |', '| Pears | 3 |', '', '```js', 'const x = a < b && c > d;', '```'].join('\n');
+const EVIL = ['<img src=x onerror=alert(1)>', '[x](javascript:alert(1))', '<script>alert(2)</script>', '[q](https://example.com/"onmouseover="alert(3))'].join('\n\n');
+const WIDE = '| ' + Array(8).fill('a-rather-long-column-header').join(' | ') + ' |\n|' + ' --- |'.repeat(8) + '\n| ' + Array(8).fill('cell').join(' | ') + ' |';
 const local = async function*(_url, _messages, signal) {
+ if (script) { for (const text of pieces(script, 17)) { await new Promise(r => setTimeout(r, 30)); yield { kind: 'text', text }; } yield { kind: 'done' }; return; }
  yield { kind: 'text', text: 'Stream <img src=x onerror=alert(1)> ' };
  if (hold) { await new Promise(resolve => { if (signal.aborted) resolve(); else signal.addEventListener('abort', resolve, { once: true }); }); stopped = true; return; }
  await new Promise(r => setTimeout(r, 180)); yield { kind: 'text', text: '안녕 complete' }; yield { kind: 'done' };
@@ -82,11 +88,11 @@ try {
  await page.waitForFunction(()=>Helios.data.list('chats').length===1 && !Helios.panel.tabs.list().some(t=>t.status==='run'));
  const id=requests[0].chatId || await page.evaluate(()=>Helios.data.list('chats')[0].id);
  await page.evaluate(id=>Helios.navigate('chats',id),id);
- await page.locator('#cx-in').fill('Unsent draft before first send');
+ await page.locator('.ws-win.focus textarea').fill('Unsent draft before first send');
  for await (const event of chat.stream({text:'Draft refresh fixture',choice:'Local general',effort:'Low',context:[]},new AbortController().signal)) {}
  await page.waitForFunction(()=>Helios.data.list('chats').length===2);
- assert.equal(await page.locator('#cx-in').inputValue(),'Unsent draft before first send','unsent draft survives real collection refresh');
- await page.locator('#cx-in').fill('Full chat question'); await page.locator('[data-cx="send"]').click();
+ assert.equal(await page.locator('.ws-win.focus textarea').inputValue(),'Unsent draft before first send','unsent draft survives real collection refresh');
+ await page.locator('.ws-win.focus textarea').fill('Full chat question'); await page.locator('[data-cx="send"]').click();
  await page.locator('.cx-log .entry.ai p',{hasText:'안녕 complete'}).nth(1).waitFor(); assert.equal(requests.at(-1).chatId,id); assert.equal(requests.at(-1).text,'Full chat question');
  await page.evaluate(()=>{Helios.panel.open(); Helios.panel.tabs.open();});
  await page.locator('#hp-force-local').click(); fail=true;
@@ -122,20 +128,20 @@ try {
  await page.waitForFunction(()=>!Helios.panel.tabs.list().some(t=>t.status==='run'));
  const noteId=await page.evaluate(()=>Helios.data.list('chats').find(c=>c.messages[0].text==='Explain selected note').id);
  await page.evaluate(id=>Helios.navigate('chats',id),noteId);
- await page.locator('#cx-in').fill('@Private'); await page.locator('#cx-note-picker').waitFor();
- const requestsBeforeSelection=requests.length; await page.locator('#cx-in').press('Enter');
+ await page.locator('.ws-win.focus textarea').fill('@Private'); await page.locator('[id^="ws-note-"]').waitFor();
+ const requestsBeforeSelection=requests.length; await page.locator('.ws-win.focus textarea').press('Enter');
  assert.equal(requests.length,requestsBeforeSelection,'Enter selects note without sending a chat request');
- await page.locator('#cx-in').fill('Chat note context');
+ await page.locator('.ws-win.focus textarea').fill('Chat note context');
  for await (const event of chat.stream({text:'Selected context refresh',choice:'Local general',effort:'Low',context:[]},new AbortController().signal)) {}
  await page.waitForFunction(()=>Helios.data.list('chats').some(c=>c.messages[0].text==='Selected context refresh'));
- assert.equal(await page.locator('#cx-in').inputValue(),'Chat note context'); assert.match(await page.locator('#cx-ctx').innerText(),/Private balance/);
+ assert.equal(await page.locator('.ws-win.focus textarea').inputValue(),'Chat note context'); assert.match(await page.locator('.ws-win.focus .ws-ctx').innerText(),/Private balance/);
  await page.locator('[data-cx="send"]').click(); await page.locator('.cx-log .entry.ai p',{hasText:'안녕 complete'}).nth(1).waitFor(); assert.deepEqual(requests.at(-1).context,['Knowledge/private.md']);
- await page.waitForFunction(()=>!document.querySelector('.cx-composer.thinking'));
+ await page.waitForFunction(()=>!document.querySelector('.ws-win .composer.thinking'));
  // Stop cancels the provider while preserving the next draft, in both chat surfaces.
  for (const surface of ['panel', 'full']) {
    if (surface === 'panel') await page.evaluate(()=>{Helios.panel.open(); Helios.panel.tabs.open();});
    else await page.evaluate(id=>Helios.navigate('chats',id),noteId);
-   const input=page.locator(surface === 'panel' ? '#hp-input' : '#cx-in');
+   const input=page.locator(surface === 'panel' ? '#hp-input' : '.ws-win.focus textarea');
    const send=page.locator(surface === 'panel' ? '#hp-send' : '[data-cx="send"]');
    hold=true; stopped=false;
    await input.fill('Stop fixture'); await send.click();
@@ -147,8 +153,57 @@ try {
    for (let i=0;i<100 && !stopped;i++) await new Promise(r=>setTimeout(r,20));
    assert.equal(stopped,true,'stop reaches the provider');
    assert.equal(await input.inputValue(),'Keep this unsent draft');
-   assert.match(await page.locator(surface === 'panel' ? '#hp-thread' : '.cx-new').innerText(),/Reply stopped/);
+   if (surface === 'panel') assert.match(await page.locator('#hp-thread').innerText(),/Reply stopped/);
+   else { await page.locator('.cx-log .entry.ai blockquote',{hasText:'Reply interrupted'}).waitFor(); assert.equal(await page.locator('.cx-new').innerText(),'','once saved, the stopped turn shows as the record has it'); }
    hold=false;
  }
+ // Model replies render as Markdown while they stream, in the panel and in mini chats; Daniel's words and the raw source stay as written.
+ await page.evaluate(()=>{Helios.panel.open(); Helios.panel.tabs.open();});
+ script=MD; await page.locator('#hp-input').fill('Format **this** <b>please</b>'); await page.locator('#hp-send').click();
+ await page.waitForFunction(()=>document.querySelector('#hp-thread .chat-reply .md strong') && document.querySelector('#hp-composer.thinking'));   /* painted before the reply ends */
+ await page.waitForFunction(()=>!document.querySelector('#hp-composer.thinking'));
+ const shape=sel=>page.evaluate(sel=>{
+   const md=document.querySelector(sel), all=[...md.querySelectorAll('*')];
+   return { tags:[...new Set(all.map(e=>e.localName))].sort(), attrs:[...new Set(all.flatMap(e=>[...e.attributes].map(a=>a.name)))].sort(),
+     heading:md.querySelector('h5')?.textContent, strong:md.querySelector('p strong')?.textContent, items:[...md.querySelectorAll('ul > li')].map(li=>li.textContent),
+     table:[...md.querySelector('table').rows].map(r=>[...r.cells].map(c=>c.textContent)), code:md.querySelector('.md-code pre > code')?.textContent,
+     links:[...md.querySelectorAll('a')].map(a=>[a.textContent,a.getAttribute('href'),a.target,a.rel]) };
+ },sel);
+ const expectMd=got=>assert.deepEqual(got,{ tags:['a','code','div','h5','li','p','pre','strong','table','tbody','td','th','thead','tr','ul'], attrs:['class','href','rel','target'],
+   heading:'Plan', strong:'the short version', items:['First item','Second item'], table:[['Name','Qty'],['Apples','12'],['Pears','3']], code:'const x = a < b && c > d;',
+   links:[['docs link','https://example.com/docs','_blank','noopener noreferrer']] });
+ expectMd(await shape('#hp-thread .chat-reply:last-child .md'));
+ assert.equal(await page.locator('#hp-thread .entry.me',{hasText:'Format **this** <b>please</b>'}).count(),1);
+ assert.equal(await page.locator('#hp-thread .entry.me p strong, #hp-thread .entry.me p b').count(),0,"Daniel's message stays as typed");
+ // A hostile reply shows as text: no element, handler or unsafe link comes from it.
+ script=EVIL; await page.locator('#hp-input').fill('Hostile'); await page.locator('#hp-send').click();
+ await page.waitForFunction(()=>!document.querySelector('#hp-composer.thinking'));
+ const evil=await page.locator('#hp-thread .chat-reply:last-child .md').evaluate(md=>({ tags:[...new Set([...md.querySelectorAll('*')].map(e=>e.localName))].sort(),
+   attrs:[...new Set([...md.querySelectorAll('*')].flatMap(e=>[...e.attributes].map(a=>a.name+'='+a.value)))].sort(), text:md.innerText }));
+ assert.deepEqual(evil.tags,['a','p']); assert.deepEqual(evil.attrs,['href=https://example.com/%22onmouseover=%22alert(3)','rel=noopener noreferrer','target=_blank']);
+ for (const t of EVIL.split('\n\n').slice(0,3)) assert.ok(evil.text.includes(t),'shows as text: '+t);
+ assert.equal(await page.locator('#hp-thread img, #hp-thread script, #hp-thread [onerror], #hp-thread [onmouseover], #hp-thread a[href^="javascript:"]').count(),0);
+ // Restored from the record, the reply renders again; Copy, Branch and Read aloud work from the raw Markdown.
+ script=MD; const panelChat=await page.evaluate(()=>Helios.panel.selection().chatId);
+ for await (const event of chat.stream({chatId:panelChat,text:'Again',choice:'Local general',effort:'Low',context:[]},new AbortController().signal)) {}
+ await page.waitForFunction(()=>document.querySelectorAll('#hp-thread .entry').length===6 && document.querySelectorAll('#hp-thread .entry.ai .md table').length===2);
+ expectMd(await shape('#hp-thread .entry.ai:last-child .md'));
+ await page.evaluate(()=>{navigator.clipboard.writeText=t=>{window.copied=t;return Promise.resolve();}; Helios.orb.talk=s=>{window.talked=s;};});
+ const last=page.locator('#hp-thread .entry.ai').last();
+ await last.hover(); await last.locator('[data-act="copy"]').click(); assert.equal(await page.evaluate(()=>window.copied),MD,'Copy carries the Markdown as written');
+ await last.locator('[data-act="read"]').click();
+ assert.equal(await page.evaluate(()=>window.talked),await last.locator('.md').evaluate(md=>md.innerText.split(/\s+/).length*.045+.4),'Read aloud goes by the words, not the markers');
+ await last.locator('[data-act="branch"]').click(); await page.waitForFunction(()=>Helios.panel.tabs.list().find(t=>t.active).title.startsWith('Branch of'));
+ const branched=page.locator('#hp-thread .entry.ai').last(); await page.evaluate(()=>{window.copied='';});
+ await branched.hover(); await branched.locator('[data-act="copy"]').click(); assert.equal(await page.evaluate(()=>window.copied),MD,'a branch keeps the Markdown source');
+ // A mini chat renders a wide table inside its 340px: the table scrolls sideways on its own.
+ await page.evaluate(()=>Helios.navigate('pillars','financial:Checking')); await page.waitForFunction(()=>Helios.current.page==='financial:Checking');
+ script=MD+'\n\n'+WIDE; await page.locator('#main-scroll [data-ai]').first().click({button:'right'}); await page.locator('.cm-ask input').fill('Table please'); await page.locator('.cm-ask input').press('Enter');
+ await page.locator('.minichat .md table').nth(1).waitFor(); await page.waitForFunction(()=>!document.querySelector('.minichat .composer.thinking'));
+ expectMd(await shape('.minichat .chat-reply .md'));
+ const fit=await page.locator('.minichat').evaluate(w=>{ const r=w.getBoundingClientRect(), body=w.querySelector('.mc-body'), wide=[...w.querySelectorAll('.md .md-table')].pop();
+   return { width:r.width, body:body.scrollWidth<=body.clientWidth, scrolls:wide.scrollWidth>wide.clientWidth, inside:wide.getBoundingClientRect().right<=r.right }; });
+ assert.deepEqual(fit,{ width:340, body:true, scrolls:true, inside:true });
+ await page.locator('.minichat [data-mc="close"]').click(); script=null;
  assert.deepEqual(errors,[]); console.log('chat: PASS');
 } finally { await browser?.close(); await server.close(); await rm(dir,{recursive:true,force:true}); }

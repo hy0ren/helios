@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Harness } from './session.ts';
+import { GONE } from './tools/task.ts';
 const json=(res:ServerResponse,status:number,value:unknown)=>res.writeHead(status,{'content-type':'application/json'}).end(JSON.stringify(value));
 async function body(req:IncomingMessage) {
   const chunks:Buffer[]=[];let size=0;
@@ -20,7 +21,32 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,200,await harness.setTeamModel(team[2],input.who,input.model));
     }catch(e){return json(res,400,{error:(e as Error).message});}
   }
-  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
+  // Many sessions' events over one stream (?s=<id>:<seq>,…): a browser holds at most six connections to the brain.
+  if(path==='/api/harness/events'){
+    if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+    const want=(new URL(req.url!,'http://x').searchParams.get('s')??'').split(',').map(c=>c.split(':'));
+    if(want.length>64||want.some(([id,after,x])=>!/^chat-[0-9a-f-]{36}$/.test(id)||!/^\d{1,9}$/.test(after??'')||x!==undefined))return json(res,400,{error:'Invalid event cursor'});
+    res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache',connection:'keep-alive'});
+    const send=(event:string,data:unknown)=>{if(!res.destroyed)res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);};
+    const offs=want.map(([id,after])=>{
+      let events;try{events=harness.events(id,Number(after));}catch{send('gone',{id});return undefined;}
+      for(const e of events)send('data',{id,seq:e.seq,data:e});
+      return harness.subscribe(id,e=>send('data',{id,seq:e.seq,data:e}));
+    });
+    res.write(': ok\n\n');
+    const timer=setInterval(()=>{if(!res.destroyed)res.write(': hb\n\n');},15000);
+    res.once('close',()=>{clearInterval(timer);offs.forEach(off=>off?.());});return;
+  }
+  // Daniel talks to a subagent: POST sessions/<id>/subs/<role>/messages {text} → 202 {queued}.
+  const sub=/^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/subs\/([^/]{1,200})\/messages$/.exec(path);
+  if(sub){
+    try{
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      const input=await body(req);if(Object.keys(input).some(k=>k!=='text'))throw Error('Invalid message');
+      return json(res,202,await harness.tellSub(sub[1],decodeURIComponent(sub[2]),input.text));
+    }catch(e){const m=(e as Error).message;return json(res,m===GONE||m==='Session not found'?404:400,{error:m});}
+  }
+  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|fork|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;
   try{
@@ -41,6 +67,26 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
     if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
     const input=await body(req);
     if(!id)return json(res,201,await harness.create(input));
+    if(action==='fork'){
+      if(pid||Object.keys(input).length!==1||typeof input.turnId!=='string'||!/^[0-9a-f-]{36}$/.test(input.turnId))throw Error('Invalid fork request');
+      return json(res,201,await harness.fork(id,input.turnId));
+    }
+    if(action==='cancel-queued'||action==='edit-queued'||action==='move-queued'){
+      const turnId=/^[0-9a-f-]{36}$/;
+      if(!pid||!turnId.test(pid))throw Error('Invalid queued message');
+      let ok:boolean;
+      if(action==='cancel-queued'){
+        if(Object.keys(input).length)throw Error('Invalid queued message');
+        ok=await harness.cancelQueued(id,pid);
+      }else if(action==='edit-queued'){
+        if(Object.keys(input).some(k=>k!=='text'&&k!=='revision'))throw Error('Invalid queued message');
+        ok=await harness.editQueued(id,pid,input);
+      }else{
+        if(Object.keys(input).length!==1||typeof input.before!=='string'||!turnId.test(input.before))throw Error('Invalid queued message');
+        ok=await harness.moveQueued(id,pid,input.before);
+      }
+      return ok?json(res,200,{ok:true}):json(res,409,{error:'The queue changed. Check the current message and try again.'});
+    }
     if(action==='messages'){if(Object.keys(input).some(k=>k!=='text'))throw Error('Invalid message');return json(res,202,{ok:true,...await harness.send(id,input.text)});}
     if(action==='config'||!action)return json(res,200,await harness.update(id,input));
     if(action==='interrupt'){if(Object.keys(input).length)throw Error('Invalid interrupt');await harness.interrupt(id);return json(res,200,{ok:true});}

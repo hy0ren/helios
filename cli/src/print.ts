@@ -13,7 +13,7 @@ export async function runPrint(api: Sessions, o: PrintOptions, io: PrintIO, sign
   for await (const e of api.events(id, 0, signal)) {
     if (e.turnId !== turnId) continue;
     if (o.output === 'stream-json') io.out(JSON.stringify(e) + '\n');
-    if (e.t === 'text') { result += e.v; if (o.output === 'text') io.out(e.v); }
+    if (e.t === 'text' && e.sub === undefined) { result += e.v; if (o.output === 'text') io.out(e.v); }
     else if (e.t === 'backend') backend = e.target;
     else if (e.t === 'tool_call') tools.push({ id: e.id, name: e.name, input: e.input });
     else if (e.t === 'tool_result') { const t = tools.findLast(x => x.id === e.id && x.ok === undefined); if (t) t.ok = e.ok; }

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import type { Secrets } from './secrets.ts';
 
@@ -6,8 +6,10 @@ const API = 'https://api.openweathermap.org/data/2.5', ITEM = 'openweather', FRE
 const SLOTS = 8; // 3-hour forecast slots, so hours and the low/high cover the next 24 hours
 const MIN_DAY_SLOTS = 4; // the forecast's last calendar day is often a stub; a low/high from one or two slots would mislead
 
-// Two calls each: 40 per refresh, under the free tier's 60 a minute.
-export const CITIES = ['Tokyo,JP', 'Seoul,KR', 'New York,NY,US', 'Los Angeles,CA,US', 'San Francisco,CA,US', 'Mountain View,CA,US', 'London,GB', 'Shanghai,CN', 'Beijing,CN', 'Moscow,RU', 'Paris,FR', 'Boston,MA,US', 'Miami,FL,US', 'Chicago,IL,US', 'Shenzhen,CN', 'Hong Kong,HK', 'Singapore,SG', 'Taipei,TW', 'Amsterdam,NL'];
+// The board until Daniel edits it: his cities, then the world's tech, finance and travel hubs. Two calls each, paced by `pace`.
+export const CITIES = ['Tokyo,JP', 'Seoul,KR', 'New York,NY,US', 'Los Angeles,CA,US', 'San Francisco,CA,US', 'Mountain View,CA,US', 'London,GB', 'Shanghai,CN', 'Beijing,CN', 'Moscow,RU', 'Paris,FR', 'Boston,MA,US', 'Miami,FL,US', 'Chicago,IL,US', 'Shenzhen,CN', 'Hong Kong,HK', 'Singapore,SG', 'Taipei,TW', 'Amsterdam,NL',
+  'Seattle,WA,US', 'Austin,TX,US', 'Washington,DC,US', 'Toronto,CA', 'Vancouver,CA', 'Mexico City,MX', 'São Paulo,BR', 'Berlin,DE', 'Zurich,CH', 'Stockholm,SE', 'Dubai,AE', 'Mumbai,IN', 'Bengaluru,IN', 'Sydney,AU', 'Osaka,JP'];
+const MAX_CITIES = 40, PER_MINUTE = 55, WAIT = 6000;   // OpenWeather's free tier allows 60 calls a minute
 
 export interface Reading {
   city: string; country: string; lat: number; lon: number; temp: number; feels: number; desc: string; icon: string; low: number; high: number; humidity: number; wind: number; pressure: number; visibility: number | null; sunrise: number; sunset: number; tz: number;
@@ -41,12 +43,23 @@ function spot(at: At) {
 const named = (city: string) => `q=${encodeURIComponent(city)}`;
 
 // OpenWeather, read only. The key comes only from the repo's .env (OPENWEATHER_API_KEY) and goes in a header, never the URL. The Keychain item `openweather` holds just the home city.
-export function createWeather(o: { secrets: Secrets; envFile?: string; fetch?: typeof fetch; now?: () => number }) {
-  const get = o.fetch ?? fetch, now = o.now ?? Date.now;
+// The board's cities live in `listFile` (not secret, so not the Keychain); no file means the default CITIES.
+export function createWeather(o: { secrets: Secrets; envFile?: string; listFile?: string; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void> }) {
+  const get = o.fetch ?? fetch, now = o.now ?? Date.now, sleep = o.sleep ?? ((ms: number) => new Promise<void>(ok => setTimeout(ok, ms)));
+  // ponytail: one sliding window for the whole brain; enough for one person's board.
+  const sent: number[] = [];
+  async function pace() {
+    for (;;) {
+      while (sent.length && now() - sent[0] >= 60_000) sent.shift();
+      if (sent.length < PER_MINUTE) { sent.push(now()); return; }
+      await sleep(60_000 - (now() - sent[0]) + 50);
+    }
+  }
   let cache = new Map<string, { at: number; value?: Reading; pending?: Promise<Reading>; failed?: { at: number; error: unknown } }>();
 
   // `where` is the query (a city or rounded coordinates) and the cache key.
   const call = async (path: string, key: string, where: string) => {
+    await pace();
     const r = await get(`${API}/${path}?${where}&units=imperial`, { signal: AbortSignal.timeout(8000), headers: { 'x-api-key': key } });
     if (r.status === 401) throw new Error('OpenWeather didn’t accept that key. New keys can take a couple of hours to start working.');
     if (r.status === 404) throw new Error('OpenWeather couldn’t find that city. Try "Chicago, IL, US".');
@@ -84,6 +97,12 @@ export function createWeather(o: { secrets: Secrets; envFile?: string; fetch?: t
     }
   }
 
+  async function board(): Promise<string[]> {
+    if (!o.listFile) return CITIES;
+    try { const v = JSON.parse(await readFile(o.listFile, 'utf8')); if (Array.isArray(v?.cities) && v.cities.every((c: unknown) => typeof c === 'string')) return v.cities; } catch {}
+    return CITIES;
+  }
+
   return {
     // With coordinates, the weather where Daniel is; without, at home.
     async view(at?: At): Promise<(Reading & { here: boolean }) | Need> {
@@ -92,20 +111,46 @@ export function createWeather(o: { secrets: Secrets; envFile?: string; fetch?: t
       if (here) return { ...await read(key, here, readings), here: true };
       return city ? { ...await read(key, named(city), readings), here: false } : { need: 'city' };
     },
-    // Here, then home, then the board; one city failing leaves the rest standing.
-    async cities(at?: At): Promise<{ cities: (Reading & { home: boolean; here: boolean })[] } | Need> {
+    // Here, then home, then the board; one city failing leaves the rest standing. Whatever isn't in within a few seconds keeps
+    // loading in the background and is counted in `pending`, so the page can ask again instead of waiting on the rate limit.
+    async cities(at?: At): Promise<{ cities: (Reading & { home: boolean; here: boolean; q?: string })[]; list: string[]; pending: number } | Need> {
       const here = at && spot(at), { readings, key, city } = await configured();
       if (!key) return { need: 'setup' };
-      const places = [...(here ? [{ where: here, here: true, home: false }] : []), ...(city ? [{ where: named(city), here: false, home: true }] : []), ...CITIES.map(c => ({ where: named(c), here: false, home: false }))];
-      const got = await Promise.allSettled(places.map(p => read(key, p.where, readings)));
-      const seen = new Map<string, Reading & { home: boolean; here: boolean }>();
-      got.forEach((r, i) => {
+      const list = await board();
+      const places = [...(here ? [{ where: here, here: true, home: false }] : []), ...(city ? [{ where: named(city), here: false, home: true }] : []), ...list.map(q => ({ where: named(q), here: false, home: false, q }))];
+      const done: (PromiseSettledResult<Reading> | undefined)[] = places.map(() => undefined);
+      const all = Promise.all(places.map((p, i) => read(key, p.where, readings).then(value => { done[i] = { status: 'fulfilled', value }; }, reason => { done[i] = { status: 'rejected', reason }; })));
+      let waited: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([all, new Promise<void>(ok => { waited = setTimeout(ok, WAIT); })]);
+      clearTimeout(waited);
+      const seen = new Map<string, Reading & { home: boolean; here: boolean; q?: string }>();
+      let pending = 0;
+      done.forEach((r, i) => {
+        if (!r) { pending++; return; }
         if (r.status !== 'fulfilled') return;
-        const id = `${r.value.city},${r.value.country}`, was = seen.get(id);
-        if (was) { was.home ||= places[i].home; was.here ||= places[i].here; } else seen.set(id, { ...r.value, home: places[i].home, here: places[i].here });
+        const p = places[i], id = `${r.value.city},${r.value.country}`, was = seen.get(id);
+        if (was) { was.home ||= p.home; was.here ||= p.here; was.q ??= p.q; } else seen.set(id, { ...r.value, home: p.home, here: p.here, ...(p.q ? { q: p.q } : {}) });
       });
-      if (!seen.size) throw (got[0] as PromiseRejectedResult).reason;
-      return { cities: [...seen.values()] };
+      if (!seen.size && !pending) throw (done[0] as PromiseRejectedResult).reason;   // nothing loaded and nothing still coming
+      return { cities: [...seen.values()], list, pending };
+    },
+    // Replace the board's cities. New names are checked with OpenWeather first, so a typo never reaches the board.
+    async setCities(input: { cities?: unknown; reset?: unknown }): Promise<{ list: string[] }> {
+      if (!o.listFile) throw new Error('Weather can’t save cities here');
+      if (input.reset === true) { await rm(o.listFile, { force: true }); return { list: CITIES }; }
+      if (!Array.isArray(input.cities)) throw new Error('Send a list of cities');
+      const seen = new Set<string>(), clean = input.cities.filter((c): c is string => typeof c === 'string').map(c => c.trim().replace(/\s*,\s*/g, ','))
+        .filter(c => c && !seen.has(c.toLowerCase()) && seen.add(c.toLowerCase()));   // first spelling wins
+      if (clean.some(c => c.length > 80)) throw new Error('City names are 80 characters at most');
+      if (clean.length > MAX_CITIES) throw new Error(`The board holds ${MAX_CITIES} cities at most`);
+      const key = await fromFile(), old = new Set((await board()).map(c => c.toLowerCase()));
+      if (!key) throw new Error('Add OPENWEATHER_API_KEY to the .env file at the root of the Helios folder.');
+      for (const c of clean.filter(c => !old.has(c.toLowerCase())))
+        await read(key, named(c), cache).catch(e => { throw new Error(/find that city/.test(e.message) ? `OpenWeather couldn’t find "${c}". Try "Berlin, DE".` : e.message); });
+      const tmp = `${o.listFile}.${process.pid}.tmp`;
+      await writeFile(tmp, JSON.stringify({ cities: clean }), { flag: 'wx', mode: 0o600 });
+      await rename(tmp, o.listFile);
+      return { list: clean };
     },
     // Only the home city is saved, checked live first; the key never comes from a request.
     async setup(input: { city?: unknown }): Promise<Reading> {

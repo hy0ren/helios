@@ -1,4 +1,4 @@
-/* Weather page and the Overview readout. Temperature is the measurement here, so arc is the only colour; the sky stays neutral. */
+/* Weather page and the Overview readout. Arc marks temperature on the forecast charts. */
 .view-weather .wx-g{width:18px;height:18px;flex:none;fill:none;stroke:var(--ink-2);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 
 /* a low to high range on a scale shared with its neighbours; the tick is the temperature now */
@@ -32,6 +32,120 @@
 .view-weather .wx-fore .wx-sub:first-child{border-top:0;padding-top:12px}
 .view-weather .wx-facts{grid-column:1 / -1}
 .view-weather .wx-open{padding:6px 8px 14px;background:var(--raised);border-radius:0 0 var(--r-ctl) var(--r-ctl)}
+
+/* Selected city skies sit behind the forecast grid in both views. */
+.view-weather .wx-sel-body{padding:8px 8px 14px;border-radius:var(--r-ctl)}
+.view-weather .wx-fore:has(.wx-scene){
+  position:relative;isolation:isolate;
+  --ink:#edf3fa;--ink-2:#b5c6d8;
+  --line:rgb(182 210 237 / .17);--line-2:rgb(182 210 237 / .25);
+  --arc:#62bcff;--arc-hi:#a6d8ff;
+}
+.view-weather .wx-scene{
+  --sky-top:#223f58;--sky-bottom:#111c2a;--cloud-light:#9fbcd2;--cloud-shadow:#55768e;
+  --disc-opacity:.21;
+  position:absolute;inset:0;z-index:-1;overflow:hidden;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(155deg,var(--sky-top),var(--sky-bottom) 80%);
+}
+.view-weather .wx-scene::after{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,rgb(6 13 24 / .36),transparent 48%),
+    linear-gradient(0deg,rgb(6 13 24 / .78),rgb(6 13 24 / .26) 45%,rgb(6 13 24 / .22));
+}
+.view-weather .wx-scene:is([data-wx-sky="clear"],[data-wx-sky="partly"]){
+  --sky-top:#285478;--sky-bottom:#203044;--disc-opacity:.39;
+}
+.view-weather .wx-scene[data-wx-sky="rain"]{--sky-top:#284556;--cloud-light:#719db3}
+.view-weather .wx-scene[data-wx-sky="storm"]{--sky-top:#343751;--cloud-light:#8d8ab9;--cloud-shadow:#4b4c70;--disc-opacity:.1}
+.view-weather .wx-scene:is([data-wx-sky="snow"],[data-wx-sky="fog"]){--sky-top:#405568;--cloud-light:#c3d7e6}
+.view-weather .wx-scene[data-wx-sky="fog"]{--disc-opacity:.12}
+.view-weather .wx-scene[data-wx-light="night"]{--sky-top:#181f3d;--sky-bottom:#0c1223;--cloud-light:#67779a;--cloud-shadow:#333e5d}
+.view-weather .wx-scene i{position:absolute;display:block}
+.view-weather .wx-disc{
+  top:var(--wx-y);left:var(--wx-x);visibility:var(--wx-disc-visible,hidden);
+  translate:-50% -50%;aspect-ratio:1;border-radius:50%;opacity:var(--disc-opacity);
+}
+.view-weather .wx-sun{
+  width:clamp(44px,9%,94px);
+  background:radial-gradient(circle at 40% 36%,#ffecbd,#ffd186 64%,#eaad62);
+  box-shadow:0 0 26px rgb(255 198 114 / .55),0 0 105px 38px rgb(255 183 94 / .23);
+  animation:wx-disc-glow 6s ease-in-out infinite alternate;
+}
+.view-weather .wx-moon{
+  width:clamp(32px,6.5%,70px);
+  background:radial-gradient(circle at 32% 35%,#bacbe1 8%,transparent 10%),
+    radial-gradient(circle at 60% 64%,#adbed8 12%,transparent 15%),
+    radial-gradient(circle at 67% 26%,#bfcee2 6%,transparent 8%),
+    radial-gradient(circle at 36% 28%,#eef4fc,#c5d4ea 65%,#a6b8d4);
+  box-shadow:0 0 40px rgb(179 203 255 / .29);
+  animation:wx-disc-glow 9s ease-in-out infinite alternate;
+}
+.view-weather [data-wx-light="day"] .wx-moon{--disc-opacity:.16}
+.view-weather .wx-stars{position:absolute;inset:0}
+.view-weather [data-wx-light="day"] .wx-stars{display:none}
+.view-weather .wx-clouds{inset:0;opacity:.6}
+.view-weather .wx-clouds::before,.view-weather .wx-clouds::after{
+  content:"";position:absolute;inset:-12% -20% 20%;
+  background:
+    radial-gradient(ellipse 11% 16% at 72% 38%,var(--cloud-light) 20%,transparent 100%),
+    radial-gradient(ellipse 9% 17% at 63% 32%,var(--cloud-light) 16%,transparent 100%),
+    radial-gradient(ellipse 27% 19% at 67% 45%,var(--cloud-shadow) 28%,transparent 100%),
+    radial-gradient(ellipse 12% 13% at 23% 24%,var(--cloud-light) 14%,transparent 100%),
+    radial-gradient(ellipse 22% 12% at 20% 30%,var(--cloud-shadow) 25%,transparent 100%);
+  animation:wx-cloud-drift 14s ease-in-out -5s infinite alternate;
+}
+.view-weather .wx-clouds::after{inset:12% -30% 0;opacity:.58;animation-direction:alternate-reverse;animation-duration:22s;animation-delay:-9s}
+.view-weather [data-wx-sky="partly"] .wx-clouds{opacity:.49}
+.view-weather [data-wx-sky="storm"] .wx-clouds{animation:wx-storm-glow 9s ease-in-out infinite}
+.view-weather [data-wx-sky="fog"] .wx-clouds::before,.view-weather [data-wx-sky="fog"] .wx-clouds::after{
+  background:radial-gradient(ellipse 50% 13% at 34% 66%,var(--cloud-light),transparent),
+    radial-gradient(ellipse 50% 10% at 71% 48%,var(--cloud-light),transparent);
+}
+.view-weather .wx-particle{
+  left:var(--x);top:var(--y);width:2px;height:2px;border-radius:50%;
+  background:#e1ecff;opacity:.55;
+  animation:wx-twinkle calc(3s + var(--i) * .23s) ease-in-out infinite alternate;
+  animation-delay:calc(var(--i) * -.7s);
+}
+.view-weather .wx-particle:nth-child(3n){width:3px;height:3px}
+.view-weather :is([data-wx-sky="rain"],[data-wx-sky="storm"],[data-wx-sky="snow"]) .wx-particle{
+  top:0;width:3px;height:100%;background:none;
+  transform:translateY(var(--y));
+  animation:wx-fall calc(1s + var(--i) * .08s) linear infinite;
+  animation-delay:calc(var(--i) * -.31s);
+}
+.view-weather :is([data-wx-sky="rain"],[data-wx-sky="storm"],[data-wx-sky="snow"]) .wx-particle::before{
+  content:"";display:block;width:1px;height:18px;border-radius:3px;
+  background:linear-gradient(transparent,#a9d9f9);transform:rotate(15deg);
+}
+.view-weather [data-wx-sky="snow"] .wx-particle{
+  animation-duration:calc(6s + var(--i) * .35s);
+  animation-delay:calc(var(--i) * -1.2s);
+}
+.view-weather [data-wx-sky="snow"] .wx-particle::before{width:3px;height:3px;background:#eff7ff}
+.view-weather [data-wx-sky="snow"] .wx-particle:nth-child(3n)::before{width:5px;height:5px}
+.view-weather .wx-meteor{
+  top:5%;left:67%;width:clamp(65px,17%,170px);height:2px;border-radius:50%;
+  background:linear-gradient(90deg,#eff7ff,transparent);opacity:0;
+  animation:wx-streak 14s linear 1s infinite;
+}
+.view-weather .wx-meteor-late{left:46%;top:14%;animation-delay:8s}
+@keyframes wx-disc-glow{to{opacity:calc(var(--disc-opacity) * .76)}}
+@keyframes wx-storm-glow{0%,100%{opacity:.42}52%{opacity:.72}}
+@keyframes wx-cloud-drift{from{transform:translateX(-16%)}to{transform:translateX(16%)}}
+@keyframes wx-twinkle{from{opacity:.27}to{opacity:.82}}
+@keyframes wx-fall{
+  from{transform:translate(65px,-12%)}
+  to{transform:translate(-25px,100%)}
+}
+@keyframes wx-streak{
+  0%{opacity:0;transform:translate(110px,-50px) rotate(-27deg)}
+  3%{opacity:.88}
+  12%,100%{opacity:0;transform:translate(-220px,117px) rotate(-27deg)}
+}
+@media (prefers-reduced-motion:reduce){
+  .view-weather .wx-scene *,.view-weather .wx-scene *::before,.view-weather .wx-scene *::after{animation:none}
+}
 
 /* the lead: where Daniel is. Its 24-hour curve is the page's one bold element */
 .view-weather .wx-lead .mfd-head h3{display:flex;align-items:center;gap:7px}
@@ -164,3 +278,9 @@
   .sec-command .ov-wx-wait{display:none}
   .sec-command .ov-wx-add{margin:6px 0 0}
 }
+
+/* Cities dialog: the board's list, each removable */
+.wx-ed{list-style:none;margin:4px 0 0;padding:0;max-height:min(46vh,360px);overflow:auto;border-top:1px solid var(--line)}
+.wx-ed li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;padding:0 2px;border-bottom:1px solid var(--line)}
+.wx-ed li span{color:var(--ink)}
+.wx-ed-reset{justify-self:start;margin-top:4px}

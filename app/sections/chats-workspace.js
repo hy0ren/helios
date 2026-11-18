@@ -1,0 +1,308 @@
+/* Chats workspace (live only): the Chats page as tiled windows. A binary split tree of leaves { kind, id, role? };
+   each window hosts a pane from the factory registered for its kind. Panes keep their DOM and streams here,
+   so re-renders and navigation re-attach them instead of rebuilding. #/chats/<id> names the focused window. */
+(function () {
+  'use strict';
+  const H = window.Helios;
+  if (!H || !H.addViews) return;
+  const STORE = 'helios.workspace', MIN_W = 240, MIN_H = 180, GAP = 6;
+  const SVG = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>`;
+  const SPLIT = { right: SVG('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M12 4.5v15"/>'), down: SVG('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 12h17"/>') };
+  const factories = new Map(), owners = [], wins = new Map(), fresh = new Set();
+  let tree = null, focusKey = '', root = null, loaded = false, seen = new Set(), saveTimer = 0, selfNav = false;
+  const key = l => l.kind + ':' + l.id + (l.role ? ':' + l.role : '');
+  const pageOf = l => l.id || 'start';
+  const leaves = (n, out = []) => { if (n) { if (n.dir) { leaves(n.a, out); leaves(n.b, out); } else out.push(n); } return out; };
+  const chatIds = () => new Set(H.data.list('chats').map(c => c.id));
+  const kindOf = id => (owners.find(o => o.owns(id)) || { kind: 'chat' }).kind;   /* a page id belongs to chats unless a registered kind claims it */
+  const S = H.state.command || (H.state.command = {});   /* shared with the mock chat pages: the panel tuck-away */
+
+  /* ---------- tree ---------- */
+  function swap(n, k, next) {   /* replace the leaf with key k by next (null removes it, its sibling takes the branch) */
+    if (!n) return n;
+    if (!n.dir) return key(n) === k ? next : n;
+    const a = swap(n.a, k, next), b = swap(n.b, k, next);
+    return a && b ? Object.assign(n, { a, b }) : a || b;
+  }
+  function minSize(n, w) {   /* the smallest a subtree can be along width (w) or height */
+    if (!n.dir) return w ? MIN_W : MIN_H;
+    const a = minSize(n.a, w), b = minSize(n.b, w);
+    return (n.dir === 'row') === w ? a + b + GAP : Math.max(a, b);
+  }
+  /* how many windows side by side (w) or stacked, at the most */
+  const count = (n, w) => !n.dir ? 1 : (n.dir === 'row') === w ? count(n.a, w) + count(n.b, w) : Math.max(count(n.a, w), count(n.b, w));
+  const above = (n, k, up = []) => !n.dir ? (key(n) === k ? up : null) : above(n.a, k, [...up, n]) || above(n.b, k, [...up, n]);
+  /* a run: the same-direction branches around a window, one row (or column) of items. Splitting in a run makes it one item longer,
+     every item an equal share, so four splits right make four equal columns instead of one window halved and halved again. */
+  const runTop = (k, dir) => { const up = above(tree, k) || []; let top = null; for (let i = up.length - 1; i >= 0 && up[i].dir === dir; i--) top = up[i]; return top; };
+  const items = (n, dir) => n.dir === dir ? [...items(n.a, dir), ...items(n.b, dir)] : [n];
+  const balance = (n, dir) => { if (n.dir !== dir) return 1; const a = balance(n.a, dir), b = balance(n.b, dir); n.ratio = a / (a + b); return a + b; };
+  const boxes = new WeakMap();   /* branch -> its element, as last painted */
+
+  /* ---------- windows ---------- */
+  function make(leaf) {
+    const w = { leaf, el: document.createElement('section'), extra: null };
+    const win = { get leaf() { return w.leaf; }, refresh: () => head(w), focus: () => focus(key(w.leaf)), close: () => close(key(w.leaf)), rekey: l => rekey(key(w.leaf), l) };
+    w.el.className = 'ws-win';
+    w.el.innerHTML = `<header class="ws-head"><span class="ws-dot" aria-hidden="true"></span><span class="ws-title"></span><span class="ws-extra"></span>` +
+      `<button class="btn btn-icon" type="button" data-ws="right" aria-label="Split right" data-tip="Split right">${SPLIT.right}</button>` +
+      `<button class="btn btn-icon" type="button" data-ws="down" aria-label="Split down" data-tip="Split down">${SPLIT.down}</button>` +
+      `<button class="btn btn-icon" type="button" data-ws="menu" aria-label="More" aria-haspopup="menu" data-tip="More">${H.icon('more')}</button>` +
+      `<button class="btn btn-icon" type="button" data-ws="close" aria-label="Close window" data-tip="Close window">${H.icon('x')}</button></header>`;
+    w.pane = factories.get(leaf.kind)(leaf, win);
+    w.el.appendChild(w.pane.node);
+    w.el.querySelector('[data-ws="menu"]').hidden = !w.pane.menu;
+    const take = e => { if (!restoring && !e.target.closest('[data-ws="close"]')) focus(key(w.leaf)); };   /* closing a window doesn't focus it first */
+    w.el.addEventListener('pointerdown', take, true); w.el.addEventListener('focusin', take);
+    w.el.querySelector('.ws-head').addEventListener('click', e => {
+      const b = e.target.closest('[data-ws]'), k = key(w.leaf);
+      if (!b) { if (w.pane.onHead && e.target.closest('.ws-extra')) w.pane.onHead(e); return; }
+      const act = b.dataset.ws;
+      if (act === 'close') close(k);
+      else if (act === 'menu') { const items = w.pane.menu(); H.popMenu(b, items, it => it.run()); }
+      else { focus(k); split(act); }
+    });
+    /* every Helios reply gets a quiet Send to…; a span, so the panes' own button lookups on a reply never find it */
+    const tag = () => w.el.querySelectorAll('[data-ws-reply]:not(:has(>.ws-send))').forEach(r => r.insertAdjacentHTML('beforeend', '<span class="ws-send" role="button" tabindex="0" aria-haspopup="menu">Send to…</span>'));
+    w.mo = new MutationObserver(tag); w.mo.observe(w.el, { childList: true, subtree: true }); tag();
+    w.el.addEventListener('click', e => { const b = e.target.closest('.ws-send'); if (b) sendTo(w, b); });
+    w.el.addEventListener('keydown', e => { const b = e.target.closest('.ws-send'); if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); sendTo(w, b); } });
+    wins.set(key(leaf), w);
+    return w;
+  }
+  /* hand a reply to another window's draft; nothing is sent. Local-only content only lands on a local model. */
+  function sendTo(w, anchor) {
+    const reply = anchor.closest('[data-ws-reply]'), src = w.pane;
+    const text = (reply._md ?? [...reply.querySelectorAll(':scope > p')].map(p => p.textContent).join('\n')).trimEnd();   /* the Markdown as written */
+    const others = [...wins.values()].filter(x => x !== w && x.pane.appendDraft);
+    H.popMenu(anchor, others.length ? others.map(x => ({ label: x.pane.title(), x })) : [{ label: 'No other windows open', disabled: true }], ({ x }) => {
+      if (!x || !wins.has(key(x.leaf))) return;
+      const p = x.pane;
+      if (src.level() !== 'cloud' || reply.hasAttribute('data-ws-local')) {
+        if (p.forceLocal) p.forceLocal();
+        if (!p.takesLocal()) { H.toast('This came from local-only data. Send it to a window on a local model.'); return; }
+      }
+      p.appendDraft(`From ${src.title()}:\n` + text.split('\n').map(l => '> ' + l).join('\n') + '\n\n');
+      focus(key(x.leaf));
+    });
+  }
+  let treeTimer;
+  function head(w) {
+    const p = w.pane, title = p.title(), extra = p.headHtml ? p.headHtml() : '';
+    const state = p.state() || '';
+    w.el.dataset.s = state;
+    /* the list shows which conversations are working or waiting on Daniel */
+    if (state !== w.s) { w.s = state; clearTimeout(treeTimer); treeTimer = setTimeout(() => H.chatsTree && H.chatsTree(), 50); }
+    w.el.querySelector('.ws-title').textContent = title;
+    w.el.setAttribute('aria-label', title);
+    if (extra !== w.extra) { w.extra = extra; w.el.querySelector('.ws-extra').innerHTML = extra; }
+    w.el.classList.toggle('focus', key(w.leaf) === focusKey);
+  }
+  function drop(k) { const w = wins.get(k); if (!w) return; wins.delete(k); w.mo.disconnect(); try { w.pane.destroy(); } catch (e) { console.error(e); } w.el.remove(); }
+
+  /* ---------- painting ---------- */
+  function build(n) {
+    if (!n.dir) return wins.get(key(n)).el;
+    const box = document.createElement('div'), div = document.createElement('div'), a = build(n.a), b = build(n.b);
+    box.className = 'ws-split ws-' + n.dir; div.className = 'ws-div';
+    div.setAttribute('role', 'separator'); div.setAttribute('aria-orientation', n.dir === 'row' ? 'vertical' : 'horizontal');
+    /* each side starts from its own dividers, so the ratio shares only window space: equal ratios make equal windows at any depth */
+    const ba = (items(n.a, n.dir).length - 1) * GAP, bb = (items(n.b, n.dir).length - 1) * GAP;
+    const size = () => { a.style.flex = `${n.ratio} 1 ${ba}px`; b.style.flex = `${1 - n.ratio} 1 ${bb}px`; };
+    size();
+    div.addEventListener('pointerdown', e => {
+      e.preventDefault(); div.setPointerCapture(e.pointerId);
+      const row = n.dir === 'row', r = box.getBoundingClientRect(), free = (row ? r.width : r.height) - GAP - ba - bb;
+      const lo = (minSize(n.a, row) - ba) / free, hi = 1 - (minSize(n.b, row) - bb) / free;
+      const move = ev => { if (lo > hi) return; n.ratio = Math.min(hi, Math.max(lo, ((row ? ev.clientX - r.left : ev.clientY - r.top) - GAP / 2 - ba) / free)); size(); };
+      const up = ev => { if (ev.type === 'pointerup') move(ev); div.removeEventListener('pointermove', move); div.removeEventListener('pointerup', up); div.removeEventListener('pointercancel', up); save(); };
+      div.addEventListener('pointermove', move); div.addEventListener('pointerup', up); div.addEventListener('pointercancel', up);
+    });
+    box.append(a, div, b); boxes.set(n, box);
+    return box;
+  }
+  const logs = () => [...wins.values()].flatMap(w => [...w.el.querySelectorAll('.ws-log')]);
+  function paint() {
+    wins.forEach(head);
+    if (!root) return;
+    logs().forEach(l => { l._top = l.scrollTop; });
+    root.replaceChildren(build(tree));
+    /* the orb floats over the bottom-right corner: that window keeps its controls clear of it */
+    root.querySelectorAll('.ws-corner').forEach(n => n.classList.remove('ws-corner'));
+    let corner = root.lastElementChild; while (corner && corner.classList.contains('ws-split')) corner = corner.lastElementChild;
+    if (corner) corner.classList.add('ws-corner');
+    logs().forEach(l => { if (l._top != null) l.scrollTop = l._top; });
+  }
+
+  /* ---------- operations ---------- */
+  /* the address follows focus, but only once a click has landed: navigating re-renders and would swallow it */
+  let pressed = false, navLater = false;
+  addEventListener('pointerdown', () => { pressed = true; }, true);
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => setTimeout(() => { pressed = false; if (navLater) { navLater = false; navigateTo(focusKey); } }), true);
+  function navigateTo(k) {
+    if (pressed) { navLater = true; return; }
+    const w = wins.get(k);
+    if (!w || H.current.section !== 'chats' || H.current.page === pageOf(w.leaf)) return;
+    selfNav = true; H.navigate('chats', pageOf(w.leaf));
+  }
+  function focus(k) {
+    if (!wins.has(k)) return;
+    if (focusKey !== k) { focusKey = k; wins.forEach(w => w.el.classList.toggle('focus', key(w.leaf) === k)); save(); }
+    navigateTo(k);
+  }
+  function split(where) { return open({ kind: 'chat', id: '' }, where); }
+  function open(leaf, where) {
+    /* a split always makes a new empty window: each gets its own tag (the role slot) so several can be open */
+    if (leaf.kind === 'chat' && !leaf.id && (where === 'right' || where === 'down')) leaf = { kind: 'chat', id: '', role: 'new-' + Math.random().toString(36).slice(2, 8) };
+    const k = key(leaf);
+    if (wins.has(k)) { focus(k); return true; }
+    if (!factories.has(leaf.kind)) return false;
+    leaf = Object.assign({ kind: leaf.kind, id: leaf.id }, leaf.role ? { role: leaf.role } : {});
+    if (!tree || !wins.has(focusKey)) tree = leaf;
+    else if (where === 'right' || where === 'down') {
+      const dir = where === 'right' ? 'row' : 'col', w = dir === 'row', top = runTop(focusKey, dir), was = top ? boxes.get(top) : wins.get(focusKey).el;
+      const r = was && was.isConnected ? was.getBoundingClientRect() : null, branch = { dir, ratio: 0.5, a: wins.get(focusKey).leaf, b: leaf };
+      tree = swap(tree, focusKey, branch);
+      const run = items(top || branch, dir), share = r && ((w ? r.width : r.height) - GAP * (run.length - 1)) / run.length;
+      const refused = count(tree, w) > 4 ? (w ? 'Four columns is the most that fit' : 'Four rows is the most that fit')
+        : r && share < Math.max(...run.map(n => minSize(n, w))) ? 'No room to split here' : '';
+      if (refused) { tree = swap(tree, k, null); H.toast(refused); return false; }
+      balance(top || branch, dir);
+    } else { const old = focusKey; tree = swap(tree, old, leaf); drop(old); }
+    make(leaf); focusKey = k;
+    paint(); save(); navigateTo(k);
+    return true;
+  }
+  function close(k) {
+    if (!wins.has(k)) return;
+    const order = leaves(tree).map(key), at = order.indexOf(k), wasFocus = focusKey === k;
+    /* the rest of its row (or column) shares the space equally again */
+    const parent = (above(tree, k) || []).at(-1), top = parent && runTop(k, parent.dir), rest = top === parent ? (parent && (key(parent.a) === k ? parent.b : parent.a)) : top;
+    tree = swap(tree, k, null); drop(k);
+    if (rest) balance(rest, parent.dir);
+    if (!tree) { open({ kind: 'chat', id: '' }); return; }
+    if (wasFocus) { const left = leaves(tree).map(key); focusKey = left[Math.min(Math.max(at - 1, 0), left.length - 1)]; }
+    paint(); save();
+    if (wasFocus) navigateTo(focusKey);
+  }
+  function rekey(oldKey, leaf) {
+    const w = wins.get(oldKey), k = key(leaf);
+    if (!w || wins.has(k)) return;
+    tree = swap(tree, oldKey, leaf); wins.delete(oldKey); w.leaf = leaf; wins.set(k, w);
+    if (focusKey === oldKey) focusKey = k;
+    if (leaf.id) { fresh.add(leaf.id); H.addViews('chats', { [leaf.id]: view }); }
+    head(w); save();
+    if (focusKey === k) navigateTo(k);
+  }
+
+  /* ---------- saved layout ---------- */
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(flush, 150);
+  }
+  function flush() {
+    clearTimeout(saveTimer);
+    if (!tree) return;
+    const prefs = {};
+    wins.forEach((w, k) => { if (w.pane.save) prefs[k] = w.pane.save(); });
+    try { localStorage.setItem(STORE, JSON.stringify({ tree, focus: focusKey, prefs })); } catch (e) { /* private window: the layout just isn't kept */ }
+  }
+  addEventListener('pagehide', flush);
+  function load() {
+    loaded = true;
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(STORE)); } catch (e) { saved = null; }
+    const ids = chatIds(), keys = new Set();
+    const keep = l => typeof l.kind === 'string' && typeof l.id === 'string' && factories.has(l.kind) && (l.kind !== 'chat' || !l.id || ids.has(l.id)) && !keys.has(key(l)) && keys.add(key(l));
+    const prune = n => {
+      if (!n || typeof n !== 'object') return null;
+      if (!n.dir) return keep(n) ? Object.assign({ kind: n.kind, id: n.id }, typeof n.role === 'string' ? { role: n.role } : {}) : null;
+      if (n.dir !== 'row' && n.dir !== 'col') return null;
+      const a = prune(n.a), b = prune(n.b);
+      return a && b ? { dir: n.dir, ratio: Math.min(0.9, Math.max(0.1, Number(n.ratio) || 0.5)), a, b } : a || b;
+    };
+    tree = saved && prune(saved.tree);
+    if (!tree) { tree = { kind: 'chat', id: '' }; }
+    const prefs = saved && saved.prefs && typeof saved.prefs === 'object' ? saved.prefs : {};
+    leaves(tree).forEach(l => { const w = make(l); if (w.pane.restore && prefs[key(l)]) w.pane.restore(prefs[key(l)]); });
+    focusKey = saved && wins.has(saved.focus) ? saved.focus : key(leaves(tree)[0]);
+  }
+
+  /* ---------- the Chats view ---------- */
+  const view = {
+    live: true,
+    render: () => '<div class="ws-root"></div>',
+    mount(el, ctx) {
+      root = el.querySelector('.ws-root');
+      if (!loaded) load();
+      const page = ctx.page, focused = wins.get(focusKey);
+      if (page !== 'start' && !(focused && focused.leaf.id === page)) {
+        const here = [...wins.values()].find(w => w.leaf.id === page && w.leaf.kind !== 'sub');
+        const kind = kindOf(page);
+        if (here) { focusKey = key(here.leaf); save(); }
+        else if (kind !== 'chat' || chatIds().has(page) || fresh.has(page)) open({ kind, id: page });
+      }
+      paint();
+      if (selfNav) { selfNav = false; queueMicrotask(() => el.getAnimations().forEach(a => a.cancel())); }   /* focus moves are not page loads */
+      navigateTo(focusKey);
+      /* putting the caret back after a re-render is not Daniel choosing a window: it must not navigate again */
+      restoring = true;
+      try { if (lastFocus && lastFocus.isConnected) lastFocus.focus({ preventScroll: true }); } finally { restoring = false; }
+      lastFocus = null;
+      /* the windows are the conversation surface: tuck the Helios panel away, bring it back when Daniel leaves Chats */
+      if (!S.inChat) { S.inChat = true; if (H.panel.isOpen()) { S.chatHidPanel = true; H.panel.close({ instant: true }); } }
+      return () => {
+        const active = document.activeElement;
+        logs().forEach(l => { l._top = l.scrollTop; });
+        if ([...wins.values()].some(w => w.el.contains(active))) lastFocus = active;
+        root = null;
+        setTimeout(() => {
+          if (H.current.section === 'chats') return;
+          lastFocus = null; S.inChat = false;
+          if (S.chatHidPanel && !H.panel.isOpen() && innerWidth >= 1100) H.panel.open();
+          S.chatHidPanel = false;
+        }, 0);
+      };
+    }
+  };
+  let lastFocus = null, restoring = false;
+
+  H.workspace = {
+    register(kind, factory, owns) { factories.set(kind, factory); if (owns) owners.push({ kind, owns }); },
+    open, close,
+    windows: () => leaves(tree).map(l => { const k = key(l), w = wins.get(k); return { key: k, leaf: w.leaf, pane: w.pane, focused: k === focusKey }; }),
+    rekey,
+    view
+  };
+  if (!H.live) return;
+  H.addViews('chats', { start: view });
+  H.on('data', ({ type }) => {
+    if (type !== 'chats' || H.data.status('chats').status !== 'ready') return;
+    const ids = chatIds();
+    H.addViews('chats', Object.fromEntries([...ids].map(id => [id, view])));
+    ids.forEach(id => fresh.delete(id));
+    const gone = [...wins.keys()].filter(k => { const l = wins.get(k).leaf; return l.kind === 'chat' && seen.has(l.id) && !ids.has(l.id); });
+    seen = ids;
+    gone.forEach(close);
+    wins.forEach(head);
+  });
+  /* the Chats list: ⌘-click opens beside, ⌥⌘-click below, right-click offers the same */
+  H.on('start', () => {
+    const tree = document.querySelector('#tree'), row = e => H.current.section === 'chats' && e.target.closest('.t-row[data-page]');
+    tree.addEventListener('click', e => {
+      if (e.target.closest('[data-add="ws-chat"]')) { e.preventDefault(); e.stopPropagation(); open({ kind: 'chat', id: '' }, e.metaKey || e.ctrlKey ? (e.altKey ? 'down' : 'right') : 'focus'); return; }
+      const r = row(e);
+      if (!r || !(e.metaKey || e.ctrlKey)) return;
+      e.preventDefault();
+      open({ kind: kindOf(r.dataset.page), id: r.dataset.page }, e.altKey ? 'down' : 'right');
+    }, true);
+    tree.addEventListener('contextmenu', e => {
+      const r = row(e);
+      if (!r) return;
+      e.preventDefault(); e.stopPropagation();
+      const id = r.dataset.page, leaf = { kind: kindOf(id), id };
+      H.popMenu(r, [{ label: 'Open to the right', run: () => open(leaf, 'right') }, { label: 'Open below', run: () => open(leaf, 'down') },
+        { label: 'Open in this window', run: () => open(leaf, 'focus') }, { sep: true }, { label: 'Move to Trash', icon: 'trash', run: () => H.trashChat(id) }], it => it.run());
+    }, true);
+  });
+})();

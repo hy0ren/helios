@@ -225,7 +225,14 @@ test('Claude ignores project settings, and tool calls may wait as long as an app
 test('OpenCode agents get no shell, no web and nothing outside their workspace', async () => {
   const f = await setup();
   const spec = launchSpec(f.agents.get('ledger')!, 'local-coder', 'x', { jobDir: '/j', token: 't', url: 'http://u', mcp: { command: 'n', args: [] } });
-  assert.deepEqual(JSON.parse(spec.files['opencode.json']).permission, { edit: 'allow', bash: 'deny', webfetch: 'deny', external_directory: 'deny' });
+  // Inline config, and the workspace's own opencode.json (which the agent can write) switched off; no config file.
+  assert.deepEqual(JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!).permission, { edit: 'allow', bash: 'deny', webfetch: 'deny', external_directory: 'deny' });
+  assert.equal(spec.env.OPENCODE_DISABLE_PROJECT_CONFIG, '1'); assert.equal(spec.env.OPENCODE_CONFIG, undefined); assert.deepEqual(spec.files, {});
+  assert.ok(spec.args.includes('--preserve-env=HELIOS_JOB_TOKEN,HELIOS_URL,OPENCODE_CONFIG_CONTENT,OPENCODE_DISABLE_PROJECT_CONFIG'));
+  assert.ok(!spec.args.some(a => a.includes('deny')), 'the config travels in the environment, never in argv');
+  assert.equal(spec.args[2], 'helios-agent-local');
+  const own = launchSpec({ ...f.agents.get('ledger')!, tool: 'opencode' } as any, 'opencode', 'x', { jobDir: '/j', token: 't', url: 'http://u', mcp: { command: 'n', args: [] } });
+  assert.deepEqual(JSON.parse(own.env.OPENCODE_CONFIG_CONTENT!).disabled_providers, ['anthropic', 'openai']); assert.equal(own.env.OPENCODE_DISABLE_PROJECT_CONFIG, '1');
   const codex = launchSpec(f.agents.get('recruiter')!, 'codex', 'x', { jobDir: '/j', token: 't', url: 'http://u', mcp: { command: 'n', args: [] } });
   assert.ok(codex.args.includes(`mcp_servers.helios.tool_timeout_sec=${12 * 3600}`));
 });

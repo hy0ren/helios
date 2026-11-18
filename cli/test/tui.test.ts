@@ -265,3 +265,15 @@ test('an outward action shows that it is waiting for approval in Helios, not a t
   const r = app(t, fakeApi(events).api, { plain: true }); await until(rendered(r, 'Waiting for your approval in Helios'), 'the waiting line');
   assert.match(r.lastFrame()!, /Waiting for your approval in Helios: send/); assert.ok(!r.lastFrame()!.includes('n  deny'));
 });
+
+test('a subagent’s own text and Daniel’s messages to it stay out of the transcript; unknown fields are ignored', () => {
+  const events = [
+    { seq: 1, turnId: 't', t: 'user', v: 'go', from: { id: 'chat-x', title: 'Other window' } },
+    { seq: 2, turnId: 't', t: 'text', v: 'thinking ', sub: 'tester' },
+    { seq: 3, turnId: 't', t: 'user', v: 'shorter', sub: 'tester', queued: true },
+    { seq: 4, turnId: 't', t: 'text', v: 'done' },
+  ];
+  const view = events.reduce((v, e) => apply(v, e, 0), emptyView());
+  assert.deepEqual(view.items, [{ kind: 'you', text: 'go' }, { kind: 'helios', text: 'done' }]);
+  assert.equal(view.seq, 4);
+});

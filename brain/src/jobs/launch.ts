@@ -51,15 +51,16 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
       '-c', `mcp_servers.helios.tool_timeout_sec=${WAIT_MS / 1000}`, '-'] };
   }
   const own = target === 'opencode';   // its own model on helios-agent's sign-in; Claude and OpenAI stay behind their own CLIs
-  const files = { 'opencode.json': JSON.stringify({
+  // Inline, with the workspace's own opencode.json switched off: a project config outranks OPENCODE_CONFIG, and the agent can write its workspace.
+  const config = JSON.stringify({
     ...(own ? { disabled_providers: ['anthropic', 'openai'] } : { provider: { helios: { npm: '@ai-sdk/openai-compatible', options: { baseURL: `${o.localUrl ?? 'http://127.0.0.1:0'}/v1` }, models: { [target]: {} } } } }),
     mcp: { helios: { type: 'local', command: [o.mcp.command, ...o.mcp.args], environment: { HELIOS_JOB_TOKEN: '{env:HELIOS_JOB_TOKEN}', HELIOS_URL: '{env:HELIOS_URL}' } } },
     // OpenCode has no OS sandbox here: local agents hold local-only data, so no shell, no web, nothing outside the workspace.
     // Everything outward goes through the Helios MCP tools, which ask Daniel.
     permission: { edit: 'allow', bash: 'deny', webfetch: 'deny', external_directory: 'deny' },
-  }) };
-  return { cmd: 'sudo', cwd, input, files, env: { ...env, OPENCODE_CONFIG: `${o.jobDir}/opencode.json` },
-    args: [...SUDO, `--preserve-env=${[...keep, 'OPENCODE_CONFIG']}`, 'opencode', 'run', '--format', 'json', ...(own ? [...(model ? ['--model', model] : []), ...(effort ? ['--variant', effort] : [])] : ['--model', `helios/${target}`])] };
+  });
+  return { cmd: 'sudo', cwd, input, files: {}, env: { ...env, OPENCODE_CONFIG_CONTENT: config, OPENCODE_DISABLE_PROJECT_CONFIG: '1' },
+    args: [...SUDO, `--preserve-env=${[...keep, 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_DISABLE_PROJECT_CONFIG']}`, 'opencode', 'run', '--format', 'json', ...(own ? [...(model ? ['--model', model] : []), ...(effort ? ['--variant', effort] : [])] : ['--model', `helios/${target}`])] };
 }
 
 const short = (s: string) => (s.length > 120 ? s.slice(0, 117) + '…' : s);

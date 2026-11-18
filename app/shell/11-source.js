@@ -49,6 +49,54 @@
     if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status);
     return j;
   };
+  /* Many live streams over one connection: a browser holds at most six to the brain, so sixteen windows can't each keep one.
+     follow(id, after, on) calls on(event, data) for that id's events after seq `after`, and on('gone') if the brain doesn't have it.
+     The one connection reopens whenever what is followed changes, each id from its last seq; a dropped one after 1s, 2s, then every 5s. */
+  H.mux = (url, param) => {
+    const subs = new Map();   /* id -> Set of { seq, on } */
+    let ctl = null, timer = 0, tries = 0;
+    const later = ms => { clearTimeout(timer); timer = setTimeout(open, ms); };
+    function frame(raw) {
+      let event = 'message', data = '';
+      raw.split('\n').forEach(l => { if (l.startsWith('event:')) event = l.slice(6).trim(); else if (l.startsWith('data:')) data += l.slice(5).trimStart(); });
+      if (!data) return;
+      const p = JSON.parse(data), set = subs.get(p.id);
+      if (!set) return;
+      if (event === 'gone') { subs.delete(p.id); set.forEach(s => s.on('gone')); return; }
+      set.forEach(s => { if (p.seq > s.seq) { s.seq = p.seq; try { s.on(event, p.data); } catch (err) { setTimeout(() => { throw err; }); } } });   /* a render bug surfaces, the stream goes on */
+    }
+    function open() {
+      clearTimeout(timer); ctl?.abort(); ctl = null;
+      if (!subs.size) return;
+      const mine = ctl = new AbortController(), q = [...subs].map(([id, set]) => id + ':' + Math.min(...[...set].map(s => s.seq))).join(',');
+      (async () => {
+        try {
+          const r = await fetch(url + '?' + param + '=' + q, { credentials: 'same-origin', cache: 'no-store', headers: H.auth.headers(), signal: mine.signal });
+          if (!r.ok) throw new Error('Helios answered ' + r.status);
+          tries = 0;
+          const reader = r.body.getReader(), dec = new TextDecoder();
+          let buf = '';
+          for (;;) {
+            const c = await reader.read();
+            if (c.done) break;
+            buf = (buf + dec.decode(c.value, { stream: true })).replace(/\r\n/g, '\n');
+            let at;
+            while ((at = buf.indexOf('\n\n')) >= 0) { const raw = buf.slice(0, at); buf = buf.slice(at + 2); frame(raw); }
+          }
+        } catch (e) { /* dropped, or reopened on purpose */ }
+        if (ctl === mine) { ctl = null; later([1000, 2000, 5000][Math.min(tries++, 2)]); }
+      })();
+    }
+    return {
+      follow(id, after, on) {
+        const s = { seq: after, on };
+        if (!subs.has(id)) subs.set(id, new Set());
+        subs.get(id).add(s); later(0);
+        return () => { const set = subs.get(id); if (!set || !set.delete(s)) return; if (!set.size) subs.delete(id); later(0); };
+      },
+      reconnect: () => later(0)
+    };
+  };
   H.on('data', ({ type }) => {
     if (type !== 'jobs') return;
     const node = H.sections.find(x => x.id === 'command').tree.find(n => n.id === 'jobs'), n = H.data.list('jobs').filter(j => j.st === 'run').length, text = n ? n + ' running' : '';

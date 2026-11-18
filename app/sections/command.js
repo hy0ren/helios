@@ -1170,7 +1170,7 @@
   H.addViews('command', {
     overview, jobs, system, models, knowledge
   });
-  H.on('data',({type})=>{if(type==='chats')H.addViews('chats',Object.fromEntries(H.data.list('chats').map(c=>[c.id,chatView(c.id)])));});
+  H.on('data',({type})=>{if(type==='chats'&&!(H.live&&H.workspace))H.addViews('chats',Object.fromEntries(H.data.list('chats').map(c=>[c.id,chatView(c.id)])));});
   H.addViews('chats', {
     'chat-print': chatView('chat-print'),
     'chat-intern': chatView('chat-intern'),

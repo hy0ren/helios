@@ -193,3 +193,62 @@ test('briefing and people context is local-only: message-derived data never reac
   assert.equal(inlineSensitivity('briefing/calendar'), 'local');
   assert.equal(inlineSensitivity('mail'), 'summary');
 });
+
+test('a reply outlives its client: saved in full after a disconnect, followed over the shared stream, ended only by Stop or the deadline', async t => {
+  const { mkdir, writeFile } = await import('node:fs/promises'); const { request: httpRequest } = await import('node:http');
+  const { EventLog } = await import('../src/log.ts'); const { createPolicy } = await import('../src/policy.ts');
+  const { startServer } = await import('../src/server.ts'); const { Client, Authenticator } = await import('./helpers/authenticator.ts');
+  let release!: () => void;
+  const claude = async function*(opts: any) {
+    yield { kind: 'text', text: 'partial ' } as const;
+    await new Promise<void>(r => { release = r; opts.signal.addEventListener('abort', () => r(), { once: true }); });
+    if (opts.signal.aborted) { yield { kind: 'error', message: 'aborted' } as const; return; }
+    yield { kind: 'text', text: 'rest' } as const; yield { kind: 'done' } as const;
+  };
+  const f = await fixture(t, { claude }); const dir = await mkdtemp(join(tmpdir(), 'chat-http-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const appDir = join(dir, 'app'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), 'test'); const log = new EventLog(f.vault);
+  const server = await startServer({ config: { vault: dir, root: f.vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault: f.vault, log, index: f.index, policy: createPolicy(log), appDir, chat: f.chat, probe: async () => true }); t.after(() => server.close());
+  const client = new Client(server.url, `localhost:${new URL(server.url).port}`); await client.register(new Authenticator());
+  const url = new URL(server.url), headers = () => ({ host: client.host, origin: client.origin, cookie: client.cookie, 'x-helios-session': client.session, 'content-type': 'application/json' });
+  /* open a stream, collect its frames until `until` says stop or the stream ends */
+  const open = (method: string, path: string, body?: unknown) => {
+    const frames: string[] = []; let wake = () => {};
+    const req = httpRequest({ host: url.hostname, port: url.port, path, method, headers: headers() }, res => { res.setEncoding('utf8'); res.on('data', c => { frames.push(...String(c).split('\n\n').filter(x => x.startsWith('event:'))); wake(); }); res.on('end', () => wake()); res.on('error', () => {}); });
+    req.on('error', () => {}); req.end(body === undefined ? undefined : JSON.stringify(body));
+    const until = async (ok: () => boolean) => { while (!ok()) await new Promise<void>(r => { wake = r; setTimeout(r, 20); }); };
+    return { frames, until, close: () => req.destroy() };
+  };
+  const note = async () => (await f.vault.list('Chats')).find(n => n.fm.id === chatId)!.body;
+
+  // The client goes away right after the turn is saved; the reply still finishes and is saved whole.
+  const post = open('POST', '/api/chat', request('Keep going'));
+  await post.until(() => post.frames.some(x => x.startsWith('event: text')));
+  const chatId = JSON.parse(post.frames[0].split('data: ')[1]).chatId;
+  post.close(); await new Promise(r => setTimeout(r, 50));
+  // Another window picks it up over the shared stream from where it was (meta and the first text are seq 1 and 2).
+  const follow = open('GET', `/api/chat/events?c=${chatId}:2,chat-00000000-0000-0000-0000-000000000000:0`);
+  await follow.until(() => follow.frames.some(x => x.startsWith('event: gone')));
+  release();
+  await follow.until(() => follow.frames.some(x => x.startsWith('event: done')));
+  assert.deepEqual(follow.frames.map(x => x.split('\n')[0]), ['event: gone', 'event: text', 'event: done']);
+  assert.deepEqual(JSON.parse(follow.frames[1].split('data: ')[1]), { id: chatId, seq: 3, data: { t: 'rest' } });
+  follow.close();
+  for (let i = 0; i < 50 && !/partial rest\n\n$/.test(await note()); i++) await new Promise(r => setTimeout(r, 20));
+  assert.match(await note(), /### Helios · [^\n]+\n\npartial rest\n\n$/);
+  assert.equal((await client.get(`/api/chat/events?c=${chatId}:x`)).status, 400);
+
+  // Stop still stops it, client or not.
+  const again = open('POST', '/api/chat', { ...request('Then stop'), chatId });
+  await again.until(() => again.frames.some(x => x.startsWith('event: text')));
+  again.close(); await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual((await client.post('/api/chat/stop', { chatId })).body, { stopped: true });
+  for (let i = 0; i < 50 && !/> Reply interrupted\n$/.test(await note()); i++) await new Promise(r => setTimeout(r, 20));
+  assert.match(await note(), /partial \n\n> Reply interrupted\n$/);
+  assert.deepEqual((await client.post('/api/chat/stop', { chatId })).body, { stopped: false });
+  assert.equal((await client.post('/api/chat/stop', { chatId: 'Chats/x.md' })).status, 400);
+
+  // An abandoned reply that never ends is cut off at the deadline and saved as interrupted.
+  const g = await fixture(t, { claude: async function*(opts: any) { yield { kind: 'text', text: 'stuck' } as const; await new Promise(r => opts.signal.addEventListener('abort', r, { once: true })); yield { kind: 'error', message: 'aborted' } as const; }, replyMs: 50 });
+  assert.equal((await collect(g.chat, request())).at(-1).event, 'error');
+  assert.match((await g.vault.list('Chats'))[0].body, /stuck\n\n> Reply interrupted\n$/);
+});

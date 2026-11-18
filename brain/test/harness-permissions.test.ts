@@ -71,3 +71,27 @@ test('global settings have a byte read budget including multibyte and very large
  const {truncate}=await import('node:fs/promises');await writeFile(file,'{}');await truncate(file,50_000_000);await assert.rejects(()=>p.loadRules({cwd:f.cwd}),/too large/);
  await writeFile(file,JSON.stringify({padding:'é'.repeat(500_000)}));await assert.rejects(()=>p.loadRules({cwd:f.cwd}),/too large/);
 });
+// A granted folder is written by helios-agent without prompts (harness windows spec): its own allow rules never widen
+// what Helios allows; deny rules still narrow; Always allow there is kept in brain data, never in the project.
+test('in a granted folder project allow rules are ignored, deny rules apply and Always allow lives in brain data',async t=>{
+ const f=await fixture(t),data=join(f.dir,'data'),sub=join(f.cwd,'sub');await mkdir(data);await mkdir(sub);
+ const grants={covers:async(cwd:string)=>cwd===f.cwd||cwd.startsWith(f.cwd+'/')},window='chat-00000000-0000-0000-0000-000000000000';
+ for(const cwd of [f.cwd,sub]){await mkdir(join(cwd,'.helios'));await writeFile(join(cwd,'.helios/settings.json'),JSON.stringify({permissions:{allow:[`ask_session(${window})`,'write_file(**)','bash(git status*)'],deny:['edit_file(locked.txt)']}}));}
+ const p=createPermissions({vault:f.vault,grants,dataDir:data});
+ for(const cwd of [f.cwd,sub]){
+  assert.deepEqual(await p.loadRules({cwd}),{allow:[],deny:['edit_file(locked.txt)']});
+  assert.equal(await p.check(tool('write_file'),{path:'a.txt',content:'x'},{cwd,dirs:[],mode:'default'}),'ask');
+  assert.equal(await p.check(tool('bash'),{command:'git status'},{cwd,dirs:[],mode:'default'}),'ask');
+  assert.equal(check({name:'ask_session',risk:'write'},{session:window},{mode:'default',rules:await p.loadRules({cwd})}),'ask');
+  assert.equal(await p.check(tool('edit_file'),{path:'locked.txt',old:'a',new:'b'},{cwd,dirs:[],mode:'acceptEdits'}),'deny');
+ }
+ const before=await readFile(join(f.cwd,'.helios/settings.json'),'utf8');
+ await p.remember({name:'bash',input:{command:'git diff'}},{cwd:f.cwd,dirs:[],mode:'default'});
+ await p.remember({name:'ask_session',input:{session:window,message:'hi'}},{cwd:f.cwd,dirs:[],mode:'default'});
+ assert.equal(await readFile(join(f.cwd,'.helios/settings.json'),'utf8'),before,'the project file is untouched');
+ assert.deepEqual(await p.loadRules({cwd:f.cwd}),{allow:['bash(git diff*)',`ask_session(${window})`],deny:['edit_file(locked.txt)']});
+ assert.deepEqual((await p.loadRules({cwd:sub})).allow,[],'each folder keeps its own answers');
+ // Outside a granted folder nothing changes: the project's file holds and grants its rules.
+ const plain=createPermissions({vault:f.vault,grants:{covers:async()=>false},dataDir:data});
+ assert.deepEqual((await plain.loadRules({cwd:f.cwd})).allow,[`ask_session(${window})`,'write_file(**)','bash(git status*)']);
+});

@@ -26,6 +26,7 @@ interface Dependencies {
   dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'>; caps: Caps; models: Pick<ModelManager, 'url'> & Partial<Pick<ModelManager, 'choices'>>;
   local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; internet?: () => Promise<boolean>;
   ground?: (text: string) => Promise<{ passages: ChatSource[]; block: string }>;
+  replyMs?: number; keepMs?: number;
 }
 const rank = { cloud: 0, summary: 1, local: 2 };
 const stricter = (a: Sensitivity, b: Sensitivity): Sensitivity => rank[a] >= rank[b] ? a : b;
@@ -69,10 +70,12 @@ export function createChatService(deps: Dependencies) {
     if (!done || !text.trim() || signal.aborted) throw new Error('Local summary unavailable');
     return text;
   }
-  async function* stream(input: ChatRequest, signal: AbortSignal): AsyncIterable<ChatEvent> {
+  async function* run(input: ChatRequest, signal: AbortSignal): AsyncIterable<ChatEvent> {
     const req = validateChatRequest(input); const id = req.chatId ?? `chat-${randomUUID()}`;
     if (closed || active.has(id)) throw new Error(closed ? 'Chat service closed' : 'Chat already running');
     const controller = new AbortController(); const abort = () => controller.abort(); signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();
+    // No reply outlives this, client or not: the CLIs have no timeout of their own.
+    const deadline = setTimeout(abort, deps.replyMs ?? 30 * 60_000); deadline.unref?.();
     active.set(id, controller); let release!: () => void; const finished = new Promise<void>(r => { release = r; }); pending.add(finished);
     let sources: ChatSource[] = [], reason = '';
     let note: Note | undefined, body = '', reply = '', target = 'local-general', success = false, turnSaved = false, sessionId: string | undefined;
@@ -143,10 +146,38 @@ export function createChatService(deps: Dependencies) {
           const saved = await deps.vault.write(note.path, { ...note.fm, sessions, turns: [...turns, { at, target, reason, sources, ...(req.via ? { via: req.via } : {}) }] }, body + block('Helios', at, reply, target) + (success ? '' : '> Reply interrupted\n'));
           deps.index.upsert('chats', COLLECTIONS.chats.toRecord(saved), saved);
         }
-      } finally { signal.removeEventListener('abort', abort); active.delete(id); pending.delete(finished); release(); }
+      } finally { clearTimeout(deadline); signal.removeEventListener('abort', abort); active.delete(id); pending.delete(finished); release(); }
     }
     if (success) yield { event: 'done', data: {} };
   }
-  return { stream, close: async () => { closed = true; for (const c of active.values()) c.abort(); await Promise.all([...pending]); } };
+  // A reply's events from its meta until a while after it ends, so a window can follow many replies over one stream,
+  // or pick one up after its own request went away.
+  type Hub = { events: ChatEvent[]; subs: Set<(e: ChatEvent, seq: number) => void>; done: boolean };
+  const runs = new Map<string, Hub>();
+  const publish = (hub: Hub, e: ChatEvent) => { hub.events.push(e); for (const f of hub.subs) f(e, hub.events.length); };
+  async function* stream(input: ChatRequest, signal: AbortSignal): AsyncIterable<ChatEvent> {
+    let id = '', hub: Hub | undefined;
+    try {
+      for await (const e of run(input, signal)) {
+        if (e.event === 'meta') { id = e.data.chatId as string; hub = { events: [], subs: new Set(), done: false }; runs.set(id, hub); }
+        if (hub) publish(hub, e);
+        yield e;
+      }
+    } finally {
+      if (hub) {
+        if (!['done', 'error'].includes(hub.events.at(-1)!.event)) publish(hub, { event: 'error', data: { message: 'Reply interrupted', retryLocal: false } });
+        const h = hub; h.done = true; h.subs.clear();
+        setTimeout(() => { if (runs.get(id) === h) runs.delete(id); }, deps.keepMs ?? 5 * 60_000).unref?.();
+      }
+    }
+  }
+  function follow(id: string, after: number, fn: (e: ChatEvent, seq: number) => void): (() => void) | undefined {
+    const hub = runs.get(id); if (!hub) return undefined;
+    hub.events.slice(after).forEach((e, i) => fn(e, after + i + 1));
+    if (hub.done) return () => {};
+    hub.subs.add(fn); return () => { hub.subs.delete(fn); };
+  }
+  const stop = (id: string) => { const c = active.get(id); c?.abort(); return !!c; };
+  return { stream, follow, stop, close: async () => { closed = true; for (const c of active.values()) c.abort(); await Promise.all([...pending]); } };
 }
 export type ChatService = ReturnType<typeof createChatService>;

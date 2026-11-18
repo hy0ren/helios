@@ -1,0 +1,932 @@
+#!/usr/bin/env node
+/* The Chats workspace: tiled chat windows on a real brain, temp vault, fake models. */
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, realpath } from 'node:fs/promises';
+import { tmpdir, homedir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { Vault } from '../../brain/src/vault.ts';
+import { Index } from '../../brain/src/index-db.ts';
+import { Caps } from '../../brain/src/caps.ts';
+import { EventLog } from '../../brain/src/log.ts';
+import { createPolicy } from '../../brain/src/policy.ts';
+import { startServer } from '../../brain/src/server.ts';
+import { createChatService } from '../../brain/src/chat.ts';
+import { createHarness } from '../../brain/src/harness/session.ts';
+import { createDispatcher } from '../../brain/src/harness/dispatch.ts';
+import { createTaskTool } from '../../brain/src/harness/tools/task.ts';
+import { createSessionTools } from '../../brain/src/harness/tools/sessions.ts';
+import { check } from '../../brain/src/harness/permissions.ts';
+const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE || join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')).href);
+assert.equal(spawnSync('python3', ['app/assemble.py', '--out', 'app/dist/index.html']).status, 0);
+const dir = await mkdtemp(join(tmpdir(), 'helios-workspace-'));
+const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
+const index = new Index(':memory:'), log = new EventLog(vault);
+const [A, B, C, E, F, G, K] = [0, 1, 2, 3, 4, 5, 6].map(() => 'chat-' + randomUUID());
+const titles = { [A]: 'Alpha', [B]: 'Bravo', [C]: 'Charlie', [E]: 'Echo', [F]: 'Foxtrot', [G]: 'Golf', [K]: 'Kilo' };
+for (const [i, id] of [A, B, C, E, F, G, K].entries()) {
+  const at = `2026-11-12T10:0${i}:00Z`;
+  await vault.write(`Chats/${titles[id]}.md`, { id, type: 'chat', title: titles[id], sensitivity: 'cloud', source: { kind: 'user', ref: id }, created: at, updated: at },
+    `### Daniel · ${at}\n\nhi\n\n### Helios · ${at} · local-general\n\nhello\n\n`);
+}
+const L = 'chat-' + randomUUID(); titles[L] = 'Lima';
+await vault.write('Chats/Lima.md', { id: L, type: 'chat', title: 'Lima', sensitivity: 'local', source: { kind: 'user', ref: L }, created: '2026-11-12T09:00:00Z', updated: '2026-11-12T09:00:00Z' },
+  '### Daniel · 2026-11-12T09:00:00Z\n\nhi\n\n### Helios · 2026-11-12T09:00:00Z · local-general\n\nlocal note\nline two\n\n');
+await index.rebuild(vault, log);
+let gap = 180, chunks = null, fail = false;   /* chunks: the next replies stream these pieces instead; fail: the next reply fails before any text */
+/* Markdown a model might send, hostile lines, and lines too wide for a window */
+const MD = ['### Plan for the week', '', 'Here is **the short version** with a [docs link](https://example.com/docs) and `npm test`.', '',
+  '- First item', '  - Nested item', '- [x] Done task', '', '1. One', '2. Two', '',
+  '| Name | Qty | Note |', '| :--- | ---: | :---: |', '| Apples | 12 | crisp |', '| Pears | 3 | soft |', '',
+  '```js', 'const x = a < b && c > d;', '```', '', '> Quoted line', '', '---', '', 'Bare https://example.com/path. Done.'].join('\n');
+const EVIL = ['<img src=x onerror=alert(1)>', '[x](javascript:alert(1))', '<script>alert(2)</script>', '<table><tr><td>cell</td></tr></table>',
+  '[d](data:text/html,hi)', '[q](https://example.com/"onmouseover="alert(3))', '![pic](https://example.com/p.png)'].join('\n\n');
+const WIDE = 'w'.repeat(600) + '\n\n| ' + Array(10).fill('a-rather-long-column-header').join(' | ') + ' |\n|' + ' --- |'.repeat(10) + '\n| ' + Array(10).fill('cell').join(' | ') + ' |';
+const pieces = (text, n) => text.match(new RegExp(`[\\s\\S]{1,${n}}`, 'g'));
+let together = 0, inflight = 0, barrier = null;   /* together: the next replies wait until this many are running in the brain at once */
+const local = async function*(_url, messages) {
+  if (together && !String(messages?.[0]?.content).startsWith('Give a title')) { if (++inflight >= together) barrier.open(); await barrier.p; }
+  if (fail) { fail = false; yield { kind: 'error' }; return; }
+  if (chunks) { for (const text of chunks) { yield { kind: 'text', text }; await new Promise(r => setTimeout(r, 15)); } yield { kind: 'done' }; return; }
+  yield { kind: 'text', text: 'Stream <img src=x onerror=alert(1)> ' };
+  await new Promise(r => setTimeout(r, gap)); yield { kind: 'text', text: 'complete' }; yield { kind: 'done' };
+};
+const chat = createChatService({ vault, index, caps: new Caps(dir), dataDir: dir, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true, local,
+  claude: async function*() { yield* local(); }, ground: async () => ({ passages: [], block: '' }) });
+/* A fake harness backend, by what Daniel types: plain, edit (asks permission), team (a Builder subagent), wide, "… ask" (asks another window). */
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const gate = () => { let open; const p = new Promise(r => { open = r; }); return { p, open }; };
+let hold = null, target = '';   /* hold keeps the Builder working; target is the window "… ask" asks */
+const backend = config => ({
+  async *turn(_history, text, ctx) {
+    if (ctx.depth) {   /* a subagent's turn: its own steps, then its answer */
+      if (text === 'Build the thing') {
+        await ctx.emit({ t: 'tool_call', id: 'b1', name: 'read_file', input: { path: 'plan.md' }, risk: 'read' });
+        await ctx.emit({ t: 'tool_result', id: 'b1', ok: true, summary: 'Read plan.md' });
+        await hold?.p; yield { t: 'text', v: 'Built the thing' };
+      } else yield { t: 'text', v: 'Heard: ' + text };
+      return;
+    }
+    if (text.endsWith(' ask')) { const r = await ctx.runTool('ask_session', { session: target, message: 'Check <b>this</b>' }); yield { t: 'text', v: 'Sender heard: ' + r.output }; }
+    if (text === 'Check <b>this</b>') yield { t: 'text', v: 'Tango answer' };
+    if (text.endsWith(' dispatch')) {   /* a dispatcher: a refused open, then one window opened and followed */
+      await ctx.runTool('open_session', { harness: 'Local coder', folder: '/nowhere/<img src=x onerror=alert(5)>', task: 'Lost' });
+      const r = await ctx.runTool('open_session', { harness: 'Local coder', folder: granted, task: '<b>Fix</b> it' }), session = JSON.parse(r.output).session;
+      for (const name of ['wait_session', 'read_session', 'stop_session']) await ctx.runTool(name, { session });
+      yield { t: 'text', v: 'Dispatched.' };
+    }
+    if (text === '<b>Fix</b> it') yield { t: 'text', v: 'Fixed <i>it</i>' };
+    if (config.backend === 'Cursor') {   /* works on its own: steps and a reply, never a prompt */
+      yield { t: 'tool_call', id: 'c1', name: 'edit_file', input: { path: 'cursor.txt' }, risk: 'write' };
+      yield { t: 'tool_result', id: 'c1', ok: true, summary: 'Edited cursor.txt' };
+      yield { t: 'text', v: 'Cursor finished.' }; return;
+    }
+    if (text === 'plain') { await wait(300); yield { t: 'text', v: 'Plain <img src=x onerror=alert(1)> reply' }; }
+    if (text === 'Follow-up while editing') yield { t: 'text', v: 'Follow-up answer' };
+    if (text === 'markdown') for (const v of pieces(MD + '\n\n' + EVIL, 23)) { await wait(10); yield { t: 'text', v }; }
+    if (text === 'edit') {
+      const input = { path: '<img src=x onerror=alert(2)>.txt' };
+      yield { t: 'tool_call', id: 'w1', name: 'write_file', input, risk: 'write' };
+      yield { t: 'permission', id: 'p-' + randomUUID(), name: 'write_file', input, reason: 'Writes a file in the project' };
+      yield { t: 'tool_result', id: 'w1', ok: true, summary: 'Wrote 2 lines', diff: '--- a\n+++ b\n@@ -1 +1,2 @@\n-old\n+one\n+<script>bad()</script>' };
+      yield { t: 'tool_call', id: 'w2', name: 'edit_file', input, risk: 'write' };
+      yield { t: 'tool_result', id: 'w2', ok: true, summary: 'Revised second line', diff: '@@ -2 +2 @@\n-two\n+three' };
+      yield { t: 'tool_call', id: 'w3', name: 'write_file', input: { path: 'notes/new.txt' }, risk: 'write' };
+      yield { t: 'tool_result', id: 'w3', ok: true, summary: 'Written notes/new.txt' };
+      yield { t: 'tool_call', id: 'w4', name: 'write_file', input: { path: 'failed.txt' }, risk: 'write' };
+      yield { t: 'tool_result', id: 'w4', ok: false, summary: 'Write failed' };
+      yield { t: 'text', v: 'Edited the file.' };
+    }
+    if (text === 'team') {
+      await ctx.runTool('task', { role: 'Builder', prompt: 'Build the thing' });
+      yield { t: 'text', v: 'The team finished.' };
+    }
+    if (text === 'wide') {
+      yield { t: 'text', v: 'x'.repeat(400) };
+      yield { t: 'tool_call', id: 'd1', name: 'edit_file', input: { path: 'wide.txt' }, risk: 'write' };
+      yield { t: 'tool_result', id: 'd1', ok: true, summary: 'Edited wide.txt', diff: '+' + 'y'.repeat(300) };
+    }
+  },
+  close() {}
+});
+const granted = join(dir, 'granted'); await mkdir(granted);
+const grants = { covers: async cwd => cwd === await realpath(granted) };   /* only this folder is granted */
+/* The real task and session tools, wired late as in main.ts. A session in `lost` has its subagents forgotten; restart() is a brain restart
+   (a new harness and task tool on the same vault), which the server reaches through `live`. */
+const tools = [], lost = new Set();
+let task = createTaskTool({ backendFactory: () => backend, runTool: (n, i, c) => runTool(n, i, c), tools: () => tools });
+tools.push(task, ...createSessionTools({ harness: () => harness }));
+const runTool = createDispatcher({ tools, permissions: { check: async (tool, input, c) => check(tool, input, { mode: c.mode, rules: { allow: [], deny: [] } }) } });
+const subs = { roles: id => lost.has(id) ? [] : task.subs.roles(id), tell: (id, ...a) => lost.has(id) ? undefined : task.subs.tell(id, ...a), followUp: (...a) => task.subs.followUp(...a),
+  saved: id => task.subs.saved(id), restore: (...a) => task.subs.restore(...a) };
+const start = () => createHarness({ vault, index, log, dataDir: join(dir, 'data'), backendFactory: backend, runTool, subs, grants });
+let harness = await start();
+const live = new Proxy({}, { get: (_, k) => harness[k] });
+const restart = async () => {
+  await harness.close();
+  const fresh = createTaskTool({ backendFactory: () => backend, runTool: (n, i, c) => runTool(n, i, c), tools: () => tools });
+  tools[tools.indexOf(task)] = fresh; task = fresh; harness = await start();
+};
+const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: new URL('../dist', import.meta.url).pathname, chat, harness: live, probe: async () => true });
+let browser;
+try {
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' }), page = await context.newPage();
+  page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(30000);
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const requests = []; page.on('request', r => { if (r.url().endsWith('/api/chat')) requests.push(r.postDataJSON()); });
+  const cdp = await context.newCDPSession(page); await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  await page.goto(server.url); await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => Helios.data.list('chats').length === 8);
+  const signedIn = async () => {
+    await page.waitForFunction(() => document.querySelector('.signin-go, .ws-win'));
+    if (await page.locator('.signin-go').count()) { await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' }); }
+  };
+  const wins = () => page.locator('.ws-win');
+  const win = id => page.locator('.ws-win', { has: page.locator('.ws-title', { hasText: titles[id] }) });
+  const row = id => page.locator(`#tree .t-row[data-page="${id}"]`);
+  const box = async id => { const b = await win(id).boundingBox(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) }; };
+  const page_ = () => page.evaluate(() => Helios.current.page);
+  const widthOf = async (id, want) => { let w; for (let i = 0; i < 40; i++) { w = (await box(id)).w; if (Math.abs(w - want) <= 4) break; await page.waitForTimeout(25); } return w; };
+
+  // One window for the chat in the address.
+  await page.evaluate(id => Helios.navigate('chats', id), A);
+  await win(A).waitFor();
+  assert.equal(await wins().count(), 1);
+  assert.match(await win(A).locator('.ws-log').innerText(), /hello/);
+
+  // The Markdown renderer on its own: what each piece of syntax becomes, and hostile text staying text.
+  const A_ = ' target="_blank" rel="noopener noreferrer"';
+  const cases = [
+    ['**b** *i* _i2_ ~~s~~ `c`', '<p><strong>b</strong> <em>i</em> <em>i2</em> <s>s</s> <code>c</code></p>'],
+    ['snake_case_name, 2 * 3 * 4 and __init__', '<p>snake_case_name, 2 * 3 * 4 and __init__</p>'],
+    ['a\nb', '<p>a<br>b</p>'],
+    ['# One\n## Two\n#### Four\n####### Seven', '<h3>One</h3><h4>Two</h4><h6>Four</h6><p>####### Seven</p>'],
+    ['- a\n  - b\n- [ ] c\n\n3. x\n4. y', '<ul><li>a<ul><li>b</li></ul></li><li class="md-task"><input type="checkbox" disabled="">c</li></ul><ol start="3"><li>x</li><li>y</li></ol>'],
+    ['| a | b |\n|---|--:|\n| 1 | 2 |', '<div class="md-table"><table class="table"><thead><tr><th>a</th><th class="r">b</th></tr></thead><tbody><tr><td>1</td><td class="r">2</td></tr></tbody></table></div>'],
+    ['| a | b |\n|--', '<p>| a | b |<br>|--</p>'],
+    ['```py\nx = 1\n', '<div class="md-code"><div class="md-lang">py</div><pre><code>x = 1\n</code></pre></div>'],
+    ['> q\n> **b**', '<blockquote><p>q<br><strong>b</strong></p></blockquote>'],
+    ['---\n***\n- - -', '<hr><hr><hr>'],
+    ['see https://a.example/x_y. and <https://b.example> or [m](mailto:me@example.com)',
+      `<p>see <a href="https://a.example/x_y"${A_}>https://a.example/x_y</a>. and <a href="https://b.example/"${A_}>https://b.example</a> or <a href="mailto:me@example.com"${A_}>m</a></p>`],
+    ['[**bold** link](https://a.example)', `<p><a href="https://a.example/"${A_}><strong>bold</strong> link</a></p>`],
+    ['[q](https://a.example/"x"onmouseover="y)', `<p><a href="https://a.example/%22x%22onmouseover=%22y"${A_}>q</a></p>`],
+    ['[x](javascript:alert(1)) [d](data:text/html,hi) <img src=x onerror=alert(1)> ![p](https://a.example/p.png)',
+      '<p>[x](javascript:alert(1)) [d](data:text/html,hi) &lt;img src=x onerror=alert(1)&gt; ![p](https://a.example/p.png)</p>'],
+    ['<script>alert(1)</script><table><tr><td>t</td></tr></table>', '<p>&lt;script&gt;alert(1)&lt;/script&gt;&lt;table&gt;&lt;tr&gt;&lt;td&gt;t&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</p>'],
+    ['\\*not em\\* and a \\| pipe', '<p>*not em* and a | pipe</p>']
+  ];
+  const html = await page.evaluate(cs => cs.map(([src]) => { const d = document.createElement('div'); d.append(...Helios.markdown.render(src)); return d.innerHTML; }), cases);
+  cases.forEach(([src, want], i) => assert.equal(html[i], want, src));
+  // Every prefix of a long reply (each moment of a stream) parses without falling back, and makes only safe elements.
+  const unsafe = await page.evaluate(doc => {
+    const tags = new Set('a blockquote br code del div em h3 h4 h5 h6 hr input li ol p pre s strong table tbody td th thead tr ul'.split(' ')), attrs = new Set(['checked', 'class', 'disabled', 'href', 'rel', 'start', 'target', 'type']);
+    const bad = [];
+    for (let n = 0; n <= doc.length; n++) {
+      const d = document.createElement('div'); d.append(...Helios.markdown.render(doc.slice(0, n)));
+      if (d.querySelector('.md-plain')) bad.push(n + ': fell back');
+      for (const e of d.querySelectorAll('*')) {
+        if (!tags.has(e.localName)) bad.push(n + ': ' + e.localName);
+        for (const a of e.attributes) if (!attrs.has(a.name) || (a.name === 'href' && !/^(https?|mailto):/.test(a.value))) bad.push(n + ': ' + a.name + '=' + a.value);
+      }
+    }
+    const deep = Helios.markdown.render('>'.repeat(3000) + ' x');   /* too deep to parse: plain text, never an exception */
+    if (!deep.map(n => n.textContent).join('').includes('x')) bad.push('deep');
+    return bad.slice(0, 5);
+  }, MD + '\n\n' + EVIL + '\n\n' + WIDE);
+  assert.deepEqual(unsafe, []);
+
+  // ⌘-click opens beside the focused window, in this page.
+  await row(B).click({ modifiers: ['Meta'] });
+  await win(B).waitFor();
+  assert.equal(await wins().count(), 2);
+  let a = await box(A), b = await box(B);
+  assert.ok(b.x > a.x, 'B opens to the right'); assert.equal(a.y, b.y);
+  await page.waitForFunction(id => Helios.current.page === id, B);
+  assert.equal(context.pages().length, 1, 'no new browser page');
+
+  // Right-click, Open below: splits the focused window (B).
+  await row(C).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open below' }).click();
+  await win(C).waitFor();
+  assert.equal(await wins().count(), 3);
+  b = await box(B); let c = await box(C);
+  assert.ok(c.y > b.y, 'C opens below B'); assert.equal(c.x, b.x);
+
+  // A plain click on an open chat focuses its window.
+  await row(A).click();
+  await page.waitForFunction(id => Helios.current.page === id, A);
+  assert.equal(await wins().count(), 3);
+  assert.equal(await win(A).evaluate(n => n.classList.contains('focus')), true);
+
+  // Two windows stream at once; Enter while a reply runs keeps the draft and sends nothing.
+  gap = 900;
+  await win(A).locator('textarea').fill('First question'); await win(B).locator('textarea').fill('Second question');
+  await win(A).locator('[data-cx="send"]').click(); await win(B).locator('[data-cx="send"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('.ws-win[data-s="run"]').length === 2);
+  const sentA = requests.filter(r => r.chatId === A).length;
+  await win(A).locator('textarea').fill('Wait for it'); await win(A).locator('textarea').press('Enter');
+  assert.equal(await win(A).locator('textarea').inputValue(), 'Wait for it');
+  for (const id of [A, B]) await win(id).locator('[data-ws-reply]', { hasText: 'complete' }).waitFor();
+  assert.equal(requests.filter(r => r.chatId === A).length, sentA, 'no second request while A streams');
+  assert.equal(await win(A).locator('textarea').inputValue(), 'Wait for it');
+  assert.equal(await page.locator('.ws-win img').count(), 0, 'model text renders as text');
+  await page.waitForFunction(() => !document.querySelector('.ws-win[data-s="run"]'));
+  gap = 180;
+
+  // Markdown replies render; Daniel's own words stay as typed. Streamed in pieces that split the table mid-row, it ends whole.
+  const rendered = r => r.evaluate(n => {
+    const md = n.querySelector(':scope > .md'), all = [...md.querySelectorAll('*')];
+    return {
+      tags: [...new Set(all.map(e => e.localName))].sort(),
+      attrs: [...new Set(all.flatMap(e => [...e.attributes].map(a => a.name)))].sort(),
+      links: [...md.querySelectorAll('a')].map(a => [a.textContent, a.getAttribute('href'), a.target, a.rel]),
+      table: [...md.querySelector('table').rows].map(r => [...r.cells].map(c => (c.className ? c.className + ':' : '') + c.textContent)),
+      heading: md.querySelector('h5')?.textContent, strong: md.querySelector('p strong')?.textContent,
+      nested: md.querySelector('ul > li > ul > li')?.textContent, task: md.querySelector('li.md-task input[checked][disabled]')?.parentNode.textContent,
+      ordered: [...md.querySelectorAll('ol > li')].map(li => li.textContent),
+      lang: md.querySelector('.md-code .md-lang')?.textContent, code: md.querySelector('.md-code pre > code')?.textContent,
+      quote: md.querySelector('blockquote')?.textContent, rule: md.querySelectorAll('hr').length,
+      text: md.innerText
+    };
+  });
+  const expectMarkdown = got => {
+    assert.deepEqual(got.tags, ['a', 'blockquote', 'code', 'div', 'h5', 'hr', 'input', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'ul']);
+    assert.deepEqual(got.attrs, ['checked', 'class', 'disabled', 'href', 'rel', 'target', 'type'], 'no handler or other attribute comes from the text');
+    const out = ['_blank', 'noopener noreferrer'];
+    assert.deepEqual(got.links, [['docs link', 'https://example.com/docs', ...out], ['https://example.com/path', 'https://example.com/path', ...out], ['q', 'https://example.com/%22onmouseover=%22alert(3)', ...out]]);
+    assert.deepEqual(got.table, [['Name', 'r:Qty', 'md-c:Note'], ['Apples', 'r:12', 'md-c:crisp'], ['Pears', 'r:3', 'md-c:soft']]);
+    assert.deepEqual([got.heading, got.strong, got.nested, got.task, got.ordered, got.lang, got.code, got.quote, got.rule],
+      ['Plan for the week', 'the short version', 'Nested item', 'Done task', ['One', 'Two'], 'js', 'const x = a < b && c > d;', 'Quoted line', 1]);
+    for (const t of EVIL.split('\n\n').filter(t => !t.startsWith('[q]'))) assert.ok(got.text.includes(t), 'shows as text: ' + t);
+  };
+  chunks = pieces(MD + '\n\n' + EVIL + '\n\n' + WIDE, 37);
+  await win(A).locator('textarea').fill('Format **this** <b>please</b>'); await win(A).locator('[data-cx="send"]').click();
+  await page.waitForFunction(() => document.querySelector('.ws-win[data-s="run"]'));
+  await page.waitForFunction(() => !document.querySelector('.ws-win[data-s="run"]'));
+  chunks = null; await page.waitForTimeout(200);
+  const mdA = win(A).locator('[data-ws-reply]', { has: page.locator('.md table') }).last();
+  expectMarkdown(await rendered(mdA));
+  assert.equal(await win(A).locator('.entry.me', { hasText: 'Format **this** <b>please</b>' }).count(), 1);
+  assert.equal(await win(A).locator('.entry.me strong, .entry.me b').count(), 0, "Daniel's message stays as typed");
+  assert.equal(await page.locator('.ws-win img, .ws-win script, .ws-win .md [onerror], .ws-win .md [onmouseover]').count(), 0);
+  // A very long word and a wide table stay inside the window: the table scrolls sideways on its own.
+  const fit = await win(A).evaluate(w => {
+    const r = w.getBoundingClientRect(), wide = [...w.querySelectorAll('.md .md-table')].pop(), long = [...w.querySelectorAll('.md p')].find(p => p.textContent.startsWith('www'));
+    return { win: w.scrollWidth <= w.clientWidth, root: document.querySelector('.ws-root').scrollWidth <= document.querySelector('.ws-root').clientWidth,
+      scrolls: wide.scrollWidth > wide.clientWidth, inside: wide.getBoundingClientRect().right <= r.right && long.getBoundingClientRect().right <= r.right };
+  });
+  assert.deepEqual(fit, { win: true, root: true, scrolls: true, inside: true });
+  // Send to… hands on the Markdown as written, not the rendered text.
+  await mdA.hover(); await mdA.locator('.ws-send').click();
+  await page.getByRole('menuitem', { name: 'Bravo', exact: true }).click();
+  assert.equal(await win(B).locator('textarea').inputValue(), 'From Alpha:\n' + (MD + '\n\n' + EVIL + '\n\n' + WIDE).split('\n').map(l => '> ' + l).join('\n') + '\n\n');
+  await win(B).locator('textarea').fill('');
+  // Once saved, typed turns fold into the record: a reply to A from elsewhere (the panel, the phone) then shows here, once, in order.
+  await page.evaluate(id => Helios.chat.request({ chatId: id, text: 'From the phone', choice: 'Auto', effort: 'Medium' }, () => {}), A);
+  await win(A).locator('.entry.me', { hasText: 'From the phone' }).waitFor();
+  assert.deepEqual(await win(A).locator('.entry.me').allInnerTexts(), ['hi', 'First question', 'Format **this** <b>please</b>', 'From the phone']);
+  assert.equal(await win(A).locator('.cx-new > *').count(), 0, 'no turn left as live nodes');
+  await win(A).locator('.ws-title').click(); await page.waitForFunction(id => Helios.current.page === id, A);
+
+  // The divider between A and the B/C column resizes, and stops at the minimum width.
+  const div = page.locator('.ws-root > .ws-split > .ws-div'), d = await div.boundingBox(), before = (await box(A)).w;
+  await page.mouse.move(d.x + 3, d.y + d.height / 2); await page.mouse.down(); await page.mouse.move(d.x + 123, d.y + d.height / 2, { steps: 4 }); await page.mouse.up();
+  assert.ok(Math.abs(await widthOf(A, before + 120) - before - 120) <= 4, 'A grows by the drag');
+  await page.mouse.move(d.x + 123, d.y + d.height / 2); await page.mouse.down(); await page.mouse.move(0, d.y + d.height / 2, { steps: 4 }); await page.mouse.up();
+  assert.ok(Math.abs(await widthOf(A, 240) - 240) <= 2, 'A stops at 240px');
+  const d2 = await div.boundingBox();
+  await page.mouse.move(d2.x + 3, d2.y + d2.height / 2); await page.mouse.down(); await page.mouse.move(2000, d2.y + d2.height / 2, { steps: 4 }); await page.mouse.up();
+
+  // Split right until four columns: each split adds an equal column; a fifth is refused with a toast, and the count stops growing.
+  await row(A).click(); await page.waitForFunction(id => Helios.current.page === id, A);
+  let last = await wins().count();
+  for (let i = 0; i < 8 && !(await page.locator('.toast', { hasText: 'Four columns is the most that fit' }).count()); i++) {
+    last = await wins().count();
+    await page.locator('.ws-win.focus [data-ws="right"]').click();
+  }
+  await page.locator('.toast', { hasText: 'Four columns is the most that fit' }).waitFor();
+  assert.equal(await wins().count(), last, 'the refused split adds nothing');
+  assert.equal(last, 5, 'A, two new columns and the B/C column');
+  const grid = () => wins().evaluateAll(ns => ns.map(n => { const r = n.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; }));
+  const cols = Object.values(Object.fromEntries((await grid()).map(b => [b.x, b.w])));
+  assert.equal(cols.length, 4); assert.ok(Math.max(...cols) - Math.min(...cols) <= 2, 'four equal columns: ' + cols);
+  assert.ok(Math.max(...cols) - Math.min(...cols) <= 2, 'four equal columns: ' + cols);
+  while (await page.locator('.ws-win .ws-empty').count()) await page.locator('.ws-win:has(.ws-empty) [data-ws="close"]').first().click();
+  assert.equal(await wins().count(), 3);
+
+  // Reload: the same windows in the same places, the same focus.
+  await row(B).click(); await page.waitForFunction(id => Helios.current.page === id, B);
+  const layout = { A: await box(A), B: await box(B), C: await box(C) };
+  await page.reload(); await signedIn();
+  await win(C).waitFor();
+  assert.equal(await wins().count(), 3);
+  assert.deepEqual({ A: await box(A), B: await box(B), C: await box(C) }, layout);
+  assert.equal(await win(B).evaluate(n => n.classList.contains('focus')), true);
+
+  // Closing a window keeps the chat.
+  await win(B).locator('[data-ws="close"]').click();
+  assert.equal(await wins().count(), 2);
+  assert.equal(await row(B).count(), 1, 'B stays in the list');
+
+  // A chat moved to Trash while open: its window closes and focus moves to a neighbour.
+  await win(C).locator('.ws-title').click(); await page.waitForFunction(id => Helios.current.page === id, C);
+  await page.locator(`#tree [data-chat-trash="${C}"]`).click();
+  await page.waitForFunction(() => document.querySelectorAll('.ws-win').length === 1);
+  assert.equal(await win(A).evaluate(n => n.classList.contains('focus')), true);
+  await page.waitForFunction(id => Helios.current.page === id, A);
+
+  // A broken saved layout opens one empty New chat window.
+  await page.addInitScript(() => { if (!sessionStorage.getItem('ws-bad')) { sessionStorage.setItem('ws-bad', '1'); localStorage.setItem('helios.workspace', '{bad'); } });
+  await page.goto(server.url + '/#/chats/start'); await signedIn();
+  await page.locator('.ws-win .ws-empty').waitFor();
+  assert.equal(await wins().count(), 1);
+  assert.equal(await page.locator('.ws-win .ws-title').innerText(), 'New chat');
+
+  // Narrow canvas: only the focused window shows.
+  await page.evaluate(id => Helios.workspace.open({ kind: 'chat', id }, 'right'), A);
+  assert.equal(await wins().count(), 2);
+  await page.setViewportSize({ width: 500, height: 900 });
+  await page.waitForFunction(() => [...document.querySelectorAll('.ws-win')].filter(n => n.offsetParent).length === 1);
+  assert.equal(await page.locator('.ws-win.focus').isVisible(), true);
+  assert.equal(await page_(), A);
+
+  // Project windows: the New project dialog in the list.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  while (await wins().count() > 1) await page.locator('.ws-win [data-ws="close"]').first().click();
+  const sessions = () => page.evaluate(() => Helios.call('GET', '/api/harness/sessions'));
+  await page.locator('#tree [data-add="ws-project"]').click();
+  const dlg = page.locator('dialog.dlg');
+  await dlg.locator('[name="cwd"]').fill('/no/such/folder/for/helios');
+  await dlg.locator('button[type="submit"]').click();
+  await dlg.locator('.dlg-error', { hasText: /no such file|Invalid/ }).waitFor();
+  assert.deepEqual(await sessions(), [], 'a bad folder creates nothing');
+  const folder = join(dir, 'proj-folder'); await mkdir(folder);
+  await dlg.locator('[name="cwd"]').fill(folder);
+  await dlg.locator('[name="backend"]').selectOption('Local coder');
+  await dlg.locator('[name="mode"]').selectOption('default');
+  await dlg.locator('button[type="submit"]').click();
+  await dlg.waitFor({ state: 'detached' });
+  const P = (await sessions())[0].id, proj = page.locator('.ws-win', { has: page.locator('.ws-proj-log') });
+  await proj.waitFor();
+  assert.match(await proj.locator('.ws-head').innerText(), /proj-folder/);
+  await page.waitForFunction(id => Helios.current.page === id, P);
+
+  // It is listed under Projects, never under Recent.
+  const group = label => page.locator('#tree .tree-group', { has: page.locator('.tree-ghead', { hasText: label }) });
+  await group('Projects').locator(`.t-row[data-page="${P}"]`).waitFor();
+  assert.equal(await group('Recent').locator(`.t-row[data-page="${P}"]`).count(), 0);
+
+  // Projects group by folder, like Claude Code: one row per folder, its sessions inside, newest first.
+  const real = await realpath(folder), fold = f => page.locator(`#tree .tree-ghead[data-tip="${f}"]`), under = f => fold(f).locator('xpath=..');
+  const ids = f => under(f).locator('.t-row[data-page]').evaluateAll(rs => rs.map(r => r.dataset.page));
+  assert.equal(await fold(real).innerText(), 'proj-folder');
+  assert.deepEqual(await ids(real), [P]);
+  // The folder row only folds: no window, no navigation.
+  await fold(real).click();
+  assert.equal(await fold(real).getAttribute('aria-expanded'), 'false');
+  await row(P).waitFor({ state: 'hidden' });
+  await fold(real).click(); await row(P).waitFor();
+  assert.equal(await wins().count(), 1); assert.equal(await page_(), P);
+  // Its New session row opens the dialog on that folder; the session lands in the same folder row.
+  await under(real).getByRole('button', { name: 'New session' }).click();
+  assert.equal(await dlg.locator('[name="cwd"]').inputValue(), real);
+  await dlg.locator('[name="backend"]').selectOption('Local coder');
+  await dlg.locator('button[type="submit"]').click(); await dlg.waitFor({ state: 'detached' });
+  const P2 = (await sessions()).map(s => s.id).find(id => id !== P);
+  await page.waitForFunction(id => Helios.current.page === id, P2);
+  await page.waitForFunction(([f, n]) => document.querySelectorAll(`#tree .tree-ghead[data-tip="${f}"] + .t-gbody .t-row[data-page]`).length === n, [real, 2]);
+  assert.equal(await fold(real).count(), 1);
+  assert.deepEqual(await ids(real), [P2, P]);
+  // Another folder with the same name gets its own row, told apart by its parent; the newest folder comes first.
+  const alt = join(dir, 'alt', 'proj-folder'); await mkdir(alt, { recursive: true });
+  const Q = (await page.evaluate(cwd => Helios.call('POST', '/api/harness/sessions', { cwd, backend: 'Local coder', mode: 'default' }), alt)).id, realAlt = await realpath(alt);
+  await fold(realAlt).waitFor();
+  assert.equal(await fold(realAlt).innerText(), 'alt/proj-folder');
+  assert.equal(await fold(real).innerText(), real.split('/').slice(-2).join('/'));
+  assert.deepEqual(await page.locator('#tree .tree-ghead[data-tip]').evaluateAll(hs => hs.map(h => h.dataset.tip)), [realAlt, real]);
+  assert.deepEqual(await ids(realAlt), [Q]);
+  // A nested session opens on click, and beside the focused window with ⌘-click.
+  const open = id => page.evaluate(id => Helios.workspace.windows().some(w => w.leaf.id === id), id);
+  await row(Q).click();
+  await page.waitForFunction(id => Helios.current.page === id, Q);
+  assert.equal(await open(Q), true); assert.equal(await wins().count(), 1);
+  await row(P).click({ modifiers: ['Meta'] });
+  await page.waitForFunction(id => Helios.current.page === id, P);
+  assert.equal(await wins().count(), 2); assert.equal(await open(P), true);
+  await page.evaluate(id => Helios.workspace.close('project:' + id), Q);
+  assert.equal(await wins().count(), 1);
+
+  const send = async text => { await proj.locator('textarea').fill(text); await proj.locator('textarea').press('Enter'); };
+  const idle = () => page.waitForFunction(() => { const w = [...document.querySelectorAll('.ws-win')].find(n => n.querySelector('.ws-proj-log')); return w && !w.dataset.s; });
+
+  // plain: Daniel's line and the reply; the dot runs, then clears.
+  await send('plain');
+  await page.waitForFunction(() => document.querySelector('.ws-win[data-s="run"] .ws-proj-log'));
+  await proj.locator('[data-ws-reply]', { hasText: 'Plain' }).waitFor();
+  await idle();
+  assert.equal(await proj.locator('.entry.me', { hasText: 'plain' }).count(), 1);
+
+  // markdown: a project window renders the same reply, streamed in small pieces.
+  await send('markdown'); await idle();
+  const mdP = proj.locator('[data-ws-reply]', { has: page.locator('.md table') });
+  await mdP.locator('.md p', { hasText: '![pic](https://example.com/p.png)' }).waitFor();
+  expectMarkdown(await rendered(mdP));
+
+  // edit: a permission prompt makes the window need Daniel; Allow resolves it.
+  await send('edit');
+  await page.waitForFunction(() => document.querySelector('.ws-win[data-s="you"] .ws-ask'));
+  await fold(real).locator('.t-count.need', { hasText: 'Needs you' }).waitFor({ state: 'attached' });   /* the folder rolls up its sessions */
+  const ask = proj.locator('.ws-ask');
+  assert.match(await ask.innerText(), /write_file/); assert.match(await ask.innerText(), /Writes a file in the project/); assert.match(await ask.innerText(), /onerror=alert\(2\)/);
+  for (const name of ['Allow', 'Always allow', 'Deny']) assert.equal(await ask.getByRole('button', { name, exact: true }).count(), 1);
+  await send('Cancel this follow-up');
+  const cancelledTurn = proj.locator('.ws-turn', { hasText: 'Cancel this follow-up' });
+  await send('Follow-up while editing');
+  const editTurn = proj.locator('.ws-turn', { has: page.locator('.entry.me p', { hasText: /^edit$/ }) });
+  const followTurn = proj.locator('.ws-turn', { hasText: 'Follow-up while editing' });
+  await followTurn.getByRole('button', { name: 'Cancel queued message' }).waitFor();
+  await cancelledTurn.getByRole('button', { name: 'Cancel queued message' }).click();
+  await cancelledTurn.getByText('Cancelled before starting', { exact: true }).waitFor();
+  await send('Draft follow-up');
+  const draftTurn = proj.locator('.ws-turn', { hasText: 'Draft follow-up' });
+  await draftTurn.getByRole('button', { name: 'Edit queued message' }).click();
+  const editDialog = page.getByRole('dialog', { name: 'Edit queued message' });
+  const message = editDialog.getByRole('textbox', { name: 'Message' });
+  assert.equal(await message.inputValue(), 'Draft follow-up');
+  await message.fill('Revised follow-up');
+  await editDialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await editDialog.waitFor({ state: 'detached' });
+  const revisedTurn = proj.locator('.ws-turn', { hasText: 'Revised follow-up' });
+  await revisedTurn.getByRole('button', { name: 'Move up', exact: true }).click();
+  const queuedText = () => proj.locator('.ws-turn[data-queue-turn] .entry.me > p').allInnerTexts();
+  await revisedTurn.locator('xpath=following-sibling::*[1]').getByText('Follow-up while editing', { exact: true }).waitFor();
+  assert.deepEqual(await queuedText(), ['Revised follow-up', 'Follow-up while editing']);
+  assert.equal(await editTurn.locator('.ws-ask').count(), 1);
+  assert.equal(await proj.getAttribute('data-s'), 'you');
+  await ask.getByRole('button', { name: 'Allow', exact: true }).click();
+  await ask.waitFor({ state: 'detached' });
+  await proj.locator('[data-ws-reply]', { hasText: 'Edited the file.' }).waitFor();
+  await editTurn.locator('.ws-tool', { hasText: 'Wrote 2 lines' }).waitFor();
+  const review = editTurn.locator('.ws-turn-review');
+  await review.getByText('Review changes (2 files)', { exact: true }).click();
+  const changed = review.locator('.ws-diff', { hasText: '<img src=x onerror=alert(2)>.txt' });
+  await changed.locator('summary').click();
+  await changed.locator('.ws-patch-add', { hasText: '+three' }).waitFor();
+  assert.equal(await changed.locator('pre').count(), 2);
+  assert.equal(await changed.locator('.ws-patch-add', { hasText: '<script>bad()</script>' }).count(), 1);
+  assert.equal(await changed.locator('img, script').count(), 0);
+  assert.equal(await changed.locator('.ws-patch-remove').count(), 2);
+  await review.getByText('notes/new.txt', { exact: true }).click();
+  await review.getByText('No patch recorded', { exact: true }).waitFor();
+  assert.equal(await review.getByText('failed.txt', { exact: true }).count(), 0);
+  await followTurn.getByText('Follow-up answer', { exact: true }).waitFor();
+  assert.equal(await editTurn.getByText('Edited the file.', { exact: true }).count(), 1);
+  assert.equal(await followTurn.locator('.ws-diff, .ws-queued').count(), 0);
+  const navigator = proj.getByRole('combobox', { name: 'Jump to turn' });
+  await navigator.selectOption({ label: 'edit' });
+  assert.ok(await editTurn.locator('.entry.me').evaluate(e => document.activeElement === e));
+  await idle();
+
+  // team: the Builder's steps fold into one row; Open shows them in its own window, where Daniel can talk to it.
+  hold = gate();
+  await send('team');
+  const sub = proj.locator('.ws-sub');
+  await sub.getByRole('button', { name: /Open/ }).click();
+  const watch = page.locator('.ws-win', { has: page.locator('.ws-title', { hasText: /^Builder$/ }) });
+  await watch.locator('.ws-log', { hasText: 'Read plan.md' }).waitFor();
+  const tell = watch.locator('textarea');
+  await tell.waitFor();
+  assert.equal(await tell.getAttribute('placeholder'), 'Tell Builder…');
+  // While it works, a message is queued, then delivered after its current answer.
+  await tell.fill('shorter please'); await tell.press('Enter');
+  const queued = watch.locator('.entry.me', { hasText: 'shorter please' });
+  await queued.locator('.ws-queued', { hasText: 'Queued, Builder will read this after its current step' }).waitFor();
+  assert.equal(await queued.evaluate(n => getComputedStyle(n, '::before').content), '"You"');
+  hold.open(); hold = null;
+  await proj.locator('[data-ws-reply]', { hasText: 'The team finished.' }).waitFor();
+  await watch.locator('[data-ws-reply]', { hasText: 'Heard: shorter please' }).waitFor();
+  assert.equal(await watch.locator('.ws-queued').count(), 0, 'delivered');
+  assert.equal(await queued.count(), 1, 'shown once');
+  assert.deepEqual(await watch.locator('.ws-log > .entry').evaluateAll(es => es.map(e => [getComputedStyle(e, '::before').content, e.querySelector('p').textContent])),
+    [['"Task"', 'Build the thing'], ['"Builder"', 'Built the thing'], ['"You"', 'shorter please'], ['"Builder"', 'Heard: shorter please']]);
+  assert.equal(await sub.count(), 1);
+  assert.match(await sub.innerText(), /Builder/); assert.match(await sub.innerText(), /Built the thing/);
+  await idle();
+  // Idle, a message is a follow-up; nothing it says lands in the project's own log. Text stays text.
+  await tell.fill('<img src=x onerror=alert(3)> again'); await tell.press('Enter');
+  await watch.locator('[data-ws-reply]', { hasText: 'Heard: <img src=x onerror=alert(3)> again' }).waitFor();
+  assert.equal(await watch.locator('.entry.me', { hasText: '<img src=x onerror=alert(3)> again' }).count(), 1);
+  await idle();
+  assert.equal(await sub.count(), 1, 'the same row');
+  assert.equal(await proj.locator('.entry', { hasText: /shorter please|Heard|again/ }).count(), 0, 'kept out of the project log');
+  assert.equal(await page.locator('.ws-win img').count(), 0);
+  // Send to… can target it; it takes local-only text only on a local model (this one runs on Local coder).
+  const subPane = () => page.evaluate(() => { const p = Helios.workspace.windows().find(w => w.leaf.kind === 'sub').pane; return { draft: !!p.appendDraft, local: p.takesLocal() }; });
+  assert.deepEqual(await subPane(), { draft: true, local: true });
+  const done = proj.locator('[data-ws-reply]', { hasText: 'The team finished.' });
+  await done.hover(); await done.locator('.ws-send').click();
+  await page.getByRole('menuitem', { name: 'Builder', exact: true }).click();
+  assert.equal(await tell.inputValue(), `From ${await proj.locator('.ws-title').innerText()}:\n> The team finished.\n\n`);
+  await tell.fill('');
+  // Stopped while a message waits: its line says it wasn't delivered, and its text comes back to the empty box.
+  hold = gate();
+  await send('team');
+  await page.waitForFunction(() => [...document.querySelectorAll('.ws-win')].find(w => w.querySelector('.ws-title')?.textContent === 'Builder')?.querySelectorAll('.ws-tool').length >= 2);
+  await tell.fill('wait for me <b>now</b>'); await tell.press('Enter');
+  const waiting = watch.locator('.entry.me', { hasText: 'wait for me <b>now</b>' });
+  await waiting.locator('.ws-queued').waitFor();
+  await harness.interrupt(P); hold.open(); hold = null;
+  await waiting.locator('.ws-undelivered', { hasText: 'Not delivered, Builder stopped' }).waitFor();
+  assert.equal(await watch.locator('.ws-queued').count(), 0, 'no longer queued');
+  assert.equal(await tell.inputValue(), 'wait for me <b>now</b>', 'the text is back in the box');
+  await idle(); await tell.fill('');
+  // After a brain restart the Builder's conversation comes back: its window keeps its composer, and a follow-up runs.
+  await restart();
+  await page.reload(); await signedIn();
+  await watch.locator('.ws-undelivered', { hasText: 'Not delivered, Builder stopped' }).waitFor();
+  await tell.waitFor();
+  assert.equal(await tell.inputValue(), '', 'a replayed report fills nothing');
+  await tell.fill('after the restart'); await tell.press('Enter');
+  await watch.locator('[data-ws-reply]', { hasText: 'Heard: after the restart' }).waitFor();
+  await idle();
+  // Once the brain answers 404 (it no longer has that subagent), the window goes back to watch-only.
+  lost.add(P);
+  await tell.fill('still there?'); await tell.press('Enter');
+  await page.locator('.toast', { hasText: "That subagent isn't running any more." }).waitFor();
+  await watch.locator('.ws-watch', { hasText: 'Watching only.' }).waitFor();
+  assert.equal(await tell.isVisible(), false);
+  assert.deepEqual(await subPane(), { draft: false, local: true });
+
+  // A dropped stream reconnects from the last event: nothing renders twice.
+  await page.evaluate(() => Helios.workspace.windows().find(w => w.leaf.kind === 'project').pane.reconnect());
+  await send('plain');
+  await page.waitForFunction(() => document.querySelectorAll('.ws-proj-log [data-ws-reply]').length >= 4 && [...document.querySelectorAll('.ws-proj-log .entry.me')].filter(n => n.textContent.includes('plain')).length === 2);
+  await idle(); await page.waitForTimeout(300);
+  assert.equal(await proj.locator('.entry.me', { hasText: 'plain' }).count(), 2);
+  assert.equal(await proj.locator('[data-ws-reply]', { hasText: 'Plain' }).count(), 2);
+  assert.equal(await proj.locator('.ws-sub').count(), 2, 'one row per task');
+
+  // wide: long tokens and wide diffs stay inside the window.
+  await send('wide');
+  await proj.locator('.ws-tool', { hasText: 'Edited wide.txt' }).waitFor(); await idle();
+  const wideReview = proj.locator('.ws-turn-review', { has: page.getByText('wide.txt', { exact: true }) });
+  await wideReview.locator(':scope > summary').click();
+  await wideReview.getByText('wide.txt', { exact: true }).click();
+  const widePatch = wideReview.locator('pre');
+  await widePatch.waitFor();
+  assert.ok(await widePatch.evaluate(n => n.scrollWidth > n.clientWidth), 'long patch lines scroll inside their file');
+  assert.ok(await page.locator('.ws-root').evaluate(n => n.scrollWidth <= n.clientWidth), 'the layout never widens');
+
+  // Reload: the project window comes back and replays its log.
+  await page.reload(); await signedIn();
+  await proj.locator('[data-ws-reply]', { hasText: 'The team finished.' }).waitFor();
+  await mdP.locator('.md p', { hasText: '![pic](https://example.com/p.png)' }).waitFor();
+  expectMarkdown(await rendered(mdP));   /* replayed history renders too */
+  await review.getByText('Review changes (2 files)', { exact: true }).waitFor();
+  assert.equal(await review.locator('details.ws-diff').count(), 2);
+  assert.equal(await followTurn.getByText('Follow-up answer', { exact: true }).count(), 1);
+  assert.equal(await cancelledTurn.getByText('Cancelled before starting', { exact: true }).count(), 1);
+  assert.equal(await cancelledTurn.locator('[data-ws-reply]').count(), 0);
+  assert.equal(await draftTurn.count(), 0);
+  assert.equal(await revisedTurn.locator('xpath=following-sibling::*[1]').getByText('Follow-up while editing', { exact: true }).count(), 1);
+  assert.equal(await proj.locator('.entry.me', { hasText: 'plain' }).count(), 2);
+  assert.equal(await page.locator('.ws-win img').count(), 0, 'model and tool text render as text');
+
+  // Send to…: a reply lands quoted in another window's draft, focused, and nothing is sent.
+  await page.locator('.ws-win', { has: page.locator('.ws-title', { hasText: /^Builder$/ }) }).locator('[data-ws="close"]').click();
+  await page.evaluate(([a, b, l]) => { const W = Helios.workspace; W.open({ kind: 'chat', id: a }, 'right'); W.open({ kind: 'chat', id: b }, 'down'); W.open({ kind: 'chat', id: l }, 'down'); }, [A, B, L]);
+  await win(L).waitFor();
+  const sendTo = async (id, text, target) => {
+    const r = win(id).locator('[data-ws-reply]', { hasText: text }).last();
+    await r.hover(); await r.locator('.ws-send').click();
+    await page.getByRole('menuitem', { name: target, exact: true }).click();
+  };
+  const sentBefore = requests.length, projTitle = await proj.locator('.ws-title').innerText();
+  const hello = win(A).locator('[data-ws-reply]', { hasText: 'hello' }).first();
+  await hello.hover(); await hello.locator('.ws-send').click();
+  const items = await page.getByRole('menuitem').allInnerTexts();
+  assert.deepEqual(items.sort(), ['Bravo', 'Lima', projTitle].sort(), 'every other window, not the source');
+  await page.getByRole('menuitem', { name: 'Bravo', exact: true }).click();
+  assert.equal(await win(B).locator('textarea').inputValue(), 'From Alpha:\n> hello\n\n');
+  await page.waitForFunction(() => document.querySelector('.ws-win.focus .ws-title')?.textContent === 'Bravo');
+  assert.equal(await win(B).locator('[data-cx="local"]').getAttribute('aria-pressed'), 'false');
+  // From a local-only chat: a chat target is forced local; a cloud project target refuses.
+  await win(B).locator('textarea').fill('');
+  await sendTo(L, 'local note', 'Bravo');
+  assert.equal(await win(B).locator('textarea').inputValue(), 'From Lima:\n> local note\n> line two\n\n');
+  assert.equal(await win(B).locator('[data-cx="local"]').getAttribute('aria-pressed'), 'true');
+  await proj.locator('[data-wp="model"]').click();
+  await page.getByRole('menuitemradio', { name: /^Claude/ }).click();
+  await page.waitForFunction(() => Helios.workspace.windows().find(w => w.leaf.kind === 'project').pane.takesLocal() === false);
+  await sendTo(L, 'local note', projTitle);
+  await page.locator('.toast', { hasText: 'This came from local-only data. Send it to a window on a local model.' }).waitFor();
+  assert.equal(await proj.locator('textarea').inputValue(), '');
+  assert.equal(requests.length, sentBefore, 'Send to sends nothing');
+  // Alone: the menu says so.
+  while (await wins().count() > 1) await page.locator('.ws-win:not(:has(.ws-proj-log)) [data-ws="close"]').first().click();
+  await proj.locator('[data-ws-reply]').first().hover(); await proj.locator('[data-ws-reply] .ws-send').first().click();
+  assert.equal(await page.getByRole('menuitem', { name: 'No other windows open' }).isDisabled(), true);
+  await proj.locator('.ws-title').click();
+
+  // Tools that work on their own: listed under their heading; picking one says so and hides the mode.
+  await page.locator('#tree [data-add="ws-project"]').click();
+  assert.deepEqual(await dlg.locator('optgroup[label="Works on its own"] option').allInnerTexts(), ['Cursor', 'OpenCode', 'Hermes', 'Antigravity']);
+  const ownLine = dlg.getByText('Edits and commands in this folder run without asking.');
+  assert.equal(await ownLine.isVisible(), false);
+  await dlg.locator('[name="backend"]').selectOption('Cursor');
+  await ownLine.waitFor(); assert.equal(await dlg.locator('[name="mode"]').isVisible(), false);
+  await dlg.locator('[name="backend"]').selectOption('Claude');
+  await ownLine.waitFor({ state: 'hidden' }); assert.equal(await dlg.locator('[name="mode"]').isVisible(), true);
+  await dlg.locator('[name="backend"]').selectOption('Cursor');
+  // An ungranted folder: the brain's text, as is.
+  await dlg.locator('[name="cwd"]').fill(folder); await dlg.locator('button[type="submit"]').click();
+  await dlg.locator('.dlg-error', { hasText: 'Grant the folder first' }).waitFor();
+  assert.equal(await dlg.locator('.dlg-error').innerText(), `Helios can't use Cursor here yet. Grant the folder first: sudo bash ops/grant-folder.sh grant ${await realpath(folder)}`);
+  const had = (await sessions()).length;
+  await dlg.locator('[name="cwd"]').fill(granted); await dlg.locator('button[type="submit"]').click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.equal((await sessions()).length, had + 1);
+  const cur = page.locator('.ws-win', { has: page.locator('.ws-head', { hasText: 'On its own' }) });
+  await cur.waitFor();
+  const head = cur.locator('.ws-head');
+  assert.match(await head.innerText(), /Cursor/);
+  assert.equal(await head.locator('.cc-e').count(), 0, 'no effort');
+  assert.equal(await head.locator('[data-wp="mode"]').count(), 0, 'no mode menu');
+  await cur.locator('textarea').fill('go'); await cur.locator('textarea').press('Enter');
+  await cur.locator('[data-ws-reply]', { hasText: 'Cursor finished.' }).waitFor();
+  assert.match(await cur.locator('.ws-tool', { hasText: 'edit_file' }).innerText(), /Edited cursor\.txt/);
+  assert.equal(await cur.locator('.ws-ask').count(), 0, 'no prompt');
+  // Its model menu: the tools after the models, under the heading; no effort.
+  await head.locator('[data-wp="model"]').click();
+  const menu = page.locator('.menu.float');
+  assert.match(await menu.innerText(), /Local coder[\s\S]*Works on its own[\s\S]*Cursor[\s\S]*Antigravity/);
+  assert.equal(await page.getByRole('menuitemradio', { name: /^Cursor/ }).getAttribute('aria-checked'), 'true');
+  assert.equal(await menu.getByRole('menuitem', { name: /^Effort/ }).count(), 0);
+  await page.keyboard.press('Escape');
+  // Send to… from the local-only chat: refused, as for any cloud window.
+  while (await wins().count() > 1) await page.locator('.ws-win:not(:has-text("On its own")) [data-ws="close"]').first().click();
+  await page.evaluate(l => Helios.workspace.open({ kind: 'chat', id: l }, 'right'), L);
+  await win(L).waitFor();
+  assert.equal(await page.evaluate(() => Helios.workspace.windows().find(w => w.leaf.kind === 'project').pane.takesLocal()), false);
+  await sendTo(L, 'local note', await cur.locator('.ws-title').innerText());
+  await page.locator('.toast', { hasText: 'This came from local-only data. Send it to a window on a local model.' }).last().waitFor();
+  assert.equal(await cur.locator('textarea').inputValue(), '');
+  await cur.locator('.ws-title').click();
+
+  // /project in a chat box opens the same dialog.
+  await page.evaluate(() => Helios.workspace.open({ kind: 'chat', id: '' }, 'down'));
+  await page.waitForFunction(() => Helios.current.page === 'start');
+  await page.locator('.ws-win.focus textarea').fill('/project');
+  await page.locator('.menu-item', { hasText: '/project' }).click();
+  await dlg.locator('[name="cwd"]').waitFor();
+  await dlg.locator('[data-cancel]').click();
+
+  // New chat in the list: the focused window becomes a new chat; ⌘-click opens one beside it instead.
+  await page.locator('#tree .t-row', { hasText: titles[A] }).first().click();
+  await page.waitForFunction(id => Helios.current.page === id, A);
+  const openNow = await wins().count();
+  await page.locator('#tree [data-add="ws-chat"]').click();
+  await page.waitForFunction(() => Helios.current.page === 'start');
+  assert.equal(await wins().count(), openNow, 'New chat reuses the focused window');
+  assert.match(await page.locator('.ws-win.focus .ws-title').innerText(), /New chat/);
+
+  // One window asks another: "Asked <title>" in the sender, a "From <title>" turn in the target; the row opens the target, then focuses it.
+  const until = async (fn, what) => { for (let i = 0; i < 400; i++) { if (await fn()) return; await wait(25); } throw Error('timeout: ' + what); };
+  const quiet = id => until(() => harness.get(id).state === 'idle', id);
+  const T = (await harness.create({ cwd: folder, backend: 'Local coder', mode: 'default' })).id, S = (await harness.create({ cwd: folder, backend: 'Local coder', mode: 'acceptEdits' })).id;
+  await harness.send(T, '<i>Tango</i>'); await quiet(T);
+  target = T;
+  while (await wins().count() > 1) await page.locator('.ws-win [data-ws="close"]').first().click();
+  await page.evaluate(id => Helios.workspace.open({ kind: 'project', id }, 'focus'), S);
+  const sender = page.locator('.ws-win', { has: page.locator('.ws-title', { hasText: 'onerror=alert(4)' }) }), recipient = page.locator('.ws-win', { has: page.locator('.ws-title', { hasText: '<i>Tango</i>' }) });
+  await harness.send(S, '<img src=x onerror=alert(4)> ask'); await quiet(S);
+  await sender.locator('[data-ws-reply]', { hasText: 'Sender heard: Tango answer' }).waitFor();
+  const asked = sender.locator('.ws-tool', { has: page.getByRole('button', { name: 'Asked <i>Tango</i>', exact: true }) });
+  assert.match(await asked.innerText(), /Check <b>this<\/b>/); assert.match(await asked.innerText(), /Tango answer/);
+  await asked.getByRole('button').click();
+  const from = recipient.locator('.entry.me', { hasText: 'Check <b>this</b>' });
+  await from.waitFor();
+  assert.equal(await wins().count(), 2);
+  let s_ = await sender.boundingBox(), r_ = await recipient.boundingBox();
+  assert.ok(r_.x > s_.x, 'the target opens to the right');
+  assert.equal(await from.evaluate(n => getComputedStyle(n, '::before').content), '"From <img src=x onerror=alert(4)> ask"');
+  await recipient.locator('[data-ws-reply]', { hasText: 'Tango answer' }).waitFor();
+  await sender.locator('.ws-title').click();
+  await asked.getByRole('button').click();
+  await page.waitForFunction(id => Helios.workspace.windows().find(w => w.focused)?.leaf.id === id, T);
+  assert.equal(await wins().count(), 2, 'focused, not opened again');
+  assert.equal(await page.locator('.ws-win img, .ws-win .ws-log i, .ws-win .ws-log b:not(.ws-tool-h b):not(.ws-sub b)').count(), 0, 'window titles and messages render as text');
+
+  // A dispatcher opens a window and follows it: Opened, Waited for, Read and Stopped rows, each focusing that window or opening it to the right.
+  const D = (await harness.create({ cwd: folder, backend: 'Local coder', mode: 'default' })).id;
+  while (await wins().count() > 1) await page.locator('.ws-win [data-ws="close"]').first().click();
+  await page.evaluate(id => Helios.workspace.open({ kind: 'project', id }, 'focus'), D);
+  const desk = page.locator('.ws-win', { has: page.locator('.ws-title', { hasText: '<u>Desk</u> dispatch' }) });
+  await harness.send(D, '<u>Desk</u> dispatch'); await quiet(D);
+  await desk.locator('[data-ws-reply]', { hasText: 'Dispatched.' }).waitFor();
+  const O = harness.list().find(s => s.openedBy === D).id, realGranted = await realpath(granted);
+  await quiet(O);
+  assert.equal(await wins().count(), 1, 'an opened window is not put into the layout');
+  // The opened window is listed under its folder.
+  await under(realGranted).locator(`.t-row[data-page="${O}"]`).waitFor();
+  const kinds = () => desk.locator('.ws-tool .ws-asked').evaluateAll(bs => bs.map(b => [b.textContent, b.disabled]));
+  assert.deepEqual(await kinds(), [['Opened Lost', true], ['Opened <b>Fix</b> it', false], ['Waited for <b>Fix</b> it', false], ['Read <b>Fix</b> it', false], ['Stopped <b>Fix</b> it', false]]);
+  const tool = name => desk.locator('.ws-tool', { has: page.getByRole('button', { name, exact: true }) });
+  // A refused open: its reason as the result, nothing to click.
+  const lostRow = tool('Opened Lost');
+  assert.equal(await lostRow.locator('.ws-arg').innerText(), 'Local coder · <img src=x onerror=alert(5)>');
+  assert.match(await lostRow.locator('.ws-sum').innerText(), /^Helios hasn't worked in \/nowhere\/<img src=x onerror=alert\(5\)> before/);
+  assert.equal(await lostRow.evaluate(n => n.classList.contains('fail')), true);
+  assert.equal(await tool('Opened <b>Fix</b> it').locator('.ws-arg').innerText(), 'Local coder · granted');
+  assert.equal(await tool('Waited for <b>Fix</b> it').locator('.ws-sum').innerText(), 'Fixed <i>it</i>');
+  assert.equal(await tool('Read <b>Fix</b> it').locator('.ws-sum').innerText(), 'Idle: Fixed <i>it</i>', 'read_session reads as a line, not JSON');
+  assert.equal(await tool('Stopped <b>Fix</b> it').locator('.ws-sum').innerText(), "<b>Fix</b> it isn't working.");
+  // Opened opens it to the right, with its From turn; the others then focus it.
+  await tool('Opened <b>Fix</b> it').getByRole('button').click();
+  const opened = page.locator('.ws-win', { has: page.locator('.ws-title', { hasText: '<b>Fix</b> it' }) });
+  const fromDesk = opened.locator('.entry.me', { hasText: '<b>Fix</b> it' });
+  await fromDesk.waitFor();
+  assert.equal(await wins().count(), 2);
+  assert.ok((await opened.boundingBox()).x > (await desk.boundingBox()).x, 'the opened window opens to the right');
+  assert.equal(await fromDesk.evaluate(n => getComputedStyle(n, '::before').content), '"From <u>Desk</u> dispatch"');
+  await opened.locator('[data-ws-reply]', { hasText: 'Fixed <i>it</i>' }).waitFor();
+  for (const name of ['Waited for <b>Fix</b> it', 'Read <b>Fix</b> it', 'Stopped <b>Fix</b> it']) {
+    await desk.locator('.ws-title').click(); await page.waitForFunction(id => Helios.workspace.windows().find(w => w.focused)?.leaf.id === id, D);
+    await tool(name).getByRole('button').click();
+    await page.waitForFunction(id => Helios.workspace.windows().find(w => w.focused)?.leaf.id === id, O);
+    assert.equal(await wins().count(), 2, name + ' focuses, not opens again');
+  }
+  assert.equal(await page.locator('.ws-win img, .ws-win .ws-log i, .ws-win .ws-log u, .ws-win .ws-log b:not(.ws-tool-h b):not(.ws-sub b)').count(), 0, 'titles, tasks and folder names render as text');
+
+  // Turns that end badly still give way to the record, so later turns and replies from elsewhere show once, in order. Each case has its own chat.
+  await page.evaluate(() => { const bind = Helios.voice.bind; Helios.voice.bind = (b, make) => { b._turn = make; bind(b, make); }; });   /* reach a window's voice turn */
+  const only = async id => {
+    await page.evaluate(id => { const W = Helios.workspace; W.open({ kind: 'chat', id }, 'right'); W.windows().filter(w => w.leaf.id !== id).forEach(w => W.close(w.leaf.kind + ':' + w.leaf.id + (w.leaf.role ? ':' + w.leaf.role : ''))); }, id);
+    await win(id).waitFor(); return win(id);
+  };
+  const typed = async (w, text) => { await w.locator('textarea').fill(text); await w.locator('[data-cx="send"]').click(); };
+  const savedTurn = (id, text) => page.waitForFunction(([id, t]) => { const m = Helios.data.list('chats').find(c => c.id === id).messages; return m.at(-2)?.text === t && m.at(-1)?.role === 'assistant'; }, [id, text]);
+  const phone = (id, text, extra) => page.evaluate(([id, text, extra]) => Helios.chat.request({ chatId: id, text, choice: 'Auto', effort: 'Medium', ...extra }, () => {}), [id, text, extra]);
+  const mirrors = async (id, what) => {   /* the window shows the record: each saved turn once, nothing left live */
+    await page.waitForFunction(() => !document.querySelector('.ws-win[data-s="run"]')); await page.waitForTimeout(150);
+    const got = await win(id).evaluate(w => ({ me: [...w.querySelectorAll('.entry.me')].map(e => e.textContent), ai: w.querySelectorAll('[data-ws-reply]').length, live: w.querySelectorAll('.cx-new > *').length }));
+    const m = await page.evaluate(id => Helios.data.list('chats').find(c => c.id === id).messages, id);
+    const want = { me: m.filter(x => x.role === 'user').map(x => x.text), ai: m.filter(x => x.role === 'assistant').length, live: 0 };
+    assert.deepEqual(got, want, `${what}: shows ${JSON.stringify(got)}, the record has ${JSON.stringify(want)}`);
+  };
+  const problems = [], kase = async (what, run) => { try { await run(); } catch (e) { problems.push(what + ': ' + e.message.split('\n')[0]); } finally { gap = 180; fail = false; } };
+  await kase('stopped', async () => {
+    const w = await only(E);
+    gap = 1500; await typed(w, 'Stop here');
+    await w.locator('.cx-new [data-ws-reply]', { hasText: 'Stream' }).waitFor();
+    await w.locator('[data-cx="send"]').click();   /* Stop reply */
+    await page.waitForFunction(id => Helios.data.list('chats').find(c => c.id === id).messages.at(-1).text.endsWith('> Reply interrupted'), E);
+    gap = 180; await typed(w, 'After the stop'); await savedTurn(E, 'After the stop');
+    await phone(E, 'Phone after the stop'); await savedTurn(E, 'Phone after the stop');
+    await mirrors(E, 'after a stopped turn');
+    assert.equal(await w.locator('.ws-rec [data-ws-reply] blockquote', { hasText: 'Reply interrupted' }).count(), 1, 'the stopped turn shows as saved, marker and all');
+  });
+  await kase('spoken, no reply', async () => {
+    const w = await only(F), mic = w.locator('[data-cx="mic"]');
+    await mic.evaluate(b => { const t = b._turn(); t.receive('heard', { text: 'Helios, brief me' }); t.receive('done', {}); });   /* read aloud: nothing saved */
+    await w.locator('.cx-new .entry.me', { hasText: 'Helios, brief me' }).waitFor();
+    await mic.evaluate(b => { window.__t = b._turn(); window.__t.receive('heard', { text: 'Spoken but failed' }); });
+    fail = true; await phone(F, 'Spoken but failed', { via: 'voice' });   /* what the voice route saves when the model fails before any text */
+    await mic.evaluate(() => window.__t.receive('error', { message: 'Reply interrupted' }));
+    await typed(w, 'After the voice'); await savedTurn(F, 'After the voice');
+    await phone(F, 'Phone after the voice'); await savedTurn(F, 'Phone after the voice');
+    await mirrors(F, 'after spoken turns with no reply');
+  });
+  await kase('errored, then abandoned', async () => {
+    const w = await only(G), retry = w.locator('.cx-new button', { hasText: 'Retry locally' });
+    fail = true; await typed(w, 'This one fails');
+    await retry.waitFor(); await savedTurn(G, 'This one fails'); await page.waitForTimeout(150);
+    assert.equal(await retry.count(), 1, 'the latest turn keeps its Retry');
+    await typed(w, 'Not retrying'); await savedTurn(G, 'Not retrying');
+    await phone(G, 'Phone after the error'); await savedTurn(G, 'Phone after the error');
+    await mirrors(G, 'after an abandoned error');
+  });
+  await kase('reply ends after the record reloads', async () => {
+    const w = await only(K);
+    await page.route('**/api/chat', async route => {   /* hold the reply until the saved turn has reached the page */
+      const response = await route.fetch();
+      await savedTurn(K, 'Late reply'); await route.fulfill({ response });
+    }, { times: 1 });
+    await typed(w, 'Late reply');
+    await mirrors(K, 'after a reply that ends after the reload');
+  });
+  assert.deepEqual(problems, []);
+
+  // A 4x4 grid on Daniel's MacBook Pro (1512x982, the Chats list open), built from one window two ways:
+  // always splitting the newest window, and splitting the same window again and again. A fifth column or row is refused.
+  await page.setViewportSize({ width: 1512, height: 982 });
+  const closeAll = () => page.evaluate(() => { const W = Helios.workspace; W.windows().forEach(w => W.close(w.key)); });
+  const focusAt = async n => { await wins().nth(n).locator('.ws-head').click({ position: { x: 4, y: 4 } }); await page.waitForFunction(n => document.querySelectorAll('.ws-win')[n].classList.contains('focus'), n); };
+  const splitFocused = async where => { const n = await wins().count(); await page.locator(`.ws-win.focus [data-ws="${where}"]`).click(); await page.waitForFunction(n => document.querySelectorAll('.ws-win').length === n + 1, n); };
+  const toast = async text => { await page.locator('.toast', { hasText: text }).waitFor(); await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove())); };
+  const columnTops = async () => { const g = await grid(); return [...new Set(g.map(b => b.x))].sort((a, b) => a - b).map(x => g.findIndex(b => b.x === x && b.y === Math.min(...g.filter(c => c.x === x).map(c => c.y)))); };
+  const MIN = { w: 240, h: 180 };
+  /* each window stays usable small: header controls, the composer and its chips inside the window, none overlapping, room for the log */
+  const unusable = () => wins().evaluateAll(ns => ns.flatMap((n, i) => {
+    const name = e => e.dataset.ws || e.dataset.cx || e.dataset.wp || e.className || e.localName;
+    const r = n.getBoundingClientRect(), parts = [...n.querySelectorAll('.ws-head .btn-icon:not([hidden]), .ws-title, .ws-head [data-wp], .ws-head .comp-chip, textarea, [data-cx], .ws-dock .send')].filter(e => e.offsetParent).map(e => [e, e.getBoundingClientRect()]);
+    const out = parts.filter(([, b]) => b.left < r.left - 0.5 || b.right > r.right + 0.5 || b.top < r.top - 0.5 || b.bottom > r.bottom + 0.5 || !b.width || !b.height).map(([e]) => i + ': ' + name(e) + ' cut off');
+    parts.forEach(([e, a], j) => parts.slice(j + 1).forEach(([f, b]) => { if (!e.contains(f) && !f.contains(e) && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) out.push(i + ': ' + name(e) + ' overlaps ' + name(f)); }));
+    if (n.querySelector('.ws-log').clientHeight < 40) out.push(i + ': no room for the log');
+    const mid = e => { const b = e.getBoundingClientRect(); return b.top + b.height / 2; };
+    if (Math.abs(mid(n.querySelector('.ws-title')) - mid(n.querySelector('[data-ws="close"]'))) > 4) out.push(i + ': the title and the window buttons are not on one line');
+    return out;
+  }));
+  const checkGrid = async how => {
+    const g = await grid();
+    assert.equal(g.length, 16, how);
+    assert.equal(new Set(g.map(b => b.x)).size, 4, how + ': four columns'); assert.equal(new Set(g.map(b => b.y)).size, 4, how + ': four rows');
+    for (const b of g) assert.ok(b.w >= MIN.w - 1 && b.h >= MIN.h - 1, `${how}: ${JSON.stringify(b)} is at least the minimum`);
+    assert.ok(Math.max(...g.map(b => b.w)) - Math.min(...g.map(b => b.w)) <= 2 && Math.max(...g.map(b => b.h)) - Math.min(...g.map(b => b.h)) <= 2, how + ': equal windows ' + JSON.stringify(g));
+    assert.ok(await page.evaluate(() => { const r = document.querySelector('.ws-root'); return r.scrollWidth <= r.clientWidth && r.scrollHeight <= r.clientHeight; }), how + ': nothing spills');
+    assert.deepEqual(await unusable(), [], how);
+    await page.locator('.ws-win.focus [data-ws="right"]').click(); await toast('Four columns is the most that fit');
+    await page.locator('.ws-win.focus [data-ws="down"]').click(); await toast('Four rows is the most that fit');
+    assert.equal(await wins().count(), 16, how + ': the refused splits add nothing');
+  };
+  await closeAll(); await page.waitForFunction(() => document.querySelectorAll('.ws-win').length === 1);
+  for (let i = 0; i < 3; i++) await splitFocused('right');
+  for (let c = 0; c < 4; c++) { await focusAt((await columnTops())[c]); for (let i = 0; i < 3; i++) await splitFocused('down'); }
+  await checkGrid('newest window');
+  await closeAll(); await page.waitForFunction(() => document.querySelectorAll('.ws-win').length === 1);
+  for (let i = 0; i < 3; i++) { await focusAt(0); await splitFocused('right'); }
+  for (let c = 0; c < 4; c++) for (let i = 0; i < 3; i++) { await focusAt((await columnTops())[c]); await splitFocused('down'); }
+  await checkGrid('same window');
+  assert.deepEqual(await page.evaluate(() => { const r = document.querySelector('.ws-root').getBoundingClientRect(); return [r.width, r.height]; }), [1224, 910], 'the canvas on a 1512x982 screen');
+  // Shrunk until every window is at its minimum (240x180), it all still fits and every window stays usable.
+  await page.setViewportSize({ width: 1266, height: 810 });
+  await page.waitForFunction(() => { const r = document.querySelector('.ws-win').getBoundingClientRect(); return Math.round(r.width) <= 243 && Math.round(r.height) <= 183; });
+  await checkGrid('at the minimum');
+  await page.setViewportSize({ width: 1512, height: 982 });
+
+  // Sixteen replies at once: every one is running in the brain before any finishes (no browser connection cap holds one back).
+  together = 16; inflight = 0; barrier = gate(); gap = 400;
+  for (let i = 0; i < 16; i++) { const w = wins().nth(i); await w.locator('textarea').fill('Grid question ' + (i + 1)); await w.locator('[data-cx="send"]').click(); }
+  await page.waitForFunction(() => document.querySelectorAll('.ws-win .ws-log [data-ws-reply]').length >= 16 && [...document.querySelectorAll('.ws-win')].every(w => /complete/.test(w.querySelector('.ws-log').textContent)), null, { timeout: 30000 });
+  assert.equal(inflight, 16); together = 0; gap = 180;
+  await page.waitForFunction(() => !document.querySelector('.ws-win[data-s="run"]'));
+  await page.waitForFunction(() => Helios.data.list('chats').filter(c => /^Grid question/.test(c.messages[0]?.text) && /complete/.test(c.messages.at(-1)?.text || '')).length === 16);
+
+  // The saved 4x4 layout restores; a reply in flight across the reload finishes, is saved, and shows.
+  const last16 = await grid(), reloadId = (await page.evaluate(() => Helios.workspace.windows()[5].leaf.id)), shut = (await page.evaluate(() => Helios.workspace.windows()[6].leaf.id));
+  gap = 1500;
+  await wins().nth(5).locator('textarea').fill('Across the reload'); await wins().nth(5).locator('[data-cx="send"]').click();
+  await wins().nth(5).locator('.cx-new [data-ws-reply]', { hasText: 'Stream' }).waitFor();
+  await page.reload(); await signedIn();
+  await page.waitForFunction(() => document.querySelectorAll('.ws-win').length === 16);
+  assert.deepEqual(await grid(), last16, 'the 4x4 layout comes back as it was');
+  const lastReply = (id, text) => page.waitForFunction(([id, t]) => { const m = Helios.data.list('chats').find(c => c.id === id)?.messages || []; return m.at(-2)?.text === t && /Stream[\s\S]*complete$/.test(m.at(-1)?.text || '') && m.at(-1).role === 'assistant'; }, [id, text], { timeout: 10000 });
+  await lastReply(reloadId, 'Across the reload');
+  await page.locator('.ws-win').nth(5).locator('.ws-rec [data-ws-reply]', { hasText: 'complete' }).last().waitFor();
+  assert.equal(await page.locator('.ws-win').nth(5).locator('.entry.me', { hasText: 'Across the reload' }).count(), 1);
+  // Closing a window mid-reply doesn't stop it.
+  const w6 = page.locator('.ws-win').nth(6);
+  await w6.locator('textarea').fill('Closed mid-reply'); await w6.locator('[data-cx="send"]').click();
+  await w6.locator('.cx-new [data-ws-reply]', { hasText: 'Stream' }).waitFor();
+  await w6.locator('[data-ws="close"]').click();
+  assert.equal(await wins().count(), 15);
+  await lastReply(shut, 'Closed mid-reply');
+  gap = 180;
+
+  // Project windows share one event stream too: eight open, and the app still answers.
+  await closeAll();
+  for (let i = 0; i < 8; i++) {
+    const f = join(dir, 'grid-' + i); await mkdir(f);
+    const { id } = await page.evaluate(cwd => Helios.call('POST', '/api/harness/sessions', { cwd, backend: 'Local coder', mode: 'default' }), f);
+    if (i >= 4) await focusAt((i - 4) * 2);   /* four across, then one below each */
+    assert.equal(await page.evaluate(([id, where]) => Helios.workspace.open({ kind: 'project', id }, where), [id, i === 0 ? 'focus' : i < 4 ? 'right' : 'down']), true);
+  }
+  await page.waitForFunction(() => document.querySelectorAll('.ws-win .ws-proj-log').length === 8);
+  assert.deepEqual(await unusable(), [], 'project windows');
+  await page.setViewportSize({ width: 1266, height: 810 });
+  await page.waitForFunction(() => Math.round(document.querySelector('.ws-win').getBoundingClientRect().width) <= 243);
+  assert.deepEqual(await unusable(), [], 'project windows at the minimum width');
+  const t0 = Date.now(); await page.evaluate(() => Helios.call('GET', '/api/health')); assert.ok(Date.now() - t0 < 3000, 'the app still answers');
+  await page.evaluate(id => Helios.chat.request({ chatId: id, text: 'With projects open', choice: 'Auto', effort: 'Medium' }, () => {}), A);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  // Fork at an earlier completed turn. The copy replays the conversation through that turn only.
+  await closeAll();
+  await page.evaluate(id => Helios.workspace.open({ kind: 'project', id }, 'focus'), P);
+  await editTurn.getByRole('button', { name: 'Fork here', exact: true }).click();
+  const fork = page.locator('.ws-win', { has: page.locator('.ws-title', { hasText: /^Fork of / }) });
+  await fork.getByText('Edited the file.', { exact: true }).waitFor();
+  assert.equal(await wins().count(), 2);
+  assert.equal(await fork.getByText('Follow-up answer', { exact: true }).count(), 0);
+  assert.equal(await fork.locator('.ws-turn-review, .ws-ask, .ws-tool').count(), 0);
+  assert.equal(await fork.locator('textarea').inputValue(), '');
+  const forkId = await page.evaluate(() => Helios.current.page);
+  assert.equal(harness.get(forkId).forkedFrom.id, P);
+
+  assert.deepEqual(errors, []); console.log('workspace: PASS');
+} finally { hold?.open(); await browser?.close(); await server.close(); await rm(dir, { recursive: true, force: true }); }

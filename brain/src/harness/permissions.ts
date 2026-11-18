@@ -1,7 +1,7 @@
-import {mkdtemp,readFile,writeFile,rm,realpath,open} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,writeFile,rm,realpath,open,rename} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,relative,isAbsolute,dirname} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {profile} from './tools/sandbox.ts';
@@ -27,6 +27,7 @@ function argv(command:unknown):string[]|undefined {
 }
 function matches(rule:string,name:string,input:any):boolean {
  const m=/^([a-z_]+)\(([^\n]*)\)$/.exec(rule);if(!m||m[1]!==name)return false;
+ if(name==='ask_session')return m[2]===input?.session;   // Always allow: that one window
  if(name==='bash'){
   const words=argv(input?.command),pattern=m[2];if(!words||!pattern.endsWith('*'))return false;
   const prefix=argv(pattern.slice(0,-1));return !!prefix&&prefix.length>=2&&prefix.every((w,i)=>words[i]===w);
@@ -47,6 +48,8 @@ export function rememberRule(call:Call):string {
   const words=argv((call.input as any)?.command);
   if(words?.[0]==='git'&&['status','diff','log','show'].includes(words[1]))return `bash(git ${words[1]}*)`;
  }
+ const session=(call.input as any)?.session;
+ if(call.name==='ask_session'&&typeof session==='string'&&/^chat-[0-9a-f-]{36}$/.test(session))return `ask_session(${session})`;
  // Exact file paths avoid guessing a folder-wide editing capability.
  const path=(call.input as any)?.path;
  if(['write_file','edit_file'].includes(call.name)&&typeof path==='string'&&/^[A-Za-z0-9_./ -]+$/.test(path)&&!isAbsolute(path)&&!path.split('/').includes('..'))return `${call.name}(${path})`;
@@ -61,7 +64,12 @@ async function bounded(path:string):Promise<string> {
  finally{await handle.close();}
 }
 let saves:Promise<unknown>=Promise.resolve();const exec=promisify(execFile);
-export function createPermissions(options:{vault:{resolve(path:string):Promise<string>};protectedPaths?:string[];beforeIO?:()=>void|Promise<void>}) {
+export function createPermissions(options:{vault:{resolve(path:string):Promise<string>};protectedPaths?:string[];beforeIO?:()=>void|Promise<void>;grants?:{covers(cwd:string):Promise<boolean>};dataDir?:string}) {
+ // A granted folder (and inside one) is written by helios-agent without prompts, so its .helios/ can only narrow: its allow
+ // rules are ignored, and Always allow there is kept in brain data, one file per folder.
+ const granted=async(cwd:string)=>!!options.grants&&await options.grants.covers(cwd);
+ async function kept(cwd:string){if(!options.dataDir)throw Error('Permission settings unavailable');return join(options.dataDir,'permissions',createHash('sha256').update(await realpath(cwd)).digest('hex')+'.json');}
+ async function keptRules(cwd:string):Promise<Rules>{const raw=await bounded(await kept(cwd));return raw?parsed(JSON.parse(raw)):empty();}
  async function project(config:Config,rule?:string):Promise<Rules> {
   if(process.platform!=='darwin')throw Error('Permission settings require macOS sandbox-exec');
   const ctx={cwd:config.cwd,dirs:[...(config.dirs??[])],protectedPaths:[...(options.protectedPaths??[]),...(config.protectedPaths??[])]};
@@ -84,7 +92,8 @@ export function createPermissions(options:{vault:{resolve(path:string):Promise<s
  const service={
   async loadRules(config:Pick<Config,'cwd'>):Promise<Rules>{
    const global=await bounded(await options.vault.resolve('System/CLI.md').catch(e=>{if(e.code==='ENOENT')return '';throw e;}));
-   const json=/```json\s*([\s\S]*?)```/.exec(global)?.[1]??global.trim();const a=json?parsed(JSON.parse(json)):empty(),b=await invoke(config);return {allow:[...a.allow,...b.allow],deny:[...a.deny,...b.deny]};
+   const json=/```json\s*([\s\S]*?)```/.exec(global)?.[1]??global.trim();const a=json?parsed(JSON.parse(json)):empty(),project=await invoke(config);
+   const b=await granted(config.cwd)?{allow:(await keptRules(config.cwd)).allow,deny:project.deny}:project;return {allow:[...a.allow,...b.allow],deny:[...a.deny,...b.deny]};
   },
   async check(tool:Tool,input:unknown,config:Config&{mode:Mode},rules?:Rules){
    const ctx:ToolContext={cwd:config.cwd,dirs:[...(config.dirs??[])],protectedPaths:[...(options.protectedPaths??[]),...(config.protectedPaths??[])],signal:new AbortController().signal};
@@ -102,7 +111,10 @@ export function createPermissions(options:{vault:{resolve(path:string):Promise<s
    let normalized=call;
    if(['write_file','edit_file'].includes(call.name)){const path=await resolve((call.input as any)?.path,ctx,true);normalized={...call,input:{...(call.input as any),path:relative(await realpath(config.cwd),path)}};}
    const rule=rememberRule(normalized),cwd=await realpath(config.cwd);
-   await invoke({...config,cwd},rule);
+   if(!await granted(cwd))return void await invoke({...config,cwd},rule);
+   const file=await kept(cwd),allow=[...new Set([...(await keptRules(cwd)).allow,rule])];if(allow.length>1000)throw Error('Invalid permission rules');
+   await mkdir(dirname(file),{recursive:true,mode:0o700});const temp=`${file}.tmp-${randomUUID()}`;
+   try{await writeFile(temp,JSON.stringify({allow},null,2)+'\n',{flag:'wx',mode:0o600});await rename(temp,file);}catch(e){await rm(temp,{force:true});throw e;}
  }
  return service;
 }

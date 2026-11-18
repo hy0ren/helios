@@ -20,14 +20,27 @@
       H.trashChat(button.dataset.chatTrash).finally(() => { button.disabled = false; });
     });
   });
-  H.on('data', ({ type }) => {
-    if (type !== 'chats' || !H.live) return;
-    const sec = H.sections.find(s => s.id === 'chats'), list = H.data.list('chats').slice().sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-    sec.tree = [{ group: true, label: 'Recent', items: list.map(c => ({ id: c.id, label: c.title || 'Untitled chat', icon: 'message', kind: 'note' })) }];
+  /* project sessions (harness notes in the same store) list under Projects, never as chats */
+  H.chatsTree = () => {
+    const sec = H.sections.find(s => s.id === 'chats'), projects = H.workspace && H.workspace.projects ? H.workspace.projects() : [], pids = new Set(projects.map(p => p.id));
+    const state = {}, BADGE = { run: { text: 'Working', tone: 'run' }, you: { text: 'Needs you', tone: 'need' } };
+    if (H.workspace) H.workspace.windows().forEach(w => { if (w.leaf.kind !== 'sub') state[w.leaf.id] = BADGE[w.pane.state()]; });
+    const list = H.data.list('chats').filter(c => !pids.has(c.id) && c.type !== 'harness').sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    sec.tree = [{ group: true, label: 'Recent', items: list.map(c => ({ id: c.id, label: c.title || 'Untitled chat', icon: 'message', kind: 'note', badge: state[c.id] })) }];
+    /* one folder row per working folder, newest first, like Claude Code; a folder only folds, its badge shows when folded */
+    const dirs = new Map();
+    projects.forEach(p => { if (!dirs.has(p.cwd)) dirs.set(p.cwd, []); dirs.get(p.cwd).push({ id: p.id, label: p.title, icon: 'terminal', kind: 'note', badge: state[p.id] }); });
+    const tail = (d, n) => String(d).split('/').filter(Boolean).slice(-n).join('/') || String(d);
+    const name = d => { let n = 1; while (n < String(d).split('/').length && [...dirs.keys()].some(o => o !== d && tail(o, n) === tail(d, n))) n++; return tail(d, n); };
+    const folders = [...dirs].map(([d, items]) => ({ group: true, key: 'folder:' + d, label: name(d), icon: 'folder', tip: d,
+      badge: items.find(i => i.badge === BADGE.you)?.badge || items.find(i => i.badge)?.badge, items: items.concat({ add: 'ws-project:' + d, label: 'New session' }) }));
+    if (H.workspace && H.workspace.newProject) sec.tree.unshift({ group: true, label: 'Projects', items: folders.concat({ add: 'ws-project', label: 'New project' }) });
+    if (H.workspace) sec.tree.unshift({ add: 'ws-chat', label: 'New chat' });
     sec.def = list.length ? list[0].id : 'start';
-    if (H.buildTree && H.current.section) H.buildTree(false);
-    if (H.current.section === 'chats' && H.current.page !== 'start' && !list.some(c => c.id === H.current.page)) H.navigate('chats', sec.def);
-  });
+    if (H.buildTree && H.current.section) H.buildTree(false, false);
+    if (!H.workspace && H.current.section === 'chats' && H.current.page !== 'start' && !list.some(c => c.id === H.current.page)) H.navigate('chats', sec.def);
+  };
+  H.on('data', ({ type }) => { if (type === 'chats' && H.live) H.chatsTree(); });
   H.addViews('chats', { start: { live: true, render: () => H.h.pageHead('Chats', 'Everything you talk about with Helios, in one place.') +
     H.h.empty('No chats yet. Start one in the Helios panel and it shows up here.', H.h.button('New chat', { variant: 'primary', attrs: 'data-start-chat' })),
     mount(el) { el.addEventListener('click', e => { if (e.target.closest('[data-start-chat]')) H.panel.ask('', { title: 'New chat' }); }); } } });

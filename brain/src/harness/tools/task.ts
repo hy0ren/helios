@@ -1,14 +1,31 @@
 import type { Tool } from './types.ts';
-import type { Backend, HarnessConfig, HarnessContext } from '../session.ts';
+import type { Backend, HarnessConfig, HarnessContext, HistoryMessage, Subs } from '../session.ts';
 import type { Teams } from '../teams.ts';
 
 // Subagents: a child turn in the parent's folder, under the parent's rules. Tools and mode only narrow, sensitivity
 // only rises (and rises the parent too: the child's answer lands in the parent's context). Permission prompts go to
 // the parent, so Daniel answers them where he is. Up to 4 children at once per session and level, two levels deep.
+// Daniel can talk to a subagent (Nov 17): its conversation is kept, by role, with its top session, and saved with that
+// session's records so it survives a restart (Nov 18). A message queued to it is delivered or reported undelivered, never dropped.
 const MODES = ['plan', 'default', 'acceptEdits'];   // strictest first
 const CHOICES = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder'];
 const LEVELS = ['cloud', 'summary', 'local'];
 const MAX_DEPTH = 2, PARALLEL = 4;
+const PARENT_ONLY = ['list_sessions', 'ask_session', 'open_session', 'wait_session', 'read_session', 'stop_session'];   // windows reach windows; a subagent never does
+export const GONE = "That subagent isn't running any more.";
+type Queued = { text: string; report: (why: 'stopped' | 'error') => void };
+interface Conv { role: string; backend: HarnessConfig['backend']; mode: HarnessConfig['mode']; allowed: string[]; depth: number; level: string; history: HistoryMessage[]; busy: boolean; inbox: Queued[] }
+const SAVED = ['role', 'backend', 'mode', 'allowed', 'depth', 'level', 'history'];
+// A saved conversation as it was written, or nothing: never wider than saved, and never a window tool.
+function restored(c: any): Conv | undefined {
+  if (!c || typeof c !== 'object' || Array.isArray(c) || Object.keys(c).some(k => !SAVED.includes(k))) return;
+  if (typeof c.role !== 'string' || !c.role.trim() || c.role.length > 200 || !CHOICES.includes(c.backend) || !MODES.includes(c.mode) || !LEVELS.includes(c.level) || (c.depth !== 1 && c.depth !== MAX_DEPTH)) return;
+  if (!Array.isArray(c.allowed) || c.allowed.length > 64 || c.allowed.some((n: unknown) => typeof n !== 'string')) return;
+  if (!Array.isArray(c.history) || c.history.some((h: any) => !h || (h.role !== 'user' && h.role !== 'assistant') || typeof h.text !== 'string')) return;
+  return { role: c.role, backend: c.backend, mode: c.mode, allowed: c.allowed.filter((n: string) => !PARENT_ONLY.includes(n)), depth: c.depth, level: c.level,
+    history: c.history.map((h: HistoryMessage) => ({ role: h.role, text: h.text })), busy: false, inbox: [] };
+}
+const guard = (level: string, backend: string) => { if (level === 'local' && (backend === 'Claude' || backend === 'Codex')) throw new Error('This session has read local data, so its subagents stay on local models'); };
 export type TaskContext = HarnessContext & { depth?: number; allowed?: readonly string[] };
 interface Input { role: string; prompt: string; model?: string; tools?: string[]; mode?: string }
 
@@ -35,45 +52,92 @@ export function createTaskTool(o: {
   runTool: (name: string, input: unknown, ctx: HarnessContext) => Promise<unknown>;
   tools: () => Tool[];
   teams?: Pick<Teams, 'get'>;
-}): Tool {
+}): Tool & { subs: Subs } {
   const names = () => o.tools().map(t => t.name);
   const strictest = (...modes: (string | undefined)[]) => MODES[Math.min(...modes.filter((m): m is string => !!m).map(m => MODES.indexOf(m)))] as HarnessConfig['mode'];
 
-  // One child turn. Returns its answer, the files it wrote and any model fallback it hit.
-  async function child(parent: TaskContext, spec: { role: string; prompt: string; model?: string; tools?: string[]; mode?: string }) {
+  const convs = new Map<string, Map<string, Conv>>();   // top session id → role → conversation
+
+  function open(parent: TaskContext, spec: { role: string; model?: string; tools?: string[]; mode?: string }): Conv {
     const depth = (parent.depth ?? 0) + 1;
     if (depth > MAX_DEPTH) throw new Error("Subagents can't go deeper than two levels");
-    const level = parent.getSensitivity(), backend = spec.model ?? parent.session.backend;
-    if (level === 'local' && (backend === 'Claude' || backend === 'Codex')) throw new Error('This session has read local data, so its subagents stay on local models');
-    const mine = parent.allowed ?? names(), allowed = (spec.tools ?? mine).filter(n => mine.includes(n));
-    const config: HarnessConfig = { ...parent.session, backend: backend as HarnessConfig['backend'], mode: strictest(parent.session.mode, spec.mode), sensitivity: level };
-    // Four slots per level: a child waiting on its own grandchild never holds the slot that grandchild needs.
-    const release = await slot(`${parent.session.id}:${depth}`);
-    try {
-      let childLevel = level, text = '';
-      const touched = new Set<string>(), notes: string[] = [];
-      const ctx: TaskContext = { ...parent, depth, allowed, session: config, history: [],
-        getSensitivity: () => childLevel as HarnessConfig['sensitivity'],
-        updateSensitivity: async l => { if (LEVELS.indexOf(l) > LEVELS.indexOf(childLevel)) childLevel = l; await parent.updateSensitivity(l); },
-        emit: e => parent.emit({ ...e, sub: spec.role } as never),
-        runTool: async (name, args) => {
-          if (!allowed.includes(name)) return { ok: false, output: `${name} is not available to this subagent` };
-          const r = await o.runTool(name, args, ctx) as { ok?: boolean };
-          const path = (args as { path?: unknown })?.path;
-          if (r?.ok && o.tools().find(t => t.name === name)?.risk === 'write' && typeof path === 'string') touched.add(path);
-          return r;
-        } };
-      const b = await o.backendFactory()(config);
-      try {
-        for await (const e of b.turn([], spec.prompt, ctx)) {
-          if (e.t === 'text') text += e.v;
-          else if (e.t === 'error') throw new Error(e.message);
-          else if (e.t === 'backend' && /isn't loaded|limit/.test(e.reason)) notes.push(e.reason);
-        }
-      } finally { await b.close(); }
-      return { text: text.trim() || '(no answer)', touched: [...touched], notes };
-    } finally { release(); }
+    const level = parent.getSensitivity(), backend = (spec.model ?? parent.session.backend) as HarnessConfig['backend'];
+    guard(level, backend);
+    const mine = parent.allowed ?? names().filter(n => !PARENT_ONLY.includes(n));
+    const conv: Conv = { role: spec.role, backend, mode: strictest(parent.session.mode, spec.mode), allowed: (spec.tools ?? mine).filter(n => mine.includes(n)),
+      depth, level, history: [], busy: false, inbox: [] };
+    (convs.get(parent.session.id) ?? convs.set(parent.session.id, new Map()).get(parent.session.id)!).set(spec.role, conv);
+    return conv;
   }
+
+  // One answer, then one more per message Daniel queued meanwhile. Returns its answers, the files it wrote and any model fallback it hit.
+  // Each call has its own inbox: a call still unwinding after Stop never reports or clears messages meant for a newer one.
+  async function talk(parent: TaskContext, conv: Conv, prompt: string) {
+    const inbox: Queued[] = []; conv.inbox = inbox; conv.busy = true;
+    // Four slots per level: a child waiting on its own grandchild never holds the slot that grandchild needs.
+    const release = await slot(`${parent.session.id}:${conv.depth}`);
+    try {
+      const answers: string[] = [], touched = new Set<string>(), notes: string[] = [];
+      for (;;) {
+        // Each answer starts at the higher of its own level and the parent's now; mode and folders are the parent's, only narrowed.
+        const level = LEVELS[Math.max(LEVELS.indexOf(conv.level), LEVELS.indexOf(parent.getSensitivity()))];
+        guard(level, conv.backend); conv.level = level;
+        const config: HarnessConfig = { ...parent.session, backend: conv.backend, mode: strictest(parent.session.mode, conv.mode), sensitivity: level as HarnessConfig['sensitivity'] };
+        const ctx: TaskContext = { ...parent, depth: conv.depth, allowed: conv.allowed, session: config, history: [...conv.history],
+          getSensitivity: () => conv.level as HarnessConfig['sensitivity'],
+          updateSensitivity: async l => { if (LEVELS.indexOf(l) > LEVELS.indexOf(conv.level)) conv.level = l; await parent.updateSensitivity(l); },
+          emit: e => parent.emit({ ...e, sub: (e as { sub?: string }).sub ?? conv.role } as never),
+          waitPermission: call => parent.waitPermission({ ...call, sub: call.sub ?? conv.role }),
+          runTool: async (name, args) => {
+            if (!conv.allowed.includes(name)) return { ok: false, output: `${name} is not available to this subagent` };
+            const r = await o.runTool(name, args, ctx) as { ok?: boolean };
+            const path = (args as { path?: unknown })?.path;
+            if (r?.ok && o.tools().find(t => t.name === name)?.risk === 'write' && typeof path === 'string') touched.add(path);
+            return r;
+          } };
+        let answer = '';
+        const b = await o.backendFactory()(config);
+        try {
+          for await (const e of b.turn([], prompt, ctx)) {
+            if (e.t === 'text') { answer += e.v; await ctx.emit(e); }
+            else if (e.t === 'error') throw new Error(e.message);
+            else if (e.t === 'backend' && /isn't loaded|limit/.test(e.reason)) notes.push(e.reason);
+          }
+        } finally { await b.close(); }
+        answers.push(answer.trim() || '(no answer)');
+        conv.history.push({ role: 'user', text: prompt }, { role: 'assistant', text: answers.at(-1)! });
+        // No await between this check and busy=false (finally): a message that arrives as the answer ends is read once, here or as a follow-up.
+        if (!inbox.length || parent.signal.aborted) return { text: answers.join('\n\n'), touched: [...touched], notes };
+        prompt = inbox.shift()!.text;
+        await ctx.emit({ t: 'user', v: prompt } as never);
+      }
+    } finally {
+      // Whatever it didn't read is reported, once each, in the same step that stops new messages queueing here.
+      if (conv.inbox === inbox) conv.busy = false;
+      for (const q of inbox.splice(0)) q.report(parent.signal.aborted ? 'stopped' : 'error');
+      release();
+    }
+  }
+  const child = (parent: TaskContext, spec: { role: string; prompt: string; model?: string; tools?: string[]; mode?: string }) => talk(parent, open(parent, spec), spec.prompt);
+
+  const subs: Subs = {
+    roles: id => [...(convs.get(id)?.keys() ?? [])],
+    tell(id, role, text, canQueue, report) {
+      const conv = convs.get(id)?.get(role);
+      if (!conv) return undefined;
+      if (!conv.busy || !canQueue) return 'idle';
+      conv.inbox.push({ text, report }); return 'queued';
+    },
+    saved: id => [...(convs.get(id)?.values() ?? [])].map(({ busy: _b, inbox: _i, ...c }) => c),
+    restore(id, list) {
+      for (const c of list.map(restored)) if (c) (convs.get(id) ?? convs.set(id, new Map()).get(id)!).set(c.role, c);
+    },
+    async followUp(ctx, role, text) {
+      const conv = convs.get(ctx.session.id)?.get(role);
+      if (!conv) throw new Error(GONE);
+      await talk(ctx, conv, text);
+    },
+  };
 
   return {
     name: 'task', risk: 'read',
@@ -103,5 +167,6 @@ export function createTaskTool(o: {
         return { ok: true, output, touched: r.touched };
       } catch (e) { return { ok: false, output: (e as Error).message }; }
     },
+    subs,
   };
 }

@@ -40,7 +40,7 @@ import type { Push } from './push.ts';
 import type { Hub } from './hub/sync.ts';
 import type { City } from './city.ts';
 import { SCOPES, type IngestAuth } from './ingest-auth.ts';
-import { createAgentApi } from './agent-api.ts';
+import { createAgentApi, type WindowTokens } from './agent-api.ts';
 
 // A connector's own OAuth sign-in (Strava, Etsy): connect gives the provider URL; its callback carries a one-time state.
 interface OAuthFlow { connect(): Promise<string>; callback(params: URLSearchParams): Promise<void> }
@@ -70,7 +70,7 @@ export interface Deps {
   realEstate?: { view(): Promise<object> };
   marketMood?: { sentiment(): Promise<object>; heatmap(): Promise<object> };
   markets?: { view(): object; refresh(): Promise<void>; setKeys(keys: { fred?: unknown; eia?: unknown }): Promise<void> };
-  weather?: { view(at?: { lat: unknown; lon: unknown }): Promise<object>; cities(at?: { lat: unknown; lon: unknown }): Promise<object>; setup(input: { city?: unknown }): Promise<object> };
+  weather?: { view(at?: { lat: unknown; lon: unknown }): Promise<object>; cities(at?: { lat: unknown; lon: unknown }): Promise<object>; setup(input: { city?: unknown }): Promise<object>; setCities(input: { cities?: unknown; reset?: unknown }): Promise<object> };
   wellness?: { view(): Promise<object>; check(body: unknown): Promise<object | 'invalid'>; mood(body: unknown): Promise<object | 'invalid'> };
   strava?: OAuthFlow; etsy?: OAuthFlow;
   projects?: { create(body: unknown): Promise<{ project: object } | { error: string; status: number }>; patch(id: string, body: unknown): Promise<object | null | 'invalid' | 'taken' | 'stale-step'>; trash(id: string): Promise<string[] | null> };
@@ -82,6 +82,7 @@ export interface Deps {
   agents?: Agents;
   city?: City;
   runner?: Runner;
+  windows?: WindowTokens;
   approvals?: Approvals;
   push?: Push;
   hub?: { sync: Hub; importAll(): Promise<object>; refresh(): Promise<void> };
@@ -96,6 +97,7 @@ const TYPES: Record<string, string> = {
   '.webmanifest': 'application/manifest+json',
 };
 
+const CHAT_ID = /^chat-[0-9a-f-]{36}$/;
 // Only Daniel's own fields, strictly shaped (R2). Returns null when anything else is present or malformed.
 const str = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
 // A real calendar day (round-trips, so no 2026-02-31), not in the future.
@@ -632,6 +634,26 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? json(res, 404, { error: 'Note not found' }) : json(res, 400, { error: 'Invalid note' }); }
       return voiceEvents(res, signal => deps.voice!.read(note.body, signal));
     }
+    if (path === '/api/chat/stop') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.chat) return json(res, 503, { error: 'Chat unavailable' });
+      const chatId = (await body(req, 1024) as any)?.chatId;
+      if (typeof chatId !== 'string' || !CHAT_ID.test(chatId)) return json(res, 400, { error: 'Invalid chat' });
+      return json(res, 200, { stopped: deps.chat.stop(chatId) });
+    }
+    // Many replies over one stream (?c=<chatId>:<seq>,…): a browser holds at most six connections to the brain.
+    if (path === '/api/chat/events') {
+      if (!deps.chat) return json(res, 503, { error: 'Chat unavailable' });
+      const want = (new URL(req.url!, 'http://x').searchParams.get('c') ?? '').split(',').map(c => c.split(':'));
+      if (want.length > 64 || want.some(([id, after, x]) => !CHAT_ID.test(id) || !/^\d{1,6}$/.test(after ?? '') || x !== undefined)) return json(res, 400, { error: 'Invalid chat cursor' });
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      const send = (event: string, data: unknown) => { if (!res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+      const offs = want.map(([chatId, after]) => deps.chat!.follow(chatId, Number(after), (e, seq) => send(e.event, { id: chatId, seq, data: e.data })) ?? send('gone', { id: chatId }));
+      res.write(': ok\n\n');
+      const hb = setInterval(() => res.write(': hb\n\n'), deps.heartbeatMs ?? 15_000);
+      res.once('close', () => { clearInterval(hb); offs.forEach(off => off?.()); });
+      return;
+    }
     if (path === '/api/chat') {
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.chat) return json(res, 503, { error: 'Chat unavailable' });
@@ -645,11 +667,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         }
         input = validateChatRequest(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch { return json(res, 400, { error: 'Invalid chat request' }); }
-      const controller = new AbortController(); const abort = () => controller.abort();
+      // Once the turn is saved (meta) the reply is the brain's: a client going away no longer stops it, /api/chat/stop does.
+      const controller = new AbortController(); let saved = false; const abort = () => { if (!saved) controller.abort(); };
       res.on('close', abort);
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       try {
         for await (const event of deps.chat.stream(input, controller.signal)) {
+          if (event.event === 'meta') saved = true;
           if (!res.destroyed) res.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);
         }
       } catch { if (!res.destroyed) res.write('event: error\ndata: {"message":"Chat unavailable","retryLocal":false}\n\n'); }
@@ -691,8 +715,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (await deps.models.choose(await body(req, 8 * 1024) as never) === 'invalid') return json(res, 400, { error: 'Invalid model choice' });
       return json(res, 200, await view());
     }
-    if (path === '/api/weather' || path === '/api/weather/cities' || path === '/api/weather/setup') {
+    if (path === '/api/weather' || path === '/api/weather/cities' || path === '/api/weather/setup' || path === '/api/weather/list') {
       if (!deps.weather) return json(res, 503, { error: 'Weather unavailable' });
+      if (path === '/api/weather/list') {
+        if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+        const input = await body(req, 8 * 1024) as { cities?: unknown; reset?: unknown } | null;
+        return json(res, 200, await deps.weather.setCities(input ?? {}).catch(e => { throw new HttpError(400, /OpenWeather|cities|City names|\.env|Send a list/.test(e.message) ? e.message : 'Could not save cities'); }));
+      }
       if (path !== '/api/weather/setup') {
         if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
         const params = new URL(req.url!, 'http://x').searchParams, at = params.has('lat') || params.has('lon') ? { lat: params.get('lat'), lon: params.get('lon') } : undefined;
@@ -825,11 +854,15 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       // Agents (helios-mcp as helios-agent) authenticate with their job token only: no cookie, no Origin, never the socket.
       if (path.startsWith('/api/agent/')) {
         if (local) return json(res, 404, { error: 'Not found' });
-        const job = deps.runner && /^Job ([0-9a-zA-Z-]{1,200})$/.exec(String(req.headers.authorization ?? ''))?.[1];
-        const ctx = job ? deps.runner!.byToken(job) : undefined;
-        if (!ctx || !agentApi) return json(res, 401, { error: 'A running job token is required' });
+        const job = /^Job ([0-9a-zA-Z-]{1,200})$/.exec(String(req.headers.authorization ?? ''))?.[1];
+        const ctx = job ? deps.runner?.byToken(job) : undefined;
+        // A window token (a Hermes turn in a project window) runs the six window tools as that window, nothing else (agent-api.ts).
+        const turn = job && !ctx ? deps.windows?.byToken(job) : undefined;
+        if (!(ctx && agentApi) && !turn) return json(res, 401, { error: 'A running job token is required' });
         if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-        const result = await agentApi.handle(path.slice('/api/agent/'.length), await body(req, 256 * 1024), ctx);
+        const tool = path.slice('/api/agent/'.length), input = await body(req, 256 * 1024);
+        if (turn) { const r = await deps.windows!.handle(turn, tool, input); return r ? json(res, 200, r) : json(res, 403, { error: 'A window token opens only the window tools' }); }
+        const result = await agentApi!.handle(tool, input, ctx!);
         return result ? json(res, 200, result) : json(res, 404, { error: 'Unknown tool' });
       }
       // Devices that push data (the phone's Health Auto Export) carry an ingest token: it opens POST /api/ingest/<scope>

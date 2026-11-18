@@ -9,6 +9,7 @@ import type { Tool } from '../tools/index.ts';
 import type { Backend, HarnessConfig, HarnessContext, HarnessEvent } from '../session.ts';
 import { localHistory, localTurn, type LocalMessage } from './local.ts';
 import { cloudTurn, CapHit, SensitivityRaised, type Provider } from './cloud.ts';
+import { isExternal } from './external.ts';
 
 export interface BackendOptions {
   models: { url(role: 'general' | 'coder'): string | null; choices?(): Promise<ModelChoices> };
@@ -20,6 +21,7 @@ export interface BackendOptions {
   context?: (config: Readonly<HarnessConfig>, ctx: HarnessContext, text: string) => Promise<string>;
   teams?: Pick<Teams, 'get'>;
   skills?: Pick<Skills, 'list'>;
+  external?: (config: Readonly<HarnessConfig>) => Backend;   // Cursor, OpenCode, Hermes, Antigravity (external.ts)
 }
 const LOCAL = { reason: 'stays on the Studio' };
 const CONTINUE = 'Continue this turn from the tool results above; don’t redo steps that already ran.';
@@ -48,6 +50,7 @@ export function createBackendFactory(o: BackendOptions) {
     codex: o.codex ?? runCodex,
   };
   return (config: Readonly<HarnessConfig>): Backend => {
+    if (isExternal(config.backend)) { if (!o.external) throw new Error('Harness backend unavailable'); return o.external(config); }
     const controller = new AbortController();
     return {
       async *turn(_history, text, ctx): AsyncIterable<HarnessEvent> {

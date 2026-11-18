@@ -1,5 +1,5 @@
 import { WALLED } from './agents.ts';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { resolve as resolvePath } from 'node:path';
 import type { Vault } from './vault.ts';
 import type { EventLog, Action } from './log.ts';
@@ -8,6 +8,7 @@ import type { Approvals } from './approvals.ts';
 import type { AgentDef, AgentTool } from './agents.ts';
 import { validEvent } from './calendar.ts';
 import { MailError, outgoing } from './connectors/gmail.ts';
+import type { HarnessContext } from './harness/session.ts';
 
 export interface JobContext { jobId: string; agent: AgentDef; target: AgentTool }
 export const AGENT_TOOLS = ['approve', 'vault_read', 'vault_write', 'propose_event', 'draft_email', 'send_email', 'notify', 'ask_daniel', 'delegate'] as const;
@@ -148,3 +149,21 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
   return { handle };
 }
 export type AgentApi = ReturnType<typeof createAgentApi>;
+
+// A Hermes turn in a project window (dispatcher spec, Nov 17): its token, made for that turn and dead when it ends, runs
+// these six tools as that window, through the same harness rules as Helios's own windows. Nothing else: server.ts
+// refuses it on every other agent route. It reaches Hermes only in the turn's environment (backends/external.ts).
+export const WINDOW_TOOLS = ['list_sessions', 'ask_session', 'open_session', 'wait_session', 'read_session', 'stop_session'];
+export function createWindowTokens() {
+  const live = new Map<string, HarnessContext>();
+  return {
+    issue(ctx: HarnessContext) { const token = `win-${randomBytes(32).toString('hex')}`; live.set(token, ctx); return { token, revoke: () => { live.delete(token); } }; },
+    byToken(token: string) { const ctx = live.get(token); return ctx && !ctx.signal.aborted ? ctx : undefined; },
+    async handle(ctx: HarnessContext, tool: string, input: unknown): Promise<Result | null> {
+      if (!WINDOW_TOOLS.includes(tool)) return null;
+      const r = await ctx.runTool(tool, input).catch((e: Error) => ({ ok: false, output: e.message })) as { ok: boolean; output: string };
+      return r.ok ? { status: 'ok', output: r.output } : { status: 'error', reason: r.output };
+    },
+  };
+}
+export type WindowTokens = ReturnType<typeof createWindowTokens>;

@@ -34,12 +34,16 @@ import { createTools } from './harness/tools/index.ts';
 import { createPermissions } from './harness/permissions.ts';
 import { createDispatcher } from './harness/dispatch.ts';
 import { createBackendFactory } from './harness/backends/index.ts';
+import { createExternalBackend, turnDir } from './harness/backends/external.ts';
+import { createGrants } from './harness/grants.ts';
 import { createTaskTool } from './harness/tools/task.ts';
+import { createSessionTools } from './harness/tools/sessions.ts';
+import { createWindowTokens } from './agent-api.ts';
 import { createTeams, type Team } from './harness/teams.ts';
 import { createSkills, skillTool } from './harness/skills.ts';
 import { createMcpTools } from './harness/mcp-client.ts';
 import { proposeTeam, type TeamRun } from './harness/propose.ts';
-import { isAbsolute, relative } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { createContext } from './harness/backends/context.ts';
 import { roots } from './harness/scope.ts';
 import { realProbe } from './health.ts';
@@ -116,15 +120,22 @@ const chat = createChatService({ vault, index, models, caps, dataDir: config.dat
 const protectedPaths = [config.dataDir];
 // "Helios, brief me": today's Herald briefing, read by the local TTS.
 const voice = createVoiceTurn({ speech, chat, briefing: () => vault.read(`Briefings/Daily/${localDay()}.md`).then(n => n.body, () => null) });
-const permissions = createPermissions({ vault, protectedPaths });
+// Cursor, OpenCode, Hermes and Antigravity work as helios-agent in folders Daniel granted (ops/grant-folder.sh).
+const grants = createGrants();
+// A granted folder's own .helios/ only narrows; Always allow there is kept in brain data (permissions.ts).
+const permissions = createPermissions({ vault, protectedPaths, grants, dataDir: config.dataDir });
 // The task tool (subagents) runs child turns through the same dispatcher and backends, so those are bound late.
 const teams = createTeams({ vault, tools: () => tools.map(t => t.name) });
 const task = createTaskTool({ backendFactory: () => backendFactory, runTool: (name, input, ctx) => runTool(name, input, ctx), tools: () => tools, teams });
 const skills = createSkills({ vault });
 // Shared and mutable: the hub's MCP tools join it once their servers start (below).
-const tools = [...createTools({ vault, index, knowledge, protectedPaths }), task, skillTool(skills)];
+// Project windows ask each other (list_sessions, ask_session) through the harness, bound late like the task tool.
+const tools = [...createTools({ vault, index, knowledge, protectedPaths }), task, skillTool(skills), ...createSessionTools({ harness: () => harness })];
 const runTool = createDispatcher({ tools, permissions, protectedPaths });
-const backendFactory = createBackendFactory({ models, caps, tools, internet: realProbe, context: createContext({ vault }), teams, skills });
+// A Hermes window's turn gets a window token for the window tools (dispatcher spec), checked by the agent routes.
+const windows = createWindowTokens();
+const external = createExternalBackend({ grants, dir: turnDir(process.env.HELIOS_JOBS_DIR ?? '/Users/Shared/Helios/Jobs'), windows, url: `http://127.0.0.1:${config.port}` });
+const backendFactory = createBackendFactory({ models, caps, tools, internet: realProbe, context: createContext({ vault }), teams, skills, external });
 await teams.seed();
 // Team proposals: the task's folder decides its sensitivity; past team runs come from the event log.
 // A folder inside the vault has its vault level; any other folder is cloud.
@@ -135,7 +146,7 @@ const propose = async (task: string, cwd: string) => {
   const usable = (await teams.list()).filter((x): x is Team => !('error' in x) && x.name !== 'proposal');
   return proposeTeam(task, { cwd, sensitivity, internet: await realProbe().catch(() => false), caps: { capped: t => caps.capped(t as never) } }, usable, runs);
 };
-const harness = await createHarness({ vault, index, log, dataDir: config.dataDir, runTool, backendFactory, teams, propose,
+const harness = await createHarness({ vault, index, log, dataDir: config.dataDir, runTool, backendFactory, teams, propose, grants, subs: task.subs,
   rememberPermission: (call, c) => permissions.remember({ name: call.name, input: call.input }, { cwd: c.cwd, dirs: c.dirs, mode: c.mode }),
   canonicalizeDirs: async (cwd, dirs) => (await roots({ cwd, dirs, protectedPaths })).filter(d => d !== cwd) });
 const scheduler = new Scheduler(log);
@@ -201,7 +212,7 @@ await seedProfessional(vault);
 const plaid = connectorsEnabled ? createPlaid({ vault, index, log, secrets, cache: connectorCache }) : undefined;
 if (plaid) await connectors.register(plaid.definition);
 const markets = createMarkets({ secrets, cache: connectorCache, envFile: connectorsEnabled ? fileURLToPath(new URL('../../.env', import.meta.url)) : undefined });
-const weather = connectorsEnabled ? createWeather({ secrets, envFile: fileURLToPath(new URL('../../.env', import.meta.url)) }) : undefined;
+const weather = connectorsEnabled ? createWeather({ secrets, envFile: fileURLToPath(new URL('../../.env', import.meta.url)), listFile: join(config.dataDir, 'weather.json') }) : undefined;
 const live = connectorsEnabled ? createLive() : undefined;
 const research = connectorsEnabled ? createResearch({ coin: id => live!.view(id, '90d') }) : undefined;
 const marketMood = connectorsEnabled ? createMarketMood() : undefined;
@@ -305,7 +316,7 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, chat, speech, voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, approvals, push, hub,
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, chat, speech, voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, windows, approvals, push, hub,
   restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }

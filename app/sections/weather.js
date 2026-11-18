@@ -7,6 +7,7 @@
   const h = H.h, esc = h.esc;
   const S = H.state.weather || (H.state.weather = {});
   const REFRESH = 10 * 60_000, TICK = 20_000;
+  const RAD = Math.PI / 180;
 
   /* ---------- sky glyphs, drawn to match the shell's line icons ---------- */
   const CLOUD = `<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 8 3.5 3.5 0 0 0 7 15Z"/>`;
@@ -23,8 +24,9 @@
     fog: `<path d="M4 8h16M6.5 12h11M4 16h16M8 20h8"/>`,
   };
   const KIND = { '01': 'clear', '02': 'partly', '03': 'cloud', '04': 'cloud', '09': 'rain', '10': 'rain', '11': 'storm', '13': 'snow', '50': 'fog' };
+  const skyKind = (icon) => KIND[String(icon).slice(0, 2)] || 'cloud';
   const glyph = (icon) => {
-    const k = KIND[String(icon).slice(0, 2)] || 'cloud', night = String(icon).endsWith('n') && SKY[k + '-night'];
+    const k = skyKind(icon), night = String(icon).endsWith('n') && SKY[k + '-night'];
     return `<svg class="wx-g" viewBox="0 0 24 24" aria-hidden="true">${SKY[night ? k + '-night' : k]}</svg>`;
   };
 
@@ -49,17 +51,92 @@
   const ordered = (list) => [...list].sort((a, b) => b.home - a.home || b.tz - a.tz || a.city.localeCompare(b.city));   /* home, then the day moving west */
   const shortDay = (date) => new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
   const ahead = (c) => c.days.slice(1, 5).map(d => `<span class="wx-mini">${glyph(d.icon)}<span><small>${shortDay(d.date)}</small><b class="num">${d.high}°</b></span></span>`).join('');
-  function board(list, open, head) {
+  function board(list, open, head, more = '') {
     const min = Math.min(...list.map(c => c.low)), max = Math.max(...list.map(c => c.high));
     const rows = list.map(c => `<button type="button" class="wx-row" data-wx-city="${esc(place(c))}" aria-expanded="${place(c) === open}"${h.ai(summary(c), 'metric')}>` +
       `<span class="wx-where"><b>${esc(c.city)}${c.home ? '<small>Home</small>' : ''}</b><span class="num wx-meta">${liveClock(c.tz)}, <span class="wx-desc">${esc(c.desc)}</span></span></span>` +
       glyph(c.icon) + `<b class="num wx-now">${c.temp}°</b>` +
       `<span class="num wx-lo">${c.low}°</span>${track(c.low, c.high, min, max, c.temp)}<span class="num wx-hi">${c.high}°</span>` +
       `<span class="wx-ahead">${ahead(c)}</span></button>${place(c) === open ? forecast(c, 'wx-open') : ''}`).join('');
-    return h.panel('Cities', `Next 24 hours, ${min}° to ${max}°`, `<div class="wx-rows">${rows}</div>`, { status: 'none', cls: 'wx-board', head });
+    return h.panel('Cities', `Next 24 hours, ${min}° to ${max}°${more}`, `<div class="wx-rows">${rows}</div>`, { status: 'none', cls: 'wx-board', head });
   }
 
   /* ---------- one city's forecast: the lead display and a board row's opened detail share it ---------- */
+  function skyPositions(lat, lon, time) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+    const { sin, cos, atan2, hypot } = Math;
+    const days = (time - Date.UTC(2000, 0, 1, 12)) / 864e5;
+    const tilt = (23.439 - .00000036 * days) * RAD;
+    const latitude = lat * RAD, sidereal = (280.46061837 + 360.98564736629 * days + lon) * RAD;
+
+    function horizontal(longitude, latitudeEcliptic, parallax) {
+      const x = cos(longitude) * cos(latitudeEcliptic);
+      const y = sin(longitude) * cos(latitudeEcliptic);
+      const z = sin(latitudeEcliptic);
+      const equatorY = y * cos(tilt) - z * sin(tilt);
+      const equatorZ = y * sin(tilt) + z * cos(tilt);
+      const meridian = x * cos(sidereal) + equatorY * sin(sidereal);
+      const east = equatorY * cos(sidereal) - x * sin(sidereal);
+      const north = equatorZ * cos(latitude) - meridian * sin(latitude);
+      const up = meridian * cos(latitude) + equatorZ * sin(latitude) - parallax;
+      return { azimuth: (atan2(east, north) / RAD + 360) % 360, altitude: atan2(up, hypot(north, east)) / RAD };
+    }
+
+    // USNO approximate solar coordinates (aa.usno.navy.mil/faq/sun_approx).
+    const solarAnomaly = (357.529 + .98560028 * days) * RAD;
+    const meanSun = (280.459 + .98564736 * days) * RAD;
+    const sun = horizontal(meanSun + (1.915 * sin(solarAnomaly) + .020 * sin(2 * solarAnomaly)) * RAD, 0, 0);
+
+    // Schlyter's lunar orbit and largest perturbations (stjarnhimlen.se/comp/ppcomp.html).
+    const lunarDays = days + 1.5; // Elements use 1999 Dec 31 at 00:00 UTC.
+    const node = (125.1228 - .0529538083 * lunarDays) * RAD;
+    const periapsis = (318.0634 + .1643573223 * lunarDays) * RAD;
+    const anomaly = (115.3654 + 13.0649929509 * lunarDays) * RAD;
+    const eccentricity = .0549, inclination = 5.1454 * RAD;
+    const eccentricAnomaly = anomaly + eccentricity * sin(anomaly) * (1 + eccentricity * cos(anomaly));
+    const orbitalX = cos(eccentricAnomaly) - eccentricity;
+    const orbitalY = Math.sqrt(1 - eccentricity ** 2) * sin(eccentricAnomaly);
+    const orbitalAngle = atan2(orbitalY, orbitalX) + periapsis;
+    const elongation = node + periapsis + anomaly - meanSun, argument = periapsis + anomaly;
+    const evection = anomaly - 2 * elongation;
+    const longitude = node + atan2(sin(orbitalAngle) * cos(inclination), cos(orbitalAngle)) +
+      (-1.274 * sin(evection) + .658 * sin(2 * elongation) - .186 * sin(solarAnomaly)) * RAD;
+    const lunarLatitude = Math.asin(sin(orbitalAngle) * sin(inclination)) - .173 * sin(argument - 2 * elongation) * RAD;
+    const distance = 60.2666 * hypot(orbitalX, orbitalY) - .58 * cos(evection) - .46 * cos(2 * elongation);
+    return { sun, moon: horizontal(longitude, lunarLatitude, 1 / distance) };
+  }
+
+  const SUN_HORIZON = -.833;
+  function discStyle(position, horizon) {
+    if (!position || position.altitude < horizon) return '';
+    // Compass panorama with east at the left, south in the middle, and west at the right.
+    const x = 6 + 88 * position.azimuth / 360, y = 86 - 74 * Math.max(0, position.altitude) / 90;
+    return `--wx-x:${x.toFixed(3)}%;--wx-y:${y.toFixed(3)}%;--wx-disc-visible:visible`;
+  }
+
+  function updateSky(scene, time) {
+    const positions = skyPositions(Number(scene.dataset.wxLat), Number(scene.dataset.wxLon), time);
+    if (!positions) return;
+    scene.dataset.wxLight = positions.sun.altitude >= SUN_HORIZON ? 'day' : 'night';
+    scene.querySelector('.wx-sun').style.cssText = discStyle(positions.sun, SUN_HORIZON);
+    scene.querySelector('.wx-moon').style.cssText = discStyle(positions.moon, -.57);
+  }
+
+  function skyScene(c) {
+    const kind = skyKind(c.icon), positions = skyPositions(c.lat, c.lon, Date.now());
+    const night = positions ? positions.sun.altitude < SUN_HORIZON : String(c.icon).endsWith('n');
+    const clear = kind === 'clear', stars = clear || kind === 'partly';
+    const falling = ['rain', 'storm', 'snow'].includes(kind);
+    const dots = Array.from({ length: falling ? 26 : stars ? 22 : 0 }, (_, i) =>
+      `<i class="wx-particle" style="--x:${(i * 37 + 5) % 99}%;--y:${(i * 23 + 7) % 91}%;--i:${i % 11}"></i>`).join('');
+    const coords = positions ? ` data-wx-lat="${c.lat}" data-wx-lon="${c.lon}"` : '';
+    return `<div class="wx-scene" data-wx-sky="${kind}" data-wx-light="${night ? 'night' : 'day'}"${coords} aria-hidden="true">` +
+      `<i class="wx-disc wx-sun" style="${discStyle(positions?.sun, SUN_HORIZON)}"></i>` +
+      `<i class="wx-disc wx-moon" style="${discStyle(positions?.moon, -.57)}"></i>` +
+      `${clear ? '' : '<i class="wx-clouds"></i>'}` +
+      (stars ? `<div class="wx-stars">${dots}<i class="wx-meteor"></i><i class="wx-meteor wx-meteor-late"></i></div>` : dots) +
+      '</div>';
+  }
   function hours(c) {
     const n = c.hours.length, temps = c.hours.map(x => x.temp), min = Math.min(...temps), span = Math.max(Math.max(...temps) - min, 1);
     const x = (i) => (i + .5) / n * 100, y = (t) => 88 - (t - min) / span * 58;
@@ -79,7 +156,8 @@
   }
   function forecast(c, cls) {
     const facts = [['Humidity', c.humidity + '%'], ['Wind', c.wind + ' mph'], ['Pressure', c.pressure + ' hPa'], ['Visibility', c.visibility === null ? '—' : c.visibility + ' mi'], ['Sunrise', clock(at(c.sunrise, c.tz))], ['Sunset', clock(at(c.sunset, c.tz))]];
-    return `<div class="wx-fore ${cls}"><div>` +
+    const sky = cls === 'wx-lead-body' ? '' : skyScene(c);
+    return `<div class="wx-fore ${cls}">${sky}<div>` +
       `<div class="wx-hero">${glyph(c.icon)}<b class="num">${c.temp}°</b><div><div class="wx-sky">${esc(c.desc)}</div>` +
       `<div class="wx-feels">Feels like <span class="num">${c.feels}°</span>, low <span class="num">${c.low}°</span>, high <span class="num">${c.high}°</span></div></div></div>` +
       `<h4 class="wx-sub">Next 24 hours</h4>${hours(c)}</div>` +
@@ -172,6 +250,47 @@
     });
   }
 
+  /* ---------- the board's cities: remove any, add any OpenWeather knows (checked before saving) ---------- */
+  const named = (q) => String(q).replace(/,/g, ', ');
+  function citiesDialog() {
+    if (settingUp) return;
+    const row = (q) => `<li data-q="${esc(q)}"><span>${esc(named(q))}</span><button type="button" class="btn btn-ghost sm" data-wx-drop aria-label="Remove ${esc(named(q))}">Remove</button></li>`;
+    const save = (d, body) => {
+      const submit = d.querySelector('button[type="submit"]'), err = d.querySelector('.dlg-error');
+      settingUp = true; submit.disabled = true;
+      H.call('POST', '/api/weather/list', body)
+        .then(() => { d.close(); H.toast(body.reset ? 'Restored the default cities' : 'Saved cities'); reloadAll(); })
+        .catch((e) => { err.textContent = e.message; err.hidden = false; })
+        .finally(() => { settingUp = false; submit.disabled = false; });
+    };
+    H.openDialog({
+      title: 'Cities',
+      text: 'Where you are and your home city always show. The board holds up to 40 more.',
+      fields: H.dialogField('Add a city', 'add', 'Berlin, DE', 'City and country work best. Press Enter to add another.') +
+        `<ul class="wx-ed" aria-label="Cities on the board">${((S.data && S.data.list) || []).map(row).join('')}</ul>` +
+        `<button type="button" class="btn btn-ghost sm wx-ed-reset" data-wx-reset>Restore the default cities</button>`,
+      submit: 'Save',
+      init(d) {
+        const add = d.querySelector('[name="add"]'), ul = d.querySelector('.wx-ed');
+        add.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter' || !add.value.trim()) return;
+          e.preventDefault(); ul.insertAdjacentHTML('afterbegin', row(add.value.trim().replace(/\s*,\s*/g, ','))); add.value = '';
+        });
+        d.addEventListener('click', (e) => {
+          const drop = e.target.closest('[data-wx-drop]');
+          if (drop) { const li = drop.closest('li'), next = li.nextElementSibling || li.previousElementSibling; li.remove(); (next ? next.querySelector('button') : add).focus(); }
+          if (e.target.closest('[data-wx-reset]') && !settingUp) save(d, { reset: true });
+        });
+      },
+      onSubmit(form, d) {
+        if (settingUp) return checking;
+        const extra = form.querySelector('[name="add"]').value.trim();
+        save(d, { cities: [...(extra ? [extra] : []), ...[...d.querySelectorAll('.wx-ed li')].map(li => li.dataset.q)] });
+        return checking;
+      },
+    });
+  }
+
   /* ---------- global view: every city on one map, with night where it is night right now ---------- */
   const MODE = 'helios.weather.view';
   const mode = () => { try { return localStorage.getItem(MODE) === 'map' && H.weatherMap ? 'map' : 'list'; } catch { return 'list'; } };
@@ -183,7 +302,6 @@
   /* The night side from the subsolar point (declination by day of year, no equation of time: a few minutes off at most). Along
      each meridian the terminator sits at atan(-cos(hour angle) / tan(declination)); night runs from it to the pole turned away
      from the sun, closed down the 180th meridian so the clip to the outline leaves no sliver. */
-  const RAD = Math.PI / 180;
   function night(M, t = Date.now()) {
     const y = new Date(t).getUTCFullYear(), day = (t - Date.UTC(y, 0, 1)) / 864e5;
     let dec = -23.44 * Math.cos(2 * Math.PI / 365 * (day + 10));
@@ -409,10 +527,11 @@
   /* ---------- page ---------- */
   const same = (a, b) => a.city === b.city && a.country === b.country;
   function cityBoard(cities, first) {
-    const m = mode(), rest = ordered(cities.filter(c => !same(c, first)));
-    if (m === 'list') return rest.length ? board(rest, S.city, seg(m)) : '';
+    const m = mode(), rest = ordered(cities.filter(c => !same(c, first))), d = data();
+    const head = seg(m) + (H.live ? h.button('Edit cities', { attrs: 'data-wx-edit' }) : ''), more = d.pending ? `, ${d.pending} more loading` : '';
+    if (m === 'list') return rest.length ? board(rest, S.city, head, more) : h.panel('Cities', 'None on the board', h.empty('Add cities to compare their weather with yours.', h.button('Edit cities', { attrs: 'data-wx-edit' })), { status: 'off', head });
     const all = mapped(cities), light = all.filter(c => !String(c.icon).endsWith('n')).length;
-    return h.panel('Cities', `${light} of ${all.length} in daylight`, globe(cities), { status: 'none', cls: 'wx-board wx-global', head: seg(m) });
+    return h.panel('Cities', `${light} of ${all.length} in daylight${more}`, globe(cities), { status: 'none', cls: 'wx-board wx-global', head });
   }
   function page() {
     const d = data();
@@ -431,7 +550,7 @@
     live: true,
     render: page,
     mount(el) {
-      let alive = true, unglobe = wireGlobe(el);
+      let alive = true, unglobe = wireGlobe(el), more = 0;
       const paint = () => { if (!alive) return; unglobe(); el.innerHTML = page(); unglobe = wireGlobe(el); };
       const load = async () => {
         const g = gen;
@@ -440,12 +559,15 @@
           const d = await near('/api/weather/cities', fix);
           if (g === gen) { S.fix = fix; S.data = d; S.error = null; }
         } catch (e) { if (g === gen) S.error = e.message; }
+        clearTimeout(more);
+        if (alive && S.data && S.data.pending) more = setTimeout(load, 15_000);   /* cities still loading behind OpenWeather's rate limit */
         paint();
       };
       reloads.add(load);
       if (H.live) load();
       const onClick = (e) => {
         if (e.target.closest('[data-wx-setup]')) return setupDialog();
+        if (e.target.closest('[data-wx-edit]')) return citiesDialog();
         if (e.target.closest('[data-wx-locate]')) return useLocation();
         if (e.target.closest('[data-wx-retry]')) return load();
         const pick = e.target.closest('[data-wx-mode]');
@@ -462,9 +584,13 @@
         row.scrollIntoView({ block: 'nearest' });
       };
       el.addEventListener('click', onClick);
-      const clocks = setInterval(() => el.querySelectorAll('[data-wx-clock]').forEach(n => { n.textContent = clock(nowIn(Number(n.dataset.wxClock))); }), TICK);
+      const clocks = setInterval(() => {
+        el.querySelectorAll('[data-wx-clock]').forEach(n => { n.textContent = clock(nowIn(Number(n.dataset.wxClock))); });
+        const scene = el.querySelector('.wx-scene');
+        if (scene) updateSky(scene, Date.now());
+      }, TICK);
       const refresh = H.live ? setInterval(load, REFRESH) : 0;
-      return () => { alive = false; unglobe(); reloads.delete(load); el.removeEventListener('click', onClick); clearInterval(clocks); clearInterval(refresh); };
+      return () => { alive = false; clearTimeout(more); unglobe(); reloads.delete(load); el.removeEventListener('click', onClick); clearInterval(clocks); clearInterval(refresh); };
     },
   } });
 

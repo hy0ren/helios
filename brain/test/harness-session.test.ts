@@ -57,6 +57,11 @@ test('HTTP routes retain passkey guard; socket SSE disconnect leaves turn and pe
   const created=await post('/api/harness/sessions',{cwd:f.dir,backend:'Auto',mode:'default'});assert.equal(created.status,201);const id=created.body.id;
   await post(`/api/harness/sessions/${id}/messages`,{text:'run'});
   for(let i=0;i<100&&f.harness.get(id).state!=='waiting';i++)await new Promise(r=>setTimeout(r,5));
+  const {turnId}=await f.harness.send(id,'queued');
+  const cancelUrl=`${srv.url}/api/harness/sessions/${id}/cancel-queued/${turnId}`;
+  const origin=new URL(srv.url).origin;
+  assert.equal((await fetch(cancelUrl,{method:'POST',headers:{origin}})).status,401);
+  assert.equal((await fetch(cancelUrl,{method:'POST',headers:{...headers,origin}})).status,200);
   const chunk=await new Promise<string>((resolve,reject)=>{const req=request({socketPath:socket,path:`/api/harness/sessions/${id}/events?after=0`},res=>res.once('data',c=>{resolve(c.toString());res.destroy();}));req.on('error',reject);req.end();});assert.match(chunk,/seq/);
   assert.equal(f.harness.get(id).state,'waiting');assert.equal((await post(`/api/harness/sessions/${id}/permissions/http-p`,{decision:'allow'})).status,200);await idle(f.harness,id);
   assert.ok(f.harness.events(id,0).some(e=>e.t==='text'&&e.v==='finished after disconnect'));
@@ -92,6 +97,137 @@ test('replay contains authoritative user turns and structured tool history; back
   assert.deepEqual(f.harness.events(id).filter(e=>e.t==='user').map(e=>e.v),['one','two']);assert.deepEqual(histories[1].map((m:any)=>m.role),['user','assistant','tool','assistant']);assert.equal(histories[1][0].text,'one');assert.equal(histories[1][2].toolCallId,'call1');assert.ok(f.harness.events(id).some(e=>e.t==='error'&&/cannot emit user/.test(e.message)));
 });
 const barrier=()=>{let resolve!:()=>void;const promise=new Promise<void>(r=>resolve=r);return {promise,resolve};};
+test('cancelling a queued message preserves the active approval and leaves the prompt out of model history', async t => {
+  const seen: { text: string; wire: string; structured: string }[] = [];
+  const f = await fixture(t, () => ({
+    async *turn(history: unknown, text: string, ctx: HarnessContext) {
+      seen.push({ text, wire: JSON.stringify(history), structured: JSON.stringify(ctx.history) });
+      if (text === 'active') await ctx.waitPermission({ id: 'active', name: 'edit_file', input: {}, reason: 'edit' });
+      yield { t: 'text', v: 'answer' };
+    },
+    close() {},
+  }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'default' });
+  const { turnId: active } = await f.harness.send(id, 'active');
+  await until(() => f.harness.get(id).state === 'waiting');
+  const { turnId: discarded } = await f.harness.send(id, 'discard this prompt');
+  const { turnId: next } = await f.harness.send(id, 'next');
+  assert.equal(await f.harness.cancelQueued(id, active), false);
+  const write = f.vault.write.bind(f.vault);
+  try {
+    f.vault.write = async () => { throw Error('test write failure'); };
+    await assert.rejects(f.harness.cancelQueued(id, discarded), /test write failure/);
+  } finally { f.vault.write = write; }
+  assert.equal(await f.harness.cancelQueued(id, discarded), true);
+  assert.equal(await f.harness.cancelQueued(id, discarded), true);
+  assert.equal(f.harness.get(id).pendingPermissionId, 'active');
+  assert.equal(f.harness.get(id).state, 'waiting');
+  await f.harness.permission(id, 'active', 'allow');
+  await idle(f.harness, id);
+  assert.deepEqual(seen.map(turn => turn.text), ['active', 'next']);
+  assert.equal(await f.harness.cancelQueued(id, next), false);
+  assert.doesNotMatch(seen[1].wire, /discard this prompt/);
+  assert.doesNotMatch(seen[1].structured, /discard this prompt/);
+  const events = f.harness.events(id);
+  assert.deepEqual(events.filter(e => e.turnId === discarded).map(e => e.t), ['user', 'queue_cancelled']);
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.deepEqual(recovered.events(id), events);
+  await recovered.send(id, 'after restart');
+  await idle(recovered, id);
+  assert.doesNotMatch(seen.at(-1)!.wire, /discard this prompt/);
+  assert.doesNotMatch(seen.at(-1)!.structured, /discard this prompt/);
+});
+test('edited and reordered queued prompts run in the new order and replay their final text', async t => {
+  const release = barrier(), started = barrier();
+  const seen: { text: string; wire: string[]; structured: string[] }[] = [];
+  const f = await fixture(t, () => ({
+    async *turn(history: import('../src/harness/events.ts').WireEvent[], text: string, ctx: HarnessContext) {
+      seen.push({ text, wire: history.filter(e => e.t === 'user').map(e => e.v), structured: ctx.history.filter(e => e.role === 'user').map(e => e.text) });
+      if (text === 'active') { started.resolve(); await release.promise; }
+      yield { t: 'text', v: 'answer' };
+    },
+    close() { release.resolve(); },
+  }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'default' });
+  const { turnId: active } = await f.harness.send(id, 'active');
+  await started.promise;
+  try {
+    const { turnId: first } = await f.harness.send(id, 'first');
+    const { turnId: second } = await f.harness.send(id, 'old text');
+    const revision = f.harness.events(id).find(e => e.turnId === second && e.t === 'user')!.seq;
+    assert.equal(await f.harness.editQueued(id, active, { text: 'wrong', revision }), false);
+    assert.equal(await f.harness.editQueued(id, second, { text: 'revised', revision }), true);
+    assert.equal(await f.harness.editQueued(id, second, { text: 'stale edit', revision }), false);
+    assert.equal(await f.harness.moveQueued(id, second, active), false);
+    assert.equal(await f.harness.moveQueued(id, second, first), true);
+  } finally { release.resolve(); }
+  await idle(f.harness, id);
+  assert.deepEqual(seen.map(x => x.text), ['active', 'revised', 'first']);
+  assert.deepEqual(seen[2].structured, ['active', 'revised']);
+  assert.deepEqual(seen[2].wire, ['active', 'revised']);
+  const events = f.harness.events(id);
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.deepEqual(recovered.events(id), events);
+  await recovered.send(id, 'after restart');
+  await idle(recovered, id);
+  assert.deepEqual(seen[3].structured, ['active', 'revised', 'first']);
+  assert.deepEqual(seen[3].wire, seen[3].structured);
+  const [note] = await f.vault.list('Chats');
+  assert.doesNotMatch(note.body, /old text/);
+  assert.ok(note.body.indexOf('revised') < note.body.indexOf('first'));
+});
+test('a project fork copies completed conversation through the selected turn and inherits privacy', async t => {
+  const histories: { text: string; history: readonly unknown[] }[] = [];
+  const f = await fixture(t, () => ({
+    async *turn(_events: unknown, text: string, ctx: HarnessContext) {
+      histories.push({ text, history: ctx.history });
+      if (text === 'anchor') {
+        await ctx.updateSensitivity('local');
+        yield { t: 'tool_call', id: 'edit', name: 'edit_file', input: { path: 'private patch' }, risk: 'write' };
+        yield { t: 'tool_result', id: 'edit', ok: true, summary: 'changed', diff: '+private patch' };
+        yield { t: 'text', v: 'private side conversation', sub: 'Worker' };
+      }
+      yield { t: 'text', v: 'reply ' + text };
+    },
+    close() {},
+  }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'plan' });
+  const { turnId } = await f.harness.send(id, 'anchor'); await idle(f.harness, id);
+  await f.harness.send(id, 'later'); await idle(f.harness, id);
+  const source = f.harness.events(id);
+  await assert.rejects(f.harness.fork(id, 'invalid'), /completed turn/i);
+  const { id: fork } = await f.harness.fork(id, turnId);
+  assert.notEqual(fork, id);
+  assert.deepEqual(f.harness.get(fork).forkedFrom, { id, turnId });
+  assert.equal(f.harness.get(fork).mode, 'plan');
+  assert.equal(f.harness.get(fork).sensitivity, 'local');
+  assert.equal(f.harness.get(fork).backend, 'Local coder');
+  assert.deepEqual(f.harness.events(id), source);
+  const copied = f.harness.events(fork);
+  assert.deepEqual(copied.map(e => e.t), ['user', 'text', 'done', 'status']);
+  assert.doesNotMatch(JSON.stringify(copied), /later|private patch|side conversation/);
+  assert.equal(histories.length, 2);
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.deepEqual(recovered.events(fork), copied);
+  assert.deepEqual(recovered.get(fork).forkedFrom, { id, turnId });
+  await assert.rejects(recovered.update(fork, { backend: 'Claude' }), /cannot use cloud/i);
+  await recovered.send(fork, 'continue'); await idle(recovered, fork);
+  assert.deepEqual(histories.at(-1)?.history, [{ role: 'user', text: 'anchor' }, { role: 'assistant', text: 'reply anchor' }]);
+  const { id: cloud } = await recovered.create({ cwd: f.dir, backend: 'Claude', mode: 'default' });
+  const { turnId: cloudTurn } = await recovered.send(cloud, 'ship'); await idle(recovered, cloud);
+  const { id: cloudFork } = await recovered.fork(cloud, cloudTurn);
+  assert.equal(recovered.get(cloudFork).backend, 'Claude');
+  await assert.rejects(recovered.update(cloudFork, { backend: 'Cursor' }), /inherited conversation/i);
+  await recovered.update(cloudFork, { backend: 'Codex' });
+  await recovered.send(cloudFork, 'review'); await idle(recovered, cloudFork);
+  assert.deepEqual(histories.at(-1)?.history, [{ role: 'user', text: 'ship' }, { role: 'assistant', text: 'reply ship' }]);
+});
 async function until(check:()=>boolean){for(let i=0;i<200;i++){if(check())return;await new Promise(r=>setTimeout(r,5));}throw Error('condition timeout');}
 test('always remembers the original pending turn config after settings change',async t=>{
   let captured:any;let original:any;

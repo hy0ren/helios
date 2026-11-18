@@ -10,7 +10,7 @@ import { Index } from '../src/index-db.ts';
 import { createPolicy } from '../src/policy.ts';
 import { startServer } from '../src/server.ts';
 
-test('weather routes: GET reads with optional coordinates, POST saves the home city', async () => {
+test('weather routes: GET reads with optional coordinates, POST saves the home city, POST to list saves the board', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'helios-weather-routes-')), vault = new Vault(join(dir, 'Helios'));
   await vault.ensureLayout(); const log = new EventLog(vault), index = new Index(join(dir, 'index.db')), appDir = join(dir, 'dist');
   await mkdir(appDir); await writeFile(join(appDir, 'index.html'), '<html></html>');
@@ -19,6 +19,7 @@ test('weather routes: GET reads with optional coordinates, POST saves the home c
     view: async (at?: unknown) => { seen.push(at); if (at && (at as { lat: unknown }).lat === 'x') throw new Error('Bad location'); return { city: 'Chicago' }; },
     cities: async () => ({ cities: [] }),
     setup: async (input: { city?: unknown }) => { seen.push(input); return { city: input.city }; },
+    setCities: async (input: { cities?: unknown }) => ({ list: input.cities }),
   };
   const srv = await startServer({ config: { vault: dir, root: join(dir, 'Helios'), port: 0, dataDir: dir, owner: '', hosts: [], socket }, vault, log, index, policy: createPolicy(log), appDir, weather } as never);
   const local = (path: string, method = 'GET', body?: string) => new Promise<{ status: number; body: string }>((ok, bad) => {
@@ -36,5 +37,8 @@ test('weather routes: GET reads with optional coordinates, POST saves the home c
     assert.deepEqual(JSON.parse(saved.body), { city: 'Boston' });
     assert.equal((await local('/api/weather/setup')).status, 405);
     assert.equal((await local('/api/weather', 'POST', '{}')).status, 405);
+    const list = await local('/api/weather/list', 'POST', '{"cities":["Berlin,DE"]}');
+    assert.equal(list.status, 200, list.body); assert.deepEqual(JSON.parse(list.body), { list: ['Berlin,DE'] });
+    assert.equal((await local('/api/weather/list')).status, 405);
   } finally { await srv.close(); await rm(dir, { recursive: true, force: true }); }
 });

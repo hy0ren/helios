@@ -15,6 +15,17 @@ export function createHeliosMcp(env: { HELIOS_JOB_TOKEN?: string; HELIOS_URL?: s
   const tool = (name: string, description: string, inputSchema: Record<string, z.ZodType>) =>
     server.registerTool(name, { description, inputSchema }, async (args: unknown) => call(name, args));
 
+  // A window token (a Hermes turn in a project window, agent-api.ts) opens only the window tools; a job token never does.
+  if (token.startsWith('win-')) {
+    const harnesses = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder', 'Cursor', 'OpenCode', 'Hermes', 'Antigravity'] as const;
+    tool('list_sessions', 'You are a dispatcher: you plan and direct, and other project windows do the work. List the project windows: id, title, folder, model and whether each is busy.', {});
+    tool('open_session', 'Open a new project window on a harness, in a folder Helios already knows (a granted folder or a project folder), and give it a task it can do on its own. Returns { session, title } at once, so up to four can work in parallel. Then follow them with wait_session or read_session.', { harness: z.enum(harnesses), folder: z.string(), task: z.string() });
+    tool('wait_session', 'Wait for a window you opened to finish its current turn. Returns its answer and the files it touched.', { session: z.string() });
+    tool('read_session', 'Look at a window you opened without waiting: its state (working, waiting on Daniel, idle), its last answer and its last ten steps.', { session: z.string() });
+    tool('stop_session', 'Stop the current turn of a window you opened.', { session: z.string() });
+    tool('ask_session', 'Send any project window a message and wait for its answer.', { session: z.string(), message: z.string() });
+    return server;
+  }
   tool('approve', 'Permission prompt for Claude Code: decides whether a tool call may run.', { tool_name: z.string(), input: z.record(z.string(), z.unknown()) });
   tool('vault_read', 'Read a note from Daniel\'s vault (path relative to the Helios folder). Outside your realm this asks Daniel first.', { path: z.string() });
   tool('vault_write', 'Write a note in your realm of the vault.', { path: z.string(), body: z.string() });

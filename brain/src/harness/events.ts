@@ -1,8 +1,8 @@
 export type HarnessEvent =
-  | { t: 'text'; v: string }
-  | { t: 'tool_call'; id: string; name: string; input: unknown; risk: 'read' | 'write' | 'exec' }
-  | { t: 'tool_result'; id: string; ok: boolean; summary: string; diff?: string }
-  | { t: 'permission'; id: string; name: string; input: unknown; reason: string }
+  | { t: 'text'; v: string; sub?: string }   // sub: the subagent role that said or did it
+  | { t: 'tool_call'; id: string; name: string; input: unknown; risk: 'read' | 'write' | 'exec'; title?: string }   // title: the target window of ask, open, wait, read and stop_session
+  | { t: 'tool_result'; id: string; ok: boolean; summary: string; diff?: string; session?: string }   // session: the window open_session opened
+  | { t: 'permission'; id: string; name: string; input: unknown; reason: string; sub?: string; title?: string }
   | { t: 'status'; state: 'thinking' | 'running' | 'waiting' | 'idle' }
   | { t: 'backend'; target: string; reason: string }
   | { t: 'approval'; id: string; action: string; detail: string }   // an outward action waiting for Daniel in Helios
@@ -10,6 +10,13 @@ export type HarnessEvent =
   | { t: 'done'; outcome?: Outcome; deniedTools?: string[] };
 // Service-owned turn result; a backend's own done never decides it.
 export type Outcome = 'success' | 'error' | 'permission_denied' | 'interrupted';
-// Only the session service can mint user events; backends emit HarnessEvent.
-export type SessionEvent = HarnessEvent | { t: 'user'; v: string } | {t:'permission_resolved';id:string;decision:'allow'|'always'|'deny'};
+// Only the session service can mint user events; backends emit HarnessEvent. The task tool passes up one kind: Daniel's message as delivered to a subagent (sub).
+// from: another window asked this one; sub: Daniel talking to a subagent (queued until its current answer ends);
+// undelivered: a queued message the subagent never read, because it stopped or failed first (reported once, on the turn it was queued in).
+export type SessionEvent = HarnessEvent
+  | { t: 'user'; v: string; from?: { id: string; title: string }; sub?: string; queued?: true; undelivered?: 'stopped' | 'error' }
+  | { t: 'permission_resolved'; id: string; decision: 'allow' | 'always' | 'deny' }
+  | { t: 'queue_cancelled' }
+  | { t: 'queue_edited'; text: string }
+  | { t: 'queue_moved'; before: string };
 export type WireEvent = SessionEvent & { seq: number; turnId: string };
