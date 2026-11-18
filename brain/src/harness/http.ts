@@ -9,6 +9,15 @@ async function body(req:IncomingMessage) {
 }
 export async function harnessHttp(harness:Harness|undefined,path:string,req:IncomingMessage,res:ServerResponse) {
   if(!harness)return json(res,503,{error:'Harness unavailable'});
+  if(path==='/api/harness/projects/organization'){
+    res.setHeader('cache-control','no-store');
+    try {
+      if(req.method==='GET')return json(res,200,await harness.projectOrganization());
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      const {folder,...patch}=await body(req);
+      return json(res,200,await harness.organizeProject(folder,patch));
+    } catch(error){return json(res,400,{error:(error as Error).message});}
+  }
   // Teams: list (GET), propose one for a task (POST propose {task, cwd}), change a member's model (POST <name>/model {who, model}).
   const team=/^\/api\/harness\/teams(?:\/(propose)|\/([a-z0-9][a-z0-9-]{0,40})\/model)?$/.exec(path);
   if(team){
@@ -46,7 +55,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,202,await harness.tellSub(sub[1],decodeURIComponent(sub[2]),input.text));
     }catch(e){const m=(e as Error).message;return json(res,m===GONE||m==='Session not found'?404:400,{error:m});}
   }
-  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|git|fork|stashes|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
+  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|git|fork|stashes|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;
   try{
@@ -96,6 +105,11 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
     if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
     const input=await body(req);
     if(!id)return json(res,201,await harness.create(input));
+    if(action==='title'&&!pid){
+      if(Object.keys(input).length!==1||typeof input.title!=='string')throw Error('Invalid session title');
+      return json(res,200,await harness.renameSession(id,input.title));
+    }
+    if(action==='organization'&&!pid)return json(res,200,await harness.organizeSession(id,input));
     if(action==='stashes'){
       if(pid&&Object.keys(input).length===0)return json(res,200,await harness.removeStashedPrompt(id,pid));
       if(!pid&&Object.keys(input).length===1&&typeof input.text==='string')return json(res,201,await harness.stashPrompt(id,input.text));

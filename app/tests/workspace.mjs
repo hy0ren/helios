@@ -524,11 +524,12 @@ try {
   await saved.getByRole('button', { name: 'Confirm removal of Second saved draft' }).click();
   await saved.getByRole('button', { name: 'Confirm removal of Second saved draft' }).waitFor({ state: 'detached' });
   await saved.getByRole('button', { name: 'Restore Save this <draft>' }).click();
-  await saved.waitFor({ state: 'detached' });
+  await page.locator('dialog', { has: page.locator('h2', { hasText: /^Saved prompts$/ }) }).waitFor({ state: 'detached' });
   assert.equal(await recall.inputValue(), '  Save this <draft>\n');
   assert.equal(harness.events(P).some(e => e.t === 'user' && /Save this|Second saved/.test(e.v)), false);
   await recall.fill('');
   const navigator = proj.getByRole('combobox', { name: 'Jump to turn' });
+  await navigator.focus();
   await navigator.selectOption({ label: 'edit' });
   assert.ok(await editTurn.locator('.entry.me').evaluate(e => document.activeElement === e));
   await idle();
@@ -1107,6 +1108,56 @@ try {
   await page.locator(`#tree [data-add="ws-project:${primary}"]`).click();
   assert.equal(await newSession.locator('[name="cwd"]').inputValue(), primary);
   await newSession.getByRole('button', { name: 'Cancel' }).click();
+
+  const manage = page.locator('#tree [data-add="ws-organize-projects"]');
+  const organization = page.getByRole('dialog', { name: 'Organize projects' });
+  const projectSettings = organization.locator('[data-project-folder]').filter({ hasText: primary });
+  await manage.click();
+  await projectSettings.getByRole('button', { name: 'Pin', exact: true }).click();
+  await projectSettings.getByRole('button', { name: 'Unpin', exact: true }).waitFor();
+  const firstProject = page.locator('#tree .tree-ghead[data-key="chats/Projects"] + .t-gbody > .tree-group > .tree-ghead').first();
+  assert.equal(await firstProject.getAttribute('data-tip'), primary);
+  await projectSettings.getByRole('button', { name: 'Archive', exact: true }).click();
+  await projectSettings.getByRole('button', { name: 'Unarchive', exact: true }).waitFor();
+  assert.equal(await page.locator(`#tree [data-page="${isolated}"]`).count(), 0);
+  assert.equal(harness.get(isolated).cwd, join(await realpath(dir), 'isolated-session'));
+  await projectSettings.getByRole('button', { name: 'Unarchive', exact: true }).click();
+  await page.locator(`#tree [data-page="${isolated}"]`).waitFor({ state: 'attached' });
+  assert.equal(await firstProject.getAttribute('data-tip'), primary);
+  await organization.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.locator('dialog', { has: page.locator('h2', { hasText: /^Organize projects$/ }) }).waitFor({ state: 'detached' });
+
+  await page.evaluate(id => Helios.workspace.open({ kind: 'project', id }, 'focus'), gitId);
+  const sessionMenu = page.locator('.ws-win.focus [data-ws="menu"]');
+  await sessionMenu.click();
+  await page.getByRole('menuitem', { name: 'Pin session' }).click();
+  const sessionRow = page.locator(`#tree [data-page="${gitId}"]`);
+  await sessionRow.locator('svg').waitFor({ state: 'attached' });
+  await page.waitForFunction(id => {
+    const row = document.querySelector(`#tree [data-page="${id}"]`);
+    return row?.parentElement === row?.closest('.t-gbody')?.firstElementChild;
+  }, gitId);
+  await sessionMenu.click();
+  await page.getByRole('menuitem', { name: 'Archive session' }).click();
+  const archives = page.getByRole('button', { name: 'Archived sessions', exact: true });
+  await archives.waitFor();
+  assert.equal(await archives.getAttribute('aria-expanded'), 'false');
+  assert.equal(await sessionRow.isVisible(), false);
+  await archives.click();
+  await sessionRow.waitFor({ state: 'visible' });
+  await sessionMenu.click();
+  await page.getByRole('menuitem', { name: 'Restore session' }).click();
+  await archives.waitFor({ state: 'detached' });
+  assert.equal(harness.get(gitId).pinned, true);
+  assert.equal(harness.get(gitId).archived, false);
+  await sessionMenu.click();
+  await page.getByRole('menuitem', { name: 'Rename session' }).click();
+  const rename = page.getByRole('dialog', { name: 'Rename session' });
+  await rename.getByRole('textbox', { name: 'Session title' }).fill('Release <review>');
+  await rename.getByRole('button', { name: 'Save', exact: true }).click();
+  await sessionRow.getByText('Release <review>', { exact: true }).waitFor();
+  assert.equal(await page.locator('.ws-win.focus .ws-title').textContent(), 'Release <review>');
+  assert.equal(harness.get(gitId).title, 'Release <review>');
 
   assert.deepEqual(errors, []); console.log('workspace: PASS');
 } finally { hold?.open(); await browser?.close(); await server.close(); await rm(dir, { recursive: true, force: true }); }

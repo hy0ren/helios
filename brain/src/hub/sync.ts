@@ -121,7 +121,7 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
     return [
       ...(m.instructions !== null ? [{ ...base('instructions'), g: 'Instruction files', name: 'AGENTS.md', sub: 'Global', kind: 'Instructions', st: st('instructions'), what: 'Your global instructions for every coding tool.' }] : []),
       ...m.skills.map(n => ({ ...base(`skill:${n}`), g: 'Skills', name: n, sub: 'Skill', kind: 'Skill', st: st(`skill:${n}`), what: 'A skill in the hub.' })),
-      ...Object.entries(m.mcp).map(([n, s]) => ({ ...base(`mcp:${n}`), id: `mcp:${n}`, g: 'MCP servers', name: n, sub: s.url ? 'Remote' : 'Local', kind: 'MCP server',
+      ...Object.entries(m.mcp).map(([n, s]) => ({ ...base(`mcp:${n}`), g: 'MCP servers', name: n, sub: s.url ? 'Remote' : 'Local', kind: 'MCP server',
         st: st(n), what: s.url ? `Connects to ${s.url}` : `Runs ${[s.command, ...(s.args ?? [])].join(' ')}` })),
       ...outside(states, 'skill:', s => s.skills.filter(n => !m.skills.includes(n))),
       ...outside(states, '', s => Object.keys(s.mcp).filter(n => !m.mcp[n])),
@@ -131,9 +131,9 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
       const found = states.map(names), all = [...new Set(found.flat())].sort(), skill = prefix === 'skill:';
       return all.map(n => {
         const where = d.adapters.filter((_, i) => found[i].includes(n)).map(a => NAMES[a.id]);
-        const plugin = states.map(s => s.plugins?.[prefix + n]).find(Boolean);
-        return { id: skill ? `skill:${n}` : `mcp:${n}`, upd: 'Now', createdAt: at, updatedAt: at, provenance: { kind: 'service', ref: plugin ? `${plugin} plugin` : where.join(', ') },
-          g: skill ? 'Skills' : 'MCP servers', name: n, sub: plugin ? `${plugin} plugin` : 'Not in the hub', kind: skill ? 'Skill' : 'MCP server', outside: true, from: plugin ? `${plugin} plugin` : where.join(', '),
+        const plugin = states.map(s => s.plugins?.[prefix + n]).find(Boolean), from = plugin ? `${plugin} plugin` : where.join(', ');
+        return { ...base(skill ? `skill:${n}` : `mcp:${n}`), provenance: { kind: 'service', ref: from },
+          g: skill ? 'Skills' : 'MCP servers', name: n, sub: plugin ? from : 'Not in the hub', kind: skill ? 'Skill' : 'MCP server', outside: true, from,
           st: found.map(f => (f.includes(n) ? 'ok' : 'off')),
           what: `Only in ${where.join(', ')}${plugin ? `, from the ${plugin} plugin` : ''}. Not in the hub, so Helios shows it but doesn't sync it.` };
       });

@@ -69,11 +69,8 @@
 @keyframes hint-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
 @keyframes veil-in{from{opacity:0}to{opacity:1}}
 .menu,.submenu{transform-origin:var(--ox,50%) var(--oy,0%);animation:surface-in var(--motion-ui) var(--ease-out)}
-.menu.closing{animation:none;opacity:0;transform:translateY(3px) scale(.985);pointer-events:none;
-  transition:opacity 140ms var(--ease-in-out),transform 140ms var(--ease-in-out)}
 .tip{animation:hint-in var(--motion-fast) var(--ease-out)}
 .toast{animation:surface-in var(--motion-ui) var(--ease-out);transition:opacity var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
-.toast.out{animation:none;opacity:0;transform:translateY(5px);pointer-events:none;transition:opacity 140ms var(--ease-in-out),transform 140ms var(--ease-in-out)}
 .dlg[open]{animation:surface-in 280ms var(--ease-out)}
 .dlg[open]::backdrop{animation:veil-in var(--motion-ui) var(--ease-out)}
 

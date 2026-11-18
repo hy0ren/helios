@@ -411,8 +411,8 @@
     ['Auto', 'Helios picks the best model for each task'],
     ['Claude', 'Claude in the cloud, for long reasoning'],
     ['Codex', 'Codex in the cloud, for code changes'],
-    ['Local general', 'Helios General 235B on the Mac Studio'],
-    ['Local coder', 'Helios Coder 80B on the Mac Studio'],
+    ['Local general', 'Helios General (Qwen3.8 Flash Next) on the Mac Studio'],
+    ['Local coder', 'Helios Coder (Qwen3 Coder Next) on the Mac Studio'],
     ['Free', 'Free cloud models, the last backup']
   ];
   var EFFORTS = [['Low', 'Fast answers for quick questions'], ['Medium', 'Balanced, the default'], ['High', 'Slower, thinks it through'], ['Extra high', 'For hard problems'], ['Max', 'Takes as long as it needs']];

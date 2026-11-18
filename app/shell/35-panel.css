@@ -14,7 +14,6 @@
 .comp-stop-mark{width:12px;height:12px;border-radius:3px;background:currentColor}
 .chat-compose .comp-foot{padding:4px 2px 0;gap:4px}
 .chat-compose .comp-chip{height:24px;padding:0 6px;font-size:var(--t-sm)}
-.chat-compose .comp-chip.eff{color:var(--ink-3)}
 .chat-compose #hp-ctx,.chat-compose #cx-ctx{padding:0 6px 8px}
 .chat-compose #cx-ctx:empty{display:none}
 .chat-compose+.hp-hint,.cx-dock .cx-hint{font-size:var(--t-xs);color:var(--ink-3)}

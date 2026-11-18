@@ -17,7 +17,6 @@
 
   /* aria-pressed groups (.seg / .chips): mark the pressed one */
   const pressed = (on) => ` aria-pressed="${on ? 'true' : 'false'}"`;
-  const andList = (a) => { a = a.filter(Boolean); return a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a.join(''); };
   const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
 
   /* add a Daniel entry to the panel log (the shell exposes say() for Helios, not for the user) */

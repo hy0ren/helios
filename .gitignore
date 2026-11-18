@@ -19,3 +19,5 @@ tools/voice/recordings/
 tools/voice/.venv/
 .env
 tools/markets/.venv/
+.superpowers/brainstorm/.last-port
+.superpowers/brainstorm/.last-token

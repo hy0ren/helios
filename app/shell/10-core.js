@@ -525,6 +525,7 @@
 
   /* ---------- tree ---------- */
   const collapsed = new Set();   // "<section>/<node id or group label>"
+  const initializedClosedGroups = new Set();
   // parents with kids start folded; the one holding the current page opens itself (markCurrent)
   H.sections.forEach(s => s.tree.forEach(n => { if (n.kids) collapsed.add(s.id + '/' + n.id); }));
   const badgeHtml = b => b ? `<span class="t-count ${b.tone || ''}">${esc(b.text)}${b.label ? `<span class="sr-only">, ${esc(b.label)}</span>` : ''}</span>` : '';
@@ -538,10 +539,15 @@
   function nodeHtml(sec, n) {
     if (n.add) return `<button type="button" class="t-row new" data-add="${esc(n.add)}">${icon('plus')}<span class="t-label">${esc(n.label)}</span></button>`;
     if (n.group) {
-      const key = sec.id + '/' + (n.key || n.label), open = !collapsed.has(key);
+      const key = sec.id + '/' + (n.key || n.label);
+      if (n.defaultClosed && !initializedClosedGroups.has(key)) {
+        initializedClosedGroups.add(key);
+        collapsed.add(key);
+      }
+      const open = !collapsed.has(key);
       const body = (n.items || []).length ? n.items.map(x => nodeHtml(sec, x)).join('') : `<div class="t-empty">Nothing here yet</div>`;
       return `<div class="tree-group"><button type="button" class="tree-ghead" data-key="${esc(key)}" aria-expanded="${open}"${n.tip ? ` data-tip="${esc(n.tip)}"` : ''}>${icon('chevron-right')}${n.icon ? icon(n.icon) : ''}<span>${esc(n.label)}</span>${badgeHtml(n.badge)}</button>` +
-        `<div class="t-gbody"${open ? '' : ' hidden'}>${body}</div></div>`;
+        `<div class="t-gbody"${n.defaultClosed ? ' data-manual-reveal' : ''}${open ? '' : ' hidden'}>${body}</div></div>`;
     }
     if (n.kids && n.kids.length) {
       const key = sec.id + '/' + n.id, open = !collapsed.has(key);
@@ -603,7 +609,7 @@
         // open whatever folds hide the current row
         let p = r.parentElement;
         while (p && p.id !== 'tree') {
-          if (reveal !== false && p.hidden && p.previousElementSibling && p.previousElementSibling.dataset.key) setOpen(p.previousElementSibling, true);
+          if (reveal !== false && p.hidden && !p.hasAttribute('data-manual-reveal') && p.previousElementSibling?.dataset.key) setOpen(p.previousElementSibling, true);
           p = p.parentElement;
         }
       } else r.removeAttribute('aria-current');

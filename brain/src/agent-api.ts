@@ -11,7 +11,6 @@ import { MailError, outgoing } from './connectors/gmail.ts';
 import type { HarnessContext } from './harness/session.ts';
 
 export interface JobContext { jobId: string; agent: AgentDef; target: AgentTool }
-export const AGENT_TOOLS = ['approve', 'vault_read', 'vault_write', 'propose_event', 'draft_email', 'send_email', 'notify', 'ask_daniel', 'delegate'] as const;
 type Result = Record<string, unknown>;
 
 // Hermes runs on a local model but is sandboxed like a cloud agent (§7e): no local-only folders, ever.

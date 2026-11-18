@@ -28,17 +28,29 @@
     const list = H.data.list('chats').filter(c => !pids.has(c.id) && c.type !== 'harness').sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     sec.tree = [{ group: true, label: 'Recent', items: list.map(c => ({ id: c.id, label: c.title || 'Untitled chat', icon: 'message', kind: 'note', badge: state[c.id] })) }];
     /* Linked checkouts share their project's folder row. Regular directories keep their own. */
-    const dirs = new Map();
+    const organization = H.workspace?.projectOrganization?.() || [];
+    const archived = new Set(organization.filter(p => p.archived).map(p => p.folder));
+    const pinned = new Set(organization.filter(p => p.pinned && !p.archived).map(p => p.folder));
+    const dirs = new Map([...pinned].map(folder => [folder, []]));
     projects.forEach(p => {
       const folder = p.projectRoot || p.cwd;
+      if (archived.has(folder)) return;
       if (!dirs.has(folder)) dirs.set(folder, []);
-      dirs.get(folder).push({ id: p.id, label: p.title, icon: 'terminal', kind: 'note', badge: state[p.id] });
+      dirs.get(folder).push({ id: p.id, label: p.title, icon: p.pinned && !p.archived ? 'pin' : 'terminal',
+        kind: 'note', badge: state[p.id], pinned: !!p.pinned, archived: !!p.archived });
     });
     const tail = (d, n) => String(d).split('/').filter(Boolean).slice(-n).join('/') || String(d);
     const name = d => { let n = 1; while (n < String(d).split('/').length && [...dirs.keys()].some(o => o !== d && tail(o, n) === tail(d, n))) n++; return tail(d, n); };
-    const folders = [...dirs].map(([d, items]) => ({ group: true, key: 'folder:' + d, label: name(d), icon: 'folder', tip: d,
-      badge: items.find(i => i.badge === BADGE.you)?.badge || items.find(i => i.badge)?.badge, items: items.concat({ add: 'ws-project:' + d, label: 'New session' }) }));
-    if (H.workspace && H.workspace.newProject) sec.tree.unshift({ group: true, label: 'Projects', items: folders.concat({ add: 'ws-project', label: 'New project' }) });
+    const folders = [...dirs].map(([d, items]) => {
+      const active = items.filter(i => !i.archived).sort((a, b) => Number(b.pinned) - Number(a.pinned));
+      const saved = items.filter(i => i.archived);
+      return { group: true, key: 'folder:' + d, label: name(d), icon: pinned.has(d) ? 'pin' : 'folder', tip: d,
+        badge: active.find(i => i.badge === BADGE.you)?.badge || active.find(i => i.badge)?.badge,
+        items: [...active, { add: 'ws-project:' + d, label: 'New session' }, ...(saved.length
+          ? [{ group: true, key: 'archived-sessions:' + d, label: 'Archived sessions', defaultClosed: true, items: saved }] : [])] };
+    });
+    if (H.workspace && H.workspace.newProject) sec.tree.unshift({ group: true, label: 'Projects', items: folders.concat(
+      { add: 'ws-project', label: 'New project' }, { add: 'ws-organize-projects', label: 'Organize projects' }) });
     if (H.workspace) sec.tree.unshift({ add: 'ws-chat', label: 'New chat' });
     sec.def = list.length ? list[0].id : 'start';
     if (H.buildTree && H.current.section) H.buildTree(false, false);

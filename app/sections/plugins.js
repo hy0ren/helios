@@ -189,7 +189,7 @@
             H.toast('Found 2 skills that aren’t in the hub: tdd-guard in Claude Code and notion-export in Cursor', {
               action: { label: 'Add both', run: () => { S.imported = true; S.hubSel = 'tdd-guard'; onHub() && H.rerender(); H.toast('Added 2 skills to the hub'); } } });
           } else if (act === 'push') { S.hubOverride[it.id + ':' + i] = 'ok'; H.rerender(); H.toast(`Pushed ${esc(it.name)} to ${TOOLS[i]}`, { action: undo }); }
-          else if (act === 'keep') { setCells(it, (s, j) => j === i ? null : null); S.hubOverride[it.id + ':' + i] = 'ok'; H.rerender(); H.toast(`Kept the ${TOOLS[i]} version and copied it to the hub`, { action: undo }); }
+          else if (act === 'keep') { S.hubOverride[it.id + ':' + i] = 'ok'; H.rerender(); H.toast(`Kept the ${TOOLS[i]} version and copied it to the hub`, { action: undo }); }
           else if (act === 'install') { const names = []; setCells(it, (s, j) => { if (s === 'miss') { names.push(TOOLS[j]); return 'ok'; } }); H.rerender(); H.toast(`Installed ${esc(it.name)} in ${names.join(' and ')}`, { action: undo }); }
           else if (act === 'approve') approveMcp(() => onHub() && H.rerender());
           else if (act === 'ask') H.panel.ask(`What does ${esc(it.name)} do, and which agents use it?`, { title: it.name, context: it.what });

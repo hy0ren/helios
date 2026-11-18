@@ -14,6 +14,7 @@
   const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
   const turnLabel = text => text.trim().replace(/\s+/g, ' ').slice(0, 80);
   const record = id => H.data.list('chats').find(c => c.id === id);
+  const displayTitle = session => record(session.id)?.title || session.title;
   const isProject = id => list.some(s => s.id === id) || record(id)?.type === 'harness';
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const arg = input => {
@@ -471,16 +472,75 @@
   }
 
   /* ---------- the session list (the Chats tree's Projects group) ---------- */
+  const organizationUrl = '/api/harness/projects/organization';
+  let organization = [], organizationVersion = 0, organizationLoaded = false, organizationLoading = false;
+  async function loadOrganization() {
+    const version = organizationVersion;
+    const rows = await H.call('GET', organizationUrl);
+    if (version === organizationVersion) organization = rows;
+    organizationLoaded = true;
+  }
+  function loadInitialOrganization() {
+    if (organizationLoaded || organizationLoading) return;
+    organizationLoading = true;
+    loadOrganization().then(() => H.chatsTree?.()).catch(() => {}).finally(() => { organizationLoading = false; });
+  }
   async function refresh() {
     try { list = await H.call('GET', BASE); } catch (e) { return; }
     H.addViews('chats', Object.fromEntries(list.map(s => [s.id, H.workspace.view])));
     if (H.chatsTree) H.chatsTree();
   }
-  H.workspace.projects = () => list.map(s => Object.assign({}, s, { title: record(s.id)?.title || s.title }))
+  H.workspace.projects = () => list.map(s => Object.assign({}, s, { title: displayTitle(s) }))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  H.workspace.projectOrganization = () => organization;
+  function organizeProjects() {
+    H.openDialog({
+      title: 'Organize projects', submit: 'Close',
+      fields: '<div class="ws-stash-list"></div>',
+      init(dialog) {
+        dialog.querySelector('[data-cancel]').hidden = true;
+        const target = dialog.querySelector('.ws-stash-list');
+        const folders = () => [...new Set([...list.map(s => s.projectRoot || s.cwd), ...organization.map(p => p.folder)])].sort();
+        function render() {
+          target.replaceChildren();
+          for (const path of folders()) {
+            const state = organization.find(p => p.folder === path) || {};
+            const row = el('div', 'ws-stash-entry'), actions = el('div', 'ws-stash-actions');
+            row.dataset.projectFolder = path;
+            row.append(el('p', null, path));
+            if (state.archived) row.append(el('span', 'faint', 'Archived'));
+            function add(label, key) {
+              const button = el('button', 'btn sm', label);
+              button.type = 'button';
+              button.onclick = async () => {
+                target.querySelectorAll('button').forEach(b => { b.disabled = true; });
+                try {
+                  const rows = await H.call('POST', organizationUrl, { folder: path, [key]: !state[key] });
+                  organizationVersion++; organization = rows;
+                  H.chatsTree();
+                } catch (error) { H.toast(error.message); }
+                finally { if (dialog.open) render(); }
+              };
+              actions.appendChild(button);
+            }
+            if (!state.archived) add(state.pinned ? 'Unpin' : 'Pin', 'pinned');
+            add(state.archived ? 'Unarchive' : 'Archive', 'archived');
+            row.appendChild(actions);
+            target.appendChild(row);
+          }
+          if (!target.childElementCount) target.appendChild(el('p', 'faint', 'No projects yet'));
+        }
+        target.appendChild(el('p', 'faint', 'Loading projects…'));
+        loadOrganization().then(() => { if (dialog.open) { H.chatsTree(); render(); } }, error => { target.textContent = error.message; });
+      },
+      onSubmit: () => true
+    });
+  }
   H.workspace.newProject = function (cwd = '') {
     let busy = false;
-    const dirs = [...new Set(list.flatMap(s => s.projectRoot ? [s.projectRoot, s.cwd] : [s.cwd]))];
+    const archived = new Set(organization.filter(p => p.archived).map(p => p.folder));
+    const pinned = organization.filter(p => p.pinned && !p.archived).map(p => p.folder);
+    const dirs = [...new Set([...pinned, ...list.filter(s => !archived.has(s.projectRoot || s.cwd)).flatMap(s => s.projectRoot ? [s.projectRoot, s.cwd] : [s.cwd])])];
     H.openDialog({ title: cwd ? 'New session' : 'New project', text: 'Helios works in this folder and asks before it changes anything, unless you pick another mode.', submit: 'Create',
       fields: `<label class="field"><span>Folder</span><input class="input" name="cwd" list="ws-dirs" autocomplete="off" spellcheck="false" placeholder="An absolute path" value="${esc(cwd)}">` +
         `<datalist id="ws-dirs">${dirs.map(d => `<option value="${esc(d)}">`).join('')}</datalist></label>` +
@@ -797,10 +857,60 @@
     const stream = follow(id, apply, () => win.close());
     load();
     const running = () => pending.size > 0;
+    function applySession(summary) {
+      s = summary;
+      const at = list.findIndex(item => item.id === id);
+      if (at >= 0) list[at] = s;
+      else list.push(s);
+      H.chatsTree();
+      win.refresh();
+    }
+    function renameSession() {
+      let saving = false;
+      H.openDialog({
+        title: 'Rename session', submit: 'Save',
+        fields: `<label class="field"><span>Session title</span><input class="input" name="title" maxlength="100" value="${esc(displayTitle(s))}"></label>`,
+        init(dialog) { dialog.querySelector('input').select(); },
+        onSubmit(form, dialog) {
+          const title = form.elements.title.value.trim();
+          if (!title) return 'Enter a session title.';
+          if (!saving) {
+            saving = true;
+            H.call('POST', `${BASE}/${id}/title`, { title }).then(summary => {
+              const row = record(id);
+              if (row) row.title = summary.title;
+              applySession(summary);
+              dialog.close();
+            }, error => {
+              saving = false;
+              const message = dialog.querySelector('.dlg-error');
+              message.textContent = error.message;
+              message.hidden = false;
+            });
+          }
+          return 'Saving title…';
+        }
+      });
+    }
+    async function organizeSession(key, value, message) {
+      try {
+        applySession(await H.call('POST', `${BASE}/${id}/organization`, { [key]: value }));
+        if (message) H.toast(message, { action: { label: 'Undo', run: () => organizeSession(key, !value) } });
+      } catch (error) { H.toast(error.message); }
+    }
     return {
       node,
-      title: () => record(id)?.title || s?.title || 'Project',
+      title: () => s ? displayTitle(s) : record(id)?.title || 'Project',
       state: () => asks.size ? 'you' : running() ? 'run' : '',
+      menu: () => !s ? [{ label: 'Loading session…', disabled: true }] : [
+        { label: 'Rename session', run: renameSession },
+        ...(!s.archived ? [{
+          label: s.pinned ? 'Unpin session' : 'Pin session', icon: 'pin',
+          run: () => organizeSession('pinned', !s.pinned, s.pinned ? 'Session unpinned' : 'Session pinned')
+        }] : []),
+        { label: s.archived ? 'Restore session' : 'Archive session', icon: 'archive',
+          run: () => organizeSession('archived', !s.archived, s.archived ? 'Session restored' : 'Session archived') }
+      ],
       headHtml: () => !s ? '' : `<span class="ws-folder" data-tip="${esc(s.cwd)}">${esc(folder(s.cwd))}</span>` + (own(s.backend)
         ? `<button class="comp-chip model-chip" type="button" data-wp="model" aria-haspopup="menu" aria-label="Model: ${esc(s.backend)}"><span class="cc-m">${esc(s.backend)}</span></button><span class="comp-chip">On its own</span>`
         : H.modelChip('data-wp="model"', s.backend, cap(s.effort || 'medium')) +
@@ -895,10 +1005,14 @@
   H.on('data', ({ type }) => {
     if (type !== 'chats') return;
     const ids = H.data.list('chats').filter(c => c.type === 'harness').map(c => c.id).sort().join(), have = list.map(s => s.id).sort().join();
+    loadInitialOrganization();
     if (ids !== have) refresh();
   });
   H.on('start', () => {
     document.querySelector('#tree').addEventListener('click', e => {
+      if (e.target.closest('[data-add="ws-organize-projects"]')) {
+        e.preventDefault(); e.stopPropagation(); organizeProjects(); return;
+      }
       const add = e.target.closest('[data-add^="ws-project"]')?.dataset.add;   /* "ws-project", or "ws-project:<folder>" from a folder's New session */
       if (!add) return;
       e.preventDefault(); e.stopPropagation();

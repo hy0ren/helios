@@ -18,6 +18,58 @@ async function fixture(t: any, backendFactory?: any) {
   return {dir,vault,index,deps,harness};
 }
 async function idle(h: any,id: string) { for(let i=0;i<200;i++){ if(h.get(id).state==='idle') return; await new Promise(r=>setTimeout(r,5)); } throw Error('timeout'); }
+test('pinning and archiving projects keeps sessions and survives restart', async t => {
+  const f = await fixture(t);
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan' });
+  const { cwd } = f.harness.get(id);
+  await assert.rejects(f.harness.organizeProject('/unknown-project', { pinned: true }), /unknown project/i);
+  await f.harness.organizeProject(cwd, { pinned: true });
+  await f.harness.organizeProject(cwd, { archived: true });
+  assert.deepEqual(await f.harness.projectOrganization(), [{ folder: cwd, pinned: true, archived: true }]);
+  assert.equal(f.harness.get(id).cwd, cwd);
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.deepEqual(await recovered.projectOrganization(), [{ folder: cwd, pinned: true, archived: true }]);
+  await recovered.organizeProject(cwd, { archived: false });
+  assert.deepEqual(await recovered.projectOrganization(), [{ folder: cwd, pinned: true, archived: false }]);
+});
+test('session pins and archives survive restart without changing turn history', async t => {
+  const f = await fixture(t, () => ({ async *turn() { yield { t: 'text', v: 'reply' }; }, close() {} }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan' });
+  await f.harness.send(id, 'remember this'); await idle(f.harness, id);
+  const events = f.harness.events(id);
+  await f.harness.organizeSession(id, { pinned: true });
+  const archived = await f.harness.organizeSession(id, { archived: true });
+  assert.equal(archived.archived, true);
+  assert.equal(archived.pinned, true);
+  assert.deepEqual(f.harness.events(id), events);
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.equal(recovered.get(id).archived, true);
+  assert.equal(recovered.get(id).pinned, true);
+  const restored = await recovered.organizeSession(id, { archived: false });
+  assert.equal(restored.archived, false);
+  assert.equal(restored.pinned, true);
+  assert.deepEqual(recovered.events(id), events);
+});
+test('a manually named session keeps its title across restart and the first prompt', async t => {
+  const f = await fixture(t, () => ({ async *turn() { yield { t: 'text', v: 'reply' }; }, close() {} }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan' });
+  await assert.rejects(f.harness.renameSession(id, '  '), /invalid/i);
+  await assert.rejects(f.harness.renameSession(id, 'line\nbreak'), /invalid/i);
+  assert.equal((await f.harness.renameSession(id, '  Release notes  ')).title, 'Release notes');
+  assert.equal((await f.vault.list('Chats'))[0].fm.title, 'Release notes');
+  assert.deepEqual(f.harness.events(id), []);
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.equal(recovered.get(id).title, 'Release notes');
+  await recovered.send(id, 'first prompt'); await idle(recovered, id);
+  assert.equal(recovered.get(id).title, 'Release notes');
+  assert.equal((await recovered.renameSession(id, 'Final release notes')).title, 'Final release notes');
+});
 test('starting an isolated session validates first, then opens a named worktree', { skip: process.platform !== 'darwin' }, async t => {
   const f = await fixture(t);
   const root = await realpath(await mkdtemp(join(tmpdir(), 'helios-isolated-')));

@@ -375,7 +375,7 @@ Daniel chose [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-
 
 ## 10. Open questions for Daniel
 
-- **Local models (resolved in Phase 2):** Helios General is Huihui Qwen3.5-122B-A10B abliterated (Q4_K, 74 GB) and Helios Coder is Qwen3-Coder-Next (Q4_K_M, 48.5 GB). Both are swappable, and new ones can be added from Hugging Face. Also considered on Oct 22: Huihui-DeepSeek-V4-Flash-abliterated and Qwen3.6 27B. Kimi K3 and full DeepSeek V4 were too big to run locally.
+- **Local models (resolved in Phase 2, general model changed Nov 19):** Helios General is Qwen3.8-Flash-Next (Unsloth UD-Q4_K_XL, about 111 GB; Daniel's pick from §7f, replacing Huihui Qwen3.5-122B-A10B abliterated) and Helios Coder is Qwen3-Coder-Next (Q4_K_M, 48.5 GB). Both are swappable, and new ones can be added from Hugging Face. Also considered on Oct 22: Huihui-DeepSeek-V4-Flash-abliterated and Qwen3.6 27B. Kimi K3 and full DeepSeek V4 were too big to run locally.
 
 ### Desktop companion addition (October 30, 2026)
 

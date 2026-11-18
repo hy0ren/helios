@@ -109,12 +109,12 @@ test('missing files/shards refuse load and defaults are persistent registry data
   const defaults = await ModelManager.create(vault, log, { modelsDir: join(vault.root, '../weights') });
   t.after(() => defaults.close());
   assert.equal((await vault.read('System/Models.md')).fm.models.length, 2);
-  assert.equal(DEFAULT_MODELS[0].sizeGB, 74.208240960);
+  assert.equal(DEFAULT_MODELS[0].sizeGB, 111.334654778);
   assert.equal(DEFAULT_MODELS[1].sizeGB, 48.528320544);
   await assert.rejects(defaults.load(DEFAULT_MODELS[0].id), /ENOENT/);
   const m = DEFAULT_MODELS[0]; const file = join(vault.root, `../weights/${m.repo}/${m.file}`);
   await mkdir(join(file, '..'), { recursive: true }); await writeFile(file, 'first shard');
-  await assert.rejects(defaults.load(m.id), /00002-of-00008/);
+  await assert.rejects(defaults.load(m.id), /00002-of-00004/);
 });
 
 test('occupied port is refused instead of trusting another health endpoint', async t => {
@@ -189,8 +189,8 @@ test('download helper pins known revisions and includes all shards without downl
     assert.equal(args[args.indexOf('--revision') + 1], model.revision);
     assert.equal(args[args.indexOf('--local-dir') + 1], join(dir, 'downloads', model.repo));
     const files = args.slice(2, args.indexOf('--revision'));
-    assert.equal(files.length, model.role === 'general' ? 8 : 1);
-    if (model.role === 'general') assert.equal(files[7], 'Q4_K-GGUF/Q4_K-GGUF-00008-of-00008.gguf');
+    assert.equal(files.length, model.role === 'general' ? 4 : 1);
+    if (model.role === 'general') assert.equal(files[3], 'UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf');
   }
   await assert.rejects(run('bash', ['tools/models/download.sh', '../escape', 'file.gguf'], { env }));
 });

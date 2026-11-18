@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, stat, writeFile, unlink } from 'node:fs/promises';
-import { dirname, relative, isAbsolute } from 'node:path';
+import { dirname, relative, isAbsolute, join } from 'node:path';
 import type { Team, Teams } from './teams.ts';
 import { taskKind } from './propose.ts';
 import type { Vault, Sensitivity, Note } from '../vault.ts';
@@ -18,6 +18,10 @@ export type Mode = 'default' | 'acceptEdits' | 'plan';
 export type Effort = 'low' | 'medium' | 'high';
 type CreateSession = { cwd: string; backend: Choice; mode: Mode; dirs?: string[]; effort?: Effort; team?: string; noninteractive?: boolean };
 type NewSessionWorktree = { name: string; branch?: string };
+type Organization = { pinned: boolean; archived: boolean };
+type ProjectOrganization = Organization & { folder: string };
+const validOrganizationPatch = (patch: Partial<Organization>) => patch && Object.keys(patch).length === 1
+  && Object.entries(patch).every(([key,value])=>(key==='pinned'||key==='archived')&&typeof value==='boolean');
 const efforts: Effort[] = ['low', 'medium', 'high'];
 type ForkSource = { id: string; turnId: string };
 export interface HarnessConfig { id: string; cwd: string; dirs: readonly string[]; backend: Choice; mode: Mode; sensitivity: Sensitivity; effort?: Effort; team?: string; noninteractive?: boolean; openedBy?: string; forkedFrom?: ForkSource }   // openedBy: the dispatcher window that opened it
@@ -57,7 +61,7 @@ interface Dependencies {
 // from: another window asked (ask_session); sub: Daniel talking to an idle subagent of this session.
 type Message = {id:string;text:string;at:string;from?:{id:string;title:string};sub?:string};
 type RecordLine = {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
-interface Session {config:HarnessConfig;projectRoot?:string;title:string;updatedAt:string;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;active?:{id:string;controller:AbortController;backend?:Backend;denied:string[];failed:boolean;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
+interface Session {config:HarnessConfig;projectRoot?:string;organization?:Organization;title:string;customTitle?:true;updatedAt:string;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;active?:{id:string;controller:AbortController;backend?:Backend;denied:string[];failed:boolean;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
 const choices = ['Auto','Claude','Codex','Local general','Local coder','Free',...EXTERNAL];
 const levels = ['cloud','summary','local'];
 const escapeBody = (s:string) => s.replace(/^(\\*#)/gm,'\\$1');
@@ -135,7 +139,36 @@ export async function createHarness(deps: Dependencies) {
   const grants=deps.grants??{covers:async()=>false};
   const getSession=(id:string)=>{const s=sessions.get(id);if(!s)throw Error('Session not found');return s;};
   const stash=promptStashStore(deps.dataDir);
-  const stashSession=async(id:string)=>{
+  const organizationPath=join(deps.dataDir,'project-organization.json');
+  const organizationLimit=1000;
+  const validProjectFolder=(folder:unknown):folder is string=>typeof folder==='string'&&folder.length<=4096&&!folder.includes('\0')&&isAbsolute(folder);
+  async function projectOrganization():Promise<ProjectOrganization[]> {
+    const text=await readFile(organizationPath,'utf8').catch(error=>{
+      if(error.code==='ENOENT')return '[]';
+      throw Error('Could not read project organization');
+    });
+    try {
+      const rows=JSON.parse(text);
+      if(!Array.isArray(rows)||rows.length>organizationLimit||!rows.every(row=>row&&validProjectFolder(row.folder)
+        &&typeof row.pinned==='boolean'&&typeof row.archived==='boolean'))throw Error('Invalid project organization');
+      return rows.map(({folder,pinned,archived})=>({folder,pinned,archived}));
+    } catch { throw Error('Could not read project organization'); }
+  }
+  const organizeProject=(folder:string,patch:Partial<Organization>)=>mutate(async()=>{
+    if(closed||!validProjectFolder(folder)||!validOrganizationPatch(patch))throw Error('Invalid project organization request');
+    const rows=await projectOrganization(), index=rows.findIndex(row=>row.folder===folder);
+    if(index<0&&![...sessions.values()].some(s=>(s.projectRoot||s.config.cwd)===folder))throw Error('Unknown project');
+    const next={folder,pinned:false,archived:false,...rows[index],...patch};
+    if(index<0) { if(next.pinned||next.archived)rows.push(next); }
+    else if(next.pinned||next.archived)rows[index]=next;
+    else rows.splice(index,1);
+    if(rows.length>organizationLimit)throw Error('Too many organized projects');
+    const temp=organizationPath+'.'+randomUUID()+'.tmp';
+    try { await writeFile(temp,JSON.stringify(rows),{flag:'wx',mode:0o600});await rename(temp,organizationPath); }
+    catch { await unlink(temp).catch(()=>{});throw Error('Could not save project organization'); }
+    return rows;
+  });
+  const requireSavedSession=async(id:string)=>{
     if(closed)throw Error('Harness closed');
     const s=getSession(id);
     try { if((await stat(await deps.vault.resolve(s.path))).isFile())return id; }
@@ -143,7 +176,7 @@ export async function createHarness(deps: Dependencies) {
     throw Error('Session not found');
   };
   const snapshot=(s:Session)=>Object.freeze({...s.config,dirs:Object.freeze([...s.config.dirs]),...(s.config.forkedFrom?{forkedFrom:Object.freeze({...s.config.forkedFrom})}:{})});
-  const summary=(s:Session)=>({...snapshot(s),...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,state:s.state==='idle'&&(s.active||s.queue.length)?'thinking':s.state,subs:deps.subs?.roles(s.config.id)??[]});
+  const summary=(s:Session)=>({...snapshot(s),...s.organization,...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,state:s.state==='idle'&&(s.active||s.queue.length)?'thinking':s.state,subs:deps.subs?.roles(s.config.id)??[]});
   function closeBackend(backend?:Backend):Promise<void> {
     if(!backend)return Promise.resolve();
     const existing=backendClosures.get(backend);if(existing)return existing;
@@ -164,8 +197,10 @@ export async function createHarness(deps: Dependencies) {
     const temp=`${file}.tmp-${randomUUID()}`;
     // Its subagents' kept conversations ride along, as one last line rewritten with every save (restored on startup).
     const subs=deps.subs?.saved(s.config.id)??[];
+    const metadata=[...(subs.length?[{kind:'subs',subs}]:[]),...(s.organization?[{kind:'organization',...s.organization}]:[]),
+      ...(s.customTitle?[{kind:'customTitle'}]:[])];
     try {
-      await writeFile(temp,[...records,...(subs.length?[{kind:'subs',subs}]:[])].map(r=>JSON.stringify(r)).join('\n')+'\n',{flag:'wx',mode:0o600});
+      await writeFile(temp,[...records,...metadata].map(r=>JSON.stringify(r)).join('\n')+'\n',{flag:'wx',mode:0o600});
       const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,effort:s.config.effort??'medium',...(s.config.team?{team:s.config.team}:{}),sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
       await rename(temp,file);
       try { deps.index.upsert('chats',COLLECTIONS.chats.toRecord(note),note); }
@@ -191,7 +226,7 @@ export async function createHarness(deps: Dependencies) {
   async function enqueue(s:Session,m:Message,event:SessionEvent) {
     const {title,updatedAt}=s, recordCount=s.records.length;
     s.messages.push(m);s.updatedAt=m.at;s.records.push({kind:'message',message:m});
-    if(s.messages.length===1){s.title=m.text.trim().slice(0,100);s.records.push({kind:'config',config:s.config,title:s.title});}
+    if(s.messages.length===1&&!s.customTitle){s.title=m.text.trim().slice(0,100);s.records.push({kind:'config',config:s.config,title:s.title});}
     try { await emit(s,event,m.id); }
     catch(error){s.messages.pop();s.records.length=recordCount;s.title=title;s.updatedAt=updatedAt;throw error;}
     s.queue.push(m);
@@ -357,11 +392,17 @@ export async function createHarness(deps: Dependencies) {
   for(const note of await deps.vault.list('Chats')) {
     if(note.fm.type!=='harness'||!/^chat-[0-9a-f-]{36}$/.test(note.fm.id))continue;
     const records:RecordLine[]=[];const raw=await readFile(await deps.vault.resolve(`System/Harness/${note.fm.id}.jsonl`),'utf8').catch((e)=>{if(e.code==='ENOENT')return '';throw e;});
-    const recoveredIds=new Set<string>();let nextSeq=1;let subs:unknown[]=[];
+    const recoveredIds=new Set<string>();let nextSeq=1;let subs:unknown[]=[];let organization:Organization|undefined;
+    let customTitle:true|undefined;
     for(const line of raw.split('\n')){try{
       const r=JSON.parse(line);if(!r||typeof r!=='object'||Array.isArray(r))continue;
       if(r.kind==='clear'){records.push(r);continue;}
       if(r.kind==='subs'){subs=Array.isArray(r.subs)?r.subs:[];continue;}
+      if(r.kind==='customTitle'){customTitle=true;continue;}
+      if(r.kind==='organization'){
+        if(typeof r.pinned==='boolean'&&typeof r.archived==='boolean')organization={pinned:r.pinned,archived:r.archived};
+        continue;
+      }
       if(r.kind==='config'){
         const c=r.config;
         if(c&&typeof c==='object'&&c.id===note.fm.id&&typeof r.title==='string'&&typeof c.cwd==='string'&&isAbsolute(c.cwd)&&Array.isArray(c.dirs)&&c.dirs.every((d:unknown)=>typeof d==='string'&&isAbsolute(d))&&choices.includes(c.backend)&&['default','acceptEdits','plan'].includes(c.mode)&&levels.includes(c.sensitivity)&&(c.effort===undefined||efforts.includes(c.effort))&&(c.team===undefined||(typeof c.team==='string'&&/^[a-z0-9][a-z0-9-]{0,40}$/.test(c.team)))&&(c.noninteractive===undefined||typeof c.noninteractive==='boolean')&&(c.openedBy===undefined||typeof c.openedBy==='string'&&/^chat-[0-9a-f-]{36}$/.test(c.openedBy))&&(c.forkedFrom===undefined||validForkSource(c.forkedFrom)))records.push(r);
@@ -381,7 +422,7 @@ export async function createHarness(deps: Dependencies) {
     const updatedAt=records.findLast(r=>r.kind==='message')?.message.at??(typeof note.fm.updated==='string'?note.fm.updated:'');
     const {cwd}=latest.config;
     if(!recoveredProjects.has(cwd))recoveredProjects.set(cwd,await projectRoot(cwd));
-    const s:Session={config:latest.config,projectRoot:recoveredProjects.get(cwd),title:latest.title,updatedAt,path:note.path,records,events,messages,queue:[],state:'idle',listeners:new Set()};sessions.set(s.config.id,s);
+    const s:Session={config:latest.config,projectRoot:recoveredProjects.get(cwd),organization,title:latest.title,customTitle,updatedAt,path:note.path,records,events,messages,queue:[],state:'idle',listeners:new Set()};sessions.set(s.config.id,s);
     try{deps.subs?.restore(s.config.id,subs);}catch{console.error('helios: could not restore subagents of', s.config.id);}
     const finished=new Set(events.filter(e=>e.t==='queue_cancelled'||e.t==='status'&&e.state==='idle').map(e=>e.turnId));
     const unfinished=s.messages.filter(m=>!finished.has(m.id));
@@ -394,9 +435,26 @@ export async function createHarness(deps: Dependencies) {
     await save(s);
   }
   return {
-    promptStash:async(id:string)=>stash.list(await stashSession(id)),
-    stashPrompt:(id:string,text:unknown)=>mutate(async()=>stash.add(await stashSession(id),text)),
-    removeStashedPrompt:(id:string,promptId:string)=>mutate(async()=>stash.remove(await stashSession(id),promptId)),
+    projectOrganization, organizeProject,
+    renameSession:(id:string,input:unknown)=>mutate(async()=>{
+      const title=typeof input==='string'?input.trim():'';
+      if(!title||title.length>100||/[\x00-\x1f\x7f]/.test(title))throw Error('Invalid session title. Use 1–100 characters on one line.');
+      const s=getSession(await requireSavedSession(id)), previous=s.title, wasCustom=s.customTitle;
+      s.title=title;s.customTitle=true;
+      s.records.push({kind:'config',config:s.config,title});
+      try { await save(s); } catch(error) { s.title=previous;s.customTitle=wasCustom;s.records.pop();throw error; }
+      return summary(s);
+    }),
+    organizeSession:(id:string,patch:Partial<Organization>)=>mutate(async()=>{
+      if(!validOrganizationPatch(patch))throw Error('Invalid session organization request');
+      const s=getSession(await requireSavedSession(id)), previous=s.organization;
+      s.organization={pinned:false,archived:false,...previous,...patch};
+      try { await save(s); } catch(error) { s.organization=previous;throw error; }
+      return summary(s);
+    }),
+    promptStash:async(id:string)=>stash.list(await requireSavedSession(id)),
+    stashPrompt:(id:string,text:unknown)=>mutate(async()=>stash.add(await requireSavedSession(id),text)),
+    removeStashedPrompt:(id:string,promptId:string)=>mutate(async()=>stash.remove(await requireSavedSession(id),promptId)),
     gitChanges:(id:string,query?:GitQuery)=>{
       const scope={cwd:getSession(id).config.cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]};
       return gitReview(scope,query);

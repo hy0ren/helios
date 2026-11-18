@@ -68,12 +68,6 @@
       `<span class="pj-today" style="left:${now}%"><i></i><span>Today</span></span>${pts}</div>`;
   }
 
-  /* the same milestones as a vertical rail, for displays too narrow for the time axis */
-  function msList(ms) {
-    return `<ol class="pj-msl">${ms.map(m => `<li class="pj-ms ${m.s}" tabindex="0"${h.ai(m.t + '\n' + (m.s === 'done' ? 'Done ' : m.s === 'now' ? 'In progress, due ' : 'Planned for ') + fmt(m.d) + (m.d.getFullYear() > 2026 ? ', ' + m.d.getFullYear() : '') + '. ' + (m.c || ''), 'project')}>` +
-      `<time class="num">${fmt(m.d)}</time><i class="pj-node"></i><span class="pj-mt">${m.t}${m.c ? `<small>${m.c}</small>` : ''}${m.a || ''}</span></li>`).join('')}</ol>`;
-  }
-
   /* line chart; series values in data units, x = index. Labels live in HTML so they never stretch. */
   function chart(o) {
     const W = 1000, Hh = o.h || 140, n = o.n, max = o.max;

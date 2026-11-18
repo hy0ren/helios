@@ -17,7 +17,8 @@ export interface ModelStatus {
   state: 'ready' | 'downloading' | 'failed'; error?: string;
 }
 export const DEFAULT_MODELS: Model[] = [
-  { id: 'local-general', name: 'Helios General', role: 'general', repo: 'huihui-ai/Huihui-Qwen3.5-122B-A10B-abliterated-GGUF', file: 'Q4_K-GGUF/Q4_K-GGUF-00001-of-00008.gguf', sizeGB: 74.208240960, ctx: 32768, port: 4111, offlineDefaultFor: ['chat', 'summarize'], revision: '5d378336d96a1e40b5458b566bb5556ab44b64c2' },
+  // Daniel's pick (design spec §7f, made the default Nov 19): Qwen3.8-Flash-Next, Unsloth's 4-bit UD-Q4_K_XL, about 111 GB of weights.
+  { id: 'local-general', name: 'Helios General', role: 'general', repo: 'unsloth/Qwen3.8-Flash-Next-GGUF', file: 'UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf', sizeGB: 111.334654778, ctx: 32768, port: 4111, offlineDefaultFor: ['chat', 'summarize'], revision: 'f5d175de2cf7f720d45d6064019a81fcf056e986' },
   { id: 'local-coder', name: 'Helios Coder', role: 'coder', repo: 'unsloth/Qwen3-Coder-Next-GGUF', file: 'Qwen3-Coder-Next-Q4_K_M.gguf', sizeGB: 48.528320544, ctx: 32768, port: 4112, offlineDefaultFor: ['code'], revision: 'ce09c67b53bc8739eef83fe67b2f5d293c270632' },
 ];
 // Daniel's chosen model per provider and per local role (System/Models.md `choices`). Claude: an alias or full name;
