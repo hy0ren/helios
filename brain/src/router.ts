@@ -1,14 +1,15 @@
 import { FOLDERS } from './vault.ts';
 import type { Note, Sensitivity } from './vault.ts';
 
-export type Target = 'claude' | 'codex' | 'local-general' | 'local-coder';
+export type Target = 'claude' | 'codex' | 'local-general' | 'local-coder' | 'free';
 export interface Caps { capped(target: 'claude' | 'codex'): boolean }
 export interface RouteRequest {
   kind: 'chat' | 'code' | 'summarize';
-  choice: 'Auto' | 'Claude' | 'Codex' | 'Local general' | 'Local coder';
+  choice: 'Auto' | 'Claude' | 'Codex' | 'Local general' | 'Local coder' | 'Free';
   sensitivity: Sensitivity;
   internet: boolean;
   caps: Caps;
+  localReady?: boolean;
 }
 export type RouteResult = { target: Target; reason: string; summarizeFirst: boolean } | { wait: true; reason: string };
 
@@ -20,10 +21,12 @@ export function route(r: RouteRequest): RouteResult {
   if (r.sensitivity === 'local') return result(chosenLocal ?? local, 'Private context stays on the Studio');
   if (chosenLocal) return result(chosenLocal, 'Local model selected');
   if (!r.internet) return result(local, 'Offline: stays on the Studio');
+  if (r.choice === 'Free') return result('free', 'Free selected', r.sensitivity === 'summary');
   const target = r.choice === 'Claude' ? 'claude' : r.choice === 'Codex' ? 'codex' : r.kind === 'code' ? 'codex' : 'claude';
   if (r.caps.capped(target)) {
     if (r.choice !== 'Auto') return { wait: true, reason: 'Waiting on limit' };
-    return result(local, `${target === 'claude' ? 'Claude' : 'Codex'} is at its limit`);
+    const free = r.localReady === false;
+    return result(free ? 'free' : local, `${target === 'claude' ? 'Claude' : 'Codex'} is at its limit`, free && r.sensitivity === 'summary');
   }
   return result(target, r.choice === 'Auto' ? `Auto selected ${target === 'claude' ? 'Claude' : 'Codex'}` : `${r.choice} selected`, r.sensitivity === 'summary');
 }

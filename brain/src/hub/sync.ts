@@ -14,7 +14,7 @@ const shown = (v: unknown) => (v && typeof v === 'object' && (v as McpServer).en
 const lines = (v: unknown) => (v === undefined || v === null ? [] : (typeof v === 'string' ? v.replace(/\n$/, '') : JSON.stringify(v, null, 2)).split('\n'));
 const diffOf = (head: string, before: unknown, after: unknown) => [head, ...lines(shown(before)).map(l => '- ' + l), ...lines(shown(after)).map(l => '+ ' + l)].join('\n');
 
-// Secrets reach a tool only as Keychain item names: helios-secret-exec reads them when the server starts. Shared with
+// Secrets reach a tool only as secret item names (values in .env): helios-secret-exec reads them when the server starts. Shared with
 // the CLI harness, which launches the same servers.
 export function secretForm(s: McpServer, secretExec: string): McpServer {
   const secret = Object.entries(s.env ?? {}).filter(([, v]) => v.startsWith('keychain:'));
@@ -110,7 +110,7 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
 
   // The prototype's Tool rows: one per hub item, a state per tool (ok, diff, miss, wait).
   async function records() {
-    const { changes, m } = await plan(), at = new Date().toISOString();
+    const { changes, m, states } = await plan(), at = new Date().toISOString();
     const st = (item: string) => d.adapters.map(a => {
       const c = changes.find(x => x.key === `${a.id}:${item}`);
       if (waiting.has(`${a.id}:${item}`)) return 'wait';
@@ -123,7 +123,21 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
       ...m.skills.map(n => ({ ...base(`skill:${n}`), g: 'Skills', name: n, sub: 'Skill', kind: 'Skill', st: st(`skill:${n}`), what: 'A skill in the hub.' })),
       ...Object.entries(m.mcp).map(([n, s]) => ({ ...base(`mcp:${n}`), id: `mcp:${n}`, g: 'MCP servers', name: n, sub: s.url ? 'Remote' : 'Local', kind: 'MCP server',
         st: st(n), what: s.url ? `Connects to ${s.url}` : `Runs ${[s.command, ...(s.args ?? [])].join(' ')}` })),
+      ...outside(states, 'skill:', s => s.skills.filter(n => !m.skills.includes(n))),
+      ...outside(states, '', s => Object.keys(s.mcp).filter(n => !m.mcp[n])),
     ];
+    // What a tool has that the hub doesn't (its own items, Claude plugins'): listed so Helios shows everything, never synced.
+    function outside(states: ToolState[], prefix: string, names: (s: ToolState) => string[]) {
+      const found = states.map(names), all = [...new Set(found.flat())].sort(), skill = prefix === 'skill:';
+      return all.map(n => {
+        const where = d.adapters.filter((_, i) => found[i].includes(n)).map(a => NAMES[a.id]);
+        const plugin = states.map(s => s.plugins?.[prefix + n]).find(Boolean);
+        return { id: skill ? `skill:${n}` : `mcp:${n}`, upd: 'Now', createdAt: at, updatedAt: at, provenance: { kind: 'service', ref: plugin ? `${plugin} plugin` : where.join(', ') },
+          g: skill ? 'Skills' : 'MCP servers', name: n, sub: plugin ? `${plugin} plugin` : 'Not in the hub', kind: skill ? 'Skill' : 'MCP server', outside: true, from: plugin ? `${plugin} plugin` : where.join(', '),
+          st: found.map(f => (f.includes(n) ? 'ok' : 'off')),
+          what: `Only in ${where.join(', ')}${plugin ? `, from the ${plugin} plugin` : ''}. Not in the hub, so Helios shows it but doesn't sync it.` };
+      });
+    }
   }
 
   // Sync's daily check: report differences, change nothing.
@@ -133,7 +147,8 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
     return changes.length;
   }
 
-  return { plan: async () => { const { changes, onlyIn } = await plan(); return { changes, onlyIn }; }, apply, records, check };
+  return { plan: async () => { const { changes, onlyIn, states } = await plan();
+    return { changes, onlyIn, plugins: Object.fromEntries(d.adapters.flatMap((a, i) => (states[i].plugins ? [[a.id, states[i].plugins]] : [])) as [string, Record<string, string>][]) }; }, apply, records, check };
 }
 export type Hub = ReturnType<typeof createHub>;
 

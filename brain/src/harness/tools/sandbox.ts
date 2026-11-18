@@ -55,21 +55,24 @@ export function developerDir(): Promise<string | null> {
   dir => /^\/Applications\/Xcode[^/]*\.app\/Contents\/Developer$|^\/Library\/Developer\/CommandLineTools$/.test(dir) ? dir : null, () => null);
 }
 // runtime is a trusted test seam for synthetic runtime-directory sentinels.
-export async function profile(scopes: string[], scratch: string, protectedPaths: string[], suppliedRuntime?: Runtime, policy: ProtectionPolicy = protectionPolicy()) {
- const runtime = suppliedRuntime ?? await runtimePaths();
+export async function profile(scopes: string[], scratch: string | null, protectedPaths: string[], suppliedRuntime?: Runtime, policy: ProtectionPolicy = protectionPolicy(), restrictedExecutable?: string, writable?: { roots: string[]; paths?: string[] }) {
+ const runtime = restrictedExecutable ? { node: restrictedExecutable, paths: [] } : suppliedRuntime ?? await runtimePaths();
  const dev = await developerDir();
  const os = ['/System/Library', '/System/Volumes/Preboot/Cryptexes/OS', '/usr/bin', '/usr/lib', '/usr/share', '/bin', '/sbin', '/private/var/db/dyld', '/dev', ...(dev ? [dev] : [])];
  const ancestors = new Set<string>();
- for (const path of [...scopes, scratch, ...runtime.paths, ...(dev ? [dev] : [])]) {
+ const locations = scratch ? [...scopes, scratch] : scopes;
+ for (const path of [...locations, ...runtime.paths, ...(dev ? [dev] : [])]) {
   for (let ancestor = dirname(path); ancestor !== '/'; ancestor = dirname(ancestor)) ancestors.add(ancestor);
  }
  const source = `(version 1) (deny default)
- (allow process-exec process-fork sysctl-read)
+ (allow process-fork sysctl-read)
+ ${restrictedExecutable ? `(allow process-exec (literal ${quote(restrictedExecutable)}))` : '(allow process-exec)'}
  (allow file-read* ${os.map(path => `(subpath ${quote(path)})`).join(' ')} (literal "/"))
  (allow signal (target same-sandbox))
  (allow file-read-metadata ${[...ancestors].map(path => `(literal ${quote(path)})`).join(' ')})
- (allow file-read* file-write* ${[...scopes, scratch].map(path => `(subpath ${quote(path)})`).join(' ')})
- (allow file-read* ${runtime.paths.map(path => `(literal ${quote(path)})`).join(' ')})
+ (allow file-read* ${restrictedExecutable ? '' : 'file-write* '}${locations.map(path => `(subpath ${quote(path)})`).join(' ')})
+ ${restrictedExecutable && writable ? `(allow file-write* ${writable.roots.map(path => `(subpath ${quote(path)})`).join(' ')} ${(writable.paths ?? []).map(path => `(literal ${quote(path)})`).join(' ')})` : ''}
+ ${runtime.paths.length ? `(allow file-read* ${runtime.paths.map(path => `(literal ${quote(path)})`).join(' ')})` : ''}
  (allow file-write* (literal "/dev/null"))
  (allow file-read-metadata (subpath "/opt/homebrew/opt") (literal "/opt") (literal "/opt/homebrew") (literal "/opt/homebrew/Cellar"))
  ${protectedPaths.map(path => `(deny file-read* file-write* (subpath ${quote(path)}))`).join('\n')}

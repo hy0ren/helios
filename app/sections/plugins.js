@@ -23,7 +23,7 @@
     { g: 'Skills', id: 'tdd-guard', name: 'tdd-guard', sub: 'v0.3', kind: 'Skill', st: ['ok', 'miss', 'miss', 'miss', 'miss'], upd: 'Today', what: 'Found in Claude Code. Makes the agent write a failing test before the fix.' },
     { g: 'Skills', id: 'notion-export', name: 'notion-export', sub: 'v1.0', kind: 'Skill', st: ['miss', 'miss', 'ok', 'miss', 'miss'], upd: 'Today', what: 'Found in Cursor. Exports Notion pages to Markdown for the vault.' }
   ];
-  const WORDS = { ok: 'Installed', diff: 'Differs from hub', miss: 'Missing', wait: 'Waiting on you' };
+  const WORDS = { ok: 'Installed', diff: 'Differs from hub', miss: 'Missing', wait: 'Waiting on you', off: 'Not there' };
   function hubItems() {
     /* Hermes-written skills you added to the hub sync to all 5 tools like any hub skill */
     const shared = HERMES_SKILLS.filter(x => (S.hermesShared || {})[x.id]).map(x => ({ ...x, g: 'Skills', kind: 'Skill', src: 'hermes', hermes: true, shared: true, st: ['ok', 'ok', 'ok', 'ok', 'ok'] }));
@@ -48,7 +48,8 @@
       `<div class="th-w"><div class="th-wt">${t}<span class="th-ws ${it.st[i]}">${it.st[i] === 'ok' ? 'Installed' : WORDS[it.st[i]]}</span></div><code>${esc(pathsOf(it)[i])}</code></div>`).join('') + `</div>`;
     let block = '', acts = '';
     const d = odd.find(([s]) => s === 'diff');
-    if (d && it.diff) {
+    if (it.outside) acts = h.button('Add to the hub', { variant: 'primary', attrs: 'data-th="adopt"' });
+    else if (d && it.diff) {
       block = `<h4 class="th-h4">Difference in ${TOOLS[d[1]]}</h4><div class="th-diffmeta">Hub, updated ${esc(it.upd)}, against the ${esc(it.diff[0])}</div>` +
         diffPre(it.diff[1], `${esc(it.name)} difference in ${TOOLS[d[1]]}`);
       acts = h.button(`Push hub version to ${TOOLS[d[1]]}`, { variant: 'primary', attrs: `data-th="push" data-i="${d[1]}"` }) +
@@ -60,11 +61,11 @@
         : h.button(`Install in ${odd.map(([, j]) => TOOLS[j]).join(' and ')}`, { attrs: `data-th="install"` });
     } else acts = `<p class="th-ok"><span class="dot ok"></span>In sync with all 5 tools</p>` + h.button('Ask Helios about it', { variant: 'ai', attrs: 'data-th="ask"' });
     const where2 = (s) => { const t = odd.filter(([x]) => x === s).map(([, i]) => TOOLS[i]); return t.length > 2 ? t.length + ' tools' : andList(t); };
-    const meta = odd.some(([s]) => s === 'diff') ? 'Differs in ' + where2('diff') : odd.some(([s]) => s === 'wait') ? 'Waiting on you'
+    const meta = it.outside ? spread(it.st).text : odd.some(([s]) => s === 'diff') ? 'Differs in ' + where2('diff') : odd.some(([s]) => s === 'wait') ? 'Waiting on you'
       : odd.length ? 'Missing in ' + where2('miss') : 'In sync';
     return h.panel(esc(it.name), esc(meta), `<div class="th-dsub">${esc(it.kind)}, ${esc(it.sub)}, updated in the hub ${esc(it.upd)}</div><p class="th-what">${esc(it.what)}</p>` +
       `<div class="th-acts">${acts}</div><h4 class="th-h4">Where each tool keeps it</h4>${where}${block}`,
-      { status: odd.some(([s]) => s !== 'miss') ? 'you' : odd.length ? 'off' : 'ok', cls: 'th-drawer', id: 'th-drawer' });
+      { status: it.outside ? 'off' : odd.some(([s]) => s !== 'miss') ? 'you' : odd.length ? 'off' : 'ok', cls: 'th-drawer', id: 'th-drawer' });
   }
 
   /* ---------- live: the brain's tool hub (plan, then one install approval, then the tools are written) ---------- */
@@ -102,13 +103,37 @@
     } catch (e) { H.toast(e.message); }
   }
 
+  /* Claude plugins' skills and MCP servers that aren't in the hub: pick which to add (the brain only reads plugin files) */
+  async function livePlugins() {
+    let plan;
+    try { plan = await brain('/api/hub/plan'); } catch (e) { H.toast(e.message); return; }
+    const from = (plan.plugins || {}).claude || {}, open = new Set((plan.onlyIn || {}).claude || []);
+    const keys = Object.keys(from).filter(k => open.has(k));
+    if (!keys.length) { H.toast(Object.keys(from).length ? 'Everything from your Claude plugins is already in the hub' : 'No Claude plugins found'); return; }
+    const by = {};
+    keys.forEach(k => (by[from[k]] = by[from[k]] || []).push(k));
+    const fields = `<div class="th-plug">` + Object.keys(by).sort().map(p => `<fieldset><legend>${esc(p)}</legend>` + by[p].sort().map(k =>
+      `<label class="check"><input type="checkbox" name="item" value="${esc(k)}"><span class="check-box">${ic('check')}</span><span class="check-text">${esc(k.replace(/^skill:/, ''))} <span class="muted">${k.startsWith('skill:') ? 'Skill' : 'MCP server'}</span></span></label>`).join('') + `</fieldset>`).join('') + `</div>`;
+    H.openDialog({ title: 'Add from Claude plugins', text: `${plural(keys.length, 'item')} from ${plural(Object.keys(by).length, 'plugin')} aren’t in the hub yet. Added items sync to your other tools after you approve.`,
+      fields, submit: 'Add to hub', onSubmit(form) {
+        const items = [...form.querySelectorAll('[name="item"]:checked')].map(x => x.value);
+        if (!items.length) return 'Pick at least one item';
+        brain('/api/hub/import', { items }).then(r => H.toast(r.added.length ? `Added ${plural(r.added.length, 'item')} to the hub` : `Nothing added. ${andList(r.differ)} differ between tools`), e => H.toast(e.message));
+        return true;
+      } });
+  }
+
+  /* an item only a tool has (its own, or a Claude plugin's): copy it into the hub, then it syncs like the rest */
+  const adopt = (it) => brain('/api/hub/import', { items: [itemOf(it)] })
+    .then(r => H.toast(r.added.length ? `Added ${it.name} to the hub` : `${it.name} differs between tools, so it stays where it is`), e => H.toast(e.message));
+
   const overview = {
     live: true,
     render() {
       const items = hubItems();
-      if (!items.length) return h.pageHead('Plugins', 'Your skills, MCP servers and instruction files, synced to 5 coding tools.') + h.empty('Nothing in the hub yet. Import the skills, MCP servers and instruction files your coding tools already have.', h.button('Import from tools', { icon: 'arrow-down', attrs: 'data-th="import"' }));
+      if (!items.length) return h.pageHead('Plugins', 'Your skills, MCP servers and instruction files, synced to 5 coding tools.') + h.empty('Nothing in the hub yet. Import the skills, MCP servers and instruction files your coding tools already have.', h.button('Import from tools', { icon: 'arrow-down', attrs: 'data-th="import"' }) + (H.live ? h.button('Add from plugins', { attrs: 'data-th="plugins"' }) : ''));
       const sel = items.find(x => x.id === S.hubSel) || items[0];
-      const all = items.flatMap(x => x.st), nDiff = all.filter(s => s === 'diff').length, nMiss = all.filter(s => s === 'miss').length, nWait = all.filter(s => s === 'wait').length, nOk = all.filter(s => s === 'ok').length;
+      const all = items.filter(x => !x.outside).flatMap(x => x.st), nDiff = all.filter(s => s === 'diff').length, nMiss = all.filter(s => s === 'miss').length, nWait = all.filter(s => s === 'wait').length, nOk = all.filter(s => s === 'ok').length;
       let g = '';
       const rows = items.map(it => {
         const head = it.g !== g ? `<tr class="th-group"><th colspan="6" scope="colgroup">${(g = it.g)}</th></tr>` : '';
@@ -118,13 +143,13 @@
           `<th scope="row"><span class="th-name">${esc(it.name)}</span><span class="th-sub">${esc(it.sub)}</span></th>` +
           it.st.map(s => `<td>${cell(s)}</td>`).join('') + `</tr>`;
       }).join('');
-      const legend = `<span class="th-legend"><span>${cell('ok')}Installed</span><span>${cell('diff')}Differs</span><span>${cell('miss')}Missing</span><span>${cell('wait')}Needs approval</span></span>`;
+      const legend = `<span class="th-legend"><span>${cell('ok')}Installed</span><span>${cell('diff')}Differs</span><span>${cell('miss')}Missing</span><span>${cell('wait')}Needs approval</span><span>${cell('off')}Not in the hub</span></span>`;
       const matrix = `<table class="table th-table"><thead><tr><th><span class="sr-only">Item</span></th>${TOOLS.map(t => `<th>${t}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
       return h.pageHead('Plugins', `Your skills, MCP servers and instruction files, synced to 5 coding tools. ${andList([
           nDiff && plural(nDiff, 'copy differs', 'copies differ'),
           nMiss && `${nMiss} ${nMiss === 1 ? 'is' : 'are'} missing`,
           nWait && `${nWait} ${nWait === 1 ? 'needs' : 'need'} approval`]) || 'Everything matches the hub'}.`,
-        h.button('Import from tools', { icon: 'arrow-down', attrs: 'data-th="import"' }) + h.button('Sync all', { variant: 'primary', icon: 'refresh', attrs: 'data-th="sync"' })) +
+        h.button('Import from tools', { icon: 'arrow-down', attrs: 'data-th="import"' }) + (H.live ? h.button('Add from plugins', { attrs: 'data-th="plugins"' }) : '') + h.button('Sync all', { variant: 'primary', icon: 'refresh', attrs: 'data-th="sync"' })) +
         `<div class="th-grid">` +
           h.panel('Hub', `${nOk} of ${all.length} in sync`, `${legend}<div class="th-scroll">${matrix}</div>`, { status: 'none', cls: 'th-hub' }) +
           `<aside class="th-side">${hubDrawer(sel)}</aside>` +
@@ -145,6 +170,8 @@
           if (H.live) {
             if (act === 'sync') liveSync(() => true, 'Sync all');
             else if (act === 'import') liveImport();
+            else if (act === 'plugins') livePlugins();
+            else if (act === 'adopt') adopt(it);
             else if (act === 'install' || act === 'push') liveSync(c => c.item === itemOf(it) && (act === 'install' || c.tool === IDS[i]), `Sync ${it.name}`);
             else if (act === 'approve') H.navigate('command', 'jobs');
             else if (act === 'ask') H.panel.ask(`What does ${esc(it.name)} do, and which agents use it?`, { title: it.name, context: it.what });
@@ -186,6 +213,7 @@
   /* where an item stands across the 5 tools, in words: "All 5 tools", "Missing in Antigravity", "Waiting on you in Cursor" */
   function spread(st) {
     const by = (k) => st.map((s, i) => s === k ? TOOLS[i] : null).filter(Boolean);
+    if (by('off').length) return { tone: 'sched', text: `Only in ${andList(by('ok'))}, not in the hub` };
     if (by('wait').length) return { tone: 'need', text: 'Waiting on you in ' + andList(by('wait')) };
     if (by('diff').length) return { tone: 'need', text: 'Differs in ' + andList(by('diff')) };
     const miss = by('miss');
@@ -215,12 +243,12 @@
   function addMcpDialog() {
     H.openDialog({
       title: 'Add MCP server',
-      text: 'Helios writes it into each tool’s own config. Secrets go in the macOS Keychain, never in a config file.',
+      text: 'Helios writes it into each tool’s own config. Secrets go in Helios’s .env file, never in a tool’s config.',
       fields: `<label class="field"><span>Name</span><input class="input" name="name" autocomplete="off" placeholder="Strava, Linear"></label>` +
         `<div class="field"><span class="field-label" id="mcp-tr-l">How it runs</span><div class="seg" role="group" aria-labelledby="mcp-tr-l">` +
           `<button type="button" data-pick="tr" data-value="Local command" aria-pressed="true">Local command</button><button type="button" data-pick="tr" data-value="Remote URL" aria-pressed="false">Remote URL</button></div></div>` +
         `<label class="field"><span>Command or URL</span><input class="input" name="run" autocomplete="off" placeholder="npx strava-mcp"></label>` +
-        `<label class="field"><span>Secret name</span><input class="input" name="sec" autocomplete="off" placeholder="Strava API token"><span class="hint">Optional. Helios asks for the value in a Keychain prompt.</span></label>` +
+        `<label class="field"><span>Secret name</span><input class="input" name="sec" autocomplete="off" placeholder="Strava API token"><span class="hint">Optional. Helios keeps the value in its .env file.</span></label>` +
         `<div class="field"><span class="field-label" id="mcp-to-l">Install in</span><div class="chips" role="group" aria-labelledby="mcp-to-l">` +
           TOOLS.map((t, i) => `<button type="button" class="chip" data-tool="${i}" aria-pressed="true">${t}</button>`).join('') + `</div></div>`,
       submit: 'Approve install',
@@ -260,26 +288,26 @@
     live: true,
     render() {
       const items = mcpItems(), sel = items.find(x => x.id === S.mcpSel) || items[0];
-      if (!sel) return h.pageHead('MCP servers', 'Shared across your 5 coding tools. Secrets stay in the macOS Keychain.') + h.empty('No MCP servers in the hub yet.');
+      if (!sel) return h.pageHead('MCP servers', 'Shared across your 5 coding tools. Secrets stay in Helios’s .env file.') + h.empty('No MCP servers in the hub yet.');
       const nSec = items.filter(x => metaOf(x).sec).length;
       const rows = items.map(it => {
         const m = metaOf(it), sp = spread(it.st);
         return `<tr tabindex="0" class="pl-row${it.id === sel.id ? ' sel' : ''}" data-mcp="${esc(it.id)}"${it.id === sel.id ? ' aria-current="true"' : ''}` +
-          h.ai(`${esc(it.name)} MCP server\n${m.tr}. ${esc(it.what)} ${sp.text}. ${m.sec ? m.sec + ' is in the Keychain.' : 'No secrets.'}`, '', 'Show where it lives|Test the connection') + `>` +
-          `<td><span class="pl-name">${esc(it.name)}</span><span class="pl-sub">${esc(m.tr || '')}${m.sec ? ', secret in Keychain' : ''}</span></td>` +
+          h.ai(`${esc(it.name)} MCP server\n${m.tr}. ${esc(it.what)} ${sp.text}. ${m.sec ? m.sec + ' is in the .env file.' : 'No secrets.'}`, '', 'Show where it lives|Test the connection') + `>` +
+          `<td><span class="pl-name">${esc(it.name)}</span><span class="pl-sub">${esc(m.tr || '')}${m.sec ? ', secret in .env' : ''}</span></td>` +
           `<td>${h.pill(esc(sp.text), sp.tone)}</td></tr>`;
       }).join('');
       const table = `<table class="table pl-table"><thead><tr><th>Server</th><th>Tools</th></tr></thead><tbody>${rows}</tbody></table>`;
       const m = metaOf(sel), waits = sel.st.includes('wait');
       const detail = h.panel(esc(sel.name), esc(spread(sel.st).text), `<p class="th-what">${esc(sel.what)}</p>` +
         `<dl class="pl-kv"><dt>Runs as</dt><dd>${esc(m.tr || '')}</dd><dt>Starts with</dt><dd><code>${esc(m.run || '')}</code></dd>` +
-        `<dt>Secrets</dt><dd>${m.sec ? esc(m.sec) + ', in the macOS Keychain' : 'None needed'}</dd><dt>Updated</dt><dd>${esc(sel.upd)}</dd></dl>` +
+        `<dt>Secrets</dt><dd>${m.sec ? esc(m.sec) + ', in Helios’s .env file' : 'None needed'}</dd><dt>Updated</dt><dd>${esc(sel.upd)}</dd></dl>` +
         `<div class="th-acts">${waits ? h.button(`Approve install in ${TOOLS[sel.st.indexOf('wait')]}`, { variant: 'primary', attrs: 'data-mc="approve"' }) : ''}` +
-        h.button(H.live ? 'Sync to every tool' : 'Test the connection', { attrs: 'data-mc="test"' }) + `</div>` +
+        (sel.outside ? h.button('Add to the hub', { variant: 'primary', attrs: 'data-mc="adopt"' }) : h.button(H.live ? 'Sync to every tool' : 'Test the connection', { attrs: 'data-mc="test"' })) + `</div>` +
         `<h4 class="th-h4">Where each tool keeps it</h4><div class="th-where">` + TOOLS.map((t, i) =>
           `<div class="th-w"><div class="th-wt">${t}<span class="th-ws ${sel.st[i]}">${WORDS[sel.st[i]]}</span></div><code>${esc(MCP_PATHS[i])}</code></div>`).join('') + `</div>`,
         { status: waits ? 'you' : sel.st.every(s => s === 'ok') ? 'ok' : 'off', cls: 'th-drawer', ai: `${sel.name} MCP server\n${m.tr}. ${sel.what} ${spread(sel.st).text}.` });
-      return h.pageHead('MCP servers', `${plural(items.length, 'server')} shared across your 5 coding tools. ${nSec} use secrets, all kept in the macOS Keychain.`,
+      return h.pageHead('MCP servers', `${plural(items.length, 'server')} shared across your 5 coding tools. ${nSec} use secrets, all kept in Helios’s .env file.`,
         h.button('Add MCP server', { variant: 'primary', icon: 'plug', attrs: 'data-mc="add"' })) +
         `<div class="th-grid">${h.panel('Servers', plural(items.length, 'server'), `<div class="th-scroll">${table}</div>`, { status: 'none' })}<aside class="th-side">${detail}</aside></div>`;
     },
@@ -291,6 +319,7 @@
         if (H.live) {   /* the vault's Tools/mcp.json is the master: add servers there or import them from a tool */
           if (b.dataset.mc === 'add') H.toast('Add the server to Tools/mcp.json in your vault, or import it from a tool on Overview.');
           else if (b.dataset.mc === 'approve') H.navigate('command', 'jobs');
+          else if (b.dataset.mc === 'adopt') adopt(it);
           else if (b.dataset.mc === 'test') liveSync(c => c.item === itemOf(it), `Sync ${it.name}`);
           return;
         }
@@ -318,16 +347,17 @@
     { id: 'trail-conditions', name: 'trail-conditions', sub: 'v0.2', upd: 'Oct 21', what: 'Checks trail reports and the hourly forecast before a long run on the River loop.' },
     { id: 'arxiv-digest', name: 'arxiv-digest', sub: 'v0.1', upd: 'Oct 22', what: 'Summarizes new arXiv abstracts from the offline library on topics you follow.' }
   ];
-  const SRC_WORD = { yours: 'Yours', imported: 'Imported', hermes: 'Hermes-written' };
+  const SRC_WORD = { yours: 'Yours', imported: 'Imported', hermes: 'Hermes-written', plugin: 'Plugin', tool: 'Only in a tool' };
   function skillItems() {
     const sh = S.hermesShared || {};
-    const hub = hubItems().filter(x => x.kind === 'Skill').map(x => ({ ...x, ...(SKILL_META[x.id] || { src: x.src || 'yours', hermes: !!x.hermes }) }));
+    const hub = hubItems().filter(x => x.kind === 'Skill').map(x => ({ ...x, ...(x.outside ? { src: / plugin$/.test(x.from) ? 'plugin' : 'tool', hermes: false }
+      : SKILL_META[x.id] || { src: x.src || 'yours', hermes: !!x.hermes }) }));
     const hm = HERMES_SKILLS.filter(x => !sh[x.id]).map(x => ({ ...x, kind: 'Skill', src: 'hermes', hermes: true, st: ['miss', 'miss', 'miss', 'miss', 'miss'] }));
     return hub.concat(hm);
   }
   /* the tools a skill is linked into, as one line */
   function linkedInto(it) {
-    const tools = TOOLS.filter((t, i) => it.st[i] !== 'miss');
+    const tools = TOOLS.filter((t, i) => it.st[i] === 'ok' || it.st[i] === 'diff' || it.st[i] === 'wait');
     const list = tools.length === 5 ? 'All 5 tools' : tools.length ? andList(tools) : '';
     return [list, it.hermes ? 'Hermes' : ''].filter(Boolean).join(', plus ') || 'Not linked yet';
   }
@@ -339,11 +369,13 @@
       const items = f === 'all' ? all : all.filter(x => x.src === f);
       const count = (k) => all.filter(x => x.src === k).length;
       const chips = `<div class="chips pl-chips" role="group" aria-label="Filter by source">` +
-        [['all', 'All', all.length], ['yours', 'Yours', count('yours')], ['imported', 'Imported', count('imported')], ['hermes', 'Hermes-written', count('hermes')]].map(([k, l, n]) =>
+        [['all', 'All', all.length], ['yours', 'Yours', count('yours')], ['imported', 'Imported', count('imported')], ['hermes', 'Hermes-written', count('hermes')],
+          ['plugin', 'Plugins', count('plugin')], ['tool', 'Only in a tool', count('tool')]].filter(([k, , n]) => n || k === f || ['all', 'yours', 'imported', 'hermes'].includes(k)).map(([k, l, n]) =>
           `<button type="button" class="chip" data-sf="${k}" aria-pressed="${f === k}">${l} <span class="count">${n}</span></button>`).join('') + `</div>`;
       const rows = items.map(it => {
         const sp = spread(it.st);
-        const act = it.src === 'hermes' && !it.shared ? h.button('Add to the hub', { size: 'sm', attrs: `data-share="${esc(it.id)}"` })
+        const act = it.outside ? h.button('Add to the hub', { size: 'sm', attrs: `data-adopt="${esc(it.id)}"` })
+          : it.src === 'hermes' && !it.shared ? h.button('Add to the hub', { size: 'sm', attrs: `data-share="${esc(it.id)}"` })
           : sp.tone === 'sched' && it.src !== 'hermes' ? h.button('Install everywhere', { size: 'sm', attrs: `data-inst="${esc(it.id)}"` }) : '';
         return `<tr tabindex="0"${h.ai(`${esc(it.name)} skill (SKILL.md), ${esc(it.sub)}\n${esc(it.what)} Source: ${SRC_WORD[it.src]}${it.from ? ' from ' + it.from : ''}. Linked into ${linkedInto(it)}.`, '', 'Show the SKILL.md|Which agents use it')}>` +
           `<td><span class="pl-name">${esc(it.name)}</span><span class="pl-sub">${esc(it.sub)}, ${esc(it.upd)}</span></td>` +
@@ -360,6 +392,8 @@
     },
     mount(el) {
       el.addEventListener('click', (e) => {
+        const ad = e.target.closest('[data-adopt]');
+        if (ad) { const it = hubItems().find(x => x.id === ad.dataset.adopt); if (it && H.live) adopt(it); return; }
         const f = e.target.closest('[data-sf]'), sh = e.target.closest('[data-share]'), ins = e.target.closest('[data-inst]'), imp = e.target.closest('[data-sk="import"]');
         if (f) { S.skillFilter = f.dataset.sf; H.rerender(); }
         else if (H.live && (sh || ins || imp)) {   /* Hermes's links are its realm's skill:<name> entries; installs go through the hub's approval */

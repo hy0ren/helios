@@ -26,7 +26,7 @@ export function createPush(d: { secrets: Secrets; dataDir: string; subject?: str
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
 
-  // VAPID keys live in the Keychain (service helios, account vapid), made on first use.
+  // VAPID keys live in the repo's .env (VAPID), made on first use.
   async function vapid(): Promise<{ publicKey: string; privateKey: string }> {
     const saved = await d.secrets.get('vapid');
     if (saved) return JSON.parse(saved);

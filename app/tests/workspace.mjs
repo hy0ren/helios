@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /* The Chats workspace: tiled chat windows on a real brain, temp vault, fake models. */
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { writeGitHistory, writeGitWorktree } from './fixtures/git-history.mjs';
 import { Vault } from '../../brain/src/vault.ts';
 import { Index } from '../../brain/src/index-db.ts';
 import { Caps } from '../../brain/src/caps.ts';
@@ -121,7 +122,8 @@ tools.push(task, ...createSessionTools({ harness: () => harness }));
 const runTool = createDispatcher({ tools, permissions: { check: async (tool, input, c) => check(tool, input, { mode: c.mode, rules: { allow: [], deny: [] } }) } });
 const subs = { roles: id => lost.has(id) ? [] : task.subs.roles(id), tell: (id, ...a) => lost.has(id) ? undefined : task.subs.tell(id, ...a), followUp: (...a) => task.subs.followUp(...a),
   saved: id => task.subs.saved(id), restore: (...a) => task.subs.restore(...a) };
-const start = () => createHarness({ vault, index, log, dataDir: join(dir, 'data'), backendFactory: backend, runTool, subs, grants });
+const dataDir = join(dir, 'data'); await mkdir(dataDir, { mode: 0o700 });
+const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants });
 let harness = await start();
 const live = new Proxy({}, { get: (_, k) => harness[k] });
 const restart = async () => {
@@ -487,6 +489,45 @@ try {
   await followTurn.getByText('Follow-up answer', { exact: true }).waitFor();
   assert.equal(await editTurn.getByText('Edited the file.', { exact: true }).count(), 1);
   assert.equal(await followTurn.locator('.ws-diff, .ws-queued').count(), 0);
+  const recall = proj.locator('textarea');
+  await recall.press('ArrowUp');
+  assert.equal(await recall.inputValue(), 'Follow-up while editing');
+  await recall.press('ArrowUp');
+  assert.equal(await recall.inputValue(), 'Revised follow-up');
+  await recall.press('ArrowDown');
+  assert.equal(await recall.inputValue(), 'Follow-up while editing');
+  await recall.press('ArrowDown');
+  assert.equal(await recall.inputValue(), '');
+  await recall.fill('An unsent draft');
+  await recall.press('ArrowUp');
+  assert.equal(await recall.inputValue(), 'An unsent draft');
+  await recall.fill('');
+  const stashUrl = `${server.url}/api/harness/sessions/${P}/stashes`;
+  assert.equal((await fetch(stashUrl)).status, 401);
+  await recall.fill('  Save this <draft>\n');
+  await recall.press('Control+s');
+  await page.waitForFunction(() => document.querySelector('.ws-win.focus textarea')?.value === '');
+  const stashPath = new URL(stashUrl).pathname + '/';
+  const removedAfterRestore = page.waitForResponse(r => new URL(r.url()).pathname.startsWith(stashPath) && r.request().method() === 'POST' && r.ok());
+  await recall.press('Control+s');
+  await page.waitForFunction(() => document.querySelector('.ws-win.focus textarea')?.value === '  Save this <draft>\n');
+  await removedAfterRestore;
+  await recall.press('Control+s');
+  await page.waitForFunction(() => document.querySelector('.ws-win.focus textarea')?.value === '');
+  await recall.fill('Second saved draft');
+  await proj.getByRole('button', { name: 'Saved prompts' }).click();
+  const saved = page.getByRole('dialog', { name: 'Saved prompts' });
+  await saved.getByRole('button', { name: 'Save current draft' }).click();
+  await saved.waitFor({ state: 'detached' });
+  await recall.press('Control+s');
+  await saved.getByRole('button', { name: 'Remove Second saved draft' }).click();
+  await saved.getByRole('button', { name: 'Confirm removal of Second saved draft' }).click();
+  await saved.getByRole('button', { name: 'Confirm removal of Second saved draft' }).waitFor({ state: 'detached' });
+  await saved.getByRole('button', { name: 'Restore Save this <draft>' }).click();
+  await saved.waitFor({ state: 'detached' });
+  assert.equal(await recall.inputValue(), '  Save this <draft>\n');
+  assert.equal(harness.events(P).some(e => e.t === 'user' && /Save this|Second saved/.test(e.v)), false);
+  await recall.fill('');
   const navigator = proj.getByRole('combobox', { name: 'Jump to turn' });
   await navigator.selectOption({ label: 'edit' });
   assert.ok(await editTurn.locator('.entry.me').evaluate(e => document.activeElement === e));
@@ -858,6 +899,8 @@ try {
   for (let i = 0; i < 3; i++) await splitFocused('right');
   for (let c = 0; c < 4; c++) { await focusAt((await columnTops())[c]); for (let i = 0; i < 3; i++) await splitFocused('down'); }
   await checkGrid('newest window');
+  /* at full size the composer stays one line, so each reply keeps room to read */
+  assert.deepEqual(await wins().evaluateAll(ns => ns.map(n => n.querySelector('.ws-log').clientHeight).filter(h => h < 110)), [], 'every log has room at 4x4');
   await closeAll(); await page.waitForFunction(() => document.querySelectorAll('.ws-win').length === 1);
   for (let i = 0; i < 3; i++) { await focusAt(0); await splitFocused('right'); }
   for (let c = 0; c < 4; c++) for (let i = 0; i < 3; i++) { await focusAt((await columnTops())[c]); await splitFocused('down'); }
@@ -927,6 +970,143 @@ try {
   assert.equal(await fork.locator('textarea').inputValue(), '');
   const forkId = await page.evaluate(() => Helios.current.page);
   assert.equal(harness.get(forkId).forkedFrom.id, P);
+  await fork.getByRole('button', { name: 'Close window' }).click();
+  await fork.waitFor({ state: 'detached' });
+  await proj.locator('textarea').fill('Keep this source draft');
+  await followTurn.getByRole('button', { name: 'Edit in new session', exact: true }).click();
+  await fork.getByText('Edited the file.', { exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector('.ws-win.focus textarea')?.value === 'Follow-up while editing');
+  assert.equal(await fork.getByText('Follow-up answer', { exact: true }).count(), 0);
+  const original = page.locator('.ws-win', { has: page.getByText('Follow-up answer', { exact: true }) });
+  assert.equal(await original.locator('textarea').inputValue(), 'Keep this source draft');
+
+  // Git review reads the linked checkout and compares against the shared branch history.
+  await closeAll();
+  const repo = join(dir, 'git-review '), checkout = join(dir, 'git-review-linked');
+  await mkdir(repo);
+  const git = (cwd, ...args) => assert.equal(spawnSync('/usr/bin/git', ['-C', cwd, ...args], {
+    env: { PATH: '/usr/bin:/bin', HOME: dir, GIT_CONFIG_NOSYSTEM: '1' }
+  }).status, 0);
+  git(repo, 'init', '-q', '-b', 'review-primary');
+  const history = await writeGitHistory(repo, 'workspace-review');
+  await writeGitWorktree(repo, checkout, 'workspace-review');
+  await writeFile(join(checkout, 'readme.txt'), 'staged version\n');
+  git(checkout, 'add', '--', 'readme.txt');
+  await writeFile(join(checkout, 'readme.txt'), 'working version\n');
+  await writeFile(join(checkout, '.env'), 'private value\n');
+  const { id: gitId } = await page.evaluate(cwd => Helios.call('POST', '/api/harness/sessions', { cwd, backend: 'Local coder', mode: 'default' }), checkout);
+  assert.equal((await fetch(`${server.url}/api/harness/sessions/${gitId}/git`)).status, 401);
+  await page.evaluate(id => Helios.workspace.open({ kind: 'project', id }, 'focus'), gitId);
+  await proj.getByRole('button', { name: 'Git changes' }).click();
+  const gitDialog = page.getByRole('dialog', { name: 'Git changes' });
+  await gitDialog.getByRole('status').filter({ hasText: /^workspace-review$/ }).waitFor();
+  assert.equal(await gitDialog.getByText('.env', { exact: true }).count(), 0);
+  await gitDialog.getByText('readme.txt', { exact: true }).click();
+  await gitDialog.getByText('+staged version', { exact: true }).waitFor();
+  await gitDialog.getByText('+working version', { exact: true }).waitFor();
+  await writeFile(join(checkout, 'fresh.txt'), 'new file\n');
+  await gitDialog.getByRole('button', { name: 'Refresh' }).click();
+  await gitDialog.getByText('fresh.txt', { exact: true }).click();
+  await gitDialog.getByText('+new file', { exact: true }).waitFor();
+  const reviewSource = gitDialog.getByLabel('Review source');
+  await reviewSource.selectOption('refs/remotes/origin/main');
+  await gitDialog.getByText('Changes since the merge base with origin/main', { exact: true }).waitFor();
+  await gitDialog.getByText('readme.txt', { exact: true }).click();
+  await gitDialog.getByText('+branch-only version', { exact: true }).waitFor();
+  assert.equal(await gitDialog.getByText('fresh.txt', { exact: true }).count(), 0);
+  assert.equal(await gitDialog.getByText('+working version', { exact: true }).count(), 0);
+  await reviewSource.selectOption('commits');
+  const commit = gitDialog.getByLabel('Commit', { exact: true });
+  await gitDialog.getByRole('status').filter({ hasText: 'Changes in commit ' + history.head.slice(0, 12) }).waitFor();
+  await commit.selectOption(history.ancestor);
+  await gitDialog.getByRole('status').filter({ hasText: 'Changes in commit ' + history.ancestor.slice(0, 12) }).waitFor();
+  await gitDialog.getByText('readme.txt', { exact: true }).click();
+  await gitDialog.getByText('+shared version', { exact: true }).waitFor();
+  await gitDialog.getByLabel('Commit range').selectOption('refs/remotes/origin/main');
+  await gitDialog.getByRole('status').filter({ hasText: 'Changes in commit ' + history.head.slice(0, 12) }).waitFor();
+  assert.equal(await commit.locator('option').count(), 1);
+  await gitDialog.getByText('readme.txt', { exact: true }).click();
+  await gitDialog.getByText('+branch-only version', { exact: true }).waitFor();
+  assert.equal(await gitDialog.getByText('+working version', { exact: true }).count(), 0);
+  await reviewSource.selectOption('');
+  await gitDialog.getByText('fresh.txt', { exact: true }).waitFor();
+  await gitDialog.getByText('Other worktrees', { exact: true }).click();
+  const primary = await realpath(repo);
+  await gitDialog.getByRole('option', { name: new RegExp('review-primary') }).waitFor({ state: 'attached' });
+  await gitDialog.getByRole('combobox', { name: 'Worktree' }).selectOption(primary);
+  await gitDialog.getByRole('button', { name: 'Open worktree' }).click();
+  const newSession = page.getByRole('dialog', { name: 'New session' });
+  assert.equal(await newSession.locator('[name="cwd"]').inputValue(), primary);
+  await newSession.getByRole('button', { name: 'Create', exact: true }).click();
+  await newSession.waitFor({ state: 'detached' });
+  await page.waitForFunction(id => Helios.current.section === 'chats' && Helios.current.page !== id, gitId);
+  const primaryId = await page.evaluate(() => Helios.current.page);
+  assert.equal(harness.get(primaryId).cwd, primary);
+  assert.equal(harness.get(primaryId).mode, 'default');
+  assert.deepEqual(harness.events(primaryId), []);
+
+  // Create a named worktree in the temp repository, then open a new session there.
+  const createUrl = `${server.url}/api/harness/sessions/${primaryId}/git/worktree`;
+  const unattended = await fetch(createUrl, { method: 'POST', headers: { origin: new URL(server.url).origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'unauthorized', start: 'HEAD' }) });
+  assert.equal(unattended.status, 401);
+  await proj.getByRole('button', { name: 'Git changes' }).click();
+  await gitDialog.getByText('Other worktrees', { exact: true }).click();
+  await gitDialog.getByRole('button', { name: 'Create worktree' }).click();
+  const createWorktree = page.getByRole('dialog', { name: 'Create worktree' });
+  await createWorktree.getByRole('textbox', { name: 'Folder name' }).fill('new-checkout');
+  const checkoutMode = createWorktree.locator('[name="checkout"]');
+  await checkoutMode.selectOption('attach');
+  assert.equal(await createWorktree.locator('[name="start"]').inputValue(), 'refs/heads/workspace-review');
+  assert.equal(await createWorktree.locator('[name="start"] option[value="refs/remotes/origin/main"]').evaluate(option => option.disabled), true);
+  await checkoutMode.selectOption('new');
+  await createWorktree.getByRole('textbox', { name: 'New branch name' }).fill('helios/review');
+  await createWorktree.locator('[name="start"]').selectOption('refs/remotes/origin/main');
+  await createWorktree.getByRole('button', { name: 'Create worktree', exact: true }).click();
+  const created = join(await realpath(dir), 'new-checkout');
+  assert.equal(await newSession.locator('[name="cwd"]').inputValue(), created);
+  await newSession.getByRole('button', { name: 'Create', exact: true }).click();
+  await newSession.waitFor({ state: 'detached' });
+  await page.waitForFunction(id => Helios.current.section === 'chats' && Helios.current.page !== id, primaryId);
+  assert.equal(harness.get(await page.evaluate(() => Helios.current.page)).cwd, created);
+  assert.equal((await harness.gitChanges(await page.evaluate(() => Helios.current.page))).branch, 'helios/review');
+
+  await closeAll();
+  await page.evaluate(id => Helios.workspace.open({ kind: 'project', id }, 'focus'), gitId);
+  await proj.getByRole('button', { name: 'Git changes' }).click();
+  await reviewSource.selectOption('commits');
+  await commit.selectOption(history.ancestor);
+  await gitDialog.getByRole('status').filter({ hasText: 'Changes in commit ' + history.ancestor.slice(0, 12) }).waitFor();
+  await gitDialog.getByRole('button', { name: 'Create worktree from commit' }).click();
+  assert.equal(await createWorktree.locator('[name="start"]').inputValue(), history.ancestor);
+  await createWorktree.getByRole('textbox', { name: 'Folder name' }).fill('historical-checkout');
+  await createWorktree.getByRole('button', { name: 'Create worktree', exact: true }).click();
+  const earlier = join(await realpath(dir), 'historical-checkout');
+  assert.equal(await newSession.locator('[name="cwd"]').inputValue(), earlier);
+  assert.equal(await readFile(join(earlier, 'readme.txt'), 'utf8'), 'shared version\n');
+  assert.equal(await readFile(join(checkout, 'readme.txt'), 'utf8'), 'working version\n');
+
+  await newSession.getByRole('button', { name: 'Cancel' }).click();
+  await page.evaluate(path => Helios.workspace.newProject(path), checkout);
+  await newSession.locator('[name="checkout"]').selectOption('worktree');
+  await newSession.locator('[name="worktreeName"]').fill('isolated-session');
+  await newSession.locator('[name="worktreeBranch"]').fill('helios/isolated-session');
+  await newSession.locator('[name="backend"]').selectOption('Local coder');
+  await newSession.getByRole('button', { name: 'Create', exact: true }).click();
+  await newSession.waitFor({ state: 'detached' });
+  await page.waitForFunction(id => Helios.current.section === 'chats' && Helios.current.page !== id, gitId);
+  const isolated = await page.evaluate(() => Helios.current.page);
+  assert.equal(harness.get(isolated).cwd, join(await realpath(dir), 'isolated-session'));
+  assert.equal((await harness.gitChanges(isolated)).branch, 'helios/isolated-session');
+  assert.deepEqual(harness.events(isolated), []);
+  for (const id of [gitId, primaryId, isolated]) {
+    const row = page.locator(`#tree [data-page="${id}"]`);
+    await row.waitFor({ state: 'attached' });
+    assert.equal(await row.evaluate(node => node.closest('.tree-group').querySelector(':scope > .tree-ghead').dataset.tip), primary);
+  }
+  await page.locator(`#tree [data-add="ws-project:${primary}"]`).click();
+  assert.equal(await newSession.locator('[name="cwd"]').inputValue(), primary);
+  await newSession.getByRole('button', { name: 'Cancel' }).click();
 
   assert.deepEqual(errors, []); console.log('workspace: PASS');
 } finally { hold?.open(); await browser?.close(); await server.close(); await rm(dir, { recursive: true, force: true }); }

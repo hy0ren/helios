@@ -4,7 +4,7 @@
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/plugins-live.mjs */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cp, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
@@ -23,6 +23,9 @@ const work = await mkdtemp(join(tmpdir(), 'helios-plugins-live-'));
 const vault = join(work, 'vault'), home = join(work, 'home');
 await mkdir(join(vault, 'Helios'), { recursive: true }); await mkdir(home);
 for (const t of ['claude', 'codex', 'cursor', 'antigravity', 'opencode']) await cp(join(repo, 'brain/test/fixtures/hub', t), home, { recursive: true });
+const plug = join(home, '.claude/plugins/cache/market/tiny/1.0');   // an enabled Claude plugin with one skill
+await mkdir(join(plug, 'skills/lazy'), { recursive: true }); await writeFile(join(plug, 'skills/lazy/SKILL.md'), '# Lazy\n');
+await writeFile(join(home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'tiny@market': [{ scope: 'user', installPath: plug }] } }));
 const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const env = { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: join(home, 'Library/Application Support/Helios/brain.sock'), HELIOS_VAULT: vault,
   HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_JOBS_DIR: join(work, 'jobs') };
@@ -49,7 +52,15 @@ try {
   await main.getByRole('button', { name: 'Import from tools' }).click();
   await page.locator('.toast', { hasText: /Added \d+ items to the hub\. github differ/ }).waitFor();
   await main.locator('tr[data-hub="mcp:linear"]').waitFor();
-  assert.equal(await main.locator('tr[data-hub="mcp:github"]').count(), 0);
+  // Everything shows: github (only in some tools) and the plugin's skill are listed as not in the hub, never synced.
+  await main.locator('tr[data-hub="mcp:github"] .th-c.off').first().waitFor();
+  await main.locator('tr[data-hub="skill:lazy"]').click();
+  await main.locator('#th-drawer').getByText('Only in Claude Code, not in the hub').waitFor();
+  await page.evaluate(() => Helios.navigate('plugins', 'skills'));
+  const lazy = main.locator('tr', { hasText: 'lazy' });
+  await lazy.getByText('Plugin', { exact: true }).waitFor();
+  assert.equal(await lazy.getByRole('button', { name: 'Add to the hub' }).count(), 1);
+  await page.evaluate(() => Helios.navigate('plugins', 'overview'));
   assert.equal((await cursor()).linear, undefined, 'import writes no tool');
 
   // Sync all: the diff first, then a passkey approval, then the tools change.
@@ -62,7 +73,7 @@ try {
   assert.deepEqual((await cursor()).linear, { url: 'https://mcp.linear.app/sse' });
   assert.equal((await cursor()).github, undefined, 'items outside the hub are never pushed');
   await main.locator('tr[data-hub="mcp:linear"] .th-c.ok').nth(4).waitFor();
-  await page.waitForFunction(() => Helios.data.list('tools').every(t => t.st.every(s => s === 'ok')));
+  await page.waitForFunction(() => Helios.data.list('tools').every(t => t.outside || t.st.every(s => s === 'ok')));
 
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);

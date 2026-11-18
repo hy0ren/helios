@@ -252,3 +252,26 @@ test('a reply outlives its client: saved in full after a disconnect, followed ov
   assert.equal((await collect(g.chat, request())).at(-1).event, 'error');
   assert.match((await g.vault.list('Chats'))[0].body, /stuck\n\n> Reply interrupted\n$/);
 });
+const freeFake = (seen: any[] = []) => ({ async *stream(attempt: any, picked?: any) { const e = { name: 'Groq', base: 'https://free.test/v1', model: 'm1', account: 'free-groq', key: 'k1' }; seen.push(e); await picked?.(e.name); return yield* attempt(e); } });
+const freeLocal = (seen: any[]) => async function*(url: string, m: any, _s: any, opts: any) { seen.push({ url, m, opts }); opts.auth?.via?.('ovh/gpt-oss-120b'); yield { kind: 'text', text: 'From Free' } as const; yield { kind: 'done' } as const; };
+test('explicit Free streams from the provider', async t => {
+  const seen: any[] = [], f = await fixture(t, { free: freeFake(), local: freeLocal(seen) });
+  const events = await collect(f.chat, { ...request(), choice: 'Free' });
+  assert.equal(events[0].data.target, 'free'); assert.equal(events.filter(e => e.event === 'text').map(e => e.data.t).join(''), 'From Free');
+  assert.equal(seen[0].opts.auth.model, 'm1'); assert.equal(seen[0].opts.auth.key, 'k1'); assert.equal(seen[0].url, 'https://free.test/v1');
+  // Free gets its own instructions: who it is, and never to invent plans or prices.
+  assert.match(seen[0].m[0].content, /Daniel's personal assistant/); assert.match(seen[0].m[0].content, /Never invent products, plans/);
+  // The header updates once a provider answers, naming the routed model.
+  const metas = events.filter(e => e.event === 'meta'); assert.equal(metas.length, 2); assert.match(metas[1].data.reason, /^Groq · ovh\/gpt-oss-120b · /);
+  const note = (await f.vault.list('Chats'))[0]; assert.match(note.body, /### Helios · \S+ · Free · Groq · ovh\/gpt-oss-120b\n/);
+  const last: any = (COLLECTIONS.chats.toRecord(note) as any).messages.at(-1); assert.equal(last.target, 'free'); assert.match(last.reason, /Groq · ovh\/gpt-oss-120b/);
+});
+test('Auto falls to Free when capped and nothing is loaded', async t => {
+  const seen: any[] = [], f = await fixture(t, { free: freeFake(), local: freeLocal(seen), models: { url: () => null } }); f.caps.hit('claude');
+  assert.equal((await collect(f.chat, request()))[0].data.target, 'free');
+});
+test('Free with no keys surfaces FREE_NONE', async t => {
+  const { FREE_NONE } = await import('../src/free.ts');
+  const f = await fixture(t, { free: { async *stream() { throw new Error(FREE_NONE); } } });
+  const events = await collect(f.chat, { ...request(), choice: 'Free' }); assert.equal(events.at(-1)!.data.message, FREE_NONE);
+});

@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const require = createRequire(import.meta.url);
+let chromium;
+for (const candidate of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(name => {
+  try { return require.resolve(name); } catch { return null; }
+}), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
+  try { ({ chromium } = await import(pathToFileURL(resolve(candidate)).href)); if (chromium) break; } catch {}
+}
+assert(chromium, 'Playwright required');
+const work = await mkdtemp(join(tmpdir(), 'helios-button-motion-'));
+const html = join(work, 'index.html');
+const app = pathToFileURL(html);
+app.hash = '/command/overview?mock=1';
+const companion = new URL('../../desktop/companion/index.html', import.meta.url);
+const feedback = (page, selector, property, value) => page.waitForFunction(
+  ({ selector, property, value }) => getComputedStyle(document.querySelector(selector))[property] === value,
+  { selector, property, value }
+);
+
+let browser;
+try {
+  execFileSync('python3', [fileURLToPath(new URL('../assemble.py', import.meta.url)), '--out', html]);
+  browser = await chromium.launch({
+    executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(3000);
+  await page.route(/^https:\/\/fonts\./, route => route.abort());
+  await page.goto(app.href);
+
+  // Include controls inserted after startup, as happens in menus and section views.
+  await page.locator('body').evaluate(body => {
+    const fixture = document.createElement('div');
+    fixture.style = 'position:fixed;top:50px;left:100px;z-index:9999;background:#111;padding:12px';
+    fixture.innerHTML = '<button class="btn btn-primary" id="motion-button">Confirm</button> ' +
+      '<a class="btn on-hover" id="motion-link" href="#test">Open</a> ' +
+      '<span class="token" role="button" id="motion-role" tabindex="0">Details</span> ' +
+      '<button class="btn" id="motion-disabled" disabled>Disabled</button> ' +
+      '<button class="btn" id="motion-aria-disabled" aria-disabled="true">Unavailable</button>';
+    body.append(fixture);
+    fixture.querySelector('button').addEventListener('click', () => { fixture.dataset.clicked = 'true'; });
+  });
+
+  for (const selector of ['#tb-search', '#motion-button', '#motion-link', '#motion-role']) {
+    await page.locator(selector).hover();
+    await feedback(page, selector, 'filter', 'brightness(1.12)');
+    assert.ok(await page.locator(selector).evaluate(el => getComputedStyle(el).transitionProperty.includes('filter')));
+    await page.mouse.move(0, 0);
+    await feedback(page, selector, 'filter', 'none');
+  }
+
+  const button = page.locator('#motion-button');
+  await button.hover();
+  await page.mouse.down();
+  await feedback(page, '#motion-button', 'scale', '0.97');
+  await page.mouse.up();
+  assert.equal(await button.evaluate(el => el.parentElement.dataset.clicked), 'true');
+  await feedback(page, '#motion-button', 'scale', 'none');
+
+  await button.focus();
+  await page.keyboard.down('Space');
+  await feedback(page, '#motion-button', 'scale', '0.97');
+  await page.keyboard.up('Space');
+  await feedback(page, '#motion-button', 'scale', 'none');
+
+  for (const selector of ['#motion-disabled', '#motion-aria-disabled']) {
+    await page.locator(selector).hover({ force: true });
+    await page.mouse.down();
+    assert.deepEqual(await page.locator(selector).evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.filter, style.scale, style.transform];
+    }), ['none', 'none', 'none']);
+    await page.mouse.up();
+  }
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await button.hover();
+  await page.mouse.down();
+  assert.deepEqual(await button.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.scale, style.transform];
+  }), ['none', 'none']);
+  await page.mouse.up();
+  await button.evaluate(el => el.parentElement.remove());
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    window.viewAnimations = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      if (this.matches('#main-scroll > .page, #hp-thread')) {
+        window.viewAnimations.push({ view: this.id || 'page', from: frames[0], duration: options.duration });
+      }
+      return animate.call(this, frames, options);
+    };
+  });
+  const viewAnimations = () => page.evaluate(() => window.viewAnimations.splice(0));
+  await page.locator('#tree a[data-page="jobs"]').click();
+  await page.locator('#main-scroll > .view-jobs').waitFor();
+  const [navigation] = await viewAnimations();
+  assert.equal(navigation.view, 'page');
+  assert.ok(navigation.duration <= 200 && navigation.from.opacity >= .7, 'navigation is quick and remains readable');
+  await page.evaluate(() => {
+    Helios.rerender();
+    Helios.navigate('command', 'jobs');
+    location.hash = '#/command/jobs?motion-test=1';
+  });
+  await page.waitForFunction(() => Helios.query['motion-test'] === '1');
+  assert.deepEqual(await viewAnimations(), [], 'same-page updates do not replay navigation');
+
+  const tabs = page.locator('#hp-tabs-list');
+  const selected = tabs.locator('[role="tab"][aria-selected="true"]');
+  const firstTab = await selected.getAttribute('id');
+  await page.locator('#hp-input').fill('A draft in the original tab');
+  await selected.press('ArrowRight');
+  assert.notEqual(await selected.getAttribute('id'), firstTab);
+  const [nextTab] = await viewAnimations();
+  await selected.press('ArrowLeft');
+  assert.equal(await selected.getAttribute('id'), firstTab);
+  assert.equal(await page.locator('#hp-input').inputValue(), 'A draft in the original tab');
+  const [previousTab] = await viewAnimations();
+  assert.deepEqual([nextTab.view, previousTab.view], ['hp-thread', 'hp-thread']);
+  assert.ok(nextTab.duration <= 200 && previousTab.duration <= 200);
+  assert.ok(parseFloat(nextTab.from.translate) > 0 && parseFloat(previousTab.from.translate) < 0, 'tab motion follows the tab order');
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await selected.press('ArrowRight');
+  await page.locator('#tree a[data-page="overview"]').click();
+  await page.locator('#main-scroll > .view-overview').waitFor();
+  assert.deepEqual(await viewAnimations(), [], 'reduced motion switches views immediately');
+
+  const phone = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  phone.setDefaultTimeout(5000);
+  await phone.route(/^https:\/\/fonts\./, route => route.abort());
+  await phone.goto(app.href);
+  assert.equal(await phone.evaluate(() => matchMedia('(hover:hover)').matches), false);
+  const search = phone.locator('#tb-search');
+  await search.tap();
+  await phone.locator('#global-search-input').waitFor({ state: 'visible' });
+  await phone.locator('.search-close').tap();
+  const alerts = phone.locator('.ph-tab[data-tab="inbox"]');
+  await alerts.tap();
+  await phone.locator('#main-scroll > .view-inbox').waitFor();
+  assert.equal(await alerts.getAttribute('aria-current'), 'page');
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(companion.href);
+  const launcher = page.locator('#launcher');
+  await launcher.hover();
+  await feedback(page, '#launcher', 'filter', 'brightness(1.12)');
+  await page.mouse.down();
+  await feedback(page, '#launcher', 'scale', '0.97');
+  await page.mouse.up();
+  await feedback(page, '#launcher', 'scale', '1.04');
+  console.log('PASS motion: buttons, page navigation, chat tabs, reduced motion, touch, and companion');
+} finally {
+  await browser?.close();
+  await rm(work, { recursive: true, force: true });
+}

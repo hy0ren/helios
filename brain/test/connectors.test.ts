@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSecrets, type ProcessRunner } from '../src/secrets.ts';
+import { createSecrets, envName } from '../src/secrets.ts';
 import { createConnectorRegistry, NeedsSignIn, type ConnectorDef } from '../src/connectors/base.ts';
 import { Vault } from '../src/vault.ts';
 import { EventLog } from '../src/log.ts';
@@ -26,38 +26,32 @@ async function fixture(t: any) {
   return { dir, vault, log, index, registry, deps, advance: (ms: number) => { time = new Date(+time + ms); } };
 }
 
-test('secrets use stdin hex only, round-trip with fake runner, never spawn real Keychain', async () => {
-  let stored: string | null = null;
-  const calls: any[] = [];
-  const run: ProcessRunner = async (file, args, input) => {
-    calls.push({ file, args, input });
-    if (args[0] === '-i') { stored = Buffer.from(/ -X ([a-f0-9]*)\n$/.exec(input!)![1], 'hex').toString('utf8'); return { code: 0, stdout: '', stderr: '' }; }
-    if (args[0] === 'delete-generic-password') { stored = null; return { code: 0, stdout: '', stderr: '' }; }
-    return stored === null ? { code: 44, stdout: '', stderr: 'not found' } : { code: 0, stdout: stored + '\n', stderr: '' };
-  };
-  const secrets = createSecrets({ service: 'helios-test', run });
+test('secrets live in the .env: round-trip any bytes, keep other lines, 0600, never leak values', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-secrets-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, '.env');
+  await writeFile(file, '# notes\nFRED_API_KEY=fred\nPASTED=plain-value \n');
+  const secrets = createSecrets({ file });
   assert.equal(await secrets.get('google.refresh'), null);
-  const value = 'token"\nexit\n秘密';
-  await secrets.set('google.refresh', value);
-  assert.equal(await secrets.get('google.refresh'), value);
-  await secrets.del('google.refresh'); assert.equal(await secrets.get('google.refresh'), null);
-  const add = calls.find(c => c.args[0] === '-i');
-  assert.equal(add.file, '/usr/bin/security'); assert.deepEqual(add.args, ['-i', '-q']);
-  assert.ok(!JSON.stringify(add.args).includes(value)); assert.equal(add.input.split('\n').length, 2);
-  assert.match(add.input, /^add-generic-password -U -s helios-test -a google.refresh -X [a-f0-9]+\n$/);
+  assert.equal(await secrets.get('pasted'), 'plain-value');   // a hand-pasted line reads as is
+  for (const value of ['token"\nexit\n秘密', 'last line\n', '0xdeadbeef', 'helios-secret:v1:literal', 'a=b#c', '']) {
+    await secrets.set('google.refresh', value); assert.equal(await secrets.get('google.refresh'), value);
+  }
+  await Promise.all([secrets.set('plaid-Ab1', 'one'), secrets.set('strava-tokens', 'two'), secrets.set('mcp-magic-API_KEY', 'three')]);
+  assert.deepEqual([await secrets.get('plaid-Ab1'), await secrets.get('strava-tokens'), await secrets.get('mcp-magic-API_KEY')], ['one', 'two', 'three']);
+  const text = await readFile(file, 'utf8');
+  assert.match(text, /^# notes\nFRED_API_KEY=fred\nPASTED=plain-value \n/); assert.ok(!text.includes('three'));   // others kept; values enveloped
+  assert.match(text, /\nMCP_MAGIC_API_KEY=helios-secret:v1:/); assert.equal((await stat(file)).mode & 0o777, 0o600);
+  await secrets.del('google.refresh'); assert.equal(await secrets.get('google.refresh'), null); assert.ok(!(await readFile(file, 'utf8')).includes('GOOGLE_REFRESH'));
+  assert.equal(envName('free-groq'), 'FREE_GROQ'); assert.equal(envName('GROQ_API_KEY'), 'GROQ_API_KEY');
 });
 
-test('secrets reject command injection/oversize before runner and redact all runner failures', async () => {
-  let count = 0;
-  const secrets = createSecrets({ run: async () => { count++; throw new Error('RAW SECRET'); } });
+test('secrets reject bad identifiers and corrupt envelopes without echoing values', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-secrets-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, '.env'), secrets = createSecrets({ file });
   for (const key of ['bad key', '-flag', 'x\nexit', '']) await assert.rejects(secrets.get(key), /Invalid secret identifier/);
-  await assert.rejects(secrets.set('key', 'x'.repeat(2048)), /Secret exceeds Keychain input limit/);
-  assert.equal(count, 0);
-  await assert.rejects(secrets.get('key'), e => String(e) === 'Error: Keychain operation failed');
-  for (const code of [1, 36, 128]) {
-    const denied = createSecrets({ run: async () => ({ code, stdout: 'RAW SECRET', stderr: 'RAW SECRET' }) });
-    for (const op of [() => denied.get('key'), () => denied.set('key', 'value'), () => denied.del('key')]) await assert.rejects(op(), /Keychain operation failed/);
-  }
+  await writeFile(file, 'TEST=helios-secret:v1:!invalid RAW SECRET\n');
+  await assert.rejects(secrets.get('test'), e => String(e) === 'Error: Secret store operation failed');
+  assert.equal(await createSecrets({ file: join(dir, 'missing', '.env') }).get('test'), null);
 });
 
 test('successful sync persists metadata and wire health; rebuild offline restores exact records', async t => {
@@ -158,30 +152,6 @@ test('disabled registry schedules and performs no connector or secret operations
   assert.equal(schedules, 0); assert.equal(calls, 0);
 });
 
-test('Keychain printable envelope round-trips UTF8, multiline, trailing newline and literal hex', async () => {
-  let stored = ''; let calls = 0;
-  const run: ProcessRunner = async (_file, args, input) => {
-    calls++;
-    if (args[0] === '-i') { stored = Buffer.from(/ -X ([a-f0-9]+)\n$/.exec(input!)![1], 'hex').toString('utf8'); return { code: 0, stdout: '', stderr: '' }; }
-    // Apple prints nonprintable password bytes as one hex value.
-    const bytes = Buffer.from(stored, 'utf8');
-    const printable = [...bytes].every(byte => byte >= 32 && byte <= 126);
-    return { code: 0, stdout: (printable ? stored : bytes.toString('hex')) + '\n', stderr: '' };
-  };
-  const secrets = createSecrets({ run });
-  for (const value of ['秘密', 'line one\nline two', 'last line\n', '0xdeadbeef', 'deadbeef', 'helios-secret:v1:literal', '']) {
-    await secrets.set('test', value); assert.equal(await secrets.get('test'), value);
-    assert.match(stored, /^helios-secret:v1:/);
-  }
-  stored = '秘密'; await assert.rejects(secrets.get('test'), /Keychain legacy value requires replacement/);
-  stored = 'legacy plain ASCII'; assert.equal(await secrets.get('test'), stored);
-  stored = '0xdeadbeef'; await assert.rejects(secrets.get('test'), /Keychain legacy value requires replacement/);
-  stored = 'helios-secret:v1:!invalid'; await assert.rejects(secrets.get('test'), /Keychain operation failed/);
-  const before = calls;
-  await assert.rejects(secrets.set('test', 'x'.repeat(1510)), /Secret exceeds Keychain input limit/);
-  assert.equal(calls, before);
-});
-
 test('uncommitted health and metadata remain invisible while pending and after failed vault writes', async t => {
   const f = await fixture(t); let need = true;
   await f.registry.register(def('one', async () => { if (need) throw new NeedsSignIn(); }));
@@ -248,13 +218,6 @@ test('health snapshots and metadata accessors do not expose mutable registry obj
   f.registry.records()[0].pillars.push('changed');
   assert.equal(f.registry.getMetadata('one').syncState?.cursor, 'committed');
   assert.deepEqual(f.registry.records()[0].pillars, ['briefing']);
-});
-
-test('legacy Apple bare even hex output requires replacement instead of silently becoming a different secret', async () => {
-  for (const output of ['00ff', '616263', '0x00ff']) {
-    const secrets = createSecrets({ run: async () => ({ code: 0, stdout: output + '\n', stderr: '' }) });
-    await assert.rejects(secrets.get('legacy'), /legacy value requires replacement/);
-  }
 });
 
 test('NeedsSignIn with a custom need shows that text; plain detail stays redacted as Sign in again', async t => {

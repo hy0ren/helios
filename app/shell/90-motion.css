@@ -4,16 +4,25 @@
   --motion-fast:160ms;--motion-ui:220ms;--motion-panel:320ms;
   --ease-out:cubic-bezier(.22,1,.36,1);--ease-in-out:cubic-bezier(.4,0,.2,1);
 }
-:where(button,a,input,textarea,select,[role="button"],.row,.item,.mfd,.token,.pill){
+:where(button,a,input,textarea,select,[role="button"],.row,.item,.mfd,.token,.pill,.on-hover){
+  --button-feedback:filter var(--button-feedback-time,var(--motion-fast)) var(--ease-out),
+    scale var(--button-feedback-time,var(--motion-fast)) var(--ease-out);
   transition:background-color var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out),border-color var(--motion-fast) var(--ease-out),
     box-shadow var(--motion-ui) var(--ease-out),opacity var(--motion-fast) var(--ease-out),
-    transform var(--motion-fast) var(--ease-out),scale var(--motion-fast) var(--ease-out);
+    transform var(--motion-fast) var(--ease-out),var(--button-feedback);
 }
-:where(button:not(:disabled),a.btn):active{scale:.98;transition-duration:80ms}
-:where(button:disabled,[aria-disabled="true"]){scale:1}
-.btn:active{transform:translateY(.5px)}
-.on-hover,.hp-tab-x,.msg-acts{transition:opacity var(--motion-fast) var(--ease-out)}
+@media(hover:hover){
+  :where(button,a.btn,[role="button"]):hover:where(:not(:disabled,[aria-disabled="true"])){filter:brightness(1.12)}
+}
+:where(button,a.btn,[role="button"]):active:where(:not(:disabled,[aria-disabled="true"])){
+  filter:brightness(.9);--button-feedback-time:calc(var(--motion-fast) / 2);
+}
+@media(prefers-reduced-motion:no-preference){
+  :where(button,a.btn,[role="button"]):active:where(:not(:disabled,[aria-disabled="true"])){scale:.97}
+}
+.btn:active[aria-disabled="true"]{transform:none}
+.msg-acts{transition:opacity var(--motion-fast) var(--ease-out)}
 :where(.tree-ghead .ic,.t-toggle .ic){transition:transform var(--motion-ui) var(--ease-out)}
 :where(.hp-tab){transition:background-color var(--motion-fast) var(--ease-out),flex-grow var(--motion-ui) var(--ease-out)}
 :where(.composer,.cm-ask){transition:border-color var(--motion-fast) var(--ease-out),box-shadow var(--motion-ui) var(--ease-out)}
@@ -37,9 +46,9 @@
   .app.panel-hidden .helios-panel{opacity:0;transform:translateX(16px);visibility:hidden;
     transition:opacity var(--motion-fast) var(--ease-out),transform var(--motion-panel) var(--ease-out),visibility 0s var(--motion-panel)}
 }
-.orb-fab{display:grid;opacity:0;scale:.9;visibility:hidden;pointer-events:none;
-  transition:opacity var(--motion-ui) var(--ease-out),scale var(--motion-panel) var(--ease-out),visibility 0s var(--motion-ui),border-color var(--motion-fast) var(--ease-out)}
-.app.panel-hidden .orb-fab{opacity:1;scale:1;visibility:visible;pointer-events:auto;transition-delay:0s}
+.orb-fab{display:grid;opacity:0;transform:scale(.9);visibility:hidden;pointer-events:none;
+  transition:opacity var(--motion-ui) var(--ease-out),transform var(--motion-panel) var(--ease-out),visibility 0s var(--motion-ui),border-color var(--motion-fast) var(--ease-out),var(--button-feedback)}
+.app.panel-hidden .orb-fab{opacity:1;transform:none;visibility:visible;pointer-events:auto;transition-delay:0s}
 .scrim{display:block;opacity:0;visibility:hidden;pointer-events:none;
   transition:opacity var(--motion-ui) var(--ease-out),visibility 0s var(--motion-panel)}
 @media(max-width:1099px){
@@ -71,5 +80,5 @@
 @media(prefers-reduced-motion:reduce){
   :root{--motion-fast:0ms;--motion-ui:0ms;--motion-panel:0ms}
   *,*::before,*::after{animation-delay:0s!important;transition-delay:0s!important}
-  button:active,a.btn:active{scale:1;transform:none}
+  .btn:active:not(:disabled){transform:none}
 }

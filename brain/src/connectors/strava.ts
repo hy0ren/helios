@@ -4,7 +4,7 @@ import type { ConnectorCache } from '../connector-cache.ts';
 import type { Activity, Sport } from '../training.ts';
 import { NeedsSignIn, type ConnectorDef } from './base.ts';
 
-// Strava, read only (activity:read_all). The app's client id/secret are Daniel's, in the Keychain as `strava-client`
+// Strava, read only (activity:read_all). The app's client id/secret are Daniel's, in .env as STRAVA_CLIENT
 // ({"client_id","client_secret"}); the OAuth tokens as `strava-tokens`. Never in the vault, logs or URLs we keep.
 const SCOPE = 'activity:read_all', PAGES = 5;
 const SPORT: Record<string, Sport> = { Run: 'Run', TrailRun: 'Run', VirtualRun: 'Run', Ride: 'Bike', VirtualRide: 'Bike', GravelRide: 'Bike', MountainBikeRide: 'Bike', EBikeRide: 'Bike', Swim: 'Swim' };
@@ -16,7 +16,7 @@ export function createStrava(o: { secrets: Secrets; cache: Pick<ConnectorCache, 
   async function client() {
     const raw = await o.secrets.get('strava-client');
     const c = raw ? JSON.parse(raw) : null;
-    if (!c || typeof c.client_id !== 'string' && typeof c.client_id !== 'number' || typeof c.client_secret !== 'string') throw new NeedsSignIn({ need: 'Needs the Strava app’s client id and secret in the Keychain as strava-client' });
+    if (!c || typeof c.client_id !== 'string' && typeof c.client_id !== 'number' || typeof c.client_secret !== 'string') throw new NeedsSignIn({ need: 'Needs the Strava app’s client id and secret in the Helios .env as STRAVA_CLIENT' });
     return { id: String(c.client_id), secret: c.client_secret as string };
   }
   async function exchange(params: Record<string, string>) {

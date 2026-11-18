@@ -45,7 +45,7 @@ try {
  assert.equal((await page.locator('#hp-model').innerText()).replace(/\s+/g,' '),'Claude High','one chip shows the model and how hard it thinks');
  // One menu: models with number keys, then effort and more models.
  await page.locator('#hp-model').click(); await page.getByRole('menuitem',{name:/^Effort/}).waitFor();
- assert.deepEqual(await page.locator('[role="menu"] .mi-key').allTextContents(),['1','2','3','4','5']);
+ assert.deepEqual(await page.locator('[role="menu"] .mi-key').allTextContents(),['1','2','3','4','5','6']);
  await page.keyboard.press('2');
  assert.equal(await page.locator('[role="menu"]').count(),0,'a number picks and closes');
  // / previews commands; Esc hides them for that word and keeps the text; Enter then sends what was typed.

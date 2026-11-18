@@ -64,7 +64,7 @@ if [ -n "${HELIOS_TS_HOST:-}" ]; then tailscale serve --bg --https=443 http://12
 
 cat <<MSG
 Installed. Next:
-  1. Create Keychain items (see ops/README.md): restic-repo, restic-password
+  1. Add RESTIC_REPO and RESTIC_PASSWORD lines to the repo's .env (see ops/README.md)
   2. restic init, then: bash ops/backup.sh
   3. Enable Time Machine (System Settings > General > Time Machine)
   4. curl -s 127.0.0.1:4100/api/health

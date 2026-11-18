@@ -1,20 +1,33 @@
 :root{color-scheme:dark;--bezel:#0A0E13;--display:#0E141B;--raised:#151D26;--hover:#1A232D;--line:#1B2530;--line-2:#2A3744;--ink:#EAF0F5;--ink-2:#93A1AE;--ink-3:#7D8A97;--ember:#FF8A1F;--ember-hi:#FFB15C;--ember-ink:#1A0C00;--ember-line:rgba(255,138,31,.38);--arc:#3FA9FF;--arc-hi:#8CCBFF;--arc-wash:rgba(63,169,255,.12);--stop:#FF5C5C;
   --ease:cubic-bezier(.2,.8,.2,1);--fast:160ms;--ui:220ms;--panel:320ms}
 *{box-sizing:border-box}html,body{height:100%;margin:0;background:transparent;color:var(--ink);font:13px/1.45 Barlow,-apple-system,system-ui,sans-serif;-webkit-font-smoothing:antialiased}body{padding:3px}
-button,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:0;border-radius:6px;background:transparent;padding:0 10px;height:28px;transition:background-color var(--fast) var(--ease),color var(--fast) var(--ease),transform var(--fast) var(--ease),opacity var(--fast) var(--ease)}
-button:hover{background:var(--raised)}button:active:not(:disabled){transform:scale(.97)}button:disabled,select:disabled{opacity:.45;cursor:default}
+button,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:6px;background:transparent;padding:0 10px;height:28px;
+  transition:background-color var(--fast) var(--ease),border-color var(--fast) var(--ease),color var(--fast) var(--ease),opacity var(--fast) var(--ease),
+    filter var(--feedback-time,var(--fast)) var(--ease),scale var(--feedback-time,var(--fast)) var(--ease)}
+@media(hover:hover){
+  button:hover:where(:not(:disabled,[aria-disabled="true"])){background:var(--raised);filter:brightness(1.12)}
+}
+button:active:where(:not(:disabled,[aria-disabled="true"])){filter:brightness(.9);--feedback-time:80ms}
+@media(prefers-reduced-motion:no-preference){
+  button:active:where(:not(:disabled,[aria-disabled="true"])){scale:.97}
+}
+button:disabled,select:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:2px solid var(--arc);outline-offset:1px}button,select,textarea{-webkit-app-region:no-drag}[hidden]{display:none!important}
 svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}canvas{width:100%;height:100%}
 
 /* Collapsed orb */
-#launcher{width:42px;height:42px;border-radius:50%;padding:0;background:var(--bezel);border:1px solid var(--line-2);transition:border-color var(--ui) var(--ease),transform var(--ui) var(--ease)}
-#launcher:hover{border-color:var(--ember-line);background:var(--bezel);transform:scale(1.04)}#launcher:active{transform:scale(.96)}
+#launcher{width:42px;height:42px;border-radius:50%;padding:0;background:var(--bezel);border:1px solid var(--line-2)}
+#launcher:hover{border-color:var(--ember-line)}
 
 /* Expanded window drops from the top centre: the orb leads, chats and projects sit left of the conversation */
 #popup{display:flex;flex-direction:column;height:100%;background:var(--bezel);border:1px solid var(--line-2);border-radius:12px;overflow:hidden;transform-origin:50% 0;animation:open var(--panel) var(--ease)}
 @keyframes open{from{opacity:0;transform:translateY(-8px) scale(.96)}}
 header{position:relative;display:flex;flex-direction:column;align-items:center;flex-shrink:0;padding:8px 12px 10px;border-bottom:1px solid var(--line);-webkit-app-region:drag}
-#talk{width:88px;height:88px;padding:0;border-radius:50%;background:transparent;transition:transform var(--ui) var(--ease)}#talk:hover{background:transparent;transform:scale(1.04)}#talk:active{transform:scale(.97)}
+#talk{width:88px;height:88px;padding:0;border-radius:50%;background:transparent}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+  :is(#launcher,#talk):hover:not(:active){scale:1.04}
+}
 #talk canvas{animation:orb-in 480ms var(--ease)}@keyframes orb-in{from{opacity:0;transform:scale(.7)}}
 .win{position:absolute;top:6px;right:6px;display:flex;gap:2px}.win button{display:grid;place-items:center;width:28px;padding:0;color:var(--ink-3)}.win button:hover{color:var(--ink)}
 .body{display:flex;flex:1;min-height:0}

@@ -38,6 +38,7 @@
 .sec-plugins .th-c.diff i{width:12px;height:12px;border-radius:3px;border:1.5px solid var(--ember);background:linear-gradient(90deg,var(--ember) 50%,transparent 50%)}
 .sec-plugins .th-c.wait i{border:2px solid var(--ember)}
 .sec-plugins .th-c.miss i{border:1.5px dashed var(--ink-2)}
+.sec-plugins .th-c.off i{width:4px;height:4px;background:var(--ink-3)}
 .sec-plugins .th-legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0 0 12px;font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
 .sec-plugins .th-legend>span{display:inline-flex;align-items:center;gap:4px}
 .sec-plugins .th-legend .th-c{width:18px;height:18px}
@@ -121,3 +122,7 @@
 .sec-plugins .pl-st .th-ws.diff,.sec-plugins .pl-st .th-ws.wait{color:var(--ember-hi)}
 .sec-plugins .pl-st .th-c{width:16px;height:16px}
 .sec-plugins .pl-st .th-c .ic{width:14px;height:14px}
+.dlg .th-plug{max-height:min(52vh,460px);overflow:auto;display:grid;gap:14px}
+.dlg .th-plug fieldset{border:0;margin:0;padding:0;display:grid;gap:4px}
+.dlg .th-plug legend{font-weight:600;color:var(--ink);padding:0 0 4px}
+.dlg .th-plug .check input:checked~.check-text{color:var(--ink);text-decoration:none}

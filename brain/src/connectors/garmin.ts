@@ -7,7 +7,7 @@ import { NeedsSignIn, type ConnectorDef } from './base.ts';
 import { onDay } from '../routines.ts';
 
 // Garmin Connect has no public API for this: tools/garmin/export.py (python-garminconnect) prints JSON. The login,
-// {"email","password"} from the Keychain item `garmin`, goes to it on stdin, never in argv or env.
+// {"email","password"} from the .env line GARMIN, goes to it on stdin, never in argv or env.
 const SCRIPT = fileURLToPath(new URL('../../../tools/garmin/export.py', import.meta.url));
 const VENV = fileURLToPath(new URL('../../../tools/garmin/.venv/bin/python', import.meta.url));
 const DAYS = 14;
@@ -25,7 +25,7 @@ export function createGarmin(o: { cache: Pick<ConnectorCache, 'putActivities'>; 
     id: 'garmin', name: 'Garmin Connect', logo: 'Ga', what: 'Training load, HRV, sleep and body battery', pillars: ['Wellness'], tier: 'local', access: 'Read only', every: 'daily 05:15',
     async sync({ vault, secrets }) {
       const login = await secrets.get('garmin');
-      if (!login) throw new NeedsSignIn({ need: 'Needs Garmin sign-in: add {"email","password"} to the Keychain as garmin' });
+      if (!login) throw new NeedsSignIn({ need: 'Needs Garmin sign-in: add {"email","password"} to the Helios .env as GARMIN' });
       let out: string;
       // The script's first stderr line is its own message for Daniel; the rest (a traceback) is never shown.
       try { out = await run(login); }

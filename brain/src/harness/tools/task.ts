@@ -8,7 +8,7 @@ import type { Teams } from '../teams.ts';
 // Daniel can talk to a subagent (Nov 17): its conversation is kept, by role, with its top session, and saved with that
 // session's records so it survives a restart (Nov 18). A message queued to it is delivered or reported undelivered, never dropped.
 const MODES = ['plan', 'default', 'acceptEdits'];   // strictest first
-const CHOICES = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder'];
+const CHOICES = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder', 'Free'];
 const LEVELS = ['cloud', 'summary', 'local'];
 const MAX_DEPTH = 2, PARALLEL = 4;
 const PARENT_ONLY = ['list_sessions', 'ask_session', 'open_session', 'wait_session', 'read_session', 'stop_session'];   // windows reach windows; a subagent never does
@@ -25,7 +25,7 @@ function restored(c: any): Conv | undefined {
   return { role: c.role, backend: c.backend, mode: c.mode, allowed: c.allowed.filter((n: string) => !PARENT_ONLY.includes(n)), depth: c.depth, level: c.level,
     history: c.history.map((h: HistoryMessage) => ({ role: h.role, text: h.text })), busy: false, inbox: [] };
 }
-const guard = (level: string, backend: string) => { if (level === 'local' && (backend === 'Claude' || backend === 'Codex')) throw new Error('This session has read local data, so its subagents stay on local models'); };
+const guard = (level: string, backend: string) => { if (level === 'local' && (backend === 'Claude' || backend === 'Codex' || backend === 'Free')) throw new Error('This session has read local data, so its subagents stay on local models'); };
 export type TaskContext = HarnessContext & { depth?: number; allowed?: readonly string[] };
 interface Input { role: string; prompt: string; model?: string; tools?: string[]; mode?: string }
 

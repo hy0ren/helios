@@ -24,7 +24,7 @@ export function chatRecord(n: Note): object {
     const [at, model] = m[2].split(' · '); if (model && m[1] === 'Helios') target = model;
     const turn = m[1] === 'Helios' && Array.isArray(n.fm.turns) ? n.fm.turns.find((t: any) => t && t.at === at) : undefined;
     const meta = turn ? {
-      target: ['claude', 'codex', 'local-general', 'local-coder'].includes(turn.target) ? turn.target : undefined,
+      target: ['claude', 'codex', 'local-general', 'local-coder', 'free'].includes(turn.target) ? turn.target : undefined,
       reason: typeof turn.reason === 'string' ? turn.reason : undefined,
       sources: Array.isArray(turn.sources) ? turn.sources
         .filter((s: any) => s && typeof s.lib === 'string' && typeof s.t === 'string' && typeof s.ref === 'string')

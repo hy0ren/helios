@@ -49,6 +49,7 @@ import { roots } from './harness/scope.ts';
 import { realProbe } from './health.ts';
 import { Scheduler } from './scheduler.ts';
 import { createSecrets } from './secrets.ts';
+import { createFree } from './free.ts';
 import { createConnectorRegistry } from './connectors/base.ts';
 import { ConnectorCache } from './connector-cache.ts';
 import { createGmail } from './connectors/gmail.ts';
@@ -115,7 +116,14 @@ const models = await ModelManager.create(vault, log);
 const knowledge = await Knowledge.create(vault);
 const caps = new Caps(config.dataDir);
 const speech = createSpeech({ vault, sttUrl: process.env.HELIOS_STT_URL, ttsUrl: process.env.HELIOS_TTS_URL }); // loopback only, enforced by createSpeech
-const chat = createChatService({ vault, index, models, caps, dataDir: config.dataDir, ground: createGround(knowledge) });
+// Secrets live in the repo's .env (Daniel's call Nov 19). Tests run the brain with HOME set to a temp folder; the Keychain followed
+// HOME, so the store does too: outside Daniel's home the brain uses that HOME's own .env and never touches the real one.
+// ponytail: assumes the repo sits under the owner's home; add an explicit path setting if it ever moves out.
+const repoEnv = fileURLToPath(new URL('../../.env', import.meta.url));
+const secrets = createSecrets({ file: relative(homedir(), repoEnv).startsWith('..') ? join(homedir(), '.env') : repoEnv });
+const connectorsEnabled = process.env.HELIOS_CONNECTORS_DISABLED !== '1';
+const free = createFree({ secrets });
+const chat = createChatService({ vault, index, models, caps, free, dataDir: config.dataDir, ground: createGround(knowledge) });
 // Brain data (sessions, passkeys, socket) is never inside a harness tool's reach.
 const protectedPaths = [config.dataDir];
 // "Helios, brief me": today's Herald briefing, read by the local TTS.
@@ -135,7 +143,7 @@ const runTool = createDispatcher({ tools, permissions, protectedPaths });
 // A Hermes window's turn gets a window token for the window tools (dispatcher spec), checked by the agent routes.
 const windows = createWindowTokens();
 const external = createExternalBackend({ grants, dir: turnDir(process.env.HELIOS_JOBS_DIR ?? '/Users/Shared/Helios/Jobs'), windows, url: `http://127.0.0.1:${config.port}` });
-const backendFactory = createBackendFactory({ models, caps, tools, internet: realProbe, context: createContext({ vault }), teams, skills, external });
+const backendFactory = createBackendFactory({ models, caps, tools, internet: realProbe, free, context: createContext({ vault }), teams, skills, external });
 await teams.seed();
 // Team proposals: the task's folder decides its sensitivity; past team runs come from the event log.
 // A folder inside the vault has its vault level; any other folder is cloud.
@@ -150,8 +158,6 @@ const harness = await createHarness({ vault, index, log, dataDir: config.dataDir
   rememberPermission: (call, c) => permissions.remember({ name: call.name, input: call.input }, { cwd: c.cwd, dirs: c.dirs, mode: c.mode }),
   canonicalizeDirs: async (cwd, dirs) => (await roots({ cwd, dirs, protectedPaths })).filter(d => d !== cwd) });
 const scheduler = new Scheduler(log);
-const secrets = createSecrets();
-const connectorsEnabled = process.env.HELIOS_CONNECTORS_DISABLED !== '1';
 const connectors = await createConnectorRegistry({ vault, index, log, secrets, scheduler, enabled: connectorsEnabled });
 const google = connectorsEnabled ? createGoogleOAuth({ secrets, redirectUri: `http://127.0.0.1:${config.port}/oauth/google/callback` }) : undefined;
 const connectorCache = new ConnectorCache(`${config.dataDir}/index.db`);
@@ -252,7 +258,7 @@ const runner = createRunner({ log, agents, caps, jobsDir: process.env.HELIOS_JOB
   guard: ['/Users/Shared/Helios', '/Users/Shared/Helios/hermes-skills', '/Users/Shared/Helios/mcp', '/Users/Shared/Helios/mcp/bin', '/Users/Shared/Helios/mcp/src', '/Users/Shared/Helios/mcp/src/mcp'],
   ...(testCli ? { spawn: (_cmd: string, _args: string[], opts: object) => spawn(process.execPath, [testCli], { ...opts, cwd: undefined }) } : {}) });
 const approvals = createApprovals({ log, agents, jobs: runner });
-// Web push to paired phones: VAPID keys in the Keychain, subscriptions in the data dir; touched only once a phone subscribes.
+// Web push to paired phones: VAPID keys in .env, subscriptions in the data dir; touched only once a phone subscribes.
 const push = createPush({ secrets, dataDir: config.dataDir, subject: config.owner ? `mailto:${config.owner}` : undefined });
 log.on(e => { void push.notify(e).catch(err => console.error('helios: push', err)); });
 // Tool hub: the master set in the vault, synced to the five coding tools' configs under this user's home.
@@ -271,7 +277,7 @@ const refreshTools = async () => {
 };
 await refreshTools();
 log.on(e => { if (e.agent === 'sync' && (e.type === 'run' || e.type === 'approval')) void refreshTools(); });
-const hub = { sync: hubSync, importAll: () => importAll(hubAdapters, hubMaster), refresh: refreshTools };
+const hub = { sync: hubSync, importAll: (items?: string[]) => importAll(hubAdapters, hubMaster, items), refresh: refreshTools };
 runner.onEnd(id => { void approvals.dropJob(id).catch(e => console.error('helios: approvals', e)); });
 const agentUser = await promisify(execFile)('id', ['-u', 'helios-agent']).then(() => true, () => false);
 await runner.recover(agentUser);

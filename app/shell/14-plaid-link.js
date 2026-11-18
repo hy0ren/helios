@@ -1,5 +1,5 @@
 /* Plaid Link: Connect on a bank opens Plaid's own window. Helios asks the brain for a link token, Plaid returns a
-   one-time public token, and the brain exchanges it and keeps the access token in the Keychain. Read-only products
+   one-time public token, and the brain exchanges it and keeps the access token in its .env file. Read-only products
    only; the page never sees a credential. Plaid's script loads on first use, from the one URL the CSP allows. */
 (function () {
   'use strict';

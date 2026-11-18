@@ -6,7 +6,8 @@ import type { Vault } from '../vault.ts';
 import type { Secrets } from '../secrets.ts';
 
 export interface McpServer { command?: string; args?: string[]; env?: Record<string, string>; url?: string }
-export interface ToolState { mcp: Record<string, McpServer>; skills: string[]; instructions: string | null; untranslatable: string[]; skillBodies?: ReadonlyMap<string, string | null> }
+export interface ToolState { mcp: Record<string, McpServer>; skills: string[]; instructions: string | null; untranslatable: string[]; skillBodies?: ReadonlyMap<string, string | null>;
+  /** Items a plugin installed (item key, as in `only`, to the plugin name): read-only, imported only when picked. */ plugins?: Record<string, string> }
 /** `only` names what to write: MCP server names, `skill:<name>`, `instructions`. Everything else in the tool's files is left as is. */
 export interface ToolAdapter {
   id: string; has: { skills: boolean; instructions: boolean }; paths: { mcp: string; skills?: string; instructions?: string };
@@ -40,7 +41,7 @@ export function createMaster(d: { vault: Vault; secrets: Secrets }) {
     // What the hub itself wrote into each tool: only those copies may ever be removed by a sync.
     created: async (): Promise<Record<string, string[]>> => JSON.parse(await text(STATE) ?? '{}'),
     setCreated: (s: Record<string, string[]>) => put(STATE, JSON.stringify(s, null, 2) + '\n'),
-    // A literal secret in a server's env becomes a Keychain item; the master keeps `keychain:<name>` in its place.
+    // A literal secret in a server's env becomes a .env line (secrets.ts); the master keeps `keychain:<name>` (a legacy name for any secret item) in its place.
     async secretize(name: string, s: McpServer, store: boolean): Promise<McpServer> {
       if (!s.env) return s;
       const env: Record<string, string> = {};
@@ -57,15 +58,17 @@ export function createMaster(d: { vault: Vault; secrets: Secrets }) {
 export type Master = ReturnType<typeof createMaster>;
 
 // The §8 takeover: adds what the tools agree on and the master lacks; lists what they disagree on. Writes no tool.
-export async function importAll(adapters: ToolAdapter[], master: Master): Promise<{ added: string[]; differ: string[]; onlyIn: Record<string, string[]> }> {
+// A plugin's items come in only when picked (`items`, keys as in a plan); picking limits the import to those.
+export async function importAll(adapters: ToolAdapter[], master: Master, items?: string[]): Promise<{ added: string[]; differ: string[]; onlyIn: Record<string, string[]> }> {
   const states = await Promise.all(adapters.map(a => a.read())), m = await master.read();
+  const take = (key: string) => (items ? items.includes(key) : !states.some(s => s.plugins?.[key]));
   const added: string[] = [], differ: string[] = [], onlyIn: Record<string, string[]> = {};
   adapters.forEach((a, i) => { if (states[i].untranslatable.length) onlyIn[a.id] = states[i].untranslatable; });
 
   const names = [...new Set(states.flatMap(s => Object.keys(s.mcp)))].sort();
   const mcp = { ...m.mcp };
   for (const name of names) {
-    if (m.mcp[name]) continue;
+    if (m.mcp[name] || !take(name)) continue;
     const versions = await Promise.all(states.filter(s => s.mcp[name]).map(s => master.secretize(name, s.mcp[name], false)));
     if (versions.some(v => !isDeepStrictEqual(v, versions[0]))) { differ.push(name); continue; }
     mcp[name] = await master.secretize(name, states.find(s => s.mcp[name])!.mcp[name], true);
@@ -74,14 +77,14 @@ export async function importAll(adapters: ToolAdapter[], master: Master): Promis
   if (added.length) await master.writeMcp(mcp);
 
   for (const skill of [...new Set(states.flatMap(s => s.skills))].sort()) {
-    if (m.skills.includes(skill)) continue;
+    if (m.skills.includes(skill) || !take(`skill:${skill}`)) continue;
     const texts = (await Promise.all(adapters.map((a, i) => (states[i].skills.includes(skill) ? a.skill(skill) : null)))).filter((t): t is string => t !== null);
     if (texts.some(t => t !== texts[0])) { differ.push(`skill:${skill}`); continue; }
     await master.writeSkill(skill, texts[0]);
     added.push(`skill:${skill}`);
   }
 
-  if (m.instructions === null) {
+  if (m.instructions === null && take('instructions')) {
     const all = states.map(s => s.instructions).filter((t): t is string => t !== null);
     if (all.length && all.every(t => t === all[0])) { await master.writeInstructions(all[0]); added.push('instructions'); }
     else if (all.length) differ.push('instructions');

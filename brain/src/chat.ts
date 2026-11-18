@@ -10,6 +10,7 @@ import { route, sensitivityOf, type RouteRequest } from './router.ts';
 import { runClaude, CLAUDE_LOGIN_REQUIRED } from './cli/claude.ts';
 import { runCodex } from './cli/codex.ts';
 import { streamLocal, type Message } from './local-llm.ts';
+import { FREE_NONE, type Free } from './free.ts';
 import { realProbe } from './health.ts';
 import { COLLECTIONS } from './collections.ts';
 
@@ -24,7 +25,7 @@ export interface ChatEvent { event: 'meta' | 'text' | 'done' | 'error'; data: Re
 export interface ChatSource { lib: string; t: string; ref: string; s?: string }
 interface Dependencies {
   dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'>; caps: Caps; models: Pick<ModelManager, 'url'> & Partial<Pick<ModelManager, 'choices'>>;
-  local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; internet?: () => Promise<boolean>;
+  local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; free?: Pick<Free, 'stream'>; internet?: () => Promise<boolean>;
   ground?: (text: string) => Promise<{ passages: ChatSource[]; block: string }>;
   replyMs?: number; keepMs?: number;
 }
@@ -42,7 +43,7 @@ export function validateChatRequest(value: unknown): ChatRequest {
   const raw = value as ChatRequest;
   const r = { ...raw, context: raw.context === undefined ? [] : raw.context };
   if (!r || typeof r !== 'object' || Array.isArray(r) || typeof r.text !== 'string' || !r.text.trim() || r.text.length > 200_000
-    || !['Auto', 'Claude', 'Codex', 'Local general', 'Local coder'].includes(r.choice) || !['Low', 'Medium', 'High', 'Extra high', 'Max'].includes(r.effort)
+    || !['Auto', 'Claude', 'Codex', 'Free', 'Local general', 'Local coder'].includes(r.choice) || !['Low', 'Medium', 'High', 'Extra high', 'Max'].includes(r.effort)
     || !Array.isArray(r.context) || r.context.length > 50 || r.context.some(p => typeof p !== 'string' || !p.endsWith('.md') || p.includes('\\') || p.startsWith('/') || p.split('/').some(x => !x || x === '.' || x === '..'))
     || (r.chatId !== undefined && (typeof r.chatId !== 'string' || !/^chat-[0-9a-f-]{36}$/.test(r.chatId)))
     || (r.via !== undefined && r.via !== 'voice')
@@ -50,6 +51,10 @@ export function validateChatRequest(value: unknown): ChatRequest {
     || (r.inlineContext !== undefined && (!Array.isArray(r.inlineContext) || r.inlineContext.length > 50 || r.inlineContext.some(c => !c || typeof c.text !== 'string' || c.text.length > 200_000 || typeof c.section !== 'string' || !c.section || (c.sensitivity !== undefined && !['cloud', 'summary', 'local'].includes(c.sensitivity)))))) throw new Error('Invalid chat request');
   return r;
 }
+// Free's models are weaker and know nothing of Helios: they get who they are, and a hard line against making things up.
+const FREE_SYSTEM = `You are Helios, Daniel's personal assistant. Daniel built Helios himself; it runs on his Mac. This reply comes from a free backup model because his main models (Claude and Codex) are busy or at their limits.
+Answer what Daniel asks, plainly and briefly. You only know what is in this conversation and the context given to you. If you don't know something, say so, and say what would answer it.
+Never invent products, plans, tiers, prices, policies, providers or features. Never speak as a company or a support desk. Never offer upgrades or purchases.`;
 const NOT_LOADED = 'No local model is loaded. Load one in Command → Local models, or choose Claude or Codex.';
 const fallbackTitle = (text: string) => text.trim().split(/\s+/).slice(0, 6).join(' ').slice(0, 100) || 'New chat';
 // Escape all message headings so a message cannot impersonate a persisted role block.
@@ -78,7 +83,8 @@ export function createChatService(deps: Dependencies) {
     const deadline = setTimeout(abort, deps.replyMs ?? 30 * 60_000); deadline.unref?.();
     active.set(id, controller); let release!: () => void; const finished = new Promise<void>(r => { release = r; }); pending.add(finished);
     let sources: ChatSource[] = [], reason = '';
-    let note: Note | undefined, body = '', reply = '', target = 'local-general', success = false, turnSaved = false, sessionId: string | undefined;
+    let note: Note | undefined, body = '', reply = '', provider = '', via = '', announced = false, target = 'local-general', success = false, turnSaved = false, sessionId: string | undefined;
+    const freeLabel = () => via ? `${provider} · ${via}` : provider;
     try {
       if (controller.signal.aborted) throw new Error('Reply interrupted');
       if (req.chatId) { note = (await deps.vault.list('Chats')).find(n => n.fm.id === id); if (!note || note.fm.type !== 'chat') throw new Error('Chat not found'); }
@@ -93,7 +99,7 @@ export function createChatService(deps: Dependencies) {
       }
       for (const c of req.inlineContext ?? []) { level = stricter(level, stricter(inlineSensitivity(c.section), c.sensitivity ?? 'cloud')); contexts.push(`${c.section}\n${c.text}`); }
       if (req.forceLocal) level = 'local';
-      const routing = route({ kind: 'chat', choice: req.choice, sensitivity: level, internet: await (deps.internet ?? realProbe)().catch(() => false), caps: deps.caps });
+      const routing = route({ kind: 'chat', choice: req.choice, sensitivity: level, internet: await (deps.internet ?? realProbe)().catch(() => false), caps: deps.caps, localReady: !!deps.models.url('general') });
       if (controller.signal.aborted) throw new Error('Reply interrupted');
       if ('wait' in routing) throw new Error(routing.reason); target = routing.target; reason = routing.reason;
       const at = new Date().toISOString();
@@ -106,7 +112,7 @@ export function createChatService(deps: Dependencies) {
       yield { event: 'meta', data: { chatId: id, target, reason: routing.reason, sources } };
       let prompt = `${body}\nContext:\n${contexts.join('\n\n')}`;
       if (routing.summarizeFirst) prompt = await localText([{ role: 'system', content: 'Produce a privacy-preserving summary of this conversation and context for a cloud assistant. Remove private source details and identifiers; retain only the abstract request and necessary non-sensitive context.' }, { role: 'user', content: `${grounded.block}\n\n${prompt}` }], controller.signal);
-      const system = (grounded.block ? grounded.block + '\n\n' : '') + 'You are Helios.' + (deep(req.effort) ? '\n\nThink step by step.' : '');
+      const system = (grounded.block ? grounded.block + '\n\n' : '') + (target === 'free' ? FREE_SYSTEM : 'You are Helios.') + (deep(req.effort) ? '\n\nThink step by step.' : '');
       const cliPrompt = `${system}\n\n${prompt}`;
       // Daniel's saved model per provider; effort is passed through, never a model swap.
       const choices = await deps.models.choices?.() ?? DEFAULT_CHOICES, effort = EFFORT[req.effort];
@@ -116,12 +122,18 @@ export function createChatService(deps: Dependencies) {
       let output;
       if (target === 'claude') output = (deps.claude ?? runClaude)({ prompt: cliPrompt, cwd, signal: controller.signal, model: choices.claude, effort, ...(!routing.summarizeFirst && typeof (note.fm.sessions as any)?.claude === 'string' ? { resume: (note.fm.sessions as any).claude } : {}) });
       else if (target === 'codex') output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal, ...(choices.codex ? { model: choices.codex } : {}), effort });
-      else {
+      else if (target === 'free') {
+        if (!deps.free) throw new Error(FREE_NONE);
+        const msgs = [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user' as const, content: prompt }];
+        output = deps.free.stream(e => local(e.base, msgs, controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, auth: { model: e.model, key: e.key, via: v => { via = v; } } }), n => { provider = n; });
+      } else {
         const url = deps.models.url(target === 'local-coder' ? 'coder' : 'general'); if (!url) throw new Error(NOT_LOADED);
         output = local(url, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048 });
       }
       for await (const delta of output) {
         if (controller.signal.aborted) throw new Error('Reply interrupted');
+        // Free names its provider and model only once one has answered: a second meta updates the header.
+        if (target === 'free' && provider && !announced && (announced = true)) yield { event: 'meta', data: { chatId: id, target, reason: `${freeLabel()} · ${routing.reason}`, sources } };
         if (delta.kind === 'text') { reply += delta.text; yield { event: 'text', data: { t: delta.text } }; }
         else if (delta.kind === 'error') { if (delta.cap && (target === 'claude' || target === 'codex')) deps.caps.hit(target, delta.cap.resetsAt); throw new Error(target === 'claude' && delta.message === CLAUDE_LOGIN_REQUIRED ? CLAUDE_LOGIN_REQUIRED : 'Model request failed'); }
         else { success = true; sessionId = delta.sessionId; }
@@ -134,7 +146,7 @@ export function createChatService(deps: Dependencies) {
     } catch (e) {
       success = false;
       const message = (e as Error).message;
-      yield { event: 'error', data: { message: message === NOT_LOADED || message === CLAUDE_LOGIN_REQUIRED ? message : turnSaved ? 'Reply interrupted' : message, retryLocal: turnSaved && !target.startsWith('local') } };
+      yield { event: 'error', data: { message: message === NOT_LOADED || message === FREE_NONE || message === CLAUDE_LOGIN_REQUIRED ? message : turnSaved ? 'Reply interrupted' : message, retryLocal: turnSaved && !target.startsWith('local') } };
     } finally {
       try {
         if (turnSaved && note) {
@@ -143,7 +155,7 @@ export function createChatService(deps: Dependencies) {
           let stamp = Date.now();
           while (turns.some((turn: any) => turn?.at === new Date(stamp).toISOString())) stamp++;
           const at = new Date(stamp).toISOString();
-          const saved = await deps.vault.write(note.path, { ...note.fm, sessions, turns: [...turns, { at, target, reason, sources, ...(req.via ? { via: req.via } : {}) }] }, body + block('Helios', at, reply, target) + (success ? '' : '> Reply interrupted\n'));
+          const saved = await deps.vault.write(note.path, { ...note.fm, sessions, turns: [...turns, { at, target, reason: target === 'free' && provider ? `${freeLabel()} · ${reason}` : reason, sources, ...(req.via ? { via: req.via } : {}) }] }, body + block('Helios', at, reply, target === 'free' && provider ? `Free · ${freeLabel()}` : target) + (success ? '' : '> Reply interrupted\n'));
           deps.index.upsert('chats', COLLECTIONS.chats.toRecord(saved), saved);
         }
       } finally { clearTimeout(deadline); signal.removeEventListener('abort', abort); active.delete(id); pending.delete(finished); release(); }

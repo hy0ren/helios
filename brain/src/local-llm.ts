@@ -1,8 +1,11 @@
 import type { Delta } from './cli/stream.ts';
+import { routedVia, type FreeAuth } from './free.ts';
 export interface Message { role: 'system' | 'user' | 'assistant'; content: string }
-export async function* streamLocal(url: string, messages: Message[], signal: AbortSignal, options: { maxTokens?: number } = {}): AsyncIterable<Delta> {
-  const response = await fetch(new URL('/v1/chat/completions', url), { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages, stream: true, max_tokens: options.maxTokens ?? 2048 }) });
-  if (!response.ok || !response.body) throw new Error('Local model unavailable');
+export async function* streamLocal(url: string, messages: Message[], signal: AbortSignal, options: { maxTokens?: number; auth?: FreeAuth } = {}): AsyncIterable<Delta> {
+  const { auth } = options;
+  const response = await fetch(auth ? `${url.replace(/\/$/, '')}/chat/completions` : new URL('/v1/chat/completions', url), { method: 'POST', signal, headers: { 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth.key}` }) }, ...(auth && { redirect: 'error' as const }), body: JSON.stringify({ ...(auth && { model: auth.model }), messages, stream: true, max_tokens: options.maxTokens ?? 2048 }) });
+  if (!response.ok || !response.body) throw Object.assign(new Error('Local model unavailable'), { status: response.status, retryAfter: response.headers.get('retry-after') });
+  auth?.via?.(routedVia(response.headers));
   const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
   try {
     while (true) {
@@ -16,7 +19,7 @@ export async function* streamLocal(url: string, messages: Message[], signal: Abo
         const event = JSON.parse(data);
         if (event.error) throw new Error('Local model request failed');
         const text = event.choices?.[0]?.delta?.content;
-        if (typeof text === 'string') yield { kind: 'text', text };
+        if (typeof text === 'string' && text) yield { kind: 'text', text };
       }
       if (buffer.length > 1024 * 1024) throw new Error('Local model event exceeds size limit');
       if (done) throw new Error('Local model ended without a result');

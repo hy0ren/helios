@@ -125,6 +125,8 @@ try {
   assert.ok(await snow.evaluate(el => el.getAnimations({subtree:true}).length > 0), 'snow animates in the expanded forecast');
   assert.ok(await snow.locator('.wx-clouds').evaluate(el =>
     el.getAnimations({subtree:true}).filter(a => a.animationName === 'wx-cloud-drift').length === 2), 'both cloud layers drift');
+  assert.ok(await snow.evaluate(el => el.getAnimations({subtree:true}).some(a =>
+    a.animationName === 'wx-snow-tumble')), 'snowflakes turn independently as they fall');
   // NASA JPL Horizons at 12:00 UTC: Moscow Sun 218.91° azimuth, 7.23° elevation.
   const diskPosition = (disc) => disc.evaluate(el =>
     ['--wx-x', '--wx-y'].map(key => parseFloat(el.style.getPropertyValue(key))));

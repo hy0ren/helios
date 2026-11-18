@@ -27,9 +27,13 @@
     if (H.workspace) H.workspace.windows().forEach(w => { if (w.leaf.kind !== 'sub') state[w.leaf.id] = BADGE[w.pane.state()]; });
     const list = H.data.list('chats').filter(c => !pids.has(c.id) && c.type !== 'harness').sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     sec.tree = [{ group: true, label: 'Recent', items: list.map(c => ({ id: c.id, label: c.title || 'Untitled chat', icon: 'message', kind: 'note', badge: state[c.id] })) }];
-    /* one folder row per working folder, newest first, like Claude Code; a folder only folds, its badge shows when folded */
+    /* Linked checkouts share their project's folder row. Regular directories keep their own. */
     const dirs = new Map();
-    projects.forEach(p => { if (!dirs.has(p.cwd)) dirs.set(p.cwd, []); dirs.get(p.cwd).push({ id: p.id, label: p.title, icon: 'terminal', kind: 'note', badge: state[p.id] }); });
+    projects.forEach(p => {
+      const folder = p.projectRoot || p.cwd;
+      if (!dirs.has(folder)) dirs.set(folder, []);
+      dirs.get(folder).push({ id: p.id, label: p.title, icon: 'terminal', kind: 'note', badge: state[p.id] });
+    });
     const tail = (d, n) => String(d).split('/').filter(Boolean).slice(-n).join('/') || String(d);
     const name = d => { let n = 1; while (n < String(d).split('/').length && [...dirs.keys()].some(o => o !== d && tail(o, n) === tail(d, n))) n++; return tail(d, n); };
     const folders = [...dirs].map(([d, items]) => ({ group: true, key: 'folder:' + d, label: name(d), icon: 'folder', tip: d,

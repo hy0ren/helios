@@ -9,7 +9,7 @@ import { MODES } from './tui/theme.ts';
 const value = (args: string[], flag: string) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
 function choice(raw: string | undefined, fallback: string): string {
   if (raw === undefined) return fallback;
-  const found = choiceFor(raw); if (!found) throw new Error(`--model must be one of: claude, codex, local, general, auto`); return found;
+  const found = choiceFor(raw); if (!found) throw new Error(`--model must be one of: claude, codex, local, general, free, auto`); return found;
 }
 
 async function main(args: string[]): Promise<void> {

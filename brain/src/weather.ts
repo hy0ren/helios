@@ -42,8 +42,8 @@ function spot(at: At) {
 }
 const named = (city: string) => `q=${encodeURIComponent(city)}`;
 
-// OpenWeather, read only. The key comes only from the repo's .env (OPENWEATHER_API_KEY) and goes in a header, never the URL. The Keychain item `openweather` holds just the home city.
-// The board's cities live in `listFile` (not secret, so not the Keychain); no file means the default CITIES.
+// OpenWeather, read only. The key comes only from the repo's .env (OPENWEATHER_API_KEY) and goes in a header, never the URL. The secret item `openweather` (.env OPENWEATHER) holds just the home city.
+// The board's cities live in `listFile` (not secret, so not .env); no file means the default CITIES.
 export function createWeather(o: { secrets: Secrets; envFile?: string; listFile?: string; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void> }) {
   const get = o.fetch ?? fetch, now = o.now ?? Date.now, sleep = o.sleep ?? ((ms: number) => new Promise<void>(ok => setTimeout(ok, ms)));
   // ponytail: one sliding window for the whole brain; enough for one person's board.
@@ -90,7 +90,7 @@ export function createWeather(o: { secrets: Secrets; envFile?: string; listFile?
   // Parsed on each use rather than loaded into process.env, which every agent the brain starts would inherit.
   const fromFile = async () => o.envFile ? parseEnv(await readFile(o.envFile, 'utf8').catch(() => '')).OPENWEATHER_API_KEY?.trim() : undefined;
   async function configured() {
-    // A Keychain read can overlap setup. Keep the settings and cache from the same generation.
+    // A secrets read can overlap setup. Keep the settings and cache from the same generation.
     while (true) {
       const readings = cache, s = await saved(), key = await fromFile();
       if (readings === cache) return { readings, key, city: s.city };

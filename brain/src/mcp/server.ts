@@ -17,7 +17,7 @@ export function createHeliosMcp(env: { HELIOS_JOB_TOKEN?: string; HELIOS_URL?: s
 
   // A window token (a Hermes turn in a project window, agent-api.ts) opens only the window tools; a job token never does.
   if (token.startsWith('win-')) {
-    const harnesses = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder', 'Cursor', 'OpenCode', 'Hermes', 'Antigravity'] as const;
+    const harnesses = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder', 'Free', 'Cursor', 'OpenCode', 'Hermes', 'Antigravity'] as const;
     tool('list_sessions', 'You are a dispatcher: you plan and direct, and other project windows do the work. List the project windows: id, title, folder, model and whether each is busy.', {});
     tool('open_session', 'Open a new project window on a harness, in a folder Helios already knows (a granted folder or a project folder), and give it a task it can do on its own. Returns { session, title } at once, so up to four can work in parallel. Then follow them with wait_session or read_session.', { harness: z.enum(harnesses), folder: z.string(), task: z.string() });
     tool('wait_session', 'Wait for a window you opened to finish its current turn. Returns its answer and the files it touched.', { session: z.string() });

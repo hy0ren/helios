@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +44,19 @@ test('an item missing in Cursor is an add; a tool\'s own item is "only in" that 
   const row = records.find(r => r.id === 'mcp:linear')!;
   assert.deepEqual(row.st, ['miss', 'miss', 'miss', 'miss', 'ok']);
   assert.equal(row.g, 'MCP servers');
+});
+
+test('records show what only a tool has, Claude plugin skills included, without syncing it', async () => {
+  const f = await setup();
+  const root = join(f.home, '.claude/plugins/cache/market/tiny/1.0');
+  await mkdir(join(root, 'skills/lazy'), { recursive: true }); await writeFile(join(root, 'skills/lazy/SKILL.md'), '# Lazy\n');
+  await writeFile(join(f.home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'tiny@market': [{ scope: 'user', installPath: root }] } }));
+  const rows = await f.hub.records(), lazy = rows.find(r => r.id === 'skill:lazy') as any, gh = rows.find(r => r.id === 'mcp:github') as any;
+  assert.equal(lazy.outside, true); assert.equal(lazy.from, 'tiny plugin'); assert.equal(lazy.g, 'Skills');
+  assert.deepEqual(lazy.st, ['ok', 'off', 'off', 'off', 'off']);
+  assert.equal(gh.outside, true); assert.equal(gh.st[0], 'ok'); assert.equal(gh.st[1], 'ok'); assert.equal(gh.st[2], 'off');
+  assert.equal(new Set(rows.map(r => r.id)).size, rows.length, 'one row per item');
+  assert.ok(!(await f.hub.plan()).changes.some(c => c.item === 'skill:lazy' || c.item === 'github'), 'listed, never synced');
 });
 
 test('apply asks first: nothing is written without approval, and only the listed items after it', async () => {

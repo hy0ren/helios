@@ -66,7 +66,7 @@ test('a Garmin script failure is a connector need with the script’s error; Str
   await assert.rejects(garmin.definition.sync({ ...f, secrets }), (e: any) => e instanceof NeedsSignIn && e.need === 'Garmin: Login failed: Garmin asked for MFA');
   assert.deepEqual(f.cache.activities().map(a => a.id), ['s1']);
   const none = { ...secrets, get: async () => null };
-  await assert.rejects(garmin.definition.sync({ ...f, secrets: none }), (e: any) => e instanceof NeedsSignIn && /Keychain/.test(e.need));
+  await assert.rejects(garmin.definition.sync({ ...f, secrets: none }), (e: any) => e instanceof NeedsSignIn && /\.env/.test(e.need));
 });
 
 test('Garmin export: activities to the cache, daily metrics onto the day’s Wellness note', async () => {

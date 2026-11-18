@@ -213,7 +213,7 @@
 
   H.chat = {
     header: function (meta, forceLocal) {
-      var target = { 'local-general': 'Local general', 'local-coder': 'Local coder', claude: 'Claude', codex: 'Codex' }[meta.target] || meta.target || 'Helios';
+      var target = { 'local-general': 'Local general', 'local-coder': 'Local coder', free: 'Free', claude: 'Claude', codex: 'Codex' }[meta.target] || meta.target || 'Helios';
       return target + (forceLocal ? ' · stays on the Studio' : meta.reason ? ' · ' + meta.reason : '');
     },
     sources: function (sources) {
@@ -412,7 +412,8 @@
     ['Claude', 'Claude in the cloud, for long reasoning'],
     ['Codex', 'Codex in the cloud, for code changes'],
     ['Local general', 'Helios General 235B on the Mac Studio'],
-    ['Local coder', 'Helios Coder 80B on the Mac Studio']
+    ['Local coder', 'Helios Coder 80B on the Mac Studio'],
+    ['Free', 'Free cloud models, the last backup']
   ];
   var EFFORTS = [['Low', 'Fast answers for quick questions'], ['Medium', 'Balanced, the default'], ['High', 'Slower, thinks it through'], ['Extra high', 'For hard problems'], ['Max', 'Takes as long as it needs']];
   var saved = function (k, d) { try { return localStorage.getItem('helios.' + k) || d; } catch (e) { return d; } };
@@ -548,6 +549,7 @@
   function activate(t) {
     if (!t) return;
     var switching = active !== t;
+    var direction = active && switching ? Math.sign(tabs.indexOf(t) - tabs.indexOf(active)) : 0;
     if (switching) el.input.dispatchEvent(new Event('helios:composer-reset'));
     if (active && active !== t) {
       active.draft = el.input.value;
@@ -568,7 +570,7 @@
     renderTabs();
     H.chat.controls(el.composer, t);
     if (t.scroll == null) toLatest(t); else t.thread.scrollTop = t.scroll;
-    if (switching && H.motion) H.motion.enter(t.thread, { duration: 220 });
+    if (switching && H.motion) H.motion.switchView(t.thread, direction ? direction * 6 + 'px' : undefined);
     setPill();
   }
   function closeTab(t, quiet) {

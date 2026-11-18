@@ -7,8 +7,9 @@ import { teamPrompt, type Teams } from '../teams.ts';
 import type { Skills } from '../skills.ts';
 import type { Tool } from '../tools/index.ts';
 import type { Backend, HarnessConfig, HarnessContext, HarnessEvent } from '../session.ts';
-import { localHistory, localTurn, type LocalMessage } from './local.ts';
+import { completion, localHistory, localTurn, type LocalMessage } from './local.ts';
 import { cloudTurn, CapHit, SensitivityRaised, type Provider } from './cloud.ts';
+import { FREE_NONE, type Free } from '../../free.ts';
 import { isExternal } from './external.ts';
 
 export interface BackendOptions {
@@ -21,6 +22,7 @@ export interface BackendOptions {
   context?: (config: Readonly<HarnessConfig>, ctx: HarnessContext, text: string) => Promise<string>;
   teams?: Pick<Teams, 'get'>;
   skills?: Pick<Skills, 'list'>;
+  free?: Pick<Free, 'stream'>;
   external?: (config: Readonly<HarnessConfig>) => Backend;   // Cursor, OpenCode, Hermes, Antigravity (external.ts)
 }
 const LOCAL = { reason: 'stays on the Studio' };
@@ -64,14 +66,14 @@ export function createBackendFactory(o: BackendOptions) {
         const system = instructions(config) + team + skills + (o.context ? '\n\n' + await o.context(config, scoped, text) : '');
         // done: this turn's cloud tool calls and results, so a local fallback continues from them instead of redoing them.
         const steps = { used: 0 }, done: LocalMessage[] = [];
-        async function* local(role: 'general' | 'coder', extra: string[] = []): AsyncIterable<HarnessEvent> {
+        async function* local(role: 'general' | 'coder', extra: string[] = [], messages?: LocalMessage[]): AsyncIterable<HarnessEvent> {
           // An unloaded coder falls back to the general model; say so rather than switch silently.
           if (role === 'coder' && !o.models.url('coder') && o.models.url('general')) yield { t: 'backend', target: 'local-general', reason: "Local coder isn't loaded; using Local general" };
-          yield* localTurn(() => o.models.url(role) ?? o.models.url('general'), o.tools, [...localHistory(scoped, system, text), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
+          yield* localTurn((m, t, s) => { const u = o.models.url(role) ?? o.models.url('general'); if (!u) throw new Error('Local model unavailable'); return completion(u, m, t, s); }, o.tools, messages ?? [...localHistory(scoped, system, text), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
         }
         // Summary-level context never goes to a cloud harness turn; it stays local.
         const level = ctx.getSensitivity() === 'cloud' ? 'cloud' : 'local';
-        const r = route({ kind: 'code', choice: config.backend, sensitivity: level, internet: await o.internet().catch(() => false), caps: o.caps });
+        const r = route({ kind: 'code', choice: config.backend, sensitivity: level, internet: await o.internet().catch(() => false), caps: o.caps, localReady: !!(o.models.url('coder') || o.models.url('general')) });
         if ('wait' in r) throw new Error(r.reason);
         let target: Target = r.target;
         yield { t: 'backend', target, reason: r.reason };
@@ -88,9 +90,28 @@ export function createBackendFactory(o: BackendOptions) {
             if (e instanceof CapHit) {
               o.caps.hit(target, e.resetsAt);
               if (config.backend !== 'Auto') throw new Error('Waiting on limit');
-              target = 'local-coder';
+              target = o.models.url('coder') || o.models.url('general') ? 'local-coder' : 'free';
               yield { t: 'backend', target, reason: `${r.target === 'claude' ? 'Claude' : 'Codex'} is at its limit` };
             } else throw e;
+          }
+        }
+        if (target === 'free') {
+          if (!o.free) throw new Error(FREE_NONE);
+          const free = o.free;
+          const guard = () => { if (ctx.getSensitivity() !== 'cloud') throw new SensitivityRaised(); };
+          const msgs: LocalMessage[] = [...localHistory(scoped, system, text), ...done, ...(done.length ? [CONTINUE] : []).map(content => ({ role: 'user' as const, content }))];
+          // Free isn't a dispatcher harness: it can't open or ask windows.
+          const NO_DISPATCH = "A turn on Free can't open or ask windows.", ban = ['open_session', 'ask_session'];
+          const freeTools = o.tools.filter(t => !ban.includes(t.name));
+          const freeCtx = { ...scoped, runTool: (n: string, i: unknown) => ban.includes(n) ? Promise.resolve({ ok: false, output: NO_DISPATCH }) : scoped.runTool(n, i) } as HarnessContext;
+          let shown = '';
+          try {
+            let via = '';
+            yield* localTurn((m, t, s) => free.stream(e => completion(e.base, m, t, s, { model: e.model, key: e.key, via: v => { via = v; } }), n => { const label = via ? `${n} · ${via}` : n; if (label !== shown) { shown = label; return scoped.emit({ t: 'backend', target: 'free', reason: `Free · ${label}` }); } }), freeTools, msgs, freeCtx, steps, guard); return;
+          } catch (e) {
+            if (!(e instanceof SensitivityRaised)) throw e;
+            yield { t: 'backend', target: 'local-general', ...LOCAL };
+            yield* local('general', [], [...msgs, { role: 'user', content: CONTINUE }]); return;
           }
         }
         yield* local(target === 'local-general' ? 'general' : 'coder', [CONTINUE]);

@@ -3,14 +3,14 @@ import { NeedsSignIn, type ConnectorDef } from './base.ts';
 const API = 'https://api.github.com';
 const REPOS = 30; // the most recently pushed; one PR request each
 
-// Read only: a fine-grained token with read access to repositories, in the Keychain as `github`.
+// Read only: a fine-grained token with read access to repositories, in .env as GITHUB.
 export function createGithub(o: { fetch?: typeof fetch } = {}) {
   const get = o.fetch ?? fetch;
   const definition: ConnectorDef = {
     id: 'github', name: 'GitHub', logo: 'GH', what: 'Repositories, last push and open pull requests', pillars: ['Professional'], tier: 'cloud', access: 'Read only', every: 'daily 06:00',
     async sync({ vault, secrets, signal }) {
       const token = await secrets.get('github');
-      if (!token) throw new NeedsSignIn({ need: 'Needs a GitHub token: add a read-only fine-grained token to the Keychain as github' });
+      if (!token) throw new NeedsSignIn({ need: 'Needs a GitHub token: add a read-only fine-grained token to the Helios .env as GITHUB' });
       const call = async (path: string) => {
         const r = await get(`${API}${path}`, { signal, headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'helios' } });
         if (r.status === 401 || r.status === 403) throw new NeedsSignIn();

@@ -1,55 +1,44 @@
-import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { parseEnv } from 'node:util';
 
 export interface Secrets { get(key: string): Promise<string | null>; set(key: string, value: string): Promise<void>; del(key: string): Promise<void> }
-export type ProcessRunner = (file: string, args: string[], input?: string) => Promise<{ code: number; stdout: string; stderr: string }>;
+// Daniel's call Nov 19: every Helios secret lives in the repo's gitignored .env (mode 0600), not the Keychain. Item `plaid-abc`
+// is the line PLAID_ABC=…. Helios writes a base64 envelope so any bytes survive the file; a value Daniel pasted by hand is read
+// as is. Parsed on each use and never loaded into process.env, which every agent the brain starts would inherit.
 const identifier = (value: string) => { if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value)) throw new Error('Invalid secret identifier'); return value; };
+// ponytail: case and punctuation fold together (a-b, a.b and A_B are one line); Helios's item names never collide that way.
+export const envName = (key: string) => identifier(key).toUpperCase().replace(/[^A-Z0-9]/g, '_');
 const envelope = 'helios-secret:v1:';
-const failed = () => new Error('Keychain operation failed');
-const runProcess: ProcessRunner = (file, args, input) => new Promise((resolve, reject) => {
-  const child = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'], shell: false });
-  const out: Buffer[] = [], err: Buffer[] = [];
-  let size = 0, stopped = false;
-  const fail = () => { if (stopped) return; stopped = true; child.kill(); reject(failed()); };
-  const timer = setTimeout(fail, 15_000); timer.unref();
-  for (const [stream, kind] of [[child.stdout, 'out'], [child.stderr, 'err']] as const) stream.on('data', chunk => {
-    size += chunk.length; if (size > 65_536) return fail();
-    (kind === 'out' ? out : err).push(Buffer.from(chunk));
-  });
-  child.on('error', fail); child.stdin.on('error', fail);
-  child.on('close', code => { clearTimeout(timer); if (!stopped) { stopped = true; resolve({ code: code ?? -1, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }); } });
-  child.stdin.end(input);
-});
+const failed = () => new Error('Secret store operation failed');
 
-export function createSecrets(options: { service?: string; run?: ProcessRunner } = {}): Secrets {
-  const service = identifier(options.service ?? 'helios'), run = options.run ?? runProcess;
-  const execute = async (args: string[], input?: string) => { try { return await run('/usr/bin/security', args, input); } catch { throw failed(); } };
+export function createSecrets(o: { file: string }): Secrets {
+  let queue: Promise<unknown> = Promise.resolve();
+  const read = () => readFile(o.file, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return ''; throw failed(); });
+  // Writes are serialized and atomic: the other lines are kept, the item's line is replaced or dropped, then tmp + rename.
+  const write = (name: string, value: string | null) => {
+    const run = queue.then(async () => {
+      const lines = (await read()).split('\n').filter(l => !new RegExp(`^\\s*(export\\s+)?${name}\\s*=`).test(l));
+      while (lines.length && !lines.at(-1)!.trim()) lines.pop();
+      if (value !== null) lines.push(`${name}=${envelope}${Buffer.from(value, 'utf8').toString('base64')}`);
+      const tmp = `${o.file}.${randomUUID()}.tmp`;
+      try { await writeFile(tmp, lines.join('\n') + '\n', { flag: 'wx', mode: 0o600 }); await rename(tmp, o.file); }
+      catch { await unlink(tmp).catch(() => {}); throw failed(); }
+    });
+    queue = run.catch(() => {});
+    return run;
+  };
   return {
     async get(key) {
-      const result = await execute(['find-generic-password', '-s', service, '-a', identifier(key), '-w']);
-      if (result.code === 44) return null;
-      if (result.code !== 0) throw failed();
-      const stored = result.stdout.replace(/\n$/, '');
-      if (stored.startsWith(envelope)) {
-        const encoded = stored.slice(envelope.length), bytes = Buffer.from(encoded, 'base64');
-        if (bytes.toString('base64') !== encoded || !Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes)) throw failed();
-        return bytes.toString('utf8');
-      }
-      // -w prints nonprintable legacy bytes as hex, indistinguishable from a literal hex secret.
-      if (/^(?:0x(?:[0-9a-fA-F]{2})*|(?:[0-9a-fA-F]{2})+)$/.test(stored)) throw new Error('Keychain legacy value requires replacement');
-      if (!/^[\x20-\x7e]*$/.test(stored) || stored.startsWith('helios-secret:')) throw failed();
-      return stored;
+      const name = envName(key); await queue;
+      const stored = parseEnv(await read())[name];
+      if (stored === undefined || stored === '') return null;
+      if (!stored.startsWith(envelope)) return stored.trim();
+      const encoded = stored.slice(envelope.length), bytes = Buffer.from(encoded, 'base64');
+      if (bytes.toString('base64') !== encoded || !Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes)) throw failed();
+      return bytes.toString('utf8');
     },
-    async set(key, value) {
-      const hex = Buffer.from(envelope + Buffer.from(value, 'utf8').toString('base64'), 'ascii').toString('hex');
-      const input = `add-generic-password -U -s ${service} -a ${identifier(key)} -X ${hex || '""'}\n`;
-      if (Buffer.byteLength(input) >= 4096) throw new Error('Secret exceeds Keychain input limit');
-      if ((await execute(['-i', '-q'], input)).code !== 0) throw failed();
-    },
-    async del(key) {
-      const result = await execute(['delete-generic-password', '-s', service, '-a', identifier(key)]);
-      if (result.code !== 0 && result.code !== 44) throw failed();
-    },
+    async set(key, value) { await write(envName(key), value); },
+    async del(key) { await write(envName(key), null); },
   };
 }
-export const secrets = createSecrets();
-export const get = secrets.get, set = secrets.set, del = secrets.del;

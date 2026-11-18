@@ -90,7 +90,7 @@ for p in com.helios.brain com.helios.backup; do
   grep -qF '/x/V&amp;&lt;A|B\C' "$T/v/$p.plist" || fail "vault env in $p"
 done
 # 3: b2 keys documented in dry-run
-grep -q 'b2-account-key' <<<"$out" || fail "dry-run b2"
+grep -q 'B2_ACCOUNT_KEY' <<<"$out" || fail "dry-run b2"
 # tailscale serve only ever targets the passkey-guarded TCP port, never the owner-only socket.
 [ "$(grep -v '^ *#' install.sh | grep -c 'tailscale serve')" = 1 ] || fail "one tailscale serve line"
 grep -v '^ *#' install.sh | grep 'tailscale serve' | grep -q -- '--https=443 http://127.0.0.1:4100;' || fail "tailscale serve must target 127.0.0.1:4100"

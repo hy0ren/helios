@@ -85,7 +85,7 @@ export interface Deps {
   windows?: WindowTokens;
   approvals?: Approvals;
   push?: Push;
-  hub?: { sync: Hub; importAll(): Promise<object>; refresh(): Promise<void> };
+  hub?: { sync: Hub; importAll(items?: string[]): Promise<object>; refresh(): Promise<void> };
   setupCode?: string; // required for the first passkey once the helios-agent user exists
   probe?: Probe; heartbeatMs?: number; version?: string; now?: () => number;
 }
@@ -290,7 +290,12 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     if (path.startsWith('/api/hub/')) {
       if (!deps.hub) return json(res, 503, { error: 'Tool hub unavailable' });
       if (path === '/api/hub/plan' && req.method === 'GET') return json(res, 200, await deps.hub.sync.plan());
-      if (path === '/api/hub/import' && req.method === 'POST') { const r = await deps.hub.importAll(); await deps.hub.refresh(); return json(res, 200, r); }
+      if (path === '/api/hub/import' && req.method === 'POST') {
+        const input = await body(req, 64 * 1024) as any, items = input?.items;
+        if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'items') || (items !== undefined && (!Array.isArray(items) || !items.length
+          || items.length > 500 || items.some((x: unknown) => typeof x !== 'string' || x.length > 200)))) return json(res, 400, { error: 'Give the items to add' });
+        const r = await deps.hub.importAll(items); await deps.hub.refresh(); return json(res, 200, r);
+      }
       if (path === '/api/hub/apply' && req.method === 'POST') {
         const input = await body(req, 64 * 1024) as any;
         if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'items') || !Array.isArray(input.items) || !input.items.length

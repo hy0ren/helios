@@ -24,6 +24,12 @@
       { opacity: 1, transform: 'translateY(0)' }
     ], options);
   }
+  function switchView(el, from = '0 4px') {
+    return animate(el, [
+      { opacity: .76, translate: from },
+      { opacity: 1, translate: '0 0' }
+    ], { duration: 180 });
+  }
   function exit(el, done, options) {
     const style = getComputedStyle(el);
     const animation = animate(el, [
@@ -92,5 +98,5 @@
       });
     }
   });
-  H.motion = { animate, enter, exit, disclosure, dialog, reduced, easing };
+  H.motion = { animate, enter, switchView, exit, disclosure, dialog, reduced, easing };
 })();

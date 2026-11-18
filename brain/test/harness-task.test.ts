@@ -47,6 +47,8 @@ test('a child of a local parent cannot use Claude, and a child that reads local 
   const local = parent({ sensitivity: 'local' });
   const refused = await call(s, local, { role: 'r', prompt: 'x', model: 'Claude' });
   assert.equal(refused.ok, false); assert.match(refused.output, /local/i);
+  const free = await call(s, local, { role: 'f', prompt: 'x', model: 'Free' });
+  assert.equal(free.ok, false); assert.match(free.output, /local/i);
   const p = parent();
   await call(s, p, { role: 'r', prompt: 'x' });
   assert.equal(p.level(), 'local');

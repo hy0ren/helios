@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, appendFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, appendFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../src/vault.ts';
 import { Index } from '../src/index-db.ts';
 import { EventLog } from '../src/log.ts';
 import { createHarness, type Backend, type HarnessContext } from '../src/harness/session.ts';
+import { writeGitHistory } from '../../app/tests/fixtures/git-history.mjs';
 async function fixture(t: any, backendFactory?: any) {
   const dir = await mkdtemp(join(tmpdir(), 'harness-'));
   const vault = new Vault(join(dir,'vault')); await vault.ensureLayout(); const index = new Index(':memory:');
@@ -16,6 +18,33 @@ async function fixture(t: any, backendFactory?: any) {
   return {dir,vault,index,deps,harness};
 }
 async function idle(h: any,id: string) { for(let i=0;i<200;i++){ if(h.get(id).state==='idle') return; await new Promise(r=>setTimeout(r,5)); } throw Error('timeout'); }
+test('starting an isolated session validates first, then opens a named worktree', { skip: process.platform !== 'darwin' }, async t => {
+  const f = await fixture(t);
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'helios-isolated-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, 'repo');
+  await mkdir(cwd);
+  execFileSync('/usr/bin/git', ['-C', cwd, 'init', '-q', '-b', 'feature'], { env: { PATH: '/usr/bin:/bin', HOME: root, GIT_CONFIG_NOSYSTEM: '1' } });
+  await writeGitHistory(cwd, 'feature');
+  const request = { cwd, mode: 'plan', worktree: { name: 'isolated', branch: 'helios/isolated' } } as const;
+  await assert.rejects(f.harness.create({ ...request, backend: 'Cursor' }), /existing folder/i);
+  assert.deepEqual(f.harness.list(), []);
+  const { id } = await f.harness.create({ ...request, backend: 'Local coder' });
+  const path = join(root, 'isolated');
+  assert.equal(f.harness.get(id).cwd, path);
+  assert.equal(f.harness.get(id).projectRoot, cwd);
+  assert.equal(f.harness.get(id).mode, 'plan');
+  assert.equal((await f.harness.gitChanges(id))?.branch, 'helios/isolated');
+  assert.equal(await readFile(join(path, 'readme.txt'), 'utf8'), 'branch-only version\n');
+  assert.deepEqual(f.harness.events(id), []);
+  await assert.rejects(f.harness.create({ ...request, backend: 'Local coder' }), /folder already exists/i);
+  assert.equal(f.harness.list().length, 1);
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.equal(recovered.get(id).cwd, path);
+  assert.equal(recovered.get(id).projectRoot, cwd);
+});
 test('ordered replay, durable queue and canonical app transcript survive index loss and torn journal', async t=>{
   let active=0,max=0; const seen:string[]=[];
   const f=await fixture(t,()=>({async *turn(_history:any,text:string){ max=Math.max(max,++active); seen.push(text); await new Promise(r=>setTimeout(r,15)); yield {t:'text',v:`reply ${text}`}; active--; },close(){}}));
@@ -180,6 +209,39 @@ test('edited and reordered queued prompts run in the new order and replay their 
   assert.doesNotMatch(note.body, /old text/);
   assert.ok(note.body.indexOf('revised') < note.body.indexOf('first'));
 });
+test('project prompt stashes survive restart and stay out of conversation and model history', async t => {
+  const histories: unknown[] = [];
+  const f = await fixture(t, () => ({
+    async *turn(_events: unknown, _text: string, ctx: HarnessContext) {
+      histories.push(ctx.history);
+      yield { t: 'text', v: 'reply' };
+    },
+    close() {},
+  }));
+  const config = { cwd: f.dir, backend: 'Auto', mode: 'plan' } as const;
+  const { id } = await f.harness.create(config);
+  const { id: other } = await f.harness.create(config);
+  await assert.rejects(f.harness.stashPrompt(id, '   '), /invalid/i);
+  const first = await f.harness.stashPrompt(id, '  private draft\n');
+  const second = await f.harness.stashPrompt(id, 'second draft');
+  assert.deepEqual(await f.harness.promptStash(id), [second, first]);
+  assert.deepEqual(await f.harness.promptStash(other), []);
+  assert.deepEqual(f.harness.events(id), []);
+  await f.harness.send(id, 'send this'); await idle(f.harness, id);
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.deepEqual(await recovered.promptStash(id), [second, first]);
+  await recovered.removeStashedPrompt(other, first.id);
+  assert.deepEqual(await recovered.promptStash(id), [second, first]);
+  await recovered.removeStashedPrompt(id, first.id);
+  await recovered.removeStashedPrompt(id, first.id);
+  assert.deepEqual(await recovered.promptStash(id), [second]);
+  await recovered.send(id, 'follow up'); await idle(recovered, id);
+  assert.doesNotMatch(JSON.stringify(histories), /private draft|second draft/);
+  assert.doesNotMatch(JSON.stringify(recovered.events(id)), /private draft|second draft/);
+});
+
 test('a project fork copies completed conversation through the selected turn and inherits privacy', async t => {
   const histories: { text: string; history: readonly unknown[] }[] = [];
   const f = await fixture(t, () => ({
@@ -210,13 +272,26 @@ test('a project fork copies completed conversation through the selected turn and
   const copied = f.harness.events(fork);
   assert.deepEqual(copied.map(e => e.t), ['user', 'text', 'done', 'status']);
   assert.doesNotMatch(JSON.stringify(copied), /later|private patch|side conversation/);
+  const later = source.findLast(e => e.t === 'user' && e.v === 'later')!.turnId;
+  const edited = await f.harness.fork(id, later, { before: true });
+  assert.equal(edited.draft, 'later');
+  assert.equal(f.harness.get(edited.id).sensitivity, 'local');
+  assert.deepEqual(f.harness.events(edited.id).filter(e => e.t === 'user').map(e => e.v), ['anchor']);
+  assert.doesNotMatch(JSON.stringify(f.harness.events(edited.id)), /later|private patch|side conversation/);
+  const first = await f.harness.fork(id, turnId, { before: true });
+  assert.equal(first.draft, 'anchor');
+  assert.deepEqual(f.harness.events(first.id), []);
+  assert.deepEqual(f.harness.events(id), source);
   assert.equal(histories.length, 2);
   await f.harness.close();
   const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
   t.after(() => recovered.close());
   assert.deepEqual(recovered.events(fork), copied);
   assert.deepEqual(recovered.get(fork).forkedFrom, { id, turnId });
+  await recovered.send(edited.id, 'revised prompt'); await idle(recovered, edited.id);
+  assert.deepEqual(histories.at(-1)?.history, [{ role: 'user', text: 'anchor' }, { role: 'assistant', text: 'reply anchor' }]);
   await assert.rejects(recovered.update(fork, { backend: 'Claude' }), /cannot use cloud/i);
+  await assert.rejects(recovered.update(fork, { backend: 'Free' }), /cannot use cloud/i);
   await recovered.send(fork, 'continue'); await idle(recovered, fork);
   assert.deepEqual(histories.at(-1)?.history, [{ role: 'user', text: 'anchor' }, { role: 'assistant', text: 'reply anchor' }]);
   const { id: cloud } = await recovered.create({ cwd: f.dir, backend: 'Claude', mode: 'default' });

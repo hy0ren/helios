@@ -10,7 +10,7 @@
 
 /* board */
 .view-weather .wx-rows{margin:0 -8px}
-.view-weather .wx-row{display:grid;grid-template-columns:minmax(120px,1.1fr) 18px 42px 36px minmax(64px,1fr) 36px 248px;gap:10px;align-items:center;width:100%;min-height:50px;padding:6px 8px;background:none;border:0;border-top:1px solid var(--line);border-radius:var(--r-ctl);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color var(--motion-fast) var(--ease-out)}
+.view-weather .wx-row{display:grid;grid-template-columns:minmax(120px,1.1fr) 18px 42px 36px minmax(64px,1fr) 36px 248px;gap:10px;align-items:center;width:100%;min-height:50px;padding:6px 8px;background:none;border:0;border-top:1px solid var(--line);border-radius:var(--r-ctl);color:inherit;font:inherit;text-align:left;cursor:pointer}
 .view-weather .wx-row:first-child{border-top-color:transparent}
 .view-weather .wx-row:hover{background:var(--hover)}
 .view-weather .wx-row[aria-expanded="true"]{background:var(--raised)}
@@ -37,29 +37,29 @@
 .view-weather .wx-sel-body{padding:8px 8px 14px;border-radius:var(--r-ctl)}
 .view-weather .wx-fore:has(.wx-scene){
   position:relative;isolation:isolate;
-  --ink:#edf3fa;--ink-2:#b5c6d8;
+  --ink:#f1f6fc;--ink-2:#cad9e8;
   --line:rgb(182 210 237 / .17);--line-2:rgb(182 210 237 / .25);
   --arc:#62bcff;--arc-hi:#a6d8ff;
 }
 .view-weather .wx-scene{
-  --sky-top:#223f58;--sky-bottom:#111c2a;--cloud-light:#9fbcd2;--cloud-shadow:#55768e;
-  --disc-opacity:.21;
+  --sky-top:#224967;--sky-bottom:#101b2c;--cloud-light:#c1d9e8;--cloud-shadow:#567792;
+  --disc-opacity:.24;
   position:absolute;inset:0;z-index:-1;overflow:hidden;border-radius:inherit;pointer-events:none;
-  background:linear-gradient(155deg,var(--sky-top),var(--sky-bottom) 80%);
+  background:radial-gradient(ellipse at 83% 8%,var(--sky-top),transparent 71%),var(--sky-bottom);
 }
 .view-weather .wx-scene::after{
   content:"";position:absolute;inset:0;
-  background:linear-gradient(90deg,rgb(6 13 24 / .36),transparent 48%),
-    linear-gradient(0deg,rgb(6 13 24 / .78),rgb(6 13 24 / .26) 45%,rgb(6 13 24 / .22));
+  background:linear-gradient(90deg,rgb(5 12 23 / .38),transparent 48%),
+    linear-gradient(0deg,rgb(5 12 23 / .78),rgb(5 12 23 / .35) 28%,rgb(5 12 23 / .31) 74%);
 }
 .view-weather .wx-scene:is([data-wx-sky="clear"],[data-wx-sky="partly"]){
-  --sky-top:#285478;--sky-bottom:#203044;--disc-opacity:.39;
+  --sky-top:#347cad;--sky-bottom:#19314b;--disc-opacity:.43;
 }
-.view-weather .wx-scene[data-wx-sky="rain"]{--sky-top:#284556;--cloud-light:#719db3}
-.view-weather .wx-scene[data-wx-sky="storm"]{--sky-top:#343751;--cloud-light:#8d8ab9;--cloud-shadow:#4b4c70;--disc-opacity:.1}
-.view-weather .wx-scene:is([data-wx-sky="snow"],[data-wx-sky="fog"]){--sky-top:#405568;--cloud-light:#c3d7e6}
+.view-weather .wx-scene[data-wx-sky="rain"]{--sky-top:#2b5b70;--cloud-light:#8cb6c6}
+.view-weather .wx-scene[data-wx-sky="storm"]{--sky-top:#32365e;--cloud-light:#9c98c8;--cloud-shadow:#514b84;--disc-opacity:.1}
+.view-weather .wx-scene:is([data-wx-sky="snow"],[data-wx-sky="fog"]){--sky-top:#4a6983;--cloud-light:#d3eaf4}
 .view-weather .wx-scene[data-wx-sky="fog"]{--disc-opacity:.12}
-.view-weather .wx-scene[data-wx-light="night"]{--sky-top:#181f3d;--sky-bottom:#0c1223;--cloud-light:#67779a;--cloud-shadow:#333e5d}
+.view-weather .wx-scene[data-wx-light="night"]{--sky-top:#273569;--sky-bottom:#0a1127;--cloud-light:#7a8bb6;--cloud-shadow:#35466b}
 .view-weather .wx-scene i{position:absolute;display:block}
 .view-weather .wx-disc{
   top:var(--wx-y);left:var(--wx-x);visibility:var(--wx-disc-visible,hidden);
@@ -68,8 +68,14 @@
 .view-weather .wx-sun{
   width:clamp(44px,9%,94px);
   background:radial-gradient(circle at 40% 36%,#ffecbd,#ffd186 64%,#eaad62);
-  box-shadow:0 0 26px rgb(255 198 114 / .55),0 0 105px 38px rgb(255 183 94 / .23);
+  box-shadow:0 0 30px rgb(255 198 114 / .75),0 0 96px 26px rgb(255 183 94 / .4);
   animation:wx-disc-glow 6s ease-in-out infinite alternate;
+}
+.view-weather :is([data-wx-sky="clear"],[data-wx-sky="partly"]) .wx-sun::before{
+  content:"";position:absolute;inset:-155%;
+  background:repeating-conic-gradient(transparent 0deg 17deg,rgb(255 214 146 / .37) 23deg,transparent 31deg);
+  mask-image:radial-gradient(transparent 16%,#000 21%,transparent 65%);
+  animation:wx-sun-rays 38s linear infinite;
 }
 .view-weather .wx-moon{
   width:clamp(32px,6.5%,70px);
@@ -77,71 +83,112 @@
     radial-gradient(circle at 60% 64%,#adbed8 12%,transparent 15%),
     radial-gradient(circle at 67% 26%,#bfcee2 6%,transparent 8%),
     radial-gradient(circle at 36% 28%,#eef4fc,#c5d4ea 65%,#a6b8d4);
-  box-shadow:0 0 40px rgb(179 203 255 / .29);
+  box-shadow:0 0 24px rgb(179 203 255 / .6),0 0 75px 12px rgb(116 153 232 / .27);
   animation:wx-disc-glow 9s ease-in-out infinite alternate;
 }
 .view-weather [data-wx-light="day"] .wx-moon{--disc-opacity:.16}
 .view-weather .wx-stars{position:absolute;inset:0}
 .view-weather [data-wx-light="day"] .wx-stars{display:none}
-.view-weather .wx-clouds{inset:0;opacity:.6}
+.view-weather .wx-clouds{inset:0;opacity:.64}
 .view-weather .wx-clouds::before,.view-weather .wx-clouds::after{
-  content:"";position:absolute;inset:-12% -20% 20%;
+  content:"";position:absolute;inset:-18% -29% 17%;
   background:
-    radial-gradient(ellipse 11% 16% at 72% 38%,var(--cloud-light) 20%,transparent 100%),
-    radial-gradient(ellipse 9% 17% at 63% 32%,var(--cloud-light) 16%,transparent 100%),
-    radial-gradient(ellipse 27% 19% at 67% 45%,var(--cloud-shadow) 28%,transparent 100%),
-    radial-gradient(ellipse 12% 13% at 23% 24%,var(--cloud-light) 14%,transparent 100%),
-    radial-gradient(ellipse 22% 12% at 20% 30%,var(--cloud-shadow) 25%,transparent 100%);
-  animation:wx-cloud-drift 14s ease-in-out -5s infinite alternate;
+    radial-gradient(ellipse 12% 15% at 71% 35%,var(--cloud-light),transparent 96%),
+    radial-gradient(ellipse 11% 20% at 63% 31%,var(--cloud-light) 11%,transparent 96%),
+    radial-gradient(ellipse 16% 10% at 55% 41%,var(--cloud-light),transparent 97%),
+    radial-gradient(ellipse 28% 15% at 65% 49%,var(--cloud-shadow) 24%,transparent 99%),
+    radial-gradient(ellipse 14% 17% at 23% 34%,var(--cloud-light),transparent 97%),
+    radial-gradient(ellipse 23% 13% at 20% 43%,var(--cloud-shadow) 24%,transparent 100%);
+  --cloud-travel:21%;
+  animation:wx-cloud-drift 15s ease-in-out -5s infinite alternate;
 }
-.view-weather .wx-clouds::after{inset:12% -30% 0;opacity:.58;animation-direction:alternate-reverse;animation-duration:22s;animation-delay:-9s}
-.view-weather [data-wx-sky="partly"] .wx-clouds{opacity:.49}
-.view-weather [data-wx-sky="storm"] .wx-clouds{animation:wx-storm-glow 9s ease-in-out infinite}
+.view-weather .wx-clouds::after{
+  inset:6% -30% 0;opacity:.58;--cloud-travel:12%;
+  background:radial-gradient(ellipse 26% 12% at 35% 38%,var(--cloud-light),transparent),
+    radial-gradient(ellipse 39% 18% at 74% 50%,var(--cloud-shadow) 12%,transparent);
+  animation:wx-cloud-drift 32s ease-in-out -18s infinite alternate-reverse;
+}
+.view-weather [data-wx-sky="partly"] .wx-clouds{opacity:.52}
+.view-weather .wx-storm-light{
+  inset:0;
+  background:radial-gradient(ellipse at 77% 23%,rgb(163 151 244 / .48),transparent 53%);
+  opacity:.22;animation:wx-storm-glow 10s ease-in-out infinite;
+}
 .view-weather [data-wx-sky="fog"] .wx-clouds::before,.view-weather [data-wx-sky="fog"] .wx-clouds::after{
-  background:radial-gradient(ellipse 50% 13% at 34% 66%,var(--cloud-light),transparent),
-    radial-gradient(ellipse 50% 10% at 71% 48%,var(--cloud-light),transparent);
+  inset:25% -35% -20%;
+  background:radial-gradient(ellipse 51% 24% at 33% 62%,var(--cloud-light),transparent),
+    radial-gradient(ellipse 43% 14% at 76% 49%,var(--cloud-light),transparent);
+}
+.view-weather [data-wx-sky="fog"] .wx-clouds::after{
+  inset:36% -30% -12%;--cloud-travel:18%;
 }
 .view-weather .wx-particle{
   left:var(--x);top:var(--y);width:2px;height:2px;border-radius:50%;
-  background:#e1ecff;opacity:.55;
+  background:#e5eeff;opacity:.62;
   animation:wx-twinkle calc(3s + var(--i) * .23s) ease-in-out infinite alternate;
   animation-delay:calc(var(--i) * -.7s);
 }
-.view-weather .wx-particle:nth-child(3n){width:3px;height:3px}
+.view-weather .wx-stars .wx-particle:nth-child(4n){width:3px;height:3px;box-shadow:0 0 7px #a4c9ff}
 .view-weather :is([data-wx-sky="rain"],[data-wx-sky="storm"],[data-wx-sky="snow"]) .wx-particle{
-  top:0;width:3px;height:100%;background:none;
+  top:0;width:4px;height:100%;background:none;opacity:1;
   transform:translateY(var(--y));
-  animation:wx-fall calc(1s + var(--i) * .08s) linear infinite;
-  animation-delay:calc(var(--i) * -.31s);
+  animation:wx-fall calc(.74s + var(--i) * .033s) linear infinite;
+  animation-delay:calc(var(--i) * -.238s);
 }
 .view-weather :is([data-wx-sky="rain"],[data-wx-sky="storm"],[data-wx-sky="snow"]) .wx-particle::before{
-  content:"";display:block;width:1px;height:18px;border-radius:3px;
-  background:linear-gradient(transparent,#a9d9f9);transform:rotate(15deg);
+  content:"";display:block;
+}
+.view-weather :is([data-wx-sky="rain"],[data-wx-sky="storm"]) .wx-particle::before{
+  width:1px;height:calc(17px + var(--i) * 1px);border-radius:50%;
+  background:linear-gradient(transparent,rgb(183 224 255 / .73));transform:rotate(18deg);
+}
+.view-weather :is([data-wx-sky="rain"],[data-wx-sky="storm"]) .wx-particle:nth-child(4n)::before{
+  width:2px;height:calc(32px + var(--i) * 1px);
+  background:linear-gradient(transparent,rgb(187 225 253 / .8));
 }
 .view-weather [data-wx-sky="snow"] .wx-particle{
-  animation-duration:calc(6s + var(--i) * .35s);
-  animation-delay:calc(var(--i) * -1.2s);
+  animation:wx-snow-fall calc(4.2s + var(--i) * .27s) linear infinite;
+  animation-delay:calc(var(--i) * -.92s);
 }
-.view-weather [data-wx-sky="snow"] .wx-particle::before{width:3px;height:3px;background:#eff7ff}
-.view-weather [data-wx-sky="snow"] .wx-particle:nth-child(3n)::before{width:5px;height:5px}
+.view-weather [data-wx-sky="snow"] .wx-particle::before{
+  width:3px;height:3px;border-radius:50%;background:#e5f2ff;
+}
+.view-weather [data-wx-sky="snow"] .wx-particle:nth-child(3n)::before{
+  width:9px;height:9px;
+  background:linear-gradient(#eff8ff,#eff8ff) center/1px 100% no-repeat,
+    linear-gradient(30deg,transparent 44%,#eff8ff 46% 54%,transparent 56%),
+    linear-gradient(-30deg,transparent 44%,#eff8ff 46% 54%,transparent 56%);
+  animation:wx-snow-tumble calc(2.6s + var(--i) * .19s) linear infinite;
+}
 .view-weather .wx-meteor{
-  top:5%;left:67%;width:clamp(65px,17%,170px);height:2px;border-radius:50%;
-  background:linear-gradient(90deg,#eff7ff,transparent);opacity:0;
-  animation:wx-streak 14s linear 1s infinite;
+  top:8%;left:69%;width:clamp(100px,24%,245px);height:2px;border-radius:50%;
+  background:linear-gradient(90deg,#fff 0%,#a8d7ff 12%,rgb(111 168 246 / .35) 52%,transparent);
+  opacity:0;animation:wx-streak 12s linear .6s infinite;
 }
-.view-weather .wx-meteor-late{left:46%;top:14%;animation-delay:8s}
+.view-weather .wx-meteor-late{left:49%;top:21%;animation-delay:6.6s}
 @keyframes wx-disc-glow{to{opacity:calc(var(--disc-opacity) * .76)}}
-@keyframes wx-storm-glow{0%,100%{opacity:.42}52%{opacity:.72}}
-@keyframes wx-cloud-drift{from{transform:translateX(-16%)}to{transform:translateX(16%)}}
-@keyframes wx-twinkle{from{opacity:.27}to{opacity:.82}}
-@keyframes wx-fall{
-  from{transform:translate(65px,-12%)}
-  to{transform:translate(-25px,100%)}
+@keyframes wx-sun-rays{to{transform:rotate(360deg)}}
+@keyframes wx-storm-glow{0%,100%{opacity:.15}52%{opacity:.8}}
+@keyframes wx-cloud-drift{
+  from{transform:translate(calc(-1 * var(--cloud-travel)),-4%)}
+  to{transform:translate(var(--cloud-travel),4%)}
 }
+@keyframes wx-twinkle{from{opacity:.28}to{opacity:1}}
+@keyframes wx-fall{
+  from{transform:translate(78px,-15%)}
+  to{transform:translate(-36px,100%)}
+}
+@keyframes wx-snow-fall{
+  from{transform:translate(18px,-8%)}
+  29%{transform:translate(-17px,23%)}
+  63%{transform:translate(6px,61%)}
+  to{transform:translate(-28px,100%)}
+}
+@keyframes wx-snow-tumble{to{transform:rotate(360deg)}}
 @keyframes wx-streak{
-  0%{opacity:0;transform:translate(110px,-50px) rotate(-27deg)}
-  3%{opacity:.88}
-  12%,100%{opacity:0;transform:translate(-220px,117px) rotate(-27deg)}
+  0%{opacity:0;transform:translate(108px,-54px) rotate(-27deg)}
+  4%{opacity:1}
+  17%,100%{opacity:0;transform:translate(-310px,158px) rotate(-27deg)}
 }
 @media (prefers-reduced-motion:reduce){
   .view-weather .wx-scene *,.view-weather .wx-scene *::before,.view-weather .wx-scene *::after{animation:none}

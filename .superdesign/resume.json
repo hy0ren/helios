@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "targets": {
+    "#/briefing/weather": {
+      "targetKind": "existing-ui",
+      "projectId": "1856a32c-4f89-40ac-bef5-375fd4784746",
+      "baselineDraftId": "f29e20e9-1518-4c8e-8c1a-ccc2a15726e4",
+      "activeDraftId": "f29e20e9-1518-4c8e-8c1a-ccc2a15726e4",
+      "designSystemPath": ".superdesign/design-system.md",
+      "referenceIds": [],
+      "contextFiles": [
+        ".superdesign/design-system.md",
+        "app/sections/weather.css"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "9e3a0203bff7be10258d30473fdc78f7f1c187e2bab32c342737f801743746ec",
+        "app/sections/weather.css": "74e880939e4432b2a6c3b3294327c1475e8c8041b9e43a4fc4fd48b02d31b1d1"
+      },
+      "components": [],
+      "drafts": {
+        "f29e20e9-1518-4c8e-8c1a-ccc2a15726e4": {
+          "title": "Helios Weather \u2014 Atmospheric Expanded Forecast",
+          "visualDirection": "Layered animated skies in the compact Helios forecast",
+          "currentVersion": 3
+        }
+      },
+      "updatedAt": "2026-11-18T17:14:09.275805+00:00"
+    }
+  }
+}

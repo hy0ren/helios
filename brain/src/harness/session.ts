@@ -8,12 +8,16 @@ import type { Index } from '../index-db.ts';
 import type { EventLog } from '../log.ts';
 import { COLLECTIONS } from '../collections.ts';
 import type { HarnessEvent, Outcome, SessionEvent, WireEvent } from './events.ts';
+import { createGitWorktree, gitReview, linkedProjectRoot, type GitQuery, type WorktreeRequest } from './git-review.ts';
+import { promptStashStore } from './prompt-stash.ts';
 export type { HarnessEvent, WireEvent } from './events.ts';
 import { EXTERNAL, isExternal, refusal, type External } from './backends/external.ts';
 import { GONE } from './tools/task.ts';
-export type Choice = 'Auto' | 'Claude' | 'Codex' | 'Local general' | 'Local coder' | External;
+export type Choice = 'Auto' | 'Claude' | 'Codex' | 'Local general' | 'Local coder' | 'Free' | External;
 export type Mode = 'default' | 'acceptEdits' | 'plan';
 export type Effort = 'low' | 'medium' | 'high';
+type CreateSession = { cwd: string; backend: Choice; mode: Mode; dirs?: string[]; effort?: Effort; team?: string; noninteractive?: boolean };
+type NewSessionWorktree = { name: string; branch?: string };
 const efforts: Effort[] = ['low', 'medium', 'high'];
 type ForkSource = { id: string; turnId: string };
 export interface HarnessConfig { id: string; cwd: string; dirs: readonly string[]; backend: Choice; mode: Mode; sensitivity: Sensitivity; effort?: Effort; team?: string; noninteractive?: boolean; openedBy?: string; forkedFrom?: ForkSource }   // openedBy: the dispatcher window that opened it
@@ -53,8 +57,8 @@ interface Dependencies {
 // from: another window asked (ask_session); sub: Daniel talking to an idle subagent of this session.
 type Message = {id:string;text:string;at:string;from?:{id:string;title:string};sub?:string};
 type RecordLine = {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
-interface Session {config:HarnessConfig;title:string;updatedAt:string;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;active?:{id:string;controller:AbortController;backend?:Backend;denied:string[];failed:boolean;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
-const choices = ['Auto','Claude','Codex','Local general','Local coder',...EXTERNAL];
+interface Session {config:HarnessConfig;projectRoot?:string;title:string;updatedAt:string;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;active?:{id:string;controller:AbortController;backend?:Backend;denied:string[];failed:boolean;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
+const choices = ['Auto','Claude','Codex','Local general','Local coder','Free',...EXTERNAL];
 const levels = ['cloud','summary','local'];
 const escapeBody = (s:string) => s.replace(/^(\\*#)/gm,'\\$1');
 const LOCAL_MODELS = ['Local general','Local coder'];
@@ -72,7 +76,7 @@ const validForkSource = (value:any):value is ForkSource => value&&typeof value.i
 const FORK_BODY_LIMIT = 6000, FORK_CONTEXT_LIMIT = 24_000;
 const FORK_OMITTED = '[Earlier text omitted]\n';
 const forkText = (text:string) => text.length>FORK_BODY_LIMIT?FORK_OMITTED+text.slice(FORK_OMITTED.length-FORK_BODY_LIMIT):text;
-function forkConversation(source:Session,turnId:string) {
+function forkConversation(source:Session,turnId:string,before:boolean) {
   const end=source.messages.findIndex(m=>m.id===turnId&&ownPrompt(m));
   const completed=new Map<string,Outcome>();
   for(const e of source.events)if(e.t==='done'){
@@ -80,8 +84,9 @@ function forkConversation(source:Session,turnId:string) {
     else completed.set(e.turnId,e.outcome??'success');
   }
   const settled=new Set(source.events.filter(e=>e.t==='status'&&e.state==='idle').map(e=>e.turnId));
-  if(end<0||!completed.has(turnId)||!settled.has(turnId))throw Error('Choose a completed turn in this project');
-  const selected=source.messages.slice(0,end+1).filter(m=>ownPrompt(m)&&completed.has(m.id)&&settled.has(m.id)).slice(-30);
+  const started=before&&source.events.some(e=>e.turnId===turnId&&e.t==='status'&&e.state==='thinking');
+  if(end<0||!settled.has(turnId)||!completed.has(turnId)&&!started)throw Error('Choose a completed turn in this project');
+  const selected=source.messages.slice(0,before?end:end+1).filter(m=>ownPrompt(m)&&completed.has(m.id)&&settled.has(m.id)).slice(-30);
   const replies=new Map(selected.map(m=>[m.id,'']));
   for(const e of source.events)if(e.t==='text'&&!e.sub&&replies.has(e.turnId))replies.set(e.turnId,forkText(replies.get(e.turnId)!+e.v));
   const context:{text:string;reply:string;outcome:Outcome}[]=[];
@@ -92,7 +97,7 @@ function forkConversation(source:Session,turnId:string) {
     if(chars>FORK_CONTEXT_LIMIT)break;
     context.push({text,reply,outcome:completed.get(m.id)!});
   }
-  return context.reverse();
+  return { context:context.reverse(), ...(before?{draft:source.messages[end].text}:{}) };
 }
 type QueueChange = Extract<SessionEvent,{t:'queue_edited'|'queue_moved'}>;
 function reviseMessages(messages:Message[],turnId:string,event:QueueChange):Message[] {
@@ -129,8 +134,16 @@ export async function createHarness(deps: Dependencies) {
   const mutate = <T>(fn:()=>Promise<T>):Promise<T> => {const p=chain.then(fn);chain=p.catch(()=>{});return p;};
   const grants=deps.grants??{covers:async()=>false};
   const getSession=(id:string)=>{const s=sessions.get(id);if(!s)throw Error('Session not found');return s;};
+  const stash=promptStashStore(deps.dataDir);
+  const stashSession=async(id:string)=>{
+    if(closed)throw Error('Harness closed');
+    const s=getSession(id);
+    try { if((await stat(await deps.vault.resolve(s.path))).isFile())return id; }
+    catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    throw Error('Session not found');
+  };
   const snapshot=(s:Session)=>Object.freeze({...s.config,dirs:Object.freeze([...s.config.dirs]),...(s.config.forkedFrom?{forkedFrom:Object.freeze({...s.config.forkedFrom})}:{})});
-  const summary=(s:Session)=>({...snapshot(s),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,state:s.state==='idle'&&(s.active||s.queue.length)?'thinking':s.state,subs:deps.subs?.roles(s.config.id)??[]});
+  const summary=(s:Session)=>({...snapshot(s),...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,state:s.state==='idle'&&(s.active||s.queue.length)?'thinking':s.state,subs:deps.subs?.roles(s.config.id)??[]});
   function closeBackend(backend?:Backend):Promise<void> {
     if(!backend)return Promise.resolve();
     const existing=backendClosures.get(backend);if(existing)return existing;
@@ -200,13 +213,32 @@ export async function createHarness(deps: Dependencies) {
     const dirs=deps.canonicalizeDirs?await deps.canonicalizeDirs(cwd,c.dirs??[]):await Promise.all((c.dirs??[]).map(async(d:string)=>{const p=await realpath(d);if(!(await stat(p)).isDirectory())throw Error('Invalid added directory');return p;}));
     let sensitivity: Sensitivity=previous?.sensitivity??'cloud';
     for(const p of [cwd,...dirs]){const rel=relative(deps.vault.root,p);if(!rel.startsWith('..')&&!isAbsolute(rel)){const level=await deps.vault.sensitivityFor(`${rel}/.harness-sensitivity.md`);if(levels.indexOf(level)>levels.indexOf(sensitivity))sensitivity=level;}}
-    if(sensitivity==='local'&&(['Claude','Codex'].includes(c.backend)||isExternal(c.backend)))throw Error('Local session cannot use cloud backend');
+    if(sensitivity==='local'&&(['Claude','Codex','Free'].includes(c.backend)||isExternal(c.backend)))throw Error('Local session cannot use cloud backend');
     if(c.team){if(!deps.teams)throw Error('Teams unavailable');await deps.teams.get(c.team);}
     const config:HarnessConfig={id:previous?.id??`chat-${randomUUID()}`,cwd,dirs:[...new Set(dirs)] as string[],backend:c.backend,mode:c.mode,sensitivity,effort:c.effort??'medium',...(c.team?{team:c.team}:{}),...(c.noninteractive?{noninteractive:true}:{}),...(previous?.openedBy?{openedBy:previous.openedBy}:{}),...(previous?.forkedFrom?{forkedFrom:previous.forkedFrom}:{})};
     const why=await refusal(config,grants);if(why)throw Error(why);
     return config;
   }
-  const fresh=(config:HarnessConfig):Session=>({config,title:'New harness session',updatedAt:new Date().toISOString(),path:`Chats/${new Date().toISOString().slice(0,10)}-${config.id}.md`,records:[{kind:'config',config,title:'New harness session'}],events:[],messages:[],queue:[],state:'idle',listeners:new Set()});
+  const projectRoot=(cwd:string)=>linkedProjectRoot({cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]});
+  const fresh=async(config:HarnessConfig):Promise<Session>=>({config,projectRoot:await projectRoot(config.cwd),title:'New harness session',updatedAt:new Date().toISOString(),path:`Chats/${new Date().toISOString().slice(0,10)}-${config.id}.md`,records:[{kind:'config',config,title:'New harness session'}],events:[],messages:[],queue:[],state:'idle',listeners:new Set()});
+  const createSession=(input:CreateSession)=>mutate(async()=>{
+    if(closed)throw Error('Harness closed');
+    const config=await validate(input), s=await fresh(config);
+    await save(s);sessions.set(config.id,s);
+    return {id:config.id};
+  });
+  async function create(raw:CreateSession & {worktree?:NewSessionWorktree}) {
+    if(!raw||!Object.hasOwn(raw,'worktree'))return createSession(raw);
+    if(closed)throw Error('Harness closed');
+    const {worktree,...input}=raw;
+    if(!worktree||typeof worktree!=='object'||Array.isArray(worktree)||Object.keys(worktree).some(k=>k!=='name'&&k!=='branch')
+      ||typeof worktree.name!=='string'||Object.hasOwn(worktree,'branch')&&typeof worktree.branch!=='string')throw Error('Invalid new session worktree');
+    if(isExternal(input.backend))throw Error('Choose an existing folder already granted to this model');
+    const source=await validate(input);
+    const {path}=await createGitWorktree({cwd:source.cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]}, {...worktree,start:'HEAD'});
+    try { return await createSession({...input,cwd:path}); }
+    catch(error){throw Error(`Worktree created at ${path}. Open that folder to retry. ${(error as Error).message}`);}
+  }
   // Known ground for a dispatcher (dispatcher spec): a granted folder or a live project's folder, or inside one. The vault
   // and brain data never are, nor is a folder holding them. cwd is already resolved; project folders were when created.
   async function known(cwd:string) {
@@ -321,6 +353,7 @@ export async function createHarness(deps: Dependencies) {
     }
   }
   function start(s:Session) {const task=pump(s);tasks.add(task);void task.then(()=>tasks.delete(task),()=>tasks.delete(task));}
+  const recoveredProjects=new Map<string,string|undefined>();
   for(const note of await deps.vault.list('Chats')) {
     if(note.fm.type!=='harness'||!/^chat-[0-9a-f-]{36}$/.test(note.fm.id))continue;
     const records:RecordLine[]=[];const raw=await readFile(await deps.vault.resolve(`System/Harness/${note.fm.id}.jsonl`),'utf8').catch((e)=>{if(e.code==='ENOENT')return '';throw e;});
@@ -346,7 +379,9 @@ export async function createHarness(deps: Dependencies) {
       if(r.kind==='event'&&(r.event.t==='queue_edited'||r.event.t==='queue_moved'))messages=reviseMessages(messages,r.event.turnId,r.event);
     }
     const updatedAt=records.findLast(r=>r.kind==='message')?.message.at??(typeof note.fm.updated==='string'?note.fm.updated:'');
-    const s:Session={config:latest.config,title:latest.title,updatedAt,path:note.path,records,events,messages,queue:[],state:'idle',listeners:new Set()};sessions.set(s.config.id,s);
+    const {cwd}=latest.config;
+    if(!recoveredProjects.has(cwd))recoveredProjects.set(cwd,await projectRoot(cwd));
+    const s:Session={config:latest.config,projectRoot:recoveredProjects.get(cwd),title:latest.title,updatedAt,path:note.path,records,events,messages,queue:[],state:'idle',listeners:new Set()};sessions.set(s.config.id,s);
     try{deps.subs?.restore(s.config.id,subs);}catch{console.error('helios: could not restore subagents of', s.config.id);}
     const finished=new Set(events.filter(e=>e.t==='queue_cancelled'||e.t==='status'&&e.state==='idle').map(e=>e.turnId));
     const unfinished=s.messages.filter(m=>!finished.has(m.id));
@@ -359,10 +394,21 @@ export async function createHarness(deps: Dependencies) {
     await save(s);
   }
   return {
-    create:(raw:{cwd:string;backend:Choice;mode:Mode;dirs?:string[];effort?:Effort;team?:string})=>mutate(async()=>{if(closed)throw Error('Harness closed');const config=await validate(raw);const s=fresh(config);await save(s);sessions.set(config.id,s);return {id:config.id};}),
-    fork:(id:string,turnId:string)=>mutate(async()=>{
+    promptStash:async(id:string)=>stash.list(await stashSession(id)),
+    stashPrompt:(id:string,text:unknown)=>mutate(async()=>stash.add(await stashSession(id),text)),
+    removeStashedPrompt:(id:string,promptId:string)=>mutate(async()=>stash.remove(await stashSession(id),promptId)),
+    gitChanges:(id:string,query?:GitQuery)=>{
+      const scope={cwd:getSession(id).config.cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]};
+      return gitReview(scope,query);
+    },
+    createWorktree:(id:string,input:WorktreeRequest)=>{
       if(closed)throw Error('Harness closed');
-      const source=getSession(id),context=forkConversation(source,turnId);
+      return createGitWorktree({cwd:getSession(id).config.cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]},input);
+    },
+    create,
+    fork:(id:string,turnId:string,options?:{before:true})=>mutate(async()=>{
+      if(closed)throw Error('Harness closed');
+      const source=getSession(id),{context,draft}=forkConversation(source,turnId,options?.before===true);
       const note=await deps.vault.read(source.path).catch(error=>{if(error.code==='ENOENT')throw Error('Session not found');throw error;});
       if(note.fm.id!==id||note.fm.type!=='harness')throw Error('Session not found');
       const {cwd,dirs,mode,effort,backend}=source.config;
@@ -371,7 +417,7 @@ export async function createHarness(deps: Dependencies) {
       config.sensitivity=levels[Math.max(...[config.sensitivity,source.config.sensitivity,level].map(v=>levels.indexOf(v)))] as Sensitivity;
       if(!isExternal(backend)&&(config.sensitivity==='cloud'||LOCAL_MODELS.includes(backend)))config.backend=backend;
       config.forkedFrom={id,turnId};
-      const s=fresh(config);
+      const s=await fresh(config);
       s.title=('Fork of '+source.title).slice(0,100);
       s.records=[{kind:'config',config,title:s.title}];
       for(const {text,reply,outcome} of context){
@@ -386,7 +432,7 @@ export async function createHarness(deps: Dependencies) {
       }
       await save(s);
       sessions.set(config.id,s);
-      return {id:config.id};
+      return {id:config.id,...(draft===undefined?{}:{draft})};
     }),
     list:()=>[...sessions.values()].map(summary),teams:async()=>deps.teams?await deps.teams.list():[],
     // A proposal is saved as the team "proposal": Daniel can change its members' models, then use it like any team.
@@ -471,7 +517,7 @@ export async function createHarness(deps: Dependencies) {
         if(level!=='cloud'&&!LOCAL_MODELS.includes(o.backend))throw Error('This window has local-only context. Open a window on a local model.');
         // Never looser than its dispatcher: Accept edits only from Accept edits; Hermes has no mode of its own, so Ask first.
         const v=await validate({cwd,backend:o.backend,mode:d.config.mode==='acceptEdits'&&!isExternal(d.config.backend)?'acceptEdits':'default',dirs:[]});
-        const t=fresh({...v,sensitivity:levels.indexOf(level)>levels.indexOf(v.sensitivity)?level:v.sensitivity,openedBy:from});
+        const t=await fresh({...v,sensitivity:levels.indexOf(level)>levels.indexOf(v.sensitivity)?level:v.sensitivity,openedBy:from});
         const m:Message={id:randomUUID(),text:o.text,at:new Date().toISOString(),from:{id:from,title:d.title}};
         await enqueue(t,m,{t:'user',v:o.text,from:m.from});sessions.set(t.config.id,t);
         logRun('Window opened window','done',`${from} opened ${t.config.id}: ${t.config.backend} in ${cwd}`,from);

@@ -436,12 +436,13 @@
     H.query = query;
     const changed = H.current.section !== sec.id || H.current.page !== page;
     const secChanged = H.current.section !== sec.id;
+    const switching = changed && H.current.section !== null;
     H.current = { section: sec.id, page };
     lastPage[sec.id] = page;
     if (query.noagent) closePanel(true);
     if (changed) H.emit('navigate', { section: sec.id, page });
     if (secChanged) buildTree(true);
-    render(true);
+    render(true, switching);
   }
 
   /* ---------- rendering ---------- */
@@ -452,7 +453,7 @@
     return sub.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
   }
 
-  function render(fromNav) {
+  function render(fromNav, switching = false) {
     const sec = section(H.current.section);
     if (!sec) return;
     const page = H.current.page;
@@ -502,14 +503,7 @@
         if (selection && replacement.setSelectionRange) replacement.setSelectionRange(...selection);
       }
     }
-    if (H.motion) {
-      if (fromNav) H.motion.animate(el, [
-        { opacity: .25, transform: 'translateY(7px)' },
-        { opacity: 1, transform: 'translateY(0)' }
-      ], { duration: 280 });
-      else if (!focused || !focused.matches('input,textarea,select'))
-        H.motion.animate(el, [{ opacity: .94 }, { opacity: 1 }], { duration: 160 });
-    }
+    if (switching && !booting && H.motion) H.motion.switchView(el);
     document.title = ctx.label + ' - Helios';
     markCurrent();
     H.emit('render', { section: sec.id, page, el, query: H.query });

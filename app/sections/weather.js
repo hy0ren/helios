@@ -127,13 +127,14 @@
     const night = positions ? positions.sun.altitude < SUN_HORIZON : String(c.icon).endsWith('n');
     const clear = kind === 'clear', stars = clear || kind === 'partly';
     const falling = ['rain', 'storm', 'snow'].includes(kind);
-    const dots = Array.from({ length: falling ? 26 : stars ? 22 : 0 }, (_, i) =>
-      `<i class="wx-particle" style="--x:${(i * 37 + 5) % 99}%;--y:${(i * 23 + 7) % 91}%;--i:${i % 11}"></i>`).join('');
+    const count = falling ? (kind === 'storm' ? 60 : 44) : stars ? 42 : 0;
+    const dots = Array.from({ length: count }, (_, i) =>
+      `<i class="wx-particle" style="--x:${(i * 37 + 5) % 101}%;--y:${(i * 23 + 7) % 97}%;--i:${i % 17}"></i>`).join('');
     const coords = positions ? ` data-wx-lat="${c.lat}" data-wx-lon="${c.lon}"` : '';
     return `<div class="wx-scene" data-wx-sky="${kind}" data-wx-light="${night ? 'night' : 'day'}"${coords} aria-hidden="true">` +
       `<i class="wx-disc wx-sun" style="${discStyle(positions?.sun, SUN_HORIZON)}"></i>` +
       `<i class="wx-disc wx-moon" style="${discStyle(positions?.moon, -.57)}"></i>` +
-      `${clear ? '' : '<i class="wx-clouds"></i>'}` +
+      `${clear ? '' : '<i class="wx-clouds"></i>'}${kind === 'storm' ? '<i class="wx-storm-light"></i>' : ''}` +
       (stars ? `<div class="wx-stars">${dots}<i class="wx-meteor"></i><i class="wx-meteor wx-meteor-late"></i></div>` : dots) +
       '</div>';
   }

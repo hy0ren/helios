@@ -23,7 +23,7 @@
       const extraArrays={connectors:['pillars','err'],tools:['st'],training:['wk']};
       (extraArrays[type]||[]).forEach(k=>{if(!Array.isArray(r[k]))throw new TypeError(type+': invalid '+k);});
       if(type==='connectors'&&(!['local','summary','cloud'].includes(r.tier)||r.pillars.some(x=>typeof x!=='string')||r.err.some(x=>typeof x!=='number')))throw new TypeError('Invalid connector');
-      if(type==='tools'&&(r.st.length!==5||r.st.some(x=>!['ok','diff','miss','wait'].includes(x))))throw new TypeError('Invalid tool status');
+      if(type==='tools'&&(r.st.length!==5||r.st.some(x=>!['ok','diff','miss','wait','off'].includes(x))))throw new TypeError('Invalid tool status');
       if(type==='training'&&(![r.now,r.plan,...r.wk].every(v=>typeof v==='number'&&Number.isFinite(v))))throw new TypeError('Invalid training');
       if(type==='accounts' && (typeof r.name!=='string'||r.currency!=='USD'||typeof r.cash!=='number'||!Number.isFinite(r.cash)))throw new TypeError('Invalid account');
       if(type==='runs' && (!Array.isArray(r.go)||r.go.length!==2||typeof r.go[0]!=='string'||typeof r.go[1]!=='string'||!/^#\/[a-z0-9-]+\//.test(r.go[1])))throw new TypeError('Run navigation must be an internal route');

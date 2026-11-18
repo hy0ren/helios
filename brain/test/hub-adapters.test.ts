@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -88,13 +88,48 @@ test('a literal secret found in a tool config is moved to the Keychain; the mast
   assert.doesNotMatch(JSON.stringify(m), /ntn_fixtureSecret456/);
 });
 
-test('helios-secret-exec reads Keychain items at launch and passes them only as env', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'secret-exec-'));
-  // A stand-in for macOS `security`: answers find-generic-password -s helios -a <item> -w.
-  await writeFile(join(dir, 'security'), '#!/bin/sh\n[ "$1 $2 $3" = "find-generic-password -s helios" ] && [ "$4" = "-a" ] && [ "$6" = "-w" ] || exit 2\necho "value-of-$5"\n');
-  await chmod(join(dir, 'security'), 0o755);
-  const script = fileURLToPath(new URL('../../tools/secret-exec/helios-secret-exec.sh', import.meta.url));
-  const out = execFileSync('/bin/bash', [script, 'GITHUB_TOKEN=mcp-github-GITHUB_TOKEN', '--', '/bin/sh', '-c', 'echo "$GITHUB_TOKEN|$0"'], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: 'utf8' });
-  assert.equal(out.trim(), 'value-of-mcp-github-GITHUB_TOKEN|/bin/sh');
-  assert.throws(() => execFileSync('/bin/bash', [script, 'BAD', '--', '/bin/true'], { env: { PATH: `${dir}:/usr/bin:/bin` }, stdio: 'pipe' }));
+test('helios-secret-exec reads .env items at launch and passes them only as env', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'secret-exec-')), envFile = join(dir, '.env');
+  await writeFile(envFile, `OTHER=x\nMCP_GITHUB_GITHUB_TOKEN=helios-secret:v1:${Buffer.from('ghp_秘密 1').toString('base64')}\nPASTED = plain-token \n`);
+  const script = fileURLToPath(new URL('../../tools/secret-exec/helios-secret-exec.sh', import.meta.url)), env = { PATH: '/usr/bin:/bin', HELIOS_ENV_FILE: envFile };
+  const out = execFileSync('/bin/bash', [script, 'GITHUB_TOKEN=mcp-github-GITHUB_TOKEN', 'P=pasted', '--', '/bin/sh', '-c', 'echo "$GITHUB_TOKEN|$P|$0"'], { env, encoding: 'utf8' });
+  assert.equal(out.trim(), 'ghp_秘密 1|plain-token|/bin/sh');
+  assert.equal(execFileSync('/bin/bash', [script, '--get', 'pasted'], { env, encoding: 'utf8' }), 'plain-token\n');
+  assert.throws(() => execFileSync('/bin/bash', [script, 'BAD', '--', '/bin/true'], { env, stdio: 'pipe' }));
+  assert.throws(() => execFileSync('/bin/bash', [script, 'X=missing', '--', '/bin/true'], { env, stdio: 'pipe' }));
+});
+
+test('Claude plugins: enabled plugins add their skills and MCP servers, marked by plugin; import takes them only when picked', async () => {
+  const f = await setup();
+  const root = join(f.home, '.claude/plugins/cache/market/tiny/1.0'), off = join(f.home, '.claude/plugins/cache/market/off/1.0');
+  await mkdir(join(root, 'skills/lazy'), { recursive: true }); await mkdir(join(root, 'skills/pdf'), { recursive: true }); await mkdir(join(off, 'skills/nope'), { recursive: true });
+  await writeFile(join(root, 'skills/lazy/SKILL.md'), '# Lazy\n');
+  await writeFile(join(root, 'skills/pdf/SKILL.md'), '# Plugin pdf\n');
+  await writeFile(join(off, 'skills/nope/SKILL.md'), '# Nope\n');
+  await writeFile(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { tinymcp: { type: 'stdio', command: '${CLAUDE_PLUGIN_ROOT}/bin/run', args: ['--root', '${CLAUDE_PLUGIN_ROOT}'] }, tinyhttp: { type: 'http', url: 'https://tiny.example/mcp' } } }));
+  const gh = join(f.home, '.claude/plugins/cache/market/gh/1.0'); await mkdir(gh, { recursive: true });
+  await writeFile(join(gh, '.mcp.json'), JSON.stringify({ gh: { type: 'http', url: 'https://gh.example/mcp', headers: { Authorization: 'Bearer ${GH_TOKEN}' } }, ghopen: { type: 'http', url: 'https://gh.example/open' } }));
+  await writeFile(join(f.home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins: {
+    'tiny@market': [{ scope: 'user', installPath: root }], 'off@market': [{ scope: 'user', installPath: off }], 'gh@market': [{ scope: 'user', installPath: gh }] } }));
+  await writeFile(join(f.home, '.claude/settings.json'), JSON.stringify({ enabledPlugins: { 'tiny@market': true, 'off@market': false } }));
+
+  const claude = f.adapters.find(a => a.id === 'claude')!, s = await claude.read();
+  assert.deepEqual(s.skills, ['lazy', 'pdf'], 'disabled plugins are skipped');
+  assert.equal(await claude.skill('pdf'), await readFile(join(f.home, '.claude/skills/pdf/SKILL.md'), 'utf8'), 'your own skill wins a name clash');
+  assert.equal(await claude.skill('lazy'), '# Lazy\n');
+  assert.deepEqual(s.mcp.tinymcp, { command: `${root}/bin/run`, args: ['--root', root] }, 'plugin paths are expanded');
+  assert.deepEqual(s.mcp.tinyhttp, { url: 'https://tiny.example/mcp' });
+  assert.deepEqual(s.plugins, { 'skill:lazy': 'tiny', tinymcp: 'tiny', tinyhttp: 'tiny', ghopen: 'gh' }, 'a bare server map works too');
+  assert.equal(s.mcp.gh, undefined, 'a server that needs headers is never taken without them');
+  assert.ok(s.untranslatable.includes('MCP server gh (gh plugin)'));
+
+  await claude.write(s, ['skill:lazy', 'tinymcp']);
+  assert.equal(JSON.parse(await readFile(join(f.home, '.claude.json'), 'utf8')).mcpServers.tinymcp, undefined, 'a plugin item is never copied into your own Claude files');
+  await assert.rejects(readFile(join(f.home, '.claude/skills/lazy/SKILL.md')));
+
+  const all = await importAll(f.adapters, f.master);
+  assert.ok(!all.added.some(n => ['skill:lazy', 'tinymcp', 'tinyhttp'].includes(n)), 'Import from tools leaves plugin items alone');
+  const picked = await importAll(f.adapters, f.master, ['skill:lazy', 'tinyhttp']);
+  assert.deepEqual(picked.added, ['tinyhttp', 'skill:lazy']);
+  assert.equal(await f.master.skill('lazy'), '# Lazy\n');
 });

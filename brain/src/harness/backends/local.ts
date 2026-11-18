@@ -1,4 +1,5 @@
 import type { Tool } from '../tools/index.ts';
+import { routedVia, type FreeAuth } from '../../free.ts';
 import type { HarnessContext, HarnessEvent } from '../session.ts';
 
 export const MAX_STEPS = 40;
@@ -9,11 +10,12 @@ export type LocalMessage =
   | { role: 'tool'; tool_call_id: string; content: string };
 
 // One streamed completion: text deltas as they arrive, tool calls assembled from fragments.
-export async function* completion(url: string, messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal):
+export async function* completion(url: string, messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal, auth?: FreeAuth):
   AsyncGenerator<{ text: string }, Call[]> {
-  const response = await fetch(new URL('/v1/chat/completions', url), { method: 'POST', signal, headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ messages, stream: true, max_tokens: 4096, tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) }) });
-  if (!response.ok || !response.body) throw new Error('Local model unavailable');
+  const response = await fetch(auth ? `${url.replace(/\/$/, '')}/chat/completions` : new URL('/v1/chat/completions', url), { method: 'POST', signal, headers: { 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth.key}` }) }, ...(auth && { redirect: 'error' as const }),
+    body: JSON.stringify({ ...(auth && { model: auth.model }), messages, stream: true, max_tokens: 4096, tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) }) });
+  if (!response.ok || !response.body) throw Object.assign(new Error('Local model unavailable'), { status: response.status, retryAfter: response.headers.get('retry-after') });
+  auth?.via?.(routedVia(response.headers));
   const decoder = new TextDecoder(), calls: Call[] = []; let buffer = '', size = 0;
   for await (const chunk of response.body) {
     size += chunk.length; if (size > 8 * 1024 * 1024) throw new Error('Local model output too large');
@@ -54,10 +56,11 @@ export function localHistory(ctx: HarnessContext, system: string, text: string):
 }
 
 // Helios's own loop: the model proposes, the dispatcher (ctx.runTool) decides and runs.
-export async function* localTurn(url: () => string | null, tools: Tool[], messages: LocalMessage[], ctx: HarnessContext, steps = { used: 0 }): AsyncIterable<HarnessEvent> {
+export type Complete = (messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal) => AsyncGenerator<{ text: string }, Call[]>;
+export async function* localTurn(complete: Complete, tools: Tool[], messages: LocalMessage[], ctx: HarnessContext, steps = { used: 0 }, guard?: () => void): AsyncIterable<HarnessEvent> {
   while (true) {
-    const endpoint = url(); if (!endpoint) throw new Error('Local model unavailable');
-    const stream = completion(endpoint, messages, tools, ctx.signal); let text = '', next;
+    guard?.();
+    const stream = complete(messages, tools, ctx.signal); let text = '', next;
     while (!(next = await stream.next()).done) { text += next.value.text; yield { t: 'text', v: next.value.text }; }
     const calls = next.value;
     if (!calls.length) return;

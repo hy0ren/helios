@@ -4,7 +4,7 @@ import { writeMetrics } from '../projects.ts';
 import { NeedsSignIn, type ConnectorDef } from './base.ts';
 
 // Etsy Open API v3, read only (shops_r transactions_r): orders and revenue for the last 30 days onto the print shop's
-// project. The app keystring is Daniel's, in the Keychain as `etsy-client` ({"keystring"}); tokens as `etsy-tokens`.
+// project. The app keystring is Daniel's, in .env as ETSY_CLIENT ({"keystring"}); tokens as ETSY_TOKENS.
 const SCOPE = 'shops_r transactions_r', API = 'https://openapi.etsy.com/v3/application';
 export class EtsyError extends Error { status: number; constructor(m: string, status = 400) { super(m); this.status = status; } }
 
@@ -13,7 +13,7 @@ export function createEtsy(o: { secrets: Secrets; fetch?: typeof fetch; redirect
   const pending = new Map<string, { verifier: string; expires: number }>();
   async function keystring() {
     const raw = await o.secrets.get('etsy-client'), k = raw ? JSON.parse(raw).keystring : null;
-    if (typeof k !== 'string' || !k) throw new NeedsSignIn({ need: 'Needs the Etsy app keystring in the Keychain as etsy-client' });
+    if (typeof k !== 'string' || !k) throw new NeedsSignIn({ need: 'Needs the Etsy app keystring in the Helios .env as ETSY_CLIENT' });
     return k as string;
   }
   async function exchange(params: Record<string, string>) {

@@ -92,7 +92,7 @@
   }
   function setup(need) {
     const field = (name, label, href, help) => `<label class="field"><span>${label}</span><input class="input" type="password" name="${name}" autocomplete="off" spellcheck="false" required><span class="hint"><a href="${href}" target="_blank" rel="noopener noreferrer">${help}</a></span></label>`;
-    return h.panel('Connect market data', need.length === 1 ? '1 key to add' : '2 keys to add', `<p class="mkt-why">Both keys are free. Helios keeps them in your Keychain and uses them only to fetch prices and oil supply figures.</p><form class="mkt-keys" data-mkt-keys>` +
+    return h.panel('Connect market data', need.length === 1 ? '1 key to add' : '2 keys to add', `<p class="mkt-why">Both keys are free. Helios keeps them in its .env file and uses them only to fetch prices and oil supply figures.</p><form class="mkt-keys" data-mkt-keys>` +
       (need.includes('FRED') ? field('fred', 'FRED key', 'https://fred.stlouisfed.org/docs/api/api_key.html', 'Get a FRED key') : '') + (need.includes('EIA') ? field('eia', 'EIA key', 'https://www.eia.gov/opendata/register.php', 'Get an EIA key') : '') +
       `<div class="mkt-keys-go">${h.button('Save keys', { variant: 'primary', attrs: 'type="submit"' })}<span class="mkt-err" role="alert"></span></div></form>`, { status: 'you', cls: 'mkt-full' });
   }

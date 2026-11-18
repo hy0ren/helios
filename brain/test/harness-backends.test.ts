@@ -18,11 +18,11 @@ import type { Tool } from '../src/harness/tools/index.ts';
 const sse = (events: unknown[]) => events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
 const delta = (d: object) => ({ choices: [{ delta: d }] });
 
-async function fakeModel(t: any, replies: (string | Buffer)[][], seen: any[] = []) {
+async function fakeModel(t: any, replies: (string | Buffer)[][], seen: any[] = [], headers: Record<string, string> = {}) {
   let i = 0;
   const server = createServer(async (req, res) => {
     let body = ''; for await (const c of req) body += c; seen.push(JSON.parse(body));
-    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.writeHead(200, { 'content-type': 'text/event-stream', ...headers });
     for (const chunk of replies[Math.min(i, replies.length - 1)]) res.write(chunk);
     i++; res.end();
   });
@@ -35,14 +35,16 @@ const fakeTool = (name: string, risk: Tool['risk'], result: { output: string; se
 });
 const permissions = { check: async (tool: Tool) => tool.risk === 'read' ? 'allow' as const : 'ask' as const };
 
-async function fixture(t: any, o: { url?: string; tools: Tool[]; claude?: any; codex?: any; capped?: boolean; context?: boolean }) {
+const fakeFree = (base: string) => ({ stream: <T, R>(attempt: (e: any) => AsyncGenerator<T, R>, picked?: (n: string) => void | Promise<void>) => (async function* () { const it = attempt({ name: 'Groq', base, model: 'm', account: 'a', key: 'k' }), first = await it.next(); await picked?.('Groq'); if (first.done) return first.value; yield first.value; return yield* it; })() });
+
+async function fixture(t: any, o: { url?: string; tools: Tool[]; claude?: any; codex?: any; capped?: boolean; context?: boolean; free?: string; coderOnly?: boolean }) {
   const dir = await mkdtemp(join(tmpdir(), 'harness-backends-'));
   const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
   const hits: string[] = [];
   const caps = { capped: () => !!o.capped, hit: (target: string) => { hits.push(target); } };
   const harness = await createHarness({ vault, index: new Index(':memory:'), log: new EventLog(vault), dataDir: dir,
     runTool: createDispatcher({ tools: o.tools, permissions }),
-    backendFactory: createBackendFactory({ models: { url: () => o.url ?? null }, caps, tools: o.tools, internet: async () => true, claude: o.claude, codex: o.codex, ...(o.context ? { context: createContext({ vault }) } : {}) }) });
+    backendFactory: createBackendFactory({ models: { url: (role: string) => o.coderOnly && role !== 'coder' ? null : o.url ?? null }, ...(o.free ? { free: fakeFree(o.free) } : {}), caps, tools: o.tools, internet: async () => true, claude: o.claude, codex: o.codex, ...(o.context ? { context: createContext({ vault }) } : {}) }) });
   t.after(async () => { await harness.close(); await rm(dir, { recursive: true, force: true }); });
   return { dir, harness, hits, vault };
 }
@@ -247,5 +249,98 @@ test('falling back to local mid-turn keeps the tool calls and results already do
   const msgs = seen[0].messages;
   assert.ok(msgs.some((m: any) => m.role === 'assistant' && m.tool_calls?.[0]?.function.name === 'read_file'), 'the call');
   assert.ok(msgs.some((m: any) => m.role === 'tool' && m.content === 'PRIVATE BALANCE'), 'its result');
+  assert.equal(msgs.at(-1).role, 'user');
+});
+
+test('Free runs Helios tools', async t => {
+  const calls: unknown[] = [];
+  const first = sse([delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'read_file', arguments: '{"path":"a.txt"}' } }] })]);
+  const free = await fakeModel(t, [[first], [sse([delta({ content: 'free answer' })])]]);
+  const f = await fixture(t, { free, tools: [fakeTool('read_file', 'read', undefined, calls)] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Free', mode: 'default' }); await f.harness.send(id, 'read');
+  const events = await settle(f.harness, id);
+  assert.deepEqual(calls, [{ path: 'a.txt' }]); assert.equal(events.find((e: any) => e.t === 'text').v, 'free answer');
+  const b = events.find((e: any) => e.t === 'backend' && e.reason === 'Free · Groq'); assert.equal(b.target, 'free');
+  assert.equal(events.filter((e: any) => e.t === 'backend' && e.reason?.startsWith('Free · ')).length, 1);
+});
+
+test('a Free window names the model its router used', async t => {
+  const free = await fakeModel(t, [[sse([delta({ content: 'routed answer' })])]], [], { 'x-routed-via': 'ovh/gpt-oss-120b' });
+  const f = await fixture(t, { free, tools: [] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Free', mode: 'default' }); await f.harness.send(id, 'hi');
+  const events = await settle(f.harness, id);
+  assert.ok(events.some((e: any) => e.t === 'backend' && e.reason === 'Free · Groq · ovh/gpt-oss-120b'), JSON.stringify(events.filter((e: any) => e.t === 'backend')));
+});
+
+test('a turn on Free cannot open or ask windows', async t => {
+  const calls: unknown[] = [], seen: any[] = [];
+  const first = sse([delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'open_session', arguments: '{"task":"go"}' } }] })]);
+  const free = await fakeModel(t, [[first], [sse([delta({ content: 'ok' })])]], seen);
+  const f = await fixture(t, { free, tools: [fakeTool('open_session', 'read', undefined, calls), fakeTool('read_file', 'read')] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Free', mode: 'default' }); await f.harness.send(id, 'open one');
+  const events = await settle(f.harness, id);
+  assert.equal(calls.length, 0); assert.equal(events.find((e: any) => e.t === 'done').outcome, 'success');
+  assert.ok(!seen[0].tools.some((x: any) => x.function.name === 'open_session')); assert.ok(seen[0].tools.some((x: any) => x.function.name === 'read_file'));
+  assert.equal(seen[1].messages.at(-1).content, "A turn on Free can't open or ask windows.");
+});
+
+test('a loaded local coder counts as local in project windows', async t => {
+  const url = await fakeModel(t, [[sse([delta({ content: 'coder answer' })])]]);
+  const f = await fixture(t, { url, coderOnly: true, capped: true, tools: [] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'default' }); await f.harness.send(id, 'hi');
+  let events = await settle(f.harness, id);
+  assert.equal(events.find((e: any) => e.t === 'backend').target, 'local-coder'); assert.equal(events.find((e: any) => e.t === 'text').v, 'coder answer');
+  const capped = async function* () { yield { kind: 'error' as const, message: 'usage limit', cap: { resetsAt: '2030-01-01T00:00:00Z' } }; };
+  const g = await fixture(t, { url, coderOnly: true, codex: capped, claude: capped, tools: [] });
+  const s = await g.harness.create({ cwd: g.dir, backend: 'Auto', mode: 'default' }); await g.harness.send(s.id, 'hi');
+  events = await settle(g.harness, s.id);
+  assert.equal(events.filter((e: any) => e.t === 'backend').at(-1).target, 'local-coder');
+});
+
+test('Auto capping mid-turn hands Free the cloud steps', async t => {
+  const seen: any[] = [], calls: unknown[] = []; let n = 0;
+  const codex = async function* () { if (n++ === 0) { yield { kind: 'text' as const, text: '{"tool":{"name":"read_file","input":{"path":"a.txt"}}}' }; yield { kind: 'done' as const }; } else yield { kind: 'error' as const, message: 'usage limit', cap: { resetsAt: '2030-01-01T00:00:00Z' } }; };
+  const free = await fakeModel(t, [[sse([delta({ content: 'free answer' })])]], seen);
+  const f = await fixture(t, { free, codex, tools: [fakeTool('read_file', 'read', undefined, calls)] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'default' }); await f.harness.send(id, 'read');
+  const events = await settle(f.harness, id);
+  assert.ok(events.some((e: any) => e.t === 'backend' && e.target === 'free' && e.reason === 'Codex is at its limit'), JSON.stringify(events));
+  const msgs = seen[0].messages;
+  assert.ok(msgs.some((m: any) => m.role === 'assistant' && m.tool_calls?.[0]?.function.name === 'read_file'), 'the call');
+  assert.ok(msgs.some((m: any) => m.role === 'tool' && m.content === 'file contents'), 'its result');
+  assert.equal(msgs.at(-1).role, 'user'); assert.match(msgs.at(-1).content, /^Continue this turn/);
+});
+
+test('Auto caps to Free with no local model', async t => {
+  const free = await fakeModel(t, [[sse([delta({ content: 'free answer' })])]]);
+  const f = await fixture(t, { free, capped: true, tools: [] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'default' }); await f.harness.send(id, 'hi');
+  const events = await settle(f.harness, id);
+  assert.equal(events.find((e: any) => e.t === 'backend').target, 'free'); assert.equal(events.find((e: any) => e.t === 'text').v, 'free answer');
+});
+
+test('raised sensitivity hands Free off', async t => {
+  const seen: any[] = [];
+  const first = sse([delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'read_file', arguments: '{"path":"Financial/x.md"}' } }] })]);
+  const free = await fakeModel(t, [[first], [sse([delta({ content: 'LEAK' })])]], seen);
+  const f = await fixture(t, { free, tools: [fakeTool('read_file', 'read', { output: 'PRIVATE', sensitivity: 'local' })] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Free', mode: 'default' }); await f.harness.send(id, 'check');
+  const events = await settle(f.harness, id);
+  assert.equal(seen.length, 1); assert.ok(events.some((e: any) => e.t === 'error' && e.message === 'Local model unavailable'));
+  assert.ok(events.some((e: any) => e.t === 'backend' && e.target === 'local-general'));
+});
+
+test('raised sensitivity hands Free off with its steps', async t => {
+  const seen: any[] = [];
+  const first = sse([delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'read_file', arguments: '{"path":"Financial/x.md"}' } }] })]);
+  const free = await fakeModel(t, [[first]]);
+  const url = await fakeModel(t, [[sse([delta({ content: 'Handled locally' })])]], seen);
+  const f = await fixture(t, { free, url, tools: [fakeTool('read_file', 'read', { output: 'PRIVATE', sensitivity: 'local' })] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Free', mode: 'default' }); await f.harness.send(id, 'check');
+  const events = await settle(f.harness, id);
+  assert.equal(events.find((e: any) => e.t === 'text').v, 'Handled locally');
+  const msgs = seen[0].messages;
+  assert.ok(msgs.some((m: any) => m.role === 'assistant' && m.tool_calls?.[0]?.function.name === 'read_file'), 'the call');
+  assert.ok(msgs.some((m: any) => m.role === 'tool' && m.content === 'PRIVATE'), 'its result');
   assert.equal(msgs.at(-1).role, 'user');
 });

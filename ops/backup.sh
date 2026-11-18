@@ -5,7 +5,9 @@
 set -euo pipefail
 export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin # launchd's PATH lacks homebrew
 VAULT=${HELIOS_VAULT:-$HOME/Helios/Vault}
-PW_CMD='security find-generic-password -s helios -a restic-password -w'
+# Secrets come from the repo's .env (Daniel's call Nov 19), read through the same helper the MCP servers use.
+SECRET="$(cd "$(dirname "$0")/.." && pwd)/tools/secret-exec/helios-secret-exec.sh"
+PW_CMD="bash $SECRET --get restic-password"
 
 # One exclude path per line, absolute. Chats and CLI sessions marked local-only may repeat what a local
 # model saw about people, so they stay local too (with their session journals).
@@ -25,9 +27,9 @@ offsite() { [[ $1 != /* && $1 != ~* && $1 != .* ]]; }   # b2:, s3:, sftp:, rest:
 
 if [ "${1:-}" = --dry-run ]; then
   echo "PATH=$PATH"
-  echo "RESTIC_REPOSITORY=\$(security find-generic-password -s helios -a restic-repo -w)"
+  echo "RESTIC_REPOSITORY=\$(bash $SECRET --get restic-repo)"
   echo "RESTIC_PASSWORD_COMMAND='$PW_CMD'"
-  echo "# if repo is b2:, also: B2_ACCOUNT_ID/B2_ACCOUNT_KEY from Keychain items b2-account-id / b2-account-key"
+  echo "# if repo is b2:, also: B2_ACCOUNT_ID/B2_ACCOUNT_KEY from .env lines B2_ACCOUNT_ID / B2_ACCOUNT_KEY"
   echo "restic backup \"$VAULT\""
   echo "# off-site repos add --exclude-file listing:"
   offsite_excludes | sed 's/^/#   /'
@@ -37,15 +39,15 @@ fi
 
 # stderr only: launchd (and the README) send it to ~/Library/Logs/Helios/backup.log
 die() { echo "$(date -u +%FT%TZ) backup FAILED: $*" >&2; exit 1; }
-kc() { security find-generic-password -s helios -a "$1" -w 2>/dev/null; }
+kc() { bash "$SECRET" --get "$1" 2>/dev/null; }
 
 command -v restic >/dev/null || die "restic not installed (brew install restic)"
-RESTIC_REPOSITORY=$(kc restic-repo) || die "Keychain item 'helios restic-repo' missing"
-kc restic-password >/dev/null || die "Keychain item 'helios restic-password' missing"
+RESTIC_REPOSITORY=$(kc restic-repo) || die ".env line RESTIC_REPO missing"
+kc restic-password >/dev/null || die ".env line RESTIC_PASSWORD missing"
 if B2_ACCOUNT_ID=$(kc b2-account-id) && B2_ACCOUNT_KEY=$(kc b2-account-key); then
   export B2_ACCOUNT_ID B2_ACCOUNT_KEY
 elif [[ $RESTIC_REPOSITORY == b2:* ]]; then
-  die "b2: repo needs Keychain items 'helios b2-account-id' and 'helios b2-account-key'"
+  die "b2: repo needs .env lines B2_ACCOUNT_ID and B2_ACCOUNT_KEY"
 fi
 export RESTIC_REPOSITORY RESTIC_PASSWORD_COMMAND="$PW_CMD"
 

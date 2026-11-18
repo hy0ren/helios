@@ -15,20 +15,20 @@ public internet, never the socket). Then pair the iPhone: in Helios on the Mac o
 Verify (also after a reboot): `curl -s 127.0.0.1:4100/api/health`
 
 ## Backup (restic, encrypted before it leaves the Studio)
-Secrets live only in the Keychain:
+Secrets live in the repo's gitignored `.env` (mode 0600; Daniel's call Nov 19). Add these lines:
 
-    security add-generic-password -s helios -a restic-repo -w        # prompts; enter b2:bucket:path
-    security add-generic-password -s helios -a restic-password -w    # prompts; long random passphrase
+    RESTIC_REPO=b2:bucket:path
+    RESTIC_PASSWORD=<long random passphrase>
     # B2 repos only (required when the repo starts with b2:):
-    security add-generic-password -s helios -a b2-account-id -w
-    security add-generic-password -s helios -a b2-account-key -w
-`-w` last with no value makes `security` prompt, so secrets stay out of argv and shell history.
+    B2_ACCOUNT_ID=…
+    B2_ACCOUNT_KEY=…
+The repo sits in ~/Documents, which iCloud syncs, so `.env` is uploaded to iCloud as plain text.
 Keep the passphrase somewhere only you hold: without it the backup is unrecoverable.
 
 Initialise once, then test:
 
-    export RESTIC_REPOSITORY=$(security find-generic-password -s helios -a restic-repo -w)
-    export RESTIC_PASSWORD_COMMAND='security find-generic-password -s helios -a restic-password -w'
+    export RESTIC_REPOSITORY=$(bash tools/secret-exec/helios-secret-exec.sh --get restic-repo)
+    export RESTIC_PASSWORD_COMMAND='bash tools/secret-exec/helios-secret-exec.sh --get restic-password'
     restic init
     bash ops/backup.sh
 
@@ -68,14 +68,14 @@ Health data reaches the Studio by push from the phone; it stays local-only (Pill
 
 ## Strava and Garmin
 - Strava: create an API app at strava.com/settings/api with Authorization Callback Domain `127.0.0.1`, then store
-  `{"client_id":"…","client_secret":"…"}` in the Keychain as `strava-client` (service `helios`). Connect from Connectors
-  (`GET /api/strava/connect`); allow "View data about your private activities". Tokens land in the Keychain as `strava-tokens`.
+  `{"client_id":"…","client_secret":"…"}` in `.env` as `STRAVA_CLIENT='…'`. Connect from Connectors
+  (`GET /api/strava/connect`); allow "View data about your private activities". Tokens land in `.env` as `STRAVA_TOKENS`.
 - Live market charts: `python3 -m venv tools/markets/.venv && tools/markets/.venv/bin/pip install -r tools/markets/requirements.txt`.
 - Garmin: `python3 -m venv tools/garmin/.venv && tools/garmin/.venv/bin/pip install -r tools/garmin/requirements.txt`,
-  then store `{"email":"…","password":"…"}` in the Keychain as `garmin`. If Garmin asks for MFA, run
+  then store `{"email":"…","password":"…"}` in `.env` as `GARMIN='…'`. If Garmin asks for MFA, run
   `tools/garmin/.venv/bin/python tools/garmin/export.py` once in Terminal (login JSON on stdin) to cache a session in ~/.garminconnect.
 - Etsy: create an app at etsy.com/developers with callback `http://127.0.0.1:4100/oauth/etsy/callback`, store
-  `{"keystring":"…"}` in the Keychain as `etsy-client`, then connect from Connectors (`GET /api/etsy/connect`). Orders and
+  `{"keystring":"…"}` in `.env` as `ETSY_CLIENT='…'`, then connect from Connectors (`GET /api/etsy/connect`). Orders and
   revenue land on projects whose Project.md has `metrics: { source: etsy }` (Photography Business to start).
 - YouTube Analytics: reconnect Google from Connectors once and allow the YouTube read-only permissions; figures land on
   projects with `metrics: { source: youtube }` (Personal Brand to start).
@@ -85,7 +85,7 @@ Health data reaches the Studio by push from the phone; it stays local-only (Pill
     for l in brain backup; do launchctl bootout gui/$(id -u)/com.helios.$l; rm ~/Library/LaunchAgents/com.helios.$l.plist; done
 
 ## Tests
-`bash ops/test.sh` (offline; never touches launchd, Keychain or restic).
+`bash ops/test.sh` (offline; never touches launchd, `.env` or restic).
 
 ## Models from chat
 In the chat panel's model menu (or the CLI's `/model`) you choose the Claude model (Opus, Sonnet, Haiku or a full

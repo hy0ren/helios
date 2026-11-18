@@ -19,7 +19,7 @@ export interface Talk {
   read(from: string, to: string): { title: string; state: string; answer: string; steps: { step: string; ok?: boolean; result?: string }[]; sensitivity: Sensitivity };
   stop(from: string, to: string): Promise<{ title: string; stopped: boolean }>;
 }
-const HARNESSES = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder', ...EXTERNAL];
+const HARNESSES = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder', 'Free', ...EXTERNAL];
 const WAIT = 30 * 60_000;
 const session = { required: ['session'], properties: { session: { type: 'string' } } };
 function sender(ctx: ToolContext): HarnessContext {

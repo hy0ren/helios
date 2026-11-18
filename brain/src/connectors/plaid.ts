@@ -25,8 +25,8 @@ export function createPlaid(o: Options) {
 
   async function client() {
     const raw = await o.secrets.get('plaid-client').catch(() => null);
-    let c: any; try { c = JSON.parse(raw ?? ''); } catch { throw new PlaidError(503, 'Plaid is not set up: add plaid-client to the Keychain'); }
-    if (typeof c?.client_id !== 'string' || typeof c?.secret !== 'string' || !HOSTS[c.env ?? 'production']) throw new PlaidError(503, 'Plaid is not set up: add plaid-client to the Keychain');
+    let c: any; try { c = JSON.parse(raw ?? ''); } catch { throw new PlaidError(503, 'Plaid is not set up: add PLAID_CLIENT to the Helios .env'); }
+    if (typeof c?.client_id !== 'string' || typeof c?.secret !== 'string' || !HOSTS[c.env ?? 'production']) throw new PlaidError(503, 'Plaid is not set up: add PLAID_CLIENT to the Helios .env');
     return { client_id: c.client_id as string, secret: c.secret as string, host: HOSTS[c.env ?? 'production'] };
   }
   async function post(endpoint: Endpoint, body: Record<string, unknown>): Promise<any> {
@@ -49,7 +49,7 @@ export function createPlaid(o: Options) {
     return { note, ids };
   };
   const saveItems = (ids: string[]) =>
-    o.vault.write(ITEMS, { id: 'plaid', type: 'plaid', ...local('plaid'), items: ids }, 'Linked Plaid items. Access tokens live in the Keychain, never here.\n');
+    o.vault.write(ITEMS, { id: 'plaid', type: 'plaid', ...local('plaid'), items: ids }, 'Linked Plaid items. Access tokens live in the Helios .env, never here.\n');
   const warn = (title: string) => o.log.append({ type: 'warn', title });
 
   const linkToken = async (): Promise<string> => (await post('/link/token/create', {

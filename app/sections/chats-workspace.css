@@ -32,7 +32,7 @@
 .sec-chats .ws-log.cx-log{flex:1;min-height:0;overflow:auto;overflow-wrap:anywhere;gap:16px;padding:14px 16px}
 .sec-chats .ws-turn{display:flex;flex-direction:column;gap:16px}
 .sec-chats .ws-turn:empty{display:none}
-.sec-chats .ws-fork{align-self:flex-start}
+.sec-chats .ws-fork-actions{display:flex;flex-wrap:wrap;gap:6px}
 .sec-chats .ws-turn+.ws-turn{margin-top:16px}
 .sec-chats .ws-turn-nav{padding:4px 16px 0}
 .sec-chats .ws-turn-nav select{width:100%;min-width:0}
@@ -41,12 +41,17 @@
 .sec-chats .ws-empty{color:var(--ink-3);font-size:var(--t-md)}
 .sec-chats .ws-dock{flex:none;padding:0 8px 8px}
 .sec-chats .ws-dock .composer{margin:0}
+.sec-chats .ws-git-button{flex:none}
+.ws-stash-list{display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-height:50vh;overflow:auto}
+.ws-stash-entry{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;width:100%;padding-top:8px;border-top:1px solid var(--line)}
+.ws-stash-entry p{overflow-wrap:anywhere}
+.ws-stash-actions{display:flex;flex-wrap:wrap;gap:6px}
 .sec-chats .ws-corner .ws-dock,.sec-chats .ws-corner .ws-watch{padding-right:52px}
 .sec-chats .ws-ctx{padding:0 6px 8px}
 .sec-chats .ws-ctx:empty{display:none}
 
 /* Send to…: a quiet text action under each Helios reply, shown on hover or keyboard focus */
-.sec-chats .ws-send{display:inline-block;margin-top:4px;font:600 var(--t-sm)/1.4 var(--ui);color:var(--ink-3);cursor:pointer;opacity:0;transition:opacity var(--motion-fast) var(--ease-out)}
+.sec-chats .ws-send{display:inline-block;margin-top:4px;font:600 var(--t-sm)/1.4 var(--ui);color:var(--ink-3);cursor:pointer;opacity:0}
 .sec-chats [data-ws-reply]:hover>.ws-send,.sec-chats .ws-send:focus-visible,.sec-chats .ws-send[aria-expanded="true"]{opacity:1}
 .sec-chats .ws-send:hover{color:var(--ink)}
 @media (hover:none){.sec-chats .ws-send{opacity:1}}
@@ -75,9 +80,20 @@
 .sec-chats .ws-turn-review .ws-diff{margin:6px 0 0 10px}
 .sec-chats .ws-turn-review .ws-diff>summary{color:var(--ink-2);overflow-wrap:anywhere}
 .sec-chats .ws-turn-review .ws-diff p{margin:4px 0}
-.sec-chats .ws-patch-hunk{color:var(--arc-hi)}
-.sec-chats .ws-patch-add{color:var(--go)}
-.sec-chats .ws-patch-remove{color:var(--stop)}
+.sec-chats .ws-patch-hunk,.ws-git .ws-patch-hunk{color:var(--arc-hi)}
+.sec-chats .ws-patch-add,.ws-git .ws-patch-add{color:var(--go)}
+.sec-chats .ws-patch-remove,.ws-git .ws-patch-remove{color:var(--stop)}
+.ws-git-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--ink-2);overflow-wrap:anywhere}
+.ws-git-files{max-height:min(48vh,420px);overflow:auto;padding:4px 0}
+.ws-git-files summary{cursor:pointer;padding:4px 0;overflow-wrap:anywhere;color:var(--ink)}
+.ws-git-files pre{overflow:auto;max-height:200px;padding:8px;background:var(--bezel);border-radius:var(--r-ctl);font-size:var(--t-xs)}
+.ws-git-patch{margin:4px 0 8px;padding-left:8px}
+.ws-git-patch h3{font:600 var(--t-xs)/1.4 var(--ui);color:var(--ink-2);margin:0 0 4px}
+.ws-git-worktrees{padding-top:8px;border-top:1px solid var(--line)}
+.ws-git-worktrees>summary{cursor:pointer;color:var(--ink-2)}
+.ws-git-worktree-controls{display:flex;align-items:center;gap:8px;margin-top:6px}
+.ws-git-worktree-controls select{flex:1;min-width:0}
+.ws-git-worktree-controls button{flex:none}
 .sec-chats .ws-ask{display:flex;flex-direction:column;gap:6px;min-width:0;padding:10px 12px;border:1px solid var(--ember-line);border-radius:var(--r-display);font-size:var(--t-md);color:var(--ink)}
 .sec-chats .ws-ask .faint{font-size:var(--t-sm)}
 .sec-chats .ws-ask .acts{display:flex;flex-wrap:wrap;gap:6px}
@@ -110,3 +126,16 @@
 #tree .tree-group .tree-group>.tree-ghead[aria-expanded="true"]>.t-count{display:none}
 #tree .tree-group .tree-group .t-row{padding-left:28px}
 @media (max-width:639px){#tree .tree-group .tree-group>.tree-ghead{height:44px;font-size:var(--t-lg)}}
+
+/* Small windows (three or four rows): the log keeps the room. The composer is one line; its chips show while Daniel is in it, and a chip that is on (Force local) always shows. */
+.sec-chats .ws-pane{container:wsp / size}
+@container wsp (max-height:300px){
+  .sec-chats .ws-log.cx-log{gap:10px;padding:8px 12px}
+  .sec-chats .ws-ctx:empty{display:none}
+  .sec-chats .ws-dock{padding:0 6px 6px}
+  .sec-chats .chat-compose .comp-input{padding:1px 4px}
+  .sec-chats .chat-compose textarea{min-height:28px;padding:4px}
+  .sec-chats .chat-compose .round-btn{width:28px;height:28px}
+  .sec-chats .chat-compose:not(:focus-within) .comp-foot>:not([aria-pressed="true"]){display:none}
+  .sec-chats .chat-compose:not(:focus-within) .comp-foot{padding-top:2px}
+}
