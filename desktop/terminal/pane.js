@@ -1,0 +1,272 @@
+window.createTerminalPane = (content, preferences, select, reportError) => {
+  'use strict';
+  const terminal = window.heliosTerminal, get = name => content.querySelector('[data-terminal="' + name + '"]');
+  const output = get('output'), line = get('line'), run = get('run');
+  const screen = get('screen'), rows = get('screen-rows'), cursor = get('cursor'), keys = get('keys');
+  const historySpace = get('history-space'), historyRows = get('history-rows'), liveScreen = get('live-screen'), liveOutput = get('live-output');
+  const title = get('pane-title');
+  let interactive = false, current, lastSize = '', lastScreen = '', resizePending = false;
+  let historyTop = null, historyPage = null, historyRequest = null, alignedScroll = 0;
+  const colors = ['#101721','#f4828c','#a5d591','#e6c378','#91b9ff','#c2a4f3','#87d3d8','#c4cedd',
+    '#748399','#ff9f99','#b5eda2','#ffdd9a','#b1caff','#e2bcff','#a4f3ed','#f2f6ff'];
+  function color(n,fallback) {
+    if (n < 0) return fallback;
+    if (n < 16) return colors[n];
+    if (n >= 256) return '#' + (n-256).toString(16).padStart(6,'0');
+    if (n >= 232) { const gray=8+(n-232)*10; return `rgb(${gray},${gray},${gray})`; }
+    const rgb=[Math.floor((n-16)/36),Math.floor(((n-16)%36)/6),(n-16)%6].map(v=>v?55+40*v:0);
+    return 'rgb('+rgb.join(',')+')';
+  }
+  function drawRows(target, rows) {
+    const lines=document.createDocumentFragment();
+    for(const row of rows){
+      const line=document.createElement('div');
+      for(const [text,attributes] of row){
+        const span=document.createElement('span');
+        span.textContent=text;
+        const fg=color(attributes.fg,'#d6dfec'), bg=color(attributes.bg,'#0a0e13');
+        span.style.color=attributes.reverse?bg:fg;span.style.backgroundColor=attributes.reverse?fg:bg;
+        if(attributes.bold)span.style.fontWeight='bold';
+        if(attributes.underline)span.style.textDecoration='underline';
+        line.append(span);
+      }
+      lines.append(line);
+    }
+    target.replaceChildren(lines);
+  }
+  const cellHeight = () => get('cell-size').getBoundingClientRect().height;
+  function selectedOutput() {
+    const selection = window.getSelection();
+    if (!current || content.hidden || !selection?.rangeCount || selection.isCollapsed) return null;
+    const { anchorNode, focusNode } = selection;
+    const inside = node => interactive
+      ? rows.contains(node) || !historyRows.hidden && historyRows.contains(node)
+      : output.contains(node);
+    return inside(anchorNode) && inside(focusNode) ? selection.toString() : null;
+  }
+  function resetHistory(top = null) {
+    historyTop=top;
+    historyPage=historyRequest=null;
+    historyRows.replaceChildren();
+  }
+  function paintHistory() {
+    const history=current?.screen?.history, height=cellHeight();
+    const browsing=interactive&&history&&historyTop!==null&&height>0;
+    liveOutput.hidden=!browsing;
+    historyRows.hidden=!browsing;
+    if(!browsing)return;
+    if(historyPage)historyRows.style.top=(historyPage.first-history.first)*height+'px';
+    const first=Math.max(history.first,Math.floor(history.first+screen.scrollTop/height));
+    const end=Math.min(history.next,Math.ceil(first+screen.clientHeight/height)+1);
+    if(first>=end||historyRequest||selectedOutput()||historyPage&&historyPage.first<=first&&historyPage.first+historyPage.rows.length>=end)return;
+    const from=Math.max(history.first,first-4), binding=current;
+    const request={};
+    historyRequest=request;
+    terminal.control('history',{from,count:64,generation:binding.generation},binding.tab,binding.handle).then(result=>{
+      if(historyRequest!==request)return;
+      historyRequest=null;
+      if(!result.ok||!current?.screen?.history||current.tab!==binding.tab||current.handle!==binding.handle||current.generation!==binding.generation||selectedOutput())return;
+      historyPage=result.page;
+      historyRows.style.top=(historyPage.first-current.screen.history.first)*height+'px';
+      drawRows(historyRows,historyPage.rows);
+      // A page can be evicted before the next live update reaches this view.
+      if(historyPage.first===from&&historyPage.rows.length)paintHistory();
+    }).catch(()=>{if(historyRequest===request)historyRequest=null;});
+  }
+  function alignHistory(value) {
+    const height=cellHeight(), history=value?.history;
+    const count=history?history.next-history.first:0;
+    screen.dataset.alternate=String(!!value?.alternate);
+    historySpace.style.height=count*height+'px';
+    liveScreen.style.minHeight=screen.clientHeight+'px';
+    if(history)historyTop=count&&historyTop!==null ? Math.max(history.first,Math.min(historyTop,history.next-1)) : null;
+    screen.scrollTop=height*(history&&historyTop!==null ? historyTop-history.first : count);
+    alignedScroll=screen.scrollTop;
+    paintHistory();
+  }
+  function draw(value) {
+    if (!interactive) return;
+    const next=value?JSON.stringify(value.lines):'';
+    if (lastScreen!==next && !selectedOutput()) {
+      lastScreen=next;
+      drawRows(rows,value?.lines ?? []);
+    }
+    alignHistory(value);
+    cursor.hidden=!value?.cursor;
+    if (value?.cursor) cursor.style.transform=`translate(${value.cursor.column}ch, ${value.cursor.row*1.5}em)`;
+  }
+  function size() {
+    if((!interactive&&!current?.split)||resizePending)return;
+    resizePending=true;
+    requestAnimationFrame(()=>{
+      resizePending=false;
+      const cell=get('cell-size').getBoundingClientRect();
+      if((!interactive&&!current?.split)||!cell.width||!cell.height)return;
+      const viewport=interactive?screen:output, padding=interactive?0:16;
+      const columns=Math.max(20,Math.min(160,Math.floor((viewport.clientWidth-padding)/cell.width)));
+      const rows=Math.max(4,Math.min(55,Math.floor((viewport.clientHeight-padding)/cell.height)));
+      const key=columns+' '+rows;
+      if(lastSize===key)return;
+      lastSize=key;
+      const target=current?.tab;
+      control('resize',{columns,rows}).then(ok=>{if(!ok&&current?.tab===target&&lastSize===key)lastSize='';});
+    });
+  }
+  function setInteractive(enabled, focus = true) {
+    interactive=enabled;
+    output.hidden=get('command').hidden=enabled;
+    screen.hidden=!enabled;
+    if(enabled)draw(current?.screen);
+    size();
+    if(!enabled)liveOutput.hidden=true;
+    if(focus && current?.focused) focusInput();
+  }
+
+  function focusInput() {
+    if (interactive) keys.focus({preventScroll:true});
+    else if (current?.status === 'Shell running') line.focus({preventScroll:true});
+    else title.focus({preventScroll:true});
+  }
+  function remember() {
+    if (current) preferences.set(current.tab,{interactive,draft:line.value,scroll:output.scrollTop,historyTop,
+      generation:current.generation,alternate:current.screen?.alternate});
+  }
+  function render(state) {
+    if (!state) {
+      current=undefined;
+      resetHistory();
+      return;
+    }
+    const switched = state.tab !== current?.tab;
+    const saved = preferences.get(state.tab);
+    const previous = current;
+    const enteringAlternate = state.screen?.alternate && !(switched ? saved?.alternate : previous?.screen?.alternate);
+    if ((switched || previous.generation!==state.generation) && selectedOutput()) window.getSelection().removeAllRanges();
+    current=state;
+    if(switched||previous.generation!==state.generation)resetHistory(switched&&saved?.generation===state.generation?saved.historyTop:null);
+    else if(state.handle!==previous.handle)historyRequest=null;
+    content.dataset.focused=String(state.focused);
+    title.textContent=state.name;
+    title.setAttribute('aria-pressed',String(state.focused));
+    if (switched) {
+      lastSize='';lastScreen='';keys.value='';line.value=saved?.draft ?? '';
+      setInteractive(saved?.interactive ?? false,false);
+    }
+    const near = output.scrollHeight-output.scrollTop-output.clientHeight<45;
+    if (output.textContent!==state.text && !selectedOutput()) {
+      output.textContent=state.text;
+      if(near)output.scrollTop=output.scrollHeight;
+    }
+    if(switched)output.scrollTop=saved?.scroll ?? output.scrollHeight;
+    run.disabled=line.disabled=!state.focused||state.status!=='Shell running';
+    keys.readOnly=!state.focused;
+    keys.tabIndex=state.focused?0:-1;
+    if(enteringAlternate&&!interactive)setInteractive(true,state.focused&&!switched);
+    draw(state.screen);
+  }
+  async function control(action,value) {
+    const binding=current;
+    if(!binding)return false;
+    try {
+      const result=await terminal.control(action,value,binding.tab,binding.handle);
+      if(!result.ok)throw Error(result.error);
+      if(action!=='resize'&&current?.tab===binding.tab&&current.handle===binding.handle&&current.focused)reportError();
+      return true;
+    } catch(e) {
+      if(action!=='resize'&&current?.tab===binding.tab&&current.handle===binding.handle&&current.focused)reportError(e.message);
+      return false;
+    }
+  }
+  function goLive() {
+    if(historyTop===null)return;
+    historyTop=null;
+    if(interactive)alignHistory(current?.screen);
+  }
+  liveOutput.onclick = () => {goLive();if(current?.focused)focusInput();};
+  content.addEventListener('click',event=>{
+    if (window.getSelection()?.toString() || event.target === liveOutput) return;
+    if (current && !current.focused) select(current.tab);
+    else if (screen.contains(event.target) || event.target === title) focusInput();
+  });
+  function trackHistoryScroll() {
+    const history=current?.screen?.history, height=cellHeight();
+    if(!interactive||!history||!height||Math.abs(screen.scrollTop-alignedScroll)<1)return;
+    const position=screen.scrollTop/height;
+    historyTop=position >= history.next-history.first-.05 ? null : history.first+position;
+    alignedScroll=screen.scrollTop;
+    paintHistory();
+  }
+  screen.addEventListener('scroll',trackHistoryScroll);
+  const resizer=new ResizeObserver(()=>{if(interactive)alignHistory(current?.screen);size();});
+  resizer.observe(screen);
+  resizer.observe(output);
+  get('command').onsubmit = async event => {
+    event.preventDefault();
+    if(!current?.focused)return;
+    const value = line.value, tab=current?.tab, handle=current?.handle;
+    if (!await control('line',value) || current?.handle !== handle) return;
+    if (current.tab === tab && line.value === value) line.value = '';
+    const saved = preferences.get(tab);
+    if (current.tab !== tab && saved?.draft === value) saved.draft = '';
+  };
+  keys.addEventListener('keydown', event => {
+    if(event.isComposing||!current?.focused)return;
+    const history=current?.screen?.history;
+    if(event.shiftKey&&!event.altKey&&!event.ctrlKey&&history&&history.next>history.first){
+      const page=!event.metaKey&&['PageUp','PageDown'].includes(event.key);
+      const jump=event.metaKey&&['Home','End'].includes(event.key);
+      if(page||jump){
+        event.preventDefault();event.stopPropagation();
+        if(jump)screen.scrollTop=event.key==='Home'?0:screen.scrollHeight;
+        else screen.scrollTop+=(event.key==='PageUp'?-1:1)*screen.clientHeight;
+        trackHistoryScroll();
+        return;
+      }
+    }
+    if(event.metaKey)return;
+    let chars;
+    const arrows={ArrowUp:'A',ArrowDown:'B',ArrowRight:'C',ArrowLeft:'D',Home:'H',End:'F'};
+    const fixed={Enter:'\r',Backspace:'\x7f',Tab:event.shiftKey?'\x1b[Z':'\t',Escape:'\x1b',
+      Insert:'\x1b[2~',Delete:'\x1b[3~',PageUp:'\x1b[5~',PageDown:'\x1b[6~',
+      F1:'\x1bOP',F2:'\x1bOQ',F3:'\x1bOR',F4:'\x1bOS',F5:'\x1b[15~',F6:'\x1b[17~',
+      F7:'\x1b[18~',F8:'\x1b[19~',F9:'\x1b[20~',F10:'\x1b[21~',F11:'\x1b[23~',F12:'\x1b[24~'};
+    if(event.ctrlKey&&event.shiftKey&&event.key==='Escape'){
+      event.preventDefault();event.stopPropagation();control('hide');return;
+    }
+    if(Object.hasOwn(arrows,event.key)){
+      const modifier=1+Number(event.shiftKey)+2*Number(event.altKey)+4*Number(event.ctrlKey);
+      chars='\x1b'+(modifier>1?'[1;'+modifier:current?.screen?.applicationCursor?'O':'[')+arrows[event.key];
+    } else if(Object.hasOwn(fixed,event.key)) chars=fixed[event.key];
+    else if(event.ctrlKey&&/^[a-z]$/i.test(event.key))chars=String.fromCharCode(event.key.toUpperCase().charCodeAt(0)-64);
+    else if(event.altKey&&/^[ -~]$/.test(event.key))chars='\x1b'+event.key;
+    if(chars){
+      event.preventDefault();event.stopPropagation();
+      if(current?.status==='Shell running'){goLive();control('keys',chars);}
+    }
+  });
+  const type = () => {
+    const value=keys.value;keys.value='';
+    if(value&&current?.focused&&current.status==='Shell running'){goLive();control('keys',value);}
+  };
+  keys.addEventListener('input',event=>{if(!event.isComposing)type();});
+  keys.addEventListener('compositionend',type);
+  keys.addEventListener('paste',event=>{
+    event.preventDefault();
+    if(!current?.focused||current.status!=='Shell running')return;
+    const text=event.clipboardData?.getData('text/plain').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,'');
+    if(text){goLive();control('keys',current.screen?.bracketedPaste?'\x1b[200~'+text+'\x1b[201~':text);}
+  });
+
+  return {
+    render, remember, focusInput,
+    tab:()=>current?.tab,
+    isInteractive:()=>interactive,
+    toggle:()=>setInteractive(!interactive),
+    hasLineSelection:()=>line.selectionStart!==line.selectionEnd,
+    selection:()=>{
+      const text=selectedOutput();
+      return text?.trim() ? {tab:current.tab,handle:current.handle,generation:current.generation,text} : null;
+    },
+    refreshSelection:()=>{if(current)render(current);},
+  };
+};

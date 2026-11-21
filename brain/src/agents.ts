@@ -79,7 +79,7 @@ function toDef(n: Note): AgentDef | string {
 const pad = (s: string) => s.padStart(2, '0');
 function clock(hh: string, mm: string) { const h = +hh; return `${h % 12 || 12}:${pad(mm)} ${h < 12 ? 'AM' : 'PM'}`; }
 const DAYS: Record<string, string> = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' };
-export function describeCadence(c: string): string {
+function describeCadence(c: string): string {
   if (c === 'ask') return 'When you ask';
   if (c === 'always') return 'Always on';
   let m = /^every (\d+)(m|h)$/.exec(c);
@@ -101,7 +101,7 @@ export function agentRecord(n: Note): object {
 export const agentRecords = (n: Note): object[] => typeof toDef(n) === 'string' ? [] : [agentRecord(n)];
 
 // Only these change over PATCH; the tool, identity and builtin flag are fixed by the note.
-export function agentPatch(input: unknown): Partial<Pick<AgentDef, 'paused' | 'limits' | 'realm' | 'cadence' | 'model' | 'effort'>> & { brief?: string } | null {
+function agentPatch(input: unknown): Partial<Pick<AgentDef, 'paused' | 'limits' | 'realm' | 'cadence' | 'model' | 'effort'>> & { brief?: string } | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const o = input as Record<string, unknown>, keys = Object.keys(o);
   if (!keys.length || keys.some(k => !['paused', 'limits', 'realm', 'cadence', 'brief', 'model', 'effort'].includes(k))) return null;

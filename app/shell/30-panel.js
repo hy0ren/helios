@@ -6,11 +6,7 @@
   var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function $(s, r) { return (r || document).querySelector(s); }
-  function esc(s) {
-    return (H.h && H.h.esc) ? H.h.esc(s) : String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
-  }
+  const esc = H.h.esc;
   function ic(name, cls) { return H.icon ? H.icon(name, cls) : ''; }
 
   /* ---------- canned replies ---------- */

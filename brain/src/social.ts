@@ -1,7 +1,6 @@
 type Person = { id: string; name: string; last: string; cadence: number; bday?: string | null };
 type Rhythm = { status: 'ok' | 'due' | 'drifting'; days: number };
 
-const DAY = 86400000;
 const utc = (d: string) => Date.parse(d + 'T00:00:00Z');
 const leap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 const fmt = (d: string) => new Date(utc(d)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });

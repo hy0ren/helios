@@ -64,3 +64,8 @@ test('weekly spending nets a refund against its category; a limit goal under its
   assert.deepEqual((y.fm.goals as any[]).map(g => g.status), ['on pace', 'over']);
   assert.match(y.body, /Dining under \$1,000: 70 of 1000 dollars, on pace/);
 });
+
+test('ISO week labels hold across the DST change (run with TZ=America/New_York)', () => {
+  assert.equal(weekOf('2026-03-16').label, '2026-W12');
+  assert.equal(weekOf('2026-03-23').label, '2026-W13');
+});

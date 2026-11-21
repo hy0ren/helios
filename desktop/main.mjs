@@ -1,26 +1,31 @@
 // Thin Electron window onto the brain. Plain ESM (not main.ts): Electron's bundled Node does not strip types.
 // The window talks to the brain over its owner-only Unix socket (helios://app is proxied there by the main
 // process), so the OS vouches for Daniel's macOS user and no passkey is needed in the desktop app.
-import { app, BrowserWindow, protocol, session, shell, nativeImage, Menu, dialog } from 'electron';
+import { app, BrowserWindow, protocol, session, shell, nativeImage, Menu, dialog, ipcMain } from 'electron';
+import { execFile } from 'node:child_process';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { lstatSync, statSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
+import { dirname, isAbsolute } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { createCompanion, companionAsset, preload } from './companion.mjs';
 import { registerApprovals } from './approve.mjs';
 import { installMenu } from './menu.mjs';
 import { createRestartActions, restartBrain } from './restart.mjs';
+import { registerProjectTerminals } from './project-terminal.mjs';
 
 const APP_ICON = fileURLToPath(new URL('../app/brand/helios-app-icon.png', import.meta.url));
 app.setName('Helios');
 const SOCKET = process.env.HELIOS_SOCKET || `${homedir()}/Library/Application Support/Helios/brain.sock`;
 const ORIGIN = 'helios://app', BASE = ORIGIN + '/';
+const exec = promisify(execFile);
 protocol.registerSchemesAsPrivileged([{ scheme: 'helios', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 const RETRY_MS = Number(process.env.HELIOS_RETRY_MS) || 2000;
 const TEST = process.env.HELIOS_TEST_NO_EXTERNAL === '1' && !!process.env.HELIOS_SOCKET; // test hook only in test runs
-if (TEST) globalThis.__heliosExternal = [];
+if (TEST) { globalThis.__heliosExternal = []; globalThis.__heliosProjectLaunches = []; }
 if (process.env.ELECTRON_USER_DATA) app.setPath('userData', process.env.ELECTRON_USER_DATA);
 
 const external = (u) => { if (!TEST) return shell.openExternal(u); const l = globalThis.__heliosExternal; l.push(u); if (l.length > 50) l.shift(); };
@@ -34,6 +39,8 @@ let refreshMenu = () => {};
 const owned = new Set();
 // Node's URL treats helios: as non-special (origin 'null'), so compare scheme and host instead of .origin.
 const isBrain = (u) => { try { const x = new URL(u); return x.protocol === 'helios:' && x.host === 'app'; } catch { return false; } };
+const isMainPage = (event) => !!win && !win.isDestroyed() && event.sender === win.webContents
+  && event.senderFrame === event.sender.mainFrame && event.senderFrame?.url.split('#')[0] === BASE;
 
 const HOP = new Set(['set-cookie', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']);
 // Only talk to a socket that is Daniel's, in a folder only Daniel can enter: otherwise another user could stand up
@@ -67,6 +74,41 @@ function toBrain(req, timeoutMs) {
     r.on('error', () => ok(new Response('Helios brain is not running', { status: 502 })));
     r.end(body ? Buffer.from(body) : undefined);
   }));
+}
+
+async function projectFolder(id) {
+  if (typeof id !== 'string' || !/^chat-[a-f0-9-]{36}$/.test(id)) throw Error('Invalid project session');
+  const response = await toBrain(new Request(BASE + 'api/harness/sessions/' + id + '/folder'), 2000);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Error(response.status >= 500 ? 'The Helios Brain is unavailable' : 'This project folder is unavailable');
+  }
+  const {path, project = path} = await response.json();
+  if (typeof path !== 'string' || !isAbsolute(path) || await realpath(path).catch(()=>null) !== path || !(await stat(path).catch(()=>null))?.isDirectory()) {
+    throw Error('This project folder is unavailable');
+  }
+  return {path, project:typeof project === 'string' && isAbsolute(project) ? project : path};
+}
+
+async function openProject(event, id, target) {
+  if (!isMainPage(event)) return { ok:false, error:'Forbidden' };
+  if (process.platform !== 'darwin' || !['terminal', 'finder'].includes(target)) return { ok:false, error:'Invalid project launcher request' };
+  let path;
+  try { ({path} = await projectFolder(id)); }
+  catch (error) { return {ok:false,error:error.message}; }
+  if (!isMainPage(event)) return { ok:false, error:'Forbidden' };
+  try {
+    if (TEST) {
+      const launches = globalThis.__heliosProjectLaunches;
+      launches.push({ target, path });
+      if (launches.length > 50) launches.shift();
+    } else if (target === 'terminal') {
+      await exec('/usr/bin/open', ['-b', 'com.apple.Terminal', path], { timeout: 5000 });
+    } else if (await shell.openPath(path)) {
+      return { ok:false, error:'Could not open the project in Finder' };
+    }
+    return { ok:true };
+  } catch { return { ok:false, error:'Could not open the project in ' + (target === 'terminal' ? 'Terminal' : 'Finder') }; }
 }
 
 function showDock() {
@@ -145,6 +187,8 @@ else {
       cb({ cancel: !trusted });
     });
     protocol.handle('helios', async (req) => (isBrain(req.url) && await companionAsset(req)) || toBrain(req));
+    ipcMain.handle('helios:open-project', openProject);
+    registerProjectTerminals({app,getWindow:()=>win,isMainPage,folder:projectFolder});
     createWindow();
     // Only the main window's own page may ask; the companion never approves.
     registerApprovals({ socket: SOCKET, ownSocket, test: TEST, trusted: e => !!win && !win.isDestroyed() && e.sender === win.webContents

@@ -1,0 +1,93 @@
+# Helios
+
+Helios is a local-first personal AI hub for macOS. It combines a Node.js brain service with a browser-based app, a native Electron desktop app, and a terminal client. Each client connects to the same brain and its shared conversations, projects, local knowledge, integrations, and permission system.
+
+The project is designed for one owner and a locally managed environment. The brain listens on loopback for passkey-authenticated phone/browser access and exposes a private Unix socket to the desktop and CLI. It is not a hosted multi-user service.
+
+## What it does
+
+- **Chat and voice:** stream conversations, save and resume chats, use local dictation, and route sensitive turns to local models.
+- **Projects and agents:** organize work by project; use guided coding sessions, isolated project windows, dispatcher sessions, checkpoints, and Git review tools.
+- **Personal knowledge:** search and work with a Markdown vault, collections, briefings, routines, people, and project notes.
+- **Connected services:** use configured calendar, email, contacts, health, weather, markets, GitHub, YouTube, and other connectors through the brain.
+- **Daily workflows:** manage tasks and scheduled jobs, review events, and receive local notifications where configured.
+- **Multiple clients:** use the same brain from the web app, Mac desktop app and companion, or `helios` terminal CLI.
+
+Features depend on local configuration and connected services. Credentials and personal data are not included in the repository.
+
+## Architecture
+
+| Component | Location | Role |
+| --- | --- | --- |
+| Brain service | `brain/` | Node 24 service for chat, models, auth, permissions, vault access, integrations, jobs, and agent sessions. |
+| Web app | `app/` | Vanilla JavaScript interface assembled into a single-page app for desktop and mobile browsers. |
+| Desktop app | `desktop/` | Electron app for macOS, including the native menu bar, companion orb, and local project terminal. |
+| CLI | `cli/` | Ink-based `helios` command-line client using the brain's owner-only socket. |
+| Operations | `ops/` | Operator-run scripts and launchd templates for local setup, backup, and selected services. |
+
+The TCP API binds to `127.0.0.1:4100` and requires a passkey session for protected routes. The desktop and CLI use an owner-only Unix socket. Optional phone access is configured by the operator through Tailscale; the service itself does not bind publicly.
+
+## Security and data boundaries
+
+Helios is built around local ownership and explicit boundaries:
+
+- Sensitive vault content is restricted to local models; cloud models receive only the context allowed by the sensitivity policy.
+- Approval-gated actions require a fresh passkey step-up or a native desktop confirmation. Approvals are scoped, single-use, and time-limited.
+- Financial data is read-only. Purchases, transfers, and trading actions are denied.
+- Secrets are kept in the ignored root `.env` file and read by the brain's secret module when needed. Never commit `.env` or place credentials in tracked files, the vault, logs, or command arguments.
+- Vault access is confined to the configured vault, with resolved paths and atomic writes. The brain refuses unsafe vault locations.
+- Project harnesses and background agents follow separate folder grants, model-sensitivity, and permission rules.
+
+Review `AGENTS.md` before contributing; it documents the project's security invariants and development boundaries.
+
+## Requirements
+
+- macOS for the native desktop app and operator setup scripts
+- Node.js 24 (the repository scripts assume `/opt/homebrew/opt/node@24/bin` on macOS)
+- Python 3 for assembling the web app
+- Optional local model runtimes, speech services, and connected-service credentials for the features that use them
+
+## Development
+
+Install dependencies, then start the brain from the repository root:
+
+```sh
+npm install
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm start
+```
+
+Build the browser app:
+
+```sh
+python3 app/assemble.py --out app/dist/index.html
+bash app/check.sh app/dist/index.html '#/command/overview?mock=1'
+```
+
+Build and open the local Mac app:
+
+```sh
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
+```
+
+The CLI can be run from the repository with `npm run cli -- --help`. A user-level `helios` command is installed only through the operator's setup process.
+
+## Tests
+
+Run the brain unit tests with:
+
+```sh
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm test
+```
+
+The repository also includes focused browser, desktop, CLI, connector, and operations suites. Their commands and local-service requirements are documented in `AGENTS.md` and the component docs, including [`desktop/README.md`](desktop/README.md), [`docs/cli.md`](docs/cli.md), and [`ops/README.md`](ops/README.md). Tests should use temporary data and sockets, never a personal vault or live account.
+
+## Documentation
+
+- [`AGENTS.md`](AGENTS.md) — development workflow, architecture boundaries, and security invariants
+- [`app/DESIGN.md`](app/DESIGN.md) — interface design direction
+- [`app/DATA-CONTRACTS.md`](app/DATA-CONTRACTS.md) — web app data contracts
+- [`docs/desktop-companion.md`](docs/desktop-companion.md) — companion, dictation, and screen context
+- [`docs/cli.md`](docs/cli.md) — CLI use and permissions
+- [`ops/README.md`](ops/README.md) — operator scripts and setup notes
+
+Helios is a personal project. Setup steps that affect macOS services, folder grants, credentials, or network access are intentionally left to the operator; see the relevant documentation before enabling them.

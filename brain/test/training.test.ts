@@ -134,3 +134,11 @@ test('no plan and no activities: no training records (the page shows its empty s
   assert.deepEqual(trainingRecords(null, [], new Date()), []);
   assert.deepEqual((trainingRecords(null, [act({ id: 'r', sport: 'Swim' })], new Date()) as any[]).map(r => r.k), ['Swim'], 'only sports with activities, until there is a plan');
 });
+
+test('weeks are calendar weeks across DST: Sunday 23:30 is last week, Monday 00:30 is this week (run with TZ=America/New_York)', () => {
+  const plan = { ...PLAN, start: '2026-01-05' }, now = new Date(2026, 2, 25, 12);
+  const acts = [act({ id: 'sun', start: new Date(2026, 2, 22, 23, 30).toISOString(), distM: 1609.344 * 3 }),
+    act({ id: 'mon', start: new Date(2026, 2, 23, 0, 30).toISOString(), distM: 1609.344 * 5 })];
+  const run = (trainingRecords(plan, acts, now) as any[]).find(r => r.k === 'Run');
+  assert.deepEqual([run.now, run.wk.at(-1)], [5, 3]);
+});

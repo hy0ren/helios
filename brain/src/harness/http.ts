@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Harness } from './session.ts';
+import { pullRevision } from './pull-review.ts';
 import { GONE } from './tools/task.ts';
 const json=(res:ServerResponse,status:number,value:unknown)=>res.writeHead(status,{'content-type':'application/json'}).end(JSON.stringify(value));
 async function body(req:IncomingMessage) {
@@ -55,23 +56,66 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,202,await harness.tellSub(sub[1],decodeURIComponent(sub[2]),input.text));
     }catch(e){const m=(e as Error).message;return json(res,m===GONE||m==='Session not found'?404:400,{error:m});}
   }
-  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|git|fork|stashes|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
+  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|git|pull|folder|files|fork|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;
   try{
-    if(action==='stashes')res.setHeader('cache-control','no-store');
+    if(action==='stashes'||action==='checkpoints')res.setHeader('cache-control','no-store');
     if(req.method==='GET'){
       if(!id)return json(res,200,harness.list());
       if(!action)return json(res,200,harness.get(id));
       if(action==='stashes'&&!pid)return json(res,200,await harness.promptStash(id));
+      if(action==='checkpoints'&&!pid)return json(res,200,await harness.listCheckpoints(id));
+      if(action==='folder'&&!pid){
+        res.setHeader('cache-control','no-store');
+        return json(res,200,await harness.projectFolder(id));
+      }
+      if(action==='files'&&!pid){
+        res.setHeader('cache-control','no-store');
+        const query=new URL(req.url!,'http://x').searchParams, kind=query.get('kind'), path=query.get('path')??'.', offset=query.get('offset');
+        if(kind!=='directory'&&kind!=='file'||[...query.keys()].some(key=>!['kind','path','offset'].includes(key)||query.getAll(key).length!==1)
+          ||offset!==null&&!/^\d{1,4}$/.test(offset))throw Error('Invalid project file request');
+        const controller=new AbortController(), abort=()=>controller.abort();
+        res.once('close',abort);
+        try{const view=await harness.projectFiles(id,{kind,path,...(offset===null?{}:{offset:Number(offset)})},controller.signal);
+          if(!res.destroyed)return json(res,200,view);
+          return;
+        }catch(error){if(!res.destroyed)throw error;return;
+        }finally{res.removeListener('close',abort);}
+      }
+      if(action==='pull'&&!pid){
+        res.setHeader('cache-control','no-store');
+        const query=new URL(req.url!,'http://x').searchParams, link=query.get('link');
+        if(!link||link.length>2048||query.getAll('link').length!==1)throw Error('Invalid pull request');
+        if(query.size===1)return json(res,200,await harness.pullReview(id,link));
+        const section=query.get('section'), revision=query.get('revision'), page=query.get('page');
+        if(query.size!==4||query.getAll('section').length!==1||query.getAll('revision').length!==1||query.getAll('page').length!==1
+          ||(section!=='files'&&section!=='activity'&&section!=='checks'&&section!=='commits')||!revision||!pullRevision.test(revision)
+          ||!page||!/^([1-9][0-9]{0,2})$/.test(page)||Number(page)>150)throw Error('Invalid pull request review page');
+        return json(res,200,await harness.pullReview(id,link,{section,page:Number(page),revision}));
+      }
       if(action==='git'&&!pid){
         const query=new URL(req.url!,'http://x').searchParams, path=query.get('path'), kind=query.get('kind');
         res.setHeader('cache-control','no-store');
+        const base=query.get('base'),revision=query.get('revision');
+        if(query.has('export')){
+          const link=query.get('link'), commit=query.get('commit');
+          if(query.size>3||query.get('export')!=='1'||[...query.keys()].some(key=>query.getAll(key).length!==1))throw Error('Invalid Git patch export request');
+          if(link&&link.length<=2048&&revision&&query.size===3)return json(res,200,await harness.gitChanges(id,{link,revision,exportPatch:true}));
+          if(commit&&((base===null&&query.size===2)||(base&&query.size===3)))return json(res,200,await harness.gitChanges(id,{commit,...(base?{base}:{}),exportPatch:true}));
+          if(base&&revision&&query.size===3)return json(res,200,await harness.gitChanges(id,{base,revision,exportPatch:true}));
+          throw Error('Invalid Git patch export request');
+        }
+        if(query.has('link')){
+          const link=query.get('link');
+          if(!link||link.length>2048||query.getAll('link').length!==1
+            ||(path===null?query.size!==1:!path||!revision||query.size!==3||query.getAll('path').length!==1||query.getAll('revision').length!==1))throw Error('Invalid Git commit link request');
+          return json(res,200,await harness.gitChanges(id,path===null?{link}:{link,path,revision:revision!}));
+        }
         if(query.has('worktrees')){
           if(query.size!==1||query.get('worktrees')!=='1')throw Error('Invalid Git worktree request');
           return json(res,200,await harness.gitChanges(id,{worktrees:true}));
         }
-        const base=query.get('base'),revision=query.get('revision');
         if(query.has('commits')||query.has('commit')){
           const commit=query.get('commit');
           if([...query.keys()].some(key=>!['commits','commit','base','path'].includes(key)||query.getAll(key).length!==1)
@@ -115,16 +159,33 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       if(!pid&&Object.keys(input).length===1&&typeof input.text==='string')return json(res,201,await harness.stashPrompt(id,input.text));
       throw Error('Invalid prompt stash request');
     }
+    if(action==='checkpoints'){
+      if(pid==='automatic'){
+        if(Object.keys(input).length!==1||typeof input.enabled!=='boolean')throw Error('Invalid automatic checkpoint setting');
+        return json(res,200,await harness.setAutomaticCheckpoints(id,input.enabled));
+      }
+      if(pid&&Object.keys(input).length===0)return json(res,200,await harness.removeCheckpoint(id,pid));
+      if(!pid&&Object.keys(input).length===1&&typeof input.label==='string')return json(res,201,await harness.saveCheckpoint(id,input.label));
+      throw Error('Invalid checkpoint request');
+    }
+    if(action==='pull'&&pid==='worktree'){
+      if(Object.keys(input).some(key=>!['link','revision','name','branch'].includes(key))
+        ||typeof input.link!=='string'||input.link.length>2048||typeof input.revision!=='string'||!pullRevision.test(input.revision)
+        ||typeof input.name!=='string'||Object.hasOwn(input,'branch')&&typeof input.branch!=='string')throw Error('Invalid pull request worktree request');
+      res.setHeader('cache-control','no-store');
+      return json(res,201,await harness.createPullSession(id,input));
+    }
     if(action==='git'&&pid==='worktree'){
-      if(Object.keys(input).some(k=>!['name','start','base','branch','attach'].includes(k))||typeof input.name!=='string'||typeof input.start!=='string'
+      if(Object.keys(input).some(k=>!['name','start','base','branch','attach','carryEdits'].includes(k))||typeof input.name!=='string'||typeof input.start!=='string'
         ||Object.hasOwn(input,'base')&&typeof input.base!=='string'||Object.hasOwn(input,'branch')&&typeof input.branch!=='string'
-        ||Object.hasOwn(input,'attach')&&input.attach!==true)throw Error('Invalid worktree request');
+        ||Object.hasOwn(input,'attach')&&input.attach!==true||Object.hasOwn(input,'carryEdits')&&input.carryEdits!==true)throw Error('Invalid worktree request');
       return json(res,201,await harness.createWorktree(id,input));
     }
     if(action==='fork'){
-      if(pid||Object.keys(input).some(k=>k!=='turnId'&&k!=='before')||typeof input.turnId!=='string'||!/^[0-9a-f-]{36}$/.test(input.turnId)
+      if(pid||Object.keys(input).some(k=>!['turnId','before','worktree'].includes(k))||typeof input.turnId!=='string'||!/^[0-9a-f-]{36}$/.test(input.turnId)
         ||Object.hasOwn(input,'before')&&input.before!==true)throw Error('Invalid fork request');
-      return json(res,201,await harness.fork(id,input.turnId,input.before===true?{before:true}:undefined));
+      const {turnId,...options}=input;
+      return json(res,201,await harness.fork(id,turnId,options));
     }
     if(action==='cancel-queued'||action==='edit-queued'||action==='move-queued'){
       const turnId=/^[0-9a-f-]{36}$/;

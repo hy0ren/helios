@@ -147,12 +147,11 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
   }
   return { handle };
 }
-export type AgentApi = ReturnType<typeof createAgentApi>;
 
 // A Hermes turn in a project window (dispatcher spec, Nov 17): its token, made for that turn and dead when it ends, runs
 // these six tools as that window, through the same harness rules as Helios's own windows. Nothing else: server.ts
 // refuses it on every other agent route. It reaches Hermes only in the turn's environment (backends/external.ts).
-export const WINDOW_TOOLS = ['list_sessions', 'ask_session', 'open_session', 'wait_session', 'read_session', 'stop_session'];
+const WINDOW_TOOLS = ['list_sessions', 'ask_session', 'open_session', 'wait_session', 'read_session', 'stop_session'];
 export function createWindowTokens() {
   const live = new Map<string, HarnessContext>();
   return {

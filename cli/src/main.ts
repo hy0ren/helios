@@ -9,7 +9,7 @@ import { MODES } from './tui/theme.ts';
 const value = (args: string[], flag: string) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
 function choice(raw: string | undefined, fallback: string): string {
   if (raw === undefined) return fallback;
-  const found = choiceFor(raw); if (!found) throw new Error(`--model must be one of: claude, codex, local, general, free, auto`); return found;
+  const found = choiceFor(raw); if (!found) throw new Error(`--model must be one of: claude, codex, local, coder, general, free, auto`); return found;
 }
 
 async function main(args: string[]): Promise<void> {
@@ -86,6 +86,7 @@ async function main(args: string[]): Promise<void> {
   const known = new Set(['-c', '--resume', 'attach', '--plain', '--theme', '--model', '--mode']);
   if (args.some((a, i) => a.startsWith('-') && !known.has(a) || (!a.startsWith('-') && !known.has(args[i - 1]) && a !== 'attach')))
     throw new Error('Usage: helios [-c | --resume <id> | attach <id>] [--model <name>] [--mode <mode>] [--plain] [--theme apollo]\n       helios -p "<task>" [--mode plan|acceptEdits] [--model <name>] [--output text|json|stream-json]\n       helios status | helios ask "<question>"');
+  if (['--resume', 'attach'].some(f => { const v = value(args, f); return args.includes(f) && (!v || v.startsWith('-')); })) throw new Error('Usage: helios [--resume <id> | attach <id>]');
   const { interactive } = await import('./interactive.ts');
   await interactive({ args, cwd, mode, backend, resume: value(args, '--resume') ?? value(args, 'attach'), continue: args.includes('-c') });
 }

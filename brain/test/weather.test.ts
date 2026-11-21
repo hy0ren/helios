@@ -162,3 +162,9 @@ test('OpenWeather is asked at most 55 times a minute, and a slow board answers w
   const r = await slow.weather.cities() as { cities: unknown[]; pending: number };
   assert.equal(r.pending, 1); hold!();
 });
+
+test('an empty board with no home or here city returns an empty list, not a crash', async () => {
+  const h = harness();
+  writeFileSync(h.listFile, JSON.stringify({ cities: [] }));
+  assert.deepEqual(await h.weather.cities(), { cities: [], list: [], pending: 0 });
+});

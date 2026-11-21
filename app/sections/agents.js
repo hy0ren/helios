@@ -684,7 +684,6 @@
      Same 30 degree projection as the city. One canvas behind the floor rows draws every room so the lift can run between them;
      rooms are the .bd-win cells, measured from the page, so each drawing lines up with the floor strip beside it.
      World units: x runs along the right back wall, y along the left back wall, z up */
-  const OS = 140;
   const C30 = 0.866, S30 = 0.5, HW = 46, EW = 28, WALK = 34, K = 1.35;   /* wall height, lift footprint, walking speed, figure scale */
   const seeded = (t) => { let x = [...t].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7); return () => (x = (x * 1664525 + 1013904223) >>> 0) / 4294967296; };
   function interior(el, bid) {

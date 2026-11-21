@@ -1,5 +1,5 @@
-import { createReadStream } from 'node:fs';
-import { open, writeFile, rename, unlink, readdir, lstat, realpath } from 'node:fs/promises';
+import { constants, createReadStream } from 'node:fs';
+import { open, opendir, writeFile, rename, unlink, readdir, lstat, realpath } from 'node:fs/promises';
 import { dirname, join, relative, matchesGlob } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -70,8 +70,46 @@ async function* walk(dir) {
   else if (entry.isFile()) yield path;
  }
 }
+async function projectView() {
+ if (!within(base,target) || await safe(target) !== target) throw Error('Outside the working folder');
+ if (input.kind === 'directory') {
+  const directory = await opendir(target), entries = [];
+  let scanned = 0, capped = false;
+  for await (const entry of directory) {
+   if (++scanned > 10_000) { capped = true; break; }
+   if (!entry.isDirectory() && !entry.isFile() || entry.name.includes('\ufffd')) continue;
+   const child = join(target,entry.name);
+   try { allowed(child); } catch { continue; }
+   entries.push({ name:entry.name,kind:entry.isDirectory()?'directory':'file' });
+  }
+  if (await safe(target) !== target) throw Error('Outside the working folder');
+  entries.sort((a,b)=>a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name,'en',{numeric:true})||(a.name > b.name)-(a.name < b.name));
+  const offset = input.offset ?? 0, end = offset+200;
+  return {entries:entries.slice(offset,end),more:end<entries.length,capped};
+ }
+ const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+ try {
+  const info = await file.stat();
+  if (!info.isFile() || info.nlink !== 1) throw Error('Only regular project files can be previewed');
+  const bytes = Buffer.alloc(128 * 1024 + 1);
+  let length = 0;
+  while (length < bytes.length) {
+   const { bytesRead } = await file.read(bytes,length,bytes.length-length,null);
+   if (!bytesRead) break;
+   length += bytesRead;
+  }
+  if (await safe(target) !== target) throw Error('Outside the working folder');
+  const truncated = length === bytes.length, preview = bytes.subarray(0,Math.min(length,bytes.length-1));
+  if (!preview.includes(0)) {
+   try { return { text:new TextDecoder('utf-8',{fatal:true}).decode(preview,{stream:truncated}),binary:false,truncated }; }
+   catch { /* Bytes that are not UTF-8 are treated as binary. */ }
+  }
+  return {binary:true,truncated};
+ } finally { await file.close(); }
+}
 async function run() {
  allowed(target, name === 'write_file' || name === 'edit_file');
+ if (name === 'project_files') return {ok:true,output:'',view:await projectView()};
  if (name === 'read_file') {
   let n = 0, chars = 0;
   const output = [];

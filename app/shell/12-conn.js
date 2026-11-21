@@ -12,7 +12,7 @@
   'use strict';
   const H = window.Helios = window.Helios || {};
   const $ = (s, r) => (r || document).querySelector(s);
-  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = H.h.esc;
   const STATES = ['nominal', 'syncing', 'unreachable', 'offline'];
   const MIN = 60000;
 

@@ -112,6 +112,24 @@ test('Claude model and resume preserve isolation and persistence', async t => {
   assert.equal(args[args.indexOf('--tools') + 1], '');
   assert.ok(!args.includes('--no-session-persistence'));
 });
+test('Claude effort and fast flags; --settings only with fast', async t => {
+  const opts = await fake(t, `require('node:fs').writeFileSync('args.json', JSON.stringify(process.argv.slice(2)));`);
+  const argv = async (extra: object) => { await Array.fromAsync(runClaude({ ...opts, ...extra })); return JSON.parse(await readFile(join(opts.cwd, 'args.json'), 'utf8')); };
+  const on = await argv({ effort: 'max', fast: true });
+  assert.ok(on.includes('--effort=max'));
+  assert.equal(on[on.indexOf('--settings') + 1], '{"fastMode":true}');
+  assert.ok(!(await argv({ effort: 'max' })).includes('--settings'));
+});
+test('Codex effort, ultra and fast flags', async t => {
+  const opts = await fake(t, `require('node:fs').writeFileSync('args.json', JSON.stringify(process.argv.slice(2)));`);
+  const argv = async (extra: object) => { await Array.fromAsync(runCodex({ ...opts, ...extra })); return JSON.parse(await readFile(join(opts.cwd, 'args.json'), 'utf8')) as string[]; };
+  const has = (a: string[], v: string) => a.some((x, i) => x === v && a[i - 1] === '-c');
+  const x = await argv({ effort: 'xhigh' });
+  assert.ok(has(x, 'model_reasoning_effort="xhigh"')); assert.ok(!has(x, 'service_tier="priority"'));
+  const u = await argv({ effort: 'xhigh', ultra: true, fast: true });
+  assert.ok(has(u, 'model_reasoning_effort="ultra"')); assert.ok(!has(u, 'model_reasoning_effort="xhigh"'));
+  assert.ok(has(u, 'service_tier="priority"'));
+});
 test('missing executable yields an error delta', async t => {
   const opts = await fake(t, '');
   const result = await Array.fromAsync(runClaude({ ...opts, executable:join(opts.cwd,'missing') }));

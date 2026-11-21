@@ -91,7 +91,7 @@ def profile(symbol):
         sys.exit(3)
     price, equity = price_of(info), info["quoteType"] == "EQUITY"
     covered = equity and rating(info)
-    pick = lambda *keys: next((num(info[k]) for k in keys if info.get(k) is not None), None)
+    pick = lambda *keys: next((v for k in keys if info.get(k) is not None and (v := num(info[k])) is not None), None)
 
     def counts():
         row = t.recommendations_summary.set_index("period").loc["0m"]

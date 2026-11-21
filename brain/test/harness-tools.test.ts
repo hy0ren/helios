@@ -6,7 +6,43 @@ import { realpathSync } from 'node:fs';
 const tmpdir = () => realpathSync(osTmp()); // scope grants are canonical, as a session stores them
 import { join } from 'node:path';
 import { createTools } from '../src/harness/tools/index.ts';
+import { projectFiles } from '../src/harness/tools/filesystem.ts';
 import { developerDir, runtimePaths } from '../src/harness/tools/sandbox.ts';
+test('project browsing lists paged folders and previews regular UTF-8 files inside the checkout', {skip:process.platform!=='darwin'}, async t=>{
+ const {mkdir,rename,link}=await import('node:fs/promises');
+ const base=await mkdtemp(join(tmpdir(),'helios-project-files-')), cwd=join(base,'checkout'), outside=join(base,'outside');
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ await mkdir(cwd);await mkdir(outside);
+ await writeFile(join(outside,'probe.txt'),'OUTSIDE');
+ await mkdir(join(cwd,'folder'));await mkdir(join(cwd,'.git'));await mkdir(join(cwd,'bound'));
+ await writeFile(join(cwd,'folder','probe.txt'),'fable <script>\n世界\n');
+ await writeFile(join(cwd,'.ENV.local'),'NEVER REVEAL');
+ await writeFile(join(cwd,'.git','config'),'HIDDEN');
+ await writeFile(join(cwd,'bound','data.txt'),'PROTECTED');
+ await symlink(outside,join(cwd,'external'));
+ await symlink(join(cwd,'folder'),join(cwd,'alias'));
+ await link(join(outside,'probe.txt'),join(cwd,'hard.txt'));
+ await writeFile(join(cwd,'binary'),Buffer.from([0,255,42]));
+ await writeFile(join(cwd,'large'),'x'.repeat(131071)+'é');
+ await writeFile(join(cwd,'~draft.txt'),'a relative file');
+ const ctx={cwd,dirs:[outside],protectedPaths:[join(cwd,'bound')],signal:new AbortController().signal};
+ const root=await projectFiles({kind:'directory',path:'.'},ctx);
+ assert.deepEqual('entries' in root && root.entries.map(item=>item.name),['folder','~draft.txt','binary','hard.txt','large']);
+ assert.deepEqual(await projectFiles({kind:'file',path:'~draft.txt'},ctx),{text:'a relative file',binary:false,truncated:false});
+ assert.deepEqual(await projectFiles({kind:'file',path:'folder/probe.txt'},ctx),{text:'fable <script>\n世界\n',binary:false,truncated:false});
+ assert.deepEqual(await projectFiles({kind:'file',path:'binary'},ctx),{binary:true,truncated:false});
+ assert.deepEqual(await projectFiles({kind:'file',path:'large'},ctx),{text:'x'.repeat(131071),binary:false,truncated:true});
+ for(const path of ['../outside/probe.txt',join(outside,'probe.txt'),'external/probe.txt','alias/probe.txt','hard.txt','.ENV.local','.git/config','bound/data.txt'])
+  await assert.rejects(projectFiles({kind:'file',path},ctx));
+ const swap={...ctx,async beforeIO(){await rename(join(cwd,'folder'),join(cwd,'original'));await symlink(outside,join(cwd,'folder'));}};
+ await assert.rejects(projectFiles({kind:'file',path:'folder/probe.txt'},swap));
+ await mkdir(join(cwd,'paged'));
+ await Promise.all(Array.from({length:201},(_,i)=>writeFile(join(cwd,'paged','file'+(i+1)),'')));
+ const start=await projectFiles({kind:'directory',path:'paged'},ctx);
+ assert.ok('entries' in start && start.entries.length===200 && start.more);
+ const end=await projectFiles({kind:'directory',path:'paged',offset:200},ctx);
+ assert.deepEqual(end,{entries:[{name:'file201',kind:'file'}],more:false,capped:false});
+});
 test('owned tools enforce scope and exact edit uniqueness', async () => {
  const root=await mkdtemp(join(tmpdir(),'helios-tools-')); const cwd=join(root,'cwd');
  const {mkdir}=await import('node:fs/promises'); await mkdir(cwd); await writeFile(join(root,'outside'),'SECRET'); await symlink(join(root,'outside'),join(cwd,'escape'));

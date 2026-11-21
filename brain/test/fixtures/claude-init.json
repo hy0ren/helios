@@ -1,0 +1,44 @@
+{
+  "models": [
+    {
+      "value": "opus",
+      "displayName": "Opus 5.5",
+      "supportedEffortLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "supportsFastMode": true,
+      "supportsEffort": true
+    },
+    {
+      "value": "sonnet",
+      "displayName": "Sonnet 5.5",
+      "supportedEffortLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "supportsEffort": true
+    },
+    {
+      "value": "claude-haiku-4-5-20251001",
+      "displayName": "Haiku 4.5"
+    },
+    {
+      "value": "claude-opus-4-6",
+      "displayName": "Opus 4.6",
+      "supportedEffortLevels": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "supportsEffort": true
+    }
+  ]
+}

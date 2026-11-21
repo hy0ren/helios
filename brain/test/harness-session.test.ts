@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, realpath, rm, appendFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, appendFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -71,7 +71,13 @@ test('a manually named session keeps its title across restart and the first prom
   assert.equal((await recovered.renameSession(id, 'Final release notes')).title, 'Final release notes');
 });
 test('starting an isolated session validates first, then opens a named worktree', { skip: process.platform !== 'darwin' }, async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, () => ({
+    async *turn(_events:unknown, _text:string, ctx:HarnessContext) {
+      await ctx.updateSensitivity('local');
+      yield { t:'text', v:'private reply' };
+    },
+    close() {},
+  }));
   const root = await realpath(await mkdtemp(join(tmpdir(), 'helios-isolated-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const cwd = join(root, 'repo');
@@ -96,6 +102,143 @@ test('starting an isolated session validates first, then opens a named worktree'
   t.after(() => recovered.close());
   assert.equal(recovered.get(id).cwd, path);
   assert.equal(recovered.get(id).projectRoot, cwd);
+  await writeFile(join(path, 'readme.txt'), 'pending edit\n');
+  const { turnId } = await recovered.send(id, 'continue the review'); await idle(recovered, id);
+  const { id: fork } = await recovered.fork(id, turnId, { worktree: { name:'handoff', branch:'helios/handoff', carryEdits:true } });
+  const handoff = join(root, 'handoff');
+  assert.equal(recovered.get(fork).cwd, handoff);
+  assert.equal(recovered.get(fork).sensitivity, 'local');
+  assert.equal(recovered.get(fork).mode, 'plan');
+  assert.deepEqual(recovered.get(fork).forkedFrom, { id, turnId });
+  assert.ok(recovered.events(fork).some(e => e.t === 'text' && e.v === 'private reply'));
+  assert.equal(await readFile(join(handoff, 'readme.txt'), 'utf8'), 'pending edit\n');
+  assert.equal(await readFile(join(path, 'readme.txt'), 'utf8'), 'pending edit\n');
+});
+test('a saved checkpoint survives restart and restores its Git state and conversation into a new worktree', { skip: process.platform !== 'darwin' }, async t => {
+  const f = await fixture(t, () => ({ async *turn() { yield { t:'text', v:'Review saved' }; }, close() {} }));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'helios-checkpoint-')));
+  t.after(() => rm(root, { recursive:true, force:true }));
+  const cwd = join(root, 'repo');
+  const git = (folder: string, ...args: string[]) => execFileSync('/usr/bin/git', ['-C', folder, ...args], {
+    env:{ PATH:'/usr/bin:/bin', HOME:root, GIT_CONFIG_NOSYSTEM:'1' }
+  }).toString().trim();
+  await mkdir(cwd);
+  git(cwd, 'init', '-q', '-b', 'feature');
+  const history = await writeGitHistory(cwd, 'feature');
+  const { id } = await f.harness.create({ cwd, mode:'plan', backend:'Local coder' });
+  const { turnId } = await f.harness.send(id, 'Review this version'); await idle(f.harness, id);
+  await writeFile(join(cwd, 'readme.txt'), 'checkpoint staged\n');
+  git(cwd, 'add', '--', 'readme.txt');
+  const blob = git(cwd, 'rev-parse', ':readme.txt');
+  await writeFile(join(cwd, 'readme.txt'), 'checkpoint working\n');
+  await mkdir(join(cwd, 'new folder'));
+  const binary = join('new folder', 'a\nbinary');
+  await writeFile(join(cwd, binary), Buffer.from([0, 3, 255]), {mode:0o755});
+  await writeFile(join(cwd, 'empty.txt'), '');
+  await symlink('readme.txt', join(cwd, 'untracked-link'));
+  const saved = await f.harness.saveCheckpoint(id, 'Before the rewrite');
+  assert.equal(saved.turnId, turnId);
+  assert.equal(saved.commit, history.head);
+  assert.equal(git(cwd, 'rev-parse', 'refs/helios/checkpoints/' + saved.id), history.head);
+  await rm(join(cwd, '.git/objects', blob.slice(0, 2), blob.slice(2)));
+  await writeFile(join(cwd, '.git/refs/heads/feature'), history.base + '\n');
+  await writeFile(join(cwd, 'readme.txt'), 'source rewritten\n');
+  await writeFile(join(cwd, binary), 'new source value');
+  await rm(join(cwd, 'empty.txt'));
+  git(cwd, 'add', '--', 'readme.txt');
+  const { turnId: newer } = await f.harness.send(id, 'This later turn stays here'); await idle(f.harness, id);
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index:new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.deepEqual(await recovered.listCheckpoints(id), [saved]);
+  await assert.rejects(recovered.fork(id, newer, { worktree:{ name:'wrong-turn', checkpoint:saved.id } }), /belongs/i);
+  const { id: resumed } = await recovered.fork(id, turnId, { worktree:{ name:'resume', checkpoint:saved.id } });
+  const target = recovered.get(resumed).cwd;
+  assert.equal(git(target, 'rev-parse', 'HEAD'), history.head);
+  assert.equal(git(target, 'show', ':readme.txt'), 'checkpoint staged');
+  assert.equal(await readFile(join(target, 'readme.txt'), 'utf8'), 'checkpoint working\n');
+  assert.deepEqual(await readFile(join(target, binary)), Buffer.from([0, 3, 255]));
+  assert.ok((await stat(join(target, binary))).mode & 0o100);
+  assert.equal(await readFile(join(target, 'empty.txt'), 'utf8'), '');
+  assert.equal(git(target, 'ls-files', '--', 'new folder', 'empty.txt'), '');
+  await assert.rejects(readFile(join(target, 'untracked-link')), {code:'ENOENT'});
+  assert.equal(await readFile(join(cwd, 'readme.txt'), 'utf8'), 'source rewritten\n');
+  assert.deepEqual(recovered.events(resumed).filter(e => e.t === 'user').map(e => e.v), ['Review this version']);
+  git(cwd, 'pack-refs', '--all');
+  await recovered.removeCheckpoint(id, saved.id);
+  assert.deepEqual(await recovered.listCheckpoints(id), []);
+  assert.equal(git(cwd, 'for-each-ref', '--format=%(refname)', 'refs/helios/checkpoints'), '');
+});
+test('automatic checkpoints pin each finished turn before the next queued turn and survive restart', { skip: process.platform !== 'darwin' }, async t => {
+  let release!: () => void, began!: () => void;
+  const hold = new Promise<void>(r => { release = r; }), entered = new Promise<void>(r => { began = r; });
+  const f = await fixture(t, config => {
+    let failClose=false;
+    return {
+      async *turn(_events:unknown,text:string) {
+        failClose=text==='Cleanup fails';
+        if(text==='First edit'){began();await hold;}
+        await writeFile(join(config.cwd, 'readme.txt'), text+'\n');
+        await writeFile(join(config.cwd, 'new.txt'), text+'\n');
+        yield {t:'text',v:'Edited'};
+      },
+      close() { if(failClose)throw Error('Provider cleanup failed'); },
+    };
+  });
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'helios-auto-checkpoint-')));
+  t.after(() => { release(); return rm(root, {recursive:true,force:true}); });
+  const cwd = join(root, 'repo');
+  await mkdir(cwd);
+  execFileSync('/usr/bin/git', ['-C', cwd, 'init', '-q', '-b', 'feature']);
+  await writeGitHistory(cwd, 'feature');
+  await writeFile(join(cwd, 'readme.txt'), 'branch-only version\n');
+  execFileSync('/usr/bin/git', ['-C',cwd,'add','--','readme.txt']);
+  const { id } = await f.harness.create({ cwd, backend:'Local coder', mode:'default' });
+  await f.harness.setAutomaticCheckpoints(id,true);
+  const first = await f.harness.send(id,'First edit'); await entered;
+  const second = await f.harness.send(id,'Second edit'); release(); await idle(f.harness,id);
+  const automatic = await f.harness.listCheckpoints(id);
+  assert.deepEqual(automatic.map(x=>[x.turnId,x.automatic]), [[second.turnId,true],[first.turnId,true]]);
+  const events = f.harness.events(id);
+  const ready = events.findIndex(e=>e.t==='checkpoint'&&e.state==='saved'&&e.turnId===first.turnId);
+  const next = events.findIndex(e=>e.t==='status'&&e.state==='thinking'&&e.turnId===second.turnId);
+  assert.ok(ready >= 0 && ready < next);
+  const {id:fork} = await f.harness.fork(id, first.turnId, {worktree:{name:'first-edit',checkpoint:automatic[1].id}});
+  assert.equal(await readFile(join(f.harness.get(fork).cwd, 'readme.txt'), 'utf8'), 'First edit\n');
+  assert.equal(await readFile(join(f.harness.get(fork).cwd, 'new.txt'), 'utf8'), 'First edit\n');
+  assert.equal(await readFile(join(cwd,'new.txt'),'utf8'),'Second edit\n');
+  assert.equal(await readFile(join(cwd,'readme.txt'),'utf8'),'Second edit\n');
+  const manual = await f.harness.saveCheckpoint(id, 'Keep this');
+  for(let i=0;i<4;i++){await f.harness.send(id,'Edit '+i);await idle(f.harness,id);}
+  const retained = await f.harness.listCheckpoints(id);
+  assert.equal(retained.filter(x=>x.automatic).length,5);
+  assert.ok(retained.some(x=>x.id===manual.id));
+  assert.ok(!retained.some(x=>x.id===automatic[1].id));
+  assert.throws(()=>execFileSync('/usr/bin/git',['-C',cwd,'show-ref','--verify','--quiet','refs/helios/checkpoints/'+automatic[1].id]));
+  const failed = await f.harness.send(id,'Cleanup fails'); await idle(f.harness,id);
+  assert.deepEqual(await f.harness.listCheckpoints(id),retained);
+  assert.ok(f.harness.events(id).some(e=>e.turnId===failed.turnId&&e.t==='checkpoint'&&e.state==='failed'));
+  await f.harness.close();
+  const journal = await f.vault.resolve(`System/Harness/${id}.jsonl`);
+  const records = (await readFile(journal,'utf8')).trimEnd().split('\n').map(line=>JSON.parse(line));
+  // Simulate process loss while finalizing the last turn.
+  await writeFile(journal,records.flatMap(record=>{
+    const event=record.event;
+    if(record.kind!=='event'||event.turnId!==failed.turnId)return [JSON.stringify(record)];
+    if(event.t==='status'&&event.state==='idle')return [];
+    if(event.t==='checkpoint'&&event.state==='failed')return [];
+    return [JSON.stringify(record)];
+  }).join('\n')+'\n');
+  const recovered = await createHarness({...f.deps,index:new Index(':memory:')});
+  t.after(()=>recovered.close());
+  assert.equal(recovered.get(id).autoCheckpoint,true);
+  assert.deepEqual(await recovered.listCheckpoints(id),retained);
+  const finished=recovered.events(id).filter(e=>e.turnId===failed.turnId);
+  assert.deepEqual(finished.flatMap(e=>e.t==='done'?[e.outcome]:[]),['success']);
+  assert.ok(finished.some(e=>e.t==='checkpoint'&&e.state==='failed'&&/restarted/.test(e.message)));
+  await recovered.setAutomaticCheckpoints(id,false);
+  await recovered.send(id,'No new checkpoint'); await idle(recovered,id);
+  assert.deepEqual(await recovered.listCheckpoints(id),retained);
 });
 test('ordered replay, durable queue and canonical app transcript survive index loss and torn journal', async t=>{
   let active=0,max=0; const seen:string[]=[];
@@ -292,6 +435,39 @@ test('project prompt stashes survive restart and stay out of conversation and mo
   await recovered.send(id, 'follow up'); await idle(recovered, id);
   assert.doesNotMatch(JSON.stringify(histories), /private draft|second draft/);
   assert.doesNotMatch(JSON.stringify(recovered.events(id)), /private draft|second draft/);
+});
+
+test('a portable fork keeps the original request and recent partial replies within its budget', async t => {
+  const longReply = 'reply ' + '🧩'.repeat(2_000);
+  const f = await fixture(t, () => ({
+    async *turn(_events: unknown, text: string) {
+      if (text === 'partial turn') {
+        yield { t: 'text', v: 'partial reply' };
+        throw Error('provider error detail');
+      }
+      yield { t: 'text', v: text.startsWith('original ') ? 'oversized reply ' + '🧩'.repeat(7_000) : text === 'recent' ? longReply : 'completed' };
+    },
+    close() {},
+  }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan' });
+  const original = 'original ' + '🧩'.repeat(2_000), oversized = 'skip ' + '🧩'.repeat(7_000);
+  await f.harness.send(id, original); await idle(f.harness, id);
+  await f.harness.send(id, oversized); await idle(f.harness, id);
+  await f.harness.send(id, 'recent'); await idle(f.harness, id);
+  const { turnId } = await f.harness.send(id, 'partial turn'); await idle(f.harness, id);
+  const { id: fork } = await f.harness.fork(id, turnId);
+  const events = f.harness.events(fork);
+  assert.deepEqual(events.filter(e => e.t === 'user').map(e => e.v), [original, 'recent', 'partial turn']);
+  assert.ok(events.some(e => e.t === 'text' && e.v === 'partial reply'));
+  assert.ok(events.some(e => e.t === 'text' && e.v === longReply));
+  assert.ok(events.some(e => e.t === 'done' && e.outcome === 'error'));
+  assert.doesNotMatch(JSON.stringify(events), /provider error detail|skip 🧩|oversized reply/);
+  assert.deepEqual(f.harness.get(fork).forkedFrom, { id, turnId, omitted: 2 });
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.deepEqual(recovered.get(fork).forkedFrom, { id, turnId, omitted: 2 });
+  assert.deepEqual(recovered.events(fork), events);
 });
 
 test('a project fork copies completed conversation through the selected turn and inherits privacy', async t => {

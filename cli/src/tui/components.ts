@@ -4,7 +4,6 @@ import { tint, glow, CORE_GLYPH, GUTTER, WORDMARK, WORDMARK_WIDTH, modeLabel, ga
 import { toolLine, diffCounts, elapsed, type Item, type Permission } from './model.ts';
 
 // Three levels carry the hierarchy: ink for content, ink 2 for labels and readouts, tick for structure.
-const pad = (s: string, n: number) => s.length >= n ? s : s + ' '.repeat(n - s.length);
 const fit = (s: string, n: number) => s.length <= n ? s : s.slice(0, Math.max(0, n - 1)) + '…';
 // Left text plus right-aligned readouts. Each option is tried in order, so callers list
 // what to drop first (time, then counts); the left text is cut only as a last resort.
@@ -87,7 +86,7 @@ export function ToolBlock(p: { item: Extract<Item, { kind: 'tool' }>; theme: The
   // A subagent's own steps sit two columns in, after its role.
   const sub = p.item.sub ? `  ${p.item.sub}  ` : '';
   const dot = status && !p.theme.plain ? 2 : 0, width = p.width - INDENT - dot;
-  const line = row(sub + pad(verb, 8) + target, [[counts, time, status], [counts, status], [status]], width);
+  const line = row(sub + verb.padEnd(8) + target, [[counts, time, status], [counts, status], [status]], width);
   const at = status ? line.lastIndexOf(status) : line.length;
   const body = running ? tint(p.theme, 'arc') : tint(p.theme, 'ink2');
   return h(Box, { flexDirection: 'column' },
@@ -167,7 +166,7 @@ export function StatusLine(p: { theme: Theme; width: number; online: boolean | n
 export function Suggestions(p: { theme: Theme; options: [string, string][]; width: number }) {
   const widest = Math.max(...p.options.map(([name]) => name.length));
   return h(Box, { flexDirection: 'column' }, ...p.options.slice(0, 6).map(([name, what], i) => h(Text, { key: i }, '   ',
-    h(Text, { color: tint(p.theme, i ? 'ink2' : 'ember') }, pad(name, widest)), h(Text, { color: tint(p.theme, 'ink2') }, what ? '  ' + fit(what, Math.max(1, p.width - widest - 5)) : ''))));
+    h(Text, { color: tint(p.theme, i ? 'ink2' : 'ember') }, name.padEnd(widest)), h(Text, { color: tint(p.theme, 'ink2') }, what ? '  ' + fit(what, Math.max(1, p.width - widest - 5)) : ''))));
 }
 
 export function Prompt(p: { theme: Theme; lines: string[]; hint: string; width: number; busy: boolean }) {

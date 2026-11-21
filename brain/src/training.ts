@@ -32,14 +32,15 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 // The `training` collection: per sport, the six full weeks before this one, this week so far, and the plan.
 export function trainingRecords(plan: Plan | null, acts: Activity[], now: Date): object[] {
   const pw = planWeek(plan, now);
-  // Weeks line up with the plan's start; with no plan, with Monday.
-  const anchor = pw ? planStart(plan!) + (pw.wk - 1) * 7 * DAY : localMidnight(now) - ((new Date(now).getDay() + 6) % 7) * DAY;
+  // Weeks line up with the plan's start; with no plan, with Monday. Calendar arithmetic, so DST never moves a boundary.
+  const origin = pw ? new Date(planStart(plan!)) : new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
+  const weekAt = (n: number) => new Date(origin.getFullYear(), origin.getMonth(), origin.getDate() + ((pw ? pw.wk - 1 : 0) + n) * 7).getTime();
   const at = new Date(now).toISOString();
   return (Object.keys(UNIT) as (keyof typeof UNIT)[]).filter(k => (k === 'Run' && pw) || acts.some(a => a.sport === k)).map(k => {
     const [unit, per] = UNIT[k], mine = acts.filter(a => a.sport === k);
-    const vol = (from: number) => r1(mine.filter(a => { const t = Date.parse(a.start); return t >= from && t < from + 7 * DAY; }).reduce((s, a) => s + a.distM * per, 0));
+    const vol = (from: number, to: number) => r1(mine.filter(a => { const t = Date.parse(a.start); return t >= from && t < to; }).reduce((s, a) => s + a.distM * per, 0));
     const week = k === 'Run' && pw ? plan!.weeks[pw.wk - 1] : null;
-    return { id: k.toLowerCase(), k, unit, wk: Array.from({ length: 6 }, (_, i) => vol(anchor - (6 - i) * 7 * DAY)), now: vol(anchor), plan: week?.miles ?? 0,
+    return { id: k.toLowerCase(), k, unit, wk: Array.from({ length: 6 }, (_, i) => vol(weekAt(i - 6), weekAt(i - 5))), now: vol(weekAt(0), weekAt(1)), plan: week?.miles ?? 0,
       note: k === 'Run' && pw ? `Week ${pw.wk} of ${pw.of}` : '', next: week ? `Long run ${week.long} mi this week` : '', race: plan?.race ?? '',
       createdAt: at, updatedAt: at, provenance: { kind: 'service', ref: 'Pillars/Wellness/Training/Plan.md' } };
   });

@@ -10,7 +10,7 @@ export const CALS: Cal[] = ['personal', 'training', 'school', 'social'];
 const two = (n: number) => String(n).padStart(2, '0');
 // Composite identity: the same event id can exist in two calendars.
 export const eventId = (calendarId: string, googleId: string) => 'ev-' + createHash('sha256').update(JSON.stringify([calendarId, googleId])).digest('hex').slice(0, 32);
-export const eventPath = (id: string, date: string) => `Calendar/${date.slice(0, 4)}/${date.slice(5, 7)}/${id}.md`;
+const eventPath = (id: string, date: string) => `Calendar/${date.slice(0, 4)}/${date.slice(5, 7)}/${id}.md`;
 
 // `System/Calendars.md` lists the calendars Helios syncs; no config means no calendars, never a guess.
 export function calendarsFrom(note: Note | undefined): CalendarConfig[] {

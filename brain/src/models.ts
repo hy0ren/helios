@@ -38,7 +38,7 @@ export function parseVmStat(text: string): number | null {
   const pages = (name: string) => Number(new RegExp(`^Pages ${name}:\\s+(\\d+)`, 'm').exec(text)?.[1] ?? 0);
   return size ? size * (pages('free') + pages('inactive') + pages('speculative')) : null;
 }
-export function availableMemory(): number {
+function availableMemory(): number {
   if (process.platform !== 'darwin') return freemem();
   try { return parseVmStat(execFileSync('/usr/bin/vm_stat', { encoding: 'utf8' })) ?? freemem(); } catch { return freemem(); }
 }

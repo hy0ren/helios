@@ -11,7 +11,6 @@ export const DESCRIBE: Record<string, string> = {
   '/status': 'Show this chat and its model', '/init': 'Write HELIOS.md for this project', '/copy': 'Copy the last reply', '/help': 'List every command', '/exit': 'Leave. The chat keeps running',
 };
 export const COMMANDS = Object.keys(DESCRIBE);
-export const CHOICES = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder', 'Free'];
 // Short names people actually type: /model claude, /model local, /model coder.
 const ALIASES: Record<string, string> = { auto: 'Auto', claude: 'Claude', sonnet: 'Claude', anthropic: 'Claude', codex: 'Codex', gpt: 'Codex', openai: 'Codex',
   free: 'Free', local: 'Local coder', coder: 'Local coder', 'local coder': 'Local coder', general: 'Local general', 'local general': 'Local general' };

@@ -16,7 +16,7 @@ const arr = (v: unknown) => (Array.isArray(v) ? v : []);
 
 /** The one mapping from a log event to the app's wire record (app/models.d.ts AgentRun / Notification), or null.
     `d` and `day` are relative to `now`: they go stale past midnight until the next rebuild (restart). */
-export function eventToRecord(e: HeliosEvent, now = new Date()): [string, Record<string, unknown>] | null {
+function eventToRecord(e: HeliosEvent, now = new Date()): [string, Record<string, unknown>] | null {
   if (e === null || typeof e !== 'object' || typeof e.id !== 'string' || !e.id) return null;
   const at = new Date(e.at);
   if (Number.isNaN(at.getTime())) return null;

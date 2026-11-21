@@ -111,7 +111,7 @@ export function App(p: AppProps) {
     const draft = buffer.current, current = draft.at(-1)!;
     const arg = /^\/model\s+(\S*)$/.exec(current);
     if (buffer.current.length === 1 && arg) {
-      const names = ['claude', 'codex', 'local', 'general', 'free', 'auto'].filter(n => n.startsWith(arg[1].toLowerCase()));
+      const names = ['claude', 'codex', 'local', 'coder', 'general', 'free', 'auto'].filter(n => n.startsWith(arg[1].toLowerCase()));
       if (names.length === 1) setLines([`/model ${names[0]}`]); else setHint(names.join('  '));
       return;
     }

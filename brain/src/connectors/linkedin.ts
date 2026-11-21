@@ -9,7 +9,7 @@ const MAX = 50 * 1024 * 1024;
 const bad = () => new Error('Not a LinkedIn export: no Connections.csv in the zip');
 
 // The one file we need from the export zip, read straight from the central directory (stored or deflated).
-export function connectionsCsv(zip: Buffer): string {
+function connectionsCsv(zip: Buffer): string {
   let eocd = -1;
   for (let i = zip.length - 22; i >= Math.max(0, zip.length - 65_557); i--) if (zip.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
   if (eocd < 0) throw bad();

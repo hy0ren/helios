@@ -131,7 +131,7 @@ export function createWeather(o: { secrets: Secrets; envFile?: string; listFile?
         const p = places[i], id = `${r.value.city},${r.value.country}`, was = seen.get(id);
         if (was) { was.home ||= p.home; was.here ||= p.here; was.q ??= p.q; } else seen.set(id, { ...r.value, home: p.home, here: p.here, ...(p.q ? { q: p.q } : {}) });
       });
-      if (!seen.size && !pending) throw (done[0] as PromiseRejectedResult).reason;   // nothing loaded and nothing still coming
+      if (!seen.size && !pending && done.length) throw (done[0] as PromiseRejectedResult).reason;   // nothing loaded and nothing still coming
       return { cities: [...seen.values()], list, pending };
     },
     // Replace the board's cities. New names are checked with OpenWeather first, so a typo never reaches the board.

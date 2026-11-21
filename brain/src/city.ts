@@ -4,7 +4,7 @@ import { TOOLS, WORKSPACES, workspaceProblem, type Agents, type AgentTool } from
 import type { Approvals } from './approvals.ts';
 
 // Buildings reuse a rendered style: the city art is fixed Blender work, never generated at runtime. Every model the New agent dialog offers must be here.
-export const STYLES = ['clothing', 'print', 'career', 'research', 'slab', 'spire', 'rotunda', 'ziggurat', 'twin', 'drum', 'pavilion', 'needle', 'setback', 'cube', 'workshop', 'observatory', 'oval', 'terrace', 'relay', 'heli', 'cantilever', 'campus', 'hq'] as const;
+const STYLES = ['clothing', 'print', 'career', 'research', 'slab', 'spire', 'rotunda', 'ziggurat', 'twin', 'drum', 'pavilion', 'needle', 'setback', 'cube', 'workshop', 'observatory', 'oval', 'terrace', 'relay', 'heli', 'cantilever', 'campus', 'hq'] as const;
 export interface Floor { fl: number; task: string; project?: string }
 export interface Building { id: string; name: string; style: typeof STYLES[number]; floors: Floor[] }
 export interface Link { f: string; t: string; what: string }

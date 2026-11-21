@@ -7,10 +7,10 @@ import { NeedsSignIn, type ConnectorDef } from './base.ts';
 export interface LastContact { at: string; fromMe: boolean; count90: number }
 const DEFAULT = join(homedir(), 'Library', 'Messages', 'chat.db');
 const EPOCH = Date.UTC(2001, 0, 1), DAY = 86_400_000;
-export const FULL_DISK_ACCESS = 'Needs Full Disk Access: System Settings › Privacy & Security › Full Disk Access › add node';
+const FULL_DISK_ACCESS = 'Needs Full Disk Access: System Settings › Privacy & Security › Full Disk Access › add node';
 
 // R4: phones to E.164 (default US), emails lowercased.
-export function normalizeHandle(raw: string): string {
+function normalizeHandle(raw: string): string {
   const s = raw.trim();
   if (s.includes('@')) return s.toLowerCase();
   const digits = s.replace(/\D/g, '');

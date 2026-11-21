@@ -15,11 +15,11 @@ export function weekOf(date: string): { start: string; end: string; label: strin
   const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
   // ISO week: the week containing that Monday's Thursday.
   const thursday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 3), jan1 = new Date(thursday.getFullYear(), 0, 1);
-  const week = Math.floor((thursday.getTime() - jan1.getTime()) / 864e5 / 7) + 1;
+  const week = Math.floor(Math.round((thursday.getTime() - jan1.getTime()) / 864e5) / 7) + 1;
   return { start: localDay(monday), end: localDay(sunday), label: `${thursday.getFullYear()}-W${two(week)}` };
 }
 export const dayOfYear = (date: string) => { const d = parse(date); return Math.round((d.getTime() - new Date(d.getFullYear(), 0, 1).getTime()) / 864e5) + 1; };
-export const daysInYear = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 366 : 365;
+const daysInYear = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 366 : 365;
 // Pace = actual / (target × dayOfYear / days in the year). Within 2% of the line counts as on pace (960 of 963 is not behind).
 // A limit is over once it passes the line by more than 2%.
 export function pace(actual: number | null, target: number, doy: number, days = 365, limit = false): 'on pace' | 'behind' | 'over' | 'No data yet' {

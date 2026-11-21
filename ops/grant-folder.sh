@@ -43,8 +43,8 @@ validate() {
     data=${HELIOS_DATA:-$HOME_DIR/Library/Application Support/Helios}
   else
     HOME_DIR=$(dscl . -read "/Users/$OWNER" NFSHomeDirectory | awk '{print $2}')
-    vault=$HOME_DIR/Helios
-    data=$HOME_DIR/Library/Application Support/Helios
+    vault="$HOME_DIR/Helios"
+    data="$HOME_DIR/Library/Application Support/Helios"
   fi
   [[ -n $HOME_DIR && -d $HOME_DIR ]] || die "no home folder for $OWNER"
   HOME_DIR=$(realpath "$HOME_DIR")

@@ -218,8 +218,9 @@
     /* $1,284.17 with the cents in --ink-2. opts: cents (default true), sign (prefix + for positives) */
     money(n, opts) {
       const o = opts || {};
-      const neg = n < 0, abs = Math.abs(Number(n) || 0);
+      const abs = Math.abs(Number(n) || 0);
       const s = abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const neg = n < 0 && s !== '0.00';
       const [whole, cents] = s.split('.');
       return `<span class="num">${neg ? '−' : (o.sign ? '+' : '')}$${whole}${o.cents === false ? '' : `<span class="cents">.${cents}</span>`}</span>`;
     },

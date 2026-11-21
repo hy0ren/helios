@@ -1,5 +1,6 @@
 import type { Note, Vault } from './vault.ts';
 import type { Index } from './index-db.ts';
+import { DAY } from './dates.ts';
 
 // Wire records for the Plaid-backed finance notes (Pillars/Financial/...).
 const meta = (n: Note) => ({ createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: 'service', ref: n.path } });
@@ -18,7 +19,6 @@ export const cardRecord = generic;
 export const basisSource = (n: Note): 'plaid' | 'you' => Array.isArray((n.fm as any).basisOverride) ? 'you' : 'plaid';
 
 export interface Tx { id: string; date: string; merchant: string; amount: number; account?: string; category?: string }
-const DAY = 864e5;
 const at = (d: string) => Date.parse(`${d}T12:00:00`);
 const cents = (n: number) => Math.round(n * 100) / 100;
 

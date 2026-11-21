@@ -83,6 +83,7 @@ import { createProject, patchProject, projectRecords, seedProjects, trashProject
 import { createEtsy } from './connectors/etsy.ts';
 import { createYoutube } from './connectors/youtube.ts';
 import { createGithub } from './connectors/github.ts';
+import { createGithubPullReview } from './harness/pull-review.ts';
 import { importLinkedIn } from './connectors/linkedin.ts';
 import { localDay } from './dates.ts';
 
@@ -155,6 +156,7 @@ const propose = async (task: string, cwd: string) => {
   return proposeTeam(task, { cwd, sensitivity, internet: await realProbe().catch(() => false), caps: { capped: t => caps.capped(t as never) } }, usable, runs);
 };
 const harness = await createHarness({ vault, index, log, dataDir: config.dataDir, runTool, backendFactory, teams, propose, grants, subs: task.subs,
+  githubPull: connectorsEnabled ? createGithubPullReview({ token: () => secrets.get('github') }) : undefined,
   rememberPermission: (call, c) => permissions.remember({ name: call.name, input: call.input }, { cwd: c.cwd, dirs: c.dirs, mode: c.mode }),
   canonicalizeDirs: async (cwd, dirs) => (await roots({ cwd, dirs, protectedPaths })).filter(d => d !== cwd) });
 const scheduler = new Scheduler(log);

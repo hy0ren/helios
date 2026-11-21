@@ -48,7 +48,8 @@ try {
   ]) assert.equal((await run('/usr/libexec/PlistBuddy', ['-c', 'Print :' + key, info])).stdout.trim(), expected);
   const manifest = JSON.parse(await readFile(join(resources, 'app/package.json'), 'utf8'));
   assert.equal(manifest.heliosBuild, true); assert.equal(manifest.main, 'desktop/main.mjs');
-  for (const path of ['app/brand/helios-app-icon.png', 'app/brand/helios.icns', 'app/brand/helios-tray.png', 'app/shell/20-orb.js', 'app/shell/06-themes.css', 'desktop/menu.mjs', 'desktop/restart.mjs', 'desktop/preload.cjs', 'desktop/approve.mjs', 'desktop/companion/index.html', 'desktop/companion/audio.js']) {
+  for (const path of ['app/brand/helios-app-icon.png', 'app/brand/helios.icns', 'app/brand/helios-tray.png', 'app/shell/20-orb.js', 'app/shell/06-themes.css', 'desktop/menu.mjs', 'desktop/restart.mjs', 'desktop/preload.cjs', 'desktop/approve.mjs', 'desktop/companion/index.html', 'desktop/companion/audio.js',
+    'desktop/project-terminal.mjs', ...['actions.js', 'actions.mjs', 'history.mjs', 'index.html', 'pane.js', 'preload.cjs', 'pty.py', 'screen.mjs', 'style.css', 'ui.js'].map(name => 'desktop/terminal/' + name)]) {
     assert.deepEqual(await readFile(join(resources, 'app', path)), await readFile(join(repo, path)), path + ' is self-contained');
   }
   assert.deepEqual(await readFile(join(resources, 'helios.icns')), await readFile(join(repo, 'app/brand/helios.icns')));

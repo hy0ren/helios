@@ -1,0 +1,209 @@
+(() => {
+  'use strict';
+  const terminal = window.heliosTerminal, get = id => document.getElementById(id);
+  const tabs = get('tabs'), tabNew = get('tab-new'), tabClose = get('tab-close'), preferences = new Map();
+  const splitRight = get('split-right'), splitDown = get('split-down'), unsplit = get('unsplit');
+  const attach = get('attach-output');
+  const keepHistory = get('keep-history'), historyError = get('history-error');
+  const start = get('start'), interrupt = get('interrupt'), stop = get('stop'), mode = get('view-mode'), error = get('error');
+  const layout = get('tab-content'), primary = get('primary-pane'), secondary = primary.cloneNode(true);
+  const divider = get('split-divider'), ratios = {right:50,down:50};
+  secondary.id = 'secondary-pane';
+  secondary.hidden = true;
+  for (const field of secondary.querySelectorAll('[id]')) field.id += '-secondary';
+  secondary.querySelector('label').htmlFor = 'line-secondary';
+  layout.append(secondary);
+  const panes = [primary,secondary].map(element => window.createTerminalPane(element,preferences,select,reportError));
+  const updateActions = window.createProjectActions(get, terminal.control, tab => get('tab-'+tab)?.focus());
+  let current, attaching=false;
+  const focused = () => panes.find(pane=>pane.tab()===current?.tab);
+  function setRatio(direction, value) {
+    const first=Math.max(25,Math.min(75,Math.round(value)));
+    ratios[direction]=first;
+    layout.style.setProperty('--first-pane',first+'fr');
+    layout.style.setProperty('--second-pane',(100-first)+'fr');
+    divider.setAttribute('aria-valuenow',String(first));
+  }
+  function reportError(message) {
+    error.textContent=message ?? '';
+    error.hidden=!message;
+  }
+  const readSelection=()=>panes.map(pane=>pane.selection()).find(Boolean);
+  const updateSelection=()=>{attach.disabled=attaching||!readSelection();};
+  function renderTabs(state) {
+    const ids=new Set(state.tabs.map(tab=>tab.id));
+    for(const id of preferences.keys())if(!ids.has(id))preferences.delete(id);
+    for(const button of [...tabs.children])if(!ids.has(button.dataset.id))button.remove();
+    for(const tab of state.tabs){
+      let button=get('tab-'+tab.id);
+      if(!button){
+        button=document.createElement('button');
+        button.type='button';
+        button.id='tab-'+tab.id;
+        button.dataset.id=tab.id;
+        button.textContent=tab.name;
+        button.setAttribute('role','tab');
+        button.setAttribute('aria-controls','tab-content');
+        button.onclick=()=>control('tab-select',tab.id);
+        tabs.append(button);
+      }
+      button.title=tab.status;
+      button.dataset.running=String(tab.status==='Shell running');
+      button.setAttribute('aria-selected',String(state.tab===tab.id));
+      button.tabIndex=state.tab===tab.id?0:-1;
+    }
+    layout.setAttribute('aria-labelledby','tab-'+state.tab);
+    tabNew.disabled=!state.canAdd;
+    tabClose.disabled=state.tabs.length<2;
+    splitRight.disabled=state.split?.direction==='right';
+    splitDown.disabled=state.split?.direction==='down';
+    unsplit.hidden=!state.split;
+  }
+  function syncMode() {
+    const interactive=!!focused()?.isInteractive();
+    mode.setAttribute('aria-pressed',String(interactive));
+    mode.textContent=interactive?'Line view':'Interactive view';
+  }
+  function render(state) {
+    if(!state)return;
+    const switched=state.tab!==current?.tab;
+    const direction=state.split?.direction;
+    const layoutChanged=direction!==current?.split?.direction;
+    const layoutActionFocused=[splitRight,splitDown,unsplit].includes(document.activeElement);
+    const tabActionFocused=document.activeElement===tabNew||document.activeElement===tabClose;
+    const shown=state.split?.panes ?? [state];
+    panes.forEach((pane,index)=>{if(pane.tab()!==shown[index]?.tab)pane.remember();});
+    current=state;
+    if(direction)layout.dataset.split=direction;
+    else delete layout.dataset.split;
+    secondary.hidden=!state.split;
+    divider.hidden=!state.split;
+    if(direction&&layoutChanged){
+      divider.setAttribute('aria-orientation',direction==='right'?'vertical':'horizontal');
+      setRatio(direction,ratios[direction]);
+    }
+    for(const title of layout.querySelectorAll('.pane-title'))title.hidden=!state.split;
+    panes.forEach((pane,index)=>{
+      const value=shown[index];
+      pane.render(value&&{...value, handle:state.handle, focused:state.tab===value.tab, split:!!state.split,
+        name:state.tabs.find(tab=>tab.id===value.tab)?.name});
+    });
+    renderTabs(state);
+    updateActions(state);
+    if(switched){
+      reportError();
+      if(tabActionFocused)get('tab-'+state.tab)?.focus();
+    }
+    get('path').textContent=state.path;
+    get('status').textContent=state.status;
+    keepHistory.disabled=false;
+    keepHistory.setAttribute('aria-pressed',String(state.keepHistory));
+    historyError.textContent=state.historyError ?? '';
+    historyError.hidden=!state.historyError;
+    const running=state.status==='Shell running';
+    start.disabled=running||state.status==='Stopping shell…'||state.status==='Starting shell…';
+    interrupt.disabled=stop.disabled=!running;
+    syncMode();
+    updateSelection();
+    if(layoutChanged&&layoutActionFocused){
+      if(running)focused()?.focusInput();
+      else if(!start.disabled)start.focus();
+    }
+  }
+  async function control(action,value) {
+    const binding=current;
+    if(!binding)return false;
+    try{
+      const result=await terminal.control(action,value,binding.tab,binding.handle);
+      if(!result.ok)throw Error(result.error);
+      if(current?.tab===binding.tab&&current.handle===binding.handle){
+        reportError();
+        if(action==='start')focused()?.focusInput();
+      }
+      return true;
+    }catch(e){
+      if(current?.tab===binding.tab&&current.handle===binding.handle)reportError(e.message);
+      return false;
+    }
+  }
+  async function select(id) {
+    if(await control('tab-select',id) && current?.tab===id)focused()?.focusInput();
+  }
+  terminal.onOutput(render);
+  terminal.state().then(state=>{if(!current)render(state);}).catch(()=>{});
+  start.onclick=()=>control('start');
+  interrupt.onclick=()=>control('interrupt');
+  stop.onclick=()=>control('stop');
+  keepHistory.onclick=()=>control('keep-history',!current?.keepHistory);
+  mode.onclick=()=>{focused()?.toggle();syncMode();updateSelection();};
+  tabNew.onclick=()=>control('tab-new');
+  tabClose.onclick=()=>control('tab-close');
+  splitRight.onclick=()=>control('split','right');
+  splitDown.onclick=()=>control('split','down');
+  unsplit.onclick=()=>control('unsplit');
+  document.addEventListener('selectionchange',()=>{
+    if(!readSelection())for(const pane of panes)pane.refreshSelection();
+    updateSelection();
+  });
+  attach.addEventListener('mousedown',event=>event.preventDefault());
+  attach.onclick=async()=>{
+    const selection=readSelection();
+    if(!selection||attaching)return;
+    attaching=true;
+    updateSelection();
+    try {
+      const {tab,handle,generation,text}=selection;
+      const result=await terminal.control('attach',{generation,text},tab,handle);
+      if(!result.ok)throw Error(result.error);
+      window.getSelection().removeAllRanges();
+      reportError();
+    } catch(error) { reportError(error.message); }
+    finally { attaching=false;updateSelection(); }
+  };
+  divider.addEventListener('pointerdown',event=>{
+    if(event.button!==0)return;
+    divider.setPointerCapture(event.pointerId);
+  });
+  divider.addEventListener('pointermove',event=>{
+    const direction=current?.split?.direction;
+    if(!direction||!divider.hasPointerCapture(event.pointerId))return;
+    const rect=layout.getBoundingClientRect(), horizontal=direction==='right';
+    const size=horizontal?rect.width:rect.height, offset=horizontal?event.clientX-rect.left:event.clientY-rect.top;
+    if(size>8)setRatio(direction,100*(offset-4)/(size-8));
+  });
+  divider.addEventListener('keydown',event=>{
+    const direction=current?.split?.direction;
+    if(!direction)return;
+    const [before,after]=direction==='right'?['ArrowLeft','ArrowRight']:['ArrowUp','ArrowDown'];
+    let value;
+    if(event.key===before)value=ratios[direction]-5;
+    else if(event.key===after)value=ratios[direction]+5;
+    else if(event.key==='Home')value=25;
+    else if(event.key==='End')value=75;
+    else return;
+    event.preventDefault();
+    setRatio(direction,value);
+  });
+  tabs.addEventListener('keydown',async event=>{
+    const items=current?.tabs;
+    if(!items||!event.target.matches('[role="tab"]'))return;
+    const index=items.findIndex(tab=>tab.id===event.target.dataset.id);
+    let next;
+    if(event.key==='ArrowLeft')next=(index-1+items.length)%items.length;
+    else if(event.key==='ArrowRight')next=(index+1)%items.length;
+    else if(event.key==='Home')next=0;
+    else if(event.key==='End')next=items.length-1;
+    else return;
+    event.preventDefault();
+    const {id}=items[next];
+    if(await control('tab-select',id))get('tab-'+id)?.focus();
+  });
+  document.addEventListener('keydown',event=>{
+    if(get('actions').open)return;
+    if(event.target.closest?.('.terminal-pane[data-focused="false"]'))return;
+    if(event.key==='Escape'){event.preventDefault();control('hide');}
+    if(event.ctrlKey&&!event.metaKey&&event.key.toLowerCase()==='c'&&!window.getSelection()?.toString()&&!focused()?.hasLineSelection()){
+      event.preventDefault();control('interrupt');
+    }
+  });
+})();

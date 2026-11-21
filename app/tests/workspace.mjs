@@ -16,6 +16,7 @@ import { createPolicy } from '../../brain/src/policy.ts';
 import { startServer } from '../../brain/src/server.ts';
 import { createChatService } from '../../brain/src/chat.ts';
 import { createHarness } from '../../brain/src/harness/session.ts';
+import { createGithubPullReview } from '../../brain/src/harness/pull-review.ts';
 import { createDispatcher } from '../../brain/src/harness/dispatch.ts';
 import { createTaskTool } from '../../brain/src/harness/tools/task.ts';
 import { createSessionTools } from '../../brain/src/harness/tools/sessions.ts';
@@ -86,6 +87,8 @@ const backend = config => ({
     }
     if (text === 'plain') { await wait(300); yield { t: 'text', v: 'Plain <img src=x onerror=alert(1)> reply' }; }
     if (text === 'Follow-up while editing') yield { t: 'text', v: 'Follow-up answer' };
+    if (text.startsWith('review-link ')) yield { t: 'text', v: `[Inspect commit](${text.slice('review-link '.length)})` };
+    if (text.startsWith('pull-link ')) yield { t: 'text', v: `[Inspect pull request](${text.slice('pull-link '.length)})` };
     if (text === 'markdown') for (const v of pieces(MD + '\n\n' + EVIL, 23)) { await wait(10); yield { t: 'text', v }; }
     if (text === 'edit') {
       const input = { path: '<img src=x onerror=alert(2)>.txt' };
@@ -123,7 +126,38 @@ const runTool = createDispatcher({ tools, permissions: { check: async (tool, inp
 const subs = { roles: id => lost.has(id) ? [] : task.subs.roles(id), tell: (id, ...a) => lost.has(id) ? undefined : task.subs.tell(id, ...a), followUp: (...a) => task.subs.followUp(...a),
   saved: id => task.subs.saved(id), restore: (...a) => task.subs.restore(...a) };
 const dataDir = join(dir, 'data'); await mkdir(dataDir, { mode: 0o700 });
-const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants });
+let prHead, prBase, reviseOnSecondPage;
+const pullRequests = [];
+const githubPull = createGithubPullReview({ token:async () => 'fixture-github-token', fetch: async (url, init) => {
+  const page = new URL(String(url));
+  pullRequests.push(page.pathname);
+  const repo = '/repos/fixture/sample', pull = repo + '/pulls/42';
+  assert.equal(page.origin,'https://api.github.com');
+  assert.equal(init.redirect,'error');
+  assert.equal(new Headers(init.headers).get('authorization'),'Bearer fixture-github-token');
+  if (page.pathname === pull) return Response.json({
+    number:42, title:'Improve the editor', body:'A **fixture summary**', user:{login:'developer'}, state:'open',
+    base:{ref:'main',sha:prBase,repo:{full_name:'fixture/sample'}}, head:{ref:'feature',sha:prHead},
+    changed_files:21, additions:3, deletions:2
+  });
+  if (page.pathname === pull + '/files') {
+    if (page.searchParams.get('page') === '2') {
+      if (reviseOnSecondPage) { prHead = reviseOnSecondPage; reviseOnSecondPage = undefined; }
+      return Response.json([{filename:'second.txt',status:'added',patch:'@@ -0,0 +1 @@\n+next page patch',additions:1}]);
+    }
+    return Response.json([{filename:'readme.txt',status:'modified',patch:'@@ -1 +1 @@\n-old line\n+fresh patch',additions:1,deletions:1},
+      {filename:'public.txt',previous_filename:'.env',status:'renamed',patch:'PROTECTED_SENTINEL'}]);
+  }
+  if (page.pathname === pull + '/commits') return Response.json([{sha:prBase,commit:{message:'Local fixture commit'}}]);
+  if (page.pathname === pull + '/reviews') return Response.json([{user:{login:'reviewer'},state:'APPROVED',body:'Looks good'}]);
+  if (page.pathname === pull + '/comments') return Response.json([{user:{login:'reviewer'},path:'readme.txt',line:3,body:'Inline feedback'},
+    {user:{login:'reviewer'},path:'.env',line:1,body:'PROTECTED_INLINE'}]);
+  if (page.pathname === repo + '/issues/42/comments') return Response.json([{user:{login:'developer'},body:'Discussion'}]);
+  if (page.pathname === repo + '/commits/' + prHead + '/check-runs') return Response.json({total_count:1,check_runs:[{name:'Unit tests',status:'completed',conclusion:'success'}]});
+  if (page.pathname === repo + '/commits/' + prHead + '/status') return Response.json({total_count:1,statuses:[{context:'External CI',state:'failure'}]});
+  return new Response(null,{status:404});
+} });
+const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants, githubPull });
 let harness = await start();
 const live = new Proxy({}, { get: (_, k) => harness[k] });
 const restart = async () => {
@@ -483,6 +517,18 @@ try {
   assert.equal(await changed.locator('.ws-patch-add', { hasText: '<script>bad()</script>' }).count(), 1);
   assert.equal(await changed.locator('img, script').count(), 0);
   assert.equal(await changed.locator('.ws-patch-remove').count(), 2);
+  await page.evaluate(() => { navigator.clipboard.writeText = text => { window.copiedPatch = text; return Promise.resolve(); }; });
+  await changed.getByRole('button', { name:'Copy patch', exact:true }).first().click();
+  assert.equal(await page.evaluate(() => window.copiedPatch), await changed.locator('pre').first().textContent());
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('Clipboard unavailable')); });
+  await changed.getByRole('button', { name:'Copy patch', exact:true }).last().click();
+  assert.equal(await page.evaluate(() => window.getSelection().toString()), await changed.locator('pre').last().textContent());
+  await changed.getByRole('button', { name: 'Ask Helios about this change' }).first().click();
+  const recordedDraft = proj.getByRole('textbox', { name: 'Message', exact: true });
+  assert.match(await recordedDraft.inputValue(), /Recorded turn change/);
+  assert.match(await recordedDraft.inputValue(), /<img src=x onerror=alert\(2\)>\.txt/);
+  assert.match(await recordedDraft.inputValue(), /^> @@ /m);
+  await recordedDraft.fill('');
   await review.getByText('notes/new.txt', { exact: true }).click();
   await review.getByText('No patch recorded', { exact: true }).waitFor();
   assert.equal(await review.getByText('failed.txt', { exact: true }).count(), 0);
@@ -534,8 +580,35 @@ try {
   assert.ok(await editTurn.locator('.entry.me').evaluate(e => document.activeElement === e));
   await idle();
 
+  // Find is scoped to conversation text, including phrases split across Markdown nodes.
+  await recall.press('Control+f');
+  const find = proj.getByRole('searchbox', { name:'Find in project chat' });
+  const findStatus = proj.getByRole('search', { name:'Find in project chat' }).getByRole('status');
+  await find.waitFor();
+  await find.fill('HERE IS the short VERSION');
+  await findStatus.getByText('1 of 1', {exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(() => Array.from(CSS.highlights.get('helios-thread-find'), range => range.toString())),
+    ['Here is the short version']);
+  await find.fill('Wrote 2 lines');
+  await findStatus.getByText('No matches', {exact:true}).waitFor();
+  await find.fill('follow-up');
+  await findStatus.getByText('1 of 4', {exact:true}).waitFor();
+  assert.match(await proj.locator('.ws-find-current').textContent(), /Cancel this follow-up/);
+  await find.press('Shift+Enter');
+  await findStatus.getByText('4 of 4', {exact:true}).waitFor();
+  assert.match(await proj.locator('.ws-find-current').textContent(), /Follow-up answer/);
+  await find.press('Enter');
+  await findStatus.getByText('1 of 4', {exact:true}).waitFor();
+  await find.press('Escape');
+  await find.waitFor({ state:'hidden' });
+  assert.equal(await proj.locator('.ws-find-current').count(),0);
+  assert.equal(await recall.evaluate(el=>document.activeElement===el),true);
+
   // team: the Builder's steps fold into one row; Open shows them in its own window, where Daniel can talk to it.
   hold = gate();
+  await recall.press('Meta+f');
+  await find.fill('Team finished');
+  await findStatus.getByText('No matches', {exact:true}).waitFor();
   await send('team');
   const sub = proj.locator('.ws-sub');
   await sub.getByRole('button', { name: /Open/ }).click();
@@ -551,6 +624,10 @@ try {
   assert.equal(await queued.evaluate(n => getComputedStyle(n, '::before').content), '"You"');
   hold.open(); hold = null;
   await proj.locator('[data-ws-reply]', { hasText: 'The team finished.' }).waitFor();
+  await findStatus.getByText('1 of 1', {exact:true}).waitFor();
+  await find.fill('Read plan.md');
+  await findStatus.getByText('No matches', {exact:true}).waitFor();
+  await proj.getByRole('button',{name:'Close find',exact:true}).click();
   await watch.locator('[data-ws-reply]', { hasText: 'Heard: shorter please' }).waitFor();
   assert.equal(await watch.locator('.ws-queued').count(), 0, 'delivered');
   assert.equal(await queued.count(), 1, 'shown once');
@@ -629,6 +706,11 @@ try {
   await proj.locator('[data-ws-reply]', { hasText: 'The team finished.' }).waitFor();
   await mdP.locator('.md p', { hasText: '![pic](https://example.com/p.png)' }).waitFor();
   expectMarkdown(await rendered(mdP));   /* replayed history renders too */
+  await proj.locator('[data-ws="menu"]').click();
+  await page.getByRole('menuitem',{name:'Find in chat',exact:true}).click();
+  await find.fill('Edited the file.');
+  await findStatus.getByText('1 of 1', {exact:true}).waitFor();
+  await proj.getByRole('button',{name:'Close find',exact:true}).click();
   await review.getByText('Review changes (2 files)', { exact: true }).waitFor();
   assert.equal(await review.locator('details.ws-diff').count(), 2);
   assert.equal(await followTurn.getByText('Follow-up answer', { exact: true }).count(), 1);
@@ -980,6 +1062,14 @@ try {
   assert.equal(await fork.getByText('Follow-up answer', { exact: true }).count(), 0);
   const original = page.locator('.ws-win', { has: page.getByText('Follow-up answer', { exact: true }) });
   assert.equal(await original.locator('textarea').inputValue(), 'Keep this source draft');
+  await fork.getByRole('button', { name: 'Close window' }).click();
+  await fork.waitFor({ state: 'detached' });
+  await original.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Continue in new session' }).click();
+  await fork.getByText('Follow-up answer', { exact: true }).waitFor();
+  const continued = await page.evaluate(() => Helios.current.page);
+  assert.equal(harness.get(continued).forkedFrom.id, P);
+  assert.equal(await fork.locator('textarea').inputValue(), '');
 
   // Git review reads the linked checkout and compares against the shared branch history.
   await closeAll();
@@ -989,15 +1079,52 @@ try {
     env: { PATH: '/usr/bin:/bin', HOME: dir, GIT_CONFIG_NOSYSTEM: '1' }
   }).status, 0);
   git(repo, 'init', '-q', '-b', 'review-primary');
-  const history = await writeGitHistory(repo, 'workspace-review');
+  git(repo, 'remote', 'add', 'origin', 'git@github.com:fixture/sample.git');
+  const originalLines = Array.from({ length: 25 }, (_, i) => `old line ${i + 1}`);
+  const history = await writeGitHistory(repo, 'workspace-review', { 'many-lines.txt': originalLines.join('\n') + '\n' });
+  prHead = history.head;
+  prBase = history.base;
   await writeGitWorktree(repo, checkout, 'workspace-review');
   await writeFile(join(checkout, 'readme.txt'), 'staged version\n');
   git(checkout, 'add', '--', 'readme.txt');
   await writeFile(join(checkout, 'readme.txt'), 'working version\n');
   await writeFile(join(checkout, '.env'), 'private value\n');
+  await writeFile(join(checkout, 'many-lines.txt'), originalLines.join('\n') + '\n');
+  git(checkout, 'add', '--', 'many-lines.txt');
+  const editedLines = [...originalLines];
+  editedLines[0] = 'first change';
+  editedLines[24] = 'second change';
+  await writeFile(join(checkout, 'many-lines.txt'), editedLines.join('\n') + '\n');
   const { id: gitId } = await page.evaluate(cwd => Helios.call('POST', '/api/harness/sessions', { cwd, backend: 'Local coder', mode: 'default' }), checkout);
   assert.equal((await fetch(`${server.url}/api/harness/sessions/${gitId}/git`)).status, 401);
   await page.evaluate(id => Helios.workspace.open({ kind: 'project', id }, 'focus'), gitId);
+  const fileRoot = join(checkout,'preview-fixture');
+  await mkdir(fileRoot);
+  await writeFile(join(fileRoot,'hello & world.txt'),'<script>preview only</script>\n世界\n');
+  await writeFile(join(fileRoot,'asset.bin'),Buffer.from([0,255,1]));
+  const filesEndpoint = server.url+'/api/harness/sessions/'+gitId+'/files';
+  assert.equal((await fetch(filesEndpoint+'?kind=directory')).status,401);
+  await proj.locator('[data-ws="menu"]').click();
+  await page.getByRole('menuitem',{name:'Project files',exact:true}).click();
+  const browserFiles=page.getByRole('dialog',{name:'Project files',exact:true});
+  await browserFiles.getByRole('button',{name:'Open folder preview-fixture',exact:true}).waitFor();
+  assert.equal(await browserFiles.getByRole('button',{name:'.env',exact:true}).count(),0);
+  assert.equal(await browserFiles.getByRole('button',{name:'.git',exact:true}).count(),0);
+  await browserFiles.getByRole('button',{name:'Open folder preview-fixture',exact:true}).click();
+  await browserFiles.getByRole('button',{name:'hello & world.txt',exact:true}).click();
+  const filePreview=browserFiles.getByRole('region',{name:'File preview'});
+  await filePreview.locator('pre').waitFor();
+  assert.equal(await filePreview.locator('pre').textContent(),'<script>preview only</script>\n世界\n');
+  assert.equal(await filePreview.locator('script').count(),0);
+  await browserFiles.getByRole('button',{name:'asset.bin',exact:true}).click();
+  await filePreview.getByText('Preview unavailable for binary files',{exact:true}).waitFor();
+  await browserFiles.getByRole('navigation',{name:'Project folders'}).getByRole('button',{name:'Project',exact:true}).click();
+  await browserFiles.getByRole('button',{name:'readme.txt',exact:true}).click();
+  await filePreview.locator('pre').waitFor();
+  assert.equal(await filePreview.locator('pre').textContent(),'working version\n');
+  await browserFiles.getByRole('button',{name:'Close',exact:true}).click();
+  await browserFiles.waitFor({state:'detached'});
+  await rm(fileRoot,{recursive:true,force:true});
   await proj.getByRole('button', { name: 'Git changes' }).click();
   const gitDialog = page.getByRole('dialog', { name: 'Git changes' });
   await gitDialog.getByRole('status').filter({ hasText: /^workspace-review$/ }).waitFor();
@@ -1005,6 +1132,49 @@ try {
   await gitDialog.getByText('readme.txt', { exact: true }).click();
   await gitDialog.getByText('+staged version', { exact: true }).waitFor();
   await gitDialog.getByText('+working version', { exact: true }).waitFor();
+  const stagedPatch = gitDialog.locator('.ws-git-patch').filter({ has:page.getByRole('heading', { name:'Staged', exact:true }) });
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    stagedPatch.getByRole('button', { name:'Download patch', exact:true }).click(),
+  ]);
+  assert.equal(download.suggestedFilename(), 'readme.txt-staged.patch');
+  assert.equal(await readFile(await download.path(), 'utf8'), await stagedPatch.locator('pre').textContent());
+  const diffSearch = gitDialog.getByRole('searchbox', { name:'Find in diff' });
+  const diffStatus = gitDialog.getByRole('search',{name:'Find in diff'}).getByRole('status');
+  const closedPatch = gitDialog.locator('details.ws-diff').filter({ has:page.getByText('many-lines.txt',{exact:true}) });
+  assert.equal(await closedPatch.evaluate(node=>node.open),false);
+  await gitDialog.getByRole('button',{name:'Find in diff',exact:true}).press('Control+f');
+  await diffSearch.fill('CHANGE');
+  await diffStatus.getByText(/^1 of 2/).waitFor();
+  await diffSearch.press('Enter');
+  await diffStatus.getByText(/^2 of 2/).waitFor();
+  await page.waitForFunction(() => Array.from(CSS.highlights.get('helios-thread-find')).some(range=>{
+    const line = range.startContainer.parentElement;
+    if (range.toString()!=='change' || !line.textContent.includes('second change')) return false;
+    const hit = range.getBoundingClientRect(), pre = line.closest('pre').getBoundingClientRect();
+    return hit.top >= pre.top && hit.bottom <= pre.bottom;
+  }));
+  assert.equal(await closedPatch.evaluate(node=>node.open),true);
+  await diffSearch.press('Escape');
+  await diffSearch.waitFor({state:'hidden'});
+  assert.equal(await gitDialog.isVisible(),true);
+  await gitDialog.getByRole('button', { name: 'Close', exact: true }).click();
+  const gitDraft = proj.getByRole('textbox', { name: 'Message', exact: true });
+  await gitDraft.fill('My existing draft');
+  await proj.getByRole('button', { name: 'Git changes' }).click();
+  await gitDialog.getByText('many-lines.txt', { exact: true }).click();
+  const secondHunk = gitDialog.getByRole('combobox', { name: 'Diff hunk' });
+  await secondHunk.selectOption({ index: 1 });
+  await gitDialog.getByRole('button', { name: 'Ask Helios about this change' }).click();
+  await page.locator('dialog', { has: page.getByRole('heading', { name: 'Git changes', exact: true, includeHidden: true }) }).waitFor({ state: 'detached' });
+  assert.match(await gitDraft.inputValue(), /^My existing draft\n\n/);
+  assert.match(await gitDraft.inputValue(), /Working tree.*many-lines\.txt/);
+  assert.match(await gitDraft.inputValue(), /^> \+second change$/m);
+  assert.doesNotMatch(await gitDraft.inputValue(), /first change/);
+  assert.equal(await gitDraft.evaluate(node => document.activeElement === node), true);
+  assert.deepEqual(harness.events(gitId), []);
+  await gitDraft.fill('');
+  await proj.getByRole('button', { name: 'Git changes' }).click();
   await writeFile(join(checkout, 'fresh.txt'), 'new file\n');
   await gitDialog.getByRole('button', { name: 'Refresh' }).click();
   await gitDialog.getByText('fresh.txt', { exact: true }).click();
@@ -1012,6 +1182,12 @@ try {
   const reviewSource = gitDialog.getByLabel('Review source');
   await reviewSource.selectOption('refs/remotes/origin/main');
   await gitDialog.getByText('Changes since the merge base with origin/main', { exact: true }).waitFor();
+  const fullPatch = gitDialog.getByRole('button', { name: 'Download full patch' });
+  const [comparisonDownload] = await Promise.all([page.waitForEvent('download'), fullPatch.click()]);
+  assert.equal(comparisonDownload.suggestedFilename(), 'comparison.patch');
+  const comparisonPatch = await readFile(await comparisonDownload.path(), 'utf8');
+  assert.match(comparisonPatch, /^\+branch-only version$/m);
+  assert.doesNotMatch(comparisonPatch, /^\+(?:new file|working version)$/m);
   await gitDialog.getByText('readme.txt', { exact: true }).click();
   await gitDialog.getByText('+branch-only version', { exact: true }).waitFor();
   assert.equal(await gitDialog.getByText('fresh.txt', { exact: true }).count(), 0);
@@ -1021,6 +1197,9 @@ try {
   await gitDialog.getByRole('status').filter({ hasText: 'Changes in commit ' + history.head.slice(0, 12) }).waitFor();
   await commit.selectOption(history.ancestor);
   await gitDialog.getByRole('status').filter({ hasText: 'Changes in commit ' + history.ancestor.slice(0, 12) }).waitFor();
+  const [commitDownload] = await Promise.all([page.waitForEvent('download'), fullPatch.click()]);
+  assert.equal(commitDownload.suggestedFilename(), history.ancestor.slice(0, 12) + '.patch');
+  assert.match(await readFile(await commitDownload.path(), 'utf8'), /^\+shared version$/m);
   await gitDialog.getByText('readme.txt', { exact: true }).click();
   await gitDialog.getByText('+shared version', { exact: true }).waitFor();
   await gitDialog.getByLabel('Commit range').selectOption('refs/remotes/origin/main');
@@ -1158,6 +1337,206 @@ try {
   await sessionRow.getByText('Release <review>', { exact: true }).waitFor();
   assert.equal(await page.locator('.ws-win.focus .ws-title').textContent(), 'Release <review>');
   assert.equal(harness.get(gitId).title, 'Release <review>');
+  await page.locator('dialog', { has: page.locator('h2', { hasText: /^Rename session$/ }) }).waitFor({ state: 'detached' });
+  const carried = 'Continue reviewing the checkout';
+  const { turnId: carryTurn } = await harness.send(gitId, carried);
+  await page.locator('.ws-win.focus').getByRole('button', { name:'Fork here', exact:true }).waitFor();
+  await sessionMenu.click();
+  await page.getByRole('menuitem', { name:'Continue in new worktree', exact:true }).click();
+  const handoff = page.getByRole('dialog', { name:'Continue in new worktree' });
+  await handoff.locator('[name="name"]').fill('handoff-checkout');
+  await handoff.locator('[name="branch"]').fill('helios/handoff');
+  await handoff.getByRole('checkbox', { name:'Copy staged and unstaged edits and new files' }).check();
+  const carriedWorktree = page.waitForResponse(r => new URL(r.url()).pathname === '/api/harness/sessions/' + gitId + '/fork' && r.request().method() === 'POST');
+  await handoff.getByRole('button', { name:'Continue', exact:true }).click();
+  const handoffResponse = await carriedWorktree;
+  assert.ok(handoffResponse.ok(), await handoffResponse.text());
+  const handedOff = page.locator('.ws-win.focus', { has: page.locator('.ws-title', { hasText: /^Fork of Release/ }) });
+  await handedOff.locator('.entry.me').getByText(carried, { exact:true }).waitFor();
+  const handoffId = await page.evaluate(() => Helios.workspace.windows().find(w => w.focused).leaf.id);
+  assert.deepEqual(harness.get(handoffId).forkedFrom, { id:gitId, turnId:carryTurn });
+  assert.equal(harness.get(handoffId).cwd, join(await realpath(dir), 'handoff-checkout'));
+  assert.equal((await harness.gitChanges(handoffId)).branch, 'helios/handoff');
+  const handoffPath = harness.get(handoffId).cwd;
+  assert.equal(await readFile(join(handoffPath, 'readme.txt'), 'utf8'), 'working version\n');
+  assert.deepEqual((await harness.gitChanges(handoffId)).files.find(file => file.path === 'readme.txt'), { path:'readme.txt', staged:'M', working:'M' });
+  assert.equal(await readFile(join(handoffPath, 'fresh.txt'), 'utf8'), 'new file\n');
+  assert.deepEqual((await harness.gitChanges(handoffId)).files.find(file => file.path === 'fresh.txt'), { path:'fresh.txt', staged:'?', working:'?' });
+  assert.equal(await readFile(join(checkout, 'readme.txt'), 'utf8'), 'working version\n');
+
+  await closeAll();
+  await page.evaluate(id => Helios.workspace.open({ kind:'project', id }, 'focus'), gitId);
+  assert.equal((await fetch(`${server.url}/api/harness/sessions/${gitId}/checkpoints`)).status, 401);
+  await sessionMenu.click();
+  await page.getByRole('menuitem', { name:'Checkpoints', exact:true }).click();
+  const checkpoints = page.getByRole('dialog', { name:'Checkpoints', exact:true });
+  await checkpoints.getByRole('checkbox', { name:'Save a checkpoint after each turn' }).check();
+  await page.getByRole('button', { name:'Cancel', exact:true }).click();
+  await until(() => harness.get(gitId).autoCheckpoint === true, 'automatic checkpoints enabled');
+  await harness.send(gitId, 'Automatic review');
+  await proj.getByText('Checkpoint saved', { exact:true }).waitFor();
+  await sessionMenu.click();
+  await page.getByRole('menuitem', { name:'Checkpoints', exact:true }).click();
+  await checkpoints.getByText('Automatic review', { exact:true }).waitFor();
+  await checkpoints.getByRole('textbox', { name:'Checkpoint name' }).fill('Before review');
+  await checkpoints.getByRole('button', { name:'Save checkpoint', exact:true }).click();
+  await checkpoints.getByText('Before review', { exact:true }).waitFor();
+  await writeFile(join(checkout, 'readme.txt'), 'updated since checkpoint\n');
+  await writeFile(join(checkout, 'fresh.txt'), 'new version since checkpoint\n');
+  await checkpoints.locator('.ws-checkpoint-row', { hasText:'Before review' }).getByRole('button', { name:'Continue from checkpoint' }).click();
+  const resume = page.getByRole('dialog', { name:'Continue from checkpoint' });
+  await resume.getByRole('textbox', { name:'Worktree folder name' }).fill('checkpoint-checkout');
+  const resumedWorktree = page.waitForResponse(r=>new URL(r.url()).pathname==='/api/harness/sessions/'+gitId+'/fork'&&r.request().method()==='POST');
+  await resume.getByRole('button', { name:'Continue', exact:true }).click();
+  const resumeResponse = await resumedWorktree;
+  assert.ok(resumeResponse.ok(), await resumeResponse.text());
+  await handedOff.locator('.entry.me').getByText(carried, { exact:true }).waitFor();
+  const resumePath = join(await realpath(dir), 'checkpoint-checkout');
+  assert.equal(await readFile(join(resumePath, 'readme.txt'), 'utf8'), 'working version\n');
+  assert.equal(await readFile(join(resumePath, 'fresh.txt'), 'utf8'), 'new file\n');
+  assert.equal(await readFile(join(checkout, 'readme.txt'), 'utf8'), 'updated since checkpoint\n');
+  await closeAll();
+  await page.evaluate(id => Helios.workspace.open({ kind:'project', id }, 'focus'), gitId);
+  const link = 'https://github.com/fixture/sample/commit/' + history.base;
+  await harness.send(gitId, 'review-link ' + link);
+  await proj.getByRole('link', { name:'Inspect commit' }).click();
+  const linkedReview = page.getByRole('dialog', { name:'Commit changes' });
+  await linkedReview.getByRole('status').filter({ hasText:history.base.slice(0, 12) }).waitFor();
+  const [linkedDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    linkedReview.getByRole('button', { name: 'Download full patch' }).click()
+  ]);
+  assert.equal(linkedDownload.suggestedFilename(), history.base.slice(0, 12) + '.patch');
+  assert.match(await readFile(await linkedDownload.path(), 'utf8'), /^\+base-only version$/m);
+  await linkedReview.getByText('readme.txt', { exact:true }).click();
+  await linkedReview.getByText('+base-only version', { exact:true }).waitFor();
+  assert.equal(await linkedReview.getByRole('link', { name:'Open in browser' }).getAttribute('href'), link);
+
+  await linkedReview.getByRole('button', { name:'Close', exact:true }).click();
+  await page.locator('dialog', { has: page.locator('h2', { hasText: /^Commit changes$/ }) }).waitFor({ state:'detached' });
+  const unavailable = 'https://github.com/fixture/sample/commit/' + 'a'.repeat(40);
+  await harness.send(gitId, 'review-link ' + unavailable);
+  await proj.locator(`a[href="${unavailable}"]`).click();
+  await linkedReview.getByText('This commit is unavailable in this checkout.').waitFor();
+  assert.equal(await linkedReview.getByRole('link', { name:'Open in browser' }).getAttribute('href'), unavailable);
+
+  await linkedReview.getByRole('button', { name:'Close', exact:true }).click();
+  await page.locator('dialog', { has: page.locator('h2', { hasText:/^Commit changes$/ }) }).waitFor({state:'detached'});
+  const pull = 'https://github.com/fixture/sample/pull/42';
+  const denied = await fetch(`${server.url}/api/harness/sessions/${gitId}/pull?link=${encodeURIComponent(pull)}`);
+  assert.equal(denied.status,401);
+  assert.equal(pullRequests.length,0);
+  await assert.rejects(harness.pullReview(gitId,'https://github.com/another/project/pull/42'), /different repository/i);
+  assert.equal(pullRequests.length,0);
+  await harness.send(gitId,'pull-link ' + pull);
+  await proj.getByRole('link', { name:'Inspect pull request' }).click();
+  const pr = page.getByRole('dialog', { name:'Pull request review', exact:true });
+  await pr.getByRole('heading', { name:'#42 Improve the editor' }).waitFor();
+  await pr.getByText('fixture summary', { exact:true }).waitFor();
+  const prView = pr.getByLabel('Pull request view');
+  await prView.selectOption('files');
+  await pr.getByRole('button',{name:'Find in diff',exact:true}).click();
+  const prFind = pr.getByRole('searchbox',{name:'Find in diff'});
+  const prFindStatus = pr.getByRole('search',{name:'Find in diff'}).getByRole('status');
+  await prFind.fill('PROTECTED_SENTINEL');
+  await prFindStatus.getByText(/No matches.*Some patches unavailable or skipped/).waitFor();
+  const searchedPages = pullRequests.filter(path=>path.endsWith('/files')).length;
+  await prFind.fill('PATCH');
+  await prFindStatus.getByText(/^1 of 2/).waitFor();
+  await pr.getByText('+fresh patch', { exact:true }).waitFor();
+  assert.equal(await pr.getByText('public.txt', { exact:true }).count(),0);
+  await pr.getByText('Protected paths were excluded.', { exact:true }).waitFor();
+  await prFind.press('Enter');
+  await prFindStatus.getByText(/^2 of 2/).waitFor();
+  await pr.getByText('+next page patch', {exact:true}).waitFor();
+  assert.equal(await pullRequests.filter(path=>path.endsWith('/files')).length,searchedPages);
+  await prFind.press('Shift+Enter');
+  await pr.getByText('+fresh patch', {exact:true}).waitFor();
+  await pr.getByRole('button',{name:'Next',exact:true}).click();
+  await pr.getByText('second.txt', {exact:true}).waitFor();
+  await prFindStatus.getByText(/^2 matches/).waitFor();
+  await prFind.fill('next page');
+  await prFindStatus.getByText(/^1 of 1/).waitFor();
+  await pr.getByText('+next page patch', {exact:true}).waitFor();
+  const reviewedHead = prHead;
+  reviseOnSecondPage = history.ancestor;
+  await pr.getByRole('button',{name:'Refresh',exact:true}).click();
+  await pr.getByText('The pull request changed. Refresh the review.',{exact:true}).waitFor();
+  assert.equal(await pr.getByText('second.txt',{exact:true}).count(),0);
+  assert.equal(await pr.getByRole('button',{name:'Work on this pull request',exact:true}).isDisabled(),true);
+  prHead = reviewedHead;
+  await pr.getByRole('button',{name:'Refresh',exact:true}).click();
+  await prFindStatus.getByText(/^1 of 1/).waitFor();
+  await prView.selectOption('activity');
+  await prFind.waitFor({state:'hidden'});
+  await pr.getByText('Discussion', { exact:true }).waitFor();
+  await pr.getByText('Looks good', { exact:true }).waitFor();
+  await pr.getByText('Inline feedback', { exact:true }).waitFor();
+  assert.equal(await pr.getByText('PROTECTED_INLINE', { exact:true }).count(),0);
+  await prView.selectOption('checks');
+  await pr.getByText('Unit tests · Success', { exact:true }).waitFor();
+  await pr.getByText('External CI · Failure', { exact:true }).waitFor();
+  prHead = history.ancestor;
+  await prView.selectOption('commits');
+  await pr.getByText('The pull request changed. Refresh the review.', { exact:true }).waitFor();
+  await pr.getByRole('button', { name:'Refresh', exact:true }).click();
+  await pr.getByText(/Local fixture commit/).waitFor();
+  await pr.getByRole('button', { name:'Review locally', exact:true }).click();
+  await linkedReview.getByRole('status').filter({hasText:history.base.slice(0,12)}).waitFor();
+  await linkedReview.getByRole('button', { name:'Close', exact:true }).click();
+  await page.locator('dialog', { has:page.locator('h2', {hasText:/^Commit changes$/}) }).waitFor({state:'detached'});
+  await sessionMenu.click();
+  await page.getByRole('menuitem', { name:'Review GitHub pull request', exact:true }).click();
+  const input = page.getByRole('dialog', { name:'Review GitHub pull request' });
+  await input.getByRole('textbox', { name:'Pull request link' }).fill(pull);
+  await input.getByRole('button', { name:'Review', exact:true }).click();
+  await pr.getByRole('heading', { name:'#42 Improve the editor' }).waitFor();
+
+  // Worktree creation rechecks the reviewed revision and uses the PR head even when it is outside the current branch.
+  const originalReadme = await readFile(join(checkout,'readme.txt'),'utf8');
+  prHead = history.base;
+  const workOn = pr.getByRole('button', { name:'Work on this pull request', exact:true });
+  await workOn.click();
+  const startPull = page.getByRole('dialog', { name:'Work on this pull request', exact:true });
+  await startPull.getByRole('button', { name:'Create worktree', exact:true }).click();
+  await startPull.getByText('The pull request changed. Refresh the review.', { exact:true }).waitFor();
+  await assert.rejects(readFile(join(dir,'pr-42','.git')), {code:'ENOENT'});
+  await startPull.getByRole('button', {name:'Cancel',exact:true}).click();
+  const actual = prHead;
+  prHead = 'a'.repeat(40);
+  await assert.rejects(harness.createPullSession(gitId, {link:pull,revision:prBase+'.'+prHead,name:'missing-pr'}), /head commit.*not available/i);
+  await assert.rejects(readFile(join(dir,'missing-pr','.git')), {code:'ENOENT'});
+  prHead = actual;
+  await pr.getByRole('button', { name:'Refresh', exact:true }).click();
+  await workOn.click();
+  await startPull.getByRole('textbox', { name:'New branch name' }).fill('helios/pr-review');
+  await startPull.getByRole('button', { name:'Create worktree', exact:true }).click();
+  await page.locator('.ws-win.focus .ws-title').getByText('PR #42 · Improve the editor', { exact:true }).waitFor();
+  await page.waitForFunction(id => Helios.current.page!==id,gitId);
+  const reviewId = await page.evaluate(() => Helios.current.page);
+  const reviewSession = harness.get(reviewId);
+  const prFolder = join(await realpath(dir),'pr-42');
+  assert.equal(reviewSession.cwd,prFolder);
+  assert.deepEqual(reviewSession.pullRequest,{url:pull,revision:prBase+'.'+actual});
+  assert.deepEqual(harness.events(reviewId),[]);
+  const composer = page.locator('.ws-win.focus').getByRole('textbox',{name:'Message',exact:true});
+  assert.equal(await composer.inputValue(),`Review GitHub pull request #42 at commit ${actual}.\n${pull}`);
+  assert.equal((await harness.gitChanges(reviewId)).branch,'helios/pr-review');
+  assert.equal(await readFile(join(prFolder,'readme.txt'),'utf8'),'base-only version\n');
+  assert.equal(await readFile(join(checkout,'readme.txt'),'utf8'),originalReadme);
+  await sessionMenu.click();
+  await page.getByRole('menuitem', { name:'Review linked pull request', exact:true }).click();
+  await pr.getByRole('heading', { name:'#42 Improve the editor' }).waitFor();
+  await prView.selectOption('files');
+  await pr.getByText('readme.txt', { exact:true }).click();
+  await pr.getByRole('button', {name:'Ask Helios about this change',exact:true}).click();
+  await page.locator('dialog', {has:page.locator('h2',{hasText:/^Pull request review$/})}).waitFor({state:'detached'});
+  const prDraft = await composer.inputValue();
+  assert.match(prDraft,/GitHub pull request #42 at commit/);
+  assert.match(prDraft,/^> \+fresh patch$/m);
+  assert.deepEqual(harness.events(reviewId),[]);
+  await restart();
+  assert.deepEqual(harness.get(reviewId).pullRequest,reviewSession.pullRequest);
 
   assert.deepEqual(errors, []); console.log('workspace: PASS');
 } finally { hold?.open(); await browser?.close(); await server.close(); await rm(dir, { recursive: true, force: true }); }

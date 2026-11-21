@@ -68,6 +68,9 @@ test('keyed completion sends bearer and model', async () => {
     assert.equal((seen!.init.headers as Record<string, string>).authorization, 'Bearer sk-test-SECRET');
     assert.equal(JSON.parse(seen!.init.body as string).model, 'm'); assert.equal(seen!.init.redirect, 'error');
     assert.equal(err.status, 429); assert.equal(err.retryAfter, '7'); assert.ok(!JSON.stringify({ m: err.message, s: String(err) }).includes('sk-test-SECRET'));
+    assert.ok(!('reasoning_effort' in JSON.parse(seen!.init.body as string)));
+    await drain(completion('https://x.test/v1/', [], [], new AbortController().signal, { model: 'm', key: 'sk-test-SECRET' }, { reasoning_effort: 'low' })).catch(() => {});
+    assert.equal(JSON.parse(seen!.init.body as string).reasoning_effort, 'low');
   } finally { globalThis.fetch = real; }
 });
 
@@ -80,6 +83,9 @@ test('keyed streamLocal sends bearer and model', async () => {
     assert.equal((seen!.init.headers as Record<string, string>).authorization, 'Bearer sk-test-SECRET');
     assert.equal(JSON.parse(seen!.init.body as string).model, 'm'); assert.equal(seen!.init.redirect, 'error');
     assert.equal(err.status, 429); assert.equal(err.retryAfter, '7'); assert.ok(!JSON.stringify({ m: err.message, s: String(err) }).includes('sk-test-SECRET'));
+    assert.ok(!('reasoning_effort' in JSON.parse(seen!.init.body as string)));
+    await drain(streamLocal('https://x.test/v1/', [], new AbortController().signal, { auth: { model: 'm', key: 'sk-test-SECRET' }, extra: { reasoning_effort: 'low' } }) as AsyncGenerator<unknown, unknown>).catch(() => {});
+    assert.equal(JSON.parse(seen!.init.body as string).reasoning_effort, 'low');
   } finally { globalThis.fetch = real; }
 });
 

@@ -3,7 +3,7 @@ import type { Speech } from './speech.ts';
 import { SentenceSplitter } from './sentences.ts';
 export interface VoiceEvent { event: 'heard' | 'meta' | 'text' | 'audio' | 'done' | 'error'; data: Record<string, unknown> }
 export type VoiceInput = Omit<ChatRequest, 'text' | 'via'>;
-export function speechChunks(text: string): string[] {
+function speechChunks(text: string): string[] {
   const chunks: string[] = [];
   while (text.length > 4000) {
     const at = text.lastIndexOf(' ', 4000);

@@ -8,7 +8,18 @@
   const MODES = [['default', 'Ask first'], ['acceptEdits', 'Accept edits'], ['plan', 'Plan only']];
   const TOOLS = ['Cursor', 'OpenCode', 'Hermes', 'Antigravity'], OWN = 'Works on its own';   /* the brain gates these on a granted folder */
   const own = b => TOOLS.includes(b);
+  const carryEditsField = '<label class="ws-carry-edits"><input type="checkbox" name="carryEdits"> Copy staged and unstaged edits and new files</label>';
   const displacedDrafts = new Map();
+  function openBesideProject(id) {
+    const leaf = { kind:'project', id };
+    if (!H.workspace.open(leaf, 'right') && !H.workspace.open(leaf, 'down')) {
+      const focused = H.workspace.windows().find(w => w.focused);
+      const draft = focused?.pane?.draftText?.();
+      if (focused?.leaf.kind === 'project' && draft) displacedDrafts.set(focused.leaf.id,draft);
+      H.workspace.open(leaf,'focus');
+    }
+    return H.workspace.windows().find(w => w.leaf.id === id && w.leaf.kind === 'project')?.pane;
+  }
   let list = [], count = 0;
   const folder = p => String(p || '').split('/').filter(Boolean).pop() || String(p || '');
   const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
@@ -46,13 +57,54 @@
     dock.innerHTML = `<div class="composer chat-compose"><div class="comp-input"><label class="sr-only" for="ws-pin-${n}">Message</label><textarea id="ws-pin-${n}" rows="1"></textarea>` +
       `<button class="round-btn send" type="button" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div></div>`;
     const ta = dock.querySelector('textarea'), grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
-    let recalled = -1, recallCaret = 0;
+    let recalled = -1, recallCaret = 0, excerpts = [];
+    const tray = el('div', 'ws-excerpts');
+    tray.hidden = true;
+    dock.querySelector('.comp-input').before(tray);
     ta.placeholder = placeholder;
+    const excerptText = ({name,text}) => 'Terminal excerpt from ' + name + '\n' + text.split('\n').map(line => '> ' + line).join('\n');
+    const draftText = () => [ta.value, ...excerpts.map(excerptText)].filter(Boolean).join('\n\n');
+    function clear() {
+      recalled = -1; ta.value = ''; excerpts = []; tray.replaceChildren(); tray.hidden = true; grow();
+    }
+    function addExcerpt(excerpt) {
+      const row = el('div', 'ws-excerpt');
+      const title = el('button', 'btn sm', 'Terminal excerpt · ' + excerpt.name);
+      const remove = el('button', 'btn sm', 'Remove');
+      const preview = el('pre', 'ws-excerpt-preview', excerpt.text);
+      title.type = remove.type = 'button';
+      title.setAttribute('aria-expanded', 'false');
+      preview.hidden = true;
+      title.onclick = () => { preview.hidden = !preview.hidden; title.setAttribute('aria-expanded', String(!preview.hidden)); };
+      remove.setAttribute('aria-label', 'Remove terminal excerpt from ' + excerpt.name);
+      remove.onclick = () => {
+        excerpts = excerpts.filter(item => item !== excerpt);
+        row.remove(); tray.hidden = !excerpts.length; ta.focus();
+      };
+      row.append(title,remove,preview);
+      excerpts.push(excerpt);
+      tray.append(row);
+      tray.hidden = false;
+      recalled = -1;
+    }
     function send() {
-      const text = ta.value.trim();
+      const text = draftText().trim();
       if (!text) { ta.focus(); return; }
-      recalled = -1; ta.value = ''; grow();
-      post(text).catch(e => { H.toast(e.message); if (!ta.value) { ta.value = text; grow(); } });
+      if (text.length > 200_000) { H.toast('This draft is too long to send.'); return; }
+      const pendingText = ta.value, pendingExcerpts = excerpts;
+      clear();
+      post(text).catch(e => {
+        H.toast(e.message);
+        if (pendingExcerpts.length) {
+          const laterExcerpts = excerpts;
+          excerpts = [];
+          tray.replaceChildren();
+          for (const excerpt of pendingExcerpts) addExcerpt(excerpt);
+          for (const excerpt of laterExcerpts) addExcerpt(excerpt);
+        }
+        ta.value = [pendingText,ta.value].filter(Boolean).join('\n\n');
+        grow();
+      });
     }
     ta.addEventListener('input', () => { recalled = -1; grow(); });
     ta.addEventListener('keydown', e => {
@@ -60,7 +112,7 @@
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); return; }
       if (!history || e.altKey || e.shiftKey || e.metaKey || e.ctrlKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
       const up = e.key === 'ArrowUp';
-      if (recalled === -1 && (!up || ta.value)) return;
+      if (recalled === -1 && (!up || ta.value || excerpts.length)) return;
       const caret = ta.selectionStart;
       if (caret !== ta.selectionEnd || caret !== recallCaret && caret !== (up ? 0 : ta.value.length)) return;
       const prompts = history();
@@ -75,7 +127,12 @@
       grow();
     });
     dock.querySelector('.send').addEventListener('click', send);
-    return (text, focus = true) => { recalled = -1; ta.value += text; grow(); if (focus) ta.focus(); };
+    const append = (text, focus = true) => { recalled = -1; ta.value += text; grow(); if (focus) ta.focus(); };
+    return Object.assign(append, { text:draftText, clear, attachTerminal(excerpt) {
+      if (draftText().length + excerptText(excerpt).length + 2 > 200_000) return false;
+      addExcerpt(excerpt);
+      return true;
+    } });
   }
 
   function installPromptStash(dock, id, appendDraft) {
@@ -96,19 +153,16 @@
       finally { busy = false; }
     }
     async function save() {
-      const text = ta.value;
+      const text = appendDraft.text();
       if (!text.trim()) return;
       await H.call('POST', url, { text });
-      if (ta.value === text) {
-        ta.value = '';
-        ta.dispatchEvent(new Event('input'));
-      }
+      if (appendDraft.text() === text) appendDraft.clear();
       H.toast('Prompt saved');
     }
     async function restore(entry, dialog) {
       if (!ta.isConnected) return;
       const text = (ta.value ? '\n\n' : '') + entry.text;
-      if (ta.value.length + text.length > 200_000) throw Error('The restored prompt would make this draft too long.');
+      if (appendDraft.text().length + text.length > 200_000) throw Error('The restored prompt would make this draft too long.');
       if (dialog) {
         dialog.addEventListener('close', () => ta.focus(), { once: true });
         dialog.close();
@@ -118,7 +172,7 @@
       catch { H.toast('Prompt restored. The saved copy could not be removed.'); }
     }
     async function show(quick = false) {
-      if (quick && ta.value.trim()) { await save(); return; }
+      if (quick && appendDraft.text().trim()) { await save(); return; }
       const entries = await H.call('GET', url);
       if (!button.isConnected || !button.closest('.ws-win')?.classList.contains('focus')) return;
       if (quick && entries.length === 1) { await restore(entries[0]); return; }
@@ -128,7 +182,7 @@
         init(dialog) {
           dialog.querySelector('[data-cancel]').hidden = true;
           const list = dialog.querySelector('.ws-stash-list');
-          if (ta.value.trim()) {
+          if (appendDraft.text().trim()) {
             const action = el('button', 'btn sm', 'Save current draft');
             action.type = 'button';
             action.onclick = () => run(async () => { await save(); dialog.close(); });
@@ -233,7 +287,584 @@
     return pre;
   }
 
-  function openGitReview(id) {
+  function downloadPatch(container, patch, filename) {
+    const url = URL.createObjectURL(new Blob([patch], { type: 'text/x-diff;charset=utf-8' }));
+    const link = el('a');
+    link.href = url;
+    link.download = filename;
+    container.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function patchCard(patch, path, suffix, { source, addDraft, downloadable = true }) {
+    const card = el('div', 'ws-patch-card'), pre = patchView(patch);
+    const actions = el('div', 'ws-patch-actions');
+    const copy = el('button', 'btn sm', 'Copy patch');
+    copy.type = 'button';
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(patch);
+        H.toast('Patch copied');
+      } catch {
+        const selection = window.getSelection();
+        if (!selection) { H.toast('Could not copy the patch'); return; }
+        const range = document.createRange();
+        range.selectNodeContents(pre);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        H.toast('Patch selected. Use your copy shortcut.');
+      }
+    };
+    actions.append(copy);
+    if (downloadable) {
+      const download = el('button', 'btn sm', 'Download patch');
+      download.type = 'button';
+      download.onclick = () => {
+        const name = (path?.split('/').pop() || '').replace(/[^a-z0-9_.-]/gi, '-').replace(/^[.-]+/, '').slice(0, 80) || 'changes';
+        downloadPatch(card, patch, `${name}${suffix ? '-' + suffix : ''}.patch`);
+      };
+      actions.append(download);
+    }
+    const boundaries = [...patch.matchAll(/^(?:diff --git |@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)[^\n]*/gm)];
+    const hunks = boundaries.flatMap((row, i) => row[0].startsWith('@@') ? [{
+      header: row[0], start: row.index, end: boundaries[i + 1]?.index ?? patch.length
+    }] : []);
+    if (hunks.length) {
+      const pick = el('select', 'input ws-patch-pick');
+      pick.setAttribute('aria-label', 'Diff hunk');
+      pick.hidden = hunks.length === 1;
+      for (const [i, hunk] of hunks.entries()) {
+        const option = el('option', null, hunk.header);
+        option.value = i;
+        pick.append(option);
+      }
+      const ask = el('button', 'btn sm', 'Ask Helios about this change');
+      ask.type = 'button';
+      ask.onclick = () => {
+        const hunk = hunks[pick.selectedIndex];
+        const end = Math.min(hunk.end, hunk.start + 12_000);
+        const excerpt = patch.slice(hunk.start, end).replace(/\n$/, '').split('\n').map(line => '> ' + line).join('\n');
+        addDraft(`${source}${path ? ' in ' + JSON.stringify(path) : ''}:\n${excerpt}${end < hunk.end ? '\n> [Excerpt truncated]' : ''}`);
+      };
+      actions.append(pick, ask);
+    }
+    card.append(pre, actions);
+    return card;
+  }
+
+  function commitLink(anchor) {
+    let url;
+    try { url = new URL(anchor.href); } catch { return; }
+    if (!url || url.protocol !== 'https:' || url.port || url.username || url.password) return;
+    const route = {
+      'github.com': /^\/[\w.-]+\/[\w.-]+\/commit\/[a-f0-9]{7,64}\/?$/i,
+      'gitlab.com': /^\/(?:[\w.-]+\/)+[\w.-]+\/-\/commit\/[a-f0-9]{7,64}\/?$/i,
+      'bitbucket.org': /^\/[\w.-]+\/[\w.-]+\/commits\/[a-f0-9]{7,64}\/?$/i
+    };
+    if (Object.hasOwn(route, url.hostname) && route[url.hostname].test(url.pathname)) return url.origin + url.pathname;
+  }
+
+  function pullLink(value) {
+    const url = URL.parse(value);
+    if (url?.origin !== 'https://github.com' || url.username || url.password ||
+      !/^\/[a-z0-9][a-z0-9-]{0,38}\/[\w.-]{1,100}\/pull\/[1-9][0-9]{0,9}\/?$/i.test(url.pathname)) return;
+    return url.origin + url.pathname.replace(/\/$/, '');
+  }
+
+  function openProjectFiles(id) {
+    const endpoint = BASE + '/' + id + '/files';
+    const read = query => H.call('GET',endpoint + '?' + new URLSearchParams(query));
+    H.openDialog({
+      title:'Project files', submit:'Close',
+      fields:'<div class="ws-file-browser"><div class="ws-file-toolbar"><nav aria-label="Project folders"></nav>' +
+        '<button type="button" class="btn sm" data-refresh>Refresh</button></div><div class="ws-file-columns">' +
+        '<div><p class="faint" role="status" data-directory></p><div class="ws-file-list"></div>' +
+        '<div class="ws-file-pages" hidden><button type="button" class="btn sm">Previous files</button>' +
+        '<button type="button" class="btn sm">Next files</button></div></div>' +
+        '<section class="ws-file-preview" aria-label="File preview"><h3></h3><p class="faint" role="status">Choose a file to preview</p><pre tabindex="0" hidden></pre></section></div></div>',
+      init(dialog) {
+        dialog.classList.add('ws-file-dialog');
+        dialog.querySelector('[data-cancel]').hidden = true;
+        const nav=dialog.querySelector('nav'), listing=dialog.querySelector('.ws-file-list'), paging=dialog.querySelector('.ws-file-pages');
+        const [previous,next]=paging.children, directoryStatus=dialog.querySelector('[data-directory]');
+        const preview=dialog.querySelector('.ws-file-preview'), heading=preview.querySelector('h3'), note=preview.querySelector('p'), text=preview.querySelector('pre');
+        let path='.', offset=0, directoryRequest=0, fileRequest=0;
+        function resetPreview() {
+          fileRequest++;
+          heading.textContent='';
+          note.textContent='Choose a file to preview';
+          text.textContent='';
+          text.hidden=true;
+        }
+        async function showFile(name,button) {
+          const current=++fileRequest, file=path==='.'?name:path+'/'+name;
+          for (const row of listing.children) row.removeAttribute('aria-current');
+          button.setAttribute('aria-current','true');
+          heading.textContent=file;
+          text.textContent='';
+          text.hidden=true;
+          note.textContent='Loading preview…';
+          try {
+            const result=await read({kind:'file',path:file});
+            if (!dialog.open || current!==fileRequest) return;
+            note.textContent=result.binary?'Preview unavailable for binary files':result.truncated?'Showing the first 128 KiB':result.text?'':'Empty file';
+            if (!result.binary && result.text) { text.textContent=result.text; text.hidden=false; }
+          } catch (error) { if (dialog.open && current===fileRequest) note.textContent=error.message; }
+        }
+        function renderBreadcrumbs() {
+          nav.replaceChildren();
+          const parts=path==='.'?[]:path.split('/');
+          for (const [index,name] of ['Project',...parts].entries()) {
+            const crumb=el('button','btn sm',name);
+            crumb.type='button';
+            if (index===parts.length) crumb.setAttribute('aria-current','location');
+            crumb.onclick=()=>load(parts.slice(0,index).join('/')||'.');
+            nav.append(crumb);
+          }
+        }
+        async function load(folder, start=0) {
+          const current=++directoryRequest;
+          path=folder; offset=start;
+          renderBreadcrumbs();
+          resetPreview();
+          listing.replaceChildren();
+          paging.hidden=true;
+          directoryStatus.textContent='Reading folder…';
+          try {
+            const result=await read({kind:'directory',path:folder,offset:start});
+            if (!dialog.open || current!==directoryRequest) return;
+            for (const entry of result.entries) {
+              const row=el('button','btn sm',entry.name);
+              row.type='button';
+              row.prepend(el('span','ws-file-icon',entry.kind==='directory'?'▸':''));
+              row.firstChild.setAttribute('aria-hidden','true');
+              if(entry.kind==='directory') {
+                row.setAttribute('aria-label','Open folder '+entry.name);
+                row.onclick=()=>load(folder==='.'?entry.name:folder+'/'+entry.name);
+              } else row.onclick=()=>showFile(entry.name,row);
+              listing.append(row);
+            }
+            directoryStatus.textContent=result.capped?'Directory scan stopped after 10,000 entries':result.entries.length?'':'No browsable files in this folder';
+            paging.hidden=!result.more&&!start;
+            previous.disabled=!start;
+            next.disabled=!result.more;
+          } catch (error) { if (dialog.open && current===directoryRequest) directoryStatus.textContent=error.message; }
+        }
+        previous.onclick=()=>load(path,offset-200);
+        next.onclick=()=>load(path,offset+200);
+        dialog.querySelector('[data-refresh]').onclick=()=>load(path);
+        load('.');
+      },
+      onSubmit:()=>true,
+    });
+  }
+
+  const findPattern = phrase => new RegExp(phrase.replace(/[.*+?^$\{\}()|[\]\\]/g,'\\$&'),'giu');
+  function findBar(label, placeholder = label) {
+    const bar = el('div', 'ws-find');
+    bar.hidden = true;
+    bar.setAttribute('role','search');
+    bar.setAttribute('aria-label',label);
+    bar.innerHTML = '<input class="input" type="search" maxlength="200" aria-label="' + esc(label) + '" placeholder="' + esc(placeholder) + '">' +
+      '<span role="status"></span><button type="button" class="btn sm" aria-label="Previous match">↑</button>' +
+      '<button type="button" class="btn sm" aria-label="Next match">↓</button><button type="button" class="btn sm" aria-label="Close find">×</button>';
+    return bar;
+  }
+  function diffFind(dialog, list, pages) {
+    const button = el('button', 'btn sm', 'Find in diff'), bar = findBar('Find in diff');
+    button.type = 'button';
+    button.hidden = true;
+    list.before(button,bar);
+    const input = bar.querySelector('input'), status = bar.querySelector('[role=status]');
+    const [previous,next,close] = bar.querySelectorAll('button');
+    let files = [], matches = [], index = -1, version = 0, navigation = 0, timer, active, activePatch, partial, unavailable, ready;
+    function clear() {
+      if (active) findHighlights?.delete(active);
+      activePatch?.classList.remove('ws-find-fallback');
+      active = activePatch = undefined;
+    }
+    function cancel() {
+      version++;
+      clearTimeout(timer);
+      clear();
+      matches = [];
+      index = -1;
+      previous.disabled = next.disabled = true;
+    }
+    function hide() {
+      cancel();
+      bar.hidden = true;
+      if (!button.hidden && dialog.open) button.focus();
+    }
+    function report() {
+      const count = index >= 0 ? (index + 1) + ' of ' + matches.length : matches.length ? matches.length + ' matches' : 'No matches';
+      status.textContent = count + (partial ? ' · Some patches unavailable or skipped' : '');
+    }
+    async function select(delta = 0) {
+      if (!matches.length) return;
+      index = index < 0 ? (delta < 0 ? matches.length - 1 : 0) : (index + delta + matches.length) % matches.length;
+      const hit = matches[index], current = version;
+      const step = ++navigation;
+      report();
+      const pre = await hit.open();
+      if (!pre?.isConnected || !dialog.open || version !== current || navigation !== step) return;
+      clear();
+      const walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT), range = document.createRange();
+      let offset = 0, start = false;
+      for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+        const end = offset + text.length;
+        if (!start && hit.start < end) { range.setStart(text,hit.start-offset); start = true; }
+        if (start && hit.end <= end) {
+          range.setEnd(text,hit.end-offset);
+          active = range;
+          activePatch = pre;
+          if (findHighlights) findHighlights.add(range);
+          else pre.classList.add('ws-find-fallback');
+          const bounds = range.getBoundingClientRect(), box = pre.getBoundingClientRect();
+          if (bounds.left < box.left || bounds.right > box.right) pre.scrollLeft += bounds.left - box.left - 8;
+          if (bounds.top < box.top || bounds.bottom > box.bottom) pre.scrollTop += bounds.top - box.top - 8;
+          const viewport = list.getBoundingClientRect(), line = range.getBoundingClientRect();
+          if (line.top < viewport.top || line.bottom > viewport.bottom) list.scrollTop += line.top - viewport.top - 12;
+          break;
+        }
+        offset = end;
+      }
+    }
+    async function search(current) {
+      const phrase = input.value.trim();
+      if (!phrase || !ready) return;
+      status.textContent = 'Searching diff…';
+      const initialNavigation = navigation, stillHere = () => current === version && dialog.open;
+      const candidates = files.filter((file,i) => i < 40 || file.loaded());
+      let cursor = 0, characters = 0, matchCount = 0, incomplete = unavailable || candidates.length < files.length;
+      const atLimit = () => characters >= 2_000_000 || matchCount >= 10_000;
+      const byFile = [];
+      const pattern = findPattern(phrase);
+      function scan(patches) {
+        const hits = [];
+        for (const {patch,open} of patches) {
+          if (atLimit()) { incomplete = true; break; }
+          if (!patch) { incomplete = true; continue; }
+          characters += patch.length;
+          if (characters > 2_000_000) { incomplete = true; break; }
+          for (const m of patch.matchAll(pattern)) {
+            hits.push({start:m.index,end:m.index+m[0].length,open});
+            if (++matchCount >= 10_000 || hits.length >= 1000) { incomplete = true; break; }
+          }
+        }
+        return hits;
+      }
+      async function worker() {
+        while (stillHere() && cursor < candidates.length && !atLimit()) {
+          const position = cursor++;
+          let patches;
+          try { patches = await candidates[position].read(); }
+          catch { incomplete = true; continue; }
+          if (!stillHere()) return;
+          byFile[position] = scan(patches);
+        }
+      }
+      if (pages) {
+        try {
+          for await (const {patches,omitted} of pages.read(stillHere)) {
+            if (!stillHere()) return;
+            incomplete ||= omitted;
+            for (const patch of patches) byFile.push(scan([patch]));
+            if (atLimit()) { incomplete = true; break; }
+          }
+        } catch (error) {
+          if (!stillHere() || pages.changed(error)) return;
+          incomplete = true;
+        }
+        if (!stillHere()) return;
+        try { await pages.verify(); }
+        catch (error) {
+          if (stillHere() && !pages.changed(error)) status.textContent = error.message;
+          return;
+        }
+      } else await Promise.all([worker(),worker(),worker()]);
+      if (!stillHere()) return;
+      partial = incomplete || cursor < candidates.length;
+      matches = byFile.flat();
+      previous.disabled = next.disabled = !matches.length;
+      if (matches.length && navigation === initialNavigation) { index = 0; await select(); }
+      else report();
+    }
+    function schedule() {
+      cancel();
+      status.textContent = '';
+      if (!bar.hidden && ready && input.value.trim()) {
+        const current = version;
+        timer = setTimeout(() => search(current),pages ? 300 : 100);
+      }
+    }
+    function open() {
+      if (button.hidden) return;
+      bar.hidden = false;
+      input.focus();
+      input.select();
+      schedule();
+    }
+    button.onclick = open;
+    input.oninput = schedule;
+    previous.onclick = () => select(-1);
+    next.onclick = () => select(1);
+    close.onclick = hide;
+    dialog.addEventListener('keydown',event => {
+      if (event.isComposing || dialog.inert) return;
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && !button.hidden) {
+        event.preventDefault();
+        open();
+      } else if (!bar.hidden && event.key === 'Escape') {
+        event.preventDefault();
+        hide();
+      } else if (event.target === input && event.key === 'Enter') {
+        event.preventDefault();
+        select(event.shiftKey ? -1 : 1);
+      }
+    });
+    dialog.addEventListener('close',cancel,{once:true});
+    return {
+      add(file) { files.push(file); },
+      leaveMatch() { navigation++; clear(); index = -1; if (matches.length) report(); },
+      reset() { cancel(); files = []; ready = partial = unavailable = false; button.hidden = true; status.textContent = ''; },
+      finish(incomplete = false, available = files.length > 0) {
+        ready = true; unavailable = incomplete;
+        button.hidden = !available;
+        if (!available) hide();
+        else schedule();
+      }
+    };
+  }
+
+  function openPullReview(id, link, addDraft) {
+    const endpoint = `${BASE}/${id}/pull`;
+    const read = options => H.call('GET', endpoint + '?' + new URLSearchParams({ link, ...options }));
+    H.openDialog({
+      title: 'Pull request review', submit: 'Close',
+      fields: '<div class="ws-git ws-pull"><div class="ws-git-head"><span role="status"></span><button class="btn sm" type="button" data-refresh-pull>Refresh</button></div>' +
+        '<h3 class="ws-pull-title"></h3><p class="faint ws-pull-meta"></p>' +
+        `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open on GitHub</a>` +
+        ' <button class="btn sm" type="button" data-pull-worktree disabled>Work on this pull request</button>' +
+        '<label class="field"><span>Pull request view</span><select class="input"><option value="">Overview</option><option value="files">Files</option><option value="commits">Commits</option><option value="activity">Activity</option><option value="checks">Checks</option></select></label>' +
+        '<div class="ws-git-files ws-pull-results"></div><div class="ws-pull-pages" hidden><button class="btn sm" type="button" data-prev>Previous</button><button class="btn sm" type="button" data-next>Next</button></div></div>',
+      init(dialog) {
+        dialog.querySelector('[data-cancel]').hidden = true;
+        const status = dialog.querySelector('[role="status"]'), select = dialog.querySelector('select');
+        const results = dialog.querySelector('.ws-pull-results'), title = dialog.querySelector('.ws-pull-title'), details = dialog.querySelector('.ws-pull-meta');
+        const prev = dialog.querySelector('[data-prev]'), next = dialog.querySelector('[data-next]');
+        const worktree = dialog.querySelector('[data-pull-worktree]');
+        let overview, page = 1, request = 0, filePages = new Map(), fileRows = new Map();
+        const changedMessage = 'The pull request changed. Refresh the review.';
+        function changed(error) {
+          if (error.message !== changedMessage) return false;
+          request++;
+          filePages = new Map();
+          fileRows.clear();
+          find.reset();
+          results.replaceChildren();
+          prev.parentElement.hidden = true;
+          status.textContent = changedMessage;
+          worktree.disabled = true;
+          select.disabled = false;
+          return true;
+        }
+        async function verifyFiles() {
+          const revision = overview.revision, cache = filePages;
+          const latest = await read();
+          if (cache !== filePages) throw Error('Search view changed');
+          if (latest.revision !== revision) throw Error(changedMessage);
+        }
+        function readFiles(number) {
+          const cache = filePages;
+          if (cache.has(number)) return cache.get(number);
+          const value = read({ section:'files',page:number,revision:overview.revision }).catch(error=>{
+            if (cache.get(number) === value) cache.delete(number);
+            throw error;
+          });
+          cache.set(number,value);
+          return value;
+        }
+        const find = diffFind(dialog,results,{
+          changed, verify:verifyFiles,
+          async *read(current) {
+            const cache = filePages;
+            await verifyFiles();
+            for (let number=1;number<=20&&current()&&cache===filePages;number++) {
+              const value = await readFiles(number);
+              if (!current() || cache !== filePages) return;
+              const patches = value.files.map(file=>({patch:file.patch,open:()=>{
+                if (cache !== filePages || select.value !== 'files') return;
+                if (page !== number || !fileRows.has(file.path)) {
+                  request++;
+                  showFilePage(value,number);
+                }
+                const row = fileRows.get(file.path);
+                if (!row) return;
+                row.open = true;
+                return row.querySelector('pre');
+              }}));
+              yield {patches,omitted:value.omitted || number===20 && value.more};
+              if (!value.more) return;
+            }
+          },
+        });
+        function markdown(value) {
+          const node = el('div', 'ws-pull-body');
+          H.markdown(node, value, true);
+          return node;
+        }
+        function activity(heading, entries) {
+          results.append(el('h4', null, heading));
+          if (!entries.length) results.append(el('p', 'faint', 'None on this page'));
+          for (const item of entries) {
+            const location = item.path && (item.path + (item.line ? ':' + item.line : ''));
+            const who = [item.author, cap(item.state.toLowerCase().replaceAll('_', ' ')), location, item.date && new Date(item.date).toLocaleString()].filter(Boolean);
+            results.append(el('p', 'faint', who.join(' · ')), ...(item.body ? [markdown(item.body)] : []));
+          }
+        }
+        function render(value) {
+          if (value.files) {
+            for (const file of value.files) {
+              const row = el('details', 'ws-diff'), path = file.previous ? file.previous + ' → ' + file.path : file.path;
+              const card = file.patch ? patchCard(file.patch,file.path,'',{
+                  source:'GitHub pull request #' + overview.number + ' at commit ' + overview.revision.slice(41), downloadable:false,
+                  addDraft: text => {
+                    dialog.addEventListener('close', () => addDraft(text), {once:true});
+                    dialog.close();
+                  }
+                }) : el('p', 'faint', 'GitHub has no inline preview for this file.');
+              row.append(el('summary', null, path), el('p', 'faint', [cap(file.status), '+' + file.additions, '−' + file.deletions].join(' · ')), card);
+              fileRows.set(file.path,row);
+              results.append(row);
+            }
+            if (!value.files.length && !value.omitted) results.append(el('p', 'faint', 'No changed files on this page'));
+            if (value.omitted) results.append(el('p', 'faint', 'Protected paths were excluded.'));
+          } else if (value.commits) {
+            for (const commit of value.commits) {
+              const row = el('p', 'ws-pull-commit'), button = el('button', 'btn sm', 'Review locally');
+              button.type = 'button';
+              button.onclick = () => {
+                const href = link.replace(/\/pull\/\d+$/, '/commit/') + commit.id;
+                dialog.close();
+                openGitReview(id, addDraft, { href, lookup: href });
+              };
+              row.append(el('span', null, commit.id.slice(0, 12) + ' · ' + commit.title), button);
+              results.append(row);
+            }
+            if (!value.commits.length) results.append(el('p', 'faint', 'No commits on this page'));
+          } else if (value.checks) {
+            for (const check of value.checks) results.append(el('p', null, check.name + ' · ' + cap(check.status.replaceAll('_', ' '))));
+            if (!value.checks.length) results.append(el('p', 'faint', 'No checks on this page'));
+            for (const name of value.unavailable) results.append(el('p', 'faint', name + ' could not be loaded.'));
+          } else {
+            activity('Comments', value.comments);
+            activity('Reviews', value.reviews);
+            activity('Inline review comments', value.inlineComments);
+          }
+        }
+        function showFilePage(value, number) {
+          page = number;
+          fileRows.clear();
+          results.replaceChildren();
+          render(value);
+          prev.disabled = page <= 1;
+          next.disabled = !value.more || page >= 150;
+          prev.parentElement.hidden = prev.disabled && next.disabled;
+          status.textContent = page > 1 ? 'Page ' + page : '';
+          select.disabled = false;
+        }
+        async function load(refresh = false, keepFind = false) {
+          const current = ++request, section = select.value;
+          status.textContent = 'Loading pull request…';
+          if (keepFind) find.leaveMatch();
+          else { find.reset(); filePages = new Map(); }
+          fileRows.clear();
+          results.replaceChildren();
+          prev.parentElement.hidden = true;
+          select.disabled = !overview || refresh;
+          if (refresh) worktree.disabled = true;
+          try {
+            if (refresh || !overview) {
+              const meta = await read();
+              if (!dialog.open || current !== request) return;
+              overview = meta;
+              worktree.disabled = false;
+              title.textContent = '#' + meta.number + ' ' + meta.title;
+              details.textContent = [meta.state, meta.author, meta.head + ' → ' + meta.base, meta.changedFiles + ' files', '+' + meta.additions, '−' + meta.deletions].filter(Boolean).join(' · ');
+            }
+            if (section === 'files' && keepFind && filePages.has(page)) await verifyFiles();
+            if (!dialog.open || current !== request) return;
+            const value = section === 'files' ? await readFiles(page) : section ? await read({ section, page, revision:overview.revision }) : null;
+            if (!dialog.open || current !== request) return;
+            if (section === 'files') {
+              showFilePage(value,page);
+              if (!keepFind) find.finish(false, overview.changedFiles > 0);
+              return;
+            }
+            if (value) {
+              render(value);
+              prev.disabled = page <= 1;
+              next.disabled = !value.more || page >= 150;
+              prev.parentElement.hidden = prev.disabled && next.disabled;
+            } else results.append(overview.body ? markdown(overview.body) : el('p', 'faint', 'No description'));
+            find.finish();
+            status.textContent = page > 1 ? 'Page ' + page : '';
+          } catch (error) {
+            if (dialog.open && current === request) {
+              if (!changed(error)) status.textContent = error.message;
+            }
+          } finally {
+            if (current === request) select.disabled = !overview;
+          }
+        }
+        dialog.querySelector('[data-refresh-pull]').onclick = () => { page = 1; load(true); };
+        worktree.onclick = () => openPullWorktree(endpoint, link, overview, dialog);
+        select.onchange = () => { page = 1; load(); };
+        prev.onclick = () => { page--; load(false,select.value==='files'); };
+        next.onclick = () => { page++; load(false,select.value==='files'); };
+        load();
+      },
+      onSubmit: () => true
+    });
+  }
+
+  function openPullWorktree(endpoint, link, meta, review) {
+    let busy = false;
+    H.openDialog({
+      title: 'Work on this pull request', submit: 'Create worktree',
+      text: `Start a new project session at commit ${esc(meta.revision.slice(41, 53))}. The commit must be available locally.`,
+      fields: H.dialogField('Worktree folder name', 'name', 'pr-' + meta.number, '', 'pr-' + meta.number) +
+        H.dialogField('New branch name', 'branch', 'helios/pr-' + meta.number, 'Leave blank for detached HEAD.'),
+      onSubmit(form, dialog) {
+        const name = form.elements.name.value.trim(), branch = form.elements.branch.value.trim();
+        if (!name) return 'Enter a worktree folder name.';
+        if (!busy) {
+          busy = true;
+          H.call('POST', endpoint + '/worktree', { link, revision:meta.revision, name, ...(branch ? { branch } : {}) }).then(async ({ id }) => {
+            await refresh();
+            if (!dialog.open || dialog.inert) { H.toast('Pull request worktree created'); return; }
+            dialog.addEventListener('close', () => {
+              review.addEventListener('close', () => {
+                H.addViews('chats', { [id]: H.workspace.view });
+                openBesideProject(id)?.appendDraft(`Review GitHub pull request #${meta.number} at commit ${meta.revision.slice(41)}.\n${link}`);
+              }, { once:true });
+              review.close();
+            }, { once:true });
+            dialog.close();
+          }, error => {
+            const message = dialog.querySelector('.dlg-error');
+            message.textContent = error.message; message.hidden = false;
+          }).finally(() => { busy = false; });
+        }
+        return 'Creating worktree…';
+      }
+    });
+  }
+
+  function openGitReview(id, addDraft, linked) {
     const url = `${BASE}/${id}/git`;
     const baseLabel = ref => ref.replace(/^refs\/(heads|remotes)\//, '');
     let bases = [];
@@ -249,17 +880,21 @@
           '<label class="field"><span>Checkout</span><select class="input" name="checkout"><option value="detached">Detached HEAD</option><option value="new">New branch</option>' +
           (local ? '<option value="attach">Existing local branch</option>' : '') + '</select></label>' +
           `<label class="field"><span>Start from</span><select class="input" name="start">${options}</select></label>` +
-          '<label class="field" hidden><span>New branch name</span><input class="input" name="branch" maxlength="120" placeholder="helios/my-change" autocomplete="off" spellcheck="false"></label>',
+          '<label class="field" hidden><span>New branch name</span><input class="input" name="branch" maxlength="120" placeholder="helios/my-change" autocomplete="off" spellcheck="false"></label>' +
+          (selection ? '' : carryEditsField),
         init(dialog) {
-          const { checkout, start, branch } = dialog.querySelector('form').elements;
+          const { checkout, start, branch, carryEdits } = dialog.querySelector('form').elements;
+          const updateCopy = () => { if (carryEdits) carryEdits.parentElement.hidden = start.value !== 'HEAD'; };
+          start.onchange = updateCopy;
           checkout.onchange = () => {
             branch.parentElement.hidden = checkout.value !== 'new';
             for (const option of start.options) option.disabled = checkout.value === 'attach' && !option.value.startsWith('refs/heads/');
             if (start.selectedOptions[0]?.disabled) start.value = [...start.options].find(option => !option.disabled).value;
+            updateCopy();
           };
         },
         onSubmit(form, dialog) {
-          const { name: nameField, checkout, start, branch } = form.elements;
+          const { name: nameField, checkout, start, branch, carryEdits } = form.elements;
           const name = nameField.value.trim();
           if (!name) return 'Enter a folder name.';
           if (checkout.value === 'new' && !branch.value.trim()) return 'Enter a branch name.';
@@ -270,7 +905,8 @@
             name, start: start.value,
             ...(selection?.base ? { base: selection.base } : {}),
             ...(checkout.value === 'new' ? { branch: branch.value.trim() } : {}),
-            ...(checkout.value === 'attach' ? { attach: true } : {})
+            ...(checkout.value === 'attach' ? { attach: true } : {}),
+            ...(start.value === 'HEAD' && carryEdits?.checked ? { carryEdits: true } : {})
           }).then(({ path }) => {
             if (!dialog.open) { H.toast('Worktree created'); return; }
             dialog.close();
@@ -286,11 +922,13 @@
       });
     }
     H.openDialog({
-      title: 'Git changes', submit: 'Close',
+      title: linked ? 'Commit changes' : 'Git changes', submit: 'Close',
       fields: '<div class="ws-git"><label class="field ws-git-source" hidden><span>Review source</span><select class="input"><option value="">Checkout changes</option><option value="commits">Commits</option></select></label>' +
         '<label class="field ws-git-history-base" hidden><span>Commit range</span><select class="input"><option value="">Current history</option></select></label>' +
         '<label class="field ws-git-commit" hidden><span>Commit</span><select class="input" aria-label="Commit"></select></label>' +
         '<div class="ws-git-head"><span role="status"></span><button class="btn sm" type="button">Refresh</button></div>' +
+        (linked ? `<a class="btn sm" href="${esc(linked.href)}" target="_blank" rel="noopener noreferrer">Open in browser</a>` : '') +
+        '<button class="btn sm" type="button" data-git-export hidden>Download full patch</button> ' +
         '<button class="btn sm" type="button" data-git-commit-worktree hidden>Create worktree from commit</button><div class="ws-git-files"></div>' +
         '<details class="ws-git-worktrees" hidden><summary>Other worktrees</summary><p class="faint" aria-live="polite"></p><div class="ws-git-worktree-controls" hidden>' +
         '<select class="input" aria-label="Worktree"></select><button class="btn sm" type="button">Open worktree</button></div>' +
@@ -298,9 +936,11 @@
       init(d) {
         d.querySelector('[data-cancel]').hidden = true;
         const status = d.querySelector('[role="status"]'), list = d.querySelector('.ws-git-files'), refresh = d.querySelector('.ws-git-head button');
+        const find = diffFind(d,list);
         const source = d.querySelector('.ws-git-source select');
         const historyBase = d.querySelector('.ws-git-history-base select'), commit = d.querySelector('.ws-git-commit select');
         const commitWorktree = d.querySelector('[data-git-commit-worktree]');
+        const download = d.querySelector('[data-git-export]');
         const picker = d.querySelector('.ws-git-worktrees'), choices = picker.querySelector('select');
         const message = picker.querySelector('p'), open = picker.querySelector('button');
         let loadingWorktrees = false;
@@ -339,37 +979,102 @@
             ...(file.working !== ' ' ? [['working', 'Working tree']] : [])
           ];
           details.appendChild(summary);
-          details.addEventListener('toggle', () => {
-            if (!details.open || details.childElementCount > 1) return;
-            for (const [kind, label] of kinds) {
+          const sections = [];
+          let loading, displayed;
+          function read() {
+            return loading ??= Promise.all(kinds.map(async ([kind],index) => {
+              const query = revisionQuery ? { path:file.path, ...revisionQuery } : { path:file.path,kind };
+              try {
+                const result = await H.call('GET', url + '?' + new URLSearchParams(query));
+                return {patch:result?.patch,open:async()=>{
+                  details.open = true;
+                  await display();
+                  return sections[index]?.querySelector('pre');
+                }};
+              } catch(error) { return {error:error.message}; }
+            }));
+          }
+          function display() {
+            if (displayed) return displayed;
+            for (const [,label] of kinds) {
               const section = el('section', 'ws-git-patch');
-              const progress = el('p', 'faint', 'Loading patch…');
-              section.append(el('h3', null, label), progress);
-              details.appendChild(section);
-              const query = revisionQuery ? { path: file.path, ...revisionQuery } : { path: file.path, kind };
-              H.call('GET', url + '?' + new URLSearchParams(query)).then(
-                result => progress.replaceWith(result?.patch ? patchView(result.patch) : el('p', 'faint', 'No patch available')),
-                error => { progress.textContent = error.message; }
-              );
+              section.append(el('h3',null,label),el('p','faint','Loading patch…'));
+              sections.push(section);
+              details.append(section);
             }
-          });
+            displayed = read().then(patches => {
+              if (!d.open || !details.isConnected) return;
+              patches.forEach(({patch,error},index)=>{
+                const [kind,label] = kinds[index];
+                const commitId = revisionQuery?.commit || (revisionQuery?.link && revisionQuery.revision);
+                const patchSource = commitId ? 'Commit ' + commitId : revisionQuery?.base
+                  ? 'Branch comparison against ' + baseLabel(revisionQuery.base) + ' (' + revisionQuery.revision + ')'
+                  : label;
+                sections[index].lastElementChild.replaceWith(patch ? patchCard(patch, file.path, kind, {
+                  source: patchSource,
+                  addDraft: text => {
+                    d.addEventListener('close', () => addDraft(text), { once: true });
+                    d.close();
+                  }
+                }) : el('p','faint',error || 'No patch available'));
+              });
+            });
+            return displayed;
+          }
+          details.addEventListener('toggle',()=>{if(details.open)display();});
+          find.add({ read, loaded:()=>!!displayed });
           return details;
         }
+        let exportSelection;
         function showFiles(files, revisionQuery) {
           for (const file of files) list.appendChild(showFile(file, revisionQuery));
           if (!files.length) list.appendChild(el('p', 'faint', 'No changes to review'));
+          if (files.length && revisionQuery) {
+            exportSelection = revisionQuery;
+            download.disabled = false;
+            download.hidden = false;
+          }
+          find.finish();
         }
         const readReview = query => H.call('GET', query ? url + '?' + new URLSearchParams(query) : url);
+        download.onclick = async () => {
+          const selection = exportSelection;
+          if (!selection || download.disabled) return;
+          download.disabled = true;
+          try {
+            const result = await readReview({ ...selection, export: '1' });
+            if (!d.open || exportSelection !== selection) return;
+            if (result?.patch) {
+              const id = selection.commit || (selection.link && selection.revision);
+              downloadPatch(d, result.patch, id ? id.slice(0, 12) + '.patch' : 'comparison.patch');
+              if (result.omitted) H.toast('Patch downloaded. Protected paths were excluded.');
+            } else H.toast('No exportable changes');
+          } catch (error) {
+            if (d.open && exportSelection === selection) H.toast(error.message);
+          } finally {
+            if (exportSelection === selection) download.disabled = false;
+          }
+        };
         async function load(keepHistory = false) {
           const isHistory = source.value === 'commits';
           const base = isHistory ? historyBase.value : source.value;
           for (const control of [refresh, source, historyBase, commit]) control.disabled = true;
           historyBase.parentElement.hidden = !isHistory;
           commitWorktree.hidden = true;
+          download.hidden = true;
+          exportSelection = undefined;
           if (!isHistory) commit.parentElement.hidden = true;
-          status.textContent = isHistory ? 'Reading commits…' : 'Reading Git changes…';
+          status.textContent = linked ? 'Looking for the commit…' : isHistory ? 'Reading commits…' : 'Reading Git changes…';
+          find.reset();
           list.replaceChildren();
           try {
+            if (linked) {
+              const selection = { link: linked.lookup };
+              const result = await readReview(selection);
+              status.textContent = result ? 'Changes in commit ' + result.commit.slice(0, 12) : 'This commit is unavailable in this checkout.';
+              if (result) showFiles(result.files, { ...selection, revision: result.commit });
+              return;
+            }
             if (isHistory) {
               const range = base ? { base } : {};
               if (!keepHistory) {
@@ -429,7 +1134,7 @@
     });
   }
 
-  function trackChanges(turn, e) {
+  function trackChanges(turn, e, addDraft) {
     if (e.t !== 'tool_call' && e.t !== 'tool_result') return;
     const key = JSON.stringify([e.sub || '', e.id]);
     if (e.t === 'tool_call') {
@@ -455,9 +1160,12 @@
     if (!file) {
       const detail = el('details', 'ws-diff'), patches = [];
       detail.appendChild(el('summary', null, path || (call ? 'Patch from ' + call.name : 'Recorded patch')));
+      let number = 0;
       file = { detail, patches, render() {
         if (!detail.open) return;
-        for (const patch of patches.splice(0)) detail.appendChild(patch ? patchView(patch) : el('p', 'ws-line faint', 'No patch recorded'));
+        for (const patch of patches.splice(0)) detail.appendChild(patch ? patchCard(patch, path, String(++number), {
+          source: 'Recorded turn change', addDraft
+        }) : el('p', 'ws-line faint', 'No patch recorded'));
       } };
       detail.addEventListener('toggle', file.render);
       review.detail.appendChild(detail);
@@ -549,6 +1257,7 @@
         '<span class="hint">Creates a sibling folder at the project’s current commit.</span></label>' +
         '<label class="field" data-session-worktree hidden><span>Worktree branch</span><input class="input" name="worktreeBranch" maxlength="120" placeholder="helios/my-change" autocomplete="off" spellcheck="false">' +
         '<span class="hint">Leave blank for detached HEAD.</span></label>' +
+        '<div data-session-worktree hidden>' + carryEditsField + '</div>' +
         `<label class="field"><span>Model</span><select class="input" name="backend">${H.MODELS.map(m => `<option>${esc(m[0])}</option>`).join('')}` +
         `<optgroup label="${OWN}">${TOOLS.map(t => `<option>${t}</option>`).join('')}</optgroup></select>` +
         `<span class="hint" data-own hidden>Edits and commands in this folder run without asking.</span></label>` +
@@ -570,7 +1279,7 @@
           if (own(backend)) return 'Choose an existing folder already granted to this model.';
           const name = v('worktreeName').trim(), branch = v('worktreeBranch').trim();
           if (!name) return 'Enter a worktree folder name.';
-          input.worktree = { name, ...(branch ? { branch } : {}) };
+          input.worktree = { name, ...(branch ? { branch } : {}), ...(form.elements.carryEdits.checked ? { carryEdits: true } : {}) };
         }
         if (!busy) {
           busy = true;
@@ -584,15 +1293,174 @@
       } });
   };
 
+  const findHighlights = window.Highlight && window.CSS?.highlights ? new Highlight() : null;
+  if (findHighlights) CSS.highlights.set('helios-thread-find', findHighlights);
+
+  function projectFind(node, log) {
+    const bar = findBar('Find in project chat','Find in this chat');
+    log.before(bar);
+    const input = bar.querySelector('input'), status = bar.querySelector('[role=status]');
+    const [previous, next, close] = bar.querySelectorAll('button');
+    let results = [], index = -1, activeRange, activeEntry, returnFocus, frame;
+    let content = new WeakMap();
+
+    function clearHighlight() {
+      if (activeRange) findHighlights?.delete(activeRange);
+      activeEntry?.classList.remove('ws-find-current','ws-find-fallback');
+      activeRange = activeEntry = undefined;
+    }
+    function selectMatch(scroll) {
+      clearHighlight();
+      const hit = results[index];
+      if (hit) {
+        const first = hit.parts.find(p => p.end > hit.offset);
+        const last = hit.parts.find(p => p.end >= hit.end);
+        if (first && last) {
+          const range = document.createRange();
+          range.setStart(first.node, hit.offset - first.start);
+          range.setEnd(last.node, hit.end - last.start);
+          activeRange = range;
+          activeEntry = hit.entry;
+          activeEntry.classList.add('ws-find-current');
+          if (findHighlights) findHighlights.add(range);
+          else activeEntry.classList.add('ws-find-fallback');
+          if (scroll) {
+            const bounds = range.getBoundingClientRect(), viewport = log.getBoundingClientRect();
+            log.scrollTop += bounds.top - viewport.top - Math.max(12, (viewport.height - bounds.height) / 3);
+          }
+        }
+      }
+      const label = hit ? (index + 1) + ' of ' + results.length : input.value.trim() ? 'No matches' : '';
+      if (status.textContent !== label) status.textContent = label;
+      previous.disabled = next.disabled = !results.length;
+    }
+    function messageText(entry) {
+      const saved = content.get(entry);
+      if (saved) return saved;
+      const source = entry.matches('.me') ? entry.firstElementChild : entry;
+      let text = '', block;
+      const parts = [];
+      if (source) {
+        const walk = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+        for (let leaf = walk.nextNode(); leaf; leaf = walk.nextNode()) {
+          if (!leaf.length) continue;
+          const owner = leaf.parentElement.closest('p,li,pre,blockquote,h1,h2,h3,h4,th,td') || source;
+          if (block && owner !== block) text += '\n';
+          block = owner;
+          const start = text.length;
+          text += leaf.data;
+          parts.push({ node:leaf,start,end:text.length });
+        }
+      }
+      const value = { text, parts };
+      content.set(entry,value);
+      return value;
+    }
+    function find(scroll = false) {
+      const old = scroll ? null : results[index], phrase = input.value.trim();
+      results = [];
+      if (phrase) {
+        const pattern = findPattern(phrase);
+        for (const entry of log.querySelectorAll(':scope > .ws-turn > :is(.entry.me,[data-ws-reply])')) {
+          const { text, parts } = messageText(entry);
+          for (const match of text.matchAll(pattern)) results.push({entry,parts,offset:match.index,end:match.index+match[0].length});
+        }
+      }
+      const retained = old ? results.findIndex(hit => hit.entry === old.entry && hit.offset === old.offset) : -1;
+      index = results.length ? Math.max(0,retained) : -1;
+      selectMatch(scroll);
+    }
+    const observer = new MutationObserver(records => {
+      for (const {target} of records) {
+        const entry = (target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement)?.closest('.entry.me,[data-ws-reply]');
+        if (entry) content.delete(entry);
+      }
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; find(); });
+    });
+    function open() {
+      if (bar.hidden) {
+        returnFocus = document.activeElement;
+        bar.hidden = false;
+        observer.observe(log,{childList:true,characterData:true,subtree:true});
+        find();
+      }
+      input.focus();
+      input.select();
+    }
+    function hide(restore = true) {
+      bar.hidden = true;
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      clearHighlight();
+      results = [];
+      index = -1;
+      content = new WeakMap();
+      if (restore) {
+        if (returnFocus?.isConnected && node.closest('.ws-win')?.contains(returnFocus)) returnFocus.focus({preventScroll:true});
+        else node.querySelector('.ws-dock textarea')?.focus({preventScroll:true});
+      }
+    }
+    function move(delta) {
+      if (frame) { cancelAnimationFrame(frame); frame = 0; find(); }
+      if (!results.length) return;
+      index = (index + delta + results.length) % results.length;
+      selectMatch(true);
+    }
+    function key(event) {
+      const pane = node.closest('.ws-win.focus');
+      if (event.defaultPrevented || event.isComposing || !node.isConnected || !pane ||
+          document.activeElement !== document.body && !pane.contains(document.activeElement) ||
+          document.querySelector('dialog[open]:not([inert])')) return;
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        open();
+      } else if (event.key === 'Escape' && !bar.hidden && node.closest('.ws-win')?.contains(event.target)) {
+        event.preventDefault();
+        hide();
+      }
+    }
+    document.addEventListener('keydown',key);
+    input.addEventListener('input',() => find(true));
+    input.addEventListener('keydown',event => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      move(event.shiftKey ? -1 : 1);
+    });
+    next.onclick = () => move(1);
+    previous.onclick = () => move(-1);
+    close.onclick = () => hide();
+    return { open, destroy() { hide(false); document.removeEventListener('keydown',key); } };
+  }
+
   /* ---------- project windows ---------- */
   H.workspace.register('project', (leaf, win) => {
     const id = leaf.id, asks = new Map(), turns = new Map(), pending = new Set(), sent = new Map();
     const lastSubRows = new Map();
     let s = list.find(x => x.id === id) || null;
+    let latestHandoff = '', forking = false;
     const node = el('div', 'ws-pane');
     node.innerHTML = '<div class="ws-turn-nav" hidden><select class="input" aria-label="Jump to turn"><option value="">Jump to turn</option></select></div>' +
       '<div class="ws-log ws-proj-log cx-log" role="log"></div><div class="ws-dock"></div>';
     const log = node.querySelector('.ws-log'), select = node.querySelector('select'), timeline = writer(log);
+    const find = projectFind(node, log);
+    log.addEventListener('click', event => {
+      const anchor = event.target.closest('[data-ws-reply] a[href]');
+      if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const pull = pullLink(anchor.href);
+      if (pull) {
+        event.preventDefault();
+        openPullReview(id, pull, addReviewDraft);
+        return;
+      }
+      const lookup = commitLink(anchor);
+      if (!lookup) return;
+      event.preventDefault();
+      openGitReview(id, addReviewDraft, { href: anchor.href, lookup });
+    });
+    const handoffNotice = el('p', 'ws-line faint');
+    handoffNotice.hidden = true;
+    log.prepend(handoffNotice);
     select.onchange = () => {
       const turn = turns.get(select.value);
       if (!turn) return;
@@ -604,6 +1472,11 @@
     const dock = node.querySelector('.ws-dock');
     const draft = composer(dock, 'Tell Helios what to do in this folder…', text => H.call('POST', `${BASE}/${id}/messages`, { text }),
       () => [...sent.values()].map(turn => turn.promptText));
+    function addReviewDraft(text) {
+      if (!node.isConnected) { H.toast('Reopen this project session to add the change to its draft'); return; }
+      const existing = dock.querySelector('textarea').value;
+      draft((existing ? '\n\n' : 'What should I know about this change?\n\n') + text);
+    }
     installPromptStash(dock, id, draft);
     if (displacedDrafts.has(id)) {
       const previous = displacedDrafts.get(id);
@@ -613,9 +1486,21 @@
     const git = el('button', 'btn sm ws-git-button', 'Git');
     git.type = 'button';
     git.setAttribute('aria-label', 'Git changes');
-    git.onclick = () => openGitReview(id);
+    git.onclick = () => openGitReview(id, addReviewDraft);
     dock.querySelector('.comp-input').prepend(git);
-    const load = () => H.call('GET', `${BASE}/${id}`).then(v => { s = v; win.refresh(); }, e => { if (/not found/i.test(e.message)) win.close(); });
+    function showHandoffNotice() {
+      const source = s?.forkedFrom;
+      handoffNotice.hidden = !source?.omitted;
+      if (handoffNotice.hidden || handoffNotice.childElementCount) return;
+      const link = el('button', 'btn sm', 'Open source session');
+      link.type = 'button';
+      link.onclick = () => {
+        const leaf = { kind: 'project', id: source.id };
+        if (!H.workspace.open(leaf, 'right')) H.workspace.open(leaf, 'focus');
+      };
+      handoffNotice.append(`Some history from ${source.omitted} ${source.omitted === 1 ? 'turn' : 'turns'} stayed in the source session. `, link);
+    }
+    const load = () => H.call('GET', `${BASE}/${id}`).then(v => { s = v; showHandoffNotice(); win.refresh(); }, e => { if (/not found/i.test(e.message)) win.close(); });
     const config = patch => H.call('POST', `${BASE}/${id}/config`, patch).then(v => { s = v; win.refresh(); }, e => H.toast(e.message));
 
     function getTurn(e) {
@@ -651,6 +1536,126 @@
       return out.add(row);
     }
     const step = (turn, role, text) => { subRow(turn, role).querySelector('.ws-step').textContent = text; };
+    async function forkSession(turnId, before = false, worktree, dialog) {
+      if (forking) return;
+      forking = true;
+      try {
+        const fork = await H.call('POST', `${BASE}/${id}/fork`, { turnId, ...(before ? { before: true } : {}), ...(worktree ? { worktree } : {}) });
+        const dismissed = dialog && (!dialog.open || dialog.inert);
+        dialog?.close();
+        await refresh();
+        if (dismissed) { H.toast('Worktree and session created'); return; }
+        if (node.isConnected) win.focus();
+        const opened = openBesideProject(fork.id);
+        if (before) opened?.appendDraft(fork.draft);
+      } catch (error) {
+        if (dialog?.open) {
+          const message = dialog.querySelector('.dlg-error');
+          message.textContent = error.message;
+          message.hidden = false;
+        } else H.toast(error.message);
+      }
+      finally { forking = false; }
+    }
+    function continueInWorktree(turnId, checkpoint) {
+      H.openDialog({
+        title: checkpoint ? 'Continue from checkpoint' : 'Continue in new worktree', submit: 'Continue',
+        text: checkpoint ? 'The new worktree restores the saved code and the conversation through the checkpoint’s turn.'
+          : 'The new checkout starts at the current commit. The new session carries over the conversation.',
+        fields: '<label class="field"><span>Worktree folder name</span><input class="input" name="name" maxlength="100" autocomplete="off" spellcheck="false"></label>' +
+          '<label class="field"><span>Worktree branch</span><input class="input" name="branch" maxlength="120" placeholder="helios/my-change" autocomplete="off" spellcheck="false">' +
+          '<span class="hint">Leave blank for detached HEAD.</span></label>' + (checkpoint ? '' : carryEditsField),
+        onSubmit(form, dialog) {
+          const name = form.elements.name.value.trim(), branch = form.elements.branch.value.trim();
+          if (!name) return 'Enter a worktree folder name.';
+          void forkSession(turnId, false, {
+            name, ...(branch ? { branch } : {}),
+            ...(checkpoint ? { checkpoint } : form.elements.carryEdits.checked ? { carryEdits: true } : {})
+          }, dialog);
+          return 'Creating worktree and session…';
+        }
+      });
+    }
+    function showCheckpoints() {
+      const url = `${BASE}/${id}/checkpoints`;
+      let saving = false;
+      function deleteCheckpoint(parent, entry) {
+        let deleting = false;
+        H.openDialog({
+          title: 'Delete checkpoint', submit: 'Delete checkpoint',
+          text: `Delete “${esc(entry.label)}” from this session?`, fields: '',
+          onSubmit(_form, dialog) {
+            if (!deleting) {
+              deleting = true;
+              H.call('POST', url + '/' + entry.id, {}).then(() => {
+                dialog.close();
+                if (parent.open) refreshCheckpoints(parent);
+              }, error => {
+                deleting = false;
+                const message = dialog.querySelector('.dlg-error');
+                message.textContent = error.message; message.hidden = false;
+              });
+            }
+            return 'Deleting checkpoint…';
+          }
+        });
+      }
+      async function refreshCheckpoints(dialog) {
+        const target = dialog.querySelector('.ws-checkpoint-list');
+        target.replaceChildren(el('p', 'faint', 'Loading checkpoints…'));
+        try {
+          const entries = await H.call('GET', url);
+          if (!dialog.open) return;
+          target.replaceChildren();
+          if (!entries.length) target.append(el('p', 'faint', 'No saved checkpoints'));
+          for (const entry of entries) {
+            const row = el('div', 'ws-checkpoint-row');
+            const view = el('button', 'btn sm', 'Continue from checkpoint'), remove = el('button', 'btn sm', 'Delete');
+            view.type = remove.type = 'button';
+            remove.setAttribute('aria-label', 'Delete ' + entry.label);
+            view.onclick = () => { dialog.close(); continueInWorktree(entry.turnId, entry.id); };
+            remove.onclick = () => deleteCheckpoint(dialog, entry);
+            const meta = (entry.automatic ? 'Automatic · ' : '') + entry.commit.slice(0, 12) + ' · ' + new Date(entry.createdAt).toLocaleString();
+            row.append(el('strong', null, entry.label), el('small', 'faint', meta), view, remove);
+            target.append(row);
+          }
+        } catch (error) { target.textContent = error.message; }
+      }
+      H.openDialog({
+        title: 'Checkpoints', submit: 'Save checkpoint',
+        text: 'Save the current commit, staged and unstaged edits, and new project files with the conversation through the latest finished turn.',
+        fields: '<label class="ws-carry-edits"><input type="checkbox" name="automatic" aria-describedby="ws-checkpoint-retention"> Save a checkpoint after each turn</label>' +
+          '<div class="hint" id="ws-checkpoint-retention">Keeps up to five recent automatic checkpoints in this session.</div>' +
+          '<div class="ws-checkpoint-list" aria-live="polite"></div>' +
+          H.dialogField('Checkpoint name', 'label', 'Before the refactor'),
+        init(dialog) {
+          dialog.querySelector('[name="label"]').maxLength = 100;
+          const automatic = dialog.querySelector('[name="automatic"]');
+          automatic.checked = Boolean(s?.autoCheckpoint);
+          automatic.onchange = async () => {
+            automatic.disabled = true;
+            try { applySession(await H.call('POST', url + '/automatic', { enabled: automatic.checked })); }
+            catch (error) { H.toast(error.message); }
+            finally { automatic.checked = Boolean(s?.autoCheckpoint); automatic.disabled = false; }
+          };
+          refreshCheckpoints(dialog);
+        },
+        onSubmit(form, dialog) {
+          const label = form.elements.label.value.trim(), message = dialog.querySelector('.dlg-error');
+          if (!label) return 'Enter a checkpoint name.';
+          if (!saving) {
+            saving = true;
+            H.call('POST', url, { label }).then(() => {
+              form.elements.label.value = ''; message.hidden = true;
+              if (dialog.open) refreshCheckpoints(dialog);
+              H.toast('Checkpoint saved');
+            }, error => { message.textContent = error.message; message.hidden = false; })
+              .finally(() => { saving = false; });
+          }
+          return 'Saving checkpoint…';
+        }
+      });
+    }
     function addForkButtons(turn, turnId) {
       const actions = el('div', 'ws-fork-actions');
       function add(label, tip, before) {
@@ -660,24 +1665,12 @@
         button.onclick = async () => {
           const buttons = actions.querySelectorAll('button');
           buttons.forEach(b => { b.disabled = true; });
-          try {
-            const fork = await H.call('POST', `${BASE}/${id}/fork`, { turnId, ...(before ? { before: true } : {}) });
-            await refresh();
-            const leaf = { kind: 'project', id: fork.id };
-            if (before && node.isConnected) win.focus();
-            if (!H.workspace.open(leaf, 'right') && (!before || !H.workspace.open(leaf, 'down'))) {
-              const current = H.workspace.windows().find(w => w.focused);
-              const draftText = current?.leaf.id === id && dock.querySelector('textarea').value;
-              if (before && draftText) displacedDrafts.set(id, draftText);
-              H.workspace.open(leaf, 'focus');
-            }
-            if (before) H.workspace.windows().find(w => w.leaf.id === fork.id)?.pane.appendDraft(fork.draft);
-          } catch (error) { H.toast(error.message); }
+          try { await forkSession(turnId, before); }
           finally { buttons.forEach(b => { b.disabled = false; }); }
         };
         actions.appendChild(button);
       }
-      if (turn.canFork) add('Fork here', 'Continue this conversation in a new project window', false);
+      add('Fork here', 'Continue this conversation in a new project window', false);
       add('Edit in new session', 'Edit this prompt with the conversation before it', true);
       turn.out.add(actions);
     }
@@ -774,7 +1767,7 @@
     function apply(e) {
       timeline.stick(() => {
         const turn = getTurn(e), { out, group, subs, tasks } = turn;
-        trackChanges(turn, e);
+        trackChanges(turn, e, addReviewDraft);
         if (e.sub) {   /* a subagent's steps, words and Daniel's messages to it fold into its row; its prompts still need Daniel here */
           if (e.t === 'permission') ask(e, out);
           else step(turn, e.sub, e.t === 'tool_call' ? `${e.name} ${arg(e.input)}` : e.t === 'tool_result' ? e.summary : e.t === 'text' || e.t === 'user' ? e.v : e.message || '');
@@ -830,21 +1823,30 @@
           }
           case 'backend': out.line(`Running on ${e.target}: ${e.reason}`, 'faint'); load(); break;
           case 'error': out.line(e.message, 'faint'); break;
+          case 'checkpoint': {
+            if (!turn.checkpointStatus) {
+              turn.checkpointStatus = out.line('', 'faint');
+              turn.checkpointStatus.setAttribute('aria-live', 'polite');
+            }
+            turn.checkpointStatus.textContent = e.state === 'saving' ? 'Saving checkpoint…'
+              : e.state === 'saved' ? 'Checkpoint saved' : 'Checkpoint could not be saved. ' + e.message;
+            break;
+          }
           case 'status':
             hideQueued(turn);
             if (e.state === 'thinking' && turn.ownPrompt) sent.set(e.turnId, turn);
             if (e.state === 'idle') {
               pending.delete(e.turnId); turn.reply = null; subs.forEach(r => { r.dataset.s = ''; });
-              if (!turn.hasForkActions && (turn.canFork || sent.has(e.turnId))) {
+              if (!turn.hasForkActions && sent.has(e.turnId)) {
                 addForkButtons(turn, e.turnId);
                 turn.hasForkActions = true;
+                latestHandoff = e.turnId;
               }
             }
             break;
           case 'done':
             hideQueued(turn);
-            turn.canFork = turn.ownPrompt && e.outcome !== 'error' && e.outcome !== 'interrupted';
-            if (turn.canFork) sent.set(e.turnId, turn);
+            if (turn.ownPrompt && e.outcome !== 'error' && e.outcome !== 'interrupted') sent.set(e.turnId, turn);
             if (turn.reply) H.markdown(turn.reply, turn.reply._md, true);
             turn.reply = null;
             load();
@@ -898,12 +1900,87 @@
         if (message) H.toast(message, { action: { label: 'Undo', run: () => organizeSession(key, !value) } });
       } catch (error) { H.toast(error.message); }
     }
+    async function openProjectTool(target) {
+      try {
+        const result = await window.heliosDesktop.openProject(id, target);
+        if (!result.ok) H.toast(result.error);
+      } catch (error) { H.toast(error.message); }
+    }
+    function openProjectTerminal() {
+      const desktop = window.heliosDesktop;
+      H.openDialog({
+        title: 'Project terminal', submit: 'Close',
+        fields: '<div class="ws-terminal-slot" role="status">Opening terminal…</div>',
+        init(dialog) {
+          dialog.classList.add('ws-terminal-dialog');
+          dialog.querySelector('[data-cancel]').hidden = true;
+          const slot = dialog.querySelector('.ws-terminal-slot');
+          let handle;
+          const bounds = () => {
+            const {x,y,width,height} = slot.getBoundingClientRect();
+            return {x,y,width,height};
+          };
+          const layout = () => {
+            if (handle) desktop.terminalLayout(handle,dialog.open && !dialog.inert ? bounds() : null);
+          };
+          const size = new ResizeObserver(layout), closing = new MutationObserver(layout);
+          size.observe(slot);
+          closing.observe(dialog,{attributes:true,attributeFilter:['inert']});
+          window.addEventListener('resize',layout);
+          const off = desktop.onTerminalHidden(value => { if (value === handle && dialog.open) dialog.close(); });
+          const offExcerpt = desktop.onTerminalExcerpt(excerpt => {
+            if (!handle || excerpt?.handle !== handle || excerpt.id !== id || !dialog.open || dialog.inert || !node.isConnected) return;
+            if (!draft.attachTerminal(excerpt)) { H.toast('This terminal excerpt would make the draft too long.'); return; }
+            dialog.addEventListener('close',() => dock.querySelector('textarea').focus(),{once:true});
+            dialog.close();
+          });
+          dialog.addEventListener('close',() => {
+            layout(); size.disconnect(); closing.disconnect(); off(); offExcerpt();
+            window.removeEventListener('resize',layout);
+          },{once:true});
+          requestAnimationFrame(async () => {
+            if (!dialog.open || dialog.inert) return;
+            try {
+              const result = await desktop.projectTerminal(id,bounds());
+              if (!result.ok) throw Error(result.error);
+              handle = result.handle;
+              layout();
+            } catch (error) { slot.textContent = error.message; }
+          });
+        },
+        onSubmit:()=>true
+      });
+    }
+    function reviewPullRequest() {
+      H.openDialog({
+        title: 'Review GitHub pull request', submit: 'Review',
+        fields: H.dialogField('Pull request link', 'link', 'https://github.com/owner/repo/pull/123'),
+        onSubmit(form, dialog) {
+          const link = pullLink(form.elements.link.value.trim());
+          if (!link) return 'Enter a GitHub pull request link.';
+          dialog.addEventListener('close', () => openPullReview(id, link, addReviewDraft), { once:true });
+          return true;
+        }
+      });
+    }
     return {
       node,
       title: () => s ? displayTitle(s) : record(id)?.title || 'Project',
       state: () => asks.size ? 'you' : running() ? 'run' : '',
       menu: () => !s ? [{ label: 'Loading session…', disabled: true }] : [
         { label: 'Rename session', run: renameSession },
+        ...(window.heliosDesktop?.openProject ? [
+          { label: 'Open in Terminal', icon: 'terminal', run: () => openProjectTool('terminal') },
+          { label: 'Open in Finder', icon: 'folder', run: () => openProjectTool('finder') }
+        ] : []),
+        ...(window.heliosDesktop?.projectTerminal ? [{label:'Project terminal',icon:'terminal',run:openProjectTerminal}] : []),
+        { label: 'Continue in new session', disabled: !latestHandoff || forking, run: () => forkSession(latestHandoff) },
+        { label: 'Continue in new worktree', disabled: !latestHandoff || forking, run: () => continueInWorktree(latestHandoff) },
+        { label: 'Checkpoints', run: showCheckpoints },
+        { label: 'Project files', icon: 'folder', run: () => openProjectFiles(id) },
+        { label: 'Find in chat', icon: 'search', run: find.open },
+        { label: 'Review GitHub pull request', run: reviewPullRequest },
+        ...(s.pullRequest ? [{ label:'Review linked pull request', run:() => openPullReview(id, s.pullRequest.url, addReviewDraft) }] : []),
         ...(!s.archived ? [{
           label: s.pinned ? 'Unpin session' : 'Pin session', icon: 'pin',
           run: () => organizeSession('pinned', !s.pinned, s.pinned ? 'Session unpinned' : 'Session pinned')
@@ -927,10 +2004,11 @@
         else if (act === 'stop') H.call('POST', `${BASE}/${id}/interrupt`, {}).catch(err => H.toast(err.message));
       },
       appendDraft: draft,
+      draftText: draft.text,
       level: () => s?.sensitivity || record(id)?.sensitivity || 'cloud',
       takesLocal: () => String(s?.backend || '').startsWith('Local'),
       reconnect: () => stream.reconnect(),
-      destroy() { stream.stop(); off(); }
+      destroy() { find.destroy(); stream.stop(); off(); }
     };
   }, isProject);
 

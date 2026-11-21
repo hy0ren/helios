@@ -2,7 +2,7 @@
 # Daniel runs this on the Studio after `sudo bash ops/agent-user.sh setup` (it needs the real users; ops/test.sh is the
 # offline part). Every line is a boundary the agents must not cross.
 set -uo pipefail
-VAULT=${HELIOS_VAULT:-$HOME/Helios}
+VAULT=${HELIOS_VAULT:-$HOME/Helios/Vault}
 SOCK="$HOME/Library/Application Support/Helios/brain.sock"
 fails=0
 check() { if eval "$2" >/dev/null 2>&1; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }

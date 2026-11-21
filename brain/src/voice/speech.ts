@@ -10,7 +10,7 @@ export interface Speech {
   saveSettings(patch: Partial<VoiceSettings>): Promise<VoiceSettings>;
 }
 export interface SpeechConfig { vault: Vault; sttUrl?: string; ttsUrl?: string; ffmpegPath?: string; timeoutMs?: number }
-export const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({ voice: 'af_heart', speed: 1 });
+const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({ voice: 'af_heart', speed: 1 });
 export const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const MAX_WAV_BYTES = 24 * 1024 * 1024;
 const MAX_TEXT = 8000;

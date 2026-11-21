@@ -1,0 +1,429 @@
+import { WebContentsView, ipcMain } from 'electron';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { projectActions } from './terminal/actions.mjs';
+import { terminalHistory } from './terminal/history.mjs';
+import { createScreen } from './terminal/screen.mjs';
+
+const asset = new URL('./terminal/index.html', import.meta.url);
+const preload = fileURLToPath(new URL('./terminal/preload.cjs', import.meta.url));
+const helper = fileURLToPath(new URL('./terminal/pty.py', import.meta.url));
+const limit = 64_000;
+const maxTabs = 4, maxShells = 12;
+const sessionId = /^chat-[a-f0-9-]{36}$/;
+const denied = () => ({ ok:false, error:'Forbidden' });
+const rowsText = rows => (rows.length ? rows.map(row=>row.map(([text])=>text).join('').trimEnd()).join('\n')+'\n' : '').slice(-limit);
+
+// Keep escape sequences out of the transcript across stream chunk boundaries.
+function plainOutput() {
+  let mode = '', carriage = false;
+  return text => {
+    const lines = [];
+    for (const char of text) {
+      if (mode === 'string') { if (char === '\x07' || char === '\x9c') mode = ''; else if (char === '\x1b') mode = 'end string'; continue; }
+      if (mode === 'end string') { mode = char === '\\' ? '' : 'string'; continue; }
+      if (mode === 'CSI') { if (char >= '@' && char <= '~') mode = ''; continue; }
+      if (mode === 'ESC') {
+        mode = char === '[' ? 'CSI' : ']P_^X'.includes(char) ? 'string' : '';
+        continue;
+      }
+      if (char === '\x1b') { mode = 'ESC'; continue; }
+      if (char === '\x9b') { mode = 'CSI'; continue; }
+      if ('\x90\x98\x9d\x9e\x9f'.includes(char)) { mode = 'string'; continue; }
+      if (carriage) { if (char !== '\n') lines.push('\n'); carriage = false; }
+      if (char === '\r') carriage = true;
+      else if (char === '\n' || char === '\t' || char >= ' ' && !/[\x7f-\x9f]/.test(char)) lines.push(char);
+    }
+    return lines.join('');
+  };
+}
+
+export function registerProjectTerminals({ app, getWindow, isMainPage, folder }) {
+  const entries = new Map(), ownerVersions = new WeakMap(), shells = new Set();
+  const actions = projectActions(app.getPath('userData'));
+  const history = terminalHistory(app.getPath('userData'));
+  let visible, opening = false;
+  const status = tab => tab.starting && !tab.child ? 'Starting shell…' : tab.status;
+  const shown = (entry,tab) => entry.active === tab || entry.split?.tabs.includes(tab);
+  const pane = tab => ({ tab:tab.id, generation:tab.generation, text:tab.text, status:status(tab), screen:tab.screen?.snapshot() ?? null });
+  const state = entry => {
+    const { active, split } = entry, selected = pane(active);
+    return {
+      path:entry.path, handle:entry.handle, ...selected,
+      keepHistory:entry.keepHistory, historyError:entry.historyError,
+      tabs:entry.tabs.map(tab=>({ id:tab.id, name:tab.name, status:status(tab) })), canAdd:entry.tabs.length < maxTabs,
+      split:split ? { direction:split.direction, panes:split.tabs.map(tab=>tab===active?selected:pane(tab)) } : null,
+    };
+  };
+  const send = entry => {
+    if (visible === entry && !entry.view.webContents.isDestroyed()) entry.view.webContents.send('helios:terminal-output', state(entry));
+  };
+  function saveHistory(entry) {
+    clearTimeout(entry.historyTimer);
+    entry.historyTimer = undefined;
+    if (!entry.keepHistory || !entry.historyDirty) return;
+    history.write(entry.id,{
+      path:entry.path, nextTab:entry.nextTab, active:entry.tabs.indexOf(entry.active),
+      split:entry.split && {direction:entry.split.direction, indices:entry.split.tabs.map(tab=>entry.tabs.indexOf(tab))},
+      tabs:entry.tabs.map(tab=>({name:tab.name, rows:tab.screen?.archive() ?? []})),
+    });
+    entry.historyDirty = false;
+  }
+  function flushHistory(entry) {
+    const previous = entry.historyError;
+    try { saveHistory(entry); entry.historyError = undefined; }
+    catch { entry.historyError = 'Terminal history could not be saved on this Mac.'; }
+    if (previous !== entry.historyError) send(entry);
+  }
+  function touchHistory(entry) {
+    if (!entry.keepHistory || entries.get(entry.id) !== entry) return;
+    entry.historyDirty = true;
+    if (!entry.historyTimer) {
+      entry.historyTimer = setTimeout(()=>flushHistory(entry),1000);
+      entry.historyTimer.unref();
+    }
+  }
+  function detach(entry, notify = false) {
+    if (visible !== entry) return;
+    visible = undefined;
+    if (entry.owner.isDestroyed()) return;
+    entry.owner.contentView.removeChildView(entry.view);
+    if (notify) {
+      entry.owner.webContents.focus();
+      entry.owner.webContents.send('helios:terminal-hidden', entry.handle);
+    }
+  }
+  function stop(tab) {
+    const child = tab.child;
+    if (!child || tab.status === 'Stopping shell…') return;
+    tab.status = 'Stopping shell…';
+    child.kill('SIGTERM');
+    const deadline = setTimeout(() => child.kill('SIGKILL'), 1500);
+    deadline.unref();
+    child.once('close', () => clearTimeout(deadline));
+  }
+  function selectTab(entry, tab) {
+    if (entry.split && !entry.split.tabs.includes(tab)) {
+      entry.split.tabs[entry.split.tabs.indexOf(entry.active)] = tab;
+    }
+    entry.active = tab;
+  }
+  function addTab(entry, name) {
+    const tab = { id:randomUUID(), name:name ?? 'Shell '+entry.nextTab++, generation:0, text:'', status:'Shell stopped', columns:110, rows:30 };
+    entry.tabs.push(tab);
+    return tab;
+  }
+  function closeTab(tab) {
+    stop(tab);
+    clearTimeout(tab.flush);
+    tab.flush = undefined;
+  }
+  function dispose(entry) {
+    detach(entry);
+    flushHistory(entry);
+    for (const tab of entry.tabs) closeTab(tab);
+    entry.tabs.length = 0;
+    if (entries.get(entry.id) === entry) entries.delete(entry.id);
+    if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+  }
+  function bounds(owner, rect) {
+    if (!rect || !['x','y','width','height'].every(name => Number.isFinite(rect[name]))) return null;
+    const [width, height] = owner.getContentSize(), zoom = owner.webContents.getZoomFactor();
+    const clamp = (value, max) => Math.max(0, Math.min(max, Math.round(value * zoom)));
+    const x = clamp(rect.x,width), y = clamp(rect.y,height);
+    return {x,y,width:clamp(rect.width,width-x),height:clamp(rect.height,height-y)};
+  }
+  function observeOwner(owner) {
+    if (ownerVersions.has(owner)) return;
+    ownerVersions.set(owner,0);
+    owner.webContents.on('did-start-loading',()=>{
+      ownerVersions.set(owner, ownerVersions.get(owner) + 1);
+      if (visible?.owner === owner) detach(visible);
+    });
+    owner.once('closed',()=>{
+      for (const entry of entries.values()) if (entry.owner === owner) dispose(entry);
+    });
+  }
+  function make(owner, id, path, project) {
+    const view = new WebContentsView({ webPreferences:{preload, partition:'helios-project-terminal', contextIsolation:true, nodeIntegration:false, sandbox:true} });
+    const wc = view.webContents;
+    for (const event of ['will-navigate','will-redirect','will-frame-navigate','will-attach-webview']) wc.on(event,e=>e.preventDefault());
+    wc.setWindowOpenHandler(()=>({action:'deny'}));
+    const entry = { owner, id, path, project, view, handle:randomUUID(), tabs:[], nextTab:1 };
+    const saved = history.read(id,path);
+    entry.keepHistory = !!saved;
+    if (saved) {
+      for (const {name, rows} of saved.tabs) {
+        const tab = addTab(entry,name);
+        if (rows.length) {
+          tab.screen = createScreen(tab.columns,tab.rows,undefined,rows);
+          tab.text = rowsText(rows);
+        }
+      }
+      entry.nextTab = Number.isSafeInteger(saved.nextTab) && saved.nextTab > 0 ? saved.nextTab : entry.tabs.length+1;
+      entry.active = (Number.isInteger(saved.active) && entry.tabs[saved.active]) || entry.tabs[0];
+      const {direction, indices} = saved.split ?? {};
+      if ((direction === 'right' || direction === 'down') && Array.isArray(indices) && indices.length === 2
+          && indices.every(index=>Number.isInteger(index) && entry.tabs[index]) && indices[0] !== indices[1]) {
+        const tabs = indices.map(index=>entry.tabs[index]);
+        if (tabs.includes(entry.active)) entry.split = {direction,tabs};
+      }
+    } else selectTab(entry,addTab(entry));
+    wc.on('render-process-gone',()=>{ if (entries.get(id)===entry) dispose(entry); });
+    entries.set(id,entry);
+    return entry;
+  }
+  ipcMain.handle('helios:terminal-show', async (event,id,rect) => {
+    if (!isMainPage(event) || process.platform !== 'darwin' || typeof id !== 'string' || !sessionId.test(id)) return denied();
+    if (opening) return {ok:false,error:'A project terminal is opening'};
+    opening = true;
+    try {
+      const owner = getWindow(), box = bounds(owner,rect);
+      if (!box || box.width < 120 || box.height < 80) throw Error('There is no room to open the terminal');
+      observeOwner(owner);
+      const version = ownerVersions.get(owner);
+      const current = () => isMainPage(event) && owner === getWindow() && ownerVersions.get(owner) === version;
+      const {path, project} = await folder(id);
+      if (!current()) return denied();
+      let entry = entries.get(id);
+      if (entry && (entry.path !== path || entry.project !== project)) { dispose(entry); entry = undefined; }
+      if (!entry) {
+        if (entries.size >= 6) {
+          const idle = [...entries.values()].find(item => item !== visible && item.tabs.every(tab=>!shells.has(tab)));
+          if (!idle) throw Error('Stop a project shell before opening another terminal');
+          dispose(idle);
+        }
+        entry = make(owner,id,path,project);
+        try { await entry.view.webContents.loadURL(asset.href); }
+        catch (error) { dispose(entry); throw error; }
+      }
+      if (!current()) return denied();
+      if (visible) detach(visible,true);
+      entry.handle = randomUUID();
+      visible = entry;
+      owner.contentView.addChildView(entry.view);
+      entry.view.setBounds(box);
+      entry.view.webContents.focus();
+      send(entry);
+      return {ok:true,handle:entry.handle};
+    } catch (error) { return {ok:false,error:error.message}; }
+    finally { opening = false; }
+  });
+  ipcMain.on('helios:terminal-layout', (event,handle,rect) => {
+    if (!visible || !isMainPage(event) || visible.handle !== handle) return;
+    if (rect === null) { detach(visible); return; }
+    const box = bounds(visible.owner,rect);
+    if (box) visible.view.setBounds(box);
+  });
+  const terminal = event => [...entries.values()].find(entry => entry.view.webContents === event.sender
+    && event.senderFrame === event.sender.mainFrame && event.senderFrame?.url === asset.href);
+  ipcMain.handle('helios:terminal-state', event => {
+    const entry = terminal(event);
+    return entry ? state(entry) : null;
+  });
+  function launch(entry, tab, command) {
+    const previousRows = entry.keepHistory ? tab.screen?.archive() : undefined;
+    const {HOME,USER,LOGNAME,PATH,LANG,LC_CTYPE,TMPDIR} = process.env;
+    const env = Object.fromEntries(Object.entries({HOME,USER,LOGNAME,PATH,LANG,LC_CTYPE,TMPDIR,TERM:'xterm-256color'}).filter(([,v])=>v!==undefined));
+    const args = ['-I',helper,String(tab.columns),String(tab.rows)];
+    const stdio = ['pipe','pipe','pipe','pipe'];
+    if (command !== undefined) {
+      args.push('--action');
+      stdio.push('pipe');
+    }
+    const child = spawn('/usr/bin/python3',args,{cwd:entry.path,env,stdio});
+    tab.child = child;
+    tab.generation++;
+    tab.text = previousRows ? rowsText(previousRows) : '';
+    tab.status = 'Shell running';
+    const screen=createScreen(tab.columns,tab.rows,reply=>{
+      if(tab.child===child&&child.stdin.writable&&child.stdin.writableLength<=32_000)child.stdin.write(reply);
+    },previousRows);
+    tab.screen=screen;
+    touchHistory(entry);
+    const clean = plainOutput();
+    const append = chunk => {
+      tab.text = (tab.text + clean(chunk)).slice(-limit);
+      if (!tab.flush && entry === visible && shown(entry,tab)) tab.flush = setTimeout(()=>{
+        tab.flush=undefined;
+        if (shown(entry,tab)) send(entry);
+      },80);
+    };
+    child.stdout.setEncoding('utf8').on('data',chunk=>{
+      screen.write(chunk);
+      append(chunk);
+      if (entry.tabs.includes(tab)) touchHistory(entry);
+    });
+    child.stderr.setEncoding('utf8').on('data',append);
+    child.stdin.on('error',()=>{});
+    child.stdio[3].on('error',()=>{});
+    child.once('error',()=>{tab.status='Could not start the project shell';if (entry.tabs.includes(tab)) send(entry);});
+    child.once('close',(code,signal)=>{
+      tab.child = undefined;
+      shells.delete(tab);
+      if (tab.status !== 'Could not start the project shell') tab.status = tab.status === 'Stopping shell…' || signal || code > 128
+        ? 'Shell stopped' : 'Shell exited' + (code ? ' ('+code+')' : '');
+      if (entry.tabs.includes(tab)) send(entry);
+    });
+    if (command !== undefined) {
+      const script = child.stdio[4];
+      script.on('error',()=>{});
+      script.end(command+'\n');
+    }
+  }
+  ipcMain.handle('helios:terminal-control', async (event,action,value,tabId,handle) => {
+    const entry = terminal(event);
+    if (!entry || entry !== visible || entry.handle !== handle) return denied();
+    const tab = entry.tabs.find(tab=>tab.id===tabId);
+    if (!tab || !shown(entry,tab) || tab!==entry.active && !['history','resize','attach'].includes(action)) return denied();
+    if (action === 'keep-history') {
+      if (typeof value !== 'boolean') return denied();
+      try {
+        if (value) {
+          entry.keepHistory = entry.historyDirty = true;
+          try { saveHistory(entry); }
+          catch (error) { entry.keepHistory = entry.historyDirty = false; throw error; }
+        } else {
+          history.remove(entry.id);
+          clearTimeout(entry.historyTimer);
+          entry.historyTimer = undefined;
+          entry.keepHistory = entry.historyDirty = false;
+        }
+        entry.historyError = undefined;
+        send(entry);
+        return {ok:true};
+      } catch (error) { return {ok:false,error:error.message}; }
+    }
+    if (['actions-list','action-save','action-remove','action-run'].includes(action)) {
+      if (entry.actionPending) return {ok:false,error:'A project action request is already in progress'};
+      entry.actionPending = true;
+      try {
+        const location = await folder(entry.id);
+        if (entry !== visible || entry.handle !== handle || entry.active !== tab
+          || location.path !== entry.path || location.project !== entry.project) return denied();
+        if (action === 'actions-list') return {ok:true,actions:actions.read(entry.project)};
+        if (action === 'action-save') return {ok:true,actions:actions.save(entry.project,value ?? {})};
+        if (action === 'action-remove') return {ok:true,actions:actions.remove(entry.project,value)};
+        const saved = actions.read(entry.project).find(item=>item.id===value);
+        if (!saved) throw Error('This project action no longer exists');
+        if (entry.tabs.length >= maxTabs) throw Error('Close a terminal tab before running a project action');
+        if (shells.size >= maxShells) throw Error('Stop a project shell before running another');
+        const run = addTab(entry,saved.name);
+        run.columns = tab.columns;
+        run.rows = tab.rows;
+        selectTab(entry,run);
+        try {
+          launch(entry,run,saved.command);
+          shells.add(run);
+        } catch {
+          run.status = 'Could not start the project action';
+          throw Error(run.status);
+        } finally { touchHistory(entry); send(entry); }
+        return {ok:true,tab:run.id};
+      } catch (e) { return {ok:false,error:e.message}; }
+      finally { entry.actionPending = false; }
+    }
+    if (action === 'attach') {
+      if (!tab.screen || value?.generation !== tab.generation || typeof value.text !== 'string') return denied();
+      if (value.text.length > 16_384 || Buffer.byteLength(value.text) > 16_384) {
+        return {ok:false,error:'Select a smaller terminal excerpt (up to 16 KiB)'};
+      }
+      const text = value.text.replace(/\r\n?/g,'\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,'');
+      if (!text.trim()) return {ok:false,error:'Select some terminal output first'};
+      entry.owner.webContents.focus();
+      entry.owner.webContents.send('helios:terminal-excerpt', {id:entry.id,handle,name:tab.name,text});
+      return {ok:true};
+    }
+    if (action === 'history') {
+      if (value?.generation !== tab.generation) return denied();
+      const page = tab.screen?.history(value.from, value.count);
+      return page ? {ok:true,page} : denied();
+    }
+    if (action === 'hide') { detach(entry,true); return {ok:true}; }
+    if (action === 'split') {
+      if (value !== 'right' && value !== 'down') return denied();
+      if (entry.split) entry.split.direction = value;
+      else {
+        const sibling = entry.tabs.find(item=>item!==tab) ?? addTab(entry);
+        entry.split = { direction:value, tabs:[tab,sibling] };
+        entry.active = sibling;
+      }
+      touchHistory(entry);
+      send(entry);
+      return {ok:true};
+    }
+    if (action === 'unsplit') {
+      entry.split = null;
+      touchHistory(entry);
+      send(entry);
+      return {ok:true};
+    }
+    if (action === 'tab-new') {
+      if (entry.tabs.length >= maxTabs) return {ok:false,error:'Close a shell tab before adding another'};
+      selectTab(entry,addTab(entry));
+      touchHistory(entry);
+      send(entry);
+      return {ok:true};
+    }
+    if (action === 'tab-select') {
+      const selected = entry.tabs.find(item=>item.id === value);
+      if (!selected) return denied();
+      selectTab(entry,selected);
+      touchHistory(entry);
+      send(entry);
+      return {ok:true};
+    }
+    if (action === 'tab-close') {
+      if (entry.tabs.length === 1) return denied();
+      const index = entry.tabs.indexOf(tab);
+      entry.tabs.splice(index,1);
+      entry.active = entry.split?.tabs.find(item=>item!==tab) ?? entry.tabs[Math.min(index,entry.tabs.length-1)];
+      entry.split = null;
+      closeTab(tab);
+      touchHistory(entry);
+      flushHistory(entry);
+      send(entry);
+      return {ok:true};
+    }
+    if (action === 'stop') { stop(tab); send(entry); return {ok:true}; }
+    if (action === 'resize') {
+      const columns=value?.columns, rows=value?.rows;
+      if (!Number.isInteger(columns)||columns<20||columns>160||!Number.isInteger(rows)||rows<4||rows>55) return denied();
+      const size=tab.child?.stdio[3];
+      if(size?.writable&&size.writableLength>512)return {ok:false,error:'The shell is busy'};
+      tab.columns=columns;tab.rows=rows;tab.screen?.resize(columns,rows);
+      if(size?.writable)size.write(columns+' '+rows+'\n');
+      send(entry);
+      return {ok:true};
+    }
+    if (action === 'start') {
+      if (tab.child || tab.starting) return {ok:true};
+      if (shells.size >= maxShells) return {ok:false,error:'Stop a project shell before starting another'};
+      shells.add(tab);
+      tab.starting = true;
+      send(entry);
+      try {
+        if ((await folder(entry.id)).path !== entry.path || entry !== visible || entry.handle !== handle || !entry.tabs.includes(tab)) return denied();
+        launch(entry,tab);
+        return {ok:true};
+      } catch { return {ok:false,error:'Could not open the project shell'}; }
+      finally {
+        tab.starting = false;
+        if (!tab.child) shells.delete(tab);
+        if (entry.tabs.includes(tab)) send(entry);
+      }
+    }
+    if (action === 'line' && (typeof value !== 'string' || Buffer.byteLength(value) > 16_000 || /[\x00-\x08\x0b-\x1f\x7f]/.test(value))) return {ok:false,error:'Invalid terminal input'};
+    if (action === 'keys') {
+      if (typeof value !== 'string' || !value || value.includes('\0')) return {ok:false,error:'Invalid terminal keys'};
+      if (Buffer.byteLength(value) > 65_536) return {ok:false,error:'Terminal input exceeds 64 KiB. Paste a smaller selection.'};
+    }
+    if (action !== 'line' && action !== 'interrupt' && action !== 'keys') return denied();
+    const input = tab.child?.stdin;
+    if (!input?.writable || tab.status !== 'Shell running' || input.writableLength > 32_000) return {ok:false,error:'The shell is not accepting input'};
+    input.write(action === 'interrupt' ? '\x03' : action === 'line' ? value+'\n' : value);
+    return {ok:true};
+  });
+  app.on('before-quit',()=>{ for (const entry of [...entries.values()]) dispose(entry); });
+}

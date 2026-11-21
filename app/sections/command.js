@@ -882,7 +882,7 @@
     }
   };
 
-  const chatRecords = H.data.collection('chats', H.fixtures.chats);
+  H.data.collection('chats', H.fixtures.chats);
   H.chatText = id => { const c=H.data.list('chats').find(x=>x.id===id); if(!c)return ''; return c.messages ? c.messages.map(m=>m.text).join(' ') : CHATS[id] ? CHATS[id].body().replace(/<[^>]*>/g,' ') : ''; };
   /* the composer's menus are the Helios panel's own (shell/30-panel.js sets H.modelMenu, H.MODELS and H.EFFORTS) */
 

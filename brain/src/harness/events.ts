@@ -18,5 +18,7 @@ export type SessionEvent = HarnessEvent
   | { t: 'permission_resolved'; id: string; decision: 'allow' | 'always' | 'deny' }
   | { t: 'queue_cancelled' }
   | { t: 'queue_edited'; text: string }
-  | { t: 'queue_moved'; before: string };
+  | { t: 'queue_moved'; before: string }
+  | { t: 'checkpoint'; state: 'saving' | 'saved' }
+  | { t: 'checkpoint'; state: 'failed'; message: string };
 export type WireEvent = SessionEvent & { seq: number; turnId: string };

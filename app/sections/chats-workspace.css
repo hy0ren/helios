@@ -89,6 +89,19 @@
 .ws-git-files pre{overflow:auto;max-height:200px;padding:8px;background:var(--bezel);border-radius:var(--r-ctl);font-size:var(--t-xs)}
 .ws-git-patch{margin:4px 0 8px;padding-left:8px}
 .ws-git-patch h3{font:600 var(--t-xs)/1.4 var(--ui);color:var(--ink-2);margin:0 0 4px}
+.ws-patch-actions{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.ws-patch-actions .ws-patch-pick{width:auto;max-width:100%;min-width:0}
+.ws-carry-edits{display:flex;align-items:baseline;gap:8px;font-size:var(--t-sm);color:var(--ink-2)}
+.ws-checkpoint-list{max-height:36vh;overflow:auto}
+.ws-checkpoint-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
+.ws-checkpoint-row strong{flex-basis:100%;overflow-wrap:anywhere}
+.ws-checkpoint-row small{margin-right:auto}
+.ws-pull-title,.ws-pull-meta{overflow-wrap:anywhere}
+.ws-pull-results{overflow-wrap:anywhere}
+.ws-pull-commit,.ws-pull-pages{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ws-pull-commit button{flex:none}
+.dlg.ws-terminal-dialog{width:min(780px,calc(100vw - 32px));max-width:none}
+.ws-terminal-slot{height:min(49vh,420px);min-height:160px;color:var(--ink-3)}
 .ws-git-worktrees{padding-top:8px;border-top:1px solid var(--line)}
 .ws-git-worktrees>summary{cursor:pointer;color:var(--ink-2)}
 .ws-git-worktree-controls{display:flex;align-items:center;gap:8px;margin-top:6px}
@@ -139,3 +152,30 @@
   .sec-chats .chat-compose:not(:focus-within) .comp-foot>:not([aria-pressed="true"]){display:none}
   .sec-chats .chat-compose:not(:focus-within) .comp-foot{padding-top:2px}
 }
+.ws-excerpts{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.ws-excerpts[hidden],.ws-excerpt-preview[hidden]{display:none}
+.ws-excerpt{display:flex;align-items:center;flex-wrap:wrap;gap:5px;max-width:100%}
+.ws-excerpt-preview{flex-basis:100%;max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:8px;border:1px solid var(--line);border-radius:8px}
+.sec-chats .ws-find{display:flex;align-items:center;gap:6px;padding:6px 16px}
+.sec-chats .ws-find[hidden]{display:none}
+.sec-chats .ws-find input{flex:1;min-width:0}
+.sec-chats .ws-find [role=status]{flex:none;font-size:11px}
+.sec-chats .ws-find-current.ws-find-fallback{outline:1px solid var(--arc);outline-offset:-1px}
+.ws-git .ws-find{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 0}
+.ws-git .ws-find[hidden]{display:none}
+.ws-git .ws-find input{flex:1;min-width:100px}
+.ws-git .ws-find [role=status]{font-size:11px}
+.ws-git pre.ws-find-fallback{outline:1px solid var(--arc);outline-offset:-1px}
+::highlight(helios-thread-find){color:#101721;background:#f6bd78}
+.ws-file-dialog{width:min(860px,calc(100vw - 32px))}
+.ws-file-toolbar,.ws-file-toolbar nav,.ws-file-pages{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.ws-file-toolbar{justify-content:space-between;padding-bottom:8px}
+.ws-file-toolbar [aria-current],.ws-file-list [aria-current]{border-color:var(--arc);color:var(--arc-hi)}
+.ws-file-columns{display:grid;grid-template-columns:minmax(140px,1fr) minmax(0,2fr);gap:12px}
+.ws-file-list,.ws-file-preview pre{max-height:46vh;overflow:auto}
+.ws-file-list{display:flex;flex-direction:column;gap:4px}
+.ws-file-list button{text-align:left;overflow-wrap:anywhere;white-space:normal}
+.ws-file-icon{display:inline-block;width:1em}
+.ws-file-preview h3{overflow-wrap:anywhere}
+.ws-file-preview pre{margin:0;padding:8px;background:var(--bezel);border-radius:var(--r-ctl);font-size:var(--t-xs)}
+@media(max-width:639px){.ws-file-columns{grid-template-columns:minmax(0,1fr)}.ws-file-list{max-height:25vh}}

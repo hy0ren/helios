@@ -11,7 +11,7 @@ const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace
 const text = (v: unknown) => typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
 
 // One feed's items from RSS 2.0 XML. Anything that isn't RSS (an HTML error page) throws.
-export function parseFeed(xml: string, source: string, since: number, now: number): Headline[] {
+function parseFeed(xml: string, source: string, since: number, now: number): Headline[] {
   if (/<!DOCTYPE|<html/i.test(xml.slice(0, 1000))) throw new Error('Not a feed');
   const items = parser.parse(xml)?.rss?.channel?.item;
   if (items === undefined) throw new Error('Not a feed');

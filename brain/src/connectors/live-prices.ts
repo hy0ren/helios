@@ -10,7 +10,7 @@ export type LiveRange = 'day' | '5d' | '1mo' | '90d' | '1y' | '5y';
 export const validSymbol = (s: string) => /^[A-Z0-9^][A-Z0-9^=.\-]{0,19}$/.test(s);
 export interface LiveView { id: string; name: string; kind: 'market' | 'crypto'; range: LiveRange; status: 'live' | 'closed' | 'daily' | 'unavailable'; price: number | null; pct: number | null; candles: Candle[]; updatedAt: string | null }
 export interface YahooResult { candles: Candle[]; prior: number | null }
-export const LIVE_SYMBOLS: { id: string; name: string; kind: LiveView['kind'] }[] = [
+const LIVE_SYMBOLS: { id: string; name: string; kind: LiveView['kind'] }[] = [
   { id: '^GSPC', name: 'S&P 500', kind: 'market' }, { id: '^IXIC', name: 'Nasdaq', kind: 'market' }, { id: 'GC=F', name: 'Gold', kind: 'market' }, { id: 'SI=F', name: 'Silver', kind: 'market' }, { id: 'PL=F', name: 'Platinum', kind: 'market' }, { id: 'PA=F', name: 'Palladium', kind: 'market' },
   { id: '^N225', name: 'Nikkei 225', kind: 'market' }, { id: '^FTSE', name: 'FTSE 100', kind: 'market' }, { id: '^GDAXI', name: 'DAX', kind: 'market' }, { id: '^HSI', name: 'Hang Seng', kind: 'market' },
   { id: 'BTC-USD', name: 'Bitcoin', kind: 'crypto' }, { id: 'ETH-USD', name: 'Ethereum', kind: 'crypto' }, { id: 'LTC-USD', name: 'Litecoin', kind: 'crypto' }, { id: 'BCH-USD', name: 'Bitcoin Cash', kind: 'crypto' },
