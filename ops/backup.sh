@@ -16,7 +16,8 @@ offsite_excludes() {
   printf '%s\n' "$root/People" "$root/Briefings/Daily" "$root/.trash"
   for f in "$root"/Chats/*.md; do
     [ -f "$f" ] || continue
-    if sed -n '2,60p' "$f" | grep -q '^sensitivity: local'; then
+    # Not grep -q: it exits at the first match, SIGPIPEs sed on a long chat, and pipefail then drops the exclude.
+    if sed -n '2,60p' "$f" | grep '^sensitivity: local' >/dev/null; then
       echo "$f"
       id=$(sed -n '2,60p' "$f" | sed -n 's/^id: //p' | head -1)
       if [[ $id =~ ^chat-[0-9a-f-]+$ ]]; then echo "$root/System/Harness/$id.jsonl"; fi

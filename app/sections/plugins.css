@@ -1,24 +1,17 @@
-/* Plugins. Every selector is scoped under .sec-plugins. */
+/* Plugins. One column of groups (the .u-col, .lgroup and .lrow shell helpers). Every selector is scoped under .sec-plugins. */
 
-/* ================= Overview: the hub matrix (moved from the Command center Tool hub) ================= */
-.sec-plugins .th-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(232px,288px);gap:var(--gap);align-items:start}
-.sec-plugins .th-side{min-width:0}
-/* the drawer stays in view while the matrix scrolls, so picking a lower row always shows its detail */
-@container main (min-width:681px){
-  .sec-plugins .th-side{position:sticky;top:12px;max-height:calc(100vh - 64px);overflow:auto;border-radius:var(--r-display)}
-}
+/* ================= Overview hub matrix: one row per item, one column per coding tool ================= */
 .sec-plugins .th-scroll{overflow-x:auto}
-.sec-plugins .th-table{min-width:440px}
-/* tight canvas: tool names stack onto two lines so all five columns stay in view beside the drawer */
+.sec-plugins .th-table{min-width:380px}
+/* tight canvas: tool names stack onto two lines so all five columns stay in view */
 @container main (max-width:900px){
-  .sec-plugins .th-table{min-width:380px}
   .sec-plugins .th-table thead th:not(:first-child){white-space:normal;width:12%}
   .sec-plugins .th-table td{width:12%}
 }
 .sec-plugins .th-table thead th{height:auto;padding:0 2px 8px;text-align:center;vertical-align:bottom;white-space:nowrap;font-size:var(--t-xs);line-height:1.2}
-.sec-plugins .th-table tbody tr:last-child th{border-bottom:0}
 .sec-plugins .th-table thead th:first-child{text-align:left}
 .sec-plugins .th-table tbody th{position:static;height:36px;padding:0 10px 0 0;background:none;text-align:left;font-weight:400;color:var(--ink);border-bottom:1px solid var(--line);white-space:nowrap}
+.sec-plugins .th-table tbody tr:last-child th{border-bottom:0}
 .sec-plugins .th-table td{text-align:center;padding:0 2px;width:13%}
 .sec-plugins .th-table tr.th-group th{height:30px;padding:10px 0 4px;vertical-align:bottom;font-size:var(--t-sm);font-weight:500;color:var(--ink-3);border-bottom:1px solid var(--line-2)}
 .sec-plugins .th-table tbody tr:first-child.th-group th{padding-top:4px;height:28px}
@@ -28,8 +21,7 @@
 .sec-plugins .th-table tr.sel th{box-shadow:inset 2px 0 0 var(--arc)}
 .sec-plugins .th-table tr.th-row th{padding-left:10px}
 .sec-plugins .th-table tr.th-row:focus-visible{outline-offset:-2px}
-.sec-plugins .th-name{font-weight:500}
-.sec-plugins .th-name{display:block;line-height:1.2}
+.sec-plugins .th-name{display:block;font-weight:500;line-height:1.2}
 .sec-plugins .th-sub{display:block;font-size:var(--t-xs);color:var(--ink-3)}
 /* matrix cells: a quiet check when in sync, a half-filled ember square when it differs, an ember ring when it waits on you, a dashed ring when missing */
 .sec-plugins .th-c{display:inline-grid;place-items:center;width:22px;height:22px;vertical-align:middle}
@@ -44,26 +36,36 @@
 .sec-plugins .th-legend .th-c{width:18px;height:18px}
 .sec-plugins .th-legend .th-c .ic{width:14px;height:14px}
 
-.sec-plugins .th-dsub{font-size:var(--t-sm);color:var(--ink-3)}
-.sec-plugins .th-what{margin:8px 0 0;line-height:1.45;color:var(--ink)}
-.sec-plugins .th-h4{margin:18px 0 6px;font:600 var(--t-sm)/1.2 var(--ui);color:var(--ink-2)}
-.sec-plugins .th-w{padding:7px 0;border-top:1px solid var(--line)}
-.sec-plugins .th-w:first-child{border-top:0;padding-top:2px}
-.sec-plugins .th-wt{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-sm);font-weight:500}
-.sec-plugins .th-ws{font-weight:400;color:var(--ink-3);white-space:nowrap}
-.sec-plugins .th-ws.diff,.sec-plugins .th-ws.wait{color:var(--ember-hi)}
-.sec-plugins .th-ws.miss{color:var(--ink-2)}
-.sec-plugins .th-w code{display:block;margin-top:2px;font-size:var(--t-xs);color:var(--ink-3);overflow-wrap:anywhere}
-.sec-plugins .th-diffmeta{font-size:var(--t-xs);color:var(--ink-3);margin-bottom:8px}
-.sec-plugins .th-acts{display:grid;gap:8px;margin-top:14px}
-.sec-plugins .th-ok{display:flex;align-items:center;gap:8px;width:100%;margin:0;font-size:var(--t-sm);color:var(--ink-2)}
-@container main (max-width:680px){
-  .sec-plugins .th-grid{grid-template-columns:minmax(0,1fr)}
-  .sec-plugins .th-acts{display:flex;flex-wrap:wrap}
-}
+/* ================= Rows and their text ================= */
+.sec-plugins .th-what{margin:0 0 4px;line-height:1.45;color:var(--ink)}
+.sec-plugins .pl-pad{padding:12px 14px}
+.sec-plugins .pl-pad .seg{margin-bottom:12px}
+.sec-plugins .pl-dim{color:var(--ink-2);font-size:var(--t-sm);line-height:1.45}
+.sec-plugins .pl-need{color:var(--ember-hi);font-size:var(--t-sm);white-space:nowrap}
+.sec-plugins .pl-ver{margin-left:6px;font-weight:400;color:var(--ink-3);font-size:var(--t-sm)}
+.sec-plugins .lrow.sel{background:var(--raised);box-shadow:inset 2px 0 0 var(--arc)}
+.sec-plugins .lrow code{font-size:var(--t-xs);color:var(--ink-2);overflow-wrap:anywhere}
+.sec-plugins .lrow-trail .num{color:var(--ink-2)}
+.sec-plugins .pl-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.sec-plugins .pl-chips{margin:0 0 10px}
+/* Skills: a quiet table, because source and linked tools are columns of real data */
+.sec-plugins .pl-table{min-width:520px}
+.sec-plugins .pl-table thead th{height:30px;padding:0 12px;font-size:var(--t-xs);white-space:nowrap}
+.sec-plugins .pl-table td{padding:10px 12px;vertical-align:top;line-height:1.35}
+.sec-plugins .pl-table th:first-child,.sec-plugins .pl-table td:first-child{padding-left:14px}
+.sec-plugins .pl-skills .pl-name{white-space:nowrap}
+.sec-plugins .pl-table tbody tr[tabindex]:hover td{background:var(--hover)}
+.sec-plugins .pl-table tr:focus-visible{outline-offset:-2px}
+.sec-plugins .pl-name{display:block;font-weight:500;color:var(--ink)}
+.sec-plugins .pl-sub{display:block;margin-top:1px;font-size:var(--t-xs);color:var(--ink-3)}
+.sec-plugins .pl-what{color:var(--ink-2);font-size:var(--t-sm);min-width:200px;max-width:44ch}
+.sec-plugins .pl-src{color:var(--ink-2);font-size:var(--t-sm);white-space:nowrap}
+.sec-plugins .pl-skills td.r{white-space:nowrap}
+.sec-plugins .seg{max-width:100%;overflow-x:auto}
+.sec-plugins .pl-editor{width:100%;box-sizing:border-box;min-height:200px;border-radius:var(--r-sharp);background:var(--bezel);font:400 12px/1.6 'JetBrains Mono',ui-monospace,Menlo,monospace;font-variant-ligatures:none;color:var(--ink)}
 
 /* diff in the drawer: source code is the one place a monospace belongs */
-.sec-plugins .cx-code{margin:0;padding:8px 0;border-radius:var(--r-sharp);background:var(--bezel);overflow-x:auto;font:400 12px/1.6 'JetBrains Mono',ui-monospace,Menlo,monospace;font-variant-ligatures:none;color:var(--ink-2)}
+.sec-plugins .cx-code{margin:0 0 12px;padding:8px 0;border-radius:var(--r-sharp);background:var(--bezel);overflow-x:auto;font:400 12px/1.6 'JetBrains Mono',ui-monospace,Menlo,monospace;font-variant-ligatures:none;color:var(--ink-2)}
 .sec-plugins .cx-code .ln{display:grid;grid-template-columns:24px minmax(0,1fr);padding-right:12px}
 .sec-plugins .cx-code .gut{text-align:center;color:var(--ink-3);user-select:none}
 .sec-plugins .cx-code .tx{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -73,55 +75,6 @@
 .sec-plugins .cx-code .del .tx{text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--stop) 45%,transparent)}
 .sec-plugins .cx-code .del .gut{color:var(--stop)}
 
-/* ================= List pages: MCP servers, Skills, Tools, Instructions, per tool ================= */
-.sec-plugins .pl-table{min-width:360px}
-.sec-plugins .pl-table thead th{height:28px;font-size:var(--t-xs);white-space:nowrap}
-.sec-plugins .pl-table td:first-child,.sec-plugins .pl-table th:first-child{padding-left:10px}
-.sec-plugins .pl-table .pl-name{white-space:nowrap}
-.sec-plugins .pl-table td{height:36px;padding-top:6px;padding-bottom:6px;vertical-align:top;line-height:1.3}
-.sec-plugins .pl-table tbody tr[tabindex]{cursor:default}
-.sec-plugins .pl-table tbody tr[data-mcp]{cursor:pointer}
-.sec-plugins .pl-table tbody tr[data-mcp]:hover td{background:var(--hover)}
-.sec-plugins .pl-table tr.sel td{background:var(--raised)}
-.sec-plugins .pl-table tr.sel td:first-child{box-shadow:inset 2px 0 0 var(--arc)}
-.sec-plugins .pl-table tr:focus-visible{outline-offset:-2px}
-.sec-plugins .pl-name{display:block;font-weight:500;color:var(--ink)}
-.sec-plugins .pl-name a{color:inherit;text-decoration:none}
-.sec-plugins .pl-name a:hover{color:var(--arc-hi);text-decoration:underline}
-.sec-plugins .pl-n4{font-weight:400}
-.sec-plugins .pl-sub{display:block;margin-top:1px;font-size:var(--t-xs);color:var(--ink-3)}
-.sec-plugins .pl-sub.ember{color:var(--ember-hi)}
-.sec-plugins .pl-dim{color:var(--ink-2);font-size:var(--t-sm)}
-.sec-plugins .pl-what{color:var(--ink-2);font-size:var(--t-sm);min-width:200px;max-width:44ch}
-.sec-plugins .pl-table .pill{white-space:nowrap}
-.sec-plugins .pl-chips{margin:0 0 10px}
-.sec-plugins .pl-skills td.r{white-space:nowrap}
-
-/* key/value block: sharp, data-first */
-.sec-plugins .pl-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 12px;margin:10px 0 0;font-size:var(--t-sm)}
-.sec-plugins .pl-kv dt{color:var(--ink-3)}
-.sec-plugins .pl-kv dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
-.sec-plugins .pl-kv code,.sec-plugins .pl-path code,.sec-plugins .pl-cmp code{font-size:var(--t-xs);color:var(--ink-2)}
-
-/* Instructions: file list beside the editor */
-.sec-plugins .pl-ins{display:grid;grid-template-columns:minmax(200px,240px) minmax(0,1fr);gap:var(--gap);align-items:start}
-.sec-plugins .pl-ins .row.sel{background:var(--raised);box-shadow:inset 2px 0 0 var(--arc)}
-.sec-plugins .pl-editor{min-height:160px;border-radius:var(--r-sharp);background:var(--bezel);font:400 12px/1.6 'JetBrains Mono',ui-monospace,Menlo,monospace;font-variant-ligatures:none;color:var(--ink)}
-.sec-plugins .pl-row-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.sec-plugins .pl-cmp{margin:10px 0 8px}
-.sec-plugins .seg{max-width:100%;overflow-x:auto}
-@container main (max-width:680px){
-  .sec-plugins .pl-ins{grid-template-columns:minmax(0,1fr)}
-}
-
-/* per tool: name, path, state */
-.sec-plugins .pl-tool{min-width:420px}
-.sec-plugins .pl-tool .pl-path{text-align:left;padding:0 8px;width:auto}
-.sec-plugins .pl-tool .pl-st{text-align:left;width:150px;white-space:nowrap}
-.sec-plugins .pl-st .th-ws{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-sm);color:var(--ink-2)}
-.sec-plugins .pl-st .th-ws.diff,.sec-plugins .pl-st .th-ws.wait{color:var(--ember-hi)}
-.sec-plugins .pl-st .th-c{width:16px;height:16px}
-.sec-plugins .pl-st .th-c .ic{width:14px;height:14px}
 .dlg .th-plug{max-height:min(52vh,460px);overflow:auto;display:grid;gap:14px}
 .dlg .th-plug fieldset{border:0;margin:0;padding:0;display:grid;gap:4px}
 .dlg .th-plug legend{font-weight:600;color:var(--ink);padding:0 0 4px}

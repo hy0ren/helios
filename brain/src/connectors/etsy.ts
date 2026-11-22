@@ -58,10 +58,18 @@ export function createEtsy(o: { secrets: Secrets; fetch?: typeof fetch; redirect
         };
         const me = await call('/users/me');
         if (!Number.isFinite(me?.shop_id)) throw new NeedsSignIn({ need: 'This Etsy account has no shop' });
-        const since = Math.floor((now() - 30 * 864e5) / 1000), receipts = await call(`/shops/${me.shop_id}/receipts?min_created=${since}&limit=100`);
-        const list = Array.isArray(receipts?.results) ? receipts.results : [];
+        const since = Math.floor((now() - 30 * 864e5) / 1000), list: any[] = [];
+        let count = 0;
+        // ponytail: 20 pages of 100 is 2,000 orders in 30 days; raise the cap if the shop ever gets there.
+        for (let page = 0; page < 20; page++) {
+          const receipts = await call(`/shops/${me.shop_id}/receipts?min_created=${since}&limit=100&offset=${page * 100}`);
+          const results = Array.isArray(receipts?.results) ? receipts.results : [];
+          count = Number(receipts?.count) || 0;
+          list.push(...results);
+          if (!results.length || list.length >= count) break;
+        }
         const revenue = list.reduce((s: number, r: any) => s + (Number(r?.grandtotal?.amount) || 0) / (Number(r?.grandtotal?.divisor) || 100), 0);
-        await writeMetrics(vault, 'etsy', { orders30d: Number(receipts?.count) || list.length, revenue30d: Math.round(revenue * 100) / 100 });
+        await writeMetrics(vault, 'etsy', { orders30d: count || list.length, revenue30d: Math.round(revenue * 100) / 100 });
       },
     } satisfies ConnectorDef,
   };

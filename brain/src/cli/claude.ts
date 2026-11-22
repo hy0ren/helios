@@ -1,7 +1,8 @@
+import type { Level } from '../capabilities.ts';
 import { stream, failure, type Delta, type Event, type RunOptions } from './stream.ts';
 export type { Delta } from './stream.ts';
 // model: an alias (opus, sonnet, haiku) or a full name, validated by the model manager; effort is passed through as is.
-interface ClaudeOptions extends RunOptions { model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; resume?: string }
+interface ClaudeOptions extends RunOptions { model?: string; effort?: Level; fast?: boolean; resume?: string }
 export const CLAUDE_LOGIN_REQUIRED = 'Claude is not signed in. Run claude auth login in Terminal on the Mac, then retry.';
 const needsLogin = (message: string) => /not logged in|please (?:run )?\/login|authentication_(?:failed|error)|invalid authentication credentials|oauth token (?:has expired|is invalid)/i.test(message);
 
@@ -51,6 +52,7 @@ export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
     '--no-chrome', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'];
   if (opts.model) args.push(`--model=${opts.model}`);
   if (opts.effort) args.push(`--effort=${opts.effort}`);
+  if (opts.fast) args.push('--settings', '{"fastMode":true}');
   if (opts.resume) args.push(`--resume=${opts.resume}`);
   // No prompt argument: claude -p reads it from stdin (see stream.ts).
   return stream('claude', args, opts, parse);

@@ -162,12 +162,12 @@ try {
   await page.locator('dialog.dlg button[type="submit"]').click();
   await page.waitForFunction(() => !Helios.sections.some(s => s.user) && Helios.current.section === 'command');
   await page.evaluate(() => Helios.navigate('command', 'trash'));
-  await page.locator('#trash-list .row-title', { hasText: 'Trips' }).waitFor();
+  await page.locator('#trash-list .lrow-title', { hasText: 'Trips' }).waitFor();
   await page.locator('[data-tr="restore"][aria-label="Restore Trips"]').click();
   await page.waitForFunction(() => Helios.sections.some(s => s.label === 'Trips'));
   await page.locator('[data-tr="purge"][aria-label="Delete Drone for good"]').click();
   await page.locator('dialog.dlg button[type="submit"]').click();
-  await page.locator('#trash-list .row-title', { hasText: 'Drone' }).waitFor({ state: 'detached' });
+  await page.locator('#trash-list .lrow-title', { hasText: 'Drone' }).waitFor({ state: 'detached' });
   // A brain older than its code on disk says so, and the banner clears once it's current.
   // The Offline banner outranks this one, so the check can't depend on this machine's real internet.
   await page.route('**/api/health', async r => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), internet: true } }); });

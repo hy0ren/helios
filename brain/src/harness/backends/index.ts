@@ -11,6 +11,7 @@ import { completion, localHistory, localTurn, type LocalMessage } from './local.
 import { cloudTurn, CapHit, SensitivityRaised, type Provider } from './cloud.ts';
 import { FREE_NONE, type Free } from '../../free.ts';
 import { isExternal } from './external.ts';
+import { clamp, CLAUDE_FALLBACK, CODEX_FALLBACK, FREE_CAPS, type createCapabilities } from '../../capabilities.ts';
 
 export interface BackendOptions {
   models: { url(role: 'general' | 'coder'): string | null; choices?(): Promise<ModelChoices> };
@@ -23,6 +24,7 @@ export interface BackendOptions {
   teams?: Pick<Teams, 'get'>;
   skills?: Pick<Skills, 'list'>;
   free?: Pick<Free, 'stream'>;
+  capabilities?: Pick<ReturnType<typeof createCapabilities>, 'claude' | 'codex'>;   // absent → fallbacks
   external?: (config: Readonly<HarnessConfig>) => Backend;   // Cursor, OpenCode, Hermes, Antigravity (external.ts)
 }
 const LOCAL = { reason: 'stays on the Studio' };
@@ -54,6 +56,9 @@ export function createBackendFactory(o: BackendOptions) {
   return (config: Readonly<HarnessConfig>): Backend => {
     if (isExternal(config.backend)) { if (!o.external) throw new Error('Harness backend unavailable'); return o.external(config); }
     const controller = new AbortController();
+    // The switches the menu shows for this window's choice; a value kept from an earlier choice (say Fast, then Auto) does nothing.
+    const fast = (config.backend === 'Claude' || config.backend === 'Codex') && !!config.fast, ultra = config.backend === 'Codex' && !!config.ultra;
+    const thinking = !(config.backend === 'Local general' || config.backend === 'Local coder') || config.thinking !== false;
     return {
       async *turn(_history, text, ctx): AsyncIterable<HarnessEvent> {
         const signal = AbortSignal.any([ctx.signal, controller.signal]);
@@ -69,7 +74,7 @@ export function createBackendFactory(o: BackendOptions) {
         async function* local(role: 'general' | 'coder', extra: string[] = [], messages?: LocalMessage[]): AsyncIterable<HarnessEvent> {
           // An unloaded coder falls back to the general model; say so rather than switch silently.
           if (role === 'coder' && !o.models.url('coder') && o.models.url('general')) yield { t: 'backend', target: 'local-general', reason: "Local coder isn't loaded; using Local general" };
-          yield* localTurn((m, t, s) => { const u = o.models.url(role) ?? o.models.url('general'); if (!u) throw new Error('Local model unavailable'); return completion(u, m, t, s); }, o.tools, messages ?? [...localHistory(scoped, system, text), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
+          yield* localTurn((m, t, s) => { const u = o.models.url(role) ?? o.models.url('general'); if (!u) throw new Error('Local model unavailable'); return completion(u, m, t, s, undefined, { chat_template_kwargs: { enable_thinking: thinking } }); }, o.tools, messages ?? [...localHistory(scoped, system, text), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
         }
         // Summary-level context never goes to a cloud harness turn; it stays local.
         const level = ctx.getSensitivity() === 'cloud' ? 'cloud' : 'local';
@@ -80,7 +85,10 @@ export function createBackendFactory(o: BackendOptions) {
         if (target === 'claude' || target === 'codex') {
           // Daniel's saved model for this provider and the session's effort, read at the start of each turn.
           const chosen = await o.models.choices?.() ?? DEFAULT_CHOICES, model = target === 'claude' ? chosen.claude : chosen.codex || undefined, cloud = providers[target];
-          const provider: Provider = opts => cloud({ ...opts, ...(model ? { model } : {}), effort: config.effort ?? 'medium' });
+          // Same clamp-and-drop as chat: an effort the model lacks drops to its nearest level, fast and ultra only where it has them (never ultra on Claude).
+          const caps = (target === 'claude' ? await o.capabilities?.claude(chosen.claude) : await o.capabilities?.codex(chosen.codex)) ?? (target === 'claude' ? CLAUDE_FALLBACK : CODEX_FALLBACK), effort = clamp(caps.levels, config.effort ?? 'medium');
+          const extra = { ...(effort ? { effort } : {}), ...(caps.fast && fast ? { fast: true } : {}), ...(target === 'codex' && caps.ultra && ultra ? { ultra: true } : {}) };
+          const provider: Provider = opts => cloud({ ...opts, ...(model ? { model } : {}), ...extra });
           try { yield* cloudTurn(provider, o.tools, system, scoped, text, steps, done); return; }
           catch (e) {
             if (e instanceof SensitivityRaised) {
@@ -107,7 +115,7 @@ export function createBackendFactory(o: BackendOptions) {
           let shown = '';
           try {
             let via = '';
-            yield* localTurn((m, t, s) => free.stream(e => completion(e.base, m, t, s, { model: e.model, key: e.key, via: v => { via = v; } }), n => { const label = via ? `${n} · ${via}` : n; if (label !== shown) { shown = label; return scoped.emit({ t: 'backend', target: 'free', reason: `Free · ${label}` }); } }), freeTools, msgs, freeCtx, steps, guard); return;
+            yield* localTurn((m, t, s) => free.stream(e => completion(e.base, m, t, s, { model: e.model, key: e.key, via: v => { via = v; } }, { reasoning_effort: clamp(FREE_CAPS.levels, config.effort ?? 'medium') as 'low' | 'medium' | 'high' | undefined }), n => { const label = via ? `${n} · ${via}` : n; if (label !== shown) { shown = label; return scoped.emit({ t: 'backend', target: 'free', reason: `Free · ${label}` }); } }), freeTools, msgs, freeCtx, steps, guard); return;
           } catch (e) {
             if (!(e instanceof SensitivityRaised)) throw e;
             yield { t: 'backend', target: 'local-general', ...LOCAL };

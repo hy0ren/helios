@@ -1,44 +1,32 @@
 /* Section unit "people": Social and Romantic pillars. Every selector is scoped to .sec-pillars.view-social or .sec-pillars.view-romantic. */
 
 /* ================= shared: Social pages ================= */
-.sec-pillars.view-social .pp-chips{margin:-2px 0 14px}
-.sec-pillars.view-social .pp-addchip{border-style:dashed;color:var(--ink-3)}
-.sec-pillars.view-social .pp-addchip:hover{color:var(--ink)}
-
-/* roster + dossier */
-.sec-pillars.view-social .pp-split{display:grid;grid-template-columns:minmax(224px,30%) minmax(0,1fr);gap:var(--gap);align-items:start}
-.sec-pillars.view-social .pp-split>.pp-col{display:flex;flex-direction:column;gap:var(--gap);min-width:0;position:sticky;top:12px}
-.sec-pillars.view-social .pp-bdays .row{min-height:36px;padding:6px 8px}
-.sec-pillars.view-social .pp-bdays .row-trail{font-size:var(--t-md);color:var(--ink-2)}
-/* small circles: person switcher above a full-width dossier */
-.sec-pillars.view-social .pp-switch{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:-2px 0 var(--gap)}
-.sec-pillars.view-social .pp-switch .row{flex:0 1 280px;min-width:0;border:1px solid var(--line);border-radius:var(--r-ctl)}
-.sec-pillars.view-social .pp-switch .row::before{display:none}
-.sec-pillars.view-social .pp-switch .row[aria-current="true"]{background:var(--raised);border-color:var(--line-2)}
-.sec-pillars.view-social .pp-roster .row[aria-current="true"]{background:var(--raised)}
-.sec-pillars.view-social .pp-roster .row[aria-current="true"]::before,
-.sec-pillars.view-social .pp-roster .row[aria-current="true"]+.row::before{opacity:0}
+/* circle: one group filter (a select) and a ghost "New group" in the roster's header */
+.sec-pillars.view-social .pp-filter{width:auto;min-width:176px}
+.sec-pillars.view-social .lgroup-body .rows{margin:0;padding:4px 6px}
+.sec-pillars.view-social .lgroup .row[aria-current="true"]{background:var(--raised)}
+.sec-pillars.view-social .lgroup .row[aria-current="true"]::before,
+.sec-pillars.view-social .lgroup .row[aria-current="true"]+.row::before{opacity:0}
 .sec-pillars.view-social .pp-days{font-size:var(--t-sm);color:var(--ink-3)}
-.sec-pillars.view-social .pp-roster .mfd-foot{line-height:1.4}
-@container main (max-width:700px){.sec-pillars.view-social .pp-split{grid-template-columns:minmax(0,1fr)}}
+.sec-pillars.view-social .lgroup+.pp-dossier{margin-top:18px}
 
-/* the dossier: one display, sections divided by 1px lines */
+/* the dossier: one display, sections divided by 1px lines, one column */
 .sec-pillars.view-social .pp-dossier{container:dossier / inline-size;padding:14px 16px 12px}
 .sec-pillars.view-social .pp-who{display:flex;flex-wrap:wrap;align-items:center;gap:12px 14px;min-width:0}
 .sec-pillars.view-social .pp-who>.avatar{flex:none}
 .sec-pillars.view-social .pp-who-t{flex:1 1 150px;min-width:0}
 .sec-pillars.view-social .pp-who h2{font:600 18px/1.2 var(--ui);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sec-pillars.view-social .pp-tags{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:6px}
+/* relation and groups as plain words, the status word only when it isn't nominal */
+.sec-pillars.view-social .pp-meta{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;margin-top:4px;font-size:var(--t-sm);line-height:1.4;color:var(--ink-2)}
+.sec-pillars.view-social .pp-st.drift{color:var(--ember-hi)}
+.sec-pillars.view-social .pp-st.due{color:var(--ink)}
 .sec-pillars.view-social .pp-who-acts{display:flex;gap:8px;flex:none}
 .sec-pillars.view-social .pp-line{margin-top:12px;font-size:var(--t-md);line-height:1.45;color:var(--ink-2);max-width:62ch}
-.sec-pillars.view-social .pp-gauge-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
-.sec-pillars.view-social .pp-facts{display:grid;align-content:start;gap:16px;min-width:132px;padding-left:20px;border-left:1px solid var(--line)}
-.sec-pillars.view-social .pp-facts .stat-value{font-size:var(--t-lg);font-weight:600}
-.sec-pillars.view-social .pp-facts .stat-sub{font-size:var(--t-sm)}
 .sec-pillars.view-social .pp-link{font-size:var(--t-sm);font-weight:500;color:var(--arc-hi);border-radius:var(--r-ctl)}
 .sec-pillars.view-social .pp-link:hover{text-decoration:underline}
 
-/* cadence meter: days since you last saw them against your goal */
+/* cadence meter: days since you last saw them against your goal, the one instrument on a person */
+.sec-pillars.view-social .pp-meter{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 .sec-pillars.view-social .pp-m-read{display:flex;align-items:baseline;gap:12px}
 .sec-pillars.view-social .pp-m-read b{font:500 var(--t-xl)/1 var(--num);color:var(--ink)}
 .sec-pillars.view-social .pp-meter.drift .pp-m-read b{color:var(--ember-hi)}
@@ -60,23 +48,25 @@
 .sec-pillars.view-social .pp-m-ticks span:first-of-type{transform:none}
 .sec-pillars.view-social .pp-m-note{margin-top:6px;font-size:var(--t-sm);color:var(--ink-2)}
 
-.sec-pillars.view-social .pp-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+/* facts: one quiet row of label over value, under the meter */
+.sec-pillars.view-social .pp-facts{display:flex;flex-wrap:wrap;gap:12px 36px;margin:0;padding-top:14px;border-top:1px solid var(--line)}
+.sec-pillars.view-social .pp-fact{display:grid;gap:2px;min-width:0}
+.sec-pillars.view-social .pp-fact dt{font-size:var(--t-sm);color:var(--ink-2)}
+.sec-pillars.view-social .pp-fact dd{margin:0;font-size:var(--t-md);color:var(--ink)}
+.sec-pillars.view-social .pp-fact em{font-style:normal;font-size:var(--t-sm);color:var(--ink-2)}
+
+/* blocks stack in one column, each divided by a line */
+.sec-pillars.view-social .pp-block{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 .sec-pillars.view-social .pp-block h3{display:flex;align-items:baseline;gap:10px;font:600 var(--t-md)/1.2 var(--ui);color:var(--ink);margin-bottom:6px}
 .sec-pillars.view-social .pp-block h3 .ro{font-weight:400}
 .sec-pillars.view-social .pp-block .check{font-size:var(--t-md);text-wrap:pretty}
 .sec-pillars.view-social .pp-tl li{display:grid;grid-template-columns:50px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:var(--t-md);line-height:1.35;text-wrap:pretty}
 .sec-pillars.view-social .pp-tl li:first-child{border-top:0}
 .sec-pillars.view-social .pp-tl time{font-size:var(--t-sm);color:var(--ink-2)}
-.sec-pillars.view-social .pp-logwrap{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 .sec-pillars.view-social .pp-log td{height:32px}
 .sec-pillars.view-social .pp-log .pp-d{font-family:var(--num);color:var(--ink-2)}
 .sec-pillars.view-social .pp-log th:first-child{width:72px}
 .sec-pillars.view-social .pp-log th:nth-child(2){width:42%}
-@container dossier (max-width:470px){
-  .sec-pillars.view-social .pp-two{grid-template-columns:minmax(0,1fr);gap:14px}
-  .sec-pillars.view-social .pp-gauge-row{grid-template-columns:minmax(0,1fr)}
-  .sec-pillars.view-social .pp-facts{grid-auto-flow:column;justify-content:start;gap:28px;padding:14px 0 0;border-left:0;border-top:1px solid var(--line)}
-}
 @container dossier (max-width:640px){.sec-pillars.view-social .pp-who-acts{margin-left:54px}}
 
 /* ================= Social overview ================= */
@@ -141,10 +131,9 @@
 .sec-pillars.view-social .pp-groups .row-trail{font-size:var(--t-md);color:var(--ink-2)}
 
 /* ================= Romantic: Alex ================= */
-.sec-pillars.view-romantic .pp-alex{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:var(--gap);align-items:start}
-.sec-pillars.view-romantic .pp-coming{grid-column:1/-1}
-.sec-pillars.view-romantic .pp-a-main,.sec-pillars.view-romantic .pp-a-side{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
-@container main (max-width:700px){.sec-pillars.view-romantic .pp-alex{grid-template-columns:minmax(0,1fr)}}
+/* one column: the lists are short and the ribbon needs the width, so nothing sits beside a taller neighbour */
+.sec-pillars.view-romantic .pp-alex{display:flex;flex-direction:column;gap:var(--gap)}
+.sec-pillars.view-romantic .pp-a-main,.sec-pillars.view-romantic .pp-a-side{display:contents}
 
 /* ribbon: the next 13 weeks, annotations leading to the axis */
 .sec-pillars.view-romantic .pp-ribbon{position:relative;height:152px;margin:6px 14px 2px 6px}

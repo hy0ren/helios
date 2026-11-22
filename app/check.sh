@@ -11,6 +11,7 @@ file=$1 hash=${2:-}
 case $hash in ''|'#'*) ;; *) hash="#$hash" ;; esac
 
 abs="$(cd "$(dirname "$file")" && pwd)/$(basename "$file")"
+url=$(python3 -I -c 'import pathlib,sys;print(pathlib.Path(sys.argv[1]).as_uri())' "$abs")
 prof=$(mktemp -d "${TMPDIR:-/tmp}/helios-check.XXXXXX")
 trap 'rm -rf "$prof"' EXIT
 
@@ -19,7 +20,7 @@ trap 'rm -rf "$prof"' EXIT
   --host-resolver-rules="MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND" \
   --headless=new --disable-gpu --hide-scrollbars --user-data-dir="$prof" \
   --no-first-run --no-default-browser-check --virtual-time-budget=2500 \
-  --window-size=1440,900 --dump-dom "file://${abs// /%20}$hash" > "$prof/dom.html" 2>/dev/null || true
+  --window-size=1440,900 --dump-dom "$url$hash" > "$prof/dom.html" 2>/dev/null || true
 
 python3 - "$prof/dom.html" <<'PY'
 import html, re, sys

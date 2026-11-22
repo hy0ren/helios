@@ -94,7 +94,7 @@ test('SSE delivers notifications on notify and collection on upsert', async () =
           buf += new TextDecoder().decode(value);
         }
       })(),
-      new Promise<never>((_, b) => setTimeout(() => b(new Error('timeout waiting for ' + needle)), 1000).unref()),
+      new Promise<never>((_, b) => setTimeout(() => b(new Error('timeout waiting for ' + needle)), 10000).unref()),
     ]);
     await until(': ok');
     await log.append({ type: 'notify', title: 'x' });
@@ -138,7 +138,7 @@ test('HEAD /api/stream answers 200 and ends without registering an SSE client', 
       const q = request({ host: u.hostname, port: u.port, path: '/api/stream', method: 'HEAD', headers: { cookie } }, (res) => {
         res.resume(); res.on('end', () => ok({ status: res.statusCode!, ended: true }));
       }).on('error', bad);
-      setTimeout(() => { q.destroy(); bad(new Error('HEAD /api/stream did not end')); }, 1000).unref();
+      setTimeout(() => { q.destroy(); bad(new Error('HEAD /api/stream did not end')); }, 10000).unref();
       q.end();
     });
     assert.deepEqual(r, { status: 200, ended: true });

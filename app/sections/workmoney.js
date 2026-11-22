@@ -28,7 +28,7 @@
   }
   /* a page action button: data-ask opens a mini chat on the nearest item, data-toast confirms, data-go navigates */
   const btn = (label, variant, attrs, size) => h.button(label, { variant, size: size === undefined ? 'sm' : size, attrs });
-  const ask = (label, q, variant) => btn(label, variant || 'ai', `data-ask="${esc(q)}"`);
+  const ask = (label, q, variant) => btn(label, variant || 'ghost', `data-ask="${esc(q)}"`);
   const act = (label, toast, variant) => btn(label, variant, `data-toast="${esc(toast)}"`);
   /* h.stat made right-clickable and focusable */
   const aiStat = (desc, ...a) => h.stat(...a).replace('<div class="stat', `<div tabindex="0"${ai(desc, 'metric')} class="stat`);
@@ -191,7 +191,7 @@
       `<div class="item" tabindex="0"${ai('Chris Novak\nRecruiter at Kestrel Partners (quant firm). Asked on Oct 19 for times to chat next week about the quant research internship.', 'person', 'Suggest three times|Draft a reply')}>` +
         `<div class="t"><span class="nw">Chris Novak</span> wants times next week</div><div class="act"><span class="s">Kestrel Partners, asked Oct 19</span>${btn('Send times', 'primary', 'data-ask="Suggest three 30-minute slots next week around my classes and draft the reply to Chris Novak."')}</div></div>` +
       `<div class="item" tabindex="0"${ai('Review 3 internship applications\nRecruiter drafted applications to Fathom Systems, Brightline Energy and Northbeam Analytics, tailored by Tailor. Waiting for your review.', 'job', 'Show me the three drafts|Open source app to send')}>` +
-        `<div class="t">Recruiter drafted 3 applications</div><div class="act"><span class="s">Fathom, Brightline, Northbeam</span>${btn('Review', 'primary', 'data-toast="Opened the 3 drafts from Recruiter"')}</div></div>` +
+        `<div class="t">Recruiter drafted 3 applications</div><div class="act"><span class="s">Fathom, Brightline, Northbeam</span>${btn('Review', 'quiet', 'data-toast="Opened the 3 drafts from Recruiter"')}</div></div>` +
       `<div class="item" tabindex="0"${ai('Lattice Pay technical interview\nRound 2 of 3, Thursday Oct 22 at 2:00 PM. Software engineering intern, Austin. Referral from Marcus Lee.', 'event', 'Prep me for this interview')}>` +
         `<div class="t">Lattice Pay technical round</div><div class="act"><span class="s">Thu 2:00 PM, round 2 of 3</span>${ask('Prep me', 'Prep me for the Lattice Pay technical round on Thursday: likely questions, my weak spots and a 2-day plan.', 'ghost')}</div></div>` +
       `<div class="item" tabindex="0"${ai('Halyard Capital follow-up\nApplied Oct 2 for the quant trading internship. No reply in 18 days.', 'job', 'Draft a follow-up|Check the status')}>` +
@@ -221,7 +221,7 @@
       { status: 'run', foot: `<a href="#/agents/b-career">Open Career office</a>` });
 
     return h.pageHead('Career', `${appCount} roles in play and one offer to answer by Nov 6. Career fair prep is at 1:30, and <span class="nw">Chris Novak</span> is waiting on times.`,
-      btn('Ask Helios for a plan', 'ai', `data-ask="${esc('Plan my recruiting week: Lattice Pay prep, the Harbor & Pine decision and the three drafts from Recruiter.')}"`, '')) +
+      btn('Ask Helios for a plan', 'ghost', `data-ask="${esc('Plan my recruiting week: Lattice Pay prep, the Harbor & Pine decision and the three drafts from Recruiter.')}"`, '')) +
       `<div class="stack"><div class="wm-trio"><div class="stack">${next}${net}</div><div class="stack">${res}${rec}</div></div>${board}</div>`;
   }
 
@@ -305,19 +305,19 @@
     const run = h.panel('Next 8 weeks', `${DEADLINES.length} deadlines`, runway(), { status: 'ok', cls: 'wm-rwd', head: ask('Plan around these', 'Lay out a week-by-week plan for these professional deadlines, around marathon training.') });
 
     const career = h.panel(`<a class="wm-tl" href="${pg('professional:Career')}">Career${h.icon('chevron-right', 's16')}</a>`, '1 offer to answer',
-      `<div class="wm-kpis">${aiStat('Summer 2027 roles in play: 11\n3 saved, 5 applied, 2 interviewing, 1 offer.', '11', 'Roles in play')}${aiStat('Interviewing: 2\nLattice Pay (round 2 of 3 on Thursday) and Kestrel Partners.', '2', 'Interviewing', null, 'run')}${aiStat('Offers: 1\nHarbor & Pine Advisory summer analyst, reply by Nov 6.', '1', 'Offer', null, 'need')}</div>` +
+      `<p class="wm-p" tabindex="0"${ai('Summer 2027 roles in play: 11\n3 saved, 5 applied, 2 interviewing, 1 offer.', 'metric')}>11 roles in play: <b class="num">2</b> interviewing, and <b class="num">1</b> offer to answer by Nov 6.</p>` +
       `<div class="item" tabindex="0"${ai('Lattice Pay technical interview\nRound 2 of 3, Thursday Oct 22 at 2:00 PM. Referral from Marcus Lee.', 'event', 'Prep me for this interview')}><div class="t">Lattice Pay, round 2 on Thursday</div><div class="s">Software engineering intern, Austin</div></div>` +
       `<div class="item" tabindex="0"${ai('Harbor & Pine Advisory offer\nSummer analyst, $42/hr, 10 weeks in Chicago. Reply by Nov 6.', null, 'Weigh this offer')}><div class="t">Harbor & Pine offer</div><div class="s">Reply by <span class="ember nw">Nov 6</span></div></div>`,
       { status: 'you' });
 
     const research = h.panel(`<a class="wm-tl" href="${pg('professional:Research')}">Research${h.icon('chevron-right', 's16')}</a>`, 'Due Nov 15',
       `<div class="item" tabindex="0"${ai('Paper draft with Dr. Ana Reyes\nState-space estimation of lactate threshold from wrist heart-rate data. 61% written, due Nov 15.', 'project')}>` +
-        `<div class="t">Lactate threshold paper</div><div class="s">With <span class="nw">Dr. Ana Reyes</span>, 4,920 of about 8,000 words</div>${h.progress(61, { steps: 6, label: 'Paper draft progress', meta: 'Section 4 of 6, Results' })}</div>` +
+        `<div class="t">Lactate threshold paper</div><div class="s">With <span class="nw">Dr. Ana Reyes</span>, 4,920 of about 8,000 words</div><p class="wm-p">61% written. Section 4 of 6, Results.</p></div>` +
       `<div class="ev next" tabindex="0"${ai('Research sync with Dr. Ana Reyes\nToday 10:00 AM in Lab 214.', 'event')}><time>10:00</time><div><div class="t">Sync with <span class="nw">Dr. Reyes</span></div><div class="s">Lab 214, <em>in 8 min</em></div></div></div>`,
       { status: 'run' });
 
     const academic = h.panel(`<a class="wm-tl" href="${pg('professional:Academic')}">Academic${h.icon('chevron-right', 's16')}</a>`, 'Fall 2026',
-      `<div class="wm-kpis">${aiStat('Projected term GPA 3.81\nFall 2026. Every class an A or A− except Stochastic processes at a B+.', '3.81', 'This term')}${aiStat('Cumulative GPA 3.78\nApplied math and CS.', '3.78', 'Cumulative')}${aiStat('Credits 88 of 120\nGraduating May 2028.', '88', 'Of 120 credits')}</div>` +
+      `<p class="wm-p" tabindex="0"${ai('Projected term GPA 3.81\nFall 2026. Every class an A or A− except Stochastic processes at a B+.', 'metric')}>Projected GPA <b class="num">3.81</b> this term, <b class="num">3.78</b> cumulative. <b class="num">88</b> of 120 credits.</p>` +
       `<div class="item" tabindex="0"${ai('STAT 4100 Stochastic processes\nCurrent grade 86.7%, B+. Midterm Tue Oct 27.', null, 'Make me a study plan')}><div class="t">Stochastic processes midterm</div><div class="s">Next Tue, Oct 27, sitting at a B+</div></div>`);
 
     const clubs = h.panel(`<a class="wm-tl" href="${pg('professional:Clubs')}">Clubs${h.icon('chevron-right', 's16')}</a>`, '3 roles',
@@ -325,7 +325,7 @@
       `<div class="ev" tabindex="0"${ai('Triathlon club board meeting\nWed Oct 28 at 7:00 PM. Your treasurer report is due.', 'event')}><time>Oct 28</time><div><div class="t">Treasurer report</div><div class="s">Triathlon club board meeting</div></div></div>`);
 
     return h.pageHead('Professional', 'Sync with <span class="nw">Dr. Reyes</span> in 8 minutes. Lattice Pay’s technical round is Thursday, and the paper draft is due in 26 days.') +
-      `<div class="stack">${run}<div class="wm-pro-grid">${career}${research}${academic}${clubs}</div></div>`;
+      `<div class="stack">${run}<div class="wm-pro-grid"><div class="stack">${career}${academic}</div><div class="stack">${research}${clubs}</div></div></div>`;
   }
 
   /* ---------- academic ---------- */
@@ -373,8 +373,7 @@
       { status: 'you' });
 
     const deg = h.panel('Degree', 'Applied math and CS',
-      `<div class="wm-kpis two">${aiStat('Cumulative GPA 3.78\nApplied math and CS, 88 of 120 credits.', '3.78', 'Cumulative GPA')}${aiStat('Projected term GPA 3.81\nFall 2026, 16 credits.', '3.81', 'Projected this term')}</div>` +
-      h.progress(73, { steps: 8, label: 'Credits toward degree', meta: '88 of 120 credits, graduating May 2028' }), { status: 'ok' });
+      `<p class="wm-p" tabindex="0"${ai('Cumulative GPA 3.78\nApplied math and CS, 88 of 120 credits.', 'metric')}>Cumulative GPA <b class="num">3.78</b>, projected <b class="num">3.81</b> this term.</p><p class="wm-p">88 of 120 credits, graduating May 2028.</p>`, { status: 'ok' });
 
     return h.pageHead('Academic', 'Projected term GPA is 3.81. Stochastic processes is the one class under an A, and its midterm is next Tuesday.') +
       `<div class="stack">${table}<div class="wm-acad"><div class="stack">${plan}${deg}</div>${dl}</div></div>`;
@@ -426,10 +425,10 @@
     const paper = h.panel('Paper draft', 'Due Nov 15, in 26 days',
       `<div class="wm-paper" tabindex="0"${ai('Paper: State-space estimation of lactate threshold from wrist heart-rate data\nWith Dr. Ana Reyes. ' + words + ' of about ' + target + ' words, due Nov 15.', 'project', 'What should I write next?|Check the methods against the results')}>` +
         `<h2>State-space estimation of lactate threshold from wrist heart-rate data</h2><p class="s"><span class="nw">Daniel</span>, <span class="nw">Dr. Ana Reyes</span>, target venue: <i>Journal of Sports Sciences</i></p><p class="wm-wc"><b class="num">${words.toLocaleString()}</b> of about ${target.toLocaleString()} words, <b class="num">${Math.floor(words / target * 100)}%</b></p></div>` +
-      `<table class="table wm-secs"><thead><tr><th>Section</th><th class="r">Words</th><th class="wm-wbar-h" aria-hidden="true"></th><th>Status</th></tr></thead><tbody>` +
+      `<table class="table wm-secs"><thead><tr><th>Section</th><th class="r">Words</th><th>Status</th></tr></thead><tbody>` +
       SECTIONS.map(s => `<tr tabindex="0"${ai(`${s.n} section\n${s.refs ? '38 sources, synced by Librarian' : s.w + ' of about ' + s.of + ' words'}.`, 'note', 'Draft this section|Tighten this section')}>` +
         `<td>${s.n}</td><td class="r">${s.refs ? '<span class="faint">—</span>' : `${s.w.toLocaleString()}<span class="faint"> / ${s.of.toLocaleString()}</span>`}</td>` +
-        `<td class="wm-wbar">${s.refs ? '' : `<span><i style="width:${Math.min(100, s.w / s.of * 100).toFixed(0)}%"></i></span>`}</td><td>${s.st}</td></tr>`).join('') +
+        `<td>${s.st}</td></tr>`).join('') +
       `</tbody></table>`,
       { status: 'run', head: ask('Ask Helios what’s next', 'Given 26 days and the section status, what should I write next and when?') });
 
@@ -481,7 +480,7 @@
     const list = (arr) => `<div class="rows">${arr.map(p =>
       `<a class="row wm-prow" href="#/projects/${p.id}"${ai(`${p.name}\n${p.meta}. ${p.k} ${p.kl}.`, 'project')}>` +
       `<span class="row-main"><span class="row-title">${p.name}</span><span class="row-meta">${p.meta}</span></span>` +
-      `<span class="wm-pk"><b class="num">${p.k}</b><span>${p.kl}</span></span><span class="row-trail">${p.st}${h.icon('chevron-right', 's16')}</span></a>`).join('')}</div>`;
+      `<span class="wm-pk"><b class="num">${p.k}</b><span>${p.kl}</span></span><span class="row-trail">${h.icon('chevron-right', 's16')}</span></a>`).join('')}</div>`;
     const active = h.panel('Active', '9 projects', list(PROJ.filter(p => !p.past)), { status: 'run', head: btn('New project', 'ghost', 'data-new-project="1"') });
     const past = h.panel('Past', '2 wrapped', list(PROJ.filter(p => p.past)), { status: 'off' });
     const lines = h.panel('On your resume', 'Master version 14',
@@ -497,8 +496,8 @@
   /* Access model: every account connects through Plaid's read-only products (Balance, Transactions,
      Investments, Liabilities). Nothing here pays, transfers, trades or changes a bank setting. */
   const SYNC = '9:41 AM';
-  const access = (what) => `<span class="wm-access" tabindex="0"${ai(`Read-only via Plaid\n${what}, last synced ${SYNC}. Helios can see balances, transactions, holdings and bills. It can't pay, transfer, trade or change anything at your bank.`, null, 'What can Helios see?|What can’t it do?')}>` +
-    `${h.icon('eye', 's16')}<span><b>Read-only via Plaid</b><span>${what}, synced ${SYNC}</span></span></span>`;
+  const access = (what) => `<span class="wm-quiet" tabindex="0"${ai(`Read-only via Plaid\n${what}, last synced ${SYNC}. Helios can see balances, transactions, holdings and bills. It can't pay, transfer, trade or change anything at your bank.`, null, 'What can Helios see?|What can’t it do?')}>` +
+    `Read-only via Plaid, ${what}, synced ${SYNC}</span>`;
   const plaidFoot = (txt) => `<span class="wm-pf">${h.icon('eye', 's14')}<span>${txt}</span></span>`;
   /* a "Remind me" button that turns into a confirmed state; Helios only reminds, the bank's own app pays */
   const remindBtn = (id, when, label, variant) => S().remind && S().remind[id]
@@ -561,7 +560,7 @@
       foot: plaidFoot('Helios reads these through Plaid Balance, Transactions, Investments and Liabilities. It can’t pay, transfer or trade, and has no login to your banks.')
     });
 
-    return h.pageHead('Financial', `Net worth is ${usd(NET, false)}, up $1,230 since September. Chase autopays Nov 3, and the Amex bill is due Nov 9.`, access('8 accounts')) +
+    return h.pageHead('Financial', `Net worth is ${usd(NET, false)}, up $1,230 since September. Chase autopays Nov 3, and the Amex bill is due Nov 9.` + access('8 accounts')) +
       `<div class="stack"><div class="wm-fin-top">${nw}${soon}</div>${accts}</div>`;
   }
 
@@ -601,13 +600,12 @@
     /* largest first; "Other" stays last */
     const spend = [['Travel', 402.80], ['Dining', 312.40], ['Groceries', 286.15], ['Running gear', 284.00], ['Shopping', 214.00], ['Race entries', 180.00], ['Rideshare', 96.00], ['Subscriptions', 41.97]]
       .sort((a, b) => b[1] - a[1]).concat([['Other', 145.25]]);
-    const smax = Math.max(...spend.map(s => s[1]));
     const cyc = h.panel('On these statements', `${usd(sum(spend.map(s => s[1])))} on both cards`,
       `<div class="wm-hbars">${spend.map(([k, v]) =>
-        `<div class="wm-hb" tabindex="0"${ai(`${k} on the current statements\n${usd(v)} across Chase Sapphire and Amex Gold.`, 'metric')}><span class="k">${k}</span><span class="b"><i style="width:${(v / smax * 100).toFixed(1)}%"></i></span><span class="v num">${usd(v)}</span></div>`).join('')}</div>`,
+        `<div class="wm-hb" tabindex="0"${ai(`${k} on the current statements\n${usd(v)} across Chase Sapphire and Amex Gold.`, 'metric')}><span class="k">${k}</span><span class="v num">${usd(v)}</span></div>`).join('')}</div>`,
       { status: 'ok', foot: 'From Plaid Transactions, statement periods ending Oct 9 and Oct 12' });
 
-    return h.pageHead('Credit cards', '$1,962.57 across two bills. Chase autopays Nov 3. Amex is due Nov 9 with autopay off, so pay it in the Amex app.', access('Liabilities')) +
+    return h.pageHead('Credit cards', '$1,962.57 across two bills. Chase autopays Nov 3. Amex is due Nov 9 with autopay off, so pay it in the Amex app.' + access('Liabilities')) +
       `<div class="stack"><div class="cols cols-2 wm-cardpair">${cards}</div><div class="wm-cardsub">${cyc}<div class="stack">${rewards}${guide}</div></div></div>`;
   }
 
@@ -622,14 +620,14 @@
         `<span class="wm-hero-v num">${money(11240)}</span><span class="wm-hero-d muted">About <b class="num ink">$38</b> a month in interest at today’s rate</span></div>` +
       `<div class="wm-kpis two wm-hysa-k">${aiStat(`Interest this year ${usd(ytd)}\nAlly HYSA, January to October 19, 2026.`, usd(ytd), 'Interest this year')}${aiStat('Rate 4.10% APY\nAlly cut it from 4.35% on Sep 18.', '4.10%', 'Rate', 'Was 4.35% until Sep 18')}</div>` +
       `<div class="wm-sub-h"><span>Emergency fund</span><span class="num muted">$11,240 of $15,000</span></div>` +
-      h.progress(75, { label: 'Emergency fund progress', meta: '$3,760 to go. At $400 a month that’s July 2027.' }),
+      `<p class="wm-p">$3,760 to go. At $400 a month that’s July 2027.</p>`,
       { status: 'run', cls: 'wm-hysad' });
     const int = h.panel('Interest earned', `${usd(ytd)} in 2026`, cols, { status: 'ok', ai: `Interest earned by month in 2026\n${usd(ytd)} so far. The rate dropped from 4.35% to 4.10% on Sep 18.`, kind: 'metric', foot: 'October is 19 days in. The rate dropped from 4.35% on Sep 18.' });
     const moves = [['Oct 16', 'Transfer from checking', 400], ['Oct 1', 'Interest', 37.20], ['Sep 16', 'Transfer from checking', 400], ['Sep 1', 'Interest', 38.42], ['Aug 16', 'Transfer from checking', 400]];
     const act2 = h.panel('Recent activity', 'Automatic, $400 on the 16th',
       `<div class="rows">${moves.map(([d, t, v]) => `<div class="row" tabindex="0"${ai(`${t} ${usd(v)}\n${d}, Ally HYSA.`, 'account')}><span class="row-main"><span class="row-title">${t}</span><span class="row-meta">${d}</span></span><span class="row-trail up">+${usd(v)}</span></div>`).join('')}</div>`,
       { status: 'ok', foot: plaidFoot('The $400 transfer is set up at Chase. Change it in the Chase app.') });
-    return h.pageHead('HYSA', `${usd(11240)} at 4.10% APY. It has earned ${usd(ytd)} this year and covers 75% of a six-month cushion.`, access('Balance and Transactions')) +
+    return h.pageHead('HYSA', `${usd(11240)} at 4.10% APY. It has earned ${usd(ytd)} this year and covers 75% of a six-month cushion.` + access('Balance and Transactions')) +
       `<div class="stack"><div class="wm-two">${bal}${int}</div>${act2}</div>`;
   }
 
@@ -643,25 +641,27 @@
     const inSum = sum(TX.filter(t => t.amount > 0).map(t => t.amount)), outSum = -sum(TX.filter(t => t.amount < 0).map(t => t.amount));
     const seg = `<div class="seg" role="group" aria-label="Filter transactions">${[['all', 'All'], ['in', 'Money in'], ['out', 'Money out']].map(([k, l]) =>
       `<button type="button" aria-pressed="${f === k}" data-set="txFilter=${k}">${l}</button>`).join('')}</div>`;
+    const dup = h.panel('Possible duplicate', 'Needs you',
+      `<div class="wm-dupr" tabindex="0"${ai('Two Trailhead Running Co. charges\n$142.00 twice on Oct 17, same card and minute. You bought one pair of race shoes.', 'account', 'Draft the dispute for the Chase app|Draft a message to the store')}>` +
+        `<div><div class="t">Trailhead Running Co. charged $142.00 twice</div><div class="s">Oct 17, one minute apart. You bought one pair of shoes.</div></div>` +
+        `<div class="wm-acts">${btn('Draft the dispute', 'primary', 'data-ask="Draft the dispute text for the second $142.00 Trailhead Running Co. charge on Oct 17, so I can paste it into the Chase app."')}${act('Mark as fine', 'Marked both Trailhead charges as fine', 'ghost')}</div></div>`,
+      { status: 'you', foot: plaidFoot('Disputes happen in the Chase app. Helios drafts the text.') });
+    const flow = h.panel('Last 12 days', 'Oct 8 to Oct 19',
+      `<div class="wm-kpis four">${aiStat('Checking ••2290 balance\n$3,380.55 at the Oct 19 close.', money(3380.55), 'Balance')}` +
+        `${aiStat(`Money in ${usd(inSum)}\nPaycheck, stipend and payouts from Oct 8 to Oct 19.`, `<span class="up">${money(inSum, { sign: true })}</span>`, 'Money in')}` +
+        `${aiStat(`Money out ${usd(outSum)}\nRent, groceries, cards and transfers from Oct 8 to Oct 19.`, money(-outSum), 'Money out')}` +
+        `${aiStat('Left after bills $1,417.98\nAfter the Chase (Nov 3) and Amex (Nov 9) payments, before the $1,450 stipend on Nov 1.', money(1417.98), 'Left after bills')}</div>`,
+      { status: 'ok' });
     const ledger = h.panel('Transactions', 'Oct 8 to Oct 19',
       `<table class="table wm-tx"><thead><tr><th>Date</th><th>Description</th><th>Category</th><th class="r">Amount</th><th class="r">Balance</th></tr></thead><tbody>` +
-      shown.map(({ t, bal }) => `<tr tabindex="0"${ai(`${esc(t.merchant)} ${usd(t.amount)}\n${esc(t.displayDate)}, ${esc(t.category)}, checking ••2290.${t.flag === 'dup' ? ' Possible duplicate charge.' : ''}${t.flag === 'up' ? ' Price went up from $11.99.' : ''}`, null, t.flag === 'dup' ? 'Draft the dispute for the Chase app|Is this a duplicate?' : 'Recategorize|Find similar charges')}${t.flag === 'dup' ? ' class="flag"' : ''}>` +
-        `<td class="muted wm-date">${esc(t.displayDate)}</td><td>${esc(t.merchant)}</td><td class="muted">${t.flag === 'dup' ? '<span class="pill need">Possible duplicate</span>' : t.flag === 'up' ? '<span class="pill sched">Up $3 a month</span>' : esc(t.category)}</td>` +
+      shown.map(({ t, bal }) => `<tr tabindex="0"${ai(`${esc(t.merchant)} ${usd(t.amount)}\n${esc(t.displayDate)}, ${esc(t.category)}, checking ••2290.${t.flag === 'dup' ? ' Possible duplicate charge.' : ''}${t.flag === 'up' ? ' Price went up from $11.99.' : ''}`, null, t.flag === 'dup' ? 'Draft the dispute for the Chase app|Is this a duplicate?' : 'Recategorize|Find similar charges')}>` +
+        `<td class="muted wm-date">${esc(t.displayDate)}</td><td>${esc(t.merchant)}</td><td class="muted">${t.flag === 'dup' ? '<span class="ember">Possible duplicate</span>' : t.flag === 'up' ? 'Up $3 a month' : esc(t.category)}</td>` +
         `<td class="r${t.amount > 0 ? ' up' : ''}">${money(t.amount, { sign: true })}</td><td class="r muted">${money(bal)}</td></tr>`).join('') +
       `</tbody></table>`,
       { status: 'ok', head: seg, cls: 'wm-txd' });
-    const flow = h.panel('Last 12 days', 'Checking ••2290',
-      `<div class="wm-hero" tabindex="0"${ai('Checking ••2290 balance $3,380.55\nIn $1,662.40 and out $1,587.71 from Oct 8 to Oct 19.', 'account', 'Where is my money going?')}><span class="wm-hero-v num">${money(3380.55)}</span></div>` +
-      `<div class="wm-flow">${h.stat(`<span class="up">+${usd(inSum)}</span>`, 'Money in')}${h.stat(`−${usd(outSum)}`, 'Money out')}</div>` +
-      `<div class="wm-flowbar" aria-hidden="true"><i class="in" style="width:${(inSum / (inSum + outSum) * 100).toFixed(1)}%"></i><i class="out"></i></div>` +
-      `<div class="mfd-sub">After the Chase (Nov 3) and Amex (Nov 9) payments, <b class="num">$1,417.98</b> is left, before counting the $1,450 stipend on Nov 1.</div>`,
-      { status: 'ok' });
-    const dup = h.panel('Possible duplicate', 'Needs you',
-      `<div class="item" tabindex="0"${ai('Two Trailhead Running Co. charges\n$142.00 twice on Oct 17, same card and minute. You bought one pair of race shoes.', 'account', 'Draft the dispute for the Chase app|Draft a message to the store')}><div class="t">Trailhead Running Co. charged $142.00 twice</div><div class="s">Oct 17, one minute apart. You bought one pair of shoes.</div></div>` +
-      `<div class="wm-acts">${btn('Draft the dispute', 'primary', 'data-ask="Draft the dispute text for the second $142.00 Trailhead Running Co. charge on Oct 17, so I can paste it into the Chase app."')}${act('Mark as fine', 'Marked both Trailhead charges as fine', 'ghost')}</div>`,
-      { status: 'you', foot: plaidFoot('Disputes happen in the Chase app. Helios drafts the text.') });
-    return h.pageHead('Checking', `${usd(3380.55)} in checking. One charge looks doubled, and Strava went up $3 a month.`, access('Balance and Transactions')) +
-      `<div class="wm-chk">${ledger}<div class="stack">${dup}${flow}</div></div>`;
+    return h.pageHead('Checking', `${usd(3380.55)} in checking. One charge looks doubled, and Strava went up $3 a month.` +
+      `<span class="wm-quiet" tabindex="0"${ai(`Read-only via Plaid\nBalance and transactions, last synced ${SYNC}. Helios can see balances, transactions, holdings and bills. It can't pay, transfer, trade or change anything at your bank.`, null, 'What can Helios see?|What can’t it do?')}>Read-only via Plaid, synced ${SYNC}</span>`) +
+      `<div class="stack">${dup}${flow}${ledger}</div>`;
   }
 
   /* ---------- brokerage ---------- */
@@ -672,7 +672,7 @@
   const userLots = () => (S().lots = S().lots || { NVDA: [{ sh: 8, px: 118.40, date: '2024-03-14' }, { sh: 6, px: 142.75, date: '2024-11-04' }] });
   const lotsOf = (x) => { if (H.live) return { lots: x.plaid, you: x.basisSource === 'you' }; const u = userLots()[x.t]; return u ? { lots: u, you: true } : { lots: x.plaid, you: false }; };
   const basisOf = (x) => { if(!x)return {cost:null,you:false}; const L = lotsOf(x); return L.lots ? { cost: sum(L.lots.map(l => l.sh * l.px)), you: L.you } : { cost: null, you: false }; };
-  const srcTag = (you) => `<span class="pill tag wm-src${you ? ' you' : ''}">${you ? 'entered by you' : 'from Plaid'}</span>`;
+  const srcTag = (you) => `<span class="wm-src${you ? ' you' : ''}">${you ? 'entered by you' : 'from Plaid'}</span>`;
   const fmtDate = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${MON[m - 1]} ${d}, ${y}`; };
 
   function editBasis(t) {
@@ -783,13 +783,13 @@
         `<td class="r">${money(x.px)}</td>` +
         `<td class="r">${money(v)}</td>` +
         `<td class="r wm-gl2">${g == null ? '<span class="faint">—</span>' : `<span class="${g >= 0 ? 'up' : 'down'}">${money(g, { sign: true })}</span><small class="num ${g >= 0 ? 'up' : 'down'}">${gp >= 0 ? '+' : '−'}${Math.abs(gp).toFixed(1)}%</small>`}</td>` +
-        `<td class="wm-wt"><span class="wm-wbar"><span><i style="width:${pct(v).toFixed(1)}%"></i></span></span><span class="num">${pct(v).toFixed(0)}%</span></td>` +
+        `<td class="r num">${pct(v).toFixed(0)}%</td>` +
         `<td class="wm-srccell">${srcTag(you)}${h.button('', { variant: 'icon', size: 'sm', icon: 'pen', attrs: `data-basis="${esc(x.t)}" aria-label="Edit cost basis for ${esc(x.t)}" data-tip="Edit cost basis"` })}</td></tr>`;
     }).join('') + `<tr tabindex="0"${ai('Cash in brokerage (SPAXX)\n' + usd(cash) + ', the money market sweep. From Plaid.', 'account')}><td><div class="wm-course"><b>Cash</b><span>Money market sweep</span></div></td><td class="r faint">—</td><td class="r faint">—</td><td class="r faint">—</td><td class="r">${money(cash)}</td><td class="r faint">—</td>` +
-      `<td class="wm-wt"><span class="wm-wbar"><span><i style="width:${pct(cash).toFixed(1)}%"></i></span></span><span class="num">${pct(cash).toFixed(0)}%</span></td><td class="wm-srccell">${srcTag(false)}<span class="wm-iconpad"></span></td></tr>`;
+      `<td class="r num">${pct(cash).toFixed(0)}%</td><td class="wm-srccell">${srcTag(false)}<span class="wm-iconpad"></span></td></tr>`;
     const nvda = basisOf(HOLD[2]);
     const hold = h.panel('Holdings', '4 positions and cash',
-      `<div class="wm-tscroll"><table class="table wm-hold"><thead><tr><th>Holding</th><th class="r">Shares</th><th class="r">Cost basis</th><th class="r">Price</th><th class="r">Market value</th><th class="r">Unrealized</th><th>Allocation</th><th>Source</th></tr></thead><tbody>${rows}</tbody>` +
+      `<div class="wm-tscroll"><table class="table wm-hold"><thead><tr><th>Holding</th><th class="r">Shares</th><th class="r">Cost basis</th><th class="r">Price</th><th class="r">Market value</th><th class="r">Unrealized</th><th class="r">Allocation</th><th>Source</th></tr></thead><tbody>${rows}</tbody>` +
       `<tfoot><tr><td colspan="2">Total</td><td class="r">${money(costAll)}</td><td></td><td class="r">${money(valAll + cash)}</td><td class="r wm-gl2"><span class="up">${money(gainAll, { sign: true })}</span><small class="num up">+${(gainAll / costAll * 100).toFixed(1)}%</small></td><td colspan="2"></td></tr></tfoot></table></div>`,
       { status: nvda.cost == null ? 'you' : 'ok', foot: plaidFoot(`Shares, prices and values from Plaid Investments, synced ${SYNC}. Fidelity had no cost basis for NVDA, so the figures you entered are used.`) });
 
@@ -799,10 +799,10 @@
       `<div class="wm-hero" tabindex="0"${ai('Fidelity brokerage '+usd(BROK)+'\nUp 1.10% ($' + dayChg.toFixed(2) + ') at the Oct 19 close. Up 18.2% over 12 months versus 14.6% for the S&P 500.', 'account', 'What moved today?')}>` +
         `<span class="wm-hero-v num">${money(BROK)}</span><span class="wm-hero-d">${h.delta(1.10)} <span class="muted">+${usd(dayChg)} on Oct 19</span></span></div>` +
       `<div class="wm-sub-h"><span>Allocation</span></div><div class="wm-hbars wm-cmp">${alloc.map(([k, v, d]) =>
-        `<div class="wm-hb" tabindex="0"${ai(`${k}, ${Math.round(v / (BROK || 1) * 100)}% of the brokerage\n${usd(v)}. ${d}.`, 'metric')}><span class="k">${esc(k)}</span><span class="b"><i style="width:${(v / (BROK || 1) * 100).toFixed(1)}%"></i></span><span class="v num">${Math.round(v / (BROK || 1) * 100)}%</span></div>`).join('')}</div>` +
+        `<div class="wm-hb" tabindex="0"${ai(`${k}, ${Math.round(v / (BROK || 1) * 100)}% of the brokerage\n${usd(v)}. ${d}.`, 'metric')}><span class="k">${esc(k)}</span><span class="v num">${Math.round(v / (BROK || 1) * 100)}%</span></div>`).join('')}</div>` +
       `<div class="wm-kpis two">${aiStat(`Unrealized gain ${usd(gainAll)}\n${(gainAll / costAll * 100).toFixed(1)}% on a cost basis of ${usd(costAll)}. NVDA's basis was entered by you.`, `+${usd(gainAll, false)}`, 'Unrealized gain', `${(gainAll / costAll * 100).toFixed(1)}% on cost basis`)}${aiStat(`Cost basis ${usd(costAll)}\nThree holdings from Plaid, NVDA entered by you.`, usd(costAll, false), 'Cost basis', 'NVDA entered by you')}</div>`,
       { status: 'ok', cls: 'wm-brk-sum' });
-    return h.pageHead('Brokerage', `${usd(BROK)} at Fidelity, up 1.10% on Oct 19. Over 12 months it’s up 18.2%, ahead of the S&P 500’s 14.6%.`, access('Investments')) +
+    return h.pageHead('Brokerage', `${usd(BROK)} at Fidelity, up 1.10% on Oct 19. Over 12 months it’s up 18.2%, ahead of the S&P 500’s 14.6%.` + access('Investments')) +
       `<div class="stack"><div class="wm-fin-top rev">${perf}${sum1}</div>${hold}</div>`;
   }
 
@@ -817,21 +817,21 @@
     const roth = h.panel('Roth IRA, 2026 contributions', 'Deadline Apr 15, 2027',
       `<div class="wm-hero" tabindex="0"${ai('Roth IRA 2026 contributions\n$4,200 of $7,000 put in. $2,800 left before April 15, 2027. $350 goes in automatically on the 1st.', 'account', 'How do I fill the rest?')}>` +
         `<span class="wm-hero-v num">${money(4200, { cents: false })}<span class="wm-of"> of $7,000</span></span><span class="wm-hero-d"><span class="ember">$2,800 left</span> <span class="muted">for 2026</span></span></div>` +
-      h.progress(60, { steps: 14, label: 'Roth IRA 2026 contributions', meta: '$350 goes in on the 1st each month. April included $700 from your tax refund.' }) +
+      `<p class="wm-p">$350 goes in on the 1st each month. April included $700 from your tax refund.</p>` +
       `<div class="wm-sub-h"><span>By month</span><span class="wm-legend"><span><i class="sw"></i>Put in</span><span><i class="sw plan"></i>Planned at $467</span></span></div>` + cols +
       `<div class="wm-acts">${remindBtn('roth', 'Nov 1', 'Raise the Roth IRA transfer to $467 in Fidelity', 'primary')}${ask('Raise now or wait?', 'Should I raise the monthly Roth transfer to $467 or wait for my tax refund? Explain the trade-off, no advice.')}</div>`,
       { status: 'you', cls: 'wm-rothd', foot: plaidFoot('The $350 monthly transfer is set up at Fidelity. Change it there; Helios only reminds you.') });
     const bal = h.panel('Roth IRA', 'Fidelity',
       `<div class="wm-hero sm" tabindex="0"${ai('Roth IRA balance $9,870.33\nFidelity. FZROX $7,410.20 and FZILX $2,460.13. Opened 2023.', 'account', 'How has this grown?')}><span class="wm-hero-v num">${money(9870.33)}</span></div>` +
-      `<div class="mk" tabindex="0"${ai('FZROX, Fidelity ZERO total market index\n$7,410.20 in the Roth IRA.', 'metric')}><div class="n">FZROX, total market<b>${money(7410.20)}</b></div>${h.delta(0.44)}${h.spark('fzrox', true)}</div>` +
-      `<div class="mk" tabindex="0"${ai('FZILX, Fidelity ZERO international index\n$2,460.13 in the Roth IRA.', 'metric')}><div class="n">FZILX, international<b>${money(2460.13)}</b></div>${h.delta(0.28)}${h.spark('fzilx', true)}</div>`,
+      `<div class="mk" tabindex="0"${ai('FZROX, Fidelity ZERO total market index\n$7,410.20 in the Roth IRA.', 'metric')}><div class="n">FZROX, total market<b>${money(7410.20)}</b></div>${h.delta(0.44)}</div>` +
+      `<div class="mk" tabindex="0"${ai('FZILX, Fidelity ZERO international index\n$2,460.13 in the Roth IRA.', 'metric')}><div class="n">FZILX, international<b>${money(2460.13)}</b></div>${h.delta(0.28)}</div>`,
       { status: 'ok' });
     const k = h.panel('401(k)', 'Calder Analytics',
       `<div class="wm-hero sm" tabindex="0"${ai('401(k) $600.00\nFrom the summer 2026 internship at Calder Analytics. Held at Empower in a target-date fund. No new contributions since August.', 'account', 'Explain my rollover options')}><span class="wm-hero-v num">${money(600)}</span></div>` +
       `<p class="t-body muted wm-p">From your summer internship. No new money since August. You can leave it, or roll it into an IRA at Fidelity.</p>` +
       `<div class="wm-acts">${ask('Explain my options', 'Explain my options for the $600 401(k) from my Calder Analytics internship, including fees and taxes.')}</div>`,
       { status: 'off' });
-    return h.pageHead('Retirement', '$10,470.33 across the Roth IRA and the internship 401(k). You’ve put $4,200 of $7,000 into the Roth for 2026.', access('Investments')) +
+    return h.pageHead('Retirement', '$10,470.33 across the Roth IRA and the internship 401(k). You’ve put $4,200 of $7,000 into the Roth for 2026.' + access('Investments')) +
       `<div class="wm-ret">${roth}<div class="stack">${bal}${k}</div></div>`;
   }
 
@@ -946,13 +946,13 @@
     return FIN.v;
   }
   /* the read-only promise on every Financial page; its context also keeps assist on these pages local */
-  const liveAccess = (what) => `<span class="wm-access" tabindex="0"${ai(`Read-only via Plaid\n${what}. Helios can see balances, transactions, holdings and bills. It can't pay, transfer, trade or change anything at your bank.`, null, 'What can Helios see?|What can’t it do?')}>` +
-    `${h.icon('eye', 's16')}<span><b>Read-only via Plaid</b><span>${what}</span></span></span>`;
+  const liveAccess = (what) => `<span class="wm-quiet" tabindex="0"${ai(`Read-only via Plaid\n${what}. Helios can see balances, transactions, holdings and bills. It can't pay, transfer, trade or change anything at your bank.`, null, 'What can Helios see?|What can’t it do?')}>` +
+    `Read-only via Plaid, ${what}</span>`;
   const PLAID_WHAT = { Financial: 'Balance, Transactions, Investments and Liabilities', 'Credit cards': 'Liabilities', HYSA: 'Balance and Transactions', Checking: 'Balance and Transactions', Brokerage: 'Investments', Retirement: 'Investments' };
   function finPage(title, body) {
     const v = fin(), what = PLAID_WHAT[title];
-    if (FIN.err) return h.pageHead(title, `Couldn’t load this page: ${esc(FIN.err)}`, liveAccess(what));
-    if (!v) return h.skeleton(title, liveAccess(what));
+    if (FIN.err) return h.pageHead(title, `Couldn’t load this page: ${esc(FIN.err)}` + liveAccess(what));
+    if (!v) return h.skeleton(title);
     return body(v, liveAccess(what));
   }
   const noPlaid = () => h.empty('Connect your bank through Plaid (read-only) in Connectors.', '<a class="btn sm" href="#/connectors/overview">Open Connectors</a>');
@@ -964,7 +964,7 @@
       const dep = ACCOUNTS.filter(a => a.kind === 'depository'), cash = sum(dep.map(a => a.current)), inv = sum(HOLD.map(x => x.sh * x.px)), owed = sum(CARDS.map(c => c.bal));
       const flagged = v.flags.dup.length + v.flags.up.length;
       const bills = CARDS.slice().sort((a, b) => a.days - b.days);
-      return h.pageHead('Financial', ACCOUNTS.length ? `${usd(cash, false)} in cash, ${usd(inv, false)} invested${owed ? `, ${usd(owed, false)} owed on cards` : ''}. ${roOnly}` : `Nothing connected yet. ${roOnly}`, acc) +
+      return h.pageHead('Financial', ACCOUNTS.length ? `${usd(cash, false)} in cash, ${usd(inv, false)} invested${owed ? `, ${usd(owed, false)} owed on cards` : ''}. ${roOnly}` : `Nothing connected yet. ${roOnly}` + acc) +
         `<div class="stack">${h.panel('At a glance', '', `<div class="wm-kpis four">${aiStat(`Cash ${usd(cash)}`, money(cash, { cents: false }), 'Cash')}${aiStat(`Invested ${usd(inv)}`, money(inv, { cents: false }), 'Invested')}${aiStat(`Owed on cards ${usd(owed)}`, money(owed, { cents: false }), 'Owed on cards')}${aiStat(`Emergency cushion ${v.cushion ?? '—'} months`, v.cushion == null ? '—' : String(v.cushion), 'Months of cushion')}</div>`, { status: 'none' })}` +
         h.panel('Bills', bills.length ? `${bills.length} cards` : '', bills.length ? rowsOf(bills, c => row(`${c.name} ${c.mask}`, `Minimum ${usd(c.min)}${c.auto ? ', autopay on' : ''}`, h.pill(`Due ${c.due}, in ${c.days} days`, !c.auto && c.days <= 5 ? 'need' : ''))) : noPlaid(), { status: 'none', foot: 'Pay in your bank’s own app.' }) +
         h.panel('Flagged charges', flagged ? `${flagged} to look at` : 'Nothing flagged', flagged ? `<a href="${pg('financial:Checking')}">Open Checking</a>` : h.empty('No duplicate charges or price rises.'), { status: flagged ? 'you' : 'ok' }) +
@@ -972,7 +972,7 @@
     });
   }
   function finCards() {
-    return finPage('Credit cards', (v, acc) => h.pageHead('Credit cards', CARDS.length ? `${CARDS.length} ${CARDS.length === 1 ? 'card' : 'cards'}, ${usd(sum(CARDS.map(c => c.bal)))} on statements. ${roOnly}` : `No cards yet. ${roOnly}`, acc) +
+    return finPage('Credit cards', (v, acc) => h.pageHead('Credit cards', CARDS.length ? `${CARDS.length} ${CARDS.length === 1 ? 'card' : 'cards'}, ${usd(sum(CARDS.map(c => c.bal)))} on statements. ${roOnly}` : `No cards yet. ${roOnly}` + acc) +
       (CARDS.length ? `<div class="stack">${CARDS.map(c => h.panel(`${esc(c.name)}<span class="wm-mask">${esc(c.mask)}</span>`, c.auto ? 'Autopay on' : 'Autopay off',
         `<div class="wm-card" tabindex="0"${ai(`${c.name} ${c.mask}\nStatement ${usd(c.bal)}, minimum ${usd(c.min)}, due ${c.due}. APR ${c.apr}.`, 'account')}><div class="wm-bal num">${money(c.bal)}</div>` +
         `<dl class="wm-dl2"><div><dt>Due</dt><dd><b class="num">${esc(c.due)}</b><span>In ${esc(c.days)} days</span></dd></div><div><dt>Minimum</dt><dd><b class="num">${usd(c.min)}</b></dd></div><div><dt>APR</dt><dd><b class="num">${esc(c.apr)}</b></dd></div></dl></div>`, { status: 'none' })).join('')}</div>` : h.panel('', '', noPlaid(), { status: 'none' })));
@@ -981,21 +981,23 @@
     return finPage('HYSA', (v, acc) => {
       const sav = ACCOUNTS.filter(a => a.sub === 'savings'), goal = v.monthlySpend * v.goals.emergencyMonths;
       const earned = sum(Object.values(v.interestYTD));
-      return h.pageHead('HYSA', sav.length ? `${usd(v.hysa)} in savings${v.cushion != null ? `, about ${v.cushion} months of spending` : ''}. It has earned ${usd(earned)} in interest this year.` : 'No savings account connected.', acc) +
+      return h.pageHead('HYSA', sav.length ? `${usd(v.hysa)} in savings${v.cushion != null ? `, about ${v.cushion} months of spending` : ''}. It has earned ${usd(earned)} in interest this year.` : 'No savings account connected.' + acc) +
         h.panel('Savings', sav.length ? `${sav.length}` : '', sav.length ? `<div class="wm-kpis two">${aiStat(`Interest this year ${usd(earned)}`, usd(earned), 'Interest this year')}${aiStat(`Monthly spending ${usd(v.monthlySpend)}`, usd(v.monthlySpend, false), 'Spent a month')}</div>` +
           (goal ? h.progress(Math.min(100, Math.round(v.hysa / goal * 100)), { label: 'Emergency cushion', meta: `${usd(v.hysa, false)} of ${usd(goal, false)}, ${v.goals.emergencyMonths} months of spending` }) : '') +
           rowsOf(sav, a => row(a.name, a.mask, `<span class="num">${usd(a.current)}</span>`)) : noPlaid(), { status: 'none' });
     });
   }
   function finChecking() {
-    return finPage('Checking', (v, acc) => {
+    return finPage('Checking', (v) => {
       const dup = new Set(v.flags.dup), up = new Map(v.flags.up.map(u => [u.merchant, u])), shown = TX.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
       const table = shown.length ? `<div class="ac-tablewrap"><table class="table"><thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th class="r">Amount</th></tr></thead><tbody>` +
-        shown.map(t => `<tr tabindex="0"${dup.has(t.id) ? ' class="flag"' : ''}${ai(`${t.merchant} ${usd(t.amount)}\n${t.displayDate || t.date}, ${t.category}.${dup.has(t.id) ? ' Possible duplicate charge.' : ''}`, null)}><td class="muted wm-date">${esc(t.displayDate || t.date)}</td><td>${esc(t.merchant)}</td>` +
-          `<td class="muted">${dup.has(t.id) ? '<span class="pill need">Possible duplicate</span>' : up.has(t.merchant) && t.amount === -up.get(t.merchant).to ? `<span class="pill sched">Up from ${usd(up.get(t.merchant).from)}</span>` : esc(t.category)}</td><td class="r num">${usd(t.amount)}</td></tr>`).join('') + `</tbody></table></div>` : noPlaid();
+        shown.map(t => `<tr tabindex="0"${ai(`${t.merchant} ${usd(t.amount)}\n${t.displayDate || t.date}, ${t.category}.${dup.has(t.id) ? ' Possible duplicate charge.' : ''}`, null)}><td class="muted wm-date">${esc(t.displayDate || t.date)}</td><td>${esc(t.merchant)}</td>` +
+          `<td class="muted">${dup.has(t.id) ? '<span class="ember">Possible duplicate</span>' : up.has(t.merchant) && t.amount === -up.get(t.merchant).to ? `Up from ${usd(up.get(t.merchant).from)}` : esc(t.category)}</td><td class="r num">${usd(t.amount)}</td></tr>`).join('') + `</tbody></table></div>` : noPlaid();
       const flagged = h.panel('Flagged', `${dup.size + up.size}`, dup.size || up.size ? rowsOf([...TX.filter(t => dup.has(t.id)).map(t => [`${t.merchant} ${usd(t.amount)}`, `Possible duplicate, ${t.displayDate || t.date}`]), ...[...up.values()].map(u => [u.merchant, `Price went from ${usd(u.from)} to ${usd(u.to)}`])], ([a, b]) => row(a, b))
         : h.empty('No duplicate charges or price rises.'), { status: dup.size || up.size ? 'you' : 'ok', foot: 'Dispute a charge in your bank’s app.' });
-      return h.pageHead('Checking', `${TX.length} transactions in the last two years. ${roOnly}`, acc) + `<div class="wm-chk">${h.panel('Transactions', 'Latest', table, { status: 'none' })}<div class="stack">${flagged}</div></div>`;
+      return h.pageHead('Checking', `${TX.length} transactions in the last two years. ${roOnly}` +
+        `<span class="wm-quiet">Read-only via Plaid, Balance and Transactions.</span>`) +
+        `<div class="stack">${flagged}${h.panel('Transactions', 'Latest', table, { status: 'none' })}</div>`;
     });
   }
   function finBrokerage() {
@@ -1004,14 +1006,14 @@
       const table = HOLD.length ? `<div class="ac-tablewrap"><table class="table"><thead><tr><th>Holding</th><th class="r">Shares</th><th class="r">Value</th><th class="r">Cost basis</th><th>Source</th></tr></thead><tbody>` +
         HOLD.map(x => { const bs = basisOf(x); return `<tr tabindex="0"${ai(`${x.t} ${x.n}\n${x.sh} shares, ${usd(x.sh * x.px)}.`, 'metric')}><td><b>${esc(x.t)}</b> <span class="muted">${esc(x.n)}</span></td><td class="r num">${+x.sh.toFixed(4)}</td><td class="r num">${usd(x.sh * x.px)}</td>` +
           `<td class="r num">${bs.cost == null ? '—' : usd(bs.cost)}</td><td class="wm-srccell">${bs.cost == null ? '<span class="muted">Missing</span>' : srcTag(bs.you)}${h.button('', { variant: 'icon', size: 'sm', icon: 'pen', attrs: `data-basis="${esc(x.t)}" aria-label="Edit cost basis for ${esc(x.t)}" data-tip="Edit cost basis"` })}</td></tr>`; }).join('') + `</tbody></table></div>` : noPlaid();
-      return h.pageHead('Brokerage', HOLD.length ? `${usd(total)} across ${HOLD.length} holdings. Over 12 months ${pctTxt(b.portfolioPct)} against the S&P 500’s ${pctTxt(b.spxPct)}. ${roOnly}` : `No holdings yet. ${roOnly}`, acc) +
+      return h.pageHead('Brokerage', HOLD.length ? `${usd(total)} across ${HOLD.length} holdings. Over 12 months ${pctTxt(b.portfolioPct)} against the S&P 500’s ${pctTxt(b.spxPct)}. ${roOnly}` : `No holdings yet. ${roOnly}` + acc) +
         `<div class="stack">${h.panel('Against the S&P 500', '12 months, at today’s shares', `<div class="wm-kpis two">${aiStat(`Your holdings ${pctTxt(b.portfolioPct)}`, pctTxt(b.portfolioPct), 'Your holdings')}${aiStat(`S&P 500 ${pctTxt(b.spxPct)}`, pctTxt(b.spxPct), 'S&P 500')}</div>`, { status: 'none' })}${h.panel('Holdings', `${HOLD.length}`, table, { status: 'none', foot: 'Your cost basis wins over Plaid’s and is labeled “entered by you”.' })}</div>`;
     });
   }
   function finRetirement() {
     return finPage('Retirement', (v, acc) => {
       const ret = ACCOUNTS.filter(isRet), limit = v.goals.limits.iraContribution;
-      return h.pageHead('Retirement', ret.length ? `${usd(sum(ret.map(a => a.current)))} across ${ret.length} retirement ${ret.length === 1 ? 'account' : 'accounts'}.${limit ? ` The IRA limit this year is ${usd(limit, false)}.` : ''}` : 'No retirement account connected.', acc) +
+      return h.pageHead('Retirement', ret.length ? `${usd(sum(ret.map(a => a.current)))} across ${ret.length} retirement ${ret.length === 1 ? 'account' : 'accounts'}.${limit ? ` The IRA limit this year is ${usd(limit, false)}.` : ''}` : 'No retirement account connected.' + acc) +
         h.panel('Accounts', `${ret.length}`, ret.length ? rowsOf(ret, a => row(a.name, a.sub, `<span class="num">${usd(a.current)}</span>`)) : noPlaid(), { status: 'none', foot: limit ? `Limits come from System/Goals.md; update them each January.` : 'Add limits to System/Goals.md.' });
     });
   }

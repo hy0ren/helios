@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstat, open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const maxActions = 24, maxSize = 256 * 1024;
@@ -7,7 +8,50 @@ const idPattern = /^[0-9a-f-]{36}$/;
 const nameValid = name => typeof name === 'string' && name.trim() === name && name.length > 0
   && name.length <= 60 && !/[\x00-\x1f\x7f-\x9f]/.test(name);
 const commandValid = command => typeof command === 'string' && command.trim() && Buffer.byteLength(command) <= 4096
-  && !/[\x00-\x08\x0a-\x1f\x7f-\x9f]/.test(command);
+  && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(command);
+const sameAction = (a,b) => a.name === b.name && a.command === b.command;
+
+export async function readT3Actions(checkout) {
+  const path = join(checkout,'t3.json');
+  let file;
+  try {
+    if (await realpath(path) !== path) throw Error('Open a regular t3.json in the current checkout');
+    file = await open(path,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = await file.stat(), current = await lstat(path);
+    if (!info.isFile() || info.nlink !== 1 || info.ino !== current.ino || info.dev !== current.dev || await realpath(path) !== path) {
+      throw Error('Open a regular t3.json in the current checkout');
+    }
+    if (info.size > maxSize) throw Error('t3.json exceeds 256 KiB');
+    const data = Buffer.alloc(maxSize+1);
+    let length = 0;
+    while (length < data.length) {
+      const {bytesRead} = await file.read(data,length,data.length-length,null);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    if (length > maxSize) throw Error('t3.json exceeds 256 KiB');
+    const final = await file.stat();
+    if (final.mtimeMs !== info.mtimeMs || final.size !== info.size || length !== info.size) {
+      throw Error('t3.json changed while reading it. Open the import preview again.');
+    }
+    let config;
+    try { config = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data.subarray(0,length))); }
+    catch { throw Error('t3.json contains invalid JSON'); }
+    if (!Array.isArray(config?.scripts)) throw Error('t3.json has no scripts list');
+    const candidates = [];
+    for (const script of config.scripts) {
+      if (candidates.length >= 128) break;
+      const name = typeof script?.name === 'string' && script.name.trim();
+      const command = typeof script?.command === 'string' && script.command.replace(/\r\n?/g,'\n');
+      if (nameValid(name) && commandValid(command) && !candidates.some(saved=>sameAction(saved,{name,command}))) candidates.push({name,command});
+    }
+    return {candidates,skipped:config.scripts.length-candidates.length};
+  } catch (error) {
+    if (error.code === 'ENOENT') throw Error('No t3.json in the current checkout');
+    if (error.code) throw Error('Could not read t3.json in the current checkout');
+    throw error;
+  } finally { await file?.close(); }
+}
 
 export function projectActions(userData) {
   const dir = join(userData, 'project-actions');
@@ -51,7 +95,7 @@ export function projectActions(userData) {
   return {
     read,
     save(project, {id, name, command} = {}) {
-      if (!nameValid(name) || !commandValid(command)) throw Error('Enter a name and a single-line shell command up to 4 KiB');
+      if (!nameValid(name) || !commandValid(command)) throw Error('Enter a name and a shell command up to 4 KiB');
       const actions = read(project), index = actions.findIndex(action => action.id === id);
       if (id !== undefined && index < 0) throw Error('This project action no longer exists');
       if (index < 0) {
@@ -63,6 +107,16 @@ export function projectActions(userData) {
     remove(project, id) {
       const actions = read(project), remaining = actions.filter(action => action.id !== id);
       return remaining.length === actions.length ? actions : write(project, remaining);
+    },
+    importActions(project, candidates) {
+      const actions = read(project);
+      const originalLength = actions.length;
+      for (const {name,command} of candidates) {
+        if (!nameValid(name) || !commandValid(command)) throw Error('Invalid project action');
+        if (!actions.some(action=>sameAction(action,{name,command}))) actions.push({id:randomUUID(),name,command});
+      }
+      if (actions.length > maxActions) throw Error('Choose fewer actions or remove a saved action first');
+      return actions.length === originalLength ? actions : write(project,actions);
     },
   };
 }

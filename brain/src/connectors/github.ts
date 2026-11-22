@@ -18,15 +18,22 @@ export function createGithub(o: { fetch?: typeof fetch } = {}) {
         return r.json() as Promise<any[]>;
       };
       const repos = (await call('/user/repos?per_page=100&sort=pushed&affiliation=owner')).slice(0, REPOS);
+      let first: { error: unknown } | null = null;
       for (const repo of repos) {
         if (typeof repo?.full_name !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo.full_name) || !/^[\w.-]+$/.test(repo.name)) continue;
-        const prs = await call(`/repos/${repo.full_name}/pulls?state=open&per_page=100`);
-        const rel = `Pillars/Professional/Projects/${repo.name}.md`;
-        const prev = await vault.read(rel).catch(() => null);
-        await vault.write(rel, { ...prev?.fm, id: `repo-${repo.full_name}`, type: 'repo', sensitivity: 'cloud', source: { kind: 'service', ref: `github:${repo.full_name}` },
-          url: String(repo.html_url ?? ''), lastPush: String(repo.pushed_at ?? ''), openPRs: Array.isArray(prs) ? prs.length : 0, description: String(repo.description ?? ''), private: repo.private === true } as never,
-          prev?.body ?? '');
+        try {
+          const prs = await call(`/repos/${repo.full_name}/pulls?state=open&per_page=100`);
+          const rel = `Pillars/Professional/Projects/${repo.name}.md`;
+          const prev = await vault.read(rel).catch(() => null);
+          await vault.write(rel, { ...prev?.fm, id: `repo-${repo.full_name}`, type: 'repo', sensitivity: 'cloud', source: { kind: 'service', ref: `github:${repo.full_name}` },
+            url: String(repo.html_url ?? ''), lastPush: String(repo.pushed_at ?? ''), openPRs: Array.isArray(prs) ? prs.length : 0, description: String(repo.description ?? ''), private: repo.private === true } as never,
+            prev?.body ?? '');
+        } catch (error) {
+          if (error instanceof NeedsSignIn) throw error;
+          first ??= { error };
+        }
       }
+      if (first) throw first.error;
     },
   };
   return { definition };

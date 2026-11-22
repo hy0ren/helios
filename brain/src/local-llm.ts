@@ -1,9 +1,10 @@
 import type { Delta } from './cli/stream.ts';
 import { routedVia, type FreeAuth } from './free.ts';
+export type Extra = { reasoning_effort?: 'low' | 'medium' | 'high'; chat_template_kwargs?: { enable_thinking: boolean } };
 export interface Message { role: 'system' | 'user' | 'assistant'; content: string }
-export async function* streamLocal(url: string, messages: Message[], signal: AbortSignal, options: { maxTokens?: number; auth?: FreeAuth } = {}): AsyncIterable<Delta> {
+export async function* streamLocal(url: string, messages: Message[], signal: AbortSignal, options: { maxTokens?: number; auth?: FreeAuth; extra?: Extra } = {}): AsyncIterable<Delta> {
   const { auth } = options;
-  const response = await fetch(auth ? `${url.replace(/\/$/, '')}/chat/completions` : new URL('/v1/chat/completions', url), { method: 'POST', signal, headers: { 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth.key}` }) }, ...(auth && { redirect: 'error' as const }), body: JSON.stringify({ ...(auth && { model: auth.model }), messages, stream: true, max_tokens: options.maxTokens ?? 2048 }) });
+  const response = await fetch(auth ? `${url.replace(/\/$/, '')}/chat/completions` : new URL('/v1/chat/completions', url), { method: 'POST', signal, headers: { 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth.key}` }) }, ...(auth && { redirect: 'error' as const }), body: JSON.stringify({ ...(auth && { model: auth.model }), messages, stream: true, max_tokens: options.maxTokens ?? 2048, ...options.extra }) });
   if (!response.ok || !response.body) throw Object.assign(new Error('Local model unavailable'), { status: response.status, retryAfter: response.headers.get('retry-after') });
   auth?.via?.(routedVia(response.headers));
   const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';

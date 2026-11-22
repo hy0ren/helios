@@ -32,7 +32,12 @@ const local = async function*(_url, _messages, signal) {
  await new Promise(r => setTimeout(r, 180)); yield { kind: 'text', text: '안녕 complete' }; yield { kind: 'done' };
 };
 const chat = createChatService({ vault, index, caps: new Caps(dir), dataDir: dir, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true, local, claude: async function*(opts) { cloudCalls++; if (fail) { fail = false; yield { kind: 'error', message: 'Injected failure' }; } else { yield* local(null, null, opts.signal); } }, ground: async () => ({ passages: [{ lib: 'Library', t: 'Safe source', ref: 'https://example.com/source' }, {lib:'Unsafe',t:'Unsafe source',ref:'javascript:alert(1)'}], block: '' }) });
-const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: new URL('../dist', import.meta.url).pathname, chat, probe: async () => true });
+let claudeCaps = { levels: ['low','medium','high','xhigh','max'], fast: 'Uses extra usage credits', ultra: false };   /* swapped below for a model with nothing to pick */
+const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: new URL('../dist', import.meta.url).pathname, chat, probe: async () => true,
+ // Effort menu fixtures: the brain's capabilities for the saved Claude and Codex models.
+ models: { choices: async () => ({ claude: 'opus', codex: 'gpt-5.5', general: 'general', coder: 'coder' }), codexUsed: () => [], status: () => [], close: async () => {} },
+ capabilities: (() => { const all = ['low','medium','high','xhigh','max'], codex = { levels: all, fast: '1.5x speed', ultra: true };
+   return { all: async () => ({ claude: { opus: claudeCaps }, codex: { 'gpt-5.5': codex }, codexDefault: 'gpt-5.5' }), claude: async () => claudeCaps, codex: async () => codex }; })() });
 let browser;
 try {
  browser = await chromium.launch({ headless:true, executablePath:process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
@@ -205,5 +210,53 @@ try {
    return { width:r.width, body:body.scrollWidth<=body.clientWidth, scrolls:wide.scrollWidth>wide.clientWidth, inside:wide.getBoundingClientRect().right<=r.right }; });
  assert.deepEqual(fit,{ width:340, body:true, scrolls:true, inside:true });
  await page.locator('.minichat [data-mc="close"]').click(); script=null;
+ // The Effort menu shows only what the picked model offers; Fast, Ultra and Thinking are switches that keep the menu open.
+ await page.evaluate(()=>{Helios.panel.open(); Helios.panel.tabs.open();});
+ const chipText=async()=>(await page.locator('#hp-model').innerText()).replace(/\s+/g,' ').trim();
+ const pickModel=async name=>{ await page.locator('#hp-model').click(); await page.getByRole('menuitemradio',{name:new RegExp('^'+name)}).click(); };
+ const openEffort=async()=>{ await page.locator('#hp-model').click(); await page.getByRole('menuitem',{name:/^Effort/}).click(); };
+ const levels=()=>page.locator('.menu.float [role="menuitemradio"]').evaluateAll(i=>i.map(x=>x.innerText.split('\n')[0]));
+ const toggles=()=>page.locator('.menu.float [role="menuitemcheckbox"]');
+ const sendFor=async()=>{ let sent; await page.route('**/api/chat',r=>{sent=JSON.parse(r.request().postData()); r.abort();});
+   await page.locator('#hp-input').fill('Effort fixture'); await page.locator('#hp-send').click();
+   for (let i=0;i<30 && !sent;i++) await page.waitForTimeout(100);
+   await page.unroute('**/api/chat'); await page.waitForFunction(()=>!document.querySelector('#hp-composer.thinking')); return sent; };
+ await pickModel('Claude'); await openEffort();
+ assert.deepEqual(await levels(),['Low','Medium','High','Extra high','Max']);
+ assert.equal(await toggles().count(),1); assert.match(await toggles().first().innerText(),/^Fast[\s\S]*Uses extra usage credits/);
+ assert.equal(await page.getByRole('menuitemcheckbox',{name:/^Ultra/}).count(),0,'no Ultra for Claude');
+ await page.getByRole('menuitemradio',{name:/^Max/}).click(); assert.equal(await chipText(),'Claude Max');
+ await pickModel('Codex'); await openEffort();
+ const ultra=page.getByRole('menuitemcheckbox',{name:/^Ultra/}), fast=page.getByRole('menuitemcheckbox',{name:/^Fast/});
+ assert.match(await fast.innerText(),/1\.5x speed/); assert.equal(await ultra.getAttribute('aria-checked'),'false');
+ await ultra.click(); assert.equal(await ultra.getAttribute('aria-checked'),'true','a switch keeps the menu open');
+ assert.equal(await chipText(),'Codex Max · Ultra'); await page.keyboard.press('Escape');
+ let sent=await sendFor(); assert.equal(sent.choice,'Codex'); assert.equal(sent.effort,'Max'); assert.equal(sent.ultra,true); assert.equal(sent.fast,false); assert.equal('thinking' in sent,false);
+ await pickModel('Free'); assert.equal(await chipText(),'Free High','Free shows the nearest level it has');
+ await openEffort(); assert.deepEqual(await levels(),['Low','Medium','High']); assert.equal(await toggles().count(),0); await page.keyboard.press('Escape');
+ await pickModel('Claude'); assert.equal(await chipText(),'Claude Max','switching back restores Max');
+ await pickModel('Local general'); await openEffort();
+ assert.deepEqual(await levels(),[]); assert.equal(await toggles().count(),1);
+ const thinking=page.getByRole('menuitemcheckbox',{name:/^Thinking/}); assert.equal(await thinking.getAttribute('aria-checked'),'true','Thinking starts on');
+ await thinking.click(); assert.equal(await chipText(),'Local general Thinking off'); await page.keyboard.press('Escape');
+ sent=await sendFor(); assert.equal(sent.thinking,false); assert.equal('ultra' in sent,false); assert.equal('fast' in sent,false);
+ await pickModel('Auto'); await openEffort(); assert.deepEqual(await levels(),['Low','Medium','High','Extra high','Max']); assert.equal(await toggles().count(),0); await page.keyboard.press('Escape');
+ // A switch flipped in one box repaints every other visible chip: the panel beside a full chat, both on Local general.
+ await page.evaluate(id=>Helios.navigate('chats',id),noteId); await page.evaluate(()=>Helios.panel.open());
+ const wsChip=page.locator('.ws-win.focus [data-cx="model"]');
+ await wsChip.click(); await page.getByRole('menuitemradio',{name:/^Local general/}).click();
+ await pickModel('Local general'); await openEffort(); await page.getByRole('menuitemcheckbox',{name:/^Thinking/}).click(); await page.keyboard.press('Escape');
+ assert.equal((await wsChip.innerText()).replace(/\s+/g,' ').trim(),'Local general','Thinking back on shows in the other box too');
+ await openEffort(); await page.getByRole('menuitemcheckbox',{name:/^Thinking/}).click(); await page.keyboard.press('Escape');
+ assert.equal((await wsChip.innerText()).replace(/\s+/g,' ').trim(),'Local general Thinking off');
+ // A switch saves its pref and nothing else: the box's effort is not pinned through its setter.
+ await page.evaluate(()=>{ window.__setCalls=[]; Helios.effortMenu(document.querySelector('#hp-model'),'Codex','High',v=>window.__setCalls.push(v)); });
+ await page.getByRole('menuitemcheckbox',{name:/^Fast/}).click(); await page.getByRole('menuitemcheckbox',{name:/^Fast/}).click(); await page.keyboard.press('Escape');
+ assert.deepEqual(await page.evaluate(()=>window.__setCalls),[],'flipping a switch never calls the effort setter');
+ // A model with no levels and no Fast (Claude Haiku 4.5) gets no Effort row.
+ claudeCaps = { levels: [], fast: null, ultra: false };
+ await page.evaluate(()=>Helios.prefs.set('model','Claude')); await page.waitForFunction(()=>Helios.caps().claude.levels.length===0);
+ await page.locator('#hp-model').click(); await page.getByRole('menuitemradio',{name:/^Claude/}).waitFor();
+ assert.equal(await page.getByRole('menuitem',{name:/^Effort/}).count(),0,'no empty Effort menu'); await page.keyboard.press('Escape');
  assert.deepEqual(errors,[]); console.log('chat: PASS');
 } finally { await browser?.close(); await server.close(); await rm(dir,{recursive:true,force:true}); }

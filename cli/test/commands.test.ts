@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement as h } from 'react';
 import { render } from 'ink-testing-library';
-import { runCommand, pickSession, type CommandContext } from '../src/commands.ts';
+import { runCommand, pickSession, value, inlineTask, runTask, type CommandContext } from '../src/commands.ts';
 import { latestFor, sessions } from '../src/session.ts';
 import { App } from '../src/tui/App.ts';
 import { createTheme } from '../src/tui/theme.ts';
@@ -123,4 +123,24 @@ test('/skill <name> asks the session to load and follow that skill', async () =>
   const { c, said, sent } = context();
   await runCommand('/skill release-notes', c); assert.match(sent[0], /load_skill[\s\S]*release-notes/);
   await runCommand('/skill', c); assert.equal(said.at(-1)![1], 'error'); assert.equal(sent.length, 1);
+});
+
+test('value() throws for a trailing or flag-shaped value and is undefined when absent', () => {
+  assert.equal(value(['--mode', 'plan'], '--mode'), 'plan');
+  assert.equal(value(['--x'], '--mode'), undefined);
+  assert.throws(() => value(['--mode'], '--mode'), /--mode needs a value/);
+  assert.throws(() => value(['--mode', '--model', 'claude'], '--mode'), /--mode needs a value/);
+});
+
+test('-p followed by --mode keeps the real task; a flag is never the task', () => {
+  assert.equal(inlineTask(['-p', 'fix the bug', '--mode', 'plan']), 'fix the bug');
+  assert.equal(inlineTask(['--mode', 'plan', '-p', 'fix the bug']), 'fix the bug');
+  assert.equal(inlineTask(['-p', '--mode', 'plan']), '');
+  assert.equal(inlineTask(['--mode', 'plan']), '');
+});
+
+test('helios run keeps a task that starts with --dry-run', () => {
+  assert.equal(runTask(['run', '--team', 'review', '--dry-run the tests']), '--dry-run the tests');
+  assert.equal(runTask(['run', '--bg', '--team', 'review', 'check', '--model', 'claude', 'the', 'build', '--output', 'json']), 'check the build');
+  assert.equal(runTask(['run', '--team', 'review']), '');
 });

@@ -2,9 +2,10 @@ import { WebContentsView, ipcMain } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { projectActions } from './terminal/actions.mjs';
+import { projectActions, readT3Actions } from './terminal/actions.mjs';
 import { terminalHistory } from './terminal/history.mjs';
 import { createScreen } from './terminal/screen.mjs';
+import { nativeBounds } from './native-view.mjs';
 
 const asset = new URL('./terminal/index.html', import.meta.url);
 const preload = fileURLToPath(new URL('./terminal/preload.cjs', import.meta.url));
@@ -87,6 +88,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
   function detach(entry, notify = false) {
     if (visible !== entry) return;
     visible = undefined;
+    entry.actionPreview = undefined;
     if (entry.owner.isDestroyed()) return;
     entry.owner.contentView.removeChildView(entry.view);
     if (notify) {
@@ -126,13 +128,6 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     entry.tabs.length = 0;
     if (entries.get(entry.id) === entry) entries.delete(entry.id);
     if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
-  }
-  function bounds(owner, rect) {
-    if (!rect || !['x','y','width','height'].every(name => Number.isFinite(rect[name]))) return null;
-    const [width, height] = owner.getContentSize(), zoom = owner.webContents.getZoomFactor();
-    const clamp = (value, max) => Math.max(0, Math.min(max, Math.round(value * zoom)));
-    const x = clamp(rect.x,width), y = clamp(rect.y,height);
-    return {x,y,width:clamp(rect.width,width-x),height:clamp(rect.height,height-y)};
   }
   function observeOwner(owner) {
     if (ownerVersions.has(owner)) return;
@@ -179,7 +174,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     if (opening) return {ok:false,error:'A project terminal is opening'};
     opening = true;
     try {
-      const owner = getWindow(), box = bounds(owner,rect);
+      const owner = getWindow(), box = nativeBounds(owner,rect);
       if (!box || box.width < 120 || box.height < 80) throw Error('There is no room to open the terminal');
       observeOwner(owner);
       const version = ownerVersions.get(owner);
@@ -202,10 +197,13 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       if (visible) detach(visible,true);
       entry.handle = randomUUID();
       visible = entry;
+      entry.suspended = false;
+      entry.view.setVisible(true);
       owner.contentView.addChildView(entry.view);
       entry.view.setBounds(box);
       entry.view.webContents.focus();
       send(entry);
+      if (!entry.active.generation) void startShell(entry,entry.active,entry.handle);
       return {ok:true,handle:entry.handle};
     } catch (error) { return {ok:false,error:error.message}; }
     finally { opening = false; }
@@ -213,8 +211,19 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
   ipcMain.on('helios:terminal-layout', (event,handle,rect) => {
     if (!visible || !isMainPage(event) || visible.handle !== handle) return;
     if (rect === null) { detach(visible); return; }
-    const box = bounds(visible.owner,rect);
-    if (box) visible.view.setBounds(box);
+    if (rect === false) {
+      const terminalFocused = visible.view.webContents.isFocused();
+      visible.suspended = true;
+      visible.view.setVisible(false);
+      if (terminalFocused) visible.owner.webContents.focus();
+      return;
+    }
+    const box = nativeBounds(visible.owner,rect);
+    if (box) {
+      visible.view.setBounds(box);
+      visible.suspended = false;
+      visible.view.setVisible(true);
+    }
   });
   const terminal = event => [...entries.values()].find(entry => entry.view.webContents === event.sender
     && event.senderFrame === event.sender.mainFrame && event.senderFrame?.url === asset.href);
@@ -269,12 +278,29 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     if (command !== undefined) {
       const script = child.stdio[4];
       script.on('error',()=>{});
-      script.end(command+'\n');
+      script.end(command+'\0');
+    }
+  }
+  async function startShell(entry,tab,handle) {
+    if (tab.child || tab.starting) return {ok:true};
+    if (shells.size >= maxShells) return {ok:false,error:'Stop a project shell before starting another'};
+    shells.add(tab);
+    tab.starting = true;
+    send(entry);
+    try {
+      if ((await folder(entry.id)).path !== entry.path || entry !== visible || entry.suspended || entry.handle !== handle || !entry.tabs.includes(tab)) return denied();
+      launch(entry,tab);
+      return {ok:true};
+    } catch { return {ok:false,error:'Could not open the project shell'}; }
+    finally {
+      tab.starting = false;
+      if (!tab.child) shells.delete(tab);
+      if (entry.tabs.includes(tab)) send(entry);
     }
   }
   ipcMain.handle('helios:terminal-control', async (event,action,value,tabId,handle) => {
     const entry = terminal(event);
-    if (!entry || entry !== visible || entry.handle !== handle) return denied();
+    if (!entry || entry !== visible || entry.suspended || entry.handle !== handle) return denied();
     const tab = entry.tabs.find(tab=>tab.id===tabId);
     if (!tab || !shown(entry,tab) || tab!==entry.active && !['history','resize','attach'].includes(action)) return denied();
     if (action === 'keep-history') {
@@ -295,16 +321,33 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
         return {ok:true};
       } catch (error) { return {ok:false,error:error.message}; }
     }
-    if (['actions-list','action-save','action-remove','action-run'].includes(action)) {
+    if (['actions-list','action-save','action-remove','action-run','action-import-preview','action-import'].includes(action)) {
       if (entry.actionPending) return {ok:false,error:'A project action request is already in progress'};
       entry.actionPending = true;
       try {
         const location = await folder(entry.id);
-        if (entry !== visible || entry.handle !== handle || entry.active !== tab
-          || location.path !== entry.path || location.project !== entry.project) return denied();
+        const current = () => entry === visible && !entry.suspended && entry.handle === handle && entry.active === tab;
+        if (!current() || location.path !== entry.path || location.project !== entry.project) return denied();
         if (action === 'actions-list') return {ok:true,actions:actions.read(entry.project)};
         if (action === 'action-save') return {ok:true,actions:actions.save(entry.project,value ?? {})};
         if (action === 'action-remove') return {ok:true,actions:actions.remove(entry.project,value)};
+        if (action === 'action-import-preview') {
+          entry.actionPreview = undefined;
+          const {candidates,skipped} = await readT3Actions(entry.path);
+          if (!current()) return denied();
+          const token = randomUUID();
+          entry.actionPreview = {token,candidates,tab};
+          return {ok:true,token,candidates,skipped};
+        }
+        if (action === 'action-import') {
+          const preview = entry.actionPreview, indices = value?.indices;
+          if (!preview || preview.token !== value?.token || preview.tab !== tab || !Array.isArray(indices)
+            || !indices.length || indices.length > preview.candidates.length || new Set(indices).size !== indices.length
+            || !indices.every(i=>Number.isInteger(i) && i >= 0 && i < preview.candidates.length)) return denied();
+          const result = actions.importActions(entry.project,indices.map(i=>preview.candidates[i]));
+          entry.actionPreview = undefined;
+          return {ok:true,actions:result};
+        }
         const saved = actions.read(entry.project).find(item=>item.id===value);
         if (!saved) throw Error('This project action no longer exists');
         if (entry.tabs.length >= maxTabs) throw Error('Close a terminal tab before running a project action');
@@ -343,15 +386,16 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     if (action === 'hide') { detach(entry,true); return {ok:true}; }
     if (action === 'split') {
       if (value !== 'right' && value !== 'down') return denied();
+      let newTab;
       if (entry.split) entry.split.direction = value;
       else {
-        const sibling = entry.tabs.find(item=>item!==tab) ?? addTab(entry);
+        const sibling = entry.tabs.find(item=>item!==tab) ?? (newTab = addTab(entry));
         entry.split = { direction:value, tabs:[tab,sibling] };
         entry.active = sibling;
       }
       touchHistory(entry);
       send(entry);
-      return {ok:true};
+      return newTab ? startShell(entry,newTab,handle) : {ok:true};
     }
     if (action === 'unsplit') {
       entry.split = null;
@@ -361,10 +405,11 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     }
     if (action === 'tab-new') {
       if (entry.tabs.length >= maxTabs) return {ok:false,error:'Close a shell tab before adding another'};
-      selectTab(entry,addTab(entry));
+      const newTab = addTab(entry);
+      selectTab(entry,newTab);
       touchHistory(entry);
       send(entry);
-      return {ok:true};
+      return startShell(entry,newTab,handle);
     }
     if (action === 'tab-select') {
       const selected = entry.tabs.find(item=>item.id === value);
@@ -397,32 +442,17 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       send(entry);
       return {ok:true};
     }
-    if (action === 'start') {
-      if (tab.child || tab.starting) return {ok:true};
-      if (shells.size >= maxShells) return {ok:false,error:'Stop a project shell before starting another'};
-      shells.add(tab);
-      tab.starting = true;
-      send(entry);
-      try {
-        if ((await folder(entry.id)).path !== entry.path || entry !== visible || entry.handle !== handle || !entry.tabs.includes(tab)) return denied();
-        launch(entry,tab);
-        return {ok:true};
-      } catch { return {ok:false,error:'Could not open the project shell'}; }
-      finally {
-        tab.starting = false;
-        if (!tab.child) shells.delete(tab);
-        if (entry.tabs.includes(tab)) send(entry);
-      }
-    }
+    if (action === 'start') return startShell(entry,tab,handle);
     if (action === 'line' && (typeof value !== 'string' || Buffer.byteLength(value) > 16_000 || /[\x00-\x08\x0b-\x1f\x7f]/.test(value))) return {ok:false,error:'Invalid terminal input'};
     if (action === 'keys') {
       if (typeof value !== 'string' || !value || value.includes('\0')) return {ok:false,error:'Invalid terminal keys'};
       if (Buffer.byteLength(value) > 65_536) return {ok:false,error:'Terminal input exceeds 64 KiB. Paste a smaller selection.'};
     }
-    if (action !== 'line' && action !== 'interrupt' && action !== 'keys') return denied();
+    if (action === 'mouse-legacy' && (typeof value !== 'string' || value.length!==6 || !/^\x1b\[M[\x20-\xff]{3}$/.test(value))) return denied();
+    if (action !== 'line' && action !== 'interrupt' && action !== 'keys' && action !== 'mouse-legacy') return denied();
     const input = tab.child?.stdin;
     if (!input?.writable || tab.status !== 'Shell running' || input.writableLength > 32_000) return {ok:false,error:'The shell is not accepting input'};
-    input.write(action === 'interrupt' ? '\x03' : action === 'line' ? value+'\n' : value);
+    input.write(action === 'interrupt' ? '\x03' : action === 'line' ? value+'\n' : action === 'mouse-legacy' ? Buffer.from(value,'latin1') : value);
     return {ok:true};
   });
   app.on('before-quit',()=>{ for (const entry of [...entries.values()]) dispose(entry); });

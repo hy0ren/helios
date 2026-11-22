@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { writeGitHistory, writeGitWorktree } from './fixtures/git-history.mjs';
 import { Vault } from '../../brain/src/vault.ts';
 import { Index } from '../../brain/src/index-db.ts';
@@ -126,19 +126,104 @@ const runTool = createDispatcher({ tools, permissions: { check: async (tool, inp
 const subs = { roles: id => lost.has(id) ? [] : task.subs.roles(id), tell: (id, ...a) => lost.has(id) ? undefined : task.subs.tell(id, ...a), followUp: (...a) => task.subs.followUp(...a),
   saved: id => task.subs.saved(id), restore: (...a) => task.subs.restore(...a) };
 const dataDir = join(dir, 'data'); await mkdir(dataDir, { mode: 0o700 });
-let prHead, prBase, reviseOnSecondPage;
+let prHead, prBase, reviseOnSecondPage, reviseDuringFetch, prPack, packedHead;
+let prCommentCount = 0, alternateComments = 0, prConflicted = false, prCheck = 'success', prMerged = false, watchPolls = 0;
 const pullRequests = [];
-const githubPull = createGithubPullReview({ token:async () => 'fixture-github-token', fetch: async (url, init) => {
+const postedReviews = [];
+const postedReviewerRequests = [];
+const postedReviewReplies = [];
+let replyStatus=201;
+const requestedReviewerNames = new Set(), requestedReviewerTeams = new Set();
+let reviewerStatus = 201;
+const inboxRequests = [];
+let inboxIdentityReads = 0;
+let reviewStatus = 200;
+const downloads = [];
+const githubPullPack = async (target, head, use) => {
+  assert.deepEqual(target,{number:42,repository:'fixture/sample'});
+  downloads.push(head);
+  if (head !== packedHead) throw Error('Could not download the fixture pull request');
+  if (reviseDuringFetch) { prHead = reviseDuringFetch; reviseDuringFetch = undefined; }
+  await use(prPack);
+};
+const githubPull = createGithubPullReview({ token:async () => 'fixture-github-token',
+  reviewToken:async () => 'fixture-review-token', fetch: async (url, init) => {
   const page = new URL(String(url));
   pullRequests.push(page.pathname);
   const repo = '/repos/fixture/sample', pull = repo + '/pulls/42';
   assert.equal(page.origin,'https://api.github.com');
   assert.equal(init.redirect,'error');
-  assert.equal(new Headers(init.headers).get('authorization'),'Bearer fixture-github-token');
+  const authorization = new Headers(init.headers).get('authorization');
+  if (init.method==='POST' && page.pathname===pull+'/comments/55/replies') {
+    assert.equal(authorization,'Bearer fixture-review-token');
+    assert.ok((await log.all()).some(e=>e.type==='approval'&&e.title==='Approved GitHub review reply'));
+    postedReviewReplies.push(JSON.parse(init.body));
+    return Response.json({id:555,in_reply_to_id:55,pull_request_url:'https://api.github.com'+pull},{status:replyStatus});
+  }
+  if (init.method === 'POST' && page.pathname === pull+'/requested_reviewers') {
+    assert.equal(authorization,'Bearer fixture-review-token');
+    assert.ok((await log.all()).some(e=>e.type==='approval'&&e.title==='Approved GitHub reviewer request'));
+    const payload=JSON.parse(init.body); postedReviewerRequests.push(payload);
+    if(reviewerStatus!==201)return Response.json({},{status:reviewerStatus});
+    payload.reviewers.forEach(name=>requestedReviewerNames.add(name));
+    payload.team_reviewers.forEach(name=>requestedReviewerTeams.add(name));
+    return Response.json({number:42,base:{repo:{full_name:'fixture/sample'}},
+      requested_reviewers:[...requestedReviewerNames].map(login=>({login})),
+      requested_teams:[...requestedReviewerTeams].map(slug=>({slug}))},{status:201});
+  }
+  if (init.method === 'POST') {
+    assert.equal(page.pathname, pull + '/reviews');
+    assert.equal(authorization, 'Bearer fixture-review-token');
+    const payload = JSON.parse(init.body);
+    postedReviews.push(payload);
+    assert.ok((await log.all()).some(e=>e.type==='approval'&&e.title==='Approved GitHub pull request review'));
+    return Response.json({id:789,commit_id:payload.commit_id,submitted_at:'2026-11-21T10:00:00Z'}, {status:reviewStatus});
+  }
+  const commentLookup = /^\/repos\/fixture\/sample\/pulls\/comments\/(55|56|59|61)$/.exec(page.pathname);
+  assert.ok(authorization === 'Bearer fixture-github-token' || (page.pathname === pull || commentLookup) && authorization === 'Bearer fixture-review-token');
+  if(commentLookup){
+    const id=Number(commentLookup[1]);
+    return Response.json({id,user:{login:'reviewer'},path:id===59?'.env':'readme.txt',
+      ...(id===56?{in_reply_to_id:55}:{}),
+      pull_request_url:'https://api.github.com'+(id===61?repo+'/pulls/43':pull)});
+  }
+  if (page.pathname === '/user') {
+    inboxIdentityReads++;
+    return Response.json({login:'fixture-owner'});
+  }
+  const issue = (number,title,repository='fixture/sample')=>({
+    number,title,state:'open',user:{login:'reporter'},repository_url:'https://api.github.com/repos/'+repository,
+    body:'The **fixture** issue body',updated_at:'2026-11-20T10:00:00Z',comments:2,
+  });
+  if ([repo+'/pulls',repo+'/issues','/repos/fixture/second/pulls','/repos/fixture/second/issues','/search/issues'].includes(page.pathname)) {
+    inboxRequests.push(page.pathname+page.search);
+    assert.equal(authorization,'Bearer fixture-github-token');
+  }
+  if (page.pathname === repo+'/pulls') return Response.json([{number:42,title:'Improve the editor',state:'open',draft:false,base:{repo:{full_name:'fixture/sample'}}}]);
+  if (page.pathname === '/repos/fixture/second/pulls') return Response.json({},{status:404});
+  if (page.pathname === '/repos/fixture/second/issues') return Response.json([issue(2,'Issue in the second project','fixture/second')]);
+  if (page.pathname === repo+'/issues') return page.searchParams.get('page') === '2'
+    ? Response.json([issue(7,'Keyboard bug')])
+    : Response.json([{...issue(42,'PR disguised as issue'),pull_request:{}}],{headers:{Link:'<https://untrusted.invalid>; rel="next"'}});
+  if (page.pathname === repo+'/issues/7') return Response.json(issue(7,'Keyboard bug'));
+  if (page.pathname === repo+'/issues/7/comments') return Response.json([{issue_url:'https://api.github.com'+repo+'/issues/7',
+    body:'I reproduced it.',user:{login:'contributor'},created_at:'2026-11-21T10:00:00Z'}]);
+  if (page.pathname === '/search/issues') {
+    const q = page.searchParams.get('q');
+    if (q.includes('review-requested:fixture-owner')) return Response.json({items:q.includes('repo:fixture/sample')
+      ? [{...issue(42,'Improve the editor'),pull_request:{},state:'open'}] : []});
+    return Response.json({items:[issue(7,'Keyboard bug'),issue(99,'Off-project hit','unrelated/other')]});
+  }
+  if (page.pathname === repo+'/pulls/43') return Response.json({
+    number:43,state:'open',title:'Second fixture PR',comments:alternateComments,base:{sha:prBase,repo:{full_name:'fixture/sample'}},head:{sha:prHead},
+  });
   if (page.pathname === pull) return Response.json({
     number:42, title:'Improve the editor', body:'A **fixture summary**', user:{login:'developer'}, state:'open',
+    merged:prMerged, mergeable:!prConflicted, comments:prCommentCount,
     base:{ref:'main',sha:prBase,repo:{full_name:'fixture/sample'}}, head:{ref:'feature',sha:prHead},
-    changed_files:21, additions:3, deletions:2
+    changed_files:21, additions:3, deletions:2,
+    requested_reviewers:[...requestedReviewerNames].map(login=>({login})),
+    requested_teams:[...requestedReviewerTeams].map(slug=>({slug}))
   });
   if (page.pathname === pull + '/files') {
     if (page.searchParams.get('page') === '2') {
@@ -149,15 +234,19 @@ const githubPull = createGithubPullReview({ token:async () => 'fixture-github-to
       {filename:'public.txt',previous_filename:'.env',status:'renamed',patch:'PROTECTED_SENTINEL'}]);
   }
   if (page.pathname === pull + '/commits') return Response.json([{sha:prBase,commit:{message:'Local fixture commit'}}]);
-  if (page.pathname === pull + '/reviews') return Response.json([{user:{login:'reviewer'},state:'APPROVED',body:'Looks good'}]);
-  if (page.pathname === pull + '/comments') return Response.json([{user:{login:'reviewer'},path:'readme.txt',line:3,body:'Inline feedback'},
-    {user:{login:'reviewer'},path:'.env',line:1,body:'PROTECTED_INLINE'}]);
-  if (page.pathname === repo + '/issues/42/comments') return Response.json([{user:{login:'developer'},body:'Discussion'}]);
-  if (page.pathname === repo + '/commits/' + prHead + '/check-runs') return Response.json({total_count:1,check_runs:[{name:'Unit tests',status:'completed',conclusion:'success'}]});
-  if (page.pathname === repo + '/commits/' + prHead + '/status') return Response.json({total_count:1,statuses:[{context:'External CI',state:'failure'}]});
+  if (page.pathname === pull + '/reviews') return Response.json([{id:12,user:{login:'reviewer'},state:'APPROVED',body:'Looks good'}]);
+  if (page.pathname === pull + '/comments') return Response.json([{id:55,user:{login:'reviewer'},path:'readme.txt',line:3,body:'Inline feedback'},
+    {id:59,user:{login:'reviewer'},path:'.env',line:1,body:'PROTECTED_INLINE'},
+    {id:56,in_reply_to_id:55,user:{login:'teammate'},path:'readme.txt',line:3,body:'Older reply'}]);
+  if (page.pathname === repo + '/issues/42/comments') return Response.json([{id:34,user:{login:'developer'},body:'Discussion'}]);
+  if (page.pathname === repo + '/commits/' + prHead + '/check-runs') {
+    if (page.searchParams.get('filter') === 'latest') watchPolls++;
+    return Response.json({total_count:1,check_runs:[{id:121,name:'Unit tests',status:'completed',conclusion:prCheck}]});
+  }
+  if (page.pathname === repo + '/commits/' + prHead + '/status') return Response.json({state:'failure',total_count:1,statuses:[{context:'External CI',state:'failure'}]});
   return new Response(null,{status:404});
 } });
-const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants, githubPull });
+const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants, githubPull, githubPullPack, pullWatchIntervalMs:100 });
 let harness = await start();
 const live = new Proxy({}, { get: (_, k) => harness[k] });
 const restart = async () => {
@@ -173,6 +262,8 @@ try {
   page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(30000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const requests = []; page.on('request', r => { if (r.url().endsWith('/api/chat')) requests.push(r.postDataJSON()); });
+  const lv = ['low', 'medium', 'high', 'xhigh', 'max'];   /* this test brain has no models service: what the models offer */
+  await page.route('**/api/models/capabilities', r => r.fulfill({ json: { claude: { levels: lv, fast: null }, codex: { levels: lv, ultra: true, fast: '1.5x speed' }, free: { levels: lv.slice(0, 3) }, local: { levels: [], thinking: true } } }));
   const cdp = await context.newCDPSession(page); await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
   await page.goto(server.url); await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
@@ -792,6 +883,32 @@ try {
   assert.equal(await page.getByRole('menuitemradio', { name: /^Cursor/ }).getAttribute('aria-checked'), 'true');
   assert.equal(await menu.getByRole('menuitem', { name: /^Effort/ }).count(), 0);
   await page.keyboard.press('Escape');
+  // A Codex window's own effort: five levels plus Ultra and Fast, sent to its config as they are.
+  {
+    const cfg = []; const spy = r => { if (/\/api\/harness\/sessions\/[^/]+\/config$/.test(r.url())) cfg.push(r.postDataJSON()); };
+    page.on('request', spy);
+    const { id: X } = await page.evaluate(cwd => Helios.call('POST', '/api/harness/sessions', { cwd, backend: 'Codex', mode: 'default' }), folder);
+    await page.evaluate(id => Helios.workspace.open({ kind: 'project', id }, 'right'), X);
+    const xw = page.locator('.ws-win', { has: page.locator('.ws-head [data-wp="model"] .cc-m', { hasText: 'Codex' }) });
+    await xw.waitFor();
+    await xw.locator('[data-wp="model"]').click();
+    await page.getByRole('menuitem', { name: /^Effort/ }).click();
+    const levels = await page.locator('.menu.float [role="menuitemradio"]').allInnerTexts();
+    assert.equal(levels.length, 5, 'five levels: ' + levels);
+    assert.ok(await page.getByRole('menuitemcheckbox', { name: /^Ultra/ }).count(), 'Ultra');
+    assert.ok(await page.getByRole('menuitemcheckbox', { name: /^Fast/ }).count(), 'Fast');
+    await page.getByRole('menuitemradio', { name: /^Max/ }).click();
+    await xw.locator('.cc-e', { hasText: 'Max' }).waitFor();
+    assert.deepEqual(cfg.at(-1), { effort: 'max' });
+    await xw.locator('[data-wp="model"]').click();
+    await page.getByRole('menuitem', { name: /^Effort/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /^Ultra/ }).click();
+    await xw.locator('.cc-e', { hasText: 'Max · Ultra' }).waitFor();
+    assert.deepEqual(cfg.at(-1), { ultra: true });
+    await page.keyboard.press('Escape');
+    page.off('request', spy);
+    await xw.locator('[data-ws="close"]').click();
+  }
   // Send to… from the local-only chat: refused, as for any cloud window.
   while (await wins().count() > 1) await page.locator('.ws-win:not(:has-text("On its own")) [data-ws="close"]').first().click();
   await page.evaluate(l => Helios.workspace.open({ kind: 'chat', id: l }, 'right'), L);
@@ -1435,6 +1552,27 @@ try {
   await pr.getByText('fixture summary', { exact:true }).waitFor();
   const prView = pr.getByLabel('Pull request view');
   await prView.selectOption('files');
+  const firstViewed=pr.getByRole('checkbox',{name:'Viewed readme.txt',exact:true});
+  const initialReviewRevision=prBase+'.'+prHead;
+  await pr.getByText('readme.txt',{exact:true}).click();
+  await pr.getByLabel('Changed line for review').selectOption({label:'+1 · fresh patch'});
+  await pr.getByRole('button',{name:'Draft inline note',exact:true}).click();
+  await pr.getByRole('textbox',{name:'Inline review note for readme.txt:1 (added)'}).fill('Check the editor fallback.');
+  await pr.getByRole('button',{name:'Save draft',exact:true}).click();
+  await pr.getByText('Check the editor fallback.',{exact:true}).waitFor();
+  assert.equal((await harness.pullDrafts(gitId,pull)).drafts[0].line,1);
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('Clipboard unavailable')); });
+  await pr.getByRole('button',{name:'Copy current review'}).click();
+  assert.equal(await pr.getByRole('textbox',{name:'Review text to copy'}).inputValue(),
+    [pull,'Revision '+initialReviewRevision,'readme.txt:1 (added)\nCheck the editor fallback.'].join('\n\n'));
+  await assert.rejects(harness.savePullDraft(gitId,pull,{revision:initialReviewRevision,page:1,path:'readme.txt',side:'right',line:2,
+    text:'Invalid anchor'}),/changed line is unavailable/);
+  await assert.rejects(harness.savePullDraft(gitId,pull,{revision:initialReviewRevision,page:1,path:'public.txt',side:'right',line:1,
+    text:'Protected rename'}),/changed line is unavailable/);
+  await firstViewed.check();
+  await pr.getByText('1 of 1 files viewed on this page',{exact:true}).waitFor();
+  assert.equal(await firstViewed.evaluate(input=>input.closest('details').open),false);
+  await assert.rejects(harness.markPullFile(gitId,{link:pull,revision:initialReviewRevision,page:1,path:'public.txt',viewed:true}),/unavailable/);
   await pr.getByRole('button',{name:'Find in diff',exact:true}).click();
   const prFind = pr.getByRole('searchbox',{name:'Find in diff'});
   const prFindStatus = pr.getByRole('search',{name:'Find in diff'}).getByRole('status');
@@ -1454,6 +1592,8 @@ try {
   await pr.getByText('+fresh patch', {exact:true}).waitFor();
   await pr.getByRole('button',{name:'Next',exact:true}).click();
   await pr.getByText('second.txt', {exact:true}).waitFor();
+  await pr.getByRole('checkbox',{name:'Viewed second.txt',exact:true}).check();
+  await pr.getByText('1 of 1 files viewed on this page',{exact:true}).waitFor();
   await prFindStatus.getByText(/^2 matches/).waitFor();
   await prFind.fill('next page');
   await prFindStatus.getByText(/^1 of 1/).waitFor();
@@ -1477,10 +1617,17 @@ try {
   await pr.getByText('Unit tests · Success', { exact:true }).waitFor();
   await pr.getByText('External CI · Failure', { exact:true }).waitFor();
   prHead = history.ancestor;
+  await assert.rejects(harness.markPullFile(gitId,{link:pull,revision:initialReviewRevision,page:1,path:'readme.txt',viewed:false}),/pull request changed/i);
+  const newReview=await harness.pullReview(gitId,pull,{section:'files',revision:prBase+'.'+prHead,page:1});
+  assert.equal(newReview.files.find(file=>file.path==='readme.txt').viewed,false);
   await prView.selectOption('commits');
   await pr.getByText('The pull request changed. Refresh the review.', { exact:true }).waitFor();
   await pr.getByRole('button', { name:'Refresh', exact:true }).click();
   await pr.getByText(/Local fixture commit/).waitFor();
+  await pr.getByText('readme.txt:1 (added) · Earlier revision',{exact:true}).waitFor();
+  assert.equal(await pr.getByRole('button',{name:'Copy current review'}).isDisabled(),true);
+  await assert.rejects(harness.savePullDraft(gitId,pull,{revision:initialReviewRevision,page:1,path:'readme.txt',side:'right',line:1,
+    text:'Outdated anchor'}),/pull request changed/i);
   await pr.getByRole('button', { name:'Review locally', exact:true }).click();
   await linkedReview.getByRole('status').filter({hasText:history.base.slice(0,12)}).waitFor();
   await linkedReview.getByRole('button', { name:'Close', exact:true }).click();
@@ -1491,6 +1638,115 @@ try {
   await input.getByRole('textbox', { name:'Pull request link' }).fill(pull);
   await input.getByRole('button', { name:'Review', exact:true }).click();
   await pr.getByRole('heading', { name:'#42 Improve the editor' }).waitFor();
+  await pr.getByText('Review drafts',{exact:true}).click();
+  await pr.getByText('Check the editor fallback.',{exact:true}).waitFor();
+  await pr.getByRole('button',{name:'Delete draft for readme.txt:1 (added)'}).click();
+  await pr.getByText('Draft deleted',{exact:true}).waitFor();
+  assert.deepEqual(await harness.pullDrafts(gitId,pull),{drafts:[]});
+  await prView.selectOption('files');
+  await pr.getByText('readme.txt',{exact:true}).click();
+  await pr.getByRole('button',{name:'Draft inline note',exact:true}).click();
+  await pr.getByRole('textbox',{name:'Inline review note for readme.txt:1 (removed)'}).fill('Please retain this behavior.');
+  await pr.getByRole('button',{name:'Save draft',exact:true}).click();
+  await pr.getByText('Please retain this behavior.',{exact:true}).waitFor();
+  const noteFingerprints = (await harness.pullDrafts(gitId,pull)).drafts.map(draft=>draft.fingerprint);
+  const revision = prBase+'.'+prHead;
+  const reviewPayload = {link:pull,revision,event:'REQUEST_CHANGES',body:'Please adjust the fallback.',notes:noteFingerprints};
+  const submitEndpoint = '/api/harness/sessions/'+gitId+'/pull/submit-review';
+  const rejected = await page.evaluate(async ({endpoint,payload})=>{
+    const response = await fetch(endpoint,{method:'POST',headers:{...Helios.auth.headers(),'content-type':'application/json',
+      'x-helios-approver':'desktop'},body:JSON.stringify(payload)});
+    return response.status;
+  },{endpoint:submitEndpoint,payload:reviewPayload});
+  assert.equal(rejected,403);
+  assert.deepEqual(postedReviews,[]);
+  await assert.rejects(harness.submitPullSubmission(gitId,{...reviewPayload,notes:[]},'passkey'),/Review drafts changed/);
+  const oldHead = prHead;
+  prHead = history.head;
+  await assert.rejects(harness.submitPullSubmission(gitId,reviewPayload,'passkey'),/pull request changed/i);
+  prHead = oldHead;
+  assert.deepEqual(postedReviews,[]);
+  await pr.getByLabel('Review outcome').selectOption('REQUEST_CHANGES');
+  await pr.getByLabel('Review summary').fill(reviewPayload.body);
+  await pr.getByRole('button',{name:'Submit review to GitHub',exact:true}).click();
+  await pr.getByText('Review submitted to GitHub',{exact:true}).waitFor();
+  assert.equal(await pr.getByRole('link',{name:'View submitted review'}).getAttribute('href'),pull+'#pullrequestreview-789');
+  assert.deepEqual(postedReviews,[{commit_id:oldHead,event:'REQUEST_CHANGES',body:reviewPayload.body,
+    comments:[{path:'readme.txt',line:1,side:'LEFT',body:'Please retain this behavior.'}]}]);
+  assert.deepEqual(await harness.pullDrafts(gitId,pull),{drafts:[]});
+  const uncertain = {...reviewPayload,body:'Check uncertain delivery.',event:'COMMENT',notes:[]};
+  reviewStatus = 500;
+  await assert.rejects(harness.submitPullSubmission(gitId,uncertain,'passkey'),/may have received/);
+  await assert.rejects(harness.submitPullSubmission(gitId,uncertain,'passkey'),/may have been sent/);
+  assert.equal(postedReviews.length,2);
+  reviewStatus = 200;
+  const reviewerPayload={link:pull,revision,reviewers:['review-person'],teams:['review-team']};
+  const reviewerEndpoint=submitEndpoint.replace(/submit-review$/,'submit-reviewers');
+  assert.equal(await page.evaluate(async ({endpoint,payload})=>(await fetch(endpoint,{method:'POST',
+    headers:{...Helios.auth.headers(),'content-type':'application/json','x-helios-approver':'desktop'},
+    body:JSON.stringify(payload)})).status,{endpoint:reviewerEndpoint,payload:reviewerPayload}),403);
+  assert.ok(!postedReviewerRequests.length);
+  await assert.rejects(harness.previewReviewerRequest(gitId,{...reviewerPayload,reviewers:['review-person extra']}),/without spaces/);
+  prHead=history.head;
+  await assert.rejects(harness.submitReviewerRequest(gitId,reviewerPayload,'passkey'),/pull request changed/i);
+  prHead=oldHead;
+  await pr.getByRole('button',{name:'Request reviewers',exact:true}).click();
+  const reviewerDialog=page.getByRole('dialog',{name:'Request reviewers',exact:true});
+  await reviewerDialog.getByLabel('GitHub usernames').fill('@Review-Person, review-person');
+  await reviewerDialog.getByLabel('GitHub team slugs').fill('review-team');
+  await reviewerDialog.getByRole('button',{name:'Confirm reviewer request'}).click();
+  await pr.getByText('Review requested on GitHub',{exact:true}).waitFor();
+  await pr.getByText('Awaiting review from @review-person, Team review-team',{exact:true}).waitFor();
+  assert.deepEqual(postedReviewerRequests,[{reviewers:['review-person'],team_reviewers:['review-team']}]);
+  assert.equal((await harness.submitReviewerRequest(gitId,reviewerPayload,'passkey')).state,'pending');
+  assert.equal(postedReviewerRequests.length,1);
+  const ambiguousReviewer={...reviewerPayload,reviewers:['other-person'],teams:[]};
+  reviewerStatus=500;
+  await assert.rejects(harness.submitReviewerRequest(gitId,ambiguousReviewer,'passkey'),/may have received/);
+  await assert.rejects(harness.submitReviewerRequest(gitId,ambiguousReviewer,'passkey'),/may have been sent/);
+  assert.equal(postedReviewerRequests.length,2);
+  reviewerStatus=201;
+  const replyPayload={link:pull,revision,comment:55,body:'I will update the fallback.'};
+  const replyEndpoint=submitEndpoint.replace(/submit-review$/,'submit-reply');
+  assert.equal(await page.evaluate(async ({endpoint,payload})=>(await fetch(endpoint,{method:'POST',
+    headers:{...Helios.auth.headers(),'content-type':'application/json','x-helios-approver':'desktop'},
+    body:JSON.stringify(payload)})).status,{endpoint:replyEndpoint,payload:replyPayload}),403);
+  for(const comment of [56,59,61]){
+    await assert.rejects(harness.submitReviewReply(gitId,{...replyPayload,comment},'passkey'),/comment is unavailable/);
+  }
+  prHead=history.head;
+  await assert.rejects(harness.submitReviewReply(gitId,replyPayload,'passkey'),/pull request changed/i);
+  prHead=oldHead;
+  assert.equal(postedReviewReplies.length,0);
+  await prView.selectOption('activity');
+  await pr.getByText('Inline feedback',{exact:true}).waitFor();
+  assert.equal(await pr.getByRole('button',{name:'Reply',exact:true}).count(),1);
+  await pr.getByRole('button',{name:'Reply',exact:true}).click();
+  const replyDialog=page.getByRole('dialog',{name:'Reply to review comment',exact:true});
+  await replyDialog.getByRole('textbox',{name:'Reply'}).fill(replyPayload.body);
+  await replyDialog.getByRole('button',{name:'Post reply',exact:true}).click();
+  await pr.getByText('Reply posted',{exact:true}).waitFor();
+  assert.equal(await pr.getByRole('link',{name:'Open reply on GitHub'}).getAttribute('href'),pull+'#discussion_r555');
+  assert.deepEqual(postedReviewReplies,[{body:replyPayload.body}]);
+  assert.equal((await harness.submitReviewReply(gitId,replyPayload,'passkey')).url,pull+'#discussion_r555');
+  assert.equal(postedReviewReplies.length,1);
+  replyStatus=500;
+  const ambiguousReply={...replyPayload,body:'An uncertain reply.'};
+  await assert.rejects(harness.submitReviewReply(gitId,ambiguousReply,'passkey'),/may have received/);
+  await assert.rejects(harness.submitReviewReply(gitId,ambiguousReply,'passkey'),/may have been sent/);
+  assert.equal(postedReviewReplies.length,2);
+  replyStatus=201;
+  const linkToChat=pr.getByRole('button',{name:'Link to this chat',exact:true});
+  const unlinkFromChat=pr.getByRole('button',{name:'Unlink from this chat',exact:true});
+  const eventsBeforeLink=harness.events(gitId);
+  const checkoutBeforeLink=harness.get(gitId).cwd;
+  await assert.rejects(harness.setPullLink(gitId,{link:pull,revision:prBase+'.'+history.head}),/pull request changed/i);
+  await assert.rejects(harness.setPullLink(gitId,{link:'https://github.com/other/repo/pull/42',revision:prBase+'.'+prHead}),/different repository/i);
+  await linkToChat.click();
+  await unlinkFromChat.waitFor();
+  assert.deepEqual(harness.get(gitId).pullRequest,{url:pull,revision:prBase+'.'+history.ancestor});
+  assert.equal(harness.get(gitId).cwd,checkoutBeforeLink);
+  assert.deepEqual(harness.events(gitId),eventsBeforeLink);
 
   // Worktree creation rechecks the reviewed revision and uses the PR head even when it is outside the current branch.
   const originalReadme = await readFile(join(checkout,'readme.txt'),'utf8');
@@ -1502,10 +1758,31 @@ try {
   await startPull.getByText('The pull request changed. Refresh the review.', { exact:true }).waitFor();
   await assert.rejects(readFile(join(dir,'pr-42','.git')), {code:'ENOENT'});
   await startPull.getByRole('button', {name:'Cancel',exact:true}).click();
-  const actual = prHead;
+  assert.deepEqual(downloads,[]);
   prHead = 'a'.repeat(40);
-  await assert.rejects(harness.createPullSession(gitId, {link:pull,revision:prBase+'.'+prHead,name:'missing-pr'}), /head commit.*not available/i);
+  await assert.rejects(harness.createPullSession(gitId, {link:pull,revision:prBase+'.'+prHead,name:'missing-pr'}), /Could not download/);
   await assert.rejects(readFile(join(dir,'missing-pr','.git')), {code:'ENOENT'});
+  const forkRepo = join(dir,'pr-fork-fixture');
+  await mkdir(forkRepo);
+  git(forkRepo,'init','-q','-b','fixture');
+  const forkHistory = await writeGitHistory(forkRepo,'feature',{'only-in-pr.txt':'from the fork\n'});
+  packedHead = forkHistory.head;
+  prPack = join(dir,'fixture-pr.pack');
+  const githubGit = (cwd,args,input) => spawnSync('/usr/bin/git',['-C',cwd,...args],{
+    input,env:{PATH:'/usr/bin:/bin',HOME:dir,GIT_CONFIG_NOSYSTEM:'1'}
+  });
+  const pack = githubGit(forkRepo,['pack-objects','--stdout','--revs'],packedHead+'\n');
+  assert.equal(pack.status,0,pack.stderr.toString());
+  await writeFile(prPack,pack.stdout);
+  const localHead = () => githubGit(checkout,['cat-file','-t',packedHead]);
+  assert.notEqual(localHead().status,0);
+  const sourceIndex = await readFile(join(repo,'.git','worktrees','git-review-linked','index'));
+  const sourceRefs = githubGit(checkout,['show-ref']).stdout;
+  const actual = prHead = packedHead;
+  reviseDuringFetch = history.ancestor;
+  await assert.rejects(harness.createPullSession(gitId,{link:pull,revision:prBase+'.'+actual,name:'raced-pr'}), /pull request changed/i);
+  await assert.rejects(readFile(join(dir,'raced-pr','.git')), {code:'ENOENT'});
+  assert.notEqual(localHead().status,0,'a stale download is discarded before import');
   prHead = actual;
   await pr.getByRole('button', { name:'Refresh', exact:true }).click();
   await workOn.click();
@@ -1522,11 +1799,42 @@ try {
   const composer = page.locator('.ws-win.focus').getByRole('textbox',{name:'Message',exact:true});
   assert.equal(await composer.inputValue(),`Review GitHub pull request #42 at commit ${actual}.\n${pull}`);
   assert.equal((await harness.gitChanges(reviewId)).branch,'helios/pr-review');
-  assert.equal(await readFile(join(prFolder,'readme.txt'),'utf8'),'base-only version\n');
+  assert.equal(await readFile(join(prFolder,'only-in-pr.txt'),'utf8'),'from the fork\n');
+  assert.equal(githubGit(prFolder,['rev-parse','HEAD']).stdout.toString().trim(),actual);
+  assert.deepEqual(downloads,['a'.repeat(40),actual,actual]);
+  assert.deepEqual(await readFile(join(repo,'.git','worktrees','git-review-linked','index')),sourceIndex);
+  assert.deepEqual(githubGit(checkout,['show-ref']).stdout.toString().split('\n').filter(line=>!line.endsWith(' refs/heads/helios/pr-review')).join('\n'),sourceRefs.toString());
+  await assert.rejects(readFile(join(repo,'.git','FETCH_HEAD')), {code:'ENOENT'});
+  const cached = await harness.createPullSession(gitId,{link:pull,revision:prBase+'.'+actual,name:'cached-pr'});
+  assert.equal(githubGit(harness.get(cached.id).cwd,['rev-parse','HEAD']).stdout.toString().trim(),actual);
+  assert.equal(downloads.length,3,'the same head can be reused without downloading it again');
   assert.equal(await readFile(join(checkout,'readme.txt'),'utf8'),originalReadme);
   await sessionMenu.click();
   await page.getByRole('menuitem', { name:'Review linked pull request', exact:true }).click();
   await pr.getByRole('heading', { name:'#42 Improve the editor' }).waitFor();
+  const watcher = pr.getByRole('button',{name:'Watch pull request',exact:true});
+  const stopWatching = pr.getByRole('button',{name:'Stop watching',exact:true});
+  const watchEndpoint = server.url+'/api/harness/sessions/'+reviewId+'/pull/watch';
+  assert.equal((await fetch(watchEndpoint)).status,401);
+  assert.equal((await fetch(watchEndpoint,{method:'POST',headers:{'content-type':'application/json'},body:'{"enabled":true}'})).status,403);
+  const watchNotices = async()=> (await log.all()).filter(e=>e.type==='notify'&&e.by==='GitHub'&&e.link?.[1]===reviewId);
+  await watcher.click();
+  await stopWatching.waitFor();
+  await until(()=>watchPolls>=2,'watch poll after baseline');
+  assert.deepEqual(await watchNotices(),[],'watching starts without announcing existing activity');
+  prCheck = 'failure'; prCommentCount = 1; prConflicted = true;
+  await until(async()=> (await watchNotices()).length===1,'background pull request notification');
+  const [update] = await watchNotices();
+  assert.deepEqual(update.link,['chats',reviewId]);
+  assert.match(update.detail,/New pull request comments.*Merge conflicts detected.*Checks failed/);
+  const observed = watchPolls;
+  await until(()=>watchPolls>=observed+2,'unchanged watch polls');
+  assert.equal((await watchNotices()).length,1);
+  await stopWatching.click();
+  await watcher.waitFor();
+  assert.equal((await harness.pullWatch(reviewId)).enabled,false);
+  await watcher.click();
+  await stopWatching.waitFor();
   await prView.selectOption('files');
   await pr.getByText('readme.txt', { exact:true }).click();
   await pr.getByRole('button', {name:'Ask Helios about this change',exact:true}).click();
@@ -1535,8 +1843,247 @@ try {
   assert.match(prDraft,/GitHub pull request #42 at commit/);
   assert.match(prDraft,/^> \+fresh patch$/m);
   assert.deepEqual(harness.events(reviewId),[]);
+  const journal=await vault.resolve('System/Harness/'+reviewId+'.jsonl');
+  const journalRows=(await readFile(journal,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  for(const row of journalRows){
+    if(row.kind==='config'&&row.config.pullRequests){
+      row.config.pullRequest=row.config.pullRequests[0];
+      delete row.config.pullRequests;
+    }
+    if(row.kind==='pullWatch')delete row.link;
+  }
+  await writeFile(journal,journalRows.map(row=>JSON.stringify(row)).join('\n')+'\n');
   await restart();
   assert.deepEqual(harness.get(reviewId).pullRequest,reviewSession.pullRequest);
+  assert.equal((await harness.pullWatch(reviewId)).enabled,true);
+  const migrated=(await readFile(journal,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.ok(migrated.some(row=>row.kind==='config'&&row.config.pullRequests?.[0]?.url===pull));
+  assert.ok(migrated.some(row=>row.kind==='pullWatch'&&row.link===pull));
+  prMerged = true;
+  await until(async()=>!(await harness.pullWatch(reviewId)).enabled,'merged pull request stops the watch');
+  await until(async()=>(await watchNotices()).length===2,'merged pull request notification');
+  assert.equal((await watchNotices()).at(-1).detail,'Pull request merged');
+  assert.equal(harness.get(gitId).pullRequest.url,pull,'an existing chat keeps its attachment across restart');
+  prMerged = false;
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),gitId);
+  await sessionMenu.click();
+  await page.getByRole('menuitem',{name:'Review linked pull request',exact:true}).click();
+  await watcher.click();
+  await stopWatching.waitFor();
+  assert.equal((await harness.pullWatch(gitId)).enabled,true);
+  await unlinkFromChat.click();
+  await linkToChat.waitFor();
+  assert.deepEqual(await harness.pullWatch(gitId),{link:null,enabled:false});
+  await harness.setPullLink(gitId,{link:pull,remove:true});
+  await restart();
+  assert.equal(harness.get(gitId).pullRequest,undefined);
+  assert.deepEqual(harness.events(gitId),eventsBeforeLink);
+  const alternatePull='https://github.com/fixture/sample/pull/43', latestRevision=prBase+'.'+prHead;
+  await harness.setPullLink(gitId,{link:'https://github.com/Fixture/Sample/pull/43#discussion',revision:latestRevision});
+  assert.equal(harness.get(gitId).pullRequest.url,alternatePull);
+  await harness.setPullLink(gitId,{link:pull,revision:latestRevision});
+  assert.deepEqual(harness.get(gitId).pullRequests.map(item=>item.url),[alternatePull,pull]);
+  assert.deepEqual(await harness.pullWatch(gitId),{link:alternatePull,enabled:false});
+  await Promise.all([harness.setPullWatch(gitId,true,alternatePull),harness.setPullWatch(gitId,true,pull)]);
+  assert.equal((await harness.pullWatch(gitId,alternatePull)).enabled,true);
+  assert.equal((await harness.pullWatch(gitId,pull)).enabled,true);
+  await restart();
+  await page.reload();
+  await page.waitForFunction(()=>Helios.live&&Helios.workspace);
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),gitId);
+  await sessionMenu.click();
+  await page.getByRole('menuitem',{name:'Review linked pull requests',exact:true}).click();
+  const linkedPulls=page.getByRole('dialog',{name:'Linked pull requests',exact:true});
+  await linkedPulls.getByRole('button',{name:'Review PR #43',exact:true}).click();
+  await pr.getByRole('heading',{name:'#43 Second fixture PR'}).waitFor();
+  await stopWatching.waitFor();
+  alternateComments++;
+  await until(async()=>(await log.all()).some(e=>e.title==='GitHub PR #43 updated'&&e.link?.[1]===gitId),'notification for the alternate pull request');
+  assert.equal((await harness.pullWatch(gitId,pull)).enabled,true);
+  await unlinkFromChat.click();
+  await linkToChat.waitFor();
+  assert.deepEqual(harness.get(gitId).pullRequests.map(item=>item.url),[pull]);
+  assert.equal((await harness.pullWatch(gitId,pull)).enabled,true);
+  await harness.setPullWatch(gitId,false,pull);
+  prHead=initialReviewRevision.slice(41);
+  const readViewed = async page => (await harness.pullReview(gitId,pull,{section:'files',revision:initialReviewRevision,page})).files;
+  assert.equal((await readViewed(1)).find(file=>file.path==='readme.txt').viewed,true);
+  assert.equal((await readViewed(2)).find(file=>file.path==='second.txt').viewed,true);
+  await harness.markPullFile(gitId,{link:pull,revision:initialReviewRevision,page:1,path:'readme.txt',viewed:false});
+  assert.equal((await readViewed(1)).find(file=>file.path==='readme.txt').viewed,false);
+  assert.equal((await readViewed(2)).find(file=>file.path==='second.txt').viewed,true);
 
+  await pr.getByRole('button',{name:'Close',exact:true}).click();
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),gitId);
+  const openDeepReview=async url=>{
+    await sessionMenu.click();
+    await page.getByRole('menuitem',{name:'Review GitHub pull request',exact:true}).click();
+    await input.getByRole('textbox',{name:'Pull request link'}).fill(url);
+    await input.getByRole('button',{name:'Review',exact:true}).click();
+    await pr.getByRole('heading',{name:'#42 Improve the editor'}).waitFor();
+    assert.equal(await pr.getByRole('link',{name:'Open on GitHub',exact:true}).getAttribute('href'),url);
+  };
+  const secondHash = createHash('sha256').update('second.txt').digest('hex');
+  const fileDeepLink=pull+'/files#diff-'+secondHash+'R1';
+  await harness.send(gitId,'pull-link '+fileDeepLink);
+  const deepLink=page.locator('.ws-win.focus').locator('a[href="'+fileDeepLink+'"]');
+  await deepLink.click();
+  await pr.locator('.ws-pull-target').filter({hasText:'+next page patch'}).waitFor();
+  assert.equal(await prView.inputValue(),'files');
+  await pr.getByRole('button',{name:'Close',exact:true}).click();
+  await openDeepReview(pull+'/commits/'+prBase);
+  await pr.locator('.ws-pull-target').getByText(/Local fixture commit/).waitFor();
+  assert.equal(await prView.inputValue(),'commits');
+  await pr.getByRole('button',{name:'Close',exact:true}).click();
+  await openDeepReview(pull+'/checks?check_run_id=121');
+  await pr.locator('.ws-pull-target').filter({hasText:'Unit tests'}).waitFor();
+  assert.equal(await prView.inputValue(),'checks');
+  await pr.getByRole('button',{name:'Close',exact:true}).click();
+  await openDeepReview(pull+'#discussion_r55');
+  await pr.locator('.ws-pull-target').getByText('Inline feedback',{exact:true}).waitFor();
+  assert.equal(await prView.inputValue(),'activity');
+  await pr.getByRole('button',{name:'Close',exact:true}).click();
+  const protectedHash=createHash('sha256').update('.env').digest('hex');
+  await openDeepReview(pull+'/files#diff-'+protectedHash+'R1');
+  await pr.getByText(/The linked item was unavailable/).waitFor();
+  assert.equal(await pr.getByText('PROTECTED_SENTINEL').count(),0);
+  await pr.getByRole('button',{name:'Close',exact:true}).click();
+  const secondRepo=join(dir,'second-inbox-repository');
+  await mkdir(secondRepo);
+  git(secondRepo,'init','-q');
+  git(secondRepo,'remote','add','origin','git@github.com:Fixture/Second.git');
+  git(secondRepo,'remote','add','backup','https://github.com/fixture/second');
+  const secondInboxSession=await harness.create({cwd:secondRepo,backend:'Local coder',mode:'default'});
+  assert.equal((await fetch(server.url+'/api/harness/projects/github')).status,401);
+  assert.deepEqual((await harness.githubInboxProjects()).projects.map(project=>project.repository),['fixture/sample','fixture/second']);
+  await assert.rejects(harness.githubInboxPage(secondInboxSession.id,'fixture/sample',{kind:'pulls',state:'open',page:1,query:''}),/different repository/i);
+  const inboxButton=page.locator('[data-add="ws-github-inbox"]');
+  await inboxButton.click();
+  const inbox=page.getByRole('dialog',{name:'GitHub inbox',exact:true});
+  await inbox.getByRole('button',{name:'#42 Improve the editor',exact:true}).waitFor();
+  await inbox.getByText(/GitHub could not find/).waitFor();
+  await inbox.getByLabel('Involvement').selectOption('requested');
+  await inbox.getByRole('button',{name:'#42 Improve the editor',exact:true}).waitFor();
+  await inbox.getByText('No matching items.',{exact:true}).waitFor();
+  assert.equal(inboxIdentityReads,1);
+  assert.ok(inboxRequests.some(path=>new URL(path,'https://api.github.com').searchParams.get('q')==='repo:fixture/sample is:pr is:open review-requested:fixture-owner'));
+  await inbox.getByRole('button',{name:'#42 Improve the editor',exact:true}).click();
+  await pr.getByRole('heading',{name:'#42 Improve the editor'}).waitFor();
+  await pr.getByRole('button',{name:'Close',exact:true}).click();
+  await inboxButton.click();
+  await inbox.getByLabel('Items').selectOption('issues');
+  assert.equal(await inbox.getByLabel('Involvement').inputValue(),'');
+  await inbox.getByRole('button',{name:'#2 Issue in the second project',exact:true}).waitFor();
+  assert.equal(await inbox.getByText('PR disguised as issue').count(),0);
+  await inbox.getByRole('button',{name:'Load more',exact:true}).click();
+  await inbox.getByRole('button',{name:'#7 Keyboard bug',exact:true}).waitFor();
+  assert.equal(inboxRequests.some(path=>path.includes('page=2')),true);
+  await inbox.getByLabel('Repository').selectOption('fixture/sample');
+  await inbox.getByLabel('Sort',{exact:false}).selectOption('created-asc');
+  await inbox.getByRole('searchbox',{name:'Search GitHub'}).fill('keyboard');
+  await inbox.getByRole('button',{name:'Search',exact:true}).click();
+  await inbox.getByRole('button',{name:'#7 Keyboard bug',exact:true}).waitFor();
+  assert.equal(await inbox.getByText('Off-project hit').count(),0);
+  assert.ok(inboxRequests.some(path=>new URL(path,'https://api.github.com').searchParams.get('q')==='repo:fixture/sample is:issue is:open "keyboard"'));
+  await inbox.getByLabel('Involvement').selectOption('assigned');
+  await inbox.getByRole('button',{name:'#7 Keyboard bug',exact:true}).waitFor();
+  assert.ok(inboxRequests.some(path=>{
+    const query=new URL(path,'https://api.github.com').searchParams;
+    return query.get('q')==='repo:fixture/sample is:issue is:open assignee:fixture-owner "keyboard"'
+      &&query.get('sort')==='created'&&query.get('order')==='asc';
+  }));
+  await inbox.getByText('Saved views',{exact:true}).click();
+  await inbox.getByLabel('View name').fill('Keyboard triage');
+  await inbox.getByRole('button',{name:'Save current view'}).click();
+  assert.equal(await inbox.getByLabel('Saved view',{exact:true}).inputValue(),'Keyboard triage');
+  await inbox.getByRole('button',{name:'Close',exact:true}).click();
+  await inboxButton.click();
+  await inbox.getByRole('button',{name:'#7 Keyboard bug',exact:true}).waitFor();
+  await inbox.getByRole('searchbox',{name:'Search GitHub'}).fill('different filter');
+  await inbox.getByText('Saved views',{exact:true}).click();
+  await inbox.getByLabel('Saved view',{exact:true}).selectOption('Keyboard triage');
+  assert.equal(await inbox.getByRole('searchbox',{name:'Search GitHub'}).inputValue(),'keyboard');
+  assert.equal(await inbox.getByLabel('Involvement').inputValue(),'assigned');
+  assert.equal(await inbox.getByLabel('Sort',{exact:false}).inputValue(),'created-asc');
+  await inbox.getByRole('button',{name:'#7 Keyboard bug',exact:true}).click();
+  const issueDialog=page.getByRole('dialog',{name:'GitHub issue',exact:true});
+  await issueDialog.getByRole('heading',{name:'#7 Keyboard bug'}).waitFor();
+  await issueDialog.getByText('fixture',{exact:true}).waitFor();
+  await issueDialog.getByText('I reproduced it.',{exact:true}).waitFor();
+  const savedIssue='https://github.com/fixture/sample/issues/7';
+  const issueChat=(await harness.githubInboxProjects()).projects.find(project=>project.repository==='fixture/sample').id;
+  const issueEvents=harness.events(issueChat);
+  await assert.rejects(harness.setGithubIssueLink(secondInboxSession.id,savedIssue,false),/different repository/i);
+  await assert.rejects(harness.setGithubIssueLink(issueChat,pull,false),/Invalid GitHub issue link/);
+  await issueDialog.getByRole('button',{name:'Link to project chat',exact:true}).click();
+  await issueDialog.getByText('Issue linked',{exact:true}).waitFor();
+  assert.deepEqual(harness.get(issueChat).githubIssues,[{url:savedIssue,title:'Keyboard bug'}]);
+  assert.deepEqual((await harness.setGithubIssueLink(issueChat,'https://github.com/Fixture/Sample/issues/7#discussion',false)).githubIssues,
+    harness.get(issueChat).githubIssues);
+  await issueDialog.getByRole('button',{name:'Discuss in project chat'}).click();
+  await issueDialog.waitFor({state:'detached'});
+  assert.match(await page.locator('.ws-win.focus').getByRole('textbox',{name:'Message',exact:true}).inputValue(),/https:\/\/github.com\/fixture\/sample\/issues\/7/);
+  assert.deepEqual(harness.events(issueChat),issueEvents);
+  await restart();
+  assert.deepEqual(harness.get(issueChat).githubIssues,[{url:savedIssue,title:'Keyboard bug'}]);
+  await page.reload(); await signedIn();
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),issueChat);
+  const issueChip=page.locator('.ws-win.focus').getByRole('button',{name:'Linked GitHub issues',exact:true});
+  await issueChip.click();
+  const linkedIssues=page.getByRole('dialog',{name:'Linked GitHub issues',exact:true});
+  await linkedIssues.getByRole('button',{name:'Open issue #7',exact:true}).click();
+  await issueDialog.getByRole('button',{name:'Unlink from project chat',exact:true}).waitFor();
+  await issueDialog.getByRole('button',{name:'Close',exact:true}).click();
+  await issueChip.click();
+  await linkedIssues.getByRole('button',{name:'Unlink issue #7',exact:true}).click();
+  await linkedIssues.getByText('No linked issues',{exact:true}).waitFor();
+  assert.equal(harness.get(issueChat).githubIssues,undefined);
+  await restart();
+  assert.equal(harness.get(issueChat).githubIssues,undefined);
+  await linkedIssues.getByRole('button',{name:'Close',exact:true}).click();
+  const issueSource=harness.get(issueChat);
+  const beforeIssueSessions=harness.list().length;
+  await assert.rejects(harness.createGithubIssueSession(secondInboxSession.id,{link:savedIssue}),/different repository/i);
+  await assert.rejects(harness.createGithubIssueSession(issueChat,{link:savedIssue,worktree:{name:'unsafe-issue',carryEdits:true}}),/clean checkout/i);
+  assert.equal(harness.list().length,beforeIssueSessions);
+  const workDialog=page.getByRole('dialog',{name:'Work on this issue',exact:true});
+  const startIssue=async()=>{
+    assert.equal(await page.evaluate(({id,link})=>Helios.workspace.openGithubIssue(id,link),{id:issueChat,link:savedIssue}),true);
+    await issueDialog.getByRole('button',{name:'Work on this issue',exact:true}).click();
+    await workDialog.getByLabel('Checkout').waitFor();
+  };
+  const createIssueChat=async worktree=>{
+    const response=page.waitForResponse(r=>r.url().endsWith('/pull/issue-session')&&r.request().method()==='POST');
+    await workDialog.getByRole('button',{name:'Create project chat',exact:true}).click();
+    const created=await response;
+    assert.equal(created.status(),201,await created.text());
+    assert.deepEqual(created.request().postDataJSON(),{link:savedIssue,...(worktree?{worktree}:{})});
+    const {session:{id}}=await created.json();
+    await page.waitForFunction(id=>Helios.current.page===id,id);
+    await page.locator('.ws-win.focus .ws-title').getByText('Issue #7 · Keyboard bug',{exact:true}).waitFor();
+    const result=harness.get(id);
+    assert.deepEqual(result.githubIssues,[{url:savedIssue,title:'Keyboard bug'}]);
+    assert.deepEqual(harness.events(id),[]);
+    assert.equal(await page.locator('.ws-win.focus').getByRole('textbox',{name:'Message',exact:true}).inputValue(),
+      'Investigate this GitHub issue and propose an approach.\n\n'+savedIssue);
+    assert.equal(result.mode,issueSource.mode);
+    assert.equal(result.sensitivity,issueSource.sensitivity);
+    return result;
+  };
+  await startIssue();
+  const directIssue=await createIssueChat();
+  assert.equal(directIssue.cwd,issueSource.cwd);
+  assert.equal(harness.get(issueChat).githubIssues,undefined);
+  await startIssue();
+  await workDialog.getByLabel('Checkout').selectOption('worktree');
+  await workDialog.getByLabel('Worktree folder name').fill('issue-workspace-fixture');
+  await workDialog.getByLabel('New branch name').fill('helios/issue-workspace-fixture');
+  const isolatedIssue=await createIssueChat({name:'issue-workspace-fixture',branch:'helios/issue-workspace-fixture'});
+  assert.equal(isolatedIssue.cwd,join(dirname(issueSource.cwd),'issue-workspace-fixture'));
+  assert.equal((await harness.gitChanges(isolatedIssue.id)).branch,'helios/issue-workspace-fixture');
+  assert.equal(githubGit(isolatedIssue.cwd,['rev-parse','HEAD']).stdout.toString(),githubGit(issueSource.cwd,['rev-parse','HEAD']).stdout.toString());
+  assert.equal(githubGit(isolatedIssue.cwd,['status','--porcelain']).stdout.toString(),'');
+  await restart();
+  for(const id of [directIssue.id,isolatedIssue.id])assert.equal(harness.get(id).githubIssues[0].url,savedIssue);
   assert.deepEqual(errors, []); console.log('workspace: PASS');
 } finally { hold?.open(); await browser?.close(); await server.close(); await rm(dir, { recursive: true, force: true }); }

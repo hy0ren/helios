@@ -66,8 +66,8 @@
   }
 
   /* ---------- shared bits ---------- */
-  const mk = (name, val, d, seed, desc) =>
-    `<div class="mk" tabindex="0"${ai(desc, 'metric')}><div class="n">${name}<b>${val}</b></div>${h.delta(d)}${h.spark(seed, d >= 0)}</div>`;
+  const mk = (name, val, d, desc) =>
+    `<div class="mk" tabindex="0"${ai(desc, 'metric')}><div class="n">${name}<b>${val}</b></div>${h.delta(d)}</div>`;
   const readLabel = reading => reading ? 'Stop reading' : 'Read it to me';
   const readBtn = (text, note) => {
     const reading = !!note && H.voice?.reading() === note;
@@ -86,13 +86,13 @@
     /* urgent replies get the full summary; the rest are quiet one-line rows. The display's readout carries the deadline */
     let btn;
     if (sent) btn = h.pill(`Sent at ${sent}`, 'done');
-    else if (m.hand) btn = st.handed ? h.pill('Tailor is on it', 'run') : h.button('Hand to Tailor', { size: 'sm', attrs: 'data-act="hand"' });
-    else btn = h.button(open ? 'Hide draft' : 'Review draft', { size: 'sm', attrs: `data-act="draft" data-id="${m.id}" aria-expanded="${open}" aria-controls="br-d-${m.id}"` });
+    else if (m.hand) btn = st.handed ? h.pill('Tailor is on it', 'run') : h.button('Hand to Tailor', { variant: 'ghost', size: 'sm', attrs: 'data-act="hand"' });
+    else btn = h.button(open ? 'Hide draft' : 'Review draft', { variant: 'ghost', size: 'sm', attrs: `data-act="draft" data-id="${m.id}" aria-expanded="${open}" aria-controls="br-d-${m.id}"` });
     const draft = m.draft && !sent ? `<div class="br-draft" id="br-d-${m.id}"${open ? '' : ' hidden'}>
       ${m.urgent ? '' : `<p class="br-sum">${m.sum}</p>`}
       <div class="br-draft-who">Draft by Helios, in your voice</div>
       <p>${esc(m.draft)}</p>
-      <div class="acts">${h.button('Send reply', { variant: 'primary', size: 'sm', icon: 'send', attrs: `data-act="send" data-id="${m.id}"` })}${h.button('Revise with Helios', { variant: 'ai', size: 'sm', attrs: `data-act="chat" data-q="Help me revise this draft reply"` })}</div>
+      <div class="acts">${h.button('Send reply', { size: 'sm', icon: 'send', attrs: `data-act="send" data-id="${m.id}"` })}${h.button('Revise with Helios', { variant: 'ghost', size: 'sm', attrs: `data-act="chat" data-q="Help me revise this draft reply"` })}</div>
     </div>` : '';
     if (!m.urgent) return `<div class="item br-mail br-mini${sent ? ' sent' : ''}" tabindex="0"${ai(desc, 'email')}>
       <div class="br-line"><span class="row-main"><span class="row-title t">${m.subj}</span><span class="row-meta">${m.from}. ${m.due}</span></span>
@@ -136,12 +136,11 @@
 
     const markets = h.panel('Markets', 'Oct 19 close',
       `<div class="br-hero" tabindex="0"${ai('Your brokerage\nFidelity brokerage $18,430.12, up 1.10% (+$200.52) at the Oct 19 close.', 'account')}>
-        <div class="n">Your brokerage<b>${h.money(18430.12)}</b><span class="num"><span class="delta up">+1.10%</span> <span class="muted">+$200.52 today</span></span></div>
-        ${h.spark('brokerage', true, 88, 34)}</div>` +
-      mk('S&amp;P 500', '6,812.40', 0.42, 'sp500', 'S&P 500\n6,812.40, up 0.42% at the Oct 19 close.') +
-      mk('Nasdaq', '22,915.06', 0.71, 'nasdaq', 'Nasdaq\n22,915.06, up 0.71% at the Oct 19 close.') +
-      mk('Dow', '48,120.55', 0.18, 'dow', 'Dow\n48,120.55, up 0.18% at the Oct 19 close.') +
-      mk('Gold', '$4,212.30<small>/oz</small>', -0.35, 'gold', 'Gold\n$4,212.30 an ounce, down 0.35% at the Oct 19 close.'),
+        <div class="n">Your brokerage<b>${h.money(18430.12)}</b><span class="num"><span class="delta up">+1.10%</span> <span class="muted">+$200.52 today</span></span></div></div>` +
+      mk('S&amp;P 500', '6,812.40', 0.42, 'S&P 500\n6,812.40, up 0.42% at the Oct 19 close.') +
+      mk('Nasdaq', '22,915.06', 0.71, 'Nasdaq\n22,915.06, up 0.71% at the Oct 19 close.') +
+      mk('Dow', '48,120.55', 0.18, 'Dow\n48,120.55, up 0.18% at the Oct 19 close.') +
+      mk('Gold', '$4,212.30<small>/oz</small>', -0.35, 'Gold\n$4,212.30 an ounce, down 0.35% at the Oct 19 close.'),
       { foot: '<span class="br-moved"><b>Why it moved.</b> Chip makers led after strong earnings, lifting the Nasdaq most. Gold slipped as the dollar firmed.</span>' });
 
     const supp = [['Creatine', '5 g', true], ['Vitamin D', '2,000 IU', true], ['Fish oil', '1 g', true], ['Magnesium glycinate', 'at bedtime', false]];
@@ -167,7 +166,7 @@
         'Chris Novak\nProfessional network. Recruiter at Kestrel Partners; asked for times to chat next week.']
     ].map(([id, ini, n, m, b, q, d]) => `<div class="row" tabindex="0"${ai(d, 'person')}><span class="row-lead">${h.avatar(ini)}</span>
         <span class="row-main"><a class="row-title br-plink" href="#/pillars/${encodeURIComponent(id === 'chris' ? 'social:Professional network' : 'social:Friendship')}" data-person="${id}">${n}</a><span class="row-meta">${m}</span></span>
-        <span class="row-trail">${h.button(b, { size: 'sm', attrs: `data-act="chat" data-q="${esc(q)}"` })}</span></div>`).join('')}</div>`);
+        <span class="row-trail">${h.button(b, { variant: 'ghost', size: 'sm', attrs: `data-act="chat" data-q="${esc(q)}"` })}</span></div>`).join('')}</div>`);
 
     const bills = h.panel('Card bills', '$1,962.57 due by Nov 9', `<div class="rows br-bills">${[
       ['Chase Sapphire Preferred', '4412', 1284.17, 'Due Nov 3, <span class="nw">in 14 days</span>', 'Statement closed Oct 7. $95 annual fee posts in February.'],
@@ -175,17 +174,13 @@
     ].map(([n, last4, amt, due, note]) => `<div class="row" tabindex="0"${ai(`${n} ••${last4}\nStatement balance $${amt.toFixed(2)}. ${due.replace(/<[^>]+>/g, '')}. ${note} Helios can read the bill but cannot pay it.`, 'account')}>
         <span class="row-lead">${h.icon('card')}</span>
         <span class="row-main"><span class="row-title">${n}<span class="br-mask">••${last4}</span></span><span class="row-meta">${due}</span></span>
-        <span class="row-trail">${h.money(amt)}${h.button('Show bill', { size: 'sm', attrs: `data-act="chat" data-q="${esc(`Show me the current ${n} bill`)}"` })}</span></div>`).join('')}</div>`,
+        <span class="row-trail">${h.money(amt)}${h.button('Show bill', { variant: 'ghost', size: 'sm', attrs: `data-act="chat" data-q="${esc(`Show me the current ${n} bill`)}"` })}</span></div>`).join('')}</div>`,
       { foot: 'Helios reads your statements but never pays them. Pay in the Chase or Amex app.' });
 
-    const counts = [[left, 'Replies due before noon', 'Chris Novak and Dr. Reyes; drafts are ready', 'Review both drafts|Which one first?'], [3, 'Events today', 'Next at 10:00 in Lab 214', 'Prep me for the day'],
-      [1, 'Birthday this week', 'Marcus Lee on Friday', 'Plan his birthday|Draft a text'], [47, 'Days to the marathon', 'Dec 6, goal under 3:45', 'Am I on track?']];
     return h.pageHead('Tuesday, October 20',
-      'Herald wrote this at 5:30 AM. Two replies due before noon, then an easy 6 miles at 6:00 PM.',
+      `Herald wrote this at 5:30 AM: ${left} repl${left === 1 ? 'y' : 'ies'} due before noon, 3 events, 1 birthday this week, and 47 days to the marathon.`,
       readBtn(TODAY_SAY) + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: 'data-act="ask" data-q="What should I focus on today?"' })) +
-      `<div class="br-counts">${counts.map(([v, l, d, a]) => `<div tabindex="0"${ai(`${v} ${l.toLowerCase()}\n${d}.`, '', a)}>${h.stat(v, l)}</div>`).join('')}</div>` +
-      cal +
-      `<div class="br-grid"><div class="stack">${mail}${world}${bills}</div><div class="stack">${wellness}${people}${markets}</div></div>`;
+      cal + people + mail + wellness + markets + bills + world;
   }
 
   /* ================= This week ================= */
@@ -302,7 +297,7 @@
         const c = s.split('').filter(x => x === '1').length;
         const cells = MON.map((m, i) => i < 9 ? `<i class="${s[i] === '1' ? 'y' : ''}"></i>` : i === 9 ? `<i class="${s[i] === '1' ? 'y' : 'q'}"></i>` : '<i class="f"></i>').join('');
         return `<div class="br-mx-row"${n === 'Marcus' ? ' id="br-mx-marcus"' : ''} tabindex="0"${ai(`${full}\nSeen in ${c} of 10 months this year.${s[9] === '1' ? '' : ' Not seen yet in October.'}`, 'person')}><span class="n">${n}</span>${cells}<span class="v num">${c}/10</span></div>`;
-      }).join('')}</div>`, { status: 'you', foot: `<span>Marcus and Jordan are still open for October. Marcus’s birthday Friday covers one.</span>${h.button('Plan Friday with Marcus', { variant: 'primary', size: 'sm', attrs: 'data-act="chat" data-anchor="#br-mx-marcus" data-q="Plan Friday with Marcus for his birthday"' })}`, cls: 'br-mx-panel' });
+      }).join('')}</div>`, { status: 'you', foot: `<span>Marcus and Jordan are still open for October. Marcus’s birthday Friday covers one.</span>${h.button('Plan Friday with Marcus', { variant: 'ghost', size: 'sm', attrs: 'data-act="chat" data-anchor="#br-mx-marcus" data-q="Plan Friday with Marcus for his birthday"' })}`, cls: 'br-mx-panel' });
 
     const hl = h.panel('Highlights so far', '', `<div class="br-hl">${[
       ['Apr', 'Half marathon PR, 1:41:20', 'note'], ['Jun', 'Two years with Alex', 'note'], ['Aug', 'Finished the summer internship', 'job'],
@@ -311,8 +306,8 @@
 
     return h.pageHead('2026 so far',
       `Day ${DOY} of 365. Miles and savings are on pace; the Roth, the photography portfolio, reading and bedtime are behind.`,
-      h.button('Ask Helios to plan the rest of 2026', { variant: 'ai', icon: 'reticle', attrs: 'data-act="ask" data-q="Plan the rest of 2026 so I catch up on the goals that are behind"' })) +
-      yline + `<div class="br-pair wide">${marathon}${intern}</div>` + `<div class="br-pair wide">${matrix}${hl}</div>`;
+      h.button('Ask Helios to plan the rest of 2026', { variant: 'ghost', icon: 'reticle', attrs: 'data-act="ask" data-q="Plan the rest of 2026 so I catch up on the goals that are behind"' })) +
+      yline + marathon + intern + matrix + hl;
   }
 
   /* ================= Archived days ================= */
@@ -376,13 +371,12 @@
       `<div class="item" tabindex="0"${ai(`${t}\n${short}: ${s}.`, 'note')}><div class="act"><span class="t">${t}</span>${link ? `<a class="pill done" href="#/briefing/${link}">${s}</a>` : h.pill(s, tone === 'done' ? 'done' : tone)}</div></div>`).join(''));
     const mail = h.panel('Email that morning', `${d.mail.length} flagged`, d.mail.map(([f, s, o, tone = 'done']) =>
       `<div class="item" tabindex="0"${ai(`Email from ${f}: ${s}\n${o}.`, 'email')}><div class="br-mail-top"><span class="br-from">${f}</span></div><div class="act"><span class="t">${s}</span>${h.pill(o, tone)}</div></div>`).join(''), { status: 'none' });
-    const markets = h.panel('Markets', d.markets.label, d.markets.rows.map(([n, v, dl, seed]) =>
-      mk(n, v, dl, seed, `${n.replace('&amp;', '&')}\n${v.replace(/<[^>]+>/g, '')}, ${dl >= 0 ? 'up' : 'down'} ${Math.abs(dl)}% at the Oct 16 close.`)).join(''),
+    const markets = h.panel('Markets', d.markets.label, d.markets.rows.map(([n, v, dl]) =>
+      mk(n, v, dl, `${n.replace('&amp;', '&')}\n${v.replace(/<[^>]+>/g, '')}, ${dl >= 0 ? 'up' : 'down'} ${Math.abs(dl)}% at the Oct 16 close.`)).join(''),
       { foot: d.markets.note });
     const well = h.panel('Wellness', `${d.well.filter(w => w[3]).length} of ${d.well.length} goals met`, `<div class="br-goals">${d.well.map(([v, l, s, ok]) =>
       `<div tabindex="0"${ai(`${l} on ${short}\n${v.replace(/<[^>]+>/g, '')}. ${s}. ${ok ? 'Met' : 'Missed'}.`, 'metric')}>${h.stat(v.replace(/ (mi|L|g)$/, ' <small>$1</small>'), `<span class="dot ${ok ? 'ok' : 'off'}" aria-hidden="true"></span>${l}`, s)}</div>`).join('')}</div>`);
-    return h.pageHead(d.title, d.sub, readBtn(d.say) + nav) + cal +
-      `<div class="br-grid"><div class="stack">${mail}${world}${went}</div><div class="stack">${well}${markets}</div></div>`;
+    return h.pageHead(d.title, d.sub, readBtn(d.say) + nav) + cal + mail + well + went + markets + world;
   }
 
 
@@ -442,7 +436,7 @@
     const mailRows = (n.mail || []).map(x => {
       const m = MAIL.find(r => r.id === x.id) || x, sent = st.sent[x.id] || m.status === 'sent';
       const draft = x.draft && !sent ? `<div class="br-draft"><div class="br-draft-who">Draft by Helios, in your voice</div><p>${esc(x.draft)}</p>
-        <div class="acts">${isToday ? h.button('Send reply', { variant: 'primary', size: 'sm', icon: 'send', attrs: `data-act="send-live" data-id="${esc(x.id)}"` }) : ''}</div></div>` : '';
+        <div class="acts">${isToday ? h.button('Send reply', { size: 'sm', icon: 'send', attrs: `data-act="send-live" data-id="${esc(x.id)}"` }) : ''}</div></div>` : '';
       return `<div class="item br-mail${sent ? ' sent' : ''}" tabindex="0"${ai(`Email from ${x.from}: ${x.subj}`, 'email')}>
         <div class="br-mail-top"><span class="br-from">${esc(x.from)}</span>${x.due ? `<time class="num">Due ${esc(x.due)}</time>` : ''}</div>
         <div class="act"><span class="t">${esc(x.subj)}</span>${sent ? h.pill('Sent', 'done') : ''}</div>${draft}</div>`;
@@ -463,7 +457,7 @@
     }).join('')}</div>` : h.empty('Nobody to reach out to today.'));
     const prose = h.panel("Herald's briefing", 'Written by Local general', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
     return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '', H.live && n.path) + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: `data-act="ask" data-q="What should I focus on today?" data-ref="${esc(n.path || '')}"` })) +
-      cal + `<div class="br-grid"><div class="stack">${prose}${mail}${world}</div><div class="stack">${people}${markets}</div></div>`;
+      cal + prose + mail + people + markets + world;
   }
   function liveToday() {
     const list = notes('Daily');

@@ -32,7 +32,7 @@ export function chatRecord(n: Note): object {
     } : {};
     messages.push({ ...meta, role: m[1] === 'Daniel' ? 'user' : 'assistant', text: m[3].trimEnd().replace(/^(\\*)\\#/gm, '$1#'), at });
   }
-  return { ...generic(n), title: n.fm.title, sub: `${n.fm.created?.slice(0, 10)} · ${target}`, messages };
+  return { ...generic(n), title: n.fm.title, sub: `${n.fm.created ? localDay(new Date(n.fm.created)) : ''} · ${target}`, messages };
 }
 
 export interface ConnectorEntry {

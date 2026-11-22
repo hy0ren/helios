@@ -17,7 +17,7 @@ async function setup() {
   const log = new EventLog(vault);
   return { dir, vault, log, agents: createAgents({ vault, log }) };
 }
-const today = async (log: EventLog) => log.day(new Date().toLocaleDateString('en-CA'));
+const today = async (log: EventLog) => log.all(); // every day's file, so a midnight crossing can't hide an event
 
 test('seeding twice creates the 13 canon agents and Hermes once', async () => {
   const { vault, agents } = await setup();

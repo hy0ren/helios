@@ -1,7 +1,11 @@
-.us-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;align-items:start}
-.us-win{display:grid;gap:6px;margin-bottom:14px}
-.us-wh{display:flex;justify-content:space-between;gap:12px}
-.us-reset,.us-note,.us-foot{color:var(--ink-2);font-size:13px;margin:0}
-.us-foot{margin-top:14px}
-.us-sub{font-size:13px;font-weight:600;margin:6px 0 8px}
-.us-bank{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+/* Usage: one column of groups (shared .lgroup and .lrow). Each limit is a row with a slim meter in its trail. */
+.sec-command.view-usage .lgroup-head .actions .us-plan{color:var(--ink-2);font-size:var(--t-sm)}
+.sec-command.view-usage .us-pct{color:var(--ink-2);font-size:var(--t-sm);white-space:nowrap}
+.sec-command.view-usage .us-pct.hot{color:var(--stop)}
+.sec-command.view-usage .us-meter{position:relative;display:block;width:96px;height:4px;border-radius:var(--r-sharp);background:var(--line)}
+.sec-command.view-usage .us-meter>i{position:absolute;inset:0 auto 0 0;border-radius:var(--r-sharp);background:var(--arc)}
+.sec-command.view-usage .lgroup .lrow-trail{gap:12px}
+.sec-command.view-usage .us-foot{color:var(--ink-3);font-size:var(--t-sm);line-height:1.45;margin:18px 2px 0}
+@container main (max-width:560px){
+  .sec-command.view-usage .us-meter{width:100%}
+}

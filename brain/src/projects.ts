@@ -44,8 +44,9 @@ export async function projectRecords(vault: Vault): Promise<object[]> {
     const f = note.fm as unknown as ProjectFm & { id: string; created: string; updated: string };
     const dir = await vault.resolve(`${ROOT}/${folder}`), entries = await readdir(dir, { withFileTypes: true });
     const notes: string[][] = [], files: string[][] = [];
-    for (const e of entries.filter(e => e.isFile() && !e.name.startsWith('.') && e.name !== 'Project.md').sort((a, b) => a.name.localeCompare(b.name))) {
-      const st = await stat(`${dir}/${e.name}`);
+    for (const e of entries.filter(e => e.isFile() && !e.name.startsWith('.') && !e.name.includes('.tmp-') && e.name !== 'Project.md').sort((a, b) => a.name.localeCompare(b.name))) {
+      const st = await stat(`${dir}/${e.name}`).catch(() => null); // gone since readdir (a vault write's tmp file)
+      if (!st) continue;
       if (e.name.endsWith('.md')) { const n = await vault.read(`${ROOT}/${folder}/${e.name}`).catch(() => null); notes.push([basename(e.name, '.md'), edited(st.mtime), (n?.body.trim().split('\n')[0] ?? '').slice(0, 200)]); }
       else files.push([e.name, size(st.size), edited(st.mtime), 'note']);
     }

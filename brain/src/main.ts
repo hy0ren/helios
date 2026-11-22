@@ -28,6 +28,7 @@ import { ModelManager } from './models.ts';
 import { Caps } from './caps.ts';
 import { createGround } from './ground.ts';
 import { createChatService } from './chat.ts';
+import { createCapabilities } from './capabilities.ts';
 import { watchVault } from './watch.ts';
 import { createHarness } from './harness/session.ts';
 import { createTools } from './harness/tools/index.ts';
@@ -84,6 +85,7 @@ import { createEtsy } from './connectors/etsy.ts';
 import { createYoutube } from './connectors/youtube.ts';
 import { createGithub } from './connectors/github.ts';
 import { createGithubPullReview } from './harness/pull-review.ts';
+import { createGithubPullPack } from './harness/pull-fetch.ts';
 import { importLinkedIn } from './connectors/linkedin.ts';
 import { localDay } from './dates.ts';
 
@@ -124,7 +126,8 @@ const repoEnv = fileURLToPath(new URL('../../.env', import.meta.url));
 const secrets = createSecrets({ file: relative(homedir(), repoEnv).startsWith('..') ? join(homedir(), '.env') : repoEnv });
 const connectorsEnabled = process.env.HELIOS_CONNECTORS_DISABLED !== '1';
 const free = createFree({ secrets });
-const chat = createChatService({ vault, index, models, caps, free, dataDir: config.dataDir, ground: createGround(knowledge) });
+const capabilities = createCapabilities();
+const chat = createChatService({ vault, index, models, caps, capabilities, free, dataDir: config.dataDir, ground: createGround(knowledge) });
 // Brain data (sessions, passkeys, socket) is never inside a harness tool's reach.
 const protectedPaths = [config.dataDir];
 // "Helios, brief me": today's Herald briefing, read by the local TTS.
@@ -144,7 +147,7 @@ const runTool = createDispatcher({ tools, permissions, protectedPaths });
 // A Hermes window's turn gets a window token for the window tools (dispatcher spec), checked by the agent routes.
 const windows = createWindowTokens();
 const external = createExternalBackend({ grants, dir: turnDir(process.env.HELIOS_JOBS_DIR ?? '/Users/Shared/Helios/Jobs'), windows, url: `http://127.0.0.1:${config.port}` });
-const backendFactory = createBackendFactory({ models, caps, tools, internet: realProbe, free, context: createContext({ vault }), teams, skills, external });
+const backendFactory = createBackendFactory({ models, caps, tools, internet: realProbe, free, capabilities, context: createContext({ vault }), teams, skills, external });
 await teams.seed();
 // Team proposals: the task's folder decides its sensitivity; past team runs come from the event log.
 // A folder inside the vault has its vault level; any other folder is cloud.
@@ -156,7 +159,8 @@ const propose = async (task: string, cwd: string) => {
   return proposeTeam(task, { cwd, sensitivity, internet: await realProbe().catch(() => false), caps: { capped: t => caps.capped(t as never) } }, usable, runs);
 };
 const harness = await createHarness({ vault, index, log, dataDir: config.dataDir, runTool, backendFactory, teams, propose, grants, subs: task.subs,
-  githubPull: connectorsEnabled ? createGithubPullReview({ token: () => secrets.get('github') }) : undefined,
+  githubPull: connectorsEnabled ? createGithubPullReview({ token: () => secrets.get('github'), reviewToken: () => secrets.get('github-review') }) : undefined,
+  githubPullPack: connectorsEnabled ? createGithubPullPack(() => secrets.get('github')) : undefined,
   rememberPermission: (call, c) => permissions.remember({ name: call.name, input: call.input }, { cwd: c.cwd, dirs: c.dirs, mode: c.mode }),
   canonicalizeDirs: async (cwd, dirs) => (await roots({ cwd, dirs, protectedPaths })).filter(d => d !== cwd) });
 const scheduler = new Scheduler(log);
@@ -324,7 +328,7 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, chat, speech, voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, windows, approvals, push, hub,
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, capabilities, chat, speech, voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, windows, approvals, push, hub,
   restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }

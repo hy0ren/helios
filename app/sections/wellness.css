@@ -6,7 +6,7 @@
 
 /* ---------- layout: a 12-column deck so displays get real hierarchy ---------- */
 .wl-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--gap)}
-.c-12{grid-column:span 12}.c-8{grid-column:span 8}.c-7{grid-column:span 7}.c-5{grid-column:span 5}.c-4{grid-column:span 4}
+.c-12{grid-column:span 12}.c-8{grid-column:span 8}.c-7{grid-column:span 7}.c-6{grid-column:span 6}.c-5{grid-column:span 5}.c-4{grid-column:span 4}
 .mfd-head h3 a{color:inherit}
 .mfd-foot a{font-weight:500}
 .mfd-foot .token{white-space:nowrap}
@@ -60,7 +60,6 @@
 .sw.line.ref{border-top-width:1px}
 .sw.cal{background:var(--raised);border:1px solid var(--line-2)}
 .wl-viz-table{max-height:300px;overflow:auto}
-.wl-trend{flex:none}
 
 /* hover / focus readout for every chart mark */
 .wl-tip{position:absolute;z-index:30;display:grid;gap:1px;padding:6px 10px;transform:translate(-50%,calc(-100% - 8px));
@@ -69,13 +68,11 @@
 .wl-tip span{font-size:var(--t-xs);color:var(--ink-2)}
 
 /* meters (6px track from the shell's .prog) */
-.wl-meter.need>i{background:var(--ember)}
 .wl-mrow,.wl-supp{padding:9px 0;border-top:1px solid var(--line)}
 .wl-mrow:first-child,.mfd-head+.wl-mrow{border-top:0;padding-top:2px}
 .wl-mtop{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:7px;font-size:var(--t-sm);color:var(--ink-2)}
 .wl-mtop>span:first-child{color:var(--ink);font-size:var(--t-md)}
 .wl-mtop b{font-weight:600;font-size:var(--t-lg);color:var(--ink)}
-.wl-supp .strip{margin:2px 0 6px}
 .wl-supp .s{font-size:var(--t-sm);color:var(--ink-2)}
 
 /* checklists with a second line and group sub-heads; done rows dim, never strike through */
@@ -130,7 +127,7 @@
 
 
 /* ---------- overview: sleep, training, intake ---------- */
-.wl-sleep{display:grid;grid-template-columns:auto minmax(170px,.9fr) minmax(0,1.1fr);gap:22px;align-items:end}
+.wl-sleep{display:grid;grid-template-columns:auto minmax(0,1fr);gap:24px;align-items:center}
 .wl-hero{align-self:start;border-radius:var(--r-ctl);padding:4px 6px;margin:-4px -6px}
 .wl-hl{font-size:var(--t-sm);color:var(--ink-2);margin-bottom:4px}
 .wl-big{font-size:var(--t-figure-lg);font-weight:500;line-height:1;color:var(--ink);letter-spacing:-.01em;white-space:nowrap}
@@ -142,16 +139,11 @@
 .wl-ro>span{font-size:var(--t-sm);color:var(--ink-2)}
 .wl-ro>b{font:500 var(--t-lg)/1.15 var(--num);color:var(--ink);grid-row:2;white-space:nowrap}
 .wl-ro>b small{font-size:var(--t-xs);color:var(--ink-2);font-weight:400}
-.wl-ro>svg{grid-row:1/span 2;grid-column:2}
 .wl-ro>em{grid-row:1/span 2;grid-column:2;font-style:normal;font-size:var(--t-xs);line-height:1.4;color:var(--ink-2);text-align:right;white-space:nowrap}
-.wl-sleepmini .wl-fig{grid-template-columns:minmax(0,1fr)}
-.wl-sleepmini .wl-plot{grid-column:1}.wl-sleepmini .wl-xax{grid-column:1}
 .wl-wk{border-radius:var(--r-ctl);margin-bottom:8px}
 .wl-wkro{display:flex;align-items:baseline;gap:6px;margin-bottom:8px}
 .wl-wkro b{font:600 var(--t-xl)/1 var(--num);color:var(--arc-hi)}
 .wl-wkro span{font-size:var(--t-sm);color:var(--ink-2)}
-.wl-dticks{position:absolute;inset:-3px 0;pointer-events:none}
-.wl-dticks b{position:absolute;top:0;bottom:0;width:1px;margin-left:-.5px;background:var(--tick-hi)}
 .wl-wkmeta{margin-top:7px;font-size:var(--t-xs);color:var(--ink-2)}
 .wl-done i.w{background:var(--tick-hi);border-color:var(--tick-hi)}
 .wl-care .row-lead{width:12px}
@@ -164,11 +156,10 @@
 .wl-sstats .wl-ro{padding:9px 0}
 .wl-sstats .wl-ro>em{grid-row:3;grid-column:1;text-align:left;color:var(--ink-3);margin-top:1px}
 .wl-sleepchart{padding-top:4px}
-.wl-hk{grid-template-columns:minmax(0,1fr) 88px;row-gap:2px;padding:9px 0}
+.wl-hk{grid-template-columns:minmax(0,1fr) auto;row-gap:2px;padding:9px 0}
 .wl-hk .n{grid-row:1/span 2}
 .wl-hk .n b small{font:400 var(--t-xs)/1 var(--ui);color:var(--ink-2);margin-left:1px}
-.wl-hk .spark{width:88px;grid-column:2;grid-row:1}
-.wl-hk .delta{grid-column:2;grid-row:2;font-size:var(--t-xs);text-align:right}
+.wl-hk .delta{grid-column:2;grid-row:1/span 2;align-self:center;font-size:var(--t-sm);text-align:right}
 .wl-msplit{margin-top:6px;padding-top:2px;border-top:1px solid var(--line)}
 .wl-msplit .wl-mrow:first-child{border-top:0;padding-top:9px}
 .wl-appts .ev{grid-template-columns:52px minmax(0,1fr)}
@@ -196,18 +187,15 @@
 .wl-st b{font:600 var(--t-md)/1 var(--num);color:var(--ink);min-width:40px;text-align:right}
 .wl-st b small{font-size:var(--t-xs);color:var(--ink-2);font-weight:400}
 .wl-st .pill{min-width:64px}
-.wl-trow{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:6px 14px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+.wl-trow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
 .wl-trow:first-child{border-top:0;padding-top:2px}
 /* value sits under the name so the leg, its note and the value never wrap */
 .wl-tn{grid-column:1;grid-row:1;min-width:0}
 .wl-tn b{display:block;font-weight:500;color:var(--ink)}
 .wl-tn span{display:block;font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wl-tv{grid-column:1;grid-row:2;font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap}
-.wl-tv b{display:inline;font-size:var(--t-md);font-weight:500;color:var(--ink);margin-right:8px}
-.wl-tc{grid-column:2;grid-row:1/span 2}
-.wl-tc .wl-b{left:16%;right:16%}
-.wl-tcap{display:none;margin-top:5px;font-size:var(--t-xs);color:var(--ink-3);text-align:center}
-.wl-trow:last-child .wl-tcap{display:block}
+.wl-tv{grid-column:2;grid-row:1;text-align:right;font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap}
+.wl-tv b{display:block;font-size:var(--t-md);font-weight:500;color:var(--ink)}
+.wl-tv span{display:block;font-size:var(--t-xs);color:var(--ink-3)}
 .wl-macros{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:24px;align-items:start}
 .wl-meals .ev{grid-template-columns:48px minmax(0,1fr);padding:6px 0}
 .wl-meals .ev time{font-size:var(--t-md);padding-top:1px}
@@ -234,9 +222,7 @@
 .wl-shelf .wl-pw{display:block;font-size:var(--t-sm);color:var(--ink-3);font-family:var(--ui)}
 .wl-shelf td.r .wl-pw{font-family:var(--num)}
 .wl-shelf .wl-when{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
-.wl-shelf .wl-left{width:200px}
-.wl-shelf .wl-left .wl-meter{display:inline-block;vertical-align:middle;width:120px;margin-right:10px}
-.wl-shelf .wl-left .num{font-size:var(--t-sm);color:var(--ink-2)}
+.wl-shelf .wl-left{width:72px}
 .wl-shelf .wl-ra{width:96px}
 .wl-shelf .wl-ra .btn{min-width:78px}
 
@@ -254,9 +240,6 @@
 .wl-srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start}
 .wl-sr{display:grid;justify-items:end;gap:5px;padding-top:2px}
 .wl-lvl{display:inline-flex;align-items:center;gap:3px;font-size:var(--t-xs);color:var(--ink-2)}
-.wl-lvl i{width:10px;height:6px;border-radius:2px;background:var(--line-2)}
-.wl-lvl i.on{background:var(--ink-2)}
-.wl-lvl span{margin-left:5px;min-width:40px}
 .wl-sdate{font-size:var(--t-xs);color:var(--ink-3)}
 .wl-addnote{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:12px;border-top:1px solid var(--line)}
 .wl-addnote .input{flex:1}
@@ -272,34 +255,16 @@
 
 /* ---------- narrower canvases ---------- */
 @container main (max-width:900px){
-  .wl-sleep{gap:16px;grid-template-columns:auto minmax(150px,1fr) minmax(0,1fr)}
   .wl-next{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 20px}
 }
 @container main (max-width:800px){
-  .wl-sleep{grid-template-columns:auto minmax(0,1fr)}
-  .wl-sleepmini{grid-column:1/-1}
   /* diet and triathlon each take the full width, so the pair never leaves a half-empty display */
   .wl-macp,.wl-trip{grid-column:span 12}
-  .wl-tri{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 20px}
-  .wl-trow{grid-template-columns:minmax(0,1fr);align-items:start;align-content:start;border-top:0;padding:2px 0 0}
-  .wl-tv b{display:block;margin:0 0 2px}
-  .wl-tc{grid-column:1;grid-row:3;margin-top:8px}
-  .wl-trow+.wl-trow{border-left:1px solid var(--line);padding-left:20px}
-  .wl-shelf .wl-left{width:140px}
-  .wl-shelf .wl-left .wl-meter{width:72px}
   .wl-medp>.mfd-head .ro{display:none}
-  .wl-hk{grid-template-columns:minmax(0,1fr) 64px}
-  .wl-hk .spark{width:64px}  /* the x-axis and the Mood display beside it carry the dates */
 }
 @container main (max-width:620px){
-  .c-8,.c-7,.c-5,.c-4{grid-column:span 12}
+  .c-8,.c-7,.c-6,.c-5,.c-4{grid-column:span 12}
   .wl-sleepwide,.wl-journal,.wl-macros{grid-template-columns:minmax(0,1fr)}
-  .wl-tri{display:block}
-  .wl-trow,.wl-trow+.wl-trow{border-left:0;padding:14px 0 0;margin-top:12px;border-top:1px solid var(--line)}
-  .wl-trow:first-child{border-top:0;margin-top:0;padding-top:2px}
-  .wl-trow{grid-template-columns:minmax(0,1fr) 112px;align-items:center}
-  .wl-tv b{display:inline;margin:0 8px 0 0}
-  .wl-tc{grid-column:2;grid-row:1/span 2;margin-top:0}
   .wl-sstats{padding-right:0;border-right:0;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px}
   .wl-entries{padding-left:0;border-left:0}
   .wl-count{border-left:0;padding-left:0}

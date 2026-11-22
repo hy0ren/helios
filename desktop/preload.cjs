@@ -9,7 +9,21 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld('heliosDesktop', Object
   capture: () => ipcRenderer.invoke('helios:capture'),
   transcribe: audio => ipcRenderer.invoke('helios:dictation', audio),
   approve: (id, decision, options = {}) => ipcRenderer.invoke('helios:approve', { id, decision, ...options }),
+  submitReview: (id, review) => ipcRenderer.invoke('helios:submit-review', id, review),
+  requestReviewers: (id, request) => ipcRenderer.invoke('helios:submit-reviewers', id, request),
+  replyToReview: (id, request) => ipcRenderer.invoke('helios:submit-reply', id, request),
   pair: () => ipcRenderer.invoke('helios:pair'),
+  projectPreview: (id, address) => ipcRenderer.invoke('helios:preview-show', id, address),
+  previewLayout: (handle, bounds) => ipcRenderer.send('helios:preview-layout', handle, bounds),
+  previewLoad: (handle, address) => ipcRenderer.invoke('helios:preview-load', handle, address),
+  previewAddress: handle => ipcRenderer.invoke('helios:preview-address', handle),
+  previewPick: handle => ipcRenderer.invoke('helios:preview-pick',handle),
+  previewCancelPick: handle => ipcRenderer.invoke('helios:preview-cancel-pick',handle),
+  onPreviewState: callback => {
+    const fn = (_event, handle, state) => callback(handle,state);
+    ipcRenderer.on('helios:preview-state', fn);
+    return () => ipcRenderer.removeListener('helios:preview-state', fn);
+  },
   ...(process.platform === 'darwin' ? {
     openProject: (id, target) => ipcRenderer.invoke('helios:open-project', id, target),
     projectTerminal: (id, bounds) => ipcRenderer.invoke('helios:terminal-show', id, bounds),

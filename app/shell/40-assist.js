@@ -401,7 +401,7 @@
       `<div class="mc-ctx"><span>Context</span><b title="${esc(about)}">${esc(about)}</b></div>` +
       '<div class="mc-body" aria-live="polite"></div>' +
       `<form class="composer compact"><textarea rows="1" placeholder="Ask a follow-up" aria-label="Message Helios about ${esc(it.label)}"></textarea>` +
-      H.modelChip('data-mc="model"', H.prefs.model(), H.prefs.effort()) +
+      H.effortChip('data-mc="model"', H.prefs.model(), H.prefs.effort()) +
       `<button type="button" class="round-btn mic" aria-pressed="false" aria-label="Dictate" data-tip="Dictate">${ic('mic')}</button>` +
       `<button type="submit" class="round-btn send" aria-label="Send">${ic('arrow-up')}</button></form>`;
   }

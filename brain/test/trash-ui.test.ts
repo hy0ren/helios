@@ -7,7 +7,9 @@ import { runInNewContext } from 'node:vm';
 const source = await readFile(new URL('../../app/sections/trash.js', import.meta.url), 'utf8');
 const chats = await readFile(new URL('../../app/shell/18-chats.js', import.meta.url), 'utf8');
 const escape = (s: unknown) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-const h = { esc: escape, button: (label: string, o: any) => `<button ${o.attrs}>${label}</button>`, pageHead: () => '', panel: (_t: string, _s: string, body: string) => body, empty: (s: string) => s };
+const h = { esc: escape, button: (label: string, o: any) => `<button ${o.attrs}>${label}</button>`, pageHead: () => '', panel: (_t: string, _s: string, body: string) => body, empty: (s: string) => s,
+  group: (_t: string, rows: string) => `<section class="lgroup"><div class="lgroup-body">${rows}</div></section>`,
+  lrow: (title: string, desc: string, trail: string, o: any = {}) => `<div class="lrow ${o.cls || ''}">${o.lead ? `<span class="lrow-lead">${o.lead}</span>` : ''}<span class="lrow-title">${title}</span><span class="lrow-desc">${desc}</span><span class="lrow-trail">${trail || ''}</span></div>` };
 const entry = (id: string) => ({ id, name: `Chat ${id}`, from: `Chats/${id}.md`, kind: 'Item', at: null });
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 async function until(check: () => boolean) { for (let i = 0; i < 100; i++) { if (check()) return; await tick(); } assert.fail('UI did not settle'); }

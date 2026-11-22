@@ -146,44 +146,21 @@
   .sec-command .ov-mic[aria-pressed="true"]::after{animation:none;opacity:.6}
 }
 
-/* ================= Jobs ================= */
-.sec-command .jb-top{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:var(--gap);align-items:stretch;margin-bottom:var(--gap)}
-.sec-command .jb-top>.mfd{display:flex;flex-direction:column}
-.sec-command .jb-run{padding:12px 0 14px}
-.sec-command .jb-run:first-of-type{padding-top:2px}
-.sec-command .jb-run-h{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
-.sec-command .jb-run .pl{margin-top:12px}
-/* step names sit under their segment of the bar */
-.sec-command .jb-steps{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));margin-top:2px}
-.sec-command .jb-steps span{text-align:center;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sec-command .jb-steps .done{color:var(--ink-2)}
-.sec-command .jb-steps .now{color:var(--arc-hi);font-weight:500}
-.sec-command .jb-now{margin:10px 0 0;font-size:var(--t-sm);color:var(--ink-2);line-height:1.4}
-.sec-command .jb-top .mfd-foot a{color:var(--arc-hi);text-decoration:none;white-space:nowrap}
-.sec-command .jb-top .mfd-foot a:hover{text-decoration:underline}
-.sec-command .jb-top .attn .item{padding:12px 0}
-.sec-command .jb-top .attn .item:first-of-type{padding-top:2px}
-
-.sec-command .jb-filters{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin:2px 0 12px}
-.sec-command .jb-scroll{overflow-x:auto;margin:0 -2px;padding:0 2px}
-.sec-command .jb-table{min-width:640px}
-.sec-command .jb-table td{height:54px;padding-top:6px;padding-bottom:6px;vertical-align:middle}
-.sec-command .jb-table tbody tr{cursor:default}
-.sec-command .jb-state{width:112px}
-/* the job column takes the flexible width; the rest stay on one line */
-.sec-command .jb-table th:nth-child(2){width:32%}
-.sec-command .jb-title{font-weight:500;line-height:1.3;min-width:14ch}
-.sec-command .jb-sub{font-size:var(--t-sm);color:var(--ink-2);margin-top:2px;white-space:nowrap}
-.sec-command .jb-tool{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
-.sec-command .jb-plain{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
-.sec-command .jb-plain.faint{color:var(--ink-3)}
-.sec-command .jb-when{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
-.sec-command .jb-mini{display:flex;align-items:center;gap:10px}
-.sec-command .jb-mbar{position:relative;width:96px;height:4px;border-radius:2px;background:var(--line)}
-.sec-command .jb-mbar i{position:absolute;inset:0 auto 0 0;border-radius:2px;background:var(--arc)}
-.sec-command .jb-mpct{font:600 var(--t-md)/1 var(--num);color:var(--arc-hi)}
-@container main (max-width:760px){
-  .sec-command .jb-top{grid-template-columns:minmax(0,1fr)}
+/* ================= Jobs: needs you, running, scheduled, finished. One column of groups ================= */
+.sec-command .jb-filters{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 2px 2px}
+.sec-command .jb-filters select.input{width:auto;min-width:200px;height:36px}
+.sec-command .jb-filters .seg{max-width:100%;overflow-x:auto;scrollbar-width:none}
+.sec-command .jb-meter{display:flex;align-items:center;gap:10px}
+.sec-command .jb-mbar{position:relative;width:128px;height:4px;border-radius:var(--r-sharp);background:var(--line-2)}
+.sec-command .jb-mbar i{position:absolute;inset:0 auto 0 0;border-radius:var(--r-sharp);background:var(--arc)}
+.sec-command .jb-mpct{font:500 var(--t-md)/1 var(--num);color:var(--arc-hi)}
+.sec-command .jb-why{display:block;margin-top:2px;color:var(--ink-2)}
+.sec-command .jb-stop{margin-right:8px;font-weight:500;color:var(--stop);white-space:nowrap}
+.sec-command .jb-remember{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
+.sec-command .jb-ask .lrow-trail,.sec-command .jb-need .lrow-trail{flex-wrap:wrap;justify-content:flex-end}
+.sec-command .jb-row .lrow-trail .num{white-space:nowrap}
+@container main (max-width:560px){
+  .sec-command .jb-mbar{width:88px}
 }
 
 /* code blocks in chat transcripts */
@@ -198,140 +175,66 @@
 .sec-command .cx-code .del .tx{text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--stop) 45%,transparent)}
 .sec-command .cx-code .del .gut{color:var(--stop)}
 
-/* ================= Studio health ================= */
-.sec-command .sh-top{display:grid;grid-template-columns:minmax(200px,236px) minmax(0,1fr);gap:var(--gap);margin-bottom:var(--gap)}
-.sec-command .sh-minis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap)}
-.sec-command .sh-health{align-items:center}
-.sec-command .sh-health>.mfd-head{align-self:stretch}
-/* health ring: tick dial, a sharp-ended arc at the score */
-.sec-command .sh-ring{position:relative;width:132px;margin:6px auto 0}
-.sec-command .sh-ring svg{display:block;width:100%;height:auto}
-.sec-command .sh-ring .tk line{stroke:var(--tick);stroke-width:1}
-.sec-command .sh-ring .tr{fill:none;stroke:var(--line-2);stroke-width:4}
-.sec-command .sh-ring .fl{fill:none;stroke:var(--go);stroke-width:4;stroke-linecap:butt}
-.sec-command .sh-rv{position:absolute;inset:0;display:grid;place-content:center;justify-items:center}
-.sec-command .sh-rv b{font:500 28px/1 var(--num);color:var(--ink)}
-.sec-command .sh-rv span{font-size:var(--t-xs);color:var(--ink-2);margin-top:2px}
-.sec-command .sh-facts{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;align-self:stretch;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid var(--line)}
-.sec-command .sh-facts span{display:block;font-size:var(--t-xs);color:var(--ink-3)}
-.sec-command .sh-facts b{font:500 var(--t-md)/1.2 var(--num);color:var(--ink);white-space:nowrap}
-/* live minis: value, one line of context, a streaming waveform on a baseline */
-.sec-command .sh-v{display:flex;align-items:baseline;gap:8px;min-width:0}
-.sec-command .sh-v b{font:500 var(--t-xl)/1 var(--num);color:var(--arc-hi);white-space:nowrap}
-.sec-command .sh-v b small{font-size:var(--t-sm);color:var(--ink-2);font-weight:400}
-.sec-command .sh-v span{font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sec-command .sh-wave{display:block;width:100%;height:40px;margin-top:8px;border-radius:var(--r-sharp);background:var(--bezel)}
-.sec-command .sh-wave line{stroke:var(--line-2);stroke-width:1;vector-effect:non-scaling-stroke}
-.sec-command .sh-wave polyline{fill:none;stroke:var(--arc);stroke-width:1.4;stroke-linejoin:round;vector-effect:non-scaling-stroke}
-/* processes and services */
-.sec-command .sh-bot{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,300px);gap:var(--gap);align-items:start}
+/* ================= Studio health: one measurement at the top, then plain groups ================= */
+.sec-command .sh-sum{margin:0 2px 22px}
+.sec-command .sh-state{display:flex;align-items:center;gap:8px;font:600 var(--t-md)/1.3 var(--ui);color:var(--ink)}
+.sec-command .sh-state::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--ink-3)}
+.sec-command .sh-sum[data-s="ok"] .sh-state::before{background:var(--go)}
+.sec-command .sh-sum[data-s="run"] .sh-state::before{background:var(--arc)}
+.sec-command .sh-sum[data-s="you"] .sh-state::before{background:var(--ember)}
+.sec-command .sh-sum[data-s="warn"] .sh-state::before{background:var(--stop)}
+.sec-command .sh-read{margin:6px 0 0;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-command .sh-read b{font:500 var(--t-xl)/1 var(--num);color:var(--ink)}
+.sec-command .sh-read b small{font-size:var(--t-sm);font-weight:400;color:var(--ink-2)}
+.sec-command .sh-meter{position:relative;height:4px;max-width:360px;margin-top:10px;border-radius:var(--r-sharp);background:var(--line-2)}
+.sec-command .sh-meter i{position:absolute;inset:0 auto 0 0;border-radius:var(--r-sharp);background:var(--arc)}
+.sec-command .sh-val{font:500 var(--t-md)/1.2 var(--num);color:var(--ink);white-space:nowrap}
+.sec-command .sh-val small{font-size:var(--t-sm);font-weight:400;color:var(--ink-2)}
+.sec-command .sh-stop{font-weight:500;color:var(--stop);white-space:nowrap}
 .sec-command .sh-scroll{overflow-x:auto}
-.sec-command .sh-table{min-width:420px}
+.sec-command .sh-table{margin:0;min-width:440px}
+.sec-command .sh-table th,.sec-command .sh-table td{padding-left:14px;padding-right:14px}
+.sec-command .sh-table td.r{white-space:nowrap}
 .sec-command .sh-pn{font-weight:500;white-space:nowrap}
 .sec-command .sh-k{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
-.sec-command .sh-table td.r{white-space:nowrap}
-.sec-command .sh-mem{display:inline-block;position:relative;width:48px;height:3px;margin-right:8px;vertical-align:middle;background:var(--line-2)}
-.sec-command .sh-mem i{position:absolute;inset:0 auto 0 0;background:var(--arc)}
-@container main (max-width:760px){
-  .sec-command .sh-top{grid-template-columns:minmax(180px,200px) minmax(0,1fr)}
-  .sec-command .sh-bot{grid-template-columns:minmax(0,1fr)}
-}
-@container main (max-width:560px){
-  .sec-command .sh-top,.sec-command .sh-minis{grid-template-columns:minmax(0,1fr)}
-}
 
-/* ================= Local models ================= */
-/* memory bar: a calibrated 0 to 256 GB scale, one segment per loaded model, a needle at the total, a redline from 90% */
-.sec-command .mm-bar{position:relative;padding-top:26px;margin:4px 0 2px}
-.sec-command .mm-track{position:relative;display:flex;gap:2px;height:18px;border-radius:4px;background:var(--bezel);box-shadow:inset 0 0 0 1px var(--line)}
-.sec-command .mm-seg{display:block;height:100%;min-width:3px;border-radius:3px;cursor:default}
-.sec-command .mm-seg:focus-visible{outline-offset:2px}
-.sec-command{--arc-2:#2D7FC2;--arc-3:#5D84A6;--arc-4:#46627A}
-:root[data-theme="luna"] .sec-command{--arc-2:#6E9CC4;--arc-3:#5F7C96;--arc-4:#45596B}
-:root[data-theme="apollo"] .sec-command{--arc-2:#4C8FE0;--arc-3:#7A9CC0;--arc-4:#9DB3C9}
-.sec-command .t-a{background:var(--arc)}
-.sec-command .t-b{background:var(--arc-2)}
-.sec-command .t-c{background:var(--arc-hi)}
-.sec-command .t-d{background:var(--arc-3)}
-.sec-command .t-e{background:var(--arc-4)}
-.sec-command .mm-red{position:absolute;right:0;top:47px;height:2px;border-radius:1px;background:var(--stop);width:10%}
-.sec-command .mm-needle{position:absolute;top:18px;height:30px;width:0;border-left:1.5px solid var(--ink)}
-.sec-command .mm-needle b{position:absolute;bottom:100%;left:0;transform:translateX(-50%);margin-bottom:4px;font:600 var(--t-sm)/1 var(--num);color:var(--ink);white-space:nowrap}
-.sec-command .mm-scale{position:relative;height:24px;margin-top:6px}
-.sec-command .mm-tick{position:absolute;top:0;width:1px;height:5px;background:var(--tick)}
-.sec-command .mm-tick.major{height:9px;background:var(--tick-hi)}
-.sec-command .mm-tick b{position:absolute;top:11px;left:0;transform:translateX(-50%);font:500 var(--t-xs)/1 var(--num);color:var(--ink-3)}
-.sec-command .mm-tick:last-child b{transform:translateX(-100%)}
-.sec-command .mm-tick:first-child b{transform:none}
-.sec-command .mm-legend{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:10px;font-size:var(--t-sm);color:var(--ink-2)}
-.sec-command .mm-legend span{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
-.sec-command .mm-legend i{width:10px;height:10px;border-radius:2px}
-.sec-command .mm-legend .free i{background:var(--bezel);box-shadow:inset 0 0 0 1px var(--line-2)}
-.sec-command .mm-legend b{font:500 var(--t-sm)/1 var(--num);color:var(--ink)}
+/* ================= Local models: one group, Load and Unload at the right ================= */
+.sec-command .mdl-state{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
+.sec-command .mdl-stop{font-size:var(--t-sm);color:var(--stop);white-space:nowrap}
+.sec-command .mdl-fit{font:500 var(--t-sm)/1 var(--num);color:var(--ink-2);white-space:nowrap}
+.sec-command .mdl-fit.no{color:var(--stop)}
+.sec-command .mdl-alert{margin:0 2px 10px;font-size:var(--t-sm);color:var(--stop)}
+.sec-command .mdl-alert:empty{display:none}
 
-.sec-command .mm-defs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
-.sec-command .mm-sub b{font-weight:500;color:var(--ink)}
-.sec-command .mm-scroll{overflow-x:auto}
-.sec-command .mm-table{min-width:560px}
-.sec-command .mm-table td{height:56px}
-.sec-command .mm-name{font-weight:500;line-height:1.3;white-space:nowrap}
-.sec-command .mm-sub{font-size:var(--t-sm);color:var(--ink-2);margin-top:2px;white-space:nowrap}
-.sec-command .mm-q{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
-.sec-command .mm-speed{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
-.sec-command .mm-def{display:grid;gap:6px;align-content:start;min-width:0}
-.sec-command .mm-def>label{font-size:var(--t-sm);color:var(--ink-2)}
-.sec-command .mm-def select.input{appearance:none;-webkit-appearance:none;padding-right:32px;cursor:pointer;
-  background:var(--display) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='16' height='16' fill='none' stroke='%2393A1AE' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center}
-/* one installed option: same field, no chevron, full-contrast text so it reads as set, not broken */
-.sec-command .mm-def select.input:disabled{opacity:1;cursor:default;color:var(--ink);background-image:none;background-color:var(--bezel)}
-.sec-command .mm-fit{font:500 var(--t-sm)/1 var(--num);color:var(--ink-2);white-space:nowrap}
-.sec-command .mm-fit.no{color:var(--stop)}
-@container main (max-width:760px){
-  .sec-command .mm-defs{grid-template-columns:repeat(2,minmax(0,1fr))}
-}
-
-/* ================= Offline knowledge ================= */
-.sec-command .kn-searchbox{margin-bottom:var(--gap);padding:16px}
+/* ================= Offline knowledge: search, then libraries as rows ================= */
+.sec-command .kn-find{margin:0 2px var(--gap)}
 .sec-command .kn-search{position:relative;display:flex;align-items:center}
 .sec-command .kn-search>.ic{position:absolute;left:14px;color:var(--ink-2);pointer-events:none}
-.sec-command .kn-input{width:100%;height:52px;padding:0 150px 0 46px;border-radius:var(--r-ctl);border:1px solid var(--line-2);background:var(--bezel);
+.sec-command .kn-input{width:100%;height:48px;padding:0 150px 0 46px;border-radius:var(--r-ctl);border:1px solid var(--line-2);background:var(--bezel);
   color:var(--ink);font:400 var(--t-lg)/1.2 var(--ui);outline:none}
 .sec-command .kn-input::placeholder{color:var(--ink-3)}
 .sec-command .kn-input:focus{border-color:var(--arc)}
 .sec-command .kn-input::-webkit-search-cancel-button{display:none}
+.sec-command .kn-search>.btn{position:absolute;right:6px}
 .sec-command .kn-off{position:absolute;right:14px;display:inline-flex;align-items:center;gap:7px;font-size:var(--t-sm);color:var(--ink-2);pointer-events:none;white-space:nowrap}
 .sec-command .kn-scope{margin-top:12px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:2px;margin-left:-2px;margin-right:-2px}
 .sec-command .kn-scope::-webkit-scrollbar{display:none}
 .sec-command .kn-scope .chip{flex:none}
 .sec-command .kn-out{margin-top:14px}
-.sec-command .kn-count{font-size:var(--t-sm);color:var(--ink-3);margin-bottom:4px}
-.sec-command .kn-hit{align-items:flex-start;padding:10px 8px}
-.sec-command .kn-src{display:block;font-size:var(--t-sm);color:var(--ink-2)}
-.sec-command .kn-t{display:block;margin-top:2px;font-weight:500;color:var(--ink);line-height:1.3}
-.sec-command .kn-s{display:block;margin-top:3px;max-width:76ch;font-size:var(--t-sm);color:var(--ink-2);line-height:1.45}
+.sec-command .kn-out .lgroup:first-child{margin-top:0}
+.sec-command .kn-status{min-height:0;margin:8px 2px 0;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-command .kn-status:empty{display:none}
 .sec-command .kn-out mark{background:var(--arc-wash);color:var(--ink);border-radius:3px;padding:0 2px;margin:0 -2px}
-.sec-command .kn-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,260px);gap:var(--gap);align-items:start}
-.sec-command .kn-table td{height:52px}
-.sec-command .kn-table td.r{white-space:nowrap}
-.sec-command .kn-name{font-weight:500;line-height:1.3}
-.sec-command .kn-note{font-size:var(--t-sm);color:var(--ink-2);margin-top:2px}
-.sec-command .kn-items,.sec-command .kn-upd{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
-.sec-command .kn-grid .gauge svg{max-width:132px}
-.sec-command .kn-grid .gauge .v{font-size:var(--t-xl);top:31%}
-.sec-command .kn-share{margin-top:14px}
-.sec-command .kn-sh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:7px 0;border-top:1px solid var(--line);font-size:var(--t-sm);color:var(--ink-2)}
-.sec-command .kn-sh b{font:500 var(--t-sm)/1.2 var(--num);color:var(--ink-2)}
-.sec-command .kn-sh.on,.sec-command .kn-sh.on b{color:var(--ink)}
-.sec-command .kn-sh.on span::before{content:"";display:inline-block;width:6px;height:6px;margin-right:8px;border-radius:50%;background:var(--arc);vertical-align:2px}
-@container main (max-width:800px){
-  .sec-command .kn-grid{grid-template-columns:minmax(0,1fr) 216px}
-  .sec-command .kn-items{display:none}
-}
-@container main (max-width:680px){
-  .sec-command .kn-grid{grid-template-columns:minmax(0,1fr)}
-}
+.sec-command .kn-hit .lrow-title{display:block}
+.sec-command .kn-hit .lrow-title a{color:var(--ink)}
+.sec-command .kn-size{white-space:nowrap}
+.sec-command .kn-foot{margin:8px 2px 0;font-size:var(--t-sm);color:var(--ink-3);line-height:1.45}
+.sec-command .u-col>[data-live-results]:empty,.sec-command .u-col>[data-live-suggested]:empty{display:none}
 @container main (max-width:560px){
   .sec-command .kn-input{padding-right:14px}
+  .sec-command .kn-search>.btn{position:static;margin-top:8px;width:100%}
+  .sec-command .kn-search{flex-wrap:wrap}
+  .sec-command .kn-search .kn-input{height:48px}
   .sec-command .kn-off{display:none}
 }
 
@@ -383,17 +286,6 @@
 .sec-command .cx-composer{margin:0}
 .sec-command .cx-hint{margin:6px 2px 0;font-size:var(--t-xs);color:var(--ink-3)}
 .sec-command .cx-hint .kbd{min-width:18px;padding:0 5px}
-/* narrower canvas: the tool moves into the job's second line so the job title keeps its width */
-.sec-command .jb-in{display:none}
-@container main (max-width:900px){
-  .sec-command .jb-in{display:inline}
-  .sec-command .jb-table th:nth-child(3),.sec-command .jb-table td:nth-child(3){display:none}
-  .sec-command .jb-table th:nth-child(2){width:auto}
-  .sec-command .jb-state{width:96px}
-  .sec-command .jb-mbar{width:60px}
-}
-.sec-command .jb-title+.jb-sub{white-space:normal}
-
 /* ================= Phone (under 640px wide) ================= */
 @media (max-width:639px){
   /* Overview: greeting, then the orb console filling the first screen above the tab bar.
@@ -407,31 +299,6 @@
   .sec-command .ov-mic{width:64px;height:64px}
   .sec-command .ov-mic .ic{width:26px;height:26px}
   .sec-command .ov-meter{max-width:none}
-
-  /* Jobs: the table becomes one stacked row per job; the filters scroll sideways */
-  .sec-command .jb-filters{flex-wrap:nowrap;flex-direction:column;align-items:stretch}
-  .sec-command .jb-filters .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -12px;padding:0 12px}
-  .sec-command .jb-filters .chip{flex:none;min-height:36px}
-  .sec-command .jb-filters .seg{align-self:flex-start;max-width:100%;overflow-x:auto;scrollbar-width:none}
-  .sec-command .jb-filters .seg button{min-height:36px;white-space:nowrap;flex:none}
-  .sec-command .jb-scroll{overflow:visible;margin:0;padding:0}
-  .sec-command .jb-table{min-width:0;display:block}
-  .sec-command .jb-table thead{display:none}
-  .sec-command .jb-table tbody{display:block}
-  .sec-command .jb-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
-  .sec-command .jb-table tr:last-child{border-bottom:0}
-  .sec-command .jb-table td{display:block;height:auto;padding:0;border:0;width:auto}
-  .sec-command .jb-table td:nth-child(2){grid-column:1;grid-row:1}
-  .sec-command .jb-table .jb-state{grid-column:2;grid-row:1;align-self:start}
-  .sec-command .jb-table .jb-tool{display:none}
-  .sec-command .jb-table td:nth-child(4){grid-column:1;grid-row:2}
-  .sec-command .jb-table .jb-when{grid-column:2;grid-row:2;text-align:right;align-self:start}
-  .sec-command .jb-table td:nth-child(5){grid-column:1/-1;grid-row:3}
-  .sec-command .jb-table td:nth-child(5):empty{display:none}
-  .sec-command .jb-title{min-width:0}
-  .sec-command .jb-sub{white-space:normal}
-  .sec-command .jb-in{display:inline}
-  .sec-command .jb-table .btn,.sec-command .act .btn{min-height:36px}
 }
 /* a phone has no Ctrl key: the hint names the touch gestures instead */
 @media (max-width:639px) and (hover:none){
@@ -439,10 +306,3 @@
   .sec-command .ov-hint>*{display:none}
   .sec-command .ov-hint::before{content:"Tap to talk, or say \201CHelios\201D";font-size:var(--t-sm)}
 }
-/* live Jobs: requests waiting on Daniel */
-.sec-command .jb-ask .act{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
-.sec-command .jb-remember{display:inline-flex;align-items:center;gap:6px;margin-right:auto;font-size:var(--t-sm);color:var(--ink-2)}
-.sec-command .jb-run .act{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
-.sec-command .kn-group{font:500 var(--t-sm)/1.2 var(--sans,inherit);color:var(--ink-2);margin:14px 0 2px}
-.sec-command .kn-group:first-child{margin-top:0}
-.sec-command [data-suggested] .row-trail{display:flex;align-items:center;gap:12px}

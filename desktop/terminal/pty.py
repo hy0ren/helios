@@ -51,7 +51,7 @@ if pid == 0:
     if action:
         os.set_inheritable(4, True)
         # Keep the stored command out of process arguments and terminal echo.
-        script = 'IFS= read -r helios_action <&4 || exit 1; exec 4<&-; eval "$helios_action"'
+        script = 'IFS= read -r -d "" helios_action <&4 || exit 1; exec 4<&-; eval "$helios_action"'
         os.execve("/bin/zsh", ["zsh", "-f", "-c", script], os.environ)
     os.execve("/bin/zsh", ["zsh", "-f", "-i"], os.environ)
 if action:

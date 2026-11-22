@@ -36,13 +36,17 @@ header{flex-wrap:wrap}
 #actions-list{margin:12px 0}
 #actions-list>div{padding:8px 0;border-bottom:1px solid #415369}
 #actions-list button{margin:5px 6px 0 0}
-#actions-list code{display:block;color:#a7b3c5;overflow-wrap:anywhere;white-space:pre-wrap}
+#actions-list code,#action-import-candidates code{display:block;color:#a7b3c5;overflow-wrap:anywhere;white-space:pre-wrap}
+#action-import-candidates label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:4px 8px;padding:8px 0;border-bottom:1px solid #415369}
+#action-import-candidates code{grid-column:2}
+#action-import-candidates input{margin:3px 0;accent-color:#8dc3ff}
+#action-import-confirm,#action-import-back{margin-top:12px}
 #action-editor{align-items:stretch;flex-direction:column}
 #action-editor label{display:grid;gap:4px}
-#action-editor [name="command"]{font-family:ui-monospace,monospace}
+#action-editor [name="command"]{font:12px ui-monospace,monospace;color:inherit;background:#172332;border:1px solid #415369;border-radius:8px;padding:5px 8px;resize:vertical}
 #actions-error{color:#ff9f88;margin:8px 0 0}
 button,input{font:inherit;color:inherit;background:#172332;border:1px solid #415369;border-radius:8px;padding:5px 8px}
-button:focus-visible,input:focus-visible,pre:focus-visible{outline:2px solid #8dc3ff;outline-offset:1px}
+button:focus-visible,input:focus-visible,textarea:focus-visible,pre:focus-visible{outline:2px solid #8dc3ff;outline-offset:1px}
 button:disabled,input:disabled{opacity:.45}
 [data-terminal="line"]{flex:1;min-width:0;font-family:ui-monospace,monospace}
 [data-terminal="output"]{flex:1;min-height:0;overflow:auto;margin:0;padding:8px;background:#0a0e13;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}

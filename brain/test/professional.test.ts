@@ -10,7 +10,7 @@ import { EventLog } from '../src/log.ts';
 import { Index } from '../src/index-db.ts';
 import { gpa, professionalView, seedProfessional } from '../src/professional.ts';
 import { createGithub } from '../src/connectors/github.ts';
-import { importLinkedIn } from '../src/connectors/linkedin.ts';
+import { importLinkedIn, parseCsv } from '../src/connectors/linkedin.ts';
 import { NeedsSignIn } from '../src/connectors/base.ts';
 
 async function setup() {
@@ -140,4 +140,38 @@ test('GET /api/professional and POST /api/import/linkedin over a passkey session
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { created: 1, matched: 0 });
   assert.equal((await raw(Buffer.from('nope'), 'application/zip')).status, 400);
+});
+
+test('GitHub: a repo whose PRs fail does not stop later repos; the first error is thrown after the loop', async () => {
+  const { vault, index, log } = await setup();
+  const secrets = { get: async () => 'ghp_test', set: async () => {}, del: async () => {} };
+  const repo = (name: string) => ({ name, full_name: `dan/${name}`, html_url: `https://github.com/dan/${name}`, pushed_at: '2026-10-30T10:00:00Z', description: '', private: true });
+  const ok = async (url: string) => {
+    if (url.includes('/user/repos')) return new Response(JSON.stringify([repo('broken'), repo('fine')]));
+    if (url.includes('/repos/dan/broken/')) return new Response('{}', { status: 500 });
+    return new Response(JSON.stringify([{ number: 1 }]));
+  };
+  await assert.rejects(createGithub({ fetch: ok as never }).definition.sync({ vault, index, log, secrets }), /GitHub answered 500/);
+  assert.equal((await vault.read('Pillars/Professional/Projects/fine.md')).fm.openPRs, 1);
+});
+
+test('GitHub: a 403 on one repo is a sign-in need and stops the sync at once', async () => {
+  const { vault, index, log } = await setup();
+  const secrets = { get: async () => 'ghp_test', set: async () => {}, del: async () => {} };
+  const repo = (name: string) => ({ name, full_name: `dan/${name}`, html_url: '', pushed_at: '', description: '', private: true });
+  const denied = async (url: string) => {
+    if (url.includes('/user/repos')) return new Response(JSON.stringify([repo('locked'), repo('later')]));
+    if (url.includes('/repos/dan/locked/')) return new Response('{}', { status: 403 });
+    return new Response('[]');
+  };
+  await assert.rejects(createGithub({ fetch: denied as never }).definition.sync({ vault, index, log, secrets }), NeedsSignIn);
+  await assert.rejects(vault.read('Pillars/Professional/Projects/later.md'));
+});
+
+test('CSV: a quote in the middle of a field is kept; a quoted field still unwraps', () => {
+  assert.deepEqual(parseCsv('a,Head of "Growth",c\n"x, y","say ""hi"""'), [['a', 'Head of "Growth"', 'c'], ['x, y', 'say "hi"']]);
+});
+
+test('a negative score grades as F instead of crashing the GPA', () => {
+  assert.deepEqual(gpa([{ name: 'Broken', credits: 3, grades: [{ item: 'x', weight: 1, score: -5 }] }]), { projected: 0, lowest: 'Broken' });
 });

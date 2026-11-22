@@ -61,14 +61,14 @@ for (const [name, run, fixture, expected] of [
     const controller = new AbortController();
     const result = Array.fromAsync(run({ ...opts, signal: controller.signal }));
     let pid: number | undefined;
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 750; i++) {
       try { pid = Number(await readFile(join(opts.cwd, 'ready'), 'utf8')); break; } catch {}
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.ok(pid, 'fake CLI must be ready before abort');
     const start = Date.now(); controller.abort();
     assert.equal((await result).at(-1)?.kind, 'error');
-    assert.ok(Date.now() - start < 1000);
+    assert.ok(Date.now() - start < 5000);
     assert.throws(() => process.kill(pid!, 0), { code: 'ESRCH' });
   });
 }

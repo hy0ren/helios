@@ -4,19 +4,53 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { request } from 'node:http';
 
-function brain(socket, method, path, body, headers = {}) {
+function brain(socket, method, path, body, headers = {}, timeout = 10_000) {
   return new Promise((ok, bad) => {
     const data = body === undefined ? undefined : JSON.stringify(body);
     const r = request({ socketPath: socket, path, method, headers: { host: 'localhost', ...(data ? { 'content-type': 'application/json' } : {}), ...headers } }, res => {
       let text = ''; res.setEncoding('utf8'); res.on('data', c => { text += c; });
       res.on('end', () => { let json = {}; try { json = JSON.parse(text); } catch {} ok({ status: res.statusCode, json }); });
     });
-    r.setTimeout(10_000, () => r.destroy(new Error('timeout')));
+    r.setTimeout(timeout, () => r.destroy(new Error('timeout')));
     r.on('error', bad); r.end(data);
   });
 }
 
 export function registerApprovals({ socket, ownSocket, trusted, test = false }) {
+  function pullApproval(scope,confirmDetails,testAnswer) {
+    ipcMain.handle('helios:submit-'+scope, async (event, id, input) => {
+      if (!trusted(event)) throw Error('Forbidden');
+      if (typeof id !== 'string' || !/^chat-[0-9a-f-]{36}$/.test(id) || !input || typeof input !== 'object' ||
+          JSON.stringify(input).length > 24_000) throw Error('Invalid pull request review');
+      if (!ownSocket()) throw Error('Helios brain is not running');
+      const path = '/api/harness/sessions/' + id + '/pull/';
+      const preview = await brain(socket, 'POST', path + 'preview-'+scope, input);
+      if (preview.status !== 200) return { ok: false, error: preview.json.error ?? 'Could not prepare the request' };
+      if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
+      const {message,detail,label}=confirmDetails(preview.json);
+      const confirm = test ? { response: testAnswer() ?? 1 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+        type: 'question', buttons: [label, 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+        message, detail,
+      });
+      if (confirm.response !== 0) return { ok: false, cancelled: true };
+      if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
+      const result = await brain(socket, 'POST', path + 'submit-'+scope, input, { 'x-helios-approver': 'desktop' }, 25_000);
+      return result.status === 200 ? { ok: true, ...result.json } : { ok: false, error: result.json.error ?? 'Could not submit the request' };
+    });
+  }
+  pullApproval('review',({url,revision,event:outcome,body,count}) => {
+    const action = { COMMENT:'Comment', APPROVE:'Approve', REQUEST_CHANGES:'Request changes' }[outcome];
+    return {label:'Submit review',message:'Submit this review to GitHub?',
+      detail:[url,action+' · '+count+' inline notes · '+revision.slice(41,53),body].filter(Boolean).join('\n\n')};
+  },()=>globalThis.__heliosReviewDialog);
+  pullApproval('reviewers',({url,revision,reviewers,teams})=>({
+    label:'Request review',message:'Request these reviews on GitHub?',
+    detail:[url,'Commit '+revision.slice(41,53),...reviewers.map(name=>'@'+name),...teams.map(name=>'Team '+name)].join('\n'),
+  }),()=>globalThis.__heliosReviewersDialog);
+  pullApproval('reply',({url,path,author,body})=>({
+    label:'Post reply',message:'Post this review reply on GitHub?',
+    detail:[url,[author,path].filter(Boolean).join(' · '),body].join('\n\n'),
+  }),()=>globalThis.__heliosReviewReplyDialog);
   // Adding a phone hands out a sign-up link, so it needs the native dialog like an approval.
   ipcMain.handle('helios:pair', async event => {
     if (!trusted(event)) throw Error('Forbidden');

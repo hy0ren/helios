@@ -16,6 +16,7 @@ import { registerApprovals } from './approve.mjs';
 import { installMenu } from './menu.mjs';
 import { createRestartActions, restartBrain } from './restart.mjs';
 import { registerProjectTerminals } from './project-terminal.mjs';
+import { registerProjectPreview } from './project-preview.mjs';
 
 const APP_ICON = fileURLToPath(new URL('../app/brand/helios-app-icon.png', import.meta.url));
 app.setName('Helios');
@@ -189,6 +190,7 @@ else {
     protocol.handle('helios', async (req) => (isBrain(req.url) && await companionAsset(req)) || toBrain(req));
     ipcMain.handle('helios:open-project', openProject);
     registerProjectTerminals({app,getWindow:()=>win,isMainPage,folder:projectFolder});
+    registerProjectPreview({getWindow:()=>win,isMainPage,folder:projectFolder});
     createWindow();
     // Only the main window's own page may ask; the companion never approves.
     registerApprovals({ socket: SOCKET, ownSocket, test: TEST, trusted: e => !!win && !win.isDestroyed() && e.sender === win.webContents

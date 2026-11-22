@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, mkdtemp } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { flags, cushion, interestYTD, monthlySpend, vsBenchmark, readGoals } from '../src/finance.ts';
@@ -11,6 +11,20 @@ const tx = (id: string, date: string, merchant: string, amount: number, account 
 test('two charges of the same amount from one merchant within 3 days: the later one is a possible duplicate', () => {
   const r = flags([tx('a', '2026-10-14', 'Bluebird Cafe', -42.10), tx('b', '2026-10-16', 'Bluebird Cafe', -42.10), tx('c', '2026-10-25', 'Bluebird Cafe', -42.10), tx('d', '2026-10-16', 'Other Cafe', -42.10)]);
   assert.deepEqual(r.dup, ['b']);
+});
+
+test('a repeat charge across the November DST fall-back is still a duplicate (calendar days, not elapsed hours)', () => {
+  const r = flags([tx('a', '2026-10-31', 'Bluebird Cafe', -42.10), tx('b', '2026-11-03', 'Bluebird Cafe', -42.10)]);
+  assert.deepEqual(r.dup, ['b']);
+});
+
+test('readGoals leaves an unreadable Goals.md alone and returns the defaults', async () => {
+  const vault = new Vault(join(await mkdtemp(join(tmpdir(), 'goals-bad-')), 'Helios')); await vault.ensureLayout();
+  const bad = '# no frontmatter here\n';
+  const abs = await vault.resolve('System/Goals.md');
+  await writeFile(abs, bad);
+  assert.deepEqual(await readGoals(vault), { limits: {}, emergencyMonths: 6 });
+  assert.equal(await readFile(abs, 'utf8'), bad, 'not overwritten with the seed');
 });
 
 test('Strava $11.99 for three months, then $14.99: a price rise', () => {

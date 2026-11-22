@@ -49,15 +49,13 @@
   /* ---------- the board ---------- */
   const place = (c) => `${c.city},${c.country}`;   /* London GB and London, Ontario are different rows */
   const ordered = (list) => [...list].sort((a, b) => b.home - a.home || b.tz - a.tz || a.city.localeCompare(b.city));   /* home, then the day moving west */
-  const shortDay = (date) => new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
-  const ahead = (c) => c.days.slice(1, 5).map(d => `<span class="wx-mini">${glyph(d.icon)}<span><small>${shortDay(d.date)}</small><b class="num">${d.high}°</b></span></span>`).join('');
   function board(list, open, head, more = '') {
     const min = Math.min(...list.map(c => c.low)), max = Math.max(...list.map(c => c.high));
     const rows = list.map(c => `<button type="button" class="wx-row" data-wx-city="${esc(place(c))}" aria-expanded="${place(c) === open}"${h.ai(summary(c), 'metric')}>` +
       `<span class="wx-where"><b>${esc(c.city)}${c.home ? '<small>Home</small>' : ''}</b><span class="num wx-meta">${liveClock(c.tz)}, <span class="wx-desc">${esc(c.desc)}</span></span></span>` +
       glyph(c.icon) + `<b class="num wx-now">${c.temp}°</b>` +
-      `<span class="num wx-lo">${c.low}°</span>${track(c.low, c.high, min, max, c.temp)}<span class="num wx-hi">${c.high}°</span>` +
-      `<span class="wx-ahead">${ahead(c)}</span></button>${place(c) === open ? forecast(c, 'wx-open') : ''}`).join('');
+      `<span class="num wx-lo">${c.low}°</span>${track(c.low, c.high, min, max, c.temp)}<span class="num wx-hi">${c.high}°</span></button>` +
+      `${place(c) === open ? forecast(c, 'wx-open') : ''}`).join('');
     return h.panel('Cities', `Next 24 hours, ${min}° to ${max}°${more}`, `<div class="wx-rows">${rows}</div>`, { status: 'none', cls: 'wx-board', head });
   }
 
@@ -147,12 +145,11 @@
       `<div class="wx-hours">${c.hours.map(p => `<div><span>${hour(at(p.at, c.tz))}</span>${glyph(p.icon)}<span class="num wx-pop">${p.pop >= 20 ? p.pop + '%' : ''}</span></div>`).join('')}</div>`;
   }
   function week(c) {
-    const min = Math.min(...c.days.map(d => d.low)), max = Math.max(...c.days.map(d => d.high));
     return c.days.map(d => {
       const name = dayName(d.date, c);
       return `<div class="wx-day" tabindex="0"${h.ai(`${c.city}, ${name}\n${d.desc}. ${d.low}° to ${d.high}°.${d.pop >= 20 ? ` ${d.pop}% chance of rain or snow.` : ''}`, 'metric')}>` +
         `<b>${name}</b>${glyph(d.icon)}<span class="wx-day-d">${esc(d.desc)}</span><span class="num wx-pop">${d.pop >= 20 ? d.pop + '%' : ''}</span>` +
-        `<span class="num wx-lo">${d.low}°</span>${track(d.low, d.high, min, max)}<span class="num wx-hi">${d.high}°</span></div>`;
+        `<span class="num wx-lo">${d.low}°</span><span class="num wx-hi">${d.high}°</span></div>`;
     }).join('');
   }
   function forecast(c, cls) {

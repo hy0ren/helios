@@ -158,7 +158,7 @@ export async function patchNote(vault: Vault, id: string, input: any): Promise<D
   const n = await findNote(vault, id);
   if (!n) return fail('Unknown note', 404);
   const name = (input.title ?? n.fm.title as string).trim() || 'Untitled note', folder = n.path.slice(0, n.path.lastIndexOf('/'));
-  const rel = safe(name) === safe(n.fm.title as string) ? n.path : await freePath(vault, folder, name);
+  const rel = safe(name).toLowerCase() === safe(n.fm.title as string).toLowerCase() ? n.path : await freePath(vault, folder, name);
   const note = await vault.write(rel, { ...n.fm, title: name, source: { kind: 'user', ref: rel } } as never, input.body ?? n.body);
   if (rel !== n.path) await vault.remove(n.path);
   return { result: note, paths: rel === n.path ? [rel] : [n.path, rel] };

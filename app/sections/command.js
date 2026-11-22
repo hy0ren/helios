@@ -36,7 +36,6 @@
   const TOOL_CATS = [['all', 'All tools'], ['cc', 'Claude Code'], ['codex', 'Codex'], ['cursor', 'Cursor'], ['opencode', 'OpenCode'], ['hermes', 'Hermes'], ['local', 'Local models']];
   const STATUS = [['all', 'All'], ['run', 'Running'], ['need', 'Needs you'], ['sched', 'Scheduled'], ['done', 'Done'], ['fail', 'Failed']];
   const PILL = { run: ['Running', 'run'], need: ['Needs you', 'need'], sched: ['Scheduled', 'sched'], done: ['Done', 'done'], fail: ['Failed', 'warn'] };
-  const LANDING_STEPS = ['Scaffold', 'Hero', 'Copy', 'Gallery', 'Booking', 'Mobile', 'Deploy'];
   const job = (id) => JOBS.find(j => j.id === id) || {id,t:'Job unavailable',agent:'',tool:'',proj:'',ctx:'This source has no matching job.',st:'sched',prog:'Unavailable',appr:'',when:''};
   /* every job is a job item; approvals and the failed run list their own actions first */
   const jobAi = (j, extra) => h.ai(`${esc(j.t)}\n${esc(j.agent)} in ${esc(j.tool)}, for ${esc(j.proj)}. ${esc(j.ctx)}${extra ? ' ' + extra : ''}`, 'job', effSt(j) === 'need' || j.st === 'fail' ? j.acts : '');
@@ -346,21 +345,25 @@
   };
 
   /* ================= Jobs ================= */
-  function jobProgressCell(j) {
-    if (j.st === 'run') {
-      const pct = j.id === 'intern' ? internPct() : j.pct;
-      return `<div class="jb-mini" data-live="${j.id === 'intern' ? 'intern' : ''}"><span class="jb-mbar"><i style="width:${pct}%"></i></span><b class="num jb-mpct">${pct}%</b></div>` +
-        `<div class="jb-sub" data-live-meta="${j.id === 'intern' ? 'intern' : ''}">${j.id === 'intern' ? S.boards + ' of 40 boards' : esc(j.prog)}</div>`;
-    }
-    return `<span class="jb-plain">${esc(j.prog)}</span>`;
+  /* Jobs rows, shared by the sample and live pages: the title, agent in tool in the description, one trailing thing */
+  const jobBy = j => `${esc(j.agent)} in ${esc(j.tool)}${j.proj ? ', for ' + esc(j.proj) : ''}`;
+  const jobRowAttrs = j => `tabindex="0" data-job="${esc(j.id)}"${jobAi(j)}`;
+  const jobMeter = (pct, id, label) => `<span class="jb-meter"${id ? ` data-live="${id}"` : ''}><span class="jb-mbar" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></span><b class="num jb-mpct">${pct}%</b></span>`;
+  const jobCancel = j => h.button('Cancel', { size: 'sm', attrs: `data-act="cancel" data-id="${esc(j.id)}" aria-label="Cancel ${esc(j.t)}"` });
+  /* groups in order; a filtered view shows only groups with rows and says so when none match */
+  function jobGroups(parts, filtered) {
+    const out = parts.filter(p => p.rows.length || (!filtered && p.always))
+      .map(p => h.group(p.title, p.rows.length ? p.rows.join('') : h.empty(p.empty))).join('');
+    return out || h.empty('No jobs match these filters.', h.button('Clear filters', { attrs: 'data-act="clear"' }));
   }
-  function jobApprovalCell(j) {
-    if (j.appr === 'review') return h.button('Review', { size: 'sm', attrs: 'data-act="review"' });
-    if (j.appr === 'approve') return S.mcpApproved ? `<span class="jb-plain">Approved</span>` : h.button('Approve', { size: 'sm', attrs: 'data-act="approve"' });
-    if (j.appr === 'retry') return h.button('Retry', { size: 'sm', attrs: `data-act="retry" aria-label="Retry ${esc(j.t)}"` });
-    if (j.appr === 'Not needed') return `<span class="sr-only">No approval needed</span>`;
-    return `<span class="jb-plain">${esc(j.appr)}</span>`;
+  function jobFilters(f, all, catOf) {
+    const opts = TOOL_CATS.map(([k, l]) => `<option value="${k}"${f.tool === k ? ' selected' : ''}>${k === 'all' ? l : `${l} (${all.filter(j => catOf(j) === k).length})`}</option>`).join('');
+    const seg = STATUS.map(([k, l]) => `<button type="button" data-status="${k}"${pressed(f.status === k)}>${l}</button>`).join('');
+    return `<div class="jb-filters"><select class="input" data-jb-tool aria-label="Filter by tool">${opts}</select><div class="seg" role="group" aria-label="Filter by status">${seg}</div></div>`;
   }
+  /* a job that needs Daniel has one action; only the first row's button is primary */
+  const jobAction = (j, first) => j.appr === 'review' ? h.button('Review', { size: 'sm', variant: first ? 'primary' : undefined, attrs: 'data-act="review-open"' })
+    : j.appr === 'approve' ? h.button('Approve', { size: 'sm', variant: first ? 'primary' : undefined, attrs: 'data-act="approve"' }) : '';
   function effSt(j) { return j.id === 'mcp' && S.mcpApproved ? 'run' : j.st; }
 
   /* ---------- live Jobs: the brain's agent jobs and the requests waiting on Daniel ---------- */
@@ -408,44 +411,39 @@
     const f = S.jobFilter || (S.jobFilter = { tool: 'all', status: 'all' });
     const all = JOBS.slice().sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))), asks = S.asks || [];
     const catOf = j => CAT[j.tool] || 'local', count = k => all.filter(j => j.st === k).length;
-    const by = j => `${esc(j.agent)} in ${esc(j.tool)}${j.proj ? ', for ' + esc(j.proj) : ''}`;
-    const running = all.filter(j => j.st === 'run');
-    const runItems = running.length ? running.map(j =>
-      `<div class="item jb-run" tabindex="0" data-job="${esc(j.id)}"><div class="jb-run-h"><div><div class="t">${esc(j.t)}</div><div class="s">${by(j)}</div></div><span class="s nw">Started ${esc(j.when)}</span></div>` +
-      `<p class="jb-now">${j.acts ? 'Now: ' + esc(j.acts) : esc(j.prog)}</p><div class="act"><span class="s num">${esc(j.prog)}</span>${h.button('Cancel', { size: 'sm', attrs: `data-act="cancel" data-id="${esc(j.id)}" aria-label="Cancel ${esc(j.t)}"` })}</div></div>`).join('')
-      : h.empty('No jobs are running. Ask an agent from the Helios panel, for example “ask Scout to compare 3 brands”.');
-    // At most two ember buttons per screen: later requests get a secondary Approve.
-    const askItems = asks.length ? asks.map((p, i) =>
-      `<div class="item jb-ask" tabindex="0" data-ask="${esc(p.id)}"><div class="t">${esc(p.by)} asks to ${esc(VERB[p.action] || p.action)}</div><div class="s">${esc(p.detail)}</div>` +
-      `<div class="s">${esc(p.why)}</div><div class="act">${p.rememberable ? `<label class="jb-remember"><input type="checkbox" data-remember> Allow from now on</label>` : ''}` +
-      `${h.button('Deny', { size: 'sm', attrs: `data-act="deny" data-id="${esc(p.id)}"` })}${h.button('Approve', { size: 'sm', variant: i < 2 ? 'primary' : undefined, attrs: `data-act="approve-live" data-id="${esc(p.id)}"` })}</div></div>`).join('')
-      : h.empty('Nothing needs you right now.');
     const list = all.filter(j => (f.tool === 'all' || catOf(j) === f.tool) && (f.status === 'all' || j.st === f.status));
-    const chips = `<div class="chips" role="group" aria-label="Filter by tool">` + TOOL_CATS.map(([k, l]) =>
-      `<button type="button" class="chip" data-tool="${k}"${pressed(f.tool === k)}>${l} <span class="count">${k === 'all' ? all.length : all.filter(j => catOf(j) === k).length}</span></button>`).join('') + `</div>`;
-    const seg = `<div class="seg" role="group" aria-label="Filter by status">` + STATUS.map(([k, l]) => `<button type="button" data-status="${k}"${pressed(f.status === k)}>${l}</button>`).join('') + `</div>`;
-    const action = j => j.st === 'run' ? h.button('Cancel', { size: 'sm', attrs: `data-act="cancel" data-id="${esc(j.id)}" aria-label="Cancel ${esc(j.t)}"` })
-      : j.st === 'fail' ? h.button('Resume', { size: 'sm', attrs: `data-act="resume" data-id="${esc(j.id)}" aria-label="Resume ${esc(j.t)}"` })
-      : j.st === 'need' ? `<span class="jb-plain">Needs you</span>` : `<span class="sr-only">No action</span>`;
-    const rows = list.map(j => { const [pl, tone] = j.out === 'cancel' ? ['Cancelled', 'off'] : PILL[j.st];
-      return `<tr tabindex="0" data-job="${esc(j.id)}"><td class="jb-state">${h.pill(pl, tone)}</td><td><div class="jb-title" title="${esc(j.t)}">${esc(j.t)}</div><div class="jb-sub">${by(j)}</div></td>` +
-        `<td class="jb-tool">${esc(j.tool)}</td><td><span class="jb-plain">${esc(j.prog)}</span></td><td>${action(j)}</td><td class="r jb-when">${esc(j.when)}</td></tr>`; }).join('');
-    const table = list.length
-      ? `<div class="jb-scroll"><table class="table jb-table"><thead><tr><th>State</th><th>Job</th><th>Tool</th><th>Progress</th><th>Action</th><th class="r jb-when">Started</th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : all.length ? h.empty('No jobs match these filters.', h.button('Clear filters', { attrs: 'data-act="clear"' })) : h.empty('No jobs yet. Ask an agent from the Helios panel to start one.');
+    const cancelled = j => j.out === 'cancel', pick = test => list.filter(test);
+    const askRows = (f.status === 'all' || f.status === 'need') ? asks.map((p, i) => h.lrow(esc(`${p.by} asks to ${VERB[p.action] || p.action}`),
+      esc(p.detail) + (p.why ? `<span class="jb-why">${esc(p.why)}</span>` : ''),
+      (p.rememberable ? `<label class="jb-remember"><input type="checkbox" data-remember> Allow from now on</label>` : '') +
+        h.button('Deny', { size: 'sm', attrs: `data-act="deny" data-id="${esc(p.id)}"` }) +
+        h.button('Approve', { size: 'sm', variant: i === 0 ? 'primary' : undefined, attrs: `data-act="approve-live" data-id="${esc(p.id)}"` }),
+      { cls: 'jb-ask', attrs: `tabindex="0" data-ask="${esc(p.id)}"` })) : [];
+    const needRows = pick(j => j.st === 'need' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), '', { attrs: jobRowAttrs(j) }));
+    const runRows = pick(j => j.st === 'run' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.prog)}</span>` + jobCancel(j), { cls: 'jb-run', attrs: jobRowAttrs(j) }));
+    const schedRows = pick(j => j.st === 'sched' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.when)}</span>`, { attrs: jobRowAttrs(j) }));
+    const doneRows = pick(j => j.st === 'done' || j.st === 'fail' || cancelled(j)).slice(0, 12).map(j => {
+      const trail = cancelled(j) ? '<span>Cancelled</span>' : j.st === 'fail'
+        ? `<span class="jb-stop">Failed</span>` + h.button('Resume', { size: 'sm', attrs: `data-act="resume" data-id="${esc(j.id)}" aria-label="Resume ${esc(j.t)}"` })
+        : `<span class="num">${esc(j.when)}</span>`;
+      return h.lrow(esc(j.t), jobBy(j), trail, { attrs: jobRowAttrs(j) });
+    });
+    const filtered = f.tool !== 'all' || f.status !== 'all';
     return h.pageHead('Jobs', `${count('run')} running, ${asks.length} waiting on you, ${count('done')} done and ${count('fail')} stopped.`,
       h.button('New job', { icon: 'plus', attrs: 'data-act="new"' })) +
-      `<div class="jb-top">` + h.panel('Running now', plural(running.length, 'job'), runItems, { status: running.length ? 'run' : 'off' }) +
-        h.panel('Needs you', `${asks.length} waiting`, askItems, { status: asks.length ? 'you' : 'off' }) + `</div>` +
-      h.panel('All jobs', `${list.length} of ${all.length}`, `<div class="jb-filters">${chips}${seg}</div>${table}`, { status: 'none', cls: 'jb-all' });
+      `<div class="u-col">${jobFilters(f, all, catOf)}` + jobGroups([
+        { title: 'Needs you', rows: askRows.concat(needRows), empty: 'Nothing needs you right now.', always: true },
+        { title: 'Running', rows: runRows, empty: 'No jobs are running. Ask an agent from the Helios panel, for example “ask Scout to compare 3 brands”.', always: true },
+        { title: 'Scheduled', rows: schedRows, empty: '' },
+        { title: 'Finished recently', rows: doneRows, empty: '' }], filtered) + `</div>`;
   }
   function mountLiveJobs(el) {
+    el.addEventListener('change', (e) => { const sel = e.target.closest('[data-jb-tool]'); if (sel) { S.jobFilter.tool = sel.value; H.rerender(); } });
     el.addEventListener('click', async (e) => {
-      const t = e.target.closest('[data-tool],[data-status],[data-act]');
+      const t = e.target.closest('[data-status],[data-act]');
       if (!t) return;
       const f = S.jobFilter, id = t.dataset.id, act = t.dataset.act;
-      if (t.dataset.tool) { f.tool = t.dataset.tool; H.rerender(); }
-      else if (t.dataset.status) { f.status = t.dataset.status; H.rerender(); }
+      if (t.dataset.status) { f.status = t.dataset.status; H.rerender(); }
       else if (act === 'clear') { f.tool = 'all'; f.status = 'all'; H.rerender(); }
       else if (act === 'new') H.panel.ask('', { title: 'New job', context: 'Ask an agent, for example “ask Scout to compare 3 brands”.' });
       else if (act === 'approve-live' || act === 'deny') {
@@ -468,57 +466,35 @@
       if (H.live) return liveJobs();
       const f = S.jobFilter || (S.jobFilter = { tool: 'all', status: 'all' });
       const count = (k) => JOBS.filter(j => effSt(j) === k).length;
-      const a = job('landing'), b = job('intern');
-      const stepsHtml = `<span class="jb-steps" aria-hidden="true">` + LANDING_STEPS.map((s, i) =>
-        `<span class="${i < 3 ? 'done' : i === 3 ? 'now' : ''}">${s}</span>`).join('') + `</span>`;
-      const running =
-        `<div class="item jb-run" tabindex="0"${jobAi(a, 'Step 4 of 7, 58%.')}><div class="jb-run-h"><div><div class="t">${esc(a.t)}</div><div class="s">Builder in Claude Code, for Photography Business</div></div><span class="s nw">Started 9:14 AM</span></div>` +
-          h.progress(58, { steps: 7, meta: stepsHtml, label: 'Photography portfolio build, step 4 of 7' }) +
-          `<p class="jb-now">Now: laying out the portfolio grid. A preview link comes after step 5, the client booking form.</p></div>` +
-        `<div class="item jb-run" tabindex="0" data-live-prog="intern"${jobAi(b)}><div class="jb-run-h"><div><div class="t">${esc(b.t)}</div><div class="s">Recruiter in Codex, for Career</div></div><span class="s nw">Started 9:30 AM</span></div>` +
-          h.progress(internPct(), { meta: `<span data-live-meta="intern" data-long="1">${S.boards} of 40 job boards scanned</span>, 37 postings matched so far`, label: 'Internship search progress' }) + `</div>`;
-      const runFoot = `Scout, Ledger and Librarian are on background tasks, not jobs. <a href="#/agents/activity">See live activity</a>`;
-      const needs =
-        `<div class="item" tabindex="0"${jobAi(job('apps'))}><div class="t">Review 3 internship applications</div><div class="s">Fathom Systems, Brightline Energy and Northbeam Analytics</div>` +
-          `<div class="act"><span class="s">From Recruiter, 9:40 AM</span>${h.button('Review', { variant: 'primary', attrs: 'data-act="review-open"' })}</div></div>` +
-        (S.mcpApproved
-          ? `<div class="item" tabindex="0"${jobAi(job('mcp'), 'Approved; installing now.')}><div class="t">Google Calendar MCP</div><div class="s">Approved. Sync is installing it in Cursor.</div></div>`
-          : `<div class="item" tabindex="0"${jobAi(job('mcp'))}><div class="t">Install Google Calendar MCP in Cursor</div><div class="s">It can read and create events</div>` +
-            `<div class="act"><span class="s">From Sync, 9:22 AM</span>${h.button('Approve', { variant: 'primary', attrs: 'data-act="approve"' })}</div></div>`);
-
       const list = JOBS.filter(j => (f.tool === 'all' || j.cat === f.tool) && (f.status === 'all' || effSt(j) === f.status));
-      const chips = `<div class="chips" role="group" aria-label="Filter by tool">` + TOOL_CATS.map(([k, l]) =>
-        `<button type="button" class="chip" data-tool="${k}"${pressed(f.tool === k)}>${l} <span class="count">${k === 'all' ? JOBS.length : JOBS.filter(j => j.cat === k).length}</span></button>`).join('') + `</div>`;
-      const seg = `<div class="seg" role="group" aria-label="Filter by status">` + STATUS.map(([k, l]) =>
-        `<button type="button" data-status="${k}"${pressed(f.status === k)}>${l}</button>`).join('') + `</div>`;
-      const rows = list.map(j => {
-        const st = effSt(j), [pl, tone] = PILL[st];
-        return `<tr tabindex="0"${jobAi(j)} data-job="${esc(j.id)}"><td class="jb-state">${h.pill(pl, tone)}</td>` +
-          `<td><div class="jb-title" title="${esc(j.t)}">${esc(j.t)}</div><div class="jb-sub">${esc(j.agent)}<span class="jb-in"> in ${esc(j.tool)}</span>, ${esc(j.proj)}${j.why ? '. ' + esc(j.why) : ''}</div></td>` +
-          `<td class="jb-tool">${esc(j.tool)}</td><td>${jobProgressCell(j)}</td><td>${jobApprovalCell(j)}</td><td class="r jb-when">${esc(j.when)}</td></tr>`;
-      }).join('');
-      const nameOf = (arr, k) => arr.find(x => x[0] === k)[1];
-      const emptyMsg = `No ${f.status === 'all' ? '' : nameOf(STATUS, f.status).toLowerCase() + ' '}jobs in ${nameOf(TOOL_CATS, f.tool)} right now. Clear the filters to see all ${JOBS.length}.`;
-      const table = list.length
-        ? `<div class="jb-scroll"><table class="table jb-table"><thead><tr><th>State</th><th>Job</th><th>Tool</th><th>Progress</th><th>Approval</th><th class="r jb-when">When</th></tr></thead><tbody>${rows}</tbody></table></div>`
-        : h.empty(emptyMsg, h.button('Clear filters', { attrs: 'data-act="clear"' }));
-
+      const pick = (k) => list.filter(j => effSt(j) === k);
+      const runRows = pick('run').map(j => {
+        const intern = j.id === 'intern', pct = intern ? internPct() : j.pct;
+        const desc = jobBy(j) + (intern ? `. <span data-live-meta="intern">${S.boards} of 40 boards</span>` : '');
+        return h.lrow(esc(j.t), desc, pct != null ? jobMeter(pct, intern ? 'intern' : '', j.t) : `<span class="num">${esc(j.prog)}</span>`, { cls: 'jb-run', attrs: jobRowAttrs(j) });
+      });
+      const needRows = pick('need').map((j, i) => h.lrow(esc(j.t), jobBy(j), jobAction(j, i === 0), { attrs: jobRowAttrs(j) }));
+      const schedRows = pick('sched').map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.when)}</span>`, { attrs: jobRowAttrs(j) }));
+      const doneRows = [...pick('done'), ...pick('fail')].map(j => h.lrow(esc(j.t), jobBy(j),
+        effSt(j) === 'fail' ? `<span class="jb-stop">Failed</span>` + (j.appr === 'retry' ? h.button('Retry', { size: 'sm', attrs: `data-act="retry" aria-label="Retry ${esc(j.t)}"` }) : '')
+          : `<span class="num">${esc(j.when)}</span>`, { attrs: jobRowAttrs(j) }));
+      const filtered = f.tool !== 'all' || f.status !== 'all';
       return h.pageHead('Jobs', `${count('run')} running, ${count('need')} waiting on you and ${count('sched')} scheduled. Since Saturday, ${count('done')} finished and 1 failed.`,
         h.button('New job', { icon: 'plus', attrs: 'data-act="new"' })) +
-        `<div class="jb-top">` +
-          h.panel('Running now', '2 jobs', running, { status: 'run', foot: runFoot }) +
-          h.panel('Needs you', `${waitingCount()} waiting`, needs, { status: 'you', foot: 'Tailor runs after you review, at 11:00 AM.' }) +
-        `</div>` +
-        h.panel('All jobs', `${list.length} of ${JOBS.length}`, `<div class="jb-filters">${chips}${seg}</div>${table}`, { status: 'none', cls: 'jb-all' });
+        `<div class="u-col">${jobFilters(f, JOBS, j => j.cat)}` + jobGroups([
+          { title: 'Needs you', rows: needRows, empty: 'Nothing needs you right now.', always: true },
+          { title: 'Running', rows: runRows, empty: 'No jobs are running.', always: true },
+          { title: 'Scheduled', rows: schedRows, empty: '' },
+          { title: 'Finished recently', rows: doneRows, empty: '' }], filtered) + `</div>`;
     },
     mount(el) {
       if (H.live) return mountLiveJobs(el);
+      el.addEventListener('change', (e) => { const sel = e.target.closest('[data-jb-tool]'); if (sel) { S.jobFilter.tool = sel.value; H.rerender(); } });
       el.addEventListener('click', (e) => {
-        const t = e.target.closest('[data-tool],[data-status],[data-act]');
+        const t = e.target.closest('[data-status],[data-act]');
         if (!t) return;
         const f = S.jobFilter;
-        if (t.dataset.tool) { f.tool = t.dataset.tool; H.rerender(); }
-        else if (t.dataset.status) { f.status = t.dataset.status; H.rerender(); }
+        if (t.dataset.status) { f.status = t.dataset.status; H.rerender(); }
         else if (t.dataset.act === 'clear') { f.tool = 'all'; f.status = 'all'; H.rerender(); }
         else if (t.dataset.act === 'approve') approveMcp(() => H.current.page === 'jobs' && H.rerender());
         else if (t.dataset.act === 'retry') H.toast('Retrying the photography export from photo 9 of 23');
@@ -532,94 +508,76 @@
     }
   };
 
-  /* ================= Studio health: the Mac Studio's live system monitor ================= */
-  /* live minis: [key, title, meta, base, swing, max, format, sub, ai] */
-  /* live mode: /api/health (H.conn.health) replaces the sample memory, uptime and chip readings; the frame's H.conn sets the status rows */
+  /* ================= Studio health: one measurement (memory), then plain groups ================= */
   const HL = () => H.live && H.conn.health ? H.conn.health : null;
   const GB = (b) => Math.round(b / 1073741824);
-  const minis = () => { const hl = HL(); if (!hl) return MINIS; const { memUsed: u, memTotal: t } = hl.studio, tot = GB(t);
-    return MINIS.map(m => m[0] !== 'mem' ? m : ['mem', 'Unified memory', tot + ' GB', u / 1073741824, 0, tot, v => Math.round(v) + `<small> of ${tot} GB</small>`,
-      `${Math.round(u / t * 100)}% in use, ${GB(t - u)} GB free`, `Unified memory\n${GB(u)} of ${tot} GB in use.`]); };
-  const STUDIO = { nominal: ['All systems nominal', 'ok'], syncing: ['Syncing', 'run'], offline: ['Online, no internet', 'need'], unreachable: ['Unreachable', 'warn'] };
-  const services = () => !H.live ? SERVICES : SERVICES.map(r => {
-    const hl = HL(), un = H.conn.settled === 'unreachable';
-    if (r[0] === 'Brain') return ['Brain', un || !hl ? 'Not answering' : 'Up ' + H.conn.upFor((Date.now() - Date.parse(hl.brainStartedAt)) / 1000) + ', v' + esc(hl.version), un ? 'Unreachable' : 'Running', un ? 'warn' : ''];
-    if (r[0] === 'Tailscale') return un ? ['Tailscale', 'No route to the Mac Studio', 'No link', 'warn'] : ['Tailscale', 'Phone access comes in Phase 5', 'Not connected yet', ''];
-    return r;
-  });
+  const STUDIO = { nominal: ['All systems nominal', 'ok'], syncing: ['Syncing', 'run'], offline: ['Online, no internet', 'you'], unreachable: ['Unreachable', 'warn'] };
+  /* sample readings: [key, title, detail, base, swing, max, format]. Live mode reads /api/health, which has no GPU, CPU, network or fan readings */
   const MINIS = [
-    ['gpu', 'GPU', '80-core', 38, 12, 100, v => Math.round(v) + '%', 'M3 Ultra, mostly Helios General', 'GPU load\nAbout 38% while Helios General 235B and Helios Coder 80B serve requests.'],
-    ['mem', 'Unified memory', '256 GB', 171, 1.5, 256, v => Math.round(v) + '<small> of 256 GB</small>', '67% in use, 85 GB free', 'Unified memory\n171 of 256 GB in use: Helios General 122 GB, Helios Coder 44 GB, Whisper and Helios Voice 5 GB.'],
-    ['cpu', 'CPU', '32 cores', 42, 10, 100, v => Math.round(v) + '%', 'Load across 24 performance cores', 'CPU load\nAbout 42% across 32 cores; the model server and the brain service use the most.'],
-    ['net', 'Network', 'Tailscale', 12.4, 6, 40, v => v.toFixed(1) + '<small> MB/s</small>', 'Down, 1.1 MB/s up', 'Network\nAbout 12 MB/s down over Tailscale, mostly the internship board scan and model downloads.']
+    ['gpu', 'GPU', 'M3 Ultra, 80-core, mostly Helios General', 38, 12, 100, v => Math.round(v) + '%'],
+    ['cpu', 'CPU', 'Load across 32 cores, mostly the model server', 42, 10, 100, v => Math.round(v) + '%'],
+    ['mem', 'Unified memory', '67% in use, 85 GB free', 171, 1.5, 256, v => Math.round(v) + '<small> of 256 GB</small>'],
+    ['net', 'Network', 'Over Tailscale, mostly model downloads', 12.4, 6, 40, v => v.toFixed(1) + '<small> MB/s</small>']
   ];
   const PROCS = [
     ['Helios General 235B', 'Model server', 18.2, 122], ['Helios Coder 80B', 'Model server', 6.4, 44], ['Kiwix', 'Offline libraries', 0.8, 3.1],
     ['brain service', 'Helios', 3.6, 2.4], ['Builder', 'Agent in Claude Code', 4.7, 1.2], ['Recruiter', 'Agent in Codex', 2.9, 0.9]
   ];
-  const SERVICES = [
-    ['Brain', 'Up 4 days 6 hours', 'Running', ''], ['Model server', '2 models loaded, 24 tok/s', 'Running', ''], ['Kiwix', '7 libraries, 412 GB', 'Running', ''],
-    ['Tailscale', 'Connected, 3 devices', 'Connected', ''], ['Backup', 'Time Machine 9:00 AM, off-site 3:00 AM', 'Backed up', 'done']
-  ];
-  const WN = 48;   /* samples per waveform */
-  /* one step of a reading: noise around its base, pulled back toward it so it never drifts off */
+  const SERVICES = [['Brain', 'Up 4 days 6 hours'], ['Model server', '2 models loaded, 24 tok/s'], ['Kiwix', '7 libraries, 412 GB'], ['Tailscale', 'Connected, 3 devices'], ['Backup', 'Time Machine 9:00 AM, off-site 3:00 AM']];
+  /* [title, detail, problem]: a problem shows in --stop; a healthy service shows only its detail */
+  function serviceRows() {
+    if (!H.live) return SERVICES.map(([n, d]) => [n, d, '']);
+    const hl = HL(), un = H.conn.settled === 'unreachable';
+    return SERVICES.map(([n, d]) => {
+      if (n === 'Brain') return un || !hl ? [n, 'Not answering', 'Unreachable'] : [n, 'Up ' + H.conn.upFor((Date.now() - Date.parse(hl.brainStartedAt)) / 1000) + ', v' + hl.version, ''];
+      if (n === 'Tailscale') return un ? [n, 'No route to the Mac Studio', 'No link'] : [n, 'Not connected yet. Phone access comes in Phase 5', ''];
+      return [n, d, ''];
+    });
+  }
+  const svcRow = ([n, d, problem]) => h.lrow(esc(n), esc(d), problem ? `<span class="sh-stop">${esc(problem)}</span>` : '',
+    { cls: 'row', attrs: `tabindex="0"${h.ai(`${n}\n${d}. ${problem || 'Healthy'}.`, 'metric')}` });
+  /* one row: title, detail, and the value as the trail */
+  const valueRow = (title, desc, value, ai) => h.lrow(esc(title), desc ? esc(desc) : '', value, { attrs: ai ? `tabindex="0"${h.ai(ai, 'metric')}` : '' });
+  /* one noise step around the base, pulled back toward it so a sample never drifts off */
   const stepV = (last, base, sw, max) => Math.min(max, Math.max(0, last + (Math.random() - .5) * sw + (base - last) * .2));
-  /* plotted range per waveform, default 0 to max. Memory sits near 171 of 256 GB, so plot it over 164 to 178 GB or the line is flat */
-  const PLOT = { mem: [164, 178] };
-  const wavePts = (vals, max, k) => { const [lo, hi] = (!HL() && PLOT[k]) || [0, max];
-    return vals.map((v, i) => `${(i / (WN - 1) * 200).toFixed(1)},${(38 - Math.min(1, Math.max(0, (v - lo) / (hi - lo))) * 34).toFixed(1)}`).join(' '); };
-  function healthRing(temp, up) {
-    const r = 46, C = 2 * Math.PI * r, ticks = Array.from({ length: 48 }, (_, i) => { const a = i / 48 * 2 * Math.PI;
-      return `<line x1="${60 + Math.sin(a) * 54}" y1="${60 - Math.cos(a) * 54}" x2="${60 + Math.sin(a) * (i % 12 ? 56 : 59)}" y2="${60 - Math.cos(a) * (i % 12 ? 56 : 59)}"/>`; }).join('');
-    return `<div class="sh-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><g class="tk">${ticks}</g><circle class="tr" cx="60" cy="60" r="${r}"/>` +
-      `<circle class="fl" cx="60" cy="60" r="${r}" stroke-dasharray="${(C * .96).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 60 60)"/></svg>` +
-      `<div class="sh-rv"><b class="num">96</b><span>Health</span></div></div>` +
-      `<div class="sh-facts"><div><span>Uptime</span><b class="num" data-up>${up}</b></div><div><span>Chip</span><b class="num" data-temp>${temp}</b></div><div><span>Fans</span><b class="num">1,240 rpm</b></div></div>`;
+  /* the page's one measurement: the status line, a readout and a slim meter. reading is HTML, pct null hides the meter */
+  function healthSummary(conn, reading, pct, sub) {
+    return `<section class="sh-sum" data-s="${conn[1]}" aria-label="Mac Studio health"><p class="sh-state sh-health">${esc(conn[0])}</p>` +
+      (reading ? `<p class="sh-read"><b class="num">${reading}</b> <span>${esc(sub)}</span></p>` : `<p class="sh-read"><span>${esc(sub)}</span></p>`) +
+      (pct != null ? `<div class="sh-meter" role="meter" aria-label="Unified memory in use" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>` : '') +
+      `</section>`;
   }
 
   const system = {
     render() {
-      const W = S.waves || (S.waves = {});
-      const hl = HL(), MS = minis(), conn = H.live ? STUDIO[H.conn.state] : STUDIO.nominal;
-      const temp = hl ? (hl.studio.chipTempC == null ? '—' : Math.round(hl.studio.chipTempC) + ' °C') : H.live ? '—' : '52 °C', up = hl ? H.conn.upFor(hl.studio.uptime) : H.live ? '—' : '4d 6h';
-      MS.forEach(([k, , , base, sw]) => { if (!W[k]) { let v = base; W[k] = Array.from({ length: WN }, () => (v = stepV(v, base, sw, Infinity))); } });
-      const miniHtml = MS.map(([k, t, meta, , , max, fmt, sub, d]) => h.panel(t, meta,
-        `<div class="sh-v"><b class="num" data-v="${k}">${fmt(W[k][WN - 1])}</b><span>${sub}</span></div>` +
-        `<svg class="sh-wave" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="200" y1="38" y2="38"/><polyline data-w="${k}" points="${wavePts(W[k], max, k)}"/></svg>`,
-        { status: 'run', cls: 'sh-mini', ai: d, kind: 'metric' })).join('');
-      const health = h.panel('Mac Studio', conn[0], healthRing(temp, up), { status: conn[1], cls: 'sh-health',
-        ai: hl ? `Mac Studio health\n${conn[0]}. Up ${up}, chip ${temp}.` : 'Mac Studio health\nHealth 96 of 100. Up 4 days 6 hours, chip at 52 °C, fans at 1,240 rpm. No warnings.', kind: 'metric' });
-      const SV = services();
-      const procs = `<div class="sh-scroll"><table class="table sh-table"><thead><tr><th>Process</th><th>Kind</th><th class="r">CPU</th><th class="r">Memory</th></tr></thead><tbody>` +
-        PROCS.map(([n, k, c, m]) => `<tr tabindex="0"${h.ai(`${n}\n${k}. ${c}% CPU, ${m} GB of memory.`, 'metric')}><td class="sh-pn">${n}</td><td class="sh-k">${k}</td>` +
-          `<td class="r num">${c.toFixed(1)}%</td><td class="r"><span class="sh-mem"><i style="width:${Math.max(2, m / 122 * 100)}%"></i></span><span class="num">${m} GB</span></td></tr>`).join('') + `</tbody></table></div>`;
-      const svc = `<div class="rows">` + SV.map(([n, d, st, tone]) =>
-        `<div class="row" tabindex="0"${h.ai(`${n}\n${d}. ${st}.`, 'metric')}><span class="row-main"><span class="row-title">${n}</span><span class="row-meta">${d}</span></span><span class="row-trail">${h.pill(st, tone)}</span></div>`).join('') + `</div>`;
-      return h.pageHead('Studio health', hl ? `${conn[0]}: ${GB(hl.studio.memUsed)} of ${GB(hl.studio.memTotal)} GB of memory in use, up ${up}.` : 'The Mac Studio is healthy: 171 of 256 GB of memory in use, chip at 52 °C, and last night’s backups finished.',
-        h.button('Ask Helios about it', { variant: 'ai', attrs: 'data-sh="ask"' })) +
-        `<div class="sh-top">${health}<div class="sh-minis">${miniHtml}</div></div>` +
-        `<div class="sh-bot">${h.panel('Top processes', '6 of 214', procs, { status: 'run' })}${h.panel('Services', `${SV.filter(r => r[3] !== 'warn').length} healthy`, svc, { status: SV.some(r => r[3] === 'warn') ? 'warn' : 'ok' })}</div>`;
+      const V = S.sysVals || (S.sysVals = {});
+      MINIS.forEach(([k, , , base]) => { if (V[k] == null) V[k] = base; });
+      const summary = healthSummary(STUDIO.nominal, `${Math.round(V.mem)}<small> of 256 GB</small>`, Math.round(V.mem / 256 * 100), 'Unified memory in use, 85 GB free');
+      const mac = h.group('This Mac', MINIS.map(([k, t, d, , , , fmt]) => valueRow(t, d, `<b class="sh-val num" data-v="${k}">${fmt(V[k])}</b>`, `${t}\n${d}`)).join('') +
+        valueRow('Uptime', '', `<b class="sh-val num" data-up>4d 6h</b>`) +
+        valueRow('Chip temperature', '', `<b class="sh-val num" data-temp>52 °C</b>`) +
+        valueRow('Fans', '', `<b class="sh-val num">1,240 rpm</b>`));
+      const services = h.group('Services', serviceRows().map(svcRow).join(''));
+      const procs = h.group('Top processes', `<div class="sh-scroll"><table class="table sh-table"><thead><tr><th>Process</th><th>Kind</th><th class="r">CPU</th><th class="r">Memory</th></tr></thead><tbody>` +
+        PROCS.map(([n, k, c, m]) => `<tr tabindex="0"${h.ai(`${n}\n${k}. ${c}% CPU, ${m} GB of memory.`, 'metric')}><td class="sh-pn">${n}</td><td class="sh-k">${k}</td><td class="r num">${c.toFixed(1)}%</td><td class="r num">${m} GB</td></tr>`).join('') +
+        `</tbody></table></div>`, { sub: '6 of 214 processes' });
+      return h.pageHead('Studio health', '', h.button('Ask Helios about it', { variant: 'ghost', attrs: 'data-sh="ask"' })) +
+        `<div class="u-col">${summary}${mac}${services}${procs}</div>`;
     },
     mount(el) {
-      const W = S.waves;
-      /* stream a new sample into every waveform; the interval stops when the page unmounts */
+      /* the sample streams a new reading into the This Mac rows; the interval stops when the page unmounts */
+      const V = S.sysVals;
       const iv = setInterval(() => {
-        minis().forEach(([k, , , base, sw, max, fmt]) => {
-          const a = W[k], v = stepV(a[a.length - 1], base, sw, max);
-          a.push(v); a.shift();
-          const pl = el.querySelector(`[data-w="${k}"]`), out = el.querySelector(`[data-v="${k}"]`);
-          if (pl) pl.setAttribute('points', wavePts(a, max, k));
-          if (out) out.innerHTML = fmt(v);
+        MINIS.forEach(([k, , , base, sw, max, fmt]) => {
+          V[k] = stepV(V[k], base, sw, max);
+          const out = el.querySelector(`[data-v="${k}"]`); if (out) out.innerHTML = fmt(V[k]);
         });
-        const t = el.querySelector('[data-temp]'), hl = HL();
-        if (hl) { const u = el.querySelector('[data-up]'); if (u) u.textContent = H.conn.upFor(hl.studio.uptime); }
-        else if (t) t.textContent = (51 + Math.round(Math.random() * 2)) + ' °C';
+        const t = el.querySelector('[data-temp]'); if (t) t.textContent = (51 + Math.round(Math.random() * 2)) + ' °C';
       }, reduced ? 3000 : 1000);
       el.addEventListener('click', (e) => {
         if (e.target.closest('[data-sh="ask"]')) H.panel.ask('How is the Mac Studio doing?', { title: 'Studio health', context: 'Health 96, 171 of 256 GB memory, chip 52 °C' });
       });
-      const had = !!HL(), offs = [H.on('conn', () => H.rerender()), H.on('health', () => { if (!had) H.rerender(); })];   /* status rows follow the frame's connection state */
-      return () => { clearInterval(iv); offs.forEach(f => f()); };
+      return () => clearInterval(iv);
     }
   };
 
@@ -647,48 +605,35 @@
   const models = {
     render() {
       const M = modelState(), loaded = MODELS.filter(m => M.loaded[m.id]), used = loaded.reduce((a, m) => a + m.gb, 0), free = TOTAL - used;
-      const pct = (n) => (n / TOTAL * 100).toFixed(3) + '%';
-      const segs = loaded.map(m => `<i class="mm-seg t-${m.tone}" style="width:${pct(m.gb)}"${h.ai(`${m.name}\n${gb(m.gb)} GB of memory, ${m.role.toLowerCase()}.`, 'metric')} tabindex="0"><span class="sr-only">${m.name}, ${gb(m.gb)} GB</span></i>`).join('');
-      const ticks = Array.from({ length: 17 }, (_, i) => { const v = i * 16; return `<span class="mm-tick${v % 64 === 0 ? ' major' : ''}" style="left:${pct(v)}">${v % 64 === 0 ? `<b class="num">${v}</b>` : ''}</span>`; }).join('');
-      const bar = `<div class="mm-bar" role="meter" aria-label="Memory in use" aria-valuemin="0" aria-valuemax="${TOTAL}" aria-valuenow="${Math.round(used)}">` +
-        `<div class="mm-red" style="left:90%"></div><div class="mm-track">${segs}</div><div class="mm-needle" style="left:${pct(used)}"><b class="num">${gb(Math.round(used * 10) / 10)} GB</b></div>` +
-        `<div class="mm-scale" aria-hidden="true">${ticks}</div></div>`;
-      const legend = `<div class="mm-legend">` + loaded.map(m => `<span><i class="t-${m.tone}"></i>${m.name}<b class="num">${gb(m.gb)} GB</b></span>`).join('') +
-        `<span class="free"><i></i>Free<b class="num">${gb(Math.round(free * 10) / 10)} GB</b></span></div>`;
-      const mem = h.panel('Memory', `${gb(Math.round(used * 10) / 10)} of ${TOTAL} GB in use`, bar + legend, { status: 'run', cls: 'mm-mem',
-        ai: `Mac Studio memory\n${Math.round(used)} of 256 GB in use by ${loaded.map(m => m.name).join(', ')}. ${Math.round(free)} GB free.`, kind: 'metric' });
-
       const rows = MODELS.map(m => {
-        const on = M.loaded[m.id], fits = m.gb <= free, def = M.chat === m.id ? 'Default for chat' : M.code === m.id ? 'Default for code' : '';
+        const on = M.loaded[m.id], fits = m.gb <= free, def = M.chat === m.id ? 'default for chat' : M.code === m.id ? 'default for code' : '';
         const btn = on ? h.button('Unload', { size: 'sm', attrs: `data-mm="unload" data-id="${m.id}" aria-label="Unload ${m.name}"` })
           : h.button('Load', { size: 'sm', attrs: `data-mm="load" data-id="${m.id}" aria-label="Load ${m.name}"${fits ? '' : ' disabled'}` });
-        return `<tr tabindex="0"${h.ai(`${m.name}\n${m.role}. ${gb(m.gb)} GB, ${m.q}, ${m.speed}. ${on ? 'Loaded in memory' : 'On disk, not loaded'}.${def ? ' ' + def + ' offline.' : ''}`, 'metric', on ? 'Unload it|Run a quick benchmark' : 'Load it|Run a quick benchmark')}>` +
-          `<td><div class="mm-name">${m.name}</div><div class="mm-sub">${m.role}${def ? `, <b>${def.toLowerCase()}</b>` : ''}</div></td>` +
-          `<td class="r">${gb(m.gb)} GB</td><td class="mm-q">${m.q}</td><td class="r mm-speed">${m.speed}</td>` +
-          `<td>${on ? h.pill('Loaded', 'done') : h.pill(fits ? 'On disk' : 'Too big to load', fits ? 'sched' : 'warn')}</td><td class="r">${btn}</td></tr>`;
+        const state = on ? `<span class="mdl-state">In memory</span>` : fits ? '' : `<span class="mdl-stop">Too big to load</span>`;
+        return h.lrow(esc(m.name), `${esc(m.role)}, ${gb(m.gb)} GB${def ? ', ' + def : ''}`, state + btn,
+          { cls: 'mdl', attrs: `tabindex="0"${h.ai(`${m.name}\n${m.role}. ${gb(m.gb)} GB, ${m.q}, ${m.speed}. ${on ? 'Loaded in memory' : 'On disk, not loaded'}.${def ? ' ' + def.charAt(0).toUpperCase() + def.slice(1) + ' offline.' : ''}`, 'metric', on ? 'Unload it|Run a quick benchmark' : 'Load it|Run a quick benchmark')}` });
       }).join('');
-      const table = `<div class="mm-scroll"><table class="table mm-table"><thead><tr><th>Model</th><th class="r">Memory</th><th class="mm-q">Format</th><th class="r mm-speed">Speed</th><th>State</th><th class="r"><span class="sr-only">Action</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 
       const opt = (ids, cur) => ids.map(id => { const m = MODELS.find(x => x.id === id); return `<option value="${id}"${id === cur ? ' selected' : ''}>${m.name}</option>`; }).join('');
-      const defs =
-        `<div class="mm-def"><label for="mm-chat">Chat</label><select id="mm-chat" class="input" data-mm="chat">${opt(['general', 'llama'], M.chat)}</select></div>` +
-        `<div class="mm-def"><label for="mm-code">Code</label><select id="mm-code" class="input" data-mm="code">${opt(['coder', 'general'], M.code)}</select></div>` +
-        `<div class="mm-def"><label for="mm-stt">Speech to text</label><select id="mm-stt" class="input" disabled title="Whisper large v3 is the only speech-to-text model installed">${opt(['whisper'], 'whisper')}</select></div>` +
-        `<div class="mm-def"><label for="mm-voice">Voice</label><select id="mm-voice" class="input" disabled title="Helios Voice is the only voice model installed">${opt(['voice'], 'voice')}</select></div>`;
-      const defaults = h.panel('Default when offline', 'When you’re online, Auto can also use Claude or Codex', `<div class="mm-defs">${defs}</div>`, { status: 'none' });
-
-      const hf = M.hf ? h.panel('Hugging Face', `${HF.length} results for your Mac Studio`, `<div class="rows">` + HF.map(x => {
+      const onGroup = h.group('On this Mac', rows, { sub: `${loaded.length} of ${MODELS.length} loaded, ${gb(Math.round(used * 10) / 10)} GB in memory` });
+      const hf = M.hf ? h.group('Hugging Face', HF.map(x => {
         const fit = x.size <= free, got = M.got[x.name];
-        return `<div class="row" tabindex="0"${h.ai(`${x.name}\nFrom ${x.by} on Hugging Face. ${x.note}. ${gb(x.size)} GB at 4-bit, ${x.dl} downloads. ${fit ? 'Fits in free memory.' : `Needs ${gb(x.size)} GB; ${Math.round(free)} GB is free.`}`, 'product')}>` +
-          `<span class="row-main"><span class="row-title">${x.name}</span><span class="row-meta">${x.by}, ${x.note.toLowerCase()}, ${x.dl} downloads</span></span>` +
-          `<span class="row-trail"><span class="mm-fit${fit ? '' : ' no'}">${gb(x.size)} GB, ${fit ? 'fits' : 'too big'}</span>` +
-          (got ? h.pill('Downloading', 'run') : h.button('Download', { size: 'sm', attrs: `data-mm="get" data-name="${esc(x.name)}"${fit ? '' : ' disabled'}` })) + `</span></div>`;
-      }).join('') + `</div>`, { status: 'none' }) : '';
+        return h.lrow(esc(x.name), `${esc(x.by)}, ${esc(x.note.toLowerCase())}, ${x.dl} downloads`,
+          `<span class="mdl-fit${fit ? '' : ' no'}">${gb(x.size)} GB, ${fit ? 'fits' : 'too big'}</span>` +
+          (got ? `<span class="mdl-state">Downloading</span>` : h.button('Download', { size: 'sm', attrs: `data-mm="get" data-name="${esc(x.name)}"${fit ? '' : ' disabled'}` })),
+          { cls: 'mdl', attrs: `tabindex="0"${h.ai(`${x.name}\nFrom ${x.by} on Hugging Face. ${x.note}. ${gb(x.size)} GB at 4-bit, ${x.dl} downloads. ${fit ? 'Fits in free memory.' : `Needs ${gb(x.size)} GB; ${Math.round(free)} GB is free.`}`, 'product')}` });
+      }).join(''), { sub: `${HF.length} results for your Mac Studio` }) : '';
+      const defs = h.group('Offline defaults',
+        h.lrow('<label for="mm-chat">Chat</label>', 'Answers when you’re offline', `<select id="mm-chat" class="input" data-mm="chat">${opt(['general', 'llama'], M.chat)}</select>`) +
+        h.lrow('<label for="mm-code">Code</label>', 'Writes code when you’re offline', `<select id="mm-code" class="input" data-mm="code">${opt(['coder', 'general'], M.code)}</select>`) +
+        h.lrow('<label for="mm-stt">Speech to text</label>', 'Whisper large v3 is the only speech-to-text model installed', `<select id="mm-stt" class="input" disabled title="Whisper large v3 is the only speech-to-text model installed">${opt(['whisper'], 'whisper')}</select>`) +
+        h.lrow('<label for="mm-voice">Voice</label>', 'Helios Voice is the only voice model installed', `<select id="mm-voice" class="input" disabled title="Helios Voice is the only voice model installed">${opt(['voice'], 'voice')}</select>`),
+        { sub: 'When you’re online, Auto can also use Claude or Codex' });
 
       const chatName = MODELS.find(m => m.id === M.chat).name;
       return h.pageHead('Local models', `${chatName} answers when you’re offline. ${loaded.length} models are loaded on the Mac Studio, with ${Math.round(free)} GB of memory free.`,
         h.button(M.hf ? 'Hide Hugging Face' : 'Browse Hugging Face', { icon: 'search', attrs: 'data-mm="hf"' + pressed(M.hf) })) +
-        `<div class="stack">${mem}${hf}${h.panel('On this Mac', `${MODELS.length} models, ${loaded.length} loaded`, table, { status: 'ok' })}${defaults}</div>`;
+        `<div class="u-col">${onGroup}${hf}${defs}</div>`;
     },
     mount(el) {
       const M = modelState();
@@ -745,9 +690,10 @@
     if (!q.trim()) return h.empty('Type a question or a few words. Helios searches all 7 libraries on the Mac Studio, no internet needed.');
     if (!r.length) return h.empty(`Nothing in ${scope === 'all' ? 'the offline libraries' : libName(scope)} matches “${esc(q)}”. Try fewer words${scope === 'all' ? '' : ', or search all libraries'}.`,
       scope === 'all' ? '' : h.button('Search all libraries', { attrs: 'data-kn="all"' }));
-    return `<div class="kn-count">${plural(r.length, 'result')} in ${scope === 'all' ? new Set(r.map(x => x.lib)).size + ' ' + (new Set(r.map(x => x.lib)).size === 1 ? 'library' : 'libraries') : libName(scope)}</div><div class="rows kn-results">` + r.map(c =>
-      `<a class="row kn-hit" href="#" data-kn="open" data-t="${esc(c.t)}"${h.ai(`${esc(c.t)}\nFrom ${libName(c.lib)} offline. ${esc(c.s)}`, 'note', 'Save it to the vault|Find related sources')}>` +
-      `<span class="row-main"><span class="kn-src">${libName(c.lib)}<span class="faint">, ${esc(c.m)}</span></span><span class="kn-t">${mark(c.t, q)}</span><span class="kn-s">${mark(c.s, q)}</span></span></a>`).join('') + `</div>`;
+    const libs = new Set(r.map(x => x.lib)).size;
+    return h.group(`${plural(r.length, 'result')} in ${scope === 'all' ? libs + ' ' + (libs === 1 ? 'library' : 'libraries') : libName(scope)}`, r.map(c =>
+      h.lrow(mark(c.t, q), `${libName(c.lib)}${c.m ? ', ' + esc(c.m) : ''}. ${mark(c.s, q)}`, '',
+        { href: '#', cls: 'kn-hit', attrs: `data-kn="open" data-t="${esc(c.t)}"${h.ai(`${esc(c.t)}\nFrom ${libName(c.lib)} offline. ${esc(c.s)}`, 'note', 'Save it to the vault|Find related sources')}` })).join(''));
   }
 
   const knowledge = {
@@ -761,23 +707,18 @@
         `<div class="chips kn-scope" role="group" aria-label="Search in">` + scopes.map(([k, l, full]) => `<button type="button" class="chip" data-scope="${k}"${pressed(K.scope === k)}${full ? ` title="${full}"` : ''}>${l}</button>`).join('') + `</div>` +
         `<div class="kn-out" aria-live="polite">${resultsHtml(K.q, K.scope)}</div>`;
       const rows = LIBS.map(l => {
-        const upd = l.update && !K.updated;
-        return `<tr tabindex="0"${h.ai(`${l.name}\n${l.note}. ${gb(l.size)} GB, ${l.items}. Updated ${l.upd}.${upd ? ' An update is available (' + l.update + ').' : ''}`, 'note', upd ? 'Update it' : 'Search only this')}>` +
-          `<td><div class="kn-name">${l.name}</div><div class="kn-note">${l.note}</div></td><td class="r">${gb(l.size)} GB</td><td class="kn-items">${l.items}</td>` +
-          `<td>${upd ? h.pill('Update ready', 'need') : `<span class="kn-upd">${l.id === 'stackoverflow' && K.updated ? 'Today' : l.upd}</span>`}</td>` +
-          `<td class="r">${upd ? h.button('Update', { size: 'sm', attrs: 'data-kn="update"' }) : ''}</td></tr>`;
+        const upd = l.update && !K.updated, when = l.id === 'stackoverflow' && K.updated ? 'today' : l.upd;
+        return h.lrow(esc(l.name), `${esc(l.note)}, ${gb(l.size)} GB, ${esc(l.items)}. Updated ${when}.${upd ? ` An update is available (${esc(l.update)}).` : ''}`,
+          upd ? h.button('Update', { size: 'sm', attrs: 'data-kn="update"' }) : '',
+          { attrs: `tabindex="0"${h.ai(`${l.name}\n${l.note}. ${gb(l.size)} GB, ${l.items}. Updated ${l.upd}.${upd ? ' An update is available (' + l.update + ').' : ''}`, 'note', upd ? 'Update it' : 'Search only this')}` });
       }).join('');
-      const libs = h.panel('Libraries', `${LIBS.length} libraries, ${Math.round(total)} GB`, `<table class="table kn-table"><thead><tr><th>Library</th><th class="r">Size</th><th class="kn-items">Contents</th><th>Updated</th><th><span class="sr-only">Action</span></th></tr></thead><tbody>${rows}</tbody></table>`,
-        { status: 'ok', foot: 'Kiwix keeps these current. Reader rebuilds the paper index every night at 2:00 AM.' });
+      const libs = h.group('Libraries', rows, { sub: `${LIBS.length} libraries, ${Math.round(total)} GB in all` });
       const share = [['Projects and media', 1024], ['Local models', 228], ['Offline libraries', 412], ['System', 230], ['Helios vault', 18]];
-      const storage = h.panel('Storage', '1.9 of 4 TB',
-        h.gauge(.475, '1.9', 'of 4 TB', 'Mac Studio', 'role="meter" aria-label="Storage used" aria-valuemin="0" aria-valuemax="4" aria-valuenow="1.9"') +
-        `<div class="kn-share">` + share.map(([n, v]) => `<div class="kn-sh${n === 'Offline libraries' ? ' on' : ''}"><span>${n}</span><b class="num">${v >= 1000 ? (v / 1000).toFixed(1) + ' TB' : v + ' GB'}</b></div>`).join('') + `</div>`,
-        { status: 'ok', ai: 'Mac Studio storage\n1.9 of 4 TB used: projects and media 1.0 TB, local models 228 GB, offline libraries 412 GB, system 230 GB, vault 18 GB.', kind: 'metric' });
+      const storage = h.group('Storage', share.map(([n, v]) => h.lrow(esc(n), '', `<span class="num">${v >= 1000 ? (v / 1000).toFixed(1) + ' TB' : v + ' GB'}</span>`)).join(''),
+        { sub: '1.9 of 4 TB used on the Mac Studio' });
       return h.pageHead('Offline knowledge', `Seven libraries live on the Mac Studio, ${Math.round(total)} GB in all. Helios searches them first for facts, and they keep working without internet.`,
-        h.button('Find more libraries', { variant: 'ai', attrs: 'data-kn="more"' })) +
-        h.panel('', '', search, { status: 'none', cls: 'kn-searchbox' }) +
-        `<div class="kn-grid">${libs}${storage}</div>`;
+        h.button('Find more libraries', { variant: 'ghost', attrs: 'data-kn="more"' })) +
+        `<div class="u-col"><div class="kn-find">${search}</div>${libs}<p class="kn-foot">Kiwix keeps these current. Reader rebuilds the paper index every night at 2:00 AM.</p>${storage}</div>`;
     },
     mount(el) {
       const K = S.kn, input = el.querySelector('#kn-q'), out = el.querySelector('.kn-out');
@@ -923,7 +864,7 @@
             `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button>` +
             `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button></div>` +
             `<div class="comp-foot"><button class="comp-chip" type="button" data-cx="local" aria-pressed="${!!S.cxLocal}">Force local</button><span class="spacer"></span>` +
-            H.modelChip('data-cx="model"', S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort()) + `</div></div>` +
+            H.effortChip('data-cx="model"', S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort()) + `</div></div>` +
             `<p class="cx-hint" id="cx-compose-hint">/ for commands, @ for context</p></div>` +
           `</div>`;
       },
@@ -947,7 +888,7 @@
         const chip=()=>el.querySelector('[data-cx="model"]'), paint=()=>H.paintModelChip(chip(), S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort());
         const setEffort=label=>{ S.cxEffort=label; paint(); };
         const openPicker=b=>H.modelMenu(b, S.cxModel || H.prefs.model(), label=>{ S.cxModel=label; paint(); }, S.cxEffort || H.prefs.effort(), setEffort);
-        const unbindSlash=H.chat.bindCommands(ta,'cx-slash-picker',{ model:()=>openPicker(chip()), effort:()=>H.effortMenu(chip(), S.cxEffort || H.prefs.effort(), setEffort), local:()=>el.querySelector('[data-cx="local"]').click(), send:()=>send() });
+        const unbindSlash=H.chat.bindCommands(ta,'cx-slash-picker',{ model:()=>openPicker(chip()), effort:()=>H.effortMenu(chip(), S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort(), setEffort), local:()=>el.querySelector('[data-cx="local"]').click(), send:()=>send() });
         /* the canvas is the one conversation surface here: tuck the Helios panel away on the way in,
            bring it back when Daniel leaves the chats (re-renders and chat-to-chat moves keep it as he left it) */
         if (!S.inChat) { S.inChat = true; if (H.panel.isOpen()) { S.chatHidPanel = true; H.panel.close({ instant: true }); } }
@@ -1059,35 +1000,38 @@
   }
   const decimalGB = value => Number.isFinite(value) ? Number(value.toFixed(2)) + ' GB' : 'Unknown';
   function liveModelsRender() {
-    const rows = S.liveModels;
-    const memory = HL() ? `${GB(HL().studio.memUsed)} of ${GB(HL().studio.memTotal)} GiB in use on this Mac` : 'Memory unavailable';
-    const table = !rows ? h.skeletonRows(4) : !rows.length ? h.empty('No models registered.') :
-      `<div class="mm-scroll"><table class="table mm-table"><thead><tr><th>Model</th><th>Weights</th><th>Memory estimate</th><th>State</th><th>Action</th></tr></thead><tbody>` + rows.map(m =>
-        `<tr><td><div class="mm-name">${esc(m.name)}</div><div class="mm-sub">${esc(m.role)}</div></td><td>${decimalGB(m.sizeGB)}</td><td>${decimalGB(m.memGB)}</td><td>${h.pill(m.loaded ? 'Loaded' : 'Not loaded', m.loaded ? 'done' : 'sched')}</td><td>${h.button(m.loaded ? 'Unload' : 'Load', {size:'sm',attrs:`data-model-action="${m.loaded ? 'unload' : 'load'}" data-id="${esc(m.id)}" aria-label="${m.loaded ? 'Unload' : 'Load'} ${esc(m.name)}"${S.modelBusy ? ' disabled' : ''}`})}</td></tr>`).join('') + '</tbody></table></div>';
-    return h.pageHead('Local models', memory) + `<div class="stack"><p role="alert">${esc(S.modelError || '')}</p>${h.panel('On this Mac', 'Memory values are estimates, not measured process RSS', table, {status:'none'})}</div>`;
+    const rows = S.liveModels, hl = HL();
+    const memory = hl ? `${GB(hl.studio.memUsed)} of ${GB(hl.studio.memTotal)} GiB in use on this Mac` : 'Memory unavailable';
+    const body = !rows ? h.skeletonRows(4) : !rows.length ? h.empty('No models registered.') : rows.map(m =>
+      h.lrow(esc(m.name), `${esc(m.role)}, ${decimalGB(m.sizeGB)}`, (m.loaded ? `<span class="mdl-state">${decimalGB(m.memGB)} in memory</span>` : '') +
+        h.button(m.loaded ? 'Unload' : 'Load', { size: 'sm', attrs: `data-model-action="${m.loaded ? 'unload' : 'load'}" data-id="${esc(m.id)}" aria-label="${m.loaded ? 'Unload' : 'Load'} ${esc(m.name)}"${S.modelBusy ? ' disabled' : ''}` }),
+        { cls: 'mdl' })).join('');
+    return h.pageHead('Local models', memory) +
+      `<div class="u-col"><p role="alert" class="mdl-alert">${esc(S.modelError || '')}</p>${h.group('On this Mac', body, { sub: 'Memory values are estimates, not measured process RSS' })}</div>`;
   }
   function liveModelsMount(el) {
-    let alive = true, refreshing = false; const abort = new AbortController();
+    let alive = true, refreshing = false, gen = 0; const abort = new AbortController();
     async function refresh() {
       if (refreshing || S.modelBusy) return;
-      refreshing = true;
-      try { const rows = await commandApi('/api/models', 'GET', abort.signal); if (alive && !S.modelBusy) { S.liveModels = rows; el.innerHTML = liveModelsRender(); } }
+      refreshing = true; const mine = gen;
+      try { const rows = await commandApi('/api/models', 'GET', abort.signal); if (alive && !S.modelBusy && mine === gen) { S.liveModels = rows; el.innerHTML = liveModelsRender(); } }
       catch (e) { if (alive) { S.modelError = e.message; el.innerHTML = liveModelsRender(); } }
       finally { refreshing = false; }
     }
     el.addEventListener('click', async e => {
       const button = e.target.closest('[data-model-action]'); if (!button || S.modelBusy) return;
-      S.modelBusy = true; S.modelError = ''; el.innerHTML = liveModelsRender();
+      S.modelBusy = true; gen++; S.modelError = ''; el.innerHTML = liveModelsRender();
       try { S.liveModels = await commandApi('/api/models/' + encodeURIComponent(button.dataset.id) + '/' + button.dataset.modelAction, 'POST', abort.signal); }
       catch (e) { if (alive) S.modelError = e.message; }
-      finally { S.modelBusy = false; if (alive) await refresh(); }
+      finally { S.modelBusy = false; if (alive) { el.innerHTML = liveModelsRender(); refresh(); } }
     });
     refresh(); const timer = setInterval(refresh, 5000);
     return () => { alive = false; abort.abort(); clearInterval(timer); };
   }
   function liveKnowledgeRender() {
     return h.pageHead('Offline knowledge', 'Search installed libraries on the Mac, and add more below.') +
-      `<div class="stack"><div data-live-libraries>${h.panel('Libraries', '', h.skeletonRows(5), { status: 'none' })}</div><form class="kn-search" role="search" data-live-knowledge><label class="sr-only" for="kn-q">Search the offline libraries</label>${ic('search','s20')}<input id="kn-q" class="kn-input" placeholder="Search offline libraries" value="${esc(S.liveKnowledgeQuery || '')}"><button type="submit" class="btn">Search</button></form><p role="status" data-knowledge-status></p><div data-live-results></div><div data-live-suggested></div></div>`;
+      `<div class="u-col"><form class="kn-search" role="search" data-live-knowledge><label class="sr-only" for="kn-q">Search the offline libraries</label>${ic('search','s20')}<input id="kn-q" class="kn-input" placeholder="Search offline libraries" value="${esc(S.liveKnowledgeQuery || '')}"><button type="submit" class="btn">Search</button></form>` +
+      `<p role="status" class="kn-status" data-knowledge-status></p><div data-live-results></div><div data-live-libraries>${h.group('Libraries', h.skeletonRows(5))}</div><div data-live-suggested></div></div>`;
   }
   function liveKnowledgeMount(el) {
     let alive = true, revision = 0; const abort = new AbortController(), busy = new Set();
@@ -1098,13 +1042,16 @@
     function registry() {
       if (!alive) return;
       const added = l => l.status === 'installed', shown = libraries.filter(l => !l.suggested || added(l)), offered = libraries.filter(l => l.suggested && !added(l));
-      el.querySelector('[data-live-libraries]').innerHTML = h.panel('Libraries', `${shown.length} registered`, '<div class="rows">' + shown.map(l =>
-        `<div class="row" data-library="${esc(l.id)}"><span class="row-main"><span class="row-title">${esc(l.name)}</span><span class="row-meta">${esc(l.status)}, ${decimalGB(l.sizeGB)}, ${esc(l.updated || 'Unknown date')}</span></span><span class="row-trail">${h.button(busy.has(l.id) ? 'Updating…' : 'Update',{size:'sm',attrs:`data-update-library="${esc(l.id)}" aria-label="Update ${esc(l.name)}"${busy.has(l.id) ? ' disabled' : ''}`})}</span></div>`).join('') + '</div>',{status:'none'});
+      el.querySelector('[data-live-libraries]').innerHTML = h.group('Libraries', shown.map(l =>
+        h.lrow(esc(l.name), `${esc(l.status)}, ${decimalGB(l.sizeGB)}, ${l.updated ? 'updated ' + esc(l.updated) : 'Unknown date'}`,
+          h.button(busy.has(l.id) ? 'Updating…' : 'Update', { size: 'sm', attrs: `data-update-library="${esc(l.id)}" aria-label="Update ${esc(l.name)}"${busy.has(l.id) ? ' disabled' : ''}` }),
+          { attrs: `data-library="${esc(l.id)}"` })).join('') || h.empty('No libraries yet.'), { sub: `${shown.length} registered` });
       const groups = [...new Set(offered.map(l => l.group))];
-      el.querySelector('[data-live-suggested]').innerHTML = offered.length ? h.panel('Worth adding', `${offered.length} libraries, ${Math.round(offered.reduce((a, l) => a + l.downloadGB, 0))} GB in all`,
-        groups.map(g => `<h3 class="kn-group">${esc(g)}</h3><div class="rows">` + offered.filter(l => l.group === g).map(l =>
-          `<div class="row" data-suggested="${esc(l.id)}"><span class="row-main"><span class="row-title">${esc(l.name)}</span><span class="row-meta">${esc(l.why)}</span></span><span class="row-trail"><span class="num faint">${shortGB(l.downloadGB)}</span>${h.button(busy.has(l.id) ? 'Downloading…' : 'Download',{size:'sm',attrs:`data-add-library="${esc(l.id)}" aria-label="Download ${esc(l.name)}"${busy.has(l.id) ? ' disabled' : ''}`})}</span></div>`).join('') + '</div>').join(''),
-        { status: 'none', foot: 'Sizes are from the Kiwix catalog. Once downloaded, Helios searches a library like any other, offline.' }) : '';
+      el.querySelector('[data-live-suggested]').innerHTML = groups.map(g => h.group(esc(g), offered.filter(l => l.group === g).map(l =>
+        h.lrow(esc(l.name), esc(l.why), `<span class="num kn-size">${shortGB(l.downloadGB)}</span>` +
+          h.button(busy.has(l.id) ? 'Downloading…' : 'Download', { size: 'sm', attrs: `data-add-library="${esc(l.id)}" aria-label="Download ${esc(l.name)}"${busy.has(l.id) ? ' disabled' : ''}` }),
+          { attrs: `data-suggested="${esc(l.id)}"` })).join(''))).join('') +
+        (offered.length ? '<p class="kn-foot">Sizes are from the Kiwix catalog. Once downloaded, Helios searches a library like any other, offline.</p>' : '');
     }
     async function install(id) {
       busy.add(id); registry(); status('Downloading ' + name(id) + '…');
@@ -1115,7 +1062,9 @@
     function results() {
       if (!alive) return;
       const groups = [...new Set(found.results.map(r => r.lib))];
-      el.querySelector('[data-live-results]').innerHTML = groups.map(id => `<section data-library-results="${esc(id)}">${h.panel(esc(name(id)), '', '<div class="rows">' + found.results.filter(r => r.lib === id).map(r => `<div class="row kn-hit"><span class="row-main"><span class="kn-t">${H.chat.sources([r])}</span><span class="kn-s">${esc(r.s)}</span></span></div>`).join('') + '</div>', {status:'none'})}</section>`).join('') || h.empty(S.liveKnowledgeQuery ? 'No matching results in available libraries.' : 'Type a question or a few words.');
+      el.querySelector('[data-live-results]').innerHTML = groups.map(id => `<div data-library-results="${esc(id)}">${h.group(esc(name(id)),
+        found.results.filter(r => r.lib === id).map(r => h.lrow(H.chat.sources([r]), esc(r.s), '')).join(''))}</div>`).join('') ||
+        h.empty(S.liveKnowledgeQuery ? 'No matching results in available libraries.' : 'Type a question or a few words.');
     }
     async function search() {
       const current = ++revision, q = el.querySelector('#kn-q').value.trim(); S.liveKnowledgeQuery = q;
@@ -1149,12 +1098,17 @@
     return () => { alive = false; ++revision; abort.abort(); };
   }
   function liveSystemRender() {
-    const health = HL(), conn = STUDIO[H.conn.state] || STUDIO.unreachable;
-    const reading = (key,title,used,total) => h.panel(title,'Reported by the brain', `<div class="sh-v" data-health="${key}"><b class="num">${GB(used)}<small> of ${GB(total)} GiB</small></b><span>${GB(total-used)} GiB free</span></div>`,{status:'none'});
-    return h.pageHead('Studio health',health ? 'Current system readings from the Mac.' : 'Waiting for system readings…') +
-      `<div class="stack">${h.panel('Mac Studio',conn[0],`<div class="sh-facts"><div><span>Uptime</span><b class="num" data-up>${health ? H.conn.upFor(health.studio.uptime) : '—'}</b></div><div><span>Chip</span><b class="num" data-temp>${health && health.studio.chipTempC != null ? esc(health.studio.chipTempC) + ' °C' : '—'}</b></div></div>`,{cls:'sh-health',status:conn[1]})}` +
-      (health ? reading('memory','Unified memory',health.studio.memUsed,health.studio.memTotal) + reading('disk','Disk',health.studio.diskUsed,health.studio.diskTotal) : '') +
-      h.panel('Connection','',`<div class="row">${H.conn.settled === 'unreachable' ? 'No link to the brain; readings are last known.' : health && !health.internet ? 'Offline, local models' : 'Brain connected'}</div>`,{status:'none'}) + '</div>';
+    const hl = HL(), conn = STUDIO[H.conn.state] || STUDIO.unreachable;
+    const summary = hl ? healthSummary(conn, `${GB(hl.studio.memUsed)}<small> of ${GB(hl.studio.memTotal)} GB</small>`, Math.round(hl.studio.memUsed / hl.studio.memTotal * 100), 'Unified memory in use')
+      : healthSummary(conn, '', null, 'Waiting for system readings…');
+    const mac = h.group('This Mac', (hl ? valueRow('Unified memory', `${GB(hl.studio.memTotal - hl.studio.memUsed)} GB free`,
+        `<b class="sh-val num" data-health="memory">${GB(hl.studio.memUsed)}<small> of ${GB(hl.studio.memTotal)} GB</small></b>`) +
+      valueRow('Disk', `${GB(hl.studio.diskTotal - hl.studio.diskUsed)} GB free`,
+        `<b class="sh-val num" data-health="disk">${GB(hl.studio.diskUsed)}<small> of ${GB(hl.studio.diskTotal)} GB</small></b>`) : '') +
+      valueRow('Uptime', '', `<b class="sh-val num" data-up>${hl ? H.conn.upFor(hl.studio.uptime) : '—'}</b>`) +
+      valueRow('Chip temperature', '', `<b class="sh-val num" data-temp>${hl && hl.studio.chipTempC != null ? esc(Math.round(hl.studio.chipTempC)) + ' °C' : '—'}</b>`));
+    const services = h.group('Services', serviceRows().map(svcRow).join(''));
+    return h.pageHead('Studio health', '') + `<div class="u-col">${summary}${mac}${services}</div>`;
   }
   function liveSystemMount(el) {
     const render = () => { el.innerHTML = liveSystemRender(); };

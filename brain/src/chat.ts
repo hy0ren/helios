@@ -13,12 +13,14 @@ import { streamLocal, type Message } from './local-llm.ts';
 import { FREE_NONE, type Free } from './free.ts';
 import { realProbe } from './health.ts';
 import { COLLECTIONS } from './collections.ts';
+import { clamp, CLAUDE_FALLBACK, CODEX_FALLBACK, FREE_CAPS, type createCapabilities } from './capabilities.ts';
 
 const EFFORT = { Low: 'low', Medium: 'medium', High: 'high', 'Extra high': 'xhigh', Max: 'max' } as const;
 const deep = (e: string) => e === 'High' || e === 'Extra high' || e === 'Max';
 
 export interface ChatRequest {
   chatId?: string; text: string; choice: RouteRequest['choice']; effort: 'Low' | 'Medium' | 'High' | 'Extra high' | 'Max';
+  fast?: boolean; ultra?: boolean; thinking?: boolean;
   context: string[]; via?: 'voice'; forceLocal?: boolean; inlineContext?: { text: string; section: string; sensitivity?: Sensitivity }[];
 }
 export interface ChatEvent { event: 'meta' | 'text' | 'done' | 'error'; data: Record<string, unknown> }
@@ -27,7 +29,7 @@ interface Dependencies {
   dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'>; caps: Caps; models: Pick<ModelManager, 'url'> & Partial<Pick<ModelManager, 'choices'>>;
   local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; free?: Pick<Free, 'stream'>; internet?: () => Promise<boolean>;
   ground?: (text: string) => Promise<{ passages: ChatSource[]; block: string }>;
-  replyMs?: number; keepMs?: number;
+  replyMs?: number; keepMs?: number; capabilities?: Pick<ReturnType<typeof createCapabilities>, 'claude' | 'codex'>;
 }
 const rank = { cloud: 0, summary: 1, local: 2 };
 const stricter = (a: Sensitivity, b: Sensitivity): Sensitivity => rank[a] >= rank[b] ? a : b;
@@ -48,6 +50,7 @@ export function validateChatRequest(value: unknown): ChatRequest {
     || (r.chatId !== undefined && (typeof r.chatId !== 'string' || !/^chat-[0-9a-f-]{36}$/.test(r.chatId)))
     || (r.via !== undefined && r.via !== 'voice')
     || (r.forceLocal !== undefined && typeof r.forceLocal !== 'boolean')
+    || [r.fast, r.ultra, r.thinking].some(b => b !== undefined && typeof b !== 'boolean')
     || (r.inlineContext !== undefined && (!Array.isArray(r.inlineContext) || r.inlineContext.length > 50 || r.inlineContext.some(c => !c || typeof c.text !== 'string' || c.text.length > 200_000 || typeof c.section !== 'string' || !c.section || (c.sensitivity !== undefined && !['cloud', 'summary', 'local'].includes(c.sensitivity)))))) throw new Error('Invalid chat request');
   return r;
 }
@@ -115,20 +118,28 @@ export function createChatService(deps: Dependencies) {
       const system = (grounded.block ? grounded.block + '\n\n' : '') + (target === 'free' ? FREE_SYSTEM : 'You are Helios.') + (deep(req.effort) ? '\n\nThink step by step.' : '');
       const cliPrompt = `${system}\n\n${prompt}`;
       // Daniel's saved model per provider; effort is passed through, never a model swap.
-      const choices = await deps.models.choices?.() ?? DEFAULT_CHOICES, effort = EFFORT[req.effort];
+      const choices = await deps.models.choices?.() ?? DEFAULT_CHOICES, wanted = EFFORT[req.effort];
+      // Only the switches the menu shows for this choice count; Auto shows none.
+      const fast = (req.choice === 'Claude' || req.choice === 'Codex') && !!req.fast, ultra = req.choice === 'Codex' && !!req.ultra;
+      const thinking = !(req.choice === 'Local general' || req.choice === 'Local coder') || req.thinking !== false;
       const cwd = deps.dataDir ? join(deps.dataDir, 'chat-cwd', id) : await mkdtemp(join(tmpdir(), 'helios-chat-'));
       await mkdir(cwd, { recursive: true, mode: 0o700 });
       if (controller.signal.aborted) throw new Error('Reply interrupted');
       let output;
-      if (target === 'claude') output = (deps.claude ?? runClaude)({ prompt: cliPrompt, cwd, signal: controller.signal, model: choices.claude, effort, ...(!routing.summarizeFirst && typeof (note.fm.sessions as any)?.claude === 'string' ? { resume: (note.fm.sessions as any).claude } : {}) });
-      else if (target === 'codex') output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal, ...(choices.codex ? { model: choices.codex } : {}), effort });
+      if (target === 'claude') {
+        const caps = await deps.capabilities?.claude(choices.claude) ?? CLAUDE_FALLBACK, effort = clamp(caps.levels, wanted);
+        output = (deps.claude ?? runClaude)({ prompt: cliPrompt, cwd, signal: controller.signal, model: choices.claude, ...(effort ? { effort } : {}), ...(caps.fast && fast ? { fast: true } : {}), ...(!routing.summarizeFirst && typeof (note.fm.sessions as any)?.claude === 'string' ? { resume: (note.fm.sessions as any).claude } : {}) });
+      } else if (target === 'codex') {
+        const caps = await deps.capabilities?.codex(choices.codex) ?? CODEX_FALLBACK, effort = clamp(caps.levels, wanted);
+        output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal, ...(choices.codex ? { model: choices.codex } : {}), ...(effort ? { effort } : {}), ...(caps.ultra && ultra ? { ultra: true } : {}), ...(caps.fast && fast ? { fast: true } : {}) });
+      }
       else if (target === 'free') {
         if (!deps.free) throw new Error(FREE_NONE);
         const msgs = [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user' as const, content: prompt }];
-        output = deps.free.stream(e => local(e.base, msgs, controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, auth: { model: e.model, key: e.key, via: v => { via = v; } } }), n => { provider = n; });
+        output = deps.free.stream(e => local(e.base, msgs, controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, extra: { reasoning_effort: clamp(FREE_CAPS.levels, wanted) as 'low' | 'medium' | 'high' | undefined }, auth: { model: e.model, key: e.key, via: v => { via = v; } } }), n => { provider = n; });
       } else {
         const url = deps.models.url(target === 'local-coder' ? 'coder' : 'general'); if (!url) throw new Error(NOT_LOADED);
-        output = local(url, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048 });
+        output = local(url, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, extra: { chat_template_kwargs: { enable_thinking: thinking } } });
       }
       for await (const delta of output) {
         if (controller.signal.aborted) throw new Error('Reply interrupted');

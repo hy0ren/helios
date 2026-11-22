@@ -6,6 +6,8 @@
   if (!H || !H.workspace) return;
   const esc = H.h.esc, BASE = '/api/harness/sessions', GONE = "That subagent isn't running any more.";
   const MODES = [['default', 'Ask first'], ['acceptEdits', 'Accept edits'], ['plan', 'Plan only']];
+  const EFFORT = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+  const flagOf = s => ({ flag: k => k === 'thinking' ? s.thinking !== false : !!s[k] });   /* a window's switches: Thinking is on until its config says false */
   const TOOLS = ['Cursor', 'OpenCode', 'Hermes', 'Antigravity'], OWN = 'Works on its own';   /* the brain gates these on a granted folder */
   const own = b => TOOLS.includes(b);
   const carryEditsField = '<label class="ws-carry-edits"><input type="checkbox" name="carryEdits"> Copy staged and unstaged edits and new files</label>';
@@ -269,7 +271,7 @@
     return w;
   }
 
-  function patchView(patch) {
+  function patchView(patch, markRows) {
     const pre = el('pre');
     const lines = patch.split('\n', 3001);
     if (lines.length > 3000) { pre.textContent = patch; return pre; }
@@ -280,9 +282,11 @@
       if (line.startsWith('@@')) {
         inHunk = true;
         pre.append(el('span', 'ws-patch-hunk', line));
-      } else if (inHunk && line.startsWith('+')) pre.append(el('span', 'ws-patch-add', line));
-      else if (inHunk && line.startsWith('-')) pre.append(el('span', 'ws-patch-remove', line));
-      else pre.append(line);
+      } else if (inHunk && /^[+-]/.test(line)) {
+        const row = el('span',line[0]==='+'?'ws-patch-add':'ws-patch-remove',line);
+        if (markRows) row.dataset.patchRow = i;
+        pre.append(row);
+      } else pre.append(line);
     }
     return pre;
   }
@@ -298,8 +302,8 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function patchCard(patch, path, suffix, { source, addDraft, downloadable = true }) {
-    const card = el('div', 'ws-patch-card'), pre = patchView(patch);
+  function patchCard(patch, path, suffix, { source, addDraft, downloadable = true, markRows = false }) {
+    const card = el('div', 'ws-patch-card'), pre = patchView(patch,markRows);
     const actions = el('div', 'ws-patch-actions');
     const copy = el('button', 'btn sm', 'Copy patch');
     copy.type = 'button';
@@ -366,11 +370,25 @@
     if (Object.hasOwn(route, url.hostname) && route[url.hostname].test(url.pathname)) return url.origin + url.pathname;
   }
 
-  function pullLink(value) {
+  function pullLocation(value) {
     const url = URL.parse(value);
-    if (url?.origin !== 'https://github.com' || url.username || url.password ||
-      !/^\/[a-z0-9][a-z0-9-]{0,38}\/[\w.-]{1,100}\/pull\/[1-9][0-9]{0,9}\/?$/i.test(url.pathname)) return;
-    return url.origin + url.pathname.replace(/\/$/, '');
+    if (url?.origin !== 'https://github.com' || url.username || url.password) return;
+    const route = /^(\/[a-z0-9][a-z0-9-]{0,38}\/[\w.-]{1,100}\/pull\/[1-9][0-9]{0,9})(?:\/(files|commits|checks)(?:\/([a-f0-9]{40}))?)?\/?$/i.exec(url.pathname);
+    if (!route || route[3] && route[2].toLowerCase() !== 'commits') return;
+    const link = url.origin + route[1].toLowerCase();
+    let section = route[2]?.toLowerCase() || '', anchor;
+    const file = /^#diff-([a-f0-9]{64})(?:([LR])([1-9]\d{0,8})(?:\2([1-9]\d{0,8}))?)?$/i.exec(url.hash);
+    const activity = /^#(issuecomment-|pullrequestreview-|discussion_r)([1-9]\d{0,15})$/.exec(url.hash);
+    const check = url.searchParams.get('check_run_id');
+    if (route[3]) anchor = {id:route[3].toLowerCase()};
+    else if (file) {
+      section = 'files';
+      anchor = {hash:file[1].toLowerCase(),side:file[2]?.toUpperCase()==='L'?'left':'right',line:Number(file[3]),end:Number(file[4]||file[3])};
+    } else if (activity) {
+      section = 'activity';
+      anchor = {id:activity[1]+activity[2]};
+    } else if (section==='checks' && /^[1-9]\d{0,15}$/.test(check)) anchor = {id:check};
+    return {link,section,anchor,href:url.href};
   }
 
   function openProjectFiles(id) {
@@ -639,24 +657,256 @@
     };
   }
 
-  function openPullReview(id, link, addDraft) {
+  function openPullReview(id, location, addDraft, applySession) {
+    const {link,section:initialSection,anchor:initialAnchor,href} = location;
     const endpoint = `${BASE}/${id}/pull`;
     const read = options => H.call('GET', endpoint + '?' + new URLSearchParams({ link, ...options }));
     H.openDialog({
       title: 'Pull request review', submit: 'Close',
       fields: '<div class="ws-git ws-pull"><div class="ws-git-head"><span role="status"></span><button class="btn sm" type="button" data-refresh-pull>Refresh</button></div>' +
         '<h3 class="ws-pull-title"></h3><p class="faint ws-pull-meta"></p>' +
-        `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open on GitHub</a>` +
+        `<a class="btn sm" href="${esc(href)}" target="_blank" rel="noopener noreferrer">Open on GitHub</a>` +
         ' <button class="btn sm" type="button" data-pull-worktree disabled>Work on this pull request</button>' +
-        '<label class="field"><span>Pull request view</span><select class="input"><option value="">Overview</option><option value="files">Files</option><option value="commits">Commits</option><option value="activity">Activity</option><option value="checks">Checks</option></select></label>' +
-        '<div class="ws-git-files ws-pull-results"></div><div class="ws-pull-pages" hidden><button class="btn sm" type="button" data-prev>Previous</button><button class="btn sm" type="button" data-next>Next</button></div></div>',
+        ' <button class="btn sm" type="button" data-request-reviewers disabled>Request reviewers</button>' +
+        '<p class="faint" data-current-reviewers aria-live="polite" hidden></p><p class="faint" data-reviewer-result aria-live="polite" hidden></p>' +
+        ' <button class="btn sm" type="button" data-pull-link disabled>Link to this chat</button>' +
+        ' <button class="btn sm" type="button" data-pull-watch hidden>Watch pull request</button><p class="faint" data-pull-watch-status aria-live="polite" hidden></p>' +
+        '<details class="ws-pull-drafts" hidden><summary>Review drafts</summary><div data-draft-list></div>' +
+        '<button class="btn sm" type="button" data-copy-drafts>Copy current review</button>' +
+        '<label class="field"><span>Review outcome</span><select class="input" data-review-outcome><option value="COMMENT">Comment</option>' +
+        '<option value="APPROVE">Approve</option><option value="REQUEST_CHANGES">Request changes</option></select></label>' +
+        '<label class="field"><span>Review summary</span><textarea class="input" data-review-summary maxlength="4000" rows="3"></textarea></label>' +
+        '<button class="btn sm" type="button" data-submit-review>Submit review to GitHub</button> ' +
+        '<a class="btn sm" data-submitted-review hidden target="_blank" rel="noopener noreferrer">View submitted review</a></details>' +
+        '<p class="faint" data-draft-status aria-live="polite"></p><div class="ws-pull-editor" hidden>' +
+        '<label class="field"><span>Inline review note</span><textarea class="input" maxlength="4000" rows="3"></textarea></label>' +
+        '<button class="btn sm" type="button" data-save-draft>Save draft</button> <button class="btn sm" type="button" data-cancel-draft>Cancel</button></div>' +
+        '<label class="field"><span>Pull request view</span><select class="input" data-pull-view><option value="">Overview</option><option value="files">Files</option><option value="commits">Commits</option><option value="activity">Activity</option><option value="checks">Checks</option></select></label>' +
+        '<p class="faint ws-pull-progress" aria-live="polite" hidden></p><div class="ws-git-files ws-pull-results"></div><div class="ws-pull-pages" hidden><button class="btn sm" type="button" data-prev>Previous</button><button class="btn sm" type="button" data-next>Next</button></div></div>',
       init(dialog) {
         dialog.querySelector('[data-cancel]').hidden = true;
-        const status = dialog.querySelector('[role="status"]'), select = dialog.querySelector('select');
+        const status = dialog.querySelector('[role="status"]'), select = dialog.querySelector('[data-pull-view]');
+        select.value = initialSection;
         const results = dialog.querySelector('.ws-pull-results'), title = dialog.querySelector('.ws-pull-title'), details = dialog.querySelector('.ws-pull-meta');
+        const progress = dialog.querySelector('.ws-pull-progress'), viewedEdits = new Map(), viewing = new Set();
         const prev = dialog.querySelector('[data-prev]'), next = dialog.querySelector('[data-next]');
         const worktree = dialog.querySelector('[data-pull-worktree]');
-        let overview, page = 1, request = 0, filePages = new Map(), fileRows = new Map();
+        const requestReviewers = dialog.querySelector('[data-request-reviewers]');
+        const currentReviewers = dialog.querySelector('[data-current-reviewers]'), reviewerResult = dialog.querySelector('[data-reviewer-result]');
+        const linkButton = dialog.querySelector('[data-pull-link]');
+        const watch = dialog.querySelector('[data-pull-watch]');
+        const notice = dialog.querySelector('[data-pull-watch-status]'), url = endpoint + '/watch';
+        let overview, page = 1, request = 0, filePages = new Map(), fileRows = new Map(), anchor = initialAnchor;
+        let watching, linked = false, busy = false, stale = false;
+        function paintReviewers() {
+          const pending=overview?.requested;
+          const names=pending?[...pending.reviewers.map(name=>'@'+name),...pending.teams.map(name=>'Team '+name)]:[];
+          currentReviewers.hidden=!names.length;
+          currentReviewers.textContent=names.length ? 'Awaiting review from '+names.join(', ') : '';
+          requestReviewers.disabled=!overview||stale||['Closed','Merged'].includes(overview.state);
+        }
+        requestReviewers.onclick=()=>openReviewerRequest(id,endpoint,link,overview,result=>{
+          if(!dialog.open)return;
+          overview.requested=result.requested;
+          paintReviewers();
+          reviewerResult.hidden=false;
+          reviewerResult.textContent={requested:'Review requested on GitHub',pending:'These reviewers already have pending requests',
+            'already-sent':'Helios already sent this reviewer request for the current revision'}[result.state];
+        });
+        const draftPanel = dialog.querySelector('.ws-pull-drafts'), draftList = draftPanel.querySelector('[data-draft-list]');
+        const draftStatus = dialog.querySelector('[data-draft-status]'), editor = dialog.querySelector('.ws-pull-editor');
+        const note = editor.querySelector('textarea'), saveNote = editor.querySelector('[data-save-draft]');
+        const copyNotes = draftPanel.querySelector('[data-copy-drafts]'), draftUrl = endpoint + '/drafts';
+        const reviewOutcome = draftPanel.querySelector('[data-review-outcome]'), reviewSummary = draftPanel.querySelector('[data-review-summary]');
+        const submitReview = draftPanel.querySelector('[data-submit-review]'), postedReview = draftPanel.querySelector('[data-submitted-review]');
+        let sendingReview = false;
+        let drafts, activeNote, savingNote = false;
+        const sameLine = (a,b) => a.revision === b.revision && a.path === b.path && a.side === b.side && a.line === b.line;
+        const location = item => item.path + ':' + item.line + ' (' + (item.side === 'left' ? 'removed' : 'added') + ')';
+        const currentDraft = item => !stale && item.revision === overview?.revision;
+        function paintSubmit() {
+          submitReview.disabled = sendingReview || savingNote || !!activeNote || !drafts || !overview || stale
+            || ['Closed','Merged'].includes(overview.state) || (reviewOutcome.value !== 'APPROVE' && !reviewSummary.value.trim());
+          reviewSummary.readOnly = sendingReview;
+          reviewOutcome.disabled = sendingReview;
+        }
+        function paintDrafts() {
+          draftPanel.hidden = !drafts;
+          draftList.replaceChildren();
+          draftPanel.querySelector('[data-review-copy]')?.remove();
+          copyNotes.disabled = !drafts?.some(currentDraft);
+          saveNote.disabled = savingNote || !activeNote || !currentDraft(activeNote) || !note.value.trim();
+          paintSubmit();
+          for (const draft of drafts || []) {
+            const row = el('div', 'ws-pull-draft');
+            const remove = el('button', 'btn sm', 'Delete draft');
+            remove.type = 'button';
+            remove.disabled = savingNote || sendingReview;
+            remove.setAttribute('aria-label','Delete draft for ' + location(draft));
+            remove.onclick = () => changeDraft(draft, '');
+            row.append(el('p','faint',location(draft) + (currentDraft(draft) ? '' : ' · Earlier revision')),
+              el('p','ws-pull-draft-text',draft.text),remove);
+            draftList.append(row);
+          }
+        }
+        async function changeDraft(item,text) {
+          if (savingNote || sendingReview || !drafts) return;
+          const {revision,path,side,line} = item;
+          savingNote = true;
+          note.readOnly = true;
+          draftStatus.textContent = 'Saving review drafts…';
+          paintDrafts();
+          try {
+            const {draft} = await H.call('POST',draftUrl,{link,revision,page:item.page || 1,path,side,line,text});
+            drafts = drafts.filter(row=>!sameLine(row,draft));
+            if (draft.text) { drafts.push(draft); draftPanel.open = true; }
+            if (activeNote && sameLine(activeNote,draft)) { editor.hidden = true; activeNote = null; }
+            draftStatus.textContent = draft.text ? 'Draft saved in Helios' : 'Draft deleted';
+          } catch (error) {
+            changed(error);
+            draftStatus.textContent = error.message;
+          } finally {
+            savingNote = false;
+            note.readOnly = false;
+            paintDrafts();
+          }
+        }
+        function draftPicker(file, revision, filePage) {
+          const row = el('div','ws-patch-actions'), label = el('label','field');
+          const choice = el('select','input ws-patch-pick');
+          const lines = file.patch.split('\n');
+          label.append(el('span',null,'Changed line for review'),choice);
+          for (const [index,anchor] of file.anchors.entries()) {
+            const option = el('option',null,(anchor.side === 'left' ? '−' : '+') + anchor.line + ' · ' + lines[anchor.row].slice(1,141));
+            option.value = index;
+            choice.append(option);
+          }
+          const add = el('button','btn sm','Draft inline note');
+          add.type = 'button';
+          add.onclick = () => {
+            if (!drafts || savingNote || sendingReview || stale || revision !== overview.revision) return;
+            const {side,line} = file.anchors[Number(choice.value)];
+            const selected = {revision,page:filePage,path:file.path,side,line};
+            if (activeNote && !sameLine(activeNote,selected) && note.value.trim() !==
+                (drafts.find(item=>sameLine(item,activeNote))?.text || '')) {
+              draftStatus.textContent = 'Save or cancel the open note before choosing another line.';
+              note.focus();
+              return;
+            }
+            if (!activeNote || !sameLine(activeNote,selected)) note.value = drafts.find(item=>sameLine(item,selected))?.text || '';
+            activeNote = selected;
+            editor.querySelector('label span').textContent = 'Inline review note for ' + location(activeNote);
+            editor.hidden = false;
+            draftStatus.textContent = '';
+            paintDrafts();
+            note.focus();
+          };
+          label.classList.add('ws-pull-line-picker');
+          row.append(label,add);
+          return row;
+        }
+        note.oninput = () => { saveNote.disabled = savingNote || !activeNote || !currentDraft(activeNote) || !note.value.trim(); };
+        saveNote.onclick = () => { if (activeNote) void changeDraft(activeNote,note.value); };
+        editor.querySelector('[data-cancel-draft]').onclick = () => {
+          if (savingNote) return;
+          editor.hidden = true;
+          activeNote = null;
+          draftStatus.textContent = '';
+          paintSubmit();
+        };
+        reviewOutcome.onchange = reviewSummary.oninput = paintSubmit;
+        submitReview.onclick = async () => {
+          if (submitReview.disabled) return;
+          const notes = drafts.filter(currentDraft).map(draft=>draft.fingerprint);
+          const input = {link,revision:overview.revision,event:reviewOutcome.value,body:reviewSummary.value,notes};
+          sendingReview = true;
+          draftStatus.textContent = 'Waiting for your confirmation…';
+          paintDrafts();
+          try {
+            const result = window.heliosDesktop?.submitReview
+              ? await window.heliosDesktop.submitReview(id,input)
+              : await H.call('POST',endpoint+'/submit-review',input,{'X-Helios-StepUp':await H.auth.stepUp()});
+            if (result.cancelled) { draftStatus.textContent = 'Review submission cancelled'; return; }
+            if (result.error) throw Error(result.error);
+            if (result.cleared) drafts = drafts.filter(draft=>!notes.includes(draft.fingerprint));
+            reviewSummary.value = '';
+            reviewOutcome.value = 'COMMENT';
+            postedReview.href = result.url;
+            postedReview.hidden = false;
+            draftStatus.textContent = result.cleared ? 'Review submitted to GitHub' : 'Review submitted. Helios could not clear the local drafts.';
+          } catch (error) {
+            if (!changed(error)) draftStatus.textContent = error.name === 'NotAllowedError' ? 'Review submission cancelled' : error.message;
+          } finally {
+            sendingReview = false;
+            paintDrafts();
+          }
+        };
+        copyNotes.onclick = async () => {
+          const text = [link, 'Revision ' + overview.revision, ...drafts.filter(currentDraft)
+            .map(draft => location(draft) + '\n' + draft.text)].join('\n\n');
+          try {
+            await navigator.clipboard.writeText(text);
+            draftStatus.textContent = 'Review copied';
+          } catch {
+            const output = el('textarea','input');
+            output.readOnly = true;
+            output.dataset.reviewCopy = '';
+            output.setAttribute('aria-label','Review text to copy');
+            output.value = text;
+            draftPanel.querySelector('[data-review-copy]')?.remove();
+            draftPanel.append(output);
+            output.focus();
+            output.select();
+            draftStatus.textContent = 'Review selected. Use your copy shortcut.';
+          }
+        };
+        function paintLink() {
+          linkButton.textContent = linked ? 'Unlink from this chat' : 'Link to this chat';
+          linkButton.disabled = busy || !linked && (!overview || stale);
+          watch.hidden = notice.hidden = !linked;
+          watch.textContent = watching?.enabled ? 'Stop watching' : 'Watch pull request';
+          watch.disabled = busy || !watching || !watching.enabled && ['Closed','Merged'].includes(watching.state);
+          const changes = watching?.changes?.join(' · ');
+          notice.textContent = [watching?.enabled ? 'Watching on the Brain' : '',watching?.state,changes,watching?.error].filter(Boolean).join(' · ');
+        }
+        async function watchState(method, value) {
+          if (busy || !dialog.open) return;
+          busy = true;
+          paintLink();
+          try {
+            const result = await H.call(method,method==='GET'?url+'?'+new URLSearchParams({link}):url,value);
+            linked = result.link === link;
+            watching = linked ? result : undefined;
+          } catch (error) {
+            if (dialog.open) status.textContent = error.message;
+          } finally {
+            busy = false;
+            if (dialog.open) paintLink();
+          }
+        }
+        watch.onclick = () => watchState('POST',{link,enabled:!watching?.enabled});
+        linkButton.onclick = async () => {
+          const remove = linked;
+          if (busy || !remove && (!overview || stale)) return;
+          busy = true;
+          paintLink();
+          try {
+            const summary = await H.call('POST',endpoint+'/link',remove?{link,remove:true}:{link,revision:overview.revision});
+            linked = summary.pullRequests?.some(item=>item.url===link) ?? false;
+            watching = linked ? {enabled:false} : undefined;
+            applySession(summary);
+            if (dialog.open) status.textContent = linked ? 'Pull request linked' : 'Pull request unlinked';
+          } catch (error) {
+            if (dialog.open && !changed(error)) status.textContent = error.message;
+          } finally {
+            busy = false;
+            if (dialog.open) paintLink();
+          }
+        };
+        const watchTimer = setInterval(()=>watchState('GET'),15_000);
+        const off = H.on('notify',()=>{ if(watching?.enabled)void watchState('GET'); });
+        dialog.addEventListener('close',()=>{clearInterval(watchTimer);off();},{once:true});
+        void watchState('GET');
         const changedMessage = 'The pull request changed. Refresh the review.';
         function changed(error) {
           if (error.message !== changedMessage) return false;
@@ -665,13 +915,18 @@
           fileRows.clear();
           find.reset();
           results.replaceChildren();
+          progress.hidden = true;
           prev.parentElement.hidden = true;
           status.textContent = changedMessage;
           worktree.disabled = true;
+          stale = true;
+          paintReviewers();
+          paintLink();
+          paintDrafts();
           select.disabled = false;
           return true;
         }
-        async function verifyFiles() {
+        async function verifyRevision() {
           const revision = overview.revision, cache = filePages;
           const latest = await read();
           if (cache !== filePages) throw Error('Search view changed');
@@ -688,10 +943,10 @@
           return value;
         }
         const find = diffFind(dialog,results,{
-          changed, verify:verifyFiles,
+          changed, verify:verifyRevision,
           async *read(current) {
             const cache = filePages;
-            await verifyFiles();
+            await verifyRevision();
             for (let number=1;number<=20&&current()&&cache===filePages;number++) {
               const value = await readFiles(number);
               if (!current() || cache !== filePages) return;
@@ -722,21 +977,80 @@
           for (const item of entries) {
             const location = item.path && (item.path + (item.line ? ':' + item.line : ''));
             const who = [item.author, cap(item.state.toLowerCase().replaceAll('_', ' ')), location, item.date && new Date(item.date).toLocaleString()].filter(Boolean);
-            results.append(el('p', 'faint', who.join(' · ')), ...(item.body ? [markdown(item.body)] : []));
+            const entry = el('div', 'ws-pull-activity');
+            if (item.anchor) entry.dataset.pullAnchor = item.anchor;
+            entry.append(el('p', 'faint', who.join(' · ')), ...(item.body ? [markdown(item.body)] : []));
+            if (item.replyTo) {
+              const reply = el('button','btn sm','Reply');
+              reply.type = 'button';
+              reply.onclick = () => openReviewReply(id,endpoint,link,overview.revision,item,(url,body)=>{
+                if (!entry.isConnected || [...entry.querySelectorAll('a[data-review-reply]')].some(a=>a.href===url)) return;
+                const link = el('a','btn sm','Open reply on GitHub');
+                link.href=url;
+                link.target='_blank';
+                link.rel='noopener noreferrer';
+                link.dataset.reviewReply='';
+                entry.append(el('p','faint','Reply posted'),markdown(body),link);
+              });
+              entry.append(reply);
+            }
+            results.append(entry);
           }
+        }
+        function countViewed() {
+          const rows = Array.from(fileRows.values());
+          progress.hidden = !rows.length;
+          progress.textContent = rows.filter(row=>row.querySelector('[data-file-viewed]').checked).length + ' of ' + rows.length + ' files viewed on this page';
+        }
+        function fileSummary(row, file, path) {
+          const summary = el('summary','ws-pull-file-summary'), label = el('label','ws-pull-viewed');
+          const input = el('input');
+          const revision = overview.revision, filePage = page, key = revision+'\0'+file.path;
+          input.type = 'checkbox';
+          input.dataset.fileViewed = '';
+          input.setAttribute('aria-label','Viewed '+path);
+          input.checked = viewedEdits.get(key) ?? file.viewed;
+          input.disabled = viewing.has(key);
+          label.append(input,el('span',null,'Viewed'));
+          label.addEventListener('click',event=>event.stopPropagation());
+          summary.append(el('span',null,path),label);
+          input.addEventListener('change',async()=>{
+            const before = viewedEdits.get(key) ?? !!file.viewed;
+            let checked = before;
+            viewing.add(key);
+            input.disabled = true;
+            try {
+              const result = await H.call('POST',endpoint+'/viewed',{link,revision,page:filePage,path:file.path,viewed:input.checked});
+              checked = result.viewed;
+              viewedEdits.set(key,checked);
+              file.viewed = checked;
+              if (checked && row.isConnected) row.open = false;
+            } catch(error) {
+              if (dialog.open && overview.revision===revision && !changed(error)) status.textContent = error.message;
+            } finally {
+              viewing.delete(key);
+              if (dialog.open && overview.revision===revision) {
+                const visible = fileRows.get(file.path)?.querySelector('[data-file-viewed]');
+                if (visible) { visible.checked = checked; visible.disabled = false; }
+                countViewed();
+              }
+            }
+          });
+          return summary;
         }
         function render(value) {
           if (value.files) {
             for (const file of value.files) {
               const row = el('details', 'ws-diff'), path = file.previous ? file.previous + ' → ' + file.path : file.path;
               const card = file.patch ? patchCard(file.patch,file.path,'',{
-                  source:'GitHub pull request #' + overview.number + ' at commit ' + overview.revision.slice(41), downloadable:false,
+                  source:'GitHub pull request #' + overview.number + ' at commit ' + overview.revision.slice(41), downloadable:false, markRows:true,
                   addDraft: text => {
                     dialog.addEventListener('close', () => addDraft(text), {once:true});
                     dialog.close();
                   }
                 }) : el('p', 'faint', 'GitHub has no inline preview for this file.');
-              row.append(el('summary', null, path), el('p', 'faint', [cap(file.status), '+' + file.additions, '−' + file.deletions].join(' · ')), card);
+              row.append(fileSummary(row,file,path), el('p', 'faint', [cap(file.status), '+' + file.additions, '−' + file.deletions].join(' · ')), card);
+              if (drafts && file.anchors?.length) row.append(draftPicker(file,overview.revision,page));
               fileRows.set(file.path,row);
               results.append(row);
             }
@@ -745,6 +1059,7 @@
           } else if (value.commits) {
             for (const commit of value.commits) {
               const row = el('p', 'ws-pull-commit'), button = el('button', 'btn sm', 'Review locally');
+              row.dataset.pullAnchor = commit.id;
               button.type = 'button';
               button.onclick = () => {
                 const href = link.replace(/\/pull\/\d+$/, '/commit/') + commit.id;
@@ -756,7 +1071,11 @@
             }
             if (!value.commits.length) results.append(el('p', 'faint', 'No commits on this page'));
           } else if (value.checks) {
-            for (const check of value.checks) results.append(el('p', null, check.name + ' · ' + cap(check.status.replaceAll('_', ' '))));
+            for (const check of value.checks) {
+              const row = el('p', null, check.name + ' · ' + cap(check.status.replaceAll('_', ' ')));
+              if (check.id) row.dataset.pullAnchor = check.id;
+              results.append(row);
+            }
             if (!value.checks.length) results.append(el('p', 'faint', 'No checks on this page'));
             for (const name of value.unavailable) results.append(el('p', 'faint', name + ' could not be loaded.'));
           } else {
@@ -770,19 +1089,68 @@
           fileRows.clear();
           results.replaceChildren();
           render(value);
+          countViewed();
           prev.disabled = page <= 1;
           next.disabled = !value.more || page >= 150;
           prev.parentElement.hidden = prev.disabled && next.disabled;
           status.textContent = page > 1 ? 'Page ' + page : '';
           select.disabled = false;
         }
+        async function fileHash(path) {
+          const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(path));
+          return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
+        }
+        async function locateAnchor(section, first, readPage, wanted, current) {
+          let value = first;
+          for (let number=1;number<=10&&current();number++) {
+            if (number>1) value=await readPage(number);
+            if (section==='files') {
+              const matches=await Promise.all(value.files.map(async file=>await fileHash(file.path)===wanted.hash ||
+                file.previous && await fileHash(file.previous)===wanted.hash ? file : null));
+              const file=matches.find(Boolean);
+              if (file) return {value,number,file};
+            } else {
+              const entries=value.commits || value.checks || [...value.comments,...value.reviews,...value.inlineComments];
+              if (entries.some(item=>String(item.anchor || item.id)===wanted.id)) return {value,number};
+            }
+            if (!value.more) break;
+          }
+        }
+        function revealAnchor(item,wanted) {
+          let row = item.file ? fileRows.get(item.file.path) :
+            [...results.querySelectorAll('[data-pull-anchor]')].find(entry=>entry.dataset.pullAnchor===wanted.id);
+          if (!row) return;
+          if (item.file) {
+            row.open = true;
+            if (wanted.line) {
+              const start=item.file.anchors?.find(line=>line.side===wanted.side&&line.line===wanted.line);
+              const lines=new Map([...row.querySelectorAll('[data-patch-row]')].map(span=>[Number(span.dataset.patchRow),span]));
+              const first=start&&lines.get(start.row);
+              if (!first) status.textContent = 'The file is open. The linked line is unavailable in this diff.';
+              else {
+                for (const line of item.file.anchors) {
+                  if (line.side===wanted.side&&line.line>=wanted.line&&line.line<=wanted.end) {
+                    lines.get(line.row)?.classList.add('ws-pull-target');
+                  }
+                }
+                row=first;
+              }
+            }
+          }
+          row.classList.add('ws-pull-target');
+          row.tabIndex=-1;
+          row.focus({preventScroll:true});
+          row.scrollIntoView({block:'nearest'});
+        }
         async function load(refresh = false, keepFind = false) {
-          const current = ++request, section = select.value;
+          const current = ++request, section = select.value, wanted = anchor;
           status.textContent = 'Loading pull request…';
           if (keepFind) find.leaveMatch();
           else { find.reset(); filePages = new Map(); }
           fileRows.clear();
           results.replaceChildren();
+          progress.hidden = true;
+          if (refresh) viewedEdits.clear();
           prev.parentElement.hidden = true;
           select.disabled = !overview || refresh;
           if (refresh) worktree.disabled = true;
@@ -792,26 +1160,50 @@
               if (!dialog.open || current !== request) return;
               overview = meta;
               worktree.disabled = false;
+              stale = false;
+              paintReviewers();
+              paintLink();
+              if (!drafts || refresh && !sendingReview && !savingNote) {
+                try {
+                  const saved = await H.call('GET',draftUrl+'?'+new URLSearchParams({link}));
+                  if (!dialog.open || current !== request) return;
+                  drafts = saved.drafts;
+                  if (!sendingReview && !savingNote) draftStatus.textContent = '';
+                } catch (error) {
+                  if (!dialog.open || current !== request) return;
+                  draftStatus.textContent = error.message;
+                }
+              }
+              paintDrafts();
               title.textContent = '#' + meta.number + ' ' + meta.title;
               details.textContent = [meta.state, meta.author, meta.head + ' → ' + meta.base, meta.changedFiles + ' files', '+' + meta.additions, '−' + meta.deletions].filter(Boolean).join(' · ');
             }
-            if (section === 'files' && keepFind && filePages.has(page)) await verifyFiles();
+            if (section === 'files' && keepFind && filePages.has(page)) await verifyRevision();
             if (!dialog.open || current !== request) return;
-            const value = section === 'files' ? await readFiles(page) : section ? await read({ section, page, revision:overview.revision }) : null;
+            const readPage = number => section === 'files' ? readFiles(number) : read({section,page:number,revision:overview.revision});
+            let value = section ? await readPage(page) : null;
             if (!dialog.open || current !== request) return;
+            const match = wanted && section && await locateAnchor(section,value,readPage,wanted,()=>dialog.open&&current===request)
+              .catch(error=>{ if(error.message===changedMessage)throw error; return null; });
+            if (!dialog.open || current !== request) return;
+            if (match) await verifyRevision();
+            if (!dialog.open || current !== request) return;
+            if (match) { value=match.value; page=match.number; }
             if (section === 'files') {
               showFilePage(value,page);
               if (!keepFind) find.finish(false, overview.changedFiles > 0);
-              return;
+            } else {
+              if (value) {
+                render(value);
+                prev.disabled = page <= 1;
+                next.disabled = !value.more || page >= 150;
+                prev.parentElement.hidden = prev.disabled && next.disabled;
+              } else results.append(overview.body ? markdown(overview.body) : el('p', 'faint', 'No description'));
+              find.finish();
+              status.textContent = page > 1 ? 'Page ' + page : '';
             }
-            if (value) {
-              render(value);
-              prev.disabled = page <= 1;
-              next.disabled = !value.more || page >= 150;
-              prev.parentElement.hidden = prev.disabled && next.disabled;
-            } else results.append(overview.body ? markdown(overview.body) : el('p', 'faint', 'No description'));
-            find.finish();
-            status.textContent = page > 1 ? 'Page ' + page : '';
+            if (match) revealAnchor(match,wanted);
+            else if (wanted) status.textContent = 'The linked item was unavailable in the first 10 pages. Open it on GitHub.';
           } catch (error) {
             if (dialog.open && current === request) {
               if (!changed(error)) status.textContent = error.message;
@@ -822,12 +1214,72 @@
         }
         dialog.querySelector('[data-refresh-pull]').onclick = () => { page = 1; load(true); };
         worktree.onclick = () => openPullWorktree(endpoint, link, overview, dialog);
-        select.onchange = () => { page = 1; load(); };
-        prev.onclick = () => { page--; load(false,select.value==='files'); };
-        next.onclick = () => { page++; load(false,select.value==='files'); };
+        select.onchange = () => { anchor = null; page = 1; load(); };
+        prev.onclick = () => { anchor = null; page--; load(false,select.value==='files'); };
+        next.onclick = () => { anchor = null; page++; load(false,select.value==='files'); };
         load();
       },
       onSubmit: () => true
+    });
+  }
+
+  function openReviewerRequest(id,endpoint,link,meta,finished) {
+    H.openDialog({
+      title:'Request reviewers',submit:'Confirm reviewer request',
+      text:'GitHub will notify the people and teams you request.',
+      fields:H.dialogField('GitHub usernames','reviewers','octocat','Separate multiple usernames with commas.') +
+        H.dialogField('GitHub team slugs','teams','design-team','Separate multiple team slugs with commas.'),
+      onSubmit(form,dialog) {
+        const submit=form.querySelector('[type=submit]');
+        if(submit.disabled)return 'Waiting for confirmation…';
+        const names=value=>value.split(',').map(name=>name.trim().replace(/^@/,'')).filter(Boolean);
+        const reviewers=names(form.elements.reviewers.value), teams=names(form.elements.teams.value);
+        if(!reviewers.length&&!teams.length)return 'Enter at least one reviewer or team.';
+        if(reviewers.length+teams.length>20)return 'Enter up to 20 reviewers and teams.';
+        const input={link,revision:meta.revision,reviewers,teams}, error=dialog.querySelector('.dlg-error');
+        submit.disabled=true;
+        void (async()=>{
+          try{
+            const result=window.heliosDesktop?.requestReviewers
+              ? await window.heliosDesktop.requestReviewers(id,input)
+              : await H.call('POST',endpoint+'/submit-reviewers',input,{'X-Helios-StepUp':await H.auth.stepUp()});
+            if(result.cancelled){error.textContent='Reviewer request cancelled';return;}
+            if(result.error)throw Error(result.error);
+            finished(result);
+            if(dialog.open)dialog.close();
+          }catch(e){error.textContent=e.name==='NotAllowedError'?'Reviewer request cancelled':e.message;}
+          finally{submit.disabled=false;}
+        })();
+        return 'Waiting for confirmation…';
+      },
+    });
+  }
+
+  function openReviewReply(id,endpoint,link,revision,comment,finished) {
+    H.openDialog({
+      title:'Reply to review comment',submit:'Post reply',
+      text:esc([comment.author,comment.path+(comment.line?':'+comment.line:'')].filter(Boolean).join(' · ')),
+      fields:'<label class="field"><span>Reply</span><textarea class="input" name="reply" rows="4" maxlength="4000"></textarea></label>',
+      onSubmit(form,dialog) {
+        const body=form.elements.reply.value.trim(), submit=form.querySelector('[type=submit]');
+        if(submit.disabled)return 'Waiting for confirmation…';
+        if(!body)return 'Enter a reply.';
+        const input={link,revision,comment:comment.replyTo,body}, error=dialog.querySelector('.dlg-error');
+        submit.disabled=true;
+        void (async()=>{
+          try{
+            const result=window.heliosDesktop?.replyToReview
+              ? await window.heliosDesktop.replyToReview(id,input)
+              : await H.call('POST',endpoint+'/submit-reply',input,{'X-Helios-StepUp':await H.auth.stepUp()});
+            if(result.cancelled){error.textContent='Reply cancelled';return;}
+            if(result.error)throw Error(result.error);
+            finished(result.url,body);
+            if(dialog.open)dialog.close();
+          }catch(e){error.textContent=e.name==='NotAllowedError'?'Reply cancelled':e.message;}
+          finally{submit.disabled=false;}
+        })();
+        return 'Waiting for confirmation…';
+      },
     });
   }
 
@@ -835,7 +1287,7 @@
     let busy = false;
     H.openDialog({
       title: 'Work on this pull request', submit: 'Create worktree',
-      text: `Start a new project session at commit ${esc(meta.revision.slice(41, 53))}. The commit must be available locally.`,
+      text: `Start a new project session at commit ${esc(meta.revision.slice(41, 53))}. Helios downloads the reviewed commit from GitHub if needed.`,
       fields: H.dialogField('Worktree folder name', 'name', 'pr-' + meta.number, '', 'pr-' + meta.number) +
         H.dialogField('New branch name', 'branch', 'helios/pr-' + meta.number, 'Leave blank for detached HEAD.'),
       onSubmit(form, dialog) {
@@ -1201,6 +1653,32 @@
   H.workspace.projects = () => list.map(s => Object.assign({}, s, { title: displayTitle(s) }))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   H.workspace.projectOrganization = () => organization;
+  H.workspace.reviewGithubPull = (id, link) => {
+    const linked = H.workspace.projects().find(session => !session.archived && session.pullRequests?.some(pr => pr.url === link));
+    openBesideProject(linked?.id || id)?.openPullReview(link);
+  };
+  H.workspace.discussGithubIssue = (id, title, link) => {
+    const pane = openBesideProject(id);
+    if (pane) pane.appendDraft('Help me understand this GitHub issue.\n\n' + title + '\n' + link);
+  };
+  function cacheSession(summary) {
+    const at = list.findIndex(item=>item.id===summary.id);
+    if (at >= 0) list[at] = summary;
+    else list.push(summary);
+    H.chatsTree();
+  }
+  H.workspace.openGithubIssueDraft = (session,draft) => {
+    cacheSession(session);
+    H.addViews('chats',{[session.id]:H.workspace.view});
+    openBesideProject(session.id)?.appendDraft(draft);
+  };
+  H.workspace.setGithubIssueLink = async (id, link, remove) => {
+    const summary = await H.call('POST',BASE+'/'+id+'/pull/issue-link',{link,remove});
+    const pane = H.workspace.windows().find(w=>w.leaf.kind==='project'&&w.leaf.id===id)?.pane;
+    if (pane) pane.applySession(summary);
+    else cacheSession(summary);
+    return summary;
+  };
   function organizeProjects() {
     H.openDialog({
       title: 'Organize projects', submit: 'Close',
@@ -1439,20 +1917,22 @@
     const lastSubRows = new Map();
     let s = list.find(x => x.id === id) || null;
     let latestHandoff = '', forking = false;
-    const node = el('div', 'ws-pane');
-    node.innerHTML = '<div class="ws-turn-nav" hidden><select class="input" aria-label="Jump to turn"><option value="">Jump to turn</option></select></div>' +
+    const node = el('div', 'ws-pane ws-project-layout'), chat = el('div', 'ws-pane ws-project-chat');
+    chat.innerHTML = '<div class="ws-turn-nav" hidden><select class="input" aria-label="Jump to turn"><option value="">Jump to turn</option></select></div>' +
       '<div class="ws-log ws-proj-log cx-log" role="log"></div><div class="ws-dock"></div>';
+    node.append(chat);
     const log = node.querySelector('.ws-log'), select = node.querySelector('select'), timeline = writer(log);
     const find = projectFind(node, log);
     log.addEventListener('click', event => {
       const anchor = event.target.closest('[data-ws-reply] a[href]');
       if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const pull = pullLink(anchor.href);
+      const pull = pullLocation(anchor.href);
       if (pull) {
         event.preventDefault();
-        openPullReview(id, pull, addReviewDraft);
+        openPullReview(id,pull,addReviewDraft,applySession);
         return;
       }
+      if (H.workspace.openGithubIssue?.(id,anchor.href)) { event.preventDefault(); return; }
       const lookup = commitLink(anchor);
       if (!lookup) return;
       event.preventDefault();
@@ -1861,10 +2341,7 @@
     const running = () => pending.size > 0;
     function applySession(summary) {
       s = summary;
-      const at = list.findIndex(item => item.id === id);
-      if (at >= 0) list[at] = s;
-      else list.push(s);
-      H.chatsTree();
+      cacheSession(summary);
       win.refresh();
     }
     function renameSession() {
@@ -1906,49 +2383,247 @@
         if (!result.ok) H.toast(result.error);
       } catch (error) { H.toast(error.message); }
     }
+    let terminal, terminalHeight;
+    const terminalButton = window.heliosDesktop?.projectTerminal ? el('button','btn sm','Terminal') : null;
+    if (terminalButton) {
+      terminalButton.type = 'button';
+      terminalButton.setAttribute('aria-expanded','false');
+      terminalButton.onclick = () => terminal ? terminal.close() : openProjectTerminal();
+      git.after(terminalButton);
+    }
     function openProjectTerminal() {
-      const desktop = window.heliosDesktop;
+      if (terminal || !node.isConnected) return;
+      const desktop = window.heliosDesktop, panel = el('section','ws-terminal-dock');
+      const grip = el('div','ws-terminal-grip'), header = el('div','ws-terminal-head'), close = el('button','btn sm','Close');
+      const slot = el('div','ws-terminal-slot','Opening terminal…');
+      panel.setAttribute('aria-label','Project terminal');
+      grip.tabIndex = 0;
+      grip.setAttribute('role','separator');
+      grip.setAttribute('aria-label','Resize project terminal');
+      grip.setAttribute('aria-orientation','horizontal');
+      grip.setAttribute('aria-valuemin','136');
+      slot.id = 'ws-terminal-slot-'+id;
+      grip.setAttribute('aria-controls',slot.id);
+      close.type = 'button';
+      close.onclick = () => terminal?.close(true);
+      slot.setAttribute('role','status');
+      header.append(el('strong',null,'Terminal'),close);
+      panel.append(grip,header,slot);
+      chat.append(panel);
+      const maxHeight = () => Math.max(136,Math.floor(chat.clientHeight*0.65));
+      const setHeight = height => {
+        terminalHeight = Math.max(136,Math.min(maxHeight(),Math.round(height)));
+        panel.style.setProperty('--terminal-height',terminalHeight+'px');
+      };
+      if (terminalHeight) panel.style.setProperty('--terminal-height',terminalHeight+'px');
+      let drag;
+      grip.onpointerdown = event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        grip.setPointerCapture(event.pointerId);
+        drag = {id:event.pointerId,y:event.clientY,height:panel.offsetHeight};
+        layout();
+      };
+      grip.onpointermove = grip.onpointerup = event => {
+        if (drag?.id === event.pointerId) setHeight(drag.height+drag.y-event.clientY);
+      };
+      grip.onlostpointercapture = () => { drag = undefined; layout(); };
+      grip.onkeydown = event => {
+        const height = panel.offsetHeight;
+        const next = {ArrowUp:height+24,ArrowDown:height-24,Home:136,End:maxHeight()}[event.key];
+        if (typeof next !== 'number') return;
+        event.preventDefault();
+        setHeight(next);
+      };
+      terminalButton?.setAttribute('aria-expanded','true');
+      let handle;
+      const bounds = () => {
+        const {x,y,width,height} = slot.getBoundingClientRect();
+        return {x,y,width,height};
+      };
+      const layout = () => {
+        grip.setAttribute('aria-valuemax',String(maxHeight()));
+        grip.setAttribute('aria-valuenow',String(panel.offsetHeight));
+        if (!handle) return;
+        const rect = bounds();
+        const blocked = drag || H.current.section !== 'chats' || !node.closest('.ws-win.focus') || document.querySelector('dialog[open]');
+        desktop.terminalLayout(handle,blocked || rect.width<120 || rect.height<80 ? false : rect);
+      };
+      const size = new ResizeObserver(layout), changes = new MutationObserver(layout);
+      size.observe(slot);
+      size.observe(chat);
+      changes.observe(document.body,{childList:true});
+      changes.observe(node.closest('.ws-win'),{attributes:true,attributeFilter:['class']});
+      window.addEventListener('resize',layout);
+      document.addEventListener('scroll',layout,true);
+      const offNavigation = H.on('navigate',layout);
+      const off = desktop.onTerminalHidden(value => { if (value === handle) terminal?.close(); });
+      const offExcerpt = desktop.onTerminalExcerpt(excerpt => {
+        if (!handle || excerpt?.handle !== handle || excerpt.id !== id || !panel.isConnected) return;
+        if (!draft.attachTerminal(excerpt)) { H.toast('This terminal excerpt would make the draft too long.'); return; }
+        terminal?.close();
+        dock.querySelector('textarea').focus();
+      });
+      terminal = {close(focus=false) {
+        if (handle) desktop.terminalLayout(handle,null);
+        terminal = null;
+        panel.remove(); size.disconnect(); changes.disconnect(); off(); offExcerpt(); offNavigation();
+        window.removeEventListener('resize',layout);
+        document.removeEventListener('scroll',layout,true);
+        terminalButton?.setAttribute('aria-expanded','false');
+        if (focus) terminalButton?.focus();
+      }};
+      requestAnimationFrame(async () => {
+        if (!panel.isConnected) return;
+        try {
+          const result = await desktop.projectTerminal(id,bounds());
+          if (!result.ok) throw Error(result.error);
+          if (!panel.isConnected) { desktop.terminalLayout(result.handle,null); return; }
+          handle = result.handle;
+          slot.textContent = '';
+          layout();
+        } catch (error) { slot.textContent = error.message; }
+      });
+    }
+    let preview;
+    const previewButton = window.heliosDesktop?.projectPreview ? el('button','btn sm','Preview') : null;
+    if (previewButton) {
+      previewButton.type = 'button';
+      previewButton.setAttribute('aria-expanded','false');
+      previewButton.onclick = () => preview ? preview.close() : openProjectPreview();
+      (terminalButton || git).after(previewButton);
+    }
+    function openProjectPreview() {
+      if (preview || !node.isConnected) return;
+      const desktop = window.heliosDesktop, panel = el('section','ws-project-preview');
+      panel.setAttribute('aria-label','Project preview');
+      panel.innerHTML = '<form><input class="input" aria-label="Preview address" type="text" placeholder="http://127.0.0.1:3000" required maxlength="2048" spellcheck="false" autocomplete="off">' +
+        '<button class="btn sm" type="submit">Go</button><button class="btn sm" type="button" data-close aria-label="Close preview">Close</button></form>' +
+        '<div class="ws-preview-actions"><span role="status" class="faint">Enter the address of your dev server on this Mac.</span>' +
+        '<button class="btn sm" type="button" data-preview-reload disabled>Reload</button><button class="btn sm" type="button" data-note disabled>Annotate</button>' +
+        (desktop.previewPick ? '<button class="btn sm" type="button" data-pick-element disabled>Pick element</button>' : '') + '</div>' +
+        '<div class="ws-preview-slot"></div>';
+      node.append(panel);
+      previewButton?.setAttribute('aria-expanded','true');
+      const form = panel.querySelector('form'), input = form.querySelector('input'), go = form.querySelector('[type=submit]');
+      const reload = panel.querySelector('[data-preview-reload]'), note = panel.querySelector('[data-note]');
+      const pick = panel.querySelector('[data-pick-element]');
+      const slot = panel.querySelector('.ws-preview-slot'), status = panel.querySelector('[role=status]');
+      let handle, picking = false, previewState;
+      const texts = {loading:'Loading preview…',ready:'Preview ready',error:'Could not load the project preview',closed:'Preview opened in another project'};
+      const state = value => {
+        previewState = value;
+        status.textContent = picking && value==='ready' ? 'Click an element or press Escape.' : texts[value];
+        reload.disabled = !handle || value === 'loading';
+        note.disabled = picking || value !== 'ready';
+        if (pick) { pick.disabled = value!=='ready'; pick.textContent = picking ? 'Cancel pick' : 'Pick element'; }
+      };
+      const layout = () => {
+        if (!handle) return;
+        const {x,y,width,height} = slot.getBoundingClientRect();
+        const visible = H.current.section === 'chats' && node.closest('.ws-win.focus') && !document.querySelector('dialog[open]');
+        desktop.previewLayout(handle, visible ? {x,y,width,height} : false);
+      };
+      const size = new ResizeObserver(layout), changes = new MutationObserver(layout);
+      size.observe(slot);
+      changes.observe(document.body,{childList:true});
+      changes.observe(node.closest('.ws-win'),{attributes:true,attributeFilter:['class']});
+      window.addEventListener('resize',layout);
+      document.addEventListener('scroll',layout,true);
+      const offNavigate = H.on('navigate',layout);
+      const offState = desktop.onPreviewState((token,value) => {
+        if (token !== handle || !Object.hasOwn(texts,value)) return;
+        if (value === 'closed') handle = undefined;
+        state(value);
+      });
+      async function load(token,address) {
+        state('loading');
+        const result = await desktop.previewLoad(token,address).catch(()=>null);
+        if (token === handle && !result?.ok) state('error');
+      }
+      form.onsubmit = async event => {
+        event.preventDefault();
+        go.disabled = true;
+        try {
+          const result = await desktop.projectPreview(id,input.value);
+          if (!result.ok) throw Error(result.error);
+          if (!panel.isConnected) { desktop.previewLayout(result.handle,null); return; }
+          handle = result.handle;
+          layout();
+          await load(handle,result.address);
+        } catch (error) { status.textContent = error.message; }
+        finally { go.disabled = false; }
+      };
+      reload.onclick = () => load(handle);
+      note.onclick = async () => {
+        const token = handle, result = await desktop.previewAddress(token).catch(()=>null);
+        if (token !== handle || !panel.isConnected) return;
+        if (!result?.ok) { H.toast('Open the page before annotating it'); return; }
+        annotate(result);
+      };
+      if (pick) pick.onclick = async () => {
+        if (picking) { await desktop.previewCancelPick(handle); return; }
+        const token = handle;
+        picking = true;
+        state('ready');
+        const result = await desktop.previewPick(token).catch(()=>null);
+        picking = false;
+        if (!panel.isConnected) return;
+        state(previewState);
+        if (token===handle && previewState==='ready' && result?.ok) annotate(result);
+      };
+      function annotate(result) {
+        H.openDialog({title:'Annotate preview',submit:'Add to draft',
+          text:result.selector ? '<code>'+esc(result.selector)+'</code>' : undefined,
+          fields:'<label class="field">Note<textarea class="input" name="note" rows="4" maxlength="2000" required></textarea></label>',
+          onSubmit(form) {
+            const text = form.elements.note.value.trim();
+            if (!text) return 'Enter a note about this page';
+            const context = `Preview note for ${result.address}\n${result.selector ? 'Element: '+result.selector+'\n' : ''}${text}`;
+            const previous = draft.text();
+            if (previous.length + context.length + 2 > 200_000) return 'This note would make the draft too long';
+            draft((previous ? '\n\n' : '')+context,false);
+            return true;
+          }
+        });
+        layout();
+      }
+      panel.querySelector('[data-close]').onclick = () => preview?.close(true);
+      preview = {close(focus=false) {
+        if (handle) desktop.previewLayout(handle,null);
+        handle = undefined;
+        preview = null;
+        panel.remove(); size.disconnect(); changes.disconnect(); offNavigate(); offState();
+        window.removeEventListener('resize',layout);
+        document.removeEventListener('scroll',layout,true);
+        previewButton?.setAttribute('aria-expanded','false');
+        if (focus) previewButton?.focus();
+      }};
+      input.focus();
+    }
+    function openPR(link) {
+      const location = pullLocation(link);
+      if (location) openPullReview(id,location,addReviewDraft,applySession);
+    }
+    function showLinkedPulls() {
+      const links = s?.pullRequests ?? [];
+      if (links.length === 1) { openPR(links[0].url); return; }
       H.openDialog({
-        title: 'Project terminal', submit: 'Close',
-        fields: '<div class="ws-terminal-slot" role="status">Opening terminal…</div>',
+        title:'Linked pull requests', submit:'Close',
+        fields:'<div class="ws-git-files" data-linked-pulls></div>',
         init(dialog) {
-          dialog.classList.add('ws-terminal-dialog');
           dialog.querySelector('[data-cancel]').hidden = true;
-          const slot = dialog.querySelector('.ws-terminal-slot');
-          let handle;
-          const bounds = () => {
-            const {x,y,width,height} = slot.getBoundingClientRect();
-            return {x,y,width,height};
-          };
-          const layout = () => {
-            if (handle) desktop.terminalLayout(handle,dialog.open && !dialog.inert ? bounds() : null);
-          };
-          const size = new ResizeObserver(layout), closing = new MutationObserver(layout);
-          size.observe(slot);
-          closing.observe(dialog,{attributes:true,attributeFilter:['inert']});
-          window.addEventListener('resize',layout);
-          const off = desktop.onTerminalHidden(value => { if (value === handle && dialog.open) dialog.close(); });
-          const offExcerpt = desktop.onTerminalExcerpt(excerpt => {
-            if (!handle || excerpt?.handle !== handle || excerpt.id !== id || !dialog.open || dialog.inert || !node.isConnected) return;
-            if (!draft.attachTerminal(excerpt)) { H.toast('This terminal excerpt would make the draft too long.'); return; }
-            dialog.addEventListener('close',() => dock.querySelector('textarea').focus(),{once:true});
-            dialog.close();
-          });
-          dialog.addEventListener('close',() => {
-            layout(); size.disconnect(); closing.disconnect(); off(); offExcerpt();
-            window.removeEventListener('resize',layout);
-          },{once:true});
-          requestAnimationFrame(async () => {
-            if (!dialog.open || dialog.inert) return;
-            try {
-              const result = await desktop.projectTerminal(id,bounds());
-              if (!result.ok) throw Error(result.error);
-              handle = result.handle;
-              layout();
-            } catch (error) { slot.textContent = error.message; }
-          });
+          const rows = dialog.querySelector('[data-linked-pulls]');
+          for (const {url} of links) {
+            const button = el('button','btn sm','Review PR #'+url.split('/').at(-1));
+            button.type = 'button';
+            button.onclick = () => {
+              dialog.addEventListener('close',()=>openPR(url),{once:true});
+              dialog.close();
+            };
+            rows.append(button);
+          }
         },
-        onSubmit:()=>true
+        onSubmit:()=>true,
       });
     }
     function reviewPullRequest() {
@@ -1956,9 +2631,58 @@
         title: 'Review GitHub pull request', submit: 'Review',
         fields: H.dialogField('Pull request link', 'link', 'https://github.com/owner/repo/pull/123'),
         onSubmit(form, dialog) {
-          const link = pullLink(form.elements.link.value.trim());
-          if (!link) return 'Enter a GitHub pull request link.';
-          dialog.addEventListener('close', () => openPullReview(id, link, addReviewDraft), { once:true });
+          const link = form.elements.link.value.trim();
+          if (!pullLocation(link)) return 'Enter a GitHub pull request link.';
+          dialog.addEventListener('close', () => openPR(link), { once:true });
+          return true;
+        }
+      });
+    }
+    function showLinkedIssues() {
+      H.openDialog({
+        title:'Linked GitHub issues',submit:'Close',
+        fields:'<div class="ws-stash-list" data-linked-issues></div><p class="faint" role="status"></p>',
+        init(dialog) {
+          dialog.querySelector('[data-cancel]').hidden = true;
+          const rows = dialog.querySelector('[data-linked-issues]'), status = dialog.querySelector('[role=status]');
+          function paint() {
+            rows.replaceChildren();
+            for (const issue of s.githubIssues || []) {
+              const number = issue.url.split('/').at(-1), row = el('div','ws-stash-entry'), controls = el('div','ws-stash-actions');
+              const open = el('button','btn sm','Open issue'), remove = el('button','btn sm','Unlink');
+              open.type = remove.type = 'button';
+              open.setAttribute('aria-label','Open issue #'+number);
+              remove.setAttribute('aria-label','Unlink issue #'+number);
+              open.onclick = () => {
+                dialog.addEventListener('close',()=>H.workspace.openGithubIssue(id,issue.url),{once:true});
+                dialog.close();
+              };
+              remove.onclick = async () => {
+                remove.disabled = true;
+                try {
+                  await H.workspace.setGithubIssueLink(id,issue.url,true);
+                  status.textContent = 'Issue unlinked';
+                  paint();
+                } catch(error) { status.textContent = error.message; remove.disabled = false; }
+              };
+              controls.append(open,remove);
+              row.append(el('p',null,'#'+number+' '+issue.title),el('p','faint',new URL(issue.url).pathname.split('/').slice(1,3).join('/')),controls);
+              rows.append(row);
+            }
+            if (!rows.childElementCount) rows.append(el('p','faint','No linked issues'));
+          }
+          paint();
+        },
+        onSubmit:()=>true,
+      });
+    }
+    function openIssueLink() {
+      H.openDialog({
+        title:'Open GitHub issue',submit:'Open',
+        fields:H.dialogField('GitHub issue link','link','https://github.com/owner/repo/issues/123'),
+        onSubmit(form,dialog) {
+          const link = form.elements.link.value.trim();
+          if (!H.workspace.openGithubIssue(id,link,dialog)) return 'Enter a GitHub issue link.';
           return true;
         }
       });
@@ -1980,7 +2704,8 @@
         { label: 'Project files', icon: 'folder', run: () => openProjectFiles(id) },
         { label: 'Find in chat', icon: 'search', run: find.open },
         { label: 'Review GitHub pull request', run: reviewPullRequest },
-        ...(s.pullRequest ? [{ label:'Review linked pull request', run:() => openPullReview(id, s.pullRequest.url, addReviewDraft) }] : []),
+        { label: 'Open GitHub issue', run: openIssueLink },
+        ...(s.pullRequests?.length ? [{ label:s.pullRequests.length===1?'Review linked pull request':'Review linked pull requests',run:showLinkedPulls }] : []),
         ...(!s.archived ? [{
           label: s.pinned ? 'Unpin session' : 'Pin session', icon: 'pin',
           run: () => organizeSession('pinned', !s.pinned, s.pinned ? 'Session unpinned' : 'Session pinned')
@@ -1990,25 +2715,30 @@
       ],
       headHtml: () => !s ? '' : `<span class="ws-folder" data-tip="${esc(s.cwd)}">${esc(folder(s.cwd))}</span>` + (own(s.backend)
         ? `<button class="comp-chip model-chip" type="button" data-wp="model" aria-haspopup="menu" aria-label="Model: ${esc(s.backend)}"><span class="cc-m">${esc(s.backend)}</span></button><span class="comp-chip">On its own</span>`
-        : H.modelChip('data-wp="model"', s.backend, cap(s.effort || 'medium')) +
+        : H.modelChip('data-wp="model"', s.backend, H.effortText(s.backend, EFFORT[s.effort] || 'Medium', flagOf(s))) +
         `<button class="comp-chip" type="button" data-wp="mode" aria-haspopup="menu" aria-label="Mode: ${esc((MODES.find(m => m[0] === s.mode) || MODES[0])[1])}">${esc((MODES.find(m => m[0] === s.mode) || MODES[0])[1])}</button>`) +
+        (s.githubIssues?.length ? `<button class="comp-chip" type="button" data-wp="issues" aria-label="Linked GitHub issues">Issues ${s.githubIssues.length}</button>` : '') +
         (running() ? '<button class="btn sm" type="button" data-wp="stop">Stop</button>' : ''),
       onHead(e) {
         const b = e.target.closest('[data-wp]');
         if (!b || !s) return;
         const act = b.dataset.wp;
-        /* the brain takes low, medium or high: the two deeper levels ask for high */
-        if (act === 'model') H.modelMenu(b, s.backend, v => config({ backend: v }), own(s.backend) ? null : cap(s.effort || 'medium'), v => config({ effort: ['low', 'medium'].includes(v.toLowerCase()) ? v.toLowerCase() : 'high' }),
-          s.forkedFrom ? [] : [{ sep: true }, { head: OWN }, ...TOOLS.map((t, i) => ({ label: t, ...(H.MODELS.length + i < 9 ? { key: String(H.MODELS.length + i + 1) } : {}), checked: t === s.backend }))]);
+        /* the window's own level and switches (the brain takes all five levels, fast, ultra and thinking) */
+        if (act === 'model') H.modelMenu(b, s.backend, v => config({ backend: v }), own(s.backend) ? null : EFFORT[s.effort] || 'Medium', v => config({ effort: Object.keys(EFFORT).find(k => EFFORT[k] === v) }),
+          s.forkedFrom ? [] : [{ sep: true }, { head: OWN }, ...TOOLS.map((t, i) => ({ label: t, ...(H.MODELS.length + i < 9 ? { key: String(H.MODELS.length + i + 1) } : {}), checked: t === s.backend }))],
+          { flag: k => flagOf(s).flag(k), setFlag: (k, on) => config({ [k]: on }) });
         else if (act === 'mode') H.popMenu(b, MODES.map(m => ({ label: m[1], value: m[0], checked: m[0] === s.mode })), it => config({ mode: it.value }));
+        else if (act === 'issues') showLinkedIssues();
         else if (act === 'stop') H.call('POST', `${BASE}/${id}/interrupt`, {}).catch(err => H.toast(err.message));
       },
       appendDraft: draft,
+      applySession,
+      openPullReview: openPR,
       draftText: draft.text,
       level: () => s?.sensitivity || record(id)?.sensitivity || 'cloud',
       takesLocal: () => String(s?.backend || '').startsWith('Local'),
       reconnect: () => stream.reconnect(),
-      destroy() { find.destroy(); stream.stop(); off(); }
+      destroy() { preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); }
     };
   }, isProject);
 

@@ -9,6 +9,7 @@ export interface PrintIO { out(s: string): void; err(s: string): void }
 export async function runPrint(api: Sessions, o: PrintOptions, io: PrintIO, signal?: AbortSignal): Promise<number> {
   const { id } = await api.create({ cwd: o.cwd, backend: o.backend, mode: o.mode, ...(o.team ? { team: o.team } : {}), noninteractive: true });
   const { turnId } = await api.send(id, o.task);
+  signal?.addEventListener('abort', () => { void api.interrupt(id).catch(() => {}); }, { once: true });
   let result = '', backend = '', done: WireEvent | undefined; const tools: { id: string; name: string; input: unknown; ok?: boolean }[] = [], errors: string[] = [];
   for await (const e of api.events(id, 0, signal)) {
     if (e.turnId !== turnId) continue;

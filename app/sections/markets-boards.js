@@ -108,8 +108,9 @@
   /* Delegated from the root, which the overview repaints; returns the cleanup */
   mk.loadResearch = root => {
     const paint = (slot, html) => { const n = root.querySelector(`[data-mb-slot="${slot}"]`); if (n) swap(n, html); };
-    const pulse = () => H.call('GET', '/api/markets/pulse').then(v => { over.pulse = v; over.pulseFailed = false; }, () => { over.pulseFailed = true; }).then(() => paint('pulse', pulsePanel()));
-    const cons = () => H.call('GET', '/api/markets/consensus').then(v => { over.cons = v; over.consFailed = false; }, () => { over.consFailed = true; }).then(() => paint('cons', consPanel()));
+    let pulseSeq = 0, consSeq = 0;
+    const pulse = () => { const mine = ++pulseSeq; return H.call('GET', '/api/markets/pulse').then(v => { if (mine === pulseSeq) { over.pulse = v; over.pulseFailed = false; } }, () => { if (mine === pulseSeq) over.pulseFailed = true; }).then(() => { if (mine === pulseSeq) paint('pulse', pulsePanel()); }); };
+    const cons = () => { const mine = ++consSeq; return H.call('GET', '/api/markets/consensus').then(v => { if (mine === consSeq) { over.cons = v; over.consFailed = false; } }, () => { if (mine === consSeq) over.consFailed = true; }).then(() => { if (mine === consSeq) paint('cons', consPanel()); }); };
     root.addEventListener('click', e => { const b = e.target.closest('[data-mb-retry]'); if (b) (b.dataset.mbRetry === 'pulse' ? pulse : cons)(); });
     pulse(); cons();
     const poll = setInterval(() => { if (!document.hidden) pulse(); }, EVERY_MINUTE);

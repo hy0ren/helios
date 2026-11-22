@@ -35,16 +35,31 @@ function fakePlaid() {
   return { calls, fetcher, mutate: () => { mutateOnce = true; } };
 }
 
-async function fixture(t: any) {
+async function fixture(t: any, at = new Date('2026-10-28T12:00:00Z')) {
   const dir = await mkdtemp(join(tmpdir(), 'helios-plaid-')); t.after(() => rm(dir, { recursive: true, force: true }));
   const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
   const index = new Index(join(dir, 'index.db')), cache = new ConnectorCache(join(dir, 'index.db')), log = new EventLog(vault), p = fakePlaid();
   const store = new Map([['plaid-client', JSON.stringify({ client_id: 'id', secret: 'shh', env: 'sandbox' })]]);
   const secrets = { get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: string) => { store.set(k, v); }, del: async (k: string) => { store.delete(k); } };
-  const plaid = createPlaid({ vault, index, log, secrets, cache, fetch: p.fetcher, now: () => new Date('2026-10-28T12:00:00Z') });
+  const plaid = createPlaid({ vault, index, log, secrets, cache, fetch: p.fetcher, now: () => at });
   t.after(() => cache.close());
-  return { vault, index, log, store, plaid, p };
+  return { vault, index, log, store, plaid, p, cache, secrets };
 }
+
+test('a holding price with no as-of date is dated by the local day, not UTC', async t => {
+  const local = new Date(2026, 9, 28, 20); // 8 pm local: already Oct 29 in UTC for New York
+  const f = await fixture(t, local);
+  const fetch: typeof fetch = async (input, init) => {
+    const r = await f.p.fetcher(input, init);
+    if (!String(input).endsWith('/investments/holdings/get')) return r;
+    const body = await r.json(); for (const x of body.holdings) delete x.institution_price_as_of;
+    return Response.json(body);
+  };
+  const plaid = createPlaid({ vault: f.vault, index: f.index, log: f.log, secrets: f.secrets, cache: f.cache, fetch, now: () => local });
+  await plaid.exchange('public-sandbox-abc'); await plaid.sync();
+  const [h] = f.index.list('holdings') as any[];
+  assert.equal(h.plaid[0].date, '2026-10-28');
+});
 
 test('holdings map to the Holding shape with Plaid basis; accounts, cards and signed transactions sync', async t => {
   const f = await fixture(t);
@@ -124,4 +139,19 @@ test('a sold holding and a closed account or card leave the totals after the nex
   assert.deepEqual(now(), [0, ['Brokerage', 'Checking'], 0]);
   await f.index.rebuild(f.vault, f.log);
   assert.deepEqual(now(), [0, ['Brokerage', 'Checking'], 0]);
+});
+
+test('one item failing does not stop the others syncing; the first error is rethrown after the loop', async t => {
+  const f = await fixture(t);
+  await f.plaid.exchange('public-sandbox-abc');
+  f.store.set('plaid-broken', 'access-broken');
+  const note = await f.vault.read('System/Plaid.md');
+  await f.vault.write('System/Plaid.md', { ...note.fm, items: ['broken', 'item1'] } as never, note.body);
+  const fetch: typeof fetch = async (input, init) => String(init?.body).includes('access-broken')
+    ? Response.json({ error_code: 'INTERNAL_SERVER_ERROR' }, { status: 500 }) : f.p.fetcher(input, init);
+  const secrets = { get: async (k: string) => f.store.get(k) ?? null, set: async () => {}, del: async () => {} };
+  const cache = new ConnectorCache(join(await mkdtemp(join(tmpdir(), 'helios-plaid-e-')), 'c.db')); t.after(() => cache.close());
+  const plaid = createPlaid({ vault: f.vault, index: f.index, log: f.log, secrets, cache, fetch, now: () => new Date('2026-10-28T12:00:00Z') });
+  await assert.rejects(plaid.sync(), /Plaid unavailable/);
+  assert.deepEqual((f.index.list('accounts') as any[]).map(a => a.name).sort(), ['Brokerage', 'Card', 'Checking']);
 });

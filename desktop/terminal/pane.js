@@ -7,6 +7,7 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
   const title = get('pane-title');
   let interactive = false, current, lastSize = '', lastScreen = '', resizePending = false;
   let historyTop = null, historyPage = null, historyRequest = null, alignedScroll = 0;
+  let mousePress, lastMotion;
   const colors = ['#101721','#f4828c','#a5d591','#e6c378','#91b9ff','#c2a4f3','#87d3d8','#c4cedd',
     '#748399','#ff9f99','#b5eda2','#ffdd9a','#b1caff','#e2bcff','#a4f3ed','#f2f6ff'];
   function color(n,fallback) {
@@ -77,6 +78,7 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
     const height=cellHeight(), history=value?.history;
     const count=history?history.next-history.first:0;
     screen.dataset.alternate=String(!!value?.alternate);
+    screen.dataset.mouseMode=String(value?.mouseMode ?? 0);
     historySpace.style.height=count*height+'px';
     liveScreen.style.minHeight=screen.clientHeight+'px';
     if(history)historyTop=count&&historyTop!==null ? Math.max(history.first,Math.min(historyTop,history.next-1)) : null;
@@ -143,6 +145,9 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
     const enteringAlternate = state.screen?.alternate && !(switched ? saved?.alternate : previous?.screen?.alternate);
     if ((switched || previous.generation!==state.generation) && selectedOutput()) window.getSelection().removeAllRanges();
     current=state;
+    if (switched || previous.handle!==state.handle || previous.generation!==state.generation ||
+        previous.screen?.mouseMode!==state.screen?.mouseMode || previous.screen?.mouseEncoding!==state.screen?.mouseEncoding ||
+        !state.focused) mousePress=lastMotion=undefined;
     if(switched||previous.generation!==state.generation)resetHistory(switched&&saved?.generation===state.generation?saved.historyTop:null);
     else if(state.handle!==previous.handle)historyRequest=null;
     content.dataset.focused=String(state.focused);
@@ -150,7 +155,7 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
     title.setAttribute('aria-pressed',String(state.focused));
     if (switched) {
       lastSize='';lastScreen='';keys.value='';line.value=saved?.draft ?? '';
-      setInteractive(saved?.interactive ?? false,false);
+      setInteractive(saved?.interactive ?? true,false);
     }
     const near = output.scrollHeight-output.scrollTop-output.clientHeight<45;
     if (output.textContent!==state.text && !selectedOutput()) {
@@ -197,6 +202,58 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
     paintHistory();
   }
   screen.addEventListener('scroll',trackHistoryScroll);
+  function mouseMode() {
+    if (interactive && current?.focused && current.status==='Shell running' && historyTop===null) return current.screen?.mouseMode;
+  }
+  function reportMouse(event, button, {release=false,motion=false,clamp=false}={}) {
+    const state=current.screen, cell=get('cell-size').getBoundingClientRect(), area=liveScreen.getBoundingClientRect();
+    if (!cell.width || !cell.height) return false;
+    let x=Math.floor((event.clientX-area.left)/cell.width)+1, y=Math.floor((event.clientY-area.top)/cell.height)+1;
+    if (clamp) {
+      x=Math.max(1,Math.min(state.columns,x));
+      y=Math.max(1,Math.min(state.height,y));
+    } else if (x<1 || y<1 || x>state.columns || y>state.height) return false;
+    const modifiers=state.mouseMode===9 ? 0 : 4*Number(event.shiftKey)+8*Number(event.altKey)+16*Number(event.ctrlKey);
+    const sgr=state.mouseEncoding===1006, code=(release&&!sgr ? 3 : button)+modifiers+32*Number(motion);
+    const position=[code,x,y].join(';');
+    if (motion && lastMotion===position) return true;
+    lastMotion=motion ? position : undefined;
+    if (sgr) void control('keys',`\x1b[<${position}${release?'m':'M'}`);
+    else {
+      const action=state.mouseEncoding===1005 ? 'keys' : 'mouse-legacy';
+      void control(action,'\x1b[M'+String.fromCharCode(code+32,x+32,y+32));
+    }
+    return true;
+  }
+  screen.addEventListener('pointerdown',event=>{
+    const mode=mouseMode();
+    if (!mode || event.shiftKey || event.pointerType!=='mouse' || event.button<0 || event.button>2 || mousePress) return;
+    if (!reportMouse(event,event.button)) return;
+    event.preventDefault();
+    focusInput();
+    if (mode===9) return;
+    mousePress={id:event.pointerId,button:event.button};
+    if (event.isTrusted) screen.setPointerCapture(event.pointerId);
+  });
+  screen.addEventListener('pointermove',event=>{
+    const mode=mouseMode();
+    if (event.pointerType!=='mouse' || event.shiftKey || !mode || (event.buttons && !mousePress)) return;
+    if (mode===1003 || (mode===1002 && mousePress)) reportMouse(event,mousePress?.button ?? 3,{motion:true});
+  });
+  const releaseMouse=event=>{
+    if (mousePress?.id!==event.pointerId) return;
+    if (mouseMode()) reportMouse(event,mousePress.button,{release:true,clamp:true});
+    mousePress=undefined;
+  };
+  screen.addEventListener('pointerup',releaseMouse);
+  screen.addEventListener('pointercancel',releaseMouse);
+  screen.addEventListener('lostpointercapture',releaseMouse);
+  screen.addEventListener('contextmenu',event=>{if (mouseMode() && !event.shiftKey) event.preventDefault();});
+  screen.addEventListener('wheel',event=>{
+    if (!mouseMode() || event.shiftKey) return;
+    const vertical=Math.abs(event.deltaY)>=Math.abs(event.deltaX), delta=vertical ? event.deltaY : event.deltaX;
+    if (delta && reportMouse(event,(vertical ? 64 : 66)+Number(delta>0))) event.preventDefault();
+  },{passive:false});
   const resizer=new ResizeObserver(()=>{if(interactive)alignHistory(current?.screen);size();});
   resizer.observe(screen);
   resizer.observe(output);

@@ -650,3 +650,35 @@ test('restart closes the final legacy duplicate-id prompt in journal order',asyn
  await appendFile(await f.vault.resolve(`System/Harness/${id}.jsonl`),[{t:'permission_resolved',id:'legacy',decision:'allow'},{t:'permission',id:'legacy',name:'bash',input:{command:'node x'},reason:'second'}].map((e,i)=>JSON.stringify({kind:'event',event:{...e,turnId:last.turnId,seq:last.seq+i+1}})).join('\n')+'\n');
  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());assert.deepEqual(recovered.events(id).filter(e=>e.t==='permission_resolved').map(e=>e.decision),['allow','deny']);await assert.rejects(()=>recovered.permission(id,'legacy','allow'),/not pending/);
 });
+
+test('windows take the full effort set, fast, ultra and thinking, and keep them across restart', async t => {
+  const f = await fixture(t, () => ({ async *turn() { yield { t: 'text', v: 'r' }; }, close() {} }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan', effort: 'max', fast: true } as any);
+  assert.equal(f.harness.get(id).effort, 'max'); assert.equal(f.harness.get(id).fast, true);
+  await f.harness.send(id, 'x'); await idle(f.harness, id);
+  await f.harness.close();
+  const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
+  t.after(() => recovered.close());
+  assert.equal(recovered.get(id).effort, 'max'); assert.equal(recovered.get(id).fast, true);
+  await assert.rejects(recovered.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan', effort: 'ultra' } as any), /invalid/i);
+  await assert.rejects(recovered.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan', fast: 'yes' } as any), /invalid/i);
+  await assert.rejects(recovered.update(id, { thinking: 'no' } as any), /invalid/i);
+});
+test('ultra and thinking switch mid-turn', async t => {
+  let release: () => void = () => {}; const gate = new Promise<void>(r => { release = r; });
+  const f = await fixture(t, () => ({ async *turn() { await gate; yield { t: 'text', v: 'r' }; }, close() {} }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan' });
+  await f.harness.send(id, 'x');
+  const u = await f.harness.update(id, { ultra: true, thinking: false } as any);
+  assert.equal((u as any).ultra, true); assert.equal((u as any).thinking, false);
+  release(); await idle(f.harness, id);
+});
+test('a mid-turn patch mixing mode and fast waits like a mode change alone, and changes nothing', async t => {
+  let release: () => void = () => {}; const gate = new Promise<void>(r => { release = r; });
+  const f = await fixture(t, () => ({ async *turn() { await gate; yield { t: 'text', v: 'r' }; }, close() {} }));
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default' });
+  await f.harness.send(id, 'x');
+  await assert.rejects(() => f.harness.update(id, { mode: 'acceptEdits', fast: true }), /wait|interrupt/i);
+  assert.equal(f.harness.get(id).mode, 'default'); assert.equal((f.harness.get(id) as any).fast, undefined);
+  release(); await idle(f.harness, id);
+});

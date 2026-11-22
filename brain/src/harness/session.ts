@@ -8,8 +8,13 @@ import type { Index } from '../index-db.ts';
 import type { EventLog } from '../log.ts';
 import { COLLECTIONS } from '../collections.ts';
 import type { HarnessEvent, Outcome, SessionEvent, WireEvent } from './events.ts';
-import { captureGitCheckpoint, createGitWorktree, githubPullCheckout, gitReview, linkedProjectRoot, updateGitCheckpointRef, type GitCheckpoint, type GitQuery, type WorktreeRequest } from './git-review.ts';
-import { githubPullTarget, pullRevision, type createGithubPullReview, type PullPart } from './pull-review.ts';
+import { captureGitCheckpoint, createGitWorktree, githubPullCheckout, githubRepositories, gitReview, linkedProjectRoot, updateGitCheckpointRef, type GitCheckpoint, type GitQuery, type WorktreeRequest } from './git-review.ts';
+import { GithubRateLimit, GithubReviewRejected, githubIssueTarget, githubIssueUrl, githubPullTarget, githubPullUrl, pullRevision, type createGithubPullReview, type GithubInboxQuery, type PullPart } from './pull-review.ts';
+import { pullWatchUpdate, terminalPull, validPullWatch, type PullWatch } from './pull-monitor.ts';
+import { pullViewedStore } from './pull-viewed.ts';
+import { changedLines, draftFingerprint, pullDraftStore, reviewHash, validDraft, type DraftInput } from './pull-drafts.ts';
+import { reviewAttempts, reviewerInput, reviewInput, reviewReplyInput } from './pull-submit.ts';
+import type { GithubPullPack } from './pull-fetch.ts';
 import { checkpointLabel, checkpointStore } from './checkpoints.ts';
 import { inside, protectedRoots, resolve as resolveProjectPath } from './scope.ts';
 import { promptStashStore } from './prompt-stash.ts';
@@ -17,10 +22,11 @@ import { projectFiles, type ProjectFileQuery } from './tools/filesystem.ts';
 export type { HarnessEvent, WireEvent } from './events.ts';
 import { EXTERNAL, isExternal, refusal, type External } from './backends/external.ts';
 import { GONE } from './tools/task.ts';
+import { LEVELS, type Level } from '../capabilities.ts';
 export type Choice = 'Auto' | 'Claude' | 'Codex' | 'Local general' | 'Local coder' | 'Free' | External;
 export type Mode = 'default' | 'acceptEdits' | 'plan';
-export type Effort = 'low' | 'medium' | 'high';
-type CreateSession = { cwd: string; backend: Choice; mode: Mode; dirs?: string[]; effort?: Effort; team?: string; noninteractive?: boolean };
+export type Effort = Level;
+type CreateSession = { cwd: string; backend: Choice; mode: Mode; dirs?: string[]; effort?: Effort; fast?: boolean; ultra?: boolean; thinking?: boolean; team?: string; noninteractive?: boolean };
 type NewSessionWorktree = { name: string; branch?: string; carryEdits?: true };
 type ForkWorktree = NewSessionWorktree & { checkpoint?: string };
 function checkedSessionWorktree(value: unknown, fork = false): ForkWorktree {
@@ -35,10 +41,12 @@ type Organization = { pinned: boolean; archived: boolean };
 type ProjectOrganization = Organization & { folder: string };
 const validOrganizationPatch = (patch: Partial<Organization>) => patch && Object.keys(patch).length === 1
   && Object.entries(patch).every(([key,value])=>(key==='pinned'||key==='archived')&&typeof value==='boolean');
-const efforts: Effort[] = ['low', 'medium', 'high'];
+const efforts: readonly Effort[] = LEVELS;
 type ForkSource = { id: string; turnId: string; omitted?: number };
 type PullOrigin = { url: string; revision: string };
-export interface HarnessConfig { id: string; cwd: string; dirs: readonly string[]; backend: Choice; mode: Mode; sensitivity: Sensitivity; effort?: Effort; team?: string; noninteractive?: boolean; openedBy?: string; forkedFrom?: ForkSource; autoCheckpoint?: true; pullRequest?: PullOrigin }   // openedBy: the dispatcher window that opened it
+type LinkedIssue = { url:string; title:string };
+type PullTracking = {watch?:PullWatch;checkedAt?:string;error?:string;request?:object};
+export interface HarnessConfig { id: string; cwd: string; dirs: readonly string[]; backend: Choice; mode: Mode; sensitivity: Sensitivity; effort?: Effort; fast?: boolean; ultra?: boolean; thinking?: boolean; team?: string; noninteractive?: boolean; openedBy?: string; forkedFrom?: ForkSource; autoCheckpoint?: true; pullRequests?:readonly PullOrigin[]; githubIssues?:readonly LinkedIssue[] }   // openedBy: the dispatcher window that opened it
 export type PermissionCall = Omit<Extract<HarnessEvent, {t:'permission'}>, 't'>;
 export type Decision = 'allow' | 'always' | 'deny';
 export interface HistoryMessage {
@@ -72,11 +80,13 @@ interface Dependencies {
   grants?: { covers(cwd: string): Promise<boolean> };   // folders Daniel granted to the external harnesses; none without it
   subs?: Subs;
   githubPull?: ReturnType<typeof createGithubPullReview>;
+  githubPullPack?: GithubPullPack;
+  pullWatchIntervalMs?:number;
 }
 // from: another window asked (ask_session); sub: Daniel talking to an idle subagent of this session.
 type Message = {id:string;text:string;at:string;from?:{id:string;title:string};sub?:string};
 type RecordLine = {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
-interface Session {config:HarnessConfig;projectRoot?:string;organization?:Organization;title:string;customTitle?:true;updatedAt:string;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;denied:string[];failed:boolean;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
+interface Session {config:HarnessConfig;projectRoot?:string;organization?:Organization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;denied:string[];failed:boolean;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
 const choices = ['Auto','Claude','Codex','Local general','Local coder','Free',...EXTERNAL];
 const levels = ['cloud','summary','local'];
 const escapeBody = (s:string) => s.replace(/^(\\*#)/gm,'\\$1');
@@ -97,6 +107,32 @@ const validForkSource = (value:any):value is ForkSource => value&&typeof value.i
   &&(value.omitted===undefined||Number.isSafeInteger(value.omitted)&&value.omitted>0);
 const validPullOrigin=(value:any):value is PullOrigin=>!!value&&typeof value.url==='string'&&!!githubPullTarget(value.url)
   &&typeof value.revision==='string'&&pullRevision.test(value.revision);
+const maxPullLinks=12;
+const maxIssueLinks=24;
+function recoverIssueLinks(value:unknown) {
+  if(!Array.isArray(value)||value.length>maxIssueLinks)return [];
+  const issues=new Map<string,LinkedIssue>();
+  for(const row of value){
+    const target=typeof row?.url==='string'&&row.url.length<=2048?githubIssueTarget(row.url):null;
+    if(!target||typeof row.title!=='string'||row.title.length>501)continue;
+    const url=githubIssueUrl(target);
+    issues.set(url,{url,title:row.title});
+  }
+  return [...issues.values()];
+}
+function canonicalPullLink(link:string) {
+  const target=githubPullTarget(link);
+  return target?githubPullUrl(target):null;
+}
+function recoverPullLinks(config:{pullRequest?:unknown;pullRequests?:unknown}) {
+  const entries=config.pullRequests===undefined?(config.pullRequest===undefined?[]:[config.pullRequest]):config.pullRequests;
+  if(!Array.isArray(entries)||entries.length>maxPullLinks||!entries.every(validPullOrigin))return null;
+  const links=new Map(entries.map(entry=>{
+    const url=canonicalPullLink(entry.url)!;
+    return [url,{url,revision:entry.revision}] as const;
+  }));
+  return [...links.values()];
+}
 const FORK_CONTEXT_BYTES = 24_000;
 type ForkTurn = {text:string;reply:string;outcome:Outcome};
 function completedTurns(source:Session) {
@@ -187,6 +223,10 @@ export async function createHarness(deps: Dependencies) {
   const getSession=(id:string)=>{const s=sessions.get(id);if(!s)throw Error('Session not found');return s;};
   const stash=promptStashStore(deps.dataDir);
   const checkpoints=checkpointStore(deps.dataDir), capturing=new Set<string>();
+  const viewedFiles=pullViewedStore(deps.dataDir);
+  const reviewDrafts=pullDraftStore(deps.dataDir);
+  const submissions=reviewAttempts(deps.dataDir);
+  const requestingReviewers=new Set<string>();
   const projectScope=(cwd:string)=>({cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]});
   async function persistCheckpoint(s:Session,turnId:string,label:string,snapshot:GitCheckpoint,automatic?:true) {
     const id=await requireSavedSession(s.config.id), checkpoint=randomUUID(), scope=projectScope(s.config.cwd);
@@ -236,8 +276,10 @@ export async function createHarness(deps: Dependencies) {
     catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
     throw Error('Session not found');
   };
-  const snapshot=(s:Session)=>Object.freeze({...s.config,dirs:Object.freeze([...s.config.dirs]),...(s.config.forkedFrom?{forkedFrom:Object.freeze({...s.config.forkedFrom})}:{}),...(s.config.pullRequest?{pullRequest:Object.freeze({...s.config.pullRequest})}:{})});
-  const summary=(s:Session)=>({...snapshot(s),...s.organization,...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,state:s.state==='idle'&&working(s)?'thinking':s.state,subs:deps.subs?.roles(s.config.id)??[]});
+  const snapshot=(s:Session)=>Object.freeze({...s.config,dirs:Object.freeze([...s.config.dirs]),...(s.config.forkedFrom?{forkedFrom:Object.freeze({...s.config.forkedFrom})}:{}),
+    ...(s.config.githubIssues?{githubIssues:Object.freeze(s.config.githubIssues.map(issue=>Object.freeze({...issue})))}:{}),
+    ...(s.config.pullRequests?{pullRequests:Object.freeze(s.config.pullRequests.map(link=>Object.freeze({...link})))}:{})});
+  const summary=(s:Session)=>({...snapshot(s),...(s.config.pullRequests?.length?{pullRequest:{...s.config.pullRequests[0]}}:{}),...s.organization,...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,state:s.state==='idle'&&working(s)?'thinking':s.state,subs:deps.subs?.roles(s.config.id)??[]});
   function closeBackend(backend?:Backend):Promise<void> {
     if(!backend)return Promise.resolve();
     const existing=backendClosures.get(backend);if(existing)return existing;
@@ -259,10 +301,11 @@ export async function createHarness(deps: Dependencies) {
     // Its subagents' kept conversations ride along, as one last line rewritten with every save (restored on startup).
     const subs=deps.subs?.saved(s.config.id)??[];
     const metadata=[...(subs.length?[{kind:'subs',subs}]:[]),...(s.organization?[{kind:'organization',...s.organization}]:[]),
+      ...[...s.pullTracking].flatMap(([link,{watch}])=>watch?[{kind:'pullWatch',link,watch}]:[]),
       ...(s.customTitle?[{kind:'customTitle'}]:[])];
     try {
       await writeFile(temp,[...records,...metadata].map(r=>JSON.stringify(r)).join('\n')+'\n',{flag:'wx',mode:0o600});
-      const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,effort:s.config.effort??'medium',...(s.config.team?{team:s.config.team}:{}),sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
+      const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,effort:s.config.effort??'medium',...(s.config.fast?{fast:true}:{}),...(s.config.ultra?{ultra:true}:{}),...(s.config.thinking===false?{thinking:false}:{}),...(s.config.team?{team:s.config.team}:{}),sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
       await rename(temp,file);
       try { deps.index.upsert('chats',COLLECTIONS.chats.toRecord(note),note); }
       catch { console.error('helios: could not index harness session', s.config.id); }
@@ -301,9 +344,9 @@ export async function createHarness(deps: Dependencies) {
     return {outcome:own.findLast(e=>e.t==='done')?.outcome as string|undefined,text,touched,sensitivity:s.config.sensitivity};
   }
   async function validate(raw:any,previous?:HarnessConfig):Promise<HarnessConfig> {
-    if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!(previous?['backend','mode','dirs','effort','team']:['cwd','backend','mode','dirs','effort','team','noninteractive']).includes(k))||(!previous&&raw.noninteractive!==undefined&&typeof raw.noninteractive!=='boolean'))throw Error('Invalid harness config');
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!(previous?['backend','mode','dirs','effort','fast','ultra','thinking','team']:['cwd','backend','mode','dirs','effort','fast','ultra','thinking','team','noninteractive']).includes(k))||(!previous&&raw.noninteractive!==undefined&&typeof raw.noninteractive!=='boolean'))throw Error('Invalid harness config');
     const c={...previous,...raw};
-    if(typeof c.cwd!=='string'||!isAbsolute(c.cwd)||!choices.includes(c.backend)||!['default','acceptEdits','plan'].includes(c.mode)||(c.effort!==undefined&&!efforts.includes(c.effort))||(c.team!==undefined&&(typeof c.team!=='string'||(c.team!==''&&!/^[a-z0-9][a-z0-9-]{0,40}$/.test(c.team))))||!Array.isArray(c.dirs??[])||(c.dirs??[]).length>32||(c.dirs??[]).some((d:any)=>typeof d!=='string'||!isAbsolute(d)))throw Error('Invalid harness config');
+    if(typeof c.cwd!=='string'||!isAbsolute(c.cwd)||!choices.includes(c.backend)||!['default','acceptEdits','plan'].includes(c.mode)||(c.effort!==undefined&&!efforts.includes(c.effort))||[c.fast,c.ultra,c.thinking].some(b=>b!==undefined&&typeof b!=='boolean')||(c.team!==undefined&&(typeof c.team!=='string'||(c.team!==''&&!/^[a-z0-9][a-z0-9-]{0,40}$/.test(c.team))))||!Array.isArray(c.dirs??[])||(c.dirs??[]).length>32||(c.dirs??[]).some((d:any)=>typeof d!=='string'||!isAbsolute(d)))throw Error('Invalid harness config');
     if(previous&&c.cwd!==previous.cwd)throw Error('Working folder is immutable');
     const cwd=await realpath(c.cwd);if(!(await stat(cwd)).isDirectory())throw Error('Invalid working folder');
     const dirs=deps.canonicalizeDirs?await deps.canonicalizeDirs(cwd,c.dirs??[]):await Promise.all((c.dirs??[]).map(async(d:string)=>{const p=await realpath(d);if(!(await stat(p)).isDirectory())throw Error('Invalid added directory');return p;}));
@@ -311,7 +354,7 @@ export async function createHarness(deps: Dependencies) {
     for(const p of [cwd,...dirs]){const rel=relative(deps.vault.root,p);if(!rel.startsWith('..')&&!isAbsolute(rel)){const level=await deps.vault.sensitivityFor(`${rel}/.harness-sensitivity.md`);if(levels.indexOf(level)>levels.indexOf(sensitivity))sensitivity=level;}}
     if(sensitivity==='local'&&(['Claude','Codex','Free'].includes(c.backend)||isExternal(c.backend)))throw Error('Local session cannot use cloud backend');
     if(c.team){if(!deps.teams)throw Error('Teams unavailable');await deps.teams.get(c.team);}
-    const config:HarnessConfig={id:previous?.id??`chat-${randomUUID()}`,cwd,dirs:[...new Set(dirs)] as string[],backend:c.backend,mode:c.mode,sensitivity,effort:c.effort??'medium',...(c.team?{team:c.team}:{}),...(c.noninteractive?{noninteractive:true}:{}),...(previous?.openedBy?{openedBy:previous.openedBy}:{}),...(previous?.forkedFrom?{forkedFrom:previous.forkedFrom}:{}),...(previous?.autoCheckpoint?{autoCheckpoint:true}:{}),...(previous?.pullRequest?{pullRequest:previous.pullRequest}:{})};
+    const config:HarnessConfig={id:previous?.id??`chat-${randomUUID()}`,cwd,dirs:[...new Set(dirs)] as string[],backend:c.backend,mode:c.mode,sensitivity,effort:c.effort??'medium',...(c.fast?{fast:true}:{}),...(c.ultra?{ultra:true}:{}),...(c.thinking===false?{thinking:false}:{}),...(c.team?{team:c.team}:{}),...(c.noninteractive?{noninteractive:true}:{}),...(previous?.openedBy?{openedBy:previous.openedBy}:{}),...(previous?.forkedFrom?{forkedFrom:previous.forkedFrom}:{}),...(previous?.autoCheckpoint?{autoCheckpoint:true}:{}),...(previous?.pullRequests?{pullRequests:previous.pullRequests}:{}),...(previous?.githubIssues?{githubIssues:previous.githubIssues}:{})};
     const why=await refusal(config,grants);if(why)throw Error(why);
     return config;
   }
@@ -324,7 +367,16 @@ export async function createHarness(deps: Dependencies) {
     if(!isExternal(backend)&&(config.sensitivity==='cloud'||LOCAL_MODELS.includes(backend)))config.backend=backend;
     return config;
   }
-  const fresh=async(config:HarnessConfig):Promise<Session>=>({config,projectRoot:await projectRoot(config.cwd),title:'New harness session',updatedAt:new Date().toISOString(),path:`Chats/${new Date().toISOString().slice(0,10)}-${config.id}.md`,records:[{kind:'config',config,title:'New harness session'}],events:[],messages:[],queue:[],state:'idle',listeners:new Set()});
+  const fresh=async(config:HarnessConfig):Promise<Session>=>({config,pullTracking:new Map(config.pullRequests?.map(({url})=>[url,{}])),projectRoot:await projectRoot(config.cwd),title:'New harness session',updatedAt:new Date().toISOString(),path:`Chats/${new Date().toISOString().slice(0,10)}-${config.id}.md`,records:[{kind:'config',config,title:'New harness session'}],events:[],messages:[],queue:[],state:'idle',listeners:new Set()});
+  async function saveGithubSession(config:HarnessConfig,label:string,title:string) {
+    const s=await fresh(config);
+    s.title=(label+(title?' · '+title.replace(/[\x00-\x1f\x7f]+/g,' '):'')).slice(0,100);
+    s.customTitle=true;
+    s.records=[{kind:'config',config,title:s.title},{kind:'customTitle'}];
+    await save(s);
+    sessions.set(config.id,s);
+    return s;
+  }
   const createSession=(input:CreateSession)=>mutate(async()=>{
     if(closed)throw Error('Harness closed');
     const config=await validate(input), s=await fresh(config);
@@ -497,20 +549,34 @@ export async function createHarness(deps: Dependencies) {
     if(note.fm.type!=='harness'||!/^chat-[0-9a-f-]{36}$/.test(note.fm.id))continue;
     const records:RecordLine[]=[];const raw=await readFile(await deps.vault.resolve(`System/Harness/${note.fm.id}.jsonl`),'utf8').catch((e)=>{if(e.code==='ENOENT')return '';throw e;});
     const recoveredIds=new Set<string>();let nextSeq=1;let subs:unknown[]=[];let organization:Organization|undefined;
-    let customTitle:true|undefined;
+    let customTitle:true|undefined, legacyWatch:PullWatch|undefined;
+    const watches=new Map<string,PullWatch>();
     for(const line of raw.split('\n')){try{
       const r=JSON.parse(line);if(!r||typeof r!=='object'||Array.isArray(r))continue;
       if(r.kind==='clear'){records.push(r);continue;}
       if(r.kind==='subs'){subs=Array.isArray(r.subs)?r.subs:[];continue;}
       if(r.kind==='customTitle'){customTitle=true;continue;}
+      if(r.kind==='pullWatch'){
+        if(validPullWatch(r.watch)){
+          if(r.link===undefined)legacyWatch=r.watch;
+          else if(typeof r.link==='string'){
+            const link=canonicalPullLink(r.link);
+            if(link)watches.set(link,r.watch);
+          }
+        }
+        continue;
+      }
       if(r.kind==='organization'){
         if(typeof r.pinned==='boolean'&&typeof r.archived==='boolean')organization={pinned:r.pinned,archived:r.archived};
         continue;
       }
       if(r.kind==='config'){
-        const c=r.config;
-        if(c?.pullRequest!==undefined&&!validPullOrigin(c.pullRequest))continue;
-        if(c&&typeof c==='object'&&c.id===note.fm.id&&typeof r.title==='string'&&typeof c.cwd==='string'&&isAbsolute(c.cwd)&&Array.isArray(c.dirs)&&c.dirs.every((d:unknown)=>typeof d==='string'&&isAbsolute(d))&&choices.includes(c.backend)&&['default','acceptEdits','plan'].includes(c.mode)&&levels.includes(c.sensitivity)&&(c.effort===undefined||efforts.includes(c.effort))&&(c.team===undefined||(typeof c.team==='string'&&/^[a-z0-9][a-z0-9-]{0,40}$/.test(c.team)))&&(c.noninteractive===undefined||typeof c.noninteractive==='boolean')&&(c.openedBy===undefined||typeof c.openedBy==='string'&&/^chat-[0-9a-f-]{36}$/.test(c.openedBy))&&(c.forkedFrom===undefined||validForkSource(c.forkedFrom))&&(c.autoCheckpoint===undefined||c.autoCheckpoint===true))records.push(r);
+        if(!r.config||typeof r.config!=='object')continue;
+        const pullRequests=recoverPullLinks(r.config), {pullRequest:_,pullRequests:__,githubIssues,...c}=r.config;
+        const issues=recoverIssueLinks(githubIssues);
+        if(pullRequests&&c.id===note.fm.id&&typeof r.title==='string'&&typeof c.cwd==='string'&&isAbsolute(c.cwd)&&Array.isArray(c.dirs)&&c.dirs.every((d:unknown)=>typeof d==='string'&&isAbsolute(d))&&choices.includes(c.backend)&&['default','acceptEdits','plan'].includes(c.mode)&&levels.includes(c.sensitivity)&&(c.effort===undefined||efforts.includes(c.effort))&&[c.fast,c.ultra,c.thinking].every(b=>b===undefined||typeof b==='boolean')&&(c.team===undefined||(typeof c.team==='string'&&/^[a-z0-9][a-z0-9-]{0,40}$/.test(c.team)))&&(c.noninteractive===undefined||typeof c.noninteractive==='boolean')&&(c.openedBy===undefined||typeof c.openedBy==='string'&&/^chat-[0-9a-f-]{36}$/.test(c.openedBy))&&(c.forkedFrom===undefined||validForkSource(c.forkedFrom))&&(c.autoCheckpoint===undefined||c.autoCheckpoint===true)){
+          records.push({...r,config:{...c,...(pullRequests.length?{pullRequests}:{}),...(issues.length?{githubIssues:issues}:{})}});
+        }
       }else if(r.kind==='message'){
         const m=r.message;
         if(m&&typeof m==='object'&&typeof m.id==='string'&&/^[0-9a-f-]{36}$/.test(m.id)&&!recoveredIds.has(m.id)&&typeof m.text==='string'&&m.text.trim()&&m.text.length<=200_000&&typeof m.at==='string'&&Number.isFinite(Date.parse(m.at))&&(m.from===undefined||typeof m.from?.id==='string'&&typeof m.from?.title==='string')&&(m.sub===undefined||typeof m.sub==='string')){records.push(r);recoveredIds.add(m.id);}
@@ -527,7 +593,12 @@ export async function createHarness(deps: Dependencies) {
     const updatedAt=records.findLast(r=>r.kind==='message')?.message.at??(typeof note.fm.updated==='string'?note.fm.updated:'');
     const {cwd}=latest.config;
     if(!recoveredProjects.has(cwd))recoveredProjects.set(cwd,await projectRoot(cwd));
-    const s:Session={config:latest.config,projectRoot:recoveredProjects.get(cwd),organization,title:latest.title,customTitle,updatedAt,path:note.path,records,events,messages,queue:[],state:'idle',listeners:new Set()};sessions.set(s.config.id,s);
+    const pullTracking=new Map<string,PullTracking>();
+    for(const [position,{url}] of (latest.config.pullRequests??[]).entries()){
+      const watch=watches.get(url)??(position===0&&!watches.size?legacyWatch:undefined);
+      pullTracking.set(url,watch?{watch:organization?.archived?{...watch,enabled:false}:watch}:{});
+    }
+    const s:Session={config:latest.config,pullTracking,projectRoot:recoveredProjects.get(cwd),organization,title:latest.title,customTitle,updatedAt,path:note.path,records,events,messages,queue:[],state:'idle',listeners:new Set()};sessions.set(s.config.id,s);
     try{deps.subs?.restore(s.config.id,subs);}catch{console.error('helios: could not restore subagents of', s.config.id);}
     const finished=new Set(events.filter(e=>e.t==='queue_cancelled'||e.t==='status'&&e.state==='idle').map(e=>e.turnId));
     const unfinished=s.messages.filter(m=>!finished.has(m.id));
@@ -549,8 +620,193 @@ export async function createHarness(deps: Dependencies) {
     }
     await save(s);
   }
+  const activeWatch=(s:Session,row:PullTracking)=>row.watch?.enabled&&!s.organization?.archived;
+  function watchStatus(s:Session,link:string|null) {
+    const row=link?s.pullTracking.get(link):undefined, watch=row?.watch;
+    return {
+      link:row?link:null,enabled:!!row&&!!activeWatch(s,row),
+      ...(watch?{state:watch.snapshot.state,revision:watch.snapshot.revision,at:watch.at,changes:[...watch.changes]}:{}),
+      ...(row?.checkedAt?{checkedAt:row.checkedAt}:{}),...(row?.error?{error:row.error}:{}),
+    };
+  }
+  async function saveWatch(s:Session,row:PullTracking,watch:PullWatch) {
+    const previous=row.watch;
+    row.watch=watch;
+    try{await save(s);}catch(error){row.watch=previous;throw error;}
+  }
+  let polling=false, waitForGithub=0;
+  const github=deps.githubPull;
+  async function reviewScope(id:string,link:string) {
+    const target=githubPullTarget(link);
+    if(!target)throw Error('Invalid pull request link');
+    const source=getSession(await requireSavedSession(id)), cwd=source.config.cwd;
+    const visible=await githubPullCheckout(projectScope(cwd),target.repository);
+    const url=githubPullUrl(target), drafts=await reviewDrafts.list(id,url);
+    const allowed=await Promise.all(drafts.map(async draft=>await visible(draft.path)&&
+      (!draft.previous||await visible(draft.previous))));
+    return {target,cwd,url,drafts:drafts.filter((_,index)=>allowed[index])};
+  }
+  async function prepareReview(id:string,request:unknown) {
+    const input=reviewInput(request), scope=await reviewScope(id,input.link);
+    const drafts=scope.drafts.filter(row=>row.revision===input.revision)
+      .map(row=>({row,fingerprint:draftFingerprint(row)})).sort((a,b)=>a.fingerprint.localeCompare(b.fingerprint));
+    if(JSON.stringify(drafts.map(d=>d.fingerprint))!==JSON.stringify(input.notes))throw Error('Review drafts changed. Reload the pull request review.');
+    const comments=drafts.map(({row})=>({
+      path:row.path,line:row.line,side:row.side==='left'?'LEFT' as const:'RIGHT' as const,body:row.text,
+    }));
+    const payload={event:input.event,body:input.body,comments};
+    return {...scope,input,payload,key:reviewHash([scope.url,input.revision,payload])};
+  }
+  async function pollPullWatches() {
+    if(!github||closed||polling||Date.now()<waitForGithub)return;
+    polling=true;
+    try {
+      const groups=new Map<string,{session:Session;row:PullTracking;watch:PullWatch}[]>();
+      for(const s of sessions.values()){
+        if(s.organization?.archived||![...s.pullTracking.values()].some(row=>row.watch?.enabled))continue;
+        try{await requireSavedSession(s.config.id);}catch{continue;}
+        for(const [link,row] of s.pullTracking){
+          if(!row.watch||!activeWatch(s,row))continue;
+          if(!groups.has(link))groups.set(link,[]);
+          groups.get(link)!.push({session:s,row,watch:row.watch});
+        }
+      }
+      for(const [link, group] of groups){
+        if(closed)break;
+        const target=githubPullTarget(link);
+        if(!target)continue;
+        let snapshot:Awaited<ReturnType<typeof github.watch>>;
+        try { snapshot=await github.watch(target); }
+        catch(error){
+          for(const {session,row,watch} of group)if(session.pullTracking.get(link)===row&&row.watch===watch)row.error='GitHub update temporarily unavailable';
+          if(error instanceof GithubRateLimit){waitForGithub=error.retryAt;break;}
+          continue;
+        }
+        await mutate(async()=>{
+          if(closed)return;
+          for(const {session:s,row,watch} of group){
+            if(s.pullTracking.get(link)!==row||row.watch!==watch||!activeWatch(s,row))continue;
+            try{await requireSavedSession(s.config.id);}catch{continue;}
+            const checkedAt=new Date().toISOString(), next=pullWatchUpdate(watch,snapshot,checkedAt);
+            if(next!==watch){
+              await saveWatch(s,row,next);
+              if(next.changes!==watch.changes&&next.changes.length)await deps.log.append({type:'notify',source:'connector',by:'GitHub',
+                title:'GitHub PR #'+target.number+' updated',detail:next.changes.join(' · '),tone:'info',link:['chats',s.config.id]});
+            }
+            row.checkedAt=checkedAt;row.error=undefined;
+          }
+        });
+      }
+    } finally {polling=false;}
+  }
+  const watchTimer=github?setInterval(()=>{void pollPullWatches().catch(()=>{});},deps.pullWatchIntervalMs??120_000):undefined;
+  watchTimer?.unref();
+  async function githubInboxScope(id:string,repository:string) {
+    if(!github)throw Error('GitHub is unavailable');
+    const source=getSession(await requireSavedSession(id));
+    await githubPullCheckout(projectScope(source.config.cwd),repository);
+    return github;
+  }
+  async function reviewReplyScope(id:string,request:unknown) {
+    const input=reviewReplyInput(request), target=githubPullTarget(input.link)!;
+    const s=getSession(await requireSavedSession(id));
+    if(!github)throw Error('GitHub pull request review is unavailable');
+    const visible=await githubPullCheckout(projectScope(s.config.cwd),target.repository);
+    return {input,target,visible,service:github};
+  }
   return {
     projectOrganization, organizeProject,
+    githubInboxProjects:async()=>{
+      if(!github)throw Error('GitHub is unavailable');
+      const archived=new Set((await projectOrganization()).filter(project=>project.archived).map(project=>project.folder));
+      const active=[...sessions.values()].filter(s=>!s.organization?.archived&&!archived.has(s.projectRoot||s.config.cwd))
+        .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+      const groups=new Map<string,Session[]>();
+      for(const s of active){
+        const key=s.projectRoot||s.config.cwd, group=groups.get(key);
+        if(group)group.push(s);else groups.set(key,[s]);
+      }
+      const repositories=new Map<string,string>();
+      const pending=[...groups.values()].entries();
+      const byProject:({id:string;remotes:string[]}|undefined)[]=[];
+      await Promise.all(Array.from({length:Math.min(4,groups.size)},async()=>{
+        for(const [index,group] of pending){
+          const checked=new Set<string>();
+          for(const s of group){
+            const {id,cwd}=s.config;
+            if(checked.has(cwd))continue;
+            checked.add(cwd);
+            try{
+              await requireSavedSession(id);
+              const remotes=await githubRepositories(projectScope(cwd));
+              if(remotes.length){byProject[index]={id,remotes};break;}
+            }catch{ /* A checkout may have moved or been removed. */ }
+          }
+        }
+      }));
+      for(const result of byProject){
+        if(!result)continue;
+        for(const remote of result.remotes)if(!repositories.has(remote))repositories.set(remote,result.id);
+      }
+      return {projects:[...repositories].sort(([a],[b])=>a.localeCompare(b)).map(([repository,id])=>({repository,id}))};
+    },
+    githubInboxPage:async(id:string,repository:string,filter:GithubInboxQuery)=>
+      (await githubInboxScope(id,repository)).inbox(repository,filter),
+    githubInboxIssue:async(id:string,repository:string,number:number,page?:number)=>{
+      const issue=await (await githubInboxScope(id,repository)).inboxIssue(repository,number,page);
+      return 'url' in issue?{...issue,linked:!!getSession(id).config.githubIssues?.some(row=>row.url===issue.url)}:issue;
+    },
+    createGithubIssueSession:async(id:string,input:{link:string;worktree?:unknown})=>{
+      const target=githubIssueTarget(input.link);
+      if(!target)throw Error('Invalid GitHub issue link');
+      const checkout=Object.hasOwn(input,'worktree')?checkedSessionWorktree(input.worktree):undefined;
+      if(checkout?.carryEdits)throw Error('Issue worktrees start from a clean checkout');
+      const source=getSession(await requireSavedSession(id)), cwd=source.config.cwd, scope=projectScope(cwd);
+      const issue=await (await githubInboxScope(id,target.repository)).inboxIssue(target.repository,target.number);
+      if(!('url' in issue)||issue.url!==githubIssueUrl(target))throw Error('GitHub returned an unexpected issue');
+      await requireSavedSession(id);
+      await githubPullCheckout(scope,target.repository);
+      const worktree=checkout?(await createGitWorktree(scope,{...checkout,start:'HEAD'})).path:undefined;
+      try{
+        return await mutate(async()=>{
+          const s=getSession(await requireSavedSession(id));
+          if(s.config.cwd!==cwd)throw Error('The project chat changed. Open the issue again.');
+          const config=await inheritConfig(s,worktree??cwd,worktree?[]:s.config.dirs);
+          await githubPullCheckout(projectScope(config.cwd),target.repository);
+          config.githubIssues=[{url:issue.url,title:issue.title}];
+          const created=await saveGithubSession(config,'Issue #'+target.number,issue.title);
+          return {session:summary(created),draft:'Investigate this GitHub issue and propose an approach.\n\n'+issue.url};
+        });
+      }catch(error){
+        if(worktree)throw Error(`Worktree created at ${worktree}. Open that folder to retry. ${(error as Error).message}`);
+        throw error;
+      }
+    },
+    setGithubIssueLink:async(id:string,link:string,remove:boolean)=>{
+      const target=githubIssueTarget(link);
+      if(!target)throw Error('Invalid GitHub issue link');
+      const url=githubIssueUrl(target), source=getSession(await requireSavedSession(id)), cwd=source.config.cwd;
+      let item:LinkedIssue|undefined;
+      if(!remove&&!source.config.githubIssues?.some(issue=>issue.url===url)){
+        const detail=await (await githubInboxScope(id,target.repository)).inboxIssue(target.repository,target.number);
+        if(!('url' in detail)||detail.url!==url)throw Error('GitHub returned an unexpected issue');
+        item={url,title:detail.title};
+      }
+      return mutate(async()=>{
+        const s=getSession(await requireSavedSession(id)), config=s.config;
+        const {githubIssues=[],...rest}=config;
+        const present=githubIssues.some(issue=>issue.url===url);
+        if(remove?!present:present)return summary(s);
+        if(!remove&&(!item||cwd!==config.cwd))throw Error('The project chat changed. Open the issue again.');
+        if(!remove)await githubPullCheckout(projectScope(cwd),target.repository);
+        const issues=item?[...githubIssues,item]:githubIssues.filter(issue=>issue.url!==url);
+        if(issues.length>maxIssueLinks)throw Error('Unlink another issue first');
+        s.config={...rest,...(issues.length?{githubIssues:issues}:{})};
+        s.records.push({kind:'config',config:s.config,title:s.title});
+        try{await save(s);}catch(error){s.config=config;s.records.pop();throw error;}
+        return summary(s);
+      });
+    },
     renameSession:(id:string,input:unknown)=>mutate(async()=>{
       const title=typeof input==='string'?input.trim():'';
       if(!title||title.length>100||/[\x00-\x1f\x7f]/.test(title))throw Error('Invalid session title. Use 1–100 characters on one line.');
@@ -562,9 +818,11 @@ export async function createHarness(deps: Dependencies) {
     }),
     organizeSession:(id:string,patch:Partial<Organization>)=>mutate(async()=>{
       if(!validOrganizationPatch(patch))throw Error('Invalid session organization request');
-      const s=getSession(await requireSavedSession(id)), previous=s.organization;
+      const s=getSession(await requireSavedSession(id)), previous=s.organization, previousTracking=s.pullTracking;
       s.organization={pinned:false,archived:false,...previous,...patch};
-      try { await save(s); } catch(error) { s.organization=previous;throw error; }
+      if(s.organization.archived)s.pullTracking=new Map([...previousTracking].map(([url,{watch,checkedAt,error}])=>
+        [url,{watch:watch?{...watch,enabled:false}:undefined,checkedAt,error}]));
+      try { await save(s); } catch(error) { s.organization=previous;s.pullTracking=previousTracking;throw error; }
       return summary(s);
     }),
     promptStash:async(id:string)=>stash.list(await requireSavedSession(id)),
@@ -629,7 +887,236 @@ export async function createHarness(deps: Dependencies) {
       if(!deps.githubPull)throw Error('GitHub pull request review is unavailable');
       const source=getSession(await requireSavedSession(id));
       const visible=await githubPullCheckout(projectScope(source.config.cwd),target.repository);
-      return deps.githubPull(target,part,visible);
+      const review=await deps.githubPull(target,part,visible);
+      if(part?.section!=='files'||!('files' in review)||!review.files)return review;
+      const isViewed=await viewedFiles.viewed(githubPullUrl(target),part.revision).catch(()=>()=>false);
+      return {...review,files:review.files.map(file=>({...file,viewed:isViewed(file.path),
+        anchors:file.patch?changedLines(file.patch):[]}))};
+    },
+    markPullFile:async(id:string,input:{link:string;revision:string;page:number;path:string;viewed:boolean})=>{
+      const target=githubPullTarget(input.link);
+      if(!target||!pullRevision.test(input.revision)||!Number.isInteger(input.page)||input.page<1||input.page>150
+        ||typeof input.path!=='string'||!input.path||input.path.length>4096||input.path.includes('\0')||typeof input.viewed!=='boolean'){
+        throw Error('Invalid pull request file');
+      }
+      if(!github)throw Error('GitHub pull request review is unavailable');
+      const source=getSession(await requireSavedSession(id));
+      const visible=await githubPullCheckout(projectScope(source.config.cwd),target.repository);
+      const result=await github(target,{section:'files',revision:input.revision,page:input.page},visible);
+      if(!('files' in result)||!result.files?.some(file=>file.path===input.path))throw Error('This file is unavailable in the reviewed pull request page');
+      return mutate(async()=>{
+        await requireSavedSession(id);
+        return viewedFiles.mark(githubPullUrl(target),input.revision,input.path,input.viewed);
+      });
+    },
+    pullDrafts:async(id:string,link:string)=>{
+      const {drafts}=await reviewScope(id,link);
+      return {drafts:drafts.map(draft=>({...draft,fingerprint:draftFingerprint(draft)}))};
+    },
+    previewPullSubmission:async(id:string,request:unknown)=>{
+      const {url,input,payload}=await prepareReview(id,request);
+      return {url,revision:input.revision,event:input.event,body:input.body,count:payload.comments.length};
+    },
+    previewReviewReply:async(id:string,request:unknown)=>{
+      const {input,target,visible,service}=await reviewReplyScope(id,request);
+      const comment=await service.replyTarget(target,input.comment,visible);
+      return {url:githubPullUrl(target)+'#discussion_r'+input.comment,body:input.body,...comment};
+    },
+    submitReviewReply:async(id:string,request:unknown,by:'desktop'|'passkey')=>{
+      const {input,target,visible,service}=await reviewReplyScope(id,request);
+      const url=githubPullUrl(target), key=reviewHash(['reply',url,input.comment,input.body]);
+      let reserved=false;
+      try{
+        const comment=await service.reply(target,input.revision,input.comment,input.body,visible,path=>mutate(async()=>{
+          const latest=await reviewReplyScope(id,request);
+          if(!await latest.visible(path))throw Error('This review comment is unavailable');
+          await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
+            title:'Approved GitHub review reply',detail:reviewHash([id,input.revision,key]),link:[url+'#discussion_r'+input.comment,'GitHub review comment']});
+          const prior=await submissions.reserve(key,'This review reply may have been sent. Check GitHub before trying again.');
+          reserved=prior===null;
+          return prior;
+        }));
+        const replyUrl=url+'#discussion_r'+comment;
+        if(reserved){
+          await submissions.posted(key,comment).catch(()=>{});
+          await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
+            title:'Posted GitHub review reply',link:[replyUrl,'GitHub review reply']}).catch(()=>{});
+        }
+        return {url:replyUrl};
+      }catch(error){
+        if(reserved&&error instanceof GithubReviewRejected)await submissions.rejected(key);
+        if(reserved)await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
+          title:'GitHub review reply failed',detail:key,link:[url,'GitHub pull request']});
+        throw error;
+      }
+    },
+    previewReviewerRequest:async(id:string,request:unknown)=>{
+      const input=reviewerInput(request), target=githubPullTarget(input.link)!;
+      await githubInboxScope(id,target.repository);
+      return {url:githubPullUrl(target),revision:input.revision,reviewers:input.reviewers,teams:input.teams};
+    },
+    submitReviewerRequest:async(id:string,request:unknown,by:'desktop'|'passkey')=>{
+      const input=reviewerInput(request), target=githubPullTarget(input.link)!;
+      const github=await githubInboxScope(id,target.repository), url=githubPullUrl(target);
+      const key=reviewHash(['reviewers',url,input.revision,input.reviewers,input.teams]);
+      if(requestingReviewers.has(url))throw Error('A reviewer request is already in progress for this pull request.');
+      requestingReviewers.add(url);
+      let reserved=false;
+      try{
+        const result=await github.requestReviewers(target,input.revision,input,()=>mutate(async()=>{
+          await githubInboxScope(id,target.repository);
+          await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
+            title:'Approved GitHub reviewer request',detail:reviewHash([id,key]),link:[url,'GitHub pull request']});
+          const posted=await submissions.reserve(key,'This reviewer request may have been sent. Check GitHub before trying again.');
+          reserved=posted===null;
+          return posted;
+        }));
+        if(reserved){
+          await submissions.posted(key,target.number).catch(()=>{});
+          await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
+            title:'Requested GitHub reviewers',link:[url,'GitHub pull request']}).catch(()=>{});
+        }
+        return result;
+      }catch(error){
+        if(reserved&&error instanceof GithubReviewRejected)await submissions.rejected(key);
+        if(reserved)await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
+          title:'GitHub reviewer request failed',detail:key,link:[url,'GitHub pull request']});
+        throw error;
+      }finally{requestingReviewers.delete(url);}
+    },
+    submitPullSubmission:async(id:string,request:unknown,by:'desktop'|'passkey')=>{
+      if(!github)throw Error('GitHub pull request review is unavailable');
+      const {target,url,input,payload,key,cwd}=await prepareReview(id,request);
+      let reserved=false;
+      let reviewId:number;
+      try{
+        reviewId=await github.submit(target,input.revision,payload,()=>mutate(async()=>{
+          const latest=await prepareReview(id,request);
+          if(latest.cwd!==cwd||latest.key!==key)throw Error('Review drafts changed. Reload the pull request review.');
+          await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
+            title:'Approved GitHub pull request review',detail:reviewHash([id,key]),link:[url,'GitHub pull request']});
+          const posted=await submissions.reserve(key);
+          reserved=posted===null;
+          return posted;
+        }));
+      }catch(error){
+        if(reserved&&error instanceof GithubReviewRejected)await submissions.rejected(key);
+        if(reserved)await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
+          title:'GitHub review submission failed',detail:key,link:[url,'GitHub pull request']});
+        throw error;
+      }
+      const reviewUrl=url+'#pullrequestreview-'+reviewId;
+      if(reserved)await submissions.posted(key,reviewId).catch(()=>{});
+      const cleared=await mutate(async()=>{
+        await reviewDrafts.removeSubmitted(id,url,input.notes);
+        return true;
+      }).catch(()=>false);
+      await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
+        title:'Submitted GitHub pull request review',link:[reviewUrl,'GitHub review']}).catch(()=>{});
+      return {url:reviewUrl,cleared};
+    },
+    savePullDraft:async(id:string,link:string,input:DraftInput)=>{
+      const target=githubPullTarget(link);
+      const {revision,path,side,line,page}=input;
+      const draft={revision,path,side,line,text:input.text};
+      if(!target||!validDraft(draft)||!Number.isInteger(page)||page<1||page>150)throw Error('Invalid pull request draft');
+      const url=githubPullUrl(target), text=draft.text.trim();
+      const source=getSession(await requireSavedSession(id)), cwd=source.config.cwd;
+      const visible=await githubPullCheckout(projectScope(cwd),target.repository);
+      let previous:string|undefined;
+      if(text){
+        if(!github)throw Error('GitHub pull request review is unavailable');
+        const result=await github(target,{section:'files',revision,page},visible);
+        const file='files' in result && result.files?.find(file=>file.path===path);
+        if(!file||!file.patch||!changedLines(file.patch).some(anchor=>anchor.side===side&&anchor.line===line)){
+          throw Error('This changed line is unavailable in the reviewed pull request page');
+        }
+        previous=file.previous;
+      }
+      return mutate(async()=>{
+        const current=getSession(await requireSavedSession(id));
+        if(current.config.cwd!==cwd)throw Error('The project checkout changed');
+        const allowed=await githubPullCheckout(projectScope(cwd),target.repository);
+        if(!await allowed(path)||previous&&!await allowed(previous))throw Error('This draft is unavailable');
+        if(!text){
+          const saved=(await reviewDrafts.list(id,url)).find(row=>row.revision===revision&&row.path===path&&row.side===side&&row.line===line);
+          if(!saved||saved.previous&&!await allowed(saved.previous))throw Error('This draft is unavailable');
+        }
+        const value={...draft,text,...(previous?{previous}:{})};
+        await reviewDrafts.save(id,url,value);
+        return {draft:{...value,fingerprint:draftFingerprint(value)}};
+      });
+    },
+    setPullLink:async(id:string,input:{link:string;revision:string}|{link:string;remove:true})=>{
+      const s=getSession(await requireSavedSession(id)), target=githubPullTarget(input.link);
+      if(!target)throw Error('Invalid pull request link');
+      const url=githubPullUrl(target), removing='remove' in input;
+      const previous=s.pullTracking.get(url);
+      if(removing?!previous:previous)return summary(s);
+      let next:PullOrigin|undefined;
+      if(!removing){
+        if(!pullRevision.test(input.revision))throw Error('Invalid pull request revision');
+        if(!github)throw Error('GitHub pull request review is unavailable');
+        const visible=await githubPullCheckout(projectScope(s.config.cwd),target.repository);
+        const overview=await github(target,undefined,visible);
+        if(!('revision' in overview)||overview.revision!==input.revision)throw Error('The pull request changed. Refresh the review.');
+        next={url,revision:overview.revision};
+      }
+      return mutate(async()=>{
+        await requireSavedSession(id);
+        if(s.pullTracking.get(url)!==previous)return summary(s);
+        const config=s.config, tracking=s.pullTracking, {pullRequests=[],...rest}=config;
+        const links=next?[...pullRequests,next]:pullRequests.filter(link=>link.url!==url);
+        if(links.length>maxPullLinks)throw Error('Unlink another pull request first');
+        s.config={...rest,...(links.length?{pullRequests:links}:{})};
+        s.pullTracking=new Map(tracking);
+        if(next)s.pullTracking.set(url,{});
+        else s.pullTracking.delete(url);
+        s.records.push({kind:'config',config:s.config,title:s.title});
+        try{await save(s);}catch(error){s.config=config;s.pullTracking=tracking;s.records.pop();throw error;}
+        return summary(s);
+      });
+    },
+    pullWatch:async(id:string,selector?:string)=>{
+      const s=getSession(await requireSavedSession(id));
+      const link=selector===undefined?s.config.pullRequests?.[0]?.url??null:canonicalPullLink(selector);
+      if(selector!==undefined&&!link)throw Error('Invalid pull request link');
+      return watchStatus(s,link);
+    },
+    setPullWatch:async(id:string,enabled:boolean,selector?:string)=>{
+      const s=getSession(await requireSavedSession(id));
+      const link=selector===undefined?s.config.pullRequests?.[0]?.url??null:canonicalPullLink(selector);
+      const row=link?s.pullTracking.get(link):undefined, target=link?githubPullTarget(link):null;
+      if(!github||closed||!row||!link||!target)throw Error('Link a pull request to this chat before watching it');
+      const request={};row.request=request;
+      const current=()=>row.request===request&&s.pullTracking.get(link)===row;
+      if(!enabled)return mutate(async()=>{
+        if(!current())return watchStatus(s,link);
+        if(row.watch?.enabled)await saveWatch(s,row,{...row.watch,enabled:false});
+        row.checkedAt=undefined;row.error=undefined;
+        return watchStatus(s,link);
+      });
+      if(activeWatch(s,row))return watchStatus(s,link);
+      if(s.organization?.archived)throw Error('Unarchive this session before watching its pull request');
+      if(Date.now()<waitForGithub)throw Error('GitHub rate limit reached. Try again later.');
+      await githubPullCheckout(projectScope(s.config.cwd),target.repository);
+      const snapshot=await github.watch(target).catch(error=>{
+        if(error instanceof GithubRateLimit)waitForGithub=error.retryAt;
+        throw error;
+      });
+      return mutate(async()=>{
+        if(!current())return watchStatus(s,link);
+        if(closed||s.organization?.archived)throw Error('This pull request session is unavailable');
+        await requireSavedSession(id);
+        if(activeWatch(s,row))return watchStatus(s,link);
+        if(terminalPull(snapshot.state))throw Error('This pull request is '+snapshot.state.toLowerCase());
+        const active=[...sessions.values()].reduce((count,session)=>count+[...session.pullTracking.values()].filter(item=>activeWatch(session,item)).length,0);
+        if(active>=12)throw Error('Stop watching another pull request first');
+        const checkedAt=new Date().toISOString();
+        await saveWatch(s,row,{enabled:true,snapshot,at:checkedAt,changes:[]});
+        row.checkedAt=checkedAt;row.error=undefined;
+        return watchStatus(s,link);
+      });
     },
     createPullSession:async(id:string,input:{link:string;revision:string;name:string;branch?:string})=>{
       const target=githubPullTarget(input.link);
@@ -639,18 +1126,22 @@ export async function createHarness(deps: Dependencies) {
       const visible=await githubPullCheckout(scope,target.repository);
       const overview=await deps.githubPull(target,undefined,visible);
       if(!('revision' in overview)||overview.revision!==input.revision)throw Error('The pull request changed. Refresh the review.');
-      const {path}=await createGitWorktree(scope,{name:input.name,branch:input.branch,start:overview.revision.slice(41)}, {pullRepository:target.repository});
+      const head=overview.revision.slice(41), {githubPullPack,githubPull}=deps;
+      const withPack=githubPullPack && ((use:(pack:string)=>Promise<void>)=>githubPullPack(target,head,async pack=>{
+        if(closed||source.config.cwd!==scope.cwd)throw Error('The project changed while downloading the pull request');
+        await requireSavedSession(id);
+        const latest=await githubPull(target,undefined,visible);
+        if(!('revision' in latest)||latest.revision!==overview.revision)throw Error('The pull request changed. Refresh the review.');
+        await use(pack);
+      }));
+      const {path}=await createGitWorktree(scope,{name:input.name,branch:input.branch,start:head}, {pullRepository:target.repository,withPack});
       try {
         return await mutate(async()=>{
           if(closed)throw Error('Harness closed');
           await requireSavedSession(id);
           const config=await inheritConfig(source,path,[]);
-          config.pullRequest={url:`https://github.com/${target.repository}/pull/${target.number}`,revision:overview.revision};
-          const s=await fresh(config);
-          s.title=(`PR #${target.number}`+(overview.title?' · '+overview.title.replace(/[\x00-\x1f\x7f]+/g,' '):'')).slice(0,100);
-          s.customTitle=true;
-          s.records=[{kind:'config',config,title:s.title},{kind:'customTitle'}];
-          await save(s);sessions.set(config.id,s);
+          config.pullRequests=[{url:githubPullUrl(target),revision:overview.revision}];
+          await saveGithubSession(config,'PR #'+target.number,overview.title);
           return {id:config.id};
         });
       }catch(error){throw Error(`Worktree created at ${path}. Open that folder to retry. ${(error as Error).message}`);}
@@ -707,9 +1198,9 @@ export async function createHarness(deps: Dependencies) {
     // A proposal is saved as the team "proposal": Daniel can change its members' models, then use it like any team.
     propose:async(task:string,cwd:string)=>{if(!deps.propose||!deps.teams)throw Error('Teams unavailable');if(typeof task!=='string'||!task.trim()||task.length>20_000)throw Error('Describe the task');const p=await deps.propose(task,cwd);const team=await deps.teams.save({...p.team,name:'proposal'},`Proposed for: ${task.slice(0,500)}\n\nWhy:\n${p.why.map(w=>`- ${w}`).join('\n')}\n`);return {team,why:p.why};},
     setTeamModel:async(name:string,who:string,model:string)=>{if(!deps.teams)throw Error('Teams unavailable');return deps.teams.setModel(name,who,model);},get:(id:string)=>summary(getSession(id)),
-    update:(id:string,patch:Partial<Pick<HarnessConfig,'backend'|'mode'|'dirs'|'effort'|'team'>>)=>mutate(async()=>{const s=getSession(id);
+    update:(id:string,patch:Partial<Pick<HarnessConfig,'backend'|'mode'|'dirs'|'effort'|'fast'|'ultra'|'thinking'|'team'>>)=>mutate(async()=>{const s=getSession(id);
       // A model or effort switch is safe mid-turn (the running turn keeps its frozen config); mode and folders change authority, so they wait.
-      const onlyBackend=patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length>=1&&Object.keys(patch).every(k=>k==='backend'||k==='effort'||k==='team');
+      const onlyBackend=patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length>=1&&Object.keys(patch).every(k=>k==='backend'||k==='effort'||k==='team'||k==='fast'||k==='ultra'||k==='thinking');
       if(working(s)&&!onlyBackend)throw Error('Wait for the turn to finish or interrupt before changing mode or folders');s.config=await validate(patch,s.config);s.records.push({kind:'config',config:s.config,title:s.title});await save(s);return summary(s);}),
     send:async(id:string,text:string):Promise<{turnId:string}>=>{
       const turnId=await mutate(async()=>{
@@ -843,6 +1334,7 @@ export async function createHarness(deps: Dependencies) {
     interrupt,
     close:async()=>{
       closed=true;
+      clearInterval(watchTimer);
       const results=await Promise.allSettled([...sessions.values()].map(s=>mutate(async()=>{
         const a=s.active;
         if(a){

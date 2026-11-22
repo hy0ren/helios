@@ -3,11 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Delta } from '../../cli/stream.ts';
 import { CLAUDE_LOGIN_REQUIRED } from '../../cli/claude.ts';
+import type { Level } from '../../capabilities.ts';
 import type { Tool } from '../tools/index.ts';
 import type { HarnessContext, HarnessEvent } from '../session.ts';
 import { MAX_STEPS, type LocalMessage } from './local.ts';
 
-export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' }) => AsyncIterable<Delta>;
+export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal; model?: string; effort?: Level; fast?: boolean; ultra?: boolean }) => AsyncIterable<Delta>;
 export class CapHit extends Error { resetsAt?: string; constructor(resetsAt?: string) { super('Usage limit reached'); this.resetsAt = resetsAt; } }
 export class SensitivityRaised extends Error {}
 

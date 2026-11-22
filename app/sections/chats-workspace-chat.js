@@ -30,7 +30,7 @@
       `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button>` +
       `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button></div>` +
       `<div class="comp-foot"><button class="comp-chip" type="button" data-cx="local" aria-pressed="false">Force local</button><span class="spacer"></span>` +
-      H.modelChip('data-cx="model"', model, effort) + `</div></div></div>`;
+      H.effortChip('data-cx="model"', model, effort) + `</div></div></div>`;
     const log = node.querySelector('.ws-log'), rec = node.querySelector('.ws-rec'), live = node.querySelector('.cx-new'), ta = node.querySelector('textarea');
     const composer = node.querySelector('.composer'), chip = node.querySelector('[data-cx="model"]'), localChip = node.querySelector('[data-cx="local"]');
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
@@ -102,7 +102,7 @@
     const setEffort = v => { effort = v; paintChips(); };
     const openPicker = () => H.modelMenu(chip, model, v => { model = v; paintChips(); }, effort, setEffort);
     const unbindNotes = H.chat.bindNotes(ta, 'ws-note-' + n, picked => { note = picked; renderNote(); });
-    const unbindSlash = H.chat.bindCommands(ta, 'ws-slash-' + n, { model: openPicker, effort: () => H.effortMenu(chip, effort, setEffort), local: () => localChip.click(), send,
+    const unbindSlash = H.chat.bindCommands(ta, 'ws-slash-' + n, { model: openPicker, effort: () => H.effortMenu(chip, model, effort, setEffort), local: () => localChip.click(), send,
       newChat: () => H.workspace.open({ kind: 'chat', id: '' }, 'right'), project: H.workspace.newProject && (() => H.workspace.newProject()) });
     ta.addEventListener('input', grow);
     ta.addEventListener('keydown', e => { if (!e.defaultPrevented && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });

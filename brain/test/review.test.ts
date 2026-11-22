@@ -69,3 +69,17 @@ test('ISO week labels hold across the DST change (run with TZ=America/New_York)'
   assert.equal(weekOf('2026-03-16').label, '2026-W12');
   assert.equal(weekOf('2026-03-23').label, '2026-W13');
 });
+
+test('a hand-typed budget string counts as a number, and a net refund is zero spend, not a positive one', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-review-n-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  await vault.write('System/Goals.md', { id: 'goals', type: 'goals', sensitivity: 'local', source: { kind: 'user', ref: 'goals' }, weeklyBudget: { Food: '100', Fun: 'lots' },
+    goals: [{ id: 'dine', label: 'Dining', target: 1000, unit: 'dollars', source: 'transactions', category: 'Food' }] }, '');
+  const spend = createReviews({ vault, sources: {
+    transactions: async () => [{ date: '2026-10-27', category: 'Food', amount: -60 }], events: async () => [] } });
+  assert.deepEqual((await spend.writeWeekly('2026-10-28')).fm.spending, [{ category: 'Food', spent: 60, budget: 100 }]);
+  const refund = createReviews({ vault, sources: {
+    transactions: async () => [{ date: '2026-10-27', category: 'Food', amount: 30 }], events: async () => [] } });
+  const y = await refund.writeYearly('2026-10-28');
+  assert.equal((y.fm.goals as any[])[0].actual, 0);
+});

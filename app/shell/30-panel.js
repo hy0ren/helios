@@ -270,6 +270,9 @@
       }, function (item) { item.run(); });
     },
     request: async function (body, receive, signal) {
+      var view = H.effortView(body.choice, body.effort);   /* send the level the box shows and only the switches the model offers */
+      body = Object.assign({}, body, view.shown && body.effort ? { effort: view.shown } : {});
+      view.toggles.forEach(function (t) { body[t.key] = t.on; });
       var response = await fetch('/api/chat', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers()), body: JSON.stringify(body), signal: signal });
       if (!response.ok) throw new Error((await response.json()).error || 'Chat request failed');
       var reader = response.body.getReader(), decoder = new TextDecoder(), buffer = '', terminal = false, chatId = '', seen = 0;
@@ -414,16 +417,52 @@
   var EFFORTS = [['Low', 'Fast answers for quick questions'], ['Medium', 'Balanced, the default'], ['High', 'Slower, thinks it through'], ['Extra high', 'For hard problems'], ['Max', 'Takes as long as it needs']];
   var saved = function (k, d) { try { return localStorage.getItem('helios.' + k) || d; } catch (e) { return d; } };
   H.prefs = { model: function () { return saved('model', 'Auto'); }, effort: function () { return saved('effort', 'Medium'); },
-    set: function (k, v) { try { localStorage.setItem('helios.' + k, v); } catch (e) {} H.emit('prefs', { key: k, value: v }); } };
+    set: function (k, v) { try { localStorage.setItem('helios.' + k, v); } catch (e) {} H.emit('prefs', { key: k, value: v }); },
+    /* fast, ultra, thinking: '1' on, '' off; Thinking is on until turned off */
+    flag: function (k) { try { var v = localStorage.getItem('helios.' + k); return v == null ? k === 'thinking' : v === '1'; } catch (e) { return k === 'thinking'; } } };
   H.MODELS = MODELS; H.EFFORTS = EFFORTS;   /* one list: Command center's chat reuses these */
+  /* What each model offers, from the brain (GET /api/models/capabilities); a sample in mock mode, the brain's own fallback until it answers. */
+  var LEVEL = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }, ALL = Object.keys(LEVEL);
+  var CAPS_SAMPLE = { claude: { levels: ALL, fast: 'Uses extra usage credits' }, codex: { levels: ALL, ultra: true, fast: '1.5x speed' }, free: { levels: ['low', 'medium', 'high'] }, local: { levels: [], thinking: true } };
+  var CAPS_FALLBACK = { claude: { levels: ALL, fast: null }, codex: { levels: ['low', 'medium', 'high'], ultra: false, fast: null }, free: { levels: ['low', 'medium', 'high'] }, local: { levels: [], thinking: true } };
+  var caps = null;
+  H.caps = function () { return caps || (H.live ? CAPS_FALLBACK : CAPS_SAMPLE); };
+  function loadCaps() {
+    if (H.live) H.call('GET', '/api/models/capabilities').then(function (c) { caps = c; H.emit('prefs', { key: 'caps' }); }, function () {});
+  }
+  if (H.on) H.on('start', loadCaps);
+  /* model + saved effort -> the levels it offers (labels), the nearest one at or below the saved one, and its switches */
+  H.effortView = function (model, effort, win) {   /* win: { flag(key) } reads a project window's own switches instead of the chat prefs */
+    var c = H.caps(), toggle = function (key, label, note) { return { key: key, label: label, note: note || '', on: win ? !!win.flag(key) : H.prefs.flag(key) }; };
+    var p = model === 'Claude' ? c.claude : model === 'Codex' ? c.codex : model === 'Free' ? c.free : /^Local /.test(model) ? c.local : { levels: ALL };
+    var levels = (p.levels || []).map(function (l) { return LEVEL[l]; }).filter(Boolean);
+    var want = EFFORTS.findIndex(function (e) { return e[0] === effort; });
+    var below = levels.filter(function (l) { return EFFORTS.findIndex(function (e) { return e[0] === l; }) <= want; });
+    var toggles = [].concat(p.ultra ? [toggle('ultra', 'Ultra')] : [], p.fast ? [toggle('fast', 'Fast', p.fast)] : [], p.thinking ? [toggle('thinking', 'Thinking')] : []);
+    return { levels: levels, shown: below.length ? below[below.length - 1] : levels[0] || '', toggles: toggles };
+  };
+  /* the chip's level text: "High · Fast", "Max · Ultra", "Thinking off" */
+  H.effortText = function (model, effort, win) {
+    var v = H.effortView(model, effort, win);
+    return [v.shown].concat(v.toggles.map(function (t) { return t.key === 'thinking' ? (t.on ? '' : 'Thinking off') : t.on ? t.label : ''; })).filter(Boolean).join(' · ');
+  };
   /* One chip for every chat box: the model, then how hard it thinks. H.modelMenu opens it. */
   H.modelChip = function (attrs, model, effort, effortId) {
     return '<button class="comp-chip model-chip" type="button" aria-haspopup="menu" aria-label="Model: ' + esc(model) + ', thinking: ' + esc(effort) + '" ' + attrs + '><span class="cc-m">' + esc(model) + '</span><span class="cc-e"' + (effortId ? ' id="' + effortId + '"' : '') + '>' + esc(effort) + '</span></button>';
   };
-  H.paintModelChip = function (chip, model, effort) {
-    chip.querySelector('.cc-m').textContent = model; chip.querySelector('.cc-e').textContent = effort;
-    chip.setAttribute('aria-label', 'Model: ' + model + ', thinking: ' + effort);
+  /* A chat box's chip: it keeps the model and saved effort, shows the level and switches that model gets, and repaints on any pref change. */
+  H.effortChip = function (attrs, model, effort, effortId) {
+    return H.modelChip('data-model="' + esc(model) + '" data-effort="' + esc(effort) + '" ' + attrs, model, H.effortText(model, effort), effortId);
   };
+  H.paintModelChip = function (chip, model, effort) {
+    var text = H.effortText(model, effort);
+    chip.dataset.model = model; chip.dataset.effort = effort;
+    chip.querySelector('.cc-m').textContent = model; chip.querySelector('.cc-e').textContent = text;
+    chip.setAttribute('aria-label', 'Model: ' + model + ', thinking: ' + text);
+  };
+  if (H.on) H.on('prefs', function () {   /* a switch flipped anywhere, or the capabilities arrived */
+    document.querySelectorAll('.model-chip[data-effort]').forEach(function (c) { H.paintModelChip(c, c.dataset.model, c.dataset.effort); });
+  });
   var QUICK = [['Brief me', 'Brief me'], ['Status', 'Status'], ['Agents', 'What are my agents doing?'], ['Calendar', 'What’s on my calendar today?'], ['Draft', 'Draft']];
   var ATTACH = [
     ['VYCE - Solace tech pack.pdf', 'VYCE / Solace, edited yesterday', 'note'],
@@ -492,7 +531,7 @@
         '</div>' +
         '<div class="comp-foot">' +
           '<button class="comp-chip" type="button" id="hp-force-local" aria-pressed="false">Force local</button><span class="spacer"></span>' +
-          H.modelChip('id="hp-model"', model, effort, 'hp-effort') +
+          H.effortChip('id="hp-model"', model, effort, 'hp-effort') +
         '</div>' +
       '</div>' +
       '<p class="hp-hint" id="hp-compose-hint">/ for commands, @ for context</p>';
@@ -848,10 +887,10 @@
     node.innerHTML = items.map(function (it, i) {
       if (it.sep) return '<div class="menu-sep" role="separator"></div>';
       if (it.head) return '<div class="cm-sub" role="presentation">' + esc(it.head) + '</div>';
-      return '<button class="menu-item' + (it.sub ? ' tall' : '') + '" type="button" role="menuitem' + (it.checked != null ? 'radio' : '') + '"' +
+      return '<button class="menu-item' + (it.sub ? ' tall' : '') + '" type="button" role="menuitem' + (it.toggle ? 'checkbox' : it.checked != null ? 'radio' : '') + '"' +
         (it.checked != null ? ' aria-checked="' + !!it.checked + '"' : '') + (it.disabled ? ' disabled' : '') + ' data-i="' + i + '">' + (it.icon ? ic(it.icon) : '') +
         '<span class="mi-text"><span>' + esc(it.label) + '</span>' + (it.sub ? '<span class="mi-sub">' + esc(it.sub) + '</span>' : '') + '</span>' +
-        (it.note ? '<span class="mi-note">' + esc(it.note) + '</span>' : '') + (it.key ? '<span class="mi-key">' + esc(it.key) + '</span>' : '') + (it.more ? ic('chevron-right', 'mi-more') : '') + '</button>';
+        (it.note ? '<span class="mi-note">' + esc(it.note) + '</span>' : '') + (it.key ? '<span class="mi-key">' + esc(it.key) + '</span>' : '') + (it.more ? ic('chevron-right', 'mi-more') : '') + (it.toggle ? '<span class="mi-switch" aria-hidden="true"></span>' : '') + '</button>';
     }).join('');
     ($('#layer') || document.body).appendChild(node);
     var r = anchor.getBoundingClientRect(), w = node.offsetWidth, h = node.offsetHeight;
@@ -863,7 +902,9 @@
     var btns = [].slice.call(node.querySelectorAll('.menu-item:not(:disabled)'));
     node.addEventListener('click', function (e) {
       var b = e.target.closest('.menu-item'); if (!b) return;
-      closeMenu(true); pick(items[+b.dataset.i]);
+      var it = items[+b.dataset.i];
+      if (it.toggle) { it.checked = !it.checked; b.setAttribute('aria-checked', String(it.checked)); pick(it); return; }   /* a switch flips in place */
+      closeMenu(true); pick(it);
     });
     node.addEventListener('keydown', function (e) {
       var i = btns.indexOf(document.activeElement);
@@ -881,11 +922,15 @@
     document.addEventListener('pointerdown', outside, true);
     anchor.setAttribute('aria-expanded', 'true');
     openMenu = { node: node, anchor: anchor, outside: outside };
-    (node.querySelector('[aria-checked="true"]') || btns[0] || node).focus();   /* a menu of only disabled items still takes focus */
+    (node.querySelector('[aria-checked="true"]:not([role="menuitemcheckbox"])') || btns[0] || node).focus();   /* a menu of only disabled items still takes focus */
   }
-  function setEffort(v) { effort = v; if (el.model) H.paintModelChip(el.model, model, effort); }
-  function setModel(v) { model = v; if (el.model) H.paintModelChip(el.model, model, effort); }
-  H.on('prefs', function (p) { if (p.key === 'effort') setEffort(p.value); else if (p.key === 'model' && el.model) setModel(p.value); });
+  function paintChip() { if (el.model) H.paintModelChip(el.model, model, effort); }
+  function setEffort(v) { effort = v; paintChip(); }
+  function setModel(v) { model = v; paintChip(); }
+  H.on('prefs', function (p) {
+    if (p.key === 'effort') setEffort(p.value);
+    else if (p.key === 'model') { loadCaps(); if (el.model) setModel(p.value); }
+  });
   /* A chat continued on the Chats page shows up in its open tab here too. */
   H.on('data', function (d) {
     if (d.type !== 'chats' || !H.live || pending) return;
@@ -930,7 +975,7 @@
     /* before Enter-to-send below: an open preview takes the key */
     H.chat.bindCommands(el.input, 'hp-slash-picker', {
       model: function () { H.modelMenu(el.model, model, setModel, effort, saveEffort); },
-      effort: function () { H.effortMenu(el.model, effort, saveEffort); },
+      effort: function () { H.effortMenu(el.model, model, effort, saveEffort); },
       local: function () { $('#hp-force-local').click(); },
       newChat: newChat, send: send
     });
@@ -992,12 +1037,14 @@
     el.model.addEventListener('click', function () { H.modelMenu(el.model, model, setModel, effort, saveEffort); });
     /* The model menu, for this panel and Command center's chat. Live: each provider shows the model Daniel chose for it
        (saved in the brain, shared with the CLI), and can change it. */
-    /* extra: items after the models (project windows add the tools that work on their own); no thinking, no Effort row */
-    H.modelMenu = function (anchor, current, set, thinking, setThinking, extra) {
+    /* extra: items after the models (project windows add the tools that work on their own); no thinking, no Effort row.
+       win: a project window's own { flag(key), setFlag(key, on) }, so its Effort menu reads and writes the window, not the chat prefs. */
+    H.modelMenu = function (anchor, current, set, thinking, setThinking, extra, win) {
+      var v = thinking == null ? null : H.effortView(current, thinking, win), hasEffort = v && (v.levels.length || v.toggles.length);   /* no Effort row when the model has nothing to pick */
       var open = function (uses, more) {
         popMenu(anchor, MODELS.map(function (m, i) { return { label: m[0], note: uses[m[0]], key: String(i + 1), checked: m[0] === current }; })
-          .concat(extra || [], { sep: true }, thinking == null ? [] : [{ label: 'Effort', note: thinking, more: true, act: 'effort' }], more ? [{ label: 'More models', more: true, act: 'more' }] : []),
-          function (it) { if (it.act === 'effort') H.effortMenu(anchor, thinking, setThinking); else if (it.act === 'more') more(); else set(it.label); });
+          .concat(extra || [], { sep: true }, !hasEffort ? [] : [{ label: 'Effort', note: H.effortText(current, thinking, win), more: true, act: 'effort' }], more ? [{ label: 'More models', more: true, act: 'more' }] : []),
+          function (it) { if (it.act === 'effort') H.effortMenu(anchor, current, thinking, setThinking, win); else if (it.act === 'more') more(); else set(it.label); });
       };
       if (!H.live) return open({});
       H.call('GET', '/api/model-choices').then(function (v) {
@@ -1008,12 +1055,16 @@
         });
       }, function () { open({}); });   /* no saved choices (models unavailable): the backend list still works */
     };
-    H.effortMenu = function (anchor, current, set) {
-      popMenu(anchor, EFFORTS.map(function (m) { return { label: m[0], sub: m[1], checked: m[0] === current }; }), function (it) { set(it.label); });
+    /* the levels the model offers, then its switches; a switch saves its pref (the prefs listener repaints chat chips) or the window's flag */
+    H.effortMenu = function (anchor, model, current, set, win) {
+      var v = H.effortView(model, current, win);
+      popMenu(anchor, EFFORTS.filter(function (m) { return v.levels.indexOf(m[0]) >= 0; }).map(function (m) { return { label: m[0], sub: m[1], checked: m[0] === v.shown }; })
+        .concat(v.levels.length && v.toggles.length ? [{ sep: true }] : [], v.toggles.map(function (t) { return { label: t.label, sub: t.note, toggle: true, checked: t.on, flag: t.key }; })),
+        function (it) { if (it.toggle) { if (win) win.setFlag(it.flag, !!it.checked); else H.prefs.set(it.flag, it.checked ? '1' : ''); } else set(it.label); });
     };
     function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
     function saveChoice(patch) {
-      H.call('PATCH', '/api/model-choices', patch).then(function () { H.toast('Model saved'); }, function (e) { H.toast(e.message); });
+      H.call('PATCH', '/api/model-choices', patch).then(function () { H.toast('Model saved'); loadCaps(); }, function (e) { H.toast(e.message); });
     }
     function otherModel(key, title) {
       H.openDialog({ title: title, text: 'The model name exactly as the ' + (key === 'claude' ? 'claude' : 'codex') + ' command takes it.',

@@ -20,12 +20,13 @@ export const basisSource = (n: Note): 'plaid' | 'you' => Array.isArray((n.fm as 
 
 export interface Tx { id: string; date: string; merchant: string; amount: number; account?: string; category?: string }
 const at = (d: string) => Date.parse(`${d}T12:00:00`);
+const utcDay = (d: string) => Date.parse(d.slice(0, 10) + 'T00:00:00Z'); // calendar days: DST shifts local noon by an hour
 const cents = (n: number) => Math.round(n * 100) / 100;
 
 // dup: the later of two same-merchant, same-amount charges within 3 days. up: a monthly charge (3+ months at one price) that rose.
 export function flags(txs: Tx[]): { dup: string[]; up: { merchant: string; from: number; to: number }[] } {
   const charges = txs.filter(t => t.amount < 0 && t.merchant).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
-  const dup = charges.filter((t, i) => charges.slice(0, i).some(p => p.merchant === t.merchant && p.amount === t.amount && at(t.date) - at(p.date) <= 3 * DAY)).map(t => t.id);
+  const dup = charges.filter((t, i) => charges.slice(0, i).some(p => p.merchant === t.merchant && p.amount === t.amount && utcDay(t.date) - utcDay(p.date) <= 3 * DAY)).map(t => t.id);
   const up: { merchant: string; from: number; to: number }[] = [];
   for (const merchant of new Set(charges.map(t => t.merchant))) {
     const list = charges.filter(t => t.merchant === merchant), last = list.at(-1)!, before = list.slice(-4, -1);
@@ -74,8 +75,10 @@ export async function vsBenchmark(holdings: { t: string; sh: number }[], days = 
 // Yearly limits (the IRA contribution limit and the like) are Daniel's numbers in the vault, never constants in code.
 const GOALS = 'System/Goals.md';
 export async function readGoals(vault: Vault): Promise<{ limits: Record<string, number>; emergencyMonths: number }> {
-  let n = await vault.read(GOALS).catch(() => null);
-  if (!n) n = await vault.write(GOALS, { id: 'goals', type: 'goals', sensitivity: 'local', source: { kind: 'vault', ref: 'seed:goals' }, year: new Date().getFullYear(),
+  // Seed only when the file is missing; an unreadable file is left alone (defaults, no overwrite).
+  let n = await vault.read(GOALS).catch((e: NodeJS.ErrnoException) => (e?.code === 'ENOENT' ? null : undefined));
+  if (n === undefined) return { limits: {}, emergencyMonths: 6 };
+  if (n === null) n = await vault.write(GOALS, { id: 'goals', type: 'goals', sensitivity: 'local', source: { kind: 'vault', ref: 'seed:goals' }, year: new Date().getFullYear(),
     limits: { iraContribution: 7000 }, emergencyMonths: 6 } as never, 'Yearly limits and targets for the Financial pillar. Update the IRA limit each January.\n');
   const f = n.fm as any, limits = f.limits && typeof f.limits === 'object' ? Object.fromEntries(Object.entries(f.limits).filter(([, v]) => typeof v === 'number' && Number.isFinite(v))) as Record<string, number> : {};
   return { limits, emergencyMonths: typeof f.emergencyMonths === 'number' ? f.emergencyMonths : 6 };

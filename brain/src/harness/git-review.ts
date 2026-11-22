@@ -1,10 +1,13 @@
 import { execFile, spawn } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, resolve as absolutePath } from 'node:path';
 import { promisify } from 'node:util';
+import { pipeline } from 'node:stream/promises';
 import { deniedByPolicy } from './protected.ts';
 import { canonical, inside, protection, protectedRoots, resolve, type ScopeContext } from './scope.ts';
 import { developerDir, profile } from './tools/sandbox.ts';
+import { pullPackLimit } from './pull-fetch.ts';
 
 export type GitFile = { path: string; kind: 'staged' | 'working' | 'untracked' };
 type GitBase = { base: string };
@@ -25,7 +28,7 @@ type GitPatch = { patch: string; omitted?: true };
 type GitWorktrees = { worktrees: { path: string; branch?: string }[] };
 export type WorktreeRequest = { name: string; start: string; base?: string; branch?: string; attach?: true; carryEdits?: true };
 export type GitCheckpoint = { common: string; repository: string; commit: string; staged: string; working: string; newFiles?: string };
-type WorktreeOrigin = { checkpoint: GitCheckpoint } | { pullRepository: string };
+type WorktreeOrigin = { checkpoint: GitCheckpoint } | { pullRepository: string; withPack?: (use:(pack:string)=>Promise<void>)=>Promise<void> };
 type GitReviewResult = GitStatus | GitComparison | GitPatch | GitWorktrees | GitHistory | GitChangedFiles | GitLinkedCommit | null;
 const exec = promisify(execFile);
 const creating = new Set<string>();
@@ -153,12 +156,16 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
       '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args,
   ];
   const env = { PATH: dirname(git) + ':/usr/bin:/bin', HOME: '/dev/null', LC_ALL: 'C', GIT_COMMON_DIR: common, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_LITERAL_PATHSPECS: '1', GIT_NO_REPLACE_OBJECTS: '1' };
-  const read = async (args: string[], { difference = false, magic = false, sandbox = source, input }: {
-    difference?: boolean; magic?: boolean; sandbox?: string; input?: Buffer;
+  const read = async (args: string[], { difference = false, magic = false, sandbox = source, input, timeout = 8000 }: {
+    difference?: boolean; magic?: boolean; sandbox?: string; input?: Buffer | string; timeout?:number;
   } = {}) => {
     try {
-      const child = exec('/usr/bin/sandbox-exec', command(sandbox, args), { cwd, timeout: 8000, maxBuffer: 1_000_000,
+      const child = exec('/usr/bin/sandbox-exec', command(sandbox, args), { cwd, timeout, maxBuffer: 1_000_000,
         env: magic ? { ...env, GIT_LITERAL_PATHSPECS: '0' } : env, encoding: 'buffer' });
+      if (typeof input === 'string') {
+        const [result] = await Promise.all([child,pipeline(createReadStream(input),child.child.stdin!)]);
+        return result.stdout;
+      }
       child.child.stdin?.on('error', () => {}).end(input);
       return (await child).stdout;
     } catch (error) {
@@ -214,7 +221,21 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     const update = ['-c', 'core.logAllRefUpdates=false', 'update-ref', '--no-deref'];
     await read(remove ? [...update, '-d', ref, commit] : [...update, ref, commit, '0'.repeat(commit.length)], { sandbox });
   };
-  return { cwd, common, protectedPaths, policy, run, read, restoreEdits, checkpointRef };
+  const importPack = async (input: string) => {
+    const objects = join(common,'objects'), pack = join(objects,'pack');
+    for (const path of [objects,pack]) {
+      if (await realpath(path).catch(()=>null) !== path || !(await stat(path)).isDirectory()
+        || deniedByPolicy(path,policy,true) || protectedPaths.some(root=>inside(path,root)||inside(root,path))) {
+        throw Error('Unable to verify this repository’s object store');
+      }
+    }
+    const info = await lstat(input);
+    if (!info.isFile() || info.size > pullPackLimit) throw Error('Invalid pull request pack');
+    const sandbox = (await profile(readScopes,null,protectedPaths,undefined,policy,git,{roots:[pack]})).source;
+    try { await read(['index-pack','--stdin'],{sandbox,input,timeout:75_000}); }
+    catch { throw Error('Could not import the verified pull request into this checkout'); }
+  };
+  return { cwd, common, protectedPaths, policy, run, read, restoreEdits, checkpointRef, importPack };
 }
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -337,9 +358,25 @@ export async function linkedProjectRoot(scope: ScopeContext): Promise<string | u
 }
 
 type GitRead = (args: string[], difference?: boolean) => Promise<string>;
-async function matchesRemote(run: GitRead, repository: string) {
+async function hostedRemotes(run: GitRead) {
   const remotes = await run(['config', '--local', '--null', '--get-regexp', '^remote\\..*\\.url$'], true);
-  return remotes.split('\0').some(row => row.includes('\n') && remoteRepository(row.slice(row.indexOf('\n') + 1)) === repository);
+  return remotes.split('\0').flatMap(row => {
+    const newline = row.indexOf('\n');
+    const remote = newline < 0 ? undefined : remoteRepository(row.slice(newline + 1));
+    return remote ? [remote] : [];
+  });
+}
+async function matchesRemote(run: GitRead, repository: string) {
+  return (await hostedRemotes(run)).includes(repository);
+}
+
+export async function githubRepositories(scope: ScopeContext) {
+  const checkout = await openCheckout(scope);
+  if (!checkout) return [];
+  return [...new Set((await hostedRemotes(checkout.run)).flatMap(remote => {
+    const match = /^github\.com\/([a-z0-9][a-z0-9-]{0,38}\/[\w.-]{1,100})$/.exec(remote);
+    return match && !match[1].endsWith('/.') && !match[1].endsWith('/..') ? [match[1]] : [];
+  }))];
 }
 
 export async function githubPullCheckout(scope: ScopeContext, repository: string) {
@@ -429,8 +466,13 @@ export async function createGitWorktree(scope: ScopeContext, { name, start, base
     }
     if (pullRepository) {
       if (!await matchesRemote(run, 'github.com/' + pullRepository)) throw Error('This pull request belongs to a different repository');
-      const actual = (await run(['rev-parse', '--verify', '--quiet', start + '^{commit}'], true)).trim();
-      if (actual !== start) throw Error('The pull request’s head commit is not available in this checkout');
+      const hasHead = async () => (await run(['rev-parse','--verify','--quiet',start+'^{commit}'],true)).trim() === start;
+      if (!await hasHead()) {
+        const withPack = origin && 'pullRepository' in origin && origin.withPack;
+        if (!withPack) throw Error('The pull request’s head commit is not available in this checkout');
+        await withPack(checkout.importPack);
+        if (!await hasHead()) throw Error('The downloaded pack does not contain the reviewed pull request head');
+      }
     } else if (fromCommit) await requireRecentCommit(run, await commitRange(run, base), start);
     const startId = start === 'HEAD' || fromCommit ? start : await branchId(run, start);
     if (checkpoint) {

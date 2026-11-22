@@ -28,7 +28,7 @@
 @container main (max-width:520px){.sec-markets .mm-mv-cols{grid-template-columns:minmax(0,1fr)}.sec-markets .mm-mv-col+.mm-mv-col{margin-top:12px}}
 .sec-markets .mm-full .mm-sentiment .mm-history{max-width:560px}
 .sec-markets .mm-score{display:flex;align-items:center;gap:14px;margin:6px 0 18px}
-.sec-markets .mm-score>b{font:600 36px/1 var(--num)}
+.sec-markets .mm-score>b{font:600 28px/1 var(--num)}
 .sec-markets .mm-score>span{font-size:15px}
 .sec-markets .mm-score small{display:block;font-size:11px;color:var(--ink-3);margin-top:4px}
 .sec-markets .mm-scale{height:8px;background:var(--line-2);position:relative;border-left:2px solid var(--stop);border-right:2px solid var(--go)}

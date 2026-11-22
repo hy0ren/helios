@@ -74,7 +74,7 @@ def main():
         status = safe(g.get_training_status, d) or {}
         load = None
         for dev in ((status.get("mostRecentTrainingLoadBalance") or {}).get("metricsTrainingLoadBalanceDTOMap") or {}).values():
-            load = dev.get("monthlyLoadAerobicLow", 0) + dev.get("monthlyLoadAerobicHigh", 0) + dev.get("monthlyLoadAnaerobic", 0)
+            load = (dev.get("monthlyLoadAerobicLow") or 0) + (dev.get("monthlyLoadAerobicHigh") or 0) + (dev.get("monthlyLoadAnaerobic") or 0)
         row = {"date": d, "hrv": hrv, "sleepMin": round(sleep / 60) if sleep else None, "bodyBattery": max(levels) if levels else None, "trainingLoad": load}
         out_days.append({k: v for k, v in row.items() if v is not None})
 

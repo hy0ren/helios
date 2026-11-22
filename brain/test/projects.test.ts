@@ -173,3 +173,22 @@ test('a deleted project moves whole into the vault trash and stays deleted after
   await trashProject(vault, 'p-drone');
   assert.equal((await readdir(join(dir, 'Helios/.trash/Projects'))).filter(f => !f.endsWith('.json')).length, 2, 'a second delete never overwrites the first');
 });
+
+test('Etsy: pages through every receipt in the 30 days, not just the first 100', async () => {
+  const { dir, vault, log } = await setup();
+  await seedProjects(vault);
+  const index = new Index(join(dir, 'index.db'));
+  const secrets = secretsWith({ 'etsy-client': '{"keystring":"k"}', 'etsy-tokens': JSON.stringify({ access: '1.at', refresh: 'rt', expires: Date.now() + 3_600_000 }) });
+  const all = Array.from({ length: 250 }, () => ({ grandtotal: { amount: 100, divisor: 100 } }));
+  const offsets: number[] = [];
+  const paged = async (u: string) => {
+    if (u.endsWith('/users/me')) return Response.json({ user_id: 1, shop_id: 42 });
+    const offset = Number(new URL(u).searchParams.get('offset') ?? 0);
+    offsets.push(offset);
+    return Response.json({ count: all.length, results: all.slice(offset, offset + 100) });
+  };
+  await createEtsy({ secrets, fetch: paged as never, redirectUri: 'http://127.0.0.1:4100/oauth/etsy/callback' }).definition.sync({ vault, index, log, secrets });
+  const photo = (await projectRecords(vault) as any[]).find(p => p.id === 'p-photo');
+  assert.deepEqual([photo.metrics.orders30d, photo.metrics.revenue30d], [250, 250]);
+  assert.deepEqual(offsets, [0, 100, 200]);
+});

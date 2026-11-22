@@ -6,6 +6,7 @@ import type { Secrets } from '../secrets.ts';
 import type { ConnectorCache, TransactionRow } from '../connector-cache.ts';
 import { NeedsSignIn, type ConnectorDef } from './base.ts';
 import { accountRecord, holdingRecord, cardRecord } from '../finance.ts';
+import { localDay } from '../dates.ts';
 
 // Read-only by construction: these are the only Plaid endpoints Helios ever calls.
 const ENDPOINTS = ['/link/token/create', '/item/public_token/exchange', '/accounts/get', '/investments/holdings/get', '/transactions/sync', '/liabilities/get'] as const;
@@ -108,7 +109,7 @@ export function createPlaid(o: Options) {
         // Plaid gives one aggregate basis, not lots; it is shown as reported, never split into invented lots.
         await write('Holdings', 'holding', `hold-${short(itemId, x.account_id, x.security_id)}`, {
           t: String(s.ticker_symbol ?? s.name ?? '?'), n: String(s.name ?? ''), sh: sh ?? 0, px: num(x.institution_price) ?? 0, d: 0,
-          plaid: basis !== null && sh ? [{ sh, px: basis / sh, date: String(x.institution_price_as_of ?? now().toISOString().slice(0, 10)) }] : null,
+          plaid: basis !== null && sh ? [{ sh, px: basis / sh, date: String(x.institution_price_as_of ?? localDay(now())) }] : null,
           account: x.account_id,
         }, 'holdings', holdingRecord);
       }
@@ -156,9 +157,13 @@ export function createPlaid(o: Options) {
     }
   }
   const sync = () => serial(async () => {
-    for (const id of (await items()).ids) await syncItem(id);
+    let first: { error: unknown } | null = null;
+    for (const id of (await items()).ids) {
+      try { await syncItem(id); } catch (error) { first ??= { error }; }
+    }
+    if (first) throw first.error;
   });
-  const transactions = () => { const d = now(); d.setMonth(d.getMonth() - 24); return o.cache.transactions(d.toISOString().slice(0, 10)).map(({ item, account, ...t }) => ({ ...t, displayDate: new Date(t.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), createdAt: t.date, updatedAt: t.date, provenance: { kind: 'service', ref: `plaid/${t.id}` } })); };
+  const transactions = () => { const d = now(); d.setMonth(d.getMonth() - 24); return o.cache.transactions(localDay(d)).map(({ item, account, ...t }) => ({ ...t, displayDate: new Date(t.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), createdAt: t.date, updatedAt: t.date, provenance: { kind: 'service', ref: `plaid/${t.id}` } })); };
   const definition: ConnectorDef = { id: 'plaid', name: 'Plaid', logo: 'bank', what: 'Balances, holdings, cards and transactions', pillars: ['Financial'], tier: 'local', access: 'Read only', every: 'daily 05:00', sync: () => sync() };
   return { linkToken, exchange, sync, transactions, definition };
 }

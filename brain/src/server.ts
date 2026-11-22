@@ -1,6 +1,7 @@
 import { MAX_AUDIO_BYTES, type Speech } from './voice/speech.ts';
 import type { VoiceTurn } from './voice/turn.ts';
 import { randomUUID } from 'node:crypto';
+import { CLAUDE_FALLBACK, CODEX_FALLBACK, FREE_CAPS, type createCapabilities } from './capabilities.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { chmod, lstat, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { connect } from 'node:net';
@@ -12,7 +13,7 @@ import type { EventLog } from './log.ts';
 import { proxyKiwix } from './kiwix.ts';
 import { validateChatRequest, type ChatService } from './chat.ts';
 import type { Knowledge } from './knowledge.ts';
-import type { ModelManager } from './models.ts';
+import { DEFAULT_CHOICES, type ModelManager } from './models.ts';
 import type { Caps } from './caps.ts';
 import type { Index } from './index-db.ts';
 import type { createPolicy } from './policy.ts';
@@ -51,6 +52,7 @@ export interface Deps {
   teamRuns?: { start(o: { team: string; task: string; cwd: string }): Promise<{ jobId: string }>; delegate(c: any, a: unknown): Promise<Record<string, unknown>> };
   models?: Pick<ModelManager, 'status' | 'load' | 'unload' | 'close' | 'choices' | 'choose' | 'codexUsed' | 'add'>;
   chat?: ChatService;
+  capabilities?: ReturnType<typeof createCapabilities>;
   speech?: Speech;
   voice?: VoiceTurn;
   codeDir?: string;
@@ -217,6 +219,30 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       } catch { return json(res, 400, { error: 'Invalid send request' }); }
       const result = await deps.gmail.send(mailSend[1], input.version, async detail => ({ id: randomUUID(), agent: 'triage', action: 'send', detail, at: new Date(deps.now?.() ?? Date.now()).toISOString(), by: 'passkey' }));
       return json(res, 200, result);
+    }
+    const pullSubmission = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/pull\/(preview|submit)-(review|reviewers|reply)$/.exec(path);
+    if (pullSubmission) {
+      const [,id,action,scope] = pullSubmission;
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.harness) return json(res, 503, { error: 'Harness unavailable' });
+      res.setHeader('cache-control', 'no-store');
+      if (action === 'submit') {
+        if (local) {
+          if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' });
+        } else await auth.requireStepUp(req);
+      }
+      const input = await body(req, 32 * 1024);
+      try {
+        const by=local?'desktop':'passkey';
+        if(scope==='reply')return json(res,200,action==='preview'
+          ? await deps.harness.previewReviewReply(id,input) : await deps.harness.submitReviewReply(id,input,by));
+        if(scope==='reviewers')return json(res,200,action==='preview'
+          ? await deps.harness.previewReviewerRequest(id,input) : await deps.harness.submitReviewerRequest(id,input,by));
+        return json(res, 200, action === 'preview'
+          ? await deps.harness.previewPullSubmission(id,input) : await deps.harness.submitPullSubmission(id,input,by));
+      } catch (error) {
+        return json(res, 400, { error: (error as Error).message });
+      }
     }
     if (path.startsWith('/api/harness/')) return harnessHttp(deps.harness, path, req, res);
     // Daniel adds someone himself: a new note, or the person of that name moved into the circle.
@@ -506,7 +532,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       send('agents');
       return json(res, 200, { ok: true });
     }
-    if (path === '/api/agent-models') return req.method === 'GET' ? json(res, 200, await modelOptions()) : json(res, 405, { error: 'Method not allowed' });
+    if (path === '/api/agent-models') return req.method === 'GET' ? json(res, 200, await modelOptions(undefined, deps.capabilities)) : json(res, 405, { error: 'Method not allowed' });
     if (path === '/api/agents' && req.method === 'POST') {
       if (!deps.city) return json(res, 503, { error: 'Agent city unavailable' });
       const r = await deps.city.create(await body(req, 16 * 1024));
@@ -710,6 +736,14 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!deps.models) return json(res, 503, { error: 'Models unavailable' });
       const r = await deps.models.add(await body(req, 8 * 1024) as never);
       return typeof r === 'string' ? json(res, 400, { error: r }) : json(res, 201, r);
+    }
+    // What the effort picker offers: each saved model's levels (from the CLIs themselves), so the app and CLI never show a level the model lacks.
+    if (path === '/api/models/capabilities') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.models) return json(res, 503, { error: 'Models unavailable' });
+      const c = await deps.models.choices?.() ?? DEFAULT_CHOICES, cap = deps.capabilities;
+      const [claude, codex, dflt] = [await (cap?.claude(c.claude) ?? CLAUDE_FALLBACK), await (cap?.codex(c.codex) ?? CODEX_FALLBACK), (await cap?.all())?.codexDefault ?? ''];
+      return json(res, 200, { claude: { model: c.claude, levels: claude.levels, fast: claude.fast }, codex: { model: c.codex || dflt, levels: codex.levels, ultra: codex.ultra, fast: codex.fast }, free: { levels: FREE_CAPS.levels }, local: { levels: [], thinking: true } });
     }
     // Daniel's model per provider and per local role, shared by the app's chat and the CLI.
     if (path === '/api/model-choices') {

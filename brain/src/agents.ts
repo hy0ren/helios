@@ -8,6 +8,7 @@ import { moveToTrash } from './trash.ts';
 import type { EventLog, Action } from './log.ts';
 import { decision, type Verdict } from './policy.ts';
 import { isSchedule } from './scheduler.ts';
+import { CLAUDE_FALLBACK, type createCapabilities } from './capabilities.ts';
 
 export type AgentTool = 'claude' | 'codex' | 'local-coder' | 'local-general' | 'hermes' | 'cursor' | 'opencode';
 // Third-party agents: no local-only folder in their realm, no reading or writing one, whatever their limits say (§7e).
@@ -31,11 +32,12 @@ const validModel = (tool: AgentTool, m: unknown): m is string => tool in LEVELS 
 const validEffort = (tool: AgentTool, e: unknown): e is string => typeof e === 'string' && !!LEVELS[tool]?.includes(e);
 
 // What the Model dialog offers. Codex's own cache says which models this account has and the levels each takes.
-export async function modelOptions(home = homedir()) {
-  const codex = await readFile(join(home, '.codex/models_cache.json'), 'utf8').then(s => (JSON.parse(s).models as any[]).filter(m => m.visibility === 'list')
+export async function modelOptions(home = homedir(), caps?: Pick<ReturnType<typeof createCapabilities>, 'all'>) {
+  const live = caps ? await caps.all() : undefined, claudeCaps = live?.claude ?? {};
+  const codex = live ? Object.entries(live.codex).map(([id, m]) => ({ id, label: id, efforts: [...m.levels, ...(m.ultra ? ['ultra'] : [])] })) : await readFile(join(home, '.codex/models_cache.json'), 'utf8').then(s => (JSON.parse(s).models as any[]).filter(m => m.visibility === 'list')
     .map(m => ({ id: String(m.slug), label: String(m.slug), efforts: (m.supported_reasoning_levels as any[]).map(x => x.effort).filter(e => CODEX_LEVELS.includes(e)) }))).catch(() => []);
   return {
-    claude: { models: CLAUDE_MODELS.map(([id, label]) => ({ id, label, efforts: CLAUDE_LEVELS })), efforts: CLAUDE_LEVELS },
+    claude: { models: CLAUDE_MODELS.map(([id, label]) => ({ id, label, efforts: (claudeCaps[id] ?? claudeCaps[id.split('-')[1]])?.levels as string[] ?? (live ? CLAUDE_FALLBACK.levels : CLAUDE_LEVELS) })), efforts: CLAUDE_LEVELS },
     codex: { models: codex, efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
     cursor: { models: [], efforts: [] },   // the names depend on the Cursor plan: typed exactly as `cursor-agent models` lists them
     opencode: { models: [], efforts: ['low', 'medium', 'high', 'max'] },   // provider/model, with a provider-specific variant

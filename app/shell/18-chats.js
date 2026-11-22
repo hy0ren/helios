@@ -50,7 +50,8 @@
           ? [{ group: true, key: 'archived-sessions:' + d, label: 'Archived sessions', defaultClosed: true, items: saved }] : [])] };
     });
     if (H.workspace && H.workspace.newProject) sec.tree.unshift({ group: true, label: 'Projects', items: folders.concat(
-      { add: 'ws-project', label: 'New project' }, { add: 'ws-organize-projects', label: 'Organize projects' }) });
+      { add: 'ws-project', label: 'New project' }, { add: 'ws-organize-projects', label: 'Organize projects' },
+      { add: 'ws-github-inbox', label: 'GitHub inbox' }) });
     if (H.workspace) sec.tree.unshift({ add: 'ws-chat', label: 'New chat' });
     sec.def = list.length ? list[0].id : 'start';
     if (H.buildTree && H.current.section) H.buildTree(false, false);

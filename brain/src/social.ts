@@ -1,3 +1,5 @@
+import { DAY } from './dates.ts';
+
 type Person = { id: string; name: string; last: string; cadence: number; bday?: string | null };
 type Rhythm = { status: 'ok' | 'due' | 'drifting'; days: number };
 

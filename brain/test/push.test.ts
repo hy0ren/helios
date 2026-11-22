@@ -25,6 +25,13 @@ test('VAPID keys are made once and kept in the Keychain', async () => {
   assert.equal(await f.push.publicKey(), key);
 });
 
+test('concurrent first publicKey() calls share one VAPID pair, the stored one', async () => {
+  const f = await setup();
+  const [a, b] = await Promise.all([f.push.publicKey(), f.push.publicKey()]);
+  assert.equal(a, b);
+  assert.equal(a, JSON.parse(f.store.get('vapid')!).publicKey);
+});
+
 test('a need notification goes to every phone, with the page to open', async () => {
   const f = await setup();
   await f.push.subscribe(sub(1)); await f.push.subscribe(sub(2)); await f.push.subscribe(sub(2));

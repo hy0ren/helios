@@ -81,7 +81,7 @@ export async function checkRoutine(vault: Vault, date: string, input: { routine:
 export async function setMood(vault: Vault, date: string, input: { score: number; note?: string }): Promise<object | 'invalid'> {
   if (!input || typeof input !== 'object' || Object.keys(input).some(k => !['score', 'note'].includes(k)) || !Number.isInteger(input.score) || input.score < 1 || input.score > 5
     || ('note' in input && (typeof input.note !== 'string' || input.note.length > 2000))) return 'invalid';
-  const note = await updateDay(vault, date, () => ({ mood: input.score, ...(input.note ? { moodNote: input.note } : {}) }));
+  const note = await updateDay(vault, date, () => ({ mood: input.score, moodNote: input.note || undefined })); // undefined drops the old note
   return { date, mood: note.fm.mood };
 }
 

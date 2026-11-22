@@ -1,6 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { Note, Vault } from './vault.ts';
+import { DAY, localMidnight } from './dates.ts';
 
 export interface Grade { item: string; weight: number; score: number }
 export interface Class { name: string; credits: number; grades: Grade[] }
@@ -16,7 +17,7 @@ export function percent(grades: Grade[]): number | null {
   const w = ok.reduce((s, g) => s + g.weight, 0);
   return w ? Math.round(ok.reduce((s, g) => s + g.weight * g.score, 0) / w * 10) / 10 : null;
 }
-const letter = (pct: number) => CUTOFFS.find(([min]) => pct >= min)!;
+const letter = (pct: number) => CUTOFFS.find(([min]) => pct >= min) ?? CUTOFFS.at(-1)!;
 
 // Projected term GPA on the 4.0 scale, credit-weighted, over classes with at least one grade.
 export function gpa(classes: Class[]): { projected: number; lowest: string } {
@@ -35,7 +36,7 @@ async function notes(vault: Vault, folder: string, type: string): Promise<Note[]
 }
 const nameOf = (n: Note) => typeof n.fm.title === 'string' ? n.fm.title : basename(n.path, '.md');
 const day = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '';
-const daysUntil = (date: string, now: Date) => Math.round((Date.parse(`${date}T00:00:00`) - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 864e5);
+const daysUntil = (date: string, now: Date) => Math.round((Date.parse(`${date}T00:00:00`) - localMidnight(now)) / DAY);
 const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : 0;
 
 export async function professionalView(vault: Vault, now = new Date()) {

@@ -10,10 +10,14 @@ import { Index } from '../src/index-db.ts';
 import { createPolicy } from '../src/policy.ts';
 import { startServer } from '../src/server.ts';
 import { Authenticator, Client } from './helpers/authenticator.ts';
+import { localDay, DAY } from '../src/dates.ts';
+
+// Days relative to the real clock: the server refuses log days in the future.
+const ago = (n: number) => new Date(Date.now() - n * DAY), recent = localDay(ago(3)), older = localDay(ago(30));
 
 const fm = { id: 'person-ann', type: 'person', sensitivity: 'local', source: { kind: 'service', ref: 'contacts:C1' },
   contactId: 'C1', name: 'Ann Lee', bday: '03-14', groups: ['College'], handles: ['+15125550100'], inContacts: true,
-  lastContact: { at: '2026-10-20T12:00:00.000Z', via: 'imessage' },
+  lastContact: { at: ago(10).toISOString(), via: 'imessage' },
   circle: 'Friendship', cadence: 30, bring: [['Ask about the trip', false]], log: [], updates: [], line: 'From the lab.' } as const;
 
 async function setup(t: any) {
@@ -57,15 +61,15 @@ test('PATCH finds a person in a People subfolder past a plain note without front
 
 test('PATCH accepts bring, log, circle and romantic; a newer manual log entry moves last contact', async t => {
   const f = await setup(t);
-  const r = await f.patch('person-ann', { bring: [['Ask about the trip', true]], circle: 'Family', romantic: true, log: [['2026-10-25', 'Coffee', 'Blue Bottle']] });
+  const r = await f.patch('person-ann', { bring: [['Ask about the trip', true]], circle: 'Family', romantic: true, log: [[recent, 'Coffee', 'Blue Bottle']] });
   assert.equal(r.status, 200);
   const n = await f.vault.read('People/Ann Lee.md');
   assert.deepEqual(n.fm.bring, [['Ask about the trip', true]]); assert.equal(n.fm.circle, 'Family'); assert.equal(n.fm.romantic, true);
-  assert.deepEqual(n.fm.log, [['2026-10-25', 'Coffee', 'Blue Bottle']]);
-  assert.equal((n.fm.lastContact as any).via, 'manual'); assert.equal(r.body.last, '2026-10-25'); assert.equal(r.body.lastWhat, 'Manual');
+  assert.deepEqual(n.fm.log, [[recent, 'Coffee', 'Blue Bottle']]);
+  assert.equal((n.fm.lastContact as any).via, 'manual'); assert.equal(r.body.last, recent); assert.equal(r.body.lastWhat, 'Manual');
   // An older entry doesn't move it back.
   const at = (n.fm.lastContact as any).at;
-  assert.equal((await f.patch('person-ann', { log: [['2026-01-02', 'Call', '']] })).body.last, '2026-10-25');
+  assert.equal((await f.patch('person-ann', { log: [[older, 'Call', '']] })).body.last, recent);
   assert.equal(((await f.vault.read('People/Ann Lee.md')).fm.lastContact as any).at, at);
 });
 

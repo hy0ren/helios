@@ -11,7 +11,7 @@
     <button id="start" type="button">Start shell</button>
     <button id="interrupt" type="button" disabled>Interrupt</button>
     <button id="stop" type="button" disabled>Stop shell</button>
-    <button id="view-mode" type="button" aria-pressed="false">Interactive view</button>
+    <button id="view-mode" type="button">Transcript view</button>
     <button id="actions-open" type="button" aria-haspopup="dialog" disabled>Project actions</button>
     <button id="keep-history" type="button" aria-pressed="false" title="Keep recent output for this chat on this Mac. Turn off to remove the saved copy." disabled>Keep terminal history</button>
     <button id="attach-output" type="button" title="Select terminal output to add it to the chat draft" disabled>Add selection to chat</button>
@@ -29,8 +29,8 @@
   <section class="terminal-pane" id="primary-pane">
     <button type="button" data-terminal="pane-title" class="pane-title" aria-pressed="true" hidden></button>
     <span id="cell-size" data-terminal="cell-size" aria-hidden="true">M</span>
-    <pre id="output" data-terminal="output" aria-label="Shell output" tabindex="0"></pre>
-    <section id="screen" data-terminal="screen" aria-label="Interactive shell" hidden>
+    <pre id="output" data-terminal="output" aria-label="Shell output" tabindex="0" hidden></pre>
+    <section id="screen" data-terminal="screen" aria-label="Interactive shell">
       <div id="history-space" data-terminal="history-space"><div id="history-rows" data-terminal="history-rows"></div></div>
       <div id="live-screen" data-terminal="live-screen">
         <div id="screen-rows" data-terminal="screen-rows" aria-label="Terminal screen"></div>
@@ -39,7 +39,7 @@
       <textarea id="keys" data-terminal="keys" aria-label="Terminal keyboard input" autocomplete="off" spellcheck="false"></textarea>
     </section>
     <button id="live-output" data-terminal="live-output" type="button" hidden>Live output</button>
-    <form id="command" data-terminal="command">
+    <form id="command" data-terminal="command" hidden>
       <label for="line">Command</label>
       <input id="line" data-terminal="line" maxlength="8000" autocomplete="off" spellcheck="false" disabled>
       <button id="run" data-terminal="run" type="submit" disabled>Send</button>
@@ -52,17 +52,25 @@
   <dialog id="actions" aria-labelledby="actions-heading">
     <header>
       <h2 id="actions-heading">Project actions</h2>
+      <button id="action-import-open" type="button">Import t3.json</button>
       <button id="actions-close" type="button">Close</button>
     </header>
     <div id="actions-list" aria-label="Saved actions"></div>
     <form id="action-editor">
       <label>Name <input name="name" maxlength="60" required autocomplete="off"></label>
-      <label>Shell command <input name="command" maxlength="4096" required autocomplete="off" spellcheck="false"></label>
+      <label>Shell command <textarea name="command" rows="2" maxlength="4096" required autocomplete="off" spellcheck="false"></textarea></label>
       <div>
         <button type="submit">Save action</button>
         <button id="action-cancel" type="button" hidden>Cancel editing</button>
       </div>
     </form>
+    <section id="action-import" aria-label="Import project actions" hidden>
+      <p>Choose commands from this checkout’s t3.json.</p>
+      <p id="action-import-summary" role="status" hidden></p>
+      <div id="action-import-candidates"></div>
+      <button id="action-import-confirm" type="button" disabled>Import selected actions</button>
+      <button id="action-import-back" type="button">Back</button>
+    </section>
     <p id="actions-error" role="alert" hidden></p>
   </dialog>
 </main>

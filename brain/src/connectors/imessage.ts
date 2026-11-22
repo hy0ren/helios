@@ -6,7 +6,7 @@ import { NeedsSignIn, type ConnectorDef } from './base.ts';
 
 export interface LastContact { at: string; fromMe: boolean; count90: number }
 const DEFAULT = join(homedir(), 'Library', 'Messages', 'chat.db');
-const EPOCH = Date.UTC(2001, 0, 1), DAY = 86_400_000;
+const EPOCH = Date.UTC(2001, 0, 1);
 const FULL_DISK_ACCESS = 'Needs Full Disk Access: System Settings › Privacy & Security › Full Disk Access › add node';
 
 // R4: phones to E.164 (default US), emails lowercased.
@@ -21,7 +21,7 @@ function normalizeHandle(raw: string): string {
 }
 
 // One-to-one chats only (R12). Selects handle id, date and direction; never message content.
-const QUERY = `SELECT handle.id AS handle, message.date / 1000000 AS ms, message.is_from_me AS fromMe
+const QUERY = `SELECT handle.id AS handle, CASE WHEN message.date > 1000000000000 THEN message.date / 1000000 ELSE message.date * 1000 END AS ms, message.is_from_me AS fromMe
   FROM chat_handle_join
   JOIN handle ON handle.ROWID = chat_handle_join.handle_id
   JOIN chat_message_join ON chat_message_join.chat_id = chat_handle_join.chat_id
@@ -38,9 +38,10 @@ export function lastContacts(dbPath = DEFAULT, now = Date.now()): Map<string, La
     let rows: { handle: string; ms: number; fromMe: number }[];
     try { rows = db.prepare(QUERY).all() as typeof rows; }
     catch (e) { if (/unable to open|authoriz|not authorized|permission/i.test(String((e as Error).message))) throw new NeedsSignIn({ need: FULL_DISK_ACCESS }); throw e; }
-    const out = new Map<string, LastContact & { t: number }>();
+    const out = new Map<string, LastContact & { t: number }>(), since = new Date(now);
+    since.setDate(since.getDate() - 90); // 90 calendar days: a fixed 90x24h window moves an hour across DST
     for (const { handle, ms, fromMe } of rows) {
-      const key = normalizeHandle(handle), t = EPOCH + Number(ms), recent = now - t <= 90 * DAY ? 1 : 0;
+      const key = normalizeHandle(handle), t = EPOCH + Number(ms), recent = t >= +since ? 1 : 0;
       const prev = out.get(key);
       if (!prev) out.set(key, { t, at: new Date(t).toISOString(), fromMe: !!fromMe, count90: recent });
       else {

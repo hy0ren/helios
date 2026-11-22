@@ -101,12 +101,16 @@
   function dossier(p) {
     const st = status(p);
     const personal = p.circle === 'Friendship' || p.circle === 'Family';
-    const bd = p.bday
-      ? h.stat(wmd(nb(p)), 'Birthday', bdaySoon(p) ? `<span class="ember">In ${(parse(nb(p)) - today()) / DAY} days</span>${turns(p) ? `, turns ${turns(p)}` : ''}` : `${Math.round((parse(nb(p)) - today()) / DAY / 7)} weeks out${turns(p) ? `, turns ${turns(p)}` : ''}`)
-      : p.fact ? h.stat(esc(p.fact[0]), esc(p.fact[1]), esc(p.fact[2]))
-      : !personal ? h.stat(CAD[p.cadence], 'Your goal', '')
-      : `<div class="stat"><div class="stat-value faint">Not saved</div><div class="stat-label">Birthday</div><div class="stat-sub"><button type="button" class="pp-link" data-pp="bday" data-id="${p.id}">Add birthday</button></div></div>`;
-    const nx = p.next ? `<div class="stat"><div class="stat-value pp-next">${esc(p.next[0])}</div><div class="stat-label">${esc(p.next[1])}</div><div class="stat-sub"><span class="ember">${esc(p.next[2])}</span></div></div>` : '';
+    /* facts are [label, value, sub] in one row under the meter, not big numbers in a side column */
+    const facts = [];
+    if (p.bday) facts.push(['Birthday', wmd(nb(p)), bdaySoon(p) ? `<span class="ember">In ${(parse(nb(p)) - today()) / DAY} days</span>${turns(p) ? `, turns ${turns(p)}` : ''}` : `${Math.round((parse(nb(p)) - today()) / DAY / 7)} weeks out${turns(p) ? `, turns ${turns(p)}` : ''}`]);
+    else if (p.fact) facts.push([esc(p.fact[1]), esc(p.fact[0]), esc(p.fact[2])]);
+    else if (!personal) facts.push(['Your goal', CAD[p.cadence], '']);
+    else facts.push(['Birthday', '<span class="faint">Not saved</span>', `<button type="button" class="pp-link" data-pp="bday" data-id="${p.id}">Add birthday</button>`]);
+    if (p.next) facts.push([esc(p.next[1]), esc(p.next[0]), `<span class="ember">${esc(p.next[2])}</span>`]);
+    /* the meta line: relation and groups as plain words, then the status word only when it isn't nominal */
+    const words = [p.relation, ...p.groups].filter(Boolean).map(esc).join(', ');
+    const stWord = { drift: 'Drifting', due: 'Due', ok: '' }[st];
     const upd = p.updates.length ? `<ol class="pp-tl">${p.updates.map(([d, t]) =>
       `<li tabindex="0"${h.ai(`${first(p)}: ${t}\nLife update, ${md(d)}, ${d.slice(0, 4)}`, '', 'Bring it up next time|Draft a reply')}><time class="num">${md(d)}</time><span>${esc(t)}</span></li>`).join('')}</ol>`
       : h.empty(`Nothing new from ${esc(first(p))} yet. Updates you mention to Helios land here.`);
@@ -118,20 +122,19 @@
         ${h.avatar(p.ini, '', 'lg')}
         <div class="pp-who-t">
           <h2>${esc(p.name)}</h2>
-          <div class="pp-tags">${p.relation ? h.pill(esc(p.relation), 'tag') : ''}${p.groups.map(g => h.pill(esc(g), 'tag')).join('')}${STATUS_PILL[st]()}<button type="button" class="pp-link" data-pp="rel" data-id="${p.id}">${p.relation ? 'Change' : 'How you know them'}</button></div>
+          <div class="pp-meta">${words ? `<span>${words}</span>` : ''}${stWord ? `<span class="pp-st ${st}">${stWord}</span>` : ''}<button type="button" class="pp-link" data-pp="rel" data-id="${p.id}">${p.relation ? 'Change' : 'How you know them'}</button></div>
         </div>
         <div class="pp-who-acts">
           ${h.button('Draft a text', { variant: 'quiet', attrs: `data-pp="text" data-id="${p.id}"` })}
-          ${h.button('Plan something', { variant: 'ai', icon: 'reticle', attrs: `data-pp="plan" data-id="${p.id}"` })}
+          ${h.button('Plan something', { variant: 'ghost', attrs: `data-pp="plan" data-id="${p.id}"` })}
           ${H.live ? h.button('Delete', { variant: 'ghost', attrs: `data-pp="delete" data-id="${p.id}"` }) : ''}
         </div>
       </header>
       <p class="pp-line">${esc(p.line)}</p>
-      <div class="pp-gauge-row">${meter(p)}<div class="pp-facts">${nx}${bd}</div></div>
-      <div class="pp-two">
-        <div class="pp-block"><h3>Bring up next time</h3>${p.bring.length ? h.checklist(p.bring.map(([t, done]) => [esc(t), done, `Bring up with ${p.name}: ${t}`])) : h.empty(`Nothing saved yet. Tell Helios what to ask ${esc(first(p))} next time.`)}</div>
-        <div class="pp-block"><h3>Life updates</h3>${upd}</div>
-      </div>
+      ${meter(p)}
+      <dl class="pp-facts">${facts.map(([l, v, s]) => `<div class="pp-fact"><dt>${l}</dt><dd>${v}</dd>${s ? `<em>${s}</em>` : ''}</div>`).join('')}</dl>
+      <div class="pp-block"><h3>Bring up next time</h3>${p.bring.length ? h.checklist(p.bring.map(([t, done]) => [esc(t), done, `Bring up with ${p.name}: ${t}`])) : h.empty(`Nothing saved yet. Tell Helios what to ask ${esc(first(p))} next time.`)}</div>
+      <div class="pp-block"><h3>Life updates</h3>${upd}</div>
       <div class="pp-block pp-logwrap"><h3>${lv(p.circle).table} <span class="ro">${thisYear} this year</span></h3>${log}</div>
     </section>`;
   }
@@ -318,6 +321,8 @@
   const refocus = (sel) => { const n = document.querySelector('#main-scroll ' + sel); if (n) n.focus(); };
   function wire(el, ctx) {
     el.addEventListener('change', (e) => {
+      const filt = e.target.closest('select[data-pp-filter]');
+      if (filt) { S().filter[ctx.sub] = filt.value; H.rerender(); refocus('select[data-pp-filter]'); return; }
       const box = e.target.closest('.pp-dossier .check input'), card = box && box.closest('.pp-dossier'), p = card && byId(card.dataset.id);
       if (!p || !H.live) return;
       const i = [...card.querySelectorAll('.check input')].indexOf(box);
@@ -367,13 +372,6 @@
     let sel = st.sel[c];
     if (!shown.some(p => p.id === sel)) sel = shown.length ? shown[0].id : null;
     const drifting = inCircle.filter(p => status(p) === 'drift').length;
-    const chip = (v, n) => `<button type="button" class="chip" data-pp="chip" data-v="${esc(v)}" aria-pressed="${f === v}">${esc(v)} <span class="count">${n}</span></button>`;
-    /* one-group circles (Family, Mentorship, Network) get no filter row; new groups are friend groups (Friendship, Social) */
-    const single = groups.length <= 1;
-    const chips = single ? '' : `<div class="chips pp-chips" role="group" aria-label="Filter by group">` + chip('All', inCircle.length) +
-      groups.map(g => chip(g, inCircle.filter(p => p.groups.includes(g)).length)).join('') +
-      (drifting ? chip('Drifting', drifting) : '') +
-      `<button type="button" class="chip pp-addchip" data-pp="group">${h.icon('plus', 's16')}${H.live ? 'Manage groups' : 'New group'}</button></div>`;
     const count = `${inCircle.length} ${inCircle.length === 1 ? 'person' : 'people'}`;
     const detail = sel ? dossier(byId(sel)) : h.panel('', '', h.empty('Pick a person to see their profile.'), { status: 'none' });
     /* hangouts come from the calendar on their own; logging by hand is there for what the calendar never saw */
@@ -382,23 +380,18 @@
       h.button(ADD[c], { variant: 'primary', icon: 'plus', attrs: 'data-pp="add"' }));
     if (!inCircle.length) return head + h.panel('', '', h.empty(`No one in ${esc(c)} yet. Add someone, or move them here from another circle.`, `<button type="button" class="btn sm" data-pp="add">${ADD[c]}</button>`), { status: 'none' });
     if (inCircle.length === 1) return head + detail;
-    /* small circles: a person switcher above a full-width dossier instead of a mostly empty list column */
-    if (inCircle.length <= 3) {
-      return head + chips + `<div class="pp-switch" role="group" aria-label="People in ${esc(c)}">${shown.map(p => rosterRow(p, sel)).join('')}</div>${detail}`;
-    }
-    const roster = h.panel(esc(c === 'Friendship' ? 'Friends' : c), f === 'All' ? count : `${shown.length} of ${inCircle.length}`,
-      shown.length ? `<div class="rows">${shown.map(p => rosterRow(p, sel)).join('')}</div>`
-        : f === 'Drifting' ? h.empty('Nobody is drifting. Everyone here is inside the rhythm you set.', `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`)
-          : h.empty(H.live ? `No one is in ${esc(f)}. Manage this group’s members in Contacts, then let Helios sync.` : `No one is in ${esc(f)} yet. Open a person and add the group to their profile, or log a hangout with someone new.`, `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`),
-      { status: 'none', cls: 'pp-roster' });
-    const bdays = inCircle.filter(p => p.bday).sort((a, b) => parse(nb(a)) - parse(nb(b))).slice(0, 3).map(p => {
-      const n = Math.round((parse(nb(p)) - today()) / DAY);
-      const when = n <= 7 ? `<span class="ember">In ${n} days</span>` : n < 60 ? `In ${Math.round(n / 7)} weeks` : `In ${Math.round(n / 30)} months`;
-      return `<div class="row" tabindex="0"${h.ai(`${p.name}’s birthday\n${wmd(nb(p))}${turns(p) ? `, turns ${turns(p)}` : ''}.`, '', 'Plan something|Find a gift idea')}>
-        <span class="row-main"><span class="row-title">${esc(p.name)}</span><span class="row-meta">${when}</span></span><span class="row-trail">${md(nb(p))}</span></div>`;
-    }).join('');
-    const side = `<div class="pp-col">${roster}${bdays ? h.panel('Birthdays', 'Next three', `<div class="rows">${bdays}</div>`, { status: 'none', cls: 'pp-bdays' }) : ''}</div>`;
-    return head + chips + `<div class="pp-split">${side}${detail}</div>`;
+    /* one-group circles (Family, Mentorship, Network) get no filter; friend groups get one select, not a wall of chips */
+    const single = groups.length <= 1;
+    const opts = [['All', inCircle.length], ...groups.map(g => [g, inCircle.filter(p => p.groups.includes(g)).length]), ...(drifting ? [['Drifting', drifting]] : [])];
+    const filter = single ? '' : `<select class="input pp-filter" data-pp-filter aria-label="Show people in">${opts.map(([v, n]) => `<option value="${esc(v)}"${f === v ? ' selected' : ''}>${esc(v)} (${n})</option>`).join('')}</select>` +
+      h.button(H.live ? 'Manage groups' : 'New group', { variant: 'ghost', size: 'sm', attrs: 'data-pp="group"' });
+    const empty = f === 'Drifting' ? h.empty('Nobody is drifting. Everyone here is inside the rhythm you set.', `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`)
+      : h.empty(H.live ? `No one is in ${esc(f)}. Manage this group’s members in Contacts, then let Helios sync.` : `No one is in ${esc(f)} yet. Open a person and add the group to their profile, or log a hangout with someone new.`, `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`);
+    /* one column: the roster is a short list above the dossier, so no column is left short beside a long one */
+    const roster = h.group(esc(c === 'Friendship' ? 'Friends' : c),
+      shown.length ? `<div class="rows">${shown.map(p => rosterRow(p, sel)).join('')}</div>` : empty,
+      { sub: f === 'All' ? count : `${shown.length} of ${inCircle.length}`, actions: filter });
+    return head + roster + detail;
   }
 
   /* ---------- Social overview ---------- */
@@ -431,8 +424,8 @@
         <div class="pp-d-top">${h.avatar(p.ini)}<div><div class="t">${esc(p.name)}</div><div class="s">${p.last ? `${esc(p.lastWhat)}, ${ago(since(p.last))}` : 'No contact yet'}</div></div></div>
         <p class="pp-d-why">${nudge[p.id] || ''}</p>
         <div class="pp-d-acts">${p.id === 'jordan'
-          ? h.button('Find a time to call', { variant: 'ai', icon: 'reticle', size: 'sm', attrs: `data-pp="plan" data-id="jordan" data-q="Find a time to call Jordan this week"` })
-          : h.button('Plan something', { variant: 'ai', icon: 'reticle', size: 'sm', attrs: `data-pp="plan" data-id="${p.id}"` })}</div></div>`).join('');
+          ? h.button('Find a time to call', { variant: 'ghost', size: 'sm', attrs: `data-pp="plan" data-id="jordan" data-q="Find a time to call Jordan this week"` })
+          : h.button('Plan something', { variant: 'ghost', size: 'sm', attrs: `data-pp="plan" data-id="${p.id}"` })}</div></div>`).join('');
     const soon = L.filter(p => p.bday && parse(nb(p)) - today() <= 60 * DAY).sort((a, b) => parse(nb(a)) - parse(nb(b)));
     const liveUp = soon.map(p => `<div class="ev" tabindex="0"${h.ai(`${p.name}’s birthday\n${wmd(nb(p))}${turns(p) ? `, turns ${turns(p)}` : ''}.`, 'event')}><time>${md(nb(p))}</time><div><div class="t">${esc(first(p))}’s birthday</div><div class="s">${turns(p) ? `Turns ${turns(p)}, ` : ''}${until(-since(nb(p)))}</div></div></div>`).join('');
     const up = H.live ? liveUp : [
@@ -531,7 +524,7 @@
 
     const alexTok = h.token('Alex', { ai: 'Alex\nPartner since June 2024. Oat flat white; cashew allergy; big presentation Nov 12; birthday Jan 17.', kind: 'person' });
     return h.pageHead(alexTok, 'Together since June 2024, two years and four months. Maya visits Nov 1, and Alex’s big presentation is Nov 12.',
-      h.button('Add a memory', { variant: 'quiet', icon: 'plus', attrs: 'data-al="mem"' }) + h.button('Plan a date', { variant: 'ai', icon: 'reticle', attrs: 'data-al="plan" data-q="Plan a date with Alex this month"' })) +
+      h.button('Add a memory', { variant: 'quiet', icon: 'plus', attrs: 'data-al="mem"' }) + h.button('Plan a date', { variant: 'ghost', attrs: 'data-al="plan" data-q="Plan a date with Alex this month"' })) +
       `<div class="pp-alex">` +
       h.panel('Coming up', '1 to book', ribbon, { status: 'you', cls: 'pp-coming', foot: h.button('Book a table', { variant: 'primary', size: 'sm', attrs: 'data-al="plan" data-q="Book a table for two on Saturday, Oct 24 at 7:30"' }) + `<span class="pp-c-note">Dinner on Sat, Oct 24 at 7:30 isn’t booked yet</span>` }) +
       `<div class="pp-a-main">` +
@@ -583,7 +576,7 @@
         <span class="row-main"><span class="row-title">${esc(i.title)}</span></span>${i.date ? `<span class="row-trail">${md(i.date)}</span>` : ''}</div>`).join('')}</div>` : h.empty(empty);
     const kind = (k) => `Add a note to Pillars/Romantic with <code>kind: ${k}</code>.`;
     return h.pageHead(h.token(esc(name), { ai: `${name}\n${line.replace(/<[^>]+>/g, '')}`, kind: 'person' }), line + (up ? ` Next up: ${esc(up.title)}, ${md(up.date)}.` : ''),
-      h.button('Plan a date', { variant: 'ai', icon: 'reticle', attrs: `data-al="plan" data-q="${esc(`Plan a date with ${name} this month`)}"` })) +
+      h.button('Plan a date', { variant: 'ghost', attrs: `data-al="plan" data-q="${esc(`Plan a date with ${name} this month`)}"` })) +
       `<div class="pp-alex">` +
       h.panel('Coming up', 'Next 30 days', list(r.upcoming, 'Nothing dated in the next 30 days.'), { status: r.upcoming.length ? 'you' : 'none', cls: 'pp-coming' }) +
       `<div class="pp-a-main">` +

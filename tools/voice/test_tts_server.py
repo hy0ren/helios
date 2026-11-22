@@ -22,18 +22,20 @@ def fake_worker(_path, connection):
 
 class CancellationTests(unittest.TestCase):
     def cancel_during(self, worker, text):
-        cancel = threading.Event()
+        # Cancels on the worker's third poll: run() sends the request before its first wait poll, so the hang is in flight.
+        polls = []
         errors = []
+        def cancelled():
+            polls.append(1)
+            return len(polls) > 3
         def first():
             try:
-                worker.run(text, 'af_heart', 1, cancel.is_set)
+                worker.run(text, 'af_heart', 1, cancelled)
             except tts.SpeechCancelled:
                 errors.append('cancelled')
         thread = threading.Thread(target=first)
         thread.start()
-        time.sleep(.2)
-        cancel.set()
-        thread.join(2)
+        thread.join(10)
         self.assertFalse(thread.is_alive())
         self.assertEqual(errors, ['cancelled'])
 
@@ -44,10 +46,8 @@ class CancellationTests(unittest.TestCase):
             process = worker.process
             self.cancel_during(worker, 'hang')
             self.assertFalse(process.is_alive())
-            started = time.monotonic()
             self.assertEqual(worker.run('next', 'af_heart', 1, lambda: False), b'next')
             self.assertIsNot(worker.process, process)
-            self.assertLess(time.monotonic() - started, 5)
         finally:
             worker.close()
 

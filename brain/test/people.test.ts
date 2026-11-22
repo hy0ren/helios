@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../src/vault.ts';
 import { Index } from '../src/index-db.ts';
-import { syncPeople, hangoutsFromCalendar, peopleNotes } from '../src/people.ts';
+import { syncPeople, hangoutsFromCalendar, peopleNotes, addPerson } from '../src/people.ts';
 import { fromGoogle, eventRecord } from '../src/calendar.ts';
 import { COLLECTIONS } from '../src/collections.ts';
 import type { Contact } from '../src/connectors/contacts.ts';
@@ -374,4 +374,14 @@ test('legacy clipped midnight ends remain uncredited until a canonical end is re
   const fm = await person(ctx, 'People/Jo Park.md');
   assert.equal(fm.log.length, 1);
   assert.deepEqual(fm.lastContact, { at: '2026-10-28T03:00:00.000Z', via: 'calendar' });
+});
+
+test('moving someone out of Romantic clears the flag', async () => {
+  const { vault } = await mk();
+  const { record } = await addPerson(vault, { name: 'Sam Lee', circle: 'Romantic' }) as any;
+  assert.equal(record.romantic, true);
+  const again = await addPerson(vault, { name: 'Sam Lee', circle: 'Friendship' }) as any;
+  assert.equal(again.record.romantic, false);
+  const { notes } = await peopleNotes(vault);
+  assert.equal(notes.find(n => n.fm.name === 'Sam Lee')?.fm.romantic, undefined);
 });

@@ -34,13 +34,13 @@ export function createReviews(o: { vault: Pick<Vault, 'read' | 'write'>; sources
     const note = await o.vault.read(GOALS).catch(() => undefined);
     return Array.isArray(note?.fm.goals) ? (note!.fm.goals as Goal[]).filter(g => g && typeof g.id === 'string' && typeof g.label === 'string' && Number.isFinite(g.target) && g.target > 0) : [];
   };
-  const budgets = async (): Promise<Record<string, number>> => ((await o.vault.read(GOALS).catch(() => undefined))?.fm.weeklyBudget as Record<string, number>) ?? {};
+  const budgets = async (): Promise<Record<string, number>> => Object.fromEntries(Object.entries((await o.vault.read(GOALS).catch(() => undefined))?.fm.weeklyBudget ?? {}).map(([k, v]) => [k, Number(v)]).filter(([, v]) => Number.isFinite(v)));
   async function actual(g: Goal, from: string, to: string): Promise<number | null> {
     if (g.source === 'manual') return Number.isFinite(g.actual) ? g.actual! : null;
     if (g.source === 'transactions' && g.category) {
       const rows = (await o.sources.transactions(from, to)).filter(t => t.category === g.category);
       // Signed: a refund nets against the spending it returns.
-      return rows.length ? Math.round(Math.abs(rows.reduce((s, t) => s + t.amount, 0)) * 100) / 100 : null;
+      return rows.length ? Math.max(0, Math.round(-rows.reduce((s, t) => s + t.amount, 0) * 100) / 100) : null;
     }
     const per = PER_UNIT[g.unit];
     if (g.source === 'training' && per && o.sources.activities) {

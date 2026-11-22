@@ -1,4 +1,4 @@
-/* Settings: every preference in one page. Each control saves itself. */
+/* Settings: every preference in one column of groups. Each control saves itself. */
 (function () {
   'use strict';
   const H = window.Helios, h = H.h, esc = h.esc;
@@ -11,10 +11,7 @@
   let loading = false, attempted = false;
   const onSettings = () => H.current.section === 'command' && H.current.page === 'settings';
   const opts = (list, on) => list.map(([v, l]) => `<option value="${esc(v)}"${v === on ? ' selected' : ''}>${esc(l)}</option>`).join('');
-  const row = (label, help, control) => `<div class="set-row"><div class="set-l"><b>${label}</b>${help ? `<span>${help}</span>` : ''}</div><div class="set-c">${control}</div></div>`;
   const select = (key, list, on, label) => `<select class="input" data-set="${key}" aria-label="${label}"${saving.has(key) ? ' disabled' : ''}>${opts(list, on)}</select>`;
-  const panel = (title, body, foot) => h.panel(title, '', body, { status: 'none', ...(foot ? { foot } : {}) });
-  const links = (rows) => '<div class="set-links">' + rows.map(([l, s, p, sub]) => `<a class="row" href="#/${s}/${p}"><span class="row-main"><span class="row-title">${l}</span><span class="row-meta">${sub}</span></span>${h.icon('chevron-right', 's16')}</a>`).join('') + '</div>';
   async function loadAll() {
     if (!H.live || loading) return;
     loading = true;
@@ -44,14 +41,14 @@
   const waiting = () => attempted && !loading ? h.empty('Helios couldn’t load these settings.') : h.skeletonRows(2);
   function modelRows() {
     const m = S.models, am = S.agentModels;
-    if (!m || !am) return H.live ? waiting() : row('Which models', 'Available when connected to Helios.', '');
+    if (!m || !am) return H.live ? waiting() : h.lrow('Which models', 'Available when connected to Helios.', '');
     const claude = am.claude.models.map(x => [x.id, x.label]).concat(m.claude.map(x => [x, x.charAt(0).toUpperCase() + x.slice(1) + ' (latest)']));
     const codex = [['', 'Codex default']].concat(am.codex.models.map(x => [x.id, x.label]));
     const local = (role) => m.local.filter(x => x.role === role).map(x => [x.id, x.name]);
-    return row('Claude model', 'Used when a chat runs on Claude.', select('m:claude', claude, m.choices.claude, 'Claude model')) +
-      row('Codex model', 'Used when a chat runs on Codex.', select('m:codex', codex, m.choices.codex, 'Codex model')) +
-      (local('general').length ? row('Local general model', 'Answers private questions on this Mac.', select('m:general', local('general'), m.choices.general, 'Local general model')) : '') +
-      (local('coder').length ? row('Local coding model', 'Writes code on this Mac.', select('m:coder', local('coder'), m.choices.coder, 'Local coding model')) : '');
+    return h.lrow('Claude model', 'Used when a chat runs on Claude.', select('m:claude', claude, m.choices.claude, 'Claude model')) +
+      h.lrow('Codex model', 'Used when a chat runs on Codex.', select('m:codex', codex, m.choices.codex, 'Codex model')) +
+      (local('general').length ? h.lrow('Local general model', 'Answers private questions on this Mac.', select('m:general', local('general'), m.choices.general, 'Local general model')) : '') +
+      (local('coder').length ? h.lrow('Local coding model', 'Writes code on this Mac.', select('m:coder', local('coder'), m.choices.coder, 'Local coding model')) : '');
   }
   const view = { live: true,
     render() {
@@ -59,18 +56,32 @@
       const push = H.notify && H.notify.canPush && H.notify.canPush();
       const notice = typeof Notification === 'undefined' ? 'unavailable' : Notification.permission;
       const retry = H.live && attempted && Object.values(S).some(value => !value) ? h.button(loading ? 'Loading…' : 'Retry loading', { attrs: `data-set-act="retry"${loading ? ' disabled' : ''}` }) : '';
-      return h.pageHead('Settings', 'Changes save as you make them.', retry) + `<div class="set-grid">` +
-        panel('Appearance', row('Theme', '', select('theme', THEMES.map(([id, sub]) => [id, `${T.NAMES[id]}: ${sub}`]), T.get(), 'Theme'))) +
-        panel('Chat', row('Default model', 'What new chats use. You can still change it in any chat.', select('p:model', H.MODELS.map(([l]) => [l, l]), H.prefs.model(), 'Default model')) +
-          row('Thinking level', 'How hard Helios thinks by default.', select('p:effort', H.EFFORTS.map(([l]) => [l, l]), H.prefs.effort(), 'Thinking level')) + modelRows()) +
-        (H.live ? panel('Voice', v ? row('Voice', '', select('v:voice', VOICES, v.voice, 'Voice')) + row('Speaking speed', `<span class="num" data-speed>${v.speed}×</span>`, `<input type="range" min="0.5" max="2" step="0.1" value="${v.speed}" data-set="v:speed" aria-label="Speaking speed"${saving.has('v:speed') ? ' disabled' : ''}>`) + row('Talking to Helios', 'Click the mic, or hold Control.', '') : waiting()) : '') +
-        panel('Notifications', row('Alerts on this device', notice === 'granted' ? 'On.' : notice === 'denied' ? 'Blocked. Turn them on in your browser or system settings.' : notice === 'unavailable' ? 'This device can’t show them.' : 'Get told when something needs you.', push ? h.button('Turn on', { size: 'sm', attrs: 'data-set-act="push"' }) : '') , h.button ? '<a href="#/command/inbox">Open notifications</a>' : '') +
-        panel('Agents and permissions', '<p class="set-p">Installs always need your approval. Finances are read-only: no agent buys, pays, moves money or trades.</p><div class="set-agents">' + agents.map(a => `<button type="button" class="chip" data-permission-open="${esc(a.id)}">${esc(a.n)}</button>`).join('') + '</div>', '<a href="#/agents/city">Open Agent city</a>') +
-        (H.live ? panel('Devices and sign-in', '<div class="set-row"><div class="set-l"><b>Add your iPhone</b><span>It opens Helios over Tailscale and signs in with Face ID.</span></div><div class="set-c set-stack"><button type="button" class="btn sm" data-pair>Add phone</button><div class="set-pair" aria-live="polite"></div></div></div>' + (window.heliosDesktop ? '' : row('This browser', '', h.button('Sign out', { size: 'sm', attrs: 'data-set-act="signout"' })))) : '') +
-        (S.privacy ? panel('Privacy', '<p class="set-p">What each folder may share. Local-only notes are read only by models on this Mac.</p><div class="set-priv">' + Object.entries(S.privacy.folders).sort().map(([f, l]) => `<div><span>${esc(f)}</span><span class="faint">${esc(LEVEL[l] || l)}</span></div>`).join('') + '</div>') : '') +
-        panel('Everything else', links([['Usage', 'command', 'usage', 'Subscription limits and resets'], ['Connectors', 'connectors', 'linked', 'Linked accounts and their health'], ['Plugins', 'plugins', 'overview', 'Skills, MCP servers and tools'], ['Local models', 'command', 'models', 'Load or add models on this Mac'], ['Offline knowledge', 'command', 'knowledge', 'Libraries Helios can search'], ['Trash', 'command', 'trash', 'Restore or permanently delete']])) +
-        (H.live ? panel('This Mac', hl ? row('Helios version', '', `<span class="num">${esc(hl.version || 'Unknown')}</span>`) + row('Running since', '', esc(new Date(hl.brainStartedAt).toLocaleString())) + row('Internet', '', hl.internet === false ? 'Offline' : 'Online') + row('Code', '', hl.restartNeeded ? 'Newer code is waiting. Restart Helios to use it.' : 'Up to date') + row('Your data', 'Plain files in ~/Helios/Vault. Open that folder in Obsidian any time.', '') : waiting()) : '') +
-        panel('Keyboard shortcuts', [['Search everything', '⌘ K'], ['New chat', '⌘ T'], ['Close chat tab', '⌘ W'], ['Switch section', '⌘ 1 to 9'], ['Talk to Helios', 'Hold Control']].map(([l, k]) => row(l, '', `<kbd>${k}</kbd>`)).join('')) + `</div>`;
+      const groups = [
+        h.group('Appearance', h.lrow('Theme', 'Changes the whole app.', select('theme', THEMES.map(([id, sub]) => [id, `${T.NAMES[id]}: ${sub}`]), T.get(), 'Theme'))),
+        h.group('Chat', h.lrow('Default model', 'What new chats use. You can still change it in any chat.', select('p:model', H.MODELS.map(([l]) => [l, l]), H.prefs.model(), 'Default model')) +
+          h.lrow('Thinking level', 'How hard Helios thinks by default.', select('p:effort', H.EFFORTS.map(([l]) => [l, l]), H.prefs.effort(), 'Thinking level')) + modelRows())
+      ];
+      if (H.live) groups.push(h.group('Voice', v ? h.lrow('Voice', '', select('v:voice', VOICES, v.voice, 'Voice')) +
+        h.lrow('Speaking speed', '', `<span class="num" data-speed>${v.speed}×</span><input type="range" min="0.5" max="2" step="0.1" value="${v.speed}" data-set="v:speed" aria-label="Speaking speed"${saving.has('v:speed') ? ' disabled' : ''}>`) +
+        h.lrow('Talking to Helios', 'Click the mic, or hold Control.', '') : waiting()));
+      if (S.privacy) groups.push(h.group('Privacy', Object.entries(S.privacy.folders).sort().map(([f, l]) => h.lrow(esc(f), '', esc(LEVEL[l] || l))).join(''), { sub: 'What each folder may share. Local-only notes are read only by models on this Mac.' }));
+      groups.push(h.group('Notifications',
+        h.lrow('Alerts on this device', notice === 'granted' ? 'On.' : notice === 'denied' ? 'Blocked. Turn them on in your browser or system settings.' : notice === 'unavailable' ? 'This device can’t show them.' : 'Get told when something needs you.', push ? h.button('Turn on', { size: 'sm', attrs: 'data-set-act="push"' }) : '') +
+        h.lrow('Open notifications', 'Everything Helios has asked you about.', '', { href: '#/command/inbox' })));
+      groups.push(h.group('Agents and permissions', agents.map(a => h.lrow(esc(a.n), esc(a.role || ''), '', { button: true, attrs: `data-permission-open="${esc(a.id)}"` })).join('') +
+        h.lrow('Agent city', 'See every agent and what it is doing.', '', { href: '#/agents/city' }),
+        { sub: 'Installs always need your approval. Finances are read-only: no agent buys, pays, moves money or trades.' }));
+      if (H.live) groups.push(h.group('Devices and sign-in',
+        h.lrow('Add your iPhone', 'Opens Helios over Tailscale and signs in with Face ID.', `<div class="set-stack">${h.button('Add phone', { size: 'sm', attrs: 'data-pair' })}<div class="set-pair" aria-live="polite"></div></div>`) +
+        (window.heliosDesktop ? '' : h.lrow('This browser', 'Signs this browser out of Helios.', h.button('Sign out', { size: 'sm', attrs: 'data-set-act="signout"' })))));
+      if (H.live) groups.push(h.group('This Mac', hl ? (hl.internet === false ? h.lrow('Offline', 'No internet connection right now.', '') : '') +
+        (hl.restartNeeded ? h.lrow('Newer code is waiting', 'Restart Helios to use it.', '') : '') +
+        h.lrow('Helios version', '', `<span class="num">${esc(hl.version || 'Unknown')}</span>`) +
+        h.lrow('Running since', '', esc(new Date(hl.brainStartedAt).toLocaleString())) +
+        h.lrow('Your data', 'Plain files in ~/Helios/Vault. Open that folder in Obsidian any time.', '') : waiting()));
+      groups.push(h.group('Keyboard shortcuts', [['Search everything', '⌘ K'], ['New chat', '⌘ T'], ['Close chat tab', '⌘ W'], ['Switch section', '⌘ 1 to 9'], ['Talk to Helios', 'Hold Control']].map(([l, k]) => h.lrow(l, '', `<kbd>${k}</kbd>`)).join('')));
+      groups.push(h.group('Everything else', [['Usage', 'command', 'usage', 'Subscription limits and resets'], ['Connectors', 'connectors', 'linked', 'Linked accounts and their health'], ['Plugins', 'plugins', 'overview', 'Skills, MCP servers and tools'], ['Local models', 'command', 'models', 'Load or add models on this Mac'], ['Offline knowledge', 'command', 'knowledge', 'Libraries Helios can search'], ['Trash', 'command', 'trash', 'Restore or permanently delete']].map(([l, s, p, sub]) => h.lrow(l, sub, '', { href: `#/${s}/${p}` })).join('')));
+      return h.pageHead('Settings', 'Changes save as you make them.', retry) + '<div class="u-col">' + groups.join('') + '</div>';
     },
     mount(el) {
       if (!attempted) loadAll();

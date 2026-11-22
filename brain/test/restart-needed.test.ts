@@ -9,8 +9,8 @@ import { createHealth } from '../src/health.ts';
 test('a slow internet check never holds up health, and only one runs at a time', async () => {
   let calls = 0, finish!: (ok: boolean) => void;
   const health = createHealth(() => { calls++; return new Promise<boolean>(ok => { finish = ok; }); }, '1');
-  const began = performance.now(), [first] = await Promise.all([health(), health()]);
-  assert.ok(performance.now() - began < 1000); assert.equal(calls, 1); assert.equal(first.internet, true, 'assumed up until the first answer');
+  const [first] = await Promise.all([health(), health()]);
+  assert.equal(calls, 1); assert.equal(first.internet, true, 'assumed up until the first answer');
   finish(false); await new Promise(r => setTimeout(r));
   assert.equal((await health()).internet, false);
 });

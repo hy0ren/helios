@@ -1,5 +1,5 @@
 /* Connectors: the accounts Helios reads from, their health, and what is worth linking next.
-   Every connector is read-only unless Daniel approves more. Rows are grouped by where the data may go:
+   Every connector is read-only unless Daniel approves more. Linked accounts are grouped by where the data may go:
    Local only, Summary to cloud, Cloud OK. Plaid counts as 3 links (bank, cards, investments), so 18 linked. */
 (function () {
   'use strict';
@@ -29,6 +29,8 @@
     ['cloud', 'Cloud OK', 'Projects, coding, research and public data.']
   ];
   const TIER = Object.fromEntries(TIERS.map(([k, l]) => [k, l]));
+  /* where the data may go, in a few words (pillar pages) */
+  const LEVEL = { local: 'Stays on this Mac', summary: 'Cloud sees a local summary only', cloud: 'Cloud models can read it' };
   const PILLARS = { briefing: 'Briefing', social: 'Social', wellness: 'Wellness', financial: 'Financial', professional: 'Professional', projects: 'Projects' };
   /* err: errors per day for the last 7 days, oldest first */
   const LINKED = H.data.collection('connectors', H.fixtures.connectors);
@@ -46,6 +48,7 @@
   const needs = () => LINKED.filter(c => c.need);
   const realApp = (what) => H.toast(what);
   const andList = (a) => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a.join('');
+  const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const signIn = (c) => `Opens ${esc(c.name)} sign-in in the real app`;
   /* Live: Google accounts (Gmail, Calendar) sign in through Google's own page; banks through Plaid Link. */
   const GOOGLE = ['gmail', 'gcal'], PLAID = ['plaid', 'bank', 'banks'];
@@ -58,49 +61,28 @@
   }
   /* "Garmin Connect needs you to sign in again", or the count when more than one does */
   const needSay = () => needs().length === 1 ? `${esc(needs()[0].name)} needs you to sign in again` : `${needs().length} accounts need you to sign in again`;
-  /* next token expiry: the soonest dated expiry on a token (skips expired rows and subscription renewals).
-     ponytail: dates without a year are read as the prototype's year, 2026 */
-  const nextExpiry = LINKED.filter(c => !c.need && c.access !== 'Subscription').map(c => {
-    const m = /([A-Z][a-z]{2}) (\d{1,2})(?:, (\d{4}))?/.exec(c.expiry);
-    return m && { c, label: `${m[1]} ${m[2]}`, t: Date.parse(`${m[1]} ${m[2]}, ${m[3] || 2026}`) };
-  }).filter(Boolean).sort((a, b) => a.t - b.t)[0];
 
   /* ---------- shared pieces ---------- */
-  const NO_PAY = 'Read-only: Helios can see balances, due dates and holdings, but can never pay, move money or trade.';
-  /* at most 2 pillar tags, then a "+N" chip that names the rest (a third tag would be cut mid-word in the 150px column) */
-  const tags = (ps) => {
-    if (!ps.length) return '<span class="pill tag">System</span>';
-    const names = ps.map(p => esc(PILLARS[String(p).toLowerCase()] || p)), more = names.slice(2);
-    return names.slice(0, 2).map(n => `<span class="pill tag">${n}</span>`).join('') +
-      (more.length ? `<span class="pill tag cn-more" title="${esc(andList(names))}" aria-label="and ${esc(andList(more))}">+${more.length}</span>` : '');
-  };
-  const tierWord = (t) => `<span class="cn-tier-w ${t}">${TIER[t]}</span>`;
-  const status = (c) => c.need
-    ? h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: `data-cn="reconnect" data-id="${esc(c.id)}"` })
-    : h.pill('Healthy');
-  const rowAi = (c) => h.ai(`${esc(c.name)}\n${esc(c.what)}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[String(p).toLowerCase()] || p)) : 'the system'}. ${esc(c.access)}, ${TIER[c.tier].toLowerCase()}. Last sync ${esc(c.last)}.${c.need ? ' ' + c.need + '.' : ''}${c.money ? ' ' + NO_PAY : ''}`,
+  const NO_PAY = 'Helios can see balances, due dates and holdings, but can never pay, move money or trade.';
+  /* "Helios reads it, pillars it feeds, access": the plain-words line under each account */
+  const feedWords = (c) => c.pillars.length ? sentence(andList(c.pillars.map(p => (PILLARS[String(p).toLowerCase()] || p).toLowerCase()))) : 'System';
+  const baseDesc = (c, mode) => `${mode === 'data' ? LEVEL[c.tier] : feedWords(c)}, ${c.access.toLowerCase()}`;
+  const rowAttrs = (c) => h.ai(`${esc(c.name)}\n${esc(c.what)}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[String(p).toLowerCase()] || p)) : 'the system'}. ${esc(c.access)}, ${TIER[c.tier].toLowerCase()}. Last sync ${esc(c.last)}.${c.need ? ' ' + c.need + '.' : ''}${c.money ? ' ' + NO_PAY : ''}`,
     'connector', c.need ? 'Reconnect|Test this connection' : 'Test this connection|What does it share?');
-  /* one connector row. mode 'feeds' shows the pillars it feeds (Linked), 'data' shows where its data goes (pillar pages) */
-  const row = (c, mode) => `<div class="cn-row${c.need ? ' need' : ''}" tabindex="0"${rowAi(c)}>${logo(c.logo)}` +
-    `<div class="cn-main"><div class="cn-name">${esc(c.name)}</div><div class="cn-what" title="${esc((c.need ? c.need + '. ' : '') + c.what)}">${c.need ? `<em>${esc(c.need)}.</em>` : esc(c.what)}</div></div>` +
-    `<div class="cn-feeds">${mode === 'data' ? tierWord(c.tier) : tags(c.pillars)}</div>` +
-    `<div class="cn-acc"><span class="pill tag">${esc(c.access)}</span>${mode === 'data' ? '' : tierWord(c.tier)}</div>` +
-    `<div class="cn-sync num">${esc(c.last)}</div><div class="cn-st">${status(c)}</div></div>`;
-  const colHead = (mode) => `<div class="cn-row cn-cols" aria-hidden="true"><span></span><span>Account</span><span>${mode === 'data' ? 'Data goes' : 'Feeds'}</span><span>Access</span><span>Last sync</span><span>Status</span></div>`;
-  const noPay = `<p class="cn-nopay">${ic('eye', 's14')}<span>${NO_PAY}</span></p>`;
-  /* rows, with the can't-pay line right after the last money row */
-  const rows = (list, mode) => list.map((c, i) => row(c, mode) + (c.money && !(list[i + 1] || {}).money ? noPay : '')).join('');
-  const pending = (mode) => `<div class="cn-row pending" tabindex="0"${h.ai(`${PENDING.name}\nNot linked yet. ${PENDING.what}. Link it when VYCE / Solace launches.`, 'connector', 'Remind me at launch')}>${logo(PENDING.logo)}` +
-    `<div class="cn-main"><div class="cn-name">${esc(PENDING.name)}</div><div class="cn-what">${esc(PENDING.what)}. Not linked yet</div></div>` +
-    `<div class="cn-feeds">${mode === 'data' ? tierWord('cloud') : tags(PENDING.pillars)}</div><div class="cn-acc"><span class="pill tag">Read-only</span>${mode === 'data' ? '' : tierWord('cloud')}</div>` +
-    `<div class="cn-sync">None yet</div><div class="cn-st">${h.button('Link when you launch', { size: 'sm', attrs: 'data-cn="later"' })}</div></div>`;
+  const reconnect = (c) => h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: `data-cn="reconnect" data-id="${esc(c.id)}"` });
+  /* one account row. Only a problem shows in the row (stop text plus a Reconnect button); otherwise the trail is the last sync */
+  const row = (c, desc, mode) => h.lrow(esc(c.name), desc || (c.need ? `<span class="cn-stop">${esc(c.need)}.</span> ` : '') + esc(baseDesc(c, mode)),
+    c.need ? reconnect(c) : `<span class="num">${esc(c.last)}</span>`,
+    { lead: logo(c.logo), cls: c.need ? 'need' : '', attrs: `tabindex="0"${rowAttrs(c)}` });
+  /* the money promise, once, after the last money row of a list */
+  const quiet = h.lrow('Plaid is read-only', NO_PAY, '', { cls: 'cn-quiet' });
+  const rows = (list, mode) => list.map((c, i) => row(c, '', mode) + (c.money && !(list[i + 1] || {}).money ? quiet : '')).join('');
+  const pending = () => h.lrow(esc(PENDING.name), `${esc(PENDING.what)}, read-only`, h.button('Link when you launch', { attrs: 'data-cn="later"' }),
+    { lead: logo(PENDING.logo), cls: 'pending', attrs: `tabindex="0"${h.ai(`${PENDING.name}\nNot linked yet. ${PENDING.what}. Link it when VYCE / Solace launches.`, 'connector', 'Remind me at launch')}` });
 
-  const recCard = (r) => `<section class="mfd cn-rec" data-s="none" tabindex="0"${h.ai(`${r.name}\nRecommended. ${r.why} Feeds ${r.pillars.map(p => PILLARS[p]).join(' and ')}. ${TIER[r.tier]}. Setup: ${r.effort}.`, 'connector', 'Link this|Why this one?')}>` +
-    `<header class="cn-rec-head">${logo(r.logo)}<h3>${esc(r.name)}</h3></header>` +
-    `<p class="cn-why">${esc(r.why)}${r.money ? ' Helios can never send or request money.' : ''}</p>` +
-    `<dl class="cn-facts"><div><dt>Feeds</dt><dd>${tags(r.pillars)}</dd></div><div><dt>Data goes</dt><dd>${tierWord(r.tier)}</dd></div><div><dt>Setup</dt><dd>${esc(r.effort)}</dd></div></dl>` +
-    `<div class="cn-rec-foot">${h.button('Link', { size: 'sm', icon: 'link', attrs: `data-cn="link" data-id="${r.id}"` })}</div></section>`;
-  const recDeck = (list) => `<div class="cn-deck">${list.map(recCard).join('')}</div>`;
+  const recRow = (r) => h.lrow(esc(r.name), `${esc(r.why)}${r.money ? ' Helios can never send or request money.' : ''} Setup: ${esc(r.effort)}.`,
+    h.button('Set up', { attrs: `data-cn="link" data-id="${r.id}"` }),
+    { lead: logo(r.logo), attrs: `tabindex="0"${h.ai(`${r.name}\nRecommended. ${r.why} Feeds ${r.pillars.map(p => PILLARS[p]).join(' and ')}. ${TIER[r.tier]}. Setup: ${r.effort}.`, 'connector', 'Set up|Why this one?')}` });
 
   /* buttons on every connectors page */
   function mount(el) {
@@ -144,39 +126,28 @@
     render() {
       const groups = TIERS.map(([k, label, desc]) => {
         const list = LINKED.filter(c => c.tier === k);
-        return `<div class="cn-group"><div class="cn-ghead"><h4>${label}</h4><span class="ro">${list.length} accounts</span><p>${desc}</p></div>${rows(list, 'feeds')}</div>`;
-      }).join('') + `<div class="cn-group"><div class="cn-ghead"><h4>Not linked yet</h4></div>${pending('feeds')}</div>`;
+        return h.group(label, rows(list, 'feeds'), { sub: desc });
+      }).join('') + h.group('Not linked yet', pending());
       return h.pageHead('Linked accounts', `${LINKED.length} linked, ${needs().length} needs attention. Every account is read-only unless you approve more.`,
         h.button('Add account', { icon: 'plus', attrs: 'data-cn="add"' })) +
-        h.panel('Accounts', `${LINKED.length} linked`, colHead('feeds') + groups, { status: 'none', cls: 'cn-list' });
+        `<div class="u-col">${groups}</div>`;
     },
     mount
   };
 
   /* ---------- Connection health ---------- */
-  /* the error strip's seven days: the last week in live mode, the sample week in the prototype */
-  const DAYS = H.live ? Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); })
-    : ['Oct 17', 'Oct 18', 'Oct 19', 'Oct 20', 'Oct 21', 'Oct 22', 'Oct 23'];
-  /* live records name pillars as the brain does ("Financial"); the prototype's are ids ("financial") */
-  const feeds = (c, p) => c.pillars.some(x => String(x).toLowerCase() === p);
-  const days = (c) => {
-    const n = errs(c), say = c.err.map((x, i) => x ? `${x} on ${DAYS[i]}` : '').filter(Boolean).join(', ');
-    return `<span class="cn-days" role="img" aria-label="${n ? say : 'No errors'}">${c.err.map(x => `<i class="${x ? 'e' : ''}"></i>`).join('')}</span><span class="cn-ecount${n ? ' bad' : ''}">${n}</span>`;
-  };
+  /* problems first: a sign-in need or any error this week. Everything else folds into one row that opens to the list */
+  const errText = (c) => { const n = errs(c); return n ? `${n} error${n > 1 ? 's' : ''} in the last 7 days.` : ''; };
   const health = {
     render() {
-      const total = LINKED.reduce((a, c) => a + errs(c), 0);
-      const tbody = LINKED.map(c => `<tr tabindex="0"${rowAi(c)}><td><span class="cn-hname">${logo(c.logo)}${esc(c.name)}</span></td>` +
-        `<td class="num">${esc(c.last)}</td><td>${esc(c.next)}</td><td class="cn-dcell">${days(c)}</td>` +
-        `<td class="${c.need ? 'cn-exp' : ''}">${esc(c.expiry)}</td><td class="cn-st">${status(c)}</td></tr>`).join('');
-      /* "Garmin 7, Strava 1, YouTube 1": first word of each name with errors, most first */
-      const errList = LINKED.filter(errs).sort((a, b) => errs(b) - errs(a)).map(c => `${esc(c.name.split(' ')[0])} ${errs(c)}`).join(', ');
-      const stats = `<div class="cn-stats">${h.stat(LINKED.length - needs().length, 'Healthy')}${h.stat(needs().length, 'Needs you', esc(andList(needs().map(c => c.name))), needs().length ? 'need' : '')}` +
-        `${h.stat(total, 'Errors in 7 days', errList || 'None')}${nextExpiry ? h.stat(nextExpiry.label, 'Next token expiry', esc(nextExpiry.c.name)) : h.stat('None', 'Next token expiry')}</div>`;
+      const bad = LINKED.filter(c => c.need || errs(c)), fine = LINKED.filter(c => !c.need && !errs(c));
+      const problems = bad.map(c => row(c, `${c.need ? `<span class="cn-stop">${esc(c.need)}.</span> ` : ''}${esc(errText(c))}`.trim())).join('');
+      const others = fine.length ? `<details class="cn-others"${bad.length ? '' : ' open'}><summary class="lrow"><span class="lrow-main"><span class="lrow-title">${bad.length ? 'All others healthy' : 'All connections healthy'}</span>` +
+        `<span class="lrow-desc">${fine.length} ${fine.length === 1 ? 'connection' : 'connections'}, nothing to do</span></span><span class="lrow-trail">${ic('chevron-right', 's16 chev')}</span></summary>` +
+        `<div class="cn-others-body">${fine.map(c => row(c, '', 'feeds')).join('')}</div></details>` : '';
       const btn = S.testing ? h.button(`Testing ${LINKED.length} connections…`, { icon: 'refresh', attrs: 'disabled' }) : h.button('Test all connections', { icon: 'refresh', attrs: 'data-cn="test"' });
       return h.pageHead('Connection health', `${LINKED.length - needs().length} healthy${needs().length ? ', ' + needSay() : ''}. ${S.tested ? 'Tested all just now.' : H.live ? '' : 'Last full test Oct 22, 9:00 PM.'}`, btn) +
-        h.panel('Last 7 days', '', stats, { status: 'you', cls: 'cn-summary' }) +
-        h.panel('Every connection', `${LINKED.length} linked`, `<div class="cn-scroll"><table class="table cn-table"><thead><tr><th>Connector</th><th class="r">Last sync</th><th>Next sync</th><th>Errors, ${DAYS[0]} to ${DAYS[6]}</th><th>Token</th><th>Status</th></tr></thead><tbody>${tbody}</tbody></table></div>`, { status: 'none' });
+        `<div class="u-col">${bad.length ? h.group('Needs attention', problems) : ''}${others ? h.group('', others) : ''}</div>`;
     },
     mount
   };
@@ -184,7 +155,8 @@
   /* ---------- Recommended ---------- */
   const recommended = {
     render() {
-      return h.pageHead('Recommended', `${RECS.length} accounts worth linking next. Each starts read-only, and you choose where its data may go.`) + recDeck(RECS);
+      return h.pageHead('Recommended', `${RECS.length} accounts worth linking next. Each starts read-only, and you choose where its data may go.`) +
+        `<div class="u-col">${h.group('', RECS.map(recRow).join(''))}</div>`;
     },
     mount
   };
@@ -196,11 +168,15 @@
       const P = PILLARS[p], list = LINKED.filter(c => feeds(c, p)), recs = RECS.filter(r => r.pillars.includes(p));
       const pend = PENDING.pillars.includes(p);
       return h.pageHead(`${P} connectors`, `${list.length} linked accounts feed ${P}${recs.length ? `, and ${recs.length} more ${recs.length === 1 ? 'is' : 'are'} worth adding` : ''}.`) +
-        h.panel('Linked', `${list.length} accounts`, colHead('data') + rows(list, 'data') + (pend ? pending('data') : ''), { status: list.some(c => c.need) ? 'you' : 'none', cls: 'cn-list' }) +
-        `<h2 class="cn-h2">Worth adding</h2>` + (recs.length ? recDeck(recs) : h.empty(`Nothing to add for ${P} right now.`, h.button('See all recommendations', { attrs: 'data-nav="recommended"' })));
+        `<div class="u-col">` +
+        h.group('Linked', rows(list, 'data') + (pend ? pending() : '')) +
+        h.group('Worth adding', recs.length ? recs.map(recRow).join('') : h.empty(`Nothing to add for ${P} right now.`, h.button('See all recommendations', { attrs: 'data-nav="recommended"' }))) +
+        `</div>`;
     },
     mount(el) { mount(el); el.addEventListener('click', (e) => { if (e.target.closest('[data-nav]')) H.navigate('connectors', 'recommended'); }); }
   });
+  /* live records name pillars as the brain does ("Financial"); the prototype's are ids ("financial") */
+  const feeds = (c, p) => c.pillars.some(x => String(x).toLowerCase() === p);
 
   linked.live = health.live = recommended.live = true;   /* the brain's real connector records when live; recommendations are suggestions, not data */
   H.addViews('connectors', Object.assign({ linked, health, recommended },

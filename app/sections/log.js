@@ -1,5 +1,5 @@
-/* Command center > Activity log: the system-wide history of what Helios and its agents did.
-   Answers "what happened overnight?" (the Overnight tape) and "why did this agent do that?" (expandable steps).
+/* Command center > Activity log: the system-wide history of what Helios and its agents did, one day group at a time.
+   Answers "what happened overnight?" (the readout) and "why did this agent do that?" (expandable steps).
    Agent city's Live activity is the live per-building feed; this page links to it rather than repeating it.
    Reads Helios.state.agents.paused and Helios.state.command.mcpApproved, so pauses and the Calendar MCP
    approval made on other pages show up here with the time they happened. */
@@ -8,9 +8,9 @@
   const H = window.Helios;
   if (!H || !H.addViews) return;
   const h = H.h, esc = h.esc, ic = H.icon;
-  const L = H.state.log || (H.state.log = { agent: 'all', tool: 'all', out: 'all', q: '', open: {}, events: [], seen: null });
+  const L = H.state.log || (H.state.log = { out: 'all', q: '', open: {}, events: [], seen: null });
   const T0 = Date.now(), NOW0 = 592; /* sample clock: 9:52 AM, running on in real time like Agent city */
-  const nowMin = () => NOW0 + Math.floor((Date.now() - T0) / 60000);
+  const nowMin = () => H.live ? (d => d.getHours() * 60 + d.getMinutes())(new Date()) : NOW0 + Math.floor((Date.now() - T0) / 60000);
   const fm = (m) => { const d = ((m % 1440) + 1440) % 1440, hh = Math.floor(d / 60); return `${hh % 12 || 12}:${String(d % 60).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'}`; };
   const pm = (t) => { const [, a, b, p] = t.match(/(\d+):(\d+) (AM|PM)/); return (+a % 12 + (p === 'PM' ? 12 : 0)) * 60 + +b; };
 
@@ -61,62 +61,41 @@
   }
 
   const ON = -60, OFF = 420; /* overnight: 11 PM to 7 AM */
-  const match = (e) => (L.agent === 'all' || e.id === L.agent) && (L.tool === 'all' || e.tool === L.tool) && (L.out === 'all' || e.out === L.out) &&
+  const match = (e) => (L.out === 'all' || e.out === L.out) &&
     (!L.q.trim() || [ag(e.id)[0], toolName(e.tool), e.via, e.x, OUT[e.out][0]].concat(e.touched, e.steps.map(s => s.join(' '))).join(' ').toLowerCase().includes(L.q.trim().toLowerCase()));
   const aiOf = (e) => h.ai(`${ag(e.id)[0]}, ${e.d ? dayOf(e.d).split(',')[0] + ' ' : ''}${esc(e.t)}\n${esc(e.x)}. ${OUT[e.out][0]}, in ${e.via || toolName(e.tool)}. Touched: ${e.touched.join(', ') || 'nothing'}.`, 'agent',
     e.out === 'fail' || e.out === 'cancel' ? 'Why did this happen?|Retry it' : 'Why did it do this?');
 
-  /* the overnight tape: 8 hours of ticks, one mark per run */
-  function overnight(all) {
-    const night = all.filter(e => e.at >= ON && e.at < OFF);
-    const n = (k) => night.filter(e => e.out === k).length;
-    const X = (m) => ((m - ON) / (OFF - ON) * 100).toFixed(2);
-    let ticks = '';
-    for (let m = ON; m <= OFF; m += 30) ticks += `<i class="lg-tk${m % 60 ? '' : ' maj'}" style="left:${X(m)}%"></i>` + (m % 60 ? '' : `<span class="lg-tl num" style="left:${X(m)}%">${fm(m).replace(':00', '')}</span>`);
-    const marks = night.map(e => `<button type="button" class="lg-mk ${esc(e.out)}" style="left:${X(e.at)}%" data-jump="${esc(e.key)}" data-tip="${esc(e.t + ', ' + ag(e.id)[0] + ': ' + OUT[e.out][0].toLowerCase())}" aria-label="${esc(`${esc(e.t)}, ${ag(e.id)[0]}, ${esc(e.x)}, ${OUT[e.out][0]}`)}"></button>`).join('');
-    const read = [['done', 'Done'], ['fail', 'Failed'], ['cancel', 'Cancelled'], ['need', 'Waiting on you']]
-      .map(([k, l]) => `<div class="lg-ro${n(k) ? ' on ' + k : ''}"><b class="num">${n(k)}</b><span>${l}</span></div>`).join('');
-    return h.panel('Overnight', '11 PM to 7 AM', `<div class="lg-night"><div class="lg-ros"><div class="lg-ro tot"><b class="num">${night.length}</b><span>Runs</span></div>${read}</div>` +
-      `<div class="lg-tape" role="group" aria-label="Runs overnight, by time">${ticks}<i class="lg-base"></i>${marks}</div></div>`,
-      { status: n('fail') ? 'warn' : 'ok', foot: `Agent city shows what each building is doing right now. <a href="#/agents/activity">Open live activity</a>` });
-  }
-
+  /* one run: what happened is the title, who and where is the description, the time is the trail; steps open under it */
   function row(e) {
-    const open = !!L.open[e.key], [ol, tone] = OUT[e.out];
+    const open = !!L.open[e.key], label = OUT[e.out][0].toLowerCase();
+    const state = e.out === 'done' ? '' : e.out === 'fail' ? ', <span class="lg-fail">failed</span>' : `, ${label}`;
+    const who = `${esc(ag(e.id)[0])}, <span class="lg-tool">${esc(e.via || toolName(e.tool))}</span>`;
     const steps = e.steps.map(([v, x]) => `<li><span class="lg-v">${esc(v)}</span><span>${esc(x)}</span></li>`).join('');
     const touched = e.touched.length ? `<div class="lg-touch"><span class="lg-v">Touched</span><span>${e.touched.map(t => `<code>${esc(t)}</code>`).join(' ')}</span></div>` : '';
+    const id = `lg-d-${esc(e.key)}`;
     return `<li class="lg-row ${esc(e.out)}${open ? ' open' : ''}" data-key="${esc(e.key)}"${aiOf(e)}>` +
-      `<button type="button" class="lg-head" aria-expanded="${open}" aria-controls="lg-d-${esc(e.key)}">` +
-        `<time class="num">${esc(e.t)}</time><i class="lg-dot" aria-hidden="true"></i>` +
-        `<span class="lg-main"><span class="lg-x"><b>${esc(ag(e.id)[0])}</b> ${esc(e.x)}</span><span class="lg-tool">${esc(e.via || toolName(e.tool))}</span></span>` +
-        `${h.pill(ol, tone)}${ic('chevron-down', 's16 lg-chev')}</button>` +
-      `<div class="lg-detail" id="lg-d-${esc(e.key)}"${open ? '' : ' hidden'}><ol class="lg-steps">${steps}</ol>${touched}` +
-        `<div class="lg-acts"><a class="btn sm" href="${esc(e.go[1])}">${ic('external', 's14')}${esc(e.go[0])}</a>` +
-        `${h.button('Ask Helios why', { variant: 'arc', size: 'sm', icon: 'reticle', attrs: 'data-lg="why"' })}</div></div></li>`;
+      h.lrow(esc(e.x), who + state, `<time class="num">${esc(e.t)}</time>`, { button: true, cls: 'lg-head', attrs: `aria-expanded="${open}" aria-controls="${id}"` }) +
+      `<div class="lg-detail" id="${id}"${open ? '' : ' hidden'}><ol class="lg-steps">${steps}</ol>${touched}` +
+      `<div class="lg-acts"><a class="btn sm" href="${esc(e.go[1])}">${ic('external', 's14')}${esc(e.go[0])}</a>` +
+      `${h.button('Ask Helios why', { variant: 'arc', size: 'sm', icon: 'reticle', attrs: 'data-lg="why"' })}</div></div></li>`;
   }
 
+  /* one group per day, newest first; a run lands under the day it ran */
   function timeline(all) {
+    if (!all.length) return h.group('', h.empty('Nothing has run yet. Every job and agent run lands here with its steps. Start one from Jobs.', '<a class="btn sm" href="#/command/jobs">Open jobs</a>'));
     const list = all.filter(match);
-    if (!all.length) return h.empty('Nothing has run yet. Every job and agent run lands here with its steps. Start one from Jobs.', '<a class="btn sm" href="#/command/jobs">Open jobs</a>');
-    if (!list.length) return h.empty(`Nothing in the log matches${L.q.trim() ? ` “${esc(L.q.trim())}”` : ''} with these filters. Clear them to see all ${all.length} entries.`, h.button('Clear filters', { size: 'sm', attrs: 'data-lg="clear"' }));
-    let html = '', day = null, hr = null;
-    list.forEach(e => {
-      if (e.d !== day) { if (day !== null) html += '</ol>'; day = e.d; hr = null; html += `<div class="day">${dayOf(e.d)}</div><ol class="lg-list">`; }
-      const hh = Math.floor(e.at / 60);
-      if (hh !== hr) { hr = hh; html += `<li class="lg-hr" aria-hidden="true"><span class="num">${fm(hh * 60).replace(':00', '')}</span></li>`; }
-      html += row(e);
-    });
-    return html + '</ol>';
+    if (!list.length) return h.group('', h.empty(`Nothing in the log matches${L.q.trim() ? ` “${esc(L.q.trim())}”` : ''} with these filters. Clear them to see all ${all.length} entries.`, h.button('Clear filters', { size: 'sm', attrs: 'data-lg="clear"' })));
+    const days = [];
+    list.forEach(e => { const last = days[days.length - 1]; if (last && last.d === e.d) last.rows.push(row(e)); else days.push({ d: e.d, rows: [row(e)] }); });
+    return days.map(g => h.group(dayOf(g.d), `<ol class="lg-list">${g.rows.join('')}</ol>`)).join('');
   }
 
-  function filters(all) {
+  /* the search and the outcome select sit in the page head: they are the only filters */
+  function filters() {
     const opt = (pairs, v) => pairs.map(([k, l]) => `<option value="${k}"${v === k ? ' selected' : ''}>${esc(l)}</option>`).join('');
-    const agents = Object.keys(AG).filter(id => all.some(e => e.id === id)).map(id => [id, AG[id][0]]);
-    return `<div class="lg-filters">` +
-      `<label class="lg-q">${ic('search', 's16')}<span class="sr-only">Search the log</span><input class="input" type="search" data-lgf="q" autocomplete="off" placeholder="Search runs, files, accounts" value="${esc(L.q)}"></label>` +
-      `<label class="lg-sel"><span class="sr-only">Agent</span><select class="input" data-lgf="agent">${opt([['all', 'All agents']].concat(agents), L.agent)}</select></label>` +
-      `<label class="lg-sel"><span class="sr-only">Tool</span><select class="input" data-lgf="tool">${opt([['all', 'All tools']].concat(H.live ? [...new Set(all.map(e => e.tool))].map(t => [t, toolName(t)]) : Object.entries(TOOLS)), L.tool)}</select></label>` +
-      `<label class="lg-sel"><span class="sr-only">Outcome</span><select class="input" data-lgf="out">${opt([['all', 'All outcomes']].concat(Object.entries(OUT).map(([k, v]) => [k, v[0]])), L.out)}</select></label></div>`;
+    return `<label class="lg-q">${ic('search', 's16')}<span class="sr-only">Search the log</span><input class="input" type="search" data-lgf="q" autocomplete="off" placeholder="Search runs, files, accounts" value="${esc(L.q)}"></label>` +
+      `<label class="lg-sel"><span class="sr-only">Outcome</span><select class="input" data-lgf="out">${opt([['all', 'All runs']].concat(Object.entries(OUT).map(([k, v]) => [k, v[0]])), L.out)}</select></label>`;
   }
 
   H.addViews('command', {
@@ -128,13 +107,12 @@
         const c = night.find(e => e.out === 'cancel'), failed = night.filter(e => e.out === 'fail').length;
         const sub = `While you slept, agents ran ${night.length} times and ${failed ? failed + ' failed' : 'nothing failed'}.` +
           (c ? ` ${ag(c.id)[0]} ${c.x.charAt(0).toLowerCase() + c.x.slice(1)}.` : '') + ` ${wait ? (wait === 1 ? 'One thing waits' : wait + ' things wait') : 'Nothing waits'} on you.`;
-        return h.pageHead('Activity log', sub, `<a class="btn btn-ghost" href="#/agents/activity">${ic('activity', 's16')}Live activity</a>`) +
-          overnight(all) +
-          h.panel('Timeline', `<span data-lg="count">${all.filter(match).length} of ${all.length}</span>`, filters(all) + `<div class="lg-tl-body" aria-live="polite">${timeline(all)}</div>`, { status: 'none', cls: 'lg-panel' });
+        return h.pageHead('Activity log', sub, filters() +`<a class="btn btn-ghost" href="#/agents/activity">${ic('activity', 's16')}Live activity</a>`) +
+          `<div class="u-col"><div class="lg-tl-body" aria-live="polite">${timeline(all)}</div></div>`;
       },
       mount(el) {
         const body = el.querySelector('.lg-tl-body');
-        const refresh = () => { const all = entries(); body.innerHTML = timeline(all); el.querySelector('[data-lg="count"]').textContent = `${all.filter(match).length} of ${all.length}`; };
+        const refresh = () => { body.innerHTML = timeline(entries()); };
         const toggle = (li, open) => {
           L.open[li.dataset.key] = open;
           li.classList.toggle('open', open);
@@ -143,17 +121,11 @@
         };
         el.addEventListener('input', (e) => { const f = e.target.dataset.lgf; if (f) { L[f] = e.target.value; refresh(); } });
         el.addEventListener('click', (e) => {
-          const t = e.target.closest('.lg-head,[data-lg],[data-jump]');
+          const t = e.target.closest('.lg-head,[data-lg]');
           if (!t) return;
           if (t.classList.contains('lg-head')) toggle(t.closest('.lg-row'), t.getAttribute('aria-expanded') !== 'true');
-          else if (t.dataset.jump) {
-            Object.assign(L, { agent: 'all', tool: 'all', out: 'all', q: '' });
-            el.querySelectorAll('[data-lgf]').forEach(f => { f.value = L[f.dataset.lgf]; });
-            refresh();
-            const li = body.querySelector(`.lg-row[data-key="${CSS.escape(t.dataset.jump)}"]`);
-            if (li) { if (!L.open[li.dataset.key]) toggle(li, true); li.scrollIntoView({ block: 'center', behavior: H.motion && H.motion.reduced() ? 'auto' : 'smooth' }); li.querySelector('.lg-head').focus({ preventScroll: true }); }
-          } else if (t.dataset.lg === 'clear') {
-            Object.assign(L, { agent: 'all', tool: 'all', out: 'all', q: '' });
+          else if (t.dataset.lg === 'clear') {
+            Object.assign(L, { out: 'all', q: '' });
             el.querySelectorAll('[data-lgf]').forEach(f => { f.value = L[f.dataset.lgf]; });
             refresh();
           } else if (t.dataset.lg === 'why') {

@@ -61,12 +61,12 @@
   }
   function syncMode() {
     const interactive=!!focused()?.isInteractive();
-    mode.setAttribute('aria-pressed',String(interactive));
-    mode.textContent=interactive?'Line view':'Interactive view';
+    mode.textContent=interactive?'Transcript view':'Terminal view';
   }
   function render(state) {
     if(!state)return;
     const switched=state.tab!==current?.tab;
+    const becameReady=state.status==='Shell running' && (switched || state.handle!==current?.handle || current.status!=='Shell running');
     const direction=state.split?.direction;
     const layoutChanged=direction!==current?.split?.direction;
     const layoutActionFocused=[splitRight,splitDown,unsplit].includes(document.activeElement);
@@ -105,6 +105,7 @@
     interrupt.disabled=stop.disabled=!running;
     syncMode();
     updateSelection();
+    if (becameReady && !get('actions').open && (document.activeElement===document.body || switched || document.activeElement===start)) focused()?.focusInput();
     if(layoutChanged&&layoutActionFocused){
       if(running)focused()?.focusInput();
       else if(!start.disabled)start.focus();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createChatService } from '../src/chat.ts';
+import { createChatService, validateChatRequest } from '../src/chat.ts';
 import { Vault } from '../src/vault.ts';
 import { Index } from '../src/index-db.ts';
 import { Caps } from '../src/caps.ts';
@@ -274,4 +274,45 @@ test('Free with no keys surfaces FREE_NONE', async t => {
   const { FREE_NONE } = await import('../src/free.ts');
   const f = await fixture(t, { free: { async *stream() { throw new Error(FREE_NONE); } } });
   const events = await collect(f.chat, { ...request(), choice: 'Free' }); assert.equal(events.at(-1)!.data.message, FREE_NONE);
+});
+const LV = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+const fakeCaps = { claude: async (m: string) => m === 'opus' ? { levels: [...LV], fast: 'x', ultra: false } : m === 'haiku-old' ? { levels: [], fast: null, ultra: false } : { levels: [...LV], fast: null, ultra: false }, codex: async () => ({ levels: ['low', 'medium', 'high'] as any, fast: 'f', ultra: true }) };
+const withModels = (claude: string) => ({ url: () => 'http://127.0.0.1:1', choices: async () => ({ claude, codex: '', general: 'g', coder: 'c' }) });
+test('Codex gets the clamped level, Ultra and Fast', async t => {
+  const calls: any[] = [], f = await fixture(t, { capabilities: fakeCaps, codex: async function*(o: any) { calls.push(o); yield { kind: 'done' } as const; } });
+  await collect(f.chat, { ...request(), choice: 'Codex', effort: 'Max', ultra: true, fast: true });
+  assert.equal(calls[0].effort, 'high'); assert.equal(calls[0].ultra, true); assert.equal(calls[0].fast, true);
+});
+test('Claude without Fast drops it; Ultra never reaches Claude', async t => {
+  for (const [model, fast] of [['sonnet', undefined], ['opus', true]] as const) {
+    const f = await fixture(t, { capabilities: fakeCaps, models: withModels(model) });
+    await collect(f.chat, { ...request(), choice: 'Claude', fast: true, ultra: true });
+    const o = f.calls.find(x => x.prompt); assert.equal(o.fast, fast); assert.equal('ultra' in o, false);
+  }
+});
+test('Claude with no levels gets no effort', async t => {
+  const f = await fixture(t, { capabilities: fakeCaps, models: withModels('haiku-old') });
+  await collect(f.chat, { ...request(), choice: 'Claude' }); assert.equal('effort' in f.calls.find(x => x.prompt), false);
+});
+test('Free gets reasoning_effort clamped to high', async t => {
+  const seen: any[] = [], f = await fixture(t, { free: freeFake(), local: freeLocal(seen) });
+  await collect(f.chat, { ...request(), choice: 'Free', effort: 'Max' }); assert.equal(seen[0].opts.extra.reasoning_effort, 'high');
+});
+test('Local gets Thinking', async t => {
+  for (const [thinking, want] of [[false, false], [undefined, true]] as const) {
+    const seen: any[] = [], f = await fixture(t, { local: async function*(_u: string, _m: any, _s: any, opts: any) { seen.push(opts); yield { kind: 'done' } as const; } });
+    await collect(f.chat, { ...request(), choice: 'Local general', thinking });
+    assert.deepEqual(seen[0].extra.chat_template_kwargs, { enable_thinking: want });
+  }
+});
+test('Auto ignores Fast, Ultra and Thinking', async t => {
+  const f = await fixture(t, { capabilities: fakeCaps, models: withModels('opus') });
+  await collect(f.chat, { ...request(), fast: true, ultra: true });
+  const o = f.calls.find(x => x.prompt); assert.ok(o); assert.equal('fast' in o, false); assert.equal('ultra' in o, false);
+  const seen: any[] = [], g = await fixture(t, { internet: async () => false, local: async function*(_u: string, _m: any, _s: any, opts: any) { seen.push(opts); yield { kind: 'done' } as const; } });
+  await collect(g.chat, { ...request(), thinking: false });
+  assert.deepEqual(seen[0].extra.chat_template_kwargs, { enable_thinking: true });
+});
+test('toggles must be booleans', () => {
+  for (const k of ['fast', 'ultra', 'thinking']) assert.throws(() => validateChatRequest({ ...request(), [k]: 'yes' }), /Invalid chat request/);
 });

@@ -6,7 +6,7 @@
   const EXCHANGES = { NMS: 'Nasdaq', NGM: 'Nasdaq', NCM: 'Nasdaq', NYQ: 'NYSE', PCX: 'NYSE Arca', ASE: 'NYSE American', BTS: 'Cboe', CMX: 'COMEX', NYM: 'NYMEX', CBT: 'CBOT', SNP: 'S&P', CCC: '' };
   const NO_RATINGS = { ETF: "Funds don't get analyst ratings.", MUTUALFUND: "Funds don't get analyst ratings.", FUTURE: "Futures don't get analyst ratings.", INDEX: "Indexes don't get analyst ratings.", CRYPTOCURRENCY: "Crypto doesn't get analyst ratings.", CURRENCY: "Currencies don't get analyst ratings." };
   /* a ramp of neutrals, because colour here would read as advice */
-  const RATINGS = [['strongBuy', 'Strong buy', 'var(--ink)'], ['buy', 'Buy', 'var(--ink-2)'], ['hold', 'Hold', 'var(--tick-hi)'], ['sell', 'Sell', 'var(--tick)'], ['strongSell', 'Strong sell', 'var(--line-2)']];
+  const RATINGS = [['strongBuy', 'Strong buy'], ['buy', 'Buy'], ['hold', 'Hold'], ['sell', 'Sell'], ['strongSell', 'Strong sell']];
   const PERIODS = { '0q': 'This quarter', '+1q': 'Next quarter', '0y': 'This year', '+1y': 'Next year' };
   const MOVES = { up: 'Raised to', down: 'Lowered to', main: 'Kept at', reit: 'Kept at', init: 'Started at' };
 
@@ -103,9 +103,9 @@
       `<div class="q-track"><i class="q-span" style="left:${at(lo)}%;width:${(at(hi) - at(lo)).toFixed(2)}%"></i>${tick('Median', med)}${tick('Mean', mean)}${price == null ? '' : `<i class="q-mark" style="left:${at(price)}%"></i>`}</div></div>${list}`;
   }
   function consensusPanel(p, f) {
-    const c = p.consensus, n = RATINGS.map(([k, label, tone]) => ({ label, tone, count: (c.counts && c.counts[k]) || 0 })), about = n.map(r => `${r.label} ${r.count}`).join(', '), rating = c.rating ? word(c.rating) : 'No rating';
-    const bar = n.some(r => r.count) ? `<div class="q-bar" role="img" aria-label="${about}">${n.filter(r => r.count).map(r => `<i style="flex-grow:${r.count};background:${r.tone}"></i>`).join('')}</div><ul class="q-counts">${n.map(r => `<li><i style="background:${r.tone}"></i>${r.label} <b>${r.count}</b></li>`).join('')}</ul>` : '';
-    const body = `<div class="q-rating"><b>${esc(rating)}</b>${c.ratingMean == null ? '' : `<span>Average <em>${number(c.ratingMean, 1)}</em>, where 1 is strong buy and 5 is strong sell</span>`}</div>${bar}${targets(c, f)}${c.upsidePct == null ? '' : `<div class="q-up"><span>Upside to the mean target</span>${h.delta(c.upsidePct)}</div>`}`;
+    const c = p.consensus, n = RATINGS.map(([k, label]) => ({ label, count: (c.counts && c.counts[k]) || 0 })), about = n.map(r => `${r.label} ${r.count}`).join(', '), rating = c.rating ? word(c.rating) : 'No rating';
+    const counts = `<ul class="q-counts">${n.map(r => `<li>${r.label} <b>${r.count}</b></li>`).join('')}</ul>`;
+    const body = `<div class="q-rating"><b>${esc(rating)}</b>${c.ratingMean == null ? '' : `<span>Average <em>${number(c.ratingMean, 1)}</em>, where 1 is strong buy and 5 is strong sell</span>`}</div>${counts}${targets(c, f)}${c.upsidePct == null ? '' : `<div class="q-up"><span>Upside to the mean target</span>${h.delta(c.upsidePct)}</div>`}`;
     return h.panel('Analyst consensus', c.analysts == null ? '' : `${number(c.analysts, 0)} analysts`, body, { status: 'none', cls: 'mkt-calm', foot: esc(CAPTION), kind: 'metric', ai: `${p.symbol}, analyst consensus\n${mk.safeRating(c.rating)}, ${about}. Mean target ${f.price(c.targetMean)}. Opinions collected by Yahoo.` });
   }
   const noRatings = p => h.panel('Analyst consensus', '', `<p class="q-note">${esc(NO_RATINGS[p.type] || 'No analysts cover this stock right now.')}</p>`, { status: 'none' });

@@ -2,11 +2,10 @@ import { realpath } from 'node:fs/promises';
 import { brain, BrainUnavailable } from './brain.ts';
 import { sessions } from './session.ts';
 import { runPrint, readStdin } from './print.ts';
-import { choiceFor } from './commands.ts';
+import { choiceFor, value, runTask, inlineTask } from './commands.ts';
 import { startBackground, listJobs, followJob } from './jobs.ts';
 import { MODES } from './tui/theme.ts';
 
-const value = (args: string[], flag: string) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
 function choice(raw: string | undefined, fallback: string): string {
   if (raw === undefined) return fallback;
   const found = choiceFor(raw); if (!found) throw new Error(`--model must be one of: claude, codex, local, coder, general, free, auto`); return found;
@@ -51,7 +50,7 @@ async function main(args: string[]): Promise<void> {
   }
   // helios run --team <name> "<task>": one-shot like -p, with a team leading on its orchestrator model.
   if (args[0] === 'run') {
-    const team = value(args, '--team'), task = args.filter((a, i) => i > 0 && !a.startsWith('--') && !['--team', '--model', '--mode', '--output'].includes(args[i - 1])).join(' ');
+    const team = value(args, '--team'), task = runTask(args);
     if (!team || !task.trim()) throw new Error('Usage: helios run [--bg] --team <name> "<task>" [--mode <mode>] [--model <name>] [--output text|json|stream-json]');
     // --bg: a background team run as an agent user in its own workspace (Task 12); this folder is never touched.
     if (args.includes('--bg')) { console.log(await startBackground(brain, { team, task, cwd: await realpath(process.cwd()) })); return; }
@@ -77,7 +76,7 @@ async function main(args: string[]): Promise<void> {
   if (args.includes('-p')) {
     const output = value(args, '--output') ?? 'text';
     if (!['text', 'json', 'stream-json'].includes(output)) throw new Error('--output must be text, json or stream-json');
-    const piped = await readStdin(process.stdin), task = [value(args, '-p') ?? '', piped].filter(s => s.trim()).join('\n\n');
+    const piped = await readStdin(process.stdin), task = [inlineTask(args), piped].filter(s => s.trim()).join('\n\n');
     if (!task.trim()) throw new Error('Usage: helios -p "<task>"');
     const controller = new AbortController(); process.once('SIGINT', () => controller.abort());
     process.exitCode = await runPrint(sessions(), { task, cwd, mode, backend, output: output as any }, { out: s => process.stdout.write(s), err: s => process.stderr.write(s) }, controller.signal);
@@ -86,7 +85,7 @@ async function main(args: string[]): Promise<void> {
   const known = new Set(['-c', '--resume', 'attach', '--plain', '--theme', '--model', '--mode']);
   if (args.some((a, i) => a.startsWith('-') && !known.has(a) || (!a.startsWith('-') && !known.has(args[i - 1]) && a !== 'attach')))
     throw new Error('Usage: helios [-c | --resume <id> | attach <id>] [--model <name>] [--mode <mode>] [--plain] [--theme apollo]\n       helios -p "<task>" [--mode plan|acceptEdits] [--model <name>] [--output text|json|stream-json]\n       helios status | helios ask "<question>"');
-  if (['--resume', 'attach'].some(f => { const v = value(args, f); return args.includes(f) && (!v || v.startsWith('-')); })) throw new Error('Usage: helios [--resume <id> | attach <id>]');
+  if (['--resume', 'attach'].some(f => { const i = args.indexOf(f); return i >= 0 && (args[i + 1] ?? '-').startsWith('-'); })) throw new Error('Usage: helios [--resume <id> | attach <id>]');
   const { interactive } = await import('./interactive.ts');
   await interactive({ args, cwd, mode, backend, resume: value(args, '--resume') ?? value(args, 'attach'), continue: args.includes('-c') });
 }

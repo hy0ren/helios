@@ -100,6 +100,20 @@ test('events during the startup rebuild are held and replayed after it, so the r
   } finally { w.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('a folder note that stops producing a record drops its old record', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'watch-stale-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const v = new Vault(join(dir, 'Helios')); await v.ensureLayout();
+  const ix = new Index(join(dir, 'i.db'));
+  const w = watchVault(v, ix, 20);
+  t.after(() => w.close());
+  const file = await v.resolve('People/ana.md');
+  await writeFile(file, note('ana', 'Ana'));
+  await until(() => (ix.list('people') as any[]).length === 1);
+  await writeFile(file, note('ana', 'Ana').replace('type: person', 'type: note'));
+  await until(() => (ix.list('people') as any[]).length === 0);
+});
+
 test('closing the watcher discards events already waiting for the startup rebuild', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'watch-close-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

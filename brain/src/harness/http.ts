@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Harness } from './session.ts';
-import { pullRevision } from './pull-review.ts';
+import { githubPullTarget, pullRevision, validInboxInvolvement, validInboxOrder, type GithubInboxQuery } from './pull-review.ts';
 import { GONE } from './tools/task.ts';
 const json=(res:ServerResponse,status:number,value:unknown)=>res.writeHead(status,{'content-type':'application/json'}).end(JSON.stringify(value));
 async function body(req:IncomingMessage) {
@@ -10,6 +10,13 @@ async function body(req:IncomingMessage) {
 }
 export async function harnessHttp(harness:Harness|undefined,path:string,req:IncomingMessage,res:ServerResponse) {
   if(!harness)return json(res,503,{error:'Harness unavailable'});
+  if(path==='/api/harness/projects/github'){
+    res.setHeader('cache-control','no-store');
+    try{
+      if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+      return json(res,200,await harness.githubInboxProjects());
+    }catch(error){return json(res,400,{error:(error as Error).message});}
+  }
   if(path==='/api/harness/projects/organization'){
     res.setHeader('cache-control','no-store');
     try {
@@ -94,6 +101,41 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
           ||!page||!/^([1-9][0-9]{0,2})$/.test(page)||Number(page)>150)throw Error('Invalid pull request review page');
         return json(res,200,await harness.pullReview(id,link,{section,page:Number(page),revision}));
       }
+      if(action==='pull'&&(pid==='inbox'||pid==='issue')){
+        res.setHeader('cache-control','no-store');
+        const params=new URL(req.url!,'http://x').searchParams, repository=params.get('repository');
+        if(!repository||repository.length>140||githubPullTarget('https://github.com/'+repository+'/pull/1')?.repository!==repository){
+          throw Error('Invalid GitHub repository');
+        }
+        if(pid==='issue'){
+          const number=params.get('number'), page=params.get('page');
+          if(params.size!==(page===null?2:3)||!number||!/^[1-9][0-9]{0,9}$/.test(number)
+            ||page!==null&&!/^[1-9][0-9]?$/.test(page))throw Error('Invalid GitHub issue');
+          return json(res,200,await harness.githubInboxIssue(id,repository,Number(number),page===null?undefined:Number(page)));
+        }
+        const kind=params.get('kind'), state=params.get('state'), page=params.get('page'), query=params.get('query');
+        const involvement=params.get('involvement'), order=params.get('order');
+        const keys=['repository','kind','state','page','query','involvement','order'];
+        if([...params.keys()].some(key=>!keys.includes(key)||params.getAll(key).length!==1)
+          ||kind!=='pulls'&&kind!=='issues'||state!=='open'&&state!=='closed'&&state!=='all'
+          ||involvement!==null&&involvement!==''&&!validInboxInvolvement(involvement,kind)
+          ||order!==null&&!validInboxOrder(order)
+          ||!page||!/^[1-9][0-9]?$/.test(page)||query===null||query.length>120)throw Error('Invalid GitHub inbox filters');
+        return json(res,200,await harness.githubInboxPage(id,repository,{kind,state,page:Number(page),query,
+          ...(involvement?{involvement:involvement as NonNullable<GithubInboxQuery['involvement']>}:{}),...(order?{order}:{})}));
+      }
+      if(action==='pull'&&pid==='drafts'){
+        res.setHeader('cache-control','no-store');
+        const query=new URL(req.url!,'http://x').searchParams, link=query.get('link');
+        if(query.size!==1||!link||link.length>2048)throw Error('Invalid pull request draft');
+        return json(res,200,await harness.pullDrafts(id,link));
+      }
+      if(action==='pull'&&pid==='watch'){
+        res.setHeader('cache-control','no-store');
+        const query=new URL(req.url!,'http://x').searchParams, link=query.get('link');
+        if(query.size>1||query.size===1&&(!link||link.length>2048))throw Error('Invalid pull request watch request');
+        return json(res,200,await harness.pullWatch(id,link??undefined));
+      }
       if(action==='git'&&!pid){
         const query=new URL(req.url!,'http://x').searchParams, path=query.get('path'), kind=query.get('kind');
         res.setHeader('cache-control','no-store');
@@ -167,6 +209,50 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       if(pid&&Object.keys(input).length===0)return json(res,200,await harness.removeCheckpoint(id,pid));
       if(!pid&&Object.keys(input).length===1&&typeof input.label==='string')return json(res,201,await harness.saveCheckpoint(id,input.label));
       throw Error('Invalid checkpoint request');
+    }
+    if(action==='pull'&&pid==='issue-session'){
+      const {link}=input;
+      if(Object.keys(input).some(key=>key!=='link'&&key!=='worktree')||typeof link!=='string'||link.length>2048){
+        throw Error('Invalid GitHub issue session request');
+      }
+      res.setHeader('cache-control','no-store');
+      return json(res,201,await harness.createGithubIssueSession(id,input));
+    }
+    if(action==='pull'&&pid==='issue-link'){
+      const {link,remove}=input;
+      if(Object.keys(input).length!==2||typeof link!=='string'||link.length>2048||typeof remove!=='boolean'){
+        throw Error('Invalid GitHub issue link request');
+      }
+      res.setHeader('cache-control','no-store');
+      return json(res,200,await harness.setGithubIssueLink(id,link,remove));
+    }
+    if(action==='pull'&&pid==='drafts'){
+      const {link,revision,path,side,line,page,text}=input;
+      if(Object.keys(input).length!==7||typeof link!=='string'||link.length>2048)throw Error('Invalid pull request draft');
+      res.setHeader('cache-control','no-store');
+      return json(res,200,await harness.savePullDraft(id,link,{revision,path,side,line,page,text}));
+    }
+    if(action==='pull'&&pid==='viewed'){
+      if(Object.keys(input).length!==5||!Object.hasOwn(input,'link')||typeof input.link!=='string'||input.link.length>2048
+        ||typeof input.revision!=='string'||!Object.hasOwn(input,'page')||!Object.hasOwn(input,'path')||!Object.hasOwn(input,'viewed')){
+        throw Error('Invalid pull request file');
+      }
+      res.setHeader('cache-control','no-store');
+      return json(res,200,await harness.markPullFile(id,input));
+    }
+    if(action==='pull'&&pid==='watch'){
+      if(Object.keys(input).some(key=>key!=='enabled'&&key!=='link')||typeof input.enabled!=='boolean'
+        ||input.link!==undefined&&(typeof input.link!=='string'||!input.link||input.link.length>2048))throw Error('Invalid pull request watch request');
+      return json(res,200,await harness.setPullWatch(id,input.enabled,input.link));
+    }
+    if(action==='pull'&&pid==='link'){
+      const {link,revision,remove}=input;
+      if(Object.keys(input).length!==2||typeof link!=='string'||link.length>2048
+        ||(remove===true?revision!==undefined:remove!==undefined||typeof revision!=='string'||!pullRevision.test(revision))){
+        throw Error('Invalid pull request link request');
+      }
+      res.setHeader('cache-control','no-store');
+      return json(res,200,await harness.setPullLink(id,remove?{link,remove:true}:{link,revision}));
     }
     if(action==='pull'&&pid==='worktree'){
       if(Object.keys(input).some(key=>!['link','revision','name','branch'].includes(key))

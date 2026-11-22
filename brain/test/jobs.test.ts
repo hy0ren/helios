@@ -68,6 +68,13 @@ test('a job runs as helios-agent with the Helios approval tool, records steps an
   assert.deepEqual(done?.link, ['command', 'jobs']);
 });
 
+test('a final result line with no trailing newline still ends the job as done', async () => {
+  const f = await setup({ scenario: 'unterminated' });
+  const created = await f.runner.createJob({ agent: 'scout', task: 'Price 3 streetwear brands' });
+  await f.until(() => f.job(created.id)?.st === 'done' || f.job(created.id)?.st === 'fail');
+  assert.equal(f.job(created.id)?.st, 'done');
+});
+
 test('cancel kills the child and records cancel', async () => {
   const f = await setup({ scenario: 'hang' });
   const created = await f.runner.createJob({ agent: 'scout', task: 'Hang around' });

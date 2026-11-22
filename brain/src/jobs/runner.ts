@@ -134,30 +134,36 @@ export function createRunner(d: RunnerDeps) {
     child.stderr?.resume(); // never relayed: it can hold workspace paths and prompts
     let ended: { ok: boolean; message?: string } | undefined, buffer = '', chain: Promise<unknown> = Promise.resolve();
     child.stdout?.setEncoding('utf8');
+    const handleLine = (raw: string) => {
+      const line = raw.trim();
+      if (!line || r.phase !== 'running') return;
+      let parsed;
+      try { parsed = parseEvent(t, JSON.parse(line)); } catch { return; }
+      const at = new Date(), stamp = localClock(at);
+      for (const [summary, touched] of parsed.steps) {
+        chain = chain.then(() => {
+          if (r.phase === 'running') return event(r, { steps: [[stamp, summary]], touched });
+        }).catch(() => { console.error('helios: could not record job progress', r.id); });
+      }
+      if (parsed.text) r.final = parsed.text.slice(0, 100_000);
+      if (parsed.end) {
+        ended = parsed.end;
+        if (!parsed.end.ok && parsed.end.cap && t !== 'local-coder' && t !== 'local-general') d.caps.hit(t, parsed.end.cap.resetsAt);
+      }
+    };
     child.stdout?.on('data', (chunk: string) => {
       buffer += chunk;
       let i: number;
       while ((i = buffer.indexOf('\n')) !== -1) {
-        const line = buffer.slice(0, i).trim(); buffer = buffer.slice(i + 1);
-        if (!line || r.phase !== 'running') continue;
-        let parsed;
-        try { parsed = parseEvent(t, JSON.parse(line)); } catch { continue; }
-        const at = new Date(), stamp = localClock(at);
-        for (const [summary, touched] of parsed.steps) {
-          chain = chain.then(() => {
-            if (r.phase === 'running') return event(r, { steps: [[stamp, summary]], touched });
-          }).catch(() => { console.error('helios: could not record job progress', r.id); });
-        }
-        if (parsed.text) r.final = parsed.text.slice(0, 100_000);
-        if (parsed.end) {
-          ended = parsed.end;
-          if (!parsed.end.ok && parsed.end.cap && t !== 'local-coder' && t !== 'local-general') d.caps.hit(t, parsed.end.cap.resetsAt);
-        }
+        const line = buffer.slice(0, i); buffer = buffer.slice(i + 1);
+        handleLine(line);
       }
     });
     const reportEndFailure = () => { console.error('helios: could not record job result', r.id); };
     child.on('error', () => { chain = chain.then(() => finish(r, 'fail', startFailure)).catch(reportEndFailure); });
     child.on('close', code => {
+      if (buffer.trim()) handleLine(buffer); // a final line with no trailing newline
+      buffer = '';
       chain = chain.then(() => {
         if (ended?.ok || (!ended && code === 0 && t !== 'claude' && t !== 'codex')) return finish(r, 'done');
         return finish(r, 'fail', ended?.message ?? 'The agent stopped unexpectedly');

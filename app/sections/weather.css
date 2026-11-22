@@ -10,7 +10,7 @@
 
 /* board */
 .view-weather .wx-rows{margin:0 -8px}
-.view-weather .wx-row{display:grid;grid-template-columns:minmax(120px,1.1fr) 18px 42px 36px minmax(64px,1fr) 36px 248px;gap:10px;align-items:center;width:100%;min-height:50px;padding:6px 8px;background:none;border:0;border-top:1px solid var(--line);border-radius:var(--r-ctl);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.view-weather .wx-row{display:grid;grid-template-columns:minmax(120px,1.1fr) 18px 42px 36px minmax(64px,1fr) 36px;gap:10px;align-items:center;width:100%;min-height:50px;padding:6px 8px;background:none;border:0;border-top:1px solid var(--line);border-radius:var(--r-ctl);color:inherit;font:inherit;text-align:left;cursor:pointer}
 .view-weather .wx-row:first-child{border-top-color:transparent}
 .view-weather .wx-row:hover{background:var(--hover)}
 .view-weather .wx-row[aria-expanded="true"]{background:var(--raised)}
@@ -21,16 +21,10 @@
 .view-weather .wx-meta{display:block;margin-top:2px;font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .view-weather .wx-desc{font-family:var(--ui)}
 .view-weather .wx-now{font-size:var(--t-lg);font-weight:500;color:var(--ink);text-align:right}
-.view-weather .wx-ahead{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding-left:14px;border-left:1px solid var(--line)}
-.view-weather .wx-mini{display:flex;align-items:center;gap:6px}
-.view-weather .wx-mini .wx-g{width:15px;height:15px}
-.view-weather .wx-mini small{display:block;font-size:var(--t-xs);color:var(--ink-3)}
-.view-weather .wx-mini b{display:block;font-size:var(--t-sm);font-weight:500;color:var(--ink-2)}
 
 /* one city's forecast: the lead display, or opened under its board row */
 .view-weather .wx-fore{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 28px}
 .view-weather .wx-fore .wx-sub:first-child{border-top:0;padding-top:12px}
-.view-weather .wx-facts{grid-column:1 / -1}
 .view-weather .wx-open{padding:6px 8px 14px;background:var(--raised);border-radius:0 0 var(--r-ctl) var(--r-ctl)}
 
 /* Selected city skies sit behind the forecast grid in both views. */
@@ -218,15 +212,18 @@
 .view-weather .wx-pop{min-height:13px;font-size:var(--t-xs);color:var(--arc-hi)}
 
 .view-weather .wx-week{padding-bottom:6px}
-.view-weather .wx-day{display:grid;grid-template-columns:82px 18px minmax(0,1fr) 34px 32px minmax(56px,.9fr) 32px;gap:8px;align-items:center;min-height:36px;border-top:1px solid var(--line)}
+.view-weather .wx-day{display:grid;grid-template-columns:82px 18px minmax(0,1fr) 34px 32px 32px;gap:8px;align-items:center;min-height:36px;border-top:1px solid var(--line)}
 .view-weather .wx-day:first-child{border-top:0}
 .view-weather .wx-day>b{font-weight:500;color:var(--ink)}
 .view-weather .wx-day-d{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .view-weather .wx-day .wx-pop{text-align:right}
+.view-weather .wx-day .wx-hi{text-align:right}
 
-.view-weather .wx-facts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px 16px;margin-top:8px;padding-top:12px;border-top:1px solid var(--line)}
-.view-weather .wx-facts span{display:block;font-size:var(--t-xs);color:var(--ink-2)}
-.view-weather .wx-facts b{display:block;margin-top:2px;font-size:var(--t-lg);font-weight:500;color:var(--ink)}
+/* the rest of the forecast as label and value rows, two to a line */
+.view-weather .wx-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 24px;grid-column:1 / -1;margin-top:8px;border-top:1px solid var(--line)}
+.view-weather .wx-facts>div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}
+.view-weather .wx-facts span{font-size:var(--t-sm);color:var(--ink-2)}
+.view-weather .wx-facts b{font-weight:500;color:var(--ink);white-space:nowrap}
 
 /* global view: one flat map. The night side is its memorable element; land, sea and outline stay a step apart in neutrals */
 .view-weather{--wx-night:var(--void);--wx-night-a:.6}
@@ -283,14 +280,14 @@
 /* the four-day strip goes first as the canvas narrows; the opened forecast still has every day */
 @container main (max-width:760px){
   .view-weather .wx-row{grid-template-columns:minmax(0,1fr) 18px 42px 36px minmax(64px,1fr) 36px}
-  .view-weather .wx-ahead{display:none}
   .view-weather .wx-fore{grid-template-columns:minmax(0,1fr)}
-  .view-weather .wx-facts{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .view-weather .wx-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container main (max-width:440px){
-  .view-weather .wx-day{grid-template-columns:70px 18px 32px 30px minmax(40px,1fr) 30px}
+  .view-weather .wx-day{grid-template-columns:70px 18px minmax(0,1fr) 30px 30px}
   .view-weather .wx-day-d{display:none}
   .view-weather .wx-row{grid-template-columns:minmax(0,1fr) 18px 38px 30px minmax(36px,.6fr) 30px;gap:7px}
+  .view-weather .wx-facts{grid-template-columns:minmax(0,1fr)}
 }
 
 /* ---------- Overview: thermometer tape, reading and where it is, then the clock ---------- */

@@ -7,5 +7,7 @@ tool('Edit', { file_path: `${ws}/notes/prices.md`, old_string: 'a', new_string: 
 if (scenario === 'hang') setInterval(() => {}, 1000);
 else {
   tool('Bash', { command: 'npm test' });
-  out({ type: 'result', subtype: 'success', is_error: false, result: 'Priced 3 brands.' });
+  const result = { type: 'result', subtype: 'success', is_error: false, result: 'Priced 3 brands.' };
+  if (scenario === 'unterminated') process.stdout.write(JSON.stringify(result)); // last line, no trailing newline
+  else out(result);
 }

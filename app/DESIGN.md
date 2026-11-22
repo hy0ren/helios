@@ -61,6 +61,7 @@ Names, times and short phrases that must not split get `.nw` (`<span class="nw">
 |---|---|---|---|
 | Sharp | 0 to 2px | `--r-sharp` 2px, `--r-display` 2px | `.mfd` displays and instrument panels, tables, readouts, meters, `.prog` bars, `.strip` segments, gauges, chart wells, `.task-card`, `.pill.tag` |
 | Small | 4 to 6px | `--r-ctl` 5px | Buttons, inputs, chips, `.seg` (6px outer, 4px inner), tabs, menu items, row and tree hovers, rail buttons, tooltips, keycaps and checkboxes (3px) |
+| Group | 8px | `--r-group` 8px | The bordered list surface on utility pages (`h.group`) |
 | Medium | 10 to 12px | `--r-float` 10px | Floating layers: menus, submenus, mini chat, dialogs, toasts, the narrow tree popover, and the composer |
 | Round | full | `50%`, `--r-pill` | Only the orb, avatars, dots and the mic |
 
@@ -112,6 +113,20 @@ Here `root` is the page id before `:` with every run of non-alphanumerics turned
 Start a page with `h.pageHead(title, statusLine, actions)`. Then lay out displays with `.cols`, `.stack` or your own scoped grid. `.page` already pads 18px 20px (14px 16px at 1360 or less).
 
 ## 3. Component reference (shared CSS classes)
+
+### Utility pages: groups and rows (Nov 22)
+
+Settings, Usage, Trash, Activity log, Notifications, Jobs, Studio health, Local models, Offline knowledge, Connectors and Plugins read like Claude Code's own settings: one column, grouped lists, one signal per row. Brief: `docs/superpowers/specs/2026-11-22-utility-pages-cleanup.md`.
+
+```js
+h.pageHead('Settings', 'Changes save as you make them.') + `<div class="u-col">` +
+  h.group('Chat', h.lrow('Default model', 'What new chats use.', select) + h.lrow('Usage', 'Subscription limits and resets', '', { href: '#/command/usage' }),
+    { sub: 'One line on what this group is.', actions: buttons }) + `</div>`
+```
+
+- `.u-col` is the 780px column. `h.group` gives a plain heading and one bordered `--bezel` surface; rows inside are divided by hairlines.
+- `h.lrow(title, desc, trail, { href, button, lead, cls, attrs })`: title, a short description, one trailing control or value. `href` or `button` make the whole row clickable with a chevron.
+- Show status only when it isn't nominal. No category tag chips, no pills on healthy rows, no sparklines or rings on lists. Dashboard pages keep displays (below).
 
 ### Display (the one surface)
 

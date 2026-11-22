@@ -49,7 +49,7 @@ async function* pubmed(file) {
   finally { child.kill(); }
 }
 await mkdir(dirname(out), { recursive: true });
-const temp = `${out}.${randomUUID()}.part`; let db; let count = 0; let titleOnly = 0;
+const temp = `${out}.${randomUUID()}.part`; let db; let count = 0; let titleOnly = 0; let skipped = 0;
 try {
   db = new DatabaseSync(temp);
   db.exec('CREATE VIRTUAL TABLE entries USING fts5(id UNINDEXED, title, body, ref UNINDEXED); BEGIN');
@@ -63,6 +63,7 @@ try {
   for (const file of inputs.arxiv) for await (const line of lines(file)) {
     const row = JSON.parse(line);
     if (typeof row.id !== 'string' || !row.id.trim() || typeof row.title !== 'string' || typeof row.abstract !== 'string') throw new Error('arXiv JSONL schema requires string id, title, abstract');
+    if (!plain(row.title)) { skipped++; continue; }
     add(`arxiv:${row.id}`, row.title, row.abstract, `https://arxiv.org/abs/${encodeURI(row.id)}`);
   }
   for (const path of inputs.pubmed) {
@@ -71,6 +72,7 @@ try {
     if (!files.length) throw new Error(`No PubMed .xml.gz files in ${path}`);
     for (const file of files) for await (const row of pubmed(file)) {
       if (!/^\d+$/.test(row.id)) throw new Error('PubMed article requires numeric PMID');
+      if (!plain(row.title)) { skipped++; continue; }
       add(`pubmed:${row.id}`, row.title, row.abstract, `https://pubmed.ncbi.nlm.nih.gov/${row.id}/`);
     }
   }
@@ -87,5 +89,5 @@ try {
   db.exec("INSERT INTO entries(entries) VALUES('integrity-check')");
   db.prepare('SELECT title FROM entries WHERE entries MATCH ? LIMIT 1').all('"' + db.prepare('SELECT title FROM entries LIMIT 1').get().title.replaceAll('"', '""') + '"');
   db.close(); db = null; await rename(temp, out);
-  console.log(`Published ${count} records (${titleOnly} title-only) to ${out}`);
+  console.log(`Published ${count} records (${titleOnly} title-only, ${skipped} skipped for empty titles) to ${out}`);
 } finally { db?.close(); await rm(temp, { force: true }); }

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { lstatSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, lstatSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { terminalHistory } from './terminal/history.mjs';
+import { projectActions, readT3Actions } from './terminal/actions.mjs';
 import { createScreen } from './terminal/screen.mjs';
 
 const row = (screen, n) => screen.snapshot().lines[n].map(([text]) => text).join('').trimEnd();
@@ -42,6 +43,22 @@ test('scroll margins and resize keep visible editor rows and the cursor in bound
   screen.resize(5, 5);
   screen.write('\x1b[3;1Hmore\r\nnext');
   assert.deepEqual([0, 1, 2, 3].map(n => row(screen, n)), ['top', 'more', 'next', '']);
+});
+
+test('mouse tracking and coordinate encoding can be toggled and reset independently', () => {
+  const screen = createScreen(12, 4);
+  screen.write('\x1b[?1002;1006h');
+  assert.equal(screen.snapshot().mouseMode,1002);
+  assert.equal(screen.snapshot().mouseEncoding,1006);
+  screen.write('\x1b[?1000l\x1b[?1006l');
+  assert.equal(screen.snapshot().mouseMode,1002);
+  assert.equal(screen.snapshot().mouseEncoding,0);
+  screen.write('\x1b[?1003;1005h\x1b[?1002l');
+  assert.equal(screen.snapshot().mouseMode,1003);
+  assert.equal(screen.snapshot().mouseEncoding,1005);
+  screen.write('\x1bc');
+  assert.equal(screen.snapshot().mouseMode,0);
+  assert.equal(screen.snapshot().mouseEncoding,0);
 });
 
 const savedText = history => history.rows.map(row => row.map(([text]) => text).join('').trimEnd());
@@ -123,4 +140,40 @@ test('terminal history files are private, bound to the checkout and refuse unsaf
   assert.equal(history.read(id,path),null);
   writeFileSync(file,'{"version":1,', {mode:0o600});
   assert.equal(history.read(id,path),null);
+});
+
+test('T3 actions read only a bounded regular config and normalize multiline commands', async t => {
+  const checkout = realpathSync(mkdtempSync(join(tmpdir(),'helios-action-import-')));
+  t.after(()=>rmSync(checkout,{recursive:true,force:true}));
+  const path = join(checkout,'t3.json'), other = join(checkout,'other.json');
+  const source = {name:' Build ',command:'echo start\r\necho finish',icon:'play',stopOnSettle:true};
+  await assert.rejects(readT3Actions(checkout),/No t3.json/);
+  writeFileSync(path,'{');
+  await assert.rejects(readT3Actions(checkout),/invalid JSON/);
+  writeFileSync(path,'{"scripts":{}}');
+  await assert.rejects(readT3Actions(checkout),/no scripts list/);
+  writeFileSync(path,' '.repeat(256*1024+1));
+  await assert.rejects(readT3Actions(checkout),/256 KiB/);
+  writeFileSync(path,JSON.stringify({scripts:[source,source,{name:'Unsafe',command:'echo \0'}]}));
+  assert.deepEqual(await readT3Actions(checkout),{candidates:[{name:'Build',command:'echo start\necho finish'}],skipped:2});
+  renameSync(path,other);
+  symlinkSync(other,path);
+  await assert.rejects(readT3Actions(checkout),/regular t3.json/);
+  rmSync(path);
+  linkSync(other,path);
+  await assert.rejects(readT3Actions(checkout),/regular t3.json/);
+});
+
+test('importing saved actions is additive, idempotent, and atomic beyond project capacity', t => {
+  const data = mkdtempSync(join(tmpdir(),'helios-action-store-'));
+  t.after(()=>rmSync(data,{recursive:true,force:true}));
+  const store = projectActions(data), project = '/fixture/project', first = {name:'Build',command:'echo one\necho two'};
+  const [existing] = store.save(project,first);
+  assert.deepEqual(store.importActions(project,[first,first]),[existing]);
+  const sameName = {name:'Build',command:'make build'};
+  const actions = store.importActions(project,[sameName]);
+  assert.equal(actions[0].id,existing.id);
+  assert.equal(actions[1].command,sameName.command);
+  assert.throws(()=>store.importActions(project,Array.from({length:24},(_,i)=>({name:'Action '+i,command:'make'}))),/Choose fewer/);
+  assert.deepEqual(store.read(project),actions);
 });

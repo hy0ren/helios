@@ -98,3 +98,13 @@ test('the Model dialog offers Claude\'s models and the ones Codex says this acco
   assert.deepEqual(o2.codex.models, [{ id: 'gpt-a', label: 'gpt-a', efforts: ['low', 'ultra'] }]);
   assert.ok(o2.claude.models.some(m => m.id === 'claude-opus-5-5' && m.label === 'Opus 5.5'));
 });
+
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+test('the Model dialog builds from the capabilities when given, keeping ultra on Codex models that have it', async () => {
+  const caps = { all: async () => ({ claude: { opus: { levels: ['low', 'high'], fast: null, ultra: false } }, codex: { 'gpt-a': { levels: ['low'], fast: null, ultra: true }, 'gpt-b': { levels: ['medium'], fast: null, ultra: false } }, codexDefault: 'gpt-a' }) };
+  const o = await modelOptions('/nonexistent', caps as never);
+  assert.deepEqual(o.claude.models.map(m => [m.id, m.label, m.efforts]), [['claude-fable-5-1', 'Fable 5.1', LEVELS], ['claude-opus-5-5', 'Opus 5.5', ['low', 'high']], ['claude-sonnet-5-5', 'Sonnet 5.5', LEVELS], ['claude-haiku-5-5', 'Haiku 5.5', LEVELS]]);
+  assert.deepEqual(o.codex.models, [{ id: 'gpt-a', label: 'gpt-a', efforts: ['low', 'ultra'] }, { id: 'gpt-b', label: 'gpt-b', efforts: ['medium'] }]);
+  const empty = await modelOptions('/nonexistent', { all: async () => ({ claude: {}, codex: {}, codexDefault: '' }) } as never);
+  assert.ok(empty.claude.models.some(m => m.id === 'claude-opus-5-5' && m.efforts.join() === LEVELS.join()), 'an empty probe keeps the table with every level');
+});

@@ -191,3 +191,12 @@ test('an agent already off the map can\'t block edits, and its missing built-in 
   await city.seed();
   assert.ok((await city.buildings()).some(b => b.id === 'b-hermes'), 'hermes is back on the map');
 });
+
+test('a building with an empty floor entry is dropped instead of crashing the city', async () => {
+  const { vault, city } = await setup();
+  const n = await vault.read('System/Buildings.md');
+  await vault.write('System/Buildings.md', { ...n.fm, buildings: [...(n.fm.buildings as any[]), { id: 'b-broken', name: 'Broken', style: 'clothing', floors: [null] }] } as never, n.body);
+  const view = await city.view();
+  assert.ok(!view.some(b => b.id === 'b-broken'));
+  assert.ok(view.some(b => b.id === 'b-hq'));
+});

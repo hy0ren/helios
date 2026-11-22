@@ -63,6 +63,14 @@ test('mode and tools only narrow: a plan parent makes a plan child, and acceptEd
   assert.equal((await call(s, parent(), { role: 'd', prompt: 'x', tools: ['nope'] })).ok, false);
 });
 
+test('a child never inherits Fast or Ultra; effort and thinking carry over', async () => {
+  const s = setup(async () => 'done');
+  await call(s, parent({ backend: 'Codex', effort: 'high', fast: true, ultra: true, thinking: false }), { role: 'a', prompt: 'x' });
+  const c = s.configs[0];
+  assert.equal('fast' in c, false); assert.equal('ultra' in c, false);
+  assert.equal(c.effort, 'high'); assert.equal(c.thinking, false);
+});
+
 test('five tasks at once run four at a time', async () => {
   let running = 0, most = 0;
   const s = setup(async () => { running++; most = Math.max(most, running); await new Promise(r => setTimeout(r, 30)); running--; return 'ok'; });

@@ -91,17 +91,42 @@
 .ws-git-patch h3{font:600 var(--t-xs)/1.4 var(--ui);color:var(--ink-2);margin:0 0 4px}
 .ws-patch-actions{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 .ws-patch-actions .ws-patch-pick{width:auto;max-width:100%;min-width:0}
+.ws-pull-line-picker{max-width:100%;min-width:0;margin:0}
+.ws-pull-line-picker select{width:100%!important}
+.ws-pull-draft{border-bottom:1px solid var(--line);padding:8px 0}
+.ws-pull-draft-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.ws-pull-editor,.ws-pull-drafts{margin:8px 0}
 .ws-carry-edits{display:flex;align-items:baseline;gap:8px;font-size:var(--t-sm);color:var(--ink-2)}
 .ws-checkpoint-list{max-height:36vh;overflow:auto}
 .ws-checkpoint-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
 .ws-checkpoint-row strong{flex-basis:100%;overflow-wrap:anywhere}
 .ws-checkpoint-row small{margin-right:auto}
 .ws-pull-title,.ws-pull-meta{overflow-wrap:anywhere}
+.ws-pull-target{outline:1px solid var(--arc);outline-offset:1px;background:var(--bezel)}
+.ws-pull-activity{margin:6px 0}
 .ws-pull-results{overflow-wrap:anywhere}
+.ws-pull-viewed{float:right;display:inline-flex;align-items:center;gap:4px;margin-inline-start:8px;cursor:pointer}
+.ws-pull-viewed input{margin:0;accent-color:var(--arc)}
 .ws-pull-commit,.ws-pull-pages{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ws-pull-commit button{flex:none}
-.dlg.ws-terminal-dialog{width:min(780px,calc(100vw - 32px));max-width:none}
-.ws-terminal-slot{height:min(49vh,420px);min-height:160px;color:var(--ink-3)}
+.sec-chats .ws-terminal-dock{flex:0 1 var(--terminal-height,min(38vh,380px));min-height:136px;max-height:max(136px,65%);display:flex;flex-direction:column;margin:0 8px 8px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bezel);overflow:hidden}
+.ws-terminal-grip{flex:0 0 12px;display:grid;place-items:center;cursor:ns-resize;touch-action:none}
+.ws-terminal-grip::after{content:'';width:44px;height:2px;border-radius:2px;background:var(--ink-3)}
+.ws-terminal-grip:is(:hover,:focus-visible)::after{background:var(--arc)}
+.ws-terminal-grip:focus-visible{outline:1px solid var(--arc);outline-offset:-2px}
+.ws-terminal-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px;gap:8px}
+.ws-terminal-slot{flex:1;min-height:80px;color:var(--ink-3)}
+.sec-chats .ws-project-layout{flex-direction:row;min-width:0}
+.sec-chats .ws-project-chat{min-width:0}
+.sec-chats .ws-project-preview{flex:0 0 clamp(270px,46%,900px);min-width:0;min-height:0;display:flex;flex-direction:column;gap:6px;padding:8px;border-left:1px solid var(--line);background:var(--bezel)}
+.ws-project-preview form,.ws-preview-actions{display:flex;gap:6px;align-items:center}
+.ws-project-preview form .input,.ws-preview-actions [role=status]{flex:1;min-width:0}
+.ws-preview-actions [role=status]{font-size:var(--t-xs);overflow-wrap:anywhere}
+.ws-preview-slot{flex:1;min-height:0;background:var(--display);border-radius:var(--r-ctl)}
+@container ws (max-width:720px){
+  .sec-chats .ws-project-layout{flex-direction:column}
+  .sec-chats .ws-project-preview{flex-basis:42%;border-left:0;border-top:1px solid var(--line)}
+}
 .ws-git-worktrees{padding-top:8px;border-top:1px solid var(--line)}
 .ws-git-worktrees>summary{cursor:pointer;color:var(--ink-2)}
 .ws-git-worktree-controls{display:flex;align-items:center;gap:8px;margin-top:6px}
@@ -179,3 +204,16 @@
 .ws-file-preview h3{overflow-wrap:anywhere}
 .ws-file-preview pre{margin:0;padding:8px;background:var(--bezel);border-radius:var(--r-ctl);font-size:var(--t-xs)}
 @media(max-width:639px){.ws-file-columns{grid-template-columns:minmax(0,1fr)}.ws-file-list{max-height:25vh}}
+.ws-github-inbox .field{min-width:0;margin:0}
+.ws-github-filters{display:grid;grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr));gap:8px}
+.ws-github-triage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.ws-github-search{display:flex;align-items:end;gap:6px;margin:8px 0}
+.ws-github-search .field{flex:1}
+.ws-github-results{max-height:40vh;overflow:auto}
+.ws-github-group{padding:8px 0;border-bottom:1px solid var(--line)}
+.ws-github-group h3,.ws-github-issue h3{margin:0;overflow-wrap:anywhere}
+.ws-github-group ul{list-style:none;padding:0;margin:6px 0}
+.ws-github-group li{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;margin:4px 0}
+.ws-github-group li button{white-space:normal;overflow-wrap:anywhere;text-align:left}
+.ws-github-discussion{max-height:28vh;overflow:auto}
+@media(max-width:460px){.ws-github-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.ws-github-filters label:first-child{grid-column:1/-1}}

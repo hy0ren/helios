@@ -51,7 +51,8 @@ export function App(p: AppProps) {
   useEffect(() => {
     const controller = new AbortController();
     const live = () => !controller.signal.aborted && currentSession();
-    const connected = () => { if (live()) setStreamError(''); };
+    let wait = 1000;
+    const connected = () => { if (live()) { setStreamError(''); wait = 1000; } };
     (async () => {
       while (live()) {
         try {
@@ -61,7 +62,7 @@ export function App(p: AppProps) {
           }
           if (live()) setStreamError('Event stream closed. Reconnecting…');
         } catch (e) { if (live()) setStreamError(`${(e as Error).message} Reconnecting…`); }
-        if (live()) await delay(1000, undefined, { signal: controller.signal }).catch(() => {});
+        if (live()) { await delay(wait, undefined, { signal: controller.signal }).catch(() => {}); wait = Math.min(wait * 2, 30000); }
       }
     })();
     return () => controller.abort();

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Vault } from '../src/vault.ts';
 import { EventLog } from '../src/log.ts';
 import { Index } from '../src/index-db.ts';
+import { localDay } from '../src/dates.ts';
 
 const src = { kind: 'vault' as const, ref: 'x' };
 const mk = async () => {
@@ -37,7 +38,7 @@ test('broken note is skipped with a warn event; others still index', async () =>
   const ix = new Index(db);
   const r = await ix.rebuild(v, log);
   assert.deepEqual(r, { records: 1, skipped: ['People/bad.md', 'People/noid.md'] });
-  assert.ok((await log.day(new Date().toLocaleDateString('sv'))).some((e) => e.type === 'warn'));
+  assert.ok((await log.all()).some((e) => e.type === 'warn'));
 });
 
 test('deleting the db and rebuilding gives the same list', async () => {
@@ -122,7 +123,7 @@ test('inherited keys are not collections', async () => {
 test('malformed log lines do not abort rebuild', async () => {
   const { v, log, db } = await mk();
   const good = await log.append({ type: 'notify', title: 'good' });
-  const f = await v.resolve(`System/Log/${new Date().toLocaleDateString('sv')}.jsonl`);
+  const f = await v.resolve(`System/Log/${localDay(new Date(good.at))}.jsonl`);
   await appendFile(f, ['null', '5', '{"type":"notify"}', '{"type":"notify.read","ids":"x"}', '{"type":"run"}'].join('\n') + '\n');
   const ix = new Index(db);
   await ix.rebuild(v, log);
@@ -188,4 +189,12 @@ test('log events are indexed live in the app wire shape; notify.read marks read 
   const live = { n: ix.list('notifications'), r: ix.list('runs') };
   await ix.rebuild(v, log);
   assert.deepEqual({ n: ix.list('notifications'), r: ix.list('runs') }, live);
+});
+
+test('a chat subtitle dates the chat by its local day, not UTC', async () => {
+  const { chatRecord } = await import('../src/collections.ts');
+  const created = '2026-11-21T01:30:00.000Z';
+  const sub = (chatRecord({ path: 'Chats/x.md', fm: { id: 'c', created, title: 'T', turns: [] }, body: '' } as never) as { sub: string }).sub;
+  assert.equal(sub.slice(0, 10), localDay(new Date(created)));
+  assert.match(sub, /^\d{4}-\d{2}-\d{2} · /);
 });

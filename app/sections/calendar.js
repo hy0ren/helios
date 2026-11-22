@@ -8,7 +8,8 @@
   // Live: the real clock, read again on every render and click (the app stays open for days). Mock: the shared sample
   // clock, Tue Oct 20, 9:52 AM.
   let NOW_M = 9 * 60 + 52, TODAY = '2026-10-20';
-  const tick = () => { if (!H.live) return; const n = new Date(); NOW_M = n.getHours() * 60 + n.getMinutes(); TODAY = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; };
+  const tick = () => { if (!H.live) return; const n = new Date(); NOW_M = n.getHours() * 60 + n.getMinutes(); const was = TODAY; TODAY = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    const st = H.state.calendar; if (st && st.anchor === was) st.anchor = TODAY; };   /* past midnight, follow today unless Daniel moved away */
   tick();
   const CALS = { personal: 'Personal', training: 'Training', school: 'School and research', social: 'Social' };
   const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

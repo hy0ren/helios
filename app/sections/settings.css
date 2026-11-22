@@ -1,15 +1,8 @@
-.set-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:14px;align-items:start}
-.set-row{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:10px 0;border-top:1px solid var(--line)}
-.set-row:first-child{border-top:0}
-.set-l{display:grid;gap:2px;min-width:0}
-.set-l b{font-weight:500}
-.set-l span{color:var(--ink-2);font-size:13px}
-.set-c{flex:none;max-width:60%}
-.set-c select{max-width:230px}
-.set-stack{display:grid;gap:8px;justify-items:end}
-.set-p{color:var(--ink-2);margin:0 0 10px;font-size:13.5px}
-.set-agents{display:flex;flex-wrap:wrap;gap:6px}
-.set-priv{display:grid;gap:7px;font-size:13px}
-.set-priv div{display:flex;justify-content:space-between;gap:14px}
-.set-links .row{text-decoration:none;color:inherit}
-@media(max-width:560px){.set-grid,.us-grid{grid-template-columns:minmax(0,1fr)}.set-row{align-items:flex-start;flex-direction:column;gap:8px}.set-c{max-width:100%}}
+/* Settings: one column of groups. Rows and groups are shared (shell .lrow, .lgroup). */
+.sec-command.view-settings .lrow-trail .input{width:220px}
+.sec-command.view-settings .lrow-trail .num{min-width:3ch;text-align:right}
+.sec-command.view-settings .lrow-trail input[type=range]{width:160px;accent-color:var(--arc)}
+.sec-command.view-settings .set-stack{display:grid;gap:8px;justify-items:end;min-width:0}
+.sec-command.view-settings .set-pair:not(:empty){display:grid;gap:6px;justify-items:start;max-width:320px}
+.sec-command.view-settings .set-link{display:grid;gap:4px;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-command.view-settings .set-hint{margin:0;font-size:var(--t-sm);color:var(--ink-2);line-height:1.45}

@@ -37,14 +37,14 @@ const permissions = { check: async (tool: Tool) => tool.risk === 'read' ? 'allow
 
 const fakeFree = (base: string) => ({ stream: <T, R>(attempt: (e: any) => AsyncGenerator<T, R>, picked?: (n: string) => void | Promise<void>) => (async function* () { const it = attempt({ name: 'Groq', base, model: 'm', account: 'a', key: 'k' }), first = await it.next(); await picked?.('Groq'); if (first.done) return first.value; yield first.value; return yield* it; })() });
 
-async function fixture(t: any, o: { url?: string; tools: Tool[]; claude?: any; codex?: any; capped?: boolean; context?: boolean; free?: string; coderOnly?: boolean }) {
+async function fixture(t: any, o: { url?: string; tools: Tool[]; claude?: any; codex?: any; capped?: boolean; context?: boolean; free?: string; coderOnly?: boolean; capabilities?: any }) {
   const dir = await mkdtemp(join(tmpdir(), 'harness-backends-'));
   const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
   const hits: string[] = [];
   const caps = { capped: () => !!o.capped, hit: (target: string) => { hits.push(target); } };
   const harness = await createHarness({ vault, index: new Index(':memory:'), log: new EventLog(vault), dataDir: dir,
     runTool: createDispatcher({ tools: o.tools, permissions }),
-    backendFactory: createBackendFactory({ models: { url: (role: string) => o.coderOnly && role !== 'coder' ? null : o.url ?? null }, ...(o.free ? { free: fakeFree(o.free) } : {}), caps, tools: o.tools, internet: async () => true, claude: o.claude, codex: o.codex, ...(o.context ? { context: createContext({ vault }) } : {}) }) });
+    backendFactory: createBackendFactory({ models: { url: (role: string) => o.coderOnly && role !== 'coder' ? null : o.url ?? null }, ...(o.free ? { free: fakeFree(o.free) } : {}), caps, tools: o.tools, internet: async () => true, claude: o.claude, codex: o.codex, ...(o.capabilities ? { capabilities: o.capabilities } : {}), ...(o.context ? { context: createContext({ vault }) } : {}) }) });
   t.after(async () => { await harness.close(); await rm(dir, { recursive: true, force: true }); });
   return { dir, harness, hits, vault };
 }
@@ -343,4 +343,57 @@ test('raised sensitivity hands Free off with its steps', async t => {
   assert.ok(msgs.some((m: any) => m.role === 'assistant' && m.tool_calls?.[0]?.function.name === 'read_file'), 'the call');
   assert.ok(msgs.some((m: any) => m.role === 'tool' && m.content === 'PRIVATE'), 'its result');
   assert.equal(msgs.at(-1).role, 'user');
+});
+
+test('a Codex window sends clamped effort, ultra and fast from its config', async t => {
+  const seen: any[] = [];
+  const codex = async function* (opts: any) { seen.push(opts); yield { kind: 'text' as const, text: 'ok' }; yield { kind: 'done' as const }; };
+  const capabilities = { claude: async () => ({ levels: ['low'], fast: null, ultra: false }), codex: async () => ({ levels: ['low', 'medium', 'high'], ultra: true, fast: 'f' }) };
+  const f = await fixture(t, { tools: [], codex, capabilities });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Codex', mode: 'default', effort: 'max', ultra: true, fast: true } as any);
+  await f.harness.send(id, 'hi'); await settle(f.harness, id);
+  assert.equal(seen[0].effort, 'high'); assert.equal(seen[0].ultra, true); assert.equal(seen[0].fast, true);
+});
+
+test('a Claude window drops fast and ultra the model lacks', async t => {
+  const seen: any[] = [];
+  const claude = async function* (opts: any) { seen.push(opts); yield { kind: 'text' as const, text: 'ok' }; yield { kind: 'done' as const }; };
+  const f = await fixture(t, { tools: [], claude });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default', effort: 'xhigh', ultra: true, fast: true } as any);
+  await f.harness.send(id, 'hi'); await settle(f.harness, id);
+  assert.equal(seen[0].effort, 'xhigh'); assert.equal('ultra' in seen[0], false); assert.equal('fast' in seen[0], false);
+});
+
+test('a local window with thinking off sends enable_thinking false', async t => {
+  const seen: any[] = [];
+  const url = await fakeModel(t, [[sse([delta({ content: 'hi' })])]], seen);
+  const f = await fixture(t, { url, tools: [] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'default', thinking: false } as any);
+  await f.harness.send(id, 'hi'); await settle(f.harness, id);
+  assert.deepEqual(seen[0].chat_template_kwargs, { enable_thinking: false });
+});
+
+test('a window on Auto never sends a hidden Fast or Ultra, and keeps thinking on', async t => {
+  const seen: any[] = [];
+  const cloud = async function* (opts: any) { seen.push(opts); yield { kind: 'text' as const, text: 'ok' }; yield { kind: 'done' as const }; };
+  const capabilities = { claude: async () => ({ levels: ['low', 'medium', 'high'], fast: 'x', ultra: false }), codex: async () => ({ levels: ['low', 'medium', 'high'], ultra: true, fast: 'f' }) };
+  const f = await fixture(t, { tools: [], claude: cloud, codex: cloud, capabilities });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Auto', mode: 'default', fast: true, ultra: true, thinking: false } as any);
+  await f.harness.send(id, 'hi'); await settle(f.harness, id);
+  assert.equal(seen.length, 1); assert.equal('fast' in seen[0], false); assert.equal('ultra' in seen[0], false);
+  const local: any[] = [];
+  const url = await fakeModel(t, [[sse([delta({ content: 'hi' })])]], local);
+  const g = await fixture(t, { url, tools: [], capped: true });
+  const w = await g.harness.create({ cwd: g.dir, backend: 'Auto', mode: 'default', thinking: false } as any);
+  await g.harness.send(w.id, 'hi'); await settle(g.harness, w.id);
+  assert.deepEqual(local[0].chat_template_kwargs, { enable_thinking: true });
+});
+
+test('a Free window clamps effort to the free levels', async t => {
+  const seen: any[] = [];
+  const free = await fakeModel(t, [[sse([delta({ content: 'hi' })])]], seen);
+  const f = await fixture(t, { free, tools: [] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Free', mode: 'default', effort: 'max' } as any);
+  await f.harness.send(id, 'hi'); await settle(f.harness, id);
+  assert.equal(seen[0].reasoning_effort, 'high');
 });

@@ -6,6 +6,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, realpath, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -48,8 +49,25 @@ const origin = 'helios://app', socket = join(work, 'b.sock'); // short path: mac
 let brain, app, replacement;
 let foreignHits = 0;
 const foreignServer = createHttpServer((_req, res) => { foreignHits++; res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>Foreign fixture</title>'); });
+foreignServer.on('upgrade',(_req,socket)=>{foreignHits++; socket.destroy();});
 await new Promise(ok => foreignServer.listen(0, '127.0.0.1', ok));
 const foreignURL = `http://127.0.0.1:${foreignServer.address().port}/`;
+const previewRequests = [];
+const previewSockets = new Set();
+const previewServer = createHttpServer((req, res) => {
+  previewRequests.push(req.url);
+  if (req.url === '/redirect') { res.writeHead(302,{Location:foreignURL+'blocked-preview'}).end(); return; }
+  if (req.url === '/asset.js') { res.writeHead(200,{'Content-Type':'text/javascript'}).end('window.fixtureLoaded = true'); return; }
+  res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><title>Project preview fixture</title><script src="/asset.js"></script><button id="preview-control" onclick="window.clicked = true">Fixture button</button>');
+});
+previewServer.on('upgrade',(req,socket)=>{
+  previewSockets.add(socket);
+  socket.once('close',()=>previewSockets.delete(socket));
+  const accept = createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+});
+await new Promise(ok => previewServer.listen(0,'127.0.0.1',ok));
+const previewURL = `http://127.0.0.1:${previewServer.address().port}/`;
 const at = (u) => { const x = new URL(String(u)); return x.protocol + '//' + x.host; }; // helios: is non-special, so URL.origin is 'null'
 const startBrain = () => {
   brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env: { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_SOCKET: socket, HELIOS_TEST_AGENT_CLI: join(repo, 'app/tests/fixtures/fake-agent.mjs'), HELIOS_JOBS_DIR: join(work, 'jobs') }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -119,6 +137,75 @@ try {
     Helios.workspace.open({kind:'project',id},'focus');
   }, projectId);
   await page.locator('.ws-win.focus .ws-folder', { hasText:'-project with spaces' }).waitFor();
+  const previewToggle = page.getByRole('button',{name:'Preview',exact:true});
+  await previewToggle.click();
+  const previewPanel = page.getByRole('region',{name:'Project preview',exact:true});
+  const address = previewPanel.getByRole('textbox',{name:'Preview address'});
+  await address.fill(previewURL);
+  await address.press('Enter');
+  const previewEval = (code) => app.evaluate(async ({webContents},{url,code}) => {
+    const preview = webContents.getAllWebContents().find(wc=>wc.getURL()===url);
+    return preview ? preview.executeJavaScript(code) : undefined;
+  },{url:previewURL,code});
+  await previewPanel.getByText('Preview ready',{exact:true}).waitFor();
+  assert(previewRequests.includes('/asset.js'),'same-origin script loads');
+  assert.deepEqual(await previewEval("[window.fixtureLoaded,typeof window.heliosDesktop,typeof require]"),[true,'undefined','undefined']);
+  assert.equal(await previewEval("navigator.permissions.query({name:'geolocation'}).then(status=>status.state)"),'denied');
+  const foreignBefore = foreignHits;
+  const socketTest = url => previewEval(`new Promise(resolve=>{
+    const ws=new WebSocket(${JSON.stringify(url.replace(/^http/,'ws'))});
+    ws.onopen=()=>resolve(true); ws.onerror=()=>resolve(false);
+  })`);
+  assert.equal(await socketTest(previewURL),true,'same-origin WebSocket opens');
+  assert.equal(await socketTest(foreignURL),false,'foreign WebSocket is blocked');
+  assert.equal(await previewEval(`fetch(${JSON.stringify(foreignURL+'blocked-preview')},{mode:'no-cors'}).then(()=>false,()=>true)`),true);
+  assert.equal(await previewEval(`fetch('helios://app/api/people').then(()=>false,()=>true)`),true);
+  assert.equal(await previewEval(`window.open(${JSON.stringify(foreignURL)}) === null`),true);
+  assert.equal(foreignHits,foreignBefore,'preview cannot reach another loopback origin');
+  await previewPanel.getByRole('button',{name:'Annotate'}).click();
+  const previewNote = page.getByRole('dialog',{name:'Annotate preview'});
+  await previewNote.getByRole('textbox',{name:'Note'}).fill('Check the preview header');
+  await previewNote.getByRole('button',{name:'Add to draft'}).click();
+  await previewNote.waitFor({state:'detached'});
+  assert.match(await page.locator('.ws-win.focus .ws-dock textarea').inputValue(),/Check the preview header/);
+  await page.locator('.ws-win.focus .ws-dock textarea').fill('');
+  await previewPanel.getByRole('button',{name:'Pick element'}).click();
+  await previewPanel.getByRole('button',{name:'Cancel pick'}).click();
+  await previewPanel.getByRole('button',{name:'Pick element'}).waitFor();
+  await previewPanel.getByRole('button',{name:'Pick element'}).click();
+  await page.waitForFunction(()=>document.querySelector('[data-pick-element]')?.textContent==='Cancel pick');
+  await app.evaluate(async ({webContents},url)=>{
+    const wc=webContents.getAllWebContents().find(item=>item.getURL()===url);
+    for (let i=0;i<40;i++) {
+      if (await wc.executeJavaScriptInIsolatedWorld(731,[{code:"typeof globalThis.cancelHeliosPick==='function'"}])) break;
+      await new Promise(resolve=>setTimeout(resolve,40));
+    }
+    await wc.executeJavaScript("document.getElementById('preview-control').click()");
+    if (!await wc.executeJavaScriptInIsolatedWorld(731,[{code:"typeof globalThis.cancelHeliosPick==='function'"}])) {
+      throw Error('A page-generated click completed the picker');
+    }
+    const [x,y]=await wc.executeJavaScript("(()=>{const r=document.getElementById('preview-control').getBoundingClientRect();return [Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)];})()");
+    wc.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,x,y});
+    wc.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,x,y});
+  },previewURL);
+  await previewNote.getByRole('textbox',{name:'Note'}).fill('Adjust this control');
+  await previewNote.getByRole('button',{name:'Add to draft'}).click();
+  await previewNote.waitFor({state:'detached'});
+  assert.match(await page.locator('.ws-win.focus .ws-dock textarea').inputValue(),/Element: button#preview-control\nAdjust this control/);
+  assert.equal(await previewEval('window.clicked'),undefined,'picking does not activate the selected control');
+  await page.locator('.ws-win.focus .ws-dock textarea').fill('');
+  await address.fill(previewURL+'redirect');
+  assert.equal(await address.inputValue(),previewURL+'redirect');
+  await address.press('Enter');
+  await previewPanel.getByText('Could not load the project preview',{exact:true}).waitFor({timeout:6000}).catch(async error=>{
+    const status = await previewPanel.getByRole('status').textContent();
+    throw new Error(`Expected preview navigation failure, got ${status}. Requests: ${previewRequests.join(', ')}`,{cause:error});
+  });
+  assert(previewRequests.includes('/redirect'));
+  assert.equal(foreignHits,foreignBefore,'preview cannot redirect to another origin');
+  await previewPanel.getByRole('button',{name:'Close preview'}).click();
+  assert.equal(await previewPanel.count(),0);
+  assert.equal(await previewEval('true'),undefined,'closing disposes the preview renderer');
   const projectMenu = page.locator('.ws-win.focus [data-ws="menu"]');
   for (const [target, name] of [['terminal','Open in Terminal'],['finder','Open in Finder']]) {
     await projectMenu.click();
@@ -166,17 +253,85 @@ try {
     assert.fail('Project terminal did not reach the expected state: ' + code);
   };
   const selectedTerminal = () => terminalEval("window.heliosTerminal.state().then(({tab,handle})=>({tab,handle}))");
-  const terminalDialog = page.getByRole('dialog',{name:'Project terminal',exact:true});
+  const terminalPanel = page.getByRole('region',{name:'Project terminal',exact:true});
   const showTerminal = async () => {
     await projectMenu.click();
     await page.getByRole('menuitem',{name:'Project terminal',exact:true}).click();
-    await terminalDialog.waitFor();
+    await terminalPanel.waitFor();
+    await page.waitForFunction(()=>document.querySelector('.ws-win.focus .ws-terminal-slot')?.textContent==='');
   };
   assert.equal(await page.evaluate(()=>typeof window.heliosTerminal),'undefined');
-  await showTerminal();
+  const terminalToggle = page.locator('.ws-win.focus .ws-dock').getByRole('button',{name:'Terminal',exact:true});
+  await terminalToggle.click();
+  await terminalPanel.waitFor();
+  assert.equal(await page.getByRole('dialog',{name:'Project terminal'}).count(),0);
+  assert.equal(await terminalToggle.getAttribute('aria-expanded'),'true');
+  const belowComposer = await terminalPanel.evaluate(panel =>
+    panel.getBoundingClientRect().top >= panel.previousElementSibling.getBoundingClientRect().bottom-1);
+  assert.ok(belowComposer, 'terminal is below the composer');
   await waitTerminal(`document.getElementById('path')?.textContent === ${JSON.stringify(projectDir)}`);
-  await terminalEval("document.getElementById('start').click()");
+  await waitTerminal("document.getElementById('status').textContent==='Shell running' && document.activeElement.id==='keys'");
+  const grip = terminalPanel.getByRole('separator',{name:'Resize project terminal'});
+  const initialDockHeight = (await terminalPanel.boundingBox()).height;
+  await grip.press('ArrowUp');
+  assert.ok((await terminalPanel.boundingBox()).height > initialDockHeight, 'keyboard expands terminal dock');
+  await grip.press('ArrowDown');
+  await page.waitForFunction(height=>document.querySelector('.ws-win.focus .ws-terminal-dock')?.offsetHeight===height,initialDockHeight);
   await waitTerminal("document.getElementById('status')?.textContent === 'Shell running'");
+  assert.equal(await terminalEval("document.getElementById('screen').hidden"),false,'terminal opens directly into interactive input');
+  const sendKeys = (text,suffix='') => terminalEval(`(()=>{
+    const field=document.getElementById(${JSON.stringify('keys'+suffix)});
+    field.value=${JSON.stringify(text)};
+    field.dispatchEvent(new InputEvent('input',{bubbles:true}));
+    field.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Enter',cancelable:true}));
+  })()`);
+  await sendKeys("if [[ -t 0 && -t 1 ]]; then printf '\\n%s%s\\n' helio s-pty; fi");
+  await waitTerminal("document.getElementById('output').textContent.includes('\\nhelios-pty')");
+  await writeFile(join(projectDir,'mouse-fixture.py'),`import os, re, select, sys, termios, tty
+previous = termios.tcgetattr(0)
+tty.setraw(0)
+data = b''
+try:
+    os.write(1, b'\\x1b[?1002;1006h')
+    while len(re.findall(rb'\\x1b\\[<\\d+;\\d+;\\d+[Mm]', data)) < 4 and select.select([0], [], [], 5)[0]:
+        data += os.read(0, 256)
+finally:
+    os.write(1, b'\\x1b[?1002;1006l')
+    termios.tcsetattr(0, termios.TCSANOW, previous)
+print('mouse-fixture:' + data.hex())
+`);
+  await sendKeys('/usr/bin/python3 -I mouse-fixture.py');
+  await waitTerminal("document.getElementById('screen').dataset.mouseMode==='1002'");
+  await terminalEval("document.getElementById('live-output').click()");
+  await terminalEval(`(()=>{
+    const screen=document.getElementById('screen'), area=document.getElementById('live-screen').getBoundingClientRect();
+    const cell=document.getElementById('cell-size').getBoundingClientRect();
+    const pointer=(type,col,buttons,shiftKey=false)=>screen.dispatchEvent(new PointerEvent(type,{
+      bubbles:true,cancelable:true,clientX:area.left+col*cell.width,clientY:area.top+1.5*cell.height,
+      button:0,buttons,pointerType:'mouse',pointerId:1,shiftKey
+    }));
+    pointer('pointerdown',1.5,1,true);
+    pointer('pointerup',1.5,0,true);
+    pointer('pointerdown',1.5,1);
+    pointer('pointermove',2.5,1);
+    pointer('pointermove',2.5,1);
+    pointer('pointerup',2.5,0);
+    screen.dispatchEvent(new WheelEvent('wheel',{cancelable:true,clientX:area.left+1.5*cell.width,
+      clientY:area.top+1.5*cell.height,deltaY:-30}));
+  })()`);
+  const mouseReport = Buffer.from('\x1b[<0;2;2M\x1b[<32;3;2M\x1b[<0;3;2m\x1b[<64;2;2M').toString('hex');
+  const report = "/\\nmouse-fixture:([a-f0-9]*)\\r?\\n/.exec(document.getElementById('output').textContent)";
+  await waitTerminal(report);
+  assert.equal(await terminalEval(report+'[1]'),mouseReport);
+  const dockBinding = await selectedTerminal();
+  await page.evaluate(() => Helios.openDialog({title:'Terminal occlusion fixture',submit:'Done',fields:'',onSubmit:()=>true}));
+  const occlusionDialog = page.getByRole('dialog',{name:'Terminal occlusion fixture'});
+  await occlusionDialog.waitFor();
+  await waitTerminal("testControl('line','').then(r=>r.error==='Forbidden')");
+  await occlusionDialog.getByRole('button',{name:'Done',exact:true}).click();
+  await occlusionDialog.waitFor({state:'detached'});
+  await waitTerminal("testControl('line','').then(r=>r.ok)");
+  assert.deepEqual(await selectedTerminal(),dockBinding);
   const command = "printf '\\nlocation:%s\\n' \"$PWD\"";
   assert.equal(await terminalEval(`testControl('line',${JSON.stringify(command)}).then(result=>result.ok)`),true);
   await waitTerminal(`document.getElementById('output')?.textContent.includes(${JSON.stringify('\nlocation:'+projectDir)})`);
@@ -186,7 +341,7 @@ try {
   const editAction = (name, command) => terminalEval("(() => {" +
     "const form=document.getElementById('action-editor'); form.elements.name.value="+JSON.stringify(name)+";" +
     "form.elements.command.value="+JSON.stringify(command)+"; form.requestSubmit();})()");
-  assert.equal((await terminalEval("testControl('action-save',{name:'Invalid',command:'one\\ntwo'})")).ok,false);
+  assert.equal((await terminalEval("testControl('action-save',{name:'Invalid',command:'one\\x1btwo'})")).ok,false);
   await editAction('Draft fixture','/bin/false');
   await waitTerminal("document.getElementById('actions-list').textContent.includes('Draft fixture')");
   await actionButton('Edit Draft fixture');
@@ -202,8 +357,8 @@ try {
   assert.equal(await terminalEval("document.querySelector('[role=tab][aria-selected=true]').textContent"),'Run fixture');
   assert.equal((await terminalEval("testControl('tab-close')")).ok,true);
   await waitTerminal("document.getElementById('status').textContent==='Shell running' && !document.getElementById('output').textContent.includes('action-fixture')");
-  await terminalDialog.getByRole('button',{name:'Close',exact:true}).click();
-  await terminalDialog.waitFor({state:'detached'});
+  await terminalPanel.getByRole('button',{name:'Close',exact:true}).click();
+  await terminalPanel.waitFor({state:'detached'});
   const hiddenTerminal = await selectedTerminal();
   assert.deepEqual(await terminalEval("testControl('line','unauthorized while hidden')"),{ok:false,error:'Forbidden'});
   assert.deepEqual(await terminalEval("testControl('action-run',"+JSON.stringify(actionInfo.id)+")"),{ok:false,error:'Forbidden'});
@@ -213,7 +368,7 @@ try {
   const longCommand = "printf '\\n%s%s\\n' 'sleep-' 'fixture'; /bin/sleep 12";
   assert.equal(await terminalEval(`testControl('line',${JSON.stringify(longCommand)}).then(result=>result.ok)`),true);
   await waitTerminal("document.getElementById('output')?.textContent.includes('\\nsleep-fixture')");
-  assert.equal(await terminalEval("testControl('interrupt').then(result=>result.ok)"),true);
+  await terminalEval("document.getElementById('keys').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,ctrlKey:true,key:'c'}))");
   assert.equal(await terminalEval(`testControl('line',${JSON.stringify("printf '\\n%s%s\\n' 'interrupt-' 'fixture'")}).then(result=>result.ok)`),true);
   await waitTerminal("document.getElementById('output')?.textContent.includes('\\ninterrupt-fixture')");
   await page.reload();
@@ -221,7 +376,6 @@ try {
   assert.deepEqual(await terminalEval("testControl('line','hidden after reload')"),{ok:false,error:'Forbidden'});
   await showTerminal();
   await waitTerminal("document.getElementById('output')?.textContent.includes('\\ninterrupt-fixture')");
-  await terminalEval("document.getElementById('view-mode').click()");
   await waitTerminal("window.heliosTerminal.state().then(s=>s.screen.columns !== 110)");
   assert.equal(await terminalEval("getComputedStyle(document.getElementById('command')).display"),'none');
   assert.equal(await terminalEval("testControl('resize',{columns:73,rows:19}).then(r=>r.ok)"),true);
@@ -252,7 +406,7 @@ try {
   await waitTerminal("!document.getElementById('attach-output').disabled");
   const projectDraft = page.locator('.ws-win.focus .ws-dock textarea');
   await terminalEval("document.getElementById('attach-output').click()");
-  await terminalDialog.waitFor({state:'detached'});
+  await terminalPanel.waitFor({state:'detached'});
   const excerptChip = page.getByRole('button',{name:'Terminal excerpt · Shell 1',exact:true});
   await excerptChip.click();
   const excerptPreview = page.locator('.ws-win.focus .ws-excerpt-preview');
@@ -299,10 +453,9 @@ try {
   const firstTab = await selectedTerminal();
   await terminalEval("document.getElementById('tab-new').click()");
   await waitTerminal("document.querySelector('[role=tab][aria-selected=true]')?.textContent === 'Shell 2'");
-  assert.equal(await terminalEval("document.getElementById('output').textContent"),'');
+  assert.equal(await terminalEval("document.getElementById('output').textContent.includes('interrupt-fixture')"),false);
   assert.equal(await terminalEval("document.getElementById('line').value"),'');
   assert.deepEqual(await terminalEval("testControl('line','stale tab input'," + JSON.stringify(firstTab) + ")"),{ok:false,error:'Forbidden'});
-  await terminalEval("document.getElementById('start').click()");
   await waitTerminal("document.getElementById('status')?.textContent === 'Shell running'");
   const background = "/bin/sh -c 'trap \"\" HUP TERM; printf \"\\nbackground-pid:%s\\n\" \"$$\"; exec /bin/sleep 30' &";
   assert.equal(await terminalEval(`testControl('line',${JSON.stringify(background)}).then(result=>result.ok)`),true);
@@ -320,8 +473,8 @@ try {
   await page.waitForFunction(()=>window.Helios && !Helios.booting);
   await showTerminal();
   await waitTerminal("document.querySelectorAll('[role=tab]').length === 2");
-  await terminalEval("Array.from(document.querySelectorAll('[role=tab]')).find(tab=>tab.textContent==='Shell 2').click()");
-  await waitTerminal("document.querySelector('[role=tab][aria-selected=true]')?.textContent === 'Shell 2'");
+  await waitTerminal("document.querySelector('[role=tab][aria-selected=true]')?.textContent === 'Shell 2' || " +
+    "(Array.from(document.querySelectorAll('[role=tab]')).find(tab=>tab.textContent==='Shell 2').click(),false)");
   assert.match(await terminalEval("document.getElementById('output').textContent"),new RegExp('\\nbackground-pid:'+backgroundPid));
   assert.equal(await terminalEval("document.getElementById('status').textContent"),'Shell running');
   const secondTab = await selectedTerminal();
@@ -341,10 +494,10 @@ try {
   await terminalEval("document.getElementById('split-right').click()");
   await waitTerminal("document.getElementById('tab-content').dataset.split==='right' && document.getElementById('secondary-pane').dataset.focused==='true'");
   assert.match(await terminalEval("document.getElementById('output').textContent"),/surviving-shell/);
-  await terminalEval("document.getElementById('start').click()");
   await waitTerminal("document.getElementById('status').textContent==='Shell running' && !document.getElementById('line-secondary').disabled");
   const rightPane = await selectedTerminal();
   assert.notEqual(rightPane.tab,leftPane.tab);
+  await waitTerminal("window.heliosTerminal.state().then(s=>Math.abs(s.split.panes[0].screen.columns-s.split.panes[1].screen.columns)<4)");
   const equalWidths = await terminalEval("window.heliosTerminal.state().then(s=>s.split.panes.map(p=>p.screen.columns))");
   await terminalEval("document.getElementById('split-divider').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}))");
   await waitTerminal("window.heliosTerminal.state().then(s=>s.split.panes[0].screen.columns>" + equalWidths[0] +
@@ -360,7 +513,7 @@ try {
   await waitTerminal("document.activeElement.id==='line'");
   await submitPane('',"/bin/sleep 0.25; printf '\\n%s%s\\n' 'split-' 'left'");
   await terminalEval("document.querySelector('#secondary-pane .pane-title').click()");
-  await waitTerminal("document.activeElement.id==='line-secondary'");
+  await waitTerminal("document.activeElement.id==='keys-secondary'");
   await waitTerminal("document.getElementById('output').textContent.includes('\\nsplit-left')");
   assert.equal(await terminalEval("document.getElementById('output-secondary').textContent.includes('\\nsplit-left')"),false);
   assert.equal(await terminalEval("document.getElementById('output').textContent.includes('\\nsplit-right')"),false);
@@ -392,6 +545,8 @@ try {
   assert.equal(await terminalEval("document.getElementById('tab-new').disabled"),true);
   assert.equal((await terminalEval("testControl('tab-new')")).ok,false);
   assert.match((await terminalEval("testControl('action-run',"+JSON.stringify(actionInfo.id)+")")).error,/Close a terminal tab/);
+  assert.equal((await terminalEval("testControl('stop')")).ok,true);
+  await waitTerminal("document.getElementById('status').textContent==='Shell stopped'");
   const pendingStart = await terminalEval("window.heliosTerminal.state().then(({tab,handle})=>Promise.all([" +
     "window.heliosTerminal.control('start',null,tab,handle)," +
     "window.heliosTerminal.control('tab-close',null,tab,handle)]))");
@@ -414,7 +569,7 @@ try {
     "window.getSelection().setBaseAndExtent(node,start,node,end);})()");
   await waitTerminal("!document.getElementById('attach-output').disabled");
   await terminalEval("document.getElementById('attach-output').click()");
-  await terminalDialog.waitFor({state:'detached'});
+  await terminalPanel.waitFor({state:'detached'});
   await excerptChip.waitFor();
   assert.equal(await projectDraft.inputValue(),'Explain this output');
   assert.equal(await projectDraft.evaluate(el=>document.activeElement===el),true);
@@ -465,6 +620,24 @@ try {
   for (let i = 0; i < 100 && !asks.length; i++) { asks = await pending(); if (!asks.length) await new Promise(r => setTimeout(r, 100)); }
   assert.equal(asks.length, 1);
   const forged = await page.evaluate(async id => (await fetch(`/api/approvals/${id}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'desktop' }, body: JSON.stringify({ decision: 'approve' }) })).status, asks[0].id);
+  for(const action of ['review','reviewers','reply']){
+    const forgedReview = await page.evaluate(async action => {
+      const response = await fetch('/api/harness/sessions/chat-11111111-1111-4111-8111-111111111111/pull/submit-'+action, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'desktop' }, body: '{}',
+      });
+      return response.status;
+    },action);
+    assert.equal(forgedReview,403,'GitHub '+action+' submission needs native confirmation');
+  }
+  fixtureGit('remote', 'add', 'origin', 'https://github.com/fixture/sample.git');
+  const reviewInput = {link:'https://github.com/fixture/sample/pull/42',revision:'a'.repeat(40)+'.'+'b'.repeat(40),
+    event:'COMMENT',body:'Fixture review',notes:[]};
+  await app.evaluate(() => { globalThis.__heliosReviewDialog = 1; });
+  const nativeReview = () => page.evaluate(({id,input})=>window.heliosDesktop.submitReview(id,input), {id:projectId,input:reviewInput});
+  assert.deepEqual(await nativeReview(), {ok:false,cancelled:true});
+  await app.evaluate(() => { globalThis.__heliosReviewDialog = 0; });
+  assert.deepEqual(await nativeReview(), {ok:false,error:'GitHub pull request review is unavailable'},
+    'the native confirmation reaches the submission handler with the connector disabled in the fixture');
   assert.equal(forged, 403, 'the proxy strips x-helios-* from the renderer');
   await app.evaluate(() => { globalThis.__heliosApproveDialog = 1; });
   await page.evaluate(() => Helios.navigate('command', 'jobs'));
@@ -662,12 +835,10 @@ try {
   await reopened.waitForFunction(() => window.Helios?.current?.section && !Helios.booting);
   await openTerminalFor(reopened,projectId);
   await waitTerminal("document.getElementById('output').textContent.includes('restored-output') && document.querySelectorAll('[role=tab]').length===2");
-  assert.equal(await terminalEval("document.getElementById('status').textContent"),'Shell stopped');
+  await waitTerminal("document.getElementById('status').textContent==='Shell running'");
   assert.equal(await terminalEval("document.getElementById('output').textContent.includes('alternate-only')"),false);
   const hasSavedColor = "window.heliosTerminal.state().then(s=>testControl('history',{generation:s.generation,from:Math.max(0,s.screen.history.next-64),count:64})).then(r=>r.page.rows.flat().some(([text,style])=>text.includes('restored-output')&&style.fg===1))";
   assert.equal(await terminalEval(hasSavedColor),true,'saved scrollback retains ANSI color');
-  assert.equal((await terminalEval("testControl('start')")).ok,true);
-  assert.equal(await terminalEval(hasSavedColor),true,'starting a fresh shell keeps the restored scrollback');
   await terminalEval("document.getElementById('keep-history').click()");
   await waitTerminal("document.getElementById('keep-history').getAttribute('aria-pressed')==='false'");
   await assert.rejects(readFile(join(work,'ud','terminal-history',projectId+'.json')), {code:'ENOENT'});
@@ -675,8 +846,8 @@ try {
 
   await openTerminalFor(reopened,linkedId);
   await waitTerminal(`document.getElementById('path').textContent===${JSON.stringify(linkedDir)}`);
-  assert.equal(await terminalEval("document.getElementById('status').textContent"),'Shell stopped','restarting Helios does not run an action');
-  assert.equal(await terminalEval("document.getElementById('output').textContent"),'','a linked chat has its own terminal history');
+  await waitTerminal("document.getElementById('status').textContent==='Shell running'");
+  assert.doesNotMatch(await terminalEval("document.getElementById('output').textContent"),/restored-output|action-fixture:/,'a linked chat starts clean and does not run a saved action');
   await terminalEval("document.getElementById('actions-open').click()");
   await waitTerminal("document.querySelector('#actions-list strong')?.textContent==='Run fixture'");
   await actionButton('Run Run fixture');
@@ -686,6 +857,28 @@ try {
   await waitTerminal("document.querySelector('#actions-list strong')?.textContent==='Run fixture'");
   await actionButton('Remove Run fixture');
   await waitTerminal("document.getElementById('actions-list').textContent==='No saved actions'");
+  const importCommand = "printf '%s\\n' 'first imported line'\nprintf '%s:%s\\n' 'last imported line' \"$PWD\"";
+  await writeFile(join(linkedDir,'t3.json'),JSON.stringify({scripts:[
+    {name:'Imported fixture',command:importCommand,icon:'play',runOnWorktreeCreate:true},
+    {name:'Other fixture',command:'exit 8'},
+    {name:'Invalid fixture',command:'\u001b bad'},
+  ]}));
+  await terminalEval("document.getElementById('action-import-open').click()");
+  await waitTerminal("!document.getElementById('action-import').hidden && document.querySelectorAll('#action-import-candidates input').length===2");
+  assert.equal(await terminalEval("document.querySelector('#action-import-candidates code').textContent"),importCommand);
+  assert.equal(await terminalEval("document.getElementById('action-import-confirm').disabled"),true);
+  await terminalEval("document.querySelector('#action-import-candidates input').click()");
+  await terminalEval("document.getElementById('action-import-confirm').click()");
+  await waitTerminal("document.getElementById('action-import').hidden && document.querySelector('#actions-list strong')?.textContent==='Imported fixture'");
+  assert.equal(await terminalEval("document.getElementById('output').textContent"),'action-fixture:'+linkedDir+'\n','import leaves the terminal output alone');
+  await actionButton('Run Imported fixture');
+  await waitTerminal(`document.getElementById('status').textContent==='Shell exited' && document.getElementById('output').textContent.includes(${JSON.stringify('last imported line:'+linkedDir)})`);
+  assert.equal(await terminalEval("document.getElementById('output').textContent"),'first imported line\nlast imported line:'+linkedDir+'\n');
+  await terminalEval("document.getElementById('actions-open').click()");
+  await waitTerminal("document.querySelector('#actions-list strong')?.textContent==='Imported fixture'");
+  await terminalEval("document.getElementById('action-import-open').click()");
+  await waitTerminal("!document.getElementById('action-import').hidden && document.querySelector('#action-import-candidates strong')?.textContent==='Other fixture'");
+  assert.equal(await terminalEval("document.querySelectorAll('#action-import-candidates input').length"),1);
   console.log('desktop project actions persist across relaunch and run in the active linked checkout');
 } finally {
   await app?.close().catch(() => {});
@@ -701,5 +894,8 @@ try {
     }
   }
   await new Promise(ok => foreignServer.close(ok));
+  for (const socket of previewSockets) socket.destroy();
+  previewServer.closeAllConnections();
+  await new Promise(ok => previewServer.close(ok));
   await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

@@ -146,11 +146,14 @@
 
   /* ---------- popover ---------- */
   function fillPop() {
+    const act = document.activeElement, inPop = pop.contains(act), key = inPop ? act.dataset.cp : null;
     const v = VIEW[C.state];
     pop.innerHTML = `<div class="cp-head"><span class="dot ${v.dot}"></span><b>${v.label}</b></div><p class="cp-sum">${esc(summary())}</p>` +
       `<dl class="cp-rows">${rows().map(([l, val, d]) => `<div><dt>${l}</dt><dd><span class="dot ${d}"></span>${esc(val)}</dd></div>`).join('')}</dl>` +
       `<div class="cp-foot">${H.live ? '' : '<button type="button" class="btn btn-ghost sm" data-cp="sim" aria-haspopup="menu">Simulate</button>'}` +
       `<button type="button" class="btn btn-secondary sm" data-cp="sync"${C.state === 'syncing' ? ' disabled' : ''}>${C.settled === 'unreachable' ? 'Retry' : 'Sync now'}</button></div>`;
+    /* the rebuild destroys the focused button: put focus back on its twin, or on the first enabled one */
+    if (inPop) (pop.querySelector(`[data-cp="${key}"]:not([disabled])`) || pop.querySelector('button:not([disabled])'))?.focus();
   }
   function closePop(refocus) {
     if (!pop) return;

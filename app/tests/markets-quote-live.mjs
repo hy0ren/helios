@@ -138,7 +138,7 @@ try {
   const cons = panel('Analyst consensus');
   assert.match(await flat(cons), /Strong buy/);
   assert.match(await flat(cons.locator('.mfd-head')), /41 analysts/);
-  assert.equal(await cons.locator('.q-bar i').count(), 4, 'a count of zero draws no segment');
+  assert.equal(await cons.locator('.q-bar').count(), 0, 'counts are text; the target track is the display\'s one chart');
   assert.deepEqual(await cons.locator('.q-counts li').allInnerTexts().then(a => a.map(t => t.replace(/\s+/g, ' ').trim())), ['Strong buy 14', 'Buy 18', 'Hold 7', 'Sell 1', 'Strong sell 0']);
   for (const [label, v] of [['Low', '$210.00'], ['Median', '$300.00'], ['Mean', '$298.40'], ['High', '$350.00']]) assert.equal(await flat(cons.locator('.q-fact', { has: page.locator(`dt:text-is("${label}")`) }).locator('dd')), v);
   assert.match(await flat(cons.locator('.q-now')), /\$267\.02/);
@@ -270,7 +270,8 @@ try {
   // A poll that fails keeps the last good figures
   liveDown = true; const before = askedLive.length;
   await page.evaluate(() => window.spied.fn());
-  while (askedLive.length === before) await page.waitForTimeout(20);
+  for (let i = 0; i < 150 && askedLive.length === before; i++) await page.waitForTimeout(20);
+  assert.notEqual(askedLive.length, before, 'poll never asked');
   await page.waitForTimeout(150);
   assert.match(await flat(read), /\$271\.50/);
   liveDown = false; price = 267.02;

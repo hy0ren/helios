@@ -61,8 +61,38 @@ test('answers are cached for 24 hours', async () => {
   const c = createCapabilities({ probe: async () => { n++; return init; }, home: await home(), now: () => t });
   await c.claude('opus'); t = 23 * 3600_000; await c.claude('opus'); assert.equal(n, 1);
   t = 25 * 3600_000; await c.claude('opus'); assert.equal(n, 2);
-  let fail = true, m = 0;
-  const f = createCapabilities({ probe: async () => { m++; if (fail) throw new Error('x'); return init; }, home: await home() });
-  await f.claude('opus'); fail = false; await f.claude('opus'); assert.equal(m, 2);
+  let fail = true, m = 0, u = 0;
+  const f = createCapabilities({ probe: async () => { m++; if (fail) throw new Error('x'); return init; }, home: await home(), now: () => u });
+  await f.claude('opus'); fail = false; u = 6 * 60_000; await f.claude('opus'); assert.equal(m, 2);
   await f.claude('opus'); assert.equal(m, 2);
+});
+
+test('concurrent calls share one probe', async () => {
+  let n = 0;
+  const c = createCapabilities({ probe: async () => { n++; await new Promise(r => setTimeout(r, 20)); return init; }, home: await home() });
+  const [a, b] = await Promise.all([c.all(), c.claude('opus')]);
+  assert.equal(n, 1);
+  assert.equal(a.claude.opus.fast, 'Uses extra usage credits');
+  assert.equal(b.fast, 'Uses extra usage credits');
+});
+
+test('a failed probe is remembered for 5 minutes, the Codex file still read', async () => {
+  let t = 0, n = 0;
+  const h = await home();
+  const c = createCapabilities({ probe: async () => { n++; throw new Error('no claude'); }, home: h, now: () => t });
+  assert.deepEqual(await c.claude('opus'), CLAUDE_FALLBACK);
+  t = 4 * 60_000;
+  await writeFile(join(h, '.codex/config.toml'), 'model = "gpt-6.1-terra"\n');
+  assert.equal((await c.codex('')).ultra, true);
+  assert.equal(n, 1);
+  t = 6 * 60_000; await c.claude('opus'); assert.equal(n, 2);
+});
+
+test('an answer without models is a failure, not an empty cache', async () => {
+  let t = 0, n = 0;
+  const c = createCapabilities({ probe: async () => { n++; return n === 1 ? {} : init; }, home: await home(), now: () => t });
+  assert.deepEqual(await c.claude('opus'), CLAUDE_FALLBACK);
+  t = 6 * 60_000;
+  assert.equal((await c.claude('opus')).fast, 'Uses extra usage credits');
+  assert.equal(n, 2);
 });

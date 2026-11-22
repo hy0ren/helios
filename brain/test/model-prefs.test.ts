@@ -94,7 +94,7 @@ test('a harness turn on Claude uses the saved model and the session effort; effo
   await harness.send(id, 'hello');
   for (let i = 0; i < 400 && !seen.length; i++) await new Promise(r => setTimeout(r, 5));
   assert.equal(seen[0].model, 'opus'); assert.equal(seen[0].effort, 'high');
-  await assert.rejects(harness.update(id, { effort: 'max' } as never));
+  await assert.rejects(harness.update(id, { effort: 'ultra' } as never));
 });
 
 test('the choices API needs a session, lists every provider, and saves a valid choice', async t => {
@@ -114,4 +114,25 @@ test('the choices API needs a session, lists every provider, and saves a valid c
   assert.equal((await client.req('PATCH', '/api/model-choices', { claude: 'opus' }, { origin: 'http://evil.example' })).status, 403);
   const ok = await client.req('PATCH', '/api/model-choices', { claude: 'opus', codex: 'gpt-5.5-codex' }, { origin: client.origin });
   assert.equal(ok.status, 200); assert.equal(ok.body.choices.claude, 'opus'); assert.deepEqual(ok.body.codex, ['gpt-5.5-codex']);
+});
+
+test('the capabilities API needs a session and reports saved models with their levels, or the fallbacks', async t => {
+  const { startServer } = await import('../src/server.ts');
+  const { createPolicy } = await import('../src/policy.ts');
+  const { Client, Authenticator } = await import('./helpers/authenticator.ts');
+  const fake = { all: async () => ({ claude: {}, codex: {}, codexDefault: 'gpt-x' }), claude: async () => ({ levels: ['low', 'high'], fast: 'Uses extra usage credits', ultra: false }), codex: async () => ({ levels: ['medium'], fast: null, ultra: true }) };
+  const boot = async (extra: object) => {
+    const { manager, vault, dir } = await registry(t), log = new EventLog(vault), appDir = join(dir, 'app'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), 'test');
+    const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, log, index: new Index(join(dir, `index.db`)), policy: createPolicy(log), appDir, models: manager, ...extra } as never);
+    t.after(() => server.close()); return { client: new Client(server.url, `localhost:${new URL(server.url).port}`), manager };
+  };
+  const { client: withCaps, manager } = await boot({ capabilities: fake });
+  assert.equal((await withCaps.get('/api/models/capabilities')).status, 401);
+  await withCaps.register(new Authenticator());
+  await manager.choose({ claude: 'opus', codex: '' });
+  assert.deepEqual((await withCaps.get('/api/models/capabilities')).body, { claude: { model: 'opus', levels: ['low', 'high'], fast: 'Uses extra usage credits' }, codex: { model: 'gpt-x', levels: ['medium'], ultra: true, fast: null }, free: { levels: ['low', 'medium', 'high'] }, local: { levels: [], thinking: true } });
+  const { client: bare } = await boot({});
+  await bare.register(new Authenticator());
+  const b = (await bare.get('/api/models/capabilities')).body;
+  assert.deepEqual([b.claude.levels, b.codex.levels, b.codex.ultra], [['low', 'medium', 'high', 'xhigh', 'max'], ['low', 'medium', 'high'], false]);
 });

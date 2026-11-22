@@ -77,9 +77,8 @@ try {
   assert.match(await hoodie.locator('.lg-tool').textContent(), /^Claude Code$/);
   await hoodie.locator('.lg-head').click();
   for (const s of ['WebSearch hoodie prices', 'Edit notes/hoodies.md', 'Write notes/summary.md']) await hoodie.getByText(s).waitFor();
-  const ros = main.locator('.lg-ros');
-  assert.equal(await ros.locator('.lg-ro.tot b').textContent(), '2', 'two runs between 11 PM and 7 AM');
-  assert.equal(await ros.locator('.lg-ro', { hasText: 'Failed' }).locator('b').textContent(), '1');
+  const sub = await main.locator('.page-head .sub').textContent();
+  assert.match(sub, /While you slept, agents ran 2 times and 1 failed\./, 'live subtitle counts the runs between 11 PM and 7 AM');
 
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);

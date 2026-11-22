@@ -34,7 +34,7 @@ export function createCity(d: { vault: Vault; log: EventLog; agents: Agents; app
   async function buildings(): Promise<Building[]> {
     const n = await d.vault.read(FILE).catch(() => null);
     const list = n?.fm.buildings;
-    return Array.isArray(list) ? list.filter((b: any) => b && text(b.id) && text(b.name) && STYLES.includes(b.style) && Array.isArray(b.floors)) : [];
+    return Array.isArray(list) ? list.filter((b: any) => b && text(b.id) && text(b.name) && STYLES.includes(b.style) && Array.isArray(b.floors) && b.floors.every((f: any) => f && typeof f === 'object')) : [];
   }
   async function links(): Promise<Link[]> {
     const list = (await d.vault.read(FILE).catch(() => null))?.fm.links;

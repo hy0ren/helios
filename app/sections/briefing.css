@@ -1,7 +1,7 @@
 /* Briefings section. Every selector is scoped under .sec-briefing. */
 
 /* page rhythm: displays and grids below the head are spaced by --gap */
-.sec-briefing > .mfd,.sec-briefing > .br-grid,.sec-briefing > .br-pair{margin-top:var(--gap)}
+.sec-briefing > .mfd,.sec-briefing > .br-pair{margin-top:var(--gap)}
 .sec-briefing > .page-head + *{margin-top:0}
 .sec-briefing small{font-size:var(--t-sm);font-weight:400;color:var(--ink-2)}
 .sec-briefing .stat-value small{margin-left:2px}
@@ -20,12 +20,6 @@
   .sec-briefing .page-head .actions{grid-area:3 / 1;margin-top:12px;flex-wrap:wrap}
   .sec-briefing .page-head .sub{grid-area:2 / 1}
 }
-
-/* Today: Herald's counts, one quiet readout row between the head and the calendar */
-.sec-briefing .br-counts{display:flex;flex-wrap:wrap;row-gap:12px;margin:-4px 0 20px}
-.sec-briefing .br-counts>div{padding:2px 22px;border-left:1px solid var(--line)}
-.sec-briefing .br-counts>div:first-child{padding-left:2px;border-left:0}
-@container main (max-width:640px){.sec-briefing .br-counts>div{padding:2px 16px}}
 
 /* ---------- day ruler: 6:00 to 24:00 on one line ---------- */
 .sec-briefing .br-day{padding-bottom:14px}
@@ -64,10 +58,6 @@
   .sec-briefing .br-labels{display:none}
   .sec-briefing .br-list{display:block}
 }
-
-/* ---------- Today: reading column and instrument column ---------- */
-.sec-briefing .br-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:var(--gap);align-items:start}
-@container main (max-width:720px){.sec-briefing .br-grid{grid-template-columns:minmax(0,1fr)}}
 
 /* reach out: let the context line wrap instead of clipping */
 .sec-briefing .br-people .row-meta{white-space:normal}
@@ -123,7 +113,7 @@
 .sec-briefing .br-day .mfd-foot{margin-top:14px;line-height:1.5}
 
 /* ---------- This week ---------- */
-.sec-briefing .br-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap);align-items:start}
+.sec-briefing .br-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap);align-items:stretch}
 .sec-briefing .br-pair.wide{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}
 @container main (max-width:720px){.sec-briefing .br-pair,.sec-briefing .br-pair.wide{grid-template-columns:minmax(0,1fr)}}
 

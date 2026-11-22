@@ -19,8 +19,9 @@ export async function syncNote(vault: Vault, index: Index, rel: string) {
       if (type) {
         const collection = COLLECTIONS[type];
         const records = (collection.toRecords ? collection.toRecords(note) : [collection.toRecord(note)]) as { id?: unknown }[];
-        if (collection.file) for (const old of index.list(type) as { id: string }[]) {
-          if (!records.some(r => r.id === old.id)) index.remove(type, old.id);
+        // File collections own all their records; folder collections only those that point at this note.
+        for (const old of index.list(type) as { id: string; provenance?: { ref?: string } }[]) {
+          if (!records.some(r => r.id === old.id) && (collection.file || old.provenance?.ref === rel)) index.remove(type, old.id);
         }
         for (const rec of records) if (typeof rec.id === 'string' && rec.id) index.upsert(type, rec);
       }

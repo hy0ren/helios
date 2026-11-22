@@ -125,7 +125,7 @@ export async function addPerson(vault: Vault, input: any): Promise<{ record: obj
   if (input.since !== undefined && !validSince(input.since)) return 'Give when you got together as a month';
   if (input.email !== undefined && !validEmail(input.email)) return 'That email doesn’t look right';
   const fields: Record<string, unknown> = { circle: input.circle, ...(input.relation !== undefined ? { relation: input.relation.trim() } : {}),
-    ...(input.cadence ? { cadence: input.cadence } : {}), ...(input.since ? { since: input.since } : {}), ...(input.circle === 'Romantic' ? { romantic: true } : {}) };
+    ...(input.cadence ? { cadence: input.cadence } : {}), ...(input.since ? { since: input.since } : {}), romantic: input.circle === 'Romantic' ? true : undefined }; // undefined drops a stale flag on a re-circle
   const email = input.email ? normalizeEmail(input.email) : '';
   const { notes, paths } = await peopleNotes(vault);
   const same = notes.find(n => n.fm.type === 'person' && typeof n.fm.name === 'string' && n.fm.name.trim().toLowerCase() === name.toLowerCase());

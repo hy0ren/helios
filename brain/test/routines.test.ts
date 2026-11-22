@@ -48,6 +48,17 @@ test('checking a routine step twice records it once; unchecking removes it; unkn
   assert.equal(await checkRoutine(vault, '2026-10-20', { routine: 'noon', step: 'Cleanse', done: true } as never), 'invalid');
 });
 
+test('a new mood without a note clears the previous note', async () => {
+  const { vault } = await setup();
+  await setMood(vault, '2026-10-21', { score: 2, note: 'Slept badly' });
+  await setMood(vault, '2026-10-21', { score: 4 });
+  const fm = (await vault.read('Pillars/Wellness/Daily/2026-10-21.md')).fm as any;
+  assert.deepEqual([fm.mood, fm.moodNote], [4, undefined]);
+  await setMood(vault, '2026-10-21', { score: 3, note: 'Fine' });
+  await setMood(vault, '2026-10-21', { score: 5, note: '' });
+  assert.deepEqual([(await vault.read('Pillars/Wellness/Daily/2026-10-21.md')).fm.mood, (await vault.read('Pillars/Wellness/Daily/2026-10-21.md')).fm.moodNote], [5, undefined]);
+});
+
 test('mood is 1–5 on today’s note, beside Health data', async () => {
   const { vault } = await setup();
   await vault.write('Pillars/Wellness/Daily/2026-10-20.md', { id: 'wellness-2026-10-20', type: 'wellness-day', sensitivity: 'local', source: { kind: 'service', ref: 'h' }, date: '2026-10-20', steps: 900 } as never, '');

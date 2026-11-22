@@ -38,34 +38,16 @@
     const title = `<span class="pj-title" tabindex="0"${h.ai(p.name + '\n' + p.ctx, 'project')}><span class="pj-mark">${h.icon(p.icon)}</span>${esc(p.name)}</span>`;
     return h.pageHead(title, `<span class="pj-status">${h.pill(p.status[0], p.status[1])}</span>${esc(p.line)}`, actions || (
       h.button('View vault notes', { attrs: 'data-pj="vault"' }) +
-      h.button('Hand to Helios', { variant: 'ai', glyph: true, attrs: 'data-pj="hand"' }) +
+      h.button('Hand to Helios', { variant: 'ghost', glyph: true, attrs: 'data-pj="hand"' }) +
       (H.live ? h.button('Edit project', { variant: 'ghost', attrs: `data-pj="edit" data-id="${esc(p.id)}"` }) + h.button('Delete project', { variant: 'ghost', attrs: `data-pj="delete" data-id="${esc(p.id)}"` }) : '')));
   }
 
+  function lede(text) {
+    return `<p class="pj-lede">${text}</p>`;
+  }
   function readouts(list) {
     return `<div class="pj-read">${list.map(([v, l, s, tone, d]) =>
       `<div class="pj-ro" tabindex="0"${h.ai(d || (l + ': ' + String(v).replace(/<[^>]+>/g, '')), 'metric')}>${h.stat(v, l, s, tone)}</div>`).join('')}</div>`;
-  }
-
-  /* milestones on a measured time axis: month ticks, elapsed fill, white "today" needle */
-  function track(ms, from, to) {
-    const span = to - from, pos = d => Math.max(0, Math.min(100, (d - from) / span * 100));
-    const now = pos(TODAY);
-    let months = '';
-    for (let d = new Date(from.getFullYear(), from.getMonth() + 1, 1); d <= to; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
-      const x = pos(d);
-      months += `<i class="pj-tk" style="left:${x}%"></i>`;
-      if (Math.abs(x - now) < 1.5) continue; /* only when the month tick sits on the needle */
-      months += `<span class="pj-mo" style="left:${x}%">${MON[d.getMonth()]}${d.getMonth() === 0 ? ` <small class="num pj-yr">${d.getFullYear()}</small>` : ''}</span>`;
-    }
-    const pts = ms.map((m, i) => {
-      const x = pos(m.d), side = i % 2 ? 'dn' : 'up', rt = x > 70 ? ' rt' : '';
-      return `<div class="pj-ms ${m.s} ${side}${rt}" style="left:${x}%" tabindex="0"${h.ai(m.t + '\n' + (m.s === 'done' ? 'Done ' : m.s === 'now' ? 'In progress, due ' : 'Planned for ') + fmt(m.d) + (m.d.getFullYear() > 2026 ? ', ' + m.d.getFullYear() : '') + '. ' + (m.c || ''), 'project')}>` +
-        `<i class="pj-node"></i><span class="pj-ml"><time class="num">${fmt(m.d)}</time><span>${m.t}</span></span></div>`;
-    }).join('');
-    return `<div class="pj-track" role="img" aria-label="Milestones from ${fmt(from)} to ${fmt(to)}, today is Oct 23">` +
-      `<div class="pj-line"><i style="width:${now}%"></i></div>${months}` +
-      `<span class="pj-today" style="left:${now}%"><i></i><span>Today</span></span>${pts}</div>`;
   }
 
   /* line chart; series values in data units, x = index. Labels live in HTML so they never stretch. */
@@ -164,16 +146,16 @@
       return `<a class="pj-project-row" href="#/projects/${id}"><span class="pj-project-icon">${h.icon(p.icon)}</span><span class="pj-project-info"><b>${esc(p.name)}</b><small>${esc(({ 'p-clothing':'Clothing line','p-tutor':'Tutoring service','p-roblox':'Game development','p-drone':'Aerial footage','p-brand':'Public presence','p-faceless':'Short-form content','p-books':'Publishing','p-photo':'Client photography','p-posting':'Medium, Substack and LinkedIn','p-helios':'Personal AI hub' })[id] || 'Personal project')}</small></span><span class="pj-project-stage">${h.pill(p.status[0],p.status[1])}</span><span class="pj-project-next">${esc(p.next)}</span>${h.icon('chevron-right','s14')}</a>`;
     }).join('');
     const focus = ['p-clothing','p-tutor','p-helios'].filter(id=>P[id]).map(id => item(P[id].name, P[id].next, `<a class="btn sm" href="#/projects/${id}">Open project</a>`)).join('');
-    return h.pageHead('Current projects', 'Your businesses, creative work and builds, together in HELIOS.', h.button('Plan my next steps',{variant:'ai',attrs:'data-pj="portfolio-plan"'})) +
-      h.panel('Project portfolio', projects.length+' active', readouts([[String(projects.length),'current projects','One workspace for each','lg'],['2','clothing directions','VYCE and Solace'],['10','name concepts','Explore the clothing shortlist'],['1','shared hub','Project HELIOS']]) + `<div class="pj-portfolio">${rows}</div>`, {status:'run'}) +
-      cols(h.panel('Next decisions', 'Start here', `<div class="pj-overview-focus">${focus}</div>`,{status:'you'}), h.panel('Connected by HELIOS','',item('One place to keep moving','Each project has its own working view, next steps, notes and files. Ask Helios with the project context already attached.') + item('Previous projects','Your earlier work is still available in Past, including the original calculus tutoring project.'),{status:'none'}));
+    return h.pageHead('Current projects', 'Your businesses, creative work and builds, together in Helios.', h.button('Plan my next steps',{variant:'ghost',attrs:'data-pj="portfolio-plan"'})) +
+      h.panel('Project portfolio', projects.length+' active', lede(`${projects.length} current projects: two clothing directions, VYCE and Solace, ${CONCEPTS.length} name concepts, and one shared hub, Project Helios.`) + `<div class="pj-portfolio">${rows}</div>`, {status:'run'}) +
+      cols(h.panel('Next decisions', 'Start here', `<div class="pj-overview-focus">${focus}</div>`,{status:'you'}), h.panel('Connected by Helios','',item('One place to keep moving','Each project has its own working view, next steps, notes and files. Ask Helios with the project context already attached.') + item('Previous projects','Your earlier work is still available in Past, including the original calculus tutoring project.'),{status:'none'}));
   }
   function clothing() {
     const p=P['p-clothing'], s=st(), direction=s.direction || '', concept=s.concept || '';
     const names=CONCEPTS.map(([n,t]) => `<button type="button" class="pj-concept" data-pj="concept" data-value="${esc(n)}" aria-pressed="${concept===n}"><b>${esc(n)}</b><small>${esc(t || 'Name concept')}</small><span class="pj-choice" aria-hidden="true">${h.icon(concept===n ? 'check' : 'plus','s14')}</span></button>`).join('');
     const hero=h.panel('Brand direction', direction ? esc(direction)+' selected' : 'Decision open',
       `<div class="pj-identity">${['VYCE','Solace'].map(n=>`<button class="pj-identity-option" type="button" data-pj="direction" data-value="${n}" aria-pressed="${direction===n}"><span class="pj-wordmark">${n}</span><small>${n==='VYCE'?'Sharper streetwear. Statement pieces.':'Quiet essentials. Everyday comfort.'}</small><span class="pj-caption">${direction===n?'Selected direction':'Explore this direction'}</span></button>`).join('')}</div>` +
-      `<div class="pj-decision"><p>${direction ? `<b>${esc(direction)}</b> is the working direction. ${concept ? `<b>${esc(concept)}</b> is on your shortlist.` : 'Choose a name concept below.'}` : 'Two directions, one clothing line. Choose a working direction to shape the first capsule.'}</p>${h.button('Compare with Helios',{variant:'ai',size:'sm',attrs:'data-pj="compare"'})}</div>`,{cls:'pj-hero',status:direction?'run':'you'});
+      `<div class="pj-decision"><p>${direction ? `<b>${esc(direction)}</b> is the working direction. ${concept ? `<b>${esc(concept)}</b> is on your shortlist.` : 'Choose a name concept below.'}` : 'Two directions, one clothing line. Choose a working direction to shape the first capsule.'}</p>${h.button('Compare with Helios',{variant:'ghost',size:'sm',attrs:'data-pj="compare"'})}</div>`,{cls:'pj-hero',status:direction?'run':'you'});
     const concepts=h.panel('Names in exploration','10 concepts',`<div class="pj-concepts">${names}</div>`,{foot:concept ? `Current shortlist: <b>${esc(concept)}</b>. Select another concept to compare.` : 'Select a concept to put it on your working shortlist.',status:'none'});
     const capsule=h.panel('First capsule','3 pieces',table(['Piece','Fit / material','Next step'],[
       ['Heavyweight tee','Relaxed, cotton','Request samples'],['Everyday hoodie','Boxy, brushed fleece','Choose weight'],['Studio cap','Unstructured, cotton twill','Explore embroidery']
@@ -187,12 +169,12 @@
   function tutor() {
     const p=P['p-tutor'], selected=Number.isInteger(st().session)?st().session:1, session=SESSIONS[selected];
     const days=SESSIONS.map(([day,date,time,name,subject],i)=>`<div class="pj-day"><h4>${day} <span class="num">${date}</span></h4>${time ? `<button class="pj-session" type="button" data-pj="session" data-value="${i}" aria-pressed="${selected===i}"><span class="pj-session-time num">${time}</span><b>${name}</b><small>${subject}</small></button>` : '<span class="pj-caption">Open for intake</span>'}</div>`).join('');
-    const hero=h.panel('Session planner','Oct 26–30',readouts([['3','students','In the sample roster','lg'],['4','sessions','Planned next week'],['4h','teaching time','One-hour sessions'],['1','open afternoon','Friday intake']])+`<div class="pj-week-grid">${days}</div>`+details(session[3]+' / '+session[4], session[5]+'. Recap the last session, work through examples and finish with independent practice.','Prepare lesson','data-pj="lesson"'),{cls:'pj-hero',status:'run'});
+    const hero=h.panel('Session planner','Oct 26–30',lede('3 students in the sample roster, 4 one-hour sessions planned for next week, and Friday open for intake.')+`<div class="pj-week-grid">${days}</div>`+details(session[3]+' / '+session[4], session[5]+'. Recap the last session, work through examples and finish with independent practice.','Prepare lesson','data-pj="lesson"'),{cls:'pj-hero',status:'run'});
     const roster=h.panel('Learning plans','3 students',table(['Student','Focus','Next milestone'],[['Alex M.','Algebra','Solve multi-step equations'],['Jamie K.','Calculus','Explain a limit in their own words'],['Taylor R.','Study skills','Follow a weekly study plan']]),{status:'none'});
     return workspace(p,hero,roster+h.panel('Service setup','Before the first intake',item('A clear first session','Start with the student’s goals and a short diagnostic. Use the result to agree on the next four lessons.')+item('Availability and packages','Define a weekly schedule and lesson packages before opening intake.'),{status:'off'})+agentsPanel(p));
   }
   function board(lanes, cards, action) {
-    return `<div class="pj-board">${lanes.map((lane,i)=>`<div class="pj-lane"><h4>${esc(lane)}</h4><span class="pj-lane-meta num">${cards.filter(c=>c.stage===i).length} ${action==='game'?'games':'items'}</span>${cards.filter(c=>c.stage===i).map(c=>`<button type="button" class="pj-work-card" data-pj="${action}" data-value="${esc(c.id)}" aria-pressed="${(st()[action] || (action==='game'?'obby':''))===c.id}"><small class="pj-card-type">${esc(c.type)}</small><b>${esc(c.name)}</b><p>${esc(c.desc)}</p><span class="pj-card-foot">${esc(c.next)}</span></button>`).join('')}${!cards.some(c=>c.stage===i)?'<p class="pj-caption">Nothing here yet</p>':''}</div>`).join('')}</div>`;
+    return `<div class="pj-board">${lanes.map((lane,i)=>`<div class="pj-lane"><h4>${esc(lane)}</h4><span class="pj-lane-meta num">${cards.filter(c=>c.stage===i).length} ${action==='game'?(cards.filter(c=>c.stage===i).length===1?'game':'games'):(cards.filter(c=>c.stage===i).length===1?'item':'items')}</span>${cards.filter(c=>c.stage===i).map(c=>`<button type="button" class="pj-work-card" data-pj="${action}" data-value="${esc(c.id)}" aria-pressed="${(st()[action] || (action==='game'?'obby':''))===c.id}"><small class="pj-card-type">${esc(c.type)}</small><b>${esc(c.name)}</b><p>${esc(c.desc)}</p><span class="pj-card-foot">${esc(c.next)}</span></button>`).join('')}${!cards.some(c=>c.stage===i)?'<p class="pj-caption">Nothing here yet</p>':''}</div>`).join('')}</div>`;
   }
   const GAMES=[
     {id:'tycoon',stage:0,name:'Neighborhood tycoon',type:'Tycoon concept',desc:'Build a small business, reinvest and expand.',next:'Define the first upgrade'},
@@ -201,13 +183,13 @@
   ];
   function roblox() {
     const p=P['p-roblox'], selected=GAMES.find(g=>g.id===st().game)||GAMES[1], tested=!!(st().playtests||{})[selected.id];
-    const hero=h.panel('Development board','From idea to playable',readouts([['3','game concepts','One loop at a time','lg'],['1','in development','Checkpoint rush'],['1','ready for feedback','After-school hangout'],['0','published games','First release ahead']])+board(['Concept','Building','Playtest','Live'],GAMES,'game')+details(selected.name,selected.desc+' Next: '+selected.next.toLowerCase()+'.','Plan playtest','data-pj="playtest-plan"'),{cls:'pj-hero',status:'run'});
+    const hero=h.panel('Development board','From idea to playable',lede('3 game concepts. Checkpoint rush is in development, After-school hangout is ready for feedback, and nothing is published yet.')+board(['Concept','Building','Playtest','Live'],GAMES,'game')+details(selected.name,selected.desc+' Next: '+selected.next.toLowerCase()+'.','Plan playtest','data-pj="playtest-plan"'),{cls:'pj-hero',status:'run'});
     const play=h.panel('Next playtest',tested?'Notes saved':'Feedback to collect',item('First five minutes','Can a new player understand the objective without help? Watch the tutorial, first reward and restart loop.',h.button(tested?'Review playtest notes':'Save playtest notes',{size:'sm',attrs:'data-pj="playtest-notes"'})),{status:tested?'ok':'off'});
     return workspace(p,hero,play+h.panel('Release checklist','First public build',h.checklist([['Core loop works from start to finish',true],['Tutorial tested with a new player',false],['Save and rejoin flow reviewed',false],['Thumbnail and description ready',false]].map(([t,d],i)=>[t,('release:'+i) in st().checks?st().checks['release:'+i]:d])).replace('class="checklist"','class="checklist" data-pj-list="release"'),{status:'off'})+agentsPanel(p));
   }
   function drone() {
     const p=P['p-drone'], ready=!!st().flightReady;
-    const hero=h.panel('Next flight','Practice session',readouts([['3','planned shots','Reveal, orbit, tracking','lg'],['2','batteries','Charge before departure'],['25m','session plan','Includes setup and review'],[ready?'Ready':'4 checks','preflight','Equipment preparation']])+`<div class="pj-mission">${[['eye','Slow reveal','Rise slowly to reveal the scene'],['reticle','Controlled orbit','Keep the subject centered'],['video','Steady tracking','Match a slow walking pace']].map(([ic,t,d])=>`<div class="pj-mission-step">${h.icon(ic)}<b>${t}</b><small>${d}</small></div>`).join('')}</div>`,{cls:'pj-hero',status:ready?'ok':'off'});
+    const hero=h.panel('Next flight','Practice session',lede('3 planned shots in a 25-minute session with setup and review. Two batteries to charge. '+(ready?'Preflight complete.':'Preflight: '+Object.values(st().preflight||{}).filter(Boolean).length+' of 4 checks.'))+`<div class="pj-mission">${[['eye','Slow reveal','Rise slowly to reveal the scene'],['reticle','Controlled orbit','Keep the subject centered'],['video','Steady tracking','Match a slow walking pace']].map(([ic,t,d])=>`<div class="pj-mission-step">${h.icon(ic)}<b>${t}</b><small>${d}</small></div>`).join('')}</div>`,{cls:'pj-hero',status:ready?'ok':'off'});
     const gear=h.panel('Preflight','Equipment and location',`<div class="pj-gear">${[['bolt','Batteries','Charged and seated'],['database','Memory card','Space checked'],['location','Flight area','Area and conditions reviewed'],['home','Return to home','Set and confirmed']].map(([ic,t,d],i)=>`<label class="pj-gear-row">${h.icon(ic,'s16')}<span><b>${t}</b><small>${d}</small></span><input type="checkbox" data-pj-preflight="${i}" aria-label="${t}"${(st().preflight||{})[i]?' checked':''}></label>`).join('')}</div><div class="pj-decision"><p>${ready?'All equipment checks are complete. Review the location before flying.':'Complete the four checks to prepare the session.'}</p>${h.button('Prepare flight log',{size:'sm',attrs:'data-pj="flight-log"'})}</div>`,{status:ready?'ok':'off'});
     const log=h.panel('Flight log','Recent practice',table(['Session','Focus','Footage'],[['Oct 18','Smooth motion','12 clips to review'],['Oct 11','Framing and exposure','8 clips organized']]),{status:'none'});
     return workspace(p,hero,gear+log+agentsPanel(p));
@@ -216,7 +198,7 @@
   function brand() {
     const p=P['p-brand'];
     const channels=[['Instagram','12','posts planned',40],['YouTube','3','video ideas',20],['LinkedIn','4','draft updates',30]];
-    const hero=h.panel('Public presence','Voice and consistency',`<div class="pj-channel-grid">${channels.map(([n,v,l,pct])=>`<div class="pj-channel"><h4>${n}</h4><strong class="num">${v}</strong><small>${l}</small>${h.progress(pct,{size:'sm',label:n+' content preparation'})}</div>`).join('')}</div>`+details('Build. Learn. Share.','Document the work behind your projects. Turn useful lessons and finished work into a consistent public presence.','Draft positioning','data-pj="positioning"'),{cls:'pj-hero',status:'run'});
+    const hero=h.panel('Public presence','Voice and consistency',`<div class="pj-channel-grid">${channels.map(([n,v,l,pct])=>`<div class="pj-channel"><h4>${n}</h4><small>${v} ${l}</small>${h.progress(pct,{size:'sm',label:n+' content preparation'})}</div>`).join('')}</div>`+details('Build. Learn. Share.','Document the work behind your projects. Turn useful lessons and finished work into a consistent public presence.','Draft positioning','data-pj="positioning"'),{cls:'pj-hero',status:'run'});
     const queue=h.panel('Content plan','3 starting pieces',table(['Piece','Pillar','Stage'],BRAND_CONTENT.map(([t,c,s])=>[t,c,h.pill(s,'sched')])),{head:h.button('Add idea',{size:'sm',attrs:'data-pj="add-brand-idea"'})});
     const ideas=(st().brandIdeas||[]).map(t=>item(t,'Added to the content backlog')).join('');
     return workspace(p,hero,queue+(ideas?h.panel('Idea backlog',`${st().brandIdeas.length} ideas`,ideas,{status:'none'}):'')+h.panel('Voice guide','Three principles',item('Show the process','Share the decision, experiment or lesson behind the result.')+item('Be specific','Use a real example from a project you are working on.')+item('Make it useful','Give the reader one idea they can put to work.'),{status:'none'})+agentsPanel(p));
@@ -232,19 +214,19 @@
     const switcher=`<div class="seg pj-platform-switch" role="group" aria-label="Content channel">${['All channels','Faceless Reels','Faceless Instagram'].map(n=>`<button type="button" class="${platform===n?'active':''}" data-pj="platform" data-value="${n}" aria-pressed="${platform===n}">${n}</button>`).join('')}</div>`;
     const hero=h.panel('Production queue',`${list.length} pieces`,switcher+board(['Script','Voice','Edit','Review'],list,'content')+(selected&&list.includes(selected)?details(selected.name,selected.desc,'Draft next step','data-pj="content-next"'):''),{cls:'pj-hero',status:'run'});
     const channelPanel=h.panel('Channel briefs','2 channels',item('Faceless Reels','Short videos built around a strong opening, clear narration and tight pacing.')+item('Faceless Instagram','A consistent visual identity across short videos, carousels and captioned posts.'),{status:'none'});
-    return workspace(p,hero,channelPanel+h.panel('Batch workflow','Keep production moving',item('Research once, adapt with care','Keep source notes with the script, adapt the pacing for each channel and review captions before scheduling.',h.button('Plan the next batch',{variant:'ai',size:'sm',attrs:'data-pj="batch"'})),{status:'off'})+agentsPanel(p));
+    return workspace(p,hero,channelPanel+h.panel('Batch workflow','Keep production moving',item('Research once, adapt with care','Keep source notes with the script, adapt the pacing for each channel and review captions before scheduling.',h.button('Plan the next batch',{variant:'ghost',size:'sm',attrs:'data-pj="batch"'})),{status:'off'})+agentsPanel(p));
   }
   const BOOKS=[['First title','Practical guide',1,'Outline'],['Second title','Guided journal',0,'Research'],['Third title','Short story collection',0,'Research']];
   function books() {
     const p=P['p-books'], selected=Number.isInteger(st().book)?st().book:0, book=BOOKS[selected];
-    const hero=h.panel('Publishing desk',book[0],readouts([['3','book concepts','In the title pipeline','lg'],['1','outline in progress','First title'],['0','published','Editorial review comes first'],['6','release stages','Research through publishing']])+`<div class="pj-book-strip">${['Research','Outline','Draft','Edit','Design','Publish'].map((t,i)=>`<div class="pj-book-step ${i<book[2]?'done':i===book[2]?'now':''}"><b>${t}</b><small>${i<book[2]?'Complete':i===book[2]?'In progress':'Upcoming'}</small></div>`).join('')}</div>`+details(book[0]+' / '+book[1],'Keep the outline, manuscript, editorial notes and cover brief together. The current stage is '+book[3].toLowerCase()+'.','Work on this title','data-pj="book-next"'),{cls:'pj-hero',status:'run'});
+    const hero=h.panel('Publishing desk',book[0],lede('3 book concepts in the title pipeline. Nothing is published yet, and editorial review comes before any release.')+`<div class="pj-book-strip">${['Research','Outline','Draft','Edit','Design','Publish'].map((t,i)=>`<div class="pj-book-step ${i<book[2]?'done':i===book[2]?'now':''}"><b>${t}</b><small>${i<book[2]?'Complete':i===book[2]?'In progress':'Upcoming'}</small></div>`).join('')}</div>`+details(book[0]+' / '+book[1],'Keep the outline, manuscript, editorial notes and cover brief together. The current stage is '+book[3].toLowerCase()+'.','Work on this title','data-pj="book-next"'),{cls:'pj-hero',status:'run'});
     const catalog=h.panel('Title pipeline','3 concepts',table(['Title','Format','Stage',''],BOOKS.map(([t,f,,stage],i)=>[t,f,h.pill(stage,i===selected?'run':'sched'),h.button(i===selected?'Selected':'Open title',{size:'sm',attrs:`data-pj="book" data-value="${i}" aria-pressed="${i===selected}"`})])),{status:'none'});
     return workspace(p,hero,catalog+h.panel('Editorial review','Before publication',item('Structure and usefulness','Read for clarity, repetition and a coherent chapter sequence.')+item('Accuracy and originality','Check sources, claims and rights for the full manuscript and artwork.')+item('Final reading pass','Proofread the formatted edition and inspect every page before release.'),{status:'off'})+agentsPanel(p));
   }
   const PACKAGES=[['Portraits','60 min','One person, one location'],['Personal brand','90 min','Portraits and working scenes'],['Product','Half day','A small product collection']];
   function photo() {
     const p=P['p-photo'], pack=st().photoPackage||'Portraits';
-    const hero=h.panel('Studio planner','Inquiries to delivery',readouts([['3','sample inquiries','In the booking pipeline','lg'],['1','shoot planned','Portfolio session'],['2','galleries','In selection and editing'],['3','package drafts','Choose a starting offer']])+`<div class="pj-package-options" role="group" aria-label="Photography package">${PACKAGES.map(([n,d,t])=>`<button class="pj-package" type="button" data-pj="package" data-value="${n}" aria-pressed="${pack===n}"><b>${n}</b><span class="num">${d}</span><small>${t}</small></button>`).join('')}</div>`+details(pack+' session',PACKAGES.find(x=>x[0]===pack)[2]+'. Prepare the client brief, shot list and delivery plan.','Prepare shoot brief','data-pj="shoot"'),{cls:'pj-hero',status:'run'});
+    const hero=h.panel('Studio planner','Inquiries to delivery',lede('3 sample inquiries in the booking pipeline, 1 shoot planned, and 2 galleries in selection and editing.')+`<div class="pj-package-options" role="group" aria-label="Photography package">${PACKAGES.map(([n,d,t])=>`<button class="pj-package" type="button" data-pj="package" data-value="${n}" aria-pressed="${pack===n}"><b>${n}</b><span class="num">${d}</span><small>${t}</small></button>`).join('')}</div>`+details(pack+' session',PACKAGES.find(x=>x[0]===pack)[2]+'. Prepare the client brief, shot list and delivery plan.','Prepare shoot brief','data-pj="shoot"'),{cls:'pj-hero',status:'run'});
     const bookings=h.panel('Booking pipeline','Next sessions',`<div class="rows">${[['26','Oct','Portfolio portraits','Planning','Confirm location'],['28','Oct','Personal brand session','Inquiry','Review the client brief'],['30','Oct','Product collection','Inquiry','Confirm the shot list']].map(([d,m,n,status,next])=>`<button class="row pj-booking" type="button" data-pj="booking" data-title="${n}"><span class="pj-booking-date"><b class="num">${d}</b><small>${m}</small></span><span class="row-main"><span class="row-title">${n}</span><span class="row-meta">${next}</span></span><span class="row-trail">${h.pill(status,status==='Planning'?'run':'sched')}</span></button>`).join('')}</div>`,{status:'none'});
     const galleries=h.panel('Client galleries','Delivery workflow',table(['Gallery','Stage','Next step'],[['Portrait selects','Selection','Choose the final images'],['Brand story','Editing','Color and retouch pass']]),{foot:'Brief, shoot, select, edit, deliver.'});
     return workspace(p,hero,bookings+galleries+agentsPanel(p));
@@ -264,12 +246,7 @@
       `<span class="pj-ph-s">${s === 'done' ? h.pill(w, 'done') : s === 'now' ? h.pill(w + ' done', 'run') : h.pill(w, 'sched')}</span>` +
       `<span class="pj-ph-c">${c}</span></li>`).join('');
     const hero = h.panel('Build order', 'Phase 4 of 7',
-      readouts([
-        ['3 of 7', 'phases done', 'Since Aug 14', 'lg', 'Helios build: 3 of 7 phases done'],
-        ['70%', 'Social pillar', 'Phase 4, in progress', 'run', 'Phase 4, Social pillar: 70% done'],
-        ['3,412', 'notes in the vault', '214 filed today by Librarian', '', 'Obsidian vault: 3,412 notes'],
-        ['13', 'agents built', workingAgents()+' working right now', '', '13 agents across 5 buildings in Agent city, '+workingAgents()+' working right now']
-      ]) + `<ol class="pj-phases">${rail}</ol>`, { cls: 'pj-hero', status: 'run' });
+      lede('3 of 7 phases done since Aug 14. Social pillar is 70% through phase 4. Helios has 13 agents across 5 buildings, '+workingAgents()+' working right now, and 3,412 notes in the vault.') + `<ol class="pj-phases">${rail}</ol>`, { cls: 'pj-hero', status: 'run' });
 
     const need = approved
       ? h.panel('Needs you', 'All clear', `<div class="item" tabindex="0"${h.ai('Install Google Calendar MCP in Cursor\nApproved. Sync is installing it.', 'job')}><div class="t">Install Google Calendar MCP in Cursor</div><div class="s">Approved. Sync is installing it now.</div></div>`)
@@ -316,7 +293,7 @@
       `<tr class="pj-total" tabindex="0"${h.ai(`${isTerms ? 'Total' : 'Net profit'}: $${total.toLocaleString('en-US')}\n${esc(p.name)}, ${esc(p.span)}`, 'metric')}><td>${isTerms ? 'Total' : 'Net profit'}</td><td class="r">${h.money(total, { cents: false })}</td></tr>`
     }</tbody></table>`, { status: 'none' });
 
-    return head(p, h.button('Ask Helios what to reuse', { variant: 'ai', glyph: true, attrs: 'data-pj="reuse"' })) +
+    return head(p, h.button('Ask Helios what to reuse', { variant: 'ghost', glyph: true, attrs: 'data-pj="reuse"' })) +
       hero + cols(retro, ledger + notesPanel(Object.assign({ name: p.name }, { notes: p.notes })));
   }
 

@@ -27,12 +27,15 @@ export function createPush(d: { secrets: Secrets; dataDir: string; subject?: str
   const serial = <T>(fn: () => Promise<T>): Promise<T> => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
 
   // VAPID keys live in the repo's .env (VAPID), made on first use.
-  async function vapid(): Promise<{ publicKey: string; privateKey: string }> {
+  // Memoized so two first calls can't each generate and save a different pair.
+  let keys: Promise<{ publicKey: string; privateKey: string }> | undefined;
+  const vapid = () => (keys ??= loadVapid().catch(e => { keys = undefined; throw e; }));
+  async function loadVapid(): Promise<{ publicKey: string; privateKey: string }> {
     const saved = await d.secrets.get('vapid');
     if (saved) return JSON.parse(saved);
-    const keys = webpush.generateVAPIDKeys();
-    await d.secrets.set('vapid', JSON.stringify(keys));
-    return keys;
+    const made = webpush.generateVAPIDKeys();
+    await d.secrets.set('vapid', JSON.stringify(made));
+    return made;
   }
   const load = async (): Promise<PushSubscription[]> => { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return []; } };
   const save = async (subs: PushSubscription[]) => { const tmp = `${file}.tmp-${process.pid}`; await writeFile(tmp, JSON.stringify(subs), { mode: 0o600 }); await rename(tmp, file); };

@@ -33,9 +33,10 @@
   const rise = r => (r.pct === null ? r.change : r.pct) >= 0;
   /* FRED series that have a Yahoo quote page */
   const QUOTE = { SP500: '^GSPC', NASDAQCOM: '^IXIC', DJIA: '^DJI', NIKKEI225: '^N225', CBBTCUSD: 'BTC-USD', CBETHUSD: 'ETH-USD', CBLTCUSD: 'LTC-USD', CBBCHUSD: 'BCH-USD', NASDAQQGLDI: 'GC=F', NASDAQQSLVO: 'SI=F', DCOILWTICO: 'CL=F', DCOILBRENTEU: 'BZ=F', DHHNGSP: 'NG=F', PCOPPUSDM: 'HG=F', PWHEAMTUSDM: 'ZW=F', DEXUSEU: 'EURUSD=X', DEXUSUK: 'GBPUSD=X', DEXJPUS: 'JPY=X', DEXCHUS: 'CNY=X', DGS10: '^TNX', DGS30: '^TYX' };
-  const line = r => { const quote = QUOTE[r.id], tag = quote ? 'a' : 'div'; return `<${tag} class="mr" ${quote ? `href="${esc(mk.href(quote))}"` : 'tabindex="0"'}${ai(`${r.name}, ${value(r)}\nAs of ${day(r.date)}, from ${r.source}.`, 'metric')}><span class="mr-n">${esc(r.name)}</span>${spark(r.points, rise(r))}<b class="num">${value(r)}</b>${delta(r)}</${tag}>`; };
+  const line = (r, bare) => { const quote = QUOTE[r.id], tag = quote ? 'a' : 'div'; return `<${tag} class="mr" ${quote ? `href="${esc(mk.href(quote))}"` : 'tabindex="0"'}${ai(`${r.name}, ${value(r)}\nAs of ${day(r.date)}, from ${r.source}.`, 'metric')}><span class="mr-n">${esc(r.name)}</span>${bare ? '' : spark(r.points, rise(r))}<b class="num">${value(r)}</b>${delta(r)}</${tag}>`; };
   const asOf = list => list.length ? day(list.reduce((a, r) => r.date > a ? r.date : a, list[0].date)) : '';
-  const group = (title, list, cls, foot, close = true, lead = '') => list.length ? h.panel(title, asOf(list) + (close ? ' close' : ''), lead + list.map(line).join(''), { cls, foot }) : '';
+  /* bare: no sparklines, for a display whose one chart is drawn beside its rows */
+  const group = (title, list, cls, foot, close = true, lead = '', bare = false) => list.length ? h.panel(title, asOf(list) + (close ? ' close' : ''), lead + list.map(r => line(r, bare)).join(''), { cls, foot }) : '';
   /* Fed funds and the 2, 10 and 30-year yields as points on one line, with the 10-year minus 2-year said plainly */
   function curve(list) {
     const by = id => list.find(r => r.id === id), pts = [['DFF', 'Fed funds'], ['DGS2', '2-year'], ['DGS10', '10-year'], ['DGS30', '30-year']].filter(([id]) => by(id)).map(([id, name]) => [name, by(id).value]);
@@ -70,10 +71,10 @@
   const nameOf = id => SYMBOLS.find(s => s[0] === id)[1];
   const openAttrs = id => `data-live-open href="${esc(mk.href(id))}" aria-label="Open ${esc(nameOf(id))}" data-tip="Open ${esc(nameOf(id))}"`;
   const groupSeg = () => `<div class="seg" role="group" aria-label="Market group">${GROUPS.map(([id, name]) => `<button type="button" data-live-group="${id}" aria-pressed="${id === groupOf(live.id)[0]}">${name}</button>`).join('')}</div>`;
-  const chips = () => groupOf(live.id)[2].map(id => `<button type="button" class="chip" data-live-id="${esc(id)}" aria-pressed="${id === live.id}">${esc(nameOf(id))}</button>`).join('');
+  const picks = () => groupOf(live.id)[2].map(id => `<button type="button" data-live-id="${esc(id)}" aria-pressed="${id === live.id}">${esc(nameOf(id))}</button>`).join('');
   function liveShell() {
     if (live.id === null) live.id = (GROUPS.find(g => g[0] === kept()) || GROUPS[0])[2][0];
-    return h.panel('Live', '', `<div class="mkt-controls">${groupSeg()}${mk.rangeSeg(live.range)}</div><div class="chips" role="group" aria-label="Market" data-live-chips>${chips()}</div><div data-live-body>${h.skeletonRows(5)}</div>`,
+    return h.panel('Live', '', `<div class="mkt-controls">${groupSeg()}${mk.rangeSeg(live.range)}</div><div class="seg mkt-picks" role="group" aria-label="Market" data-live-chips>${picks()}</div><div data-live-body>${h.skeletonRows(5)}</div>`,
       { cls: 'mkt-full', status: 'run', head: `<a class="btn sm" ${openAttrs(live.id)}>Open</a>` });
   }
   function sampleLive(id, range) {
@@ -107,7 +108,7 @@
       return blank + `<div class="mkt-grid">${h.panel('Market data unavailable', '', h.empty('Helios couldn’t reach FRED or EIA. Check your connection, then try again.', h.button('Check again', { attrs: 'data-mkt="refresh"' })), { status: 'warn', cls: 'mkt-full' })}${mk.research('pulse')}${mk.mood()}${mk.research('cons')}</div>`;
     }
     return h.pageHead('Markets', esc(summary(v.rows)), action) + `<div class="mkt-grid">` + (v.need.length && !v.loading ? setup(v.need) : '') +
-      liveShell(v) + mk.research('pulse') + mk.mood() + mk.research('cons') + `<div class="mkt-full mkt-tables">` + group('US stocks', of('us'), '') + group('Rates', of('rates'), 'mkt-calm', null, true, curve(of('rates'))) +
+      liveShell(v) + mk.research('pulse') + mk.mood() + mk.research('cons') + `<div class="mkt-full mkt-tables">` + group('US stocks', of('us'), '') + group('Rates', of('rates'), 'mkt-calm', null, true, curve(of('rates')), true) +
       group('Metals', of('metals'), '', 'Indexes that track each metal. For price per ounce, and platinum and palladium, use Live above.') +
       group('Crypto', of('crypto'), '', null, false) +
       group('Foreign markets', of('foreign'), '', 'For the FTSE 100, DAX and Hang Seng, use Live above.') +
@@ -162,7 +163,7 @@
           root.querySelector('[data-live-body]').innerHTML = h.skeletonRows(5);
         }
         kept(groupOf(live.id)[0]);
-        root.querySelector('[data-live-chips]').innerHTML = chips();
+        root.querySelector('[data-live-chips]').innerHTML = picks();
         root.querySelectorAll('[data-live-group]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.liveGroup === groupOf(live.id)[0])));
         root.querySelectorAll('[data-live-range]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.liveRange === live.range)));
         const open = root.querySelector('[data-live-open]');

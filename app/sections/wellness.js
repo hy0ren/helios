@@ -38,11 +38,6 @@
   const LATEST = LATE.reduce((a, n) => n.b > a.b ? n : a);
   const andList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
   const SHORT = NIGHTS.reduce((a, n) => n.m < a.m ? n : a), LONG = NIGHTS.reduce((a, n) => n.m > a.m ? n : a);
-  const GOAL_SLEEP = 450;
-
-  // Mornings Oct 7 to Oct 20
-  const RHR = [52, 51, 52, 53, 50, 51, 50, 49, 51, 50, 49, 50, 48, 48];
-  const HRV = [64, 66, 61, 58, 67, 65, 68, 70, 59, 66, 69, 63, 71, 72];
 
   // 18-week marathon block, Aug 3 to Dec 6: [week of, planned mi, run mi | null, long run mi]
   const WEEKS = [
@@ -170,22 +165,9 @@
   const flip = `<div class="seg" role="group" aria-label="Show as"><button type="button" aria-pressed="true" data-wl-view="chart">Chart</button><button type="button" aria-pressed="false" data-wl-view="table">Table</button></div>`;
   const swatch = (cls, label) => `<span><i class="sw ${cls}" aria-hidden="true"></i>${label}</span>`;
 
-  /* small trend line for one reading. good: 'down' | 'up' says which way is better; span is the least y-range,
-     so day-to-day noise draws flat instead of filling the box */
-  function trend(vals, ref, good, span, w, ht) {
-    w = w || 96; ht = ht || 28;
-    const lo = Math.min(ref - span / 2, ...vals), hi = Math.max(ref + span / 2, ...vals), n = vals.length;
-    const X = i => (i * (w - 6) / (n - 1) + 1).toFixed(1), Y = v => (ht - 4 - (v - lo) / (hi - lo || 1) * (ht - 8)).toFixed(1);
-    const last = vals[n - 1], better = good === 'down' ? last <= ref : last >= ref;
-    return `<svg class="spark wl-trend" width="${w}" height="${ht}" viewBox="0 0 ${w} ${ht}" aria-hidden="true">` +
-      `<line x1="0" x2="${w}" y1="${Y(ref)}" y2="${Y(ref)}" style="stroke:var(--tick);stroke-width:1;stroke-dasharray:2 2"/>` +
-      `<polyline points="${vals.map((v, i) => `${X(i)},${Y(v)}`).join(' ')}" style="fill:none;stroke:var(--ink-2);stroke-width:1.4;stroke-linejoin:round"/>` +
-      `<circle cx="${X(n - 1)}" cy="${Y(last)}" r="3" style="fill:${better ? 'var(--go)' : 'var(--stop)'};stroke:var(--display);stroke-width:2"/></svg>`;
-  }
-  /* a 6px meter on the shell's progress track; tone 'need' turns the fill ember */
-  const meter = (frac, label, tone) => `<div class="prog wl-meter${tone ? ' ' + tone : ''}" role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(frac * 100)}"><i style="width:${Math.min(100, frac * 100).toFixed(1)}%"></i></div>`;
-  const mrow = (name, v, max, unit, aiDesc, extra) =>
-    `<div class="wl-mrow" tabindex="0"${ai(aiDesc, 'metric')}><div class="wl-mtop"><span>${name}</span><span class="num"><b>${fmt(v)}</b> of ${fmt(max)} ${unit}</span></div>${meter(v / max, `${name}, ${v} of ${max} ${unit}`)}${extra || ''}</div>`;
+  /* a daily total as a plain line, value over goal; no bar, since one instrument per page */
+  const mline = (name, v, max, unit, aiDesc) =>
+    `<div class="wl-mrow" tabindex="0"${ai(aiDesc, 'metric')}><div class="wl-mtop"><span>${name}</span><span class="num"><b>${fmt(v)}</b> of ${fmt(max)} ${unit}</span></div></div>`;
 
   /* checklist rows with a second line, built on the shell's .check markup; a group change starts a small sub-head */
   function checks(list, kind) {
@@ -232,24 +214,6 @@
       WEEKS.map(([wk, plan, run], i) => [i + 1, wk, `${plan} mi`, run == null ? '' : `${run} mi`]),
       swatch('', 'Run') + swatch('now', 'This week') + swatch('plan', 'Planned') + `<span class="wl-lnote">Weeks 4, 8 and 14 are cutbacks; the taper starts Nov 16.</span>`);
   }
-  function longRunChart() {
-    const o = {
-      lo: 8, hi: 28, h: 296, label: 'Long run distance by week', ref: { v: 26.2, label: 'Race, 26.2 mi', left: true },
-      ticks: [[10, '10'], [15, '15'], [20, '20'], [25, '25']],
-      items: WEEKS.map(([wk, , run, lr], i) => ({
-        x: i === 17 ? 'Race' : i % 3 === 0 ? i + 1 : '', now: i === WK,
-        tv: `${lr} mi`, tl: i === 17 ? 'Marathon, Sun Dec 6' : `Week ${i + 1}${run == null || i === WK ? ', planned' : ''}`,
-        ai: i === 17 ? 'Marathon, Sun Dec 6\n26.2 mi, goal under 3:45.' : `Long run, week of ${wk}\n${lr} mi${run == null || i === WK ? ' planned' : ''}.`
-      }))
-    };
-    const act = WEEKS.slice(0, WK).map((w, i) => [i, w[3]]);
-    const plan = WEEKS.slice(WK - 1, 17).map((w, i) => [WK - 1 + i, w[3]]);
-    const marks = act.map(([i, v]) => ({ i, v, lab: '' }))
-      .concat(plan.slice(1).map(([i, v]) => ({ i, v, cls: i === WK ? 'plan now' : 'plan', lab: i === 12 ? '20' : '' })))
-      .concat([{ i: 17, v: 26.2, cls: 'race' }]);
-    return lines(o, [{ pts: act }, { pts: plan, cls: 'plan' }], marks) +
-      `<div class="wl-legend">${swatch('line', 'Run')}${swatch('line plan', 'Planned')}</div>`;
-  }
   function moodChart() {
     const o = {
       lo: .6, hi: 5.4, h: 176, label: 'Mood check-ins for the last 14 days',
@@ -263,17 +227,11 @@
     const marks = pts.map(([i, v]) => ({ i, v, cls: i === 13 ? 'hi' : '', lab: i === 8 ? 'Oct 15' : '', below: true }));
     return viz(lines(o, [{ pts }], marks), ['Day', 'Mood'], MOOD.map((m, i) => [`${WD14[i]}, Oct ${DAYS14[i]}`, `${MOOD_W[m]} (${m})`]));
   }
-  function medChart() {
-    const o = {
-      lo: 0, hi: 24, h: 196, label: 'Meditation minutes for the last 14 days',
-      ticks: [[0, '0'], [20, '20']], ref: { v: 10, label: '10', gutter: true },
-      items: MED.map((m, i) => ({
-        x: DAYS14[i], now: i === 13, v: i === 13 ? null : m, plan: i === 13 ? 10 : null,
-        tv: i === 13 ? '10 min at 12:40' : m ? `${m} min` : 'None', tl: `${WD14[i]}, Oct ${DAYS14[i]}${i === 13 ? ', planned' : ''}`,
-        ai: `Meditation, ${WD14[i]} Oct ${DAYS14[i]}\n${i === 13 ? '10 min planned at 12:40' : m ? m + ' min' : 'No session'}.`
-      }))
-    };
-    return bars(o) + `<div class="wl-legend">${swatch('', 'Minutes')}${swatch('plan', 'Planned')}${swatch('line ref', 'Daily goal, 10 min')}<span class="wl-lnote">12 of 70 min this week</span></div>`;
+  function medTable() {
+    const rows = MED.map((m, i) => ({ m, i })).slice(7).reverse();
+    return `<table class="table wl-medt"><thead><tr><th>Day</th><th class="r">Minutes</th></tr></thead><tbody>` +
+      rows.map(({ m, i }) => `<tr tabindex="0"${ai(`Meditation, ${WD14[i]} Oct ${DAYS14[i]}\n${i === 13 ? '10 min planned at 12:40' : m ? m + ' min' : 'No session'}.`, 'metric')}><td>${WD14[i]}, Oct ${DAYS14[i]}${i === 13 ? ', planned' : ''}</td><td class="r num">${i === 13 ? '10 planned' : m ? m + ' min' : 'None'}</td></tr>`).join('') +
+      `</tbody></table>`;
   }
 
   /* the overview's day line: a 24-hour ruler with what the body did and what's planned.
@@ -326,20 +284,10 @@
   }
 
   /* ---------- pages ---------- */
-  const askBtn = (label, q, title) => h.button(label, { variant: 'ai', glyph: true, attrs: `data-wl-ask="${esc(q)}" data-wl-title="${esc(title || '')}"` });
+  const askBtn = (label, q, title) => h.button(label, { variant: 'ghost', attrs: `data-wl-ask="${esc(q)}" data-wl-title="${esc(title || '')}"` });
 
   function overview() {
-    const last7 = NIGHTS.slice(-7);
-    const sleepMini = bars({
-      lo: 0, hi: 560, h: 76, label: 'Hours asleep, last 7 nights', ref: { v: GOAL_SLEEP, label: '7h 30m' },
-      items: last7.map(n => ({
-        x: n.wd.slice(0, 2), now: n === LAST, v: n.m, tone: n === LAST ? 'now' : '', tv: dur(n.m), tl: `${n.wd}, Oct ${n.d}`,
-        ai: `Sleep, night of ${n.wd} Oct ${n.d}\n${dur(n.m)} asleep, ${n.bed} to ${n.wake}.`
-      }))
-    });
     const weekRun = WEEKS[WK][2], weekPlan = WEEKS[WK][1];
-    let cum = 0;
-    const dayTicks = total => SESSIONS.slice(0, -1).map(x => (cum += x[4], `<b style="left:${(cum / total * 100).toFixed(2)}%"></b>`)).join('');
     const protein = MEALS.filter(m => m[4]).reduce((s, m) => s + m[3], 0);
 
     const sleep = h.panel('Sleep', 'Last night', `<div class="wl-sleep">
@@ -347,12 +295,11 @@
           <div class="wl-big num">${Math.floor(LAST.m / 60)}<small>h</small> ${pad2(LAST.m % 60)}<small>m</small></div>
           <div class="wl-hsub">${LAST.bed} to ${LAST.wake}</div></div>
         <div class="wl-readouts">
-          <div class="wl-ro" tabindex="0"${ai('Resting heart rate\n48 bpm this morning, 30-day average 51.', 'metric')}><span>Resting HR</span><b class="num">48<small> bpm</small></b>${trend(RHR, 51, 'down', 10, 72, 22)}</div>
-          <div class="wl-ro" tabindex="0"${ai('Heart rate variability\n72 ms this morning, 30-day average 65.', 'metric')}><span>HRV</span><b class="num">72<small> ms</small></b>${trend(HRV, 65, 'up', 20, 72, 22)}</div>
+          <div class="wl-ro" tabindex="0"${ai('Resting heart rate\n48 bpm this morning, 30-day average 51.', 'metric')}><span>Resting HR</span><b class="num">48<small> bpm</small></b></div>
+          <div class="wl-ro" tabindex="0"${ai('Heart rate variability\n72 ms this morning, 30-day average 65.', 'metric')}><span>HRV</span><b class="num">72<small> ms</small></b></div>
           <div class="wl-ro" tabindex="0"${ai(`14-night sleep average\n${dur(AVG)}; in bed by 23:15 on ${ON_TIME} of 14 nights.`, 'metric')}><span>14-night avg</span><b class="num">${dur(AVG)}</b><em>In bed by 23:15<br>${ON_TIME} of 14 nights</em></div>
-        </div>
-        <div class="wl-sleepmini">${sleepMini}</div></div>`,
-      { cls: 'c-8', foot: `Goal is 7h 30m. <a href="${href('Health')}">Open sleep and heart</a>` });
+        </div></div>`,
+      { cls: 'c-6', foot: `Goal is 7h 30m. <a href="${href('Health')}">Open sleep and heart</a>` });
 
     const needs = h.panel('Needs you', '2 waiting', `
       <div class="item" tabindex="0"${ai('Reorder sunscreen\nLa Roche-Posay Anthelios SPF 50, about 5 days left. Runs out Oct 25.', 'product')}>
@@ -360,27 +307,25 @@
         <div class="act"><span class="s">Runs out <span class="nw">Oct 25</span></span>${h.button('Reorder', { variant: 'primary', attrs: 'data-wl-reorder="Anthelios SPF 50"' })}</div></div>
       <div class="item" tabindex="0"${ai('Book a dental cleaning\nLast cleaning Apr 14; the six-month cleaning is due this month.', 'event')}>
         <div class="t">Book a dental cleaning</div>
-        <div class="act"><span class="s">Last one <span class="nw">Apr 14</span></span>${h.button('Find a time', { variant: 'ai', glyph: true, attrs: 'data-wl-ask="Find a dental cleaning slot in the next two weeks that avoids my runs and classes." data-wl-title="Dental cleaning"' })}</div></div>
+        <div class="act"><span class="s">Last one <span class="nw">Apr 14</span></span>${h.button('Find a time', { variant: 'ghost', attrs: 'data-wl-ask="Find a dental cleaning slot in the next two weeks that avoids my runs and classes." data-wl-title="Dental cleaning"' })}</div></div>
       <div class="item" tabindex="0"${ai('Physio check, left Achilles\nThu Oct 29 at 16:15, Riverside Physio. Booked.', 'event')}>
         <div class="t">Physio check, left Achilles</div>
         <div class="s">Booked for Thu Oct 29 at 16:15</div></div>`,
-      { status: 'you', cls: 'c-4' });
+      { status: 'you', cls: 'c-6' });
 
     const training = h.panel(`<a href="${href('Fitness')}">Training</a>`, `Week ${WK + 1} of 18`, `
       <div class="wl-wk" tabindex="0"${ai(`Marathon block, week ${WK + 1} of 18\n${weekRun} of ${weekPlan} mi this week. Marathon Sun Dec 6, goal under 3:45.`, 'metric')}>
         <div class="wl-wkro"><b class="num">${weekRun}</b><span class="num">of ${weekPlan} mi</span></div>
-        <div class="prog" role="progressbar" aria-label="This week's miles, ${weekRun} of ${weekPlan}, with a tick where each day's plan ends" aria-valuenow="${Math.round(weekRun / weekPlan * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${(weekRun / weekPlan * 100).toFixed(1)}%"></i><span class="wl-dticks">${dayTicks(weekPlan)}</span></div>
         <div class="wl-wkmeta">Tonight adds 6 mi</div></div>
       <div class="ev" tabindex="0"${ai('Easy run, 6 mi\nToday at 18:00 on the River loop, 9:00 to 9:20/mi.', 'event')}><time>18:00</time><div><div class="t">Easy run, 6 mi</div><div class="s">River loop, 9:00 to 9:20/mi</div></div></div>
       <div class="ev" tabindex="0"${ai('Long run, 19 mi\nSat Oct 24, last 3 mi at goal pace 8:34/mi.', 'event')}><time>Sat</time><div><div class="t">Long run, 19 mi</div><div class="s">Last 3 at goal pace</div></div></div>`,
       { status: 'run', cls: 'c-4', foot: `Marathon in <b>47 days</b>, goal under 3:45` });
 
     const intake = h.panel(`<a href="${href('Health')}">Intake</a>`, 'So far today', `
-      ${mrow('Protein', protein, 160, 'g', `Protein today\n${protein} of 160 g. Lunch should add about 45 g.`)}
-      ${mrow('Water', 1.6, 3.5, 'L', 'Water today\n1.6 of 3.5 L. Run day, add 0.5 L after.')}
+      ${mline('Protein', protein, 160, 'g', `Protein today\n${protein} of 160 g. Lunch should add about 45 g.`)}
+      ${mline('Water', 1.6, 3.5, 'L', 'Water today\n1.6 of 3.5 L. Run day, add 0.5 L after.')}
       <div class="wl-supp" tabindex="0"${ai('Supplements today\nCreatine, vitamin D and fish oil taken at 7:20. Magnesium glycinate at 21:30.', 'metric')}>
         <div class="wl-mtop"><span>Supplements</span><span class="num"><b>3</b> of 4</span></div>
-        <div class="strip wl-done" aria-hidden="true"><i class="w"></i><i class="w"></i><i class="w"></i><i></i></div>
         <div class="s">Magnesium glycinate at 21:30</div></div>`,
       { cls: 'c-4' });
 
@@ -413,11 +358,11 @@
       { cls: 'c-12', head: flip, foot: `Your two shortest nights followed late lab work. ${h.token('Ask Helios why', { ai: 'Short sleep on Oct 8 and Oct 14\nBoth followed late nights in the lab before deadlines.', kind: 'metric' })}` });
 
     const heart = h.panel('Body readings', 'This morning', `
-      <div class="mk wl-hk" tabindex="0"${ai('Resting heart rate\n48 bpm this morning, down from a 30-day average of 51. Lowest since August.', 'metric')}><div class="n">Resting heart rate<b>48<small> bpm</small></b></div><span class="delta up">−3 vs avg</span>${trend(RHR, 51, 'down', 10)}</div>
-      <div class="mk wl-hk" tabindex="0"${ai('Heart rate variability\n72 ms this morning, above a 30-day average of 65.', 'metric')}><div class="n">Heart rate variability<b>72<small> ms</small></b></div><span class="delta up">+7 vs avg</span>${trend(HRV, 65, 'up', 20)}</div>
-      <div class="mk wl-hk" tabindex="0"${ai('Weight\n168.4 lb this morning, flat over 14 days.', 'metric')}><div class="n">Weight<b>168.4<small> lb</small></b></div><span class="delta flat">Flat</span>${trend([169.0, 168.6, 168.8, 168.2, 168.9, 168.5, 168.7, 168.3, 168.9, 168.6, 168.2, 168.8, 168.5, 168.4], 168.6, 'down', 4)}</div>
-      <div class="mk wl-hk" tabindex="0"${ai('VO2 max\n54 ml/kg/min, the watch estimate. Up 1 since September.', 'metric')}><div class="n">VO2 max<b>54<small> ml/kg/min</small></b></div><span class="delta up">+1 since Sep</span>${trend([52, 52, 52, 53, 53, 53, 53, 53, 53, 54, 54, 54, 54, 54], 53, 'up', 6)}</div>
-      <div class="mk wl-hk" tabindex="0"${ai('Breathing rate asleep\n13.8 breaths a minute last night, steady for 14 nights.', 'metric')}><div class="n">Breathing rate asleep<b>13.8<small> breaths/min</small></b></div><span class="delta flat">Steady</span>${trend([14.1, 13.9, 14.0, 14.2, 13.8, 13.9, 14.0, 13.7, 14.3, 13.9, 13.8, 14.0, 13.9, 13.8], 13.95, 'down', 2)}</div>`,
+      <div class="mk wl-hk" tabindex="0"${ai('Resting heart rate\n48 bpm this morning, down from a 30-day average of 51. Lowest since August.', 'metric')}><div class="n">Resting heart rate<b>48<small> bpm</small></b></div><span class="delta up">−3 vs avg</span></div>
+      <div class="mk wl-hk" tabindex="0"${ai('Heart rate variability\n72 ms this morning, above a 30-day average of 65.', 'metric')}><div class="n">Heart rate variability<b>72<small> ms</small></b></div><span class="delta up">+7 vs avg</span></div>
+      <div class="mk wl-hk" tabindex="0"${ai('Weight\n168.4 lb this morning, flat over 14 days.', 'metric')}><div class="n">Weight<b>168.4<small> lb</small></b></div><span class="delta flat">Flat</span></div>
+      <div class="mk wl-hk" tabindex="0"${ai('VO2 max\n54 ml/kg/min, the watch estimate. Up 1 since September.', 'metric')}><div class="n">VO2 max<b>54<small> ml/kg/min</small></b></div><span class="delta up">+1 since Sep</span></div>
+      <div class="mk wl-hk" tabindex="0"${ai('Breathing rate asleep\n13.8 breaths a minute last night, steady for 14 nights.', 'metric')}><div class="n">Breathing rate asleep<b>13.8<small> breaths/min</small></b></div><span class="delta flat">Steady</span></div>`,
       { cls: 'c-4', foot: '14 days; dashed line is your 30-day average' });
 
     const supps = SUPPS.map(([n, dose, when, done]) => [n, `${dose}, ${when}`, '', done]);
@@ -425,8 +370,8 @@
     const intake = h.panel('Intake', `<span data-wl-out>${countOf(supps)} of ${supps.length}</span> supplements`, `
       ${checks(supps, 'Supplement')}
       <div class="wl-msplit">
-        ${mrow('Protein', protein, 160, 'g', `Protein today\n${protein} of 160 g so far. Planned meals add about 114 g.`)}
-        ${mrow('Water', 1.6, 3.5, 'L', 'Water today\n1.6 of 3.5 L. Run day, so add 0.5 L after the run.')}
+        ${mline('Protein', protein, 160, 'g', `Protein today\n${protein} of 160 g so far. Planned meals add about 114 g.`)}
+        ${mline('Water', 1.6, 3.5, 'L', 'Water today\n1.6 of 3.5 L. Run day, so add 0.5 L after the run.')}
       </div>`,
       { cls: 'c-4', foot: `Magnesium has <b>24 capsules</b> left, about 3 weeks` });
 
@@ -434,7 +379,7 @@
     const checkups = h.panel('Checkups', '1 to book', `
       <div class="wl-appts">
       ${appt('Due', 'Dental cleaning', 'Last one Apr 14. No visit booked.', 'Dental cleaning\nSix-month cleaning is due; last one Apr 14. Not booked yet.',
-        `<div class="wl-apact">${h.button('Find a time', { variant: 'ai', glyph: true, size: 'sm', attrs: 'data-wl-ask="Find a dental cleaning slot in the next two weeks that avoids my runs and classes." data-wl-title="Dental cleaning"' })}</div>`)}
+        `<div class="wl-apact">${h.button('Find a time', { variant: 'ghost', size: 'sm', attrs: 'data-wl-ask="Find a dental cleaning slot in the next two weeks that avoids my runs and classes." data-wl-title="Dental cleaning"' })}</div>`)}
       ${appt('Oct 29', 'Physio check, left Achilles', 'Thu 16:15, Riverside Physio', 'Physio check, left Achilles\nThu Oct 29 at 16:15, Riverside Physio. Tightness after the 18-mile run.')}
       ${appt('Nov 12', 'Annual physical and blood work', 'Thu 9:30, campus health. Fast from midnight.', 'Annual physical and blood work\nThu Nov 12 at 9:30, campus health center. Recheck vitamin D (34 ng/mL in March).')}
       ${appt('Jan 4', 'Eye exam', 'Reminder set, nothing booked', 'Eye exam\nReminder set for Mon Jan 4, 2027.')}
@@ -452,7 +397,7 @@
     const count = `<div class="wl-count" tabindex="0"${ai('Marathon, Sun Dec 6\n47 days away. Goal under 3:45, or 8:34/mi. Long run is up to 18 mi.', 'event')}>
       <b class="num">47</b><span>days to the marathon<br>Sun, Dec 6, goal under 3:45</span></div>`;
 
-    const mileage = h.panel('Weekly mileage', `Week ${WK + 1} of 18`, mileageChart(), { status: 'run', cls: 'c-12', head: flip });
+    const mileage = h.panel('Weekly mileage', `Week ${WK + 1} of 18`, mileageChart(), { status: 'run', cls: 'c-12', head: flip, foot: 'Long runs peak at 20 mi in weeks 13 and 15, then taper. The race is 26.2 mi on Dec 6.' });
 
     const sess = SESSIONS.map(([wd, d, t, s, mi, st]) =>
       `<div class="wl-sess${st === 'today' ? ' today' : ''}${st === 'done' ? ' done' : ''}" tabindex="0"${ai(`${t}${mi ? ', ' + mi + ' mi' : ''}\n${wd} Oct ${d}. ${s}.`, 'event')}>
@@ -462,26 +407,21 @@
     const week = h.panel('This week', `${run} of ${plan} mi`, `<div class="wl-sessions">${sess}</div>`,
       { status: 'run', cls: 'c-7', foot: `Goal pace <b>8:34/mi</b> for a sub-3:45 finish` });
 
-    const longrun = h.panel('Long run progression', 'Up to 18 mi', longRunChart(), { cls: 'c-5', foot: 'Peaks at 20 mi twice, then tapers' });
 
     const tri = h.panel('Triathlon base', 'Sprint, Sun Apr 25', `<div class="wl-tri">` + TRI.map(t => {
-      const top = Math.max(...t.wk);
-      const o = { lo: 0, hi: Math.max(top, t.plan) * 1.35, h: 72, noX: true, label: `${t.k}, last 7 weeks`,
-        items: t.wk.map((v, i) => ({ x: '', v, lab: v === top ? fmt(v) : '', tv: `${fmt(v)} ${t.unit}`, tl: `${6 - i} week${6 - i > 1 ? 's' : ''} ago`, ai: `${t.k}, ${6 - i} weeks ago\n${fmt(v)} ${t.unit}.` }))
-          .concat([{ x: '', v: t.now || null, plan: t.plan, tone: 'now', tv: `${fmt(t.now)} of ${fmt(t.plan)} ${t.unit}`, tl: 'This week', ai: `${t.k}, this week\n${fmt(t.now)} of ${fmt(t.plan)} ${t.unit} planned.` }]) };
       return `<div class="wl-trow" tabindex="0"${ai(`${t.k} base\n${fmt(t.now)} of ${fmt(t.plan)} ${t.unit} this week. ${t.note}. Race leg ${t.race}.`, 'metric')}>
         <div class="wl-tn"><b>${t.k}</b><span>${t.note}</span></div>
         <div class="wl-tv num"><b>${fmt(t.now)} of ${fmt(t.plan)} ${t.unit}</b><span>${t.next}</span></div>
-        <div class="wl-tc">${bars(o)}<div class="wl-tcap">Last 7 weeks</div></div></div>`;
+        </div>`;
     }).join('') + `</div>`, { cls: 'c-5 wl-trip', foot: 'Base phase until the marathon, then two swims a week' });
 
     const macros = h.panel('Diet and macros', 'Run day, 2,900 kcal', `<div class="wl-macros">
-      <div class="wl-mlist">${MACROS.map(([n, v, max, u]) => mrow(n, v, max, u, `${n} today\n${fmt(v)} of ${fmt(max)} ${u} on a run-day target.`)).join('')}</div>
+      <div class="wl-mlist">${MACROS.map(([n, v, max, u]) => mline(n, v, max, u, `${n} today\n${fmt(v)} of ${fmt(max)} ${u} on a run-day target.`)).join('')}</div>
       <div class="wl-meals">${MEALS.map(([t, n, d, p, done]) => `<div class="ev${done ? ' wl-past' : ''}" tabindex="0"${ai(`${n}, ${t}\n${d}, ${p} g protein${done ? ', eaten' : ', planned'}.`, 'event')}><time>${t}</time><div><div class="t">${n}<span class="wl-p num">${p} g protein</span></div><div class="s">${d}</div></div></div>`).join('')}</div>
-      </div>`, { cls: 'c-7 wl-macp', foot: `Planned meals reach <b>178 g</b> of protein. Carb up Friday for the long run.` });
+      </div>`, { cls: 'c-12 wl-macp', foot: `Planned meals reach <b>178 g</b> of protein. Carb up Friday for the long run.` });
 
     return h.pageHead('Fitness', `Week ${WK + 1} of 18. ${run} of ${plan} miles done; easy 6 on the River loop tonight.`, count) +
-      `<div class="wl-grid">${mileage}${week}${longrun}${macros}${tri}</div>`;
+      `<div class="wl-grid">${mileage}${week}${tri}${macros}</div>`;
   }
 
   function appearance() {
@@ -505,11 +445,11 @@
       const low = days <= 7, soon = days <= 21;
       return `<tr tabindex="0"${ai(`${n}\n${what}, used ${when.toLowerCase()}. About ${left}% left, runs out ${out} (${days} days).`, 'product')}>
         <td><span class="wl-pn">${n}</span><span class="wl-pw">${what}</span></td><td class="wl-when">${when}</td>
-        <td class="wl-left">${meter(left / 100, `${n}, ${left}% left`, low ? 'need' : '')}<span class="num">${left}%</span></td>
+        <td class="r wl-left"><span class="num${low ? ' ember' : ''}">${left}%</span></td>
         <td class="r"><span class="${low ? 'ember' : ''}">${out}</span><span class="wl-pw num">${days} days</span></td>
         <td class="r wl-ra">${low ? h.button('Reorder', { variant: 'primary', size: 'sm', attrs: `data-wl-reorder="${esc(n)}"` }) : soon ? h.button('Reorder', { size: 'sm', attrs: `data-wl-reorder="${esc(n)}"` }) : ''}</td></tr>`;
     }).join('');
-    const shelf = h.panel('Product shelf', `${SHELF.length} products, ${SHELF.filter(r => r[5] <= 7).length} running low`, `<div class="wl-tablewrap"><table class="table wl-shelf"><thead><tr><th>Product</th><th>Used</th><th>Left</th><th class="r">Runs out</th><th class="r"><span class="sr-only">Action</span></th></tr></thead><tbody>${rows}</tbody></table></div>`,
+    const shelf = h.panel('Product shelf', `${SHELF.length} products, ${SHELF.filter(r => r[5] <= 7).length} running low`, `<div class="wl-tablewrap"><table class="table wl-shelf"><thead><tr><th>Product</th><th>Used</th><th class="r">Left</th><th class="r">Runs out</th><th class="r"><span class="sr-only">Action</span></th></tr></thead><tbody>${rows}</tbody></table></div>`,
       { cls: 'c-12', status: 'you', head: h.button('Add from a photo', { variant: 'ghost', size: 'sm', icon: 'camera', attrs: 'data-wl-add' }) });
 
     return h.pageHead('Appearance', 'Morning routine done at 7:14. Sunscreen runs out in about 5 days.',
@@ -531,14 +471,14 @@
       foot: `Your lowest day, Oct 15, followed your shortest night (6h 05m). ${h.token('Ask Helios about it', { ai: 'Mood dip on Oct 15\nLowest mood in 14 days (Flat, 2 of 5), the morning after 6h 05m of sleep.', kind: 'metric' })}`
     });
 
-    const lvl = n => `<span class="wl-lvl" aria-label="${STRESS_W[n]}">${[1, 2, 3].map(i => `<i${i <= n ? ' class="on"' : ''}></i>`).join('')}<span>${STRESS_W[n]}</span></span>`;
+    const lvl = n => `<span class="wl-lvl">${STRESS_W[n]}</span>`;
     const stress = h.panel('Stress notes', '4 open', `<div class="wl-stress">${STRESS.map(([t, s, n, d]) =>
       `<div class="item" tabindex="0"${ai(`${t}\nStress note from ${d}, ${STRESS_W[n].toLowerCase()}. ${s}`, 'note', 'Break this into steps|Find time for it')}>
         <div class="wl-srow"><div><div class="t">${t}</div><div class="s">${s}</div></div><div class="wl-sr">${lvl(n)}<span class="wl-sdate">${d}</span></div></div></div>`).join('')}</div>
       <div class="wl-addnote"><input class="input" placeholder="Add a stress note" aria-label="Add a stress note"><button type="button" class="btn" data-wl-addnote>Add note</button></div>`,
       { cls: 'c-7', status: 'none' });
 
-    const med = h.panel('Meditation', 'Oct 7 to 20', medChart(), {
+    const med = h.panel('Meditation', '12 of 70 min this week', medTable(), {
       cls: 'c-5 wl-medp', head: h.button('Start 10 min', { size: 'sm', icon: 'play', attrs: 'data-wl-med' }),
       foot: 'Box breathing before the career fair helps; try it at 13:15'
     });

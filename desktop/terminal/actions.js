@@ -3,8 +3,11 @@
   window.createProjectActions = (get, request, focusTab) => {
     const dialog = get('actions'), open = get('actions-open'), list = get('actions-list');
     const form = get('action-editor'), cancel = get('action-cancel'), error = get('actions-error');
+    const importOpen = get('action-import-open'), importPanel = get('action-import');
+    const importList = get('action-import-candidates'), importSummary = get('action-import-summary');
+    const importConfirm = get('action-import-confirm'), importBack = get('action-import-back');
     const {name, command} = form.elements;
-    let binding, editing, saved = [], busy = false;
+    let binding, editing, preview, saved = [], busy = false;
 
     function reset() {
       editing = undefined;
@@ -12,6 +15,34 @@
       cancel.hidden = true;
     }
     function render() {
+      list.hidden = form.hidden = importOpen.hidden = !!preview;
+      importOpen.disabled = busy;
+      importPanel.hidden = !preview;
+      if (preview) {
+        const {candidates,selected,skipped} = preview;
+        importSummary.hidden = !skipped && !!candidates.length;
+        importSummary.textContent = !candidates.length ? 'No new actions to import'
+          : skipped + (skipped === 1 ? ' entry skipped' : ' entries skipped');
+        importConfirm.disabled = busy || !selected.size;
+        importBack.disabled = busy;
+        importList.replaceChildren(...candidates.map(({name,command}, index)=>{
+          const label = document.createElement('label'), input = document.createElement('input');
+          const title = document.createElement('strong'), code = document.createElement('code');
+          input.type = 'checkbox';
+          input.checked = selected.has(index);
+          input.disabled = busy;
+          input.onchange = () => {
+            if (input.checked) selected.add(index);
+            else selected.delete(index);
+            importConfirm.disabled = !selected.size;
+          };
+          title.textContent = name;
+          code.textContent = command;
+          label.append(input,title,code);
+          return label;
+        }));
+        return;
+      }
       list.replaceChildren();
       if (!saved.length) list.textContent = busy ? 'Loading saved actions…' : 'No saved actions';
       for (const action of saved) {
@@ -58,8 +89,17 @@
         if (action === 'action-run') {
           dialog.close();
           focusTab(result.tab);
+        } else if (action === 'action-import-preview') {
+          const candidates = [], indices = [];
+          for (const [index, candidate] of result.candidates.entries()) {
+            if (saved.some(action=>action.name===candidate.name&&action.command===candidate.command)) continue;
+            candidates.push(candidate);
+            indices.push(index);
+          }
+          preview = {token:result.token,candidates,indices,selected:new Set(),skipped:result.skipped+result.candidates.length-candidates.length};
         } else {
           saved = result.actions;
+          if (action === 'action-import') preview = undefined;
           if (action === 'action-save' || action === 'action-remove' && editing === value) reset();
         }
       } catch (e) {
@@ -72,11 +112,28 @@
     open.onclick = () => {
       if (!binding || busy || dialog.open) return;
       saved = [];
+      preview = undefined;
       reset();
       dialog.showModal();
       perform('actions-list');
     };
     get('actions-close').onclick = () => dialog.close();
+    importOpen.onclick = async () => {
+      await perform('action-import-preview');
+      if (preview && dialog.open) (importList.querySelector('input') ?? importBack).focus();
+    };
+    importBack.onclick = () => {
+      preview = undefined;
+      showError();
+      render();
+      importOpen.focus();
+    };
+    importConfirm.onclick = async () => {
+      if (!preview) return;
+      const {token,selected,indices} = preview;
+      await perform('action-import',{token,indices:[...selected].map(index=>indices[index])});
+      if (!preview && dialog.open) importOpen.focus();
+    };
     cancel.onclick = () => { reset(); name.focus(); };
     form.onsubmit = event => {
       event.preventDefault();

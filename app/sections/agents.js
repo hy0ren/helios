@@ -675,7 +675,7 @@
       (H.live ? h.button('Delete', { variant: 'ghost', size: 'sm', attrs: `data-ac="delete" data-id="${a.id}"` }) : '') +
       (a.s === 'need' ? h.button('Approve', { variant: 'primary', size: 'sm', attrs: 'data-ac="approve"' }) : drafts ? h.button('Review', { variant: 'primary', size: 'sm', attrs: 'data-ac="review"' }) : '');
     return `<section class="bd-room ${a.s}${a.s === 'need' || drafts ? ' attn' : ''}" tabindex="0" data-agent="${a.id}" aria-label="${esc(workplace(a))}, ${esc(a.n)}"${aiAgent(a)}>` +
-      `<header class="bd-rh">${h.avatar(ini(a.n), tone(a.s), 'lg')}<div class="bd-id"><h3>${esc(a.n)}</h3><div class="bd-role">${pillFor(a)}<span>${esc(a.role)}</span></div></div><div class="bd-ctl">${acts}</div></header>${extra || ''}` +
+      `<header class="bd-rh">${h.avatar(ini(a.n), tone(a.s), 'lg')}<div class="bd-id"><h3>${esc(a.n)}</h3><div class="bd-role">${a.s === 'need' || a.s === 'off' ? pillFor(a) : ''}<span>${esc(a.role)}</span></div></div><div class="bd-ctl">${acts}</div></header>${extra || ''}` +
       `<div class="bd-body"><dl class="bd-tele">${tele.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` +
       `<div class="bd-work"><p class="bd-task">${esc(a.task)}</p>${sub}<ol class="bd-log" data-log="${a.id}" aria-label="${esc(a.n)}’s latest activity">${logFor(a.id).slice(0, 3).map(e => logLine(e)).join('')}</ol></div>` +
       `<div class="bd-out"><h4>${ot}</h4>${ob}</div></div></section>`;
@@ -975,114 +975,46 @@
       : `<p class="bd-hint">No connections yet. Connect an agent here to one in another building, so research reaches the work that needs it.</p>`;
     return h.pageHead(esc(b.name), esc(buildingSummary(bid)), (b.link ? `<a class="btn" href="${b.link[1]}">${b.link[0]}</a>` : '') +
       (bid === 'b-hq' ? '' : h.button('Change model', { variant: 'ghost', icon: 'building', attrs: 'data-ac="model"' }) + (H.live ? h.button('Delete building', { variant: 'ghost', size: 'sm', attrs: 'data-ac="delete-building"' }) : '')) +
-      h.button('Connect agents', { variant: 'ghost', icon: 'link', attrs: 'data-ac="connect"' }) + h.button('Add an agent', { variant: 'ai', attrs: 'data-ac="add"' })) +
+      h.button('Connect agents', { variant: 'ghost', icon: 'link', attrs: 'data-ac="connect"' }) + h.button('Add an agent', { variant: 'ghost', attrs: 'data-ac="add"' })) +
       h.panel('Floors', meta, cut, { status: qa ? 'need' : w ? 'run' : 'ok', cls: 'bd', foot: 'Floors are shared workspaces. Group agents by task and label the project they support.' }) +
       h.panel('Connections', `${mine.length} ${mine.length === 1 ? 'connection' : 'connections'}`, links, { foot: h.button('Connect agents', { variant: 'ghost', size: 'sm', icon: 'link', attrs: 'data-ac="connect"' }) });
   }
 
   /* ================= Live activity ================= */
-  const FILTERS = () => [['all', 'All']].concat(ORDER.map(bid => [bid, B[bid].name]));
   const inB = (e, k) => k === 'all' || A[e.id].b === k || (e.to && A[e.to].b === k);
   const shown = (e) => { const s = S(); return inB(e, s.filter) && (s.who === 'all' || e.id === s.who || e.to === s.who); };
-  function nowCell(a) {
-    const v = a.pct != null ? `<div class="ac-now-v num">${a.pct}<small>%</small></div>${h.progress(a.pct, { steps: a.steps, label: `${a.n} progress` })}`
-      : `<div class="ac-now-v num">${a.read.split(' ')[0]}<small> ${a.read.split(' ').slice(1).join(' ')}</small></div><div class="ac-now-bar" aria-hidden="true"></div>`;
-    return `<div class="ac-now" tabindex="0" data-agent="${a.id}"${aiAgent(a)}><div class="ac-now-h"><b>${esc(a.n)}</b><span>${esc(B[a.b].name)}</span></div>${v}<div class="ac-now-t">${esc(a.meta || a.task)}</div></div>`;
+  function feedRow(e, fresh) {
+    const a = ag(e.id), b = B[a.b], when = e.d === 'Today' ? e.t : `${DAYS[e.d] || e.d} ${e.t}`;
+    const base = `${esc(a.n)}, ${esc(b.name)}`;
+    const desc = e.k === 'hand' ? `To ${esc(A[e.to].n)}` : e.k === 'need' ? `Needs you. ${base}` : e.k === 'warn' ? `Failed. ${base}` : base;
+    return h.lrow(esc(e.x), desc, `<time class="num">${e.t}</time>`, { cls: `ac-feed ac-${e.k}${fresh ? ' fresh' : ''}`,
+      attrs: `tabindex="0"${ai(`${a.n}, ${when}\n${e.x}. ${a.role} agent in the ${b.name} building.`, 'agent')}` });
+  }
+  function nowRow(a) {
+    const v = a.pct != null ? `${a.pct}%` : a.read;
+    return h.lrow(esc(a.n), esc(a.meta || a.task), `<span class="ac-now-v num">${esc(v)}</span>`,
+      { cls: 'ac-now', attrs: `data-agent="${a.id}" tabindex="0"${aiAgent(a)}` });
   }
   function activityView() {
     const s = S(), all = allLog(), rows = all.filter(shown), c = counts();
-    const chips = `<div class="chips ac-chips" role="group" aria-label="Filter by building">${FILTERS().map(([k, l]) =>
-      `<button type="button" class="chip" data-ac="filter" data-f="${k}" aria-pressed="${s.filter === k}">${l} <span class="count">${all.filter(e => inB(e, k)).length}</span></button>`).join('')}</div>`;
-    const who = `<label class="ac-who"><span class="sr-only">Show one agent</span><select class="input" data-who><option value="all">All agents</option>` +
-      IDS.filter(id => s.filter === 'all' || A[id].b === s.filter).map(id => `<option value="${id}"${s.who === id ? ' selected' : ''}>${esc(A[id].n)}</option>`).join('') + `</select></label>`;
-    let day = '', body = '';
-    rows.forEach(e => { if (e.d !== day) { day = e.d; body += `<div class="day">${DAYS[day] || day}</div>`; } body += logRow(e); });
-    const log = h.panel('Feed', `${rows.length} events`, `<div class="ac-tools">${chips}</div><div class="ac-log ac-full" aria-live="polite">` +
-      (body || h.empty('Nothing from this agent in this building yet. Pick another agent or show everything.', `<button type="button" class="btn sm" data-ac="filter" data-f="all">Show everything</button>`)) + `</div>`,
-      { status: s.hold ? 'off' : 'run', cls: 'ac-logd', head: who });
+    const bld = `<select class="input" data-bld aria-label="Filter by building"><option value="all">All buildings</option>` +
+      ORDER.map(k => `<option value="${k}"${s.filter === k ? ' selected' : ''}>${esc(B[k].name)}</option>`).join('') + `</select>`;
+    const who = `<select class="input" data-who aria-label="Show one agent"><option value="all">All agents</option>` +
+      IDS.filter(id => s.filter === 'all' || A[id].b === s.filter).map(id => `<option value="${id}"${s.who === id ? ' selected' : ''}>${esc(A[id].n)}</option>`).join('') + `</select>`;
+    const days = [];
+    rows.forEach(e => { if (!days.length || days[days.length - 1][0] !== e.d) days.push([e.d, []]); days[days.length - 1][1].push(feedRow(e)); });
+    const feed = days.map(([d, list]) => h.group(DAYS[d] || d, list.join(''))).join('');
     const working = IDS.map(ag).filter(a => a.s === 'run');
-    const now = h.panel('Working now', `${working.length} agents`, `<div class="ac-nowrow" style="--n:${working.length || 1}">` +
-      (working.map(nowCell).join('') || h.empty('Nothing is running. Resume an agent on Schedules, or start a job.', '<a class="btn sm" href="#/agents/schedules">Open schedules</a>')) + `</div>`,
-      { status: working.length ? 'run' : 'off' });
+    const now = h.group('Working now', working.map(nowRow).join('') || h.empty('Nothing is running. Resume an agent on Schedules, or start a job.', '<a class="btn sm" href="#/agents/schedules">Open schedules</a>'));
     return h.pageHead('Live activity', `${word(c.w)} ${c.w === 1 ? 'agent is' : 'agents are'} working right now${c.q ? ', and ' + (c.q === 1 ? 'one waits' : c.q + ' wait') + ' on you' : ''}. ${H.live ? dayRuns() : '107 runs in the last 24 hours, none failed.'}`,
-      h.button(s.hold ? 'Resume feed' : 'Pause feed', { variant: 'ghost', icon: s.hold ? 'play' : 'pause', attrs: 'data-ac="hold"' })) + now + log;
+      h.button(s.hold ? 'Resume feed' : 'Pause feed', { variant: 'ghost', icon: s.hold ? 'play' : 'pause', attrs: 'data-ac="hold"' })) +
+      `<div class="u-col">${now}<div class="ac-tools">${bld}${who}</div>` +
+      `<div class="ac-log ac-full" aria-live="polite">${feed || h.empty('Nothing from this agent in this building yet. Pick another agent or show everything.', '<button type="button" class="btn sm" data-ac="filter" data-f="all">Show everything</button>')}</div></div>`;
   }
 
   function dayRuns() {
     const r = H.data.list('runs').filter(x => x.d === 0), bad = r.filter(x => x.out === 'fail').length;
     return `${word(r.length)} ${r.length === 1 ? 'run' : 'runs'} today${r.length ? bad ? `, ${bad} failed.` : ', none failed.' : '.'}`;
-  }
-  /* ================= Schedules: the next 26 hours as a timeline, then every agent in plain language ================= */
-  const TL0 = 465, TL1 = 2040; /* Tue 7:45 AM to Wed 10:00 AM, in minutes from Tue 0:00; the 15 spare minutes give 8:00 AM runs room */
-  const X = (m) => ((Math.max(TL0, Math.min(TL1, m)) - TL0) / (TL1 - TL0) * 100).toFixed(3);
-  /* marks: band [from, to, tone, tip], run [at, minutes, tip, label], comb [from, to, every, tip], mark [at, tip], off [text] */
-  const PLAN = {
-    scout: [['band', 485, 640, 'run', 'Price ladders, done about 10:40 AM']],
-    ledger: [['comb', 480, 1320, 60, 'Checks supplier replies every hour until 10:00 PM']],
-    sketch: [['off', 'Next run Thu 9:00 PM']],
-    builder: [['band', 554, 700, 'run', 'Portfolio site, step 7 about 11:40 AM'], ['mark', 640, 'Your review at step 5, about 10:40 AM']],
-    lister: [['off', 'Next run Fri 7:00 AM']],
-    recruiter: [['band', 570, 650, 'run', 'Internship search, done about 10:50 AM'], ['run', 1500, 30, 'Nightly search at 1:00 AM', '1 AM']],
-    tailor: [['run', 660, 30, 'Tailors 3 resumes at 11:00 AM, after your review', '11 AM']],
-    reader: [['run', 1560, 20, 'Rebuilds the paper index at 2:00 AM', '2 AM'], ['run', 1800, 15, 'Daily digest at 6:00 AM', '6 AM']],
-    scribe: [['run', 1260, 90, 'Drafts the Results section at 9:00 PM', '9 PM']],
-    herald: [['run', 1770, 6, 'Writes the morning briefing at 5:30 AM', '5:30 AM']],
-    librarian: [['band', TL0, TL1, 'run', 'Always on']],
-    sync: [['run', 480, 8, 'Daily check at 8:00 AM found 3 differences', ''], ['band', 562, NOW0, 'need', 'Waiting on you since 9:22 AM'], ['run', 1920, 8, 'Daily check at 8:00 AM', '8 AM']],
-    triage: [['comb', TL0, TL1, 15, 'Every 15 minutes']]
-  };
-  function marks(id) {
-    const a = ag(id);
-    return (PLAN[id] || [['off', a.next]]).map(m => {
-      const k = m[0];
-      if (k === 'off') return `<span class="ac-tl-off">${a.paused ? 'Paused' : esc(m[1])}</span>`;
-      if (k === 'band') {
-        const [, from, to, t, tip] = m;
-        if (id === 'sync' && t === 'need' && approved()) return '';
-        const cut = Math.min(Math.max(NOW0, from), to), tipAttr = ` data-tip="${esc(tip)}"`;
-        return (cut > from ? `<i class="ac-tl-band ${t}" style="left:${X(from)}%;width:${(X(cut) - X(from)).toFixed(3)}%"${tipAttr}></i>` : '') +
-          (to > cut && !a.paused ? `<i class="ac-tl-band ${t} ahead" style="left:${X(cut)}%;width:${(X(to) - X(cut)).toFixed(3)}%"${tipAttr}></i>` : '');
-      }
-      if (k === 'mark') return a.paused ? '' : `<i class="ac-tl-mark" style="left:${X(m[1])}%" data-tip="${esc(m[2])}"></i>`;
-      if (k === 'run') {
-        const [, at0, len, tip, lab] = m, past = at0 + len <= NOW0, pt = len <= 30;
-        if (a.paused && !past) return '';
-        return `<i class="ac-tl-run${pt ? ' pt' : ''}${past ? ' past' : ''}" style="left:${X(at0)}%${pt ? '' : `;width:${(X(at0 + len) - X(at0)).toFixed(3)}%`}" data-tip="${esc(tip)}"></i>` +
-          (lab ? `<span class="ac-tl-t num${pt ? ' pt' : ''}${past ? ' past' : ''}" style="left:${X(pt ? at0 : at0 + len)}%">${lab}</span>` : '');
-      }
-      const [, from, to, every, tip] = m;
-      /* a check every few minutes reads as a quiet track with hourly ticks and its cadence, not a barcode */
-      if (every < 60) {
-        const end = a.paused ? NOW0 : to;
-        let tk = '';
-        for (let t = Math.ceil(from / 60) * 60; t <= end; t += 60) tk += `<i class="ac-tl-tick hr${t <= NOW0 ? ' past' : ''}" style="left:${X(t)}%"></i>`;
-        return `<span class="ac-tl-comb" data-tip="${esc(tip)}"><i class="ac-tl-hair" style="left:${X(from)}%;width:${(X(end) - X(from)).toFixed(3)}%"></i>${tk}` +
-          `<span class="ac-tl-t cad" style="left:calc(${X(NOW0)}% + 6px)">${a.paused ? 'Paused' : 'Every 15 min'}</span></span>`;
-      }
-      let out = '';
-      for (let t = Math.ceil(from / every) * every; t <= to; t += every) {
-        if (a.paused && t > NOW0) break;
-        out += `<i class="ac-tl-tick${t <= NOW0 ? ' past' : ''}" style="left:${X(t)}%"></i>`;
-      }
-      return `<span class="ac-tl-comb" data-tip="${esc(tip)}">${out}</span>`;
-    }).join('');
-  }
-  function timeline() {
-    let axis = '';
-    for (let m = Math.ceil(TL0 / 60) * 60; m <= TL1; m += 60) {
-      const hr = (m / 60) % 24, major = hr % 2 === 0;
-      axis += `<i class="${major ? 'mj' : ''}${hr === 0 ? ' mid' : ''}" style="left:${X(m)}%"></i>`;
-      if (major && m < TL1) axis += `<span class="num${hr === 0 ? ' mid' : ''}" style="left:${X(m)}%">${hr === 0 ? 'Wed' : (hr % 12 || 12) + (hr < 12 ? ' AM' : ' PM')}</span>`;
-    }
-    const quiet = `<div class="ac-tl-quiet" style="left:${X(1395)}%;width:${(X(1860) - X(1395)).toFixed(3)}%" aria-hidden="true"><span>Quiet hours</span></div>`;
-    const rows = ORDER.map(bid => B[bid].agents.map(id => {
-      const a = ag(id);
-      return `<div class="ac-tl-lab" tabindex="0"${ai(`${a.n} schedule\n${a.cadence}. Next: ${a.next}. ${B[a.b].name} building.`, 'agent')}><b>${esc(a.n)}</b><span>${esc(B[a.b].name)}</span></div>` +
-        `<div class="ac-tl-trk${a.paused ? ' paused' : ''}">${marks(id)}</div>`;
-    }).join('')).join('');
-    return `<div class="ac-tl" style="--now:${X(NOW0)}%" role="img" aria-label="Agent runs from 7:45 AM today to 10:00 AM tomorrow. Now is ${fm(NOW0)}.">` +
-      `<div></div><div class="ac-tl-axis" aria-hidden="true">${axis}</div>${rows}` +
-      `<div class="ac-tl-layer" aria-hidden="true">${quiet}<div class="ac-tl-now" style="left:${X(NOW0)}%"></div></div></div>`;
   }
   /* Which model and how hard it thinks, per agent: the options are the ones that agent's own tool offers. */
   function modelDialog(a) {
@@ -1112,31 +1044,25 @@
     }, e => H.toast(e.message));
   }
   const GROUPS = [['always', 'Always on'], ['sched', 'Runs on a timer'], ['ask', 'Runs when you approve']];
-  function schedTable() {
-    const body = GROUPS.map(([g, label]) => {
+  function schedRow(a) {
+    const on = !a.paused, trail = a.s === 'need' ? '<span class="ember">Waiting on you</span>' : a.paused ? '<span class="faint">Paused</span>'
+      : a.warn ? '<span class="ac-fail">Last run failed</span>' : a.s === 'run' && !a.always ? '<span class="arc">Running now</span>' : `<span class="nw">${esc(a.next)}</span>`;
+    return h.lrow(esc(a.n), `${esc(a.cadence)}. ${esc(B[a.b].name)} building.`, `${trail}<button type="button" class="ac-sw" role="switch" aria-checked="${on}" data-ac="pause" data-id="${a.id}" aria-label="Run ${esc(a.n)}" data-tip="${on ? 'Pause' : 'Resume'} ${esc(a.n)}"><i></i></button>`,
+      { cls: 'ac-row', attrs: `tabindex="0"${aiAgent(a)}` });
+  }
+  function schedGroups() {
+    return GROUPS.map(([g, label]) => {
       const list = IDS.filter(id => A[id].grp === g).map(ag);
-      return `<tbody><tr class="ac-g"><th colspan="5" scope="colgroup">${label}<span class="num">${list.length}</span></th></tr>` + list.map(a => {
-        const on = !a.paused, next = a.s === 'need' ? '<span class="ember">Waiting on you</span>' : a.paused ? '<span class="faint">Paused</span>'
-          : a.s === 'run' && !a.always ? '<span class="arc">Running now</span>' : esc(a.next);
-        return `<tr tabindex="0"${aiAgent(a)}><td><span class="ac-tn"><span class="dot ${dotFor(a)}" aria-hidden="true"></span><span><b>${esc(a.n)}</b><small>${esc(B[a.b].name)}</small></span></span></td>` +
-          `<td>${esc(a.cadence)}</td><td class="nw">${next}</td><td class="ac-last${a.warn ? ' down' : ''}"><span class="num">${a.last[0]}</span>${esc(a.last[1])}</td>` +
-          `<td class="r"><button type="button" class="ac-sw" role="switch" aria-checked="${on}" data-ac="pause" data-id="${a.id}" aria-label="Run ${esc(a.n)}" data-tip="${on ? 'Pause' : 'Resume'} ${esc(a.n)}"><i></i></button></td></tr>`;
-      }).join('') + `</tbody>`;
+      return h.group(label, list.map(schedRow).join(''), { sub: `${list.length} ${list.length === 1 ? 'agent' : 'agents'}` });
     }).join('');
-    return h.panel('Every agent', `${IDS.length} agents`, `<div class="ac-tablewrap"><table class="table ac-table"><thead><tr><th>Agent</th><th>Runs</th><th>Next run</th><th>Last result</th><th class="r">On</th></tr></thead>${body}</table></div>`, { status: 'none' });
   }
   function schedulesView() {
+    const edit = h.button('Change a schedule', { variant: 'ghost', attrs: 'data-ac="edit"' });
     if (H.live) {
       const next = IDS.map(ag).filter(a => !a.paused && a.at).sort((x, y) => x.at.localeCompare(y.at))[0];
-      return h.pageHead('Schedules', next ? `Next up: ${next.n}, ${next.next}.` : 'Nothing is scheduled. Agents that run when you ask wait for a job.',
-        h.button('Change a schedule', { variant: 'ai', attrs: 'data-ac="edit"' })) + schedTable();
+      return h.pageHead('Schedules', next ? `Next up: ${next.n}, ${next.next}.` : 'Nothing is scheduled. Agents that run when you ask wait for a job.', edit) + `<div class="u-col">${schedGroups()}</div>`;
     }
-    const tl = h.panel('Next 26 hours', `Now ${fm(NOW0)}`, timeline(), {
-      status: 'run', cls: 'ac-tld',
-      foot: `<span class="ac-keys"><span class="ac-key"><i class="run"></i>Working</span><span class="ac-key"><i class="ahead"></i>Expected</span><span class="ac-key"><i class="pt"></i>Scheduled run</span><span class="ac-key"><i class="long"></i>Longer run</span><span class="ac-key"><i class="cmb"></i>Recurring check</span><span class="ac-key"><i class="need"></i>Needs you</span><span class="ac-key"><i class="now"></i>Now</span></span><span>Agents hold messages during quiet hours, 11:15 PM to 7:00 AM.</span>`
-    });
-    return h.pageHead('Schedules', 'Next up: Triage at 10:00 AM, then Tailor at 11:00 AM once you review the drafts. Librarian is always on.',
-      h.button('Change a schedule', { variant: 'ai', attrs: 'data-ac="edit"' })) + tl + schedTable();
+    return h.pageHead('Schedules', 'Next up: Triage at 10:00 AM, then Tailor at 11:00 AM once you review the drafts. Librarian is always on.', edit) + `<div class="u-col">${schedGroups()}</div>`;
   }
 
   /* ================= behaviour ================= */
@@ -1436,7 +1362,6 @@
       s.filter = b.dataset.f;
       if (s.who !== 'all' && s.filter !== 'all' && A[s.who].b !== s.filter) s.who = 'all';
       H.rerender();
-      const f = document.querySelector(`#main-scroll .ac-chips [data-f="${s.filter}"]`); if (f) f.focus();
     } else if (a === 'hold') {
       s.hold = !s.hold; H.rerender();
       H.toast(s.hold ? 'Paused the feed' : 'Resumed the feed');
@@ -1478,14 +1403,13 @@
   function refresh(el) {
     const n = S().notes, f = folders(), max = Math.max(...Object.values(f));
     ['recruiter', 'scout'].forEach(id => { const r = ag(id); el.querySelectorAll(`[data-agent="${id}"]`).forEach(x => {
-      const pr = x.querySelector('.prog'), pct = x.querySelector('.pl .pct'), meta = x.querySelector('.pl .pmeta'), v = x.querySelector('.ac-now-v');
+      const pr = x.querySelector('.prog'), pct = x.querySelector('.pl .pct'), meta = x.querySelector('.pl .pmeta');
       if (pr) { pr.setAttribute('aria-valuenow', r.pct); pr.querySelector('i').style.width = r.pct + '%'; }
       if (pct) pct.textContent = r.pct + '%';
       if (meta) meta.textContent = r.meta;
-      if (v) v.innerHTML = `${r.pct}<small>%</small>`;
-    }); });
-    ['recruiter', 'scout', 'librarian'].forEach(id => el.querySelectorAll(`[data-agent="${id}"] .ac-now-t`).forEach(t => { t.textContent = ag(id).meta; }));
-    el.querySelectorAll('[data-agent="librarian"] .ac-now-v').forEach(v => { v.innerHTML = `${n}<small> filed</small>`; });
+    }); el.querySelectorAll(`[data-agent="${id}"] .ac-now-v`).forEach(v => { v.textContent = r.pct + '%'; }); });
+    ['recruiter', 'scout', 'librarian'].forEach(id => el.querySelectorAll(`[data-agent="${id}"] .lrow-desc`).forEach(t => { t.textContent = ag(id).meta; }));
+    el.querySelectorAll('[data-agent="librarian"] .ac-now-v').forEach(v => { v.textContent = `${n} filed`; });
     el.querySelectorAll('[data-notes], [data-live="notes"]').forEach(b => { b.textContent = n; });
     el.querySelectorAll('[data-live="recruiter-pct"]').forEach(b => { b.textContent = ag('recruiter').pct; });
     el.querySelectorAll('[data-fold]').forEach(i => { i.style.width = Math.round(f[i.dataset.fold] / max * 100) + '%'; });
@@ -1616,6 +1540,11 @@
   function activityMount(el) {
     const s = S();
     const onChange = (e) => {
+      if (e.target.matches('[data-bld]')) {
+        s.filter = e.target.value; if (s.who !== 'all' && s.filter !== 'all' && A[s.who].b !== s.filter) s.who = 'all';
+        H.rerender(); const f = document.querySelector('#main-scroll [data-bld]'); if (f) f.focus();
+        return;
+      }
       if (!e.target.matches('[data-who]')) return;
       s.who = e.target.value; H.rerender();
       const sel = document.querySelector('#main-scroll [data-who]'); if (sel) sel.focus();
@@ -1626,16 +1555,13 @@
       const ev = nextEvent('all');
       if (!ev) return;
       refresh(el);
-      const all = allLog();
-      el.querySelectorAll('.ac-chips [data-f] .count').forEach(c => { c.textContent = all.filter(e => inB(e, c.parentElement.dataset.f)).length; });
-      const ro = el.querySelector('.ac-logd > .mfd-head .ro'); if (ro) ro.textContent = `${all.filter(shown).length} events`;
       const log = el.querySelector('.ac-full');
       if (!log || !shown(ev)) return;
-      const top = ev.replace && log.querySelector('.ac-ev');
-      if (top) { top.outerHTML = logRow(ev, { fresh: true }); return; }
-      let head = log.firstElementChild;
-      if (!head || !head.classList.contains('day') || head.textContent !== 'Today') { log.insertAdjacentHTML('afterbegin', '<div class="day">Today</div>'); head = log.firstElementChild; }
-      head.insertAdjacentHTML('afterend', logRow(ev, { fresh: true }));
+      const top = ev.replace && log.querySelector('.ac-feed');
+      if (top) { top.outerHTML = feedRow(ev, true); return; }
+      let body = log.querySelector('.lgroup-body'), head = log.querySelector('.lgroup-head h2');
+      if (!body || !head || head.textContent !== 'Today') { log.insertAdjacentHTML('afterbegin', h.group('Today', '')); body = log.querySelector('.lgroup-body'); }
+      body.insertAdjacentHTML('afterbegin', feedRow(ev, true));
     };
     const first = setTimeout(tick, 1000), iv = setInterval(tick, 3200);
     return () => { clearTimeout(first); clearInterval(iv); el.removeEventListener('change', onChange); };

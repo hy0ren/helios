@@ -18,6 +18,7 @@ const rowCost = runs => runs.reduce((total,[text])=>total + text.length * 2 + 96
 
 export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=[]) {
   let style=blankStyle, cursorVisible=true, applicationCursor=false, bracketedPaste=false, wrap=true, origin=false, insert=false, graphics=false;
+  let mouseMode=0, mouseEncoding=0;
   let parse='', params='', charset='';
   const blank = () => ({ text:' ', style });
   const blankLine = () => Array.from({length:columns},blank);
@@ -156,6 +157,8 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
       else if(value===6){origin=on;move(b,on?b.top:0,0);}
       else if(value===7)wrap=on;
       else if(value===25)cursorVisible=on;
+      else if([9,1000,1002,1003].includes(value)){if(on||mouseMode===value)mouseMode=on?value:0;}
+      else if([1005,1006].includes(value)){if(on||mouseEncoding===value)mouseEncoding=on?value:0;}
       else if(value===2004)bracketedPaste=on;
       else if(value===1048){if(on)remember(b);else restore(b);}
       else if(value===47||value===1047||value===1049){
@@ -233,7 +236,7 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
         else if(char==='D')newline(b);
         else if(char==='E'){b.col=0;newline(b);}
         else if(char==='M'){if(b.row===b.top)scroll(b,b.top,b.bottom,-1);else move(b,b.row-1,b.col);}
-        else if(char==='c'){style=blankStyle;normal=buffer();alternate=null;clearHistory();cursorVisible=wrap=true;applicationCursor=bracketedPaste=origin=insert=graphics=false;}
+        else if(char==='c'){style=blankStyle;normal=buffer();alternate=null;clearHistory();cursorVisible=wrap=true;applicationCursor=bracketedPaste=origin=insert=graphics=false;mouseMode=mouseEncoding=0;}
         continue;
       }
       if(char==='\x9b'){parse='CSI';params='';}
@@ -266,7 +269,7 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
   }
   function snapshot(){
     const b=current();
-    return { columns,height,lines:b.grid.map(styledRuns),alternate:!!alternate,applicationCursor,bracketedPaste,
+    return { columns,height,lines:b.grid.map(styledRuns),alternate:!!alternate,applicationCursor,bracketedPaste,mouseMode,mouseEncoding,
       history:alternate?null:{first:firstSaved,next:nextSaved},cursor:cursorVisible?{row:b.row,column:b.col}:null };
   }
   return {write,resize,snapshot,history,archive};

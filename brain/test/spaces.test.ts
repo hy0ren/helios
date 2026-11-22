@@ -118,3 +118,14 @@ test('any agent can be deleted, and a built-in one stays deleted', async () => {
   assert.equal(agents.get('mine'), undefined);
   assert.equal(await agents.remove('nobody'), null);
 });
+
+test('renaming a note only by letter case keeps its file instead of making a "note 2" copy', async t => {
+  const { vault, call } = await serve(t);
+  assert.equal((await call('POST', '/api/spaces', { kind: 'section', label: 'Travel' })).status, 201);
+  const note = await call('POST', '/api/notes', { folder: 'u-travel/home', title: 'Note', body: 'x' });
+  assert.equal(note.status, 201);
+  const renamed = await call('PATCH', `/api/notes/${note.body.id}`, { title: 'note' });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.body.provenance.ref, note.body.provenance.ref);
+  assert.equal((await vault.read(note.body.provenance.ref)).fm.title, 'note');
+});

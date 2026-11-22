@@ -132,3 +132,28 @@ export async function pickSession(api: Sessions, cwd: string, o: { continue?: bo
   if (o.continue) { const latest = latestFor(await api.list(), cwd); if (latest) return latest; }
   return api.create({ cwd, backend: o.backend, mode: o.mode });
 }
+
+// Flag value: undefined when the flag is absent; throws when it is present with no value (or another flag in its place).
+export function value(args: string[], flag: string): string | undefined {
+  const i = args.indexOf(flag);
+  if (i < 0) return undefined;
+  const next = args[i + 1];
+  if (next === undefined || next.startsWith('-')) throw new Error(`${flag} needs a value`);
+  return next;
+}
+
+// The -p task written inline; a following flag is never taken as the task.
+export function inlineTask(args: string[]): string {
+  const i = args.indexOf('-p'), next = i >= 0 ? args[i + 1] : undefined;
+  return next && !next.startsWith('-') ? next : '';
+}
+
+// helios run: the task is every word that is not a flag or a flag's value, by position (so "--dry-run the tests" survives).
+export function runTask(args: string[]): string {
+  const skip = new Set<number>([0]);
+  args.forEach((a, i) => {
+    if (['--team', '--model', '--mode', '--output'].includes(a)) { skip.add(i); skip.add(i + 1); }
+    else if (a === '--bg') skip.add(i);
+  });
+  return args.filter((_, i) => !skip.has(i)).join(' ');
+}
