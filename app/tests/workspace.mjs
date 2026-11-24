@@ -1456,6 +1456,26 @@ try {
   assert.equal(harness.get(gitId).title, 'Release <review>');
   await page.locator('dialog', { has: page.locator('h2', { hasText: /^Rename session$/ }) }).waitFor({ state: 'detached' });
   const carried = 'Continue reviewing the checkout';
+  const expectHandoff = async (response, prompt) => {
+    assert.ok(response.ok(), await response.text());
+    const { id } = await response.json();
+    assert.ok(harness.events(id).some(event=>event.t==='user' && event.v===prompt),'the fork retains the saved prompt');
+    const picked = page.locator('.ws-win.focus', { has: page.locator('.ws-title', { hasText: /^Fork of Release/ }) });
+    try {
+      await picked.locator('.entry.me').getByText(prompt, { exact:true }).waitFor();
+    } catch (error) {
+      const workspace = await page.evaluate(() => ({route:location.hash,
+        panes:Helios.workspace.windows().map(w=>({leaf:w.leaf,focused:w.focused})),
+        visible:[...document.querySelectorAll('.ws-win')].map(w=>({title:w.querySelector('.ws-title')?.textContent,
+          prompts:[...w.querySelectorAll('.entry.me')].map(node=>node.textContent)})),
+        dialogs:[...document.querySelectorAll('dialog[open] h2')].map(node=>node.textContent),
+        toasts:[...document.querySelectorAll('.toast')].map(node=>node.textContent)
+      }));
+      throw Error('Expected to open '+id+' with its saved conversation. '+JSON.stringify(workspace),{cause:error});
+    }
+    assert.equal(await page.evaluate(()=>Helios.workspace.windows().find(w=>w.focused)?.leaf.id),id);
+    return id;
+  };
   const { turnId: carryTurn } = await harness.send(gitId, carried);
   await page.locator('.ws-win.focus').getByRole('button', { name:'Fork here', exact:true }).waitFor();
   await sessionMenu.click();
@@ -1467,10 +1487,7 @@ try {
   const carriedWorktree = page.waitForResponse(r => new URL(r.url()).pathname === '/api/harness/sessions/' + gitId + '/fork' && r.request().method() === 'POST');
   await handoff.getByRole('button', { name:'Continue', exact:true }).click();
   const handoffResponse = await carriedWorktree;
-  assert.ok(handoffResponse.ok(), await handoffResponse.text());
-  const handedOff = page.locator('.ws-win.focus', { has: page.locator('.ws-title', { hasText: /^Fork of Release/ }) });
-  await handedOff.locator('.entry.me').getByText(carried, { exact:true }).waitFor();
-  const handoffId = await page.evaluate(() => Helios.workspace.windows().find(w => w.focused).leaf.id);
+  const handoffId = await expectHandoff(handoffResponse,carried);
   assert.deepEqual(harness.get(handoffId).forkedFrom, { id:gitId, turnId:carryTurn });
   assert.equal(harness.get(handoffId).cwd, join(await realpath(dir), 'handoff-checkout'));
   assert.equal((await harness.gitChanges(handoffId)).branch, 'helios/handoff');
@@ -1490,7 +1507,7 @@ try {
   await checkpoints.getByRole('checkbox', { name:'Save a checkpoint after each turn' }).check();
   await page.getByRole('button', { name:'Cancel', exact:true }).click();
   await until(() => harness.get(gitId).autoCheckpoint === true, 'automatic checkpoints enabled');
-  await harness.send(gitId, 'Automatic review');
+  const { turnId:automaticTurn } = await harness.send(gitId, 'Automatic review');
   await proj.getByText('Checkpoint saved', { exact:true }).waitFor();
   await sessionMenu.click();
   await page.getByRole('menuitem', { name:'Checkpoints', exact:true }).click();
@@ -1500,14 +1517,17 @@ try {
   await checkpoints.getByText('Before review', { exact:true }).waitFor();
   await writeFile(join(checkout, 'readme.txt'), 'updated since checkpoint\n');
   await writeFile(join(checkout, 'fresh.txt'), 'new version since checkpoint\n');
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await checkpoints.locator('.ws-checkpoint-row', { hasText:'Before review' }).getByRole('button', { name:'Continue from checkpoint' }).click();
   const resume = page.getByRole('dialog', { name:'Continue from checkpoint' });
   await resume.getByRole('textbox', { name:'Worktree folder name' }).fill('checkpoint-checkout');
   const resumedWorktree = page.waitForResponse(r=>new URL(r.url()).pathname==='/api/harness/sessions/'+gitId+'/fork'&&r.request().method()==='POST');
   await resume.getByRole('button', { name:'Continue', exact:true }).click();
   const resumeResponse = await resumedWorktree;
-  assert.ok(resumeResponse.ok(), await resumeResponse.text());
-  await handedOff.locator('.entry.me').getByText(carried, { exact:true }).waitFor();
+  const resumeId = await expectHandoff(resumeResponse,carried);
+  assert.deepEqual(harness.get(resumeId).forkedFrom,{id:gitId,turnId:automaticTurn});
+  await page.locator('.ws-win.focus .entry.me').getByText('Automatic review',{exact:true}).waitFor();
+  await page.emulateMedia({reducedMotion:'reduce'});
   const resumePath = join(await realpath(dir), 'checkpoint-checkout');
   assert.equal(await readFile(join(resumePath, 'readme.txt'), 'utf8'), 'working version\n');
   assert.equal(await readFile(join(resumePath, 'fresh.txt'), 'utf8'), 'new file\n');

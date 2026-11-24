@@ -289,7 +289,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       }
       return ok?json(res,200,{ok:true}):json(res,409,{error:'The queue changed. Check the current message and try again.'});
     }
-    if(action==='messages'){if(Object.keys(input).some(k=>k!=='text'))throw Error('Invalid message');return json(res,202,{ok:true,...await harness.send(id,input.text)});}
+    if(action==='messages'){if(Object.keys(input).some(k=>k!=='text'&&k!=='image'))throw Error('Invalid message');return json(res,202,{ok:true,...await harness.send(id,input.text,input.image)});}
     if(action==='config'||!action)return json(res,200,await harness.update(id,input));
     if(action==='interrupt'){if(Object.keys(input).length)throw Error('Invalid interrupt');await harness.interrupt(id);return json(res,200,{ok:true});}
     if(action==='permissions'&&pid){if(Object.keys(input).some(k=>k!=='decision'))throw Error('Invalid permission');await harness.permission(id,pid,input.decision);return json(res,200,{ok:true});}

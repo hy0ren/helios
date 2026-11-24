@@ -8,7 +8,7 @@ import type { Tool } from '../tools/index.ts';
 import type { HarnessContext, HarnessEvent } from '../session.ts';
 import { MAX_STEPS, type LocalMessage } from './local.ts';
 
-export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal; model?: string; effort?: Level; fast?: boolean; ultra?: boolean }) => AsyncIterable<Delta>;
+export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal; model?: string; effort?: Level; fast?: boolean; ultra?: boolean; image?: string }) => AsyncIterable<Delta>;
 export class CapHit extends Error { resetsAt?: string; constructor(resetsAt?: string) { super('Usage limit reached'); this.resetsAt = resetsAt; } }
 export class SensitivityRaised extends Error {}
 
@@ -56,11 +56,11 @@ export function parseProposal(text: string, tools: Pick<Tool, 'name'>[]): Propos
   return { final: text.trim() };
 }
 
-async function ask(provider: Provider, prompt: string, signal: AbortSignal): Promise<string> {
+async function ask(provider: Provider, prompt: string, signal: AbortSignal, image?: string): Promise<string> {
   const cwd = await mkdtemp(join(tmpdir(), 'helios-harness-'));
   try {
     let text = '', done = false;
-    for await (const d of provider({ prompt, cwd, signal })) {
+    for await (const d of provider({ prompt, cwd, signal, ...(image ? { image } : {}) })) {
       if (d.kind === 'text') { text += d.text; if (text.length > 200_000) throw new Error('Cloud reply too large'); }
       else if (d.kind === 'error') { if (d.cap) throw new CapHit(d.cap.resetsAt); throw new Error(d.message === CLAUDE_LOGIN_REQUIRED ? CLAUDE_LOGIN_REQUIRED : 'Model request failed'); }
       else done = true;
@@ -89,7 +89,7 @@ export async function* cloudTurn(provider: Provider, tools: Tool[], system: stri
   while (true) {
     // Every call rechecks: a private result must never reach the next cloud prompt.
     if (ctx.getSensitivity() !== 'cloud') throw new SensitivityRaised();
-    const reply = await ask(provider, `${system}\n\n${protocol(tools)}\n\n${render(entries)}`, ctx.signal);
+    const reply = await ask(provider, `${system}\n\n${protocol(tools)}\n\n${render(entries)}`, ctx.signal, ctx.image);
     const proposal = parseProposal(reply, tools);
     if ('final' in proposal) { if (proposal.final) yield { t: 'text', v: proposal.final }; return; }
     if (proposal.say) { yield { t: 'text', v: proposal.say + '\n' }; entries.push({ text: `Helios: ${proposal.say}` }); }

@@ -242,3 +242,5 @@
 .sec-briefing .br-months-l+.br-months{margin-top:6px}
 .sec-briefing .br-mx-panel .mfd-foot{display:flex;align-items:center;gap:12px;justify-content:space-between}
 .sec-briefing .br-mx-panel .mfd-foot .btn{flex:none}
+/* market rows on Today and past days are links to their board */
+.sec-briefing a.mk{color:inherit;text-decoration:none}

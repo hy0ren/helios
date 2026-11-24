@@ -17,10 +17,25 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld('heliosDesktop', Object
   previewLayout: (handle, bounds) => ipcRenderer.send('helios:preview-layout', handle, bounds),
   previewLoad: (handle, address) => ipcRenderer.invoke('helios:preview-load', handle, address),
   previewAddress: handle => ipcRenderer.invoke('helios:preview-address', handle),
+  previewScreenshot: handle => ipcRenderer.invoke('helios:preview-screenshot', handle),
+  previewAttach: handle => ipcRenderer.invoke('helios:preview-screenshot', handle, 'draft'),
+  previewViewport: (handle,mode) => ipcRenderer.invoke('helios:preview-viewport', handle,mode),
+  previewConsole: (handle,version) => ipcRenderer.invoke('helios:preview-console',handle,version),
+  previewNetwork: (handle,version) => ipcRenderer.invoke('helios:preview-network',handle,version),
+  previewClearNetwork: handle => ipcRenderer.invoke('helios:preview-clear-network',handle),
+  previewFind: (handle,query,direction) => ipcRenderer.invoke('helios:preview-find',handle,query,direction),
+  previewStopFind: handle => ipcRenderer.send('helios:preview-stop-find',handle),
+  onPreviewOpenFind: callback => {
+    const fn=(_event,handle)=>callback(handle);
+    ipcRenderer.on('helios:preview-open-find',fn);
+    return ()=>ipcRenderer.removeListener('helios:preview-open-find',fn);
+  },
+  previewClearConsole: handle => ipcRenderer.invoke('helios:preview-clear-console',handle),
+  previewNavigate: (handle,offset) => ipcRenderer.invoke('helios:preview-navigate',handle,offset),
   previewPick: handle => ipcRenderer.invoke('helios:preview-pick',handle),
   previewCancelPick: handle => ipcRenderer.invoke('helios:preview-cancel-pick',handle),
   onPreviewState: callback => {
-    const fn = (_event, handle, state) => callback(handle,state);
+    const fn = (_event, handle, state, navigation) => callback(handle,state,navigation);
     ipcRenderer.on('helios:preview-state', fn);
     return () => ipcRenderer.removeListener('helios:preview-state', fn);
   },

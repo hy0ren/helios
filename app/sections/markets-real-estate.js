@@ -117,7 +117,7 @@
       return { value: at(0), kind, date: points.at(-1).date, mom: (at(0) / at(1) - 1) * 100, yoy: (at(0) / at(12) - 1) * 100, status: 'ok', fetchedAt: '2026-11-10T12:00:00Z', url: '', points }; };
     return { regions: names.map(([id, name, geography, scope], i) => ({ id, name, geography, scope, home: metric(1100000 - i * 60000, 'Typical home value', i), condo: metric(800000 - i * 40000, 'Typical condo/co-op value', i), rent: metric(3400 - i * 100, 'All rental types', 7 - i), apartmentRent: geography === 'metro' ? metric(3100 - i * 100, 'Multifamily apartment asking rent', 7 - i) : null })) };
   }
-  H.addViews('markets', { 'real-estate': {
+  H.addViews('briefing', { 'real-estate': {
     live: true,
     render() { if (!H.live && !s.view) s.view = sample(); seed(); return `<div data-re-root>${page()}</div>`; },
     mount(el) {

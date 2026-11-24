@@ -4,6 +4,8 @@
   const H = window.Helios, h = H.h, esc = h.esc, ai = h.ai;
   const S = () => H.state.briefing || (H.state.briefing = { sent: {}, open: null, handed: false, supp: {} });
 
+  /* the Past briefings group by name: the Markets group sits above it in the same tree */
+  const pastGroup = n => n.group && n.label === 'Past briefings';
   /* Calendar page (sections/calendar.js) sits right after Today. Section scripts run before Helios.start() builds the tree,
      so adding the node here is enough for the tree, routing (#/briefing/calendar) and findPage. */
   const brief = H.sections.find(s => s.id === 'briefing');
@@ -66,8 +68,14 @@
   }
 
   /* ---------- shared bits ---------- */
-  const mk = (name, val, d, desc) =>
-    `<div class="mk" tabindex="0"${ai(desc, 'metric')}><div class="n">${name}<b>${val}</b></div>${h.delta(d)}</div>`;
+  /* a market row opens its board (Markets lives in Briefings); the Markets panel header opens the overview */
+  const mk = (name, val, d, desc, href) => {
+    const tag = href ? 'a' : 'div';
+    return `<${tag} class="mk"${href ? ` href="${href}"` : ' tabindex="0"'}${ai(desc, 'metric')}><div class="n">${name}<b>${val}</b></div>${h.delta(d)}</${tag}>`;
+  };
+  const OPEN_MARKETS = '<a class="btn btn-ghost sm" href="#/briefing/markets">Open markets</a>';
+  const BOARD_OF = { 'S&amp;P 500': 'domestic', Nasdaq: 'domestic', Dow: 'domestic', Gold: 'metals' };
+  const boardHref = name => BOARD_OF[name] ? '#/briefing/' + BOARD_OF[name] : '';
   const readLabel = reading => reading ? 'Stop reading' : 'Read it to me';
   const readBtn = (text, note) => {
     const reading = !!note && H.voice?.reading() === note;
@@ -137,11 +145,11 @@
     const markets = h.panel('Markets', 'Oct 19 close',
       `<div class="br-hero" tabindex="0"${ai('Your brokerage\nFidelity brokerage $18,430.12, up 1.10% (+$200.52) at the Oct 19 close.', 'account')}>
         <div class="n">Your brokerage<b>${h.money(18430.12)}</b><span class="num"><span class="delta up">+1.10%</span> <span class="muted">+$200.52 today</span></span></div></div>` +
-      mk('S&amp;P 500', '6,812.40', 0.42, 'S&P 500\n6,812.40, up 0.42% at the Oct 19 close.') +
-      mk('Nasdaq', '22,915.06', 0.71, 'Nasdaq\n22,915.06, up 0.71% at the Oct 19 close.') +
-      mk('Dow', '48,120.55', 0.18, 'Dow\n48,120.55, up 0.18% at the Oct 19 close.') +
-      mk('Gold', '$4,212.30<small>/oz</small>', -0.35, 'Gold\n$4,212.30 an ounce, down 0.35% at the Oct 19 close.'),
-      { foot: '<span class="br-moved"><b>Why it moved.</b> Chip makers led after strong earnings, lifting the Nasdaq most. Gold slipped as the dollar firmed.</span>' });
+      mk('S&amp;P 500', '6,812.40', 0.42, 'S&P 500\n6,812.40, up 0.42% at the Oct 19 close.', boardHref('S&amp;P 500')) +
+      mk('Nasdaq', '22,915.06', 0.71, 'Nasdaq\n22,915.06, up 0.71% at the Oct 19 close.', boardHref('Nasdaq')) +
+      mk('Dow', '48,120.55', 0.18, 'Dow\n48,120.55, up 0.18% at the Oct 19 close.', boardHref('Dow')) +
+      mk('Gold', '$4,212.30<small>/oz</small>', -0.35, 'Gold\n$4,212.30 an ounce, down 0.35% at the Oct 19 close.', boardHref('Gold')),
+      { head: OPEN_MARKETS, foot: '<span class="br-moved"><b>Why it moved.</b> Chip makers led after strong earnings, lifting the Nasdaq most. Gold slipped as the dollar firmed.</span>' });
 
     const supp = [['Creatine', '5 g', true], ['Vitamin D', '2,000 IU', true], ['Fish oil', '1 g', true], ['Magnesium glycinate', 'at bedtime', false]];
     const wellness = h.panel('Wellness', 'Marathon in 47 days',
@@ -372,8 +380,8 @@
     const mail = h.panel('Email that morning', `${d.mail.length} flagged`, d.mail.map(([f, s, o, tone = 'done']) =>
       `<div class="item" tabindex="0"${ai(`Email from ${f}: ${s}\n${o}.`, 'email')}><div class="br-mail-top"><span class="br-from">${f}</span></div><div class="act"><span class="t">${s}</span>${h.pill(o, tone)}</div></div>`).join(''), { status: 'none' });
     const markets = h.panel('Markets', d.markets.label, d.markets.rows.map(([n, v, dl]) =>
-      mk(n, v, dl, `${n.replace('&amp;', '&')}\n${v.replace(/<[^>]+>/g, '')}, ${dl >= 0 ? 'up' : 'down'} ${Math.abs(dl)}% at the Oct 16 close.`)).join(''),
-      { foot: d.markets.note });
+      mk(n, v, dl, `${n.replace('&amp;', '&')}\n${v.replace(/<[^>]+>/g, '')}, ${dl >= 0 ? 'up' : 'down'} ${Math.abs(dl)}% at the Oct 16 close.`, boardHref(n))).join(''),
+      { head: OPEN_MARKETS, foot: d.markets.note });
     const well = h.panel('Wellness', `${d.well.filter(w => w[3]).length} of ${d.well.length} goals met`, `<div class="br-goals">${d.well.map(([v, l, s, ok]) =>
       `<div tabindex="0"${ai(`${l} on ${short}\n${v.replace(/<[^>]+>/g, '')}. ${s}. ${ok ? 'Met' : 'Missed'}.`, 'metric')}>${h.stat(v.replace(/ (mi|L|g)$/, ' <small>$1</small>'), `<span class="dot ${ok ? 'ok' : 'off'}" aria-hidden="true"></span>${l}`, s)}</div>`).join('')}</div>`);
     return h.pageHead(d.title, d.sub, readBtn(d.say) + nav) + cal + mail + well + went + markets + world;
@@ -420,7 +428,7 @@
   const localDate = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
   function pastTree(list) {
-    const brief = H.sections.find(x => x.id === 'briefing'), group = brief && brief.tree.find(n => n.group);
+    const brief = H.sections.find(x => x.id === 'briefing'), group = brief && brief.tree.find(pastGroup);
     if (!group) return;
     const days = list.filter(n => n.date < localDate()).slice(0, 7);
     group.items = days.map(n => ({ id: 'past-' + n.date, label: new Date(n.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }), icon: 'note', kind: 'note' }));
@@ -442,10 +450,10 @@
         <div class="act"><span class="t">${esc(x.subj)}</span>${sent ? h.pill('Sent', 'done') : ''}</div>${draft}</div>`;
     }).join('');
     const mail = h.panel('Email to act on', `${(n.mail || []).length} flagged`, mailRows || h.empty('No email needs you.'), { status: (n.mail || []).length ? 'you' : 'ok' });
-    const marketRows = (n.markets || []).map(m => `<div class="mk" tabindex="0"><div class="n">${SYM[m.sym] || esc(m.sym)}<b>${pct(m.pct)}</b></div></div>`).join('') +
-      `<div class="mk" tabindex="0"><div class="n">Gold<b>${pct(n.gold)}</b></div></div>`;
+    const marketRows = (n.markets || []).map(m => `<a class="mk" href="#/briefing/domestic"><div class="n">${SYM[m.sym] || esc(m.sym)}<b>${pct(m.pct)}</b></div></a>`).join('') +
+      `<a class="mk" href="#/briefing/metals"><div class="n">Gold<b>${pct(n.gold)}</b></div></a>`;
     const hold = n.holdings || {};
-    const markets = h.panel('Markets', 'Last close', `<div class="br-hero" tabindex="0"><div class="n">Your holdings<b>${h.money(hold.total || 0)}</b><span class="num">${pct(hold.dayPct)} today</span></div></div>` + marketRows);
+    const markets = h.panel('Markets', 'Last close', `<div class="br-hero" tabindex="0"><div class="n">Your holdings<b>${h.money(hold.total || 0)}</b><span class="num">${pct(hold.dayPct)} today</span></div></div>` + marketRows, { head: OPEN_MARKETS });
     const world = h.panel('News', `${(n.news || []).length} stories`, (n.news || []).map(x =>
       `<div class="item br-news" tabindex="0"${ai(`${x.title}\n${x.source}. ${x.why}`, '', ['What does this mean for me?'])}><div class="t">${/^https?:\/\//.test(x.link) ? `<a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>` : esc(x.title)}</div>
         <div class="s">${esc(x.source || '')}</div>${x.why ? `<p class="br-why"><b>For you</b>${esc(x.why)}</p>` : ''}</div>`).join('') || h.empty('No news came in.'), { status: 'none' });
@@ -564,5 +572,5 @@
     ...Object.fromEntries(['day-1019', 'day-1018', 'day-1017'].map(id => [id, { render: ctx => H.live ? waiting('Past briefing', 'This briefing isn’t in your vault.') : day(ctx), mount, live: true }]))
   });
   /* live: past briefings are Herald's notes (pastTree fills the group); the prototype's sample days never show */
-  if (H.live) H.on('start', () => { const g = H.sections.find(x => x.id === 'briefing').tree.find(n => n.group); if (g && g.items.some(n => /^day-/.test(n.id))) g.items = []; });
+  if (H.live) H.on('start', () => { const g = H.sections.find(x => x.id === 'briefing').tree.find(pastGroup); if (g && g.items.some(n => /^day-/.test(n.id))) g.items = []; });
 })();

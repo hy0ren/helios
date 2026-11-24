@@ -136,7 +136,7 @@
     return h.panel('News', 'From Yahoo', list.map(n => { const meta = [n.publisher, day(n.date)].filter(Boolean).join(', '); return `<div class="q-item">${https(n.url) ? `<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>` : `<span>${esc(n.title)}</span>`}${meta ? `<small>${esc(meta)}</small>` : ''}</div>`; }).join(''), { status: 'none' });
   }
 
-  const backLink = `<a class="btn btn-ghost sm q-back" href="#/markets/overview">${H.icon('chevron-left', 's14')}Markets overview</a>`;
+  const backLink = `<a class="btn btn-ghost sm q-back" href="#/briefing/markets">${H.icon('chevron-left', 's14')}Briefings markets</a>`;
   const title = s => s.profile?.name || s.view?.name || s.symbol;
   function head(s) {
     const p = s.profile, bits = p && [s.symbol, EXCHANGES[p.exchange] ?? p.exchange, TYPES[p.type] || p.type, p.currency && p.currency !== 'USD' ? 'prices in ' + p.currency : ''].filter(Boolean).join(', ');
@@ -207,7 +207,7 @@
     if (from) { const next = [...el.querySelectorAll(FOCUSABLE)]; next[next.length - from]?.focus({ preventScroll: true }); }
   }
 
-  H.addViews('markets', { quote: {
+  H.addViews('briefing', { quote: {
     live: true,
     render: ctx => mk.searchBox() + `<div data-q-root>${whole(stateFor(ctx.sub))}</div>`,
     mount(el, ctx) {
@@ -235,7 +235,8 @@
         draw();
       }
       async function load() {
-        const got = await getProfile(s.symbol).catch(() => ({ failed: true }));
+        const got = await (s.profileAsked ||= getProfile(s.symbol)).catch(() => ({ failed: true }));
+        if (got.failed) s.profileAsked = null;
         if (!on) return;
         s.failed = !!got.failed; s.missing = !!got.missing; if (got.profile) s.profile = got.profile;
         if (s.missing) { stop(); root.innerHTML = whole(s); return; }

@@ -64,6 +64,7 @@
     clock: `<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>`,
     pin: `<path d="M9 4.5h6M10 4.5v5.2L7 13h10l-3-3.3V4.5M12 13v6.5"/>`,
     location: `<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.25"/>`,
+    comms: `<path d="M9.5 4 7.5 20M16.5 4l-2 16M4.5 9h16M3.5 15h16"/>`,
     settings: `<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`,
     more: `<circle cx="6" cy="12" r="1.3" ${F}/><circle cx="12" cy="12" r="1.3" ${F}/><circle cx="18" cy="12" r="1.3" ${F}/>`,
     heart: `<path d="M12 19.5s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 7.5 2.5c0 5.4-7.5 10-7.5 10Z"/>`,
@@ -285,8 +286,7 @@
       { id: 'inbox', label: 'Notifications', icon: 'bell' },
       { id: 'log', label: 'Activity log', icon: 'history' },
       { id: 'trash', label: 'Trash', icon: 'trash' },
-      { id: 'usage', label: 'Usage', icon: 'chart' },
-      { id: 'settings', label: 'Settings', icon: 'settings' }
+      { id: 'usage', label: 'Usage', icon: 'chart' }
     ] },
     /* cls: chat transcripts reuse Command center's styles */
     { id: 'chats', label: 'Chats', icon: 'message', def: 'chat-print', cls: 'sec-command', tree: [
@@ -296,12 +296,25 @@
         { id: 'chat-tri', label: 'Triathlon base plan', icon: 'message', kind: 'note' }
       ] }
     ] },
+    /* Comms: Daniel and his agents in channels and DMs. sections/comms.js fills the tree from /api/comms. */
+    { id: 'comms', label: 'Comms', icon: 'comms', def: 'general', tree: [] },
     { id: 'briefing', label: 'Briefings', icon: 'briefing', def: 'today', tree: [
       { id: 'today', label: 'Today', icon: 'sun' },
       { id: 'week', label: 'This week', icon: 'calendar' },
       { id: 'year', label: '2026 so far', icon: 'chart' },
-      { id: 'markets', label: 'Markets', icon: 'activity' },
       { id: 'weather', label: 'Weather', icon: 'sun' },
+      /* Markets lives in Briefings (Nov 22); its views register here from sections/markets*.js */
+      { group: true, label: 'Markets', key: 'markets', items: [
+        { id: 'markets', label: 'Overview', icon: 'activity' },
+        { id: 'heatmap', label: 'Heat map', icon: 'grid' },
+        { id: 'real-estate', label: 'Real estate', icon: 'building' },
+        { id: 'domestic', label: 'Domestic', icon: 'flag' },
+        { id: 'international', label: 'International', icon: 'globe' },
+        { id: 'oil', label: 'Oil and energy', icon: 'bolt' },
+        { id: 'materials', label: 'Materials', icon: 'tools' },
+        { id: 'metals', label: 'Precious metals', icon: 'database' },
+        { id: 'crypto', label: 'Crypto', icon: 'cpu' }
+      ] },
       { group: true, label: 'Past briefings', items: [
         { id: 'day-1019', label: 'Mon, Oct 19', icon: 'note', kind: 'note' },
         { id: 'day-1018', label: 'Sun, Oct 18', icon: 'note', kind: 'note' },
@@ -375,10 +388,20 @@
         { id: 'tool-antigravity', label: 'Antigravity', icon: 'terminal' },
         { id: 'tool-opencode', label: 'OpenCode', icon: 'terminal' }
       ] }
+    ] },
+    /* Settings is its own page, like other tools' settings: out of the switcher, opened from the avatar menu or ⌘, */
+    { id: 'settings', label: 'Settings', icon: 'settings', def: 'general', hidden: true, tree: [
+      { id: 'general', label: 'General', icon: 'settings' },
+      { id: 'appearance', label: 'Appearance', icon: 'moon' },
+      { id: 'models', label: 'Models', icon: 'cpu' },
+      { id: 'voice', label: 'Voice', icon: 'mic' },
+      { id: 'privacy', label: 'Privacy', icon: 'eye' },
+      { id: 'studio', label: 'Studio', icon: 'studio' }
     ] }
   ];
   /* old hashes that moved: '<section>/<page>' -> [section, page] */
-  const MOVED = { 'command/tools': ['plugins', 'overview'], 'command/chat-print': ['chats', 'chat-print'], 'command/chat-intern': ['chats', 'chat-intern'], 'command/chat-tri': ['chats', 'chat-tri'], 'briefing/markets': ['markets', 'overview'] };
+  const MOVED = { 'command/tools': ['plugins', 'overview'], 'command/chat-print': ['chats', 'chat-print'], 'command/chat-intern': ['chats', 'chat-intern'], 'command/chat-tri': ['chats', 'chat-tri'], 'command/settings': ['settings', 'general'], 'markets/overview': ['briefing', 'markets'] };
+  ['heatmap', 'real-estate', 'domestic', 'international', 'oil', 'materials', 'metals', 'crypto', 'quote'].forEach(p => { MOVED['markets/' + p] = ['briefing', p]; });
   const section = (id) => H.sections.find(s => s.id === id);
   /* walk every page node of a section: fn(node, parent) */
   function eachPage(sec, fn) {
@@ -441,6 +464,10 @@
     else location.hash = target;
   };
   H.rerender = () => render(false);
+  /* sections' own tree add rows: {add: '<key>'} calls H.addRows[key] (Comms' New channel) */
+  H.addRows = {};
+  /* Settings closes back to the page Daniel opened it from */
+  H.closeSettings = () => { const f = H.settingsFrom || { section: 'command', page: 'overview' }; H.navigate(f.section, f.page); };
 
   function route() {
     let { sid, pid, query, qs } = parseHash();
@@ -457,6 +484,7 @@
     H.current = { section: sec.id, page };
     lastPage[sec.id] = page;
     if (query.noagent) closePanel(true);
+    if (sec.id !== 'settings') H.settingsFrom = { section: sec.id, page };
     if (changed) H.emit('navigate', { section: sec.id, page });
     if (secChanged) buildTree(true);
     render(true, switching);
@@ -533,7 +561,7 @@
 
   /* ---------- icon rail (sections; user-added ones sit above the "+") ---------- */
   function buildSwitcher() {
-    $('#rail-secs').innerHTML = H.sections.map((s, i) =>
+    $('#rail-secs').innerHTML = H.sections.filter(s => !s.hidden).map((s, i) =>
       `<button type="button" class="rail-btn" data-sec="${esc(s.id)}" aria-label="${esc(s.label)}" data-tip="${esc(s.label)}"${i < 9 ? ` data-keys="⌘ ${i + 1}"` : ''}>${icon(s.icon)}</button>`
     ).join('') + `<span class="rail-sep" role="separator"></span>` +
       `<button type="button" class="rail-btn rail-add" data-add="section" aria-label="Add section" data-tip="Add section">${icon('plus')}</button>`;
@@ -1054,7 +1082,7 @@
       const b = e.target.closest('button');
       if (!b) return;
       if (b.id === 'side-title') {
-        menu(b, H.sections.map(s => ({ label: s.label, icon: s.icon, id: s.id, checked: s.id === H.current.section })), (it) => H.navigate(it.id));
+        menu(b, H.sections.filter(s => !s.hidden).map(s => ({ label: s.label, icon: s.icon, id: s.id, checked: s.id === H.current.section })), (it) => H.navigate(it.id));
       } else if (b.id === 'side-bell') {
         H.navigate('command', 'inbox');
       } else if (b.id === 'side-search') openFind();
@@ -1073,7 +1101,7 @@
       const fold = e.target.closest('.tree-ghead, .t-toggle');
       if (fold) { setOpen(fold, fold.getAttribute('aria-expanded') !== 'true'); return; }
       const add = e.target.closest('[data-add]');
-      if (add) { if (add.dataset.add === 'page') H.spaces.addPage(); else (add.dataset.add === 'pillar' ? addPillarDialog : addProjectDialog)(); return; }
+      if (add) { const k = add.dataset.add; if (H.addRows[k]) H.addRows[k](); else if (k === 'page') H.spaces.addPage(); else (k === 'pillar' ? addPillarDialog : addProjectDialog)(); return; }
       if (e.target.closest('.t-row')) side.classList.remove('tree-open');
     });
     document.addEventListener('click', (e) => {
@@ -1092,10 +1120,12 @@
     document.addEventListener('keydown', (e) => {
       const mod = e.metaKey || e.ctrlKey;
       if (e.key === 'Escape' && side.classList.contains('tree-open')) { side.classList.remove('tree-open'); return; }
+      if (e.key === 'Escape' && H.current.section === 'settings' && !document.querySelector('dialog[open]') && !e.target.closest('input,textarea,select')) { H.closeSettings(); return; }
       if (!mod || e.altKey || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase();
-      if (/^[1-9]$/.test(k) && !e.shiftKey) {
-        const s = H.sections[Number(k) - 1];
+      if (k === ',') { e.preventDefault(); H.openSettings(); }
+      else if (/^[1-9]$/.test(k) && !e.shiftKey) {
+        const s = H.sections.filter(x => !x.hidden)[Number(k) - 1];
         if (s) { e.preventDefault(); H.navigate(s.id); }
       } else if (k === 'j' || k === '\\') { e.preventDefault(); togglePanel(); }
       else if (k === 'b' && !e.shiftKey) { e.preventDefault(); toggleSide(); }

@@ -18,6 +18,26 @@ async function fixture(t: any, backendFactory?: any) {
   return {dir,vault,index,deps,harness};
 }
 async function idle(h: any,id: string) { for(let i=0;i<200;i++){ if(h.get(id).state==='idle') return; await new Promise(r=>setTimeout(r,5)); } throw Error('timeout'); }
+test('a project screenshot reaches the selected model for one turn and only its marker is stored', async t => {
+  const jpeg = Buffer.from([0xff,0xd8,0xff,0xe0,0,2,0xff,0xd9]).toString('base64');
+  const seen: (string|undefined)[] = [];
+  const f = await fixture(t, () => ({ async *turn(_history:unknown, _text:string, ctx:HarnessContext) {
+    seen.push(ctx.image);
+    yield {t:'text',v:'reply'};
+  }, close() {} }));
+  const {id} = await f.harness.create({cwd:f.dir,backend:'Codex',mode:'plan'});
+  const auto = await f.harness.create({cwd:f.dir,backend:'Auto',mode:'plan'});
+  await assert.rejects(f.harness.send(auto.id,'inspect',jpeg), /Claude or Codex/);
+  await assert.rejects(f.harness.send(id,'inspect','invalid image'), /JPEG/);
+  const {turnId} = await f.harness.send(id,'inspect',jpeg);
+  await idle(f.harness,id);
+  await f.harness.send(id,'continue');
+  await idle(f.harness,id);
+  assert.deepEqual(seen,[jpeg,undefined]);
+  const log = await readFile(await f.vault.resolve(`System/Harness/${id}.jsonl`),'utf8');
+  assert(!log.includes(jpeg));
+  assert(f.harness.events(id).some(e=>e.t==='user' && e.turnId===turnId && e.screenshot===true));
+});
 test('pinning and archiving projects keeps sessions and survives restart', async t => {
   const f = await fixture(t);
   const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan' });

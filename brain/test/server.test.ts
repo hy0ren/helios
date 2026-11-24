@@ -10,10 +10,11 @@ import { EventLog } from '../src/log.ts';
 import { Index } from '../src/index-db.ts';
 import { createPolicy } from '../src/policy.ts';
 import { startServer, type Deps } from '../src/server.ts';
+import { createComms } from '../src/comms.ts';
 import { Authenticator, Client } from './helpers/authenticator.ts';
 
 let cookie = '', session = '';
-const setup = async (connectors?: Deps['connectors']) => {
+const setup = async (connectors?: Deps['connectors'], extra: Partial<Deps> = {}) => {
   const dir = await mkdtemp(join(tmpdir(), 'srv-'));
   const vault = new Vault(join(dir, 'Helios'));
   await vault.ensureLayout();
@@ -23,14 +24,14 @@ const setup = async (connectors?: Deps['connectors']) => {
   await (await import('node:fs/promises')).mkdir(appDir);
   await writeFile(join(appDir, 'index.html'), '<html>hi</html>');
   const config = { vault: dir, root: join(dir, 'Helios'), port: 0, dataDir: dir, owner: '', hosts: [] };
-  const srv = await startServer({ config, vault, log, index, policy: createPolicy(log), appDir, probe: async () => true, version: '1.2.3', connectors });
+  const srv = await startServer({ config, vault, log, index, policy: createPolicy(log), appDir, probe: async () => true, version: '1.2.3', connectors, ...extra });
   // R3: every /api route needs a session; sign in once with a software passkey.
   const mac = new Client(srv.url, `localhost:${new URL(srv.url).port}`);
   const passkey = new Authenticator();
   await mac.register(passkey);
   cookie = mac.cookie; session = mac.session;
   log.on((e) => index.apply(e)); // as main.ts wires it
-  return { srv, log, index, dir, appDir, passkey };
+  return { srv, log, index, dir, appDir, passkey, mac };
 };
 
 const get = (url: string, path: string, host?: string) => new Promise<{ status: number; body: string }>((ok, bad) => {
@@ -238,5 +239,34 @@ test('connector routes return unavailable without an optional registry', async (
     const headers = { cookie, 'x-helios-session': session, origin: srv.url };
     assert.equal((await fetch(srv.url + '/api/connectors', { headers })).status, 503);
     assert.equal((await fetch(srv.url + '/api/connectors/one/sync', { method: 'POST', headers })).status, 503);
+  } finally { await srv.close(); }
+});
+
+test('Comms routes: overview, channels, posting, bad ids; 503 when Comms is off', async () => {
+  const off = await setup();
+  try { assert.equal((await get(off.srv.url, '/api/comms')).status, 503); } finally { await off.srv.close(); }
+  const dir = await mkdtemp(join(tmpdir(), 'srv-comms-')), vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  const scout = { id: 'scout', n: 'Scout', role: 'Scout', tool: 'claude', paused: false, realm: { workspace: '/w', folders: [], tools: [] }, brief: '' };
+  const runner = { startDef: async () => { throw new Error('no agents in tests'); }, waitEnd: () => new Promise(() => {}), cancelJob: async () => false };
+  const comms = createComms({ vault, agents: { list: () => [scout], get: (id: string) => id === 'scout' ? scout : undefined, load: async () => {} } as never, runner: runner as never });
+  const { srv, mac } = await setup(undefined, { comms });
+  try {
+    const o = JSON.parse((await get(srv.url, '/api/comms')).body);
+    assert.deepEqual(o.channels.map((c: { id: string }) => c.id), ['general', 'dm-scout']);
+    assert.equal((await mac.post('/api/comms/channels', { name: 'Drops' })).status, 201);
+    const posted = await mac.post('/api/comms/drops/messages', { text: 'hello' });
+    assert.equal(posted.status, 201);
+    assert.equal(JSON.parse((await get(srv.url, '/api/comms/drops/messages')).body)[0].text, 'hello');
+    assert.equal((await mac.post('/api/comms/nope/messages', { text: 'x' })).status, 404);
+    assert.equal((await get(srv.url, '/api/comms/..%2Fetc/messages')).status, 404);
+    assert.equal((await mac.post('/api/comms/general/messages', { text: '' })).status, 400);
+    assert.equal((await mac.post('/api/comms/jobs/job-00000000-0000-0000-0000-000000000000/stop')).status, 409);
+    const og = { origin: (mac as any).origin };
+    const patched = await mac.req('PATCH', '/api/comms/channels/drops', { topic: 'Capsule two' }, og); assert.equal(patched.body.topic, 'Capsule two', JSON.stringify(patched));
+    assert.equal(JSON.parse((await get(srv.url, '/api/comms/search?q=hello')).body)[0].text, 'hello');
+    assert.equal((await mac.req('DELETE', `/api/comms/drops/messages/${posted.body.id}`, undefined, og)).status, 200);
+    assert.equal((await mac.req('DELETE', '/api/comms/channels/general', undefined, og)).status, 400);
+    assert.equal((await mac.req('DELETE', '/api/comms/channels/drops', undefined, og)).status, 200);
+    assert.equal((await mac.req('DELETE', '/api/comms/channels/nope', undefined, og)).status, 404);
   } finally { await srv.close(); }
 });

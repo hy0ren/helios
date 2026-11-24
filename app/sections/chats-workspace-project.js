@@ -59,10 +59,10 @@
     dock.innerHTML = `<div class="composer chat-compose"><div class="comp-input"><label class="sr-only" for="ws-pin-${n}">Message</label><textarea id="ws-pin-${n}" rows="1"></textarea>` +
       `<button class="round-btn send" type="button" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div></div>`;
     const ta = dock.querySelector('textarea'), grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
-    let recalled = -1, recallCaret = 0, excerpts = [];
-    const tray = el('div', 'ws-excerpts');
-    tray.hidden = true;
-    dock.querySelector('.comp-input').before(tray);
+    let recalled = -1, recallCaret = 0, excerpts = [], screenshot, sendingShot = false;
+    const tray = el('div', 'ws-excerpts'), attachment = el('div', 'ws-screenshot');
+    tray.hidden = attachment.hidden = true;
+    dock.querySelector('.comp-input').before(tray,attachment);
     ta.placeholder = placeholder;
     const excerptText = ({name,text}) => 'Terminal excerpt from ' + name + '\n' + text.split('\n').map(line => '> ' + line).join('\n');
     const draftText = () => [ta.value, ...excerpts.map(excerptText)].filter(Boolean).join('\n\n');
@@ -89,14 +89,32 @@
       tray.hidden = false;
       recalled = -1;
     }
+    function showScreenshot(value) {
+      screenshot = value;
+      attachment.replaceChildren();
+      attachment.hidden = !value;
+      if (!value) return;
+      const image = el('img'), remove = el('button','btn sm','Remove');
+      image.alt = 'Preview screenshot';
+      image.src = 'data:image/jpeg;base64,' + value;
+      remove.type = 'button';
+      remove.setAttribute('aria-label','Remove preview screenshot');
+      remove.onclick = () => { showScreenshot(); ta.focus(); };
+      attachment.append(image,el('span',null,'Preview screenshot'),remove);
+      recalled = -1;
+    }
     function send() {
-      const text = draftText().trim();
+      if (sendingShot) return;
+      const text = draftText().trim() || (screenshot ? 'Inspect the attached preview screenshot.' : '');
       if (!text) { ta.focus(); return; }
       if (text.length > 200_000) { H.toast('This draft is too long to send.'); return; }
-      const pendingText = ta.value, pendingExcerpts = excerpts;
+      const pendingText = ta.value, pendingExcerpts = excerpts, pendingShot = screenshot;
+      sendingShot = !!pendingShot;
       clear();
-      post(text).catch(e => {
+      showScreenshot();
+      post(text,pendingShot).catch(e => {
         H.toast(e.message);
+        if (pendingShot) showScreenshot(pendingShot);
         if (pendingExcerpts.length) {
           const laterExcerpts = excerpts;
           excerpts = [];
@@ -106,7 +124,7 @@
         }
         ta.value = [pendingText,ta.value].filter(Boolean).join('\n\n');
         grow();
-      });
+      }).finally(() => { sendingShot = false; });
     }
     ta.addEventListener('input', () => { recalled = -1; grow(); });
     ta.addEventListener('keydown', e => {
@@ -114,7 +132,7 @@
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); return; }
       if (!history || e.altKey || e.shiftKey || e.metaKey || e.ctrlKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
       const up = e.key === 'ArrowUp';
-      if (recalled === -1 && (!up || ta.value || excerpts.length)) return;
+      if (recalled === -1 && (!up || ta.value || excerpts.length || screenshot)) return;
       const caret = ta.selectionStart;
       if (caret !== ta.selectionEnd || caret !== recallCaret && caret !== (up ? 0 : ta.value.length)) return;
       const prompts = history();
@@ -130,7 +148,12 @@
     });
     dock.querySelector('.send').addEventListener('click', send);
     const append = (text, focus = true) => { recalled = -1; ta.value += text; grow(); if (focus) ta.focus(); };
-    return Object.assign(append, { text:draftText, clear, attachTerminal(excerpt) {
+    return Object.assign(append, { text:draftText, clear, attachScreenshot(value) {
+      if (sendingShot) return false;
+      showScreenshot(value);
+      ta.focus();
+      return true;
+    }, attachTerminal(excerpt) {
       if (draftText().length + excerptText(excerpt).length + 2 > 200_000) return false;
       addExcerpt(excerpt);
       return true;
@@ -1912,6 +1935,195 @@
   }
 
   /* ---------- project windows ---------- */
+  function previewFind(panel,slot,desktop,getHandle) {
+    const button=panel.querySelector('[data-preview-find]');
+    if (!button) return null;
+    const bar=findBar('Find in preview');
+    bar.classList.add('ws-preview-find');
+    slot.before(bar);
+    const input=bar.querySelector('input'), status=bar.querySelector('[role=status]');
+    const [previous,next,dismiss]=bar.querySelectorAll('button');
+    let version=0,timer,handle,address;
+    const results = (text, hasMatches=false) => {
+      status.textContent=text;
+      previous.disabled=next.disabled=!hasMatches;
+    };
+    async function search(direction) {
+      clearTimeout(timer);
+      const current=++version, token=getHandle(), query=input.value;
+      if (!token || bar.hidden || !query.trim()) {
+        if (token) desktop.previewStopFind(token);
+        results('');
+        return;
+      }
+      results('Searching…');
+      const result=await desktop.previewFind(token,query,direction).catch(()=>null);
+      if (current!==version || token!==getHandle() || bar.hidden) return;
+      if (!result?.ok) { results(result?.canceled ? '' : 'Search unavailable'); return; }
+      results(result.matches ? `${result.ordinal} of ${result.matches}` : 'No matches',result.matches>0);
+    }
+    function open() {
+      if (button.disabled || !getHandle()) return;
+      const wasHidden=bar.hidden;
+      bar.hidden=false;
+      button.setAttribute('aria-expanded','true');
+      input.focus(); input.select();
+      if (wasHidden) void search(0);
+    }
+    function close(focus=false) {
+      if (bar.hidden) return;
+      version++; clearTimeout(timer);
+      if (handle) desktop.previewStopFind(handle);
+      bar.hidden=true;
+      button.setAttribute('aria-expanded','false');
+      results('');
+      if (focus) button.focus();
+    }
+    button.onclick=()=>bar.hidden ? open() : close(true);
+    input.oninput=()=>{
+      version++; clearTimeout(timer); results(input.value.trim() ? 'Searching…' : '');
+      if (!input.value.trim()) void search(0);
+      else timer=setTimeout(()=>search(0),100);
+    };
+    input.onkeydown=event=>{
+      if (event.isComposing) return;
+      if (event.key==='Enter') { event.preventDefault(); void search(event.shiftKey ? -1 : 1); }
+      else if (event.key==='Escape') { event.preventDefault(); event.stopPropagation(); close(true); }
+    };
+    previous.onclick=()=>search(-1);
+    next.onclick=()=>search(1);
+    dismiss.onclick=()=>close(true);
+    const off=desktop.onPreviewOpenFind(token=>{if (token===getHandle()) open();});
+    return {update(ready,url) {
+      const token=getHandle(), changed=token!==handle;
+      if (!ready || changed || (url && url!==address)) close();
+      if (changed) input.value='';
+      handle=token; address=url;
+      button.disabled=!ready || !token;
+    },destroy() {close(); off();}};
+  }
+
+  function previewDiagnostics(panel,desktop,getHandle) {
+    const button=panel.querySelector('[data-preview-console]');
+    if (!button) return null;
+    const section=el('section','ws-preview-console');
+    section.hidden=true;
+    section.setAttribute('aria-label','Preview console');
+    section.innerHTML='<div class="ws-preview-console-tools">' + (desktop.previewNetwork
+      ? '<div class="ws-preview-diagnostic-switch" role="group" aria-label="Preview diagnostics"><button class="btn sm" type="button" data-feed="console" aria-pressed="true">Console</button><button class="btn sm" type="button" data-feed="network" aria-pressed="false">Network</button></div>'
+      : '<strong>Console</strong>') +
+      '<select class="input" aria-label="Console levels"><option value="all">All levels</option><option value="problems">Warnings and errors</option></select>' +
+      '<button class="btn sm" type="button" data-clear-feed>Clear console</button></div><div data-console-output tabindex="0" aria-label="Console messages"></div>';
+    panel.append(section);
+    const levels=section.querySelector('select'), clearButton=section.querySelector('[data-clear-feed]');
+    const output=section.querySelector('[data-console-output]');
+    let timer, run=0, handle, version=-1, messages=[], discarded=0, feed='console';
+    function render() {
+      const following=output.scrollHeight-output.scrollTop-output.clientHeight<30;
+      const content=document.createDocumentFragment();
+      const network=feed==='network';
+      if (discarded) content.append(el('p','faint',discarded+(network ? ' earlier requests discarded' : ' earlier messages discarded')));
+      const problem=row=>network ? row.failed||row.status>=400 : row.level==='warning'||row.level==='error';
+      const visible=levels.value==='problems' ? messages.filter(problem) : messages;
+      if (!visible.length) content.append(el('p','faint',network
+        ? (messages.length ? 'No failed requests' : 'No network requests')
+        : (messages.length ? 'No warnings or errors' : 'No console messages')));
+      for (const message of visible) {
+        const line=el('div','ws-preview-console-line');
+        if (network) {
+          line.dataset.level=problem(message) ? 'error' : 'info';
+          line.append(el('span','ws-preview-console-level',message.failed ? 'Failed' : message.status),
+            el('span',null,message.method+' '+message.path),el('small','faint',message.duration+' ms'));
+        } else {
+          line.dataset.level=message.level;
+          line.append(el('span','ws-preview-console-level',message.level),el('span',null,message.text));
+          if (message.source) line.append(el('small','faint',message.source + (message.line ? ':'+message.line : '')));
+        }
+        content.append(line);
+      }
+      const top=output.scrollTop;
+      output.replaceChildren(content);
+      output.scrollTop=following ? output.scrollHeight : top;
+    }
+    function stop() { clearTimeout(timer); run++; }
+    function bind(token) {
+      if (token===handle) return;
+      handle=token; version=-1; messages=[]; discarded=0; render();
+    }
+    async function poll(serial) {
+      const token=getHandle();
+      bind(token);
+      const read=feed==='network' ? desktop.previewNetwork : desktop.previewConsole;
+      const result=token ? await read(token,version).catch(()=>null) : null;
+      if (run!==serial || section.hidden) return;
+      if (token===getHandle() && result?.messages) {
+        ({version,messages,discarded}=result);
+        render();
+      }
+      timer=setTimeout(()=>poll(serial),400);
+    }
+    function close() {
+      stop(); section.hidden=true; button.setAttribute('aria-expanded','false');
+    }
+    button.onclick=()=>{
+      if (!section.hidden) { close(); return; }
+      section.hidden=false;
+      button.setAttribute('aria-expanded','true');
+      render();
+      void poll(run);
+    };
+    levels.onchange=render;
+    for (const choice of section.querySelectorAll('[data-feed]')) choice.onclick=()=>{
+      if (feed===choice.dataset.feed) return;
+      stop(); feed=choice.dataset.feed; version=-1; messages=[]; discarded=0;
+      const network=feed==='network';
+      section.setAttribute('aria-label',network?'Preview network':'Preview console');
+      output.setAttribute('aria-label',network?'Network requests':'Console messages');
+      levels.setAttribute('aria-label',network?'Network filter':'Console levels');
+      levels.options[0].textContent=network?'All requests':'All levels';
+      levels.options[1].textContent=network?'Failed requests':'Warnings and errors';
+      levels.value='all';
+      clearButton.textContent=network?'Clear network':'Clear console';
+      for (const toggle of section.querySelectorAll('[data-feed]')) toggle.setAttribute('aria-pressed',String(toggle===choice));
+      render();
+      void poll(run);
+    };
+    clearButton.onclick=async()=>{
+      stop();
+      const serial=run;
+      clearButton.disabled=true;
+      const clear=feed==='network' ? desktop.previewClearNetwork : desktop.previewClearConsole;
+      const result=await clear(getHandle()).catch(()=>null);
+      clearButton.disabled=false;
+      if (serial!==run || section.hidden) return;
+      if (!result?.ok) H.toast('Could not clear preview diagnostics');
+      void poll(serial);
+    };
+    return {update() { const token=getHandle(); bind(token); button.disabled=!token; if (!token) close(); },close};
+  }
+
+  const previewServersKey = 'helios.project-preview.servers', previewServerLimit = 48;
+  const previewHosts = new Set(['127.0.0.1','localhost','[::1]']);
+  function savedPreviewServers() {
+    try {
+      const rows = JSON.parse(localStorage.getItem(previewServersKey));
+      return new Map(Array.isArray(rows) ? rows.slice(-previewServerLimit).filter(row => {
+        if (!Array.isArray(row) || typeof row[0] !== 'string' || typeof row[1] !== 'string') return false;
+        const url = URL.parse(row[1]);
+        return url && ['http:','https:'].includes(url.protocol) && previewHosts.has(url.hostname) &&
+          url.port && url.port !== '4100' && row[1] === url.origin + '/';
+      }) : []);
+    } catch { return new Map(); }
+  }
+  function rememberPreviewServer(cwd, origin) {
+    const address = origin + '/', servers = savedPreviewServers();
+    if (servers.get(cwd) === address) return;
+    servers.delete(cwd);
+    servers.set(cwd,address);
+    try { localStorage.setItem(previewServersKey,JSON.stringify([...servers].slice(-previewServerLimit))); }
+    catch { /* Preference storage may be unavailable. */ }
+  }
+
   H.workspace.register('project', (leaf, win) => {
     const id = leaf.id, asks = new Map(), turns = new Map(), pending = new Set(), sent = new Map();
     const lastSubRows = new Map();
@@ -1950,7 +2162,7 @@
       select.value = '';
     };
     const dock = node.querySelector('.ws-dock');
-    const draft = composer(dock, 'Tell Helios what to do in this folder…', text => H.call('POST', `${BASE}/${id}/messages`, { text }),
+    const draft = composer(dock, 'Tell Helios what to do in this folder…', (text,image) => H.call('POST', `${BASE}/${id}/messages`, { text, ...(image ? {image} : {}) }),
       () => [...sent.values()].map(turn => turn.promptText));
     function addReviewDraft(text) {
       if (!node.isConnected) { H.toast('Reopen this project session to add the change to its draft'); return; }
@@ -2022,7 +2234,11 @@
       try {
         const fork = await H.call('POST', `${BASE}/${id}/fork`, { turnId, ...(before ? { before: true } : {}), ...(worktree ? { worktree } : {}) });
         const dismissed = dialog && (!dialog.open || dialog.inert);
-        dialog?.close();
+        if (dialog?.open && !dismissed) await new Promise(resolve => {
+          // The dialog restores focus to the source when its close event runs.
+          dialog.addEventListener('close', resolve, { once:true });
+          dialog.close();
+        });
         await refresh();
         if (dismissed) { H.toast('Worktree and session created'); return; }
         if (node.isConnected) win.focus();
@@ -2257,6 +2473,7 @@
         switch (e.t) {
           case 'user':
             turn.prompt = out.entry('me', e.v, e.from ? `From ${e.from.title}` : '');
+            if (e.screenshot) turn.prompt.append(el('p','faint','Preview screenshot attached'));
             turn.ownPrompt = !e.from;
             turn.promptText = e.v;
             turn.prompt.tabIndex = -1;
@@ -2496,26 +2713,54 @@
       if (preview || !node.isConnected) return;
       const desktop = window.heliosDesktop, panel = el('section','ws-project-preview');
       panel.setAttribute('aria-label','Project preview');
-      panel.innerHTML = '<form><input class="input" aria-label="Preview address" type="text" placeholder="http://127.0.0.1:3000" required maxlength="2048" spellcheck="false" autocomplete="off">' +
+      panel.innerHTML = '<form>' + (desktop.previewNavigate
+        ? '<button class="btn sm" type="button" aria-label="Preview back" data-preview-back disabled>←</button><button class="btn sm" type="button" aria-label="Preview forward" data-preview-forward disabled>→</button>' : '') +
+        '<input class="input" aria-label="Preview address" type="text" placeholder="http://127.0.0.1:3000" required maxlength="2048" spellcheck="false" autocomplete="off">' +
         '<button class="btn sm" type="submit">Go</button><button class="btn sm" type="button" data-close aria-label="Close preview">Close</button></form>' +
         '<div class="ws-preview-actions"><span role="status" class="faint">Enter the address of your dev server on this Mac.</span>' +
         '<button class="btn sm" type="button" data-preview-reload disabled>Reload</button><button class="btn sm" type="button" data-note disabled>Annotate</button>' +
-        (desktop.previewPick ? '<button class="btn sm" type="button" data-pick-element disabled>Pick element</button>' : '') + '</div>' +
+        (desktop.previewPick ? '<button class="btn sm" type="button" data-pick-element disabled>Pick element</button>' : '') +
+        (desktop.previewScreenshot ? '<button class="btn sm" type="button" data-preview-screenshot disabled>Copy screenshot</button>' : '') +
+        (desktop.previewAttach ? '<button class="btn sm" type="button" data-preview-attach disabled>Attach screenshot</button>' : '') +
+        (desktop.previewConsole ? '<button class="btn sm" type="button" data-preview-console aria-expanded="false" disabled>' +
+          (desktop.previewNetwork ? 'Diagnostics' : 'Console') + '</button>' : '') +
+        (desktop.previewFind ? '<button class="btn sm" type="button" data-preview-find aria-expanded="false" disabled>Find in preview</button>' : '') +
+        (desktop.previewViewport ? '<select class="input" aria-label="Preview viewport" data-preview-viewport disabled><option value="fit">Fit panel</option>' +
+          '<option value="phone">Phone · 390 × 844</option><option value="tablet">Tablet · 768 × 1024</option><option value="desktop">Desktop · 1280 × 800</option></select>' : '') + '</div>' +
         '<div class="ws-preview-slot"></div>';
       node.append(panel);
       previewButton?.setAttribute('aria-expanded','true');
       const form = panel.querySelector('form'), input = form.querySelector('input'), go = form.querySelector('[type=submit]');
       const reload = panel.querySelector('[data-preview-reload]'), note = panel.querySelector('[data-note]');
       const pick = panel.querySelector('[data-pick-element]');
+      const screenshot = panel.querySelector('[data-preview-screenshot]');
+      const attach = panel.querySelector('[data-preview-attach]');
+      const viewport = panel.querySelector('[data-preview-viewport]');
+      const back = panel.querySelector('[data-preview-back]'), forward = panel.querySelector('[data-preview-forward]');
       const slot = panel.querySelector('.ws-preview-slot'), status = panel.querySelector('[role=status]');
-      let handle, picking = false, previewState;
+      let handle, picking = false, copying = false, previewState;
+      const consoleView=previewDiagnostics(panel,desktop,()=>handle);
+      const findView=previewFind(panel,slot,desktop,()=>handle);
+      let navigation, displayedAddress = savedPreviewServers().get(s?.cwd) || '';
+      if (displayedAddress) {
+        input.value = displayedAddress;
+        status.textContent = 'Select Go to open your last dev server.';
+      }
       const texts = {loading:'Loading preview…',ready:'Preview ready',error:'Could not load the project preview',closed:'Preview opened in another project'};
       const state = value => {
         previewState = value;
         status.textContent = picking && value==='ready' ? 'Click an element or press Escape.' : texts[value];
         reload.disabled = !handle || value === 'loading';
+        consoleView?.update();
+        findView?.update(value==='ready'&&!picking,navigation?.address);
         note.disabled = picking || value !== 'ready';
+        for (const button of [screenshot,attach]) if (button) button.disabled = picking || copying || value!=='ready';
+        if (viewport) viewport.disabled = picking || copying || value!=='ready';
         if (pick) { pick.disabled = value!=='ready'; pick.textContent = picking ? 'Cancel pick' : 'Pick element'; }
+        if (back && forward) {
+          back.disabled = !navigation?.back || value==='loading' || picking;
+          forward.disabled = !navigation?.forward || value==='loading' || picking;
+        }
       };
       const layout = () => {
         if (!handle) return;
@@ -2530,30 +2775,66 @@
       window.addEventListener('resize',layout);
       document.addEventListener('scroll',layout,true);
       const offNavigate = H.on('navigate',layout);
-      const offState = desktop.onPreviewState((token,value) => {
+      const offState = desktop.onPreviewState((token,value,location) => {
         if (token !== handle || !Object.hasOwn(texts,value)) return;
         if (value === 'closed') handle = undefined;
+        navigation = location;
+        if (location?.address) {
+          if (document.activeElement!==input || input.value===displayedAddress) input.value=location.address;
+          displayedAddress=location.address;
+        }
         state(value);
       });
       async function load(token,address) {
+        const cwd = s?.cwd;
         state('loading');
         const result = await desktop.previewLoad(token,address).catch(()=>null);
-        if (token === handle && !result?.ok) state('error');
+        if (token !== handle) return;
+        if (!result?.ok) state('error');
+        else if (cwd && result.origin) rememberPreviewServer(cwd,result.origin);
       }
       form.onsubmit = async event => {
         event.preventDefault();
         go.disabled = true;
         try {
-          const result = await desktop.projectPreview(id,input.value);
+          displayedAddress=input.value;
+          const result = await desktop.projectPreview(id,displayedAddress);
           if (!result.ok) throw Error(result.error);
           if (!panel.isConnected) { desktop.previewLayout(result.handle,null); return; }
           handle = result.handle;
           layout();
+          if (viewport) await desktop.previewViewport(handle,viewport.value);
           await load(handle,result.address);
         } catch (error) { status.textContent = error.message; }
         finally { go.disabled = false; }
       };
       reload.onclick = () => load(handle);
+      if (viewport) viewport.onchange = async () => {
+        const result=await desktop.previewViewport(handle,viewport.value).catch(()=>null);
+        if (panel.isConnected && !result?.ok) H.toast('Could not change the preview viewport');
+      };
+      async function capture(toDraft) {
+        const token = handle;
+        copying = true;
+        state(previewState);
+        const result=await (toDraft ? desktop.previewAttach(token) : desktop.previewScreenshot(token)).catch(()=>null);
+        copying = false;
+        if (!panel.isConnected || token!==handle) return;
+        state(previewState);
+        if (!result?.ok) H.toast(result?.error || 'Could not capture the preview screenshot');
+        else if (!toDraft) H.toast('Preview screenshot copied');
+        else if (!draft.attachScreenshot(result.image)) H.toast('Wait for the screenshot to finish sending');
+      }
+      if (screenshot) screenshot.onclick = () => capture(false);
+      if (attach) attach.onclick = () => capture(true);
+      if (back && forward) {
+        const navigate = async offset => {
+          const result=await desktop.previewNavigate(handle,offset).catch(()=>null);
+          if (panel.isConnected && !result?.ok) H.toast('This preview page is unavailable');
+        };
+        back.onclick = () => navigate(-1);
+        forward.onclick = () => navigate(1);
+      }
       note.onclick = async () => {
         const token = handle, result = await desktop.previewAddress(token).catch(()=>null);
         if (token !== handle || !panel.isConnected) return;
@@ -2565,6 +2846,7 @@
         const token = handle;
         picking = true;
         state('ready');
+        layout();
         const result = await desktop.previewPick(token).catch(()=>null);
         picking = false;
         if (!panel.isConnected) return;
@@ -2592,6 +2874,8 @@
         if (handle) desktop.previewLayout(handle,null);
         handle = undefined;
         preview = null;
+        consoleView?.close();
+        findView?.destroy();
         panel.remove(); size.disconnect(); changes.disconnect(); offNavigate(); offState();
         window.removeEventListener('resize',layout);
         document.removeEventListener('scroll',layout,true);

@@ -190,7 +190,9 @@ else {
     protocol.handle('helios', async (req) => (isBrain(req.url) && await companionAsset(req)) || toBrain(req));
     ipcMain.handle('helios:open-project', openProject);
     registerProjectTerminals({app,getWindow:()=>win,isMainPage,folder:projectFolder});
-    registerProjectPreview({getWindow:()=>win,isMainPage,folder:projectFolder});
+    registerProjectPreview({getWindow:()=>win,isMainPage,folder:projectFolder,copyImage:TEST ? image=>{
+      globalThis.__heliosPreviewCapture = {...image.getSize(),png:image.toPNG().subarray(0,8).toString('hex')};
+    } : undefined});
     createWindow();
     // Only the main window's own page may ask; the companion never approves.
     registerApprovals({ socket: SOCKET, ownSocket, test: TEST, trusted: e => !!win && !win.isDestroyed() && e.sender === win.webContents

@@ -56,6 +56,7 @@ export interface HistoryMessage {
 export interface HarnessContext {
   signal: AbortSignal; session: Readonly<HarnessConfig>;
   history: readonly Readonly<HistoryMessage>[];
+  image?: string;
   runTool(name: string, input: unknown): Promise<unknown>;
   emit(event: HarnessEvent): Promise<void>;
   getSensitivity(): Sensitivity;
@@ -100,6 +101,11 @@ export const titleFor = (w:{title:string;sensitivity:Sensitivity},level:Sensitiv
 const within = (parent:string,p:string) => p===parent||p.startsWith(parent+'/');
 const subText = (e:any) => (e.t==='text'||e.t==='user')&&e.sub!==undefined;   // a subagent's conversation: shown, never the parent's context
 const validPrompt = (text:unknown):text is string => typeof text==='string'&&!!text.trim()&&text.length<=200_000;
+function validScreenshot(value: unknown): value is string {
+  if(typeof value!=='string'||value.length>768_000||!value.startsWith('/9j/'))return false;
+  const bytes=Buffer.from(value,'base64');
+  return bytes.at(-2)===0xff&&bytes.at(-1)===0xd9&&bytes.toString('base64')===value;
+}
 const ownPrompt = (m:Message) => !m.from&&!m.sub;
 const working = (s:Session) => Boolean(s.active||s.checkpointing||s.queue.length);
 const validForkSource = (value:any):value is ForkSource => value&&typeof value.id==='string'&&/^chat-[0-9a-f-]{36}$/.test(value.id)
@@ -198,7 +204,7 @@ function reviseMessages(messages:Message[],turnId:string,event:QueueChange):Mess
 function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
   if(!e||typeof e!=='object'||Array.isArray(e)||e.seq!==seq||!ids.has(e.turnId))return false;
   switch(e.t){
-    case 'user':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string')&&(e.queued===undefined||e.queued===true)&&(e.undelivered===undefined||typeof e.sub==='string'&&['stopped','error'].includes(e.undelivered))&&(e.from===undefined||typeof e.from?.id==='string'&&typeof e.from?.title==='string');
+    case 'user':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string')&&(e.queued===undefined||e.queued===true)&&(e.undelivered===undefined||typeof e.sub==='string'&&['stopped','error'].includes(e.undelivered))&&(e.from===undefined||typeof e.from?.id==='string'&&typeof e.from?.title==='string')&&(e.screenshot===undefined||e.screenshot===true&&!e.sub&&!e.from);
     case 'text':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string');
     case 'tool_call':return typeof e.id==='string'&&typeof e.name==='string'&&['read','write','exec'].includes(e.risk)&&Object.hasOwn(e,'input');
     case 'tool_result':return typeof e.id==='string'&&typeof e.ok==='boolean'&&typeof e.summary==='string'&&(e.diff===undefined||typeof e.diff==='string')&&(e.session===undefined||typeof e.session==='string');
@@ -415,16 +421,20 @@ export async function createHarness(deps: Dependencies) {
   // With a turnId, only that turn (an asking window stopping its ask): Daniel's own queued messages stay.
   const interrupt=(id:string,turnId?:string)=>mutate(async()=>{const s=getSession(id),a=turnId===undefined||s.active?.id===turnId?s.active:undefined;const queued=turnId===undefined?s.queue.splice(0):s.queue.filter(m=>m.id===turnId);if(turnId!==undefined){if(!a&&!queued.length)return;s.queue=s.queue.filter(m=>m.id!==turnId);}if(a){if(a.permission){await emit(s,{t:'permission_resolved',id:a.permission.call.id,decision:'deny'},a.id);a.permission.resolve('deny');a.permission=undefined;}a.controller.abort();s.active=undefined;void closeBackend(a.backend).catch(()=>{});}s.records.push({kind:'clear'});for(const m of queued){await emit(s,{t:'error',message:'Queued message cancelled by interrupt'},m.id);await emit(s,{t:'done',outcome:'interrupted'},m.id);await emit(s,{t:'status',state:'idle'},m.id);}if(a){await emit(s,{t:'error',message:'Turn interrupted'},a.id);await emit(s,{t:'done',outcome:'interrupted'},a.id);await emit(s,{t:'status',state:'idle'},a.id);}else await save(s);});
   const logRun=(title:string,outcome:'done'|'fail'|'cancel',detail:string,from:string)=>void deps.log.append({type:'run',agent:'Helios',title,outcome,detail,link:['Chat',from]}).catch(()=>{});
+  // Image bytes are kept off the session journal and used only by the turn that owns them.
+  const screenshots=new Map<string,{data:string;backend:Choice}>();
   async function pump(s:Session) {
     const claim=await mutate(async()=>{
       if(closed||s.active||s.checkpointing||!s.queue.length)return;
       const m=s.queue.shift()!;
+      const screenshot=screenshots.get(m.id);
+      screenshots.delete(m.id);
       const active:NonNullable<Session['active']>={id:m.id,controller:new AbortController(),denied:[],failed:false};
       s.active=active;
-      return {m,active,config:snapshot(s)};
+      return {m,active,config:snapshot(s),screenshot};
     });
     if(!claim)return;
-    const {m,active,config}=claim;
+    const {m,active,config,screenshot}=claim;
     const current=()=>!closed&&s.active===active&&!active.controller.signal.aborted;
     // A window tool's call and prompt carry the target window's title, so the app never looks it up: an opened window
     // is titled by its task; wait, read and stop name only windows this one opened.
@@ -459,7 +469,7 @@ export async function createHarness(deps: Dependencies) {
         if(e.t==='tool_result'){const call=s.events.find(call=>call.t==='tool_call'&&call.turnId===e.turnId&&call.id===e.id);history.push({role:'tool',text:e.summary,toolCallId:e.id,name:call?.t==='tool_call'?call.name:undefined});}
       }
     }
-    const ctx:HarnessContext={signal:active.controller.signal,session:config,history:Object.freeze(history.map(value=>Object.freeze(value))),emit:publish,getSensitivity:()=>s.config.sensitivity,denied:name=>{if(typeof name==='string'&&!active.denied.includes(name))active.denied.push(name);},
+    const ctx:HarnessContext={signal:active.controller.signal,session:config,history:Object.freeze(history.map(value=>Object.freeze(value))),...(screenshot?{image:screenshot.data}:{}),emit:publish,getSensitivity:()=>s.config.sensitivity,denied:name=>{if(typeof name==='string'&&!active.denied.includes(name))active.denied.push(name);},
       // One level: an opened window never opens or asks windows. One hop: a window answering another opens and asks none,
       // and starts no subagent unless its own dispatcher is the one asking.
       runTool:async(name,input)=>{if(!current())throw Error('Turn interrupted');
@@ -486,6 +496,7 @@ export async function createHarness(deps: Dependencies) {
     try {
       await publish({t:'status',state:'thinking'});
       if(!current())return;
+      if(screenshot&&(config.backend!==screenshot.backend||ctx.getSensitivity()!=='cloud'))throw Error('The model or privacy level changed. Reattach the screenshot to send it again.');
       const why=await refusal(config,grants);if(why)throw Error(why);   // a grant can be revoked between turns
       if(m.sub){if(!deps.subs)throw Error(GONE);await deps.subs.followUp(ctx,m.sub,m.text);}
       else {
@@ -1202,11 +1213,18 @@ export async function createHarness(deps: Dependencies) {
       // A model or effort switch is safe mid-turn (the running turn keeps its frozen config); mode and folders change authority, so they wait.
       const onlyBackend=patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length>=1&&Object.keys(patch).every(k=>k==='backend'||k==='effort'||k==='team'||k==='fast'||k==='ultra'||k==='thinking');
       if(working(s)&&!onlyBackend)throw Error('Wait for the turn to finish or interrupt before changing mode or folders');s.config=await validate(patch,s.config);s.records.push({kind:'config',config:s.config,title:s.title});await save(s);return summary(s);}),
-    send:async(id:string,text:string):Promise<{turnId:string}>=>{
+    send:async(id:string,text:string,image?:unknown):Promise<{turnId:string}>=>{
       const turnId=await mutate(async()=>{
         if(closed||!validPrompt(text))throw Error('Invalid harness message');
+        const s=getSession(id), backend=s.config.backend;
+        if(image!==undefined){
+          if(!validScreenshot(image))throw Error('Attach a JPEG screenshot smaller than 576 KB');
+          if(s.config.sensitivity!=='cloud'||!['Claude','Codex'].includes(backend))throw Error('Choose Claude or Codex in a cloud-level project chat to send a screenshot');
+          if(working(s))throw Error('Wait for the current turn to finish before sending a screenshot');
+        }
         const m={id:randomUUID(),text,at:new Date().toISOString()};
-        await enqueue(getSession(id),m,{t:'user',v:text});
+        await enqueue(s,m,{t:'user',v:text,...(image?{screenshot:true as const}:{})});
+        if(typeof image==='string')screenshots.set(m.id,{data:image,backend});
         return m.id;
       });
       start(getSession(id));return {turnId};
@@ -1220,6 +1238,7 @@ export async function createHarness(deps: Dependencies) {
       const [message]=s.queue.splice(at,1);
       try { await emit(s,{t:'queue_cancelled'},turnId); }
       catch(error){s.queue.splice(at,0,message);throw error;}
+      screenshots.delete(turnId);
       return true;
     }),
     editQueued:(id:string,turnId:string,input:{text:string;revision:number})=>mutate(async()=>{
@@ -1352,6 +1371,7 @@ export async function createHarness(deps: Dependencies) {
           await emit(s,{t:'status',state:'idle'},a.id);
         }
       })));
+      screenshots.clear();
       await Promise.allSettled([...tasks]);await Promise.allSettled([...cleanups]);await chain;
       const failed=results.find(r=>r.status==='rejected');
       if(failed?.status==='rejected')throw failed.reason;

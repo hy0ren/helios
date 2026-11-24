@@ -36,6 +36,7 @@ import { peopleNotes, personRecord, addPerson, CIRCLES, validBday, validSince } 
 import { agentRecord, modelOptions, type Agents } from './agents.ts';
 import { setBasis } from './finance.ts';
 import type { Runner } from './jobs/runner.ts';
+import type { Comms } from './comms.ts';
 import type { Approvals } from './approvals.ts';
 import type { Push } from './push.ts';
 import type { Hub } from './hub/sync.ts';
@@ -84,6 +85,7 @@ export interface Deps {
   agents?: Agents;
   city?: City;
   runner?: Runner;
+  comms?: Comms;
   windows?: WindowTokens;
   approvals?: Approvals;
   push?: Push;
@@ -145,11 +147,12 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const clients = new Map<ServerResponse, IncomingMessage | null>();
   const send = (type: string) => { for (const c of clients.keys()) c.write(`event: data\ndata: ${JSON.stringify({ type })}\n\n`); };
   index.onChange(send); // log events reach clients via Index.apply (wired in main.ts) -> onChange
+  deps.comms?.onChange(() => send('comms'));
   const health = createHealth(deps.probe ?? realProbe, deps.version ?? '0.0.0', undefined, deps.codeDir);
   const root = resolve(deps.appDir);
   const realRoot = await realpath(root);
   const auth = await createAuth(config, deps.now, deps.setupCode);
-  const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.gmail ? { sendDraft: deps.gmail.sendDraft } : {}), ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}) }) : undefined;
+  const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.gmail ? { sendDraft: deps.gmail.sendDraft } : {}), ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}), ...(deps.comms ? { comms: deps.comms } : {}) }) : undefined;
 
   async function serveStatic(path: string, res: ServerResponse) {
     let file: string, data: Buffer;
@@ -295,6 +298,45 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const ids = input.ids ? input.ids.filter((id: string) => unread.includes(id)) : unread;
       if (ids.length) await deps.log.append({ type: 'notify.read', title: `Marked ${ids.length} read`, ids });
       return json(res, 200, { read: ids.length });
+    }
+    // Comms (spec 2026-11-22): Daniel's side. Agents post through /api/agent/comms_* with their job token.
+    if (path === '/api/comms' || path.startsWith('/api/comms/')) {
+      if (!deps.comms) return json(res, 503, { error: 'Comms unavailable' });
+      const fail = (e: unknown) => json(res, 400, { error: (e as Error).message });
+      if (path === '/api/comms') return req.method === 'GET' ? json(res, 200, await deps.comms.overview()) : json(res, 405, { error: 'Method not allowed' });
+      if (path === '/api/comms/channels') {
+        if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+        try { return json(res, 201, await deps.comms.createChannel(await body(req, 4 * 1024) as any)); } catch (e) { return fail(e); }
+      }
+      if (path === '/api/comms/search') return req.method === 'GET' ? json(res, 200, await deps.comms.search(new URL(req.url!, 'http://x').searchParams.get('q'))) : json(res, 405, { error: 'Method not allowed' });
+      const ch = /^\/api\/comms\/channels\/([a-z0-9][a-z0-9-]{0,39})$/.exec(path);
+      if (ch) {
+        try {
+          if (req.method === 'PATCH') return json(res, 200, await deps.comms.updateChannel(ch[1], await body(req, 4 * 1024) as any));
+          if (req.method === 'DELETE') return json(res, 200, await deps.comms.archiveChannel(ch[1]));
+          return json(res, 405, { error: 'Method not allowed' });
+        } catch (e) { return (e as Error).message === 'No such channel' ? json(res, 404, { error: 'No such channel' }) : fail(e); }
+      }
+      const one = /^\/api\/comms\/([a-z0-9][a-z0-9-]{0,39})\/messages\/(m-[0-9a-f-]{36})$/.exec(path);
+      if (one) {
+        if (req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
+        try { return json(res, 200, await deps.comms.deleteMessage(one[1], one[2])); }
+        catch (e) { return /^No such/.test((e as Error).message) ? json(res, 404, { error: (e as Error).message }) : fail(e); }
+      }
+      const stop = /^\/api\/comms\/jobs\/(job-[0-9a-f-]{36})\/stop$/.exec(path);
+      if (stop) {
+        if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+        return await deps.comms.stop(stop[1]) ? json(res, 200, { ok: true }) : json(res, 409, { error: 'That agent isn\'t working' });
+      }
+      const msgs = /^\/api\/comms\/([a-z0-9][a-z0-9-]{0,39})\/messages$/.exec(path);
+      if (msgs) {
+        try {
+          if (req.method === 'GET') return json(res, 200, await deps.comms.messages(msgs[1]));
+          if (req.method === 'POST') return json(res, 201, await deps.comms.post(msgs[1], await body(req, 64 * 1024) as any));
+          return json(res, 405, { error: 'Method not allowed' });
+        } catch (e) { return (e as Error).message === 'No such channel' ? json(res, 404, { error: 'No such channel' }) : fail(e); }
+      }
+      return json(res, 404, { error: 'Not found' });
     }
     if (path === '/api/jobs' && req.method === 'POST') {
       if (!deps.runner) return json(res, 503, { error: 'Jobs unavailable' });
@@ -919,8 +961,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       // An ingest token is not a session: anywhere else it is refused outright, before Origin or session checks.
       if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens its own route' });
-      // PATCH and DELETE exist only for Daniel's calendar, project, People, agent, cost-basis and model-choice edits, ingest-token revokes, under the same Origin check as POST.
-      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|city|chats)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
+      // PATCH and DELETE exist only for Daniel's calendar, project, People, agent, Comms, cost-basis and model-choice edits, ingest-token revokes, under the same Origin check as POST.
+      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|city|chats|comms)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
       if (path.startsWith('/kiwix/')) {
         if (!local) await auth.requireSession(req, false);

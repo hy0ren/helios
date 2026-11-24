@@ -8,8 +8,8 @@
   const places = n => Math.abs(n) < 1 ? 4 : 2;
   /* the only rating words that reach Helios as context: h.ai never gets Yahoo's free text */
   mk.safeRating = r => /^(strong_buy|buy|hold|underperform|sell|strong_sell)$/.test(r) ? (r[0].toUpperCase() + r.slice(1)).replace('_', ' ') : 'No rating';
-  mk.go = symbol => H.navigate('markets', 'quote:' + symbol);
-  mk.href = symbol => '#/markets/' + encodeURIComponent('quote:' + symbol);
+  mk.go = symbol => H.navigate('briefing', 'quote:' + symbol);
+  mk.href = symbol => '#/briefing/' + encodeURIComponent('quote:' + symbol);
 
   mk.ranges = [['day', 'Today'], ['5d', '5 days'], ['1mo', '1 month'], ['90d', '90 days'], ['1y', '1 year'], ['5y', '5 years']];
   mk.rangeSeg = on => `<div class="seg mk-ranges" role="group" aria-label="Time range">${mk.ranges.map(([id, label]) => `<button type="button" data-live-range="${id}" aria-pressed="${id === on}">${label}</button>`).join('')}</div>`;

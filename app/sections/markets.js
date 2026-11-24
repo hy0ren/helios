@@ -2,20 +2,6 @@
    The Markets overview and the Command center's four highlights both read /api/markets. */
 (function () {
   const H = window.Helios, h = H.h, esc = h.esc, ai = h.ai, mk = H.mk = H.mk || {};
-  /* Section scripts run before Helios.start() builds the tree, so the section only has to be in place by then. */
-  const brief = H.sections.find(s => s.id === 'briefing');
-  brief.tree = brief.tree.filter(n => n.id !== 'markets');
-  H.sections.splice(H.sections.indexOf(brief) + 1, 0, { id: 'markets', label: 'Markets', icon: 'chart', def: 'overview', tree: [
-    { id: 'overview', label: 'Overview', icon: 'grid' },
-    { id: 'heatmap', label: 'Heat map', icon: 'grid' },
-    { id: 'real-estate', label: 'Real estate', icon: 'building' },
-    { id: 'domestic', label: 'Domestic', icon: 'flag' },
-    { id: 'international', label: 'International', icon: 'globe' },
-    { id: 'oil', label: 'Oil and energy', icon: 'bolt' },
-    { id: 'materials', label: 'Materials', icon: 'tools' },
-    { id: 'metals', label: 'Precious metals', icon: 'database' },
-    { id: 'crypto', label: 'Crypto', icon: 'cpu' },
-  ] });
   const number = (n, d) => mk.fmt.number(n, d);
   const day = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const value = r => r.unit === 'usd' ? '$' + number(r.value) : r.unit === 'rate' || r.unit === 'percent' ? number(r.value) + '%'
@@ -85,11 +71,28 @@
   }
   const getLive = (id, range) => H.live ? H.call('GET', `/api/markets/live?id=${encodeURIComponent(id)}&range=${range}`) : Promise.resolve(sampleLive(id, range));
 
-  function summary(rows) {
-    const sp = rows.find(r => r.id === 'SP500'), crude = rows.find(r => r.id === 'WCESTUS1'), bits = [];
-    if (sp) bits.push(`S&P 500 ${sp.pct >= 0 ? 'rose' : 'fell'} ${Math.abs(sp.pct).toFixed(2)}% at the ${day(sp.date)} close.`);
-    if (crude) bits.push(`Crude stocks ${crude.change >= 0 ? 'rose' : 'fell'} ${number(Math.abs(crude.change) / 1000, 1)} million barrels in the week ending ${day(crude.date)}.`);
-    return bits.join(' ') || 'Stocks, metals, crypto, energy, currencies and rates in one place.';
+  /* the page subtitle: the newest daily close in the rows (weekly EIA supply is dated on its own) */
+  const weekday = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  function closesAsOf(rows) {
+    const dates = rows.filter(r => r.group !== 'supply' && r.date).map(r => r.date).sort();
+    return dates.length ? `Closes as of ${weekday(dates.at(-1))}.` : 'Stocks, metals, crypto, energy, currencies and rates in one place.';
+  }
+  /* One plain sentence on the biggest moves in the rows already loaded. No model call. */
+  function morningRead(rows) {
+    const moved = rows.filter(r => r.pct != null && r.group !== 'supply').sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
+    if (!moved.length) return '';
+    const dir = (pct) => `${pct >= 0 ? 'up' : 'down'} ${Math.abs(pct).toFixed(2)}%`;
+    const ten = rows.find(r => r.id === 'DGS10'), bp = ten && ten.change != null ? Math.round(ten.change * 100) : 0;
+    const second = Math.abs(bp) >= 5 ? `the 10-year yield ${bp < 0 ? 'fell' : 'rose'} ${Math.abs(bp)} bp` : moved[1] ? `${moved[1].name} ${dir(moved[1].pct)}` : '';
+    return `${moved[0].name} led, ${dir(moved[0].pct)}${second ? `, and ${second}` : ''}.`;
+  }
+  /* the six boards, each with its one headline figure from the rows already loaded */
+  const BOARDS = [['domestic', 'Domestic markets', 'SP500'], ['international', 'International markets', 'NIKKEI225'], ['oil', 'Oil and energy', 'DCOILWTICO'], ['materials', 'Materials', 'PCOPPUSDM'], ['metals', 'Precious metals', 'NASDAQQGLDI'], ['crypto', 'Crypto', 'CBBTCUSD']];
+  function boards(rows) {
+    return h.group('Boards', BOARDS.map(([id, title, key]) => {
+      const r = rows.find(x => x.id === key);
+      return h.lrow(title, r ? esc(r.name) : '', r ? `<span class="num">${value(r)}</span>` : '', { href: '#/briefing/' + id });
+    }).join(''));
   }
   function setup(need) {
     const field = (name, label, href, help) => `<label class="field"><span>${label}</span><input class="input" type="password" name="${name}" autocomplete="off" spellcheck="false" required><span class="hint"><a href="${href}" target="_blank" rel="noopener noreferrer">${help}</a></span></label>`;
@@ -107,13 +110,14 @@
       if (v.need.length) return blank + `<div class="mkt-grid">${setup(v.need)}${mk.research('pulse')}${mk.mood()}${mk.research('cons')}</div>`;
       return blank + `<div class="mkt-grid">${h.panel('Market data unavailable', '', h.empty('Helios couldn’t reach FRED or EIA. Check your connection, then try again.', h.button('Check again', { attrs: 'data-mkt="refresh"' })), { status: 'warn', cls: 'mkt-full' })}${mk.research('pulse')}${mk.mood()}${mk.research('cons')}</div>`;
     }
-    return h.pageHead('Markets', esc(summary(v.rows)), action) + `<div class="mkt-grid">` + (v.need.length && !v.loading ? setup(v.need) : '') +
+    const read = morningRead(v.rows);
+    return h.pageHead('Markets', esc(closesAsOf(v.rows)), action) + (read ? `<p class="mkt-morning">${esc(read)}</p>` : '') + `<div class="mkt-grid">` + (v.need.length && !v.loading ? setup(v.need) : '') +
       liveShell(v) + mk.research('pulse') + mk.mood() + mk.research('cons') + `<div class="mkt-full mkt-tables">` + group('US stocks', of('us'), '') + group('Rates', of('rates'), 'mkt-calm', null, true, curve(of('rates')), true) +
       group('Metals', of('metals'), '', 'Indexes that track each metal. For price per ounce, and platinum and palladium, use Live above.') +
       group('Crypto', of('crypto'), '', null, false) +
       group('Foreign markets', of('foreign'), '', 'For the FTSE 100, DAX and Hang Seng, use Live above.') +
       group('Oil and energy', of('energy'), '') + group('Commodities', of('commodities'), '', null, false) + group('Currencies', of('currencies'), '') + `</div>` +
-      mk.supplyPanel(of('supply')) +
+      mk.supplyPanel(of('supply')) + `<div class="mkt-full">${boards(v.rows)}</div>` +
       `</div>${missing}<p class="mkt-note">Daily closes, not live prices. This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.</p>`;
   }
 
@@ -138,7 +142,7 @@
   const empty = { rows: [], need: [], failed: [], loading: false };
   let last = null;   /* a re-render keeps the figures on screen while the fresh ones load */
 
-  H.addViews('markets', { overview: {
+  H.addViews('briefing', { markets: {
     live: true,
     /* the search box stays outside the root: paint() replaces the root, which must not interrupt typing */
     render: () => mk.searchBox() + (!H.live ? `<div data-mkt-root>${page(sample())}</div>` : `<div data-mkt-root>${last ? page(last) : h.pageHead('Markets', 'Loading the latest closes.') + h.panel('', '', h.skeletonRows(6), { status: 'none' })}</div>`),
@@ -210,7 +214,7 @@
       const pick = id => v.rows.find(r => r.id === id), shown = ['SP500', 'NASDAQCOM', 'NASDAQQGLDI'].map(pick).filter(Boolean), held = brokerage();
       const tiles = shown.map(r => tile(r.name, value(r), delta(r), spark(r.points, rise(r), 56, 22), `${r.source}, ${day(r.date)} close.`, QUOTE[r.id])).join('') +
         (held === null ? '' : tile('Brokerage', '$' + number(held), '<span></span>', '<span></span>', 'Your brokerage account balance, from Plaid.'));
-      node.outerHTML = h.panel('Markets', shown.length ? day(shown[0].date) + ' close' : '', shown.length ? tiles : h.empty(v.need.length ? 'Add your market keys to see real prices here.' : 'Market data isn’t available right now.'), { id: 'ov-markets', cls: 'ov-fill', foot: `<a href="#/markets/overview">${shown.length || !v.need.length ? 'Open Markets' : 'Add your market keys'}</a>` });
+      node.outerHTML = h.panel('Markets', shown.length ? day(shown[0].date) + ' close' : '', shown.length ? tiles : h.empty(v.need.length ? 'Add your market keys to see real prices here.' : 'Market data isn’t available right now.'), { id: 'ov-markets', cls: 'ov-fill', foot: `<a href="#/briefing/markets">${shown.length || !v.need.length ? 'Open Markets' : 'Add your market keys'}</a>` });
     },
   };
 })();

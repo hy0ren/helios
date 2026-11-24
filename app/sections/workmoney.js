@@ -988,15 +988,14 @@
     });
   }
   function finChecking() {
-    return finPage('Checking', (v) => {
+    return finPage('Checking', (v, acc) => {
       const dup = new Set(v.flags.dup), up = new Map(v.flags.up.map(u => [u.merchant, u])), shown = TX.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
       const table = shown.length ? `<div class="ac-tablewrap"><table class="table"><thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th class="r">Amount</th></tr></thead><tbody>` +
         shown.map(t => `<tr tabindex="0"${ai(`${t.merchant} ${usd(t.amount)}\n${t.displayDate || t.date}, ${t.category}.${dup.has(t.id) ? ' Possible duplicate charge.' : ''}`, null)}><td class="muted wm-date">${esc(t.displayDate || t.date)}</td><td>${esc(t.merchant)}</td>` +
           `<td class="muted">${dup.has(t.id) ? '<span class="ember">Possible duplicate</span>' : up.has(t.merchant) && t.amount === -up.get(t.merchant).to ? `Up from ${usd(up.get(t.merchant).from)}` : esc(t.category)}</td><td class="r num">${usd(t.amount)}</td></tr>`).join('') + `</tbody></table></div>` : noPlaid();
       const flagged = h.panel('Flagged', `${dup.size + up.size}`, dup.size || up.size ? rowsOf([...TX.filter(t => dup.has(t.id)).map(t => [`${t.merchant} ${usd(t.amount)}`, `Possible duplicate, ${t.displayDate || t.date}`]), ...[...up.values()].map(u => [u.merchant, `Price went from ${usd(u.from)} to ${usd(u.to)}`])], ([a, b]) => row(a, b))
         : h.empty('No duplicate charges or price rises.'), { status: dup.size || up.size ? 'you' : 'ok', foot: 'Dispute a charge in your bank’s app.' });
-      return h.pageHead('Checking', `${TX.length} transactions in the last two years. ${roOnly}` +
-        `<span class="wm-quiet">Read-only via Plaid, Balance and Transactions.</span>`) +
+      return h.pageHead('Checking', `${TX.length} transactions in the last two years. ${roOnly}` + acc) +
         `<div class="stack">${flagged}${h.panel('Transactions', 'Latest', table, { status: 'none' })}</div>`;
     });
   }

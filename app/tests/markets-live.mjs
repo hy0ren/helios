@@ -75,13 +75,17 @@ try {
   const consensus = { rows: [{ symbol: 'AAPL', name: 'Apple', price: 267, rating: 'strong_buy', ratingMean: 1.8, analysts: 41, targetMean: 300.5, upsidePct: 12.55 }, { symbol: 'XOM', name: 'Exxon Mobil', price: 118, rating: 'hold', ratingMean: 2.5, analysts: 20, targetMean: 110, upsidePct: -6.8 }, { symbol: 'BRK-B', name: 'Berkshire Hathaway', price: 490, rating: null, ratingMean: null, analysts: null, targetMean: null, upsidePct: null }, { symbol: 'LLY', name: 'Eli Lilly', price: 900, rating: 'none', ratingMean: null, analysts: 3, targetMean: 1000, upsidePct: 11.11 }, { symbol: 'ZTS', name: 'Zoetis', price: 150, rating: 'ignore_this', ratingMean: null, analysts: 3, targetMean: 160, upsidePct: 6.67 }], asOf: '2026-11-09T15:30:00Z' };
   await page.route('**/api/markets/consensus', r => r.fulfill({ json: consensus }));
 
-  // The rail has a Markets section with Overview, Domestic, International, Oil and energy, Materials, Precious metals and Crypto
-  await page.locator('#rail-secs [data-sec="markets"]').waitFor();
-  const tree = await page.evaluate(() => { const ids = Helios.sections.map(s => s.id), m = Helios.sections.find(s => s.id === 'markets'); return { after: ids[ids.indexOf('markets') - 1], icon: m.icon, def: m.def, labels: m.tree.map(n => n.label), ids: m.tree.map(n => n.id), left: Helios.sections.find(s => s.id === 'briefing').tree.some(n => n.id === 'markets') }; });
-  assert.deepEqual(tree, { after: 'briefing', icon: 'chart', def: 'overview', labels: ['Overview', 'Heat map', 'Real estate', 'Domestic', 'International', 'Oil and energy', 'Materials', 'Precious metals', 'Crypto'], ids: ['overview', 'heatmap', 'real-estate', 'domestic', 'international', 'oil', 'materials', 'metals', 'crypto'], left: false });
-  // #/briefing/markets redirects to #/markets/overview
-  await page.evaluate(() => { location.hash = '#/briefing/markets'; });
-  await page.waitForFunction(() => location.hash === '#/markets/overview');
+  // Markets lives in Briefings as a group; there is no separate markets section, and the old hash redirects
+  await page.locator('#rail-secs [data-sec="briefing"]').waitFor();
+  const tree = await page.evaluate(() => { const b = Helios.sections.find(s => s.id === 'briefing'), g = b.tree.find(n => n.group && n.key === 'markets'); return { section: Helios.sections.some(s => s.id === 'markets'), group: g?.label, labels: g?.items.map(n => n.label), ids: g?.items.map(n => n.id) }; });
+  assert.deepEqual(tree, { section: false, group: 'Markets', labels: ['Overview', 'Heat map', 'Real estate', 'Domestic', 'International', 'Oil and energy', 'Materials', 'Precious metals', 'Crypto'], ids: ['markets', 'heatmap', 'real-estate', 'domestic', 'international', 'oil', 'materials', 'metals', 'crypto'] });
+  // Past briefings fill their own group once the daily notes load; the Markets group keeps its pages (live-only path)
+  const daily = page.waitForResponse(r => /\/api\/notes\?folder=Briefings(\/|%2F)Daily/.test(r.url()));
+  await page.evaluate(() => Helios.navigate('briefing', 'today')); await Promise.race([daily, page.waitForTimeout(5000)]); await page.waitForTimeout(300);
+  assert.deepEqual(await page.locator('#tree .t-row[data-page]').evaluateAll(n => n.map(e => e.dataset.page).filter(p => ['markets', 'heatmap', 'crypto'].includes(p))), ['markets', 'heatmap', 'crypto'], 'Markets pages stay in the sidebar after past briefings load');
+  // the old #/markets/overview hash redirects to #/briefing/markets
+  await page.evaluate(() => { location.hash = '#/markets/overview'; });
+  await page.waitForFunction(() => location.hash === '#/briefing/markets');
 
   // A real brain with no keys: both pages say what to do, and nothing pretends to be a price.
   await page.evaluate(() => Helios.navigate('briefing', 'markets'));
@@ -113,13 +117,16 @@ try {
   await tiles.first().waitFor();
   assert.deepEqual(await tiles.locator('.n').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' '))), ['S&P 500 7,376.86', 'Nasdaq 24,579.42', 'Gold index 3,120.50', 'Brokerage $18,430.12']);
   assert.equal(await main.locator('#ov-markets .delta').first().textContent(), '+0.37%');
-  assert.equal(await main.locator('#ov-markets a', { hasText: 'Open Markets' }).getAttribute('href'), '#/markets/overview');
-  assert.deepEqual(await tiles.evaluateAll(n => n.map(e => e.tagName === 'A' ? e.getAttribute('href') : 'none')), ['#/markets/quote%3A%5EGSPC', '#/markets/quote%3A%5EIXIC', '#/markets/quote%3AGC%3DF', 'none'], 'the tiles open quotes, brokerage stays put');
+  assert.equal(await main.locator('#ov-markets a', { hasText: 'Open Markets' }).getAttribute('href'), '#/briefing/markets');
+  assert.deepEqual(await tiles.evaluateAll(n => n.map(e => e.tagName === 'A' ? e.getAttribute('href') : 'none')), ['#/briefing/quote%3A%5EGSPC', '#/briefing/quote%3A%5EIXIC', '#/briefing/quote%3AGC%3DF', 'none'], 'the tiles open quotes, brokerage stays put');
 
   await page.evaluate(() => Helios.navigate('briefing', 'markets'));
   await main.locator('.mkt-read').waitFor();
   const sub = await main.locator('.page-head .sub').textContent();
-  assert.match(sub, /S&P 500 rose 0\.37% at the Nov 6 close/); assert.match(sub, /Crude stocks fell 1\.2 million barrels/);
+  assert.equal(sub, 'Closes as of Fri, Nov 6.', 'the subtitle says when the closes are from');
+  assert.match(await main.locator('.mkt-morning').innerText(), /^\S[^\n]*? led, (up|down) \d+\.\d\d%/, 'one plain sentence on the biggest move');
+  assert.deepEqual(await main.locator('.lgroup a.lrow').evaluateAll(n => n.map(e => e.getAttribute('href'))), ['#/briefing/domestic', '#/briefing/international', '#/briefing/oil', '#/briefing/materials', '#/briefing/metals', '#/briefing/crypto'], 'the boards list links each board');
+  assert.match(await main.locator('.lgroup a.lrow', { hasText: 'Oil and energy' }).innerText(), /Oil and energy[\s\S]*\$\d/, 'each board shows its headline figure');
   // Candles: one per bar, red and green, hover reads open/high/low/close, and the timeframe and market switch.
   assert.equal(await main.locator('[data-candles] rect').count(), 5);
   assert.match(await main.locator('.mkt-read').innerText(), /S&P 500[\s\S]*681\.50[\s\S]*\+0\.50%[\s\S]*refreshes about every minute/);
@@ -150,9 +157,9 @@ try {
   await main.locator('[data-live-range="day"]').click(); await page.waitForFunction(() => document.querySelectorAll('[data-candles] rect').length === 5);
   // Every Live tab links to its quote page, with the symbol surviving the URL.
   assert.equal(await main.locator('[data-live-open]').innerText(), 'Open');
-  assert.equal(await main.locator('[data-live-open]').getAttribute('href'), '#/markets/quote%3A%5EGSPC');
+  assert.equal(await main.locator('[data-live-open]').getAttribute('href'), '#/briefing/quote%3A%5EGSPC');
   await pickLive('GC=F');
-  assert.equal(await main.locator('[data-live-open]').getAttribute('href'), '#/markets/quote%3AGC%3DF');
+  assert.equal(await main.locator('[data-live-open]').getAttribute('href'), '#/briefing/quote%3AGC%3DF');
   await pickLive('^GSPC');
   await pickLive('BTC-USD'); await main.locator('.mkt-read', { hasText: '$74,500.00' }).waitFor();
   assert.match(await main.locator('.mkt-read').innerText(), /24 hours[\s\S]*Live, updated/);
@@ -185,13 +192,13 @@ try {
   assert.match(await rowText('Dollars per euro'), /1\.1206 \+0\.13%/);
   // FRED rows with a Yahoo equivalent open the quote page; the rest stay plain.
   const fredLink = name => main.locator('.mr', { hasText: name }).first().evaluate(e => e.tagName === 'A' ? e.getAttribute('href') : 'none');
-  assert.equal(await fredLink('S&P 500'), '#/markets/quote%3A%5EGSPC');
-  assert.equal(await fredLink('Nasdaq'), '#/markets/quote%3A%5EIXIC');
-  assert.equal(await fredLink('Dow Jones'), '#/markets/quote%3A%5EDJI');
-  assert.equal(await fredLink('Nikkei 225'), '#/markets/quote%3A%5EN225');
-  assert.equal(await fredLink('Bitcoin'), '#/markets/quote%3ABTC-USD');
-  assert.equal(await fredLink('Ethereum'), '#/markets/quote%3AETH-USD');
-  for (const [name, symbol] of [['Gold index', 'GC%3DF'], ['Silver index', 'SI%3DF'], ['WTI crude', 'CL%3DF'], ['Copper, monthly', 'HG%3DF'], ['Dollars per euro', 'EURUSD%3DX'], ['10-year Treasury', '%5ETNX']]) assert.equal(await fredLink(name), '#/markets/quote%3A' + symbol, name);
+  assert.equal(await fredLink('S&P 500'), '#/briefing/quote%3A%5EGSPC');
+  assert.equal(await fredLink('Nasdaq'), '#/briefing/quote%3A%5EIXIC');
+  assert.equal(await fredLink('Dow Jones'), '#/briefing/quote%3A%5EDJI');
+  assert.equal(await fredLink('Nikkei 225'), '#/briefing/quote%3A%5EN225');
+  assert.equal(await fredLink('Bitcoin'), '#/briefing/quote%3ABTC-USD');
+  assert.equal(await fredLink('Ethereum'), '#/briefing/quote%3AETH-USD');
+  for (const [name, symbol] of [['Gold index', 'GC%3DF'], ['Silver index', 'SI%3DF'], ['WTI crude', 'CL%3DF'], ['Copper, monthly', 'HG%3DF'], ['Dollars per euro', 'EURUSD%3DX'], ['10-year Treasury', '%5ETNX']]) assert.equal(await fredLink(name), '#/briefing/quote%3A' + symbol, name);
   assert.equal(await fredLink('Crude stocks'), 'none');
   await main.getByText('Wheat, monthly', { exact: false }).waitFor();
   await main.getByText('platinum and palladium, use Live above', { exact: false }).waitFor();
@@ -233,7 +240,7 @@ try {
     return r.fulfill({ json: q === 'zzq' ? { results: [] } : q === 'o' ? { results: [{ symbol: 'OLD', name: 'Older answer', type: 'ETF', exchange: 'PCX' }] } : q === 'or' ? { results: [{ symbol: 'ORCL', name: 'Oracle Corporation', type: 'EQUITY', exchange: 'NYQ' }] } : results }); });
   const input = main.locator('[data-mk-search-input]'), list = main.locator('[data-mk-results]'), options = list.locator('[role="option"]');
   const opened = sym => page.waitForFunction(p => Helios.current.page === p, 'quote:' + sym);   // set when the route runs, unlike the hash
-  const home = async () => { await page.evaluate(() => Helios.navigate('markets', 'overview')); await page.waitForFunction(() => Helios.current.page === 'overview'); await input.waitFor(); await list.waitFor({ state: 'hidden' }); searched.length = 0; };
+  const home = async () => { await page.evaluate(() => Helios.navigate('briefing', 'markets')); await page.waitForFunction(() => Helios.current.page === 'markets'); await input.waitFor(); await list.waitFor({ state: 'hidden' }); searched.length = 0; };
   const fresh = async () => { await input.fill(''); await list.waitFor({ state: 'hidden' }); searched.length = 0; };
   assert.deepEqual(await main.locator('.page > *').first().evaluate(e => e.matches('[data-mk-search]')), true, 'the search box is at the top');
   assert.equal(await input.getAttribute('role'), 'combobox');
@@ -246,7 +253,7 @@ try {
   assert.deepEqual(searched, ['aap']);
   assert.match(await options.first().innerText(), /AAPL[\s\S]*Apple Inc\.[\s\S]*Stock, NMS/);
   await input.press('Enter');
-  await opened('AAPL'); assert.equal(await page.evaluate(() => location.hash), '#/markets/quote%3AAAPL');
+  await opened('AAPL'); assert.equal(await page.evaluate(() => location.hash), '#/briefing/quote%3AAAPL');
   await home(); assert.equal(await input.inputValue(), '', 'a new page starts empty');
 
   // Arrows move, Enter opens the highlighted one.
@@ -283,7 +290,7 @@ try {
 
   // Nothing matches: says so plainly.
   await input.pressSequentially('zzq'); await list.getByText('No tickers match “zzq”.').waitFor();
-  await input.press('Enter'); assert.equal(await page.evaluate(() => location.hash), '#/markets/overview');
+  await input.press('Enter'); assert.equal(await page.evaluate(() => location.hash), '#/briefing/markets');
   await fresh();
 
   // A failed search says so, and a poll or a data update doesn't take the box away.
@@ -295,11 +302,11 @@ try {
   await fresh();
 
   // each section page shows its groups and rows
-  const section = async id => { await page.evaluate(i => Helios.navigate('markets', i), id); await main.locator('.page-head h1', { hasText: titles[id] }).waitFor(); await main.locator('a.mr').first().waitFor(); };
+  const section = async id => { await page.evaluate(i => Helios.navigate('briefing', i), id); await main.locator('.page-head h1', { hasText: titles[id] }).waitFor(); await main.locator('a.mr').first().waitFor(); };
   const flat = l => l.innerText().then(t => t.replace(/\s+/g, ' '));
   // a board that fails shows a plain message and the page still works
   boardDown = 'materials';
-  await page.evaluate(() => Helios.navigate('markets', 'materials'));
+  await page.evaluate(() => Helios.navigate('briefing', 'materials'));
   await main.locator('.page-head h1', { hasText: 'Materials' }).waitFor();
   await main.getByText('Helios couldn’t reach Yahoo for Materials', { exact: false }).waitFor();
   assert.equal(await main.locator('a.mr').count(), 0);
@@ -316,7 +323,7 @@ try {
   await page.unroute('**/api/markets', noSupply);
   for (const id of Object.keys(boards)) {
     await section(id);
-    for (const g of boards[id].groups) { await main.getByRole('heading', { name: g.title, exact: true }).waitFor(); for (const r of g.rows) await main.locator(`a.mr[href="${'#/markets/' + encodeURIComponent('quote:' + r.symbol)}"]`).waitFor(); }
+    for (const g of boards[id].groups) { await main.getByRole('heading', { name: g.title, exact: true }).waitFor(); for (const r of g.rows) await main.locator(`a.mr[href="${'#/briefing/' + encodeURIComponent('quote:' + r.symbol)}"]`).waitFor(); }
     assert.equal(await main.locator('a.mr').count(), boards[id].groups.flatMap(g => g.rows).length, id);
     assert.equal(await main.locator('.page > *').first().evaluate(e => e.matches('[data-mk-search]')), true, 'search box first on ' + id);
     // breadth reads "9 up, 3 down", once
@@ -374,14 +381,14 @@ try {
 
   // A later refresh that fails keeps the rows and says so.
   boardDown = 'metals';
-  await page.evaluate(() => Helios.navigate('markets', 'metals'));
+  await page.evaluate(() => Helios.navigate('briefing', 'metals'));
   await main.getByText('Couldn’t update just now', { exact: false }).waitFor();
   assert.ok(await main.locator('a.mr').count() > 0);
   boardDown = null;
   await main.getByRole('button', { name: 'Try again' }).click();
   await main.getByText('From Yahoo, updated', { exact: false }).waitFor();
   boards.crypto.source = 'Coinbase';
-  await page.evaluate(() => Helios.navigate('markets', 'crypto'));
+  await page.evaluate(() => Helios.navigate('briefing', 'crypto'));
   await main.getByText('From Coinbase, because Yahoo isn’t answering', { exact: false }).waitFor();
   assert.match(await main.locator('a.mr').first().getAttribute('data-ai') ?? 'From Coinbase', /Coinbase/);
   delete boards.crypto.source;
@@ -390,7 +397,7 @@ try {
   await home();
   const cards = main.locator('a.mb-pulse'); await cards.first().waitFor();
   assert.equal(await cards.count(), 6);
-  assert.deepEqual(await cards.evaluateAll(n => n.map(e => e.getAttribute('href'))), Object.keys(titles).map(id => '#/markets/' + id));
+  assert.deepEqual(await cards.evaluateAll(n => n.map(e => e.getAttribute('href'))), Object.keys(titles).map(id => '#/briefing/' + id));
   assert.match(await flat(cards.first()), /Domestic markets 9 up, 3 down Best Energy \+3\.10% Worst Volatility index −4\.20%/);
   assert.match(await flat(cards.last()), /Crypto No data right now/);
   await cards.nth(2).click(); await page.waitForFunction(() => Helios.current.page === 'oil'); await home();
@@ -402,7 +409,7 @@ try {
   assert.match(await flat(cons.locator('tbody tr').nth(1)), /XOM Exxon Mobil Hold 20 \$110\.00 −6\.80%/);
   assert.match(await flat(cons.locator('tbody tr').nth(2)), /BRK-B Berkshire Hathaway No rating — — —/);
   await cons.getByText("Analyst opinions collected by Yahoo. Helios doesn't recommend trades.", { exact: true }).waitFor();
-  assert.equal(await cons.locator('tbody a').nth(2).getAttribute('href'), '#/markets/quote%3ABRK-B');
+  assert.equal(await cons.locator('tbody a').nth(2).getAttribute('href'), '#/briefing/quote%3ABRK-B');
   const neutral = await cons.locator('tbody .delta').first().evaluate(e => [getComputedStyle(e).color, getComputedStyle(document.body).getPropertyValue('--ink-2').trim()]);
   assert.equal(await page.evaluate(([got, want]) => { const d = document.createElement('i'); d.style.color = want; document.body.append(d); const same = getComputedStyle(d).color === got; d.remove(); return same; }, neutral), true, 'upside stays neutral');
   await cons.locator('tbody a').first().click(); await opened('AAPL'); await home();
@@ -445,7 +452,7 @@ try {
     await page.setViewportSize({ width: w, height: h }); await page.evaluate(o => o ? Helios.panel.open() : Helios.panel.close(), open); await page.waitForTimeout(400);
     for (const id of Object.keys(boards)) { await section(id); await tidy(`${id} at ${w}`); }
     await home(); await cards.first().waitFor(); await tidy(`overview at ${w}`);
-    await page.evaluate(() => Helios.navigate('markets', 'heatmap')); await main.locator('.mm-tile').first().waitFor(); await tidy(`heat map at ${w}`);
+    await page.evaluate(() => Helios.navigate('briefing', 'heatmap')); await main.locator('.mm-tile').first().waitFor(); await tidy(`heat map at ${w}`);
   }
 
   // On a phone the Helios button stays on Markets Overview, and stays out of the orb's way on Command center.
@@ -458,15 +465,19 @@ try {
 
   // Sample mode: every page renders without a brain.
   const mock = await context.newPage(); mock.on('pageerror', e => errors.push(e.message));
-  for (const id of ['overview', ...Object.keys(boards)]) {
-    await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/markets/${id}?mock=1`); await mock.locator('#main-scroll .page-head h1').waitFor();
-    assert.ok(await mock.locator(id === 'overview' ? '#main-scroll a.mb-pulse' : '#main-scroll a.mr').count() > 0, id);
-    if (id !== 'overview') await mock.locator('#main-scroll .page-head .sub', { hasText: /\d+ up, \d+ down/ }).waitFor();
+  for (const id of ['markets', ...Object.keys(boards)]) {
+    await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/briefing/${id}?mock=1`); await mock.locator('#main-scroll .page-head h1').waitFor();
+    assert.ok(await mock.locator(id === 'markets' ? '#main-scroll a.mb-pulse' : '#main-scroll a.mr').count() > 0, id);
+    if (id !== 'markets') await mock.locator('#main-scroll .page-head .sub', { hasText: /\d+ up, \d+ down/ }).waitFor();
   }
   assert.equal(await mock.locator('#main-scroll').innerText().then(t => /NaN|\$null/.test(t)), false);
-  await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/markets/overview?mock=1`); await mock.locator('.mkt-curve').waitFor();
+  await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/briefing/today?mock=1`); await mock.locator('#main-scroll a.btn', { hasText: 'Open markets' }).waitFor();
+  assert.deepEqual(await mock.locator('#main-scroll a.mk').evaluateAll(n => n.map(e => e.getAttribute('href'))), ['#/briefing/domestic', '#/briefing/domestic', '#/briefing/domestic', '#/briefing/metals'], 'Today market rows open their boards');
+  assert.equal(await mock.locator('#main-scroll a.btn', { hasText: 'Open markets' }).getAttribute('href'), '#/briefing/markets');
+  await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/briefing/markets?mock=1`); await mock.locator('.mkt-curve').waitFor();
+  assert.match(await mock.locator('.mkt-morning').innerText(), / led, (up|down) /);
   assert.match(await mock.locator('.mkt-curve').innerText(), /The 10-year yields 0\.39 points more than the 2-year/);
-  await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/markets/heatmap?mock=1`); await mock.locator('.mm-mv').first().waitFor();
+  await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/briefing/heatmap?mock=1`); await mock.locator('.mm-mv').first().waitFor();
   assert.ok(await mock.locator('.mm-sectors tbody tr').count() >= 5);
   await mock.close();
 
@@ -485,7 +496,7 @@ try {
   assert.match(await sentimentPanel.innerText(), /15 minutes/);
   assert.equal(await sentimentPanel.getByRole('link', { name: 'FearGreedChart' }).getAttribute('href'), 'https://feargreedchart.com/');
   assert.doesNotMatch(await sentimentPanel.innerText(), /CNN|Seven stock-market/);
-  await page.evaluate(() => Helios.navigate('markets', 'heatmap'));
+  await page.evaluate(() => Helios.navigate('briefing', 'heatmap'));
   await main.locator('.mm-tile').first().waitFor();
   assert.equal(await main.locator('.mm-tile').count(), 503);
   assert.equal(await main.locator('.mm-tile img').count(), 0);
@@ -498,7 +509,7 @@ try {
   assert.ok(sizes[0] > sizes[1] * 2, 'market cap controls tile area');
   await apple.focus(); assert.equal(await apple.evaluate(n => n === document.activeElement), true);
   await apple.press('Enter'); await page.waitForFunction(() => decodeURIComponent(location.hash).includes('quote:AAPL'));
-  await page.evaluate(() => Helios.navigate('markets', 'heatmap'));
+  await page.evaluate(() => Helios.navigate('briefing', 'heatmap'));
   await main.locator('[data-map-sector]').selectOption('Energy');
   await page.waitForFunction(() => document.querySelectorAll('.mm-tile').length === 103);
   await main.locator('[data-map-sector]').selectOption('');
@@ -520,7 +531,7 @@ try {
   assert.deepEqual(await gain.locator('.delta').allInnerTexts(), Array(5).fill('+1.50%'));
   assert.match(await flat(lose.first()), /^AAPL <img src=x onerror=alert\(1\)> −3\.15%$/);
   assert.match(await flat(lose.nth(1)), /−2\.00%$/);
-  assert.equal(await lose.first().getAttribute('href'), '#/markets/quote%3AAAPL');
+  assert.equal(await lose.first().getAttribute('href'), '#/briefing/quote%3AAAPL');
   assert.equal(await main.locator('.mm-movers img').count(), 0);
   // Sectors: up, down and a cap-weighted average; a click filters the map and a second click clears it.
   const want = Object.fromEntries(['Technology', 'Financial', 'Energy'].map(n => { const r = mapRows.filter(x => x.sector === n && x.pct !== null), cap = r.reduce((a, x) => a + x.marketCap, 0); return [n, `${n} ${r.filter(x => x.pct > 0).length} ${r.filter(x => x.pct < 0).length} ${(r.reduce((a, x) => a + x.pct * x.marketCap, 0) / cap).toFixed(2).replace('-', '−').replace(/^(\d)/, '+$1')}%`]; }));
@@ -549,8 +560,8 @@ try {
     assert.ok(await main.locator('.mm-sectors').evaluate(n => { const t = n.querySelector('table'); return t.offsetWidth - [...t.rows[1].cells].reduce((w, c) => w + c.offsetWidth, 0); }) <= 2, `sector table fills its panel at ${width}`);
   }
   mapStale = true; moodDown = true;
-  await page.evaluate(() => Helios.navigate('markets', 'domestic'));
-  await page.evaluate(() => Helios.navigate('markets', 'heatmap'));
+  await page.evaluate(() => Helios.navigate('briefing', 'domestic'));
+  await page.evaluate(() => Helios.navigate('briefing', 'heatmap'));
   await main.getByText(/Couldn’t refresh.*last good/i).waitFor();
   await main.getByText(/FearGreedChart.*unavailable/i).waitFor();
   assert.equal(await main.locator('[data-mood-score]').count(), 0, 'no fake live score');

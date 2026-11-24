@@ -425,7 +425,7 @@
     const ar = from || { left: innerWidth / 2 - 1, right: innerWidth / 2 + 1, top: innerHeight / 3, bottom: innerHeight / 3, width: 2, height: 0 };
     const [x, y] = spawnPos(ar, CW, h);
     w.style.left = x + 'px'; w.style.top = y + 'px';
-    const c = { el: w, it, src, raw: src ? src.getAttribute('data-ai') : null, ring, path: newPath(), pinned: false, busy: false, ready: false, asked: [], body: w.querySelector('.mc-body') };
+    const c = { el: w, it, src, raw: src ? src.getAttribute('data-ai') : null, page: here(), ring, path: newPath(), pinned: false, busy: false, ready: false, asked: [], body: w.querySelector('.mc-body') };
     chats.push(c);
     wireChat(c);
     const anim = o.instant ? null : grow(w, from && onScreen(from) ? from : null, false);
@@ -658,6 +658,7 @@
   /* headless capture blurs the window; the ?assist QA flag keeps the menu up for the screenshot */
   addEventListener('blur', () => { if (menu && !(H.query && H.query.assist)) closeMenu(false); });
 
+  const here = () => H.current ? H.current.section + '/' + H.current.page : '';
   function reattach() {
     for (const c of chats.slice()) {
       if (c.src && c.src.isConnected) continue;
@@ -666,7 +667,8 @@
         try { found = document.querySelector(`#main-scroll [data-ai="${CSS.escape(c.raw)}"], #helios-panel [data-ai="${CSS.escape(c.raw)}"]`); } catch (err) { found = null; }
       }
       if (found) { c.src = found; c.it.el = found; if (!c.ring) { c.ring = makeRing(found); c.ring.classList.add('dim'); } }
-      else if (!c.pinned) closeChat(c);
+      /* a re-render of the same page (data landing, a skeleton in between) keeps the chat; leaving the page closes it */
+      else if (!c.pinned && c.page !== here()) closeChat(c);
       else c.src = null;
     }
     schedule();

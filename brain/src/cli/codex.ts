@@ -1,8 +1,11 @@
+import { writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import type { Level } from '../capabilities.ts';
 import { stream, failure, type Delta, type Event, type RunOptions } from './stream.ts';
 export type { Delta } from './stream.ts';
 
-export function runCodex(opts: RunOptions & { model?: string; effort?: Level; ultra?: boolean; fast?: boolean }): AsyncIterable<Delta> {
+export async function* runCodex(opts: RunOptions & { model?: string; effort?: Level; ultra?: boolean; fast?: boolean; image?: string }): AsyncIterable<Delta> {
   let sessionId: string | undefined, startupDiagnostic = false, textStarted = false;
   function parse(event: Event): Delta[] {
     if (event.type === 'thread.started' && typeof event.thread_id === 'string') sessionId = event.thread_id;
@@ -35,6 +38,11 @@ export function runCodex(opts: RunOptions & { model?: string; effort?: Level; ul
     'apps._default.enabled=false', 'analytics.enabled=false', 'web_search="disabled"', 'project_doc_max_bytes=0', 'history.persistence="none"'];
   const args = ['--no-daemon', '-a', 'never', 'exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
     '--ephemeral', '--sandbox', 'read-only', '--strict-config', '-C', opts.cwd, ...(opts.model ? ['-m', opts.model] : []),
-    ...[...settings, ...(opts.ultra ? ['model_reasoning_effort="ultra"'] : opts.effort ? [`model_reasoning_effort="${opts.effort}"`] : []), ...(opts.fast ? ['service_tier="priority"'] : [])].flatMap(s => ['-c', s]), '-']; // '-': read the prompt from stdin
-  return stream('codex', args, opts, parse);
+    ...[...settings, ...(opts.ultra ? ['model_reasoning_effort="ultra"'] : opts.effort ? [`model_reasoning_effort="${opts.effort}"`] : []), ...(opts.fast ? ['service_tier="priority"'] : [])].flatMap(s => ['-c', s]), ...(opts.image ? ['--image', join(opts.cwd, `image-${randomUUID()}.jpg`), '--'] : []), '-']; // '-': read the prompt from stdin
+  const imagePath = opts.image ? args[args.indexOf('--image') + 1] : undefined;
+  let imageWritten = false;
+  try {
+    if (imagePath) { await writeFile(imagePath, Buffer.from(opts.image!, 'base64'), { mode: 0o600, flag: 'wx' }); imageWritten = true; }
+    yield* stream('codex', args, opts, parse);
+  } finally { if (imagePath && imageWritten) await rm(imagePath, { force: true }); }
 }

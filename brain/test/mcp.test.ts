@@ -137,7 +137,7 @@ test('the stdio MCP server lists the Helios tools and forwards calls with the jo
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [ENTRY], env: { HELIOS_JOB_TOKEN: token, HELIOS_URL: `http://${f.host}`, PATH: process.env.PATH! } }));
   t.after(() => client.close());
   const names = (await client.listTools()).tools.map(x => x.name).sort();
-  assert.deepEqual(names, ['approve', 'ask_daniel', 'delegate', 'draft_email', 'notify', 'propose_event', 'send_email', 'vault_read', 'vault_write']);
+  assert.deepEqual(names, ['approve', 'ask_daniel', 'comms_post', 'comms_read', 'comms_spawn', 'delegate', 'draft_email', 'notify', 'propose_event', 'send_email', 'vault_read', 'vault_write']);
   const r: any = await client.callTool({ name: 'vault_read', arguments: { path: 'Projects/VYCE.md' } });
   assert.match(r.content[0].text, /Brand notes/);
 });

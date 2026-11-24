@@ -16,5 +16,9 @@ if (/save a note/.test(prompt)) {
   const saved = await call('vault_write', { path: `Projects/scout-${Date.now()}.md`, body: 'A note.' });
   if (saved.status !== 'ok') { out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: saved.reason ?? saved.status }); process.exit(0); }
 }
+if (/Helios Comms/.test(prompt) && /spawn a helper/.test(prompt)) {
+  const sub = await call('comms_spawn', { role: 'researcher', task: 'look it up' });
+  out({ type: 'result', subtype: 'success', is_error: false, result: `Helper says: ${sub.answer ?? sub.reason}` }); process.exit(0);
+}
 if (/wait around/.test(prompt)) setInterval(() => {}, 1000);
 else out({ type: 'result', subtype: 'success', is_error: false, result: 'Done.' });

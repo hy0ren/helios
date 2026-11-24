@@ -9,6 +9,7 @@ import type { AgentDef, AgentTool } from './agents.ts';
 import { validEvent } from './calendar.ts';
 import { MailError, outgoing } from './connectors/gmail.ts';
 import type { HarnessContext } from './harness/session.ts';
+import type { Comms } from './comms.ts';
 
 export interface JobContext { jobId: string; agent: AgentDef; target: AgentTool }
 type Result = Record<string, unknown>;
@@ -23,7 +24,7 @@ const CONFIG = /(^|\/)(\.claude(\/|$)|\.mcp\.json$|CLAUDE\.md$|AGENTS\.md$|\.git
 const safePath = (p: unknown): p is string => typeof p === 'string' && p.length <= 500 && /\.md$/i.test(p) && !p.startsWith('/') && !p.split(/[\\/]/).some(s => s === '..' || s === '');
 
 export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnType<typeof createPolicy>; approvals: Approvals; sendDraft?: (draftId: string, version: string) => Promise<void>;
-  delegate?: (c: JobContext, a: unknown) => Promise<Result> }) {
+  delegate?: (c: JobContext, a: unknown) => Promise<Result>; comms?: Pick<Comms, 'agentPost' | 'agentRead' | 'spawn'> }) {
   // The agent stops and asks (spec §7d), and waits: a CLI turn can't come back later for an answer.
   async function ask(c: JobContext, action: Action, detail: string, why: string, rememberable = false): Promise<Approval | Result> {
     const r = await d.approvals.request({ agent: c.agent.id, action, detail, why, jobId: c.jobId, rememberable });
@@ -134,6 +135,10 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     },
     // A team run's orchestrator hands work to a member, which runs as its own job (CLI Task 12).
     async delegate(c, a) { return d.delegate ? d.delegate(c, a) : { status: 'error', reason: 'delegate works only in a team run' }; },
+    // Comms (spec 2026-11-22): every agent may talk there; comms.ts holds the hop, subagent and local-only rules.
+    async comms_post(c, a) { return d.comms ? d.comms.agentPost(c, a) : { status: 'error', reason: 'Comms is off' }; },
+    async comms_read(c, a) { return d.comms ? d.comms.agentRead(c, a) : { status: 'error', reason: 'Comms is off' }; },
+    async comms_spawn(c, a) { return d.comms ? d.comms.spawn(c, a) : { status: 'error', reason: 'Comms is off' }; },
   };
 
   async function handle(tool: string, input: unknown, c: JobContext): Promise<Result | null> {
@@ -141,7 +146,7 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     if (!fn) return null;
     // A protected ceiling (money, Recruiter sending) answers with its own reason and is logged by the policy.
     const action = ACTION_OF[tool];
-    if (tool !== 'approve' && !c.agent.realm.tools.includes(tool) && !(action && d.policy.decision(c.agent, action) === 'deny'))
+    if (tool !== 'approve' && !tool.startsWith('comms_') && !c.agent.realm.tools.includes(tool) && !(action && d.policy.decision(c.agent, action) === 'deny'))
       return { status: 'denied', reason: `${tool} isn't one of ${c.agent.n}'s tools` };
     return fn(c, input);
   }

@@ -176,3 +176,19 @@ test('Codex unexpected item errors remain failures', async t => {
   const opts = await fake(t, `console.log(JSON.stringify({type:'item.completed',item:{type:'error',message:'An unexpected failure'}}));`);
   assert.deepEqual(await Array.fromAsync(runCodex(opts)), [{kind:'error',message:'Codex tool use is unsupported'}]);
 });
+
+test('attached JPEG reaches each CLI privately and Codex removes its temporary file', async t => {
+  const image = Buffer.from('jpeg fixture').toString('base64');
+  const codex = await fake(t, `const fs=require('node:fs'); const args=process.argv.slice(2); const p=args[args.indexOf('--image')+1]; fs.writeFileSync('observed.json',JSON.stringify({args,bytes:fs.readFileSync(p,'base64'),mode:fs.statSync(p).mode & 0o777})); process.stdin.resume(); process.stdin.on('end',()=>console.log(JSON.stringify({type:'turn.completed'})));`);
+  await Array.fromAsync(runCodex({ ...codex, image }));
+  const observed = JSON.parse(await readFile(join(codex.cwd, 'observed.json'), 'utf8'));
+  assert.equal(observed.bytes, image); assert.equal(observed.mode, 0o600);
+  assert.deepEqual(observed.args.slice(-2), ['--', '-']);
+  await assert.rejects(readFile(observed.args[observed.args.indexOf('--image') + 1]), { code: 'ENOENT' });
+  const claude = await fake(t, `let s=''; process.stdin.on('data',d=>s+=d); process.stdin.on('end',()=>{ require('node:fs').writeFileSync('observed.json',JSON.stringify({args:process.argv.slice(2),input:JSON.parse(s)})); console.log(JSON.stringify({type:'result',subtype:'success'})); });`);
+  await Array.fromAsync(runClaude({ ...claude, image }));
+  const actual = JSON.parse(await readFile(join(claude.cwd, 'observed.json'), 'utf8'));
+  assert.ok(actual.args.includes('--no-session-persistence'));
+  assert.equal(actual.args[actual.args.indexOf('--input-format') + 1], 'stream-json');
+  assert.deepEqual(actual.input.message.content, [{ type:'image', source:{ type:'base64', media_type:'image/jpeg', data:image } }, { type:'text', text:claude.prompt }]);
+});

@@ -54,13 +54,22 @@ export function createBackendFactory(o: BackendOptions) {
     codex: o.codex ?? runCodex,
   };
   return (config: Readonly<HarnessConfig>): Backend => {
-    if (isExternal(config.backend)) { if (!o.external) throw new Error('Harness backend unavailable'); return o.external(config); }
+    if (isExternal(config.backend)) {
+      if (!o.external) throw new Error('Harness backend unavailable');
+      const backend = o.external(config);
+      return { ...backend, async *turn(history, text, ctx) {
+        if (ctx.image) throw new Error('Screenshots require explicitly selecting Claude or Codex');
+        yield* backend.turn(history, text, ctx);
+      } };
+    }
     const controller = new AbortController();
     // The switches the menu shows for this window's choice; a value kept from an earlier choice (say Fast, then Auto) does nothing.
     const fast = (config.backend === 'Claude' || config.backend === 'Codex') && !!config.fast, ultra = config.backend === 'Codex' && !!config.ultra;
     const thinking = !(config.backend === 'Local general' || config.backend === 'Local coder') || config.thinking !== false;
     return {
       async *turn(_history, text, ctx): AsyncIterable<HarnessEvent> {
+        if (ctx.image && !['Claude', 'Codex'].includes(config.backend)) throw new Error('Screenshots require explicitly selecting Claude or Codex');
+        if (ctx.image && ctx.getSensitivity() !== 'cloud') throw new Error('Screenshots require cloud sensitivity');
         const signal = AbortSignal.any([ctx.signal, controller.signal]);
         const scoped = { ...ctx, signal } as HarnessContext;
         // A team session's orchestrator sees its members (Task 10).
@@ -80,6 +89,7 @@ export function createBackendFactory(o: BackendOptions) {
         const level = ctx.getSensitivity() === 'cloud' ? 'cloud' : 'local';
         const r = route({ kind: 'code', choice: config.backend, sensitivity: level, internet: await o.internet().catch(() => false), caps: o.caps, localReady: !!(o.models.url('coder') || o.models.url('general')) });
         if ('wait' in r) throw new Error(r.reason);
+        if (ctx.image && r.target !== config.backend.toLowerCase()) throw new Error('Screenshot model unavailable; select Claude or Codex and retry');
         let target: Target = r.target;
         yield { t: 'backend', target, reason: r.reason };
         if (target === 'claude' || target === 'codex') {
@@ -92,6 +102,7 @@ export function createBackendFactory(o: BackendOptions) {
           try { yield* cloudTurn(provider, o.tools, system, scoped, text, steps, done); return; }
           catch (e) {
             if (e instanceof SensitivityRaised) {
+              if (ctx.image) throw new Error('Screenshot turn stopped because sensitivity increased');
               yield { t: 'backend', target: 'local-general', ...LOCAL };
               yield* local('general', [CONTINUE]); return;
             }

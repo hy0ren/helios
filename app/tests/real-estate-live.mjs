@@ -41,7 +41,7 @@ try {
   const data = { checkedAt: '2026-11-10T12:00:00Z', source: 'Zillow Research', regions: REGIONS.map((r, i) => ({ id: r.id, name: r.name, geography: r.geo, scope: r.scope, home: metric(1000000 + i * 10000, 'Typical home value'), condo: metric(500000 + i * 10000, 'Typical condo/co-op value'), rent: metric(3000 + i * 100, 'All rental types'), apartmentRent: r.geo === 'metro' ? metric(2700 + i * 100, 'Multifamily apartment asking rent') : null })) };
   let down = false;
   await page.route('**/api/markets/real-estate', r => down ? r.fulfill({ status: 503, json: { error: 'Housing data unavailable' } }) : r.fulfill({ json: data }));
-  await page.evaluate(() => Helios.navigate('markets', 'real-estate'));
+  await page.evaluate(() => Helios.navigate('briefing', 'real-estate'));
   const main = page.locator('#main-scroll');
   await main.getByRole('heading', { name: 'Real estate', exact: true }).waitFor();
   await main.locator('[data-re-region]').first().waitFor(); assert.equal(await main.locator('[data-re-region]').count(), 8);
@@ -107,11 +107,11 @@ try {
   await page.setViewportSize({ width: 1440, height: 1100 });
   await page.evaluate(() => Helios.panel.open()); await page.waitForTimeout(250); await main.evaluate(m => m.scrollTop = 0);
   await page.screenshot({ path: '/tmp/helios-real-estate-desktop.png' });
-  down = true; await page.evaluate(() => Helios.navigate('markets', 'domestic')); await page.evaluate(() => Helios.navigate('markets', 'real-estate'));
+  down = true; await page.evaluate(() => Helios.navigate('briefing', 'domestic')); await page.evaluate(() => Helios.navigate('briefing', 'real-estate'));
   await main.getByText(/Showing the last good/i).waitFor(); assert.equal(await main.locator('[data-re-region]').count(), 8);
   const cold = await context.newPage(); cold.on('pageerror', e => errors.push(e.message));
-  await cold.goto(`http://localhost:${port}/#/markets/real-estate`); await cold.locator('#main-scroll').getByText(/couldn’t load.*housing/i).waitFor(); await cold.close();
-  const mock = await context.newPage(); await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/markets/real-estate?mock=1`); await mock.locator('[data-re-region]').first().waitFor(); await mock.close();
+  await cold.goto(`http://localhost:${port}/#/briefing/real-estate`); await cold.locator('#main-scroll').getByText(/couldn’t load.*housing/i).waitFor(); await cold.close();
+  const mock = await context.newPage(); await mock.goto(`${pathToFileURL(join(app, 'dist/index.html')).href}#/briefing/real-estate?mock=1`); await mock.locator('[data-re-region]').first().waitFor(); await mock.close();
   assert.deepEqual(errors, []); console.log('real-estate-live: PASS');
 } finally {
   await browser?.close(); await new Promise(ok => { if (brain.exitCode !== null) return ok(); brain.once('exit', ok); brain.kill('SIGTERM'); }); await rm(work, { recursive: true, force: true });

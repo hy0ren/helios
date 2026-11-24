@@ -32,7 +32,8 @@
     es.onerror = () => { sseOpen = false; settle(); };
     es.addEventListener('data', (e) => {
       let type; try { type = JSON.parse(e.data).type; } catch { return; }
-      if (TYPES.includes(type)) { H.emit('source', { type }); H.data.load(type, brain); }
+      H.emit('source', { type });   /* sections with their own API (Comms) refetch on their type */
+      if (TYPES.includes(type)) H.data.load(type, brain);
     });
   }
   async function poll() {

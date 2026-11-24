@@ -11,6 +11,7 @@ import { createPolicy } from './policy.ts';
 import { createAgents } from './agents.ts';
 import { createRunner } from './jobs/runner.ts';
 import { createTeamRuns, type TeamRuns } from './jobs/team-run.ts';
+import { createComms, type Comms } from './comms.ts';
 import { createApprovals } from './approvals.ts';
 import { createCity } from './city.ts';
 import { createPush } from './push.ts';
@@ -111,8 +112,8 @@ await agents.seed();
 await agents.load();
 // 'helios' is the CLI harness (Daniel at the terminal): its outward actions (send, publish, install) always need an approval.
 // A background team run's orchestrator and members are definitions made for that run (jobs/team-run.ts).
-let teamRuns: TeamRuns | undefined;
-policy.setAgentLookup(id => agents.get(id) ?? teamRuns?.agent(id) ?? (id === 'helios' ? { id: 'helios', builtin: false, limits: {} } : undefined));
+let teamRuns: TeamRuns | undefined, comms: Comms | undefined;
+policy.setAgentLookup(id => agents.get(id) ?? teamRuns?.agent(id) ?? comms?.agent(id) ?? (id === 'helios' ? { id: 'helios', builtin: false, limits: {} } : undefined));
 const version = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '0.0.0';
 const appDir = fileURLToPath(new URL('../../app/dist', import.meta.url));
 const models = await ModelManager.create(vault, log);
@@ -264,6 +265,7 @@ const runner = createRunner({ log, agents, caps, jobsDir: process.env.HELIOS_JOB
   guard: ['/Users/Shared/Helios', '/Users/Shared/Helios/hermes-skills', '/Users/Shared/Helios/mcp', '/Users/Shared/Helios/mcp/bin', '/Users/Shared/Helios/mcp/src', '/Users/Shared/Helios/mcp/src/mcp'],
   ...(testCli ? { spawn: (_cmd: string, _args: string[], opts: object) => spawn(process.execPath, [testCli], { ...opts, cwd: undefined }) } : {}) });
 const approvals = createApprovals({ log, agents, jobs: runner });
+comms = createComms({ vault, agents, runner });
 // Web push to paired phones: VAPID keys in .env, subscriptions in the data dir; touched only once a phone subscribes.
 const push = createPush({ secrets, dataDir: config.dataDir, subject: config.owner ? `mailto:${config.owner}` : undefined });
 log.on(e => { void push.notify(e).catch(err => console.error('helios: push', err)); });
@@ -328,7 +330,7 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, capabilities, chat, speech, voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, windows, approvals, push, hub,
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, capabilities, chat, speech, voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub,
   restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }

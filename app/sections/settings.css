@@ -1,8 +1,12 @@
-/* Settings: one column of groups. Rows and groups are shared (shell .lrow, .lgroup). */
-.sec-command.view-settings .lrow-trail .input{width:220px}
-.sec-command.view-settings .lrow-trail .num{min-width:3ch;text-align:right}
-.sec-command.view-settings .lrow-trail input[type=range]{width:160px;accent-color:var(--arc)}
-.sec-command.view-settings .set-stack{display:grid;gap:8px;justify-items:end;min-width:0}
-.sec-command.view-settings .set-pair:not(:empty){display:grid;gap:6px;justify-items:start;max-width:320px}
-.sec-command.view-settings .set-link{display:grid;gap:4px;font-size:var(--t-sm);color:var(--ink-2)}
-.sec-command.view-settings .set-hint{margin:0;font-size:var(--t-sm);color:var(--ink-2);line-height:1.45}
+/* Settings: its own section, one centered column of groups per page. Rows and groups are shared (shell .lrow, .lgroup, .u-col). */
+.sec-settings .u-col,.sec-settings .page-head{max-width:780px;margin-inline:auto}
+.sec-settings .lrow-trail .input{width:220px}
+.sec-settings .lrow-trail .num{min-width:3ch;text-align:right}
+.sec-settings .lrow-trail input[type=range]{width:160px;accent-color:var(--arc)}
+.sec-settings .set-stack{display:grid;gap:8px;justify-items:end;min-width:0}
+.sec-settings .set-pair:not(:empty){display:grid;gap:6px;justify-items:start;max-width:320px}
+.sec-settings .set-link{display:grid;gap:4px;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-settings .set-hint{margin:0;font-size:var(--t-sm);color:var(--ink-2);line-height:1.45}
+.sec-settings .set-search{width:100%;margin-bottom:16px}
+.sec-settings mark{background:none;color:var(--arc-hi)}
+.sec-settings .set-empty{margin:0;padding:8px 0;font-size:var(--t-md);color:var(--ink-2)}

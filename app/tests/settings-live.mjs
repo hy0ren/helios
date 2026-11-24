@@ -107,12 +107,15 @@ try {
   assert.match(await main.textContent(), /doesn’t report banked resets/);
 
   // Settings: real controls that save.
-  await page.evaluate(() => Helios.openSettings());
-  await main.locator('[data-set="v:speed"]').waitFor();
+  await page.evaluate(() => Helios.openSettings('models'));
+  await page.waitForFunction(() => Helios.current.section === 'settings' && Helios.current.page === 'models');
   await main.locator('[data-set="p:effort"]').selectOption('Max');
   assert.equal(await chip.textContent(), 'Max', 'the chat follows the setting');
+  await page.evaluate(() => Helios.navigate('settings', 'appearance'));
   await main.locator('[data-set="theme"]').selectOption('apollo');
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'apollo');
+  await page.evaluate(() => Helios.navigate('settings', 'voice'));
+  await main.locator('[data-set="v:speed"]').waitFor();
   await main.locator('[data-set="v:voice"]').selectOption('am_adam');
   for (let i = 0; i < 40; i++) { if (/am_adam/.test(await readFile(join(vault, 'Helios/System/Voice.md'), 'utf8').catch(() => ''))) break; await page.waitForTimeout(100); }
   assert.match(await readFile(join(vault, 'Helios/System/Voice.md'), 'utf8'), /am_adam/);
@@ -123,10 +126,35 @@ try {
   await page.getByText('Voice settings unavailable', { exact: true }).waitFor();
   assert.equal(await main.locator('[data-set="v:voice"]').inputValue(), 'am_adam', 'a rejected save restores the saved value');
   await page.unroute('**/api/voice/settings', rejectVoice);
+  await page.evaluate(() => Helios.navigate('settings', 'models'));
   await main.locator('[data-set="m:claude"]').selectOption('claude-opus-5-5');
   await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.claude === 'claude-opus-5-5');
+  await page.evaluate(() => Helios.navigate('settings', 'privacy'));
   assert.match(await main.textContent(), /Stays on this Mac/);
-  assert.ok(await main.locator('[data-pair]').count() === 1 && await main.locator('[data-permission-open]').count() > 5);
+  assert.ok(await main.locator('[data-permission-open]').count() > 5);
+
+  // Settings search: a query finds a row in another category, its control still works, Esc clears it, a second Esc closes Settings.
+  const search = main.locator('[data-settings-search]');
+  await page.keyboard.press('Meta+F');
+  assert.equal(await page.evaluate(() => document.activeElement.matches('[data-settings-search]')), true, '⌘F focuses the search');
+  await search.fill('theme');
+  await main.getByText('Appearance: Display').waitFor();
+  await main.locator('[data-settings-body] [data-set="theme"]').selectOption('luna');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'luna', 'a search hit saves like the page does');
+  await main.locator('[data-settings-body] [data-set="theme"]').selectOption('apollo');
+  await search.fill('zzz-nothing');
+  await main.getByText('No settings match “zzz-nothing”.').waitFor();
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), '', 'Esc clears the search');
+  assert.match(await main.textContent(), /Agents and permissions/, 'the page comes back after Esc');
+  await search.press('Escape');
+  await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'usage', null, { timeout: 15000 });
+
+  await page.evaluate(() => Helios.navigate('settings', 'studio'));
+  assert.equal(await main.locator('[data-pair]').count(), 1);
+  assert.equal(await main.getByRole('button', { name: 'Copy diagnostics' }).count(), 1, 'Studio has Copy diagnostics');
+  await main.locator('[data-settings-close]').click();
+  await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'usage', null, { timeout: 15000 });
   await page.reload();
   await page.waitForFunction(() => window.Helios && Helios.current.section && !Helios.booting);
   assert.equal(await page.locator('#hp-effort').textContent(), 'Max', 'it survives a reload');

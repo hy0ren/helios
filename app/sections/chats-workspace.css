@@ -120,9 +120,21 @@
 .sec-chats .ws-project-chat{min-width:0}
 .sec-chats .ws-project-preview{flex:0 0 clamp(270px,46%,900px);min-width:0;min-height:0;display:flex;flex-direction:column;gap:6px;padding:8px;border-left:1px solid var(--line);background:var(--bezel)}
 .ws-project-preview form,.ws-preview-actions{display:flex;gap:6px;align-items:center}
+.ws-preview-actions{flex-wrap:wrap}
 .ws-project-preview form .input,.ws-preview-actions [role=status]{flex:1;min-width:0}
 .ws-preview-actions [role=status]{font-size:var(--t-xs);overflow-wrap:anywhere}
 .ws-preview-slot{flex:1;min-height:0;background:var(--display);border-radius:var(--r-ctl)}
+.ws-preview-console{flex:0 1 34%;min-height:85px;max-height:230px;min-width:0;display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.ws-preview-console[hidden]{display:none}
+.ws-preview-console-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding-block:4px}
+.ws-preview-console-tools strong{margin-right:auto}
+.ws-preview-diagnostic-switch{display:flex;gap:4px;margin-right:auto}
+.ws-preview-diagnostic-switch [aria-pressed="true"]{color:var(--arc-hi);border-color:var(--arc)}
+.ws-preview-console [data-console-output]{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 6px;font:var(--t-xs)/1.45 var(--mono)}
+.ws-preview-console-line{display:flex;flex-wrap:wrap;gap:0 8px;padding-block:3px;border-bottom:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+.ws-preview-console-level{text-transform:capitalize;color:var(--ink-3)}
+.ws-preview-console-line[data-level="warning"] .ws-preview-console-level{color:var(--ember)}
+.ws-preview-console-line[data-level="error"] .ws-preview-console-level{color:var(--stop)}
 @container ws (max-width:720px){
   .sec-chats .ws-project-layout{flex-direction:column}
   .sec-chats .ws-project-preview{flex-basis:42%;border-left:0;border-top:1px solid var(--line)}
@@ -180,10 +192,14 @@
 .ws-excerpts{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .ws-excerpts[hidden],.ws-excerpt-preview[hidden]{display:none}
 .ws-excerpt{display:flex;align-items:center;flex-wrap:wrap;gap:5px;max-width:100%}
+.ws-screenshot{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.ws-screenshot[hidden]{display:none}
+.ws-screenshot img{width:48px;height:40px;object-fit:contain;border:1px solid var(--line);border-radius:var(--r-ctl)}
 .ws-excerpt-preview{flex-basis:100%;max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:8px;border:1px solid var(--line);border-radius:8px}
 .sec-chats .ws-find{display:flex;align-items:center;gap:6px;padding:6px 16px}
 .sec-chats .ws-find[hidden]{display:none}
 .sec-chats .ws-find input{flex:1;min-width:0}
+.sec-chats .ws-project-preview .ws-preview-find{padding:0;flex-wrap:wrap}
 .sec-chats .ws-find [role=status]{flex:none;font-size:11px}
 .sec-chats .ws-find-current.ws-find-fallback{outline:1px solid var(--arc);outline-offset:-1px}
 .ws-git .ws-find{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 0}

@@ -1,38 +1,38 @@
 /* Ticker page additions: the back link above the title, the performance strip, chart style, range bars and the trend panel */
-.sec-markets.view-quote .page-head{flex-wrap:wrap;align-items:flex-start;row-gap:2px}
-.sec-markets.view-quote .page-head .actions{order:-1;flex-basis:100%}
-.sec-markets.view-quote .page-head .q-back{margin-left:-8px}
-.sec-markets.view-quote .mk-plot:focus-visible{outline:2px solid var(--arc);outline-offset:2px;border-radius:2px}
-.sec-markets .mk-legend i.mk-level{height:0;border-top:1px dashed var(--ink-3)}
+.sec-briefing.view-quote .page-head{flex-wrap:wrap;align-items:flex-start;row-gap:2px}
+.sec-briefing.view-quote .page-head .actions{order:-1;flex-basis:100%}
+.sec-briefing.view-quote .page-head .q-back{margin-left:-8px}
+.sec-briefing.view-quote .mk-plot:focus-visible{outline:2px solid var(--arc);outline-offset:2px;border-radius:2px}
+.sec-briefing .mk-legend i.mk-level{height:0;border-top:1px dashed var(--ink-3)}
 
-.sec-markets.view-quote .q-perf{width:100%;max-width:640px;margin:2px 0 12px;border-collapse:collapse;table-layout:fixed;font-size:var(--t-sm)}
-.sec-markets.view-quote .q-perf th,.sec-markets.view-quote .q-perf td{padding:3px 0 3px 8px;font-weight:400;text-align:right;vertical-align:bottom}
-.sec-markets.view-quote .q-perf thead th{font-size:var(--t-xs);line-height:1.25;color:var(--ink-3)}
-.sec-markets.view-quote .q-perf th[scope="row"],.sec-markets.view-quote .q-perf thead th:first-child{width:72px;padding-left:0;text-align:left;color:var(--ink-2);overflow-wrap:anywhere}
-.sec-markets.view-quote .q-perf td{color:var(--ink-3)}
-.sec-markets.view-quote .q-perf .delta{font:500 var(--t-sm)/1.2 var(--num);font-variant-numeric:tabular-nums}
-.sec-markets.view-quote .q-perf tbody tr+tr>*{border-top:1px solid var(--line)}
-.sec-markets.view-quote .q-perf tr[tabindex]:focus-visible{outline:2px solid var(--arc);outline-offset:1px}
+.sec-briefing.view-quote .q-perf{width:100%;max-width:640px;margin:2px 0 12px;border-collapse:collapse;table-layout:fixed;font-size:var(--t-sm)}
+.sec-briefing.view-quote .q-perf th,.sec-briefing.view-quote .q-perf td{padding:3px 0 3px 8px;font-weight:400;text-align:right;vertical-align:bottom}
+.sec-briefing.view-quote .q-perf thead th{font-size:var(--t-xs);line-height:1.25;color:var(--ink-3)}
+.sec-briefing.view-quote .q-perf th[scope="row"],.sec-briefing.view-quote .q-perf thead th:first-child{width:72px;padding-left:0;text-align:left;color:var(--ink-2);overflow-wrap:anywhere}
+.sec-briefing.view-quote .q-perf td{color:var(--ink-3)}
+.sec-briefing.view-quote .q-perf .delta{font:500 var(--t-sm)/1.2 var(--num);font-variant-numeric:tabular-nums}
+.sec-briefing.view-quote .q-perf tbody tr+tr>*{border-top:1px solid var(--line)}
+.sec-briefing.view-quote .q-perf tr[tabindex]:focus-visible{outline:2px solid var(--arc);outline-offset:1px}
 
-.sec-markets.view-quote .q-ranges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 28px}
-.sec-markets.view-quote .q-ranges:not(:empty){margin-top:6px;padding-top:10px;border-top:1px solid var(--line)}
-.sec-markets.view-quote .q-range-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:4px;color:var(--ink-2)}
-.sec-markets.view-quote .q-range-h small{font-size:var(--t-xs);color:var(--ink-2)}
-.sec-markets.view-quote .q-ends{position:relative;display:flex;justify-content:space-between;height:16px;font-size:var(--t-xs);color:var(--ink-3)}
-.sec-markets.view-quote .q-ends span[style]{position:absolute;top:0;transform:translateX(-50%)}
+.sec-briefing.view-quote .q-ranges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 28px}
+.sec-briefing.view-quote .q-ranges:not(:empty){margin-top:6px;padding-top:10px;border-top:1px solid var(--line)}
+.sec-briefing.view-quote .q-range-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:4px;color:var(--ink-2)}
+.sec-briefing.view-quote .q-range-h small{font-size:var(--t-xs);color:var(--ink-2)}
+.sec-briefing.view-quote .q-ends{position:relative;display:flex;justify-content:space-between;height:16px;font-size:var(--t-xs);color:var(--ink-3)}
+.sec-briefing.view-quote .q-ends span[style]{position:absolute;top:0;transform:translateX(-50%)}
 
-.sec-markets.view-quote .q-tfs{margin:0}
-.sec-markets.view-quote .q-tf{display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-height:30px;padding:6px 0;border-top:1px solid var(--line)}
-.sec-markets.view-quote .q-tfs>:first-child{border-top:0}
-.sec-markets.view-quote .q-tf dt{color:var(--ink-2)}
-.sec-markets.view-quote .q-tf dd{margin:0;font:500 var(--t-md)/1.2 var(--num);font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
-.sec-markets.view-quote .q-tf dd small{margin-left:6px;font:400 var(--t-xs)/1 var(--ui);color:var(--ink-2)}
-.sec-markets.view-quote .q-rsi{padding:0 0 4px}
-.sec-markets.view-quote .q-rsi .q-tick::after{background:var(--ink-3)}
-.sec-markets.view-quote .q-away{font:400 var(--t-sm)/1 var(--ui);color:var(--ink-2)}
+.sec-briefing.view-quote .q-tfs{margin:0}
+.sec-briefing.view-quote .q-tf{display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-height:30px;padding:6px 0;border-top:1px solid var(--line)}
+.sec-briefing.view-quote .q-tfs>:first-child{border-top:0}
+.sec-briefing.view-quote .q-tf dt{color:var(--ink-2)}
+.sec-briefing.view-quote .q-tf dd{margin:0;font:500 var(--t-md)/1.2 var(--num);font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+.sec-briefing.view-quote .q-tf dd small{margin-left:6px;font:400 var(--t-xs)/1 var(--ui);color:var(--ink-2)}
+.sec-briefing.view-quote .q-rsi{padding:0 0 4px}
+.sec-briefing.view-quote .q-rsi .q-tick::after{background:var(--ink-3)}
+.sec-briefing.view-quote .q-away{font:400 var(--t-sm)/1 var(--ui);color:var(--ink-2)}
 
 @container main (max-width:600px){
-  .sec-markets.view-quote .q-ranges{grid-template-columns:minmax(0,1fr)}
-  .sec-markets.view-quote .q-perf th[scope="row"],.sec-markets.view-quote .q-perf thead th:first-child{width:56px}
-  .sec-markets.view-quote .q-perf th,.sec-markets.view-quote .q-perf td{padding-left:4px}
+  .sec-briefing.view-quote .q-ranges{grid-template-columns:minmax(0,1fr)}
+  .sec-briefing.view-quote .q-perf th[scope="row"],.sec-briefing.view-quote .q-perf thead th:first-child{width:56px}
+  .sec-briefing.view-quote .q-perf th,.sec-briefing.view-quote .q-perf td{padding-left:4px}
 }

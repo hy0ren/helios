@@ -34,7 +34,7 @@
       `<div class="mm-map-wrap"><div class="mm-map${full ? ' mm-map-full' : ''}" data-map-canvas role="group" aria-label="S&P 500 companies, sized by market capitalization"></div><div class="mm-tip" data-map-tip role="tooltip" hidden></div></div>` +
       `<div class="mm-legend" aria-label="Daily percentage change color legend">${[[-3, '−3%'], [-1, '−1%'], [0, '0%'], [1, '+1%'], [3, '+3%'], [null, 'No data']].map(([n, label]) => `<span><i data-tone="${tone(n)}"></i>${label}</span>`).join('')}</div>` +
       `<p class="mm-meta" data-map-count>${rows.length} constituents. Tile area is market capitalization; color is daily change. Select a tile to open its quote.</p><p class="mm-meta">${esc(note(v))}</p>`;
-    return h.panel('S&P 500 heat map', 'Daily performance', body, { status: v?.status === 'stale' ? 'warn' : 'none', cls: 'mm-heatmap', head: full ? '' : '<a class="btn sm" href="#/markets/heatmap">Expand map</a>', foot: '<a href="https://finviz.com/map.ashx?t=sec" target="_blank" rel="noopener noreferrer">Finviz</a>. Quotes may be delayed. Sector and industry groups; sizes use company market cap, not index weights.' });
+    return h.panel('S&P 500 heat map', 'Daily performance', body, { status: v?.status === 'stale' ? 'warn' : 'none', cls: 'mm-heatmap', head: full ? '' : '<a class="btn sm" href="#/briefing/heatmap">Expand map</a>', foot: '<a href="https://finviz.com/map.ashx?t=sec" target="_blank" rel="noopener noreferrer">Finviz</a>. Quotes may be delayed. Sector and industry groups; sizes use company market cap, not index weights.' });
   }
 
   // Squarified treemap: each row is packed along the short edge, minimizing the worst tile aspect ratio.
@@ -141,5 +141,5 @@
     const polls = H.live ? [['sentiment', 900000], ['heatmap', 300000]].map(([key, ms]) => setInterval(() => { if (!document.hidden && root.isConnected) load([key]); }, ms)) : [];
     return () => { disposed = true; polls.forEach(clearInterval); cancelAnimationFrame(frame); observer.disconnect(); root.removeEventListener('change', change); root.removeEventListener('click', pick); events.forEach(([n, f]) => root.removeEventListener(n, f)); };
   };
-  H.addViews('markets', { heatmap: { live: true, render: () => h.pageHead('S&P 500 heat map', 'The whole index at a glance. Daily moves grouped by sector and industry.') + mk.mood(true), mount: el => mk.loadMood(el, true) } });
+  H.addViews('briefing', { heatmap: { live: true, render: () => h.pageHead('S&P 500 heat map', 'The whole index at a glance. Daily moves grouped by sector and industry.') + mk.mood(true), mount: el => mk.loadMood(el, true) } });
 })();

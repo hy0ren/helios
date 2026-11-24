@@ -47,8 +47,13 @@ Private fixture notes.
 const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const origin = 'helios://app', socket = join(work, 'b.sock'); // short path: macOS caps socket paths at 104 bytes
 let brain, app, replacement;
-let foreignHits = 0;
-const foreignServer = createHttpServer((_req, res) => { foreignHits++; res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>Foreign fixture</title>'); });
+let foreignHits = 0, unavailableHits = 0;
+const foreignServer = createHttpServer((req, res) => {
+  if (req.url==='/unavailable') { unavailableHits++; res.destroy(); return; }
+  foreignHits++;
+  res.setHeader('content-type', 'text/html');
+  res.end('<!doctype html><title>Foreign fixture</title>');
+});
 foreignServer.on('upgrade',(_req,socket)=>{foreignHits++; socket.destroy();});
 await new Promise(ok => foreignServer.listen(0, '127.0.0.1', ok));
 const foreignURL = `http://127.0.0.1:${foreignServer.address().port}/`;
@@ -56,9 +61,13 @@ const previewRequests = [];
 const previewSockets = new Set();
 const previewServer = createHttpServer((req, res) => {
   previewRequests.push(req.url);
+  if (req.url.startsWith('/network-ok?')) { res.writeHead(200).end('ok'); return; }
+  if (req.url==='/network-redirect') { res.writeHead(302,{Location:'/network-ok?fixture-query=private'}).end(); return; }
+  if (req.url==='/network-unavailable') { res.writeHead(503).end('unavailable'); return; }
+  if (req.url==='/network-aborted') { res.destroy(); return; }
   if (req.url === '/redirect') { res.writeHead(302,{Location:foreignURL+'blocked-preview'}).end(); return; }
   if (req.url === '/asset.js') { res.writeHead(200,{'Content-Type':'text/javascript'}).end('window.fixtureLoaded = true'); return; }
-  res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><title>Project preview fixture</title><script src="/asset.js"></script><button id="preview-control" onclick="window.clicked = true">Fixture button</button>');
+  res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><title>Project preview fixture</title><script src="/asset.js"></script><button id="preview-control" onclick="window.clicked = true">Fixture button</button><a id="preview-link" href="/details">Details</a><p>find-me</p><p>find-me</p>');
 });
 previewServer.on('upgrade',(req,socket)=>{
   previewSockets.add(socket);
@@ -115,7 +124,7 @@ try {
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('go-trash').click());
   await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'trash');
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('settings').click());
-  await page.waitForFunction(() => Helios.current.page === 'settings');
+  await page.waitForFunction(() => Helios.current.section === 'settings' && Helios.current.page === 'general');
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('new-project').click());
   await page.locator('dialog[open]').waitFor();
   await page.locator('dialog[open] [data-cancel]').click();
@@ -141,13 +150,124 @@ try {
   await previewToggle.click();
   const previewPanel = page.getByRole('region',{name:'Project preview',exact:true});
   const address = previewPanel.getByRole('textbox',{name:'Preview address'});
-  await address.fill(previewURL);
+  await address.fill(previewURL+'details?preview-fixture=private#section');
   await address.press('Enter');
   const previewEval = (code) => app.evaluate(async ({webContents},{url,code}) => {
     const preview = webContents.getAllWebContents().find(wc=>wc.getURL()===url);
     return preview ? preview.executeJavaScript(code) : undefined;
   },{url:previewURL,code});
   await previewPanel.getByText('Preview ready',{exact:true}).waitFor();
+  const savedPreviewServers = () => page.evaluate(() => JSON.parse(localStorage.getItem('helios.project-preview.servers')));
+  await page.waitForFunction(() => localStorage.getItem('helios.project-preview.servers'));
+  assert.deepEqual(await savedPreviewServers(),[[projectDir,previewURL]],'only the server address is remembered');
+  await previewPanel.getByRole('button',{name:'Close preview'}).click();
+  await previewToggle.click();
+  await address.press('Enter');
+  await previewPanel.getByText('Preview ready',{exact:true}).waitFor();
+  const back = previewPanel.getByRole('button',{name:'Preview back'}), forward = previewPanel.getByRole('button',{name:'Preview forward'});
+  assert.equal(await back.isDisabled(),true);
+  await previewEval("document.getElementById('preview-link').click()");
+  const addressIs = value => page.waitForFunction(value=>document.querySelector('[aria-label="Preview address"]')?.value===value,value);
+  await addressIs(previewURL+'details');
+  await back.click();
+  await addressIs(previewURL);
+  await forward.click();
+  await addressIs(previewURL+'details');
+  await back.click();
+  await addressIs(previewURL);
+  await previewEval("history.pushState({}, '', '#section')");
+  await addressIs(previewURL+'#section');
+  await back.click();
+  await addressIs(previewURL);
+  const viewport = previewPanel.getByRole('combobox',{name:'Preview viewport'});
+  const fitWidth = await previewEval('innerWidth');
+  async function expectViewport(width,height,compact) {
+    for (let attempt=0;attempt<40;attempt++) {
+      const read = await previewEval("[innerWidth,innerHeight,matchMedia('(max-width: 600px)').matches]");
+      if (read?.[0]===width && (height===null || read[1]===height) && read[2]===compact) return;
+      await new Promise(resolve=>setTimeout(resolve,40));
+    }
+    assert.fail(`Expected ${width} × ${height ?? 'fit'} preview viewport`);
+  }
+  await viewport.selectOption('phone');
+  await expectViewport(390,844,true);
+  await viewport.selectOption('tablet');
+  await expectViewport(768,1024,false);
+  await viewport.selectOption('desktop');
+  await expectViewport(1280,800,false);
+  await viewport.selectOption('phone');
+  await expectViewport(390,844,true);
+  const copyShot = previewPanel.getByRole('button',{name:'Copy screenshot'});
+  await copyShot.click();
+  await page.getByText('Preview screenshot copied',{exact:true}).waitFor();
+  const shot = await app.evaluate(()=>globalThis.__heliosPreviewCapture);
+  assert.ok(shot.width>120 && shot.height>80 && shot.png==='89504e470d0a1a0a','captures the visible preview as a PNG');
+  assert.ok(Math.abs(shot.width/shot.height-390/844)<0.03,'the screenshot keeps the selected aspect ratio');
+  await viewport.selectOption('fit');
+  await expectViewport(fitWidth,null,fitWidth<=600);
+  assert.equal((await page.evaluate(()=>window.heliosDesktop.previewScreenshot('invalid-handle'))).ok,false);
+  await previewPanel.getByRole('button',{name:'Find in preview',exact:true}).click();
+  const search=previewPanel.getByRole('searchbox',{name:'Find in preview'});
+  await search.fill('find-me');
+  await previewPanel.getByText('1 of 2',{exact:true}).waitFor();
+  await search.press('Enter');
+  await previewPanel.getByText('2 of 2',{exact:true}).waitFor();
+  await search.press('Enter');
+  await previewPanel.getByText('1 of 2',{exact:true}).waitFor();
+  await search.press('Shift+Enter');
+  await previewPanel.getByText('2 of 2',{exact:true}).waitFor();
+  await search.fill('no such phrase');
+  await previewPanel.getByText('No matches',{exact:true}).waitFor();
+  await search.press('Escape');
+  await search.waitFor({state:'hidden'});
+  await app.evaluate(({webContents},{url,modifier})=>{
+    const wc=webContents.getAllWebContents().find(item=>item.getURL()===url);
+    wc.focus();
+    wc.sendInputEvent({type:'keyDown',keyCode:'F',modifiers:[modifier]});
+    wc.sendInputEvent({type:'keyUp',keyCode:'F',modifiers:[modifier]});
+  },{url:previewURL,modifier:process.platform==='darwin'?'meta':'control'});
+  await search.waitFor();
+  await search.fill('find-me');
+  await previewPanel.getByText('1 of 2',{exact:true}).waitFor();
+  await previewEval("history.pushState({}, '', '#find-navigation')");
+  await addressIs(previewURL+'#find-navigation');
+  await search.waitFor({state:'hidden'});
+  await back.click();
+  await addressIs(previewURL);
+  assert.equal((await page.evaluate(()=>window.heliosDesktop.previewFind('invalid-handle','find-me',0))).ok,false);
+  const consoleButton = previewPanel.getByRole('button',{name:'Diagnostics',exact:true});
+  await consoleButton.click();
+  const previewConsole = previewPanel.getByRole('region',{name:'Preview console'});
+  await previewEval("console.info('Preview info fixture'); console.error('<b>Preview error fixture</b>')");
+  await previewConsole.getByText('<b>Preview error fixture</b>',{exact:true}).waitFor();
+  assert.equal(await previewConsole.locator('[data-console-output] b').count(),0);
+  await previewConsole.getByRole('combobox',{name:'Console levels'}).selectOption('problems');
+  assert.equal(await previewConsole.getByText('Preview info fixture',{exact:true}).count(),0);
+  await previewConsole.getByRole('button',{name:'Clear console'}).click();
+  await previewConsole.getByText('No console messages',{exact:true}).waitFor();
+  await previewEval("for(let i=0;i<166;i++) console.warn('preview-overflow-'+i)");
+  await previewConsole.getByText('preview-overflow-165',{exact:true}).waitFor();
+  assert.equal(await previewConsole.getByText('preview-overflow-0',{exact:true}).count(),0);
+  await previewConsole.getByText(/earlier messages discarded/).waitFor();
+  await previewConsole.getByRole('button',{name:'Network',exact:true}).click();
+  const network=previewPanel.getByRole('region',{name:'Preview network'});
+  await previewEval(`Promise.allSettled([fetch('/network-redirect'),fetch('/network-unavailable'),fetch('/network-aborted'),
+    fetch(${JSON.stringify(foreignURL+'outside-preview-network')},{mode:'no-cors'})])`);
+  const succeeded=network.locator('.ws-preview-console-line').filter({hasText:'/network-ok'});
+  await succeeded.getByText('200',{exact:true}).waitFor();
+  assert.match(await succeeded.innerText(),/GET.*\/network-ok.*\d+ ms/s);
+  assert.doesNotMatch(await network.innerText(),/fixture-query|private|outside-preview-network/);
+  await network.locator('.ws-preview-console-line').filter({hasText:'/network-redirect'}).getByText('302',{exact:true}).waitFor();
+  await network.locator('.ws-preview-console-line').filter({hasText:'/network-unavailable'}).getByText('503',{exact:true}).waitFor();
+  await network.locator('.ws-preview-console-line').filter({hasText:'/network-aborted'}).getByText('Failed',{exact:true}).waitFor();
+  await network.getByRole('combobox',{name:'Network filter'}).selectOption('problems');
+  assert.equal(await succeeded.count(),0);
+  await network.getByRole('button',{name:'Clear network'}).click();
+  await network.getByText('No network requests',{exact:true}).waitFor();
+  await network.getByRole('button',{name:'Console',exact:true}).click();
+  await previewConsole.getByText('preview-overflow-165',{exact:true}).waitFor();
+  await consoleButton.click();
+  await previewConsole.waitFor({state:'hidden'});
   assert(previewRequests.includes('/asset.js'),'same-origin script loads');
   assert.deepEqual(await previewEval("[window.fixtureLoaded,typeof window.heliosDesktop,typeof require]"),[true,'undefined','undefined']);
   assert.equal(await previewEval("navigator.permissions.query({name:'geolocation'}).then(status=>status.state)"),'denied');
@@ -203,9 +323,19 @@ try {
   });
   assert(previewRequests.includes('/redirect'));
   assert.equal(foreignHits,foreignBefore,'preview cannot redirect to another origin');
+  await address.fill(foreignURL+'unavailable');
+  await address.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.ws-project-preview button[type=submit]')?.disabled===false);
+  await previewPanel.getByText('Could not load the project preview',{exact:true}).waitFor();
+  assert(unavailableHits>0,'the second server was contacted');
+  assert.deepEqual(await savedPreviewServers(),[[projectDir,previewURL]],'a failed server does not replace the saved address');
   await previewPanel.getByRole('button',{name:'Close preview'}).click();
   assert.equal(await previewPanel.count(),0);
   assert.equal(await previewEval('true'),undefined,'closing disposes the preview renderer');
+  await previewToggle.click();
+  await addressIs(previewURL);
+  assert.equal(await previewEval('true'),undefined,'a remembered address never opens a preview by itself');
+  await previewPanel.getByRole('button',{name:'Close preview'}).click();
   const projectMenu = page.locator('.ws-win.focus [data-ws="menu"]');
   for (const [target, name] of [['terminal','Open in Terminal'],['finder','Open in Finder']]) {
     await projectMenu.click();
@@ -833,6 +963,16 @@ print('mouse-fixture:' + data.hex())
   const reopened = await app.firstWindow();
   await reopened.waitForURL(u => at(u) === origin, {waitUntil:'domcontentloaded'});
   await reopened.waitForFunction(() => window.Helios?.current?.section && !Helios.booting);
+  await reopened.evaluate(() => Helios.navigate('chats','start'));
+  await reopened.locator('.ws-root').waitFor();
+  for (const [id,dir,expected] of [[linkedId,linkedDir,''],[projectId,projectDir,previewURL]]) {
+    await reopened.evaluate(id => Helios.workspace.open({kind:'project',id},'focus'),id);
+    const focused = reopened.locator('.ws-win.focus');
+    await focused.locator('.ws-folder', {hasText:dir.split('/').at(-1)}).waitFor();
+    await focused.getByRole('button',{name:'Preview',exact:true}).click();
+    assert.equal(await focused.getByRole('textbox',{name:'Preview address'}).inputValue(),expected);
+    await focused.getByRole('button',{name:'Close preview'}).click();
+  }
   await openTerminalFor(reopened,projectId);
   await waitTerminal("document.getElementById('output').textContent.includes('restored-output') && document.querySelectorAll('[role=tab]').length===2");
   await waitTerminal("document.getElementById('status').textContent==='Shell running'");

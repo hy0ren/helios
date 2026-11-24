@@ -397,3 +397,21 @@ test('a Free window clamps effort to the free levels', async t => {
   await f.harness.send(id, 'hi'); await settle(f.harness, id);
   assert.equal(seen[0].reasoning_effort, 'high');
 });
+
+test('screenshots stay with each cloud call and never fall back after sensitivity rises', async () => {
+  const seen: string[] = []; let level = 'cloud'; let calls = 0;
+  const model = async function* (opts: any) {
+    seen.push(opts.image); calls++;
+    yield { kind:'text' as const, text: calls === 1 ? '{"tools":[{"name":"read_file","input":{}}]}' : '{"final":"done"}' };
+    yield { kind:'done' as const };
+  };
+  const make = (backend: string) => createBackendFactory({ models:{ url: () => 'http://127.0.0.1' }, caps:{ capped:() => false, hit() {} }, tools:[fakeTool('read_file','read')], internet:async () => true, claude:model, codex:model })({ id:'test', cwd:'/tmp', dirs:[], backend, mode:'default', sensitivity:'cloud' } as any);
+  const ctx: any = { image:'fixture', history:[], signal:new AbortController().signal, getSensitivity:() => level, runTool:async () => ({ ok:true, output:'ok' }), emit:async () => {} };
+  await Array.fromAsync(make('Claude').turn([], 'look', ctx));
+  assert.deepEqual(seen, ['fixture', 'fixture']);
+  calls = 0; seen.length = 0; ctx.runTool = async () => { level = 'local'; return { ok:true, output:'private' }; };
+  await assert.rejects(Array.fromAsync(make('Codex').turn([], 'look', ctx)), /sensitivity increased/);
+  assert.deepEqual(seen, ['fixture']);
+  level = 'cloud'; await assert.rejects(Array.fromAsync(make('Auto').turn([], 'look', ctx)), /explicitly selecting/);
+  level = 'local'; await assert.rejects(Array.fromAsync(make('Claude').turn([], 'look', ctx)), /cloud sensitivity/);
+});

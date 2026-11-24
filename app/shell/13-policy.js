@@ -68,7 +68,7 @@
       return '<label class="field"><span>'+esc(label)+'</span><select class="input" name="'+a+'"'+(fixed?' disabled':'')+'>'+['allow','ask','deny'].filter(v=>!(a==='install'&&v==='allow')&&(!fixed||v==='deny')).map(v=>'<option value="'+v+'"'+(decision(id,a)===v?' selected':'')+'>'+({allow:'Autonomous',ask:'Ask me',deny:'Never'})[v]+'</option>').join('')+'</select></label>';
     }).join(''),submit:'Save permissions',onSubmit(form){set(id,Object.fromEntries(Object.keys(actions).map(a=>[a,form.elements.namedItem(a).value])));H.rerender();return true;}});
   }
-  const settings = () => H.navigate('command', 'settings');
+  const settings = (page) => H.navigate('settings', typeof page === 'string' ? page : 'general');
   // Add phone: a native dialog (desktop, in Electron's main process) or a passkey step-up mints a one-time link, valid 10 minutes.
   document.addEventListener('click',async e=>{
     const b=e.target.closest('[data-pair]');if(!b)return;

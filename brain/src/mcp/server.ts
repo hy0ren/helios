@@ -37,6 +37,9 @@ export function createHeliosMcp(env: { HELIOS_JOB_TOKEN?: string; HELIOS_URL?: s
   tool('send_email', 'Ask to send a drafted email. Always needs Daniel.', { draftId: z.string() });
   tool('notify', 'Tell Daniel something in Notifications.', { title: z.string(), detail: z.string().optional() });
   tool('ask_daniel', 'Ask Daniel a question and wait for his answer.', { question: z.string() });
+  tool('comms_post', 'Post a message in Helios Comms (a channel id like general, or dm-<agent>). Mention @name to bring another agent in. thread is the id of the message to reply under.', { channel: z.string(), text: z.string(), thread: z.string().optional() });
+  tool('comms_read', 'Read the last messages of a Helios Comms channel.', { channel: z.string() });
+  tool('comms_spawn', 'In a Comms conversation: start a subagent for one piece of the work, with a role and a task. Waits for it and returns its answer; up to four per job.', { role: z.string(), task: z.string() });
   tool('delegate', 'In a team run: hand a part of the work to a team member by its role. Waits for the member and returns its answer.', { role: z.string(), prompt: z.string() });
   return server;
 }

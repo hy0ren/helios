@@ -60,7 +60,7 @@
 
   const boards = {};   /* last good figures per page: coming back shows them while the fresh ones load */
   const getBoard = id => H.live ? H.call('GET', '/api/markets/board?section=' + id) : Promise.resolve(sampleBoard(id));
-  H.addViews('markets', Object.fromEntries(Object.keys(TITLES).map(id => [id, {
+  H.addViews('briefing', Object.fromEntries(Object.keys(TITLES).map(id => [id, {
     live: true,
     render: () => mk.searchBox() + `<div data-mb-root>${page(id, boards[id])}</div>`,
     mount(el) {
@@ -88,7 +88,7 @@
   const bar = s => `<i class="mb-bar" aria-hidden="true"><b style="flex-grow:${s.up}"></b><b class="flat" style="flex-grow:${s.flat}"></b><b class="down" style="flex-grow:${s.down}"></b></i>`;
   function cell(s) {
     const any = s.best || s.worst || s.up + s.down + s.flat > 0, about = any ? [breadth(s) + '.', s.best && `Best ${s.best.name} ${signed(s.best.pct)}.`, s.worst && `Worst ${s.worst.name} ${signed(s.worst.pct)}.`].filter(Boolean).join(' ') : 'No data right now.';
-    return `<a class="mb-pulse" href="#/markets/${esc(s.id)}"${ai(`${s.title}\n${about}`, 'metric')}><span class="mb-title">${esc(s.title)}</span>${any ? `<span class="mb-breadth num">${breadth(s)}</span>${bar(s)}${mover('Best', s.best)}${mover('Worst', s.worst)}` : '<span class="mb-none">No data right now</span>'}</a>`;
+    return `<a class="mb-pulse" href="#/briefing/${esc(s.id)}"${ai(`${s.title}\n${about}`, 'metric')}><span class="mb-title">${esc(s.title)}</span>${any ? `<span class="mb-breadth num">${breadth(s)}</span>${bar(s)}${mover('Best', s.best)}${mover('Worst', s.worst)}` : '<span class="mb-none">No data right now</span>'}</a>`;
   }
   function pulsePanel() {
     if (over.pulse) return h.panel('Pulse', 'Updated ' + clock(over.pulse.asOf), `<div class="mb-pulses">${over.pulse.sections.map(cell).join('')}</div>`, { cls: 'mb-pulse-panel' });
