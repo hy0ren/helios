@@ -13,8 +13,7 @@ H.sections = [
       { id: 'inbox', label: 'Notifications', icon: 'bell' },
       { id: 'log', label: 'Activity log', icon: 'history' },
       { id: 'trash', label: 'Trash', icon: 'trash' },
-      { id: 'usage', label: 'Usage', icon: 'chart' },
-      { id: 'settings', label: 'Settings', icon: 'settings' }
+      { id: 'usage', label: 'Usage', icon: 'chart' }
     ] },
     /* cls: chat transcripts reuse Command center's styles */
     { id: 'chats', label: 'Chats', icon: 'message', def: 'chat-print', cls: 'sec-command', tree: [
@@ -24,12 +23,25 @@ H.sections = [
         { id: 'chat-tri', label: 'Triathlon base plan', icon: 'message', kind: 'note' }
       ] }
     ] },
+    /* Comms: Daniel and his agents in channels and DMs. sections/comms.js fills the tree from /api/comms. */
+    { id: 'comms', label: 'Comms', icon: 'comms', def: 'general', tree: [] },
     { id: 'briefing', label: 'Briefings', icon: 'briefing', def: 'today', tree: [
       { id: 'today', label: 'Today', icon: 'sun' },
       { id: 'week', label: 'This week', icon: 'calendar' },
       { id: 'year', label: '2026 so far', icon: 'chart' },
-      { id: 'markets', label: 'Markets', icon: 'activity' },
       { id: 'weather', label: 'Weather', icon: 'sun' },
+      /* Markets lives in Briefings (Nov 22); its views register here from sections/markets*.js */
+      { group: true, label: 'Markets', key: 'markets', items: [
+        { id: 'markets', label: 'Overview', icon: 'activity' },
+        { id: 'heatmap', label: 'Heat map', icon: 'grid' },
+        { id: 'real-estate', label: 'Real estate', icon: 'building' },
+        { id: 'domestic', label: 'Domestic', icon: 'flag' },
+        { id: 'international', label: 'International', icon: 'globe' },
+        { id: 'oil', label: 'Oil and energy', icon: 'bolt' },
+        { id: 'materials', label: 'Materials', icon: 'tools' },
+        { id: 'metals', label: 'Precious metals', icon: 'database' },
+        { id: 'crypto', label: 'Crypto', icon: 'cpu' }
+      ] },
       { group: true, label: 'Past briefings', items: [
         { id: 'day-1019', label: 'Mon, Oct 19', icon: 'note', kind: 'note' },
         { id: 'day-1018', label: 'Sun, Oct 18', icon: 'note', kind: 'note' },
@@ -103,10 +115,20 @@ H.sections = [
         { id: 'tool-antigravity', label: 'Antigravity', icon: 'terminal' },
         { id: 'tool-opencode', label: 'OpenCode', icon: 'terminal' }
       ] }
+    ] },
+    /* Settings is its own page, like other tools' settings: out of the switcher, opened from the avatar menu or ⌘, */
+    { id: 'settings', label: 'Settings', icon: 'settings', def: 'general', hidden: true, tree: [
+      { id: 'general', label: 'General', icon: 'settings' },
+      { id: 'appearance', label: 'Appearance', icon: 'moon' },
+      { id: 'models', label: 'Models', icon: 'cpu' },
+      { id: 'voice', label: 'Voice', icon: 'mic' },
+      { id: 'privacy', label: 'Privacy', icon: 'eye' },
+      { id: 'studio', label: 'Studio', icon: 'studio' }
     ] }
   ];
   /* old hashes that moved: '<section>/<page>' -> [section, page] */
-  const MOVED = { 'command/tools': ['plugins', 'overview'], 'command/chat-print': ['chats', 'chat-print'], 'command/chat-intern': ['chats', 'chat-intern'], 'command/chat-tri': ['chats', 'chat-tri'], 'briefing/markets': ['markets', 'overview'] };
+  const MOVED = { 'command/tools': ['plugins', 'overview'], 'command/chat-print': ['chats', 'chat-print'], 'command/chat-intern': ['chats', 'chat-intern'], 'command/chat-tri': ['chats', 'chat-tri'], 'command/settings': ['settings', 'general'], 'markets/overview': ['briefing', 'markets'] };
+  ['heatmap', 'real-estate', 'domestic', 'international', 'oil', 'materials', 'metals', 'crypto', 'quote'].forEach(p => { MOVED['markets/' + p] = ['briefing', p]; });
   const section = (id) => H.sections.find(s => s.id === id);
   /* walk every page node of a section: fn(node, parent) */
   function eachPage(sec, fn) {
@@ -169,6 +191,10 @@ H.sections = [
     else location.hash = target;
   };
   H.rerender = () => render(false);
+  /* sections' own tree add rows: {add: '<key>'} calls H.addRows[key] (Comms' New channel) */
+  H.addRows = {};
+  /* Settings closes back to the page Daniel opened it from */
+  H.closeSettings = () => { const f = H.settingsFrom || { section: 'command', page: 'overview' }; H.navigate(f.section, f.page); };
 
   function route() {
     let { sid, pid, query, qs } = parseHash();
@@ -185,6 +211,7 @@ H.sections = [
     H.current = { section: sec.id, page };
     lastPage[sec.id] = page;
     if (query.noagent) closePanel(true);
+    if (sec.id !== 'settings') H.settingsFrom = { section: sec.id, page };
     if (changed) H.emit('navigate', { section: sec.id, page });
     if (secChanged) buildTree(true);
     render(true, switching);
@@ -197,6 +224,4 @@ H.sections = [
     const sub = page.includes(':') ? page.slice(page.indexOf(':') + 1) : page;
     return sub.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
   }
-
-  
 ```

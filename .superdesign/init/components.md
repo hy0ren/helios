@@ -21,6 +21,22 @@ H.h = {
       const head = (title || meta || o.head) ? `<header class="mfd-head">${title ? `<h3>${title}</h3>` : '<span></span>'}${meta ? `<span class="ro${tone}">${meta}</span>` : ''}${o.head ? `<div class="mfd-actions">${o.head}</div>` : ''}</header>` : '';
       return `<section class="${cls}" data-s="${esc(st)}"${o.id ? ` id="${esc(o.id)}"` : ''}${ai(o.ai, o.kind, o.actions)}${o.ai ? ' tabindex="0"' : ''}>${head}${bodyHtml || ''}${o.foot ? `<div class="mfd-foot">${o.foot}</div>` : ''}</section>`;
     },
+    /* Utility pages: a titled group of rows (DESIGN.md 3). opts: sub (one line under the title), actions (HTML at the right), id */
+    group(title, rowsHtml, opts) {
+      const o = opts || {};
+      const head = title || o.sub || o.actions ? `<header class="lgroup-head"><div>${title ? `<h2>${title}</h2>` : ''}${o.sub ? `<p>${o.sub}</p>` : ''}</div>${o.actions ? `<div class="actions">${o.actions}</div>` : ''}</header>` : '';
+      return `<section class="lgroup"${o.id ? ` id="${esc(o.id)}"` : ''}>${head}<div class="lgroup-body">${rowsHtml || ''}</div></section>`;
+    },
+    /* One row in a group: title, a short description, and a trailing control or value.
+       opts: href (makes it a link with a chevron), button (makes the whole row a button with a chevron; put data-* hooks in attrs),
+       lead (HTML before the text), cls, attrs (raw attribute string, e.g. data-ai) */
+    lrow(title, desc, trailHtml, opts) {
+      const o = opts || {}, tag = o.href ? 'a' : o.button ? 'button' : 'div', go = o.href || o.button;
+      return `<${tag} class="lrow${o.cls ? ' ' + o.cls : ''}"${o.href ? ` href="${esc(o.href)}"` : ''}${o.button ? ' type="button"' : ''}${o.attrs ? ' ' + o.attrs : ''}>` +
+        (o.lead ? `<span class="lrow-lead">${o.lead}</span>` : '') +
+        `<span class="lrow-main"><span class="lrow-title">${title}</span>${desc ? `<span class="lrow-desc">${desc}</span>` : ''}</span>` +
+        (trailHtml || go ? `<span class="lrow-trail">${trailHtml || ''}${go ? icon('chevron-right', 's16 chev') : ''}</span>` : '') + `</${tag}>`;
+    },
     /* status word with a dot. tone: (none)=nominal, run, need, done, block, warn, sched, tag */
     pill(text, tone) {
       return `<span class="pill${tone && /^(run|need|done|block|warn|sched|tag)$/.test(tone) ? ' ' + tone : ''}">${esc(text)}</span>`;
@@ -100,8 +116,9 @@ H.h = {
     /* $1,284.17 with the cents in --ink-2. opts: cents (default true), sign (prefix + for positives) */
     money(n, opts) {
       const o = opts || {};
-      const neg = n < 0, abs = Math.abs(Number(n) || 0);
+      const abs = Math.abs(Number(n) || 0);
       const s = abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const neg = n < 0 && s !== '0.00';
       const [whole, cents] = s.split('.');
       return `<span class="num">${neg ? '−' : (o.sign ? '+' : '')}$${whole}${o.cents === false ? '' : `<span class="cents">.${cents}</span>`}</span>`;
     },

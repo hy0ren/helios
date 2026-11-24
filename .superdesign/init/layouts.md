@@ -25,7 +25,7 @@
       </svg>
     </div>
     <div class="tb-right">
-      <button type="button" class="btn btn-icon" id="tb-search" aria-label="Search everything (Command or Control K)" data-tip="Search everything" aria-haspopup="dialog"><i data-icon="search"></i></button>
+      <button type="button" class="btn btn-icon" id="tb-search" aria-label="Search everything" data-tip="Search everything" aria-haspopup="dialog"><i data-icon="search"></i></button>
       <span class="tb-sample" data-tip="Every name and number here is sample data for the prototype">Sample data</span>
       <button type="button" class="tb-status tb-conn" id="tb-conn" aria-haspopup="dialog" aria-expanded="false" data-tip="Mac Studio reachable, cloud agents online, synced 2 min ago" data-ai="Connection status: Studio online&#10;Mac Studio reachable over Tailscale, cloud agents online, Helios General 235B and Helios Coder 80B loaded, synced 2 min ago" data-ai-kind="metric" tabindex="0"><span class="dot ok"></span><span class="tc-l">Studio online</span></button>
       <button type="button" class="btn btn-icon" id="tb-panel" aria-label="Hide Helios panel" aria-pressed="true" data-tip="Helios panel" data-keys="⌘ J"><i data-icon="panel-right"></i></button>
@@ -67,7 +67,6 @@
 <div id="layer"></div>
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <div id="helios-errors" hidden></div>
-
 ```
 
 ## app/shell/15-frame.css
@@ -84,7 +83,6 @@
 .tree.filtering .t-chat:has(>.miss){display:none}
 @media (hover:none),(max-width:819px){.t-chat-trash{opacity:1}}
 @media (max-width:639px){.t-chat>.t-row{padding-right:44px}.t-chat-trash{width:44px;height:44px}}
-
 ```
 
 ## app/shell/95-phone.css
@@ -171,5 +169,4 @@
 @media (max-width:639px){
   .hp-head .btn-icon{width:40px;height:40px}
 }
-
 ```

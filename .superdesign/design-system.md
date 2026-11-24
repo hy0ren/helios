@@ -61,6 +61,7 @@ Names, times and short phrases that must not split get `.nw` (`<span class="nw">
 |---|---|---|---|
 | Sharp | 0 to 2px | `--r-sharp` 2px, `--r-display` 2px | `.mfd` displays and instrument panels, tables, readouts, meters, `.prog` bars, `.strip` segments, gauges, chart wells, `.task-card`, `.pill.tag` |
 | Small | 4 to 6px | `--r-ctl` 5px | Buttons, inputs, chips, `.seg` (6px outer, 4px inner), tabs, menu items, row and tree hovers, rail buttons, tooltips, keycaps and checkboxes (3px) |
+| Group | 8px | `--r-group` 8px | The bordered list surface on utility pages (`h.group`) |
 | Medium | 10 to 12px | `--r-float` 10px | Floating layers: menus, submenus, mini chat, dialogs, toasts, the narrow tree popover, and the composer |
 | Round | full | `50%`, `--r-pill` | Only the orb, avatars, dots and the mic |
 

@@ -3,6 +3,7 @@
 Barlow UI, Barlow Semi Condensed numerals, graphite surface, arc blue charts, ember primary actions. Rounded controls and 1px dividers.
 
 ```css
+/* ================= Flight deck tokens (style/FLIGHTDECK.md) ================= */
 :root{
   color-scheme:dark;
   --void:#05080C; --bezel:#0A0E13; --display:#0E141B; --raised:#151D26; --hover:#1A232D;
@@ -11,7 +12,7 @@ Barlow UI, Barlow Semi Condensed numerals, graphite surface, arc blue charts, em
   --ember:#FF8A1F; --ember-hi:#FFB15C; --ember-ink:#1A0C00; --ember-wash:rgba(255,138,31,.12); --ember-line:rgba(255,138,31,.38);
   --arc:#3FA9FF; --arc-hi:#8CCBFF; --arc-ink:#04121F; --arc-wash:rgba(63,169,255,.12);
   --go:#3DDC97; --stop:#FF5C5C;
-  --r-sharp:2px; --r-ctl:5px; --r-display:2px; --r-float:10px; --r-pill:999px;  /* corners by role: DESIGN.md 1 */
+  --r-sharp:2px; --r-ctl:5px; --r-display:2px; --r-group:8px; --r-float:10px; --r-pill:999px;  /* corners by role: DESIGN.md 1 */
   --ui:'Barlow',system-ui,-apple-system,sans-serif; --num:'Barlow Semi Condensed','Barlow',system-ui,sans-serif;
   --t-xs:11px; --t-sm:12px; --t-md:13px; --t-lg:15px; --t-h1:22px; --t-xl:24px; --t-figure-lg:28px; --t-2xl:32px;
   --shadow-float:0 18px 48px rgba(0,0,0,.55);
@@ -241,10 +242,10 @@ html.electron .lights{visibility:hidden}  /* native traffic lights sit here */
 .hp-qc{flex:none;height:24px;padding:0 8px;border:1px solid var(--line-2);border-radius:var(--r-ctl);font:500 var(--t-xs)/1 var(--ui);color:var(--ink-2);white-space:nowrap}
 .hp-qc:hover{background:var(--hover);color:var(--ink)}
 .hp-quick+.composer{margin-top:6px}
-.comp-chip.eff,.comp-chip .cc-e{color:var(--ink-3)}
+.comp-chip .cc-e{color:var(--ink-3)}
+.comp-chip .cc-e:empty{display:none}
 .comp-chip.model-chip{gap:6px}
 .composer.compact .model-chip{flex:none;height:26px;align-self:center}
-.comp-chip.eff:hover{color:var(--ink)}
 .hp-hint{flex:none;font-size:var(--t-xs);color:var(--ink-2);padding:0 12px 10px}
 .hp-hint .kbd{min-width:18px;padding:0 5px}
 
@@ -503,6 +504,28 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
 .strip i.x{background:var(--stop);border-color:var(--stop)}
 
 /* page head */
+/* Utility pages (settings, usage, logs, connectors, plugins, system): one calm column of grouped lists, like Claude Code's own settings. DESIGN.md 3 */
+.u-col{max-width:780px}
+.lgroup{margin-top:26px}
+.lgroup:first-child{margin-top:6px}
+.lgroup-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:0 2px 8px}
+.lgroup-head h2{font:600 var(--t-md)/1.3 var(--ui);color:var(--ink)}
+.lgroup-head p{color:var(--ink-2);font-size:var(--t-sm);line-height:1.45;margin-top:2px;max-width:64ch}
+.lgroup-head .actions{display:flex;gap:6px;flex:none}
+.lgroup-body{border:1px solid var(--line);border-radius:var(--r-group);background:var(--bezel);overflow:clip}
+.lgroup-body>.empty{padding:18px 14px}
+.lrow{display:flex;align-items:center;gap:16px;min-height:48px;padding:10px 14px;color:inherit;text-decoration:none;width:100%;text-align:left;font:inherit;background:none;border:0}
+.lrow+.lrow{border-top:1px solid var(--line)}
+.lrow-lead{flex:none;display:grid;place-items:center;color:var(--ink-2)}
+.lrow-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.lrow-title{color:var(--ink);font-weight:500;line-height:1.35}
+.lrow-desc{color:var(--ink-2);font-size:var(--t-sm);line-height:1.45}
+.lrow-trail{flex:none;display:flex;align-items:center;gap:8px;color:var(--ink-2);font-size:var(--t-sm)}
+.lrow-trail .input{min-width:180px}
+a.lrow,button.lrow,.lrow.click{cursor:pointer;transition:background var(--motion-fast) var(--ease-out)}
+a.lrow:hover,button.lrow:hover,.lrow.click:hover{background:var(--hover)}
+.lrow .chev{color:var(--ink-3)}
+@container main (max-width:560px){.lrow{flex-wrap:wrap}.lrow-trail{width:100%;justify-content:flex-start}}
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:14px}
 .page-head-text{min-width:0}
 .page-head h1{font:600 var(--t-h1)/1.15 var(--ui);letter-spacing:-.005em;color:var(--ink)}
@@ -545,7 +568,6 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
 /* menus (assist, model picker, recent chats) */
 .menu{position:fixed;z-index:60;width:260px;padding:4px;border-radius:var(--r-float)}
 .menu.float{max-height:min(440px,calc(100vh - 16px));overflow-y:auto}
-.menu.closing{opacity:0;pointer-events:none;transition:opacity 80ms linear}
 .cm-ask{display:flex;align-items:center;gap:8px;height:30px;padding:0 4px 0 8px;border:1px solid var(--line-2);border-radius:var(--r-ctl);background:var(--display);margin-bottom:4px}
 .cm-ask:focus-within{border-color:var(--ember)}
 .cm-ask>.ic{color:var(--ember)}
@@ -570,6 +592,12 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
 .menu-item[aria-checked="true"] .mi-key{display:none}
 .menu-item:has(.mi-note)[aria-checked="true"]::after{margin-left:0}
 .menu-item[aria-checked="true"]::after{content:"";width:6px;height:6px;margin-left:auto;border-radius:50%;background:var(--ember);flex:none}
+/* a switch row (menuitemcheckbox): a small rounded track, arc when on */
+.menu-item[role="menuitemcheckbox"]::after{content:none}
+.menu-item .mi-switch{position:relative;flex:none;margin-left:auto;width:26px;height:14px;border-radius:7px;background:var(--line-2);transition:background 120ms linear}
+.menu-item .mi-switch::before{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--ink-2);transition:transform 120ms var(--ease-out,ease-out)}
+.menu-item[aria-checked="true"] .mi-switch{background:var(--arc)}
+.menu-item[aria-checked="true"] .mi-switch::before{transform:translateX(12px);background:var(--arc-ink)}
 .submenu{position:absolute;z-index:2;width:208px;padding:4px;border-radius:var(--r-float);background:var(--raised);border:1px solid var(--line-2);box-shadow:var(--shadow-float)}
 
 /* lock-on reticle: 1px ember outline, four corner brackets, no glow */
@@ -622,7 +650,6 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
 .toast .toast-msg{padding:5px 6px 5px 0}
 .toast.solo{padding-right:12px}
 .toast .btn{height:24px}
-.toast.out{opacity:0;transition:opacity 120ms linear}
 
 /* tooltip */
 .tip{position:fixed;z-index:80;pointer-events:none;display:flex;align-items:center;gap:8px;max-width:280px;padding:4px 8px;border-radius:var(--r-ctl);
@@ -682,7 +709,6 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
 
 /* ---------- sections ---------- */
 /*@@SECTION_CSS@@*/
-
 ```
 
 ## app/shell/06-themes.css
@@ -750,5 +776,4 @@ textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line
   --orb-core-line:214,140,20; --orb-core-line-2:180,105,10;
   --orb-bar-arc:31,111,214; --orb-bar-ember:200,120,20; --orb-bar-ember-2:229,160,30;
 }
-
 ```
