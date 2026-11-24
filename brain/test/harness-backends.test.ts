@@ -227,6 +227,16 @@ test('project memory is not read through a working folder swapped for a link', a
   assert.ok(!(await ctx({ cwd, dirs: [] } as never, { updateSensitivity: async () => {} } as never, 'hi')).includes('OUTSIDE MEMORY'));
 });
 
+test('project file references with mention-like names stay literal', async () => {
+  const listed: string[] = [];
+  const context = createContext({vault:{list:async folder=>{listed.push(folder);return [];},
+    read:async ()=>{throw Error('Unexpected note');},sensitivityFor:async ()=>'cloud'}});
+  const result = await context({cwd:'/never-a-project'} as never,{} as never,
+    'Read `./one @note:private.md`, then `` ./two ` @project:private.md ``. Also @briefing');
+  assert.deepEqual(listed,['Briefings/Daily']);
+  assert.equal(result,'(@briefing was not found in the vault.)');
+});
+
 test('a refused tool call still shows in the transcript as a failed call', async () => {
   const emitted: any[] = [];
   const ctx = { session: { cwd: '/x', dirs: [], mode: 'default' }, emit: async (e: any) => { emitted.push(e); }, denied: () => {}, updateSensitivity: async () => {}, waitPermission: async () => 'deny' } as never;

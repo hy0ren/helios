@@ -3,9 +3,9 @@ import type { Harness } from './session.ts';
 import { githubPullTarget, pullRevision, validInboxInvolvement, validInboxOrder, type GithubInboxQuery } from './pull-review.ts';
 import { GONE } from './tools/task.ts';
 const json=(res:ServerResponse,status:number,value:unknown)=>res.writeHead(status,{'content-type':'application/json'}).end(JSON.stringify(value));
-async function body(req:IncomingMessage) {
+async function body(req:IncomingMessage,limit=1024*1024) {
   const chunks:Buffer[]=[];let size=0;
-  for await(const chunk of req.iterator({destroyOnReturn:false})){size+=chunk.length;if(size>1024*1024){req.resume();throw Error('Request too large');}chunks.push(chunk);}
+  for await(const chunk of req.iterator({destroyOnReturn:false})){size+=chunk.length;if(size>limit){req.resume();throw Error('Request too large');}chunks.push(chunk);}
   const value=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid request');return value;
 }
 export async function harnessHttp(harness:Harness|undefined,path:string,req:IncomingMessage,res:ServerResponse) {
@@ -79,12 +79,13 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       }
       if(action==='files'&&!pid){
         res.setHeader('cache-control','no-store');
-        const query=new URL(req.url!,'http://x').searchParams, kind=query.get('kind'), path=query.get('path')??'.', offset=query.get('offset');
-        if(kind!=='directory'&&kind!=='file'||[...query.keys()].some(key=>!['kind','path','offset'].includes(key)||query.getAll(key).length!==1)
+        const query=new URL(req.url!,'http://x').searchParams, kind=query.get('kind'), path=query.get('path')??'.', offset=query.get('offset'), q=query.get('q');
+        if(kind!=='directory'&&kind!=='file'&&kind!=='search'||[...query.keys()].some(key=>!['kind','path','offset','q'].includes(key)||query.getAll(key).length!==1)
+          ||kind==='search'&&(q===null||offset!==null)||kind!=='search'&&q!==null
           ||offset!==null&&!/^\d{1,4}$/.test(offset))throw Error('Invalid project file request');
         const controller=new AbortController(), abort=()=>controller.abort();
         res.once('close',abort);
-        try{const view=await harness.projectFiles(id,{kind,path,...(offset===null?{}:{offset:Number(offset)})},controller.signal);
+        try{const view=await harness.projectFiles(id,{kind,path,...(offset===null?{}:{offset:Number(offset)}),...(q===null?{}:{q})},controller.signal);
           if(!res.destroyed)return json(res,200,view);
           return;
         }catch(error){if(!res.destroyed)throw error;return;
@@ -189,7 +190,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       }
     }
     if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
-    const input=await body(req);
+    const input=await body(req,action==='messages' ? 1024*1024+768_000 : undefined);
     if(!id)return json(res,201,await harness.create(input));
     if(action==='title'&&!pid){
       if(Object.keys(input).length!==1||typeof input.title!=='string')throw Error('Invalid session title');

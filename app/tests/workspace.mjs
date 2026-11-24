@@ -285,6 +285,37 @@ try {
   assert.equal(await wins().count(), 1);
   assert.match(await win(A).locator('.ws-log').innerText(), /hello/);
 
+  // A second switch before hashchange wins over the first.
+  await page.evaluate(([a, b]) => { Helios.workspace.open({ kind: 'chat', id: b }, 'tab'); Helios.workspace.open({ kind: 'chat', id: a }, 'tab'); }, [A, B]);
+  await page.waitForFunction(id => Helios.current.page === id && location.hash.split('?')[0] === '#/chats/' + encodeURIComponent(id), A);
+  await win(A).waitFor();
+
+  // Tabs keep a parked conversation and its draft, restore selection, and support keyboard navigation.
+  await win(A).locator('textarea').fill('draft in Alpha');
+  await win(A).locator('[data-cx="local"]').click();
+  await row(B).click(); await win(B).waitFor();
+  assert.equal(await wins().count(), 1);
+  assert.equal(await page.locator('.ws-tab[role=tab]').count() >= 2, true);
+  await page.locator('.ws-tab-item', { hasText: titles[A] }).locator('.ws-tab').click();
+  assert.equal(await win(A).locator('textarea').inputValue(), 'draft in Alpha');
+  await page.locator('.ws-tab-item', { hasText: titles[B] }).locator('.ws-tab').click();
+  await page.waitForFunction(id => Helios.current.page === id, B);
+  await page.reload(); await signedIn(); await win(B).waitFor();
+  assert.equal(await page.locator('.ws-tab[aria-selected=true]').innerText(), titles[B]);
+  await page.locator('.ws-tab-item', { hasText: titles[A] }).locator('.ws-tab').click();
+  assert.equal(await win(A).locator('textarea').inputValue(), 'draft in Alpha', 'parked chat draft survives reload');
+  assert.equal(await win(A).locator('[data-cx="local"]').getAttribute('aria-pressed'), 'true');
+  await page.locator('.ws-tab[aria-selected=true]').press('ArrowRight');
+  assert.equal(await page.locator('.ws-tab[aria-selected=true]').innerText(), titles[B]);
+  await page.waitForFunction(() => document.activeElement?.matches('.ws-tab[aria-selected=true]'));
+  await page.locator('.ws-tab-new').click();
+  assert.equal(await page.locator('.ws-tab[aria-selected=true]').innerText(), 'New chat');
+  await page.locator('.ws-tab-item.active .ws-tab-close').click();
+  await page.locator('.ws-tab-item', { hasText: titles[B] }).locator('.ws-tab-close').click();
+  await page.locator('.ws-tab-item', { hasText: titles[A] }).locator('.ws-tab').click();
+  await win(A).locator('textarea').fill('');
+  await win(A).locator('[data-cx="local"]').click();
+
   // The Markdown renderer on its own: what each piece of syntax becomes, and hostile text staying text.
   const A_ = ' target="_blank" rel="noopener noreferrer"';
   const cases = [
@@ -502,6 +533,10 @@ try {
   await proj.waitFor();
   assert.match(await proj.locator('.ws-head').innerText(), /proj-folder/);
   await page.waitForFunction(id => Helios.current.page === id, P);
+  await proj.locator('textarea').fill('Unsent project draft\nsecond line');
+  await page.reload(); await signedIn(); await proj.waitFor();
+  assert.equal(await proj.locator('textarea').inputValue(), 'Unsent project draft\nsecond line', 'project draft survives reload');
+  await proj.locator('textarea').fill('');
 
   // It is listed under Projects, never under Recent.
   const group = label => page.locator('#tree .tree-group', { has: page.locator('.tree-ghead', { hasText: label }) });
@@ -557,6 +592,8 @@ try {
   await proj.locator('[data-ws-reply]', { hasText: 'Plain' }).waitFor();
   await idle();
   assert.equal(await proj.locator('.entry.me', { hasText: 'plain' }).count(), 1);
+  await page.reload(); await signedIn(); await proj.waitFor();
+  assert.equal(await proj.locator('textarea').inputValue(), '', 'sent project draft stays cleared after reload');
 
   // markdown: a project window renders the same reply, streamed in small pieces.
   await send('markdown'); await idle();
@@ -835,9 +872,17 @@ try {
   await sendTo(L, 'local note', 'Bravo');
   assert.equal(await win(B).locator('textarea').inputValue(), 'From Lima:\n> local note\n> line two\n\n');
   assert.equal(await win(B).locator('[data-cx="local"]').getAttribute('aria-pressed'), 'true');
+  await sendTo(L, 'local note', projTitle);
+  await page.reload(); await signedIn(); await proj.waitFor();
+  const projectDraft = proj.locator('textarea');
+  assert.equal(await projectDraft.inputValue(), 'From Lima:\n> local note\n> line two\n\n');
   await proj.locator('[data-wp="model"]').click();
   await page.getByRole('menuitemradio', { name: /^Claude/ }).click();
   await page.waitForFunction(() => Helios.workspace.windows().find(w => w.leaf.kind === 'project').pane.takesLocal() === false);
+  await projectDraft.press('Enter');
+  await page.getByText('This draft contains local-only data. Choose a local model to send it.', {exact:true}).waitFor();
+  assert.match(await projectDraft.inputValue(), /local note/);
+  await projectDraft.fill('');
   await sendTo(L, 'local note', projTitle);
   await page.locator('.toast', { hasText: 'This came from local-only data. Send it to a window on a local model.' }).waitFor();
   assert.equal(await proj.locator('textarea').inputValue(), '');
@@ -907,6 +952,48 @@ try {
     assert.deepEqual(cfg.at(-1), { ultra: true });
     await page.keyboard.press('Escape');
     page.off('request', spy);
+    const composer = xw.locator('.ws-dock'), box = composer.getByRole('textbox');
+    const image = composer.getByRole('img',{name:'Attached image'});
+    const file = await page.evaluateHandle(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 20; canvas.height = 10;
+      const png = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([png],'layout.png',{type:'image/png'}));
+      return transfer;
+    });
+    assert.equal(await box.evaluate((node,clipboardData) => node.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true})),file),false);
+    await image.waitFor({timeout:4000});
+    assert.match(await image.getAttribute('src'),/^data:image\/jpeg;base64,\/9j\//);
+    const original = await image.getAttribute('src');
+    const drop = () => composer.evaluate((node,dataTransfer) => node.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true})),file);
+    assert.equal(await drop(),false);
+    await page.getByText('Remove the attached image before adding another',{exact:true}).waitFor();
+    assert.equal(await image.getAttribute('src'),original);
+    await composer.getByRole('button',{name:'Remove attached image'}).click();
+    const chooser = page.waitForEvent('filechooser');
+    await composer.getByRole('button',{name:'Attach image',exact:true}).click();
+    const bytes = await file.evaluate(async data => Array.from(new Uint8Array(await data.files[0].arrayBuffer())));
+    await (await chooser).setFiles({name:'layout.png',mimeType:'image/png',buffer:Buffer.from(bytes)});
+    await image.waitFor({timeout:4000});
+    await composer.getByRole('button',{name:'Remove attached image'}).click();
+    assert.equal(await drop(),false);
+    await image.waitFor({timeout:4000});
+    assert.equal(harness.events(X).filter(event=>event.t==='user').length,0);
+    const posted = page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith(`/sessions/${X}/messages`));
+    await box.fill('Check the attached layout');
+    await file.dispose();
+    await page.reload(); await signedIn(); await xw.waitFor();
+    assert.equal(await box.inputValue(),'Check the attached layout');
+    await image.waitFor({timeout:4000});
+    assert.equal(await image.getAttribute('src'),original);
+    await box.press('Enter');
+    assert.match((await posted).postDataJSON().image,/^\/9j\//);
+    await xw.getByText('Image attached',{exact:true}).waitFor();
+    await image.waitFor({state:'detached'});
+    await page.reload(); await signedIn(); await xw.waitFor();
+    assert.equal(await box.inputValue(),'');
+    assert.equal(await image.count(),0);
     await xw.locator('[data-ws="close"]').click();
   }
   // Send to… from the local-only chat: refused, as for any cloud window.
@@ -1105,9 +1192,9 @@ try {
   for (let i = 0; i < 3; i++) { await focusAt(0); await splitFocused('right'); }
   for (let c = 0; c < 4; c++) for (let i = 0; i < 3; i++) { await focusAt((await columnTops())[c]); await splitFocused('down'); }
   await checkGrid('same window');
-  assert.deepEqual(await page.evaluate(() => { const r = document.querySelector('.ws-root').getBoundingClientRect(); return [r.width, r.height]; }), [1224, 910], 'the canvas on a 1512x982 screen');
+  assert.equal(await page.evaluate(() => { const r = document.querySelector('.ws-root').getBoundingClientRect(), p = r && document.querySelector('.sec-chats').getBoundingClientRect(), t = document.querySelector('.ws-tabs').getBoundingClientRect(); return r.left === p.left && r.right === p.right && r.top === t.bottom && r.bottom === p.bottom; }), true, 'the canvas fills the space below the tabs');
   // Shrunk until every window is at its minimum (240x180), it all still fits and every window stays usable.
-  await page.setViewportSize({ width: 1266, height: 810 });
+  await page.setViewportSize({ width: 1226, height: 814 });
   await page.waitForFunction(() => { const r = document.querySelector('.ws-win').getBoundingClientRect(); return Math.round(r.width) <= 243 && Math.round(r.height) <= 183; });
   await checkGrid('at the minimum');
   await page.setViewportSize({ width: 1512, height: 982 });
@@ -1151,7 +1238,7 @@ try {
   }
   await page.waitForFunction(() => document.querySelectorAll('.ws-win .ws-proj-log').length === 8);
   assert.deepEqual(await unusable(), [], 'project windows');
-  await page.setViewportSize({ width: 1266, height: 810 });
+  await page.setViewportSize({ width: 1226, height: 814 });
   await page.waitForFunction(() => Math.round(document.querySelector('.ws-win').getBoundingClientRect().width) <= 243);
   assert.deepEqual(await unusable(), [], 'project windows at the minimum width');
   const t0 = Date.now(); await page.evaluate(() => Helios.call('GET', '/api/health')); assert.ok(Date.now() - t0 < 3000, 'the app still answers');
@@ -1221,6 +1308,21 @@ try {
   await writeFile(join(fileRoot,'asset.bin'),Buffer.from([0,255,1]));
   const filesEndpoint = server.url+'/api/harness/sessions/'+gitId+'/files';
   assert.equal((await fetch(filesEndpoint+'?kind=directory')).status,401);
+  const fileDraft = proj.locator('.ws-dock textarea');
+  const suggestions = proj.getByRole('listbox',{name:'Project file suggestions'});
+  await fileDraft.fill('Read @hello');
+  await suggestions.getByRole('option',{name:'preview-fixture/hello & world.txt',exact:true}).waitFor();
+  await fileDraft.press('Enter');
+  assert.equal(await fileDraft.inputValue(),'Read `./preview-fixture/hello & world.txt` ');
+  assert.equal(harness.events(gitId).length,0,'choosing a path leaves it in the draft');
+  await fileDraft.fill('Check @.env');
+  await proj.getByText('No matching project files',{exact:true}).waitFor();
+  assert.equal(await suggestions.getByRole('option').count(),0);
+  await fileDraft.press('Escape');
+  await suggestions.waitFor({state:'hidden'});
+  await fileDraft.fill('Use @note:Personal');
+  assert.equal(await suggestions.count(),0);
+  await fileDraft.fill('');
   await proj.locator('[data-ws="menu"]').click();
   await page.getByRole('menuitem',{name:'Project files',exact:true}).click();
   const browserFiles=page.getByRole('dialog',{name:'Project files',exact:true});

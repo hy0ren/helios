@@ -16,6 +16,13 @@ const sessionId = /^chat-[a-f0-9-]{36}$/;
 const denied = () => ({ ok:false, error:'Forbidden' });
 const rowsText = rows => (rows.length ? rows.map(row=>row.map(([text])=>text).join('').trimEnd()).join('\n')+'\n' : '').slice(-limit);
 
+export function projectTerminalShortcut(event,input,owner) {
+  if (input.type !== 'keyDown' || !input.control || input.alt || input.meta || input.shift ||
+    (input.code !== 'Backquote' && input.key !== '`')) return;
+  event.preventDefault();
+  if (!input.isAutoRepeat) owner.send('helios:menu','toggle-terminal');
+}
+
 // Keep escape sequences out of the transcript across stream chunk boundaries.
 function plainOutput() {
   let mode = '', carriage = false;
@@ -146,6 +153,9 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     for (const event of ['will-navigate','will-redirect','will-frame-navigate','will-attach-webview']) wc.on(event,e=>e.preventDefault());
     wc.setWindowOpenHandler(()=>({action:'deny'}));
     const entry = { owner, id, path, project, view, handle:randomUUID(), tabs:[], nextTab:1 };
+    wc.on('before-input-event',(event,input)=>{
+      if (visible===entry && !entry.suspended) projectTerminalShortcut(event,input,owner.webContents);
+    });
     const saved = history.read(id,path);
     entry.keepHistory = !!saved;
     if (saved) {
@@ -383,6 +393,11 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       const page = tab.screen?.history(value.from, value.count);
       return page ? {ok:true,page} : denied();
     }
+    if (action === 'find') {
+      if (!tab.screen || value?.generation!==tab.generation || typeof value.query!=='string' ||
+        !value.query.trim() || value.query.length>160) return denied();
+      return {ok:true,...tab.screen.find(value.query)};
+    }
     if (action === 'hide') { detach(entry,true); return {ok:true}; }
     if (action === 'split') {
       if (value !== 'right' && value !== 'down') return denied();
@@ -417,6 +432,18 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       selectTab(entry,selected);
       touchHistory(entry);
       send(entry);
+      return {ok:true};
+    }
+    if (action === 'tab-rename') {
+      const name = typeof value==='string' && value.trim();
+      if (!name || name.length>60 || /[\x00-\x1f\x7f-\x9f]/.test(value)) {
+        return {ok:false,error:'Enter a tab name of 1 to 60 characters on one line'};
+      }
+      if (tab.name!==name) {
+        tab.name=name;
+        touchHistory(entry);
+        send(entry);
+      }
       return {ok:true};
     }
     if (action === 'tab-close') {

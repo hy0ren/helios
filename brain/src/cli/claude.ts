@@ -55,7 +55,13 @@ export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
   if (opts.fast) args.push('--settings', '{"fastMode":true}');
   if (opts.resume && !opts.image) args.push(`--resume=${opts.resume}`);
   if (opts.image) args.push('--input-format', 'stream-json', '--no-session-persistence');
-  const input = opts.image ? { ...opts, prompt: JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: opts.image } }, { type: 'text', text: opts.prompt }] } }) + '\n' } : opts;
+  const input = opts.image ? { ...opts, prompt: JSON.stringify({
+    type: 'user', parent_tool_use_id: null,
+    message: { role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: opts.image } },
+      { type: 'text', text: opts.prompt },
+    ] },
+  }) + '\n' } : opts;
   // No prompt argument: claude -p reads it from stdin (see stream.ts).
   return stream('claude', args, input, parse);
 }

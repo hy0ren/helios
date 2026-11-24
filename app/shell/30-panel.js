@@ -513,7 +513,7 @@
       '<div class="hp-tabs" id="hp-tabs">' +
         '<div class="hp-tabs-list" id="hp-tabs-list" role="tablist" aria-label="Chats"></div>' +
         '<button class="hp-tabs-btn" type="button" id="hp-tabs-more" aria-haspopup="menu" aria-label="All chats" data-tip="All chats" hidden>' + ic('chevron-down', 's16') + '</button>' +
-        '<button class="hp-tabs-btn" type="button" id="hp-new" aria-label="New chat" data-tip="New chat" data-keys="⌘ T">' + ic('plus', 's16') + '</button>' +
+        '<button class="hp-tabs-btn" type="button" id="hp-new" aria-label="New chat" data-tip="New chat">' + ic('plus', 's16') + '</button>' +
       '</div>' +
       '<div class="hp-orb" aria-hidden="true"><canvas class="orb"></canvas><canvas class="bars"></canvas></div>' +
       '<div class="hp-threads" id="hp-threads"></div>' +
@@ -643,8 +643,9 @@
         '<button class="hp-tab-b" type="button" role="tab" id="hp-tab-' + t.id + '" aria-selected="' + on + '" aria-controls="hp-thread-' + t.id + '"' +
           ' tabindex="' + (on ? 0 : -1) + '" data-tip="' + esc(name) + '" aria-label="' + esc(name + word) + '">' +
           (st ? '<span class="dot ' + st + '" aria-hidden="true"></span>' : '') + '<span class="hp-tab-t">' + esc(name) + '</span></button>' +
-        '<button class="hp-tab-x" type="button" tabindex="-1" aria-label="Close ' + esc(name) + '" data-tip="Close" data-keys="⌘ W">' + ic('x', 's14') + '</button></div>';
+        '<button class="hp-tab-x" type="button" tabindex="-1" aria-label="Close ' + esc(name) + '" data-tip="Close">' + ic('x', 's14') + '</button></div>';
     }).join('');
+    H.commands?.updateHints(el.tabs);
     if (active) active.thread.setAttribute('aria-labelledby', 'hp-tab-' + active.id);
     var on = el.tabs.querySelector('.hp-tab.on');
     if (on) {   /* keep the active tab in view without scrolling the page */
@@ -1018,16 +1019,6 @@
     }, { passive: false });
     el.tabs.addEventListener('scroll', syncOver, { passive: true });
     if (window.ResizeObserver) new ResizeObserver(syncOver).observe(el.tabs);
-    /* Cmd/Ctrl+T new chat, Cmd/Ctrl+W close chat, Cmd/Ctrl+Shift+[ and ] switch (the desktop app owns these keys) */
-    document.addEventListener('keydown', function (e) {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || document.querySelector('dialog[open]')) return;
-      var k = e.key.toLowerCase();
-      if (k === 't' && !e.shiftKey) { e.preventDefault(); newChat(); }
-      else if (k === 'w' && !e.shiftKey && H.panel.isOpen()) { e.preventDefault(); closeTab(active); }
-      else if (e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && H.panel.isOpen()) {
-        e.preventDefault(); step(e.code === 'BracketRight' ? 1 : -1);
-      }
-    });
     /* quick commands send their prompt in the current tab */
     $('#hp-quick').addEventListener('click', function (e) {
       var q = e.target.closest('[data-q]'); if (!q || (H.live && active.busy)) return;

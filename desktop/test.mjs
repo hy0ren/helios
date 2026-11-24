@@ -78,8 +78,24 @@ previewServer.on('upgrade',(req,socket)=>{
 await new Promise(ok => previewServer.listen(0,'127.0.0.1',ok));
 const previewURL = `http://127.0.0.1:${previewServer.address().port}/`;
 const at = (u) => { const x = new URL(String(u)); return x.protocol + '//' + x.host; }; // helios: is non-special, so URL.origin is 'null'
+const fixtureBin = join(work,'bin'), probeFixture = join(work,'online.mjs');
+await mkdir(fixtureBin);
+await writeFile(probeFixture, `const fetchNetwork = globalThis.fetch;
+globalThis.fetch = (address, options) => address === 'https://www.apple.com/library/test/success.html'
+  ? Promise.resolve(new Response(null)) : fetchNetwork(address, options);
+`);
+await writeFile(join(fixtureBin,'codex'), `#!${process.execPath}
+const {readFileSync} = require('node:fs');
+const args = process.argv.slice(2), image = args.indexOf('--image');
+if (image < 0) process.exit(1);
+const bytes = readFileSync(args[image+1]);
+if (bytes.subarray(0,3).toString('hex') !== 'ffd8ff' || bytes.length > 576000 ||
+    !readFileSync(0,'utf8').includes('Inspect the attached preview screenshot.')) process.exit(1);
+console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({final:'Fixture Codex received the preview JPEG'})}}));
+console.log(JSON.stringify({type:'turn.completed'}));
+`,{mode:0o700});
 const startBrain = () => {
-  brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env: { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_SOCKET: socket, HELIOS_TEST_AGENT_CLI: join(repo, 'app/tests/fixtures/fake-agent.mjs'), HELIOS_JOBS_DIR: join(work, 'jobs') }, stdio: ['ignore', 'pipe', 'pipe'] });
+  brain = spawn(process.execPath, ['--import',probeFixture,join(repo, 'brain/src/main.ts')], { env: { ...process.env, PATH:fixtureBin+':'+process.env.PATH, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_SOCKET: socket, HELIOS_TEST_AGENT_CLI: join(repo, 'app/tests/fixtures/fake-agent.mjs'), HELIOS_JOBS_DIR: join(work, 'jobs') }, stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((ok, bad) => { brain.stdout.on('data', d => /listening/.test(d) && ok()); brain.once('exit', c => bad(new Error('brain exited ' + c))); });
 };
 const startDesktop = () => _electron.launch({
@@ -125,6 +141,25 @@ try {
   await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'trash');
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('settings').click());
   await page.waitForFunction(() => Helios.current.section === 'settings' && Helios.current.page === 'general');
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  const remapTab = page.getByRole('button',{name:'Change New chat tab shortcut'});
+  const tabShortcut = page.getByRole('dialog',{name:'New chat tab shortcut'});
+  await remapTab.click();
+  await page.keyboard.press(modifier+'+Shift+y');
+  assert.match(await tabShortcut.getByRole('textbox').inputValue(),/Y$/);
+  await tabShortcut.getByRole('button',{name:'Save shortcut'}).click();
+  assert.match(await page.evaluate(() => JSON.parse(localStorage.getItem('helios.shortcuts'))['new-chat-tab']),/KeyY$/);
+  await page.keyboard.press(modifier+'+t');
+  assert.equal(await page.evaluate(() => Helios.panel.tabs.list().length), chatCount+2);
+  await page.keyboard.press(modifier+'+Shift+y');
+  await page.waitForFunction(n => Helios.panel.tabs.list().length === n+3,chatCount).catch(async error => {
+    console.error(await page.evaluate(() => ({ count:Helios.panel.tabs.list().length, current:Helios.current.section,
+      booting:Helios.booting, modal:!!document.querySelector('dialog[open]'), shortcut:Helios.commands.all().find(c => c.id==='new-chat-tab').shortcut })));
+    throw error;
+  });
+  await remapTab.click();
+  await tabShortcut.getByRole('button',{name:'Reset to default'}).click();
+  await tabShortcut.getByRole('button',{name:'Save shortcut'}).click();
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('new-project').click());
   await page.locator('dialog[open]').waitFor();
   await page.locator('dialog[open] [data-cancel]').click();
@@ -203,9 +238,33 @@ try {
   const shot = await app.evaluate(()=>globalThis.__heliosPreviewCapture);
   assert.ok(shot.width>120 && shot.height>80 && shot.png==='89504e470d0a1a0a','captures the visible preview as a PNG');
   assert.ok(Math.abs(shot.width/shot.height-390/844)<0.03,'the screenshot keeps the selected aspect ratio');
+  await previewPanel.getByRole('button',{name:'Attach screenshot'}).click();
+  const shotDraft = page.locator('.ws-win.focus .ws-screenshot');
+  const thumbnail = shotDraft.getByRole('img',{name:'Preview screenshot'});
+  await thumbnail.waitFor();
+  await page.waitForFunction(() => document.querySelector('.ws-win.focus .ws-screenshot img')?.naturalWidth>0);
+  assert.match(await thumbnail.getAttribute('src'),/^data:image\/jpeg;base64,\/9j\//);
+  assert.deepEqual(await app.evaluate(()=>globalThis.__heliosPreviewCapture),shot,'attaching does not write to the clipboard');
+  await page.locator('.ws-win.focus .ws-dock textarea').press('Enter');
+  await page.getByText('Choose Claude or Codex in a cloud-level project chat to send an image',{exact:true}).waitFor();
+  await thumbnail.waitFor();
+  await shotDraft.getByRole('button',{name:'Remove preview screenshot'}).click();
+  await thumbnail.waitFor({state:'detached'});
+  const selectShotModel = backend => page.evaluate(({id,backend}) => Helios.call('POST', `/api/harness/sessions/${id}/config`, {backend}), {id:projectId,backend});
+  await selectShotModel('Codex');
+  await previewPanel.getByRole('button',{name:'Attach screenshot'}).click();
+  await thumbnail.waitFor();
+  const projectLog = page.locator('.ws-win.focus .ws-proj-log');
+  assert.equal(await projectLog.getByText('Image attached',{exact:true}).count(),0);
+  await page.locator('.ws-win.focus .ws-dock textarea').press('Enter');
+  await projectLog.getByText('Fixture Codex received the preview JPEG',{exact:true}).waitFor();
+  await projectLog.getByText('Image attached',{exact:true}).waitFor();
+  await thumbnail.waitFor({state:'detached'});
+  await selectShotModel('Local coder');
   await viewport.selectOption('fit');
   await expectViewport(fitWidth,null,fitWidth<=600);
   assert.equal((await page.evaluate(()=>window.heliosDesktop.previewScreenshot('invalid-handle'))).ok,false);
+  assert.equal((await page.evaluate(()=>window.heliosDesktop.previewAttach('invalid-handle'))).ok,false);
   await previewPanel.getByRole('button',{name:'Find in preview',exact:true}).click();
   const search=previewPanel.getByRole('searchbox',{name:'Find in preview'});
   await search.fill('find-me');
@@ -392,7 +451,14 @@ try {
   };
   assert.equal(await page.evaluate(()=>typeof window.heliosTerminal),'undefined');
   const terminalToggle = page.locator('.ws-win.focus .ws-dock').getByRole('button',{name:'Terminal',exact:true});
-  await terminalToggle.click();
+  const pressTerminalShortcut = (terminalFocused,keyCode='`',modifier='control') => app.evaluate(({BrowserWindow},{terminalFocused,keyCode,modifier}) => {
+    const owner = BrowserWindow.getAllWindows().find(win=>win.webContents.getURL().startsWith('helios://app/'));
+    const wc = terminalFocused ? owner.contentView.children.map(view=>view.webContents)
+      .find(wc=>wc?.getURL().endsWith('/terminal/index.html')) : owner.webContents;
+    wc.focus();
+    for (const type of ['keyDown','keyUp']) wc.sendInputEvent({type,keyCode,modifiers:[modifier]});
+  }, {terminalFocused,keyCode,modifier});
+  await pressTerminalShortcut(false);
   await terminalPanel.waitFor();
   assert.equal(await page.getByRole('dialog',{name:'Project terminal'}).count(),0);
   assert.equal(await terminalToggle.getAttribute('aria-expanded'),'true');
@@ -401,8 +467,24 @@ try {
   assert.ok(belowComposer, 'terminal is below the composer');
   await waitTerminal(`document.getElementById('path')?.textContent === ${JSON.stringify(projectDir)}`);
   await waitTerminal("document.getElementById('status').textContent==='Shell running' && document.activeElement.id==='keys'");
+  const initialTab = (await selectedTerminal()).tab;
+  await pressTerminalShortcut(true);
+  await terminalPanel.waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.activeElement.matches('.ws-win.focus .ws-dock textarea'));
+  await pressTerminalShortcut(false);
+  await terminalPanel.waitFor();
+  await waitTerminal("document.getElementById('status').textContent==='Shell running' && document.activeElement.id==='keys'");
+  assert.equal((await selectedTerminal()).tab,initialTab,'the shortcut reopens the same running terminal');
   const grip = terminalPanel.getByRole('separator',{name:'Resize project terminal'});
   const initialDockHeight = (await terminalPanel.boundingBox()).height;
+  await terminalPanel.getByRole('button',{name:'Maximize terminal'}).click();
+  await page.locator('.ws-win.focus .ws-dock').waitFor({state:'hidden'});
+  await grip.waitFor({state:'hidden'});
+  assert.ok((await terminalPanel.boundingBox()).height > initialDockHeight, 'maximized terminal uses the project pane');
+  await terminalPanel.getByRole('button',{name:'Restore terminal size'}).click();
+  await grip.waitFor();
+  await page.locator('.ws-win.focus .ws-dock').waitFor();
+  assert.equal((await terminalPanel.boundingBox()).height,initialDockHeight);
   await grip.press('ArrowUp');
   assert.ok((await terminalPanel.boundingBox()).height > initialDockHeight, 'keyboard expands terminal dock');
   await grip.press('ArrowDown');
@@ -514,6 +596,22 @@ print('mouse-fixture:' + data.hex())
   const historyCommand = "for i in {1..240}; do printf '\\033[31mhistory-%03d\\033[0m\\n' \"$i\"; done";
   assert.equal((await terminalEval("testControl('line'," + JSON.stringify(historyCommand) + ")")).ok,true);
   await waitTerminal("document.getElementById('screen-rows').textContent.includes('history-240')");
+  await pressTerminalShortcut(true,'F','meta');
+  await waitTerminal("document.activeElement.id==='terminal-find-query'");
+  await terminalEval(`(()=>{const input=document.getElementById('terminal-find-query');input.value='HISTORY-23';input.dispatchEvent(new Event('input'));})()`);
+  await waitTerminal("document.getElementById('terminal-find-status').textContent==='10 of 10'");
+  await waitTerminal("Array.from(CSS.highlights.get('terminal-match')||[])[0]?.toString()==='history-23'");
+  await terminalEval("document.getElementById('terminal-find-prev').click()");
+  await waitTerminal("document.getElementById('terminal-find-status').textContent==='9 of 10'");
+  await terminalEval(`(()=>{const input=document.getElementById('terminal-find-query');input.value='history-010';input.dispatchEvent(new Event('input'));})()`);
+  await waitTerminal("!document.getElementById('live-output').hidden && Array.from(CSS.highlights.get('terminal-match')||[])[0]?.toString()==='history-010'");
+  const repeatHistoryMatch = "printf '%s%s\\n' 'history-' '010'";
+  assert.equal((await terminalEval(`testControl('line',${JSON.stringify(repeatHistoryMatch)})`)).ok,true);
+  await waitTerminal("document.getElementById('terminal-find-status').textContent==='1 of 2'");
+  await terminalEval("document.getElementById('terminal-find-next').click()");
+  await waitTerminal("document.getElementById('terminal-find-status').textContent==='2 of 2' && document.getElementById('live-output').hidden");
+  await terminalEval("document.getElementById('terminal-find-query').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Escape'}))");
+  await waitTerminal("document.getElementById('terminal-find').hidden && document.activeElement.id==='keys' && !CSS.highlights.has('terminal-match')");
   await terminalEval("document.getElementById('screen').scrollTop=0");
   await waitTerminal("!document.getElementById('live-output').hidden && document.getElementById('history-rows').textContent.includes('history-010')");
   assert.equal(await terminalEval("Array.from(document.querySelectorAll('#history-rows span')).find(span=>span.textContent.includes('history-010')).style.color"),'rgb(244, 130, 140)');
@@ -535,13 +633,15 @@ print('mouse-fixture:' + data.hex())
     "selection.setBaseAndExtent(first,0,second,second.length);})()");
   await waitTerminal("!document.getElementById('attach-output').disabled");
   const projectDraft = page.locator('.ws-win.focus .ws-dock textarea');
+  const projectMessages = page.locator('.ws-win.focus .ws-log .entry.me');
+  const priorMessages = await projectMessages.count();
   await terminalEval("document.getElementById('attach-output').click()");
   await terminalPanel.waitFor({state:'detached'});
   const excerptChip = page.getByRole('button',{name:'Terminal excerpt · Shell 1',exact:true});
   await excerptChip.click();
   const excerptPreview = page.locator('.ws-win.focus .ws-excerpt-preview');
   assert.match(await excerptPreview.textContent(),/history-010[ \t]*\n+history-011/);
-  assert.equal(await page.locator('.ws-win.focus .ws-log .entry.me').count(),0);
+  assert.equal(await projectMessages.count(),priorMessages,'attaching terminal output does not send a message');
   await page.getByRole('button',{name:'Remove terminal excerpt from Shell 1',exact:true}).click();
   await excerptChip.waitFor({state:'detached'});
   assert.equal(await projectDraft.evaluate(el=>document.activeElement===el),true);
@@ -946,6 +1046,21 @@ print('mouse-fixture:' + data.hex())
     const result = await window.evaluate(id=>window.heliosDesktop.projectTerminal(id,{x:20,y:40,width:640,height:420}),id);
     assert.equal(result.ok,true,result.error);
   };
+  await page.evaluate(() => Helios.navigate('chats','start'));
+  await page.locator('.ws-root').waitFor();
+  await page.evaluate(id => Helios.workspace.open({kind:'project',id},'tab'),projectId);
+  const restartComposer = page.locator('.ws-win.focus .ws-dock');
+  await restartComposer.locator('textarea').fill('Check this after restarting Helios');
+  await restartComposer.locator('textarea').evaluate(async node => {
+    const canvas = document.createElement('canvas');
+    const png = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([png],'restart.png',{type:'image/png'}));
+    node.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+  });
+  const restartImage = restartComposer.getByRole('img',{name:'Attached image'});
+  await restartImage.waitFor();
+  const imageBeforeRestart = await restartImage.getAttribute('src');
   await openTerminalFor(page,projectId);
   await waitTerminal("!document.getElementById('keep-history').disabled");
   assert.equal(await terminalEval("document.getElementById('keep-history').getAttribute('aria-pressed')"),'false');
@@ -955,6 +1070,21 @@ print('mouse-fixture:' + data.hex())
   const histCommand = "printf '\\033[31m%s%s\\033[0m\\n' 'restored-' 'output'; printf '\\033[?1049h%s%s\\033[?1049l' 'alternate-' 'only'";
   assert.equal((await terminalEval(`testControl('line',${JSON.stringify(histCommand)})`)).ok,true);
   await waitTerminal("document.getElementById('output').textContent.includes('alternate-only')");
+  const tabBeforeRename = await selectedTerminal();
+  const shellBeforeRename = await terminalEval('window.heliosTerminal.state().then(s=>s.generation)');
+  assert.equal((await terminalEval("testControl('tab-rename','  ')")).ok,false);
+  assert.equal((await terminalEval("testControl('tab-rename','a\\u001bb')")).ok,false);
+  await terminalEval("document.getElementById('tab-rename').click()");
+  await waitTerminal("document.getElementById('tab-name-dialog').open && document.activeElement.id==='tab-name'");
+  await terminalEval("(()=>{const name=document.getElementById('tab-name');name.value=' Dev server ';name.form.requestSubmit();})()");
+  await waitTerminal("!document.getElementById('tab-name-dialog').open && document.querySelector('[role=tab][aria-selected=true]').textContent==='Dev server'");
+  assert.deepEqual(await selectedTerminal(),tabBeforeRename,'renaming keeps the running tab and handle');
+  assert.equal(await terminalEval('window.heliosTerminal.state().then(s=>s.generation)'),shellBeforeRename);
+  assert.equal(await terminalEval("document.getElementById('status').textContent"),'Shell running');
+  await terminalEval(`(()=>{const tab=document.querySelector('[role=tab][aria-selected=true]');tab.focus();tab.dispatchEvent(new KeyboardEvent('keydown',{key:'F2',bubbles:true,cancelable:true}));})()`);
+  await waitTerminal("document.getElementById('tab-name-dialog').open && document.getElementById('tab-name').value==='Dev server'");
+  await terminalEval("document.getElementById('tab-name-cancel').click()");
+  await waitTerminal("!document.getElementById('tab-name-dialog').open && document.activeElement.matches('[role=tab][aria-selected=true]')");
   assert.equal((await terminalEval("testControl('tab-new')")).ok,true);
   await waitTerminal("document.querySelectorAll('[role=tab]').length===2");
   assert.equal((await terminalEval("testControl('tab-select',document.querySelector('[role=tab]').dataset.id)")).ok,true);
@@ -965,6 +1095,14 @@ print('mouse-fixture:' + data.hex())
   await reopened.waitForFunction(() => window.Helios?.current?.section && !Helios.booting);
   await reopened.evaluate(() => Helios.navigate('chats','start'));
   await reopened.locator('.ws-root').waitFor();
+  await reopened.evaluate(id => Helios.workspace.open({kind:'project',id},'tab'),projectId);
+  const recoveredComposer = reopened.locator('.ws-win.focus .ws-dock');
+  assert.equal(await recoveredComposer.locator('textarea').inputValue(),'Check this after restarting Helios');
+  const recoveredImage = recoveredComposer.getByRole('img',{name:'Attached image'});
+  await recoveredImage.waitFor();
+  assert.equal(await recoveredImage.getAttribute('src'),imageBeforeRestart);
+  await recoveredComposer.getByRole('button',{name:'Remove attached image'}).click();
+  await recoveredComposer.locator('textarea').fill('');
   for (const [id,dir,expected] of [[linkedId,linkedDir,''],[projectId,projectDir,previewURL]]) {
     await reopened.evaluate(id => Helios.workspace.open({kind:'project',id},'focus'),id);
     const focused = reopened.locator('.ws-win.focus');
@@ -975,6 +1113,7 @@ print('mouse-fixture:' + data.hex())
   }
   await openTerminalFor(reopened,projectId);
   await waitTerminal("document.getElementById('output').textContent.includes('restored-output') && document.querySelectorAll('[role=tab]').length===2");
+  await waitTerminal("document.querySelector('[role=tab][aria-selected=true]').textContent==='Dev server'");
   await waitTerminal("document.getElementById('status').textContent==='Shell running'");
   assert.equal(await terminalEval("document.getElementById('output').textContent.includes('alternate-only')"),false);
   const hasSavedColor = "window.heliosTerminal.state().then(s=>testControl('history',{generation:s.generation,from:Math.max(0,s.screen.history.next-64),count:64})).then(r=>r.page.rows.flat().some(([text,style])=>text.includes('restored-output')&&style.fg===1))";

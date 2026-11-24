@@ -25,6 +25,29 @@
         }
       },
       "updatedAt": "2026-11-18T17:14:09.275805+00:00"
+    },
+    "#/chats/start": {
+      "targetKind": "existing-ui",
+      "projectId": "7530b9b7-2b24-449e-96b3-5d26495aa087",
+      "baselineDraftId": "696038fa-5c7f-4203-808b-26d773584dde",
+      "activeDraftId": "696038fa-5c7f-4203-808b-26d773584dde",
+      "designSystemPath": ".superdesign/design-system.md",
+      "referenceIds": [],
+      "contextFiles": [
+        ".superdesign/design-system.md"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "9e3a0203bff7be10258d30473fdc78f7f1c187e2bab32c342737f801743746ec"
+      },
+      "components": [],
+      "drafts": {
+        "696038fa-5c7f-4203-808b-26d773584dde": {
+          "title": "Refined Helios Workspace",
+          "visualDirection": "Integrated chat surface with open conversation tabs and a compact terminal dock",
+          "currentVersion": 2
+        }
+      },
+      "updatedAt": "2026-11-24T15:59:47.677497+00:00"
     }
   }
 }

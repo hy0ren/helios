@@ -1118,17 +1118,8 @@
     matchMedia('(max-width:819px)').addEventListener('change', syncChrome);
 
     document.addEventListener('keydown', (e) => {
-      const mod = e.metaKey || e.ctrlKey;
       if (e.key === 'Escape' && side.classList.contains('tree-open')) { side.classList.remove('tree-open'); return; }
       if (e.key === 'Escape' && H.current.section === 'settings' && !document.querySelector('dialog[open]') && !e.target.closest('input,textarea,select')) { H.closeSettings(); return; }
-      if (!mod || e.altKey || document.querySelector('dialog[open]')) return;
-      const k = e.key.toLowerCase();
-      if (k === ',') { e.preventDefault(); H.openSettings(); }
-      else if (/^[1-9]$/.test(k) && !e.shiftKey) {
-        const s = H.sections.filter(x => !x.hidden)[Number(k) - 1];
-        if (s) { e.preventDefault(); H.navigate(s.id); }
-      } else if (k === 'j' || k === '\\') { e.preventDefault(); togglePanel(); }
-      else if (k === 'b' && !e.shiftKey) { e.preventDefault(); toggleSide(); }
     });
     wireTips();
   }

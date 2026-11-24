@@ -5,7 +5,6 @@
   const VOICES = [['af_heart', 'Heart'], ['af_bella', 'Bella'], ['af_nicole', 'Nicole'], ['am_adam', 'Adam'], ['am_michael', 'Michael'], ['bf_emma', 'Emma (British)'], ['bm_george', 'George (British)']];
   const LEVEL = { local: 'Stays on this Mac', summary: 'Cloud sees a local summary only', cloud: 'Cloud models can read it' };
   const THEMES = [['helios', 'Dark, the flight deck'], ['luna', 'Darker, for night'], ['apollo', 'Light, for day'], ['auto', 'Follows the clock']];
-  const SHORTCUTS = [['Search everything', '⌘ K'], ['New chat', '⌘ T'], ['Close chat tab', '⌘ W'], ['Switch section', '⌘ 1 to 9'], ['Helios panel', '⌘ J'], ['Sidebar', '⌘ B'], ['Open settings', '⌘ ,'], ['Close settings', 'Esc'], ['Search settings', '⌘ F'], ['Talk to Helios', 'Hold Control']];
   const S = { models: null, agentModels: null, voice: null, privacy: null, health: null };
   const SOURCES = { models: '/api/model-choices', agentModels: '/api/agent-models', voice: '/api/voice/settings', privacy: '/api/settings/privacy', health: '/api/health' };
   const saving = new Set();
@@ -145,6 +144,13 @@
   }
   const content = (key) => needle() ? results(needle()) : pages[key].body();
   const searchField = () => `<input class="input set-search" type="search" data-settings-search placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false" value="${esc(query)}">`;
+  function shortcutRows() {
+    const actions = H.commands.all().filter(c => c.key != null).map(c => h.lrow(esc(c.title),esc(c.group),
+      `<div class="shortcut-setting"><kbd>${esc(c.shortcut || 'Unassigned')}</kbd><button type="button" class="btn sm" data-shortcut="${esc(c.id)}" aria-label="Change ${esc(c.title)} shortcut">Change</button></div>`));
+    const fixed = [['Close settings','Esc'],['Search settings','Command or Control F'],['Talk to Helios','Hold Control']];
+    if (window.heliosDesktop) fixed.push(['Toggle project terminal','Control `']);
+    return actions.concat(fixed.map(([label,key])=>h.lrow(label,'',`<kbd>${esc(key)}</kbd>`))).join('');
+  }
 
   function mount(el, key) {
     if (!attempted) loadAll();
@@ -168,6 +174,15 @@
     };
     const click = (e) => {
       if (e.target.closest('[data-settings-close]')) { H.closeSettings(); return; }
+      const shortcut = e.target.closest('[data-shortcut]');
+      if (shortcut) {
+        const id = shortcut.dataset.shortcut;
+        H.commands.edit(id, () => {
+          body.innerHTML = content(key);
+          body.querySelector('[data-shortcut="'+id+'"]')?.focus();
+        });
+        return;
+      }
       const b = e.target.closest('[data-set-act]'); if (!b) return;
       if (b.dataset.setAct === 'signout') H.signOut();
       else if (b.dataset.setAct === 'retry') { b.disabled = true; b.textContent = 'Loading…'; loadAll(); }
@@ -179,7 +194,7 @@
   const pages = {
     general: { title: 'General', sub: 'Notifications, shortcuts, and links to Usage, Plugins and Trash.', body: () =>
       h.group('Notifications', notificationRows()) +
-      h.group('Keyboard shortcuts', SHORTCUTS.map(([l, k]) => h.lrow(l, '', `<kbd>${k}</kbd>`)).join('')) +
+      h.group('Keyboard shortcuts', shortcutRows(), {sub:'Changes apply on this device.'}) +
       h.group('Everything else', [['Usage', 'command', 'usage', 'Subscription limits and resets'], ['Connectors', 'connectors', 'linked', 'Linked accounts and their health'], ['Plugins', 'plugins', 'overview', 'Skills, MCP servers and tools'], ['Local models', 'command', 'models', 'Load or add models on this Mac'], ['Offline knowledge', 'command', 'knowledge', 'Libraries Helios can search'], ['Trash', 'command', 'trash', 'Restore or permanently delete']].map(([l, s, p, sub]) => h.lrow(l, sub, '', { href: `#/${s}/${p}` })).join('')) },
     appearance: { title: 'Appearance', sub: 'Theme, and whether motion follows your Mac’s setting.', body: () =>
       h.group('Display', h.lrow('Theme', 'Changes the whole app.', select('theme', THEMES.map(([id, sub]) => [id, `${window.HeliosTheme.NAMES[id]}: ${sub}`]), window.HeliosTheme.get(), 'Theme')) + motionRow()) },
@@ -205,7 +220,7 @@
   }
   /* ⌘F on a settings page focuses the search field instead of the browser's find. */
   document.addEventListener('keydown', (e) => {
-    if (!(e.metaKey || e.ctrlKey) || e.altKey || (e.key || '').toLowerCase() !== 'f' || !onSettings() || document.querySelector('dialog[open]')) return;
+    if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || (e.key || '').toLowerCase() !== 'f' || !onSettings() || document.querySelector('dialog[open]')) return;
     const search = document.querySelector('[data-settings-search]');
     if (!search) return;
     e.preventDefault(); search.focus(); search.select();

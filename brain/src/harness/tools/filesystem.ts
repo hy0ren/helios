@@ -7,8 +7,9 @@ import { roots, protectedRoots, resolve, protection } from '../scope.ts';
 import { profile } from './sandbox.ts';
 import type { ToolContext, ToolResult } from './types.ts';
 
-export type ProjectFileQuery = {kind:'directory'|'file';path:string;offset?:number};
-type ProjectFileView = { entries: {name:string;kind:'directory'|'file'}[]; more:boolean; capped:boolean }
+export type ProjectFileQuery = {kind:'directory'|'file'|'search';path:string;offset?:number;q?:string};
+type ProjectFileView = { paths:string[]; capped:boolean }
+ | { entries: {name:string;kind:'directory'|'file'}[]; more:boolean; capped:boolean }
  | { text?:string; binary:boolean; truncated:boolean };
 type FilesystemResult = ToolResult & { view?:ProjectFileView };
 
@@ -62,10 +63,12 @@ export async function filesystem(name: string, input: any, ctx: ToolContext): Pr
 }
 
 export async function projectFiles(query: ProjectFileQuery, ctx: ToolContext): Promise<ProjectFileView> {
- const {kind,path,offset} = query;
- if (typeof path !== 'string' || path.length > 2048 || path.includes('\0') || kind !== 'directory' && kind !== 'file'
+ const {kind,path,offset,q} = query;
+ if (typeof path !== 'string' || path.length > 2048 || path.includes('\0') || kind !== 'directory' && kind !== 'file' && kind !== 'search'
      || path !== '.' && path.split('/').some(part=>!part||part==='.'||part==='..'||/^\.(git|helios)$/i.test(part))
      || kind === 'file' && (path === '.' || offset !== undefined)
+     || kind === 'search' && (path !== '.' || offset !== undefined || typeof q !== 'string' || q.length > 256 || q.includes('\0'))
+     || kind !== 'search' && q !== undefined
      || offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset >= 10_000 || offset % 200 !== 0)) {
   throw Error('Invalid project file request');
  }

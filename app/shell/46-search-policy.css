@@ -1,10 +1,17 @@
 .global-search { width:min(680px,calc(100vw - 28px)); max-height: min(720px,85dvh); padding:24px; }
 .global-search input { width:100%; }
+.search-head { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .global-search #global-search-results { max-height:48dvh;overflow:auto; }
-.global-search [role=option] { padding:10px 12px;display:grid;grid-template-columns:100px 1fr;gap:3px 12px;border-radius:6px;cursor:pointer; }
+.global-search [role=option] { padding:10px 12px;display:grid;grid-template-columns:100px minmax(0,1fr) auto;gap:3px 12px;border-radius:6px;cursor:pointer; }
+.global-search [role=option] kbd { grid-column:3; grid-row:1 / span 2; align-self:center; color:var(--ink-2); white-space:nowrap; }
 .global-search [role=option][aria-selected=true] { background:var(--surface-2,var(--line));outline:1px solid var(--arc);outline-offset:-1px; }
 .global-search [role=option] small {grid-column:2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);}
 .global-search .search-type,.search-help,.search-status {color:var(--ink-2);font-size:12px;}
 .search-help {margin:10px 0;}.search-close {margin-top:14px;}
+.shortcut-capture { width:min(440px,calc(100vw - 28px)); }
+.shortcut-capture input { width:100%; }
+.shortcut-capture [role=status] { min-height:1.5em; color:var(--ink-2); }
+.shortcut-buttons { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+.shortcut-setting { display:flex; align-items:center; gap:10px; }
 .permission-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;}.permission-grid ul {padding:12px 28px;line-height:2;}.permission-invariants {margin-bottom:20px;color:var(--ink-2);}
-@media(max-width:700px){.permission-grid{grid-template-columns:1fr}.global-search [role=option]{grid-template-columns:80px 1fr}#tb-search{display:inline-flex!important}}
+@media(max-width:700px){.permission-grid{grid-template-columns:1fr}.global-search [role=option]{grid-template-columns:58px minmax(0,1fr) auto}#tb-search{display:inline-flex!important}}

@@ -1,17 +1,30 @@
-/* Chats workspace: tiled windows on the void. Windows are displays (sharp corners); arc marks focus, ember marks "needs you"
-   (an inset outline, not a border, so a window's size is only its share). */
-.sec-chats:has(>.ws-root){display:flex;flex-direction:column;height:100%;max-width:none;padding-bottom:14px}
+/* The open conversations share the workspace surface and divide it when split. */
+.sec-chats:has(>.ws-root){display:flex;flex-direction:column;height:100%;max-width:none;padding:0}
+.sec-chats .ws-tabs{display:flex;align-items:stretch;flex:none;min-width:0;min-height:36px;background:var(--bezel);border-bottom:1px solid var(--line)}
+.sec-chats .ws-tablist{display:flex;min-width:0;overflow:auto;scrollbar-width:thin}
+.sec-chats .ws-tab-item{display:flex;align-items:center;max-width:232px;min-width:112px;min-height:35px;border-right:1px solid var(--line);color:var(--ink-2)}
+.sec-chats .ws-tab-item.active{background:var(--display);border-top:2px solid var(--ember);color:var(--ink)}
+.sec-chats .ws-tab-item:not(.active):hover{background:var(--raised)}
+.sec-chats .ws-tab{display:flex;align-items:center;gap:8px;flex:1;align-self:stretch;min-width:0;padding:0 7px 0 13px;border:0;background:none;color:inherit;text-align:left;font:500 var(--t-sm)/1.2 var(--ui);cursor:pointer}
+.sec-chats .ws-tab-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-chats .ws-tab-close,.sec-chats .ws-tab-new{display:grid;place-items:center;flex:none;width:29px;min-height:28px;padding:0;border:0;border-radius:var(--r-ctl);background:none;color:var(--ink-3);cursor:pointer}
+.sec-chats .ws-tab-new{width:36px;align-self:center;margin-inline:4px}
+.sec-chats :is(.ws-tab-close,.ws-tab-new):hover{background:var(--raised);color:var(--ink)}
+@media (hover:hover){.sec-chats .ws-tab-item:not(.active):not(:hover):not(:focus-within) .ws-tab-close{opacity:0}}
+.sec-chats .ws-tab-item[data-s="run"] .ws-tab::before,.sec-chats .ws-tab-item[data-s="you"] .ws-tab::before{content:"";flex:none;width:5px;height:5px;border-radius:50%;background:var(--arc)}
+.sec-chats .ws-tab-item[data-s="you"] .ws-tab::before{background:var(--ember)}
+.sec-chats :is(.ws-tab-close,.ws-tab-new) .ic{width:15px;height:15px}
 .sec-chats .ws-root{flex:1;min-height:0;min-width:0;display:flex}
 .sec-chats .ws-split{flex:1 1 0px;min-width:0;min-height:0;display:flex}
 .sec-chats .ws-split.ws-col{flex-direction:column}
-.sec-chats .ws-div{flex:0 0 6px;position:relative;cursor:col-resize;touch-action:none}
+.sec-chats .ws-div{flex:0 0 6px;position:relative;cursor:col-resize;touch-action:none;background:var(--bezel)}
 .sec-chats .ws-split.ws-col>.ws-div{cursor:row-resize}
 .sec-chats .ws-div:hover::after{content:"";position:absolute;top:0;bottom:0;left:2.5px;width:1px;background:var(--line-2)}
 .sec-chats .ws-split.ws-col>.ws-div:hover::after{top:2.5px;bottom:auto;left:0;right:0;width:auto;height:1px}
 
-.sec-chats .ws-win{flex:1 1 0px;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--display);outline:1px solid transparent;outline-offset:-1px;border-radius:var(--r-display);overflow:hidden;container:ws / inline-size}
-.sec-chats .ws-win.focus{outline-color:color-mix(in srgb,var(--arc) 35%,transparent)}
-.sec-chats .ws-win[data-s="you"]{outline-color:var(--ember-line)}
+.sec-chats .ws-win{flex:1 1 0px;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--display);overflow:hidden;container:ws / inline-size}
+.sec-chats .ws-split .ws-win.focus>.ws-head{border-bottom-color:color-mix(in srgb,var(--arc) 40%,var(--line))}
+.sec-chats .ws-win[data-s="you"]>.ws-head{border-bottom-color:var(--ember-line)}
 .sec-chats .ws-head{flex:none;display:flex;align-items:center;gap:4px;min-height:36px;padding:4px 6px 4px 12px;border-bottom:1px solid var(--line)}
 .sec-chats .ws-dot{flex:none;width:6px;height:6px;margin-right:4px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--tick-hi)}
 .sec-chats .ws-win[data-s="run"]>.ws-head>.ws-dot{background:var(--arc);box-shadow:none}
@@ -28,25 +41,41 @@
   .sec-chats .ws-extra:not(:empty){order:1;flex:1 0 100%;margin:0;padding:0 0 2px 10px}
 }
 
-.sec-chats .ws-pane{flex:1;min-height:0;display:flex;flex-direction:column}
-.sec-chats .ws-log.cx-log{flex:1;min-height:0;overflow:auto;overflow-wrap:anywhere;gap:16px;padding:14px 16px}
-.sec-chats .ws-turn{display:flex;flex-direction:column;gap:16px}
+.sec-chats .ws-pane{--ws-reading-width:760px;--ws-gutter:clamp(12px,4cqi,28px);flex:1;min-height:0;display:flex;flex-direction:column}
+.sec-chats .ws-log.cx-log{flex:1;min-height:0;overflow:auto;overflow-wrap:anywhere;gap:18px;padding-block:20px;padding-inline:max(var(--ws-gutter),calc((100% - var(--ws-reading-width))/2));scrollbar-gutter:stable both-edges}
+.sec-chats .ws-turn{display:flex;flex-direction:column;gap:12px}
 .sec-chats .ws-turn:empty{display:none}
 .sec-chats .ws-fork-actions{display:flex;flex-wrap:wrap;gap:6px}
-.sec-chats .ws-turn+.ws-turn{margin-top:16px}
+.sec-chats .ws-turn+.ws-turn{margin-top:24px}
 .sec-chats .ws-turn-nav{padding:4px 16px 0}
 .sec-chats .ws-turn-nav select{width:100%;min-width:0}
 .sec-chats .ws-turn .ws-queued{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .sec-chats .ws-rec{display:contents}
 .sec-chats .ws-empty{color:var(--ink-3);font-size:var(--t-md)}
-.sec-chats .ws-dock{flex:none;padding:0 8px 8px}
+.sec-chats .ws-dock{flex:none;width:min(100%,calc(var(--ws-reading-width) + 2 * var(--ws-gutter)));margin-inline:auto;padding:0 var(--ws-gutter) 12px}
 .sec-chats .ws-dock .composer{margin:0}
+.sec-chats .ws-dock .composer:has(.ws-file-mention){position:relative}
+.sec-chats .ws-file-mention{position:absolute;inset-inline:0;bottom:calc(100% + 6px);z-index:3;padding:4px;background:var(--raised);border:1px solid var(--line-2);border-radius:var(--r-float);box-shadow:var(--shadow-float)}
+.sec-chats .ws-file-mention[hidden],.sec-chats .ws-file-mention p:empty{display:none}
+.sec-chats .ws-file-mention p{padding:4px 7px;font-size:var(--t-sm)}
+.sec-chats .ws-file-mention [role="listbox"]{max-height:min(210px,42cqh);overflow:auto}
+.sec-chats .ws-file-mention [role="option"]{display:block;width:100%;padding:5px 7px;border:0;border-radius:var(--r-ctl);background:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:var(--ink);font:var(--t-sm)/1.4 var(--ui);cursor:pointer}
+.sec-chats .ws-file-mention [role="option"]:is(:hover,[aria-selected="true"]){background:var(--hover);color:var(--arc-hi)}
+.sec-chats .ws-dock .comp-input{background:var(--bezel);border-radius:var(--r-group);gap:4px}
+.sec-chats .ws-compose-tools,.sec-chats .ws-compose-actions{display:flex;align-items:center;gap:4px;min-width:0}
+.sec-chats .ws-compose-tools:empty{display:none}
+.sec-chats .ws-compose-tools{order:-1;flex-wrap:wrap}
+.sec-chats .ws-compose-actions .send{background:var(--ember);color:var(--void)}
+.sec-chats .ws-compose-actions .send:not(:disabled):hover{background:var(--ember-hi);color:var(--void)}
+.sec-chats .ws-compose-tools .btn{padding-inline:7px;color:var(--ink-2)}
+.sec-chats .ws-compose-tools .btn[aria-expanded="true"]{background:var(--raised);color:var(--arc-hi);border-color:var(--line-2)}
 .sec-chats .ws-git-button{flex:none}
 .ws-stash-list{display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-height:50vh;overflow:auto}
 .ws-stash-entry{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;width:100%;padding-top:8px;border-top:1px solid var(--line)}
 .ws-stash-entry p{overflow-wrap:anywhere}
 .ws-stash-actions{display:flex;flex-wrap:wrap;gap:6px}
-.sec-chats .ws-corner .ws-dock,.sec-chats .ws-corner .ws-watch{padding-right:52px}
+.sec-chats .ws-corner .ws-watch{padding-right:52px}
+@container wsp (max-width:860px){.sec-chats .ws-corner .ws-dock{padding-right:52px}}
 .sec-chats .ws-ctx{padding:0 6px 8px}
 .sec-chats .ws-ctx:empty{display:none}
 
@@ -66,7 +95,7 @@
 .sec-chats .ws-folder{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-sm);color:var(--ink-2)}
 .sec-chats .ws-line{font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}
 .sec-chats .ws-line .btn{margin-left:6px}
-.sec-chats .ws-tool{min-width:0;padding-left:10px;border-left:1px solid var(--line-2);font-size:var(--t-sm);color:var(--ink-2)}
+.sec-chats .ws-tool{min-width:0;padding:4px 8px 4px 10px;border-left:1px solid var(--line-2);background:color-mix(in srgb,var(--bezel) 64%,var(--display));font-size:var(--t-sm);color:var(--ink-2)}
 .sec-chats .ws-tool.fail{border-left-color:var(--stop)}
 .sec-chats .ws-tool-h{display:flex;align-items:baseline;gap:8px;min-width:0}
 .sec-chats .ws-tool-h b{flex:none;font-weight:500;color:var(--ink)}
@@ -109,13 +138,16 @@
 .ws-pull-viewed input{margin:0;accent-color:var(--arc)}
 .ws-pull-commit,.ws-pull-pages{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ws-pull-commit button{flex:none}
-.sec-chats .ws-terminal-dock{flex:0 1 var(--terminal-height,min(38vh,380px));min-height:136px;max-height:max(136px,65%);display:flex;flex-direction:column;margin:0 8px 8px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bezel);overflow:hidden}
+.sec-chats .ws-terminal-dock{flex:0 1 var(--terminal-height,min(38vh,380px));min-height:136px;max-height:max(136px,65%);display:flex;flex-direction:column;border-top:1px solid var(--line);background:var(--bezel);overflow:hidden}
 .ws-terminal-grip{flex:0 0 12px;display:grid;place-items:center;cursor:ns-resize;touch-action:none}
 .ws-terminal-grip::after{content:'';width:44px;height:2px;border-radius:2px;background:var(--ink-3)}
 .ws-terminal-grip:is(:hover,:focus-visible)::after{background:var(--arc)}
 .ws-terminal-grip:focus-visible{outline:1px solid var(--arc);outline-offset:-2px}
 .ws-terminal-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px;gap:8px}
+.ws-terminal-actions{display:flex;gap:6px}
 .ws-terminal-slot{flex:1;min-height:80px;color:var(--ink-3)}
+.sec-chats .ws-terminal-maximized>.ws-terminal-dock{flex:1;max-height:none;border-top:0}
+.sec-chats .ws-terminal-maximized>:not(.ws-terminal-dock),.ws-terminal-maximized .ws-terminal-grip{display:none}
 .sec-chats .ws-project-layout{flex-direction:row;min-width:0}
 .sec-chats .ws-project-chat{min-width:0}
 .sec-chats .ws-project-preview{flex:0 0 clamp(270px,46%,900px);min-width:0;min-height:0;display:flex;flex-direction:column;gap:6px;padding:8px;border-left:1px solid var(--line);background:var(--bezel)}
@@ -154,8 +186,11 @@
 .sec-chats .ws-watch{flex:none;padding:8px 16px 12px;border-top:1px solid var(--line);font-size:var(--t-sm)}
 
 /* Turns: Daniel's sit in a quiet full-width block (a display surface, not a bubble); Helios's carry the ember name. */
-.sec-chats .ws-log .entry.me{padding:8px 12px;background:var(--raised);border-radius:var(--r-display);color:var(--ink)}
-.sec-chats .ws-log .entry::before{display:block;margin-bottom:3px;font:600 var(--t-xs)/1.3 var(--ui);color:var(--ink-3)}
+.sec-chats .ws-log .entry.me{padding:3px 12px;border-left:2px solid var(--ember-line);color:var(--ink)}
+.sec-chats .ws-log .entry.me>p{white-space:pre-wrap;line-height:1.55}
+.sec-chats .ws-log .entry.ai{padding-inline:2px}
+.sec-chats .ws-log .entry.ai .md,.sec-chats .ws-log .entry.ai .md li{line-height:1.62}
+.sec-chats .ws-log .entry::before{display:block;margin-bottom:5px;font:600 var(--t-xs)/1.3 var(--ui);color:var(--ink-3)}
 .sec-chats .ws-log .entry.me::before{content:"You"}
 .sec-chats .ws-log .entry.ai:not(:has(.who))::before{content:"Helios";color:var(--ember-hi)}
 .sec-chats .ws-log .entry.ai .who{font-weight:600;color:var(--ember-hi)}
@@ -179,6 +214,13 @@
 
 /* Small windows (three or four rows): the log keeps the room. The composer is one line; its chips show while Daniel is in it, and a chip that is on (Force local) always shows. */
 .sec-chats .ws-pane{container:wsp / size}
+@container wsp (min-width:440px) and (min-height:360px){
+  .sec-chats .ws-dock .comp-input{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:7px 8px}
+  .sec-chats .ws-dock .comp-input textarea{grid-area:1/1/2/-1;width:100%;min-height:46px;padding:4px}
+  .sec-chats .ws-dock .comp-input::before{content:"";grid-area:2/1/3/-1;align-self:start;border-top:1px solid var(--line);pointer-events:none}
+  .sec-chats .ws-compose-tools{grid-area:2/1;align-self:end;padding-top:5px}
+  .sec-chats .ws-compose-actions{grid-area:2/2;align-self:end;padding-top:5px}
+}
 @container wsp (max-height:300px){
   .sec-chats .ws-log.cx-log{gap:10px;padding:8px 12px}
   .sec-chats .ws-ctx:empty{display:none}
@@ -188,6 +230,8 @@
   .sec-chats .chat-compose .round-btn{width:28px;height:28px}
   .sec-chats .chat-compose:not(:focus-within) .comp-foot>:not([aria-pressed="true"]){display:none}
   .sec-chats .chat-compose:not(:focus-within) .comp-foot{padding-top:2px}
+  .sec-chats .ws-turn+.ws-turn{margin-top:14px}
+  .sec-chats .ws-log .entry.me{padding-block:6px}
 }
 .ws-excerpts{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .ws-excerpts[hidden],.ws-excerpt-preview[hidden]{display:none}

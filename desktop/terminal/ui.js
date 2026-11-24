@@ -2,6 +2,8 @@
   'use strict';
   const terminal = window.heliosTerminal, get = id => document.getElementById(id);
   const tabs = get('tabs'), tabNew = get('tab-new'), tabClose = get('tab-close'), preferences = new Map();
+  const tabRename = get('tab-rename'), nameDialog = get('tab-name-dialog'), tabName = get('tab-name');
+  const nameSave = get('tab-name-save'), nameError = get('tab-name-error');
   const splitRight = get('split-right'), splitDown = get('split-down'), unsplit = get('unsplit');
   const attach = get('attach-output');
   const keepHistory = get('keep-history'), historyError = get('history-error');
@@ -15,8 +17,9 @@
   layout.append(secondary);
   const panes = [primary,secondary].map(element => window.createTerminalPane(element,preferences,select,reportError));
   const updateActions = window.createProjectActions(get, terminal.control, tab => get('tab-'+tab)?.focus());
-  let current, attaching=false;
+  let current, renameBinding, attaching=false;
   const focused = () => panes.find(pane=>pane.tab()===current?.tab);
+  const updateFind = window.createTerminalFind(get,focused);
   function setRatio(direction, value) {
     const first=Math.max(25,Math.min(75,Math.round(value)));
     ratios[direction]=first;
@@ -41,13 +44,13 @@
         button.type='button';
         button.id='tab-'+tab.id;
         button.dataset.id=tab.id;
-        button.textContent=tab.name;
         button.setAttribute('role','tab');
         button.setAttribute('aria-controls','tab-content');
         button.onclick=()=>control('tab-select',tab.id);
         tabs.append(button);
       }
-      button.title=tab.status;
+      if (button.textContent!==tab.name) button.textContent=tab.name;
+      button.title=tab.name+', '+tab.status;
       button.dataset.running=String(tab.status==='Shell running');
       button.setAttribute('aria-selected',String(state.tab===tab.id));
       button.tabIndex=state.tab===tab.id?0:-1;
@@ -55,6 +58,7 @@
     layout.setAttribute('aria-labelledby','tab-'+state.tab);
     tabNew.disabled=!state.canAdd;
     tabClose.disabled=state.tabs.length<2;
+    tabRename.disabled=false;
     splitRight.disabled=state.split?.direction==='right';
     splitDown.disabled=state.split?.direction==='down';
     unsplit.hidden=!state.split;
@@ -74,6 +78,7 @@
     const shown=state.split?.panes ?? [state];
     panes.forEach((pane,index)=>{if(pane.tab()!==shown[index]?.tab)pane.remember();});
     current=state;
+    if (nameDialog.open && !sameRenameTarget(renameBinding)) nameDialog.close();
     if(direction)layout.dataset.split=direction;
     else delete layout.dataset.split;
     secondary.hidden=!state.split;
@@ -90,6 +95,7 @@
     });
     renderTabs(state);
     updateActions(state);
+    updateFind(state,focused());
     if(switched){
       reportError();
       if(tabActionFocused)get('tab-'+state.tab)?.focus();
@@ -105,7 +111,7 @@
     interrupt.disabled=stop.disabled=!running;
     syncMode();
     updateSelection();
-    if (becameReady && !get('actions').open && (document.activeElement===document.body || switched || document.activeElement===start)) focused()?.focusInput();
+    if (becameReady && !document.querySelector('dialog[open]') && (document.activeElement===document.body || switched || document.activeElement===start)) focused()?.focusInput();
     if(layoutChanged&&layoutActionFocused){
       if(running)focused()?.focusInput();
       else if(!start.disabled)start.focus();
@@ -130,6 +136,41 @@
   async function select(id) {
     if(await control('tab-select',id) && current?.tab===id)focused()?.focusInput();
   }
+  const sameRenameTarget = target => target && target.tab===current?.tab && target.handle===current?.handle;
+  function renameTab() {
+    const tab = current?.tabs.find(item=>item.id===current.tab);
+    if (!tab || nameDialog.open) return;
+    renameBinding={tab:tab.id,handle:current.handle};
+    tabName.value=tab.name;
+    nameSave.disabled=false;
+    nameError.hidden=true;
+    nameDialog.showModal();
+    tabName.select();
+  }
+  tabName.form.onsubmit=async event=>{
+    event.preventDefault();
+    const target=renameBinding;
+    if (nameSave.disabled || !sameRenameTarget(target)) return;
+    nameSave.disabled=true;
+    nameError.hidden=true;
+    try {
+      const result=await terminal.control('tab-rename',tabName.value,target.tab,target.handle);
+      if (renameBinding!==target || !nameDialog.open) return;
+      if (!result.ok) throw Error(result.error);
+      nameDialog.close();
+    } catch (e) {
+      if (renameBinding===target && nameDialog.open) {
+        nameError.textContent=e.message;
+        nameError.hidden=false;
+      }
+    } finally { if (renameBinding===target) nameSave.disabled=false; }
+  };
+  get('tab-name-cancel').onclick=()=>nameDialog.close();
+  nameDialog.onclose=()=>{
+    if (nameDialog.open) return;
+    if (sameRenameTarget(renameBinding)) get('tab-'+renameBinding.tab)?.focus();
+    renameBinding=undefined;
+  };
   terminal.onOutput(render);
   terminal.state().then(state=>{if(!current)render(state);}).catch(()=>{});
   start.onclick=()=>control('start');
@@ -138,6 +179,7 @@
   keepHistory.onclick=()=>control('keep-history',!current?.keepHistory);
   mode.onclick=()=>{focused()?.toggle();syncMode();updateSelection();};
   tabNew.onclick=()=>control('tab-new');
+  tabRename.onclick=renameTab;
   tabClose.onclick=()=>control('tab-close');
   splitRight.onclick=()=>control('split','right');
   splitDown.onclick=()=>control('split','down');
@@ -189,6 +231,7 @@
     const items=current?.tabs;
     if(!items||!event.target.matches('[role="tab"]'))return;
     const index=items.findIndex(tab=>tab.id===event.target.dataset.id);
+    if(event.key==='F2' && items[index]?.id===current.tab){event.preventDefault();renameTab();return;}
     let next;
     if(event.key==='ArrowLeft')next=(index-1+items.length)%items.length;
     else if(event.key==='ArrowRight')next=(index+1)%items.length;
@@ -200,7 +243,7 @@
     if(await control('tab-select',id))get('tab-'+id)?.focus();
   });
   document.addEventListener('keydown',event=>{
-    if(get('actions').open)return;
+    if(document.querySelector('dialog[open]'))return;
     if(event.target.closest?.('.terminal-pane[data-focused="false"]'))return;
     if(event.key==='Escape'){event.preventDefault();control('hide');}
     if(event.ctrlKey&&!event.metaKey&&event.key.toLowerCase()==='c'&&!window.getSelection()?.toString()&&!focused()?.hasLineSelection()){

@@ -74,6 +74,21 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
     for (let index=first;index<end;index++) rows.push(saved[index % historyRows].runs);
     return { first, rows };
   }
+  function find(query) {
+    const pattern = new RegExp(RegExp.escape(query),'giu'), matches = [];
+    const first = alternate ? 0 : firstSaved, live = alternate ? 0 : nextSaved;
+    const grid = current().grid;
+    for (let row=live+grid.length-1; row>=first; row--) {
+      const source = row>=live ? grid[row-live].map(cell=>cell.text) : saved[row%historyRows].runs.map(([text])=>text);
+      const found = [...source.join('').matchAll(pattern)];
+      for (let i=found.length-1; i>=0; i--) {
+        if (matches.length===2000) return {matches:matches.reverse(),capped:true};
+        const match = found[i];
+        matches.push({row,start:match.index,end:match.index+match[0].length});
+      }
+    }
+    return {matches:matches.reverse(),capped:false};
+  }
   const current = () => alternate || normal;
   function move(b,row,col) {
     b.row=clamp(row,height-1); b.col=clamp(col,columns-1); b.wrapped=false;
@@ -272,5 +287,5 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
     return { columns,height,lines:b.grid.map(styledRuns),alternate:!!alternate,applicationCursor,bracketedPaste,mouseMode,mouseEncoding,
       history:alternate?null:{first:firstSaved,next:nextSaved},cursor:cursorVisible?{row:b.row,column:b.col}:null };
   }
-  return {write,resize,snapshot,history,archive};
+  return {write,resize,snapshot,history,find,archive};
 }

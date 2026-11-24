@@ -27,13 +27,15 @@
     node.innerHTML = `<div class="ws-log cx-log" role="log"><div class="ws-rec"></div><div class="cx-new"></div></div>` +
       `<div class="ws-dock"><div class="composer chat-compose"><div class="ws-ctx"></div><div class="comp-input">` +
       `<label class="sr-only" for="ws-in-${n}">Message</label><textarea id="ws-in-${n}" rows="1" placeholder="Ask Helios…"></textarea>` +
+      `<div class="ws-compose-actions">` +
       `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button>` +
-      `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button></div>` +
+      `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button></div></div>` +
       `<div class="comp-foot"><button class="comp-chip" type="button" data-cx="local" aria-pressed="false">Force local</button><span class="spacer"></span>` +
       H.effortChip('data-cx="model"', model, effort) + `</div></div></div>`;
     const log = node.querySelector('.ws-log'), rec = node.querySelector('.ws-rec'), live = node.querySelector('.cx-new'), ta = node.querySelector('textarea');
     const composer = node.querySelector('.composer'), chip = node.querySelector('[data-cx="model"]'), localChip = node.querySelector('[data-cx="local"]');
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
+    const updateDraft = () => { grow(); win.save(); };
     const paintChips = () => { H.paintModelChip(chip, model, effort); localChip.setAttribute('aria-pressed', String(local)); };
 
     /* the saved transcript, then this window's turns until the record holds them. A saved turn replaces every live turn before it:
@@ -83,7 +85,7 @@
       const text = ta.value.trim();
       if (!text) { ta.focus(); return; }
       if (st.busy) return;
-      ta.value = ''; grow();
+      ta.value = ''; updateDraft();
       turn(text);
       H.chat.reply(st, { chatId: st.chatId, text, choice: model, effort, forceLocal: local, context: note ? [note.ref] : [] }, live, scroll);   /* it renders the Markdown itself */
       const r = live.lastElementChild;   /* the reply itself carries _md, which settle() compares with the record */
@@ -96,21 +98,22 @@
       if (!note) return;
       const c = document.createElement('span'), x = document.createElement('button');
       c.className = 'comp-chip ctx'; c.textContent = note.title;
-      x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove note context'); x.onclick = () => { note = null; renderNote(); };
+      x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove note context'); x.onclick = () => { note = null; renderNote(); win.save(); };
       c.appendChild(x); box.appendChild(c);
     }
-    const setEffort = v => { effort = v; paintChips(); };
-    const openPicker = () => H.modelMenu(chip, model, v => { model = v; paintChips(); }, effort, setEffort);
-    const unbindNotes = H.chat.bindNotes(ta, 'ws-note-' + n, picked => { note = picked; renderNote(); });
+    const setEffort = v => { effort = v; paintChips(); updateDraft(); };
+    const openPicker = () => { updateDraft(); H.modelMenu(chip, model, v => { model = v; paintChips(); win.save(); }, effort, setEffort); };
+    const unbindNotes = H.chat.bindNotes(ta, 'ws-note-' + n, picked => { note = picked; renderNote(); updateDraft(); });
     const unbindSlash = H.chat.bindCommands(ta, 'ws-slash-' + n, { model: openPicker, effort: () => H.effortMenu(chip, model, effort, setEffort), local: () => localChip.click(), send,
       newChat: () => H.workspace.open({ kind: 'chat', id: '' }, 'right'), project: H.workspace.newProject && (() => H.workspace.newProject()) });
-    ta.addEventListener('input', grow);
+    ta.addEventListener('input', updateDraft);
+    ta.addEventListener('focus', grow);
     ta.addEventListener('keydown', e => { if (!e.defaultPrevented && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
     node.addEventListener('click', e => {
       const b = e.target.closest('[data-cx]');
       if (!b) return;
       if (b.dataset.cx === 'send') { if (st.busy) st.controller?.abort(); else send(); }
-      else if (b.dataset.cx === 'local') { local = !local; paintChips(); }
+      else if (b.dataset.cx === 'local') { local = !local; paintChips(); updateDraft(); }
       else if (b.dataset.cx === 'model') openPicker();
     });
     if (H.voice) H.voice.bind(node.querySelector('[data-cx="mic"]'), () => {
@@ -135,15 +138,18 @@
           onSubmit(form) { const title = form.querySelector('[name="title"]').value.trim(); if (!title) return 'Give the chat a name.'; H.call('PATCH', '/api/chats/' + encodeURIComponent(st.chatId), { title }).catch(e => H.toast(e.message)); return true; } }) },
         { label: 'Move to Trash', icon: 'trash', run: () => H.trashChat(st.chatId) }
       ] : [{ label: 'Nothing to rename yet', disabled: true, run() {} }],
-      appendDraft(text) { ta.value += text; grow(); ta.focus(); },
+      appendDraft(text) { ta.value += text; updateDraft(); ta.focus(); },
       level: () => local ? 'local' : record()?.sensitivity || 'cloud',
       takesLocal: () => true,
-      forceLocal() { local = true; paintChips(); },
-      save: () => ({ model, effort, local }),
+      forceLocal() { local = true; paintChips(); win.save(); },
+      save: () => ({ model, effort, local, ...(ta.value ? {draft: ta.value, note} : {}) }),
       restore(saved) {
         if (typeof saved.model === 'string') model = saved.model;
         if (typeof saved.effort === 'string') effort = saved.effort;
         local = saved.local === true; paintChips();
+        if (typeof saved.draft === 'string') ta.value = saved.draft;
+        if (typeof saved.note?.ref === 'string' && typeof saved.note?.title === 'string') { note = saved.note; renderNote(); }
+        if (ta.value) requestAnimationFrame(grow);
       },
       destroy() { off(); unbindNotes(); unbindSlash(); }
     };

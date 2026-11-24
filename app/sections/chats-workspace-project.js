@@ -11,14 +11,10 @@
   const TOOLS = ['Cursor', 'OpenCode', 'Hermes', 'Antigravity'], OWN = 'Works on its own';   /* the brain gates these on a granted folder */
   const own = b => TOOLS.includes(b);
   const carryEditsField = '<label class="ws-carry-edits"><input type="checkbox" name="carryEdits"> Copy staged and unstaged edits and new files</label>';
-  const displacedDrafts = new Map();
   function openBesideProject(id) {
     const leaf = { kind:'project', id };
     if (!H.workspace.open(leaf, 'right') && !H.workspace.open(leaf, 'down')) {
-      const focused = H.workspace.windows().find(w => w.focused);
-      const draft = focused?.pane?.draftText?.();
-      if (focused?.leaf.kind === 'project' && draft) displacedDrafts.set(focused.leaf.id,draft);
-      H.workspace.open(leaf,'focus');
+      H.workspace.open(leaf,'tab');
     }
     return H.workspace.windows().find(w => w.leaf.id === id && w.leaf.kind === 'project')?.pane;
   }
@@ -53,13 +49,154 @@
     return cap(st[1]) + (a ? ': ' + a : '');
   };
 
+  const imageTypes = ['image/png','image/jpeg','image/webp'];
+  let imageStore;
+  function draftImage(key, write, value) {
+    imageStore ||= new Promise((resolve,reject) => {
+      if (!window.indexedDB) { reject(Error('Image storage is unavailable')); return; }
+      const request = indexedDB.open('helios.workspace',1);
+      request.onupgradeneeded = () => request.result.createObjectStore('images');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(Error('Image storage is unavailable'));
+    });
+    return imageStore.then(db => new Promise((resolve,reject) => {
+      const tx = db.transaction('images',write ? 'readwrite' : 'readonly'), store = tx.objectStore('images');
+      const request = write ? (value ? store.put(value,key) : store.delete(key)) : store.get(key);
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error);
+    }));
+  }
+  async function draftJpeg(file) {
+    if (!imageTypes.includes(file.type)) throw Error('Choose a PNG, JPEG, or WebP image');
+    if (file.size > 20_000_000) throw Error('Choose an image smaller than 20 MB');
+    const bitmap = await createImageBitmap(file).catch(() => null);
+    if (!bitmap) throw Error('Could not open that image');
+    try {
+      const canvas = el('canvas'), context = canvas.getContext('2d',{alpha:false});
+      for (const [edge,quality] of [[1280,0.84],[1280,0.64],[960,0.68]]) {
+        const scale = Math.min(1,edge/Math.max(bitmap.width,bitmap.height));
+        canvas.width = Math.max(1,Math.round(bitmap.width*scale));
+        canvas.height = Math.max(1,Math.round(bitmap.height*scale));
+        context.fillStyle = '#fff';
+        context.fillRect(0,0,canvas.width,canvas.height);
+        context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+        const data = canvas.toDataURL('image/jpeg',quality).split(',')[1];
+        if (data?.startsWith('/9j/') && data.length<=768_000) return data;
+      }
+      throw Error('The image is too large to attach');
+    } finally { bitmap.close(); }
+  }
+
+  function projectFilePicker(dock, input, endpoint, onInsert) {
+    const menu = el('div','ws-file-mention'), status = el('p','faint'), list = el('div');
+    menu.hidden = true;
+    list.id = input.id + '-files';
+    list.setAttribute('role','listbox');
+    list.setAttribute('aria-label','Project file suggestions');
+    status.setAttribute('role','status');
+    menu.append(status,list);
+    dock.querySelector('.comp-input').before(menu);
+    input.setAttribute('aria-autocomplete','list');
+    input.setAttribute('aria-controls',list.id);
+    input.setAttribute('aria-expanded','false');
+    let active, timer, controller, paths = [], selected = 0;
+    const token = /(?:^|[\s(])@([^@\s\x60:"<>]*)$/u;
+    const suffix = /^[^@\s\x60:"<>]*/u;
+    function mention() {
+      const pos = input.selectionStart;
+      if (document.activeElement!==input || pos!==input.selectionEnd) return;
+      const match = token.exec(input.value.slice(0,pos));
+      if (!match || match[1].length>160) return;
+      return {start:pos-match[1].length-1, end:pos+suffix.exec(input.value.slice(pos))[0].length, q:match[1]};
+    }
+    function hide() {
+      clearTimeout(timer); controller?.abort();
+      controller=undefined; active=undefined; paths=[]; selected=0;
+      menu.hidden=true; list.replaceChildren(); status.textContent='';
+      input.setAttribute('aria-expanded','false');
+      input.removeAttribute('aria-activedescendant');
+    }
+    function pick(index) {
+      const at=mention(), path=paths[index];
+      if (!at || !path || !active || at.start!==active.start || at.q!==active.q) { hide(); return; }
+      const tick = String.fromCharCode(96), value='./'+path;
+      const runs = value.match(/\x60+/g) || [];
+      const fence = tick.repeat(1+Math.max(0,...runs.map(run=>run.length)));
+      const label = runs.length ? ' '+value+' ' : value;
+      const end = input.value[at.end]===' ' ? at.end+1 : at.end;
+      input.setRangeText(fence+label+fence+' ',at.start,end,'end');
+      hide(); onInsert(); input.focus();
+    }
+    function mark(scroll = false) {
+      for (const [index,option] of Array.from(list.children).entries()) option.setAttribute('aria-selected',String(index===selected));
+      const option = list.children[selected];
+      if (!option) return;
+      input.setAttribute('aria-activedescendant',option.id);
+      if (scroll) option.scrollIntoView({block:'nearest'});
+    }
+    async function search(at) {
+      timer=undefined;
+      if (!dock.isConnected || document.activeElement!==input) { hide(); return; }
+      const pending = controller = new AbortController();
+      const url = endpoint + '?' + new URLSearchParams({kind:'search',q:at.q});
+      try {
+        const response = await fetch(url, {credentials:'same-origin',cache:'no-store',headers:H.auth.headers(),signal:pending.signal});
+        if (!response.ok) throw Error('Project file search unavailable');
+        const result = await response.json();
+        const current = mention();
+        if (active!==at || !dock.isConnected || current?.start!==at.start || current.end!==at.end || current.q!==at.q) return;
+        paths = Array.isArray(result.paths) ? result.paths.filter(path=>typeof path==='string'&&path.length>0&&path.length<=2048) : [];
+        for (const [index,path] of paths.entries()) {
+          const row = el('button',null,path);
+          row.type='button'; row.tabIndex=-1; row.id=list.id+'-'+index; row.title=path;
+          row.setAttribute('role','option');
+          row.onpointerdown=event=>event.preventDefault();
+          row.onclick=()=>pick(index);
+          list.append(row);
+        }
+        status.textContent=paths.length ? (result.capped?'More files may match':'') :
+          result.capped?'No matches in scanned files':'No matching project files';
+        mark();
+      } catch {
+        if (active===at && !pending.signal.aborted) status.textContent='Project file search unavailable';
+      } finally { if (controller===pending) controller=undefined; }
+    }
+    function refresh() {
+      const at=mention();
+      if (at && active && at.start===active.start && at.end===active.end && at.q===active.q) return;
+      hide();
+      if (!at) return;
+      active=at; menu.hidden=false; status.textContent='Finding files…';
+      input.setAttribute('aria-expanded','true');
+      timer=setTimeout(()=>search(at),140);
+    }
+    input.addEventListener('input',refresh);
+    input.addEventListener('blur',hide);
+    input.addEventListener('select',()=>{if (active) refresh();});
+    return {hide, key(event) {
+      if (!active || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
+      if (event.key==='Escape') { hide(); event.stopPropagation(); }
+      else if (paths.length && ['ArrowUp','ArrowDown'].includes(event.key)) {
+        selected=(selected+(event.key==='ArrowDown'?1:paths.length-1))%paths.length;
+        mark(true);
+      } else if (paths.length && ['Enter','Tab'].includes(event.key)) pick(selected);
+      else if (event.key!=='Enter' || (!timer && !controller)) return false;
+      event.preventDefault();
+      return true;
+    }};
+  }
+
   /* a draft box in a dock: Enter sends, Shift+Enter breaks the line, a failed send puts the text back. Returns appendDraft. */
-  function composer(dock, placeholder, post, history) {
+  function composer(dock, placeholder, post, history, {images = false, files, save, takesLocal}) {
     const n = ++count;
     dock.innerHTML = `<div class="composer chat-compose"><div class="comp-input"><label class="sr-only" for="ws-pin-${n}">Message</label><textarea id="ws-pin-${n}" rows="1"></textarea>` +
-      `<button class="round-btn send" type="button" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div></div>`;
+      `<div class="ws-compose-tools"></div><div class="ws-compose-actions"><button class="round-btn send" type="button" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div></div></div>`;
     const ta = dock.querySelector('textarea'), grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
-    let recalled = -1, recallCaret = 0, excerpts = [], screenshot, sendingShot = false;
+    let recalled = -1, recallCaret = 0, excerpts = [], attachedImage, imageKey;
+    let sendingImage = false, readingImage = false, localOnly = false, disposed = false;
+    const updateDraft = () => { grow(); save(); };
+    const filePicker = files && projectFilePicker(dock,ta,files,()=>{recalled=-1;updateDraft();});
     const tray = el('div', 'ws-excerpts'), attachment = el('div', 'ws-screenshot');
     tray.hidden = attachment.hidden = true;
     dock.querySelector('.comp-input').before(tray,attachment);
@@ -67,7 +204,8 @@
     const excerptText = ({name,text}) => 'Terminal excerpt from ' + name + '\n' + text.split('\n').map(line => '> ' + line).join('\n');
     const draftText = () => [ta.value, ...excerpts.map(excerptText)].filter(Boolean).join('\n\n');
     function clear() {
-      recalled = -1; ta.value = ''; excerpts = []; tray.replaceChildren(); tray.hidden = true; grow();
+      filePicker?.hide();
+      recalled = -1; ta.value = ''; localOnly = false; excerpts = []; tray.replaceChildren(); tray.hidden = true; updateDraft();
     }
     function addExcerpt(excerpt) {
       const row = el('div', 'ws-excerpt');
@@ -81,7 +219,7 @@
       remove.setAttribute('aria-label', 'Remove terminal excerpt from ' + excerpt.name);
       remove.onclick = () => {
         excerpts = excerpts.filter(item => item !== excerpt);
-        row.remove(); tray.hidden = !excerpts.length; ta.focus();
+        row.remove(); tray.hidden = !excerpts.length; save(); ta.focus();
       };
       row.append(title,remove,preview);
       excerpts.push(excerpt);
@@ -89,32 +227,47 @@
       tray.hidden = false;
       recalled = -1;
     }
-    function showScreenshot(value) {
-      screenshot = value;
+    function showAttachment(value) {
+      if (imageKey) draftImage(imageKey,true).catch(() => {});
+      if (value) {
+        imageKey = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+        const key = imageKey;
+        draftImage(key,true,value).catch(() => {
+          if (key === imageKey) H.toast('This image could not be saved for recovery');
+        });
+      } else imageKey = undefined;
+      renderAttachment(value);
+      save(true);
+    }
+    function renderAttachment(value) {
+      attachedImage = value;
       attachment.replaceChildren();
       attachment.hidden = !value;
       if (!value) return;
       const image = el('img'), remove = el('button','btn sm','Remove');
-      image.alt = 'Preview screenshot';
-      image.src = 'data:image/jpeg;base64,' + value;
+      image.alt = value.label;
+      image.src = 'data:image/jpeg;base64,' + value.data;
       remove.type = 'button';
-      remove.setAttribute('aria-label','Remove preview screenshot');
-      remove.onclick = () => { showScreenshot(); ta.focus(); };
-      attachment.append(image,el('span',null,'Preview screenshot'),remove);
+      remove.setAttribute('aria-label','Remove ' + value.label.toLowerCase());
+      remove.onclick = () => { showAttachment(); ta.focus(); };
+      attachment.append(image,el('span',null,value.label),remove);
       recalled = -1;
     }
     function send() {
-      if (sendingShot) return;
-      const text = draftText().trim() || (screenshot ? 'Inspect the attached preview screenshot.' : '');
+      if (sendingImage) return;
+      if (readingImage) { H.toast('Wait for the image to finish loading'); return; }
+      const text = draftText().trim() || attachedImage?.prompt || '';
       if (!text) { ta.focus(); return; }
       if (text.length > 200_000) { H.toast('This draft is too long to send.'); return; }
-      const pendingText = ta.value, pendingExcerpts = excerpts, pendingShot = screenshot;
-      sendingShot = !!pendingShot;
+      if (localOnly && !takesLocal()) { H.toast('This draft contains local-only data. Choose a local model to send it.'); return; }
+      const pendingText = ta.value, pendingExcerpts = excerpts, pendingImage = attachedImage, pendingLocal = localOnly;
+      sendingImage = !!pendingImage;
       clear();
-      showScreenshot();
-      post(text,pendingShot).catch(e => {
+      showAttachment();
+      post(text,pendingImage?.data).catch(e => {
+        if (disposed) return;
         H.toast(e.message);
-        if (pendingShot) showScreenshot(pendingShot);
+        if (pendingImage) showAttachment(pendingImage);
         if (pendingExcerpts.length) {
           const laterExcerpts = excerpts;
           excerpts = [];
@@ -123,16 +276,18 @@
           for (const excerpt of laterExcerpts) addExcerpt(excerpt);
         }
         ta.value = [pendingText,ta.value].filter(Boolean).join('\n\n');
-        grow();
-      }).finally(() => { sendingShot = false; });
+        localOnly ||= pendingLocal;
+        updateDraft();
+      }).finally(() => { if (pendingImage) sendingImage = false; });
     }
-    ta.addEventListener('input', () => { recalled = -1; grow(); });
+    ta.addEventListener('input', () => { recalled = -1; if (!ta.value) localOnly = false; updateDraft(); });
+    ta.addEventListener('focus', grow);
     ta.addEventListener('keydown', e => {
-      if (e.isComposing) return;
+      if (e.isComposing || filePicker?.key(e)) return;
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); return; }
       if (!history || e.altKey || e.shiftKey || e.metaKey || e.ctrlKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
       const up = e.key === 'ArrowUp';
-      if (recalled === -1 && (!up || ta.value || excerpts.length || screenshot)) return;
+      if (recalled === -1 && (!up || ta.value || excerpts.length || attachedImage)) return;
       const caret = ta.selectionStart;
       if (caret !== ta.selectionEnd || caret !== recallCaret && caret !== (up ? 0 : ta.value.length)) return;
       const prompts = history();
@@ -144,18 +299,91 @@
       ta.value = prompts[recalled] || '';
       recallCaret = up ? 0 : ta.value.length;
       ta.setSelectionRange(recallCaret, recallCaret);
-      grow();
+      updateDraft();
     });
-    dock.querySelector('.send').addEventListener('click', send);
-    const append = (text, focus = true) => { recalled = -1; ta.value += text; grow(); if (focus) ta.focus(); };
-    return Object.assign(append, { text:draftText, clear, attachScreenshot(value) {
-      if (sendingShot) return false;
-      showScreenshot(value);
+    const sendButton = dock.querySelector('.send');
+    sendButton.addEventListener('click', send);
+    function canAttach() {
+      if (readingImage || sendingImage) H.toast('Wait for the current image');
+      else if (attachedImage) H.toast('Remove the attached image before adding another');
+      else return true;
+      return false;
+    }
+    if (images) {
+      const picker = el('input'), button = el('button','round-btn');
+      picker.type = 'file'; picker.accept = imageTypes.join(','); picker.hidden = true;
+      button.type = 'button'; button.innerHTML = H.icon('upload');
+      button.setAttribute('aria-label','Attach image'); button.dataset.tip = 'Attach image';
+      sendButton.before(picker,button);
+      button.onclick = () => { if (canAttach()) picker.click(); };
+      async function attachFiles(files) {
+        if (!canAttach()) return;
+        if (files.length!==1) { H.toast('Attach one image at a time'); return; }
+        readingImage = true;
+        try {
+          const data = await draftJpeg(files[0]);
+          if (dock.isConnected) {
+            showAttachment({data,label:'Attached image',prompt:'Inspect the attached image.'});
+            ta.focus();
+          }
+        } catch (error) { if (dock.isConnected) H.toast(error.message); }
+        finally { readingImage = false; }
+      }
+      picker.onchange = () => {
+        if (picker.files.length) void attachFiles(picker.files);
+        picker.value = '';
+      };
+      ta.addEventListener('paste',event => {
+        const clipboard = event.clipboardData;
+        if (!clipboard?.files.length) return;
+        if (!clipboard.getData('text/plain')) event.preventDefault();
+        void attachFiles(clipboard.files);
+      });
+      dock.addEventListener('dragover',event => {
+        if (!event.dataTransfer?.types.includes('Files')) return;
+        event.preventDefault(); event.dataTransfer.dropEffect = 'copy';
+      });
+      dock.addEventListener('drop',event => {
+        const transfer = event.dataTransfer;
+        if (!transfer?.types.includes('Files')) return;
+        event.preventDefault();
+        if (transfer.files.length) void attachFiles(transfer.files);
+      });
+    }
+    const append = (text, focus = true) => { recalled = -1; ta.value += text; updateDraft(); if (focus) ta.focus(); };
+    return Object.assign(append, { text:draftText, clear, markLocal() { localOnly = true; }, save() {
+      if (ta.value || excerpts.length || imageKey) return {draft: ta.value, excerpts, localOnly, imageKey};
+    }, restore(saved) {
+      if (typeof saved.draft === 'string') ta.value = saved.draft;
+      localOnly = saved.localOnly === true;
+      if (Array.isArray(saved.excerpts)) {
+        for (const item of saved.excerpts) {
+          if (typeof item?.name === 'string' && typeof item.text === 'string') addExcerpt({name:item.name,text:item.text});
+        }
+      }
+      if (ta.value) requestAnimationFrame(grow);
+      if (images && typeof saved.imageKey === 'string') {
+        const key = imageKey = saved.imageKey;
+        readingImage = true;
+        draftImage(key,false).catch(() => null).then(value => {
+          if (key !== imageKey) return;
+          readingImage = false;
+          if (value) renderAttachment(value);
+          else { imageKey = undefined; save(); }
+        });
+      }
+    }, dispose() {
+      disposed = true;
+      if (imageKey) draftImage(imageKey,true).catch(() => {});
+      imageKey = undefined;
+    }, attachScreenshot(data) {
+      if (!canAttach()) return;
+      showAttachment({data,label:'Preview screenshot',prompt:'Inspect the attached preview screenshot.'});
       ta.focus();
-      return true;
     }, attachTerminal(excerpt) {
       if (draftText().length + excerptText(excerpt).length + 2 > 200_000) return false;
-      addExcerpt(excerpt);
+      addExcerpt({name:excerpt.name,text:excerpt.text});
+      save();
       return true;
     } });
   }
@@ -2162,24 +2390,20 @@
       select.value = '';
     };
     const dock = node.querySelector('.ws-dock');
+    const takesLocal = () => String(s?.backend || '').startsWith('Local');
     const draft = composer(dock, 'Tell Helios what to do in this folder…', (text,image) => H.call('POST', `${BASE}/${id}/messages`, { text, ...(image ? {image} : {}) }),
-      () => [...sent.values()].map(turn => turn.promptText));
+      () => [...sent.values()].map(turn => turn.promptText), {images:true,files:`${BASE}/${id}/files`,save:win.save,takesLocal});
     function addReviewDraft(text) {
       if (!node.isConnected) { H.toast('Reopen this project session to add the change to its draft'); return; }
       const existing = dock.querySelector('textarea').value;
       draft((existing ? '\n\n' : 'What should I know about this change?\n\n') + text);
     }
     installPromptStash(dock, id, draft);
-    if (displacedDrafts.has(id)) {
-      const previous = displacedDrafts.get(id);
-      displacedDrafts.delete(id);
-      queueMicrotask(() => draft(previous, false));
-    }
     const git = el('button', 'btn sm ws-git-button', 'Git');
     git.type = 'button';
     git.setAttribute('aria-label', 'Git changes');
     git.onclick = () => openGitReview(id, addReviewDraft);
-    dock.querySelector('.comp-input').prepend(git);
+    dock.querySelector('.ws-compose-tools').append(git);
     function showHandoffNotice() {
       const source = s?.forkedFrom;
       handoffNotice.hidden = !source?.omitted;
@@ -2473,7 +2697,7 @@
         switch (e.t) {
           case 'user':
             turn.prompt = out.entry('me', e.v, e.from ? `From ${e.from.title}` : '');
-            if (e.screenshot) turn.prompt.append(el('p','faint','Preview screenshot attached'));
+            if (e.screenshot) turn.prompt.append(el('p','faint','Image attached'));
             turn.ownPrompt = !e.from;
             turn.promptText = e.v;
             turn.prompt.tabIndex = -1;
@@ -2608,10 +2832,18 @@
       terminalButton.onclick = () => terminal ? terminal.close() : openProjectTerminal();
       git.after(terminalButton);
     }
+    function toggleTerminal() {
+      if (!terminalButton) return;
+      if (terminal) {
+        terminal.close();
+        dock.querySelector('textarea').focus();
+      } else openProjectTerminal();
+    }
     function openProjectTerminal() {
       if (terminal || !node.isConnected) return;
       const desktop = window.heliosDesktop, panel = el('section','ws-terminal-dock');
       const grip = el('div','ws-terminal-grip'), header = el('div','ws-terminal-head'), close = el('button','btn sm','Close');
+      const actions = el('div','ws-terminal-actions'), maximize = el('button','btn sm','Maximize');
       const slot = el('div','ws-terminal-slot','Opening terminal…');
       panel.setAttribute('aria-label','Project terminal');
       grip.tabIndex = 0;
@@ -2621,10 +2853,17 @@
       grip.setAttribute('aria-valuemin','136');
       slot.id = 'ws-terminal-slot-'+id;
       grip.setAttribute('aria-controls',slot.id);
-      close.type = 'button';
+      close.type = maximize.type = 'button';
       close.onclick = () => terminal?.close(true);
+      maximize.setAttribute('aria-label','Maximize terminal');
+      maximize.onclick = () => {
+        const expanded = chat.classList.toggle('ws-terminal-maximized');
+        maximize.textContent = expanded ? 'Restore size' : 'Maximize';
+        maximize.setAttribute('aria-label',expanded ? 'Restore terminal size' : 'Maximize terminal');
+      };
       slot.setAttribute('role','status');
-      header.append(el('strong',null,'Terminal'),close);
+      actions.append(maximize,close);
+      header.append(el('strong',null,'Terminal'),actions);
       panel.append(grip,header,slot);
       chat.append(panel);
       const maxHeight = () => Math.max(136,Math.floor(chat.clientHeight*0.65));
@@ -2683,6 +2922,7 @@
       terminal = {close(focus=false) {
         if (handle) desktop.terminalLayout(handle,null);
         terminal = null;
+        chat.classList.remove('ws-terminal-maximized');
         panel.remove(); size.disconnect(); changes.disconnect(); off(); offExcerpt(); offNavigation();
         window.removeEventListener('resize',layout);
         document.removeEventListener('scroll',layout,true);
@@ -2819,11 +3059,12 @@
         state(previewState);
         const result=await (toDraft ? desktop.previewAttach(token) : desktop.previewScreenshot(token)).catch(()=>null);
         copying = false;
-        if (!panel.isConnected || token!==handle) return;
+        if (!panel.isConnected) return;
         state(previewState);
+        if (token!==handle) return;
         if (!result?.ok) H.toast(result?.error || 'Could not capture the preview screenshot');
         else if (!toDraft) H.toast('Preview screenshot copied');
-        else if (!draft.attachScreenshot(result.image)) H.toast('Wait for the screenshot to finish sending');
+        else draft.attachScreenshot(result.image);
       }
       if (screenshot) screenshot.onclick = () => capture(false);
       if (attach) attach.onclick = () => capture(true);
@@ -3016,13 +3257,18 @@
         else if (act === 'stop') H.call('POST', `${BASE}/${id}/interrupt`, {}).catch(err => H.toast(err.message));
       },
       appendDraft: draft,
+      toggleTerminal,
+      togglePreview: () => previewButton?.click(),
+      openGitChanges: () => git.click(),
       applySession,
       openPullReview: openPR,
-      draftText: draft.text,
+      save: draft.save,
+      restore: draft.restore,
+      markDraftLocal: draft.markLocal,
       level: () => s?.sensitivity || record(id)?.sensitivity || 'cloud',
-      takesLocal: () => String(s?.backend || '').startsWith('Local'),
+      takesLocal,
       reconnect: () => stream.reconnect(),
-      destroy() { preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); }
+      destroy() { draft.dispose(); preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); }
     };
   }, isProject);
 
@@ -3031,10 +3277,11 @@
     const id = leaf.id, role = leaf.role, tasks = new Set(), pending = [], mine = [];   /* mine: texts sent from this window, which an undelivered one goes back to */
     const node = el('div', 'ws-pane'), log = el('div', 'ws-log cx-log'), dock = el('div', 'ws-dock'), foot = el('p', 'ws-watch faint'), out = writer(log);
     let running = false, talk = false, said = false, reply = null, model = '', s = null;
+    const takesLocal = () => String(model || s?.backend || '').startsWith('Local');
     log.setAttribute('role', 'log');
     node.append(log, dock, foot);
     const draft = composer(dock, `Tell ${role}…`, text => { mine.push(text); return H.call('POST', `${BASE}/${id}/subs/${encodeURIComponent(role)}/messages`, { text })
-      .catch(e => { mine.splice(mine.indexOf(text), 1); if (e.message === GONE) talking(false); throw e; }); });
+      .catch(e => { mine.splice(mine.indexOf(text), 1); if (e.message === GONE) talking(false); throw e; }); }, undefined, {save:win.save,takesLocal});
     const talking = on => { talk = on; dock.hidden = !on; foot.hidden = on; };
     const load = () => H.call('GET', `${BASE}/${id}`).then(v => { s = v; talking(Array.isArray(v.subs) && v.subs.includes(role)); win.refresh(); }, () => {});
     const parent = () => record(id)?.title || 'the project window';
@@ -3085,10 +3332,13 @@
       title: () => role,
       state: () => running ? 'run' : '',
       get appendDraft() { return talk ? draft : undefined; },   /* Send to… offers it only while it can take a message */
+      save: draft.save,
+      restore: draft.restore,
+      markDraftLocal: draft.markLocal,
       level: () => s?.sensitivity || record(id)?.sensitivity || 'cloud',
       /* its model: the task's own pick, else the project's (a team member's model isn't on the wire) */
-      takesLocal: () => String(model || s?.backend || '').startsWith('Local'),
-      destroy() { stream.stop(); off(); }
+      takesLocal,
+      destroy() { draft.dispose(); stream.stop(); off(); }
     };
   });
 

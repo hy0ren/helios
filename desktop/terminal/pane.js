@@ -7,6 +7,7 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
   const title = get('pane-title');
   let interactive = false, current, lastSize = '', lastScreen = '', resizePending = false;
   let historyTop = null, historyPage = null, historyRequest = null, alignedScroll = 0;
+  let match;
   let mousePress, lastMotion;
   const colors = ['#101721','#f4828c','#a5d591','#e6c378','#91b9ff','#c2a4f3','#87d3d8','#c4cedd',
     '#748399','#ff9f99','#b5eda2','#ffdd9a','#b1caff','#e2bcff','#a4f3ed','#f2f6ff'];
@@ -36,6 +37,43 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
     target.replaceChildren(lines);
   }
   const cellHeight = () => get('cell-size').getBoundingClientRect().height;
+  function paintMatch() {
+    if (!current?.focused) return;
+    CSS.highlights.delete('terminal-match');
+    if (!match || !interactive) return;
+    const live = current.screen?.history?.next ?? 0;
+    const line = match.row>=live ? rows.children[match.row-live] :
+      !historyRows.hidden && historyPage && historyRows.children[match.row-historyPage.first];
+    if (!line) return;
+    const range = document.createRange();
+    let offset = 0, started = false;
+    for (const span of line.children) {
+      const text = span.firstChild;
+      if (!text) continue;
+      const end = offset+text.length;
+      if (!started && match.start<end) {
+        range.setStart(text,match.start-offset);
+        started = true;
+      }
+      if (started && match.end<=end) {
+        range.setEnd(text,match.end-offset);
+        CSS.highlights.set('terminal-match',new Highlight(range));
+        return;
+      }
+      offset = end;
+    }
+  }
+  function showMatch(value, reveal = false) {
+    match = value;
+    if (match && reveal) {
+      if (selectedOutput()) window.getSelection().removeAllRanges();
+      if (!interactive) setInteractive(true,false);
+      const history = current?.screen?.history;
+      historyTop = history && match.row<history.next ? match.row : null;
+      alignHistory(current?.screen);
+    }
+    paintMatch();
+  }
   function selectedOutput() {
     const selection = window.getSelection();
     if (!current || content.hidden || !selection?.rangeCount || selection.isCollapsed) return null;
@@ -70,6 +108,7 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
       historyPage=result.page;
       historyRows.style.top=(historyPage.first-current.screen.history.first)*height+'px';
       drawRows(historyRows,historyPage.rows);
+      paintMatch();
       // A page can be evicted before the next live update reaches this view.
       if(historyPage.first===from&&historyPage.rows.length)paintHistory();
     }).catch(()=>{if(historyRequest===request)historyRequest=null;});
@@ -94,6 +133,7 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
       drawRows(rows,value?.lines ?? []);
     }
     alignHistory(value);
+    paintMatch();
     cursor.hidden=!value?.cursor;
     if (value?.cursor) cursor.style.transform=`translate(${value.cursor.column}ch, ${value.cursor.row*1.5}em)`;
   }
@@ -315,7 +355,7 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
   });
 
   return {
-    render, remember, focusInput,
+    render, remember, focusInput, showMatch,
     tab:()=>current?.tab,
     isInteractive:()=>interactive,
     toggle:()=>setInteractive(!interactive),

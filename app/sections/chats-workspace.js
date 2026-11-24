@@ -9,7 +9,7 @@
   const SVG = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>`;
   const SPLIT = { right: SVG('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M12 4.5v15"/>'), down: SVG('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 12h17"/>') };
   const factories = new Map(), owners = [], wins = new Map(), fresh = new Set();
-  let tree = null, focusKey = '', root = null, loaded = false, seen = new Set(), saveTimer = 0, selfNav = false;
+  let tree = null, focusKey = '', root = null, tabsRoot = null, tabs = [], pendingTabFocus = '', loaded = false, seen = new Set(), saveTimer = 0, selfNav = false;
   const key = l => l.kind + ':' + l.id + (l.role ? ':' + l.role : '');
   const pageOf = l => l.id || 'start';
   const leaves = (n, out = []) => { if (n) { if (n.dir) { leaves(n.a, out); leaves(n.b, out); } else out.push(n); } return out; };
@@ -42,7 +42,8 @@
   /* ---------- windows ---------- */
   function make(leaf) {
     const w = { leaf, el: document.createElement('section'), extra: null };
-    const win = { get leaf() { return w.leaf; }, refresh: () => head(w), focus: () => focus(key(w.leaf)), close: () => close(key(w.leaf)), rekey: l => rekey(key(w.leaf), l) };
+    const win = { get leaf() { return w.leaf; }, refresh: () => head(w), focus: () => focus(key(w.leaf)), close: () => close(key(w.leaf)), rekey: l => rekey(key(w.leaf), l),
+      save(now) { if (wins.get(key(w.leaf)) === w) (now === true ? flush : save)(); } };
     w.el.className = 'ws-win';
     w.el.innerHTML = `<header class="ws-head"><span class="ws-dot" aria-hidden="true"></span><span class="ws-title"></span><span class="ws-extra"></span>` +
       `<button class="btn btn-icon" type="button" data-ws="right" aria-label="Split right" data-tip="Split right">${SPLIT.right}</button>` +
@@ -74,13 +75,14 @@
   function sendTo(w, anchor) {
     const reply = anchor.closest('[data-ws-reply]'), src = w.pane;
     const text = (reply._md ?? [...reply.querySelectorAll(':scope > p')].map(p => p.textContent).join('\n')).trimEnd();   /* the Markdown as written */
-    const others = [...wins.values()].filter(x => x !== w && x.pane.appendDraft);
+    const others = leaves(tree).map(l => wins.get(key(l))).filter(x => x !== w && x.pane.appendDraft);
     H.popMenu(anchor, others.length ? others.map(x => ({ label: x.pane.title(), x })) : [{ label: 'No other windows open', disabled: true }], ({ x }) => {
       if (!x || !wins.has(key(x.leaf))) return;
       const p = x.pane;
       if (src.level() !== 'cloud' || reply.hasAttribute('data-ws-local')) {
         if (p.forceLocal) p.forceLocal();
         if (!p.takesLocal()) { H.toast('This came from local-only data. Send it to a window on a local model.'); return; }
+        p.markDraftLocal?.();
       }
       p.appendDraft(`From ${src.title()}:\n` + text.split('\n').map(l => '> ' + l).join('\n') + '\n\n');
       focus(key(x.leaf));
@@ -97,6 +99,8 @@
     w.el.setAttribute('aria-label', title);
     if (extra !== w.extra) { w.extra = extra; w.el.querySelector('.ws-extra').innerHTML = extra; }
     w.el.classList.toggle('focus', key(w.leaf) === focusKey);
+    const tab = tabsRoot && [...tabsRoot.querySelectorAll('.ws-tab-item')].find(n => n.dataset.key === key(w.leaf));
+    if (tab) { tab.querySelector('.ws-tab-title').textContent = title; tab.dataset.s = state; tab.querySelector('.ws-tab-close').setAttribute('aria-label', 'Close ' + title); }
   }
   function drop(k) { const w = wins.get(k); if (!w) return; wins.delete(k); w.mo.disconnect(); try { w.pane.destroy(); } catch (e) { console.error(e); } w.el.remove(); }
 
@@ -122,10 +126,49 @@
     return box;
   }
   const logs = () => [...wins.values()].flatMap(w => [...w.el.querySelectorAll('.ws-log')]);
+  function focusTab(k) {
+    const target = wins.get(k), sameRoute = target && H.current.section === 'chats' && H.current.page === pageOf(target.leaf) && location.hash.split('?')[0] === '#/chats/' + encodeURIComponent(pageOf(target.leaf));
+    pendingTabFocus = sameRoute ? '' : k; focus(k);
+    const button = [...(tabsRoot?.querySelectorAll('.ws-tab-item') || [])].find(n => n.dataset.key === k)?.querySelector('.ws-tab');
+    if (button) button.focus({ preventScroll: true });
+  }
+  function newTab() {
+    open({kind:'chat',id:'',role:'new-'+Math.random().toString(36).slice(2,8)},'tab');
+    wins.get(focusKey)?.el.querySelector('.ws-dock textarea')?.focus();
+  }
+  function paintTabs() {
+    if (!tabsRoot) return;
+    const scroll = tabsRoot.querySelector('.ws-tablist')?.scrollLeft || 0;
+    const list = document.createElement('div'); list.className = 'ws-tablist'; list.setAttribute('role', 'tablist'); list.setAttribute('aria-label', 'Open conversations');
+    tabs.forEach(k => {
+      const w = wins.get(k); if (!w) return;
+      const item = document.createElement('div'), tab = document.createElement('button'), title = document.createElement('span'), closeButton = document.createElement('button');
+      item.className = 'ws-tab-item' + (k === focusKey ? ' active' : ''); item.dataset.key = k; item.dataset.s = w.pane.state() || '';
+      tab.className = 'ws-tab'; tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(k === focusKey)); tab.tabIndex = k === focusKey ? 0 : -1;
+      title.className = 'ws-tab-title'; title.textContent = w.pane.title(); tab.append(title);
+      tab.addEventListener('click', () => focusTab(k));
+      tab.addEventListener('keydown', e => {
+        const i = tabs.indexOf(k); let next = -1;
+        if (e.key === 'ArrowRight') next = (i + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') next = (i + tabs.length - 1) % tabs.length;
+        else if (e.key === 'Home') next = 0; else if (e.key === 'End') next = tabs.length - 1;
+        else if (e.key === 'Delete') { e.preventDefault(); close(k); tabsRoot?.querySelector('.ws-tab[aria-selected="true"]')?.focus(); return; }
+        if (next >= 0) { e.preventDefault(); const target = tabs[next]; focusTab(target); }
+      });
+      closeButton.className = 'ws-tab-close'; closeButton.type = 'button'; closeButton.setAttribute('aria-label', 'Close ' + w.pane.title()); closeButton.innerHTML = H.icon('x'); closeButton.addEventListener('click', () => close(k));
+      item.append(tab, closeButton); list.append(item);
+    });
+    const add = document.createElement('button'); add.className = 'ws-tab-new'; add.type = 'button'; add.setAttribute('aria-label', 'New conversation'); add.textContent = '+'; add.addEventListener('click', newTab);
+    tabsRoot.replaceChildren(list, add); list.scrollLeft = scroll;
+    H.commands?.updateHints(tabsRoot);
+    const selected = list.querySelector('.ws-tab-item.active');
+    if (selected) { const r = selected.getBoundingClientRect(), bounds = list.getBoundingClientRect(); if (r.left < bounds.left) list.scrollLeft -= bounds.left - r.left; else if (r.right > bounds.right) list.scrollLeft += r.right - bounds.right; }
+  }
   function paint() {
     wins.forEach(head);
+    paintTabs();
     if (!root) return;
-    logs().forEach(l => { l._top = l.scrollTop; });
+    logs().forEach(l => { if (l.isConnected) l._top = l.scrollTop; });
     root.replaceChildren(build(tree));
     /* the orb floats over the bottom-right corner: that window keeps its controls clear of it */
     root.querySelectorAll('.ws-corner').forEach(n => n.classList.remove('ws-corner'));
@@ -142,12 +185,18 @@
   function navigateTo(k) {
     if (pressed) { navLater = true; return; }
     const w = wins.get(k);
-    if (!w || H.current.section !== 'chats' || H.current.page === pageOf(w.leaf)) return;
+    if (!w || H.current.section !== 'chats' || location.hash.split('?')[0] === '#/chats/' + encodeURIComponent(pageOf(w.leaf))) return;
     selfNav = true; H.navigate('chats', pageOf(w.leaf));
   }
   function focus(k) {
     if (!wins.has(k)) return;
-    if (focusKey !== k) { focusKey = k; wins.forEach(w => w.el.classList.toggle('focus', key(w.leaf) === k)); save(); }
+    if (focusKey !== k) {
+      const hidden = !leaves(tree).some(l => key(l) === k);
+      if (hidden) tree = swap(tree, focusKey, wins.get(k).leaf);
+      focusKey = k;
+      if (hidden) paint(); else { wins.forEach(w => w.el.classList.toggle('focus', key(w.leaf) === k)); paintTabs(); }
+      save();
+    }
     navigateTo(k);
   }
   function split(where) { return open({ kind: 'chat', id: '' }, where); }
@@ -155,9 +204,10 @@
     /* a split always makes a new empty window: each gets its own tag (the role slot) so several can be open */
     if (leaf.kind === 'chat' && !leaf.id && (where === 'right' || where === 'down')) leaf = { kind: 'chat', id: '', role: 'new-' + Math.random().toString(36).slice(2, 8) };
     const k = key(leaf);
-    if (wins.has(k)) { focus(k); return true; }
+    const existing = wins.get(k);
+    if (existing && (!(where === 'right' || where === 'down') || leaves(tree).some(l => key(l) === k))) { focus(k); return true; }
     if (!factories.has(leaf.kind)) return false;
-    leaf = Object.assign({ kind: leaf.kind, id: leaf.id }, leaf.role ? { role: leaf.role } : {});
+    leaf = existing ? existing.leaf : Object.assign({ kind: leaf.kind, id: leaf.id }, leaf.role ? { role: leaf.role } : {});
     if (!tree || !wins.has(focusKey)) tree = leaf;
     else if (where === 'right' || where === 'down') {
       const dir = where === 'right' ? 'row' : 'col', w = dir === 'row', top = runTop(focusKey, dir), was = top ? boxes.get(top) : wins.get(focusKey).el;
@@ -168,18 +218,25 @@
         : r && share < Math.max(...run.map(n => minSize(n, w))) ? 'No room to split here' : '';
       if (refused) { tree = swap(tree, k, null); H.toast(refused); return false; }
       balance(top || branch, dir);
-    } else { const old = focusKey; tree = swap(tree, old, leaf); drop(old); }
-    make(leaf); focusKey = k;
+    } else {
+      const old = focusKey; tree = swap(tree, old, leaf);
+      if (where === 'focus') { tabs = tabs.filter(t => t !== old); drop(old); }
+    }
+    if (!existing) { make(leaf); tabs.push(k); }
+    focusKey = k;
     paint(); save(); navigateTo(k);
     return true;
   }
   function close(k) {
     if (!wins.has(k)) return;
-    const order = leaves(tree).map(key), at = order.indexOf(k), wasFocus = focusKey === k;
+    const order = leaves(tree).map(key), at = order.indexOf(k), wasFocus = focusKey === k, tabAt = tabs.indexOf(k);
+    tabs = tabs.filter(t => t !== k);
+    if (at < 0) { drop(k); paintTabs(); save(); return; }
     /* the rest of its row (or column) shares the space equally again */
     const parent = (above(tree, k) || []).at(-1), top = parent && runTop(k, parent.dir), rest = top === parent ? (parent && (key(parent.a) === k ? parent.b : parent.a)) : top;
     tree = swap(tree, k, null); drop(k);
     if (rest) balance(rest, parent.dir);
+    if (!tree && tabs.length) { focusKey = tabs[Math.min(Math.max(tabAt - 1, 0), tabs.length - 1)]; tree = wins.get(focusKey).leaf; paint(); save(); navigateTo(focusKey); return; }
     if (!tree) { open({ kind: 'chat', id: '' }); return; }
     if (wasFocus) { const left = leaves(tree).map(key); focusKey = left[Math.min(Math.max(at - 1, 0), left.length - 1)]; }
     paint(); save();
@@ -188,10 +245,10 @@
   function rekey(oldKey, leaf) {
     const w = wins.get(oldKey), k = key(leaf);
     if (!w || wins.has(k)) return;
-    tree = swap(tree, oldKey, leaf); wins.delete(oldKey); w.leaf = leaf; wins.set(k, w);
+    tree = swap(tree, oldKey, leaf); tabs = tabs.map(t => t === oldKey ? k : t); wins.delete(oldKey); w.leaf = leaf; wins.set(k, w);
     if (focusKey === oldKey) focusKey = k;
     if (leaf.id) { fresh.add(leaf.id); H.addViews('chats', { [leaf.id]: view }); }
-    head(w); save();
+    head(w); paintTabs(); save();
     if (focusKey === k) navigateTo(k);
   }
 
@@ -205,7 +262,7 @@
     if (!tree) return;
     const prefs = {};
     wins.forEach((w, k) => { if (w.pane.save) prefs[k] = w.pane.save(); });
-    try { localStorage.setItem(STORE, JSON.stringify({ tree, focus: focusKey, prefs })); } catch (e) { /* private window: the layout just isn't kept */ }
+    try { localStorage.setItem(STORE, JSON.stringify({ tree, tabs: tabs.map(k => wins.get(k).leaf), focus: focusKey, prefs })); } catch (e) { /* private window: the layout just isn't kept */ }
   }
   addEventListener('pagehide', flush);
   function load() {
@@ -224,22 +281,27 @@
     tree = saved && prune(saved.tree);
     if (!tree) { tree = { kind: 'chat', id: '' }; }
     const prefs = saved && saved.prefs && typeof saved.prefs === 'object' ? saved.prefs : {};
-    leaves(tree).forEach(l => { const w = make(l); if (w.pane.restore && prefs[key(l)]) w.pane.restore(prefs[key(l)]); });
+    const all = leaves(tree);
+    if (saved && Array.isArray(saved.tabs)) saved.tabs.forEach(l => { if (l && typeof l === 'object' && keep(l)) all.push(Object.assign({ kind: l.kind, id: l.id }, typeof l.role === 'string' ? { role: l.role } : {})); });
+    const byKey = new Map(all.map(l => [key(l), l]));
+    const ordered = saved && Array.isArray(saved.tabs) ? saved.tabs.map(l => l && byKey.get(key(l))).filter(Boolean) : [];
+    tabs = [...new Set([...ordered.map(key), ...all.map(key)])];
+    all.forEach(l => { const w = make(l); if (w.pane.restore && prefs[key(l)]) w.pane.restore(prefs[key(l)]); });
     focusKey = saved && wins.has(saved.focus) ? saved.focus : key(leaves(tree)[0]);
   }
 
   /* ---------- the Chats view ---------- */
   const view = {
     live: true,
-    render: () => '<div class="ws-root"></div>',
+    render: () => '<div class="ws-tabs"></div><div class="ws-root"></div>',
     mount(el, ctx) {
-      root = el.querySelector('.ws-root');
+      root = el.querySelector('.ws-root'); tabsRoot = el.querySelector('.ws-tabs');
       if (!loaded) load();
       const page = ctx.page, focused = wins.get(focusKey);
       if (page !== 'start' && !(focused && focused.leaf.id === page)) {
         const here = [...wins.values()].find(w => w.leaf.id === page && w.leaf.kind !== 'sub');
         const kind = kindOf(page);
-        if (here) { focusKey = key(here.leaf); save(); }
+        if (here) { const k = key(here.leaf); if (!leaves(tree).some(l => key(l) === k)) tree = swap(tree, focusKey, here.leaf); focusKey = k; save(); }
         else if (kind !== 'chat' || chatIds().has(page) || fresh.has(page)) open({ kind, id: page });
       }
       paint();
@@ -249,13 +311,14 @@
       restoring = true;
       try { if (lastFocus && lastFocus.isConnected) lastFocus.focus({ preventScroll: true }); } finally { restoring = false; }
       lastFocus = null;
+      if (pendingTabFocus) { const k = pendingTabFocus; pendingTabFocus = ''; queueMicrotask(() => [...(tabsRoot?.querySelectorAll('.ws-tab-item') || [])].find(n => n.dataset.key === k)?.querySelector('.ws-tab')?.focus({ preventScroll: true })); }
       /* the windows are the conversation surface: tuck the Helios panel away, bring it back when Daniel leaves Chats */
       if (!S.inChat) { S.inChat = true; if (H.panel.isOpen()) { S.chatHidPanel = true; H.panel.close({ instant: true }); } }
       return () => {
         const active = document.activeElement;
-        logs().forEach(l => { l._top = l.scrollTop; });
+        logs().forEach(l => { if (l.isConnected) l._top = l.scrollTop; });
         if ([...wins.values()].some(w => w.el.contains(active))) lastFocus = active;
-        root = null;
+        root = null; tabsRoot = null;
         setTimeout(() => {
           if (H.current.section === 'chats') return;
           lastFocus = null; S.inChat = false;
@@ -269,7 +332,11 @@
 
   H.workspace = {
     register(kind, factory, owns) { factories.set(kind, factory); if (owns) owners.push({ kind, owns }); },
-    open, close,
+    open, close, newTab,
+    closeActiveTab: () => close(focusKey),
+    stepTab(direction) {
+      if (tabs.length > 1) focusTab(tabs[(tabs.indexOf(focusKey) + direction + tabs.length) % tabs.length]);
+    },
     windows: () => leaves(tree).map(l => { const k = key(l), w = wins.get(k); return { key: k, leaf: w.leaf, pane: w.pane, focused: k === focusKey }; }),
     rekey,
     view
@@ -290,7 +357,7 @@
   H.on('start', () => {
     const tree = document.querySelector('#tree'), row = e => H.current.section === 'chats' && e.target.closest('.t-row[data-page]');
     tree.addEventListener('click', e => {
-      if (e.target.closest('[data-add="ws-chat"]')) { e.preventDefault(); e.stopPropagation(); open({ kind: 'chat', id: '' }, e.metaKey || e.ctrlKey ? (e.altKey ? 'down' : 'right') : 'focus'); return; }
+      if (e.target.closest('[data-add="ws-chat"]')) { e.preventDefault(); e.stopPropagation(); open({ kind: 'chat', id: '' }, e.metaKey || e.ctrlKey ? (e.altKey ? 'down' : 'right') : 'tab'); return; }
       const r = row(e);
       if (!r || !(e.metaKey || e.ctrlKey)) return;
       e.preventDefault();

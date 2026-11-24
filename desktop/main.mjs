@@ -15,7 +15,7 @@ import { createCompanion, companionAsset, preload } from './companion.mjs';
 import { registerApprovals } from './approve.mjs';
 import { installMenu } from './menu.mjs';
 import { createRestartActions, restartBrain } from './restart.mjs';
-import { registerProjectTerminals } from './project-terminal.mjs';
+import { projectTerminalShortcut, registerProjectTerminals } from './project-terminal.mjs';
 import { registerProjectPreview } from './project-preview.mjs';
 
 const APP_ICON = fileURLToPath(new URL('../app/brand/helios-app-icon.png', import.meta.url));
@@ -158,6 +158,9 @@ function createWindow() {
   wc.on('did-start-loading', () => refreshMenu());
   managed.on('always-on-top-changed', () => refreshMenu());
   managed.on('closed', () => refreshMenu());
+  wc.on('before-input-event',(event,input)=>{
+    if (wc.getURL().startsWith(BASE+'#/chats/')) projectTerminalShortcut(event,input,wc);
+  });
   const guard = (e) => { if (!isBrain(e.url)) e.preventDefault(); };
   for (const ev of ['will-navigate', 'will-redirect', 'will-frame-navigate']) wc.on(ev, guard);
   wc.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) external(url); return { action: 'deny' }; });

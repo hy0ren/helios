@@ -72,6 +72,37 @@ async function* walk(dir) {
 }
 async function projectView() {
  if (!within(base,target) || await safe(target) !== target) throw Error('Outside the working folder');
+ if (input.kind === 'search') {
+  const query = input.q.toLowerCase().replace(/^\.\//,''), pending = [target], matches = [];
+  const excluded = /^(?:\.git|\.helios|node_modules|vendor|dist|build|coverage|\.next|\.cache|__pycache__|\.venv)$/i;
+  let scanned = 0, capped = false;
+  while (pending.length && !capped) {
+   const dir = pending.pop();
+   try {
+    if (await safe(dir) !== dir) continue;
+    const directory = await opendir(dir);
+    for await (const entry of directory) {
+     if (++scanned > 10_000) { capped = true; break; }
+     if (/[\u0000-\u001f\u007f-\u009f\ufffd]/u.test(entry.name) || excluded.test(entry.name)) continue;
+     const child = join(dir, entry.name);
+     try {
+      allowed(child);
+      if (entry.isDirectory()) { if (await safe(child) === child) pending.push(child); }
+      else if (entry.isFile()) {
+       const path = relative(base, child), lower = path.toLowerCase(), basename = entry.name.toLowerCase();
+       if (path.length>2048 || !lower.includes(query)) continue;
+       const info = await lstat(child);
+       if (!info.isFile() || info.nlink !== 1 || await safe(child) !== child) continue;
+       matches.push({path, rank:basename === query ? 0 : basename.startsWith(query) ? 1 : basename.includes(query) ? 2 : 3});
+      }
+     } catch { /* Inaccessible or protected paths are omitted. */ }
+    }
+    if (await safe(dir) !== dir) throw Error('Outside the working folder');
+   } catch { /* Inaccessible folders are omitted. */ }
+  }
+  matches.sort((a,b)=>a.rank-b.rank || a.path.localeCompare(b.path,'en',{numeric:true}) || (a.path > b.path)-(a.path < b.path));
+  return {paths:matches.slice(0,20).map(item=>item.path),capped:capped || matches.length > 20};
+ }
  if (input.kind === 'directory') {
   const directory = await opendir(target), entries = [];
   let scanned = 0, capped = false;

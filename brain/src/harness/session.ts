@@ -417,12 +417,12 @@ export async function createHarness(deps: Dependencies) {
   }
   // The target's title as the asking window may see it, read when the line is written (either level can rise meanwhile).
   const nameFor=(t:Session,from:string)=>titleFor({title:t.title,sensitivity:t.config.sensitivity},sessions.get(from)?.config.sensitivity??'cloud');
-  const lastTurn=(t:Session)=>t.messages.findLast(m=>!m.sub)?.id??'';
-  // With a turnId, only that turn (an asking window stopping its ask): Daniel's own queued messages stay.
-  const interrupt=(id:string,turnId?:string)=>mutate(async()=>{const s=getSession(id),a=turnId===undefined||s.active?.id===turnId?s.active:undefined;const queued=turnId===undefined?s.queue.splice(0):s.queue.filter(m=>m.id===turnId);if(turnId!==undefined){if(!a&&!queued.length)return;s.queue=s.queue.filter(m=>m.id!==turnId);}if(a){if(a.permission){await emit(s,{t:'permission_resolved',id:a.permission.call.id,decision:'deny'},a.id);a.permission.resolve('deny');a.permission=undefined;}a.controller.abort();s.active=undefined;void closeBackend(a.backend).catch(()=>{});}s.records.push({kind:'clear'});for(const m of queued){await emit(s,{t:'error',message:'Queued message cancelled by interrupt'},m.id);await emit(s,{t:'done',outcome:'interrupted'},m.id);await emit(s,{t:'status',state:'idle'},m.id);}if(a){await emit(s,{t:'error',message:'Turn interrupted'},a.id);await emit(s,{t:'done',outcome:'interrupted'},a.id);await emit(s,{t:'status',state:'idle'},a.id);}else await save(s);});
-  const logRun=(title:string,outcome:'done'|'fail'|'cancel',detail:string,from:string)=>void deps.log.append({type:'run',agent:'Helios',title,outcome,detail,link:['Chat',from]}).catch(()=>{});
   // Image bytes are kept off the session journal and used only by the turn that owns them.
   const screenshots=new Map<string,{data:string;backend:Choice}>();
+  const lastTurn=(t:Session)=>t.messages.findLast(m=>!m.sub)?.id??'';
+  // With a turnId, only that turn (an asking window stopping its ask): Daniel's own queued messages stay.
+  const interrupt=(id:string,turnId?:string)=>mutate(async()=>{const s=getSession(id),a=turnId===undefined||s.active?.id===turnId?s.active:undefined;const queued=turnId===undefined?s.queue.splice(0):s.queue.filter(m=>m.id===turnId);if(turnId!==undefined){if(!a&&!queued.length)return;s.queue=s.queue.filter(m=>m.id!==turnId);}if(a){if(a.permission){await emit(s,{t:'permission_resolved',id:a.permission.call.id,decision:'deny'},a.id);a.permission.resolve('deny');a.permission=undefined;}a.controller.abort();s.active=undefined;void closeBackend(a.backend).catch(()=>{});}s.records.push({kind:'clear'});for(const m of queued){screenshots.delete(m.id);await emit(s,{t:'error',message:'Queued message cancelled by interrupt'},m.id);await emit(s,{t:'done',outcome:'interrupted'},m.id);await emit(s,{t:'status',state:'idle'},m.id);}if(a){await emit(s,{t:'error',message:'Turn interrupted'},a.id);await emit(s,{t:'done',outcome:'interrupted'},a.id);await emit(s,{t:'status',state:'idle'},a.id);}else await save(s);});
+  const logRun=(title:string,outcome:'done'|'fail'|'cancel',detail:string,from:string)=>void deps.log.append({type:'run',agent:'Helios',title,outcome,detail,link:['Chat',from]}).catch(()=>{});
   async function pump(s:Session) {
     const claim=await mutate(async()=>{
       if(closed||s.active||s.checkpointing||!s.queue.length)return;
@@ -496,7 +496,7 @@ export async function createHarness(deps: Dependencies) {
     try {
       await publish({t:'status',state:'thinking'});
       if(!current())return;
-      if(screenshot&&(config.backend!==screenshot.backend||ctx.getSensitivity()!=='cloud'))throw Error('The model or privacy level changed. Reattach the screenshot to send it again.');
+      if(screenshot&&(config.backend!==screenshot.backend||ctx.getSensitivity()!=='cloud'))throw Error('The model or privacy level changed. Reattach the image to send it again.');
       const why=await refusal(config,grants);if(why)throw Error(why);   // a grant can be revoked between turns
       if(m.sub){if(!deps.subs)throw Error(GONE);await deps.subs.followUp(ctx,m.sub,m.text);}
       else {
@@ -1218,9 +1218,9 @@ export async function createHarness(deps: Dependencies) {
         if(closed||!validPrompt(text))throw Error('Invalid harness message');
         const s=getSession(id), backend=s.config.backend;
         if(image!==undefined){
-          if(!validScreenshot(image))throw Error('Attach a JPEG screenshot smaller than 576 KB');
-          if(s.config.sensitivity!=='cloud'||!['Claude','Codex'].includes(backend))throw Error('Choose Claude or Codex in a cloud-level project chat to send a screenshot');
-          if(working(s))throw Error('Wait for the current turn to finish before sending a screenshot');
+          if(!validScreenshot(image))throw Error('Attach a JPEG image no larger than 576 KB');
+          if(s.config.sensitivity!=='cloud'||!['Claude','Codex'].includes(backend))throw Error('Choose Claude or Codex in a cloud-level project chat to send an image');
+          if(working(s))throw Error('Wait for the current turn to finish before sending an image');
         }
         const m={id:randomUUID(),text,at:new Date().toISOString()};
         await enqueue(s,m,{t:'user',v:text,...(image?{screenshot:true as const}:{})});

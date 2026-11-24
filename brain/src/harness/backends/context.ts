@@ -5,6 +5,8 @@ import { FOLDERS, type Vault } from '../../vault.ts';
 import type { HarnessConfig, HarnessContext } from '../session.ts';
 
 const MEMORY = ['HELIOS.md', 'AGENTS.md', 'CLAUDE.md'], LIMIT = 64 * 1024;
+// The composer inserts file paths as inline code. A filename can itself contain @note syntax.
+const REFERENCES = /(?<!\x60)(\x60+)[ \t]*\.\/[^\r\n]*?\1(?!\x60)|(?:^|\s)@(note|project):([^\s]+)|(?:^|\s)@(briefing)\b/g;
 async function bounded(path: string): Promise<string | null> {
   const info = await lstat(path).catch(() => null);
   if (!info?.isFile()) return null;
@@ -24,13 +26,13 @@ export function createContext(o: { vault: Pick<Vault, 'list' | 'read' | 'sensiti
       const body = await bounded(join(cwd, name));
       if (body?.trim()) parts.push(`Project memory (${name}):\n${body}`);
     }
-    const mentions = [...text.matchAll(/(?:^|\s)@(note|project):([^\s]+)|(?:^|\s)@(briefing)\b/g)].slice(0, 10);
+    const mentions = [...text.matchAll(REFERENCES)].filter(match=>!match[1]).slice(0,10);
     for (const m of mentions) {
       let path: string | undefined;
-      if (m[3]) path = (await o.vault.list('Briefings/Daily').catch(() => [])).map(n => n.path).sort().at(-1);
+      if (m[4]) path = (await o.vault.list('Briefings/Daily').catch(() => [])).map(n => n.path).sort().at(-1);
       else {
-        const want = m[2].replace(/\.md$/i, '').toLowerCase();
-        const folders = m[1] === 'project' ? ['Projects'] : Object.keys(FOLDERS);
+        const want = m[3].replace(/\.md$/i, '').toLowerCase();
+        const folders = m[2] === 'project' ? ['Projects'] : Object.keys(FOLDERS);
         const notes = (await Promise.all(folders.map(f => o.vault.list(f).catch(() => [])))).flat();
         path = notes.find(n => n.path.replace(/\.md$/i, '').split('/').at(-1)!.toLowerCase() === want || String(n.fm.title ?? '').toLowerCase() === want.replaceAll('-', ' '))?.path;
       }

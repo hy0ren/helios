@@ -9,6 +9,16 @@ import { createScreen } from './terminal/screen.mjs';
 
 const row = (screen, n) => screen.snapshot().lines[n].map(([text]) => text).join('').trimEnd();
 
+test('find matches literal text across styles and searches scrollback and the active screen', () => {
+  const screen = createScreen(20, 3);
+  screen.write('old \x1b[31ma.\x1b[0mb\r\nsecond\r\nthird\r\nnew A.B');
+  const live = screen.snapshot().history.next;
+  assert.deepEqual(screen.find('a.b'),{matches:[{row:0,start:4,end:7},{row:live+2,start:4,end:7}],capped:false});
+  assert.deepEqual(screen.find('missing'),{matches:[],capped:false});
+  screen.write('\x1b[?1049happ a.b');
+  assert.deepEqual(screen.find('a.b'),{matches:[{row:0,start:4,end:7}],capped:false});
+});
+
 test('cursor, erase, and style changes persist across stream chunks', () => {
   const screen = createScreen(12, 4);
   screen.write('start\r\x1b[');

@@ -190,5 +190,6 @@ test('attached JPEG reaches each CLI privately and Codex removes its temporary f
   const actual = JSON.parse(await readFile(join(claude.cwd, 'observed.json'), 'utf8'));
   assert.ok(actual.args.includes('--no-session-persistence'));
   assert.equal(actual.args[actual.args.indexOf('--input-format') + 1], 'stream-json');
+  assert.equal(actual.input.parent_tool_use_id, null);
   assert.deepEqual(actual.input.message.content, [{ type:'image', source:{ type:'base64', media_type:'image/jpeg', data:image } }, { type:'text', text:claude.prompt }]);
 });

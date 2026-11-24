@@ -26,8 +26,16 @@ test('project browsing lists paged folders and previews regular UTF-8 files insi
  await writeFile(join(cwd,'large'),'x'.repeat(131071)+'é');
  await writeFile(join(cwd,'~draft.txt'),'a relative file');
  const ctx={cwd,dirs:[outside],protectedPaths:[join(cwd,'bound')],signal:new AbortController().signal};
+ await mkdir(join(cwd,'node_modules')); await writeFile(join(cwd,'node_modules','probe-dependency.txt'),'hidden');
+ await mkdir(join(cwd,'.helios')); await writeFile(join(cwd,'.helios','probe-private.txt'),'hidden');
+ await writeFile(join(cwd,'probe.txt'),'root'); await writeFile(join(cwd,'folder','PROBE-more.txt'),'nested');
+ const search=await projectFiles({kind:'search',path:'.',q:'probe'},ctx);
+ assert.deepEqual(search,{paths:['folder/PROBE-more.txt','folder/probe.txt','probe.txt'],capped:false});
+ const empty=await projectFiles({kind:'search',path:'.',q:''},ctx);
+ assert.ok('paths' in empty && empty.paths.includes('folder/probe.txt') && !empty.paths.some(path=>/node_modules|\.helios|\.git|bound|external|alias|hard|ENV/i.test(path)));
+ await assert.rejects(projectFiles({kind:'search',path:'.',q:'x',offset:0},ctx));
  const root=await projectFiles({kind:'directory',path:'.'},ctx);
- assert.deepEqual('entries' in root && root.entries.map(item=>item.name),['folder','~draft.txt','binary','hard.txt','large']);
+ assert.deepEqual('entries' in root && root.entries.map(item=>item.name),['folder','node_modules','~draft.txt','binary','hard.txt','large','probe.txt']);
  assert.deepEqual(await projectFiles({kind:'file',path:'~draft.txt'},ctx),{text:'a relative file',binary:false,truncated:false});
  assert.deepEqual(await projectFiles({kind:'file',path:'folder/probe.txt'},ctx),{text:'fable <script>\n世界\n',binary:false,truncated:false});
  assert.deepEqual(await projectFiles({kind:'file',path:'binary'},ctx),{binary:true,truncated:false});
@@ -38,6 +46,8 @@ test('project browsing lists paged folders and previews regular UTF-8 files insi
  await assert.rejects(projectFiles({kind:'file',path:'folder/probe.txt'},swap));
  await mkdir(join(cwd,'paged'));
  await Promise.all(Array.from({length:201},(_,i)=>writeFile(join(cwd,'paged','file'+(i+1)),'')));
+ const many=await projectFiles({kind:'search',path:'.',q:'file'},ctx);
+ assert.ok('paths' in many && many.paths.length===20 && many.capped);
  const start=await projectFiles({kind:'directory',path:'paged'},ctx);
  assert.ok('entries' in start && start.entries.length===200 && start.more);
  const end=await projectFiles({kind:'directory',path:'paged',offset:200},ctx);

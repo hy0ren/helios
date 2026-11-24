@@ -37,16 +37,22 @@
     H.data.list('runs').forEach(r=>add(r.key,'Agent run',r.x,r.id+' · '+r.t,()=>H.navigate('command','log')));
     H.data.list('knowledge').forEach(r=>add(r.id,'Knowledge',r.t,r.s,()=>{const s=H.state.command||(H.state.command={});s.kn={q:r.t,scope:r.lib};H.navigate('command','knowledge');}));
     pages().forEach(p=>add(p.id,'Page',p.title,'Open '+p.section,()=>H.navigate(p.section,p.page)));
-    add('settings','Command','Open Settings','Agent permissions and preferences',()=>H.openSettings());
     add('permissions','Command','Agent permissions','Review every agent’s limits',()=>H.openSettings());
     return out;
   }
   function query(q) {
-    const value=q.trim().toLowerCase(), words=value.replace(/^open\s+/,'').split(/\s+/).filter(Boolean);
+    const onlyCommands=q.trimStart().startsWith('>');
+    const value=q.trim().replace(/^>\s*/,'').toLowerCase(), words=value.replace(/^open\s+/,'').split(/\s+/).filter(Boolean);
     const commands=[];
+    H.commands.all().filter(c=>c.available&&c.id!=='palette').forEach(c=>commands.push({
+      id:'command:'+c.id,type:'Command',title:c.title,detail:c.group,shortcut:c.shortcut,run:()=>H.commands.run(c.id)
+    }));
     const match=value.match(/^(pause|resume)\s+(.+)$/);
     if(match) H.data.list('agents').filter(a=>a.n.toLowerCase().includes(match[2])).forEach(a=>commands.push({id:'command:'+match[1]+a.id,type:'Command',title:match[1][0].toUpperCase()+match[1].slice(1)+' '+a.n,detail:a.paused?'Currently paused':'Change agent schedule',run:()=>{H.agents.pause(a.id,match[1]==='pause');H.toast((match[1]==='pause'?'Paused ':'Resumed ')+a.n);}}));
-    return commands.concat(index().filter(r=>!words.length || words.every(w=>(r.title+' '+r.detail+' '+r.type).toLowerCase().includes(w))).sort((a,b)=>(a.title.toLowerCase()===words.join(' ')?-1:0)-(b.title.toLowerCase()===words.join(' ')?-1:0))).slice(0,60);
+    const candidates=onlyCommands?commands:index().concat(commands);
+    const rank=r=>r.title.toLowerCase()===value?0:r.title.toLowerCase().startsWith(value)?1:2;
+    return candidates.filter(r=>words.every(w=>(r.title+' '+r.detail+' '+r.type).toLowerCase().includes(w)))
+      .sort((a,b)=>rank(a)-rank(b)).slice(0,60);
   }
   function readNote(note) {
     const d=document.createElement('dialog');d.className='dlg search-note-reader';d.setAttribute('aria-label','Vault note');
@@ -56,19 +62,24 @@
   }
   let dialog=null, closeCurrent=null;
   function open(initial='') {
-    if(dialog && dialog.open){dialog.querySelector('input').focus();return;}
+    if(dialog && dialog.open){const input=dialog.querySelector('input');input.value=initial;input.dispatchEvent(new Event('input'));input.focus();return;}
     if(closeCurrent)closeCurrent(false);
     const back=document.activeElement, d=dialog=document.createElement('dialog');d.className='dlg global-search';
     d.setAttribute('aria-labelledby','global-search-title');
-    d.innerHTML='<h2 id="global-search-title">Search Helios</h2><label class="sr-only" for="global-search-input">Search everything or type a command</label><input id="global-search-input" class="input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="global-search-results" autocomplete="off" placeholder="Search everything, pause Recruiter, open Alex"><p class="search-help">↑ ↓ to choose · Enter to open · Esc to close</p><p class="search-status" role="status" aria-live="polite"></p><div id="global-search-results" role="listbox" aria-label="Search results"></div><button type="button" class="btn btn-ghost search-close">Close</button>';
+    d.innerHTML='<div class="search-head"><h2 id="global-search-title">Search Helios</h2><button type="button" class="btn btn-ghost sm" data-search-mode>Commands</button></div><label class="sr-only" for="global-search-input">Search everything or type a command</label><input id="global-search-input" class="input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="global-search-results" autocomplete="off"><p class="search-help">↑ ↓ to choose · Enter to run · Esc to close</p><p class="search-status" role="status" aria-live="polite"></p><div id="global-search-results" role="listbox" aria-label="Search results"></div><button type="button" class="btn btn-ghost search-close">Close</button>';
     document.body.appendChild(d);const input=d.querySelector('input'),results=d.querySelector('[role=listbox]'),status=d.querySelector('[role=status]');let hits=[],active=0;
     const select=()=>{[...results.children].forEach((el,i)=>el.setAttribute('aria-selected',String(i===active)));input.setAttribute('aria-activedescendant',hits.length?'search-result-'+active:'');if(hits.length)results.children[active].scrollIntoView({block:'nearest'});};
     let remote=[],lastQuery=null,timer=null,controller=null,revision=0,remoteError=false;
     const draw=()=>{
       const q=input.value.trim();
+      const onlyCommands=q.startsWith('>');
+      d.querySelector('h2').textContent=onlyCommands?'Command palette':'Search Helios';
+      input.placeholder=onlyCommands?'Type a command':'Search everything or type > for commands';
+      const mode=d.querySelector('[data-search-mode]');
+      mode.textContent=onlyCommands?'Search everything':'Commands';
       if(q!==lastQuery){
         lastQuery=q;remote=[];remoteError=false;clearTimeout(timer);controller?.abort();const current=++revision;
-        if(H.live && q.length>=2) timer=setTimeout(async()=>{
+        if(!onlyCommands && H.live && q.length>=2) timer=setTimeout(async()=>{
           controller=new AbortController();
           try{
             const response=await fetch('/api/search?q='+encodeURIComponent(q),{credentials:'same-origin',cache:'no-store',headers:H.auth.headers(),signal:controller.signal});
@@ -85,9 +96,9 @@
       }
       hits=query(input.value).concat(remote);active=0;
       const states=H.data.types().map(t=>H.data.status(t));
-      status.textContent=states.some(s=>s.status==='loading')?'Loading connected data… Showing available results.':states.some(s=>s.status==='error')?'Some sources could not load. Showing the last available data.':!input.value.trim()?'Search notes, agents, chats, people, projects and more.':hits.length?hits.length+' results':'No results. Try a name or fewer words.';
+      status.textContent=onlyCommands?(hits.length?hits.length+' commands':'No matching commands.'):states.some(s=>s.status==='loading')?'Loading connected data… Showing available results.':states.some(s=>s.status==='error')?'Some sources could not load. Showing the last available data.':!q?'Search notes, agents, chats, people, projects and more.':hits.length?hits.length+' results':'No results. Try a name or fewer words.';
       if(remoteError)status.textContent='Search unavailable. Showing available results.';
-      results.innerHTML=hits.map((r,i)=>'<div role="option" tabindex="-1" id="search-result-'+i+'" data-index="'+i+'" aria-selected="'+(i===active)+'"><span class="search-type">'+esc(r.type)+'</span><b>'+esc(r.title)+'</b><small>'+esc(text(r.detail))+'</small></div>').join('');select();
+      results.innerHTML=hits.map((r,i)=>'<div role="option" tabindex="-1" id="search-result-'+i+'" data-index="'+i+'" aria-selected="'+(i===active)+'"><span class="search-type">'+esc(r.type)+'</span><b>'+esc(r.title)+'</b>'+(r.shortcut?'<kbd>'+esc(r.shortcut)+'</kbd>':'')+'<small>'+esc(text(r.detail))+'</small></div>').join('');select();
     };
     let disposed=false;
     const dispose=(restoreFocus=true)=>{
@@ -103,6 +114,7 @@
     closeCurrent=close;
     const choose=i=>{const hit=hits[i];if(!hit)return;close();hit.run();};
     input.value=initial;input.addEventListener('input',draw);
+    d.querySelector('[data-search-mode]').onclick=()=>{input.value=input.value.trimStart().startsWith('>')?'':'> ';draw();input.focus();};
     d.addEventListener('keydown',e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();active=hits.length?(active+(e.key==='ArrowDown'?1:-1)+hits.length)%hits.length:0;select();}else if(e.key==='Enter' && !e.isComposing && e.target===input){e.preventDefault();choose(active);}else if(e.key==='Escape'){e.preventDefault();close();}});
     results.addEventListener('click',e=>{const option=e.target.closest('[data-index]');if(option)choose(Number(option.dataset.index));});d.querySelector('.search-close').onclick=()=>close();
     d.addEventListener('cancel',e=>{e.preventDefault();close();});
@@ -110,6 +122,5 @@
     const onData=()=>{if(dialog===d)draw();};const unsubscribe=H.on('data',onData),unrender=H.on('render',onData),unnotify=H.on('notify',onData);d.showModal();draw();input.focus();
   }
   H.search={open,query,readNote,close:()=>{if(closeCurrent)closeCurrent();}};
-  document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='k'){if(document.querySelector('dialog[open]')&&!dialog)return;e.preventDefault();open();}});
   H.on('start',()=>{document.getElementById('tb-search').addEventListener('click',()=>open());});
 })();
