@@ -128,16 +128,53 @@
       };
     });
     const off = H.on('data', ({ type }) => { if (type === 'chats') { draw(); H.chat.controls(composer, st); } });
+    const find = H.workspace.chatFind ? H.workspace.chatFind(node, log) : null;
+    const patch = (body, done) => H.call('PATCH', '/api/chats/' + encodeURIComponent(st.chatId), body).then(() => done && H.toast(done), e => H.toast(e.message));
+    const transcript = () => (record()?.messages || []).map(m => `**${m.role === 'user' ? 'Daniel' : 'Helios'}:** ${m.text}`).join('\n\n');
+    function copy() {
+      const text = transcript();
+      Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => H.toast('Copied conversation'), () => H.toast('Couldn’t copy the conversation'));
+    }
+    async function branch() {
+      try {
+        const r = await H.call('POST', '/api/chats/' + encodeURIComponent(st.chatId) + '/branch', {});
+        H.workspace.open({ kind: 'chat', id: r.id }, 'tab'); H.toast('Branched to a new chat');
+      } catch (e) { H.toast(e.message); }
+    }
+    /* notes live on the pages of sections and pillars you added; the note is local-only like every page note */
+    function saveNote() {
+      const pages = H.data.list('spaces').flatMap(s => s.pages.map(p => ({ key: s.kind === 'pillar' ? `pillars/${s.id}:${p.id}` : `${s.id}/${p.id}`, label: `${s.label}: ${p.label}` })));
+      if (!pages.length) { H.toast('Add a section or pillar page first; notes live on its pages.'); return; }
+      const opts = pages.map(p => `<option value="${H.h.esc(p.key)}">${H.h.esc(p.label)}</option>`).join('');
+      H.openDialog({ title: 'Save chat as note', submit: 'Save note',
+        fields: H.dialogField('Title', 'title', '', '', record()?.title || 'Chat') + `<label class="field"><span>Page</span><select class="input" name="folder">${opts}</select><span class="hint">Saved as a private markdown file in your vault.</span></label>`,
+        onSubmit(form) {
+          const title = form.querySelector('[name="title"]').value.trim(), folder = form.querySelector('[name="folder"]').value;
+          if (!title) return 'Give the note a title.';
+          H.call('POST', '/api/notes', { folder, title, body: transcript() }).then(() => H.toast('Saved as a note'), e => H.toast(e.message));
+          return true;
+        } });
+    }
     draw(); H.chat.controls(composer, st);
     return {
       node,
       title: () => record()?.title || 'New chat',
       state: () => st.busy ? 'run' : '',
-      menu: () => st.chatId ? [
+      menu: () => {
+        const r = record();
+        if (!st.chatId || !r) return [{ label: 'Send a message to save this chat first', disabled: true, run() {} }];
+        return [
         { label: 'Rename', run: () => H.openDialog({ title: 'Rename chat', fields: H.dialogField('Name', 'title', '', '', record()?.title || ''), submit: 'Rename',
           onSubmit(form) { const title = form.querySelector('[name="title"]').value.trim(); if (!title) return 'Give the chat a name.'; H.call('PATCH', '/api/chats/' + encodeURIComponent(st.chatId), { title }).catch(e => H.toast(e.message)); return true; } }) },
+        { label: 'Find in chat', icon: 'search', disabled: !find, run: () => find.open() },
+        { label: r.pinned ? 'Unpin chat' : 'Pin chat', icon: 'pin', run: () => patch({ pinned: !r.pinned }, r.pinned ? 'Chat unpinned' : 'Chat pinned') },
+        { label: 'Branch to new chat', run: branch },
+        { label: 'Copy as Markdown', run: copy },
+        { label: 'Save as note', run: saveNote },
+        { label: r.archived ? 'Restore chat' : 'Archive chat', icon: 'archive', run: () => patch({ archived: !r.archived }, r.archived ? 'Chat restored' : 'Chat archived') },
         { label: 'Move to Trash', icon: 'trash', run: () => H.trashChat(st.chatId) }
-      ] : [{ label: 'Nothing to rename yet', disabled: true, run() {} }],
+        ];
+      },
       appendDraft(text) { ta.value += text; updateDraft(); ta.focus(); },
       level: () => local ? 'local' : record()?.sensitivity || 'cloud',
       takesLocal: () => true,
@@ -151,7 +188,7 @@
         if (typeof saved.note?.ref === 'string' && typeof saved.note?.title === 'string') { note = saved.note; renderNote(); }
         if (ta.value) requestAnimationFrame(grow);
       },
-      destroy() { off(); unbindNotes(); unbindSlash(); }
+      destroy() { off(); unbindNotes(); unbindSlash(); find?.destroy(); }
     };
   });
 })();

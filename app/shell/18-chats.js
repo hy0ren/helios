@@ -26,7 +26,11 @@
     const state = {}, BADGE = { run: { text: 'Working', tone: 'run' }, you: { text: 'Needs you', tone: 'need' } };
     if (H.workspace) H.workspace.windows().forEach(w => { if (w.leaf.kind !== 'sub') state[w.leaf.id] = BADGE[w.pane.state()]; });
     const list = H.data.list('chats').filter(c => !pids.has(c.id) && c.type !== 'harness').sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-    sec.tree = [{ group: true, label: 'Recent', items: list.map(c => ({ id: c.id, label: c.title || 'Untitled chat', icon: 'message', kind: 'note', badge: state[c.id] })) }];
+    /* pinned chats lead Recent; archived ones wait, closed, at its end */
+    const row = c => ({ id: c.id, label: c.title || 'Untitled chat', icon: c.pinned ? 'pin' : 'message', kind: 'note', badge: state[c.id] });
+    const open = list.filter(c => !c.archived).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)), shelved = list.filter(c => c.archived);
+    sec.tree = [{ group: true, label: 'Recent', items: [...open.map(row), ...(shelved.length
+      ? [{ group: true, key: 'archived-chats', label: 'Archived chats', defaultClosed: true, items: shelved.map(row) }] : [])] }];
     /* Linked checkouts share their project's folder row. Regular directories keep their own. */
     const organization = H.workspace?.projectOrganization?.() || [];
     const archived = new Set(organization.filter(p => p.archived).map(p => p.folder));
@@ -53,7 +57,7 @@
       { add: 'ws-project', label: 'New project' }, { add: 'ws-organize-projects', label: 'Organize projects' },
       { add: 'ws-github-inbox', label: 'GitHub inbox' }) });
     if (H.workspace) sec.tree.unshift({ add: 'ws-chat', label: 'New chat' });
-    sec.def = list.length ? list[0].id : 'start';
+    sec.def = (open[0] || list[0])?.id || 'start';
     if (H.buildTree && H.current.section) H.buildTree(false, false);
     if (!H.workspace && H.current.section === 'chats' && H.current.page !== 'start' && !list.some(c => c.id === H.current.page)) H.navigate('chats', sec.def);
   };

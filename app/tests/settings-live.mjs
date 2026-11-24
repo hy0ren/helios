@@ -91,6 +91,33 @@ try {
   await page.locator('dialog[open] [name="title"]').fill('Taxes');
   await page.locator('dialog[open]').getByRole('button', { name: 'Rename' }).click();
   await page.waitForFunction(() => Helios.sections.find(s => s.id === 'chats').tree.find(g => g.label === 'Recent').items[0]?.label === 'Taxes');
+  // The chat menu: find, pin, archive and restore, branch.
+  const menu = async name => { await main.locator('.ws-win.focus [data-ws="menu"]').click(); await page.getByRole('menuitem', { name }).click(); };
+  await main.locator('.ws-win.focus [data-ws="menu"]').click();
+  assert.deepEqual(await page.locator('[role="menu"] [role^="menuitem"]').evaluateAll(i => i.map(x => x.innerText.trim())),
+    ['Rename', 'Find in chat', 'Pin chat', 'Branch to new chat', 'Copy as Markdown', 'Save as note', 'Archive chat', 'Move to Trash']);
+  await page.keyboard.press('Escape');
+  await menu('Find in chat');
+  await main.locator('.ws-win.focus .ws-find input').fill('April');
+  await main.locator('.ws-win.focus .ws-find [role=status]', { hasText: /^1 of \d+$/ }).waitFor();
+  await main.locator('.ws-win.focus .ws-find').getByRole('button', { name: 'Close find' }).click();
+  const chatRec = () => page.evaluate(() => Helios.data.list('chats').find(c => c.title === 'Taxes'));
+  await menu('Pin chat');
+  await page.waitForFunction(() => Helios.data.list('chats').find(c => c.title === 'Taxes')?.pinned === true);
+  await menu('Archive chat');
+  await page.waitForFunction(() => Helios.sections.find(s => s.id === 'chats').tree.find(g => g.label === 'Recent').items.find(i => i.label === 'Archived chats')?.items[0]?.label === 'Taxes');
+  await menu('Restore chat');
+  await page.waitForFunction(() => !Helios.data.list('chats').find(c => c.title === 'Taxes')?.archived);
+  assert.equal((await chatRec()).pinned, true, 'restoring keeps the pin');
+  await menu('Unpin chat');
+  await page.waitForFunction(() => Helios.data.list('chats').find(c => c.title === 'Taxes')?.pinned === undefined);
+  await menu('Branch to new chat');
+  await page.waitForFunction(() => Helios.data.list('chats').some(c => c.title === 'Branch of Taxes'));
+  await main.locator('.ws-win.focus').getByText('April 15.').waitFor();
+  await menu('Move to Trash');
+  await page.waitForFunction(() => !Helios.data.list('chats').some(c => c.title === 'Branch of Taxes'));
+  await page.evaluate(() => Helios.navigate('chats', Helios.data.list('chats').find(c => c.title === 'Taxes').id));
+  await page.waitForFunction(() => Helios.workspace.windows().find(w => w.focused)?.pane.title() === 'Taxes');
   await main.locator('.ws-win.focus [data-ws="menu"]').click(); await page.getByRole('menuitem', { name: 'Move to Trash' }).click();
   assert.equal(await page.locator('dialog[open]').count(), 0, 'a chat moves to Trash without a confirmation');
   await page.waitForFunction(() => Helios.current.page === 'start');

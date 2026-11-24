@@ -252,7 +252,7 @@ test('a reply outlives its client: saved in full after a disconnect, followed ov
   assert.equal((await collect(g.chat, request())).at(-1).event, 'error');
   assert.match((await g.vault.list('Chats'))[0].body, /stuck\n\n> Reply interrupted\n$/);
 });
-const freeFake = (seen: any[] = []) => ({ async *stream(attempt: any, picked?: any) { const e = { name: 'Groq', base: 'https://free.test/v1', model: 'm1', account: 'free-groq', key: 'k1' }; seen.push(e); await picked?.(e.name); return yield* attempt(e); } });
+const freeFake = (seen: any[] = []) => ({ async *stream(attempt: any, picked?: any) { const e = { name: 'Groq', base: 'https://free.test/v1', model: 'm1', account: 'free-groq', key: 'k1', signal: new AbortController().signal }; seen.push(e); await picked?.(e.name); return yield* attempt(e); } });
 const freeLocal = (seen: any[]) => async function*(url: string, m: any, _s: any, opts: any) { seen.push({ url, m, opts }); opts.auth?.via?.('ovh/gpt-oss-120b'); yield { kind: 'text', text: 'From Free' } as const; yield { kind: 'done' } as const; };
 test('explicit Free streams from the provider', async t => {
   const seen: any[] = [], f = await fixture(t, { free: freeFake(), local: freeLocal(seen) });
@@ -315,4 +315,42 @@ test('Auto ignores Fast, Ultra and Thinking', async t => {
 });
 test('toggles must be booleans', () => {
   for (const k of ['fast', 'ultra', 'thinking']) assert.throws(() => validateChatRequest({ ...request(), [k]: 'yes' }), /Invalid chat request/);
+});
+
+test('chats pin, archive and branch over HTTP; a branch keeps the transcript but not the provider session', async t => {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const { EventLog } = await import('../src/log.ts'); const { createPolicy } = await import('../src/policy.ts');
+  const { startServer } = await import('../src/server.ts'); const { Client, Authenticator } = await import('./helpers/authenticator.ts');
+  const f = await fixture(t); const dir = await mkdtemp(join(tmpdir(), 'chat-http-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const appDir = join(dir, 'app'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), 'test'); const log = new EventLog(f.vault);
+  const server = await startServer({ config: { vault: dir, root: f.vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault: f.vault, log, index: f.index, policy: createPolicy(log), appDir, chat: f.chat, probe: async () => true }); t.after(() => server.close());
+  const client = new Client(server.url, `localhost:${new URL(server.url).port}`); await client.register(new Authenticator());
+  const id = (await collect(f.chat, { ...request(), choice: 'Claude' }))[0].data.chatId;
+  const patch = (x: string, b: unknown) => client.req('PATCH', `/api/chats/${x}`, b, { origin: (client as any).origin });
+  const chat = async (x: string) => (await client.get('/api/chats')).body.find((c: any) => c.id === x);
+  assert.equal((await patch(id, { pinned: true, archived: true })).status, 200);
+  assert.deepEqual([(await chat(id)).pinned, (await chat(id)).archived], [true, true]);
+  assert.equal((await patch(id, { archived: false })).status, 200);
+  assert.deepEqual([(await chat(id)).pinned, (await chat(id)).archived], [true, undefined]);
+  for (const bad of [{}, { pinned: 'yes' }, { sessions: {} }, { title: ' ' }]) assert.equal((await patch(id, bad)).status, 400);
+  const made = await client.post(`/api/chats/${id}/branch`, {}); assert.equal(made.status, 201);
+  const branch = await chat(made.body.id), source = await chat(id);
+  assert.match(branch.title, /^Branch of /); assert.deepEqual(branch.messages, source.messages);
+  assert.equal(branch.sessions, undefined); assert.equal(source.sessions.claude, 'session-1'); assert.equal(branch.pinned, undefined);
+  assert.equal((await client.post('/api/chats/chat-missing/branch', {})).status, 404);
+});
+
+test('reasoning streams as thinking events, live only: never saved in the reply', async t => {
+  const f = await fixture(t, { free: freeFake(), local: async function*() { yield { kind: 'thinking', text: 'Weighing it' } as const; yield { kind: 'text', text: 'Answer' } as const; yield { kind: 'done' } as const; } });
+  const events = await collect(f.chat, { ...request(), choice: 'Free' });
+  assert.deepEqual(events.filter(e => e.event === 'thinking').map(e => e.data.t), ['Weighing it']);
+  const saved = (await f.vault.list('Chats'))[0].body; assert.match(saved, /Answer/); assert.doesNotMatch(saved, /Weighing/);
+});
+
+test('local HTTP adapter yields reasoning_content and reasoning as thinking', async t => {
+  const { createServer } = await import('node:http'); const { streamLocal } = await import('../src/local-llm.ts');
+  const http = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end('data: {"choices":[{"delta":{"reasoning_content":"hmm"}}]}\n\ndata: {"choices":[{"delta":{"reasoning":" ok"}}]}\n\ndata: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'); });
+  await new Promise<void>(r => http.listen(0, '127.0.0.1', r)); t.after(() => new Promise<void>(r => { http.close(() => r()); http.closeAllConnections(); }));
+  const out = await Array.fromAsync(streamLocal(`http://127.0.0.1:${(http.address() as any).port}`, [{ role: 'user', content: 'x' }], new AbortController().signal));
+  assert.deepEqual(out, [{ kind: 'thinking', text: 'hmm' }, { kind: 'thinking', text: ' ok' }, { kind: 'text', text: 'hi' }, { kind: 'done' }]);
 });

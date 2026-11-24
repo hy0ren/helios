@@ -1904,6 +1904,7 @@
   H.workspace.projects = () => list.map(s => Object.assign({}, s, { title: displayTitle(s) }))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   H.workspace.projectOrganization = () => organization;
+  H.workspace.chatFind = (node, log) => projectFind(node, log, ':scope > :is(.ws-rec,.cx-new) > .entry', 'Find in chat');
   H.workspace.reviewGithubPull = (id, link) => {
     const linked = H.workspace.projects().find(session => !session.archived && session.pullRequests?.some(pr => pr.url === link));
     openBesideProject(linked?.id || id)?.openPullReview(link);
@@ -2025,8 +2026,9 @@
   const findHighlights = window.Highlight && window.CSS?.highlights ? new Highlight() : null;
   if (findHighlights) CSS.highlights.set('helios-thread-find', findHighlights);
 
-  function projectFind(node, log) {
-    const bar = findBar('Find in project chat','Find in this chat');
+  /* entries: the messages to search, relative to the log. Plain chats reuse this through H.workspace.chatFind. */
+  function projectFind(node, log, entries = ':scope > .ws-turn > :is(.entry.me,[data-ws-reply])', label = 'Find in project chat') {
+    const bar = findBar(label,'Find in this chat');
     log.before(bar);
     const input = bar.querySelector('input'), status = bar.querySelector('[role=status]');
     const [previous, next, close] = bar.querySelectorAll('button');
@@ -2090,7 +2092,7 @@
       results = [];
       if (phrase) {
         const pattern = findPattern(phrase);
-        for (const entry of log.querySelectorAll(':scope > .ws-turn > :is(.entry.me,[data-ws-reply])')) {
+        for (const entry of log.querySelectorAll(entries)) {
           const { text, parts } = messageText(entry);
           for (const match of text.matchAll(pattern)) results.push({entry,parts,offset:match.index,end:match.index+match[0].length});
         }

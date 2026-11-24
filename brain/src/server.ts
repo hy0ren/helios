@@ -547,10 +547,26 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const note = (await deps.vault.list('Chats')).find(n => n.fm.id === chatRoute);
       if (!note) return json(res, 404, { error: 'That chat is gone' });
       if (req.method === 'DELETE') { await touched(await moveToTrash(deps.vault, note.path, String(note.fm.title ?? 'Chat'))); send('chats'); return json(res, 200, { ok: true }); }
-      const title = (await body(req, 4096) as any)?.title;
-      if (typeof title !== 'string' || !title.trim() || title.length > 120) return json(res, 400, { error: 'Give the chat a name' });
-      await touched([(await deps.vault.write(note.path, { ...note.fm, title: title.trim() } as never, note.body)).path]); send('chats');
+      const input = await body(req, 4096) as any, keys = input && typeof input === 'object' ? Object.keys(input) : [];
+      if (!keys.length || keys.some(k => !['title', 'pinned', 'archived'].includes(k))) return json(res, 400, { error: 'Only title, pinned and archived can change' });
+      if ('title' in input && (typeof input.title !== 'string' || !input.title.trim() || input.title.length > 120)) return json(res, 400, { error: 'Give the chat a name' });
+      if (['pinned', 'archived'].some(k => k in input && typeof input[k] !== 'boolean')) return json(res, 400, { error: 'Pinned and archived are true or false' });
+      const fm: any = { ...note.fm, ...('title' in input ? { title: input.title.trim() } : {}) };
+      for (const k of ['pinned', 'archived']) if (k in input) { if (input[k]) fm[k] = true; else delete fm[k]; }
+      await touched([(await deps.vault.write(note.path, fm, note.body)).path]); send('chats');
       return json(res, 200, { ok: true });
+    }
+    const branchOf = /^\/api\/chats\/(chat-[0-9a-z-]{1,60})\/branch$/.exec(path)?.[1];
+    if (branchOf && req.method === 'POST') {
+      const note = (await deps.vault.list('Chats')).find(n => n.fm.id === branchOf && n.fm.type === 'chat');
+      if (!note) return json(res, 404, { error: 'That chat is gone' });
+      // The branch keeps the transcript, its turns and its sensitivity, but not the provider sessions: its next reply starts fresh.
+      const { sessions, pinned, archived, ...fm } = note.fm as any, id = `chat-${randomUUID()}`, at = new Date().toISOString();
+      const title = `Branch of ${String(fm.title ?? 'chat')}`.slice(0, 120);
+      const rel = `Chats/${at.slice(0, 10)}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50)}-${id.slice(5)}.md`;
+      const made = await deps.vault.write(rel, { ...fm, id, title, source: { kind: 'user', ref: id } } as never, note.body);
+      await touched([made.path]); send('chats');
+      return json(res, 201, { id });
     }
     if (path === '/api/city/buildings' && req.method === 'POST') {
       if (!deps.city) return json(res, 503, { error: 'Agent city unavailable' });
