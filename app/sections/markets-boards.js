@@ -50,7 +50,7 @@
     metals: [['Metals', [['GC=F', 'Gold', 4212.3, -.35], ['SI=F', 'Silver', 52.18, .84], ['PL=F', 'Platinum', 1610.4, .22]]], ['Funds', [['GLD', 'SPDR Gold Shares', 390.2, -.3], ['SLV', 'iShares Silver Trust', 47.9, .8]]], ['Miners', [['GDX', 'Gold miners fund', 71.4, 1.2], ['NEM', 'Newmont', 60.25, 1.48]]]],
     crypto: [['Largest coins', [['BTC-USD', 'Bitcoin', 98420.15, 1.24], ['ETH-USD', 'Ethereum', 3540.72, -.88], ['SOL-USD', 'Solana', 212.5, 2.3], ['XRP-USD', 'XRP', 2.41, -.6], ['DOGE-USD', 'Dogecoin', .1834, .5], ['LTC-USD', 'Litecoin', 92.4, .35]]]],
   };
-  const sampleRow = ([symbol, name, price, pct], seed) => ({ symbol, name, price, change: pct === null ? null : price * pct / 100, pct, currency: symbol.endsWith('.SS') ? 'CNY' : 'USD', points: Array.from({ length: 63 }, (_, i) => +(price * (1 + (pct ?? 0) / 100 * (i / 62 - 1) + Math.sin(i * .5 + seed) * .02 * (1 - i / 62))).toFixed(4)) });
+  const sampleRow = ([symbol, name, price, pct], seed) => ({ symbol, name, price, change: pct === null ? null : price * pct / 100, pct, currency: symbol.endsWith('.SS') ? 'CNY' : 'USD', points: Array.from({ length: 63 }, (_, i) => +(price * (1 + (pct ?? 0) / 100 * (i / 62 - 1) + (Math.sin(i * .11 + seed) * .016 + Math.sin(i * .41 + seed * 2) * .004) * (1 - i / 62))).toFixed(4)) });
   function sampleBoard(id) {
     const groups = SAMPLE[id].map(([title, rows]) => ({ title, rows: rows.map(sampleRow) })), all = groups.flatMap(g => g.rows);
     return { id, title: TITLES[id], groups, breadth: { up: all.filter(r => r.pct > 0).length, down: all.filter(r => r.pct < 0).length, flat: all.filter(r => !r.pct).length }, asOf: '2026-10-19T14:52:00Z' };
@@ -87,7 +87,8 @@
   /* Overview: one display of six cells, then the consensus table */
   const over = {};
   const mover = (label, r) => r ? `<span class="mb-move"><span>${label}</span><span>${esc(r.name)}</span>${change(r.pct)}</span>` : '';
-  const bar = s => `<i class="mb-bar" aria-hidden="true"><b style="flex-grow:${s.up}"></b><b class="flat" style="flex-grow:${s.flat}"></b><b class="down" style="flex-grow:${s.down}"></b></i>`;
+  /* one dot per instrument, risers first: breadth you can count at a glance */
+  const bar = s => `<i class="mb-dots" aria-hidden="true">${'<b></b>'.repeat(s.up)}${'<b class="flat"></b>'.repeat(s.flat)}${'<b class="down"></b>'.repeat(s.down)}</i>`;
   function cell(s) {
     const any = s.best || s.worst || s.up + s.down + s.flat > 0, about = any ? [breadth(s) + '.', s.best && `Best ${s.best.name} ${signed(s.best.pct)}.`, s.worst && `Worst ${s.worst.name} ${signed(s.worst.pct)}.`].filter(Boolean).join(' ') : 'No data right now.';
     return `<a class="mb-pulse" href="#/briefing/${esc(s.id)}"${ai(`${s.title}\n${about}`, 'metric')}><span class="mb-title">${esc(s.title)}</span>${any ? `<span class="mb-breadth num">${breadth(s)}</span>${bar(s)}${mover('Best', s.best)}${mover('Worst', s.worst)}` : '<span class="mb-none">No data right now</span>'}</a>`;

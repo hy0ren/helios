@@ -3,14 +3,31 @@
 .sec-briefing .mkt-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap);align-items:start}
 .sec-briefing .mkt-full{grid-column:1/-1}
 
-.sec-briefing .mr{display:grid;grid-template-columns:minmax(0,1fr) 56px 88px 62px;align-items:center;gap:10px;min-height:40px;padding:8px 0;border-top:1px solid var(--line)}
+/* Rows read like a stocks app: name, a trend line you can see, the price, and today's move as the one solid tile.
+   Longer-range changes stay grey so the row has a single colour signal. */
+.sec-briefing{--sk:88px;--chip:76px}
+.sec-briefing .mr{display:grid;grid-template-columns:minmax(0,1fr) var(--sk) 96px var(--chip);align-items:center;gap:12px;min-height:52px;padding:9px 0;border-top:1px solid var(--line)}
 .sec-briefing .mfd-head+.mr,.sec-briefing .mkt-two>.mr:nth-child(-n+2){border-top:0}
-.sec-briefing .mr-n{min-width:0;color:var(--ink)}
-.sec-briefing .mr b{font:500 var(--t-md)/1.2 var(--num);font-variant-numeric:tabular-nums;color:var(--ink);text-align:right;white-space:nowrap}
+.sec-briefing .mr-n{min-width:0;color:var(--ink);font-weight:500}
+.sec-briefing .mr b{font:500 var(--t-lg)/1.2 var(--num);font-variant-numeric:tabular-nums;color:var(--ink);text-align:right;white-space:nowrap}
 .sec-briefing .mr .delta{font:500 var(--t-sm)/1.2 var(--num);font-variant-numeric:tabular-nums;text-align:right}
+.sec-briefing .mr-x .delta{color:var(--ink-2);font-weight:400}
+:is(.sec-briefing .mr,.sec-briefing .mb-move)>.delta{justify-self:end;min-width:var(--chip);padding:5px 8px;border-radius:var(--r-ctl);font-weight:600;
+  background:var(--raised);color:var(--ink-2)}
+:is(.sec-briefing .mr,.sec-briefing .mb-move)>.delta.up{background:color-mix(in srgb,var(--go) 15%,transparent);color:var(--go)}
+:is(.sec-briefing .mr,.sec-briefing .mb-move)>.delta.down{background:color-mix(in srgb,var(--stop) 15%,transparent);color:var(--stop)}
+.sec-briefing .mr .spark{width:var(--sk);height:26px}
+/* sparklines (shared with the Command center's market rows) */
+:is(.sec-briefing,.sec-command) .spark{--sk-c:var(--ink-2)}
+:is(.sec-briefing,.sec-command) .spark.up{--sk-c:var(--go)}
+:is(.sec-briefing,.sec-command) .spark.down{--sk-c:var(--stop)}
+:is(.sec-briefing,.sec-command) .spark-area{fill:color-mix(in srgb,var(--sk-c) 13%,transparent)}
+:is(.sec-briefing,.sec-command) .spark-line{fill:none;stroke:var(--sk-c);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+:is(.sec-briefing,.sec-command) .spark-base{stroke:var(--tick);stroke-width:1;stroke-dasharray:2 3}
+:is(.sec-briefing,.sec-command) .spark circle{fill:var(--sk-c)}
 /* a rise in stockpiles or yields is neither good nor bad, so they keep neutral colors */
-.sec-briefing .mkt-calm .delta{color:var(--ink-2)}
-.sec-briefing .mkt-calm .spark circle{fill:var(--ink-2)!important}
+.sec-briefing .mkt-calm .delta,.sec-briefing .mkt-calm :is(.mr,.mb-move)>.delta.up,.sec-briefing .mkt-calm :is(.mr,.mb-move)>.delta.down{color:var(--ink-2);background:var(--raised)}
+.sec-briefing .mkt-calm .spark{--sk-c:var(--ink-2)}
 
 .sec-briefing .mkt-read{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
 .sec-briefing .mkt-read span:first-child{color:var(--ink-2)}
@@ -70,19 +87,20 @@
 .sec-briefing .page-head .actions>.seg{height:28px;box-sizing:border-box}
 
 /* Overview pulse: six cells of one display, hairlines between them, flush to its edges */
-.sec-briefing .mb-pulse-panel{--px:12px;--pb:10px}
+.sec-briefing .mb-pulse-panel{--px:14px;--pb:10px}
 .sec-briefing .mb-pulses{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;margin:0 calc(-1*var(--px)) calc(-1*var(--pb));background:var(--line);border-top:1px solid var(--line)}
-.sec-briefing .mb-pulse{display:flex;flex-direction:column;gap:4px;padding:9px var(--px) 10px;background:var(--display);color:var(--ink);text-decoration:none}
+.sec-briefing .mb-pulse{display:flex;flex-direction:column;gap:4px;padding:14px var(--px) 12px;background:var(--display);color:var(--ink);text-decoration:none}
 .sec-briefing .mb-pulse:hover{background:var(--hover);text-decoration:none}
 .sec-briefing .mb-pulse:focus-visible{outline-offset:-2px}
 .sec-briefing .mb-title{font-weight:600}
 .sec-briefing .mb-breadth{font-size:var(--t-sm);color:var(--ink-2)}
 .sec-briefing .mb-none{font-size:var(--t-sm);color:var(--ink-2)}
-.sec-briefing .mb-bar{display:flex;gap:2px;height:3px;margin:2px 0 4px}
-.sec-briefing .mb-bar b{background:var(--go)}
-.sec-briefing .mb-bar b.down{background:var(--stop)}
-.sec-briefing .mb-bar b.flat{background:var(--tick)}
-.sec-briefing .mb-move{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:6px;align-items:baseline;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-briefing .mb-dots{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 6px}
+.sec-briefing .mb-dots b{width:8px;height:8px;border-radius:50%;background:var(--go)}
+.sec-briefing .mb-dots b.down{background:var(--stop)}
+.sec-briefing .mb-dots b.flat{background:var(--tick)}
+.sec-briefing .mb-move{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:28px;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-briefing .mb-move>.delta{--chip:64px;padding:3px 7px}
 .sec-briefing .mb-move>span:nth-child(2){color:var(--ink)}
 @media (max-height:840px){.sec-briefing .mb-pulse-panel{--px:10px;--pb:8px}}
 
@@ -114,8 +132,8 @@
 /* with room for them, the boards add 1 and 3 month change and a header; each column then needs about 540px */
 @container main (min-width:701px){
   .sec-briefing .mb-board{columns:var(--n) 540px}
-  .sec-briefing .mb-board .mr{grid-template-columns:minmax(0,1fr) 56px 64px 64px 88px 62px}
-  .sec-briefing .mb-board .mr-h{display:grid;grid-template-columns:minmax(0,1fr) 56px 64px 64px 88px 62px;gap:10px}
+  .sec-briefing .mb-board .mr{grid-template-columns:minmax(0,1fr) var(--sk) 64px 64px 96px var(--chip)}
+  .sec-briefing .mb-board .mr-h{display:grid;grid-template-columns:minmax(0,1fr) var(--sk) 64px 64px 96px var(--chip);gap:12px}
   .sec-briefing .mr-x{display:block}
 }
 @container main (max-width:1150px){
@@ -129,7 +147,7 @@
 /* beside the chat panel a two-column row can't hold a name and a sparkline */
 @container main (min-width:601px) and (max-width:800px){
   .sec-briefing .mkt-grid .mr .spark{display:none}
-  .sec-briefing .mkt-grid .mr{grid-template-columns:minmax(0,1fr) 88px 62px}
+  .sec-briefing .mkt-grid .mr{grid-template-columns:minmax(0,1fr) 96px var(--chip)}
   .sec-briefing .mb-pulses{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container main (max-width:600px){
@@ -141,8 +159,8 @@
   .sec-briefing .mk-ranges>button{flex:1 1 auto;justify-content:center;padding:0 4px;white-space:nowrap}
   .sec-briefing .mkt-grid,.sec-briefing .mkt-two,.sec-briefing .mkt-keys{grid-template-columns:minmax(0,1fr)}
   .sec-briefing .mkt-two>.mr:nth-child(2){border-top:1px solid var(--line)}
-  .sec-briefing .mr{grid-template-columns:minmax(0,1fr) 44px 84px 56px;gap:8px}
-  .sec-briefing .mr .spark{width:44px}
+  .sec-briefing{--sk:48px;--chip:68px}
+  .sec-briefing .mr{grid-template-columns:minmax(0,1fr) var(--sk) 84px var(--chip);gap:8px}
   .sec-briefing .mb-pulses{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container main (max-width:800px){

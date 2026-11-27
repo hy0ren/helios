@@ -9,11 +9,13 @@
   const delta = r => r.unit === 'rate' || r.unit === 'percent' ? h.delta(r.change, 2, ' pt') : r.unit === 'barrels' ? h.delta(r.change / 1000, 1, 'M') : r.unit === 'flow' ? h.delta(r.change / 1000, 2, 'M') : h.delta(r.pct);
 
   /* h.spark draws a sample shape from a seed; this one draws the real points, against where the window began */
-  function spark(points, up, w = 56, hi = 22) {
+  function spark(points, up, w = 88, hi = 26) {
     if (!points || points.length < 2) return '<svg class="spark" width="' + w + '" height="' + hi + '" aria-hidden="true"></svg>';
-    const lo = Math.min(...points), top = Math.max(...points), y = v => (hi - 2 - (v - lo) / (top - lo || 1) * (hi - 4)).toFixed(1), x = i => (i * w / (points.length - 1)).toFixed(1), end = points.at(-1);
-    return `<svg class="spark" width="${w}" height="${hi}" viewBox="0 0 ${w} ${hi}" aria-hidden="true"><line x1="0" x2="${w}" y1="${y(points[0])}" y2="${y(points[0])}" style="stroke:var(--tick);stroke-width:1;stroke-dasharray:2 2"/>` +
-      `<polyline points="${points.map((v, i) => x(i) + ',' + y(v)).join(' ')}" style="fill:none;stroke:var(--ink-2);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round"/><circle cx="${w}" cy="${y(end)}" r="2" style="fill:${up ? 'var(--go)' : 'var(--stop)'}"/></svg>`;
+    const lo = Math.min(...points), top = Math.max(...points), y = v => (hi - 3 - (v - lo) / (top - lo || 1) * (hi - 6)).toFixed(1), x = i => (i * w / (points.length - 1)).toFixed(1), end = points.at(-1);
+    const line = points.map((v, i) => x(i) + ',' + y(v)).join(' ');
+    /* the trend colours the line, a faint wash sits under it, and a dashed rule marks where the window began */
+    return `<svg class="spark ${up ? 'up' : 'down'}" width="${w}" height="${hi}" viewBox="0 0 ${w} ${hi}" aria-hidden="true"><polygon class="spark-area" points="0,${hi} ${line} ${w},${hi}"/>` +
+      `<line class="spark-base" x1="0" x2="${w}" y1="${y(points[0])}" y2="${y(points[0])}"/><polyline class="spark-line" points="${line}"/><circle cx="${w}" cy="${y(end)}" r="2.25"/></svg>`;
   }
   mk.spark = spark;
   const rise = r => (r.pct === null ? r.change : r.pct) >= 0;
