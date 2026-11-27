@@ -26,6 +26,7 @@ export const DEFAULT_MODELS: Model[] = [
 export interface ModelChoices { claude: string; codex: string; general: string; coder: string }
 export const DEFAULT_CHOICES: ModelChoices = { claude: 'sonnet', codex: '', general: 'local-general', coder: 'local-coder' };
 const NAME = /^[A-Za-z0-9][\w.:-]{0,79}$/;
+export const validModelName = (name: unknown): name is string => typeof name === 'string' && NAME.test(name);
 interface Options {
   // Adding models (Task 15): Hugging Face lookups, whether `hf` is installed, and the download itself; tests inject all three.
   fetch?: typeof fetch; hasHf?: () => boolean; download?: (repo: string, file: string, revision: string) => Promise<void>;
@@ -94,7 +95,7 @@ export class ModelManager {
     validate(models);
     const saved = fm.choices && typeof fm.choices === 'object' ? fm.choices : {};
     const choices = Object.fromEntries(Object.entries(DEFAULT_CHOICES).map(([k, v]) => [k, typeof saved[k] === 'string' ? saved[k] : v])) as unknown as ModelChoices;
-    const used = Array.isArray(fm.codexUsed) ? fm.codexUsed.filter((n: unknown): n is string => typeof n === 'string' && NAME.test(n)).slice(0, 20) : [];
+    const used = Array.isArray(fm.codexUsed) ? fm.codexUsed.filter(validModelName).slice(0, 20) : [];
     return new ModelManager(models, log, options, vault, choices, used);
   }
 
@@ -133,8 +134,8 @@ export class ModelManager {
   async choose(patch: Partial<ModelChoices>): Promise<ModelChoices | 'invalid'> {
     const role = (id: unknown, r: string) => typeof id === 'string' && this.#models.some(m => m.id === id && m.role === r);
     if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).some(k => !(k in DEFAULT_CHOICES))
-      || ('claude' in patch && !(typeof patch.claude === 'string' && NAME.test(patch.claude)))
-      || ('codex' in patch && !(patch.codex === '' || (typeof patch.codex === 'string' && NAME.test(patch.codex))))
+      || ('claude' in patch && !validModelName(patch.claude))
+      || ('codex' in patch && !(patch.codex === '' || validModelName(patch.codex)))
       || ('general' in patch && !role(patch.general, 'general')) || ('coder' in patch && !role(patch.coder, 'coder'))) return 'invalid';
     this.#choices = { ...this.#choices, ...patch };
     if (patch.codex) this.#codexUsed = [patch.codex, ...this.#codexUsed.filter(n => n !== patch.codex)].slice(0, 20);

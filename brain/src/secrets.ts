@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 
-export interface Secrets { get(key: string): Promise<string | null>; set(key: string, value: string): Promise<void>; del(key: string): Promise<void> }
+export interface Secrets { get(key: string): Promise<string | null>; set(key: string, value: string): Promise<void>; del(key: string): Promise<void>; names?(): Promise<string[]> }
 // Daniel's call Nov 19: every Helios secret lives in the repo's gitignored .env (mode 0600), not the Keychain. Item `plaid-abc`
 // is the line PLAID_ABC=…. Helios writes a base64 envelope so any bytes survive the file; a value Daniel pasted by hand is read
 // as is. Parsed on each use and never loaded into process.env, which every agent the brain starts would inherit.
@@ -38,6 +38,8 @@ export function createSecrets(o: { file: string }): Secrets {
       if (bytes.toString('base64') !== encoded || !Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes)) throw failed();
       return bytes.toString('utf8');
     },
+    // Settings shows which keys exist: line names with a value, never the values.
+    async names() { await queue; return Object.entries(parseEnv(await read())).filter(([, v]) => v !== '').map(([k]) => k); },
     async set(key, value) { await write(envName(key), value); },
     async del(key) { await write(envName(key), null); },
   };

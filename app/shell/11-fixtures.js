@@ -299,7 +299,7 @@
 
   P['p-helios'] = {
     id: 'p-helios', name: 'Helios', icon: 'command', status: ['Building', 'run'],
-    line: 'Your personal AI hub and second brain on the Mac Studio. Phase 4 of 7, the Social pillar, is underway.',
+    line: 'Your personal AI hub on the Mac Studio, on phase 4 of 7.',
     nextRun: 'Triage at 10:00, then Herald at 5:30 AM',
     ctx: 'Helios, this app. 7-phase build order; phases 1 to 3 done, phase 4 (Social pillar) 70%; targets: phase 5 Nov 20, phase 6 Jan 2027, phase 7 Mar 2027. Helios HQ agents: Herald, Librarian, Sync, Triage.',
     building: ['b-hq', 'Helios HQ'],

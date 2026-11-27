@@ -23,13 +23,14 @@ export interface ChatRequest {
   fast?: boolean; ultra?: boolean; thinking?: boolean;
   context: string[]; via?: 'voice'; forceLocal?: boolean; inlineContext?: { text: string; section: string; sensitivity?: Sensitivity }[];
 }
-export interface ChatEvent { event: 'meta' | 'text' | 'done' | 'error'; data: Record<string, unknown> }
+export interface ChatEvent { event: 'meta' | 'text' | 'thinking' | 'done' | 'error'; data: Record<string, unknown> }
 export interface ChatSource { lib: string; t: string; ref: string; s?: string }
 interface Dependencies {
   dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'>; caps: Caps; models: Pick<ModelManager, 'url'> & Partial<Pick<ModelManager, 'choices'>>;
   local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; free?: Pick<Free, 'stream'>; internet?: () => Promise<boolean>;
   ground?: (text: string) => Promise<{ passages: ChatSource[]; block: string }>;
   replyMs?: number; keepMs?: number; capabilities?: Pick<ReturnType<typeof createCapabilities>, 'claude' | 'codex'>;
+  instructions?: () => Promise<string>;   // Daniel's custom instructions (Settings), for chat replies only
 }
 const rank = { cloud: 0, summary: 1, local: 2 };
 const stricter = (a: Sensitivity, b: Sensitivity): Sensitivity => rank[a] >= rank[b] ? a : b;
@@ -67,13 +68,14 @@ const block = (who: string, at: string, text: string, target?: string) => `### $
 export function createChatService(deps: Dependencies) {
   const active = new Map<string, AbortController>(); const pending = new Set<Promise<void>>(); let closed = false;
   const local = deps.local ?? streamLocal;
+  // Summaries and titles are short chores: no thinking, or a thinking model spends a minute before the free reply even starts.
   async function localText(messages: Message[], signal: AbortSignal): Promise<string> {
     const url = deps.models.url('general'); if (!url) throw new Error('Local general unavailable');
     let text = '', done = false;
-    for await (const d of local(url, messages, signal)) {
+    for await (const d of local(url, messages, signal, { extra: { chat_template_kwargs: { enable_thinking: false } } })) {
       if (d.kind === 'text') text += d.text;
       else if (d.kind === 'error') throw new Error('Local summary unavailable');
-      else done = true;
+      else if (d.kind === 'done') done = true;
     }
     if (!done || !text.trim() || signal.aborted) throw new Error('Local summary unavailable');
     return text;
@@ -90,6 +92,8 @@ export function createChatService(deps: Dependencies) {
     const freeLabel = () => via ? `${provider} · ${via}` : provider;
     try {
       if (controller.signal.aborted) throw new Error('Reply interrupted');
+      // The probe can take 3 s offline: run it beside the vault reads, not in front of the reply.
+      const online = (deps.internet ?? realProbe)().catch(() => false);
       if (req.chatId) { note = (await deps.vault.list('Chats')).find(n => n.fm.id === id); if (!note || note.fm.type !== 'chat') throw new Error('Chat not found'); }
       let level: Sensitivity = note ? await deps.vault.sensitivityFor(note.path) : 'cloud';
       const grounded = await (deps.ground?.(req.text) ?? Promise.resolve({ passages: [], block: '' })).catch(() => ({ passages: [], block: '' }));
@@ -102,7 +106,7 @@ export function createChatService(deps: Dependencies) {
       }
       for (const c of req.inlineContext ?? []) { level = stricter(level, stricter(inlineSensitivity(c.section), c.sensitivity ?? 'cloud')); contexts.push(`${c.section}\n${c.text}`); }
       if (req.forceLocal) level = 'local';
-      const routing = route({ kind: 'chat', choice: req.choice, sensitivity: level, internet: await (deps.internet ?? realProbe)().catch(() => false), caps: deps.caps, localReady: !!deps.models.url('general') });
+      const routing = route({ kind: 'chat', choice: req.choice, sensitivity: level, internet: await online, caps: deps.caps, localReady: !!deps.models.url('general') });
       if (controller.signal.aborted) throw new Error('Reply interrupted');
       if ('wait' in routing) throw new Error(routing.reason); target = routing.target; reason = routing.reason;
       const at = new Date().toISOString();
@@ -115,7 +119,8 @@ export function createChatService(deps: Dependencies) {
       yield { event: 'meta', data: { chatId: id, target, reason: routing.reason, sources } };
       let prompt = `${body}\nContext:\n${contexts.join('\n\n')}`;
       if (routing.summarizeFirst) prompt = await localText([{ role: 'system', content: 'Produce a privacy-preserving summary of this conversation and context for a cloud assistant. Remove private source details and identifiers; retain only the abstract request and necessary non-sensitive context.' }, { role: 'user', content: `${grounded.block}\n\n${prompt}` }], controller.signal);
-      const system = (grounded.block ? grounded.block + '\n\n' : '') + (target === 'free' ? FREE_SYSTEM : 'You are Helios.') + (deep(req.effort) ? '\n\nThink step by step.' : '');
+      const custom = (await deps.instructions?.().catch(() => '') ?? '').trim();
+      const system = (grounded.block ? grounded.block + '\n\n' : '') + (target === 'free' ? FREE_SYSTEM : 'You are Helios.') + (custom ? `\n\nDaniel's instructions:\n${custom}` : '') + (deep(req.effort) ? '\n\nThink step by step.' : '');
       const cliPrompt = `${system}\n\n${prompt}`;
       // Daniel's saved model per provider; effort is passed through, never a model swap.
       const choices = await deps.models.choices?.() ?? DEFAULT_CHOICES, wanted = EFFORT[req.effort];
@@ -136,7 +141,7 @@ export function createChatService(deps: Dependencies) {
       else if (target === 'free') {
         if (!deps.free) throw new Error(FREE_NONE);
         const msgs = [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user' as const, content: prompt }];
-        output = deps.free.stream(e => local(e.base, msgs, controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, extra: { reasoning_effort: clamp(FREE_CAPS.levels, wanted) as 'low' | 'medium' | 'high' | undefined }, auth: { model: e.model, key: e.key, via: v => { via = v; } } }), n => { provider = n; });
+        output = deps.free.stream(e => local(e.base, msgs, AbortSignal.any([controller.signal, e.signal]), { maxTokens: deep(req.effort) ? 4096 : 2048, extra: { reasoning_effort: clamp(FREE_CAPS.levels, wanted) as 'low' | 'medium' | 'high' | undefined }, auth: { model: e.model, key: e.key, via: v => { via = v; } } }), n => { provider = n; });
       } else {
         const url = deps.models.url(target === 'local-coder' ? 'coder' : 'general'); if (!url) throw new Error(NOT_LOADED);
         output = local(url, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, extra: { chat_template_kwargs: { enable_thinking: thinking } } });
@@ -147,6 +152,7 @@ export function createChatService(deps: Dependencies) {
         if (target === 'free' && provider && !announced && (announced = true)) yield { event: 'meta', data: { chatId: id, target, reason: `${freeLabel()} · ${routing.reason}`, sources } };
         if (delta.kind === 'text') { reply += delta.text; yield { event: 'text', data: { t: delta.text } }; }
         else if (delta.kind === 'error') { if (delta.cap && (target === 'claude' || target === 'codex')) deps.caps.hit(target, delta.cap.resetsAt); throw new Error(target === 'claude' && delta.message === CLAUDE_LOGIN_REQUIRED ? CLAUDE_LOGIN_REQUIRED : 'Model request failed'); }
+        else if (delta.kind === 'thinking') yield { event: 'thinking', data: { t: delta.text } };
         else { success = true; sessionId = delta.sessionId; }
       }
       if (!success || controller.signal.aborted) throw new Error('Reply interrupted');

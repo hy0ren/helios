@@ -35,16 +35,16 @@ const fakeTool = (name: string, risk: Tool['risk'], result: { output: string; se
 });
 const permissions = { check: async (tool: Tool) => tool.risk === 'read' ? 'allow' as const : 'ask' as const };
 
-const fakeFree = (base: string) => ({ stream: <T, R>(attempt: (e: any) => AsyncGenerator<T, R>, picked?: (n: string) => void | Promise<void>) => (async function* () { const it = attempt({ name: 'Groq', base, model: 'm', account: 'a', key: 'k' }), first = await it.next(); await picked?.('Groq'); if (first.done) return first.value; yield first.value; return yield* it; })() });
+const fakeFree = (base: string, signal = new AbortController().signal) => ({ stream: <T, R>(attempt: (e: any) => AsyncGenerator<T, R>, picked?: (n: string) => void | Promise<void>) => (async function* () { const it = attempt({ name: 'Groq', base, model: 'm', account: 'a', key: 'k', signal }), first = await it.next(); await picked?.('Groq'); if (first.done) return first.value; yield first.value; return yield* it; })() });
 
-async function fixture(t: any, o: { url?: string; tools: Tool[]; claude?: any; codex?: any; capped?: boolean; context?: boolean; free?: string; coderOnly?: boolean; capabilities?: any }) {
+async function fixture(t: any, o: { url?: string; tools: Tool[]; claude?: any; codex?: any; capped?: boolean; context?: boolean; free?: string; freeSignal?: AbortSignal; coderOnly?: boolean; capabilities?: any }) {
   const dir = await mkdtemp(join(tmpdir(), 'harness-backends-'));
   const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
   const hits: string[] = [];
   const caps = { capped: () => !!o.capped, hit: (target: string) => { hits.push(target); } };
   const harness = await createHarness({ vault, index: new Index(':memory:'), log: new EventLog(vault), dataDir: dir,
     runTool: createDispatcher({ tools: o.tools, permissions }),
-    backendFactory: createBackendFactory({ models: { url: (role: string) => o.coderOnly && role !== 'coder' ? null : o.url ?? null }, ...(o.free ? { free: fakeFree(o.free) } : {}), caps, tools: o.tools, internet: async () => true, claude: o.claude, codex: o.codex, ...(o.capabilities ? { capabilities: o.capabilities } : {}), ...(o.context ? { context: createContext({ vault }) } : {}) }) });
+    backendFactory: createBackendFactory({ models: { url: (role: string) => o.coderOnly && role !== 'coder' ? null : o.url ?? null }, ...(o.free ? { free: fakeFree(o.free, o.freeSignal) } : {}), caps, tools: o.tools, internet: async () => true, claude: o.claude, codex: o.codex, ...(o.capabilities ? { capabilities: o.capabilities } : {}), ...(o.context ? { context: createContext({ vault }) } : {}) }) });
   t.after(async () => { await harness.close(); await rm(dir, { recursive: true, force: true }); });
   return { dir, harness, hits, vault };
 }
@@ -358,11 +358,22 @@ test('raised sensitivity hands Free off with its steps', async t => {
 test('a Codex window sends clamped effort, ultra and fast from its config', async t => {
   const seen: any[] = [];
   const codex = async function* (opts: any) { seen.push(opts); yield { kind: 'text' as const, text: 'ok' }; yield { kind: 'done' as const }; };
-  const capabilities = { claude: async () => ({ levels: ['low'], fast: null, ultra: false }), codex: async () => ({ levels: ['low', 'medium', 'high'], ultra: true, fast: 'f' }) };
+  const models: string[] = [];
+  const capabilities = { claude: async () => ({ levels: ['low'], fast: null, ultra: false }), codex: async (model: string) => {
+    models.push(model);
+    return { levels: ['low', 'medium', 'high'], ultra: true, fast: 'f' };
+  } };
   const f = await fixture(t, { tools: [], codex, capabilities });
-  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Codex', mode: 'default', effort: 'max', ultra: true, fast: true } as any);
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Codex', model: 'gpt-fixture', mode: 'default', effort: 'max', ultra: true, fast: true } as any);
   await f.harness.send(id, 'hi'); await settle(f.harness, id);
   assert.equal(seen[0].effort, 'high'); assert.equal(seen[0].ultra, true); assert.equal(seen[0].fast, true);
+  assert.equal(seen[0].model, 'gpt-fixture');
+  await assert.rejects(f.harness.update(id, {model:'--invalid'}), /Invalid session model/);
+  await assert.rejects(f.harness.update(id, {backend:'Auto',model:'gpt-fixture'}), /Invalid session model/);
+  await f.harness.update(id, { model: null });
+  await f.harness.send(id, 'hi again'); await settle(f.harness, id);
+  assert.equal(seen[1].model, undefined);
+  assert.deepEqual(models, ['gpt-fixture', '']);
 });
 
 test('a Claude window drops fast and ultra the model lacks', async t => {
@@ -408,6 +419,15 @@ test('a Free window clamps effort to the free levels', async t => {
   assert.equal(seen[0].reasoning_effort, 'high');
 });
 
+test('a Free window stops waiting on a provider when Free gives up on it', async t => {
+  const seen: any[] = [];
+  const free = await fakeModel(t, [[sse([delta({ content: 'hi' })])]], seen);
+  const f = await fixture(t, { free, freeSignal: AbortSignal.abort(), tools: [] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Free', mode: 'default' } as any);
+  await f.harness.send(id, 'hi'); await settle(f.harness, id);
+  assert.equal(seen.length, 0);
+});
+
 test('screenshots stay with each cloud call and never fall back after sensitivity rises', async () => {
   const seen: string[] = []; let level = 'cloud'; let calls = 0;
   const model = async function* (opts: any) {
@@ -424,4 +444,13 @@ test('screenshots stay with each cloud call and never fall back after sensitivit
   assert.deepEqual(seen, ['fixture']);
   level = 'cloud'; await assert.rejects(Array.fromAsync(make('Auto').turn([], 'look', ctx)), /explicitly selecting/);
   level = 'local'; await assert.rejects(Array.fromAsync(make('Claude').turn([], 'look', ctx)), /cloud sensitivity/);
+});
+
+test('cloud and local turns pass reasoning on as thinking events', async t => {
+  const { cloudTurn } = await import('../src/harness/backends/cloud.ts'); const { localTurn } = await import('../src/harness/backends/local.ts');
+  const ctx: any = { signal: new AbortController().signal, history: [], getSensitivity: () => 'cloud', runTool: async () => ({ ok: true, output: '' }) };
+  const cloud = async function* () { yield { kind: 'thinking', text: 'mull' } as const; yield { kind: 'text', text: '{"final":"done"}' } as const; yield { kind: 'done' } as const; };
+  assert.deepEqual(await Array.fromAsync(cloudTurn(cloud as any, [], 'sys', ctx, 'hi')), [{ t: 'thinking', v: 'mull' }, { t: 'text', v: 'done' }]);
+  const local = async function* () { yield { thinking: 'hmm' }; yield { text: 'ok' }; return []; };
+  assert.deepEqual(await Array.fromAsync(localTurn(local as any, [], [], ctx)), [{ t: 'thinking', v: 'hmm' }, { t: 'text', v: 'ok' }]);
 });

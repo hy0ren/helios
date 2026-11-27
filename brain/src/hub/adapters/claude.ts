@@ -47,7 +47,10 @@ export function claudeAdapter(home: string, master: Pick<Master, 'skill'>): Tool
       const from: Record<string, string> = {};
       for (const [name, { plugin }] of p.skills) if (!own.includes(name)) from[`skill:${name}`] = plugin;
       for (const name of Object.keys(p.mcp)) if (!servers[name] && !odd.includes(name)) { servers[name] = p.mcp[name]; from[name] = p.from[name]; }
-      return { mcp: servers, skills: [...new Set([...own, ...p.skills.keys()])].sort(), instructions: await readText(files.instructions), plugins: from,
+      const skills = [...new Set([...own, ...p.skills.keys()])].sort(), lock = await json(join(home, '.agents/.skill-lock.json'));
+      const packs: Record<string, string> = {};
+      for (const name of skills) { const source = lock?.skills?.[name]?.source; if (typeof source === 'string') packs[`skill:${name}`] = source.split('/').pop()!; }
+      return { mcp: servers, skills, instructions: await readText(files.instructions), plugins: from, packs,
         untranslatable: [...odd.map(n => `MCP server ${n}`), ...(scoped ? [`${scoped} project-scoped MCP servers`] : []), ...p.odd] };
     },
     async write(state, only) {

@@ -51,6 +51,8 @@ import { roots } from './harness/scope.ts';
 import { realProbe } from './health.ts';
 import { Scheduler } from './scheduler.ts';
 import { createSecrets } from './secrets.ts';
+import { keyStatus } from './key-status.ts';
+import { createInstructions } from './instructions.ts';
 import { createFree } from './free.ts';
 import { createConnectorRegistry } from './connectors/base.ts';
 import { ConnectorCache } from './connector-cache.ts';
@@ -119,7 +121,7 @@ const appDir = fileURLToPath(new URL('../../app/dist', import.meta.url));
 const models = await ModelManager.create(vault, log);
 const knowledge = await Knowledge.create(vault);
 const caps = new Caps(config.dataDir);
-const speech = createSpeech({ vault, sttUrl: process.env.HELIOS_STT_URL, ttsUrl: process.env.HELIOS_TTS_URL }); // loopback only, enforced by createSpeech
+const speech = createSpeech({ vault, sttUrl: process.env.HELIOS_STT_URL, ttsUrl: process.env.HELIOS_TTS_URL, voicebox: process.env.HELIOS_VOICEBOX_PROFILE ? { profile: process.env.HELIOS_VOICEBOX_PROFILE, engine: process.env.HELIOS_VOICEBOX_ENGINE } : undefined }); // loopback only, enforced by createSpeech
 // Secrets live in the repo's .env (Daniel's call Nov 19). Tests run the brain with HOME set to a temp folder; the Keychain followed
 // HOME, so the store does too: outside Daniel's home the brain uses that HOME's own .env and never touches the real one.
 // ponytail: assumes the repo sits under the owner's home; add an explicit path setting if it ever moves out.
@@ -128,7 +130,8 @@ const secrets = createSecrets({ file: relative(homedir(), repoEnv).startsWith('.
 const connectorsEnabled = process.env.HELIOS_CONNECTORS_DISABLED !== '1';
 const free = createFree({ secrets });
 const capabilities = createCapabilities();
-const chat = createChatService({ vault, index, models, caps, capabilities, free, dataDir: config.dataDir, ground: createGround(knowledge) });
+const instructions = createInstructions(vault);
+const chat = createChatService({ vault, index, models, caps, capabilities, free, dataDir: config.dataDir, ground: createGround(knowledge), instructions: instructions.text });
 // Brain data (sessions, passkeys, socket) is never inside a harness tool's reach.
 const protectedPaths = [config.dataDir];
 // "Helios, brief me": today's Herald briefing, read by the local TTS.
@@ -330,7 +333,7 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, capabilities, chat, speech, voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub,
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, capabilities, chat, speech, instructions, keys: () => keyStatus(secrets), voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub,
   restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }

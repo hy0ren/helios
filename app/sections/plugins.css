@@ -48,6 +48,24 @@
 .sec-plugins .lrow-trail .num{color:var(--ink-2)}
 .sec-plugins .pl-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .sec-plugins .pl-chips{margin:0 0 10px}
+/* rows: one line of description, one status line, then the action */
+.sec-plugins .lrow:has(.plate) .lrow-main,.sec-plugins .pl-member .lrow-main{min-width:0}
+.sec-plugins .lrow:has(.plate) .lrow-desc,.sec-plugins .pl-member .lrow-desc{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sec-plugins .lrow-trail .pl-dim,.sec-plugins .lrow-trail .pl-need{white-space:nowrap}
+.sec-plugins .lrow-trail .btn{margin-left:12px;white-space:nowrap}
+/* families: the summary row opens its members, indented under the plate */
+.sec-plugins .pl-pack>summary{list-style:none;cursor:pointer}
+.sec-plugins .pl-pack>summary::-webkit-details-marker{display:none}
+.sec-plugins .pl-pack>summary:hover{background:var(--hover)}
+.sec-plugins .pl-pack>summary .chev{transition:transform .16s ease}
+.sec-plugins .pl-pack[open]>summary .chev{transform:rotate(90deg)}
+.sec-plugins .pl-members{margin:0 0 6px 32px;border-left:1px solid var(--line-2)}
+.sec-plugins .lrow.pl-member{padding-left:16px}
+@container main (max-width:600px){
+  .sec-plugins .lrow-trail:has(.btn){flex-wrap:wrap;justify-content:flex-end;row-gap:6px}
+  .sec-plugins .lrow-trail .pl-dim{white-space:normal;text-align:right}
+}
+@media (prefers-reduced-motion:reduce){.sec-plugins .pl-pack>summary .chev{transition:none}}
 /* Skills: a quiet table, because source and linked tools are columns of real data */
 .sec-plugins .pl-table{min-width:520px}
 .sec-plugins .pl-table thead th{height:30px;padding:0 12px;font-size:var(--t-xs);white-space:nowrap}
@@ -79,3 +97,11 @@
 .dlg .th-plug fieldset{border:0;margin:0;padding:0;display:grid;gap:4px}
 .dlg .th-plug legend{font-weight:600;color:var(--ink);padding:0 0 4px}
 .dlg .th-plug .check input:checked~.check-text{color:var(--ink);text-decoration:none}
+
+/* Plugin rows: the whole row is the target, with the shared hover, press and focus ring. */
+.sec-plugins .lgroup-body .lrow{width:100%;transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+.sec-plugins a.lrow,.sec-plugins button.lrow{cursor:pointer}
+.sec-plugins a.lrow:hover,.sec-plugins button.lrow:hover{background:var(--hover)}
+.sec-plugins a.lrow:active,.sec-plugins button.lrow:active{background:var(--raised);transform:translateY(1px)}
+.sec-plugins a.lrow:focus-visible,.sec-plugins button.lrow:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
+@media (prefers-reduced-motion:reduce){.sec-plugins .lgroup-body .lrow{transition:none}}

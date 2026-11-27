@@ -70,6 +70,8 @@
 .sec-command .ov-who.you{color:var(--arc-hi)}
 .sec-command .ov-cap{font-size:var(--t-lg);line-height:1.35;color:var(--ink);margin:2px 0 0;text-wrap:balance;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .sec-command .ov-cap.dim{color:var(--ink-2)}
+/* Helios's latest thought while it works (41-voice.js): one quiet arc line under Daniel's words, gone once the reply starts */
+.sec-command .ov-think{margin:6px auto 0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--t-sm);line-height:1.5;color:var(--arc)}
 .sec-command .ov-talk{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:8px}
 .sec-command .ov-mic{position:relative;display:grid;place-items:center;width:52px;height:52px;border-radius:50%;border:1.5px solid var(--ember);color:var(--ember);background:color-mix(in srgb,var(--ember) 6%,transparent);cursor:pointer}
 .sec-command .ov-mic .ic{width:22px;height:22px;stroke-width:1.6}
@@ -147,9 +149,9 @@
 }
 
 /* ================= Jobs: needs you, running, scheduled, finished. One column of groups ================= */
-.sec-command .jb-filters{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 2px 2px}
-.sec-command .jb-filters select.input{width:auto;min-width:200px;height:36px}
-.sec-command .jb-filters .seg{max-width:100%;overflow-x:auto;scrollbar-width:none}
+.sec-command .jb-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 4px}
+.sec-command .jb-filters select.input{width:auto;min-width:200px;height:28px}
+.sec-command .jb-filters .seg{max-width:100%;overflow-x:auto;scrollbar-width:none;margin:0}
 .sec-command .jb-meter{display:flex;align-items:center;gap:10px}
 .sec-command .jb-mbar{position:relative;width:128px;height:4px;border-radius:var(--r-sharp);background:var(--line-2)}
 .sec-command .jb-mbar i{position:absolute;inset:0 auto 0 0;border-radius:var(--r-sharp);background:var(--arc)}
@@ -176,17 +178,20 @@
 .sec-command .cx-code .del .gut{color:var(--stop)}
 
 /* ================= Studio health: one measurement at the top, then plain groups ================= */
-.sec-command .sh-sum{margin:0 2px 22px}
+.sec-command .sh-sum{margin:0}
+.sec-command .sh-sum-row{display:flex;align-items:center;gap:16px;min-height:64px;padding:12px 14px}
+.sec-command .sh-sum-main{flex:1;min-width:0}
+.sec-command .sh-sum .btn{flex:none}
 .sec-command .sh-state{display:flex;align-items:center;gap:8px;font:600 var(--t-md)/1.3 var(--ui);color:var(--ink)}
 .sec-command .sh-state::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--ink-3)}
 .sec-command .sh-sum[data-s="ok"] .sh-state::before{background:var(--go)}
 .sec-command .sh-sum[data-s="run"] .sh-state::before{background:var(--arc)}
 .sec-command .sh-sum[data-s="you"] .sh-state::before{background:var(--ember)}
 .sec-command .sh-sum[data-s="warn"] .sh-state::before{background:var(--stop)}
-.sec-command .sh-read{margin:6px 0 0;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-command .sh-read{margin:4px 0 0 16px;font-size:var(--t-sm);color:var(--ink-2)}
 .sec-command .sh-read b{font:500 var(--t-xl)/1 var(--num);color:var(--ink)}
 .sec-command .sh-read b small{font-size:var(--t-sm);font-weight:400;color:var(--ink-2)}
-.sec-command .sh-meter{position:relative;height:4px;max-width:360px;margin-top:10px;border-radius:var(--r-sharp);background:var(--line-2)}
+.sec-command .sh-meter{position:relative;height:4px;max-width:360px;margin:8px 0 0 16px;border-radius:var(--r-sharp);background:var(--line-2)}
 .sec-command .sh-meter i{position:absolute;inset:0 auto 0 0;border-radius:var(--r-sharp);background:var(--arc)}
 .sec-command .sh-val{font:500 var(--t-md)/1.2 var(--num);color:var(--ink);white-space:nowrap}
 .sec-command .sh-val small{font-size:var(--t-sm);font-weight:400;color:var(--ink-2)}
@@ -306,3 +311,27 @@
   .sec-command .ov-hint>*{display:none}
   .sec-command .ov-hint::before{content:"Tap to talk, or say \201CHelios\201D";font-size:var(--t-sm)}
 }
+
+/* ================= Shared polish for the utility pages (jobs, notifications, log, trash, usage, health, models, knowledge) ================= */
+/* Header controls sit centred against the title and status line, and every control is the same 28px as its neighbours. */
+.sec-command.view-jobs .page-head,.sec-command.view-inbox .page-head,.sec-command.view-log .page-head,.sec-command.view-trash .page-head,
+.sec-command.view-usage .page-head,.sec-command.view-system .page-head,.sec-command.view-models .page-head,.sec-command.view-knowledge .page-head{align-items:center}
+
+/* Utility rows: the whole row is the target. Hover fills, press sinks a touch, focus gets the arc ring. */
+.sec-command .lgroup-body .lrow{width:100%;transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+.sec-command a.lrow,.sec-command button.lrow,.sec-command .lrow.click{cursor:pointer}
+.sec-command a.lrow:hover,.sec-command button.lrow:hover,.sec-command .lrow.click:hover{background:var(--hover)}
+.sec-command a.lrow:active,.sec-command button.lrow:active,.sec-command .lrow.click:active{background:var(--raised);transform:translateY(1px)}
+.sec-command a.lrow:focus-visible,.sec-command button.lrow:focus-visible,.sec-command .lrow.click:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
+.sec-command a.lrow .chev,.sec-command button.lrow .chev{transition:transform var(--motion-fast) var(--ease-out),color var(--motion-fast) var(--ease-out)}
+.sec-command a.lrow:hover .chev,.sec-command button.lrow:hover .chev{color:var(--ink-2);transform:translateX(2px)}
+@media (prefers-reduced-motion:reduce){
+  .sec-command .lgroup-body .lrow,.sec-command a.lrow .chev,.sec-command button.lrow .chev{transition:none}
+  .sec-command a.lrow:hover .chev,.sec-command button.lrow:hover .chev{transform:none}
+}
+/* Rows that open something but are not links or buttons (jobs, notifications, log runs) get the same hover and focus. */
+.sec-command .lgroup-body .lrow[tabindex],.sec-command .lgroup-body .lrow[data-open],.sec-command .lgroup-body .lrow[data-job],.sec-command .lgroup-body .lrow[data-ai]{cursor:pointer}
+.sec-command .lgroup-body .lrow[tabindex]:hover,.sec-command .lgroup-body .lrow[data-open]:hover,.sec-command .lgroup-body .lrow[data-job]:hover{background:var(--hover)}
+.sec-command .lgroup-body .lrow[tabindex]:focus-visible,.sec-command .lgroup-body .lrow[data-open]:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
+/* Service rows are .lrow and .row at once: keep the group's divider, drop .row's second one. */
+.sec-command .lrow.row+.lrow.row::before{display:none}

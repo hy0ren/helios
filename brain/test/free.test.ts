@@ -41,6 +41,15 @@ test('limited provider is skipped until Retry-After', async () => {
   t += 61_000; assert.deepEqual((await drain(free.stream(attempt))).out, ['ok']); assert.equal(names.length, 2);
 });
 
+test('a prompt too large for one provider skips it for that request only', async () => {
+  const names: string[] = [];
+  const free = createFree({ secrets: secrets({ 'GROQ_API_KEY': 'g', 'OPENROUTER_API_KEY': 'o' }) });
+  const attempt = (big: boolean) => (e: FreeEndpoint) => { names.push(e.name); return (async function* () { if (big && e.name === 'Groq') throw Object.assign(new Error('x'), { status: 413 }); yield e.name; return []; })(); };
+  assert.deepEqual((await drain(free.stream(attempt(true)))).out, ['OpenRouter']);
+  assert.deepEqual((await drain(free.stream(attempt(false)))).out, ['Groq']);
+  assert.deepEqual(names, ['Groq', 'OpenRouter', 'Groq']);
+});
+
 test('mid-stream failure does not rotate', async () => {
   let calls = 0; const free = createFree({ secrets: secrets(all) }); const got: string[] = [];
   const g = free.stream(async function* () { calls++; yield 'a'; throw new Error('boom'); });
@@ -109,4 +118,16 @@ test('keyed streamers report the routed model; anything but a plain model id is 
     assert.deepEqual(heard, ['ovh/gpt-oss-120b', 'kilo/nvidia/nemotron-3-ultra-550b-a55b:free']);
   } finally { globalThis.fetch = real; }
   for (const bad of ['<b>x</b>', 'a b', 'x'.repeat(101), '']) assert.equal(routedVia(new Headers(bad ? { 'x-routed-via': bad } : {})), '');
+});
+
+test('a provider with no first token in time is skipped for ten minutes and the next one answers', async () => {
+  let t = 0; const free = createFree({ secrets: secrets({ 'GROQ_API_KEY': 'g', 'AXFORGE_API_KEY': 'a' }), firstTokenMs: 20, now: () => t }); const got: string[] = []; let stuck = 0;
+  const attempt = (e: FreeEndpoint) => (async function* () {
+    if (e.name === 'Groq') { stuck++; await new Promise((_, no) => e.signal.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { name: 'AbortError' })))); }
+    yield e.name; return [] as string[];
+  })();
+  assert.deepEqual((await drain(free.stream(attempt, n => { got.push(n); }))).out, ['AxForge']);
+  await drain(free.stream(attempt)); assert.equal(stuck, 1); assert.deepEqual(got, ['AxForge']);
+  t += 5 * 60_000; await drain(free.stream(attempt)); assert.equal(stuck, 1);
+  t += 6 * 60_000; await drain(free.stream(attempt)); assert.equal(stuck, 2);
 });

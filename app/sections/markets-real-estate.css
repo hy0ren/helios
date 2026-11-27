@@ -6,7 +6,8 @@
 /* regions: one 44px row each, columns appear as the list widens */
 .sec-briefing .re-regions{container:re-list/inline-size}
 .sec-briefing .re-table{table-layout:auto}
-.sec-briefing .re-table th:first-child{width:100%}
+.sec-briefing .re-table th:first-child{width:100%;padding-left:10px}
+.sec-briefing .re-table th.re-w2{text-align:right}
 .sec-briefing .re-table th{position:static;height:auto;padding:0 6px 6px;vertical-align:bottom}
 .sec-briefing .re-table td{height:44px;padding:0 6px;vertical-align:middle}
 .sec-briefing .re-table th.r{text-align:right}

@@ -3,11 +3,11 @@
 .sec-briefing .mkt-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap);align-items:start}
 .sec-briefing .mkt-full{grid-column:1/-1}
 
-.sec-briefing .mr{display:grid;grid-template-columns:minmax(0,1fr) 56px 88px 62px;align-items:center;gap:10px;min-height:32px;padding:4px 0;border-top:1px solid var(--line)}
+.sec-briefing .mr{display:grid;grid-template-columns:minmax(0,1fr) 56px 88px 62px;align-items:center;gap:10px;min-height:40px;padding:8px 0;border-top:1px solid var(--line)}
 .sec-briefing .mfd-head+.mr,.sec-briefing .mkt-two>.mr:nth-child(-n+2){border-top:0}
-.sec-briefing .mr-n{min-width:0;color:var(--ink-2)}
-.sec-briefing .mr b{font:500 var(--t-md)/1.2 var(--num);color:var(--ink);text-align:right;white-space:nowrap}
-.sec-briefing .mr .delta{font-size:var(--t-sm);text-align:right}
+.sec-briefing .mr-n{min-width:0;color:var(--ink)}
+.sec-briefing .mr b{font:500 var(--t-md)/1.2 var(--num);font-variant-numeric:tabular-nums;color:var(--ink);text-align:right;white-space:nowrap}
+.sec-briefing .mr .delta{font:500 var(--t-sm)/1.2 var(--num);font-variant-numeric:tabular-nums;text-align:right}
 /* a rise in stockpiles or yields is neither good nor bad, so they keep neutral colors */
 .sec-briefing .mkt-calm .delta{color:var(--ink-2)}
 .sec-briefing .mkt-calm .spark circle{fill:var(--ink-2)!important}
@@ -20,7 +20,7 @@
 .sec-briefing .mkt-live-st{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap}
 .sec-briefing .mkt-live-st .dot{background:var(--go)}
 .sec-briefing .mkt-live-st .dot.off{background:var(--ink-3)}
-.sec-briefing .mkt-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.sec-briefing .mkt-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
 .sec-briefing .mk-chart{position:relative;height:260px;padding-right:var(--mk-axis);touch-action:pan-y}
 .sec-briefing .mk-plot{position:relative;height:100%}
 .sec-briefing .mk-plot svg{display:block;width:100%;height:100%}
@@ -43,26 +43,31 @@
 .sec-briefing .mb-board{columns:var(--n) 360px;column-gap:var(--gap)}
 .sec-briefing .mr-x,.sec-briefing .mr-h{display:none}
 .sec-briefing .mr-x{text-align:right}
-.sec-briefing .mr-h{font-size:var(--t-xs);line-height:1.2;color:var(--ink-3);text-align:right;padding:0 0 2px}
+.sec-briefing .mr-h{font-size:var(--t-xs);line-height:1.2;color:var(--ink-3);text-align:right;padding:2px 0 6px}
 
 /* The overview's eight tables flow into two columns, so a short panel never leaves a hole beside a tall one */
 .sec-briefing .mkt-tables{columns:2;column-gap:var(--gap)}
 .sec-briefing .mkt-tables>.mfd{break-inside:avoid;margin-bottom:var(--gap)}
 .sec-briefing .mkt-curve{margin:2px 0 8px}
 .sec-briefing .mkt-curve svg{display:block;width:100%;height:auto}
-.sec-briefing .mkt-curve polyline{fill:none;stroke:var(--ink-2);stroke-width:1.4;stroke-linejoin:round}
+.sec-briefing .mkt-curve polyline{fill:none;stroke:var(--ink-2);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
 .sec-briefing .mkt-curve circle{fill:var(--ink);stroke:var(--display);stroke-width:1.5}
 .sec-briefing .mkt-curve-x{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));text-align:center;font-size:var(--t-xs);color:var(--ink-3)}
 .sec-briefing .mkt-curve-x b{display:block;font:500 var(--t-sm)/1.4 var(--num);color:var(--ink)}
 .sec-briefing .mkt-curve p{margin:6px 0 0;color:var(--ink-2)}
-.sec-briefing .mkt-picks{display:flex;flex-wrap:wrap;width:fit-content;max-width:100%;margin-bottom:12px}
+.sec-briefing .mkt-picks{display:flex;flex-wrap:wrap;width:fit-content;max-width:100%}
 .sec-briefing .mb-board>.mfd{break-inside:avoid;margin-bottom:var(--gap)}
 .sec-briefing .mb-board+.mfd{margin-top:var(--gap)}
 .sec-briefing a.mr,.sec-command.view-overview a.mk{position:relative;isolation:isolate;color:inherit;text-decoration:none}
 .sec-briefing a.mr:hover::before,.sec-command.view-overview a.mk:hover::before{content:"";position:absolute;inset:0 -6px;z-index:-1;background:var(--hover);border-radius:var(--r-ctl)}
+.sec-briefing a.mr:focus-visible,.sec-command.view-overview a.mk:focus-visible{outline:2px solid var(--arc);outline-offset:2px;border-radius:var(--r-ctl)}
 .sec-briefing .mr-n small{display:block;font-size:var(--t-xs);line-height:1.25;color:var(--ink-3)}
 .sec-briefing .mb-board .mr-n,.sec-briefing .mb-board+.mfd .mr-n{color:var(--ink)}
 .sec-briefing .mkt-note .btn{margin-left:6px}
+/* header controls share the title's centre line and a 28px height, like the buttons beside them */
+.sec-briefing .page-head{align-items:flex-start}
+.sec-briefing .page-head .actions{height:28px;align-items:center;margin-top:-1px}
+.sec-briefing .page-head .actions>.seg{height:28px;box-sizing:border-box}
 
 /* Overview pulse: six cells of one display, hairlines between them, flush to its edges */
 .sec-briefing .mb-pulse-panel{--px:12px;--pb:10px}
@@ -87,7 +92,7 @@
 .sec-briefing .mb-cons .delta{font-size:var(--t-md)}
 
 /* Ticker lookup, the same place on every Markets page */
-.sec-briefing .mk-search{position:relative;z-index:30;max-width:440px;margin-bottom:12px}
+.sec-briefing .mk-search{position:relative;z-index:30;margin-bottom:16px}
 .sec-briefing .mk-search>.ic{position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--ink-3);pointer-events:none}
 .sec-briefing .mk-search .input{padding-left:31px}
 .sec-briefing .mk-results{position:absolute;left:0;right:0;top:calc(100% + 4px);max-height:320px;overflow-y:auto;padding:4px;background:var(--raised);border:1px solid var(--line-2);border-radius:var(--r-float);box-shadow:var(--shadow-float)}
@@ -231,4 +236,4 @@
   .sec-briefing.view-quote .q-est td[data-l]::before{content:attr(data-l);display:block;font:400 var(--t-xs)/1.3 var(--ui);color:var(--ink-3)}
 }
 /* the morning read: one plain sentence under the page head, from the rows already on screen */
-.sec-briefing .mkt-morning{margin:-6px 0 16px;max-width:68ch;font-size:var(--t-lg);line-height:1.4;color:var(--ink-2)}
+.sec-briefing .mkt-morning{color:var(--ink-2)}

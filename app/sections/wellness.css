@@ -284,3 +284,15 @@
 @container main (max-width:560px){
   :is(.wl-blk,.wl-pin,.wl-mk):is(.lab-l,.lab-r) span{display:none}
 }
+
+/* clickable items: the whole item is the target, with a hover fill and a focus ring */
+.sec-pillars.view-wellness .item[tabindex],.sec-pillars.view-wellness .wl-prompt[tabindex],.sec-pillars.view-wellness .wl-streak[tabindex]{cursor:pointer}
+.sec-pillars.view-wellness .item[tabindex]{margin:0 -6px;padding-left:6px;padding-right:6px;border-radius:var(--r-ctl)}
+.sec-pillars.view-wellness .item[tabindex]:hover,.sec-pillars.view-wellness .wl-prompt[tabindex]:hover,.sec-pillars.view-wellness .wl-streak[tabindex]:hover{background:var(--hover)}
+.sec-pillars.view-wellness .item:focus-visible,.sec-pillars.view-wellness .wl-prompt:focus-visible,.sec-pillars.view-wellness .wl-streak:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+
+/* enterprise pass: list rows on Wellness share one height, with or without an action; the action sits on the meta line */
+.sec-pillars.view-wellness .mfd .item{min-height:56px;display:flex;flex-direction:column;justify-content:center}
+.sec-pillars.view-wellness .mfd .item .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-pillars.view-wellness .mfd .item .act .s{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-pillars.view-wellness .mfd .item .act .btn{flex:none}

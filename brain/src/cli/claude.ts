@@ -20,6 +20,7 @@ export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
     if (event.type === 'stream_event') {
       const e = event.event;
       if (e?.type === 'content_block_start' && e.content_block?.type === 'tool_use') throw new Error('Claude tool use is unsupported');
+      if (e?.type === 'content_block_delta' && e.delta?.type === 'thinking_delta' && typeof e.delta.thinking === 'string' && e.delta.thinking) return [{ kind: 'thinking', text: e.delta.thinking }];
       if (e?.type === 'content_block_delta' && e.delta?.type === 'text_delta' && typeof e.delta.text === 'string') {
         partial = true;
         return [{ kind: 'text', text: e.delta.text }];
@@ -49,7 +50,8 @@ export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
   }
   const args = ['-p', '--safe-mode', '--restricted', '--tools', '', '--disallowedTools', '*',
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands',
-    '--no-chrome', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'];
+    '--no-chrome', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+    '--thinking-display', 'summarized'];   // -p omits thinking text by default; summaries let Helios show what Claude is weighing
   if (opts.model) args.push(`--model=${opts.model}`);
   if (opts.effort) args.push(`--effort=${opts.effort}`);
   if (opts.fast) args.push('--settings', '{"fastMode":true}');

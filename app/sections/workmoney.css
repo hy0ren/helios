@@ -21,7 +21,7 @@
 .sec-pillars .wm-course span{font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sec-pillars .wm-course span.ember{color:var(--ember-hi)}
 .sec-pillars .table td .wm-course{padding:6px 0}
-.sec-pillars .table tr[tabindex]{cursor:default}
+.sec-pillars .table tr[tabindex]{cursor:pointer}
 .sec-pillars .table tr[data-href]{cursor:pointer}
 .sec-pillars .table td.muted{color:var(--ink-2)}
 .sec-pillars .table td.ember{color:var(--ember-hi)}
@@ -46,7 +46,7 @@
 .sec-pillars .wm-ro-s b{font:500 var(--t-md)/1 var(--num);color:var(--ink)}
 .sec-pillars .key{display:inline-block;width:14px;height:2px;border-radius:2px;background:var(--ink-3);vertical-align:middle;position:relative;top:-2px}
 .sec-pillars .key.arc{background:var(--arc)}
-.sec-pillars .key.dim{background:repeating-linear-gradient(90deg,var(--ink-3) 0 4px,transparent 4px 7px)}
+.sec-pillars .key.dim{height:0;background:none;border-top:2px dashed var(--ink-3);border-radius:0}
 .sec-pillars .wm-plot{position:relative;margin-left:44px;cursor:crosshair;border-radius:0}
 .sec-pillars .wm-plot:focus-visible{outline-offset:4px;border-radius:var(--r-sharp)}
 .sec-pillars .wm-plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
@@ -89,7 +89,7 @@
 .sec-pillars .wm-rw-m::after{content:"";position:absolute;left:-4px;bottom:-4px;width:7px;height:7px;border-radius:50%;background:var(--ink-2);box-shadow:0 0 0 2px var(--display)}
 .sec-pillars .wm-rw-m.need{border-left-color:var(--ember-line)}
 .sec-pillars .wm-rw-m.need::after{background:var(--ember)}
-.sec-pillars .wm-rw-m .lab{position:absolute;z-index:1;top:0;left:0;background:var(--display);padding:0 6px;height:20px;line-height:20px;white-space:nowrap;font-size:var(--t-sm);color:var(--ink);border-radius:var(--r-ctl);cursor:default}
+.sec-pillars .wm-rw-m .lab{position:absolute;z-index:1;top:0;left:0;background:var(--display);padding:0 7px;height:22px;line-height:22px;white-space:nowrap;font-size:var(--t-sm);color:var(--ink);border-radius:var(--r-ctl);cursor:default}
 .sec-pillars .wm-rw-m.right .lab{left:auto;right:0}
 .sec-pillars .wm-rw-m .lab b{font-weight:500;color:var(--ink-2);margin-right:2px}
 .sec-pillars .wm-rw-m.need .lab b{color:var(--ember-hi)}
@@ -405,3 +405,46 @@
 @container main (max-width:560px){
   .sec-pillars .wm-dupr{flex-direction:column;align-items:flex-start}
 }
+
+/* header controls: buttons on a display head sit at the 28px height of the select and seg beside them */
+.sec-pillars .mfd-actions .btn.sm,.sec-pillars .mfd-head .btn.sm{height:28px}
+
+/* clickable rows: the whole row is the target, with a hover fill and a focus ring */
+.sec-pillars .table tr[tabindex]:hover td{background:var(--hover)}
+.sec-pillars .table tr[tabindex]:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
+.sec-pillars .wm-app[tabindex],.sec-pillars .wm-dl[tabindex]{cursor:pointer}
+.sec-pillars .wm-dl[tabindex]{margin:0 -6px;padding:8px 6px;border-radius:var(--r-ctl)}
+.sec-pillars .wm-dl[tabindex]:hover{background:var(--hover)}
+.sec-pillars .wm-app:focus-visible,.sec-pillars .wm-dl:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+
+/* enterprise pass: the accounts table is a dense table (36px rows), numbers right, long text truncates with a title */
+.sec-pillars .wm-accts td,.sec-pillars .wm-accts th{height:36px;padding-top:0;padding-bottom:0}
+.sec-pillars .wm-accts th{height:32px}
+.sec-pillars .wm-accts .wm-cut{max-width:0;width:34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-pillars .wm-accts .wm-via{width:20%}
+.sec-pillars .wm-accts td.r{width:18%}
+.sec-pillars .wm-accts td:nth-child(2),.sec-pillars .wm-accts th:nth-child(2){width:12%;white-space:nowrap}
+.sec-pillars .wm-accts td a{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+.sec-pillars .wm-accts .mask{white-space:nowrap}
+.sec-pillars .wm-accts tfoot td{height:36px}
+.sec-pillars .wm-accts .wm-name{width:28%}
+.sec-pillars .wm-accts .wm-name a{display:inline;overflow:visible}
+.sec-pillars .wm-accts .wm-name .mask{display:inline}
+.sec-pillars .wm-accts td.wm-cut:first-child{padding-right:12px}
+.sec-pillars .wm-accts th:nth-child(2),.sec-pillars .wm-accts td:nth-child(2){width:12%}
+/* Career next steps: one row height for every item (action or not), actions on the same line */
+.sec-pillars .wm-next>.item{min-height:60px;display:flex;flex-direction:column;justify-content:center}
+.sec-pillars .wm-next>.ev{min-height:60px;align-content:center}
+.sec-pillars .wm-next .item .act{margin-top:6px;min-height:28px}
+.sec-pillars .wm-next .item .act .s{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-pillars .wm-next .item .act .btn{flex:none}
+.sec-pillars .wm-next .item .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Professional root: the four displays share one row height and one meta line */
+.sec-pillars .wm-pro-grid .item{min-height:56px;display:flex;flex-direction:column;justify-content:center}
+.sec-pillars .wm-pro-grid .stack>.ev{min-height:56px;align-content:center}
+.sec-pillars .wm-pro-grid .item .t,.sec-pillars .wm-pro-grid .ev .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-pillars .wm-pro-grid .item .s,.sec-pillars .wm-pro-grid .ev .s{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* dense tables on Pillars pages: 36px rows, 32px headers (the course table keeps its taller scale rows) */
+.sec-pillars .table:not(.wm-courses) td{height:36px}
+.sec-pillars .table:not(.wm-courses) th{height:32px}
+.sec-pillars .wm-accts td{vertical-align:middle}

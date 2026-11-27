@@ -201,7 +201,8 @@
     tray.hidden = attachment.hidden = true;
     dock.querySelector('.comp-input').before(tray,attachment);
     ta.placeholder = placeholder;
-    const excerptText = ({name,text}) => 'Terminal excerpt from ' + name + '\n' + text.split('\n').map(line => '> ' + line).join('\n');
+    const excerptLabel = item => item.kind==='file' ? 'File excerpt' : 'Terminal excerpt';
+    const excerptText = item => excerptLabel(item)+' from '+item.name+'\n'+item.text.split('\n').map(line => '> '+line).join('\n');
     const draftText = () => [ta.value, ...excerpts.map(excerptText)].filter(Boolean).join('\n\n');
     function clear() {
       filePicker?.hide();
@@ -209,14 +210,15 @@
     }
     function addExcerpt(excerpt) {
       const row = el('div', 'ws-excerpt');
-      const title = el('button', 'btn sm', 'Terminal excerpt · ' + excerpt.name);
+      const label = excerptLabel(excerpt);
+      const title = el('button', 'btn sm', label+' · '+excerpt.name);
       const remove = el('button', 'btn sm', 'Remove');
       const preview = el('pre', 'ws-excerpt-preview', excerpt.text);
       title.type = remove.type = 'button';
       title.setAttribute('aria-expanded', 'false');
       preview.hidden = true;
       title.onclick = () => { preview.hidden = !preview.hidden; title.setAttribute('aria-expanded', String(!preview.hidden)); };
-      remove.setAttribute('aria-label', 'Remove terminal excerpt from ' + excerpt.name);
+      remove.setAttribute('aria-label', 'Remove '+label.toLowerCase()+' from '+excerpt.name);
       remove.onclick = () => {
         excerpts = excerpts.filter(item => item !== excerpt);
         row.remove(); tray.hidden = !excerpts.length; save(); ta.focus();
@@ -226,6 +228,12 @@
       tray.append(row);
       tray.hidden = false;
       recalled = -1;
+    }
+    function attachExcerpt(excerpt) {
+      if (draftText().length + excerptText(excerpt).length + 2 > 200_000) return false;
+      addExcerpt(excerpt);
+      save();
+      return true;
     }
     function showAttachment(value) {
       if (imageKey) draftImage(imageKey,true).catch(() => {});
@@ -358,7 +366,9 @@
       localOnly = saved.localOnly === true;
       if (Array.isArray(saved.excerpts)) {
         for (const item of saved.excerpts) {
-          if (typeof item?.name === 'string' && typeof item.text === 'string') addExcerpt({name:item.name,text:item.text});
+          if (typeof item?.name === 'string' && typeof item.text === 'string') {
+            addExcerpt({name:item.name,text:item.text,...(item.kind==='file'?{kind:'file'}:{})});
+          }
         }
       }
       if (ta.value) requestAnimationFrame(grow);
@@ -380,11 +390,10 @@
       if (!canAttach()) return;
       showAttachment({data,label:'Preview screenshot',prompt:'Inspect the attached preview screenshot.'});
       ta.focus();
-    }, attachTerminal(excerpt) {
-      if (draftText().length + excerptText(excerpt).length + 2 > 200_000) return false;
-      addExcerpt({name:excerpt.name,text:excerpt.text});
-      save();
-      return true;
+    }, attachTerminal({name,text}) {
+      return attachExcerpt({name,text});
+    }, attachFile({name,text}) {
+      return attachExcerpt({kind:'file',name,text});
     } });
   }
 
@@ -586,7 +595,7 @@
     const hunks = boundaries.flatMap((row, i) => row[0].startsWith('@@') ? [{
       header: row[0], start: row.index, end: boundaries[i + 1]?.index ?? patch.length
     }] : []);
-    if (hunks.length) {
+    if (hunks.length && addDraft) {
       const pick = el('select', 'input ws-patch-pick');
       pick.setAttribute('aria-label', 'Diff hunk');
       pick.hidden = hunks.length === 1;
@@ -642,33 +651,106 @@
     return {link,section,anchor,href:url.href};
   }
 
-  function openProjectFiles(id) {
+  function openProjectFiles(id, attachFile, focusDraft) {
     const endpoint = BASE + '/' + id + '/files';
     const read = query => H.call('GET',endpoint + '?' + new URLSearchParams(query));
     H.openDialog({
       title:'Project files', submit:'Close',
-      fields:'<div class="ws-file-browser"><div class="ws-file-toolbar"><nav aria-label="Project folders"></nav>' +
+      fields:'<div class="ws-file-browser"><div class="ws-file-search" role="search" aria-label="Project file search">' +
+        '<input class="input" type="search" aria-label="Search project files" placeholder="Search this checkout…" maxlength="256" autocomplete="off" spellcheck="false">' +
+        '<select class="input" aria-label="Search in"><option value="search">Filenames</option><option value="content">Contents</option></select></div>' +
+        '<div class="ws-file-toolbar"><nav aria-label="Project folders"></nav>' +
         '<button type="button" class="btn sm" data-refresh>Refresh</button></div><div class="ws-file-columns">' +
         '<div><p class="faint" role="status" data-directory></p><div class="ws-file-list"></div>' +
         '<div class="ws-file-pages" hidden><button type="button" class="btn sm">Previous files</button>' +
         '<button type="button" class="btn sm">Next files</button></div></div>' +
-        '<section class="ws-file-preview" aria-label="File preview"><h3></h3><p class="faint" role="status">Choose a file to preview</p><pre tabindex="0" hidden></pre></section></div></div>',
+        '<section class="ws-file-preview" aria-label="File preview"><h3></h3>' +
+        (window.heliosDesktop?.openProjectFile
+          ? '<div class="ws-file-actions" hidden><button type="button" class="btn sm" data-open-file="vscode">Open in VS Code</button>' +
+            '<button type="button" class="btn sm" data-open-file="cursor">Open in Cursor</button>' +
+            '<button type="button" class="btn sm" data-open-file="finder">Reveal in Finder</button></div>' +
+            '<p class="faint" role="status" data-open-file-status hidden></p>'
+          : '') +
+        '<p class="faint" role="status" data-file-status>Choose a file to preview</p><pre tabindex="0" hidden></pre>' +
+        '<div class="ws-file-range" hidden><label>First line <input class="input" type="number" min="1" step="1"></label>' +
+        '<label>Last line <input class="input" type="number" min="1" step="1"></label>' +
+        '<button type="button" class="btn sm">Add lines to draft</button><p class="faint" role="status"></p></div></section></div></div>',
       init(dialog) {
         dialog.classList.add('ws-file-dialog');
         dialog.querySelector('[data-cancel]').hidden = true;
         const nav=dialog.querySelector('nav'), listing=dialog.querySelector('.ws-file-list'), paging=dialog.querySelector('.ws-file-pages');
         const [previous,next]=paging.children, directoryStatus=dialog.querySelector('[data-directory]');
-        const preview=dialog.querySelector('.ws-file-preview'), heading=preview.querySelector('h3'), note=preview.querySelector('p'), text=preview.querySelector('pre');
-        let path='.', offset=0, directoryRequest=0, fileRequest=0;
+        const preview=dialog.querySelector('.ws-file-preview'), heading=preview.querySelector('h3'), note=preview.querySelector('[data-file-status]'), text=preview.querySelector('pre');
+        const actions=preview.querySelector('.ws-file-actions'), launchStatus=preview.querySelector('[data-open-file-status]');
+        const range=preview.querySelector('.ws-file-range'), [firstLine,lastLine]=range.querySelectorAll('input');
+        const addLines=range.querySelector('button'), rangeStatus=range.querySelector('[role=status]');
+        const queryInput=dialog.querySelector('input[type=search]'), mode=dialog.querySelector('[aria-label="Search in"]');
+        let path='.', offset=0, directoryRequest=0, fileRequest=0, timer, searchRequest, selectedFile;
+        function selectFile(value) {
+          selectedFile=value;
+          range.hidden=!value?.lines?.length;
+          rangeStatus.textContent='';
+          if (actions) actions.hidden=!value;
+          if (launchStatus) { launchStatus.textContent=''; launchStatus.hidden=true; }
+          if (!range.hidden) {
+            const last=value.lines.length, line=Math.max(1,Math.min(value.line||1,last));
+            firstLine.max=lastLine.max=String(last);
+            firstLine.value=lastLine.value=String(line);
+          }
+        }
+        addLines.onclick=()=>{
+          const start=firstLine.valueAsNumber, end=lastLine.valueAsNumber, current=selectedFile;
+          if (range.hidden || !current || !Number.isInteger(start) || !Number.isInteger(end) || start<1 || start>end || end>current.lines.length) {
+            rangeStatus.textContent='Choose a line range within this preview.';
+            return;
+          }
+          const name='./'+current.file+':'+start+(start===end?'':'–'+end);
+          if (!attachFile({name,text:current.lines.slice(start-1,end).join('\n')})) {
+            rangeStatus.textContent='This excerpt could not fit in the current draft.';
+            return;
+          }
+          dialog.addEventListener('close',focusDraft,{once:true});
+          dialog.close();
+        };
+        for (const input of [firstLine,lastLine]) input.onkeydown=event=>{
+          if (event.key==='Enter' && !event.isComposing) { event.preventDefault(); addLines.click(); }
+        };
+        function selectedLines() {
+          if (range.hidden) return;
+          const selection=window.getSelection(), picked=selection?.rangeCount && selection.getRangeAt(0);
+          if (!picked || picked.collapsed || !text.contains(picked.startContainer) || !text.contains(picked.endContainer)) return;
+          const prefix=document.createRange();
+          prefix.selectNodeContents(text);
+          prefix.setEnd(picked.startContainer,picked.startOffset);
+          const start=prefix.toString().split('\n').length;
+          prefix.setEnd(picked.endContainer,picked.endOffset);
+          const endText=prefix.toString(), end=endText.split('\n').length-(endText.endsWith('\n')?1:0);
+          firstLine.value=String(Math.min(firstLine.max,start));
+          lastLine.value=String(Math.min(lastLine.max,Math.max(start,end)));
+        }
+        text.addEventListener('pointerup',selectedLines);
+        text.addEventListener('keyup',selectedLines);
+        for (const launch of actions?.querySelectorAll('button') || []) launch.onclick=async()=>{
+          const current=selectedFile, target=launch.dataset.openFile;
+          if (!current) return;
+          launch.disabled=true;
+          const result=await window.heliosDesktop.openProjectFile(id,target,current.file,target==='finder'?undefined:current.line).catch(()=>null);
+          launch.disabled=false;
+          if (current!==selectedFile || !dialog.open) return;
+          launchStatus.hidden=!!result?.ok;
+          launchStatus.textContent=result?.ok?'':result?.error || 'Could not open this project file';
+        };
         function resetPreview() {
           fileRequest++;
+          selectFile();
           heading.textContent='';
           note.textContent='Choose a file to preview';
           text.textContent='';
           text.hidden=true;
         }
-        async function showFile(name,button) {
-          const current=++fileRequest, file=path==='.'?name:path+'/'+name;
+        async function showFile(file,button,line) {
+          const current=++fileRequest;
+          selectFile();
           for (const row of listing.children) row.removeAttribute('aria-current');
           button.setAttribute('aria-current','true');
           heading.textContent=file;
@@ -678,8 +760,28 @@
           try {
             const result=await read({kind:'file',path:file});
             if (!dialog.open || current!==fileRequest) return;
+            let lines=[];
+            if (!result.binary && result.text) {
+              lines=result.text.split('\n').map(line=>line.replace(/\r$/,''));
+              if (result.truncated || !lines.at(-1)) lines.pop();
+            }
+            selectFile({file,line,lines});
             note.textContent=result.binary?'Preview unavailable for binary files':result.truncated?'Showing the first 128 KiB':result.text?'':'Empty file';
-            if (!result.binary && result.text) { text.textContent=result.text; text.hidden=false; }
+            if (!result.binary && result.text) {
+              text.textContent=result.text;
+              text.hidden=false;
+              if (line) {
+                const lines=result.text.split('\n');
+                if (line<=lines.length) {
+                  const mark=el('mark','ws-file-match',lines[line-1]);
+                  const before=line===1?'':lines.slice(0,line-1).join('\n')+'\n';
+                  const after=line<lines.length?'\n'+lines.slice(line).join('\n'):'';
+                  text.replaceChildren(before,mark,after);
+                  note.textContent='Line '+line+(result.truncated?' · Showing the first 128 KiB':'');
+                  mark.scrollIntoView({block:'center',inline:'nearest'});
+                }
+              }
+            }
           } catch (error) { if (dialog.open && current===fileRequest) note.textContent=error.message; }
         }
         function renderBreadcrumbs() {
@@ -694,6 +796,8 @@
           }
         }
         async function load(folder, start=0) {
+          clearTimeout(timer); searchRequest?.abort();
+          queryInput.value='';
           const current=++directoryRequest;
           path=folder; offset=start;
           renderBreadcrumbs();
@@ -712,7 +816,7 @@
               if(entry.kind==='directory') {
                 row.setAttribute('aria-label','Open folder '+entry.name);
                 row.onclick=()=>load(folder==='.'?entry.name:folder+'/'+entry.name);
-              } else row.onclick=()=>showFile(entry.name,row);
+              } else row.onclick=()=>showFile(folder==='.'?entry.name:folder+'/'+entry.name,row);
               listing.append(row);
             }
             directoryStatus.textContent=result.capped?'Directory scan stopped after 10,000 entries':result.entries.length?'':'No browsable files in this folder';
@@ -721,10 +825,53 @@
             next.disabled=!result.more;
           } catch (error) { if (dialog.open && current===directoryRequest) directoryStatus.textContent=error.message; }
         }
+        function search(delay=150) {
+          clearTimeout(timer);
+          searchRequest?.abort();
+          const q=queryInput.value.trim(), kind=mode.value;
+          if (!q) { void load(path,offset); return; }
+          const current=++directoryRequest, byLine=kind==='content';
+          resetPreview(); listing.replaceChildren(); paging.hidden=true;
+          directoryStatus.textContent='Searching project files…';
+          timer=setTimeout(async()=>{
+            const controller=searchRequest=new AbortController();
+            const active=()=>dialog.open && !dialog.inert && current===directoryRequest;
+            try {
+              const response=await fetch(endpoint,{
+                method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
+                headers:{'content-type':'application/json',...H.auth.headers()},body:JSON.stringify({kind,q})
+              });
+              if (!response.ok) throw Error('Project file search unavailable');
+              const result=await response.json();
+              if (!active()) return;
+              const matches=byLine?result.matches:result.paths.map(path=>({path}));
+              for (const match of matches) {
+                const row=el('button','btn sm ws-file-result');
+                row.type='button';
+                row.append(el('span',null,match.path+(byLine?':'+match.line:'')));
+                if (byLine) row.append(el('small','faint',match.text));
+                row.onclick=()=>showFile(match.path,row,match.line);
+                listing.append(row);
+              }
+              directoryStatus.textContent=result.capped
+                ? matches.length?'More matches may exist':'No matches in scanned files'
+                : matches.length?'':byLine?'No matching lines':'No matching project files';
+            } catch {
+              if (active() && !controller.signal.aborted) directoryStatus.textContent='Project file search unavailable';
+            } finally { if (searchRequest===controller) searchRequest=undefined; }
+          },delay);
+        }
+        queryInput.oninput=()=>search();
+        queryInput.onkeydown=event=>{
+          if (event.key==='Enter' && !event.isComposing) { event.preventDefault(); search(0); }
+        };
+        mode.onchange=()=>search(0);
+        dialog.addEventListener('close',()=>{clearTimeout(timer); searchRequest?.abort();},{once:true});
         previous.onclick=()=>load(path,offset-200);
         next.onclick=()=>load(path,offset+200);
-        dialog.querySelector('[data-refresh]').onclick=()=>load(path);
+        dialog.querySelector('[data-refresh]').onclick=()=>queryInput.value.trim()?search(0):load(path);
         load('.');
+        queryInput.focus();
       },
       onSubmit:()=>true,
     });
@@ -1464,7 +1611,7 @@
           }
         }
         dialog.querySelector('[data-refresh-pull]').onclick = () => { page = 1; load(true); };
-        worktree.onclick = () => openPullWorktree(endpoint, link, overview, dialog);
+        worktree.onclick = () => openPullWorktree(id, endpoint, link, overview, dialog);
         select.onchange = () => { anchor = null; page = 1; load(); };
         prev.onclick = () => { anchor = null; page--; load(false,select.value==='files'); };
         next.onclick = () => { anchor = null; page++; load(false,select.value==='files'); };
@@ -1534,13 +1681,14 @@
     });
   }
 
-  function openPullWorktree(endpoint, link, meta, review) {
+  function openPullWorktree(id, endpoint, link, meta, review) {
     let busy = false;
     H.openDialog({
       title: 'Work on this pull request', submit: 'Create worktree',
       text: `Start a new project session at commit ${esc(meta.revision.slice(41, 53))}. Helios downloads the reviewed commit from GitHub if needed.`,
       fields: H.dialogField('Worktree folder name', 'name', 'pr-' + meta.number, '', 'pr-' + meta.number) +
         H.dialogField('New branch name', 'branch', 'helios/pr-' + meta.number, 'Leave blank for detached HEAD.'),
+      init(dialog) { suggestWorktreeBranch(dialog,id); },
       onSubmit(form, dialog) {
         const name = form.elements.name.value.trim(), branch = form.elements.branch.value.trim();
         if (!name) return 'Enter a worktree folder name.';
@@ -1567,8 +1715,12 @@
     });
   }
 
-  function openGitReview(id, addDraft, linked) {
+  function openGitReview(id, addDraft, linked, worktree) {
     const url = `${BASE}/${id}/git`;
+    function startWorktreeSession(path) {
+      const source = list.find(session => session.id===id);
+      H.workspace.newProject(path,source?.projectRoot || source?.cwd);
+    }
     const baseLabel = ref => ref.replace(/^refs\/(heads|remotes)\//, '');
     let bases = [];
     function createWorktree(selection) {
@@ -1587,6 +1739,7 @@
           (selection ? '' : carryEditsField),
         init(dialog) {
           const { checkout, start, branch, carryEdits } = dialog.querySelector('form').elements;
+          suggestWorktreeBranch(dialog,id);
           const updateCopy = () => { if (carryEdits) carryEdits.parentElement.hidden = start.value !== 'HEAD'; };
           start.onchange = updateCopy;
           checkout.onchange = () => {
@@ -1613,7 +1766,7 @@
           }).then(({ path }) => {
             if (!dialog.open) { H.toast('Worktree created'); return; }
             dialog.close();
-            H.workspace.newProject(path);
+            startWorktreeSession(path);
           }, error => {
             submit.disabled = false;
             const message = dialog.querySelector('.dlg-error');
@@ -1625,16 +1778,23 @@
       });
     }
     H.openDialog({
-      title: linked ? 'Commit changes' : 'Git changes', submit: 'Close',
-      fields: '<div class="ws-git"><label class="field ws-git-source" hidden><span>Review source</span><select class="input"><option value="">Checkout changes</option><option value="commits">Commits</option></select></label>' +
+      title: worktree ? 'Worktree changes' : linked ? 'Commit changes' : 'Git changes', submit: 'Close',
+      ...(worktree ? {text:esc(worktree)} : {}),
+      fields: '<div class="ws-git"><label class="field ws-git-source" hidden><span>Review source</span><select class="input"><option value="">Checkout changes</option>' +
+        (worktree ? '' : '<option value="commits">Commits</option>') + '</select></label>' +
         '<label class="field ws-git-history-base" hidden><span>Commit range</span><select class="input"><option value="">Current history</option></select></label>' +
         '<label class="field ws-git-commit" hidden><span>Commit</span><select class="input" aria-label="Commit"></select></label>' +
         '<div class="ws-git-head"><span role="status"></span><button class="btn sm" type="button">Refresh</button></div>' +
         (linked ? `<a class="btn sm" href="${esc(linked.href)}" target="_blank" rel="noopener noreferrer">Open in browser</a>` : '') +
         '<button class="btn sm" type="button" data-git-export hidden>Download full patch</button> ' +
+        '<button class="btn sm btn-primary" type="button" data-git-create-commit hidden>Commit staged changes</button> ' +
         '<button class="btn sm" type="button" data-git-commit-worktree hidden>Create worktree from commit</button><div class="ws-git-files"></div>' +
         '<details class="ws-git-worktrees" hidden><summary>Other worktrees</summary><p class="faint" aria-live="polite"></p><div class="ws-git-worktree-controls" hidden>' +
-        '<select class="input" aria-label="Worktree"></select><button class="btn sm" type="button">Open worktree</button></div>' +
+        '<select class="input" aria-label="Worktree"></select><button class="btn sm" type="button">Open worktree</button>' +
+        '<button class="btn sm" type="button" data-worktree-review>Review changes</button><button class="btn sm" type="button" data-worktree-cleanup>Check cleanup</button>' +
+        '<button class="btn sm" type="button" data-worktree-remove hidden>Remove worktree</button></div>' +
+        '<p class="faint ws-worktree-status" role="status"></p><div class="ws-stash-actions ws-worktree-sessions" role="group" aria-label="Sessions in this worktree"></div>' +
+        '<div class="faint ws-worktree-status" aria-live="polite" data-worktree-cleanup-result></div>' +
         '<button class="btn sm" type="button" data-git-create>Create worktree</button></details></div>',
       init(d) {
         d.querySelector('[data-cancel]').hidden = true;
@@ -1643,17 +1803,133 @@
         const source = d.querySelector('.ws-git-source select');
         const historyBase = d.querySelector('.ws-git-history-base select'), commit = d.querySelector('.ws-git-commit select');
         const commitWorktree = d.querySelector('[data-git-commit-worktree]');
+        const createCommit = d.querySelector('[data-git-create-commit]');
         const download = d.querySelector('[data-git-export]');
         const picker = d.querySelector('.ws-git-worktrees'), choices = picker.querySelector('select');
         const message = picker.querySelector('p'), open = picker.querySelector('button');
-        let loadingWorktrees = false;
-        picker.addEventListener('toggle', async () => {
+        const checkoutStatus = picker.querySelector('.ws-worktree-status'), checkoutSessions = picker.querySelector('.ws-worktree-sessions');
+        const cleanup = picker.querySelector('[data-worktree-cleanup]'), cleanupResult = picker.querySelector('[data-worktree-cleanup-result]');
+        const remove = picker.querySelector('[data-worktree-remove]');
+        let loadingWorktrees = false, worktreeSessions = [], checkoutRequest = 0;
+        async function showWorktree() {
+          const path = choices.value, request = ++checkoutRequest;
+          checkoutStatus.textContent = '';
+          checkoutSessions.replaceChildren();
+          cleanup.disabled = !path;
+          remove.hidden = true;
+          cleanupResult.replaceChildren();
+          if (!path) return;
+          for (const session of worktreeSessions) {
+            if (session.cwd!==path || session.archived) continue;
+            const resume = el('button','btn sm','Resume '+displayTitle(session));
+            resume.type = 'button';
+            resume.onclick = () => {
+              d.addEventListener('close',() => {
+                H.addViews('chats',{[session.id]:H.workspace.view});
+                openBesideProject(session.id);
+              },{once:true});
+              d.close();
+            };
+            checkoutSessions.appendChild(resume);
+          }
+          checkoutStatus.textContent = 'Checking for local changes…';
+          try {
+            const query = new URLSearchParams({worktrees:'1',checkout:path});
+            const result = await H.call('GET',url+'?'+query);
+            if (d.open && request===checkoutRequest) checkoutStatus.textContent = result?.changed === true ? 'Has local changes'
+              : result?.changed === false ? 'No local changes reported' : 'Worktree status unavailable';
+          } catch {
+            if (d.open && request===checkoutRequest) checkoutStatus.textContent = 'Worktree status unavailable';
+          }
+        }
+        cleanup.onclick = async () => {
+          const request = checkoutRequest, path = choices.value;
+          if (!path || cleanup.disabled) return;
+          cleanup.disabled = true;
+          remove.hidden = true;
+          cleanupResult.textContent = 'Checking cleanup…';
+          try {
+            const query = new URLSearchParams({worktrees:'1', checkout:path, cleanup:'1'});
+            const result = await H.call('GET',url+'?'+query);
+            if (!d.open || request!==checkoutRequest) return;
+            if (!Array.isArray(result?.blockers)) throw Error('Worktree cleanup check unavailable');
+            if (!result.blockers.length) {
+              cleanupResult.textContent = 'No cleanup blockers found.';
+              remove.hidden = false;
+              return;
+            }
+            const reasons = el('ul');
+            for (const blocker of result.blockers) reasons.append(el('li',null,blocker));
+            cleanupResult.replaceChildren(reasons);
+          } catch (error) {
+            if (d.open && request===checkoutRequest) cleanupResult.textContent = error.message;
+          } finally {
+            if (request===checkoutRequest) cleanup.disabled = false;
+          }
+        };
+        remove.onclick = async () => {
+          const path = choices.value, request = checkoutRequest;
+          if (!path || remove.hidden || remove.disabled) return;
+          remove.disabled = true;
+          const removed = () => {
+            H.toast('Worktree removed');
+            if (d.open) void loadWorktrees();
+          };
+          try {
+            if (window.heliosDesktop?.removeWorktree) {
+              const result = await window.heliosDesktop.removeWorktree(id,path);
+              if (result.cancelled) return;
+              if (!result.ok) throw Error(result.error);
+              removed();
+              return;
+            }
+            const preview = await H.call('POST',url+'/preview-remove-worktree',{checkout:path});
+            if (!d.open || request!==checkoutRequest) return;
+            H.openDialog({
+              title:'Remove worktree',submit:'Remove worktree',fields:'',
+              text:esc('This deletes the checkout folder at '+preview.path+'. '+
+                (preview.branch ? 'Git keeps the branch '+preview.branch+'.' : 'An existing branch or tag keeps the commit.')),
+              onSubmit(form,dialog) {
+                const submit = form.querySelector('[type=submit]'), error = dialog.querySelector('.dlg-error');
+                if (submit.disabled) return 'Waiting for confirmation…';
+                submit.disabled = true;
+                void (async () => {
+                  try {
+                    const step = await H.auth.stepUp();
+                    if (!dialog.open) return;
+                    await H.call('POST',url+'/submit-remove-worktree',{checkout:preview.path,revision:preview.revision},{'X-Helios-StepUp':step});
+                    dialog.close();
+                    removed();
+                  } catch (e) {
+                    error.textContent = e.name==='NotAllowedError' ? 'Removal cancelled' : e.message;
+                  } finally { submit.disabled = false; }
+                })();
+                return 'Waiting for confirmation…';
+              }
+            });
+          } catch (error) {
+            if (d.open && request===checkoutRequest) {
+              cleanupResult.textContent = error.message;
+              remove.hidden = true;
+            }
+          } finally { remove.disabled = false; }
+        };
+        choices.onchange = showWorktree;
+        async function loadWorktrees() {
           if (!picker.open || loadingWorktrees) return;
           loadingWorktrees = true;
+          checkoutRequest++;
+          const previous = choices.value;
           choices.parentElement.hidden = true;
+          checkoutStatus.textContent = '';
+          checkoutSessions.replaceChildren();
+          cleanupResult.replaceChildren();
+          remove.hidden = true;
           message.textContent = 'Reading worktrees…';
           try {
-            const result = await H.call('GET', url + '?worktrees=1');
+            const [result,sessions] = await Promise.all([H.call('GET', url + '?worktrees=1'), H.call('GET',BASE).catch(() => [])]);
+            if (!d.open) return;
+            worktreeSessions = sessions;
             choices.replaceChildren();
             for (const { path, branch } of result?.worktrees || []) {
               const option = el('option', null, `${branch || 'Detached HEAD'} (${path})`);
@@ -1662,18 +1938,110 @@
             }
             message.textContent = choices.length ? '' : 'No other available worktrees';
             choices.parentElement.hidden = choices.length === 0;
+            if ([...choices.options].some(option => option.value===previous)) choices.value = previous;
+            void showWorktree();
           } catch (error) { message.textContent = error.message; }
           finally { loadingWorktrees = false; }
-        });
+        }
+        picker.addEventListener('toggle',loadWorktrees);
         open.onclick = () => {
           if (!choices.value) return;
           d.close();
-          H.workspace.newProject(choices.value);
+          startWorktreeSession(choices.value);
+        };
+        picker.querySelector('[data-worktree-review]').onclick = () => {
+          const path = choices.value;
+          if (!path) return;
+          d.addEventListener('close',()=>openGitReview(id,null,null,path),{once:true});
+          d.close();
         };
         picker.querySelector('[data-git-create]').onclick = () => {
           d.close();
           createWorktree();
         };
+        let updatingIndex = false, commitDraft = '';
+        createCommit.onclick = () => {
+          let preview;
+          H.openDialog({
+            title:'Commit staged changes',submit:'Review commit',
+            fields:'<label class="field"><span>Commit message</span><textarea class="input" name="message" rows="4" maxlength="4000"></textarea></label>' +
+              '<div data-commit-preview hidden></div>',
+            init(dialog) {
+              const field = dialog.querySelector('[name="message"]');
+              field.value = commitDraft;
+              field.oninput = () => { commitDraft = field.value; };
+              field.focus();
+            },
+            onSubmit(form, dialog) {
+              const field = form.elements.message, submit = form.querySelector('[type=submit]'), error = dialog.querySelector('.dlg-error');
+              const review = form.querySelector('[data-commit-preview]');
+              if (submit.disabled) return 'Waiting for confirmation…';
+              const message = field.value.trim();
+              if (!message) return 'Enter a commit message.';
+              submit.disabled = true;
+              void (async () => {
+                try {
+                  if (!preview) {
+                    const result = await H.call('POST',url+'/preview-commit',{message});
+                    if (!dialog.open) return;
+                    preview = result;
+                    field.readOnly = true;
+                    const paths = el('ul');
+                    for (const path of preview.files) paths.appendChild(el('li',null,path));
+                    review.replaceChildren(el('p','faint',preview.branch+' · '+preview.author),paths);
+                    review.hidden = false;
+                    submit.textContent = 'Create commit';
+                    error.hidden = true;
+                    return;
+                  }
+                  const input = {message:preview.message,revision:preview.revision};
+                  let result;
+                  if (window.heliosDesktop?.createCommit) result = await window.heliosDesktop.createCommit(id,input);
+                  else {
+                    const step = await H.auth.stepUp();
+                    if (!dialog.open) return;
+                    result = await H.call('POST',url+'/submit-commit',input,{'X-Helios-StepUp':step});
+                  }
+                  if (result.cancelled) { error.hidden = true; return; }
+                  if (result.error) throw Error(result.error);
+                  commitDraft = '';
+                  H.toast('Commit created · '+result.commit.slice(0,12));
+                  if (dialog.open) dialog.close();
+                  if (d.open) void load();
+                } catch (e) {
+                  preview = undefined;
+                  review.hidden = true;
+                  field.readOnly = false;
+                  submit.textContent = 'Review commit';
+                  error.textContent = e.name==='NotAllowedError' ? 'Commit cancelled' : e.message;
+                } finally { submit.disabled = false; }
+              })();
+              return preview ? 'Waiting for confirmation…' : 'Reading staged files…';
+            }
+          });
+        };
+        async function updateIndex(file, action, button) {
+          if (updatingIndex || refresh.disabled) return;
+          updatingIndex = true;
+          const controls = [refresh,source,createCommit,...list.querySelectorAll('[data-index-action]')];
+          for (const control of controls) control.disabled = true;
+          try {
+            await H.call('POST',url+'/index',{path:file.path,action});
+            if (d.open) {
+              H.toast(action==='stage' ? 'File staged' : 'File unstaged');
+              await load(false,file.path);
+            }
+          } catch (error) {
+            if (d.open) {
+              H.toast(error.message);
+              button.disabled = false;
+              button.focus();
+            }
+          } finally {
+            updatingIndex = false;
+            for (const control of controls) control.disabled = false;
+          }
+        }
         function showFile(file, revisionQuery) {
           const details = el('details', 'ws-diff'), summary = el('summary', null, file.path);
           const labels = { A: 'Added', D: 'Deleted', M: 'Modified', T: 'Type changed' };
@@ -1682,13 +2050,28 @@
             ...(file.working !== ' ' ? [['working', 'Working tree']] : [])
           ];
           details.appendChild(summary);
+          if (!worktree && !revisionQuery) {
+            const codes = file.staged + file.working;
+            const unmerged = codes.includes('U') || codes==='AA' || codes==='DD';
+            const actions = el('div','ws-stash-actions');
+            function addAction(action,label) {
+              const button = el('button','btn sm',label);
+              button.type = 'button';
+              button.dataset.indexAction = action;
+              button.onclick = () => updateIndex(file,action,button);
+              actions.appendChild(button);
+            }
+            if (file.working!==' ') addAction('stage','Stage file');
+            if (file.staged!==' ' && file.staged!=='?' && !unmerged) addAction('unstage','Unstage file');
+            if (actions.childElementCount) details.appendChild(actions);
+          }
           const sections = [];
           let loading, displayed;
           function read() {
             return loading ??= Promise.all(kinds.map(async ([kind],index) => {
               const query = revisionQuery ? { path:file.path, ...revisionQuery } : { path:file.path,kind };
               try {
-                const result = await H.call('GET', url + '?' + new URLSearchParams(query));
+                const result = await readReview(query);
                 return {patch:result?.patch,open:async()=>{
                   details.open = true;
                   await display();
@@ -1715,10 +2098,10 @@
                   : label;
                 sections[index].lastElementChild.replaceWith(patch ? patchCard(patch, file.path, kind, {
                   source: patchSource,
-                  addDraft: text => {
+                  addDraft: addDraft && (text => {
                     d.addEventListener('close', () => addDraft(text), { once: true });
                     d.close();
-                  }
+                  })
                 }) : el('p','faint',error || 'No patch available'));
               });
             });
@@ -1729,8 +2112,13 @@
           return details;
         }
         let exportSelection;
-        function showFiles(files, revisionQuery) {
-          for (const file of files) list.appendChild(showFile(file, revisionQuery));
+        function showFiles(files, revisionQuery, focusedPath) {
+          createCommit.hidden = !!worktree || !!revisionQuery || !files.some(file=>file.staged && file.staged!==' ' && file.staged!=='?');
+          let focused;
+          for (const file of files) {
+            const details = list.appendChild(showFile(file, revisionQuery));
+            if (file.path===focusedPath) focused = details;
+          }
           if (!files.length) list.appendChild(el('p', 'faint', 'No changes to review'));
           if (files.length && revisionQuery) {
             exportSelection = revisionQuery;
@@ -1738,8 +2126,15 @@
             download.hidden = false;
           }
           find.finish();
+          if (focused) {
+            focused.open = true;
+            focused.querySelector('summary').focus();
+          }
         }
-        const readReview = query => H.call('GET', query ? url + '?' + new URLSearchParams(query) : url);
+        const readReview = query => {
+          if (worktree) query = {worktrees:'1',checkout:worktree,review:'1',...query};
+          return H.call('GET',query ? url+'?'+new URLSearchParams(query) : url);
+        };
         download.onclick = async () => {
           const selection = exportSelection;
           if (!selection || download.disabled) return;
@@ -1758,12 +2153,13 @@
             if (exportSelection === selection) download.disabled = false;
           }
         };
-        async function load(keepHistory = false) {
+        async function load(keepHistory = false, focusedPath) {
           const isHistory = source.value === 'commits';
           const base = isHistory ? historyBase.value : source.value;
           for (const control of [refresh, source, historyBase, commit]) control.disabled = true;
           historyBase.parentElement.hidden = !isHistory;
           commitWorktree.hidden = true;
+          createCommit.hidden = true;
           download.hidden = true;
           exportSelection = undefined;
           if (!isHistory) commit.parentElement.hidden = true;
@@ -1808,12 +2204,12 @@
               return;
             }
             const result = await readReview(base ? { base } : null);
-            status.textContent = result ? (base ? 'Changes since the merge base with ' + baseLabel(base) : result.branch) : 'Open a Git repository root to review its changes.';
-            picker.hidden = !result;
+            status.textContent = result ? (base ? 'Changes since the merge base with ' + baseLabel(base) : result.branch) : worktree ? 'Worktree unavailable' : 'Open a Git repository root to review its changes.';
+            picker.hidden = !!worktree || !result;
             if (result) {
               if (!base) {
                 bases = result.bases || [];
-                source.length = 2;
+                source.length = worktree ? 1 : 2;
                 historyBase.length = 1;
                 for (const ref of bases) {
                   const option = el('option', null, baseLabel(ref));
@@ -1824,12 +2220,16 @@
                 source.parentElement.hidden = false;
               }
               const comparison = base ? { base, revision: result.revision } : null;
-              showFiles(result.files, comparison);
+              showFiles(result.files, comparison, focusedPath);
             }
           } catch (error) { status.textContent = error.message; }
-          finally { for (const control of [refresh, source, historyBase, commit]) control.disabled = false; }
+          finally {
+            for (const control of [refresh, source, historyBase, commit]) control.disabled = false;
+            if (focusedPath && d.open && !list.querySelector('details[open]')) refresh.focus();
+          }
         }
-        refresh.onclick = source.onchange = historyBase.onchange = () => load();
+        source.onchange = historyBase.onchange = () => load();
+        refresh.onclick = () => { void load(); void loadWorktrees(); };
         commit.onchange = () => load(true);
         load();
       },
@@ -1884,13 +2284,109 @@
 
   /* ---------- the session list (the Chats tree's Projects group) ---------- */
   const organizationUrl = '/api/harness/projects/organization';
+  const modelOptions = () => H.MODELS.map(([model]) => `<option>${esc(model)}</option>`).join('');
+  const checkoutField = label => `<label class="field"><span>${label}</span><select class="input" name="checkout"><option value="folder">Use project folder</option><option value="worktree">Create worktree</option></select></label>`;
+  const versionField = '<label class="field" hidden><span>Model version</span><input class="input" name="model" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Use global model"></label><datalist></datalist>';
+  const effortField = '<label class="field" hidden><span>Reasoning effort</span><select class="input" name="effort"></select></label>';
   let organization = [], organizationVersion = 0, organizationLoaded = false, organizationLoading = false;
+  function modelVersion(dialog, backend) {
+    const input = dialog.querySelector('[name="model"]'), options = input.parentElement.nextElementSibling;
+    options.id = dialog.getAttribute('aria-labelledby') + '-models';
+    input.setAttribute('list',options.id);
+    let catalog;
+    return (value = '') => {
+      const kind = backend().toLowerCase();
+      input.disabled = kind!=='claude' && kind!=='codex';
+      input.parentElement.hidden = input.disabled;
+      input.value = value;
+      options.replaceChildren();
+      if (input.disabled) return;
+      catalog ??= H.call('GET','/api/agent-models').catch(() => null);
+      catalog.then(data => {
+        if (dialog.open && backend().toLowerCase()===kind) {
+          options.replaceChildren(...(data?.[kind]?.models || []).map(({id,label}) => new Option(label,id)));
+        }
+      });
+    };
+  }
+  const selectedModel = form => form.elements.model.disabled ? '' : form.elements.model.value.trim();
+  const modelCaps = new Map(), noModelCaps = {levels:[]};
+  const capsKey = (backend,model) => backend+':'+model;
+  function requestModelCaps(backend,model) {
+    const key = capsKey(backend,model), found = modelCaps.get(key);
+    if (found && (!found.value || found.expires>Date.now())) return found;
+    const query = new URLSearchParams({provider:backend.toLowerCase(),model});
+    const entry = { pending:H.call('GET','/api/models/capabilities?'+query).then(value => {
+      entry.value = value;
+      entry.expires = Date.now()+5*60_000;
+      return value;
+    }, () => {
+      if (modelCaps.get(key)===entry) modelCaps.delete(key);
+      return noModelCaps;
+    }) };
+    modelCaps.delete(key);
+    modelCaps.set(key,entry);
+    if (modelCaps.size>32) modelCaps.delete(modelCaps.keys().next().value);
+    return entry;
+  }
+  function sessionEffort(form) {
+    const {backend,effort,model} = form.elements;
+    let request = 0;
+    function update(wanted = effort.value) {
+      const current = ++request, provider = backend.value, version = selectedModel(form);
+      function render(capabilities) {
+        const view = own(provider) ? {levels:[],shown:''} : H.effortView(provider,EFFORT[wanted] || EFFORT.medium,{capabilities});
+        const levels = Object.entries(EFFORT).filter(([,label]) => view.levels.includes(label));
+        effort.replaceChildren(...levels.map(([key,label]) => new Option(label,key,label===view.shown,label===view.shown)));
+        if (!levels.length && version) effort.add(new Option('',wanted || 'medium',true,true));
+        effort.closest('label').hidden = !levels.length;
+        effort.disabled = false;
+      }
+      if (!version || !/^[A-Za-z0-9][\w.:-]{0,79}$/.test(version)) { render(); return; }
+      const entry = requestModelCaps(provider,version);
+      if (entry.value) { render(entry.value); return; }
+      effort.disabled = true;
+      effort.replaceChildren(new Option(EFFORT[wanted] || EFFORT.medium,wanted || 'medium',true,true));
+      entry.pending.then(caps => {
+        if (current===request && form.isConnected && selectedModel(form)===version) render(caps);
+      });
+    }
+    model.addEventListener('change',() => update());
+    return update;
+  }
+  async function updateProjectOrganization(folder, patch) {
+    organization = await H.call('POST', organizationUrl, { folder, ...patch });
+    organizationVersion++;
+    H.chatsTree();
+  }
   async function loadOrganization() {
     const version = organizationVersion;
     const rows = await H.call('GET', organizationUrl);
     if (version === organizationVersion) organization = rows;
     organizationLoaded = true;
   }
+  function bindWorktreeBranch(name,branch) {
+    let prefix = '', manual = !!branch.value;
+    function suggest() {
+      if (manual) return;
+      const suffix = name.value.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+      branch.value = prefix && suffix ? prefix+suffix.slice(0,120-prefix.length).replace(/-$/,'') : '';
+    }
+    name.addEventListener('input',suggest);
+    branch.addEventListener('input',() => { manual = true; });
+    return next => { prefix = next || ''; suggest(); };
+  }
+  function suggestWorktreeBranch(dialog,id) {
+    const {name,branch} = dialog.querySelector('form').elements;
+    const setPrefix = bindWorktreeBranch(name,branch);
+    const session = list.find(item => item.id===id);
+    function apply(source) {
+      if (source && dialog.open) setPrefix(organization.find(item => item.folder===(source.projectRoot || source.cwd))?.defaults?.branchPrefix);
+    }
+    apply(session);
+    Promise.all([loadOrganization(),session || H.call('GET',`${BASE}/${id}`)]).then(([,source]) => apply(source)).catch(() => {});
+  }
+  H.workspace.suggestWorktreeBranch = suggestWorktreeBranch;
   function loadInitialOrganization() {
     if (organizationLoaded || organizationLoading) return;
     organizationLoading = true;
@@ -1931,6 +2427,53 @@
     else cacheSession(summary);
     return summary;
   };
+  function projectSessionDefaults(path) {
+    const saved = organization.find(p => p.folder===path)?.defaults;
+    H.openDialog({
+      title: 'Session defaults', text: `Settings for new sessions in <strong>${esc(path)}</strong>.`, submit: 'Save',
+      fields: `<label class="field"><span>Model</span><select class="input" name="backend">${modelOptions()}</select></label>` + versionField + effortField + checkoutField('Default checkout') +
+        '<label class="field"><span>Worktree branch prefix</span><input class="input" name="branchPrefix" maxlength="60" placeholder="feature/" autocomplete="off" spellcheck="false">' +
+        '<span class="hint">Suggest a branch name from the worktree folder name.</span></label>',
+      init(dialog) {
+        const form = dialog.querySelector('form'), {backend,checkout,branchPrefix} = form.elements;
+        const setModelVersion = modelVersion(dialog,() => backend.value);
+        const updateEffort = sessionEffort(form);
+        backend.value = saved?.backend || 'Auto';
+        checkout.value = saved?.checkout || 'folder';
+        branchPrefix.value = saved?.branchPrefix || '';
+        setModelVersion(saved?.model);
+        updateEffort(saved?.effort || 'medium');
+        backend.onchange = () => { setModelVersion(); updateEffort(); };
+        if (saved) {
+          const reset = el('button','btn btn-ghost','Reset defaults');
+          reset.type = 'button';
+          reset.onclick = () => {
+            backend.value = 'Auto';
+            checkout.value = 'folder';
+            branchPrefix.value = '';
+            setModelVersion();
+            updateEffort('medium');
+            form.requestSubmit();
+          };
+          form.querySelector('.dlg-foot').prepend(reset);
+        }
+      },
+      onSubmit(form, dialog) {
+        const {backend,effort,checkout,branchPrefix} = form.elements, button = form.querySelector('[type=submit]'), error = form.querySelector('.dlg-error');
+        if (button.disabled) return '';
+        button.disabled = true;
+        const model = selectedModel(form);
+        const prefix = branchPrefix.value.trim();
+        const defaults = {backend:backend.value, effort:effort.value || 'medium', ...(model ? {model} : {}),
+          ...(checkout.value==='worktree' ? {checkout:'worktree'} : {}), ...(prefix ? {branchPrefix:prefix.endsWith('/') ? prefix : prefix+'/'} : {})};
+        const standard = defaults.backend==='Auto' && defaults.effort==='medium' && !defaults.checkout && !defaults.branchPrefix;
+        updateProjectOrganization(path,{defaults:standard?null:defaults}).then(
+          () => dialog.close(), e => { error.textContent = e.message; error.hidden = false; }
+        ).finally(() => { button.disabled = false; });
+        return '';
+      }
+    });
+  }
   function organizeProjects() {
     H.openDialog({
       title: 'Organize projects', submit: 'Close',
@@ -1947,15 +2490,17 @@
             row.dataset.projectFolder = path;
             row.append(el('p', null, path));
             if (state.archived) row.append(el('span', 'faint', 'Archived'));
+            const defaults = el('button','btn sm','Session defaults');
+            defaults.type = 'button';
+            defaults.onclick = () => projectSessionDefaults(path);
+            actions.appendChild(defaults);
             function add(label, key) {
               const button = el('button', 'btn sm', label);
               button.type = 'button';
               button.onclick = async () => {
                 target.querySelectorAll('button').forEach(b => { b.disabled = true; });
                 try {
-                  const rows = await H.call('POST', organizationUrl, { folder: path, [key]: !state[key] });
-                  organizationVersion++; organization = rows;
-                  H.chatsTree();
+                  await updateProjectOrganization(path, { [key]: !state[key] });
                 } catch (error) { H.toast(error.message); }
                 finally { if (dialog.open) render(); }
               };
@@ -1974,7 +2519,7 @@
       onSubmit: () => true
     });
   }
-  H.workspace.newProject = function (cwd = '') {
+  H.workspace.newProject = function (cwd = '', projectRoot) {
     let busy = false;
     const archived = new Set(organization.filter(p => p.archived).map(p => p.folder));
     const pinned = organization.filter(p => p.pinned && !p.archived).map(p => p.folder);
@@ -1982,22 +2527,56 @@
     H.openDialog({ title: cwd ? 'New session' : 'New project', text: 'Helios works in this folder and asks before it changes anything, unless you pick another mode.', submit: 'Create',
       fields: `<label class="field"><span>Folder</span><input class="input" name="cwd" list="ws-dirs" autocomplete="off" spellcheck="false" placeholder="An absolute path" value="${esc(cwd)}">` +
         `<datalist id="ws-dirs">${dirs.map(d => `<option value="${esc(d)}">`).join('')}</datalist></label>` +
-        '<label class="field"><span>Checkout</span><select class="input" name="checkout"><option value="folder">Use project folder</option><option value="worktree">Create worktree</option></select></label>' +
+        checkoutField('Checkout') +
         '<label class="field" data-session-worktree hidden><span>Worktree folder name</span><input class="input" name="worktreeName" maxlength="100" autocomplete="off" spellcheck="false">' +
         '<span class="hint">Creates a sibling folder at the project’s current commit.</span></label>' +
         '<label class="field" data-session-worktree hidden><span>Worktree branch</span><input class="input" name="worktreeBranch" maxlength="120" placeholder="helios/my-change" autocomplete="off" spellcheck="false">' +
         '<span class="hint">Leave blank for detached HEAD.</span></label>' +
         '<div data-session-worktree hidden>' + carryEditsField + '</div>' +
-        `<label class="field"><span>Model</span><select class="input" name="backend">${H.MODELS.map(m => `<option>${esc(m[0])}</option>`).join('')}` +
+        `<label class="field"><span>Model</span><select class="input" name="backend">${modelOptions()}` +
         `<optgroup label="${OWN}">${TOOLS.map(t => `<option>${t}</option>`).join('')}</optgroup></select>` +
         `<span class="hint" data-own hidden>Edits and commands in this folder run without asking.</span></label>` +
+        versionField + effortField +
         `<label class="field" data-mode><span>Mode</span><select class="input" name="mode">${MODES.map(m => `<option value="${m[0]}">${m[1]}</option>`).join('')}</select></label>`,
       init(d) {
-        const pick = d.querySelector('[name="backend"]'), checkout = d.querySelector('[name="checkout"]');
-        pick.addEventListener('change', () => { d.querySelector('[data-own]').hidden = !own(pick.value); d.querySelector('[data-mode]').hidden = own(pick.value); });
-        checkout.addEventListener('change', () => {
+        const form = d.querySelector('form'), {cwd:input,backend,model,effort,checkout,worktreeName,worktreeBranch} = form.elements;
+        const setModelVersion = modelVersion(d,() => backend.value);
+        const updateEffort = sessionEffort(form);
+        const setBranchPrefix = bindWorktreeBranch(worktreeName,worktreeBranch);
+        let chosen = false, applied;
+        let checkoutEdited = false;
+        const worktreeOption = checkout.querySelector('[value="worktree"]');
+        function updateCheckout() {
+          worktreeOption.disabled = own(backend.value);
+          if (worktreeOption.disabled) checkout.value = 'folder';
           for (const field of d.querySelectorAll('[data-session-worktree]')) field.hidden = checkout.value !== 'worktree';
-        });
+        }
+        function updateModel(wanted) {
+          d.querySelector('[data-own]').hidden = !own(backend.value);
+          d.querySelector('[data-mode]').hidden = own(backend.value);
+          updateEffort(wanted);
+          updateCheckout();
+        }
+        function applyDefaults() {
+          const entered = input.value===cwd ? cwd : input.value.trim();
+          const project = (entered===cwd && projectRoot) || list.find(s => s.cwd===entered)?.projectRoot || entered;
+          const saved = organization.find(p => p.folder===project)?.defaults;
+          if (saved===applied) return;
+          applied = saved;
+          backend.value = saved?.backend || 'Auto';
+          setModelVersion(saved?.model);
+          setBranchPrefix(saved?.branchPrefix);
+          if (!checkoutEdited) checkout.value = entered===cwd && projectRoot ? 'folder' : saved?.checkout || 'folder';
+          updateModel(saved?.effort);
+        }
+        setModelVersion(); updateModel();
+        applyDefaults();
+        input.oninput = applyDefaults;
+        backend.onchange = () => { chosen = true; setModelVersion(); updateModel(effort.value); };
+        model.oninput = () => { chosen = true; };
+        effort.onchange = () => { chosen = true; };
+        loadOrganization().then(() => { if (d.open && !chosen) applyDefaults(); }).catch(() => {});
+        checkout.onchange = () => { checkoutEdited = true; updateCheckout(); };
       },
       onSubmit(form, d) {
         const v = n => form.querySelector(`[name="${n}"]`).value, err = d.querySelector('.dlg-error');
@@ -2005,6 +2584,9 @@
         if (!folder) return 'Choose a folder.';
         const isolated = v('checkout') === 'worktree', backend = v('backend');
         const input = { cwd: folder, backend, mode: v('mode') };
+        const model = selectedModel(form);
+        if (model) input.model = model;
+        if (v('effort')) input.effort = v('effort');
         if (isolated) {
           if (own(backend)) return 'Choose an existing folder already granted to this model.';
           const name = v('worktreeName').trim(), branch = v('worktreeBranch').trim();
@@ -2329,7 +2911,11 @@
       if (!result?.ok) H.toast('Could not clear preview diagnostics');
       void poll(serial);
     };
-    return {update() { const token=getHandle(); bind(token); button.disabled=!token; if (!token) close(); },close};
+    return {
+      update() { const token=getHandle(); bind(token); button.disabled=!token; if (!token) close(); },
+      setVisible(visible) { stop(); if (visible && !section.hidden) void poll(run); },
+      close
+    };
   }
 
   const previewServersKey = 'helios.project-preview.servers', previewServerLimit = 48;
@@ -2358,7 +2944,7 @@
     const id = leaf.id, asks = new Map(), turns = new Map(), pending = new Set(), sent = new Map();
     const lastSubRows = new Map();
     let s = list.find(x => x.id === id) || null;
-    let latestHandoff = '', forking = false;
+    let latestHandoff = '', forking = false, pendingJump, jumpFrame;
     const node = el('div', 'ws-pane ws-project-layout'), chat = el('div', 'ws-pane ws-project-chat');
     chat.innerHTML = '<div class="ws-turn-nav" hidden><select class="input" aria-label="Jump to turn"><option value="">Jump to turn</option></select></div>' +
       '<div class="ws-log ws-proj-log cx-log" role="log"></div><div class="ws-dock"></div>';
@@ -2380,21 +2966,37 @@
       event.preventDefault();
       openGitReview(id, addReviewDraft, { href: anchor.href, lookup });
     });
-    const handoffNotice = el('p', 'ws-line faint');
+    const handoffNotice = el('div', 'ws-lineage faint');
     handoffNotice.hidden = true;
-    log.prepend(handoffNotice);
-    select.onchange = () => {
-      const turn = turns.get(select.value);
-      if (!turn) return;
-      const target = turn.prompt || turn.group;
+    chat.prepend(handoffNotice);
+    function finishJump() {
+      const turn = turns.get(pendingJump), target = turn?.prompt || turn?.group;
+      if (!target?.isConnected || !node.closest('.ws-win.focus')) return;
+      pendingJump = undefined;
       log.scrollTop += target.getBoundingClientRect().top - log.getBoundingClientRect().top;
-      target.focus({ preventScroll: true });
+      target.focus({preventScroll:true});
+    }
+    function scheduleJump() {
+      if (!pendingJump || jumpFrame) return;
+      jumpFrame = requestAnimationFrame(() => {
+        jumpFrame = undefined;
+        finishJump();
+      });
+    }
+    function jumpToTurn(turnId) {
+      pendingJump = turnId;
+      finishJump();
+      scheduleJump();
+    }
+    select.onchange = () => {
+      if (select.value) jumpToTurn(select.value);
       select.value = '';
     };
     const dock = node.querySelector('.ws-dock');
     const takesLocal = () => String(s?.backend || '').startsWith('Local');
     const draft = composer(dock, 'Tell Helios what to do in this folder…', (text,image) => H.call('POST', `${BASE}/${id}/messages`, { text, ...(image ? {image} : {}) }),
       () => [...sent.values()].map(turn => turn.promptText), {images:true,files:`${BASE}/${id}/files`,save:win.save,takesLocal});
+    const showProjectFiles = () => openProjectFiles(id,excerpt=>node.isConnected && draft.attachFile(excerpt),()=>dock.querySelector('textarea').focus());
     function addReviewDraft(text) {
       if (!node.isConnected) { H.toast('Reopen this project session to add the change to its draft'); return; }
       const existing = dock.querySelector('textarea').value;
@@ -2406,20 +3008,119 @@
     git.setAttribute('aria-label', 'Git changes');
     git.onclick = () => openGitReview(id, addReviewDraft);
     dock.querySelector('.ws-compose-tools').append(git);
+    async function openRelatedSession(relatedId, turnId) {
+      try {
+        const related = await H.call('GET', BASE+'/'+relatedId);
+        if (!node.isConnected || !node.closest('.ws-win.focus')) return;
+        H.addViews('chats',{[related.id]:H.workspace.view});
+        const pane = openBesideProject(related.id);
+        if (turnId) pane?.jumpToTurn(turnId);
+      } catch { if (node.isConnected) H.toast('This related session is unavailable'); }
+    }
+    let lineageKey;
     function showHandoffNotice() {
       const source = s?.forkedFrom;
-      handoffNotice.hidden = !source?.omitted;
-      if (handoffNotice.hidden || handoffNotice.childElementCount) return;
-      const link = el('button', 'btn sm', 'Open source session');
+      const title = source && (record(source.id)?.title || list.find(item=>item.id===source.id)?.title);
+      const key = source && JSON.stringify([source.id,source.turnId,source.omitted,title]);
+      if (key===lineageKey) return;
+      lineageKey=key;
+      handoffNotice.hidden = !source;
+      handoffNotice.replaceChildren();
+      if (!source) return;
+      const link = el('button', 'btn sm', 'Open source turn');
       link.type = 'button';
-      link.onclick = () => {
-        const leaf = { kind: 'project', id: source.id };
-        if (!H.workspace.open(leaf, 'right')) H.workspace.open(leaf, 'focus');
-      };
-      handoffNotice.append(`Some history from ${source.omitted} ${source.omitted === 1 ? 'turn' : 'turns'} stayed in the source session. `, link);
+      link.onclick = () => openRelatedSession(source.id,source.turnId);
+      handoffNotice.append(el('span',null,title?'Continued from '+title:'Continued from another session'),link);
+      if (source.omitted) handoffNotice.append(el('small',null,`Earlier history from ${source.omitted} ${source.omitted===1?'turn remains':'turns remain'} in the source session.`));
     }
-    const load = () => H.call('GET', `${BASE}/${id}`).then(v => { s = v; showHandoffNotice(); win.refresh(); }, e => { if (/not found/i.test(e.message)) win.close(); });
-    const config = patch => H.call('POST', `${BASE}/${id}/config`, patch).then(v => { s = v; win.refresh(); }, e => H.toast(e.message));
+    function showRelatedSessions() {
+      H.openDialog({
+        title:'Related sessions', submit:'Close',
+        fields:'<p class="faint" role="status">Loading related sessions…</p><div class="ws-related-sessions"></div>',
+        init(dialog) {
+          dialog.querySelector('[data-cancel]').hidden=true;
+          const rows=dialog.querySelector('.ws-related-sessions'), status=dialog.querySelector('[role=status]');
+          H.call('GET',BASE).then(sessions=>{
+            if (!dialog.open || dialog.inert) return;
+            const source = s?.forkedFrom;
+            const parent = source && sessions.find(session=>session.id===source.id);
+            const children = sessions.filter(session=>session.forkedFrom?.id===id)
+              .sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
+            function add(session,turnId) {
+              const button = el('button','btn sm',session.title);
+              button.type = 'button';
+              button.onclick = () => {
+                dialog.addEventListener('close',()=>openRelatedSession(session.id,turnId),{once:true});
+                dialog.close();
+              };
+              rows.append(button);
+            }
+            if (source) {
+              rows.append(el('h3',null,'Source session'));
+              if (parent) add(parent,source.turnId);
+              else rows.append(el('p','faint','Source session unavailable'));
+            }
+            if (children.length) {
+              rows.append(el('h3',null,'Continued from this session'));
+              children.forEach(child=>add(child));
+            }
+            status.hidden=!!source || children.length>0;
+            status.textContent=status.hidden?'':'No related sessions yet';
+          },()=>{ if (dialog.open) status.textContent='Could not load related sessions'; });
+        },
+        onSubmit:()=>true
+      });
+    }
+    const modelFlags = () => ({ ...flagOf(s), capabilities:s.model ? modelCaps.get(capsKey(s.backend,s.model))?.value || noModelCaps : undefined });
+    function refreshModelHead() {
+      if (s.model) {
+        const {backend,model} = s, entry = requestModelCaps(backend,model);
+        if (!entry.value) entry.pending.then(() => {
+          if (node.isConnected && s.backend===backend && s.model===model) win.refresh();
+        });
+      }
+      win.refresh();
+    }
+    const load = () => H.call('GET', `${BASE}/${id}`).then(v => { s = v; showHandoffNotice(); refreshModelHead(); }, e => { if (/not found/i.test(e.message)) win.close(); });
+    const config = (patch, onError = e => H.toast(e.message)) => H.call('POST', `${BASE}/${id}/config`, patch).then(v => { s = v; refreshModelHead(); return true; }, onError);
+    function openModelMenu(button) {
+      const {backend,model} = s;
+      function show(anchor) {
+        H.modelMenu(anchor, backend, v => config({ backend: v }), own(backend) ? null : EFFORT[s.effort] || 'Medium', v => config({ effort: Object.keys(EFFORT).find(k => EFFORT[k] === v) }),
+          s.forkedFrom ? [] : [{ sep: true }, { head: OWN }, ...TOOLS.map((t,i) => ({ label:t, ...(H.MODELS.length+i<9 ? { key:String(H.MODELS.length+i+1) } : {}), checked:t===backend }))],
+          { ...modelFlags(), setFlag:(k,on) => config({[k]:on}), model, pickModel:['Claude','Codex'].includes(backend) && pickModelVersion });
+      }
+      if (!model) { show(button); return; }
+      const entry = requestModelCaps(backend,model);
+      if (entry.value) { show(button); return; }
+      entry.pending.then(() => {
+        if (!node.isConnected || s.backend!==backend || s.model!==model) return;
+        win.refresh();
+        const anchor = node.closest('.ws-win')?.querySelector('[data-wp="model"]');
+        if (anchor) show(anchor);
+      });
+    }
+    function pickModelVersion() {
+      const {backend,model} = s;
+      H.openDialog({
+        title: backend + ' model version', submit: 'Use model', fields: versionField,
+        text: 'Leave blank to use the global model for this provider.',
+        init(dialog) {
+          modelVersion(dialog,() => backend)(model);
+          dialog.querySelector('[name="model"]').focus();
+        },
+        onSubmit(form, dialog) {
+          const submit = form.querySelector('[type="submit"]'), error = form.querySelector('.dlg-error');
+          if (!submit.disabled) {
+            submit.disabled = true;
+            config({backend, model:selectedModel(form) || null}, e => {
+              error.textContent = e.message; error.hidden = false;
+            }).then(ok => { if (ok) dialog.close(); }).finally(() => { submit.disabled = false; });
+          }
+          return '';
+        }
+      });
+    }
 
     function getTurn(e) {
       let turn = turns.get(e.turnId);
@@ -2454,6 +3155,7 @@
       return out.add(row);
     }
     const step = (turn, role, text) => { subRow(turn, role).querySelector('.ws-step').textContent = text; };
+    const gist = text => text.split('\n').map(l => l.replace(/[*_#`]+/g, '').trim()).filter(Boolean).pop() || '';
     async function forkSession(turnId, before = false, worktree, dialog) {
       if (forking) return;
       forking = true;
@@ -2487,6 +3189,7 @@
         fields: '<label class="field"><span>Worktree folder name</span><input class="input" name="name" maxlength="100" autocomplete="off" spellcheck="false"></label>' +
           '<label class="field"><span>Worktree branch</span><input class="input" name="branch" maxlength="120" placeholder="helios/my-change" autocomplete="off" spellcheck="false">' +
           '<span class="hint">Leave blank for detached HEAD.</span></label>' + (checkpoint ? '' : carryEditsField),
+        init(dialog) { suggestWorktreeBranch(dialog,id); },
         onSubmit(form, dialog) {
           const name = form.elements.name.value.trim(), branch = form.elements.branch.value.trim();
           if (!name) return 'Enter a worktree folder name.';
@@ -2691,6 +3394,9 @@
         const turn = getTurn(e), { out, group, subs, tasks } = turn;
         trackChanges(turn, e, addReviewDraft);
         if (e.sub) {   /* a subagent's steps, words and Daniel's messages to it fold into its row; its prompts still need Daniel here */
+          const thought = turn.subThought || (turn.subThought = {});   /* its reasoning so far: the row shows the latest line until its next step */
+          if (e.t === 'thinking') { thought[e.sub] = ((thought[e.sub] || '') + e.v).slice(-4000); step(turn, e.sub, gist(thought[e.sub])); return; }
+          thought[e.sub] = '';
           if (e.t === 'permission') ask(e, out);
           else step(turn, e.sub, e.t === 'tool_call' ? `${e.name} ${arg(e.input)}` : e.t === 'tool_result' ? e.summary : e.t === 'text' || e.t === 'user' ? e.v : e.message || '');
           if (e.t === 'user' && !e.queued && !e.undelivered) subRow(turn, e.sub).dataset.s = 'run';
@@ -2724,11 +3430,18 @@
             refreshMoveButtons();
             break;
           }
+          case 'thinking':   /* live only (never replayed): the fold sits above the words it leads to */
+            if (!turn.reply || turn.reply !== group.lastElementChild) turn.reply = out.entry('ai', '');
+            if (!turn.reply._thought) { turn.reply._thought = H.chat.thought(); turn.reply.insertBefore(turn.reply._thought.el, turn.reply.querySelector(':scope > .md')); }
+            turn.reply._thought.think(e.v);
+            break;
           case 'text':
             if (!turn.reply || turn.reply !== group.lastElementChild) turn.reply = out.entry('ai', '');
+            turn.reply._thought?.settle();
             out.say(turn.reply, e.v);
             break;
           case 'tool_call':
+            turn.reply?._thought?.settle();
             if (e.name === 'task' && typeof e.input?.role === 'string') { tasks.set(e.id, e.input.role); step(turn, e.input.role, String(e.input.prompt || '')); }
             else out.tool(e);
             break;
@@ -2770,22 +3483,24 @@
           case 'done':
             hideQueued(turn);
             if (turn.ownPrompt && e.outcome !== 'error' && e.outcome !== 'interrupted') sent.set(e.turnId, turn);
-            if (turn.reply) H.markdown(turn.reply, turn.reply._md, true);
+            if (turn.reply) { turn.reply._thought?.settle(); H.markdown(turn.reply, turn.reply._md, true); }
             turn.reply = null;
             load();
             break;
         }
       });
+      scheduleJump();
       win.refresh();
     }
-    const off = H.on('data', ({ type }) => { if (type === 'chats') win.refresh(); });
+    const off = H.on('data', ({ type }) => { if (type === 'chats') { showHandoffNotice(); win.refresh(); } });
+    const offRender = H.on('render',scheduleJump);
     const stream = follow(id, apply, () => win.close());
     load();
     const running = () => pending.size > 0;
     function applySession(summary) {
       s = summary;
       cacheSession(summary);
-      win.refresh();
+      refreshModelHead();
     }
     function renameSession() {
       let saving = false;
@@ -2951,10 +3666,164 @@
       previewButton.onclick = () => preview ? preview.close() : openProjectPreview();
       (terminalButton || git).after(previewButton);
     }
+    if (previewButton && window.heliosDesktop.projectServers) {
+      const servers = el('button','btn sm','Servers');
+      servers.type = 'button';
+      servers.setAttribute('aria-label','Project servers');
+      servers.onclick = showProjectServers;
+      previewButton.after(servers);
+    }
+    function showProjectServers() {
+      H.openDialog({
+        title:'Project servers', submit:'Close',
+        fields:'<p role="status"></p><div class="ws-git-files" data-project-servers></div><button type="button" class="btn sm" data-refresh>Refresh</button>',
+        init(dialog) {
+          dialog.querySelector('[data-cancel]').hidden = true;
+          const status = dialog.querySelector('[role=status]'), rows = dialog.querySelector('[data-project-servers]');
+          const refresh = dialog.querySelector('[data-refresh]');
+          async function read() {
+            refresh.disabled = true;
+            status.textContent = 'Checking project terminals…';
+            rows.replaceChildren();
+            const result = await window.heliosDesktop.projectServers(id).catch(()=>null);
+            if (!dialog.open || dialog.inert) return;
+            refresh.disabled = false;
+            if (!result?.ok) { status.textContent = result?.error || 'Could not check project servers'; return; }
+            status.textContent = result.servers.length ? '' : 'Start a dev server in a Helios project terminal, then refresh.';
+            for (const {address,shell} of result.servers) {
+              const button = el('button','btn sm','Open '+address);
+              button.type = 'button';
+              const row = el('div','ws-project-server');
+              row.append(button,el('small','faint',shell));
+              button.onclick = () => {
+                dialog.addEventListener('close',()=>{
+                  if (!node.isConnected || !node.closest('.ws-win.focus')) return;
+                  if (!preview) openProjectPreview();
+                  preview?.openAddress(address);
+                },{once:true});
+                dialog.close();
+              };
+              rows.append(row);
+            }
+          }
+          refresh.onclick = read;
+          void read();
+        },
+        onSubmit:()=>true
+      });
+    }
     function openProjectPreview() {
       if (preview || !node.isConnected) return;
-      const desktop = window.heliosDesktop, panel = el('section','ws-project-preview');
+      const panel = el('section','ws-project-preview');
       panel.setAttribute('aria-label','Project preview');
+      const bar = el('div','ws-preview-tabbar'), list = el('div','ws-preview-tabs');
+      list.setAttribute('role','tablist');
+      list.setAttribute('aria-label','Preview tabs');
+      const add = el('button','btn btn-icon ws-preview-tab-new');
+      add.type = 'button';
+      add.setAttribute('aria-label','New preview tab');
+      add.dataset.tip = 'New preview tab';
+      add.innerHTML = H.icon('plus');
+      bar.append(list,add);
+      const body = el('div','ws-preview-body');
+      if (window.heliosDesktop.previewTabs) panel.append(bar);
+      panel.append(body);
+      node.append(panel);
+      previewButton.setAttribute('aria-expanded','true');
+
+      const tabs = [];
+      let selected, serial = 0;
+      function select(tab) {
+        if (!tab || selected === tab) return;
+        const previous = selected;
+        selected = tab;
+        if (previous) {
+          previous.button.setAttribute('aria-selected','false');
+          previous.button.tabIndex = -1;
+          previous.view.node.hidden = true;
+          previous.view.layout();
+        }
+        tab.view.node.hidden = false;
+        tab.button.setAttribute('aria-selected','true');
+        tab.button.tabIndex = 0;
+        tab.button.scrollIntoView({block:'nearest',inline:'nearest'});
+        tab.view.layout();
+      }
+      function close(focus=false) {
+        tabs.splice(0).forEach(tab=>tab.view.destroy());
+        preview = null;
+        panel.remove();
+        previewButton.setAttribute('aria-expanded','false');
+        if (focus) previewButton.focus();
+      }
+      function closeTab(tab) {
+        if (tabs.length===1) { close(true); return; }
+        const index = tabs.indexOf(tab);
+        tabs.splice(index,1);
+        tab.view.destroy();
+        tab.row.remove();
+        if (tab===selected) select(tabs[Math.min(index,tabs.length-1)]);
+        selected.button.focus();
+      }
+      function addTab(initial='') {
+        const number = ++serial, key = 'ws-preview-'+id+'-'+number;
+        const row = el('div','ws-preview-tab-item'), button = el('button','ws-preview-tab'), remove = el('button','ws-preview-tab-close');
+        button.type = remove.type = 'button';
+        button.id = key+'-tab';
+        button.setAttribute('role','tab');
+        button.setAttribute('aria-controls',key);
+        remove.innerHTML = H.icon('x');
+        const tab = {row,button};
+        function label(address) {
+          const url = URL.parse(address);
+          const title = url ? url.host+url.pathname : 'Preview '+number;
+          button.textContent = title;
+          button.title = title;
+          remove.setAttribute('aria-label','Close tab '+title);
+        }
+        label(initial);
+        tab.view = createPreviewTab(key,initial,label,() => close(true));
+        tabs.push(tab);
+        button.onclick = () => { select(tab); button.focus(); };
+        button.onkeydown = event => {
+          const index = tabs.indexOf(tab);
+          let next;
+          if (event.key==='ArrowLeft') next = (index+tabs.length-1)%tabs.length;
+          else if (event.key==='ArrowRight') next = (index+1)%tabs.length;
+          else if (event.key==='Home') next = 0;
+          else if (event.key==='End') next = tabs.length-1;
+          else if (event.key==='Delete') { event.preventDefault(); closeTab(tab); return; }
+          else return;
+          event.preventDefault();
+          select(tabs[next]);
+          tabs[next].button.focus();
+        };
+        remove.onclick = () => closeTab(tab);
+        row.append(button,remove);
+        list.append(row);
+        body.append(tab.view.node);
+        select(tab);
+        tab.view.focusAddress();
+        return tab;
+      }
+      preview = {close,addTab,closeTab:()=>closeTab(selected), openAddress(address) {
+        const existing = tabs.find(tab=>tab.view.address()===address);
+        if (existing) { select(existing); existing.button.focus(); return; }
+        const target = selected.view.empty() ? selected : addTab();
+        target.view.openAddress(address);
+      }, step(direction) {
+        if (tabs.length<2) return;
+        select(tabs[(tabs.indexOf(selected)+direction+tabs.length)%tabs.length]);
+        selected.button.focus();
+      }};
+      add.onclick = () => addTab();
+      addTab(savedPreviewServers().get(s?.cwd));
+    }
+    function createPreviewTab(key, initial, label, closePanel) {
+      const desktop = window.heliosDesktop, panel = el('div','ws-preview-tab-panel');
+      panel.id = key;
+      panel.setAttribute('role','tabpanel');
+      panel.setAttribute('aria-labelledby',key+'-tab');
       panel.innerHTML = '<form>' + (desktop.previewNavigate
         ? '<button class="btn sm" type="button" aria-label="Preview back" data-preview-back disabled>←</button><button class="btn sm" type="button" aria-label="Preview forward" data-preview-forward disabled>→</button>' : '') +
         '<input class="input" aria-label="Preview address" type="text" placeholder="http://127.0.0.1:3000" required maxlength="2048" spellcheck="false" autocomplete="off">' +
@@ -2970,8 +3839,6 @@
         (desktop.previewViewport ? '<select class="input" aria-label="Preview viewport" data-preview-viewport disabled><option value="fit">Fit panel</option>' +
           '<option value="phone">Phone · 390 × 844</option><option value="tablet">Tablet · 768 × 1024</option><option value="desktop">Desktop · 1280 × 800</option></select>' : '') + '</div>' +
         '<div class="ws-preview-slot"></div>';
-      node.append(panel);
-      previewButton?.setAttribute('aria-expanded','true');
       const form = panel.querySelector('form'), input = form.querySelector('input'), go = form.querySelector('[type=submit]');
       const reload = panel.querySelector('[data-preview-reload]'), note = panel.querySelector('[data-note]');
       const pick = panel.querySelector('[data-pick-element]');
@@ -2980,21 +3847,21 @@
       const viewport = panel.querySelector('[data-preview-viewport]');
       const back = panel.querySelector('[data-preview-back]'), forward = panel.querySelector('[data-preview-forward]');
       const slot = panel.querySelector('.ws-preview-slot'), status = panel.querySelector('[role=status]');
-      let handle, picking = false, copying = false, previewState;
+      let handle, picking = false, copying = false, previewState, destroyed = false, visible = false, lastBounds = '';
       const consoleView=previewDiagnostics(panel,desktop,()=>handle);
       const findView=previewFind(panel,slot,desktop,()=>handle);
-      let navigation, displayedAddress = savedPreviewServers().get(s?.cwd) || '';
+      let navigation, displayedAddress = initial;
       if (displayedAddress) {
         input.value = displayedAddress;
         status.textContent = 'Select Go to open your last dev server.';
       }
-      const texts = {loading:'Loading preview…',ready:'Preview ready',error:'Could not load the project preview',closed:'Preview opened in another project'};
+      const texts = {loading:'Loading preview…',ready:'Preview ready',error:'Could not load the project preview',closed:'Preview closed'};
       const state = value => {
         previewState = value;
         status.textContent = picking && value==='ready' ? 'Click an element or press Escape.' : texts[value];
         reload.disabled = !handle || value === 'loading';
         consoleView?.update();
-        findView?.update(value==='ready'&&!picking,navigation?.address);
+        findView?.update(visible && value==='ready'&&!picking,navigation?.address);
         note.disabled = picking || value !== 'ready';
         for (const button of [screenshot,attach]) if (button) button.disabled = picking || copying || value!=='ready';
         if (viewport) viewport.disabled = picking || copying || value!=='ready';
@@ -3007,8 +3874,17 @@
       const layout = () => {
         if (!handle) return;
         const {x,y,width,height} = slot.getBoundingClientRect();
-        const visible = H.current.section === 'chats' && node.closest('.ws-win.focus') && !document.querySelector('dialog[open]');
-        desktop.previewLayout(handle, visible ? {x,y,width,height} : false);
+        const on = !panel.hidden && panel.isConnected && H.current.section==='chats' && !!node.closest('.ws-win.focus') && !document.querySelector('dialog[open]') &&
+          width>=120 && height>=80;
+        const bounds = on ? [x,y,width,height].join(':') : '';
+        if (visible!==on) {
+          visible = on;
+          consoleView?.setVisible(on);
+          findView?.update(on && previewState==='ready' && !picking,navigation?.address);
+        }
+        if (lastBounds===bounds) return;
+        lastBounds = bounds;
+        desktop.previewLayout(handle,on ? {x,y,width,height} : false);
       };
       const size = new ResizeObserver(layout), changes = new MutationObserver(layout);
       size.observe(slot);
@@ -3019,11 +3895,12 @@
       const offNavigate = H.on('navigate',layout);
       const offState = desktop.onPreviewState((token,value,location) => {
         if (token !== handle || !Object.hasOwn(texts,value)) return;
-        if (value === 'closed') handle = undefined;
+        if (value === 'closed') { handle = undefined; lastBounds = ''; }
         navigation = location;
         if (location?.address) {
           if (document.activeElement!==input || input.value===displayedAddress) input.value=location.address;
           displayedAddress=location.address;
+          label(displayedAddress);
         }
         state(value);
       });
@@ -3038,22 +3915,31 @@
       form.onsubmit = async event => {
         event.preventDefault();
         go.disabled = true;
+        const previousState = previewState;
+        state('loading');
         try {
           displayedAddress=input.value;
-          const result = await desktop.projectPreview(id,displayedAddress);
+          const result = await desktop.projectPreview(id,displayedAddress,handle);
           if (!result.ok) throw Error(result.error);
-          if (!panel.isConnected) { desktop.previewLayout(result.handle,null); return; }
+          if (destroyed) { desktop.previewLayout(result.handle,null); return; }
+          if (handle!==result.handle) lastBounds = '';
           handle = result.handle;
+          label(result.address);
           layout();
           if (viewport) await desktop.previewViewport(handle,viewport.value);
           await load(handle,result.address);
-        } catch (error) { status.textContent = error.message; }
+        } catch (error) {
+          if (!destroyed) {
+            state(handle && previousState ? previousState : 'error');
+            status.textContent = error.message;
+          }
+        }
         finally { go.disabled = false; }
       };
       reload.onclick = () => load(handle);
       if (viewport) viewport.onchange = async () => {
         const result=await desktop.previewViewport(handle,viewport.value).catch(()=>null);
-        if (panel.isConnected && !result?.ok) H.toast('Could not change the preview viewport');
+        if (visible && !result?.ok) H.toast('Could not change the preview viewport');
       };
       async function capture(toDraft) {
         const token = handle;
@@ -3061,9 +3947,9 @@
         state(previewState);
         const result=await (toDraft ? desktop.previewAttach(token) : desktop.previewScreenshot(token)).catch(()=>null);
         copying = false;
-        if (!panel.isConnected) return;
+        if (destroyed) return;
         state(previewState);
-        if (token!==handle) return;
+        if (token!==handle || !visible) return;
         if (!result?.ok) H.toast(result?.error || 'Could not capture the preview screenshot');
         else if (!toDraft) H.toast('Preview screenshot copied');
         else draft.attachScreenshot(result.image);
@@ -3073,14 +3959,14 @@
       if (back && forward) {
         const navigate = async offset => {
           const result=await desktop.previewNavigate(handle,offset).catch(()=>null);
-          if (panel.isConnected && !result?.ok) H.toast('This preview page is unavailable');
+          if (visible && !result?.ok) H.toast('This preview page is unavailable');
         };
         back.onclick = () => navigate(-1);
         forward.onclick = () => navigate(1);
       }
       note.onclick = async () => {
         const token = handle, result = await desktop.previewAddress(token).catch(()=>null);
-        if (token !== handle || !panel.isConnected) return;
+        if (token !== handle || !visible) return;
         if (!result?.ok) { H.toast('Open the page before annotating it'); return; }
         annotate(result);
       };
@@ -3092,9 +3978,9 @@
         layout();
         const result = await desktop.previewPick(token).catch(()=>null);
         picking = false;
-        if (!panel.isConnected) return;
+        if (destroyed) return;
         state(previewState);
-        if (token===handle && previewState==='ready' && result?.ok) annotate(result);
+        if (token===handle && visible && previewState==='ready' && result?.ok) annotate(result);
       };
       function annotate(result) {
         H.openDialog({title:'Annotate preview',submit:'Add to draft',
@@ -3112,20 +3998,20 @@
         });
         layout();
       }
-      panel.querySelector('[data-close]').onclick = () => preview?.close(true);
-      preview = {close(focus=false) {
+      panel.querySelector('[data-close]').onclick = closePanel;
+      return {node:panel,layout,focusAddress:()=>input.focus(),address:()=>navigation?.address,
+        empty:()=>!handle && !go.disabled, openAddress(address) { input.value = address; form.requestSubmit(); },
+        destroy() {
+        destroyed = true;
+        visible = false;
         if (handle) desktop.previewLayout(handle,null);
         handle = undefined;
-        preview = null;
         consoleView?.close();
         findView?.destroy();
         panel.remove(); size.disconnect(); changes.disconnect(); offNavigate(); offState();
         window.removeEventListener('resize',layout);
         document.removeEventListener('scroll',layout,true);
-        previewButton?.setAttribute('aria-expanded','false');
-        if (focus) previewButton?.focus();
       }};
-      input.focus();
     }
     function openPR(link) {
       const location = pullLocation(link);
@@ -3222,13 +4108,18 @@
         { label: 'Rename session', run: renameSession },
         ...(window.heliosDesktop?.openProject ? [
           { label: 'Open in Terminal', icon: 'terminal', run: () => openProjectTool('terminal') },
-          { label: 'Open in Finder', icon: 'folder', run: () => openProjectTool('finder') }
+          { label: 'Open in Finder', icon: 'folder', run: () => openProjectTool('finder') },
+          ...(window.heliosDesktop.openProjectFile ? [
+            { label: 'Open checkout in VS Code', run: () => openProjectTool('vscode') },
+            { label: 'Open checkout in Cursor', run: () => openProjectTool('cursor') },
+          ] : [])
         ] : []),
         ...(window.heliosDesktop?.projectTerminal ? [{label:'Project terminal',icon:'terminal',run:openProjectTerminal}] : []),
         { label: 'Continue in new session', disabled: !latestHandoff || forking, run: () => forkSession(latestHandoff) },
         { label: 'Continue in new worktree', disabled: !latestHandoff || forking, run: () => continueInWorktree(latestHandoff) },
+        { label: 'Related sessions', run: showRelatedSessions },
         { label: 'Checkpoints', run: showCheckpoints },
-        { label: 'Project files', icon: 'folder', run: () => openProjectFiles(id) },
+        { label: 'Project files', icon: 'folder', run: showProjectFiles },
         { label: 'Find in chat', icon: 'search', run: find.open },
         { label: 'Review GitHub pull request', run: reviewPullRequest },
         { label: 'Open GitHub issue', run: openIssueLink },
@@ -3242,7 +4133,7 @@
       ],
       headHtml: () => !s ? '' : `<span class="ws-folder" data-tip="${esc(s.cwd)}">${esc(folder(s.cwd))}</span>` + (own(s.backend)
         ? `<button class="comp-chip model-chip" type="button" data-wp="model" aria-haspopup="menu" aria-label="Model: ${esc(s.backend)}"><span class="cc-m">${esc(s.backend)}</span></button><span class="comp-chip">On its own</span>`
-        : H.modelChip('data-wp="model"', s.backend, H.effortText(s.backend, EFFORT[s.effort] || 'Medium', flagOf(s))) +
+        : H.modelChip(`data-wp="model"${s.model ? ` data-tip="${esc(s.model)}"` : ''}`, s.backend, H.effortText(s.backend, EFFORT[s.effort] || 'Medium', modelFlags())) +
         `<button class="comp-chip" type="button" data-wp="mode" aria-haspopup="menu" aria-label="Mode: ${esc((MODES.find(m => m[0] === s.mode) || MODES[0])[1])}">${esc((MODES.find(m => m[0] === s.mode) || MODES[0])[1])}</button>`) +
         (s.githubIssues?.length ? `<button class="comp-chip" type="button" data-wp="issues" aria-label="Linked GitHub issues">Issues ${s.githubIssues.length}</button>` : '') +
         (running() ? '<button class="btn sm" type="button" data-wp="stop">Stop</button>' : ''),
@@ -3250,10 +4141,7 @@
         const b = e.target.closest('[data-wp]');
         if (!b || !s) return;
         const act = b.dataset.wp;
-        /* the window's own level and switches (the brain takes all five levels, fast, ultra and thinking) */
-        if (act === 'model') H.modelMenu(b, s.backend, v => config({ backend: v }), own(s.backend) ? null : EFFORT[s.effort] || 'Medium', v => config({ effort: Object.keys(EFFORT).find(k => EFFORT[k] === v) }),
-          s.forkedFrom ? [] : [{ sep: true }, { head: OWN }, ...TOOLS.map((t, i) => ({ label: t, ...(H.MODELS.length + i < 9 ? { key: String(H.MODELS.length + i + 1) } : {}), checked: t === s.backend }))],
-          { flag: k => flagOf(s).flag(k), setFlag: (k, on) => config({ [k]: on }) });
+        if (act === 'model') openModelMenu(b);
         else if (act === 'mode') H.popMenu(b, MODES.map(m => ({ label: m[1], value: m[0], checked: m[0] === s.mode })), it => config({ mode: it.value }));
         else if (act === 'issues') showLinkedIssues();
         else if (act === 'stop') H.call('POST', `${BASE}/${id}/interrupt`, {}).catch(err => H.toast(err.message));
@@ -3261,7 +4149,13 @@
       appendDraft: draft,
       toggleTerminal,
       togglePreview: () => previewButton?.click(),
+      showProjectServers,
+      newPreviewTab() { if (preview) preview.addTab(); else openProjectPreview(); },
+      get previewTabs() { return window.heliosDesktop?.previewTabs ? preview : null; },
       openGitChanges: () => git.click(),
+      openFiles: showProjectFiles,
+      showRelatedSessions,
+      jumpToTurn,
       applySession,
       openPullReview: openPR,
       save: draft.save,
@@ -3270,7 +4164,7 @@
       level: () => s?.sensitivity || record(id)?.sensitivity || 'cloud',
       takesLocal,
       reconnect: () => stream.reconnect(),
-      destroy() { draft.dispose(); preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); }
+      destroy() { draft.dispose(); preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); offRender(); cancelAnimationFrame(jumpFrame); }
     };
   }, isProject);
 
@@ -3315,11 +4209,16 @@
           if (!talk) load();
         }
         else if (!e.sub && e.t === 'tool_result' && tasks.has(k)) { running = false; if (!said) out.entry('ai', e.summary, role); }   /* older logs kept no words, only the result */
-        else if (!e.sub && e.t === 'status' && e.state === 'idle') running = false;
+        else if (!e.sub && e.t === 'status' && e.state === 'idle') { running = false; reply?._thought?.settle(); }
         else if (e.sub === role) {
           if (e.t === 'user') heard(e);
-          else if (e.t === 'text') { said = true; if (!reply || reply !== log.lastElementChild) reply = out.entry('ai', '', role); out.say(reply, e.v); }
-          else if (e.t === 'tool_call') out.tool(e);
+          else if (e.t === 'thinking') {   /* live only: the fold sits above the words it leads to */
+            if (!reply || reply !== log.lastElementChild) reply = out.entry('ai', '', role);
+            if (!reply._thought) { reply._thought = H.chat.thought(); reply.insertBefore(reply._thought.el, reply.querySelector(':scope > .md')); }
+            reply._thought.think(e.v);
+          }
+          else if (e.t === 'text') { said = true; if (!reply || reply !== log.lastElementChild) reply = out.entry('ai', '', role); reply._thought?.settle(); out.say(reply, e.v); }
+          else if (e.t === 'tool_call') { reply?._thought?.settle(); out.tool(e); }
           else if (e.t === 'tool_result') out.result(e);
           else if (e.t === 'permission') out.line(`Asked to use ${e.name}: ${e.reason}`, 'faint');
           else if (e.t === 'error') out.line(e.message, 'faint');

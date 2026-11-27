@@ -36,7 +36,7 @@
       ready = true;
       const ids = new Set(entries.map(x => x.id));
       selected.forEach(id => { if (!ids.has(id)) selected.delete(id); });
-      box.innerHTML = list.length ? h.group('', list.map(row).join('')) : h.empty('Nothing in the trash.');
+      box.innerHTML = list.length ? h.group('', list.map(row).join('')) : h.empty('The trash is empty. Anything you delete lands here first, so you can get it back.');
       sync(el);
     } catch (e) {
       if (active === el && current === revision) {

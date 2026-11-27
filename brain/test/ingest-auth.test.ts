@@ -88,3 +88,14 @@ test('a payload the ingest handler refuses is a 400, not a 500', async t => {
     r => { r.resume(); ok(r.statusCode!); }).on('error', bad).end('{"nope":1}'));
   assert.equal(status, 400);
 });
+
+test('the desktop app mints a token over the socket only after its native confirm (x-helios-approver)', async t => {
+  const f = await setup(t);
+  const sock = (headers: Record<string, string>) => new Promise<{ status: number; body: any }>((ok, bad) => {
+    request({ socketPath: join(f.dir, 'b.sock'), path: '/api/ingest-tokens', method: 'POST', headers: { host: 'localhost', 'content-type': 'application/json', ...headers } },
+      r => { let s = ''; r.on('data', c => { s += c; }); r.on('end', () => ok({ status: r.statusCode!, body: s ? JSON.parse(s) : {} })); }).on('error', bad).end(JSON.stringify({ scope: 'health' }));
+  });
+  assert.equal((await sock({})).status, 403, 'the renderer alone cannot mint');
+  const made = await sock({ 'x-helios-approver': 'desktop' });
+  assert.equal(made.status, 201); assert.equal(made.body.scope, 'health'); assert.match(made.body.token, /^[A-Za-z0-9_-]{20,}$/);
+});

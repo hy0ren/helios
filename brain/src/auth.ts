@@ -16,7 +16,7 @@ export class HttpError extends Error {
 
 // hdr: hash of the per-session header token (X-Helios-Session). Cookies ignore ports, so another localhost port could
 // read the cookie; the header token lives in the page's localStorage, which is scoped to this exact origin.
-export type Session = { hash: string; rpID: string; expires: number; hdr?: string };
+export type Session = { hash: string; rpID: string; expires: number; hdr?: string; created?: number; label?: string };   // created, label: Settings' device list
 type Cred = { id: string; publicKey: string; counter: number; transports?: AuthenticatorTransportFuture[] };
 type Passkeys = { userID: string; rps: Record<string, Cred[]> };
 type Challenge = { kind: 'register' | 'login' | 'stepup'; rpID: string; session: string | null; exp: number };
@@ -30,6 +30,15 @@ const COOKIE = 'helios_session';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const token = () => randomBytes(32).toString('base64url');
+// A short, non-identifying name for Settings' device list: the kind of device and browser, from the user agent.
+export function deviceLabel(ua: string | undefined): string {
+  if (!ua) return 'Unknown device';
+  const device = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'Unknown device';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return browser ? `${device}, ${browser}` : device;
+}
+// The device list's id for a session: derived from the stored key, so it neither is a token nor opens anything.
+const deviceId = (hash: string) => sha('device:' + hash).slice(0, 32);
 
 // corruptOk: sessions can be dropped (everyone signs in again). Passkeys can't: an empty store reopens bootstrap.
 async function load<T>(file: string, empty: T, corruptOk: boolean): Promise<T> {
@@ -151,7 +160,7 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
   // Returns the header token; the page keeps it in localStorage and sends it as X-Helios-Session.
   async function newSession(req: IncomingMessage, res: ServerResponse, rpID: string): Promise<string> {
     const id = token(), hdr = token();
-    sessions.set(sha(id), { rpID, expires: now() + SESSION_MS, hdr: sha(hdr) });
+    sessions.set(sha(id), { rpID, expires: now() + SESSION_MS, hdr: sha(hdr), created: now(), label: deviceLabel(req.headers['user-agent']) });
     await saveSessions();
     setCookie(req, res, id, SESSION_MS / 1000);
     return hdr;
@@ -307,7 +316,26 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
     throw new HttpError(404, 'Not found');
   }
 
-  return { checkOwner, checkOrigin, requireSession, sessionActive, requireStepUp, refreshCookie, route, pair };
+  // Settings: signed-in browsers and phones (the desktop app uses the socket, not a session). No token or session key leaves here.
+  function devices(req?: IncomingMessage) {
+    const id = req && cookieId(req), mine = id ? sha(id) : null, t = now();
+    return [...sessions].filter(([, s]) => s.expires > t).map(([hash, s]) => ({
+      id: deviceId(hash), label: s.label ?? 'Unknown device', created: s.created ? new Date(s.created).toISOString() : null,
+      expires: new Date(s.expires).toISOString(), phone: s.rpID !== 'localhost', current: hash === mine,
+    })).sort((a, b) => Number(b.current) - Number(a.current) || String(b.created).localeCompare(String(a.created)));
+  }
+  async function signOut(id: string): Promise<boolean> {
+    const hash = [...sessions.keys()].find(h => deviceId(h) === id);
+    if (!hash) return false;
+    sessions.delete(hash); await saveSessions(); return true;
+  }
+  async function signOutOthers(req?: IncomingMessage): Promise<number> {
+    const id = req && cookieId(req), mine = id ? sha(id) : null; let n = 0;
+    for (const h of [...sessions.keys()]) if (h !== mine) { sessions.delete(h); n++; }
+    if (n) await saveSessions();
+    return n;
+  }
+  return { checkOwner, checkOrigin, requireSession, sessionActive, requireStepUp, refreshCookie, route, pair, devices, signOut, signOutOthers };
 }
 
 export type Auth = Awaited<ReturnType<typeof createAuth>>;

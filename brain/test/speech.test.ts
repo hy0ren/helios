@@ -45,6 +45,30 @@ test('speech sends both browser MIME formats through the converter and uses loca
   } finally { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('voicebox mode uses its transcribe and streaming generate endpoints', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-speech-'));
+  const requests: { path: string; type: string; body: Buffer }[] = [];
+  const server = createServer(async (req, res) => {
+    const parts = []; for await (const part of req) parts.push(part);
+    requests.push({ path: req.url!, type: req.headers['content-type'] ?? '', body: Buffer.concat(parts) });
+    if (req.url === '/transcribe') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ text: ' hi there ', duration: 1 })); }
+    else { res.setHeader('Content-Type', 'application/octet-stream'); res.end(Buffer.from('RIFFfakeWAVE')); }
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const vault = new Vault(dir);
+    const converter = join(dir, 'ffmpeg');
+    await writeFile(converter, `#!/bin/sh\ncat >/dev/null\nprintf RIFFconvertedWAVE\n`, { mode: 0o700 });
+    const url = `http://127.0.0.1:${(server.address() as any).port}`;
+    const speech = createSpeech({ vault, sttUrl: url, ttsUrl: url, ffmpegPath: converter, voicebox: { profile: 'p-1' } });
+    assert.equal(await speech.stt(Buffer.from('webm'), 'audio/webm'), 'hi there');
+    assert.match(requests[0].body.toString(), /name="file"; filename="speech.wav"\r\nContent-Type: audio\/wav\r\n\r\nRIFFconvertedWAVE/);
+    assert.equal((await speech.tts('Hello')).toString(), 'RIFFfakeWAVE');
+    assert.equal(requests[1].path, '/generate/stream');
+    assert.deepEqual(JSON.parse(requests[1].body.toString()), { profile_id: 'p-1', text: 'Hello', engine: 'kokoro' });
+  } finally { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); await rm(dir, { recursive: true, force: true }); }
+});
+
 test('missing settings use the defaults', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'helios-speech-'));
   try { assert.deepEqual(await createSpeech({ vault: new Vault(dir) }).settings(), { voice: 'af_heart', speed: 1 }); }

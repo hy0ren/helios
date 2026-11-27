@@ -102,6 +102,7 @@ export function createTaskTool(o: {
         try {
           for await (const e of b.turn([], prompt, ctx)) {
             if (e.t === 'text') { answer += e.v; await ctx.emit(e); }
+            else if (e.t === 'thinking') await ctx.emit(e);   // live only; the parent tags it with this subagent's role
             else if (e.t === 'error') throw new Error(e.message);
             else if (e.t === 'backend' && /isn't loaded|limit/.test(e.reason)) notes.push(e.reason);
           }

@@ -33,6 +33,8 @@
     'chevron-down': `<path d="m6 9.5 6 6 6-6"/>`,
     'chevron-up': `<path d="m6 14.5 6-6 6 6"/>`,
     x: `<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>`,
+    key: `<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l2 2"/>`,
+    keyboard: `<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M8 14h8"/>`,
     send: `<path d="M12 19V5.5M6.5 11 12 5.5l5.5 5.5"/>`,
     mic: `<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>`,
     reticle: `<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1" ${F}/>`,
@@ -392,10 +394,15 @@
     /* Settings is its own page, like other tools' settings: out of the switcher, opened from the avatar menu or ⌘, */
     { id: 'settings', label: 'Settings', icon: 'settings', def: 'general', hidden: true, tree: [
       { id: 'general', label: 'General', icon: 'settings' },
+      { id: 'personalization', label: 'Personalization', icon: 'user' },
       { id: 'appearance', label: 'Appearance', icon: 'moon' },
       { id: 'models', label: 'Models', icon: 'cpu' },
       { id: 'voice', label: 'Voice', icon: 'mic' },
+      { id: 'keyboard', label: 'Keyboard', icon: 'keyboard' },
+      { id: 'accounts', label: 'Accounts', icon: 'plug' },
+      { id: 'keys', label: 'API keys', icon: 'key' },
       { id: 'privacy', label: 'Privacy', icon: 'eye' },
+      { id: 'remote', label: 'Remote access', icon: 'globe' },
       { id: 'studio', label: 'Studio', icon: 'studio' }
     ] }
   ];
@@ -475,6 +482,12 @@
     if (moved) [sid, pid] = moved;
     const sec = section(sid) || H.sections[0];
     const page = pid || lastPage[sec.id] || sec.def;
+    /* Settings is a modal over the page it was opened from; opened by link, that page renders underneath first. */
+    if (sec.id === 'settings' && !$('#main-scroll').firstElementChild) {
+      const f = H.settingsFrom || { section: 'command', page: 'overview' };
+      H.current = { section: f.section, page: f.page }; buildTree(); render(true);
+    }
+    if (sec.id !== 'settings' && settingsDlg && settingsDlg.open) settingsDlg.close();
     const canonical = hashFor(sec.id, page) + (qs ? '?' + qs : '');
     if (location.hash !== canonical) history.replaceState(null, '', canonical);
     H.query = query;
@@ -486,8 +499,8 @@
     if (query.noagent) closePanel(true);
     if (sec.id !== 'settings') H.settingsFrom = { section: sec.id, page };
     if (changed) H.emit('navigate', { section: sec.id, page });
-    if (secChanged) buildTree(true);
-    render(true, switching);
+    if (sec.id !== 'settings' && sec.id !== treeSec) buildTree(true);
+    render(true, switching && sec.id !== 'settings');
   }
 
   /* ---------- rendering ---------- */
@@ -516,7 +529,7 @@
     try { html = view.render(ctx); }
     catch (e) { record(`View ${sec.id}/${page} failed: ${e.stack || e.message}`); html = errorView(ctx, e); }
 
-    const scroller = $('#main-scroll');
+    const scroller = sec.id === 'settings' ? settingsLayer() : $('#main-scroll');
     const keep = fromNav ? 0 : scroller.scrollTop;
     // Local updates retain keyboard focus instead of throwing it back to the body.
     const focused = !fromNav && scroller.contains(document.activeElement) ? document.activeElement : null;
@@ -552,6 +565,27 @@
     document.title = ctx.label + ' - Helios';
     markCurrent();
     H.emit('render', { section: sec.id, page, el, query: H.query });
+  }
+
+  /* Settings renders into a modal dialog (like Claude Code's), the page it came from stays underneath. Closing it any way
+     (Esc, the backdrop, the close button) goes back to that page; leaving for another page closes it. */
+  let settingsDlg = null;
+  function settingsLayer() {
+    if (!settingsDlg) {
+      settingsDlg = document.createElement('dialog');
+      settingsDlg.className = 'settings-dlg';
+      settingsDlg.setAttribute('aria-label', 'Settings');
+      settingsDlg.innerHTML = '<div class="settings-layer"></div>';
+      document.body.appendChild(settingsDlg);
+      settingsDlg.addEventListener('close', () => {
+        if (H.current.section === 'settings') H.closeSettings();
+        /* opened with no focused trigger (palette, menu): keyboard focus lands on the page, not the body */
+        requestAnimationFrame(() => { if (document.activeElement === document.body) { const m = $('#main-scroll'); m.tabIndex = -1; m.focus({ preventScroll: true }); } });
+      });
+      settingsDlg.addEventListener('mousedown', (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
+    }
+    if (!settingsDlg.open) { settingsDlg.showModal(); settingsDlg.dataset.fresh = '1'; }
+    return settingsDlg.firstElementChild;
   }
 
   function errorView(ctx, e) {
@@ -602,9 +636,11 @@
     return rowHtml(sec, n);
   }
   /* reveal false: a rebuild that isn't a navigation leaves folds as Daniel set them */
+  let treeSec = null;
   function buildTree(fade, reveal) {
     const sec = section(H.current.section), tree = $('#tree');
     if (!sec || !tree) return;
+    treeSec = sec.id;
     $('#side-name').textContent = sec.label;
     closeFind();
     tree.innerHTML = sec.tree.map(n => nodeHtml(sec, n)).join('');
@@ -735,11 +771,16 @@
   H.toast = (msg, opts) => {
     const box = $('#toasts');
     if (!box) return;
-    const sheet = $('#main-sheet').getBoundingClientRect();
+    const sheet = ($('dialog.settings-dlg[open]') || $('#main-sheet')).getBoundingClientRect();
     box.style.left = (sheet.left + sheet.width / 2) + 'px';
     box.style.bottom = (innerHeight - sheet.bottom + 24) + 'px';
     const a = opts && opts.action;
     const t = document.createElement('div');
+    /* A popover, inside the Settings modal while it is open, so toasts paint above it and stay clickable (everything outside
+       a modal is inert). Other dialogs close right after their toast, so toasts never live in them. Re-showing moves it to the top. */
+    const host = $('dialog.settings-dlg[open]:not([inert])') || document.body;
+    if (box.parentNode !== host) host.append(box);
+    if (box.popover) { if (box.matches(':popover-open')) box.hidePopover(); box.showPopover(); }
     t.className = 'toast' + (a ? '' : ' solo');
     t.innerHTML = `<span class="toast-msg">${esc(msg)}</span>` + (a ? `<button type="button" class="btn btn-ghost sm">${esc(a.label)}</button>` : '');
     box.appendChild(t);
@@ -1119,7 +1160,6 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && side.classList.contains('tree-open')) { side.classList.remove('tree-open'); return; }
-      if (e.key === 'Escape' && H.current.section === 'settings' && !document.querySelector('dialog[open]') && !e.target.closest('input,textarea,select')) { H.closeSettings(); return; }
     });
     wireTips();
   }

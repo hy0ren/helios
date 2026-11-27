@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 
-export type Delta = { kind: 'text'; text: string } | { kind: 'done'; sessionId?: string }
+// thinking: the model's reasoning as it streams, shown live and never saved.
+export type Delta = { kind: 'text'; text: string } | { kind: 'thinking'; text: string } | { kind: 'done'; sessionId?: string }
   | { kind: 'error'; message: string; cap?: { resetsAt?: string } };
 export interface RunOptions { prompt: string; cwd: string; signal: AbortSignal; executable?: string }
 export const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin';
@@ -66,7 +67,7 @@ export async function* stream(executable: string, args: string[], opts: RunOptio
       throw new Error('Unexpected CLI output after terminal event');
     }
     for (const delta of deltas) {
-      if (delta.kind === 'text') output.push(delta);
+      if (delta.kind === 'text' || delta.kind === 'thinking') output.push(delta);
       else terminal = delta;
     }
     return output;

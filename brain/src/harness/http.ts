@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Harness } from './session.ts';
+import type { ProjectFileQuery } from './tools/filesystem.ts';
 import { githubPullTarget, pullRevision, validInboxInvolvement, validInboxOrder, type GithubInboxQuery } from './pull-review.ts';
 import { GONE } from './tools/task.ts';
 const json=(res:ServerResponse,status:number,value:unknown)=>res.writeHead(status,{'content-type':'application/json'}).end(JSON.stringify(value));
@@ -48,7 +49,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
     const offs=want.map(([id,after])=>{
       let events;try{events=harness.events(id,Number(after));}catch{send('gone',{id});return undefined;}
       for(const e of events)send('data',{id,seq:e.seq,data:e});
-      return harness.subscribe(id,e=>send('data',{id,seq:e.seq,data:e}));
+      return harness.subscribe(id,e=>send('data',{id,seq:e.seq,...((e as any).live?{live:true}:{}),data:e}));
     });
     res.write(': ok\n\n');
     const timer=setInterval(()=>{if(!res.destroyed)res.write(': hb\n\n');},15000);
@@ -68,6 +69,30 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
   const [,id,action,pid]=route;
   try{
     if(action==='stashes'||action==='checkpoints')res.setHeader('cache-control','no-store');
+    if(action==='files'&&!pid){
+      res.setHeader('cache-control','no-store');
+      const query=new URL(req.url!,'http://x').searchParams;
+      let input:ProjectFileQuery;
+      if(req.method==='POST'){
+        const {kind,q,...rest}=await body(req,2048);
+        if(query.size||Object.keys(rest).length||kind!=='search'&&kind!=='content'||typeof q!=='string')throw Error('Invalid project file request');
+        input={kind,path:'.',q};
+      }else if(req.method==='GET'){
+        const kind=query.get('kind'), path=query.get('path')??'.', offset=query.get('offset'), q=query.get('q');
+        if(kind!=='directory'&&kind!=='file'&&kind!=='search'||[...query.keys()].some(key=>!['kind','path','offset','q'].includes(key)||query.getAll(key).length!==1)
+          ||kind==='search'&&(q===null||offset!==null)||kind!=='search'&&q!==null
+          ||offset!==null&&!/^\d{1,4}$/.test(offset))throw Error('Invalid project file request');
+        input={kind,path,...(offset===null?{}:{offset:Number(offset)}),...(q===null?{}:{q})};
+      }else return json(res,405,{error:'Method not allowed'});
+      const controller=new AbortController(), abort=()=>controller.abort();
+      res.once('close',abort);
+      if(res.destroyed)abort();
+      try{const view=await harness.projectFiles(id,input,controller.signal);
+        if(!res.destroyed)return json(res,200,view);
+        return;
+      }catch(error){if(!res.destroyed)throw error;return;
+      }finally{res.removeListener('close',abort);}
+    }
     if(req.method==='GET'){
       if(!id)return json(res,200,harness.list());
       if(!action)return json(res,200,harness.get(id));
@@ -76,20 +101,6 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       if(action==='folder'&&!pid){
         res.setHeader('cache-control','no-store');
         return json(res,200,await harness.projectFolder(id));
-      }
-      if(action==='files'&&!pid){
-        res.setHeader('cache-control','no-store');
-        const query=new URL(req.url!,'http://x').searchParams, kind=query.get('kind'), path=query.get('path')??'.', offset=query.get('offset'), q=query.get('q');
-        if(kind!=='directory'&&kind!=='file'&&kind!=='search'||[...query.keys()].some(key=>!['kind','path','offset','q'].includes(key)||query.getAll(key).length!==1)
-          ||kind==='search'&&(q===null||offset!==null)||kind!=='search'&&q!==null
-          ||offset!==null&&!/^\d{1,4}$/.test(offset))throw Error('Invalid project file request');
-        const controller=new AbortController(), abort=()=>controller.abort();
-        res.once('close',abort);
-        try{const view=await harness.projectFiles(id,{kind,path,...(offset===null?{}:{offset:Number(offset)}),...(q===null?{}:{q})},controller.signal);
-          if(!res.destroyed)return json(res,200,view);
-          return;
-        }catch(error){if(!res.destroyed)throw error;return;
-        }finally{res.removeListener('close',abort);}
       }
       if(action==='pull'&&!pid){
         res.setHeader('cache-control','no-store');
@@ -141,6 +152,25 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
         const query=new URL(req.url!,'http://x').searchParams, path=query.get('path'), kind=query.get('kind');
         res.setHeader('cache-control','no-store');
         const base=query.get('base'),revision=query.get('revision');
+        if(query.has('review')){
+          const checkout=query.get('checkout'), exporting=query.get('export');
+          if(query.get('review')!=='1'||query.get('worktrees')!=='1'||!checkout||checkout.length>4096||checkout.includes('\0')
+            ||[...query.keys()].some(key=>!['review','worktrees','checkout','path','kind','base','revision','export'].includes(key)||query.getAll(key).length!==1))throw Error('Invalid worktree review request');
+          const review={worktrees:true,checkout,review:true} as const;
+          if(exporting!==null){
+            if(exporting!=='1'||!base||!revision||path!==null||kind!==null)throw Error('Invalid worktree patch export request');
+            return json(res,200,await harness.gitChanges(id,{...review,selection:{base,revision,exportPatch:true}}));
+          }
+          if(base!==null){
+            if(!base||kind!==null||(path===null?revision!==null:!path||!revision))throw Error('Invalid worktree comparison request');
+            const selection=path===null?{base}:{base,path,revision:revision!};
+            return json(res,200,await harness.gitChanges(id,{...review,selection}));
+          }
+          if(revision!==null)throw Error('Invalid worktree review request');
+          if(path===null&&kind===null)return json(res,200,await harness.gitChanges(id,review));
+          if(!path||kind!=='staged'&&kind!=='working'&&kind!=='untracked')throw Error('Invalid worktree patch request');
+          return json(res,200,await harness.gitChanges(id,{...review,selection:{path,kind}}));
+        }
         if(query.has('export')){
           const link=query.get('link'), commit=query.get('commit');
           if(query.size>3||query.get('export')!=='1'||[...query.keys()].some(key=>query.getAll(key).length!==1))throw Error('Invalid Git patch export request');
@@ -156,7 +186,12 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
           return json(res,200,await harness.gitChanges(id,path===null?{link}:{link,path,revision:revision!}));
         }
         if(query.has('worktrees')){
-          if(query.size!==1||query.get('worktrees')!=='1')throw Error('Invalid Git worktree request');
+          const checkout=query.get('checkout'), cleanup=query.get('cleanup');
+          if(query.get('worktrees')!=='1'||[...query.keys()].some(key=>!['worktrees','checkout','cleanup'].includes(key)||query.getAll(key).length!==1)
+            ||(cleanup!==null&&(cleanup!=='1'||checkout===null))
+            ||(checkout!==null&&(!checkout||checkout.length>4096||checkout.includes('\0'))))throw Error('Invalid Git worktree request');
+          if(checkout!==null&&cleanup!==null)return json(res,200,await harness.inspectWorktreeCleanup(id,checkout));
+          if(checkout!==null)return json(res,200,await harness.gitChanges(id,{worktrees:true,checkout}));
           return json(res,200,await harness.gitChanges(id,{worktrees:true}));
         }
         if(query.has('commits')||query.has('commit')){
@@ -261,6 +296,14 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
         ||typeof input.name!=='string'||Object.hasOwn(input,'branch')&&typeof input.branch!=='string')throw Error('Invalid pull request worktree request');
       res.setHeader('cache-control','no-store');
       return json(res,201,await harness.createPullSession(id,input));
+    }
+    if(action==='git'&&pid==='index'){
+      const {path,action:change}=input;
+      if(Object.keys(input).length!==2||typeof path!=='string'||!path||path.length>4096||change!=='stage'&&change!=='unstage'){
+        throw Error('Invalid Git index request');
+      }
+      res.setHeader('cache-control','no-store');
+      return json(res,200,await harness.updateIndex(id,path,change));
     }
     if(action==='git'&&pid==='worktree'){
       if(Object.keys(input).some(k=>!['name','start','base','branch','attach','carryEdits'].includes(k))||typeof input.name!=='string'||typeof input.start!=='string'

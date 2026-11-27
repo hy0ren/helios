@@ -59,6 +59,15 @@ test('records show what only a tool has, Claude plugin skills included, without 
   assert.ok(!(await f.hub.plan()).changes.some(c => c.item === 'skill:lazy' || c.item === 'github'), 'listed, never synced');
 });
 
+test('records carry the family a skill or server came with: its plugin or installer pack', async () => {
+  const f = await setup();
+  await mkdir(join(f.home, '.agents'), { recursive: true });
+  await writeFile(join(f.home, '.agents/.skill-lock.json'), JSON.stringify({ version: 3, skills: { pdf: { source: 'Paramchoudhary/ResumeSkills' } } }));
+  const rows = await f.hub.records();
+  assert.equal(rows.find(r => r.id === 'skill:pdf')!.family, 'ResumeSkills');
+  assert.equal(rows.find(r => r.id === 'mcp:linear')!.family, '', 'no family when none came with it');
+});
+
 test('apply asks first: nothing is written without approval, and only the listed items after it', async () => {
   const f = await setup();
   const before = await readFile(f.cursorFile, 'utf8'), claudeBefore = await readFile(join(f.home, '.claude.json'), 'utf8');

@@ -232,6 +232,7 @@
     if (miss.length) return { tone: 'sched', text: `In ${5 - miss.length} of 5, missing in ${andList(miss)}` };
     return { tone: '', text: 'All 5 tools' };
   }
+  const plate = H.plate;
   /* the row click selects; Enter/Space too. sel is the state key */
   function selectable(el, attr, key, page) {
     const pick = (id) => { S[key] = id; H.rerender(); const n = document.querySelector(`[${attr}="${id}"]`); n && n.focus({ preventScroll: true }); };
@@ -299,11 +300,11 @@
     live: true,
     render() {
       const items = mcpItems(), sel = items.find(x => x.id === S.mcpSel) || items[0];
-      if (!sel) return h.pageHead('MCP servers', 'Shared across your 5 coding tools. Secrets stay in Helios’s .env file.') + h.empty('No MCP servers in the hub yet.');
+      if (!sel) return h.pageHead('MCP servers', 'Shared across your 5 coding tools. Secrets stay in Helios’s .env file.') + h.empty('No MCP servers yet. Import the ones your coding tools already use.');
       const nSec = items.filter(x => metaOf(x).sec).length;
       const rows = items.map(it => {
         const m = metaOf(it), sp = spread(it.st);
-        return h.lrow(esc(it.name), esc([m.tr, m.sec && 'secret in .env'].filter(Boolean).join(', ')), trailOf(sp), { cls: 'click' + (it.id === sel.id ? ' sel' : ''),
+        return h.lrow(esc(it.name), esc([m.tr, m.sec && 'secret in .env'].filter(Boolean).join(', ')), trailOf(sp), { lead: plate(it.name, { id: it.id }), cls: 'click' + (it.id === sel.id ? ' sel' : ''),
           attrs: `tabindex="0" data-mcp="${esc(it.id)}"${it.id === sel.id ? ' aria-current="true"' : ''}` +
             h.ai(`${esc(it.name)} MCP server\n${m.tr}. ${esc(it.what)} ${sp.text}. ${m.sec ? m.sec + ' is in the .env file.' : 'No secrets.'}`, '', 'Show where it lives|Test the connection') });
       }).join('');
@@ -341,9 +342,9 @@
   /* ================= Skills ================= */
   /* source: yours, imported, or written by Hermes. Hermes has no skill marketplace: it only gets its own skills and hub skills you link to it */
   const SKILL_META = {
-    'frontend-design': { src: 'imported', from: 'Anthropic skills', hermes: false },
-    pdf: { src: 'imported', from: 'Anthropic skills', hermes: true },
-    docx: { src: 'imported', from: 'Anthropic skills', hermes: false },
+    'frontend-design': { src: 'imported', from: 'Anthropic skills', family: 'Anthropic skills', hermes: false },
+    pdf: { src: 'imported', from: 'Anthropic skills', family: 'Anthropic skills', hermes: true },
+    docx: { src: 'imported', from: 'Anthropic skills', family: 'Anthropic skills', hermes: false },
     'obsidian-notes': { src: 'yours', hermes: false },
     'resume-tailor': { src: 'yours', hermes: false },
     'etsy-seo': { src: 'yours', hermes: false },
@@ -363,6 +364,9 @@
     const hm = HERMES_SKILLS.filter(x => !sh[x.id]).map(x => ({ ...x, kind: 'Skill', src: 'hermes', hermes: true, st: ['miss', 'miss', 'miss', 'miss', 'miss'] }));
     return hub.concat(hm);
   }
+  /* the package it came with: the brain's family (plugin or installer pack), else a plugin named in `from` */
+  function famOf(it) { return it.family || pluginOf(it); }
+  function pluginOf(it) { return / plugin$/.test(it.from || '') ? it.from.slice(0, -7) : ''; }
   /* the tools a skill is linked into, as one line */
   function linkedInto(it) {
     const tools = TOOLS.filter((t, i) => it.st[i] === 'ok' || it.st[i] === 'diff' || it.st[i] === 'wait');
@@ -380,26 +384,49 @@
         [['all', 'All', all.length], ['yours', 'Yours', count('yours')], ['imported', 'Imported', count('imported')], ['hermes', 'Hermes-written', count('hermes')],
           ['plugin', 'Plugins', count('plugin')], ['tool', 'Only in a tool', count('tool')]].filter(([k, , n]) => n || k === f || ['all', 'yours', 'imported', 'hermes'].includes(k)).map(([k, l, n]) =>
           `<button type="button" class="chip" data-sf="${k}" aria-pressed="${f === k}">${l} <span class="count">${n}</span></button>`).join('') + `</div>`;
-      const rows = items.map(it => {
+      const row = (it, inPack) => {
         const sp = spread(it.st);
-        const act = it.outside ? h.button('Add to the hub', { size: 'sm', attrs: `data-adopt="${esc(it.id)}"` })
+        const act = it.outside ? (inPack ? '' : h.button('Add to the hub', { size: 'sm', attrs: `data-adopt="${esc(it.id)}"` }))
           : it.src === 'hermes' && !it.shared ? h.button('Add to the hub', { size: 'sm', attrs: `data-share="${esc(it.id)}"` })
           : sp.tone === 'sched' && it.src !== 'hermes' ? h.button('Install everywhere', { size: 'sm', attrs: `data-inst="${esc(it.id)}"` }) : '';
-        return `<tr tabindex="0"${h.ai(`${esc(it.name)} skill (SKILL.md), ${esc(it.sub)}\n${esc(it.what)} Source: ${SRC_WORD[it.src]}${it.from ? ' from ' + it.from : ''}. Linked into ${linkedInto(it)}.`, '', 'Show the SKILL.md|Which agents use it')}>` +
-          `<td><span class="pl-name">${esc(it.name)}</span><span class="pl-sub">${esc(it.sub)}${it.from ? ', from ' + esc(it.from) : ''}</span></td>` +
-          `<td class="pl-what">${esc(it.what)}</td>` +
-          `<td class="pl-src">${esc(SRC_WORD[it.src])}</td>` +
-          `<td class="pl-dim">${esc(linkedInto(it))}${sp.tone === 'need' ? `<span class="pl-sub pl-need">${esc(sp.text)}</span>` : ''}</td>` +
-          `<td class="r">${act}</td></tr>`;
+        /* one status line: what needs Daniel in ember, else where it's linked */
+        const state = sp.tone === 'need' ? `<span class="pl-need">${esc(sp.text)}</span>` : `<span class="pl-dim">${esc(linkedInto(it))}</span>`;
+        return h.lrow(esc(it.name), `<span title="${esc(it.what)}">${esc(it.what)}</span>`, state + act,
+          { lead: inPack ? '' : plate(it.name), cls: inPack ? 'pl-member' : '', attrs: `tabindex="0"${h.ai(`${esc(it.name)} skill (SKILL.md), ${esc(it.sub)}\n${esc(it.what)} Source: ${SRC_WORD[it.src]}${it.from ? ' from ' + it.from : ''}. Linked into ${linkedInto(it)}.`, '', 'Show the SKILL.md|Which agents use it')}` });
+      };
+      /* a family of two or more sits behind one plate, sorted by name; a family of one reads as a single skill */
+      const fams = new Map();
+      items.forEach(it => { const f = famOf(it); if (f) (fams.get(f) || fams.set(f, []).get(f)).push(it); });
+      const packs = [...fams].filter(([, xs]) => xs.length > 1).sort(([a], [b]) => a.localeCompare(b));
+      const inPacks = new Set(packs.flatMap(([, xs]) => xs));
+      const singles = items.filter(x => !inPacks.has(x)).sort((a, b) => a.name.localeCompare(b.name));
+      const open = S.packOpen || (S.packOpen = {}), byName = (a, b) => a.name.localeCompare(b.name);
+      const packHtml = packs.map(([f, xs]) => {
+        const plugin = xs.some(x => pluginOf(x) === f), need = xs.filter(x => spread(x.st).tone === 'need').length, gaps = xs.filter(x => spread(x.st).tone === 'sched').length;
+        const state = need ? `<span class="pl-need">${need} need${need === 1 ? 's' : ''} you</span>` : xs.every(x => x.outside) ? `<span class="pl-dim">Not in the hub</span>` : gaps ? `<span class="pl-dim">${gaps} not in every tool</span>` : `<span class="pl-dim">${esc(linkedInto(xs[0]))}</span>`;
+        return `<details class="pl-pack" data-pack="${esc(f)}"${open[f] ? ' open' : ''}><summary class="lrow">` +
+          `<span class="lrow-lead">${plate(f, { real: plugin, stack: true, count: xs.length })}</span>` +
+          `<span class="lrow-main"><span class="lrow-title">${esc(f[0].toUpperCase() + f.slice(1))}</span><span class="lrow-desc">${plural(xs.length, 'skill')} from ${plugin ? `the ${esc(f)} plugin` : esc(f)}</span></span>` +
+          `<span class="lrow-trail">${state}${xs.some(x => x.outside) ? h.button('Add all to the hub', { size: 'sm', attrs: `data-adopt-all="${esc(f)}"` }) : ''}${ic('chevron-right', 's16 chev')}</span></summary>` +
+          `<div class="pl-members">${xs.sort(byName).map(x => row(x, true)).join('')}</div></details>`;
       }).join('');
-      const body = items.length ? h.group('', `<div class="th-scroll"><table class="table pl-table pl-skills"><thead><tr><th>Skill</th><th>What it does</th><th>Source</th><th>Linked into</th><th><span class="sr-only">Action</span></th></tr></thead><tbody>${rows}</tbody></table></div>`)
+      const body = items.length ? (packs.length ? h.group('Families', packHtml) : '') +
+          (singles.length ? h.group(packs.length ? 'On their own' : '', singles.map(x => row(x)).join('')) : '')
         : h.empty('No skills from this source yet.', h.button('Show all skills', { attrs: 'data-sf="all"' }));
       return h.pageHead('Skills', `${plural(all.length, 'SKILL.md skill')}. Hermes only gets the skills it wrote and the hub skills you link to it, never a marketplace.`,
         h.button('Import from tools', { icon: 'arrow-down', attrs: 'data-sk="import"' })) +
         '<div class="u-col">' + chips + body + '</div>';
     },
     mount(el) {
+      /* remember which families are open across rerenders; toggle doesn't bubble, so listen while capturing */
+      el.addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.pack) S.packOpen[d.dataset.pack] = d.open; }, true);
       el.addEventListener('click', (e) => {
+        const all = e.target.closest('[data-adopt-all]');
+        if (all) { e.preventDefault();   /* inside <summary>: add, don't toggle */
+          const xs = skillItems().filter(x => x.outside && famOf(x) === all.dataset.adoptAll);
+          if (H.live) brain('/api/hub/import', { items: xs.map(itemOf) }).then(r => H.toast(r.added.length ? `Added ${plural(r.added.length, 'skill')} to the hub` : `Nothing added. ${andList(r.differ)} differ between tools`), er => H.toast(er.message));
+          else H.toast(`Added ${plural(xs.length, 'skill')} from ${all.dataset.adoptAll} to the hub`);
+          return; }
         const ad = e.target.closest('[data-adopt]');
         if (ad) { const it = hubItems().find(x => x.id === ad.dataset.adopt); if (it && H.live) adopt(it); return; }
         const f = e.target.closest('[data-sf]'), sh = e.target.closest('[data-share]'), ins = e.target.closest('[data-inst]'), imp = e.target.closest('[data-sk="import"]');
@@ -473,7 +500,7 @@
     render() {
       const files = instrFiles();
       const sel = files.find(x => x.id === S.instrSel) || files[0];
-      if (!sel) return h.pageHead('Instructions', 'The AGENTS.md and CLAUDE.md files every coding tool reads.') + h.empty('No instruction files in the hub yet.');
+      if (!sel) return h.pageHead('Instructions', 'The AGENTS.md and CLAUDE.md files every coding tool reads.') + h.empty('No instruction files yet. Add an AGENTS.md or CLAUDE.md and every coding tool reads it.');
       const ti = toolFor(sel);
       /* unsaved edits (instrDraft) survive switching files; Save moves them into instrEdit */
       const draft = (S.instrDraft || {})[sel.id];

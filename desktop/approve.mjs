@@ -17,40 +17,50 @@ function brain(socket, method, path, body, headers = {}, timeout = 10_000) {
 }
 
 export function registerApprovals({ socket, ownSocket, trusted, test = false }) {
-  function pullApproval(scope,confirmDetails,testAnswer) {
+  function confirmSubmission(scope,confirmDetails,testAnswer,group='pull') {
     ipcMain.handle('helios:submit-'+scope, async (event, id, input) => {
       if (!trusted(event)) throw Error('Forbidden');
       if (typeof id !== 'string' || !/^chat-[0-9a-f-]{36}$/.test(id) || !input || typeof input !== 'object' ||
-          JSON.stringify(input).length > 24_000) throw Error('Invalid pull request review');
+          JSON.stringify(input).length > 24_000) throw Error('Invalid confirmation request');
       if (!ownSocket()) throw Error('Helios brain is not running');
-      const path = '/api/harness/sessions/' + id + '/pull/';
+      const path = '/api/harness/sessions/' + id + '/' + group + '/';
       const preview = await brain(socket, 'POST', path + 'preview-'+scope, input);
       if (preview.status !== 200) return { ok: false, error: preview.json.error ?? 'Could not prepare the request' };
       if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
-      const {message,detail,label}=confirmDetails(preview.json);
+      const {message,detail,label,submission=input}=confirmDetails(preview.json);
       const confirm = test ? { response: testAnswer() ?? 1 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
         type: 'question', buttons: [label, 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
         message, detail,
       });
       if (confirm.response !== 0) return { ok: false, cancelled: true };
       if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
-      const result = await brain(socket, 'POST', path + 'submit-'+scope, input, { 'x-helios-approver': 'desktop' }, 25_000);
+      const result = await brain(socket, 'POST', path + 'submit-'+scope, submission, { 'x-helios-approver': 'desktop' }, group==='git' ? 45_000 : 25_000);
       return result.status === 200 ? { ok: true, ...result.json } : { ok: false, error: result.json.error ?? 'Could not submit the request' };
     });
   }
-  pullApproval('review',({url,revision,event:outcome,body,count}) => {
+  confirmSubmission('review',({url,revision,event:outcome,body,count}) => {
     const action = { COMMENT:'Comment', APPROVE:'Approve', REQUEST_CHANGES:'Request changes' }[outcome];
     return {label:'Submit review',message:'Submit this review to GitHub?',
       detail:[url,action+' · '+count+' inline notes · '+revision.slice(41,53),body].filter(Boolean).join('\n\n')};
   },()=>globalThis.__heliosReviewDialog);
-  pullApproval('reviewers',({url,revision,reviewers,teams})=>({
+  confirmSubmission('reviewers',({url,revision,reviewers,teams})=>({
     label:'Request review',message:'Request these reviews on GitHub?',
     detail:[url,'Commit '+revision.slice(41,53),...reviewers.map(name=>'@'+name),...teams.map(name=>'Team '+name)].join('\n'),
   }),()=>globalThis.__heliosReviewersDialog);
-  pullApproval('reply',({url,path,author,body})=>({
+  confirmSubmission('reply',({url,path,author,body})=>({
     label:'Post reply',message:'Post this review reply on GitHub?',
     detail:[url,[author,path].filter(Boolean).join(' · '),body].join('\n\n'),
   }),()=>globalThis.__heliosReviewReplyDialog);
+  confirmSubmission('remove-worktree',({path,branch,revision})=>({
+    label:'Remove worktree',message:'Remove this Git worktree from disk?',
+    detail:[path,branch ? 'The branch '+branch+' will be kept.' : 'The commit is kept by an existing branch or tag.'].join('\n\n'),
+    submission:{checkout:path,revision},
+  }),()=>globalThis.__heliosWorktreeDialog,'git');
+  confirmSubmission('commit',({path,branch,message,author,files,revision})=>({
+    label:'Create commit',message:'Create this local Git commit?',
+    detail:[path,branch+' · '+author,files.length+' staged '+(files.length===1?'path':'paths'),message].join('\n\n'),
+    submission:{message,revision},
+  }),()=>globalThis.__heliosCommitDialog,'git');
   // Adding a phone hands out a sign-up link, so it needs the native dialog like an approval.
   ipcMain.handle('helios:pair', async event => {
     if (!trusted(event)) throw Error('Forbidden');
@@ -62,6 +72,18 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
     if (confirm.response !== 0) return { ok: false, cancelled: true };
     const r = await brain(socket, 'POST', '/api/pair', {}, { 'x-helios-approver': 'desktop' });
     return r.status === 200 ? { ok: true, ...r.json } : { ok: false, error: r.json.error ?? `Helios answered ${r.status}` };
+  });
+  // A health import token lets a phone Shortcut send data, so like a phone it needs the native dialog. Shown once.
+  ipcMain.handle('helios:ingest-token', async event => {
+    if (!trusted(event)) throw Error('Forbidden');
+    if (!ownSocket()) throw Error('Helios brain is not running');
+    const confirm = test ? { response: globalThis.__heliosTokenDialog ?? 0 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+      type: 'question', buttons: ['Make token', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+      message: 'Make a health import token?', detail: 'It lets a Shortcut on your phone send health data to Helios, and nothing else. You see it once; revoke it any time in Settings.',
+    });
+    if (confirm.response !== 0) return { ok: false, cancelled: true };
+    const r = await brain(socket, 'POST', '/api/ingest-tokens', { scope: 'health' }, { 'x-helios-approver': 'desktop' });
+    return r.status === 201 ? { ok: true, ...r.json } : { ok: false, error: r.json.error ?? `Helios answered ${r.status}` };
   });
   ipcMain.handle('helios:approve', async (event, input) => {
     if (!trusted(event)) throw Error('Forbidden');

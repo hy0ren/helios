@@ -19,7 +19,8 @@ export async function* streamLocal(url: string, messages: Message[], signal: Abo
         if (data === '[DONE]') { yield { kind: 'done' }; return; }
         const event = JSON.parse(data);
         if (event.error) throw new Error('Local model request failed');
-        const text = event.choices?.[0]?.delta?.content;
+        const delta = event.choices?.[0]?.delta, text = delta?.content, thought = delta?.reasoning_content ?? delta?.reasoning;   // llama.cpp, vLLM, Groq and OpenRouter name it either way
+        if (typeof thought === 'string' && thought) yield { kind: 'thinking', text: thought };
         if (typeof text === 'string' && text) yield { kind: 'text', text };
       }
       if (buffer.length > 1024 * 1024) throw new Error('Local model event exceeds size limit');

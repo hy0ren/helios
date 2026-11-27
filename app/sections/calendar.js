@@ -158,10 +158,10 @@
     const [a, b] = range(st), unit = VIEWS[st.view].toLowerCase();
     const inRange = between(a, b).filter(o => !o.prop).length;
     const todays = between(TODAY, TODAY).filter(o => !o.prop), next = todays.find(o => !o.allDay && o.s > NOW_M);
-    const sub = `${todays.length} event${todays.length === 1 ? '' : 's'} today${next ? `, next at ${hm(next.s)}${next.loc ? ' in ' + esc(next.loc) : ''}` : ''}.` +
-      (st.props.length ? ` ${st.props.length} proposed by agents wait for you.` : '');
+    const sub = (todays.length ? `You have ${todays.length} event${todays.length === 1 ? '' : 's'} today${next ? `, and the next is at ${hm(next.s)}${next.loc ? ' in ' + esc(next.loc) : ''}` : ''}.` : 'Nothing on the calendar today.') +
+      (st.props.length ? ` ${st.props.length} ${st.props.length === 1 ? 'change' : 'changes'} from your agents ${st.props.length === 1 ? 'is' : 'are'} waiting for you.` : '');
     const head = h.button('', { variant: 'icon', icon: 'chevron-left', attrs: `data-c="prev" aria-label="Previous ${unit}" data-tip="Previous ${unit}"` }) +
-      h.button('Today', { size: 'sm', attrs: 'data-c="today"' }) +
+      h.button('Today', { attrs: 'data-c="today"' }) +
       h.button('', { variant: 'icon', icon: 'chevron-right', attrs: `data-c="next" aria-label="Next ${unit}" data-tip="Next ${unit}"` }) +
       `<div class="seg" role="group" aria-label="Calendar view">${Object.keys(VIEWS).map(v => `<button type="button" data-c="view" data-view="${v}" aria-pressed="${st.view === v}">${VIEWS[v]}</button>`).join('')}</div>`;
     const body = st.view === 'month' ? month(st.anchor) : grid(st.view === 'day' ? [st.anchor] : Array.from({ length: 7 }, (_, i) => addD(a, i)));

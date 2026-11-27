@@ -3,7 +3,7 @@
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/test.mjs */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, realpath, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, writeFile, rm, symlink, link } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -141,28 +141,40 @@ try {
   await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'trash');
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('settings').click());
   await page.waitForFunction(() => Helios.current.section === 'settings' && Helios.current.page === 'general');
+  await page.evaluate(() => Helios.navigate('settings', 'keyboard'));
   const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
   const remapTab = page.getByRole('button',{name:'Change New chat tab shortcut'});
   const tabShortcut = page.getByRole('dialog',{name:'New chat tab shortcut'});
   await remapTab.click();
-  await page.keyboard.press(modifier+'+Shift+y');
-  assert.match(await tabShortcut.getByRole('textbox').inputValue(),/Y$/);
+  await page.keyboard.press(modifier+'+Alt+7');
+  assert.match(await tabShortcut.getByRole('textbox').inputValue(),/7$/);
   await tabShortcut.getByRole('button',{name:'Save shortcut'}).click();
-  assert.match(await page.evaluate(() => JSON.parse(localStorage.getItem('helios.shortcuts'))['new-chat-tab']),/KeyY$/);
+  await app.evaluate(async ({Menu}) => {
+    for (let i=0; i<40; i++) {
+      if (Menu.getApplicationMenu().getMenuItemById('new-chat-tab').accelerator?.endsWith('+7')) return;
+      await new Promise(resolve => setTimeout(resolve,25));
+    }
+    throw Error('Native menu did not receive the changed shortcut');
+  });
+  await page.evaluate(() => Helios.navigate('command','overview'));
+  await page.waitForFunction(() => Helios.current.section==='command');
+  await page.locator('dialog.settings-dlg[open]').waitFor({state:'detached'});
   await page.keyboard.press(modifier+'+t');
   assert.equal(await page.evaluate(() => Helios.panel.tabs.list().length), chatCount+2);
-  await page.keyboard.press(modifier+'+Shift+y');
-  await page.waitForFunction(n => Helios.panel.tabs.list().length === n+3,chatCount).catch(async error => {
-    console.error(await page.evaluate(() => ({ count:Helios.panel.tabs.list().length, current:Helios.current.section,
-      booting:Helios.booting, modal:!!document.querySelector('dialog[open]'), shortcut:Helios.commands.all().find(c => c.id==='new-chat-tab').shortcut })));
-    throw error;
-  });
+  await page.keyboard.press(modifier+'+Alt+7');
+  await page.waitForFunction(n => Helios.panel.tabs.list().length === n+3,chatCount);
+  await page.evaluate(() => Helios.openSettings('keyboard'));
   await remapTab.click();
   await tabShortcut.getByRole('button',{name:'Reset to default'}).click();
   await tabShortcut.getByRole('button',{name:'Save shortcut'}).click();
+  await tabShortcut.waitFor({state:'detached'});
+  await page.evaluate(() => Helios.closeSettings());
+  await page.waitForFunction(() => Helios.current.section!=='settings');
+  await page.locator('dialog.settings-dlg[open]').waitFor({state:'detached'});
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('new-project').click());
-  await page.locator('dialog[open]').waitFor();
-  await page.locator('dialog[open] [data-cancel]').click();
+  const projectDialog = page.getByRole('dialog',{name:'Add project'});
+  await projectDialog.getByRole('button',{name:'Cancel'}).click();
+  await projectDialog.waitFor({state:'detached'});
 
   // Native project launchers take a session ID and resolve the registered folder in the Brain.
   const projectFolder = join(work, '-project with spaces');
@@ -173,6 +185,21 @@ try {
   fixtureGit('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-q','--allow-empty','-m','Fixture');
   const createProject = cwd => page.evaluate(cwd => Helios.call('POST', '/api/harness/sessions', { cwd, backend:'Local coder', mode:'plan' }), cwd);
   const { id:projectId } = await createProject(projectDir);
+  const removedCheckout = await page.evaluate(id=>Helios.call('POST','/api/harness/sessions/'+id+'/git/worktree',{
+    name:'remove-worktree-fixture',start:'HEAD',branch:'remove-worktree-fixture'
+  }),projectId);
+  const forgedRemoval = await page.evaluate(async ({id,path})=>(await fetch('/api/harness/sessions/'+id+'/git/submit-remove-worktree',{
+    method:'POST',headers:{'content-type':'application/json','x-helios-approver':'desktop'},
+    body:JSON.stringify({checkout:path,revision:'0'.repeat(64)})
+  })).status,{id:projectId,path:removedCheckout.path});
+  assert.equal(forgedRemoval,403);
+  const nativeRemoval = () => page.evaluate(({id,path})=>window.heliosDesktop.removeWorktree(id,path),{id:projectId,path:removedCheckout.path});
+  assert.deepEqual(await nativeRemoval(),{ok:false,cancelled:true});
+  assert.equal(await realpath(removedCheckout.path),removedCheckout.path);
+  await app.evaluate(() => { globalThis.__heliosWorktreeDialog=0; });
+  assert.deepEqual(await nativeRemoval(),{ok:true,path:removedCheckout.path});
+  await assert.rejects(realpath(removedCheckout.path),{code:'ENOENT'});
+  assert.equal(fixtureGit('rev-parse','remove-worktree-fixture').toString(),fixtureGit('rev-parse','HEAD').toString());
   assert.equal(await page.evaluate(() => typeof window.heliosDesktop.openProject), 'function');
   await page.evaluate(() => Helios.navigate('chats','start'));
   await page.locator('.ws-root').waitFor();
@@ -202,7 +229,8 @@ try {
   const back = previewPanel.getByRole('button',{name:'Preview back'}), forward = previewPanel.getByRole('button',{name:'Preview forward'});
   assert.equal(await back.isDisabled(),true);
   await previewEval("document.getElementById('preview-link').click()");
-  const addressIs = value => page.waitForFunction(value=>document.querySelector('[aria-label="Preview address"]')?.value===value,value);
+  const addressIs = value => page.waitForFunction(value=>
+    document.querySelector('.ws-win.focus .ws-preview-tab-panel:not([hidden]) [aria-label="Preview address"]')?.value===value,value);
   await addressIs(previewURL+'details');
   await back.click();
   await addressIs(previewURL);
@@ -394,6 +422,43 @@ try {
   await previewToggle.click();
   await addressIs(previewURL);
   assert.equal(await previewEval('true'),undefined,'a remembered address never opens a preview by itself');
+  const readyTab = previewPanel.getByRole('tabpanel').getByText('Preview ready',{exact:true});
+  await address.press('Enter');
+  await readyTab.waitFor();
+  await previewEval("window.tabMarker = 'first tab'; history.pushState({}, '', '#first-tab')");
+  await addressIs(previewURL+'#first-tab');
+  const previewTabs = previewPanel.getByRole('tablist',{name:'Preview tabs'}).getByRole('tab');
+  await previewPanel.getByRole('button',{name:'New preview tab',exact:true}).click({timeout:3500});
+  assert.equal(await previewTabs.count(),2);
+  await address.fill(previewURL+'details');
+  await address.press('Enter');
+  await readyTab.waitFor();
+  await viewport.selectOption('phone');
+  await previewTabs.first().click();
+  await addressIs(previewURL+'#first-tab');
+  assert.equal(await viewport.inputValue(),'fit');
+  assert.equal(await previewEval('true'),undefined);
+  const tabEval = (url,code) => app.evaluate(({webContents},{url,code}) =>
+    webContents.getAllWebContents().find(wc=>wc.getURL()===url)?.executeJavaScript(code),{url,code});
+  assert.equal(await tabEval(previewURL+'#first-tab','window.tabMarker'),'first tab');
+  assert.equal(await back.isEnabled(),true);
+  await previewTabs.first().press('ArrowRight');
+  await addressIs(previewURL+'details');
+  assert.equal(await viewport.inputValue(),'phone');
+  await address.fill(foreignURL);
+  await address.press('Enter');
+  await readyTab.waitFor();
+  const tabFetch = (from,to) => tabEval(from,`fetch(${JSON.stringify(to)},{mode:'no-cors'}).then(()=>true,()=>false)`);
+  assert.equal(await tabFetch(previewURL+'#first-tab',previewURL+'network-ok?background=yes'),true);
+  assert.equal(await tabFetch(previewURL+'#first-tab',foreignURL),false,'a parked tab stays locked to its own server');
+  assert.equal(await tabFetch(foreignURL,previewURL),false,'the selected tab cannot access the parked tab’s server');
+  await previewPanel.getByRole('button',{name:/^Close tab /}).last().click();
+  assert.equal(await previewTabs.count(),1);
+  await addressIs(previewURL+'#first-tab');
+  assert.equal(await tabEval(previewURL+'#first-tab','window.tabMarker'),'first tab');
+  await previewPanel.getByRole('button',{name:'Reload',exact:true}).click();
+  await readyTab.waitFor();
+  await page.waitForFunction(url=>JSON.parse(localStorage.getItem('helios.project-preview.servers')).some(([,address])=>address===url),previewURL);
   await previewPanel.getByRole('button',{name:'Close preview'}).click();
   const projectMenu = page.locator('.ws-win.focus [data-ws="menu"]');
   for (const [target, name] of [['terminal','Open in Terminal'],['finder','Open in Finder']]) {
@@ -419,11 +484,69 @@ try {
     const other = new BrowserWindow({show:false,webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true}});
     try {
       await other.loadURL('data:text/html,<title>Other window</title>');
-      return await other.webContents.executeJavaScript(`window.heliosDesktop.openProject(${JSON.stringify(id)},'terminal')`);
+      return await other.webContents.executeJavaScript(`Promise.all([
+        window.heliosDesktop.openProject(${JSON.stringify(id)},'terminal'),
+        window.heliosDesktop.openProjectFile(${JSON.stringify(id)},'vscode','README.md',1)
+      ])`);
     } finally { other.destroy(); }
   }, { preload:join(here,'preload.cjs'),id:projectId });
-  assert.deepEqual(unauthorized, {ok:false,error:'Forbidden'});
+  assert.deepEqual(unauthorized, [{ok:false,error:'Forbidden'},{ok:false,error:'Forbidden'}]);
   assert.equal(await app.evaluate(() => globalThis.__heliosProjectLaunches.length),2);
+
+  const sourceName = "- editor #1's file.txt", sourcePath = join(projectDir,sourceName);
+  await writeFile(sourcePath,'heading\neditor launch marker\n');
+  await writeFile(join(projectDir,'.env'),'FIXTURE=private\n');
+  const outsideSource = join(work,'outside-editor.txt');
+  await writeFile(outsideSource,'Outside the checkout\n');
+  await symlink(outsideSource,join(projectDir,'editor-link.txt'));
+  await link(outsideSource,join(projectDir,'editor-hardlink.txt'));
+  await projectMenu.click();
+  await page.getByRole('menuitem',{name:'Project files',exact:true}).click();
+  const projectFilesDialog = page.getByRole('dialog',{name:'Project files',exact:true});
+  await projectFilesDialog.getByRole('combobox',{name:'Search in'}).selectOption('content');
+  await projectFilesDialog.getByRole('searchbox',{name:'Search project files'}).fill('editor launch marker');
+  await projectFilesDialog.locator('.ws-file-result').filter({hasText:sourceName+':2'}).click();
+  const launchCount = () => app.evaluate(() => globalThis.__heliosProjectLaunches.length);
+  for (const [target,label,args] of [
+    ['vscode','Open in VS Code',['--goto',sourcePath+':2:1']],
+    ['cursor','Open in Cursor',['--classic','--goto',sourcePath+':2:1']],
+    ['finder','Reveal in Finder'],
+  ]) {
+    const before = await launchCount();
+    await projectFilesDialog.getByRole('button',{name:label,exact:true}).click({timeout:3500});
+    const launched = await app.evaluate(async (_api,before) => {
+      for (let i=0;i<100;i++) {
+        if (globalThis.__heliosProjectLaunches.length>before) return globalThis.__heliosProjectLaunches.at(-1);
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }
+    },before);
+    assert.deepEqual(launched,{target,path:sourcePath,...(args?{line:2,args}:{})});
+  }
+  const beforeDenied = await launchCount();
+  for (const [path,line] of [['.env',1],['../outside-editor.txt',1],['editor-link.txt',1],['editor-hardlink.txt',1],[outsideSource,1],[sourceName,0]]) {
+    const result = await page.evaluate(({id,path,line}) => window.heliosDesktop.openProjectFile(id,'vscode',path,line),{id:projectId,path,line});
+    assert.equal(result.ok,false,path);
+  }
+  assert.equal(await launchCount(),beforeDenied);
+  await projectFilesDialog.getByRole('button',{name:'Close',exact:true}).click();
+  await projectFilesDialog.waitFor({state:'detached'});
+  for (const [target,label] of [['vscode','Open checkout in VS Code'],['cursor','Open checkout in Cursor']]) {
+    await projectMenu.click();
+    const editorItem = page.getByRole('menuitem',{name:label,exact:true});
+    await editorItem.click();
+    await editorItem.waitFor({state:'detached'});
+    assert.deepEqual(await app.evaluate(async (_api,target) => {
+      for (let i=0;i<100;i++) {
+        const last = globalThis.__heliosProjectLaunches.at(-1);
+        if (last?.target===target) return last;
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }
+    },target),{target,path:projectDir});
+  }
+  await rm(join(projectDir,'.env'));
+  await rm(join(projectDir,'editor-link.txt'));
+  await rm(join(projectDir,'editor-hardlink.txt'));
+  await rm(sourcePath);
 
   const terminalEval = code => app.evaluate(async ({BrowserWindow,webContents},code) => {
     const isTerminal = wc=>wc?.getURL().endsWith('/terminal/index.html');
@@ -444,6 +567,7 @@ try {
   const selectedTerminal = () => terminalEval("window.heliosTerminal.state().then(({tab,handle})=>({tab,handle}))");
   const terminalPanel = page.getByRole('region',{name:'Project terminal',exact:true});
   const showTerminal = async () => {
+    await page.locator('.ws-win.focus .ws-folder').waitFor();
     await projectMenu.click();
     await page.getByRole('menuitem',{name:'Project terminal',exact:true}).click();
     await terminalPanel.waitFor();
@@ -499,6 +623,32 @@ try {
   })()`);
   await sendKeys("if [[ -t 0 && -t 1 ]]; then printf '\\n%s%s\\n' helio s-pty; fi");
   await waitTerminal("document.getElementById('output').textContent.includes('\\nhelios-pty')");
+  const fixtureServer = join(work,'project-server.cjs');
+  await writeFile(fixtureServer,"require('node:http').createServer((_,res)=>res.end('Project server fixture')).listen(0,'127.0.0.1',function(){console.log('fixture-port='+this.address().port)});setTimeout(()=>process.exit(),30000).unref()");
+  const shQuote = value => "'" + value.replaceAll("'","'\\''") + "'";
+  await sendKeys(shQuote(process.execPath)+" "+shQuote(fixtureServer)+" & fixture_pid=$!");
+  await waitTerminal("/fixture-port=\\d{4,5}/.test(document.getElementById('output').textContent)");
+  const serverPort = await terminalEval("document.getElementById('output').textContent.match(/fixture-port=(\\d{4,5})/)[1]");
+  await page.getByRole('button',{name:'Project servers',exact:true}).click({timeout:3500});
+  const serversDialog = page.getByRole('dialog',{name:'Project servers',exact:true});
+  const projectServer = serversDialog.getByRole('button',{name:'Open http://127.0.0.1:'+serverPort+'/',exact:true});
+  await projectServer.waitFor();
+  assert.equal(await serversDialog.getByRole('button',{name:'Open '+previewURL,exact:true}).count(),0);
+  assert.deepEqual(await page.evaluate(id=>window.heliosDesktop.projectServers(id),protectedProject.id),{ok:true,servers:[]});
+  await projectServer.click();
+  await previewPanel.getByText('Preview ready',{exact:true}).waitFor();
+  assert.equal(await address.inputValue(),'http://127.0.0.1:'+serverPort+'/');
+  await address.fill(previewURL);
+  await address.press('Enter');
+  await previewPanel.getByText('Preview ready',{exact:true}).waitFor();
+  await page.waitForFunction(url=>JSON.parse(localStorage.getItem('helios.project-preview.servers')).some(([,address])=>address===url),previewURL);
+  await previewPanel.getByRole('button',{name:'Close preview',exact:true}).click();
+  await sendKeys('kill "$fixture_pid"; wait "$fixture_pid"; printf "\\n%s%s\\n" fixture- server-stopped');
+  await waitTerminal("document.getElementById('output').textContent.includes('\\nfixture-server-stopped')");
+  await page.getByRole('button',{name:'Project servers',exact:true}).click();
+  await serversDialog.getByText('Start a dev server in a Helios project terminal, then refresh.',{exact:true}).waitFor();
+  await serversDialog.getByRole('button',{name:'Close',exact:true}).click();
+  await serversDialog.waitFor({state:'detached'});
   await writeFile(join(projectDir,'mouse-fixture.py'),`import os, re, select, sys, termios, tty
 previous = termios.tcgetattr(0)
 tty.setraw(0)
@@ -913,6 +1063,13 @@ print('mouse-fixture:' + data.hex())
   assert.deepEqual(await page.evaluate(() => window.heliosDesktop.pair()), { ok: false, cancelled: true });
   await app.evaluate(() => { globalThis.__heliosPairDialog = 0; });
   assert.deepEqual(await page.evaluate(() => window.heliosDesktop.pair()), { ok: false, error: 'Phone access needs Tailscale set up first' });
+  // Health import token: the same rule. The renderer's forged approver header is stripped; main mints after its dialog.
+  assert.equal(await page.evaluate(async () => (await fetch('/api/ingest-tokens', { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'desktop' }, body: '{"scope":"health"}' })).status), 403);
+  await app.evaluate(() => { globalThis.__heliosTokenDialog = 1; });
+  assert.deepEqual(await page.evaluate(() => window.heliosDesktop.ingestToken()), { ok: false, cancelled: true });
+  await app.evaluate(() => { globalThis.__heliosTokenDialog = 0; });
+  const minted = await page.evaluate(() => window.heliosDesktop.ingestToken());
+  assert.equal(minted.ok, true); assert.equal(minted.scope, 'health'); assert.match(minted.token, /^[A-Za-z0-9_-]{20,}$/);
   console.log('desktop approvals ok');
 
   // A renderer-chosen Origin is not provenance. Browser-started requests have no initiating frame.
@@ -958,10 +1115,11 @@ print('mouse-fixture:' + data.hex())
     try { return (await fetch('helios://app/api/people/desktop-avery', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{"cadence":60}' })).status; }
     catch { return 'blocked'; }
   }), 'blocked', 'read-only sandboxed source frame cannot write');
+  const foreignBeforeChild = foreignHits;
   await page.locator('#reader-probe').evaluate((el, url) => { el.src = url; }, foreignURL);
   await page.waitForTimeout(300);
   assert.notEqual(reader.url(), foreignURL, 'foreign child navigation is blocked');
-  assert.equal(foreignHits, 0, 'foreign child navigation never reaches the foreign server');
+  assert.equal(foreignHits, foreignBeforeChild, 'foreign child navigation never reaches the foreign server');
   await page.locator('#reader-probe').evaluate(el => el.remove());
 
   // Untrusted top-level documents (opaque data, file, and foreign HTTP) also cannot write.

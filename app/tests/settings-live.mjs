@@ -23,6 +23,7 @@ const work = await mkdtemp(join(tmpdir(), 'helios-settings-live-'));
 const vault = join(work, 'vault'), home = join(work, 'home');
 await mkdir(join(vault, 'Helios'), { recursive: true }); await mkdir(home);
 await mkdir(join(vault, 'Helios/Chats'), { recursive: true }); await mkdir(join(home, '.claude'));
+await writeFile(join(home, '.env'), 'GROQ_API_KEY=gsk-test-SECRET\n', { mode: 0o600 });   // the brain's .env in this temp HOME: a fake key
 const inHours = h => Math.floor(Date.now() / 1000) + h * 3600;
 await writeFile(join(home, '.claude/helios-usage.json'), JSON.stringify({ at: Date.now() / 1000, rate_limits: { five_hour: { used_percentage: 40, resets_at: inHours(2) }, seven_day: { used_percentage: 15, resets_at: inHours(100) } } }));
 await writeFile(join(vault, 'Helios/Chats/2026-11-08-tax-question.md'), `---
@@ -81,6 +82,8 @@ try {
   await page.waitForFunction(() => document.querySelector('#hp-input').value === '');
   for (let i = 0; i < 30 && !sent; i++) await page.waitForTimeout(100);
   assert.equal(sent.effort, 'Extra high'); await page.unroute('**/api/chat');
+  assert.equal(sent.choice, 'Auto');
+  assert.ok(['fast', 'ultra', 'thinking'].every(key => !(key in sent)), 'Auto sends only the effort shown in its menu');
 
   // The Chats list is the real store: no sample chats, and rename and delete work.
   await page.evaluate(() => Helios.navigate('chats', Helios.sections.find(s => s.id === 'chats').def));
@@ -133,54 +136,102 @@ try {
   assert.match(await main.textContent(), /Resets in/);
   assert.match(await main.textContent(), /doesn’t report banked resets/);
 
-  // Settings: real controls that save.
+  // Settings: a modal over the page it was opened from, with real controls that save.
+  const sd = page.locator('dialog.settings-dlg');
   await page.evaluate(() => Helios.openSettings('models'));
   await page.waitForFunction(() => Helios.current.section === 'settings' && Helios.current.page === 'models');
-  await main.locator('[data-set="p:effort"]').selectOption('Max');
+  await sd.locator('[data-set="p:effort"][data-value="Max"]').click();
   assert.equal(await chip.textContent(), 'Max', 'the chat follows the setting');
   await page.evaluate(() => Helios.navigate('settings', 'appearance'));
-  await main.locator('[data-set="theme"]').selectOption('apollo');
+  await sd.locator('[data-set="theme"][data-value="apollo"]').click();
+  // Chat defaults: switches save on this device; Force local by default sets the panel's chip at once.
+  await page.evaluate(() => Helios.navigate('settings', 'models'));
+  await sd.locator('[data-set="p:fast"]').click();
+  assert.equal(await sd.locator('[data-set="p:fast"]').getAttribute('aria-checked'), 'true');
+  assert.equal(await page.evaluate(() => Helios.prefs.flag('fast')), true);
+  await sd.locator('[data-set="p:fast"]').click();
+  assert.equal(await page.evaluate(() => Helios.prefs.flag('fast')), false);
+  await sd.locator('[data-set="p:local"]').click();
+  assert.equal(await page.locator('#hp-force-local').getAttribute('aria-pressed'), 'true', 'Force local by default reaches the panel');
+  await sd.locator('[data-set="p:local"]').click();
+  assert.equal(await page.locator('#hp-force-local').getAttribute('aria-pressed'), 'false');
+  // Personalization: custom instructions save to the vault.
+  await page.evaluate(() => Helios.navigate('settings', 'personalization'));
+  const ins = sd.locator('[data-instructions]');
+  await ins.fill('Call me Daniel. Keep answers short.');
+  await sd.locator('[data-set-act="instructions"]').click();
+  await page.getByText('Saved instructions', { exact: true }).waitFor();
+  assert.match(await readFile(join(vault, 'Helios/System/Instructions.md'), 'utf8'), /Call me Daniel\. Keep answers short\./);
+  // API keys: names and set or not set, never a value.
+  await page.evaluate(() => Helios.navigate('settings', 'keys'));
+  await sd.getByText('GROQ_API_KEY').waitFor();
+  assert.match(await sd.locator('.lrow', { hasText: 'GROQ_API_KEY' }).textContent(), /Set/);
+  assert.match(await sd.locator('.lrow', { hasText: 'GEMINI_API_KEY' }).textContent(), /Not set/);
+  assert.doesNotMatch(await sd.textContent(), /SECRET/);
+  // Tokens: a passkey step-up makes one, shown once; revoke asks first.
+  await sd.getByRole('button', { name: 'New health token' }).click();
+  const minted = sd.locator('[data-minted]'); await minted.waitFor();
+  assert.match(await minted.inputValue(), /^[A-Za-z0-9_-]{20,}$/);
+  await sd.getByRole('button', { name: 'Done' }).click();
+  assert.equal(await sd.locator('[data-minted]').count(), 0, 'the token is gone once Done');
+  await sd.locator('[data-token-revoke]').click();
+  await page.getByRole('dialog', { name: 'Revoke this token?' }).getByRole('button', { name: 'Revoke token' }).click();
+  await page.getByText('Revoked token', { exact: true }).waitFor();
+  assert.equal(await sd.locator('[data-token-revoke]').count(), 0);
+  // Remote access: off without a Tailscale address.
+  await page.evaluate(() => Helios.navigate('settings', 'remote'));
+  assert.match(await sd.locator('.lrow', { has: page.getByText('Phone access', { exact: true }) }).textContent(), /Off/);
+  // Signed-in devices: this browser is listed and marked, with no token in sight.
+  const here = sd.locator('.lrow', { hasText: 'This device' }); await here.waitFor();
+  assert.match(await here.textContent(), /signed in/i);
+  assert.doesNotMatch(await sd.textContent(), new RegExp(await page.evaluate(() => (localStorage.getItem('helios.session') || 'x').slice(0, 20))));
+  // Keyboard: shortcuts by area, and Reset to defaults.
+  await page.evaluate(() => Helios.navigate('settings', 'keyboard'));
+  await sd.getByRole('heading', { name: 'Navigation' }).waitFor();
+  await sd.locator('[data-set-act="keys-reset"]').click();
+  await page.getByText('Shortcuts reset', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'apollo');
   await page.evaluate(() => Helios.navigate('settings', 'voice'));
-  await main.locator('[data-set="v:speed"]').waitFor();
-  await main.locator('[data-set="v:voice"]').selectOption('am_adam');
+  await sd.locator('[data-set="v:speed"]').waitFor();
+  await sd.locator('[data-set="v:voice"]').selectOption('am_adam');
   for (let i = 0; i < 40; i++) { if (/am_adam/.test(await readFile(join(vault, 'Helios/System/Voice.md'), 'utf8').catch(() => ''))) break; await page.waitForTimeout(100); }
   assert.match(await readFile(join(vault, 'Helios/System/Voice.md'), 'utf8'), /am_adam/);
   const rejectVoice = r => r.request().method() === 'POST'
     ? r.fulfill({ status: 503, json: { error: 'Voice settings unavailable' } }) : r.fallback();
   await page.route('**/api/voice/settings', rejectVoice);
-  await main.locator('[data-set="v:voice"]').selectOption('af_heart');
+  await sd.locator('[data-set="v:voice"]').selectOption('af_heart');
   await page.getByText('Voice settings unavailable', { exact: true }).waitFor();
-  assert.equal(await main.locator('[data-set="v:voice"]').inputValue(), 'am_adam', 'a rejected save restores the saved value');
+  assert.equal(await sd.locator('[data-set="v:voice"]').inputValue(), 'am_adam', 'a rejected save restores the saved value');
   await page.unroute('**/api/voice/settings', rejectVoice);
   await page.evaluate(() => Helios.navigate('settings', 'models'));
-  await main.locator('[data-set="m:claude"]').selectOption('claude-opus-5-5');
+  await sd.locator('[data-set="m:claude"]').selectOption('claude-opus-5-5');
   await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.claude === 'claude-opus-5-5');
   await page.evaluate(() => Helios.navigate('settings', 'privacy'));
-  assert.match(await main.textContent(), /Stays on this Mac/);
-  assert.ok(await main.locator('[data-permission-open]').count() > 5);
+  assert.match(await sd.textContent(), /Stays on this Mac/);
+  assert.ok(await sd.locator('[data-permission-open]').count() > 5);
 
   // Settings search: a query finds a row in another category, its control still works, Esc clears it, a second Esc closes Settings.
-  const search = main.locator('[data-settings-search]');
+  const search = sd.locator('[data-settings-search]');
   await page.keyboard.press('Meta+F');
   assert.equal(await page.evaluate(() => document.activeElement.matches('[data-settings-search]')), true, '⌘F focuses the search');
   await search.fill('theme');
-  await main.getByText('Appearance: Display').waitFor();
-  await main.locator('[data-settings-body] [data-set="theme"]').selectOption('luna');
+  await sd.getByText('Appearance: Display').waitFor();
+  await sd.locator('[data-settings-body] [data-set="theme"][data-value="luna"]').click();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'luna', 'a search hit saves like the page does');
-  await main.locator('[data-settings-body] [data-set="theme"]').selectOption('apollo');
+  await sd.locator('[data-settings-body] [data-set="theme"][data-value="apollo"]').click();
   await search.fill('zzz-nothing');
-  await main.getByText('No settings match “zzz-nothing”.').waitFor();
+  await sd.getByText('No settings match “zzz-nothing”.').waitFor();
   await search.press('Escape');
   assert.equal(await search.inputValue(), '', 'Esc clears the search');
-  assert.match(await main.textContent(), /Agents and permissions/, 'the page comes back after Esc');
+  assert.match(await sd.textContent(), /Agents and permissions/, 'the page comes back after Esc');
   await search.press('Escape');
   await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'usage', null, { timeout: 15000 });
 
+  await page.evaluate(() => Helios.navigate('settings', 'remote'));
+  assert.equal(await sd.locator('[data-pair]').count(), 1);
   await page.evaluate(() => Helios.navigate('settings', 'studio'));
-  assert.equal(await main.locator('[data-pair]').count(), 1);
-  assert.equal(await main.getByRole('button', { name: 'Copy diagnostics' }).count(), 1, 'Studio has Copy diagnostics');
-  await main.locator('[data-settings-close]').click();
+  assert.equal(await sd.getByRole('button', { name: 'Copy diagnostics' }).count(), 1, 'Studio has Copy diagnostics');
+  await sd.locator('[data-settings-close]').click();
   await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'usage', null, { timeout: 15000 });
   await page.reload();
   await page.waitForFunction(() => window.Helios && Helios.current.section && !Helios.booting);
@@ -191,7 +242,7 @@ try {
   await page.route(/\/api\/usage(?:\?|$)/, r => { usageRequests++; return usageDown ? r.fulfill({ status: 503, json: { error: 'Usage unavailable' } }) : r.fallback(); });
   await page.goto(`http://localhost:${port}/#/command/usage`);
   await page.reload();
-  await main.getByText('Usage couldn’t be loaded.', { exact: false }).waitFor();
+  await main.getByText('Helios couldn’t read your usage just now.', { exact: false }).waitFor();
   assert.equal(usageRequests, 1, 'rerendering the error does not restart the request');
   usageDown = false;
   await main.getByRole('button', { name: 'Refresh' }).click();

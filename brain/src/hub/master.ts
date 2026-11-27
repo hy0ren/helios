@@ -7,7 +7,8 @@ import type { Secrets } from '../secrets.ts';
 
 export interface McpServer { command?: string; args?: string[]; env?: Record<string, string>; url?: string }
 export interface ToolState { mcp: Record<string, McpServer>; skills: string[]; instructions: string | null; untranslatable: string[]; skillBodies?: ReadonlyMap<string, string | null>;
-  /** Items a plugin installed (item key, as in `only`, to the plugin name): read-only, imported only when picked. */ plugins?: Record<string, string> }
+  /** Items a plugin installed (item key, as in `only`, to the plugin name): read-only, imported only when picked. */ plugins?: Record<string, string>;
+  /** Skills an installer (`npx skills`, ~/.agents/.skill-lock.json) brought in from one source repo (item key to repo name). */ packs?: Record<string, string> }
 /** `only` names what to write: MCP server names, `skill:<name>`, `instructions`. Everything else in the tool's files is left as is. */
 export interface ToolAdapter {
   id: string; has: { skills: boolean; instructions: boolean }; paths: { mcp: string; skills?: string; instructions?: string };

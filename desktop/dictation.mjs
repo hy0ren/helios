@@ -7,9 +7,11 @@ export async function transcribe(audio, fetcher = fetch) {
     v.getUint32(16,true) !== 16 || v.getUint16(20,true) !== 1 || v.getUint16(22,true) !== 1 ||
     v.getUint32(24,true) !== 16000 || v.getUint16(34,true) !== 16 || v.getUint32(40,true) !== audio.length - 44) throw Error('Invalid dictation audio');
   const form = new FormData(); form.set('file', new Blob([audio], { type: 'audio/wav' }), 'dictation.wav'); form.set('response_format', 'json');
-  let response;
-  try { response = await fetcher('http://127.0.0.1:4120/inference', { method: 'POST', body: form, signal: AbortSignal.timeout(60000), redirect: 'error' }); }
-  catch { throw Error('Start local whisper-server on 127.0.0.1:4120 to use dictation.'); }
+  let response; // whisper-server first, then the Voicebox app (github.com/jamiepine/voicebox), both loopback only
+  for (const url of ['http://127.0.0.1:4120/inference', 'http://127.0.0.1:17493/transcribe']) {
+    try { response = await fetcher(url, { method: 'POST', body: form, signal: AbortSignal.timeout(60000), redirect: 'error' }); break; } catch {}
+  }
+  if (!response) throw Error('Open Voicebox or start local whisper-server on 127.0.0.1:4120 to use dictation.');
   if (!response.ok) throw Error('Local transcription failed. Check whisper-server.');
   const text = await response.text();
   if (text.length > 250_000) throw Error('Invalid dictation transcript');

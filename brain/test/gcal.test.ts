@@ -15,11 +15,13 @@ import { Authenticator, Client } from './helpers/authenticator.ts';
 function fakeGoogle() {
   const events = new Map<string, any>(); let version = 0, tokenVersion = new Map<string, number>(), expired = false;
   const calls: { method: string; path: string; ifMatch?: string; body?: any }[] = [];
+  const list = { status: 200, items: [{ id: 'me@example.com', summary: 'Daniel', primary: true }, { id: 'run@group.calendar.google.com', summary: 'Running' }] as any[] };
   const put = (e: any) => { version++; const ev = { ...e, etag: `"${version}"`, updated: new Date(Date.now() + version).toISOString(), v: version }; events.set(e.id, ev); return ev; };
   const fetcher: typeof fetch = async (input, init) => {
     const u = new URL(String(input)), method = init?.method ?? 'GET', h = (init?.headers ?? {}) as Record<string, string>;
     const body = init?.body ? JSON.parse(String(init.body)) : undefined; calls.push({ method, path: u.pathname + u.search, ifMatch: h['if-match'], body });
     assert.equal(u.origin, 'https://www.googleapis.com'); assert.equal(init?.redirect, 'error');
+    if (u.pathname === '/calendar/v3/users/me/calendarList') return Response.json(list.status === 200 ? { items: list.items } : {}, { status: list.status });
     const id = u.pathname.split('/events/')[1];
     if (method === 'GET' && !id) {
       const token = u.searchParams.get('syncToken');
@@ -40,7 +42,7 @@ function fakeGoogle() {
     if (method === 'DELETE') { put({ ...current, status: 'cancelled' }); return new Response(null, { status: 204 }); }
     throw new Error('unexpected');
   };
-  return { events, calls, put, fetcher, expire: () => { expired = true; } };
+  return { events, calls, put, fetcher, list, expire: () => { expired = true; } };
 }
 const timed = (title: string, date = '2026-11-03') => ({ summary: title, start: { dateTime: `${date}T09:00:00` }, end: { dateTime: `${date}T10:00:00` }, status: 'confirmed' });
 
@@ -138,4 +140,48 @@ test('a proposal whose note write failed after the insert is approved again with
   await f.gcal.approve('p2', approval);
   assert.equal([...f.g.events.values()].filter(e => e.summary === 'Interview').length, 1);
   assert.equal((await f.vault.read('Calendar/Proposals/p2.md')).fm.status, 'approved');
+});
+
+test('Daniel picks calendars from his Google list; a dropped one loses its notes, a re-kinded one pulls again', async t => {
+  const f = await fixture(t);
+  f.g.put({ id: 'a', ...timed('Dinner') }); await f.gcal.sync();
+  // The 'primary' alias in an older config matches Google's primary calendar.
+  assert.deepEqual(await f.gcal.calendars(), [
+    { googleId: 'me@example.com', name: 'Daniel', primary: true, cal: 'personal' },
+    { googleId: 'run@group.calendar.google.com', name: 'Running', primary: false, cal: null }]);
+  await assert.rejects(f.gcal.choose([{ googleId: 'someone-else@example.com', cal: 'personal' }]), (e: any) => e.status === 400);
+  await assert.rejects(f.gcal.choose([{ googleId: 'me@example.com', cal: 'work' }]), (e: any) => e.status === 400);
+  await f.gcal.choose([{ googleId: 'run@group.calendar.google.com', name: 'Ignored', cal: 'training' }]);
+  assert.deepEqual(titles(f.index), [], 'the dropped calendar takes its event notes with it');
+  const cfg = (await f.vault.read('System/Calendars.md')).fm;
+  assert.deepEqual(cfg.calendars, [{ googleId: 'run@group.calendar.google.com', name: 'Running', cal: 'training' }]);
+  assert.deepEqual(cfg.syncState, {});
+  await f.gcal.sync();
+  assert.deepEqual((f.index.list('events') as any[]).map(e => [e.title, e.cal]), [['Dinner', 'training']]);
+  // Same calendar, new kind: its cursor is dropped so a full pull rewrites the notes.
+  await f.gcal.choose([{ googleId: 'run@group.calendar.google.com', cal: 'social' }]); await f.gcal.sync();
+  assert.deepEqual((f.index.list('events') as any[]).map(e => [e.title, e.cal]), [['Dinner', 'social']]);
+  f.g.list.status = 403;
+  await assert.rejects(f.gcal.calendars(), (e: any) => e.status === 409 && /sign in/i.test(e.message));
+});
+
+test('choosing calendars with no config yet writes a fresh one', async t => {
+  const f = await fixture(t);
+  await f.vault.remove('System/Calendars.md');
+  assert.deepEqual((await f.gcal.calendars()).map(c => c.cal), [null, null]);
+  await f.gcal.choose([{ googleId: 'me@example.com', cal: 'personal' }]);
+  const note = await f.vault.read('System/Calendars.md');
+  assert.equal(note.fm.type, 'calendars'); assert.equal(note.fm.sensitivity, 'local');
+  assert.deepEqual(note.fm.calendars, [{ googleId: 'me@example.com', name: 'Daniel', cal: 'personal' }]);
+});
+
+test('the calendar picker routes list Google calendars and save choices', async t => {
+  const f = await fixture(t);
+  const appDir = join(f.dir, 'dist'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), 'Helios');
+  const srv = await startServer({ config: { vault: f.dir, root: f.vault.root, port: 0, dataDir: f.dir, owner: '', hosts: [], socket: join(f.dir, 'b.sock') }, vault: f.vault, index: f.index, log: f.log, policy: f.policy, appDir, gcal: f.gcal }); t.after(() => srv.close());
+  const client = new Client(srv.url, `localhost:${new URL(srv.url).port}`), a = new Authenticator(); await client.register(a);
+  const list = await client.get('/api/calendars'); assert.equal(list.status, 200); assert.equal(list.body.calendars.length, 2);
+  assert.equal((await client.post('/api/calendars', { calendars: [{ googleId: 'nope', cal: 'personal' }] })).status, 400);
+  const saved = await client.post('/api/calendars', { calendars: [{ googleId: 'run@group.calendar.google.com', cal: 'training' }] });
+  assert.equal(saved.status, 200); assert.deepEqual(saved.body.calendars.map((c: any) => c.cal), [null, 'training']);
 });

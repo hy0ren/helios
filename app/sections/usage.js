@@ -27,7 +27,7 @@
       const d = H.usage.get(), status = H.usage.status(), loading = status === 'loading';
       return h.pageHead('Usage', d ? `Your coding subscriptions, read ${ago(d.at)}.` : 'Your coding subscriptions.', h.button(loading ? 'Refreshing…' : 'Refresh', { size: 'sm', attrs: `data-us="refresh"${loading ? ' disabled' : ''}` })) +
         '<div class="u-col">' +
-        (d ? d.tools.map(card).join('') : h.group('', status === 'error' ? h.empty('Usage couldn’t be loaded.') : h.skeletonRows(4))) +
+        (d ? d.tools.map(card).join('') : h.group('', status === 'error' ? h.empty('Helios couldn’t read your usage just now. Try Refresh in a moment.') : h.skeletonRows(4))) +
         `<p class="us-foot">Helios reads these from each tool’s own app on this Mac. Nothing here spends any of your limits.</p></div>`;
     },
     mount(el) {

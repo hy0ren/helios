@@ -6,6 +6,22 @@ import { test } from 'node:test';
 import { terminalHistory } from './terminal/history.mjs';
 import { projectActions, readT3Actions } from './terminal/actions.mjs';
 import { createScreen } from './terminal/screen.mjs';
+import { projectProcessOwners, projectServerRows } from './terminal/servers.mjs';
+
+test('project servers are TCP listeners owned by the requested terminal tree', () => {
+  const owners = projectProcessOwners('31 1\n33 31\n38 33\n77 1\n79 77\n',new Map([[31,'Shell 1']]));
+  assert.deepEqual([...owners.keys()],[31,33,38]);
+  const sockets = [
+    'p31','f4','tIPv4','n127.0.0.1:4100',
+    'p33','f5','tIPv6','n*:3000','f6','tIPv4','n127.0.0.1:8500',
+    'p38','f7','tIPv4','n*:5173','f8','tIPv4','n192.0.2.2:7000',
+    'p79','f3','tIPv4','n127.0.0.1:9500',
+  ].join('\n');
+  assert.deepEqual(projectServerRows(sockets,owners,'8500'),[
+    {port:3000,address:'http://[::1]:3000/',shell:'Shell 1'},
+    {port:5173,address:'http://127.0.0.1:5173/',shell:'Shell 1'},
+  ]);
+});
 
 const row = (screen, n) => screen.snapshot().lines[n].map(([text]) => text).join('').trimEnd();
 

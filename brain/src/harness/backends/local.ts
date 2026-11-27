@@ -12,7 +12,7 @@ export type LocalMessage =
 
 // One streamed completion: text deltas as they arrive, tool calls assembled from fragments.
 export async function* completion(url: string, messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal, auth?: FreeAuth, extra?: Extra):
-  AsyncGenerator<{ text: string }, Call[]> {
+  AsyncGenerator<{ text: string } | { thinking: string }, Call[]> {
   const response = await fetch(auth ? `${url.replace(/\/$/, '')}/chat/completions` : new URL('/v1/chat/completions', url), { method: 'POST', signal, headers: { 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth.key}` }) }, ...(auth && { redirect: 'error' as const }),
     body: JSON.stringify({ ...(auth && { model: auth.model }), messages, stream: true, max_tokens: 4096, ...extra, tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) }) });
   if (!response.ok || !response.body) throw Object.assign(new Error('Local model unavailable'), { status: response.status, retryAfter: response.headers.get('retry-after') });
@@ -30,6 +30,8 @@ export async function* completion(url: string, messages: LocalMessage[], tools: 
       let event; try { event = JSON.parse(data); } catch { throw new Error('Invalid local model event'); }
       if (event.error) throw new Error('Local model request failed');
       const delta = event.choices?.[0]?.delta ?? {};
+      const thought = delta.reasoning_content ?? delta.reasoning;   // llama.cpp, vLLM, Groq and OpenRouter name it either way
+      if (typeof thought === 'string' && thought) yield { thinking: thought };
       if (typeof delta.content === 'string' && delta.content) yield { text: delta.content };
       for (const part of Array.isArray(delta.tool_calls) ? delta.tool_calls : []) {
         const i = Number.isInteger(part?.index) ? part.index : calls.length;
@@ -57,12 +59,15 @@ export function localHistory(ctx: HarnessContext, system: string, text: string):
 }
 
 // Helios's own loop: the model proposes, the dispatcher (ctx.runTool) decides and runs.
-export type Complete = (messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal) => AsyncGenerator<{ text: string }, Call[]>;
+export type Complete = (messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal) => AsyncGenerator<{ text: string } | { thinking: string }, Call[]>;
 export async function* localTurn(complete: Complete, tools: Tool[], messages: LocalMessage[], ctx: HarnessContext, steps = { used: 0 }, guard?: () => void): AsyncIterable<HarnessEvent> {
   while (true) {
     guard?.();
     const stream = complete(messages, tools, ctx.signal); let text = '', next;
-    while (!(next = await stream.next()).done) { text += next.value.text; yield { t: 'text', v: next.value.text }; }
+    while (!(next = await stream.next()).done) {
+      if ('thinking' in next.value) yield { t: 'thinking', v: next.value.thinking };
+      else { text += next.value.text; yield { t: 'text', v: next.value.text }; }
+    }
     const calls = next.value;
     if (!calls.length) return;
     messages.push({ role: 'assistant', content: text, tool_calls: calls.map((c, i) => ({ id: c.id || `local-${i}`, type: 'function', function: { name: c.name, arguments: c.arguments } })) });

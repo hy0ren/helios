@@ -46,7 +46,7 @@
       const seg = `<div class="seg nf-seg" role="group" aria-label="Show">` + FILTERS.map(([k, l]) =>
         `<button type="button" data-nf-filter="${k}" aria-pressed="${S.filter === k}">${l}</button>`).join('') + `</div>`;
       const body = !shown.length
-        ? h.group('', h.empty(S.filter === 'need' ? 'Nothing needs you right now. Approvals and sign-ins show up here first.' : 'Nothing here yet. Agent finishes, approvals and connector alerts show up here.',
+        ? h.group('', h.empty(S.filter === 'need' ? 'Nothing needs you right now. Approvals and sign-ins show up here first.' : 'Nothing here yet. When an agent finishes or needs an approval, it shows up here.',
           S.filter === 'all' ? '' : h.button('Show all', { attrs: 'data-nf-filter="all"' })))
         : (need.length ? h.group('Needs you', rows(need, true), { sub: `${need.length} waiting`,
             actions: h.button('Open Jobs', { variant: 'ghost', size: 'sm', attrs: 'data-nf-go="jobs"' }) }) : '') +
@@ -54,7 +54,7 @@
           (earlier.length ? h.group('Earlier', rows(earlier), { sub: 'This week' }) : '');
 
       return h.pageHead('Notifications',
-        c ? `${waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you, ` : ''}${c} unread since this morning’s briefing.` : 'You’re caught up. New finishes and approvals land here.',
+        c ? `${waiting ? `${waiting} ${waiting === 1 ? 'thing needs' : 'things need'} you. ` : ''}${c} ${c === 1 ? 'is' : 'are'} unread since this morning’s briefing.` : 'You’re caught up. New finishes and approvals land here.',
         (N.canPush && N.canPush() ? h.button('Turn on phone alerts', { attrs: 'data-nf-act="push"' }) : '') +
         h.button('Mark all read', { icon: 'check', attrs: `data-nf-act="all"${c ? '' : ' disabled'}` })) +
         `<div class="u-col">${seg}<div class="nf-list">${body}</div></div>`;

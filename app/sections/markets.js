@@ -13,7 +13,7 @@
     if (!points || points.length < 2) return '<svg class="spark" width="' + w + '" height="' + hi + '" aria-hidden="true"></svg>';
     const lo = Math.min(...points), top = Math.max(...points), y = v => (hi - 2 - (v - lo) / (top - lo || 1) * (hi - 4)).toFixed(1), x = i => (i * w / (points.length - 1)).toFixed(1), end = points.at(-1);
     return `<svg class="spark" width="${w}" height="${hi}" viewBox="0 0 ${w} ${hi}" aria-hidden="true"><line x1="0" x2="${w}" y1="${y(points[0])}" y2="${y(points[0])}" style="stroke:var(--tick);stroke-width:1;stroke-dasharray:2 2"/>` +
-      `<polyline points="${points.map((v, i) => x(i) + ',' + y(v)).join(' ')}" style="fill:none;stroke:var(--ink-2);stroke-width:1.2;stroke-linejoin:round"/><circle cx="${w}" cy="${y(end)}" r="2" style="fill:${up ? 'var(--go)' : 'var(--stop)'}"/></svg>`;
+      `<polyline points="${points.map((v, i) => x(i) + ',' + y(v)).join(' ')}" style="fill:none;stroke:var(--ink-2);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round"/><circle cx="${w}" cy="${y(end)}" r="2" style="fill:${up ? 'var(--go)' : 'var(--stop)'}"/></svg>`;
   }
   mk.spark = spark;
   const rise = r => (r.pct === null ? r.change : r.pct) >= 0;
@@ -60,7 +60,7 @@
   const picks = () => groupOf(live.id)[2].map(id => `<button type="button" data-live-id="${esc(id)}" aria-pressed="${id === live.id}">${esc(nameOf(id))}</button>`).join('');
   function liveShell() {
     if (live.id === null) live.id = (GROUPS.find(g => g[0] === kept()) || GROUPS[0])[2][0];
-    return h.panel('Live', '', `<div class="mkt-controls">${groupSeg()}${mk.rangeSeg(live.range)}</div><div class="seg mkt-picks" role="group" aria-label="Market" data-live-chips>${picks()}</div><div data-live-body>${h.skeletonRows(5)}</div>`,
+    return h.panel('Live', '', `<div class="mkt-controls">${groupSeg()}<div class="seg mkt-picks" role="group" aria-label="Market" data-live-chips>${picks()}</div>${mk.rangeSeg(live.range)}</div><div data-live-body>${h.skeletonRows(5)}</div>`,
       { cls: 'mkt-full', status: 'run', head: `<a class="btn sm" ${openAttrs(live.id)}>Open</a>` });
   }
   function sampleLive(id, range) {
@@ -75,7 +75,7 @@
   const weekday = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
   function closesAsOf(rows) {
     const dates = rows.filter(r => r.group !== 'supply' && r.date).map(r => r.date).sort();
-    return dates.length ? `Closes as of ${weekday(dates.at(-1))}.` : 'Stocks, metals, crypto, energy, currencies and rates in one place.';
+    return dates.length ? `Last closes are from ${weekday(dates.at(-1))}.` : 'Stocks, metals, crypto, energy, currencies and rates in one place.';
   }
   /* One plain sentence on the biggest moves in the rows already loaded. No model call. */
   function morningRead(rows) {
@@ -111,7 +111,7 @@
       return blank + `<div class="mkt-grid">${h.panel('Market data unavailable', '', h.empty('Helios couldn’t reach FRED or EIA. Check your connection, then try again.', h.button('Check again', { attrs: 'data-mkt="refresh"' })), { status: 'warn', cls: 'mkt-full' })}${mk.research('pulse')}${mk.mood()}${mk.research('cons')}</div>`;
     }
     const read = morningRead(v.rows);
-    return h.pageHead('Markets', esc(closesAsOf(v.rows)), action) + (read ? `<p class="mkt-morning">${esc(read)}</p>` : '') + `<div class="mkt-grid">` + (v.need.length && !v.loading ? setup(v.need) : '') +
+    return h.pageHead('Markets', esc(closesAsOf(v.rows)) + (read ? ` <span class="mkt-morning">${esc(read)}</span>` : ''), action) + `<div class="mkt-grid">` + (v.need.length && !v.loading ? setup(v.need) : '') +
       liveShell(v) + mk.research('pulse') + mk.mood() + mk.research('cons') + `<div class="mkt-full mkt-tables">` + group('US stocks', of('us'), '') + group('Rates', of('rates'), 'mkt-calm', null, true, curve(of('rates')), true) +
       group('Metals', of('metals'), '', 'Indexes that track each metal. For price per ounce, and platinum and palladium, use Live above.') +
       group('Crypto', of('crypto'), '', null, false) +

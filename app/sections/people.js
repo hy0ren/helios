@@ -384,7 +384,7 @@
     const single = groups.length <= 1;
     const opts = [['All', inCircle.length], ...groups.map(g => [g, inCircle.filter(p => p.groups.includes(g)).length]), ...(drifting ? [['Drifting', drifting]] : [])];
     const filter = single ? '' : `<select class="input pp-filter" data-pp-filter aria-label="Show people in">${opts.map(([v, n]) => `<option value="${esc(v)}"${f === v ? ' selected' : ''}>${esc(v)} (${n})</option>`).join('')}</select>` +
-      h.button(H.live ? 'Manage groups' : 'New group', { variant: 'ghost', size: 'sm', attrs: 'data-pp="group"' });
+      h.button(H.live ? 'Manage groups' : 'New group', { variant: 'ghost', attrs: 'data-pp="group"' });
     const empty = f === 'Drifting' ? h.empty('Nobody is drifting. Everyone here is inside the rhythm you set.', `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`)
       : h.empty(H.live ? `No one is in ${esc(f)}. Manage this group’s members in Contacts, then let Helios sync.` : `No one is in ${esc(f)} yet. Open a person and add the group to their profile, or log a hangout with someone new.`, `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`);
     /* one column: the roster is a short list above the dossier, so no column is left short beside a long one */

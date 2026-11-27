@@ -8,7 +8,7 @@
   const h = H.h, esc = h.esc, ic = H.icon;
   const S = H.state.connectors || (H.state.connectors = {});
 
-  /* ---------- logos: one 28px tile, one ink colour. A simple brand mark where one exists, else a monogram ---------- */
+  /* ---------- logos: the shared plate (shell/16-plates.js). A real brand mark where one exists, else these line marks or the monogram ---------- */
   const svg = (inner, fill) => `<svg viewBox="0 0 24 24" class="cn-mark" ${fill ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"'}>${inner}</svg>`;
   const MARKS = {
     gmail: svg('<path d="M4 18V7.5l8 6 8-6V18"/><path d="M4 7.5 12 13.5 20 7.5"/>'),
@@ -20,7 +20,7 @@
     spotify: svg('<circle cx="12" cy="12" r="8.5"/><path d="M7.6 9.6c3-1 6.4-.8 8.9.6M8.2 12.5c2.4-.7 5-.5 7 .5M8.8 15.2c1.8-.4 3.7-.3 5.2.4"/>'),
     health: ic('heart'), imessage: ic('message'), contacts: ic('user'), weather: ic('sun'), reminders: ic('check')
   };
-  const logo = (k, mono) => `<span class="cn-logo" aria-hidden="true">${MARKS[k] || `<b>${esc(mono || k.slice(0, 2))}</b>`}</span>`;
+  const logo = (c) => H.plate(c.name, { id: c.id, real: true, glyph: MARKS[c.logo] || (c.logo && c.logo.length <= 3 ? `<b>${esc(c.logo)}</b>` : '') });
 
   /* ---------- data ---------- */
   const TIERS = [
@@ -73,16 +73,16 @@
   /* one account row. Only a problem shows in the row (stop text plus a Reconnect button); otherwise the trail is the last sync */
   const row = (c, desc, mode) => h.lrow(esc(c.name), desc || (c.need ? `<span class="cn-stop">${esc(c.need)}.</span> ` : '') + esc(baseDesc(c, mode)),
     c.need ? reconnect(c) : `<span class="num">${esc(c.last)}</span>`,
-    { lead: logo(c.logo), cls: c.need ? 'need' : '', attrs: `tabindex="0"${rowAttrs(c)}` });
+    { lead: logo(c), cls: c.need ? 'need' : '', attrs: `tabindex="0"${rowAttrs(c)}` });
   /* the money promise, once, after the last money row of a list */
   const quiet = h.lrow('Plaid is read-only', NO_PAY, '', { cls: 'cn-quiet' });
   const rows = (list, mode) => list.map((c, i) => row(c, '', mode) + (c.money && !(list[i + 1] || {}).money ? quiet : '')).join('');
   const pending = () => h.lrow(esc(PENDING.name), `${esc(PENDING.what)}, read-only`, h.button('Link when you launch', { attrs: 'data-cn="later"' }),
-    { lead: logo(PENDING.logo), cls: 'pending', attrs: `tabindex="0"${h.ai(`${PENDING.name}\nNot linked yet. ${PENDING.what}. Link it when VYCE / Solace launches.`, 'connector', 'Remind me at launch')}` });
+    { lead: logo(PENDING), cls: 'pending', attrs: `tabindex="0"${h.ai(`${PENDING.name}\nNot linked yet. ${PENDING.what}. Link it when VYCE / Solace launches.`, 'connector', 'Remind me at launch')}` });
 
-  const recRow = (r) => h.lrow(esc(r.name), `${esc(r.why)}${r.money ? ' Helios can never send or request money.' : ''} Setup: ${esc(r.effort)}.`,
-    h.button('Set up', { attrs: `data-cn="link" data-id="${r.id}"` }),
-    { lead: logo(r.logo), attrs: `tabindex="0"${h.ai(`${r.name}\nRecommended. ${r.why} Feeds ${r.pillars.map(p => PILLARS[p]).join(' and ')}. ${TIER[r.tier]}. Setup: ${r.effort}.`, 'connector', 'Set up|Why this one?')}` });
+  const recRow = (r) => h.lrow(esc(r.name), `${esc(r.why)}${r.money ? ' Helios can never send or request money.' : ''}`,
+    `<span class="cn-effort">${esc(r.effort)}</span>` + h.button('Set up', { attrs: `data-cn="link" data-id="${r.id}"` }),
+    { lead: logo(r), attrs: `tabindex="0"${h.ai(`${r.name}\nRecommended. ${r.why} Feeds ${r.pillars.map(p => PILLARS[p]).join(' and ')}. ${TIER[r.tier]}. Setup: ${r.effort}.`, 'connector', 'Set up|Why this one?')}` });
 
   /* buttons on every connectors page */
   function mount(el) {
@@ -121,18 +121,52 @@
     matchMedia('(prefers-reduced-motion: reduce)').matches ? done() : setTimeout(done, 1200);
   }
 
+  /* ---------- Google calendars: which ones Helios syncs, and what kind each one is ---------- */
+  const KINDS = [['', 'Don\u2019t sync'], ['personal', 'Personal'], ['training', 'Training'], ['school', 'School'], ['social', 'Social']];
+  const MOCK_CALS = [{ googleId: 'daniel@example.com', name: 'Daniel', primary: true, cal: 'personal' }, { googleId: 'runs@group', name: 'Marathon block', primary: false, cal: 'training' }, { googleId: 'holidays@group', name: 'Holidays in United States', primary: false, cal: null }];
+  function loadCals() {
+    if (S.cals || S.calsLoading) return;
+    if (!H.live) { S.cals = MOCK_CALS.map(c => ({ ...c })); return; }
+    S.calsLoading = true;
+    H.call('GET', '/api/calendars').then(r => { S.cals = r.calendars; S.calsErr = ''; }, err => { S.calsErr = err.message; })
+      .finally(() => { S.calsLoading = false; if (H.current.section === 'connectors') H.rerender(); });
+  }
+  function chooseCal(id, kind) {
+    const before = S.cals, next = S.cals.map(c => c.googleId === id ? { ...c, cal: kind || null } : c);
+    S.cals = next;
+    if (!H.live) { H.rerender(); return H.toast('Saved. The next sync pulls these calendars.'); }
+    H.call('POST', '/api/calendars', { calendars: next.filter(c => c.cal).map(c => ({ googleId: c.googleId, cal: c.cal })) })
+      .then(r => { S.cals = r.calendars; H.toast('Saved. Syncing your calendars now.'); },
+        err => { S.cals = before; H.toast(`Couldn't save calendars: ${err.message}`); })
+      .finally(() => { if (H.current.section === 'connectors') H.rerender(); });
+  }
+  const calRow = (c) => h.lrow(esc(c.name), c.primary ? 'Your main calendar' : esc(c.cal ? 'Synced both ways' : 'Not synced'),
+    `<select class="input cn-cal" data-gid="${esc(c.googleId)}" aria-label="${esc(c.name)}: what kind of calendar">${KINDS.map(([v, l]) => `<option value="${v}"${(c.cal || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`);
+  function calendarsGroup() {
+    if (!LINKED.some(c => c.id === 'gcal')) return '';
+    loadCals();
+    const sub = 'Pick which Google calendars Helios syncs and what kind each one is.';
+    if (S.calsErr) return h.group('Google calendars', h.lrow('Couldn\u2019t load your calendars', `<span class="cn-stop">${esc(S.calsErr)}.</span>`,
+      h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: 'data-cn="reconnect" data-id="gcal"' })), { sub });
+    if (!S.cals) return h.group('Google calendars', h.lrow('Loading your calendars\u2026', '', ''), { sub });
+    return h.group('Google calendars', S.cals.length ? S.cals.map(calRow).join('') : h.empty('Google shows no calendars on this account.'), { sub });
+  }
+
   /* ---------- Linked accounts ---------- */
   const linked = {
     render() {
       const groups = TIERS.map(([k, label, desc]) => {
         const list = LINKED.filter(c => c.tier === k);
         return h.group(label, rows(list, 'feeds'), { sub: desc });
-      }).join('') + h.group('Not linked yet', pending());
-      return h.pageHead('Linked accounts', `${LINKED.length} linked, ${needs().length} needs attention. Every account is read-only unless you approve more.`,
+      }).join('') + calendarsGroup() + h.group('Not linked yet', pending());
+      return h.pageHead('Linked accounts', `${LINKED.length} accounts are linked${needs().length ? `, and ${needs().length} needs attention` : ''}. Each one is read-only unless you approve more.`,
         h.button('Add account', { icon: 'plus', attrs: 'data-cn="add"' })) +
         `<div class="u-col">${groups}</div>`;
     },
-    mount
+    mount(el) {
+      mount(el);
+      el.addEventListener('change', (e) => { const s = e.target.closest('select.cn-cal'); if (s) chooseCal(s.dataset.gid, s.value); });
+    }
   };
 
   /* ---------- Connection health ---------- */

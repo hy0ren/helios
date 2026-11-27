@@ -93,10 +93,10 @@ export function createBackendFactory(o: BackendOptions) {
         let target: Target = r.target;
         yield { t: 'backend', target, reason: r.reason };
         if (target === 'claude' || target === 'codex') {
-          // Daniel's saved model for this provider and the session's effort, read at the start of each turn.
-          const chosen = await o.models.choices?.() ?? DEFAULT_CHOICES, model = target === 'claude' ? chosen.claude : chosen.codex || undefined, cloud = providers[target];
+          const override = config.backend.toLowerCase() === target ? config.model : undefined;
+          const model = override ?? (await o.models.choices?.() ?? DEFAULT_CHOICES)[target], cloud = providers[target];
           // Same clamp-and-drop as chat: an effort the model lacks drops to its nearest level, fast and ultra only where it has them (never ultra on Claude).
-          const caps = (target === 'claude' ? await o.capabilities?.claude(chosen.claude) : await o.capabilities?.codex(chosen.codex)) ?? (target === 'claude' ? CLAUDE_FALLBACK : CODEX_FALLBACK), effort = clamp(caps.levels, config.effort ?? 'medium');
+          const caps = (target === 'claude' ? await o.capabilities?.claude(model) : await o.capabilities?.codex(model)) ?? (target === 'claude' ? CLAUDE_FALLBACK : CODEX_FALLBACK), effort = clamp(caps.levels, config.effort ?? 'medium');
           const extra = { ...(effort ? { effort } : {}), ...(caps.fast && fast ? { fast: true } : {}), ...(target === 'codex' && caps.ultra && ultra ? { ultra: true } : {}) };
           const provider: Provider = opts => cloud({ ...opts, ...(model ? { model } : {}), ...extra });
           try { yield* cloudTurn(provider, o.tools, system, scoped, text, steps, done); return; }
@@ -126,7 +126,7 @@ export function createBackendFactory(o: BackendOptions) {
           let shown = '';
           try {
             let via = '';
-            yield* localTurn((m, t, s) => free.stream(e => completion(e.base, m, t, s, { model: e.model, key: e.key, via: v => { via = v; } }, { reasoning_effort: clamp(FREE_CAPS.levels, config.effort ?? 'medium') as 'low' | 'medium' | 'high' | undefined }), n => { const label = via ? `${n} · ${via}` : n; if (label !== shown) { shown = label; return scoped.emit({ t: 'backend', target: 'free', reason: `Free · ${label}` }); } }), freeTools, msgs, freeCtx, steps, guard); return;
+            yield* localTurn((m, t, s) => free.stream(e => completion(e.base, m, t, AbortSignal.any([s, e.signal]), { model: e.model, key: e.key, via: v => { via = v; } }, { reasoning_effort: clamp(FREE_CAPS.levels, config.effort ?? 'medium') as 'low' | 'medium' | 'high' | undefined }), n => { const label = via ? `${n} · ${via}` : n; if (label !== shown) { shown = label; return scoped.emit({ t: 'backend', target: 'free', reason: `Free · ${label}` }); } }), freeTools, msgs, freeCtx, steps, guard); return;
           } catch (e) {
             if (!(e instanceof SensitivityRaised)) throw e;
             yield { t: 'backend', target: 'local-general', ...LOCAL };

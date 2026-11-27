@@ -18,6 +18,7 @@ export async function* runCodex(opts: RunOptions & { model?: string; effort?: Le
         return [];
       }
       if (!['agent_message', 'reasoning', 'todo_list'].includes(item.type)) throw new Error('Codex tool use is unsupported');
+      if (event.type === 'item.completed' && item.type === 'reasoning' && typeof item.text === 'string' && item.text) return [{ kind: 'thinking', text: item.text + '\n\n' }];
       if (event.type === 'item.completed' && item.type === 'agent_message' && typeof item.text === 'string') {
         // Each agent_message is a whole message; keep them apart so a later one starts on its own line.
         const text = (textStarted ? '\n\n' : '') + item.text;

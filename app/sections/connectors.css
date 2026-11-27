@@ -1,15 +1,17 @@
 /* Connectors. Every selector is scoped under .sec-connectors. Rows are the shared .lrow (shell.html). */
 
-/* logo tile: one size, one ink colour, small corners (it sits with controls, not with avatars) */
-.sec-connectors .cn-logo{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;border:1px solid var(--line-2);border-radius:var(--r-ctl);background:var(--raised);color:var(--ink-2)}
-.sec-connectors .cn-logo .cn-mark,.sec-connectors .cn-logo .ic{width:16px;height:16px}
-.sec-connectors .cn-logo b{font:600 var(--t-sm)/1 var(--ui);letter-spacing:-.01em;color:var(--ink-2)}
 
 /* a problem, in the row's description */
 .sec-connectors .cn-stop{color:var(--stop)}
 
-/* not linked yet: a dashed tile, the way an empty slot looks */
-.sec-connectors .lrow.pending .cn-logo{background:none;border-style:dashed}
+/* every row's icon is one 36px tile, letter monograms and brand marks alike, centred in the same column */
+.sec-connectors .lrow-lead{width:36px;height:36px;display:flex;align-items:center;justify-content:center}
+.sec-connectors .lrow-lead .plate{width:36px;height:36px;margin:0}
+.sec-connectors .lrow-lead .plate.mark b{font-size:var(--t-md)}
+/* not linked yet: the plate is quieter until it's linked */
+.sec-connectors .lrow.pending .plate{filter:saturate(.35);opacity:.75}
+/* a recommendation's setup time, quiet beside its button */
+.sec-connectors .cn-effort{margin-right:12px;max-width:18ch;text-align:right;font-size:var(--t-sm);color:var(--ink-3)}
 
 /* the money promise: once, quiet, after the Plaid rows */
 .sec-connectors .lrow.cn-quiet .lrow-title{color:var(--ink-2)}
@@ -21,3 +23,14 @@
 .sec-connectors .cn-others .chev{transition:transform var(--motion-fast) var(--ease-out)}
 .sec-connectors .cn-others[open] .chev{transform:rotate(90deg)}
 .sec-connectors .cn-others[open] .cn-others-body>.lrow{border-top:1px solid var(--line)}
+
+/* Connection rows: the whole row is the target, with the shared hover, press and focus ring. */
+.sec-connectors .lgroup-body .lrow{width:100%;transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+.sec-connectors a.lrow,.sec-connectors button.lrow{cursor:pointer}
+.sec-connectors a.lrow:hover,.sec-connectors button.lrow:hover{background:var(--hover)}
+.sec-connectors a.lrow:active,.sec-connectors button.lrow:active{background:var(--raised);transform:translateY(1px)}
+.sec-connectors a.lrow:focus-visible,.sec-connectors button.lrow:focus-visible,.sec-connectors .cn-others summary:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
+@media (prefers-reduced-motion:reduce){.sec-connectors .lgroup-body .lrow{transition:none}}
+
+/* the calendar picker: one kind per Google calendar */
+.sec-connectors select.cn-cal{width:auto;min-width:14ch}

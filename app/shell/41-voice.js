@@ -3,7 +3,7 @@
   const H = Helios;
   let generation = 0, stream, recorder, context, input, meter, playbackMeter, timer, abort, sources = [], tail = 0, ended = false;
   let lastSpeech = 0, speechSince = 0, started = 0, chunks = [], message = '', holding = false;
-  let turn, pointer, reading, micLevel = 0, heardNothing = false;
+  let turn, pointer, reading, micLevel = 0, heardNothing = false, thought = '';   /* thought: the reasoning so far this turn; the overlay shows its last line */
   const approvalPhrase = /^(helios,?\s*)?(approve|yes,? do it|send it)\b/i;
   const selector = '.ov-mic, #hp-mic, [data-cx="mic"]';
   const bound = new WeakMap();
@@ -20,6 +20,8 @@
       b.setAttribute('aria-label', V.state === 'listening' ? 'Stop talking' : 'Talk to Helios');
     });
     document.querySelectorAll('.ov-cap').forEach(n => { n.textContent = caption || labels[value]; });
+    const gist = V.state === 'thinking' ? thought.split('\n').map(l => l.replace(/[*_#`]+/g, '').trim()).filter(Boolean).pop() || '' : '';
+    document.querySelectorAll('.ov-think').forEach(n => { n.textContent = gist; n.hidden = !gist; });
     document.querySelectorAll('.ov-hint').forEach(n => {
       n.textContent = value === 'blocked' ? caption : V.state === 'listening' ? 'Release or click again to send' : 'Click or hold Ctrl to talk to Helios';
     });
@@ -133,13 +135,14 @@
   }
   async function receive(event, data, token, onEvent) {
     if (event === 'heard') {
-      heardNothing = !data.text;
+      heardNothing = !data.text; thought = '';
       state('thinking', data.text);
       if (approvalPhrase.test(data.text)) H.reviewSpokenApproval?.();
     }
     onEvent?.(event, data);
     if (token !== generation) return;
-    if (event === 'text') state(V.state, data.t);
+    if (event === 'thinking') { thought = (thought + data.t).slice(-4000); paint(); }
+    if (event === 'text') { thought = ''; state(V.state, data.t); }
     if (event === 'error') throw new Error(data.message || 'Voice failed');
     if (event === 'audio') {
       const bytes = Uint8Array.from(atob(data.b64), c => c.charCodeAt(0));

@@ -6,6 +6,7 @@ import { pickPreviewElement } from './preview-picker.mjs';
 const denied = () => ({ok:false,error:'Forbidden'});
 const loopback = new Set(['127.0.0.1','localhost','[::1]']);
 const viewports = {phone:{width:390,height:844},tablet:{width:768,height:1024},desktop:{width:1280,height:800}};
+const previewLimit = 12;
 const diagnosticLimit=150, consoleLevels=new Set(['debug','info','warning','error']);
 const diagnosticFeed=()=>({messages:[],version:0,discarded:0});
 function addDiagnostic(feed,message) {
@@ -33,50 +34,57 @@ function previewAddress(input) {
 }
 
 export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=image=>clipboard.writeImage(image)}) {
-  const isolated = session.fromPartition('helios-project-preview',{cache:false});
   const owners = new WeakMap();
-  let active, opening = false;
-  function accepts(value, socket = false) {
-    if (!active) return false;
+  const entries = new Map(), slots = [];
+  let visibleEntry;
+  const live = entry => entries.get(entry.handle) === entry;
+  function accepts(entry, value, socket = false) {
+    if (!entry) return false;
     try {
       const url = new URL(value);
       if (url.username || url.password) return false;
       const http = url.protocol === 'http:' || url.protocol === 'https:';
-      return (http && url.origin === active.origin) || (socket && url.origin === active.socketOrigin);
+      return (http && url.origin === entry.origin) || (socket && url.origin === entry.socketOrigin);
     } catch { return false; }
   }
-  isolated.webRequest.onBeforeRequest((request,done)=>{
-    const cancel=!accepts(request.url,true);
-    if (!cancel && active && request.webContentsId===active.wc.id && accepts(request.url)) {
-      const pending=active.pendingNetwork;
-      if (pending.size>=256) pending.delete(pending.keys().next().value);
-      pending.set(request.id,{start:performance.now(),path:new URL(request.url).pathname.slice(0,300),
-        method:/^[A-Z]{1,16}$/.test(request.method) ? request.method : 'Other'});
-    }
-    done({cancel});
-  });
-  function recordNetwork(request,failed=false) {
-    const entry=active;
-    if (!entry || request.webContentsId!==entry.wc.id || !accepts(request.url)) return;
+  function recordNetwork(entry,request,failed=false) {
+    if (!entry || request.webContentsId!==entry.wc.id || !accepts(entry,request.url)) return;
     const tracked=entry.pendingNetwork.get(request.id);
     if (!tracked) return;
     entry.pendingNetwork.delete(request.id);
     const status=Number.isInteger(request.statusCode) && request.statusCode>=100 && request.statusCode<=599 ? request.statusCode : null;
     addDiagnostic(entry.network,{path:tracked.path,method:tracked.method,status,duration:Math.round(performance.now()-tracked.start),failed:failed||status===null});
   }
-  isolated.webRequest.onBeforeRedirect(request=>recordNetwork(request));
-  isolated.webRequest.onCompleted(request=>recordNetwork(request));
-  isolated.webRequest.onErrorOccurred(request=>recordNetwork(request,true));
-  isolated.setPermissionRequestHandler((_wc,_name,done)=>done(false));
-  isolated.setPermissionCheckHandler(()=>false);
-  isolated.setDevicePermissionHandler(()=>false);
-  isolated.setDisplayMediaRequestHandler((_request,done)=>done({}));
-  isolated.on('will-download',event=>event.preventDefault());
-  for (const name of ['select-hid-device','select-usb-device']) {
-    isolated.on(name,(event,_device,done)=>{event.preventDefault(); done();});
+  function makeSlot() {
+    // Each tab gets a private partition. Reuse empty slots so closed tabs don't accumulate sessions.
+    const isolated = session.fromPartition('helios-project-preview-'+slots.length,{cache:false});
+    const slot = {isolated, direct:isolated.setProxy({mode:'direct'}).then(()=>true,()=>false), busy:false, entry:null};
+    slots.push(slot);
+    isolated.webRequest.onBeforeRequest((request,done)=>{
+      const entry = slot.entry;
+      const cancel = !accepts(entry,request.url,true) || request.webContentsId > 0 && request.webContentsId !== entry.wc.id;
+      if (!cancel && request.webContentsId === entry.wc.id && accepts(entry,request.url)) {
+        const pending=entry.pendingNetwork;
+        if (pending.size>=256) pending.delete(pending.keys().next().value);
+        pending.set(request.id,{start:performance.now(),path:new URL(request.url).pathname.slice(0,300),
+          method:/^[A-Z]{1,16}$/.test(request.method) ? request.method : 'Other'});
+      }
+      done({cancel});
+    });
+    isolated.webRequest.onBeforeRedirect(request=>recordNetwork(slot.entry,request));
+    isolated.webRequest.onCompleted(request=>recordNetwork(slot.entry,request));
+    isolated.webRequest.onErrorOccurred(request=>recordNetwork(slot.entry,request,true));
+    isolated.setPermissionRequestHandler((_wc,_name,done)=>done(false));
+    isolated.setPermissionCheckHandler(()=>false);
+    isolated.setDevicePermissionHandler(()=>false);
+    isolated.setDisplayMediaRequestHandler((_request,done)=>done({}));
+    isolated.on('will-download',event=>event.preventDefault());
+    for (const name of ['select-hid-device','select-usb-device']) {
+      isolated.on(name,(event,_device,done)=>{event.preventDefault(); done();});
+    }
+    isolated.on('select-serial-port',(event,_ports,_wc,done)=>{event.preventDefault(); done('');});
+    return slot;
   }
-  isolated.on('select-serial-port',(event,_ports,_wc,done)=>{event.preventDefault(); done('');});
-  const direct = isolated.setProxy({mode:'direct'});
   const pickerScript = `(${pickPreviewElement})()`;
   const inPickerWorld = (entry,code) => entry.wc.executeJavaScriptInIsolatedWorld(731,[{code}]);
   function cancelPick(entry) {
@@ -97,10 +105,12 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
   }
 
   function close(entry) {
-    if (!entry || active !== entry) return;
+    if (!entry || !live(entry)) return;
+    hide(entry);
     cancelPick(entry);
     clearFind(entry);
-    active = null;
+    entries.delete(entry.handle);
+    entry.slot.entry = null;
     if (!entry.owner.isDestroyed()) entry.owner.contentView.removeChildView(entry.view);
     if (!entry.wc.isDestroyed()) entry.wc.close();
   }
@@ -109,62 +119,87 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
     owners.set(owner,0);
     owner.webContents.on('did-start-loading',()=>{
       owners.set(owner,owners.get(owner)+1);
-      if (active?.owner === owner) close(active);
+      for (const entry of entries.values()) if (entry.owner === owner) close(entry);
     });
-    owner.once('closed',()=>{if (active?.owner === owner) close(active);});
+    owner.once('closed',()=>{for (const entry of entries.values()) if (entry.owner === owner) close(entry);});
   }
   function publish(entry, state) {
-    if (active !== entry || entry.owner.isDestroyed()) return;
+    if (!live(entry) || entry.owner.isDestroyed()) return;
+    if (state==='closed') {
+      entry.owner.webContents.send('helios:preview-state',entry.handle,state,null);
+      return;
+    }
     if (state!=='ready') clearFind(entry);
     const url = entry.wc.getURL();
-    const navigation = state==='closed' ? null : {
-      address:state==='ready' && url.length<=2048 && accepts(url) ? url : null,
+    const navigation = {
+      address:state==='ready' && url.length<=2048 && accepts(entry,url) ? url : null,
       back:historyTarget(entry,-1), forward:historyTarget(entry,1),
     };
     entry.owner.webContents.send('helios:preview-state',entry.handle,state,navigation);
   }
   function historyTarget(entry,offset) {
     const history=entry.wc.navigationHistory;
-    return history.canGoToOffset(offset) && accepts(history.getEntryAtIndex(history.getActiveIndex()+offset)?.url);
+    return history.canGoToOffset(offset) && accepts(entry,history.getEntryAtIndex(history.getActiveIndex()+offset)?.url);
+  }
+  function hide(entry) {
+    if (!entry.visible) return;
+    if (visibleEntry === entry) visibleEntry = undefined;
+    entry.visible = false;
+    entry.box = null;
+    entry.revision++;
+    cancelPick(entry);
+    clearFind(entry);
+    if (entry.owner.isDestroyed() || entry.wc.isDestroyed()) return;
+    entry.view.setVisible(false);
+    entry.wc.setAudioMuted(true);
+    if (entry.wc.isFocused()) entry.owner.webContents.focus();
   }
   function place(entry,box) {
     const viewport=viewports[entry.viewport];
+    const emulate=viewport && entry.loaded;
     const scale=viewport ? Math.min(1,box.width/viewport.width,box.height/viewport.height) : 1;
     const width=viewport ? Math.round(viewport.width*scale) : box.width;
     const height=viewport ? Math.round(viewport.height*scale) : box.height;
     const bounds={x:box.x+Math.floor((box.width-width)/2),y:box.y+Math.floor((box.height-height)/2),width,height};
-    const key=[entry.viewport,bounds.x,bounds.y,width,height,scale].join(':');
+    const key=[entry.viewport,bounds.x,bounds.y,width,height,scale,!!emulate].join(':');
     if (entry.layoutKey===key) return;
     entry.layoutKey=key;
     entry.revision++;
     entry.view.setBounds(bounds);
-    if (viewport) entry.wc.enableDeviceEmulation({screenPosition:'desktop',deviceScaleFactor:1,viewSize:viewport,scale});
+    if (emulate) entry.wc.enableDeviceEmulation({screenPosition:'desktop',deviceScaleFactor:1,viewSize:viewport,scale});
     else if (entry.emulated) entry.wc.disableDeviceEmulation();
-    entry.emulated=!!viewport;
+    entry.emulated=!!emulate;
   }
-  const bound = (event,handle) => isMainPage(event) && active?.handle === handle ? active : null;
+  const bound = (event,handle) => {
+    if (!isMainPage(event)) return null;
+    const entry = entries.get(handle);
+    return entry?.owner === getWindow() ? entry : null;
+  };
 
-  ipcMain.handle('helios:preview-show',async (event,id,input)=>{
-    if (!isMainPage(event) || opening) return denied();
+  ipcMain.handle('helios:preview-show',async (event,id,input,previousHandle)=>{
+    if (!isMainPage(event)) return denied();
     const url = previewAddress(input);
     if (!url) return {ok:false,error:'Enter an HTTP or HTTPS address for a local dev server, including its port.'};
     const owner = getWindow();
     observe(owner);
     const version = owners.get(owner);
     const current = () => !owner.isDestroyed() && owner === getWindow() && owners.get(owner) === version && isMainPage(event);
-    opening = true;
+    const previous = previousHandle === undefined ? null : bound(event,previousHandle);
+    if (previousHandle !== undefined && (!previous || previous.id !== id || previous.slot.busy)) return denied();
+    const slot = previous?.slot || slots.find(s=>!s.entry&&!s.busy) || (slots.length<previewLimit ? makeSlot() : null);
+    if (!slot) return {ok:false,error:'Close a preview tab before opening another.'};
+    slot.busy = true;
+    const {isolated,direct} = slot;
     let entry;
     try {
       await folder(id);
-      if (!current()) return denied();
-      if (active?.id === id && active.owner === owner && active.origin === url.origin) {
-        return {ok:true,handle:active.handle,address:url.href};
+      if (!current() || previous && !live(previous)) return denied();
+      if (previous?.origin === url.origin) return {ok:true,handle:previous.handle,address:url.href};
+      if (previous) {
+        publish(previous,'closed');
+        close(previous);
       }
-      if (active) {
-        publish(active,'closed');
-        close(active);
-      }
-      await direct;
+      if (!await direct) throw Error('Preview session unavailable');
       await isolated.closeAllConnections();
       await isolated.clearStorageData();
       if (!current()) return denied();
@@ -172,13 +207,14 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
         nodeIntegration:false,webSecurity:true,webviewTag:false,devTools:false,disableDialogs:true}});
       const wc = view.webContents;
       const socket = url.protocol === 'https:' ? 'wss://' : 'ws://';
-      active = entry = {owner,id,view,wc,handle:randomUUID(),origin:url.origin,socketOrigin:socket+url.host,address:url.href,revision:0,viewport:'fit',
+      slot.entry = entry = {owner,id,slot,view,wc,handle:randomUUID(),origin:url.origin,socketOrigin:socket+url.host,address:url.href,revision:0,viewport:'fit',
         console:diagnosticFeed(),network:diagnosticFeed(),pendingNetwork:new Map()};
+      entries.set(entry.handle,entry);
       wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-      const guard = event => { if (!accepts(event.url)) event.preventDefault(); };
+      const guard = event => { if (!accepts(entry,event.url)) event.preventDefault(); };
       for (const name of ['will-navigate','will-frame-navigate']) wc.on(name,guard);
       wc.on('will-redirect',event=>{
-        if (accepts(event.url)) return;
+        if (accepts(entry,event.url)) return;
         event.preventDefault();
         if (event.isMainFrame) publish(entry,'error');
       });
@@ -187,22 +223,22 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
       wc.setWindowOpenHandler(()=>({action:'deny'}));
       wc.on('before-input-event',(event,input)=>{
         const modifier=process.platform==='darwin' ? input.meta&&!input.control : input.control&&!input.meta;
-        if (active!==entry || !entry.visible || entry.cancelPick || input.type!=='keyDown' || input.key.toLowerCase()!=='f' || !modifier || input.alt || input.shift) return;
+        if (!entry.visible || entry.cancelPick || input.type!=='keyDown' || input.key.toLowerCase()!=='f' || !modifier || input.alt || input.shift) return;
         event.preventDefault();
         owner.webContents.focus();
         owner.webContents.send('helios:preview-open-find',entry.handle);
       });
       wc.on('found-in-page',(_event,result)=>{
         const pending=entry.findRequest;
-        if (active!==entry || !pending || pending.id!==result.requestId) return;
+        if (!live(entry) || !pending || pending.id!==result.requestId) return;
         if (result.matches>=0) pending.matches=result.matches;
         if (result.activeMatchOrdinal>=0) pending.ordinal=result.activeMatchOrdinal;
         if (result.finalUpdate) finishFind(entry,{ok:true,matches:pending.matches,ordinal:pending.ordinal});
       });
       wc.on('console-message',({frame,level,message,sourceId,lineNumber})=>{
-        if (active!==entry || !accepts(frame?.url) || !consoleLevels.has(level) || typeof message!=='string') return;
+        if (!live(entry) || !accepts(entry,frame?.url) || !consoleLevels.has(level) || typeof message!=='string') return;
         const text=message.slice(0,1000).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'');
-        const source=accepts(sourceId) ? new URL(sourceId).pathname.slice(0,250) : '';
+        const source=accepts(entry,sourceId) ? new URL(sourceId).pathname.slice(0,250) : '';
         addDiagnostic(entry.console,{level,text:message.length>1000 ? text+'…' : text,source,line:lineNumber>0 ? lineNumber : 0});
       });
       wc.on('did-start-loading',()=>{entry.revision++; cancelPick(entry); publish(entry,'loading');});
@@ -211,13 +247,19 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
         entry.revision++;
         cancelPick(entry);
         clearFind(entry);
-        if (accepts(wc.getURL())) publish(entry,'ready');
+        if (accepts(entry,wc.getURL())) publish(entry,'ready');
       });
-      wc.on('did-finish-load',()=>{if (accepts(wc.getURL())) publish(entry,'ready');});
+      wc.on('did-finish-load',()=>{
+        if (!accepts(entry,wc.getURL())) return;
+        entry.loaded = true;
+        if (entry.box) place(entry,entry.box);
+        publish(entry,'ready');
+      });
       wc.on('did-fail-load',(_event,code,_description,_url,main)=>{
         if (main && code !== -3) publish(entry,'error');
       });
       wc.on('render-process-gone',()=>publish(entry,'error'));
+      wc.once('destroyed',()=>{publish(entry,'closed'); close(entry);});
       view.setVisible(false);
       wc.setAudioMuted(true);
       owner.contentView.addChildView(view);
@@ -225,34 +267,33 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
     } catch {
       close(entry);
       return {ok:false,error:'Could not open the project preview'};
-    } finally { opening = false; }
+    } finally { slot.busy = false; }
   });
   ipcMain.on('helios:preview-layout',(event,handle,rect)=>{
     const entry = bound(event,handle);
     if (!entry) return;
     if (rect === null) { close(entry); return; }
     const box = nativeBounds(entry.owner,rect);
-    const visible = !!box && box.width >= 120 && box.height >= 80;
-    if (entry.visible && !visible) entry.revision++;
-    entry.visible = visible;
-    if (!visible) cancelPick(entry);
-    entry.box = visible ? box : null;
-    if (visible) place(entry,box);
-    entry.view.setVisible(visible);
-    entry.wc.setAudioMuted(!visible);
-    if (!visible && entry.wc.isFocused()) entry.owner.webContents.focus();
+    if (!box || box.width<120 || box.height<80) { hide(entry); return; }
+    if (visibleEntry && visibleEntry !== entry) hide(visibleEntry);
+    visibleEntry = entry;
+    entry.visible = true;
+    entry.box = box;
+    place(entry,box);
+    entry.view.setVisible(true);
+    entry.wc.setAudioMuted(false);
   });
   ipcMain.handle('helios:preview-load',async (event,handle,input)=>{
     const entry = bound(event,handle);
     if (!entry) return denied();
     const page = entry.wc.getURL();
-    const address = input === undefined ? (!entry.failed && accepts(page) ? page : entry.address) : input;
-    if (typeof address !== 'string' || !accepts(address)) return denied();
+    const address = input === undefined ? (!entry.failed && accepts(entry,page) ? page : entry.address) : input;
+    if (typeof address !== 'string' || !accepts(entry,address)) return denied();
     entry.address = address;
     entry.failed = false;
     try {
       await entry.wc.loadURL(address);
-      return {ok:true,...(active===entry && accepts(entry.wc.getURL()) ? {origin:entry.origin} : {})};
+      return {ok:true,...(live(entry) && accepts(entry,entry.wc.getURL()) ? {origin:entry.origin} : {})};
     } catch {
       entry.failed = true;
       publish(entry,'error');
@@ -261,7 +302,7 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
   });
   ipcMain.handle('helios:preview-address',(event,handle)=>{
     const entry = bound(event,handle);
-    if (!entry || !accepts(entry.wc.getURL())) return denied();
+    if (!entry || !accepts(entry,entry.wc.getURL())) return denied();
     const url = new URL(entry.wc.getURL());
     return {ok:true,address:url.origin+url.pathname};
   });
@@ -281,7 +322,7 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
   });
   ipcMain.handle('helios:preview-find',(event,handle,query,direction)=>{
     const entry=bound(event,handle);
-    if (!entry?.visible || entry.wc.isLoadingMainFrame() || !accepts(entry.wc.getURL()) ||
+    if (!entry?.visible || entry.wc.isLoadingMainFrame() || !accepts(entry,entry.wc.getURL()) ||
         typeof query!=='string' || !query.trim() || query.length>200 || ![-1,0,1].includes(direction)) return denied();
     finishFind(entry,{ok:false,canceled:true});
     const fresh=direction===0 || query!==entry.findQuery;
@@ -311,7 +352,7 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
   });
   ipcMain.handle('helios:preview-screenshot',async (event,handle,target='clipboard')=>{
     const entry=bound(event,handle);
-    const ready = () => entry?.visible && !entry.cancelPick && !entry.wc.isLoadingMainFrame() && accepts(entry.wc.getURL());
+    const ready = () => entry?.visible && !entry.cancelPick && !entry.wc.isLoadingMainFrame() && accepts(entry,entry.wc.getURL());
     if (!['clipboard','draft'].includes(target) || !ready() || entry.copyingImage) return denied();
     const revision=entry.revision;
     entry.copyingImage=true;
@@ -341,7 +382,7 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
   ipcMain.handle('helios:preview-cancel-pick',(event,handle)=>cancelPick(bound(event,handle)));
   ipcMain.handle('helios:preview-pick',async (event,handle)=>{
     const entry = bound(event,handle);
-    if (!entry?.visible || entry.cancelPick || entry.wc.isLoadingMainFrame() || !accepts(entry.wc.getURL())) return denied();
+    if (!entry?.visible || entry.cancelPick || entry.wc.isLoadingMainFrame() || !accepts(entry,entry.wc.getURL())) return denied();
     const address = new URL(entry.wc.getURL());
     const canceled = new Promise(resolve=>{entry.cancelPick=resolve;});
     try {

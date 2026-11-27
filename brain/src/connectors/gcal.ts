@@ -3,15 +3,15 @@ import type { Vault, Note } from '../vault.ts';
 import type { Index } from '../index-db.ts';
 import type { EventLog } from '../log.ts';
 import type { createPolicy, Approval } from '../policy.ts';
-import type { ConnectorDef } from './base.ts';
-import { calendarsFrom, fromGoogle, toGoogle, patchFor, validEvent, eventRecord, eventId, type CalendarConfig, type CalendarEvent } from '../calendar.ts';
+import { NeedsSignIn, type ConnectorDef } from './base.ts';
+import { calendarsFrom, fromGoogle, toGoogle, patchFor, validEvent, eventRecord, eventId, CALS, type CalendarConfig, type CalendarEvent } from '../calendar.ts';
 
 export class CalendarError extends Error { status: number; constructor(status = 503, message = 'Calendar unavailable') { super(message); this.status = status; } }
 interface Options {
   vault: Vault; index: Pick<Index, 'upsert' | 'remove' | 'list'>; log: EventLog; policy: Pick<ReturnType<typeof createPolicy>, 'execute'>;
   google: { googleToken(): Promise<string>; invalidate(): void }; fetch?: typeof fetch; now?: () => number;
 }
-const API = 'https://www.googleapis.com/calendar/v3/calendars/';
+const API = 'https://www.googleapis.com/calendar/v3/';
 const CONFIG = 'System/Calendars.md';
 
 export function createGcal(o: Options) {
@@ -52,18 +52,22 @@ export function createGcal(o: Options) {
     return note;
   }
 
+  async function dropNotes(drop: (calendarId: unknown) => boolean) {
+    for (const rec of o.index.list('events') as any[]) {
+      const note = await o.vault.read(rec.provenance.ref).catch(() => null);
+      if (note && drop(note.fm.calendarId)) { await o.vault.remove(note.path); o.index.remove('events', rec.id); }
+    }
+  }
+
   async function syncCalendar(calendar: CalendarConfig, state: Record<string, string>, signal?: AbortSignal) {
-    const base = `${encodeURIComponent(calendar.googleId)}/events?maxResults=250&showDeleted=true`;
+    const base = `calendars/${encodeURIComponent(calendar.googleId)}/events?maxResults=250&showDeleted=true`;
     let token = state[calendar.googleId], page = '', pages = 0;
     while (true) {
       if (++pages > 40) throw new CalendarError();
       const r = await call(base + (token ? `&syncToken=${encodeURIComponent(token)}` : '') + (page ? `&pageToken=${encodeURIComponent(page)}` : ''), { signal });
       if (r.status === 410 && token) {
         // Sync token expired: drop this calendar's imported notes and pull everything again.
-        for (const rec of o.index.list('events') as any[]) {
-          const note = await o.vault.read(rec.provenance.ref).catch(() => null);
-          if (note?.fm.calendarId === calendar.googleId) { await o.vault.remove(note.path); o.index.remove('events', rec.id); }
-        }
+        await dropNotes(id => id === calendar.googleId);
         token = ''; page = ''; pages = 0; continue;
       }
       if (r.status !== 200 || !Array.isArray(r.value?.items)) throw new CalendarError();
@@ -85,6 +89,35 @@ export function createGcal(o: Options) {
     await o.vault.write(CONFIG, { ...note!.fm, syncState: state, attendeesStored: true } as any, note!.body);
   });
 
+  // Google's own calendar list; only calendars in it can be chosen, under the names Google gives them.
+  async function googleCalendars(): Promise<{ googleId: string; name: string; primary: boolean }[]> {
+    const r = await call('users/me/calendarList?maxResults=250').catch(e => { if (e instanceof NeedsSignIn) throw new CalendarError(409, 'Sign in to Google first'); throw e; });
+    if (r.status === 403) throw new CalendarError(409, 'Sign in to Google again to choose calendars');
+    if (r.status !== 200 || !Array.isArray(r.value?.items)) throw new CalendarError();
+    return r.value.items.filter((c: any) => typeof c?.id === 'string' && c.id && c.id.length <= 300)
+      .map((c: any) => ({ googleId: c.id, name: String(c.summaryOverride || c.summary || c.id).slice(0, 200), primary: c.primary === true }));
+  }
+  const calendars = async () => {
+    const [list, { calendars: chosen }] = await Promise.all([googleCalendars(), config()]);
+    return list.map(g => ({ ...g, cal: chosen.find(c => c.googleId === g.googleId || (c.googleId === 'primary' && g.primary))?.cal ?? null }));
+  };
+  // Daniel's picks: a dropped calendar takes its notes with it; a new or re-kinded one pulls in full on the next sync.
+  const choose = (input: unknown) => serial(async () => {
+    if (!Array.isArray(input) || input.length > 50 || !input.every((c: any) => c && typeof c.googleId === 'string' && CALS.includes(c.cal))) throw new CalendarError(400, 'Invalid calendars');
+    if (new Set(input.map((c: any) => c.googleId)).size !== input.length) throw new CalendarError(400, 'Invalid calendars');
+    const list = await googleCalendars();
+    const picked: CalendarConfig[] = input.map((c: any) => {
+      const g = list.find(x => x.googleId === c.googleId); if (!g) throw new CalendarError(400, 'Invalid calendars');
+      return { googleId: g.googleId, name: g.name, cal: c.cal };
+    });
+    const { note, calendars: before } = await config();
+    const same = (id: unknown) => picked.some(p => p.googleId === id);
+    await dropNotes(id => !same(id));
+    const kept = Object.entries((note?.fm.syncState ?? {}) as Record<string, string>).filter(([id]) => picked.some(p => p.googleId === id && before.some(b => b.googleId === id && b.cal === p.cal)));
+    const fm = note?.fm ?? { id: 'calendars', type: 'calendars', sensitivity: 'local', source: { kind: 'user', ref: 'calendars' }, attendeesStored: true };
+    await o.vault.write(CONFIG, { ...fm, calendars: picked, syncState: Object.fromEntries(kept) } as any, note?.body ?? '');
+  });
+
   async function calendarFor(cal: CalendarEvent['cal']): Promise<CalendarConfig> {
     const c = (await config()).calendars.find(x => x.cal === cal);
     if (!c) throw new CalendarError(409, `No Google calendar is set up for ${cal} events`);
@@ -98,7 +131,7 @@ export function createGcal(o: Options) {
   const create = (ev: unknown) => serial(async () => {
     if (!validEvent(ev)) throw new CalendarError(400, 'Invalid event');
     const calendar = await calendarFor(ev.cal);
-    const r = await call(`${encodeURIComponent(calendar.googleId)}/events`, { method: 'POST', body: toGoogle(ev) });
+    const r = await call(`calendars/${encodeURIComponent(calendar.googleId)}/events`, { method: 'POST', body: toGoogle(ev) });
     if (r.status !== 200) throw new CalendarError();
     return eventRecord((await apply(r.value, calendar))!);
   });
@@ -106,7 +139,7 @@ export function createGcal(o: Options) {
     if (!validEvent(ev)) throw new CalendarError(400, 'Invalid event');
     const note = await noteFor(id), calendar = (await config()).calendars.find(c => c.googleId === note.fm.calendarId);
     if (!calendar) throw new CalendarError(409, 'That calendar is no longer synced');
-    const path = `${encodeURIComponent(calendar.googleId)}/events/${encodeURIComponent(String(note.fm.googleId))}`, attemptAt = now();
+    const path = `calendars/${encodeURIComponent(calendar.googleId)}/events/${encodeURIComponent(String(note.fm.googleId))}`, attemptAt = now();
     let r = await call(path, { method: 'PATCH', body: patchFor(note.fm, { ...ev, cal: calendar.cal }), etag: String(note.fm.etag) });
     if (r.status === 412) {
       // Changed in Google since our copy: the newer change wins and the other is logged.
@@ -126,7 +159,7 @@ export function createGcal(o: Options) {
   });
   const remove = (id: string) => serial(async () => {
     const note = await noteFor(id);
-    const r = await call(`${encodeURIComponent(String(note.fm.calendarId))}/events/${encodeURIComponent(String(note.fm.googleId))}`, { method: 'DELETE', etag: String(note.fm.etag) });
+    const r = await call(`calendars/${encodeURIComponent(String(note.fm.calendarId))}/events/${encodeURIComponent(String(note.fm.googleId))}`, { method: 'DELETE', etag: String(note.fm.etag) });
     if (![200, 204, 404, 410].includes(r.status)) throw new CalendarError(r.status === 412 ? 409 : 503, r.status === 412 ? 'Event changed in Google; refresh and try again' : 'Calendar unavailable');
     await o.vault.remove(note.path); o.index.remove('events', id);
   });
@@ -139,7 +172,7 @@ export function createGcal(o: Options) {
     const detail = createHash('sha256').update(JSON.stringify([id, ev])).digest('hex');
     const result = await o.policy.execute(note.fm.agent, 'calendar.write', { detail, approval: await approve(detail, note.fm.agent) }, async () => {
       // A fixed Google id per proposal: a retry after a failed note write finds the first insert instead of adding another.
-      const googleId = 'hp' + createHash('sha256').update(id).digest('hex').slice(0, 40), events = `${encodeURIComponent(calendar.googleId)}/events`;
+      const googleId = 'hp' + createHash('sha256').update(id).digest('hex').slice(0, 40), events = `calendars/${encodeURIComponent(calendar.googleId)}/events`;
       let r = await call(events, { method: 'POST', body: { ...toGoogle(ev), id: googleId } });
       if (r.status === 409) r = await call(`${events}/${googleId}`);
       if (r.status !== 200) throw new CalendarError();
@@ -152,6 +185,6 @@ export function createGcal(o: Options) {
     return result.value;
   });
   const definition: ConnectorDef = { id: 'gcal', name: 'Google Calendar', logo: 'calendar', what: 'Events, both ways', pillars: ['Personal'], tier: 'summary', access: 'Read · your edits · approved proposals', every: 'every 5m', sync: c => sync({ signal: c.signal }) };
-  return { sync, create, update, remove, approve, definition };
+  return { sync, create, update, remove, approve, calendars, choose, definition };
 }
 export type Gcal = ReturnType<typeof createGcal>;

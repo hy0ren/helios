@@ -193,3 +193,11 @@ test('attached JPEG reaches each CLI privately and Codex removes its temporary f
   assert.equal(actual.input.parent_tool_use_id, null);
   assert.deepEqual(actual.input.message.content, [{ type:'image', source:{ type:'base64', media_type:'image/jpeg', data:image } }, { type:'text', text:claude.prompt }]);
 });
+
+test('Claude thinking deltas and Codex reasoning items stream as thinking', async t => {
+  const line = (x: unknown) => JSON.stringify(x) + '\n';
+  const c = await fake(t, `process.stdout.write(${JSON.stringify(line({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'mull' } } }) + line({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'yes' } } }) + line({ type: 'assistant', message: { content: [{ type: 'text', text: 'yes' }] } }) + line({ type: 'result', subtype: 'success' }))});`);
+  assert.deepEqual(await Array.fromAsync(runClaude(c)), [{ kind: 'thinking', text: 'mull' }, { kind: 'text', text: 'yes' }, { kind: 'done' }]);
+  const x = await fake(t, `process.stdout.write(${JSON.stringify(line({ type: 'item.completed', item: { type: 'reasoning', text: 'plan' } }) + line({ type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }) + line({ type: 'turn.completed' }))});`);
+  assert.deepEqual(await Array.fromAsync(runCodex(x)), [{ kind: 'thinking', text: 'plan\n\n' }, { kind: 'text', text: 'ok' }, { kind: 'done' }]);
+});

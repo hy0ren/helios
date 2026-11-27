@@ -71,7 +71,7 @@
         if (gh) html.push(`<span class="mm-industry" style="${bounds({ ...g, h: gh })}">${esc(g.name)}</span>`);
         for (const b of layout(g.rows.map(r => ({ row: r, value: r.marketCap })), { x: g.x, y: g.y + gh, w: g.w, h: Math.max(0, g.h - gh) })) {
           const r = b.row, label = `${r.symbol}, ${r.name}, ${pct(r.pct)}, ${r.sector}, ${r.industry}`, readable = b.w >= 34 && b.h >= 18, detail = b.w >= 48 && b.h >= 38;
-          html.push(`<a class="mm-tile" data-symbol="${esc(r.symbol)}" data-tone="${tone(r.pct)}" href="${esc(mk.href(r.symbol))}" style="${bounds(b)}--mm-font:${Math.max(11, Math.min(26, Math.min(b.w / 4.5, b.h / 3.2)))}px" aria-label="${esc(label)}"${h.ai(`${r.symbol}\nDaily change ${pct(r.pct)}. Market cap ${mk.fmt.compact(r.marketCap)}.`, 'metric')}>${readable ? `<span>${esc(r.symbol)}</span>${detail ? `<b class="num">${pct(r.pct)}</b>` : ''}` : ''}</a>`);
+          html.push(`<a class="mm-tile" data-symbol="${esc(r.symbol)}" data-tone="${tone(r.pct)}" href="${esc(mk.href(r.symbol))}" style="${bounds(b)}--mm-font:${Math.max(11, Math.min(18, Math.min(b.w / 5, b.h / 3.6)))}px" aria-label="${esc(label)}"${h.ai(`${r.symbol}\nDaily change ${pct(r.pct)}. Market cap ${mk.fmt.compact(r.marketCap)}.`, 'metric')}>${readable ? `<span>${esc(r.symbol)}</span>${detail ? `<b class="num">${pct(r.pct)}</b>` : ''}` : ''}</a>`);
         }
       }
     }

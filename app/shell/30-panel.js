@@ -319,17 +319,42 @@
       button.innerHTML = busy ? '<span class="comp-stop-mark" aria-hidden="true"></span>' : ic('arrow-up');
       button.disabled = busy && !state.controller;
     },
-    reply: async function (state, body, host, scroll) {
+    /* the model's reasoning, live: one line shows its latest thought, the fold keeps all of it. Never saved.
+       Hidden until the first thought; settle() folds it to "Thought for Ns" once the answer starts. */
+    thought: function () {
+      var el = document.createElement('details'); el.className = 'chat-thought'; el.hidden = true;
+      el.innerHTML = '<summary><span class="ct-state">Thinking</span><span class="ct-gist"></span></summary><div class="ct-body"></div>';
+      var label = el.querySelector('.ct-state'), gist = el.querySelector('.ct-gist'), body = el.querySelector('.ct-body'), start = 0;
+      return {
+        el: el,
+        think: function (t) {
+          if (!start) { start = Date.now(); el.hidden = false; el.classList.add('live'); }
+          H.markdown(body, (body._md || '') + t);
+          var lines = body._md.split('\n').map(function (l) { return l.replace(/[*_#`]+/g, '').trim(); }).filter(Boolean);
+          gist.textContent = lines.length ? lines[lines.length - 1] : '';
+          if (el.open) body.scrollTop = body.scrollHeight;
+        },
+        settle: function () {
+          if (!start || !el.classList.contains('live')) return;
+          el.classList.remove('live'); gist.textContent = ''; H.markdown(body, body._md, true);
+          label.textContent = 'Thought for ' + Math.max(1, Math.round((Date.now() - start) / 1000)) + 's';
+        },
+        reset: function () { el.hidden = true; el.open = false; el.classList.remove('live'); H.markdown(body, '', true); gist.textContent = ''; label.textContent = 'Thinking'; start = 0; }
+      };
+    },
+    reply: async function (state, body, host, scroll, onAnswer) {
       var node = document.createElement('div'); node.className = 'entry ai chat-reply';
       var head = document.createElement('div'); head.className = 'who'; head.textContent = 'Helios · Working on it';
       var text = document.createElement('div'); text.className = 'md';   /* H.markdown paints here; node._md keeps the raw reply */
       var sources = document.createElement('div'); sources.className = 'chat-sources';
-      node.append(head, text, sources); host.appendChild(node);
+      var thought = H.chat.thought();
+      node.append(head, thought.el, text, sources); host.appendChild(node);
       async function run(local) {
         if (state.busy) return;
         state.busy = true; state.controller = new AbortController();
         var controller = state.controller;
-        H.markdown(node, '', true); sources.replaceChildren(); node.querySelector('button')?.remove();
+        H.markdown(node, '', true); sources.replaceChildren(); node.querySelector(':scope > button')?.remove();
+        thought.reset();
         if (scroll) scroll();
         var request = Object.assign({}, body, { chatId: state.chatId || body.chatId });
         if (local) request.forceLocal = true;
@@ -341,19 +366,20 @@
               if (state === active && H.emit) H.emit('desktop-selection');
               head.textContent = H.chat.header(data, request.forceLocal);
               sources.innerHTML = H.chat.sources(data.sources);
-            } else if (event === 'text') { H.markdown(node, node._md + data.t); }
+            } else if (event === 'thinking') thought.think(data.t);
+            else if (event === 'text') { thought.settle(); H.markdown(node, node._md + data.t); }
             else if (event === 'error') failed = data.message;
             if (scroll) scroll();
           }, controller.signal);
         } catch (error) { failed = controller.signal.aborted ? 'Reply stopped' : error.message; }
-        finally { state.busy = false; state.controller = null; H.markdown(node, node._md, true); }
+        finally { state.busy = false; state.controller = null; thought.settle(); H.markdown(node, node._md, true); }
         if (controller.signal.aborted) failed = 'Reply stopped';
         if (failed) {
           var error = document.createElement('span'); error.className = 'faint'; error.textContent = failed; sources.append(error);
           if (!controller.signal.aborted) {
             var retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.textContent = 'Retry locally'; retry.onclick = function () { run(true); }; node.appendChild(retry);
           }
-        }
+        } else if (onAnswer && node._md.trim()) onAnswer(head);
         if (scroll) scroll();
       }
       await run(false);
@@ -380,9 +406,12 @@
     ['pin', 'Pin to vault', ic('pin', 's14')],
     ['read', 'Read aloud', PANEL_ICONS.speaker]
   ];
-  var ACTS_HTML = '<span class="msg-acts">' + MSG_ACTS.map(function (a) {
-    return '<button class="msg-act" type="button" data-act="' + a[0] + '" aria-label="' + a[1] + '" data-tip="' + a[1] + '">' + a[2] + '</button>';
-  }).join('') + '</span>';
+  function actionButtons(actions) {
+    return '<span class="msg-acts">' + actions.map(function (a) {
+      return '<button class="msg-act" type="button" data-act="' + a[0] + '" aria-label="' + a[1] + '" data-tip="' + a[1] + '">' + a[2] + '</button>';
+    }).join('') + '</span>';
+  }
+  var ACTS_HTML = actionButtons(MSG_ACTS), LIVE_ACTS_HTML = actionButtons(MSG_ACTS.filter(function (a) { return a[0] !== 'pin'; }));
   function who(name, time) {
     var ai = !name || name === 'Helios';
     return '<div class="who"><b>' + esc(name || 'Helios') + '</b>' + (ai ? ACTS_HTML : '') + '<span class="ts">' + esc(time || NOW) + '</span></div>';
@@ -418,7 +447,7 @@
   var saved = function (k, d) { try { return localStorage.getItem('helios.' + k) || d; } catch (e) { return d; } };
   H.prefs = { model: function () { return saved('model', 'Auto'); }, effort: function () { return saved('effort', 'Medium'); },
     set: function (k, v) { try { localStorage.setItem('helios.' + k, v); } catch (e) {} H.emit('prefs', { key: k, value: v }); },
-    /* fast, ultra, thinking: '1' on, '' off; Thinking is on until turned off */
+    /* fast, ultra, thinking, local (Force local by default): '1' on, '' off; Thinking is on until turned off */
     flag: function (k) { try { var v = localStorage.getItem('helios.' + k); return v == null ? k === 'thinking' : v === '1'; } catch (e) { return k === 'thinking'; } } };
   H.MODELS = MODELS; H.EFFORTS = EFFORTS;   /* one list: Command center's chat reuses these */
   /* What each model offers, from the brain (GET /api/models/capabilities); a sample in mock mode, the brain's own fallback until it answers. */
@@ -433,13 +462,14 @@
   if (H.on) H.on('start', loadCaps);
   /* model + saved effort -> the levels it offers (labels), the nearest one at or below the saved one, and its switches */
   H.effortView = function (model, effort, win) {   /* win: { flag(key) } reads a project window's own switches instead of the chat prefs */
-    var c = H.caps(), toggle = function (key, label, note) { return { key: key, label: label, note: note || '', on: win ? !!win.flag(key) : H.prefs.flag(key) }; };
+    var c = H.caps(), exact = win && win.capabilities, toggle = function (key, label, note) { return { key: key, label: label, note: note || '', on: win && win.flag ? !!win.flag(key) : H.prefs.flag(key) }; };
     var p = model === 'Claude' ? c.claude : model === 'Codex' ? c.codex : model === 'Free' ? c.free : /^Local /.test(model) ? c.local : { levels: ALL };
-    var levels = (p.levels || []).map(function (l) { return LEVEL[l]; }).filter(Boolean);
+    p = exact || p;
+    var levels = ALL.filter(function (l) { return (p.levels || []).includes(l); }).map(function (l) { return LEVEL[l]; });
     var want = EFFORTS.findIndex(function (e) { return e[0] === effort; });
     var below = levels.filter(function (l) { return EFFORTS.findIndex(function (e) { return e[0] === l; }) <= want; });
     var toggles = [].concat(p.ultra ? [toggle('ultra', 'Ultra')] : [], p.fast ? [toggle('fast', 'Fast', p.fast)] : [], p.thinking ? [toggle('thinking', 'Thinking')] : []);
-    return { levels: levels, shown: below.length ? below[below.length - 1] : levels[0] || '', toggles: toggles };
+    return { levels: levels, shown: below.length ? below[below.length - 1] : exact ? '' : levels[0] || '', toggles: toggles };
   };
   /* the chip's level text: "High · Fast", "Max · Ultra", "Thinking off" */
   H.effortText = function (model, effort, win) {
@@ -782,7 +812,9 @@
       if (agent) { startJob(agent, job[2].trim(), t); return; }
       var request = Object.assign(routing(t), { text: prompt, choice: model, effort: effort });
       pending++; setPill();
-      H.chat.reply(t, request, t.thread, function () { if (t === active) toBottom(t); setStatus(t); }).finally(function () { pending--; setPill(); setStatus(t); });
+      H.chat.reply(t, request, t.thread, function () { if (t === active) toBottom(t); setStatus(t); }, function (head) {
+        head.insertAdjacentHTML('beforeend', LIVE_ACTS_HTML);
+      }).finally(function () { pending--; setPill(); setStatus(t); });
       return;
     }
     pending++;
@@ -854,7 +886,9 @@
       while (top && top.parentNode !== from.thread) top = top.parentNode;   /* the entry may sit inside a wrapper */
       if (!top) return;
       for (var n = from.thread.firstElementChild; n; n = n.nextElementSibling) {
-        html += n.outerHTML;
+        var copy = n.cloneNode(true);
+        copy.querySelectorAll('.chat-thought').forEach(function (thought) { thought.remove(); });
+        html += copy.outerHTML;
         if (n === top) break;
       }
       var t = newTab('Branch of ' + tabTitle(from), html +
@@ -984,6 +1018,8 @@
     el.input.addEventListener('keydown', function (e) {
       if (!e.defaultPrevented && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     });
+    if (H.prefs.flag('local')) $('#hp-force-local').setAttribute('aria-pressed', 'true');   /* Settings: Force local by default */
+    H.on('prefs', function (p) { if (p.key === 'local') $('#hp-force-local').setAttribute('aria-pressed', String(p.value === '1')); });
     $('#hp-force-local').addEventListener('click', function () { this.setAttribute('aria-pressed', String(this.getAttribute('aria-pressed') !== 'true')); });
     $('#hp-send').addEventListener('click', function () { if (H.live && active.busy) active.controller?.abort(); else send(); });
     $('#hp-new').addEventListener('click', newChat);
@@ -1033,9 +1069,13 @@
     H.modelMenu = function (anchor, current, set, thinking, setThinking, extra, win) {
       var v = thinking == null ? null : H.effortView(current, thinking, win), hasEffort = v && (v.levels.length || v.toggles.length);   /* no Effort row when the model has nothing to pick */
       var open = function (uses, more) {
+        var project = win && 'pickModel' in win;
+        if (win && win.model) uses[current] = win.model;
         popMenu(anchor, MODELS.map(function (m, i) { return { label: m[0], note: uses[m[0]], key: String(i + 1), checked: m[0] === current }; })
-          .concat(extra || [], { sep: true }, !hasEffort ? [] : [{ label: 'Effort', note: H.effortText(current, thinking, win), more: true, act: 'effort' }], more ? [{ label: 'More models', more: true, act: 'more' }] : []),
-          function (it) { if (it.act === 'effort') H.effortMenu(anchor, current, thinking, setThinking, win); else if (it.act === 'more') more(); else set(it.label); });
+          .concat(extra || [], { sep: true }, !hasEffort ? [] : [{ label: 'Effort', note: H.effortText(current, thinking, win), more: true, act: 'effort' }],
+            project && win.pickModel ? [{ label: 'Model version…', note: win.model || 'Use global model', act: 'version' }] : [],
+            more ? [{ label: project ? 'Global models' : 'More models', more: true, act: 'more' }] : []),
+          function (it) { if (it.act === 'effort') H.effortMenu(anchor, current, thinking, setThinking, win); else if (it.act === 'version') win.pickModel(); else if (it.act === 'more') more(); else set(it.label); });
       };
       if (!H.live) return open({});
       H.call('GET', '/api/model-choices').then(function (v) {
@@ -1218,7 +1258,7 @@
     voiceTurn: function () {
       var t = active;
       if (!t) return;
-      var r = routing(t), reply;
+      var r = routing(t), reply, thought;
       return {
         request: { chatId: t.chatId, choice: model, effort: effort, context: r.context, inlineContext: r.inlineContext, forceLocal: r.forceLocal || undefined },
         receive: function (event, data) {
@@ -1228,8 +1268,11 @@
             t.chatId = data.chatId;
             if (t === active) H.emit('desktop-selection');
           }
+          if ((event === 'text' || event === 'thinking') && !reply) { reply = add(entry(false) + '</div>', t); reply._md = ''; thought = H.chat.thought(); reply.insertBefore(thought.el, reply.querySelector(':scope > .md')); }
+          if (event === 'thinking') { thought.think(data.t); if (t === active) toBottom(t); }
+          if (event === 'done' || event === 'error') thought?.settle();
           if (event === 'text') {
-            if (!reply) { reply = add(entry(false) + '</div>', t); reply._md = ''; }
+            thought.settle();
             H.markdown(reply, reply._md + data.t, true);   /* spoken replies come in a few sentences: paint each at once */
             if (t === active) toBottom(t);
           }

@@ -88,7 +88,6 @@
 .sec-pillars.view-social .pp-b-axis span:first-of-type{transform:none}
 .sec-pillars.view-social .pp-b-row{position:relative;min-height:34px;padding:4px 8px;margin:0 -8px;border-radius:var(--r-ctl);color:var(--ink);text-decoration:none}
 .sec-pillars.view-social .pp-b-row:hover{background:var(--hover);text-decoration:none}
-.sec-pillars.view-social .pp-b-row:focus-visible{outline-offset:-2px}
 .sec-pillars.view-social .pp-b-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-md)}
 .sec-pillars.view-social .pp-b-name b{font-weight:500}
 .sec-pillars.view-social .pp-b-name small{font-size:var(--t-xs);color:var(--ink-3);margin-left:8px}
@@ -207,3 +206,7 @@
   .sec-pillars.view-romantic .pp-r-ev.end .lab{max-width:none;white-space:nowrap;position:relative;top:44px}
   .sec-pillars.view-romantic .pp-ribbon{margin-bottom:40px}
 }
+
+/* header controls on the social roster and dossier sit at the same 28px as the select beside them */
+.sec-pillars.view-social .mfd-actions .btn.sm,.sec-pillars.view-social .lgroup-head .btn.sm{height:28px}
+.sec-pillars.view-social .pp-b-row:focus-visible{outline:2px solid var(--arc);outline-offset:2px}

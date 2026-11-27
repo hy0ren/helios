@@ -1,0 +1,35 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Vault } from '../src/vault.ts';
+import { Index } from '../src/index-db.ts';
+import { EventLog } from '../src/log.ts';
+import { createPolicy } from '../src/policy.ts';
+import { startServer } from '../src/server.ts';
+import { createInstructions } from '../src/instructions.ts';
+import { createSecrets } from '../src/secrets.ts';
+import { keyStatus } from '../src/key-status.ts';
+import { Client, Authenticator } from './helpers/authenticator.ts';
+
+test('settings routes: instructions save, keys show names only, remote reports the phone address; all need a session', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'settings-http-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout(); const log = new EventLog(vault);
+  const appDir = join(dir, 'app'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), 'test');
+  await writeFile(join(dir, '.env'), 'GROQ_API_KEY=gsk-test-SECRET\n', { mode: 0o600 });
+  const secrets = createSecrets({ file: join(dir, '.env') });
+  const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: ['mac.tail1234.ts.net'] }, vault, log, index: new Index(':memory:'), policy: createPolicy(log), appDir, instructions: createInstructions(vault), keys: () => keyStatus(secrets), probe: async () => true } as any);
+  t.after(() => server.close());
+  const client = new Client(server.url, `localhost:${new URL(server.url).port}`);
+  for (const p of ['/api/settings/instructions', '/api/settings/keys', '/api/settings/remote']) assert.equal((await client.get(p)).status, 401, p);
+  await client.register(new Authenticator());
+  assert.equal((await client.post('/api/settings/instructions', { text: 'Be brief.' }, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await client.post('/api/settings/instructions', { text: 7 })).status, 400);
+  assert.deepEqual((await client.post('/api/settings/instructions', { text: 'Be brief.' })).body, { text: 'Be brief.' });
+  assert.deepEqual((await client.get('/api/settings/instructions')).body, { text: 'Be brief.' });
+  const keys = await client.get('/api/settings/keys');
+  assert.equal(keys.body.keys.find((k: any) => k.name === 'GROQ_API_KEY').set, true);
+  assert.doesNotMatch(JSON.stringify(keys.body), /SECRET/);
+  assert.deepEqual((await client.get('/api/settings/remote')).body, { phone: 'mac.tail1234.ts.net' });
+});

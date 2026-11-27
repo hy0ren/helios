@@ -47,10 +47,12 @@ const EVIL = ['<img src=x onerror=alert(1)>', '[x](javascript:alert(1))', '<scri
   '[d](data:text/html,hi)', '[q](https://example.com/"onmouseover="alert(3))', '![pic](https://example.com/p.png)'].join('\n\n');
 const WIDE = 'w'.repeat(600) + '\n\n| ' + Array(10).fill('a-rather-long-column-header').join(' | ') + ' |\n|' + ' --- |'.repeat(10) + '\n| ' + Array(10).fill('cell').join(' | ') + ' |';
 const pieces = (text, n) => text.match(new RegExp(`[\\s\\S]{1,${n}}`, 'g'));
+let thinkNext = false;   /* the next chat reply reasons first */
 let together = 0, inflight = 0, barrier = null;   /* together: the next replies wait until this many are running in the brain at once */
 const local = async function*(_url, messages) {
   if (together && !String(messages?.[0]?.content).startsWith('Give a title')) { if (++inflight >= together) barrier.open(); await barrier.p; }
   if (fail) { fail = false; yield { kind: 'error' }; return; }
+  if (thinkNext && !String(messages?.[0]?.content).startsWith('Give a title')) { thinkNext = false; yield { kind: 'thinking', text: '**Reading the question**\n\nWeighing the options' }; await new Promise(r => setTimeout(r, 500)); }
   if (chunks) { for (const text of chunks) { yield { kind: 'text', text }; await new Promise(r => setTimeout(r, 15)); } yield { kind: 'done' }; return; }
   yield { kind: 'text', text: 'Stream <img src=x onerror=alert(1)> ' };
   await new Promise(r => setTimeout(r, gap)); yield { kind: 'text', text: 'complete' }; yield { kind: 'done' };
@@ -67,8 +69,9 @@ const backend = config => ({
       if (text === 'Build the thing') {
         await ctx.emit({ t: 'tool_call', id: 'b1', name: 'read_file', input: { path: 'plan.md' }, risk: 'read' });
         await ctx.emit({ t: 'tool_result', id: 'b1', ok: true, summary: 'Read plan.md' });
+        yield { t: 'thinking', v: '**Planning**\n\nWiring the build step' };
         await hold?.p; yield { t: 'text', v: 'Built the thing' };
-      } else yield { t: 'text', v: 'Heard: ' + text };
+      } else { yield { t: 'thinking', v: 'Trimming the answer' }; await wait(200); yield { t: 'text', v: 'Heard: ' + text }; }
       return;
     }
     if (text.endsWith(' ask')) { const r = await ctx.runTool('ask_session', { session: target, message: 'Check <b>this</b>' }); yield { t: 'text', v: 'Sender heard: ' + r.output }; }
@@ -85,6 +88,7 @@ const backend = config => ({
       yield { t: 'tool_result', id: 'c1', ok: true, summary: 'Edited cursor.txt' };
       yield { t: 'text', v: 'Cursor finished.' }; return;
     }
+    if (text === 'think') { yield { t: 'thinking', v: '**Reading the plan**\n\nChecking the build step' }; await wait(600); yield { t: 'text', v: 'Thought it through' }; return; }
     if (text === 'plain') { await wait(300); yield { t: 'text', v: 'Plain <img src=x onerror=alert(1)> reply' }; }
     if (text === 'Follow-up while editing') yield { t: 'text', v: 'Follow-up answer' };
     if (text.startsWith('review-link ')) yield { t: 'text', v: `[Inspect commit](${text.slice('review-link '.length)})` };
@@ -264,6 +268,12 @@ try {
   const requests = []; page.on('request', r => { if (r.url().endsWith('/api/chat')) requests.push(r.postDataJSON()); });
   const lv = ['low', 'medium', 'high', 'xhigh', 'max'];   /* this test brain has no models service: what the models offer */
   await page.route('**/api/models/capabilities', r => r.fulfill({ json: { claude: { levels: lv, fast: null }, codex: { levels: lv, ultra: true, fast: '1.5x speed' }, free: { levels: lv.slice(0, 3) }, local: { levels: [], thinking: true } } }));
+  await page.route(/\/api\/models\/capabilities\?provider=/, r => {
+    const {searchParams} = new URL(r.request().url());
+    const levels = searchParams.get('model')==='gpt-project' ? ['low','medium'] : ['low','high'];
+    return r.fulfill({json:{levels,fast:null,ultra:false}});
+  });
+  await page.route('**/api/agent-models', r => r.fulfill({ json: { claude: { models: [{ id:'sonnet',label:'Sonnet' }] }, codex: { models: [{ id:'gpt-project',label:'gpt-project' }] } } }));
   const cdp = await context.newCDPSession(page); await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
   await page.goto(server.url); await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
@@ -449,6 +459,12 @@ try {
   await win(A).locator('.entry.me', { hasText: 'From the phone' }).waitFor();
   assert.deepEqual(await win(A).locator('.entry.me').allInnerTexts(), ['hi', 'First question', 'Format **this** <b>please</b>', 'From the phone']);
   assert.equal(await win(A).locator('.cx-new > *').count(), 0, 'no turn left as live nodes');
+  // Thinking: shown live above the reply, folded once it answers, and still there to open after the turn is saved.
+  thinkNext = true; await win(A).locator('textarea').fill('Think first'); await win(A).locator('textarea').press('Enter');
+  await page.waitForFunction(id => [...document.querySelectorAll('.ws-win')].some(w => w.querySelector('.chat-thought.live .ct-gist')?.textContent === 'Weighing the options'), A);
+  await win(A).locator('.entry.me', { hasText: 'Think first' }).waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('.ws-win .ws-rec .chat-thought summary')].some(s => /^Thought for \d+s$/.test(s.textContent)));
+  assert.equal(await win(A).locator('.cx-new > *').count(), 0, 'the thought moved onto the saved reply');
   await win(A).locator('.ws-title').click(); await page.waitForFunction(id => Helios.current.page === id, A);
 
   // The divider between A and the B/C column resizes, and stops at the minimum width.
@@ -554,12 +570,30 @@ try {
   await row(P).waitFor({ state: 'hidden' });
   await fold(real).click(); await row(P).waitFor();
   assert.equal(await wins().count(), 1); assert.equal(await page_(), P);
+  await page.locator('#tree [data-add="ws-organize-projects"]').click();
+  const organize = page.getByRole('dialog', { name: 'Organize projects' });
+  await organize.locator(`[data-project-folder="${real}"]`).getByRole('button', { name: 'Session defaults', exact: true }).click();
+  const defaults = page.getByRole('dialog', { name: 'Session defaults' });
+  await defaults.getByRole('combobox', { name: 'Model', exact: true }).selectOption('Claude');
+  await defaults.locator('[name="model"]').fill('sonnet');
+  await defaults.getByRole('combobox', { name: 'Reasoning effort', exact: true }).selectOption('high');
+  await defaults.getByRole('textbox', {name:'Worktree branch prefix'}).fill('feature');
+  await defaults.getByRole('button', { name: 'Save', exact: true }).click();
+  await defaults.waitFor({ state: 'detached' });
+  assert.equal((await harness.projectOrganization()).find(entry=>entry.folder===real).defaults.branchPrefix,'feature/');
+  await page.reload(); await signedIn(); await fold(real).waitFor();
   // Its New session row opens the dialog on that folder; the session lands in the same folder row.
   await under(real).getByRole('button', { name: 'New session' }).click();
   assert.equal(await dlg.locator('[name="cwd"]').inputValue(), real);
-  await dlg.locator('[name="backend"]').selectOption('Local coder');
+  assert.equal(await dlg.locator('[name="backend"]').inputValue(), 'Claude');
+  assert.equal(await dlg.locator('[name="model"]').inputValue(), 'sonnet');
+  assert.equal(await dlg.locator('[name="effort"]').inputValue(), 'high');
+  assert.equal(await dlg.locator('[name="mode"]').inputValue(), 'default');
   await dlg.locator('button[type="submit"]').click(); await dlg.waitFor({ state: 'detached' });
   const P2 = (await sessions()).map(s => s.id).find(id => id !== P);
+  assert.equal(harness.get(P2).backend, 'Claude');
+  assert.equal(harness.get(P2).model, 'sonnet');
+  assert.equal(harness.get(P2).effort, 'high');
   await page.waitForFunction(id => Helios.current.page === id, P2);
   await page.waitForFunction(([f, n]) => document.querySelectorAll(`#tree .tree-ghead[data-tip="${f}"] + .t-gbody .t-row[data-page]`).length === n, [real, 2]);
   assert.equal(await fold(real).count(), 1);
@@ -594,6 +628,14 @@ try {
   assert.equal(await proj.locator('.entry.me', { hasText: 'plain' }).count(), 1);
   await page.reload(); await signedIn(); await proj.waitFor();
   assert.equal(await proj.locator('textarea').inputValue(), '', 'sent project draft stays cleared after reload');
+
+  // think: reasoning shows live above the reply, folds to "Thought for Ns", and is never replayed.
+  await send('think');
+  await page.waitForFunction(() => document.querySelector('.ws-proj-log .chat-thought.live .ct-gist')?.textContent === 'Checking the build step');
+  await proj.locator('[data-ws-reply]', { hasText: 'Thought it through' }).waitFor(); await idle();
+  assert.match(await proj.locator('.chat-thought summary').last().textContent(), /^Thought for \d+s$/);
+  await page.reload(); await signedIn(); await proj.waitFor(); await proj.locator('[data-ws-reply]', { hasText: 'Thought it through' }).waitFor();
+  assert.equal(await proj.locator('.chat-thought:not([hidden])').count(), 0, 'reasoning is live only');
 
   // markdown: a project window renders the same reply, streamed in small pieces.
   await send('markdown'); await idle();
@@ -742,6 +784,7 @@ try {
   await sub.getByRole('button', { name: /Open/ }).click();
   const watch = page.locator('.ws-win', { has: page.locator('.ws-title', { hasText: /^Builder$/ }) });
   await watch.locator('.ws-log', { hasText: 'Read plan.md' }).waitFor();
+  await sub.locator('.ws-step', { hasText: 'Wiring the build step' }).waitFor();   // the row shows what the Builder is thinking
   const tell = watch.locator('textarea');
   await tell.waitFor();
   assert.equal(await tell.getAttribute('placeholder'), 'Tell Builder…');
@@ -751,6 +794,7 @@ try {
   await queued.locator('.ws-queued', { hasText: 'Queued, Builder will read this after its current step' }).waitFor();
   assert.equal(await queued.evaluate(n => getComputedStyle(n, '::before').content), '"You"');
   hold.open(); hold = null;
+  await watch.locator('.chat-thought summary', { hasText: /^Thought for \d+s$/ }).waitFor();   // its window folds what it thought before answering
   await proj.locator('[data-ws-reply]', { hasText: 'The team finished.' }).waitFor();
   await findStatus.getByText('1 of 1', {exact:true}).waitFor();
   await find.fill('Read plan.md');
@@ -759,7 +803,7 @@ try {
   await watch.locator('[data-ws-reply]', { hasText: 'Heard: shorter please' }).waitFor();
   assert.equal(await watch.locator('.ws-queued').count(), 0, 'delivered');
   assert.equal(await queued.count(), 1, 'shown once');
-  assert.deepEqual(await watch.locator('.ws-log > .entry').evaluateAll(es => es.map(e => [getComputedStyle(e, '::before').content, e.querySelector('p').textContent])),
+  assert.deepEqual(await watch.locator('.ws-log > .entry').evaluateAll(es => es.map(e => [getComputedStyle(e, '::before').content, e.querySelector(':scope > p, :scope > .md p').textContent])),
     [['"Task"', 'Build the thing'], ['"Builder"', 'Built the thing'], ['"You"', 'shorter please'], ['"Builder"', 'Heard: shorter please']]);
   assert.equal(await sub.count(), 1);
   assert.match(await sub.innerText(), /Builder/); assert.match(await sub.innerText(), /Built the thing/);
@@ -951,6 +995,23 @@ try {
     await xw.locator('.cc-e', { hasText: 'Max · Ultra' }).waitFor();
     assert.deepEqual(cfg.at(-1), { ultra: true });
     await page.keyboard.press('Escape');
+    await xw.locator('[data-wp="model"]').click();
+    await page.getByRole('menuitem', {name:/^Model version/}).click();
+    const version = page.getByRole('dialog', {name:'Codex model version'});
+    await version.locator('datalist option[value="gpt-project"]').waitFor({state:'attached'});
+    await version.locator('[name="model"]').fill('gpt-project');
+    await version.getByRole('button',{name:'Use model',exact:true}).click();
+    await xw.locator('[data-wp="model"][data-tip="gpt-project"]').waitFor();
+    assert.deepEqual(cfg.at(-1), {backend:'Codex',model:'gpt-project'});
+    await version.waitFor({state:'detached'});
+    await xw.locator('.cc-e').filter({hasText:/^Medium$/}).waitFor();
+    await xw.locator('[data-wp="model"]').click();
+    await page.getByRole('menuitem',{name:/^Effort/}).click();
+    assert.deepEqual(await page.locator('.menu.float [role="menuitemradio"]').allInnerTexts().then(items=>items.map(item=>item.split('\n')[0])),['Low','Medium']);
+    assert.equal(await page.locator('.menu.float [role="menuitemcheckbox"]').count(),0);
+    await page.getByRole('menuitemradio',{name:/^Low/}).click();
+    await xw.locator('.cc-e').filter({hasText:/^Low$/}).waitFor();
+    assert.deepEqual(cfg.at(-1),{effort:'low'});
     page.off('request', spy);
     const composer = xw.locator('.ws-dock'), box = composer.getByRole('textbox');
     const image = composer.getByRole('img',{name:'Attached image'});
@@ -1257,6 +1318,17 @@ try {
   assert.equal(await fork.locator('textarea').inputValue(), '');
   const forkId = await page.evaluate(() => Helios.current.page);
   assert.equal(harness.get(forkId).forkedFrom.id, P);
+  await fork.getByRole('button',{name:'Open source turn',exact:true}).click({timeout:3500});
+  await page.waitForFunction(id => Helios.current.page===id,P);
+  await editTurn.locator('.entry.me').first().waitFor();
+  await page.waitForFunction(() => document.activeElement?.closest('.ws-turn')?.textContent.includes('Edited the file.'));
+  await page.locator('.ws-win.focus').getByRole('button',{name:'More',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Related sessions',exact:true}).click();
+  const related = page.getByRole('dialog',{name:'Related sessions',exact:true});
+  await related.getByRole('heading',{name:'Continued from this session',exact:true}).waitFor();
+  await related.getByRole('button',{name:/^Fork of /}).click();
+  await related.waitFor({state:'detached'});
+  await page.waitForFunction(id => Helios.current.page===id,forkId);
   await fork.getByRole('button', { name: 'Close window' }).click();
   await fork.waitFor({ state: 'detached' });
   await proj.locator('textarea').fill('Keep this source draft');
@@ -1341,6 +1413,55 @@ try {
   await browserFiles.getByRole('button',{name:'readme.txt',exact:true}).click();
   await filePreview.locator('pre').waitFor();
   assert.equal(await filePreview.locator('pre').textContent(),'working version\n');
+  const projectSearch=browserFiles.getByRole('searchbox',{name:'Search project files'});
+  await projectSearch.fill('hello & world');
+  await browserFiles.getByRole('button',{name:'preview-fixture/hello & world.txt',exact:true}).click();
+  await filePreview.locator('pre').waitFor();
+  assert.equal(await filePreview.locator('pre').textContent(),'<script>preview only</script>\n世界\n');
+  await browserFiles.getByRole('combobox',{name:'Search in'}).selectOption('content');
+  const contentRequest=page.waitForRequest(req=>{
+    const url=new URL(req.url());
+    return url.pathname===new URL(filesEndpoint).pathname && !url.search && req.method()==='POST' && req.postDataJSON()?.q==='PREVIEW ONLY';
+  });
+  await projectSearch.fill('PREVIEW ONLY');
+  await contentRequest;
+  const lineResult=browserFiles.getByRole('button',{name:/preview-fixture\/hello & world\.txt:1/});
+  await lineResult.click();
+  assert.equal(await filePreview.locator('mark').textContent(),'<script>preview only</script>');
+  assert.equal(await filePreview.locator('script').count(),0);
+  const firstLine=filePreview.getByRole('spinbutton',{name:'First line'});
+  const lastLine=filePreview.getByRole('spinbutton',{name:'Last line'});
+  assert.equal(await firstLine.inputValue(),'1');
+  await lastLine.fill('3');
+  const attachRange = filePreview.getByRole('button',{name:'Add lines to draft',exact:true});
+  await attachRange.click({timeout:3500});
+  await filePreview.getByText('Choose a line range within this preview.',{exact:true}).waitFor();
+  await filePreview.locator('pre').evaluate(pre=>{
+    const range=document.createRange();
+    range.selectNodeContents(pre);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    pre.dispatchEvent(new PointerEvent('pointerup'));
+  });
+  assert.equal(await lastLine.inputValue(),'2');
+  await attachRange.click({timeout:3500});
+  await browserFiles.waitFor({state:'detached'});
+  await fileDraft.and(page.locator(':focus')).waitFor();
+  const fileExcerpt = proj.getByRole('button',{name:'File excerpt · ./preview-fixture/hello & world.txt:1–2',exact:true});
+  await fileExcerpt.click();
+  assert.equal(await proj.locator('.ws-excerpt-preview').textContent(),'<script>preview only</script>\n世界');
+  assert.equal(harness.events(gitId).length,0,'attaching lines leaves them in the draft');
+  await page.reload(); await signedIn(); await fileExcerpt.waitFor();
+  await proj.getByRole('button',{name:'Remove file excerpt from ./preview-fixture/hello & world.txt:1–2',exact:true}).click();
+  await fileExcerpt.waitFor({state:'detached'});
+  await proj.locator('[data-ws="menu"]').click();
+  await page.getByRole('menuitem',{name:'Project files',exact:true}).click();
+  await browserFiles.getByRole('combobox',{name:'Search in'}).selectOption('content');
+  await projectSearch.fill('private value');
+  await browserFiles.getByText('No matching lines',{exact:true}).waitFor();
+  assert.equal(await browserFiles.locator('.ws-file-list button').count(),0);
+  await projectSearch.fill('');
+  await browserFiles.getByRole('button',{name:'Open folder preview-fixture',exact:true}).waitFor();
   await browserFiles.getByRole('button',{name:'Close',exact:true}).click();
   await browserFiles.waitFor({state:'detached'});
   await rm(fileRoot,{recursive:true,force:true});
@@ -1398,6 +1519,17 @@ try {
   await gitDialog.getByRole('button', { name: 'Refresh' }).click();
   await gitDialog.getByText('fresh.txt', { exact: true }).click();
   await gitDialog.getByText('+new file', { exact: true }).waitFor();
+  const freshFile = gitDialog.locator('details.ws-diff',{has:page.getByText('fresh.txt',{exact:true})});
+  await freshFile.getByRole('button',{name:'Stage file',exact:true}).click();
+  await freshFile.getByRole('button',{name:'Unstage file',exact:true}).waitFor();
+  assert.match((await harness.gitChanges(gitId,{path:'fresh.txt',kind:'staged'})).patch,/^\+new file$/m);
+  await freshFile.getByRole('button',{name:'Unstage file',exact:true}).click();
+  await freshFile.getByRole('button',{name:'Stage file',exact:true}).waitFor();
+  assert.equal(await readFile(join(checkout,'fresh.txt'),'utf8'),'new file\n');
+  const indexURL = '/api/harness/sessions/'+gitId+'/git/index';
+  await assert.rejects(page.evaluate(url=>Helios.call('POST',url,{path:'.env',action:'stage'}),indexURL),/protected|outside/i);
+  assert.equal((await fetch(server.url+indexURL,{method:'POST',headers:{origin:new URL(server.url).origin,'content-type':'application/json'},
+    body:JSON.stringify({path:'fresh.txt',action:'stage'})})).status,401);
   const reviewSource = gitDialog.getByLabel('Review source');
   await reviewSource.selectOption('refs/remotes/origin/main');
   await gitDialog.getByText('Changes since the merge base with origin/main', { exact: true }).waitFor();
@@ -1409,6 +1541,7 @@ try {
   assert.doesNotMatch(comparisonPatch, /^\+(?:new file|working version)$/m);
   await gitDialog.getByText('readme.txt', { exact: true }).click();
   await gitDialog.getByText('+branch-only version', { exact: true }).waitFor();
+  assert.equal(await gitDialog.getByRole('button',{name:'Stage file',exact:true}).count(),0);
   assert.equal(await gitDialog.getByText('fresh.txt', { exact: true }).count(), 0);
   assert.equal(await gitDialog.getByText('+working version', { exact: true }).count(), 0);
   await reviewSource.selectOption('commits');
@@ -1431,8 +1564,24 @@ try {
   await gitDialog.getByText('fresh.txt', { exact: true }).waitFor();
   await gitDialog.getByText('Other worktrees', { exact: true }).click();
   const primary = await realpath(repo);
+  const statusFixture = join(primary,'worktree-status-fixture.txt');
+  await writeFile(statusFixture,'untracked work\n');
   await gitDialog.getByRole('option', { name: new RegExp('review-primary') }).waitFor({ state: 'attached' });
   await gitDialog.getByRole('combobox', { name: 'Worktree' }).selectOption(primary);
+  await gitDialog.getByText('Has local changes',{exact:true}).waitFor();
+  await gitDialog.getByRole('button',{name:'Check cleanup',exact:true}).click();
+  await gitDialog.getByText('This is the primary checkout.',{exact:true}).waitFor();
+  const otherReviewCount = harness.list().length;
+  await gitDialog.getByRole('button',{name:'Review changes',exact:true}).click();
+  const otherReview = page.getByRole('dialog',{name:'Worktree changes',exact:true});
+  await otherReview.getByText('worktree-status-fixture.txt',{exact:true}).click();
+  await otherReview.getByText('+untracked work',{exact:true}).waitFor();
+  assert.equal(harness.list().length,otherReviewCount,'reviewing another checkout leaves the session list alone');
+  await otherReview.getByRole('button',{name:'Close',exact:true}).click();
+  await rm(statusFixture);
+  await proj.getByRole('button',{name:'Git changes'}).click();
+  await gitDialog.getByText('Other worktrees',{exact:true}).click();
+  await gitDialog.getByRole('combobox',{name:'Worktree'}).selectOption(primary);
   await gitDialog.getByRole('button', { name: 'Open worktree' }).click();
   const newSession = page.getByRole('dialog', { name: 'New session' });
   assert.equal(await newSession.locator('[name="cwd"]').inputValue(), primary);
@@ -1443,12 +1592,82 @@ try {
   assert.equal(harness.get(primaryId).cwd, primary);
   assert.equal(harness.get(primaryId).mode, 'default');
   assert.deepEqual(harness.events(primaryId), []);
+  const countBeforeResume = harness.list().length;
+  await closeAll();
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),gitId);
+  await proj.getByRole('button',{name:'Git changes'}).click();
+  await gitDialog.getByText('Other worktrees',{exact:true}).click();
+  await gitDialog.getByRole('combobox',{name:'Worktree'}).selectOption(primary);
+  await gitDialog.getByRole('button',{name:'Check cleanup',exact:true}).click();
+  await gitDialog.getByText('A saved project session uses this folder.',{exact:true}).waitFor();
+  await gitDialog.getByRole('group',{name:'Sessions in this worktree'}).getByRole('button',{name:/^Resume /}).click();
+  await page.waitForFunction(id=>Helios.current.page===id,primaryId);
+  assert.equal(harness.list().length,countBeforeResume,'resuming the checkout opens its existing session');
+  await closeAll();
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),primaryId);
+
+  // Compare a different checkout's committed changes without including its local edits.
+  await proj.getByRole('button',{name:'Git changes'}).click();
+  await gitDialog.getByText('Other worktrees',{exact:true}).click();
+  const linkedCheckout = await realpath(checkout);
+  await gitDialog.getByRole('combobox',{name:'Worktree'}).selectOption(linkedCheckout);
+  await gitDialog.getByRole('button',{name:'Review changes',exact:true}).click();
+  const linkedSource = otherReview.getByLabel('Review source');
+  await linkedSource.selectOption('refs/remotes/origin/main');
+  assert.equal(await linkedSource.locator('option[value="commits"]').count(),0);
+  await otherReview.getByText('readme.txt',{exact:true}).click();
+  await otherReview.getByText('+branch-only version',{exact:true}).waitFor();
+  const [worktreePatch] = await Promise.all([
+    page.waitForEvent('download'),otherReview.getByRole('button',{name:'Download full patch'}).click()
+  ]);
+  assert.equal(worktreePatch.suggestedFilename(),'comparison.patch');
+  const patchText = await readFile(await worktreePatch.path(),'utf8');
+  assert.match(patchText,/^\+branch-only version$/m);
+  assert.doesNotMatch(patchText,/working version|staged version|fresh\.txt/);
+  const reviewURL = '/api/harness/sessions/'+primaryId+'/git?'+new URLSearchParams({worktrees:'1',checkout:linkedCheckout,review:'1'});
+  for (const invalid of [
+    '&base=refs/remotes/origin/main&path=readme.txt',
+    '&base=refs/remotes/origin/main&export=1',
+    '&base=refs/remotes/origin/main&base=refs/heads/workspace-review',
+    '&base=refs/remotes/origin/main&kind=staged',
+    '&commit='+history.head
+  ]) {
+    await assert.rejects(page.evaluate(url=>Helios.call('GET',url),reviewURL+invalid),/Invalid worktree /);
+  }
+  await linkedSource.selectOption('');
+  await otherReview.getByText('fresh.txt',{exact:true}).waitFor();
+  await otherReview.getByRole('button',{name:'Close',exact:true}).click();
+
+  // Remove a clean worktree through passkey confirmation and keep its branch.
+  const removable = await harness.createWorktree(primaryId,{name:'cleanup-fixture',start:'refs/remotes/origin/main',branch:'worktree-cleanup-fixture'});
+  const removeURL = '/api/harness/sessions/'+primaryId+'/git/submit-remove-worktree';
+  await assert.rejects(page.evaluate(({url,checkout})=>Helios.call('POST',url,{checkout,revision:'0'.repeat(64)}),
+    {url:removeURL,checkout:removable.path}),/Step-up required/);
+  await proj.getByRole('button',{name:'Git changes'}).click();
+  await gitDialog.getByText('Other worktrees',{exact:true}).click();
+  const checkoutPicker = gitDialog.getByRole('combobox',{name:'Worktree'});
+  await checkoutPicker.selectOption(removable.path);
+  await gitDialog.getByRole('button',{name:'Check cleanup',exact:true}).click();
+  await gitDialog.getByRole('button',{name:'Remove worktree',exact:true}).click();
+  const removeDialog = page.getByRole('dialog',{name:'Remove worktree',exact:true});
+  await removeDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal(await realpath(removable.path),removable.path);
+  await gitDialog.getByRole('button',{name:'Remove worktree',exact:true}).click();
+  await removeDialog.getByRole('button',{name:'Remove worktree',exact:true}).click();
+  await removeDialog.waitFor({state:'detached'});
+  await checkoutPicker.getByRole('option',{name:/cleanup-fixture/}).waitFor({state:'detached'});
+  await assert.rejects(realpath(removable.path),{code:'ENOENT'});
+  assert.equal((await readFile(join(repo,'.git/refs/heads/worktree-cleanup-fixture'),'utf8')).trim(),history.base);
+  await gitDialog.getByRole('button',{name:'Close',exact:true}).click();
 
   // Create a named worktree in the temp repository, then open a new session there.
   const createUrl = `${server.url}/api/harness/sessions/${primaryId}/git/worktree`;
   const unattended = await fetch(createUrl, { method: 'POST', headers: { origin: new URL(server.url).origin, 'content-type': 'application/json' },
     body: JSON.stringify({ name: 'unauthorized', start: 'HEAD' }) });
   assert.equal(unattended.status, 401);
+  const branchDefaults={backend:'Auto',effort:'medium',branchPrefix:'feature/'};
+  const expectBranch=branch=>page.waitForFunction(value=>document.querySelector('dialog[open] [name="branch"]')?.value===value,branch);
+  await harness.organizeProject(primary,{defaults:branchDefaults});
   await proj.getByRole('button', { name: 'Git changes' }).click();
   await gitDialog.getByText('Other worktrees', { exact: true }).click();
   await gitDialog.getByRole('button', { name: 'Create worktree' }).click();
@@ -1459,6 +1678,7 @@ try {
   assert.equal(await createWorktree.locator('[name="start"]').inputValue(), 'refs/heads/workspace-review');
   assert.equal(await createWorktree.locator('[name="start"] option[value="refs/remotes/origin/main"]').evaluate(option => option.disabled), true);
   await checkoutMode.selectOption('new');
+  await expectBranch('feature/new-checkout');
   await createWorktree.getByRole('textbox', { name: 'New branch name' }).fill('helios/review');
   await createWorktree.locator('[name="start"]').selectOption('refs/remotes/origin/main');
   await createWorktree.getByRole('button', { name: 'Create worktree', exact: true }).click();
@@ -1476,27 +1696,32 @@ try {
   await reviewSource.selectOption('commits');
   await commit.selectOption(history.ancestor);
   await gitDialog.getByRole('status').filter({ hasText: 'Changes in commit ' + history.ancestor.slice(0, 12) }).waitFor();
+  await harness.organizeProject(primary, { defaults: { backend: 'Claude', effort: 'high', checkout:'worktree', branchPrefix:'feature/' } });
   await gitDialog.getByRole('button', { name: 'Create worktree from commit' }).click();
   assert.equal(await createWorktree.locator('[name="start"]').inputValue(), history.ancestor);
   await createWorktree.getByRole('textbox', { name: 'Folder name' }).fill('historical-checkout');
   await createWorktree.getByRole('button', { name: 'Create worktree', exact: true }).click();
   const earlier = join(await realpath(dir), 'historical-checkout');
   assert.equal(await newSession.locator('[name="cwd"]').inputValue(), earlier);
+  await page.waitForFunction(() => document.querySelector('dialog[open] [name="backend"]')?.value === 'Claude');
+  assert.equal(await newSession.locator('[name="effort"]').inputValue(), 'high');
+  assert.equal(await newSession.locator('[name="checkout"]').inputValue(), 'folder','a worktree already created by Git changes opens directly');
   assert.equal(await readFile(join(earlier, 'readme.txt'), 'utf8'), 'shared version\n');
   assert.equal(await readFile(join(checkout, 'readme.txt'), 'utf8'), 'working version\n');
 
   await newSession.getByRole('button', { name: 'Cancel' }).click();
-  await page.evaluate(path => Helios.workspace.newProject(path), checkout);
-  await newSession.locator('[name="checkout"]').selectOption('worktree');
+  await page.evaluate(path => Helios.workspace.newProject(path), harness.get(gitId).cwd);
+  await newSession.locator('[name="worktreeName"]').waitFor();
+  assert.equal(await newSession.locator('[name="checkout"]').inputValue(),'worktree');
   await newSession.locator('[name="worktreeName"]').fill('isolated-session');
-  await newSession.locator('[name="worktreeBranch"]').fill('helios/isolated-session');
+  assert.equal(await newSession.locator('[name="worktreeBranch"]').inputValue(),'feature/isolated-session');
   await newSession.locator('[name="backend"]').selectOption('Local coder');
   await newSession.getByRole('button', { name: 'Create', exact: true }).click();
   await newSession.waitFor({ state: 'detached' });
   await page.waitForFunction(id => Helios.current.section === 'chats' && Helios.current.page !== id, gitId);
   const isolated = await page.evaluate(() => Helios.current.page);
   assert.equal(harness.get(isolated).cwd, join(await realpath(dir), 'isolated-session'));
-  assert.equal((await harness.gitChanges(isolated)).branch, 'helios/isolated-session');
+  assert.equal((await harness.gitChanges(isolated)).branch, 'feature/isolated-session');
   assert.deepEqual(harness.events(isolated), []);
   for (const id of [gitId, primaryId, isolated]) {
     const row = page.locator(`#tree [data-page="${id}"]`);
@@ -1505,7 +1730,13 @@ try {
   }
   await page.locator(`#tree [data-add="ws-project:${primary}"]`).click();
   assert.equal(await newSession.locator('[name="cwd"]').inputValue(), primary);
+  await newSession.locator('[name="worktreeName"]').fill('suggested name');
+  assert.equal(await newSession.locator('[name="worktreeBranch"]').inputValue(),'feature/suggested-name');
+  await newSession.locator('[name="worktreeBranch"]').fill('custom/branch');
+  await newSession.locator('[name="worktreeName"]').fill('changed name');
+  assert.equal(await newSession.locator('[name="worktreeBranch"]').inputValue(),'custom/branch');
   await newSession.getByRole('button', { name: 'Cancel' }).click();
+  await harness.organizeProject(primary, { defaults: null });
 
   const manage = page.locator('#tree [data-add="ws-organize-projects"]');
   const organization = page.getByRole('dialog', { name: 'Organize projects' });
@@ -1579,11 +1810,13 @@ try {
     return id;
   };
   const { turnId: carryTurn } = await harness.send(gitId, carried);
+  await harness.organizeProject(primary,{defaults:branchDefaults});
   await page.locator('.ws-win.focus').getByRole('button', { name:'Fork here', exact:true }).waitFor();
   await sessionMenu.click();
   await page.getByRole('menuitem', { name:'Continue in new worktree', exact:true }).click();
   const handoff = page.getByRole('dialog', { name:'Continue in new worktree' });
   await handoff.locator('[name="name"]').fill('handoff-checkout');
+  await expectBranch('feature/handoff-checkout');
   await handoff.locator('[name="branch"]').fill('helios/handoff');
   await handoff.getByRole('checkbox', { name:'Copy staged and unstaged edits and new files' }).check();
   const carriedWorktree = page.waitForResponse(r => new URL(r.url()).pathname === '/api/harness/sessions/' + gitId + '/fork' && r.request().method() === 'POST');
@@ -1599,6 +1832,13 @@ try {
   assert.equal(await readFile(join(handoffPath, 'fresh.txt'), 'utf8'), 'new file\n');
   assert.deepEqual((await harness.gitChanges(handoffId)).files.find(file => file.path === 'fresh.txt'), { path:'fresh.txt', staged:'?', working:'?' });
   assert.equal(await readFile(join(checkout, 'readme.txt'), 'utf8'), 'working version\n');
+  await page.evaluate(id => {
+    const source = Helios.workspace.windows().find(w=>w.leaf.id===id);
+    if (source) Helios.workspace.close(source.key);
+  },gitId);
+  await page.locator('.ws-win.focus').getByRole('button',{name:'Open source turn',exact:true}).click();
+  await page.waitForFunction(id=>Helios.current.page===id,gitId);
+  await page.waitForFunction(prompt=>document.activeElement?.textContent===prompt,carried);
 
   await closeAll();
   await page.evaluate(id => Helios.workspace.open({ kind:'project', id }, 'focus'), gitId);
@@ -1623,10 +1863,14 @@ try {
   await checkpoints.locator('.ws-checkpoint-row', { hasText:'Before review' }).getByRole('button', { name:'Continue from checkpoint' }).click();
   const resume = page.getByRole('dialog', { name:'Continue from checkpoint' });
   await resume.getByRole('textbox', { name:'Worktree folder name' }).fill('checkpoint-checkout');
+  await expectBranch('feature/checkpoint-checkout');
+  await resume.locator('[name="branch"]').fill('');
   const resumedWorktree = page.waitForResponse(r=>new URL(r.url()).pathname==='/api/harness/sessions/'+gitId+'/fork'&&r.request().method()==='POST');
   await resume.getByRole('button', { name:'Continue', exact:true }).click();
   const resumeResponse = await resumedWorktree;
   const resumeId = await expectHandoff(resumeResponse,carried);
+  assert.ok(!('branch' in resumeResponse.request().postDataJSON().worktree),'clearing a suggestion requests a detached worktree');
+  assert.equal((await harness.gitChanges(resumeId)).branch,'HEAD (no branch)');
   assert.deepEqual(harness.get(resumeId).forkedFrom,{id:gitId,turnId:automaticTurn});
   await page.locator('.ws-win.focus .entry.me').getByText('Automatic review',{exact:true}).waitFor();
   await page.emulateMedia({reducedMotion:'reduce'});
@@ -1876,6 +2120,7 @@ try {
   const workOn = pr.getByRole('button', { name:'Work on this pull request', exact:true });
   await workOn.click();
   const startPull = page.getByRole('dialog', { name:'Work on this pull request', exact:true });
+  await expectBranch('feature/pr-42');
   await startPull.getByRole('button', { name:'Create worktree', exact:true }).click();
   await startPull.getByText('The pull request changed. Refresh the review.', { exact:true }).waitFor();
   await assert.rejects(readFile(join(dir,'pr-42','.git')), {code:'ENOENT'});
@@ -2168,8 +2413,11 @@ try {
   await assert.rejects(harness.createGithubIssueSession(secondInboxSession.id,{link:savedIssue}),/different repository/i);
   await assert.rejects(harness.createGithubIssueSession(issueChat,{link:savedIssue,worktree:{name:'unsafe-issue',carryEdits:true}}),/clean checkout/i);
   assert.equal(harness.list().length,beforeIssueSessions);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const issueContainer=page.locator('dialog.dlg').filter({has:page.locator('h2').filter({hasText:/^GitHub issue$/})});
   const workDialog=page.getByRole('dialog',{name:'Work on this issue',exact:true});
   const startIssue=async()=>{
+    await page.locator('.ws-win.focus [data-ws="menu"]').focus();
     assert.equal(await page.evaluate(({id,link})=>Helios.workspace.openGithubIssue(id,link),{id:issueChat,link:savedIssue}),true);
     await issueDialog.getByRole('button',{name:'Work on this issue',exact:true}).click();
     await workDialog.getByLabel('Checkout').waitFor();
@@ -2181,6 +2429,7 @@ try {
     assert.equal(created.status(),201,await created.text());
     assert.deepEqual(created.request().postDataJSON(),{link:savedIssue,...(worktree?{worktree}:{})});
     const {session:{id}}=await created.json();
+    await issueContainer.waitFor({state:'detached'});
     await page.waitForFunction(id=>Helios.current.page===id,id);
     await page.locator('.ws-win.focus .ws-title').getByText('Issue #7 · Keyboard bug',{exact:true}).waitFor();
     const result=harness.get(id);
@@ -2188,6 +2437,7 @@ try {
     assert.deepEqual(harness.events(id),[]);
     assert.equal(await page.locator('.ws-win.focus').getByRole('textbox',{name:'Message',exact:true}).inputValue(),
       'Investigate this GitHub issue and propose an approach.\n\n'+savedIssue);
+    await page.locator('.ws-win.focus textarea:focus').waitFor();
     assert.equal(result.mode,issueSource.mode);
     assert.equal(result.sensitivity,issueSource.sensitivity);
     return result;
@@ -2199,10 +2449,10 @@ try {
   await startIssue();
   await workDialog.getByLabel('Checkout').selectOption('worktree');
   await workDialog.getByLabel('Worktree folder name').fill('issue-workspace-fixture');
-  await workDialog.getByLabel('New branch name').fill('helios/issue-workspace-fixture');
-  const isolatedIssue=await createIssueChat({name:'issue-workspace-fixture',branch:'helios/issue-workspace-fixture'});
+  await expectBranch('feature/issue-workspace-fixture');
+  const isolatedIssue=await createIssueChat({name:'issue-workspace-fixture',branch:'feature/issue-workspace-fixture'});
   assert.equal(isolatedIssue.cwd,join(dirname(issueSource.cwd),'issue-workspace-fixture'));
-  assert.equal((await harness.gitChanges(isolatedIssue.id)).branch,'helios/issue-workspace-fixture');
+  assert.equal((await harness.gitChanges(isolatedIssue.id)).branch,'feature/issue-workspace-fixture');
   assert.equal(githubGit(isolatedIssue.cwd,['rev-parse','HEAD']).stdout.toString(),githubGit(issueSource.cwd,['rev-parse','HEAD']).stdout.toString());
   assert.equal(githubGit(isolatedIssue.cwd,['status','--porcelain']).stdout.toString(),'');
   await restart();

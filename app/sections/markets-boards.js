@@ -9,6 +9,8 @@
   const change = v => v == null ? '<span class="delta flat">—</span>' : h.delta(v);
   const price = r => r.price == null ? '—' : (r.currency === 'USD' && !r.symbol.startsWith('^') ? '$' : '') + number(r.price, Math.abs(r.price) < 1 ? 4 : 2);
   const breadth = s => `${s.up} up, ${s.down} down`;
+  /* the status line under the title: a plain read of the breadth, then the biggest mover; every figure is the one computed here */
+  const mood = s => s.up > s.down ? `Mostly up today: ${breadth(s)}.` : s.down > s.up ? `Mostly down today: ${breadth(s)}.` : `Split about evenly today: ${breadth(s)}.`;
   const retry = what => h.button('Try again', { attrs: `data-mb-retry="${what}"` });
   const failed = (heading, name, what) => h.panel(heading, '', h.empty(`Helios couldn’t reach Yahoo for ${esc(name)}. Try again in a few minutes.`, retry(what)), { status: 'warn' });
 
@@ -29,13 +31,13 @@
   const row = (r, source) => `<a class="mr" href="${esc(mk.href(r.symbol))}"${ai(`${r.name}, ${price(r)}\n${r.symbol}${r.pct == null ? '' : `, ${signed(r.pct)} on the day`}. From ${source}.`, 'metric')}><span class="mr-n">${esc(r.name)}<small>${esc(r.symbol)}</small></span>${mk.spark(r.points, (r.pct ?? 0) >= 0)}<span class="mr-x">${change(month(r.points))}</span><span class="mr-x">${change(quarter(r.points))}</span><b class="num">${price(r)}</b>${change(r.pct)}</a>`;
   function summary(v) {
     const top = v.groups.flatMap(g => g.rows).filter(r => r.pct != null).reduce((a, r) => !a || Math.abs(r.pct) > Math.abs(a.pct) ? r : a, null);
-    return breadth(v.breadth) + (top ? `, with ${esc(top.name)} moving most at ${signed(top.pct)}.` : '.');
+    return mood(v.breadth) + (top ? ` ${esc(top.name)} moved the most, ${top.pct < 0 ? 'down' : 'up'} ${Math.abs(top.pct).toFixed(2)}%.` : '');
   }
   function page(id, s = {}) {
     const title = TITLES[id], groups = s.view ? s.view.groups.filter(g => g.rows.length) : [];
     if (!groups.length) return h.pageHead(title, s.view || s.failed ? '' : 'Loading the latest prices.') + (s.view || s.failed ? failed('Prices unavailable', title, 'board') : h.panel('', '', h.skeletonRows(6), { status: 'none' }));
     const one = groups.length === 1, panels = groups.map(g => { const rows = sorted(g.rows, s.sort).map(r => row(r, s.view.source || 'Yahoo')).join(''); return h.panel(esc(g.title), '', one ? `<div class="mkt-two">${colHead + colHead}${rows}</div>` : colHead + rows); }).join('');
-    const note = s.failed ? `<p class="mkt-note">Couldn’t update just now. Showing prices from ${clock(s.view.asOf)}. ${retry('board')}</p>` : `<p class="mkt-note">${s.view.source ? `From ${esc(s.view.source)}, because Yahoo isn’t answering. Updated` : 'From Yahoo, updated'} ${clock(s.view.asOf)}.</p>`;
+    const note = s.failed ? `<p class="mkt-note">Couldn’t update just now. Showing prices from ${clock(s.view.asOf)}. ${retry('board')}</p>` : `<p class="mkt-note">${s.view.source ? `Prices from ${esc(s.view.source)}, since Yahoo isn’t answering. Checked at` : 'Prices from Yahoo, checked at'} ${clock(s.view.asOf)}.</p>`;
     return h.pageHead(title, summary(s.view), sortSeg(s.sort || 'listed')) + `<div class="mb-board" style="--n:${Math.min(groups.length, 3)}">${panels}</div>${mk.supplyPanel(s.supply || [])}${note}`;
   }
 

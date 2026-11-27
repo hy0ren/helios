@@ -56,7 +56,7 @@ export function parseProposal(text: string, tools: Pick<Tool, 'name'>[]): Propos
   return { final: text.trim() };
 }
 
-async function ask(provider: Provider, prompt: string, ctx: HarnessContext): Promise<string> {
+async function* ask(provider: Provider, prompt: string, ctx: HarnessContext): AsyncGenerator<HarnessEvent, string> {
   const cwd = await mkdtemp(join(tmpdir(), 'helios-harness-'));
   try {
     if (ctx.getSensitivity() !== 'cloud') throw new SensitivityRaised();
@@ -64,8 +64,9 @@ async function ask(provider: Provider, prompt: string, ctx: HarnessContext): Pro
     let text = '', done = false;
     for await (const d of provider({ prompt, cwd, signal, ...(image ? { image } : {}) })) {
       if (d.kind === 'text') { text += d.text; if (text.length > 200_000) throw new Error('Cloud reply too large'); }
+      else if (d.kind === 'thinking') yield { t: 'thinking', v: d.text };
       else if (d.kind === 'error') { if (d.cap) throw new CapHit(d.cap.resetsAt); throw new Error(d.message === CLAUDE_LOGIN_REQUIRED ? CLAUDE_LOGIN_REQUIRED : 'Model request failed'); }
-      else done = true;
+      else if (d.kind === 'done') done = true;
     }
     if (!done) throw new Error('Model request failed');
     return text;
@@ -91,7 +92,7 @@ export async function* cloudTurn(provider: Provider, tools: Tool[], system: stri
   while (true) {
     // Every call rechecks: a private result must never reach the next cloud prompt.
     if (ctx.getSensitivity() !== 'cloud') throw new SensitivityRaised();
-    const reply = await ask(provider, `${system}\n\n${protocol(tools)}\n\n${render(entries)}`, ctx);
+    const reply = yield* ask(provider, `${system}\n\n${protocol(tools)}\n\n${render(entries)}`, ctx);
     const proposal = parseProposal(reply, tools);
     if ('final' in proposal) { if (proposal.final) yield { t: 'text', v: proposal.final }; return; }
     if (proposal.say) { yield { t: 'text', v: proposal.say + '\n' }; entries.push({ text: `Helios: ${proposal.say}` }); }

@@ -5,13 +5,21 @@
   const VOICES = [['af_heart', 'Heart'], ['af_bella', 'Bella'], ['af_nicole', 'Nicole'], ['am_adam', 'Adam'], ['am_michael', 'Michael'], ['bf_emma', 'Emma (British)'], ['bm_george', 'George (British)']];
   const LEVEL = { local: 'Stays on this Mac', summary: 'Cloud sees a local summary only', cloud: 'Cloud models can read it' };
   const THEMES = [['helios', 'Dark, the flight deck'], ['luna', 'Darker, for night'], ['apollo', 'Light, for day'], ['auto', 'Follows the clock']];
-  const S = { models: null, agentModels: null, voice: null, privacy: null, health: null };
-  const SOURCES = { models: '/api/model-choices', agentModels: '/api/agent-models', voice: '/api/voice/settings', privacy: '/api/settings/privacy', health: '/api/health' };
-  const saving = new Set();
+  const S = { models: null, agentModels: null, voice: null, privacy: null, health: null, instructions: null, keys: null, remote: null, tokens: null, devices: null };
+  const SOURCES = { models: '/api/model-choices', agentModels: '/api/agent-models', voice: '/api/voice/settings', privacy: '/api/settings/privacy', health: '/api/health',
+    instructions: '/api/settings/instructions', keys: '/api/settings/keys', remote: '/api/settings/remote', tokens: '/api/ingest-tokens', devices: '/api/devices' };
+  const INSTRUCTIONS_MAX = 8000;
+  let draft = null;   // unsaved instructions survive re-renders
+  let minted = null;  // a new token, shown once until Done
+  const saving = new Set(), scrolls = {};
   const motion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   let loading = false, attempted = false, query = '';
   const onSettings = () => H.current.section === 'settings';
   const opts = (list, on) => list.map(([v, l]) => `<option value="${esc(v)}"${v === on ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  /* A few short choices: a segmented control, like Claude Code's. Same data-set hook as a select; the button carries the value. */
+  const seg = (key, list, on, label) => `<div class="seg" role="group" aria-label="${label}">${list.map(([v, l, tip]) => `<button type="button" data-set="${key}" data-value="${esc(v)}" aria-pressed="${v === on}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(l)}</button>`).join('')}</div>`;
+  /* On or off: a switch, like Claude Code's toggles. Same data-set hook; a click flips aria-checked and saves "on" or "off". */
+  const toggle = (key, on, label) => `<button type="button" class="set-switch" role="switch" data-set="${key}" aria-checked="${!!on}" aria-label="${label}"${saving.has(key) ? ' disabled' : ''}></button>`;
   const select = (key, list, on, label) => `<select class="input" data-set="${key}" aria-label="${label}"${saving.has(key) ? ' disabled' : ''}>${opts(list, on)}</select>`;
   async function loadAll() {
     if (!H.live || loading) return;
@@ -40,10 +48,10 @@
     }
   }
   const waiting = () => attempted && !loading ? h.empty('Helios couldn’t load these settings.') : h.skeletonRows(2);
-  const offline = (title) => H.live ? waiting() : h.lrow(title, 'Available when connected to Helios.', '');
+  const offline = () => H.live ? waiting() : '<p class="set-empty">Available when connected to Helios.</p>';
   function modelRows() {
     const m = S.models, am = S.agentModels;
-    if (!m || !am) return offline('Which models');
+    if (!m || !am) return offline();
     const claude = am.claude.models.map(x => [x.id, x.label]).concat(m.claude.map(x => [x, x.charAt(0).toUpperCase() + x.slice(1) + ' (latest)']));
     const codex = [['', 'Codex default']].concat(am.codex.models.map(x => [x.id, x.label]));
     const local = (role) => m.local.filter(x => x.role === role).map(x => [x.id, x.name]);
@@ -56,7 +64,7 @@
     const v = S.voice;
     return v ? h.lrow('Voice', '', select('v:voice', VOICES, v.voice, 'Voice')) +
       h.lrow('Speaking speed', '', `<span class="num" data-speed>${v.speed}×</span><input type="range" min="0.5" max="2" step="0.1" value="${v.speed}" data-set="v:speed" aria-label="Speaking speed"${saving.has('v:speed') ? ' disabled' : ''}>`) +
-      h.lrow('Talking to Helios', 'Click the mic, or hold Control.', '') : offline('Voice');
+      h.lrow('Talking to Helios', 'Click the mic, or hold Control.', '') : offline();
   }
   function notificationRows() {
     const push = H.notify && H.notify.canPush && H.notify.canPush();
@@ -70,8 +78,60 @@
       h.lrow('Agent city', 'See every agent and what it is doing.', '', { href: '#/agents/city' });
   }
   function deviceRows() {
-    return h.lrow('Add your iPhone', 'Opens Helios over Tailscale and signs in with Face ID.', `<div class="set-stack">${h.button('Add phone', { size: 'sm', attrs: 'data-pair' })}<div class="set-pair" aria-live="polite"></div></div>`) +
-      (window.heliosDesktop ? '' : h.lrow('This browser', 'Signs this browser out of Helios.', h.button('Sign out', { size: 'sm', attrs: 'data-set-act="signout"' })));
+    const phone = S.remote ? S.remote.phone : undefined;
+    return (S.remote ? h.lrow('Phone access', phone ? `On at ${esc(phone)}, through Tailscale and only for your own login.` : 'Not set up on this Mac yet. It’s turned on when Helios is installed with a Tailscale address.',
+        `<span class="set-state${phone ? ' on' : ''}">${phone ? 'On' : 'Off'}</span>`) : '') +
+      h.lrow('Add your iPhone', phone === null ? 'Turn on phone access first.' : 'Makes a one-time link, good for 10 minutes. Open it on your phone and sign in with Face ID.', `<div class="set-stack">${h.button('Add phone', { size: 'sm', attrs: `data-pair${phone === null ? ' disabled' : ''}` })}<div class="set-pair" aria-live="polite"></div></div>`) +
+      '';
+  }
+  const shortDate = (iso) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  /* Signed-in browsers and phones. The desktop app isn't a session: it signs in as your macOS user through the socket. */
+  function deviceListRows() {
+    if (!S.devices) return offline();
+    const app = window.heliosDesktop ? h.lrow('Helios app on this Mac', 'Signed in with your macOS account. Quit the app to sign it out.', '<span class="set-state on">This device</span>') : '';
+    return app + (S.devices.length ? S.devices.map(d => h.lrow(esc(d.label),
+      [d.phone ? 'Over Tailscale' : 'On this Mac', d.created ? 'signed in ' + shortDate(d.created) : 'signed in before Nov 27, 2026', 'stays signed in until ' + shortDate(d.expires)].join(', ').replace(/^./, c => c.toUpperCase()),
+      d.current ? `<span class="set-state on">This device</span>${h.button('Sign out', { size: 'sm', attrs: 'data-set-act="signout"' })}`
+        : h.button('Sign out', { variant: 'ghost', size: 'sm', attrs: `data-device-out="${esc(d.id)}" data-device-label="${esc(d.label)}"` }))).join('')
+      : (app ? '' : '<p class="set-empty">No browsers or phones are signed in.</p>'));
+  }
+  /* Custom instructions: one text, saved to System/Instructions.md, added to every chat reply. */
+  function instructionsBlock() {
+    if (!S.instructions) return offline();
+    const saved = S.instructions.text || '', text = draft ?? saved;
+    return `<div class="set-text"><textarea class="input" data-instructions rows="9" maxlength="${INSTRUCTIONS_MAX}" aria-label="Custom instructions" placeholder="For example: Call me Daniel. Keep answers short and skip the preamble. I work in Python and TypeScript.">${esc(text)}</textarea>` +
+      `<div class="set-text-foot"><span class="num" data-instructions-count>${text.length.toLocaleString()} / ${INSTRUCTIONS_MAX.toLocaleString()}</span>${h.button('Save', { variant: 'primary', size: 'sm', attrs: `data-set-act="instructions"${text.trim() === saved.trim() ? ' disabled' : ''}` })}</div></div>`;
+  }
+  /* Keys: names and whether each is set, grouped by what they're for. Values never reach the app. */
+  function keyGroups() {
+    if (!S.keys) return h.group('API keys', offline());
+    const areas = new Map();
+    S.keys.keys.forEach(k => { if (!areas.has(k.area)) areas.set(k.area, []); areas.get(k.area).push(k); });
+    const state = (on) => `<span class="set-state${on ? ' on' : ''}">${on ? 'Set' : 'Not set'}</span>`;
+    return [...areas].map(([area, keys], i) => h.group(esc(area), keys.map(k => h.lrow(esc(k.what), `<code>${esc(k.name)}</code>`, state(k.set))).join(''),
+        i ? {} : { sub: `${S.keys.keys.filter(k => k.set).length} of ${S.keys.keys.length} set. Values stay on this Mac and are never shown here. To add or change a key, edit the .env file in the Helios folder.` })).join('') +
+      (S.keys.other.length ? h.group('Other keys', S.keys.other.map(n => h.lrow(`<code>${esc(n)}</code>`, n.startsWith('PLAID_') ? 'A linked bank' : n.startsWith('MCP_') ? 'An MCP server' : '', state(true))).join('')) : '');
+  }
+  function tokenRows() {
+    if (!S.tokens) return offline();
+    const host = S.remote && S.remote.phone;
+    const fresh = minted ? `<div class="set-minted" role="status"><p class="set-hint">Copy this token now. Helios shows it only once.</p>` +
+      `<label class="set-link">Health import token<input class="input" readonly value="${esc(minted.token)}" data-minted></label>` +
+      `<p class="set-hint">In the Shortcut, send health data to ${host ? `<code>https://${esc(host)}/api/ingest/health</code>` : 'Helios’s phone address (set up phone access first)'} with the header <code>Authorization: Bearer</code> and this token.</p>` +
+      `<div class="set-minted-actions">${h.button('Copy token', { size: 'sm', attrs: 'data-set-act="token-copy"' })}${h.button('Done', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="token-done"' })}</div></div>` : '';
+    return fresh + (S.tokens.length ? S.tokens.map(t => h.lrow('Health import token', `Made ${esc(new Date(t.created).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }))}. Lets a Shortcut on your phone send health data.`,
+      h.button('Revoke', { variant: 'danger', size: 'sm', attrs: `data-token-revoke="${esc(t.id)}"` }))).join('') : '<p class="set-empty">No tokens. A token lets a Shortcut on your phone send health data to Helios.</p>');
+  }
+  /* Connected accounts, from the Connectors collection (live or sample): status, last sync, Sync now. */
+  function accountRows() {
+    const list = H.data.list('connectors');
+    if (!list.length) return '<p class="set-empty">No accounts yet. Connect Gmail, Calendar and more from Connectors.</p>';
+    return list.map(c => {
+      const bad = !!c.need || (c.err || []).slice(-1)[0] > 0;
+      const desc = c.need ? esc(c.need) : [c.what, c.last ? 'Synced ' + c.last : ''].filter(Boolean).map(esc).join('. ');
+      return h.lrow(esc(c.name), desc, `<span class="set-state${bad ? ' warn' : ' on'}">${bad ? 'Needs attention' : 'Connected'}</span>` +
+        (H.live ? h.button('Sync now', { variant: 'ghost', size: 'sm', attrs: `data-sync="${esc(c.id)}"` }) : ''));
+    }).join('');
   }
   function motionRow() {
     const on = !!(motion && motion.matches);
@@ -82,8 +142,14 @@
       h.lrow('Running since', '', hl.brainStartedAt ? esc(new Date(hl.brainStartedAt).toLocaleString()) : 'Unknown') +
       h.lrow('Data location', 'Plain files you can open in Obsidian any time.', '~/Helios/Vault');
   }
+  const gb = (n) => (n / 2 ** 30).toFixed(n >= 100 * 2 ** 30 ? 0 : 1) + ' GB';
+  const since = (s) => { const d = Math.floor(s / 86400), hrs = Math.floor(s % 86400 / 3600); return d ? `${d} day${d === 1 ? '' : 's'}, ${hrs} h` : `${hrs} h ${Math.floor(s % 3600 / 60)} min`; };
   function statusRows(hl) {
-    return (hl.internet === false ? h.lrow('Offline', 'No internet connection right now.', '') : '') +
+    const st = hl.studio;
+    return (st ? h.lrow('Memory', '', `<span class="num">${gb(st.memUsed)} of ${gb(st.memTotal)}</span>`) +
+      h.lrow('Storage', '', `<span class="num">${gb(st.diskUsed)} of ${gb(st.diskTotal)}</span>`) +
+      h.lrow('Mac up for', '', `<span class="num">${since(st.uptime)}</span>`) : '') +
+      (hl.internet === false ? h.lrow('Offline', 'No internet connection right now.', '') : '') +
       (hl.restartNeeded ? h.lrow('Newer code is waiting', 'Restart Helios to use it.', '') : '');
   }
   /* Plain text for a bug report: health fields only, no tokens, paths beyond the vault name, or sign-in data. */
@@ -97,13 +163,57 @@
       line('Data location', '~/Helios/Vault'),
       line('Copied', new Date().toISOString())].join('\n');
   }
+  async function saveInstructions(b) {
+    const area = document.querySelector('[data-instructions]'); if (!area) return;
+    b.disabled = true; b.textContent = 'Saving…';
+    try { S.instructions = await H.call('POST', SOURCES.instructions, { text: area.value }); draft = null; H.toast(S.instructions.text ? 'Saved instructions' : 'Cleared instructions'); }
+    catch (err) { H.toast(err.message); }
+    finally { if (onSettings()) H.rerender(); }
+  }
+  /* Desktop: Electron's main process asks in a native dialog, then mints. Browser: a passkey step-up first. */
+  async function newToken(b) {
+    b.disabled = true;
+    try {
+      let r;
+      if (window.heliosDesktop && window.heliosDesktop.ingestToken) { r = await window.heliosDesktop.ingestToken(); if (!r.ok) { if (!r.cancelled) throw new Error(r.error); return; } }
+      else r = await H.call('POST', SOURCES.tokens, { scope: 'health' }, { 'X-Helios-StepUp': await H.auth.stepUp() });
+      minted = { token: r.token };
+      S.tokens = await H.call('GET', SOURCES.tokens);
+      H.toast('Made a health import token');
+    } catch (err) { H.toast(err && err.name === 'NotAllowedError' ? 'The passkey check was cancelled. No token was made.' : (err && err.message) || 'Couldn’t make a token'); }
+    finally { if (onSettings()) H.rerender(); }
+  }
+  /* Desktop: the app has no session, so "others" is every browser and phone; say so, and ask either way. */
+  function confirmSignOutAll() {
+    const n = S.devices.filter(d => !d.current).length, all = !!window.heliosDesktop;
+    H.openDialog({ title: all ? 'Sign out all browsers and phones?' : 'Sign out all other devices?',
+      text: `${n} device${n === 1 ? '' : 's'} will need your passkey to sign in again.${all ? ' The Helios app on this Mac stays signed in.' : ' This one stays signed in.'}`, fields: '', submit: 'Sign out',
+      onSubmit() {
+        H.call('POST', '/api/devices/others', {}).then(r => { S.devices = S.devices.filter(d => d.current); H.toast(`Signed out ${r.signedOut} device${r.signedOut === 1 ? '' : 's'}`); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); });
+        return true;
+      } });
+  }
+  function confirmRevoke(id) {
+    H.openDialog({ title: 'Revoke this token?', text: 'Anything using it stops sending health data right away. This can’t be undone; you can make a new token later.', fields: '', submit: 'Revoke token',
+      onSubmit() {
+        H.call('DELETE', `/api/ingest-tokens/${id}`).then(() => { S.tokens = (S.tokens || []).filter(t => t.id !== id); H.toast('Revoked token'); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); });
+        return true;
+      } });
+  }
   function copyDiagnostics() {
     const text = diagnostics(S.health || {});
     Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => H.toast('Diagnostics copied'), () => H.toast('Couldn’t copy diagnostics'));
   }
-  function head(title, sub) {
-    const retry = H.live && attempted && Object.values(S).some(value => !value) ? h.button(loading ? 'Loading…' : 'Retry loading', { attrs: `data-set-act="retry"${loading ? ' disabled' : ''}` }) : '';
-    return h.pageHead(title, sub, retry + h.button('Close', { variant: 'ghost', size: 'sm', attrs: 'data-settings-close' }));
+  function head(title, actions) {
+    const retry = H.live && attempted && Object.values(S).some(value => !value) ? h.button(loading ? 'Loading…' : 'Retry loading', { size: 'sm', attrs: `data-set-act="retry"${loading ? ' disabled' : ''}` }) : '';
+    return `<header class="set-head"><h2>${esc(title)}</h2><div class="actions">${retry}${actions || ''}</div></header>`;
+  }
+  /* The modal's frame: title bar, a nav with the search on top (like Claude Code's), and the scrolling page. */
+  function nav(key) {
+    const tree = H.sections.find(s => s.id === 'settings').tree;
+    return `<nav class="set-nav" aria-label="Settings sections"><label class="set-find">${h.icon('search')}` +
+      `<input type="search" data-settings-search placeholder="Search" aria-label="Search settings" autocomplete="off" spellcheck="false" value="${esc(query)}"></label>` +
+      '<div class="set-tabs">' + tree.map(n => `<a class="set-nav-item" href="#/settings/${esc(n.id)}"${n.id === key && !needle() ? ' aria-current="page"' : ''}>${h.icon(n.icon)}<span>${esc(n.label)}</span></a>`).join('') + '</div></nav>';
   }
 
   /* Search: every category's body is built, its rows are matched on title and description, and the hits keep their
@@ -143,37 +253,62 @@
       : `<p class="set-empty">No settings match “${esc(query.trim())}”.</p>`;
   }
   const content = (key) => needle() ? results(needle()) : pages[key].body();
-  const searchField = () => `<input class="input set-search" type="search" data-settings-search placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false" value="${esc(query)}">`;
-  function shortcutRows() {
-    const actions = H.commands.all().filter(c => c.key != null).map(c => h.lrow(esc(c.title),esc(c.group),
-      `<div class="shortcut-setting"><kbd>${esc(c.shortcut || 'Unassigned')}</kbd><button type="button" class="btn sm" data-shortcut="${esc(c.id)}" aria-label="Change ${esc(c.title)} shortcut">Change</button></div>`));
-    const fixed = [['Close settings','Esc'],['Search settings','Command or Control F'],['Talk to Helios','Hold Control']];
-    if (window.heliosDesktop) fixed.push(['Toggle project terminal','Control `']);
-    return actions.concat(fixed.map(([label,key])=>h.lrow(label,'',`<kbd>${esc(key)}</kbd>`))).join('');
+  /* One group per command area (Navigation, View, Chats…), in the order commands are registered; fixed keys last. */
+  function shortcutGroups() {
+    const byGroup = new Map();
+    H.commands.all().filter(c => c.key != null).forEach(c => {
+      if (!byGroup.has(c.group)) byGroup.set(c.group, []);
+      byGroup.get(c.group).push(h.lrow(esc(c.title), '',
+        `<button type="button" class="set-key" data-shortcut="${esc(c.id)}" aria-label="Change ${esc(c.title)} shortcut" title="Click to change"><kbd${c.shortcut ? '' : ' class="is-empty"'}>${esc(c.shortcut || 'Unassigned')}</kbd></button>`));
+    });
+    const mac = /Mac|iP/.test(navigator.platform);
+    const fixed = [['Close settings', 'Esc'], ['Search settings', mac ? '⌘ F' : 'Ctrl F'], ['Talk to Helios', mac ? 'Hold ⌃' : 'Hold Ctrl']];
+    if (window.heliosDesktop) fixed.push(['Toggle project terminal', mac ? '⌃ `' : 'Ctrl `']);
+    return [...byGroup].map(([g, rows], i) => h.group(esc(g), rows.join(''), i ? {} : { sub: 'Changes apply on this device. Click a shortcut to change it.' })).join('') +
+      h.group('Always', fixed.map(([label, key]) => h.lrow(label, '', `<kbd>${esc(key)}</kbd>`)).join(''), { sub: 'These keys can’t be changed.' });
   }
 
   function mount(el, key) {
     if (!attempted) loadAll();
-    const search = el.querySelector('[data-settings-search]'), body = el.querySelector('[data-settings-body]');
+    const search = el.querySelector('[data-settings-search]'), body = el.querySelector('[data-settings-body]'), main = el.querySelector('[data-set-main]');
+    const dlg = el.closest('dialog');
+    main.scrollTop = scrolls[key] || 0;
+    const here = el.querySelector('.set-nav [aria-current]'); if (here) here.scrollIntoView({ block: 'nearest', inline: 'nearest' });   // phone: the tab row scrolls
+    main.addEventListener('scroll', () => { scrolls[key] = main.scrollTop; }, { passive: true });
+    /* Opening focuses the search, like Claude Code; a nav click that re-rendered the page keeps focus on the nav. */
+    if (dlg && dlg.dataset.fresh) { delete dlg.dataset.fresh; search.focus({ preventScroll: true }); }
+    else if (dlg && !el.contains(document.activeElement)) { main.tabIndex = -1; main.focus({ preventScroll: true }); }
+    const sync = () => { const t = el.querySelector('.set-head h2'); if (t) t.textContent = needle() ? 'Search results' : pages[key].title;
+      const acts = el.querySelector('.set-head .actions'); if (acts) acts.hidden = !!needle();
+      el.querySelectorAll('.set-nav-item').forEach(a => { if (!needle() && a.getAttribute('href') === '#/settings/' + key) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
+    sync();
     const change = (e) => {
-      const c = e.target.closest('[data-set]'); if (!c) return;
-      const [kind, field] = c.dataset.set.split(':'), value = c.value;
+      const c = e.target.closest('[data-set]'); if (!c || c.dataset.value != null) return;
+      apply(c, c.value);
+    };
+    const apply = (c, value) => {
+      const [kind, field] = c.dataset.set.split(':');
       if (kind === 'theme') window.HeliosTheme.set(value);
       else if (kind === 'p') { H.prefs.set(field, value); H.toast('Saved'); }
       else if (kind === 'm' || kind === 'v') save(c, kind, field, field === 'speed' ? Number(value) : value);
     };
     const input = (e) => {
-      if (e.target.matches('[data-settings-search]')) { query = e.target.value; body.innerHTML = content(key); }
+      if (e.target.matches('[data-settings-search]')) { query = e.target.value; body.innerHTML = content(key); main.scrollTop = 0; sync(); }
+      else if (e.target.matches('[data-instructions]')) {
+        const v = draft = e.target.value, n = el.querySelector('[data-instructions-count]'), save = el.querySelector('[data-set-act="instructions"]');
+        n.textContent = `${v.length.toLocaleString()} / ${INSTRUCTIONS_MAX.toLocaleString()}`; save.disabled = v.trim() === (S.instructions.text || '').trim();
+      }
       else if (e.target.matches('[data-set="v:speed"]')) el.querySelector('[data-speed]').textContent = e.target.value + '×';
     };
-    /* Esc in the field clears it; a second Esc (field already empty) closes Settings. The shell skips Esc inside inputs. */
+    /* Esc in the field clears it; a second Esc (field already empty) closes the dialog, and with it Settings. */
     const keydown = (e) => {
-      if (e.key !== 'Escape' || !e.target.matches('[data-settings-search]')) return;
-      if (query) { e.preventDefault(); e.stopPropagation(); query = ''; search.value = ''; body.innerHTML = content(key); }
-      else H.closeSettings();
+      if (e.key !== 'Escape' || !e.target.matches('[data-settings-search]') || !query) return;
+      e.preventDefault(); e.stopPropagation(); query = ''; search.value = ''; body.innerHTML = content(key); sync();
     };
     const click = (e) => {
       if (e.target.closest('[data-settings-close]')) { H.closeSettings(); return; }
+      const item = e.target.closest('.set-nav-item');
+      if (item && query) { query = ''; if (item.getAttribute('href') === '#/settings/' + key) { e.preventDefault(); H.rerender(); } return; }
       const shortcut = e.target.closest('[data-shortcut]');
       if (shortcut) {
         const id = shortcut.dataset.shortcut;
@@ -183,44 +318,77 @@
         });
         return;
       }
+      const sw = e.target.closest('.set-switch');
+      if (sw) { const on = sw.getAttribute('aria-checked') !== 'true'; sw.setAttribute('aria-checked', String(on)); apply(sw, on ? '1' : ''); return; }
+      const pick = e.target.closest('.seg [data-value]');
+      if (pick) { pick.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === pick))); apply(pick, pick.dataset.value); return; }
+      const out = e.target.closest('[data-device-out]');
+      if (out) { out.disabled = true; H.call('DELETE', `/api/devices/${out.dataset.deviceOut}`).then(() => { S.devices = S.devices.filter(d => d.id !== out.dataset.deviceOut); H.toast('Signed out ' + out.dataset.deviceLabel); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); }); return; }
+      const revoke = e.target.closest('[data-token-revoke]');
+      if (revoke) { confirmRevoke(revoke.dataset.tokenRevoke); return; }
+      const sync = e.target.closest('[data-sync]');
+      if (sync) { sync.disabled = true; sync.textContent = 'Syncing…'; H.call('POST', `/api/connectors/${sync.dataset.sync}/sync`, {}).then(list => { if (Array.isArray(list)) H.data.replace('connectors', list); H.toast('Synced'); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); }); return; }
       const b = e.target.closest('[data-set-act]'); if (!b) return;
       if (b.dataset.setAct === 'signout') H.signOut();
       else if (b.dataset.setAct === 'retry') { b.disabled = true; b.textContent = 'Loading…'; loadAll(); }
       else if (b.dataset.setAct === 'diagnostics') copyDiagnostics();
+      else if (b.dataset.setAct === 'instructions') saveInstructions(b);
+      else if (b.dataset.setAct === 'connectors') H.navigate('connectors', 'linked');
+      else if (b.dataset.setAct === 'devices-out') confirmSignOutAll();
+      else if (b.dataset.setAct === 'token-new') newToken(b);
+      else if (b.dataset.setAct === 'token-copy') navigator.clipboard.writeText(minted.token).then(() => H.toast('Copied token'), () => H.toast('Couldn’t copy. Select the token and copy it.'));
+      else if (b.dataset.setAct === 'token-done') { minted = null; H.rerender(); }
+      else if (b.dataset.setAct === 'keys-reset') { H.commands.reset(); body.innerHTML = content(key); H.toast('Shortcuts reset'); }
       else H.notify.enablePush().then(() => H.rerender(), err => H.toast(err.message));
     };
     el.addEventListener('change', change); el.addEventListener('input', input); el.addEventListener('keydown', keydown); el.addEventListener('click', click);
   }
   const pages = {
-    general: { title: 'General', sub: 'Notifications, shortcuts, and links to Usage, Plugins and Trash.', body: () =>
+    general: { title: 'General', body: () =>
       h.group('Notifications', notificationRows()) +
-      h.group('Keyboard shortcuts', shortcutRows(), {sub:'Changes apply on this device.'}) +
       h.group('Everything else', [['Usage', 'command', 'usage', 'Subscription limits and resets'], ['Connectors', 'connectors', 'linked', 'Linked accounts and their health'], ['Plugins', 'plugins', 'overview', 'Skills, MCP servers and tools'], ['Local models', 'command', 'models', 'Load or add models on this Mac'], ['Offline knowledge', 'command', 'knowledge', 'Libraries Helios can search'], ['Trash', 'command', 'trash', 'Restore or permanently delete']].map(([l, s, p, sub]) => h.lrow(l, sub, '', { href: `#/${s}/${p}` })).join('')) },
-    appearance: { title: 'Appearance', sub: 'Theme, and whether motion follows your Mac’s setting.', body: () =>
-      h.group('Display', h.lrow('Theme', 'Changes the whole app.', select('theme', THEMES.map(([id, sub]) => [id, `${window.HeliosTheme.NAMES[id]}: ${sub}`]), window.HeliosTheme.get(), 'Theme')) + motionRow()) },
-    models: { title: 'Models', sub: 'Chat defaults, and the Claude, Codex and local models Helios uses.', body: () =>
+    personalization: { title: 'Personalization', body: () =>
+      h.group('Custom instructions', instructionsBlock(), { sub: 'What Helios should know about you and how it should answer. Added to every chat, on every model, including cloud models, so keep private details out.' }) },
+    appearance: { title: 'Appearance', body: () =>
+      h.group('Display', h.lrow('Theme', 'Helios is dark, Luna darker for night, Apollo light for day. Auto follows the clock.', seg('theme', THEMES.map(([id, sub]) => [id, window.HeliosTheme.NAMES[id], sub]), window.HeliosTheme.get(), 'Theme')) + motionRow()) },
+    models: { title: 'Models', body: () =>
       h.group('Chats', h.lrow('Default model', 'What new chats use. You can still change it in any chat.', select('p:model', H.MODELS.map(([l]) => [l, l]), H.prefs.model(), 'Default model')) +
-        h.lrow('Thinking level', 'How hard Helios thinks by default.', select('p:effort', H.EFFORTS.map(([l]) => [l, l]), H.prefs.effort(), 'Thinking level'))) +
+        h.lrow('Thinking level', 'How hard Helios thinks by default.', seg('p:effort', H.EFFORTS.map(([l, tip]) => [l, l, tip]), H.prefs.effort(), 'Thinking level')) +
+        h.lrow('Fast mode', 'Claude and Codex answer sooner. On Claude it uses extra usage credits.', toggle('p:fast', H.prefs.flag('fast'), 'Fast mode')) +
+        h.lrow('Ultra', 'Codex thinks longest on hard problems. Other models skip it.', toggle('p:ultra', H.prefs.flag('ultra'), 'Ultra')) +
+        h.lrow('Show thinking', 'Local models think before they answer. Turn off for quicker replies.', toggle('p:thinking', H.prefs.flag('thinking'), 'Show thinking')) +
+        h.lrow('Force local by default', 'The Helios panel starts with Force local on, so replies stay on this Mac.', toggle('p:local', H.prefs.flag('local'), 'Force local by default'))) +
       h.group('Models', modelRows()) },
-    voice: { title: 'Voice', sub: 'Voice, speaking speed, and how you talk to Helios.', body: () => h.group('Voice', voiceRows()) },
-    privacy: { title: 'Privacy', sub: 'What each folder may share, and what agents may do.', body: () =>
-      h.group('Folders', S.privacy ? Object.entries(S.privacy.folders).sort().map(([f, l]) => h.lrow(esc(f), '', esc(LEVEL[l] || l))).join('') : offline('Folder sharing'),
+    keyboard: { title: 'Keyboard', body: () =>
+      shortcutGroups(), actions: h.button('Reset to defaults', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="keys-reset"' }) },
+    voice: { title: 'Voice', body: () => h.group('', voiceRows()) },
+    accounts: { title: 'Accounts', body: () =>
+      h.group('Connected accounts', accountRows(), { sub: 'Read-only links Helios syncs from. Finances stay read-only: nothing here can pay or move money.', actions: h.button(H.data.list('connectors').length ? 'Manage' : 'Connect an account', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="connectors"' }) }) },
+    keys: { title: 'API keys', body: () => keyGroups() + h.group('Tokens Helios made', tokenRows(), { sub: 'Tokens other devices use to send data to Helios. Revoke one you no longer use.',
+      actions: H.live ? h.button('New health token', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="token-new"' }) : '' }) },
+    privacy: { title: 'Privacy', body: () =>
+      h.group('Folders', S.privacy ? Object.entries(S.privacy.folders).sort().map(([f, l]) => h.lrow(esc(f), '', esc(LEVEL[l] || l))).join('') : offline(),
         { sub: 'What each folder may share. Local-only notes are read only by models on this Mac.' }) +
       h.group('Agents and permissions', agentRows(), { sub: 'Installs always need your approval. Finances are read-only: no agent buys, pays, moves money or trades.' }) },
-    studio: { title: 'Studio', sub: 'Phone pairing, sign-in, this Helios version and diagnostics.', body: () => {
+    remote: { title: 'Remote access', body: () => H.live
+      ? h.group('Your phone', deviceRows(), { sub: 'Reach Helios from your iPhone. Nothing listens on the internet; your phone connects through Tailscale, signed in with your passkey.' }) +
+        h.group('Signed-in devices', deviceListRows(), { sub: 'Browsers and phones signed in with your passkey. Signing one out ends its session; it can sign in again with your passkey.',
+          actions: S.devices && S.devices.filter(d => !d.current).length > 1 ? h.button(window.heliosDesktop ? 'Sign out all browsers and phones' : 'Sign out all others', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="devices-out"' }) : '' })
+      : h.group('Your phone', offline()) },
+    studio: { title: 'Studio', body: () => {
       const hl = S.health, status = hl ? statusRows(hl) : '';
-      return (H.live ? h.group('Devices and sign-in', deviceRows()) : '') +
-        (hl ? h.group('About Helios', aboutRows(hl), { actions: h.button('Copy diagnostics', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="diagnostics"' }) }) : h.group('About Helios', offline('About Helios'))) +
+      return (hl ? h.group('About Helios', aboutRows(hl), { actions: h.button('Copy diagnostics', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="diagnostics"' }) }) : h.group('About Helios', offline())) +
         (status ? h.group('This Mac', status) : '');
     } },
   };
   function view(key) {
     const p = pages[key];
-    return { live: true, render: () => head(p.title, p.sub) + '<div class="u-col">' + searchField() + '<div data-settings-body>' + content(key) + '</div></div>', mount: el => mount(el, key) };
+    return { live: true, render: () => `<div class="set-top"><h1>Settings</h1>${h.button('', { variant: 'icon', icon: 'x', attrs: 'data-settings-close aria-label="Close settings" data-tip="Close (Esc)"' })}</div>` +
+      `<div class="set-shell">${nav(key)}<div class="set-main" data-set-main>${head(p.title, p.actions)}<div data-settings-body>${content(key)}</div></div></div>`, mount: el => mount(el, key) };
   }
   /* ⌘F on a settings page focuses the search field instead of the browser's find. */
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || (e.key || '').toLowerCase() !== 'f' || !onSettings() || document.querySelector('dialog[open]')) return;
+    if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || (e.key || '').toLowerCase() !== 'f' || !onSettings() || document.querySelector('dialog[open]:not(.settings-dlg)')) return;
     const search = document.querySelector('[data-settings-search]');
     if (!search) return;
     e.preventDefault(); search.focus(); search.select();

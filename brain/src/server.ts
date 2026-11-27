@@ -1,4 +1,5 @@
 import { MAX_AUDIO_BYTES, type Speech } from './voice/speech.ts';
+import type { Instructions } from './instructions.ts';
 import type { VoiceTurn } from './voice/turn.ts';
 import { randomUUID } from 'node:crypto';
 import { CLAUDE_FALLBACK, CODEX_FALLBACK, FREE_CAPS, type createCapabilities } from './capabilities.ts';
@@ -13,7 +14,7 @@ import type { EventLog } from './log.ts';
 import { proxyKiwix } from './kiwix.ts';
 import { validateChatRequest, type ChatService } from './chat.ts';
 import type { Knowledge } from './knowledge.ts';
-import { DEFAULT_CHOICES, type ModelManager } from './models.ts';
+import { DEFAULT_CHOICES, validModelName, type ModelManager } from './models.ts';
 import type { Caps } from './caps.ts';
 import type { Index } from './index-db.ts';
 import type { createPolicy } from './policy.ts';
@@ -55,6 +56,7 @@ export interface Deps {
   chat?: ChatService;
   capabilities?: ReturnType<typeof createCapabilities>;
   speech?: Speech;
+  instructions?: Instructions; keys?: () => Promise<object>;   // Settings: custom instructions; key names, set or not set (never values)
   voice?: VoiceTurn;
   codeDir?: string;
   harness?: Harness;
@@ -247,6 +249,41 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return json(res, 400, { error: (error as Error).message });
       }
     }
+    const gitApproval = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/git\/(preview|submit)-(remove-worktree|commit)$/.exec(path);
+    if (gitApproval) {
+      const [,id,action,operation] = gitApproval, submitting = action === 'submit';
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.harness) return json(res, 503, { error: 'Harness unavailable' });
+      res.setHeader('cache-control', 'no-store');
+      if (submitting) {
+        if (local) {
+          if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' });
+        } else await auth.requireStepUp(req);
+      }
+      try {
+        const input = await body(req, 32 * 1024);
+        const by = local ? 'desktop' : 'passkey';
+        const validRevision = typeof input?.revision === 'string' && /^[a-f0-9]{64}$/.test(input.revision);
+        if (operation === 'commit') {
+          if (!input || Array.isArray(input) || typeof input.message !== 'string' ||
+            Object.keys(input).some(key=>key!=='message'&&key!=='revision') ||
+            (submitting || Object.hasOwn(input,'revision')) && !validRevision) throw Error('Invalid Git commit request');
+          return json(res,200,submitting
+            ? await deps.harness.createCommit(id,input.message,input.revision,by)
+            : await deps.harness.previewCommit(id,input.message,input.revision));
+        }
+        if (!input || Array.isArray(input) || typeof input.checkout !== 'string' || !input.checkout ||
+          input.checkout.length > 4096 || /[\0\r\n]/.test(input.checkout) || Object.keys(input).length !== (submitting ? 2 : 1) ||
+          submitting && !validRevision) {
+          throw Error('Invalid worktree removal request');
+        }
+        return json(res, 200, submitting
+          ? await deps.harness.removeWorktree(id,input.checkout,input.revision,by)
+          : await deps.harness.previewWorktreeRemoval(id,input.checkout));
+      } catch (error) {
+        return json(res, 400, { error: (error as Error).message });
+      }
+    }
     if (path.startsWith('/api/harness/')) return harnessHttp(deps.harness, path, req, res);
     // Daniel adds someone himself: a new note, or the person of that name moved into the circle.
     if (path === '/api/people' && req.method === 'POST') {
@@ -390,6 +427,14 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' });
       return json(res, 200, auth.pair());
     }
+    // Settings: signed-in browsers and phones. Signing one out is a tightening, so a session (TCP) or the socket is enough.
+    if (path === '/api/devices') return req.method === 'GET' ? json(res, 200, auth.devices(local ? undefined : req)) : json(res, 405, { error: 'Method not allowed' });
+    if (path === '/api/devices/others') return req.method === 'POST' ? json(res, 200, { signedOut: await auth.signOutOthers(local ? undefined : req) }) : json(res, 405, { error: 'Method not allowed' });
+    const deviceRoute = /^\/api\/devices\/([0-9a-f]{32})$/.exec(path)?.[1];
+    if (deviceRoute) {
+      if (req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
+      return await auth.signOut(deviceRoute) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'That device is already signed out' });
+    }
     if (path === '/api/approvals') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
       return json(res, 200, deps.approvals?.pending() ?? []);
@@ -431,12 +476,14 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       try { return json(res, 200, await queue(() => deps.professional!.importLinkedIn(Buffer.concat(chunks)))); }
       catch (e) { return json(res, 400, { error: /LinkedIn export/.test((e as Error).message) ? (e as Error).message : 'Couldn’t read that LinkedIn export' }); }
     }
-    // Ingest tokens: minted with a passkey step-up, shown once; listing never shows a token.
+    // Ingest tokens: minted after a passkey step-up (browser) or the desktop app's native dialog (socket), shown once; listing never shows a token.
     if (path === '/api/ingest-tokens') {
       if (!deps.ingestAuth) return json(res, 503, { error: 'Ingest unavailable' });
       if (req.method === 'GET') return json(res, 200, await deps.ingestAuth.list());
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-      await auth.requireStepUp(req);
+      // Browser: a passkey step-up. Desktop (socket): only Electron's main process sets x-helios-approver, after its native dialog.
+      if (local) { if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' }); }
+      else await auth.requireStepUp(req);
       const input = await body(req, 1024) as any;
       if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'scope') || !SCOPES.includes(input.scope)) return json(res, 400, { error: 'Give a scope: health' });
       return json(res, 201, await deps.ingestAuth.mint(input.scope));
@@ -538,6 +585,16 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     }
     if (path === '/api/city' && req.method === 'GET') return deps.city ? json(res, 200, await deps.city.view()) : json(res, 503, { error: 'Agent city unavailable' });
     if (path === '/api/usage') return req.method === 'GET' ? json(res, 200, await usage.get(new URL(req.url!, 'http://x').searchParams.has('fresh'))) : json(res, 405, { error: 'Method not allowed' });
+    if (path === '/api/settings/instructions') {
+      if (!deps.instructions) return json(res, 503, { error: 'Instructions unavailable' });
+      if (req.method === 'GET') return json(res, 200, await deps.instructions.get());
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      try { return json(res, 200, await deps.instructions.set((await body(req, 64 * 1024) as { text: string })?.text)); }
+      catch { return json(res, 400, { error: 'Instructions must be text, up to 8,000 characters' }); }
+    }
+    if (path === '/api/settings/keys' && req.method === 'GET') return deps.keys ? json(res, 200, await deps.keys()) : json(res, 503, { error: 'Keys unavailable' });
+    // Phone access goes through tailscale serve to this port; the brain knows only whether a Tailscale address is set.
+    if (path === '/api/settings/remote' && req.method === 'GET') return json(res, 200, { phone: deps.config.hosts.find(h => !/^(127\.0\.0\.1|localhost):/.test(h)) ?? null });
     if (path === '/api/settings/privacy' && req.method === 'GET') {
       const over = (await deps.vault.read('System/Sensitivity.md').catch(() => null))?.fm.folders;
       return json(res, 200, { folders: { ...FOLDERS, ...(over && typeof over === 'object' ? over : {}) } });
@@ -618,6 +675,15 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const note = await deps.vault.read(def.path), record = agentRecord(note);
       index.upsert('agents', record, note);
       return json(res, 200, record);
+    }
+    if (path === '/api/calendars') {
+      if (!deps.gcal) return json(res, 503, { error: 'Calendar unavailable' });
+      if (req.method === 'GET') return json(res, 200, { calendars: await deps.gcal.calendars() });
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      const input = await body(req, 64 * 1024) as any;
+      await deps.gcal.choose(input?.calendars);
+      deps.connectors?.sync('gcal').catch(() => {}); // the connector records any failure
+      return json(res, 200, { calendars: await deps.gcal.calendars() });
     }
     const event = /^\/api\/events(?:\/(ev-[0-9a-f]{32}))?$/.exec(path);
     if (event && req.method !== 'GET') {
@@ -799,7 +865,15 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     if (path === '/api/models/capabilities') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.models) return json(res, 503, { error: 'Models unavailable' });
-      const c = await deps.models.choices?.() ?? DEFAULT_CHOICES, cap = deps.capabilities;
+      const cap = deps.capabilities;
+      const query = new URL(req.url!, 'http://local').searchParams;
+      if (query.has('provider') || query.has('model')) {
+        const provider = query.get('provider'), model = query.get('model');
+        if ((provider !== 'claude' && provider !== 'codex') || !validModelName(model)) return json(res, 400, { error: 'Choose a Claude or Codex model' });
+        const fallback = provider === 'claude' ? CLAUDE_FALLBACK : CODEX_FALLBACK;
+        return json(res, 200, await (cap?.[provider](model) ?? fallback));
+      }
+      const c = await deps.models.choices?.() ?? DEFAULT_CHOICES;
       const [claude, codex, dflt] = [await (cap?.claude(c.claude) ?? CLAUDE_FALLBACK), await (cap?.codex(c.codex) ?? CODEX_FALLBACK), (await cap?.all())?.codexDefault ?? ''];
       return json(res, 200, { claude: { model: c.claude, levels: claude.levels, fast: claude.fast }, codex: { model: c.codex || dflt, levels: codex.levels, ultra: codex.ultra, fast: codex.fast }, free: { levels: FREE_CAPS.levels }, local: { levels: [], thinking: true } });
     }
@@ -978,7 +1052,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       // An ingest token is not a session: anywhere else it is refused outright, before Origin or session checks.
       if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens its own route' });
       // PATCH and DELETE exist only for Daniel's calendar, project, People, agent, Comms, cost-basis and model-choice edits, ingest-token revokes, under the same Origin check as POST.
-      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|city|chats|comms)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
+      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|city|chats|comms|devices)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
       if (path.startsWith('/kiwix/')) {
         if (!local) await auth.requireSession(req, false);
@@ -986,7 +1060,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       if (!isApi) return await serveStatic(path, res);
       if (local) {
-        if (/^\/api\/mail\/[^/]+\/send$/.test(path) || /^\/api\/proposals\/[^/]+\/approve$/.test(path) || (path === '/api/ingest-tokens' && req.method === 'POST')) return json(res, 403, { error: 'Passkey step-up required in browser' });
+        if (/^\/api\/mail\/[^/]+\/send$/.test(path) || /^\/api\/proposals\/[^/]+\/approve$/.test(path)) return json(res, 403, { error: 'Passkey step-up required in browser' });
         if (path === '/api/auth/session') return json(res, 200, { signedIn: true, local: true });
         if (path.startsWith('/api/auth/')) return json(res, 404, { error: 'Not found' }); // passkeys are for network clients
         return await api(path, req, res, true);

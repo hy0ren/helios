@@ -12,8 +12,12 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld('heliosDesktop', Object
   submitReview: (id, review) => ipcRenderer.invoke('helios:submit-review', id, review),
   requestReviewers: (id, request) => ipcRenderer.invoke('helios:submit-reviewers', id, request),
   replyToReview: (id, request) => ipcRenderer.invoke('helios:submit-reply', id, request),
+  removeWorktree: (id, checkout) => ipcRenderer.invoke('helios:submit-remove-worktree', id, { checkout }),
+  createCommit: (id, input) => ipcRenderer.invoke('helios:submit-commit', id, input),
   pair: () => ipcRenderer.invoke('helios:pair'),
-  projectPreview: (id, address) => ipcRenderer.invoke('helios:preview-show', id, address),
+  ingestToken: () => ipcRenderer.invoke('helios:ingest-token'),
+  previewTabs: true,
+  projectPreview: (id, address, previousHandle) => ipcRenderer.invoke('helios:preview-show', id, address, previousHandle),
   previewLayout: (handle, bounds) => ipcRenderer.send('helios:preview-layout', handle, bounds),
   previewLoad: (handle, address) => ipcRenderer.invoke('helios:preview-load', handle, address),
   previewAddress: handle => ipcRenderer.invoke('helios:preview-address', handle),
@@ -41,6 +45,8 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld('heliosDesktop', Object
   },
   ...(process.platform === 'darwin' ? {
     openProject: (id, target) => ipcRenderer.invoke('helios:open-project', id, target),
+    openProjectFile: (id,target,file,line) => ipcRenderer.invoke('helios:open-project',id,target,file,line),
+    projectServers: id => ipcRenderer.invoke('helios:project-servers', id),
     projectTerminal: (id, bounds) => ipcRenderer.invoke('helios:terminal-show', id, bounds),
     terminalLayout: (handle, bounds) => ipcRenderer.send('helios:terminal-layout', handle, bounds),
     onTerminalHidden: callback => {
@@ -54,6 +60,7 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld('heliosDesktop', Object
       return () => ipcRenderer.removeListener('helios:terminal-excerpt', fn);
     },
   } : {}),
+  menuShortcuts: values => ipcRenderer.send('helios:menu-shortcuts', values),
   onMenu: callback => { const fn = (_event, command) => { if (typeof command === 'string') callback(command); }; ipcRenderer.on('helios:menu', fn); return () => ipcRenderer.removeListener('helios:menu', fn); },
   onOpen: callback => { const fn = (_event, value) => callback(value); ipcRenderer.on('helios:open', fn); return () => ipcRenderer.removeListener('helios:open', fn); }
 }));

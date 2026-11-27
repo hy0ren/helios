@@ -64,3 +64,17 @@
 .entry .md .table th{position:static;height:26px;background:none}
 .entry .md .table td{height:auto;padding-top:6px;padding-bottom:6px;vertical-align:top}
 .entry .md .table .md-c{text-align:center}
+
+/* Reasoning while Helios works: an arc rule (machine work) like the ember rule on Daniel's messages, one live line, the rest folded */
+.chat-thought{margin:2px 0 8px;padding-left:10px;border-left:2px solid var(--arc-wash);max-width:68ch}
+.chat-thought.live{border-left-color:var(--arc)}
+.chat-thought summary{display:flex;align-items:baseline;gap:8px;min-width:0;list-style:none;cursor:pointer;font-size:var(--t-sm);line-height:1.5;color:var(--ink-3)}
+.chat-thought summary::-webkit-details-marker{display:none}
+.chat-thought summary:hover .ct-state,.chat-thought[open] .ct-state{color:var(--ink-2)}
+.chat-thought summary:focus-visible{outline:2px solid var(--arc);outline-offset:2px;border-radius:4px}
+.chat-thought .ct-state{flex:none;font-weight:500}
+.chat-thought.live .ct-state{color:var(--arc);animation:ct-breathe 1.6s var(--ease-out,ease-out) infinite alternate}
+.chat-thought .ct-gist{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--ink-2)}
+.chat-thought .ct-body{margin-top:6px;max-height:240px;overflow-y:auto}
+.entry .chat-thought .md,.entry .chat-thought .md li{font-size:var(--t-sm);line-height:1.55;color:var(--ink-2)}
+@keyframes ct-breathe{from{opacity:1}to{opacity:.55}}

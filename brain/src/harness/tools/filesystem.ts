@@ -7,8 +7,9 @@ import { roots, protectedRoots, resolve, protection } from '../scope.ts';
 import { profile } from './sandbox.ts';
 import type { ToolContext, ToolResult } from './types.ts';
 
-export type ProjectFileQuery = {kind:'directory'|'file'|'search';path:string;offset?:number;q?:string};
+export type ProjectFileQuery = {kind:'directory'|'file'|'search'|'content';path:string;offset?:number;q?:string};
 type ProjectFileView = { paths:string[]; capped:boolean }
+ | { matches:{path:string;line:number;text:string}[]; capped:boolean }
  | { entries: {name:string;kind:'directory'|'file'}[]; more:boolean; capped:boolean }
  | { text?:string; binary:boolean; truncated:boolean };
 type FilesystemResult = ToolResult & { view?:ProjectFileView };
@@ -64,11 +65,11 @@ export async function filesystem(name: string, input: any, ctx: ToolContext): Pr
 
 export async function projectFiles(query: ProjectFileQuery, ctx: ToolContext): Promise<ProjectFileView> {
  const {kind,path,offset,q} = query;
- if (typeof path !== 'string' || path.length > 2048 || path.includes('\0') || kind !== 'directory' && kind !== 'file' && kind !== 'search'
+ if (typeof path !== 'string' || path.length > 2048 || path.includes('\0') || kind !== 'directory' && kind !== 'file' && kind !== 'search' && kind !== 'content'
      || path !== '.' && path.split('/').some(part=>!part||part==='.'||part==='..'||/^\.(git|helios)$/i.test(part))
      || kind === 'file' && (path === '.' || offset !== undefined)
-     || kind === 'search' && (path !== '.' || offset !== undefined || typeof q !== 'string' || q.length > 256 || q.includes('\0'))
-     || kind !== 'search' && q !== undefined
+     || (kind === 'search' || kind === 'content') && (path !== '.' || offset !== undefined || typeof q !== 'string' || q.length > 256 || q.includes('\0') || kind === 'content' && !q.length)
+     || kind !== 'search' && kind !== 'content' && q !== undefined
      || offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset >= 10_000 || offset % 200 !== 0)) {
   throw Error('Invalid project file request');
  }

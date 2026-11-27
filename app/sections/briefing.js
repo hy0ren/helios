@@ -92,17 +92,19 @@
     const sent = st.sent[m.id], open = st.open === m.id;
     const desc = `Email from ${m.from}: ${m.subj}\nReceived ${m.when}. ${m.due}. ${m.sum}${m.draft ? ' Helios has a draft reply ready.' : ''}`;
     /* urgent replies get the full summary; the rest are quiet one-line rows. The display's readout carries the deadline */
-    let btn;
+    /* a quiet row is one click target: its action runs from anywhere on the row, and its button leaves the tab order */
+    const quiet = !m.urgent, tx = quiet ? ' tabindex="-1"' : '';
+    let btn, rowAct = '';
     if (sent) btn = h.pill(`Sent at ${sent}`, 'done');
-    else if (m.hand) btn = st.handed ? h.pill('Tailor is on it', 'run') : h.button('Hand to Tailor', { variant: 'ghost', size: 'sm', attrs: 'data-act="hand"' });
-    else btn = h.button(open ? 'Hide draft' : 'Review draft', { variant: 'ghost', size: 'sm', attrs: `data-act="draft" data-id="${m.id}" aria-expanded="${open}" aria-controls="br-d-${m.id}"` });
+    else if (m.hand) { btn = st.handed ? h.pill('Tailor is on it', 'run') : h.button('Hand to Tailor', { variant: 'ghost', size: 'sm', attrs: `data-act="hand"${tx}` }); if (!st.handed) rowAct = ' data-act="hand"'; }
+    else { btn = h.button(open ? 'Hide draft' : 'Review draft', { variant: 'ghost', size: 'sm', attrs: `data-act="draft" data-id="${m.id}" aria-expanded="${open}" aria-controls="br-d-${m.id}"${tx}` }); rowAct = ` data-act="draft" data-id="${m.id}"`; }
     const draft = m.draft && !sent ? `<div class="br-draft" id="br-d-${m.id}"${open ? '' : ' hidden'}>
       ${m.urgent ? '' : `<p class="br-sum">${m.sum}</p>`}
       <div class="br-draft-who">Draft by Helios, in your voice</div>
       <p>${esc(m.draft)}</p>
       <div class="acts">${h.button('Send reply', { size: 'sm', icon: 'send', attrs: `data-act="send" data-id="${m.id}"` })}${h.button('Revise with Helios', { variant: 'ghost', size: 'sm', attrs: `data-act="chat" data-q="Help me revise this draft reply"` })}</div>
     </div>` : '';
-    if (!m.urgent) return `<div class="item br-mail br-mini${sent ? ' sent' : ''}" tabindex="0"${ai(desc, 'email')}>
+    if (quiet) return `<div class="item br-mail br-mini${sent ? ' sent' : ''}" tabindex="0"${rowAct}${ai(desc, 'email')}>
       <div class="br-line"><span class="row-main"><span class="row-title t">${m.subj}</span><span class="row-meta">${m.from}. ${m.due}</span></span>
       <span class="br-trail">${btn}</span></div>${draft}</div>`;
     return `<div class="item br-mail${sent ? ' sent' : ''}" tabindex="0"${ai(desc, 'email')}>
@@ -172,9 +174,9 @@
         'Jordan Ellis\nHometown friend. Engaged in August, last seen 3 months ago.'],
       ['chris', 'CN', 'Chris Novak', 'Wants a call <span class="nw">next week.</span>', 'Suggest times', 'Suggest times next week for a call with Chris Novak',
         'Chris Novak\nProfessional network. Recruiter at Kestrel Partners; asked for times to chat next week.']
-    ].map(([id, ini, n, m, b, q, d]) => `<div class="row" tabindex="0"${ai(d, 'person')}><span class="row-lead">${h.avatar(ini)}</span>
+    ].map(([id, ini, n, m, b, q, d]) => `<div class="row" tabindex="0" data-act="chat" data-q="${esc(q)}"${ai(d, 'person')}><span class="row-lead">${h.avatar(ini)}</span>
         <span class="row-main"><a class="row-title br-plink" href="#/pillars/${encodeURIComponent(id === 'chris' ? 'social:Professional network' : 'social:Friendship')}" data-person="${id}">${n}</a><span class="row-meta">${m}</span></span>
-        <span class="row-trail">${h.button(b, { variant: 'ghost', size: 'sm', attrs: `data-act="chat" data-q="${esc(q)}"` })}</span></div>`).join('')}</div>`);
+        <span class="row-trail">${h.button(b, { variant: 'ghost', size: 'sm', attrs: `data-act="chat" data-q="${esc(q)}" tabindex="-1"` })}</span></div>`).join('')}</div>`);
 
     const bills = h.panel('Card bills', '$1,962.57 due by Nov 9', `<div class="rows br-bills">${[
       ['Chase Sapphire Preferred', '4412', 1284.17, 'Due Nov 3, <span class="nw">in 14 days</span>', 'Statement closed Oct 7. $95 annual fee posts in February.'],
@@ -186,8 +188,8 @@
       { foot: 'Helios reads your statements but never pays them. Pay in the Chase or Amex app.' });
 
     return h.pageHead('Tuesday, October 20',
-      `Herald wrote this at 5:30 AM: ${left} repl${left === 1 ? 'y' : 'ies'} due before noon, 3 events, 1 birthday this week, and 47 days to the marathon.`,
-      readBtn(TODAY_SAY) + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: 'data-act="ask" data-q="What should I focus on today?"' })) +
+      `Good morning. ${left ? `${left} ${left === 1 ? 'reply is' : 'replies are'} due before noon` : 'No replies are due before noon'}. You have 3 events today and 1 birthday this week. The marathon is 47 days away.`,
+      readBtn(TODAY_SAY) + h.button('Ask about this briefing', { icon: 'reticle', attrs: 'data-act="ask" data-q="What should I focus on today?"' })) +
       cal + people + mail + wellness + markets + bills + world;
   }
 
@@ -240,7 +242,7 @@
     ].map(([d, n, t, m, tone]) => `<div class="ev br-ahead${tone === 'done' ? ' done' : ''}" tabindex="0"${ai(`${d}, Oct ${n}: ${t}\n${m}.`, 'event')}><time>${n}<small>${d}</small></time><div><div class="t">${t}</div><div class="s${tone === 'need' ? ' ember' : ''}">${m}</div></div></div>`).join(''));
 
     return h.pageHead('Week in review',
-      'Oct 12 to 18, written by Herald on Sunday night. Training hit 42 of 43 miles; dining ran $14 over.',
+      'Oct 12 to 18, from Herald’s Sunday night review. You hit 42 of 43 miles, and dining ran $14 over.',
       readBtn(WEEK_SAY)) +
       training +
       `<div class="br-pair">${spending}${hangouts}</div><div class="br-pair wide">${wins}${ahead}</div>`;
@@ -313,7 +315,7 @@
     ].sort((a, b) => MON.indexOf(a[0]) - MON.indexOf(b[0])).map(([m, t, k]) => `<div class="ev" tabindex="0"${ai(`${t}\n${m} 2026.`, k)}><time>${m}</time><div class="t">${t}</div></div>`).join('')}</div>`, { status: 'none' });
 
     return h.pageHead('2026 so far',
-      `Day ${DOY} of 365. Miles and savings are on pace; the Roth, the photography portfolio, reading and bedtime are behind.`,
+      `Day ${DOY} of 365. Miles and savings are on pace. The Roth, the portfolio, reading and bedtime need a push.`,
       h.button('Ask Helios to plan the rest of 2026', { variant: 'ghost', icon: 'reticle', attrs: 'data-act="ask" data-q="Plan the rest of 2026 so I catch up on the goals that are behind"' })) +
       yline + marathon + intern + matrix + hl;
   }
@@ -464,7 +466,7 @@
         <span class="row-main"><a class="row-title br-plink" href="#/pillars/${encodeURIComponent('social:' + (p ? p.circle : 'Friendship'))}" data-person="${esc(x.id)}">${esc(x.name)}</a><span class="row-meta">${esc(x.why)}</span></span></div>`;
     }).join('')}</div>` : h.empty('Nobody to reach out to today.'));
     const prose = h.panel("Herald's briefing", 'Written by Local general', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
-    return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '', H.live && n.path) + h.button('Ask about this briefing', { variant: 'ghost', icon: 'reticle', attrs: `data-act="ask" data-q="What should I focus on today?" data-ref="${esc(n.path || '')}"` })) +
+    return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '', H.live && n.path) + h.button('Ask about this briefing', { icon: 'reticle', attrs: `data-act="ask" data-q="What should I focus on today?" data-ref="${esc(n.path || '')}"` })) +
       cal + prose + mail + people + markets + world;
   }
   function liveToday() {
@@ -513,6 +515,7 @@
     const onClick = (e) => {
       const b = e.target.closest('[data-act]');
       if (!b || !el.contains(b)) return;
+      if (e.target.closest('a[href]') || (b.matches('.row,.br-mini') && e.target.closest('.br-draft'))) return;
       const st = S(), act = b.dataset.act, item = b.closest('[data-ai]');
       if (act === 'retry-notes') { invalidate();
       } else if (act === 'read') {
@@ -554,6 +557,10 @@
     };
     const onChange = (e) => { const i = e.target.dataset && e.target.dataset.supp; if (i != null) S().supp[i] = e.target.checked; };
     el.addEventListener('click', onClick);
+    /* rows that act as one target respond to Enter and Space like a button */
+    el.addEventListener('keydown', e => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.row[data-act],.br-mini[data-act]')) { e.preventDefault(); e.target.click(); }
+    });
     el.addEventListener('change', onChange);
     const offVoice = H.on('voice', () => {
       el.querySelectorAll('[data-act="read"][data-note]').forEach(b => {

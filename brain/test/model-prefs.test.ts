@@ -120,7 +120,7 @@ test('the capabilities API needs a session and reports saved models with their l
   const { startServer } = await import('../src/server.ts');
   const { createPolicy } = await import('../src/policy.ts');
   const { Client, Authenticator } = await import('./helpers/authenticator.ts');
-  const fake = { all: async () => ({ claude: {}, codex: {}, codexDefault: 'gpt-x' }), claude: async () => ({ levels: ['low', 'high'], fast: 'Uses extra usage credits', ultra: false }), codex: async () => ({ levels: ['medium'], fast: null, ultra: true }) };
+  const fake = { all: async () => ({ claude: {}, codex: {}, codexDefault: 'gpt-x' }), claude: async () => ({ levels: ['low', 'high'], fast: 'Uses extra usage credits', ultra: false }), codex: async (model: string) => model === 'gpt-x:mini' ? ({ levels: ['low'], fast: null, ultra: false }) : ({ levels: ['medium'], fast: null, ultra: true }) };
   const boot = async (extra: object) => {
     const { manager, vault, dir } = await registry(t), log = new EventLog(vault), appDir = join(dir, 'app'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), 'test');
     const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, log, index: new Index(join(dir, `index.db`)), policy: createPolicy(log), appDir, models: manager, ...extra } as never);
@@ -128,9 +128,15 @@ test('the capabilities API needs a session and reports saved models with their l
   };
   const { client: withCaps, manager } = await boot({ capabilities: fake });
   assert.equal((await withCaps.get('/api/models/capabilities')).status, 401);
+  const variant = '/api/models/capabilities?provider=codex&model=gpt-x%3Amini';
+  assert.equal((await withCaps.get(variant)).status, 401);
   await withCaps.register(new Authenticator());
   await manager.choose({ claude: 'opus', codex: '' });
   assert.deepEqual((await withCaps.get('/api/models/capabilities')).body, { claude: { model: 'opus', levels: ['low', 'high'], fast: 'Uses extra usage credits' }, codex: { model: 'gpt-x', levels: ['medium'], ultra: true, fast: null }, free: { levels: ['low', 'medium', 'high'] }, local: { levels: [], thinking: true } });
+  assert.deepEqual((await withCaps.get(variant)).body, { levels: ['low'], fast: null, ultra: false });
+  for (const query of ['?provider=codex','?provider=local&model=mini','?provider=claude&model=--flag']) {
+    assert.equal((await withCaps.get('/api/models/capabilities'+query)).status, 400);
+  }
   const { client: bare } = await boot({});
   await bare.register(new Authenticator());
   const b = (await bare.get('/api/models/capabilities')).body;

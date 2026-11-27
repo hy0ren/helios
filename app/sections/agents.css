@@ -381,7 +381,7 @@
 .sec-agents .bd-floor-title{display:flex;flex:1 1 160px;align-items:baseline;gap:6px;min-width:0}
 .sec-agents .bd-floor-title b{flex:none}
 .sec-agents .bd-floor-title strong{min-width:0;font:600 var(--t-sm)/1.35 var(--ui);color:var(--ink);overflow-wrap:anywhere}
-.sec-agents .bd-floor-count{min-width:0;line-height:1.4;overflow-wrap:anywhere}
+.sec-agents .bd-floor-count{min-width:0;line-height:1.4;overflow-wrap:anywhere;flex:1 0 100%;order:5}
 .sec-agents .bd-ph .btn{flex:none;margin-left:0}
 .sec-agents .bd-ph [data-ac="edit-floor"]{margin-left:auto}
 .sec-agents .bd-focus{margin:0 0 8px;font-size:var(--t-xs);line-height:1.4;color:var(--ink-2);overflow-wrap:anywhere}
@@ -464,8 +464,8 @@
 }
 
 /* ---------- Live activity and Schedules: one column of grouped rows (Nov 22) ---------- */
-.sec-agents .ac-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:26px 0 0}
-.sec-agents .ac-tools .input{width:auto;min-width:160px;height:30px;font-size:var(--t-sm)}
+.sec-agents .ac-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;margin:0}
+.sec-agents .ac-tools .input{width:auto;min-width:160px;height:28px;font-size:var(--t-sm)}
 .sec-agents .ac-log > .lgroup:first-child{margin-top:8px}
 .sec-agents .ac-feed{position:relative}
 .sec-agents .ac-feed.fresh::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:2px;background:var(--arc);animation:ac-fresh 2.6s ease-out forwards}
@@ -473,5 +473,16 @@
 .sec-agents .ac-feed.ac-warn .lrow-desc{color:var(--stop)}
 .sec-agents .ac-feed time{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
 .sec-agents .ac-now-v{font:600 var(--t-md)/1 var(--num);color:var(--arc-hi);white-space:nowrap}
+.sec-agents .ac-now .lrow,.sec-agents .ac-feed{flex-wrap:nowrap}
+.sec-agents .ac-now .lrow-main,.sec-agents .ac-feed .lrow-main{min-width:0;flex:1 1 auto}
+.sec-agents .ac-now .lrow-trail,.sec-agents .ac-feed .lrow-trail{flex:none;width:auto;justify-content:flex-end;white-space:nowrap}
 .sec-agents .ac-fail{color:var(--stop);white-space:nowrap}
 .sec-agents .ac-row .ac-sw{margin-left:6px}
+
+/* Live activity: header controls centre against the title block; focusable feed rows get the shared hover and focus ring. */
+.sec-agents.view-activity .page-head{align-items:center}
+.sec-agents .lgroup-body .lrow[tabindex]{cursor:pointer;margin-inline:4px;width:calc(100% - 8px);border-radius:var(--r-ctl);transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+.sec-agents .lgroup-body .lrow[tabindex]:hover{background:var(--hover)}
+.sec-agents .lgroup-body .lrow[tabindex]:active{background:var(--raised);transform:translateY(1px)}
+.sec-agents .lgroup-body .lrow[tabindex]:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
+@media (prefers-reduced-motion:reduce){.sec-agents .lgroup-body .lrow[tabindex]{transition:none}}

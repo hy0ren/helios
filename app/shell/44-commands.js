@@ -5,6 +5,7 @@
   const store = 'helios.shortcuts';
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const mod = mac ? 'Meta' : 'Control';
+  const alternate = mac ? 'Control' : 'Meta';
   const keyName = { BracketLeft:'[', BracketRight:']', Comma:',', Period:'.', Backquote:'`', Backslash:'\\', Slash:'/', Minus:'-', Equal:'=', Space:'Space' };
   const labels = { Control:mac ? '⌃' : 'Ctrl', Alt:mac ? '⌥' : 'Alt', Shift:mac ? '⇧' : 'Shift', Meta:mac ? '⌘' : 'Meta' };
   const reserved = new Set(['KeyA','KeyC','KeyF','KeyH','KeyL','KeyM','KeyP','KeyQ','KeyR','KeyS','KeyV','KeyX','KeyZ','Minus','Equal','Digit0']);
@@ -25,6 +26,10 @@
   function binding(command) {
     const value = Object.hasOwn(custom,command.id) && custom[command.id];
     return typeof value === 'string' ? value : command.key;
+  }
+  function syncDesktop(capture = false) {
+    window.heliosDesktop?.menuShortcuts?.(capture ? [] : [...commands.values()]
+      .filter(c => c.key != null).map(c => [c.id,binding(c)]));
   }
   const allowed = c => !!c && (!c.when || c.when());
   const workspace = () => H.live && H.current?.section === 'chats' && H.workspace;
@@ -64,7 +69,14 @@
   add('new-project-chat','New project chat','Project chat',() => H.workspace.newProject(),{key:'',when:() => H.live && H.workspace?.newProject});
   add('toggle-terminal','Toggle project terminal','Project chat',() => pane().toggleTerminal(),{hint:'Control+Backquote',when:() => pane()?.toggleTerminal && window.heliosDesktop?.projectTerminal});
   add('toggle-preview','Toggle project preview','Project chat',() => pane().togglePreview(),{key:'',when:() => pane()?.togglePreview && window.heliosDesktop?.projectPreview});
+  add('project-servers','Open project servers','Project chat',() => pane().showProjectServers(),{key:'',when:() => pane()?.showProjectServers && window.heliosDesktop?.projectServers});
+  add('new-preview-tab','New preview tab','Project chat',() => pane().newPreviewTab(),{key:'',when:() => pane()?.newPreviewTab && window.heliosDesktop?.previewTabs});
+  add('close-preview-tab','Close preview tab','Project chat',() => pane().previewTabs.closeTab(),{key:'',when:() => pane()?.previewTabs});
+  add('next-preview-tab','Next preview tab','Project chat',() => pane().previewTabs.step(1),{key:'',when:() => pane()?.previewTabs});
+  add('previous-preview-tab','Previous preview tab','Project chat',() => pane().previewTabs.step(-1),{key:'',when:() => pane()?.previewTabs});
   add('git-changes','Open Git changes','Project chat',() => pane().openGitChanges(),{key:'',when:() => pane()?.openGitChanges});
+  add('project-files','Search project files','Project chat',() => pane().openFiles(),{key:'',when:() => pane()?.openFiles});
+  add('related-sessions','Open related sessions','Project chat',() => pane().showRelatedSessions(),{key:'',when:() => pane()?.showRelatedSessions});
   add('new-project','New vault project','Projects',() => H.dialogs.addProject(),{key:shift('KeyN')});
   add('new-section','New section','Navigation',() => H.dialogs.addSection());
   add('new-pillar','New pillar','Navigation',() => H.dialogs.addPillar());
@@ -81,13 +93,16 @@
 
   const targets = {search:'#tb-search','toggle-sidebar':'#tb-side','toggle-panel':'#tb-panel, #orb-fab','new-chat-tab':'#hp-new, .ws-tab-new','close-chat':'.hp-tab-x, .ws-tab-close'};
   function updateHints(root = document) {
-    for (const [id,selector] of Object.entries(targets)) {
-      root.querySelectorAll(selector).forEach(node => {
-        const value = keys(binding(commands.get(id)));
-        if (value) node.dataset.keys = value;
-        else node.removeAttribute('data-keys');
-      });
+    function hint(node,id) {
+      const value = keys(binding(commands.get(id)));
+      if (value) node.dataset.keys = value;
+      else node.removeAttribute('data-keys');
     }
+    for (const [id,selector] of Object.entries(targets)) root.querySelectorAll(selector).forEach(node => hint(node,id));
+    root.querySelectorAll('#rail-secs [data-sec]').forEach(node => {
+      const section = node.dataset.sec, id = sections[section] || 'go-'+section;
+      if (commands.has(id)) hint(node,id);
+    });
   }
   function save(id,value) {
     custom = {...custom};
@@ -96,13 +111,25 @@
     try { localStorage.setItem(store,JSON.stringify(custom)); } catch (_) { H.toast('Shortcut changed for this visit'); }
     updateHints();
   }
-  const matches = (c,value) => binding(c) === value || binding(c) === c.key && c.alias === value;
+  function matches(c,value) {
+    const current = binding(c);
+    if (current === value) return true;
+    if (current !== c.key) return false;
+    if (c.alias === value) return true;
+    const parts = value.split('+');
+    const index = parts.indexOf(alternate);
+    if (index < 0 || parts.includes(mod)) return false;
+    parts[index] = mod;
+    const key = parts.pop();
+    const canonical = ['Control','Alt','Shift','Meta'].filter(p => parts.includes(p)).concat(key).join('+');
+    return canonical === c.key || canonical === c.alias;
+  }
   function conflict(command,value) {
     if (!value) return '';
     const existing = [...commands.values()].find(c => c !== command && (matches(c,value) || c.hint === value));
     if (existing) return 'Already used by '+existing.title+'.';
     const parts = value.split('+'), code = parts.at(-1);
-    const system = value === shift('KeyW') || value === 'Alt+Meta+Space'
+    const system = value === shift('KeyW') || value === 'Alt+Meta+Space' || value === 'Shift+Meta+KeyY'
       || (parts.includes('Meta') || parts.includes('Control')) && !parts.includes('Shift') && !parts.includes('Alt') && reserved.has(code);
     return system ? 'Reserved by the browser or system.' : '';
   }
@@ -117,7 +144,7 @@
       '<button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="button" class="btn btn-primary" data-save>Save shortcut</button></div>';
     dlg.querySelector('h2').textContent = c.title+' shortcut';
     const input = dlg.querySelector('input'), status = dlg.querySelector('[role=status]'), submit = dlg.querySelector('[data-save]');
-    let pending = binding(c);
+    let pending = binding(c), saved = false;
     function draw(message = '') {
       input.value = keys(pending);
       input.placeholder = 'Press a shortcut';
@@ -132,25 +159,31 @@
       pending = next;
       draw(conflict(c,pending));
     }
-    const done = () => { save(id,pending); dlg.close(); after?.(); };
+    const done = () => { save(id,pending); saved = true; dlg.close(); };
     input.addEventListener('keydown',capture);
     dlg.querySelector('[data-reset]').onclick = () => { pending = c.key; draw(conflict(c,pending)); };
     dlg.querySelector('[data-clear]').onclick = () => { pending = ''; draw(); };
     dlg.querySelector('[data-cancel]').onclick = () => dlg.close();
     submit.onclick = done;
-    dlg.addEventListener('close',() => dlg.remove());
+    dlg.addEventListener('close',() => { dlg.remove(); syncDesktop(); if (saved) after?.(); });
     document.body.append(dlg);
+    syncDesktop(true);
     dlg.showModal(); draw(); input.focus();
   }
   document.addEventListener('keydown',e => {
-    if (e.defaultPrevented || e.isComposing || !H.current?.section || H.booting || document.querySelector('dialog[open]')) return;
+    if (e.defaultPrevented || e.isComposing || !H.current?.section || H.booting || document.querySelector('dialog[open]:not(.settings-dlg)')) return;   // Settings is a modal page: shortcuts still work over it
     const value = chord(e);
     if (!value) return;
     const command = [...commands.values()].find(c => matches(c,value) && allowed(c));
     if (command) { e.preventDefault(); if (!e.repeat) command.run(); }
   });
-  H.on('start',() => updateHints());
+  H.on('start',() => { updateHints(); syncDesktop(); });
   H.on('render',() => updateHints());
-  H.commands = {run, edit, updateHints,
+  function reset() {
+    custom = {};
+    try { localStorage.removeItem(store); } catch (_) {}
+    updateHints(); syncDesktop();
+  }
+  H.commands = {run, edit, reset, updateHints,
     all: () => [...commands.values()].map(c => ({...c,available:allowed(c),shortcut:keys(binding(c) || c.hint)}))};
 })();

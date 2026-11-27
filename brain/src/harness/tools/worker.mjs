@@ -72,17 +72,19 @@ async function* walk(dir) {
 }
 async function projectView() {
  if (!within(base,target) || await safe(target) !== target) throw Error('Outside the working folder');
- if (input.kind === 'search') {
-  const query = input.q.toLowerCase().replace(/^\.\//,''), pending = [target], matches = [];
+ if (input.kind === 'search' || input.kind === 'content') {
+  const content = input.kind === 'content';
+  const query = content ? input.q.toLowerCase() : input.q.toLowerCase().replace(/^\.\//,''), pending = [target], matches = [];
+  let bytesScanned = 0;
   const excluded = /^(?:\.git|\.helios|node_modules|vendor|dist|build|coverage|\.next|\.cache|__pycache__|\.venv)$/i;
-  let scanned = 0, capped = false;
-  while (pending.length && !capped) {
+  let scanned = 0, capped = false, stop = false;
+  while (pending.length && !stop) {
    const dir = pending.pop();
    try {
     if (await safe(dir) !== dir) continue;
     const directory = await opendir(dir);
     for await (const entry of directory) {
-     if (++scanned > 10_000) { capped = true; break; }
+     if (++scanned > 10_000) { capped = stop = true; break; }
      if (/[\u0000-\u001f\u007f-\u009f\ufffd]/u.test(entry.name) || excluded.test(entry.name)) continue;
      const child = join(dir, entry.name);
      try {
@@ -90,15 +92,55 @@ async function projectView() {
       if (entry.isDirectory()) { if (await safe(child) === child) pending.push(child); }
       else if (entry.isFile()) {
        const path = relative(base, child), lower = path.toLowerCase(), basename = entry.name.toLowerCase();
-       if (path.length>2048 || !lower.includes(query)) continue;
+       if (path.length>2048 || !content && !lower.includes(query)) continue;
        const info = await lstat(child);
        if (!info.isFile() || info.nlink !== 1 || await safe(child) !== child) continue;
-       matches.push({path, rank:basename === query ? 0 : basename.startsWith(query) ? 1 : basename.includes(query) ? 2 : 3});
+       if (!content) matches.push({path, rank:basename === query ? 0 : basename.startsWith(query) ? 1 : basename.includes(query) ? 2 : 3});
+       else {
+        if (info.size > 128 * 1024) { capped = true; continue; }
+        if (bytesScanned + info.size > 5_000_000) { capped = stop = true; break; }
+        const file = await open(child, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+         const stat = await file.stat();
+         if (!stat.isFile() || stat.nlink !== 1 || await safe(child) !== child) continue;
+         if (stat.size > 128 * 1024) { capped = true; continue; }
+         const bytes = Buffer.alloc(stat.size + 1);
+         let length = 0;
+         while (length < bytes.length) {
+          const part = await file.read(bytes,length,bytes.length-length,null);
+          if (!part.bytesRead) break;
+          length += part.bytesRead;
+         }
+         bytesScanned += length;
+         if (length > stat.size) { capped = true; continue; }
+         if (bytesScanned > 5_000_000) { capped = stop = true; break; }
+         const data = bytes.subarray(0,length);
+         if (data.includes(0)) continue;
+         let text;
+         try { text = new TextDecoder('utf-8',{fatal:true}).decode(data); } catch { continue; }
+         if (await safe(child) !== child) continue;
+         const lines = text.split('\n');
+         for (let index = 0; index < lines.length; index++) {
+          const line = lines[index].replace(/\r$/, '');
+          const match = line.toLowerCase().indexOf(query);
+          if (match>=0) {
+           const start = Math.max(0,match-120), end = start+498;
+           matches.push({path,line:index+1,text:(start?'…':'')+line.slice(start,end)+(end<line.length?'…':'')});
+          }
+          if (matches.length > 20) { capped = stop = true; break; }
+         }
+        } finally { await file.close(); }
+        if (stop) break;
+       }
       }
      } catch { /* Inaccessible or protected paths are omitted. */ }
     }
     if (await safe(dir) !== dir) throw Error('Outside the working folder');
    } catch { /* Inaccessible folders are omitted. */ }
+  }
+  if (content) {
+   matches.sort((a,b)=>a.path.localeCompare(b.path,'en',{numeric:true}) || (a.path > b.path)-(a.path < b.path) || a.line-b.line);
+   return {matches:matches.slice(0,20),capped};
   }
   matches.sort((a,b)=>a.rank-b.rank || a.path.localeCompare(b.path,'en',{numeric:true}) || (a.path > b.path)-(a.path < b.path));
   return {paths:matches.slice(0,20).map(item=>item.path),capped:capped || matches.length > 20};

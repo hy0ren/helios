@@ -1,5 +1,6 @@
 export type HarnessEvent =
   | { t: 'text'; v: string; sub?: string }   // sub: the subagent role that said or did it
+  | { t: 'thinking'; v: string; sub?: string }   // the model's (or a subagent's) reasoning: broadcast live (wire `live: true`), never saved, numbered or replayed
   | { t: 'tool_call'; id: string; name: string; input: unknown; risk: 'read' | 'write' | 'exec'; title?: string }   // title: the target window of ask, open, wait, read and stop_session
   | { t: 'tool_result'; id: string; ok: boolean; summary: string; diff?: string; session?: string }   // session: the window open_session opened
   | { t: 'permission'; id: string; name: string; input: unknown; reason: string; sub?: string; title?: string }

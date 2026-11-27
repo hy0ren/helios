@@ -36,7 +36,7 @@ export function createDaily(o: DailyOptions) {
     const url = o.models.url('general'); if (!url) throw new Error('Local general is not loaded');
     let text = '', done = false;
     for await (const d of o.local(url, [{ role: 'system', content: DAILY }, { role: 'user', content: JSON.stringify(input) }], signal, { maxTokens: 3000 })) {
-      if (d.kind === 'text') text += d.text; else if (d.kind === 'error') throw new Error('Local general failed'); else done = true;
+      if (d.kind === 'text') text += d.text; else if (d.kind === 'error') throw new Error('Local general failed'); else if (d.kind === 'done') done = true;
     }
     if (!done) throw new Error('Local general failed');
     const json = /\{[\s\S]*\}/.exec(text)?.[0];

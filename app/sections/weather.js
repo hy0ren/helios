@@ -104,7 +104,7 @@
     return { sun, moon: horizontal(longitude, lunarLatitude, 1 / distance) };
   }
 
-  const SUN_HORIZON = -.833;
+  const SUN_HORIZON = -.833, DUSK = 8;   // degrees of sun altitude either side of the horizon that warm the sky band
   function discStyle(position, horizon) {
     if (!position || position.altitude < horizon) return '';
     // Compass panorama with east at the left, south in the middle, and west at the right.
@@ -116,6 +116,7 @@
     const positions = skyPositions(Number(scene.dataset.wxLat), Number(scene.dataset.wxLon), time);
     if (!positions) return;
     scene.dataset.wxLight = positions.sun.altitude >= SUN_HORIZON ? 'day' : 'night';
+    scene.toggleAttribute('data-wx-dusk', Math.abs(positions.sun.altitude) <= DUSK);
     scene.querySelector('.wx-sun').style.cssText = discStyle(positions.sun, SUN_HORIZON);
     scene.querySelector('.wx-moon').style.cssText = discStyle(positions.moon, -.57);
   }
@@ -129,12 +130,13 @@
     const dots = Array.from({ length: count }, (_, i) =>
       `<i class="wx-particle" style="--x:${(i * 37 + 5) % 101}%;--y:${(i * 23 + 7) % 97}%;--i:${i % 17}"></i>`).join('');
     const coords = positions ? ` data-wx-lat="${c.lat}" data-wx-lon="${c.lon}"` : '';
-    return `<div class="wx-scene" data-wx-sky="${kind}" data-wx-light="${night ? 'night' : 'day'}"${coords} aria-hidden="true">` +
+    const dusk = positions && Math.abs(positions.sun.altitude) <= DUSK ? ' data-wx-dusk' : '';
+    return `<div class="wx-scene" data-wx-sky="${kind}" data-wx-light="${night ? 'night' : 'day'}"${dusk}${coords} aria-hidden="true">` +
       `<i class="wx-disc wx-sun" style="${discStyle(positions?.sun, SUN_HORIZON)}"></i>` +
       `<i class="wx-disc wx-moon" style="${discStyle(positions?.moon, -.57)}"></i>` +
-      `${clear ? '' : '<i class="wx-clouds"></i>'}${kind === 'storm' ? '<i class="wx-storm-light"></i>' : ''}` +
-      (stars ? `<div class="wx-stars">${dots}<i class="wx-meteor"></i><i class="wx-meteor wx-meteor-late"></i></div>` : dots) +
-      '</div>';
+      `${clear ? '' : '<i class="wx-clouds"><i class="wx-cloud"></i><i class="wx-cloud"></i></i>'}` +
+      (stars ? `<div class="wx-stars">${dots}</div>` : dots) +
+      '<i class="wx-hills"></i></div>';
   }
   function hours(c) {
     const n = c.hours.length, temps = c.hours.map(x => x.temp), min = Math.min(...temps), span = Math.max(Math.max(...temps) - min, 1);
@@ -168,7 +170,7 @@
   function outlook(c) {
     const wet = c.hours.reduce((a, p) => (p.pop > a.pop ? p : a));
     if (wet.pop < 30) return `Dry in ${esc(c.city)} for the next 24 hours.`;
-    return `${String(wet.icon).startsWith('13') ? 'Snow' : 'Rain'} ${wet.pop >= 60 ? 'likely' : 'possible'} in ${esc(c.city)} around <span class="nw">${hour(at(wet.at, c.tz))}</span>, <span class="num">${wet.pop}%</span> chance.`;
+    return `${String(wet.icon).startsWith('13') ? 'Snow' : 'Rain'} is ${wet.pop >= 60 ? 'likely' : 'possible'} in ${esc(c.city)} around <span class="nw">${hour(at(wet.at, c.tz))}</span>, a <span class="num">${wet.pop}%</span> chance.`;
   }
 
   /* ---------- where Daniel is ---------- */
@@ -540,7 +542,7 @@
     const locateBtn = canLocate() && !S.fix ? h.button('Use my location', { icon: 'location', attrs: 'data-wx-locate' }) : '';
     if (!first) return h.pageHead('Weather', '') + h.panel('Weather', '', h.empty('Set your home city, or use your location, to see your weather here.', h.button('Set home city', { variant: 'primary', attrs: 'data-wx-setup' }) + locateBtn), { status: 'off' });
     const hot = cities.filter(c => !same(c, first)).sort((a, b) => b.temp - a.temp)[0];
-    return h.pageHead('Weather', outlook(first) + (hot ? ` Warmest on the board is ${esc(hot.city)} at <span class="num">${hot.temp}°</span>.` : ''),
+    return h.pageHead('Weather', outlook(first) + (hot ? ` ${esc(hot.city)} is the warmest on the board, at <span class="num">${hot.temp}°</span>.` : ''),
       locateBtn + (H.live ? h.button('Home city', { icon: 'home', attrs: 'data-wx-setup' }) : '')) +
       `<div class="stack">${lead(first)}${cityBoard(cities, first)}</div>`;
   }

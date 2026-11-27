@@ -123,7 +123,7 @@ try {
   await page.evaluate(() => Helios.navigate('briefing', 'markets'));
   await main.locator('.mkt-read').waitFor();
   const sub = await main.locator('.page-head .sub').textContent();
-  assert.equal(sub, 'Closes as of Fri, Nov 6.', 'the subtitle says when the closes are from');
+  assert.match(sub, /^Last closes are from Fri, Nov 6\. \S[^\n]* led, (up|down) \d+\.\d\d%/, 'the subtitle says when the closes are from, then the biggest move');
   assert.match(await main.locator('.mkt-morning').innerText(), /^\S[^\n]*? led, (up|down) \d+\.\d\d%/, 'one plain sentence on the biggest move');
   assert.deepEqual(await main.locator('.lgroup a.lrow').evaluateAll(n => n.map(e => e.getAttribute('href'))), ['#/briefing/domestic', '#/briefing/international', '#/briefing/oil', '#/briefing/materials', '#/briefing/metals', '#/briefing/crypto'], 'the boards list links each board');
   assert.match(await main.locator('.lgroup a.lrow', { hasText: 'Oil and energy' }).innerText(), /Oil and energy[\s\S]*\$\d/, 'each board shows its headline figure');
@@ -327,7 +327,7 @@ try {
     assert.equal(await main.locator('a.mr').count(), boards[id].groups.flatMap(g => g.rows).length, id);
     assert.equal(await main.locator('.page > *').first().evaluate(e => e.matches('[data-mk-search]')), true, 'search box first on ' + id);
     // breadth reads "9 up, 3 down", once
-    assert.match(await main.locator('.page-head .sub').textContent(), /^9 up, 3 down/);
+    assert.match(await main.locator('.page-head .sub').textContent(), /^Mostly up today: 9 up, 3 down\./);
     assert.equal((await main.innerText()).match(/9 up, 3 down/g).length, 1, 'one breadth line on ' + id);
   }
   await section('domestic');
@@ -386,10 +386,10 @@ try {
   assert.ok(await main.locator('a.mr').count() > 0);
   boardDown = null;
   await main.getByRole('button', { name: 'Try again' }).click();
-  await main.getByText('From Yahoo, updated', { exact: false }).waitFor();
+  await main.getByText('Prices from Yahoo, checked at', { exact: false }).waitFor();
   boards.crypto.source = 'Coinbase';
   await page.evaluate(() => Helios.navigate('briefing', 'crypto'));
-  await main.getByText('From Coinbase, because Yahoo isn’t answering', { exact: false }).waitFor();
+  await main.getByText('Prices from Coinbase, since Yahoo isn’t answering', { exact: false }).waitFor();
   assert.match(await main.locator('a.mr').first().getAttribute('data-ai') ?? 'From Coinbase', /Coinbase/);
   delete boards.crypto.source;
 

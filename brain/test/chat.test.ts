@@ -354,3 +354,15 @@ test('local HTTP adapter yields reasoning_content and reasoning as thinking', as
   const out = await Array.fromAsync(streamLocal(`http://127.0.0.1:${(http.address() as any).port}`, [{ role: 'user', content: 'x' }], new AbortController().signal));
   assert.deepEqual(out, [{ kind: 'thinking', text: 'hmm' }, { kind: 'thinking', text: ' ok' }, { kind: 'text', text: 'hi' }, { kind: 'done' }]);
 });
+
+test('custom instructions reach every chat model, and only the chat reply', async t => {
+  const f = await fixture(t, { instructions: async () => 'Call me Dan.' });
+  await collect(f.chat, request());
+  assert.match(f.calls.find(x => x.prompt).prompt, /You are Helios\.\n\nDaniel's instructions:\nCall me Dan\./);
+  const g = await fixture(t, { instructions: async () => 'Call me Dan.' });
+  await collect(g.chat, { ...request(), choice: 'Local general' });
+  assert.match(g.calls.find(x => x.local).local[0].content, /Call me Dan\./);
+  const none = await fixture(t, { instructions: async () => '' });
+  await collect(none.chat, request());
+  assert.doesNotMatch(none.calls.find(x => x.prompt).prompt, /instructions:/);
+});

@@ -31,6 +31,12 @@ test('native menus provide app actions, standard editing roles and distinct chat
   for (const id of ['new-chat', 'new-project', 'new-section', 'new-pillar', 'search', 'settings', 'toggle-sidebar', 'toggle-panel', 'go-trash', 'go-chats', 'next-chat', 'previous-chat']) {
     f.item(id).click(); assert.deepEqual(f.sent.at(-1), ['helios:menu', id]);
   }
+  f.refresh.setShortcuts([['new-chat-tab','Alt+Meta+Digit7'],['new-chat',''],['toggle-terminal','Meta+KeyK'],['close-window','Meta+KeyT']]);
+  assert.equal(f.item('new-chat-tab').accelerator, 'Alt+Command+7');
+  assert.equal(f.item('new-chat').accelerator, undefined);
+  assert.equal(f.item('toggle-terminal').accelerator, 'Control+`');
+  assert.equal(f.item('close-window').accelerator, 'CmdOrCtrl+Shift+W');
+  f.item('new-chat-tab').click(); assert.deepEqual(f.sent.at(-1), ['helios:menu','new-chat-tab']);
 });
 
 test('menu commands never reach startup, companion, foreign or loading documents', () => {
@@ -53,15 +59,19 @@ test('companion and window menu controls use native actions without renderer pri
 });
 
 const bridgeSource = await readFile(new URL('../../app/shell/48-desktop.js', import.meta.url), 'utf8');
+const commandSource = await readFile(new URL('../../app/shell/44-commands.js', import.meta.url), 'utf8');
 test('renderer menu commands use existing UI actions and ignore unknown or modal-blocked commands', () => {
   let receive: any, modal = false;
   const calls: any[] = [], buttons = new Map(['tb-side', 'tb-back', 'tb-fwd'].map(id => [id, { click: () => calls.push(id) }]));
-  const H = { current: { section: 'chats', page: 'start' }, on() {}, dialogs: { addProject: () => calls.push('project'), addSection: () => calls.push('section'), addPillar: () => calls.push('pillar') },
+  const H = { current: { section: 'chats', page: 'start' }, sections: [], on() {}, dialogs: { addProject: () => calls.push('project'), addSection: () => calls.push('section'), addPillar: () => calls.push('pillar') },
     navigate: (...args: unknown[]) => calls.push(args), openSettings: () => calls.push('settings'), search: { open: () => calls.push('search') },
     panel: { isOpen: () => true, open: () => calls.push('open-panel'), toggle: () => calls.push('toggle-panel'), ask: () => calls.push('focus-chat'),
       tabs: { open: () => calls.push('new-chat'), list: () => [{ id: 'tab-1', active: true }], close: (id: string) => calls.push(['close', id]), next: () => calls.push('next'), prev: () => calls.push('prev') } } };
   const desktop = { onMenu: (fn: any) => { receive = fn; } };
-  runInNewContext(bridgeSource, { window: { Helios: H, heliosDesktop: desktop, addEventListener() {} }, document: { querySelector: () => modal ? {} : null, getElementById: (id: string) => buttons.get(id) } });
+  const context = { navigator:{platform:'MacIntel'}, window: { Helios: H, heliosDesktop: desktop, addEventListener() {} },
+    document: { addEventListener() {}, querySelector: () => modal ? {} : null, getElementById: (id: string) => buttons.get(id) } };
+  runInNewContext(commandSource,context);
+  runInNewContext(bridgeSource,context);
   receive('new-chat'); assert.deepEqual(calls, ['new-chat', 'focus-chat']);
   receive('new-project'); receive('search'); receive('toggle-sidebar'); receive('go-trash'); receive('next-chat'); receive('close-chat');
   assert.ok(calls.includes('project')); assert.ok(calls.includes('search')); assert.ok(calls.includes('tb-side')); assert.ok(calls.includes('next'));

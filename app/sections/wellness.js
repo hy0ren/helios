@@ -307,7 +307,7 @@
         <div class="act"><span class="s">Runs out <span class="nw">Oct 25</span></span>${h.button('Reorder', { variant: 'primary', attrs: 'data-wl-reorder="Anthelios SPF 50"' })}</div></div>
       <div class="item" tabindex="0"${ai('Book a dental cleaning\nLast cleaning Apr 14; the six-month cleaning is due this month.', 'event')}>
         <div class="t">Book a dental cleaning</div>
-        <div class="act"><span class="s">Last one <span class="nw">Apr 14</span></span>${h.button('Find a time', { variant: 'ghost', attrs: 'data-wl-ask="Find a dental cleaning slot in the next two weeks that avoids my runs and classes." data-wl-title="Dental cleaning"' })}</div></div>
+        <div class="act"><span class="s">Last one <span class="nw">Apr 14</span></span>${h.button('Find a time', { variant: 'secondary', attrs: 'data-wl-ask="Find a dental cleaning slot in the next two weeks that avoids my runs and classes." data-wl-title="Dental cleaning"' })}</div></div>
       <div class="item" tabindex="0"${ai('Physio check, left Achilles\nThu Oct 29 at 16:15, Riverside Physio. Booked.', 'event')}>
         <div class="t">Physio check, left Achilles</div>
         <div class="s">Booked for Thu Oct 29 at 16:15</div></div>`,
@@ -379,7 +379,7 @@
     const checkups = h.panel('Checkups', '1 to book', `
       <div class="wl-appts">
       ${appt('Due', 'Dental cleaning', 'Last one Apr 14. No visit booked.', 'Dental cleaning\nSix-month cleaning is due; last one Apr 14. Not booked yet.',
-        `<div class="wl-apact">${h.button('Find a time', { variant: 'ghost', size: 'sm', attrs: 'data-wl-ask="Find a dental cleaning slot in the next two weeks that avoids my runs and classes." data-wl-title="Dental cleaning"' })}</div>`)}
+        `<div class="wl-apact">${h.button('Find a time', { variant: 'secondary', size: 'sm', attrs: 'data-wl-ask="Find a dental cleaning slot in the next two weeks that avoids my runs and classes." data-wl-title="Dental cleaning"' })}</div>`)}
       ${appt('Oct 29', 'Physio check, left Achilles', 'Thu 16:15, Riverside Physio', 'Physio check, left Achilles\nThu Oct 29 at 16:15, Riverside Physio. Tightness after the 18-mile run.')}
       ${appt('Nov 12', 'Annual physical and blood work', 'Thu 9:30, campus health. Fast from midnight.', 'Annual physical and blood work\nThu Nov 12 at 9:30, campus health center. Recheck vitamin D (34 ng/mL in March).')}
       ${appt('Jan 4', 'Eye exam', 'Reminder set, nothing booked', 'Eye exam\nReminder set for Mon Jan 4, 2027.')}

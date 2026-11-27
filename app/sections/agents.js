@@ -1003,13 +1003,14 @@
       IDS.filter(id => s.filter === 'all' || A[id].b === s.filter).map(id => `<option value="${id}"${s.who === id ? ' selected' : ''}>${esc(A[id].n)}</option>`).join('') + `</select>`;
     const days = [];
     rows.forEach(e => { if (!days.length || days[days.length - 1][0] !== e.d) days.push([e.d, []]); days[days.length - 1][1].push(feedRow(e)); });
-    const feed = days.map(([d, list]) => h.group(DAYS[d] || d, list.join(''))).join('');
+    const tools = `<div class="ac-tools">${bld}${who}</div>`;
+    const feed = days.map(([d, list], i) => h.group(DAYS[d] || d, list.join(''), i ? {} : { actions: tools })).join('');
     const working = IDS.map(ag).filter(a => a.s === 'run');
     const now = h.group('Working now', working.map(nowRow).join('') || h.empty('Nothing is running. Resume an agent on Schedules, or start a job.', '<a class="btn sm" href="#/agents/schedules">Open schedules</a>'));
     return h.pageHead('Live activity', `${word(c.w)} ${c.w === 1 ? 'agent is' : 'agents are'} working right now${c.q ? ', and ' + (c.q === 1 ? 'one waits' : c.q + ' wait') + ' on you' : ''}. ${H.live ? dayRuns() : '107 runs in the last 24 hours, none failed.'}`,
-      h.button(s.hold ? 'Resume feed' : 'Pause feed', { variant: 'ghost', icon: s.hold ? 'play' : 'pause', attrs: 'data-ac="hold"' })) +
-      `<div class="u-col">${now}<div class="ac-tools">${bld}${who}</div>` +
-      `<div class="ac-log ac-full" aria-live="polite">${feed || h.empty('Nothing from this agent in this building yet. Pick another agent or show everything.', '<button type="button" class="btn sm" data-ac="filter" data-f="all">Show everything</button>')}</div></div>`;
+      h.button(s.hold ? 'Resume feed' : 'Pause feed', { icon: s.hold ? 'play' : 'pause', attrs: 'data-ac="hold"' })) +
+      `<div class="u-col">${now}` +
+      `<div class="ac-log ac-full" aria-live="polite">${feed || h.group('', h.empty('Nothing from this agent in this building yet. Pick another agent or show everything.', '<button type="button" class="btn sm" data-ac="filter" data-f="all">Show everything</button>'), { actions: tools })}</div></div>`;
   }
 
   function dayRuns() {

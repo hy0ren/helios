@@ -15,6 +15,9 @@ render() { # $1 label, $2 outdir
   if [ -n "${HELIOS_VAULT:-}" ]; then
     env="$env<key>HELIOS_VAULT</key><string>$(xml "$HELIOS_VAULT")</string>"
   fi
+  if [ -n "${HELIOS_VOICEBOX_PROFILE:-}" ]; then # speech through the local Voicebox app instead of whisper/tts
+    env="$env<key>HELIOS_VOICEBOX_PROFILE</key><string>$(xml "$HELIOS_VOICEBOX_PROFILE")</string>"
+  fi
   # Phone access: the brain answers only to this tailnet name and only for this Tailscale login.
   if [ -n "${HELIOS_TS_HOST:-}" ]; then
     env="$env<key>HELIOS_TS_HOST</key><string>$(xml "$HELIOS_TS_HOST")</string><key>HELIOS_OWNER</key><string>$(xml "${HELIOS_OWNER:?HELIOS_OWNER is your Tailscale login, needed with HELIOS_TS_HOST}")</string>"

@@ -21,6 +21,7 @@
   H.workspace.register('chat', (leaf, win) => {
     const n = ++count, st = { chatId: leaf.id || undefined };
     let model = H.prefs.model(), effort = H.prefs.effort(), local = false, note = null, nodes = [], baseline = null, shown = null;
+    const thoughts = new Map();   /* a reply's text -> its thinking fold: live only, so it moves onto the saved reply instead of being lost */
     const record = () => st.chatId && H.data.list('chats').find(c => c.id === st.chatId);
     const node = document.createElement('div');
     node.className = 'ws-pane';
@@ -47,7 +48,7 @@
         const user = nodes[s], reply = nodes[s + 1]?.matches('.me') === false ? nodes[s + 1] : null, end = s + (reply ? 2 : 1);   /* a spoken turn may have no reply */
         const prompt = user.querySelector('p')?.textContent.trimEnd(), answer = reply?._md?.trimEnd() || '';
         const i = reply?.querySelector('button') ? -1 : messages.findIndex((m, k) => k >= at && m.role === 'user' && m.text === prompt && messages[k + 1]?.role === 'assistant' && saved(messages[k + 1].text, answer));
-        if (i >= 0) { at = i + 2; used = end; }
+        if (i >= 0) { at = i + 2; used = end; const fold = reply?.querySelector(':scope > .chat-thought:not([hidden])'); if (fold) thoughts.set(messages[i + 1].text, fold); }
         s = end;
       }
       if (!used) return;
@@ -62,6 +63,7 @@
         shown = list;
         rec.replaceChildren(...list.map(m => {
           const e = entry(m.role === 'user' ? 'me' : 'ai', m.text);
+          if (m.role !== 'user' && thoughts.has(m.text)) e.insertBefore(thoughts.get(m.text), e.querySelector(':scope > .md'));
           if (m.target) { const who = document.createElement('div'); who.className = 'who'; who.textContent = H.chat.header(m); e.prepend(who); }
           if (m.sources) { const s = document.createElement('div'); s.className = 'chat-sources'; s.innerHTML = H.chat.sources(m.sources); e.appendChild(s); }
           return e;
@@ -117,12 +119,15 @@
       else if (b.dataset.cx === 'model') openPicker();
     });
     if (H.voice) H.voice.bind(node.querySelector('[data-cx="mic"]'), () => {
-      let reply;
+      let reply, thought;
       return {
         request: { chatId: st.chatId, choice: model, effort, forceLocal: local || undefined, context: note ? [note.ref] : [] },
         receive(event, data) {
           if (event === 'heard' && data.text) turn(data.text);
-          if (event === 'text') { if (!reply) { reply = entry('ai', ''); nodes.push(reply); live.appendChild(reply); } H.markdown(reply, reply._md + data.t, true); }   /* spoken replies come in a few sentences: paint each at once */
+          if ((event === 'text' || event === 'thinking') && !reply) { reply = entry('ai', ''); nodes.push(reply); live.appendChild(reply); thought = H.chat.thought(); reply.insertBefore(thought.el, reply.querySelector(':scope > .md')); }
+          if (event === 'thinking') thought.think(data.t);
+          if (event === 'done' || event === 'error') thought?.settle();
+          if (event === 'text') { thought.settle(); H.markdown(reply, reply._md + data.t, true); }   /* spoken replies come in a few sentences: paint each at once */
           scroll();
         }
       };

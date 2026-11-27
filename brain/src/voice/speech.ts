@@ -9,7 +9,7 @@ export interface Speech {
   settings(): Promise<VoiceSettings>;
   saveSettings(patch: Partial<VoiceSettings>): Promise<VoiceSettings>;
 }
-export interface SpeechConfig { vault: Vault; sttUrl?: string; ttsUrl?: string; ffmpegPath?: string; timeoutMs?: number }
+export interface SpeechConfig { vault: Vault; sttUrl?: string; ttsUrl?: string; ffmpegPath?: string; timeoutMs?: number; voicebox?: { profile: string; engine?: string } }
 const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({ voice: 'af_heart', speed: 1 });
 export const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const MAX_WAV_BYTES = 24 * 1024 * 1024;
@@ -44,8 +44,9 @@ function convert(audio: Buffer, executable: string, signal: AbortSignal): Promis
   });
 }
 export function createSpeech(config: SpeechConfig): Speech {
-  const sttUrl = localUrl(config.sttUrl ?? 'http://127.0.0.1:4120');
-  const ttsUrl = localUrl(config.ttsUrl ?? 'http://127.0.0.1:4121');
+  const box = config.voicebox; // Voicebox (github.com/jamiepine/voicebox) serves both on one loopback port
+  const sttUrl = localUrl(config.sttUrl ?? (box ? 'http://127.0.0.1:17493' : 'http://127.0.0.1:4120'));
+  const ttsUrl = localUrl(config.ttsUrl ?? (box ? 'http://127.0.0.1:17493' : 'http://127.0.0.1:4121'));
   const timeout = config.timeoutMs ?? 60_000;
   if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 300_000) throw new Error('Invalid speech timeout');
   const signalFor = (options: SpeechOptions) => options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
@@ -80,8 +81,8 @@ export function createSpeech(config: SpeechConfig): Speech {
       if (audio.length > MAX_AUDIO_BYTES) throw new Error('Audio too large');
       if (!audio.length) return '';
       const wav = await convert(audio, config.ffmpegPath ?? '/opt/homebrew/bin/ffmpeg', signal);
-      const form = new FormData(); form.append('file', new Blob([wav], { type: 'audio/wav' }), 'speech.wav'); form.append('response_format', 'json');
-      const body = await bytes(await fetch(new URL('/inference', sttUrl), { method: 'POST', body: form, signal, redirect: 'error' }), 1024 * 1024);
+      const form = new FormData(); form.append('file', new Blob([wav], { type: 'audio/wav' }), 'speech.wav'); if (!box) form.append('response_format', 'json');
+      const body = await bytes(await fetch(new URL(box ? '/transcribe' : '/inference', sttUrl), { method: 'POST', body: form, signal, redirect: 'error' }), 1024 * 1024);
       const result = JSON.parse(body.toString());
       if (typeof result.text !== 'string') throw new Error('Invalid transcription response');
       return result.text.trim();
@@ -91,8 +92,9 @@ export function createSpeech(config: SpeechConfig): Speech {
       if (text.length > MAX_TEXT) throw new Error('Speech text too large');
       if (!text.trim()) return Buffer.alloc(0);
       const { voice, speed } = await settings(); signal.throwIfAborted();
-      const response = await fetch(new URL('/speak', ttsUrl), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice, speed }), signal, redirect: 'error' });
-      if (response.ok && !/^audio\/wav(?:;|$)/i.test(response.headers.get('Content-Type') ?? '')) { await response.body?.cancel(); throw new Error('Invalid speech audio response'); }
+      const request = box ? { profile_id: box.profile, text, engine: box.engine ?? 'kokoro' } : { text, voice, speed };
+      const response = await fetch(new URL(box ? '/generate/stream' : '/speak', ttsUrl), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), signal, redirect: 'error' });
+      if (response.ok && !box && !/^audio\/wav(?:;|$)/i.test(response.headers.get('Content-Type') ?? '')) { await response.body?.cancel(); throw new Error('Invalid speech audio response'); }
       const audio = await bytes(response, MAX_WAV_BYTES);
       if (audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') throw new Error('Invalid speech WAV');
       return audio;

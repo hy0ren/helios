@@ -25,6 +25,10 @@ Settings are stored through the vault in `Helios/System/Voice.md`: `voice` (defa
 
 The [whisper.cpp server documentation](https://github.com/ggml-org/whisper.cpp/tree/master/examples/server), [Kokoro pipeline](https://github.com/Blaizzy/mlx-audio/blob/v0.6.4/mlx_audio/tts/models/kokoro/pipeline.py) and [Misaki English setup](https://github.com/hexgrad/misaki#english-usage) describe the upstream interfaces and language assets.
 
+### Or: Voicebox
+
+[Voicebox](https://github.com/jamiepine/voicebox) (MIT, local) replaces both services. Install its Mac app, download a Whisper model and a TTS engine in it, and create a voice profile (a Kokoro preset works). Then start the brain with `HELIOS_VOICEBOX_PROFILE=<profile id>` from `curl -s 127.0.0.1:17493/profiles` (optionally `HELIOS_VOICEBOX_ENGINE`, default `kokoro`). The brain uses its `/transcribe` and `/generate/stream` on `127.0.0.1:17493`, which listen only while the Voicebox app is open. ffmpeg is still needed: `brew install ffmpeg`.
+
 ## Desk and phone acceptance
 
 Grant microphone permission to Helios in macOS Settings → Privacy & Security → Microphone. For a phone, use the paired HTTPS home-screen app and allow its microphone in Safari's site settings. Typed chat must remain usable if permission is denied or either speech service is offline.

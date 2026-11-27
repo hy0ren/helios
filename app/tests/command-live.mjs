@@ -135,7 +135,7 @@ try {
   await page.locator('.wx-row[data-wx-city="Singapore,XX"]').click();
   assert.equal(await page.locator('.wx-open').count(),1,'one city open at a time');
   const nightSky = page.locator('.wx-open .wx-scene[data-wx-sky="clear"][data-wx-light="night"]');
-  await nightSky.locator('.wx-meteor').first().waitFor({state:'attached'});
+  await nightSky.locator('.wx-stars .wx-particle').first().waitFor({state:'attached'});
   // NASA JPL Horizons at 12:00 UTC: Singapore Moon 195.37° azimuth, 80.50° elevation.
   const [moonX, moonY] = await diskPosition(nightSky.locator('.wx-moon'));
   assert.ok(Math.abs(moonX - 53.76) < 1 && Math.abs(moonY - 19.81) < .5, 'the Singapore moon is high in the south');

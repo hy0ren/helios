@@ -64,6 +64,7 @@
         H.dialogField('Worktree folder name','name',name,'The worktree starts at the current commit.',name) +
         H.dialogField('New branch name','branch','helios/'+name,'Leave blank for detached HEAD.')+'</div>',
       init(dialog) {
+        H.workspace.suggestWorktreeBranch(dialog,project.id);
         const fields=dialog.querySelector('[data-issue-worktree]');
         const checkout=dialog.querySelector('select');
         checkout.onchange=()=>{ fields.hidden=checkout.value!=='worktree'; };
@@ -76,14 +77,17 @@
         if (isolated&&!folder) return 'Enter a worktree folder name.';
         submit.disabled=true;
         const input={link:issue.url,...(isolated?{worktree:{name:folder,...(branch?{branch}:{})}}:{})};
-        H.call('POST',projectApi(project)+'issue-session',input).then(({session,draft})=>{
-          if (!dialog.open) { H.toast('Project chat created'); return; }
-          dialog.addEventListener('close',()=>{
-            issueDialog.close();
-            inbox?.close();
-            H.workspace.openGithubIssueDraft(session,draft);
-          },{once:true});
-          dialog.close();
+        H.call('POST',projectApi(project)+'issue-session',input).then(async ({session,draft})=>{
+          if (!dialog.open || dialog.inert) { H.toast('Project chat created'); return; }
+          // Each dialog restores its opener's focus when it closes. Finish that before focusing the new chat.
+          for (const closing of [dialog,issueDialog,inbox]) {
+            if (!closing?.open) continue;
+            await new Promise(resolve=>{
+              closing.addEventListener('close',resolve,{once:true});
+              closing.close();
+            });
+          }
+          H.workspace.openGithubIssueDraft(session,draft);
         },error=>{
           if (!dialog.open) return;
           const message=dialog.querySelector('.dlg-error');

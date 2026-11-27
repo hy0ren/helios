@@ -19,13 +19,14 @@ const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
 const index = new Index(':memory:'), log = new EventLog(vault);
 await vault.write('Knowledge/private.md', {id:'private-note',type:'note',title:'Private balance',folder:'command/knowledge',sensitivity:'local',source:{kind:'user',ref:'fixture'}}, 'PRIVATE_NOTE_BODY');
 await index.rebuild(vault, log);
-let fail = false, cloudCalls = 0, hold = false, stopped = false, script = null;
+let fail = false, cloudCalls = 0, hold = false, stopped = false, script = null, scriptThought = false;
 const pieces = (s, n) => s.match(new RegExp('[\\s\\S]{1,' + n + '}', 'g'));
 const MD = ['### Plan', '', 'Here is **the short version** with a [docs link](https://example.com/docs).', '', '- First item', '- Second item', '',
  '| Name | Qty |', '| --- | --: |', '| Apples | 12 |', '| Pears | 3 |', '', '```js', 'const x = a < b && c > d;', '```'].join('\n');
 const EVIL = ['<img src=x onerror=alert(1)>', '[x](javascript:alert(1))', '<script>alert(2)</script>', '[q](https://example.com/"onmouseover="alert(3))'].join('\n\n');
 const WIDE = '| ' + Array(8).fill('a-rather-long-column-header').join(' | ') + ' |\n|' + ' --- |'.repeat(8) + '\n| ' + Array(8).fill('cell').join(' | ') + ' |';
 const local = async function*(_url, _messages, signal) {
+ if (scriptThought) { scriptThought = false; yield {kind:'thinking',text:'Checking the examples'}; }
  if (script) { for (const text of pieces(script, 17)) { await new Promise(r => setTimeout(r, 30)); yield { kind: 'text', text }; } yield { kind: 'done' }; return; }
  yield { kind: 'text', text: 'Stream <img src=x onerror=alert(1)> ' };
  if (hold) { await new Promise(resolve => { if (signal.aborted) resolve(); else signal.addEventListener('abort', resolve, { once: true }); }); stopped = true; return; }
@@ -164,8 +165,8 @@ try {
  }
  // Model replies render as Markdown while they stream, in the panel and in mini chats; Daniel's words and the raw source stay as written.
  await page.evaluate(()=>{Helios.panel.open(); Helios.panel.tabs.open();});
- script=MD; await page.locator('#hp-input').fill('Format **this** <b>please</b>'); await page.locator('#hp-send').click();
- await page.waitForFunction(()=>document.querySelector('#hp-thread .chat-reply .md strong') && document.querySelector('#hp-composer.thinking'));   /* painted before the reply ends */
+ script=MD; scriptThought=true; await page.locator('#hp-input').fill('Format **this** <b>please</b>'); await page.locator('#hp-send').click();
+ await page.waitForFunction(()=>document.querySelector('#hp-thread .chat-reply > .md strong') && document.querySelector('#hp-composer.thinking'));   /* painted before the reply ends */
  await page.waitForFunction(()=>!document.querySelector('#hp-composer.thinking'));
  const shape=sel=>page.evaluate(sel=>{
    const md=document.querySelector(sel), all=[...md.querySelectorAll('*')];
@@ -177,13 +178,29 @@ try {
  const expectMd=got=>assert.deepEqual(got,{ tags:['a','code','div','h5','li','p','pre','strong','table','tbody','td','th','thead','tr','ul'], attrs:['class','href','rel','target'],
    heading:'Plan', strong:'the short version', items:['First item','Second item'], table:[['Name','Qty'],['Apples','12'],['Pears','3']], code:'const x = a < b && c > d;',
    links:[['docs link','https://example.com/docs','_blank','noopener noreferrer']] });
- expectMd(await shape('#hp-thread .chat-reply:last-child .md'));
+ expectMd(await shape('#hp-thread .chat-reply:last-child > .md'));
+ const liveReply=page.locator('#hp-thread .chat-reply').last();
+ const thought=liveReply.locator('.chat-thought');
+ assert.match(await thought.locator('summary').innerText(),/^Thought for \d+s$/);
+ await thought.locator('summary').click();
+ assert.equal(await thought.locator('.md').innerText(),'Checking the examples');
+ await page.evaluate(()=>{navigator.clipboard.writeText=t=>{window.copied=t;return Promise.resolve();}; Helios.orb.talk=s=>{window.talked=s;};});
+ await liveReply.hover();
+ await liveReply.locator('[data-act="copy"]').click({timeout:3500});
+ assert.equal(await page.evaluate(()=>window.copied),MD,'Copy keeps the answer Markdown');
+ await liveReply.locator('[data-act="read"]').click();
+ assert.equal(await page.evaluate(()=>window.talked),await liveReply.locator(':scope > .md').evaluate(md=>md.innerText.split(/\s+/).length*.045+.4),'Read aloud uses the answer');
+ const originalTab=await page.evaluate(()=>Helios.panel.tabs.list().find(t=>t.active).id);
+ await liveReply.locator('[data-act="branch"]').click();
+ await page.waitForFunction(()=>Helios.panel.tabs.list().find(t=>t.active).title.startsWith('Branch of'));
+ assert.equal(await page.locator('#hp-thread .chat-thought').count(),0,'branching copies answers without reasoning');
+ await page.evaluate(id=>{Helios.panel.tabs.close(Helios.panel.tabs.list().find(t=>t.active).id);Helios.panel.tabs.select(id);},originalTab);
  assert.equal(await page.locator('#hp-thread .entry.me',{hasText:'Format **this** <b>please</b>'}).count(),1);
  assert.equal(await page.locator('#hp-thread .entry.me p strong, #hp-thread .entry.me p b').count(),0,"Daniel's message stays as typed");
  // A hostile reply shows as text: no element, handler or unsafe link comes from it.
  script=EVIL; await page.locator('#hp-input').fill('Hostile'); await page.locator('#hp-send').click();
  await page.waitForFunction(()=>!document.querySelector('#hp-composer.thinking'));
- const evil=await page.locator('#hp-thread .chat-reply:last-child .md').evaluate(md=>({ tags:[...new Set([...md.querySelectorAll('*')].map(e=>e.localName))].sort(),
+ const evil=await page.locator('#hp-thread .chat-reply:last-child > .md').evaluate(md=>({ tags:[...new Set([...md.querySelectorAll('*')].map(e=>e.localName))].sort(),
    attrs:[...new Set([...md.querySelectorAll('*')].flatMap(e=>[...e.attributes].map(a=>a.name+'='+a.value)))].sort(), text:md.innerText }));
  assert.deepEqual(evil.tags,['a','p']); assert.deepEqual(evil.attrs,['href=https://example.com/%22onmouseover=%22alert(3)','rel=noopener noreferrer','target=_blank']);
  for (const t of EVIL.split('\n\n').slice(0,3)) assert.ok(evil.text.includes(t),'shows as text: '+t);
@@ -191,21 +208,21 @@ try {
  // Restored from the record, the reply renders again; Copy, Branch and Read aloud work from the raw Markdown.
  script=MD; const panelChat=await page.evaluate(()=>Helios.panel.selection().chatId);
  for await (const event of chat.stream({chatId:panelChat,text:'Again',choice:'Local general',effort:'Low',context:[]},new AbortController().signal)) {}
- await page.waitForFunction(()=>document.querySelectorAll('#hp-thread .entry').length===6 && document.querySelectorAll('#hp-thread .entry.ai .md table').length===2);
- expectMd(await shape('#hp-thread .entry.ai:last-child .md'));
- await page.evaluate(()=>{navigator.clipboard.writeText=t=>{window.copied=t;return Promise.resolve();}; Helios.orb.talk=s=>{window.talked=s;};});
+ await page.waitForFunction(()=>document.querySelectorAll('#hp-thread .entry').length===6 && document.querySelectorAll('#hp-thread .entry.ai > .md table').length===2);
+ expectMd(await shape('#hp-thread .entry.ai:last-child > .md'));
+ assert.equal(await page.locator('#hp-thread .chat-thought').count(),0,'thinking stays out of the saved transcript');
  const last=page.locator('#hp-thread .entry.ai').last();
  await last.hover(); await last.locator('[data-act="copy"]').click(); assert.equal(await page.evaluate(()=>window.copied),MD,'Copy carries the Markdown as written');
  await last.locator('[data-act="read"]').click();
- assert.equal(await page.evaluate(()=>window.talked),await last.locator('.md').evaluate(md=>md.innerText.split(/\s+/).length*.045+.4),'Read aloud goes by the words, not the markers');
+ assert.equal(await page.evaluate(()=>window.talked),await last.locator(':scope > .md').evaluate(md=>md.innerText.split(/\s+/).length*.045+.4),'Read aloud goes by the words, not the markers');
  await last.locator('[data-act="branch"]').click(); await page.waitForFunction(()=>Helios.panel.tabs.list().find(t=>t.active).title.startsWith('Branch of'));
  const branched=page.locator('#hp-thread .entry.ai').last(); await page.evaluate(()=>{window.copied='';});
  await branched.hover(); await branched.locator('[data-act="copy"]').click(); assert.equal(await page.evaluate(()=>window.copied),MD,'a branch keeps the Markdown source');
  // A mini chat renders a wide table inside its 340px: the table scrolls sideways on its own.
  await page.evaluate(()=>Helios.navigate('pillars','financial:Checking')); await page.waitForFunction(()=>Helios.current.page==='financial:Checking');
  script=MD+'\n\n'+WIDE; await page.locator('#main-scroll [data-ai]').first().click({button:'right'}); await page.locator('.cm-ask input').fill('Table please'); await page.locator('.cm-ask input').press('Enter');
- await page.locator('.minichat .md table').nth(1).waitFor(); await page.waitForFunction(()=>!document.querySelector('.minichat .composer.thinking'));
- expectMd(await shape('.minichat .chat-reply .md'));
+ await page.locator('.minichat .chat-reply > .md table').nth(1).waitFor(); await page.waitForFunction(()=>!document.querySelector('.minichat .composer.thinking'));
+ expectMd(await shape('.minichat .chat-reply > .md'));
  const fit=await page.locator('.minichat').evaluate(w=>{ const r=w.getBoundingClientRect(), body=w.querySelector('.mc-body'), wide=[...w.querySelectorAll('.md .md-table')].pop();
    return { width:r.width, body:body.scrollWidth<=body.clientWidth, scrolls:wide.scrollWidth>wide.clientWidth, inside:wide.getBoundingClientRect().right<=r.right }; });
  assert.deepEqual(fit,{ width:340, body:true, scrolls:true, inside:true });

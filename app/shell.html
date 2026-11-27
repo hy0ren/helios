@@ -189,7 +189,8 @@ html.electron .lights{visibility:hidden}  /* native traffic lights sit here */
 
 /* main canvas */
 .main-sheet{flex:1 1 auto;min-width:0;position:relative;display:flex;flex-direction:column;overflow:hidden;background:var(--void)}
-.main-scroll{flex:1;min-height:0;overflow:auto;container:main / inline-size}
+.main-scroll{flex:1;min-height:0;overflow:auto;container:main / inline-size;scroll-behavior:smooth;overscroll-behavior:contain;scroll-padding-top:12px}
+.main-scroll:focus{outline:none}
 .page{padding:18px var(--pad-x) 32px;max-width:1320px}
 
 /* Helios panel frame (contents are styled further down) */
@@ -478,6 +479,11 @@ a.row:hover,.row[data-open]:hover,.row.click:hover,button.row:hover{background:v
   color:var(--ink);font:400 var(--t-md)/1.3 var(--ui);outline:none}
 textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line-height:1.45}
 .input::placeholder{color:var(--ink-3)}
+/* Dropdowns draw their own chevron, inset like a button's icon, so every select lines up the same way at any height. */
+select.input{appearance:none;-webkit-appearance:none;padding-right:28px;cursor:pointer;text-overflow:ellipsis;
+  background-image:linear-gradient(45deg,transparent 50%,var(--ink-2) 50%),linear-gradient(135deg,var(--ink-2) 50%,transparent 50%);
+  background-position:calc(100% - 14px) 50%,calc(100% - 10px) 50%;background-size:4px 4px;background-repeat:no-repeat}
+select.input:hover:not(:disabled){border-color:var(--tick)}
 .input:focus,.input:focus-visible{border-color:var(--arc);outline:none}
 .field{display:grid;gap:5px}
 .field>span,.field-label{font-size:var(--t-xs);font-weight:500;color:var(--ink-2)}
@@ -551,11 +557,17 @@ a.lrow,button.lrow,.lrow.click{cursor:pointer;transition:background var(--motion
 a.lrow:hover,button.lrow:hover,.lrow.click:hover{background:var(--hover)}
 .lrow .chev{color:var(--ink-3)}
 @container main (max-width:560px){.lrow{flex-wrap:wrap}.lrow-trail{width:100%;justify-content:flex-start}}
-.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:14px}
+.page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:16px}
 .page-head-text{min-width:0}
 .page-head h1{font:600 var(--t-h1)/1.15 var(--ui);letter-spacing:-.005em;color:var(--ink)}
 .page-head .sub{color:var(--ink-2);font-size:var(--t-md);line-height:1.4;margin-top:4px;max-width:62ch;text-wrap:balance}
 .page-head .actions{display:flex;align-items:center;gap:8px;flex:none}
+/* Actions sit on the title's line, not drifting down beside a long status line. */
+.page-head .actions{margin-top:-1px}
+/* Button hierarchy: one ember primary, then bordered neutral secondaries. Text-only (ghost) buttons stay in dense rows and
+   toolbars; in a page, group or display header they read as stray text, so they take the secondary look there. */
+:is(.page-head .actions,.lgroup-head .actions,.mfd-actions)>.btn-ghost:not(.btn-icon){border-color:var(--line-2);background:var(--raised);color:var(--ink)}
+:is(.page-head .actions,.lgroup-head .actions,.mfd-actions)>.btn-ghost:not(.btn-icon):hover{background:var(--hover)}
 .page-head .back{margin:-4px 0 6px -8px}
 
 /* layout */
@@ -669,7 +681,7 @@ a.lrow:hover,button.lrow:hover,.lrow.click:hover{background:var(--hover)}
 .icon-grid button[aria-pressed="true"]::after{content:"";position:absolute;bottom:3px;left:50%;width:14px;height:2px;margin-left:-7px;border-radius:2px;background:var(--ember)}
 
 /* toast */
-.toasts{position:fixed;z-index:70;display:flex;flex-direction:column-reverse;align-items:center;gap:8px;pointer-events:none;transform:translateX(-50%)}
+.toasts{position:fixed;inset:auto;margin:0;padding:0;border:0;background:none;overflow:visible;z-index:70;display:flex;flex-direction:column-reverse;align-items:center;gap:8px;pointer-events:none;transform:translateX(-50%)}
 .toast{pointer-events:auto;display:flex;align-items:center;gap:10px;max-width:460px;min-height:32px;padding:3px 3px 3px 12px;border-radius:var(--r-float);
   background:var(--raised);border:1px solid var(--line-2);box-shadow:var(--shadow-float);font-size:var(--t-sm);color:var(--ink)}
 .toast .toast-msg{padding:5px 6px 5px 0}

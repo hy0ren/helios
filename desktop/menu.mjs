@@ -1,18 +1,40 @@
 // Native menus send a fixed command to the main app; editing and window roles stay native.
+const modifiers = { Control:'Control', Alt:'Alt', Shift:'Shift', Meta:'Super' };
+const punctuation = { BracketLeft:'[', BracketRight:']', Comma:',', Period:'.', Backquote:'`', Backslash:'\\', Slash:'/', Minus:'-', Equal:'=', Space:'Space' };
+const nativeDefaults = {
+  settings:'CmdOrCtrl+,', 'new-chat':'CmdOrCtrl+N', 'new-chat-tab':'CmdOrCtrl+T',
+  'new-project':'CmdOrCtrl+Shift+N', 'close-chat':'CmdOrCtrl+W', search:'CmdOrCtrl+K', palette:'CmdOrCtrl+Shift+P',
+  'toggle-sidebar':'CmdOrCtrl+B', 'toggle-panel':'CmdOrCtrl+J', back:'CmdOrCtrl+[', forward:'CmdOrCtrl+]',
+  'go-overview':'CmdOrCtrl+1', 'go-chats':'CmdOrCtrl+2', 'go-briefings':'CmdOrCtrl+3', 'go-pillars':'CmdOrCtrl+4',
+  'go-projects':'CmdOrCtrl+5', 'go-agents':'CmdOrCtrl+6', 'go-connectors':'CmdOrCtrl+7', 'go-plugins':'CmdOrCtrl+8', 'go-comms':'CmdOrCtrl+9',
+  'next-chat':'CmdOrCtrl+Shift+]', 'previous-chat':'CmdOrCtrl+Shift+['
+};
+function acceleratorFor(value, platform) {
+  if (typeof value !== 'string' || value.length > 60) return '';
+  const parts = value.split('+'), code = parts.pop();
+  if (!parts.length || new Set(parts).size !== parts.length || !parts.every(part => Object.hasOwn(modifiers,part))) return '';
+  const key = Object.hasOwn(punctuation,code) ? punctuation[code]
+    : /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2]))$/.test(code) ? code.replace(/^(Key|Digit)/,'') : '';
+  return key ? parts.map(part => part === 'Meta' && platform === 'darwin' ? 'Command' : modifiers[part]).concat(key).join('+') : '';
+}
+
 export function installMenu({ Menu, getMain, showMain, getCompanion, restartActions = [], platform = process.platform }) {
   const commands = [];
+  const fixed = new Set();
+  let menu, applied = JSON.stringify(nativeDefaults);
   function ready() {
     const window = getMain();
     return window && !window.isDestroyed() && window.webContents.getURL().split('#')[0] === 'helios://app/' && !window.webContents.isLoadingMainFrame();
   }
   function action(id, label, accelerator) {
     commands.push(id);
+    if (accelerator) fixed.add(id);
     return { id, label, ...(accelerator ? { accelerator } : {}), enabled: false, click() {
       if (!ready()) return;
       showMain(); getMain().webContents.send('helios:menu', id);
     } };
   }
-  const menu = Menu.buildFromTemplate([
+  const template = [
     { label: 'Helios', submenu: [
       { role: 'about', label: 'About Helios' }, { type: 'separator' },
       action('settings', 'Settings…'),
@@ -36,6 +58,13 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
     { label: 'View', submenu: [
       action('toggle-sidebar', 'Toggle sidebar'), action('toggle-panel', 'Toggle Helios panel'),
       action('toggle-terminal', 'Toggle project terminal', 'Control+`'),
+      action('toggle-preview', 'Toggle project preview'),
+      action('project-servers','Project servers…'),
+      { label:'Preview tabs', submenu:[
+        action('new-preview-tab','New preview tab'), action('close-preview-tab','Close preview tab'),
+        action('next-preview-tab','Next preview tab'), action('previous-preview-tab','Previous preview tab'),
+      ] },
+      action('git-changes', 'Open Git changes'),
       { type: 'separator' }, action('back', 'Back'), action('forward', 'Forward'),
       { label: 'Go to', submenu: [
         action('go-overview', 'Command center'), action('go-chats', 'Chats'), action('go-comms', 'Comms'), action('go-briefings', 'Briefings'),
@@ -58,8 +87,19 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
       { id: 'hide-orb', label: 'Hide floating orb', click: () => getCompanion()?.hide() },
       ...(platform === 'darwin' ? [{ type: 'separator' }, { role: 'front' }] : []),
     ] },
-  ]);
-  Menu.setApplicationMenu(menu);
+  ];
+  function build(shortcuts) {
+    function assign(items) {
+      return items.map(item => {
+        if (item.submenu) return {...item,submenu:assign(item.submenu)};
+        const shortcut = Object.hasOwn(shortcuts,item.id) && shortcuts[item.id];
+        return shortcut ? {...item,accelerator:shortcut} : item;
+      });
+    }
+    menu = Menu.buildFromTemplate(assign(template));
+    Menu.setApplicationMenu(menu);
+    refresh();
+  }
   function refresh() {
     const enabled = !!ready();
     commands.forEach(id => { menu.getMenuItemById(id).enabled = enabled; });
@@ -69,6 +109,21 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
     menu.getMenuItemById('always-on-top').enabled = exists;
     menu.getMenuItemById('always-on-top').checked = exists && window.isAlwaysOnTop();
   }
-  refresh();
+  build(nativeDefaults);
+  refresh.setShortcuts = values => {
+    if (!Array.isArray(values) || values.length > 80) return;
+    const shortcuts = {};
+    for (const value of values) {
+      if (!Array.isArray(value) || value.length !== 2) continue;
+      const [id,binding] = value;
+      if (!commands.includes(id) || fixed.has(id)) continue;
+      const accelerator = acceleratorFor(binding,platform);
+      if (accelerator) shortcuts[id] = accelerator;
+    }
+    const fingerprint = JSON.stringify(shortcuts);
+    if (fingerprint === applied) return;
+    applied = fingerprint;
+    build(shortcuts);
+  };
   return refresh;
 }

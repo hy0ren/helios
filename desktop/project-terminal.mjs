@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { projectActions, readT3Actions } from './terminal/actions.mjs';
 import { terminalHistory } from './terminal/history.mjs';
 import { createScreen } from './terminal/screen.mjs';
+import { findProjectServers } from './terminal/servers.mjs';
 import { nativeBounds } from './native-view.mjs';
 
 const asset = new URL('./terminal/index.html', import.meta.url);
@@ -234,6 +235,27 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       visible.suspended = false;
       visible.view.setVisible(true);
     }
+  });
+  ipcMain.handle('helios:project-servers',async (event,id)=>{
+    if (!isMainPage(event) || process.platform!=='darwin' || typeof id!=='string' || !sessionId.test(id)) return denied();
+    const entry = entries.get(id), owner = getWindow();
+    if (!entry || entry.owner!==owner) return {ok:true,servers:[]};
+    const version = ownerVersions.get(owner);
+    const current = () => isMainPage(event) && entries.get(id)===entry && getWindow()===owner && ownerVersions.get(owner)===version;
+    try {
+      const project = await folder(id);
+      if (!current() || entry.path!==project.path || entry.project!==project.project) return denied();
+      if (!entry.serverScan) {
+        const running = entry.tabs.filter(tab=>tab.child?.pid && tab.child.exitCode===null && tab.child.signalCode===null);
+        const roots = new Map(running.map(tab=>[tab.child.pid,tab.name]));
+        const children = running.map(tab=>[tab,tab.child]);
+        entry.serverScan = findProjectServers(roots).then(servers =>
+          children.every(([tab,child])=>entry.tabs.includes(tab) && tab.child===child && child.exitCode===null && child.signalCode===null) ? servers : []
+        ).finally(()=>{entry.serverScan=undefined;});
+      }
+      const servers = await entry.serverScan;
+      return current() ? {ok:true,servers} : denied();
+    } catch { return {ok:false,error:'Could not check project servers'}; }
   });
   const terminal = event => [...entries.values()].find(entry => entry.view.webContents === event.sender
     && event.senderFrame === event.sender.mainFrame && event.senderFrame?.url === asset.href);

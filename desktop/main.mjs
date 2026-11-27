@@ -6,8 +6,8 @@ import { execFile } from 'node:child_process';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { lstatSync, statSync } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
-import { dirname, isAbsolute } from 'node:path';
+import { access, lstat, realpath, stat, constants } from 'node:fs/promises';
+import { dirname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -91,25 +91,64 @@ async function projectFolder(id) {
   return {path, project:typeof project === 'string' && isAbsolute(project) ? project : path};
 }
 
-async function openProject(event, id, target) {
+const projectEditors = {
+  vscode: {label:'VS Code', bundle:'com.microsoft.VSCode', app:'Visual Studio Code.app', bin:'code', args:[]},
+  cursor: {label:'Cursor', bundle:'com.todesktop.230313mzl4w4u92', app:'Cursor.app', bin:'cursor', args:['--classic']},
+};
+
+async function openProject(event, id, target, file, line) {
   if (!isMainPage(event)) return { ok:false, error:'Forbidden' };
-  if (process.platform !== 'darwin' || !['terminal', 'finder'].includes(target)) return { ok:false, error:'Invalid project launcher request' };
+  const editor = typeof target==='string' && Object.hasOwn(projectEditors,target) ? projectEditors[target] : null;
+  if (process.platform !== 'darwin' || !editor && !['terminal','finder'].includes(target) ||
+    file!==undefined && (target==='terminal' || typeof file!=='string' || file.length>2048 || /[\u0000-\u001f\u007f-\u009f\ufffd]/u.test(file) ||
+      file.split('/').some(part=>!part || part==='.' || part==='..')) ||
+    line!==undefined && (!editor || file===undefined || !Number.isSafeInteger(line) || line<1 || line>1_000_000)) {
+    return {ok:false,error:'Invalid project launcher request'};
+  }
   let path;
-  try { ({path} = await projectFolder(id)); }
+  try {
+    ({path} = await projectFolder(id));
+    if (file!==undefined) {
+      const query = new URLSearchParams({kind:'file',path:file});
+      const checked = await toBrain(new Request(BASE+'api/harness/sessions/'+id+'/files?'+query),5000);
+      await checked.body?.cancel();
+      if (!checked.ok || (await projectFolder(id)).path!==path) throw Error('This project file is unavailable');
+      path = join(path,file);
+      const [canonical,info] = await Promise.all([realpath(path).catch(()=>null),lstat(path).catch(()=>null)]);
+      if (canonical!==path || !info?.isFile() || info.nlink!==1) throw Error('This project file is unavailable');
+    }
+  }
   catch (error) { return {ok:false,error:error.message}; }
   if (!isMainPage(event)) return { ok:false, error:'Forbidden' };
+  // The editors' goto parsers treat colons as position separators.
+  if (line!==undefined && (path.includes(':') || path!==path.trimEnd())) return {ok:false,error:'This filename cannot be opened at a specific line'};
+  const args = line===undefined ? [] : [...editor.args,'--goto',path+':'+line+':1'];
   try {
     if (TEST) {
       const launches = globalThis.__heliosProjectLaunches;
-      launches.push({ target, path });
+      launches.push({target,path,...(line===undefined?{}:{line,args})});
       if (launches.length > 50) launches.shift();
+    } else if (editor && line!==undefined) {
+      let bin;
+      for (const directory of ['/Applications',join(homedir(),'Applications')]) {
+        const candidate = join(directory,editor.app,'Contents','Resources','app','bin',editor.bin);
+        if (await access(candidate,constants.X_OK).then(()=>true,()=>false)) { bin = candidate; break; }
+      }
+      if (!bin) return {ok:false,error:'Could not find '+editor.label+' in Applications'};
+      if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
+      const {HOME,USER,LOGNAME,TMPDIR,LANG,LC_CTYPE} = process.env;
+      await exec(bin,args,{timeout:10_000,maxBuffer:64*1024,env:{HOME,USER,LOGNAME,TMPDIR,LANG,LC_CTYPE,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});
+    } else if (editor) {
+      await exec('/usr/bin/open',['-b',editor.bundle,path],{timeout:5000});
     } else if (target === 'terminal') {
       await exec('/usr/bin/open', ['-b', 'com.apple.Terminal', path], { timeout: 5000 });
+    } else if (file!==undefined) {
+      shell.showItemInFolder(path);
     } else if (await shell.openPath(path)) {
       return { ok:false, error:'Could not open the project in Finder' };
     }
     return { ok:true };
-  } catch { return { ok:false, error:'Could not open the project in ' + (target === 'terminal' ? 'Terminal' : 'Finder') }; }
+  } catch { return { ok:false, error:'Could not open '+(file===undefined?'the project':'this file')+' in '+(editor?.label || (target==='terminal'?'Terminal':'Finder')) }; }
 }
 
 function showDock() {
@@ -192,6 +231,9 @@ else {
     });
     protocol.handle('helios', async (req) => (isBrain(req.url) && await companionAsset(req)) || toBrain(req));
     ipcMain.handle('helios:open-project', openProject);
+    ipcMain.on('helios:menu-shortcuts',(event,values)=>{
+      if (isMainPage(event)) refreshMenu.setShortcuts?.(values);
+    });
     registerProjectTerminals({app,getWindow:()=>win,isMainPage,folder:projectFolder});
     registerProjectPreview({getWindow:()=>win,isMainPage,folder:projectFolder,copyImage:TEST ? image=>{
       globalThis.__heliosPreviewCapture = {...image.getSize(),png:image.toPNG().subarray(0,8).toString('hex')};

@@ -1,7 +1,8 @@
 import { validateChatRequest, type ChatRequest, type ChatService } from '../chat.ts';
 import type { Speech } from './speech.ts';
 import { SentenceSplitter } from './sentences.ts';
-export interface VoiceEvent { event: 'heard' | 'meta' | 'text' | 'audio' | 'done' | 'error'; data: Record<string, unknown> }
+// thinking: shown in the overlay while Helios works, never spoken (only 'text' reaches the speech queue).
+export interface VoiceEvent { event: 'heard' | 'meta' | 'text' | 'thinking' | 'audio' | 'done' | 'error'; data: Record<string, unknown> }
 export type VoiceInput = Omit<ChatRequest, 'text' | 'via'>;
 function speechChunks(text: string): string[] {
   const chunks: string[] = [];

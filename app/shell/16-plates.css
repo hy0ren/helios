@@ -1,0 +1,12 @@
+/* Plates: an app-icon squircle per skill, MCP server and family. Brands show their own mark; families get two cards fanned behind. */
+.plate{position:relative;display:block;flex:none;width:36px;height:36px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px rgb(255 255 255 / .09),0 1px 2px rgb(0 0 0 / .4)}
+.plate svg{display:block;width:100%;height:100%}
+.plate.mark{display:grid;place-items:center;background:linear-gradient(#2A3541,#121920)}
+.plate.mark>svg,.plate.mark .ic{width:18px;height:18px;color:var(--ink)}
+.plate.mark b{font:600 var(--t-sm)/1 var(--ui);letter-spacing:-.01em;color:var(--ink)}
+.plate.stack{width:38px;height:38px;overflow:visible;margin:6px 6px 0 0;isolation:isolate}
+.plate.stack>svg{border-radius:10px}
+.plate.stack::before,.plate.stack::after{content:"";position:absolute;inset:0;border-radius:10px;border:1px solid color-mix(in srgb,var(--ink-3) 40%,transparent);background:color-mix(in srgb,var(--ink-3) 18%,var(--bezel));z-index:-1}
+.plate.stack::before{transform:translate(3px,-3px) scale(.94)}
+.plate.stack::after{transform:translate(6px,-6px) scale(.88);opacity:.5}
+.plate i{position:absolute;right:-7px;bottom:-6px;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:var(--r-pill);background:var(--bezel);border:1px solid var(--line-2);font:600 11px/16px var(--ui);font-style:normal;text-align:center;color:var(--ink)}

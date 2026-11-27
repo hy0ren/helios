@@ -133,3 +133,11 @@ test('Claude plugins: enabled plugins add their skills and MCP servers, marked b
   assert.deepEqual(picked.added, ['tinyhttp', 'skill:lazy']);
   assert.equal(await f.master.skill('lazy'), '# Lazy\n');
 });
+
+test('Claude skills installed by `npx skills` carry their source repo name as packs', async () => {
+  const f = await setup();
+  await mkdir(join(f.home, '.agents'), { recursive: true });
+  await writeFile(join(f.home, '.agents/.skill-lock.json'), JSON.stringify({ version: 3, skills: { pdf: { source: 'Paramchoudhary/ResumeSkills' } } }));
+  const s = await f.adapters.find(a => a.id === 'claude')!.read();
+  assert.deepEqual(s.packs, { 'skill:pdf': 'ResumeSkills' });
+});

@@ -153,8 +153,9 @@
 .sec-projects .pj-project-info{display:grid;gap:3px;min-width:0}
 .sec-projects .pj-project-info b{font-weight:600;font-size:var(--t-md);line-height:1.3}
 .sec-projects .pj-project-info small{font-size:var(--t-sm);color:var(--ink-2);line-height:1.3}
-.sec-projects .pj-project-stage{font-size:var(--t-sm);line-height:1.35}
-.sec-projects .pj-project-next{font-size:var(--t-sm);line-height:1.4;color:var(--ink-2)}
+.sec-projects .pj-project-stage{font-size:var(--t-sm);line-height:1.35;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sec-projects .pj-project-stage .pill{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-projects .pj-project-next{font-size:var(--t-sm);line-height:1.4;color:var(--ink-2);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sec-projects .pj-overview-focus{display:grid}
 .sec-projects .pj-overview-focus>.row{min-height:56px}
 .sec-projects .pj-overview-focus .row-meta{white-space:normal;line-height:1.35}

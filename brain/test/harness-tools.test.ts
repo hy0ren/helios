@@ -31,6 +31,16 @@ test('project browsing lists paged folders and previews regular UTF-8 files insi
  await writeFile(join(cwd,'probe.txt'),'root'); await writeFile(join(cwd,'folder','PROBE-more.txt'),'nested');
  const search=await projectFiles({kind:'search',path:'.',q:'probe'},ctx);
  assert.deepEqual(search,{paths:['folder/PROBE-more.txt','folder/probe.txt','probe.txt'],capped:false});
+ await writeFile(join(cwd,'folder','content.txt'),'first Needle here\nsecond NEEDLE here\n');
+ await writeFile(join(cwd,'node_modules','hidden.txt'),'needle');
+ await writeFile(join(cwd,'bound','data.txt'),'needle');
+ await writeFile(join(cwd,'.ENV.local'),'needle');
+ await writeFile(join(cwd,'binary'),Buffer.from('needle\0hidden'));
+ const content=await projectFiles({kind:'content',path:'.',q:'needle'},ctx);
+ assert.deepEqual(content,{matches:[{path:'folder/content.txt',line:1,text:'first Needle here'},{path:'folder/content.txt',line:2,text:'second NEEDLE here'}],capped:true});
+ await assert.rejects(projectFiles({kind:'content',path:'.',q:''},ctx));
+ await assert.rejects(projectFiles({kind:'content',path:'folder',q:'needle'},ctx));
+ await writeFile(join(cwd,'binary'),Buffer.from([0,255,42]));
  const empty=await projectFiles({kind:'search',path:'.',q:''},ctx);
  assert.ok('paths' in empty && empty.paths.includes('folder/probe.txt') && !empty.paths.some(path=>/node_modules|\.helios|\.git|bound|external|alias|hard|ENV/i.test(path)));
  await assert.rejects(projectFiles({kind:'search',path:'.',q:'x',offset:0},ctx));

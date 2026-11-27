@@ -46,13 +46,27 @@ test('pinning and archiving projects keeps sessions and survives restart', async
   await f.harness.organizeProject(cwd, { pinned: true });
   await f.harness.organizeProject(cwd, { archived: true });
   assert.deepEqual(await f.harness.projectOrganization(), [{ folder: cwd, pinned: true, archived: true }]);
+  const defaults = { backend: 'Claude', model: 'sonnet', effort: 'high', checkout:'worktree', branchPrefix:'feature/team/' } as const;
+  await f.harness.organizeProject(cwd, { defaults });
+  const {backend,model,effort} = defaults;
+  const {id: cloud} = await f.harness.create({cwd, backend, model, effort, mode:'plan'});
+  await assert.rejects(f.harness.organizeProject(cwd, { defaults: { ...defaults, branchPrefix:'feature/../' } }), /invalid project organization/i);
+  await assert.rejects(f.harness.organizeProject(cwd, { defaults: { ...defaults, backend: 'Cursor' } } as any), /invalid project organization/i);
   assert.equal(f.harness.get(id).cwd, cwd);
   await f.harness.close();
   const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
   t.after(() => recovered.close());
-  assert.deepEqual(await recovered.projectOrganization(), [{ folder: cwd, pinned: true, archived: true }]);
+  assert.deepEqual(await recovered.projectOrganization(), [{ folder: cwd, pinned: true, archived: true, defaults }]);
+  assert.equal(recovered.get(cloud).model, 'sonnet');
+  assert.equal((await recovered.update(cloud, {backend:'Codex'})).model, undefined);
   await recovered.organizeProject(cwd, { archived: false });
+  await recovered.organizeProject(cwd, { pinned: false });
+  assert.deepEqual(await recovered.projectOrganization(), [{ folder: cwd, pinned: false, archived: false, defaults }]);
+  await recovered.organizeProject(cwd, { pinned: true });
+  await recovered.organizeProject(cwd, { defaults: null });
   assert.deepEqual(await recovered.projectOrganization(), [{ folder: cwd, pinned: true, archived: false }]);
+  assert.equal(recovered.get(id).backend, 'Local coder');
+  assert.equal(recovered.get(id).mode, 'plan');
 });
 test('session pins and archives survive restart without changing turn history', async t => {
   const f = await fixture(t, () => ({ async *turn() { yield { t: 'text', v: 'reply' }; }, close() {} }));
@@ -701,4 +715,16 @@ test('a mid-turn patch mixing mode and fast waits like a mode change alone, and 
   await assert.rejects(() => f.harness.update(id, { mode: 'acceptEdits', fast: true }), /wait|interrupt/i);
   assert.equal(f.harness.get(id).mode, 'default'); assert.equal((f.harness.get(id) as any).fast, undefined);
   release(); await idle(f.harness, id);
+});
+
+test('reasoning reaches live watchers only: never saved, numbered or replayed', async t => {
+  const f = await fixture(t, () => ({ async *turn() { yield {t:'thinking',v:'Weighing it'}; yield {t:'text',v:'Answer'}; }, close() {} }));
+  const {id} = await f.harness.create({cwd:f.dir,backend:'Codex',mode:'plan'});
+  const live: any[] = []; const off = f.harness.subscribe(id, e => live.push(e));
+  await f.harness.send(id,'go'); await idle(f.harness,id); off();
+  const thought = live.find(e => e.t === 'thinking');
+  assert.equal(thought?.v, 'Weighing it'); assert.equal(thought.live, true);
+  assert.equal(thought.seq, live[live.indexOf(thought) - 1].seq);   // keeps the last seq: replays and the CLI skip it
+  assert(!f.harness.events(id).some(e => (e as any).t === 'thinking'));
+  assert(!(await readFile(await f.vault.resolve(`System/Harness/${id}.jsonl`),'utf8')).includes('Weighing'));
 });

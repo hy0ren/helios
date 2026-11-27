@@ -89,7 +89,7 @@ export function createCapabilities(o: { probe?: () => Promise<unknown>; home?: s
   }
   return {
     all,
-    claude: async (model: string) => (await all()).claude[model] ?? CLAUDE_FALLBACK,
-    codex: async (model: string) => { const c = await all(); return c.codex[model || c.codexDefault] ?? CODEX_FALLBACK; },
+    claude: async (model: string) => { const { claude } = await all(); return Object.hasOwn(claude,model) ? claude[model] : CLAUDE_FALLBACK; },
+    codex: async (model: string) => { const c = await all(), id = model || c.codexDefault; return Object.hasOwn(c.codex,id) ? c.codex[id] : CODEX_FALLBACK; },
   };
 }
