@@ -38,19 +38,23 @@
     const dirs = new Map([...pinned].map(folder => [folder, []]));
     projects.forEach(p => {
       const folder = p.projectRoot || p.cwd;
-      if (archived.has(folder)) return;
+      if (p.sideOf || archived.has(folder)) return;
       if (!dirs.has(folder)) dirs.set(folder, []);
-      dirs.get(folder).push({ id: p.id, label: p.title, icon: p.pinned && !p.archived ? 'pin' : 'terminal',
-        kind: 'note', badge: state[p.id], pinned: !!p.pinned, archived: !!p.archived });
+      dirs.get(folder).push({ id: p.id, label: p.title, icon: p.pinned && !p.archived && !p.snoozedUntil ? 'pin' : 'terminal',
+        kind: 'note', badge: state[p.id], pinned: !!p.pinned, archived: !!p.archived, settled: !!p.settled, snoozedUntil: p.snoozedUntil });
     });
     const tail = (d, n) => String(d).split('/').filter(Boolean).slice(-n).join('/') || String(d);
     const name = d => { let n = 1; while (n < String(d).split('/').length && [...dirs.keys()].some(o => o !== d && tail(o, n) === tail(d, n))) n++; return tail(d, n); };
     const folders = [...dirs].map(([d, items]) => {
-      const active = items.filter(i => !i.archived).sort((a, b) => Number(b.pinned) - Number(a.pinned));
+      const active = items.filter(i => !i.archived && !i.settled && !i.snoozedUntil).sort((a, b) => Number(b.pinned) - Number(a.pinned));
+      const settled = items.filter(i => i.settled && !i.archived && !i.snoozedUntil);
+      const snoozed = items.filter(i => i.snoozedUntil && !i.archived);
       const saved = items.filter(i => i.archived);
       return { group: true, key: 'folder:' + d, label: name(d), icon: pinned.has(d) ? 'pin' : 'folder', tip: d,
         badge: active.find(i => i.badge === BADGE.you)?.badge || active.find(i => i.badge)?.badge,
-        items: [...active, { add: 'ws-project:' + d, label: 'New session' }, ...(saved.length
+        items: [...active, { add: 'ws-project:' + d, label: 'New session' }, ...(settled.length
+          ? [{ group: true, key: 'settled-sessions:' + d, label: 'Settled chats', defaultClosed: true, items: settled }] : []), ...(snoozed.length
+          ? [{ group: true, key: 'snoozed-sessions:' + d, label: 'Snoozed chats', defaultClosed: true, items: snoozed }] : []), ...(saved.length
           ? [{ group: true, key: 'archived-sessions:' + d, label: 'Archived sessions', defaultClosed: true, items: saved }] : [])] };
     });
     if (H.workspace && H.workspace.newProject) sec.tree.unshift({ group: true, label: 'Projects', items: folders.concat(

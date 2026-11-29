@@ -148,12 +148,12 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       for (const entry of entries.values()) if (entry.owner === owner) dispose(entry);
     });
   }
-  function make(owner, id, path, project) {
+  function make(owner, id, path, project, settled) {
     const view = new WebContentsView({ webPreferences:{preload, partition:'helios-project-terminal', contextIsolation:true, nodeIntegration:false, sandbox:true} });
     const wc = view.webContents;
     for (const event of ['will-navigate','will-redirect','will-frame-navigate','will-attach-webview']) wc.on(event,e=>e.preventDefault());
     wc.setWindowOpenHandler(()=>({action:'deny'}));
-    const entry = { owner, id, path, project, view, handle:randomUUID(), tabs:[], nextTab:1 };
+    const entry = { owner, id, path, project, settled, view, handle:randomUUID(), tabs:[], nextTab:1 };
     wc.on('before-input-event',(event,input)=>{
       if (visible===entry && !entry.suspended) projectTerminalShortcut(event,input,owner.webContents);
     });
@@ -190,7 +190,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       observeOwner(owner);
       const version = ownerVersions.get(owner);
       const current = () => isMainPage(event) && owner === getWindow() && ownerVersions.get(owner) === version;
-      const {path, project} = await folder(id);
+      const {path, project, settled} = await folder(id);
       if (!current()) return denied();
       let entry = entries.get(id);
       if (entry && (entry.path !== path || entry.project !== project)) { dispose(entry); entry = undefined; }
@@ -200,7 +200,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
           if (!idle) throw Error('Stop a project shell before opening another terminal');
           dispose(idle);
         }
-        entry = make(owner,id,path,project);
+        entry = make(owner,id,path,project,settled);
         try { await entry.view.webContents.loadURL(asset.href); }
         catch (error) { dispose(entry); throw error; }
       }
@@ -218,6 +218,24 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       return {ok:true,handle:entry.handle};
     } catch (error) { return {ok:false,error:error.message}; }
     finally { opening = false; }
+  });
+  ipcMain.on('helios:terminal-session-changed',async (event,id)=>{
+    if (!isMainPage(event) || typeof id !== 'string' || !sessionId.test(id)) return;
+    const entry = entries.get(id), owner = getWindow();
+    if (!entry || entry.owner !== owner) return;
+    const version = ownerVersions.get(owner), request = entry.settleRequest = {};
+    try {
+      const {path,project,settled} = await folder(id);
+      if (!isMainPage(event) || getWindow() !== owner || ownerVersions.get(owner) !== version ||
+          entries.get(id) !== entry || entry.settleRequest !== request || path !== entry.path || project !== entry.project) return;
+      const shouldSettle = settled && !entry.settled;
+      entry.settled = settled;
+      if (!shouldSettle) return;
+      for (const tab of entry.tabs) {
+        const control = tab.child?.stdio[3];
+        if (tab.interactive && tab.status === 'Shell running' && control?.writable && control.writableLength < 1024) control.write('settle\n');
+      }
+    } catch { /* Preserve shells when the session cannot be verified. */ }
   });
   ipcMain.on('helios:terminal-layout', (event,handle,rect) => {
     if (!visible || !isMainPage(event) || visible.handle !== handle) return;
@@ -275,6 +293,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     }
     const child = spawn('/usr/bin/python3',args,{cwd:entry.path,env,stdio});
     tab.child = child;
+    tab.interactive = command === undefined;
     tab.generation++;
     tab.text = previousRows ? rowsText(previousRows) : '';
     tab.status = 'Shell running';

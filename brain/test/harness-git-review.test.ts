@@ -1,11 +1,70 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createGitWorktree, gitReview, linkedProjectRoot, prepareWorktreeRemoval, stagedGitCommit, updateGitIndex } from '../src/harness/git-review.ts';
+import { captureGitCheckpoint, createGitWorktree, gitReview, linkedProjectRoot, prepareCheckpointRestore, prepareGitInit, prepareWorktreeRemoval, stagedGitCommit, updateGitIndex } from '../src/harness/git-review.ts';
 import { writeGitHistory, writeGitWorktree } from '../../app/tests/fixtures/git-history.mjs';
+
+test('Git initialization reviews an existing folder and leaves its files unstaged', { skip: process.platform !== 'darwin' }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(),'helios-git-init-')));
+  t.after(() => rm(root,{recursive:true,force:true}));
+  const cwd = join(root,'project'), scope = {cwd,dirs:[],homeForTests:root};
+  await mkdir(cwd);
+  await writeFile(join(cwd,'README.md'),'Existing file\n');
+  await writeFile(join(cwd,'.env'),'private fixture\n');
+  const approve = async()=>{};
+  const plan = await prepareGitInit(scope);
+  assert.equal(plan.path,cwd);
+  assert.equal(plan.branch,'main');
+  assert.equal(await gitReview(scope),null);
+  await assert.rejects(plan.initialize('0'.repeat(64),approve),/changed|review/i);
+  await plan.initialize(plan.revision,approve);
+  assert.equal(await readFile(join(cwd,'.git/HEAD'),'utf8'),'ref: refs/heads/main\n');
+  assert.equal(await readFile(join(cwd,'README.md'),'utf8'),'Existing file\n');
+  assert.equal(await readFile(join(cwd,'.env'),'utf8'),'private fixture\n');
+  assert.deepEqual((await gitReview(scope))?.files,[{path:'README.md',staged:'?',working:'?'}]);
+  await updateGitIndex(scope,'README.md','stage');
+  assert.equal((await gitReview(scope))?.files[0]?.staged,'A');
+  for (const [key,value] of [['user.name','Helios Fixture'],['user.email','helios@example.test']]) {
+    execFileSync('/usr/bin/git',['-C',cwd,'config','--local',key,value],{
+      env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'}
+    });
+  }
+  const preview=await stagedGitCommit(scope,'Initial commit');
+  assert.deepEqual(preview.files,['README.md']);
+  const {commit}=await stagedGitCommit(scope,preview.message,{revision:preview.revision,approve:async()=>{}});
+  assert.equal(await readFile(join(cwd,'.git/refs/heads/main'),'utf8'),commit+'\n');
+  await assert.rejects(plan.initialize(plan.revision,approve),/already|changed/i);
+  const nested = join(cwd,'nested');
+  await mkdir(nested);
+  await assert.rejects(prepareGitInit({cwd:nested,dirs:[]}),/already|inside/i);
+  await assert.rejects(prepareGitInit({cwd:root,dirs:[],protectedPaths:[nested]}),/protected/i);
+  const other = join(root,'other');
+  await mkdir(other);
+  await symlink(join(cwd,'.git'),join(other,'.git'));
+  await assert.rejects(prepareGitInit({cwd:other,dirs:[]}),/already|Git metadata/i);
+  const concurrent = join(root,'concurrent');
+  await mkdir(concurrent);
+  const stale = await prepareGitInit({cwd:concurrent,dirs:[]});
+  await assert.rejects(stale.initialize(stale.revision,async()=>{
+    await mkdir(join(concurrent,'.git'));
+    await writeFile(join(concurrent,'.git','sentinel'),'someone else created this');
+  }),/already|destination/i);
+  assert.equal(await readFile(join(concurrent,'.git/sentinel'),'utf8'),'someone else created this');
+
+  const replaced = join(root,'replaced'), original = join(root,'original');
+  await mkdir(replaced);
+  const moved = await prepareGitInit({cwd:replaced,dirs:[]});
+  await assert.rejects(moved.initialize(moved.revision,async()=>{
+    await rename(replaced,original);
+    await mkdir(replaced);
+  }),/prepare|changed/i);
+  for (const folder of [replaced,original]) {
+    await assert.rejects(readFile(join(folder,'.git/HEAD')),{code:'ENOENT'});
+  }
+});
 
 test('Git review reads staged, working and untracked changes inside the project', { skip: process.platform !== 'darwin' }, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'helios-git-review-')));
@@ -118,6 +177,52 @@ test('Git staging updates exactly one index entry and leaves working files and o
   assert.equal(git(linked,'ls-files'),name+'\n');
 });
 
+test('Git stages and unstages a single reviewed hunk without touching the checkout', { skip: process.platform !== 'darwin' }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'helios-hunks-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, 'repo'), scope = { cwd, dirs: [] };
+  const git = (...args: string[]) => execFileSync('/usr/bin/git', ['-C', cwd, ...args], {
+    env: { PATH: '/usr/bin:/bin', HOME: root, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8'
+  });
+  await mkdir(cwd);
+  git('init', '-q', '-b', 'main');
+  const path = 'sample with spaces.txt';
+  const lines = Array.from({length:32}, (_, i) => `Line ${i + 1}`);
+  const contents = (rows: string[]) => rows.join('\n');
+  const first = [...lines.slice(0, 2), 'First insertion', ...lines.slice(2)];
+  const second = [...lines.slice(0, 30), 'Second edit', ...lines.slice(31)];
+  const both = [...first.slice(0, 31), ...second.slice(30)];
+  const {head} = await writeGitHistory(cwd, 'main', {[path]: contents(lines), 'other.txt': 'original\n'});
+  git('read-tree', head);
+  git('checkout-index', '-a');
+  await writeFile(join(cwd, path), contents(both));
+  await writeFile(join(cwd, 'other.txt'), 'unrelated edit\n');
+  git('add', '--', 'other.txt');
+  git('update-index', '--split-index');
+
+  const working = (await gitReview(scope, {path, kind: 'working'}))!;
+  assert.match(working.hunkRevision!, /^[a-f0-9]{64}$/);
+  const lock = join(cwd,'.git/index.lock');
+  await writeFile(lock,'another Git process');
+  await assert.rejects(updateGitIndex(scope, path, 'stage', {revision: working.hunkRevision!, index: 1}), /refresh/i);
+  assert.equal(await readFile(lock,'utf8'),'another Git process');
+  assert.equal(git('show', ':' + path), contents(lines));
+  await rm(lock);
+  await updateGitIndex(scope, path, 'stage', {revision: working.hunkRevision!, index: 1});
+  assert.equal(git('show', ':' + path), contents(second));
+  await assert.rejects(updateGitIndex(scope, path, 'stage', {revision: working.hunkRevision!, index: 0}), /refresh/i);
+  await updateGitIndex(scope, path, 'stage');
+  const staged = (await gitReview(scope, {path, kind: 'staged'}))!;
+  await updateGitIndex(scope, path, 'unstage', {revision: staged.hunkRevision!, index: 1});
+  assert.equal(git('show', ':' + path), contents(first));
+  assert.equal(await readFile(join(cwd, path), 'utf8'), contents(both));
+  assert.equal(git('show', ':other.txt'), 'unrelated edit\n');
+  assert.equal(git('rev-parse', 'HEAD').trim(), head);
+  await writeFile(join(cwd,'new.txt'),'new file\n');
+  await updateGitIndex(scope,'new.txt','stage');
+  assert.equal((await gitReview(scope,{path:'new.txt',kind:'staged'}))!.hunkRevision,undefined);
+});
+
 test('local commits advance the approved branch with exactly its staged snapshot', { skip: process.platform !== 'darwin' }, async t => {
   const root=await realpath(await mkdtemp(join(tmpdir(),'helios-commit-test-')));
   t.after(()=>rm(root,{recursive:true,force:true}));
@@ -137,6 +242,9 @@ test('local commits advance the approved branch with exactly its staged snapshot
   assert.deepEqual(first.files,['fixture.txt']);
   await writeFile(file,'new staged snapshot\n');
   await updateGitIndex(scope,'fixture.txt','stage');
+  await writeFile(join(cwd,'intent.txt'),'intent only\n');
+  git(cwd,'add','--intent-to-add','--','intent.txt');
+  git(cwd,'update-index','--split-index');
   const approve=async()=>{};
   await assert.rejects(stagedGitCommit(scope,message,{revision:first.revision,approve}),/snapshot or branch changed/i);
   const preview=await stagedGitCommit(scope,message);
@@ -146,6 +254,7 @@ test('local commits advance the approved branch with exactly its staged snapshot
   assert.equal(git(cwd,'rev-parse','HEAD').trim(),commit);
   assert.equal(git(cwd,'log','-1','--format=%B').trim(),message);
   assert.equal(git(cwd,'show','HEAD:fixture.txt'),'new staged snapshot\n');
+  assert.equal(git(cwd,'ls-tree','--name-only','HEAD'),'fixture.txt\n');
   assert.equal(await readFile(file,'utf8'),'working file stays intact\n');
   assert.deepEqual(await readFile(join(cwd,'.git/index')),before);
   const {path:linked}=await createGitWorktree(scope,{name:'linked',branch:'linked',start:'HEAD'});
@@ -159,12 +268,100 @@ test('local commits advance the approved branch with exactly its staged snapshot
   git(cwd,'config','commit.gpgsign','true');
   await assert.rejects(stagedGitCommit(linkedScope,'Linked'),/signed commits/i);
   git(cwd,'config','--unset','commit.gpgsign');
+  const global=join(root,'.gitconfig');
+  const globalConfig=await readFile(global,'utf8'), externalConfig=join(root,'required-signing.conf');
+  await writeFile(externalConfig,'[commit]\n  gpgsign = true\n');
+  await writeFile(global,globalConfig+'[include]\n  path = '+externalConfig+'\n');
+  await assert.rejects(stagedGitCommit(linkedScope,'Linked'),/read|author|committer|config|signed/i);
+  await writeFile(global,globalConfig);
+  const oldLinkedPreview=await stagedGitCommit(linkedScope,'Linked');
+  await assert.rejects(stagedGitCommit(linkedScope,'Linked',{revision:oldLinkedPreview.revision,approve:async()=>{
+    await writeFile(join(linked,'fixture.txt'),'updated during confirmation\n');
+    await updateGitIndex(linkedScope,'fixture.txt','stage');
+  }}),/staged snapshot or branch changed/i);
+  assert.equal(git(linked,'rev-parse','HEAD').trim(),commit);
   const linkedPreview=await stagedGitCommit(linkedScope,'Linked');
   const linkedResult=await stagedGitCommit(linkedScope,'Linked',{revision:linkedPreview.revision,approve});
   assert.equal(git(linked,'rev-parse','HEAD').trim(),linkedResult.commit);
   assert.equal(git(cwd,'rev-parse','HEAD').trim(),commit);
   assert.equal(git(linked,'rev-parse','HEAD^').trim(),commit);
   await assert.rejects(stagedGitCommit(linkedScope,'Empty'),/stage at least one file/i);
+  await writeFile(join(linked,'.env'),'fixture secret\n');
+  git(linked,'add','--','.env');
+  await assert.rejects(stagedGitCommit(linkedScope,'Protected'),/protected path/i);
+});
+
+test('checkpoint restore verifies the staged, working, and new files before applying the saved state', { skip:process.platform!=='darwin' }, async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-restore-test-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'repo'), scope={cwd,dirs:[]};
+  await mkdir(cwd);
+  const git=(...args:string[])=>execFileSync('/usr/bin/git',['-C',cwd,...args],{
+    env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'},encoding:'utf8'
+  });
+  git('init','-q','-b','main');
+  const savedBinary=Buffer.from([0,255,13,0,75]);
+  const {head,base}=await writeGitHistory(cwd,'main',{'checkpoint.bin':savedBinary});
+  git('read-tree',head);
+  git('checkout-index','-a');
+  await writeFile(join(cwd,'readme.txt'),'saved staged\n');
+  git('add','--','readme.txt');
+  await writeFile(join(cwd,'readme.txt'),'saved working\n');
+  await writeFile(join(cwd,'saved.txt'),'new at the checkpoint\n');
+  const saved=await captureGitCheckpoint(scope);
+  await writeFile(join(cwd,'readme.txt'),'current staged\n');
+  git('add','--','readme.txt');
+  await writeFile(join(cwd,'readme.txt'),'current working\n');
+  await rm(join(cwd,'saved.txt'));
+  await writeFile(join(cwd,'later.txt'),'new after the checkpoint\n');
+  const current=await captureGitCheckpoint(scope);
+  const preview=await prepareCheckpointRestore(scope,saved);
+  assert.deepEqual(preview.paths,['later.txt','readme.txt','saved.txt']);
+  assert.deepEqual(await captureGitCheckpoint(scope),current);
+  await writeFile(join(cwd,'later.txt'),'changed after preview\n');
+  await assert.rejects(preview.restore(preview.revision,async()=>assert.fail('stale restore saved a recovery copy')),/checkout changed/i);
+  await writeFile(join(cwd,'later.txt'),'new after the checkpoint\n');
+  await writeFile(join(cwd,'.git/info/exclude'),'saved.txt\n');
+  await writeFile(join(cwd,'saved.txt'),'ignored file stays\n');
+  await assert.rejects(prepareCheckpointRestore(scope,saved),/ignored or uncaptured/i);
+  await rm(join(cwd,'saved.txt'));
+  const ready=await prepareCheckpointRestore(scope,saved);
+  let backedUp=false;
+  await ready.restore(ready.revision,async recovery=>{
+    assert.deepEqual(recovery,current);
+    backedUp=true;
+  });
+  assert.ok(backedUp);
+  assert.equal(git('rev-parse','HEAD').trim(),head);
+  assert.equal(git('show',':readme.txt'),'saved staged\n');
+  assert.equal(await readFile(join(cwd,'readme.txt'),'utf8'),'saved working\n');
+  assert.equal(await readFile(join(cwd,'saved.txt'),'utf8'),'new at the checkpoint\n');
+  await assert.rejects(readFile(join(cwd,'later.txt')),{code:'ENOENT'});
+  await writeFile(join(cwd,'.git/info/exclude'),'');
+  await writeFile(join(cwd,'.git/refs/heads/main'),base+'\n');
+  git('read-tree',base);
+  git('checkout-index','-af');
+  await rm(join(cwd,'checkpoint.bin'));
+  await rm(join(cwd,'saved.txt'));
+  await writeFile(join(cwd,'later.txt'),'recover after restoring an older commit\n');
+  const original=await captureGitCheckpoint(scope);
+  const historical=await prepareCheckpointRestore(scope,saved);
+  assert.equal(historical.currentCommit,base);
+  assert.equal(historical.commit,head);
+  assert.deepEqual(historical.paths,['checkpoint.bin','later.txt','readme.txt','saved.txt']);
+  assert.deepEqual(historical.stagedPaths,['checkpoint.bin','readme.txt']);
+  await historical.restore(historical.revision,async recovery=>assert.deepEqual(recovery,original));
+  assert.equal(git('rev-parse','HEAD').trim(),base);
+  assert.equal(git('show',':readme.txt'),'saved staged\n');
+  assert.equal(await readFile(join(cwd,'readme.txt'),'utf8'),'saved working\n');
+  assert.deepEqual(await readFile(join(cwd,'checkpoint.bin')),savedBinary);
+  assert.equal(await readFile(join(cwd,'saved.txt'),'utf8'),'new at the checkpoint\n');
+  const undo=await prepareCheckpointRestore(scope,original);
+  await undo.restore(undo.revision,async()=>{});
+  assert.deepEqual(await captureGitCheckpoint(scope),original);
+  assert.equal(git('rev-parse','HEAD').trim(),base);
+  const protectedCommit=await writeGitHistory(cwd,'guard',{'.env':'fixture protected\n'});
+  await assert.rejects(prepareCheckpointRestore(scope,{...saved,commit:protectedCommit.head}),/protected path/i);
 });
 
 test('branch comparison uses the merge base, pins the patch list and refuses protected paths', { skip: process.platform !== 'darwin' }, async t => {

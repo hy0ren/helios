@@ -11,7 +11,8 @@ export type GithubPullPack = (
   target: {repository:string;number:number}, head: string, use: (pack:string)=>Promise<void>
 )=>Promise<void>;
 
-function fetchPack(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
+export function fetchGitPack(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv,
+  failure = 'Could not download the pull request from GitHub. Check access and the download limit (256 MiB).') {
   return new Promise<void>((resolve,reject)=>{
     // POSIX sh uses 512-byte blocks for the maximum file size.
     const child = spawn('/bin/sh',['-c','ulimit -f 524288 && exec "$@"','helios-git',git,...args],
@@ -29,7 +30,7 @@ function fetchPack(git: string, args: string[], cwd: string, env: NodeJS.Process
       if (code === 0) resolve();
       else {
         stop();
-        reject(Error('Could not download the pull request from GitHub. Check access and the download limit (256 MiB).'));
+        reject(Error(failure));
       }
     });
   });
@@ -58,7 +59,7 @@ export function createGithubPullPack(token: ()=>Promise<string|null>): GithubPul
         GIT_CONFIG_COUNT:'1', GIT_CONFIG_KEY_0:'http.https://github.com/.extraHeader',
         GIT_CONFIG_VALUE_0:'Authorization: Basic '+Buffer.from('x-access-token:'+key).toString('base64'),
       } : {};
-      await fetchPack(git,[
+      await fetchGitPack(git,[
         '-c','core.hooksPath=/dev/null','-c','http.followRedirects=false','-c','credential.helper=',
         '-c','fetch.unpackLimit=1','fetch','--keep','--no-tags','--no-write-fetch-head','--no-recurse-submodules',
         '--no-auto-maintenance','--','https://github.com/'+repository+'.git',`refs/pull/${number}/head:${ref}`,

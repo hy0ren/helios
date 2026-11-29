@@ -21,6 +21,26 @@
     H.data.list('projects').forEach(p=>(p.notes || []).forEach(([title,when,body],i)=>notes.push({id:p.id+'/note-'+i,title,body,when,folder:'projects/'+p.id})));
     return notes;
   });
+  function conversations(onlyConversations) {
+    const sessions = new Map((H.workspace?.projects?.() || []).map(session=>[session.id,session]));
+    const archivedProjects = new Set((H.workspace?.projectOrganization?.() || []).filter(project=>project.archived).map(project=>project.folder));
+    const rows = H.data.list('chats').flatMap(chat=>{
+      const session = sessions.get(chat.id), project = !!session || chat.type==='harness';
+      const archived = chat.archived || session?.archived || (session && archivedProjects.has(session.projectRoot || session.cwd));
+      if (onlyConversations && archived) return [];
+      const title = session?.title || chat.title || 'Untitled chat';
+      const type = project ? 'Session' : 'Chat';
+      const folder = session?.cwd?.split('/').filter(Boolean).at(-1);
+      const detail = project ? [folder,session?.backend,archived && 'Archived'].filter(Boolean).join(', ') : onlyConversations ? '' :
+        (chat.sub || '')+' '+(H.chatText ? H.chatText(chat.id) : (chat.messages || []).map(message=>message.text).join(' '));
+      return [{id:'conversation:'+chat.id,page:chat.id,type,title,detail,terms:[session?.projectRoot,session?.cwd].filter(Boolean).join(' '),
+        updated:session?.updatedAt || chat.updatedAt || '',run:()=>{
+          if (H.live && H.current.section==='chats' && H.workspace?.open({kind:project?'project':'chat',id:chat.id},'tab')) return;
+          H.navigate('chats',chat.id);
+        }}];
+    });
+    return rows.sort((a,b)=>b.updated.localeCompare(a.updated));
+  }
   function index() {
     const out=[], add=(id,type,title,detail,run)=>out.push({id:type+':'+id,type,title:String(title||''),detail:String(detail||''),run});
     H.data.list('agents').forEach(a=>add(a.id,'Agent',a.n,a.role+' · '+(a.paused?'Paused':a.s==='run'?'Working':a.s==='need'?'Needs you':'Scheduled'),()=>H.agents.open(a.id)));
@@ -28,7 +48,8 @@
     add('alex','Person','Alex','Romantic · Your partner',()=>H.navigate('pillars','romantic:Alex'));
     H.data.list('projects').forEach(p=>add(p.id,'Project',p.name,p.line,()=>H.navigate('projects',p.id)));
     (H.panel && H.panel.tabs ? H.panel.tabs.list() : []).forEach(c=>add(c.id,'Chat',c.title || 'New chat',c.status+' · Helios panel',()=>{H.panel.tabs.select(c.id);H.panel.open({focus:true});}));
-    H.data.list('chats').forEach(c=>add(c.id,'Chat',c.title,c.sub+' '+(H.chatText ? H.chatText(c.id) : (c.messages||[]).map(m=>m.text).join(' ')),()=>H.navigate('chats',c.id)));
+    const chats=conversations(false), chatPages=new Set(chats.map(chat=>chat.page));
+    out.push(...chats);
     H.data.list('notes').forEach(n=>add(n.id,'Vault note',n.title,text(n.body || n.when),()=>{if(n.provenance && /\.md$/i.test(n.provenance.ref)){readNote({path:n.provenance.ref,title:n.title,snippet:n.body || n.when || ''});return;}if(!n.folder)return;const i=n.folder.indexOf('/');H.navigate(n.folder.slice(0,i),n.folder.slice(i+1));}));
     H.data.list('jobs').forEach(j=>add(j.id,'Job',j.t,j.agent+' · '+j.ctx,()=>H.navigate('command','jobs')));
     H.data.list('events').forEach(e=>add(e.id,'Event',e.title,e.date+' · '+e.loc,()=>{H.state.calendar.anchor=e.date;H.navigate('briefing','calendar');H.rerender();}));
@@ -36,22 +57,28 @@
     H.data.list('transactions').forEach(t=>add(t.id,'Transaction',t.merchant,t.date+' · '+t.category+' · '+t.amount+' '+t.currency,()=>H.navigate('pillars','financial:Checking')));
     H.data.list('runs').forEach(r=>add(r.key,'Agent run',r.x,r.id+' · '+r.t,()=>H.navigate('command','log')));
     H.data.list('knowledge').forEach(r=>add(r.id,'Knowledge',r.t,r.s,()=>{const s=H.state.command||(H.state.command={});s.kn={q:r.t,scope:r.lib};H.navigate('command','knowledge');}));
-    pages().forEach(p=>add(p.id,'Page',p.title,'Open '+p.section,()=>H.navigate(p.section,p.page)));
+    pages().filter(p=>p.section!=='chats'||!chatPages.has(p.page)).forEach(p=>add(p.id,'Page',p.title,'Open '+p.section,()=>H.navigate(p.section,p.page)));
     add('permissions','Command','Agent permissions','Review every agent’s limits',()=>H.openSettings());
     return out;
   }
-  function query(q) {
-    const onlyCommands=q.trimStart().startsWith('>');
-    const value=q.trim().replace(/^>\s*/,'').toLowerCase(), words=value.replace(/^open\s+/,'').split(/\s+/).filter(Boolean);
+  function query(q, onlyConversations = false) {
+    const onlyCommands=!onlyConversations && q.trimStart().startsWith('>');
+    const value=(onlyCommands ? q.trim().replace(/^>\s*/,'') : q.trim()).toLowerCase();
+    const words=(onlyConversations ? value : value.replace(/^open\s+/,'')).split(/\s+/).filter(Boolean);
     const commands=[];
-    H.commands.all().filter(c=>c.available&&c.id!=='palette').forEach(c=>commands.push({
-      id:'command:'+c.id,type:'Command',title:c.title,detail:c.group,shortcut:c.shortcut,run:()=>H.commands.run(c.id)
-    }));
-    const match=value.match(/^(pause|resume)\s+(.+)$/);
-    if(match) H.data.list('agents').filter(a=>a.n.toLowerCase().includes(match[2])).forEach(a=>commands.push({id:'command:'+match[1]+a.id,type:'Command',title:match[1][0].toUpperCase()+match[1].slice(1)+' '+a.n,detail:a.paused?'Currently paused':'Change agent schedule',run:()=>{H.agents.pause(a.id,match[1]==='pause');H.toast((match[1]==='pause'?'Paused ':'Resumed ')+a.n);}}));
-    const candidates=onlyCommands?commands:index().concat(commands);
+    if(!onlyConversations){
+      H.commands.all().filter(c=>c.available&&c.id!=='palette').forEach(c=>commands.push({
+        id:'command:'+c.id,type:'Command',title:c.title,detail:c.group,shortcut:c.shortcut,run:()=>H.commands.run(c.id)
+      }));
+      const match=value.match(/^(pause|resume)\s+(.+)$/);
+      if(match) H.data.list('agents').filter(a=>a.n.toLowerCase().includes(match[2])).forEach(a=>commands.push({id:'command:'+match[1]+a.id,type:'Command',title:match[1][0].toUpperCase()+match[1].slice(1)+' '+a.n,detail:a.paused?'Currently paused':'Change agent schedule',run:()=>{H.agents.pause(a.id,match[1]==='pause');H.toast((match[1]==='pause'?'Paused ':'Resumed ')+a.n);}}));
+    }
+    const candidates=onlyConversations?conversations(true):onlyCommands?commands:index().concat(commands);
     const rank=r=>r.title.toLowerCase()===value?0:r.title.toLowerCase().startsWith(value)?1:2;
-    return candidates.filter(r=>words.every(w=>(r.title+' '+r.detail+' '+r.type).toLowerCase().includes(w)))
+    return candidates.filter(r=>{
+      const text=[r.title,r.detail,r.type,r.terms].join(' ').toLowerCase();
+      return words.every(w=>text.includes(w));
+    })
       .sort((a,b)=>rank(a)-rank(b)).slice(0,60);
   }
   function readNote(note) {
@@ -61,10 +88,11 @@
     close.onclick=()=>d.close();d.addEventListener('close',()=>d.remove());d.append(title,path,body,close);document.body.appendChild(d);d.showModal();close.focus();
   }
   let dialog=null, closeCurrent=null;
-  function open(initial='') {
-    if(dialog && dialog.open){const input=dialog.querySelector('input');input.value=initial;input.dispatchEvent(new Event('input'));input.focus();return;}
+  function open(initial='', onlyConversations = false) {
+    if(dialog?.open && dialog.classList.contains('conversation-search')===onlyConversations){const input=dialog.querySelector('input');input.value=initial;input.dispatchEvent(new Event('input'));input.focus();return;}
     if(closeCurrent)closeCurrent(false);
     const back=document.activeElement, d=dialog=document.createElement('dialog');d.className='dlg global-search';
+    d.classList.toggle('conversation-search',onlyConversations);
     d.setAttribute('aria-labelledby','global-search-title');
     d.innerHTML='<div class="search-head"><h2 id="global-search-title">Search Helios</h2><button type="button" class="btn btn-ghost sm" data-search-mode>Commands</button></div><label class="sr-only" for="global-search-input">Search everything or type a command</label><input id="global-search-input" class="input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="global-search-results" autocomplete="off"><p class="search-help">↑ ↓ to choose · Enter to run · Esc to close</p><p class="search-status" role="status" aria-live="polite"></p><div id="global-search-results" role="listbox" aria-label="Search results"></div><button type="button" class="btn btn-ghost search-close">Close</button>';
     document.body.appendChild(d);const input=d.querySelector('input'),results=d.querySelector('[role=listbox]'),status=d.querySelector('[role=status]');let hits=[],active=0;
@@ -72,14 +100,15 @@
     let remote=[],lastQuery=null,timer=null,controller=null,revision=0,remoteError=false;
     const draw=()=>{
       const q=input.value.trim();
-      const onlyCommands=q.startsWith('>');
-      d.querySelector('h2').textContent=onlyCommands?'Command palette':'Search Helios';
-      input.placeholder=onlyCommands?'Type a command':'Search everything or type > for commands';
+      const onlyCommands=!onlyConversations && q.startsWith('>');
+      const selected=q===lastQuery ? hits[active]?.id : undefined;
+      d.querySelector('h2').textContent=onlyConversations?'Switch conversation':onlyCommands?'Command palette':'Search Helios';
+      input.placeholder=onlyConversations?'Search titles, project folders, or models':onlyCommands?'Type a command':'Search everything or type > for commands';
       const mode=d.querySelector('[data-search-mode]');
-      mode.textContent=onlyCommands?'Search everything':'Commands';
+      mode.textContent=onlyCommands||onlyConversations?'Search everything':'Commands';
       if(q!==lastQuery){
         lastQuery=q;remote=[];remoteError=false;clearTimeout(timer);controller?.abort();const current=++revision;
-        if(!onlyCommands && H.live && q.length>=2) timer=setTimeout(async()=>{
+        if(!onlyCommands && !onlyConversations && H.live && q.length>=2) timer=setTimeout(async()=>{
           controller=new AbortController();
           try{
             const response=await fetch('/api/search?q='+encodeURIComponent(q),{credentials:'same-origin',cache:'no-store',headers:H.auth.headers(),signal:controller.signal});
@@ -94,9 +123,11 @@
           if(!disposed && current===revision)draw();
         },180);
       }
-      hits=query(input.value).concat(remote);active=0;
+      hits=query(input.value,onlyConversations).concat(remote);
+      active=Math.max(0,hits.findIndex(hit=>hit.id===selected));
       const states=H.data.types().map(t=>H.data.status(t));
-      status.textContent=onlyCommands?(hits.length?hits.length+' commands':'No matching commands.'):states.some(s=>s.status==='loading')?'Loading connected data… Showing available results.':states.some(s=>s.status==='error')?'Some sources could not load. Showing the last available data.':!q?'Search notes, agents, chats, people, projects and more.':hits.length?hits.length+' results':'No results. Try a name or fewer words.';
+      status.textContent=onlyConversations?(hits.length?(q ? hits.length+' results' : 'Recent conversations'):'No matching conversations.'):
+        onlyCommands?(hits.length?hits.length+' commands':'No matching commands.'):states.some(s=>s.status==='loading')?'Loading connected data… Showing available results.':states.some(s=>s.status==='error')?'Some sources could not load. Showing the last available data.':!q?'Search notes, agents, chats, people, projects and more.':hits.length?hits.length+' results':'No results. Try a name or fewer words.';
       if(remoteError)status.textContent='Search unavailable. Showing available results.';
       results.innerHTML=hits.map((r,i)=>'<div role="option" tabindex="-1" id="search-result-'+i+'" data-index="'+i+'" aria-selected="'+(i===active)+'"><span class="search-type">'+esc(r.type)+'</span><b>'+esc(r.title)+'</b>'+(r.shortcut?'<kbd>'+esc(r.shortcut)+'</kbd>':'')+'<small>'+esc(text(r.detail))+'</small></div>').join('');select();
     };
@@ -104,7 +135,7 @@
     const dispose=(restoreFocus=true)=>{
       if(disposed)return;
       disposed=true;clearTimeout(timer);controller?.abort();revision++;
-      unsubscribe();unrender();unnotify();
+      subscriptions.forEach(off=>off());
       d.remove();
       // A queued native close event belongs only to this instance.
       if(dialog===d){dialog=null;closeCurrent=null;}
@@ -114,13 +145,18 @@
     closeCurrent=close;
     const choose=i=>{const hit=hits[i];if(!hit)return;close();hit.run();};
     input.value=initial;input.addEventListener('input',draw);
-    d.querySelector('[data-search-mode]').onclick=()=>{input.value=input.value.trimStart().startsWith('>')?'':'> ';draw();input.focus();};
+    d.querySelector('[data-search-mode]').onclick=()=>{
+      if(onlyConversations){open(input.value);return;}
+      input.value=input.value.trimStart().startsWith('>')?'':'> ';draw();input.focus();
+    };
     d.addEventListener('keydown',e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();active=hits.length?(active+(e.key==='ArrowDown'?1:-1)+hits.length)%hits.length:0;select();}else if(e.key==='Enter' && !e.isComposing && e.target===input){e.preventDefault();choose(active);}else if(e.key==='Escape'){e.preventDefault();close();}});
     results.addEventListener('click',e=>{const option=e.target.closest('[data-index]');if(option)choose(Number(option.dataset.index));});d.querySelector('.search-close').onclick=()=>close();
     d.addEventListener('cancel',e=>{e.preventDefault();close();});
     d.addEventListener('close',()=>dispose());
-    const onData=()=>{if(dialog===d)draw();};const unsubscribe=H.on('data',onData),unrender=H.on('render',onData),unnotify=H.on('notify',onData);d.showModal();draw();input.focus();
+    const onData=()=>{if(dialog===d)draw();};
+    const subscriptions=['data','render','notify','project-sessions'].map(event=>H.on(event,onData));
+    d.showModal();draw();input.focus();
   }
-  H.search={open,query,readNote,close:()=>{if(closeCurrent)closeCurrent();}};
+  H.search={open,openConversations:()=>open('',true),query,readNote,close:()=>{if(closeCurrent)closeCurrent();}};
   H.on('start',()=>{document.getElementById('tb-search').addEventListener('click',()=>open());});
 })();

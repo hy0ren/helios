@@ -147,20 +147,24 @@
     const markets = h.panel('Markets', 'Oct 19 close',
       `<div class="br-hero" tabindex="0"${ai('Your brokerage\nFidelity brokerage $18,430.12, up 1.10% (+$200.52) at the Oct 19 close.', 'account')}>
         <div class="n">Your brokerage<b>${h.money(18430.12)}</b><span class="num"><span class="delta up">+1.10%</span> <span class="muted">+$200.52 today</span></span></div></div>` +
+      `<div class="br-tiles">` +
       mk('S&amp;P 500', '6,812.40', 0.42, 'S&P 500\n6,812.40, up 0.42% at the Oct 19 close.', boardHref('S&amp;P 500')) +
       mk('Nasdaq', '22,915.06', 0.71, 'Nasdaq\n22,915.06, up 0.71% at the Oct 19 close.', boardHref('Nasdaq')) +
       mk('Dow', '48,120.55', 0.18, 'Dow\n48,120.55, up 0.18% at the Oct 19 close.', boardHref('Dow')) +
-      mk('Gold', '$4,212.30<small>/oz</small>', -0.35, 'Gold\n$4,212.30 an ounce, down 0.35% at the Oct 19 close.', boardHref('Gold')),
-      { head: OPEN_MARKETS, foot: '<span class="br-moved"><b>Why it moved.</b> Chip makers led after strong earnings, lifting the Nasdaq most. Gold slipped as the dollar firmed.</span>' });
+      mk('Gold', '$4,212.30<small>/oz</small>', -0.35, 'Gold\n$4,212.30 an ounce, down 0.35% at the Oct 19 close.', boardHref('Gold')) + '</div>',
+      { cls: 'br-mkt', head: OPEN_MARKETS, foot: '<span class="br-moved"><b>Why it moved.</b> Chip makers led after strong earnings, lifting the Nasdaq most. Gold slipped as the dollar firmed.</span>' });
 
+    /* a slim bar under a readout: cur of goal, arc fill, sharp to the track */
+    const meter = (cur, goal, label) => { const p = Math.min(100, Math.round(cur / goal * 100));
+      return `<span class="br-meter" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></span>`; };
     const supp = [['Creatine', '5 g', true], ['Vitamin D', '2,000 IU', true], ['Fish oil', '1 g', true], ['Magnesium glycinate', 'at bedtime', false]];
     const wellness = h.panel('Wellness', 'Marathon in 47 days',
       `<div class="br-goals">
         ${[['6 <small>mi</small>', 'Easy run at 6:00 PM', 'Zone 2, about 9:15 a mile', 'Easy run, 6 mi\nToday at 6:00 PM on the River loop, zone 2.'],
-           ['1.6 <small>of 3.5 L</small>', 'Water', '1.9 L to go on a run day', 'Water today\n1.6 of 3.5 L so far.'],
-           ['64 <small>of 160 g</small>', 'Protein', 'Breakfast and a snack', 'Protein today\n64 of 160 g so far.'],
+           ['1.6 <small>of 3.5 L</small>', 'Water', '1.9 L to go on a run day', 'Water today\n1.6 of 3.5 L so far.', [1.6, 3.5]],
+           ['64 <small>of 160 g</small>', 'Protein', 'Breakfast and a snack', 'Protein today\n64 of 160 g so far.', [64, 160]],
            ['11:15 <small>PM</small>', 'In bed by', 'Alarm 6:45 AM, <span class="nw">7 h 30 min</span>', 'Bedtime target\nIn bed by 11:15 PM.']]
-          .map(([v, l, s, d]) => `<div tabindex="0"${ai(d, 'metric')}>${h.stat(v, l, s)}</div>`).join('')}
+          .map(([v, l, s, d, goal]) => `<div tabindex="0"${ai(d, 'metric')}>${h.stat(v, l, s)}${goal ? meter(goal[0], goal[1], l) : ''}</div>`).join('')}
       </div>
       <div class="checklist br-supp">${supp.map(([n, dose, done], i) => {
         const on = st.supp[i] != null ? st.supp[i] : done;
@@ -179,11 +183,11 @@
         <span class="row-trail">${h.button(b, { variant: 'ghost', size: 'sm', attrs: `data-act="chat" data-q="${esc(q)}" tabindex="-1"` })}</span></div>`).join('')}</div>`);
 
     const bills = h.panel('Card bills', '$1,962.57 due by Nov 9', `<div class="rows br-bills">${[
-      ['Chase Sapphire Preferred', '4412', 1284.17, 'Due Nov 3, <span class="nw">in 14 days</span>', 'Statement closed Oct 7. $95 annual fee posts in February.'],
-      ['Amex Gold', '1007', 678.40, 'Due Nov 9, <span class="nw">in 20 days</span>', 'Statement closed Oct 13.']
-    ].map(([n, last4, amt, due, note]) => `<div class="row" tabindex="0"${ai(`${n} ••${last4}\nStatement balance $${amt.toFixed(2)}. ${due.replace(/<[^>]+>/g, '')}. ${note} Helios can read the bill but cannot pay it.`, 'account')}>
+      ['Chase Sapphire Preferred', '4412', 1284.17, 'Nov 3', 14, 'Statement closed Oct 7. $95 annual fee posts in February.'],
+      ['Amex Gold', '1007', 678.40, 'Nov 9', 20, 'Statement closed Oct 13.']
+    ].map(([n, last4, amt, due, days, note]) => `<div class="row" tabindex="0"${ai(`${n} ••${last4}\nStatement balance $${amt.toFixed(2)}. Due ${due}, in ${days} days. ${note} Helios can read the bill but cannot pay it.`, 'account')}>
         <span class="row-lead">${h.icon('card')}</span>
-        <span class="row-main"><span class="row-title">${n}<span class="br-mask">••${last4}</span></span><span class="row-meta">${due}</span></span>
+        <span class="row-main"><span class="row-title">${n}<span class="br-mask">••${last4}</span></span><span class="row-meta">Due ${due}<span class="br-days num">in ${days} days</span></span></span>
         <span class="row-trail">${h.money(amt)}${h.button('Show bill', { variant: 'ghost', size: 'sm', attrs: `data-act="chat" data-q="${esc(`Show me the current ${n} bill`)}"` })}</span></div>`).join('')}</div>`,
       { foot: 'Helios reads your statements but never pays them. Pay in the Chase or Amex app.' });
 
@@ -452,10 +456,10 @@
         <div class="act"><span class="t">${esc(x.subj)}</span>${sent ? h.pill('Sent', 'done') : ''}</div>${draft}</div>`;
     }).join('');
     const mail = h.panel('Email to act on', `${(n.mail || []).length} flagged`, mailRows || h.empty('No email needs you.'), { status: (n.mail || []).length ? 'you' : 'ok' });
-    const marketRows = (n.markets || []).map(m => `<a class="mk" href="#/briefing/domestic"><div class="n">${SYM[m.sym] || esc(m.sym)}<b>${pct(m.pct)}</b></div></a>`).join('') +
-      `<a class="mk" href="#/briefing/metals"><div class="n">Gold<b>${pct(n.gold)}</b></div></a>`;
+    const marketRows = (n.markets || []).map(m => `<a class="mk" href="#/briefing/domestic"><div class="n">${SYM[m.sym] || esc(m.sym)}</div>${pct(m.pct)}</a>`).join('') +
+      `<a class="mk" href="#/briefing/metals"><div class="n">Gold</div>${pct(n.gold)}</a>`;
     const hold = n.holdings || {};
-    const markets = h.panel('Markets', 'Last close', `<div class="br-hero" tabindex="0"><div class="n">Your holdings<b>${h.money(hold.total || 0)}</b><span class="num">${pct(hold.dayPct)} today</span></div></div>` + marketRows, { head: OPEN_MARKETS });
+    const markets = h.panel('Markets', 'Last close', `<div class="br-hero" tabindex="0"><div class="n">Your holdings<b>${h.money(hold.total || 0)}</b><span class="num">${pct(hold.dayPct)} today</span></div></div>` + `<div class="br-tiles">${marketRows}</div>`, { cls: 'br-mkt', head: OPEN_MARKETS });
     const world = h.panel('News', `${(n.news || []).length} stories`, (n.news || []).map(x =>
       `<div class="item br-news" tabindex="0"${ai(`${x.title}\n${x.source}. ${x.why}`, '', ['What does this mean for me?'])}><div class="t">${/^https?:\/\//.test(x.link) ? `<a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>` : esc(x.title)}</div>
         <div class="s">${esc(x.source || '')}</div>${x.why ? `<p class="br-why"><b>For you</b>${esc(x.why)}</p>` : ''}</div>`).join('') || h.empty('No news came in.'), { status: 'none' });

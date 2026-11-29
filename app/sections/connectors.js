@@ -18,6 +18,8 @@
       .map(([x, y, o]) => `<circle cx="${x}" cy="${y}" r="2.3" opacity="${o}"/>`).join(''), true),
     youtube: svg('<rect x="3" y="6" width="18" height="12" rx="3.5"/><path d="M10.5 9.6v4.8l4-2.4z" fill="currentColor"/>'),
     spotify: svg('<circle cx="12" cy="12" r="8.5"/><path d="M7.6 9.6c3-1 6.4-.8 8.9.6M8.2 12.5c2.4-.7 5-.5 7 .5M8.8 15.2c1.8-.4 3.7-.3 5.2.4"/>'),
+    drive: svg('<path d="M8.5 4h7l5.5 9.5-3.5 6h-11L3 13.5z"/><path d="M8.5 4l6 10.5M15.5 4l-6 10.5M3 13.5h12"/>'),
+    notes: svg('<path d="M6 3.5h9l3 3v14H6z"/><path d="M9 9.5h6M9 13h6M9 16.5h4"/>'),
     health: ic('heart'), imessage: ic('message'), contacts: ic('user'), weather: ic('sun'), reminders: ic('check')
   };
   const logo = (c) => H.plate(c.name, { id: c.id, real: true, glyph: MARKS[c.logo] || (c.logo && c.logo.length <= 3 ? `<b>${esc(c.logo)}</b>` : '') });
@@ -38,20 +40,22 @@
   const RECS = [
     { id: 'weather', name: 'Weather', logo: 'weather', why: 'Rain and heat in the morning briefing, and the best window for your run.', pillars: ['briefing', 'wellness'], tier: 'cloud', effort: '1 min, no account' },
     { id: 'spotify', name: 'Spotify', logo: 'spotify', why: 'What you play hints at mood and focus, so Helios can time deep work and check-ins.', pillars: ['wellness', 'briefing'], tier: 'summary', effort: '2 min, sign in' },
-    { id: 'reminders', name: 'Todoist or Apple Reminders', logo: 'reminders', why: 'Your to-dos in the briefing beside the calendar, so nothing lives in two places.', pillars: ['briefing', 'projects'], tier: 'summary', effort: '2 min, Reminders needs no account' },
+    { id: 'reminders', name: 'Apple Reminders', logo: 'reminders', why: 'Your to-dos in the briefing beside the calendar, so nothing lives in two places.', pillars: ['briefing', 'projects'], tier: 'summary', effort: '2 min, Reminders needs no account' },
     { id: 'readwise', name: 'Readwise', logo: 'Rw', why: 'Reading highlights land in the vault and show up in research and project notes.', pillars: ['professional', 'projects'], tier: 'cloud', effort: '3 min, paste a token' },
     { id: 'notion', name: 'Notion import', logo: 'N', why: 'A one-time import of your old Notion pages into the vault, then you can close the account.', pillars: ['projects'], tier: 'cloud', effort: 'One time, about 10 min' },
     { id: 'venmo', name: 'Venmo, read-only', logo: 'V', why: 'Shared expenses from runs, trips and dinners, matched to your card statements.', pillars: ['financial', 'social'], tier: 'local', effort: '5 min, sign in', money: true },
     { id: 'oura', name: 'Oura or Whoop', logo: 'O', why: 'Only if you get one: readiness and overnight HRV for marathon training.', pillars: ['wellness'], tier: 'local', effort: 'Needs the ring or strap first' }
   ];
+  /* a recommendation drops off once that account is linked */
+  const recs = () => RECS.filter(r => !LINKED.some(c => c.id === r.id));
   const errs = (c) => c.err.reduce((a, b) => a + b, 0);
   const needs = () => LINKED.filter(c => c.need);
   const realApp = (what) => H.toast(what);
   const andList = (a) => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a.join('');
   const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const signIn = (c) => `Opens ${esc(c.name)} sign-in in the real app`;
-  /* Live: Google accounts (Gmail, Calendar) sign in through Google's own page; banks through Plaid Link. */
-  const GOOGLE = ['gmail', 'gcal'], PLAID = ['plaid', 'bank', 'banks'];
+  /* Live: Google accounts (Gmail, Calendar, Drive, YouTube) sign in through Google's own page; banks through Plaid Link. */
+  const GOOGLE = ['gmail', 'gcal', 'gdrive', 'youtube'], PLAID = ['plaid', 'bank', 'banks'];
   async function connect(id, name) {
     if (GOOGLE.includes(id)) {
       try { const { url } = await H.call('GET', '/api/google/connect'); window.open(url, '_blank', 'noopener'); H.toast('Finish signing in with Google in the window that opened.'); }
@@ -189,8 +193,8 @@
   /* ---------- Recommended ---------- */
   const recommended = {
     render() {
-      return h.pageHead('Recommended', `${RECS.length} accounts worth linking next. Each starts read-only, and you choose where its data may go.`) +
-        `<div class="u-col">${h.group('', RECS.map(recRow).join(''))}</div>`;
+      return h.pageHead('Recommended', `${recs().length} accounts worth linking next. Each starts read-only, and you choose where its data may go.`) +
+        `<div class="u-col">${h.group('', recs().map(recRow).join(''))}</div>`;
     },
     mount
   };
@@ -199,12 +203,12 @@
   const pillarView = (p) => ({
     live: true,
     render() {
-      const P = PILLARS[p], list = LINKED.filter(c => feeds(c, p)), recs = RECS.filter(r => r.pillars.includes(p));
+      const P = PILLARS[p], list = LINKED.filter(c => feeds(c, p)), worth = recs().filter(r => r.pillars.includes(p));
       const pend = PENDING.pillars.includes(p);
-      return h.pageHead(`${P} connectors`, `${list.length} linked accounts feed ${P}${recs.length ? `, and ${recs.length} more ${recs.length === 1 ? 'is' : 'are'} worth adding` : ''}.`) +
+      return h.pageHead(`${P} connectors`, `${list.length} linked accounts feed ${P}${worth.length ? `, and ${worth.length} more ${worth.length === 1 ? 'is' : 'are'} worth adding` : ''}.`) +
         `<div class="u-col">` +
         h.group('Linked', rows(list, 'data') + (pend ? pending() : '')) +
-        h.group('Worth adding', recs.length ? recs.map(recRow).join('') : h.empty(`Nothing to add for ${P} right now.`, h.button('See all recommendations', { attrs: 'data-nav="recommended"' }))) +
+        h.group('Worth adding', worth.length ? worth.map(recRow).join('') : h.empty(`Nothing to add for ${P} right now.`, h.button('See all recommendations', { attrs: 'data-nav="recommended"' }))) +
         `</div>`;
     },
     mount(el) { mount(el); el.addEventListener('click', (e) => { if (e.target.closest('[data-nav]')) H.navigate('connectors', 'recommended'); }); }

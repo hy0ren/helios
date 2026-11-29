@@ -225,7 +225,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const result = await deps.gmail.send(mailSend[1], input.version, async detail => ({ id: randomUUID(), agent: 'triage', action: 'send', detail, at: new Date(deps.now?.() ?? Date.now()).toISOString(), by: 'passkey' }));
       return json(res, 200, result);
     }
-    const pullSubmission = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/pull\/(preview|submit)-(review|reviewers|reply)$/.exec(path);
+    const pullSubmission = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/pull\/(preview|submit)-(review|reviewers|reply|creation|merge)$/.exec(path);
     if (pullSubmission) {
       const [,id,action,scope] = pullSubmission;
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
@@ -239,6 +239,10 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const input = await body(req, 32 * 1024);
       try {
         const by=local?'desktop':'passkey';
+        if(scope==='merge')return json(res,200,action==='preview'
+          ? await deps.harness.previewPullMerge(id,input) : await deps.harness.submitPullMerge(id,input,by));
+        if(scope==='creation')return json(res,200,action==='preview'
+          ? await deps.harness.previewPullCreation(id,input) : await deps.harness.submitPullCreation(id,input,by));
         if(scope==='reply')return json(res,200,action==='preview'
           ? await deps.harness.previewReviewReply(id,input) : await deps.harness.submitReviewReply(id,input,by));
         if(scope==='reviewers')return json(res,200,action==='preview'
@@ -249,7 +253,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return json(res, 400, { error: (error as Error).message });
       }
     }
-    const gitApproval = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/git\/(preview|submit)-(remove-worktree|commit)$/.exec(path);
+    const gitApproval = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/git\/(preview|submit)-(remove-worktree|commit|push|restore|init|publish)$/.exec(path);
     if (gitApproval) {
       const [,id,action,operation] = gitApproval, submitting = action === 'submit';
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
@@ -264,6 +268,33 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         const input = await body(req, 32 * 1024);
         const by = local ? 'desktop' : 'passkey';
         const validRevision = typeof input?.revision === 'string' && /^[a-f0-9]{64}$/.test(input.revision);
+        if(operation==='init'){
+          if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>key!=='revision')||
+            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid Git initialization request');
+          return json(res,200,submitting ? await deps.harness.initializeGit(id,input.revision,by) :
+            await deps.harness.previewGitInit(id,input.revision));
+        }
+        if(operation==='restore'){
+          if(!input||Array.isArray(input)||typeof input.checkpoint!=='string'||!/^[a-f0-9-]{36}$/.test(input.checkpoint)||
+            Object.keys(input).some(key=>key!=='checkpoint'&&key!=='revision')||
+            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid checkpoint restore request');
+          return json(res,200,submitting ? await deps.harness.restoreCheckpoint(id,input.checkpoint,input.revision,by) :
+            await deps.harness.previewCheckpointRestore(id,input.checkpoint,input.revision));
+        }
+        if(operation==='publish'){
+          if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.name!=='string'||typeof input.private!=='boolean'||
+            Object.keys(input).some(key=>key!=='name'&&key!=='private'&&key!=='revision')||
+            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid GitHub publication request');
+          return json(res,200,submitting ? await deps.harness.submitPublish(id,input.name,input.private,input.revision,by) :
+            await deps.harness.previewPublish(id,input.name,input.private,input.revision));
+        }
+        if(operation==='push'){
+          if(!input||Array.isArray(input)||typeof input.repository!=='string'||
+            Object.keys(input).some(key=>key!=='repository'&&key!=='revision')||
+            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid Git push request');
+          return json(res,200,submitting ? await deps.harness.submitPush(id,input.repository,input.revision,by) :
+            await deps.harness.previewPush(id,input.repository,input.revision));
+        }
         if (operation === 'commit') {
           if (!input || Array.isArray(input) || typeof input.message !== 'string' ||
             Object.keys(input).some(key=>key!=='message'&&key!=='revision') ||
@@ -283,6 +314,26 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       } catch (error) {
         return json(res, 400, { error: (error as Error).message });
       }
+    }
+    if (path==='/api/harness/projects/preview-clone' || path==='/api/harness/projects/submit-clone') {
+      if (req.method!=='POST') return json(res,405,{error:'Method not allowed'});
+      if (!deps.harness) return json(res,503,{error:'Harness unavailable'});
+      res.setHeader('cache-control','no-store');
+      const submitting=path.endsWith('/submit-clone');
+      if (submitting) {
+        if (local) {
+          if (req.headers['x-helios-approver']!=='desktop') return json(res,403,{error:'Confirm in the Helios app'});
+        } else await auth.requireStepUp(req);
+      }
+      try {
+        const input=await body(req,8192);
+        if (!input || Array.isArray(input) || typeof input.repository!=='string' || typeof input.parent!=='string' ||
+          Object.keys(input).length!==(submitting?3:2) || submitting && (typeof input.revision!=='string'||!/^[a-f0-9]{64}$/.test(input.revision))) {
+          throw Error('Invalid GitHub clone request');
+        }
+        return json(res,200, submitting ? await deps.harness.submitClone(input.repository,input.parent,input.revision,local?'desktop':'passkey') :
+          await deps.harness.previewClone(input.repository,input.parent));
+      } catch (error) { return json(res,400,{error:(error as Error).message}); }
     }
     if (path.startsWith('/api/harness/')) return harnessHttp(deps.harness, path, req, res);
     // Daniel adds someone himself: a new note, or the person of that name moved into the circle.
@@ -434,6 +485,17 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     if (deviceRoute) {
       if (req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
       return await auth.signOut(deviceRoute) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'That device is already signed out' });
+    }
+    // Passkeys: listing and renaming need a session (or the socket); removing one is a loosening of who can't get in, so it
+    // needs a fresh passkey step-up (TCP) or the desktop app's native dialog (socket).
+    if (path === '/api/passkeys') return req.method === 'GET' ? json(res, 200, auth.passkeyList(local ? undefined : req)) : json(res, 405, { error: 'Method not allowed' });
+    const passkeyRoute = /^\/api\/passkeys\/([0-9a-f]{32})$/.exec(path)?.[1];
+    if (passkeyRoute) {
+      if (req.method === 'PATCH') { await auth.renamePasskey(passkeyRoute, (await body(req, 4 * 1024) as any)?.name); return json(res, 200, { ok: true }); }
+      if (req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
+      if (local) { if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' }); }
+      else await auth.requireStepUp(req);
+      return json(res, 200, { signedOut: await auth.removePasskey(passkeyRoute) });
     }
     if (path === '/api/approvals') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
@@ -603,7 +665,12 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     if (chatRoute && (req.method === 'PATCH' || req.method === 'DELETE')) {
       const note = (await deps.vault.list('Chats')).find(n => n.fm.id === chatRoute);
       if (!note) return json(res, 404, { error: 'That chat is gone' });
-      if (req.method === 'DELETE') { await touched(await moveToTrash(deps.vault, note.path, String(note.fm.title ?? 'Chat'))); send('chats'); return json(res, 200, { ok: true }); }
+      if (req.method === 'DELETE') {
+        const title = String(note.fm.title ?? 'Chat');
+        const paths = note.fm.type === 'harness' && deps.harness
+          ? await deps.harness.trashChat(note.path, title) : await moveToTrash(deps.vault, note.path, title);
+        await touched(paths); send('chats'); return json(res, 200, { ok: true });
+      }
       const input = await body(req, 4096) as any, keys = input && typeof input === 'object' ? Object.keys(input) : [];
       if (!keys.length || keys.some(k => !['title', 'pinned', 'archived'].includes(k))) return json(res, 400, { error: 'Only title, pinned and archived can change' });
       if ('title' in input && (typeof input.title !== 'string' || !input.title.trim() || input.title.length > 120)) return json(res, 400, { error: 'Give the chat a name' });
@@ -1051,8 +1118,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       // An ingest token is not a session: anywhere else it is refused outright, before Origin or session checks.
       if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens its own route' });
-      // PATCH and DELETE exist only for Daniel's calendar, project, People, agent, Comms, cost-basis and model-choice edits, ingest-token revokes, under the same Origin check as POST.
-      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|city|chats|comms|devices)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
+      // PATCH and DELETE exist only for Daniel's calendar, project, People, agent, Comms, cost-basis and model-choice edits, ingest-token revokes, device sign-outs and passkey changes, under the same Origin check as POST.
+      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|city|chats|comms|devices|passkeys)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
       if (path.startsWith('/kiwix/')) {
         if (!local) await auth.requireSession(req, false);

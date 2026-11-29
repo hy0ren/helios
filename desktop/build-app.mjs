@@ -69,7 +69,7 @@ try {
     }
     await cp(join(repo, 'app/brand'), join(app, 'app/brand'), { recursive: true });
     await mkdir(join(app, 'app/shell'), { recursive: true });
-    for (const name of ['20-orb.js', '06-themes.css']) await cp(join(repo, 'app/shell', name), join(app, 'app/shell', name));
+    for (const name of ['20-orb.js', '29-composer-keys.js', '06-themes.css']) await cp(join(repo, 'app/shell', name), join(app, 'app/shell', name));
     await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'helios-desktop-app', version: '0.0.0', type: 'module', main: 'desktop/main.mjs', heliosBuild: true }, null, 2) + '\n');
     const helper = join(repo, 'tools/desktop/bin/helios-context');
     const helperStat = await exists(helper);

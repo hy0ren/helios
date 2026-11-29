@@ -32,7 +32,11 @@
 .sec-briefing .mkt-read{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
 .sec-briefing .mkt-read span:first-child{color:var(--ink-2)}
 .sec-briefing .mkt-read b{font:600 28px/1 var(--num);color:var(--ink);font-variant-numeric:tabular-nums}
-.sec-briefing .mkt-read .delta{font-size:var(--t-lg)}
+.sec-briefing .mkt-read{align-items:center}
+.sec-briefing .mkt-read b{font-size:32px;letter-spacing:-.01em}
+.sec-briefing .mkt-read .delta{font-size:var(--t-md);font-weight:600;padding:4px 9px;border-radius:var(--r-ctl);background:var(--raised);color:var(--ink-2)}
+.sec-briefing .mkt-read .delta.up{background:color-mix(in srgb,var(--go) 15%,transparent);color:var(--go)}
+.sec-briefing .mkt-read .delta.down{background:color-mix(in srgb,var(--stop) 15%,transparent);color:var(--stop)}
 .sec-briefing .mkt-read small{font-size:var(--t-xs);color:var(--ink-3)}
 .sec-briefing .mkt-live-st{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap}
 .sec-briefing .mkt-live-st .dot{background:var(--go)}

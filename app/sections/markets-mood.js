@@ -23,17 +23,17 @@
     return h.panel('Biggest movers', 'S&P 500 companies', !state.heatmap ? h.skeletonRows(5) : rows.length ? `<div class="mm-mv-cols">${list('Gainers', up)}${list('Decliners', down)}</div>` : empty('movers', 'Finviz'), { status: 'none', cls: compact ? 'mm-movers mm-compact' : 'mm-movers' });
   }
   function sectorPanel() {
-    const by = groups(rowsOf(), 'sector').map(s => { const known = s.rows.filter(r => r.pct != null), cap = known.reduce((n, r) => n + r.marketCap, 0); return { name: s.name, value: s.value, up: known.filter(r => r.pct > 0).length, down: known.filter(r => r.pct < 0).length, avg: cap ? known.reduce((n, r) => n + r.pct * r.marketCap, 0) / cap : null }; }).sort((a, b) => b.value - a.value);
+    const by = groups(rowsOf(), 'sector').map(s => { const known = s.rows.filter(r => r.pct != null); return { name: s.name, value: s.value, up: known.filter(r => r.pct > 0).length, down: known.filter(r => r.pct < 0).length, avg: weighted(s.rows) }; }).sort((a, b) => b.value - a.value);
     if (!by.length) return '';
     return h.panel('Sectors', 'Largest first', `<table class="table"><thead><tr><th>Sector</th><th class="r">Up</th><th class="r">Down</th><th class="r">Average change</th></tr></thead><tbody>${by.map(s => `<tr><td><button type="button" class="mm-sec" data-sector-pick="${esc(s.name)}" aria-pressed="false">${esc(s.name)}</button></td><td class="r num">${s.up}</td><td class="r num">${s.down}</td><td class="r">${s.avg == null ? '—' : h.delta(s.avg)}</td></tr>`).join('')}</tbody></table>`, { status: 'none', cls: 'mm-sectors', foot: 'Average change is weighted by market capitalization. Select a sector to show only it on the map.' });
   }
   function mapPanel(full) {
     const v = state.heatmap, rows = v?.data?.rows;
     const body = !v ? h.skeletonRows(6) : !rows ? empty('S&P 500 map', 'Finviz') :
-      `<div class="mm-map-controls"><span>Daily change, previous close</span><label>Sector <select class="input" data-map-sector aria-label="Heat map sector"><option value="">All sectors</option>${[...new Set(rows.map(r => r.sector))].sort().map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select></label></div>` +
+      `<div class="mm-map-controls"><span>Daily change, previous close</span><label>Sector <select class="input" data-map-sector aria-label="Heat map sector"><option value="">All sectors</option>${[...new Set(rows.map(r => r.sector))].sort().map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select></label></div><div class="mm-breadth" data-map-breadth></div>` +
       `<div class="mm-map-wrap"><div class="mm-map${full ? ' mm-map-full' : ''}" data-map-canvas role="group" aria-label="S&P 500 companies, sized by market capitalization"></div><div class="mm-tip" data-map-tip role="tooltip" hidden></div></div>` +
-      `<div class="mm-legend" aria-label="Daily percentage change color legend">${[[-3, '−3%'], [-1, '−1%'], [0, '0%'], [1, '+1%'], [3, '+3%'], [null, 'No data']].map(([n, label]) => `<span><i data-tone="${tone(n)}"></i>${label}</span>`).join('')}</div>` +
-      `<p class="mm-meta" data-map-count>${rows.length} constituents. Tile area is market capitalization; color is daily change. Select a tile to open its quote.</p><p class="mm-meta">${esc(note(v))}</p>`;
+      `<div class="mm-foot"><div class="mm-legend" aria-label="Daily percentage change color legend"><div class="mm-legend-scale"><div class="mm-legend-bar">${['down3', 'down2', 'down1', 'flat', 'up1', 'up2', 'up3'].map(t => `<i data-tone="${t}"></i>`).join('')}</div><div class="mm-legend-labels"><span>−3%</span><span>0%</span><span>+3%</span></div></div><span class="mm-legend-missing"><i data-tone="missing"></i>No data</span></div>` +
+      `<p class="mm-meta" data-map-count>${rows.length} companies. Area is market cap, color is today’s change.</p></div><p class="mm-meta">${esc(note(v))}</p>`;
     return h.panel('S&P 500 heat map', 'Daily performance', body, { status: v?.status === 'stale' ? 'warn' : 'none', cls: 'mm-heatmap', head: full ? '' : '<a class="btn sm" href="#/briefing/heatmap">Expand map</a>', foot: '<a href="https://finviz.com/map.ashx?t=sec" target="_blank" rel="noopener noreferrer">Finviz</a>. Quotes may be delayed. Sector and industry groups; sizes use company market cap, not index weights.' });
   }
 
@@ -58,14 +58,19 @@
     if (row.length) place(); return out;
   }
   const groups = (rows, key) => [...new Set(rows.map(r => r[key]))].map(name => { const members = rows.filter(r => r[key] === name); return { name, rows: members, value: members.reduce((n, r) => n + r.marketCap, 0) }; });
-  const bounds = b => `left:${b.x}px;top:${b.y}px;width:${Math.max(0, b.w)}px;height:${Math.max(0, b.h)}px;`;
+  const weighted = rows => { const known = rows.filter(r => r.pct != null), cap = known.reduce((n, r) => n + r.marketCap, 0); return cap ? known.reduce((n, r) => n + r.pct * r.marketCap, 0) / cap : null; };
+  const bounds = b =>`left:${b.x}px;top:${b.y}px;width:${Math.max(0, b.w)}px;height:${Math.max(0, b.h)}px;`;
   function draw(canvas) {
     const all = state.heatmap?.data?.rows; if (!all || !canvas.isConnected || !canvas.clientWidth) return;
     const sector = canvas.closest('.mm-heatmap').querySelector('[data-map-sector]').value, rows = sector ? all.filter(r => r.sector === sector) : all;
+    const known = rows.filter(r => r.pct != null), up = known.filter(r => r.pct > .05).length, down = known.filter(r => r.pct < -.05).length, flat = known.length - up - down;
+    canvas.closest('.mm-heatmap').querySelector('[data-map-breadth]').innerHTML = `<div class="mm-breadth-bar" aria-hidden="true"><i class="up" style="flex:${up}"></i><i class="flat" style="flex:${flat}"></i><i class="down" style="flex:${down}"></i></div><p><b class="num">${up}</b> up, <b class="num">${down}</b> down, <b class="num">${flat}</b> unchanged${sector ? ` in ${esc(sector)}` : ''}</p>`;
     const width = canvas.clientWidth, height = canvas.clientHeight, html = [];
-    for (const s of layout(groups(rows, 'sector'), { x: 0, y: 0, w: width, h: height })) {
+    for (const s0 of layout(groups(rows, 'sector'), { x: 0, y: 0, w: width, h: height })) {
+      // A 2px inset on each side leaves a 4px gutter of map background between sectors.
+      const s = { ...s0, x: s0.x + 2, y: s0.y + 2, w: Math.max(0, s0.w - 4), h: Math.max(0, s0.h - 4) }, avg = weighted(s.rows), sign = avg > 0 ? '+' : avg < 0 ? '−' : '';
       const head = s.w > 85 && s.h > 45 ? 20 : 0;
-      if (head) html.push(`<span class="mm-sector" style="${bounds({ ...s, h: head })}">${esc(s.name)}</span>`);
+      if (head) html.push(`<span class="mm-sector" style="${bounds({ ...s, h: head })}"><span class="mm-sector-name">${esc(s.name)}</span>${avg == null ? '' :` <em class="num ${avg > 0 ? 'up' : avg < 0 ? 'down' : ''}">${sign}${Math.abs(avg).toFixed(2)}%</em>`}</span>`);
       for (const g of layout(groups(s.rows, 'industry'), { x: s.x, y: s.y + head, w: s.w, h: Math.max(0, s.h - head) })) {
         const gh = g.w > 100 && g.h > 65 ? 15 : 0;
         if (gh) html.push(`<span class="mm-industry" style="${bounds({ ...g, h: gh })}">${esc(g.name)}</span>`);
@@ -79,7 +84,7 @@
     const focused = canvas.contains(document.activeElement) ? document.activeElement.dataset.symbol : null;
     canvas.innerHTML = html.join(''); canvas.parentNode.querySelector('[data-map-tip]').hidden = true;
     if (focused) [...canvas.querySelectorAll('[data-symbol]')].find(n => n.dataset.symbol === focused)?.focus({ preventScroll: true });
-    canvas.closest('.mm-heatmap').querySelector('[data-map-count]').textContent = `${rows.length} constituents. Tile area is market capitalization; color is daily change. Select a tile to open its quote.`;
+    canvas.closest('.mm-heatmap').querySelector('[data-map-count]').textContent = `${rows.length} companies. Area is market cap, color is today’s change.`;
   }
   mk.drawMaps = root => root.querySelectorAll('[data-map-canvas]').forEach(draw);
   function sample() {

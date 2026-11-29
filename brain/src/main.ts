@@ -72,6 +72,9 @@ import { streamLocal } from './local-llm.ts';
 import { createGoogleOAuth } from './google/oauth.ts';
 import { createContacts } from './connectors/contacts.ts';
 import { createImessage } from './connectors/imessage.ts';
+import { createReminders } from './connectors/reminders.ts';
+import { createAppleNotes } from './connectors/apple-notes.ts';
+import { createGdrive } from './connectors/gdrive.ts';
 import { syncPeople, hangoutsFromCalendar } from './people.ts';
 import { reachOut } from './social.ts';
 import { createRomantic } from './romantic.ts';
@@ -89,6 +92,9 @@ import { createYoutube } from './connectors/youtube.ts';
 import { createGithub } from './connectors/github.ts';
 import { createGithubPullReview } from './harness/pull-review.ts';
 import { createGithubPullPack } from './harness/pull-fetch.ts';
+import { createGithubClone } from './harness/github-clone.ts';
+import { createGithubPush } from './harness/github-push.ts';
+import { createGithubPublish } from './harness/github-publish.ts';
 import { importLinkedIn } from './connectors/linkedin.ts';
 import { localDay } from './dates.ts';
 
@@ -163,8 +169,13 @@ const propose = async (task: string, cwd: string) => {
   return proposeTeam(task, { cwd, sensitivity, internet: await realProbe().catch(() => false), caps: { capped: t => caps.capped(t as never) } }, usable, runs);
 };
 const harness = await createHarness({ vault, index, log, dataDir: config.dataDir, runTool, backendFactory, teams, propose, grants, subs: task.subs,
-  githubPull: connectorsEnabled ? createGithubPullReview({ token: () => secrets.get('github'), reviewToken: () => secrets.get('github-review') }) : undefined,
+  githubPull: connectorsEnabled ? createGithubPullReview({ token: () => secrets.get('github'), reviewToken: () => secrets.get('github-review'),
+    mergeToken: () => secrets.get('github-push') }) : undefined,
   githubPullPack: connectorsEnabled ? createGithubPullPack(() => secrets.get('github')) : undefined,
+  githubClone: connectorsEnabled ? createGithubClone(() => secrets.get('github')) : undefined,
+  githubPush: connectorsEnabled ? createGithubPush({token:()=>secrets.get('github-push')}) : undefined,
+  githubPublish: connectorsEnabled ? createGithubPublish({token:()=>secrets.get('github-push')}) : undefined,
+  approvalPending: id => approvals.pending().some(item => item.id === id),
   rememberPermission: (call, c) => permissions.remember({ name: call.name, input: call.input }, { cwd: c.cwd, dirs: c.dirs, mode: c.mode }),
   canonicalizeDirs: async (cwd, dirs) => (await roots({ cwd, dirs, protectedPaths })).filter(d => d !== cwd) });
 const scheduler = new Scheduler(log);
@@ -174,6 +185,7 @@ const connectorCache = new ConnectorCache(`${config.dataDir}/index.db`);
 const gmail = google ? createGmail({ vault, index, cache: connectorCache, policy, google, models }) : undefined;
 if (gmail) await connectors.register(gmail.definition);
 if (google) await connectors.register(createYoutube({ token: () => google.googleToken() }).definition);
+if (google) await connectors.register(createGdrive({ token: () => google.googleToken() }).definition);
 // People notes have one writer at a time: the Contacts and iMessage syncs, calendar hangouts and Daniel's edits.
 let peopleChain: Promise<unknown> = Promise.resolve();
 const peopleQueue = <T>(fn: () => Promise<T>): Promise<T> => { const p = peopleChain.then(fn); peopleChain = p.catch(() => {}); return p; };
@@ -194,6 +206,8 @@ if (contacts && imessage) await connectors.register({ ...imessage.definition, sy
   await syncPeople({ vault, index, contacts: contacts.readContacts, lastContacts: async () => last });
 }) });
 if (connectorsEnabled) await connectors.register(createGithub().definition);
+// Read-only copies in the vault: Reminders/ (summary) and Apple Notes/ (local only).
+if (connectorsEnabled) { await connectors.register(createReminders().definition); await connectors.register(createAppleNotes().definition); }
 // Training: Strava activities and Garmin's (metrics, HRV, sleep, body battery), merged by time into the `training`
 // records the Wellness pages read; refreshed after either sync and when the plan note changes.
 const refreshTraining = async () => {

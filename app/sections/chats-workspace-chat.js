@@ -110,7 +110,7 @@
       newChat: () => H.workspace.open({ kind: 'chat', id: '' }, 'right'), project: H.workspace.newProject && (() => H.workspace.newProject()) });
     ta.addEventListener('input', updateDraft);
     ta.addEventListener('focus', grow);
-    ta.addEventListener('keydown', e => { if (!e.defaultPrevented && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+    ta.addEventListener('keydown', e => H.chatKeys.handle(e, send));
     node.addEventListener('click', e => {
       const b = e.target.closest('[data-cx]');
       if (!b) return;
@@ -165,6 +165,7 @@
       node,
       title: () => record()?.title || 'New chat',
       state: () => st.busy ? 'run' : '',
+      get copyConversationLink() { return record() ? () => H.workspace.copyConversationLink(st.chatId) : null; },
       menu: () => {
         const r = record();
         if (!st.chatId || !r) return [{ label: 'Send a message to save this chat first', disabled: true, run() {} }];
@@ -174,6 +175,7 @@
         { label: 'Find in chat', icon: 'search', disabled: !find, run: () => find.open() },
         { label: r.pinned ? 'Unpin chat' : 'Pin chat', icon: 'pin', run: () => patch({ pinned: !r.pinned }, r.pinned ? 'Chat unpinned' : 'Chat pinned') },
         { label: 'Branch to new chat', run: branch },
+        { label: 'Copy link', run: () => H.workspace.copyConversationLink(st.chatId) },
         { label: 'Copy as Markdown', run: copy },
         { label: 'Save as note', run: saveNote },
         { label: r.archived ? 'Restore chat' : 'Archive chat', icon: 'archive', run: () => patch({ archived: !r.archived }, r.archived ? 'Chat restored' : 'Chat archived') },

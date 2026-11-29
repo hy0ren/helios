@@ -84,11 +84,32 @@ async function projectFolder(id) {
     await response.body?.cancel();
     throw Error(response.status >= 500 ? 'The Helios Brain is unavailable' : 'This project folder is unavailable');
   }
-  const {path, project = path} = await response.json();
+  const {path, project = path, settled} = await response.json();
   if (typeof path !== 'string' || !isAbsolute(path) || await realpath(path).catch(()=>null) !== path || !(await stat(path).catch(()=>null))?.isDirectory()) {
     throw Error('This project folder is unavailable');
   }
-  return {path, project:typeof project === 'string' && isAbsolute(project) ? project : path};
+  return {path, project:typeof project === 'string' && isAbsolute(project) ? project : path, settled:settled===true};
+}
+
+let choosingProjectFolder = false;
+async function chooseProjectFolder(event) {
+  if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
+  if (choosingProjectFolder) return {ok:false,error:'The folder picker is already open'};
+  choosingProjectFolder = true;
+  try {
+    const result = await dialog.showOpenDialog(win,{title:'Choose a project folder',properties:['openDirectory']});
+    if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
+    if (result.canceled) return {ok:true};
+    const selected = result.filePaths[0];
+    if (typeof selected !== 'string' || !isAbsolute(selected)) throw Error('Invalid folder');
+    const path = await realpath(selected);
+    if (!(await stat(path)).isDirectory()) throw Error('Invalid folder');
+    if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
+    if (/[\r\n]/.test(path)) return {ok:false,error:'Choose a folder without a line break in its name'};
+    return {ok:true,path};
+  } catch {
+    return {ok:false,error:'Could not open the selected folder'};
+  } finally { choosingProjectFolder = false; }
 }
 
 const projectEditors = {
@@ -231,6 +252,7 @@ else {
     });
     protocol.handle('helios', async (req) => (isBrain(req.url) && await companionAsset(req)) || toBrain(req));
     ipcMain.handle('helios:open-project', openProject);
+    ipcMain.handle('helios:choose-project-folder', chooseProjectFolder);
     ipcMain.on('helios:menu-shortcuts',(event,values)=>{
       if (isMainPage(event)) refreshMenu.setShortcuts?.(values);
     });

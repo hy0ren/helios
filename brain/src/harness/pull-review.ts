@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ReviewEvent } from './pull-submit.ts';
+import type { PullMergeMethod, ReviewEvent } from './pull-submit.ts';
 
 const API = 'https://api.github.com';
 const pageSize = 20;
@@ -74,8 +74,8 @@ function requestedReviewers(pr:any) {
   return {reviewers:names(pr.requested_reviewers,'login'),teams:names(pr.requested_teams,'slug')};
 }
 
-export function createGithubPullReview({ fetch: get = fetch, token = async () => null, reviewToken = async () => null }: {
-  fetch?: typeof fetch; token?: () => Promise<string | null>; reviewToken?: () => Promise<string | null>;
+export function createGithubPullReview({ fetch: get = fetch, token = async () => null, reviewToken = async () => null, mergeToken = async () => null }: {
+  fetch?: typeof fetch; token?: () => Promise<string | null>; reviewToken?: () => Promise<string | null>; mergeToken?: () => Promise<string | null>;
 } = {}) {
   let identity:{key:string;expires:number;login:Promise<string>}|undefined;
   function reader(auth:string|null,missing='this pull request') {
@@ -229,6 +229,90 @@ export function createGithubPullReview({ fetch: get = fetch, token = async () =>
       more:[comments,reviews,inline].some(rows => rows.length === pageSize) };
   }
   return Object.assign(review,{
+    async prepareMerge(target:Target,revision:string,method:PullMergeMethod) {
+      const auth=await mergeToken();
+      if(!auth)throw Error('Set GITHUB_PUSH in the Helios .env to merge pull requests');
+      const readAuth=await token() || auth;
+      const {pull,headers}=client(target,auth);
+      const readPreview=async()=>{
+        const pr=await client(target,readAuth).raw();
+        if(pr.base.sha+'.'+pr.head.sha!==revision)throw Error('The pull request changed. Refresh the review.');
+        if(pullState(pr)!=='Open')throw Error('Only open pull requests ready for review can be merged');
+        if(pr.mergeable===false)throw Error('Resolve the pull request conflicts on GitHub before merging');
+        const base=pr.base.ref,head=pr.head.ref;
+        if(![base,head].every(ref=>typeof ref==='string'&&ref.length>0&&ref.length<=1024&&!/[\x00-\x1f\x7f]/.test(ref))){
+          throw Error('GitHub did not return both pull request branches');
+        }
+        return {url:githubPullUrl(target),title:text(pr.title,500),base,head,revision,method};
+      };
+      const preview=await readPreview();
+      return {preview,async merge(){
+        const latest=await readPreview();
+        if(JSON.stringify(latest)!==JSON.stringify(preview))throw Error('The pull request changed. Refresh the review.');
+        const uncertain='GitHub may have merged this pull request. Refresh its status before trying again.';
+        let response;
+        try{
+          response=await get(API+pull+'/merge',{method:'PUT',redirect:'error',signal:AbortSignal.timeout(8000),
+            headers:{...headers,'content-type':'application/json'},
+            body:JSON.stringify({sha:revision.slice(41),merge_method:method})});
+        }catch{throw Error(uncertain);}
+        if(!response.ok){
+          void response.body?.cancel().catch(()=>{});
+          if(response.status===409)throw Error('The pull request head changed. Refresh the review.');
+          if([401,403,404].includes(response.status))throw Error('GitHub denied the merge. Check the token’s Contents write access and repository rules.');
+          if([405,422].includes(response.status))throw Error('GitHub did not allow this merge method. Check the required reviews, checks, and repository settings.');
+          throw Error(uncertain);
+        }
+        const result=await boundedJson(response).catch(()=>null);
+        if(result?.merged===false)throw Error('GitHub did not merge this pull request. Check its merge requirements.');
+        if(result?.merged!==true||!sha.test(result.sha))throw Error(uncertain);
+        return {url:preview.url,sha:result.sha as string};
+      }};
+    },
+    async pullCreation(input:{repository:string;headRepository:string;base:string;title:string;body:string;draft:boolean},
+      source:{branch:string;head:string}) {
+      const auth=await reviewToken();
+      if(!auth)throw Error('Set GITHUB_REVIEW in the Helios .env to create pull requests');
+      const {call,headers}=reader(auth,'the repository or branch');
+      const repo='/repos/'+input.repository;
+      const validBranch=(branch:unknown):branch is string=>typeof branch==='string'&&branch.length<=250&&!!branch
+        && !/[\s\x00-\x1f\x7f~^:?*[\]\\]|\.{2}|@\{/.test(branch)
+        && branch.split('/').every(part=>part&&!part.startsWith('.')&&!part.endsWith('.')&&!part.endsWith('.lock'));
+      const branchPath=(branch:string)=>branch.split('/').map(encodeURIComponent).join('/');
+      const ref=async(repository:string,branch:string)=>{
+        if(!validBranch(branch))throw Error('Enter a valid Git branch name');
+        const result=await call('/repos/'+repository+'/git/ref/heads/'+branchPath(branch));
+        if(result?.ref!=='refs/heads/'+branch||result.object?.type!=='commit'||!sha.test(result.object?.sha)){
+          throw Error('GitHub returned an unexpected branch');
+        }
+        return result.object.sha as string;
+      };
+      let base=input.base;
+      if(!base){
+        const metadata=await call(repo);
+        if(metadata?.full_name?.toLowerCase()!==input.repository||!validBranch(metadata.default_branch))throw Error('GitHub did not return a default branch');
+        base=metadata.default_branch;
+      }
+      const crossRepository=input.repository!==input.headRepository;
+      if(!crossRepository && base===source.branch)throw Error('Choose a different base branch');
+      const [headCommit,baseCommit]=await Promise.all([
+        ref(input.headRepository,source.branch),ref(input.repository,base)
+      ]);
+      if(headCommit!==source.head)throw Error('Push the current local commit to the selected source branch before creating a pull request');
+      if(headCommit===baseCommit)throw Error('The two branches have the same commit');
+      const preview={...input,base,branch:source.branch,headCommit,baseCommit};
+      return {preview,async submit(){
+        const uncertain='GitHub may have created this pull request. Check GitHub before trying again.';
+        const head=crossRepository?input.headRepository.split('/')[0]+':'+source.branch:source.branch;
+        const result=await postPullChange(repo+'/pulls',headers,{title:input.title,body:input.body,base,head,draft:input.draft,
+          ...(crossRepository?{head_repo:input.headRepository.split('/')[1]}:{})},uncertain,
+          'GitHub rejected this pull request. Check that the branches differ and a pull request does not already exist.');
+        if(!count(result?.number)||result.base?.repo?.full_name?.toLowerCase()!==input.repository||
+          result.head?.repo?.full_name?.toLowerCase()!==input.headRepository||result.base?.ref!==base||result.head?.ref!==source.branch||
+          !sha.test(result.base?.sha)||!sha.test(result.head?.sha))throw Error(uncertain);
+        return {number:result.number as number,branchMoved:result.base.sha!==baseCommit||result.head.sha!==headCommit};
+      }};
+    },
     async replyTarget(target:Target,id:number,visible:(path:string)=>Promise<boolean>) {
       return checkedComment(target,id,await token(),visible);
     },

@@ -1015,9 +1015,7 @@
       newChat: newChat, send: send
     });
     el.input.addEventListener('input', function () { grow(); if (active) active.draft = el.input.value; });
-    el.input.addEventListener('keydown', function (e) {
-      if (!e.defaultPrevented && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
-    });
+    el.input.addEventListener('keydown', function (e) { H.chatKeys.handle(e, send); });
     if (H.prefs.flag('local')) $('#hp-force-local').setAttribute('aria-pressed', 'true');   /* Settings: Force local by default */
     H.on('prefs', function (p) { if (p.key === 'local') $('#hp-force-local').setAttribute('aria-pressed', String(p.value === '1')); });
     $('#hp-force-local').addEventListener('click', function () { this.setAttribute('aria-pressed', String(this.getAttribute('aria-pressed') !== 'true')); });

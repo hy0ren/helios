@@ -23,6 +23,8 @@
   const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
   const turnLabel = text => text.trim().replace(/\s+/g, ' ').slice(0, 80);
   const record = id => H.data.list('chats').find(c => c.id === id);
+  const organizationChanged = (session, other) => !!session?.settled !== !!other?.settled ||
+    session?.snoozedUntil !== other?.snoozedUntil || (session?.autoSettle === false) !== (other?.autoSettle === false);
   const displayTitle = session => record(session.id)?.title || session.title;
   const isProject = id => list.some(s => s.id === id) || record(id)?.type === 'harness';
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -175,7 +177,7 @@
     input.addEventListener('blur',hide);
     input.addEventListener('select',()=>{if (active) refresh();});
     return {hide, key(event) {
-      if (!active || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
+      if (!active || event.altKey || event.shiftKey || (event.metaKey || event.ctrlKey) && event.key!=='Enter') return false;
       if (event.key==='Escape') { hide(); event.stopPropagation(); }
       else if (paths.length && ['ArrowUp','ArrowDown'].includes(event.key)) {
         selected=(selected+(event.key==='ArrowDown'?1:paths.length-1))%paths.length;
@@ -187,7 +189,7 @@
     }};
   }
 
-  /* a draft box in a dock: Enter sends, Shift+Enter breaks the line, a failed send puts the text back. Returns appendDraft. */
+  /* A draft box in a dock. A failed send puts the draft back. Returns appendDraft. */
   function composer(dock, placeholder, post, history, {images = false, files, save, takesLocal}) {
     const n = ++count;
     dock.innerHTML = `<div class="composer chat-compose"><div class="comp-input"><label class="sr-only" for="ws-pin-${n}">Message</label><textarea id="ws-pin-${n}" rows="1"></textarea>` +
@@ -291,8 +293,7 @@
     ta.addEventListener('input', () => { recalled = -1; if (!ta.value) localOnly = false; updateDraft(); });
     ta.addEventListener('focus', grow);
     ta.addEventListener('keydown', e => {
-      if (e.isComposing || filePicker?.key(e)) return;
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); return; }
+      if (e.isComposing || e.defaultPrevented || filePicker?.key(e) || H.chatKeys.handle(e,send)) return;
       if (!history || e.altKey || e.shiftKey || e.metaKey || e.ctrlKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
       const up = e.key === 'ArrowUp';
       if (recalled === -1 && (!up || ta.value || excerpts.length || attachedImage)) return;
@@ -562,7 +563,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function patchCard(patch, path, suffix, { source, addDraft, downloadable = true, markRows = false }) {
+  function patchCard(patch, path, suffix, { source, addDraft, downloadable = true, markRows = false, hunkAction }) {
     const card = el('div', 'ws-patch-card'), pre = patchView(patch,markRows);
     const actions = el('div', 'ws-patch-actions');
     const copy = el('button', 'btn sm', 'Copy patch');
@@ -595,7 +596,7 @@
     const hunks = boundaries.flatMap((row, i) => row[0].startsWith('@@') ? [{
       header: row[0], start: row.index, end: boundaries[i + 1]?.index ?? patch.length
     }] : []);
-    if (hunks.length && addDraft) {
+    if (hunks.length && (addDraft || hunkAction)) {
       const pick = el('select', 'input ws-patch-pick');
       pick.setAttribute('aria-label', 'Diff hunk');
       pick.hidden = hunks.length === 1;
@@ -604,15 +605,26 @@
         option.value = i;
         pick.append(option);
       }
-      const ask = el('button', 'btn sm', 'Ask Helios about this change');
-      ask.type = 'button';
-      ask.onclick = () => {
-        const hunk = hunks[pick.selectedIndex];
-        const end = Math.min(hunk.end, hunk.start + 12_000);
-        const excerpt = patch.slice(hunk.start, end).replace(/\n$/, '').split('\n').map(line => '> ' + line).join('\n');
-        addDraft(`${source}${path ? ' in ' + JSON.stringify(path) : ''}:\n${excerpt}${end < hunk.end ? '\n> [Excerpt truncated]' : ''}`);
-      };
-      actions.append(pick, ask);
+      actions.append(pick);
+      if (hunkAction) {
+        const button = el('button', 'btn sm', hunkAction.label);
+        button.type = 'button';
+        button.dataset.indexAction = hunkAction.action;
+        button.disabled = hunkAction.busy();
+        button.onclick = () => hunkAction.run(pick.selectedIndex, button);
+        actions.append(button);
+      }
+      if (addDraft) {
+        const ask = el('button', 'btn sm', 'Ask Helios about this change');
+        ask.type = 'button';
+        ask.onclick = () => {
+          const hunk = hunks[pick.selectedIndex];
+          const end = Math.min(hunk.end, hunk.start + 12_000);
+          const excerpt = patch.slice(hunk.start, end).replace(/\n$/, '').split('\n').map(line => '> ' + line).join('\n');
+          addDraft(`${source}${path ? ' in ' + JSON.stringify(path) : ''}:\n${excerpt}${end < hunk.end ? '\n> [Excerpt truncated]' : ''}`);
+        };
+        actions.append(ask);
+      }
     }
     card.append(pre, actions);
     return card;
@@ -1066,6 +1078,7 @@
         `<a class="btn sm" href="${esc(href)}" target="_blank" rel="noopener noreferrer">Open on GitHub</a>` +
         ' <button class="btn sm" type="button" data-pull-worktree disabled>Work on this pull request</button>' +
         ' <button class="btn sm" type="button" data-request-reviewers disabled>Request reviewers</button>' +
+        ' <button class="btn sm" type="button" data-merge-pull disabled>Merge pull request</button>' +
         '<p class="faint" data-current-reviewers aria-live="polite" hidden></p><p class="faint" data-reviewer-result aria-live="polite" hidden></p>' +
         ' <button class="btn sm" type="button" data-pull-link disabled>Link to this chat</button>' +
         ' <button class="btn sm" type="button" data-pull-watch hidden>Watch pull request</button><p class="faint" data-pull-watch-status aria-live="polite" hidden></p>' +
@@ -1090,6 +1103,7 @@
         const prev = dialog.querySelector('[data-prev]'), next = dialog.querySelector('[data-next]');
         const worktree = dialog.querySelector('[data-pull-worktree]');
         const requestReviewers = dialog.querySelector('[data-request-reviewers]');
+        const mergePull = dialog.querySelector('[data-merge-pull]');
         const currentReviewers = dialog.querySelector('[data-current-reviewers]'), reviewerResult = dialog.querySelector('[data-reviewer-result]');
         const linkButton = dialog.querySelector('[data-pull-link]');
         const watch = dialog.querySelector('[data-pull-watch]');
@@ -1102,6 +1116,7 @@
           currentReviewers.hidden=!names.length;
           currentReviewers.textContent=names.length ? 'Awaiting review from '+names.join(', ') : '';
           requestReviewers.disabled=!overview||stale||['Closed','Merged'].includes(overview.state);
+          mergePull.disabled=!overview||stale||overview.state!=='Open';
         }
         requestReviewers.onclick=()=>openReviewerRequest(id,endpoint,link,overview,result=>{
           if(!dialog.open)return;
@@ -1551,7 +1566,7 @@
           if (refresh) viewedEdits.clear();
           prev.parentElement.hidden = true;
           select.disabled = !overview || refresh;
-          if (refresh) worktree.disabled = true;
+          if (refresh) { worktree.disabled = true; mergePull.disabled = true; }
           try {
             if (refresh || !overview) {
               const meta = await read();
@@ -1611,6 +1626,7 @@
           }
         }
         dialog.querySelector('[data-refresh-pull]').onclick = () => { page = 1; load(true); };
+        mergePull.onclick = () => openPullMerge(id,endpoint,link,overview,dialog,() => { page = 1; void load(true); });
         worktree.onclick = () => openPullWorktree(id, endpoint, link, overview, dialog);
         select.onchange = () => { anchor = null; page = 1; load(); };
         prev.onclick = () => { anchor = null; page--; load(false,select.value==='files'); };
@@ -1618,6 +1634,64 @@
         load();
       },
       onSubmit: () => true
+    });
+  }
+
+  function openPullMerge(id,endpoint,link,meta,parent,finished) {
+    let preview, merged = false;
+    H.openDialog({
+      title:'Merge pull request',submit:'Review merge',
+      fields:'<label class="field" data-merge-fields><span>Merge method</span><select class="input" name="method">'+
+        '<option value="merge">Create a merge commit</option><option value="squash">Squash and merge</option><option value="rebase">Rebase and merge</option></select></label>'+
+        '<div data-merge-review></div>',
+      onSubmit(form,dialog) {
+        if (merged) return true;
+        const submit=form.querySelector('[type=submit]'), error=dialog.querySelector('.dlg-error');
+        const fields=form.querySelector('[data-merge-fields]'), review=form.querySelector('[data-merge-review]');
+        if (submit.disabled) return 'Waiting for GitHub…';
+        submit.disabled=true;
+        form.elements.method.disabled=true;
+        void (async()=>{
+          try {
+            if (!preview) {
+              preview=await H.call('POST',endpoint+'/preview-merge',{link,revision:meta.revision,method:form.elements.method.value});
+              if (!dialog.open) return;
+              review.replaceChildren(el('p',null,preview.title),el('p',null,preview.head+' → '+preview.base),
+                el('p','faint','Head '+preview.revision.slice(41,53)+' · Base '+preview.revision.slice(0,12)));
+              submit.textContent='Merge pull request';
+              error.hidden=true;
+              return;
+            }
+            const input={link,revision:preview.revision,method:preview.method,confirmation:preview.confirmation};
+            let result;
+            if (window.heliosDesktop?.mergePullRequest) result=await window.heliosDesktop.mergePullRequest(id,input);
+            else {
+              const step=await H.auth.stepUp();
+              if (!dialog.open) return;
+              result=await H.call('POST',endpoint+'/submit-merge',input,{'X-Helios-StepUp':step});
+            }
+            if (result.cancelled) { error.hidden=true; return; }
+            if (result.error) throw Error(result.error);
+            merged=true;
+            const resultLink=el('a','btn sm','Open on GitHub');
+            resultLink.href=result.url; resultLink.target='_blank'; resultLink.rel='noopener noreferrer';
+            fields.hidden=true;
+            review.replaceChildren(el('p',null,'Pull request merged · '+result.sha.slice(0,12)),resultLink);
+            submit.textContent='Close';
+            error.hidden=true;
+            if (parent.open) finished();
+          } catch (e) {
+            preview=undefined;
+            review.replaceChildren();
+            submit.textContent='Review merge';
+            error.textContent=e.name==='NotAllowedError'?'Merge cancelled':e.message;
+          } finally {
+            submit.disabled=false;
+            if (!preview) form.elements.method.disabled=false;
+          }
+        })();
+        return preview?'Waiting for confirmation…':'Checking pull request on GitHub…';
+      }
     });
   }
 
@@ -1715,6 +1789,233 @@
     });
   }
 
+  async function openPullCreation(id, parent) {
+    const endpoint = BASE+'/'+id+'/pull/';
+    let options;
+    try { options = await H.call('GET',endpoint+'creation-options'); }
+    catch (error) { if (parent.open) H.toast(error.message); return; }
+    if (!parent.open) return;
+    const repositories = options.repositories.map(repo=>'<option value="'+esc(repo)+'">'+esc(repo)+'</option>').join('');
+    let preview, published = false;
+    H.openDialog({
+      title:'Create pull request',submit:'Review pull request',
+      text:'From the checked-out branch <strong>'+esc(options.branch)+'</strong>',
+      fields:'<div data-pull-creation-fields>'+
+        '<label class="field"><span>Source repository</span><select class="input" name="headRepository">'+repositories+'</select></label>'+
+        '<label class="field"><span>Target repository</span><select class="input" name="repository">'+repositories+'</select></label>'+
+        H.dialogField('Base branch','base','Repository default',null)+
+        '<label class="field"><span>Title</span><input class="input" name="title" maxlength="256"></label>'+
+        '<label class="field"><span>Description</span><textarea class="input" name="body" rows="4" maxlength="4000"></textarea></label>'+
+        '<label class="ws-carry-edits"><input type="checkbox" name="draft"> Create as draft</label></div>'+
+        '<div data-pull-creation-review></div>',
+      onSubmit(form,dialog) {
+        if (published) return true;
+        const submit=form.querySelector('[type=submit]'),error=dialog.querySelector('.dlg-error'),fields=form.querySelector('[data-pull-creation-fields]');
+        const review=form.querySelector('[data-pull-creation-review]');
+        if (submit.disabled) return 'Waiting for GitHub…';
+        const input=Object.fromEntries(['repository','headRepository','base','title','body'].map(name=>[name,form.elements[name].value.trim()]));
+        input.draft=form.elements.draft.checked;
+        if (!input.title) return 'Enter a title.';
+        const controls=fields.querySelectorAll('input,select,textarea');
+        submit.disabled=true;
+        controls.forEach(node=>node.disabled=true);
+        void (async()=>{
+          try {
+            if (!preview) {
+              const response=await H.call('POST',endpoint+'preview-creation',input);
+              if (!dialog.open) return;
+              preview=response;
+              review.replaceChildren(el('p',null,preview.headRepository+':'+preview.branch+' → '+preview.repository+':'+preview.base),
+                el('p','faint','Head '+preview.headCommit.slice(0,12)+' · Base '+preview.baseCommit.slice(0,12)));
+              submit.textContent=preview.draft?'Create draft PR':'Create pull request';
+              error.hidden=true;
+              return;
+            }
+            const request={...input,base:preview.base,revision:preview.revision};
+            let result;
+            if (window.heliosDesktop?.createPullRequest) result=await window.heliosDesktop.createPullRequest(id,request);
+            else {
+              const step=await H.auth.stepUp();
+              if (!dialog.open) return;
+              result=await H.call('POST',endpoint+'submit-creation',request,{'X-Helios-StepUp':step});
+            }
+            if (result.cancelled) { error.hidden=true; return; }
+            if (result.error) throw Error(result.error);
+            published=true;
+            const link=el('a','btn sm','Open on GitHub');
+            link.href=result.url;
+            link.target='_blank';
+            link.rel='noopener noreferrer';
+            fields.hidden=true;
+            review.replaceChildren(el('p',null,result.branchMoved
+              ? 'Pull request created. A branch moved during creation. Review the changes on GitHub.'
+              : preview.draft?'Draft pull request created.':'Pull request created.'),link);
+            submit.textContent='Close';
+            error.hidden=true;
+          } catch (e) {
+            preview=undefined;
+            review.replaceChildren();
+            submit.textContent='Review pull request';
+            error.textContent=e.name==='NotAllowedError'?'Pull request creation cancelled':e.message;
+          } finally {
+            submit.disabled=false;
+            if (!preview) controls.forEach(node=>node.disabled=false);
+          }
+        })();
+        return preview?'Waiting for confirmation…':'Checking branches on GitHub…';
+      }
+    });
+  }
+
+  async function openPushBranch(id, parent) {
+    const endpoint = BASE+'/'+id+'/git/';
+    let options;
+    try { options = await H.call('GET',endpoint+'push-options'); }
+    catch (error) { if (parent.open) H.toast(error.message); return; }
+    if (!parent.open) return;
+    const repositories = options.repositories.map(repo=>'<option value="'+esc(repo)+'">'+esc(repo)+'</option>').join('');
+    let preview, finished = false;
+    H.openDialog({
+      title:'Push branch', submit:'Review push',
+      text:'From the checked-out branch <strong>'+esc(options.branch)+'</strong>',
+      fields:'<label class="field" data-push-fields><span>Repository</span><select class="input" name="repository">'+repositories+'</select></label><div data-push-review></div>',
+      onSubmit(form,dialog) {
+        if (finished) return true;
+        const submit=form.querySelector('[type=submit]'), error=dialog.querySelector('.dlg-error');
+        const fields=form.querySelector('[data-push-fields]'), review=form.querySelector('[data-push-review]');
+        const repository=form.elements.repository;
+        if (submit.disabled) return 'Waiting for confirmation…';
+        submit.disabled=true;
+        repository.disabled=true;
+        void (async()=>{
+          try {
+            if (!preview) {
+              preview=await H.call('POST',endpoint+'preview-push',{repository:repository.value});
+              if (!dialog.open) return;
+              review.replaceChildren(el('p',null,preview.repository+':'+preview.branch),
+                el('p','faint','Head '+preview.head.slice(0,12)+' · '+(preview.previous ? 'Remote '+preview.previous.slice(0,12) : 'New remote branch')));
+              if (preview.upToDate) {
+                review.append(el('p',null,'Branch is already up to date.'));
+                finished=true;
+                submit.textContent='Close';
+              } else submit.textContent='Push branch';
+              error.hidden=true;
+              return;
+            }
+            const input={repository:preview.repository,revision:preview.revision};
+            let result;
+            if (window.heliosDesktop?.pushBranch) result=await window.heliosDesktop.pushBranch(id,input);
+            else {
+              const step=await H.auth.stepUp();
+              if (!dialog.open) return;
+              result=await H.call('POST',endpoint+'submit-push',input,{'X-Helios-StepUp':step});
+            }
+            if (result.cancelled) { error.hidden=true; return; }
+            if (result.error) throw Error(result.error);
+            finished=true;
+            fields.hidden=true;
+            const link=el('a','btn sm','Open on GitHub');
+            link.href=result.url; link.target='_blank'; link.rel='noopener noreferrer';
+            review.replaceChildren(el('p',null,'Branch pushed · '+result.head.slice(0,12)),link);
+            submit.textContent='Close';
+            error.hidden=true;
+          } catch (e) {
+            preview=undefined;
+            review.replaceChildren();
+            submit.textContent='Review push';
+            error.textContent=e.name==='NotAllowedError'?'Push cancelled':e.message;
+          } finally {
+            submit.disabled=false;
+            if (!preview) repository.disabled=false;
+          }
+        })();
+        return preview?'Waiting for confirmation…':'Checking branch on GitHub…';
+      }
+    });
+  }
+
+  async function openPublishRepository(id, parent, refreshGit) {
+    const endpoint = BASE+'/'+id+'/git/';
+    let options;
+    try { options = await H.call('GET',endpoint+'publish-options'); }
+    catch (error) { if (parent.open) H.toast(error.message); return; }
+    if (!parent.open) return;
+    let preview, finished = false;
+    H.openDialog({
+      title:'Publish to GitHub', submit:'Review publication',
+      text:'Publish branch <strong>'+esc(options.branch)+'</strong> and its commit history to GitHub. Uncommitted files stay local.',
+      fields:'<div data-publish-fields><p class="faint">Owner: '+esc(options.owner)+'</p>' +
+        '<label class="field"><span>Repository name</span><input class="input" name="name" maxlength="100" autocomplete="off" spellcheck="false" value="'+esc(options.name)+'"></label>' +
+        '<label class="field"><span>Visibility</span><select class="input" name="visibility"><option value="private">Private</option><option value="public">Public</option></select></label></div><div data-publish-review></div>',
+      onSubmit(form,dialog) {
+        if (finished) return true;
+        const submit=form.querySelector('[type=submit]'), error=dialog.querySelector('.dlg-error');
+        const fields=form.querySelector('[data-publish-fields]'), review=form.querySelector('[data-publish-review]');
+        const name=form.elements.name, visibility=form.elements.visibility;
+        if (submit.disabled) return 'Waiting for confirmation…';
+        if (!preview) {
+          name.value=name.value.trim().toLowerCase();
+          if (!name.value) return 'Enter a repository name.';
+        }
+        submit.disabled=true;
+        name.disabled=visibility.disabled=true;
+        void (async()=>{
+          try {
+            if (!preview) {
+              preview=await H.call('POST',endpoint+'preview-publish',{name:name.value,private:visibility.value==='private'});
+              if (!dialog.open || dialog.inert) return;
+              const edit=el('button','btn sm','Edit publication details');
+              edit.type='button';
+              edit.onclick=()=>{
+                if (submit.disabled) return;
+                preview=undefined;
+                review.replaceChildren();
+                submit.textContent='Review publication';
+                name.disabled=visibility.disabled=false;
+                name.focus();
+              };
+              review.replaceChildren(el('p',null,preview.repository+' ('+(preview.private?'Private':'Public')+')'),
+                el('p',null,'Branch '+preview.branch+' at '+preview.head),edit);
+              submit.textContent='Publish to GitHub';
+              error.hidden=true;
+              return;
+            }
+            const input={name:name.value,private:preview.private,revision:preview.revision};
+            let result;
+            if (window.heliosDesktop?.publishRepository) result=await window.heliosDesktop.publishRepository(id,input);
+            else {
+              const step=await H.auth.stepUp();
+              if (!dialog.open || dialog.inert) return;
+              result=await H.call('POST',endpoint+'submit-publish',input,{'X-Helios-StepUp':step});
+            }
+            if (result.cancelled) { error.hidden=true; return; }
+            if (result.error) throw Error(result.error);
+            finished=true;
+            fields.hidden=true;
+            const link=el('a','btn sm','Open on GitHub');
+            link.href=result.url; link.target='_blank'; link.rel='noopener noreferrer';
+            review.replaceChildren(el('p',null,result.warning?'Repository created':'Published commit '+result.head.slice(0,12)),link);
+            if (result.warning) review.append(el('p','field error',result.warning));
+            submit.textContent='Close';
+            error.hidden=true;
+            if (parent.open) void refreshGit();
+            if (!dialog.open || dialog.inert) H.toast(result.warning || 'Repository published to GitHub');
+          } catch (e) {
+            preview=undefined;
+            review.replaceChildren();
+            submit.textContent='Review publication';
+            error.textContent=e.name==='NotAllowedError'?'Publication cancelled':e.message;
+            error.hidden=false;
+          } finally {
+            submit.disabled=false;
+            if (!preview) name.disabled=visibility.disabled=false;
+          }
+        })();
+        return preview?'Waiting for confirmation…':'Checking repository…';
+      }
+    });
+  }
+
   function openGitReview(id, addDraft, linked, worktree) {
     const url = `${BASE}/${id}/git`;
     function startWorktreeSession(path) {
@@ -1786,8 +2087,12 @@
         '<label class="field ws-git-commit" hidden><span>Commit</span><select class="input" aria-label="Commit"></select></label>' +
         '<div class="ws-git-head"><span role="status"></span><button class="btn sm" type="button">Refresh</button></div>' +
         (linked ? `<a class="btn sm" href="${esc(linked.href)}" target="_blank" rel="noopener noreferrer">Open in browser</a>` : '') +
+        '<button class="btn sm btn-primary" type="button" data-git-init hidden>Initialize Git</button> ' +
         '<button class="btn sm" type="button" data-git-export hidden>Download full patch</button> ' +
         '<button class="btn sm btn-primary" type="button" data-git-create-commit hidden>Commit staged changes</button> ' +
+        '<button class="btn sm" type="button" data-git-push hidden>Push branch</button> ' +
+        '<button class="btn sm" type="button" data-git-publish hidden>Publish to GitHub</button> ' +
+        '<button class="btn sm" type="button" data-git-pull-creation hidden>Create pull request</button> ' +
         '<button class="btn sm" type="button" data-git-commit-worktree hidden>Create worktree from commit</button><div class="ws-git-files"></div>' +
         '<details class="ws-git-worktrees" hidden><summary>Other worktrees</summary><p class="faint" aria-live="polite"></p><div class="ws-git-worktree-controls" hidden>' +
         '<select class="input" aria-label="Worktree"></select><button class="btn sm" type="button">Open worktree</button>' +
@@ -1804,6 +2109,64 @@
         const historyBase = d.querySelector('.ws-git-history-base select'), commit = d.querySelector('.ws-git-commit select');
         const commitWorktree = d.querySelector('[data-git-commit-worktree]');
         const createCommit = d.querySelector('[data-git-create-commit]');
+        const initialize = d.querySelector('[data-git-init]');
+        initialize.onclick = async () => {
+          initialize.disabled = true;
+          try {
+            const {path,branch,revision} = await H.call('POST',url+'/preview-init',{});
+            if (!d.open || d.inert) return;
+            H.openDialog({
+              title:'Initialize Git',submit:'Initialize Git',
+              text:'Create a local repository on <strong>'+esc(branch)+'</strong>. Existing files will be left unstaged.',
+              fields:'<p class="faint">'+esc(path)+'</p>',
+              onSubmit(form, dialog) {
+                const submit = form.querySelector('[type=submit]'), error = form.querySelector('.dlg-error');
+                if (submit.disabled) return 'Waiting for confirmation…';
+                submit.disabled = true;
+                void (async () => {
+                  try {
+                    let result;
+                    if (window.heliosDesktop?.initializeGit) result = await window.heliosDesktop.initializeGit(id,{revision});
+                    else {
+                      const step = await H.auth.stepUp();
+                      if (!dialog.open || dialog.inert) return;
+                      result = await H.call('POST',url+'/submit-init',{revision},{'X-Helios-StepUp':step});
+                    }
+                    if (result.cancelled) { error.hidden = true; return; }
+                    if (!result.path) throw Error(result.error || 'Could not initialize Git');
+                    if (dialog.open) dialog.close();
+                    if (d.open) void load();
+                    else H.toast('Git repository initialized');
+                  } catch (err) {
+                    error.textContent = err.name==='NotAllowedError' ? 'Initialization cancelled' : err.message;
+                    error.hidden = false;
+                  } finally { submit.disabled = false; }
+                })();
+                return 'Waiting for confirmation…';
+              }
+            });
+          } catch (err) {
+            if (d.open) status.textContent = err.message;
+          } finally { initialize.disabled = false; }
+        };
+        const pushBranch = d.querySelector('[data-git-push]');
+        pushBranch.onclick = async () => {
+          pushBranch.disabled = true;
+          try { await openPushBranch(id,d); }
+          finally { pushBranch.disabled = false; }
+        };
+        const publishRepository = d.querySelector('[data-git-publish]');
+        publishRepository.onclick = async () => {
+          publishRepository.disabled = true;
+          try { await openPublishRepository(id,d,load); }
+          finally { publishRepository.disabled = false; }
+        };
+        const pullCreation = d.querySelector('[data-git-pull-creation]');
+        pullCreation.onclick = async () => {
+          pullCreation.disabled = true;
+          try { await openPullCreation(id,d); }
+          finally { pullCreation.disabled = false; }
+        };
         const download = d.querySelector('[data-git-export]');
         const picker = d.querySelector('.ws-git-worktrees'), choices = picker.querySelector('select');
         const message = picker.querySelector('p'), open = picker.querySelector('button');
@@ -2020,15 +2383,15 @@
             }
           });
         };
-        async function updateIndex(file, action, button) {
+        async function updateIndex(file, action, button, hunk) {
           if (updatingIndex || refresh.disabled) return;
           updatingIndex = true;
           const controls = [refresh,source,createCommit,...list.querySelectorAll('[data-index-action]')];
           for (const control of controls) control.disabled = true;
           try {
-            await H.call('POST',url+'/index',{path:file.path,action});
+            await H.call('POST',url+'/index',{path:file.path,action,...(hunk ? {hunk} : {})});
             if (d.open) {
-              H.toast(action==='stage' ? 'File staged' : 'File unstaged');
+              H.toast(hunk ? (action==='stage' ? 'Change staged' : 'Change unstaged') : (action==='stage' ? 'File staged' : 'File unstaged'));
               await load(false,file.path);
             }
           } catch (error) {
@@ -2039,7 +2402,7 @@
             }
           } finally {
             updatingIndex = false;
-            for (const control of controls) control.disabled = false;
+            for (const control of [...controls,...list.querySelectorAll('[data-index-action]')]) control.disabled = false;
           }
         }
         function showFile(file, revisionQuery) {
@@ -2072,7 +2435,7 @@
               const query = revisionQuery ? { path:file.path, ...revisionQuery } : { path:file.path,kind };
               try {
                 const result = await readReview(query);
-                return {patch:result?.patch,open:async()=>{
+                return {patch:result?.patch,hunkRevision:result?.hunkRevision,open:async()=>{
                   details.open = true;
                   await display();
                   return sections[index]?.querySelector('pre');
@@ -2090,7 +2453,7 @@
             }
             displayed = read().then(patches => {
               if (!d.open || !details.isConnected) return;
-              patches.forEach(({patch,error},index)=>{
+              patches.forEach(({patch,error,hunkRevision},index)=>{
                 const [kind,label] = kinds[index];
                 const commitId = revisionQuery?.commit || (revisionQuery?.link && revisionQuery.revision);
                 const patchSource = commitId ? 'Commit ' + commitId : revisionQuery?.base
@@ -2098,6 +2461,12 @@
                   : label;
                 sections[index].lastElementChild.replaceWith(patch ? patchCard(patch, file.path, kind, {
                   source: patchSource,
+                  hunkAction: !worktree && !revisionQuery && hunkRevision && (kind === 'working' || kind === 'staged') ? {
+                    action: kind === 'working' ? 'stage' : 'unstage',
+                    label: kind === 'working' ? 'Stage change' : 'Unstage change',
+                    busy: () => updatingIndex || refresh.disabled,
+                    run: (index, button) => updateIndex(file, kind === 'working' ? 'stage' : 'unstage', button, {revision:hunkRevision,index})
+                  } : undefined,
                   addDraft: addDraft && (text => {
                     d.addEventListener('close', () => addDraft(text), { once: true });
                     d.close();
@@ -2113,6 +2482,8 @@
         }
         let exportSelection;
         function showFiles(files, revisionQuery, focusedPath) {
+          pushBranch.hidden = !!worktree || !!revisionQuery;
+          pullCreation.hidden = !!worktree || !!revisionQuery;
           createCommit.hidden = !!worktree || !!revisionQuery || !files.some(file=>file.staged && file.staged!==' ' && file.staged!=='?');
           let focused;
           for (const file of files) {
@@ -2158,8 +2529,12 @@
           const base = isHistory ? historyBase.value : source.value;
           for (const control of [refresh, source, historyBase, commit]) control.disabled = true;
           historyBase.parentElement.hidden = !isHistory;
+          initialize.hidden = true;
           commitWorktree.hidden = true;
           createCommit.hidden = true;
+          pullCreation.hidden = true;
+          pushBranch.hidden = true;
+          publishRepository.hidden = true;
           download.hidden = true;
           exportSelection = undefined;
           if (!isHistory) commit.parentElement.hidden = true;
@@ -2204,7 +2579,8 @@
               return;
             }
             const result = await readReview(base ? { base } : null);
-            status.textContent = result ? (base ? 'Changes since the merge base with ' + baseLabel(base) : result.branch) : worktree ? 'Worktree unavailable' : 'Open a Git repository root to review its changes.';
+            status.textContent = result ? (base ? 'Changes since the merge base with ' + baseLabel(base) : result.branch) : worktree ? 'Worktree unavailable' : 'No Git repository at the project root.';
+            initialize.hidden = !!worktree || !!base || !!result;
             picker.hidden = !!worktree || !result;
             if (result) {
               if (!base) {
@@ -2219,8 +2595,10 @@
                 }
                 source.parentElement.hidden = false;
               }
+              publishRepository.hidden = !!worktree || !!base || result.canPublish !== true;
               const comparison = base ? { base, revision: result.revision } : null;
               showFiles(result.files, comparison, focusedPath);
+              if (!publishRepository.hidden) pushBranch.hidden = pullCreation.hidden = true;
             }
           } catch (error) { status.textContent = error.message; }
           finally {
@@ -2289,9 +2667,10 @@
   const versionField = '<label class="field" hidden><span>Model version</span><input class="input" name="model" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Use global model"></label><datalist></datalist>';
   const effortField = '<label class="field" hidden><span>Reasoning effort</span><select class="input" name="effort"></select></label>';
   let organization = [], organizationVersion = 0, organizationLoaded = false, organizationLoading = false;
-  function modelVersion(dialog, backend) {
-    const input = dialog.querySelector('[name="model"]'), options = input.parentElement.nextElementSibling;
-    options.id = dialog.getAttribute('aria-labelledby') + '-models';
+  let modelListId = 0;
+  function modelVersion(dialog, backend, input = dialog.querySelector('[name="model"]')) {
+    const options = input.parentElement.nextElementSibling;
+    options.id = 'ws-model-list-'+(++modelListId);
     input.setAttribute('list',options.id);
     let catalog;
     return (value = '') => {
@@ -2357,24 +2736,32 @@
   async function updateProjectOrganization(folder, patch) {
     organization = await H.call('POST', organizationUrl, { folder, ...patch });
     organizationVersion++;
+    H.emit('project-sessions');
     H.chatsTree();
   }
   async function loadOrganization() {
     const version = organizationVersion;
     const rows = await H.call('GET', organizationUrl);
-    if (version === organizationVersion) organization = rows;
+    if (version === organizationVersion) { organization = rows; H.emit('project-sessions'); }
     organizationLoaded = true;
+  }
+  function prefixedWorktreeBranch(prefix,name) {
+    const suffix = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+    return prefix && suffix ? prefix+suffix.slice(0,120-prefix.length).replace(/-$/,'') : '';
   }
   function bindWorktreeBranch(name,branch) {
     let prefix = '', manual = !!branch.value;
     function suggest() {
       if (manual) return;
-      const suffix = name.value.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
-      branch.value = prefix && suffix ? prefix+suffix.slice(0,120-prefix.length).replace(/-$/,'') : '';
+      branch.value = prefixedWorktreeBranch(prefix,name.value);
     }
     name.addEventListener('input',suggest);
     branch.addEventListener('input',() => { manual = true; });
-    return next => { prefix = next || ''; suggest(); };
+    return (next, reset = false) => {
+      prefix = next || '';
+      if (reset) manual = false;
+      suggest();
+    };
   }
   function suggestWorktreeBranch(dialog,id) {
     const {name,branch} = dialog.querySelector('form').elements;
@@ -2393,12 +2780,20 @@
     loadOrganization().then(() => H.chatsTree?.()).catch(() => {}).finally(() => { organizationLoading = false; });
   }
   async function refresh() {
-    try { list = await H.call('GET', BASE); } catch (e) { return; }
+    let next;
+    try { next = await H.call('GET', BASE); } catch (e) { return; }
+    const previous = new Map(list.map(session => [session.id,session]));
+    list = next;
+    for (const session of list) notifyTerminalSettlement(session, previous.get(session.id));
     H.addViews('chats', Object.fromEntries(list.map(s => [s.id, H.workspace.view])));
+    H.emit('project-sessions');
     if (H.chatsTree) H.chatsTree();
   }
-  H.workspace.projects = () => list.map(s => Object.assign({}, s, { title: displayTitle(s) }))
-    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  H.workspace.projects = () => {
+    const titles = new Map(H.data.list('chats').map(chat=>[chat.id,chat.title]));
+    return list.map(session=>({...session,title:titles.get(session.id) || session.title}))
+      .sort((a,b)=>String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  };
   H.workspace.projectOrganization = () => organization;
   H.workspace.chatFind = (node, log) => projectFind(node, log, ':scope > :is(.ws-rec,.cx-new) > .entry', 'Find in chat');
   H.workspace.reviewGithubPull = (id, link) => {
@@ -2411,9 +2806,15 @@
   };
   function cacheSession(summary) {
     const at = list.findIndex(item=>item.id===summary.id);
+    const previous = list[at];
     if (at >= 0) list[at] = summary;
     else list.push(summary);
+    notifyTerminalSettlement(summary, previous);
+    H.emit('project-sessions');
     H.chatsTree();
+  }
+  function notifyTerminalSettlement(session, previous) {
+    if (!previous || !!session.settled !== !!previous.settled) window.heliosDesktop?.terminalSessionChanged?.(session.id);
   }
   H.workspace.openGithubIssueDraft = (session,draft) => {
     cacheSession(session);
@@ -2519,37 +2920,276 @@
       onSubmit: () => true
     });
   }
-  H.workspace.newProject = function (cwd = '', projectRoot) {
-    let busy = false;
+  const firstMessageDrafts = new Map();
+  const firstMessageField = '<label class="field"><span>First message draft</span>' +
+    '<textarea class="input" name="firstMessage" rows="4" maxlength="200000" placeholder="What should Helios work on in this repository?"></textarea></label>';
+  let resumeClone;
+  H.workspace.cloneProject = function () {
+    if (resumeClone) { resumeClone(); return; }
+    const browse = window.heliosDesktop?.chooseProjectFolder;
+    let preview, pickedParent;
+    H.openDialog({
+      title: 'Clone GitHub repository', submit: 'Review clone',
+      text: 'Download a repository into an existing folder, then set up a project chat.',
+      fields: H.dialogField('Repository', 'repository', 'owner/repo or https://github.com/owner/repo') +
+        '<div class="ws-project-folder-field"><label class="field"><span>Parent folder</span><input class="input" name="parent" autocomplete="off" spellcheck="false" placeholder="An absolute path"></label>' +
+        (browse ? '<button type="button" class="btn" data-browse-clone-folder>Browse folder</button>' : '') +
+        '</div><div data-clone-review></div>' + firstMessageField,
+      init(dialog) {
+        const form = dialog.querySelector('form'), button = dialog.querySelector('[data-browse-clone-folder]');
+        if (button) button.onclick = async () => {
+          const submit = form.querySelector('[type=submit]'), error = dialog.querySelector('.dlg-error');
+          button.disabled = submit.disabled = true;
+          try {
+            const result = await browse();
+            if (!dialog.open || dialog.inert || !dialog.isConnected) return;
+            if (!result?.ok) throw new Error(result?.error || 'Could not choose a folder.');
+            if (result.path) { pickedParent = result.path; form.elements.parent.value = result.path; error.hidden = true; form.elements.parent.focus(); }
+          } catch (err) {
+            if (dialog.open && !dialog.inert && dialog.isConnected) { error.textContent = err.message; error.hidden = false; }
+          } finally { button.disabled = submit.disabled = false; }
+        };
+      },
+      onSubmit(form, dialog) {
+        const submit = form.querySelector('[type=submit]'), error = dialog.querySelector('.dlg-error');
+        const review = form.querySelector('[data-clone-review]');
+        const controls = [form.elements.repository, form.elements.parent, form.querySelector('[data-browse-clone-folder]')].filter(Boolean);
+        if (submit.disabled) return 'Waiting for confirmation…';
+        const entered = form.elements.parent.value;
+        const parent = entered===pickedParent ? entered : entered.trim();
+        if (!preview && (!form.elements.repository.value.trim() || !parent)) return 'Enter a repository and parent folder.';
+        submit.disabled = true;
+        controls.forEach(control => control.disabled = true);
+        void (async () => {
+          let reopen;
+          const cancel = form.querySelector('[data-cancel]');
+          try {
+            if (!preview) {
+              preview = await H.call('POST', '/api/harness/projects/preview-clone', {
+                repository: form.elements.repository.value.trim(), parent
+              });
+              if (!dialog.open || dialog.inert) return;
+              review.replaceChildren(el('p', null, 'Repository: ' + preview.repository), el('p', null, 'Destination: ' + preview.path));
+              const edit = el('button','btn sm','Edit clone details');
+              edit.type = 'button';
+              edit.onclick = () => {
+                if (submit.disabled) return;
+                preview = undefined;
+                review.replaceChildren();
+                controls.forEach(control=>{ control.disabled = false; });
+                submit.textContent = 'Review clone';
+                form.elements.repository.focus();
+              };
+              review.append(edit);
+              submit.textContent = 'Clone repository';
+              error.hidden = true;
+              return;
+            }
+            submit.textContent = 'Cloning…';
+            cancel.textContent = 'Hide';
+            const resumeAfterClose = () => resumeClone?.();
+            reopen = () => {
+              if (dialog.isConnected && (dialog.inert || !dialog.open)) {
+                dialog.addEventListener('close', resumeAfterClose, {once:true});
+                return;
+              }
+              if (!dialog.open) {
+                document.body.append(dialog);
+                dialog.showModal();
+              }
+              form.elements.firstMessage.focus();
+            };
+            resumeClone = reopen;
+            queueMicrotask(() => { if (dialog.open && !dialog.inert) form.elements.firstMessage.focus(); });
+            let result;
+            if (window.heliosDesktop?.cloneProject) result = await window.heliosDesktop.cloneProject({repository: preview.repository, parent: preview.parent});
+            else {
+              const step = await H.auth.stepUp();
+              if (!dialog.open || dialog.inert) return;
+              result = await H.call('POST', '/api/harness/projects/submit-clone', {
+                repository: preview.repository, parent: preview.parent, revision: preview.revision
+              }, {'X-Helios-StepUp': step});
+            }
+            if (result?.cancelled) { submit.textContent = 'Clone repository'; error.hidden = true; return; }
+            if (!result?.path) throw Error(result?.error || 'Could not clone the repository');
+            const setup = () => {
+              if (resumeClone !== setup) return;
+              resumeClone = undefined;
+              H.workspace.newProject(result.path, undefined, {firstMessage:form.elements.firstMessage.value});
+            };
+            resumeClone = setup;
+            if (!dialog.open || dialog.inert) {
+              H.toast('Repository cloned to ' + result.path, {action:{label:'Set up project',run:setup}});
+              return;
+            }
+            dialog.addEventListener('close', setup, {once: true});
+            dialog.close();
+          } catch (err) {
+            preview = undefined;
+            review.replaceChildren();
+            submit.textContent = 'Review clone';
+            error.textContent = err.name === 'NotAllowedError' ? 'Clone cancelled' : err.message;
+            error.hidden = false;
+            if (!dialog.open) H.toast(error.textContent);
+          } finally {
+            if (reopen && resumeClone === reopen) resumeClone = undefined;
+            cancel.textContent = 'Cancel';
+            submit.disabled = false;
+            if (!preview) controls.forEach(control => control.disabled = false);
+          }
+        })();
+        return preview ? 'Cloning repository…' : 'Checking repository…';
+      }
+    });
+  };
+  H.workspace.newProject = function (cwd = '', projectRoot, { browse: browseOnOpen = false, firstMessage } = {}) {
+    if (browseOnOpen) {
+      const button = document.querySelector('dialog[open]:not([inert]) [data-browse-folder]');
+      if (button) { button.click(); return; }
+    }
+    let busy = false, pickedFolder, comparing = false;
     const archived = new Set(organization.filter(p => p.archived).map(p => p.folder));
     const pinned = organization.filter(p => p.pinned && !p.archived).map(p => p.folder);
     const dirs = [...new Set([...pinned, ...list.filter(s => !archived.has(s.projectRoot || s.cwd)).flatMap(s => s.projectRoot ? [s.projectRoot, s.cwd] : [s.cwd])])];
+    const browse = window.heliosDesktop?.chooseProjectFolder;
+    const folderPath = value => value===cwd || value===pickedFolder ? value : value.trim();
+    const mac = /Mac|iP/.test(navigator.platform);
     H.openDialog({ title: cwd ? 'New session' : 'New project', text: 'Helios works in this folder and asks before it changes anything, unless you pick another mode.', submit: 'Create',
-      fields: `<label class="field"><span>Folder</span><input class="input" name="cwd" list="ws-dirs" autocomplete="off" spellcheck="false" placeholder="An absolute path" value="${esc(cwd)}">` +
+      fields: `<div class="ws-project-folder-field"><label class="field"><span>Folder</span><input class="input" name="cwd" list="ws-dirs" autocomplete="off" spellcheck="false" placeholder="An absolute path" value="${esc(cwd)}">` +
         `<datalist id="ws-dirs">${dirs.map(d => `<option value="${esc(d)}">`).join('')}</datalist></label>` +
+        (browse ? '<button type="button" class="btn" data-browse-folder>Browse folder</button>' : '') + '</div>' +
+        (!cwd ? '<div><button type="button" class="btn sm" data-open-clone>Clone from GitHub</button></div>' : '') +
         checkoutField('Checkout') +
-        '<label class="field" data-session-worktree hidden><span>Worktree folder name</span><input class="input" name="worktreeName" maxlength="100" autocomplete="off" spellcheck="false">' +
-        '<span class="hint">Creates a sibling folder at the project’s current commit.</span></label>' +
-        '<label class="field" data-session-worktree hidden><span>Worktree branch</span><input class="input" name="worktreeBranch" maxlength="120" placeholder="helios/my-change" autocomplete="off" spellcheck="false">' +
+        '<div data-session-worktree hidden><label class="field"><span>Starting branch</span>' +
+        '<select class="input" name="worktreeStart"><option value="HEAD">Current checkout</option></select></label>' +
+        '<p class="hint" data-worktree-base-status role="status" hidden></p></div>' +
+        '<label class="field" data-session-worktree data-single-worktree hidden><span>Worktree folder name</span><input class="input" name="worktreeName" maxlength="100" autocomplete="off" spellcheck="false">' +
+        '<span class="hint">Background starts can name the sibling worktree automatically.</span></label>' +
+        '<label class="field" data-session-worktree data-single-worktree hidden><span>Worktree branch</span><input class="input" name="worktreeBranch" maxlength="120" placeholder="helios/my-change" autocomplete="off" spellcheck="false">' +
         '<span class="hint">Leave blank for detached HEAD.</span></label>' +
         '<div data-session-worktree hidden>' + carryEditsField + '</div>' +
         `<label class="field"><span>Model</span><select class="input" name="backend">${modelOptions()}` +
         `<optgroup label="${OWN}">${TOOLS.map(t => `<option>${t}</option>`).join('')}</optgroup></select>` +
         `<span class="hint" data-own hidden>Edits and commands in this folder run without asking.</span></label>` +
         versionField + effortField +
-        `<label class="field" data-mode><span>Mode</span><select class="input" name="mode">${MODES.map(m => `<option value="${m[0]}">${m[1]}</option>`).join('')}</select></label>`,
+        '<div data-compare-control hidden><button class="btn sm" type="button" data-compare-toggle aria-expanded="false">Compare models</button>' +
+        '<div data-compare-panel hidden><p class="hint">Run the same prompt with up to eight models, each in its own worktree.</p>' +
+        '<div class="ws-stash-list" data-compare-rows></div><button class="btn sm" type="button" data-add-comparison>Add model</button></div></div>' +
+        `<label class="field" data-mode><span>Mode</span><select class="input" name="mode">${MODES.map(m => `<option value="${m[0]}">${m[1]}</option>`).join('')}</select></label>` +
+        firstMessageField + '<div data-started-project role="status" hidden></div><div class="ws-stash-list" data-comparison-results aria-live="polite" hidden></div>',
       init(d) {
-        const form = d.querySelector('form'), {cwd:input,backend,model,effort,checkout,worktreeName,worktreeBranch} = form.elements;
+        const form = d.querySelector('form'), {cwd:input,backend,model,effort,checkout,worktreeStart,worktreeName,worktreeBranch,carryEdits,firstMessage:message} = form.elements;
+        message.value = firstMessage ?? '';
         const setModelVersion = modelVersion(d,() => backend.value);
         const updateEffort = sessionEffort(form);
         const setBranchPrefix = bindWorktreeBranch(worktreeName,worktreeBranch);
+        const background = el('button','btn','Start in background');
+        background.type = 'button';
+        background.title = H.chatKeys.modifierLabel;
+        background.setAttribute('aria-keyshortcuts',mac?'Meta+Enter':'Control+Enter');
+        const submit = form.querySelector('[type=submit]');
+        submit.before(background);
+        const compareControl = d.querySelector('[data-compare-control]'), compareToggle = d.querySelector('[data-compare-toggle]');
+        const comparePanel = d.querySelector('[data-compare-panel]'), rows = d.querySelector('[data-compare-rows]'), addModel = d.querySelector('[data-add-comparison]');
+        function addComparisonModel() {
+          if (rows.childElementCount>=7) return;
+          const row = el('div','ws-stash-entry');
+          row.innerHTML = '<label class="field"><span>Additional model</span><select class="input" data-compare-backend>'+modelOptions()+'</select></label>' +
+            '<label class="field"><span>Model version</span><input class="input" data-compare-version maxlength="80" autocomplete="off" spellcheck="false" placeholder="Use global model"></label><datalist></datalist>';
+          const select = row.querySelector('select'), version = row.querySelector('input');
+          const used = new Set([backend.value,...[...rows.querySelectorAll('select')].map(other=>other.value)]);
+          select.value = [...select.options].find(option=>option.value!=='Auto'&&!used.has(option.value))?.value || backend.value;
+          const displayVersion = modelVersion(d,()=>select.value,version);
+          displayVersion();
+          select.onchange = () => displayVersion();
+          const remove = el('button','btn sm','Remove model');
+          remove.type = 'button';
+          remove.onclick = () => {
+            row.remove();
+            if (!rows.childElementCount) comparing = false;
+            updateComparison();
+          };
+          row.append(remove);
+          rows.append(row);
+          updateComparison();
+          select.focus();
+        }
+        addModel.onclick = addComparisonModel;
+        compareToggle.onclick = () => {
+          comparing = !comparing;
+          if (comparing && !rows.childElementCount) addComparisonModel();
+          updateComparison();
+        };
+        function updateComparison() {
+          const isolated = checkout.value==='worktree', active = comparing && isolated;
+          compareControl.hidden = !isolated;
+          comparePanel.hidden = !active;
+          compareToggle.textContent = active ? 'Use one model' : 'Compare models';
+          compareToggle.setAttribute('aria-expanded',String(active));
+          addModel.disabled = rows.childElementCount>=7;
+          for (const field of d.querySelectorAll('[data-single-worktree]')) field.hidden = !isolated || active;
+          background.hidden = active;
+          submit.textContent = active ? 'Start comparison' : 'Create';
+        }
+        const updateStart = () => { background.disabled = busy || !message.value.trim(); };
+        message.addEventListener('input',updateStart);
+        updateStart();
         let chosen = false, applied;
         let checkoutEdited = false;
         const worktreeOption = checkout.querySelector('[value="worktree"]');
+        const baseStatus = d.querySelector('[data-worktree-base-status]');
+        let baseFolder, baseRequested = false, baseVersion = 0, baseTimer;
+        const explainBase = text => { baseStatus.textContent = text; baseStatus.hidden = !text; };
+        function updateCarryEdits() {
+          carryEdits.disabled = worktreeStart.value!=='HEAD' || worktreeStart.options[0].disabled;
+          carryEdits.closest('[data-session-worktree]').hidden = checkout.value!=='worktree' || carryEdits.disabled;
+        }
+        worktreeStart.onchange = updateCarryEdits;
+        d.addEventListener('close',()=>clearTimeout(baseTimer));
+        function readWorktreeBases() {
+          const folder = folderPath(input.value);
+          if (folder!==baseFolder) {
+            baseFolder = folder;
+            ++baseVersion;
+            clearTimeout(baseTimer);
+            baseRequested = false;
+            worktreeStart.replaceChildren(new Option('Current checkout','HEAD'));
+            explainBase('');
+          }
+          if (checkout.value!=='worktree' || !folder.startsWith('/') || baseRequested) return;
+          baseRequested = true;
+          const version = baseVersion;
+          explainBase('Reading branches…');
+          baseTimer = setTimeout(async()=>{
+            try {
+              const result = await H.call('POST','/api/harness/projects/worktree-bases',{folder});
+              if (version!==baseVersion || !d.open || d.inert) return;
+              const current = worktreeStart.options[0];
+              if (result?.branch) current.textContent = 'Current checkout ('+result.branch+')';
+              current.disabled = !result?.hasHead;
+              for (const [prefix,label] of [['refs/heads/','Local branches'],['refs/remotes/','Remote-tracking branches']]) {
+                const options = (result?.bases || []).filter(ref=>ref.startsWith(prefix));
+                if (!options.length) continue;
+                const group = el('optgroup');
+                group.label = label;
+                group.append(...options.map(ref=>new Option(ref.slice(prefix.length),ref)));
+                worktreeStart.appendChild(group);
+              }
+              explainBase(!result ? 'Open a Git checkout to choose a starting branch.' : result.hasHead ? '' :
+                result.bases.length ? 'Choose a branch with a commit.' : 'Create a commit before opening a worktree.');
+              updateCarryEdits();
+            } catch (error) {
+              if (version===baseVersion && d.open && !d.inert) explainBase(error.message);
+            }
+          },150);
+        }
         function updateCheckout() {
           worktreeOption.disabled = own(backend.value);
           if (worktreeOption.disabled) checkout.value = 'folder';
           for (const field of d.querySelectorAll('[data-session-worktree]')) field.hidden = checkout.value !== 'worktree';
+          readWorktreeBases();
+          updateCarryEdits();
+          updateComparison();
         }
         function updateModel(wanted) {
           d.querySelector('[data-own]').hidden = !own(backend.value);
@@ -2558,9 +3198,8 @@
           updateCheckout();
         }
         function applyDefaults() {
-          const entered = input.value===cwd ? cwd : input.value.trim();
-          const project = (entered===cwd && projectRoot) || list.find(s => s.cwd===entered)?.projectRoot || entered;
-          const saved = organization.find(p => p.folder===project)?.defaults;
+          const entered = folderPath(input.value);
+          const saved = projectDefaults(entered);
           if (saved===applied) return;
           applied = saved;
           backend.value = saved?.backend || 'Auto';
@@ -2571,38 +3210,221 @@
         }
         setModelVersion(); updateModel();
         applyDefaults();
-        input.oninput = applyDefaults;
+        input.oninput = () => { applyDefaults(); updateCheckout(); };
+        const browseButton = d.querySelector('[data-browse-folder]');
+        const cloneButton = d.querySelector('[data-open-clone]');
+        if (cloneButton) cloneButton.onclick = () => {
+          d.addEventListener('close',H.workspace.cloneProject,{once:true});
+          d.close();
+        };
+        const error = d.querySelector('.dlg-error');
+        const start = () => {
+          const feedback = launch(form,d,true,() => {
+            worktreeName.value = worktreeBranch.value = '';
+            setBranchPrefix(applied?.branchPrefix,true);
+            updateStart();
+            message.focus();
+          });
+          error.textContent = feedback;
+          error.hidden = false;
+        };
+        background.onclick = start;
+        message.addEventListener('keydown',e => {
+          if (e.defaultPrevented || e.isComposing || e.key!=='Enter' || e.shiftKey || e.altKey ||
+              !(mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
+          e.preventDefault();
+          if (e.repeat || busy || !message.value.trim()) return;
+          if (comparing && checkout.value==='worktree') submit.click();
+          else start();
+        });
+        if (browseButton) browseButton.onclick = async () => {
+          if (browseButton.disabled || busy) return;
+          const submit = form.querySelector('[type="submit"]');
+          browseButton.disabled = submit.disabled = true;
+          try {
+            const result = await browse();
+            if (!d.open || d.inert || !d.isConnected) return;
+            if (!result?.ok) throw new Error(result?.error || 'Could not choose a folder.');
+            if (result.path) {
+              pickedFolder = result.path;
+              input.value = result.path;
+              applyDefaults();
+              updateCheckout();
+              error.hidden = true;
+              input.focus();
+            }
+          } catch (err) {
+            if (d.open && !d.inert && d.isConnected) {
+              error.textContent = err.message || 'Could not choose a folder.';
+              error.hidden = false;
+            }
+          } finally { browseButton.disabled = submit.disabled = false; }
+        };
         backend.onchange = () => { chosen = true; setModelVersion(); updateModel(effort.value); };
         model.oninput = () => { chosen = true; };
         effort.onchange = () => { chosen = true; };
-        loadOrganization().then(() => { if (d.open && !chosen) applyDefaults(); }).catch(() => {});
+        loadOrganization().then(() => { if (d.open && !busy && !chosen) applyDefaults(); }).catch(() => {});
         checkout.onchange = () => { checkoutEdited = true; updateCheckout(); };
+        if (browseOnOpen) browseButton?.click();
       },
-      onSubmit(form, d) {
-        const v = n => form.querySelector(`[name="${n}"]`).value, err = d.querySelector('.dlg-error');
-        const entered = v('cwd'), folder = entered === cwd ? cwd : entered.trim();
-        if (!folder) return 'Choose a folder.';
-        const isolated = v('checkout') === 'worktree', backend = v('backend');
-        const input = { cwd: folder, backend, mode: v('mode') };
-        const model = selectedModel(form);
-        if (model) input.model = model;
-        if (v('effort')) input.effort = v('effort');
-        if (isolated) {
-          if (own(backend)) return 'Choose an existing folder already granted to this model.';
-          const name = v('worktreeName').trim(), branch = v('worktreeBranch').trim();
-          if (!name) return 'Enter a worktree folder name.';
-          input.worktree = { name, ...(branch ? { branch } : {}), ...(form.elements.carryEdits.checked ? { carryEdits: true } : {}) };
+      onSubmit: (form,d) => comparing && form.elements.checkout.value==='worktree' ? launchComparison(form,d) : launch(form,d)
+    });
+    function lockLaunch(form) {
+      busy = true;
+      const controls = [...form.querySelectorAll('input, textarea, select, button:not([data-cancel])')].filter(control=>!control.disabled);
+      controls.forEach(control=>{control.disabled=true;});
+      return () => {
+        busy = false;
+        controls.forEach(control=>{control.disabled=false;});
+      };
+    }
+    function openProjectChat(id) {
+      H.addViews('chats', { [id]: H.workspace.view });
+      if (H.current.section==='chats') H.workspace.open({kind:'project',id},'tab');
+      else H.navigate('chats',id);
+    }
+    function baseFor(form) {
+      const {worktreeStart,carryEdits} = form.elements, start = worktreeStart.value;
+      if (!start || worktreeStart.selectedOptions[0]?.disabled) return null;
+      return start!=='HEAD' ? {start} : carryEdits.checked ? {carryEdits:true} : {};
+    }
+    function projectDefaults(folder) {
+      const project = (folder===cwd && projectRoot) || list.find(s=>s.cwd===folder)?.projectRoot || folder;
+      return organization.find(p=>p.folder===project)?.defaults;
+    }
+    function launchComparison(form,d) {
+      if (busy) return 'Starting comparison…';
+      const {cwd:folderInput,firstMessage,backend,effort,mode} = form.elements;
+      const folder = folderPath(folderInput.value), text = firstMessage.value.trim(), worktree = baseFor(form);
+      if (!folder) return 'Choose a folder.';
+      if (!text) return 'Enter a first message.';
+      if (!worktree) return 'Choose a starting branch with a commit.';
+      const branchPrefix = projectDefaults(folder)?.branchPrefix;
+      if (branchPrefix) worktree.branchPrefix = branchPrefix;
+      const model = selectedModel(form);
+      const choices = [{backend:backend.value,...(model ? {model} : {}),...(effort.value ? {effort:effort.value} : {})}];
+      for (const select of d.querySelectorAll('[data-compare-backend]')) {
+        const version = select.closest('.ws-stash-entry').querySelector('[data-compare-version]');
+        const model = version.disabled ? '' : version.value.trim();
+        choices.push({backend:select.value,...(model ? {model} : {})});
+      }
+      if (new Set(choices.map(({backend,model})=>JSON.stringify([backend,model||'']))).size!==choices.length) return 'Choose a different model or version for each chat.';
+      const input = {cwd:folder,mode:mode.value,firstMessage:text,worktree,models:choices};
+      submitComparison(form,d,input);
+      return 'Starting comparison…';
+    }
+    function submitComparison(form,d,input,previous) {
+      if (busy) return;
+      const release = lockLaunch(form), err = d.querySelector('.dlg-error');
+      const request = previous ? {...input, revision:previous.revision, models:input.models.filter((_,i)=>!previous.rows[i].id)} : input;
+      H.call('POST','/api/harness/projects/compare-models',request).then(({results,revision})=>{
+        if (!Array.isArray(results) || results.length!==request.models.length || typeof revision!=='string') {
+          throw Error('The comparison results are incomplete. Check Chats before retrying.');
         }
-        if (!busy) {
-          busy = true;
-          H.call('POST', BASE, input).then(async ({ id }) => {
-            d.close(); await refresh();
-            H.addViews('chats', { [id]: H.workspace.view });
-            H.workspace.open({ kind: 'project', id });
-          }, e => { err.textContent = e.message; err.hidden = false; }).finally(() => { busy = false; });
+        const refreshed = refresh();
+        const open = async id => { await refreshed; openProjectChat(id); };
+        const started = results.filter(row=>row.id);
+        if (!d.open || d.inert) {
+          H.toast('Started '+started.length+' of '+results.length+' project chats');
+          return;
         }
-        return isolated ? 'Creating worktree and session…' : 'Checking the folder…';
-      } });
+        if (!previous && started.length) {
+          form.elements.firstMessage.value = '';
+        }
+        err.hidden = true;
+        const target = d.querySelector('[data-comparison-results]');
+        let pos = 0;
+        const rows = previous ? previous.rows.map(row=>row.id ? row : results[pos++]) : results;
+        target.replaceChildren();
+        for (const row of rows) {
+          const label = row.model ? row.backend+' ('+row.model+')' : row.backend;
+          const item = el('div','ws-stash-entry');
+          if (row.id) {
+            const view = el('button','btn sm','Open '+label+' chat');
+            view.type = 'button';
+            view.onclick = () => { d.addEventListener('close',()=>open(row.id),{once:true}); d.close(); };
+            item.append(view);
+          } else item.append(el('p','field error',label+' could not start. '+row.error));
+          target.append(item);
+        }
+        if (rows.some(row=>!row.id)) {
+          const retry = el('button','btn sm','Retry failed starts');
+          retry.type = 'button';
+          retry.onclick = () => {
+            err.hidden = true;
+            submitComparison(form,d,input,{rows,revision});
+          };
+          target.append(retry);
+        }
+        target.hidden = false;
+      }).catch(error=>{
+        err.textContent = error.message;
+        err.hidden = false;
+        if (!d.open || d.inert) H.toast(error.message);
+      }).finally(()=>{
+        release();
+        if (d.open && !d.inert) form.elements.firstMessage.focus();
+      });
+    }
+    function launch(form,d,background=false,ready) {
+      const v = n => form.elements[n].value, err = d.querySelector('.dlg-error');
+      if (busy || form.querySelector('[type=submit]').disabled) return 'Starting session…';
+      const folder = folderPath(v('cwd'));
+      if (!folder) return 'Choose a folder.';
+      const draft = v('firstMessage'), first = draft.trim();
+      if (background && !first) return 'Enter a first message.';
+      const isolated = v('checkout') === 'worktree', backend = v('backend');
+      const input = { cwd: folder, backend, mode: v('mode'), ...(background ? {firstMessage:first} : {}) };
+      const model = selectedModel(form);
+      if (model) input.model = model;
+      if (v('effort')) input.effort = v('effort');
+      if (isolated) {
+        if (own(backend)) return 'Choose an existing folder already granted to this model.';
+        const base = baseFor(form);
+        if (!base) return 'Choose a starting branch with a commit.';
+        const entered = v('worktreeName').trim();
+        const name = entered || (background ? 'session-'+crypto.randomUUID().slice(0,8) : '');
+        if (!name) return 'Enter a worktree folder name.';
+        const prefix = projectDefaults(folder)?.branchPrefix;
+        const branch = v('worktreeBranch').trim() || (!entered && prefix ? prefixedWorktreeBranch(prefix,name) : '');
+        input.worktree = { name, ...(branch ? {branch} : {}), ...base };
+      }
+      const release = lockLaunch(form);
+      let started = false;
+      H.call('POST',BASE,input).then(({id}) => {
+        const refreshed = refresh();
+        const open = async () => {
+          await refreshed;
+          openProjectChat(id);
+        };
+        if (!background) {
+          if (draft) firstMessageDrafts.set(id,draft);
+          d.close();
+          void open();
+          return;
+        }
+        if (!d.open || d.inert) {
+          H.toast('Project chat started',{action:{label:'Open chat',run:open}});
+          return;
+        }
+        started = true;
+        form.elements.firstMessage.value = '';
+        err.hidden = true;
+        const status = d.querySelector('[data-started-project]'), show = el('button','btn sm','Open started chat');
+        show.type = 'button';
+        show.onclick = () => { d.addEventListener('close',open,{once:true}); d.close(); };
+        status.replaceChildren(el('span','faint','Project chat started. '),show);
+        status.hidden = false;
+      }, error => {
+        err.textContent = error.message;
+        err.hidden = false;
+        if (background && (!d.open || d.inert)) H.toast(error.message);
+      }).finally(() => {
+        release();
+        if (started) ready();
+      });
+      return isolated ? 'Creating worktree and session…' : 'Starting session…';
+    }
   };
 
   const findHighlights = window.Highlight && window.CSS?.highlights ? new Highlight() : null;
@@ -2994,8 +3816,61 @@
     };
     const dock = node.querySelector('.ws-dock');
     const takesLocal = () => String(s?.backend || '').startsWith('Local');
-    const draft = composer(dock, 'Tell Helios what to do in this folder…', (text,image) => H.call('POST', `${BASE}/${id}/messages`, { text, ...(image ? {image} : {}) }),
+    const canStartSideChat = () => s && !s.archived && !s.sideOf && !s.openedBy && !own(s.backend);
+    async function startSideChat(text,image,dialog) {
+      if (!text) throw Error('Enter a question for the side chat.');
+      if (image) throw Error('Send the image from the side chat after it opens.');
+      const {id:sideId} = await H.call('POST',`${BASE}/${id}/side-chat`,{text});
+      H.addViews('chats',{[sideId]:H.workspace.view});
+      const refreshed = refresh();
+      const open = async () => {
+        await refreshed;
+        if (H.current.section==='chats') openBesideProject(sideId);
+        else H.navigate('chats',sideId);
+      };
+      const notify = () => H.toast('Side chat started',{action:{label:'Open side chat',run:open}});
+      const show = () => {
+        if (node.isConnected && node.closest('.ws-win.focus')) openBesideProject(sideId);
+        else notify();
+      };
+      if (!dialog) show();
+      else if (dialog.open && !dialog.inert) {
+        dialog.addEventListener('close',show,{once:true});
+        dialog.close();
+      } else notify();
+    }
+    function showStartSideChat() {
+      H.openDialog({
+        title:'Start a side chat',submit:'Ask in side chat',
+        text:'Start with the completed turns from this project chat.',
+        fields:'<label class="field"><span>Question</span><textarea class="input" name="question" rows="4" maxlength="200000"></textarea></label>',
+        init(dialog) { dialog.querySelector('textarea').focus(); },
+        onSubmit(form,dialog) {
+          const text = form.elements.question.value.trim(), submit = form.querySelector('[type=submit]');
+          if (!text) return 'Enter a question for the side chat.';
+          if (submit.disabled) return 'Starting side chat…';
+          submit.disabled = true;
+          const error = form.querySelector('.dlg-error');
+          startSideChat(text,undefined,dialog).catch(err=>{
+            error.textContent = err.message;
+            error.hidden = false;
+          }).finally(()=>{ submit.disabled = false; });
+          return 'Starting side chat…';
+        }
+      });
+    }
+    function postProjectPrompt(text,image) {
+      const side = /^\/(?:side|btw)(?=\s|$)/i.exec(text);
+      if (side) return startSideChat(text.slice(side[0].length).trim(),image);
+      return H.call('POST', `${BASE}/${id}/messages`, {text,...(image ? {image} : {})});
+    }
+    const draft = composer(dock, 'Tell Helios what to do in this folder…', postProjectPrompt,
       () => [...sent.values()].map(turn => turn.promptText), {images:true,files:`${BASE}/${id}/files`,save:win.save,takesLocal});
+    const firstMessage = firstMessageDrafts.get(id);
+    if (firstMessage !== undefined) {
+      firstMessageDrafts.delete(id);
+      draft(firstMessage,false);
+    }
     const showProjectFiles = () => openProjectFiles(id,excerpt=>node.isConnected && draft.attachFile(excerpt),()=>dock.querySelector('textarea').focus());
     function addReviewDraft(text) {
       if (!node.isConnected) { H.toast('Reopen this project session to add the change to its draft'); return; }
@@ -3020,13 +3895,22 @@
     let lineageKey;
     function showHandoffNotice() {
       const source = s?.forkedFrom;
-      const title = source && (record(source.id)?.title || list.find(item=>item.id===source.id)?.title);
-      const key = source && JSON.stringify([source.id,source.turnId,source.omitted,title]);
+      const parentId = s?.sideOf || source?.id;
+      const title = parentId && (record(parentId)?.title || list.find(item=>item.id===parentId)?.title);
+      const key = parentId && JSON.stringify([parentId,s.sideOf,source?.turnId,source?.omitted,title]);
       if (key===lineageKey) return;
       lineageKey=key;
-      handoffNotice.hidden = !source;
+      handoffNotice.hidden = !parentId;
       handoffNotice.replaceChildren();
-      if (!source) return;
+      if (!parentId) return;
+      if (s.sideOf) {
+        node.querySelectorAll('[data-side-reply]').forEach(button=>{button.hidden=false;});
+        const link = el('button','btn sm','Open parent chat');
+        link.type = 'button';
+        link.onclick = () => openRelatedSession(parentId);
+        handoffNotice.append(el('span',null,title ? 'Side chat from '+title : 'Side chat'),link);
+        return;
+      }
       const link = el('button', 'btn sm', 'Open source turn');
       link.type = 'button';
       link.onclick = () => openRelatedSession(source.id,source.turnId);
@@ -3044,7 +3928,9 @@
             if (!dialog.open || dialog.inert) return;
             const source = s?.forkedFrom;
             const parent = source && sessions.find(session=>session.id===source.id);
-            const children = sessions.filter(session=>session.forkedFrom?.id===id)
+            const children = sessions.filter(session=>!session.sideOf && session.forkedFrom?.id===id)
+              .sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
+            const sides = sessions.filter(session=>session.sideOf===id && !session.archived)
               .sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
             function add(session,turnId) {
               const button = el('button','btn sm',session.title);
@@ -3064,7 +3950,11 @@
               rows.append(el('h3',null,'Continued from this session'));
               children.forEach(child=>add(child));
             }
-            status.hidden=!!source || children.length>0;
+            if (sides.length) {
+              rows.append(el('h3',null,'Side chats'));
+              sides.forEach(side=>add(side));
+            }
+            status.hidden=!!source || children.length>0 || sides.length>0;
             status.textContent=status.hidden?'':'No related sessions yet';
           },()=>{ if (dialog.open) status.textContent='Could not load related sessions'; });
         },
@@ -3081,7 +3971,17 @@
       }
       win.refresh();
     }
-    const load = () => H.call('GET', `${BASE}/${id}`).then(v => { s = v; showHandoffNotice(); refreshModelHead(); }, e => { if (/not found/i.test(e.message)) win.close(); });
+    let loadSequence = 0;
+    const load = () => {
+      const sequence = ++loadSequence;
+      return H.call('GET', `${BASE}/${id}`).then(v => {
+        if (sequence !== loadSequence) return;
+        const changed = organizationChanged(s, v);
+        s = v;
+        if (changed) cacheSession(v);
+        showHandoffNotice(); refreshModelHead();
+      }, e => { if (sequence === loadSequence && /not found/i.test(e.message)) win.close(); });
+    };
     const config = (patch, onError = e => H.toast(e.message)) => H.call('POST', `${BASE}/${id}/config`, patch).then(v => { s = v; refreshModelHead(); return true; }, onError);
     function openModelMenu(button) {
       const {backend,model} = s;
@@ -3204,6 +4104,55 @@
     function showCheckpoints() {
       const url = `${BASE}/${id}/checkpoints`;
       let saving = false;
+      async function restoreCheckpoint(parent, entry, button) {
+        button.disabled = true;
+        try {
+          const git = `${BASE}/${id}/git`;
+          const preview = await H.call('POST', git + '/preview-restore', { checkpoint: entry.id });
+          if (!parent.open) return;
+          const staged = new Set(preview.stagedPaths);
+          const currentCommit = preview.currentCommit ?? preview.commit;
+          H.openDialog({
+            title: 'Restore checkpoint here', submit: preview.paths.length ? 'Restore here' : 'Close',
+            text: 'Restore “' + esc(preview.label) + '” in ' + esc(preview.path) + '. Your branch and conversation are preserved. Helios saves the current edits in a recovery checkpoint before restoring.',
+            fields: (currentCommit!==preview.commit
+              ? '<p class="faint">Restoring snapshot '+esc(preview.commit.slice(0,12))+
+                ' onto current commit '+esc(currentCommit.slice(0,12))+'.</p>' : '') + (preview.paths.length
+              ? '<ul>' + preview.paths.map(path => '<li>' + esc(path) +
+                (staged.has(path) ? ' <small class="faint">· Staged after restore</small>' : '') + '</li>').join('') + '</ul>'
+              : '<p class="faint">No files will change.</p>'),
+            onSubmit(form, dialog) {
+              if (!preview.paths.length) return true;
+              const submit = form.querySelector('[type=submit]'), error = dialog.querySelector('.dlg-error');
+              if (submit.disabled) return 'Waiting for confirmation…';
+              submit.disabled = true;
+              void (async () => {
+                try {
+                  const input = { checkpoint: entry.id, revision: preview.revision };
+                  let result;
+                  if (window.heliosDesktop?.restoreCheckpoint) {
+                    result = await window.heliosDesktop.restoreCheckpoint(id, input);
+                    if (result.cancelled) { error.hidden = true; return; }
+                    if (!result.ok) throw Error(result.error);
+                  } else {
+                    const step = await H.auth.stepUp();
+                    if (!dialog.open) return;
+                    result = await H.call('POST', git + '/submit-restore', input, { 'X-Helios-StepUp': step });
+                  }
+                  dialog.close();
+                  if (parent.open) refreshCheckpoints(parent);
+                  H.toast('Checkpoint restored. Recovery checkpoint “' + result.recovery.label + '” saved.');
+                } catch (e) {
+                  error.textContent = e.name === 'NotAllowedError' ? 'Restore cancelled' : e.message;
+                  error.hidden = false;
+                } finally { submit.disabled = false; }
+              })();
+              return 'Waiting for confirmation…';
+            }
+          });
+        } catch (error) { H.toast(error.message); }
+        finally { button.disabled = false; }
+      }
       function deleteCheckpoint(parent, entry) {
         let deleting = false;
         H.openDialog({
@@ -3235,13 +4184,15 @@
           if (!entries.length) target.append(el('p', 'faint', 'No saved checkpoints'));
           for (const entry of entries) {
             const row = el('div', 'ws-checkpoint-row');
-            const view = el('button', 'btn sm', 'Continue from checkpoint'), remove = el('button', 'btn sm', 'Delete');
-            view.type = remove.type = 'button';
+            const view = el('button', 'btn sm', 'Continue from checkpoint'), restore = el('button', 'btn sm', 'Restore here'), remove = el('button', 'btn sm', 'Delete');
+            view.type = restore.type = remove.type = 'button';
             remove.setAttribute('aria-label', 'Delete ' + entry.label);
+            restore.setAttribute('aria-label', 'Restore ' + entry.label + ' here');
             view.onclick = () => { dialog.close(); continueInWorktree(entry.turnId, entry.id); };
+            restore.onclick = () => restoreCheckpoint(dialog, entry, restore);
             remove.onclick = () => deleteCheckpoint(dialog, entry);
             const meta = (entry.automatic ? 'Automatic · ' : '') + entry.commit.slice(0, 12) + ' · ' + new Date(entry.createdAt).toLocaleString();
-            row.append(el('strong', null, entry.label), el('small', 'faint', meta), view, remove);
+            row.append(el('strong', null, entry.label), el('small', 'faint', meta), view, restore, remove);
             target.append(row);
           }
         } catch (error) { target.textContent = error.message; }
@@ -3297,6 +4248,32 @@
       }
       add('Fork here', 'Continue this conversation in a new project window', false);
       add('Edit in new session', 'Edit this prompt with the conversation before it', true);
+      if (turn.outcome==='success' && turn.group.querySelector('[data-ws-reply]')) {
+        const handoff = el('button','btn sm','Add reply to parent draft');
+        handoff.type = 'button';
+        handoff.dataset.sideReply = '';
+        handoff.hidden = !s?.sideOf;
+        handoff.onclick = async () => {
+          handoff.disabled = true;
+          try {
+            const {parentId,text,localOnly} = await H.call('GET',`${BASE}/${id}/side-chat/${turnId}`);
+            if (!node.isConnected || !node.closest('.ws-win.focus')) {
+              H.toast('Reopen the side chat to add its reply');
+              return;
+            }
+            H.addViews('chats',{[parentId]:H.workspace.view});
+            const parent = openBesideProject(parentId);
+            if (!parent?.appendDraft) throw Error('The parent draft is unavailable');
+            const existing = parent.appendDraft.text();
+            const excerpt = (existing ? '\n\n' : '')+'Side chat reply\n\n'+text;
+            if (existing.length+excerpt.length>200_000) throw Error('Shorten the parent draft before adding this reply');
+            if (localOnly) parent.markDraftLocal();
+            parent.appendDraft(excerpt);
+          } catch(error) { H.toast(error.message); }
+          finally { handoff.disabled = false; }
+        };
+        actions.appendChild(handoff);
+      }
       turn.out.add(actions);
     }
     function previousQueued(group) {
@@ -3404,11 +4381,19 @@
         }
         switch (e.t) {
           case 'user':
+            if (s?.settled || s?.snoozedUntil) void load();
             turn.prompt = out.entry('me', e.v, e.from ? `From ${e.from.title}` : '');
             if (e.screenshot) turn.prompt.append(el('p','faint','Image attached'));
             turn.ownPrompt = !e.from;
             turn.promptText = e.v;
             turn.prompt.tabIndex = -1;
+            const copyLink = el('button', 'btn btn-icon ws-turn-link');
+            copyLink.type = 'button';
+            copyLink.innerHTML = H.icon('link');
+            copyLink.setAttribute('aria-label','Copy turn link');
+            copyLink.dataset.tip = 'Copy turn link';
+            copyLink.onclick = () => H.workspace.copyConversationLink(id, e.turnId);
+            turn.prompt.append(copyLink);
             if (pending.size > 1) showQueued(turn, e);
             break;
           case 'queue_cancelled':
@@ -3482,6 +4467,7 @@
             break;
           case 'done':
             hideQueued(turn);
+            turn.outcome = e.outcome ?? 'success';
             if (turn.ownPrompt && e.outcome !== 'error' && e.outcome !== 'interrupted') sent.set(e.turnId, turn);
             if (turn.reply) { turn.reply._thought?.settle(); H.markdown(turn.reply, turn.reply._md, true); }
             turn.reply = null;
@@ -3492,12 +4478,18 @@
       scheduleJump();
       win.refresh();
     }
-    const off = H.on('data', ({ type }) => { if (type === 'chats') { showHandoffNotice(); win.refresh(); } });
+    const off = H.on('data', ({ type }) => {
+      if (type !== 'chats') return;
+      const chat = H.data.list('chats').find(row => row.id === id);
+      if (s && chat && organizationChanged(s, chat)) void load();
+      showHandoffNotice(); win.refresh();
+    });
     const offRender = H.on('render',scheduleJump);
     const stream = follow(id, apply, () => win.close());
     load();
     const running = () => pending.size > 0;
     function applySession(summary) {
+      ++loadSequence;
       s = summary;
       cacheSession(summary);
       refreshModelHead();
@@ -3529,11 +4521,52 @@
         }
       });
     }
-    async function organizeSession(key, value, message) {
+    async function organizeSession(key, value, message, onError = error => H.toast(error.message)) {
+      const previous = key === 'snoozedUntil' ? s.snoozedUntil ?? null : !value;
       try {
         applySession(await H.call('POST', `${BASE}/${id}/organization`, { [key]: value }));
-        if (message) H.toast(message, { action: { label: 'Undo', run: () => organizeSession(key, !value) } });
-      } catch (error) { H.toast(error.message); }
+        if (message) H.toast(message, { action: { label: 'Undo', run: () => organizeSession(key, previous) } });
+        return true;
+      } catch (error) { onError(error); return false; }
+    }
+    function showSnoozeSession() {
+      let saving = false;
+      H.openDialog({
+        title: 'Snooze session', submit: 'Snooze',
+        fields: '<label class="field"><span>Wake session</span><select class="input" name="duration">' +
+          '<option value="1h">In one hour</option><option value="tomorrow">Tomorrow morning</option>' +
+          '<option value="1w">In one week</option><option value="indefinite">Until I wake it</option>' +
+          '<option value="custom">Choose date and time</option></select></label>' +
+          '<label class="field" hidden><span>Wake date and time</span><input class="input" type="datetime-local" name="wakeAt"></label>',
+        init(dialog) {
+          const duration = dialog.querySelector('[name="duration"]'), wakeAt = dialog.querySelector('[name="wakeAt"]');
+          duration.focus();
+          duration.addEventListener('change', () => { wakeAt.parentElement.hidden = duration.value !== 'custom'; });
+        },
+        onSubmit(form, dialog) {
+          const duration = form.elements.duration.value;
+          let value;
+          if (duration === 'indefinite') value = 'indefinite';
+          else {
+            const date = new Date();
+            if (duration === '1h') date.setTime(date.getTime() + 60 * 60 * 1000);
+            else if (duration === '1w') date.setTime(date.getTime() + 7 * 24 * 60 * 60 * 1000);
+            else if (duration === 'tomorrow') { date.setDate(date.getDate() + 1); date.setHours(9, 0, 0, 0); }
+            else date.setTime(new Date(form.elements.wakeAt.value).getTime());
+            if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) return 'Choose a future date and time.';
+            value = date.toISOString();
+          }
+          if (!saving) {
+            saving = true;
+            organizeSession('snoozedUntil', value, 'Session snoozed', error => {
+              const status = dialog.querySelector('.dlg-error');
+              status.textContent = error.message;
+              status.hidden = false;
+            }).then(ok => { if (ok) dialog.close(); else saving = false; });
+          }
+          return 'Saving…';
+        }
+      });
     }
     async function openProjectTool(target) {
       try {
@@ -4106,6 +5139,7 @@
       state: () => asks.size ? 'you' : running() ? 'run' : '',
       menu: () => !s ? [{ label: 'Loading session…', disabled: true }] : [
         { label: 'Rename session', run: renameSession },
+        { label: 'Copy link', run: () => H.workspace.copyConversationLink(id) },
         ...(window.heliosDesktop?.openProject ? [
           { label: 'Open in Terminal', icon: 'terminal', run: () => openProjectTool('terminal') },
           { label: 'Open in Finder', icon: 'folder', run: () => openProjectTool('finder') },
@@ -4115,6 +5149,7 @@
           ] : [])
         ] : []),
         ...(window.heliosDesktop?.projectTerminal ? [{label:'Project terminal',icon:'terminal',run:openProjectTerminal}] : []),
+        ...(canStartSideChat() ? [{label:'Start a side chat',run:showStartSideChat}] : []),
         { label: 'Continue in new session', disabled: !latestHandoff || forking, run: () => forkSession(latestHandoff) },
         { label: 'Continue in new worktree', disabled: !latestHandoff || forking, run: () => continueInWorktree(latestHandoff) },
         { label: 'Related sessions', run: showRelatedSessions },
@@ -4127,6 +5162,22 @@
         ...(!s.archived ? [{
           label: s.pinned ? 'Unpin session' : 'Pin session', icon: 'pin',
           run: () => organizeSession('pinned', !s.pinned, s.pinned ? 'Session unpinned' : 'Session pinned')
+        }] : []),
+        ...(!s.archived && !s.settled && !s.sideOf ? [{
+          label: s.snoozedUntil ? 'Wake session' : 'Snooze session',
+          sub: !s.snoozedUntil ? undefined : s.snoozedUntil === 'indefinite' ? 'Snoozed indefinitely' :
+            `Wakes ${new Date(s.snoozedUntil).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`,
+          run: () => s.snoozedUntil ? organizeSession('snoozedUntil', null, 'Session awake') : showSnoozeSession()
+        }] : []),
+        ...(!s.archived && !s.sideOf ? [{
+          label: s.settled ? 'Return to active' : 'Settle session',
+          disabled: !s.settled && running(),
+          run: () => organizeSession('settled', !s.settled, s.settled ? 'Session active' : 'Session settled')
+        }] : []),
+        ...(!s.archived && !s.sideOf ? [{
+          label: s.autoSettle === false ? 'Turn on auto-settle' : 'Turn off auto-settle',
+          sub: s.autoSettle === false ? 'Auto-settle is off' : 'After 7 idle days or when watched pull requests close',
+          run: () => organizeSession('autoSettle', s.autoSettle === false, s.autoSettle === false ? 'Auto-settle on' : 'Auto-settle off')
         }] : []),
         { label: s.archived ? 'Restore session' : 'Archive session', icon: 'archive',
           run: () => organizeSession('archived', !s.archived, s.archived ? 'Session restored' : 'Session archived') }
@@ -4155,6 +5206,14 @@
       openGitChanges: () => git.click(),
       openFiles: showProjectFiles,
       showRelatedSessions,
+      get startSideChat() { return canStartSideChat() ? showStartSideChat : null; },
+      get copyConversationLink() { return s ? () => H.workspace.copyConversationLink(id) : null; },
+      get showCheckpoints() { return s ? showCheckpoints : null; },
+      get reviewPullRequest() { return s ? reviewPullRequest : null; },
+      get openIssueLink() { return s ? openIssueLink : null; },
+      get newSession() { return s ? () => H.workspace.newProject(s.cwd, s.projectRoot || s.cwd) : null; },
+      get chooseModel() { return s ? () => node.closest('.ws-win')?.querySelector('[data-wp="model"]')?.click() : null; },
+      get chooseMode() { return s && !own(s.backend) ? () => node.closest('.ws-win')?.querySelector('[data-wp="mode"]')?.click() : null; },
       jumpToTurn,
       applySession,
       openPullReview: openPR,
@@ -4247,9 +5306,11 @@
   /* the list follows the chats store: a session note appearing (or leaving) means the session list changed */
   H.on('data', ({ type }) => {
     if (type !== 'chats') return;
-    const ids = H.data.list('chats').filter(c => c.type === 'harness').map(c => c.id).sort().join(), have = list.map(s => s.id).sort().join();
+    const rows = H.data.list('chats').filter(c => c.type === 'harness');
+    const ids = rows.map(c => c.id).sort().join(), have = list.map(s => s.id).sort().join();
+    const byId = new Map(rows.map(row=>[row.id,row]));
     loadInitialOrganization();
-    if (ids !== have) refresh();
+    if (ids !== have || list.some(session => organizationChanged(session, byId.get(session.id)))) refresh();
   });
   H.on('start', () => {
     document.querySelector('#tree').addEventListener('click', e => {

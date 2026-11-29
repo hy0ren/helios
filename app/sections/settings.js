@@ -5,9 +5,9 @@
   const VOICES = [['af_heart', 'Heart'], ['af_bella', 'Bella'], ['af_nicole', 'Nicole'], ['am_adam', 'Adam'], ['am_michael', 'Michael'], ['bf_emma', 'Emma (British)'], ['bm_george', 'George (British)']];
   const LEVEL = { local: 'Stays on this Mac', summary: 'Cloud sees a local summary only', cloud: 'Cloud models can read it' };
   const THEMES = [['helios', 'Dark, the flight deck'], ['luna', 'Darker, for night'], ['apollo', 'Light, for day'], ['auto', 'Follows the clock']];
-  const S = { models: null, agentModels: null, voice: null, privacy: null, health: null, instructions: null, keys: null, remote: null, tokens: null, devices: null };
+  const S = { models: null, agentModels: null, voice: null, privacy: null, health: null, instructions: null, keys: null, remote: null, tokens: null, devices: null, passkeys: null };
   const SOURCES = { models: '/api/model-choices', agentModels: '/api/agent-models', voice: '/api/voice/settings', privacy: '/api/settings/privacy', health: '/api/health',
-    instructions: '/api/settings/instructions', keys: '/api/settings/keys', remote: '/api/settings/remote', tokens: '/api/ingest-tokens', devices: '/api/devices' };
+    instructions: '/api/settings/instructions', keys: '/api/settings/keys', remote: '/api/settings/remote', tokens: '/api/ingest-tokens', devices: '/api/devices', passkeys: '/api/passkeys' };
   const INSTRUCTIONS_MAX = 8000;
   let draft = null;   // unsaved instructions survive re-renders
   let minted = null;  // a new token, shown once until Done
@@ -94,6 +94,19 @@
       d.current ? `<span class="set-state on">This device</span>${h.button('Sign out', { size: 'sm', attrs: 'data-set-act="signout"' })}`
         : h.button('Sign out', { variant: 'ghost', size: 'sm', attrs: `data-device-out="${esc(d.id)}" data-device-label="${esc(d.label)}"` }))).join('')
       : (app ? '' : '<p class="set-empty">No browsers or phones are signed in.</p>'));
+  }
+  /* Passkeys by name. The last one for this Mac can't be removed: Helios would reopen first-time setup. */
+  function passkeyRows() {
+    if (!S.passkeys) return offline();
+    const onMac = S.passkeys.filter(k => !k.phone).length;
+    return S.passkeys.length ? S.passkeys.map(k => {
+      const last = !k.phone && onMac === 1;
+      const desc = [k.phone ? 'For your phone over Tailscale' : 'For this Mac', k.created ? 'added ' + shortDate(k.created) : 'added before Nov 29, 2026', k.used ? 'last used ' + shortDate(k.used) : ''].filter(Boolean).join(', ') +
+        (last ? '. Your only passkey for this Mac, so it can’t be removed.' : '');
+      return h.lrow(esc(k.name), desc, (k.current ? '<span class="set-state on">Signed in with this</span>' : '') +
+        h.button('Rename', { variant: 'ghost', size: 'sm', attrs: `data-passkey-rename="${esc(k.id)}"` }) +
+        (last ? '' : h.button('Remove', { variant: 'danger', size: 'sm', attrs: `data-passkey-remove="${esc(k.id)}"` })));
+    }).join('') : '<p class="set-empty">No passkeys yet.</p>';
   }
   /* Custom instructions: one text, saved to System/Instructions.md, added to every chat reply. */
   function instructionsBlock() {
@@ -192,6 +205,48 @@
         H.call('POST', '/api/devices/others', {}).then(r => { S.devices = S.devices.filter(d => d.current); H.toast(`Signed out ${r.signedOut} device${r.signedOut === 1 ? '' : 's'}`); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); });
         return true;
       } });
+  }
+  const passkey = (id) => (S.passkeys || []).find(k => k.id === id);
+  const refreshPasskeys = async () => { S.passkeys = await H.call('GET', SOURCES.passkeys); S.devices = await H.call('GET', SOURCES.devices).catch(() => S.devices); };
+  function renamePasskey(id) {
+    const k = passkey(id); if (!k) return;
+    H.openDialog({ title: 'Rename passkey', fields: H.dialogField('Name', 'name', 'Work Mac', 'Shown only here, to tell your passkeys apart.', k.name), submit: 'Rename',
+      onSubmit(form) {
+        const name = form.querySelector('[name="name"]').value.trim();
+        if (!name || name.length > 60) return 'Use 1 to 60 characters.';
+        H.call('PATCH', `/api/passkeys/${id}`, { name }).then(() => { k.name = name; H.toast('Renamed passkey'); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); });
+        return true;
+      } });
+  }
+  /* Desktop: Electron's main process asks in a native dialog. Browser: confirm here, then a fresh passkey check. */
+  async function removePasskey(id) {
+    const k = passkey(id); if (!k) return;
+    const done = (r) => { H.toast(`Removed ${k.name}` + (r.signedOut ? `, signed out ${r.signedOut} device${r.signedOut === 1 ? '' : 's'}` : '')); return refreshPasskeys(); };
+    const fail = (err) => H.toast(err && err.name === 'NotAllowedError' ? 'The passkey check was cancelled. Nothing was removed.' : (err && err.message) || 'Couldn’t remove the passkey');
+    if (window.heliosDesktop && window.heliosDesktop.removePasskey) {
+      try { const r = await window.heliosDesktop.removePasskey(id); if (r.ok) await done(r); else if (!r.cancelled) throw new Error(r.error); }
+      catch (err) { fail(err); } finally { if (onSettings()) H.rerender(); }
+      return;
+    }
+    H.openDialog({ title: `Remove ${k.name}?`, text: `It can no longer sign in to Helios, and anything signed in with it is signed out${k.current ? ', including this browser' : ''}. You’ll confirm with a passkey first. Delete it from your password manager too.`, fields: '', submit: 'Remove passkey',
+      onSubmit() {
+        H.auth.stepUp().then(t => H.call('DELETE', `/api/passkeys/${id}`, undefined, { 'X-Helios-StepUp': t })).then(done).catch(fail).finally(() => { if (onSettings()) H.rerender(); });
+        return true;
+      } });
+  }
+  /* Browser only (the desktop app can't hold passkeys): a passkey check, then the new passkey on this device or a security key. */
+  async function addPasskey(b) {
+    b.disabled = true;
+    try {
+      const t = await H.auth.stepUp();
+      const o = await H.call('POST', '/api/auth/register/options', {});
+      await H.call('POST', '/api/auth/register/verify', await window.SimpleWebAuthnBrowser.startRegistration({ optionsJSON: o }), { 'X-Helios-StepUp': t });
+      await refreshPasskeys();
+      H.toast('Added a passkey');
+    } catch (err) {
+      H.toast(err && err.name === 'NotAllowedError' ? 'The passkey check was cancelled. Nothing was added.'
+        : err && err.code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED' ? 'This device already has a Helios passkey. Use another device or a security key.' : (err && err.message) || 'Couldn’t add a passkey');
+    } finally { if (onSettings()) H.rerender(); }
   }
   function confirmRevoke(id) {
     H.openDialog({ title: 'Revoke this token?', text: 'Anything using it stops sending health data right away. This can’t be undone; you can make a new token later.', fields: '', submit: 'Revoke token',
@@ -324,6 +379,10 @@
       if (pick) { pick.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === pick))); apply(pick, pick.dataset.value); return; }
       const out = e.target.closest('[data-device-out]');
       if (out) { out.disabled = true; H.call('DELETE', `/api/devices/${out.dataset.deviceOut}`).then(() => { S.devices = S.devices.filter(d => d.id !== out.dataset.deviceOut); H.toast('Signed out ' + out.dataset.deviceLabel); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); }); return; }
+      const pkRename = e.target.closest('[data-passkey-rename]');
+      if (pkRename) { renamePasskey(pkRename.dataset.passkeyRename); return; }
+      const pkRemove = e.target.closest('[data-passkey-remove]');
+      if (pkRemove) { removePasskey(pkRemove.dataset.passkeyRemove); return; }
       const revoke = e.target.closest('[data-token-revoke]');
       if (revoke) { confirmRevoke(revoke.dataset.tokenRevoke); return; }
       const sync = e.target.closest('[data-sync]');
@@ -336,9 +395,10 @@
       else if (b.dataset.setAct === 'connectors') H.navigate('connectors', 'linked');
       else if (b.dataset.setAct === 'devices-out') confirmSignOutAll();
       else if (b.dataset.setAct === 'token-new') newToken(b);
+      else if (b.dataset.setAct === 'passkey-add') addPasskey(b);
       else if (b.dataset.setAct === 'token-copy') navigator.clipboard.writeText(minted.token).then(() => H.toast('Copied token'), () => H.toast('Couldn’t copy. Select the token and copy it.'));
       else if (b.dataset.setAct === 'token-done') { minted = null; H.rerender(); }
-      else if (b.dataset.setAct === 'keys-reset') { H.commands.reset(); body.innerHTML = content(key); H.toast('Shortcuts reset'); }
+      else if (b.dataset.setAct === 'keys-reset') { H.commands.reset(); H.prefs.set('sendShortcut','enter'); body.innerHTML = content(key); H.toast('Shortcuts reset'); }
       else H.notify.enablePush().then(() => H.rerender(), err => H.toast(err.message));
     };
     el.addEventListener('change', change); el.addEventListener('input', input); el.addEventListener('keydown', keydown); el.addEventListener('click', click);
@@ -360,6 +420,8 @@
         h.lrow('Force local by default', 'The Helios panel starts with Force local on, so replies stay on this Mac.', toggle('p:local', H.prefs.flag('local'), 'Force local by default'))) +
       h.group('Models', modelRows()) },
     keyboard: { title: 'Keyboard', body: () =>
+      h.group('Composer', h.lrow('Send shortcut', 'Shift + Enter always starts a new line.',
+        select('p:sendShortcut', [['enter','Enter'],['modifier',H.chatKeys.modifierLabel]], H.chatKeys.preference(), 'Send shortcut'))) +
       shortcutGroups(), actions: h.button('Reset to defaults', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="keys-reset"' }) },
     voice: { title: 'Voice', body: () => h.group('', voiceRows()) },
     accounts: { title: 'Accounts', body: () =>
@@ -372,6 +434,8 @@
       h.group('Agents and permissions', agentRows(), { sub: 'Installs always need your approval. Finances are read-only: no agent buys, pays, moves money or trades.' }) },
     remote: { title: 'Remote access', body: () => H.live
       ? h.group('Your phone', deviceRows(), { sub: 'Reach Helios from your iPhone. Nothing listens on the internet; your phone connects through Tailscale, signed in with your passkey.' }) +
+        h.group('Passkeys', passkeyRows(), { sub: window.heliosDesktop ? 'What signs you in to Helios in a browser or on your phone. To add one, open Helios in a browser, or use Add phone above.' : 'What signs you in to Helios. Add one on another device or a security key, so losing one device doesn’t lock you out.',
+          actions: window.heliosDesktop ? '' : h.button('Add a passkey', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="passkey-add"' }) }) +
         h.group('Signed-in devices', deviceListRows(), { sub: 'Browsers and phones signed in with your passkey. Signing one out ends its session; it can sign in again with your passkey.',
           actions: S.devices && S.devices.filter(d => !d.current).length > 1 ? h.button(window.heliosDesktop ? 'Sign out all browsers and phones' : 'Sign out all others', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="devices-out"' }) : '' })
       : h.group('Your phone', offline()) },

@@ -13,10 +13,14 @@ import { Index } from '../../brain/src/index-db.ts';
 import { Caps } from '../../brain/src/caps.ts';
 import { EventLog } from '../../brain/src/log.ts';
 import { createPolicy } from '../../brain/src/policy.ts';
+import { createAgents } from '../../brain/src/agents.ts';
+import { createCity } from '../../brain/src/city.ts';
 import { startServer } from '../../brain/src/server.ts';
 import { createChatService } from '../../brain/src/chat.ts';
 import { createHarness } from '../../brain/src/harness/session.ts';
 import { createGithubPullReview } from '../../brain/src/harness/pull-review.ts';
+import { createGithubPush } from '../../brain/src/harness/github-push.ts';
+import { createGithubPublish } from '../../brain/src/harness/github-publish.ts';
 import { createDispatcher } from '../../brain/src/harness/dispatch.ts';
 import { createTaskTool } from '../../brain/src/harness/tools/task.ts';
 import { createSessionTools } from '../../brain/src/harness/tools/sessions.ts';
@@ -37,7 +41,7 @@ const L = 'chat-' + randomUUID(); titles[L] = 'Lima';
 await vault.write('Chats/Lima.md', { id: L, type: 'chat', title: 'Lima', sensitivity: 'local', source: { kind: 'user', ref: L }, created: '2026-11-12T09:00:00Z', updated: '2026-11-12T09:00:00Z' },
   '### Daniel · 2026-11-12T09:00:00Z\n\nhi\n\n### Helios · 2026-11-12T09:00:00Z · local-general\n\nlocal note\nline two\n\n');
 await index.rebuild(vault, log);
-let gap = 180, chunks = null, fail = false;   /* chunks: the next replies stream these pieces instead; fail: the next reply fails before any text */
+let gap = 180, chunks = null, fail = false, replyGate = null;   /* chunks: the next replies stream these pieces instead; fail: the next reply fails before any text */
 /* Markdown a model might send, hostile lines, and lines too wide for a window */
 const MD = ['### Plan for the week', '', 'Here is **the short version** with a [docs link](https://example.com/docs) and `npm test`.', '',
   '- First item', '  - Nested item', '- [x] Done task', '', '1. One', '2. Two', '',
@@ -52,17 +56,23 @@ let together = 0, inflight = 0, barrier = null;   /* together: the next replies 
 const local = async function*(_url, messages) {
   if (together && !String(messages?.[0]?.content).startsWith('Give a title')) { if (++inflight >= together) barrier.open(); await barrier.p; }
   if (fail) { fail = false; yield { kind: 'error' }; return; }
-  if (thinkNext && !String(messages?.[0]?.content).startsWith('Give a title')) { thinkNext = false; yield { kind: 'thinking', text: '**Reading the question**\n\nWeighing the options' }; await new Promise(r => setTimeout(r, 500)); }
+  if (thinkNext && !String(messages?.[0]?.content).startsWith('Give a title')) {
+    thinkNext = false;
+    yield { kind: 'thinking', text: '**Reading the question**\n\nWeighing the options' };
+    await replyGate?.p;
+  }
   if (chunks) { for (const text of chunks) { yield { kind: 'text', text }; await new Promise(r => setTimeout(r, 15)); } yield { kind: 'done' }; return; }
   yield { kind: 'text', text: 'Stream <img src=x onerror=alert(1)> ' };
-  await new Promise(r => setTimeout(r, gap)); yield { kind: 'text', text: 'complete' }; yield { kind: 'done' };
+  if (replyGate) await replyGate.p;
+  else await new Promise(r => setTimeout(r, gap));
+  yield { kind: 'text', text: 'complete' }; yield { kind: 'done' };
 };
 const chat = createChatService({ vault, index, caps: new Caps(dir), dataDir: dir, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true, local,
   claude: async function*() { yield* local(); }, ground: async () => ({ passages: [], block: '' }) });
 /* A fake harness backend, by what Daniel types: plain, edit (asks permission), team (a Builder subagent), wide, "… ask" (asks another window). */
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const gate = () => { let open; const p = new Promise(r => { open = r; }); return { p, open }; };
-let hold = null, target = '';   /* hold keeps the Builder working; target is the window "… ask" asks */
+let hold = null, backgroundGate = null, target = '';   /* hold keeps the Builder working; target is the window "… ask" asks */
 const backend = config => ({
   async *turn(_history, text, ctx) {
     if (ctx.depth) {   /* a subagent's turn: its own steps, then its answer */
@@ -87,6 +97,17 @@ const backend = config => ({
       yield { t: 'tool_call', id: 'c1', name: 'edit_file', input: { path: 'cursor.txt' }, risk: 'write' };
       yield { t: 'tool_result', id: 'c1', ok: true, summary: 'Edited cursor.txt' };
       yield { t: 'text', v: 'Cursor finished.' }; return;
+    }
+    if (text === 'Plan the first background task') {
+      yield { t:'thinking',v:'Waiting on the background fixture' };
+      await backgroundGate?.p;
+      yield { t:'text',v:'Background fixture finished' };
+      return;
+    }
+    if (text === 'Side question fixture') {
+      await ctx.updateSensitivity('local');
+      yield {t:'text',v:'A private detail from the side chat'};
+      return;
     }
     if (text === 'think') { yield { t: 'thinking', v: '**Reading the plan**\n\nChecking the build step' }; await wait(600); yield { t: 'text', v: 'Thought it through' }; return; }
     if (text === 'plain') { await wait(300); yield { t: 'text', v: 'Plain <img src=x onerror=alert(1)> reply' }; }
@@ -130,7 +151,7 @@ const runTool = createDispatcher({ tools, permissions: { check: async (tool, inp
 const subs = { roles: id => lost.has(id) ? [] : task.subs.roles(id), tell: (id, ...a) => lost.has(id) ? undefined : task.subs.tell(id, ...a), followUp: (...a) => task.subs.followUp(...a),
   saved: id => task.subs.saved(id), restore: (...a) => task.subs.restore(...a) };
 const dataDir = join(dir, 'data'); await mkdir(dataDir, { mode: 0o700 });
-let prHead, prBase, reviseOnSecondPage, reviseDuringFetch, prPack, packedHead;
+let prHead, prBase, reviseDuringFileRead, reviseDuringFetch, prPack, packedHead;
 let prCommentCount = 0, alternateComments = 0, prConflicted = false, prCheck = 'success', prMerged = false, watchPolls = 0;
 const pullRequests = [];
 const postedReviews = [];
@@ -150,14 +171,45 @@ const githubPullPack = async (target, head, use) => {
   if (reviseDuringFetch) { prHead = reviseDuringFetch; reviseDuringFetch = undefined; }
   await use(prPack);
 };
+let creationHead = 'a'.repeat(40);
+const creationBase = 'b'.repeat(40), createdPulls = [];
+let publicationBase='main', publicationDraft=true, publicationMerged=false;
+const mergeCommit='c'.repeat(40), submittedMerges=[];
 const githubPull = createGithubPullReview({ token:async () => 'fixture-github-token',
-  reviewToken:async () => 'fixture-review-token', fetch: async (url, init) => {
+  reviewToken:async () => 'fixture-review-token', mergeToken:async () => 'fixture-merge-token', fetch: async (url, init) => {
   const page = new URL(String(url));
   pullRequests.push(page.pathname);
   const repo = '/repos/fixture/sample', pull = repo + '/pulls/42';
   assert.equal(page.origin,'https://api.github.com');
   assert.equal(init.redirect,'error');
   const authorization = new Headers(init.headers).get('authorization');
+  const publication = '/repos/fixture/publication';
+  if (page.pathname.startsWith(publication) || page.pathname.startsWith('/repos/fork/publication/git/ref/')) {
+    if(page.pathname===publication+'/pulls/88'){
+      assert.equal(authorization,'Bearer fixture-github-token');
+      return Response.json({number:88,title:'Publish fixture',state:publicationMerged?'closed':'open',draft:publicationDraft,
+        merged:publicationMerged,mergeable:true,base:{sha:creationBase,ref:publicationBase,repo:{full_name:'fixture/publication'}},
+        head:{sha:creationHead,ref:'topic/test',repo:{full_name:'fork/publication'}}});
+    }
+    if(page.pathname===publication+'/pulls/88/merge'&&init.method==='PUT'){
+      assert.equal(authorization,'Bearer fixture-merge-token');
+      assert.ok((await log.all()).some(e=>e.type==='approval'&&e.title==='Approved GitHub pull request merge'));
+      submittedMerges.push(JSON.parse(init.body));
+      publicationMerged=true;
+      return Response.json({merged:true,sha:mergeCommit});
+    }
+    assert.equal(authorization,'Bearer fixture-review-token');
+    if (page.pathname === publication) return Response.json({full_name:'fixture/publication',default_branch:'main'});
+    if (page.pathname === publication+'/git/ref/heads/main') return Response.json({ref:'refs/heads/main',object:{type:'commit',sha:creationBase}});
+    if (page.pathname === '/repos/fork/publication/git/ref/heads/topic/test') return Response.json({ref:'refs/heads/topic/test',object:{type:'commit',sha:creationHead}});
+    if (init.method==='POST' && page.pathname===publication+'/pulls') {
+      assert.ok((await log.all()).some(e=>e.type==='approval'&&e.title==='Approved GitHub pull request creation'));
+      createdPulls.push(JSON.parse(init.body));
+      return Response.json({number:88,base:{repo:{full_name:'fixture/publication'},ref:'main',sha:creationBase},
+        head:{repo:{full_name:'fork/publication'},ref:'topic/test',sha:creationHead}},{status:201});
+    }
+    return new Response(null,{status:404});
+  }
   if (init.method==='POST' && page.pathname===pull+'/comments/55/replies') {
     assert.equal(authorization,'Bearer fixture-review-token');
     assert.ok((await log.all()).some(e=>e.type==='approval'&&e.title==='Approved GitHub review reply'));
@@ -230,8 +282,8 @@ const githubPull = createGithubPullReview({ token:async () => 'fixture-github-to
     requested_teams:[...requestedReviewerTeams].map(slug=>({slug}))
   });
   if (page.pathname === pull + '/files') {
+    if (reviseDuringFileRead) { prHead = reviseDuringFileRead; reviseDuringFileRead = undefined; }
     if (page.searchParams.get('page') === '2') {
-      if (reviseOnSecondPage) { prHead = reviseOnSecondPage; reviseOnSecondPage = undefined; }
       return Response.json([{filename:'second.txt',status:'added',patch:'@@ -0,0 +1 @@\n+next page patch',additions:1}]);
     }
     return Response.json([{filename:'readme.txt',status:'modified',patch:'@@ -1 +1 @@\n-old line\n+fresh patch',additions:1,deletions:1},
@@ -250,7 +302,72 @@ const githubPull = createGithubPullReview({ token:async () => 'fixture-github-to
   if (page.pathname === repo + '/commits/' + prHead + '/status') return Response.json({state:'failure',total_count:1,statuses:[{context:'External CI',state:'failure'}]});
   return new Response(null,{status:404});
 } });
-const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants, githubPull, githubPullPack, pullWatchIntervalMs:100 });
+let pushedBranchTip, expectedPushHead, pushRequests = 0;
+const publications = new Map();
+let publishHead;
+const githubPublish = createGithubPublish({token:async()=> 'fixture-push-token',fetch:async(url,init)=>{
+  assert.equal(new Headers(init.headers).get('authorization'),'Bearer fixture-push-token');
+  assert.equal(init.redirect,'error');
+  if(String(url)==='https://api.github.com/user')return Response.json({login:'Fixture'});
+  assert.equal(String(url),'https://api.github.com/user/repos');
+  assert.equal(init.method,'POST');
+  const input=JSON.parse(init.body);
+  assert.equal(input.auto_init,false);
+  assert.ok((await log.all()).some(e=>e.type==='approval'&&e.title==='Approved publishing a GitHub repository'));
+  assert.equal(publications.has(input.name),false);
+  publications.set(input.name,{private:input.private,head:null});
+  return Response.json({full_name:'Fixture/'+input.name,private:input.private},{status:201});
+}});
+const pushPacket = value => (Buffer.byteLength(value)+4).toString(16).padStart(4,'0')+value;
+const githubPush = createGithubPush({token:async()=> 'fixture-push-token',fetch:async (url,init)=>{
+  assert.equal(init.redirect,'error');
+  assert.equal(new Headers(init.headers).get('authorization'),'Basic '+Buffer.from('x-access-token:fixture-push-token').toString('base64'));
+  const published=/^https:\/\/github\.com\/fixture\/(publish-[\w-]+)\.git\/(.*)$/.exec(String(url));
+  if(published) {
+    const [,name,path]=published, row=publications.get(name);
+    assert.ok(row);
+    if(path==='info/refs?service=git-receive-pack') {
+      const ref=row.head ? row.head+' refs/heads/main' : '0'.repeat(40)+' capabilities^{}';
+      return new Response(pushPacket('# service=git-receive-pack\n')+'0000'+pushPacket(ref+'\0report-status\n')+'0000',
+        {headers:{'content-type':'application/x-git-receive-pack-advertisement'}});
+    }
+    assert.equal(path,'git-receive-pack');
+    const bytes=Buffer.from(await init.body.arrayBuffer());
+    const command=pushPacket('0'.repeat(40)+' '+publishHead+' refs/heads/main\0report-status\n')+'0000';
+    assert.equal(bytes.subarray(0,command.length+4).toString(),command+'PACK');
+    const rejected=name==='publish-rejected';
+    if(!rejected)row.head=publishHead;
+    return new Response(pushPacket('unpack ok\n')+pushPacket(rejected?'ng refs/heads/main fixture declined\n':'ok refs/heads/main\n')+'0000',
+      {headers:{'content-type':'application/x-git-receive-pack-result'}});
+  }
+  const prefix='https://github.com/fork/publication.git';
+  if(String(url)===prefix+'/info/refs?service=git-receive-pack'){
+    const data=pushPacket('# service=git-receive-pack\n')+'0000'+pushPacket(pushedBranchTip
+      ? pushedBranchTip+' refs/heads/topic/test\0report-status\n' : '0'.repeat(40)+' capabilities^{}\0report-status\n')+'0000';
+    return new Response(data,{headers:{'content-type':'application/x-git-receive-pack-advertisement'}});
+  }
+  assert.equal(String(url),prefix+'/git-receive-pack');
+  assert.equal(init.method,'POST');
+  assert.ok((await log.all()).some(e=>e.type==='approval'&&e.title==='Approved GitHub branch push'));
+  const bytes=Buffer.from(await init.body.arrayBuffer());
+  const command=pushPacket((pushedBranchTip??'0'.repeat(40))+' '+expectedPushHead+' refs/heads/topic/test\0report-status\n')+'0000';
+  assert.equal(bytes.subarray(0,command.length+4).toString(),command+'PACK');
+  pushRequests++;
+  pushedBranchTip=expectedPushHead;
+  creationHead=pushedBranchTip;
+  return new Response(pushPacket('unpack ok\n')+pushPacket('ok refs/heads/topic/test\n')+'0000',{
+    headers:{'content-type':'application/x-git-receive-pack-result'}
+  });
+}});
+let cloneDownloads=0, cloneGate=null;
+const githubClone=async(repository,checkout)=>{
+  assert.equal(repository,'fixture/clone-source');
+  cloneDownloads++;
+  await cloneGate?.p;
+  await mkdir(join(checkout,'.git'),{recursive:true});
+  await writeFile(join(checkout,'README.md'),'Downloaded repository fixture\n');
+};
+const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants, githubPull, githubPullPack, githubPush, githubPublish, githubClone, pullWatchIntervalMs:100 });
 let harness = await start();
 const live = new Proxy({}, { get: (_, k) => harness[k] });
 const restart = async () => {
@@ -258,7 +375,8 @@ const restart = async () => {
   const fresh = createTaskTool({ backendFactory: () => backend, runTool: (n, i, c) => runTool(n, i, c), tools: () => tools });
   tools[tools.indexOf(task)] = fresh; task = fresh; harness = await start();
 };
-const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: new URL('../dist', import.meta.url).pathname, chat, harness: live, probe: async () => true });
+const city = createCity({ vault, log, agents: createAgents({ vault, log }), jobs: () => [], nextRun: () => null });
+const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: new URL('../dist', import.meta.url).pathname, chat, city, harness: live, probe: async () => true });
 let browser;
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
@@ -392,19 +510,19 @@ try {
   assert.equal(await win(A).evaluate(n => n.classList.contains('focus')), true);
 
   // Two windows stream at once; Enter while a reply runs keeps the draft and sends nothing.
-  gap = 900;
+  replyGate = gate();
   await win(A).locator('textarea').fill('First question'); await win(B).locator('textarea').fill('Second question');
   await win(A).locator('[data-cx="send"]').click(); await win(B).locator('[data-cx="send"]').click();
   await page.waitForFunction(() => document.querySelectorAll('.ws-win[data-s="run"]').length === 2);
   const sentA = requests.filter(r => r.chatId === A).length;
   await win(A).locator('textarea').fill('Wait for it'); await win(A).locator('textarea').press('Enter');
   assert.equal(await win(A).locator('textarea').inputValue(), 'Wait for it');
+  replyGate.open(); replyGate = null;
   for (const id of [A, B]) await win(id).locator('[data-ws-reply]', { hasText: 'complete' }).waitFor();
   assert.equal(requests.filter(r => r.chatId === A).length, sentA, 'no second request while A streams');
   assert.equal(await win(A).locator('textarea').inputValue(), 'Wait for it');
   assert.equal(await page.locator('.ws-win img').count(), 0, 'model text renders as text');
   await page.waitForFunction(() => !document.querySelector('.ws-win[data-s="run"]'));
-  gap = 180;
 
   // Markdown replies render; Daniel's own words stay as typed. Streamed in pieces that split the table mid-row, it ends whole.
   const rendered = r => r.evaluate(n => {
@@ -460,8 +578,10 @@ try {
   assert.deepEqual(await win(A).locator('.entry.me').allInnerTexts(), ['hi', 'First question', 'Format **this** <b>please</b>', 'From the phone']);
   assert.equal(await win(A).locator('.cx-new > *').count(), 0, 'no turn left as live nodes');
   // Thinking: shown live above the reply, folded once it answers, and still there to open after the turn is saved.
+  replyGate = gate();
   thinkNext = true; await win(A).locator('textarea').fill('Think first'); await win(A).locator('textarea').press('Enter');
   await page.waitForFunction(id => [...document.querySelectorAll('.ws-win')].some(w => w.querySelector('.chat-thought.live .ct-gist')?.textContent === 'Weighing the options'), A);
+  replyGate.open(); replyGate = null;
   await win(A).locator('.entry.me', { hasText: 'Think first' }).waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('.ws-win .ws-rec .chat-thought summary')].some(s => /^Thought for \d+s$/.test(s.textContent)));
   assert.equal(await win(A).locator('.cx-new > *').count(), 0, 'the thought moved onto the saved reply');
@@ -650,7 +770,14 @@ try {
   const ask = proj.locator('.ws-ask');
   assert.match(await ask.innerText(), /write_file/); assert.match(await ask.innerText(), /Writes a file in the project/); assert.match(await ask.innerText(), /onerror=alert\(2\)/);
   for (const name of ['Allow', 'Always allow', 'Deny']) assert.equal(await ask.getByRole('button', { name, exact: true }).count(), 1);
-  await send('Cancel this follow-up');
+  await page.evaluate(()=>Helios.prefs.set('sendShortcut','modifier'));
+  const queuedComposer = proj.getByRole('textbox',{name:'Message'});
+  await queuedComposer.fill('Cancel this follow-up');
+  await queuedComposer.press('Enter');
+  assert.equal(await queuedComposer.inputValue(),'Cancel this follow-up\n');
+  assert.ok(!harness.events(P).some(event=>event.t==='user' && event.v==='Cancel this follow-up'));
+  await queuedComposer.press(process.platform==='darwin'?'Meta+Enter':'Control+Enter');
+  await page.evaluate(()=>Helios.prefs.set('sendShortcut','enter'));
   const cancelledTurn = proj.locator('.ws-turn', { hasText: 'Cancel this follow-up' });
   await send('Follow-up while editing');
   const editTurn = proj.locator('.ws-turn', { has: page.locator('.entry.me p', { hasText: /^edit$/ }) });
@@ -749,6 +876,27 @@ try {
   await navigator.selectOption({ label: 'edit' });
   assert.ok(await editTurn.locator('.entry.me').evaluate(e => document.activeElement === e));
   await idle();
+
+  // Copy the turn's stable address and reopen it from the same project.
+  await page.evaluate(() => { window.testTurnLink=''; navigator.clipboard.writeText = async text => { window.testTurnLink=text; }; });
+  await editTurn.getByRole('button',{name:'Copy turn link'}).click();
+  const turnLink=await page.evaluate(()=>window.testTurnLink);
+  const turnId=harness.events(P).find(event=>event.t==='user' && event.v==='edit').turnId;
+  const appOrigin=new URL(page.url()).origin;
+  assert.equal(turnLink,appOrigin+'/#/chats/'+P+'?turn='+turnId);
+  assert.equal(await page.evaluate(()=>Helios.commands.run('open-conversation-link')),true);
+  const reference=page.getByRole('dialog',{name:'Open conversation link'});
+  await reference.getByRole('textbox',{name:'Link'}).fill(turnLink+'&other=1');
+  await reference.getByRole('button',{name:'Open',exact:true}).click();
+  await reference.getByText('Paste a Helios conversation or turn link.',{exact:true}).waitFor();
+  await reference.getByRole('textbox',{name:'Link'}).fill(turnLink.replace(appOrigin,'helios://app'));
+  await reference.getByRole('button',{name:'Open',exact:true}).click();
+  await page.waitForURL(turnLink);
+  await editTurn.locator('.entry.me:focus').waitFor();
+  await page.reload(); await signedIn();
+  await editTurn.locator('.entry.me:focus').waitFor();
+  await page.evaluate(id=>Helios.navigate('chats',id),P);
+  await page.waitForURL(appOrigin+'/#/chats/'+P);
 
   // Find is scoped to conversation text, including phrases split across Markdown nodes.
   await recall.press('Control+f');
@@ -1316,6 +1464,7 @@ try {
   assert.equal(await fork.getByText('Follow-up answer', { exact: true }).count(), 0);
   assert.equal(await fork.locator('.ws-turn-review, .ws-ask, .ws-tool').count(), 0);
   assert.equal(await fork.locator('textarea').inputValue(), '');
+  await page.waitForFunction(id => Helios.current.page !== id && Helios.workspace.windows().some(win => win.focused && win.leaf.id === Helios.current.page), P);
   const forkId = await page.evaluate(() => Helios.current.page);
   assert.equal(harness.get(forkId).forkedFrom.id, P);
   await fork.getByRole('button',{name:'Open source turn',exact:true}).click({timeout:3500});
@@ -1334,7 +1483,7 @@ try {
   await proj.locator('textarea').fill('Keep this source draft');
   await followTurn.getByRole('button', { name: 'Edit in new session', exact: true }).click();
   await fork.getByText('Edited the file.', { exact: true }).waitFor();
-  await page.waitForFunction(() => document.querySelector('.ws-win.focus textarea')?.value === 'Follow-up while editing');
+  await until(async () => await fork.locator('textarea').inputValue() === 'Follow-up while editing', 'fork receives the edited prompt');
   assert.equal(await fork.getByText('Follow-up answer', { exact: true }).count(), 0);
   const original = page.locator('.ws-win', { has: page.getByText('Follow-up answer', { exact: true }) });
   assert.equal(await original.locator('textarea').inputValue(), 'Keep this source draft');
@@ -1343,6 +1492,7 @@ try {
   await original.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Continue in new session' }).click();
   await fork.getByText('Follow-up answer', { exact: true }).waitFor();
+  await page.waitForFunction(id => Helios.current.page !== id && Helios.workspace.windows().some(win => win.focused && win.leaf.id === Helios.current.page), P);
   const continued = await page.evaluate(() => Helios.current.page);
   assert.equal(harness.get(continued).forkedFrom.id, P);
   assert.equal(await fork.locator('textarea').inputValue(), '');
@@ -1515,6 +1665,19 @@ try {
   assert.deepEqual(harness.events(gitId), []);
   await gitDraft.fill('');
   await proj.getByRole('button', { name: 'Git changes' }).click();
+  const hunkFile = gitDialog.locator('details.ws-diff',{has:page.getByText('many-lines.txt',{exact:true})});
+  await hunkFile.locator('summary').click();
+  await hunkFile.getByRole('combobox',{name:'Diff hunk'}).selectOption({index:1});
+  await hunkFile.getByRole('button',{name:'Stage change',exact:true}).click();
+  const unstageHunk = hunkFile.getByRole('button',{name:'Unstage change',exact:true});
+  await unstageHunk.waitFor();
+  const stagedHunk = await harness.gitChanges(gitId,{path:'many-lines.txt',kind:'staged'});
+  assert.match(stagedHunk.patch,/^\+second change$/m);
+  assert.doesNotMatch(stagedHunk.patch,/first change/);
+  await unstageHunk.click();
+  await unstageHunk.waitFor({state:'detached'});
+  assert.equal((await harness.gitChanges(gitId,{path:'many-lines.txt',kind:'staged'})).patch,'');
+  assert.equal(await readFile(join(checkout,'many-lines.txt'),'utf8'),editedLines.join('\n')+'\n');
   await writeFile(join(checkout, 'fresh.txt'), 'new file\n');
   await gitDialog.getByRole('button', { name: 'Refresh' }).click();
   await gitDialog.getByText('fresh.txt', { exact: true }).click();
@@ -1965,10 +2128,11 @@ try {
   await prFindStatus.getByText(/^1 of 1/).waitFor();
   await pr.getByText('+next page patch', {exact:true}).waitFor();
   const reviewedHead = prHead;
-  reviseOnSecondPage = history.ancestor;
+  reviseDuringFileRead = history.ancestor;
   await pr.getByRole('button',{name:'Refresh',exact:true}).click();
   await pr.getByText('The pull request changed. Refresh the review.',{exact:true}).waitFor();
   assert.equal(await pr.getByText('second.txt',{exact:true}).count(),0);
+  assert.equal(await pr.getByText('readme.txt',{exact:true}).count(),0);
   assert.equal(await pr.getByRole('button',{name:'Work on this pull request',exact:true}).isDisabled(),true);
   prHead = reviewedHead;
   await pr.getByRole('button',{name:'Refresh',exact:true}).click();
@@ -2230,6 +2394,7 @@ try {
   await until(async()=>!(await harness.pullWatch(reviewId)).enabled,'merged pull request stops the watch');
   await until(async()=>(await watchNotices()).length===2,'merged pull request notification');
   assert.equal((await watchNotices()).at(-1).detail,'Pull request merged');
+  await until(()=>harness.get(reviewId).settled,'chat settles after its watched pull request merges');
   assert.equal(harness.get(gitId).pullRequest.url,pull,'an existing chat keeps its attachment across restart');
   prMerged = false;
   await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),gitId);
@@ -2457,5 +2622,632 @@ try {
   assert.equal(githubGit(isolatedIssue.cwd,['status','--porcelain']).stdout.toString(),'');
   await restart();
   for(const id of [directIssue.id,isolatedIssue.id])assert.equal(harness.get(id).githubIssues[0].url,savedIssue);
+
+  // Review a staged snapshot, cancel once, then confirm it with the fixture passkey.
+  const commitRepo = join(dir,'commit-fixture');
+  await mkdir(commitRepo);
+  git(commitRepo,'init','-q','-b','main');
+  git(commitRepo,'config','user.name','Helios Fixture');
+  git(commitRepo,'config','user.email','helios@example.test');
+  const commitFile = join(commitRepo,'commit-me.txt');
+  await writeFile(commitFile,'reviewed staged content\n');
+  git(commitRepo,'add','--','commit-me.txt');
+  await writeFile(commitFile,'working content\n');
+  const {id:commitSession} = await harness.create({cwd:commitRepo,backend:'Local coder',mode:'default'});
+  const commitURL = '/api/harness/sessions/'+commitSession+'/git';
+  const previousGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+  try {
+    const pending = await page.evaluate(url=>Helios.call('POST',url+'/preview-commit',{message:'Fixture commit'}),commitURL);
+    await assert.rejects(page.evaluate(({url,revision})=>Helios.call('POST',url+'/submit-commit',{message:'Fixture commit',revision}),
+      {url:commitURL,revision:pending.revision}),/Step-up required/);
+    await closeAll();
+    await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),commitSession);
+    await proj.getByRole('button',{name:'Git changes'}).click();
+    const openCommit = gitDialog.getByRole('button',{name:'Commit staged changes',exact:true});
+    const commitDialog = page.getByRole('dialog',{name:'Commit staged changes',exact:true});
+    await openCommit.click();
+    await commitDialog.getByRole('textbox',{name:'Commit message'}).fill('Fixture commit');
+    await commitDialog.getByRole('button',{name:'Review commit',exact:true}).click();
+    await commitDialog.getByText('commit-me.txt',{exact:true}).waitFor();
+    await commitDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+    await assert.rejects(readFile(join(commitRepo,'.git/refs/heads/main')),{code:'ENOENT'});
+    await openCommit.click();
+    assert.equal(await commitDialog.getByRole('textbox',{name:'Commit message'}).inputValue(),'Fixture commit');
+    await commitDialog.getByRole('button',{name:'Review commit',exact:true}).click();
+    await commitDialog.getByRole('button',{name:'Create commit',exact:true}).click();
+    await commitDialog.waitFor({state:'detached'});
+    assert.match(await readFile(join(commitRepo,'.git/refs/heads/main'),'utf8'),/^[0-9a-f]{40}\n$/);
+    assert.equal(await readFile(commitFile,'utf8'),'working content\n');
+    await gitDialog.getByRole('button',{name:'Close',exact:true}).click();
+  } finally {
+    if (previousGlobalConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previousGlobalConfig;
+  }
+
+  // Push the checked-out branch to a configured fork, then create a draft pull request.
+  const publication = join(dir,'pr-creation-fixture');
+  await mkdir(publication);
+  git(publication,'init','-q','-b','topic/test');
+  await mkdir(join(publication,'.git/refs/heads/topic'));
+  const publicationHistory = await writeGitHistory(publication,'topic/test');
+  git(publication,'remote','add','upstream','https://github.com/fixture/publication.git');
+  git(publication,'remote','add','origin','git@github.com:fork/publication.git');
+  const {id:publicationId}=await harness.create({cwd:publication,backend:'Local coder',mode:'default'});
+  const publicationApi='/api/harness/sessions/'+publicationId+'/pull/';
+  const draft={repository:'fixture/publication',headRepository:'fork/publication',base:'',title:'Publish fixture',body:'Fixture summary',draft:true};
+  const previewPublication=input=>page.evaluate(({api,input})=>Helios.call('POST',api+'preview-creation',input),{api:publicationApi,input});
+  await assert.rejects(previewPublication(draft),/push the current local commit/i);
+  await closeAll();
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),publicationId);
+  await proj.getByRole('button',{name:'Git changes'}).click();
+  // Preview and publish one branch against the test transport, then confirm it is up to date.
+  expectedPushHead=publicationHistory.head;
+  const pushApi='/api/harness/sessions/'+publicationId+'/git/';
+  const pushPreview=await page.evaluate(api=>Helios.call('POST',api+'preview-push',{repository:'fork/publication'}),pushApi);
+  assert.equal(pushPreview.previous,null);
+  assert.equal(pushPreview.upToDate,false);
+  await assert.rejects(page.evaluate(({api,revision})=>Helios.call('POST',api+'submit-push',{repository:'fork/publication',revision}),
+    {api:pushApi,revision:pushPreview.revision}),/step-up required/i);
+  assert.equal(pushRequests,0);
+  await gitDialog.getByRole('button',{name:'Push branch',exact:true}).click();
+  const pushDialog=page.getByRole('dialog',{name:'Push branch',exact:true});
+  await pushDialog.getByLabel('Repository').selectOption('fork/publication');
+  await pushDialog.getByRole('button',{name:'Review push',exact:true}).click();
+  await pushDialog.getByText('fork/publication:topic/test',{exact:true}).waitFor();
+  await pushDialog.getByRole('button',{name:'Push branch',exact:true}).click();
+  assert.equal(await pushDialog.getByRole('link',{name:'Open on GitHub'}).getAttribute('href'),
+    'https://github.com/fork/publication/commit/'+expectedPushHead);
+  assert.equal(pushRequests,1);
+  await pushDialog.getByRole('button',{name:'Close',exact:true}).click();
+  await gitDialog.getByRole('button',{name:'Push branch',exact:true}).click();
+  await pushDialog.getByLabel('Repository').selectOption('fork/publication');
+  await pushDialog.getByRole('button',{name:'Review push',exact:true}).click();
+  await pushDialog.getByText('Branch is already up to date.',{exact:true}).waitFor();
+  assert.equal(pushRequests,1);
+  await pushDialog.getByRole('button',{name:'Close',exact:true}).click();
+
+  await assert.rejects(previewPublication({...draft,repository:'unrelated/repo'}),/configured as remotes/i);
+  const reviewed=await previewPublication(draft);
+  const publishWithoutStep=()=>page.evaluate(({api,draft,revision})=>Helios.call('POST',api+'submit-creation',{...draft,revision}),
+    {api:publicationApi,draft,revision:reviewed.revision});
+  await assert.rejects(publishWithoutStep(),/step-up required/i);
+  assert.equal(createdPulls.length,0);
+  await gitDialog.getByRole('button',{name:'Create pull request',exact:true}).click();
+  const createPull=page.getByRole('dialog',{name:'Create pull request',exact:true});
+  await createPull.getByLabel('Source repository').selectOption(draft.headRepository);
+  await createPull.getByLabel('Target repository').selectOption(draft.repository);
+  await createPull.getByLabel('Title',{exact:true}).fill(draft.title);
+  await createPull.getByLabel('Description',{exact:true}).fill(draft.body);
+  await createPull.getByLabel('Create as draft').check();
+  await createPull.getByRole('button',{name:'Review pull request'}).click();
+  await createPull.getByText('fork/publication:topic/test → fixture/publication:main',{exact:true}).waitFor();
+  await createPull.getByRole('button',{name:'Create draft PR'}).click();
+  assert.equal(await createPull.getByRole('link',{name:'Open on GitHub'}).getAttribute('href'),'https://github.com/fixture/publication/pull/88');
+  const repeated=await page.evaluate(async ({api,input})=>Helios.call('POST',api+'submit-creation',input,{'X-Helios-StepUp':await Helios.auth.stepUp()}),
+    {api:publicationApi,input:{revision:reviewed.revision,draft:true,body:draft.body,title:draft.title,base:'main',
+      headRepository:draft.headRepository,repository:draft.repository}});
+  assert.equal(repeated.url,'https://github.com/fixture/publication/pull/88');
+  assert.deepEqual(createdPulls,[{title:draft.title,body:draft.body,base:'main',head:'fork:topic/test',draft:true,head_repo:'publication'}]);
+  await createPull.getByRole('button',{name:'Close',exact:true}).click();
+
+  await gitDialog.getByRole('button',{name:'Close',exact:true}).click();
+
+  // Merge the published pull request after review, with GitHub pinning the head commit.
+  const mergeInput={link:repeated.url,revision:creationBase+'.'+creationHead,method:'squash'};
+  const mergePreview=input=>page.evaluate(({api,input})=>Helios.call('POST',api+'preview-merge',input),{api:publicationApi,input});
+  await assert.rejects(mergePreview(mergeInput),/only open pull requests/i);
+  publicationDraft=false;
+  const approvedMerge=await mergePreview(mergeInput);
+  const mergeRequest={...mergeInput,confirmation:approvedMerge.confirmation};
+  await assert.rejects(page.evaluate(({api,input})=>Helios.call('POST',api+'submit-merge',input),{api:publicationApi,input:mergeRequest}),/step-up required/i);
+  publicationBase='another-base';
+  await assert.rejects(page.evaluate(async ({api,input})=>Helios.call('POST',api+'submit-merge',input,{'X-Helios-StepUp':await Helios.auth.stepUp()}),
+    {api:publicationApi,input:mergeRequest}),/review the merge again/i);
+  assert.equal(submittedMerges.length,0);
+  publicationBase='main';
+  await harness.send(publicationId,'pull-link '+repeated.url);
+  await proj.getByRole('link',{name:'Inspect pull request'}).click();
+  const publicationReview=page.getByRole('dialog',{name:'Pull request review',exact:true});
+  await publicationReview.getByRole('button',{name:'Merge pull request',exact:true}).click();
+  const mergeDialog=page.getByRole('dialog',{name:'Merge pull request',exact:true});
+  await mergeDialog.getByLabel('Merge method').selectOption('squash');
+  await mergeDialog.getByRole('button',{name:'Review merge',exact:true}).click();
+  await mergeDialog.getByText('topic/test → main',{exact:true}).waitFor();
+  await mergeDialog.getByRole('button',{name:'Merge pull request',exact:true}).click();
+  await mergeDialog.getByText('Pull request merged · '+mergeCommit.slice(0,12),{exact:true}).waitFor();
+  await mergeDialog.getByRole('button',{name:'Close',exact:true}).click();
+  await publicationReview.getByText(/^Merged · /).waitFor();
+  assert.deepEqual(submittedMerges,[{sha:creationHead,merge_method:'squash'}]);
+  await publicationReview.getByRole('button',{name:'Close',exact:true}).click();
+
+  // Restore a saved snapshot in the same session with an independently saved recovery checkpoint.
+  const restoreRepo=join(dir,'restore-fixture');
+  await mkdir(restoreRepo);
+  git(restoreRepo,'init','-q','-b','main');
+  const restoreHistory=await writeGitHistory(restoreRepo,'main');
+  git(restoreRepo,'read-tree',restoreHistory.head);
+  git(restoreRepo,'checkout-index','-a');
+  const restoreFile=join(restoreRepo,'readme.txt');
+  await writeFile(restoreFile,'saved working file\n');
+  const {id:restoreId}=await harness.create({cwd:restoreRepo,backend:'Local coder',mode:'default'});
+  const {turnId:restoreTurn}=await harness.send(restoreId,'Remember the restore fixture');
+  await until(()=>harness.events(restoreId).some(e=>e.turnId===restoreTurn&&e.t==='done')&&harness.get(restoreId).state==='idle','restore fixture completed');
+  const restoreSaved=await harness.saveCheckpoint(restoreId,'Saved working state');
+  await writeFile(join(restoreRepo,'.git/refs/heads/main'),restoreHistory.base+'\n');
+  git(restoreRepo,'read-tree',restoreHistory.base);
+  git(restoreRepo,'checkout-index','-af');
+  await writeFile(restoreFile,'working after checkpoint\n');
+  await writeFile(join(restoreRepo,'later.txt'),'file to recover\n');
+  const restoreEvents=harness.events(restoreId).length;
+  const restoreEndpoint='/api/harness/sessions/'+restoreId+'/git/';
+  const restorePreview=await page.evaluate(({api,checkpoint})=>Helios.call('POST',api+'preview-restore',{checkpoint}),
+    {api:restoreEndpoint,checkpoint:restoreSaved.id});
+  assert.equal(restorePreview.currentCommit,restoreHistory.base);
+  assert.deepEqual(restorePreview.stagedPaths,['readme.txt']);
+  await assert.rejects(page.evaluate(({api,input})=>Helios.call('POST',api+'submit-restore',input),
+    {api:restoreEndpoint,input:{checkpoint:restoreSaved.id,revision:restorePreview.revision}}),/step-up required/i);
+  await closeAll();
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),restoreId);
+  await sessionMenu.click();
+  await page.getByRole('menuitem',{name:'Checkpoints',exact:true}).click();
+  await checkpoints.getByRole('button',{name:'Restore Saved working state here',exact:true}).click();
+  const confirmRestore=page.getByRole('dialog',{name:'Restore checkpoint here',exact:true});
+  await confirmRestore.getByText('later.txt',{exact:true}).waitFor();
+  await confirmRestore.getByText('· Staged after restore',{exact:true}).waitFor();
+  await confirmRestore.getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal(await readFile(restoreFile,'utf8'),'working after checkpoint\n');
+  await checkpoints.getByRole('button',{name:'Restore Saved working state here',exact:true}).click();
+  await confirmRestore.getByRole('button',{name:'Restore here',exact:true}).click();
+  await confirmRestore.waitFor({state:'detached'});
+  await checkpoints.getByText('Before restoring Saved working state',{exact:true}).waitFor();
+  assert.equal(await readFile(restoreFile,'utf8'),'saved working file\n');
+  await assert.rejects(readFile(join(restoreRepo,'later.txt')),{code:'ENOENT'});
+  assert.equal(harness.events(restoreId).length,restoreEvents);
+  assert.equal((await harness.gitChanges(restoreId)).branch,'main');
+  assert.equal(await readFile(join(restoreRepo,'.git/refs/heads/main'),'utf8'),restoreHistory.base+'\n');
+  assert.match((await harness.gitChanges(restoreId,{path:'readme.txt',kind:'staged'})).patch,/^\+branch-only version$/m);
+  await checkpoints.getByRole('button',{name:'Cancel',exact:true}).click();
+  await checkpoints.waitFor({state:'detached'});
+
+  // Initialize Git from an existing project chat, then stage the first file.
+  const initRepo = await realpath(await mkdtemp(join(dir,'initialize-git-')));
+  await writeFile(join(initRepo,'hello.txt'),'Existing project file\n');
+  const {id:initId} = await harness.create({cwd:initRepo,backend:'Local coder',mode:'default'});
+  const initURL = '/api/harness/sessions/'+initId+'/git';
+  const {revision:initRevision} = await page.evaluate(url=>Helios.call('POST',url+'/preview-init',{}),initURL);
+  await assert.rejects(page.evaluate(({url,revision})=>Helios.call('POST',url+'/submit-init',{revision}),
+    {url:initURL,revision:initRevision}),/step-up required/i);
+  await page.evaluate(()=>Helios.navigate('chats','start'));
+  await page.locator('.ws-root').waitFor();
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'tab'),initId);
+  await page.locator('.ws-win.focus').getByRole('button',{name:'Git changes',exact:true}).click();
+  const initReview=page.getByRole('dialog',{name:'Git changes',exact:true});
+  const initButton=initReview.getByRole('button',{name:'Initialize Git',exact:true});
+  const initDialog=page.getByRole('dialog',{name:'Initialize Git',exact:true});
+  await initButton.click();
+  await initDialog.getByText(initRepo,{exact:true}).waitFor();
+  await initDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await initDialog.waitFor({state:'detached'});
+  await assert.rejects(readFile(join(initRepo,'.git/HEAD')),{code:'ENOENT'});
+  await initButton.click();
+  await initDialog.getByRole('button',{name:'Initialize Git',exact:true}).click();
+  await initDialog.waitFor({state:'detached'});
+  await initReview.getByText('hello.txt',{exact:true}).waitFor();
+  assert.equal(await readFile(join(initRepo,'.git/HEAD'),'utf8'),'ref: refs/heads/main\n');
+  assert.equal(await readFile(join(initRepo,'hello.txt'),'utf8'),'Existing project file\n');
+  assert.equal(await initButton.count(),0);
+  await initReview.locator('summary',{hasText:'hello.txt'}).click();
+  await initReview.getByRole('button',{name:'Stage file',exact:true}).click();
+  await initReview.getByRole('button',{name:'Commit staged changes',exact:true}).waitFor();
+  await initReview.getByRole('button',{name:'Close',exact:true}).click();
+  await initReview.waitFor({state:'detached'});
+
+  // Publish one committed branch to GitHub and keep a newly created origin if its push fails.
+  async function preparePublication(name) {
+    const cwd=await realpath(await mkdtemp(join(dir,name+'-')));
+    const init=spawnSync('/usr/bin/git',['-C',cwd,'init','-q','-b','main'],{env:{PATH:'/usr/bin:/bin',HOME:dir,GIT_CONFIG_NOSYSTEM:'1'}});
+    assert.equal(init.status,0);
+    const {head}=await writeGitHistory(cwd,'main');
+    await writeFile(join(cwd,'uncommitted.txt'),'This file remains local\n');
+    const {id}=await harness.create({cwd,backend:'Local coder',mode:'default'});
+    const url='/api/harness/sessions/'+id+'/git/';
+    const preview=await page.evaluate(({url,name})=>Helios.call('POST',url+'preview-publish',{name,private:true}),{url,name});
+    assert.equal(preview.head,head);
+    assert.equal(preview.repository,'fixture/'+name);
+    assert.equal(publications.has(name),false);
+    return {cwd,head,id,url,preview};
+  }
+  const ready=await preparePublication('publish-complete');
+  publishHead=ready.head;
+  await assert.rejects(harness.submitPublish(ready.id,'publish-complete',false,ready.preview.revision,'passkey'),/review it again/i);
+  await assert.rejects(page.evaluate(({url,revision})=>Helios.call('POST',url+'submit-publish',{name:'publish-complete',private:true,revision}),
+    {url:ready.url,revision:ready.preview.revision}),/step-up required/i);
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'tab'),ready.id);
+  await page.locator('.ws-win.focus').getByRole('button',{name:'Git changes',exact:true}).click();
+  const publishReview=page.getByRole('dialog',{name:'Git changes',exact:true});
+  await publishReview.getByRole('button',{name:'Publish to GitHub',exact:true}).click();
+  const publishDialog=page.getByRole('dialog',{name:'Publish to GitHub',exact:true});
+  assert.equal(await publishDialog.getByLabel('Visibility').inputValue(),'private');
+  await publishDialog.getByRole('textbox',{name:'Repository name'}).fill('publish-complete');
+  await publishDialog.getByRole('button',{name:'Review publication',exact:true}).click();
+  await publishDialog.getByText('fixture/publish-complete (Private)',{exact:true}).waitFor();
+  assert.equal(publications.size,0);
+  await publishDialog.getByRole('button',{name:'Publish to GitHub',exact:true}).click();
+  assert.equal(await publishDialog.getByRole('link',{name:'Open on GitHub'}).getAttribute('href'),'https://github.com/fixture/publish-complete');
+  assert.deepEqual(publications.get('publish-complete'),{private:true,head:ready.head});
+  assert.match(await readFile(join(ready.cwd,'.git/config'),'utf8'),/https:\/\/github\.com\/fixture\/publish-complete\.git/);
+  assert.equal(await readFile(join(ready.cwd,'uncommitted.txt'),'utf8'),'This file remains local\n');
+  await publishDialog.getByRole('button',{name:'Close',exact:true}).click();
+  await publishDialog.waitFor({state:'detached'});
+  assert.equal(await publishReview.getByRole('button',{name:'Publish to GitHub',exact:true}).count(),0);
+  await publishReview.getByRole('button',{name:'Close',exact:true}).click();
+  await publishReview.waitFor({state:'detached'});
+
+  const rejectedPublication=await preparePublication('publish-rejected');
+  publishHead=rejectedPublication.head;
+  const partialPublication=await harness.submitPublish(rejectedPublication.id,'publish-rejected',true,rejectedPublication.preview.revision,'passkey');
+  assert.match(partialPublication.warning,/Push branch/);
+  assert.deepEqual(publications.get('publish-rejected'),{private:true,head:null});
+  assert.deepEqual((await harness.pushOptions(rejectedPublication.id)).repositories,['fixture/publish-rejected']);
+
+  // Start two independent worktree chats without closing the new-session draft.
+  const backgroundRepo=await realpath(await mkdtemp(join(dir,'background-project-')));
+  const backgroundGit=spawnSync('/usr/bin/git',['-C',backgroundRepo,'init','-q','-b','main'],{
+    env:{PATH:'/usr/bin:/bin',HOME:dir,GIT_CONFIG_NOSYSTEM:'1'}
+  });
+  assert.equal(backgroundGit.status,0);
+  const backgroundHistory=await writeGitHistory(backgroundRepo,'main');
+  await writeFile(join(backgroundRepo,'.git/refs/heads/review'),backgroundHistory.ancestor+'\n');
+  await writeFile(join(backgroundRepo,'.git/refs/remotes/origin/HEAD'),'ref: refs/remotes/origin/main\n');
+  const beforeBackground=await page.evaluate(()=>Helios.current.page);
+  await page.evaluate(folder=>Helios.workspace.newProject(folder),backgroundRepo);
+  const backgroundSetup=page.getByRole('dialog',{name:'New session',exact:true});
+  const backgroundMessage=backgroundSetup.getByRole('textbox',{name:'First message draft',exact:true});
+  const startBackground=backgroundSetup.getByRole('button',{name:'Start in background',exact:true});
+  const backgroundCheckout=backgroundSetup.locator('[name=checkout]'), backgroundModel=backgroundSetup.locator('[name=backend]'),
+    backgroundMode=backgroundSetup.locator('[name=mode]');
+  await backgroundCheckout.selectOption('worktree');
+  await backgroundModel.selectOption('Local coder');
+  await backgroundMode.selectOption('plan');
+  const backgroundBase=backgroundSetup.locator('[name=worktreeStart]');
+  await backgroundBase.locator('option[value="refs/remotes/origin/main"]').waitFor({state:'attached'});
+  assert.equal(await backgroundBase.locator('option[value="refs/remotes/origin/HEAD"]').count(),0);
+  await backgroundBase.selectOption('refs/heads/review');
+  const plainProject=await realpath(await mkdtemp(join(dir,'background-plain-')));
+  const backgroundFolder=backgroundSetup.locator('[name=cwd]');
+  await backgroundFolder.fill(plainProject);
+  await backgroundSetup.getByText('Open a Git checkout to choose a starting branch.',{exact:true}).waitFor();
+  assert.equal(await backgroundBase.inputValue(),'HEAD');
+  assert.equal(await backgroundBase.locator('option[value="refs/heads/review"]').count(),0);
+  await backgroundFolder.fill(backgroundRepo);
+  await backgroundBase.locator('option[value="refs/remotes/origin/main"]').waitFor({state:'attached'});
+  const carryBackground=backgroundSetup.locator('[name=carryEdits]');
+  await carryBackground.check();
+  await backgroundBase.selectOption('refs/remotes/origin/main');
+  assert.equal(await carryBackground.isDisabled(),true);
+  await backgroundSetup.locator('[name=worktreeName]').fill('../invalid');
+  const firstTask='Plan the first background task', secondTask='Plan the second background task';
+  await backgroundMessage.fill(firstTask);
+  await startBackground.click();
+  await backgroundSetup.getByRole('alert').filter({hasText:'Invalid worktree folder name'}).waitFor();
+  assert.equal(await backgroundMessage.inputValue(),firstTask);
+  assert.equal(harness.list().some(row=>row.title===firstTask),false);
+  await backgroundSetup.locator('[name=worktreeName]').fill('');
+  backgroundGate=gate();
+  await backgroundMessage.press(process.platform==='darwin'?'Meta+Enter':'Control+Enter');
+  await backgroundSetup.getByRole('button',{name:'Open started chat',exact:true}).waitFor();
+  assert.equal(await backgroundMessage.inputValue(),'');
+  assert.equal(await page.evaluate(()=>Helios.current.page),beforeBackground);
+  assert.equal(await backgroundMode.inputValue(),'plan');
+  assert.equal(await backgroundCheckout.inputValue(),'worktree');
+  assert.equal(await backgroundModel.inputValue(),'Local coder');
+  assert.equal(await backgroundBase.inputValue(),'refs/remotes/origin/main');
+  const firstStarted=harness.list().find(row=>row.title===firstTask);
+  assert.ok(firstStarted);
+  assert.equal(firstStarted.projectRoot,backgroundRepo);
+  assert.notEqual(harness.get(firstStarted.id).state,'idle');
+  await backgroundMessage.fill(secondTask);
+  await startBackground.click();
+  await until(()=>harness.list().some(row=>row.title===secondTask),'second background chat started');
+  const secondStarted=harness.list().find(row=>row.title===secondTask);
+  assert.equal(secondStarted.projectRoot,backgroundRepo);
+  assert.notEqual(secondStarted.cwd,firstStarted.cwd);
+  for (const session of [firstStarted,secondStarted]) {
+    assert.equal(session.mode,'plan');
+    assert.equal(harness.events(session.id).filter(event=>event.t==='user').length,1);
+    assert.match(await readFile(join(session.cwd,'.git'),'utf8'),/^gitdir: /);
+    assert.equal(await readFile(join(session.cwd,'readme.txt'),'utf8'),'base-only version\n');
+  }
+  assert.equal(await readFile(join(backgroundRepo,'.git/HEAD'),'utf8'),'ref: refs/heads/main\n');
+  assert.equal(await readFile(join(backgroundRepo,'.git/refs/heads/main'),'utf8'),backgroundHistory.head+'\n');
+  assert.notEqual(harness.get(firstStarted.id).state,'idle');
+  backgroundGate.open();
+  await backgroundSetup.locator('[name=firstMessage]:enabled').waitFor();
+  await backgroundSetup.getByRole('button',{name:'Open started chat',exact:true}).click();
+  await page.waitForFunction(id=>Helios.current.page===id,secondStarted.id);
+  await backgroundSetup.waitFor({state:'detached'});
+
+  // Compare models from one draft, with an independent checkout for each session.
+  const compareTask='Compare the same implementation task';
+  await page.evaluate(folder=>Helios.workspace.newProject(folder),backgroundRepo);
+  const compareSetup=page.getByRole('dialog',{name:'New session',exact:true});
+  await compareSetup.locator('[name=checkout]').selectOption('worktree');
+  const compareBase=compareSetup.locator('[name=worktreeStart]');
+  await compareBase.locator('option[value="refs/remotes/origin/main"]').waitFor({state:'attached'});
+  await compareBase.selectOption('refs/remotes/origin/main');
+  await compareSetup.locator('[name=backend]').selectOption('Local coder');
+  await compareSetup.locator('[data-compare-toggle]').click();
+  await compareSetup.locator('[data-compare-rows] [data-compare-backend]').selectOption('Claude');
+  await compareSetup.locator('[data-compare-version]').fill('sonnet');
+  await compareSetup.getByRole('textbox',{name:'First message draft',exact:true}).fill(compareTask);
+  await page.route('**/api/harness/projects/compare-models',async route=>{
+    const input=route.request().postDataJSON();
+    const response=await route.fetch({postData:JSON.stringify({...input,models:[input.models[0]]})});
+    const result=await response.json();
+    await route.fulfill({response,json:{...result,results:[...result.results,{...input.models[1],error:'Fixture start failed'}]}});
+  },{times:1});
+  const compareResponse=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/harness/projects/compare-models'));
+  await compareSetup.getByRole('button',{name:'Start comparison',exact:true}).click();
+  const compared=await compareResponse;
+  assert.equal(compared.status(),200);
+  const compareInput=compared.request().postDataJSON();
+  assert.equal(compareInput.firstMessage,compareTask);
+  assert.equal(compareInput.worktree.start,'refs/remotes/origin/main');
+  assert.deepEqual(compareInput.models.map(model=>model.backend),['Local coder','Claude']);
+  assert.equal(compareInput.models[1].model,'sonnet');
+  const partial=await compared.json();
+  assert.equal(partial.results.length,2);
+  assert.ok(partial.results[0].id);
+  const comparisonRegion=compareSetup.locator('[data-comparison-results]');
+  await comparisonRegion.getByText('Claude (sonnet) could not start. Fixture start failed',{exact:true}).waitFor();
+  assert.equal(await comparisonRegion.getByRole('button',{name:/^Open .*chat$/}).count(),1);
+  const retryResponse=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/harness/projects/compare-models'));
+  await comparisonRegion.getByRole('button',{name:'Retry failed starts',exact:true}).click();
+  const retried=await retryResponse;
+  assert.equal(retried.status(),200);
+  assert.deepEqual(retried.request().postDataJSON().models,[compareInput.models[1]]);
+  assert.equal(retried.request().postDataJSON().revision,partial.revision);
+  const compareResults=[partial.results[0],...(await retried.json()).results];
+  assert.ok(compareResults.every(result=>result.id&&!result.error));
+  await comparisonRegion.getByRole('button',{name:/^Open .*chat$/}).nth(1).waitFor();
+  assert.equal(await comparisonRegion.getByRole('button',{name:/^Open .*chat$/}).count(),2);
+  const comparedSessions=compareResults.map(result=>harness.get(result.id));
+  assert.deepEqual(comparedSessions.map(session=>session.backend),['Local coder','Claude']);
+  assert.equal(comparedSessions[1].model,'sonnet');
+  assert.notEqual(comparedSessions[0].cwd,comparedSessions[1].cwd);
+  for(const session of comparedSessions) {
+    assert.equal(session.projectRoot,backgroundRepo);
+    assert.deepEqual(harness.events(session.id).filter(event=>event.t==='user').map(event=>event.v),[compareTask]);
+    assert.match(await readFile(join(session.cwd,'.git'),'utf8'),/^gitdir: /);
+    assert.equal(await readFile(join(session.cwd,'readme.txt'),'utf8'),'base-only version\n');
+    assert.match((await harness.gitChanges(session.id)).branch,/^helios\/compare-/);
+  }
+  assert.equal(await readFile(join(backgroundRepo,'.git/HEAD'),'utf8'),'ref: refs/heads/main\n');
+  assert.equal(await readFile(join(backgroundRepo,'.git/refs/heads/main'),'utf8'),backgroundHistory.head+'\n');
+  await comparisonRegion.getByRole('button',{name:/^Open .*chat$/}).first().click();
+  await compareSetup.waitFor({state:'detached'});
+  await page.waitForFunction(id=>Helios.current.page===id,compareResults[0].id);
+
+  // Start a contextual side chat while its parent keeps working.
+  const {id:sideParent}=await harness.create({cwd:backgroundRepo,backend:'Local coder',mode:'plan'});
+  const {turnId:sideContext}=await harness.send(sideParent,'plain');
+  await until(()=>harness.events(sideParent).some(event=>event.turnId===sideContext&&event.t==='status'&&event.state==='idle'),'side context saved');
+  backgroundGate=gate();
+  const {turnId:parentActive}=await harness.send(sideParent,'Plan the first background task');
+  await until(()=>harness.events(sideParent).some(event=>event.turnId===parentActive&&event.t==='status'&&event.state==='thinking'),'parent working');
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'tab'),sideParent);
+  const sidePost=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/'+sideParent+'/side-chat'));
+  const parentComposer=page.locator('.ws-win.focus').getByRole('textbox',{name:'Message',exact:true});
+  await parentComposer.fill('/side Side question fixture');
+  await page.locator('.ws-win.focus').getByRole('button',{name:'Send',exact:true}).click();
+  const openedSide=await sidePost;
+  assert.equal(openedSide.status(),201);
+  const {id:sideId}=await openedSide.json();
+  const side=harness.get(sideId);
+  assert.equal(side.sideOf,sideParent);
+  assert.equal(side.cwd,backgroundRepo);
+  assert.equal(side.mode,'plan');
+  assert.equal(side.backend,'Local coder');
+  assert.deepEqual(harness.events(sideId).filter(event=>event.t==='user').map(event=>event.v),['plain','Side question fixture']);
+  assert.notEqual(harness.get(sideParent).state,'idle');
+  assert.equal(harness.events(sideParent).some(event=>event.t==='user'&&event.v.includes('Side question fixture')),false);
+  await page.locator('.ws-win.focus').getByRole('button',{name:'Open parent chat',exact:true}).waitFor();
+  await page.waitForFunction(id=>Helios.workspace.projects().some(row=>row.id===id),sideId);
+  assert.equal(await page.locator(`#tree .t-row[data-page="${sideId}"]`).count(),0);
+  const preservedDraft='A note already in the parent draft';
+  await page.evaluate(({parent,side,text})=>{
+    const workspace=Helios.workspace;
+    workspace.open({kind:'project',id:parent},'tab');
+    workspace.windows().find(win=>win.leaf.id===parent).pane.appendDraft(text,false);
+    workspace.open({kind:'project',id:side},'tab');
+  },{parent:sideParent,side:sideId,text:preservedDraft});
+  await page.waitForFunction(id=>Helios.current.page===id,sideId);
+  const sideHandoff=page.locator('.ws-win.focus .ws-turn').filter({hasText:'A private detail from the side chat'})
+    .getByRole('button',{name:'Add reply to parent draft',exact:true});
+  await sideHandoff.click();
+  await page.waitForFunction(id=>Helios.current.page===id,sideParent);
+  assert.equal(await parentComposer.inputValue(),preservedDraft+'\n\nSide chat reply\n\nA private detail from the side chat');
+  await page.evaluate(async id=>{
+    const summary=await Helios.call('POST','/api/harness/sessions/'+id+'/config',{backend:'Codex'});
+    Helios.workspace.windows().find(win=>win.leaf.id===id).pane.applySession(summary);
+  },sideParent);
+  await page.reload(); await signedIn();
+  await page.locator('.ws-win.focus').getByRole('button',{name:/^Model: Codex,/}).waitFor();
+  assert.equal(await parentComposer.inputValue(),preservedDraft+'\n\nSide chat reply\n\nA private detail from the side chat');
+  await page.locator('.ws-win.focus').getByRole('button',{name:'Send',exact:true}).click();
+  await page.getByText('This draft contains local-only data. Choose a local model to send it.',{exact:true}).waitFor();
+  assert.equal(harness.events(sideParent).some(event=>event.t==='user'&&event.v.includes('A private detail')),false);
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'tab'),sideId);
+  await page.locator('.ws-win.focus').getByRole('button',{name:'Open parent chat',exact:true}).click();
+  await page.waitForFunction(id=>Helios.current.page===id,sideParent);
+  await page.locator('.ws-win.focus [data-ws="menu"]').click();
+  await page.getByRole('menuitem',{name:'Related sessions',exact:true}).click();
+  const sideRelations=page.getByRole('dialog',{name:'Related sessions',exact:true});
+  await sideRelations.getByRole('heading',{name:'Side chats',exact:true}).waitFor();
+  await sideRelations.getByRole('button',{name:'Close',exact:true}).click();
+  await sideRelations.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>Helios.commands.run('project-side-chat')),true);
+  const sideStart=page.getByRole('dialog',{name:'Start a side chat',exact:true});
+  await sideStart.getByRole('textbox',{name:'Question',exact:true}).fill('Side question from menu');
+  const menuSide=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/'+sideParent+'/side-chat'));
+  await sideStart.getByRole('button',{name:'Ask in side chat',exact:true}).click();
+  const menuSideResult=await menuSide;
+  assert.equal(menuSideResult.status(),201);
+  const {id:menuSideId}=await menuSideResult.json();
+  await sideStart.waitFor({state:'detached'});
+  await page.waitForFunction(id=>Helios.current.page===id,menuSideId);
+  assert.equal(harness.get(menuSideId).sideOf,sideParent);
+  backgroundGate.open();
+
+  // Settled sessions stay available and return to the active list after a new message.
+  const {id:settledProject}=await harness.create({cwd:backgroundRepo,backend:'Local coder',mode:'plan'});
+  await harness.renameSession(settledProject,'Chat lifecycle fixture');
+  await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'tab'),settledProject);
+  const lifecyclePane=page.locator('.ws-win[aria-label="Chat lifecycle fixture"]');
+  await lifecyclePane.locator('[data-wp="model"]').waitFor();
+  const settleMenu=lifecyclePane.locator('[data-ws="menu"]');
+  const sessionOrganizationMenu=page.locator('[role="menu"]:not([inert])');
+  const chooseSessionAction=name=>settleMenu.evaluate((button,label)=>{
+    button.click();
+    const options=[...document.querySelectorAll('[role="menu"]:not([inert]) [role="menuitem"]')];
+    const item=options.find(option=>option.querySelector('.mi-text > span')?.textContent===label);
+    if(!item)throw Error(`Missing session menu action ${label}`);
+    item.click();
+  },name);
+  const organizationResponse=()=>page.waitForResponse(response=>response.url().endsWith(`/${settledProject}/organization`) && response.request().method()==='POST');
+  const [optedOut]=await Promise.all([organizationResponse(),chooseSessionAction('Turn off auto-settle')]);
+  assert.equal((await optedOut.json()).autoSettle,false);
+  const undoOptOut=page.locator('.toast:not([inert])').filter({hasText:'Auto-settle off'}).getByRole('button',{name:'Undo',exact:true});
+  const [optedIn]=await Promise.all([organizationResponse(),undoOptOut.evaluate(button=>button.click())]);
+  assert.equal(optedIn.ok(),true);
+  assert.equal((await optedIn.json()).autoSettle,undefined);
+  const settle=async()=>{
+    const [changed]=await Promise.all([organizationResponse(),chooseSessionAction('Settle session')]);
+    assert.equal((await changed.json()).settled,true);
+  };
+  await settle();
+  const settledHeader=page.locator(`button[data-key="chats/settled-sessions:${backgroundRepo}"]`);
+  await settledHeader.waitFor();
+  assert.equal(await settledHeader.getAttribute('aria-expanded'),'false');
+  await settledHeader.click();
+  await settledHeader.locator('xpath=..').locator(`[data-page="${settledProject}"]`).waitFor();
+  await page.waitForFunction(id=>Helios.data.list('chats').find(row=>row.id===id)?.settled===true,settledProject);
+  await page.waitForFunction(id=>Helios.workspace.windows().find(window=>window.leaf.id===id)?.pane.menu().some(item=>item.label==='Return to active'),settledProject);
+  const [activeResponse]=await Promise.all([organizationResponse(),chooseSessionAction('Return to active')]);
+  assert.equal((await activeResponse.json()).settled,false);
+  await settledHeader.waitFor({state:'detached'});
+  await page.waitForFunction(id=>!Helios.data.list('chats').find(row=>row.id===id)?.settled,settledProject);
+  const remoteUpdate=page.waitForResponse(response=>response.url().endsWith('/'+settledProject) && response.request().method()==='GET' && response.ok());
+  await harness.organizeSession(settledProject,{settled:true});
+  assert.equal((await (await remoteUpdate).json()).settled,true);
+  await settledHeader.waitFor();
+  await settleMenu.evaluate(button=>button.click());
+  await sessionOrganizationMenu.getByRole('menuitem',{name:'Return to active',exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.reload(); await signedIn();
+  await page.waitForFunction(id=>Helios.current.page===id,settledProject);
+  await settledHeader.waitFor();
+  const settledComposer=lifecyclePane.getByRole('textbox',{name:'Message',exact:true});
+  await settledComposer.fill('Resume the settled session');
+  await page.locator('.ws-win.focus').getByRole('button',{name:'Send',exact:true}).click();
+  await settledHeader.waitFor({state:'detached'});
+  assert.equal(harness.get(settledProject).settled,false);
+  assert.equal(harness.events(settledProject).filter(event=>event.t==='user').length,1);
+
+  // Snooze choices persist, and an incoming message wakes the chat.
+  await until(()=>harness.get(settledProject).state==='idle','resumed project idle');
+  const snoozedHeader=page.locator(`button[data-key="chats/snoozed-sessions:${backgroundRepo}"]`);
+  const openSnooze=async()=>{
+    await chooseSessionAction('Snooze session');
+    return page.locator('dialog[open]').filter({hasText:'Snooze session'});
+  };
+  let snoozeDialog=await openSnooze();
+  await snoozeDialog.locator('[name="duration"]').selectOption('indefinite');
+  const submitSnooze=dialog=>dialog.getByRole('button',{name:'Snooze',exact:true}).evaluate(button=>button.click());
+  const [indefiniteResponse]=await Promise.all([organizationResponse(),submitSnooze(snoozeDialog)]);
+  assert.equal((await indefiniteResponse.json()).snoozedUntil,'indefinite');
+  await snoozedHeader.waitFor();
+  assert.equal(await snoozedHeader.getAttribute('aria-expanded'),'false');
+  assert.equal(harness.get(settledProject).snoozedUntil,'indefinite');
+  await page.reload(); await signedIn();
+  await snoozedHeader.waitFor();
+  await page.locator('.ws-win.focus [data-wp="model"]').waitFor();
+  const [awakeResponse]=await Promise.all([organizationResponse(),chooseSessionAction('Wake session')]);
+  assert.equal((await awakeResponse.json()).snoozedUntil,undefined);
+  await snoozedHeader.waitFor({state:'detached'});
+  await page.waitForFunction(id=>!Helios.data.list('chats').find(row=>row.id===id)?.snoozedUntil,settledProject);
+  snoozeDialog=await openSnooze();
+  await snoozeDialog.locator('[name="duration"]').selectOption('custom');
+  const future=await page.evaluate(()=>{
+    const date=new Date(); date.setDate(date.getDate()+2);
+    return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  });
+  await snoozeDialog.locator('[name="wakeAt"]').fill(future);
+  const [timedResponse]=await Promise.all([organizationResponse(),submitSnooze(snoozeDialog)]);
+  const expectedWakeAt=await page.evaluate(value=>new Date(value).toISOString(),future);
+  assert.equal((await timedResponse.json()).snoozedUntil,expectedWakeAt);
+  await snoozeDialog.waitFor({state:'detached'});
+  await snoozedHeader.waitFor();
+  assert.equal(harness.get(settledProject).snoozedUntil,expectedWakeAt);
+  await page.waitForFunction(id=>Helios.workspace.windows().some(win=>win.focused && win.leaf.id===id),settledProject);
+  await settledComposer.fill('Wake the snoozed session');
+  const [wakeMessage]=await Promise.all([
+    page.waitForResponse(response=>response.url().endsWith(`/${settledProject}/messages`) && response.request().method()==='POST'),
+    page.locator('.ws-win.focus').getByRole('button',{name:'Send',exact:true}).press('Enter')
+  ]);
+  assert.equal(wakeMessage.ok(),true,await wakeMessage.text());
+  await snoozedHeader.waitFor({state:'detached'});
+  assert.equal(harness.get(settledProject).snoozedUntil,undefined);
+
+  // Review a destination, then authorize a clone before opening setup for the downloaded folder.
+  const cloneParent=await realpath(await mkdtemp(join(dir,'clone-parent-'))), cloned=join(cloneParent,'clone-source');
+  const cloneInput={repository:'https://github.com/fixture/clone-source.git',parent:cloneParent};
+  const clonePreview=await page.evaluate(input=>Helios.call('POST','/api/harness/projects/preview-clone',input),cloneInput);
+  assert.equal(clonePreview.path,cloned);
+  await assert.rejects(page.evaluate(input=>Helios.call('POST','/api/harness/projects/submit-clone',input),
+    {...cloneInput,revision:clonePreview.revision}),/step-up required/i);
+  assert.equal(cloneDownloads,0);
+  assert.equal(await page.evaluate(()=>Helios.commands.run('clone-project')),true);
+  const cloneDialog=page.getByRole('dialog',{name:'Clone GitHub repository',exact:true});
+  await cloneDialog.getByLabel('Repository',{exact:true}).fill(cloneInput.repository);
+  await cloneDialog.getByLabel('Parent folder',{exact:true}).fill(cloneParent);
+  await cloneDialog.getByRole('button',{name:'Review clone',exact:true}).click();
+  await cloneDialog.locator('[data-clone-review]').getByText('Destination: '+cloned,{exact:true}).waitFor();
+  assert.equal(cloneDownloads,0);
+  cloneGate=gate();
+  await cloneDialog.getByRole('button',{name:'Clone repository',exact:true}).click();
+  await until(()=>cloneDownloads===1,'clone download started');
+  const cloneDraft='\nExplore this repository.\nKeep this draft exactly as written.';
+  const cloneDraftField=cloneDialog.getByRole('textbox',{name:'First message draft',exact:true});
+  await cloneDraftField.fill(cloneDraft);
+  await cloneDialog.getByRole('button',{name:'Hide',exact:true}).click();
+  await cloneDialog.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>Helios.commands.run('clone-project')),true);
+  assert.equal(await cloneDraftField.inputValue(),cloneDraft);
+  await cloneDialog.getByRole('button',{name:'Hide',exact:true}).click();
+  await cloneDialog.waitFor({state:'detached'});
+  cloneGate.open();
+  await page.getByRole('button',{name:'Set up project',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>Helios.commands.run('clone-project')),true);
+  const cloneSetup=page.getByRole('dialog',{name:'New session',exact:true});
+  assert.equal(await cloneSetup.getByLabel('Folder',{exact:true}).inputValue(),cloned);
+  assert.equal(await cloneSetup.getByRole('textbox',{name:'First message draft',exact:true}).inputValue(),cloneDraft);
+  assert.equal(await readFile(join(cloned,'README.md'),'utf8'),'Downloaded repository fixture\n');
+  assert.equal(cloneDownloads,1);
+  const beforeCloneSession=await page.evaluate(()=>Helios.current.page);
+  await cloneSetup.getByRole('button',{name:'Create',exact:true}).click();
+  await cloneSetup.waitFor({state:'detached'});
+  await page.waitForFunction(id=>Helios.current.section==='chats'&&Helios.current.page!==id,beforeCloneSession);
+  const cloneId=await page.evaluate(()=>Helios.current.page);
+  assert.equal(harness.get(cloneId).cwd,cloned);
+  const cloneComposer=page.locator('.ws-win.focus').getByRole('textbox',{name:'Message',exact:true});
+  assert.equal(await cloneComposer.inputValue(),cloneDraft);
+  assert.deepEqual(harness.events(cloneId),[],'creating the session does not send the draft');
+  await page.reload(); await signedIn();
+  assert.equal(await cloneComposer.inputValue(),cloneDraft,'the project draft survives reloading');
+  const clonePosted=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith(`/sessions/${cloneId}/messages`));
+  await page.locator('.ws-win.focus').getByRole('button',{name:'Send',exact:true}).click();
+  assert.equal((await clonePosted).postDataJSON().text,cloneDraft.trim());
   assert.deepEqual(errors, []); console.log('workspace: PASS');
-} finally { hold?.open(); await browser?.close(); await server.close(); await rm(dir, { recursive: true, force: true }); }
+} finally { cloneGate?.open(); replyGate?.open(); hold?.open(); backgroundGate?.open(); await browser?.close(); await server.close(); await rm(dir, { recursive: true, force: true }); }

@@ -71,6 +71,14 @@ try {
   assert.doesNotMatch(await page.locator('#side-foot').textContent(), /of 256 GB/);
 
   // Thinking level on the right-hand chat: every level, it sticks, and it goes out with the message.
+  await page.evaluate(()=>Helios.openSettings('keyboard'));
+  const sendShortcut=page.getByRole('combobox',{name:'Send shortcut'});
+  assert.equal(await sendShortcut.inputValue(),'enter');
+  await sendShortcut.selectOption('modifier');
+  await page.reload();
+  assert.equal(await sendShortcut.inputValue(),'modifier');
+  await page.evaluate(()=>Helios.closeSettings());
+  await page.locator('dialog.settings-dlg[open]').waitFor({state:'hidden'});
   const chip = page.locator('#hp-effort');
   await page.locator('#hp-model').click(); await page.getByRole('menuitem', { name: /^Effort/ }).click();
   assert.deepEqual(await page.locator('[role="menu"] [role^="menuitem"]').evaluateAll(i => i.map(x => x.innerText.split('\n')[0])), ['Low', 'Medium', 'High', 'Extra high', 'Max']);
@@ -78,12 +86,23 @@ try {
   assert.equal(await chip.textContent(), 'Extra high');
   let sent;
   await page.route('**/api/chat', r => { sent = JSON.parse(r.request().postData()); r.abort(); });
-  await page.locator('#hp-input').fill('Hello'); await page.locator('#hp-send').click();
+  const panelComposer=page.locator('#hp-input');
+  await panelComposer.fill('Hello'); await panelComposer.press('Enter');
+  assert.equal(await panelComposer.inputValue(),'Hello\n');
+  await panelComposer.press('Shift+Enter');
+  assert.equal(await panelComposer.inputValue(),'Hello\n\n');
+  assert.equal(sent,undefined);
+  await panelComposer.press(process.platform==='darwin'?'Meta+Enter':'Control+Enter');
   await page.waitForFunction(() => document.querySelector('#hp-input').value === '');
   for (let i = 0; i < 30 && !sent; i++) await page.waitForTimeout(100);
   assert.equal(sent.effort, 'Extra high'); await page.unroute('**/api/chat');
   assert.equal(sent.choice, 'Auto');
   assert.ok(['fast', 'ultra', 'thinking'].every(key => !(key in sent)), 'Auto sends only the effort shown in its menu');
+  await page.evaluate(()=>Helios.openSettings('keyboard'));
+  await page.getByRole('button',{name:'Reset to defaults'}).click();
+  assert.equal(await sendShortcut.inputValue(),'enter');
+  await page.evaluate(()=>Helios.closeSettings());
+  await page.locator('dialog.settings-dlg[open]').waitFor({state:'hidden'});
 
   // The Chats list is the real store: no sample chats, and rename and delete work.
   await page.evaluate(() => Helios.navigate('chats', Helios.sections.find(s => s.id === 'chats').def));
@@ -98,7 +117,7 @@ try {
   const menu = async name => { await main.locator('.ws-win.focus [data-ws="menu"]').click(); await page.getByRole('menuitem', { name }).click(); };
   await main.locator('.ws-win.focus [data-ws="menu"]').click();
   assert.deepEqual(await page.locator('[role="menu"] [role^="menuitem"]').evaluateAll(i => i.map(x => x.innerText.trim())),
-    ['Rename', 'Find in chat', 'Pin chat', 'Branch to new chat', 'Copy as Markdown', 'Save as note', 'Archive chat', 'Move to Trash']);
+    ['Rename', 'Find in chat', 'Pin chat', 'Branch to new chat', 'Copy link', 'Copy as Markdown', 'Save as note', 'Archive chat', 'Move to Trash']);
   await page.keyboard.press('Escape');
   await menu('Find in chat');
   await main.locator('.ws-win.focus .ws-find input').fill('April');
@@ -185,6 +204,19 @@ try {
   const here = sd.locator('.lrow', { hasText: 'This device' }); await here.waitFor();
   assert.match(await here.textContent(), /signed in/i);
   assert.doesNotMatch(await sd.textContent(), new RegExp(await page.evaluate(() => (localStorage.getItem('helios.session') || 'x').slice(0, 20))));
+  // Passkeys: the one this browser used is marked; it's the only one for this Mac, so it can't be removed; rename works.
+  const key = sd.locator('.lrow', { hasText: 'Signed in with this' }); await key.waitFor();
+  assert.match(await key.textContent(), /only passkey for this Mac/);
+  assert.equal(await sd.locator('[data-passkey-remove]').count(), 0);
+  await key.getByRole('button', { name: 'Rename' }).click();
+  const rn = page.getByRole('dialog', { name: 'Rename passkey' });
+  await rn.locator('[name="name"]').fill('Test Mac');
+  await rn.getByRole('button', { name: 'Rename' }).click();
+  await page.getByText('Renamed passkey', { exact: true }).waitFor();
+  await sd.getByText('Test Mac', { exact: true }).waitFor();
+  // This authenticator already holds the Helios passkey: adding another here says so instead of failing silently.
+  await sd.getByRole('button', { name: 'Add a passkey' }).click();
+  await page.getByText(/already has a Helios passkey/).waitFor();
   // Keyboard: shortcuts by area, and Reset to defaults.
   await page.evaluate(() => Helios.navigate('settings', 'keyboard'));
   await sd.getByRole('heading', { name: 'Navigation' }).waitFor();

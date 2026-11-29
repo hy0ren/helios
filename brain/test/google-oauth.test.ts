@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createGoogleOAuth, GOOGLE_SCOPES, YOUTUBE_SCOPES, CALENDAR_LIST_SCOPES, OAuthError } from '../src/google/oauth.ts';
+import { createGoogleOAuth, GOOGLE_SCOPES, YOUTUBE_SCOPES, CALENDAR_LIST_SCOPES, DRIVE_SCOPES, OAuthError } from '../src/google/oauth.ts';
 import { NeedsSignIn } from '../src/connectors/base.ts';
 import { mkdtemp, mkdir, writeFile, chmod, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -32,7 +32,7 @@ test('PKCE authorization uses exact scopes, offline consent, one pending flow pe
   const f = fixture(); const first = await f.oauth.connect('session'); const url = new URL(await f.oauth.connect('session'));
   assert.equal(url.origin, 'https://accounts.google.com'); assert.equal(url.searchParams.get('access_type'), 'offline');
   // YouTube's read-only scopes are asked for too, but optional: a grant without them still signs Gmail and Calendar in.
-  assert.equal(url.searchParams.get('scope'), [...GOOGLE_SCOPES, ...YOUTUBE_SCOPES, ...CALENDAR_LIST_SCOPES].join(' ')); assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(url.searchParams.get('scope'), [...GOOGLE_SCOPES, ...YOUTUBE_SCOPES, ...CALENDAR_LIST_SCOPES, ...DRIVE_SCOPES].join(' ')); assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
   assert.equal(url.searchParams.get('prompt'), 'consent'); assert.ok(!url.toString().includes('secret'));
   await assert.rejects(f.oauth.callback(callback(first)), (e: any) => e.status === 400);
   await f.oauth.callback(callback(url.href));

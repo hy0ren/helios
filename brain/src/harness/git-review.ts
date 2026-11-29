@@ -1,18 +1,22 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { lstat, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { lstat, mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, resolve as absolutePath } from 'node:path';
 import { promisify } from 'node:util';
 import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
 import { deniedByPolicy } from './protected.ts';
 import { canonical, inside, protection, protectedRoots, resolve, type ScopeContext } from './scope.ts';
-import { developerDir, profile } from './tools/sandbox.ts';
+import { developerDir, profile, runtimePaths } from './tools/sandbox.ts';
 import { pullPackLimit } from './pull-fetch.ts';
+import { pushPackLimit, pushRepository } from './github-push.ts';
+import { installGitDirectory } from './git-directory.ts';
 
 export type GitFile = { path: string; kind: 'staged' | 'working' | 'untracked' };
 export type GitIndexAction = 'stage' | 'unstage';
+export type GitIndexHunk = { revision: string; index: number };
 type GitBase = { base: string };
 type GitComparisonFile = GitBase & { path: string; revision: string };
 type GitWorktreeQuery = { worktrees: true };
@@ -29,12 +33,12 @@ type GitCommitFile = GitCommitQuery & { path: string };
 type GitLink = { link: string; path?: string; revision?: string };
 type GitExport = { exportPatch: true } & (GitCommitQuery | (GitBase & { revision: string }) | { link: string; revision: string });
 export type GitQuery = GitFile | GitBase | GitComparisonFile | GitWorktreeQuery | GitWorktreeStatusQuery | GitWorktreeCleanupQuery | GitWorktreeReviewQuery | GitHistoryQuery | GitCommitQuery | GitCommitFile | GitLink | GitExport;
-type GitStatus = { branch: string; bases: string[]; files: { path: string; staged: string; working: string }[] };
+type GitStatus = { branch: string; bases: string[]; files: { path: string; staged: string; working: string }[]; canPublish?: true };
 type GitChangedFiles = { files: { path: string; status: string }[] };
 type GitComparison = GitChangedFiles & { revision: string };
 type GitHistory = { commits: { id: string; date: string; subject: string }[] };
 type GitLinkedCommit = GitChangedFiles & { commit: string };
-type GitPatch = { patch: string; omitted?: true };
+type GitPatch = { patch: string; omitted?: true; hunkRevision?: string };
 type GitWorktrees = { worktrees: { path: string; branch?: string; locked?: true }[] };
 export type WorktreeRequest = { name: string; start: string; base?: string; branch?: string; attach?: true; carryEdits?: true };
 export type GitCheckpoint = { common: string; repository: string; commit: string; staged: string; working: string; newFiles?: string };
@@ -46,8 +50,11 @@ const exec = promisify(execFile);
 const creating = new Set<string>();
 const statusArgs = ['status', '--porcelain=v1', '-z', '--ignore-submodules=all', '--untracked-files=all', '--no-renames'];
 const diffArgs = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=all'];
+const textPatchArgs = [...diffArgs, '--patch', '--full-index', '--no-relative', '--src-prefix=a/', '--dst-prefix=b/',
+  '--unified=3', '--inter-hunk-context=0', '--output-indicator-old=-', '--output-indicator-new=+', '--output-indicator-context= '];
 const binaryPatchArgs = ['--binary', '--src-prefix=a/', '--dst-prefix=b/'];
 const branchRef = /^refs\/(?:heads|remotes)\/[^\s\0]+$/;
+export const isGitBranchRef = (value: unknown): value is string => typeof value==='string' && branchRef.test(value);
 const commitId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const validPath = (p: string) => !!p && p !== '.' && !isAbsolute(p) && !p.includes('\0') && normalize(p) === p
   && !p.split('/').some(part => part === '..' || part.toLowerCase() === '.git');
@@ -147,6 +154,48 @@ async function worktreeChoices(list: string, cwd: string, common: string, protec
   return { worktrees };
 }
 
+export async function prepareGitInit(scope: ScopeContext) {
+  const path = await resolve('.', scope), protectedPaths = await protectedRoots(scope), policy = await protection(scope);
+  if (protectedPaths.some(root => inside(path, root)) || deniedByPolicy(path, policy, true)) {
+    throw Error('Choose a folder outside protected Helios data');
+  }
+  const exists = (file: string) => lstat(file).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  async function checkRepository() {
+    for (let folder = path; ; folder = dirname(folder)) {
+      if (await exists(join(folder,'.git'))) throw Error('This folder is already a Git repository or inside one');
+      if (folder === dirname(folder)) break;
+    }
+    if ((await exists(join(path,'HEAD')))?.isFile() && (await exists(join(path,'objects')))?.isDirectory()
+        && (await exists(join(path,'refs')))?.isDirectory()) throw Error('This folder is already a bare Git repository');
+  }
+  await checkRepository();
+  const folder = await lstat(path,{bigint:true});
+  if (!folder.isDirectory() || await realpath(path) !== path) throw Error('The project folder changed. Review it again.');
+  const identity = [String(folder.dev),String(folder.ino)] as const;
+  const branch = 'main', revision = createHash('sha256').update(JSON.stringify([path,branch,...identity])).digest('hex');
+  return {path,branch,revision,async initialize(confirmed:string, approve:()=>Promise<void>) {
+    if (confirmed !== revision) throw Error('The project folder changed. Review it again.');
+    if (process.platform !== 'darwin') throw Error('Git initialization requires the macOS sandbox');
+    const developer = await developerDir();
+    if (!developer) throw Error('Git initialization requires Apple developer tools');
+    const git = await realpath(join(developer,'usr/bin/git'));
+    await checkRepository();
+    await approve();
+    await installGitDirectory({developer,parent:path,identity,name:'.git',entry:'checkout/.git',async build(checkout) {
+      const scratch = dirname(checkout);
+      const { source } = await profile([scratch],null,protectedPaths,undefined,policy,git,{roots:[checkout]});
+      await exec('/usr/bin/sandbox-exec',['-p',source,git,'init','--quiet','--template=','--initial-branch='+branch,checkout],{
+        cwd:scratch,timeout:8000,maxBuffer:8192,
+        env:{PATH:dirname(git)+':/usr/bin:/bin',HOME:'/dev/null',LC_ALL:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'}
+      }).catch(()=>{ throw Error('Git could not initialize this folder'); });
+      await checkRepository();
+    }});
+    return {path,branch};
+  }};
+}
+
 async function openCheckout(scope: ScopeContext, linkedOnly = false) {
   if (process.platform !== 'darwin') throw Error('Git review requires the macOS sandbox');
   const cwd = await resolve('.', scope);
@@ -169,11 +218,11 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
       '-c', 'core.fsmonitor=false', ...(args[0]==='config' ? [] : ['-c','core.hooksPath=/dev/null']), ...args,
   ];
   const env = { PATH: dirname(git) + ':/usr/bin:/bin', HOME: '/dev/null', LC_ALL: 'C', GIT_COMMON_DIR: common, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_LITERAL_PATHSPECS: '1', GIT_NO_REPLACE_OBJECTS: '1' };
-  const read = async (args: string[], { difference = false, magic = false, sandbox = source, input, timeout = 8000, environment }: {
-    difference?: boolean; magic?: boolean; sandbox?: string; input?: Buffer | string; timeout?:number; environment?: NodeJS.ProcessEnv;
+  const read = async (args: string[], { difference = false, magic = false, sandbox = source, input, timeout = 8000, environment, at=cwd }: {
+    difference?: boolean; magic?: boolean; sandbox?: string; input?: Buffer | string; timeout?:number; environment?: NodeJS.ProcessEnv; at?:string;
   } = {}) => {
     try {
-      const child = exec('/usr/bin/sandbox-exec', command(sandbox, args), { cwd, timeout, maxBuffer: 1_000_000,
+      const child = exec('/usr/bin/sandbox-exec', command(sandbox, args), { cwd:at, timeout, maxBuffer: 1_000_000,
         env: { ...env, ...environment, ...(magic ? {GIT_LITERAL_PATHSPECS:'0'} : {}) }, encoding: 'buffer' });
       if (typeof input === 'string') {
         const [result] = await Promise.all([child,pipeline(createReadStream(input),child.child.stdin!)]);
@@ -188,6 +237,52 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
       if (result.killed) throw Error('Git review timed out');
       throw Error('Unable to read this Git checkout');
     }
+  };
+  const ownerConfig = () => {
+    const home = scope.homeForTests ?? homedir();
+    const xdg = (!scope.homeForTests && process.env.XDG_CONFIG_HOME) || join(home,'.config');
+    const global = scope.homeForTests ? undefined : process.env.GIT_CONFIG_GLOBAL;
+    const system = scope.homeForTests ? undefined : process.env.GIT_CONFIG_SYSTEM;
+    const paths = [join(home,'.gitconfig'),join(xdg,'git/config'),'/private/etc/gitconfig',global,system]
+      .filter((path): path is string=>typeof path==='string' && isAbsolute(path));
+    return {paths,environment:{HOME:home,XDG_CONFIG_HOME:xdg,GIT_CONFIG_GLOBAL:global,GIT_CONFIG_SYSTEM:system,
+      GIT_CONFIG_NOSYSTEM:scope.homeForTests ? '1' : process.env.GIT_CONFIG_NOSYSTEM}};
+  };
+  const checkPushConfig = async () => {
+    const config = ownerConfig();
+    const sandbox = (await profile([...readScopes,...config.paths],null,protectedPaths,undefined,policy,git)).source;
+    const option = async (name:string) => utf8.decode(await read(['config','--get',name],{
+      sandbox,environment:config.environment,difference:true
+    }));
+    const [hooks,signing] = await Promise.all([option('core.hooksPath'),option('push.gpgsign')]);
+    if (signing && !/^(false|no|off|0)$/i.test(signing.trim())) throw Error('Use the terminal to create this signed Git push');
+    if (hooks && hooks.trim()!=='/dev/null') throw Error('Use the terminal to push with this repository’s custom Git hooks');
+    if (hooks) return;
+    const directory=join(common,'hooks');
+    if (await canonical(directory)!==directory) throw Error('Use the terminal to push with this repository’s linked Git hooks');
+    const hook=await lstat(join(directory,'pre-push')).catch(error=>{
+      if(error.code!=='ENOENT')throw error;
+    });
+    if (hook?.isSymbolicLink() || hook && (hook.mode&0o111)) throw Error('Use the terminal to run this repository’s pre-push hook');
+  };
+  const makePushPack = async (revisions:string[],path:string) => {
+    const args = ['pack-objects','--stdout','--revs','--no-reuse-delta','--threads=2'];
+    const child = spawn('/usr/bin/sandbox-exec',command(source,args),{cwd,env:{...env,GIT_NO_LAZY_FETCH:'1'},stdio:['pipe','pipe','ignore']});
+    const completed = new Promise<void>((resolve,reject)=>{
+      child.once('error',reject);
+      child.once('close',code=>code===0?resolve():reject(Error('Unable to pack the commits')));
+    });
+    child.stdin.on('error',()=>{}).end(revisions.join('\n')+'\n');
+    let size=0;
+    const limit=new Transform({transform(chunk,_encoding,done){
+      size+=chunk.length;
+      if(size>pushPackLimit)done(Error('The Git push exceeds the pack limit'));
+      else done(null,chunk);
+    }});
+    const timer=setTimeout(()=>child.kill('SIGKILL'),60_000);
+    try { await Promise.all([completed,pipeline(child.stdout,limit,createWriteStream(path,{flags:'wx',mode:0o600}))]); }
+    catch { child.kill('SIGKILL'); throw Error('Could not prepare the Git push. Check the repository and the 256 MiB pack limit.'); }
+    finally { clearTimeout(timer); }
   };
   const run = async (args: string[], difference = false, write?: { destination: string; paths?: string[] }, patchExport = false) => {
     if (write) {
@@ -211,7 +306,7 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
       throw Error('Git could not remove this worktree. Refresh the list and check the folder before retrying.');
     }
   };
-  const updateIndex = async (args: string[], writeObjects: boolean) => {
+  const indexStorage = async (writeObjects: boolean) => {
     const paths = [join(gitDir,'index'),join(gitDir,'index.lock')];
     const objects = join(common,'objects');
     const roots = writeObjects ? [objects] : [];
@@ -220,12 +315,48 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
         protectedPaths.some(root=>inside(root,location)||inside(location,root))) throw Error('Git index or object store is protected');
     }
     if (writeObjects && !(await stat(objects)).isDirectory()) throw Error('Unable to verify the Git object store');
-    const sandbox = (await profile(readScopes,null,protectedPaths,undefined,policy,git,{roots,paths})).source;
+    return {paths,roots};
+  };
+  const updateIndex = async (args: string[], writeObjects: boolean) => {
+    const sandbox = (await profile(readScopes,null,protectedPaths,undefined,policy,git,await indexStorage(writeObjects))).source;
     try {
       await read(['-c','core.splitIndex=false','-c','core.untrackedCache=false','update-index',...args],{sandbox});
     } catch {
       throw Error('Unable to update this Git index. Check for an active Git operation or a required file filter, then refresh.');
     }
+  };
+  const applyIndexHunk = async (path: string, action: GitIndexAction, selection: GitIndexHunk) => {
+    const {paths,roots} = await indexStorage(true), [index] = paths;
+    const scratch = await mkdtemp(join(await realpath(tmpdir()),'helios-index-hunk-'));
+    try {
+      const {node,paths:runtime} = await runtimePaths();
+      const indexSandbox = (await profile([index,scratch,...runtime],null,protectedPaths,undefined,policy,node,{roots:[],paths})).source;
+      const transaction = async (...files: string[]) => (await exec('/usr/bin/sandbox-exec',
+        ['-p',indexSandbox,node,'--input-type=commonjs','-e',replaceIndex,'--',index,...files],
+        {encoding:'buffer',maxBuffer:16_000_000,timeout:8000,env:{PATH:'/usr/bin:/bin',HOME:'/dev/null',LC_ALL:'C',OPENSSL_CONF:'/dev/null'}})).stdout;
+      const snapshot = await transaction().catch(()=>{throw Error('Unable to read this Git index');});
+      const before = join(scratch,'before');
+      const copy = join(scratch,'index');
+      await writeFile(before,snapshot,{flag:'wx',mode:0o600});
+      await writeFile(copy,snapshot,{flag:'wx',mode:0o600});
+      const environment = {GIT_INDEX_FILE:copy};
+      const sandbox = (await profile([...readScopes,scratch],null,protectedPaths,undefined,policy,git,{roots:[scratch,...roots]})).source;
+      const gitWithCopy = (args: string[],input?: Buffer) => read(args,{sandbox,environment,input});
+      const entry = (await gitWithCopy(['ls-files','--stage','-z','--',path])).toString();
+      const tab = entry.indexOf('\t');
+      if (!/^100(?:644|755) [a-f0-9]+ 0$/.test(entry.slice(0,tab)) || entry.slice(tab+1)!==path+'\0') {
+        throw Error('This file no longer supports hunk staging. Refresh Git changes.');
+      }
+      const kind = action==='stage' ? 'working' : 'staged';
+      const original = indexDiff(await gitWithCopy(indexDiffArgs(path,kind)),cwd,path,kind);
+      const patch = original.hunks && original.revision===selection.revision && singleIndexHunk(original.hunks,selection.index,action);
+      if (!patch) throw Error('This diff changed or the hunk is unavailable. Refresh Git changes.');
+      try {
+        await gitWithCopy(['-c','core.splitIndex=false','-c','core.untrackedCache=false','-c','apply.ignoreWhitespace=no',
+          'apply','--cached','--whitespace=nowarn', ...(action==='unstage' ? ['--reverse'] : []),'-'],Buffer.from(patch));
+      } catch { throw Error('Unable to apply the selected hunk. Refresh Git changes.'); }
+      await transaction(before,copy).catch(()=>{throw Error('Git could not replace this index. Refresh Git changes and retry.');});
+    } finally { await rm(scratch,{recursive:true,force:true}); }
   };
   const commitSnapshot = async <T>(use: (snapshot: {
     index: Buffer; inspect: (args: string[], difference?: boolean) => Promise<string>;
@@ -247,15 +378,9 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     try {
       const copy = join(scratch,'index');
       await writeFile(copy,index,{flag:'wx',mode:0o600});
-      const home = scope.homeForTests ?? homedir();
-      const xdg = (!scope.homeForTests && process.env.XDG_CONFIG_HOME) || join(home,'.config');
-      const global = scope.homeForTests ? undefined : process.env.GIT_CONFIG_GLOBAL;
-      const system = scope.homeForTests ? undefined : process.env.GIT_CONFIG_SYSTEM;
-      const configPaths = [join(home,'.gitconfig'),join(xdg,'git/config'),'/private/etc/gitconfig',global,system]
-        .filter((path): path is string=>typeof path==='string' && isAbsolute(path));
-      const locations = [...readScopes,copy,...configPaths];
-      const environment = {HOME:home,XDG_CONFIG_HOME:xdg,GIT_CONFIG_GLOBAL:global,GIT_CONFIG_SYSTEM:system,
-        GIT_CONFIG_NOSYSTEM:scope.homeForTests || process.env.GIT_CONFIG_NOSYSTEM ? '1' : undefined,GIT_INDEX_FILE:copy};
+      const config = ownerConfig();
+      const locations = [...readScopes,copy,...config.paths];
+      const environment = {...config.environment,GIT_INDEX_FILE:copy};
       const configSandbox = (await profile(locations,null,protectedPaths,undefined,policy,git)).source;
       const inspect = async (args: string[],difference=false) =>
         utf8.decode(await read(args,{sandbox:configSandbox,environment,difference}));
@@ -310,6 +435,45 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     if (working.length) await read([...apply, '-'], { sandbox, input: working });
     if (newFiles?.length) await read([...apply, '-'], { sandbox, input: newFiles });
   };
+  const restoreSeries = async (commit:string, paths:string[], steps:{patch:Buffer;reverse?:true;staged?:true}[], dryRun:boolean) => {
+    const objects=join(common,'objects');
+    if(await realpath(objects)!==objects||!(await stat(objects)).isDirectory()||deniedByPolicy(objects,policy,true)||
+      protectedPaths.some(root=>inside(root,objects)||inside(objects,root)))throw Error('Unable to verify the Git object store');
+    const scratch=dryRun ? await mkdtemp(join(await realpath(tmpdir()),'helios-restore-')) : undefined;
+    try{
+      const at=scratch??cwd, index=join(gitDir,'index');
+      const locations=new Set([index,index+'.lock',cwd]);
+      for(const path of paths){
+        for(let absolute=join(cwd,path);absolute!==cwd;absolute=dirname(absolute))locations.add(absolute);
+      }
+      if(!scratch && await canonical(index)!==index)throw Error('The Git index is outside this checkout');
+      const sandbox=(await profile([...readScopes,...(scratch?[scratch]:[])],null,protectedPaths,undefined,policy,git,{
+        roots:scratch?[scratch]:[objects],paths:scratch?[]:[...locations]
+      })).source;
+      const environment=scratch ? {GIT_INDEX_FILE:join(scratch,'index'),GIT_OBJECT_DIRECTORY:join(scratch,'objects'),
+        GIT_ALTERNATE_OBJECT_DIRECTORIES:JSON.stringify(objects)} : {};
+      const gitRead=(args:string[],input?:Buffer)=>read(args,{sandbox,at,environment,input});
+      if(scratch){
+        await mkdir(join(scratch,'objects'));
+        await gitRead(['read-tree',commit]);
+        const entries=new Set(utf8.decode(await gitRead(['ls-tree','-r','-z','--name-only',commit,'--',...paths])).split('\0'));
+        const seed=paths.filter(path=>entries.has(path));
+        if(seed.length)await gitRead(['checkout-index','--index','--stdin','-z'],Buffer.from(seed.join('\0')+'\0'));
+      }
+      const apply=['-c','core.splitIndex=false','-c','core.untrackedCache=false','-c','apply.ignoreWhitespace=no','apply','--whitespace=nowarn'];
+      for(const {patch,reverse,staged} of steps){
+        const argumentsForPatch=[...apply,...(reverse?['--reverse']:[])];
+        if(staged){
+          await gitRead([...argumentsForPatch,'--check','-'],patch);
+          await gitRead([...argumentsForPatch,'--cached','-'],patch);
+        }
+        await gitRead([...argumentsForPatch,'-'],patch);
+      }
+      if(scratch)return utf8.decode(await gitRead([...diffArgs,'--cached','--name-only','-z',commit,'--']))
+        .split('\0').filter(Boolean);
+      return [];
+    }finally{if(scratch)await rm(scratch,{recursive:true,force:true}).catch(()=>{});}
+  };
   const checkpointRef = async (id: string, commit: string, remove: boolean) => {
     if (!/^[a-f0-9-]{36}$/.test(id) || !commitId.test(commit)) throw Error('Invalid checkpoint reference');
     const ref = 'refs/helios/checkpoints/' + id, path = join(common, ref);
@@ -338,7 +502,8 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     try { await read(['index-pack','--stdin'],{sandbox,input,timeout:75_000}); }
     catch { throw Error('Could not import the verified pull request into this checkout'); }
   };
-  return { cwd, gitDir, common, protectedPaths, policy, run, read, removeWorktree, updateIndex, commitSnapshot, restoreEdits, checkpointRef, importPack };
+  return { cwd, gitDir, common, protectedPaths, policy, run, read, removeWorktree, updateIndex, applyIndexHunk, commitSnapshot, restoreEdits, restoreSeries, checkpointRef, importPack,
+    checkPushConfig,makePushPack };
 }
 
 type Checkout = NonNullable<Awaited<ReturnType<typeof openCheckout>>>;
@@ -379,9 +544,11 @@ export async function stagedGitCommit(scope: ScopeContext, message: string, auth
     if (signing.trim()==='true') throw Error('This repository requires signed commits. Use the terminal to sign and commit.');
     if (hooksPath.trim() && hooksPath.trim()!=='/dev/null') throw Error('This repository uses a custom Git hooks directory. Commit in the terminal to run those hooks.');
     if (!hooksPath.trim()) {
+      const hooksDir = join(common,'hooks');
+      if (await canonical(hooksDir)!==hooksDir) throw Error('This repository uses a linked Git hooks directory. Commit in the terminal to run those hooks.');
       const hooks = ['pre-commit','prepare-commit-msg','commit-msg','post-commit','reference-transaction'];
       for (const name of hooks) {
-        const entry = await lstat(join(common,'hooks',name)).catch(error=>{
+        const entry = await lstat(join(hooksDir,name)).catch(error=>{
           if(error.code!=='ENOENT')throw error;
         });
         if (entry?.isSymbolicLink() || entry && (entry.mode & 0o111)) {
@@ -415,8 +582,70 @@ export async function stagedGitCommit(scope: ScopeContext, message: string, auth
   });
 }
 
-export async function updateGitIndex(scope: ScopeContext, path: string, action: GitIndexAction) {
-  if (!validPath(path) || !['stage','unstage'].includes(action)) throw Error('Invalid Git index request');
+type IndexDiffKind = Exclude<GitFile['kind'], 'untracked'>;
+type IndexHunks = {header:string; bodies:string[]};
+// Compare and install under Git's own index lock. Only this helper can write the real index.
+const replaceIndex = String.raw`
+const fs = require('node:fs');
+const [index, before, after] = process.argv.slice(1);
+function readIndex() {
+  const {O_RDONLY,O_NOFOLLOW,O_NONBLOCK} = fs.constants;
+  const fd = fs.openSync(index,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+  try {
+    const info = fs.fstatSync(fd);
+    if (!info.isFile() || info.nlink!==1 || info.size>16_000_000) throw Error('Invalid index');
+    return {bytes:fs.readFileSync(fd),mode:info.mode & 0o777};
+  } finally { fs.closeSync(fd); }
+}
+if (!before) {
+  process.stdout.write(readIndex().bytes);
+} else {
+  const lock = index + '.lock';
+  const fd = fs.openSync(lock,'wx',0o600);
+  let installed = false;
+  try {
+    try {
+      const {bytes,mode} = readIndex();
+      if (!bytes.equals(fs.readFileSync(before))) throw Error('Index changed');
+      fs.writeFileSync(fd,fs.readFileSync(after));
+      fs.fchmodSync(fd,mode);
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(lock,index);
+    installed = true;
+  } finally { if (!installed) fs.unlinkSync(lock); }
+}
+`;
+
+function indexDiffArgs(path: string, kind: IndexDiffKind) {
+  return [...textPatchArgs, ...(kind==='staged' ? ['--cached'] : []), '--', path];
+}
+
+function indexDiff(raw: Buffer, cwd: string, path: string, kind: IndexDiffKind): {patch:string;hunks?:IndexHunks;revision?:string} {
+  const patch = raw.toString();
+  if (!Buffer.from(patch).equals(raw)) return {patch};
+  const [header, ...bodies] = patch.split(/(?=^@@ )/m);
+  if (!bodies.length || !/^diff --git [^\n]+\nindex [\da-f]+\.\.[\da-f]+ 100(?:644|755)\n--- [^\n]+\n\+\+\+ [^\n]+\n$/.test(header)
+    || bodies.some(body=>/^diff --/m.test(body))) return {patch};
+  const revision = createHash('sha256').update(JSON.stringify([cwd,path,kind])).update(raw).digest('hex');
+  return {patch,hunks:{header,bodies},revision};
+}
+
+function singleIndexHunk({header,bodies}: IndexHunks, index: number, action: GitIndexAction) {
+  const hunk = bodies[index];
+  const match = hunk?.match(/^@@ -(\d+)(,\d+)? \+(\d+)(,\d+)? @@/);
+  if (!match) return null;
+  const [,oldStart,oldCount='',newStart,newCount=''] = match;
+  // Earlier hunks can shift the destination. With one hunk, both ranges start at the same offset.
+  const shift = Number(oldCount===',0') - Number(newCount===',0');
+  const before = action==='stage' ? oldStart : Number(newStart) - shift;
+  const after = action==='stage' ? Number(oldStart) + shift : newStart;
+  return header + `@@ -${before}${oldCount} +${after}${newCount} @@` + hunk.slice(match[0].length);
+}
+
+export async function updateGitIndex(scope: ScopeContext, path: string, action: GitIndexAction, hunk?: GitIndexHunk) {
+  if (!validPath(path) || !['stage','unstage'].includes(action) || hunk &&
+    (!/^[a-f0-9]{64}$/.test(hunk.revision) || !Number.isSafeInteger(hunk.index) || hunk.index<0)) throw Error('Invalid Git index request');
   const target = await openCheckout(scope);
   if (!target) throw Error('Open a Git checkout to stage files');
   const absolute = join(target.cwd,path);
@@ -424,6 +653,14 @@ export async function updateGitIndex(scope: ScopeContext, path: string, action: 
     throw Error('Git path is outside the checkout or protected');
   }
   await resolve('./'+path,scope);
+  if (hunk) {
+    if (action==='stage') {
+      const entry = await lstat(absolute).catch(()=>null);
+      if (!entry?.isFile() || entry.nlink!==1) throw Error('Choose a regular Git file with one hard link to stage by hunk');
+    }
+    await target.applyIndexHunk(path,action,hunk);
+    return {ok:true};
+  }
   const status = (await target.run([...statusArgs,'--',path])).split('\0').find(row=>row.slice(3)===path);
   if (action==='stage') {
     const entry = await lstat(absolute).catch(error=>{
@@ -608,6 +845,117 @@ export async function captureGitCheckpoint(scope: ScopeContext): Promise<GitChec
     ...(newFiles.length ? { newFiles:newFiles.toString('base64') } : {}) };
 }
 
+export async function comparisonCheckpoint(scope: ScopeContext, start: string, carryEdits: boolean): Promise<GitCheckpoint> {
+  if (carryEdits) return captureGitCheckpoint(scope);
+  const checkout = await openCheckout(scope);
+  if (!checkout) throw Error('Open a Git checkout to create worktrees');
+  const { common, run } = checkout;
+  const repository = await repositoryIdentity(common);
+  const ref = start === 'HEAD' ? start : await branchId(run, start);
+  const commit = (await run(['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'])).trim();
+  if (!commitId.test(commit) || await repositoryIdentity(common) !== repository) throw Error('Unable to verify the starting commit');
+  return { common, repository, commit, staged: '', working: '' };
+}
+
+type RestoreStep = {patch:Buffer;reverse?:true;staged?:true};
+export async function prepareCheckpointRestore(scope:ScopeContext, saved:GitCheckpoint) {
+  const checkout=await openCheckout(scope);
+  if(!checkout||checkout.common!==saved.common||await repositoryIdentity(checkout.common)!==saved.repository){
+    throw Error('This checkpoint belongs to a different repository');
+  }
+  if(!commitId.test(saved.commit)||(await checkout.run(['rev-parse','--verify','--quiet',saved.commit+'^{commit}'],true)).trim()!==saved.commit){
+    throw Error('The checkpoint’s starting commit is unavailable in this repository');
+  }
+  const steps=(snapshot:GitCheckpoint,reverse?:true):RestoreStep[]=>{
+    const result:RestoreStep[]=[
+      {patch:Buffer.from(snapshot.staged,'base64'),reverse,staged:true},
+      {patch:Buffer.from(snapshot.working,'base64'),reverse},
+      {patch:Buffer.from(snapshot.newFiles??'','base64'),reverse}
+    ];
+    return (reverse?result.reverse():result).filter(step=>step.patch.length);
+  };
+  const pathsIn=async(patch:Buffer)=>{
+    if(!patch.length)return [];
+    const output=utf8.decode(await checkout.read(['apply','--numstat','-z','-'],{input:patch}));
+    return output.split('\0').filter(Boolean).map(row=>{
+      const match=/^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(row);
+      if(!match||!validPath(match[3]))throw Error('This checkpoint has an unsupported project path');
+      const absolute=join(checkout.cwd,match[3]);
+      if(deniedByPolicy(absolute,checkout.policy,true)||
+        checkout.protectedPaths.some(root=>inside(root,absolute)||inside(absolute,root)))throw Error('This checkpoint contains a protected path');
+      return match[3];
+    });
+  };
+  async function patchBetweenCommits(from:string) {
+    if(from===saved.commit)return Buffer.alloc(0);
+    const patch=await checkout!.read([...diffArgs.slice(0,-1),'--ignore-submodules=none','--raw','-z',
+      '--no-abbrev','--full-index',...binaryPatchArgs,from,saved.commit,'--']);
+    if(!patch.length)return patch;
+    const end=patch.indexOf('\0\0');
+    if(end<0)throw Error('Unable to identify the checkpoint’s committed changes');
+    const entries=utf8.decode(patch.subarray(0,end)).split('\0');
+    for(let i=0;i<entries.length;i+=2){
+      if(!/^:(000000|100644|100755|120000) (000000|100644|100755|120000) [a-f0-9]+ [a-f0-9]+ [AMDT]$/.test(entries[i])){
+        throw Error('Committed changes include unsupported Git entries. Continue in a new worktree to restore this checkpoint.');
+      }
+    }
+    return patch.subarray(end+2);
+  }
+  async function inspect() {
+    if(await gitOperationInProgress(checkout!.gitDir))throw Error('Finish the current Git operation before restoring a checkpoint');
+    const current=await captureGitCheckpoint(scope);
+    if(current.common!==saved.common||current.repository!==saved.repository)throw Error('The checkout changed. Review the restore again.');
+    const base=await patchBetweenCommits(current.commit);
+    const unchanged=!base.length&&current.staged===saved.staged&&current.working===saved.working&&(current.newFiles??'')===(saved.newFiles??'');
+    const transition:RestoreStep[]=unchanged?[]:[
+      ...steps(current,true),...(base.length?[{patch:base,staged:true as const}]:[]),...steps(saved)
+    ];
+    const paths=[...new Set((await Promise.all(transition.map(step=>pathsIn(step.patch)))).flat())].sort();
+    if(paths.length){
+      const captured=new Set(await pathsIn(Buffer.from(current.newFiles??'','base64')));
+      const [others,ignored,hidden]=await Promise.all([
+        checkout!.run(['ls-files','--others','--exclude-standard','-z','--']),
+        checkout!.run(['ls-files','--others','--ignored','--exclude-standard','-z','--']),
+        checkout!.run(['ls-files','-v','-z','--'])
+      ]);
+      const blocked=[...others.split('\0').filter(path=>!captured.has(path)),...ignored.split('\0'),
+        ...hidden.split('\0').filter(row=>/^[a-zS] /.test(row)).map(row=>row.slice(2))].filter(Boolean);
+      if(blocked.some(path=>paths.some(changed=>changed===path||changed.startsWith(path+'/')||path.startsWith(changed+'/')))){
+        throw Error('Ignored or uncaptured files overlap this restore. Move them aside before restoring.');
+      }
+      for(const path of paths){
+        const absolute=join(checkout!.cwd,path);
+        let parent=dirname(absolute);
+        while(parent!==checkout!.cwd){
+          const entry=await lstat(parent).catch(error=>{
+            if(error.code!=='ENOENT'&&error.code!=='ENOTDIR')throw error;
+          });
+          if(entry?.isSymbolicLink())throw Error('This restore would cross a symbolic link');
+          parent=dirname(parent);
+        }
+      }
+    }
+    const revision=createHash('sha256').update(JSON.stringify([current,saved,paths])).update(base).digest('hex');
+    return {current,transition,paths,revision};
+  }
+  const prepared=await inspect();
+  const stagedPaths=prepared.paths.length ? await checkout.restoreSeries(
+    prepared.current.commit,prepared.paths,[...steps(prepared.current),...prepared.transition],true).catch(()=>{
+      throw Error('This checkpoint cannot be applied safely to this checkout. Continue in a new worktree instead.');
+    }) : [];
+  return {path:checkout.cwd,commit:saved.commit,currentCommit:prepared.current.commit,
+    paths:prepared.paths,stagedPaths,revision:prepared.revision,
+    async restore(confirmed:string, recover:(snapshot:GitCheckpoint)=>Promise<void>){
+      const current=await inspect();
+      if(current.revision!==confirmed||confirmed!==prepared.revision)throw Error('The checkout changed. Review the restore again.');
+      if(!current.paths.length)throw Error('The checkout already matches this checkpoint');
+      await recover(current.current);
+      const latest=await inspect();
+      if(latest.revision!==confirmed)throw Error('The checkout changed. Review the restore again.');
+      await checkout.restoreSeries(latest.current.commit,latest.paths,latest.transition,false);
+    }};
+}
+
 export async function updateGitCheckpointRef(scope: ScopeContext, checkpoint: GitCheckpoint, id: string, remove = false) {
   const checkout = await openCheckout(scope).catch(error => {
     if (remove && (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -648,10 +996,151 @@ async function matchesRemote(run: GitRead, repository: string) {
 export async function githubRepositories(scope: ScopeContext) {
   const checkout = await openCheckout(scope);
   if (!checkout) return [];
-  return [...new Set((await hostedRemotes(checkout.run)).flatMap(remote => {
+  return githubRemoteRepositories(checkout.run);
+}
+
+async function githubRemoteRepositories(run: GitRead) {
+  return [...new Set((await hostedRemotes(run)).flatMap(remote => {
     const match = /^github\.com\/([a-z0-9][a-z0-9-]{0,38}\/[\w.-]{1,100})$/.exec(remote);
     return match && !match[1].endsWith('/.') && !match[1].endsWith('/..') ? [match[1]] : [];
   }))];
+}
+
+export async function githubPullSource(scope: ScopeContext) {
+  const checkout = await openCheckout(scope);
+  if (!checkout) throw Error('Open a Git checkout with a local branch');
+  const [ref,head,repositories] = await Promise.all([
+    checkout.run(['symbolic-ref','--quiet','HEAD'],true),
+    checkout.run(['rev-parse','--verify','--quiet','HEAD^{commit}'],true),
+    githubRemoteRepositories(checkout.run)
+  ]);
+  const branch = /^refs\/heads\/(.+)$/.exec(ref.trim())?.[1];
+  if (!branch || !/^[a-f0-9]{40}$/.test(head.trim())) throw Error('Check out a local branch with a commit first');
+  if (!repositories.length) throw Error('Add a GitHub remote to this checkout first');
+  return {branch,head:head.trim(),repositories};
+}
+
+const publishConfigKeys = '^([Rr][Ee][Mm][Oo][Tt][Ee]\\.|include\\.|includeif\\.|extensions\\.worktreeconfig$)';
+const publishConfig = ['config','--local','--no-includes','--name-only','--get-regexp',publishConfigKeys];
+// Hold Git's own config lock while checking the reviewed snapshot and attaching origin.
+const addOriginTransaction = String.raw`
+import hashlib, os, stat, sys
+common, identity, expected, repository = sys.argv[1:]
+root = os.open(common, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    folder = os.fstat(root)
+    if f'{folder.st_dev}:{folder.st_ino}' != identity:
+        raise ValueError('Repository changed')
+    lock = os.open('config.lock', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=root)
+    try:
+        with os.fdopen(lock, 'wb') as output:
+            config = os.open('config', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
+            with os.fdopen(config, 'rb') as source:
+                info = os.fstat(config)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise ValueError('Unsafe config')
+                data = source.read(1048577)
+            if len(data) > 1048576 or hashlib.sha256(data).hexdigest() != expected:
+                raise ValueError('Config changed')
+            origin = '\n\n[remote "origin"]\n\turl = https://github.com/' + repository + '.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n'
+            os.fchmod(lock, stat.S_IMODE(info.st_mode) & 0o777)
+            output.write(data + origin.encode('ascii'))
+            output.flush()
+            os.fsync(lock)
+        os.rename('config.lock', 'config', src_dir_fd=root, dst_dir_fd=root)
+    except BaseException:
+        os.unlink('config.lock', dir_fd=root)
+        raise
+finally:
+    os.close(root)
+`;
+
+export async function prepareGithubPublishSource(scope:ScopeContext) {
+  const checkout=await openCheckout(scope);
+  if(!checkout)throw Error('Open a Git checkout with a local branch');
+  const {cwd,common,protectedPaths,policy,run}=checkout;
+  const config=join(common,'config'), lock=config+'.lock';
+  const info=await lstat(config);
+  if(!info.isFile()||info.nlink!==1||info.size>1048576||await canonical(config)!==config||
+    deniedByPolicy(config,policy,true)||protectedPaths.some(root=>inside(root,config)))throw Error('Unable to verify this Git config');
+  const readConfig=(await profile([config],null,protectedPaths,undefined,policy,'/bin/cat')).source;
+  const fingerprint=async()=>{
+    const {stdout}=await exec('/usr/bin/sandbox-exec',['-p',readConfig,'/bin/cat',config],{
+      encoding:'buffer',timeout:5000,maxBuffer:1048576,env:{PATH:'/usr/bin:/bin',LC_ALL:'C'}
+    });
+    return createHash('sha256').update(stdout).digest('hex');
+  };
+  const identity=await repositoryIdentity(common), configHash=await fingerprint();
+  const [ref,commit,keys]=await Promise.all([
+    run(['symbolic-ref','--quiet','--no-recurse','HEAD'],true),
+    run(['rev-parse','--verify','--quiet','HEAD^{commit}'],true),
+    run(publishConfig,true)
+  ]);
+  const branch=/^refs\/heads\/(.+)$/.exec(ref.trim())?.[1], head=commit.trim();
+  if(!branch||!branchRef.test('refs/heads/'+branch)||!/^[a-f0-9]{40}$/.test(head))throw Error('Check out a local branch with a commit first');
+  if(keys.trim())throw Error('Publishing requires a repository without existing remotes or included Git config.');
+  if(configHash!==await fingerprint()||identity!==await repositoryIdentity(common))throw Error('The Git config changed. Review it again.');
+  const developer=await developerDir();
+  if(!developer)throw Error('Publishing requires Apple developer tools');
+  const python=await realpath(join(developer,'Library/Frameworks/Python3.framework/Versions/Current/Resources/Python.app/Contents/MacOS/Python'))
+    .catch(()=>realpath(join(developer,'usr/bin/python3')));
+  return {cwd,common,identity,configHash,branch,head,async addOrigin(repository:string) {
+    if(!pushRepository(repository))throw Error('Invalid GitHub repository');
+    const {source}=await profile([common],null,protectedPaths,undefined,policy,python,{roots:[],paths:[config,lock]});
+    await exec('/usr/bin/sandbox-exec',['-p',source,python,'-I','-B','-c',addOriginTransaction,common,identity,configHash,repository],
+      {timeout:8000,maxBuffer:8192,env:{PATH:'/usr/bin:/bin',HOME:'/dev/null',LC_ALL:'C'}}).catch(()=>{
+        throw Error('Git could not add origin. Check whether the local config changed or is locked.');
+      });
+  }};
+}
+
+export async function prepareGithubBranchPush(scope:ScopeContext,branch:string,head:string,previous:string|null,tips:Iterable<string>) {
+  const checkout=await openCheckout(scope);
+  const valid=(value:string)=>/^[a-f0-9]{40}$/.test(value);
+  if(!checkout||!valid(head)||previous!==null&&!valid(previous)||!branchRef.test('refs/heads/'+branch))throw Error('Invalid Git branch');
+  await checkout.checkPushConfig();
+  const [at,shallow,grafts]=await Promise.all([
+    checkout.run(['rev-parse','--verify','refs/heads/'+branch+'^{commit}']),
+    checkout.run(['rev-parse','--is-shallow-repository']),
+    lstat(join(checkout.common,'info/grafts')).then(()=>true,error=>{
+      if(error.code!=='ENOENT')throw error;
+      return false;
+    })
+  ]);
+  if(at.trim()!==head)throw Error('The local branch changed. Review the push again.');
+  if(shallow.trim()!=='false'||grafts)throw Error('Use a full checkout without grafts to publish this branch');
+  if(previous!==null&&previous!==head){
+    const mergeBase=await checkout.run(['merge-base',previous,head],true).catch(()=>'');
+    if(mergeBase.trim()!==previous)throw Error('The GitHub branch has changes outside this local history. Fetch and integrate them before pushing.');
+  }
+  if(previous===head)return null;
+  const candidates=[...new Set([...(previous?[previous]:[]),...tips])].filter(valid).slice(0,512);
+  const known=candidates.length ? utf8.decode(await checkout.read(['cat-file','--batch-check=%(objectname) %(objecttype)'],{
+    input:Buffer.from(candidates.join('\n')+'\n')
+  })).split('\n').flatMap(row=>{
+    const match=/^([a-f0-9]{40}) commit$/.exec(row);
+    return match&&candidates.includes(match[1])?[match[1]]:[];
+  }):[];
+  const revisions=[head,...known.map(hash=>'^'+hash)];
+  const commits=await checkout.run(['rev-list',...revisions,'--']);
+  if(commits){
+    const changes=utf8.decode(await checkout.read(['diff-tree','--stdin','--no-commit-id','--name-only','-r','-m','--root',
+      '-z','--no-renames','--no-ext-diff','--no-textconv','--ignore-submodules=none','--no-relative'],{input:Buffer.from(commits)}));
+    for(const path of changes.split('\0').filter(Boolean)){
+      const location=join(checkout.cwd,path);
+      if(!validPath(path)||deniedByPolicy(location,checkout.policy,true)||checkout.protectedPaths.some(root=>inside(root,location))){
+        throw Error('Commits to publish contain a protected path. Remove it from the outgoing history before pushing.');
+      }
+    }
+  }
+  return async (send:(pack:string)=>Promise<void>)=>{
+    const temp=await mkdtemp(join(await realpath(tmpdir()),'helios-push-'));
+    try{
+      const path=join(temp,'objects.pack');
+      await checkout.makePushPack(revisions,path);
+      await send(path);
+    }finally{await rm(temp,{recursive:true,force:true}).catch(()=>{});}
+  };
 }
 
 export async function githubPullCheckout(scope: ScopeContext, repository: string) {
@@ -788,6 +1277,25 @@ export async function createGitWorktree(scope: ScopeContext, { name, start, base
   }
 }
 
+async function branchChoices(run: GitRead) {
+  const refs = await run(['for-each-ref', '--format=%(refname)%09%(symref)', 'refs/heads', 'refs/remotes']);
+  return refs.trimEnd().split('\n').filter(Boolean).flatMap(line => {
+    const [ref, target] = line.split('\t');
+    return target ? [] : [ref];
+  });
+}
+
+export async function worktreeBases(scope: ScopeContext) {
+  const checkout = await openCheckout(scope);
+  if (!checkout) return null;
+  const [branch, bases, head] = await Promise.all([
+    checkout.run(['symbolic-ref', '--quiet', 'HEAD'], true),
+    branchChoices(checkout.run),
+    checkout.run(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], true),
+  ]);
+  return { branch: branch.trim().replace(/^refs\/heads\//,'') || null, bases, hasHead: commitId.test(head.trim()) };
+}
+
 export function gitReview(scope: ScopeContext): Promise<GitStatus | null>;
 export function gitReview(scope: ScopeContext, query: GitFile | GitComparisonFile | GitCommitFile | GitExport): Promise<GitPatch | null>;
 export function gitReview(scope: ScopeContext, query: GitCommitQuery): Promise<GitChangedFiles | null>;
@@ -808,7 +1316,7 @@ export async function gitReview(scope: ScopeContext, query?: GitQuery): Promise<
   return readGitReview(scope,checkout,query);
 }
 
-async function readGitReview(scope: ScopeContext, checkout: NonNullable<Awaited<ReturnType<typeof openCheckout>>>, query?: GitQuery): Promise<GitReviewResult> {
+async function readGitReview(scope: ScopeContext, checkout: Checkout, query?: GitQuery, allowIndexHunks = true): Promise<GitReviewResult> {
   const { cwd, common, protectedPaths, policy, run } = checkout;
   const visible = (path: string) => {
     const absolute = join(cwd, path);
@@ -849,7 +1357,7 @@ async function readGitReview(scope: ScopeContext, checkout: NonNullable<Awaited<
   if (query && 'worktrees' in query) {
     if (!('checkout' in query)) return worktreeChoices(await run(['worktree','list','--porcelain','-z']),cwd,common,protectedPaths,policy);
     const {target,selected} = await otherWorktree(checkout,query.checkout);
-    if ('review' in query) return readGitReview({...scope,cwd:target.cwd,dirs:[],protectedPaths},target,query.selection);
+    if ('review' in query) return readGitReview({...scope,cwd:target.cwd,dirs:[],protectedPaths},target,query.selection,false);
     if ('cleanup' in query) return {blockers:await worktreeCleanup(target,selected)};
     const status = await target.run(['status','--porcelain=v1','-z','--ignore-submodules=all','--untracked-files=normal','--no-renames']);
     return {changed:status.length>0};
@@ -910,16 +1418,13 @@ async function readGitReview(scope: ScopeContext, checkout: NonNullable<Awaited<
       if (status !== `?? ${query.path}\0`) throw Error('This file is not untracked');
       return { patch: await run([...diffArgs, '--no-index', '--', '/dev/null', query.path], true) };
     }
-    return { patch: await run([...diffArgs, ...(query.kind === 'staged' ? ['--cached'] : []), '--', query.path]) };
+    const {patch,revision} = indexDiff(await checkout.read(indexDiffArgs(query.path,query.kind)),cwd,query.path,query.kind);
+    return {patch,...(allowIndexHunks && revision ? {hunkRevision:revision} : {})};
   }
-  const [status, refs] = await Promise.all([
+  const [status, bases] = await Promise.all([
     run([...statusArgs, '--branch']),
-    run(['for-each-ref', '--format=%(refname)%09%(symref)', 'refs/heads', 'refs/remotes'])
+    branchChoices(run)
   ]);
-  const bases = refs.trimEnd().split('\n').filter(Boolean).flatMap(line => {
-    const [ref, target] = line.split('\t');
-    return target ? [] : [ref];
-  });
   const [header, ...rows] = status.split('\0');
   const branch = header.slice(3).replace(/^(?:No commits yet on |Initial commit on )/, '').split('...')[0];
   const files = rows.flatMap(row => {
@@ -927,5 +1432,7 @@ async function readGitReview(scope: ScopeContext, checkout: NonNullable<Awaited<
     if (!visible(path)) return [];
     return [{ path, staged: row[0], working: row[1] }];
   });
-  return { branch, bases, files };
+  const canPublish = allowIndexHunks && bases.includes('refs/heads/'+branch) &&
+    await run(publishConfig,true).then(keys=>!keys.trim(),()=>false);
+  return { branch, bases, files, ...(canPublish ? {canPublish:true} : {}) };
 }

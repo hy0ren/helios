@@ -24,7 +24,7 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
           JSON.stringify(input).length > 24_000) throw Error('Invalid confirmation request');
       if (!ownSocket()) throw Error('Helios brain is not running');
       const path = '/api/harness/sessions/' + id + '/' + group + '/';
-      const preview = await brain(socket, 'POST', path + 'preview-'+scope, input);
+      const preview = await brain(socket, 'POST', path + 'preview-'+scope, input, {}, ['push','restore','publish'].includes(scope) ? 45_000 : 10_000);
       if (preview.status !== 200) return { ok: false, error: preview.json.error ?? 'Could not prepare the request' };
       if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
       const {message,detail,label,submission=input}=confirmDetails(preview.json);
@@ -34,7 +34,8 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
       });
       if (confirm.response !== 0) return { ok: false, cancelled: true };
       if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
-      const result = await brain(socket, 'POST', path + 'submit-'+scope, submission, { 'x-helios-approver': 'desktop' }, group==='git' ? 45_000 : 25_000);
+      const result = await brain(socket, 'POST', path + 'submit-'+scope, submission, { 'x-helios-approver': 'desktop' },
+        ['push','publish'].includes(scope) ? 220_000 : group==='git' ? 45_000 : 25_000);
       return result.status === 200 ? { ok: true, ...result.json } : { ok: false, error: result.json.error ?? 'Could not submit the request' };
     });
   }
@@ -61,6 +62,59 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
     detail:[path,branch+' · '+author,files.length+' staged '+(files.length===1?'path':'paths'),message].join('\n\n'),
     submission:{message,revision},
   }),()=>globalThis.__heliosCommitDialog,'git');
+  confirmSubmission('init',({path,branch,revision})=>({
+    label:'Initialize Git',message:'Initialize a Git repository in this folder?',
+    detail:[path,'Initial branch: '+branch,'Existing files will be left unstaged.'].join('\n\n'),
+    submission:{revision},
+  }),()=>globalThis.__heliosGitInitDialog,'git');
+  confirmSubmission('push',({repository,branch,previous,head,revision})=>({
+    label:'Push branch',message:'Push this branch to GitHub?',
+    detail:[repository+':'+branch,previous ? previous+' → '+head : 'New branch at '+head].join('\n\n'),
+    submission:{repository,revision},
+  }),()=>globalThis.__heliosPushDialog,'git');
+  confirmSubmission('publish',({repository,branch,head,private:isPrivate,revision})=>({
+    label:'Publish repository',message:'Publish this repository to GitHub?',
+    detail:[repository,isPrivate?'Private repository':'Public repository',
+      'Branch '+branch+' at '+head,'Files and commit history reachable from this commit will be uploaded.'].join('\n\n'),
+    submission:{name:repository.split('/')[1],private:isPrivate,revision},
+  }),()=>globalThis.__heliosPublishDialog,'git');
+  confirmSubmission('restore',({checkpoint,path,label,commit,currentCommit=commit,paths,stagedPaths=[],revision})=>({
+    label:'Restore checkpoint',message:'Restore “'+label+'” in this checkout?',
+    detail:[path,'Snapshot '+commit.slice(0,12)+' · Current commit '+currentCommit.slice(0,12),
+      paths.length+' affected paths · '+stagedPaths.length+' staged after restore',
+      'Helios will save a recovery checkpoint for the current edits before restoring.'].join('\n\n'),
+    submission:{checkpoint,revision},
+  }),()=>globalThis.__heliosRestoreDialog,'git');
+  confirmSubmission('creation',({repository,headRepository,branch,base,headCommit,baseCommit,title,body,draft,revision})=>({
+    label:draft?'Create draft PR':'Create pull request',
+    message:'Create this pull request on GitHub?',
+    detail:[headRepository+':'+branch+' ('+headCommit.slice(0,12)+') → '+repository+':'+base+' ('+baseCommit.slice(0,12)+')',title,body].filter(Boolean).join('\n\n'),
+    submission:{repository,headRepository,base,title,body,draft,revision},
+  }),()=>globalThis.__heliosPullCreationDialog);
+  confirmSubmission('merge',({url,title,base,head,revision,method})=>({
+    label:'Merge pull request',message:'Merge this pull request on GitHub?',
+    detail:[url,title,head+' → '+base,({merge:'Merge commit',squash:'Squash and merge',rebase:'Rebase and merge'})[method],
+      'Head '+revision.slice(41,53)+' · Base '+revision.slice(0,12)].join('\n\n'),
+  }),()=>globalThis.__heliosPullMergeDialog);
+  ipcMain.handle('helios:clone-project', async (event, input) => {
+    if (!trusted(event)) throw Error('Forbidden');
+    if (!input || typeof input !== 'object' || typeof input.repository !== 'string' || typeof input.parent !== 'string' ||
+        JSON.stringify(input).length > 24_000) throw Error('Invalid confirmation request');
+    if (!ownSocket()) throw Error('Helios brain is not running');
+    const preview = await brain(socket, 'POST', '/api/harness/projects/preview-clone', { repository: input.repository, parent: input.parent });
+    if (preview.status !== 200) return { ok: false, error: preview.json.error ?? 'Could not prepare the request' };
+    if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
+    const { repository, parent, path, revision } = preview.json;
+    const confirm = test ? { response: globalThis.__heliosCloneDialog ?? 1 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+      type: 'question', buttons: ['Clone repository', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+      message: 'Clone this GitHub repository?', detail: [repository, path].join('\n\n'),
+    });
+    if (confirm.response !== 0) return { ok: false, cancelled: true };
+    if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
+    const result = await brain(socket, 'POST', '/api/harness/projects/submit-clone', { repository, parent, revision },
+      { 'x-helios-approver': 'desktop' }, 120_000);
+    return result.status === 200 ? { ok: true, ...result.json } : { ok: false, error: result.json.error ?? 'Could not submit the request' };
+  });
   // Adding a phone hands out a sign-up link, so it needs the native dialog like an approval.
   ipcMain.handle('helios:pair', async event => {
     if (!trusted(event)) throw Error('Forbidden');
@@ -84,6 +138,21 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
     if (confirm.response !== 0) return { ok: false, cancelled: true };
     const r = await brain(socket, 'POST', '/api/ingest-tokens', { scope: 'health' }, { 'x-helios-approver': 'desktop' });
     return r.status === 201 ? { ok: true, ...r.json } : { ok: false, error: r.json.error ?? `Helios answered ${r.status}` };
+  });
+  ipcMain.handle('helios:remove-passkey', async (event, id) => {
+    if (!trusted(event)) throw Error('Forbidden');
+    if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) throw Error('Invalid passkey');
+    if (!ownSocket()) throw Error('Helios brain is not running');
+    const list = await brain(socket, 'GET', '/api/passkeys');
+    const key = Array.isArray(list.json) ? list.json.find(k => k.id === id) : undefined;
+    if (!key) return { ok: false, error: 'That passkey is already removed.' };
+    const confirm = test ? { response: globalThis.__heliosPasskeyDialog ?? 0 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+      type: 'warning', buttons: ['Remove passkey', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+      message: `Remove the passkey “${key.name}”?`, detail: 'It can no longer sign in to Helios, and anything signed in with it is signed out. The passkey stays in your password manager until you delete it there.',
+    });
+    if (confirm.response !== 0) return { ok: false, cancelled: true };
+    const r = await brain(socket, 'DELETE', `/api/passkeys/${id}`, undefined, { 'x-helios-approver': 'desktop' });
+    return r.status === 200 ? { ok: true, ...r.json } : { ok: false, error: r.json.error ?? `Helios answered ${r.status}` };
   });
   ipcMain.handle('helios:approve', async (event, input) => {
     if (!trusted(event)) throw Error('Forbidden');

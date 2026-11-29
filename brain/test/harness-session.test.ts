@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, realpath, rm, appendFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { harnessHttp } from '../src/harness/http.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../src/vault.ts';
@@ -9,15 +11,36 @@ import { Index } from '../src/index-db.ts';
 import { EventLog } from '../src/log.ts';
 import { createHarness, type Backend, type HarnessContext } from '../src/harness/session.ts';
 import { writeGitHistory } from '../../app/tests/fixtures/git-history.mjs';
-async function fixture(t: any, backendFactory?: any) {
+async function fixture(t: any, backendFactory?: any, overrides:Partial<Parameters<typeof createHarness>[0]>={}) {
   const dir = await mkdtemp(join(tmpdir(), 'harness-'));
   const vault = new Vault(join(dir,'vault')); await vault.ensureLayout(); const index = new Index(':memory:');
-  const deps = {vault,index,log:new EventLog(vault),dataDir:dir,backendFactory};
+  const deps = {vault,index,log:new EventLog(vault),dataDir:dir,backendFactory,...overrides};
   const harness = await createHarness(deps);
   t.after(async () => { await harness.close(); await rm(dir, {recursive:true,force:true}); });
   return {dir,vault,index,deps,harness};
 }
 async function idle(h: any,id: string) { for(let i=0;i<200;i++){ if(h.get(id).state==='idle') return; await new Promise(r=>setTimeout(r,5)); } throw Error('timeout'); }
+test('creating a project session with a first message saves and runs exactly one turn', async t => {
+  const seen:string[]=[];
+  const f=await fixture(t,()=>({
+    async *turn(_history:unknown,text:string) { seen.push(text); yield {t:'text',v:'first reply'}; },
+    close() {}
+  }));
+  const config={cwd:f.dir,backend:'Local coder',mode:'plan'} as const;
+  await assert.rejects(f.harness.create({...config,firstMessage:'   '}),/invalid .*message/i);
+  assert.equal(f.harness.list().length,0);
+  const {id}=await f.harness.create({...config,firstMessage:'First queued prompt'});
+  assert.equal(f.harness.get(id).title,'First queued prompt');
+  assert.equal(f.harness.get(id).mode,'plan');
+  assert.equal(f.harness.events(id).filter(e=>e.t==='user').length,1);
+  await idle(f.harness,id);
+  assert.deepEqual(seen,['First queued prompt']);
+  assert.ok(f.harness.events(id).some(e=>e.t==='text'&&e.v==='first reply'));
+  await f.harness.close();
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});
+  t.after(()=>recovered.close());
+  assert.equal(recovered.events(id).filter(e=>e.t==='user').length,1);
+});
 test('a project screenshot reaches the selected model for one turn and only its marker is stored', async t => {
   const jpeg = Buffer.from([0xff,0xd8,0xff,0xe0,0,2,0xff,0xd9]).toString('base64');
   const seen: (string|undefined)[] = [];
@@ -88,6 +111,194 @@ test('session pins and archives survive restart without changing turn history', 
   assert.equal(restored.pinned, true);
   assert.deepEqual(recovered.events(id), events);
 });
+test('settled sessions persist independently and reopen only after a saved turn', async t => {
+  let release!:()=>void;
+  const f=await fixture(t,()=>({async *turn(){await new Promise<void>(resolve=>{release=resolve;});yield {t:'text',v:'reply'};},close(){}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'plan'});
+  assert.equal(f.harness.get(id).settled,false);
+  await assert.rejects(f.harness.organizeProject(f.harness.get(id).cwd,{settled:true} as any),/invalid project organization/i);
+  await f.harness.organizeSession(id,{pinned:true});
+  await f.harness.organizeSession(id,{settled:true});
+  assert.equal(f.harness.get(id).pinned,true);
+  await f.harness.close();
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});
+  t.after(()=>recovered.close());
+  assert.equal(recovered.get(id).settled,true);
+  const write=f.vault.write.bind(f.vault);
+  f.vault.write=async()=>{throw Error('test write failure');};
+  try { await assert.rejects(recovered.send(id,'failed'),/test write failure/); }
+  finally { f.vault.write=write; }
+  assert.equal(recovered.get(id).settled,true);
+  await recovered.send(id,'continue');
+  assert.equal(recovered.get(id).settled,false);
+  await assert.rejects(recovered.organizeSession(id,{settled:true}),/active work/i);
+  while(!release)await new Promise(r=>setTimeout(r,5));
+  release();await idle(recovered,id);
+  await recovered.organizeSession(id,{settled:true});
+  await recovered.organizeSession(id,{archived:true});
+  assert.equal(recovered.get(id).settled,true);
+  await recovered.organizeSession(id,{settled:false});
+  await assert.rejects(recovered.organizeSession(id,{settled:true}),/unarchive/i);
+});
+test('inactive project chats settle after seven days and keep explicit overrides after restart', async t => {
+  const day=24*60*60*1000;
+  let now=Date.now();
+  const f=await fixture(t,()=>({async *turn(){yield {t:'text',v:'reply'};},close(){}}),{now:()=>now,autoSettleIntervalMs:20});
+  const config={cwd:f.dir,backend:'Local coder',mode:'plan'} as const;
+  const [due,optedOut,pinned,snoozed,draft]=await Promise.all(Array.from({length:5},()=>f.harness.create(config)));
+  for(const {id} of [due,optedOut,pinned,snoozed]){
+    await f.harness.send(id,'work'); await idle(f.harness,id);
+  }
+  await f.harness.organizeSession(optedOut.id,{autoSettle:false});
+  await f.harness.organizeSession(pinned.id,{pinned:true});
+  await f.harness.organizeSession(snoozed.id,{snoozedUntil:'indefinite'});
+  now+=7*day-1;
+  await new Promise(r=>setTimeout(r,40));
+  assert.equal(f.harness.get(due.id).settled,false);
+  await f.harness.close();
+  now+=1;
+  const recovered=await createHarness(f.deps);
+  try {
+    assert.equal(recovered.get(due.id).settled,true);
+    assert.equal(recovered.get(optedOut.id).autoSettle,false);
+    for(const {id} of [optedOut,pinned,snoozed,draft])assert.equal(recovered.get(id).settled,false);
+    await recovered.organizeSession(due.id,{settled:false});
+    await recovered.organizeSession(optedOut.id,{autoSettle:true});
+    await recovered.organizeSession(snoozed.id,{snoozedUntil:null});
+    await new Promise(r=>setTimeout(r,40));
+    for(const {id} of [due,optedOut,snoozed])assert.equal(recovered.get(id).settled,false);
+    assert.equal(recovered.get(optedOut.id).autoSettle,undefined);
+    now+=7*day;
+    for(let i=0;i<100&&!recovered.get(due.id).settled;i++)await new Promise(r=>setTimeout(r,10));
+    assert.equal(recovered.get(due.id).settled,true);
+  } finally { await recovered.close(); }
+});
+test('auto-settle measures inactivity from the end of a running turn', async t => {
+  const day=24*60*60*1000;
+  let now=Date.now();
+  const {promise:waiting,resolve:entered}=Promise.withResolvers<void>();
+  const {promise:blocked,resolve:release}=Promise.withResolvers<void>();
+  const f=await fixture(t,()=>({async *turn(){entered();await blocked;yield {t:'text',v:'reply'};},close(){release();}}),{now:()=>now,autoSettleIntervalMs:20});
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'plan'});
+  await f.harness.send(id,'long turn'); await waiting;
+  now+=8*day;
+  try {
+    await new Promise(r=>setTimeout(r,40));
+    assert.equal(f.harness.get(id).settled,false);
+  } finally { release(); }
+  await idle(f.harness,id);
+  await new Promise(r=>setTimeout(r,40));
+  assert.equal(f.harness.get(id).settled,false);
+  now+=7*day;
+  for(let i=0;i<100&&!f.harness.get(id).settled;i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(f.harness.get(id).settled,true);
+});
+test('a project chat settles when all of its watched pulls finish', {skip:process.platform!=='darwin'}, async t => {
+  const revision='a'.repeat(40)+'.'+'b'.repeat(40);
+  const finished=new Set<number>();
+  const github=Object.assign(async()=>({revision}),{
+    watch:async ({number}:{number:number})=>({revision,state:finished.has(number)?'Merged':'Open',conflict:false,comments:0}),
+  }) as unknown as NonNullable<Parameters<typeof createHarness>[0]['githubPull']>;
+  const f=await fixture(t,undefined,{githubPull:github,pullWatchIntervalMs:20,autoSettleIntervalMs:20});
+  const cwd=await realpath(await mkdtemp(join(tmpdir(),'harness-watch-checkout-')));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  execFileSync('/usr/bin/git',['init','-q',cwd]);
+  execFileSync('/usr/bin/git',['-C',cwd,'remote','add','origin','https://github.com/fixture/project.git']);
+  const {id}=await f.harness.create({cwd,backend:'Local coder',mode:'plan'});
+  const pulls=[1,2].map(number=>`https://github.com/fixture/project/pull/${number}`);
+  for(const link of pulls){
+    await f.harness.setPullLink(id,{link,revision});
+    await f.harness.setPullWatch(id,true,link);
+  }
+  finished.add(1);
+  for(let i=0;i<100&&(await f.harness.pullWatch(id,pulls[0])).enabled;i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal((await f.harness.pullWatch(id,pulls[0])).state,'Merged');
+  assert.equal(f.harness.get(id).settled,false);
+  finished.add(2);
+  for(let i=0;i<100&&!f.harness.get(id).settled;i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(f.harness.get(id).settled,true);
+  await f.harness.organizeSession(id,{settled:false});
+  await new Promise(r=>setTimeout(r,40));
+  assert.equal(f.harness.get(id).settled,false);
+});
+test('project snooze survives restart, expires, and clears on a saved message', async t => {
+  const f=await fixture(t,()=>({async *turn(){yield {t:'text',v:'reply'};},close(){}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'plan'});
+  await assert.rejects(f.harness.organizeSession(id,{snoozedUntil:'tomorrow'}),/invalid session organization/i);
+  await assert.rejects(f.harness.organizeSession(id,{snoozedUntil:new Date(0).toISOString()}),/future/i);
+  await f.harness.organizeSession(id,{snoozedUntil:'indefinite'});
+  await f.harness.close();
+  const recovered=await createHarness(f.deps);
+  t.after(()=>recovered.close());
+  assert.equal(recovered.get(id).snoozedUntil,'indefinite');
+  assert.equal((f.index.list('chats')[0] as any).snoozedUntil,'indefinite');
+  await recovered.organizeSession(id,{snoozedUntil:new Date(Date.now()+200).toISOString()});
+  for(let i=0;i<200&&(f.index.list('chats')[0] as any).snoozedUntil;i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(recovered.get(id).snoozedUntil,undefined);
+  assert.equal((f.index.list('chats')[0] as any).snoozedUntil,undefined);
+  assert.deepEqual(recovered.events(id),[]);
+  await recovered.organizeSession(id,{snoozedUntil:'indefinite'});
+  const write=f.vault.write.bind(f.vault);
+  f.vault.write=async()=>{throw Error('test write failure');};
+  try { await assert.rejects(recovered.send(id,'failed'),/test write failure/); }
+  finally { f.vault.write=write; }
+  assert.equal(recovered.get(id).snoozedUntil,'indefinite');
+  await recovered.send(id,'continue'); await idle(recovered,id);
+  assert.equal(recovered.get(id).snoozedUntil,undefined);
+  const wakeAt=Date.now()+200;
+  await recovered.organizeSession(id,{snoozedUntil:new Date(wakeAt).toISOString()});
+  await recovered.close();
+  await new Promise(r=>setTimeout(r,Math.max(0,wakeAt-Date.now()+10)));
+  const restarted=await createHarness(f.deps);
+  t.after(()=>restarted.close());
+  assert.equal(restarted.get(id).snoozedUntil,undefined);
+  assert.equal((f.index.list('chats')[0] as any).snoozedUntil,undefined);
+});
+test('a permission request wakes a running snoozed chat before the user answers', async t => {
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const f=await fixture(t,()=>({async *turn(_history:unknown,_text:string,ctx:HarnessContext){
+    await gate;
+    await ctx.waitPermission({id:'snooze-permission',name:'fixture',input:{},reason:'Needs your input'});
+    yield {t:'text',v:'reply'};
+  },close(){}}));
+  t.after(()=>release());
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'default'});
+  await f.harness.send(id,'start');
+  try {
+    const snoozed=await f.harness.organizeSession(id,{snoozedUntil:'indefinite'});
+    assert.notEqual(snoozed.state,'idle');
+    assert.equal(snoozed.snoozedUntil,'indefinite');
+  } finally { release(); }
+  for(let i=0;i<200&&f.harness.get(id).state!=='waiting';i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(f.harness.get(id).state,'waiting');
+  assert.equal(f.harness.get(id).snoozedUntil,undefined);
+  await assert.rejects(f.harness.organizeSession(id,{snoozedUntil:'indefinite'}),/pending approval/i);
+  await f.harness.permission(id,'snooze-permission','deny'); await idle(f.harness,id);
+});
+test('a snooze expiry cannot recreate a chat moved to Trash', async t => {
+  const f=await fixture(t);
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'plan'});
+  const [{path}]=await f.vault.list('Chats');
+  await f.harness.organizeSession(id,{snoozedUntil:new Date(Date.now()+200).toISOString()});
+  const {promise:writing,resolve:startWrite}=Promise.withResolvers<void>();
+  const {promise:blocked,resolve:releaseWrite}=Promise.withResolvers<void>();
+  const {promise:timedOut,reject:rejectWait}=Promise.withResolvers<never>();
+  const timeout=setTimeout(()=>rejectWait(Error('No wake write')),3000);
+  const write=f.vault.write.bind(f.vault);
+  f.vault.write=async(...args)=>{startWrite();await blocked;return write(...args);};
+  try {
+    await Promise.race([writing,timedOut]);
+    const trashed=f.harness.trashChat(path,'Snoozed project');
+    releaseWrite();
+    assert.deepEqual(await trashed,[path]);
+    assert.deepEqual(await f.vault.list('Chats'),[]);
+  } finally {
+    clearTimeout(timeout);
+    releaseWrite();
+    f.vault.write=write;
+  }
+});
 test('a manually named session keeps its title across restart and the first prompt', async t => {
   const f = await fixture(t, () => ({ async *turn() { yield { t: 'text', v: 'reply' }; }, close() {} }));
   const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan' });
@@ -147,6 +358,44 @@ test('starting an isolated session validates first, then opens a named worktree'
   assert.ok(recovered.events(fork).some(e => e.t === 'text' && e.v === 'private reply'));
   assert.equal(await readFile(join(handoff, 'readme.txt'), 'utf8'), 'pending edit\n');
   assert.equal(await readFile(join(path, 'readme.txt'), 'utf8'), 'pending edit\n');
+});
+test('new worktrees select a listed base without changing the source checkout', { skip: process.platform !== 'darwin' }, async t => {
+  const f = await fixture(t);
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'helios-bases-')));
+  t.after(() => rm(root, {recursive:true,force:true}));
+  const cwd = join(root, 'repo'); await mkdir(cwd);
+  execFileSync('/usr/bin/git', ['-C',cwd,'init','-q','-b','feature'], {env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'}});
+  const history = await writeGitHistory(cwd, 'feature');
+  const server = createServer((req,res) => void harnessHttp(f.harness,new URL(req.url!,'http://x').pathname,req,res)).listen(0,'127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening',resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${(server.address() as {port:number}).port}/api/harness/projects/worktree-bases`;
+  const lookup = (folder:unknown) => fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({folder})});
+  const result = await lookup(cwd);
+  assert.equal(result.status,200);
+  assert.deepEqual(await result.json(), {branch:'feature',bases:['refs/heads/feature','refs/remotes/origin/main'],hasHead:true});
+  const alias=join(root,'alias');
+  await symlink(cwd,alias);
+  assert.equal((await (await lookup(alias)).json()).branch,'feature');
+  assert.equal(await (await lookup(root)).json(),null);
+  assert.equal((await lookup(f.vault.root)).status,400);
+  assert.equal((await lookup('relative')).status,400);
+  const config = {cwd,backend:'Local coder',mode:'plan'} as const;
+  for (const start of [history.base, 'origin/main', 'refs/tags/v1', 'HEAD~1']) {
+    await assert.rejects(f.harness.create({...config,worktree:{name:'bad',start}}),/invalid/i);
+  }
+  await assert.rejects(f.harness.create({...config,worktree:{name:'bad',start:'refs/remotes/origin/main',carryEdits:true}}),/current commit/i);
+  const {id} = await f.harness.create({...config,worktree:{name:'selected',branch:'helios/selected',start:'refs/remotes/origin/main'}});
+  await assert.rejects(f.harness.createGithubIssueSession(id,{link:'https://github.com/example/repo/issues/1',worktree:{name:'issue',start:'refs/heads/feature'}}),/invalid/i);
+  await assert.rejects(f.harness.fork(id,'unused',{worktree:{name:'fork',start:'refs/heads/feature'} as any}),/invalid/i);
+  const path=join(root,'selected');
+  assert.equal(await readFile(join(path,'readme.txt'),'utf8'),'base-only version\n');
+  assert.equal((await f.harness.gitChanges(id))?.branch,'helios/selected');
+  assert.equal(await readFile(join(cwd,'.git','HEAD'),'utf8'),'ref: refs/heads/feature\n');
+  assert.deepEqual(await (await lookup(path)).json(),{branch:'helios/selected',bases:['refs/heads/feature','refs/heads/helios/selected','refs/remotes/origin/main'],hasHead:true});
+  const empty=join(root,'empty'); await mkdir(empty);
+  execFileSync('/usr/bin/git',['-C',empty,'init','-q','-b','new'],{env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'}});
+  assert.deepEqual(await (await lookup(empty)).json(),{branch:'new',bases:[],hasHead:false});
 });
 test('a saved checkpoint survives restart and restores its Git state and conversation into a new worktree', { skip: process.platform !== 'darwin' }, async t => {
   const f = await fixture(t, () => ({ async *turn() { yield { t:'text', v:'Review saved' }; }, close() {} }));
@@ -504,6 +753,43 @@ test('a portable fork keeps the original request and recent partial replies with
   assert.deepEqual(recovered.events(fork), events);
 });
 
+test('side chats snapshot completed turns while the parent works and survive recovery', async t => {
+  let release!:()=>void, entered!:()=>void;
+  const waiting=new Promise<void>(r=>release=r), active=new Promise<void>(r=>entered=r);
+  t.after(()=>release());
+  const histories:{text:string;history:readonly unknown[]}[]=[];
+  const f=await fixture(t,()=>({async *turn(_events:unknown,text:string,ctx:HarnessContext){
+    histories.push({text,history:ctx.history});
+    if(text==='active'){entered();await waiting;}
+    if(text==='side question')await ctx.updateSensitivity('local');
+    yield {t:'text',v:'reply '+text};
+  },close(){}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'plan'});
+  await f.harness.send(id,'completed');await idle(f.harness,id);
+  await f.harness.send(id,'active');await active;
+  const side=await f.harness.sideChat(id,'side question');await idle(f.harness,side.id);
+  assert.equal(f.harness.get(side.id).sideOf,id);
+  assert.equal(f.harness.get(side.id).mode,'plan');
+  assert.deepEqual(histories.find(h=>h.text==='side question')?.history,[{role:'user',text:'completed'},{role:'assistant',text:'reply completed'}]);
+  assert.doesNotMatch(JSON.stringify(f.harness.events(side.id)),/active/);
+  assert.deepEqual(await f.harness.sideReply(side.id,side.turnId),{parentId:id,text:'reply side question',localOnly:true});
+  await assert.rejects(f.harness.sideReply(id,side.turnId),/side chat/i);
+  await assert.rejects(f.harness.sideReply(side.id,'00000000-0000-4000-8000-000000000000'),/finished|completed/i);
+  await assert.rejects(f.harness.sideChat(side.id,'nested'),/project session/i);
+  await assert.rejects(f.harness.update(side.id,{backend:'Cursor'}),/inherited conversation/i);
+  release();await idle(f.harness,id);
+  assert.doesNotMatch(JSON.stringify(f.harness.events(id)),/side question/);
+  await f.harness.close();
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());
+  assert.equal(recovered.get(side.id).sideOf,id);
+  await recovered.update(side.id,{effort:'high'});
+  assert.equal(recovered.get(side.id).sideOf,id);
+  await recovered.organizeSession(id,{archived:true});
+  await assert.rejects(recovered.sideReply(side.id,side.turnId),/unarchive/i);
+  await assert.rejects(recovered.send(side.id,'follow up'),/unarchive/i);
+  await assert.rejects(recovered.ask(id,side.id,'follow up from another window','cloud'),/unarchive/i);
+  await assert.rejects(recovered.sideChat(id,'another'),/unarchive/i);
+});
 test('a project fork copies completed conversation through the selected turn and inherits privacy', async t => {
   const histories: { text: string; history: readonly unknown[] }[] = [];
   const f = await fixture(t, () => ({
@@ -727,4 +1013,63 @@ test('reasoning reaches live watchers only: never saved, numbered or replayed', 
   assert.equal(thought.seq, live[live.indexOf(thought) - 1].seq);   // keeps the last seq: replays and the CLI skip it
   assert(!f.harness.events(id).some(e => (e as any).t === 'thinking'));
   assert(!(await readFile(await f.vault.resolve(`System/Harness/${id}.jsonl`),'utf8')).includes('Weighing'));
+});
+
+test('model comparisons start independent worktrees from one snapshot', { skip: process.platform !== 'darwin' }, async t => {
+  const seen:string[]=[];
+  const f=await fixture(t,()=>({async *turn(_history:unknown,text:string) {seen.push(text);},close(){}}));
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-compare-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'repo'); await mkdir(cwd);
+  execFileSync('/usr/bin/git',['-C',cwd,'init','-q','-b','feature'],{env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'}});
+  await writeGitHistory(cwd,'feature');
+  await writeFile(join(cwd,'readme.txt'),'shared edit\n');
+  const request={cwd,mode:'plan',firstMessage:'Compare this',worktree:{carryEdits:true,branchPrefix:'compare/'},models:[{backend:'Claude',model:'sonnet'},{backend:'Codex',model:'gpt-5'}]};
+  await assert.rejects(f.harness.compareModels({...request,models:[request.models[0],request.models[0]]}),/duplicate/i);
+  await assert.rejects(f.harness.compareModels({...request,models:[{backend:'Cursor'}]}),/invalid/i);
+  assert.equal(f.harness.list().length,0);
+  const {results,revision}=await f.harness.compareModels(request);
+  assert.equal(results.length,2);
+  const ids=results.map((r:any)=>r.id); assert.ok(ids.every(Boolean));
+  const paths=ids.map((id:string)=>f.harness.get(id).cwd); assert.notEqual(paths[0],paths[1]);
+  for(const path of paths) assert.equal(await readFile(join(path,'readme.txt'),'utf8'),'shared edit\n');
+  await writeFile(join(paths[0],'readme.txt'),'independent\n');
+  assert.equal(await readFile(join(paths[1],'readme.txt'),'utf8'),'shared edit\n');
+  for(const id of ids) await idle(f.harness,id);
+  assert.deepEqual(seen,['Compare this','Compare this']);
+  assert.equal(execFileSync('/usr/bin/git',['-C',cwd,'branch','--show-current'],{encoding:'utf8'}).trim(),'feature');
+  await writeFile(join(cwd,'readme.txt'),'changed starting edits\n');
+  await assert.rejects(f.harness.compareModels({...request,revision,models:[request.models[1]]}),/starting checkout changed/i);
+  assert.equal(f.harness.list().length,2);
+});
+
+test('comparison reports an individual session failure without losing successful starts', { skip: process.platform !== 'darwin' }, async t => {
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-compare-failure-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'repo'); await mkdir(cwd);
+  execFileSync('/usr/bin/git',['-C',cwd,'init','-q','-b','feature'],{env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'}});
+  await writeGitHistory(cwd,'feature');
+  let worktrees=0;
+  const {harness}=await fixture(t,()=>({async *turn(){},close(){}}),{canonicalizeDirs:async(path:string)=>{
+    if(path.startsWith(join(root,'helios-compare-')) && ++worktrees===2) throw Error('simulated session failure');
+    return [];
+  }});
+  const server=createServer((req,res)=>harnessHttp(harness,new URL(req.url!,'http://localhost').pathname,req,res));
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise<void>(resolve=>{ server.close(resolve); server.closeAllConnections(); }));
+  const url=`http://127.0.0.1:${(server.address() as {port:number}).port}/api/harness/projects/compare-models`;
+  const send=(data:unknown)=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});
+  const request={cwd,mode:'plan',firstMessage:'Run this',worktree:{},models:[{backend:'Claude'},{backend:'Codex'}]};
+  assert.equal((await send({...request,models:[{backend:'Claude'},{backend:'Claude'}]})).status,400);
+  const response=await send(request); assert.equal(response.status,200);
+  const {results,revision}=await response.json() as any;
+  assert.ok(results[0].id); assert.match(results[1].error,/Worktree created at .*simulated session failure/);
+  assert.equal(harness.list().length,1);
+  const retry=await send({...request,revision,models:[request.models[1]]});
+  assert.equal(retry.status,200);
+  const retried=(await retry.json() as any).results;
+  assert.equal(retried.length,1);
+  assert.ok(retried[0].id);
+  assert.deepEqual(harness.list().map(session=>session.backend),['Claude','Codex']);
+  for (const {id} of [...results.filter(row=>row.id),...retried]) await idle(harness,id);
 });

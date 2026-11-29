@@ -62,11 +62,21 @@
     else { const tab = H.panel.tabs.list().find(t => t.active); if (tab) H.panel.tabs.close(tab.id); }
   },{key: mod+'+KeyW',when:() => workspace() || panel()});
   const shift = key => (mac ? 'Shift+Meta' : 'Control+Shift')+'+'+key;
+  add('switch-conversation','Switch conversation','Chats',() => H.search.openConversations(),{key:shift('KeyU'),when:() => H.live});
+  add('copy-conversation-link','Copy conversation link','Chats',() => pane().copyConversationLink(),{key:shift('KeyC'),when:() => pane()?.copyConversationLink});
+  add('open-conversation-link','Open conversation link','Chats',() => H.workspace.openConversationLink(),{key:'',when:() => H.live && H.workspace?.openConversationLink});
   add('next-chat','Next chat tab','Chats',() => step(1),{key:shift('BracketRight'),when:() => workspace() || panel()});
   add('previous-chat','Previous chat tab','Chats',() => step(-1),{key:shift('BracketLeft'),when:() => workspace() || panel()});
   add('split-right','Split chat right','Chats',() => H.workspace.open({kind:'chat',id:''},'right'),{key:'',when:workspace});
   add('split-down','Split chat down','Chats',() => H.workspace.open({kind:'chat',id:''},'down'),{key:'',when:workspace});
   add('new-project-chat','New project chat','Project chat',() => H.workspace.newProject(),{key:'',when:() => H.live && H.workspace?.newProject});
+  add('clone-project','Clone GitHub repository','Project chat',() => H.workspace.cloneProject(),{key:'',when:() => H.live && H.workspace?.cloneProject});
+  if (window.heliosDesktop?.chooseProjectFolder) {
+    add('open-project-folder','Open project folder','Project chat',() => H.workspace.newProject('',undefined,{browse:true}),{
+      key:mod+'+KeyO',when:() => H.live && H.workspace?.newProject,
+      inDialog:dialog => !dialog.inert && dialog.querySelector('[data-browse-folder]')
+    });
+  }
   add('toggle-terminal','Toggle project terminal','Project chat',() => pane().toggleTerminal(),{hint:'Control+Backquote',when:() => pane()?.toggleTerminal && window.heliosDesktop?.projectTerminal});
   add('toggle-preview','Toggle project preview','Project chat',() => pane().togglePreview(),{key:'',when:() => pane()?.togglePreview && window.heliosDesktop?.projectPreview});
   add('project-servers','Open project servers','Project chat',() => pane().showProjectServers(),{key:'',when:() => pane()?.showProjectServers && window.heliosDesktop?.projectServers});
@@ -77,6 +87,13 @@
   add('git-changes','Open Git changes','Project chat',() => pane().openGitChanges(),{key:'',when:() => pane()?.openGitChanges});
   add('project-files','Search project files','Project chat',() => pane().openFiles(),{key:'',when:() => pane()?.openFiles});
   add('related-sessions','Open related sessions','Project chat',() => pane().showRelatedSessions(),{key:'',when:() => pane()?.showRelatedSessions});
+  add('checkpoints','Open checkpoints','Project chat',() => pane().showCheckpoints(),{key:'',when:() => pane()?.showCheckpoints});
+  add('review-github-pull-request','Review GitHub pull request','Project chat',() => pane().reviewPullRequest(),{key:'',when:() => pane()?.reviewPullRequest});
+  add('open-github-issue','Open GitHub issue','Project chat',() => pane().openIssueLink(),{key:'',when:() => pane()?.openIssueLink});
+  add('new-session-in-project','New session in this project','Project chat',() => pane().newSession(),{key:'',when:() => pane()?.newSession});
+  add('project-side-chat','Start a side chat','Project chat',() => pane().startSideChat(),{key:'',when:() => pane()?.startSideChat});
+  add('choose-session-model','Choose session model','Project chat',() => pane().chooseModel(),{key:shift('KeyM'),when:() => pane()?.chooseModel});
+  add('choose-permission-mode','Choose permission mode','Project chat',() => pane().chooseMode(),{key:shift('KeyA'),when:() => pane()?.chooseMode});
   add('new-project','New vault project','Projects',() => H.dialogs.addProject(),{key:shift('KeyN')});
   add('new-section','New section','Navigation',() => H.dialogs.addSection());
   add('new-pillar','New pillar','Navigation',() => H.dialogs.addPillar());
@@ -171,10 +188,11 @@
     dlg.showModal(); draw(); input.focus();
   }
   document.addEventListener('keydown',e => {
-    if (e.defaultPrevented || e.isComposing || !H.current?.section || H.booting || document.querySelector('dialog[open]:not(.settings-dlg)')) return;   // Settings is a modal page: shortcuts still work over it
+    if (e.defaultPrevented || e.isComposing || !H.current?.section || H.booting) return;
     const value = chord(e);
     if (!value) return;
-    const command = [...commands.values()].find(c => matches(c,value) && allowed(c));
+    const dialog = [...document.querySelectorAll('dialog[open]:not(.settings-dlg)')].at(-1);
+    const command = [...commands.values()].find(c => matches(c,value) && allowed(c) && (!dialog || c.inDialog?.(dialog)));
     if (command) { e.preventDefault(); if (!e.repeat) command.run(); }
   });
   H.on('start',() => { updateHints(); syncDesktop(); });

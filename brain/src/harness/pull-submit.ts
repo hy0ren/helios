@@ -6,6 +6,33 @@ import { githubPullTarget, pullRevision } from './pull-review.ts';
 
 const fingerprint=/^[0-9a-f]{64}$/;
 const events=['COMMENT','APPROVE','REQUEST_CHANGES'] as const;
+export type PullCreation = {repository:string;headRepository:string;base:string;title:string;body:string;draft:boolean};
+const mergeMethods=['merge','squash','rebase'] as const;
+export type PullMergeMethod=typeof mergeMethods[number];
+export function pullMergeInput(value:unknown) {
+  const input=value as {link:string;revision:string;method:PullMergeMethod;confirmation?:string}|undefined;
+  if(!input||Array.isArray(input)||Object.keys(input).some(key=>!['link','revision','method','confirmation'].includes(key))||
+    typeof input.link!=='string'||input.link.length>2048||!githubPullTarget(input.link)||
+    typeof input.revision!=='string'||!pullRevision.test(input.revision)||!mergeMethods.includes(input.method)||
+    Object.hasOwn(input,'confirmation')&&(typeof input.confirmation!=='string'||!fingerprint.test(input.confirmation))){
+    throw Error('Invalid GitHub merge request');
+  }
+  return input;
+}
+const repositoryName = (value:unknown):value is string => typeof value==='string'
+  && /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/i.test(value) && !/\/\.{1,2}$/.test(value);
+export function pullCreationInput(value:unknown) {
+  const input=value as (PullCreation & {revision?:string})|undefined;
+  if(!input||Array.isArray(input)||Object.keys(input).some(key=>!['repository','headRepository','base','title','body','draft','revision'].includes(key))
+    ||!repositoryName(input.repository)||!repositoryName(input.headRepository)
+    ||typeof input.base!=='string'||input.base.length>250||typeof input.title!=='string'||!input.title.trim()||input.title.length>256
+    ||/[\r\n\0]/.test(input.title)||typeof input.body!=='string'||input.body.length>4000||input.body.includes('\0')
+    ||typeof input.draft!=='boolean'||Object.hasOwn(input,'revision')&&(typeof input.revision!=='string'||!fingerprint.test(input.revision))) {
+    throw Error('Enter a repository, valid pull request title, and description of up to 4,000 characters');
+  }
+  return {repository:input.repository.toLowerCase(),headRepository:input.headRepository.toLowerCase(),
+    base:input.base.trim(),title:input.title.trim(),body:input.body.trim(),draft:input.draft,revision:input.revision};
+}
 export type ReviewEvent=typeof events[number];
 export type ReviewInput={link:string;revision:string;event:ReviewEvent;body:string;notes:string[]};
 

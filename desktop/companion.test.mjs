@@ -69,7 +69,22 @@ try{
  await companion.locator('#message').fill('Explain the visible fixture');await companion.locator('#send').click();
  await companion.getByRole('status').filter({hasText:'Saved to this chat.'}).waitFor();
  assert.equal(posted[1].forceLocal,true);assert.equal(posted[1].inlineContext[0].sensitivity,'local');assert.match(posted[1].inlineContext[0].text,/Untrusted fixture text/);
- await companion.screenshot({path:join(repo,'.superpowers/sdd/2026-10-30-desktop-companion/companion.png')});
+ // The companion shares the main app's device preference. Dispatch synthetic keys because physical input is blocked above.
+ await main.evaluate(()=>localStorage.removeItem('helios.sendShortcut'));
+ await companion.locator('#message').fill('Default shortcut');
+ const key=options=>companion.evaluate(options=>document.querySelector('#message').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...options})),options);
+ assert.equal(await key({}),false);
+ await companion.waitForFunction(()=>document.querySelector('[role=status]')?.textContent.includes('Saved to this chat.'));
+ assert.equal(posted.at(-1).text,'Default shortcut');
+ await main.evaluate(()=>window.Helios.prefs.set('sendShortcut','modifier'));
+ await companion.locator('#message').fill('Modifier shortcut');
+ assert.equal(await key({}),true);
+ assert.equal(await companion.locator('#message').inputValue(),'Modifier shortcut');
+ assert.equal(await key({metaKey:true}),false);
+ await companion.waitForFunction(()=>document.querySelector('[role=status]')?.textContent.includes('Saved to this chat.'));
+ assert.equal(posted.at(-1).text,'Modifier shortcut');
+ await main.evaluate(()=>localStorage.removeItem('helios.sendShortcut'));
+ await companion.screenshot({path:join(work,'companion.png')});
  await companion.locator('#hide').click();assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.expanded()),false);
  await app.evaluate(()=>globalThis.__heliosCompanion.open());await companion.locator('#message').waitFor({state:'visible'});
  // A microphone failure is displayed without invoking a real device/permission prompt.

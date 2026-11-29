@@ -579,7 +579,7 @@
     c.body.addEventListener('click', e => { const chip = e.target.closest('[data-q]'); if (chip) ask(c, chip.textContent); });
     const size = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 88) + 'px'; };
     ta.addEventListener('input', size);
-    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+    ta.addEventListener('keydown', e => H.chatKeys.handle(e, () => form.requestSubmit()));
     form.addEventListener('submit', e => {
       e.preventDefault();
       if (c.busy || !ta.value.trim()) return;

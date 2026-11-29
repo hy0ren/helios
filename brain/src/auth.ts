@@ -16,8 +16,8 @@ export class HttpError extends Error {
 
 // hdr: hash of the per-session header token (X-Helios-Session). Cookies ignore ports, so another localhost port could
 // read the cookie; the header token lives in the page's localStorage, which is scoped to this exact origin.
-export type Session = { hash: string; rpID: string; expires: number; hdr?: string; created?: number; label?: string };   // created, label: Settings' device list
-type Cred = { id: string; publicKey: string; counter: number; transports?: AuthenticatorTransportFuture[] };
+export type Session = { hash: string; rpID: string; expires: number; hdr?: string; created?: number; label?: string; cred?: string };   // created, label: Settings' device list; cred: the passkey it signed in with
+type Cred = { id: string; publicKey: string; counter: number; transports?: AuthenticatorTransportFuture[]; name?: string; created?: number; used?: number };
 type Passkeys = { userID: string; rps: Record<string, Cred[]> };
 type Challenge = { kind: 'register' | 'login' | 'stepup'; rpID: string; session: string | null; exp: number };
 
@@ -39,6 +39,7 @@ export function deviceLabel(ua: string | undefined): string {
 }
 // The device list's id for a session: derived from the stored key, so it neither is a token nor opens anything.
 const deviceId = (hash: string) => sha('device:' + hash).slice(0, 32);
+const passkeyId = (credId: string) => sha('passkey:' + credId).slice(0, 32);
 
 // corruptOk: sessions can be dropped (everyone signs in again). Passkeys can't: an empty store reopens bootstrap.
 async function load<T>(file: string, empty: T, corruptOk: boolean): Promise<T> {
@@ -158,9 +159,9 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
   }
 
   // Returns the header token; the page keeps it in localStorage and sends it as X-Helios-Session.
-  async function newSession(req: IncomingMessage, res: ServerResponse, rpID: string): Promise<string> {
+  async function newSession(req: IncomingMessage, res: ServerResponse, rpID: string, cred?: string): Promise<string> {
     const id = token(), hdr = token();
-    sessions.set(sha(id), { rpID, expires: now() + SESSION_MS, hdr: sha(hdr), created: now(), label: deviceLabel(req.headers['user-agent']) });
+    sessions.set(sha(id), { rpID, expires: now() + SESSION_MS, hdr: sha(hdr), created: now(), label: deviceLabel(req.headers['user-agent']), cred });
     await saveSessions();
     setCookie(req, res, id, SESSION_MS / 1000);
     return hdr;
@@ -218,7 +219,9 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
     } catch { throw new HttpError(400, 'Verification failed'); }
     if (!v.verified) throw new HttpError(400, 'Verification failed');
     cred.counter = v.authenticationInfo.newCounter;
+    cred.used = now();
     await save(passkeysFile, passkeys);
+    return cred.id;
   }
 
   async function readBody(req: IncomingMessage): Promise<any> {
@@ -279,9 +282,9 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
           else if (canBootstrap(req, rpID)) code = undefined; // single use
           else throw new HttpError(403, 'Adding a passkey needs a signed-in session');
         }
-        (passkeys.rps[rpID] ??= []).push({ id, publicKey: Buffer.from(publicKey).toString('base64url'), counter, transports });
+        (passkeys.rps[rpID] ??= []).push({ id, publicKey: Buffer.from(publicKey).toString('base64url'), counter, transports, name: deviceLabel(req.headers['user-agent']), created: now() });
         await save(passkeysFile, passkeys);
-        if (!s) return send(res, 200, { ok: true, session: await newSession(req, res, rpID) }); // creating the first passkey signs you in
+        if (!s) return send(res, 200, { ok: true, session: await newSession(req, res, rpID, id) }); // creating the first passkey signs you in
         return send(res, 200, { ok: true });
       }
       case '/api/auth/pair': {
@@ -300,10 +303,11 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
         issue(kind, rpID, kind === 'stepup' ? s : null, o.challenge);
         return send(res, 200, o);
       }
-      case '/api/auth/login/verify':
-        await assertion(req, rpID, 'login', body, null);
+      case '/api/auth/login/verify': {
+        const used = await assertion(req, rpID, 'login', body, null);
         if (s) sessions.delete(s.hash); // signing in again replaces the old session
-        return send(res, 200, { signedIn: true, session: await newSession(req, res, rpID) });
+        return send(res, 200, { signedIn: true, session: await newSession(req, res, rpID, used) });
+      }
       case '/api/auth/stepup/verify': {
         if (!s) throw new HttpError(401, 'Sign in required');
         await assertion(req, rpID, 'stepup', body, s);
@@ -335,7 +339,35 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
     if (n) await saveSessions();
     return n;
   }
-  return { checkOwner, checkOrigin, requireSession, sessionActive, requireStepUp, refreshCookie, route, pair, devices, signOut, signOutOthers };
+  // Settings: passkeys by name. No credential id or public key leaves here; the id is a one-way hash of the credential id.
+  function passkeyList(req?: IncomingMessage) {
+    const id = req && cookieId(req), mine = id ? sessions.get(sha(id))?.cred : undefined, iso = (t?: number) => t ? new Date(t).toISOString() : null;
+    return Object.entries(passkeys.rps).flatMap(([rpID, list]) => list.map(c => ({
+      id: passkeyId(c.id), name: c.name ?? 'Passkey', created: iso(c.created), used: iso(c.used), phone: rpID !== 'localhost', current: !!mine && c.id === mine,
+    }))).sort((a, b) => Number(b.current) - Number(a.current) || String(b.created).localeCompare(String(a.created)));
+  }
+  const findPasskey = (id: string) => {
+    for (const [rpID, list] of Object.entries(passkeys.rps)) { const i = list.findIndex(c => passkeyId(c.id) === id); if (i >= 0) return { rpID, list, i }; }
+    throw new HttpError(404, 'That passkey is already removed');
+  };
+  async function renamePasskey(id: string, name: unknown) {
+    const clean = typeof name === 'string' ? name.replace(/[\u0000-\u001f\u007f]/g, '').trim() : '';
+    if (!clean || clean.length > 60) throw new HttpError(400, 'Name a passkey with 1 to 60 characters');
+    const { list, i } = findPasskey(id);
+    list[i].name = clean; await save(passkeysFile, passkeys);
+  }
+  // Removing a passkey signs out every session it opened. The last one on this Mac stays: an empty store reopens first-time setup.
+  async function removePasskey(id: string): Promise<number> {
+    const { rpID, list, i } = findPasskey(id);
+    if (rpID === 'localhost' && list.length === 1) throw new HttpError(409, 'Add another passkey on this Mac before removing this one');
+    const [gone] = list.splice(i, 1);
+    await save(passkeysFile, passkeys);
+    let n = 0;
+    for (const [h, s] of [...sessions]) if (s.cred === gone.id) { sessions.delete(h); n++; }
+    if (n) await saveSessions();
+    return n;
+  }
+  return { checkOwner, checkOrigin, requireSession, sessionActive, requireStepUp, refreshCookie, route, pair, devices, signOut, signOutOthers, passkeyList, renamePasskey, removePasskey };
 }
 
 export type Auth = Awaited<ReturnType<typeof createAuth>>;

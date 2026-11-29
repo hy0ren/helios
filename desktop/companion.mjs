@@ -8,7 +8,7 @@ export const preload = fileURLToPath(new URL('./preload.cjs', import.meta.url));
 const assets = new Map([
   ['index.html', ['./companion/index.html','text/html']], ['style.css',['./companion/style.css','text/css']],
   ['ui.js',['./companion/ui.js','text/javascript']], ['audio.js',['./companion/audio.js','text/javascript']],
-  ['orb.js',['../app/shell/20-orb.js','text/javascript']], ['themes.css',['../app/shell/06-themes.css','text/css']]
+  ['orb.js',['../app/shell/20-orb.js','text/javascript']], ['composer-keys.js',['../app/shell/29-composer-keys.js','text/javascript']], ['themes.css',['../app/shell/06-themes.css','text/css']]
 ]);
 export async function companionAsset(req) {
   const path = new URL(req.url).pathname;

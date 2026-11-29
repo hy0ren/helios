@@ -137,6 +137,11 @@ try {
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+t' : 'Control+t');
   await page.waitForFunction(n => Helios.panel.tabs.list().length === n + 2, chatCount);
   assert.equal(await page.evaluate(() => Helios.panel.tabs.list().length), chatCount + 2, 'the native shortcut opens exactly one tab');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+u' : 'Control+Shift+u');
+  const conversationSwitcher = page.getByRole('dialog',{name:'Switch conversation'});
+  await conversationSwitcher.waitFor();
+  await conversationSwitcher.getByRole('combobox').press('Escape');
+  await conversationSwitcher.waitFor({state:'detached'});
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('go-trash').click());
   await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'trash');
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('settings').click());
@@ -177,14 +182,65 @@ try {
   await projectDialog.waitFor({state:'detached'});
 
   // Native project launchers take a session ID and resolve the registered folder in the Brain.
-  const projectFolder = join(work, '-project with spaces');
+  const projectFolder = join(work, '-project with spaces ');
   await mkdir(projectFolder);
   const projectDir = await realpath(projectFolder);
   const fixtureGit = (...args) => execFileSync('/usr/bin/git', args, {cwd:projectDir,env:{...process.env,HOME:home,GIT_CONFIG_NOSYSTEM:'1'},stdio:'pipe'});
   fixtureGit('init','-q');
   fixtureGit('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-q','--allow-empty','-m','Fixture');
   const createProject = cwd => page.evaluate(cwd => Helios.call('POST', '/api/harness/sessions', { cwd, backend:'Local coder', mode:'plan' }), cwd);
-  const { id:projectId } = await createProject(projectDir);
+  const initFolder = await realpath(await mkdtemp(join(work,'initialize-git-')));
+  const {id:initId} = await createProject(initFolder);
+  const initGit = () => page.evaluate(id=>window.heliosDesktop.initializeGit(id,{}),initId);
+  assert.deepEqual(await initGit(),{ok:false,cancelled:true});
+  await assert.rejects(readFile(join(initFolder,'.git/HEAD')),{code:'ENOENT'});
+  await app.evaluate(() => { globalThis.__heliosGitInitDialog=0; });
+  assert.deepEqual(await initGit(),{ok:true,path:initFolder,branch:'main'});
+  assert.equal(await readFile(join(initFolder,'.git/HEAD'),'utf8'),'ref: refs/heads/main\n');
+  await app.evaluate(({ dialog,BrowserWindow },folder)=>{
+    globalThis.__originalFolderDialog=dialog.showOpenDialog;
+    globalThis.__folderDialogCalls=[];
+    dialog.showOpenDialog=async(owner,options)=>{
+      const calls=globalThis.__folderDialogCalls;
+      calls.push({owner:owner instanceof BrowserWindow && owner.webContents.getURL().startsWith('helios://app/'),properties:options.properties});
+      return calls.length===2 ? {canceled:false,filePaths:[folder]} : {canceled:true,filePaths:[]};
+    };
+  },projectFolder);
+  const sessionCount = await page.evaluate(async()=> (await Helios.call('GET','/api/harness/sessions')).length);
+  const folderDialog=page.getByRole('dialog',{name:'New project',exact:true});
+  const openFolderShortcut=process.platform==='darwin'?'Meta+o':'Control+o';
+  await page.keyboard.press(openFolderShortcut);
+  const browseFolder=folderDialog.getByRole('button',{name:'Browse folder',exact:true}), folderInput=folderDialog.getByLabel('Folder',{exact:true});
+  await browseFolder.waitFor({timeout:5000});
+  const waitForNativePicker=count=>app.evaluate(async (_electron,count)=>{
+    for (let i=0;i<80;i++) {
+      if (globalThis.__folderDialogCalls.length>=count) return;
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    throw Error('The native folder picker did not open');
+  },count);
+  await waitForNativePicker(1);
+  assert.equal(await folderInput.inputValue(),'','cancelling the native picker leaves the setup open');
+  await browseFolder.click();
+  await page.waitForFunction(path=>document.querySelector('dialog[open] [name="cwd"]')?.value===path,projectDir);
+  await page.keyboard.press(openFolderShortcut);
+  await waitForNativePicker(3);
+  assert.equal(await folderDialog.count(),1,'the shortcut reuses project setup');
+  assert.equal(await folderInput.inputValue(),projectDir,'cancelling preserves the chosen folder');
+  assert.equal(await page.evaluate(async()=> (await Helios.call('GET','/api/harness/sessions')).length),sessionCount);
+  assert.deepEqual(await app.evaluate(({dialog})=>{
+    dialog.showOpenDialog=globalThis.__originalFolderDialog;
+    return globalThis.__folderDialogCalls;
+  }),Array.from({length:3},()=>({owner:true,properties:['openDirectory']})));
+  await folderDialog.locator('[name="backend"]').selectOption('Local coder');
+  await folderDialog.locator('[name="mode"]').selectOption('plan');
+  const createdProject=page.waitForResponse(r=>r.url().endsWith('/api/harness/sessions')&&r.request().method()==='POST');
+  await folderDialog.getByRole('button',{name:'Create',exact:true}).click();
+  const projectResponse=await createdProject;
+  assert.equal(projectResponse.status(),201,await projectResponse.text());
+  const {id:projectId}=await projectResponse.json();
+  await folderDialog.waitFor({state:'detached'});
+  await page.waitForFunction(id=>Helios.current.section==='chats' && Helios.current.page===id,projectId);
   const removedCheckout = await page.evaluate(id=>Helios.call('POST','/api/harness/sessions/'+id+'/git/worktree',{
     name:'remove-worktree-fixture',start:'HEAD',branch:'remove-worktree-fixture'
   }),projectId);
@@ -200,6 +256,48 @@ try {
   assert.deepEqual(await nativeRemoval(),{ok:true,path:removedCheckout.path});
   await assert.rejects(realpath(removedCheckout.path),{code:'ENOENT'});
   assert.equal(fixtureGit('rev-parse','remove-worktree-fixture').toString(),fixtureGit('rev-parse','HEAD').toString());
+  fixtureGit('config','user.name','Helios Fixture');
+  fixtureGit('config','user.email','helios@example.test');
+  await writeFile(join(projectDir,'native-commit-fixture.txt'),'staged in the native test\n');
+  fixtureGit('add','--','native-commit-fixture.txt');
+  const beforeNativeCommit = fixtureGit('rev-parse','HEAD').toString().trim();
+  const commitInput = await page.evaluate(async id=>{
+    const message='Native fixture commit';
+    const preview=await Helios.call('POST','/api/harness/sessions/'+id+'/git/preview-commit',{message});
+    return {message,revision:preview.revision};
+  },projectId);
+  const forgedCommit = await page.evaluate(async ({id,input})=>(await fetch('/api/harness/sessions/'+id+'/git/submit-commit',{
+    method:'POST',headers:{'content-type':'application/json','x-helios-approver':'desktop'},body:JSON.stringify(input)
+  })).status,{id:projectId,input:commitInput});
+  assert.equal(forgedCommit,403);
+  const forgedPush=await page.evaluate(async id=>(await fetch('/api/harness/sessions/'+id+'/git/submit-push',{
+    method:'POST',headers:{'content-type':'application/json','x-helios-approver':'desktop'},
+    body:JSON.stringify({repository:'fixture/sample',revision:'0'.repeat(64)})
+  })).status,projectId);
+  assert.equal(forgedPush,403);
+  const publishInput={name:'publication-fixture',private:true,revision:'0'.repeat(64)};
+  const forgedPublish=await page.evaluate(async ({id,input})=>(await fetch('/api/harness/sessions/'+id+'/git/submit-publish',{
+    method:'POST',headers:{'content-type':'application/json','x-helios-approver':'desktop'},body:JSON.stringify(input)
+  })).status,{id:projectId,input:publishInput});
+  assert.equal(forgedPublish,403);
+  const disabledPublish=await page.evaluate(({id,input})=>window.heliosDesktop.publishRepository(id,input),{id:projectId,input:publishInput});
+  assert.deepEqual(disabledPublish,{ok:false,error:'GitHub publishing is unavailable'});
+  assert.equal(await page.evaluate(async parent=>(await fetch('/api/harness/projects/submit-clone',{
+    method:'POST',headers:{'content-type':'application/json','x-helios-approver':'desktop'},
+    body:JSON.stringify({repository:'fixture/sample',parent,revision:'0'.repeat(64)})
+  })).status,projectDir),403);
+  const forgedRestore=await page.evaluate(async id=>(await fetch('/api/harness/sessions/'+id+'/git/submit-restore',{
+    method:'POST',headers:{'content-type':'application/json','x-helios-approver':'desktop'},
+    body:JSON.stringify({checkpoint:'0'.repeat(36),revision:'0'.repeat(64)})
+  })).status,projectId);
+  assert.equal(forgedRestore,403);
+  const nativeCommit = () => page.evaluate(({id,input})=>window.heliosDesktop.createCommit(id,input),{id:projectId,input:commitInput});
+  assert.deepEqual(await nativeCommit(),{ok:false,cancelled:true});
+  assert.equal(fixtureGit('rev-parse','HEAD').toString().trim(),beforeNativeCommit);
+  await app.evaluate(() => { globalThis.__heliosCommitDialog=0; });
+  const confirmedCommit = await nativeCommit();
+  assert.equal(confirmedCommit.ok,true);
+  assert.equal(confirmedCommit.commit,fixtureGit('rev-parse','HEAD').toString().trim());
   assert.equal(await page.evaluate(() => typeof window.heliosDesktop.openProject), 'function');
   await page.evaluate(() => Helios.navigate('chats','start'));
   await page.locator('.ws-root').waitFor();
@@ -968,7 +1066,7 @@ print('mouse-fixture:' + data.hex())
   },projectId);
   await page.locator('.ws-win.focus .ws-dock').getByRole('button',{name:'Send',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.__testTerminalPrompt),
-    {text:'Explain this output\n\nTerminal excerpt from Shell 1\n> location:'+projectDir});
+    {text:'Explain this output\n\nTerminal excerpt from Shell 1\n> location:'+projectDir.trimEnd()});
   await excerptChip.waitFor({state:'detached'});
   await projectDraft.fill('A follow-up I was typing');
   await page.evaluate(()=>window.__rejectTerminalPrompt(Error('Fixture send failed')));
@@ -1000,7 +1098,7 @@ print('mouse-fixture:' + data.hex())
   for (let i = 0; i < 100 && !asks.length; i++) { asks = await pending(); if (!asks.length) await new Promise(r => setTimeout(r, 100)); }
   assert.equal(asks.length, 1);
   const forged = await page.evaluate(async id => (await fetch(`/api/approvals/${id}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'desktop' }, body: JSON.stringify({ decision: 'approve' }) })).status, asks[0].id);
-  for(const action of ['review','reviewers','reply']){
+  for(const action of ['review','reviewers','reply','creation','merge']){
     const forgedReview = await page.evaluate(async action => {
       const response = await fetch('/api/harness/sessions/chat-11111111-1111-4111-8111-111111111111/pull/submit-'+action, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-approver': 'desktop' }, body: '{}',
@@ -1070,6 +1168,10 @@ print('mouse-fixture:' + data.hex())
   await app.evaluate(() => { globalThis.__heliosTokenDialog = 0; });
   const minted = await page.evaluate(() => window.heliosDesktop.ingestToken());
   assert.equal(minted.ok, true); assert.equal(minted.scope, 'health'); assert.match(minted.token, /^[A-Za-z0-9_-]{20,}$/);
+  // Removing a passkey: the renderer's forged header is stripped; main checks the id and that the passkey exists before its dialog.
+  assert.equal(await page.evaluate(async () => (await fetch('/api/passkeys/' + 'a'.repeat(32), { method: 'DELETE', headers: { 'x-helios-approver': 'desktop' } })).status), 403);
+  await assert.rejects(page.evaluate(() => window.heliosDesktop.removePasskey('../x')), /Invalid passkey/);
+  assert.deepEqual(await page.evaluate(() => window.heliosDesktop.removePasskey('a'.repeat(32))), { ok: false, error: 'That passkey is already removed.' });
   console.log('desktop approvals ok');
 
   // A renderer-chosen Origin is not provenance. Browser-started requests have no initiating frame.
@@ -1317,6 +1419,34 @@ print('mouse-fixture:' + data.hex())
   await waitTerminal("!document.getElementById('action-import').hidden && document.querySelector('#action-import-candidates strong')?.textContent==='Other fixture'");
   assert.equal(await terminalEval("document.querySelectorAll('#action-import-candidates input').length"),1);
   console.log('desktop project actions persist across relaunch and run in the active linked checkout');
+
+  // Settlement reaches the native terminal through the shared session list.
+  const {id:settlementId}=await reopened.evaluate(cwd=>Helios.call('POST','/api/harness/sessions',{cwd,backend:'Local coder',mode:'plan'}),projectDir);
+  await openTerminalFor(reopened,settlementId);
+  const shellControl=(action,value=null)=>terminalEval(`testControl(${JSON.stringify(action)},${JSON.stringify(value)})`);
+  await waitTerminal("document.getElementById('status').textContent==='Shell running'");
+  const busyTab=(await selectedTerminal()).tab;
+  assert.equal((await shellControl('line','print -r -- fixture-ready; read fixture_input; print -r -- "received:$fixture_input"')).ok,true);
+  await waitTerminal("document.getElementById('output').textContent.includes('\\nfixture-ready\\n')");
+  assert.equal((await shellControl('tab-new')).ok,true);
+  await waitTerminal("document.querySelectorAll('[role=tab]').length===2 && document.getElementById('status').textContent==='Shell running'");
+  const draftTab=(await selectedTerminal()).tab;
+  assert.equal((await shellControl('keys','print -r -- unsent-fixture')).ok,true);
+  await waitTerminal("document.getElementById('output').textContent.includes('unsent-fixture')");
+  assert.equal((await shellControl('tab-new')).ok,true);
+  await waitTerminal("document.querySelectorAll('[role=tab]').length===3 && document.getElementById('status').textContent==='Shell running'");
+  const idleTab=(await selectedTerminal()).tab;
+  await waitTerminal("document.getElementById('output').textContent.includes('%')");
+  await reopened.evaluate(id=>Helios.call('POST','/api/harness/sessions/'+id+'/organization',{settled:true}),settlementId);
+  await waitTerminal("document.getElementById('status').textContent==='Shell exited'");
+  const states=await terminalEval('window.heliosTerminal.state().then(state=>state.tabs)');
+  assert.equal(states.find(tab=>tab.id===idleTab).status,'Shell exited');
+  assert.equal(states.find(tab=>tab.id===busyTab).status,'Shell running');
+  assert.equal(states.find(tab=>tab.id===draftTab).status,'Shell running');
+  assert.equal((await shellControl('tab-select',busyTab)).ok,true);
+  assert.equal((await shellControl('line','settlement-preserved-input')).ok,true);
+  await waitTerminal("document.getElementById('output').textContent.includes('\\nreceived:settlement-preserved-input\\n')");
+  console.log('desktop chat settlement closes only idle interactive shells');
 } finally {
   await app?.close().catch(() => {});
   if (brain && brain.exitCode === null) await new Promise(ok => { brain.once('exit', ok); brain.kill('SIGTERM'); });

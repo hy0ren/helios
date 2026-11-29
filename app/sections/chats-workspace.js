@@ -16,6 +16,52 @@
   const chatIds = () => new Set(H.data.list('chats').map(c => c.id));
   const kindOf = id => (owners.find(o => o.owns(id)) || { kind: 'chat' }).kind;   /* a page id belongs to chats unless a registered kind claims it */
   const S = H.state.command || (H.state.command = {});   /* shared with the mock chat pages: the panel tuck-away */
+  const conversationId = /^chat-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  const turnId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  const conversationHash = (id,turn) => '#/chats/'+id+(turn ? '?turn='+turn : '');
+  let linkedTurn = '';
+
+  async function copyConversationLink(id,turn) {
+    if (!conversationId.test(id) || turn && !turnId.test(turn)) return;
+    const url = new URL(location.href);
+    url.search = '';
+    url.hash = conversationHash(id,turn);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      H.toast(turn ? 'Copied turn link' : 'Copied conversation link');
+    } catch {
+      const label = turn ? 'Turn link' : 'Conversation link';
+      H.openDialog({title:label,submit:'Close',
+        fields:`<label class="field">${label}<input class="input" readonly value="${H.h.esc(url.href)}"></label>`,
+        init(dialog) { dialog.querySelector('[data-cancel]').hidden = true; dialog.querySelector('input').select(); },
+        onSubmit:()=>true});
+    }
+  }
+
+  function openConversationLink() {
+    H.openDialog({title:'Open conversation link',submit:'Open',fields:H.dialogField('Link','link','Paste a Helios link'),
+      onSubmit(form,dialog) {
+        const text = form.elements.link.value.trim();
+        const url = URL.parse(text,location.href);
+        if (!url || url.username || url.password || url.pathname!=='/' || url.search ||
+          (!['http:','https:'].includes(url.protocol) && !(url.protocol==='helios:' && url.host==='app'))) return 'Paste a Helios conversation or turn link.';
+        const [hash,query] = url.hash.split('?');
+        const id = hash.startsWith('#/chats/') && hash.slice('#/chats/'.length);
+        const turn = query?.startsWith('turn=') ? query.slice(5) : undefined;
+        if (!id || !conversationId.test(id) || query!==undefined && (!turn || !turnId.test(turn)) || url.hash!==conversationHash(id,turn)) {
+          return 'Paste a Helios conversation or turn link.';
+        }
+        const chat = H.data.list('chats').find(item=>item.id===id);
+        if (!chat) return 'This conversation is unavailable in Helios.';
+        if (turn && chat.type!=='harness') return 'Turn links open project sessions.';
+        dialog.addEventListener('close',()=>{
+          if (location.hash!==url.hash) { location.hash = url.hash; return; }
+          open({kind:chat.type==='harness'?'project':'chat',id},'tab');
+          if (turn) wins.get(focusKey)?.pane.jumpToTurn?.(turn);
+        },{once:true});
+        return true;
+      }});
+  }
 
   /* ---------- tree ---------- */
   function swap(n, k, next) {   /* replace the leaf with key k by next (null removes it, its sibling takes the branch) */
@@ -298,7 +344,10 @@
       root = el.querySelector('.ws-root'); tabsRoot = el.querySelector('.ws-tabs');
       if (!loaded) load();
       const page = ctx.page, focused = wins.get(focusKey);
-      if (page !== 'start' && !(focused && focused.leaf.id === page)) {
+      const turn = H.query.turn;
+      const target = turnId.test(turn || '') ? conversationHash(page,turn) : '';
+      const followTurn = target && target!==linkedTurn;
+      if (page !== 'start' && !(focused && focused.leaf.id === page && !(followTurn && focused.leaf.kind==='sub'))) {
         const here = [...wins.values()].find(w => w.leaf.id === page && w.leaf.kind !== 'sub');
         const kind = kindOf(page);
         if (here) { const k = key(here.leaf); if (!leaves(tree).some(l => key(l) === k)) tree = swap(tree, focusKey, here.leaf); focusKey = k; save(); }
@@ -312,6 +361,11 @@
       try { if (lastFocus && lastFocus.isConnected) lastFocus.focus({ preventScroll: true }); } finally { restoring = false; }
       lastFocus = null;
       if (pendingTabFocus) { const k = pendingTabFocus; pendingTabFocus = ''; queueMicrotask(() => [...(tabsRoot?.querySelectorAll('.ws-tab-item') || [])].find(n => n.dataset.key === k)?.querySelector('.ws-tab')?.focus({ preventScroll: true })); }
+      const linked = wins.get(focusKey);
+      if (followTurn && linked?.leaf.kind==='project' && linked.leaf.id===page) {
+        linkedTurn = target;
+        linked.pane.jumpToTurn(turn);
+      } else if (!target) linkedTurn = '';
       /* the windows are the conversation surface: tuck the Helios panel away, bring it back when Daniel leaves Chats */
       if (!S.inChat) { S.inChat = true; if (H.panel.isOpen()) { S.chatHidPanel = true; H.panel.close({ instant: true }); } }
       return () => {
@@ -332,7 +386,7 @@
 
   H.workspace = {
     register(kind, factory, owns) { factories.set(kind, factory); if (owns) owners.push({ kind, owns }); },
-    open, close, newTab,
+    open, close, newTab, copyConversationLink, openConversationLink,
     closeActiveTab: () => close(focusKey),
     stepTab(direction) {
       if (tabs.length > 1) focusTab(tabs[(tabs.indexOf(focusKey) + direction + tabs.length) % tabs.length]);
@@ -342,6 +396,7 @@
     view
   };
   if (!H.live) return;
+  H.on('navigate',()=>{ linkedTurn = ''; });
   H.addViews('chats', { start: view });
   H.on('data', ({ type }) => {
     if (type !== 'chats' || H.data.status('chats').status !== 'ready') return;

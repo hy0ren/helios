@@ -951,7 +951,7 @@
           H.orb.talk(words.length / 2 * .045 + .4);
           timers.push(setTimeout(step, reduced ? 0 : 600));
         }
-        ta.addEventListener('keydown', (e) => { if (!e.defaultPrevented && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+        ta.addEventListener('keydown', (e) => H.chatKeys.handle(e, send));
         el.addEventListener('click', (e) => {
           const b = e.target.closest('[data-cx]');
           if (!b) return;

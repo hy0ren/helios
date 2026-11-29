@@ -11,6 +11,7 @@ const KNOWN: readonly [name: string, area: string, what: string][] = [
   ['GOOGLE_REFRESH', 'Accounts', 'Google access, kept after you connect'],
   ['GITHUB', 'Accounts', 'GitHub for projects'],
   ['GITHUB_REVIEW', 'Accounts', 'GitHub for code reviews'],
+  ['GITHUB_PUSH', 'Accounts', 'GitHub for publishing repositories, pushing branches, and merging pull requests'],
   ['PLAID_CLIENT', 'Accounts', 'Plaid, read-only bank balances'],
   ['GARMIN', 'Accounts', 'Garmin health data'],
   ['STRAVA_CLIENT', 'Accounts', 'Strava app'],

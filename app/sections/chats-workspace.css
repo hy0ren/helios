@@ -133,6 +133,7 @@
 .ws-pull-draft-text{white-space:pre-wrap;overflow-wrap:anywhere}
 .ws-pull-editor,.ws-pull-drafts{margin:8px 0}
 .ws-carry-edits{display:flex;align-items:baseline;gap:8px;font-size:var(--t-sm);color:var(--ink-2)}
+.ws-project-folder-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
 .ws-checkpoint-list{max-height:36vh;overflow:auto}
 .ws-checkpoint-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
 .ws-checkpoint-row strong{flex-basis:100%;overflow-wrap:anywhere}
@@ -211,6 +212,9 @@
 /* Turns: Daniel's sit in a quiet full-width block (a display surface, not a bubble); Helios's carry the ember name. */
 .sec-chats .ws-log .entry.me{padding:3px 12px;border-left:2px solid var(--ember-line);color:var(--ink)}
 .sec-chats .ws-log .entry.me>p{white-space:pre-wrap;line-height:1.55}
+.sec-chats .ws-turn .entry.me:has(>.ws-turn-link){position:relative;padding-inline-end:34px}
+.sec-chats .ws-turn-link{position:absolute;inset-block-start:3px;inset-inline-end:3px;opacity:.65}
+.sec-chats .ws-turn-link:hover,.sec-chats .ws-turn-link:focus-visible{opacity:1}
 .sec-chats .ws-log .entry.ai{padding-inline:2px}
 .sec-chats .ws-log .entry.ai .md,.sec-chats .ws-log .entry.ai .md li{line-height:1.62}
 .sec-chats .ws-log .entry::before{display:block;margin-bottom:5px;font:600 var(--t-xs)/1.3 var(--ui);color:var(--ink-3)}

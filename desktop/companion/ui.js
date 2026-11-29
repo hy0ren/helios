@@ -75,7 +75,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   };
   $('remove-context').onclick=()=>{attachment=null;showAttachment();};
   window.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();cancelDictation();hush();bridge.collapse();}});
-  $('message').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('composer').requestSubmit();}});
+  $('message').addEventListener('keydown',e=>window.Helios.chatKeys.handle(e,()=>$('composer').requestSubmit()));
   $('composer').onsubmit=async event=>{
     event.preventDefault();const text=$('message').value.trim();if(!text||busy||listening||processing)return;
     busy=true;controls();hush();entry('user',text);const output=entry('assistant','');let terminal=false;const spoken=voice&&dictated;voice=false;

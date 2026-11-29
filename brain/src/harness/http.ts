@@ -11,6 +11,22 @@ async function body(req:IncomingMessage,limit=1024*1024) {
 }
 export async function harnessHttp(harness:Harness|undefined,path:string,req:IncomingMessage,res:ServerResponse) {
   if(!harness)return json(res,503,{error:'Harness unavailable'});
+  if(path==='/api/harness/projects/compare-models'){
+    res.setHeader('cache-control','no-store');
+    try {
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      return json(res,200,await harness.compareModels(await body(req,1024*1024+768_000)));
+    } catch(error){return json(res,400,{error:(error as Error).message});}
+  }
+  if(path==='/api/harness/projects/worktree-bases'){
+    res.setHeader('cache-control','no-store');
+    try {
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      const input=await body(req,8192);
+      if(Object.keys(input).length!==1||typeof input.folder!=='string')throw Error('Invalid project folder');
+      return json(res,200,await harness.worktreeBases(input.folder));
+    } catch(error){return json(res,400,{error:(error as Error).message});}
+  }
   if(path==='/api/harness/projects/github'){
     res.setHeader('cache-control','no-store');
     try{
@@ -64,7 +80,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,202,await harness.tellSub(sub[1],decodeURIComponent(sub[2]),input.text));
     }catch(e){const m=(e as Error).message;return json(res,m===GONE||m==='Session not found'?404:400,{error:m});}
   }
-  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|git|pull|folder|files|fork|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
+  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;
   try{
@@ -94,8 +110,24 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       }finally{res.removeListener('close',abort);}
     }
     if(req.method==='GET'){
+      if(action==='git'&&pid==='push-options'){
+        res.setHeader('cache-control','no-store');
+        return json(res,200,await harness.pushOptions(id));
+      }
+      if(action==='git'&&pid==='publish-options'){
+        res.setHeader('cache-control','no-store');
+        return json(res,200,await harness.publishOptions(id));
+      }
+      if(action==='pull'&&pid==='creation-options'){
+        res.setHeader('cache-control','no-store');
+        return json(res,200,await harness.pullCreationOptions(id));
+      }
       if(!id)return json(res,200,harness.list());
       if(!action)return json(res,200,harness.get(id));
+      if(action==='side-chat'&&pid&&/^[0-9a-f-]{36}$/.test(pid)){
+        res.setHeader('cache-control','no-store');
+        return json(res,200,await harness.sideReply(id,pid));
+      }
       if(action==='stashes'&&!pid)return json(res,200,await harness.promptStash(id));
       if(action==='checkpoints'&&!pid)return json(res,200,await harness.listCheckpoints(id));
       if(action==='folder'&&!pid){
@@ -225,7 +257,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       }
     }
     if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
-    const input=await body(req,action==='messages' ? 1024*1024+768_000 : undefined);
+    const input=await body(req,!id || action==='messages' || action==='side-chat' ? 1024*1024+768_000 : undefined);
     if(!id)return json(res,201,await harness.create(input));
     if(action==='title'&&!pid){
       if(Object.keys(input).length!==1||typeof input.title!=='string')throw Error('Invalid session title');
@@ -298,18 +330,24 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,201,await harness.createPullSession(id,input));
     }
     if(action==='git'&&pid==='index'){
-      const {path,action:change}=input;
-      if(Object.keys(input).length!==2||typeof path!=='string'||!path||path.length>4096||change!=='stage'&&change!=='unstage'){
+      const {path,action:change,hunk}=input;
+      if(Object.keys(input).some(k=>!['path','action','hunk'].includes(k))||typeof path!=='string'||!path||path.length>4096
+        ||change!=='stage'&&change!=='unstage'||Object.hasOwn(input,'hunk')&&(!hunk||typeof hunk!=='object'||Array.isArray(hunk)
+          ||Object.keys(hunk).length!==2||typeof hunk.revision!=='string'||!Number.isSafeInteger(hunk.index))){
         throw Error('Invalid Git index request');
       }
       res.setHeader('cache-control','no-store');
-      return json(res,200,await harness.updateIndex(id,path,change));
+      return json(res,200,await harness.updateIndex(id,path,change,hunk));
     }
     if(action==='git'&&pid==='worktree'){
       if(Object.keys(input).some(k=>!['name','start','base','branch','attach','carryEdits'].includes(k))||typeof input.name!=='string'||typeof input.start!=='string'
         ||Object.hasOwn(input,'base')&&typeof input.base!=='string'||Object.hasOwn(input,'branch')&&typeof input.branch!=='string'
         ||Object.hasOwn(input,'attach')&&input.attach!==true||Object.hasOwn(input,'carryEdits')&&input.carryEdits!==true)throw Error('Invalid worktree request');
       return json(res,201,await harness.createWorktree(id,input));
+    }
+    if(action==='side-chat'){
+      if(pid||Object.keys(input).length!==1||typeof input.text!=='string')throw Error('Invalid side chat request');
+      return json(res,201,await harness.sideChat(id,input.text));
     }
     if(action==='fork'){
       if(pid||Object.keys(input).some(k=>!['turnId','before','worktree'].includes(k))||typeof input.turnId!=='string'||!/^[0-9a-f-]{36}$/.test(input.turnId)

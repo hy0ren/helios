@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createChatService } from '../../brain/src/chat.ts';
 import { Caps } from '../../brain/src/caps.ts';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -11,6 +11,7 @@ import { Vault } from '../../brain/src/vault.ts';
 import { Index } from '../../brain/src/index-db.ts';
 import { EventLog } from '../../brain/src/log.ts';
 import { createPolicy } from '../../brain/src/policy.ts';
+import { createHarness } from '../../brain/src/harness/session.ts';
 import { startServer } from '../../brain/src/server.ts';
 import { Client, Authenticator } from '../../brain/test/helpers/authenticator.ts';
 
@@ -20,18 +21,28 @@ for (const candidate of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playw
 }
 assert(chromium, 'Playwright required');
 const work = await mkdtemp(join(tmpdir(), 'helios-ground-ui-'));
-let browser, server;
+let browser, server, harness;
 let cloudCalls = 0, localCalls = 0;
 try {
   const vault = new Vault(join(work, 'vault')); await vault.ensureLayout(); const index = new Index(':memory:'); const log = new EventLog(vault);
   await vault.write('Pillars/Financial/treasury.md', { id: 'treasury', title: '<img src=x onerror=alert(1)> Treasury', type: 'note', sensitivity: 'cloud', source: { kind: 'user', ref: 'fixture' } }, 'axolotl PRIVATE_FINANCIAL_BODY <script>window.attacked=true</script>');
   await vault.write('Knowledge/generic.md', { id: 'generic', title: 'Canonical generic', type: 'note', sensitivity: 'cloud', source: { kind: 'user', ref: 'fixture' } }, 'canonical body');
+  const chatId='chat-11111111-1111-4111-8111-111111111111', archivedId='chat-22222222-2222-4222-8222-222222222222';
+  for (const [id,title,archived] of [[chatId,'Planning notes',false],[archivedId,'Archived planning notes',true]]) {
+    await vault.write(`Chats/${id}.md`, {id,title,archived,type:'chat',sensitivity:'cloud',source:{kind:'user',ref:'fixture'},
+      created:'2026-10-01T09:00:00Z',updated:'2026-10-01T09:00:00Z'}, '### Daniel · 2026-10-01T09:00:00Z\n\nFixture message\n');
+  }
   await index.rebuild(vault, log);
+  const projectFolder=join(await realpath(work),'fixture-checkout');
+  await mkdir(projectFolder);
+  harness=await createHarness({vault,index,log,dataDir:work});
+  const {id:projectId}=await harness.create({cwd:projectFolder,backend:'Codex',mode:'default'});
+  await harness.renameSession(projectId,'Review release branch');
   const chat = createChatService({ vault, index, caps: new Caps(work), dataDir: work, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true,
     local: async function*() { localCalls++; yield { kind: 'text', text: 'Local selected note complete' }; yield { kind: 'done' }; },
     claude: async function*() { cloudCalls++; yield { kind: 'done' }; }
   });
-  server = await startServer({ config: { vault: work, root: vault.root, port: 0, dataDir: work, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: resolve('app/dist'), chat, probe: async () => true,
+  server = await startServer({ config: { vault: work, root: vault.root, port: 0, dataDir: work, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: resolve('app/dist'), chat, harness, probe: async () => true,
     knowledge: { registry: async () => [], update: async () => {}, search: async () => ({ results: [{ id: 'q', t: 'Public axolotl', s: 'Public source', lib: 'book', ref: '/kiwix/content/book/Q' }], offline: [] }) },
     kiwixFetch: async () => new Response('<h1>Public source</h1>', { headers: { 'content-type': 'text/html' } }) });
   const client = new Client(server.url, `localhost:${new URL(server.url).port}`); assert.equal((await client.register(new Authenticator())).status, 200);
@@ -64,6 +75,7 @@ try {
   await palette.getByRole('combobox').fill('> command center');
   await palette.getByRole('combobox').press('Enter');
   await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'overview');
+  await page.locator('dialog.settings-dlg').waitFor({state:'hidden'});
   await page.evaluate(() => Helios.navigate('chats','start'));
   const tabs = page.getByRole('tablist',{name:'Open conversations'}).getByRole('tab');
   await tabs.first().waitFor();
@@ -72,6 +84,53 @@ try {
   await palette.getByRole('combobox').fill('> new chat tab');
   await palette.getByRole('combobox').press('Enter');
   assert.equal(await tabs.count(),initialTabs+1);
+  await page.waitForFunction(id=>Helios.workspace.projects().some(session=>session.id===id),projectId);
+  await page.keyboard.press(modifier+'+Shift+u');
+  const switcher=page.getByRole('dialog',{name:'Switch conversation'}), findConversation=switcher.getByRole('combobox');
+  await switcher.waitFor({timeout:3500});
+  await findConversation.fill('planning notes');
+  assert.equal(await switcher.getByRole('option').count(),1,'archived chats stay out of the quick switcher');
+  await findConversation.press('Enter');
+  await page.waitForFunction(id=>Helios.current.section==='chats'&&Helios.current.page===id,chatId);
+  const planningDraft=page.getByRole('region',{name:'Planning notes',exact:true}).getByRole('textbox',{name:'Message'});
+  await planningDraft.focus();
+  await planningDraft.fill('Draft to keep');
+  assert.equal(await planningDraft.inputValue(),'Draft to keep');
+  await page.keyboard.press(modifier+'+Shift+u');
+  await findConversation.fill('fixture-checkout codex');
+  await switcher.getByRole('option',{name:/Review release branch/}).waitFor();
+  await findConversation.press('Enter');
+  await page.waitForFunction(id=>Helios.current.section==='chats'&&Helios.current.page===id,projectId);
+  await page.keyboard.press(modifier+'+Alt+7');
+  await palette.getByRole('combobox').fill('> open checkpoints');
+  await palette.getByRole('option',{name:/Open checkpoints/}).waitFor();
+  await palette.getByRole('combobox').press('Enter');
+  const checkpoints=page.getByRole('dialog',{name:'Checkpoints'});
+  await checkpoints.waitFor();
+  await page.keyboard.press('Escape');
+  await checkpoints.waitFor({state:'detached'});
+  await page.keyboard.press(modifier+'+Shift+a');
+  await page.getByRole('menuitemradio',{name:'Plan only',exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press(modifier+'+Alt+7');
+  await palette.getByRole('combobox').fill('> new session in this project');
+  await palette.getByRole('combobox').press('Enter');
+  const newSession=page.getByRole('dialog',{name:'New session'});
+  assert.equal(await newSession.getByLabel('Folder',{exact:true}).inputValue(),projectFolder);
+  assert.equal(await newSession.getByRole('button',{name:'Browse folder'}).count(),0);
+  await page.keyboard.press('Escape');
+  await newSession.waitFor({state:'detached'});
+  await page.keyboard.press(modifier+'+Shift+u');
+  await findConversation.fill('planning notes');
+  await findConversation.press('Enter');
+  await page.waitForFunction(id=>Helios.current.page===id,chatId);
+  assert.equal(await planningDraft.inputValue(),'Draft to keep');
+  await page.evaluate(()=>{ navigator.clipboard.writeText=()=>Promise.reject(Error('Clipboard unavailable')); });
+  await page.keyboard.press(modifier+'+Shift+c');
+  const copied=page.getByRole('dialog',{name:'Conversation link'});
+  assert.equal(await copied.getByRole('textbox',{name:'Conversation link'}).inputValue(),server.url+'/#/chats/'+chatId);
+  await copied.getByRole('button',{name:'Close'}).click();
+  await copied.waitFor({state:'detached'});
   await page.evaluate(() => Helios.navigate('command','overview'));
   await page.waitForFunction(() => Helios.current.section === 'command');
   await page.evaluate(() => Helios.search.open('axolotl'));
@@ -120,5 +179,10 @@ try {
   assert.deepEqual(requests.at(-1).context, ['Pillars/Financial/treasury.md']); assert.deepEqual(requests.at(-1).inlineContext, []);
   assert.doesNotMatch(JSON.stringify(requests.at(-1)), /PRIVATE_FINANCIAL_BODY|<script>/);
   assert.match(await page.locator('#hp-thread').innerText(), /Local general/); assert.equal(cloudCalls, 0); assert.equal(localCalls, 2);
-  assert.deepEqual(errors, []); console.log('PASS search: real session, body search, safe readers, exact Financial context routes local');
-} finally { await browser?.close(); await server?.close(); await rm(work, { recursive: true, force: true }); }
+  assert.deepEqual(errors, []); console.log('PASS search: conversation switching, project commands, body search, safe readers and local Financial context');
+} finally {
+  await browser?.close();
+  if (server) await server.close();
+  else await harness?.close();
+  await rm(work, { recursive: true, force: true });
+}

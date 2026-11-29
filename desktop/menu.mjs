@@ -4,6 +4,8 @@ const punctuation = { BracketLeft:'[', BracketRight:']', Comma:',', Period:'.', 
 const nativeDefaults = {
   settings:'CmdOrCtrl+,', 'new-chat':'CmdOrCtrl+N', 'new-chat-tab':'CmdOrCtrl+T',
   'new-project':'CmdOrCtrl+Shift+N', 'close-chat':'CmdOrCtrl+W', search:'CmdOrCtrl+K', palette:'CmdOrCtrl+Shift+P',
+  'switch-conversation':'CmdOrCtrl+Shift+U',
+  'open-project-folder':'CmdOrCtrl+O',
   'toggle-sidebar':'CmdOrCtrl+B', 'toggle-panel':'CmdOrCtrl+J', back:'CmdOrCtrl+[', forward:'CmdOrCtrl+]',
   'go-overview':'CmdOrCtrl+1', 'go-chats':'CmdOrCtrl+2', 'go-briefings':'CmdOrCtrl+3', 'go-pillars':'CmdOrCtrl+4',
   'go-projects':'CmdOrCtrl+5', 'go-agents':'CmdOrCtrl+6', 'go-connectors':'CmdOrCtrl+7', 'go-plugins':'CmdOrCtrl+8', 'go-comms':'CmdOrCtrl+9',
@@ -45,14 +47,14 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
     ] },
     { label: 'File', submenu: [
       action('new-chat', 'New chat'), action('new-chat-tab', 'New chat tab'),
-      { type: 'separator' }, action('new-project', 'New project…'), action('new-project-chat', 'New project chat…'), action('new-section', 'New section…'), action('new-pillar', 'New pillar…'),
+      { type: 'separator' }, action('open-project-folder', 'Open project folder…'), action('clone-project', 'Clone GitHub repository…'), action('new-project', 'New project…'), action('new-project-chat', 'New project chat…'), action('new-section', 'New section…'), action('new-pillar', 'New pillar…'),
       { type: 'separator' }, action('close-chat', 'Close chat tab'),
       { id: 'close-window', role: 'close', label: 'Close window', accelerator: 'CmdOrCtrl+Shift+W' },
     ] },
     { label: 'Edit', submenu: [
       { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
       { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' },
-      { type: 'separator' }, action('search', 'Search Helios…'), action('palette', 'Command palette…'),
+      { type: 'separator' }, action('search', 'Search Helios…'), action('palette', 'Command palette…'), action('switch-conversation', 'Switch conversation…'),
       ...(platform === 'darwin' ? [{ type: 'separator' }, { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] }] : []),
     ] },
     { label: 'View', submenu: [
