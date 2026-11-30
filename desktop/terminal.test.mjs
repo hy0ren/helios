@@ -181,7 +181,7 @@ test('T3 actions read only a bounded regular config and normalize multiline comm
   writeFileSync(path,' '.repeat(256*1024+1));
   await assert.rejects(readT3Actions(checkout),/256 KiB/);
   writeFileSync(path,JSON.stringify({scripts:[source,source,{name:'Unsafe',command:'echo \0'}]}));
-  assert.deepEqual(await readT3Actions(checkout),{candidates:[{name:'Build',command:'echo start\necho finish'}],skipped:2});
+  assert.deepEqual(await readT3Actions(checkout),{candidates:[{name:'Build',command:'echo start\necho finish',stopOnSettle:true}],skipped:2});
   renameSync(path,other);
   symlinkSync(other,path);
   await assert.rejects(readT3Actions(checkout),/regular t3.json/);
@@ -202,4 +202,45 @@ test('importing saved actions is additive, idempotent, and atomic beyond project
   assert.equal(actions[1].command,sameName.command);
   assert.throws(()=>store.importActions(project,Array.from({length:24},(_,i)=>({name:'Action '+i,command:'make'}))),/Choose fewer/);
   assert.deepEqual(store.read(project),actions);
+});
+
+
+test('saved action stop on settle is an explicit boolean and defaults off', t => {
+  const data = mkdtempSync(join(tmpdir(),'helios-action-stop-'));
+  t.after(()=>rmSync(data,{recursive:true,force:true}));
+  const store = projectActions(data), project = '/fixture/project';
+  const [legacy] = store.save(project,{name:'Legacy',command:'echo legacy'});
+  assert.equal(store.read(project)[0].stopOnSettle,undefined);
+  const [enabled] = store.save(project,{...legacy,stopOnSettle:true});
+  assert.equal(store.read(project)[0].stopOnSettle,true);
+  const [disabled] = store.save(project,{...enabled,stopOnSettle:false});
+  assert.notEqual(disabled.stopOnSettle,true);
+  assert.notEqual(store.read(project)[0].stopOnSettle,true);
+  assert.throws(()=>store.save(project,{...disabled,stopOnSettle:'true'}),/stop on settle/i);
+  assert.throws(()=>store.importActions(project,[{name:'Invalid',command:'echo',stopOnSettle:1}]),/Invalid project action/);
+  assert.deepEqual(store.read(project),[disabled]);
+});
+
+test('T3 preview imports selected stop on settle and keeps existing duplicates unchanged', async t => {
+  const checkout = realpathSync(mkdtempSync(join(tmpdir(),'helios-action-preview-')));
+  const data = mkdtempSync(join(tmpdir(),'helios-action-store-'));
+  t.after(()=>{ rmSync(checkout,{recursive:true,force:true}); rmSync(data,{recursive:true,force:true}); });
+  writeFileSync(join(checkout,'t3.json'),JSON.stringify({scripts:[
+    {name:'Existing',command:'echo existing',stopOnSettle:true},
+    {name:'Selected',command:'echo selected',stopOnSettle:true},
+    {name:'Unselected',command:'echo unselected',stopOnSettle:true},
+    {name:'String',command:'echo string',stopOnSettle:'true'},
+  ]}));
+  const {candidates} = await readT3Actions(checkout);
+  assert.equal(candidates[1].stopOnSettle,true);
+  assert.notEqual(candidates[3].stopOnSettle,true);
+  const store = projectActions(data), project = '/fixture/project';
+  const [existing] = store.save(project,{name:'Existing',command:'echo existing'});
+  const actions = store.importActions(project,[candidates[0],candidates[1],candidates[3]]);
+  assert.deepEqual(actions[0],existing);
+  assert.equal(actions[1].stopOnSettle,true);
+  assert.notEqual(actions[2].stopOnSettle,true);
+  assert.deepEqual(store.read(project),actions);
+  assert.deepEqual(store.importActions(project,[candidates[0],candidates[1]]),actions);
+  assert.equal(actions.some(action=>action.name === 'Unselected'),false);
 });

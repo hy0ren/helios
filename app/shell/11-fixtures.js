@@ -168,8 +168,8 @@
   ];
   H.fixtures.notifications = [
     { time: '9:45 AM', tone: 'done', source: 'job', by: 'Triage', title: 'Inbox triage sorted 12 emails', detail: 'Chris Novak and Dr. Reyes need replies.', link: ['briefing', 'today'] },
-    { time: '9:40 AM', tone: 'need', source: 'job', by: 'Recruiter', title: 'Review 3 internship applications', detail: 'Fathom Systems, Brightline Energy and Northbeam Analytics. Recruiter drafts only. Send reviewed applications yourself in the source app.', link: ['command', 'jobs'], approve: 'apps' },
-    { time: '9:22 AM', tone: 'need', source: 'job', by: 'Sync', title: 'Approve the Google Calendar MCP install in Cursor', detail: 'It can read and create events, so Cursor matches Claude Code and Codex.', link: ['command', 'jobs'], approve: 'mcp' },
+    { time: '9:40 AM', tone: 'need', source: 'job', by: 'Recruiter', title: 'Review 3 internship applications', detail: 'Fathom Systems, Brightline Energy and Northbeam Analytics. Recruiter drafts only. Send reviewed applications yourself in the source app.', link: ['briefing', 'jobs'], approve: 'apps' },
+    { time: '9:22 AM', tone: 'need', source: 'job', by: 'Sync', title: 'Approve the Google Calendar MCP install in Cursor', detail: 'It can read and create events, so Cursor matches Claude Code and Codex.', link: ['briefing', 'jobs'], approve: 'mcp' },
     { time: '8:12 AM', tone: 'done', source: 'agent', by: 'Ledger', title: 'Atlas Knit quoted $14.20 a tee', detail: 'Quote 3 of 5 for the heavyweight tee at 150 pieces.', link: ['agents', 'b-clothing'] },
     { time: '8:00 AM', tone: 'done', source: 'job', by: 'Sync', title: 'Found 3 differences across the 5 coding tools', detail: 'The daily skill and MCP check.', link: ['plugins', 'overview'] },
     { time: '7:00 AM', tone: 'need', source: 'connector', by: 'Garmin Connect', title: 'Garmin Connect needs you to sign in again', detail: 'The token expired, so runs and sleep have not synced for 2 days.', link: ['connectors', 'health'] },
@@ -179,7 +179,7 @@
     { time: '1:00 AM', tone: 'done', source: 'agent', by: 'Recruiter', title: 'Found 4 new internship postings', detail: 'From the nightly board scan.', link: ['agents', 'b-career'], read: true },
     { day: 'Mon', time: '9:48 PM', tone: 'done', source: 'agent', by: 'Scribe', title: 'Added 640 words to the Results section', detail: '1,980 of 3,000 words for the paper with Dr. Reyes.', link: ['agents', 'b-research'], read: true },
     { day: 'Sun', time: '6:10 PM', tone: 'done', source: 'agent', by: 'Herald', title: 'Wrote the weekly review', link: ['briefing', 'week'], read: true },
-    { day: 'Sat', time: '7:20 PM', tone: 'warn', source: 'job', by: 'Lister', title: 'Photography export stopped at 9 of 23', detail: 'The source files were unavailable. Friday’s 7:00 AM run retries it.', link: ['command', 'jobs'], read: true }
+    { day: 'Sat', time: '7:20 PM', tone: 'warn', source: 'job', by: 'Lister', title: 'Photography export stopped at 9 of 23', detail: 'The source files were unavailable. Friday’s 7:00 AM run retries it.', link: ['briefing', 'jobs'], read: true }
   ].map((n, i) => Object.assign({id: 'n' + (i + 1), day: 'Today', tone: 'info', source: 'system', by: 'Helios', read: false}, n));
   H.fixtures.transactions = [
     ['Oct 19', 'Etsy payout', 'Print shop', 212.40],
@@ -214,7 +214,7 @@
       [['Called', 'gmail.search, new mail since 9:30 AM'], ['Labelled', '10 as read later, 2 as needs reply'], ['Model', 'Helios General 235B ranked them']], ['Gmail, 12 threads'], ['Open notifications', '#/command/inbox'], 'Gmail MCP'],
     [0, '9:40 AM', 'recruiter', 'codex', 'need', 'Drafted 3 applications for your review: Fathom, Brightline and Northbeam',
       [['Ran', 'codex exec "draft applications" in ~/vault/Career'], ['Handed', 'the 3 postings to Tailor, who matched your resume'], ['Held', 'nothing is sent until you approve']],
-      ['Career/Applications/fathom-systems.md', 'Career/Applications/brightline-energy.md', 'Career/Applications/northbeam-analytics.md'], ['Open job', '#/command/jobs']],
+      ['Career/Applications/fathom-systems.md', 'Career/Applications/brightline-energy.md', 'Career/Applications/northbeam-analytics.md'], ['Open job', '#/briefing/jobs']],
     [0, '9:30 AM', 'recruiter', 'codex', 'run', 'Started scanning 40 job boards for summer 2027 internships',
       [['Ran', 'codex exec "internship search" with the career-boards list'], ['Reading', 'board 12 of 40 when this page opened']], ['Career/Internships/boards.md'], ['Open chat', '#/chats/chat-intern']],
     [0, '9:22 AM', 'sync', 'coder', 'need', 'Asked to install the Google Calendar MCP in Cursor',
@@ -252,14 +252,14 @@
     [-1, '4:40 PM', 'scout', 'cc', 'done', 'Weekly market scan: 3 new brands to watch',
       [['Searched', '18 streetwear brands'], ['Wrote', 'price, fabric and drop cadence']], ['VYCE-Solace/market-scan.md'], ['Open VYCE / Solace', '#/projects/p-clothing']],
     [-1, '2:05 PM', 'ledger', 'oc', 'done', 'Logged the first 2 of 5 heavyweight tee quotes',
-      [['Read', 'Northbound Apparel and Fernway Mills replies'], ['Wrote', '$15.90 and $21.80 a unit at 150 pieces']], ['VYCE-Solace/unit-costs.xlsx'], ['Open job', '#/command/jobs']],
+      [['Read', 'Northbound Apparel and Fernway Mills replies'], ['Wrote', '$15.90 and $21.80 a unit at 150 pieces']], ['VYCE-Solace/unit-costs.xlsx'], ['Open job', '#/briefing/jobs']],
     [-1, '11:20 AM', 'ledger', 'mcp', 'done', 'Sent quote requests to 5 mills. You approved the emails at 11:18 AM',
       [['Approved', 'by you in the Helios panel'], ['Called', 'gmail.send, 5 messages']], ['Gmail, 5 sent'], ['Open VYCE / Solace', '#/projects/p-clothing'], 'Gmail MCP'],
     [-1, '8:02 AM', 'sync', 'coder', 'done', 'Synced the pdf skill to 4 of 5 tools',
       [['Copied', 'pdf skill v1.4 to Claude Code, Codex, Cursor and Antigravity'], ['Skipped', 'OpenCode, a newer local edit']], ['~/.claude/skills/pdf/', '~/.codex/skills/pdf/'], ['Open Plugins', '#/plugins/overview']],
     [-3, '7:20 PM', 'lister', 'oc', 'fail', 'Photography export stopped at 9 of 23',
       [['Ran', 'export-selects.sh on the October selects'], ['Read', '/Volumes/Photo SSD/2026-10 Selects'], ['Error', 'photo 9: the drive disconnected mid-export'], ['Kept', 'the 8 finished exports; Friday 7:00 AM retries from photo 9']],
-      ['Photo SSD, 8 of 23 exported', 'Photography/Selects/'], ['Open job', '#/command/jobs']]
+      ['Photo SSD, 8 of 23 exported', 'Photography/Selects/'], ['Open job', '#/briefing/jobs']]
   ].map(([d, t, id, tool, out, x, steps, touched, go, via], i) => ({ key: 's' + i, d, t, id, tool, out, x, steps, touched, go, via }));
   H.fixtures.calendar = function () {
   const ev = (id, date, s, e, title, cal, loc = '', notes = '', repeat = 'none') => ({ id, date, s, e, allDay: s == null, title, cal, loc, notes, repeat });

@@ -281,7 +281,6 @@
   H.sections = [
     { id: 'command', label: 'Command center', icon: 'command', def: 'overview', tree: [
       { id: 'overview', label: 'Overview', icon: 'grid' },
-      { id: 'jobs', label: 'Jobs', icon: 'activity', kind: 'job', badge: { text: '2 running', tone: 'run' } },
       { id: 'system', label: 'Studio health', icon: 'studio' },
       { id: 'models', label: 'Local models', icon: 'cpu' },
       { id: 'knowledge', label: 'Offline knowledge', icon: 'book' },
@@ -305,6 +304,11 @@
       { id: 'week', label: 'This week', icon: 'calendar' },
       { id: 'year', label: '2026 so far', icon: 'chart' },
       { id: 'weather', label: 'Weather', icon: 'sun' },
+      /* Jobs moved here from Command center (Dec 1): Briefings is where everything that runs on its own lives */
+      { group: true, label: 'Jobs', key: 'jobs', items: [
+        { id: 'jobs', label: 'All jobs', icon: 'activity', kind: 'job', badge: { text: '2 running', tone: 'run' } },
+        { id: 'schedule', label: 'Schedule', icon: 'clock' }
+      ] },
       /* Markets lives in Briefings (Nov 22); its views register here from sections/markets*.js */
       { group: true, label: 'Markets', key: 'markets', items: [
         { id: 'markets', label: 'Overview', icon: 'activity' },
@@ -407,7 +411,7 @@
     ] }
   ];
   /* old hashes that moved: '<section>/<page>' -> [section, page] */
-  const MOVED = { 'command/tools': ['plugins', 'overview'], 'command/chat-print': ['chats', 'chat-print'], 'command/chat-intern': ['chats', 'chat-intern'], 'command/chat-tri': ['chats', 'chat-tri'], 'command/settings': ['settings', 'general'], 'markets/overview': ['briefing', 'markets'] };
+  const MOVED = { 'command/tools': ['plugins', 'overview'], 'command/chat-print': ['chats', 'chat-print'], 'command/chat-intern': ['chats', 'chat-intern'], 'command/chat-tri': ['chats', 'chat-tri'], 'command/settings': ['settings', 'general'], 'markets/overview': ['briefing', 'markets'], 'command/jobs': ['briefing', 'jobs'] };
   ['heatmap', 'real-estate', 'domestic', 'international', 'oil', 'materials', 'metals', 'crypto', 'quote'].forEach(p => { MOVED['markets/' + p] = ['briefing', p]; });
   const section = (id) => H.sections.find(s => s.id === id);
   /* walk every page node of a section: fn(node, parent) */
@@ -536,7 +540,8 @@
     const identity = focused ? Array.from(focused.attributes).filter(a => a.name === 'id' || a.name === 'name' || a.name.startsWith('data-')) : [];
     const selection = focused && typeof focused.selectionStart === 'number' ? [focused.selectionStart, focused.selectionEnd] : null;
     const el = document.createElement('div');
-    el.className = `page sec-${sec.id}${sec.cls ? ' ' + sec.cls : ''} view-${rootClass(page)}`;
+    /* view.cls: a page that moved section keeps its old section's styles (Jobs keeps sec-command) */
+    el.className = `page sec-${sec.id}${sec.cls ? ' ' + sec.cls : ''}${view.cls ? ' ' + view.cls : ''} view-${rootClass(page)}`;
     el.innerHTML = html || '';
     if (H.live && !view.live) {
       const b = document.createElement('span');
@@ -825,10 +830,94 @@
     const sb = $('#tb-side');
     sb.setAttribute('aria-pressed', String(!sideHidden));
     sb.setAttribute('aria-label', sideHidden ? 'Show sidebar' : 'Hide sidebar');
+    const divider = $('#sidebar-divider');
+    divider.setAttribute('aria-valuenow', sideHidden ? '0' : String(parseInt(app.style.getPropertyValue('--side-w'), 10) || 200));
+    if (sideHidden) divider.setAttribute('aria-valuetext', 'Hidden');
+    else divider.removeAttribute('aria-valuetext');
+  }
+  function setSidebarHidden(hidden, remember = true) {
+    $('#app').classList.toggle('side-hidden', hidden);
+    if (remember) try { localStorage.setItem('helios.sidebarHidden', hidden ? '1' : '0'); } catch (e) {}
   }
   function toggleSide() {
     if (innerWidth < 820) { $('#side').classList.toggle('tree-open'); return; }
-    $('#app').classList.toggle('side-hidden');
+    setSidebarHidden(!$('#app').classList.contains('side-hidden'));
+  }
+  function wireSidebarResize() {
+    const app = $('#app'), side = $('#side'), divider = $('#sidebar-divider'), panel = $('#panel-wrap');
+    const desktop = matchMedia('(min-width:820px)');
+    const minWidth = 160, maxWidth = 440;
+    let preferredWidth = 200, drag;
+    try {
+      const savedWidth = Number(localStorage.getItem('helios.sidebarWidth'));
+      if (Number.isFinite(savedWidth) && savedWidth >= minWidth && savedWidth <= maxWidth) preferredWidth = savedWidth;
+      setSidebarHidden(localStorage.getItem('helios.sidebarHidden') === '1', false);
+    } catch (e) {}
+    const hidden = () => app.classList.contains('side-hidden');
+    const limit = () => Math.max(minWidth, Math.min(maxWidth,
+      Math.floor(innerWidth - $('#rail').offsetWidth - (innerWidth >= 1100 ? panel.offsetWidth : 0) - 320)));
+    function paint(width = preferredWidth) {
+      const maximum = limit(), shown = Math.round(Math.max(minWidth, Math.min(maximum, width)));
+      app.style.setProperty('--side-w', shown + 'px');
+      divider.setAttribute('aria-valuemax', String(maximum));
+      syncChrome();
+      return shown;
+    }
+    function saveWidth(width) {
+      preferredWidth = paint(width);
+      try { localStorage.setItem('helios.sidebarWidth', String(preferredWidth)); } catch (e) {}
+    }
+    function finish(keep) {
+      if (!drag) return;
+      const {id, wasHidden, width, hide} = drag;
+      drag = undefined;
+      if (divider.hasPointerCapture(id)) divider.releasePointerCapture(id);
+      setSidebarHidden(keep ? hide : wasHidden, keep);
+      if (keep && !hide) saveWidth(width);
+      else paint();
+      app.classList.remove('sidebar-resizing');
+    }
+    divider.addEventListener('pointerdown', e => {
+      if (!desktop.matches || !e.isPrimary || e.button !== 0 || drag) return;
+      e.preventDefault();
+      divider.focus({preventScroll:true});
+      const wasHidden = hidden(), startWidth = wasHidden ? 0 : side.offsetWidth;
+      drag = {id:e.pointerId, x:e.clientX, startWidth, wasHidden, width:startWidth, hide:wasHidden};
+      divider.setPointerCapture(e.pointerId);
+      app.classList.add('sidebar-resizing');
+    });
+    divider.addEventListener('pointermove', e => {
+      if (drag?.id !== e.pointerId) return;
+      drag.width = drag.startWidth + e.clientX - drag.x;
+      drag.hide = drag.width < (drag.wasHidden ? 22 : minWidth - 24);
+      setSidebarHidden(drag.hide, false);
+      paint(drag.hide ? preferredWidth : drag.width);
+    });
+    divider.addEventListener('pointerup', e => { if (drag?.id === e.pointerId) finish(true); });
+    divider.addEventListener('lostpointercapture', () => finish(false));
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !drag) return;
+      e.preventDefault();
+      e.stopPropagation();
+      finish(false);
+    }, true);
+    divider.addEventListener('keydown', e => {
+      if (drag || !['ArrowLeft','ArrowRight','Home','End','Enter'].includes(e.key)) return;
+      e.preventDefault();
+      const wasHidden = hidden();
+      if (e.key === 'Enter' || e.key === 'Home') setSidebarHidden(e.key === 'Home' || !wasHidden);
+      else if (e.key === 'End') { setSidebarHidden(false); saveWidth(limit()); }
+      else if (wasHidden) { if (e.key === 'ArrowRight') setSidebarHidden(false); }
+      else saveWidth(parseInt(app.style.getPropertyValue('--side-w'), 10) + (e.key === 'ArrowLeft' ? -16 : 16));
+    });
+    desktop.addEventListener('change', () => {
+      finish(false);
+      side.classList.remove('tree-open');
+      paint();
+    });
+    addEventListener('resize', () => { if (!drag) paint(); });
+    new ResizeObserver(() => { if (!drag && desktop.matches) paint(); }).observe(panel);
+    paint();
   }
 
   /* ---------- dialogs ---------- */
@@ -1150,6 +1239,7 @@
       if (e.target.closest('[data-reload]')) H.rerender();
     });
     $('#tb-side').addEventListener('click', toggleSide);
+    wireSidebarResize();
     $('#tb-panel').addEventListener('click', togglePanel);
     $('#tb-back').addEventListener('click', () => history.back());
     $('#tb-fwd').addEventListener('click', () => history.forward());

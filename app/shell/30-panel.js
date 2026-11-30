@@ -447,8 +447,8 @@
   var saved = function (k, d) { try { return localStorage.getItem('helios.' + k) || d; } catch (e) { return d; } };
   H.prefs = { model: function () { return saved('model', 'Auto'); }, effort: function () { return saved('effort', 'Medium'); },
     set: function (k, v) { try { localStorage.setItem('helios.' + k, v); } catch (e) {} H.emit('prefs', { key: k, value: v }); },
-    /* fast, ultra, thinking, local (Force local by default): '1' on, '' off; Thinking is on until turned off */
-    flag: function (k) { try { var v = localStorage.getItem('helios.' + k); return v == null ? k === 'thinking' : v === '1'; } catch (e) { return k === 'thinking'; } } };
+    /* Flags use '1' for on and '' for off. Thinking and the Working group default on. */
+    flag: function (k) { var on = k === 'thinking' || k === 'workingGroup'; try { var v = localStorage.getItem('helios.' + k); return v == null ? on : v === '1'; } catch (e) { return on; } } };
   H.MODELS = MODELS; H.EFFORTS = EFFORTS;   /* one list: Command center's chat reuses these */
   /* What each model offers, from the brain (GET /api/models/capabilities); a sample in mock mode, the brain's own fallback until it answers. */
   var LEVEL = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }, ALL = Object.keys(LEVEL);
@@ -512,7 +512,7 @@
     return '<div class="day">Today</div>' +
       entry(true, '9:12 AM') + '<p>Build the photography portfolio in Claude Code. Portfolio grid, client booking form, mobile first.</p></div>' +
       entry(false, '9:14 AM') + '<p>Builder picked it up in Claude Code. It’s seven steps, and you’ll get a preview link after step 5, the client booking form.</p>' +
-        card('Photography portfolio build', 'Builder in Claude Code, step 4 of 7', 58, 7, 'command|jobs') + '</div>' +
+        card('Photography portfolio build', 'Builder in Claude Code, step 4 of 7', 58, 7, 'briefing|jobs') + '</div>' +
       entry(false, '9:48 AM') + '<p>Builder needs one decision before step 5: which photo leads the hero? The portrait collection has 8 selects ready to review.</p>' +
         '<div class="acts"><button class="btn sm" type="button" data-q="Use the portrait collection for the hero">Use portraits</button>' +
         '<button class="btn sm" type="button" data-q="Show me the hero options">Show options</button></div></div>';
@@ -521,7 +521,7 @@
     return '<div class="day">Today</div>' +
       entry(true, '9:30 AM') + '<p>Find summer 2027 quant and fintech internships. Austin, NYC or remote.</p></div>' +
       entry(false, '9:31 AM') + '<p>Recruiter is scanning 40 job boards in Codex. I’ll post matches here as they land.</p>' +
-        card('Internship search', 'Recruiter in Codex, 12 of 40 boards', 30, 0, 'command|jobs') + '</div>';
+        card('Internship search', 'Recruiter in Codex, 12 of 40 boards', 30, 0, 'briefing|jobs') + '</div>';
   }
   var INTERN_UPDATE = 'Two new matches since 9:30: the quant research intern at Kestrel Partners, where Chris Novak recruits, and a payments data intern at Meridian Clearing in Austin. Want both on the board?';
 

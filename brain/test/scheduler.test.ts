@@ -57,6 +57,21 @@ test('daily uses local time, one nearest timer, and durable restart deduplicatio
   assert.equal(events[0].occurrence, '2026-10-27');
 });
 
+test('list orders jobs by next run and reports last outcome and running state', async t => {
+  const { scheduler, clock } = await fixture(t);
+  scheduler.add({ id: 'later', when: 'daily 06:30', run: async () => {} });
+  scheduler.add({ id: 'early', when: 'daily 05:30', run: async () => {} });
+  scheduler.start(); await scheduler.idle();
+  await clock.advance(30 * 60_000, scheduler);
+  const jobs = scheduler.list();
+  assert.deepEqual(jobs.map(j => j.id), ['later', 'early']);
+  assert.deepEqual(jobs.map(j => j.when), ['daily 06:30', 'daily 05:30']);
+  assert.deepEqual(jobs.map(j => j.next), [new Date(2026, 9, 27, 6, 30).toISOString(), new Date(2026, 9, 28, 5, 30).toISOString()]);
+  assert.deepEqual(jobs.map(j => j.running), [false, false]);
+  assert.equal(jobs[0].last, null);
+  assert.equal(jobs[1].last?.outcome, 'done');
+});
+
 test('07:00 startup catches today once; interval aligns to four slots per hour', async t => {
   const { scheduler, clock } = await fixture(t, new Date(2026, 9, 27, 7));
   let daily = 0, intervals = 0;

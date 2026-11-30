@@ -60,6 +60,7 @@ export class Scheduler {
   #attempts = new Map<string, number>();
   #completed = new Set<string>();
   #latest = new Map<string, string>();
+  #last = new Map<string, { outcome: 'done' | 'fail' | 'cancel'; at: string }>();
   #timer: unknown;
   #started = false;
   #chain: Promise<void> = Promise.resolve();
@@ -96,7 +97,7 @@ export class Scheduler {
     this.#started = true; this.#failure = undefined;
     this.#enqueue(async () => {
       const events = await this.#log.all();
-      this.#attempts.clear(); this.#completed.clear(); this.#latest.clear();
+      this.#attempts.clear(); this.#completed.clear(); this.#latest.clear(); this.#last.clear();
       for (const event of events) {
         if (!event || typeof event !== 'object' || Array.isArray(event) || event.type !== 'run'
           || typeof event.jobId !== 'string' || typeof event.schedule !== 'string' || typeof event.occurrence !== 'string') continue;
@@ -104,7 +105,10 @@ export class Scheduler {
         if (event.occurrence > (this.#latest.get(scheduleKey) ?? '')) this.#latest.set(scheduleKey, event.occurrence);
         const key = JSON.stringify([event.jobId, event.schedule, event.occurrence]);
         if (event.outcome === 'run') this.#attempts.set(key, (this.#attempts.get(key) ?? 0) + 1);
-        else if (['done', 'fail', 'cancel'].includes(event.outcome ?? '')) this.#completed.add(key);
+        else if (['done', 'fail', 'cancel'].includes(event.outcome ?? '')) {
+          this.#completed.add(key);
+          if (event.at > (this.#last.get(event.jobId)?.at ?? '')) this.#last.set(event.jobId, { outcome: event.outcome as 'done' | 'fail' | 'cancel', at: event.at });
+        }
       }
       if (!this.#started) return;
       for (const entry of this.#entries.values()) this.#initialize(entry);
@@ -147,6 +151,7 @@ export class Scheduler {
       catch { outcome = controller.signal.aborted ? 'cancel' : 'fail'; }
       if (controller.signal.aborted) outcome = 'cancel';
       await this.#log.append({ ...metadata, outcome });
+      this.#last.set(entry.job.id, { outcome, at: this.#now().toISOString() });
       this.#completed.add(key);
     } catch (error) { this.#failure = error; this.stop(); }
   }
@@ -156,6 +161,10 @@ export class Scheduler {
     this.#timer = Number.isFinite(next) ? this.#timers.setTimeout(() => {
       this.#timer = undefined; this.#enqueue(() => this.#tick());
     }, Math.min(2_147_483_647, Math.max(0, next - +this.#now()))) : undefined;
+  }
+  list(): { id: string; when: string; next: string | null; running: boolean; last: { outcome: 'done' | 'fail' | 'cancel'; at: string } | null }[] {
+    return [...this.#entries.values()].map(({ job }) => ({ id: job.id, when: job.when, next: this.nextRun(job.id), running: this.#activeIds.has(job.id), last: this.#last.get(job.id) ?? null }))
+      .sort((a, b) => (a.next ?? '\uffff').localeCompare(b.next ?? '\uffff'));
   }
   nextRun(id: string): string | null { const at = this.#entries.get(id)?.next?.at; return at === undefined ? null : new Date(at).toISOString(); }
   // ready waits for replay/timer dispatch; idle also waits for all current job callbacks.

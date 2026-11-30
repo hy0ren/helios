@@ -91,6 +91,7 @@ export interface Deps {
   windows?: WindowTokens;
   approvals?: Approvals;
   push?: Push;
+  schedule?: () => unknown[];
   hub?: { sync: Hub; importAll(items?: string[]): Promise<object>; refresh(): Promise<void> };
   setupCode?: string; // required for the first passkey once the helios-agent user exists
   probe?: Probe; heartbeatMs?: number; version?: string; now?: () => number;
@@ -646,6 +647,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return await purgeFromTrash(deps.vault, trashed[1]) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'That’s no longer in the trash' });
     }
     if (path === '/api/city' && req.method === 'GET') return deps.city ? json(res, 200, await deps.city.view()) : json(res, 503, { error: 'Agent city unavailable' });
+    if (path === '/api/schedule') return req.method === 'GET' ? json(res, 200, { jobs: deps.schedule?.() ?? [] }) : json(res, 405, { error: 'Method not allowed' });
     if (path === '/api/usage') return req.method === 'GET' ? json(res, 200, await usage.get(new URL(req.url!, 'http://x').searchParams.has('fresh'))) : json(res, 405, { error: 'Method not allowed' });
     if (path === '/api/settings/instructions') {
       if (!deps.instructions) return json(res, 503, { error: 'Instructions unavailable' });

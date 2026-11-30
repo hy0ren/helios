@@ -24,6 +24,7 @@
   H.chatsTree = () => {
     const sec = H.sections.find(s => s.id === 'chats'), projects = H.workspace && H.workspace.projects ? H.workspace.projects() : [], pids = new Set(projects.map(p => p.id));
     const state = {}, BADGE = { run: { text: 'Working', tone: 'run' }, you: { text: 'Needs you', tone: 'need' } };
+    const groupWorking = H.prefs?.flag('workingGroup');
     if (H.workspace) H.workspace.windows().forEach(w => { if (w.leaf.kind !== 'sub') state[w.leaf.id] = BADGE[w.pane.state()]; });
     const list = H.data.list('chats').filter(c => !pids.has(c.id) && c.type !== 'harness').sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     /* pinned chats lead Recent; archived ones wait, closed, at its end */
@@ -40,19 +41,26 @@
       const folder = p.projectRoot || p.cwd;
       if (p.sideOf || archived.has(folder)) return;
       if (!dirs.has(folder)) dirs.set(folder, []);
+      const badge = p.workspaceState === 'working' ? BADGE.run : p.workspaceState === 'attention' ? BADGE.you
+        : !p.workspaceState ? state[p.id] || ({ thinking:BADGE.run, running:BADGE.run, waiting:BADGE.you })[p.state] : undefined;
       dirs.get(folder).push({ id: p.id, label: p.title, icon: p.pinned && !p.archived && !p.snoozedUntil ? 'pin' : 'terminal',
-        kind: 'note', badge: state[p.id], pinned: !!p.pinned, archived: !!p.archived, settled: !!p.settled, snoozedUntil: p.snoozedUntil });
+        kind: 'note', badge, activityAt: p.workspaceActivityAt ?? (Date.parse(p.updatedAt) || 0),
+        pinned: !!p.pinned, archived: !!p.archived, settled: !!p.settled, snoozedUntil: p.snoozedUntil });
     });
     const tail = (d, n) => String(d).split('/').filter(Boolean).slice(-n).join('/') || String(d);
     const name = d => { let n = 1; while (n < String(d).split('/').length && [...dirs.keys()].some(o => o !== d && tail(o, n) === tail(d, n))) n++; return tail(d, n); };
     const folders = [...dirs].map(([d, items]) => {
-      const active = items.filter(i => !i.archived && !i.settled && !i.snoozedUntil).sort((a, b) => Number(b.pinned) - Number(a.pinned));
+      const current = items.filter(i => !i.archived && !i.settled && !i.snoozedUntil);
+      const isWorking = i => groupWorking && !i.pinned && i.badge === BADGE.run;
+      const working = current.filter(isWorking);
+      const active = current.filter(i => !isWorking(i)).sort((a, b) => Number(b.pinned) - Number(a.pinned) || (groupWorking ? b.activityAt - a.activityAt : 0));
       const settled = items.filter(i => i.settled && !i.archived && !i.snoozedUntil);
       const snoozed = items.filter(i => i.snoozedUntil && !i.archived);
       const saved = items.filter(i => i.archived);
       return { group: true, key: 'folder:' + d, label: name(d), icon: pinned.has(d) ? 'pin' : 'folder', tip: d,
-        badge: active.find(i => i.badge === BADGE.you)?.badge || active.find(i => i.badge)?.badge,
-        items: [...active, { add: 'ws-project:' + d, label: 'New session' }, ...(settled.length
+        badge: current.find(i => i.badge === BADGE.you)?.badge || current.find(i => i.badge)?.badge,
+        items: [...active, { add: 'ws-project:' + d, label: 'New session' }, ...(working.length
+          ? [{ group: true, key: 'working-sessions:' + d, label: 'Working', defaultClosed: true, items: working }] : []), ...(settled.length
           ? [{ group: true, key: 'settled-sessions:' + d, label: 'Settled chats', defaultClosed: true, items: settled }] : []), ...(snoozed.length
           ? [{ group: true, key: 'snoozed-sessions:' + d, label: 'Snoozed chats', defaultClosed: true, items: snoozed }] : []), ...(saved.length
           ? [{ group: true, key: 'archived-sessions:' + d, label: 'Archived sessions', defaultClosed: true, items: saved }] : [])] };
@@ -66,6 +74,7 @@
     if (!H.workspace && H.current.section === 'chats' && H.current.page !== 'start' && !list.some(c => c.id === H.current.page)) H.navigate('chats', sec.def);
   };
   H.on('data', ({ type }) => { if (type === 'chats' && H.live) H.chatsTree(); });
+  H.on('prefs', ({ key }) => { if (key === 'workingGroup' && H.live) H.chatsTree(); });
   H.addViews('chats', { start: { live: true, render: () => H.h.pageHead('Chats', 'Everything you talk about with Helios, in one place.') +
     H.h.empty('No chats yet. Start one in the Helios panel and it shows up here.', H.h.button('New chat', { variant: 'primary', attrs: 'data-start-chat' })),
     mount(el) { el.addEventListener('click', e => { if (e.target.closest('[data-start-chat]')) H.panel.ask('', { title: 'New chat' }); }); } } });

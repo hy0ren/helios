@@ -83,7 +83,7 @@
 
   /* one group per day, newest first; a run lands under the day it ran */
   function timeline(all) {
-    if (!all.length) return h.group('', h.empty('Nothing has run yet. Every job and agent run lands here with its steps. Start one from Jobs.', '<a class="btn sm" href="#/command/jobs">Open jobs</a>'));
+    if (!all.length) return h.group('', h.empty('Nothing has run yet. Every job and agent run lands here with its steps. Start one from Jobs.', '<a class="btn sm" href="#/briefing/jobs">Open jobs</a>'));
     const list = all.filter(match);
     if (!list.length) return h.group('', h.empty(`Nothing in the log matches${L.q.trim() ? ` “${esc(L.q.trim())}”` : ''} with these filters. Clear them to see all ${all.length} entries.`, h.button('Clear filters', { size: 'sm', attrs: 'data-lg="clear"' })));
     const days = [];

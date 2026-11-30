@@ -20,6 +20,7 @@
     spotify: svg('<circle cx="12" cy="12" r="8.5"/><path d="M7.6 9.6c3-1 6.4-.8 8.9.6M8.2 12.5c2.4-.7 5-.5 7 .5M8.8 15.2c1.8-.4 3.7-.3 5.2.4"/>'),
     drive: svg('<path d="M8.5 4h7l5.5 9.5-3.5 6h-11L3 13.5z"/><path d="M8.5 4l6 10.5M15.5 4l-6 10.5M3 13.5h12"/>'),
     notes: svg('<path d="M6 3.5h9l3 3v14H6z"/><path d="M9 9.5h6M9 13h6M9 16.5h4"/>'),
+    todoist: svg('<path d="M5 7.5l3.5 2 7.5-4.5M5 12.5l3.5 2 7.5-4.5M5 17.5l3.5 2 7.5-4.5"/>'),
     health: ic('heart'), imessage: ic('message'), contacts: ic('user'), weather: ic('sun'), reminders: ic('check')
   };
   const logo = (c) => H.plate(c.name, { id: c.id, real: true, glyph: MARKS[c.logo] || (c.logo && c.logo.length <= 3 ? `<b>${esc(c.logo)}</b>` : '') });

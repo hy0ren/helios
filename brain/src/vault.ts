@@ -30,6 +30,7 @@ export const FOLDERS: Record<string, Sensitivity> = {
   'Projects': 'cloud',
   'Spaces': 'local',
   'Reminders': 'summary',
+  'Todoist': 'summary',
   'Apple Notes': 'local',
   'Google Drive': 'local',
   'Agents': 'cloud',

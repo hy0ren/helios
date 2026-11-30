@@ -71,14 +71,14 @@
         if (!t) return;
         const a = t.dataset.nfAct;
         if (t.dataset.nfFilter) { S.filter = t.dataset.nfFilter; H.rerender(); }
-        else if (t.dataset.nfGo) H.navigate('command', 'jobs');
+        else if (t.dataset.nfGo) H.navigate('briefing', 'jobs');
         else if (t.hasAttribute('data-nf-reconnect')) H.navigate('connectors', 'linked');
         else if (a === 'all') N.markRead();
         else if (a === 'push') N.enablePush().then(ok => { H.toast(ok ? 'Phone alerts are on' : 'Phone alerts are off. You can turn them on in iPhone Settings, Notifications, Helios.'); H.rerender(); }, () => H.toast('Couldn’t turn on phone alerts'));
         else if (a === 'apps') {
           N.markRead(t.dataset.id);
           (H.state.command || (H.state.command = {})).jobFilter = { tool: 'all', status: 'need' };
-          H.navigate('command', 'jobs');
+          H.navigate('briefing', 'jobs');
         } else if (a === 'mcp' && H.approveMcp) { N.markRead(t.dataset.id); H.approveMcp(N.sync); }
         else if (!a) open(t);
       });

@@ -15,7 +15,7 @@ const date = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}
 // EventKit priority: 1-4 high, 5 medium, 6-9 low, 0 none.
 const PRIORITY = (p: number) => p >= 1 && p <= 4 ? 'high' : p === 5 ? 'medium' : p >= 6 && p <= 9 ? 'low' : '';
 
-export function remindersNotes(lists: ReminderList[]): Mirrored[] {
+export function remindersNotes(lists: ReminderList[], app = 'Apple Reminders'): Mirrored[] {
   return lists.map(list => {
     const open = list.reminders.filter(r => r.done === null).sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999') || a.title.localeCompare(b.title));
     const done = list.reminders.filter(r => r.done !== null).sort((a, b) => b.done!.localeCompare(a.done!));
@@ -23,7 +23,7 @@ export function remindersNotes(lists: ReminderList[]): Mirrored[] {
       const tags = r.done !== null ? [r.done && `done ${r.done.slice(0, 10)}`].filter(Boolean) : [r.due && `due ${r.due.replace('T', ' ')}`, PRIORITY(r.priority)].filter(Boolean);
       return `- [${r.done !== null ? 'x' : ' '}] ${r.title}${tags.length ? ` (${tags.join(', ')})` : ''}` + (r.notes ? '\n' + r.notes.split('\n').map(l => `  ${l}`).join('\n') : '');
     };
-    const body = `Read-only copy of the ${list.name} list in Apple Reminders. Helios rewrites it on every sync.\n\n` +
+    const body = `Read-only copy of the ${list.name} list in ${app}. Helios rewrites it on every sync.\n\n` +
       (open.length ? open.map(line).join('\n') : 'Nothing open.') + (done.length ? `\n\n## Done this week\n\n${done.map(line).join('\n')}` : '') + '\n';
     return { key: list.id, title: list.name, fm: { list: list.name, open: open.length }, body };
   });

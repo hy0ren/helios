@@ -504,7 +504,7 @@
     if (H.live) {   /* agents stopped on a question or an approval; the decision itself is on Jobs */
       const waiting = IDS.map(ag).filter(a => a.s === 'need');
       return h.panel('Needs you', waiting.length ? `${waiting.length} waiting` : 'All clear', waiting.length ? waiting.map(a => `<div class="item" tabindex="0"${aiAgent(a)}><div class="t">${esc(a.n)} needs you</div>` +
-        `<div class="act"><span class="s">${esc(a.task)}</span><a class="btn sm" href="#/command/jobs">Open Jobs</a></div></div>`).join('') : h.empty('Nothing needs you right now.'),
+        `<div class="act"><span class="s">${esc(a.task)}</span><a class="btn sm" href="#/briefing/jobs">Open Jobs</a></div></div>`).join('') : h.empty('Nothing needs you right now.'),
         { status: waiting.length ? 'you' : 'ok', foot: 'Agents never send, buy or install anything without your approval.' });
     }
     const s = S();

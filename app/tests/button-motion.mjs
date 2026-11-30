@@ -137,10 +137,58 @@ try {
   await page.locator('#main-scroll > .view-overview').waitFor();
   assert.deepEqual(await viewAnimations(), [], 'reduced motion switches views immediately');
 
+  const sidebarDivider = page.getByRole('separator',{name:'Resize sidebar',exact:true});
+  const sidebarWidth = () => page.locator('#side').evaluate(el=>el.offsetWidth);
+  const dividerCoversMain = () => page.locator('#main-sheet').evaluate(el => {
+    const { left, top } = el.getBoundingClientRect();
+    return document.elementFromPoint(left + 1, top + 50)?.id === 'sidebar-divider';
+  });
+  const startResize = async () => {
+    const box = await sidebarDivider.boundingBox();
+    assert.ok(box?.width);
+    const x=box.x+box.width/2, y=box.y+50;
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    return {x,y};
+  };
+  const initialWidth=await sidebarWidth();
+  assert.equal(await dividerCoversMain(),false,'the divider leaves the main pane edge clickable');
+  let from=await startResize();
+  await page.mouse.move(from.x+64,from.y,{steps:5});
+  assert.equal(await sidebarWidth(),initialWidth+64,'the sidebar follows the divider during a drag');
+  await page.mouse.up();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('helios.sidebarWidth')),String(initialWidth+64));
+  await page.reload();
+  await page.waitForFunction(width=>document.getElementById('side').offsetWidth===width,initialWidth+64);
+  from=await startResize();
+  await page.mouse.move(from.x+48,from.y);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await page.waitForFunction(width=>document.getElementById('side').offsetWidth===width,initialWidth+64);
+  from=await startResize();
+  await page.mouse.move(from.x-160,from.y,{steps:5});
+  await page.mouse.up();
+  await page.waitForFunction(()=>document.getElementById('side').offsetWidth===0);
+  assert.equal(await page.locator('#tb-side').getAttribute('aria-label'),'Show sidebar');
+  await page.reload();
+  await page.waitForFunction(()=>document.getElementById('side').offsetWidth===0);
+  assert.equal(await dividerCoversMain(),false,'the collapsed divider leaves the main pane edge clickable');
+  from=await startResize();
+  await page.mouse.move(from.x+192,from.y,{steps:5});
+  await page.mouse.up();
+  await page.waitForFunction(()=>document.getElementById('side').offsetWidth===192);
+  await sidebarDivider.press('ArrowRight');
+  await page.waitForFunction(()=>document.getElementById('side').offsetWidth===208);
+  await sidebarDivider.press('Home');
+  await page.waitForFunction(()=>document.getElementById('side').offsetWidth===0);
+  await sidebarDivider.press('Enter');
+  await page.waitForFunction(()=>document.getElementById('side').offsetWidth===208);
+
   const phone = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
   phone.setDefaultTimeout(5000);
   await phone.route(/^https:\/\/fonts\./, route => route.abort());
   await phone.goto(app.href);
+  assert.equal(await phone.locator('#sidebar-divider').isVisible(),false);
   assert.equal(await phone.evaluate(() => matchMedia('(hover:hover)').matches), false);
   const search = phone.locator('#tb-search');
   await search.tap();

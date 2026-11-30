@@ -43,7 +43,7 @@ export async function readT3Actions(checkout) {
       if (candidates.length >= 128) break;
       const name = typeof script?.name === 'string' && script.name.trim();
       const command = typeof script?.command === 'string' && script.command.replace(/\r\n?/g,'\n');
-      if (nameValid(name) && commandValid(command) && !candidates.some(saved=>sameAction(saved,{name,command}))) candidates.push({name,command});
+      if (nameValid(name) && commandValid(command) && !candidates.some(saved=>sameAction(saved,{name,command}))) candidates.push({name,command,...(script.stopOnSettle === true ? {stopOnSettle:true} : {})});
     }
     return {candidates,skipped:config.scripts.length-candidates.length};
   } catch (error) {
@@ -72,7 +72,8 @@ export function projectActions(userData) {
       if (offset > maxSize) throw Error('Invalid action file');
       const actions = JSON.parse(data.toString('utf8', 0, offset));
       if (!Array.isArray(actions) || actions.length > maxActions || actions.some(action => !action
-        || typeof action.id !== 'string' || !idPattern.test(action.id) || !nameValid(action.name) || !commandValid(action.command))
+        || typeof action.id !== 'string' || !idPattern.test(action.id) || !nameValid(action.name) || !commandValid(action.command)
+        || (action.stopOnSettle !== undefined && typeof action.stopOnSettle !== 'boolean'))
         || new Set(actions.map(action => action.id)).size !== actions.length) throw Error('Invalid action file');
       return actions;
     } catch { throw Error('Could not read saved project actions'); }
@@ -94,14 +95,15 @@ export function projectActions(userData) {
   }
   return {
     read,
-    save(project, {id, name, command} = {}) {
+    save(project, {id, name, command, stopOnSettle} = {}) {
+      if (stopOnSettle !== undefined && typeof stopOnSettle !== 'boolean') throw Error('Stop on settle must be a boolean');
       if (!nameValid(name) || !commandValid(command)) throw Error('Enter a name and a shell command up to 4 KiB');
       const actions = read(project), index = actions.findIndex(action => action.id === id);
       if (id !== undefined && index < 0) throw Error('This project action no longer exists');
       if (index < 0) {
         if (actions.length >= maxActions) throw Error('Remove a saved action before adding another');
-        actions.push({id:randomUUID(), name, command});
-      } else actions[index] = {id, name, command};
+        actions.push({id:randomUUID(), name, command, ...(stopOnSettle ? {stopOnSettle:true} : {})});
+      } else actions[index] = {id, name, command, ...(stopOnSettle ? {stopOnSettle:true} : {})};
       return write(project, actions);
     },
     remove(project, id) {
@@ -111,9 +113,9 @@ export function projectActions(userData) {
     importActions(project, candidates) {
       const actions = read(project);
       const originalLength = actions.length;
-      for (const {name,command} of candidates) {
-        if (!nameValid(name) || !commandValid(command)) throw Error('Invalid project action');
-        if (!actions.some(action=>sameAction(action,{name,command}))) actions.push({id:randomUUID(),name,command});
+      for (const {name,command,stopOnSettle} of candidates) {
+        if (!nameValid(name) || !commandValid(command) || (stopOnSettle !== undefined && typeof stopOnSettle !== 'boolean')) throw Error('Invalid project action');
+        if (!actions.some(action=>sameAction(action,{name,command}))) actions.push({id:randomUUID(),name,command,...(stopOnSettle ? {stopOnSettle:true} : {})});
       }
       if (actions.length > maxActions) throw Error('Choose fewer actions or remove a saved action first');
       return actions.length === originalLength ? actions : write(project,actions);

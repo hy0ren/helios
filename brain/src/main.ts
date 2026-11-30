@@ -75,6 +75,7 @@ import { createImessage } from './connectors/imessage.ts';
 import { createReminders } from './connectors/reminders.ts';
 import { createAppleNotes } from './connectors/apple-notes.ts';
 import { createGdrive } from './connectors/gdrive.ts';
+import { createTodoist } from './connectors/todoist.ts';
 import { syncPeople, hangoutsFromCalendar } from './people.ts';
 import { reachOut } from './social.ts';
 import { createRomantic } from './romantic.ts';
@@ -206,6 +207,7 @@ if (contacts && imessage) await connectors.register({ ...imessage.definition, sy
   await syncPeople({ vault, index, contacts: contacts.readContacts, lastContacts: async () => last });
 }) });
 if (connectorsEnabled) await connectors.register(createGithub().definition);
+if (connectorsEnabled) await connectors.register(createTodoist().definition);
 // Read-only copies in the vault: Reminders/ (summary) and Apple Notes/ (local only).
 if (connectorsEnabled) { await connectors.register(createReminders().definition); await connectors.register(createAppleNotes().definition); }
 // Training: Strava activities and Garmin's (metrics, HRV, sleep, body battery), merged by time into the `training`
@@ -347,7 +349,7 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, capabilities, chat, speech, instructions, keys: () => keyStatus(secrets), voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub,
+try { server = await startServer({ config, vault, log, index, policy, appDir, version, schedule: () => scheduler.list(), codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, capabilities, chat, speech, instructions, keys: () => keyStatus(secrets), voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub,
   restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }

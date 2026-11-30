@@ -188,8 +188,6 @@ try:
 finally:
     if settle_write is not None:
         os.close(settle_write)
-    if startup is not None:
-        startup.cleanup()
     os.close(master)
     for number in [signal.SIGHUP, signal.SIGTERM, signal.SIGKILL]:
         for candidate in session_processes(pid):
@@ -211,5 +209,7 @@ finally:
     if result is None:
         _, status = os.waitpid(pid, 0)
         result = os.waitstatus_to_exitcode(status)
+    if startup is not None:
+        startup.cleanup()
 
 raise SystemExit(result if result >= 0 else 128 - result)

@@ -184,7 +184,7 @@
             else if (act === 'plugins') livePlugins();
             else if (act === 'adopt') adopt(it);
             else if (act === 'install' || act === 'push') liveSync(c => c.item === itemOf(it) && (act === 'install' || c.tool === IDS[i]), `Sync ${it.name}`);
-            else if (act === 'approve') H.navigate('command', 'jobs');
+            else if (act === 'approve') H.navigate('briefing', 'jobs');
             else if (act === 'ask') H.panel.ask(`What does ${esc(it.name)} do, and which agents use it?`, { title: it.name, context: it.what });
             return;
           }
@@ -327,7 +327,7 @@
         const it = mcpItems().find(x => x.id === S.mcpSel) || mcpItems()[0];
         if (H.live) {   /* the vault's Tools/mcp.json is the master: add servers there or import them from a tool */
           if (b.dataset.mc === 'add') H.toast('Add the server to Tools/mcp.json in your vault, or import it from a tool on Overview.');
-          else if (b.dataset.mc === 'approve') H.navigate('command', 'jobs');
+          else if (b.dataset.mc === 'approve') H.navigate('briefing', 'jobs');
           else if (b.dataset.mc === 'adopt') adopt(it);
           else if (b.dataset.mc === 'test') liveSync(c => c.item === itemOf(it), `Sync ${it.name}`);
           return;
@@ -575,7 +575,7 @@
       mount(el) {
         el.addEventListener('click', (e) => {
           if (H.live) {
-            if (e.target.closest('[data-tv="approve"]')) H.navigate('command', 'jobs');
+            if (e.target.closest('[data-tv="approve"]')) H.navigate('briefing', 'jobs');
             else if (e.target.closest('[data-tv="sync"]')) liveSync(c => c.tool === IDS[i], `Sync ${T} to the hub`);
             return;
           }

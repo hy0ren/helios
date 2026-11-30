@@ -232,9 +232,15 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       entry.settled = settled;
       if (!shouldSettle) return;
       for (const tab of entry.tabs) {
+        if (tab.stopOnSettle) {
+          stop(tab);
+          continue;
+        }
         const control = tab.child?.stdio[3];
-        if (tab.interactive && tab.status === 'Shell running' && control?.writable && control.writableLength < 1024) control.write('settle\n');
+        if (tab.interactive && tab.status === 'Shell running' && tab.child?.stdin.writableLength === 0 &&
+            control?.writable && control.writableLength < 1024) control.write('settle\n');
       }
+      send(entry);
     } catch { /* Preserve shells when the session cannot be verified. */ }
   });
   ipcMain.on('helios:terminal-layout', (event,handle,rect) => {
@@ -281,19 +287,20 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     const entry = terminal(event);
     return entry ? state(entry) : null;
   });
-  function launch(entry, tab, command) {
+  function launch(entry, tab, action) {
     const previousRows = entry.keepHistory ? tab.screen?.archive() : undefined;
     const {HOME,USER,LOGNAME,PATH,LANG,LC_CTYPE,TMPDIR} = process.env;
     const env = Object.fromEntries(Object.entries({HOME,USER,LOGNAME,PATH,LANG,LC_CTYPE,TMPDIR,TERM:'xterm-256color'}).filter(([,v])=>v!==undefined));
     const args = ['-I',helper,String(tab.columns),String(tab.rows)];
     const stdio = ['pipe','pipe','pipe','pipe'];
-    if (command !== undefined) {
+    if (action) {
       args.push('--action');
       stdio.push('pipe');
     }
     const child = spawn('/usr/bin/python3',args,{cwd:entry.path,env,stdio});
     tab.child = child;
-    tab.interactive = command === undefined;
+    tab.interactive = !action;
+    tab.stopOnSettle = action?.stopOnSettle === true;
     tab.generation++;
     tab.text = previousRows ? rowsText(previousRows) : '';
     tab.status = 'Shell running';
@@ -326,10 +333,10 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
         ? 'Shell stopped' : 'Shell exited' + (code ? ' ('+code+')' : '');
       if (entry.tabs.includes(tab)) send(entry);
     });
-    if (command !== undefined) {
+    if (action) {
       const script = child.stdio[4];
       script.on('error',()=>{});
-      script.end(command+'\0');
+      script.end(action.command+'\0');
     }
   }
   async function startShell(entry,tab,handle) {
@@ -408,7 +415,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
         run.rows = tab.rows;
         selectTab(entry,run);
         try {
-          launch(entry,run,saved.command);
+          launch(entry,run,saved);
           shells.add(run);
         } catch {
           run.status = 'Could not start the project action';

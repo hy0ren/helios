@@ -84,6 +84,15 @@
   const news = ([t, s, why]) => `<div class="item br-news" tabindex="0"${ai(`${t}\n${s} Why it matters to Daniel: ${why}`, '', ['What does this mean for me?', 'Find more coverage'])}>
         <div class="t">${t}</div><div class="s">${s}</div><p class="br-why"><b>For you</b>${why}</p></div>`;
   const agent = (name, where) => h.token(name, { ai: `${name}\nAgent in ${where}.`, kind: 'agent' });
+  /* a slim rounded bar under a readout: cur of goal, arc fill, reads as a meter for Today and This week */
+  const meter = (cur, goal, label) => { const p = Math.min(100, Math.round(cur / goal * 100));
+    return `<span class="br-meter" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></span>`; };
+  /* one spending row: the track runs to 1.5 times the plan and the plan tick sits at two-thirds; the overage past the tick is stop */
+  const spendRow = (name, s, p, desc) => {
+    const over = p != null && s > p, pos = p ? Math.min(s / p / 1.5, 1) * 100 : 0;
+    const trk = p ? `<span class="trk" aria-hidden="true"><i style="width:${Math.min(pos, 66.67)}%"></i>${pos > 66.67 ? `<i class="over" style="left:66.67%;width:${pos - 66.67}%"></i>` : ''}<u></u></span>` : '<span class="trk" aria-hidden="true"></span>';
+    return `<div class="br-sp${over ? ' over' : ''}" tabindex="0"${ai(desc, 'metric')}><span class="n">${name}</span>${trk}<span class="v num">$${s}${p != null ? `<span class="muted"> of $${p}</span>` : ''}</span></div>`;
+  };
 
   /* ================= Today ================= */
   const MAIL = H.data.collection('mail', H.fixtures.mail);
@@ -154,9 +163,6 @@
       mk('Gold', '$4,212.30<small>/oz</small>', -0.35, 'Gold\n$4,212.30 an ounce, down 0.35% at the Oct 19 close.', boardHref('Gold')) + '</div>',
       { cls: 'br-mkt', head: OPEN_MARKETS, foot: '<span class="br-moved"><b>Why it moved.</b> Chip makers led after strong earnings, lifting the Nasdaq most. Gold slipped as the dollar firmed.</span>' });
 
-    /* a slim bar under a readout: cur of goal, arc fill, sharp to the track */
-    const meter = (cur, goal, label) => { const p = Math.min(100, Math.round(cur / goal * 100));
-      return `<span class="br-meter" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></span>`; };
     const supp = [['Creatine', '5 g', true], ['Vitamin D', '2,000 IU', true], ['Fish oil', '1 g', true], ['Magnesium glycinate', 'at bedtime', false]];
     const wellness = h.panel('Wellness', 'Marathon in 47 days',
       `<div class="br-goals">
@@ -207,10 +213,10 @@
       <div class="br-axis" aria-hidden="true">${[20, 15, 10, 5, 0].map(v => `<span style="bottom:${v / Y * 100}%">${v}</span>`).join('')}</div>
       <div class="br-cols">${days.map(([d, n, plan, act, note]) =>
         `<div class="br-col" tabindex="0"${ai(`${d}, Oct ${n}\n${note ? note + '. ' : ''}${act} of ${plan} miles planned.`, 'metric')}>
-          <div class="br-bar">${act ? `<i class="act" style="height:${act / Y * 100}%"></i>` : `<em>${note}</em>`}${plan ? `<u style="bottom:${plan / Y * 100}%"></u>` : ''}${act ? `<b class="num" style="bottom:${Math.max(act, plan) / Y * 100}%">${act}${act < plan ? `<small> of ${plan}</small>` : ''}</b>` : ''}</div>
+          <div class="br-bar">${plan ? `<i class="plan" style="height:${plan / Y * 100}%"></i>` : ''}${act ? `<i class="act" style="height:${act / Y * 100}%"></i>` : `<em>${note.split(' ')[0]}</em>`}${act ? `<b class="num" style="bottom:${Math.max(act, plan) / Y * 100}%">${act}${act < plan ? `<small> of ${plan}</small>` : ''}</b>` : ''}</div>
           <div class="br-dl">${d} <span class="num">${n}</span></div></div>`).join('')}</div></div>`;
     const training = h.panel('Training', '42 of 43 mi', `<div class="br-train">${chart}<div class="br-train-stats">
-        <div tabindex="0"${ai('Run last week\n42 of 43 planned miles, Oct 12 to 18. 1 mile short on Wednesday’s tempo.', 'metric')}>${h.stat('42 <small>mi</small>', 'Run last week', '1 mi short on Wednesday’s tempo', 'lg')}</div>
+        <div tabindex="0"${ai('Run last week\n42 of 43 planned miles, Oct 12 to 18. 1 mile short on Wednesday’s tempo.', 'metric')}>${h.stat('42 <small>mi</small>', 'Run last week', '1 mi short on Wednesday’s tempo', 'lg')}${meter(42, 43, 'Miles run against the 43-mile plan')}</div>
         <div tabindex="0"${ai('Longest run yet\n18 miles on Sunday, Oct 18, at 8:49 a mile.', 'metric')}>${h.stat('18 <small>mi</small>', 'Longest run yet', 'Sunday, 8:49 a mile')}</div>
         <div tabindex="0"${ai('Easy pace\n9:12 a mile this week, 6 seconds faster than last week.', 'metric')}>${h.stat('9:12', 'Easy pace a mile', '6 sec faster than last week')}</div>
       </div></div><p class="br-legend"><i class="act"></i>Run<i class="plan"></i>Planned</p>`, { status: 'ok' });
@@ -218,9 +224,7 @@
     const cats = [['Groceries', 86, 90], ['Dining out', 74, 60], ['VYCE / Solace samples', 76, 100], ['Fun', 45, 60], ['Running gear', 39, 40], ['Transport', 22, 40]];
     const spending = h.panel('Spending', '$342 of $390', `<div class="br-spend">${cats.map(([n, s, p]) => {
       const over = s > p, w = Math.min(s / p, 1.5) / 1.5 * 100;
-      return `<div class="br-sp" tabindex="0"${ai(`${n}\n$${s} spent of a $${p} weekly plan${over ? `, $${s - p} over` : ''}.`, 'metric')}>
-        <span class="n">${n}</span><span class="trk"><i class="${over ? 'over' : ''}" style="width:${w}%"></i><u></u></span>
-        <span class="v num">$${s}<span class="muted"> of $${p}</span></span></div>`;
+      return spendRow(n, s, p, `${n}\n$${s} spent of a $${p} weekly plan${over ? `, $${s - p} over` : ''}.`);
     }).join('')}</div>`, { foot: 'The tick marks each plan. Dining ran <b class="down">$14 over</b>; everything else came in under.' });
 
     const hangouts = h.panel('Hangouts', '7 with 4 people', `<div class="rows br-people">${[
@@ -228,10 +232,10 @@
       ['SO', 'Sam Ortiz', 'Gym Tuesday and Thursday', 2, 'Sam Ortiz\nGym crew. Cutting for a December meet.'],
       ['TK', 'Taylor Kim', 'Bouldering Saturday', 1, 'Taylor Kim\nResearch lab, poster co-author. Loves bouldering.'],
       ['PS', 'Priya Shah', 'Call Sunday about her PhD applications', 1, 'Priya Shah\nCollege. Applying to PhD programs; does pottery.']
-    ].map(([i, n, m, c, d]) => `<div class="row" tabindex="0"${ai(d, 'person')}><span class="row-lead">${h.avatar(i)}</span><span class="row-main"><span class="row-title">${n}</span><span class="row-meta">${m}</span></span><span class="row-trail">${['Once', 'Twice', '3 times'][c - 1]}</span></div>`).join('')}</div>`,
+    ].map(([i, n, m, c, d]) => `<div class="row" tabindex="0"${ai(d, 'person')}><span class="row-lead">${h.avatar(i)}</span><span class="row-main"><span class="row-title">${n}</span><span class="row-meta">${m}</span></span><span class="row-trail"><span class="br-count">${['Once', 'Twice', '3 times'][c - 1]}</span></span></div>`).join('')}</div>`,
       { foot: `Not this week: <a class="token" href="#/pillars/social%3AFriendship" data-person="marcus" data-ai="Marcus Lee&#10;Last seen 5 weeks ago. Birthday Fri Oct 23." data-ai-kind="person">Marcus</a>, 5 weeks, and <a class="token" href="#/pillars/social%3AFriendship" data-person="jordan" data-ai="Jordan Ellis&#10;Last seen 3 months ago. Engaged in August." data-ai-kind="person">Jordan</a>, 3 months.` });
 
-    const wl = (cls, list) => `<ul class="br-wl">${list.map(([t, d]) => `<li tabindex="0"${ai(`${t}\n${d}`, 'note')}><span class="dot ${cls}" aria-hidden="true"></span><span><b>${t}</b><span>${d}</span></span></li>`).join('')}</ul>`;
+    const wl = (cls, list) => `<ul class="br-wl">${list.map(([t, d]) => `<li tabindex="0"${ai(`${t}\n${d}`, 'note')}><span class="br-mk ${cls}" aria-hidden="true">${h.icon(cls === 'ok' ? 'check' : 'x')}</span><span><b>${t}</b><span>${d}</span></span></li>`).join('')}</ul>`;
     const wins = h.panel('Wins and misses', '4 wins, 3 misses', `<div class="br-wm">
       <div><h4>Wins</h4>${wl('ok', [['18-mile long run', 'Your longest yet, at 8:49 a mile.'], ['Methods section sent', 'Dr. Reyes has it ahead of the Nov 15 draft.'], ['Photography: 23 portfolio selects', 'Portrait, brand and event collections shortlisted.'], ['$400 saved', 'Savings for 2026 at $11,920 of $15,000.']])}</div>
       <div><h4>Misses</h4>${wl('warn', [['In bed by 11:15 PM on 4 of 7 nights', 'Wednesday ran to 12:50 AM after lab work.'], ['Tempo run cut short', '7 of 8 miles on Wednesday.'], ['Dining $14 over plan', 'Two takeout nights during lab crunch.']])}</div>
@@ -243,7 +247,7 @@
       ['Thu', 22, 'Career fair 10:00 AM to 1:00 PM, Lattice Pay at 2:00 PM', 'Six firms on your list', ''],
       ['Fri', 23, 'Marcus’s birthday', 'Nothing planned yet', 'need'],
       ['Sat', 24, 'Long run, 19 mi', 'Last 3 at goal pace', '']
-    ].map(([d, n, t, m, tone]) => `<div class="ev br-ahead${tone === 'done' ? ' done' : ''}" tabindex="0"${ai(`${d}, Oct ${n}: ${t}\n${m}.`, 'event')}><time>${n}<small>${d}</small></time><div><div class="t">${t}</div><div class="s${tone === 'need' ? ' ember' : ''}">${m}</div></div></div>`).join(''));
+    ].map(([d, n, t, m, tone]) => `<div class="ev br-ahead${tone === 'done' ? ' done' : ''}${n === 20 ? ' today' : ''}" tabindex="0"${ai(`${d}, Oct ${n}: ${t}\n${m}.`, 'event')}><time>${n}<small>${d}</small></time><div><div class="t">${t}</div><div class="s${tone === 'need' ? ' ember' : ''}">${m}</div></div></div>`).join(''));
 
     return h.pageHead('Week in review',
       'Oct 12 to 18, from Herald’s Sunday night review. You hit 42 of 43 miles, and dining ran $14 over.',
@@ -484,9 +488,12 @@
     const list = notes('Weekly');
     if (!list) return h.skeleton('This week');
     const n = list[0]; if (!n) return waiting('This week', 'The weekly review is written Sunday night.', 'Weekly');
-    const rows = (n.spending || []).map(x => `<tr><td>${esc(x.category)}</td><td class="r num">${h.money(x.spent)}</td><td class="r num">${x.budget == null ? '—' : h.money(x.budget)}</td></tr>`).join('');
+    const rows = (n.spending || []).map(x => {
+      const s = Math.round(x.spent), p = x.budget == null ? null : Math.round(x.budget), name = esc(x.category);
+      return spendRow(name, s, p, `${name}\n$${s} spent${p == null ? '' : ` of a $${p} weekly budget${s > p ? `, $${s - p} over` : ''}`}.`);
+    }).join('');
     return h.pageHead('This week', `${esc(n.weekStart)} to ${esc(n.weekEnd)}. ${n.events} event${n.events === 1 ? '' : 's'} on the calendar.`) +
-      h.panel('Spending', 'Against your weekly budget', rows ? `<table class="table"><thead><tr><th>Category</th><th class="r">Spent</th><th class="r">Budget</th></tr></thead><tbody>${rows}</tbody></table>` : h.empty('No spending recorded.')) +
+      h.panel('Spending', 'Against your weekly budget', rows ? `<div class="br-spend">${rows}</div>` : h.empty('No spending recorded.')) +
       h.panel('Review', 'Written by Herald', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
   }
   function liveYear() {

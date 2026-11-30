@@ -123,7 +123,7 @@ interface Dependencies {
 // from: another window asked (ask_session); sub: Daniel talking to an idle subagent of this session.
 type Message = {id:string;text:string;at:string;from?:{id:string;title:string};sub?:string};
 type RecordLine = {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
-interface Session {config:HarnessConfig;projectRoot?:string;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;denied:string[];failed:boolean;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
+interface Session {config:HarnessConfig;projectRoot?:string;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
 const choices = ['Auto','Claude','Codex','Local general','Local coder','Free',...EXTERNAL];
 const levels = ['cloud','summary','local'];
 const escapeBody = (s:string) => s.replace(/^(\\*#)/gm,'\\$1');
@@ -349,6 +349,14 @@ export async function createHarness(deps: Dependencies) {
     const cleanup=Promise.resolve().then(()=>backend.close());backendClosures.set(backend,cleanup);cleanups.add(cleanup);
     void cleanup.then(()=>cleanups.delete(cleanup),()=>cleanups.delete(cleanup));return cleanup;
   }
+  function workspaceState(s:Session,event?:WireEvent) {
+    const status=event?.t==='status'?event.state:s.state;
+    if(status==='waiting'||event?.t==='permission'||event?.t==='approval'||[...s.active?.approvals??[]].some(id=>deps.approvalPending?.(id)))return 'attention';
+    if(status!=='idle'||working(s)||event?.t==='user'&&!event.undelivered)return 'working';
+    const watching=[...s.pullTracking.values()].filter(row=>row.watch?.enabled);
+    if(watching.some(({watch})=>watch?.snapshot.conflict||watch?.snapshot.runFailures||/^(failure|error):/.test(watch?.snapshot.status??'')))return 'attention';
+    return watching.length?'working':'idle';
+  }
   async function save(s:Session, event?: WireEvent) {
     const file=await deps.vault.resolve(`System/Harness/${s.config.id}.jsonl`); await mkdir(dirname(file),{recursive:true,mode:0o700});
     const events = event ? [...s.events, event] : s.events;
@@ -368,7 +376,7 @@ export async function createHarness(deps: Dependencies) {
       ...(s.customTitle?[{kind:'customTitle'}]:[])];
     try {
       await writeFile(temp,[...records,...metadata].map(r=>JSON.stringify(r)).join('\n')+'\n',{flag:'wx',mode:0o600});
-      const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,effort:s.config.effort??'medium',...(s.config.fast?{fast:true}:{}),...(s.config.ultra?{ultra:true}:{}),...(s.config.thinking===false?{thinking:false}:{}),...(s.config.team?{team:s.config.team}:{}),...(s.organization?.settled?{settled:true}:{}),...(s.organization?.snoozedUntil?{snoozedUntil:s.organization.snoozedUntil}:{}),...(s.organization?.autoSettle===false?{autoSettle:false}:{}),sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
+      const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,effort:s.config.effort??'medium',...(s.config.fast?{fast:true}:{}),...(s.config.ultra?{ultra:true}:{}),...(s.config.thinking===false?{thinking:false}:{}),...(s.config.team?{team:s.config.team}:{}),...(s.organization?.settled?{settled:true}:{}),...(s.organization?.snoozedUntil?{snoozedUntil:s.organization.snoozedUntil}:{}),...(s.organization?.autoSettle===false?{autoSettle:false}:{}),workspaceState:workspaceState(s,event),workspaceActivityAt:s.lastActivityAt,sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
       await rename(temp,file);
       try { deps.index.upsert('chats',COLLECTIONS.chats.toRecord(note),note); }
       catch { console.error('helios: could not index harness session', s.config.id); }
@@ -377,12 +385,13 @@ export async function createHarness(deps: Dependencies) {
   async function emit(s:Session,event:SessionEvent,turnId:string) {
     const wire={...event,seq:s.events.length+1,turnId} as WireEvent;
     const {organization:previous,lastActivityAt}=s;
-    if(event.t==='user'&&!event.undelivered||event.t==='status'&&event.state==='idle')s.lastActivityAt=now();
+    if(event.t==='user'&&!event.undelivered||event.t==='permission'||event.t==='approval'||event.t==='status'&&event.state==='idle')s.lastActivityAt=now();
     if(previous?.snoozedUntil&&(event.t==='user'&&!event.undelivered||event.t==='permission'||event.t==='approval'||event.t==='error'||event.t==='checkpoint'&&event.state==='failed')){
       s.organization={...previous,snoozedUntil:undefined};
     }
     try { await save(s,wire); }
     catch(error){s.organization=previous;s.lastActivityAt=lastActivityAt;throw error;}
+    if(event.t==='approval'&&s.active?.id===turnId)(s.active.approvals??=new Set()).add(event.id);
     s.events.push(wire);s.records.push({kind:'event',event:wire});if(event.t==='status')s.state=event.state;for(const fn of s.listeners){try{fn(structuredClone(wire));}catch{}}
     if(event.t==='tool_call'||event.t==='tool_result')await deps.log.append({type:'run',agent:'Helios',title:'Harness tool step',outcome:event.t==='tool_call'?'run':event.ok?'done':'fail',link:['Chat',s.config.id]});
     return wire;

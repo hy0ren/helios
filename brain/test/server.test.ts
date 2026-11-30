@@ -242,6 +242,16 @@ test('connector routes return unavailable without an optional registry', async (
   } finally { await srv.close(); }
 });
 
+test('schedule route lists jobs behind the session', async () => {
+  const jobs = [{ id: 'markets', when: 'every 6h', next: null, running: false, last: null }];
+  const { srv, mac } = await setup(undefined, { schedule: () => jobs });
+  try {
+    assert.equal((await get(srv.url, '/api/schedule')).status, 200);
+    assert.deepEqual(JSON.parse((await get(srv.url, '/api/schedule')).body), { jobs });
+    assert.equal((await mac.post('/api/schedule', {})).status, 405);
+  } finally { await srv.close(); }
+});
+
 test('Comms routes: overview, channels, posting, bad ids; 503 when Comms is off', async () => {
   const off = await setup();
   try { assert.equal((await get(off.srv.url, '/api/comms')).status, 503); } finally { await off.srv.close(); }

@@ -6,13 +6,20 @@
     const importOpen = get('action-import-open'), importPanel = get('action-import');
     const importList = get('action-import-candidates'), importSummary = get('action-import-summary');
     const importConfirm = get('action-import-confirm'), importBack = get('action-import-back');
-    const {name, command} = form.elements;
+    const {name, command, stopOnSettle} = form.elements;
     let binding, editing, preview, saved = [], busy = false;
 
     function reset() {
       editing = undefined;
       form.reset();
       cancel.hidden = true;
+    }
+    function showSettlement(container, action) {
+      if (!action.stopOnSettle) return;
+      const note = document.createElement('small');
+      note.className = 'action-settlement-note';
+      note.textContent = 'Stops when chat settles';
+      container.append(note);
     }
     function render() {
       list.hidden = form.hidden = importOpen.hidden = !!preview;
@@ -25,7 +32,7 @@
           : skipped + (skipped === 1 ? ' entry skipped' : ' entries skipped');
         importConfirm.disabled = busy || !selected.size;
         importBack.disabled = busy;
-        importList.replaceChildren(...candidates.map(({name,command}, index)=>{
+        importList.replaceChildren(...candidates.map((candidate, index)=>{
           const label = document.createElement('label'), input = document.createElement('input');
           const title = document.createElement('strong'), code = document.createElement('code');
           input.type = 'checkbox';
@@ -36,9 +43,10 @@
             else selected.delete(index);
             importConfirm.disabled = !selected.size;
           };
-          title.textContent = name;
-          code.textContent = command;
+          title.textContent = candidate.name;
+          code.textContent = candidate.command;
           label.append(input,title,code);
+          showSettlement(label,candidate);
           return label;
         }));
         return;
@@ -50,6 +58,7 @@
         title.textContent = action.name;
         code.textContent = action.command;
         row.append(title, code);
+        showSettlement(row,action);
         const add = (label, onClick, disabled = false) => {
           const button = document.createElement('button');
           button.type = 'button';
@@ -64,6 +73,7 @@
           editing = action.id;
           name.value = action.name;
           command.value = action.command;
+          stopOnSettle.checked = action.stopOnSettle === true;
           cancel.hidden = false;
           name.focus();
         });
@@ -137,7 +147,7 @@
     cancel.onclick = () => { reset(); name.focus(); };
     form.onsubmit = event => {
       event.preventDefault();
-      perform('action-save', {id:editing, name:name.value.trim(), command:command.value});
+      perform('action-save', {id:editing, name:name.value.trim(), command:command.value, stopOnSettle:stopOnSettle.checked});
     };
     return state => {
       if (dialog.open && binding?.handle !== state.handle) dialog.close();

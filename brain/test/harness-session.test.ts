@@ -140,6 +140,29 @@ test('settled sessions persist independently and reopen only after a saved turn'
   await recovered.organizeSession(id,{settled:false});
   await assert.rejects(recovered.organizeSession(id,{settled:true}),/unarchive/i);
 });
+test('the chats collection reports working and attention state for sessions without an open pane', async t => {
+  let now=Date.now();
+  const {promise:mayAsk,resolve:requestPermission}=Promise.withResolvers<void>();
+  const f=await fixture(t,()=>({async *turn(_history:unknown,_text:string,ctx:HarnessContext){
+    await mayAsk;
+    await ctx.waitPermission({id:'sidebar-permission',name:'fixture',input:{},reason:'Needs your input'});
+    yield {t:'text',v:'reply'};
+  },close(){requestPermission();}}),{now:()=>now});
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'default'});
+  const row=()=>f.index.list('chats').find((item:any)=>item.id===id) as any;
+  assert.equal(row().workspaceState,'idle');
+  await f.harness.send(id,'work');
+  assert.equal(row().workspaceState,'working');
+  now+=1000;
+  requestPermission();
+  for(let i=0;i<200&&f.harness.get(id).state!=='waiting';i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(row().workspaceState,'attention');
+  assert.equal(row().workspaceActivityAt,now);
+  now+=1000;
+  await f.harness.permission(id,'sidebar-permission','deny'); await idle(f.harness,id);
+  assert.equal(row().workspaceState,'idle');
+  assert.equal(row().workspaceActivityAt,now);
+});
 test('inactive project chats settle after seven days and keep explicit overrides after restart', async t => {
   const day=24*60*60*1000;
   let now=Date.now();
@@ -210,6 +233,7 @@ test('a project chat settles when all of its watched pulls finish', {skip:proces
     await f.harness.setPullLink(id,{link,revision});
     await f.harness.setPullWatch(id,true,link);
   }
+  assert.equal((f.index.list('chats')[0] as any).workspaceState,'working');
   finished.add(1);
   for(let i=0;i<100&&(await f.harness.pullWatch(id,pulls[0])).enabled;i++)await new Promise(r=>setTimeout(r,10));
   assert.equal((await f.harness.pullWatch(id,pulls[0])).state,'Merged');
@@ -218,6 +242,7 @@ test('a project chat settles when all of its watched pulls finish', {skip:proces
   for(let i=0;i<100&&!f.harness.get(id).settled;i++)await new Promise(r=>setTimeout(r,10));
   assert.equal(f.harness.get(id).settled,true);
   await f.harness.organizeSession(id,{settled:false});
+  assert.equal((f.index.list('chats')[0] as any).workspaceState,'idle');
   await new Promise(r=>setTimeout(r,40));
   assert.equal(f.harness.get(id).settled,false);
 });

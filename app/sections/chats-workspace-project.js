@@ -2790,8 +2790,11 @@
     if (H.chatsTree) H.chatsTree();
   }
   H.workspace.projects = () => {
-    const titles = new Map(H.data.list('chats').map(chat=>[chat.id,chat.title]));
-    return list.map(session=>({...session,title:titles.get(session.id) || session.title}))
+    const rows = new Map(H.data.list('chats').map(chat=>[chat.id,chat]));
+    return list.map(session=>{
+      const row = rows.get(session.id);
+      return {...session,title:row?.title || session.title,workspaceState:row?.workspaceState,workspaceActivityAt:row?.workspaceActivityAt};
+    })
       .sort((a,b)=>String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   };
   H.workspace.projectOrganization = () => organization;

@@ -51,7 +51,7 @@
     const chats=conversations(false), chatPages=new Set(chats.map(chat=>chat.page));
     out.push(...chats);
     H.data.list('notes').forEach(n=>add(n.id,'Vault note',n.title,text(n.body || n.when),()=>{if(n.provenance && /\.md$/i.test(n.provenance.ref)){readNote({path:n.provenance.ref,title:n.title,snippet:n.body || n.when || ''});return;}if(!n.folder)return;const i=n.folder.indexOf('/');H.navigate(n.folder.slice(0,i),n.folder.slice(i+1));}));
-    H.data.list('jobs').forEach(j=>add(j.id,'Job',j.t,j.agent+' · '+j.ctx,()=>H.navigate('command','jobs')));
+    H.data.list('jobs').forEach(j=>add(j.id,'Job',j.t,j.agent+' · '+j.ctx,()=>H.navigate('briefing','jobs')));
     H.data.list('events').forEach(e=>add(e.id,'Event',e.title,e.date+' · '+e.loc,()=>{H.state.calendar.anchor=e.date;H.navigate('briefing','calendar');H.rerender();}));
     H.data.list('notifications').forEach(n=>add(n.id,'Notification',n.title,n.detail,()=>H.navigate(...(n.link||['command','inbox']))));
     H.data.list('transactions').forEach(t=>add(t.id,'Transaction',t.merchant,t.date+' · '+t.category+' · '+t.amount+' '+t.currency,()=>H.navigate('pillars','financial:Checking')));

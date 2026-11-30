@@ -33,11 +33,17 @@
 }
 
 /* Keep the columns mounted so reversing a toggle continues from its current width. */
+.side-divider{display:none}
 @media(min-width:820px){
+  .side-divider{display:block;flex:0 0 8px;margin-inline-start:-8px;position:relative;z-index:4;cursor:col-resize;touch-action:none}
+  .side-divider:hover,.side-divider:focus-visible,.app.sidebar-resizing .side-divider{box-shadow:inset -1px 0 var(--arc)}
+  .side-divider:focus-visible{outline:none}
+  .app.sidebar-resizing{cursor:col-resize;user-select:none}
   .side{overflow:clip;transition:width var(--motion-panel) var(--ease-out),opacity var(--motion-ui) var(--ease-out),visibility 0s}
   .side>*{min-width:var(--side-w)}
   .app.side-hidden .side:not(.tree-open){display:flex;width:0;border-right:0;opacity:0;visibility:hidden;pointer-events:none;
     transition:width var(--motion-panel) var(--ease-out),opacity var(--motion-fast) var(--ease-out),visibility 0s var(--motion-panel)}
+  .app.sidebar-resizing .side,.app.sidebar-resizing.side-hidden .side:not(.tree-open){transition:none}
 }
 @media(min-width:1100px){
   .panel-wrap{overflow:clip;transition:width var(--motion-panel) var(--ease-out),border-color var(--motion-ui) var(--ease-out)}

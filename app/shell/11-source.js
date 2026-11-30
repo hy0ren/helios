@@ -101,7 +101,7 @@
   };
   H.on('data', ({ type }) => {
     if (type !== 'jobs') return;
-    const node = H.sections.find(x => x.id === 'command').tree.find(n => n.id === 'jobs'), n = H.data.list('jobs').filter(j => j.st === 'run').length, text = n ? n + ' running' : '';
+    const node = H.sections.find(x => x.id === 'briefing').tree.flatMap(n => n.items || [n]).find(n => n.id === 'jobs'), n = H.data.list('jobs').filter(j => j.st === 'run').length, text = n ? n + ' running' : '';
     if ((node.badge?.text || '') === text) return;
     if (text) node.badge = { text, tone: 'run' }; else delete node.badge;
     if (H.current.section && H.buildTree) H.buildTree(false);

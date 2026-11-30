@@ -1,0 +1,30 @@
+/* Briefings › Schedule. Every selector is scoped under .view-schedule. Each row ends in a 24-hour strip and the next run;
+   the strips share one width, so down the page they read as a single timeline with one now line. */
+.view-schedule .sc-row .lrow-trail{display:grid;grid-template-columns:minmax(120px,220px) 84px;gap:18px;align-items:center}
+.view-schedule .sc-rail{position:relative;display:block;height:20px;background:linear-gradient(var(--line-2),var(--line-2)) center/100% 1px no-repeat,
+  linear-gradient(90deg,transparent calc(25% - .5px),var(--line) calc(25% - .5px) calc(25% + .5px),transparent calc(25% + .5px) calc(50% - .5px),var(--line) calc(50% - .5px) calc(50% + .5px),transparent calc(50% + .5px) calc(75% - .5px),var(--line) calc(75% - .5px) calc(75% + .5px),transparent calc(75% + .5px))}
+/* a run: arc blue while it's still ahead, a quiet ring once it's passed */
+.view-schedule .sc-rail b{position:absolute;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--arc);box-shadow:0 0 0 2px var(--bezel)}
+.view-schedule .sc-rail b.past{background:var(--bezel);box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+/* every few minutes: a dashed band instead of a crowd of dots */
+.view-schedule .sc-band{position:absolute;inset:50% 0 auto;height:3px;margin-top:-1.5px;border-radius:2px;background:repeating-linear-gradient(90deg,var(--arc) 0 4px,transparent 4px 7px);opacity:.7}
+.view-schedule .sc-now{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--ember)}
+.view-schedule .sc-next{display:block;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+.view-schedule .sc-next small{display:block;font-size:var(--t-xs);color:var(--ink-3)}
+.view-schedule .sc-next.run{color:var(--arc)}
+.view-schedule .sc-fail{color:var(--stop)}
+.view-schedule .sc-row .lrow-main{min-width:0}
+.view-schedule .sc-row .lrow-desc{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* the axis row: hour labels over the strips, no hover */
+.view-schedule .lrow.sc-axis{min-height:0;padding-top:8px;padding-bottom:2px;pointer-events:none}
+.view-schedule .sc-ticks{position:relative;display:block;height:14px}
+.view-schedule .sc-ticks i{position:absolute;font:500 var(--t-xs)/14px var(--ui);font-style:normal;color:var(--ink-3);transform:translateX(-50%)}
+.view-schedule .sc-ticks i:nth-child(1){left:0;transform:none}
+.view-schedule .sc-ticks i:nth-child(2){left:25%}
+.view-schedule .sc-ticks i:nth-child(3){left:50%}
+.view-schedule .sc-ticks i:nth-child(4){left:75%}
+/* phone: the strips go, the next run stays */
+@container main (max-width:640px){
+  .view-schedule .sc-row .lrow-trail{grid-template-columns:auto}
+  .view-schedule .sc-rail,.view-schedule .sc-axis{display:none}
+}

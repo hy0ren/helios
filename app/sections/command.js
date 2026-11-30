@@ -74,7 +74,7 @@
   };
   function reviewApps() {
     S.jobFilter = { tool: 'all', status: 'need' };
-    H.navigate('command', 'jobs');
+    H.navigate('briefing', 'jobs');
   }
 
   /* ================= Overview: the voice console ================= */
@@ -102,7 +102,7 @@
       h.progress(58, { steps: 7, meta: 'Step 4 of 7', label: 'Photography portfolio build progress' }) + `</div>` +
       `<div class="item" tabindex="0" data-live-prog="intern"${jobAi(b)}><div class="t">${esc(b.t)}</div><div class="s">Recruiter in Codex</div>` +
       h.progress(internPct(), { meta: `<span data-live-meta="intern">${S.boards} of 40 boards</span>`, label: 'Internship search progress' }) + `</div>`;
-    const foot = `<span class="ov-long">Scout, Ledger and Librarian are on background tasks.</span><span class="ov-short" data-tip="Scout, Ledger and Librarian">3 agents on background tasks.</span> <a href="#/command/jobs" class="nw">See all jobs</a>`;
+    const foot = `<span class="ov-long">Scout, Ledger and Librarian are on background tasks.</span><span class="ov-short" data-tip="Scout, Ledger and Librarian">3 agents on background tasks.</span> <a href="#/briefing/jobs" class="nw">See all jobs</a>`;
     return h.panel('Running now', '2 jobs', items, { status: 'run', foot });
   }
   function ovCity() {
@@ -171,9 +171,9 @@
   function liveLeft() {
     const { need, run } = jobsByState(), a = liveAgents();
     const needs = h.panel('Needs you', need.length ? `${need.length} waiting` : 'All clear', need.length ? need.map(j => `<div class="item" tabindex="0"${jobAi(j)}><div class="t">${esc(j.t)}</div>` +
-      `<div class="act"><span class="s">${esc(j.agent)}${j.appr ? ': ' + esc(j.appr) : ''}</span><a class="btn sm" href="#/command/jobs">Open Jobs</a></div></div>`).join('') : h.empty('Nothing needs you right now.'), { status: need.length ? 'you' : 'ok' });
+      `<div class="act"><span class="s">${esc(j.agent)}${j.appr ? ': ' + esc(j.appr) : ''}</span><a class="btn sm" href="#/briefing/jobs">Open Jobs</a></div></div>`).join('') : h.empty('Nothing needs you right now.'), { status: need.length ? 'you' : 'ok' });
     const running = h.panel('Running now', `${run.length} ${run.length === 1 ? 'job' : 'jobs'}`, run.length ? run.map(j => `<div class="item" tabindex="0"${jobAi(j)}><div class="t">${esc(j.t)}</div><div class="s">${esc(j.agent)} in ${esc(j.tool)}, ${esc(j.prog)}</div></div>`).join('')
-      : h.empty('No jobs are running.'), { status: run.length ? 'run' : 'off', foot: '<a href="#/command/jobs">Open Jobs</a>' });
+      : h.empty('No jobs are running.'), { status: run.length ? 'run' : 'off', foot: '<a href="#/briefing/jobs">Open Jobs</a>' });
     const city = h.panel('Agent city', `${a.all} agents`, h.strip({ w: a.w, q: a.q, n: a.n + a.p }) +
       `<div class="ov-legend"><div class="w"><b class="num">${a.w}</b>working</div><div class="q"><b class="num">${a.q}</b>waiting</div><div><b class="num">${a.n}</b>${a.p ? `scheduled, ${a.p} paused` : 'scheduled'}</div></div>`,
       { status: 'run', cls: 'ov-city', foot: '<a href="#/agents/city">Open Agent city</a>' });
@@ -348,6 +348,8 @@
   /* Jobs rows, shared by the sample and live pages: the title, agent in tool in the description, one trailing thing */
   const jobBy = j => `${esc(j.agent)} in ${esc(j.tool)}${j.proj ? ', for ' + esc(j.proj) : ''}`;
   const jobRowAttrs = j => `tabindex="0" data-job="${esc(j.id)}"${jobAi(j)}`;
+  /* each job leads with its tool's plate: Claude Code shows the Claude mark, a coding CLI its initials, a local model a drawn picture */
+  const jobLead = j => H.plate(j.tool || j.agent || j.t, { real: /\bcode\b|codex|opencode|cursor|antigravity|hermes/i.test(j.tool || '') });
   const jobMeter = (pct, id, label) => `<span class="jb-meter"${id ? ` data-live="${id}"` : ''}><span class="jb-mbar" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></span><b class="num jb-mpct">${pct}%</b></span>`;
   const jobCancel = j => h.button('Cancel', { size: 'sm', attrs: `data-act="cancel" data-id="${esc(j.id)}" aria-label="Cancel ${esc(j.t)}"` });
   /* groups in order; a filtered view shows only groups with rows and says so when none match */
@@ -391,7 +393,7 @@
   }
   H.reviewSpokenApproval = () => {
     const visible = [...document.querySelectorAll('[data-act="approve-live"]')].filter(b => b.getClientRects().length);
-    if (visible.length > 1) { H.navigate('command', 'jobs'); H.toast('Choose the request you want to approve.'); return; }
+    if (visible.length > 1) { H.navigate('briefing', 'jobs'); H.toast('Choose the request you want to approve.'); return; }
     const ask = visible.length === 1 && (S.asks || []).find(p => p.id === visible[0].dataset.id);
     if (!ask || document.querySelector('dialog[open]')) return;
     if (window.heliosDesktop?.approve) return decide(ask.id, 'approve', false);
@@ -419,14 +421,14 @@
         h.button('Deny', { size: 'sm', attrs: `data-act="deny" data-id="${esc(p.id)}"` }) +
         h.button('Approve', { size: 'sm', variant: i === 0 ? 'primary' : undefined, attrs: `data-act="approve-live" data-id="${esc(p.id)}"` }),
       { cls: 'jb-ask', attrs: `tabindex="0" data-ask="${esc(p.id)}"` })) : [];
-    const needRows = pick(j => j.st === 'need' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), '', { attrs: jobRowAttrs(j) }));
-    const runRows = pick(j => j.st === 'run' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.prog)}</span>` + jobCancel(j), { cls: 'jb-run', attrs: jobRowAttrs(j) }));
-    const schedRows = pick(j => j.st === 'sched' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.when)}</span>`, { attrs: jobRowAttrs(j) }));
+    const needRows = pick(j => j.st === 'need' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), '', { lead: jobLead(j), attrs: jobRowAttrs(j) }));
+    const runRows = pick(j => j.st === 'run' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.prog)}</span>` + jobCancel(j), { lead: jobLead(j), cls: 'jb-run', attrs: jobRowAttrs(j) }));
+    const schedRows = pick(j => j.st === 'sched' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.when)}</span>`, { lead: jobLead(j), attrs: jobRowAttrs(j) }));
     const doneRows = pick(j => j.st === 'done' || j.st === 'fail' || cancelled(j)).slice(0, 12).map(j => {
       const trail = cancelled(j) ? '<span>Cancelled</span>' : j.st === 'fail'
         ? `<span class="jb-stop">Failed</span>` + h.button('Resume', { size: 'sm', attrs: `data-act="resume" data-id="${esc(j.id)}" aria-label="Resume ${esc(j.t)}"` })
         : `<span class="num">${esc(j.when)}</span>`;
-      return h.lrow(esc(j.t), jobBy(j), trail, { attrs: jobRowAttrs(j) });
+      return h.lrow(esc(j.t), jobBy(j), trail, { lead: jobLead(j), attrs: jobRowAttrs(j) });
     });
     const filtered = f.tool !== 'all' || f.status !== 'all';
     return h.pageHead('Jobs', `${count('run')} running and ${asks.length} waiting on you. ${count('done')} done, ${count('fail')} stopped.`,
@@ -471,13 +473,13 @@
       const runRows = pick('run').map(j => {
         const intern = j.id === 'intern', pct = intern ? internPct() : j.pct;
         const desc = jobBy(j) + (intern ? `. <span data-live-meta="intern">${S.boards} of 40 boards</span>` : '');
-        return h.lrow(esc(j.t), desc, pct != null ? jobMeter(pct, intern ? 'intern' : '', j.t) : `<span class="num">${esc(j.prog)}</span>`, { cls: 'jb-run', attrs: jobRowAttrs(j) });
+        return h.lrow(esc(j.t), desc, pct != null ? jobMeter(pct, intern ? 'intern' : '', j.t) : `<span class="num">${esc(j.prog)}</span>`, { lead: jobLead(j), cls: 'jb-run', attrs: jobRowAttrs(j) });
       });
-      const needRows = pick('need').map((j, i) => h.lrow(esc(j.t), jobBy(j), jobAction(j, i === 0), { attrs: jobRowAttrs(j) }));
-      const schedRows = pick('sched').map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.when)}</span>`, { attrs: jobRowAttrs(j) }));
+      const needRows = pick('need').map((j, i) => h.lrow(esc(j.t), jobBy(j), jobAction(j, i === 0), { lead: jobLead(j), attrs: jobRowAttrs(j) }));
+      const schedRows = pick('sched').map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.when)}</span>`, { lead: jobLead(j), attrs: jobRowAttrs(j) }));
       const doneRows = [...pick('done'), ...pick('fail')].map(j => h.lrow(esc(j.t), jobBy(j),
         effSt(j) === 'fail' ? `<span class="jb-stop">Failed</span>` + (j.appr === 'retry' ? h.button('Retry', { size: 'sm', attrs: `data-act="retry" aria-label="Retry ${esc(j.t)}"` }) : '')
-          : `<span class="num">${esc(j.when)}</span>`, { attrs: jobRowAttrs(j) }));
+          : `<span class="num">${esc(j.when)}</span>`, { lead: jobLead(j), attrs: jobRowAttrs(j) }));
       const filtered = f.tool !== 'all' || f.status !== 'all';
       return h.pageHead('Jobs', `${count('run')} running and ${count('need')} need you. ${count('sched')} scheduled. Since Saturday, ${count('done')} finished and 1 failed.`,
         h.button('New job', { icon: 'plus', attrs: 'data-act="new"' })) +
@@ -968,7 +970,7 @@
             if (!on && !ta.value.trim()) ta.value = id === 'chat-tri' ? 'Can I swim the day after a long run?' : id === 'chat-print' ? 'Use the Bear Lake print in the hero instead' : 'Which of these pays the most?';
             if (!on) ta.focus();
           }
-          else if (act === 'jobs') H.navigate('command', 'jobs');
+          else if (act === 'jobs') H.navigate('briefing', 'jobs');
           else if (act === 'review') H.openMiniChat({ anchor: b.closest('[data-ai]'), question: 'Walk me through the 3 applications' });
           else if (act === 'letters') H.openMiniChat({ anchor: b.closest('[data-ai]'), question: 'Show me the Fathom cover letter' });
           else if (act === 'chris') H.panel.ask('Draft the reply to Chris Novak', { title: 'Chris Novak', context: 'Recruiter at Kestrel Partners. Asked for times to chat next week about the quant research internship.' });
@@ -1121,8 +1123,9 @@
     view.mount=function(el){return H.live ? mount(el) : mockMount.call(this,el);};
   }
 
+  H.addViews('briefing', { jobs: Object.assign(jobs, { cls: 'sec-command' }) });
   H.addViews('command', {
-    overview, jobs, system, models, knowledge
+    overview, system, models, knowledge
   });
   H.on('data',({type})=>{if(type==='chats'&&!(H.live&&H.workspace))H.addViews('chats',Object.fromEntries(H.data.list('chats').map(c=>[c.id,chatView(c.id)])));});
   H.addViews('chats', {

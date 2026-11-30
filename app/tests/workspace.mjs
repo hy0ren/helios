@@ -98,7 +98,7 @@ const backend = config => ({
       yield { t: 'tool_result', id: 'c1', ok: true, summary: 'Edited cursor.txt' };
       yield { t: 'text', v: 'Cursor finished.' }; return;
     }
-    if (text === 'Plan the first background task') {
+    if (text === 'Plan the first background task' || text === 'Plan the second background task') {
       yield { t:'thinking',v:'Waiting on the background fixture' };
       await backgroundGate?.p;
       yield { t:'text',v:'Background fixture finished' };
@@ -2900,6 +2900,8 @@ try {
   const backgroundHistory=await writeGitHistory(backgroundRepo,'main');
   await writeFile(join(backgroundRepo,'.git/refs/heads/review'),backgroundHistory.ancestor+'\n');
   await writeFile(join(backgroundRepo,'.git/refs/remotes/origin/HEAD'),'ref: refs/remotes/origin/main\n');
+  await page.evaluate(()=>Helios.navigate('chats','start'));
+  await page.waitForFunction(()=>Helios.current.section==='chats');
   const beforeBackground=await page.evaluate(()=>Helios.current.page);
   await page.evaluate(folder=>Helios.workspace.newProject(folder),backgroundRepo);
   const backgroundSetup=page.getByRole('dialog',{name:'New session',exact:true});
@@ -2962,7 +2964,17 @@ try {
   assert.equal(await readFile(join(backgroundRepo,'.git/HEAD'),'utf8'),'ref: refs/heads/main\n');
   assert.equal(await readFile(join(backgroundRepo,'.git/refs/heads/main'),'utf8'),backgroundHistory.head+'\n');
   assert.notEqual(harness.get(firstStarted.id).state,'idle');
+  const workingGroup = page.locator(`[data-key="chats/working-sessions:${backgroundRepo}"]`);
+  const workingRows = workingGroup.locator('xpath=..').locator('.t-gbody');
+  await workingRows.locator(`[data-page="${firstStarted.id}"]`).waitFor({state:'attached'});
+  await workingRows.locator(`[data-page="${secondStarted.id}"]`).waitFor({state:'attached'});
+  assert.equal(await workingGroup.getAttribute('aria-expanded'),'false');
+  await page.evaluate(()=>Helios.prefs.set('workingGroup',''));
+  await workingGroup.waitFor({state:'detached'});
+  await page.evaluate(()=>Helios.prefs.set('workingGroup','1'));
+  await workingGroup.waitFor({state:'attached'});
   backgroundGate.open();
+  await workingGroup.waitFor({state:'detached'});
   await backgroundSetup.locator('[name=firstMessage]:enabled').waitFor();
   await backgroundSetup.getByRole('button',{name:'Open started chat',exact:true}).click();
   await page.waitForFunction(id=>Helios.current.page===id,secondStarted.id);

@@ -70,6 +70,16 @@ try {
   await page.waitForFunction(() => document.querySelector('#side-foot .gauge').dataset.frac !== '0.668');
   assert.doesNotMatch(await page.locator('#side-foot').textContent(), /of 256 GB/);
 
+  await page.evaluate(()=>Helios.openSettings('general'));
+  const workingGroup=page.getByRole('switch',{name:'Working group',exact:true});
+  assert.equal(await workingGroup.getAttribute('aria-checked'),'true');
+  await workingGroup.click();
+  await page.reload();
+  assert.equal(await workingGroup.getAttribute('aria-checked'),'false');
+  await workingGroup.click();
+  await page.evaluate(()=>Helios.closeSettings());
+  await page.locator('dialog.settings-dlg[open]').waitFor({state:'hidden'});
+
   // Thinking level on the right-hand chat: every level, it sticks, and it goes out with the message.
   await page.evaluate(()=>Helios.openSettings('keyboard'));
   const sendShortcut=page.getByRole('combobox',{name:'Send shortcut'});

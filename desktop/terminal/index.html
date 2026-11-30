@@ -84,6 +84,8 @@
     <form id="action-editor">
       <label>Name <input name="name" maxlength="60" required autocomplete="off"></label>
       <label>Shell command <textarea name="command" rows="2" maxlength="4096" required autocomplete="off" spellcheck="false"></textarea></label>
+      <label class="action-stop"><input type="checkbox" name="stopOnSettle" aria-describedby="action-stop-hint"> Stop when chat settles</label>
+      <small id="action-stop-hint">Applies to new runs of this action.</small>
       <div>
         <button type="submit">Save action</button>
         <button id="action-cancel" type="button" hidden>Cancel editing</button>

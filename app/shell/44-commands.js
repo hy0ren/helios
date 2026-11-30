@@ -104,7 +104,7 @@
     add(sections[s.id] || 'go-'+s.id,'Go to '+s.label,'Navigation',() => H.navigate(s.id,s.id === 'command' ? 'overview' : undefined),
       {key: position >= 0 && position < 9 ? mod+'+Digit'+(position+1) : ''});
   });
-  for (const [id,title,section] of [['calendar','Calendar','briefing'],['jobs','Jobs','command'],['models','Local models','command'],['usage','Usage','command'],['trash','Trash','command']]) {
+  for (const [id,title,section] of [['calendar','Calendar','briefing'],['jobs','Jobs','briefing'],['schedule','Schedule','briefing'],['models','Local models','command'],['usage','Usage','command'],['trash','Trash','command']]) {
     add('go-'+id,'Open '+title,'Navigation',() => H.navigate(section,id),{key:''});
   }
 

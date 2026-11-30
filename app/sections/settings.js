@@ -405,6 +405,8 @@
   }
   const pages = {
     general: { title: 'General', body: () =>
+      h.group('Chats', h.lrow('Working group', 'Group unpinned project chats that are running or watching a pull request.',
+        toggle('p:workingGroup', H.prefs.flag('workingGroup'), 'Working group'))) +
       h.group('Notifications', notificationRows()) +
       h.group('Everything else', [['Usage', 'command', 'usage', 'Subscription limits and resets'], ['Connectors', 'connectors', 'linked', 'Linked accounts and their health'], ['Plugins', 'plugins', 'overview', 'Skills, MCP servers and tools'], ['Local models', 'command', 'models', 'Load or add models on this Mac'], ['Offline knowledge', 'command', 'knowledge', 'Libraries Helios can search'], ['Trash', 'command', 'trash', 'Restore or permanently delete']].map(([l, s, p, sub]) => h.lrow(l, sub, '', { href: `#/${s}/${p}` })).join('')) },
     personalization: { title: 'Personalization', body: () =>

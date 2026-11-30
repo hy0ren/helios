@@ -690,6 +690,22 @@ try {
   await waitTerminal(`document.getElementById('path')?.textContent === ${JSON.stringify(projectDir)}`);
   await waitTerminal("document.getElementById('status').textContent==='Shell running' && document.activeElement.id==='keys'");
   const initialTab = (await selectedTerminal()).tab;
+  const terminalBounds = () => app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()
+    .flatMap(win=>win.contentView.children)
+    .find(view=>view.webContents?.getURL().endsWith('/terminal/index.html'))?.getBounds());
+  const beforeSidebarResize=await terminalBounds();
+  const sidebarDivider=page.getByRole('separator',{name:'Resize sidebar',exact:true});
+  await sidebarDivider.press('ArrowRight');
+  let afterSidebarResize;
+  for(let i=0;i<120;i++) {
+    afterSidebarResize=await terminalBounds();
+    if(afterSidebarResize.x===beforeSidebarResize.x+16)break;
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  assert.equal(afterSidebarResize.x,beforeSidebarResize.x+16,'the native terminal follows sidebar resizing');
+  assert.equal(afterSidebarResize.width,beforeSidebarResize.width-16);
+  assert.equal((await selectedTerminal()).tab,initialTab);
+  await sidebarDivider.press('ArrowLeft');
   await pressTerminalShortcut(true);
   await terminalPanel.waitFor({state:'detached'});
   await page.waitForFunction(()=>document.activeElement.matches('.ws-win.focus .ws-dock textarea'));
@@ -798,19 +814,20 @@ print('mouse-fixture:' + data.hex())
   await terminalEval("document.getElementById('actions-open').click()");
   await waitTerminal("document.getElementById('actions-list').textContent==='No saved actions' && !document.getElementById('action-editor').elements.name.disabled");
   const actionButton = label => terminalEval("document.querySelector('#actions-list button[aria-label='+JSON.stringify(" + JSON.stringify(label) + ")+']').click()");
-  const editAction = (name, command) => terminalEval("(() => {" +
+  const editAction = (name, command, stopOnSettle=false) => terminalEval("(() => {" +
     "const form=document.getElementById('action-editor'); form.elements.name.value="+JSON.stringify(name)+";" +
-    "form.elements.command.value="+JSON.stringify(command)+"; form.requestSubmit();})()");
+    "form.elements.command.value="+JSON.stringify(command)+"; form.elements.stopOnSettle.checked="+stopOnSettle+"; form.requestSubmit();})()");
   assert.equal((await terminalEval("testControl('action-save',{name:'Invalid',command:'one\\x1btwo'})")).ok,false);
   await editAction('Draft fixture','/bin/false');
   await waitTerminal("document.getElementById('actions-list').textContent.includes('Draft fixture')");
   await actionButton('Edit Draft fixture');
   const actionCommand = "printf '%s:%s\\n' 'action-fixture' \"$PWD\"; exit 7";
-  await editAction('Run fixture',actionCommand);
+  await editAction('Run fixture',actionCommand,true);
   await waitTerminal("document.querySelector('#actions-list strong')?.textContent==='Run fixture'");
   assert.equal(await terminalEval("document.querySelectorAll('[role=tab]').length"),1,'saving does not run the command');
   const actionInfo = await terminalEval("testControl('actions-list').then(r=>r.actions[0])");
   assert.equal(actionInfo.command,actionCommand);
+  assert.equal(actionInfo.stopOnSettle,true);
   await actionButton('Run Run fixture');
   await waitTerminal("!document.getElementById('actions').open && document.getElementById('status').textContent==='Shell exited (7)'");
   assert.equal(await terminalEval("document.getElementById('output').textContent"),'action-fixture:'+projectDir+'\n');
@@ -1399,7 +1416,7 @@ print('mouse-fixture:' + data.hex())
   const importCommand = "printf '%s\\n' 'first imported line'\nprintf '%s:%s\\n' 'last imported line' \"$PWD\"";
   await writeFile(join(linkedDir,'t3.json'),JSON.stringify({scripts:[
     {name:'Imported fixture',command:importCommand,icon:'play',runOnWorktreeCreate:true},
-    {name:'Other fixture',command:'exit 8'},
+    {name:'Other fixture',command:'print -r -- stoppable-running; read fixture_input',stopOnSettle:true},
     {name:'Invalid fixture',command:'\u001b bad'},
   ]}));
   await terminalEval("document.getElementById('action-import-open').click()");
@@ -1418,6 +1435,13 @@ print('mouse-fixture:' + data.hex())
   await terminalEval("document.getElementById('action-import-open').click()");
   await waitTerminal("!document.getElementById('action-import').hidden && document.querySelector('#action-import-candidates strong')?.textContent==='Other fixture'");
   assert.equal(await terminalEval("document.querySelectorAll('#action-import-candidates input').length"),1);
+  assert.match(await terminalEval("document.querySelector('#action-import-candidates label').textContent"),/Stops when chat settles/);
+  await terminalEval("document.querySelector('#action-import-candidates input').click()");
+  await terminalEval("document.getElementById('action-import-confirm').click()");
+  await waitTerminal("document.getElementById('action-import').hidden && document.getElementById('actions-list').textContent.includes('Other fixture')");
+  await actionButton('Edit Other fixture');
+  assert.equal(await terminalEval("document.getElementById('action-editor').elements.stopOnSettle.checked"),true);
+  await terminalEval("document.getElementById('actions-close').click()");
   console.log('desktop project actions persist across relaunch and run in the active linked checkout');
 
   // Settlement reaches the native terminal through the shared session list.
@@ -1437,6 +1461,9 @@ print('mouse-fixture:' + data.hex())
   await waitTerminal("document.querySelectorAll('[role=tab]').length===3 && document.getElementById('status').textContent==='Shell running'");
   const idleTab=(await selectedTerminal()).tab;
   await waitTerminal("document.getElementById('output').textContent.includes('%')");
+  await reopened.evaluate(id=>window.heliosDesktop.terminalSessionChanged(id),settlementId);
+  await new Promise(resolve=>setTimeout(resolve,350));
+  assert.equal(await terminalEval("document.getElementById('status').textContent"),'Shell running','a renderer notification cannot settle an active chat');
   await reopened.evaluate(id=>Helios.call('POST','/api/harness/sessions/'+id+'/organization',{settled:true}),settlementId);
   await waitTerminal("document.getElementById('status').textContent==='Shell exited'");
   const states=await terminalEval('window.heliosTerminal.state().then(state=>state.tabs)');
@@ -1446,7 +1473,35 @@ print('mouse-fixture:' + data.hex())
   assert.equal((await shellControl('tab-select',busyTab)).ok,true);
   assert.equal((await shellControl('line','settlement-preserved-input')).ok,true);
   await waitTerminal("document.getElementById('output').textContent.includes('\\nreceived:settlement-preserved-input\\n')");
+  assert.equal((await shellControl('tab-select',draftTab)).ok,true);
+  assert.equal((await shellControl('keys','\n')).ok,true);
+  await waitTerminal("document.getElementById('output').textContent.includes('\\nunsent-fixture\\n')");
   console.log('desktop chat settlement closes only idle interactive shells');
+
+  const {id:actionSettlementId}=await reopened.evaluate(cwd=>Helios.call('POST','/api/harness/sessions',{cwd,backend:'Local coder',mode:'plan'}),linkedDir);
+  await openTerminalFor(reopened,actionSettlementId);
+  await waitTerminal("document.getElementById('status').textContent==='Shell running'");
+  await terminalEval("document.getElementById('actions-open').click()");
+  await waitTerminal("document.getElementById('actions-list').textContent.includes('Other fixture')");
+  await editAction('Keep running fixture','print -r -- keep-running; read fixture_input; print -r -- "action-received:$fixture_input"');
+  await waitTerminal("document.getElementById('actions-list').textContent.includes('Keep running fixture')");
+  await actionButton('Run Keep running fixture');
+  await waitTerminal("document.getElementById('output').textContent.includes('keep-running')");
+  const keepRunningTab=(await selectedTerminal()).tab;
+  await terminalEval("document.getElementById('actions-open').click()");
+  await waitTerminal("document.getElementById('actions-list').textContent.includes('Other fixture')");
+  await actionButton('Run Other fixture');
+  await waitTerminal("document.getElementById('output').textContent.includes('stoppable-running')");
+  const stoppableTab=(await selectedTerminal()).tab;
+  await reopened.evaluate(id=>Helios.call('POST','/api/harness/sessions/'+id+'/organization',{settled:true}),actionSettlementId);
+  await waitTerminal("document.getElementById('status').textContent==='Shell stopped'");
+  const actionStates=await terminalEval('window.heliosTerminal.state().then(state=>state.tabs)');
+  assert.equal(actionStates.find(tab=>tab.id===stoppableTab).status,'Shell stopped');
+  assert.equal(actionStates.find(tab=>tab.id===keepRunningTab).status,'Shell running');
+  assert.equal((await shellControl('tab-select',keepRunningTab)).ok,true);
+  assert.equal((await shellControl('line','still-running')).ok,true);
+  await waitTerminal("document.getElementById('output').textContent.includes('action-received:still-running')");
+  console.log('desktop chat settlement stops opted-in actions and preserves other runs');
 } finally {
   await app?.close().catch(() => {});
   if (brain && brain.exitCode === null) await new Promise(ok => { brain.once('exit', ok); brain.kill('SIGTERM'); });
