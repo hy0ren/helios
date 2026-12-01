@@ -63,12 +63,20 @@ export type Complete = (messages: LocalMessage[], tools: Pick<Tool, 'name' | 'de
 export async function* localTurn(complete: Complete, tools: Tool[], messages: LocalMessage[], ctx: HarnessContext, steps = { used: 0 }, guard?: () => void): AsyncIterable<HarnessEvent> {
   while (true) {
     guard?.();
+    const before = await ctx.takeSteering?.();
+    if (before) messages.push({role:'user',content:before});
     const stream = complete(messages, tools, ctx.signal); let text = '', next;
     while (!(next = await stream.next()).done) {
       if ('thinking' in next.value) yield { t: 'thinking', v: next.value.thinking };
       else { text += next.value.text; yield { t: 'text', v: next.value.text }; }
     }
     const calls = next.value;
+    const steering = await ctx.takeSteering?.(!calls.length);
+    if (steering) {
+      if (text) messages.push({role:'assistant',content:text});
+      messages.push({role:'user',content:steering});
+      continue;
+    }
     if (!calls.length) return;
     messages.push({ role: 'assistant', content: text, tool_calls: calls.map((c, i) => ({ id: c.id || `local-${i}`, type: 'function', function: { name: c.name, arguments: c.arguments } })) });
     for (const [i, call] of calls.entries()) {

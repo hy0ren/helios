@@ -1,5 +1,6 @@
-/* Settings: a modal over the page it was opened from, like Claude Code's. A title bar with close, a nav with the search on top,
-   and one scrolling page of flat rows on hairline dividers: label and description on the left, the control on the right. */
+/* Settings: a modal over the page it was opened from, laid out like macOS System Settings in the flight-deck dark. A title bar
+   with close, a sidebar (search on top, icon tiles below), and one scrolling column of grouped inset lists: each section label
+   sits above one raised card, and rows inside are split by hairlines inset from the edges. Each control saves itself. */
 .settings-dlg{width:min(980px,calc(100vw - 48px));height:min(720px,calc(100dvh - 48px));max-width:none;max-height:none;margin:auto;padding:0;
   border:1px solid var(--line-2);border-radius:12px;background:var(--bezel);color:var(--ink);box-shadow:var(--shadow-float);overflow:hidden}
 .settings-dlg::backdrop{background:var(--scrim-strong)}
@@ -9,7 +10,7 @@
 .sec-settings .set-top h1{font:600 15px/1 var(--ui);color:var(--ink)}
 .sec-settings .set-shell{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:0}
 
-/* nav */
+/* sidebar: each page has a small rounded tile; machine pages (models, studio, remote) carry the arc colour */
 .sec-settings .set-nav{display:flex;flex-direction:column;gap:2px;padding:14px 10px;border-right:1px solid var(--line);overflow-y:auto}
 .sec-settings .set-find{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;margin-bottom:10px;border:1px solid var(--line-2);border-radius:var(--r-ctl);
   background:var(--display);color:var(--ink-3);cursor:text;transition:border-color var(--motion-fast) var(--ease-out)}
@@ -18,33 +19,48 @@
 .sec-settings .set-find input{flex:1;min-width:0;height:100%;border:0;background:none;outline:none;color:var(--ink);font:inherit;font-size:var(--t-md)}
 .sec-settings .set-find input::placeholder{color:var(--ink-3)}
 .sec-settings .set-tabs{display:flex;flex-direction:column;gap:2px}
-.sec-settings .set-nav-item{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:var(--r-ctl);color:var(--ink-2);text-decoration:none;font-size:14px;
+.sec-settings .set-nav-item{display:flex;align-items:center;gap:10px;height:36px;padding:0 8px;border-radius:var(--r-ctl);color:var(--ink);text-decoration:none;font-size:14px;
   transition:background var(--motion-fast) var(--ease-out),color var(--motion-fast) var(--ease-out)}
-.sec-settings .set-nav-item .ic{width:16px;height:16px;flex:none}
-.sec-settings .set-nav-item:hover{background:var(--hover);color:var(--ink)}
-.sec-settings .set-nav-item[aria-current]{background:var(--raised);color:var(--ink);font-weight:500}
+.sec-settings .set-nav-item .ic{box-sizing:border-box;width:26px;height:26px;padding:5px;flex:none;border:1px solid var(--line);border-radius:var(--r-ctl);
+  background:var(--raised);color:var(--ink-2)}
+.sec-settings .set-nav-item[href="#/settings/models"] .ic,
+.sec-settings .set-nav-item[href="#/settings/studio"] .ic,
+.sec-settings .set-nav-item[href="#/settings/remote"] .ic{color:var(--arc-hi)}
+.sec-settings .set-nav-item:hover{background:var(--hover)}
+.sec-settings .set-nav-item:not([aria-current]):active{background:var(--hover);transition-duration:0s}
+.sec-settings .set-nav-item[aria-current]{background:var(--raised);font-weight:500}
+.sec-settings .set-nav-item[aria-current] .ic{background:var(--hover)}
 .sec-settings .set-nav-item:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
 
-/* page */
+/* page: one column; the title is set tight, groups share one rhythm */
 .sec-settings .set-main:focus{outline:none}
-.sec-settings .set-main{overflow-y:auto;padding:26px 36px 48px;container:setmain/inline-size;overscroll-behavior:contain}
+.sec-settings .set-main{overflow-y:auto;padding:24px 36px 48px;container:setmain/inline-size;overscroll-behavior:contain}
 .sec-settings .set-main>*{max-width:720px}
 .sec-settings .set-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px}
-.sec-settings .set-head h2{font:600 20px/1.2 var(--ui);color:var(--ink)}
-.sec-settings .lgroup{margin-top:28px}
-.sec-settings .lgroup:first-child{margin-top:20px}
-.sec-settings .lgroup-head{margin:0 0 2px}
-.sec-settings .lgroup-head h2{font:600 var(--t-md)/1.3 var(--ui);color:var(--ink-2)}
-.sec-settings .lgroup-body{border:0;border-radius:0;background:none;overflow:visible}
-.sec-settings .lrow{min-height:56px;padding:12px 0;gap:24px;border-top:1px solid var(--line)}
-.sec-settings .lgroup-head+.lgroup-body>.lrow:first-child{border-top:0}
-.sec-settings .lrow:not(:has(.lrow-desc)){min-height:46px;padding:8px 0}
-.sec-settings .lrow-title{font-size:14px}
-.sec-settings .lrow-desc{font-size:var(--t-md);max-width:60ch}
-.sec-settings a.lrow,.sec-settings button.lrow{border-radius:0}
-.sec-settings a.lrow:hover,.sec-settings button.lrow:hover{background:none}
-.sec-settings a.lrow:hover .lrow-title,.sec-settings button.lrow:hover .lrow-title{color:var(--arc-hi)}
-.sec-settings a.lrow:focus-visible,.sec-settings button.lrow:focus-visible{outline:2px solid var(--arc);outline-offset:-2px;border-radius:var(--r-ctl)}
+.sec-settings .set-head h2{font:600 20px/1.2 var(--ui);letter-spacing:-.015em;color:var(--ink)}
+.sec-settings .lgroup{margin-top:24px}
+.sec-settings .lgroup:first-child{margin-top:16px}
+.sec-settings .lgroup-head{margin:0 0 6px 14px}
+.sec-settings .lgroup-head h2{font:500 var(--t-sm)/1.3 var(--ui);color:var(--ink-2)}
+.sec-settings .lgroup-head p{margin-top:2px;font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}
+
+/* the card: one raised surface per section, rows inset from its edge */
+.sec-settings .lgroup-body{border:0;border-radius:var(--r-group);background:var(--raised);overflow:clip;padding:4px 6px}
+.sec-settings .lgroup-body>.set-empty{margin:0;padding:12px 10px;font-size:var(--t-md);color:var(--ink-2)}
+.sec-settings .lrow{position:relative;min-height:48px;padding:9px 10px;gap:20px;border-radius:var(--r-ctl);border-top:0}
+.sec-settings .lrow:not(:has(.lrow-desc)){min-height:40px;padding:7px 10px}
+.sec-settings .lrow+.lrow::before{content:"";position:absolute;left:10px;right:10px;top:0;border-top:1px solid var(--line);
+  transition:opacity var(--motion-fast) var(--ease-out)}
+.sec-settings .lrow:is(:hover,:focus-within,:active)::before,.sec-settings .lrow:is(:hover,:focus-within,:active)+.lrow::before{opacity:0}
+.sec-settings .lrow-title{font-size:14px;font-weight:500}
+.sec-settings .lrow-desc{font-size:var(--t-md);line-height:1.4;max-width:60ch}
+/* controls share one right-hand column, so values, toggles and buttons line up down the card */
+.sec-settings .lrow-trail{min-width:168px;justify-content:flex-end;gap:10px;text-align:right}
+.sec-settings .lrow-trail:has(>.chev:only-child){min-width:0}
+.sec-settings a.lrow,.sec-settings button.lrow{border-radius:var(--r-ctl)}
+.sec-settings a.lrow:is(:hover,:focus-within),.sec-settings button.lrow:is(:hover,:focus-within){background:var(--hover)}
+.sec-settings a.lrow:is(:hover,:focus-visible) .lrow-title,.sec-settings button.lrow:is(:hover,:focus-visible) .lrow-title{color:var(--arc-hi)}
+.sec-settings a.lrow:focus-visible,.sec-settings button.lrow:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
 .sec-settings .lrow-trail .input{width:240px;height:32px}
 .sec-settings .lrow-trail .num{min-width:3ch;text-align:right}
 .sec-settings .lrow-trail input[type=range]{width:160px;accent-color:var(--arc)}
@@ -53,43 +69,38 @@
 .sec-settings .set-switch{position:relative;flex:none;width:34px;height:20px;padding:0;border:0;border-radius:10px;background:var(--tick);cursor:pointer;
   transition:background var(--motion-fast) var(--ease-out)}
 .sec-settings .set-switch::before{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--ink-2);
-  transition:transform var(--motion-fast) var(--ease-out),background var(--motion-fast) var(--ease-out)}
+  transition:transform var(--motion-ui) var(--spring),background var(--motion-fast) var(--ease-out)}
 .sec-settings .set-switch[aria-checked="true"]{background:var(--arc)}
 .sec-settings .set-switch[aria-checked="true"]::before{transform:translateX(14px);background:var(--arc-ink)}
 .sec-settings .set-switch:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
 .sec-settings .set-switch:disabled{opacity:.5;cursor:default}
+@media (prefers-reduced-motion:reduce){.sec-settings .set-switch,.sec-settings .set-switch::before{transition:none}}
 .sec-settings kbd{min-width:26px;height:22px;padding:0 7px;font-size:12px;line-height:20px;text-align:center}
 .sec-settings kbd.is-empty{border-color:transparent;background:none;color:var(--ink-3)}
 .sec-settings .set-head .actions{display:flex;gap:6px}
 .sec-settings .set-head .actions[hidden]{display:none}
 .sec-settings .set-key{padding:0;border:0;background:none;border-radius:var(--r-ctl);cursor:pointer}
 .sec-settings .set-key kbd{transition:border-color var(--motion-fast) var(--ease-out),color var(--motion-fast) var(--ease-out)}
-.sec-settings .set-key:hover kbd{border-color:var(--arc);color:var(--ink)}
+.sec-settings .set-key:is(:hover,:focus-visible) kbd{border-color:var(--arc);color:var(--ink)}
 .sec-settings .set-key:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+@media (prefers-reduced-motion:no-preference){.sec-settings .set-key:active{scale:.96}}
 .sec-settings .set-stack{display:grid;gap:8px;justify-items:end;min-width:0}
 .sec-settings .set-pair:not(:empty){display:grid;gap:6px;justify-items:start;max-width:320px}
 .sec-settings .set-link{display:grid;gap:4px;font-size:var(--t-sm);color:var(--ink-2)}
 .sec-settings .set-hint{margin:0;font-size:var(--t-sm);color:var(--ink-2);line-height:1.45}
 .sec-settings mark{background:none;color:var(--arc-hi)}
 .sec-settings .set-empty{margin:0;padding:14px 0;font-size:var(--t-md);color:var(--ink-2)}
-@container setmain (max-width:540px){.sec-settings .lrow{flex-wrap:wrap;gap:10px}.sec-settings .lrow-trail:not(:has(>.chev:only-child,>.set-key,>.set-state:only-child)){width:100%;justify-content:flex-start}.sec-settings .lrow-trail .seg{flex-wrap:wrap}}
+@container setmain (max-width:540px){.sec-settings .lrow{flex-wrap:wrap;gap:10px}.sec-settings .lrow-trail:not(:has(>.chev:only-child,>.set-key,>.pill:only-child)){width:100%;justify-content:flex-start;text-align:left}.sec-settings .lrow-trail .seg{flex-wrap:wrap}}
 
-/* status words, code names, the instructions editor */
-.sec-settings .set-state{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-sm);color:var(--ink-3);white-space:nowrap}
-.sec-settings .set-state::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink-3)}
-.sec-settings .set-state.on{color:var(--ink-2)}
-.sec-settings .set-state.on::before{background:var(--go)}
-.sec-settings .set-state.warn{color:var(--stop)}
-.sec-settings .set-state.warn::before{background:var(--stop)}
+/* code names, the instructions editor, the minted token */
 .sec-settings code{font:500 12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-2)}
-.sec-settings .set-text{display:grid;gap:8px;padding:8px 0 4px}
+.sec-settings .lrow .pill+.btn{margin-left:4px}
+.sec-settings .set-text{display:grid;gap:8px;padding:8px 10px 6px}
 .sec-settings .set-text textarea{width:100%;min-height:180px;padding:10px 12px;resize:vertical;font:inherit;font-size:14px;line-height:1.5;height:auto}
 .sec-settings .set-text-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:var(--t-sm);color:var(--ink-3)}
-
-.sec-settings .set-minted{display:grid;gap:8px;margin:10px 0 6px;padding:12px 14px;border:1px solid var(--ember);border-radius:var(--r-group);background:var(--display)}
+.sec-settings .set-minted{display:grid;gap:8px;margin:6px 0;padding:12px 14px;border:1px solid var(--ember);border-radius:var(--r-group);background:var(--display)}
 .sec-settings .set-minted .input{width:100%;font:500 12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}
 .sec-settings .set-minted-actions{display:flex;gap:6px}
-.sec-settings .lrow-trail .set-state+.btn{margin-left:4px}
 
 /* phone and narrow windows: full screen, nav on top */
 @media (max-width:720px){
@@ -99,7 +110,7 @@
   .sec-settings .set-nav{flex-direction:row;flex-wrap:wrap;gap:4px;padding:10px 12px 0;border-right:0;border-bottom:1px solid var(--line);overflow:visible}
   .sec-settings .set-find{flex-basis:100%;height:40px;margin-bottom:4px}
   .sec-settings .set-tabs{flex-direction:row;gap:4px;flex-basis:100%;overflow-x:auto;scrollbar-width:none;padding-bottom:8px;scroll-snap-type:x proximity}
-  .sec-settings .set-nav-item{scroll-snap-align:start}
-  .sec-settings .set-nav-item{height:40px;flex:none}
+  .sec-settings .set-nav-item{scroll-snap-align:start;height:40px;flex:none;padding-right:10px}
   .sec-settings .set-main{padding:18px 16px calc(32px + env(safe-area-inset-bottom))}
+  .sec-settings .lgroup-head{margin-left:4px}
 }

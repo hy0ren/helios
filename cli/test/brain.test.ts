@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, chmod, rm, writeFile, lstat, stat, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, chmod, rm, writeFile, lstat, symlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -60,10 +60,19 @@ test('missing socket exits 2; unsafe directory, uid and non-sockets are refused'
     try {
       await chmod(f.dir, 0o755); await assert.rejects(createBrain({ socket: f.socket }).get('/api/health'), /Untrusted/);
       await chmod(f.dir, 0o700);
-      await assert.rejects(checkSocket(f.socket, { lstat: async p => ({ ...await lstat(p), uid: process.getuid!() + 1, isSocket: () => true }), stat }), /Untrusted/);
-      await assert.rejects(checkSocket(f.socket, { lstat, stat: async p => ({ ...await stat(p), uid: process.getuid!() + 1 }) }), /Untrusted/);
+      await assert.rejects(checkSocket(f.socket, { lstat: async p => p === f.socket ? { ...await lstat(p), uid: process.getuid!() + 1, isSocket: () => true } : lstat(p) }), /Untrusted/);
+      await assert.rejects(checkSocket(f.socket, { lstat: async p => p === f.dir ? { ...await lstat(p), uid: process.getuid!() + 1, isDirectory: () => true } : lstat(p) }), /Untrusted/);
+      const linkDir = join(dir, 'link-dir'); await symlink(f.dir, linkDir);
+      await assert.rejects(checkSocket(join(linkDir, 'brain.sock')), /Untrusted/);
     } finally { await f.close(); }
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('brain API rejects path traversal segments including percent-encoded dot-dot', async () => {
+  const b = createBrain({ socket: join(tmpdir(), 'unused.sock') });
+  for (const bad of ['/api/harness/sessions/../health', '/api/harness/sessions/..', '/api/harness/sessions/%2e%2e/health', '/api/harness/sessions/%2E./health', '/api/harness/sessions/..%2fhealth', '/api/harness/%ZZ']) {
+    await assert.rejects(b.get(bad), /Invalid brain API path/);
+  }
 });
 
 async function sseFixture(body: (res: import('node:http').ServerResponse) => void) {
@@ -81,6 +90,19 @@ test('fragmented UTF-8 SSE, CRLF, multiline data and comments parse correctly', 
   try { const events = []; for await (const event of createBrain({ socket: f.socket }).stream('/api/chat', { body: {} })) events.push(event); assert.deepEqual(events, [{ event: 'text', data: { t: '안녕' } }, { event: 'done', data: {} }]); }
   finally { await f.close(); }
 });
+test('SSE streams clear request timeout once headers arrive', async () => {
+  const f = await sseFixture(res => {
+    res.flushHeaders();
+    const timer = setTimeout(() => { res.end('event: done\ndata: {}\n\n'); }, 100);
+    res.on('close', () => clearTimeout(timer));
+  });
+  try {
+    const events = [];
+    for await (const event of createBrain({ socket: f.socket, timeoutMs: 40 }).stream('/api/chat', { body: {} })) events.push(event);
+    assert.deepEqual(events, [{ event: 'done', data: {} }]);
+  } finally { await f.close(); }
+});
+
 test('abort closes a pending stream', async () => {
   const f = await sseFixture(res => res.write(': waiting\n\n')); const ac = new AbortController();
   try { const pending = (async () => { for await (const _ of createBrain({ socket: f.socket }).stream('/api/chat', { signal: ac.signal })) {} })(); setTimeout(() => ac.abort(), 30); await assert.rejects(pending, /abort/i); }

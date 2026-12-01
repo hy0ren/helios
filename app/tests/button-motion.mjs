@@ -103,6 +103,9 @@ try {
     };
   });
   const viewAnimations = () => page.evaluate(() => window.viewAnimations.splice(0));
+  await page.evaluate(() => Helios.navigate('briefing', 'today'));
+  await page.waitForFunction(() => Helios.current.section === 'briefing' && Helios.current.page === 'today');
+  await viewAnimations();
   await page.locator('#tree a[data-page="jobs"]').click();
   await page.locator('#main-scroll > .view-jobs').waitFor();
   const [navigation] = await viewAnimations();
@@ -133,6 +136,9 @@ try {
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await selected.press('ArrowRight');
+  await page.evaluate(() => Helios.navigate('command', 'overview'));
+  await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'overview');
+  await viewAnimations();
   await page.locator('#tree a[data-page="overview"]').click();
   await page.locator('#main-scroll > .view-overview').waitFor();
   assert.deepEqual(await viewAnimations(), [], 'reduced motion switches views immediately');

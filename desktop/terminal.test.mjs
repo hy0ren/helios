@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { linkSync, lstatSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, lstatSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -243,4 +243,18 @@ test('T3 preview imports selected stop on settle and keeps existing duplicates u
   assert.deepEqual(store.read(project),actions);
   assert.deepEqual(store.importActions(project,[candidates[0],candidates[1]]),actions);
   assert.equal(actions.some(action=>action.name === 'Unselected'),false);
+});
+
+test('saved project actions reject unsafe directory and file permissions', t => {
+  const data = mkdtempSync(join(tmpdir(),'helios-action-perms-'));
+  t.after(()=>rmSync(data,{recursive:true,force:true}));
+  const store = projectActions(data), project = '/fixture/project';
+  store.save(project,{name:'Build',command:'npm test'});
+  const dir = join(data,'project-actions');
+  chmodSync(dir,0o755);
+  assert.throws(()=>store.read(project),/Could not open saved project actions/);
+  assert.throws(()=>store.save(project,{name:'Lint',command:'npm run lint'}),/Could not open saved project actions/);
+  chmodSync(dir,0o700);
+  const [file] = store.read(project);
+  assert.equal(file.name,'Build');
 });

@@ -3,7 +3,7 @@ import { copyFile, link, mkdir, open, readdir, rename, rm, stat, writeFile } fro
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID, createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, rmSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import catalog from './catalog.json' with { type: 'json' };
@@ -25,15 +25,18 @@ for (let i = 0; i < args.length; i++) {
 if (!(id in families || id === 'papers' || id === 'osm')) throw new Error('Unknown library id');
 const root = resolve(process.env.HELIOS_KNOWLEDGE_DIR || join(homedir(), 'Helios/Knowledge'));
 const destination = output || join(root, `${id === 'osm' ? 'places' : id}.${id in families ? 'zim' : 'db'}`);
+let activeChild = null;
 function command(executable, args, capture = true) {
   return new Promise((res, rej) => {
     const child = spawn(executable, args, { stdio: ['ignore', capture ? 'pipe' : 'inherit', 'pipe'] }); let result = ''; let error = '';
+    activeChild = child;
     child.stdout?.on('data', b => { result += b; if (result.length > 16 * 1024 * 1024) { child.kill(); rej(new Error('Discovery output exceeds 16 MiB')); } });
     child.stderr.on('data', b => { error = (error + b).slice(-8192); });
-    child.once('error', rej); child.once('close', code => code === 0 ? res(result) : rej(new Error(`${executable} failed (${code}): ${error}`)));
+    child.once('error', e => { if (activeChild === child) activeChild = null; rej(e); });
+    child.once('close', code => { if (activeChild === child) activeChild = null; code === 0 ? res(result) : rej(new Error(`${executable} failed (${code}): ${error}`)); });
   });
 }
-const curl = args => command(process.env.CURL || 'curl', ['--fail', '--location', ...args]);
+const curl = args => command(process.env.CURL || 'curl', ['--fail', '--location', '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '30', ...args]);
 const plan = []; let local = [];
 if (id in families) {
   const [directory, pattern] = families[id]; const listingURL = `https://download.kiwix.org/zim/${directory}/`;
@@ -75,6 +78,22 @@ await mkdir(dirname(destination), { recursive: true });
 const lock = `${destination}.lock`; const handle = await open(lock, 'wx');
 let xmlLock; let recoveryFailed = false;
 const token = randomUUID(); const stagedManifest = join(root, `${id}.manifest.json.${token}.part`); const backup = `${destination}.${token}.old`; const oldXml = `${destination}.${token}.old.xml`; const temp = `${destination}.${token}.part`; const xml = `${destination}.${token}.xml`; const sourcePbf = `${destination}.${token}.pbf`;
+const cleanupSync = () => {
+  if (!recoveryFailed) {
+    for (const p of [temp, xml, sourcePbf, backup, oldXml, stagedManifest]) {
+      try { rmSync(p, { force: true }); } catch {}
+    }
+  }
+  try { rmSync(lock, { force: true }); } catch {}
+  if (xmlLock) { try { rmSync(join(root, 'library.xml.lock'), { force: true }); } catch {} }
+};
+const onSignal = sig => {
+  activeChild?.kill('SIGTERM');
+  cleanupSync();
+  process.exit(sig === 'SIGINT' ? 130 : 143);
+};
+process.once('SIGINT', onSignal);
+process.once('SIGTERM', onSignal);
 try {
   if (!output && id in families) xmlLock = await open(join(root, 'library.xml.lock'), 'wx');
   if (id === 'papers') await command(process.execPath, [join(here, 'build-papers.mjs'), ...local.flatMap(p => [p.flag, p.path]), '--out', temp], false);
@@ -133,6 +152,8 @@ tree.write(p,encoding='utf-8',xml_declaration=True)`, xml, temp, destination]);
   } finally { if (!recoveryFailed) await rm(stagedManifest, { force: true }); }
   console.log(`Ready: ${destination}`);
 } finally {
+  process.off('SIGINT', onSignal);
+  process.off('SIGTERM', onSignal);
   await handle.close();
   if (!recoveryFailed) await Promise.all([temp, xml, sourcePbf, backup, oldXml, stagedManifest].map(path => rm(path, { force: true })));
   await rm(lock, { force: true });

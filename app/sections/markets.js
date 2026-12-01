@@ -6,7 +6,7 @@
   const day = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const value = r => r.unit === 'usd' ? '$' + number(r.value) : r.unit === 'rate' || r.unit === 'percent' ? number(r.value) + '%'
     : r.unit === 'fx' ? number(r.value, r.value >= 10 ? 2 : 4) : r.unit === 'barrels' ? number(r.value / 1000, 1) + 'M bbl' : r.unit === 'flow' ? number(r.value / 1000) + 'M b/d' : number(r.value);
-  const delta = r => r.unit === 'rate' || r.unit === 'percent' ? h.delta(r.change, 2, ' pt') : r.unit === 'barrels' ? h.delta(r.change / 1000, 1, 'M') : r.unit === 'flow' ? h.delta(r.change / 1000, 2, 'M') : h.delta(r.pct);
+  const delta = (r, o) => r.unit === 'rate' || r.unit === 'percent' ? h.delta(r.change, 2, ' pt', o) : r.unit === 'barrels' ? h.delta(r.change / 1000, 1, 'M', o) : r.unit === 'flow' ? h.delta(r.change / 1000, 2, 'M', o) : h.delta(r.pct, null, null, o);
 
   /* h.spark draws a sample shape from a seed; this one draws the real points, against where the window began */
   function spark(points, up, w = 88, hi = 26) {
@@ -21,7 +21,7 @@
   const rise = r => (r.pct === null ? r.change : r.pct) >= 0;
   /* FRED series that have a Yahoo quote page */
   const QUOTE = { SP500: '^GSPC', NASDAQCOM: '^IXIC', DJIA: '^DJI', NIKKEI225: '^N225', CBBTCUSD: 'BTC-USD', CBETHUSD: 'ETH-USD', CBLTCUSD: 'LTC-USD', CBBCHUSD: 'BCH-USD', NASDAQQGLDI: 'GC=F', NASDAQQSLVO: 'SI=F', DCOILWTICO: 'CL=F', DCOILBRENTEU: 'BZ=F', DHHNGSP: 'NG=F', PCOPPUSDM: 'HG=F', PWHEAMTUSDM: 'ZW=F', DEXUSEU: 'EURUSD=X', DEXUSUK: 'GBPUSD=X', DEXJPUS: 'JPY=X', DEXCHUS: 'CNY=X', DGS10: '^TNX', DGS30: '^TYX' };
-  const line = (r, bare) => { const quote = QUOTE[r.id], tag = quote ? 'a' : 'div'; return `<${tag} class="mr" ${quote ? `href="${esc(mk.href(quote))}"` : 'tabindex="0"'}${ai(`${r.name}, ${value(r)}\nAs of ${day(r.date)}, from ${r.source}.`, 'metric')}><span class="mr-n">${esc(r.name)}</span>${bare ? '' : spark(r.points, rise(r))}<b class="num">${value(r)}</b>${delta(r)}</${tag}>`; };
+  const line = (r, bare) => { const quote = QUOTE[r.id], tag = quote ? 'a' : 'div'; return `<${tag} class="mr" ${quote ? `href="${esc(mk.href(quote))}"` : 'tabindex="0"'}${ai(`${r.name}, ${value(r)}\nAs of ${day(r.date)}, from ${r.source}.`, 'metric')}><span class="mr-n">${esc(r.name)}</span>${bare ? '' : spark(r.points, rise(r))}<b class="num">${value(r)}</b>${delta(r, { tile: true })}</${tag}>`; };
   const asOf = list => list.length ? day(list.reduce((a, r) => r.date > a ? r.date : a, list[0].date)) : '';
   /* bare: no sparklines, for a display whose one chart is drawn beside its rows */
   const group = (title, list, cls, foot, close = true, lead = '', bare = false) => list.length ? h.panel(title, asOf(list) + (close ? ' close' : ''), lead + list.map(r => line(r, bare)).join(''), { cls, foot }) : '';
@@ -54,7 +54,7 @@
     live.candles = d?.candles || [];
     if (!d || d.status === 'unavailable' || !live.candles.length) return h.empty(`Helios couldn’t load ${esc(d ? d.name : 'this market')} just now. It keeps trying while this page is open.`);
     const period = d.pct === null ? '' : d.range !== 'day' ? mk.over(d.range) : d.kind === 'crypto' ? '24 hours' : '';
-    return `<div class="mkt-read"><span>${esc(d.name)}${/=F$/.test(d.id) ? ' <small>per ounce</small>' : ''}</span><b class="num">${shown(d)}</b>${d.pct === null ? '' : h.delta(d.pct)}${period ? `<small>${period}</small>` : ''}<span class="mkt-live-st"><i class="dot ${d.status === 'live' ? '' : 'off'}"></i>${esc(liveWord(d))}</span></div>` + mk.chart(d.candles, d.range);
+    return `<div class="mkt-read"><span>${esc(d.name)}${/=F$/.test(d.id) ? ' <small>per ounce</small>' : ''}</span><b class="num">${shown(d)}</b>${d.pct === null ? '' : h.delta(d.pct, null, null, { tile: true })}${period ? `<small>${period}</small>` : ''}<span class="mkt-live-st"><i class="dot ${d.status === 'live' ? '' : 'off'}"></i>${esc(liveWord(d))}</span></div>` + mk.chart(d.candles, d.range);
   }
   const nameOf = id => SYMBOLS.find(s => s[0] === id)[1];
   const openAttrs = id => `data-live-open href="${esc(mk.href(id))}" aria-label="Open ${esc(nameOf(id))}" data-tip="Open ${esc(nameOf(id))}"`;
@@ -71,7 +71,7 @@
     for (let i = 0; i < n; i++) { seed = seed * 9301 % 233280 + 49297; const o = v, c = o + (seed % 200 - 92) / 100 * base * .002, w = base * .0011 * (seed % 5 + 1); out.push({ t: Date.parse('2026-10-19T19:55:00Z') - (n - 1 - i) * gap, o: +o.toFixed(2), h: +(Math.max(o, c) + w).toFixed(2), l: +(Math.min(o, c) - w).toFixed(2), c: +c.toFixed(2), v: 1e6 + seed * 40 }); v = c; }
     return { id, name, kind: crypto ? 'crypto' : 'market', range, status: range === 'day' ? 'live' : 'daily', price: out.at(-1).c, pct: range === 'day' ? .42 : +((out.at(-1).c / out[0].o - 1) * 100).toFixed(2), candles: out, updatedAt: '2026-10-19T14:52:00Z' };
   }
-  const getLive = (id, range) => H.live ? H.call('GET', `/api/markets/live?id=${encodeURIComponent(id)}&range=${range}`) : Promise.resolve(sampleLive(id, range));
+  const getLive = (id, range) => H.live ? H.call('GET', `/api/markets/live?id=${encodeURIComponent(id)}&range=${encodeURIComponent(range)}`) : Promise.resolve(sampleLive(id, range));
 
   /* the page subtitle: the newest daily close in the rows (weekly EIA supply is dated on its own) */
   const weekday = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });

@@ -350,7 +350,7 @@
   const jobRowAttrs = j => `tabindex="0" data-job="${esc(j.id)}"${jobAi(j)}`;
   /* each job leads with its tool's plate: Claude Code shows the Claude mark, a coding CLI its initials, a local model a drawn picture */
   const jobLead = j => H.plate(j.tool || j.agent || j.t, { real: /\bcode\b|codex|opencode|cursor|antigravity|hermes/i.test(j.tool || '') });
-  const jobMeter = (pct, id, label) => `<span class="jb-meter"${id ? ` data-live="${id}"` : ''}><span class="jb-mbar" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></span><b class="num jb-mpct">${pct}%</b></span>`;
+  const jobMeter = (pct, id, label) => `<span class="jb-meter"${id ? ` data-live="${id}"` : ''}>${h.meter(pct / 100, { thin: true, cls: 'jb-mbar', attrs: `role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"` })}<b class="num jb-mpct">${pct}%</b></span>`;
   const jobCancel = j => h.button('Cancel', { size: 'sm', attrs: `data-act="cancel" data-id="${esc(j.id)}" aria-label="Cancel ${esc(j.t)}"` });
   /* groups in order; a filtered view shows only groups with rows and says so when none match */
   function jobGroups(parts, filtered) {
@@ -386,7 +386,7 @@
       if (window.heliosDesktop && window.heliosDesktop.approve) {
         const r = await window.heliosDesktop.approve(id, decision, { remember });
         if (!r.ok) { if (!r.cancelled) H.toast(r.error); return; }
-      } else await api(`/api/approvals/${id}`, { stepUp: await H.auth.stepUp(), json: { decision, remember } });
+      } else await api(`/api/approvals/${encodeURIComponent(id)}`, { stepUp: await H.auth.stepUp(), json: { decision, remember } });
       H.toast(decision === 'approve' ? 'Approved' : 'Denied');
     } catch (e) { H.toast(e && e.name === 'NotAllowedError' ? 'The passkey check was cancelled. Nothing was approved.' : (e && e.message) || 'Couldn’t send your answer'); }
     refreshAsks();
@@ -399,7 +399,7 @@
     if (window.heliosDesktop?.approve) return decide(ask.id, 'approve', false);
     H.openDialog({
       title: 'Review approval',
-      text: esc(`${ask.by} asks to ${VERB[ask.action] || ask.action}`),
+      text: `${ask.by} asks to ${VERB[ask.action] || ask.action}`,
       fields: `<p>${esc(ask.detail)}</p>`, submit: 'Continue with passkey',
       init: dialog => dialog.querySelector('[data-cancel]').focus(),
       onSubmit() {
@@ -453,7 +453,7 @@
         t.disabled = true; await decide(id, act === 'deny' ? 'deny' : 'approve', act !== 'deny' && remember); t.disabled = false;
       } else if (act === 'cancel' || act === 'resume') {
         t.disabled = true;
-        try { await api(`/api/jobs/${id}/${act}`, { json: {} }); H.toast(act === 'cancel' ? 'Cancelled the job' : 'Resumed the job'); }
+        try { await api(`/api/jobs/${encodeURIComponent(id)}/${encodeURIComponent(act)}`, { json: {} }); H.toast(act === 'cancel' ? 'Cancelled the job' : 'Resumed the job'); }
         catch (err) { H.toast(err.message); t.disabled = false; }
       }
     });
@@ -546,7 +546,7 @@
   function healthSummary(conn, reading, pct, sub) {
     return `<section class="lgroup-body sh-sum" data-s="${conn[1]}" aria-label="Mac Studio health"><div class="sh-sum-row"><div class="sh-sum-main"><p class="sh-state">${esc(conn[0])}</p>` +
       (reading ? `<p class="sh-read"><b class="num">${reading}</b> <span>${esc(sub)}</span></p>` : `<p class="sh-read"><span>${esc(sub)}</span></p>`) +
-      (pct != null ? `<div class="sh-meter" role="meter" aria-label="Unified memory in use" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>` : '') +
+      (pct != null ? h.meter(pct / 100, { thin: true, cls: 'sh-meter', attrs: `role="meter" aria-label="Unified memory in use" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"` }) : '') +
       `</div>${h.button('Ask Helios about it', { attrs: 'data-sh="ask"' })}</div></section>`;
   }
 
@@ -960,7 +960,7 @@
           const act = b.dataset.cx;
           if (act === 'send') { if (live && live.busy) live.controller?.abort(); else send(); }
           else if (act === 'local') { S.cxLocal = !S.cxLocal; b.setAttribute('aria-pressed', String(S.cxLocal)); }
-          else if (act === 'rename') H.openDialog({ title: 'Rename chat', fields: H.dialogField('Name', 'title', '', '', (currentChat() || {}).title || ''), submit: 'Rename', onSubmit(form) { const title = form.querySelector('[name="title"]').value.trim(); if (!title) return 'Give the chat a name.'; H.call('PATCH', '/api/chats/' + id, { title }).catch(e => H.toast(e.message)); return true; } });
+          else if (act === 'rename') H.openDialog({ title: 'Rename chat', fields: H.dialogField('Name', 'title', '', '', (currentChat() || {}).title || ''), submit: 'Rename', onSubmit(form) { const title = form.querySelector('[name="title"]').value.trim(); if (!title) return 'Give the chat a name.'; H.call('PATCH', '/api/chats/' + encodeURIComponent(id), { title }).catch(e => H.toast(e.message)); return true; } });
           else if (act === 'delete') { b.disabled = true; H.trashChat(id).finally(() => { b.disabled = false; }); }
           else if (act === 'model') openPicker(b);
           else if (act === 'attach') H.popMenu && H.popMenu(b, [{ label: 'This chat: ' + c.title, sub: 'The whole transcript', icon: 'note' }, { label: 'A file', sub: 'From the Mac Studio', icon: 'attach' }], () => ta.focus());
@@ -1023,7 +1023,7 @@
     el.addEventListener('click', async e => {
       const button = e.target.closest('[data-model-action]'); if (!button || S.modelBusy) return;
       S.modelBusy = true; gen++; S.modelError = ''; el.innerHTML = liveModelsRender();
-      try { S.liveModels = await commandApi('/api/models/' + encodeURIComponent(button.dataset.id) + '/' + button.dataset.modelAction, 'POST', abort.signal); }
+      try { S.liveModels = await commandApi('/api/models/' + encodeURIComponent(button.dataset.id) + '/' + encodeURIComponent(button.dataset.modelAction), 'POST', abort.signal); }
       catch (e) { if (alive) S.modelError = e.message; }
       finally { S.modelBusy = false; if (alive) { el.innerHTML = liveModelsRender(); refresh(); } }
     });

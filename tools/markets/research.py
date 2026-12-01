@@ -2,10 +2,22 @@
 """Yahoo research through yfinance. Usage: research.py search (query on stdin) | board SYM[|Name],... | profile SYM | consensus SYM[|Name],... Prints JSON on stdout."""
 import json
 import math
+import socket
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import yfinance as yf
+
+
+def clean_json(obj):
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, list):
+        return [clean_json(v) for v in obj]
+    if isinstance(obj, dict):
+        return {k: clean_json(v) for k, v in obj.items()}
+    return obj
 
 
 def num(x):
@@ -35,12 +47,17 @@ def pairs(arg):
 
 
 def search():
-    quotes = yf.Search(sys.stdin.read().strip()[:64], max_results=8, news_count=0).quotes
+    query = sys.stdin.read(256).strip()[:64]
+    if not query:
+        return {"results": []}
+    quotes = yf.Search(query, max_results=8, news_count=0).quotes
     return {"results": [{"symbol": q["symbol"], "name": q.get("shortname") or q.get("longname") or q["symbol"], "type": q.get("quoteType"), "exchange": q.get("exchDisp")} for q in quotes if q.get("symbol")]}
 
 
 def board(arg):
     items = pairs(arg)
+    if not items:
+        return {"rows": []}
     data = yf.download([s for s, _ in items], period="3mo", interval="1d", group_by="ticker", threads=True, progress=False)
     rows = []
     for symbol, name in items:
@@ -126,9 +143,16 @@ def profile(symbol):
         jobs.update(actions=(actions, []), estimates=(estimates, []), calendar=(calendar, {}), financials=(financials, []))
     if covered:
         jobs.update(targets=(lambda: t.analyst_price_targets, {}), counts=(counts, {k: None for k in ("strongBuy", "buy", "hold", "sell", "strongSell")}))
-    with ThreadPoolExecutor(6) as pool:
-        running = {name: pool.submit(safe, fn, default) for name, (fn, default) in jobs.items()}
-    got = {name: job.result() for name, job in running.items()}
+    pool = ThreadPoolExecutor(6)
+    running = {name: (pool.submit(safe, fn, default), default) for name, (fn, default) in jobs.items()}
+    got = {}
+    deadline = time.monotonic() + 25
+    for name, (job, default) in running.items():
+        try:
+            got[name] = job.result(timeout=max(0.1, deadline - time.monotonic()))
+        except Exception:
+            got[name] = default
+    pool.shutdown(wait=False, cancel_futures=True)
     cal = got.get("calendar", {})
 
     cons = None
@@ -151,9 +175,10 @@ def profile(symbol):
 
 
 def main() -> None:
+    socket.setdefaulttimeout(20)
     cmd, *rest = sys.argv[1:]
     out = {"search": lambda: search(), "board": lambda: board(rest[0]), "profile": lambda: profile(rest[0]), "consensus": lambda: consensus(rest[0])}[cmd]()
-    print(json.dumps(out))
+    print(json.dumps(clean_json(out), allow_nan=False))
 
 
 if __name__ == "__main__":

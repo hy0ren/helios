@@ -111,7 +111,10 @@ class SynthesisWorker:
 
 
 def disconnected(connection):
-    return bool(select.select([connection], [], [], 0)[0]) and connection.recv(1, socket.MSG_PEEK) == b''
+    try:
+        return bool(select.select([connection], [], [], 0)[0]) and connection.recv(1, socket.MSG_PEEK) == b''
+    except (OSError, ValueError):
+        return True
 
 
 def handler_for(worker):

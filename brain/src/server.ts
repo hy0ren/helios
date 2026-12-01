@@ -148,7 +148,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const { config, index } = deps;
   const hosts = new Set(config.hosts);
   const clients = new Map<ServerResponse, IncomingMessage | null>();
-  const send = (type: string) => { for (const c of clients.keys()) c.write(`event: data\ndata: ${JSON.stringify({ type })}\n\n`); };
+  const send = (type: string) => {
+    for (const [c, req] of [...clients]) {
+      if (req && !auth.sessionActive(req)) { clients.delete(c); if (!c.destroyed && !c.writableEnded) c.end(); continue; }
+      if (c.destroyed || c.writableEnded) { clients.delete(c); continue; }
+      c.write(`event: data\ndata: ${JSON.stringify({ type })}\n\n`);
+    }
+  };
   index.onChange(send); // log events reach clients via Index.apply (wired in main.ts) -> onChange
   deps.comms?.onChange(() => send('comms'));
   const health = createHealth(deps.probe ?? realProbe, deps.version ?? '0.0.0', undefined, deps.codeDir);
@@ -663,9 +669,14 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const over = (await deps.vault.read('System/Sensitivity.md').catch(() => null))?.fm.folders;
       return json(res, 200, { folders: { ...FOLDERS, ...(over && typeof over === 'object' ? over : {}) } });
     }
+    const findChat = async (id: string) => {
+      const ref = (index.list('chats') as { id?: string; provenance?: { ref?: string } }[]).find(r => r.id === id)?.provenance?.ref;
+      const hit = ref ? await deps.vault.read(ref).catch(() => undefined) : undefined;
+      return hit?.fm.id === id ? hit : (await deps.vault.list('Chats')).find(n => n.fm.id === id);
+    };
     const chatRoute = /^\/api\/chats\/(chat-[0-9a-z-]{1,60})$/.exec(path)?.[1];
     if (chatRoute && (req.method === 'PATCH' || req.method === 'DELETE')) {
-      const note = (await deps.vault.list('Chats')).find(n => n.fm.id === chatRoute);
+      const note = await findChat(chatRoute);
       if (!note) return json(res, 404, { error: 'That chat is gone' });
       if (req.method === 'DELETE') {
         const title = String(note.fm.title ?? 'Chat');
@@ -684,7 +695,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     }
     const branchOf = /^\/api\/chats\/(chat-[0-9a-z-]{1,60})\/branch$/.exec(path)?.[1];
     if (branchOf && req.method === 'POST') {
-      const note = (await deps.vault.list('Chats')).find(n => n.fm.id === branchOf && n.fm.type === 'chat');
+      const found = await findChat(branchOf), note = found?.fm.type === 'chat' ? found : undefined;
       if (!note) return json(res, 404, { error: 'That chat is gone' });
       // The branch keeps the transcript, its turns and its sensitivity, but not the provider sessions: its next reply starts fresh.
       const { sessions, pinned, archived, ...fm } = note.fm as any, id = `chat-${randomUUID()}`, at = new Date().toISOString();
@@ -871,10 +882,18 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const want = (new URL(req.url!, 'http://x').searchParams.get('c') ?? '').split(',').map(c => c.split(':'));
       if (want.length > 64 || want.some(([id, after, x]) => !CHAT_ID.test(id) || !/^\d{1,6}$/.test(after ?? '') || x !== undefined)) return json(res, 400, { error: 'Invalid chat cursor' });
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
-      const send = (event: string, data: unknown) => { if (!res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+      const send = (event: string, data: unknown) => { if (!res.destroyed && !res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
       const offs = want.map(([chatId, after]) => deps.chat!.follow(chatId, Number(after), (e, seq) => send(e.event, { id: chatId, seq, data: e.data })) ?? send('gone', { id: chatId }));
       res.write(': ok\n\n');
-      const hb = setInterval(() => res.write(': hb\n\n'), deps.heartbeatMs ?? 15_000);
+      const hb = setInterval(() => {
+        if ((!local && !auth.sessionActive(req)) || res.destroyed || res.writableEnded) {
+          clearInterval(hb); offs.forEach(off => off?.());
+          if (!res.destroyed && !res.writableEnded) res.end();
+          return;
+        }
+        res.write(': hb\n\n');
+      }, deps.heartbeatMs ?? 15_000);
+      hb.unref();
       res.once('close', () => { clearInterval(hb); offs.forEach(off => off?.()); });
       return;
     }
@@ -971,6 +990,17 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const input = await body(req, 4 * 1024) as { city?: unknown } | null;
       return json(res, 200, await deps.weather.setup(input ?? {}).catch(e => { throw new HttpError(400, /OpenWeather|Enter a city|\.env/.test(e.message) ? e.message : 'Could not save weather'); }));
     }
+    if (path === '/api/markets' || path === '/api/markets/refresh' || path === '/api/markets/keys') {
+      if (!deps.markets) return json(res, 503, { error: 'Markets unavailable' });
+      if (path === '/api/markets') return req.method === 'GET' ? json(res, 200, deps.markets.view()) : json(res, 405, { error: 'Method not allowed' });
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (path === '/api/markets/keys') {
+        const input = await body(req, 4 * 1024) as { fred?: unknown; eia?: unknown } | null;
+        await deps.markets.setKeys(input ?? {}).catch(e => { throw new HttpError(400, /look like/.test(e.message) ? e.message : 'Could not save the key'); });
+      }
+      await deps.markets.refresh();
+      return json(res, 200, deps.markets.view());
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
     if (path === '/api/search') {
       const q = new URL(req.url!, 'http://x').searchParams.get('q') ?? '';
@@ -999,8 +1029,16 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       res.write(': ok\n\n');
       clients.set(res, local ? null : req);
-      const hb = setInterval(() => res.write(': hb\n\n'), deps.heartbeatMs ?? 15_000);
-      req.on('close', () => { clearInterval(hb); clients.delete(res); });
+      const hb = setInterval(() => {
+        if ((!local && !auth.sessionActive(req)) || res.destroyed || res.writableEnded) {
+          clearInterval(hb); clients.delete(res);
+          if (!res.destroyed && !res.writableEnded) res.end();
+          return;
+        }
+        res.write(': hb\n\n');
+      }, deps.heartbeatMs ?? 15_000);
+      hb.unref();
+      res.once('close', () => { clearInterval(hb); clients.delete(res); });
       return;
     }
     if (path === '/api/health') return json(res, 200, await health());
@@ -1032,17 +1070,6 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         if (what === 'board') { const view = await deps.research.board(params.get('section') ?? ''); return view ? json(res, 200, view) : json(res, 404, { error: 'Unknown section' }); }
         return json(res, 200, await (what === 'search' ? deps.research.search(params.get('q') ?? '') : what === 'pulse' ? deps.research.pulse() : deps.research.consensus()));
       } catch { return json(res, 503, { error: 'Market data is unavailable right now' }); }
-    }
-    if (path === '/api/markets' || path === '/api/markets/refresh' || path === '/api/markets/keys') {
-      if (!deps.markets) return json(res, 503, { error: 'Markets unavailable' });
-      if (path === '/api/markets') return req.method === 'GET' ? json(res, 200, deps.markets.view()) : json(res, 405, { error: 'Method not allowed' });
-      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-      if (path === '/api/markets/keys') {
-        const input = await body(req, 4 * 1024) as { fred?: unknown; eia?: unknown } | null;
-        await deps.markets.setKeys(input ?? {}).catch(e => { throw new HttpError(400, /look like/.test(e.message) ? e.message : 'Could not save the key'); });
-      }
-      await deps.markets.refresh();
-      return json(res, 200, deps.markets.view());
     }
     if (path === '/api/finance' && req.method === 'GET') return deps.finance ? json(res, 200, await deps.finance.view()) : json(res, 503, { error: 'Finance unavailable' });
     if (path === '/api/professional' && req.method === 'GET') return deps.professional ? json(res, 200, await deps.professional.view()) : json(res, 503, { error: 'Professional unavailable' });

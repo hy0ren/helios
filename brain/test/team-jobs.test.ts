@@ -30,7 +30,7 @@ async function setup(t: any, scenario: (i: number) => string = () => 'ok', o: { 
   await writeFile(join(repo, 'a.txt'), 'one\n'); await writeFile(join(repo, '.gitignore'), 'secret.env\n'); await writeFile(join(repo, 'secret.env'), 'TOKEN=x\n');
   execFileSync('git', ['-C', repo, 'add', '-A']); execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one']);
   await writeFile(join(repo, 'new.txt'), 'untracked\n');
-  const calls: { args: string[] }[] = [], children: ReturnType<typeof spawn>[] = [], execs: string[][] = [], made: string[][] = [];
+  const calls: { args: string[] }[] = [], children: ReturnType<typeof spawn>[] = [], execs: string[][] = [], made: string[][] = [], tarListings: string[][] = [];
   t.after(() => children.forEach(c => c.kill('SIGKILL')));   // a failed test never leaves a fake agent running
   const runner = createRunner({ log, agents, caps: { capped: () => false, hit() {} }, jobsDir: join(dir, 'jobs'), url: 'http://127.0.0.1:4100', mcp: { command: '/node', args: ['/mcp.ts'] },
     spawn: (_cmd, args) => { calls.push({ args }); const c = spawn(process.execPath, [FAKE, scenario(calls.length - 1), '/ws'], { stdio: ['pipe', 'pipe', 'pipe'] }); children.push(c); return c; },
@@ -40,13 +40,17 @@ async function setup(t: any, scenario: (i: number) => string = () => 'ok', o: { 
   const teams = createTeams({ vault, tools: () => ['read_file', 'write_file', 'edit_file', 'glob', 'grep', 'bash', 'knowledge_search', 'vault_search'] }); await teams.seed();
   const teamRuns = createTeamRuns({ runner, teams, log, jobsDir: join(dir, 'jobs'), dataDir: join(dir, 'data'),
     makeWorkspace: async (id, path, user) => { made.push([id, path, user]); },
-    exec: async argv => { execs.push(argv); }, execOut: async argv => { execs.push(argv); return argv.includes('diff') ? PATCH : ''; },
+    exec: async argv => {
+      execs.push(argv);
+      if (argv.includes('/usr/bin/tar')) tarListings.push(execFileSync('tar', ['-tf', argv[argv.indexOf('-xf') + 1]], { encoding: 'utf8' }).split('\n').filter(Boolean).sort());
+    },
+    execOut: async argv => { execs.push(argv); return argv.includes('diff') ? PATCH : ''; },
     sensitivityOf: async () => o.sensitivity ?? 'cloud' });
   const until = async (fn: () => boolean) => { for (let i = 0; i < 300 && !fn(); i++) await new Promise(r => setTimeout(r, 10)); assert.ok(fn(), 'timed out'); };
   const job = (id: string) => foldJobs(events).jobs.get(id);
   const api = createAgentApi({ vault, log, policy, approvals, delegate: teamRuns.delegate });
   const snapshot = async () => JSON.stringify(await Promise.all((await readdir(repo)).sort().map(async f => [f, f === '.git' ? (await stat(join(repo, f))).mtimeMs : await readFile(join(repo, f), 'utf8')])));
-  return { dir, repo, runner, teamRuns, calls, children, execs, made, events, until, job, approvals, api, snapshot };
+  return { dir, repo, runner, teamRuns, calls, children, execs, made, tarListings, events, until, job, approvals, api, snapshot };
 }
 
 test('a background team run is a job owned by helios-agent in its own workspace, and never touches the original folder', async t => {
@@ -57,8 +61,8 @@ test('a background team run is a job owned by helios-agent in its own workspace,
   assert.deepEqual(f.calls[0].args.slice(0, 3), ['-n', '-u', 'helios-agent']);
   const tar = f.execs.find(a => a.includes('/usr/bin/tar'))!;
   assert.deepEqual(tar.slice(0, 4), ['sudo', '-n', '-u', 'helios-agent']); assert.equal(tar[tar.indexOf('-C') + 1], ws);
-  const listing = execFileSync('tar', ['-tf', tar[tar.indexOf('-xf') + 1]], { encoding: 'utf8' }).split('\n').filter(Boolean).sort();
-  assert.deepEqual(listing, ['.gitignore', 'a.txt', 'new.txt'], 'tracked and untracked files go in; ignored ones (secrets) never do');
+  assert.deepEqual(f.tarListings[0], ['.gitignore', 'a.txt', 'new.txt'], 'tracked and untracked files go in; ignored ones (secrets) never do');
+  await assert.rejects(stat(tar[tar.indexOf('-xf') + 1]), { code: 'ENOENT' }, 'staging tarball is cleaned up after unpack');
   assert.ok(f.execs.some(a => a.join(' ').includes('/usr/bin/git -C ' + ws + ' -c user.name=Helios')), 'the agent commits the base');
   await f.until(() => f.job(jobId)?.st === 'done');
   assert.equal(await f.snapshot(), before);

@@ -510,20 +510,27 @@
   }
 
   /* ---------- data ---------- */
+  let refreshGen = 0;
   async function refresh() {
+    const gen = ++refreshGen;
     ensure();
     if (H.live) {
       let o;
       try { o = await H.call('GET', '/api/comms'); } catch (e) { return; }
+      if (gen !== refreshGen) return;
       C.channels = o.channels || []; C.agents = o.agents || []; C.working = o.working || []; C.loaded = true;
       const open = chanOf(page);
       if (open) captureUnread(open);
       await Promise.all(C.channels.map(async c => {
         ensureSeen(c);
         if (c !== open && !(c.last && ms(c.last.ts) > seen(c.id))) return;   /* only what is open or has something new */
-        try { C.msgs[c.id] = (await H.call('GET', `/api/comms/${encodeURIComponent(c.id)}/messages`)).slice().sort(byTs); }
+        try {
+          const list = (await H.call('GET', `/api/comms/${encodeURIComponent(c.id)}/messages`)).slice().sort(byTs);
+          if (gen === refreshGen) C.msgs[c.id] = list;
+        }
         catch (e) { /* keep the copy we have */ }
       }));
+      if (gen !== refreshGen) return;
     }
     const open = chanOf(page);
     if (open) markRead(open.id);

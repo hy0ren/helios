@@ -1,8 +1,6 @@
-/* Connectors. Every selector is scoped under .sec-connectors. Rows are the shared .lrow (shell.html). */
-
-
-/* a problem, in the row's description */
-.sec-connectors .cn-stop{color:var(--stop)}
+/* Connectors. Every selector is scoped under .sec-connectors. Rows are the shared .lrow (shell.html); each group is a panel
+   on the display surface, so the shared .lgroup-body bezel box is reset inside it. Badges, tier tags and the health bar are
+   the shared kit (17-kit.css); this file keeps only the page's own layout. */
 
 /* every row's icon is one 36px tile, letter monograms and brand marks alike, centred in the same column */
 .sec-connectors .lrow-lead{width:36px;height:36px;display:flex;align-items:center;justify-content:center}
@@ -11,26 +9,71 @@
 /* not linked yet: the plate is quieter until it's linked */
 .sec-connectors .lrow.pending .plate{filter:saturate(.35);opacity:.75}
 /* a recommendation's setup time, quiet beside its button */
-.sec-connectors .cn-effort{margin-right:12px;max-width:18ch;text-align:right;font-size:var(--t-sm);color:var(--ink-3)}
+.sec-connectors .cn-effort{margin-right:4px;max-width:18ch;text-align:right;font-size:var(--t-sm);color:var(--ink-3)}
 
-/* the money promise: once, quiet, after the Plaid rows */
-.sec-connectors .lrow.cn-quiet .lrow-title{color:var(--ink-2)}
+/* ---------- panels: one card per group, its heading and tier badge on the head line ---------- */
+.sec-connectors .u-col{display:grid;gap:var(--gap)}
+.sec-connectors .cn-panel .mfd-head,.sec-connectors .cn-glance .mfd-head{margin-bottom:8px}
+.sec-connectors .cn-rows{border:0;border-radius:0;background:none;overflow:visible;margin:0 -6px}
+.sec-connectors .cn-sub{margin:0 8px 6px;font-size:var(--t-sm);line-height:1.45;color:var(--ink-2);max-width:68ch}
+.sec-connectors .cn-rows>.empty{padding:6px 8px}
 
-/* everything fine, folded into one row that opens to the list */
-.sec-connectors .cn-others summary{list-style:none;cursor:pointer}
-.sec-connectors .cn-others summary::-webkit-details-marker{display:none}
-.sec-connectors .cn-others summary:hover{background:var(--hover)}
-.sec-connectors .cn-others .chev{transition:transform var(--motion-fast) var(--ease-out)}
-.sec-connectors .cn-others[open] .chev{transform:rotate(90deg)}
-.sec-connectors .cn-others[open] .cn-others-body>.lrow{border-top:1px solid var(--line)}
+/* access and status badges sit in the row trail; a problem badge leads the row's description */
+.sec-connectors .lrow-trail{flex-wrap:wrap;justify-content:flex-end;gap:6px 8px}
+.sec-connectors .lrow-desc .cn-pill{margin:0 4px 2px 0;vertical-align:1px}
+/* a last sync, or Live, as a go-dotted pill */
+.sec-connectors .lrow-trail .pill{height:22px;padding:0 9px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--go) 12%,transparent);color:var(--ink-2);font-size:var(--t-sm)}
 
-/* Connection rows: the whole row is the target, with the shared hover, press and focus ring. */
-.sec-connectors .lgroup-body .lrow{width:100%;transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
-.sec-connectors a.lrow,.sec-connectors button.lrow{cursor:pointer}
-.sec-connectors a.lrow:hover,.sec-connectors button.lrow:hover{background:var(--hover)}
-.sec-connectors a.lrow:active,.sec-connectors button.lrow:active{background:var(--raised);transform:translateY(1px)}
-.sec-connectors a.lrow:focus-visible,.sec-connectors button.lrow:focus-visible,.sec-connectors .cn-others summary:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
-@media (prefers-reduced-motion:reduce){.sec-connectors .lgroup-body .lrow{transition:none}}
+/* the money promise: a calm callout with a lock, after the Plaid rows */
+.sec-connectors .cn-callout{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;margin:8px 8px 10px;padding:10px 12px;border-radius:var(--r-group);background:color-mix(in srgb,var(--go) 7%,transparent);box-shadow:inset 2px 0 0 color-mix(in srgb,var(--go) 60%,transparent)}
+.sec-connectors .cn-lock{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-ctl);background:color-mix(in srgb,var(--go) var(--tint),transparent);color:var(--go)}
+.sec-connectors .cn-lock .cn-mark{width:16px;height:16px}
+.sec-connectors .cn-callout b{display:block;font-weight:600;color:var(--ink)}
+.sec-connectors .cn-callout p{margin:2px 0 0;font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}
+
+/* ---------- health: the summary bar (the kit's segbar), its legend keys beneath. Healthy and warning run muted, as before ---------- */
+.sec-connectors .cn-summary{display:grid;gap:10px;padding:6px 8px 8px}
+.sec-connectors .cn-key.ok i{background:color-mix(in srgb,var(--go) 65%,var(--display))}
+.sec-connectors .cn-key.warn i{background:color-mix(in srgb,var(--stop) 65%,var(--display))}
+.sec-connectors .cn-keys{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-connectors .cn-key{display:inline-flex;align-items:center;gap:7px}
+.sec-connectors .cn-key b{font-weight:600;color:var(--ink)}
+.sec-connectors .cn-key i{width:8px;height:8px;border-radius:var(--r-ctl)}
+.sec-connectors .cn-key.need i{background:var(--ember)}
+
+/* everything fine folds into one calm card that opens to the list */
+.sec-connectors .cn-okwrap{margin-top:var(--gap)}
+.sec-connectors .cn-ok{overflow:hidden;border-radius:var(--r-group);background:color-mix(in srgb,var(--go) 8%,var(--display));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--go) 26%,transparent)}
+.sec-connectors .cn-ok-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 14px;list-style:none;cursor:pointer}
+.sec-connectors .cn-ok-head::-webkit-details-marker{display:none}
+.sec-connectors .cn-ok-head:hover{background:color-mix(in srgb,var(--go) 6%,transparent)}
+.sec-connectors .cn-ok-head:active{background:var(--hover);transition-duration:0s}
+.sec-connectors .cn-ok-head:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
+.sec-connectors .cn-ok-ic{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:color-mix(in srgb,var(--go) 18%,transparent);color:var(--go)}
+.sec-connectors .cn-ok-t b{display:block;font-weight:600;color:var(--ink)}
+.sec-connectors .cn-ok-t span{font-size:var(--t-sm);color:var(--ink-2)}
+.sec-connectors .cn-ok .chev{color:var(--ink-3);transition:transform var(--motion-fast) var(--ease-out)}
+.sec-connectors .cn-ok[open] .chev{transform:rotate(90deg)}
+.sec-connectors .cn-ok-body{padding:0 6px 6px;border-top:1px solid color-mix(in srgb,var(--go) 20%,transparent)}
+
+/* Connection rows: the whole row is the target, with the shared hover, press and focus ring. Rounded. */
+.sec-connectors .lgroup-body .lrow{width:100%;border-radius:var(--r-ctl);transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+.sec-connectors .lrow[tabindex],.sec-connectors a.lrow,.sec-connectors button.lrow{cursor:pointer}
+.sec-connectors .lrow[tabindex]:hover,.sec-connectors a.lrow:hover,.sec-connectors button.lrow:hover{background:var(--raised)}
+.sec-connectors .lrow[tabindex]:active,.sec-connectors a.lrow:active,.sec-connectors button.lrow:active{background:var(--hover);transform:translateY(1px);transition-duration:0s}
+.sec-connectors .lrow[tabindex]:focus-visible,.sec-connectors a.lrow:focus-visible,.sec-connectors button.lrow:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
+.sec-connectors .cn-rows .lrow+.lrow{border-top:1px solid var(--line)}
+.sec-connectors .cn-ok-body .lrow+.lrow{border-top:1px solid var(--line)}
+
+/* a narrow canvas: a row's pills wrap under its text rather than squeezing it */
+@container main (max-width:560px){
+  .sec-connectors .lrow-trail{justify-content:flex-start;width:100%}
+  .sec-connectors .cn-callout{margin:6px 6px 8px}
+}
+
+@media (prefers-reduced-motion:reduce){
+  .sec-connectors .lgroup-body .lrow,.sec-connectors .lrow[tabindex],.sec-connectors .cn-ok .chev{transition:none}
+}
 
 /* the calendar picker: one kind per Google calendar */
 .sec-connectors select.cn-cal{width:auto;min-width:14ch}

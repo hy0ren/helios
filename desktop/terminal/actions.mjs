@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -55,17 +55,25 @@ export async function readT3Actions(checkout) {
 
 export function projectActions(userData) {
   const dir = join(userData, 'project-actions');
+  function checkDirectory() {
+    const info = lstatSync(dir);
+    if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077) !== 0) {
+      throw Error('The project actions folder is not private');
+    }
+  }
   const file = project => join(dir, createHash('sha256').update(project).digest('hex') + '.json');
   function read(project) {
     let fd;
-    try { fd = openSync(file(project), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
-    catch (e) {
+    try {
+      checkDirectory();
+      fd = openSync(file(project), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch (e) {
       if (e.code === 'ENOENT') return [];
       throw Error('Could not open saved project actions');
     }
     try {
       const info = fstatSync(fd);
-      if (!info.isFile() || info.size > maxSize) throw Error('Invalid action file');
+      if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077) !== 0 || info.size > maxSize) throw Error('Invalid action file');
       const data = Buffer.alloc(maxSize + 1);
       let offset = 0, count;
       while (offset < data.length && (count = readSync(fd, data, offset, data.length - offset))) offset += count;
@@ -85,6 +93,7 @@ export function projectActions(userData) {
     if (Buffer.byteLength(contents) > maxSize) throw Error('Saved project actions exceed the storage limit');
     try {
       mkdirSync(dir, { mode:0o700, recursive:true });
+      checkDirectory();
       writeFileSync(temp, contents, { mode:0o600, flag:'wx' });
       renameSync(temp, path);
     } catch {

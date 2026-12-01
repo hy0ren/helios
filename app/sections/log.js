@@ -12,7 +12,12 @@
   const T0 = Date.now(), NOW0 = 592; /* sample clock: 9:52 AM, running on in real time like Agent city */
   const nowMin = () => H.live ? (d => d.getHours() * 60 + d.getMinutes())(new Date()) : NOW0 + Math.floor((Date.now() - T0) / 60000);
   const fm = (m) => { const d = ((m % 1440) + 1440) % 1440, hh = Math.floor(d / 60); return `${hh % 12 || 12}:${String(d % 60).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'}`; };
-  const pm = (t) => { const [, a, b, p] = t.match(/(\d+):(\d+) (AM|PM)/); return (+a % 12 + (p === 'PM' ? 12 : 0)) * 60 + +b; };
+  const pm = (t) => {
+    const m = String(t || '').match(/(\d+):(\d+)\s*(AM|PM)?/i);
+    if (!m) return 0;
+    const a = +m[1], b = +m[2], p = m[3] ? m[3].toUpperCase() : '';
+    return (p ? (a % 12 + (p === 'PM' ? 12 : 0)) : a) * 60 + b;
+  };
 
   const TOOLS = { cc: 'Claude Code', codex: 'Codex', oc: 'OpenCode', gen: 'Helios General 235B', coder: 'Helios Coder 80B', mcp: 'MCP servers' };
   /* agent jobs from the brain name their target, not the prototype's tool keys */
@@ -63,7 +68,7 @@
   const ON = -60, OFF = 420; /* overnight: 11 PM to 7 AM */
   const match = (e) => (L.out === 'all' || e.out === L.out) &&
     (!L.q.trim() || [ag(e.id)[0], toolName(e.tool), e.via, e.x, OUT[e.out][0]].concat(e.touched, e.steps.map(s => s.join(' '))).join(' ').toLowerCase().includes(L.q.trim().toLowerCase()));
-  const aiOf = (e) => h.ai(`${ag(e.id)[0]}, ${e.d ? dayOf(e.d).split(',')[0] + ' ' : ''}${esc(e.t)}\n${esc(e.x)}. ${OUT[e.out][0]}, in ${e.via || toolName(e.tool)}. Touched: ${e.touched.join(', ') || 'nothing'}.`, 'agent',
+  const aiOf = (e) => h.ai(`${ag(e.id)[0]}, ${e.d ? dayOf(e.d).split(',')[0] + ' ' : ''}${e.t}\n${e.x}. ${OUT[e.out][0]}, in ${e.via || toolName(e.tool)}. Touched: ${e.touched.join(', ') || 'nothing'}.`, 'agent',
     e.out === 'fail' || e.out === 'cancel' ? 'Why did this happen?|Retry it' : 'Why did it do this?');
 
   /* one run: what happened is the title, who and where is the description, the time is the trail; steps open under it */
@@ -106,7 +111,7 @@
         const all = entries(), night = all.filter(e => e.at >= ON && e.at < OFF), wait = all.filter(e => e.out === 'need').length;
         const c = night.find(e => e.out === 'cancel'), failed = night.filter(e => e.out === 'fail').length;
         const sub = `While you slept, agents ran ${night.length} times and ${failed ? failed + ' failed' : 'nothing failed'}.` +
-          (c ? ` ${ag(c.id)[0]} ${c.x.charAt(0).toLowerCase() + c.x.slice(1)}.` : '') + ` ${wait ? (wait === 1 ? 'One thing waits' : wait + ' things wait') : 'Nothing waits'} on you.`;
+          (c ? ` ${esc(ag(c.id)[0])} ${esc(c.x.charAt(0).toLowerCase() + c.x.slice(1))}.` : '') + ` ${wait ? (wait === 1 ? 'One thing waits' : wait + ' things wait') : 'Nothing waits'} on you.`;
         return h.pageHead('Activity log', sub, filters() +`<a class="btn btn-ghost" href="#/agents/activity">${ic('activity', 's16')}Live activity</a>`) +
           `<div class="u-col"><div class="lg-tl-body" aria-live="polite">${timeline(all)}</div></div>`;
       },

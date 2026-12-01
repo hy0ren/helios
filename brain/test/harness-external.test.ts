@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../src/vault.ts';
@@ -112,10 +112,13 @@ const SCRIPTS: Record<string, string> = {
   missing: `process.stderr.write('sudo: cursor-agent: command not found\\n');process.exit(1)`,
 };
 async function backend(t: any, scenario: string, o: { startTimeoutMs?: number } = {}) {
-  const f = await folders(t), calls: { args: string[]; env: any; cwd: any; files: string[] }[] = [], children: any[] = [];
+  const f = await folders(t), calls: { args: string[]; env: any; cwd: any; files: string[]; taskText?: string }[] = [], children: any[] = [];
   const make = createExternalBackend({ grants: f.grants, dir: turnDir(join(f.dir, 'jobs')), startTimeoutMs: o.startTimeoutMs,
     spawn: ((cmd: string, args: string[], opts: any) => {
-      calls.push({ args, env: opts.env, cwd: opts.cwd, files: [] });
+      const m = args.at(-1)?.match(/in (\S+)\/task\.md/);
+      let taskText: string | undefined;
+      if (m) { try { taskText = readFileSync(join(m[1], 'task.md'), 'utf8'); } catch {} }
+      calls.push({ args, env: opts.env, cwd: opts.cwd, files: [], taskText });
       if (scenario === 'nospawn') return spawn('/nonexistent-helios-tool', [], opts);
       const child = spawn(process.execPath, ['-e', SCRIPTS[scenario]], { ...opts, env: { PATH: process.env.PATH } }); children.push(child); return child;
     }) as never });
@@ -152,7 +155,8 @@ test('Cursor steps become tool rows, the reply is text, and its session id is pa
   assert.ok(!r.events.some(e => e.t === 'permission'));
   assert.equal(b.calls[0].cwd, b.f.proj); assert.ok(!b.calls[0].args.includes('--resume'));
   const task = b.calls[0].args.at(-1)!.match(/in (\S+)\/task\.md/)![1];
-  assert.equal(await readFile(join(task, 'task.md'), 'utf8'), 'fix the bug\n');
+  assert.equal(b.calls[0].taskText, 'fix the bug\n');
+  await assert.rejects(readFile(join(task, 'task.md'), 'utf8'), { code: 'ENOENT' }, 'turn dir is cleaned up after exit');
   await b.run('Cursor', 'and the next');
   assert.deepEqual(b.calls[1].args.slice(b.calls[1].args.indexOf('--resume'), b.calls[1].args.indexOf('--resume') + 2), ['--resume', 'cur-42']);
 });
@@ -162,7 +166,8 @@ test('Hermes answers in plain text and gets the recent transcript', async t => {
   const r = await b.run('Hermes', 'and now?', { history: [{ role: 'user', text: 'first ask' }, { role: 'assistant', text: 'first answer' }] as never });
   assert.equal(r.error, undefined); assert.deepEqual(r.events.at(-1), { t: 'text', v: 'Hermes reply' });
   const task = b.calls[0].args.at(-1)!.match(/in (\S+)\/task\.md/)![1];
-  assert.match(await readFile(join(task, 'task.md'), 'utf8'), /Daniel: first ask\n\nHelios: first answer[\s\S]*and now\?/);
+  assert.match(b.calls[0].taskText!, /Daniel: first ask\n\nHelios: first answer[\s\S]*and now\?/);
+  await assert.rejects(readFile(join(task, 'task.md'), 'utf8'), { code: 'ENOENT' });
 });
 
 test('a tool that never starts, is missing or cannot spawn reports a clear error', async t => {

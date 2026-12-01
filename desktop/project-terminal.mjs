@@ -1,4 +1,4 @@
-import { WebContentsView, ipcMain } from 'electron';
+import { WebContentsView, ipcMain, session } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,7 @@ const helper = fileURLToPath(new URL('./terminal/pty.py', import.meta.url));
 const limit = 64_000;
 const maxTabs = 4, maxShells = 12;
 const sessionId = /^chat-[a-f0-9-]{36}$/;
+const validSplitRatio = value => Number.isInteger(value) && value >= 25 && value <= 75;
 const denied = () => ({ ok:false, error:'Forbidden' });
 const rowsText = rows => (rows.length ? rows.map(row=>row.map(([text])=>text).join('').trimEnd()).join('\n')+'\n' : '').slice(-limit);
 
@@ -49,6 +50,16 @@ function plainOutput() {
 }
 
 export function registerProjectTerminals({ app, getWindow, isMainPage, folder }) {
+  const terminalSession = session.fromPartition('helios-project-terminal');
+  terminalSession.setPermissionRequestHandler((_wc,_name,done)=>done(false));
+  terminalSession.setPermissionCheckHandler(()=>false);
+  terminalSession.setDevicePermissionHandler(()=>false);
+  terminalSession.setDisplayMediaRequestHandler((_request,done)=>done({}));
+  terminalSession.on('will-download',event=>event.preventDefault());
+  for (const name of ['select-hid-device','select-usb-device']) {
+    terminalSession.on(name,(event,_device,done)=>{event.preventDefault(); done();});
+  }
+  terminalSession.on('select-serial-port',(event,_ports,_wc,done)=>{event.preventDefault(); done('');});
   const entries = new Map(), ownerVersions = new WeakMap(), shells = new Set();
   const actions = projectActions(app.getPath('userData'));
   const history = terminalHistory(app.getPath('userData'));
@@ -62,6 +73,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       path:entry.path, handle:entry.handle, ...selected,
       keepHistory:entry.keepHistory, historyError:entry.historyError,
       tabs:entry.tabs.map(tab=>({ id:tab.id, name:tab.name, status:status(tab) })), canAdd:entry.tabs.length < maxTabs,
+      splitRatios:entry.splitRatios,
       split:split ? { direction:split.direction, panes:split.tabs.map(tab=>tab===active?selected:pane(tab)) } : null,
     };
   };
@@ -75,6 +87,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     history.write(entry.id,{
       path:entry.path, nextTab:entry.nextTab, active:entry.tabs.indexOf(entry.active),
       split:entry.split && {direction:entry.split.direction, indices:entry.split.tabs.map(tab=>entry.tabs.indexOf(tab))},
+      splitRatios:entry.splitRatios,
       tabs:entry.tabs.map(tab=>({name:tab.name, rows:tab.screen?.archive() ?? []})),
     });
     entry.historyDirty = false;
@@ -149,17 +162,21 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     });
   }
   function make(owner, id, path, project, settled) {
-    const view = new WebContentsView({ webPreferences:{preload, partition:'helios-project-terminal', contextIsolation:true, nodeIntegration:false, sandbox:true} });
+    const view = new WebContentsView({ webPreferences:{preload, session:terminalSession, contextIsolation:true, nodeIntegration:false, sandbox:true, webviewTag:false, disableDialogs:true, devTools:false} });
     const wc = view.webContents;
     for (const event of ['will-navigate','will-redirect','will-frame-navigate','will-attach-webview']) wc.on(event,e=>e.preventDefault());
     wc.setWindowOpenHandler(()=>({action:'deny'}));
-    const entry = { owner, id, path, project, settled, view, handle:randomUUID(), tabs:[], nextTab:1 };
+    const entry = { owner, id, path, project, settled, view, handle:randomUUID(), tabs:[], nextTab:1, splitRatios:{right:50,down:50} };
     wc.on('before-input-event',(event,input)=>{
       if (visible===entry && !entry.suspended) projectTerminalShortcut(event,input,owner.webContents);
     });
     const saved = history.read(id,path);
     entry.keepHistory = !!saved;
     if (saved) {
+      for (const direction of ['right','down']) {
+        const ratio = saved.splitRatios?.[direction];
+        if (validSplitRatio(ratio)) entry.splitRatios[direction] = ratio;
+      }
       for (const {name, rows} of saved.tabs) {
         const tab = addTab(entry,name);
         if (rows.length) {
@@ -325,9 +342,14 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     child.stderr.setEncoding('utf8').on('data',append);
     child.stdin.on('error',()=>{});
     child.stdio[3].on('error',()=>{});
-    child.once('error',()=>{tab.status='Could not start the project shell';if (entry.tabs.includes(tab)) send(entry);});
+    child.once('error',()=>{
+      if (tab.child === child) tab.child = undefined;
+      shells.delete(tab);
+      tab.status='Could not start the project shell';
+      if (entry.tabs.includes(tab)) send(entry);
+    });
     child.once('close',(code,signal)=>{
-      tab.child = undefined;
+      if (tab.child === child) tab.child = undefined;
       shells.delete(tab);
       if (tab.status !== 'Could not start the project shell') tab.status = tab.status === 'Stopping shell…' || signal || code > 128
         ? 'Shell stopped' : 'Shell exited' + (code ? ' ('+code+')' : '');
@@ -447,6 +469,15 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       return {ok:true,...tab.screen.find(value.query)};
     }
     if (action === 'hide') { detach(entry,true); return {ok:true}; }
+    if (action === 'split-ratio') {
+      const {direction,ratio} = value ?? {};
+      if (!entry.split || direction !== entry.split.direction || !validSplitRatio(ratio)) return denied();
+      if (entry.splitRatios[direction] !== ratio) {
+        entry.splitRatios[direction] = ratio;
+        touchHistory(entry);
+      }
+      return {ok:true};
+    }
     if (action === 'split') {
       if (value !== 'right' && value !== 'down') return denied();
       let newTab;

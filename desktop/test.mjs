@@ -550,13 +550,28 @@ try {
   assert.equal(await tabFetch(previewURL+'#first-tab',previewURL+'network-ok?background=yes'),true);
   assert.equal(await tabFetch(previewURL+'#first-tab',foreignURL),false,'a parked tab stays locked to its own server');
   assert.equal(await tabFetch(foreignURL,previewURL),false,'the selected tab cannot access the parked tab’s server');
+  await tabEval(foreignURL,"window.closedTabState = 'discard me'");
   await previewPanel.getByRole('button',{name:/^Close tab /}).last().click();
   assert.equal(await previewTabs.count(),1);
+  await addressIs(previewURL+'#first-tab');
+  assert.equal(await tabEval(previewURL+'#first-tab','window.tabMarker'),'first tab');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+t' : 'Control+Shift+t');
+  await addressIs(foreignURL);
+  await readyTab.waitFor();
+  assert.equal(await previewTabs.count(),2);
+  assert.equal(await tabEval(foreignURL,'window.closedTabState'),undefined,'reopening starts a fresh preview');
+  assert.equal(await tabEval(foreignURL,'true'),true);
+  await previewPanel.getByRole('button',{name:/^Close tab /}).last().click();
   await addressIs(previewURL+'#first-tab');
   assert.equal(await tabEval(previewURL+'#first-tab','window.tabMarker'),'first tab');
   await previewPanel.getByRole('button',{name:'Reload',exact:true}).click();
   await readyTab.waitFor();
   await page.waitForFunction(url=>JSON.parse(localStorage.getItem('helios.project-preview.servers')).some(([,address])=>address===url),previewURL);
+  await previewPanel.getByRole('button',{name:/^Close tab /}).click();
+  await previewPanel.waitFor({state:'detached'});
+  await app.evaluate(({Menu})=>Menu.getApplicationMenu().getMenuItemById('reopen-preview-tab').click());
+  await addressIs(previewURL+'#first-tab');
+  await readyTab.waitFor();
   await previewPanel.getByRole('button',{name:'Close preview'}).click();
   const projectMenu = page.locator('.ws-win.focus [data-ws="menu"]');
   for (const [target, name] of [['terminal','Open in Terminal'],['finder','Open in Finder']]) {
@@ -690,6 +705,19 @@ try {
   await waitTerminal(`document.getElementById('path')?.textContent === ${JSON.stringify(projectDir)}`);
   await waitTerminal("document.getElementById('status').textContent==='Shell running' && document.activeElement.id==='keys'");
   const initialTab = (await selectedTerminal()).tab;
+  const searchFromMenu = () => app.evaluate(({Menu})=>{
+    const item = Menu.getApplicationMenu().getMenuItemById('project-content-search');
+    if (!item.accelerator?.includes('Shift') || !item.accelerator.endsWith('+F')) throw Error('Project content search accelerator is missing');
+    item.click();
+  });
+  const searchDialog = page.getByRole('dialog',{name:'Project files',exact:true});
+  await searchFromMenu();
+  await searchDialog.getByRole('searchbox').and(page.locator(':focus')).waitFor();
+  assert.equal(await searchDialog.getByRole('combobox',{name:'Search in'}).inputValue(),'content');
+  await searchFromMenu();
+  await searchDialog.waitFor({state:'detached'});
+  await waitTerminal("document.getElementById('status').textContent==='Shell running'");
+  assert.equal((await selectedTerminal()).tab,initialTab);
   const terminalBounds = () => app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()
     .flatMap(win=>win.contentView.children)
     .find(view=>view.webContents?.getURL().endsWith('/terminal/index.html'))?.getBounds());
@@ -1365,6 +1393,17 @@ print('mouse-fixture:' + data.hex())
   assert.equal((await terminalEval("testControl('tab-new')")).ok,true);
   await waitTerminal("document.querySelectorAll('[role=tab]').length===2");
   assert.equal((await terminalEval("testControl('tab-select',document.querySelector('[role=tab]').dataset.id)")).ok,true);
+  assert.equal((await terminalEval("testControl('split','right')")).ok,true);
+  await waitTerminal("document.getElementById('tab-content').dataset.split==='right'");
+  const resizeDivider = key => terminalEval(`document.getElementById('split-divider').dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},bubbles:true,cancelable:true}))`);
+  await resizeDivider('End');
+  await waitTerminal("window.heliosTerminal.state().then(s=>s.splitRatios?.right===75)");
+  assert.equal((await terminalEval("testControl('split-ratio',{direction:'right',ratio:100})")).ok,false);
+  assert.equal((await terminalEval("testControl('split','down')")).ok,true);
+  await waitTerminal("document.getElementById('tab-content').dataset.split==='down'");
+  await resizeDivider('Home');
+  await waitTerminal("window.heliosTerminal.state().then(s=>s.splitRatios?.down===25)");
+  assert.equal((await terminalEval("testControl('tab-select',document.querySelector('[role=tab]').dataset.id)")).ok,true);
   await app.close();
   app = await startDesktop();
   const reopened = await app.firstWindow();
@@ -1392,6 +1431,12 @@ print('mouse-fixture:' + data.hex())
   await waitTerminal("document.getElementById('output').textContent.includes('restored-output') && document.querySelectorAll('[role=tab]').length===2");
   await waitTerminal("document.querySelector('[role=tab][aria-selected=true]').textContent==='Dev server'");
   await waitTerminal("document.getElementById('status').textContent==='Shell running'");
+  assert.equal(await terminalEval("document.getElementById('tab-content').dataset.split"),'down');
+  assert.equal(await terminalEval("document.getElementById('split-divider').getAttribute('aria-valuenow')"),'25');
+  await terminalEval("document.getElementById('split-right').click()");
+  await waitTerminal("document.getElementById('tab-content').dataset.split==='right' && document.getElementById('split-divider').getAttribute('aria-valuenow')==='75'");
+  await terminalEval("document.getElementById('unsplit').click()");
+  await waitTerminal("document.getElementById('secondary-pane').hidden");
   assert.equal(await terminalEval("document.getElementById('output').textContent.includes('alternate-only')"),false);
   const hasSavedColor = "window.heliosTerminal.state().then(s=>testControl('history',{generation:s.generation,from:Math.max(0,s.screen.history.next-64),count:64})).then(r=>r.page.rows.flat().some(([text,style])=>text.includes('restored-output')&&style.fg===1))";
   assert.equal(await terminalEval(hasSavedColor),true,'saved scrollback retains ANSI color');

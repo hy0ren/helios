@@ -12,6 +12,18 @@
     const st = H.state.calendar; if (st && st.anchor === was) st.anchor = TODAY; };   /* past midnight, follow today unless Daniel moved away */
   tick();
   const CALS = { personal: 'Personal', training: 'Training', school: 'School and research', social: 'Social' };
+  const calKey = c => Object.hasOwn(CALS, c) ? c : 'personal';
+  const DISMISSED_KEY = 'helios.dismissedProposals';
+  function loadDismissed() {
+    if (!H.live) return new Set();
+    try { return new Set(JSON.parse(localStorage.getItem(DISMISSED_KEY) || '[]')); } catch { return new Set(); }
+  }
+  function saveDismissed(set) {
+    if (!H.live) return;
+    try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...set].slice(-200))); } catch {}
+  }
+  const dismissed = loadDismissed();
+  const activeProps = st => st.props.filter(p => !dismissed.has(p.id));
   const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const DAYN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -51,16 +63,16 @@
       if (k < from) k = addD(k, Math.ceil(diff(k, from) / step) * step);
       for (; k <= to; k = addD(k, step)) out.push({ ...o, date: k });
     });
-    st.props.forEach(p => { if (p.ev.date >= from && p.ev.date <= to) out.push({ ...p.ev, prop: p }); });
+    activeProps(st).forEach(p => { if (p.ev.date >= from && p.ev.date <= to) out.push({ ...p.ev, prop: p }); });
     return out.sort((a, b) => a.date.localeCompare(b.date) || (a.allDay ? -1 : b.allDay ? 1 : a.s - b.s));
   }
   const isPast = o => o.date < TODAY || (o.date === TODAY && !o.allDay && o.e <= NOW_M);
   const soon = o => o.date === TODAY && !o.allDay && o.s > NOW_M && o.s - NOW_M <= 15;
   const desc = o => o.prop
     ? `Proposed: ${o.title}\n${o.prop.agent} proposes ${when(o)}${o.loc ? ', ' + o.loc : ''}. ${o.prop.why} Not on Google Calendar until you approve it.`
-    : `${o.title}\n${when(o)}${o.loc ? ', ' + o.loc : ''}. ${CALS[o.cal]} calendar.${o.notes ? ' ' + o.notes : ''}`;
-  const cls = o => `c-${o.cal}${o.prop ? ' prop' : ''}${isPast(o) ? ' past' : ''}${soon(o) ? ' next' : ''}${S().syncing[o.id] ? ' syncing' : ''}`;
-  const attrs = o => `data-ev="${o.id}" data-date="${o.date}"${o.prop ? ` data-prop="${o.prop.id}"` : ''}${ai(desc(o), 'event')}`;
+    : `${o.title}\n${when(o)}${o.loc ? ', ' + o.loc : ''}. ${CALS[calKey(o.cal)]} calendar.${o.notes ? ' ' + o.notes : ''}`;
+  const cls = o => `c-${calKey(o.cal)}${o.prop ? ' prop' : ''}${isPast(o) ? ' past' : ''}${soon(o) ? ' next' : ''}${S().syncing[o.id] ? ' syncing' : ''}`;
+  const attrs = o => `data-ev="${esc(o.id)}" data-date="${esc(o.date)}"${o.prop ? ` data-prop="${esc(o.prop.id)}"` : ''}${ai(desc(o), 'event')}`;
   const spin = `<span class="cal-spin" role="img" aria-label="Syncing">${h.icon('refresh', 's14')}</span>`;
 
   /* ---------- day and week grid ---------- */
@@ -87,7 +99,8 @@
     const evs = between(days[0], days[days.length - 1]);
     const hours = Array.from({ length: 23 }, (_, i) => i + 1).filter(x => Math.abs(x * 60 - NOW_M) > 15 || !days.includes(TODAY))
       .map(x => `<span style="top:${x * HH}px">${x}:00</span>`).join('');
-    const lines = Array.from({ length: 24 }, (_, i) => `<i style="top:${i * HH}px"></i>`).join('');
+    /* hour lines, and a fainter half-hour line between them so the grid reads by the half hour without a wall of rules */
+    const lines = Array.from({ length: 24 }, (_, i) => `<i style="top:${i * HH}px"></i><i class="half" style="top:${i * HH + HH / 2}px"></i>`).join('');
     const wide = days.length === 1;
     return `<div class="cal-wk${wide ? ' one' : ''}" style="--days:${days.length}"><div class="cal-wk-in">
       <div class="cal-row cal-dh-row"><span class="cal-gut"></span>${days.map(k => {
@@ -128,7 +141,7 @@
   /* a list row in the shell's .ev shape: 48px time column */
   const row = o => `<button type="button" class="ev cal-row-ev ${cls(o)}" ${attrs(o)}><time>${o.allDay ? '<small>All day</small>' : hm(o.s)}</time>` +
     `<div><div class="t"><i class="cal-sw" aria-hidden="true"></i>${o.prop ? '<b class="cal-pw">Proposed</b> ' : ''}${esc(o.title)}</div>` +
-    `<div class="s">${o.loc ? esc(o.loc) : CALS[o.cal]}${soon(o) ? `, <em>in ${o.s - NOW_M} min</em>` : ''}</div></div>${spin}</button>`;
+    `<div class="s">${o.loc ? esc(o.loc) : CALS[calKey(o.cal)]}${soon(o) ? `, <em>in ${o.s - NOW_M} min</em>` : ''}</div></div>${spin}</button>`;
 
   /* ---------- page ---------- */
   const VIEWS = { day: 'Day', week: 'Week', month: 'Month' };
@@ -158,8 +171,9 @@
     const [a, b] = range(st), unit = VIEWS[st.view].toLowerCase();
     const inRange = between(a, b).filter(o => !o.prop).length;
     const todays = between(TODAY, TODAY).filter(o => !o.prop), next = todays.find(o => !o.allDay && o.s > NOW_M);
+    const visProps = activeProps(st);
     const sub = (todays.length ? `You have ${todays.length} event${todays.length === 1 ? '' : 's'} today${next ? `, and the next is at ${hm(next.s)}${next.loc ? ' in ' + esc(next.loc) : ''}` : ''}.` : 'Nothing on the calendar today.') +
-      (st.props.length ? ` ${st.props.length} ${st.props.length === 1 ? 'change' : 'changes'} from your agents ${st.props.length === 1 ? 'is' : 'are'} waiting for you.` : '');
+      (visProps.length ? ` ${visProps.length} ${visProps.length === 1 ? 'change' : 'changes'} from your agents ${visProps.length === 1 ? 'is' : 'are'} waiting for you.` : '');
     const head = h.button('', { variant: 'icon', icon: 'chevron-left', attrs: `data-c="prev" aria-label="Previous ${unit}" data-tip="Previous ${unit}"` }) +
       h.button('Today', { attrs: 'data-c="today"' }) +
       h.button('', { variant: 'icon', icon: 'chevron-right', attrs: `data-c="next" aria-label="Next ${unit}" data-tip="Next ${unit}"` }) +
@@ -169,13 +183,13 @@
     const main = h.panel(rangeLabel(st), `${inRange} event${inRange === 1 ? '' : 's'}`, body, { cls: 'cal-main', head,
       foot: `${legend}<span>Changes you make here sync to Google Calendar both ways. Agents ask you before adding or moving events.</span>` });
 
-    const props = h.panel('Proposed by agents', st.props.length ? `${st.props.length} waiting` : '', st.props.length ? st.props.map(p => {
+    const props = h.panel('Proposed by agents', visProps.length ? `${visProps.length} waiting` : '', visProps.length ? visProps.map(p => {
       const o = { ...p.ev, prop: p };
-      return `<div class="item cal-prop c-${o.cal}" tabindex="0"${ai(desc(o), 'event')}>
+      return `<div class="item cal-prop c-${calKey(o.cal)}" tabindex="0"${ai(desc(o), 'event')}>
         <div class="t">${esc(o.title)}</div><div class="s"><span class="num">${when(o)}</span>${o.loc ? `, ${esc(o.loc)}` : ''}</div>
-        <p class="cal-why"><b>${p.agent}</b> ${esc(p.why)}</p>
-        <div class="cal-acts">${h.button('Approve', { size: 'sm', icon: 'check', attrs: `data-c="approve" data-prop="${p.id}"` })}${h.button('Dismiss', { variant: 'ghost', size: 'sm', attrs: `data-c="dismiss" data-prop="${p.id}"` })}</div></div>`;
-    }).join('') : h.empty('Nothing waiting. When an agent wants to add or move an event, it asks here first.'), { status: st.props.length ? 'you' : 'off' });
+        <p class="cal-why">${h.token(esc(p.agent), { kind: 'agent', ai: `${p.agent}\nAgent that proposed this event.` })} ${esc(p.why)}</p>
+        <div class="cal-acts">${h.button('Approve', { size: 'sm', icon: 'check', attrs: `data-c="approve" data-prop="${esc(p.id)}"` })}${h.button('Dismiss', { variant: 'ghost', size: 'sm', attrs: `data-c="dismiss" data-prop="${esc(p.id)}"` })}</div></div>`;
+    }).join('') : h.empty('Nothing waiting. When an agent wants to add or move an event, it asks here first.'), { status: visProps.length ? 'you' : 'off' });
 
     const up = between(TODAY, addD(TODAY, 6)).filter(o => !o.prop && !isPast(o));
     const days = [...new Set(up.map(o => o.date))];
@@ -217,7 +231,7 @@
           <label class="field"><span>Starts</span><input class="input" type="time" name="s" step="300" value="${toTime(s)}"${o.allDay ? ' disabled' : ''}></label>
           <label class="field"><span>Ends</span><input class="input" type="time" name="e" step="300" value="${toTime(e)}"${o.allDay ? ' disabled' : ''}></label></div>
         <label class="check cal-allday"><input type="checkbox" name="allday"${o.allDay ? ' checked' : ''}><span class="check-box">${h.icon('check')}</span><span class="check-text">All day</span></label>
-        <div class="field"><span>Calendar</span>${seg('cal', CALS, o.cal)}</div>
+        <div class="field"><span>Calendar</span>${seg('cal', CALS, calKey(o.cal))}</div>
         <label class="field"><span>Location</span><input class="input" name="loc" autocomplete="off" placeholder="Optional" value="${esc(o.loc)}"></label>
         <label class="field"><span>Notes</span><textarea class="input" name="notes" placeholder="Optional">${esc(o.notes)}</textarea></label>
         <div class="field"><span>Repeat</span>${seg('rep', { none: 'Does not repeat', daily: 'Daily', weekly: 'Weekly' }, o.repeat)}</div>`,
@@ -260,14 +274,14 @@
   }
   function saveLive(orig, data) {
     S().anchor = data.date;
-    writeLive(() => orig ? H.call('PATCH', `/api/events/${orig.id}`, data) : H.call('POST', '/api/events', data),
+    writeLive(() => orig ? H.call('PATCH', `/api/events/${encodeURIComponent(orig.id)}`, data) : H.call('POST', '/api/events', data),
       `${orig ? 'Saved' : 'Added'} ${data.title} to Google Calendar.`, message => `Couldn't save ${data.title}: ${message}`);
   }
   function remove(id) {
     const st = S(), i = st.events.findIndex(x => x.id === id), o = st.events[i];
     if (i < 0) return;
     if (H.live) {
-      writeLive(() => H.call('DELETE', `/api/events/${id}`), `Deleted ${o.title} from Google Calendar.`, message => `Couldn't delete ${o.title}: ${message}`);
+      writeLive(() => H.call('DELETE', `/api/events/${encodeURIComponent(id)}`), `Deleted ${o.title} from Google Calendar.`, message => `Couldn't delete ${o.title}: ${message}`);
       return;
     }
     st.events.splice(i, 1);
@@ -280,7 +294,7 @@
     if (H.live) {
       /* An agent's event needs a fresh passkey; the brain checks it and records the approval. */
       const failure = message => `Not approved: ${/not found|404/i.test(message) ? 'approve agent events in the browser with your passkey' : message}`;
-      H.auth.stepUp().then(token => writeLive(() => H.call('POST', `/api/proposals/${pid}/approve`, {}, { 'X-Helios-StepUp': token }),
+      H.auth.stepUp().then(token => writeLive(() => H.call('POST', `/api/proposals/${encodeURIComponent(pid)}/approve`, {}, { 'X-Helios-StepUp': token }),
         `Approved ${p.ev.title}. Added to Google Calendar.`, failure), err => H.toast(failure(err.message)));
       return;
     }
@@ -294,8 +308,13 @@
   function dismiss(pid) {
     const st = S(), i = st.props.findIndex(x => x.id === pid), p = st.props[i];
     if (i < 0) return;
+    if (H.live) { dismissed.add(pid); saveDismissed(dismissed); }
     st.props.splice(i, 1); H.rerender();
-    H.toast(`Dismissed ${p.ev.title}`, { action: { label: 'Undo', run: () => { st.props.splice(i, 0, p); if (H.current.page === 'calendar') H.rerender(); } } });
+    H.toast(`Dismissed ${p.ev.title}`, { action: { label: 'Undo', run: () => {
+      if (H.live) { dismissed.delete(pid); saveDismissed(dismissed); }
+      if (!st.props.some(x => x.id === p.id)) st.props.splice(Math.min(i, st.props.length), 0, p);
+      if (H.current.page === 'calendar') H.rerender();
+    } } });
   }
 
   /* ---------- event popover (a floating layer, so it lives on body) ---------- */
@@ -307,17 +326,17 @@
   }
   function openPop(anchor) {
     closePop();
-    const st = S(), id = anchor.dataset.ev, p = anchor.dataset.prop && st.props.find(x => x.id === anchor.dataset.prop);
+    const st = S(), id = anchor.dataset.ev, p = anchor.dataset.prop && activeProps(st).find(x => x.id === anchor.dataset.prop);
     const base = p ? p.ev : st.events.find(x => x.id === id);
     if (!base) return;
     const o = { ...base, date: anchor.dataset.date, prop: p || null };
     const el = document.createElement('div');
-    el.className = `cal-pop c-${o.cal}`; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', o.title);
+    el.className = `cal-pop c-${calKey(o.cal)}`; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', o.title);
     const rep = o.repeat === 'daily' ? 'Every day' : o.repeat === 'weekly' ? `Every ${DAYN[parse(base.date).getDay()]}` : '';
     el.innerHTML = `<div class="cal-pop-head"><i class="cal-sw" aria-hidden="true"></i><h3>${esc(o.title)}</h3>${h.button('', { variant: 'icon', icon: 'x', attrs: 'data-p="close" aria-label="Close"' })}</div>
       <dl><dt>When</dt><dd class="num">${when(o)}</dd>${rep ? `<dt>Repeats</dt><dd>${rep}</dd>` : ''}${o.loc ? `<dt>Where</dt><dd>${esc(o.loc)}</dd>` : ''}
-      <dt>Calendar</dt><dd>${CALS[o.cal]}</dd>${o.notes ? `<dt>Notes</dt><dd>${esc(o.notes)}</dd>` : ''}</dl>
-      ${p ? `<p class="cal-pop-note"><b>${p.agent}</b> ${esc(p.why)} It goes on Google Calendar when you approve it.</p>`
+      <dt>Calendar</dt><dd>${CALS[calKey(o.cal)]}</dd>${o.notes ? `<dt>Notes</dt><dd>${esc(o.notes)}</dd>` : ''}</dl>
+      ${p ? `<p class="cal-pop-note"><b>${esc(p.agent)}</b> ${esc(p.why)} It goes on Google Calendar when you approve it.</p>`
           : `<p class="cal-pop-note">On Google Calendar.${rep ? ' Edits and deletes apply to every repeat.' : ''}</p>`}
       <div class="cal-pop-acts">${p
         ? h.button('Approve', { variant: 'primary', size: 'sm', icon: 'check', attrs: 'data-p="approve"' }) + h.button('Dismiss', { variant: 'ghost', size: 'sm', attrs: 'data-p="dismiss"' })

@@ -5,7 +5,7 @@ import { app, BrowserWindow, protocol, session, shell, nativeImage, Menu, dialog
 import { execFile } from 'node:child_process';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
-import { lstatSync, statSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { access, lstat, realpath, stat, constants } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -29,7 +29,12 @@ const TEST = process.env.HELIOS_TEST_NO_EXTERNAL === '1' && !!process.env.HELIOS
 if (TEST) { globalThis.__heliosExternal = []; globalThis.__heliosProjectLaunches = []; }
 if (process.env.ELECTRON_USER_DATA) app.setPath('userData', process.env.ELECTRON_USER_DATA);
 
-const external = (u) => { if (!TEST) return shell.openExternal(u); const l = globalThis.__heliosExternal; l.push(u); if (l.length > 50) l.shift(); };
+const isHttpUrl = (u) => { try { const x = new URL(u); return (x.protocol === 'http:' || x.protocol === 'https:') && !!x.hostname; } catch { return false; } };
+const external = (u) => {
+  if (!isHttpUrl(u)) return;
+  if (!TEST) return void shell.openExternal(u).catch(() => {});
+  const l = globalThis.__heliosExternal; l.push(u); if (l.length > 50) l.shift();
+};
 const WAITING = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   '<!doctype html><meta charset=utf-8><title>Helios</title><body style="margin:0;height:100vh;display:grid;place-items:center;background:#0A0E13;color:#8A94A3;font:15px -apple-system,system-ui,sans-serif;-webkit-app-region:drag">Starting Helios…');
 const GEO = new Set(['geolocation', 'geolocation-approximate']);
@@ -40,16 +45,17 @@ let refreshMenu = () => {};
 const owned = new Set();
 // Node's URL treats helios: as non-special (origin 'null'), so compare scheme and host instead of .origin.
 const isBrain = (u) => { try { const x = new URL(u); return x.protocol === 'helios:' && x.host === 'app'; } catch { return false; } };
+const isMainUrl = (u) => typeof u === 'string' && u.split('#')[0] === BASE;
 const isMainPage = (event) => !!win && !win.isDestroyed() && event.sender === win.webContents
-  && event.senderFrame === event.sender.mainFrame && event.senderFrame?.url.split('#')[0] === BASE;
+  && event.senderFrame === event.sender.mainFrame && isMainUrl(event.senderFrame?.url);
 
 const HOP = new Set(['set-cookie', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']);
 // Only talk to a socket that is Daniel's, in a folder only Daniel can enter: otherwise another user could stand up
 // a fake brain at that path while the real one is down.
 function ownSocket() {
   try {
-    const uid = process.getuid(), sock = lstatSync(SOCKET), dir = statSync(dirname(SOCKET));
-    return sock.isSocket() && sock.uid === uid && dir.uid === uid && (dir.mode & 0o077) === 0;
+    const uid = process.getuid(), sock = lstatSync(SOCKET), dir = lstatSync(dirname(SOCKET));
+    return sock.isSocket() && sock.uid === uid && dir.isDirectory() && dir.uid === uid && (dir.mode & 0o077) === 0;
   } catch { return false; }
 }
 
@@ -158,7 +164,8 @@ async function openProject(event, id, target, file, line) {
       if (!bin) return {ok:false,error:'Could not find '+editor.label+' in Applications'};
       if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
       const {HOME,USER,LOGNAME,TMPDIR,LANG,LC_CTYPE} = process.env;
-      await exec(bin,args,{timeout:10_000,maxBuffer:64*1024,env:{HOME,USER,LOGNAME,TMPDIR,LANG,LC_CTYPE,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});
+      const env = Object.fromEntries(Object.entries({HOME,USER,LOGNAME,TMPDIR,LANG,LC_CTYPE,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}).filter(([,v])=>v!==undefined));
+      await exec(bin,args,{timeout:10_000,maxBuffer:64*1024,env});
     } else if (editor) {
       await exec('/usr/bin/open',['-b',editor.bundle,path],{timeout:5000});
     } else if (target === 'terminal') {
@@ -221,9 +228,9 @@ function createWindow() {
   wc.on('before-input-event',(event,input)=>{
     if (wc.getURL().startsWith(BASE+'#/chats/')) projectTerminalShortcut(event,input,wc);
   });
-  const guard = (e) => { if (!isBrain(e.url)) e.preventDefault(); };
+  const guard = (e) => { if (!isMainUrl(e.url)) e.preventDefault(); };
   for (const ev of ['will-navigate', 'will-redirect', 'will-frame-navigate']) wc.on(ev, guard);
-  wc.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) external(url); return { action: 'deny' }; });
+  wc.setWindowOpenHandler(({ url }) => { if (isHttpUrl(url)) external(url); return { action: 'deny' }; });
   // Brain went away mid-session (failed main-frame load): fall back to the waiting page and retry.
   wc.on('did-fail-load', (_e, _c, _d, u, main) => { if (main && isBrain(u)) load(); });
   load();
@@ -262,8 +269,7 @@ else {
     } : undefined});
     createWindow();
     // Only the main window's own page may ask; the companion never approves.
-    registerApprovals({ socket: SOCKET, ownSocket, test: TEST, trusted: e => !!win && !win.isDestroyed() && e.sender === win.webContents
-      && e.senderFrame === e.sender.mainFrame && isBrain(e.senderFrame.url) && !e.senderFrame.url.includes('/__companion/') });
+    registerApprovals({ socket: SOCKET, ownSocket, test: TEST, trusted: isMainPage });
     if (!TEST || process.env.HELIOS_TEST_COMPANION === '1') {
       companion = createCompanion({ app, owned, getMain: () => { if (!win || win.isDestroyed()) createWindow(); return win; }, external, test: TEST, restartActions });
       if (TEST) globalThis.__heliosCompanion = companion;

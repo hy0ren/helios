@@ -27,16 +27,33 @@ render() { # $1 label, $2 outdir
     "$REPO/ops/$1.plist" > "$2/$1.plist"
 }
 
+# /Users/Shared is world-writable: refuse a Helios folder someone else made (an agent user could swap the gatekeeper).
+# It is yours until ops/agent-user.sh makes it root's.
+shared() { # $1 dir
+  if [ -L "$1" ]; then
+    echo "install.sh: $1 is not yours or root's alone; remove it and run again" >&2; exit 1
+  fi
+  mkdir -p "$1"
+  if [ -O "$1" ] && [ ! -L "$1" ]; then chmod 755 "$1"; fi
+  local owner; owner=$(stat -f %u "$1")
+  if [ -L "$1" ] || { [ "$owner" != "$(id -u)" ] && [ "$owner" != 0 ]; } || [ -n "$(find "$1" -maxdepth 0 -perm +022)" ]; then
+    echo "install.sh: $1 is not yours or root's alone; remove it and run again" >&2; exit 1
+  fi
+}
+
 # Agents run as helios-agent, which can't read Daniel's 0700 home, so their MCP server is copied outside it:
 # readable by everyone, writable only by Daniel (an agent must never edit its own gatekeeper).
 mcp() { # $1 dir
-  rm -rf "$1"; mkdir -p "$1/bin" "$1/src/mcp"
+  shared "$1"
+  # Only what's inside: the folder's parent is root's after ops/agent-user.sh, so the folder itself can't be remade.
+  rm -rf "${1:?}/bin" "${1:?}/src" "${1:?}/node_modules" "${1:?}/package.json"; mkdir -p "$1/bin" "$1/src/mcp"
   cp "$REPO/brain/bin/helios-mcp.ts" "$1/bin/"; cp "$REPO/brain/src/mcp/server.ts" "$1/src/mcp/"
   cp "$REPO/package.json" "$1/"; cp -R "$REPO/node_modules" "$1/node_modules"
   chmod -R u+rwX,go+rX,go-w "$1"
 }
 
 if [ "${1:-}" = --mcp ]; then mcp "${2:?--mcp needs a directory}"; exit 0; fi
+if [ "${1:-}" = --shared ]; then shared "${2:?--shared needs a directory}"; exit 0; fi
 
 if [ "${1:-}" = --print ] || [ "${1:-}" = --print-voice ]; then
   d=${2:?print mode needs a directory}
@@ -47,9 +64,7 @@ if [ "${1:-}" = --print ] || [ "${1:-}" = --print-voice ]; then
   exit 0
 fi
 
-# /Users/Shared is world-writable: refuse a Helios folder someone else made (an agent user could swap the gatekeeper).
-mkdir -p /Users/Shared/Helios && chmod 755 /Users/Shared/Helios
-[ "$(stat -f %u /Users/Shared/Helios)" = "$(id -u)" ] || { echo "install.sh: /Users/Shared/Helios is not yours; remove it and run again" >&2; exit 1; }
+shared /Users/Shared/Helios
 mcp /Users/Shared/Helios/mcp
 
 mkdir -p "$HOME/.local/bin"

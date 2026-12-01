@@ -14,6 +14,7 @@ skipped). Missing files are skipped, so a unit may ship CSS only or JS only.
 Default output: dist/helios.html.
 """
 import base64
+import re
 import shutil
 import argparse
 import pathlib
@@ -21,12 +22,20 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 MARKS = ("<!--@@SHELL_BODY@@-->", "/*@@SHELL_CSS@@*/", "<!--@@SHELL_JS@@-->", "/*@@SECTION_CSS@@*/", "<!--@@SECTION_JS@@-->")
+SCRIPT_CLOSE = re.compile(r"</script", re.IGNORECASE)
+STYLE_CLOSE = re.compile(r"</style", re.IGNORECASE)
 
 
 def script(path: pathlib.Path, label: str) -> str:
     # A literal </script inside a string would end the tag early.
-    body = path.read_text(encoding="utf-8").replace("</script", "<\\/script")
+    body = SCRIPT_CLOSE.sub(lambda m: "<\\/" + m.group(0)[2:], path.read_text(encoding="utf-8"))
     return f"<script>/* ---- {label} ---- */\n{body}\n</script>"
+
+
+def style(path: pathlib.Path, label: str) -> str:
+    # A literal </style inside a comment or string would end the tag early.
+    body = STYLE_CLOSE.sub(lambda m: "<\\/" + m.group(0)[2:], path.read_text(encoding="utf-8"))
+    return f"/* ---- {label} ---- */\n{body}"
 
 
 def main() -> int:
@@ -43,7 +52,7 @@ def main() -> int:
 
     parts = HERE / "shell"
     body = parts / "body.html"
-    shell_css = [f"/* ---- shell/{p.name} ---- */\n{p.read_text(encoding='utf-8')}" for p in sorted(parts.glob("*.css"))]
+    shell_css = [style(p, f"shell/{p.name}") for p in sorted(parts.glob("*.css"))]
     shell_js = [script(p, f"shell/{p.name}") for p in sorted(parts.glob("*.js"))]
 
     sec = HERE / "sections"
@@ -55,7 +64,7 @@ def main() -> int:
     for u in units:
         c, j = sec / f"{u}.css", sec / f"{u}.js"
         if c.exists():
-            css.append(f"/* ---- sections/{u}.css ---- */\n{c.read_text(encoding='utf-8')}")
+            css.append(style(c, f"sections/{u}.css"))
         if j.exists():
             js.append(script(j, f"sections/{u}.js"))
         if c.exists() or j.exists():
@@ -65,12 +74,15 @@ def main() -> int:
     body_text = body.read_text(encoding="utf-8").replace("<!--@@HELIOS_MARK@@-->", mark.replace("<svg ", '<svg class="tb-mark" aria-hidden="true" focusable="false" ', 1))
     favicon = base64.b64encode((HERE / "brand" / "helios-app-icon.svg").read_bytes()).decode()
     shell = shell.replace("<!--@@HELIOS_FAVICON@@-->", f'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,{favicon}">')
-    out = (shell
-           .replace(MARKS[0], body_text)
-           .replace(MARKS[1], "\n".join(shell_css))
-           .replace(MARKS[2], "\n".join(shell_js))
-           .replace(MARKS[3], "\n".join(css))
-           .replace(MARKS[4], "\n".join(js)))
+    replacements = {
+        MARKS[0]: body_text,
+        MARKS[1]: "\n".join(shell_css),
+        MARKS[2]: "\n".join(shell_js),
+        MARKS[3]: "\n".join(css),
+        MARKS[4]: "\n".join(js),
+    }
+    mark_re = re.compile("|".join(re.escape(m) for m in MARKS))
+    out = mark_re.sub(lambda m: replacements[m.group(0)], shell)
     dest = pathlib.Path(args.out)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(out, encoding="utf-8")

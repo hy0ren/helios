@@ -101,12 +101,20 @@ Agents never run as you. Once, on the Studio, from your own account:
     sudo bash ops/agent-user.sh setup
 
 It creates `helios-agent` (agents on Claude, Codex and Hermes) and `helios-agent-local` (agents on local models), both
-hidden and unable to log in; makes your home folder 0700; creates `/Users/Shared/Helios` (Workspaces, Jobs, mcp);
-installs a root-owned copy of the script in `/usr/local/libexec/helios` (the only thing Helios may run as root); and
-installs `/etc/sudoers.d/helios-agent` after `visudo` checks it. Then sign the CLIs in as the agent user:
-`sudo -u helios-agent -H claude` and `sudo -u helios-agent -H codex login`. Check every boundary with
-`bash ops/test-agent-user.sh` (the agents can't read your vault or home, reach the brain's socket, use sudo, or touch
-each other's workspaces). Restart the brain afterwards so it sees the agent users.
+hidden and unable to log in; makes your home folder 0700; creates `/Users/Shared/Helios` (root's, holding Workspaces
+and your Jobs, mcp and hermes-skills); installs a root-owned copy of the script in `/usr/local/libexec/helios` (the only
+thing Helios may run as root); and installs `/etc/sudoers.d/helios-agent` after `visudo` checks it. If you haven't run
+`ops/install.sh`, copy the agents' MCP server there: `bash ops/install.sh --mcp /Users/Shared/Helios/mcp`. Then sign the
+CLIs in as the agent user: `sudo -u helios-agent -H claude` and `sudo -u helios-agent -H codex login`. Check every
+boundary with `bash ops/test-agent-user.sh` (the agents can't read your vault or home, reach the brain's socket, use
+sudo, or touch each other's workspaces). Restart the brain afterwards so it sees the agent users
+and makes each agent's workspace.
+
+If `claude` can't save a login for `helios-agent` ("Couldn't save your login"), sign agents in with a token instead:
+run `claude setup-token` from your own account and add the result to the repo's `.env` as one line,
+`CLAUDE_CODE_OAUTH_TOKEN=<token>`. It lasts a year and uses your Claude subscription. Helios passes it only to
+`helios-agent`'s Claude jobs, in their environment; those agents can read it. Run setup again if you set the users up
+before Dec 1, then restart Helios.
 
 ## Folder grants (project windows on Cursor, OpenCode, Hermes, Antigravity)
 These four tools work on their own: in a granted folder their edits and commands run as `helios-agent` without asking.

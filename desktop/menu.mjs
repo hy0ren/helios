@@ -5,11 +5,11 @@ const nativeDefaults = {
   settings:'CmdOrCtrl+,', 'new-chat':'CmdOrCtrl+N', 'new-chat-tab':'CmdOrCtrl+T',
   'new-project':'CmdOrCtrl+Shift+N', 'close-chat':'CmdOrCtrl+W', search:'CmdOrCtrl+K', palette:'CmdOrCtrl+Shift+P',
   'switch-conversation':'CmdOrCtrl+Shift+U',
-  'open-project-folder':'CmdOrCtrl+O',
+  'open-project-folder':'CmdOrCtrl+O', 'project-content-search':'CmdOrCtrl+Shift+F',
   'toggle-sidebar':'CmdOrCtrl+B', 'toggle-panel':'CmdOrCtrl+J', back:'CmdOrCtrl+[', forward:'CmdOrCtrl+]',
   'go-overview':'CmdOrCtrl+1', 'go-chats':'CmdOrCtrl+2', 'go-briefings':'CmdOrCtrl+3', 'go-pillars':'CmdOrCtrl+4',
   'go-projects':'CmdOrCtrl+5', 'go-agents':'CmdOrCtrl+6', 'go-connectors':'CmdOrCtrl+7', 'go-plugins':'CmdOrCtrl+8', 'go-comms':'CmdOrCtrl+9',
-  'next-chat':'CmdOrCtrl+Shift+]', 'previous-chat':'CmdOrCtrl+Shift+['
+  'next-chat':'CmdOrCtrl+Shift+]', 'previous-chat':'CmdOrCtrl+Shift+[', 'reopen-preview-tab':'CmdOrCtrl+Shift+T'
 };
 function acceleratorFor(value, platform) {
   if (typeof value !== 'string' || value.length > 60) return '';
@@ -55,6 +55,7 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
       { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
       { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' },
       { type: 'separator' }, action('search', 'Search Helios…'), action('palette', 'Command palette…'), action('switch-conversation', 'Switch conversation…'),
+      action('project-content-search', 'Search project file contents…'),
       ...(platform === 'darwin' ? [{ type: 'separator' }, { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] }] : []),
     ] },
     { label: 'View', submenu: [
@@ -64,6 +65,7 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
       action('project-servers','Project servers…'),
       { label:'Preview tabs', submenu:[
         action('new-preview-tab','New preview tab'), action('close-preview-tab','Close preview tab'),
+        action('reopen-preview-tab','Reopen closed preview tab'),
         action('next-preview-tab','Next preview tab'), action('previous-preview-tab','Previous preview tab'),
       ] },
       action('git-changes', 'Open Git changes'),

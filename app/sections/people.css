@@ -7,7 +7,6 @@
 .sec-pillars.view-social .lgroup .row[aria-current="true"]{background:var(--raised)}
 .sec-pillars.view-social .lgroup .row[aria-current="true"]::before,
 .sec-pillars.view-social .lgroup .row[aria-current="true"]+.row::before{opacity:0}
-.sec-pillars.view-social .pp-days{font-size:var(--t-sm);color:var(--ink-3)}
 .sec-pillars.view-social .lgroup+.pp-dossier{margin-top:18px}
 
 /* the dossier: one display, sections divided by 1px lines, one column */
@@ -23,21 +22,20 @@
 .sec-pillars.view-social .pp-who-acts{display:flex;gap:8px;flex:none}
 .sec-pillars.view-social .pp-line{margin-top:12px;font-size:var(--t-md);line-height:1.45;color:var(--ink-2);max-width:62ch}
 .sec-pillars.view-social .pp-link{font-size:var(--t-sm);font-weight:500;color:var(--arc-hi);border-radius:var(--r-ctl)}
-.sec-pillars.view-social .pp-link:hover{text-decoration:underline}
+.sec-pillars.view-social .pp-link:is(:hover,:focus-visible){text-decoration:underline}
 
 /* cadence meter: days since you last saw them against your goal, the one instrument on a person */
 .sec-pillars.view-social .pp-meter{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 .sec-pillars.view-social .pp-m-read{display:flex;align-items:baseline;gap:12px}
-.sec-pillars.view-social .pp-m-read b{font:500 var(--t-xl)/1 var(--num);color:var(--ink)}
+.sec-pillars.view-social .pp-m-read b{font:500 var(--t-xl)/1.05 var(--num);letter-spacing:-.02em;color:var(--ink)}
 .sec-pillars.view-social .pp-meter.drift .pp-m-read b{color:var(--ember-hi)}
 .sec-pillars.view-social .pp-m-read span{font-size:var(--t-md);color:var(--ink-2);line-height:1.3}
 .sec-pillars.view-social .pp-m-read em{display:block;font-style:normal;font-size:var(--t-sm);color:var(--ink-3);margin-top:2px}
 .sec-pillars.view-social .pp-m-scale{position:relative;height:40px;margin:38px 6px 0}
 .sec-pillars.view-social .pp-m-goal{position:absolute;top:-14px;height:30px;border-left:1.4px solid var(--ink-2)}
 .sec-pillars.view-social .pp-m-goal span{position:absolute;bottom:100%;left:0;transform:translateX(-50%);padding-bottom:3px;font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap}
-.sec-pillars.view-social .pp-m-track{position:absolute;top:6px;left:0;right:0;height:6px;border-radius:var(--r-sharp);background:var(--line)}
+.sec-pillars.view-social .pp-m-track{position:absolute;top:6px;left:0;right:0}
 .sec-pillars.view-social .pp-m-track b{position:absolute;top:0;height:6px;border-radius:var(--r-sharp)}
-.sec-pillars.view-social .pp-m-track b.in{left:0;background:var(--arc)}
 .sec-pillars.view-social .pp-m-track b.over{background:var(--ember);border-radius:0 var(--r-sharp) var(--r-sharp) 0}
 .sec-pillars.view-social .pp-meter.due .pp-m-track b.over{background:var(--ink-2)}
 .sec-pillars.view-social .pp-m-track s{position:absolute;top:-3px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--ink);border:2px solid var(--display)}
@@ -87,7 +85,7 @@
 .sec-pillars.view-social .pp-b-axis span{position:absolute;top:0;transform:translateX(-50%);font:400 var(--t-xs)/1 var(--num);color:var(--ink-3);white-space:nowrap}
 .sec-pillars.view-social .pp-b-axis span:first-of-type{transform:none}
 .sec-pillars.view-social .pp-b-row{position:relative;min-height:34px;padding:4px 8px;margin:0 -8px;border-radius:var(--r-ctl);color:var(--ink);text-decoration:none}
-.sec-pillars.view-social .pp-b-row:hover{background:var(--hover);text-decoration:none}
+.sec-pillars.view-social .pp-b-row:is(:hover,:focus-visible){background:var(--hover);text-decoration:none}
 .sec-pillars.view-social .pp-b-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-md)}
 .sec-pillars.view-social .pp-b-name b{font-weight:500}
 .sec-pillars.view-social .pp-b-name small{font-size:var(--t-xs);color:var(--ink-3);margin-left:8px}
@@ -166,7 +164,7 @@
 .sec-pillars.view-romantic .pp-coming .mfd-foot{display:flex;align-items:center;gap:12px;margin-top:12px}
 .sec-pillars.view-romantic .pp-c-note{font-size:var(--t-sm);color:var(--ember-hi)}
 .sec-pillars.view-romantic .page-head h1 .token{font-weight:inherit;text-decoration:none}
-.sec-pillars.view-romantic .page-head h1 .token:hover{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:6px}
+.sec-pillars.view-romantic .page-head h1 .token:is(:hover,:focus-visible){text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:6px}
 @container main (max-width:640px){
   .sec-pillars.view-romantic .pp-r-ev .s{display:none}
   .sec-pillars.view-romantic .pp-r-ev{width:120px}
@@ -210,3 +208,4 @@
 /* header controls on the social roster and dossier sit at the same 28px as the select beside them */
 .sec-pillars.view-social .mfd-actions .btn.sm,.sec-pillars.view-social .lgroup-head .btn.sm{height:28px}
 .sec-pillars.view-social .pp-b-row:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+.sec-pillars.view-social .pp-b-row:active{background:var(--hover);transition-duration:0s}

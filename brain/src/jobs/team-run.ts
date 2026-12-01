@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -39,35 +40,47 @@ export function createTeamRuns(d: {
     if (typeof o?.task !== 'string' || !o.task.trim() || o.task.length > 20_000 || typeof o.cwd !== 'string' || !o.cwd.startsWith('/')) throw new Error('Give a team, a task and a folder');
     const team = await d.teams.get(o.team);
     const cloud = [team.orchestrator.model, ...team.members.map(m => m.model)].some(m => !m.startsWith('Local'));
-    if (cloud && await d.sensitivityOf(o.cwd) === 'local') throw new Error('This folder holds local-only data: use a team whose models are all local');
-    const root = await git(o.cwd, ['rev-parse', '--show-toplevel']).then(s => s.trim(), () => { throw new Error('Background team runs need a git repository'); });
+    const rawRoot = await git(o.cwd, ['rev-parse', '--show-toplevel']).then(s => s.trim(), () => { throw new Error('Background team runs need a git repository'); });
+    let root = rawRoot;
+    try { root = realpathSync(rawRoot); } catch {}
+    if (cloud && (await d.sensitivityOf(root) !== 'cloud' || await d.sensitivityOf(o.cwd) !== 'cloud')) {
+      throw new Error('This folder holds local-only data: use a team whose models are all local');
+    }
     const user = cloud ? 'helios-agent' : 'helios-agent-local', short = randomUUID().slice(0, 8), ws = `${WORKSPACES}/team-${short}`;
     // In: what git would commit (ignored files, like secrets and builds, stay behind).
-    const stage = join(d.jobsDir, `team-${short}`), tar = join(stage, 'project.tar');
-    await mkdir(stage, { recursive: true, mode: 0o755 });
-    const files = await git(root, ['ls-files', '-co', '--exclude-standard', '-z']);
-    await new Promise<void>((ok, bad) => {
-      const c = spawn('tar', ['-cf', tar, '--null', '-T', '-'], { cwd: root, stdio: ['pipe', 'ignore', 'ignore'] });
-      c.on('error', bad); c.on('close', code => (code === 0 ? ok() : bad(new Error('Could not pack the project')))); c.stdin.end(files);
-    });
-    await chmod(tar, 0o644);
-    await d.makeWorkspace(`team-${short}`, ws, user);
-    await d.exec(as(user, '/usr/bin/tar', '-xf', tar, '-C', ws));
+    const stage = join(d.jobsDir, `team-${randomUUID()}`), tar = join(stage, 'project.tar');
+    await mkdir(stage, { recursive: true, mode: 0o711 });
+    try {
+      const files = await git(root, ['ls-files', '-co', '--exclude-standard', '-z']);
+      await new Promise<void>((ok, bad) => {
+        const c = spawn('tar', ['-cf', tar, '--null', '-T', '-'], { cwd: root, stdio: ['pipe', 'ignore', 'ignore'] });
+        c.on('error', bad); c.on('close', code => (code === 0 ? ok() : bad(new Error('Could not pack the project')))); c.stdin.end(files);
+      });
+      await chmod(tar, 0o644);
+      await d.makeWorkspace(`team-${short}`, ws, user);
+      await d.exec(as(user, '/usr/bin/tar', '-xf', tar, '-C', ws));
+    } finally {
+      await rm(stage, { recursive: true, force: true }).catch(() => {});
+    }
     for (const step of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=Helios', '-c', 'user.email=helios@localhost', 'commit', '-qm', 'Base', '--allow-empty']])
       await d.exec(as(user, '/usr/bin/git', '-C', ws, ...step));
     const brief = teamPrompt(team).replace('with the task tool', 'with the helios delegate tool (its role and a prompt)')
       + `\nYou and your members share the workspace ${ws}, a copy of Daniel's project. Leave your changes there: Helios turns them into a patch for Daniel.`;
     const orchestrator = def(`team-${short}`, `${team.name} team`, TOOL[team.orchestrator.model], ws, brief, ['delegate', 'notify', 'ask_daniel']);
-    const jobId = await d.runner.startDef(orchestrator, o.task, {
-      user, proj: team.name, onCreate: id => runs.set(id, { team, short, ws, user, root }),
-    });
-    return { jobId };
+    try {
+      const jobId = await d.runner.startDef(orchestrator, o.task, {
+        user, proj: team.name, onCreate: id => runs.set(id, { team, short, ws, user, root }),
+      });
+      return { jobId };
+    } catch (e) { defs.delete(orchestrator.id); throw e; }
   }
 
   // Out: the workspace's changes as a patch (read as the agent user), saved where only Daniel can read it.
   d.runner.onEnd(jobId => {
     const run = runs.get(jobId); if (!run) return;
     runs.delete(jobId);
+    const prefix = `team-${run.short}`;
+    for (const id of [...defs.keys()]) if (id === prefix || id.startsWith(`${prefix}-`)) defs.delete(id);
     void (async () => {
       await d.exec(as(run.user, '/usr/bin/git', '-C', run.ws, 'add', '-A'));
       const patch = await d.execOut(as(run.user, '/usr/bin/git', '-C', run.ws, 'diff', '--cached', '--binary', 'HEAD'));

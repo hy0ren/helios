@@ -90,7 +90,7 @@ test('second passkey needs session + step-up; phone signs in with Secure cookie'
     assert.equal(s.status, 200);
     // Register the phone's passkey on the tailscale RP, carrying the Mac session + step-up.
     const viaTs = new Client(srv.url, TS, `https://${TS}`, { 'tailscale-user-login': OWNER });
-    viaTs.cookie = c.cookie;
+    viaTs.cookie = c.cookie; viaTs.session = c.session;
     assert.equal((await viaTs.register(p, { 'x-helios-stepup': s.body.stepUpToken })).status, 200);
     const ph = phone();
     const r = await ph.login(p);
@@ -335,4 +335,18 @@ test('a phone pairs once with a 10-minute code from the Mac; without one, a Tail
   const late = await c.post('/api/auth/pair', {}, { 'x-helios-stepup': (await c.stepUp(a)).body.stepUpToken });
   clock.t += 10 * 60_000 + 1;
   assert.equal((await viaTs().register(new Authenticator(), { 'x-helios-pair': new URL(late.body.url).hash.split('/').pop() })).status, 403, 'expired after 10 minutes');
+});
+
+test('cookie-only requests without X-Helios-Session are rejected on authenticated /api/auth/* routes', async () => {
+  const { srv, mac } = await boot();
+  after(() => srv.close());
+  const c = mac(), a = new Authenticator();
+  await c.register(a);
+  const cookieOnly = mac();
+  cookieOnly.cookie = c.cookie;
+  assert.equal((await cookieOnly.post('/api/auth/logout')).status, 401);
+  assert.equal((await cookieOnly.post('/api/auth/pair')).status, 401);
+  assert.equal((await cookieOnly.post('/api/auth/stepup/options')).status, 401);
+  assert.equal((await cookieOnly.post('/api/auth/register/options')).status, 403);
+  assert.equal((await c.get('/api/people')).status, 200, 'cookie-only logout did not revoke session');
 });

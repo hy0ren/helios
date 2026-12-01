@@ -51,6 +51,12 @@ class CancellationTests(unittest.TestCase):
         finally:
             worker.close()
 
+    def test_disconnected_handles_reset_or_closed_socket(self):
+        class ResetSocket:
+            def fileno(self):
+                raise OSError('closed')
+        self.assertTrue(tts.disconnected(ResetSocket()))
+
 
 if __name__ == '__main__':
     unittest.main()

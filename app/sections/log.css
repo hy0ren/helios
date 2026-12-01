@@ -10,7 +10,7 @@
 .sec-command.view-log .lg-list{list-style:none;margin:0;padding:0}
 .sec-command.view-log .lg-row+.lg-row{border-top:1px solid var(--line)}
 .sec-command.view-log .lg-head time{font-size:var(--t-sm);color:var(--ink-2)}
-.sec-command.view-log .lg-head .chev{transition:transform var(--motion-fast,160ms) var(--ease-out,ease)}
+.sec-command.view-log .lg-head .chev{transition:transform var(--motion-ui) var(--spring)}
 .sec-command.view-log .lg-row.open .lg-head .chev{transform:rotate(90deg)}
 .sec-command.view-log .lg-tool{color:var(--ink-2)}
 .sec-command.view-log .lg-fail{color:var(--stop)}

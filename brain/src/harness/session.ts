@@ -22,6 +22,7 @@ import { downloadGithubClone, planGithubClone, type GithubClone } from './github
 import { checkpointLabel, checkpointStore } from './checkpoints.ts';
 import { inside, protectedRoots, resolve as resolveProjectPath } from './scope.ts';
 import { promptStashStore } from './prompt-stash.ts';
+import { validScreenshot } from './image.ts';
 import { projectFiles, type ProjectFileQuery } from './tools/filesystem.ts';
 export type { HarnessEvent, WireEvent } from './events.ts';
 import { EXTERNAL, isExternal, refusal, type External } from './backends/external.ts';
@@ -89,6 +90,7 @@ export interface HarnessContext {
   image?: string;
   runTool(name: string, input: unknown): Promise<unknown>;
   emit(event: HarnessEvent): Promise<void>;
+  takeSteering?(finishing?: boolean): Promise<string | undefined>;
   getSensitivity(): Sensitivity;
   waitPermission(call: PermissionCall): Promise<Decision>;
   readNote(path: string): Promise<Note>;
@@ -99,7 +101,7 @@ export interface HarnessContext {
 // report: called once if a queued message is never delivered (the subagent stopped or failed first). saved/restore: its
 // conversations, written with the session's records and read back on startup.
 export interface Subs { roles(id: string): string[]; tell(id: string, role: string, text: string, canQueue: boolean, report: (why: 'stopped' | 'error') => void): 'queued' | 'idle' | undefined; followUp(ctx: HarnessContext, role: string, text: string): Promise<void>; saved(id: string): unknown[]; restore(id: string, list: unknown[]): void }
-export interface Backend { turn(history: readonly WireEvent[], text: string, ctx: HarnessContext): AsyncIterable<HarnessEvent>; close(): void | Promise<void> }
+export interface Backend { steering?:true; turn(history: readonly WireEvent[], text: string, ctx: HarnessContext): AsyncIterable<HarnessEvent>; close(): void | Promise<void> }
 interface Dependencies {
   vault: Vault; index: Pick<Index,'upsert'>; log: EventLog; dataDir: string;
   backendFactory?: (config: Readonly<HarnessConfig>) => Backend | Promise<Backend>;
@@ -122,8 +124,9 @@ interface Dependencies {
 }
 // from: another window asked (ask_session); sub: Daniel talking to an idle subagent of this session.
 type Message = {id:string;text:string;at:string;from?:{id:string;title:string};sub?:string};
+type SteeringRequest = {text:string;localOnly:boolean;resolve:(delivered:boolean)=>void};
 type RecordLine = {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
-interface Session {config:HarnessConfig;projectRoot?:string;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
+interface Session {config:HarnessConfig;projectRoot?:string;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;steerTarget?:string;steerClosed?:true;steerRequest?:SteeringRequest;steeredSize?:number;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
 const choices = ['Auto','Claude','Codex','Local general','Local coder','Free',...EXTERNAL];
 const levels = ['cloud','summary','local'];
 const escapeBody = (s:string) => s.replace(/^(\\*#)/gm,'\\$1');
@@ -137,11 +140,6 @@ export const titleFor = (w:{title:string;sensitivity:Sensitivity},level:Sensitiv
 const within = (parent:string,p:string) => p===parent||p.startsWith(parent+'/');
 const subText = (e:any) => (e.t==='text'||e.t==='user')&&e.sub!==undefined;   // a subagent's conversation: shown, never the parent's context
 const validPrompt = (text:unknown):text is string => typeof text==='string'&&!!text.trim()&&text.length<=200_000;
-function validScreenshot(value: unknown): value is string {
-  if(typeof value!=='string'||value.length>768_000||!value.startsWith('/9j/'))return false;
-  const bytes=Buffer.from(value,'base64');
-  return bytes.at(-2)===0xff&&bytes.at(-1)===0xd9&&bytes.toString('base64')===value;
-}
 const ownPrompt = (m:Message) => !m.from&&!m.sub;
 const working = (s:Session) => Boolean(s.active||s.checkpointing||s.queue.length);
 const validForkSource = (value:any):value is ForkSource => value&&typeof value.id==='string'&&/^chat-[0-9a-f-]{36}$/.test(value.id)
@@ -197,9 +195,9 @@ function forkConversation(source:Session,turnId:string,before:boolean) {
   const eligible=turns.slice(0,before?end:end+1);
   const replies=new Map(eligible.map(m=>[m.id,{chunks:[] as string[],chars:0}]));
   for(const e of source.events){
-    if(e.t!=='text'||e.sub)continue;
-    const reply=replies.get(e.turnId);
-    if(reply){reply.chars+=e.v.length;if(reply.chars<=FORK_CONTEXT_BYTES)reply.chunks.push(e.v);}
+    if(e.t!=='steer'&&(e.t!=='text'||e.sub))continue;
+    const reply=replies.get(e.turnId), text=e.t==='steer'?`\n\nDaniel steered: ${e.v}\n\n`:e.v;
+    if(reply){reply.chars+=text.length;if(reply.chars<=FORK_CONTEXT_BYTES)reply.chunks.push(text);}
   }
   // Reserve the newest and original requests before spending their remaining budget on replies.
   const last=eligible.length-1;
@@ -252,6 +250,7 @@ function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
     case 'error':return typeof e.message==='string';
     case 'done':return (e.outcome===undefined||['success','error','permission_denied','interrupted'].includes(e.outcome))&&(e.deniedTools===undefined||Array.isArray(e.deniedTools)&&e.deniedTools.every((n:unknown)=>typeof n==='string'));
     case 'queue_cancelled':return true;
+    case 'steer':return validPrompt(e.v);
     case 'queue_edited':return validPrompt(e.text);
     case 'queue_moved':return e.before!==e.turnId&&ids.has(e.before);
     case 'checkpoint':return e.state==='saving'||e.state==='saved'||e.state==='failed'&&typeof e.message==='string';
@@ -342,7 +341,8 @@ export async function createHarness(deps: Dependencies) {
   const snapshot=(s:Session)=>Object.freeze({...s.config,dirs:Object.freeze([...s.config.dirs]),...(s.config.forkedFrom?{forkedFrom:Object.freeze({...s.config.forkedFrom})}:{}),
     ...(s.config.githubIssues?{githubIssues:Object.freeze(s.config.githubIssues.map(issue=>Object.freeze({...issue})))}:{}),
     ...(s.config.pullRequests?{pullRequests:Object.freeze(s.config.pullRequests.map(link=>Object.freeze({...link})))}:{})});
-  const summary=(s:Session)=>({...snapshot(s),...(s.config.pullRequests?.length?{pullRequest:{...s.config.pullRequests[0]}}:{}),...s.organization,settled:s.organization?.settled??false,...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,state:s.state==='idle'&&working(s)?'thinking':s.state,subs:deps.subs?.roles(s.config.id)??[]});
+  const canSteer=(a:Session['active'])=>!!(a?.backend?.steering&&a.steerTarget&&!a.steerClosed&&!a.failed&&!a.permission&&!a.controller.signal.aborted);
+  const summary=(s:Session)=>({...snapshot(s),...(s.config.pullRequests?.length?{pullRequest:{...s.config.pullRequests[0]}}:{}),...s.organization,settled:s.organization?.settled??false,...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,...(canSteer(s.active)?{steerTurnId:s.active!.id}:{}),state:s.state==='idle'&&working(s)?'thinking':s.state,subs:deps.subs?.roles(s.config.id)??[]});
   function closeBackend(backend?:Backend):Promise<void> {
     if(!backend)return Promise.resolve();
     const existing=backendClosures.get(backend);if(existing)return existing;
@@ -365,7 +365,7 @@ export async function createHarness(deps: Dependencies) {
     for(const m of s.messages){
       body+=`### Daniel · ${m.at}\n\n${escapeBody(m.from?`From ${m.from.title}: ${m.text}`:m.sub?`To ${m.sub}: ${m.text}`:m.text)}\n\n`;
       const turnEvents=events.filter(e=>e.turnId===m.id); let reply='';
-      for(const e of turnEvents){if(e.t==='text'&&e.sub===m.sub)reply+=e.v;else if(e.t==='tool_call')reply+=`\n> Tool: ${e.name}\n`;else if(e.t==='tool_result')reply+=`\n> ${e.ok?'Done':'Failed'}: ${e.summary}\n`;else if(e.t==='error')reply+=`\n> ${e.message}\n`;}
+      for(const e of turnEvents){if(e.t==='text'&&e.sub===m.sub)reply+=e.v;else if(e.t==='steer')reply+=`\n\n> Daniel steered: ${e.v.replaceAll('\n','\n> ')}\n\n`;else if(e.t==='tool_call')reply+=`\n> Tool: ${e.name}\n`;else if(e.t==='tool_result')reply+=`\n> ${e.ok?'Done':'Failed'}: ${e.summary}\n`;else if(e.t==='error')reply+=`\n> ${e.message}\n`;}
       if(turnEvents.length)body+=`### Helios · ${m.at} · ${s.config.backend}\n\n${escapeBody(reply)}\n\n`;
     }
     const temp=`${file}.tmp-${randomUUID()}`;
@@ -385,7 +385,7 @@ export async function createHarness(deps: Dependencies) {
   async function emit(s:Session,event:SessionEvent,turnId:string) {
     const wire={...event,seq:s.events.length+1,turnId} as WireEvent;
     const {organization:previous,lastActivityAt}=s;
-    if(event.t==='user'&&!event.undelivered||event.t==='permission'||event.t==='approval'||event.t==='status'&&event.state==='idle')s.lastActivityAt=now();
+    if(event.t==='user'&&!event.undelivered||event.t==='steer'||event.t==='permission'||event.t==='approval'||event.t==='status'&&event.state==='idle')s.lastActivityAt=now();
     if(previous?.snoozedUntil&&(event.t==='user'&&!event.undelivered||event.t==='permission'||event.t==='approval'||event.t==='error'||event.t==='checkpoint'&&event.state==='failed')){
       s.organization={...previous,snoozedUntil:undefined};
     }
@@ -571,6 +571,7 @@ export async function createHarness(deps: Dependencies) {
       const screenshot=screenshots.get(m.id);
       screenshots.delete(m.id);
       const active:NonNullable<Session['active']>={id:m.id,controller:new AbortController(),denied:[],failed:false};
+      active.controller.signal.addEventListener('abort',()=>active.steerRequest?.resolve(false),{once:true});
       s.active=active;
       return {m,active,config:snapshot(s),screenshot};
     });
@@ -586,7 +587,11 @@ export async function createHarness(deps: Dependencies) {
     };
     // Reasoning goes to whoever is watching now and nowhere else: it keeps the last seq, so replays and the CLI skip it.
     const think=(v:string,sub?:string)=>mutate(async()=>{if(!current()||typeof v!=='string'||!v)return;const wire={t:'thinking',v,...(typeof sub==='string'?{sub}:{}),seq:s.events.length,turnId:m.id,live:true} as unknown as WireEvent;for(const fn of s.listeners){try{fn(structuredClone(wire));}catch{}}});
-    const publish=(e:HarnessEvent)=>e.t==='thinking'?think(e.v,e.sub):mutate(async()=>{if(!['text','tool_call','tool_result','permission','approval','status','backend','error','done'].includes(e.t)&&!((e as any).t==='user'&&typeof (e as any).sub==='string'))throw Error('Invalid backend event');if(current()){if(e.t==='error')active.failed=true;await emit(s,titled(e),m.id);}});
+    const publish=(e:HarnessEvent)=>e.t==='thinking'?think(e.v,e.sub):mutate(async()=>{if(!['text','tool_call','tool_result','permission','approval','status','backend','error','done'].includes(e.t)&&!((e as any).t==='user'&&typeof (e as any).sub==='string'))throw Error('Invalid backend event');if(current()){
+      if(e.t==='error')active.failed=true;
+      if(e.t==='backend'&&ownPrompt(m))active.steerTarget=e.target;
+      await emit(s,titled(e),m.id);
+    }});
     // A team session's turns are its runs: team proposals (Task 11) rank teams by how these went.
     // An external harness's turn is logged with its tool and folder.
     const teamRun=async(outcome:string)=>{if(config.team)await deps.log.append({type:'team-run',team:config.team,kind:taskKind(m.text),outcome}).catch(()=>{});
@@ -608,6 +613,7 @@ export async function createHarness(deps: Dependencies) {
       history.push({role:'user',text:prior.text});
       for(const e of own){
         if(e.t==='text'&&!e.sub)history.push({role:'assistant',text:e.v});
+        if(e.t==='steer')history.push({role:'user',text:e.v});
         if(e.t==='tool_call')history.push({role:'assistant',text:'',toolCall:{id:e.id,name:e.name,input:structuredClone(e.input)}});
         if(e.t==='tool_result'){const call=s.events.find(call=>call.t==='tool_call'&&call.turnId===e.turnId&&call.id===e.id);history.push({role:'tool',text:e.summary,toolCallId:e.id,name:call?.t==='tool_call'?call.name:undefined});}
       }
@@ -618,6 +624,22 @@ export async function createHarness(deps: Dependencies) {
       runTool:async(name,input)=>{if(!current())throw Error('Turn interrupted');
         if(config.openedBy&&(name==='open_session'||name==='ask_session'))return {ok:false,output:ONE_LEVEL};
         if(m.from&&(name==='ask_session'||name==='open_session'||name==='task'&&m.from.id!==config.openedBy))return {ok:false,output:ONE_HOP};if(!deps.runTool)throw Error('Tools unavailable');return deps.runTool(name,input,ctx);},
+      takeSteering:finishing=>mutate(async()=>{
+        const request=active.steerRequest;
+        active.steerRequest=undefined;
+        if(!request||!current()||request.localOnly&&!active.steerTarget?.startsWith('local-')){
+          if(finishing)active.steerClosed=true;
+          request?.resolve(false);
+          return;
+        }
+        const previous=s.config, raised=request.localOnly&&previous.sensitivity!=='local';
+        if(raised){s.config={...previous,sensitivity:'local'};s.records.push({kind:'config',config:s.config,title:s.title});}
+        try { await emit(s,{t:'steer',v:request.text},m.id); }
+        catch(error) {if(raised){s.records.pop();s.config=previous;}request.resolve(false);throw error;}
+        active.steeredSize=(active.steeredSize??m.text.length)+request.text.length;
+        request.resolve(true);
+        return request.text;
+      }),
       waitPermission:async(call)=>{
         const {answer} = await mutate(async () => {
           if(!current()||active.permission)throw Error('Permission unavailable');
@@ -659,6 +681,8 @@ export async function createHarness(deps: Dependencies) {
       const cleanup=closeBackend(active.backend);
       void cleanup.catch(()=>{});
       const capture=await mutate(async()=>{
+        active.steerRequest?.resolve(false);
+        active.steerRequest=undefined;
         if(closed||s.active!==active)return false;
         if(active.permission){
           await emit(s,{t:'permission_resolved',id:active.permission.call.id,decision:'deny'},m.id);
@@ -1130,7 +1154,8 @@ export async function createHarness(deps: Dependencies) {
     }),
     trashChat:(path:string,title:string)=>mutate(()=>moveToTrash(deps.vault,path,title)),
     promptStash:async(id:string)=>stash.list(await requireSavedSession(id)),
-    stashPrompt:(id:string,text:unknown)=>mutate(async()=>stash.add(await requireSavedSession(id),text)),
+    stashedPrompt:async(id:string,prompt:string)=>stash.get(await requireSavedSession(id),prompt),
+    stashPrompt:(id:string,draft:unknown)=>mutate(async()=>stash.add(await requireSavedSession(id),draft)),
     removeStashedPrompt:(id:string,promptId:string)=>mutate(async()=>stash.remove(await requireSavedSession(id),promptId)),
     listCheckpoints:async(id:string)=>checkpoints.list(await requireSavedSession(id)),
     previewCheckpointRestore:async(id:string,checkpoint:string,revision?:string)=>{
@@ -1829,6 +1854,19 @@ export async function createHarness(deps: Dependencies) {
         return m.id;
       });
       start(getSession(id));return {turnId};
+    },
+    steer:async(id:string,turnId:string,text:unknown,localOnly:boolean)=>{
+      if(!validPrompt(text)||typeof localOnly!=='boolean')throw Error('Invalid steering message');
+      const request=await mutate(async()=>{
+        const s=getSession(await requireSavedSession(id)), a=s.active;
+        if(closed||!a||a.id!==turnId||!canSteer(a)||a.steerRequest||localOnly&&!a.steerTarget?.startsWith('local-'))return;
+        const prompt=s.messages.find(m=>m.id===a.id);
+        if((a.steeredSize??prompt?.text.length??0)+text.length>200_000)throw Error('This turn’s steering text is too long');
+        const {promise,resolve}=Promise.withResolvers<boolean>();
+        a.steerRequest={text,localOnly,resolve};
+        return {promise};
+      });
+      return request ? await request.promise : false;
     },
     cancelQueued:(id:string,turnId:string)=>mutate(async()=>{
       if(closed)throw Error('Harness closed');

@@ -39,10 +39,21 @@
   const dayName = (date, c) => date === nowIn(c.tz).toISOString().slice(0, 10) ? 'Today' : new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
   const liveClock = (tz) => `<span data-wx-clock="${tz}">${clock(nowIn(tz))}</span>`;
 
-  /* one range on a scale shared by every row above and below it, so rows compare at a glance; the tick is right now */
-  function track(lo, hi, min, max, mark) {
-    const span = Math.max(max - min, 1), x = (v) => ((v - min) / span * 100).toFixed(1);
-    return `<span class="wx-track"><i style="left:${x(lo)}%;width:${Math.max((hi - lo) / span * 100, 1.5).toFixed(1)}%"></i>${mark === undefined ? '' : `<u style="left:${x(mark)}%"></u>`}</span>`;
+  /* temperature ramp, cold to hot: muted stops so it reads as data. Ember stays for things that need Daniel, never for heat */
+  const RAMP = [[24, [127, 167, 217]], [40, [108, 192, 196]], [56, [156, 203, 138]], [70, [226, 193, 114]], [82, [232, 154, 108]], [90, [224, 104, 90]]];
+  const SCALE = [24, 90];   /* the board's one scale: every city's range and dot sit on it */
+  const tone = (t) => {
+    const v = Math.min(SCALE[1], Math.max(SCALE[0], t));
+    let i = 0; while (i < RAMP.length - 2 && v > RAMP[i + 1][0]) i++;
+    const [a, ca] = RAMP[i], [b, cb] = RAMP[i + 1], k = (v - a) / (b - a);
+    return `rgb(${ca.map((c, j) => Math.round(c + (cb[j] - c) * k)).join(', ')})`;
+  };
+  /* one range on the shared scale, pill-ended and coloured from its low to its high; the dot is right now */
+  function track(lo, hi, mark) {
+    const [min, max] = SCALE, span = max - min, x = (v) => (Math.min(max, Math.max(min, v)) - min) / span * 100;
+    const a = x(lo), w = Math.max(x(hi) - a, 2);
+    return `<span class="wx-track"><i style="left:${a.toFixed(1)}%;width:${w.toFixed(1)}%;background:linear-gradient(90deg,${tone(lo)},${tone(hi)})"></i>` +
+      `${mark === undefined ? '' : `<u style="left:${x(mark).toFixed(1)}%;--t:${tone(mark)}"></u>`}</span>`;
   }
   const summary = (c) => `${c.city}\n${c.desc}, ${c.temp}°, feels like ${c.feels}°. Next 24 hours ${c.low}° to ${c.high}°. Humidity ${c.humidity}%, wind ${c.wind} mph.`;
 
@@ -50,13 +61,12 @@
   const place = (c) => `${c.city},${c.country}`;   /* London GB and London, Ontario are different rows */
   const ordered = (list) => [...list].sort((a, b) => b.home - a.home || b.tz - a.tz || a.city.localeCompare(b.city));   /* home, then the day moving west */
   function board(list, open, head, more = '') {
-    const min = Math.min(...list.map(c => c.low)), max = Math.max(...list.map(c => c.high));
     const rows = list.map(c => `<button type="button" class="wx-row" data-wx-city="${esc(place(c))}" aria-expanded="${place(c) === open}"${h.ai(summary(c), 'metric')}>` +
       `<span class="wx-where"><b>${esc(c.city)}${c.home ? '<small>Home</small>' : ''}</b><span class="num wx-meta">${liveClock(c.tz)}, <span class="wx-desc">${esc(c.desc)}</span></span></span>` +
       glyph(c.icon) + `<b class="num wx-now">${c.temp}°</b>` +
-      `<span class="num wx-lo">${c.low}°</span>${track(c.low, c.high, min, max, c.temp)}<span class="num wx-hi">${c.high}°</span></button>` +
+      `<span class="num wx-lo">${c.low}°</span>${track(c.low, c.high, c.temp)}<span class="num wx-hi">${c.high}°</span></button>` +
       `${place(c) === open ? forecast(c, 'wx-open') : ''}`).join('');
-    return h.panel('Cities', `Next 24 hours, ${min}° to ${max}°${more}`, `<div class="wx-rows">${rows}</div>`, { status: 'none', cls: 'wx-board', head });
+    return h.panel('Cities', `Next 24 hours, ${SCALE[0]}° to ${SCALE[1]}°${more}`, `<div class="wx-rows">${rows}</div>`, { status: 'none', cls: 'wx-board', head });
   }
 
   /* ---------- one city's forecast: the lead display and a board row's opened detail share it ---------- */
@@ -138,20 +148,28 @@
       (stars ? `<div class="wx-stars">${dots}</div>` : dots) +
       '<i class="wx-hills"></i></div>';
   }
+  let curves = 0;
   function hours(c) {
-    const n = c.hours.length, temps = c.hours.map(x => x.temp), min = Math.min(...temps), span = Math.max(Math.max(...temps) - min, 1);
+    const n = c.hours.length, temps = c.hours.map(x => x.temp), min = Math.min(...temps), span = Math.max(Math.max(...temps) - min, 1), id = `wx-hg${++curves}`;
     const x = (i) => (i + .5) / n * 100, y = (t) => 88 - (t - min) / span * 58;
     const line = c.hours.map((p, i) => `${x(i).toFixed(2)},${y(p.temp).toFixed(2)}`).join(' ');
-    return `<div class="wx-curve"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${line}" vector-effect="non-scaling-stroke"/></svg>` +
-      c.hours.map((p, i) => `<span class="num" style="left:${x(i).toFixed(2)}%;top:${y(p.temp).toFixed(2)}%">${p.temp}°</span>`).join('') + `</div>` +
-      `<div class="wx-hours">${c.hours.map(p => `<div><span>${hour(at(p.at, c.tz))}</span>${glyph(p.icon)}<span class="num wx-pop">${p.pop >= 20 ? p.pop + '%' : ''}</span></div>`).join('')}</div>`;
+    /* the line and its soft area run cool to warm along the day: one gradient, one stop per hour */
+    const area = `M${x(0).toFixed(2)},100 ` + c.hours.map((p, i) => `L${x(i).toFixed(2)},${y(p.temp).toFixed(2)}`).join(' ') + ` L${x(n - 1).toFixed(2)},100Z`;
+    const stops = c.hours.map((p, i) => `<stop offset="${x(i).toFixed(2)}%" stop-color="${tone(p.temp)}"/>`).join('');
+    return `<div class="wx-curve"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" x2="100" y1="0" y2="0">${stops}</linearGradient></defs>` +
+      `<path class="wx-area" d="${area}" style="fill:url(#${id})"/><polyline points="${line}" style="stroke:url(#${id})" vector-effect="non-scaling-stroke"/></svg>` +
+      c.hours.map((p, i) => `<i class="wx-dot" style="left:${x(i).toFixed(2)}%;top:${y(p.temp).toFixed(2)}%;--t:${tone(p.temp)}"></i><span class="num" style="left:${x(i).toFixed(2)}%;top:${y(p.temp).toFixed(2)}%">${p.temp}°</span>`).join('') + `</div>` +
+      `<div class="wx-hours">${c.hours.map(p => `<div><span>${hour(at(p.at, c.tz))}</span>${glyph(p.icon)}${p.pop >= 20 ? `<span class="badge arc sm num wx-pop">${p.pop}%</span>` : '<span class="num wx-pop"></span>'}</div>`).join('')}</div>`;
   }
   function week(c) {
+    /* every day's range sits on one scale for the week, so the bars compare like Apple Weather's */
+    const lo = Math.min(...c.days.map(d => d.low)), hi = Math.max(...c.days.map(d => d.high)), span = Math.max(hi - lo, 1), x = (v) => (v - lo) / span * 100;
     return c.days.map(d => {
       const name = dayName(d.date, c);
       return `<div class="wx-day" tabindex="0"${h.ai(`${c.city}, ${name}\n${d.desc}. ${d.low}° to ${d.high}°.${d.pop >= 20 ? ` ${d.pop}% chance of rain or snow.` : ''}`, 'metric')}>` +
-        `<b>${name}</b>${glyph(d.icon)}<span class="wx-day-d">${esc(d.desc)}</span><span class="num wx-pop">${d.pop >= 20 ? d.pop + '%' : ''}</span>` +
-        `<span class="num wx-lo">${d.low}°</span><span class="num wx-hi">${d.high}°</span></div>`;
+        `<b>${name}</b>${glyph(d.icon)}<span class="wx-day-d">${esc(d.desc)}</span>${d.pop >= 20 ? `<span class="badge arc sm num wx-pop">${d.pop}%</span>` : '<span class="num wx-pop"></span>'}` +
+        `<span class="num wx-lo">${d.low}°</span><span class="wx-range" aria-hidden="true"><i style="left:${x(d.low).toFixed(1)}%;width:${Math.max(x(d.high) - x(d.low), 4).toFixed(1)}%;background:linear-gradient(90deg,${tone(d.low)},${tone(d.high)})"></i></span>` +
+        `<span class="num wx-hi">${d.high}°</span></div>`;
     }).join('');
   }
   function forecast(c, cls) {
@@ -159,7 +177,7 @@
     const sky = cls === 'wx-lead-body' ? '' : skyScene(c);
     return `<div class="wx-fore ${cls}">${sky}<div>` +
       `<div class="wx-hero">${glyph(c.icon)}<b class="num">${c.temp}°</b><div><div class="wx-sky">${esc(c.desc)}</div>` +
-      `<div class="wx-feels">Feels like <span class="num">${c.feels}°</span>, low <span class="num">${c.low}°</span>, high <span class="num">${c.high}°</span></div></div></div>` +
+      `<div class="wx-feels"><span class="badge wx-pill">Feels like <span class="num">${c.feels}°</span></span><span class="badge wx-pill">Low <span class="num">${c.low}°</span></span><span class="badge wx-pill">High <span class="num">${c.high}°</span></span></div></div></div>` +
       `<h4 class="wx-sub">Next 24 hours</h4>${hours(c)}</div>` +
       `<div><h4 class="wx-sub">Next ${c.days.length} days</h4><div class="wx-week">${week(c)}</div></div>` +
       `<div class="wx-facts">${facts.map(([l, v]) => `<div><span>${l}</span><b class="num">${v}</b></div>`).join('')}</div></div>`;
@@ -322,7 +340,7 @@
       `<div class="wx-mks" role="group" aria-label="Cities on the map"></div><div class="wx-tip" hidden></div></div>` +
       `<div class="wx-zoom">${[['in', 'plus', 'Zoom in'], ['out', 'minus', 'Zoom out'], ['world', 'globe', 'Show the whole world']].map(([z, ic, l]) =>
         `<button type="button" class="btn btn-icon" data-wx-zoom="${z}" aria-label="${l}" data-tip="${z === 'world' ? 'World' : l}">${ic === 'minus' ? '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/></svg>' : H.icon(ic)}</button>`).join('')}</div>` +
-      `<p class="wx-legend"><span>${dot('here')}Where you are</span>${home ? `<span>${dot('home')}Home city</span>` : ''}<span>${dot('')}City</span><span><i class="wx-key night" aria-hidden="true"></i>Night now</span></p></div>` +
+      `<p class="wx-legend"><span>${dot('here')}Where you are</span>${home ? `<span>${dot('home')}Home city</span>` : ''}<span><i class="wx-key" style="width:18px;border-radius:var(--r-pill);background:linear-gradient(90deg,${tone(SCALE[0])},${tone(60)},${tone(SCALE[1])})" aria-hidden="true"></i>City, colored by temperature</span><span><i class="wx-key night" aria-hidden="true"></i>Night now</span></p></div>` +
       (sel ? picked(sel) : '');
   }
   const picked = (c) => `<div class="wx-sel"><div class="wx-sel-head"><b>${esc(c.city)}</b><span class="num">${liveClock(c.tz)}</span>` +
@@ -378,7 +396,7 @@
         return `<button type="button" class="wx-mk wx-cl${you ? ' here' : ''}" data-wx-group="${esc(g.id)}" aria-label="${esc(`${names.length} cities: ${names.join(', ')}. Zoom in`)}"><b class="num">${names.length}</b></button>`;
       }
       const c = g.m.c;
-      return `<button type="button" class="wx-mk${c.here ? ' here' : c.home ? ' home' : ''}" data-wx-pick="${esc(g.id)}" aria-pressed="${g.id === S.city}" aria-label="${esc(pinLabel(c))}"${h.ai(summary(c), 'metric')}>` +
+      return `<button type="button" class="wx-mk${c.here ? ' here' : c.home ? ' home' : ''}" data-wx-pick="${esc(g.id)}" aria-pressed="${g.id === S.city}" aria-label="${esc(pinLabel(c))}" style="--t:${tone(c.temp)}"${h.ai(summary(c), 'metric')}>` +
         `<i></i><b class="num">${c.temp}°</b><span>${esc(c.city)}</span></button>`;
     };
     function draw() {

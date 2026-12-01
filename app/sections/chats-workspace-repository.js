@@ -39,7 +39,7 @@
     el.onclick = action;
     return el;
   };
-  const projectApi = project => '/api/harness/sessions/'+project.id+'/pull/';
+  const projectApi = project => '/api/harness/sessions/'+encodeURIComponent(project.id)+'/pull/';
   function issueTarget(value) {
     const url = URL.parse(value);
     if (url?.origin !== 'https://github.com' || url.username || url.password) return;

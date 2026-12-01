@@ -71,7 +71,7 @@
   /* a market row opens its board (Markets lives in Briefings); the Markets panel header opens the overview */
   const mk = (name, val, d, desc, href) => {
     const tag = href ? 'a' : 'div';
-    return `<${tag} class="mk"${href ? ` href="${href}"` : ' tabindex="0"'}${ai(desc, 'metric')}><div class="n">${name}<b>${val}</b></div>${h.delta(d)}</${tag}>`;
+    return `<${tag} class="mk"${href ? ` href="${href}"` : ' tabindex="0"'}${ai(desc, 'metric')}><div class="n">${name}<b>${val}</b></div>${h.delta(d, null, null, { tile: true })}</${tag}>`;
   };
   const OPEN_MARKETS = '<a class="btn btn-ghost sm" href="#/briefing/markets">Open markets</a>';
   const BOARD_OF = { 'S&amp;P 500': 'domestic', Nasdaq: 'domestic', Dow: 'domestic', Gold: 'metals' };
@@ -86,7 +86,7 @@
   const agent = (name, where) => h.token(name, { ai: `${name}\nAgent in ${where}.`, kind: 'agent' });
   /* a slim rounded bar under a readout: cur of goal, arc fill, reads as a meter for Today and This week */
   const meter = (cur, goal, label) => { const p = Math.min(100, Math.round(cur / goal * 100));
-    return `<span class="br-meter" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></span>`; };
+    return h.meter(cur / goal, { thin: true, cls: 'br-meter', attrs: `role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"` }); };
   /* one spending row: the track runs to 1.5 times the plan and the plan tick sits at two-thirds; the overage past the tick is stop */
   const spendRow = (name, s, p, desc) => {
     const over = p != null && s > p, pos = p ? Math.min(s / p / 1.5, 1) * 100 : 0;
@@ -170,7 +170,7 @@
            ['1.6 <small>of 3.5 L</small>', 'Water', '1.9 L to go on a run day', 'Water today\n1.6 of 3.5 L so far.', [1.6, 3.5]],
            ['64 <small>of 160 g</small>', 'Protein', 'Breakfast and a snack', 'Protein today\n64 of 160 g so far.', [64, 160]],
            ['11:15 <small>PM</small>', 'In bed by', 'Alarm 6:45 AM, <span class="nw">7 h 30 min</span>', 'Bedtime target\nIn bed by 11:15 PM.']]
-          .map(([v, l, s, d, goal]) => `<div tabindex="0"${ai(d, 'metric')}>${h.stat(v, l, s)}${goal ? meter(goal[0], goal[1], l) : ''}</div>`).join('')}
+          .map(([v, l, s, d, goal]) => `<div class="stat-card" tabindex="0"${ai(d, 'metric')}>${h.stat(v, l, s)}${goal ? meter(goal[0], goal[1], l) : ''}</div>`).join('')}
       </div>
       <div class="checklist br-supp">${supp.map(([n, dose, done], i) => {
         const on = st.supp[i] != null ? st.supp[i] : done;
@@ -193,7 +193,7 @@
       ['Amex Gold', '1007', 678.40, 'Nov 9', 20, 'Statement closed Oct 13.']
     ].map(([n, last4, amt, due, days, note]) => `<div class="row" tabindex="0"${ai(`${n} ••${last4}\nStatement balance $${amt.toFixed(2)}. Due ${due}, in ${days} days. ${note} Helios can read the bill but cannot pay it.`, 'account')}>
         <span class="row-lead">${h.icon('card')}</span>
-        <span class="row-main"><span class="row-title">${n}<span class="br-mask">••${last4}</span></span><span class="row-meta">Due ${due}<span class="br-days num">in ${days} days</span></span></span>
+        <span class="row-main"><span class="row-title">${n}<span class="br-mask">••${last4}</span></span><span class="row-meta">Due ${due}<span class="badge sm num br-days">in ${days} days</span></span></span>
         <span class="row-trail">${h.money(amt)}${h.button('Show bill', { variant: 'ghost', size: 'sm', attrs: `data-act="chat" data-q="${esc(`Show me the current ${n} bill`)}"` })}</span></div>`).join('')}</div>`,
       { foot: 'Helios reads your statements but never pays them. Pay in the Chase or Amex app.' });
 
@@ -216,9 +216,9 @@
           <div class="br-bar">${plan ? `<i class="plan" style="height:${plan / Y * 100}%"></i>` : ''}${act ? `<i class="act" style="height:${act / Y * 100}%"></i>` : `<em>${note.split(' ')[0]}</em>`}${act ? `<b class="num" style="bottom:${Math.max(act, plan) / Y * 100}%">${act}${act < plan ? `<small> of ${plan}</small>` : ''}</b>` : ''}</div>
           <div class="br-dl">${d} <span class="num">${n}</span></div></div>`).join('')}</div></div>`;
     const training = h.panel('Training', '42 of 43 mi', `<div class="br-train">${chart}<div class="br-train-stats">
-        <div tabindex="0"${ai('Run last week\n42 of 43 planned miles, Oct 12 to 18. 1 mile short on Wednesday’s tempo.', 'metric')}>${h.stat('42 <small>mi</small>', 'Run last week', '1 mi short on Wednesday’s tempo', 'lg')}${meter(42, 43, 'Miles run against the 43-mile plan')}</div>
-        <div tabindex="0"${ai('Longest run yet\n18 miles on Sunday, Oct 18, at 8:49 a mile.', 'metric')}>${h.stat('18 <small>mi</small>', 'Longest run yet', 'Sunday, 8:49 a mile')}</div>
-        <div tabindex="0"${ai('Easy pace\n9:12 a mile this week, 6 seconds faster than last week.', 'metric')}>${h.stat('9:12', 'Easy pace a mile', '6 sec faster than last week')}</div>
+        <div class="stat-card" tabindex="0"${ai('Run last week\n42 of 43 planned miles, Oct 12 to 18. 1 mile short on Wednesday’s tempo.', 'metric')}>${h.stat('42 <small>mi</small>', 'Run last week', '1 mi short on Wednesday’s tempo', 'lg')}${meter(42, 43, 'Miles run against the 43-mile plan')}</div>
+        <div class="stat-card" tabindex="0"${ai('Longest run yet\n18 miles on Sunday, Oct 18, at 8:49 a mile.', 'metric')}>${h.stat('18 <small>mi</small>', 'Longest run yet', 'Sunday, 8:49 a mile')}</div>
+        <div class="stat-card" tabindex="0"${ai('Easy pace\n9:12 a mile this week, 6 seconds faster than last week.', 'metric')}>${h.stat('9:12', 'Easy pace a mile', '6 sec faster than last week')}</div>
       </div></div><p class="br-legend"><i class="act"></i>Run<i class="plan"></i>Planned</p>`, { status: 'ok' });
 
     const cats = [['Groceries', 86, 90], ['Dining out', 74, 60], ['VYCE / Solace samples', 76, 100], ['Fun', 45, 60], ['Running gear', 39, 40], ['Transport', 22, 40]];
@@ -232,7 +232,7 @@
       ['SO', 'Sam Ortiz', 'Gym Tuesday and Thursday', 2, 'Sam Ortiz\nGym crew. Cutting for a December meet.'],
       ['TK', 'Taylor Kim', 'Bouldering Saturday', 1, 'Taylor Kim\nResearch lab, poster co-author. Loves bouldering.'],
       ['PS', 'Priya Shah', 'Call Sunday about her PhD applications', 1, 'Priya Shah\nCollege. Applying to PhD programs; does pottery.']
-    ].map(([i, n, m, c, d]) => `<div class="row" tabindex="0"${ai(d, 'person')}><span class="row-lead">${h.avatar(i)}</span><span class="row-main"><span class="row-title">${n}</span><span class="row-meta">${m}</span></span><span class="row-trail"><span class="br-count">${['Once', 'Twice', '3 times'][c - 1]}</span></span></div>`).join('')}</div>`,
+    ].map(([i, n, m, c, d]) => `<div class="row" tabindex="0"${ai(d, 'person')}><span class="row-lead">${h.avatar(i)}</span><span class="row-main"><span class="row-title">${n}</span><span class="row-meta">${m}</span></span><span class="row-trail"><span class="badge br-count">${['Once', 'Twice', '3 times'][c - 1]}</span></span></div>`).join('')}</div>`,
       { foot: `Not this week: <a class="token" href="#/pillars/social%3AFriendship" data-person="marcus" data-ai="Marcus Lee&#10;Last seen 5 weeks ago. Birthday Fri Oct 23." data-ai-kind="person">Marcus</a>, 5 weeks, and <a class="token" href="#/pillars/social%3AFriendship" data-person="jordan" data-ai="Jordan Ellis&#10;Last seen 3 months ago. Engaged in August." data-ai-kind="person">Jordan</a>, 3 months.` });
 
     const wl = (cls, list) => `<ul class="br-wl">${list.map(([t, d]) => `<li tabindex="0"${ai(`${t}\n${d}`, 'note')}><span class="br-mk ${cls}" aria-hidden="true">${h.icon(cls === 'ok' ? 'check' : 'x')}</span><span><b>${t}</b><span>${d}</span></span></li>`).join('')}</ul>`;
@@ -247,7 +247,7 @@
       ['Thu', 22, 'Career fair 10:00 AM to 1:00 PM, Lattice Pay at 2:00 PM', 'Six firms on your list', ''],
       ['Fri', 23, 'Marcus’s birthday', 'Nothing planned yet', 'need'],
       ['Sat', 24, 'Long run, 19 mi', 'Last 3 at goal pace', '']
-    ].map(([d, n, t, m, tone]) => `<div class="ev br-ahead${tone === 'done' ? ' done' : ''}${n === 20 ? ' today' : ''}" tabindex="0"${ai(`${d}, Oct ${n}: ${t}\n${m}.`, 'event')}><time>${n}<small>${d}</small></time><div><div class="t">${t}</div><div class="s${tone === 'need' ? ' ember' : ''}">${m}</div></div></div>`).join(''));
+    ].map(([d, n, t, m, tone]) => `<div class="ev br-ahead${tone === 'done' ? ' done' : ''}${n === 20 ? ' today' : ''}" tabindex="0"${ai(`${d}, Oct ${n}: ${t}\n${m}.`, 'event')}><time class="daybadge${n === 20 ? ' today' : ''}${tone === 'done' ? ' past' : ''}">${n}<small>${d}</small></time><div><div class="t">${t}</div><div class="s${tone === 'need' ? ' ember' : ''}">${m}</div></div></div>`).join(''));
 
     return h.pageHead('Week in review',
       'Oct 12 to 18, from Herald’s Sunday night review. You hit 42 of 43 miles, and dining ran $14 over.',
@@ -261,6 +261,14 @@
   const MSTART = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365];
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTH = MON.map((m, i) => new Date(2026, i, 1).toLocaleString('en-US', { month: 'long' }));
+  /* the year line: a month scale over the goal rows; the notch marks today, a stop-tinted stretch shows how far behind a goal is */
+  const yearHead = todayText => `<div class="br-yl-row br-yl-head" aria-hidden="true"><span></span><span class="trk">${MON.map((m, i) => `<span data-s="${m[0]}" style="left:${MSTART[i] / 365 * 100}%;width:${(MSTART[i + 1] - MSTART[i]) / 365 * 100}%">${m}</span>`).join('')}<em class="num">${todayText}</em></span><span></span><span></span></div>`;
+  const goalRow = (name, detail, p, s, tone, desc, EXP) => {
+    const lag = s === 'Behind' ? `<i class="gap" style="left:${(p * 100).toFixed(1)}%;width:${Math.max(0, EXP - p) * 100}%"></i>` : '';
+    return `<div class="br-yl-row" tabindex="0"${ai(desc, 'metric')}><span class="n"><b>${name}</b><span>${detail}</span></span>
+      <span class="trk"><i style="width:${(p * 100).toFixed(1)}%"></i>${lag}</span>
+      <span class="v num">${Math.round(p * 100)}%</span><span class="st">${h.badge(s, tone === 'warn' ? 'stop' : tone === 'off' ? '' : 'go')}</span></div>`;
+  };
 
   function year() {
     const goals = [
@@ -273,23 +281,18 @@
     ];
     const status = p => p >= EXP + 0.03 ? ['Ahead', 'done'] : p >= EXP - 0.03 ? ['On pace', ''] : ['Behind', 'warn'];
     const behind = goals.filter(g => status(g[2])[0] === 'Behind').length;
-    const scale = MON.map((m, i) => `<span data-s="${m[0]}" style="left:${MSTART[i] / 365 * 100}%;width:${(MSTART[i + 1] - MSTART[i]) / 365 * 100}%">${m}</span>`).join('');
-    const yline = h.panel('2026 goals', `${behind} of ${goals.length} behind`, `<div class="br-yl" style="--today:${(EXP * 100).toFixed(2)}%">
-      <div class="br-yl-row br-yl-head" aria-hidden="true"><span></span><span class="trk">${scale}<em class="num">Oct 20</em></span><span></span><span></span></div>
+    const yline = h.panel('2026 goals', `${behind} of ${goals.length} behind`, `<div class="br-yl" style="--today:${(EXP * 100).toFixed(2)}%">${yearHead('Oct 20')}
       ${goals.map(([n, m, p, note]) => {
         const [s, tone] = status(p);
-        return `<div class="br-yl-row" tabindex="0"${ai(`${n}\n${m}, ${Math.round(p * 100)}% of the goal with ${Math.round(EXP * 100)}% of the year gone. ${s}.${note ? ' ' + note + '.' : ''}`, 'metric')}>
-          <span class="n"><b>${n}</b><span>${note && s === 'Behind' ? note : m}</span></span>
-          <span class="trk"><i style="width:${(p * 100).toFixed(1)}%"></i></span>
-          <span class="v num">${Math.round(p * 100)}%</span><span class="st">${h.pill(s, tone)}</span></div>`;
+        return goalRow(n, s === 'Behind' && note ? note : m, p, s, tone === 'done' ? 'done' : tone === 'warn' ? 'warn' : '', `${n}\n${m}, ${Math.round(p * 100)}% of the goal with ${Math.round(EXP * 100)}% of the year gone. ${s}.${note ? ' ' + note + '.' : ''}`, EXP);
       }).join('')}
-    </div>`, { status: behind ? 'warn' : 'ok', foot: 'The white line is today. A bar that reaches it is on pace.' });
+    </div>`, { status: behind ? 'warn' : 'ok', foot: 'The notch marks today. A bar that reaches it is on pace, and the red stretch shows how far behind.' });
 
     const months = [82, 95, 110, 121, 128, 118, 140, 156, 172, 90];
     const marathon = h.panel('Marathon under 3:45', 'Dec 6', `<div class="br-mara">
-        ${h.stat('47 <small>days</small>', 'To race day', 'Week 12 of an 18-week block', 'lg')}
-        ${h.stat('3:41', 'Predicted finish', '4 min under goal, from Sunday’s 18', 'lg run')}
-        ${h.stat('18 <small>mi</small>', 'Longest run', 'Peak 20 mi on Oct 31', 'lg')}
+        <div class="stat-card">${h.stat('47 <small>days</small>', 'To race day', 'Week 12 of an 18-week block', 'lg')}</div>
+        <div class="stat-card">${h.stat('3:41', 'Predicted finish', '4 min under goal, from Sunday’s 18', 'lg run')}</div>
+        <div class="stat-card">${h.stat('18 <small>mi</small>', 'Longest run', 'Peak 20 mi on Oct 31', 'lg')}</div>
       </div>
       <div class="br-months-l">Miles each month</div>
       <div class="br-months" role="group" aria-label="Miles run each month in 2026, January to October so far">${months.map((v, i) =>
@@ -299,13 +302,13 @@
 
     const intern = h.panel('Internships', 'Recruiter is searching', `
       <div class="item" tabindex="0"${ai('Summer 2026 internship\nDone. Data analytics intern, June to August; started a 401(k) with $600.', 'job')}>
-        <div class="act"><span class="t">Summer 2026 internship</span>${h.pill('Done', 'done')}</div>
+        <div class="act"><span class="t">Summer 2026 internship</span>${h.badge('Done', 'go')}</div>
         <div class="s">Data analytics intern, June to August.</div></div>
       <div class="item" tabindex="0"${ai('Summer 2027 internship\n8 applications, 2 interviews and 1 offer, from Harbor & Pine, to answer by Nov 6. Recruiter is searching in Codex; Tailor tailors each resume.', 'job')}>
-        <div class="act"><span class="t">Summer 2027 internship</span>${h.pill('In progress', 'run')}</div>
+        <div class="act"><span class="t">Summer 2027 internship</span>${h.badge('In progress', 'arc')}</div>
         <div class="br-funnel">${h.stat('8', 'Applied')}${h.stat('2', 'Interviews')}${h.stat('1', 'Offer')}</div>
         <div class="s">Next: Lattice Pay round 2 on Thursday. Chris Novak at Kestrel Partners wants to talk.</div></div>`,
-      { status: 'run' });
+      { status: 'run', cls: 'br-intern' });
 
     const friends = [['Marcus', 'Marcus Lee', '1111101110'], ['Priya', 'Priya Shah', '1101111111'], ['Jordan', 'Jordan Ellis', '1001011000'], ['Sam', 'Sam Ortiz', '1111111111'], ['Taylor', 'Taylor Kim', '1111110111']];
     const seen = friends.reduce((a, f) => a + f[2].split('').filter(c => c === '1').length, 0);
@@ -315,12 +318,12 @@
         const c = s.split('').filter(x => x === '1').length;
         const cells = MON.map((m, i) => i < 9 ? `<i class="${s[i] === '1' ? 'y' : ''}"></i>` : i === 9 ? `<i class="${s[i] === '1' ? 'y' : 'q'}"></i>` : '<i class="f"></i>').join('');
         return `<div class="br-mx-row"${n === 'Marcus' ? ' id="br-mx-marcus"' : ''} tabindex="0"${ai(`${full}\nSeen in ${c} of 10 months this year.${s[9] === '1' ? '' : ' Not seen yet in October.'}`, 'person')}><span class="n">${n}</span>${cells}<span class="v num">${c}/10</span></div>`;
-      }).join('')}</div>`, { status: 'you', foot: `<span>Marcus and Jordan are still open for October. Marcus’s birthday Friday covers one.</span>${h.button('Plan Friday with Marcus', { variant: 'ghost', size: 'sm', attrs: 'data-act="chat" data-anchor="#br-mx-marcus" data-q="Plan Friday with Marcus for his birthday"' })}`, cls: 'br-mx-panel' });
+      }).join('')}</div>`, { status: 'you', foot: `<span>Marcus and Jordan are still open for October. Marcus’s birthday Friday covers one.</span>${h.button('Plan Friday with Marcus', { attrs: 'data-act="chat" data-anchor="#br-mx-marcus" data-q="Plan Friday with Marcus for his birthday"' })}`, cls: 'br-mx-panel' });
 
     const hl = h.panel('Highlights so far', '', `<div class="br-hl">${[
       ['Apr', 'Half marathon PR, 1:41:20', 'note'], ['Jun', 'Two years with Alex', 'note'], ['Aug', 'Finished the summer internship', 'job'],
       ['Jul', 'Started building Helios', 'project'], ['Aug', 'VYCE / Solace: first capsule planned', 'project'], ['Oct', 'Longest run yet, 18 mi', 'note']
-    ].sort((a, b) => MON.indexOf(a[0]) - MON.indexOf(b[0])).map(([m, t, k]) => `<div class="ev" tabindex="0"${ai(`${t}\n${m} 2026.`, k)}><time>${m}</time><div class="t">${t}</div></div>`).join('')}</div>`, { status: 'none' });
+    ].sort((a, b) => MON.indexOf(a[0]) - MON.indexOf(b[0])).map(([m, t, k]) => `<div class="ev${m === 'Oct' ? ' now' : ''}" tabindex="0"${ai(`${t}\n${m} 2026.`, k)}><time>${m}</time><div class="t">${t}</div></div>`).join('')}</div>`, { status: 'none' });
 
     return h.pageHead('2026 so far',
       `Day ${DOY} of 365. Miles and savings are on pace. The Roth, the portfolio, reading and bedtime need a push.`,
@@ -418,7 +421,7 @@
     if (!L.notes[kind] && !L.loading[kind] && !L.errors[kind]) {
       const generation = L.generation;
       L.loading[kind] = true;
-      H.call('GET', `/api/notes?folder=Briefings/${kind}`).then(list => {
+      H.call('GET', `/api/notes?folder=Briefings/${encodeURIComponent(kind)}`).then(list => {
         if (generation !== L.generation) return;
         L.notes[kind] = list; if (kind === 'Daily') pastTree(list);
       }, err => {
@@ -500,14 +503,20 @@
     const list = notes('Yearly');
     if (!list) return h.skeleton('2026 so far');
     const n = list[0]; if (!n) return waiting('2026 so far', 'Refreshed with the weekly review on Sunday night.', 'Yearly');
-    const rows = (n.goals || []).map(g => `<div class="item" tabindex="0"${ai(`${g.label}\n${g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${g.unit}, ${g.status}`}.`, 'metric')}>
-      <div class="act"><span class="t">${esc(g.label)}</span>${h.pill(g.actual == null ? 'No data yet' : `${g.actual} of ${g.target} ${esc(g.unit)}, ${g.status}`, g.status === 'on pace' ? 'done' : g.status === 'behind' || g.status === 'over' ? 'need' : 'off')}</div></div>`).join('');
-    return h.pageHead('2026 so far', `Day ${n.day} of 365.`) + h.panel('Goals', 'Pace against the year', rows || h.empty('Add goals in System/Goals.md.'));
+    const EXP = (n.day || 0) / 365;
+    /* the same year line as the mock: bars against the day's notch, behind goals tinted stop, status as a pill */
+    const rows = (n.goals || []).map(g => {
+      const none = g.actual == null, p = none ? 0 : Math.min(1, g.actual / g.target), st = String(g.status || '');
+      const s = none ? 'No data yet' : st.charAt(0).toUpperCase() + st.slice(1);
+      const tone = none ? 'off' : /behind|over/.test(st) ? 'warn' : st === 'on pace' ? '' : 'done';
+      return goalRow(esc(g.label), none ? 'No data yet' : esc(`${g.actual} of ${g.target} ${g.unit}`), p, esc(s), tone, `${g.label}\n${none ? 'No data yet' : `${g.actual} of ${g.target} ${g.unit}, ${st}`}.`, EXP);
+    }).join('');
+    return h.pageHead('2026 so far', `Day ${n.day} of 365.`) + h.panel('Goals', 'Pace against the year', rows ? `<div class="br-yl" style="--today:${(EXP * 100).toFixed(2)}%">${yearHead(`Day ${n.day}`)}${rows}</div>` : h.empty('Add goals in System/Goals.md.'));
   }
   async function sendLive(m) {
     try {
       const token = await H.auth.stepUp();
-      await H.call('POST', `/api/mail/${m.id}/send`, { version: m.version }, { 'X-Helios-StepUp': token });
+      await H.call('POST', `/api/mail/${encodeURIComponent(m.id)}/send`, { version: m.version }, { 'X-Helios-StepUp': token });
       S().sent[m.id] = true; H.rerender(); H.toast(`Sent your reply to ${m.send.to}`);
     } catch (err) { H.toast(/not found|404/i.test(err.message) ? 'Send replies from the browser, where your passkey works.' : `Not sent: ${err.message}`); }
   }
@@ -515,7 +524,7 @@
   function confirmSend(id) {
     const m = MAIL.find(r => r.id === id);
     if (!m || !m.send) { H.toast('This draft is no longer available.'); return; }
-    H.openDialog({ title: 'Send this reply?', text: `Sends from ${esc(m.send.account)} after your passkey.`, submit: 'Send with passkey',
+    H.openDialog({ title: 'Send this reply?', text: `Sends from ${m.send.account} after your passkey.`, submit: 'Send with passkey',
       fields: `<dl class="br-send"><dt>To</dt><dd>${esc(m.send.to)}</dd><dt>Subject</dt><dd>${esc(m.send.subject)}</dd></dl><p class="br-send-body">${esc(m.send.body)}</p>`,
       onSubmit() { sendLive(m); return true; } });
   }

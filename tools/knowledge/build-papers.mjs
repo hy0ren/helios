@@ -24,10 +24,18 @@ async function* lines(file) {
 }
 // ElementTree iterparse retains only the current article; it never fetches the external PubMed DTD.
 const pubmedParser = `import sys,gzip,json,xml.etree.ElementTree as ET
+class Guard:
+ def __init__(self,raw): self.raw=raw; self.tail=b''
+ def read(self,n=-1):
+  chunk=self.raw.read(n)
+  if chunk:
+   if b'<!entity' in (self.tail+chunk).lower(): raise ValueError('XML entity declarations are forbidden')
+   self.tail=chunk[-16:]
+  return chunk
 f=gzip.open(sys.argv[1],'rb') if sys.argv[1].endswith('.gz') else open(sys.argv[1],'rb')
 def text(e): return ' '.join(''.join(e.itertext()).split()) if e is not None else ''
 with f:
- events=ET.iterparse(f,events=('start','end'))
+ events=ET.iterparse(Guard(f),events=('start','end'))
  _,root=next(events)
  for event,e in events:
   if event!='end' or e.tag!='PubmedArticle': continue

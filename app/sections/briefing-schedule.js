@@ -104,7 +104,7 @@
       if (!jobs.length) return h.pageHead('Schedule', S.err ? `The schedule is unavailable: ${esc(S.err)}` : 'Nothing runs on its own yet.') +
         h.empty(S.err ? 'Helios couldn’t read the schedule.' : 'Link an account in Connectors and its sync shows up here.', S.err ? h.button('Retry', { attrs: 'data-sc="retry"' }) : '');
       const first = jobs.find(j => j.next), fails = jobs.filter(j => j.last && j.last.outcome === 'fail').length;
-      const sub = `${jobs.length} jobs run on their own.${first ? ` Next is ${named(first.id)[0].toLowerCase().replace(/^./, c => c.toUpperCase())}, ${until(first.next, now)}.` : ''}${fails ? ` ${fails === 1 ? 'One' : fails} failed last time.` : ''}`;
+      const sub = `${jobs.length} jobs run on their own.${first ? ` Next is ${named(first.id)[0]}, ${until(first.next, now)}.` : ''}${fails ? ` ${fails === 1 ? 'One' : fails} failed last time.` : ''}`;
       return h.pageHead('Schedule', esc(sub), h.button('All jobs', { icon: 'activity', attrs: 'data-sc="jobs"' })) +
         `<div class="u-col">${h.group('Today and next', AXIS + jobs.map(j => row(j, now)).join(''))}</div>`;
     },

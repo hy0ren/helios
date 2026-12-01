@@ -52,11 +52,23 @@ case "${1:-}" in
     sudo -u helios-agent -H python3 -m pip install --user "git+https://github.com/NousResearch/hermes-agent@${REF}"
     install -d -m 755 "$SKILLS"   # Daniel's: the brain links hub skills here; Hermes only reads it
     home=$(dscl . -read /Users/helios-agent NFSHomeDirectory | awk '{print $2}')
-    sudo -u helios-agent mkdir -p "$home/.hermes"
+    [[ -n $home && -d $home && ! -L $home ]] || { echo "hermes.sh: invalid home for helios-agent" >&2; exit 1; }
+    [[ ! -L "$home/.hermes" ]] || { echo "hermes.sh: $home/.hermes is a symlink" >&2; exit 1; }
+    [[ ! -L "$home/.hermes/config.yaml" ]] || { echo "hermes.sh: $home/.hermes/config.yaml is a symlink" >&2; exit 1; }
+    sudo install -d -o root -g wheel -m 755 "$home/.hermes"
+    sudo chown root:wheel "$home/.hermes"
+    sudo chmod 755 "$home/.hermes"
+    sudo chmod -a "user:helios-agent deny delete,writesecurity" "$home/.hermes" 2>/dev/null || true
+    sudo chmod -a "user:helios-agent allow list,add_file,search,add_subdirectory,delete_child,readattr,readextattr,readsecurity" "$home/.hermes" 2>/dev/null || true
+    sudo chmod +a "user:helios-agent deny delete,writesecurity" "$home/.hermes"
+    sudo chmod +a "user:helios-agent allow list,add_file,search,add_subdirectory,delete_child,readattr,readextattr,readsecurity" "$home/.hermes"
+    TMP_CFG=$(sudo mktemp "$home/.hermes/.config.yaml.XXXXXX")
+    trap 'sudo rm -f "${TMP_CFG:-}"' EXIT
+    config | sudo tee "$TMP_CFG" >/dev/null
+    sudo chown root:wheel "$TMP_CFG"
+    sudo chmod 644 "$TMP_CFG"
     sudo chflags nouchg "$home/.hermes/config.yaml" 2>/dev/null || true
-    config | sudo tee "$home/.hermes/config.yaml" >/dev/null
-    sudo chown root:wheel "$home/.hermes/config.yaml"
-    sudo chmod 644 "$home/.hermes/config.yaml"
+    sudo mv -f "$TMP_CFG" "$home/.hermes/config.yaml"
     sudo chflags uchg "$home/.hermes/config.yaml"
     sudo -u helios-agent -H hermes chat --help | head -20
     ;;

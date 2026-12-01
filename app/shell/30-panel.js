@@ -274,7 +274,11 @@
       body = Object.assign({}, body, view.shown && body.effort ? { effort: view.shown } : {});
       view.toggles.forEach(function (t) { body[t.key] = t.on; });
       var response = await fetch('/api/chat', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers()), body: JSON.stringify(body), signal: signal });
-      if (!response.ok) throw new Error((await response.json()).error || 'Chat request failed');
+      if (response.status === 401) { if (H.auth && H.auth.expired) H.auth.expired(); throw new Error('Signed out'); }
+      if (!response.ok) {
+        var errBody = await response.json().catch(function () { return {}; });
+        throw new Error(errBody.error || 'Chat request failed (' + response.status + ')');
+      }
       var reader = response.body.getReader(), decoder = new TextDecoder(), buffer = '', terminal = false, chatId = '', seen = 0;
       function frame(raw) {
         var event = '', data = [];

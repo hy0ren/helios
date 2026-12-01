@@ -91,7 +91,7 @@
             const stepUp = desktop ? null : await H.auth.stepUp(); // first, while the tap still counts
             const { approvalId } = await brain('/api/hub/apply', { items: changes.map(c => c.key) });
             if (desktop) { const r = await window.heliosDesktop.approve(approvalId, 'approve'); if (!r.ok) { H.toast(r.cancelled ? 'Not approved. Nothing changed in your tools.' : r.error); return; } }
-            else await brain(`/api/approvals/${approvalId}`, { decision: 'approve' }, { 'X-Helios-StepUp': stepUp });
+            else await brain(`/api/approvals/${encodeURIComponent(approvalId)}`, { decision: 'approve' }, { 'X-Helios-StepUp': stepUp });
             H.toast(`Approved. Syncing ${plural(changes.length, 'change')}`);
           } catch (e) { H.toast(e && e.name === 'NotAllowedError' ? 'The passkey check was cancelled. Nothing changed in your tools.' : (e && e.message) || 'Couldn’t sync'); }
         })();
@@ -139,10 +139,10 @@
       const all = items.filter(x => !x.outside).flatMap(x => x.st), nDiff = all.filter(s => s === 'diff').length, nMiss = all.filter(s => s === 'miss').length, nWait = all.filter(s => s === 'wait').length, nOk = all.filter(s => s === 'ok').length;
       let g = '';
       const rows = items.map(it => {
-        const head = it.g !== g ? `<tr class="th-group"><th colspan="6" scope="colgroup">${(g = it.g)}</th></tr>` : '';
+        const head = it.g !== g ? `<tr class="th-group"><th colspan="6" scope="colgroup">${esc(g = it.g)}</th></tr>` : '';
         const odd = it.st.some(s => s !== 'ok');
         return head + `<tr tabindex="0" class="th-row${it.id === sel.id ? ' sel' : ''}" data-hub="${esc(it.id)}"${it.id === sel.id ? ' aria-current="true"' : ''}` +
-          h.ai(`${esc(it.name)}\n${esc(it.kind)}. ${esc(it.what)} ${TOOLS.map((t, i) => t + ': ' + WORDS[it.st[i]].toLowerCase()).join(', ')}.`, '', odd ? 'Sync this everywhere|Show the difference' : 'Show where it lives') + `>` +
+          h.ai(`${it.name}\n${it.kind}. ${it.what} ${TOOLS.map((t, i) => t + ': ' + WORDS[it.st[i]].toLowerCase()).join(', ')}.`, '', odd ? 'Sync this everywhere|Show the difference' : 'Show where it lives') + `>` +
           `<th scope="row"><span class="th-name">${esc(it.name)}</span><span class="th-sub">${esc(it.sub)}</span></th>` +
           it.st.map(s => `<td>${cell(s)}</td>`).join('') + `</tr>`;
       }).join('');
@@ -211,7 +211,7 @@
       el.addEventListener('keydown', (e) => {
         const r = e.target.closest && e.target.closest('tr[data-hub]');
         if (!r) return;
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); S.hubSel = r.dataset.hub; H.rerender(); const n = document.querySelector(`tr[data-hub="${r.dataset.hub}"]`); n && n.focus({ preventScroll: true }); showDrawer(); }
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); S.hubSel = r.dataset.hub; H.rerender(); const n = document.querySelector(`tr[data-hub="${CSS.escape(r.dataset.hub)}"]`); n && n.focus({ preventScroll: true }); showDrawer(); }
         else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           const all = [...el.querySelectorAll('tr[data-hub]')], k = all.indexOf(r) + (e.key === 'ArrowDown' ? 1 : -1);
           if (all[k]) { e.preventDefault(); all[k].focus(); }
@@ -235,7 +235,7 @@
   const plate = H.plate;
   /* the row click selects; Enter/Space too. sel is the state key */
   function selectable(el, attr, key, page) {
-    const pick = (id) => { S[key] = id; H.rerender(); const n = document.querySelector(`[${attr}="${id}"]`); n && n.focus({ preventScroll: true }); };
+    const pick = (id) => { S[key] = id; H.rerender(); const n = document.querySelector(`[${attr}="${CSS.escape(id)}"]`); n && n.focus({ preventScroll: true }); };
     el.addEventListener('click', (e) => { const r = e.target.closest(`[${attr}]`); if (r && !e.target.closest('button') && onPage(page)) pick(r.getAttribute(attr)); });
     el.addEventListener('keydown', (e) => { const r = e.target.closest && e.target.closest(`[${attr}]`); if (r && (e.key === 'Enter' || e.key === ' ') && !e.target.closest('button')) { e.preventDefault(); pick(r.getAttribute(attr)); } });
   }
@@ -306,7 +306,7 @@
         const m = metaOf(it), sp = spread(it.st);
         return h.lrow(esc(it.name), esc([m.tr, m.sec && 'secret in .env'].filter(Boolean).join(', ')), trailOf(sp), { lead: plate(it.name, { id: it.id }), cls: 'click' + (it.id === sel.id ? ' sel' : ''),
           attrs: `tabindex="0" data-mcp="${esc(it.id)}"${it.id === sel.id ? ' aria-current="true"' : ''}` +
-            h.ai(`${esc(it.name)} MCP server\n${m.tr}. ${esc(it.what)} ${sp.text}. ${m.sec ? m.sec + ' is in the .env file.' : 'No secrets.'}`, '', 'Show where it lives|Test the connection') });
+            h.ai(`${it.name} MCP server\n${m.tr}. ${it.what} ${sp.text}. ${m.sec ? m.sec + ' is in the .env file.' : 'No secrets.'}`, '', 'Show where it lives|Test the connection') });
       }).join('');
       const m = metaOf(sel), waits = sel.st.includes('wait');
       const acts = (waits ? h.button(`Approve install in ${TOOLS[sel.st.indexOf('wait')]}`, { variant: 'primary', attrs: 'data-mc="approve"' }) : '') +
@@ -392,7 +392,7 @@
         /* one status line: what needs Daniel in ember, else where it's linked */
         const state = sp.tone === 'need' ? `<span class="pl-need">${esc(sp.text)}</span>` : `<span class="pl-dim">${esc(linkedInto(it))}</span>`;
         return h.lrow(esc(it.name), `<span title="${esc(it.what)}">${esc(it.what)}</span>`, state + act,
-          { lead: inPack ? '' : plate(it.name), cls: inPack ? 'pl-member' : '', attrs: `tabindex="0"${h.ai(`${esc(it.name)} skill (SKILL.md), ${esc(it.sub)}\n${esc(it.what)} Source: ${SRC_WORD[it.src]}${it.from ? ' from ' + it.from : ''}. Linked into ${linkedInto(it)}.`, '', 'Show the SKILL.md|Which agents use it')}` });
+          { lead: inPack ? '' : plate(it.name), cls: inPack ? 'pl-member' : '', attrs: `tabindex="0"${h.ai(`${it.name} skill (SKILL.md), ${it.sub}\n${it.what} Source: ${SRC_WORD[it.src]}${it.from ? ' from ' + it.from : ''}. Linked into ${linkedInto(it)}.`, '', 'Show the SKILL.md|Which agents use it')}` });
       };
       /* a family of two or more sits behind one plate, sorted by name; a family of one reads as a single skill */
       const fams = new Map();

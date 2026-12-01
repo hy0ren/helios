@@ -224,7 +224,7 @@ try {
   assert.deepEqual(errors, []);
 
   // Session gone (signed out elsewhere / expired): the next brain call answers 401 and the page returns to sign-in.
-  await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
+  await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-session': localStorage.getItem('helios.session') || '' }, body: '{}' }));
   await page.locator('.signin-go', { hasText: 'Sign in with passkey' }).waitFor({ timeout: 10000 });
   await page.locator('.signin-go').click();
   await page.locator('.signin').waitFor({ state: 'detached' });

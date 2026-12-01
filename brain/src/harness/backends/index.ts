@@ -67,6 +67,7 @@ export function createBackendFactory(o: BackendOptions) {
     const fast = (config.backend === 'Claude' || config.backend === 'Codex') && !!config.fast, ultra = config.backend === 'Codex' && !!config.ultra;
     const thinking = !(config.backend === 'Local general' || config.backend === 'Local coder') || config.thinking !== false;
     return {
+      steering:true,
       async *turn(_history, text, ctx): AsyncIterable<HarnessEvent> {
         if (ctx.image && !['Claude', 'Codex'].includes(config.backend)) throw new Error('Images require explicitly selecting Claude or Codex');
         if (ctx.image && ctx.getSensitivity() !== 'cloud') throw new Error('Images require cloud sensitivity');

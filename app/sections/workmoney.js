@@ -775,7 +775,7 @@
     const rows = B.map(({ x, v, cost, you }) => {
       const g = cost == null ? null : v - cost, gp = cost ? g / cost * 100 : null;
       const lotsTxt = (lotsOf(x).lots || []).map(l => `${l.sh} at ${usd(l.px)} on ${fmtDate(l.date)}`).join('; ');
-      return `<tr tabindex="0"${ai(`${esc(x.t)}, ${esc(x.n)}\n${esc(x.sh)} shares at ${usd(x.px)}, worth ${usd(v)}. ` + (cost == null ? 'No cost basis yet. ' : `Cost basis ${usd(cost)} (${usd(cost / x.sh)} a share, ${you ? 'entered by you' : 'from Plaid'}${lotsTxt ? ': ' + lotsTxt : ''}). Unrealized ${g >= 0 ? 'gain' : 'loss'} ${usd(g)}, ${gp == null ? 'unavailable' : gp.toFixed(1)}%. `) + `${pct(v).toFixed(1)}% of the account.${x.plaid ? '' : ' ' + x.why + '.'}`, 'metric', 'Why did this move?|Show the tax lots')}>` +
+      return `<tr tabindex="0"${ai(`${x.t}, ${x.n}\n${x.sh} shares at ${usd(x.px)}, worth ${usd(v)}. ` + (cost == null ? 'No cost basis yet. ' : `Cost basis ${usd(cost)} (${usd(cost / x.sh)} a share, ${you ? 'entered by you' : 'from Plaid'}${lotsTxt ? ': ' + lotsTxt : ''}). Unrealized ${g >= 0 ? 'gain' : 'loss'} ${usd(g)}, ${gp == null ? 'unavailable' : gp.toFixed(1)}%. `) + `${pct(v).toFixed(1)}% of the account.${x.plaid ? '' : ' ' + x.why + '.'}`, 'metric', 'Why did this move?|Show the tax lots')}>` +
         `<td><div class="wm-course"><b>${esc(x.t)}</b><span>${esc(x.n)}</span></div></td>` +
         `<td class="r">${esc(x.sh)}</td>` +
         `<td class="r wm-gl2">${cost == null ? '<span class="ember">Missing</span>' : `${money(cost)}<small class="num muted">${usd(cost / x.sh)} a share</small>`}</td>` +

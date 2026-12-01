@@ -3,7 +3,7 @@ set -euo pipefail
 if [[ $# != 2 && $# != 3 ]]; then echo 'Usage: download.sh <repo> <file> [commit]' >&2; exit 2; fi
 repo=$1
 file=$2
-if [[ ! "$repo" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ || "$repo" == *'..'* || "$file" != *.gguf || "$file" == /* || "$file" == *'..'* || "$file" == *\\* ]]; then
+if [[ ! "$repo" =~ ^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*/[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$ || "$repo" == *'..'* || ! "$file" =~ ^[A-Za-z0-9._][A-Za-z0-9_./-]*\.gguf$ || "$file" == *'..'* ]]; then
   echo 'Invalid model repo or file' >&2; exit 2
 fi
 revision=main

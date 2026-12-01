@@ -217,8 +217,13 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     },
     // Daniel posts.
     async post(channelId: string, input: { text?: unknown; thread?: unknown }) {
-      if ((await channel(channelId)).archived) throw new Error('This channel is archived');
-      const m = await append({ channel: channelId, from: 'daniel', text: text(input?.text), thread: await threadOf(channelId, input?.thread), hop: 0, level: 'cloud' });
+      const ch = await channel(channelId);
+      if (ch.archived) throw new Error('This channel is archived');
+      const thread = await threadOf(channelId, input?.thread);
+      const dmAgent = ch.kind === 'dm' && ch.agent ? d.agents.get(ch.agent) : undefined;
+      const threadLocal = thread ? (await messages(channelId)).some(x => (x.id === thread || x.thread === thread) && x.level === 'local') : false;
+      const level: Level = (dmAgent && isLocal(dmAgent)) || threadLocal ? 'local' : 'cloud';
+      const m = await append({ channel: channelId, from: 'daniel', text: text(input?.text), thread, hop: 0, level });
       void route(m).catch(() => {});
       return m;
     },
@@ -226,20 +231,30 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     // Job tools (agent-api.ts): any agent may use Comms; the job must be one Comms started, or one of the agent's own.
     async agentPost(c: JobContext, a: any) {
       try {
-        const w = work.get(c.jobId), ch = await channel(String(a?.channel ?? w?.channel ?? ''));
+        const w = work.get(c.jobId);
+        if (w?.sub || subDefs.has(c.agent.id)) return { status: 'error', reason: 'A subagent can\'t post in Comms' };
+        const ch = await channel(String(a?.channel ?? w?.channel ?? ''));
+        if (ch.archived) return { status: 'error', reason: 'This channel is archived' };
+        if (ch.kind === 'dm' && ch.agent !== c.agent.id) return { status: 'error', reason: 'That direct message belongs to another agent' };
         const m = await append({ channel: ch.id, from: c.agent.id, name: c.agent.n, text: text(a?.text), thread: await threadOf(ch.id, a?.thread), hop: (w?.hop ?? 0) + 1, level: isLocal(c.agent) ? 'local' : 'cloud', job: c.jobId });
         void route(m).catch(() => {});
         return { status: 'ok', id: m.id };
       } catch (e) { return { status: 'error', reason: (e as Error).message }; }
     },
     async agentRead(c: JobContext, a: any) {
-      try { return { status: 'ok', messages: readable(c.agent, await messages((await channel(String(a?.channel ?? ''))).id)).slice(-30).map(m => ({ id: m.id, from: who(m), text: m.text, thread: m.thread })) }; }
+      try {
+        const w = work.get(c.jobId);
+        if (w?.sub || subDefs.has(c.agent.id)) return { status: 'error', reason: 'A subagent can\'t read Comms' };
+        const ch = await channel(String(a?.channel ?? ''));
+        if (ch.kind === 'dm' && ch.agent !== c.agent.id) return { status: 'error', reason: 'That direct message belongs to another agent' };
+        return { status: 'ok', messages: readable(c.agent, await messages(ch.id)).slice(-30).map(m => ({ id: m.id, from: who(m), text: m.text, thread: m.thread })) };
+      }
       catch (e) { return { status: 'error', reason: (e as Error).message }; }
     },
     async spawn(c: JobContext, a: any) {
       const w = work.get(c.jobId);
       if (!w) return { status: 'error', reason: 'comms_spawn works only in a Comms conversation' };
-      if (w.sub) return { status: 'error', reason: 'A subagent can\'t start its own subagents' };
+      if (w.sub || subDefs.has(c.agent.id)) return { status: 'error', reason: 'A subagent can\'t start its own subagents' };
       if (w.subs >= MAX_SUBS) return { status: 'error', reason: `At most ${MAX_SUBS} subagents per job` };
       const role = typeof a?.role === 'string' ? a.role.trim().slice(0, 60) : '';
       if (!role || typeof a?.task !== 'string' || !a.task.trim() || a.task.length > 50_000) return { status: 'error', reason: 'Give the subagent a role and a task' };
@@ -249,13 +264,13 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
         brief: `${w.agent.brief}\n\nYou are a subagent of ${w.agent.n}, working as its ${role}. Do the task, then answer with what you found or did.`,
         realm: { ...w.agent.realm, tools: w.agent.realm.tools.filter(t => !t.startsWith('comms_')) } };
       subDefs.set(def.id, def);
-      await append({ channel: w.channel, from: w.agent.id, name: w.agent.n, text: `Started a subagent: ${role}`, thread: w.thread, sub: def.id, hop: w.hop, level: 'cloud', job: c.jobId });
+      await append({ channel: w.channel, from: w.agent.id, name: w.agent.n, text: `Started a subagent: ${role}`, thread: w.thread, sub: def.id, hop: w.hop, level: isLocal(w.agent) ? 'local' : 'cloud', job: c.jobId });
+      let id = '', ended: Promise<JobEnd> | undefined;
       try {
-        let id = '', ended: Promise<JobEnd> | undefined;
         await d.runner.startDef(def, a.task, { parent: c.jobId, onCreate: x => { id = x; ended = d.runner.waitEnd(x); work.set(x, { job: x, agent: def, channel: w.channel, thread: w.thread, hop: w.hop, sub: true, subs: 0, since: now().toISOString(), parent: c.jobId }); changed(); } });
         const end = await settle(id, ended!, def, w.channel, w.thread, w.hop, def.id);
         return end.outcome === 'done' ? { status: 'ok', answer: end.text ?? '(no answer)' } : { status: 'error', reason: end.detail ?? `${role} stopped` };
-      } catch (e) { return { status: 'error', reason: (e as Error).message }; }
+      } catch (e) { if (id) { work.delete(id); changed(); } return { status: 'error', reason: (e as Error).message }; }
       finally { subDefs.delete(def.id); }
     },
   };

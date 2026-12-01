@@ -1,10 +1,12 @@
 /* Weather page and the Overview readout. Arc marks temperature on the forecast charts. */
 .view-weather .wx-g{width:18px;height:18px;flex:none;fill:none;stroke:var(--ink-2);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 
-/* a low to high range on a scale shared with its neighbours; the tick is the temperature now */
-.view-weather .wx-track{position:relative;display:block;height:3px;background:var(--line-2)}
-.view-weather .wx-track i{position:absolute;top:0;bottom:0;background:var(--arc)}
-.view-weather .wx-track u{position:absolute;top:-4px;width:2px;height:11px;margin-left:-1px;background:var(--ink)}
+/* a low to high range on the shared 24° to 90° scale, pill-ended and coloured by temperature; the dot is the temperature now */
+.view-weather .wx-track{position:relative;display:block;height:6px;border-radius:var(--r-pill);background:var(--line-2)}
+.view-weather .wx-track i{position:absolute;top:0;bottom:0;border-radius:var(--r-pill)}
+.view-weather .wx-track u{position:absolute;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--t);box-shadow:0 0 0 2px var(--display),0 0 0 3px var(--ink-2)}
+.view-weather .wx-range{position:relative;display:block;height:6px;border-radius:var(--r-pill);background:var(--line-2)}
+.view-weather .wx-range i{position:absolute;top:0;bottom:0;border-radius:var(--r-pill)}
 .view-weather .wx-lo,.view-weather .wx-hi{font-size:var(--t-sm);color:var(--ink-2);text-align:right}
 .view-weather .wx-hi{text-align:left;color:var(--ink)}
 
@@ -12,8 +14,12 @@
 .view-weather .wx-rows{margin:0 -8px}
 .view-weather .wx-row{display:grid;grid-template-columns:minmax(120px,1.1fr) 18px 42px 36px minmax(64px,1fr) 36px;gap:10px;align-items:center;width:100%;min-height:50px;padding:6px 8px;background:none;border:0;border-top:1px solid var(--line);border-radius:var(--r-ctl);color:inherit;font:inherit;text-align:left;cursor:pointer}
 .view-weather .wx-row:first-child{border-top-color:transparent}
-.view-weather .wx-row:hover{background:var(--hover)}
+.view-weather .wx-row{transition:background-color var(--motion-fast) var(--ease-out)}
+.view-weather .wx-row:is(:hover,:focus-visible){background:var(--raised)}
 .view-weather .wx-row[aria-expanded="true"]{background:var(--raised)}
+.view-weather .wx-row:active{background:var(--hover);transition-duration:0s}
+.view-weather .wx-row .wx-now,.view-weather .wx-row .wx-lo,.view-weather .wx-row .wx-hi{font-variant-numeric:tabular-nums}
+.view-weather .wx-row .wx-now{justify-self:end}
 .view-weather .wx-row:focus-visible,.view-weather .wx-day:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
 .view-weather .wx-where{min-width:0}
 .view-weather .wx-where b{display:block;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -154,42 +160,57 @@
 .view-weather .wx-lead-body .wx-sub:first-child{padding-top:0}
 .view-weather .wx-hero{display:flex;align-items:center;gap:12px;padding:4px 0 12px}
 .view-weather .wx-hero .wx-g{width:34px;height:34px;stroke-width:1.2}
-.view-weather .wx-hero>b{font-size:28px;font-weight:500;line-height:1;color:var(--ink)}
+/* the one bold figure on the page: large and calm, in ink, no wash behind it */
+.view-weather .wx-hero>b{font-size:64px;font-weight:500;letter-spacing:-.03em;line-height:.9;color:var(--ink)}
+.view-weather .wx-pill .num{color:var(--ink);font-weight:500}
+.view-weather .wx-open .wx-pill{background:var(--display)}
 .view-weather .wx-sky{font-weight:500;color:var(--ink)}
-.view-weather .wx-feels{margin-top:2px;font-size:var(--t-sm);color:var(--ink-2)}
+.view-weather .wx-feels{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:var(--t-sm);color:var(--ink-2)}
 .view-weather .wx-sub{margin:0;padding:10px 0 6px;border-top:1px solid var(--line);font-size:var(--t-sm);font-weight:600;color:var(--ink-2)}
 
 .view-weather .wx-curve{position:relative;height:74px;margin-top:6px}
 .view-weather .wx-curve svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.view-weather .wx-curve polyline{fill:none;stroke:var(--arc);stroke-width:2}
+.view-weather .wx-curve polyline{fill:none;stroke:var(--arc);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.view-weather .wx-area{stroke:none;fill-opacity:.2}
+.view-weather .wx-curve .wx-dot{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--t);box-shadow:0 0 0 2px var(--display)}
+.view-weather .wx-open .wx-dot{box-shadow:0 0 0 2px var(--raised)}
 .view-weather .wx-curve span{position:absolute;transform:translate(-50%,-22px);font-size:var(--t-sm);color:var(--ink)}
 .view-weather .wx-hours{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));padding-bottom:10px}
 .view-weather .wx-hours>div{display:grid;justify-items:center;gap:5px;font-size:var(--t-xs);color:var(--ink-2)}
-.view-weather .wx-pop{min-height:13px;font-size:var(--t-xs);color:var(--arc-hi)}
+/* rain chances as small arc badges; an empty slot stays empty */
+.view-weather .wx-pop{min-height:13px}
+.view-weather .wx-pop:empty{padding:0;background:none}
 
 .view-weather .wx-week{padding-bottom:6px}
-.view-weather .wx-day{display:grid;grid-template-columns:82px 18px minmax(0,1fr) 34px 32px 32px;gap:8px;align-items:center;min-height:36px;border-top:1px solid var(--line)}
+/* a day: name, icon, the rain badge, low, the range bar on the week's scale, high; rounded hover rows */
+.view-weather .wx-day{display:grid;grid-template-columns:66px 18px minmax(0,1fr) 36px 28px minmax(64px,1.1fr) 28px;gap:6px;align-items:center;min-height:38px;margin:0 -6px;padding:0 6px;border-top:1px solid var(--line);border-radius:var(--r-ctl);transition:background-color var(--motion-fast) var(--ease-out)}
 .view-weather .wx-day:first-child{border-top:0}
+.view-weather .wx-day:is(:hover,:focus-visible){background:var(--hover)}
+.view-weather .wx-day:active{background:var(--hover);transition-duration:0s}
 .view-weather .wx-day>b{font-weight:500;color:var(--ink)}
 .view-weather .wx-day-d{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.view-weather .wx-day .wx-pop{text-align:right}
-.view-weather .wx-day .wx-hi{text-align:right}
+.view-weather .wx-day .wx-pop{justify-self:start}
+.view-weather .wx-day .wx-lo{text-align:right;color:var(--ink-2)}
+.view-weather .wx-day .wx-hi{text-align:left;color:var(--ink)}
 
-/* the rest of the forecast as label and value rows, two to a line */
-.view-weather .wx-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 24px;grid-column:1 / -1;margin-top:8px;border-top:1px solid var(--line)}
-.view-weather .wx-facts>div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}
-.view-weather .wx-facts span{font-size:var(--t-sm);color:var(--ink-2)}
-.view-weather .wx-facts b{font-weight:500;color:var(--ink);white-space:nowrap}
+/* the rest of the forecast as six quiet stat tiles, a responsive grid */
+.view-weather .wx-facts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;grid-column:1 / -1;margin-top:10px}
+.view-weather .wx-facts>div{display:flex;flex-direction:column;justify-content:center;gap:6px;min-width:0;padding:10px 12px;border-radius:var(--r-group);background:var(--raised)}
+.view-weather .wx-open .wx-facts>div{background:var(--display)}
+.view-weather .wx-facts span{font-size:var(--t-xs);color:var(--ink-2)}
+.view-weather .wx-facts b{font:600 var(--t-lg)/1.2 var(--num);font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+@media (prefers-reduced-motion:reduce){.view-weather .wx-row,.view-weather .wx-day{transition:none}}
 
 /* global view: one flat map. The night side is its memorable element; land, sea and outline stay a step apart in neutrals */
 .view-weather{--wx-night:var(--void);--wx-night-a:.6}
 :root[data-theme="apollo"] .view-weather{--wx-night:var(--ink);--wx-night-a:.12}
 .view-weather .wx-globe{position:relative}
-.view-weather .wx-map{position:relative;aspect-ratio:1000/437.4;overflow:clip;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.view-weather .wx-map{position:relative;aspect-ratio:1000/437.4;overflow:clip;border-radius:var(--r-group);background:var(--display);box-shadow:inset 0 0 0 1px var(--line);touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .view-weather .wx-map.wx-zoomed{touch-action:none;cursor:grab}
 .view-weather .wx-map.wx-drag{cursor:grabbing}
 .view-weather .wx-map>svg{position:absolute;inset:0;display:block;width:100%;height:100%}
 .view-weather .wx-sea{fill:var(--bezel)}
+.view-weather .wx-land{fill:var(--line-2);stroke:none}
 .view-weather .wx-hills{fill:var(--line-2);stroke:var(--tick);stroke-width:1;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .view-weather .wx-night{fill:var(--wx-night);fill-opacity:var(--wx-night-a);stroke:var(--line-2);stroke-width:1;vector-effect:non-scaling-stroke}
 .view-weather .wx-rim{fill:none;stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
@@ -202,25 +223,28 @@
 .view-weather .wx-mk.mute:not(:hover):not(:focus-visible):not([aria-pressed="true"]) b{visibility:hidden}
 .view-weather .wx-mk i{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%}
 .view-weather .wx-mk i::before,.view-weather .wx-key{content:"";width:7px;height:7px;border-radius:50%;background:var(--arc);box-shadow:0 0 0 1.5px var(--display)}
+.view-weather .wx-mk i::before{background:var(--t,var(--arc))}
 .view-weather .wx-mk.here i::before,.view-weather .wx-key.here{background:var(--ember);box-shadow:0 0 0 1.5px var(--display),0 0 0 3px var(--ember)}
 .view-weather .wx-mk.home i::before,.view-weather .wx-key.home{box-shadow:0 0 0 1.5px var(--display),0 0 0 3px var(--ink)}
 .view-weather .wx-mk[aria-pressed="true"] i{outline:2px solid var(--arc);outline-offset:-1px}
 .view-weather .wx-mk b{font-size:var(--t-xs);font-weight:500;line-height:1}
 .view-weather .wx-mk span{display:none;margin-left:3px;font-size:var(--t-xs);color:var(--ink-2)}
 .view-weather .wx-named .wx-mk span,.view-weather .wx-mk[aria-pressed="true"] span{display:inline}
-.view-weather .wx-mk:hover b,.view-weather .wx-mk[aria-pressed="true"] b{color:var(--arc-hi)}
+.view-weather .wx-mk:is(:hover,:focus-visible) b,.view-weather .wx-mk[aria-pressed="true"] b{color:var(--arc-hi)}
 .view-weather .wx-mk[aria-pressed="true"] span{color:var(--ink)}
 .view-weather .wx-cl{justify-content:center;width:22px;height:22px;margin:-11px 0 0 -11px;padding:0;background:var(--display);border:1.5px solid var(--arc);border-radius:50%}
 .view-weather .wx-cl.here{border-color:var(--ember)}
 .view-weather .wx-cl b{font-size:var(--t-xs);font-weight:600}
-.view-weather .wx-cl:hover{background:var(--raised)}
+.view-weather .wx-cl:is(:hover,:focus-visible){background:var(--raised)}
 .view-weather .wx-cl:focus-visible{outline-offset:2px}
-.view-weather .wx-tip{position:absolute;left:0;top:0;z-index:2;display:grid;gap:1px;padding:6px 9px;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-ctl);font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap;pointer-events:none}
+.view-weather .wx-tip{position:absolute;left:0;top:0;z-index:2;display:grid;gap:1px;padding:6px 9px;background:var(--material);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);box-shadow:var(--shadow-float),var(--material-edge);border:1px solid var(--line);border-radius:var(--r-ctl);font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap;pointer-events:none}
 .view-weather .wx-tip>b{font-weight:600;color:var(--ink)}
 .view-weather .wx-tip span b{font-weight:500;color:var(--ink)}
+@media (prefers-reduced-transparency:reduce){.view-weather .wx-tip{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none}}
+@media (prefers-contrast:more){.view-weather .wx-tip{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:var(--ink-3)}}
 .view-weather .wx-zoom{position:absolute;top:6px;right:6px;display:flex;gap:4px}
 .view-weather .wx-zoom .btn{background:var(--display);border:1px solid var(--line-2);color:var(--ink-2)}
-.view-weather .wx-zoom .btn:hover:not(:disabled){background:var(--raised);color:var(--ink)}
+.view-weather .wx-zoom .btn:is(:hover,:focus-visible):not(:disabled){background:var(--raised);color:var(--ink)}
 .view-weather .wx-legend{display:flex;flex-wrap:wrap;gap:4px 18px;margin:10px 0 0;font-size:var(--t-xs);color:var(--ink-2)}
 .view-weather .wx-legend span{display:inline-flex;align-items:center;gap:7px}
 .view-weather .wx-key{display:inline-block;flex:none}
@@ -237,13 +261,13 @@
 @container main (max-width:760px){
   .view-weather .wx-row{grid-template-columns:minmax(0,1fr) 18px 42px 36px minmax(64px,1fr) 36px}
   .view-weather .wx-fore{grid-template-columns:minmax(0,1fr)}
-  .view-weather .wx-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .view-weather .wx-facts{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @container main (max-width:440px){
-  .view-weather .wx-day{grid-template-columns:70px 18px minmax(0,1fr) 30px 30px}
+  .view-weather .wx-day{grid-template-columns:62px 18px 34px 28px minmax(0,1fr) 28px;gap:6px}
   .view-weather .wx-day-d{display:none}
   .view-weather .wx-row{grid-template-columns:minmax(0,1fr) 18px 38px 30px minmax(36px,.6fr) 30px;gap:7px}
-  .view-weather .wx-facts{grid-template-columns:minmax(0,1fr)}
+  .view-weather .wx-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 
 /* ---------- Overview: thermometer tape, reading and where it is, then the clock ---------- */
@@ -256,11 +280,11 @@
 .sec-command .ov-tape-t{position:relative;width:3px;background:var(--line-2)}
 .sec-command .ov-tape-t i{position:absolute;left:0;right:0;bottom:0;background:var(--arc)}
 .sec-command .ov-tape-t i::after{content:"";position:absolute;top:-1px;left:-3px;width:9px;height:2px;background:var(--ink)}
-.sec-command .ov-wx-now b{display:block;font:500 var(--t-2xl)/1 var(--num);color:var(--ink)}
+.sec-command .ov-wx-now b{display:block;font:500 var(--t-2xl)/1.05 var(--num);letter-spacing:-.02em;color:var(--ink)}
 .sec-command .ov-wx-at{display:flex;align-items:center;gap:4px;max-width:210px;margin-top:4px;font-size:var(--t-sm);color:var(--ink-2)}
 .sec-command .ov-wx-at .ic{flex:none;margin-left:-1px}
 .sec-command .ov-wx-at span{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.sec-command .ov-wx:hover .ov-wx-now b{color:var(--arc-hi)}
+.sec-command .ov-wx:is(:hover,:focus-visible) .ov-wx-now b{color:var(--arc-hi)}
 .sec-command .ov-wx:focus-visible{outline:2px solid var(--arc);outline-offset:4px;border-radius:var(--r-ctl)}
 /* while the first reading is on its way: the same footprint, so nothing beside it moves */
 .sec-command .ov-wx-wait{flex-direction:column;justify-content:center;gap:10px;width:132px}

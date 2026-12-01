@@ -1,8 +1,8 @@
 import { createElement as h } from 'react';
 import { render } from 'ink';
 import { spawn } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readdir, readFile, realpath } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
 import { brain } from './brain.ts';
 import { sessions } from './session.ts';
 import { pickSession } from './commands.ts';
@@ -13,14 +13,25 @@ import { App } from './tui/App.ts';
 export async function completeFiles(cwd: string, prefix: string): Promise<string[]> {
   if (prefix.startsWith('/') || prefix.split('/').includes('..')) return [];
   const dir = prefix.includes('/') ? prefix.slice(0, prefix.lastIndexOf('/') + 1) : '', base = prefix.slice(dir.length);
-  const entries = await readdir(join(cwd, dir), { withFileTypes: true }).catch(() => []);
+  const root = await realpath(cwd).catch(() => null);
+  if (!root) return [];
+  const target = await realpath(join(root, dir)).catch(() => null);
+  if (!target || (target !== root && !target.startsWith(root + sep))) return [];
+  const entries = await readdir(target, { withFileTypes: true }).catch(() => []);
   return entries.filter(e => e.name.startsWith(base) && (base.startsWith('.') || !e.name.startsWith('.')))
     .map(e => dir + e.name + (e.isDirectory() ? '/' : '')).sort().slice(0, 50);
 }
 // The branch for the header, read straight from .git/HEAD (no git process); none outside a repo.
 export async function branchOf(cwd: string): Promise<string | undefined> {
   for (let dir = cwd; ; dir = dirname(dir)) {
-    const head = await readFile(join(dir, '.git', 'HEAD'), 'utf8').catch(() => null);
+    const dotGit = join(dir, '.git');
+    let gitDir = dotGit;
+    const pointer = await readFile(dotGit, 'utf8').catch(() => null);
+    if (pointer !== null) {
+      const match = /^gitdir:\s*(.+)$/m.exec(pointer);
+      if (match) gitDir = resolve(dir, match[1].trim());
+    }
+    const head = await readFile(join(gitDir, 'HEAD'), 'utf8').catch(() => null);
     if (head !== null) return /^ref: refs\/heads\/(.+)$/m.exec(head)?.[1] ?? head.trim().slice(0, 7);
     if (dirname(dir) === dir) return undefined;
   }

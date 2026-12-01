@@ -1,6 +1,7 @@
 import { WALLED } from './agents.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { resolve as resolvePath } from 'node:path';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve as resolvePath } from 'node:path';
 import type { Vault } from './vault.ts';
 import type { EventLog, Action } from './log.ts';
 import type { Approval, createPolicy } from './policy.ts';
@@ -20,11 +21,28 @@ const ACTION_OF: Record<string, Action> = { vault_read: 'read', vault_write: 'lo
 // §7d: outside its realm an agent stops and asks.
 const OUTSIDE = 'reading another agent\'s workspace or local-only vault folders needs you';
 // Files that would change how the next run behaves (its permissions, hooks, MCP servers, instructions) always ask.
-const CONFIG = /(^|\/)(\.claude(\/|$)|\.mcp\.json$|CLAUDE\.md$|AGENTS\.md$|\.git\/hooks(\/|$)|\.codex(\/|$)|\.cursor(\/|$)|opencode\.json$)/;
+const CONFIG = /(^|\/)(\.claude(\/|$)|\.mcp\.json$|CLAUDE\.md$|AGENTS\.md$|\.git\/hooks(\/|$)|\.codex(\/|$)|\.cursor(\/|$)|opencode\.json$)/i;
 const safePath = (p: unknown): p is string => typeof p === 'string' && p.length <= 500 && /\.md$/i.test(p) && !p.startsWith('/') && !p.split(/[\\/]/).some(s => s === '..' || s === '');
 
+function realPath(p: string): string {
+  const tail: string[] = [];
+  let cur = resolvePath(p);
+  for (let depth = 0; depth < 32;) {
+    try { return tail.length ? join(realpathSync(cur), ...tail.reverse()) : realpathSync(cur); }
+    catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return resolvePath(p);
+      try { if (lstatSync(cur).isSymbolicLink()) { cur = resolvePath(dirname(cur), readlinkSync(cur)); depth++; continue; } } catch {}
+      const parent = dirname(cur);
+      if (parent === cur) return resolvePath(p);
+      tail.push(cur.slice(parent.length).replace(/^\/+/, ''));
+      cur = parent;
+    }
+  }
+  return resolvePath(p);
+}
+
 export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnType<typeof createPolicy>; approvals: Approvals; sendDraft?: (draftId: string, version: string) => Promise<void>;
-  delegate?: (c: JobContext, a: unknown) => Promise<Result>; comms?: Pick<Comms, 'agentPost' | 'agentRead' | 'spawn'> }) {
+  delegate?: (c: JobContext, a: unknown) => Promise<Result>; comms?: Pick<Comms, 'agentPost' | 'agentRead' | 'spawn'> & Partial<Pick<Comms, 'agent'>> }) {
   // The agent stops and asks (spec §7d), and waits: a CLI turn can't come back later for an answer.
   async function ask(c: JobContext, action: Action, detail: string, why: string, rememberable = false): Promise<Approval | Result> {
     const r = await d.approvals.request({ agent: c.agent.id, action, detail, why, jobId: c.jobId, rememberable });
@@ -45,14 +63,19 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
   }
 
   const inRealm = (c: JobContext, path: string) => c.agent.realm.folders.some(f => path.toLowerCase().startsWith(f.toLowerCase().replace(/\/$/, '') + '/'));
-  const inWorkspace = (c: JobContext, p: string) => { const ws = c.agent.realm.workspace.replace(/\/$/, ''), abs = resolvePath(ws, p); return abs === ws || abs.startsWith(ws + '/'); };
+  const inWorkspace = (c: JobContext, p: string) => {
+    const ws = realPath(c.agent.realm.workspace).replace(/\/$/, ''), abs = realPath(resolvePath(ws, p));
+    const cmp = (s: string) => process.platform === 'darwin' ? s.toLowerCase() : s;
+    return cmp(abs) === cmp(ws) || cmp(abs).startsWith(cmp(ws) + '/');
+  };
 
   const tools: Record<string, (c: JobContext, a: any) => Promise<Result>> = {
     // Claude Code's --permission-prompt-tool: anything touching a path outside the workspace, or unsandboxed Bash, waits for Daniel.
     async approve(c, a) {
       const name = String(a?.tool_name ?? ''), input = a?.input && typeof a.input === 'object' ? a.input : {};
       const path = [input.file_path, input.notebook_path, input.path].find(v => typeof v === 'string') as string | undefined;
-      const risky = name === 'Bash' || (path !== undefined && (!inWorkspace(c, path) || CONFIG.test(path)));
+      const resolved = path !== undefined ? realPath(resolvePath(c.agent.realm.workspace, path)) : undefined;
+      const risky = name === 'Bash' || (path !== undefined && (!inWorkspace(c, path) || CONFIG.test(path) || CONFIG.test(resolved!)));
       if (!risky) return { behavior: 'allow', updatedInput: input };
       const detail = `${name} ${path ?? String(input.command ?? '')}`.trim().slice(0, 500);
       const r = await ask(c, 'local.write', detail, `${c.agent.n} wants to use ${name} ${path && inWorkspace(c, path) ? 'on its own configuration' : 'outside its workspace'}`);
@@ -85,7 +108,7 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
         const fm = prev?.fm ?? { id: `note-${randomUUID()}`, type: 'note', sensitivity: await d.vault.sensitivityFor(a.path), source: { kind: 'service', ref: `agent:${c.agent.id}` } };
         await d.vault.write(a.path, fm as never, a.body);
         return { path: a.path };
-      });
+      }, approval);
     },
     // A proposal is only a suggestion: it reaches the calendar when Daniel approves it with a passkey (gcal.ts).
     async propose_event(c, a) {
@@ -146,6 +169,9 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     if (!fn) return null;
     // A protected ceiling (money, Recruiter sending) answers with its own reason and is logged by the policy.
     const action = ACTION_OF[tool];
+    const isSub = !!d.comms?.agent?.(c.agent.id);
+    if (tool.startsWith('comms_') && isSub)
+      return { status: 'denied', reason: `${tool} isn't one of ${c.agent.n}'s tools` };
     if (tool !== 'approve' && !tool.startsWith('comms_') && !c.agent.realm.tools.includes(tool) && !(action && d.policy.decision(c.agent, action) === 'deny'))
       return { status: 'denied', reason: `${tool} isn't one of ${c.agent.n}'s tools` };
     return fn(c, input);

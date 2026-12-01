@@ -6,7 +6,7 @@
   const date = (iso) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
   const ago = (iso) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.floor(m / 60) + 'h ago' : Math.floor(m / 1440) + 'd ago'; };
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-  const meter = (pct, label) => `<span class="us-meter" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(label)}"><i style="width:${pct}%"></i></span>`;
+  const meter = (pct, label) => h.meter(pct / 100, { thin: true, cls: 'us-meter', attrs: `role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(label)}"` });
   function win(t, w) {
     const reading = w.resetsAt ? `Resets in ${H.usage.untilText(w.resetsAt)}, ${clock(w.resetsAt)}` : 'This window has already reset';
     const trail = `<span class="num us-pct${w.usedPct >= 90 ? ' hot' : ''}">${w.usedPct}% used, ${100 - w.usedPct}% left</span>${meter(w.usedPct, `${t.name} ${w.label} usage`)}`;

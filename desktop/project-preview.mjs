@@ -387,7 +387,7 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
     const canceled = new Promise(resolve=>{entry.cancelPick=resolve;});
     try {
       entry.wc.focus();
-      const selector = await Promise.race([inPickerWorld(entry,pickerScript),canceled]);
+      const selector = await Promise.race([inPickerWorld(entry,pickerScript).catch(()=>null),canceled]);
       if (!selector || !entry.visible || !bound(event,handle) || entry.wc.getURL()!==address.href) return {ok:false,canceled:true};
       if (typeof selector!=='string' || selector.length>400 || !/^[A-Za-z0-9_#:() >-]+$/.test(selector)) return denied();
       return {ok:true,address:address.origin+address.pathname,selector};

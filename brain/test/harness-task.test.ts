@@ -30,6 +30,16 @@ function parent(over: Partial<HarnessConfig> = {}, extra: Partial<HarnessContext
 }
 const call = (s: ReturnType<typeof setup>, p: ReturnType<typeof parent>, input: object) => s.runTool('task', input, p.ctx) as Promise<{ ok: boolean; output: string }>;
 
+test('only the parent turn can consume its steering request', async () => {
+  let consumed = 0;
+  const p = parent({}, {takeSteering:async()=>{consumed++;return 'Parent-only follow-up';}});
+  const s = setup(async ctx=>await ctx.takeSteering?.(true) ?? 'Child has no parent steering');
+  const result = await call(s,p,{role:'reader',prompt:'Read the fixture'});
+  assert.equal(result.ok,true);
+  assert.match(result.output,/Child has no parent steering/);
+  assert.equal(consumed,0);
+});
+
 test('a child refused a tool its parent did not give it; allowed tools run and the child reports back', async () => {
   const s = setup(async ctx => {
     const bash = await ctx.runTool('bash', { command: 'ls' }) as any, read = await ctx.runTool('read_file', { path: 'a' }) as any;

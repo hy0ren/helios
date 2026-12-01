@@ -26,7 +26,7 @@ export interface ChatRequest {
 export interface ChatEvent { event: 'meta' | 'text' | 'thinking' | 'done' | 'error'; data: Record<string, unknown> }
 export interface ChatSource { lib: string; t: string; ref: string; s?: string }
 interface Dependencies {
-  dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'>; caps: Caps; models: Pick<ModelManager, 'url'> & Partial<Pick<ModelManager, 'choices'>>;
+  dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'> & Partial<Pick<Index, 'list'>>; caps: Caps; models: Pick<ModelManager, 'url'> & Partial<Pick<ModelManager, 'choices'>>;
   local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; free?: Pick<Free, 'stream'>; internet?: () => Promise<boolean>;
   ground?: (text: string) => Promise<{ passages: ChatSource[]; block: string }>;
   replyMs?: number; keepMs?: number; capabilities?: Pick<ReturnType<typeof createCapabilities>, 'claude' | 'codex'>;
@@ -94,7 +94,12 @@ export function createChatService(deps: Dependencies) {
       if (controller.signal.aborted) throw new Error('Reply interrupted');
       // The probe can take 3 s offline: run it beside the vault reads, not in front of the reply.
       const online = (deps.internet ?? realProbe)().catch(() => false);
-      if (req.chatId) { note = (await deps.vault.list('Chats')).find(n => n.fm.id === id); if (!note || note.fm.type !== 'chat') throw new Error('Chat not found'); }
+      if (req.chatId) {
+        const ref = (deps.index.list?.('chats') as { id?: string; provenance?: { ref?: string } }[] | undefined)?.find(r => r.id === id)?.provenance?.ref;
+        if (ref) note = await deps.vault.read(ref).catch(() => undefined);
+        if (!note || note.fm.id !== id) note = (await deps.vault.list('Chats')).find(n => n.fm.id === id);
+        if (!note || note.fm.type !== 'chat') throw new Error('Chat not found');
+      }
       let level: Sensitivity = note ? await deps.vault.sensitivityFor(note.path) : 'cloud';
       const grounded = await (deps.ground?.(req.text) ?? Promise.resolve({ passages: [], block: '' })).catch(() => ({ passages: [], block: '' }));
       sources = [...grounded.passages];
@@ -157,7 +162,7 @@ export function createChatService(deps: Dependencies) {
       }
       if (!success || controller.signal.aborted) throw new Error('Reply interrupted');
       if (!req.chatId) {
-        try { note.fm.title = fallbackTitle(await localText([{ role: 'system', content: 'Give a title of at most six words. Return only the title.' }, { role: 'user', content: req.text }], controller.signal)); } catch { /* Keep the local fallback when the title model is unavailable. */ }
+        try { note.fm.title = fallbackTitle(await localText([{ role: 'system', content: 'Give a title of at most six words. Return only the title.' }, { role: 'user', content: req.text.slice(0, 1000) }], AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]))); } catch { /* Keep the local fallback when the title model is unavailable. */ }
       }
       if (controller.signal.aborted) throw new Error('Reply interrupted');
     } catch (e) {
@@ -188,7 +193,7 @@ export function createChatService(deps: Dependencies) {
     let id = '', hub: Hub | undefined;
     try {
       for await (const e of run(input, signal)) {
-        if (e.event === 'meta') { id = e.data.chatId as string; hub = { events: [], subs: new Set(), done: false }; runs.set(id, hub); }
+        if (e.event === 'meta' && !hub) { id = e.data.chatId as string; hub = { events: [], subs: new Set(), done: false }; runs.set(id, hub); }
         if (hub) publish(hub, e);
         yield e;
       }

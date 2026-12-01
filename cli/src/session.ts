@@ -9,27 +9,34 @@ export interface SessionSummary { id: string; cwd: string; dirs: string[]; backe
 export interface ModelChoices { choices: { claude: string; codex: string; general: string; coder: string }; claude: string[]; codex: string[]; local: { id: string; name: string; role: 'general' | 'coder'; loaded: boolean }[] }
 const base = '/api/harness/sessions';
 
+function sessionId(id: string): string {
+  if (!id || id === '.' || id === '..' || /[\/\\?\x00-\x1f\x7f]/.test(id) || id.includes('..')) {
+    throw new Error('Invalid session id');
+  }
+  return encodeURIComponent(id);
+}
+
 // Thin client for the brain's harness sessions; all authority stays in the brain.
 export function sessions(brain: Brain = defaultBrain) {
   return {
     list: (): Promise<SessionSummary[]> => brain.get(base),
-    get: (id: string): Promise<SessionSummary> => brain.get(`${base}/${id}`),
+    get: (id: string): Promise<SessionSummary> => brain.get(`${base}/${sessionId(id)}`),
     create: (body: { cwd: string; backend: string; mode: string; dirs?: string[]; team?: string; noninteractive?: boolean }): Promise<{ id: string }> => brain.post(base, body),
     teams: (): Promise<TeamSummary[]> => brain.get('/api/harness/teams'),
     propose: (task: string, cwd: string): Promise<{ team: TeamDetail; why: string[] }> => brain.post('/api/harness/teams/propose', { task, cwd }),
     setTeamModel: (name: string, who: string, model: string): Promise<TeamDetail> => brain.post(`/api/harness/teams/${encodeURIComponent(name)}/model`, { who, model }),
-    send: (id: string, text: string): Promise<{ turnId: string }> => brain.post(`${base}/${id}/messages`, { text }),
-    config: (id: string, patch: { backend?: string; mode?: string; dirs?: string[]; effort?: string; team?: string }): Promise<SessionSummary> => brain.post(`${base}/${id}/config`, patch),
+    send: (id: string, text: string): Promise<{ turnId: string }> => brain.post(`${base}/${sessionId(id)}/messages`, { text }),
+    config: (id: string, patch: { backend?: string; mode?: string; dirs?: string[]; effort?: string; team?: string }): Promise<SessionSummary> => brain.post(`${base}/${sessionId(id)}/config`, patch),
     // Daniel's saved model per provider, shared with the app's chat.
     choices: (): Promise<ModelChoices> => brain.get('/api/model-choices'),
     choose: (patch: Partial<ModelChoices['choices']>): Promise<ModelChoices> => brain.patch('/api/model-choices', patch),
     addModel: (body: { repo: string; file: string; role: string; name: string }): Promise<{ id: string; name: string; state: string }> => brain.post('/api/models', body),
-    interrupt: (id: string) => brain.post(`${base}/${id}/interrupt`, {}),
-    permission: (id: string, pid: string, decision: 'allow' | 'always' | 'deny') => brain.post(`${base}/${id}/permissions/${encodeURIComponent(pid)}`, { decision }),
+    interrupt: (id: string) => brain.post(`${base}/${sessionId(id)}/interrupt`, {}),
+    permission: (id: string, pid: string, decision: 'allow' | 'always' | 'deny') => brain.post(`${base}/${sessionId(id)}/permissions/${encodeURIComponent(pid)}`, { decision }),
     async *events(id: string, after = 0, signal?: AbortSignal, onOpen?: () => void): AsyncIterable<WireEvent> {
       // An event saved while the replay is read can arrive twice (replay, then live); seq makes it once.
       let seen = after;
-      for await (const e of brain.stream(`${base}/${id}/events?after=${after}`, { method: 'GET', signal, onOpen })) {
+      for await (const e of brain.stream(`${base}/${sessionId(id)}/events?after=${after}`, { method: 'GET', signal, onOpen })) {
         const event = e.data as WireEvent;
         if (event.seq <= seen) continue;
         seen = event.seq; yield event;

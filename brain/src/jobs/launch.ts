@@ -10,16 +10,20 @@ export type Parsed = { steps: [string, string[]][]; end?: { ok: true } | { ok: f
 // (sudo --preserve-env), never in argv.
 export const agentUser = (agent: AgentDef) => (agent.tool === 'local-coder' || agent.tool === 'local-general' ? 'helios-agent-local' : 'helios-agent');
 export const AGENT_USERS = ['helios-agent', 'helios-agent-local'];
+// For a run that exits 127, the shell's code when the program it was to exec isn't on that user's PATH. Read from the
+// spec's own argv: sudo's user is third, and the program follows the shell, its script, its name and the workspace.
+export const notInstalled = (spec: LaunchSpec) => `${spec.args[spec.args.indexOf('/bin/sh') + 5]} isn't installed for ${spec.args[2]}`;
 const WAIT_MS = 12 * 3_600_000; // a tool call may wait as long as an approval does
 
 export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
-  o: { jobDir: string; token: string; url: string; mcp: McpCommand; localUrl?: string | null; user?: string }): LaunchSpec {
+  o: { jobDir: string; token: string; url: string; mcp: McpCommand; localUrl?: string | null; user?: string; claudeToken?: string | null }): LaunchSpec {
   const input = `${agent.brief}\n\nTask: ${task}\n`;
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: process.env.LANG ?? 'en_US.UTF-8', HELIOS_JOB_TOKEN: o.token, HELIOS_URL: o.url };
   const keep = ['HELIOS_JOB_TOKEN', 'HELIOS_URL'];
   // A team run picks the user for the whole team (CLI Task 12); otherwise the agent's model decides.
-  const SUDO = ['-n', '-u', o.user ?? agentUser(agent), '-H'];
-  const cwd = agent.realm.workspace;
+  const user = o.user ?? agentUser(agent), SUDO = ['-n', '-u', user, '-H'];
+  // A workspace is private to its user, so the brain can't start inside it: the shell, already that user, moves there.
+  const ws = agent.realm.workspace, cwd = '/', IN_WORKSPACE = ['/bin/sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', ws];
   // Only on the agent's own tool: a capped Claude agent falling back to the local coder can't take a Claude model name.
   const model = target === agent.tool ? agent.model : undefined, effort = target === agent.tool ? agent.effort : undefined;
   if (target === 'claude') {
@@ -28,25 +32,28 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
       // The bash sandbox writes only inside the working directory, the agent's workspace.
       'settings.json': JSON.stringify({ sandbox: { enabled: true, autoAllowBashIfSandboxed: true } }),
     };
+    // Daniel's call Dec 1: a subscription token (claude setup-token) from .env signs the cloud user's Claude in, because that
+    // hidden user can't save a login of its own. Environment only, and never for the local user.
+    const login: NodeJS.ProcessEnv = o.claudeToken && user === 'helios-agent' ? { CLAUDE_CODE_OAUTH_TOKEN: o.claudeToken } : {};
     // --setting-sources '': user and project settings (a .claude/settings.json the agent wrote) never apply; only --settings does.
-    return { cmd: 'sudo', cwd, env: { ...env, MCP_TOOL_TIMEOUT: String(WAIT_MS) }, input, files, args: [...SUDO, `--preserve-env=${[...keep, 'MCP_TOOL_TIMEOUT']}`, 'claude', '-p', '--output-format', 'stream-json', '--verbose',
+    return { cmd: 'sudo', cwd, env: { ...env, MCP_TOOL_TIMEOUT: String(WAIT_MS), ...login }, input, files, args: [...SUDO, `--preserve-env=${[...keep, 'MCP_TOOL_TIMEOUT', ...Object.keys(login)]}`, ...IN_WORKSPACE, 'claude', '-p', '--output-format', 'stream-json', '--verbose',
       '--setting-sources', '', '--strict-mcp-config', '--mcp-config', `${o.jobDir}/mcp.json`, '--permission-prompt-tool', 'mcp__helios__approve', '--settings', `${o.jobDir}/settings.json`,
       ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])] };
   }
   if (target === 'hermes') {
     // Its config (model, the helios MCP server, no skills hub) is ops/hermes.sh's, in helios-agent's ~/.hermes. The prompt
     // is a job file, so argv (visible in ps) holds only a pointer to it.
-    return { cmd: 'sudo', cwd, env, input: '', files: { 'task.md': input }, args: [...SUDO, `--preserve-env=${keep}`, 'hermes', 'chat', '-q',
+    return { cmd: 'sudo', cwd, env, input: '', files: { 'task.md': input }, args: [...SUDO, `--preserve-env=${keep}`, ...IN_WORKSPACE, 'hermes', 'chat', '-q',
       `Your brief and task are in ${o.jobDir}/task.md. Read it and do the task. Use only the helios tools for the vault and to ask Daniel.`] };
   }
   if (target === 'cursor') {
     // Its Helios MCP server is ops/cursor-agent.sh's, in helios-agent's ~/.cursor. --force only auto-runs inside the OS sandbox.
-    return { cmd: 'sudo', cwd, env, input: '', files: { 'task.md': input }, args: [...SUDO, `--preserve-env=${keep}`, 'cursor-agent', '-p', '--output-format', 'stream-json',
-      '--workspace', cwd, '--sandbox', 'enabled', '--force', '--approve-mcps', ...(model ? ['--model', model] : []), `Your brief and task are in ${o.jobDir}/task.md. Read it and do the task. Use only the helios tools for the vault and to ask Daniel.`] };
+    return { cmd: 'sudo', cwd, env, input: '', files: { 'task.md': input }, args: [...SUDO, `--preserve-env=${keep}`, ...IN_WORKSPACE, 'cursor-agent', '-p', '--output-format', 'stream-json',
+      '--workspace', ws, '--sandbox', 'enabled', '--force', '--approve-mcps', ...(model ? ['--model', model] : []), `Your brief and task are in ${o.jobDir}/task.md. Read it and do the task. Use only the helios tools for the vault and to ask Daniel.`] };
   }
   if (target === 'codex') {
-    return { cmd: 'sudo', cwd, env, input, files: {}, args: [...SUDO, `--preserve-env=${keep}`, 'codex', 'exec', '--json', '--sandbox', 'workspace-write',
-      '--skip-git-repo-check', '-C', cwd, ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '-c', `mcp_servers.helios.command=${JSON.stringify(o.mcp.command)}`,
+    return { cmd: 'sudo', cwd, env, input, files: {}, args: [...SUDO, `--preserve-env=${keep}`, ...IN_WORKSPACE, 'codex', 'exec', '--json', '--sandbox', 'workspace-write',
+      '--skip-git-repo-check', '-C', ws, ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '-c', `mcp_servers.helios.command=${JSON.stringify(o.mcp.command)}`,
       '-c', `mcp_servers.helios.args=${JSON.stringify(o.mcp.args)}`, '-c', `mcp_servers.helios.env_vars=${JSON.stringify(keep)}`,
       '-c', `mcp_servers.helios.tool_timeout_sec=${WAIT_MS / 1000}`, '-'] };
   }
@@ -60,7 +67,7 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
     permission: { edit: 'allow', bash: 'deny', webfetch: 'deny', external_directory: 'deny' },
   });
   return { cmd: 'sudo', cwd, input, files: {}, env: { ...env, OPENCODE_CONFIG_CONTENT: config, OPENCODE_DISABLE_PROJECT_CONFIG: '1' },
-    args: [...SUDO, `--preserve-env=${[...keep, 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_DISABLE_PROJECT_CONFIG']}`, 'opencode', 'run', '--format', 'json', ...(own ? [...(model ? ['--model', model] : []), ...(effort ? ['--variant', effort] : [])] : ['--model', `helios/${target}`])] };
+    args: [...SUDO, `--preserve-env=${[...keep, 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_DISABLE_PROJECT_CONFIG']}`, ...IN_WORKSPACE, 'opencode', 'run', '--format', 'json', ...(own ? [...(model ? ['--model', model] : []), ...(effort ? ['--variant', effort] : [])] : ['--model', `helios/${target}`])] };
 }
 
 const short = (s: string) => (s.length > 120 ? s.slice(0, 117) + '…' : s);

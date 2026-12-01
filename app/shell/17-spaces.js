@@ -12,7 +12,7 @@
     if (key !== drawn) {
       drawn = key;
       for (let i = H.sections.length - 1; i >= 0; i--) if (H.sections[i].user) H.sections.splice(i, 1);
-      all.filter(s => s.kind === 'section').forEach(s => H.sections.push({ id: s.id, label: s.label, icon: s.icon, def: s.pages[0].id, user: true,
+      all.filter(s => s.kind === 'section').forEach(s => H.sections.push({ id: s.id, label: s.label, icon: s.icon, def: s.pages[0] ? s.pages[0].id : '', user: true,
         tree: [...s.pages.map(p => ({ id: p.id, label: p.label, icon: p.icon, isNew: true })), { add: 'page', label: 'New page' }] }));
       const pillars = H.sections.find(s => s.id === 'pillars'), kept = pillars.tree.filter(n => !n.user), at = kept.findIndex(n => n.add);
       kept.splice(at < 0 ? kept.length : at, 0, ...all.filter(s => s.kind === 'pillar').map(s => ({ id: s.id, label: s.label, icon: s.icon, isNew: true, user: true,
@@ -38,11 +38,11 @@
   const confirm = (title, text, submit, run) => H.openDialog({ title, text, fields: '', submit, onSubmit() { run(); return true; } });
   const TRASHED = 'It moves to Trash in Command center, so you can still restore it.';
 
-  const addPage = (space) => named('New page', 'Name', '', 'Add page', label => call('POST', `/api/spaces/${space.id}/pages`, { label }, p => {
+  const addPage = (space) => named('New page', 'Name', '', 'Add page', label => call('POST', `/api/spaces/${encodeURIComponent(space.id)}/pages`, { label }, p => {
     next = space.kind === 'pillar' ? ['pillars', space.id + ':' + p.id] : [space.id, p.id]; H.toast(`Added ${p.label}`); }));
 
   H.spaces = {
-    create(kind, label, icon, pages, go) { return call('POST', '/api/spaces', { kind, label, icon, pages }, s => { next = kind === 'pillar' ? ['pillars', s.id] : [s.id, s.pages[0].id]; H.toast(`Added ${s.label}`); }); },
+    create(kind, label, icon, pages, go) { return call('POST', '/api/spaces', { kind, label, icon, pages }, s => { next = kind === 'pillar' ? ['pillars', s.id] : (s.pages && s.pages[0] ? [s.id, s.pages[0].id] : ['command', 'overview']); H.toast(`Added ${s.label}`); }); },
     addPage() { const hit = owner(H.current); if (hit) addPage(hit.space); },
     /* the header buttons on an added page */
     actions(ctx) {
@@ -54,13 +54,17 @@
       const hit = owner(ctx); if (!hit) return false;
       const { space, page } = hit, word = space.kind === 'pillar' ? 'pillar' : 'section';
       if (kind === 'add-page') addPage(space);
-      else if (kind === 'rename-page') named('Rename page', 'Name', page.label, 'Rename', label => call('PATCH', `/api/spaces/${space.id}/pages/${page.id}`, { label }, () => H.toast('Renamed')));
-      else if (kind === 'del-page') confirm(`Delete ${page.label}?`, 'Its notes go with it. ' + TRASHED, 'Delete page', () => call('DELETE', `/api/spaces/${space.id}/pages/${page.id}`, undefined, () => {
-        const rest = space.pages.filter(p => p.id !== page.id)[0]; H.toast(`Deleted ${page.label}`); H.navigate(ctx.section, space.kind === 'pillar' ? space.id : rest.id); }));
-      else if (kind === 'rename-space') named('Rename ' + word, 'Name', space.label, 'Rename', label => call('PATCH', `/api/spaces/${space.id}`, { label }, () => H.toast('Renamed')));
+      else if (kind === 'rename-page') named('Rename page', 'Name', page.label, 'Rename', label => call('PATCH', `/api/spaces/${encodeURIComponent(space.id)}/pages/${encodeURIComponent(page.id)}`, { label }, () => H.toast('Renamed')));
+      else if (kind === 'del-page') confirm(`Delete ${page.label}?`, 'Its notes go with it. ' + TRASHED, 'Delete page', () => call('DELETE', `/api/spaces/${encodeURIComponent(space.id)}/pages/${encodeURIComponent(page.id)}`, undefined, () => {
+        const rest = space.pages.filter(p => p.id !== page.id)[0]; H.toast(`Deleted ${page.label}`);
+        if (space.kind === 'pillar') H.navigate(ctx.section, space.id);
+        else if (rest) H.navigate(ctx.section, rest.id);
+        else H.navigate('command', 'overview');
+      }));
+      else if (kind === 'rename-space') named('Rename ' + word, 'Name', space.label, 'Rename', label => call('PATCH', `/api/spaces/${encodeURIComponent(space.id)}`, { label }, () => H.toast('Renamed')));
       else if (kind === 'del-space') confirm(`Delete ${space.label}?`, 'Every page and note in it goes with it. ' + TRASHED, 'Delete ' + word, () => {
         if (space.kind === 'pillar') H.navigate('pillars', 'wellness');
-        call('DELETE', `/api/spaces/${space.id}`, undefined, () => H.toast(`Deleted ${space.label}`)); });
+        call('DELETE', `/api/spaces/${encodeURIComponent(space.id)}`, undefined, () => H.toast(`Deleted ${space.label}`)); });
       else return false;
       return true;
     },
@@ -72,10 +76,10 @@
         submit: 'Save note',
         onSubmit(form) {
           const title = form.querySelector('[name=title]').value, body = form.querySelector('[name=body]').value;
-          (n ? H.call('PATCH', '/api/notes/' + n.id, { title, body }) : H.call('POST', '/api/notes', { folder, title, body })).then(() => H.toast('Saved'), e => H.toast(e.message));
+          (n ? H.call('PATCH', '/api/notes/' + encodeURIComponent(n.id), { title, body }) : H.call('POST', '/api/notes', { folder, title, body })).then(() => H.toast('Saved'), e => H.toast(e.message));
           return true;
         } });
     },
-    delNote(n) { confirm(`Delete ${n.title}?`, TRASHED, 'Delete note', () => call('DELETE', '/api/notes/' + n.id, undefined, () => H.toast(`Deleted ${n.title}`))); }
+    delNote(n) { confirm(`Delete ${n.title}?`, TRASHED, 'Delete note', () => call('DELETE', '/api/notes/' + encodeURIComponent(n.id), undefined, () => H.toast(`Deleted ${n.title}`))); }
   };
 })();

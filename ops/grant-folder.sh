@@ -55,12 +55,13 @@ validate() {
   [[ $FOLDER != "$HOME_DIR" ]] || die "won't grant your home folder"
   inside "$FOLDER" "$HOME_DIR" || die "$FOLDER isn't inside $HOME_DIR"
   [[ $(stat -f %Su "$FOLDER") == "$OWNER" ]] || die "$FOLDER isn't $OWNER's"
-  # The default vault, the data folder, and a vault pinned in the brain's launchd plist (grant and revoke only).
-  local pinned=()
+  # The default vault, the data folder, the Helios repo, ~/.ssh, LaunchAgents, and a pinned vault.
+  local repo pinned=()
+  repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
   if ! $DRY && [[ -f $HOME_DIR/Library/LaunchAgents/com.helios.brain.plist ]]; then
     x=$(plutil -extract EnvironmentVariables.HELIOS_VAULT raw "$HOME_DIR/Library/LaunchAgents/com.helios.brain.plist" 2>/dev/null) && pinned=("$x")
   fi
-  for x in "$vault" "$data" ${pinned[@]+"${pinned[@]}"}; do
+  for x in "$vault" "$data" "$repo" "$HOME_DIR/.ssh" "$HOME_DIR/Library/LaunchAgents" ${pinned[@]+"${pinned[@]}"}; do
     x=$(resolve "$x")
     if [[ $FOLDER == "$x" ]] || inside "$FOLDER" "$x" || inside "$x" "$FOLDER"; then die "$FOLDER is, holds or is inside $x"; fi
   done
@@ -68,13 +69,26 @@ validate() {
 
 # Each folder from the granted one's parent up to and including home.
 parents() { local p=$1; while [[ $p != "$HOME_DIR" ]]; do p=$(dirname "$p"); echo "$p"; done; }
+has_search_ace() { local acl; acl=$(ls -lde "$1" 2>/dev/null || true); grep -E "^[[:space:]]*[0-9]+: user:${AGENT} allow search$" <<<"$acl" >/dev/null; }
+strip_acl() { # $1 dir, $2 spec, $3 optional -R
+  local before after
+  while true; do
+    before=$(ls -lde "$1" 2>/dev/null || true)
+    if [[ -n ${3:-} ]]; then chmod -R -a "$2" "$1" 2>/dev/null || true
+    else chmod -a "$2" "$1" 2>/dev/null || true; fi
+    after=$(ls -lde "$1" 2>/dev/null || true)
+    [[ $before != "$after" ]] || break
+  done
+}
 
 grant() {
   validate "$1"
   local p safe=
   run chmod -R +a "user:$AGENT allow $RW" "$FOLDER"
   run chmod -R +a "user:$OWNER allow $RW" "$FOLDER"
-  while IFS= read -r p; do run chmod +a "user:$AGENT allow search" "$p"; done < <(parents "$FOLDER")
+  while IFS= read -r p; do
+    has_search_ace "$p" || run chmod +a "user:$AGENT allow search" "$p"
+  done < <(parents "$FOLDER")
   $DRY || safe=$(sudo -u "$AGENT" -H git config --global --get-all safe.directory || true)
   if ! grep -qxF -- "$FOLDER" <<<"$safe"; then
     run sudo -u "$AGENT" -H git config --global --add safe.directory "$FOLDER"
@@ -89,22 +103,38 @@ grant() {
 }
 
 revoke() {
-  validate "$1"
-  local p g keep tmp
+  local p g keep
   [[ -f $GRANTS && ! -L $GRANTS ]] || die "no grants file"
-  tmp=$(mktemp)
-  grep -vxF -- "$FOLDER" "$GRANTS" >"$tmp" || true
-  chmod -R -a "user:$AGENT allow $RW" "$FOLDER" 2>/dev/null || true
-  chmod -R -a "user:$OWNER allow $RW" "$FOLDER" 2>/dev/null || true
+  if [[ -e $1 ]]; then
+    validate "$1"
+  else
+    OWNER=${SUDO_USER:-$(id -un)}
+    [[ $OWNER =~ ^[a-z_][a-z0-9_-]{0,31}$ && $OWNER != root ]] || die "run it with sudo from your own account"
+    HOME_DIR=$(dscl . -read "/Users/$OWNER" NFSHomeDirectory | awk '{print $2}')
+    [[ -n $HOME_DIR && -d $HOME_DIR ]] || die "no home folder for $OWNER"
+    HOME_DIR=$(realpath "$HOME_DIR")
+    FOLDER=$(resolve "$1")
+    [[ -n $FOLDER && $FOLDER != *$'\n'* ]] || die "give one folder path, without newlines"
+    inside "$FOLDER" "$HOME_DIR" || die "$FOLDER isn't inside $HOME_DIR"
+    grep -qxF -- "$FOLDER" "$GRANTS" || die "$1 doesn't exist and isn't in $GRANTS"
+  fi
+  TMP_GRANTS=$(mktemp)
+  trap 'rm -f "${TMP_GRANTS:-}"' EXIT
+  grep -vxF -- "$FOLDER" "$GRANTS" >"$TMP_GRANTS" || true
+  if [[ -d $FOLDER ]]; then
+    strip_acl "$FOLDER" "user:$AGENT allow $RW" -R
+    strip_acl "$FOLDER" "user:$OWNER allow $RW" -R
+  fi
   # A parent keeps its search entry while another grant still sits below it.
   while IFS= read -r p; do
+    [[ -d $p ]] || continue
     keep=false
-    while IFS= read -r g; do inside "$g" "$p" && keep=true; done <"$tmp"
-    $keep || chmod -a "user:$AGENT allow search" "$p" 2>/dev/null || true
+    while IFS= read -r g; do inside "$g" "$p" && keep=true; done <"$TMP_GRANTS"
+    $keep || strip_acl "$p" "user:$AGENT allow search"
   done < <(parents "$FOLDER")
   sudo -u "$AGENT" -H git config --global --fixed-value --unset-all safe.directory "$FOLDER" || true
-  install -o root -g wheel -m 644 "$tmp" "$GRANTS"
-  rm -f "$tmp"
+  install -o root -g wheel -m 644 "$TMP_GRANTS" "$GRANTS"
+  rm -f "$TMP_GRANTS"
   echo "Revoked $FOLDER."
 }
 

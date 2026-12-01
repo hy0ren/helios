@@ -27,16 +27,19 @@ export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|l
 const INIT = 'Read this project (its layout, package files, scripts and any existing README or AGENTS.md) and write HELIOS.md in the project root: what the project is, how to build and test it, its layout, and conventions to follow. Keep it short and factual.';
 
 // User-run shell command: bounded output, never sent to the model.
-export function runShell(command: string, cwd: string): Promise<string> {
+export function runShell(command: string, cwd: string, timeoutMs = 30_000): Promise<string> {
   return new Promise(ok => {
     const child = spawn('/bin/sh', ['-c', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = ''; const take = (c: Buffer) => { if (out.length < 30_000) out += c.toString(); };
+    let out = '', timedOut = false;
+    const take = (c: Buffer) => { if (out.length < 30_000) out += c.toString(); };
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 1500).unref(); }, timeoutMs);
+    timer.unref();
     child.stdout.on('data', take); child.stderr.on('data', take);
-    child.on('close', code => ok(out.slice(0, 30_000) + (code ? `\n(exit ${code})` : '')));
-    child.on('error', e => ok(e.message));
+    child.on('close', code => { clearTimeout(timer); ok(out.slice(0, 30_000) + (timedOut ? '\n(timed out)' : code ? `\n(exit ${code})` : '')); });
+    child.on('error', e => { clearTimeout(timer); ok(e.message); });
   });
 }
-const pbcopy = (text: string) => new Promise<void>((ok, bad) => { const c = spawn('pbcopy'); c.on('error', bad); c.on('close', () => ok()); c.stdin.end(text); });
+const pbcopy = (text: string) => new Promise<void>((ok, bad) => { const c = spawn('pbcopy'); c.on('error', bad); c.stdin.on('error', () => {}); c.on('close', () => ok()); c.stdin.end(text); });
 
 export async function runCommand(input: string, c: CommandContext): Promise<void> {
   if (input.startsWith('!')) { const out = await (c.shell ?? runShell)(input.slice(1), c.cwd); c.say(`$ ${input.slice(1)}\n${out.trimEnd()}`); return; }

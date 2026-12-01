@@ -1,5 +1,5 @@
 import { writeMetrics } from '../projects.ts';
-import { NeedsSignIn, type ConnectorDef } from './base.ts';
+import { NeedsSignIn, timeoutSignal, type ConnectorDef } from './base.ts';
 
 // YouTube Data + Analytics, read only, through the Phase 3 Google sign-in (its optional YouTube scopes).
 const NEED = { need: 'Reconnect Google in Connectors to allow YouTube Analytics' };
@@ -10,7 +10,7 @@ export function createYoutube(o: { token: () => Promise<string>; fetch?: typeof 
     async sync({ vault, signal }) {
       const headers = { authorization: `Bearer ${await o.token()}` };
       const call = async (url: string) => {
-        const r = await get(url, { signal, redirect: 'error', headers });
+        const r = await get(url, { signal: timeoutSignal(signal, 30_000), redirect: 'error', headers });
         if (r.status === 401 || r.status === 403) throw new NeedsSignIn(NEED);
         if (!r.ok) throw new Error(`YouTube answered ${r.status}`);
         return r.json() as Promise<any>;

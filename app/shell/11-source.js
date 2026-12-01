@@ -10,10 +10,17 @@
   H.booting = true;   /* until the first load lands: pages show skeletons, not a misleading "nothing here yet" */
   const TYPES = ['agents', 'mail', 'events', 'proposals', 'chats', 'jobs', 'knowledge', 'connectors', 'runs', 'people', 'tools', 'projects', 'spaces', 'training', 'accounts', 'cards', 'holdings', 'transactions', 'notifications', 'notes'];
   let signedOut = false;
+  function expired() {
+    if (signedOut) return;
+    signedOut = true;
+    H.auth.forget();
+    location.reload();
+  }
+  H.auth.expired = expired;
   const get = async (path, signal) => {
     const r = await fetch(path, { credentials: 'same-origin', cache: 'no-store', signal, headers: H.auth.headers() });
     /* session gone (expired or signed out): drop the token and reload, which goes back through the sign-in gate */
-    if (r.status === 401 && !signedOut) { signedOut = true; H.auth.forget(); location.reload(); }
+    if (r.status === 401) { expired(); throw new Error(path + ': Helios answered 401'); }
     if (!r.ok) throw new Error(path + ': Helios answered ' + r.status);
     return r.json();
   };
@@ -46,6 +53,7 @@
   H.call = async (method, path, body, headers) => {
     const r = await fetch(path, { method, credentials: 'same-origin', cache: 'no-store',
       headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), headers), body: body === undefined ? undefined : JSON.stringify(body) });
+    if (r.status === 401) { expired(); throw new Error('Signed out'); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status);
     return j;
@@ -58,10 +66,16 @@
     let ctl = null, timer = 0, tries = 0;
     const later = ms => { clearTimeout(timer); timer = setTimeout(open, ms); };
     function frame(raw) {
-      let event = 'message', data = '';
-      raw.split('\n').forEach(l => { if (l.startsWith('event:')) event = l.slice(6).trim(); else if (l.startsWith('data:')) data += l.slice(5).trimStart(); });
-      if (!data) return;
-      const p = JSON.parse(data), set = subs.get(p.id);
+      let event = 'message';
+      const data = [];
+      raw.split('\n').forEach(l => {
+        if (l.startsWith('event:')) event = l.slice(6).trim();
+        else if (l.startsWith('data:')) data.push(l.slice(5).trimStart());
+      });
+      if (!data.length) return;
+      let p;
+      try { p = JSON.parse(data.join('\n')); } catch { return; }
+      const set = subs.get(p.id);
       if (!set) return;
       if (event === 'gone') { subs.delete(p.id); set.forEach(s => s.on('gone')); return; }
       if (p.live) { set.forEach(s => { try { s.on(event, p.data); } catch (err) { setTimeout(() => { throw err; }); } }); return; }   /* live-only (a model's reasoning): shown now, no seq of its own */
@@ -69,24 +83,26 @@
     }
     function open() {
       clearTimeout(timer); ctl?.abort(); ctl = null;
-      if (!subs.size) return;
+      if (!subs.size || signedOut) return;
       const mine = ctl = new AbortController(), q = [...subs].map(([id, set]) => id + ':' + Math.min(...[...set].map(s => s.seq))).join(',');
       (async () => {
         try {
           const r = await fetch(url + '?' + param + '=' + q, { credentials: 'same-origin', cache: 'no-store', headers: H.auth.headers(), signal: mine.signal });
+          if (r.status === 401) { if (ctl === mine) ctl = null; expired(); return; }
           if (!r.ok) throw new Error('Helios answered ' + r.status);
           tries = 0;
           const reader = r.body.getReader(), dec = new TextDecoder();
           let buf = '';
           for (;;) {
             const c = await reader.read();
-            if (c.done) break;
-            buf = (buf + dec.decode(c.value, { stream: true })).replace(/\r\n/g, '\n');
+            buf += dec.decode(c.value, { stream: !c.done });
+            buf = buf.replace(/\r\n?/g, '\n');
             let at;
             while ((at = buf.indexOf('\n\n')) >= 0) { const raw = buf.slice(0, at); buf = buf.slice(at + 2); frame(raw); }
+            if (c.done) { if (buf.trim()) frame(buf); break; }
           }
         } catch (e) { /* dropped, or reopened on purpose */ }
-        if (ctl === mine) { ctl = null; later([1000, 2000, 5000][Math.min(tries++, 2)]); }
+        if (ctl === mine && !signedOut) { ctl = null; later([1000, 2000, 5000][Math.min(tries++, 2)]); }
       })();
     }
     return {

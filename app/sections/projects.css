@@ -1,22 +1,22 @@
 /* Projects: every selector is scoped under .sec-projects.
-   --tint is each project's own hue, drawn from the orb's orange and blue shell. It colours the project mark
+   --pj-hue is each project's own hue, drawn from the orb's orange and blue shell. It colours the project mark
    only (ring, icon, faint fill). Never data or status: data series use --arc (telemetry) so every project
    reads the same way, and the ember border stays reserved for Needs you. */
-.sec-projects{--tint:var(--ink-2)}
-.sec-projects.view-p-helios{--tint:color-mix(in srgb,var(--ember-hi) 60%,var(--ink-2))}
-.sec-projects.view-p-print{--tint:var(--arc-hi)}
-.sec-projects.view-p-clothing{--tint:#E8B98A}
-.sec-projects.view-p-channel{--tint:#BFE3FF}
+.sec-projects{--pj-hue:var(--ink-2)}
+.sec-projects.view-p-helios{--pj-hue:color-mix(in srgb,var(--ember-hi) 60%,var(--ink-2))}
+.sec-projects.view-p-print{--pj-hue:var(--arc-hi)}
+.sec-projects.view-p-clothing{--pj-hue:#E8B98A}
+.sec-projects.view-p-channel{--pj-hue:#BFE3FF}
 /* the two pale tints carry text, so on Apollo's white they go deep */
-:root[data-theme="apollo"] .sec-projects.view-p-clothing{--tint:#93582A}
-:root[data-theme="apollo"] .sec-projects.view-p-channel{--tint:#2C6A9C}
-.sec-projects.view-p-resale,.sec-projects.view-p-tutor{--tint:var(--ink-2)}
+:root[data-theme="apollo"] .sec-projects.view-p-clothing{--pj-hue:#93582A}
+:root[data-theme="apollo"] .sec-projects.view-p-channel{--pj-hue:#2C6A9C}
+.sec-projects.view-p-resale,.sec-projects.view-p-tutor{--pj-hue:var(--ink-2)}
 
 /* head: project mark + name; status pill leads the description */
 .sec-projects .page-head h1{display:flex;align-items:center;flex-wrap:wrap;column-gap:12px}
 .sec-projects .pj-title{display:inline-flex;align-items:center;gap:10px;border-radius:var(--r-display)}
-.sec-projects .pj-mark{width:32px;height:32px;flex:none;border-radius:50%;display:grid;place-items:center;color:var(--tint);
-  background:color-mix(in srgb,var(--tint) 8%,transparent);border:1px solid color-mix(in srgb,var(--tint) 30%,transparent)}
+.sec-projects .pj-mark{width:32px;height:32px;flex:none;border-radius:50%;display:grid;place-items:center;color:var(--pj-hue);
+  background:color-mix(in srgb,var(--pj-hue) 8%,transparent);border:1px solid color-mix(in srgb,var(--pj-hue) 30%,transparent)}
 .sec-projects .pj-mark .ic{width:22px;height:22px}
 .sec-projects .page-head .sub{max-width:none}
 .sec-projects .page-head:has(.pj-title) .sub{padding-left:42px}
@@ -82,11 +82,9 @@
 /* Helios build order: a 7-segment rail with each phase under its segment */
 .sec-projects .pj-phases{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:repeat(5,auto);column-gap:4px}
 .sec-projects .pj-ph{display:grid;grid-row:span 5;grid-template-rows:subgrid;align-content:start;row-gap:4px;padding:0 10px 2px 0;border-radius:var(--r-ctl);outline-offset:3px;min-width:0}
-.sec-projects .pj-seg{position:relative;height:6px;border-radius:var(--r-sharp);background:var(--line);margin-bottom:10px;margin-right:-10px}
-.sec-projects .pj-seg i{position:absolute;inset:0;border-radius:var(--r-sharp)}
-.sec-projects .pj-ph.done .pj-seg i{background:var(--arc)}
-.sec-projects .pj-ph.now .pj-seg i{right:auto;background:var(--arc)}
-.sec-projects .pj-ph-n{font:600 var(--t-xl)/1 var(--num);color:var(--ink-3)}
+/* the phase track is the kit's meter; only its place in the rail is local */
+.sec-projects .pj-seg{margin-bottom:10px;margin-right:-10px}
+.sec-projects .pj-ph-n{font:600 var(--t-xl)/1 var(--num);letter-spacing:-.02em;color:var(--ink-3)}
 .sec-projects .pj-ph.now .pj-ph-n{color:var(--arc-hi)}
 .sec-projects .pj-ph.done .pj-ph-n{color:var(--ink-2)}
 .sec-projects .pj-ph b{font-weight:600;font-size:var(--t-md);line-height:1.25;color:var(--ink);text-wrap:balance}
@@ -141,12 +139,12 @@
 /* Current portfolio: each workspace follows its actual kind of work. Selection,
    dates and progress retain the shared flight deck colour and type semantics. */
 .sec-projects .pj-project-nav{display:inline-flex;align-items:center;gap:6px;margin:0 0 12px;color:var(--ink-2);font-size:var(--t-sm);text-decoration:none}
-.sec-projects .pj-project-nav:hover{color:var(--ink)}
+.sec-projects .pj-project-nav:is(:hover,:focus-visible){color:var(--ink)}
 .sec-projects .pj-project-nav .ic{width:14px;height:14px}
 .sec-projects .pj-portfolio{display:grid}
-.sec-projects .pj-project-row{position:relative;display:grid;grid-template-columns:28px minmax(130px,1.2fr) minmax(100px,.7fr) minmax(140px,1fr) 14px;align-items:center;gap:12px;min-width:0;min-height:64px;padding:10px 4px;border-top:1px solid var(--line);border-radius:var(--r-ctl);color:var(--ink);text-decoration:none}
+.sec-projects .pj-project-row{transition:background-color var(--motion-fast) var(--ease-out);position:relative;display:grid;grid-template-columns:28px minmax(130px,1.2fr) minmax(100px,.7fr) minmax(140px,1fr) 14px;align-items:center;gap:12px;min-width:0;min-height:64px;padding:10px 4px;border-top:1px solid var(--line);border-radius:var(--r-ctl);color:var(--ink);text-decoration:none}
 .sec-projects .pj-project-row:first-child{border-top:0}
-.sec-projects .pj-project-row:hover{background:var(--raised)}
+.sec-projects .pj-project-row:is(:hover,:focus-visible){background:var(--raised)}
 .sec-projects .pj-project-icon{display:grid;place-items:center;width:28px;height:28px;color:var(--ink-2)}
 .sec-projects .pj-project-icon .ic{width:20px;height:20px}
 .sec-projects .pj-project-row>.ic{grid-column:5;width:14px;height:14px;color:var(--ink-3)}
@@ -175,9 +173,9 @@
 .sec-projects .pj-identity{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:4px 0 16px}
 .sec-projects .pj-identity-option{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:10px;min-width:0;min-height:108px;padding:16px 16px 14px 0;border:0;border-top:2px solid var(--line-2);border-radius:0;background:transparent;text-align:left;color:var(--ink);font:inherit;cursor:pointer}
 .sec-projects .pj-identity-option+.pj-identity-option{padding-left:20px;padding-right:0;border-left:1px solid var(--line)}
-.sec-projects .pj-identity-option:hover .pj-wordmark{color:var(--arc-hi)}
+.sec-projects .pj-identity-option:is(:hover,:focus-visible) .pj-wordmark{color:var(--arc-hi)}
 .sec-projects .pj-identity-option[aria-pressed="true"]{border-top-color:var(--arc)}
-.sec-projects .pj-wordmark{font-family:var(--ui);font-size:22px;line-height:1.1;font-weight:600;overflow-wrap:anywhere}
+.sec-projects .pj-wordmark{font-family:var(--ui);font-size:22px;line-height:1.1;font-weight:600;letter-spacing:-.015em;overflow-wrap:anywhere}
 .sec-projects .pj-identity-option small{font-size:var(--t-sm);color:var(--ink-2);line-height:1.4}
 .sec-projects .pj-concepts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px}
 .sec-projects .pj-concept{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 16px;gap:3px 12px;align-content:center;min-height:58px;padding:10px 4px;border:0;border-top:1px solid var(--line);border-radius:var(--r-ctl);background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}
@@ -186,7 +184,7 @@
 .sec-projects .pj-concept .pj-choice{grid-column:2;grid-row:1/3;align-self:center;width:16px;height:16px;color:var(--ink-3)}
 .sec-projects .pj-concept[aria-pressed="true"]{background:var(--raised)}
 .sec-projects .pj-concept[aria-pressed="true"] .pj-choice{color:var(--arc-hi)}
-.sec-projects .pj-concept:hover{background:var(--raised)}
+.sec-projects .pj-concept:is(:hover,:focus-visible){background:var(--raised)}
 
 /* Roblox production board: lane boundaries express workflow, while work items
    stay flat and separated by rules rather than nested display panels. */
@@ -195,7 +193,7 @@
 .sec-projects .pj-lane h4{margin:0;font-size:var(--t-md);font-weight:600;line-height:1.3}
 .sec-projects .pj-lane-meta{display:block;margin:3px 0 10px;font-size:var(--t-xs);color:var(--ink-2);line-height:1.4}
 .sec-projects .pj-work-card{display:flex;flex-direction:column;align-items:stretch;width:100%;min-width:0;gap:7px;padding:12px 7px;border:0;border-top:1px solid var(--line);border-left:2px solid transparent;border-radius:0 var(--r-ctl) var(--r-ctl) 0;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}
-.sec-projects .pj-work-card:hover{background:var(--raised)}
+.sec-projects .pj-work-card:is(:hover,:focus-visible){background:var(--raised)}
 .sec-projects .pj-work-card[aria-pressed="true"]{border-left-color:var(--arc);background:var(--raised)}
 .sec-projects .pj-work-card[aria-pressed="true"] .pj-card-type{color:var(--arc-hi)}
 .sec-projects .pj-card-type{font-size:var(--t-xs);color:var(--ink-2);line-height:1.3}
@@ -210,7 +208,7 @@
 .sec-projects .pj-day h4{margin:0 0 12px;font-size:var(--t-sm);font-weight:500;line-height:1.3;color:var(--ink-2)}
 .sec-projects .pj-day h4 .num{color:var(--ink)}
 .sec-projects .pj-session{display:grid;align-content:start;gap:4px;width:100%;min-width:0;min-height:102px;padding:10px 8px;margin-bottom:8px;border:0;border-left:2px solid var(--arc);border-radius:0 var(--r-ctl) var(--r-ctl) 0;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
-.sec-projects .pj-session:hover{background:var(--hover)}
+.sec-projects .pj-session:is(:hover,:focus-visible){background:var(--hover)}
 .sec-projects .pj-session[aria-pressed="true"]{outline:1px solid var(--line-2);outline-offset:-1px;border-left-color:var(--arc-hi);background:var(--hover)}
 .sec-projects .pj-session[aria-pressed="true"]:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
 .sec-projects .pj-session-time{font:500 var(--t-lg)/1.2 var(--num);font-variant-numeric:tabular-nums;color:var(--arc-hi)}
@@ -270,7 +268,7 @@
 .sec-projects .pj-booking{display:flex;align-items:center;gap:16px;min-width:0;padding:12px 0;border-top:1px solid var(--line)}
 .sec-projects .pj-booking:first-child{border-top:0}
 .sec-projects .pj-booking-date{display:grid;gap:2px;width:46px;flex:none;text-align:center}
-.sec-projects .pj-booking-date b{font:600 var(--t-xl)/1 var(--num);font-variant-numeric:tabular-nums;color:var(--ink)}
+.sec-projects .pj-booking-date b{font:600 var(--t-xl)/1 var(--num);letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--ink)}
 .sec-projects .pj-booking-date small{font-size:var(--t-xs);line-height:1.3;color:var(--ink-2)}
 .sec-projects .pj-booking>div{flex:1;min-width:0}
 .sec-projects .pj-booking>div b{display:block;font-size:var(--t-md);line-height:1.35;font-weight:500}
@@ -281,10 +279,10 @@
 .sec-projects .pj-booking .row-trail .pill{font-size:var(--t-xs)}
 .sec-projects .pj-package-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:4px}
 .sec-projects .pj-package{display:grid;gap:8px;align-content:start;min-width:0;padding:12px 0 0;border:0;border-top:2px solid var(--line-2);border-radius:0;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}
-.sec-projects .pj-package:hover{background:var(--hover)}
+.sec-projects .pj-package:is(:hover,:focus-visible){background:var(--hover)}
 .sec-projects .pj-package[aria-pressed="true"]{border-top-color:var(--arc)}
 .sec-projects .pj-package b{font-size:var(--t-md);line-height:1.3;font-weight:500}
-.sec-projects .pj-package>span{font:600 var(--t-xl)/1.15 var(--num);font-variant-numeric:tabular-nums}
+.sec-projects .pj-package>span{font:600 var(--t-xl)/1.15 var(--num);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .sec-projects .pj-package small{font-size:var(--t-xs);line-height:1.45;color:var(--ink-2)}
 
 @container main (max-width:760px){
@@ -341,6 +339,8 @@
   .sec-projects .pj-book-step{padding-right:4px}
   .sec-projects .pj-project-next{overflow-wrap:anywhere}
 }
+/* press: rows and cards answer on pointer-down */
+.sec-projects :is(.pj-project-row,.pj-identity-option,.pj-concept,.pj-work-card,.pj-session,.pj-package):active{background:var(--hover);transition-duration:0s}
 @media (forced-colors:active){
   .sec-projects .pj-gear-row input[type="checkbox"]{appearance:auto}
   .sec-projects .pj-gear-row input[type="checkbox"]:checked::after{display:none}

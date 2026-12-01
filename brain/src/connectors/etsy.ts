@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Secrets } from '../secrets.ts';
 import { writeMetrics } from '../projects.ts';
-import { NeedsSignIn, type ConnectorDef } from './base.ts';
+import { NeedsSignIn, timeoutSignal, type ConnectorDef } from './base.ts';
 
 // Etsy Open API v3, read only (shops_r transactions_r): orders and revenue for the last 30 days onto the print shop's
 // project. The app keystring is Daniel's, in .env as ETSY_CLIENT ({"keystring"}); tokens as ETSY_TOKENS.
@@ -17,7 +17,7 @@ export function createEtsy(o: { secrets: Secrets; fetch?: typeof fetch; redirect
     return k as string;
   }
   async function exchange(params: Record<string, string>) {
-    const r = await get('https://api.etsy.com/v3/public/oauth/token', { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    const r = await get('https://api.etsy.com/v3/public/oauth/token', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000), headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: await keystring(), ...params }).toString() });
     const j: any = await r.json().catch(() => null);
     if (r.status === 400 || r.status === 401) throw new NeedsSignIn();
@@ -51,7 +51,7 @@ export function createEtsy(o: { secrets: Secrets; fetch?: typeof fetch; redirect
       async sync({ vault, signal }) {
         const headers = { 'x-api-key': await keystring(), authorization: `Bearer ${await token()}` };
         const call = async (path: string) => {
-          const r = await get(`${API}${path}`, { signal, redirect: 'error', headers });
+          const r = await get(`${API}${path}`, { signal: timeoutSignal(signal, 30_000), redirect: 'error', headers });
           if (r.status === 401 || r.status === 403) throw new NeedsSignIn();
           if (!r.ok) throw new Error(`Etsy answered ${r.status}`);
           return r.json() as Promise<any>;

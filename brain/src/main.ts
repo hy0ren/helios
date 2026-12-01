@@ -2,6 +2,7 @@ import { createSpeech } from './voice/speech.ts';
 import { createRestart } from './restart.ts';
 import { createVoiceTurn } from './voice/turn.ts';
 import { chmod, mkdir, readFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.ts';
 import { Vault, vaultProblem } from './vault.ts';
@@ -45,7 +46,7 @@ import { createTeams, type Team } from './harness/teams.ts';
 import { createSkills, skillTool } from './harness/skills.ts';
 import { createMcpTools } from './harness/mcp-client.ts';
 import { proposeTeam, type TeamRun } from './harness/propose.ts';
-import { isAbsolute, join, relative } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createContext } from './harness/backends/context.ts';
 import { roots } from './harness/scope.ts';
 import { realProbe } from './health.ts';
@@ -135,6 +136,8 @@ const speech = createSpeech({ vault, sttUrl: process.env.HELIOS_STT_URL, ttsUrl:
 const repoEnv = fileURLToPath(new URL('../../.env', import.meta.url));
 const secrets = createSecrets({ file: relative(homedir(), repoEnv).startsWith('..') ? join(homedir(), '.env') : repoEnv });
 const connectorsEnabled = process.env.HELIOS_CONNECTORS_DISABLED !== '1';
+// Tests run with connectors off, maybe on a Mac with the agent users set up: that brain leaves them and their shared folder alone.
+const jobsDir = process.env.HELIOS_JOBS_DIR ?? (connectorsEnabled ? '/Users/Shared/Helios/Jobs' : join(config.dataDir, 'jobs'));
 const free = createFree({ secrets });
 const capabilities = createCapabilities();
 const instructions = createInstructions(vault);
@@ -157,12 +160,26 @@ const tools = [...createTools({ vault, index, knowledge, protectedPaths }), task
 const runTool = createDispatcher({ tools, permissions, protectedPaths });
 // A Hermes window's turn gets a window token for the window tools (dispatcher spec), checked by the agent routes.
 const windows = createWindowTokens();
-const external = createExternalBackend({ grants, dir: turnDir(process.env.HELIOS_JOBS_DIR ?? '/Users/Shared/Helios/Jobs'), windows, url: `http://127.0.0.1:${config.port}` });
+const external = createExternalBackend({ grants, dir: turnDir(jobsDir), windows, url: `http://127.0.0.1:${config.port}` });
 const backendFactory = createBackendFactory({ models, caps, tools, internet: realProbe, free, capabilities, context: createContext({ vault }), teams, skills, external });
 await teams.seed();
 // Team proposals: the task's folder decides its sensitivity; past team runs come from the event log.
-// A folder inside the vault has its vault level; any other folder is cloud.
-const folderSensitivity = async (cwd: string) => { const rel = isAbsolute(cwd) ? relative(vault.root, cwd) : '..'; return rel.startsWith('..') || isAbsolute(rel) ? 'cloud' as const : vault.sensitivityFor(`${rel}/.team-run.md`); };
+// A folder inside the vault has its vault level; brain data is local; any other folder is cloud.
+const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+const inside = (parent: string, child: string): string | null => {
+  const p = process.platform === 'darwin' ? parent.toLowerCase() : parent;
+  const c = process.platform === 'darwin' ? child.toLowerCase() : child;
+  const prefix = p.endsWith('/') ? p : `${p}/`;
+  if (c === p) return '';
+  return c.startsWith(prefix) ? child.slice(prefix.length) : null;
+};
+const folderSensitivity = async (cwd: string) => {
+  if (!isAbsolute(cwd)) return 'cloud' as const;
+  const rCwd = real(cwd);
+  if (inside(real(config.dataDir), rCwd) !== null) return 'local' as const;
+  const rel = inside(real(vault.root), rCwd);
+  return rel === null ? 'cloud' as const : vault.sensitivityFor(rel ? `${rel}/.team-run.md` : '.team-run.md');
+};
 const propose = async (task: string, cwd: string) => {
   const sensitivity = await folderSensitivity(cwd);
   const runs = (await log.all()).filter(e => e.type === 'team-run') as unknown as TeamRun[];
@@ -277,12 +294,14 @@ const reviews = createReviews({ vault, sources: {
 if (connectorsEnabled) scheduler.add({ id: 'herald-daily', when: 'daily 05:30', run: async ({ signal }) => { await herald.writeDaily(localDay(), signal); } });
 if (connectorsEnabled) scheduler.add({ id: 'herald-weekly', when: 'weekly sun 21:00', run: async () => { await reviews.writeWeekly(localDay()); await reviews.writeYearly(localDay()); } });
 // Agents run as helios-agent (ops Task 1). The MCP entry lives outside Daniel's 0700 home so that user can read it.
-// HELIOS_TEST_AGENT_CLI swaps the agent CLI for a fixture script (app tests); HELIOS_JOBS_DIR keeps their job folders in a temp dir.
+// HELIOS_TEST_AGENT_CLI swaps the agent CLI for a fixture script (app tests); without one, a test brain's jobs can't start.
 const testCli = process.env.HELIOS_TEST_AGENT_CLI;
-const runner = createRunner({ log, agents, caps, jobsDir: process.env.HELIOS_JOBS_DIR ?? '/Users/Shared/Helios/Jobs', url: `http://127.0.0.1:${config.port}`,
+const runner = createRunner({ log, agents, caps, jobsDir, url: `http://127.0.0.1:${config.port}`,
+  claudeToken: () => secrets.get('claude-code-oauth-token'),
   mcp: { command: process.execPath, args: ['/Users/Shared/Helios/mcp/bin/helios-mcp.ts'] }, localUrl: role => models.url(role),
   guard: ['/Users/Shared/Helios', '/Users/Shared/Helios/hermes-skills', '/Users/Shared/Helios/mcp', '/Users/Shared/Helios/mcp/bin', '/Users/Shared/Helios/mcp/src', '/Users/Shared/Helios/mcp/src/mcp'],
-  ...(testCli ? { spawn: (_cmd: string, _args: string[], opts: object) => spawn(process.execPath, [testCli], { ...opts, cwd: undefined }) } : {}) });
+  ...(testCli ? { spawn: (_cmd: string, _args: string[], opts: object) => spawn(process.execPath, [testCli], { ...opts, cwd: undefined }) }
+    : connectorsEnabled ? {} : { spawn: () => { throw Error('No agents with connectors off'); } }) });
 const approvals = createApprovals({ log, agents, jobs: runner });
 comms = createComms({ vault, agents, runner });
 // Web push to paired phones: VAPID keys in .env, subscriptions in the data dir; touched only once a phone subscribes.
@@ -306,7 +325,7 @@ await refreshTools();
 log.on(e => { if (e.agent === 'sync' && (e.type === 'run' || e.type === 'approval')) void refreshTools(); });
 const hub = { sync: hubSync, importAll: (items?: string[]) => importAll(hubAdapters, hubMaster, items), refresh: refreshTools };
 runner.onEnd(id => { void approvals.dropJob(id).catch(e => console.error('helios: approvals', e)); });
-const agentUser = await promisify(execFile)('id', ['-u', 'helios-agent']).then(() => true, () => false);
+const agentUser = connectorsEnabled && await promisify(execFile)('id', ['-u', 'helios-agent']).then(() => true, () => false);
 await runner.recover(agentUser);
 // Hermes's skills dir holds exactly the hub skills its realm links (skill:<name> in realm.tools); refreshed when the hub
 // or an agent note changes. Only once the agent users exist: before that there is no Hermes, and tests never touch /Users/Shared.
@@ -334,8 +353,9 @@ const city = createCity({ vault, log, agents, approvals, jobs: () => index.list(
     await promisify(execFile)('sudo', ['-n', agentScript, 'workspace', id, workspace, tool.startsWith('local-') ? 'helios-agent-local' : 'helios-agent']);
   } } : {}) });
 await city.seed();
+for (const problem of await city.workspaces()) console.error('helios: workspace', problem);
 // Background team runs (CLI Task 12) need the agent users: before ops/agent-user.sh setup there is no one to run them.
-if (agentUser) teamRuns = createTeamRuns({ runner, teams, log, jobsDir: process.env.HELIOS_JOBS_DIR ?? '/Users/Shared/Helios/Jobs', dataDir: config.dataDir,
+if (agentUser) teamRuns = createTeamRuns({ runner, teams, log, jobsDir, dataDir: config.dataDir,
   makeWorkspace: async (id, path, user) => { await promisify(execFile)('sudo', ['-n', agentScript, 'workspace', id, path, user]); },
   exec: async ([cmd, ...args]) => { await promisify(execFile)(cmd, args); },
   execOut: async ([cmd, ...args]) => (await promisify(execFile)(cmd, args, { maxBuffer: 64 * 1024 * 1024 })).stdout,

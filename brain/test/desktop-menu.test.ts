@@ -26,6 +26,7 @@ test('native menus provide app actions, standard editing roles and distinct chat
   assert.equal(f.item('new-chat-tab').accelerator, 'CmdOrCtrl+T');
   assert.equal(f.item('close-chat').accelerator, 'CmdOrCtrl+W');
   assert.equal(f.item('close-window').accelerator, 'CmdOrCtrl+Shift+W');
+  assert.equal(f.item('reopen-preview-tab').accelerator, 'CmdOrCtrl+Shift+T');
   const roles = f.menu().items.flatMap((m: any) => m.submenu || []).map((m: any) => m.role);
   for (const role of ['undo', 'redo', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'selectAll', 'reload', 'resetZoom', 'zoomIn', 'zoomOut', 'togglefullscreen', 'minimize', 'zoom']) assert.ok(roles.includes(role), role);
   for (const id of ['new-chat', 'new-project', 'new-section', 'new-pillar', 'search', 'settings', 'toggle-sidebar', 'toggle-panel', 'go-trash', 'go-chats', 'next-chat', 'previous-chat']) {
@@ -61,7 +62,7 @@ test('companion and window menu controls use native actions without renderer pri
 const bridgeSource = await readFile(new URL('../../app/shell/48-desktop.js', import.meta.url), 'utf8');
 const commandSource = await readFile(new URL('../../app/shell/44-commands.js', import.meta.url), 'utf8');
 test('renderer menu commands use existing UI actions and ignore unknown or modal-blocked commands', () => {
-  let receive: any, modal = false;
+  let receive: any, modal: object | null = null;
   const calls: any[] = [], buttons = new Map(['tb-side', 'tb-back', 'tb-fwd'].map(id => [id, { click: () => calls.push(id) }]));
   const H = { current: { section: 'chats', page: 'start' }, sections: [], on() {}, dialogs: { addProject: () => calls.push('project'), addSection: () => calls.push('section'), addPillar: () => calls.push('pillar') },
     navigate: (...args: unknown[]) => calls.push(args), openSettings: () => calls.push('settings'), search: { open: () => calls.push('search') },
@@ -69,12 +70,19 @@ test('renderer menu commands use existing UI actions and ignore unknown or modal
       tabs: { open: () => calls.push('new-chat'), list: () => [{ id: 'tab-1', active: true }], close: (id: string) => calls.push(['close', id]), next: () => calls.push('next'), prev: () => calls.push('prev') } } };
   const desktop = { onMenu: (fn: any) => { receive = fn; } };
   const context = { navigator:{platform:'MacIntel'}, window: { Helios: H, heliosDesktop: desktop, addEventListener() {} },
-    document: { addEventListener() {}, querySelector: () => modal ? {} : null, getElementById: (id: string) => buttons.get(id) } };
+    document: { addEventListener() {}, querySelectorAll: () => modal ? [modal] : [], getElementById: (id: string) => buttons.get(id) } };
   runInNewContext(commandSource,context);
   runInNewContext(bridgeSource,context);
   receive('new-chat'); assert.deepEqual(calls, ['new-chat', 'focus-chat']);
   receive('new-project'); receive('search'); receive('toggle-sidebar'); receive('go-trash'); receive('next-chat'); receive('close-chat');
   assert.ok(calls.includes('project')); assert.ok(calls.includes('search')); assert.ok(calls.includes('tb-side')); assert.ok(calls.includes('next'));
   assert.deepEqual(calls.at(-1), ['close', 'tab-1']);
-  const count = calls.length; receive('arbitrary-code'); modal = true; receive('new-chat'); receive('go-trash'); assert.equal(calls.length, count);
+  const count = calls.length; receive('arbitrary-code'); modal = {}; receive('new-chat'); receive('go-trash'); assert.equal(calls.length, count);
+  const fileDialog = {};
+  Object.assign(H, {live:true,workspace:{windows:()=>[{focused:true,pane:{projectFileDialog:fileDialog,searchProjectContents:()=>calls.push('project-content-search')}}]}});
+  receive('project-content-search');
+  assert.equal(calls.length,count,'project search respects other dialogs');
+  modal = fileDialog;
+  receive('project-content-search');
+  assert.equal(calls.at(-1),'project-content-search','project search can toggle its own dialog');
 });

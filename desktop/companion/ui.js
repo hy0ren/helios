@@ -84,7 +84,7 @@ window.addEventListener('DOMContentLoaded',()=>{
     $('message').value='';dictated=false;status(body.forceLocal?'Working locally…':'Working…');
     try {
       const response=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-      if(!response.ok)throw Error((await response.json()).error||'Chat request failed');
+      if(!response.ok){let msg='';try{msg=(await response.json()).error||'';}catch{}throw Error(msg||'Chat request failed ('+response.status+')');}
       const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
       const frame=raw=>{
         const lines=raw.split('\n'),event=lines.find(x=>x.startsWith('event:'))?.slice(6).trim(),data=lines.filter(x=>x.startsWith('data:')).map(x=>x.slice(5).trimStart()).join('\n');if(!data)return;const value=JSON.parse(data);

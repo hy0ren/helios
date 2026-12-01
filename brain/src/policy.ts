@@ -10,11 +10,12 @@ const AUTO = new Set<string>(['read', 'draft', 'local.write']);
 const MONEY = new Set<string>(['purchase', 'money.move']);
 const BUILTINS = ['scout', 'ledger', 'sketch', 'builder', 'lister', 'recruiter', 'tailor', 'reader', 'scribe', 'herald', 'librarian', 'sync', 'triage'];
 const TTL = 10 * 60_000;
+const isRecruiter = (id: string) => id === 'recruiter' || id.startsWith('recruiter-sub-');
 
 export function decision(agent: AgentPolicy | undefined, action: Action): Verdict {
   if (!agent || !ACTIONS.has(action)) return 'deny';
   // Protected ceilings first: saved limits and approvals can never relax these.
-  if (MONEY.has(action) || (agent.id === 'recruiter' && action === 'send')) return 'deny';
+  if (MONEY.has(action) || (isRecruiter(agent.id) && action === 'send')) return 'deny';
   const limits = agent.limits ?? {};
   const o = Object.hasOwn(limits, action) ? limits[action] : undefined;
   if (action === 'install') return o === 'deny' ? 'deny' : 'ask';
@@ -25,7 +26,7 @@ export function decision(agent: AgentPolicy | undefined, action: Action): Verdic
 function reason(agentId: string, action: string, verdict: Verdict): string {
   if (!ACTIONS.has(action)) return 'Unknown agent or action.';
   if (MONEY.has(action)) return 'Finances are read-only. No agent can buy, pay, move money or trade.';
-  if (agentId === 'recruiter' && action === 'send') return 'Recruiter drafts applications and messages, but never sends them.';
+  if (isRecruiter(agentId) && action === 'send') return 'Recruiter drafts applications and messages, but never sends them.';
   return verdict === 'deny' ? 'This action is forbidden by the agent’s permissions.' : 'Your explicit approval is required for this action.';
 }
 

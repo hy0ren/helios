@@ -9,7 +9,7 @@
 .sec-briefing.view-calendar .c-training,.cal-pop.c-training{--c:var(--c-training)}
 .sec-briefing.view-calendar .c-school,.cal-pop.c-school{--c:var(--c-school)}
 .sec-briefing.view-calendar .c-social,.cal-pop.c-social{--c:var(--c-social)}
-.sec-briefing.view-calendar .cal-sw,.cal-pop .cal-sw{display:inline-block;width:8px;height:8px;flex:none;border-radius:var(--r-sharp);background:var(--c)}
+.sec-briefing.view-calendar .cal-sw,.cal-pop .cal-sw{display:inline-block;width:8px;height:8px;flex:none;border-radius:var(--r-ctl);background:var(--c)}
 
 /* head: the sync readout sits beside New event */
 .sec-briefing.view-calendar .page-head .actions{align-items:center;gap:14px}
@@ -40,7 +40,7 @@
 .sec-briefing.view-calendar .cal-row{display:grid;grid-template-columns:44px repeat(var(--days),minmax(0,1fr))}
 .sec-briefing.view-calendar .cal-gut{font:500 var(--t-xs)/1 var(--num);color:var(--ink-3)}
 .sec-briefing.view-calendar .cal-dh{display:flex;align-items:baseline;gap:6px;padding:0 6px 8px;font-size:var(--t-sm);color:var(--ink-2)}
-.sec-briefing.view-calendar .cal-dh b{font:600 var(--t-lg)/1 var(--num);color:var(--ink);min-width:22px;padding:3px 4px;margin-left:-4px;border-radius:var(--r-ctl);text-align:center}
+.sec-briefing.view-calendar .cal-dh b{font:600 var(--t-lg)/1 var(--num);color:var(--ink);min-width:24px;padding:4px 8px;margin-left:0;border-radius:var(--r-pill);text-align:center}
 .sec-briefing.view-calendar .cal-dh.past,.sec-briefing.view-calendar .cal-dh.past b{color:var(--ink-3)}
 .sec-briefing.view-calendar .cal-dh.today{color:var(--ink)}
 .sec-briefing.view-calendar .cal-dh.today b{background:var(--ink);color:var(--void)}
@@ -50,30 +50,38 @@
 .sec-briefing.view-calendar .cal-scroll{height:clamp(360px,calc(100vh - 330px),720px);overflow-y:auto;overscroll-behavior:contain}
 .sec-briefing.view-calendar .cal-body{position:relative}
 .sec-briefing.view-calendar .cal-lines{position:absolute;inset:0 0 0 44px;pointer-events:none}
-.sec-briefing.view-calendar .cal-lines i{position:absolute;left:0;right:0;border-top:1px solid var(--line)}
+/* hour rules are soft; the half hour is fainter still */
+.sec-briefing.view-calendar .cal-lines i{position:absolute;left:0;right:0;border-top:1px solid color-mix(in srgb,var(--line) 75%,transparent)}
+.sec-briefing.view-calendar .cal-lines i.half{border-top-color:color-mix(in srgb,var(--line) 40%,transparent)}
 .sec-briefing.view-calendar .cal-lines i:first-child{border-top:0}
 .sec-briefing.view-calendar .cal-hours{position:relative}
 .sec-briefing.view-calendar .cal-hours span{position:absolute;right:8px;transform:translateY(-50%);white-space:nowrap}
-.sec-briefing.view-calendar .cal-hours span.now{color:var(--ink);font-weight:600}
+/* the now time is a small ink pill on the gutter, matching the ink needle across the day */
+.sec-briefing.view-calendar .cal-hours span.now{right:3px;padding:2px 6px;border-radius:var(--r-pill);background:var(--ink);color:var(--void);font-weight:600;font-size:var(--t-xs);line-height:1.25}
 .sec-briefing.view-calendar .cal-col{position:relative;border-left:1px solid var(--line);cursor:copy}
 .sec-briefing.view-calendar .cal-col.today{background:color-mix(in srgb,var(--ink) 2.5%,transparent)}
+.sec-briefing.view-calendar .cal-col:active,.sec-briefing.view-calendar .cal-ad:active{background:var(--hover);transition-duration:0s}
 .sec-briefing.view-calendar .cal-now{position:absolute;left:-1px;right:0;height:2px;margin-top:-1px;background:var(--ink);pointer-events:none;z-index:3}
 .sec-briefing.view-calendar .cal-now::before{content:"";position:absolute;left:-3px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--ink)}
 
 /* an event: calendar tint, a 2px calendar rule on the left, sharp corners like every other readout */
 .sec-briefing.view-calendar .cal-ev,.sec-briefing.view-calendar .cal-chip{position:relative;display:block;text-align:left;cursor:pointer;min-width:0;overflow:hidden;
-  border-radius:var(--r-sharp);border-left:2px solid var(--c);background:color-mix(in srgb,var(--c) 15%,var(--display));color:var(--ink)}
-.sec-briefing.view-calendar .cal-ev{position:absolute;margin:1px 0 0 2px;padding:3px 6px 2px;z-index:1}
-.sec-briefing.view-calendar .cal-ev:hover,.sec-briefing.view-calendar .cal-chip:hover{background:color-mix(in srgb,var(--c) 24%,var(--display))}
-.sec-briefing.view-calendar .cal-ev .t{display:block;font-size:var(--t-sm);font-weight:500;line-height:1.25}
+  border-radius:var(--r-ctl);border-left:3px solid var(--c);background:color-mix(in srgb,var(--c) var(--tint),var(--display));color:var(--ink)}
+.sec-briefing.view-calendar .cal-ev{position:absolute;margin:1px 0 0 2px;padding:4px 6px 3px 7px;z-index:1}
+.sec-briefing.view-calendar .cal-ev:is(:hover,:focus-visible),.sec-briefing.view-calendar .cal-chip:is(:hover,:focus-visible){background:color-mix(in srgb,var(--c) 26%,var(--display))}
+/* titles wrap to two lines and clamp; a short block clamps to one */
+.sec-briefing.view-calendar .cal-ev .t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:var(--t-sm);font-weight:500;line-height:1.25}
 .sec-briefing.view-calendar .cal-ev .m{display:block;font-size:var(--t-xs);line-height:1.3;color:var(--ink-2);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sec-briefing.view-calendar .cal-ev .m.n{white-space:normal}
-.sec-briefing.view-calendar .cal-ev.short .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-briefing.view-calendar .cal-ev.short .t{-webkit-line-clamp:1}
+/* a block too short for its time line drops the time and keeps the title */
+.sec-briefing.view-calendar .cal-ev.short .m{display:none}
 .sec-briefing.view-calendar .cal-ev em,.sec-briefing.view-calendar .cal-row-ev em{font-style:normal;color:var(--ember-hi)}
 .sec-briefing.view-calendar .cal-ev.next .m .num{color:var(--ember-hi)}
 .sec-briefing.view-calendar .cal-ev.past,.sec-briefing.view-calendar .cal-chip.past{background:color-mix(in srgb,var(--c) 8%,var(--display));color:var(--ink-2)}
 .sec-briefing.view-calendar .cal-ev.past .m{color:var(--ink-3)}
-.sec-briefing.view-calendar .cal-wk.one .cal-ev{padding:5px 10px}
+.sec-briefing.view-calendar .cal-wk.one .cal-ev{padding:3px 10px 2px 11px}
+.sec-briefing.view-calendar .cal-wk.one .cal-ev .m{line-height:1.2}
 .sec-briefing.view-calendar .cal-wk.one .cal-ev .t{font-size:var(--t-md)}
 .sec-briefing.view-calendar .cal-wk.one .cal-ev .m{font-size:var(--t-sm)}
 .sec-briefing.view-calendar .cal-chip{display:flex;align-items:center;gap:5px;width:100%;height:20px;padding:0 5px;font-size:var(--t-xs);white-space:nowrap}
@@ -82,7 +90,7 @@
 
 /* proposed by an agent: not on the calendar yet, so dashed and ember (it needs you) */
 .sec-briefing.view-calendar .cal-ev.prop,.sec-briefing.view-calendar .cal-chip.prop{background:var(--display);border:1px dashed var(--ember-line);color:var(--ink-2)}
-.sec-briefing.view-calendar .cal-ev.prop:hover,.sec-briefing.view-calendar .cal-chip.prop:hover{background:var(--ember-wash)}
+.sec-briefing.view-calendar .cal-ev.prop:is(:hover,:focus-visible),.sec-briefing.view-calendar .cal-chip.prop:is(:hover,:focus-visible){background:var(--ember-wash)}
 .sec-briefing.view-calendar .cal-ev.prop b,.sec-briefing.view-calendar .cal-pw{font-weight:600;color:var(--ember-hi)}
 .sec-briefing.view-calendar .cal-row-ev.prop .cal-sw{background:transparent;outline:1px dashed var(--ember);outline-offset:-1px}
 
@@ -100,11 +108,11 @@
 .sec-briefing.view-calendar .cal-mc{display:flex;flex-direction:column;gap:2px;min-width:0;padding:4px 4px 6px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);cursor:copy}
 .sec-briefing.view-calendar .cal-mc.out{background:var(--bezel)}
 .sec-briefing.view-calendar .cal-mc.out .cal-mc-d,.sec-briefing.view-calendar .cal-mc.past .cal-mc-d{color:var(--ink-3)}
-.sec-briefing.view-calendar .cal-mc-d{align-self:flex-start;min-width:22px;height:20px;padding:0 4px;margin-bottom:2px;border-radius:var(--r-ctl);font:600 var(--t-sm)/20px var(--num);color:var(--ink);text-align:center}
-.sec-briefing.view-calendar .cal-mc-d:hover{background:var(--hover)}
+.sec-briefing.view-calendar .cal-mc-d{align-self:flex-start;min-width:24px;height:20px;padding:0 6px;margin-bottom:2px;border-radius:var(--r-pill);font:600 var(--t-sm)/20px var(--num);color:var(--ink);text-align:center}
+.sec-briefing.view-calendar .cal-mc-d:is(:hover,:focus-visible){background:var(--hover)}
 .sec-briefing.view-calendar .cal-mc.today .cal-mc-d{background:var(--ink);color:var(--void)}
 .sec-briefing.view-calendar .cal-more{align-self:flex-start;padding:0 5px;font-size:var(--t-xs);color:var(--ink-2);border-radius:var(--r-ctl)}
-.sec-briefing.view-calendar .cal-more:hover{color:var(--ink);background:var(--hover)}
+.sec-briefing.view-calendar .cal-more:is(:hover,:focus-visible){color:var(--ink);background:var(--hover)}
 .sec-briefing.view-calendar .cal-agenda{display:none}
 @container main (max-width:640px){
   .sec-briefing.view-calendar .cal-mo{display:none}
@@ -112,13 +120,20 @@
 }
 
 /* ---------- list rows: upcoming and the narrow month agenda ---------- */
-.sec-briefing.view-calendar .cal-ag-day{padding:10px 0 4px;font-size:var(--t-xs);font-weight:600;color:var(--ink-2)}
-.sec-briefing.view-calendar .cal-ag-day:first-child{padding-top:2px}
-.sec-briefing.view-calendar .cal-ag-day.today{color:var(--ink)}
-.sec-briefing.view-calendar .cal-row-ev{position:relative;width:100%;text-align:left;cursor:pointer;border-radius:0}
-.sec-briefing.view-calendar .cal-ag-day + .cal-row-ev{border-top:0;padding-top:2px}
-.sec-briefing.view-calendar .cal-row-ev:hover .t{text-decoration:underline;text-decoration-color:var(--ink-3);text-underline-offset:3px}
+/* group labels are quiet: small, muted, with a hairline before each day after the first */
+.sec-briefing.view-calendar .cal-ag-day{margin-top:6px;padding:8px 0 2px;font-size:var(--t-xs);font-weight:600;color:var(--ink-3)}
+.sec-briefing.view-calendar .cal-ag-day:first-child{margin-top:0;padding-top:2px}
+.sec-briefing.view-calendar .cal-ag-day.today{color:var(--arc-hi)}
+.sec-briefing.view-calendar .cal-row-ev{position:relative;width:calc(100% + 16px);margin:0 -8px;padding:7px 8px;grid-template-columns:52px minmax(0,1fr);gap:8px;text-align:left;cursor:pointer;border:0;border-radius:var(--r-ctl);transition:background-color var(--motion-fast) var(--ease-out)}
+.sec-briefing.view-calendar .cal-row-ev:is(:hover,:focus-visible){background:var(--raised)}
+.sec-briefing.view-calendar .cal-row-ev:active{background:var(--hover);transition-duration:0s}
+.sec-briefing.view-calendar .cal-row-ev:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
+.sec-briefing.view-calendar .cal-row-ev time{font:600 var(--t-md)/1.3 var(--num);font-variant-numeric:tabular-nums;color:var(--ink);padding-top:1px}
 .sec-briefing.view-calendar .cal-row-ev time small{font:500 var(--t-xs)/1.4 var(--ui);color:var(--ink-2)}
+@media (prefers-reduced-motion:reduce){
+  .sec-briefing.view-calendar .cal-row-ev,.sec-briefing.view-calendar .cal-ev,.sec-briefing.view-calendar .cal-chip{transition:none}
+  .sec-briefing.view-calendar .syncing .cal-spin{animation:none}
+}
 .sec-briefing.view-calendar .cal-row-ev .t{display:flex;align-items:baseline;gap:7px}
 .sec-briefing.view-calendar .cal-row-ev .t .cal-sw{transform:translateY(-1px)}
 .sec-briefing.view-calendar .cal-row-ev .s{padding-left:15px}
@@ -126,17 +141,20 @@
 .sec-briefing.view-calendar .cal-row-ev .cal-spin{top:8px;right:0}
 
 /* proposals */
-.sec-briefing.view-calendar .cal-prop{padding:10px 2px}
-.sec-briefing.view-calendar .cal-prop:first-of-type{padding-top:2px}
-.sec-briefing.view-calendar .cal-prop .t{border-left:2px dashed var(--ember-line);padding-left:8px}
-.sec-briefing.view-calendar .cal-prop .s{padding-left:10px}
+/* a soft card per proposal: a dashed ember accent on the left, since it waits on Daniel */
+.sec-briefing.view-calendar .cal-prop{margin:0 0 8px;padding:10px 12px 11px;border:0;border-left:2px dashed var(--ember-line);border-radius:var(--r-group);background:var(--raised)}
+.sec-briefing.view-calendar .cal-prop:last-child{margin-bottom:0}
+.sec-briefing.view-calendar .cal-prop .s{font-size:var(--t-sm)}
 .sec-briefing.view-calendar .cal-why{margin-top:6px;font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}
-.sec-briefing.view-calendar .cal-why b{color:var(--ink);font-weight:600;margin-right:4px}
-.sec-briefing.view-calendar .cal-acts{display:flex;gap:6px;margin-top:8px}
+.sec-briefing.view-calendar .cal-why .token{display:inline-block;margin-right:4px;padding:0 7px;border:0;border-radius:var(--r-pill);background:var(--ember-wash);color:var(--ember-hi);font-weight:600;text-decoration:none}
+.sec-briefing.view-calendar .cal-acts{display:flex;gap:6px;margin-top:10px}
 
 /* ---------- event popover ---------- */
 .cal-pop{position:fixed;z-index:60;width:300px;max-width:calc(100vw - 16px);padding:12px 12px 12px 14px;border-radius:var(--r-float);
-  background:var(--raised);border:1px solid var(--line-2);box-shadow:var(--shadow-float);color:var(--ink)}
+  background:var(--material);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);
+  border:1px solid var(--line-2);box-shadow:var(--shadow-float),var(--material-edge);color:var(--ink)}
+@media (prefers-reduced-transparency:reduce){.cal-pop{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none}}
+@media (prefers-contrast:more){.cal-pop{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:var(--ink-3)}}
 .cal-pop-head{display:flex;align-items:flex-start;gap:8px}
 .cal-pop-head .cal-sw{margin-top:6px}
 .cal-pop-head h3{flex:1;min-width:0;font:600 var(--t-lg)/1.3 var(--ui)}

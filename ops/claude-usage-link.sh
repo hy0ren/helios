@@ -8,7 +8,8 @@ script="${1:-$HOME/.claude/statusline-command.sh}"
 grep -q helios-usage "$script" && { echo "Already linked"; exit 0; }
 grep -q '^input=$(cat)$' "$script" || { echo "Expected a line reading input=\$(cat) in $script; add the usage line by hand" >&2; exit 1; }
 tmp=$(mktemp)
+trap 'rm -f "${tmp:-}"' EXIT
 awk '{ print } /^input=\$\(cat\)$/ && !done { print "printf '"'"'%s'"'"' \"$input\" | jq -c '"'"'select(.rate_limits != null) | {rate_limits, at: now}'"'"' > \"$HOME/.claude/helios-usage.json.tmp\" 2>/dev/null && [ -s \"$HOME/.claude/helios-usage.json.tmp\" ] && mv \"$HOME/.claude/helios-usage.json.tmp\" \"$HOME/.claude/helios-usage.json\""; done=1 }' "$script" > "$tmp"
 bash -n "$tmp"
-cat "$tmp" > "$script"; rm -f "$tmp"
+cat "$tmp" > "$script"
 echo "Linked. Claude's limits appear in Helios the next time a Claude Code session updates its status line."

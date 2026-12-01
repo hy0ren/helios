@@ -52,6 +52,9 @@
   };
 
   const imageTypes = ['image/png','image/jpeg','image/webp'];
+  const imageLabel = kind => kind === 'preview' ? 'Preview screenshot' : 'Attached image';
+  const draftAttachment = (data,kind) => ({data,label:imageLabel(kind),
+    prompt:kind === 'preview' ? 'Inspect the attached preview screenshot.' : 'Inspect the attached image.'});
   let imageStore;
   function draftImage(key, write, value) {
     imageStore ||= new Promise((resolve,reject) => {
@@ -128,7 +131,7 @@
       const label = runs.length ? ' '+value+' ' : value;
       const end = input.value[at.end]===' ' ? at.end+1 : at.end;
       input.setRangeText(fence+label+fence+' ',at.start,end,'end');
-      hide(); onInsert(); input.focus();
+      hide(); onInsert({start:at.start,end}); input.focus();
     }
     function mark(scroll = false) {
       for (const [index,option] of Array.from(list.children).entries()) option.setAttribute('aria-selected',String(index===selected));
@@ -190,64 +193,156 @@
   }
 
   /* A draft box in a dock. A failed send puts the draft back. Returns appendDraft. */
-  function composer(dock, placeholder, post, history, {images = false, files, save, takesLocal}) {
+  function composer(dock, placeholder, post, history, {images = false, files, save, takesLocal, openQuote, postSteer, canSteer}) {
     const n = ++count;
     dock.innerHTML = `<div class="composer chat-compose"><div class="comp-input"><label class="sr-only" for="ws-pin-${n}">Message</label><textarea id="ws-pin-${n}" rows="1"></textarea>` +
       `<div class="ws-compose-tools"></div><div class="ws-compose-actions"><button class="round-btn send" type="button" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div></div></div>`;
     const ta = dock.querySelector('textarea'), grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
     let recalled = -1, recallCaret = 0, excerpts = [], attachedImage, imageKey;
-    let sendingImage = false, readingImage = false, localOnly = false, disposed = false;
-    const updateDraft = () => { grow(); save(); };
-    const filePicker = files && projectFilePicker(dock,ta,files,()=>{recalled=-1;updateDraft();});
+    let sendingImage = false, readingImage = false, steeringPending = false, localOnly = false, disposed = false;
+    let previousText = '', inputRange, lastCaret = 0;
+    const positions = new WeakMap();
+    const updateDraft = () => { previousText=ta.value; lastCaret=ta.selectionStart; syncPositions(); grow(); save(); };
+    const excerptCaret = () => document.activeElement===ta ? ta.selectionStart : Math.min(lastCaret,ta.value.length);
+    ta.addEventListener('blur',()=>{ lastCaret=ta.selectionStart; });
+    const filePicker = files && projectFilePicker(dock,ta,files,range=>{recalled=-1; rebaseExcerpts(range); updateDraft();});
     const tray = el('div', 'ws-excerpts'), attachment = el('div', 'ws-screenshot');
     tray.hidden = attachment.hidden = true;
     dock.querySelector('.comp-input').before(tray,attachment);
     ta.placeholder = placeholder;
-    const excerptLabel = item => item.kind==='file' ? 'File excerpt' : 'Terminal excerpt';
-    const excerptText = item => excerptLabel(item)+' from '+item.name+'\n'+item.text.split('\n').map(line => '> '+line).join('\n');
-    const draftText = () => [ta.value, ...excerpts.map(excerptText)].filter(Boolean).join('\n\n');
+    const excerptLabel = item => ({file:'File excerpt',reply:'Assistant quote'})[item.kind] || 'Terminal excerpt';
+    const excerptText = item => {
+      const block = item.text.split('\n').map(line => '> '+line).join('\n');
+      if (item.kind === 'reply') return 'Assistant quote\n'+block+(item.comment?.trim() ? '\n\nComment: '+item.comment.trim() : '');
+      return excerptLabel(item)+' from '+item.name+'\n'+block;
+    };
+    function formatDraft(text,items) {
+      const at = item => item.at ?? text.length;
+      const parts = [];
+      let offset = 0;
+      for (const item of [...items].sort((a,b)=>at(a)-at(b))) {
+        const next=at(item);
+        if (next>offset) parts.push(text.slice(offset,next));
+        parts.push(excerptText(item));
+        offset=next;
+      }
+      if (offset<text.length) parts.push(text.slice(offset));
+      return parts.join('\n\n');
+    }
+    const draftText = () => formatDraft(ta.value,excerpts);
+    function rebaseExcerpts(range) {
+      const next=ta.value, before=previousText, delta=next.length-before.length;
+      if (next===before || !excerpts.some(item=>item.at!==undefined)) return;
+      let {start,end}=range || {};
+      if (start===end && delta<0) {
+        if (range?.type?.endsWith('Backward')) start+=delta;
+        else if (range?.type?.endsWith('Forward')) end-=delta;
+      }
+      if (!(start>=0 && end>=start && end<=before.length && end+delta>=start && before.slice(0,start)===next.slice(0,start) &&
+          before.slice(end)===next.slice(end+delta))) {
+        start=0;
+        while (start<before.length && before[start]===next[start]) start++;
+        end=before.length;
+        while (end>start && end+delta>start && before[end-1]===next[end+delta-1]) end--;
+      }
+      for (const item of excerpts) {
+        if (item.at>start) item.at=item.at>=end ? item.at+delta : start;
+      }
+    }
+    function syncPositions() {
+      for (const item of excerpts) {
+        const position=positions.get(item);
+        position.textContent=item.at===undefined || item.at===ta.value.length ? 'End of message'
+          : 'Line '+ta.value.slice(0,item.at).split('\n').length;
+      }
+    }
+    function shiftedExcerpts(items,offset) {
+      return items.map(item=>item.at===undefined ? item : {...item,at:item.at+offset});
+    }
+    const draftSeparator = (first,second) => first && second ? '\n\n' : '';
     function clear() {
       filePicker?.hide();
-      recalled = -1; ta.value = ''; localOnly = false; excerpts = []; tray.replaceChildren(); tray.hidden = true; updateDraft();
+      recalled = -1; inputRange=undefined; ta.value = ''; localOnly = false; excerpts = []; tray.replaceChildren(); tray.hidden = true; updateDraft();
     }
     function addExcerpt(excerpt) {
       const row = el('div', 'ws-excerpt');
       const label = excerptLabel(excerpt);
+      const quote = excerpt.kind === 'reply';
       const title = el('button', 'btn sm', label+' · '+excerpt.name);
       const remove = el('button', 'btn sm', 'Remove');
       const preview = el('pre', 'ws-excerpt-preview', excerpt.text);
       title.type = remove.type = 'button';
-      title.setAttribute('aria-expanded', 'false');
+      const position = el('span','faint'), place = el('button','btn sm','Move to cursor');
+      positions.set(excerpt,position);
+      place.type = 'button';
+      place.setAttribute('aria-label','Move '+label.toLowerCase()+' to cursor');
+      place.onclick = () => {
+        const before=excerpt.at;
+        excerpt.at=excerptCaret();
+        if (draftText().length>200_000) { excerpt.at=before; H.toast('This draft is too long to move the excerpt.'); return; }
+        syncPositions(); save(); ta.focus();
+      };
       preview.hidden = true;
-      title.onclick = () => { preview.hidden = !preview.hidden; title.setAttribute('aria-expanded', String(!preview.hidden)); };
-      remove.setAttribute('aria-label', 'Remove '+label.toLowerCase()+' from '+excerpt.name);
+      const togglePreview = () => { preview.hidden = !preview.hidden; title.setAttribute('aria-expanded', String(!preview.hidden)); };
+      if (quote) {
+        title.title = 'Jump to quoted reply';
+        title.onclick = () => { if (!openQuote?.(excerpt.source)) togglePreview(); };
+      } else {
+        title.setAttribute('aria-expanded', 'false');
+        title.onclick = togglePreview;
+      }
+      remove.setAttribute('aria-label', 'Remove '+label.toLowerCase()+(quote ? '' : ' from '+excerpt.name));
       remove.onclick = () => {
         excerpts = excerpts.filter(item => item !== excerpt);
         row.remove(); tray.hidden = !excerpts.length; save(); ta.focus();
       };
-      row.append(title,remove,preview);
+      row.append(title,position,place);
+      if (quote) {
+        const edit = el('button','btn sm',excerpt.comment ? 'Edit comment' : 'Add comment');
+        const comment = el('input','input ws-quote-comment');
+        edit.type = 'button';
+        comment.type = 'text';
+        comment.maxLength = 4000;
+        comment.value = excerpt.comment || '';
+        comment.hidden = !comment.value;
+        comment.setAttribute('aria-label','Quote comment');
+        const syncComment = () => {
+          edit.textContent = excerpt.comment ? 'Edit comment' : 'Add comment';
+          edit.setAttribute('aria-label',excerpt.comment ? 'Edit quote comment' : 'Add quote comment');
+          edit.setAttribute('aria-expanded',String(!comment.hidden));
+        };
+        syncComment();
+        edit.onclick = () => { comment.hidden = !comment.hidden; syncComment(); if (!comment.hidden) comment.focus(); };
+        comment.oninput = () => { excerpt.comment = comment.value; syncComment(); save(); };
+        row.append(edit,remove,comment,preview);
+      } else row.append(remove,preview);
       excerpts.push(excerpt);
       tray.append(row);
       tray.hidden = false;
       recalled = -1;
     }
     function attachExcerpt(excerpt) {
-      if (draftText().length + excerptText(excerpt).length + 2 > 200_000) return false;
+      if (ta.value) excerpt.at=excerptCaret();
+      if (formatDraft(ta.value,[...excerpts,excerpt]).length > 200_000) return false;
       addExcerpt(excerpt);
+      syncPositions();
       save();
       return true;
     }
     function showAttachment(value) {
       if (imageKey) draftImage(imageKey,true).catch(() => {});
+      let written;
       if (value) {
         imageKey = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
         const key = imageKey;
-        draftImage(key,true,value).catch(() => {
+        written = draftImage(key,true,value).then(()=>imageKey===key,() => {
           if (key === imageKey) H.toast('This image could not be saved for recovery');
+          return false;
         });
       } else imageKey = undefined;
       renderAttachment(value);
       save(true);
+      return written;
     }
     function renderAttachment(value) {
       attachedImage = value;
@@ -263,13 +358,27 @@
       attachment.append(image,el('span',null,value.label),remove);
       recalled = -1;
     }
-    function send() {
-      if (sendingImage) return;
+    function send(steering = false) {
+      if (sendingImage || steeringPending) return;
       if (readingImage) { H.toast('Wait for the image to finish loading'); return; }
       const text = draftText().trim() || attachedImage?.prompt || '';
       if (!text) { ta.focus(); return; }
       if (text.length > 200_000) { H.toast('This draft is too long to send.'); return; }
-      if (localOnly && !takesLocal()) { H.toast('This draft contains local-only data. Choose a local model to send it.'); return; }
+      const privateDraft=localOnly || excerpts.some(item => item.localOnly);
+      if (steering && attachedImage) { H.toast('Send the image as a separate message.'); return; }
+      if (steering) {
+        const revision=JSON.stringify([ta.value,excerpts,localOnly]);
+        steeringPending=true;
+        sendButton.disabled=true;
+        postSteer(text,privateDraft).then(()=>{
+          if (!disposed && !attachedImage && JSON.stringify([ta.value,excerpts,localOnly])===revision) clear();
+        },e=>{ if (!disposed) H.toast(e.message); }).finally(()=>{
+          steeringPending=false;
+          sendButton.disabled=false;
+        });
+        return;
+      }
+      if (privateDraft && !takesLocal()) { H.toast('This draft contains local-only data. Choose a local model to send it.'); return; }
       const pendingText = ta.value, pendingExcerpts = excerpts, pendingImage = attachedImage, pendingLocal = localOnly;
       sendingImage = !!pendingImage;
       clear();
@@ -278,22 +387,34 @@
         if (disposed) return;
         H.toast(e.message);
         if (pendingImage) showAttachment(pendingImage);
-        if (pendingExcerpts.length) {
-          const laterExcerpts = excerpts;
+        const separator=draftSeparator(pendingText,ta.value);
+        if (pendingExcerpts.length || excerpts.length) {
+          const laterExcerpts = shiftedExcerpts(excerpts,pendingText.length+separator.length);
           excerpts = [];
           tray.replaceChildren();
           for (const excerpt of pendingExcerpts) addExcerpt(excerpt);
           for (const excerpt of laterExcerpts) addExcerpt(excerpt);
         }
-        ta.value = [pendingText,ta.value].filter(Boolean).join('\n\n');
+        ta.value = pendingText+separator+ta.value;
         localOnly ||= pendingLocal;
         updateDraft();
       }).finally(() => { if (pendingImage) sendingImage = false; });
     }
-    ta.addEventListener('input', () => { recalled = -1; if (!ta.value) localOnly = false; updateDraft(); });
+    ta.addEventListener('beforeinput',event=>{
+      inputRange={start:ta.selectionStart,end:ta.selectionEnd,type:event.inputType};
+    });
+    ta.addEventListener('input', () => {
+      recalled = -1;
+      if (!ta.value) localOnly = false;
+      rebaseExcerpts(inputRange);
+      inputRange=undefined;
+      updateDraft();
+    });
     ta.addEventListener('focus', grow);
+    const steerDraft = () => send(true);
     ta.addEventListener('keydown', e => {
-      if (e.isComposing || e.defaultPrevented || filePicker?.key(e) || H.chatKeys.handle(e,send)) return;
+      const alternate = canSteer?.() ? steerDraft : undefined;
+      if (e.isComposing || e.defaultPrevented || filePicker?.key(e) || H.chatKeys.handle(e,send,alternate)) return;
       if (!history || e.altKey || e.shiftKey || e.metaKey || e.ctrlKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
       const up = e.key === 'ArrowUp';
       if (recalled === -1 && (!up || ta.value || excerpts.length || attachedImage)) return;
@@ -311,7 +432,7 @@
       updateDraft();
     });
     const sendButton = dock.querySelector('.send');
-    sendButton.addEventListener('click', send);
+    sendButton.addEventListener('click', () => send());
     function canAttach() {
       if (readingImage || sendingImage) H.toast('Wait for the current image');
       else if (attachedImage) H.toast('Remove the attached image before adding another');
@@ -332,7 +453,7 @@
         try {
           const data = await draftJpeg(files[0]);
           if (dock.isConnected) {
-            showAttachment({data,label:'Attached image',prompt:'Inspect the attached image.'});
+            showAttachment(draftAttachment(data,'attachment'));
             ta.focus();
           }
         } catch (error) { if (dock.isConnected) H.toast(error.message); }
@@ -359,19 +480,50 @@
         if (transfer.files.length) void attachFiles(transfer.files);
       });
     }
+    function readExcerpts(items, text) {
+      const restored = [];
+      for (const item of Array.isArray(items) ? items : []) {
+        if (typeof item?.name !== 'string' || typeof item.text !== 'string') continue;
+        const position=Number.isSafeInteger(item.at) && item.at>=0 && item.at<=text.length ? {at:item.at} : {};
+        if (item.kind === 'reply' && Number.isSafeInteger(item.source) && item.source > 0) {
+          restored.push({kind:'reply',name:item.name,text:item.text,source:item.source,...position,
+            comment:typeof item.comment === 'string' ? item.comment.slice(0,4000) : '',localOnly:item.localOnly === true});
+        } else if (item.kind !== 'reply') restored.push({name:item.name,text:item.text,...position,...(item.kind==='file'?{kind:'file'}:{})});
+      }
+      return restored;
+    }
     const append = (text, focus = true) => { recalled = -1; ta.value += text; updateDraft(); if (focus) ta.focus(); };
-    return Object.assign(append, { text:draftText, clear, markLocal() { localOnly = true; }, save() {
+    return Object.assign(append, { text:draftText, steer:steerDraft, markLocal() { localOnly = true; }, save() {
       if (ta.value || excerpts.length || imageKey) return {draft: ta.value, excerpts, localOnly, imageKey};
+    }, hasStash() { return !!(draftText().trim() || imageKey); }, stash() {
+      if (readingImage) throw Error('Wait for the current image');
+      const image = attachedImage && {data:attachedImage.data,kind:attachedImage.label===imageLabel('preview')?'preview':'attachment'};
+      return {text:ta.value,...(excerpts.length ? {excerpts:excerpts.map(item=>({...item}))} : {}),
+        ...(localOnly ? {localOnly:true} : {}),...(image ? {image} : {})};
+    }, clearStash(revision) {
+      if (readingImage || JSON.stringify(this.stash()) !== revision) return;
+      clear();
+      if (attachedImage) showAttachment();
+    }, async restoreStash(entry, focus) {
+      const separator=draftSeparator(ta.value,entry.text);
+      const items = shiftedExcerpts(readExcerpts(entry.excerpts,entry.text),ta.value.length+separator.length);
+      const text = ta.value+separator+entry.text;
+      if (formatDraft(text,[...excerpts,...items]).length > 200_000) throw Error('The restored prompt would make this draft too long.');
+      if (entry.image && !canAttach()) return false;
+      for (const item of items) addExcerpt(item);
+      localOnly ||= entry.localOnly === true;
+      ta.value = text;
+      recalled = -1;
+      updateDraft();
+      if (focus) ta.focus();
+      return entry.image ? showAttachment(draftAttachment(entry.image.data,entry.image.kind)) : true;
     }, restore(saved) {
       if (typeof saved.draft === 'string') ta.value = saved.draft;
       localOnly = saved.localOnly === true;
-      if (Array.isArray(saved.excerpts)) {
-        for (const item of saved.excerpts) {
-          if (typeof item?.name === 'string' && typeof item.text === 'string') {
-            addExcerpt({name:item.name,text:item.text,...(item.kind==='file'?{kind:'file'}:{})});
-          }
-        }
-      }
+      for (const item of readExcerpts(saved.excerpts,ta.value)) addExcerpt(item);
+      previousText=ta.value;
+      lastCaret=ta.value.length;
+      syncPositions();
       if (ta.value) requestAnimationFrame(grow);
       if (images && typeof saved.imageKey === 'string') {
         const key = imageKey = saved.imageKey;
@@ -389,12 +541,14 @@
       imageKey = undefined;
     }, attachScreenshot(data) {
       if (!canAttach()) return;
-      showAttachment({data,label:'Preview screenshot',prompt:'Inspect the attached preview screenshot.'});
+      showAttachment(draftAttachment(data,'preview'));
       ta.focus();
     }, attachTerminal({name,text}) {
       return attachExcerpt({name,text});
     }, attachFile({name,text}) {
       return attachExcerpt({kind:'file',name,text});
+    }, attachQuote({source,text,localOnly}) {
+      return attachExcerpt({kind:'reply',name:turnLabel(text),source,text,localOnly});
     } });
   }
 
@@ -416,26 +570,26 @@
       finally { busy = false; }
     }
     async function save() {
-      const text = appendDraft.text();
-      if (!text.trim()) return;
-      await H.call('POST', url, { text });
-      if (appendDraft.text() === text) appendDraft.clear();
+      if (!appendDraft.hasStash()) return;
+      const draft = appendDraft.stash(), revision = JSON.stringify(draft);
+      await H.call('POST', url, draft);
+      if (ta.isConnected) appendDraft.clearStash(revision);
       H.toast('Prompt saved');
     }
     async function restore(entry, dialog) {
-      if (!ta.isConnected) return;
-      const text = (ta.value ? '\n\n' : '') + entry.text;
-      if (appendDraft.text().length + text.length > 200_000) throw Error('The restored prompt would make this draft too long.');
+      const target = url + '/' + entry.id;
+      const saved = entry.imageKind ? await H.call('GET', target) : entry;
+      if (!ta.isConnected || (dialog && !dialog.open)) return;
+      if (!await appendDraft.restoreStash(saved, !dialog)) return;
       if (dialog) {
         dialog.addEventListener('close', () => ta.focus(), { once: true });
         dialog.close();
       }
-      appendDraft(text, !dialog);
-      try { await H.call('POST', url + '/' + entry.id, {}); }
+      try { await H.call('POST', target, {}); }
       catch { H.toast('Prompt restored. The saved copy could not be removed.'); }
     }
     async function show(quick = false) {
-      if (quick && appendDraft.text().trim()) { await save(); return; }
+      if (quick && appendDraft.hasStash()) { await save(); return; }
       const entries = await H.call('GET', url);
       if (!button.isConnected || !button.closest('.ws-win')?.classList.contains('focus')) return;
       if (quick && entries.length === 1) { await restore(entries[0]); return; }
@@ -445,7 +599,7 @@
         init(dialog) {
           dialog.querySelector('[data-cancel]').hidden = true;
           const list = dialog.querySelector('.ws-stash-list');
-          if (appendDraft.text().trim()) {
+          if (appendDraft.hasStash()) {
             const action = el('button', 'btn sm', 'Save current draft');
             action.type = 'button';
             action.onclick = () => run(async () => { await save(); dialog.close(); });
@@ -453,7 +607,8 @@
           }
           if (!entries.length) list.appendChild(el('p', 'faint', 'No saved prompts'));
           for (const entry of entries) {
-            const row = el('div', 'ws-stash-entry'), label = turnLabel(entry.text);
+            const row = el('div', 'ws-stash-entry');
+            const label = turnLabel(entry.text) || turnLabel(entry.excerpts?.[0]?.name || '') || (entry.imageKind && imageLabel(entry.imageKind));
             const actions = el('div', 'ws-stash-actions');
             const use = el('button', 'btn sm', 'Restore');
             use.type = 'button';
@@ -663,10 +818,10 @@
     return {link,section,anchor,href:url.href};
   }
 
-  function openProjectFiles(id, attachFile, focusDraft) {
+  function openProjectFiles(id, attachFile, focusDraft, initialMode) {
     const endpoint = BASE + '/' + id + '/files';
     const read = query => H.call('GET',endpoint + '?' + new URLSearchParams(query));
-    H.openDialog({
+    return H.openDialog({
       title:'Project files', submit:'Close',
       fields:'<div class="ws-file-browser"><div class="ws-file-search" role="search" aria-label="Project file search">' +
         '<input class="input" type="search" aria-label="Search project files" placeholder="Search this checkout…" maxlength="256" autocomplete="off" spellcheck="false">' +
@@ -697,6 +852,7 @@
         const range=preview.querySelector('.ws-file-range'), [firstLine,lastLine]=range.querySelectorAll('input');
         const addLines=range.querySelector('button'), rangeStatus=range.querySelector('[role=status]');
         const queryInput=dialog.querySelector('input[type=search]'), mode=dialog.querySelector('[aria-label="Search in"]');
+        mode.value=initialMode;
         let path='.', offset=0, directoryRequest=0, fileRequest=0, timer, searchRequest, selectedFile;
         function selectFile(value) {
           selectedFile=value;
@@ -1730,7 +1886,7 @@
   function openReviewReply(id,endpoint,link,revision,comment,finished) {
     H.openDialog({
       title:'Reply to review comment',submit:'Post reply',
-      text:esc([comment.author,comment.path+(comment.line?':'+comment.line:'')].filter(Boolean).join(' · ')),
+      text:[comment.author,comment.path+(comment.line?':'+comment.line:'')].filter(Boolean).join(' · '),
       fields:'<label class="field"><span>Reply</span><textarea class="input" name="reply" rows="4" maxlength="4000"></textarea></label>',
       onSubmit(form,dialog) {
         const body=form.elements.reply.value.trim(), submit=form.querySelector('[type=submit]');
@@ -1759,7 +1915,7 @@
     let busy = false;
     H.openDialog({
       title: 'Work on this pull request', submit: 'Create worktree',
-      text: `Start a new project session at commit ${esc(meta.revision.slice(41, 53))}. Helios downloads the reviewed commit from GitHub if needed.`,
+      text: `Start a new project session at commit ${meta.revision.slice(41, 53)}. Helios downloads the reviewed commit from GitHub if needed.`,
       fields: H.dialogField('Worktree folder name', 'name', 'pr-' + meta.number, '', 'pr-' + meta.number) +
         H.dialogField('New branch name', 'branch', 'helios/pr-' + meta.number, 'Leave blank for detached HEAD.'),
       init(dialog) { suggestWorktreeBranch(dialog,id); },
@@ -1799,7 +1955,7 @@
     let preview, published = false;
     H.openDialog({
       title:'Create pull request',submit:'Review pull request',
-      text:'From the checked-out branch <strong>'+esc(options.branch)+'</strong>',
+      textHtml:'From the checked-out branch <strong>'+esc(options.branch)+'</strong>',
       fields:'<div data-pull-creation-fields>'+
         '<label class="field"><span>Source repository</span><select class="input" name="headRepository">'+repositories+'</select></label>'+
         '<label class="field"><span>Target repository</span><select class="input" name="repository">'+repositories+'</select></label>'+
@@ -1877,7 +2033,7 @@
     let preview, finished = false;
     H.openDialog({
       title:'Push branch', submit:'Review push',
-      text:'From the checked-out branch <strong>'+esc(options.branch)+'</strong>',
+      textHtml:'From the checked-out branch <strong>'+esc(options.branch)+'</strong>',
       fields:'<label class="field" data-push-fields><span>Repository</span><select class="input" name="repository">'+repositories+'</select></label><div data-push-review></div>',
       onSubmit(form,dialog) {
         if (finished) return true;
@@ -1943,7 +2099,7 @@
     let preview, finished = false;
     H.openDialog({
       title:'Publish to GitHub', submit:'Review publication',
-      text:'Publish branch <strong>'+esc(options.branch)+'</strong> and its commit history to GitHub. Uncommitted files stay local.',
+      textHtml:'Publish branch <strong>'+esc(options.branch)+'</strong> and its commit history to GitHub. Uncommitted files stay local.',
       fields:'<div data-publish-fields><p class="faint">Owner: '+esc(options.owner)+'</p>' +
         '<label class="field"><span>Repository name</span><input class="input" name="name" maxlength="100" autocomplete="off" spellcheck="false" value="'+esc(options.name)+'"></label>' +
         '<label class="field"><span>Visibility</span><select class="input" name="visibility"><option value="private">Private</option><option value="public">Public</option></select></label></div><div data-publish-review></div>',
@@ -2080,7 +2236,7 @@
     }
     H.openDialog({
       title: worktree ? 'Worktree changes' : linked ? 'Commit changes' : 'Git changes', submit: 'Close',
-      ...(worktree ? {text:esc(worktree)} : {}),
+      ...(worktree ? {text:worktree} : {}),
       fields: '<div class="ws-git"><label class="field ws-git-source" hidden><span>Review source</span><select class="input"><option value="">Checkout changes</option>' +
         (worktree ? '' : '<option value="commits">Commits</option>') + '</select></label>' +
         '<label class="field ws-git-history-base" hidden><span>Commit range</span><select class="input"><option value="">Current history</option></select></label>' +
@@ -2117,7 +2273,7 @@
             if (!d.open || d.inert) return;
             H.openDialog({
               title:'Initialize Git',submit:'Initialize Git',
-              text:'Create a local repository on <strong>'+esc(branch)+'</strong>. Existing files will be left unstaged.',
+              textHtml:'Create a local repository on <strong>'+esc(branch)+'</strong>. Existing files will be left unstaged.',
               fields:'<p class="faint">'+esc(path)+'</p>',
               onSubmit(form, dialog) {
                 const submit = form.querySelector('[type=submit]'), error = form.querySelector('.dlg-error');
@@ -2250,8 +2406,8 @@
             if (!d.open || request!==checkoutRequest) return;
             H.openDialog({
               title:'Remove worktree',submit:'Remove worktree',fields:'',
-              text:esc('This deletes the checkout folder at '+preview.path+'. '+
-                (preview.branch ? 'Git keeps the branch '+preview.branch+'.' : 'An existing branch or tag keeps the commit.')),
+              text:'This deletes the checkout folder at '+preview.path+'. '+
+                (preview.branch ? 'Git keeps the branch '+preview.branch+'.' : 'An existing branch or tag keeps the commit.'),
               onSubmit(form,dialog) {
                 const submit = form.querySelector('[type=submit]'), error = dialog.querySelector('.dlg-error');
                 if (submit.disabled) return 'Waiting for confirmation…';
@@ -2834,7 +2990,7 @@
   function projectSessionDefaults(path) {
     const saved = organization.find(p => p.folder===path)?.defaults;
     H.openDialog({
-      title: 'Session defaults', text: `Settings for new sessions in <strong>${esc(path)}</strong>.`, submit: 'Save',
+      title: 'Session defaults', textHtml: `Settings for new sessions in <strong>${esc(path)}</strong>.`, submit: 'Save',
       fields: `<label class="field"><span>Model</span><select class="input" name="backend">${modelOptions()}</select></label>` + versionField + effortField + checkoutField('Default checkout') +
         '<label class="field"><span>Worktree branch prefix</span><input class="input" name="branchPrefix" maxlength="60" placeholder="feature/" autocomplete="off" spellcheck="false">' +
         '<span class="hint">Suggest a branch name from the worktree folder name.</span></label>',
@@ -3867,14 +4023,83 @@
       if (side) return startSideChat(text.slice(side[0].length).trim(),image);
       return H.call('POST', `${BASE}/${id}/messages`, {text,...(image ? {image} : {})});
     }
+    const steerButton = el('button','btn sm','Steer');
+    steerButton.type = 'button';
+    steerButton.hidden = true;
+    function updateSteerShortcut() {
+      const shortcut=H.chatKeys.alternateShortcut();
+      steerButton.title='Send this draft at the next model step ('+shortcut.label+')';
+      steerButton.setAttribute('aria-keyshortcuts',shortcut.keys);
+    }
+    updateSteerShortcut();
+    const offSteerShortcut = H.on('prefs', ({key}) => { if (key==='sendShortcut') updateSteerShortcut(); });
     const draft = composer(dock, 'Tell Helios what to do in this folder…', postProjectPrompt,
-      () => [...sent.values()].map(turn => turn.promptText), {images:true,files:`${BASE}/${id}/files`,save:win.save,takesLocal});
+      () => [...sent.values()].map(turn => turn.promptText), {images:true,files:`${BASE}/${id}/files`,save:win.save,takesLocal,
+        canSteer:()=>!steerButton.hidden && !steerButton.disabled,
+        async postSteer(text,localOnly) {
+          const turnId=s?.steerTurnId;
+          if (!turnId) throw Error('The current turn is unavailable for steering');
+          steerButton.disabled=true;
+          steerButton.textContent='Steering…';
+          try { await H.call('POST',`${BASE}/${id}/steer/${turnId}`,{text,localOnly}); }
+          finally { steerButton.disabled=false; steerButton.textContent='Steer'; }
+        },
+        openQuote(source) {
+          const reply = log.querySelector(`[data-quote-source="${source}"]`);
+          if (!reply) return false;
+          log.scrollTop += reply.getBoundingClientRect().top - log.getBoundingClientRect().top;
+          reply.focus({preventScroll:true});
+          return true;
+        }
+      });
+    steerButton.onclick = () => draft.steer();
+    dock.querySelector('.ws-compose-actions').prepend(steerButton);
+    const cite = el('button','btn sm ws-cite','Cite in composer');
+    cite.type = 'button';
+    cite.hidden = true;
+    dock.querySelector('.comp-input').before(cite);
+    function selectedQuote() {
+      const selection = window.getSelection();
+      if (!selection?.rangeCount || selection.isCollapsed) return;
+      const range = selection.getRangeAt(0);
+      const common = range.commonAncestorContainer;
+      const body = (common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement)?.closest('.md');
+      const reply = body?.parentElement;
+      if (!reply?.dataset.quoteSource || !log.contains(reply)) return;
+      const text = selection.toString().trim();
+      if (text) return {text,source:Number(reply.dataset.quoteSource),
+        localOnly:(s?.sensitivity || record(id)?.sensitivity || 'cloud') !== 'cloud' || reply.hasAttribute('data-ws-local')};
+    }
+    const updateCite = () => { cite.hidden = !selectedQuote(); };
+    document.addEventListener('selectionchange',updateCite);
+    cite.addEventListener('pointerdown',e=>e.preventDefault());
+    cite.onclick = () => {
+      const quote = selectedQuote();
+      if (!quote) return;
+      if (!draft.attachQuote(quote)) { H.toast('This quote would make the draft too long.'); return; }
+      window.getSelection().removeAllRanges();
+      updateCite();
+      dock.querySelector('textarea').focus();
+    };
     const firstMessage = firstMessageDrafts.get(id);
     if (firstMessage !== undefined) {
       firstMessageDrafts.delete(id);
       draft(firstMessage,false);
     }
-    const showProjectFiles = () => openProjectFiles(id,excerpt=>node.isConnected && draft.attachFile(excerpt),()=>dock.querySelector('textarea').focus());
+    let fileDialog;
+    const showProjectFiles = (mode = 'search') => {
+      const dialog = fileDialog = openProjectFiles(id,excerpt=>node.isConnected && draft.attachFile(excerpt),()=>dock.querySelector('textarea').focus(),mode);
+      dialog.addEventListener('close',()=>{ if (fileDialog === dialog) fileDialog = undefined; },{once:true});
+    };
+    function searchProjectContents() {
+      if (!fileDialog?.open) { showProjectFiles('content'); return; }
+      if (fileDialog.inert) return;
+      const mode = fileDialog.querySelector('select');
+      if (mode.value === 'content') { fileDialog.close(); return; }
+      mode.value = 'content';
+      mode.dispatchEvent(new Event('change'));
+      fileDialog.querySelector('input[type=search]').focus();
+    }
     function addReviewDraft(text) {
       if (!node.isConnected) { H.toast('Reopen this project session to add the change to its draft'); return; }
       const existing = dock.querySelector('textarea').value;
@@ -3966,6 +4191,7 @@
     }
     const modelFlags = () => ({ ...flagOf(s), capabilities:s.model ? modelCaps.get(capsKey(s.backend,s.model))?.value || noModelCaps : undefined });
     function refreshModelHead() {
+      steerButton.hidden=!s.steerTurnId;
       if (s.model) {
         const {backend,model} = s, entry = requestModelCaps(backend,model);
         if (!entry.value) entry.pending.then(() => {
@@ -4117,7 +4343,7 @@
           const currentCommit = preview.currentCommit ?? preview.commit;
           H.openDialog({
             title: 'Restore checkpoint here', submit: preview.paths.length ? 'Restore here' : 'Close',
-            text: 'Restore “' + esc(preview.label) + '” in ' + esc(preview.path) + '. Your branch and conversation are preserved. Helios saves the current edits in a recovery checkpoint before restoring.',
+            text: 'Restore “' + preview.label + '” in ' + preview.path + '. Your branch and conversation are preserved. Helios saves the current edits in a recovery checkpoint before restoring.',
             fields: (currentCommit!==preview.commit
               ? '<p class="faint">Restoring snapshot '+esc(preview.commit.slice(0,12))+
                 ' onto current commit '+esc(currentCommit.slice(0,12))+'.</p>' : '') + (preview.paths.length
@@ -4160,7 +4386,7 @@
         let deleting = false;
         H.openDialog({
           title: 'Delete checkpoint', submit: 'Delete checkpoint',
-          text: `Delete “${esc(entry.label)}” from this session?`, fields: '',
+          text: `Delete “${entry.label}” from this session?`, fields: '',
           onSubmit(_form, dialog) {
             if (!deleting) {
               deleting = true;
@@ -4296,8 +4522,9 @@
       delete turn.group.dataset.queueTurn;
       refreshMoveButtons();
     }
-    function editQueued(turn, idPath) {
-      const revision = turn.revision;
+    function editQueued(turn) {
+      const turnId = turn.group.dataset.queueTurn, revision = turn.revision;
+      if (!turnId) return;
       H.openDialog({
         title: 'Edit queued message', submit: 'Save',
         fields: '<label class="field"><span>Message</span><textarea class="input" name="message" rows="5" maxlength="200000"></textarea></label>',
@@ -4312,7 +4539,7 @@
           const save = d.querySelector('[type="submit"]');
           if (save.disabled) return 'Saving…';
           save.disabled = true;
-          H.call('POST', idPath, { text, revision }).then(() => d.close(), error => {
+          H.call('POST', `${BASE}/${id}/edit-queued/${turnId}`, { text, revision }).then(() => d.close(), error => {
             save.disabled = false;
             const message = d.querySelector('.dlg-error');
             message.textContent = error.message; message.hidden = false;
@@ -4321,6 +4548,16 @@
         }
       });
     }
+    const messageInput = dock.querySelector('textarea');
+    messageInput.setAttribute('aria-keyshortcuts','Alt+ArrowUp');
+    messageInput.addEventListener('keydown',event=>{
+      if (event.defaultPrevented || event.isComposing || event.key !== 'ArrowUp' || !event.altKey ||
+          event.shiftKey || event.metaKey || event.ctrlKey || messageInput.selectionStart || messageInput.selectionEnd) return;
+      const turn = [...turns.values()].findLast(item=>item.group.dataset.queueTurn);
+      if (!turn) return;
+      event.preventDefault();
+      if (!event.repeat) editQueued(turn);
+    });
     function showQueued(turn, e) {
       const row = el('div', 'ws-queued faint', 'Queued');
       if (!e.from) {
@@ -4329,7 +4566,7 @@
         const edit = el('button', 'btn sm', 'Edit');
         edit.type = 'button';
         edit.setAttribute('aria-label', 'Edit queued message');
-        edit.onclick = () => editQueued(turn, `${BASE}/${id}/edit-queued/${e.turnId}`);
+        edit.onclick = () => editQueued(turn);
         const move = el('button', 'btn sm', 'Move up');
         move.type = 'button';
         move.dataset.queueMove = '';
@@ -4404,6 +4641,9 @@
             hideQueued(turn);
             out.line('Cancelled before starting', 'faint');
             break;
+          case 'steer':
+            out.entry('me',e.v,'Steered this turn');
+            break;
           case 'queue_edited':
             if (turn.prompt) turn.prompt.firstElementChild.textContent = e.text;
             if (turn.option) turn.option.textContent = turnLabel(e.text);
@@ -4425,6 +4665,10 @@
             break;
           case 'text':
             if (!turn.reply || turn.reply !== group.lastElementChild) turn.reply = out.entry('ai', '');
+            if (!turn.reply.dataset.quoteSource) {
+              turn.reply.dataset.quoteSource = e.seq;
+              turn.reply.tabIndex = -1;
+            }
             turn.reply._thought?.settle();
             out.say(turn.reply, e.v);
             break;
@@ -4458,6 +4702,8 @@
           }
           case 'status':
             hideQueued(turn);
+            if (e.state === 'waiting' || e.state === 'idle') steerButton.hidden=true;
+            else if (e.state === 'running') load();
             if (e.state === 'thinking' && turn.ownPrompt) sent.set(e.turnId, turn);
             if (e.state === 'idle') {
               pending.delete(e.turnId); turn.reply = null; subs.forEach(r => { r.dataset.s = ''; });
@@ -4694,7 +4940,8 @@
         } catch (error) { slot.textContent = error.message; }
       });
     }
-    let preview;
+    let preview, previewSerial = 0;
+    const closedPreviewTabs = [];
     const previewButton = window.heliosDesktop?.projectPreview ? el('button','btn sm','Preview') : null;
     if (previewButton) {
       previewButton.type = 'button';
@@ -4748,7 +4995,7 @@
         onSubmit:()=>true
       });
     }
-    function openProjectPreview() {
+    function openProjectPreview(reopening) {
       if (preview || !node.isConnected) return;
       const panel = el('section','ws-project-preview');
       panel.setAttribute('aria-label','Project preview');
@@ -4768,7 +5015,7 @@
       previewButton.setAttribute('aria-expanded','true');
 
       const tabs = [];
-      let selected, serial = 0;
+      let selected;
       function select(tab) {
         if (!tab || selected === tab) return;
         const previous = selected;
@@ -4793,16 +5040,19 @@
         if (focus) previewButton.focus();
       }
       function closeTab(tab) {
-        if (tabs.length===1) { close(true); return; }
         const index = tabs.indexOf(tab);
+        if (index<0) return;
+        closedPreviewTabs.push({address:tab.view.address() || '',index});
+        if (closedPreviewTabs.length>12) closedPreviewTabs.shift();
+        if (tabs.length===1) { close(true); return; }
         tabs.splice(index,1);
         tab.view.destroy();
         tab.row.remove();
         if (tab===selected) select(tabs[Math.min(index,tabs.length-1)]);
         selected.button.focus();
       }
-      function addTab(initial='') {
-        const number = ++serial, key = 'ws-preview-'+id+'-'+number;
+      function addTab(initial='', index=tabs.length) {
+        const number = ++previewSerial, key = 'ws-preview-'+id+'-'+number;
         const row = el('div','ws-preview-tab-item'), button = el('button','ws-preview-tab'), remove = el('button','ws-preview-tab-close');
         button.type = remove.type = 'button';
         button.id = key+'-tab';
@@ -4819,7 +5069,8 @@
         }
         label(initial);
         tab.view = createPreviewTab(key,initial,label,() => close(true));
-        tabs.push(tab);
+        const next = tabs[index];
+        tabs.splice(index,0,tab);
         button.onclick = () => { select(tab); button.focus(); };
         button.onkeydown = event => {
           const index = tabs.indexOf(tab);
@@ -4836,8 +5087,8 @@
         };
         remove.onclick = () => closeTab(tab);
         row.append(button,remove);
-        list.append(row);
-        body.append(tab.view.node);
+        list.insertBefore(row,next?.row || null);
+        body.insertBefore(tab.view.node,next?.view.node || null);
         select(tab);
         tab.view.focusAddress();
         return tab;
@@ -4853,7 +5104,15 @@
         selected.button.focus();
       }};
       add.onclick = () => addTab();
-      addTab(savedPreviewServers().get(s?.cwd));
+      return addTab(reopening === undefined ? savedPreviewServers().get(s?.cwd) : reopening);
+    }
+    function reopenPreviewTab() {
+      if (!node.isConnected || !closedPreviewTabs.length) return;
+      const {address,index} = closedPreviewTabs.at(-1);
+      const tab = preview ? preview.addTab(address,index) : openProjectPreview(address);
+      if (!tab) return;
+      closedPreviewTabs.pop();
+      if (address) tab.view.openAddress(address);
     }
     function createPreviewTab(key, initial, label, closePanel) {
       const desktop = window.heliosDesktop, panel = el('div','ws-preview-tab-panel');
@@ -5020,7 +5279,7 @@
       };
       function annotate(result) {
         H.openDialog({title:'Annotate preview',submit:'Add to draft',
-          text:result.selector ? '<code>'+esc(result.selector)+'</code>' : undefined,
+          textHtml:result.selector ? '<code>'+esc(result.selector)+'</code>' : undefined,
           fields:'<label class="field">Note<textarea class="input" name="note" rows="4" maxlength="2000" required></textarea></label>',
           onSubmit(form) {
             const text = form.elements.note.value.trim();
@@ -5205,9 +5464,12 @@
       togglePreview: () => previewButton?.click(),
       showProjectServers,
       newPreviewTab() { if (preview) preview.addTab(); else openProjectPreview(); },
+      get reopenPreviewTab() { return window.heliosDesktop?.previewTabs && closedPreviewTabs.length ? reopenPreviewTab : null; },
       get previewTabs() { return window.heliosDesktop?.previewTabs ? preview : null; },
       openGitChanges: () => git.click(),
       openFiles: showProjectFiles,
+      searchProjectContents,
+      get projectFileDialog() { return fileDialog; },
       showRelatedSessions,
       get startSideChat() { return canStartSideChat() ? showStartSideChat : null; },
       get copyConversationLink() { return s ? () => H.workspace.copyConversationLink(id) : null; },
@@ -5226,7 +5488,7 @@
       level: () => s?.sensitivity || record(id)?.sensitivity || 'cloud',
       takesLocal,
       reconnect: () => stream.reconnect(),
-      destroy() { draft.dispose(); preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); offRender(); cancelAnimationFrame(jumpFrame); }
+      destroy() { document.removeEventListener('selectionchange',updateCite); fileDialog?.close(); draft.dispose(); preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); offRender(); offSteerShortcut(); cancelAnimationFrame(jumpFrame); }
     };
   }, isProject);
 

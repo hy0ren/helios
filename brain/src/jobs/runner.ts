@@ -1,11 +1,11 @@
 import { spawn as nodeSpawn, execFile, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { lstat, mkdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { EventLog, HeliosEvent } from '../log.ts';
 import type { Agents, AgentDef, AgentTool } from '../agents.ts';
-import { launchSpec, parseEvent, AGENT_USERS, type McpCommand } from './launch.ts';
+import { launchSpec, parseEvent, notInstalled, AGENT_USERS, type McpCommand } from './launch.ts';
 import { foldJobs, type JobRecord } from './store.ts';
 import { localDay, localClock } from '../dates.ts';
 
@@ -14,7 +14,7 @@ interface Running {
   id: string; agent: AgentDef; task: string; proj?: string; needs?: 'claude' | 'codex';
   phase: 'starting' | 'waiting' | 'running' | 'ending';
   target?: AgentTool; child?: ChildProcess; closed?: Promise<void>; token?: string; end?: Promise<void>;
-  user?: string; parent?: string; final?: string;   // team runs (CLI Task 12): run-as user, the orchestrator's job, the last answer
+  user?: string; parent?: string; final?: string; jobDir?: string;   // team runs (CLI Task 12): run-as user, the orchestrator's job, the last answer
 }
 export interface JobEnd { outcome: 'done' | 'fail' | 'cancel'; detail?: string; text?: string }
 export interface RunnerDeps {
@@ -22,6 +22,7 @@ export interface RunnerDeps {
   caps: { capped(t: 'claude' | 'codex'): boolean; hit(t: 'claude' | 'codex', resetsAt?: string): void };
   jobsDir: string; url: string; mcp: McpCommand; localUrl?: (role: 'general' | 'coder') => string | null;
   spawn?: Spawn; exec?: (argv: string[]) => Promise<void>;
+  claudeToken?: () => Promise<string | null>; // .env's long-lived subscription token, if Daniel set one
   guard?: string[]; // folders the agents read (job configs, the MCP server): each must be Daniel's and writable only by him
 }
 
@@ -75,9 +76,15 @@ export function createRunner(d: RunnerDeps) {
         try {
           await Promise.all([stoppingMembers, stopChild ? terminate(r) : r.closed]);
         } finally {
+          if (r.jobDir) { const dir = r.jobDir; r.jobDir = undefined; await rm(dir, { recursive: true, force: true }).catch(() => {}); }
           active.delete(r.id);
           const wait = waiters.get(r.id); waiters.delete(r.id);
-          if (wait) wait.forEach(fn => fn(end)); else if (r.parent) results.set(r.id, end);
+          if (wait) wait.forEach(fn => fn(end));
+          else if (r.parent) {
+            results.set(r.id, end);
+            while (results.size > 500) results.delete(results.keys().next().value!);
+            setTimeout(() => { results.delete(r.id); }, 5 * 60_000).unref();
+          }
           for (const fn of ended) { try { fn(r.id); } catch { /* a listener never blocks the job's end */ } }
         }
       }
@@ -102,27 +109,31 @@ export function createRunner(d: RunnerDeps) {
     r.phase = 'starting'; r.target = t;
     const startFailure = 'The agent could not start. Is the helios-agent user set up?';
     const token = randomBytes(32).toString('hex');
-    let child: ChildProcess, input: string;
+    let child: ChildProcess, input: string, missing: string, secret: string | null = null;
     try {
       await event(r, { outcome: 'run', tool: t, proj: r.proj, needs: r.needs });
       // /Users/Shared is world-writable: a folder an agent user created first could swap the MCP gatekeeper or job configs.
       for (const dir of [...(d.guard ?? []), d.jobsDir]) {
         const s = await lstat(dir).catch(() => null);
         if (r.end) return r.end;
-        if (s && (!s.isDirectory() || s.uid !== process.getuid!() || (s.mode & 0o022))) {
-          return finish(r, 'fail', `${dir} is not safe: it must be your folder and writable only by you`);
+        if (s && (!s.isDirectory() || (s.uid !== process.getuid!() && s.uid !== 0) || (s.mode & 0o022))) {
+          return finish(r, 'fail', `${dir} is not safe: it must be yours or root's, and writable only by its owner`);
         }
       }
       const jobDir = join(d.jobsDir, `${r.id}-${randomUUID().slice(0, 8)}`); // Resume gets a fresh launch directory.
-      const spec = launchSpec(r.agent, t, r.task, { jobDir, token, url: d.url, mcp: d.mcp, localUrl: d.localUrl?.(t === 'local-coder' ? 'coder' : 'general'), user: r.user });
+      // An unreadable .env leaves Claude to its own saved login.
+      if (t === 'claude') secret = await d.claudeToken?.().catch(() => null) ?? null;
+      const spec = launchSpec(r.agent, t, r.task, { jobDir, token, url: d.url, mcp: d.mcp, localUrl: d.localUrl?.(t === 'local-coder' ? 'coder' : 'general'), user: r.user, claudeToken: secret });
       // Job configs hold no secrets; helios-agent must be able to read them, so they live outside Daniel's home.
       await mkdir(d.jobsDir, { recursive: true, mode: 0o755 });
       await mkdir(jobDir, { mode: 0o755 }); // never a folder that already exists
+      r.jobDir = jobDir;
       for (const [name, text] of Object.entries(spec.files)) await writeFile(join(jobDir, name), text, { mode: 0o644, flag: 'wx' });
-      if (r.end) return r.end;
+      if (r.end) { const dir = r.jobDir; r.jobDir = undefined; await rm(dir, { recursive: true, force: true }).catch(() => {}); return r.end; }
       child = spawn(spec.cmd, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['pipe', 'pipe', 'pipe'] });
-      input = spec.input;
+      input = spec.input; missing = notInstalled(spec);
     } catch {
+      if (r.jobDir) { const dir = r.jobDir; r.jobDir = undefined; await rm(dir, { recursive: true, force: true }).catch(() => {}); }
       return finish(r, 'fail', startFailure);
     }
     r.child = child;
@@ -135,7 +146,7 @@ export function createRunner(d: RunnerDeps) {
     let ended: { ok: boolean; message?: string } | undefined, buffer = '', chain: Promise<unknown> = Promise.resolve();
     child.stdout?.setEncoding('utf8');
     const handleLine = (raw: string) => {
-      const line = raw.trim();
+      const line = (secret ? raw.replaceAll(secret, '[token]') : raw).trim(); // an agent may print it; the log never holds it
       if (!line || r.phase !== 'running') return;
       let parsed;
       try { parsed = parseEvent(t, JSON.parse(line)); } catch { return; }
@@ -166,7 +177,7 @@ export function createRunner(d: RunnerDeps) {
       buffer = '';
       chain = chain.then(() => {
         if (ended?.ok || (!ended && code === 0 && t !== 'claude' && t !== 'codex')) return finish(r, 'done');
-        return finish(r, 'fail', ended?.message ?? 'The agent stopped unexpectedly');
+        return finish(r, 'fail', ended?.message ?? (code === 127 ? missing : 'The agent stopped unexpectedly'));
       }).catch(reportEndFailure);
     });
   }

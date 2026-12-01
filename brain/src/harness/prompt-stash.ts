@@ -2,12 +2,61 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { validScreenshot } from './image.ts';
 
-type StashedPrompt = { id: string; text: string; createdAt: string };
+type Excerpt = {name:string;text:string;at?:number} & ({kind?:'file'} | {kind:'reply';source:number;comment?:string;localOnly?:boolean});
+type PromptImage = {kind:'attachment'|'preview';data:string};
+type PromptDraft = {text:string;excerpts?:Excerpt[];localOnly?:boolean;image?:PromptImage};
+type StashedPrompt = PromptDraft & {id:string;createdAt:string};
+const MAX_TEXT = 200_000;
 const MAX_ENTRIES = 20;
 const MAX_BYTES = 4 * 1024 * 1024;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const isText = (text: unknown): text is string => typeof text === 'string' && text.length <= 200_000 && !!text.trim();
+const record = (value: unknown): value is Record<string,unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+function draft(value: unknown): PromptDraft {
+  const input = typeof value === 'string' ? {text:value} : value;
+  if (!record(input) || typeof input.text !== 'string' || input.text.length > MAX_TEXT ||
+      (input.localOnly !== undefined && typeof input.localOnly !== 'boolean') ||
+      (input.excerpts !== undefined && !Array.isArray(input.excerpts))) throw Error('Invalid prompt draft');
+  const excerpts: Excerpt[] = [];
+  const splitPoints = new Set<number>();
+  let size = input.text.length;
+  for (const item of input.excerpts ?? []) {
+    if (!record(item) || typeof item.name !== 'string' || !item.name.trim() || item.name.length > MAX_TEXT ||
+        typeof item.text !== 'string' || item.text.length > MAX_TEXT) throw Error('Invalid prompt excerpt');
+    const at = item.at;
+    if (at !== undefined && (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0 || at > input.text.length)) throw Error('Invalid prompt excerpt position');
+    if (typeof at === 'number' && at > 0 && at < input.text.length && !splitPoints.has(at)) {
+      splitPoints.add(at);
+      size += 2;
+    }
+    const content = {name:item.name,text:item.text,...(at === undefined ? {} : {at})};
+    size += (size ? 2 : 0) + item.text.length + 2*item.text.split('\n').length;
+    if (item.kind === 'reply') {
+      const {source,comment,localOnly} = item;
+      if (!item.text.trim() || typeof source !== 'number' || !Number.isSafeInteger(source) || source <= 0 ||
+          (comment !== undefined && (typeof comment !== 'string' || comment.length > 4000)) ||
+          (localOnly !== undefined && typeof localOnly !== 'boolean')) throw Error('Invalid prompt quote');
+      const note = comment?.trim();
+      size += 'Assistant quote\n'.length + (note ? '\n\nComment: '.length + note.length : 0);
+      excerpts.push({...content,kind:'reply',source,...(comment ? {comment} : {}),...(localOnly ? {localOnly} : {})});
+    } else {
+      if (item.kind !== undefined && item.kind !== 'file') throw Error('Invalid prompt excerpt');
+      size += (item.kind === 'file' ? 'File excerpt from \n' : 'Terminal excerpt from \n').length + item.name.length;
+      excerpts.push({...content,...(item.kind ? {kind:item.kind} : {})});
+    }
+    if (size > MAX_TEXT) throw Error('Invalid prompt draft');
+  }
+  let image: PromptImage | undefined;
+  if (input.image !== undefined) {
+    if (!record(input.image) || (input.image.kind !== 'attachment' && input.image.kind !== 'preview') ||
+        !validScreenshot(input.image.data)) throw Error('Invalid prompt image');
+    image = {kind:input.image.kind,data:input.image.data};
+  }
+  if (!input.text.trim() && !excerpts.length && !image) throw Error('Invalid prompt draft');
+  return {text:input.text,...(excerpts.length ? {excerpts} : {}),...(input.localOnly ? {localOnly:true} : {}),...(image ? {image} : {})};
+}
 
 export function promptStashStore(dataDir: string) {
   function path(session: string) {
@@ -25,9 +74,9 @@ export function promptStashStore(dataDir: string) {
       if (!info.isFile() || info.size > MAX_BYTES) throw Error('Invalid saved prompts file');
       const value = JSON.parse(await file.readFile('utf8'));
       if (!Array.isArray(value) || value.length > MAX_ENTRIES || !value.every(e => e && typeof e.id === 'string' && uuid.test(e.id)
-        && isText(e.text) && typeof e.createdAt === 'string' && Number.isFinite(Date.parse(e.createdAt)))
+        && typeof e.createdAt === 'string' && Number.isFinite(Date.parse(e.createdAt)))
         || new Set(value.map(e => e.id)).size !== value.length) throw Error('Invalid saved prompts');
-      return value.map(({ id, text, createdAt }) => ({ id, text, createdAt }));
+      return value.map(entry => ({ ...draft(entry), id:entry.id, createdAt:entry.createdAt }));
     } catch { throw Error('Could not read saved prompts'); }
     finally { await file.close(); }
   }
@@ -45,11 +94,17 @@ export function promptStashStore(dataDir: string) {
   }
   return {
     list,
-    async add(session: string, text: unknown) {
-      if (!isText(text)) throw Error('Invalid prompt draft');
+    async get(session: string, id: string) {
+      if (!uuid.test(id)) throw Error('Invalid saved prompt');
+      const entry = (await list(session)).find(prompt=>prompt.id===id);
+      if (!entry) throw Error('Saved prompt not found');
+      return entry;
+    },
+    async add(session: string, value: unknown) {
+      const prompt = draft(value);
       const entries = await list(session);
       if (entries.length >= MAX_ENTRIES) throw Error('Saved prompts are full. Restore one before saving another.');
-      const entry = { id: randomUUID(), text, createdAt: new Date().toISOString() };
+      const entry = { ...prompt, id: randomUUID(), createdAt: new Date().toISOString() };
       await write(session, [entry, ...entries]);
       return entry;
     },

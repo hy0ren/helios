@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createElement as h } from 'react';
 import { render } from 'ink-testing-library';
-import { runCommand, pickSession, value, inlineTask, runTask, type CommandContext } from '../src/commands.ts';
+import { runCommand, pickSession, value, inlineTask, runTask, runShell, type CommandContext } from '../src/commands.ts';
+import { completeFiles, branchOf } from '../src/interactive.ts';
 import { latestFor, sessions } from '../src/session.ts';
 import { App } from '../src/tui/App.ts';
 import { createTheme } from '../src/tui/theme.ts';
@@ -143,4 +147,41 @@ test('helios run keeps a task that starts with --dry-run', () => {
   assert.equal(runTask(['run', '--team', 'review', '--dry-run the tests']), '--dry-run the tests');
   assert.equal(runTask(['run', '--bg', '--team', 'review', 'check', '--model', 'claude', 'the', 'build', '--output', 'json']), 'check the build');
   assert.equal(runTask(['run', '--team', 'review']), '');
+});
+
+test('sessions() rejects path traversal session IDs and URL-encodes valid IDs', async () => {
+  const paths: string[] = [];
+  const fake = { get: async (p: string) => { paths.push(p); return {}; }, post: async (p: string) => { paths.push(p); return {}; }, patch: async () => ({}), async *stream(p: string) { paths.push(p); } } as any;
+  const api = sessions(fake);
+  for (const bad of ['', '..', '../health', 'a/b', 'a\\b', 'chat\n1', 'a?b']) {
+    assert.throws(() => api.get(bad), /Invalid session id/);
+    assert.throws(() => api.send(bad, 'hi'), /Invalid session id/);
+  }
+  await api.get('chat #1');
+  assert.equal(paths.at(-1), '/api/harness/sessions/chat%20%231');
+});
+
+test('runShell enforces timeout', async () => {
+  const out = await runShell('sleep 5', tmpdir(), 80);
+  assert.match(out, /\(timed out\)/);
+});
+
+test('completeFiles keeps symlinks inside cwd and branchOf supports Git worktrees', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-int-'));
+  const outside = await mkdtemp(join(tmpdir(), 'helios-out-'));
+  t.after(async () => { await rm(dir, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); });
+  await writeFile(join(outside, 'secret.txt'), 'secret');
+  await symlink(outside, join(dir, 'escape'));
+  await mkdir(join(dir, 'sub'));
+  await writeFile(join(dir, 'sub', 'ok.txt'), 'ok');
+  assert.deepEqual(await completeFiles(dir, 'escape/'), []);
+  assert.deepEqual(await completeFiles(dir, 'sub/'), ['sub/ok.txt']);
+
+  const gitdir = join(dir, 'real-git');
+  await mkdir(gitdir);
+  await writeFile(join(gitdir, 'HEAD'), 'ref: refs/heads/worktree-branch\n');
+  const wt = join(dir, 'wt');
+  await mkdir(wt);
+  await writeFile(join(wt, '.git'), `gitdir: ${gitdir}\n`);
+  assert.equal(await branchOf(wt), 'worktree-branch');
 });

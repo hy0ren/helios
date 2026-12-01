@@ -89,11 +89,20 @@ export async function* cloudTurn(provider: Provider, tools: Tool[], system: stri
   for (const h of ctx.history) entries.push(h.toolCall ? { text: `Helios used ${h.toolCall.name} ${JSON.stringify(h.toolCall.input)}` }
     : { text: `${h.role === 'user' ? 'Daniel' : h.role === 'tool' ? 'Tool result' : 'Helios'}: ${h.text}`, result: h.role === 'tool' });
   entries.push({ text: `Daniel: ${text}` });
+  async function steer(finishing = false) {
+    const next = await ctx.takeSteering?.(finishing);
+    if (!next) return false;
+    entries.push({text:`Daniel: ${next}`});
+    done.push({role:'user',content:next});
+    return true;
+  }
   while (true) {
     // Every call rechecks: a private result must never reach the next cloud prompt.
     if (ctx.getSensitivity() !== 'cloud') throw new SensitivityRaised();
+    await steer();
     const reply = yield* ask(provider, `${system}\n\n${protocol(tools)}\n\n${render(entries)}`, ctx);
     const proposal = parseProposal(reply, tools);
+    if (await steer('final' in proposal)) continue;
     if ('final' in proposal) { if (proposal.final) yield { t: 'text', v: proposal.final }; return; }
     if (proposal.say) { yield { t: 'text', v: proposal.say + '\n' }; entries.push({ text: `Helios: ${proposal.say}` }); }
     for (const call of proposal.tools) {

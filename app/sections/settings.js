@@ -69,7 +69,7 @@
   function notificationRows() {
     const push = H.notify && H.notify.canPush && H.notify.canPush();
     const notice = typeof Notification === 'undefined' ? 'unavailable' : Notification.permission;
-    return h.lrow('Alerts on this device', notice === 'granted' ? 'On.' : notice === 'denied' ? 'Blocked. Turn them on in your browser or system settings.' : notice === 'unavailable' ? 'This device can’t show them.' : 'Get told when something needs you.', push ? h.button('Turn on', { size: 'sm', attrs: 'data-set-act="push"' }) : '') +
+    return h.lrow('Alerts on this device', notice === 'granted' ? 'On.' : notice === 'denied' ? 'Blocked. Turn them on in your browser or system settings.' : notice === 'unavailable' ? 'This device can’t show them.' : 'Get told when something needs you.', push ? h.button('Turn on', { size: 'sm', attrs: 'data-set-act="push"' }) : `<span class="pill${notice === 'granted' ? '' : notice === 'denied' ? ' warn' : ' sched'}">${notice === 'granted' ? 'On' : notice === 'denied' ? 'Blocked' : notice === 'unavailable' ? 'Unavailable' : 'Off'}</span>`) +
       h.lrow('Open notifications', 'Everything Helios has asked you about.', '', { href: '#/command/inbox' });
   }
   function agentRows() {
@@ -80,7 +80,7 @@
   function deviceRows() {
     const phone = S.remote ? S.remote.phone : undefined;
     return (S.remote ? h.lrow('Phone access', phone ? `On at ${esc(phone)}, through Tailscale and only for your own login.` : 'Not set up on this Mac yet. It’s turned on when Helios is installed with a Tailscale address.',
-        `<span class="set-state${phone ? ' on' : ''}">${phone ? 'On' : 'Off'}</span>`) : '') +
+        `<span class="pill${phone ? '' : ' sched'}">${phone ? 'On' : 'Off'}</span>`) : '') +
       h.lrow('Add your iPhone', phone === null ? 'Turn on phone access first.' : 'Makes a one-time link, good for 10 minutes. Open it on your phone and sign in with Face ID.', `<div class="set-stack">${h.button('Add phone', { size: 'sm', attrs: `data-pair${phone === null ? ' disabled' : ''}` })}<div class="set-pair" aria-live="polite"></div></div>`) +
       '';
   }
@@ -88,10 +88,10 @@
   /* Signed-in browsers and phones. The desktop app isn't a session: it signs in as your macOS user through the socket. */
   function deviceListRows() {
     if (!S.devices) return offline();
-    const app = window.heliosDesktop ? h.lrow('Helios app on this Mac', 'Signed in with your macOS account. Quit the app to sign it out.', '<span class="set-state on">This device</span>') : '';
+    const app = window.heliosDesktop ? h.lrow('Helios app on this Mac', 'Signed in with your macOS account. Quit the app to sign it out.', '<span class="pill">This device</span>') : '';
     return app + (S.devices.length ? S.devices.map(d => h.lrow(esc(d.label),
       [d.phone ? 'Over Tailscale' : 'On this Mac', d.created ? 'signed in ' + shortDate(d.created) : 'signed in before Nov 27, 2026', 'stays signed in until ' + shortDate(d.expires)].join(', ').replace(/^./, c => c.toUpperCase()),
-      d.current ? `<span class="set-state on">This device</span>${h.button('Sign out', { size: 'sm', attrs: 'data-set-act="signout"' })}`
+      d.current ? `<span class="pill">This device</span>${h.button('Sign out', { size: 'sm', attrs: 'data-set-act="signout"' })}`
         : h.button('Sign out', { variant: 'ghost', size: 'sm', attrs: `data-device-out="${esc(d.id)}" data-device-label="${esc(d.label)}"` }))).join('')
       : (app ? '' : '<p class="set-empty">No browsers or phones are signed in.</p>'));
   }
@@ -103,7 +103,7 @@
       const last = !k.phone && onMac === 1;
       const desc = [k.phone ? 'For your phone over Tailscale' : 'For this Mac', k.created ? 'added ' + shortDate(k.created) : 'added before Nov 29, 2026', k.used ? 'last used ' + shortDate(k.used) : ''].filter(Boolean).join(', ') +
         (last ? '. Your only passkey for this Mac, so it can’t be removed.' : '');
-      return h.lrow(esc(k.name), desc, (k.current ? '<span class="set-state on">Signed in with this</span>' : '') +
+      return h.lrow(esc(k.name), desc, (k.current ? '<span class="pill">Signed in with this</span>' : '') +
         h.button('Rename', { variant: 'ghost', size: 'sm', attrs: `data-passkey-rename="${esc(k.id)}"` }) +
         (last ? '' : h.button('Remove', { variant: 'danger', size: 'sm', attrs: `data-passkey-remove="${esc(k.id)}"` })));
     }).join('') : '<p class="set-empty">No passkeys yet.</p>';
@@ -120,7 +120,7 @@
     if (!S.keys) return h.group('API keys', offline());
     const areas = new Map();
     S.keys.keys.forEach(k => { if (!areas.has(k.area)) areas.set(k.area, []); areas.get(k.area).push(k); });
-    const state = (on) => `<span class="set-state${on ? ' on' : ''}">${on ? 'Set' : 'Not set'}</span>`;
+    const state = (on) => `<span class="pill${on ? '' : ' sched'}">${on ? 'Set' : 'Not set'}</span>`;
     return [...areas].map(([area, keys], i) => h.group(esc(area), keys.map(k => h.lrow(esc(k.what), `<code>${esc(k.name)}</code>`, state(k.set))).join(''),
         i ? {} : { sub: `${S.keys.keys.filter(k => k.set).length} of ${S.keys.keys.length} set. Values stay on this Mac and are never shown here. To add or change a key, edit the .env file in the Helios folder.` })).join('') +
       (S.keys.other.length ? h.group('Other keys', S.keys.other.map(n => h.lrow(`<code>${esc(n)}</code>`, n.startsWith('PLAID_') ? 'A linked bank' : n.startsWith('MCP_') ? 'An MCP server' : '', state(true))).join('')) : '');
@@ -142,7 +142,7 @@
     return list.map(c => {
       const bad = !!c.need || (c.err || []).slice(-1)[0] > 0;
       const desc = c.need ? esc(c.need) : [c.what, c.last ? 'Synced ' + c.last : ''].filter(Boolean).map(esc).join('. ');
-      return h.lrow(esc(c.name), desc, `<span class="set-state${bad ? ' warn' : ' on'}">${bad ? 'Needs attention' : 'Connected'}</span>` +
+      return h.lrow(esc(c.name), desc, `<span class="pill${bad ? ' warn' : ''}">${bad ? 'Needs attention' : 'Connected'}</span>` +
         (H.live ? h.button('Sync now', { variant: 'ghost', size: 'sm', attrs: `data-sync="${esc(c.id)}"` }) : ''));
     }).join('');
   }
@@ -214,7 +214,7 @@
       onSubmit(form) {
         const name = form.querySelector('[name="name"]').value.trim();
         if (!name || name.length > 60) return 'Use 1 to 60 characters.';
-        H.call('PATCH', `/api/passkeys/${id}`, { name }).then(() => { k.name = name; H.toast('Renamed passkey'); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); });
+        H.call('PATCH', `/api/passkeys/${encodeURIComponent(id)}`, { name }).then(() => { k.name = name; H.toast('Renamed passkey'); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); });
         return true;
       } });
   }
@@ -230,7 +230,7 @@
     }
     H.openDialog({ title: `Remove ${k.name}?`, text: `It can no longer sign in to Helios, and anything signed in with it is signed out${k.current ? ', including this browser' : ''}. You’ll confirm with a passkey first. Delete it from your password manager too.`, fields: '', submit: 'Remove passkey',
       onSubmit() {
-        H.auth.stepUp().then(t => H.call('DELETE', `/api/passkeys/${id}`, undefined, { 'X-Helios-StepUp': t })).then(done).catch(fail).finally(() => { if (onSettings()) H.rerender(); });
+        H.auth.stepUp().then(t => H.call('DELETE', `/api/passkeys/${encodeURIComponent(id)}`, undefined, { 'X-Helios-StepUp': t })).then(done).catch(fail).finally(() => { if (onSettings()) H.rerender(); });
         return true;
       } });
   }
@@ -251,7 +251,7 @@
   function confirmRevoke(id) {
     H.openDialog({ title: 'Revoke this token?', text: 'Anything using it stops sending health data right away. This can’t be undone; you can make a new token later.', fields: '', submit: 'Revoke token',
       onSubmit() {
-        H.call('DELETE', `/api/ingest-tokens/${id}`).then(() => { S.tokens = (S.tokens || []).filter(t => t.id !== id); H.toast('Revoked token'); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); });
+        H.call('DELETE', `/api/ingest-tokens/${encodeURIComponent(id)}`).then(() => { S.tokens = (S.tokens || []).filter(t => t.id !== id); H.toast('Revoked token'); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); });
         return true;
       } });
   }
@@ -378,7 +378,7 @@
       const pick = e.target.closest('.seg [data-value]');
       if (pick) { pick.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === pick))); apply(pick, pick.dataset.value); return; }
       const out = e.target.closest('[data-device-out]');
-      if (out) { out.disabled = true; H.call('DELETE', `/api/devices/${out.dataset.deviceOut}`).then(() => { S.devices = S.devices.filter(d => d.id !== out.dataset.deviceOut); H.toast('Signed out ' + out.dataset.deviceLabel); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); }); return; }
+      if (out) { out.disabled = true; H.call('DELETE', `/api/devices/${encodeURIComponent(out.dataset.deviceOut)}`).then(() => { S.devices = S.devices.filter(d => d.id !== out.dataset.deviceOut); H.toast('Signed out ' + out.dataset.deviceLabel); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); }); return; }
       const pkRename = e.target.closest('[data-passkey-rename]');
       if (pkRename) { renamePasskey(pkRename.dataset.passkeyRename); return; }
       const pkRemove = e.target.closest('[data-passkey-remove]');
@@ -386,7 +386,7 @@
       const revoke = e.target.closest('[data-token-revoke]');
       if (revoke) { confirmRevoke(revoke.dataset.tokenRevoke); return; }
       const sync = e.target.closest('[data-sync]');
-      if (sync) { sync.disabled = true; sync.textContent = 'Syncing…'; H.call('POST', `/api/connectors/${sync.dataset.sync}/sync`, {}).then(list => { if (Array.isArray(list)) H.data.replace('connectors', list); H.toast('Synced'); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); }); return; }
+      if (sync) { sync.disabled = true; sync.textContent = 'Syncing…'; H.call('POST', `/api/connectors/${encodeURIComponent(sync.dataset.sync)}/sync`, {}).then(list => { if (Array.isArray(list)) H.data.replace('connectors', list); H.toast('Synced'); }, err => H.toast(err.message)).finally(() => { if (onSettings()) H.rerender(); }); return; }
       const b = e.target.closest('[data-set-act]'); if (!b) return;
       if (b.dataset.setAct === 'signout') H.signOut();
       else if (b.dataset.setAct === 'retry') { b.disabled = true; b.textContent = 'Loading…'; loadAll(); }

@@ -51,6 +51,16 @@ export function createCity(d: { vault: Vault; log: EventLog; agents: Agents; app
     if (lost.length) await save([...list, ...lost]);
   }
 
+  // Built-in agents never pass through New agent, and their notes can be older than ops/agent-user.sh setup. The helper
+  // leaves a workspace that already exists alone. Returns what couldn't be made.
+  async function workspaces(): Promise<string[]> {
+    const failed: string[] = [];
+    await Promise.all(d.agents.list().filter(a => !workspaceProblem(a.realm.workspace, [])).map(async a => {
+      try { await d.makeWorkspace?.(a.id, a.realm.workspace, a.tool); } catch (e) { failed.push(`${a.id}: ${(e as Error).message}`); }
+    }));
+    return failed;
+  }
+
   async function view() {
     const jobs = d.jobs(), pending = d.approvals?.pending() ?? [];
     return (await buildings()).map(b => ({ ...b, floors: b.floors.map(f => ({ ...f, agents: d.agents.list().filter(a => a.b === b.id && a.fl === f.fl).map(a => {
@@ -156,6 +166,6 @@ export function createCity(d: { vault: Vault; log: EventLog; agents: Agents; app
     });
   }
 
-  return { seed, buildings, links, view, create, addBuilding, removeBuilding, layout };
+  return { seed, workspaces, buildings, links, view, create, addBuilding, removeBuilding, layout };
 }
 export type City = ReturnType<typeof createCity>;

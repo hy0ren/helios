@@ -63,13 +63,15 @@ Names, times and short phrases that must not split get `.nw` (`<span class="nw">
 | Small | 4 to 6px | `--r-ctl` 5px | Buttons, inputs, chips, `.seg` (6px outer, 4px inner), tabs, menu items, row and tree hovers, rail buttons, tooltips, keycaps and checkboxes (3px) |
 | Group | 8px | `--r-group` 8px | The bordered list surface on utility pages (`h.group`) |
 | Medium | 10 to 12px | `--r-float` 10px | Floating layers: menus, submenus, mini chat, dialogs, toasts, the narrow tree popover, and the composer |
-| Round | full | `50%`, `--r-pill` | Only the orb, avatars, dots and the mic |
+| Round | full | `50%`, `--r-pill` | The orb, avatars, dots and the mic; the kit's badges, meters and segmented bars (pill ends) |
 
   Never chamfer or cut corners, and never use a radius larger than 12px.
-- **Surfaces**: `--void` canvas, then `.mfd` displays on `--display`, then `--raised` for selected rows, secondary buttons and menus. Don't nest displays. Inside a display, separate rows with 1px `--line` dividers, never with cards.
-- **Lines**: 1px borders and dividers. Primary data strokes (gauge fill, progress) are 3–6px with square ends (sharp corners, like the meters they belong to). Instrument ticks are 0.8–1.4px in `--tick` or `--tick-hi`.
+- **Surfaces**: `--void` canvas, then `.mfd` displays on `--display`, then `--raised` for selected rows, secondary buttons, `.stat-card` readouts and grouped settings cards. Don't nest displays. Inside a display, separate rows with 1px `--line` dividers; the only cards inside a display are `.stat-card` readouts. Floating layers (menus, toasts, tooltips, section popovers) are frosted: `--material` with `backdrop-filter`, see `shell/91-apple.css`.
+- **Lines**: 1px borders and dividers. Progress (`.meter`) and segmented bars (`.segbar`) are 6px (4px `.thin`) with pill ends (Dec 2026 redesign; the older `.prog` and `.strip` instruments keep square ends). Instrument ticks are 0.8–1.4px in `--tick` or `--tick-hi`.
 - **Shadow**: only floating layers (menus, mini chat, dialogs, toasts) carry `--shadow-float`.
-- **Motion**: use `--motion-fast` (160ms) for controls, `--motion-ui` (220ms) for small surfaces, and `--motion-panel` (320ms) for columns, with `--ease-out`. Keep movement small and animate explicit properties. `shell/90-motion.css` applies these across all sections.
+- **Motion**: use `--motion-fast` (160ms) for controls, `--motion-ui` (220ms) for small surfaces, and `--motion-panel` (380ms) for columns. Colour and opacity changes use `--ease-out`; anything that moves (transform, size, position) uses `--spring`, a critically damped spring. `--spring-bounce` is only for a sheet settling after a flick. Keep movement small and animate explicit properties. `shell/90-motion.css` and `shell/91-apple.css` apply these across all sections.
+- **Press feedback**: a clickable row, tile or card shows its pressed state on pointer-down with no transition (`:active{background:var(--hover);transition-duration:0s}`); small chips and toggles scale to .96. Anything shown on `:hover` also shows on `:focus-visible`.
+- **Large type**: text of 22px or more gets negative tracking (-.015em at 22px to -.03em at 64px) and leading of 1.05 to 1.15.
 - **JavaScript motion**: `Helios.motion.enter(el)`, `animate(el, keyframes, options)`, and `exit(el, onFinish)` cancel an interrupted animation on the same element and honor the current reduced-motion preference. `disclosure(el, open)` handles reversible height changes; dialogs use `dialog(el)` automatically. Update content immediately; never delay an action to wait for its entrance animation.
 
 ### Precision-instrument seasoning: where and how much
@@ -202,6 +204,17 @@ Heights line up: `.btn.sm` and panel tabs are 24px, `.btn`, `.seg` (outer) and i
 - `.avatar`: a 26px outlined circle with initials. `.avatar.ember` and `.avatar.arc` tint it; `.avatar.xs` is 18px and `.avatar.lg` is 36px.
 - `.token`: an inline entity that reads as underlined text and is right-clickable.
 
+### Kit: badges, tiles, meters, cards (`shell/17-kit.css`, Dec 2026)
+
+Use these before writing a section-local version. A section keeps only layout (width, margin, grid placement) under its own class. Tints are one formula: the tone at `--tint` (15%) over what's behind.
+
+- `.badge`: a short label in a tinted 22px capsule. Tones: none (neutral), `.go`, `.stop`/`.warn`, `.arc`, `.ember`; modifiers `.with-dot` (leading dot; not `.dot`, which is the shared 7px dot), `.sm` (18px), `.num` (number font). Use it for counts, access levels, "in 14 days", "On pace"/"Behind". `.pill` stays the dot-plus-word status.
+- `.delta.tile`: a signed change in a tinted tile (go up, stop down). `h.delta(pct, digits, suffix, {tile:true})`.
+- `.meter`: a pill-ended progress track; `i` is the fill (width %), an optional `u` is a plan or target tick. Tones `.go`, `.stop`, `.ember` (default arc); `.thin` is 4px.
+- `.segbar`: shares of a whole, `i.go|arc|ember|stop|flat` with `flex:N`. Always pair it with readable counts.
+- `.stat-card`: a quiet `--raised` card around an `h.stat` readout, optionally with a `.meter`.
+- `.daybadge`: a date number over its weekday (`small`) in a 46px tile; `.today` adds a hairline ring, `.past` dims it.
+
 ### Instruments
 
 - `.pl`: a progress line holding `.prog` (a 5px square-ended track; `i` is the arc fill, `.ticks > b` are step ticks), then `.pct` (24px arc-hi) and `.pmeta`. `.pl.sm` makes `.pct` 18px.
@@ -244,7 +257,10 @@ Pass any text that did not come from you through `h.esc`. Every helper below is 
 | `stat(value, label?, sub?, tone?)` | `.stat`: the 24px numeric value over its label, then `sub`. tone `run`, `need`, `lg`, combinable (`'lg run'`) |
 | `empty(text, actionsHtml?)` | `.empty`: one line of direction plus actions. No art, no card |
 | `money(n, {cents=true, sign}?)` | `<span class="num">$1,284<span class="cents">.17</span></span>`; negatives use `−`, and `sign` prefixes `+` |
-| `delta(pct, digits=2, suffix='%')` | `<span class="delta up\|down\|flat">+0.42%</span>` |
+| `delta(pct, digits=2, suffix='%', opts?)` | `<span class="delta up\|down\|flat">+0.42%</span>`; `{tile:true}` adds the tinted `.tile` |
+| `badge(text, tone?, cls?)` | `.badge` (kit). tone `go`, `stop`, `warn`, `arc`, `ember`; cls adds `with-dot`, `sm`, `num` or a section hook. `text` is not escaped |
+| `meter(frac, opts?)` | `.meter` (kit) with fill `frac` (0 to 1). opts: `tone`, `thin`, `mark` (plan tick, 0 to 1), `cls`, `attrs` (e.g. `role="progressbar"` and aria values) |
+| `segbar(parts, label, cls?)` | `.segbar` (kit), `role="img"` with `label`. parts `[[count, tone]]`; empty parts are dropped |
 
 `Helios.gaugeSvg(frac)` returns the bare gauge `<svg>` if you need it at another size.
 

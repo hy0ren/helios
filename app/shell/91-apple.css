@@ -1,0 +1,88 @@
+/* Apple-style feel for every page, loaded after 90-motion.css (WWDC "Designing Fluid Interfaces" and its successors).
+   Springs for things that move, feedback on press, size-aware type, and floating surfaces made of a real material.
+   Each of the three accessibility settings at the end falls back to something calmer. */
+:root{
+  /* critically damped spring (damping 1.0): no overshoot, the house default for anything that moves */
+  --spring:linear(0, .0571, .1793, .3192, .4533, .571, .6691, .7483, .8106, .8587, .8954, .9231, .9437, .959, .9703,
+    .9785, .9845, .9889, .992, .9943, .9959, .9971, .9979, .9985, 1);
+  /* damping .8, response .3: only after a flick, when the gesture itself carried momentum */
+  --spring-bounce:linear(0, .07, .2231, .3993, .5651, .7048, .8134, .8925, .9465, .9809, 1.0009, 1.011, 1.0148, 1.0149,
+    1.013, 1.0105, 1.0078, 1.0055, 1.0036, 1.0022, 1.0012, 1.0005, 1.0001, 1);
+  --motion-panel:380ms;
+  /* a floating surface: the raised colour, partly see-through, frosted, with light catching its top edge */
+  --material:color-mix(in srgb, var(--raised) 80%, transparent);
+  --material-edge:inset 0 1px 0 color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+/* ---------- response: no tap delay, no grey flash; the press shows on pointer-down ---------- */
+html{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+body{font-optical-sizing:auto}
+:is(.row[data-act],.row[tabindex],.lrow[tabindex],.item[data-act],.t-row,.menu-item,.mk,a.row,.ph-tab):active{background:var(--hover);transition-duration:0s}
+@media(prefers-reduced-motion:no-preference){
+  :where(.token,.pill[role="button"],button.pill,.ph-tab .ph-ic,.seg button,.chip):active{scale:.96;transition-duration:60ms}
+}
+
+/* ---------- typography: tracking tightens as type grows, leading tightens with it ---------- */
+.page-head h1{letter-spacing:-.012em}
+:where(.t-xl,.t-2xl,.stat.lg .stat-value){letter-spacing:-.02em;line-height:1.05}
+:where(.stat-value){letter-spacing:-.015em}
+:where(.re-read b,.br-hero .n b){letter-spacing:-.025em}
+
+/* ---------- materials: floating layers are frosted glass, structure stays solid ---------- */
+.float,.toast,.tip,.submenu,.minichat{
+  background:var(--material);-webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%);
+  box-shadow:var(--shadow-float),var(--material-edge)}
+/* a tooltip is a smaller surface, so a thinner material */
+.tip{-webkit-backdrop-filter:blur(12px) saturate(140%);backdrop-filter:blur(12px) saturate(140%)}
+/* a modal task dims and softens what's behind it */
+.dlg::backdrop{-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.dlg{box-shadow:var(--shadow-float),var(--material-edge)}
+
+/* materialize rather than fade: scale and a little focus arrive together, from the trigger (--ox/--oy) */
+@keyframes surface-in{from{opacity:0;transform:translateY(4px) scale(.96);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}
+.menu,.submenu{animation-timing-function:var(--spring);animation-duration:260ms}
+.dlg[open]{animation:surface-in 320ms var(--spring)}
+
+/* ---------- springs for the big moves: panels, drawers and sheets ---------- */
+@media(min-width:820px){
+  .side{transition:width var(--motion-panel) var(--spring),opacity var(--motion-ui) var(--ease-out),visibility 0s}
+}
+@media(min-width:1100px){
+  .panel-wrap{transition:width var(--motion-panel) var(--spring),border-color var(--motion-ui) var(--ease-out)}
+  .helios-panel{transition:opacity var(--motion-ui) var(--ease-out),transform var(--motion-panel) var(--spring),visibility 0s}
+}
+@media(max-width:1099px){
+  .panel-wrap,.app.panel-hidden .panel-wrap{transition-timing-function:var(--spring),linear}
+}
+/* a sheet let go after a flick settles with a little bounce; 96-phone.js sets this for one move only */
+.flung{transition-timing-function:var(--spring-bounce),linear!important}
+/* while a finger holds a sheet it follows 1:1, with no easing behind it */
+.dragging-sheet{transition:none!important;user-select:none}
+
+/* ---------- a theme change eases instead of flashing ---------- */
+@media(prefers-reduced-motion:no-preference){
+  html.theme-fade,html.theme-fade :where(.app,.rail,.side,.titlebar,.main-scroll,.panel-wrap,.helios-panel,.ph-tabs){
+    transition:background-color 360ms var(--ease-out),color 360ms var(--ease-out),border-color 360ms var(--ease-out)}
+}
+
+/* ---------- accessibility ---------- */
+@media(prefers-reduced-motion:reduce){
+  /* no scale, slide or bounce: a short cross-fade says the same thing */
+  @keyframes surface-in{from{opacity:0}to{opacity:1}}
+  .flung{transition-timing-function:linear!important}
+}
+@media(prefers-reduced-transparency:reduce){
+  .float,.toast,.tip,.submenu,.minichat{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .dlg::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+@media(prefers-contrast:more){
+  .float,.toast,.tip,.submenu,.minichat,.dlg{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:var(--ink-3)}
+}
+
+/* on a phone the page list is a sheet above the tab bar: it rises from and returns to the bar, the same path both ways */
+@media(max-width:639px){
+  .side:not(.tree-open),.app.side-hidden .side:not(.tree-open){transform:translateY(24px) scale(.985);transform-origin:bottom center}
+  .side{transition:opacity var(--motion-ui) var(--ease-out),transform var(--motion-panel) var(--spring),visibility 0s var(--motion-ui)}
+  .side.tree-open{transition-delay:0s}
+  .side-head,.hp-head{touch-action:none}   /* the grab handles: a drag here moves the sheet, not the page */
+}

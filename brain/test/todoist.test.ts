@@ -14,18 +14,24 @@ async function fixture(t: any) {
   return vault;
 }
 // Pages one result at a time so the cursor loop is exercised.
-function fakeTodoist(data: { projects: any[]; tasks: any[] }, status = 200) {
+function fakeTodoist(data: { projects: any[]; tasks: any[]; done?: any[] }, status = 200) {
   const fetcher: typeof fetch = async (input, init) => {
     const u = new URL(String(input));
     assert.equal(u.origin, 'https://api.todoist.com'); assert.equal(init?.redirect, 'error');
     assert.equal((init?.headers as any).authorization, 'Bearer tok');
     if (status !== 200) return new Response('', { status });
+    const at = Number(u.searchParams.get('cursor') ?? 0), next = (all: any[]) => at + 1 < all.length ? String(at + 1) : null;
+    if (u.pathname === '/api/v1/tasks/completed/by_completion_date') {
+      assert.equal(u.searchParams.get('since'), '2026-11-23T12:00:00.000Z'); assert.equal(u.searchParams.get('until'), '2026-11-30T12:00:00.000Z');
+      const done = data.done ?? [];
+      return Response.json({ items: done.slice(at, at + 1), ...(next(done) ? { next_cursor: next(done) } : {}) });
+    }
     const all = u.pathname === '/api/v1/projects' ? data.projects : u.pathname === '/api/v1/tasks' ? data.tasks : assert.fail(u.pathname);
-    const at = Number(u.searchParams.get('cursor') ?? 0);
-    return Response.json({ results: all.slice(at, at + 1), next_cursor: at + 1 < all.length ? String(at + 1) : null });
+    return Response.json({ results: all.slice(at, at + 1), next_cursor: next(all) });
   };
   return fetcher;
 }
+const now = () => new Date('2026-11-30T12:00:00Z');
 const secrets = (v: string | null) => ({ get: async (k: string) => (assert.equal(k, 'todoist'), v) });
 
 test('Todoist projects sync as one summary note each, open tasks by due date with priority; gone projects go', async t => {
@@ -38,13 +44,18 @@ test('Todoist projects sync as one summary note each, open tasks by due date wit
       { id: 't3', project_id: 'p2', content: 'Buy gels', description: '', priority: 2, due: { date: '2026-12-01' } },
       { id: 't4', project_id: 'nope', content: 'Orphan', priority: 1 },
     ],
+    done: [
+      { id: 'd1', project_id: 'p1', content: 'File taxes', description: '', completed_at: '2026-11-28T10:00:00Z' },
+      { id: 'd2', project_id: 'p1', content: 'Book flights', description: '', completed_at: '2026-11-29T08:00:00Z' },
+    ],
   };
-  const todoist = createTodoist({ fetch: fakeTodoist(data) });
+  const todoist = createTodoist({ fetch: fakeTodoist(data), now });
   await todoist.definition.sync({ vault, secrets: secrets('tok') } as any);
   const inbox = await vault.read('Todoist/Inbox.md');
   assert.equal(inbox.fm.sensitivity, 'summary'); assert.equal(inbox.fm.open, 2);
   assert.match(inbox.body, /Todoist/);
   assert.ok(inbox.body.indexOf('Renew passport (due 2026-12-03 09:30, high)\n  Photos first') < inbox.body.indexOf('- [ ] Call bank'));
+  assert.match(inbox.body, /## Done this week\n\n- \[x\] Book flights \(done 2026-11-29\)\n- \[x\] File taxes \(done 2026-11-28\)/);
   assert.match((await vault.read('Todoist/Race-prep.md')).body, /Buy gels \(due 2026-12-01, low\)/);
 
   data.projects.pop();
@@ -54,7 +65,7 @@ test('Todoist projects sync as one summary note each, open tasks by due date wit
 
 test('a missing or refused Todoist token asks for one', async t => {
   const vault = await fixture(t);
-  await assert.rejects(createTodoist({ fetch: fakeTodoist({ projects: [], tasks: [] }) }).definition.sync({ vault, secrets: secrets(null) } as any), NeedsSignIn);
+  await assert.rejects(createTodoist({ fetch: fakeTodoist({ projects: [], tasks: [] }), now }).definition.sync({ vault, secrets: secrets(null) } as any), NeedsSignIn);
   await assert.rejects(createTodoist({ fetch: fakeTodoist({ projects: [], tasks: [] }, 401) }).definition.sync({ vault, secrets: secrets('tok') } as any), NeedsSignIn);
   await assert.rejects(createTodoist({ fetch: fakeTodoist({ projects: [], tasks: [] }, 500) }).definition.sync({ vault, secrets: secrets('tok') } as any), /Todoist answered 500/);
 });

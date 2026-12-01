@@ -57,6 +57,67 @@ const provider = (replies: string[], prompts: string[] = []) => async function* 
   yield { kind: 'text' as const, text: reply }; yield { kind: 'done' as const };
 };
 
+test('steering refreshes a managed turn before acting on the model’s stale proposal', async t => {
+  const prompts: string[] = [], calls: unknown[] = [];
+  const first = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const codex = async function* ({prompt}: {prompt:string}) {
+    prompts.push(prompt);
+    if (prompts.length===1) {first.resolve();await release.promise;}
+    yield {kind:'text',text:prompts.length===1 ? '{"tool":{"name":"read_file","input":{"path":"old.txt"}}}' : '{"final":"Followed the new direction"}'};
+    yield {kind:'done'};
+  };
+  const f = await fixture(t, {tools:[fakeTool('read_file','read',undefined,calls)],codex});
+  const {id} = await f.harness.create({cwd:f.dir,backend:'Codex',mode:'plan'});
+  const {turnId} = await f.harness.send(id,'Review old.txt');
+  await first.promise;
+  try {
+    assert.equal(await f.harness.steer(id,'00000000-0000-0000-0000-000000000000','Wrong turn',false),false);
+    assert.equal(await f.harness.steer(id,turnId,'Local-only text',true),false);
+    const steering = f.harness.steer(id,turnId,'Ignore that file and summarize',false);
+    await f.harness.cancelQueued(id,turnId);
+    release.resolve();
+    assert.equal(await steering,true);
+  } finally {release.resolve();}
+  const events = await settle(f.harness,id);
+  assert.deepEqual(calls,[]);
+  assert.equal(prompts.length,2);
+  assert.match(prompts[1],/Ignore that file and summarize/);
+  assert.deepEqual(events.filter(e=>e.t==='steer').map(e=>[e.turnId,e.v]),[[turnId,'Ignore that file and summarize']]);
+  assert.equal(await f.harness.steer(id,turnId,'Too late',false),false);
+});
+
+test('local steering stays local and carries the stricter sensitivity forward', {timeout:10_000}, async t => {
+  const first = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const prompts: any[] = [];
+  const server = createServer(async (req,res)=>{
+    let body = '';
+    for await (const part of req) body+=part;
+    prompts.push(JSON.parse(body));
+    if(prompts.length===1){first.resolve();await release.promise;}
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    res.end(sse([delta({content:prompts.length===1?'Initial response':'Updated response'})]));
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{release.resolve();server.close();});
+  const url=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
+  const f=await fixture(t,{url,tools:[]});
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'plan'});
+  const {turnId}=await f.harness.send(id,'Review the fixture');
+  await first.promise;
+  try {
+    const steering=f.harness.steer(id,turnId,'Use the private note',true);
+    // A second mutation waits behind the steering registration without waiting for delivery.
+    await f.harness.cancelQueued(id,turnId);
+    release.resolve();
+    assert.equal(await steering,true);
+  } finally { release.resolve(); }
+  const events=await settle(f.harness,id);
+  assert.deepEqual(prompts[1].messages.at(-1),{role:'user',content:'Use the private note'});
+  assert.equal(f.harness.get(id).sensitivity,'local');
+  await assert.rejects(f.harness.update(id,{backend:'Codex'}),/local session/i);
+  assert.equal(events.filter(e=>e.t==='steer').length,1);
+});
+
 test('Claude sign-in guidance reaches headless harness sessions', async t => {
   const message = 'Claude is not signed in. Run claude auth login in Terminal on the Mac, then retry.';
   const f = await fixture(t, { tools: [], claude: async function*() { yield { kind: 'error', message }; } });

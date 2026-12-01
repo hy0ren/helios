@@ -245,12 +245,14 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
     const body = await readBody(req);
     if (path === '/api/auth/logout') {
       const s = await session(req);
+      if (s && !headerOk(req, s)) throw new HttpError(401, 'Sign in required');
       if (s) { sessions.delete(s.hash); await saveSessions(); }
       setCookie(req, res, '', 0);
       return send(res, 200, { signedIn: false });
     }
     if (!rpID) throw new HttpError(400, 'Open Helios at localhost to use a passkey');
-    const s = await session(req);
+    const rawSession = await session(req);
+    const s = rawSession && headerOk(req, rawSession) ? rawSession : null;
     switch (path) {
       case '/api/auth/register/options': {
         if (!s && !canBootstrap(req, rpID, false) && !pairOk(req, rpID)) throw new HttpError(403, 'Adding a passkey needs a signed-in session');
@@ -305,7 +307,7 @@ export async function createAuth(config: Config, now: () => number = Date.now, s
       }
       case '/api/auth/login/verify': {
         const used = await assertion(req, rpID, 'login', body, null);
-        if (s) sessions.delete(s.hash); // signing in again replaces the old session
+        if (rawSession) sessions.delete(rawSession.hash); // signing in again replaces the old session
         return send(res, 200, { signedIn: true, session: await newSession(req, res, rpID, used) });
       }
       case '/api/auth/stepup/verify': {

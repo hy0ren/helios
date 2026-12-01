@@ -80,7 +80,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,202,await harness.tellSub(sub[1],decodeURIComponent(sub[2]),input.text));
     }catch(e){const m=(e as Error).message;return json(res,m===GONE||m==='Session not found'?404:400,{error:m});}
   }
-  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
+  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;
   try{
@@ -128,7 +128,11 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
         res.setHeader('cache-control','no-store');
         return json(res,200,await harness.sideReply(id,pid));
       }
-      if(action==='stashes'&&!pid)return json(res,200,await harness.promptStash(id));
+      if(action==='stashes'){
+        if(pid)return json(res,200,await harness.stashedPrompt(id,pid));
+        const prompts=(await harness.promptStash(id)).map(({image,...entry})=>({...entry,...(image?{imageKind:image.kind}:{})}));
+        return json(res,200,prompts);
+      }
       if(action==='checkpoints'&&!pid)return json(res,200,await harness.listCheckpoints(id));
       if(action==='folder'&&!pid){
         res.setHeader('cache-control','no-store');
@@ -257,7 +261,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       }
     }
     if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
-    const input=await body(req,!id || action==='messages' || action==='side-chat' ? 1024*1024+768_000 : undefined);
+    const input=await body(req,!id || action==='messages' || action==='side-chat' || action==='stashes'&&!pid ? 1024*1024+768_000 : undefined);
     if(!id)return json(res,201,await harness.create(input));
     if(action==='title'&&!pid){
       if(Object.keys(input).length!==1||typeof input.title!=='string')throw Error('Invalid session title');
@@ -266,7 +270,10 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
     if(action==='organization'&&!pid)return json(res,200,await harness.organizeSession(id,input));
     if(action==='stashes'){
       if(pid&&Object.keys(input).length===0)return json(res,200,await harness.removeStashedPrompt(id,pid));
-      if(!pid&&Object.keys(input).length===1&&typeof input.text==='string')return json(res,201,await harness.stashPrompt(id,input.text));
+      if(!pid&&Object.keys(input).every(key=>['text','excerpts','localOnly','image'].includes(key))){
+        const {image,...entry}=await harness.stashPrompt(id,input);
+        return json(res,201,{...entry,...(image?{imageKind:image.kind}:{})});
+      }
       throw Error('Invalid prompt stash request');
     }
     if(action==='checkpoints'){
@@ -372,6 +379,11 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return ok?json(res,200,{ok:true}):json(res,409,{error:'The queue changed. Check the current message and try again.'});
     }
     if(action==='messages'){if(Object.keys(input).some(k=>k!=='text'&&k!=='image'))throw Error('Invalid message');return json(res,202,{ok:true,...await harness.send(id,input.text,input.image)});}
+    if(action==='steer'){
+      if(!pid||!/^[0-9a-f-]{36}$/.test(pid)||Object.keys(input).some(k=>k!=='text'&&k!=='localOnly'))throw Error('Invalid steering message');
+      const ok=await harness.steer(id,pid,input.text,input.localOnly);
+      return ok?json(res,200,{ok:true}):json(res,409,{error:input.localOnly?'A local model must be running this turn to steer with local-only content.':'This turn could not accept the follow-up. Send it as a new message or try again.'});
+    }
     if(action==='config'||!action)return json(res,200,await harness.update(id,input));
     if(action==='interrupt'){if(Object.keys(input).length)throw Error('Invalid interrupt');await harness.interrupt(id);return json(res,200,{ok:true});}
     if(action==='permissions'&&pid){if(Object.keys(input).some(k=>k!=='decision'))throw Error('Invalid permission');await harness.permission(id,pid,input.decision);return json(res,200,{ok:true});}

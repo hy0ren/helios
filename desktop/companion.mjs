@@ -27,7 +27,9 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
   const trusted = event => owned.has(BrowserWindow.fromWebContents(event.sender)) && event.senderFrame === event.sender.mainFrame && event.senderFrame.url.startsWith(ORIGIN + '/');
   const onlyCompanion = event => trusted(event) && event.sender === window?.webContents && event.senderFrame.url === ROOT+'index.html';
   const state = () => ({selection, target: target ? {app:target.app,title:target.title} : null, expanded:expanded(), shortcut, contextError});
+  const isHttpUrl = u => { try { const x = new URL(u); return (x.protocol === 'http:' || x.protocol === 'https:') && !!x.hostname; } catch { return false; } };
   function position() {
+    if (!window || window.isDestroyed()) return;
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     // Top centre, hanging just under the menu bar and notch like an island.
     const width = expanded() ? Math.min(440, area.width) : 48, height = expanded() ? Math.min(460,area.height) : 48;
@@ -58,10 +60,11 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
   function showMain() { let main = getMain(); if (!main || main.isDestroyed()) return; if(main.isMinimized())main.restore();main.show();main.focus(); }
   window = new BrowserWindow({width:64,height:64,frame:false,transparent:true,resizable:false,show:false,alwaysOnTop:true,skipTaskbar:true,hasShadow:false,
     webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
-  owned.add(window);window.on('closed',()=>owned.delete(window));
+  owned.add(window);
+  window.on('closed',()=>{owned.delete(window);screen.removeListener('display-metrics-changed',position);screen.removeListener('display-removed',position);});
   window.on('close',event=>{if(!quitting){event.preventDefault();collapse();}});
   window.setVisibleOnAllWorkspaces(true,{visibleOnFullScreen:true});
-  window.webContents.setWindowOpenHandler(({url})=>{if(/^https?:/i.test(url))external(url);return{action:'deny'};});
+  window.webContents.setWindowOpenHandler(({url})=>{if(isHttpUrl(url))external(url);return{action:'deny'};});
   for(const name of ['will-navigate','will-redirect','will-frame-navigate']) window.webContents.on(name,e=>{if(e.url!==ROOT+'index.html')e.preventDefault();});
   window.webContents.on('did-start-loading',()=>{ready=false;});
   window.webContents.on('did-finish-load',()=>{

@@ -1,4 +1,4 @@
-import { lstat, stat } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { request, type IncomingMessage } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,15 +8,15 @@ export class BrainUnavailable extends Error {
 }
 export interface BrainEvent { event: string; data: Record<string, unknown> }
 export interface StreamOptions { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown; signal?: AbortSignal; onOpen?(): void }
-type SocketStats = { uid: number; mode: number; isSocket?: () => boolean };
-type Inspect = { lstat(path: string): Promise<SocketStats>; stat(path: string): Promise<SocketStats> };
+type SocketStats = { uid: number; mode: number; isSocket?: () => boolean; isDirectory?: () => boolean };
+type Inspect = { lstat(path: string): Promise<SocketStats> };
 
-export async function checkSocket(path: string, inspect: Inspect = { lstat, stat }): Promise<void> {
+export async function checkSocket(path: string, inspect: Inspect = { lstat }): Promise<void> {
   let socket: SocketStats, dir: SocketStats;
-  try { socket = await inspect.lstat(path); dir = await inspect.stat(dirname(path)); }
+  try { socket = await inspect.lstat(path); dir = await inspect.lstat(dirname(path)); }
   catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new BrainUnavailable(); throw e; }
   const uid = process.getuid?.();
-  if (uid === undefined || !socket.isSocket?.() || socket.uid !== uid || dir.uid !== uid || (dir.mode & 0o077) !== 0) {
+  if (uid === undefined || !socket.isSocket?.() || socket.uid !== uid || !dir.isDirectory?.() || dir.uid !== uid || (dir.mode & 0o077) !== 0) {
     throw new Error('Untrusted Helios socket: socket and its private directory must be owned by you (directory mode 0700)');
   }
 }
@@ -24,7 +24,12 @@ export async function checkSocket(path: string, inspect: Inspect = { lstat, stat
 export function createBrain(options: { socket?: string; timeoutMs?: number } = {}) {
   const socket = options.socket ?? (process.env.HELIOS_SOCKET || join(homedir(), 'Library/Application Support/Helios/brain.sock'));
   async function open(path: string, options_: StreamOptions): Promise<IncomingMessage> {
-    if (!path.startsWith('/api/') || /[\r\n]/.test(path)) throw new Error('Invalid brain API path');
+    const pathname = path.split(/[?#]/, 1)[0];
+    let decoded: string;
+    try { decoded = decodeURIComponent(pathname); } catch { throw new Error('Invalid brain API path'); }
+    if (!path.startsWith('/api/') || /[\r\n\0]/.test(path) || pathname.split('/').includes('..') || decoded.split(/[\\/]/).includes('..')) {
+      throw new Error('Invalid brain API path');
+    }
     await checkSocket(socket);
     const body = options_.body === undefined ? undefined : JSON.stringify(options_.body);
     return new Promise((resolve, reject) => {
@@ -37,7 +42,13 @@ export function createBrain(options: { socket?: string; timeoutMs?: number } = {
           res.on('end', () => { let message = ''; try { message = JSON.parse(text).error; } catch {} reject(new Error(typeof message === 'string' && message ? message : `Helios request failed (HTTP ${res.statusCode})`)); });
           res.on('error', () => reject(new Error(`Helios request failed (HTTP ${res.statusCode})`)));
         }
-        else resolve(res);
+        else {
+          if (res.headers['content-type']?.startsWith('text/event-stream')) {
+            req.setTimeout(0);
+            res.socket?.setTimeout(0);
+          }
+          resolve(res);
+        }
       });
       req.setTimeout(options.timeoutMs ?? 120_000, () => req.destroy(new Error('Helios request timed out')));
       req.on('error', error => {

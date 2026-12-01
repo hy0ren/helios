@@ -1,4 +1,4 @@
-import { NeedsSignIn, type ConnectorDef } from './base.ts';
+import { NeedsSignIn, timeoutSignal, type ConnectorDef } from './base.ts';
 
 const API = 'https://api.github.com';
 const REPOS = 30; // the most recently pushed; one PR request each
@@ -12,7 +12,7 @@ export function createGithub(o: { fetch?: typeof fetch } = {}) {
       const token = await secrets.get('github');
       if (!token) throw new NeedsSignIn({ need: 'Needs a GitHub token: add a read-only fine-grained token to the Helios .env as GITHUB' });
       const call = async (path: string) => {
-        const r = await get(`${API}${path}`, { signal, headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'helios' } });
+        const r = await get(`${API}${path}`, { signal: timeoutSignal(signal, 30_000), redirect: 'error', headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'helios' } });
         if (r.status === 401 || r.status === 403) throw new NeedsSignIn();
         if (!r.ok) throw new Error(`GitHub answered ${r.status}`);
         return r.json() as Promise<any[]>;

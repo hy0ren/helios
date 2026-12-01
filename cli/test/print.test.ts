@@ -81,6 +81,29 @@ test('JSON tool results follow call IDs when several calls are outstanding', asy
   assert.deepEqual(JSON.parse(output).tools, [{ name: 'first', input: {}, ok: true }, { name: 'second', input: {}, ok: false }]);
 });
 
+test('runPrint catches AbortError, interrupts active turn, and emits JSON output', async () => {
+  const ac = new AbortController();
+  let interrupted = '';
+  const api = {
+    create: async () => ({ id: 'chat-abort' }),
+    send: async () => ({ turnId: 'turn' }),
+    interrupt: async (id: string) => { interrupted = id; },
+    async *events(_id: string, _after: number, signal?: AbortSignal) {
+      yield { seq: 1, turnId: 'turn', t: 'text', v: 'Partial' };
+      ac.abort();
+      if (signal?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
+    },
+  } as unknown as Sessions;
+  let output = '';
+  const code = await runPrint(api, { task: 'Work', cwd: '/tmp', mode: 'plan', backend: 'Auto', output: 'json' }, { out: s => { output += s; }, err: () => {} }, ac.signal);
+  assert.equal(code, 1);
+  assert.equal(interrupted, 'chat-abort');
+  const parsed = JSON.parse(output);
+  assert.equal(parsed.result, 'Partial');
+  assert.equal(parsed.outcome, 'interrupted');
+  assert.equal(parsed.sessionId, 'chat-abort');
+});
+
 test('helios run --team <name> "<task>" runs the task with that team on its orchestrator model', async t => {
   const { createTeams } = await import('../../brain/src/harness/teams.ts');
   const dir = await mkdtemp(join(tmpdir(), 'helios-teams-')); t.after(() => rm(dir, { recursive: true, force: true }));

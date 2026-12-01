@@ -48,6 +48,8 @@
     if (t === applied) return;
     const first = applied === null;
     applied = t;
+    /* the chrome eases into the new theme instead of flashing (91-apple.css) */
+    if (!first) { const r = document.documentElement; r.classList.add('theme-fade'); clearTimeout(apply.fade); apply.fade = setTimeout(() => r.classList.remove('theme-fade'), 400); }
     document.documentElement.dataset.theme = t;
     updateWordmark(t);
     window.dispatchEvent(new CustomEvent('helios-theme', { detail: { theme: t, choice } }));

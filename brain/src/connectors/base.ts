@@ -8,6 +8,9 @@ import { connectorRecord, type ConnectorEntry } from '../collections.ts';
 import { localDay } from '../dates.ts';
 export type { Secrets } from '../secrets.ts';
 
+export const timeoutSignal = (signal: AbortSignal | undefined, ms = 30_000): AbortSignal =>
+  signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+
 export interface ConnectorContext { vault: Vault; index: Index; log: EventLog; secrets: Secrets; signal?: AbortSignal }
 export interface ConnectorDef {
   id: string; name: string; logo: string; what: string; pillars: string[];

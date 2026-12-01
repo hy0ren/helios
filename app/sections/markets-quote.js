@@ -152,7 +152,7 @@
   function reading(s) {
     const d = s.view; if (!d) return '';
     const period = d.pct == null ? '' : d.range !== 'day' ? mk.over(d.range) : d.kind === 'crypto' ? '24 hours' : '', shown = figures(s).price(d.price);
-    return `<div class="mkt-read" tabindex="0"${ai(`${s.symbol}, ${shown}\n${s.symbol}${d.pct == null ? '' : `, ${d.pct}% ${period || 'on the day'}`}. From Yahoo.`, 'metric')}><b class="num">${shown}</b>${d.pct == null ? '' : h.delta(d.pct)}${period ? `<small>${period}</small>` : ''}<span class="mkt-live-st"><i class="dot ${d.status === 'live' ? '' : 'off'}"></i>${esc(mk.liveWord(d))}</span></div>`;
+    return `<div class="mkt-read" tabindex="0"${ai(`${s.symbol}, ${shown}\n${s.symbol}${d.pct == null ? '' : `, ${d.pct}% ${period || 'on the day'}`}. From Yahoo.`, 'metric')}><b class="num">${shown}</b>${d.pct == null ? '' : h.delta(d.pct, null, null, { tile: true })}${period ? `<small>${period}</small>` : ''}<span class="mkt-live-st"><i class="dot ${d.status === 'live' ? '' : 'off'}"></i>${esc(mk.liveWord(d))}</span></div>`;
   }
   const plot = s => s.view ? mk.chart(s.view.candles, s.view.range, { line: style === 'line', marks: s.profile && s.profile.stats ? [['52-week high', s.profile.stats.high52], ['52-week low', s.profile.stats.low52]] : [] }) : s.down ? h.empty("Helios couldn't load this chart just now. It keeps trying while this page is open.") : `<div class="q-wait">${h.skeletonRows(5)}</div>`;
 
@@ -185,7 +185,7 @@
     const k = base * .975 / v; for (const x of out) for (const f of ['o', 'h', 'l', 'c']) x[f] = +(x[f] * k).toFixed(2);
     return { id, name: id, kind: id.endsWith('-USD') ? 'crypto' : 'market', range: want, status: want === 'day' ? 'live' : 'daily', price: out.at(-1).c, pct: want === 'day' ? 1.25 : +((out.at(-1).c / out[0].o - 1) * 100).toFixed(2), candles: out, updatedAt: '2026-10-19T14:52:00Z' };
   }
-  const getLive = (id, want) => H.live ? H.call('GET', `/api/markets/live?id=${encodeURIComponent(id)}&range=${want}`) : Promise.resolve(sampleLive(id, want));
+  const getLive = (id, want) => H.live ? H.call('GET', `/api/markets/live?id=${encodeURIComponent(id)}&range=${encodeURIComponent(want)}`) : Promise.resolve(sampleLive(id, want));
   /* fetch, not H.call: its error carries only the text, and a missing symbol has to read differently from an outage */
   async function getProfile(symbol) {
     if (!H.live) return sampleProfile(symbol);

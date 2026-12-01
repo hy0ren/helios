@@ -16,7 +16,8 @@
 .sec-plugins .th-table tr.th-group th{height:30px;padding:10px 0 4px;vertical-align:bottom;font-size:var(--t-sm);font-weight:500;color:var(--ink-3);border-bottom:1px solid var(--line-2)}
 .sec-plugins .th-table tbody tr:first-child.th-group th{padding-top:4px;height:28px}
 .sec-plugins .th-row{cursor:pointer}
-.sec-plugins .th-table tbody tr.th-row:hover th{background:var(--hover)}
+.sec-plugins .th-table tbody tr.th-row:is(:hover,:focus-visible) th{background:var(--hover)}
+.sec-plugins .th-table tbody tr.th-row:active th{background:var(--hover);transition-duration:0s}
 .sec-plugins .th-table tr.sel th,.sec-plugins .th-table tr.sel td{background:var(--raised)}
 .sec-plugins .th-table tr.sel th{box-shadow:inset 2px 0 0 var(--arc)}
 .sec-plugins .th-table tr.th-row th{padding-left:10px}
@@ -56,8 +57,9 @@
 /* families: the summary row opens its members, indented under the plate */
 .sec-plugins .pl-pack>summary{list-style:none;cursor:pointer}
 .sec-plugins .pl-pack>summary::-webkit-details-marker{display:none}
-.sec-plugins .pl-pack>summary:hover{background:var(--hover)}
-.sec-plugins .pl-pack>summary .chev{transition:transform .16s ease}
+.sec-plugins .pl-pack>summary:is(:hover,:focus-visible){background:var(--hover)}
+.sec-plugins .pl-pack>summary:active{background:var(--hover);transition-duration:0s}
+.sec-plugins .pl-pack>summary .chev{transition:transform var(--motion-ui) var(--spring)}
 .sec-plugins .pl-pack[open]>summary .chev{transform:rotate(90deg)}
 .sec-plugins .pl-members{margin:0 0 6px 32px;border-left:1px solid var(--line-2)}
 .sec-plugins .lrow.pl-member{padding-left:16px}
@@ -72,7 +74,8 @@
 .sec-plugins .pl-table td{padding:10px 12px;vertical-align:top;line-height:1.35}
 .sec-plugins .pl-table th:first-child,.sec-plugins .pl-table td:first-child{padding-left:14px}
 .sec-plugins .pl-skills .pl-name{white-space:nowrap}
-.sec-plugins .pl-table tbody tr[tabindex]:hover td{background:var(--hover)}
+.sec-plugins .pl-table tbody tr[tabindex]:is(:hover,:focus-visible) td{background:var(--hover)}
+.sec-plugins .pl-table tbody tr[tabindex]:active td{background:var(--hover);transition-duration:0s}
 .sec-plugins .pl-table tr:focus-visible{outline-offset:-2px}
 .sec-plugins .pl-name{display:block;font-weight:500;color:var(--ink)}
 .sec-plugins .pl-sub{display:block;margin-top:1px;font-size:var(--t-xs);color:var(--ink-3)}
@@ -102,6 +105,6 @@
 .sec-plugins .lgroup-body .lrow{width:100%;transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
 .sec-plugins a.lrow,.sec-plugins button.lrow{cursor:pointer}
 .sec-plugins a.lrow:hover,.sec-plugins button.lrow:hover{background:var(--hover)}
-.sec-plugins a.lrow:active,.sec-plugins button.lrow:active{background:var(--raised);transform:translateY(1px)}
+.sec-plugins a.lrow:active,.sec-plugins button.lrow:active{background:var(--raised);transform:translateY(1px);transition-duration:0s}
 .sec-plugins a.lrow:focus-visible,.sec-plugins button.lrow:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
 @media (prefers-reduced-motion:reduce){.sec-plugins .lgroup-body .lrow{transition:none}}

@@ -227,7 +227,8 @@
       return `<div class="sk-rows" aria-hidden="true">` + Array.from({ length: n }, (_, i) => `<div class="sk-row"><span class="sk" style="width:${[46, 62, 38, 54][i % 4]}%"></span><span class="sk sk-thin" style="width:${[72, 58, 66, 80][i % 4]}%"></span></div>`).join('') + `</div>`;
     },
     skeleton(title, actionsHtml) {
-      return h.pageHead(title, '', actionsHtml) + `<div class="sk-page" role="status" aria-busy="true"><span class="sr-only">Loading ${title}</span>` +
+      const t = esc(title);
+      return h.pageHead(t, '', actionsHtml) + `<div class="sk-page" role="status" aria-busy="true"><span class="sr-only">Loading ${t}</span>` +
         `<div class="sk-cards" aria-hidden="true">${'<div class="sk-card"><span class="sk sk-thin" style="width:44%"></span><span class="sk sk-big"></span></div>'.repeat(3)}</div>` +
         h.panel('', '', h.skeletonRows(5), { status: 'none' }) + `</div>`;
     },
@@ -244,11 +245,25 @@
       return `<span class="num">${neg ? '−' : (o.sign ? '+' : '')}$${whole}${o.cents === false ? '' : `<span class="cents">.${cents}</span>`}</span>`;
     },
     /* signed percent delta, green up / red down: delta(0.42) -> +0.42% */
-    delta(pct, digits, suffix) {
+    /* opts.tile puts it in a tinted tile (17-kit.css) */
+    delta(pct, digits, suffix, opts) {
       const d = digits == null ? 2 : digits, v = Number(pct) || 0;
       const dir = v > 0 ? 'up' : v < 0 ? 'down' : 'flat';
       const txt = (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d) + (suffix == null ? '%' : suffix);
-      return `<span class="delta ${dir}">${txt}</span>`;
+      return `<span class="delta ${dir}${opts && opts.tile ? ' tile' : ''}">${txt}</span>`;
+    },
+    /* the shared kit (17-kit.css). badge: tinted label, tone go|stop|warn|arc|ember, cls adds e.g. 'dot sm num' plus a section hook */
+    badge(text, tone, cls) {
+      return `<span class="badge${tone ? ' ' + tone : ''}${cls ? ' ' + cls : ''}">${text}</span>`;
+    },
+    /* meter: frac 0..1; opts: tone go|stop|ember, thin, mark (0..1 plan tick), cls, attrs (e.g. role/aria) */
+    meter(frac, opts) {
+      const o = opts || {}, pct = v => (Math.max(0, Math.min(1, Number(v) || 0)) * 100).toFixed(1) + '%';
+      return `<span class="meter${o.tone ? ' ' + o.tone : ''}${o.thin ? ' thin' : ''}${o.cls ? ' ' + o.cls : ''}"${o.attrs ? ' ' + o.attrs : ''}><i style="width:${pct(frac)}"></i>${o.mark != null ? `<u style="left:${pct(o.mark)}"></u>` : ''}</span>`;
+    },
+    /* segbar: parts [[count, tone]]; label is the whole bar's accessible text */
+    segbar(parts, label, cls) {
+      return `<span class="segbar${cls ? ' ' + cls : ''}" role="img" aria-label="${esc(label || '')}">${parts.filter(p => p[0] > 0).map(([n, t]) => `<i class="${t || ''}" style="flex:${n}"></i>`).join('')}</span>`;
     }
   };
   /* gauge drawing shared by h.gauge and the sidebar footer */
@@ -928,7 +943,7 @@
     const d = document.createElement('dialog');
     d.className = 'dlg';
     d.setAttribute('aria-labelledby', id);
-    d.innerHTML = `<form novalidate><h2 id="${id}">${esc(opt.title)}</h2>${opt.text ? `<p class="dlg-text">${opt.text}</p>` : ''}` +
+    d.innerHTML = `<form novalidate><h2 id="${id}">${esc(opt.title)}</h2>${opt.textHtml ? `<p class="dlg-text">${opt.textHtml}</p>` : opt.text ? `<p class="dlg-text">${esc(opt.text)}</p>` : ''}` +
       `<div class="dlg-fields">${opt.fields}</div><p class="field error dlg-error" role="alert" hidden></p>` +
       `<div class="dlg-foot"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">${esc(opt.submit)}</button></div></form>`;
     document.body.appendChild(d);

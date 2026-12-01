@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseEvent, type LaunchSpec } from '../../jobs/launch.ts';
 import type { Backend, HarnessConfig, HarnessContext, HarnessEvent } from '../session.ts';
@@ -56,6 +56,8 @@ function transcript(history: HarnessContext['history']): string {
   return history.filter(m => m.text && m.role !== 'tool').map(m => `${m.role === 'user' ? 'Daniel' : 'Helios'}: ${m.text}`).join('\n\n').slice(-20_000);
 }
 
+const MAX_RESUME = 200;
+
 // windows and url: a Hermes turn gets a window token for the six window tools (agent-api.ts), revoked when the turn ends.
 export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(sessionId: string): Promise<string>; startTimeoutMs?: number;
   windows?: { issue(ctx: HarnessContext): { token: string; revoke(): void } }; url?: string }) {
@@ -67,7 +69,9 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
       async *turn(_history, text, ctx): AsyncIterable<HarnessEvent> {
         if (ctx.getSensitivity() !== 'cloud') throw Error(LOCAL_ONLY);
         const why = await refusal(config, o.grants); if (why) throw Error(why);
-        const resume = resumeIds.get(config.id), dir = await o.dir(config.id);
+        const resume = resumeIds.get(config.id);
+        if (resume !== undefined) { resumeIds.delete(config.id); resumeIds.set(config.id, resume); }
+        const dir = await o.dir(config.id);
         const win = tool === 'Hermes' && o.windows && o.url ? o.windows.issue(ctx) : undefined;
         try {
           const spec = externalSpec(tool, { cwd: config.cwd, text, dir, resume, transcript: resume ? undefined : transcript(ctx.history) || undefined, window: win && { token: win.token, url: o.url! } });
@@ -108,7 +112,10 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
               let e: any;
               try { e = JSON.parse(line); } catch { continue; }
               const id = target === 'cursor' ? e?.session_id : e?.sessionID ?? e?.part?.sessionID;
-              if (typeof id === 'string' && /^[\w-]{1,200}$/.test(id)) resumeIds.set(config.id, id);
+              if (typeof id === 'string' && /^[\w-]{1,200}$/.test(id)) {
+                resumeIds.delete(config.id); resumeIds.set(config.id, id);
+                while (resumeIds.size > MAX_RESUME) resumeIds.delete(resumeIds.keys().next().value!);
+              }
               const parsed = parseEvent(target, e);
               for (const [summary, touched] of parsed.steps) {
                 const id = randomUUID();
@@ -133,7 +140,7 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
           } finally {
             clearTimeout(timer); signals.removeEventListener('abort', abort); stop();
           }
-        } finally { win?.revoke(); }
+        } finally { win?.revoke(); await rm(dir, { recursive: true, force: true }).catch(() => {}); }
       },
       close() { closed.abort(); },
     };

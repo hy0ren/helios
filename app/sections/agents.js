@@ -497,7 +497,7 @@
     const when = e.d === 'Today' ? e.t : `${DAYS[e.d]} ${e.t}`;
     return `<div class="ac-ev ${k}${o.fresh ? ' fresh' : ''}" tabindex="0"${ai(`${a.n}, ${when}\n${e.x}. ${a.role} agent in the ${b.name} building.`, 'agent')}>` +
       `<time class="num">${e.t}</time>${o.compact ? '' : `<span class="dot ${k === 'need' ? 'need' : k === 'warn' ? 'warn' : dotFor(a)}" aria-hidden="true"></span>`}` +
-      `<span class="ac-ev-t"><b>${esc(a.n)}</b> ${esc(e.x)}</span>${o.compact ? '' : `<span class="ac-ev-r">${trail}</span>`}</div>`;
+      `<span class="ac-ev-t"><span class="ac-tok">${a.s === 'run' ? '<i class="ac-dot" aria-hidden="true"></i>' : ''}${esc(a.n)}</span> ${esc(e.x)}</span>${o.compact ? '' : `<span class="ac-ev-r">${trail}</span>`}</div>`;
   }
 
   function needsPanel() {
@@ -512,7 +512,7 @@
       ? `<div class="item" tabindex="0"${ai('Google Calendar MCP in Cursor\nApproved. Sync is installing it now.', 'job')}><div class="t">Google Calendar MCP</div><div class="s">Approved. Sync is installing it in Cursor.</div></div>`
       : `<div class="item" tabindex="0"${ai('Install Google Calendar MCP in Cursor\nSync wants to add the Google Calendar MCP server to Cursor so it matches Claude Code and Codex. It can read and create events.', 'job', 'Approve install|See what it can access')}>` +
         `<div class="t">Install Google Calendar MCP in Cursor</div><div class="s">Cursor is the only coding tool without it</div>` +
-        `<div class="act"><span class="s">From Sync, 9:22 AM</span>${h.button('Approve', { variant: 'primary', attrs: 'data-ac="approve"' })}</div></div>`;
+        `<div class="act"><span class="s">From Sync, 9:22 AM</span>${h.button('Approve', { attrs: 'data-ac="approve"' })}</div></div>`;
     const apps = s.reviewed
       ? `<div class="item" tabindex="0"${ai('Review 3 internship applications\nYou opened the drafts. Recruiter never sends them. Review the drafts, then send them yourself in the source app.', 'job')}><div class="t">Review 3 internship applications</div><div class="s">Drafts opened. Recruiter never sends them. Review the drafts, then send them yourself in the source app.</div></div>`
       : `<div class="item" tabindex="0"${ai('Review 3 internship applications\nRecruiter drafted applications to Fathom Systems, Brightline Energy and Northbeam Analytics; Tailor matched your resume to each. Recruiter drafts only. Send reviewed applications yourself in the source app.', 'job', 'Review applications|Open source app to send')}>` +
@@ -559,7 +559,7 @@
 
     const keys = `<span class="cv-keys" aria-hidden="true"><span class="cv-key run">Working</span><span class="cv-key need">Needs you</span><span class="cv-key">Scheduled</span><span class="cv-key trail">Handoff</span></span>`;
     const foot = `<div class="cv-status" tabindex="0"${ai(`Agent city status\n${IDS.length} agents: ${c.w} working, ${c.q} waiting on you, ${c.n} scheduled, ${c.p} idle.`, 'metric')}>` +
-      `${h.strip({ w: c.w, q: c.q, n: c.n + c.p })}<span><b class="num arc">${c.w}</b> working</span><span><b class="num ember">${c.q}</b> waiting on you</span>` +
+      `${h.segbar([[c.w, 'arc'], [c.q, 'ember'], [c.n + c.p, '']], `${c.w} working, ${c.q} waiting on you, ${c.n + c.p} scheduled or idle`)}<span><b class="num arc">${c.w}</b> working</span><span><b class="num ember">${c.q}</b> waiting on you</span>` +
       `<span><b class="num">${c.n}</b> scheduled</span><span><b class="num">${c.p}</b> idle</span></div><span class="cv-runs">${H.live ? dayRuns() : '107 runs in the last 24 hours, none failed.'}</span>`;
     const city = h.panel('City', `${IDS.length} agents in ${ORDER.length} buildings`, stage, { status: 'run', cls: 'cv', head: keys, foot });
 
@@ -630,7 +630,7 @@
       `<rect class="todo" x="8" y="71" width="104" height="6" rx="2"/></svg><p class="bd-cap">Hero and copy done. The portfolio grid is in progress; booking, mobile and deploy come next.</p></div>`],
     lister: () => ['Portfolio collections', [['Portraits', '8 selects'], ['Brand stories', '6 selects'], ['Events', '9 selects']]
       .map(([n, v]) => qrow(n, v, '', '', it(n, `${v} in the portfolio shortlist. Lister refreshes titles and alt text on Friday.`, 'Improve this gallery'))).join('') +
-      `<div class="bd-fail"${it('Saturday’s photo export', 'Stopped at 9 of 23 photos when the source files became unavailable. Friday’s run retries the other 14.', 'Retry it now')}><div class="bd-bar"><i style="width:${f1(9 / 23 * 100)}%"></i></div><span>Photo export stopped at 9 of 23 on Saturday. Friday’s run retries.</span></div>`],
+      `<div class="bd-fail"${it('Saturday’s photo export', 'Stopped at 9 of 23 photos when the source files became unavailable. Friday’s run retries the other 14.', 'Retry it now')}>${h.meter(9 / 23, { tone: 'stop', cls: 'bd-bar' })}<span>Photo export stopped at 9 of 23 on Saturday. Friday’s run retries.</span></div>`],
     recruiter: () => ['Best fits so far', [['Fathom Systems', 'Data science intern', '92%'], ['Brightline Energy', 'Quant analyst intern', '88%'], ['Northbeam Analytics', 'Analytics intern', '85%']]
       .map(([n, r, fit]) => `<div class="bd-q two"${it(`${n}, ${r.toLowerCase()}`, `${fit} fit. Recruiter drafted this application; it waits for your review.`, 'Show me the draft|Tailor my resume for this')}><span>${n}<small>${r}</small></span><b class="num">${fit}</b></div>`).join('') +
       (S().reviewed ? `<p class="bd-cap">You opened the 3 drafts. Recruiter never sends them. Review the drafts, then send them yourself in the source app.</p>` : `<p class="bd-cap ember">3 drafts wait for your review.</p>`)],
@@ -640,11 +640,11 @@
       .map(([t, src]) => `<div class="bd-paper"${it(t, `From ${src}, picked by Reader for the lactate threshold paper with Dr. Ana Reyes.`, 'Summarize this paper|Add to the paper’s sources')}><span>${t}</span><small>${src}</small></div>`).join('')],
     scribe: () => ['Paper draft, due Nov 15', [['Introduction', 1150, 1150], ['Methods', 1420, 1420], ['Results', 1980, 3000], ['Discussion', 0, 1800]]
       .map(([n, w, of]) => `<div class="bd-sec${w >= of ? ' done' : ''}"${it(`${n} section`, w >= of ? `Drafted, ${w.toLocaleString('en-US')} words.` : w ? `${w.toLocaleString('en-US')} of ${of.toLocaleString('en-US')} words. Scribe adds to it tonight at 9:00 PM.` : 'Not started. It comes after Results.', 'Read this section')}>` +
-        `<span>${n}</span><div class="bd-bar"><i style="width:${Math.round(w / of * 100)}%"></i></div><b class="num">${w >= of ? 'Done' : w ? w.toLocaleString('en-US') + ' of ' + of.toLocaleString('en-US') : 'Not started'}</b></div>`).join('')],
+        `<span>${n}</span>${h.meter(w / of, { cls: 'bd-bar' })}<b class="num">${w >= of ? 'Done' : w ? w.toLocaleString('en-US') + ' of ' + of.toLocaleString('en-US') : 'Not started'}</b></div>`).join('')],
     herald: () => ['Today’s briefing', counts3([['2', 'emails need replies', 'From Chris Novak and Dr. Ana Reyes, in this morning’s briefing.'], ['3', 'events on your calendar', 'Research sync at 10:00 AM, career fair prep at 1:30 PM, easy run at 6:00 PM.'], ['1', 'birthday this week', 'Marcus Lee, Friday Oct 23.']]) + `<a class="bd-link" href="#/briefing/today">Open briefing</a>`],
     librarian: () => { const f = folders(), max = Math.max(...Object.values(f));
       return ['Filed today', `<div class="bd-big"><b class="num" data-notes>${S().notes}</b><span>notes, sorted into folders</span></div>` + Object.keys(f).map(k =>
-        `<div class="bd-sec"${it(`${k} folder`, `${f[k]} notes filed by Librarian today.`, 'Show what was filed')}><span>${k}</span><div class="bd-bar"><i data-fold="${esc(k)}" style="width:${Math.round(f[k] / max * 100)}%"></i></div><b class="num" data-foldn="${esc(k)}">${f[k]}</b></div>`).join('')]; },
+        `<div class="bd-sec"${it(`${k} folder`, `${f[k]} notes filed by Librarian today.`, 'Show what was filed')}><span>${k}</span><span class="meter bd-bar"><i data-fold="${esc(k)}" style="width:${Math.round(f[k] / max * 100)}%"></i></span><b class="num" data-foldn="${esc(k)}">${f[k]}</b></div>`).join('')]; },
     sync: () => [approved() ? 'Installing, 3 still differ' : '3 differ, 1 waits on you', [['Google Calendar MCP', approved() ? 'Installing in Cursor' : 'Waiting on you for Cursor', approved() ? 'run' : 'need'],
       ['Global instructions', 'Codex copy is from Oct 2', 'diff'], ['pdf skill', 'OpenCode has v1.2', 'diff'], ['Obsidian vault MCP', 'Antigravity points at the old vault', 'diff']]
       .map(([n, v, k]) => `<div class="bd-diff ${k}"${it(n, v + '. Sync keeps skills and MCP configs the same across Claude Code, Codex, Cursor, Antigravity and OpenCode.', 'Fix this now|Show the difference')}><i aria-hidden="true"></i><span>${n}<small>${v}</small></span></div>`).join('') +
@@ -983,17 +983,22 @@
   /* ================= Live activity ================= */
   const inB = (e, k) => k === 'all' || A[e.id].b === k || (e.to && A[e.to].b === k);
   const shown = (e) => { const s = S(); return inB(e, s.filter) && (s.who === 'all' || e.id === s.who || e.to === s.who); };
+  /* a feed row: the time in a steady column, the agent as a token (arc dot while it works), the building beneath,
+     and a pill for anything that needs Daniel or failed */
   function feedRow(e, fresh) {
     const a = ag(e.id), b = B[a.b], when = e.d === 'Today' ? e.t : `${DAYS[e.d] || e.d} ${e.t}`;
-    const base = `${esc(a.n)}, ${esc(b.name)}`;
-    const desc = e.k === 'hand' ? `To ${esc(A[e.to].n)}` : e.k === 'need' ? `Needs you. ${base}` : e.k === 'warn' ? `Failed. ${base}` : base;
-    return h.lrow(esc(e.x), desc, `<time class="num">${e.t}</time>`, { cls: `ac-feed ac-${e.k}${fresh ? ' fresh' : ''}`,
-      attrs: `tabindex="0"${ai(`${a.n}, ${when}\n${e.x}. ${a.role} agent in the ${b.name} building.`, 'agent')}` });
+    const trail = e.k === 'need' ? h.badge('Needs you', 'ember') : e.k === 'warn' ? h.badge('Failed', 'stop')
+      : e.k === 'hand' ? `<span class="ac-where">To ${esc(A[e.to].n)}</span>` : '';
+    return h.lrow(`<span class="ac-tok">${a.s === 'run' ? '<i class="ac-dot" aria-hidden="true"></i>' : ''}${esc(a.n)}</span> ${esc(e.x)}`, esc(b.name), trail,
+      { cls: `ac-feed ac-${e.k}${fresh ? ' fresh' : ''}`, lead: `<time class="num ac-time">${e.t}</time>`,
+        attrs: `tabindex="0"${ai(`${a.n}, ${when}\n${e.x}. ${a.role} agent in the ${b.name} building.`, 'agent')}` });
   }
+  /* a working agent: its avatar, an arc dot, and how far along it is as a meter beside the figure */
   function nowRow(a) {
     const v = a.pct != null ? `${a.pct}%` : a.read;
-    return h.lrow(esc(a.n), esc(a.meta || a.task), `<span class="ac-now-v num">${esc(v)}</span>`,
-      { cls: 'ac-now', attrs: `data-agent="${a.id}" tabindex="0"${aiAgent(a)}` });
+    const bar = a.pct != null ? h.meter(a.pct / 100, { cls: 'ac-bar', attrs: `role="progressbar" aria-label="${esc(a.n)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${a.pct}"` }) : '';
+    return h.lrow(`<span class="ac-dot" aria-hidden="true"></span>${esc(a.n)}`, esc(a.meta || a.task), `${bar}<span class="ac-now-v num">${esc(v)}</span>`,
+      { cls: 'ac-now', lead: h.avatar(ini(a.n), 'arc', 'xs'), attrs: `data-agent="${a.id}" tabindex="0"${aiAgent(a)}` });
   }
   function activityView() {
     const s = S(), all = allLog(), rows = all.filter(shown), c = counts();
@@ -1046,8 +1051,8 @@
   }
   const GROUPS = [['always', 'Always on'], ['sched', 'Runs on a timer'], ['ask', 'Runs when you approve']];
   function schedRow(a) {
-    const on = !a.paused, trail = a.s === 'need' ? '<span class="ember">Waiting on you</span>' : a.paused ? '<span class="faint">Paused</span>'
-      : a.warn ? '<span class="ac-fail">Last run failed</span>' : a.s === 'run' && !a.always ? '<span class="arc">Running now</span>' : `<span class="nw">${esc(a.next)}</span>`;
+    const on = !a.paused, trail = a.s === 'need' ? h.badge('Waiting on you', 'ember') : a.paused ? h.badge('Paused', '', 'faint')
+      : a.warn ? h.badge('Last run failed', 'stop') : a.s === 'run' && !a.always ? h.badge('Running now', 'arc') : h.badge(esc(a.next));
     return h.lrow(esc(a.n), `${esc(a.cadence)}. ${esc(B[a.b].name)} building.`, `${trail}<button type="button" class="ac-sw" role="switch" aria-checked="${on}" data-ac="pause" data-id="${a.id}" aria-label="Run ${esc(a.n)}" data-tip="${on ? 'Pause' : 'Resume'} ${esc(a.n)}"><i></i></button>`,
       { cls: 'ac-row', attrs: `tabindex="0"${aiAgent(a)}` });
   }
@@ -1318,7 +1323,7 @@
         if (paused === (previous?.paused ?? !!A[id].paused)) return;
         const write = { paused };
         write.done = Promise.resolve(previous?.done).then(async () => {
-          try { const record = await H.call('PATCH', '/api/agents/' + id, { paused }); if (A[id]) A[id].paused = record.paused; }
+          try { const record = await H.call('PATCH', '/api/agents/' + encodeURIComponent(id), { paused }); if (A[id]) A[id].paused = record.paused; }
           catch (e) { H.toast(e.message); }
           if (pauseWrites.get(id) !== write) return;
           pauseWrites.delete(id); syncPaused();
@@ -1509,7 +1514,7 @@
     stage.addEventListener('pointerout', e => { const hot = e.target.closest('.cv-hot'); if (hot && !(e.relatedTarget && hot.contains(e.relatedTarget))) hide(); });
     stage.addEventListener('focusin', e => { const hot = e.target.closest('.cv-hot'); if (hot) show(hot); });
     stage.addEventListener('focusout', hide);
-    if (H.query.hover) { const hot = stage.querySelector(`.cv-hot[data-b="${H.query.hover}"]`); if (hot) timers.push(setTimeout(() => show(hot), 200)); }   /* QA: ?hover=b-print */
+    if (H.query.hover) { const hot = stage.querySelector(`.cv-hot[data-b="${CSS.escape(H.query.hover)}"]`); if (hot) timers.push(setTimeout(() => show(hot), 200)); }   /* QA: ?hover=b-print */
     return () => { cancelAnimationFrame(raf); clearInterval(iv); timers.forEach(clearTimeout); };
   }
   /* a building: each floor's log streams; handoffs into the building land on the receiving floor */

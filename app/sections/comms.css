@@ -31,8 +31,8 @@
 .sec-comms .cm-gone{font-style:normal;color:var(--ink-3)}
 .sec-comms .cm-at{color:var(--arc-hi);font-weight:600}
 .sec-comms .cm-replies{margin-top:4px;padding:0;border:0;background:none;font:500 var(--t-xs)/1.3 var(--ui);color:var(--arc-hi);cursor:pointer}
-.sec-comms .cm-work-where{padding:0;border:0;background:none;font:inherit;color:var(--arc-hi);cursor:pointer}.sec-comms .cm-work-where:hover{text-decoration:underline}
-.sec-comms .cm-replies:hover{text-decoration:underline}
+.sec-comms .cm-work-where{padding:0;border:0;background:none;font:inherit;color:var(--arc-hi);cursor:pointer}.sec-comms .cm-work-where:is(:hover,:focus-visible){text-decoration:underline}
+.sec-comms .cm-replies:is(:hover,:focus-visible){text-decoration:underline}
 .sec-comms .cm-empty{margin:28px 0;font:400 var(--t-md)/1.4 var(--ui);color:var(--ink-3)}
 .sec-comms .cm-intro{margin:28px 0}
 .sec-comms .cm-intro h2{margin:0;font:600 var(--t-lg)/1.25 var(--ui);color:var(--ink)}
@@ -41,7 +41,7 @@
 .sec-comms mark{background:none;color:var(--arc-hi);font-weight:600}
 
 /* message actions: they appear on hover or when a control inside the message has focus */
-.sec-comms .cm-acts{position:absolute;right:0;top:-8px;display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--raised);visibility:hidden;opacity:0;transition:opacity var(--motion-fast,160ms)}
+.sec-comms .cm-acts{position:absolute;right:0;top:-8px;display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--raised);visibility:hidden;opacity:0;transition:opacity var(--motion-fast) var(--ease-out)}
 .sec-comms .cm-msg:hover>.cm-acts,.sec-comms .cm-msg:focus-within>.cm-acts,.sec-comms .cm-flat:hover>.cm-acts,.sec-comms .cm-flat:focus-within>.cm-acts{visibility:visible;opacity:1}
 .sec-comms .cm-msg.is-hit,.sec-comms .cm-flat.is-hit{outline:1px solid var(--arc);outline-offset:4px;border-radius:var(--r-ctl)}
 
@@ -85,7 +85,7 @@
 .sec-comms .cm-input{flex:1 1 auto;min-width:0;min-height:22px;max-height:160px;resize:none;border:0;padding:0;background:transparent;color:var(--ink);font:400 var(--t-md)/1.4 var(--ui);outline:none}
 .sec-comms .cm-input::placeholder{color:var(--ink-3)}
 .sec-comms .cm-send{flex:none;height:32px}
-.sec-comms .cm-pop{position:absolute;left:-1px;right:-1px;bottom:calc(100% + 6px);z-index:5;display:grid;max-height:232px;overflow-y:auto;padding:4px;border:1px solid var(--line-2);border-radius:var(--r-float);background:var(--raised);box-shadow:var(--shadow-float)}
+.sec-comms .cm-pop{position:absolute;left:-1px;right:-1px;bottom:calc(100% + 6px);z-index:5;display:grid;max-height:232px;overflow-y:auto;padding:4px;border:1px solid var(--line-2);border-radius:var(--r-float);background:var(--material);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);box-shadow:var(--shadow-float),var(--material-edge)}
 .sec-comms .cm-pop[hidden]{display:none}
 .sec-comms .cm-pop [role="option"]{display:flex;align-items:center;gap:10px;height:34px;padding:0 8px;border:0;border-radius:var(--r-ctl);background:none;color:var(--ink);font:500 var(--t-md)/1 var(--ui);text-align:left;cursor:pointer}
 .sec-comms .cm-pop [role="option"][aria-selected="true"]{background:var(--hover)}
@@ -106,7 +106,7 @@
 .sec-comms .cm-flat.sub{margin-left:20px;padding-left:12px;border-left:1px solid var(--line-2)}
 .sec-comms .cm-flat .cm-acts{top:4px}
 .sec-comms .cm-member{display:flex;align-items:center;gap:10px;min-height:44px;margin:0 -8px;padding:6px 8px;border-radius:var(--r-ctl);color:var(--ink)}
-a.cm-member:hover{background:var(--hover)}
+a.cm-member:is(:hover,:focus-visible){background:var(--hover)}
 .sec-comms .cm-mem-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
 .sec-comms .cm-mem-n{font:600 var(--t-md)/1.25 var(--ui)}
 .sec-comms .cm-mem-r{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 var(--t-sm)/1.25 var(--ui);color:var(--ink-2)}
@@ -116,7 +116,7 @@ a.cm-member:hover{background:var(--hover)}
 @media (max-width:1099px){
   .sec-comms .cm-side-toggle{display:inline-flex}
   .sec-comms .cm-close-narrow{display:inline-grid}
-  .sec-comms .cm-side{position:absolute;top:0;right:0;bottom:0;z-index:20;width:min(320px,100%);visibility:hidden;transform:translateX(100%);transition:transform var(--motion-panel,320ms) ease-out,visibility var(--motion-panel,320ms);box-shadow:var(--shadow-float)}
+  .sec-comms .cm-side{position:absolute;top:0;right:0;bottom:0;z-index:20;width:min(320px,100%);visibility:hidden;transform:translateX(100%);transition:transform var(--motion-panel) var(--spring),visibility var(--motion-panel);box-shadow:var(--shadow-float)}
   .sec-comms .cm.drawer .cm-side{visibility:visible;transform:none}
 }
 @media (max-width:639px){
@@ -126,3 +126,7 @@ a.cm-member:hover{background:var(--hover)}
   .sec-comms .cm-grp.sub{margin-left:24px}
   .sec-comms .cm-hint{left:16px}
 }
+.sec-comms .cm-hit:active,a.cm-member:active,.sec-comms .cm-pop [role="option"]:active{background:var(--hover);transition-duration:0s}
+/* the mention list is a floating layer: frosted when the system allows it, solid otherwise */
+@media(prefers-reduced-transparency:reduce){.sec-comms .cm-pop{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none}}
+@media(prefers-contrast:more){.sec-comms .cm-pop{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:var(--ink-3)}}

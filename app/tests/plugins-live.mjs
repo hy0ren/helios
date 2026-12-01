@@ -57,8 +57,9 @@ try {
   await main.locator('tr[data-hub="skill:lazy"]').click();
   await main.locator('#th-drawer').getByText('Only in Claude Code, not in the hub').waitFor();
   await page.evaluate(() => Helios.navigate('plugins', 'skills'));
-  const lazy = main.locator('tr', { hasText: 'lazy' });
-  await lazy.getByText('Plugin', { exact: true }).waitFor();
+  // Skills are rows with a plate now; a plugin's skill says which plugin it came from in its description.
+  const lazy = main.locator('.lrow', { hasText: 'lazy' });
+  await lazy.getByText(/from the .+ plugin/).waitFor();
   assert.equal(await lazy.getByRole('button', { name: 'Add to the hub' }).count(), 1);
   await page.evaluate(() => Helios.navigate('plugins', 'overview'));
   assert.equal((await cursor()).linear, undefined, 'import writes no tool');

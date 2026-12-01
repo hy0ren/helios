@@ -15,6 +15,7 @@ const SPORTS = new Set<Sport>(['Run', 'Bike', 'Swim', 'Other']);
 const runScript = (input: string) => new Promise<string>((ok, bad) => {
   const child = execFile(existsSync(VENV) ? VENV : 'python3', [SCRIPT, '--days', String(DAYS)], { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 },
     (e, stdout, stderr) => (e ? bad(Object.assign(e, { stderr })) : ok(stdout)));
+  child.stdin?.on('error', () => {});
   child.stdin?.end(input);
 });
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);

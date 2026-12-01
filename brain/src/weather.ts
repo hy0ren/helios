@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import type { Secrets } from './secrets.ts';
@@ -60,7 +61,7 @@ export function createWeather(o: { secrets: Secrets; envFile?: string; listFile?
   // `where` is the query (a city or rounded coordinates) and the cache key.
   const call = async (path: string, key: string, where: string) => {
     await pace();
-    const r = await get(`${API}/${path}?${where}&units=imperial`, { signal: AbortSignal.timeout(8000), headers: { 'x-api-key': key } });
+    const r = await get(`${API}/${path}?${where}&units=imperial`, { signal: AbortSignal.timeout(8000), redirect: 'error', headers: { 'x-api-key': key } });
     if (r.status === 401) throw new Error('OpenWeather didn’t accept that key. New keys can take a couple of hours to start working.');
     if (r.status === 404) throw new Error('OpenWeather couldn’t find that city. Try "Chicago, IL, US".');
     if (!r.ok) throw new Error(`OpenWeather answered ${r.status}`);
@@ -147,9 +148,11 @@ export function createWeather(o: { secrets: Secrets; envFile?: string; listFile?
       if (!key) throw new Error('Add OPENWEATHER_API_KEY to the .env file at the root of the Helios folder.');
       for (const c of clean.filter(c => !old.has(c.toLowerCase())))
         await read(key, named(c), cache).catch(e => { throw new Error(/find that city/.test(e.message) ? `OpenWeather couldn’t find "${c}". Try "Berlin, DE".` : e.message); });
-      const tmp = `${o.listFile}.${process.pid}.tmp`;
-      await writeFile(tmp, JSON.stringify({ cities: clean }), { flag: 'wx', mode: 0o600 });
-      await rename(tmp, o.listFile);
+      const tmp = `${o.listFile}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(tmp, JSON.stringify({ cities: clean }), { flag: 'wx', mode: 0o600 });
+        await rename(tmp, o.listFile);
+      } catch (e) { await rm(tmp, { force: true }).catch(() => {}); throw e; }
       return { list: clean };
     },
     // Only the home city is saved, checked live first; the key never comes from a request.

@@ -41,6 +41,11 @@
     c.run();
     return true;
   }
+  const activeDialog = () => [...document.querySelectorAll('dialog[open]:not(.settings-dlg)')].at(-1);
+  const allowsDialog = (command, dialog) => !dialog || command?.inDialog?.(dialog);
+  function runMenu(id) {
+    return !!H.current?.section && !H.booting && allowsDialog(commands.get(id),activeDialog()) && run(id);
+  }
   const click = id => () => document.getElementById(id)?.click();
   const panelTab = () => { H.panel.tabs.open(); H.panel.ask(''); };
   const step = direction => {
@@ -81,11 +86,16 @@
   add('toggle-preview','Toggle project preview','Project chat',() => pane().togglePreview(),{key:'',when:() => pane()?.togglePreview && window.heliosDesktop?.projectPreview});
   add('project-servers','Open project servers','Project chat',() => pane().showProjectServers(),{key:'',when:() => pane()?.showProjectServers && window.heliosDesktop?.projectServers});
   add('new-preview-tab','New preview tab','Project chat',() => pane().newPreviewTab(),{key:'',when:() => pane()?.newPreviewTab && window.heliosDesktop?.previewTabs});
+  add('reopen-preview-tab','Reopen closed preview tab','Project chat',() => pane().reopenPreviewTab(),{key:shift('KeyT'),when:() => pane()?.reopenPreviewTab});
   add('close-preview-tab','Close preview tab','Project chat',() => pane().previewTabs.closeTab(),{key:'',when:() => pane()?.previewTabs});
   add('next-preview-tab','Next preview tab','Project chat',() => pane().previewTabs.step(1),{key:'',when:() => pane()?.previewTabs});
   add('previous-preview-tab','Previous preview tab','Project chat',() => pane().previewTabs.step(-1),{key:'',when:() => pane()?.previewTabs});
   add('git-changes','Open Git changes','Project chat',() => pane().openGitChanges(),{key:'',when:() => pane()?.openGitChanges});
   add('project-files','Search project files','Project chat',() => pane().openFiles(),{key:'',when:() => pane()?.openFiles});
+  add('project-content-search','Search project file contents','Project chat',() => pane().searchProjectContents(),{
+    key:shift('KeyF'),when:() => pane()?.searchProjectContents,
+    inDialog:dialog => !dialog.inert && pane()?.projectFileDialog === dialog
+  });
   add('related-sessions','Open related sessions','Project chat',() => pane().showRelatedSessions(),{key:'',when:() => pane()?.showRelatedSessions});
   add('checkpoints','Open checkpoints','Project chat',() => pane().showCheckpoints(),{key:'',when:() => pane()?.showCheckpoints});
   add('review-github-pull-request','Review GitHub pull request','Project chat',() => pane().reviewPullRequest(),{key:'',when:() => pane()?.reviewPullRequest});
@@ -191,8 +201,8 @@
     if (e.defaultPrevented || e.isComposing || !H.current?.section || H.booting) return;
     const value = chord(e);
     if (!value) return;
-    const dialog = [...document.querySelectorAll('dialog[open]:not(.settings-dlg)')].at(-1);
-    const command = [...commands.values()].find(c => matches(c,value) && allowed(c) && (!dialog || c.inDialog?.(dialog)));
+    const dialog = activeDialog();
+    const command = [...commands.values()].find(c => matches(c,value) && allowed(c) && allowsDialog(c,dialog));
     if (command) { e.preventDefault(); if (!e.repeat) command.run(); }
   });
   H.on('start',() => { updateHints(); syncDesktop(); });
@@ -202,6 +212,6 @@
     try { localStorage.removeItem(store); } catch (_) {}
     updateHints(); syncDesktop();
   }
-  H.commands = {run, edit, reset, updateHints,
+  H.commands = {run, runMenu, edit, reset, updateHints,
     all: () => [...commands.values()].map(c => ({...c,available:allowed(c),shortcut:keys(binding(c) || c.hint)}))};
 })();

@@ -241,7 +241,7 @@
     const p = P['p-helios'], approved = !!cmd().mcpApproved;
     const rail = p.phases.map(([t, s, w, c], i) =>
       `<li class="pj-ph ${s}" tabindex="0"${h.ai('Phase ' + (i + 1) + ': ' + t + '\n' + w + '. ' + c + '.', 'project')}>` +
-      `<span class="pj-seg"><i${s === 'now' ? ' style="width:70%"' : ''}></i></span>` +
+      h.meter(s === 'done' ? 1 : s === 'now' ? 0.7 : 0, { cls: 'pj-seg' }) +
       `<span class="pj-ph-n num">${i + 1}</span><b>${t}</b>` +
       `<span class="pj-ph-s">${s === 'done' ? h.pill(w, 'done') : s === 'now' ? h.pill(w + ' done', 'run') : h.pill(w, 'sched')}</span>` +
       `<span class="pj-ph-c">${c}</span></li>`).join('');
@@ -327,7 +327,7 @@
       H.panel.ask(prompt,{title:p?p.name:'Current projects',context:context||projectContext()});
     }
     function preview(title,text) {
-      H.openDialog({title,text:esc(text),fields:'',submit:'Done',onSubmit:()=>true});
+      H.openDialog({title,text,fields:'',submit:'Done',onSubmit:()=>true});
     }
     const onClick=e=>{
       if(e.target.closest('[data-new-project]')){if(H.dialogs)H.dialogs.addProject();return;}

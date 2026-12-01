@@ -18,6 +18,7 @@ __pycache__/
 tools/voice/recordings/
 tools/voice/.venv/
 .env
+.env.*
 tools/markets/.venv/
 .superpowers/brainstorm/.last-port
 .superpowers/brainstorm/.last-token

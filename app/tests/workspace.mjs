@@ -26,8 +26,9 @@ import { createTaskTool } from '../../brain/src/harness/tools/task.ts';
 import { createSessionTools } from '../../brain/src/harness/tools/sessions.ts';
 import { check } from '../../brain/src/harness/permissions.ts';
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE || join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')).href);
-assert.equal(spawnSync('python3', ['app/assemble.py', '--out', 'app/dist/index.html']).status, 0);
 const dir = await mkdtemp(join(tmpdir(), 'helios-workspace-'));
+const appDir = join(dir, 'app');
+assert.equal(spawnSync('python3', ['app/assemble.py', '--out', join(appDir, 'index.html')]).status, 0);
 const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
 const index = new Index(':memory:'), log = new EventLog(vault);
 const [A, B, C, E, F, G, K] = [0, 1, 2, 3, 4, 5, 6].map(() => 'chat-' + randomUUID());
@@ -72,8 +73,9 @@ const chat = createChatService({ vault, index, caps: new Caps(dir), dataDir: dir
 /* A fake harness backend, by what Daniel types: plain, edit (asks permission), team (a Builder subagent), wide, "… ask" (asks another window). */
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const gate = () => { let open; const p = new Promise(r => { open = r; }); return { p, open }; };
-let hold = null, backgroundGate = null, target = '';   /* hold keeps the Builder working; target is the window "… ask" asks */
+let hold = null, backgroundGate = null, steerGate = null, target = '';   /* hold keeps the Builder working; target is the window "… ask" asks */
 const backend = config => ({
+  steering:true,
   async *turn(_history, text, ctx) {
     if (ctx.depth) {   /* a subagent's turn: its own steps, then its answer */
       if (text === 'Build the thing') {
@@ -82,6 +84,16 @@ const backend = config => ({
         yield { t: 'thinking', v: '**Planning**\n\nWiring the build step' };
         await hold?.p; yield { t: 'text', v: 'Built the thing' };
       } else { yield { t: 'thinking', v: 'Trimming the answer' }; await wait(200); yield { t: 'text', v: 'Heard: ' + text }; }
+      return;
+    }
+    if (text === 'Steering fixture' || text === 'Finish before steering fixture') {
+      yield {t:'backend',target:'local-coder',reason:'Steering fixture'};
+      if (text.startsWith('Finish')) { await steerGate?.p; return; }
+      for (let i=0; i<600 && !ctx.signal.aborted; i++) {
+        const direction=await ctx.takeSteering?.();
+        if (direction) { yield {t:'text',v:'Applied direction: '+direction}; return; }
+        await wait(10);
+      }
       return;
     }
     if (text.endsWith(' ask')) { const r = await ctx.runTool('ask_session', { session: target, message: 'Check <b>this</b>' }); yield { t: 'text', v: 'Sender heard: ' + r.output }; }
@@ -376,7 +388,7 @@ const restart = async () => {
   tools[tools.indexOf(task)] = fresh; task = fresh; harness = await start();
 };
 const city = createCity({ vault, log, agents: createAgents({ vault, log }), jobs: () => [], nextRun: () => null });
-const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: new URL('../dist', import.meta.url).pathname, chat, city, harness: live, probe: async () => true });
+const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir, chat, city, harness: live, probe: async () => true });
 let browser;
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
@@ -787,18 +799,33 @@ try {
   await cancelledTurn.getByText('Cancelled before starting', { exact: true }).waitFor();
   await send('Draft follow-up');
   const draftTurn = proj.locator('.ws-turn', { hasText: 'Draft follow-up' });
-  await draftTurn.getByRole('button', { name: 'Edit queued message' }).click();
+  await draftTurn.getByRole('button', { name: 'Edit queued message' }).waitFor();
+  await queuedComposer.fill('Keep this draft while editing');
   const editDialog = page.getByRole('dialog', { name: 'Edit queued message' });
+  await queuedComposer.press('End');
+  await queuedComposer.press('Alt+ArrowUp');
+  assert.equal(await editDialog.count(),0,'the shortcut only opens from the start of the draft');
+  await queuedComposer.press('Home');
+  await queuedComposer.press('Alt+ArrowUp');
   const message = editDialog.getByRole('textbox', { name: 'Message' });
+  await message.waitFor({timeout:3000});
   assert.equal(await message.inputValue(), 'Draft follow-up');
   await message.fill('Revised follow-up');
   await editDialog.getByRole('button', { name: 'Save', exact: true }).click();
   await editDialog.waitFor({ state: 'detached' });
+  assert.equal(await queuedComposer.inputValue(),'Keep this draft while editing');
   const revisedTurn = proj.locator('.ws-turn', { hasText: 'Revised follow-up' });
   await revisedTurn.getByRole('button', { name: 'Move up', exact: true }).click();
   const queuedText = () => proj.locator('.ws-turn[data-queue-turn] .entry.me > p').allInnerTexts();
   await revisedTurn.locator('xpath=following-sibling::*[1]').getByText('Follow-up while editing', { exact: true }).waitFor();
   assert.deepEqual(await queuedText(), ['Revised follow-up', 'Follow-up while editing']);
+  await queuedComposer.fill('');
+  await queuedComposer.press('Alt+ArrowUp');
+  await message.waitFor({timeout:3000});
+  assert.equal(await message.inputValue(),'Revised follow-up','moves do not change which message was queued most recently');
+  await message.press('Escape');
+  await editDialog.waitFor({state:'detached'});
+  console.log('workspace: queued message keyboard editing preserves the current draft');
   assert.equal(await editTurn.locator('.ws-ask').count(), 1);
   assert.equal(await proj.getAttribute('data-s'), 'you');
   await ask.getByRole('button', { name: 'Allow', exact: true }).click();
@@ -921,6 +948,48 @@ try {
   await find.waitFor({ state:'hidden' });
   assert.equal(await proj.locator('.ws-find-current').count(),0);
   assert.equal(await recall.evaluate(el=>document.activeElement===el),true);
+
+  const cite = proj.getByRole('button', {name:'Cite in composer', exact:true});
+  const selectReply = () => followTurn.getByText('Follow-up answer', {exact:true}).evaluate(node => {
+    const range = document.createRange(), selection = window.getSelection();
+    range.setStart(node.firstChild,10);
+    range.setEnd(node.firstChild,16);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await recall.fill('BeforeAfter');
+  await recall.evaluate(input=>{input.setSelectionRange(6,6);input.blur();});
+  await selectReply();
+  await cite.click();
+  const quote = proj.getByRole('button', {name:/^Assistant quote · /});
+  await quote.waitFor();
+  assert.equal(await page.evaluate(() => Helios.workspace.windows().find(w=>w.focused).pane.appendDraft.stash().excerpts[0].at),6);
+  await proj.getByRole('button', {name:'Add quote comment', exact:true}).click();
+  await proj.getByRole('textbox', {name:'Quote comment', exact:true}).fill('Explain this wording');
+  await recall.evaluate(input=>{input.focus();input.setSelectionRange(0,0);});
+  await recall.press('Shift+B');
+  await page.reload(); await signedIn();
+  await followTurn.getByText('Follow-up answer', {exact:true}).waitFor();
+  assert.equal(await proj.getByRole('textbox', {name:'Quote comment', exact:true}).inputValue(),'Explain this wording');
+  await recall.press('Control+s');
+  await quote.waitFor({state:'detached'});
+  const quoteRestored = page.waitForResponse(r => new URL(r.url()).pathname.startsWith(stashPath) && r.request().method()==='POST' && r.ok());
+  await recall.press('Control+s');
+  await quote.waitFor();
+  await quoteRestored;
+  assert.equal(await proj.getByRole('textbox', {name:'Quote comment', exact:true}).inputValue(),'Explain this wording');
+  await quote.click();
+  assert.equal(await followTurn.locator('[data-ws-reply]').evaluate(node=>node===document.activeElement),true);
+  assert.equal(await page.evaluate(() => Helios.workspace.windows().find(w=>w.focused).pane.appendDraft.text()),
+    'BBefore\n\nAssistant quote\n> answer\n\nComment: Explain this wording\n\nAfter');
+  await recall.evaluate(input=>{input.focus();input.setSelectionRange(0,0);});
+  await proj.getByRole('button',{name:'Move assistant quote to cursor',exact:true}).click();
+  assert.match(await page.evaluate(() => Helios.workspace.windows().find(w=>w.focused).pane.appendDraft.text()), /^Assistant quote\n/);
+  await proj.getByRole('button', {name:'Remove assistant quote', exact:true}).click();
+  await quote.waitFor({state:'detached'});
+  assert.equal(await recall.inputValue(),'BBeforeAfter');
+  await recall.fill('');
+  console.log('workspace: reply quote, comment, draft recovery, stash and source navigation passed');
 
   // team: the Builder's steps fold into one row; Open shows them in its own window, where Daniel can talk to it.
   hold = gate();
@@ -1175,6 +1244,20 @@ try {
     await image.waitFor({timeout:4000});
     assert.match(await image.getAttribute('src'),/^data:image\/jpeg;base64,\/9j\//);
     const original = await image.getAttribute('src');
+    const imageStash = `/api/harness/sessions/${X}/stashes`;
+    await box.press('Control+s');
+    await image.waitFor({state:'detached'});
+    const imageEntries = await page.evaluate(url=>Helios.call('GET',url),imageStash);
+    assert.equal(imageEntries.length,1);
+    assert.equal(imageEntries[0].text,'');
+    assert.equal(imageEntries[0].imageKind,'attachment');
+    assert.equal(imageEntries[0].image,undefined,'the stash list omits the image data');
+    const consumed = page.waitForResponse(r=>r.url().endsWith(imageStash+'/'+imageEntries[0].id) && r.request().method()==='POST' && r.ok());
+    await box.press('Control+s');
+    await image.waitFor();
+    await consumed;
+    assert.equal(await image.getAttribute('src'),original);
+    console.log('workspace: image-only stash, metadata and recovery passed');
     const drop = () => composer.evaluate((node,dataTransfer) => node.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true})),file);
     assert.equal(await drop(),false);
     await page.getByText('Remove the attached image before adding another',{exact:true}).waitFor();
@@ -1568,7 +1651,12 @@ try {
   await browserFiles.getByRole('button',{name:'preview-fixture/hello & world.txt',exact:true}).click();
   await filePreview.locator('pre').waitFor();
   assert.equal(await filePreview.locator('pre').textContent(),'<script>preview only</script>\n世界\n');
-  await browserFiles.getByRole('combobox',{name:'Search in'}).selectOption('content');
+  const contentShortcut=process.platform==='darwin'?'Meta+Shift+F':'Control+Shift+F';
+  const fileSearchMode=browserFiles.getByRole('combobox',{name:'Search in'});
+  await projectSearch.press(contentShortcut);
+  assert.equal(await fileSearchMode.inputValue(),'content');
+  assert.equal(await projectSearch.inputValue(),'hello & world','switching modes keeps the current search');
+  assert.equal(await browserFiles.count(),1);
   const contentRequest=page.waitForRequest(req=>{
     const url=new URL(req.url());
     return url.pathname===new URL(filesEndpoint).pathname && !url.search && req.method()==='POST' && req.postDataJSON()?.q==='PREVIEW ONLY';
@@ -1604,9 +1692,14 @@ try {
   await page.reload(); await signedIn(); await fileExcerpt.waitFor();
   await proj.getByRole('button',{name:'Remove file excerpt from ./preview-fixture/hello & world.txt:1–2',exact:true}).click();
   await fileExcerpt.waitFor({state:'detached'});
-  await proj.locator('[data-ws="menu"]').click();
-  await page.getByRole('menuitem',{name:'Project files',exact:true}).click();
-  await browserFiles.getByRole('combobox',{name:'Search in'}).selectOption('content');
+  await fileDraft.press(contentShortcut);
+  await projectSearch.and(page.locator(':focus')).waitFor();
+  assert.equal(await fileSearchMode.inputValue(),'content');
+  await projectSearch.press(contentShortcut);
+  await browserFiles.waitFor({state:'detached'});
+  await fileDraft.and(page.locator(':focus')).waitFor();
+  await fileDraft.press(contentShortcut);
+  await projectSearch.and(page.locator(':focus')).waitFor();
   await projectSearch.fill('private value');
   await browserFiles.getByText('No matching lines',{exact:true}).waitFor();
   assert.equal(await browserFiles.locator('.ws-file-list button').count(),0);
@@ -1614,6 +1707,7 @@ try {
   await browserFiles.getByRole('button',{name:'Open folder preview-fixture',exact:true}).waitFor();
   await browserFiles.getByRole('button',{name:'Close',exact:true}).click();
   await browserFiles.waitFor({state:'detached'});
+  console.log('workspace: project content search shortcut opens, switches, and closes the file search');
   await rm(fileRoot,{recursive:true,force:true});
   await proj.getByRole('button', { name: 'Git changes' }).click();
   const gitDialog = page.getByRole('dialog', { name: 'Git changes' });
@@ -3261,5 +3355,47 @@ try {
   const clonePosted=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith(`/sessions/${cloneId}/messages`));
   await page.locator('.ws-win.focus').getByRole('button',{name:'Send',exact:true}).click();
   assert.equal((await clonePosted).postDataJSON().text,cloneDraft.trim());
+  const cloneWin=page.locator('.ws-win.focus'), steer=cloneWin.getByRole('button',{name:'Steer',exact:true});
+  const modifier=process.platform==='darwin'?'Meta':'Control';
+  await page.evaluate(()=>Helios.prefs.set('sendShortcut','enter'));
+  const sendClone=async text=>{await cloneComposer.fill(text);await cloneWin.getByRole('button',{name:'Send',exact:true}).click();};
+  await sendClone('Steering fixture');
+  await steer.waitFor();
+  assert.equal(await steer.getAttribute('aria-keyshortcuts'),modifier+'+Enter');
+  await cloneComposer.evaluate(async input=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=2;
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    const clipboardData=new DataTransfer();
+    clipboardData.items.add(new File([blob],'steering.png',{type:'image/png'}));
+    input.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+  });
+  const steeringImage=cloneWin.getByRole('img',{name:'Attached image'});
+  await steeringImage.waitFor();
+  await cloneComposer.press(modifier+'+Enter');
+  await page.getByText('Send the image as a separate message.',{exact:true}).waitFor();
+  await cloneWin.getByRole('button',{name:'Remove attached image'}).click();
+  await cloneComposer.fill('Use a different approach');
+  await cloneComposer.press(modifier+'+Enter');
+  await cloneWin.getByText('Applied direction: Use a different approach',{exact:true}).waitFor();
+  assert.equal(await cloneComposer.inputValue(),'');
+  const steered=harness.events(cloneId).find(e=>e.t==='steer');
+  assert.equal(harness.events(cloneId).find(e=>e.t==='user' && e.v==='Steering fixture').turnId,steered.turnId);
+  await steer.waitFor({state:'hidden'});
+  steerGate=gate();
+  await sendClone('Finish before steering fixture');
+  await steer.waitFor();
+  await page.evaluate(()=>Helios.prefs.set('sendShortcut','modifier'));
+  assert.equal(await steer.getAttribute('aria-keyshortcuts'),modifier+'+Shift+Enter');
+  await cloneComposer.fill('Keep this follow-up');
+  const requested=page.waitForRequest(r=>r.method()==='POST' && r.url().includes(`/sessions/${cloneId}/steer/`));
+  const steerRejected=page.waitForResponse(r=>r.status()===409 && r.url().includes(`/sessions/${cloneId}/steer/`));
+  await cloneComposer.press(modifier+'+Shift+Enter'); await requested;
+  assert.equal(await cloneComposer.inputValue(),'Keep this follow-up');
+  steerGate.open();
+  await steerRejected;
+  await page.waitForFunction(()=>document.querySelector('.ws-win.focus .ws-dock textarea')?.value==='Keep this follow-up');
+  await page.evaluate(()=>Helios.prefs.set('sendShortcut','enter'));
+  console.log('workspace: steering stays in the active turn and unsuccessful follow-ups return to the composer');
   assert.deepEqual(errors, []); console.log('workspace: PASS');
-} finally { cloneGate?.open(); replyGate?.open(); hold?.open(); backgroundGate?.open(); await browser?.close(); await server.close(); await rm(dir, { recursive: true, force: true }); }
+} finally { steerGate?.open(); cloneGate?.open(); replyGate?.open(); hold?.open(); backgroundGate?.open(); await browser?.close(); await server.close(); await rm(dir, { recursive: true, force: true }); }

@@ -7,22 +7,32 @@ export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin # launchd's PATH lac
 VAULT=${HELIOS_VAULT:-$HOME/Helios/Vault}
 # Secrets come from the repo's .env (Daniel's call Nov 19), read through the same helper the MCP servers use.
 SECRET="$(cd "$(dirname "$0")/.." && pwd)/tools/secret-exec/helios-secret-exec.sh"
-PW_CMD="bash $SECRET --get restic-password"
+printf -v PW_CMD 'bash %q --get restic-password' "$SECRET"
 
 # One exclude path per line, absolute. Chats and CLI sessions marked local-only may repeat what a local
 # model saw about people, so they stay local too (with their session journals).
 offsite_excludes() {
   local root="$VAULT/Helios" f id
   printf '%s\n' "$root/People" "$root/Briefings/Daily" "$root/.trash"
-  for f in "$root"/Chats/*.md; do
-    [ -f "$f" ] || continue
-    # Not grep -q: it exits at the first match, SIGPIPEs sed on a long chat, and pipefail then drops the exclude.
-    if sed -n '2,60p' "$f" | grep '^sensitivity: local' >/dev/null; then
-      echo "$f"
-      id=$(sed -n '2,60p' "$f" | sed -n 's/^id: //p' | head -1)
-      if [[ $id =~ ^chat-[0-9a-f-]+$ ]]; then echo "$root/System/Harness/$id.jsonl"; fi
-    fi
-  done
+  [ -d "$root/Chats" ] || return 0
+  while IFS= read -r -d '' f; do
+    id=$(awk '
+      { sub(/\r$/, "") }
+      NR == 1 { if ($0 != "---") exit 1; next }
+      $0 == "---" || $0 == "..." { exit }
+      /^sensitivity:[[:space:]]*("local"|'\''local'\''|local)([[:space:]]*(#.*)?)?$/ { is_local = 1 }
+      /^id:[[:space:]]*/ && !id {
+        v = $0
+        sub(/^id:[[:space:]]*/, "", v)
+        sub(/[[:space:]]*(#.*)?$/, "", v)
+        gsub(/^["'\'']|["'\'']$/, "", v)
+        id = v
+      }
+      END { if (is_local) print id; else exit 1 }
+    ' "$f") || continue
+    echo "$f"
+    if [[ $id =~ ^chat-[0-9a-f-]+$ ]]; then echo "$root/System/Harness/$id.jsonl"; fi
+  done < <(find "$root/Chats" -type f -name '*.md' -print0)
 }
 offsite() { [[ $1 != /* && $1 != ~* && $1 != .* ]]; }   # b2:, s3:, sftp:, rest: ... are off-site
 

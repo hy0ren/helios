@@ -1,0 +1,48 @@
+/* Shared components every section reuses instead of keeping its own copy (DESIGN.md "Kit").
+   Tints are one formula: the tone at 15% over whatever sits behind. Helpers in 10-core.js: h.badge, h.meter, h.segbar, h.delta(…, {tile}). */
+:root{--tint:15%}
+
+/* ---------- badge: a short label in a tinted capsule. Tones: (neutral) go stop warn arc ember; .with-dot adds a leading dot; .sm is 18px ---------- */
+.badge{display:inline-flex;align-items:center;gap:5px;flex:none;height:22px;padding:0 9px;border-radius:var(--r-pill);background:var(--raised);
+  font:500 var(--t-xs)/1 var(--ui);color:var(--ink-2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.badge.sm{height:18px;padding:0 7px}
+.badge.num{font-family:var(--num)}
+.badge .ic{width:12px;height:12px}
+.badge.with-dot::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
+.badge.go{background:color-mix(in srgb,var(--go) var(--tint),transparent);color:var(--go)}
+.badge.stop,.badge.warn{background:color-mix(in srgb,var(--stop) var(--tint),transparent);color:var(--stop)}
+.badge.arc{background:color-mix(in srgb,var(--arc) var(--tint),transparent);color:var(--arc-hi)}
+.badge.ember{background:color-mix(in srgb,var(--ember) var(--tint),transparent);color:var(--ember-hi)}
+
+/* ---------- delta tile: a signed change in its own tinted tile (markets, briefing, real estate) ---------- */
+.delta.tile{display:inline-flex;align-items:center;justify-content:center;justify-self:start;min-width:56px;height:22px;padding:0 7px;border-radius:var(--r-ctl);
+  font-size:var(--t-sm);background:var(--raised)}
+.delta.tile.up{background:color-mix(in srgb,var(--go) var(--tint),transparent)}
+.delta.tile.down{background:color-mix(in srgb,var(--stop) var(--tint),transparent)}
+
+/* ---------- meter: a pill-ended progress track. The fill is <i style="width:N%">; an optional <u style="left:N%"> marks a plan or target.
+   Tones on the meter: (arc) go stop ember; .thin is 4px ---------- */
+.meter{position:relative;display:block;height:6px;border-radius:var(--r-pill);background:var(--line-2)}
+.meter.thin{height:4px}
+.meter>i{position:absolute;left:0;top:0;bottom:0;max-width:100%;border-radius:inherit;background:var(--arc)}
+.meter.go>i{background:var(--go)} .meter.stop>i{background:var(--stop)} .meter.ember>i{background:var(--ember)}
+.meter>u{position:absolute;top:-3px;bottom:-3px;width:1px;margin-left:-.5px;background:var(--tick-hi)}
+
+/* ---------- segmented bar: shares of a whole, side by side. <i class="go|arc|ember|stop|flat" style="flex:N"> ---------- */
+.segbar{display:flex;gap:2px;height:6px;border-radius:var(--r-pill);overflow:hidden;background:var(--line)}
+.segbar>i{min-width:2px;background:var(--ink-3)}
+/* softened over the display so a long bar sits with the panel instead of glowing (the heat map breadth, connector health) */
+.segbar>i.go{background:color-mix(in srgb,var(--go) 65%,var(--display))} .segbar>i.arc{background:color-mix(in srgb,var(--arc) 65%,var(--display))}
+.segbar>i.ember{background:color-mix(in srgb,var(--ember) 65%,var(--display))} .segbar>i.stop{background:color-mix(in srgb,var(--stop) 65%,var(--display))}
+.segbar>i.flat{background:var(--tick-hi)}
+
+/* ---------- stat card: a quiet raised card around an h.stat readout ---------- */
+.stat-card{display:grid;align-content:start;gap:8px;min-width:0;padding:10px 12px;border-radius:var(--r-group);background:var(--raised)}
+.stat-card>.meter{margin-top:2px}
+
+/* ---------- day badge: the date number over its weekday, in a small rounded tile ---------- */
+.daybadge{display:inline-grid;place-items:center;align-content:center;width:46px;height:46px;flex:none;border-radius:var(--r-group);background:var(--raised);
+  font:600 var(--t-lg)/1 var(--num);color:var(--ink)}
+.daybadge small{margin-top:3px;font:500 var(--t-xs)/1 var(--ui);color:var(--ink-2)}
+.daybadge.today{box-shadow:inset 0 0 0 1px var(--tick-hi);background:var(--display)}
+.daybadge.past{background:transparent;color:var(--ink-3)}

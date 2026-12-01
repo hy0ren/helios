@@ -2,10 +2,7 @@
 (function () {
   const H = window.Helios, desktop = window.heliosDesktop;
   if (!desktop) return;
-  if (desktop.onMenu) desktop.onMenu(command => {
-    if (!H.current?.section || document.querySelector('dialog[open]:not(.settings-dlg)')) return;
-    H.commands.run(command);
-  });
+  if (desktop.onMenu) desktop.onMenu(command => H.commands.runMenu(command));
   function sync() {
     const current = H.current || {}, panel = H.panel && H.panel.selection ? H.panel.selection() : {};
     let selected = panel;

@@ -34,7 +34,7 @@ With the brain running, sign in through localhost using a passkey. The authentic
 
 ## Operational boundaries
 
-`HELIOS_CONNECTORS_DISABLED=1` disables connector scheduling/manual sync and omits OAuth construction. It is used by tests that spawn the real brain, so changing HOME alone never authorizes Keychain access.
+`HELIOS_CONNECTORS_DISABLED=1` disables connector scheduling/manual sync and omits OAuth construction. It is used by tests that spawn the real brain, so changing HOME alone never authorizes Keychain access. It also leaves the agent users alone: no sudo, no agent jobs (unless `HELIOS_TEST_AGENT_CLI` stands in for the CLI), and job files stay in the brain's data folder.
 
 `System/Connectors.md` is a machine-managed durable snapshot. Stop the brain before editing it and restart afterward; running connector changes otherwise replace external edits. Secret values never belong in this note. The vault and event log retain connector state; the SQLite index can be rebuilt.
 

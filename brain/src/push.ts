@@ -1,4 +1,5 @@
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import webpush from 'web-push';
 import type { Secrets } from './secrets.ts';
@@ -38,7 +39,13 @@ export function createPush(d: { secrets: Secrets; dataDir: string; subject?: str
     return made;
   }
   const load = async (): Promise<PushSubscription[]> => { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return []; } };
-  const save = async (subs: PushSubscription[]) => { const tmp = `${file}.tmp-${process.pid}`; await writeFile(tmp, JSON.stringify(subs), { mode: 0o600 }); await rename(tmp, file); };
+  const save = async (subs: PushSubscription[]) => {
+    const tmp = `${file}.tmp-${randomUUID()}`;
+    try {
+      await writeFile(tmp, JSON.stringify(subs), { flag: 'wx', mode: 0o600 });
+      await rename(tmp, file);
+    } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
+  };
 
   async function subscribe(s: unknown): Promise<void> {
     if (!valid(s)) throw new Error('Invalid push subscription');

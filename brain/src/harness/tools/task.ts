@@ -85,7 +85,7 @@ export function createTaskTool(o: {
         // Fast and Ultra spend extra credits: Daniel turns them on per window, never for its subagents.
         const { fast: _f, ultra: _u, ...own } = parent.session;
         const config: HarnessConfig = { ...own, backend: conv.backend, mode: strictest(parent.session.mode, conv.mode), sensitivity: level as HarnessConfig['sensitivity'] };
-        const ctx: TaskContext = { ...parent, depth: conv.depth, allowed: conv.allowed, session: config, history: [...conv.history],
+        const ctx: TaskContext = { ...parent, depth: conv.depth, allowed: conv.allowed, session: config, history: [...conv.history], takeSteering: undefined,
           getSensitivity: () => conv.level as HarnessConfig['sensitivity'],
           updateSensitivity: async l => { if (LEVELS.indexOf(l) > LEVELS.indexOf(conv.level)) conv.level = l; await parent.updateSensitivity(l); },
           emit: e => parent.emit({ ...e, sub: (e as { sub?: string }).sub ?? conv.role } as never),

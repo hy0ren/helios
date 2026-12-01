@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,7 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 
 const FAKE = fileURLToPath(new URL('./fixtures/jobs/fake-cli.mjs', import.meta.url));
 
-async function setup(o: { scenario?: string; capped?: { claude: boolean }; guard?: string[] } = {}) {
+async function setup(o: { scenario?: string; capped?: { claude: boolean }; guard?: string[]; claudeToken?: string } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jobs-'));
   const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
   const log = new EventLog(vault), agents = createAgents({ vault, log });
@@ -38,7 +38,7 @@ async function setup(o: { scenario?: string; capped?: { claude: boolean }; guard
       children.push(child);
       return child;
     },
-    exec: async args => { execs.push(args); }, guard: o.guard,
+    exec: async args => { execs.push(args); }, guard: o.guard, claudeToken: async () => o.claudeToken ?? null,
   });
   const until = async (fn: () => boolean) => { for (let i = 0; i < 200 && !fn(); i++) await new Promise(r => setTimeout(r, 10)); assert.ok(fn(), 'timed out'); };
   const job = (id: string) => foldJobs(events).jobs.get(id);
@@ -73,6 +73,40 @@ test('a final result line with no trailing newline still ends the job as done', 
   const created = await f.runner.createJob({ agent: 'scout', task: 'Price 3 streetwear brands' });
   await f.until(() => f.job(created.id)?.st === 'done' || f.job(created.id)?.st === 'fail');
   assert.equal(f.job(created.id)?.st, 'done');
+});
+
+test('a job whose CLI the agent user lacks says which one', async () => {
+  const f = await setup({ scenario: 'missing' });
+  for (const [agent, detail] of [['scout', 'claude isn\'t installed for helios-agent'], ['ledger', 'opencode isn\'t installed for helios-agent-local']]) {
+    const created = await f.runner.createJob({ agent, task: 'x' });
+    await f.until(() => f.job(created.id)?.st === 'fail');
+    assert.equal(foldJobs(f.events).runs.get(created.id)!.x, detail);
+  }
+});
+
+test('the Claude token from .env reaches only Claude jobs of the cloud user, in the environment', async () => {
+  const f = await setup({ claudeToken: 'sk-test-token' });
+  for (const agent of ['scout', 'ledger', 'recruiter']) {
+    const created = await f.runner.createJob({ agent, task: 'x' });
+    await f.until(() => ['done', 'fail'].includes(f.job(created.id)?.st ?? '')); // the fake speaks Claude's stream only
+  }
+  const [claude, ...others] = f.calls;
+  assert.equal(others.length, 2);
+  assert.equal(claude.env.CLAUDE_CODE_OAUTH_TOKEN, 'sk-test-token');
+  assert.ok(claude.args.includes('--preserve-env=HELIOS_JOB_TOKEN,HELIOS_URL,MCP_TOOL_TIMEOUT,CLAUDE_CODE_OAUTH_TOKEN'));
+  assert.ok(!claude.args.join(' ').includes('sk-test-token'), 'never in argv');
+  for (const c of others) assert.ok(!('CLAUDE_CODE_OAUTH_TOKEN' in c.env) && !c.args.join(' ').includes('CLAUDE_CODE'));
+  // A team of local models runs as the other user, even for a Claude fallback.
+  const local = launchSpec(f.agents.get('scout')!, 'claude', 'x', { jobDir: '/j', token: 't', url: 'http://u', mcp: { command: 'n', args: [] }, user: 'helios-agent-local', claudeToken: 'sk-test-token' });
+  assert.ok(!('CLAUDE_CODE_OAUTH_TOKEN' in local.env));
+});
+
+test('an agent that prints the Claude token doesn\'t get it into the log', async () => {
+  const f = await setup({ scenario: 'leak', claudeToken: 'sk-test-token' });
+  const created = await f.runner.createJob({ agent: 'scout', task: 'x' });
+  const end = f.runner.waitEnd(created.id);
+  assert.equal((await end).text, 'It is [token]');
+  assert.ok(!JSON.stringify(f.events).includes('sk-test-token'));
 });
 
 test('cancel kills the child and records cancel', async () => {
@@ -242,6 +276,35 @@ test('OpenCode agents get no shell, no web and nothing outside their workspace',
   assert.deepEqual(JSON.parse(own.env.OPENCODE_CONFIG_CONTENT!).disabled_providers, ['anthropic', 'openai']); assert.equal(own.env.OPENCODE_DISABLE_PROJECT_CONFIG, '1');
   const codex = launchSpec(f.agents.get('recruiter')!, 'codex', 'x', { jobDir: '/j', token: 't', url: 'http://u', mcp: { command: 'n', args: [] } });
   assert.ok(codex.args.includes(`mcp_servers.helios.tool_timeout_sec=${12 * 3600}`));
+});
+
+// A workspace is private to its agent user, so the brain can't start a process inside it: the agent user moves there.
+test('a job starts where the brain can, and moves into the workspace as the agent user', async () => {
+  const ws = await realpath(await mkdtemp(join(tmpdir(), 'jobs-ws ')));
+  const f = await setup();
+  for (const tool of ['claude', 'codex', 'cursor', 'opencode', 'hermes'] as const) {
+    const agent = { ...f.agents.get('scout')!, tool, realm: { workspace: ws, folders: [], tools: [] } };
+    const spec = launchSpec(agent, tool, 'x', { jobDir: '/j', token: 't', url: 'http://u', mcp: { command: 'n', args: [] } });
+    assert.equal(spec.cwd, '/', tool);
+    // Everything sudo runs, with /bin/pwd standing in for the agent's CLI.
+    const [shell, ...rest] = spec.args.slice(spec.args.indexOf('/bin/sh'));
+    assert.equal(shell, '/bin/sh', tool);
+    const cli = rest.indexOf(ws) + 1;
+    assert.match(rest[cli], /^(claude|codex|cursor-agent|opencode|hermes)$/);
+    assert.equal(execFileSync(shell, [...rest.slice(0, cli), '/bin/pwd'], { cwd: spec.cwd, encoding: 'utf8' }).trim(), ws, tool);
+  }
+});
+
+// ops/agent-user.sh makes /Users/Shared/Helios root's; /usr (root, 755) and /private/tmp (root, world-writable) stand in.
+test('a job launches from a root-owned folder only root can write', async () => {
+  const f = await setup({ guard: ['/usr'] });
+  const created = await f.runner.createJob({ agent: 'scout', task: 'x' });
+  await f.until(() => ['done', 'fail'].includes(f.job(created.id)?.st ?? ''));
+  assert.equal(f.job(created.id)!.st, 'done');
+  const open = await setup({ guard: ['/private/tmp'] });
+  const refused = await open.runner.createJob({ agent: 'scout', task: 'x' });
+  await open.until(() => open.job(refused.id)?.st === 'fail');
+  assert.equal(open.calls.length, 0);
 });
 
 test('a job won\'t launch from a folder another user could write', async () => {

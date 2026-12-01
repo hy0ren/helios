@@ -31,7 +31,7 @@ test('places uses node-only osmium filtering and GeoJSONSeq; rejects unnamed/non
   const dir = await fixture(t); const osmium = join(dir, 'osmium'); const out = join(dir, 'places.db');
   await writeFile(osmium, `#!/bin/sh\nif [ "$1" = tags-filter ]; then\n echo "$*" > '${dir}/args'\n exit 0\nfi\nprintf '\\036%s\\n' '{"type":"Feature","properties":{"@type":"node","@id":7,"name":"Seoul","place":"city"},"geometry":{"type":"Point","coordinates":[127,37]}}' '{"type":"Feature","properties":{"@type":"way","@id":8,"name":"Elsewhere"},"geometry":{"type":"Point","coordinates":[1,2]}}'\n`, { mode: 0o700 });
   const result = spawnSync('bash', ['tools/knowledge/build-places.sh', join(dir, 'input.pbf'), out], { encoding: 'utf8', env: { ...process.env, OSMIUM: osmium } });
-  assert.equal(result.status, 0, result.stderr); assert.match(await readFile(join(dir, 'args'), 'utf8'), /n\/place -R/);
+  assert.equal(result.status, 0, result.stderr); assert.match(await readFile(join(dir, 'args'), 'utf8'), /tags-filter -R .* -- .* n\/place/);
   const db = new DatabaseSync(out, { readOnly: true }); const rows = db.prepare('SELECT * FROM entries').all(); db.close();
   assert.equal(rows.length, 1); assert.equal(rows[0].id, 'osm:node/7'); assert.match(String(rows[0].body), /127/);
 });

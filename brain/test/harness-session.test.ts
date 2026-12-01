@@ -727,22 +727,38 @@ test('project prompt stashes survive restart and stay out of conversation and mo
   await assert.rejects(f.harness.stashPrompt(id, '   '), /invalid/i);
   const first = await f.harness.stashPrompt(id, '  private draft\n');
   const second = await f.harness.stashPrompt(id, 'second draft');
-  assert.deepEqual(await f.harness.promptStash(id), [second, first]);
+  const draft = {text:'BeforeAfter',localOnly:true,excerpts:[
+    {kind:'reply',name:'reply',text:'quoted words',source:8,comment:'Explain this',localOnly:true,at:6},
+    {kind:'file',name:'./example.txt:2',text:''},
+  ]};
+  const quote = await f.harness.stashPrompt(id, draft);
+  const jpeg = Buffer.from([0xff,0xd8,0xff,0xe0,0,2,0xff,0xd9]).toString('base64');
+  const image = await f.harness.stashPrompt(id, {text:'',image:{kind:'preview',data:jpeg}});
+  assert.deepEqual(image.image, {kind:'preview',data:jpeg});
+  await assert.rejects(f.harness.stashPrompt(id, {text:'image',image:{kind:'attachment',data:'invalid'}}), /invalid/i);
+  assert.deepEqual(quote, {...draft,id:quote.id,createdAt:quote.createdAt});
+  await assert.rejects(f.harness.stashPrompt(id, {...draft,excerpts:[{...draft.excerpts[0],source:0}]}), /invalid/i);
+  await assert.rejects(f.harness.stashPrompt(id, {...draft,excerpts:[{...draft.excerpts[0],at:13}]}), /position/i);
+  assert.deepEqual(await f.harness.promptStash(id), [image, quote, second, first]);
   assert.deepEqual(await f.harness.promptStash(other), []);
   assert.deepEqual(f.harness.events(id), []);
   await f.harness.send(id, 'send this'); await idle(f.harness, id);
   await f.harness.close();
   const recovered = await createHarness({ ...f.deps, index: new Index(':memory:') });
   t.after(() => recovered.close());
-  assert.deepEqual(await recovered.promptStash(id), [second, first]);
+  assert.deepEqual(await recovered.promptStash(id), [image, quote, second, first]);
+  assert.deepEqual(await recovered.stashedPrompt(id,image.id),image);
+  await assert.rejects(recovered.stashedPrompt(other,image.id), /not found/i);
   await recovered.removeStashedPrompt(other, first.id);
-  assert.deepEqual(await recovered.promptStash(id), [second, first]);
+  assert.deepEqual(await recovered.promptStash(id), [image, quote, second, first]);
   await recovered.removeStashedPrompt(id, first.id);
   await recovered.removeStashedPrompt(id, first.id);
-  assert.deepEqual(await recovered.promptStash(id), [second]);
+  assert.deepEqual(await recovered.promptStash(id), [image, quote, second]);
   await recovered.send(id, 'follow up'); await idle(recovered, id);
-  assert.doesNotMatch(JSON.stringify(histories), /private draft|second draft/);
-  assert.doesNotMatch(JSON.stringify(recovered.events(id)), /private draft|second draft/);
+  assert.doesNotMatch(JSON.stringify(histories), /private draft|second draft|quoted words/);
+  assert.doesNotMatch(JSON.stringify(recovered.events(id)), /private draft|second draft|quoted words/);
+  assert.ok(!JSON.stringify(histories).includes(jpeg));
+  assert.ok(!JSON.stringify(recovered.events(id)).includes(jpeg));
 });
 
 test('a portable fork keeps the original request and recent partial replies within its budget', async t => {

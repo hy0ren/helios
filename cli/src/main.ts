@@ -11,6 +11,13 @@ function choice(raw: string | undefined, fallback: string): string {
   const found = choiceFor(raw); if (!found) throw new Error(`--model must be one of: claude, codex, local, coder, general, free, auto`); return found;
 }
 
+async function withAbort<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController(), abort = () => controller.abort();
+  process.once('SIGINT', abort); process.once('SIGTERM', abort);
+  try { return await fn(controller.signal); }
+  finally { process.removeListener('SIGINT', abort); process.removeListener('SIGTERM', abort); }
+}
+
 async function main(args: string[]): Promise<void> {
   if (args[0] === 'status' && args.length === 1) {
     const [health, models, caps] = await Promise.all([brain.get('/api/health'), brain.get('/api/models'), brain.get('/api/caps')]);
@@ -59,15 +66,14 @@ async function main(args: string[]): Promise<void> {
     if (!['text', 'json', 'stream-json'].includes(output)) throw new Error('--output must be text, json or stream-json');
     const api = sessions(), found = (await api.teams()).find(t => t.name === team);
     if (found && 'error' in found) throw new Error(found.error);
-    const controller = new AbortController(); process.once('SIGINT', () => controller.abort());
-    process.exitCode = await runPrint(api, { task, cwd: await realpath(process.cwd()), mode: runMode, team, backend: choice(value(args, '--model'), found?.orchestrator.model ?? 'Auto'), output: output as any },
-      { out: s => process.stdout.write(s), err: s => process.stderr.write(s) }, controller.signal);
+    const runCwd = await realpath(process.cwd());
+    process.exitCode = await withAbort(signal => runPrint(api, { task, cwd: runCwd, mode: runMode, team, backend: choice(value(args, '--model'), found?.orchestrator.model ?? 'Auto'), output: output as any },
+      { out: s => process.stdout.write(s), err: s => process.stderr.write(s) }, signal));
     return;
   }
   if (args[0] === 'jobs' && args.length === 1) { console.log(await listJobs(brain)); return; }
   if (args[0] === 'attach' && /^job-/.test(args[1] ?? '') && args.length === 2) {
-    const controller = new AbortController(); process.once('SIGINT', () => controller.abort());
-    process.exitCode = await followJob(brain, args[1], line => console.log(line), { signal: controller.signal });
+    process.exitCode = await withAbort(signal => followJob(brain, args[1], line => console.log(line), { signal }));
     return;
   }
   const mode = value(args, '--mode') ?? 'default';
@@ -78,14 +84,14 @@ async function main(args: string[]): Promise<void> {
     if (!['text', 'json', 'stream-json'].includes(output)) throw new Error('--output must be text, json or stream-json');
     const piped = await readStdin(process.stdin), task = [inlineTask(args), piped].filter(s => s.trim()).join('\n\n');
     if (!task.trim()) throw new Error('Usage: helios -p "<task>"');
-    const controller = new AbortController(); process.once('SIGINT', () => controller.abort());
-    process.exitCode = await runPrint(sessions(), { task, cwd, mode, backend, output: output as any }, { out: s => process.stdout.write(s), err: s => process.stderr.write(s) }, controller.signal);
+    process.exitCode = await withAbort(signal => runPrint(sessions(), { task, cwd, mode, backend, output: output as any }, { out: s => process.stdout.write(s), err: s => process.stderr.write(s) }, signal));
     return;
   }
-  const known = new Set(['-c', '--resume', 'attach', '--plain', '--theme', '--model', '--mode']);
-  if (args.some((a, i) => a.startsWith('-') && !known.has(a) || (!a.startsWith('-') && !known.has(args[i - 1]) && a !== 'attach')))
+  const takesValue = new Set(['--resume', 'attach', '--theme', '--model', '--mode']);
+  const known = new Set(['-c', '--plain', ...takesValue]);
+  if (args.some((a, i) => a.startsWith('-') && !known.has(a) || (!a.startsWith('-') && !takesValue.has(args[i - 1]) && a !== 'attach')))
     throw new Error('Usage: helios [-c | --resume <id> | attach <id>] [--model <name>] [--mode <mode>] [--plain] [--theme apollo]\n       helios -p "<task>" [--mode plan|acceptEdits] [--model <name>] [--output text|json|stream-json]\n       helios status | helios ask "<question>"');
-  if (['--resume', 'attach'].some(f => { const i = args.indexOf(f); return i >= 0 && (args[i + 1] ?? '-').startsWith('-'); })) throw new Error('Usage: helios [--resume <id> | attach <id>]');
+  for (const f of takesValue) value(args, f);
   const { interactive } = await import('./interactive.ts');
   await interactive({ args, cwd, mode, backend, resume: value(args, '--resume') ?? value(args, 'attach'), continue: args.includes('-c') });
 }

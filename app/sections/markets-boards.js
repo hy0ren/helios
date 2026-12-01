@@ -6,7 +6,7 @@
   const number = (n, d) => mk.fmt.number(n, d);
   const clock = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2) + '%';
-  const change = v => v == null ? '<span class="delta flat">—</span>' : h.delta(v);
+  const change = (v, tile) => v == null ? `<span class="delta flat${tile ? ' tile' : ''}">—</span>` : h.delta(v, null, null, tile ? { tile: true } : null);
   const price = r => r.price == null ? '—' : (r.currency === 'USD' && !r.symbol.startsWith('^') ? '$' : '') + number(r.price, Math.abs(r.price) < 1 ? 4 : 2);
   const breadth = s => `${s.up} up, ${s.down} down`;
   /* the status line under the title: a plain read of the breadth, then the biggest mover; every figure is the one computed here */
@@ -28,7 +28,7 @@
   const sorted = (rows, how) => how === 'change' ? [...rows].sort((a, b) => (b.pct ?? -Infinity) - (a.pct ?? -Infinity) || 0) : how === 'name' ? [...rows].sort((a, b) => a.name.localeCompare(b.name)) : rows;
   const sortSeg = how => `<div class="seg" role="group" aria-label="Sort rows">${SORTS.map(([id, label]) => `<button type="button" data-mb-sort="${id}" aria-pressed="${id === how}">${label}</button>`).join('')}</div>`;
   const colHead = '<div class="mr-h" aria-hidden="true"><span></span><span></span><span>1 mo</span><span>3 mo</span><span>Price</span><span>Today</span></div>';
-  const row = (r, source) => `<a class="mr" href="${esc(mk.href(r.symbol))}"${ai(`${r.name}, ${price(r)}\n${r.symbol}${r.pct == null ? '' : `, ${signed(r.pct)} on the day`}. From ${source}.`, 'metric')}><span class="mr-n">${esc(r.name)}<small>${esc(r.symbol)}</small></span>${mk.spark(r.points, (r.pct ?? 0) >= 0)}<span class="mr-x">${change(month(r.points))}</span><span class="mr-x">${change(quarter(r.points))}</span><b class="num">${price(r)}</b>${change(r.pct)}</a>`;
+  const row = (r, source) => `<a class="mr" href="${esc(mk.href(r.symbol))}"${ai(`${r.name}, ${price(r)}\n${r.symbol}${r.pct == null ? '' : `, ${signed(r.pct)} on the day`}. From ${source}.`, 'metric')}><span class="mr-n">${esc(r.name)}<small>${esc(r.symbol)}</small></span>${mk.spark(r.points, (r.pct ?? 0) >= 0)}<span class="mr-x">${change(month(r.points))}</span><span class="mr-x">${change(quarter(r.points))}</span><b class="num">${price(r)}</b>${change(r.pct, true)}</a>`;
   function summary(v) {
     const top = v.groups.flatMap(g => g.rows).filter(r => r.pct != null).reduce((a, r) => !a || Math.abs(r.pct) > Math.abs(a.pct) ? r : a, null);
     return mood(v.breadth) + (top ? ` ${esc(top.name)} moved the most, ${top.pct < 0 ? 'down' : 'up'} ${Math.abs(top.pct).toFixed(2)}%.` : '');
@@ -61,7 +61,7 @@
   const SAMPLE_CONSENSUS = { asOf: '2026-10-19T14:52:00Z', rows: [{ symbol: 'AAPL', name: 'Apple', rating: 'buy', analysts: 41, targetMean: 298.4, upsidePct: 11.75 }, { symbol: 'NVDA', name: 'NVIDIA', rating: 'strong_buy', analysts: 57, targetMean: 240.1, upsidePct: 28.3 }, { symbol: 'TSLA', name: 'Tesla', rating: 'hold', analysts: 44, targetMean: 390.2, upsidePct: -8.6 }, { symbol: 'BRK-B', name: 'Berkshire Hathaway', rating: null, analysts: null, targetMean: null, upsidePct: null }] };
 
   const boards = {};   /* last good figures per page: coming back shows them while the fresh ones load */
-  const getBoard = id => H.live ? H.call('GET', '/api/markets/board?section=' + id) : Promise.resolve(sampleBoard(id));
+  const getBoard = id => H.live ? H.call('GET', '/api/markets/board?section=' + encodeURIComponent(id)) : Promise.resolve(sampleBoard(id));
   H.addViews('briefing', Object.fromEntries(Object.keys(TITLES).map(id => [id, {
     live: true,
     render: () => mk.searchBox() + `<div data-mb-root>${page(id, boards[id])}</div>`,
@@ -86,7 +86,7 @@
 
   /* Overview: one display of six cells, then the consensus table */
   const over = {};
-  const mover = (label, r) => r ? `<span class="mb-move"><span>${label}</span><span>${esc(r.name)}</span>${change(r.pct)}</span>` : '';
+  const mover = (label, r) => r ? `<span class="mb-move"><span>${label}</span><span>${esc(r.name)}</span>${change(r.pct, true)}</span>` : '';
   /* one dot per instrument, risers first: breadth you can count at a glance */
   const bar = s => `<i class="mb-dots" aria-hidden="true">${'<b></b>'.repeat(s.up)}${'<b class="flat"></b>'.repeat(s.flat)}${'<b class="down"></b>'.repeat(s.down)}</i>`;
   function cell(s) {

@@ -1,4 +1,4 @@
-import { NeedsSignIn, type ConnectorDef } from './base.ts';
+import { NeedsSignIn, timeoutSignal, type ConnectorDef } from './base.ts';
 import { mirror } from './mirror.ts';
 
 // Google Docs from Drive as plain text, read only, through the Google sign-in's optional Drive scope.
@@ -16,7 +16,7 @@ export function createGdrive(o: { token: () => Promise<string>; fetch?: typeof f
     async sync({ vault, signal }) {
       const headers = { authorization: `Bearer ${await o.token()}` };
       const call = async (url: string) => {
-        const r = await get(url, { signal: signal ?? AbortSignal.timeout(60_000), redirect: 'error', headers });
+        const r = await get(url, { signal: timeoutSignal(signal, 60_000), redirect: 'error', headers });
         if (r.status === 401 || r.status === 403) { await r.body?.cancel(); throw new NeedsSignIn(NEED); }
         if (!r.ok) { await r.body?.cancel(); throw new Error(`Drive answered ${r.status}`); }
         return r;

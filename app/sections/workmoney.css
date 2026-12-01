@@ -30,7 +30,7 @@
 
 /* hero readout: one big number per display */
 .sec-pillars .wm-hero{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;padding:2px 4px 4px;margin:0 -4px;border-radius:var(--r-ctl)}
-.sec-pillars .wm-hero-v{font:500 var(--t-figure-lg)/1.05 var(--num);color:var(--ink);letter-spacing:-.01em;white-space:nowrap}
+.sec-pillars .wm-hero-v{font:500 var(--t-figure-lg)/1.05 var(--num);color:var(--ink);letter-spacing:-.02em;white-space:nowrap}
 .sec-pillars .wm-hero-v .cents{font-size:.6em;color:var(--ink-2)}
 .sec-pillars .wm-hero.sm .wm-hero-v{font-size:var(--t-xl);font-weight:600}
 .sec-pillars .wm-hero-d{font-size:var(--t-sm);color:var(--ink-2)}
@@ -93,7 +93,7 @@
 .sec-pillars .wm-rw-m.right .lab{left:auto;right:0}
 .sec-pillars .wm-rw-m .lab b{font-weight:500;color:var(--ink-2);margin-right:2px}
 .sec-pillars .wm-rw-m.need .lab b{color:var(--ember-hi)}
-.sec-pillars .wm-rw-m:hover .lab{background:var(--hover)}
+.sec-pillars .wm-rw-m:is(:hover,:focus-visible) .lab{background:var(--hover)}
 .sec-pillars .wm-rw-m:focus-visible .lab{outline:2px solid var(--arc);outline-offset:1px}
 .sec-pillars .wm-rw-ruler{position:relative;height:36px;margin-top:4px;border-top:1px solid var(--line-2)}
 .sec-pillars .wm-rw-ruler i{position:absolute;top:0;width:1px;height:5px;background:var(--tick)}
@@ -120,7 +120,8 @@
 .sec-pillars .wm-app-act .s{margin:0;font-size:var(--t-xs)}
 .sec-pillars .wm-trio{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:var(--gap);align-items:start}
 .sec-pillars .wm-more{display:block;width:calc(100% + 12px);margin:0 -6px;padding:0 6px;height:36px;border:0;border-top:1px solid var(--line);border-radius:var(--r-ctl);background:none;font:inherit;font-size:var(--t-sm);color:var(--ink-2);text-align:left;cursor:pointer}
-.sec-pillars .wm-more:hover{background:var(--hover);color:var(--ink)}
+.sec-pillars .wm-more:is(:hover,:focus-visible){background:var(--hover);color:var(--ink)}
+.sec-pillars .wm-more:active{background:var(--hover);transition-duration:0s}
 .sec-pillars .wm-more:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
 .sec-pillars .row-trail .on-hover .btn{font-family:var(--ui)}
 
@@ -149,7 +150,7 @@
 
 /* ---------- clubs ---------- */
 .sec-pillars .wm-role{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
-.sec-pillars .wm-hrs{font:600 var(--t-xl)/1 var(--num);color:var(--ink);white-space:nowrap}
+.sec-pillars .wm-hrs{font:600 var(--t-xl)/1.05 var(--num);letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
 .sec-pillars .wm-hrs small{font:400 var(--t-xs) var(--ui);color:var(--ink-2)}
 .sec-pillars .wm-gap .item{padding:12px 0}
 .sec-pillars .wm-gap .mfd-head+.item{padding-top:2px}
@@ -182,13 +183,13 @@
 .sec-pillars .wm-accts tfoot td{height:36px;border-top:1px solid var(--line-2);font-weight:600;color:var(--ink)}
 .sec-pillars .wm-accts tfoot td.r{font-size:var(--t-lg)}
 .sec-pillars .wm-accts td a{color:var(--ink)}
-.sec-pillars .wm-accts tr:hover td a{color:var(--arc-hi)}
+.sec-pillars .wm-accts tr:is(:hover,:focus-within) td a{color:var(--arc-hi)}
 
 /* ---------- credit cards ---------- */
 .sec-pillars .wm-mask{font-family:var(--num);font-weight:400;color:var(--ink-3);margin-left:2px}
 .sec-pillars .wm-card{padding:2px 4px 2px;margin:0 -4px;border-radius:var(--r-ctl)}
 .sec-pillars .wm-card-main{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;min-height:88px}
-.sec-pillars .wm-bal{font:500 var(--t-figure-lg)/1.05 var(--num);color:var(--ink);white-space:nowrap}
+.sec-pillars .wm-bal{font:500 var(--t-figure-lg)/1.05 var(--num);letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
 .sec-pillars .wm-bal .cents{font-size:.6em}
 .sec-pillars .wm-card-main .s{font-size:var(--t-sm);color:var(--ink-2);margin-top:6px}
 .sec-pillars .wm-card-main .s .ember{color:var(--ember-hi)}
@@ -410,11 +411,12 @@
 .sec-pillars .mfd-actions .btn.sm,.sec-pillars .mfd-head .btn.sm{height:28px}
 
 /* clickable rows: the whole row is the target, with a hover fill and a focus ring */
-.sec-pillars .table tr[tabindex]:hover td{background:var(--hover)}
+.sec-pillars .table tr[tabindex]:is(:hover,:focus-visible) td{background:var(--hover)}
+.sec-pillars .table tr[tabindex]:active td{background:var(--hover);transition-duration:0s}
 .sec-pillars .table tr[tabindex]:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
 .sec-pillars .wm-app[tabindex],.sec-pillars .wm-dl[tabindex]{cursor:pointer}
 .sec-pillars .wm-dl[tabindex]{margin:0 -6px;padding:8px 6px;border-radius:var(--r-ctl)}
-.sec-pillars .wm-dl[tabindex]:hover{background:var(--hover)}
+.sec-pillars .wm-dl[tabindex]:is(:hover,:focus-visible){background:var(--hover)}
 .sec-pillars .wm-app:focus-visible,.sec-pillars .wm-dl:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
 
 /* enterprise pass: the accounts table is a dense table (36px rows), numbers right, long text truncates with a title */

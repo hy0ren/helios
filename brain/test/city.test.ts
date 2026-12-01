@@ -128,6 +128,16 @@ test('agent records carry the brain policy decision for every action (the permis
   assert.equal((await perms('recruiter')).send, 'deny');
 });
 
+test('every agent gets its workspace, built-in ones too, and one failure doesn\'t stop the rest', async () => {
+  const { vault, log, agents } = await setup();
+  const made: string[][] = [];
+  const city = createCity({ vault, log, agents, jobs: () => [], nextRun: () => null,
+    makeWorkspace: async (id, ws, tool) => { if (id === 'scout') throw Error('refused'); made.push([id, ws, tool]); } });
+  assert.deepEqual(await city.workspaces(), ['scout: refused']);
+  assert.equal(made.length, agents.list().length - 1);
+  assert.deepEqual(made.find(m => m[0] === 'ledger'), ['ledger', '/Users/Shared/Helios/Workspaces/ledger', agents.get('ledger')!.tool]);
+});
+
 test('a new agent can run on any tool the dialog offers', async () => {
   const { city } = await setup();
   for (const tool of ['claude', 'codex', 'cursor', 'opencode', 'hermes', 'local-coder', 'local-general']) {

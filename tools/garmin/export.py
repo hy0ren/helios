@@ -22,14 +22,29 @@ def fail(msg):
     sys.exit(2)
 
 
-def safe(fn, *a):
+def tighten_tokens():
+    if not os.path.isdir(TOKENS):
+        return
     try:
-        return fn(*a)
-    except Exception:
-        return None
+        os.chmod(TOKENS, 0o700)
+        for name in os.listdir(TOKENS):
+            p = os.path.join(TOKENS, name)
+            if os.path.isfile(p) and not os.path.islink(p):
+                os.chmod(p, 0o600)
+    except OSError:
+        pass
+
+
+def is_auth_error(exc):
+    name = type(exc).__name__.lower()
+    if "auth" in name or "login" in name:
+        return True
+    resp = getattr(exc, "response", None)
+    return getattr(resp, "status_code", None) in (401, 403)
 
 
 def main():
+    os.umask(0o077)
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=14)
     days = max(1, min(ap.parse_args().days, 90))
@@ -37,7 +52,7 @@ def main():
         login = json.load(sys.stdin)
         email, password = login["email"], login["password"]
     except Exception:
-        fail("The Keychain item garmin must be {\"email\":..., \"password\":...}")
+        fail("The .env secret GARMIN must be {\"email\":..., \"password\":...}")
     try:
         from garminconnect import Garmin
     except ImportError:
@@ -46,11 +61,32 @@ def main():
         g = Garmin(email, password)
         try:
             g.login(TOKENS)
+            tighten_tokens()
         except Exception:
             g.login()
-            safe(g.garth.dump, TOKENS)
+            try:
+                g.garth.dump(TOKENS)
+                tighten_tokens()
+            except Exception:
+                pass
     except Exception as e:
         fail(f"Login failed: {type(e).__name__}")
+
+    api_calls = 0
+    api_errors = 0
+    last_error = None
+
+    def safe(fn, *a):
+        nonlocal api_calls, api_errors, last_error
+        api_calls += 1
+        try:
+            return fn(*a)
+        except Exception as e:
+            if is_auth_error(e):
+                fail(f"Garmin auth failed: {type(e).__name__}")
+            api_errors += 1
+            last_error = type(e).__name__
+            return None
 
     today = dt.date.today()
     start = today - dt.timedelta(days=days - 1)
@@ -77,6 +113,9 @@ def main():
             load = (dev.get("monthlyLoadAerobicLow") or 0) + (dev.get("monthlyLoadAerobicHigh") or 0) + (dev.get("monthlyLoadAnaerobic") or 0)
         row = {"date": d, "hrv": hrv, "sleepMin": round(sleep / 60) if sleep else None, "bodyBattery": max(levels) if levels else None, "trainingLoad": load}
         out_days.append({k: v for k, v in row.items() if v is not None})
+
+    if api_calls > 0 and api_errors == api_calls:
+        fail(f"Garmin export failed: {last_error}")
 
     json.dump({"activities": acts, "days": out_days}, sys.stdout)
 

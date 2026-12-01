@@ -90,7 +90,7 @@
       <div class="pp-m-read"><b class="num">${d}</b><span>${word} since you last ${verb} ${esc(first(p))}<em>${esc(p.lastWhat)}, ${md(p.last)}</em></span></div>
       <div class="pp-m-scale" aria-hidden="true">
         <div class="pp-m-goal" style="left:${pc(t)}"><span>${CAD[t]}</span></div>
-        <div class="pp-m-track"><b class="in" style="width:${pc(Math.min(d, t))}"></b>${over ? `<b class="over" style="left:${pc(t)};width:calc(${pc(d)} - ${pc(t)})"></b>` : ''}<s style="left:${pc(d)}"></s></div>
+        <div class="pp-m-track meter"><i class="in" style="width:${pc(Math.min(d, t))}"></i>${over ? `<b class="over" style="left:${pc(t)};width:calc(${pc(d)} - ${pc(t)})"></b>` : ''}<s style="left:${pc(d)}"></s></div>
         <div class="pp-m-ticks">${ticks}</div>
       </div>
       <p class="pp-m-note">${note} <button type="button" class="pp-link" data-pp="goal" data-id="${p.id}">Change goal</button></p>
@@ -142,7 +142,7 @@
   /* ---------- roster ---------- */
   function rosterRow(p, sel) {
     const st = status(p), d = since(p.last);
-    const trail = st === 'ok' ? `<span class="pp-days num">${d}d</span>` : STATUS_PILL[st]();
+    const trail = st === 'ok' ? `<span class="badge sm num pp-days">${d}d</span>` : STATUS_PILL[st]();
     const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const meta = bdaySoon(p) ? `Birthday ${DAYS[new Date(parse(nb(p))).getUTCDay()]}` : cap(ago(d));
     return `<button type="button" class="row" data-pp="sel" data-id="${p.id}" aria-current="${p.id === sel}"${h.ai(aiPerson(p), 'person')}>
@@ -156,7 +156,7 @@
     const d = document.createElement('dialog');
     d.className = 'dlg';
     d.setAttribute('aria-label', title);
-    d.innerHTML = `<form novalidate><h2>${esc(title)}</h2>${text ? `<p class="dlg-text">${text}</p>` : ''}<div class="dlg-fields">${fields}</div>` +
+    d.innerHTML = `<form novalidate><h2>${esc(title)}</h2>${text ? `<p class="dlg-text">${esc(text)}</p>` : ''}<div class="dlg-fields">${fields}</div>` +
       `<p class="field error" role="alert" hidden></p><div class="dlg-foot"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">${esc(submit)}</button></div></form>`;
     document.body.appendChild(d);
     const back = document.activeElement, form = d.querySelector('form'), err = d.querySelector('.error');
@@ -264,7 +264,7 @@
   function addPerson(circle) {
     const romantic = circle === 'Romantic', month = todayS().slice(0, 7);
     dialog(ADD[circle], romantic ? 'Helios builds their page from your notes and calendar. Someone already in People becomes your partner.'
-      : `Someone already in People moves into ${esc(circle)}. Hangouts on your calendar with them log themselves.`,
+      : `Someone already in People moves into ${circle}. Hangouts on your calendar with them log themselves.`,
       field('Name', `<input class="input" name="name" list="pp-known" autocomplete="off" maxlength="100"><datalist id="pp-known">${people().map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>`) +
       relField(circle) +
       (romantic ? field('Together since', `<input class="input" type="month" name="since" max="${month}">`, 'Optional.')

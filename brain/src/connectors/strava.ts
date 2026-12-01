@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Secrets } from '../secrets.ts';
 import type { ConnectorCache } from '../connector-cache.ts';
 import type { Activity, Sport } from '../training.ts';
-import { NeedsSignIn, type ConnectorDef } from './base.ts';
+import { NeedsSignIn, timeoutSignal, type ConnectorDef } from './base.ts';
 
 // Strava, read only (activity:read_all). The app's client id/secret are Daniel's, in .env as STRAVA_CLIENT
 // ({"client_id","client_secret"}); the OAuth tokens as `strava-tokens`. Never in the vault, logs or URLs we keep.
@@ -21,7 +21,7 @@ export function createStrava(o: { secrets: Secrets; cache: Pick<ConnectorCache, 
   }
   async function exchange(params: Record<string, string>) {
     const c = await client();
-    const r = await get('https://www.strava.com/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'error',
+    const r = await get('https://www.strava.com/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'error', signal: AbortSignal.timeout(30_000),
       body: new URLSearchParams({ client_id: c.id, client_secret: c.secret, ...params }).toString() });
     const j: any = await r.json().catch(() => null);
     if (r.status === 400 || r.status === 401) throw new NeedsSignIn();
@@ -56,7 +56,7 @@ export function createStrava(o: { secrets: Secrets; cache: Pick<ConnectorCache, 
       async sync({ signal }) {
         const at = await token(), after = Math.floor((now() - 365 * 864e5) / 1000), rows: Activity[] = [];
         for (let page = 1; page <= PAGES; page++) {
-          const r = await get(`https://www.strava.com/api/v3/athlete/activities?per_page=100&page=${page}&after=${after}`, { signal, redirect: 'error', headers: { authorization: `Bearer ${at}` } });
+          const r = await get(`https://www.strava.com/api/v3/athlete/activities?per_page=100&page=${page}&after=${after}`, { signal: timeoutSignal(signal, 30_000), redirect: 'error', headers: { authorization: `Bearer ${at}` } });
           if (r.status === 401 || r.status === 403) throw new NeedsSignIn();
           if (!r.ok) throw new Error(`Strava answered ${r.status}`);
           const list = await r.json() as any[];

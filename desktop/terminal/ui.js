@@ -17,7 +17,7 @@
   layout.append(secondary);
   const panes = [primary,secondary].map(element => window.createTerminalPane(element,preferences,select,reportError));
   const updateActions = window.createProjectActions(get, terminal.control, tab => get('tab-'+tab)?.focus());
-  let current, renameBinding, attaching=false;
+  let current, renameBinding, splitDrag, attaching=false;
   const focused = () => panes.find(pane=>pane.tab()===current?.tab);
   const updateFind = window.createTerminalFind(get,focused);
   function setRatio(direction, value) {
@@ -26,6 +26,11 @@
     layout.style.setProperty('--first-pane',first+'fr');
     layout.style.setProperty('--second-pane',(100-first)+'fr');
     divider.setAttribute('aria-valuenow',String(first));
+  }
+  function resizeSplit(direction,value) {
+    const previous=ratios[direction];
+    setRatio(direction,value);
+    if(ratios[direction]!==previous)void control('split-ratio',{direction,ratio:ratios[direction]});
   }
   function reportError(message) {
     error.textContent=message ?? '';
@@ -72,7 +77,9 @@
     const switched=state.tab!==current?.tab;
     const becameReady=state.status==='Shell running' && (switched || state.handle!==current?.handle || current.status!=='Shell running');
     const direction=state.split?.direction;
-    const layoutChanged=direction!==current?.split?.direction;
+    const rebound=state.handle!==current?.handle;
+    const layoutChanged=rebound||direction!==current?.split?.direction;
+    if(rebound)Object.assign(ratios,state.splitRatios);
     const layoutActionFocused=[splitRight,splitDown,unsplit].includes(document.activeElement);
     const tabActionFocused=document.activeElement===tabNew||document.activeElement===tabClose;
     const shown=state.split?.panes ?? [state];
@@ -204,15 +211,20 @@
     finally { attaching=false;updateSelection(); }
   };
   divider.addEventListener('pointerdown',event=>{
-    if(event.button!==0)return;
+    const direction=current?.split?.direction;
+    if(event.button!==0||!event.isPrimary||!direction)return;
+    splitDrag={id:event.pointerId,direction};
     divider.setPointerCapture(event.pointerId);
   });
   divider.addEventListener('pointermove',event=>{
     const direction=current?.split?.direction;
-    if(!direction||!divider.hasPointerCapture(event.pointerId))return;
+    if(!direction||splitDrag?.id!==event.pointerId||splitDrag.direction!==direction)return;
     const rect=layout.getBoundingClientRect(), horizontal=direction==='right';
     const size=horizontal?rect.width:rect.height, offset=horizontal?event.clientX-rect.left:event.clientY-rect.top;
-    if(size>8)setRatio(direction,100*(offset-4)/(size-8));
+    if(size>8)resizeSplit(direction,100*(offset-4)/(size-8));
+  });
+  divider.addEventListener('lostpointercapture',event=>{
+    if(splitDrag?.id===event.pointerId)splitDrag=undefined;
   });
   divider.addEventListener('keydown',event=>{
     const direction=current?.split?.direction;
@@ -225,7 +237,7 @@
     else if(event.key==='End')value=75;
     else return;
     event.preventDefault();
-    setRatio(direction,value);
+    resizeSplit(direction,value);
   });
   tabs.addEventListener('keydown',async event=>{
     const items=current?.tabs;

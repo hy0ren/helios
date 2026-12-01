@@ -66,7 +66,7 @@ try {
   await page.waitForFunction(() => !Helios.booting);
 
   // The sidebar shows real numbers: no sample job count, and the gauges read this Mac.
-  assert.equal(await page.evaluate(() => Helios.sections.find(s => s.id === 'command').tree.find(n => n.id === 'jobs').badge), undefined);
+  assert.equal(await page.evaluate(() => Helios.sections.find(s => s.id === 'briefing').tree.flatMap(n => n.items || [n]).find(n => n.id === 'jobs').badge), undefined);
   await page.waitForFunction(() => document.querySelector('#side-foot .gauge').dataset.frac !== '0.668');
   assert.doesNotMatch(await page.locator('#side-foot').textContent(), /of 256 GB/);
 

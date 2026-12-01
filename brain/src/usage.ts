@@ -36,10 +36,15 @@ export function parseClaude(d: any, now = Date.now()): ToolUsage {
 function codexRpc(bin: string): Promise<any> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] });
-    let buffer = '';
-    const done = (fn: (v: any) => void, v: unknown) => { clearTimeout(timer); child.kill(); fn(v); };
+    let buffer = '', settled = false;
+    const done = (fn: (v: any) => void, v: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer); child.kill(); fn(v);
+    };
     const timer = setTimeout(() => done(reject, new Error('Codex took too long')), 15_000);
     child.on('error', e => done(reject, e));
+    child.once('exit', code => done(reject, new Error(`Codex exited (${code ?? 'signal'})`)));
     child.stdin.on('error', () => {});
     child.stdout.on('data', chunk => {
       buffer += chunk;

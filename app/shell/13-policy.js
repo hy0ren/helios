@@ -45,7 +45,7 @@
   }
   function set(id, limits) {
     if (!known(id) || !validId(id) || !limits || typeof limits !== 'object' || Object.entries(limits).some(([a,v]) => !Object.hasOwn(actions,a) || !['allow','ask','deny'].includes(v))) throw new TypeError('Invalid agent permissions');
-    if (H.live) { H.call('PATCH','/api/agents/'+id,{limits}).then(()=>H.toast('Saved permissions')).catch(e=>H.toast(e.message)); return; }
+    if (H.live) { H.call('PATCH','/api/agents/'+encodeURIComponent(id),{limits}).then(()=>H.toast('Saved permissions')).catch(e=>H.toast(e.message)); return; }
     saved[id] = {...limits};
     // Persist only effective values, so protected rules cannot be weakened through storage or editing.
     Object.keys(saved[id]).forEach(a => { saved[id][a] = decision(id,a); });

@@ -156,35 +156,10 @@ export class Index {
   async #rebuild(vault: Vault, log: EventLog, days: number) {
     const skipped: string[] = [];
     const rows: [string, { id?: unknown; key?: unknown; updatedAt?: unknown }][] = [];
-    for (const [type, col] of Object.entries(COLLECTIONS)) {
-      if (col.file && col.toRecords) {
-        try { for (const rec of col.toRecords(await vault.read(col.file))) rows.push([type, rec]); }
-        catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-        continue;
-      }
-      if (!col.folder) continue;
-      const dir = await vault.resolve(col.folder);
-      const names = await readdir(dir, { recursive: true }).catch((e) => {
-        if (e.code === 'ENOENT') return [];
-        throw e;
-      });
-      for (const name of names.filter((f) => f.endsWith('.md')).sort()) {
-        const rel = relative(vault.root, join(dir, name));
-        try {
-          const note = await vault.read(rel);
-          for (const rec of (col.toRecords ? col.toRecords(note) : [col.toRecord(note)]) as { id?: unknown }[]) {
-            if (typeof rec.id !== 'string' || !rec.id) throw new Error('Missing id');
-            rows.push([type, rec]);
-          }
-        }
-        catch (e) {
-          skipped.push(rel);
-          await log.append({ type: 'warn', title: `Skipped unreadable note ${rel}`, detail: (e as Error).message });
-        }
-      }
-    }
     const notes: Note[] = [];
-    // Walk through resolved directories so symlinks never escape the vault.
+    const fileCols = Object.entries(COLLECTIONS).filter(([, col]) => col.file && col.toRecords).map(([type, col]) => [type, col, col.file!.toLowerCase()] as const);
+    const folderCols = Object.entries(COLLECTIONS).filter(([, col]) => col.folder).map(([type, col]) => [type, col, `${col.folder!.toLowerCase()}/`] as const);
+    // Walk through resolved directories once so symlinks never escape the vault and notes are parsed only once.
     const walk = async (folder: string) => {
       const dir = await vault.resolve(folder);
       const entries = await readdir(dir, { withFileTypes: true });
@@ -192,11 +167,33 @@ export class Index {
         const path = join(folder, entry.name);
         if (entry.isDirectory()) { if (path !== TRASH) await walk(path); }
         else if (entry.name.toLowerCase().endsWith('.md')) {
-          try { notes.push(await vault.read(path)); }
+          let note: Note;
+          try { note = await vault.read(path); }
           catch (e) {
             if (!skipped.includes(path)) {
               skipped.push(path);
               await log.append({ type: 'warn', title: `Skipped unreadable note ${path}`, detail: (e as Error).message });
+            }
+            continue;
+          }
+          notes.push(note);
+          const lower = note.path.toLowerCase();
+          for (const [type, col, target] of fileCols) {
+            if (lower !== target) continue;
+            for (const rec of col.toRecords!(note)) rows.push([type, rec as { id?: unknown }]);
+          }
+          for (const [type, col, prefix] of folderCols) {
+            if (!lower.startsWith(prefix)) continue;
+            try {
+              for (const rec of (col.toRecords ? col.toRecords(note) : [col.toRecord(note)]) as { id?: unknown }[]) {
+                if (typeof rec.id !== 'string' || !rec.id) throw new Error('Missing id');
+                rows.push([type, rec]);
+              }
+            } catch (e) {
+              if (!skipped.includes(note.path)) {
+                skipped.push(note.path);
+                await log.append({ type: 'warn', title: `Skipped unreadable note ${note.path}`, detail: (e as Error).message });
+              }
             }
           }
         }

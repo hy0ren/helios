@@ -3,7 +3,7 @@ import type { Vault, Note } from '../vault.ts';
 import type { Index } from '../index-db.ts';
 import type { EventLog } from '../log.ts';
 import type { createPolicy, Approval } from '../policy.ts';
-import { NeedsSignIn, type ConnectorDef } from './base.ts';
+import { NeedsSignIn, timeoutSignal, type ConnectorDef } from './base.ts';
 import { calendarsFrom, fromGoogle, toGoogle, patchFor, validEvent, eventRecord, eventId, CALS, type CalendarConfig, type CalendarEvent } from '../calendar.ts';
 
 export class CalendarError extends Error { status: number; constructor(status = 503, message = 'Calendar unavailable') { super(message); this.status = status; } }
@@ -25,7 +25,7 @@ export function createGcal(o: Options) {
     for (let attempt = 0; attempt < 2; attempt++) {
       let r: Response;
       try {
-        r = await fetcher(API + path, { method: init.method ?? 'GET', redirect: 'error', signal: init.signal ?? AbortSignal.timeout(30_000),
+        r = await fetcher(API + path, { method: init.method ?? 'GET', redirect: 'error', signal: timeoutSignal(init.signal, 30_000),
           headers: { authorization: `Bearer ${token}`, ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.etag ? { 'if-match': init.etag } : {}) },
           body: init.body ? JSON.stringify(init.body) : undefined });
       } catch { throw new CalendarError(); }

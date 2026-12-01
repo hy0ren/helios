@@ -28,6 +28,8 @@ sudoers() {
 # OpenCode (a job or a project window) gets its config inline, with the folder's own opencode.json switched off.
 Defaults>helios-agent env_keep += "HELIOS_JOB_TOKEN HELIOS_URL MCP_TOOL_TIMEOUT OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG"
 Defaults>helios-agent-local env_keep += "HELIOS_JOB_TOKEN HELIOS_URL MCP_TOOL_TIMEOUT OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG"
+# Claude jobs may be signed in by a token from Daniel's .env. Only the cloud user ever receives it.
+Defaults>helios-agent env_keep += "CLAUDE_CODE_OAUTH_TOKEN"
 Defaults>helios-agent secure_path="/Users/helios-agent/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 Defaults>helios-agent-local secure_path="/Users/helios-agent-local/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 $owner ALL=(helios-agent, helios-agent-local) NOPASSWD: ALL
@@ -70,15 +72,16 @@ setup() {
   chmod 700 "$home"
   [[ ! -d "$home/Library/Application Support/Helios" ]] || chmod 700 "$home/Library/Application Support/Helios"
   install -d -o root -g wheel -m 755 "$SHARED" "$WORKSPACES" "$LIBEXEC"
-  # Job configs and the MCP entry: Daniel's, readable by the agents, writable only by him (the runner checks this).
-  install -d -o "$owner" -g staff -m 755 "$SHARED/Jobs" "$SHARED/mcp"
+  # Job configs, the MCP entry and Hermes's skills: Daniel's, readable by the agents, writable only by him (the runner
+  # checks this). Made here because only root can add to $SHARED.
+  install -d -o "$owner" -g staff -m 755 "$SHARED/Jobs" "$SHARED/mcp" "$SHARED/hermes-skills"
   install -o root -g wheel -m 755 "${BASH_SOURCE[0]}" "$LIBEXEC/agent-user.sh"
-  local tmp
-  tmp=$(mktemp)
-  sudoers "$owner" >"$tmp"
-  visudo -cf "$tmp" >/dev/null || { rm -f "$tmp"; echo "agent-user.sh: sudoers check failed" >&2; exit 1; }
-  install -o root -g wheel -m 440 "$tmp" /etc/sudoers.d/helios-agent
-  rm -f "$tmp"
+  TMP_SUDOERS=$(mktemp)
+  trap 'rm -f "${TMP_SUDOERS:-}"' EXIT
+  sudoers "$owner" >"$TMP_SUDOERS"
+  visudo -cf "$TMP_SUDOERS" >/dev/null || { echo "agent-user.sh: sudoers check failed" >&2; exit 1; }
+  install -o root -g wheel -m 440 "$TMP_SUDOERS" /etc/sudoers.d/helios-agent
+  rm -f "$TMP_SUDOERS"
   echo "Agent users ready. Sign Claude Code and Codex in as helios-agent:"
   echo "  sudo -u helios-agent -H claude    and    sudo -u helios-agent -H codex login"
   echo "Optional: for agents on Cursor, install its CLI for helios-agent, then bash ops/cursor-agent.sh"
