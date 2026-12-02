@@ -2,6 +2,7 @@ import { clipboard, ipcMain, session, WebContentsView } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { nativeBounds } from './native-view.mjs';
 import { pickPreviewElement } from './preview-picker.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const denied = () => ({ok:false,error:'Forbidden'});
 const loopback = new Set(['127.0.0.1','localhost','[::1]']);
@@ -184,6 +185,7 @@ export function registerProjectPreview({getWindow,isMainPage,remoteOwner=()=>nul
     if (!entry.visible) return;
     if (visibleEntry === entry) visibleEntry = undefined;
     entry.visible = false;
+    entry.remote?.watch?.abort();
     entry.box = null;
     entry.revision++;
     cancelPick(entry);
@@ -192,6 +194,28 @@ export function registerProjectPreview({getWindow,isMainPage,remoteOwner=()=>nul
     entry.view.setVisible(false);
     entry.wc.setAudioMuted(true);
     if (entry.wc.isFocused()) entry.owner.webContents.focus();
+  }
+  function watchRemote(entry) {
+    const remote=entry.remote;
+    if (!remote || !Number.isSafeInteger(remote.revision) || !entry.visible || !entry.loaded ||
+      remote.watch && !remote.watch.signal.aborted) return;
+    const controller=new AbortController();
+    remote.watch=controller;
+    const {signal}=controller;
+    const path='/api/harness/sessions/'+entry.id+'/preview-revision/'+remote.terminal+'/'+new URL(entry.origin).port;
+    void (async()=>{
+      while (!signal.aborted) {
+        try { await delay(1200,undefined,{signal,ref:false}); } catch { break; }
+        try {
+          const {revision}=await remotePreviewJSON(remote.context,path,remote.header,
+            AbortSignal.any([signal,AbortSignal.timeout(5000)]),1024);
+          if (signal.aborted || !live(entry) || entry.wc.isDestroyed() || entry.wc.isLoadingMainFrame()) continue;
+          if (!Number.isSafeInteger(revision) || revision<=remote.revision || !accepts(entry,entry.wc.getURL())) continue;
+          remote.revision=revision;
+          entry.wc.reloadIgnoringCache();
+        } catch { /* The server may be restarting. */ }
+      }
+    })();
   }
   function place(entry,box) {
     const viewport=viewports[entry.viewport];
@@ -254,7 +278,7 @@ export function registerProjectPreview({getWindow,isMainPage,remoteOwner=()=>nul
       if (context) {
         const matches=(await getRemoteServers(context,id,header)).filter(s=>s.port===Number(url.port));
         if (matches.length!==1) return {ok:false,error:matches.length ? 'More than one remote shell uses that port.' : 'Start the server in a preview-enabled remote shell first.'};
-        binding={context,terminal:matches[0].id,header,cancellation:new AbortController()};
+        binding={context,terminal:matches[0].id,revision:matches[0].revision,header,cancellation:new AbortController()};
       } else await folder(id);
       if (!current() || previous && !live(previous)) return denied();
       if (previous?.origin === url.origin && (!binding || previous.remote?.terminal===binding.terminal && previous.remote.header===header)) return {ok:true,handle:previous.handle,address:url.href};
@@ -317,6 +341,7 @@ export function registerProjectPreview({getWindow,isMainPage,remoteOwner=()=>nul
         entry.loaded = true;
         if (entry.box) place(entry,entry.box);
         publish(entry,'ready');
+        watchRemote(entry);
       });
       wc.on('did-fail-load',(_event,code,_description,_url,main)=>{
         if (main && code !== -3) publish(entry,'error');
@@ -345,6 +370,7 @@ export function registerProjectPreview({getWindow,isMainPage,remoteOwner=()=>nul
     place(entry,box);
     entry.view.setVisible(true);
     entry.wc.setAudioMuted(false);
+    watchRemote(entry);
   });
   ipcMain.handle('helios:preview-load',async (event,handle,input)=>{
     const entry = bound(event,handle);

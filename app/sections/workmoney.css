@@ -89,7 +89,7 @@
 .sec-pillars .wm-rw-m::after{content:"";position:absolute;left:-4px;bottom:-4px;width:7px;height:7px;border-radius:50%;corner-shape:round;background:var(--ink-2);box-shadow:0 0 0 2px var(--display)}
 .sec-pillars .wm-rw-m.need{border-left-color:var(--ember-line)}
 .sec-pillars .wm-rw-m.need::after{background:var(--ember)}
-.sec-pillars .wm-rw-m .lab{position:absolute;z-index:1;top:0;left:0;background:var(--display);padding:0 7px;height:22px;line-height:22px;white-space:nowrap;font-size:var(--t-sm);color:var(--ink);border-radius:var(--r-ctl);cursor:default}
+.sec-pillars .wm-rw-m .lab{position:absolute;z-index:1;top:0;left:0;background:var(--display);padding:0 8px;height:22px;line-height:22px;white-space:nowrap;font-size:var(--t-sm);color:var(--ink);border-radius:var(--r-ctl);cursor:default}
 .sec-pillars .wm-rw-m.right .lab{left:auto;right:0}
 .sec-pillars .wm-rw-m .lab b{font-weight:500;color:var(--ink-2);margin-right:2px}
 .sec-pillars .wm-rw-m.need .lab b{color:var(--ember-hi)}
@@ -107,7 +107,7 @@
 .sec-pillars .wm-lane:first-child{border-left:0}
 .sec-pillars .wm-lane-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 0 8px;margin-bottom:4px;border-bottom:1px solid var(--line-2);font-size:var(--t-sm);font-weight:500;color:var(--ink-2)}
 .sec-pillars .wm-lane-h b{font:600 var(--t-lg)/1 var(--num);color:var(--ink)}
-.sec-pillars .wm-app{position:relative;padding:9px 6px;margin:0 -6px;border-top:1px solid var(--line);border-radius:var(--r-ctl);cursor:default}
+.sec-pillars .wm-app{position:relative;padding:8px 6px;margin:0 -6px;border-top:1px solid var(--line);border-radius:var(--r-ctl);cursor:default}
 .sec-pillars .wm-lane-h+.wm-app{border-top:0}
 .sec-pillars .wm-app:hover{background:var(--hover)}
 .sec-pillars .wm-app .t{font-weight:500;color:var(--ink);line-height:1.25}
@@ -115,7 +115,7 @@
 .sec-pillars .wm-app-m{font-size:var(--t-xs);color:var(--ink-3);margin-top:4px;line-height:1.35}
 .sec-pillars .wm-app-m.warn{color:var(--stop)}
 .sec-pillars .wm-app-m.need{color:var(--ember-hi)}
-.sec-pillars .wm-app.need .t::before{content:"";display:inline-block;width:6px;height:6px;margin:0 7px 2px 0;border-radius:50%;corner-shape:round;background:var(--ember);vertical-align:middle}
+.sec-pillars .wm-app.need .t::before{content:"";display:inline-block;width:6px;height:6px;margin:0 8px 2px 0;border-radius:50%;corner-shape:round;background:var(--ember);vertical-align:middle}
 .sec-pillars .wm-app-act{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
 .sec-pillars .wm-app-act .s{margin:0;font-size:var(--t-xs)}
 .sec-pillars .wm-trio{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:var(--gap);align-items:start}
@@ -317,7 +317,7 @@
 .sec-pillars .wm-card .wm-card-side{max-width:none;white-space:nowrap;padding:2px 4px;margin:0 -4px;border-radius:var(--r-ctl)}
 
 /* ---------- read-only access model (Plaid) ---------- */
-.sec-pillars .wm-pf{display:inline-flex;align-items:flex-start;gap:7px}
+.sec-pillars .wm-pf{display:inline-flex;align-items:flex-start;gap:8px}
 .sec-pillars .wm-pf>.ic{flex:none;margin-top:2px;color:var(--ink-3)}
 .sec-pillars .wm-paynote{align-self:center;font-size:var(--t-xs);color:var(--ink-3)}
 .sec-pillars .wm-acts .btn[aria-pressed="true"]{color:var(--ink-2)}

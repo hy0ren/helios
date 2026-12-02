@@ -168,7 +168,7 @@
 
 /* hover readout */
 .sec-agents .cv-co{position:absolute;z-index:4;width:clamp(180px,22.5%,204px);padding:10px 12px 6px;border-radius:var(--r-display);background:var(--material);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);border:1px solid var(--line-2);box-shadow:var(--shadow-float),var(--material-edge);pointer-events:none}
-.sec-agents .cv-co-h{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 10px;padding-bottom:7px;border-bottom:1px solid var(--line-2)}
+.sec-agents .cv-co-h{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 10px;padding-bottom:8px;border-bottom:1px solid var(--line-2)}
 .sec-agents .cv-co-h b{font:600 14px/1.2 var(--ui);color:var(--ink)}
 .sec-agents .cv-co-h span{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
 .sec-agents .cv-co-r{display:grid;grid-template-columns:7px minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 0 5px;font-size:var(--t-sm)}
@@ -200,14 +200,14 @@
 .sec-agents .ac-trio .ev time{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:44px;border-radius:var(--r-ctl);background:var(--raised);font:600 var(--t-md)/1 var(--num);color:var(--ink);white-space:nowrap}
 .sec-agents .ac-trio .ev time small{display:block;margin:0;font:500 var(--t-xs)/1 var(--num);color:var(--ink-3)}
 /* needs you: each item a soft card; the first Review is the one primary, the rest sit quiet */
-.sec-agents .ac-trio .item{margin:0 0 8px;padding:10px 12px 11px;border-top:0;border-radius:var(--r-group);background:var(--raised)}
+.sec-agents .ac-trio .item{margin:0 0 8px;padding:10px 12px 12px;border-top:0;border-radius:var(--r-group);background:var(--raised)}
 .sec-agents .ac-trio .item:last-child{margin-bottom:0}
 .sec-agents .ac-trio .item:has(.btn-primary){box-shadow:inset 2px 0 0 var(--ember)}
 
 /* ---------- activity rows ---------- */
 .sec-agents .ac-log{display:grid}
 /* rounded rows: a hairline only between resting rows; hover fills the row */
-.sec-agents .ac-ev{position:relative;display:grid;grid-template-columns:56px 7px minmax(0,1fr) auto;align-items:baseline;column-gap:10px;margin:0 -8px;padding:7px 8px;border-top:0;border-radius:var(--r-ctl);transition:background-color var(--motion-fast) var(--ease-out)}
+.sec-agents .ac-ev{position:relative;display:grid;grid-template-columns:56px 7px minmax(0,1fr) auto;align-items:baseline;column-gap:10px;margin:0 -8px;padding:8px 8px;border-top:0;border-radius:var(--r-ctl);transition:background-color var(--motion-fast) var(--ease-out)}
 .sec-agents .ac-log > .ac-ev:first-child,.sec-agents .ac-log > .day + .ac-ev{border-top:0}
 .sec-agents .ac-log > .ac-ev + .ac-ev{box-shadow:0 -1px 0 var(--line)}
 .sec-agents .ac-ev:hover,.sec-agents .ac-ev:focus-visible{background:var(--raised);box-shadow:none}
@@ -216,7 +216,7 @@
 .sec-agents .ac-ev > .dot{align-self:start;margin-top:6px}
 .sec-agents .ac-ev-t{font-size:14px;line-height:1.35;color:var(--ink-2);min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 /* an agent's name as a small token; a working agent carries an arc dot */
-.sec-agents .ac-tok{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px 0 7px;margin-right:2px;border-radius:var(--r-ctl);background:var(--raised);font:500 var(--t-xs)/1 var(--ui);color:var(--ink);vertical-align:1px;white-space:nowrap}
+.sec-agents .ac-tok{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px 0 8px;margin-right:2px;border-radius:var(--r-ctl);background:var(--raised);font:500 var(--t-xs)/1 var(--ui);color:var(--ink);vertical-align:1px;white-space:nowrap}
 .sec-agents .ac-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--arc);box-shadow:0 0 0 3px var(--arc-wash)}
 .sec-agents .ac-ev.need .ac-tok{color:var(--ember-hi)}
 .sec-agents .ac-ev-t b{font-weight:500;color:var(--ink)}
@@ -252,7 +252,7 @@
 .sec-agents .bd-ctl{display:flex;flex:none;align-items:center;gap:6px;margin-left:auto}
 .sec-agents .bd-room.off .bd-id h3,.sec-agents .bd-room.off .bd-task{color:var(--ink-3)}
 .sec-agents .bd-body{display:grid;grid-template-columns:148px minmax(0,1fr) 256px;gap:12px 22px;margin-top:14px}
-.sec-agents .bd-tele{display:grid;gap:9px;align-content:start;margin:0}
+.sec-agents .bd-tele{display:grid;gap:8px;align-content:start;margin:0}
 .sec-agents .bd-tele dt{font-size:var(--t-xs);color:var(--ink-3)}
 .sec-agents .bd-tele dd{margin:1px 0 0;font-size:var(--t-sm);line-height:1.3;color:var(--ink)}
 .sec-agents .bd-work{min-width:0}
@@ -284,7 +284,7 @@
 .sec-agents .bd-q.wait b,.sec-agents .bd-q.dim b{font-family:var(--ui);font-weight:400;color:var(--ink-3)}
 .sec-agents .bd-q.two{align-items:center}
 .sec-agents .bd-mocks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.sec-agents .bd-mock{display:grid;grid-template-rows:auto auto;justify-items:center;align-content:start;gap:8px;min-width:0;margin:0;padding:12px 4px 9px;border-radius:var(--r-ctl);background:var(--raised)}
+.sec-agents .bd-mock{display:grid;grid-template-rows:auto auto;justify-items:center;align-content:start;gap:8px;min-width:0;margin:0;padding:12px 4px 8px;border-radius:var(--r-ctl);background:var(--raised)}
 .sec-agents .bd-mock svg{display:block;width:100%;max-width:82px;height:auto;overflow:visible}
 .sec-agents .bd-mock .g{fill:var(--bd-mock);stroke:var(--bd-mock-edge);stroke-width:.9;stroke-linejoin:round}
 .sec-agents .bd-mock .tr{fill:var(--arc)}
@@ -399,7 +399,7 @@
 .sec-agents .bd-focus{margin:0 0 8px;font-size:var(--t-xs);line-height:1.4;color:var(--ink-2);overflow-wrap:anywhere}
 .sec-agents .bd-fa{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .cv-floor-help{margin:0;font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}
-.sec-agents .bd-tile{display:flex;align-items:center;gap:9px;min-width:0;padding:6px 10px 6px 6px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--raised);text-align:left;cursor:grab}
+.sec-agents .bd-tile{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 10px 6px 6px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--raised);text-align:left;cursor:grab}
 .sec-agents .bd-tile:hover,.sec-agents .bd-tile:focus-visible{background:var(--hover)}
 .sec-agents .bd-tile:active{background:var(--hover);transition-duration:0s}
 .sec-agents .bd-tile[aria-pressed="true"]{border-color:var(--arc);box-shadow:inset 0 0 0 1px var(--arc)}
@@ -423,7 +423,7 @@
 .sec-agents .bd-conn small{font-size:var(--t-xs);color:var(--ink-3)}
 .sec-agents .bd-conn-none{flex:1 1 260px;align-self:center;font-size:var(--t-sm);color:var(--ink-3)}
 .sec-agents .bd-links{display:grid}
-.sec-agents .bd-lrow{display:grid;grid-template-columns:minmax(110px,auto) 24px minmax(110px,auto) minmax(0,1fr) auto;align-items:center;gap:12px;padding:9px 0;border-top:1px solid var(--line);border-radius:6px}
+.sec-agents .bd-lrow{display:grid;grid-template-columns:minmax(110px,auto) 24px minmax(110px,auto) minmax(0,1fr) auto;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);border-radius:6px}
 .sec-agents .bd-lrow:first-child{border-top:0}
 .sec-agents .bd-who{display:grid}
 .sec-agents .bd-who b{font:600 var(--t-sm)/1.2 var(--ui);color:var(--ink)}
@@ -443,8 +443,8 @@
 .sec-agents .bd-crown.hq{height:120px}
 .sec-agents .bd-mastl{position:absolute;left:50%;bottom:0;width:1.5px;height:20px;background:var(--tick-hi)}
 .sec-agents .bd-crown .bd-beacon{position:absolute;left:50%;bottom:18px;width:7px;height:7px;margin-left:-2.75px;border-radius:50%;corner-shape:round;background:var(--tick-hi)}
-.sec-agents .bd-crown .bd-beacon.run{background:var(--arc);box-shadow:0 0 8px var(--arc)}
-.sec-agents .bd-crown .bd-beacon.need{background:var(--ember);box-shadow:0 0 8px var(--ember)}
+.sec-agents .bd-crown .bd-beacon.run{background:var(--arc);box-shadow:0 0 0 2px var(--arc-wash)}
+.sec-agents .bd-crown .bd-beacon.need{background:var(--ember);box-shadow:0 0 0 2px var(--ember-wash)}
 .sec-agents .bd-padl{position:absolute;left:50%;bottom:0;width:110px;height:2px;margin-left:-55px;border-radius:1px;background:color-mix(in srgb,var(--ember) 60%,transparent)}
 .sec-agents .bd-crown .bd-orb{left:50%;top:44%;width:140px}
 .sec-agents .bd-stack{position:relative;display:grid}
@@ -494,7 +494,7 @@
 /* a working agent's progress: a rounded meter and its figure */
 .sec-agents .ac-now .lrow-trail{display:flex;align-items:center;gap:12px}
 .sec-agents .ac-bar{width:124px}
-.sec-agents .ac-now .ac-dot{margin-right:7px;vertical-align:middle}
+.sec-agents .ac-now .ac-dot{margin-right:8px;vertical-align:middle}
 .sec-agents .ac-now .lrow,.sec-agents .ac-feed{flex-wrap:nowrap}
 .sec-agents .ac-now .lrow-main,.sec-agents .ac-feed .lrow-main{min-width:0;flex:1 1 auto}
 .sec-agents .ac-now .lrow-trail,.sec-agents .ac-feed .lrow-trail{flex:none;width:auto;justify-content:flex-end;white-space:nowrap}
@@ -513,7 +513,7 @@
 .sec-agents .ac-row .ac-sw{margin-left:8px}
 
 /* Building pages: connections and work lists take the same rounded hover rows; meters are pills */
-.sec-agents .bd-lrow{margin:0 -8px;padding:9px 8px;border-top:0;border-radius:var(--r-ctl);transition:background-color var(--motion-fast) var(--ease-out)}
+.sec-agents .bd-lrow{margin:0 -8px;padding:8px 8px;border-top:0;border-radius:var(--r-ctl);transition:background-color var(--motion-fast) var(--ease-out)}
 .sec-agents .bd-lrow + .bd-lrow{box-shadow:0 -1px 0 var(--line)}
 .sec-agents .bd-lrow:hover,.sec-agents .bd-lrow:focus-visible{background:var(--raised);box-shadow:none}
 .sec-agents .bd-lrow:hover + .bd-lrow{box-shadow:none}

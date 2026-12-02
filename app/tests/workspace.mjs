@@ -1161,8 +1161,8 @@ try {
   const projectDraft = proj.locator('textarea');
   assert.equal(await projectDraft.inputValue(), 'From Lima:\n> local note\n> line two\n\n');
   await proj.locator('[data-wp="model"]').click();
-  await page.getByRole('dialog', {name:'Model and intelligence'}).getByLabel('Provider').selectOption('Claude');
-  await page.getByRole('dialog', {name:'Model and intelligence'}).getByRole('button', {name:'Apply'}).click();
+  await page.getByRole('group', {name:'Model and intelligence'}).getByRole('option', {name:/^Claude(,|$)/}).click();
+  await page.keyboard.press('Enter');
   await page.waitForFunction(() => Helios.workspace.windows().find(w => w.leaf.kind === 'project').pane.takesLocal() === false);
   await projectDraft.press('Enter');
   await page.getByText('This draft contains local-only data. Choose a local model to send it.', {exact:true}).waitFor();
@@ -1210,9 +1210,10 @@ try {
   assert.equal(await cur.locator('.ws-ask').count(), 0, 'no prompt');
   // Its picker includes the independent tools and does not offer intelligence for Cursor.
   await head.locator('[data-wp="model"]').click();
-  let picker = page.getByRole('dialog', {name:'Model and intelligence'});
-  assert.equal(await picker.getByLabel('Provider').inputValue(), 'Cursor');
-  assert.equal(await picker.getByRole('slider', {name:'Intelligence'}).count(), 0);
+  let picker = page.getByRole('group', {name:'Model and intelligence'});
+  const highlighted = () => picker.locator('[role=option][aria-selected=true]').getAttribute('aria-label');
+  assert.match(await highlighted(), /^Cursor/);
+  assert.equal(await picker.getByRole('radio').count(), 0);
   await page.keyboard.press('Escape');
   // A project model and its intelligence are saved together in one request.
   {
@@ -1223,20 +1224,19 @@ try {
     const xw = page.locator('.ws-win', { has: page.locator('.ws-head [data-wp="model"] .cc-m', { hasText: 'Codex' }) });
     await xw.waitFor();
     await xw.locator('[data-wp="model"]').click();
-    picker = page.getByRole('dialog', {name:'Model and intelligence'});
-    await picker.getByLabel('Model', {exact:true}).selectOption('gpt-project');
-    await picker.getByRole('slider', {name:'Intelligence'}).waitFor();
-    await picker.getByRole('slider', {name:'Intelligence'}).press('Home');
-    await picker.getByRole('button', {name:'Apply'}).click();
+    await picker.getByRole('option', {name:/^Codex(,|$)/}).click();
+    await picker.getByRole('option', {name:/^gpt-project(,|$)/}).hover();
+    await picker.getByRole('radio').first().waitFor();
+    await page.keyboard.press('Home'); await page.keyboard.press('Enter');
     await xw.locator('[data-wp="model"][data-tip="gpt-project"]').waitFor();
     assert.equal(cfg.length, 1, 'one config request');
     assert.equal(cfg[0].backend, 'Codex');
     assert.equal(cfg[0].model, 'gpt-project');
     assert.equal(cfg[0].effort, 'low');
     await xw.locator('[data-wp="model"]').click();
-    picker = page.getByRole('dialog', {name:'Model and intelligence'});
-    await picker.getByRole('slider', {name:'Intelligence'}).waitFor();
-    assert.equal(await picker.getByLabel('Model', {exact:true}).inputValue(), 'gpt-project');
+    await picker.getByRole('option', {name:/^Codex(,|$)/}).click();
+    await picker.getByRole('radio').first().waitFor();
+    assert.match(await highlighted(), /^gpt-project/);
     assert.equal(await picker.getByLabel('Ultra').count(), 0, 'exact model capabilities suppress unsupported flags');
     assert.equal(await picker.getByLabel('Fast').count(), 0);
     await page.keyboard.press('Escape');

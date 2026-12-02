@@ -1,4 +1,5 @@
 import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { watch, type FSWatcher } from 'node:fs';
 import { request } from 'node:http';
 import { createServer, type Socket } from 'node:net';
 import { EventEmitter, once } from 'node:events';
@@ -9,18 +10,39 @@ import { inside } from './scope.ts';
 
 const maxBytes = 8 * 1024 * 1024;
 const requestLimit = 16, portLimit = 16, idlePerPort = 4;
+const generated = new Set(['.git','node_modules','.next','.vite','.turbo','dist','coverage','.DS_Store','Thumbs.db']);
 const parent='/private/tmp', prefix=join(parent,'helios-preview-control-');
 export const overlapsPreviewControl = (path:string) => inside(path.toLowerCase(),parent) || path.toLowerCase().startsWith(prefix);
 export const previewPort = (value:number) => Number.isInteger(value) && value>0 && value<=65535 && value!==4100;
 
-export async function createPreviewBroker() {
+export async function createPreviewBroker(checkout?:string) {
  const root=await mkdtemp(prefix), address=join(root,'broker.sock'), shim=join(root,'listen.cjs');
  const capability=randomBytes(32).toString('base64url');
  const peers=new Set<Socket>();
- const ports=new Map<number,{idle:Set<Socket>;live:number}>();
+ const ports=new Map<number,{idle:Set<Socket>;live:number;opened:number}>();
  const events=new EventEmitter().setMaxListeners(requestLimit+1);
  const closed=new AbortController();
+ let clock=0, changed=0;
+ let watcher:FSWatcher|undefined, pendingChange:NodeJS.Timeout|undefined;
  let closing:Promise<void>|undefined;
+ function stopWatching() {
+  watcher?.close();
+  watcher=undefined;
+  clearTimeout(pendingChange);
+ }
+ function startWatching() {
+  if (!checkout || watcher) return;
+  try {
+   // Publish a counter only. The watcher never reads project files or returns paths.
+   watcher=watch(checkout,{recursive:true,persistent:false},(_event,path)=>{
+    if (!path || path.split('/').some(part=>!part || part==='..' || generated.has(part))) return;
+    clearTimeout(pendingChange);
+    pendingChange=setTimeout(()=>{changed=++clock;},350);
+    pendingChange.unref();
+   });
+   watcher.once('error',stopWatching);
+  } catch { /* Manual reload stays available when the file watcher cannot start. */ }
+ }
  const server=createServer(socket=>{
   if (closed.signal.aborted || peers.size>=portLimit*idlePerPort+requestLimit+8) { socket.destroy(); return; }
   peers.add(socket);
@@ -41,8 +63,9 @@ export async function createPreviewBroker() {
    let state=ports.get(port);
    if (!state) {
     if (ports.size>=portLimit) { socket.destroy(); return; }
-    state={idle:new Set(),live:0};
+    state={idle:new Set(),live:0,opened:++clock};
     ports.set(port,state);
+    startWatching();
    }
    if (state.idle.size>=idlePerPort) { socket.destroy(); return; }
    state.live++;
@@ -52,7 +75,10 @@ export async function createPreviewBroker() {
    clearTimeout(deadline);
    socket.once('close',()=>{
     state.idle.delete(socket);
-    if (--state.live===0) ports.delete(port);
+    if (--state.live===0) {
+     ports.delete(port);
+     if (!ports.size) stopWatching();
+    }
    });
    events.emit(String(port));
   }
@@ -68,6 +94,7 @@ export async function createPreviewBroker() {
  function close() {
   if (closing) return closing;
   closed.abort();
+  stopWatching();
   for (const socket of peers) socket.destroy();
   closing=new Promise<void>(resolve=>server.close(()=>resolve()))
    .then(()=>rm(root,{recursive:true,force:true}).catch(()=>{}));
@@ -89,7 +116,12 @@ export async function createPreviewBroker() {
   }
   throw new HttpError(404,'The preview port is unavailable');
  }
- return {root,address,shim,capability,close,take,requests:0,ports:()=>[...ports.keys()].sort((a,b)=>a-b)};
+ function revision(port:number) {
+  const state=ports.get(port);
+  return state && Math.max(state.opened,changed);
+ }
+ return {root,address,shim,capability,close,take,requests:0,revision,
+  ports:()=>[...ports.keys()].sort((a,b)=>a-b)};
 }
 
 export type PreviewBroker=Awaited<ReturnType<typeof createPreviewBroker>>;

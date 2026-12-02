@@ -6,6 +6,11 @@
   if (!H || !H.workspace) return;
   const ic = H.icon;
   let count = 0;
+  const modelStore = 'helios.workspace.model-versions';
+  function modelVersions() {
+    try { return new Map(JSON.parse(localStorage.getItem(modelStore) || '[]')); }
+    catch { return new Map(); }
+  }
   /* the record's copy of a reply: as shown, or, for a stopped or failed one, what arrived (maybe a little more) then the brain's marker */
   const CUT = '> Reply interrupted';
   const saved = (text, shown) => text === shown || (text.endsWith(CUT) && text.slice(0, -CUT.length).trimEnd().startsWith(shown));
@@ -20,7 +25,13 @@
   }
   H.workspace.register('chat', (leaf, win) => {
     const n = ++count, st = { chatId: leaf.id || undefined };
-    let model = H.prefs.model(), effort = H.prefs.effort(), local = false, note = null, nodes = [], baseline = null, shown = null;
+    let model = H.prefs.model(), version = '', effort = H.prefs.effort(), local = false, note = null, nodes = [], baseline = null, shown = null;
+    const remembered = st.chatId && modelVersions().get(st.chatId);
+    if (H.acceptsChatModel(remembered?.provider,remembered?.version)) {
+      model=remembered.provider;
+      version=remembered.version;
+      effort=remembered.effort || effort;
+    }
     const thoughts = new Map();   /* a reply's text -> its thinking fold: live only, so it moves onto the saved reply instead of being lost */
     const record = () => st.chatId && H.data.list('chats').find(c => c.id === st.chatId);
     const node = document.createElement('div');
@@ -37,7 +48,21 @@
     const composer = node.querySelector('.composer'), chip = node.querySelector('[data-cx="model"]'), localChip = node.querySelector('[data-cx="local"]');
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
     const updateDraft = () => { grow(); win.save(); };
-    const paintChips = () => { H.paintModelChip(chip, model, effort); localChip.setAttribute('aria-pressed', String(local)); };
+    const paintChips = () => { H.paintModelChip(chip, model, effort, version); localChip.setAttribute('aria-pressed', String(local)); };
+    function rememberVersion() {
+      if (!st.chatId) return;
+      const entries=modelVersions();
+      const hadVersion=entries.delete(st.chatId);
+      if (!version && !hadVersion) return;
+      if (version) entries.set(st.chatId,{provider:model,version,effort});
+      try { localStorage.setItem(modelStore,JSON.stringify([...entries].slice(-200))); } catch {}
+    }
+    function paintVersion() {
+      paintChips();
+      if (version) void H.loadExactModelCaps(model,version).then(paintChips);
+    }
+    const options = () => ({chatId:st.chatId,choice:model,model:version || undefined,effort,
+      forceLocal:local,context:note ? [note.ref] : []});
 
     /* the saved transcript, then this window's turns until the record holds them. A saved turn replaces every live turn before it:
        those are saved earlier or never will be (a failed send, a briefing read aloud). A failed turn keeps its Retry while it is the latest. */
@@ -73,7 +98,7 @@
     }
     const scroll = () => {
       if (!st.busy) draw();   /* a reply that ends after the record reloaded settles now, not at the next reload */
-      if (st.chatId && st.chatId !== win.leaf.id) win.rekey({ kind: 'chat', id: st.chatId });
+      if (st.chatId && st.chatId !== win.leaf.id) { rememberVersion(); win.rekey({ kind: 'chat', id: st.chatId }); }
       H.chat.controls(composer, st); win.refresh();
       log.scrollTop = log.scrollHeight;
     };
@@ -89,7 +114,7 @@
       if (st.busy) return;
       ta.value = ''; updateDraft();
       turn(text);
-      H.chat.reply(st, { chatId: st.chatId, text, choice: model, effort, forceLocal: local, context: note ? [note.ref] : [] }, live, scroll);   /* it renders the Markdown itself */
+      H.chat.reply(st, {...options(),text}, live, scroll);   /* it renders the Markdown itself */
       const r = live.lastElementChild;   /* the reply itself carries _md, which settle() compares with the record */
       nodes.push(r); r.dataset.wsReply = '';
       if (local) r.dataset.wsLocal = '';   /* a forced-local turn stays local even if the chip is turned off */
@@ -103,11 +128,20 @@
       x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove note context'); x.onclick = () => { note = null; renderNote(); win.save(); };
       c.appendChild(x); box.appendChild(c);
     }
-    const setEffort = v => { effort = v; paintChips(); updateDraft(); };
-    const setModel = v => { model = v; paintChips(); win.save(); };
-    const openPicker = () => { updateDraft(); H.modelMenu(chip, model, setModel, effort, setEffort); };
+    const openPicker = (focusEffort=false) => {
+      updateDraft();
+      H.modelMenu(chip, model, null, effort, null, null, {chat:true,model:version,apply(selection) {
+        model=selection.provider;
+        version=H.acceptsChatModel(model,selection.model) ? selection.model : '';
+        effort=selection.effort || effort;
+        for (const [key,on] of Object.entries(selection.flags)) H.prefs.set(key,on ? '1' : '');
+        paintChips();
+        rememberVersion();
+        win.save();
+      }},focusEffort);
+    };
     const unbindNotes = H.chat.bindNotes(ta, 'ws-note-' + n, picked => { note = picked; renderNote(); updateDraft(); });
-    const unbindSlash = H.chat.bindCommands(ta, 'ws-slash-' + n, { model: openPicker, effort: () => H.effortMenu(chip, model, effort, setEffort,setModel), local: () => localChip.click(), send,
+    const unbindSlash = H.chat.bindCommands(ta, 'ws-slash-' + n, { model: openPicker, effort: () => openPicker(true), local: () => localChip.click(), send,
       newChat: () => H.workspace.open({ kind: 'chat', id: '' }, 'right'), project: H.workspace.newProject && (() => H.workspace.newProject()) });
     ta.addEventListener('input', updateDraft);
     ta.addEventListener('focus', grow);
@@ -122,7 +156,7 @@
     if (H.voice) H.voice.bind(node.querySelector('[data-cx="mic"]'), () => {
       let reply, thought;
       return {
-        request: { chatId: st.chatId, choice: model, effort, forceLocal: local || undefined, context: note ? [note.ref] : [] },
+        request:options(),
         receive(event, data) {
           if (event === 'heard' && data.text) turn(data.text);
           if ((event === 'text' || event === 'thinking') && !reply) { reply = entry('ai', ''); nodes.push(reply); live.appendChild(reply); thought = H.chat.thought(); reply.insertBefore(thought.el, reply.querySelector(':scope > .md')); }
@@ -161,7 +195,7 @@
           return true;
         } });
     }
-    draw(); H.chat.controls(composer, st);
+    draw(); paintVersion(); H.chat.controls(composer, st);
     return {
       node,
       title: () => record()?.title || 'New chat',
@@ -187,11 +221,12 @@
       level: () => local ? 'local' : record()?.sensitivity || 'cloud',
       takesLocal: () => true,
       forceLocal() { local = true; paintChips(); win.save(); },
-      save: () => ({ model, effort, local, ...(ta.value ? {draft: ta.value, note} : {}) }),
+      save: () => ({ model, ...(version ? {version} : {}), effort, local, ...(ta.value ? {draft: ta.value, note} : {}) }),
       restore(saved) {
         if (typeof saved.model === 'string') model = saved.model;
+        version=H.acceptsChatModel(model,saved.version) ? saved.version : '';
         if (typeof saved.effort === 'string') effort = saved.effort;
-        local = saved.local === true; paintChips();
+        local = saved.local === true; paintVersion();
         if (typeof saved.draft === 'string') ta.value = saved.draft;
         if (typeof saved.note?.ref === 'string' && typeof saved.note?.title === 'string') { note = saved.note; renderNote(); }
         if (ta.value) requestAnimationFrame(grow);

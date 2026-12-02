@@ -6,7 +6,7 @@
 /* Rows read like a stocks app: name, a trend line you can see, the price, and today's move as the one solid tile.
    Longer-range changes stay grey so the row has a single colour signal. */
 .sec-briefing{--sk:88px;--chip:76px}
-.sec-briefing .mr{display:grid;grid-template-columns:minmax(0,1fr) var(--sk) 96px var(--chip);align-items:center;gap:12px;min-height:52px;padding:9px 0;border-top:1px solid var(--line)}
+.sec-briefing .mr{display:grid;grid-template-columns:minmax(0,1fr) var(--sk) 96px var(--chip);align-items:center;gap:12px;min-height:52px;padding:8px 0;border-top:1px solid var(--line)}
 .sec-briefing .mfd-head+.mr,.sec-briefing .mkt-two>.mr:nth-child(-n+2){border-top:0}
 .sec-briefing .mr-n{min-width:0;color:var(--ink);font-weight:500}
 .sec-briefing .mr b{font:500 var(--t-lg)/1.2 var(--num);font-variant-numeric:tabular-nums;color:var(--ink);text-align:right;white-space:nowrap}
@@ -220,9 +220,9 @@
 .sec-briefing.view-quote .q-up{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:2px 0 8px;padding-top:6px;border-top:1px solid var(--line);color:var(--ink-2)}
 .sec-briefing.view-quote .q-up .delta{font-size:var(--t-lg)}
 
-.sec-briefing.view-quote .table td{height:auto;padding-top:7px;padding-bottom:7px}
+.sec-briefing.view-quote .table td{height:auto;padding-top:8px;padding-bottom:8px}
 .sec-briefing.view-quote .q-area{margin-bottom:6px;color:var(--ink-2)}
-.sec-briefing.view-quote .q-item{display:flex;flex-direction:column;gap:2px;padding:7px 0;border-top:1px solid var(--line)}
+.sec-briefing.view-quote .q-item{display:flex;flex-direction:column;gap:2px;padding:8px 0;border-top:1px solid var(--line)}
 .sec-briefing.view-quote .mfd-head+.q-item{border-top:0;padding-top:2px}
 .sec-briefing.view-quote .q-item small{font-size:var(--t-xs);color:var(--ink-2)}
 

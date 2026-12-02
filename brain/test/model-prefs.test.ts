@@ -10,7 +10,7 @@ import { Vault } from '../src/vault.ts';
 import { EventLog } from '../src/log.ts';
 import { Index } from '../src/index-db.ts';
 import { Caps } from '../src/caps.ts';
-import { createChatService } from '../src/chat.ts';
+import { createChatService, validateChatRequest } from '../src/chat.ts';
 import { runClaude } from '../src/cli/claude.ts';
 import { runCodex } from '../src/cli/codex.ts';
 import { createHarness } from '../src/harness/session.ts';
@@ -81,6 +81,29 @@ test('chat uses the saved Claude model whatever the effort, and passes the effor
   assert.equal(calls[0].model, 'haiku'); assert.equal(calls[0].effort, 'high');
 });
 
+test('chat model overrides are validated, request-scoped, and use the selected model capabilities', async t => {
+  const base = { text: 'hi', choice: 'Claude', effort: 'High', context: [] };
+  for (const model of ['', '-flag', 'bad name', 3]) assert.throws(() => validateChatRequest({ ...base, model }));
+  for (const choice of ['Auto', 'Free', 'Local general', 'Local coder']) assert.throws(() => validateChatRequest({ ...base, choice, model: 'opus' }));
+  const dir = await mkdtemp(join(tmpdir(), 'chat-override-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
+  const calls: any[] = [], caps: string[] = [], localModels: string[] = [];
+  const run = async function*(opts: any) { calls.push(opts); yield { kind: 'text', text: 'ok' } as const; yield { kind: 'done' } as const; };
+  const choices = { claude: 'sonnet', codex: 'saved-codex', antigravity: 'saved-gemini', general: 'local-general', coder: 'local-coder' };
+  const capability = async (model: string) => { caps.push(model); return { levels: ['low'], fast: null, ultra: false }; };
+  const chat = createChatService({ dataDir: dir, vault, index: new Index(':memory:'), caps: new Caps(dir), internet: async () => true,
+    claude: run, codex: run, capabilities: { claude: capability, codex: capability }, geminiKey: async () => 'test',
+    local: async function*(_url: any, _messages: any, _signal: any, opts: any) { if (opts?.auth) localModels.push(opts.auth.model); yield { kind: 'text', text: 'ok' } as const; yield { kind: 'done' } as const; },
+    models: { url: () => 'http://127.0.0.1:1', choices: async () => choices } } as never);
+  for (const request of [{ ...base, model: 'opus' }, { ...base }, { ...base, choice: 'Codex', model: 'custom-codex' }, { ...base, choice: 'Antigravity', model: 'custom-gemini' }, { ...base, model: 'opus', forceLocal: true }])
+    await Array.fromAsync(chat.stream(request as never, new AbortController().signal));
+  assert.deepEqual(calls.map(c => c.model), ['opus', 'sonnet', 'custom-codex']);
+  assert.deepEqual(caps, ['opus', 'sonnet', 'custom-codex']);
+  assert.deepEqual(calls.map(c => c.effort), ['low', 'low', 'low']);
+  assert.deepEqual(localModels, ['custom-gemini']);
+  assert.equal(choices.claude, 'sonnet');
+});
+
 test('a harness turn on Claude uses the saved model and the session effort; effort is a session setting', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'harness-choice-'));
   const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
@@ -134,8 +157,17 @@ test('the capabilities API needs a session and reports saved models with their l
   assert.equal((await withCaps.get(variant)).status, 401);
   await withCaps.register(new Authenticator());
   await manager.choose({ claude: 'opus', codex: '' });
-  assert.deepEqual((await withCaps.get('/api/models/capabilities')).body, { claude: { model: 'opus', levels: ['low', 'high'], fast: 'Uses extra usage credits' }, codex: { model: 'gpt-x', levels: ['medium'], ultra: true, fast: null }, free: { levels: ['low', 'medium', 'high'] }, local: { levels: [], thinking: true } });
+  const antigravityLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  assert.deepEqual((await withCaps.get('/api/models/capabilities')).body, {
+    claude: { model: 'opus', levels: ['low', 'high'], fast: 'Uses extra usage credits' },
+    codex: { model: 'gpt-x', levels: ['medium'], ultra: true, fast: null },
+    antigravity: { model: '', levels: antigravityLevels, fast: null },
+    free: { levels: ['low', 'medium', 'high'] },
+    local: { levels: [], thinking: true },
+  });
   assert.deepEqual((await withCaps.get(variant)).body, { levels: ['low'], fast: null, ultra: false });
+  assert.deepEqual((await withCaps.get('/api/models/capabilities?provider=antigravity&model=gemini-fixture')).body,
+    { levels: antigravityLevels, fast: null, ultra: false });
   for (const query of ['?provider=codex','?provider=local&model=mini','?provider=claude&model=--flag']) {
     assert.equal((await withCaps.get('/api/models/capabilities'+query)).status, 400);
   }

@@ -141,12 +141,22 @@
       h.button('Revoke', { variant: 'danger', size: 'sm', attrs: `data-token-revoke="${esc(t.id)}"` }))).join('') : '<p class="set-empty">No tokens. A token lets a Shortcut on your phone send health data to Helios.</p>');
   }
   /* Connected accounts, from the Connectors collection (live or sample): status, last sync, Sync now. */
+  function fmtSync(last) {
+    if (!last) return '';
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(last)) return last;
+    const d = new Date(last);
+    if (Number.isNaN(d.getTime())) return last;
+    const now = new Date();
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    return sameDay ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
   function accountRows() {
     const list = H.data.list('connectors');
     if (!list.length) return '<p class="set-empty">No accounts yet. Connect Gmail, Calendar and more from Connectors.</p>';
     return list.map(c => {
       const bad = !!c.need || (c.err || []).slice(-1)[0] > 0;
-      const desc = c.need ? esc(c.need) : [c.what, c.last ? 'Synced ' + c.last : ''].filter(Boolean).map(esc).join('. ');
+      const sync = fmtSync(c.last);
+      const desc = c.need ? esc(c.need) : [c.what, sync ? (sync === 'Live' ? 'Live' : 'Synced ' + sync) : ''].filter(Boolean).map(esc).join('. ');
       return h.lrow(esc(c.name), desc, `<span class="pill${bad ? ' warn' : ''}">${bad ? 'Needs attention' : 'Connected'}</span>` +
         (H.live ? h.button('Sync now', { variant: 'ghost', size: 'sm', attrs: `data-sync="${esc(c.id)}"` }) : ''));
     }).join('');

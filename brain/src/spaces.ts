@@ -16,14 +16,13 @@ const safe = (s: string) => s.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' - ').replace(/
 const named = (v: unknown, max = 80) => typeof v === 'string' && v.trim() !== '' && v.length <= max && !!safe(v) && !!slug(v);
 const icon = (v: unknown) => typeof v === 'string' && /^[a-z-]{1,30}$/.test(v);
 const fail = (error: string, status = 400): Fail => ({ error, status });
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const spaceRecords = (n: Note): object[] => (Array.isArray(n.fm.spaces) ? n.fm.spaces as Space[] : [])
   .map(s => ({ ...s, createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: 'vault', ref: n.path } }));
 
 export function noteRecord(n: Note): object {
   const d = new Date(n.fm.updated);
-  return { id: n.fm.id, title: n.fm.title, folder: n.fm.folder, body: n.body, when: `Edited ${MON[d.getMonth()]} ${d.getDate()}`,
+  return { id: n.fm.id, title: n.fm.title, folder: n.fm.folder, body: n.body, when: `Edited ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
     createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: 'user', ref: n.path } };
 }
 

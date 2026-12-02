@@ -14,8 +14,7 @@ export interface Product { sizeMl: number; perUseMl: number; usesPerDay: number;
 const ymd = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const pos = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const md = (d: string) => `${MON[+d.slice(5, 7) - 1]} ${+d.slice(8)}`;
+const md = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 export function runsOutOn(p: Partial<Product>): { runsOut: string; remindOn: string } | null {
   if (!pos(p.sizeMl) || !pos(p.perUseMl) || !pos(p.usesPerDay) || !ymd(p.openedOn)) return null;

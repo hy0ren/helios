@@ -27,14 +27,17 @@ function fakeRunner() {
     end(id: string, text: string) { ends.get(id)!({ outcome: 'done', text }); },
   };
 }
-const settle = () => new Promise(r => setTimeout(r, 30));
+// Waits for the routing and posting a post or a job's end set off; jobs still running are left to the test.
+let live: { idle(): Promise<void> };
+const settle = () => live.idle();
 
 async function setup() {
   const dir = await mkdtemp(join(tmpdir(), 'comms-')), vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
   const list = [def('scout', 'Scout'), def('ledger', 'Ledger'), def('coder', 'Coder', 'local-coder'), def('hermes', 'Hermes', 'hermes')];
   const agents = { list: () => list, get: (id: string) => list.find(a => a.id === id), load: async () => {} };
   const runner = fakeRunner();
-  return { comms: createComms({ vault, agents: agents as never, runner: runner as never }), runner, list };
+  const comms = live = createComms({ vault, agents: agents as never, runner: runner as never });
+  return { comms, runner, list };
 }
 const ctx = (jobId: string, agent: AgentDef) => ({ jobId, agent, target: agent.tool });
 

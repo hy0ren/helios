@@ -7,8 +7,7 @@ import { SEED_BUILDINGS } from './city.ts';
 // A project is a folder under Projects/ with a Project.md; its other notes are the project's notes, other files its files.
 export interface ProjectFm { name: string; icon: string; stage: string; status: 'active' | 'past'; line: string; next: string; steps: [string, boolean][]; building?: string; metrics?: Record<string, unknown> }
 const ROOT = 'Projects';
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const edited = (d: Date) => `Edited ${MON[d.getMonth()]} ${d.getDate()}`;
+const edited = (d: Date) => `Edited ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 const size = (b: number) => (b >= 1024 * 1024 ? `${Math.round(b / 1024 / 1024 * 10) / 10} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
 const safeFolder = (s: string) => s.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' - ').replace(/\s+/g, ' ').replace(/^[\s.-]+/, '').trim().slice(0, 80);

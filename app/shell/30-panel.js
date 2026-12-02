@@ -270,7 +270,8 @@
       }, function (item) { item.run(); });
     },
     request: async function (body, receive, signal) {
-      var view = H.effortView(body.choice, body.effort);   /* send the level the box shows and only the switches the model offers */
+      var caps = body.model && await H.loadExactModelCaps(body.choice, body.model);
+      var view = H.effortView(body.choice, body.effort, caps ? { capabilities: caps } : undefined);
       body = Object.assign({}, body, view.shown && body.effort ? { effort: view.shown } : {});
       view.toggles.forEach(function (t) { body[t.key] = t.on; });
       var response = await fetch('/api/chat', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers()), body: JSON.stringify(body), signal: signal });
@@ -485,7 +486,7 @@
   /* One chip for every chat box: provider logo, model name, thinking level, and caret. H.modelMenu opens it. */
   var logoFor = function (name) { return H.modelLogo ? H.modelLogo(name) : ''; };
   H.modelChip = function (attrs, model, effort, effortId) {
-    return '<button class="comp-chip model-chip" type="button" aria-haspopup="dialog" aria-label="Model: ' + esc(model) + (effort ? ', intelligence: ' + esc(effort) : '') + '" ' + attrs + '>' +
+    return '<button class="comp-chip model-chip" type="button" aria-expanded="false" aria-label="Model: ' + esc(model) + (effort ? ', intelligence: ' + esc(effort) : '') + '" ' + attrs + '>' +
       '<span class="cc-logo" aria-hidden="true">' + logoFor(model) + '</span>' +
       '<span class="cc-m">' + esc(model) + '</span><span class="cc-e"' + (effortId ? ' id="' + effortId + '"' : '') + '>' + esc(effort) + '</span>' +
       '<span class="cc-caret" aria-hidden="true">' + ic('chevron-down', 's12') + '</span></button>';
@@ -494,12 +495,15 @@
   H.effortChip = function (attrs, model, effort, effortId) {
     return H.modelChip('data-model="' + esc(model) + '" data-effort="' + esc(effort) + '" ' + attrs, model, H.effortText(model, effort), effortId);
   };
-  H.paintModelChip = function (chip, model, effort) {
-    var text = H.effortText(model, effort), l = chip.querySelector('.cc-logo');
+  H.paintModelChip = function (chip, model, effort, version = chip.dataset.modelVersion) {
+    var caps = version && H.exactModelCaps?.(model, version);
+    var text = H.effortText(model, effort, caps ? { capabilities: caps } : undefined), l = chip.querySelector('.cc-logo');
     chip.dataset.model = model; chip.dataset.effort = effort;
+    if (version) chip.dataset.modelVersion = version;
+    else delete chip.dataset.modelVersion;
     if (l) l.innerHTML = logoFor(model);
-    chip.querySelector('.cc-m').textContent = model; chip.querySelector('.cc-e').textContent = text;
-    chip.setAttribute('aria-label', 'Model: ' + model + (text ? ', intelligence: ' + text : ''));
+    chip.querySelector('.cc-m').textContent = version || model; chip.querySelector('.cc-e').textContent = text;
+    chip.setAttribute('aria-label', 'Model: ' + model + (version ? ', ' + version : '') + (text ? ', intelligence: ' + text : ''));
   };
   if (H.on) H.on('prefs', function () {   /* a switch flipped anywhere, or the capabilities arrived */
     document.querySelectorAll('.model-chip[data-effort]').forEach(function (c) { H.paintModelChip(c, c.dataset.model, c.dataset.effort); });

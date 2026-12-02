@@ -115,12 +115,25 @@
       reconnect: () => later(0)
     };
   };
-  H.on('data', ({ type }) => {
-    if (type !== 'jobs') return;
-    const node = H.sections.find(x => x.id === 'briefing').tree.flatMap(n => n.items || [n]).find(n => n.id === 'jobs'), n = H.data.list('jobs').filter(j => j.st === 'run').length, text = n ? n + ' running' : '';
-    if ((node.badge?.text || '') === text) return;
-    if (text) node.badge = { text, tone: 'run' }; else delete node.badge;
+  const setTreeBadge = (secId, pageId, text, tone) => {
+    const sec = H.sections.find(x => x.id === secId);
+    const node = sec && sec.tree.flatMap(n => n.items || [n]).find(n => n.id === pageId);
+    if (!node || (node.badge?.text || '') === text) return;
+    if (text) node.badge = { text, tone }; else delete node.badge;
     if (H.current.section && H.buildTree) H.buildTree(false);
+  };
+  H.on('data', ({ type }) => {
+    if (type === 'jobs') {
+      const n = H.data.list('jobs').filter(j => j.st === 'run').length;
+      setTreeBadge('briefing', 'jobs', n ? n + ' running' : '', 'run');
+    } else if (type === 'tools') {
+      const st = H.data.list('tools').filter(t => !t.outside).flatMap(t => t.st || []);
+      const n = st.filter(s => s === 'diff' || s === 'miss' || s === 'wait').length;
+      setTreeBadge('plugins', 'overview', n ? `${n} to sync` : '', 'need');
+    } else if (type === 'connectors') {
+      const n = H.data.list('connectors').filter(c => c.need).length;
+      setTreeBadge('connectors', 'health', n ? `${n} ${n === 1 ? 'issue' : 'issues'}` : '', 'need');
+    }
   });
   H.on('health', j => {
     const gb = v => v / 1e9, set = (g, used, total, big, unit, what) => { if (!g) return; const f = used / total; g.dataset.frac = f; const s = g.querySelector('svg'); if (s) s.innerHTML = H.gaugeSvg(f, true); const v = g.querySelector('.v'); if (v) v.innerHTML = `${big}<small>of ${unit}</small>`; g.dataset.tip = what; g.dataset.ai = what; };

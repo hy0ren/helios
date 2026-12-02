@@ -142,7 +142,7 @@ export async function createConnectorRegistry(options: Options) {
         } else if (typeof value !== 'string' || value.length > 1024) throw new Error('Invalid connector metadata');
       }
       if (JSON.stringify(patch).length > 16384) throw new Error('Invalid connector metadata');
-      const copy = JSON.parse(JSON.stringify(patch));
+      const copy = structuredClone(patch);
       await change(async next => { Object.assign(next.get(id)!, copy); await persist(next); });
     },
     async close() {

@@ -70,14 +70,14 @@
   }
   const initials = (t) => esc(t.replace(/[^a-z0-9]+/gi, ' ').trim().split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?');
   /* o: id (also matched for a brand), real (a real product with no known brand: initials, never a made-up picture),
-     glyph (HTML shown instead of initials), stack and count (a family) */
-  H.plate = (name, o) => { o = o || {}; const brand = brandOf(name, o.id);
+     glyph (HTML shown instead of initials), preferGlyph (use glyph even if name matches a parent brand like Apple), stack and count (a family) */
+  H.plate = (name, o) => { o = o || {}; const brand = o.preferGlyph && o.glyph ? '' : brandOf(name, o.id);
     const inner = brand ? brandArt(brand) : o.glyph || (o.real ? `<b>${initials(name)}</b>` : art(name));
     return `<span class="plate${!brand && (o.real || o.glyph) ? ' mark' : ''}${o.stack ? ' stack' : ''}" aria-hidden="true">${inner}${o.count ? `<i>${o.count}</i>` : ''}</span>`; };
 
   /* Compact provider/harness logos for the model selector chip and popover (T3 Code-style). */
   const MODEL_LOGOS = {
-    auto: ['F59E0B', 'M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2z'],
+    auto: ['FF8A1F', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2.2a6.8 6.8 0 1 1 0 13.6 6.8 6.8 0 0 1 0-13.6zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z'],
     claude: MARKS.claude,
     codex: MARKS.openai,
     antigravity: ['8AB4F8', MARKS.googlegemini[1]],

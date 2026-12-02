@@ -21,9 +21,9 @@
 
 /* access and status badges sit in the row trail; a problem badge leads the row's description */
 .sec-connectors .lrow-trail{flex-wrap:wrap;justify-content:flex-end;gap:6px 8px}
-.sec-connectors .lrow-desc .cn-pill{margin:0 4px 2px 0;vertical-align:1px}
-/* a last sync, or Live, as a go-dotted pill */
-.sec-connectors .lrow-trail .pill{height:22px;padding:0 9px;border-radius:var(--r-ctl);background:color-mix(in srgb,var(--go) 12%,transparent);color:var(--ink-2);font-size:var(--t-sm)}
+.sec-connectors .lrow-desc .cn-pill{margin:0 4px 2px 0;vertical-align:1px;white-space:normal;height:auto;min-height:22px;padding:3px 8px;line-height:1.3}
+/* a last sync, or Live, as a go-dotted pill (same width as .cn-sync so Read-only badges line up) */
+.sec-connectors .lrow-trail .pill{min-width:92px;justify-content:center;box-sizing:border-box;height:22px;padding:0 8px;border-radius:var(--r-ctl);background:color-mix(in srgb,var(--go) 12%,transparent);color:var(--ink-2);font-size:var(--t-sm)}
 
 /* the money promise: a calm callout with a lock, after the Plaid rows */
 .sec-connectors .cn-callout{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;margin:8px 8px 10px;padding:10px 12px;border-radius:var(--r-group);background:color-mix(in srgb,var(--go) 7%,transparent);box-shadow:inset 2px 0 0 color-mix(in srgb,var(--go) 60%,transparent)}
@@ -37,7 +37,7 @@
 .sec-connectors .cn-key.ok i{background:color-mix(in srgb,var(--go) 65%,var(--display))}
 .sec-connectors .cn-key.warn i{background:color-mix(in srgb,var(--stop) 65%,var(--display))}
 .sec-connectors .cn-keys{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:var(--t-sm);color:var(--ink-2)}
-.sec-connectors .cn-key{display:inline-flex;align-items:center;gap:7px}
+.sec-connectors .cn-key{display:inline-flex;align-items:center;gap:8px}
 .sec-connectors .cn-key b{font-weight:600;color:var(--ink)}
 .sec-connectors .cn-key i{width:8px;height:8px;border-radius:var(--r-ctl)}
 .sec-connectors .cn-key.need i{background:var(--ember)}

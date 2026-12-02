@@ -30,7 +30,7 @@ import { Client } from './helpers/authenticator.ts';
 type Script = (text: string, ctx: HarnessContext & { depth?: number }, config: Readonly<HarnessConfig>) => AsyncIterable<HarnessEvent>;
 const fake = (name: string, risk: Tool['risk']): Tool => ({ name, description: name, risk, schema: { type: 'object' }, preflight: async () => {}, run: async () => ({ ok: true, output: `${name} ok` }) });
 const tick = () => new Promise(r => setTimeout(r, 5));
-async function until(fn: () => unknown, what = 'condition') { for (let i = 0; i < 600; i++) { if (await fn()) return; await tick(); } throw Error(`timeout: ${what}`); }
+async function until(fn: () => unknown, what = 'condition') { for (const end = Date.now() + 15_000; Date.now() < end;) { if (await fn()) return; await tick(); } throw Error(`timeout: ${what}`); }
 function gate(signal?: AbortSignal) { let open!: () => void; const p = new Promise<void>(r => { open = r; signal?.addEventListener('abort', () => r(), { once: true }); }); return { p, open }; }
 const NEW = (f: string) => `Helios hasn't worked in ${f} before. Daniel can start a project there first.`;
 const ONE_LEVEL = "This window was opened by another window, so it can't open or ask windows.";

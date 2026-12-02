@@ -697,15 +697,6 @@
     });
   }
 
-  /* ---------- public API ---------- */
-  H.assist = {
-    open(el, pt) {
-      const t = el && el.closest ? (el.closest('[data-ai]') || el) : null;
-      if (t) openMenu(t, pt || null);
-    },
-    close() { closeMenu(false); },
-    info
-  };
   /* openMiniChat({title, context, anchor, kind, question}); anchor = element, DOMRect or {x, y}. */
   H.openMiniChat = function (o) {
     o = o || {};

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, writeFile, symlink, rm } from 'node:fs/promises';
 import { request } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ import { Index } from '../src/index-db.ts';
 import { createPolicy } from '../src/policy.ts';
 import { startServer, type Deps } from '../src/server.ts';
 import { createComms } from '../src/comms.ts';
+import type { ChatRequest } from '../src/chat.ts';
 import { Authenticator, Client } from './helpers/authenticator.ts';
 
 let cookie = '', session = '';
@@ -39,6 +40,34 @@ const get = (url: string, path: string, host?: string) => new Promise<{ status: 
   request({ host: u.hostname, port: u.port, path, headers: { cookie, 'x-helios-session': session, ...(host ? { host } : {}) } }, (r) => {
     let body = ''; r.on('data', (c) => (body += c)); r.on('end', () => ok({ status: r.statusCode!, body }));
   }).on('error', bad).end();
+});
+
+test('a signed-in voice turn uses the chat model override', async t => {
+  const seen: ChatRequest[] = [];
+  const voice = { close() {}, async *stream(_audio:Buffer,_mime:string,input:ChatRequest) {
+    seen.push(input);
+    yield {event:'done',data:{}};
+  } } as Deps['voice'];
+  const {srv,mac,dir} = await setup(undefined,{voice});
+  t.after(async()=>{ await srv.close(); await rm(dir,{recursive:true,force:true}); });
+  const headers = {host:mac.host,origin:mac.origin,cookie:mac.cookie,'x-helios-session':mac.session,'content-type':'audio/wav'};
+  const turn = (choice:string) => new Promise<{status:number,body:string}>((ok,bad)=>{
+    const url=new URL('/api/voice/turn',srv.url);
+    url.search=new URLSearchParams({choice,model:'gpt-fixture',effort:'High'}).toString();
+    request(url,{method:'POST',headers},res=>{
+      let body='';
+      res.on('data',chunk=>{body+=chunk;});
+      res.on('end',()=>ok({status:res.statusCode!,body}));
+      res.on('error',bad);
+    }).on('error',bad).end('voice fixture');
+  });
+  const auto = await turn('Auto');
+  assert.equal(auto.status,400,auto.body);
+  const codex = await turn('Codex');
+  assert.equal(codex.status,200,codex.body);
+  assert.match(codex.body,/event: done/);
+  assert.deepEqual(seen.map(({choice,model,effort})=>({choice,model,effort})),
+    [{choice:'Codex',model:'gpt-fixture',effort:'High'}]);
 });
 
 test('people empty then populated', async () => {

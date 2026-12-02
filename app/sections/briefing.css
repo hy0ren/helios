@@ -48,7 +48,7 @@
 .sec-briefing .br-lab.next{border-color:var(--ember-line)}
 .sec-briefing .br-lab.next::before{border-color:var(--ember-line)}
 .sec-briefing .br-lab.next time{color:var(--ember-hi)}
-.sec-briefing .br-bed{position:absolute;top:0;padding-right:7px;font-size:var(--t-xs);line-height:12px;color:var(--ink-2);white-space:nowrap}
+.sec-briefing .br-bed{position:absolute;top:0;padding-right:8px;font-size:var(--t-xs);line-height:12px;color:var(--ink-2);white-space:nowrap}
 /* a hairline leader from the label down to the bedtime mark on the track */
 .sec-briefing .br-bed::after{content:"";position:absolute;right:-1px;top:0;height:28px;border-right:1px solid var(--ink-2)}
 .sec-briefing .br-bed .num{font-weight:600;color:var(--ink)}
@@ -65,7 +65,7 @@
 @media (prefers-reduced-motion:reduce){.sec-briefing .br-people .row:hover{transition:none}}
 /* friendly rows: a comfortable target, a quiet hover, and an arc ring when reached by keyboard */
 .sec-briefing .rows{margin:0 -8px}
-.sec-briefing .br-people .row{min-height:48px;padding:9px 8px}
+.sec-briefing .br-people .row{min-height:48px;padding:8px 8px}
 .sec-briefing .br-people .row-trail{justify-content:flex-end;min-width:118px;font-family:var(--ui);font-size:var(--t-sm);color:var(--ink-2)}
 .sec-briefing .br-people .row-trail .btn{font-family:var(--ui)}
 .sec-briefing .row[data-act],.sec-briefing .br-mini[data-act]{cursor:pointer}
@@ -104,7 +104,7 @@
 .sec-briefing .br-draft .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 
 /* world */
-.sec-briefing .br-news{padding:11px 0}
+.sec-briefing .br-news{padding:12px 0}
 .sec-briefing .br-news:first-of-type{padding-top:2px}
 .sec-briefing .br-news .s{font-size:var(--t-md);line-height:1.45;margin-top:3px;max-width:68ch}
 /* "For you" is Helios speaking to Daniel: an ember rule and a label, no box, so the column stays even */
@@ -143,7 +143,7 @@
 .sec-briefing .br-goals + .checklist{padding-top:4px}
 /* supplements: two columns with hairlines only between rows */
 .sec-briefing .br-supp{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
-.sec-briefing .br-supp .check{padding:7px 0;font-size:var(--t-md)}
+.sec-briefing .br-supp .check{padding:8px 0;font-size:var(--t-md)}
 .sec-briefing .br-supp .check:nth-child(-n+2){border-top:0}
 @container main (max-width:520px){.sec-briefing .br-supp{grid-template-columns:minmax(0,1fr)}.sec-briefing .br-supp .check:nth-child(2){border-top:1px solid var(--line)}}
 .sec-briefing .br-supp .check input:checked~.check-text{color:var(--ink-2);text-decoration:none}
@@ -191,7 +191,7 @@
 
 /* spending */
 /* meters like Today's wellness bars; the amount column is fixed so the figures line up */
-.sec-briefing .br-sp{display:grid;grid-template-columns:minmax(84px,140px) minmax(0,1fr) minmax(104px,auto);align-items:center;gap:14px;padding:9px 2px;border-top:1px solid var(--line)}
+.sec-briefing .br-sp{display:grid;grid-template-columns:minmax(84px,140px) minmax(0,1fr) minmax(104px,auto);align-items:center;gap:14px;padding:8px 2px;border-top:1px solid var(--line)}
 .sec-briefing .br-sp:first-child{border-top:0;padding-top:2px}
 .sec-briefing .br-sp .n{font-size:var(--t-md);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sec-briefing .br-sp .trk{position:relative;height:6px;border-radius:var(--r-sharp);background:var(--line-2)}
@@ -209,7 +209,7 @@
 /* wins and misses sit side by side, so the panel is about as tall as the week ahead beside it */
 .sec-briefing .br-wm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 20px;align-items:start}
 .sec-briefing .br-wm h4{font:600 var(--t-sm)/1.2 var(--ui);color:var(--ink-2);margin:2px 0 2px}
-.sec-briefing .br-wl li{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line)}
+.sec-briefing .br-wl li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}
 .sec-briefing .br-wl li:first-child{border-top:0}
 /* soft tinted markers: go for a win, stop for a miss */
 .sec-briefing .br-mk{flex:none;display:grid;place-items:center;width:20px;height:20px;margin-top:0;border-radius:50%;corner-shape:round;background:color-mix(in srgb,var(--go) var(--tint),transparent);color:var(--go)}
@@ -220,8 +220,8 @@
 @container main (max-width:560px){.sec-briefing .br-wm{grid-template-columns:minmax(0,1fr);gap:8px}}
 
 /* the week ahead: a day badge per row, done rows muted, today lifted with a hairline ring */
-.sec-briefing .br-ahead{grid-template-columns:46px minmax(0,1fr);gap:12px;align-items:start;padding:9px 0}
-.sec-briefing .br-ahead.today{margin:0 -8px;padding:9px 8px;border-radius:var(--r-group);background:var(--raised)}
+.sec-briefing .br-ahead{grid-template-columns:46px minmax(0,1fr);gap:12px;align-items:start;padding:8px 0}
+.sec-briefing .br-ahead.today{margin:0 -8px;padding:8px 8px;border-radius:var(--r-group);background:var(--raised)}
 .sec-briefing .br-ahead.done .t,.sec-briefing .br-ahead.done .s{color:var(--ink-3)}
 .sec-briefing .br-ahead .s.ember{color:var(--ember-hi)}
 

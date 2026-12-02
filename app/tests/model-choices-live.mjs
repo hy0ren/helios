@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Model choice in the chat panel against a real brain: the model menu shows what each provider uses; Claude, Codex and
+/* Model choice in the chat panel against a real brain: the picker shows what each provider uses; Claude, Codex and
    local choices are saved in the brain (System/Models.md) and shared with the CLI.
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/model-choices-live.mjs */
 import assert from 'node:assert/strict';
@@ -38,32 +38,39 @@ try {
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.current.section);
   await page.evaluate(() => Helios.panel.open());
-  const menu = page.locator('.menu.float'), item = name => menu.locator('.menu-item', { hasText: name }).first();
+  const picker=page.getByRole('group',{name:'Model and intelligence'});
+  const option=name=>picker.getByRole('option',{name:typeof name==='string' ? new RegExp('^'+name.replace(/[.]/g,'\\.')+'(,|$)') : name}).first();
   const saved = async () => (await page.evaluate(() => Helios.call('GET', '/api/model-choices'))).choices;
+  const open=async()=>{ await page.locator('#hp-model').click(); await picker.getByRole('option').first().waitFor(); };
+  const use=async name=>{ await option(name).click(); await picker.waitFor({state:'detached'}); };
+  const highlighted=()=>picker.locator('[role=option][aria-selected=true]').getAttribute('aria-label');
 
-  // The menu says what each provider uses.
-  await page.locator('#hp-model').click();
-  await item('Claude').filter({ hasText: 'Sonnet' }).waitFor();
-  await item('Local general').filter({ hasText: 'Helios General' }).waitFor();
-  // Claude: pick Opus from its list.
-  await item('More models').click(); await item('Claude model').click();
-  await item('Opus').click();
-  await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.claude === 'opus');
-  // Codex: a name typed under Other is saved and listed next time.
-  await page.locator('#hp-model').click(); await item('More models').click(); await item('Codex model').click(); await item('Other').click();
-  await page.locator('dialog.dlg input[name="model"]').fill('gpt-5.5-codex');
-  await page.locator('dialog.dlg button[type="submit"]').click();
-  await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.codex === 'gpt-5.5-codex');
-  await page.locator('#hp-model').click(); await item('More models').click(); await item('Codex model').click();
-  await item('gpt-5.5-codex').waitFor(); await item('Codex default').click();
-  await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.codex === '');
-  // Local: every registry model, with its role.
-  await page.locator('#hp-model').click(); await item('More models').click(); await item('Local models').click();
-  await item('Helios Coder').filter({ hasText: 'Coder' }).waitFor(); await page.keyboard.press('Escape');
+  await open();
+  await option('Claude').click();
+  assert.match(await highlighted(),/^Claude Sonnet/,'a provider opens at the model it uses');
+  await use('Claude Opus');
+  assert.equal((await saved()).claude,'opus');
+  assert.equal(await page.locator('#hp-model .cc-m').textContent(),'Claude');
+
+  // Codex saves custom IDs typed in the search and keeps them available after a reset.
+  await open();
+  await page.getByRole('combobox',{name:'Search models'}).fill('gpt-5.5-codex');
+  await use(/^gpt-5\.5-codex, Custom with Codex/);
+  assert.equal((await saved()).codex,'gpt-5.5-codex');
+  await page.evaluate(() => Helios.prefs.set('model','Codex'));
+  await open();
+  await option('Codex').click();
+  assert.match(await highlighted(),/^gpt-5\.5-codex/);
+  await use('Codex, Default');
+  assert.equal((await saved()).codex,'');
+
+  await open();
+  assert.match(await picker.getByRole('option',{name:/Local general/}).first().getAttribute('aria-label'),/Helios General/);
+  assert.match(await picker.getByRole('option',{name:/Local coder/}).first().getAttribute('aria-label'),/Helios Coder/);
   // Adding a local model: the dialog's fields go to the brain (intercepted here: no Hugging Face from tests).
   let added = null;
   await page.route('**/api/models', r => { if (r.request().method() !== 'POST') return r.continue(); added = r.request().postDataJSON(); return r.fulfill({ status: 201, json: { id: 'local-small', name: 'Small', role: 'coder', state: 'downloading', loaded: false } }); });
-  await page.locator('#hp-model').click(); await item('More models').click(); await item('Local models').click(); await item('Add a local model').click();
+  await picker.getByRole('button',{name:'Add local model'}).click();
   await page.locator('dialog.dlg input[name="repo"]').fill('owner/small-GGUF');
   await page.locator('dialog.dlg input[name="file"]').fill('small.gguf');
   await page.locator('dialog.dlg input[name="name"]').fill('Small');
@@ -73,8 +80,13 @@ try {
   assert.deepEqual(added, { repo: 'owner/small-GGUF', file: 'small.gguf', name: 'Small', role: 'coder' });
   await page.getByText(/Downloading Small/).first().waitFor();
   await page.unroute('**/api/models');
-  // Choosing the backend still works and the menu reflects the saved Claude model.
-  await page.locator('#hp-model').click(); await item('Claude').filter({ hasText: 'Opus' }).click();
+  // The exact model survives reopening the picker.
+  await page.evaluate(() => Helios.prefs.set('model','Claude'));
+  await open();
+  assert.match(await highlighted(),/^Claude, Opus/);
+  await page.keyboard.press('Enter');
+  assert.match(await highlighted(),/^Claude Opus/);
+  await page.keyboard.press('Enter'); await picker.waitFor({state:'detached'});
   assert.equal(await page.locator('#hp-model .cc-m').textContent(), 'Claude');
   assert.equal((await saved()).claude, 'opus');
   assert.match(await readFile(join(vault, 'Helios/System/Models.md'), 'utf8'), /claude: opus/);

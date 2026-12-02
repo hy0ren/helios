@@ -27,29 +27,6 @@
 .model-chip .cc-caret svg{width:12px;height:12px}
 .m-logo{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;flex:none;border-radius:6px;background:color-mix(in srgb,var(--ml,var(--ink-2)) 14%,transparent);color:var(--ml,var(--ink-2))}
 .m-logo svg{width:14px;height:14px;display:block}
-/* Provider, exact model and reasoning in one picker. */
-.dlg.model-config-dialog{width:min(440px,calc(100vw - 24px));max-width:none}
-.model-config-dialog .dlg-fields{display:grid;gap:12px}
-.model-config-dialog .field{display:grid;gap:5px;margin:0}
-.model-config-dialog [hidden]{display:none}
-.model-config-dialog :is(select,input:not([type=checkbox])){width:100%;min-width:0}
-.model-config-dialog .hint{color:var(--ink-2)}
-.model-picker-reasoning{padding-block:12px 0;border-top:1px solid var(--line)}
-.model-picker-reasoning p{margin:6px 0 0}
-.model-picker-scale{display:grid;grid-template-columns:1fr auto;align-items:center;gap:7px 12px}
-.model-picker-scale>span:first-child{font-weight:600}
-.model-picker-scale output{font-size:var(--t-sm);font-weight:600;color:var(--arc-hi)}
-.model-picker-scale input[type=range]{grid-column:1/-1;margin:2px 0;min-height:24px;accent-color:var(--arc);cursor:pointer}
-.model-picker-scale input[type=range]:disabled{cursor:default}
-.model-picker-stops{grid-column:1/-1;display:flex;justify-content:space-between;gap:4px;color:var(--ink-2);font-size:var(--t-xs)}
-.model-picker-flags{display:flex;flex-wrap:wrap;gap:6px}
-.model-picker-flags label{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 8px;border:1px solid var(--line-2);border-radius:var(--r-ctl);color:var(--ink-2);cursor:pointer}
-.model-picker-flags label:has(:checked){background:var(--raised);border-color:var(--arc);color:var(--ink)}
-.model-picker-flags input{margin:0;accent-color:var(--arc)}
-.model-picker-flags small{color:var(--ink-2)}
-.model-picker-footer{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.model-picker-footer:has([data-load]:empty):has([data-local-add][hidden]){display:none}
-@media (pointer:coarse){.model-picker-flags label{min-height:40px}}
 .chat-compose #hp-ctx,.chat-compose #cx-ctx{padding:0 6px 8px}
 .chat-compose #cx-ctx:empty{display:none}
 .chat-compose+.hp-hint,.cx-dock .cx-hint{font-size:var(--t-xs);color:var(--ink-3)}

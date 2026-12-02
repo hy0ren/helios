@@ -26,6 +26,9 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
   const work = new Map<string, Work>(), subDefs = new Map<string, AgentDef>(), listeners: (() => void)[] = [];
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
+  // Routing and posting already under way (a job still running is not waited for); idle() settles on it.
+  const pending = new Set<Promise<unknown>>();
+  const track = (p: Promise<unknown>) => { const q: Promise<unknown> = p.catch(() => {}).finally(() => pending.delete(q)); pending.add(q); };
   const changed = () => { for (const fn of listeners) { try { fn(); } catch { /* a listener never fails a post */ } } };
 
   async function readChannels(): Promise<Channel[]> {
@@ -125,7 +128,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       await append({ channel: c.id, from: 'helios', text: `${a.n} couldn't start: ${(e as Error).message}`, thread, hop: m.hop, level: 'cloud' });
       return;
     }
-    void settle(job, ended!, a, c.id, thread, m.hop + 1).catch(() => {});
+    void ended!.then(() => track(settle(job, ended!, a, c.id, thread, m.hop + 1)), () => {});
   }
   async function settle(job: string, ended: Promise<JobEnd>, a: AgentDef, channelId: string, thread: string | undefined, hop: number, sub?: string) {
     const end = await ended;
@@ -182,6 +185,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
 
   return {
     onChange(fn: () => void) { listeners.push(fn); },
+    async idle() { for (;;) { await new Promise(r => setImmediate(r)); if (!pending.size) return; await Promise.allSettled([...pending]); } },
     agent: (id: string) => subDefs.get(id),
     async overview() {
       const list = (await readChannels()).filter(c => !c.archived);
@@ -291,7 +295,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       const threadLocal = thread ? (await messages(channelId)).some(x => (x.id === thread || x.thread === thread) && x.level === 'local') : false;
       const level: Level = (dmAgent && isLocal(dmAgent)) || threadLocal ? 'local' : 'cloud';
       const m = await append({ channel: channelId, from: 'daniel', text: text(input?.text), thread, hop: 0, level });
-      void route(m).catch(() => {});
+      track(route(m));
       return m;
     },
     stop: (job: string) => work.has(job) ? d.runner.cancelJob(job) : Promise.resolve(false),
@@ -304,7 +308,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
         if (ch.archived) return { status: 'error', reason: 'This channel is archived' };
         if (ch.kind === 'dm' && ch.agent !== c.agent.id) return { status: 'error', reason: 'That direct message belongs to another agent' };
         const m = await append({ channel: ch.id, from: c.agent.id, name: c.agent.n, text: text(a?.text), thread: await threadOf(ch.id, a?.thread), hop: (w?.hop ?? 0) + 1, level: isLocal(c.agent) ? 'local' : 'cloud', job: c.jobId });
-        void route(m).catch(() => {});
+        track(route(m));
         return { status: 'ok', id: m.id };
       } catch (e) { return { status: 'error', reason: (e as Error).message }; }
     },
@@ -331,14 +335,16 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
         brief: `${w.agent.brief}\n\nYou are a subagent of ${w.agent.n}, working as its ${role}. Do the task, then answer with what you found or did.`,
         realm: { ...w.agent.realm, tools: w.agent.realm.tools.filter(t => !t.startsWith('comms_')) } };
       subDefs.set(def.id, def);
-      await append({ channel: w.channel, from: w.agent.id, name: w.agent.n, text: `Started a subagent: ${role}`, thread: w.thread, sub: def.id, hop: w.hop, level: isLocal(w.agent) ? 'local' : 'cloud', job: c.jobId });
-      let id = '', ended: Promise<JobEnd> | undefined;
+      let id = '', ended: Promise<JobEnd> | undefined, begun = () => {};
+      track(new Promise<void>(r => { begun = r; }));   // idle() waits for the subagent to start, not for its answer
       try {
+        await append({ channel: w.channel, from: w.agent.id, name: w.agent.n, text: `Started a subagent: ${role}`, thread: w.thread, sub: def.id, hop: w.hop, level: isLocal(w.agent) ? 'local' : 'cloud', job: c.jobId });
         await d.runner.startDef(def, a.task, { parent: c.jobId, onCreate: x => { id = x; ended = d.runner.waitEnd(x); work.set(x, { job: x, agent: def, channel: w.channel, thread: w.thread, hop: w.hop, sub: true, subs: 0, since: now().toISOString(), parent: c.jobId }); changed(); } });
+        begun();
         const end = await settle(id, ended!, def, w.channel, w.thread, w.hop, def.id);
         return end.outcome === 'done' ? { status: 'ok', answer: end.text ?? '(no answer)' } : { status: 'error', reason: end.detail ?? `${role} stopped` };
       } catch (e) { if (id) { work.delete(id); changed(); } return { status: 'error', reason: (e as Error).message }; }
-      finally { subDefs.delete(def.id); }
+      finally { begun(); subDefs.delete(def.id); }
     },
   };
 }

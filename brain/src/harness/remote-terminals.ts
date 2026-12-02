@@ -75,7 +75,7 @@ export function createRemoteTerminals({ folder, protectedPaths }:{folder:(projec
   const scratch = await mkdtemp(join(await canonical(tmpdir()),'helios-remote-shell-'));
   let preview:PreviewBroker | undefined;
   try {
-   if (allowPreview) preview=await createPreviewBroker();
+   if (allowPreview) preview=await createPreviewBroker(cwd);
    const guard = await profile(allowed,scratch,forbidden,undefined,await protection(scope));
    const rules = join(scratch,'shell.sb');
    const previewRules=preview ? `\n(allow file-read-metadata (literal "/private/tmp") (literal ${JSON.stringify(preview.root)}))\n`+
@@ -124,6 +124,13 @@ export function createRemoteTerminals({ folder, protectedPaths }:{folder:(projec
   if (!terminal.cancellation.signal.aborted) terminal.touched = Date.now();
   return terminal;
  }
+ async function getPreview(id:string,owner:string,project:string) {
+  const terminal=terminals.get(id);
+  if (!terminal?.preview || terminal.owner!==owner || terminal.project!==project || !await previewBound(terminal)) {
+   throw new HttpError(404,'The project preview is closed');
+  }
+  return {terminal,broker:terminal.preview};
+ }
  return {
   available:process.platform==='darwin',
   open(owner:string,project:string,active:()=>boolean,approvedPath:string,allowPreview=false) {
@@ -142,16 +149,19 @@ export function createRemoteTerminals({ folder, protectedPaths }:{folder:(projec
    const ports=await Promise.all(owned.map(async terminal=>{
     if (!await previewBound(terminal)) return [];
     const found=terminal.preview!.ports();
-    return found.map(port=>({id:terminal.id,port,address:'http://127.0.0.1:'+port+'/'}));
+    return found.map(port=>({id:terminal.id,port,address:'http://127.0.0.1:'+port+'/',revision:terminal.preview!.revision(port)}));
    }));
    return ports.flat();
   },
+  async previewRevision(id:string,owner:string,project:string,port:number) {
+   const {broker}=await getPreview(id,owner,project);
+   const revision=broker.revision(port);
+   if (revision===undefined) throw new HttpError(404,'The preview port is unavailable');
+   return {revision};
+  },
   async preview(id:string,owner:string,project:string,port:number,path:string,head:boolean,signal:AbortSignal) {
-   const terminal=terminals.get(id);
-   if (!terminal || terminal.owner!==owner || terminal.project!==project || !terminal.preview || !await previewBound(terminal)) {
-    throw new HttpError(404,'The project preview is closed');
-   }
-   const response=await readPreview(terminal.preview,port,path,head,AbortSignal.any([signal,terminal.cancellation.signal]));
+   const {terminal,broker}=await getPreview(id,owner,project);
+   const response=await readPreview(broker,port,path,head,AbortSignal.any([signal,terminal.cancellation.signal]));
    if (!await previewBound(terminal)) throw new HttpError(404,'The project preview is closed');
    return response;
   },

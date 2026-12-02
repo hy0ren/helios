@@ -1968,10 +1968,12 @@ print('mouse-fixture:' + data.hex())
       .some(line=>line.textContent.trim()==='remote shell ready'));
     assert.equal(await readFile(join(remoteRepo,'terminal.txt'),'utf8'),'remote project\n');
     const previewPort=new URL(previewURL).port;
+    await writeFile(join(remoteRepo,'page-title.txt'),'Remote route');
     await writeFile(join(remoteRepo,'preview-fixture.cjs'),`const http = require('node:http');
+const fs = require('node:fs');
 http.createServer((request,response)=>{
  if(request.url==='/asset.js') return response.writeHead(200,{'content-type':'text/javascript'}).end('document.querySelector("h1").textContent="Remote asset loaded"');
- if(request.url==='/remote-page') return response.writeHead(200,{'content-type':'text/html'}).end('<h1>Remote route</h1>');
+ if(request.url==='/remote-page') return response.writeHead(200,{'content-type':'text/html'}).end('<h1>'+fs.readFileSync('page-title.txt','utf8')+'</h1>');
  response.writeHead(200,{'content-type':'text/html'}).end('<h1>Remote markup</h1><script src="/asset.js"></script><a href="/remote-page">Open remote page</a>');
 }).listen(${previewPort},'0.0.0.0',()=>console.log('Remote preview listening'));
 `);
@@ -2005,6 +2007,13 @@ http.createServer((request,response)=>{
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     assert.equal(await inPreview('document.querySelector("h1")?.textContent'),'Remote route');
+    await writeFile(join(remoteRepo,'page-title.txt'),'Remote route reloaded');
+    for(let attempt=0;attempt<80;attempt++){
+      if(await inPreview('document.querySelector("h1")?.textContent').catch(()=>null)==='Remote route reloaded')break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.equal(await inPreview('document.querySelector("h1")?.textContent'),'Remote route reloaded');
+    assert.equal(await inPreview('location.pathname'),'/remote-page');
     console.log('desktop previews a remote project server in an isolated native view');
     await remoteDock.getByRole('button',{name:'Close',exact:true}).click();
     await remoteDock.waitFor({state:'detached'});

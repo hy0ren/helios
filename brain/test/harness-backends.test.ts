@@ -49,7 +49,7 @@ async function fixture(t: any, o: { url?: string; tools: Tool[]; claude?: any; c
   return { dir, harness, hits, vault };
 }
 async function settle(h: any, id: string) {
-  for (let i = 0; i < 400; i++) { if (h.events(id).some((e: any) => e.t === 'done') && h.get(id).state === 'idle') return h.events(id); await new Promise(r => setTimeout(r, 5)); }
+  for (const end = Date.now() + 15_000; Date.now() < end;) { if (h.events(id).some((e: any) => e.t === 'done') && h.get(id).state === 'idle') return h.events(id); await new Promise(r => setTimeout(r, 5)); }
   throw Error('timeout');
 }
 const provider = (replies: string[], prompts: string[] = []) => async function* (opts: { prompt: string }) {

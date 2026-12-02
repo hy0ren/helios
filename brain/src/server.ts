@@ -215,14 +215,15 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const usage = createUsage();
   const touched = (paths: string[]) => Promise.all([...new Set(paths)].map(p => syncNote(deps.vault, index, p)));
   async function api(path: string, req: IncomingMessage, res: ServerResponse, local = false, session?:Session) {
-    const projectPreview = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/(?:preview-servers|preview\/([0-9a-f-]{36})\/([1-9]\d{0,4}))$/.exec(path);
+    const projectPreview = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/(?:preview-servers|(preview|preview-revision)\/([0-9a-f-]{36})\/([1-9]\d{0,4}))$/.exec(path);
     if (projectPreview) {
       if (!terminals?.available || local || !session) return json(res,404,{error:'Remote preview unavailable'});
       if (req.method!=='GET') return json(res,405,{error:'Method not allowed'});
       res.setHeader('cache-control','no-store');
       res.setHeader('x-content-type-options','nosniff');
-      const [,project,id,port]=projectPreview;
+      const [,project,action,id,port]=projectPreview;
       if (!id) return json(res,200,{servers:await terminals.previewServers(session.hash,project)});
+      if (action==='preview-revision') return json(res,200,await terminals.previewRevision(id,session.hash,project,Number(port)));
       const query = new URL(req.url!,'http://localhost').searchParams;
       const cancel = new AbortController();
       const disconnect=()=>cancel.abort();
@@ -938,6 +939,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       try {
         const params = new URL(req.url!, 'http://localhost').searchParams;
         const request = { text: 'voice', choice: params.get('choice') ?? 'Auto', effort: params.get('effort') ?? 'Medium',
+          ...(params.has('model') ? { model: params.get('model') } : {}),
           ...(params.has('chatId') ? { chatId: params.get('chatId') } : {}), ...(params.has('forceLocal') ? { forceLocal: JSON.parse(params.get('forceLocal')!) } : {}), context: params.has('context') ? JSON.parse(params.get('context')!) : [] };
         const maxContext = 1024 * 1024;
         const limit = MAX_AUDIO_BYTES + (multipart ? maxContext + 4096 : 0);

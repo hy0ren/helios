@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, stat, realpath } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
@@ -76,15 +76,30 @@ test('preview is scoped to one passkey session and the approved project folder',
    discovered=await service.previewServers('owner','project');
    if (!discovered.length) await wait(30);
   }
-  assert.deepEqual(discovered,[{id,port,address:'http://127.0.0.1:'+port+'/'}],
+  assert.deepEqual(discovered,[{id,port,address:'http://127.0.0.1:'+port+'/',revision:1}],
    service.state(id,'owner','project',-1).screen?.lines.map(row=>row.map(([fragment])=>fragment).join('')).join('\n'));
   assert.deepEqual(await service.previewServers('visitor','project'),[]);
   await assert.rejects(service.preview(id,'visitor','project',port,'/',false,signal),/preview is closed/);
   await assert.rejects(service.preview(id,'owner','other-project',port,'/',false,signal),/preview is closed/);
   const page=await service.preview(id,'owner','project',port,'/',false,signal);
   assert.equal(Buffer.from(page.content,'base64').toString(),'remote project');
+  await assert.rejects(service.previewRevision(id,'visitor','project',port),/preview is closed/);
+  await assert.rejects(service.previewRevision(id,'owner','project',3201),/port is unavailable/);
+  await writeFile(join(exchanged,'outside.txt'),'unrelated');
+  await mkdir(join(project,'dist'));
+  await writeFile(join(project,'dist','generated.js'),'generated');
+  await wait(650);
+  assert.deepEqual(await service.previewRevision(id,'owner','project',port),{revision:1});
+  await writeFile(join(project,'page.txt'),'changed');
+  let revision=1;
+  for (let i=0;i<60 && revision===1;i++) {
+   await wait(50);
+   ({revision}=await service.previewRevision(id,'owner','project',port));
+  }
+  assert.equal(revision,2);
   current=exchanged;
   assert.deepEqual(await service.previewServers('owner','project'),[]);
+  await assert.rejects(service.previewRevision(id,'owner','project',port),/preview is closed/);
   await assert.rejects(service.preview(id,'owner','project',port,'/',false,signal),/preview is closed/);
  } finally {
   await service.close();

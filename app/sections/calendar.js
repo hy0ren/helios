@@ -13,10 +13,7 @@
   tick();
   const CALS = { personal: 'Personal', training: 'Training', school: 'School and research', social: 'Social' };
   const calKey = c => Object.hasOwn(CALS, c) ? c : 'personal';
-  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const DAYN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const fmt = (d, o) => d.toLocaleDateString('en-US', o), md = d => fmt(d, { month: 'short', day: 'numeric' });
 
   /* ---------- dates: events keep 'YYYY-MM-DD' keys and minutes after midnight ---------- */
   const pad = n => String(n).padStart(2, '0');
@@ -28,7 +25,7 @@
   const hm = m => `${Math.floor(m / 60)}:${pad(m % 60)}`;                       // 24-hour, for grids and .ev columns
   const t12 = m => { const hr = Math.floor(m / 60) % 24; return `${hr % 12 || 12}:${pad(m % 60)} ${hr < 12 ? 'AM' : 'PM'}`; };
   const toTime = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`, fromTime = s => { const [a, b] = s.split(':').map(Number); return a * 60 + b; };
-  const dayShort = k => { const d = parse(k); return `${DOW[d.getDay()]}, ${MON[d.getMonth()]} ${d.getDate()}`; };
+  const dayShort = k => fmt(parse(k), { weekday: 'short', month: 'short', day: 'numeric' });
   const dayRel = k => k === TODAY ? 'Today' : k === addD(TODAY, 1) ? 'Tomorrow' : dayShort(k);
   const when = o => `${dayShort(o.date)}, ${o.allDay ? 'all day' : `${t12(o.s)} to ${t12(o.e)}`}`;
 
@@ -94,7 +91,7 @@
     return `<div class="cal-wk${wide ? ' one' : ''}" style="--days:${days.length}"><div class="cal-wk-in">
       <div class="cal-row cal-dh-row"><span class="cal-gut"></span>${days.map(k => {
         const d = parse(k);
-        return `<div class="cal-dh${k === TODAY ? ' today' : ''}${k < TODAY ? ' past' : ''}"><span>${wide ? DAYN[d.getDay()] : DOW[d.getDay()]}</span><b class="num">${d.getDate()}</b></div>`;
+        return `<div class="cal-dh${k === TODAY ? ' today' : ''}${k < TODAY ? ' past' : ''}"><span>${fmt(d, { weekday: wide ? 'long' : 'short' })}</span><b class="num">${d.getDate()}</b></div>`;
       }).join('')}</div>
       <div class="cal-row cal-ad-row"><span class="cal-gut">All day</span>${days.map(k =>
         `<div class="cal-ad" data-slot="${k}" data-allday="1">${evs.filter(o => o.allDay && o.date === k).map(chip).join('')}</div>`).join('')}</div>
@@ -142,10 +139,9 @@
   }
   function rangeLabel(st) {
     const [a, b] = range(st), da = parse(a), db = parse(b);
-    if (st.view === 'day') return `${DAYN[da.getDay()]}, ${MONTH[da.getMonth()]} ${da.getDate()}`;
-    if (st.view === 'month') return `${MONTH[da.getMonth()]} ${da.getFullYear()}`;
-    return da.getMonth() === db.getMonth() ? `${MON[da.getMonth()]} ${da.getDate()} to ${db.getDate()}, ${db.getFullYear()}`
-      : `${MON[da.getMonth()]} ${da.getDate()} to ${MON[db.getMonth()]} ${db.getDate()}, ${db.getFullYear()}`;
+    if (st.view === 'day') return fmt(da, { weekday: 'long', month: 'long', day: 'numeric' });
+    if (st.view === 'month') return fmt(da, { month: 'long', year: 'numeric' });
+    return `${md(da)} to ${da.getMonth() === db.getMonth() ? db.getDate() : md(db)}, ${db.getFullYear()}`;
   }
   let pendingWrites = 0, writeFailed = false;
   function syncInner(st) {
@@ -328,7 +324,7 @@
     const o = { ...base, date: anchor.dataset.date, prop: p || null };
     const el = document.createElement('div');
     el.className = `cal-pop c-${calKey(o.cal)}`; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', o.title);
-    const rep = o.repeat === 'daily' ? 'Every day' : o.repeat === 'weekly' ? `Every ${DAYN[parse(base.date).getDay()]}` : '';
+    const rep = o.repeat === 'daily' ? 'Every day' : o.repeat === 'weekly' ? `Every ${fmt(parse(base.date), { weekday: 'long' })}` : '';
     el.innerHTML = `<div class="cal-pop-head"><i class="cal-sw" aria-hidden="true"></i><h3>${esc(o.title)}</h3>${h.button('', { variant: 'icon', icon: 'x', attrs: 'data-p="close" aria-label="Close"' })}</div>
       <dl><dt>When</dt><dd class="num">${when(o)}</dd>${rep ? `<dt>Repeats</dt><dd>${rep}</dd>` : ''}${o.loc ? `<dt>Where</dt><dd>${esc(o.loc)}</dd>` : ''}
       <dt>Calendar</dt><dd>${CALS[calKey(o.cal)]}</dd>${o.notes ? `<dt>Notes</dt><dd>${esc(o.notes)}</dd>` : ''}</dl>

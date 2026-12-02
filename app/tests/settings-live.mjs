@@ -91,12 +91,12 @@ try {
   await page.locator('dialog.settings-dlg[open]').waitFor({state:'hidden'});
   const chip = page.locator('#hp-effort');
   await page.locator('#hp-model').click();
-  const modelPicker=page.getByRole('dialog',{name:'Model and intelligence'});
-  const intelligence=modelPicker.getByRole('slider',{name:'Intelligence'});
-  await intelligence.waitFor();
-  assert.deepEqual(await modelPicker.locator('.model-picker-stops span').allTextContents(),['Low','Medium','High','Extra high','Max']);
-  await intelligence.press('End'); await intelligence.press('ArrowLeft');
-  await modelPicker.getByRole('button',{name:'Apply',exact:true}).click();
+  const modelPicker=page.getByRole('group',{name:'Model and intelligence'});
+  const intelligence=modelPicker.getByRole('radiogroup',{name:'Intelligence'});
+  await intelligence.getByRole('radio').first().waitFor();
+  assert.deepEqual(await intelligence.getByRole('radio').evaluateAll(r=>r.map(b=>b.getAttribute('aria-label'))),['Low','Medium','High','Extra high','Max']);
+  await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Enter');
   await modelPicker.waitFor({state:'detached'});
   assert.equal(await chip.textContent(), 'Extra high');
   let sent;

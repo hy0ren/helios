@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Vault, Sensitivity, Note } from './vault.ts';
 import type { Index } from './index-db.ts';
 import type { Caps } from './caps.ts';
-import { DEFAULT_CHOICES, type ModelManager } from './models.ts';
+import { DEFAULT_CHOICES, validModelName, type ModelManager } from './models.ts';
 import { route, sensitivityOf, type RouteRequest } from './router.ts';
 import { runClaude, CLAUDE_LOGIN_REQUIRED } from './cli/claude.ts';
 import { runCodex } from './cli/codex.ts';
@@ -20,7 +20,7 @@ const deep = (e: string) => e === 'High' || e === 'Extra high' || e === 'Max';
 
 export interface ChatRequest {
   chatId?: string; text: string; choice: RouteRequest['choice']; effort: 'Low' | 'Medium' | 'High' | 'Extra high' | 'Max';
-  fast?: boolean; ultra?: boolean; thinking?: boolean;
+  fast?: boolean; ultra?: boolean; thinking?: boolean; model?: string;
   context: string[]; via?: 'voice'; forceLocal?: boolean; inlineContext?: { text: string; section: string; sensitivity?: Sensitivity }[];
 }
 export interface ChatEvent { event: 'meta' | 'text' | 'thinking' | 'done' | 'error'; data: Record<string, unknown> }
@@ -51,6 +51,7 @@ export function validateChatRequest(value: unknown): ChatRequest {
     || (r.chatId !== undefined && (typeof r.chatId !== 'string' || !/^chat-[0-9a-f-]{36}$/.test(r.chatId)))
     || (r.via !== undefined && r.via !== 'voice')
     || (r.forceLocal !== undefined && typeof r.forceLocal !== 'boolean')
+    || (r.model !== undefined && (!['Claude', 'Codex', 'Antigravity'].includes(r.choice) || !validModelName(r.model)))
     || [r.fast, r.ultra, r.thinking].some(b => b !== undefined && typeof b !== 'boolean')
     || (r.inlineContext !== undefined && (!Array.isArray(r.inlineContext) || r.inlineContext.length > 50 || r.inlineContext.some(c => !c || typeof c.text !== 'string' || c.text.length > 200_000 || typeof c.section !== 'string' || !c.section || (c.sensitivity !== undefined && !['cloud', 'summary', 'local'].includes(c.sensitivity)))))) throw new Error('Invalid chat request');
   return r;
@@ -138,16 +139,18 @@ export function createChatService(deps: Dependencies) {
       if (controller.signal.aborted) throw new Error('Reply interrupted');
       let output;
       if (target === 'claude') {
-        const caps = await deps.capabilities?.claude(choices.claude) ?? CLAUDE_FALLBACK, effort = clamp(caps.levels, wanted);
-        output = (deps.claude ?? runClaude)({ prompt: cliPrompt, cwd, signal: controller.signal, model: choices.claude, ...(effort ? { effort } : {}), ...(caps.fast && fast ? { fast: true } : {}), ...(!routing.summarizeFirst && typeof (note.fm.sessions as any)?.claude === 'string' ? { resume: (note.fm.sessions as any).claude } : {}) });
+        const model = req.choice === 'Claude' ? req.model ?? choices.claude : choices.claude;
+        const caps = await deps.capabilities?.claude(model) ?? CLAUDE_FALLBACK, effort = clamp(caps.levels, wanted);
+        output = (deps.claude ?? runClaude)({ prompt: cliPrompt, cwd, signal: controller.signal, model, ...(effort ? { effort } : {}), ...(caps.fast && fast ? { fast: true } : {}), ...(!routing.summarizeFirst && typeof (note.fm.sessions as any)?.claude === 'string' ? { resume: (note.fm.sessions as any).claude } : {}) });
       } else if (target === 'codex') {
-        const caps = await deps.capabilities?.codex(choices.codex) ?? CODEX_FALLBACK, effort = clamp(caps.levels, wanted);
-        output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal, ...(choices.codex ? { model: choices.codex } : {}), ...(effort ? { effort } : {}), ...(caps.ultra && ultra ? { ultra: true } : {}), ...(caps.fast && fast ? { fast: true } : {}) });
+        const model = req.choice === 'Codex' ? req.model ?? choices.codex : choices.codex;
+        const caps = await deps.capabilities?.codex(model) ?? CODEX_FALLBACK, effort = clamp(caps.levels, wanted);
+        output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(caps.ultra && ultra ? { ultra: true } : {}), ...(caps.fast && fast ? { fast: true } : {}) });
       } else if (target === 'gemini') {
         const key = await deps.geminiKey?.().catch(() => null);
         if (!key) throw new Error(GEMINI_KEY_MISSING);
         const msgs = [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user' as const, content: prompt }];
-        output = local('https://generativelanguage.googleapis.com/v1beta/openai', msgs, controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, auth: { model: choices.antigravity || 'gemini-3.5-flash', key } });
+        output = local('https://generativelanguage.googleapis.com/v1beta/openai', msgs, controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, auth: { model: (req.choice === 'Antigravity' ? req.model : undefined) || choices.antigravity || 'gemini-3.5-flash', key } });
       }
       else if (target === 'free') {
         if (!deps.free) throw new Error(FREE_NONE);

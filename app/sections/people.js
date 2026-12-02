@@ -11,13 +11,11 @@
   const today = () => H.live ? (d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()))(new Date()) : Date.UTC(2026, 9, 20);
   const todayS = () => new Date(today()).toISOString().slice(0, 10);
   const DAY = 864e5;
-  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
   /* never contacted (live, fresh from Contacts) counts as infinitely long ago */
   const since = (s) => s ? Math.round((today() - parse(s)) / DAY) : Infinity;
-  const md = (s) => { const t = new Date(parse(s)); return `${MON[t.getUTCMonth()]} ${t.getUTCDate()}`; };
-  const wmd = (s) => { const t = new Date(parse(s)); return `${WD[t.getUTCDay()]}, ${md(s)}`; };
+  const utc = (s, o) => new Date(parse(s)).toLocaleDateString('en-US', { ...o, timeZone: 'UTC' });
+  const md = (s) => utc(s, { month: 'short', day: 'numeric' }), wmd = (s) => utc(s, { weekday: 'short', month: 'short', day: 'numeric' });
   const ago = (d) => d === Infinity ? 'no contact yet' : d === 0 ? 'today' : d === 1 ? 'yesterday' : d < 14 ? `${d} days ago` : d < 60 ? `${Math.round(d / 7)} weeks ago` : `${Math.round(d / 30)} months ago`;
   /* the next birthday as a date: fixtures store it that way; the brain stores MM-DD or YYYY-MM-DD (birth year) */
   const leap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -143,8 +141,7 @@
   function rosterRow(p, sel) {
     const st = status(p), d = since(p.last);
     const trail = st === 'ok' ? `<span class="badge sm num pp-days">${d}d</span>` : STATUS_PILL[st]();
-    const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const meta = bdaySoon(p) ? `Birthday ${DAYS[new Date(parse(nb(p))).getUTCDay()]}` : cap(ago(d));
+    const meta = bdaySoon(p) ? `Birthday ${utc(nb(p), { weekday: 'long' })}` : cap(ago(d));
     return `<button type="button" class="row" data-pp="sel" data-id="${p.id}" aria-current="${p.id === sel}"${h.ai(aiPerson(p), 'person')}>
       <span class="row-lead">${h.avatar(p.ini)}</span>
       <span class="row-main"><span class="row-title">${esc(p.name)}</span><span class="row-meta">${meta}</span></span>
@@ -537,7 +534,6 @@
       `</div></div>`;
   }
   /* Invalidate on actual source changes, never on collection loading/rerender events. */
-  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   let romanticRefreshTimer;
   function invalidateRomantic(defer = false) {
     const st = S(); st.romGeneration = (st.romGeneration || 0) + 1;
@@ -570,7 +566,7 @@
     if (!r.person) return h.pageHead('Romantic', 'No partner here yet.', h.button(ADD.Romantic, { variant: 'primary', icon: 'plus', attrs: 'data-al="add"' })) +
       h.panel('', '', h.empty('Add your partner, or right-click Romantic in the sidebar. Their page fills in from your notes and calendar.'), { status: 'none' });
     const name = r.person.name, fn = esc(name.split(/\s+/)[0]), [y, m] = String(r.since || '').split('-').map(Number);
-    const line = r.since ? `Together since ${MONTHS[m - 1]} ${y}, ${esc(r.together)}.` : `Add <code>since: YYYY-MM</code> to ${fn}’s note to count your time together.`;
+    const line = r.since ? `Together since ${utc(`${y}-${m}-1`, { month: 'long', year: 'numeric' })}, ${esc(r.together)}.` : `Add <code>since: YYYY-MM</code> to ${fn}’s note to count your time together.`;
     const up = r.upcoming[0];
     const list = (items, empty) => items.length ? `<div class="rows">${items.map(i => `<div class="row" tabindex="0"${h.ai(i.title + (i.date ? '\n' + wmd(i.date) : ''), i.date ? 'event' : '')}>
         <span class="row-main"><span class="row-title">${esc(i.title)}</span></span>${i.date ? `<span class="row-trail">${md(i.date)}</span>` : ''}</div>`).join('')}</div>` : h.empty(empty);

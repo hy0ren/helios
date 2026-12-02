@@ -33,7 +33,7 @@
 .wl-b.now{background:var(--arc)}
 .wl-b.plan{background:transparent;border:1px dashed var(--tick-hi);border-bottom:0}
 .wl-lab{position:absolute;left:50%;transform:translate(-50%,-100%);padding-bottom:4px;font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap;pointer-events:none}
-.wl-xax{grid-column:-2;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));margin-top:7px;font-size:var(--t-xs);color:var(--ink-3);text-align:center;white-space:nowrap}
+.wl-xax{grid-column:-2;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));margin-top:8px;font-size:var(--t-xs);color:var(--ink-3);text-align:center;white-space:nowrap}
 .wl-xax .now{color:var(--ink);font-weight:600}
 .wl-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .wl-svg polyline{fill:none;stroke:var(--arc);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
@@ -68,9 +68,9 @@
 .wl-tip span{font-size:var(--t-xs);color:var(--ink-2)}
 
 /* meters (6px track from the shell's .prog) */
-.wl-mrow,.wl-supp{padding:9px 0;border-top:1px solid var(--line)}
+.wl-mrow,.wl-supp{padding:8px 0;border-top:1px solid var(--line)}
 .wl-mrow:first-child,.mfd-head+.wl-mrow{border-top:0;padding-top:2px}
-.wl-mtop{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:7px;font-size:var(--t-sm);color:var(--ink-2)}
+.wl-mtop{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:var(--t-sm);color:var(--ink-2)}
 .wl-mtop>span:first-child{color:var(--ink);font-size:var(--t-md)}
 .wl-mtop b{font-weight:600;font-size:var(--t-lg);color:var(--ink)}
 .wl-supp .s{font-size:var(--t-sm);color:var(--ink-2)}
@@ -134,7 +134,7 @@
 .wl-big small{font-size:var(--t-lg);font-weight:500;color:var(--ink-2);margin-left:2px}
 .wl-hsub{margin-top:8px;font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
 .wl-readouts{display:grid}
-.wl-ro{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+.wl-ro{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:10px;padding:8px 0;border-top:1px solid var(--line)}
 .wl-ro:first-child{border-top:0;padding-top:0}
 .wl-ro>span{font-size:var(--t-sm);color:var(--ink-2)}
 .wl-ro>b{font:500 var(--t-lg)/1.15 var(--num);color:var(--ink);grid-row:2;white-space:nowrap}
@@ -144,7 +144,7 @@
 .wl-wkro{display:flex;align-items:baseline;gap:6px;margin-bottom:8px}
 .wl-wkro b{font:600 var(--t-xl)/1.05 var(--num);letter-spacing:-.02em;color:var(--arc-hi)}
 .wl-wkro span{font-size:var(--t-sm);color:var(--ink-2)}
-.wl-wkmeta{margin-top:7px;font-size:var(--t-xs);color:var(--ink-2)}
+.wl-wkmeta{margin-top:8px;font-size:var(--t-xs);color:var(--ink-2)}
 .wl-done i.w{background:var(--tick-hi);border-color:var(--tick-hi)}
 .wl-care .row-lead{width:12px}
 .c-4 .ev time{font-size:var(--t-md);padding-top:1px}
@@ -153,15 +153,15 @@
 .wl-sleepwide{display:grid;grid-template-columns:200px minmax(0,1fr);gap:28px;align-items:start}
 .wl-sstats{display:grid;padding-right:24px;border-right:1px solid var(--line)}
 .wl-sstats .wl-hero{padding-bottom:14px;margin-bottom:0}
-.wl-sstats .wl-ro{padding:9px 0}
+.wl-sstats .wl-ro{padding:8px 0}
 .wl-sstats .wl-ro>em{grid-row:3;grid-column:1;text-align:left;color:var(--ink-3);margin-top:1px}
 .wl-sleepchart{padding-top:4px}
-.wl-hk{grid-template-columns:minmax(0,1fr) auto;row-gap:2px;padding:9px 0}
+.wl-hk{grid-template-columns:minmax(0,1fr) auto;row-gap:2px;padding:8px 0}
 .wl-hk .n{grid-row:1/span 2}
 .wl-hk .n b small{font:400 var(--t-xs)/1 var(--ui);color:var(--ink-2);margin-left:1px}
 .wl-hk .delta{grid-column:2;grid-row:1/span 2;align-self:center;font-size:var(--t-sm);text-align:right}
 .wl-msplit{margin-top:6px;padding-top:2px;border-top:1px solid var(--line)}
-.wl-msplit .wl-mrow:first-child{border-top:0;padding-top:9px}
+.wl-msplit .wl-mrow:first-child{border-top:0;padding-top:8px}
 .wl-appts .ev{grid-template-columns:52px minmax(0,1fr)}
 .wl-appts .ev time{font-size:var(--t-md);padding-top:1px}
 .wl-appts .ev:first-child time{color:var(--ember-hi)}
@@ -172,7 +172,7 @@
 .wl-count{display:flex;align-items:center;gap:12px;padding-left:16px;border-left:1px solid var(--line-2);border-radius:0}
 .wl-count b{font:500 var(--t-xl)/1.05 var(--num);letter-spacing:-.02em;color:var(--ink)}
 .wl-count span{font-size:var(--t-sm);color:var(--ink-2);line-height:1.35;white-space:nowrap}
-.wl-sess{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:14px;align-items:center;padding:7px 8px;margin:0 -8px;border-top:1px solid var(--line);border-radius:0}
+.wl-sess{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:14px;align-items:center;padding:8px 8px;margin:0 -8px;border-top:1px solid var(--line);border-radius:0}
 .wl-sess:first-child{border-top-color:transparent}
 .wl-sess.today{background:var(--raised);border-radius:var(--r-ctl);border-top-color:transparent}
 .wl-sess.today+.wl-sess{border-top-color:transparent}
@@ -205,7 +205,7 @@
 
 
 /* ---------- appearance ---------- */
-.wl-streak{padding:9px 0;border-top:1px solid var(--line);border-radius:0}
+.wl-streak{padding:8px 0;border-top:1px solid var(--line);border-radius:0}
 .wl-streak:first-child,.mfd-head+.wl-streak{border-top:0;padding-top:2px}
 .wl-stop{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 .wl-stop .t{color:var(--ink)}
@@ -228,7 +228,7 @@
 
 /* ---------- mental ---------- */
 .wl-scale{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
-.wl-mood{display:grid;justify-items:center;gap:3px;padding:10px 0 9px;border-radius:var(--r-ctl);border:1px solid var(--line-2);background:var(--display);color:var(--ink-2)}
+.wl-mood{display:grid;justify-items:center;gap:3px;padding:10px 0 8px;border-radius:var(--r-ctl);border:1px solid var(--line-2);background:var(--display);color:var(--ink-2)}
 .wl-mood b{font:500 var(--t-xl)/1.05 var(--num);letter-spacing:-.02em;color:var(--ink-3)}
 .wl-mood span{font-size:var(--t-xs)}
 .wl-mood:is(:hover,:focus-visible){background:var(--hover);color:var(--ink)}

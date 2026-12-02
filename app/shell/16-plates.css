@@ -3,7 +3,7 @@
 .plate svg{display:block;width:100%;height:100%}
 .plate.mark{display:grid;place-items:center;background:linear-gradient(#2A3541,#121920)}
 .plate.mark>svg,.plate.mark .ic{width:18px;height:18px;color:var(--ink)}
-.plate.mark b{font:600 var(--t-sm)/1 var(--ui);letter-spacing:-.01em;color:var(--ink)}
+.plate.mark b{font:600 var(--t-sm)/1 var(--ui);color:var(--ink)}
 .plate.stack{width:38px;height:38px;overflow:visible;margin:6px 6px 0 0;isolation:isolate}
 .plate.stack>svg{border-radius:10px}
 .plate.stack::before,.plate.stack::after{content:"";position:absolute;inset:0;border-radius:10px;border:1px solid color-mix(in srgb,var(--ink-3) 40%,transparent);background:color-mix(in srgb,var(--ink-3) 18%,var(--bezel));z-index:-1}

@@ -605,8 +605,7 @@
     return WEL.v;
   }
   const page = (title, body) => { const v = wel(); return WEL.err ? h.pageHead(title, `Couldn’t load this page: ${esc(WEL.err)}`) : !v ? h.skeleton(title) : body(v); };
-  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const md = d => `${MON[+d.slice(5, 7) - 1]} ${+d.slice(8)}`;
+  const md = d => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const last = (v, k) => { for (let i = v.days.length - 1; i >= 0; i--) if (v.days[i][k] != null) return v.days[i]; return null; };
   const none = text => h.empty(text);
   const HAE = 'Set up Health Auto Export on your phone (see ops/README.md) and each day lands here.';

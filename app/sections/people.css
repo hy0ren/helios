@@ -101,7 +101,7 @@
 .sec-pillars.view-social .pp-b-val small{font-size:var(--t-xs);color:var(--ink-3);margin-left:1px}
 .sec-pillars.view-social .pp-b-row.drift .pp-b-val{color:var(--ember-hi)}
 .sec-pillars.view-social .pp-board-mfd .mfd-foot{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:var(--t-xs);margin-top:10px}
-.sec-pillars.view-social .pp-key{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.sec-pillars.view-social .pp-key{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 .sec-pillars.view-social .pp-key i{width:14px;height:4px;border-radius:2px;background:var(--arc)}
 .sec-pillars.view-social .pp-key i.over{background:var(--ember)}
 .sec-pillars.view-social .pp-key i.due{background:var(--ink-2)}
@@ -152,7 +152,7 @@
 .sec-pillars.view-romantic .pp-r-ev.up>i{top:70px}
 .sec-pillars.view-romantic .pp-r-ev.dn>i{bottom:72px}
 .sec-pillars.view-romantic .pp-r-ev.need>i{background:var(--ember)}
-.sec-pillars.view-romantic .pp-r-ev .lab{display:grid;padding-left:9px;white-space:nowrap;line-height:1.25}
+.sec-pillars.view-romantic .pp-r-ev .lab{display:grid;padding-left:8px;white-space:nowrap;line-height:1.25}
 .sec-pillars.view-romantic .pp-r-ev time{font-size:var(--t-sm);color:var(--ink-2)}
 .sec-pillars.view-romantic .pp-r-ev .t{font-size:var(--t-md);font-weight:500;color:var(--ink)}
 .sec-pillars.view-romantic .pp-r-ev .s{font-size:var(--t-sm);color:var(--ink-2)}
@@ -160,7 +160,7 @@
 .sec-pillars.view-romantic .pp-r-ev.end{transform:translateX(-100%)}
 .sec-pillars.view-romantic .pp-r-ev.end::before{left:auto;right:0}
 .sec-pillars.view-romantic .pp-r-ev.end>i{left:auto;right:-5.5px}
-.sec-pillars.view-romantic .pp-r-ev.end .lab{padding:0 9px 0 0;text-align:right}
+.sec-pillars.view-romantic .pp-r-ev.end .lab{padding:0 8px 0 0;text-align:right}
 .sec-pillars.view-romantic .pp-coming .mfd-foot{display:flex;align-items:center;gap:12px;margin-top:12px}
 .sec-pillars.view-romantic .pp-c-note{font-size:var(--t-sm);color:var(--ember-hi)}
 .sec-pillars.view-romantic .page-head h1 .token{font-weight:inherit;text-decoration:none}
@@ -187,7 +187,7 @@
 .sec-pillars.view-romantic .pp-mem .s{font-size:var(--t-md);color:var(--ink-2);line-height:1.45;margin-top:3px;max-width:60ch}
 
 .sec-pillars.view-romantic .pp-kvs{margin:0}
-.sec-pillars.view-romantic .pp-kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;padding:9px 0;border-top:1px solid var(--line);border-radius:var(--r-ctl)}
+.sec-pillars.view-romantic .pp-kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;padding:8px 0;border-top:1px solid var(--line);border-radius:var(--r-ctl)}
 .sec-pillars.view-romantic .pp-kv:first-child{border-top:0;padding-top:2px}
 .sec-pillars.view-romantic .pp-kv dt{font-size:var(--t-sm);color:var(--ink-2);padding-top:1px}
 .sec-pillars.view-romantic .pp-kv dd{margin:0;font-size:var(--t-md);line-height:1.4;color:var(--ink)}

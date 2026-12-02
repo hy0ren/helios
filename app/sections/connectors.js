@@ -21,9 +21,10 @@
     drive: svg('<path d="M8.5 4h7l5.5 9.5-3.5 6h-11L3 13.5z"/><path d="M8.5 4l6 10.5M15.5 4l-6 10.5M3 13.5h12"/>'),
     notes: svg('<path d="M6 3.5h9l3 3v14H6z"/><path d="M9 9.5h6M9 13h6M9 16.5h4"/>'),
     todoist: svg('<path d="M5 7.5l3.5 2 7.5-4.5M5 12.5l3.5 2 7.5-4.5M5 17.5l3.5 2 7.5-4.5"/>'),
-    health: ic('heart'), imessage: ic('message'), contacts: ic('user'), weather: ic('sun'), reminders: ic('check')
+    health: ic('heart'), imessage: ic('message'), contacts: ic('user'), weather: ic('sun'), reminders: ic('check'), bank: '<b>Pl</b>'
   };
-  const logo = (c) => H.plate(c.name, { id: c.id, real: true, glyph: MARKS[c.logo] || (c.logo && c.logo.length <= 3 ? `<b>${esc(c.logo)}</b>` : '') });
+  const PREFER_GLYPH = new Set(['health', 'contacts', 'reminders', 'notes', 'weather']);
+  const logo = (c) => H.plate(c.name, { id: c.id, real: true, preferGlyph: PREFER_GLYPH.has(c.logo), glyph: MARKS[c.logo] || (c.logo && c.logo.length <= 3 ? `<b>${esc(c.logo)}</b>` : '') });
 
   /* ---------- data ---------- */
   const TIERS = [
@@ -54,10 +55,12 @@
   const realApp = (what) => H.toast(what);
   const andList = (a) => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a.join('');
   const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-  const signIn = (c) => `Opens ${esc(c.name)} sign-in in the real app`;
+  const signIn = (c) => `Opens ${c.name} sign-in in the real app`;
   /* Live: Google accounts (Gmail, Calendar, Drive, YouTube) sign in through Google's own page; banks through Plaid Link. */
   const GOOGLE = ['gmail', 'gcal', 'gdrive', 'youtube'], PLAID = ['plaid', 'bank', 'banks'];
-  async function connect(id, name) {
+  const ENV_CONNECTORS = new Set(['github', 'todoist', 'garmin', 'strava', 'etsy']);
+  async function connect(id, name, rec) {
+    if (!id) { H.navigate('connectors', 'recommended'); return; }
     if (GOOGLE.includes(id)) {
       try {
         const { url } = await H.call('GET', '/api/google/connect');
@@ -68,10 +71,14 @@
       }
       catch (err) { H.toast(`Couldn't start Google sign-in: ${err.message}`); }
     } else if (PLAID.includes(id) || /bank|plaid/i.test(name || '')) H.plaidLink();
+    else if ((rec && rec.need) || ENV_CONNECTORS.has(id)) {
+      const msg = (rec && rec.need) || `Configure ${name || id} in your Helios .env file.`;
+      H.toast(msg, { action: { label: 'API keys', run: () => H.navigate('settings', 'keys') } });
+    }
     else H.toast(`Linking ${name || 'this account'} comes in a later version of Helios.`);
   }
   /* "Garmin Connect needs you to sign in again", or the count when more than one does */
-  const needSay = () => needs().length === 1 ? `${esc(needs()[0].name)} needs you to sign in again` : `${needs().length} accounts need you to sign in again`;
+  const needSay = () => needs().length === 1 ? `${needs()[0].name} needs you to sign in again` : `${needs().length} accounts need you to sign in again`;
 
   /* ---------- shared pieces ---------- */
   const NO_PAY = 'Helios can see balances, due dates and holdings, but can never pay, move money or trade.';
@@ -81,16 +88,29 @@
   const baseDesc = (c, mode) => mode === 'data' ? LEVEL[c.tier] : feedWords(c);
   /* the kit's badge: neutral, arc for a write grant, stop for a problem. cn-pill is the section hook for its row spacing */
   const pill = (text, tone = '') => h.badge(esc(text), tone, 'cn-pill');
-  const access = (c) => pill(c.access, /read-only/i.test(c.access) ? '' : 'arc');
+  const access = (c) => pill(c.access, /^read[\s-]only$/i.test(c.access) ? '' : 'arc');
   const stopPill = (text) => pill(text, 'stop');
+  /* format ISO timestamps from the brain into readable local time; keep mock strings as-is */
+  function formatLast(last) {
+    if (!last) return '';
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(last)) return last;
+    const d = new Date(last);
+    if (Number.isNaN(d.getTime())) return last;
+    const now = new Date();
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    return sameDay
+      ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
   /* only the access level is a capsule; when it last synced is quiet text, so a long list doesn't read as a wall of chips */
-  const syncPill = (c) => c.last === 'Live' ? h.pill('Live') : `<span class="cn-sync">Synced ${esc(c.last)}</span>`;
+  const syncPill = (c) => c.last === 'Live' ? h.pill('Live') : c.last ? `<span class="cn-sync">Synced ${esc(formatLast(c.last))}</span>` : `<span class="cn-sync">Not synced yet</span>`;
   /* the tier, as Helios's privacy model names it: a calm icon and tint, never ember */
   const TIER_BADGE = { local: 'Local', summary: 'Summary', cloud: 'Cloud' }, TIER_ICON = { local: 'home', summary: 'filter', cloud: 'globe' }, TIER_TONE = { local: 'go', summary: 'arc', cloud: '' };
   const tierBadge = (k) => h.badge(ic(TIER_ICON[k], 's14') + TIER_BADGE[k], TIER_TONE[k], `cn-tier ${k}`);
   const LOCK = svg('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>');
+  const isMoney = (c) => !!(c && (c.money || /^plaid\b/i.test(c.id)));
   const card = (title, meta, body, o = {}) => h.panel(title, meta, `<div class="lgroup-body cn-rows">${body}</div>`, { status: 'none', ...o });
-  const rowAttrs = (c) => h.ai(`${c.name}\n${c.what}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[String(p).toLowerCase()] || p)) : 'the system'}. ${c.access}, ${TIER[c.tier].toLowerCase()}. Last sync ${c.last}.${c.need ? ' ' + c.need + '.' : ''}${c.money ? ' ' + NO_PAY : ''}`,
+  const rowAttrs = (c) => h.ai(`${c.name}\n${c.what}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[String(p).toLowerCase()] || p)) : 'the system'}. ${c.access}, ${TIER[c.tier].toLowerCase()}. Last sync ${formatLast(c.last) || 'never'}.${c.need ? ' ' + c.need + '.' : ''}${isMoney(c) ? ' ' + NO_PAY : ''}`,
     'connector', c.need ? 'Reconnect|Test this connection' : 'Test this connection|What does it share?');
   const reconnect = (c) => h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: `data-cn="reconnect" data-id="${esc(c.id)}"` });
   /* one account row. Only a problem shows in the row (stop text plus a Reconnect button); otherwise the trail is the last sync */
@@ -99,7 +119,7 @@
     { lead: logo(c), cls: c.need ? 'need' : '', attrs: `tabindex="0"${rowAttrs(c)}` });
   /* the money promise, once, after the last money row of a list: a calm callout with a lock */
   const quiet = `<div class="cn-callout" role="note"><span class="cn-lock">${LOCK}</span><div><b>Plaid is read-only</b><p>${NO_PAY}</p></div></div>`;
-  const rows = (list, mode) => list.map((c, i) => row(c, '', mode) + (c.money && !(list[i + 1] || {}).money ? quiet : '')).join('');
+  const rows = (list, mode) => list.map((c, i) => row(c, '', mode) + (isMoney(c) && !isMoney(list[i + 1]) ? quiet : '')).join('');
   const pending = () => h.lrow(esc(PENDING.name), `${esc(PENDING.what)}, read-only`, pill('Not linked yet') + h.button('Link when you launch', { attrs: 'data-cn="later"' }),
     { lead: logo(PENDING), cls: 'pending', attrs: `tabindex="0"${h.ai(`${PENDING.name}\nNot linked yet. ${PENDING.what}. Link it when VYCE / Solace launches.`, 'connector', 'Remind me at launch')}` });
 
@@ -115,7 +135,7 @@
       const act = b.dataset.cn;
       if (H.live && (act === 'reconnect' || act === 'link' || act === 'add')) {
         const c = LINKED.find(x => x.id === b.dataset.id) || (act === 'reconnect' ? needs()[0] : null) || RECS.find(r => r.id === b.dataset.id);
-        connect(b.dataset.id || (c && c.id), c && c.name);
+        connect(b.dataset.id || (c && c.id), c && c.name, c);
       } else if (act === 'reconnect') realApp(signIn(LINKED.find(c => c.id === b.dataset.id) || needs()[0]));
       else if (act === 'link' || act === 'add') realApp('Opens setup in the real app');
       else if (act === 'later') realApp(`Reminder set: link ${PENDING.name} when VYCE / Solace launches`);
@@ -184,8 +204,8 @@
       /* one panel per privacy tier: its badge names the tier, its sub line says what the tier means */
       const groups = TIERS.map(([k, label, desc]) => {
         const list = LINKED.filter(c => c.tier === k);
-        return card(label, `${list.length} ${list.length === 1 ? 'account' : 'accounts'}`, `<p class="cn-sub">${desc}</p>` + rows(list, 'feeds'), { cls: `cn-panel ${k}`, head: tierBadge(k) });
-      }).join('') + calendarsGroup() + card('Not linked yet', 'Coming with VYCE / Solace', pending());
+        return card(label, `${list.length} ${list.length === 1 ? 'account' : 'accounts'}`, `<p class="cn-sub">${desc}</p>` + (list.length ? rows(list, 'feeds') : h.empty('No accounts in this tier yet.')), { cls: `cn-panel ${k}`, head: tierBadge(k) });
+      }).join('') + calendarsGroup() + (H.live ? '' : card('Not linked yet', 'Coming with VYCE / Solace', pending()));
       return h.pageHead('Linked accounts', `${LINKED.length} accounts are linked${needs().length ? `, and ${needs().length} needs attention` : ''}. Each one is read-only unless you approve more.`,
         h.button('Add account', { icon: 'plus', attrs: 'data-cn="add"' })) +
         `<div class="u-col">${groups}</div>`;
@@ -212,7 +232,7 @@
       /* everything fine folds into one calm go card that opens to the list */
       const others = fine.length ? `<details class="cn-others cn-ok"${bad.length ? '' : ' open'}><summary class="cn-ok-head"><span class="cn-ok-ic">${ic('check', 's16')}</span>` +
         `<span class="cn-ok-t"><b>${bad.length ? 'All others healthy' : 'All connections healthy'}</b><span>${fine.length} ${fine.length === 1 ? 'connection' : 'connections'}, nothing to do</span></span>${ic('chevron-right', 's16 chev')}</summary>` +
-        `<div class="cn-others-body">${fine.map(c => row(c, '', 'feeds')).join('')}</div></details>` : '';
+        `<div class="cn-ok-body">${fine.map(c => row(c, '', 'feeds')).join('')}</div></details>` : '';
       const btn = S.testing ? h.button(`Testing ${LINKED.length} connections…`, { icon: 'refresh', attrs: 'disabled' }) : h.button('Test all connections', { icon: 'refresh', attrs: 'data-cn="test"' });
       return h.pageHead('Connection health', `${ok} healthy${warn ? `, ${warn} with errors this week` : ''}${down ? ', ' + needSay() : ''}. ${S.tested ? 'Tested all just now.' : H.live ? '' : 'Last full test Oct 22, 9:00 PM.'}`, btn) +
         `<div class="u-col">${card('Health at a glance', `${LINKED.length} linked`, strip, { cls: 'cn-glance' })}` +
@@ -236,10 +256,10 @@
     live: true,
     render() {
       const P = PILLARS[p], list = LINKED.filter(c => feeds(c, p)), worth = recs().filter(r => r.pillars.includes(p));
-      const pend = PENDING.pillars.includes(p);
-      return h.pageHead(`${P} connectors`, `${list.length} linked accounts feed ${P}${worth.length ? `, and ${worth.length} more ${worth.length === 1 ? 'is' : 'are'} worth adding` : ''}.`) +
+      const pend = !H.live && PENDING.pillars.includes(p);
+      return h.pageHead(`${P} connectors`, `${list.length} linked ${list.length === 1 ? 'account feeds' : 'accounts feed'} ${P}${worth.length ? `, and ${worth.length} more ${worth.length === 1 ? 'is' : 'are'} worth adding` : ''}.`) +
         `<div class="u-col">` +
-        card('Linked', `${list.length} ${list.length === 1 ? 'account' : 'accounts'}`, rows(list, 'data') + (pend ? pending() : ''), { cls: 'cn-panel' }) +
+        card('Linked', `${list.length} ${list.length === 1 ? 'account' : 'accounts'}`, (list.length || pend) ? rows(list, 'data') + (pend ? pending() : '') : h.empty(`No linked accounts feed ${P} yet.`), { cls: 'cn-panel' }) +
         card('Worth adding', worth.length ? `${worth.length} to add` : '', worth.length ? worth.map(recRow).join('') : h.empty(`Nothing to add for ${P} right now.`, h.button('See all recommendations', { attrs: 'data-nav="recommended"' })), { cls: 'cn-panel' }) +
         `</div>`;
     },

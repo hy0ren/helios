@@ -2,9 +2,8 @@
 (function () {
   const H = window.Helios, h = H.h, esc = h.esc;
   const TODAY = new Date(2026, 9, 23);
-  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const D = (m, d, y) => new Date(y || 2026, m - 1, d);
-  const fmt = d => MON[d.getMonth()] + ' ' + d.getDate();
+  const fmt = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   const st = () => (H.state.projects = H.state.projects || { checks: {} });
   const pendingSteps = new Map();
   let savingSteps = Promise.resolve();
@@ -270,7 +269,7 @@
     const [m0, y0] = p.start, at = i => new Date(y0, m0 + i, 1);
     const ix = []; for (let i = 0; i < n; i += 3) ix.push(i); if ((n - 1) % 3 >= 2) ix.push(n - 1);
     /* year on the first label and wherever the year changes */
-    const xl = ix.map((i, k) => { const d = at(i); return [i, MON[d.getMonth()] + (!k || at(ix[k - 1]).getFullYear() !== d.getFullYear() ? ' ' + d.getFullYear() : '')]; });
+    const xl = ix.map((i, k) => { const d = at(i); return [i, d.toLocaleDateString('en-US', { month: 'short' }) + (!k || at(ix[k - 1]).getFullYear() !== d.getFullYear() ? ' ' + d.getFullYear() : '')]; });
     const top = Math.ceil(total * 1.1 / 1000) * 1000, best = Math.max(...p.monthly), bi = p.monthly.indexOf(best);
     const hero = h.panel('What it earned', p.span,
       readouts(p.read.map(([v, l, s], i) => [v, l, s, i === 0 ? 'lg' : '', l + ': ' + v + (s ? ', ' + s : '')])) +
@@ -280,7 +279,7 @@
         series: [{ cls: 'main', vals: c }],
         xlabels: xl, ends: [{ i: n - 1, v: total, t: '$' + total.toLocaleString('en-US'), cls: 'main' }],
         under: `<div class="pj-months" style="--bw:${(100 / (n - 1)).toFixed(3)}%" aria-hidden="true">${p.monthly.map((v, i) => `<i style="height:${Math.max(1, v / best * 32).toFixed(2)}%"${v ? (i === bi ? ' class="b"' : '') : ' class="z"'}></i>`).join('')}</div>`
-      }) + `<div class="pj-legend"><span class="k main">Total earned</span><span class="k bars">Profit by month (scaled to the best month)</span><span class="pj-best">Best month <b class="num">$${best}</b>, ${(() => { const d = new Date(y0, m0 + bi, 1); return MON[d.getMonth()] + ' ' + d.getFullYear(); })()}</span></div>`,
+      }) + `<div class="pj-legend"><span class="k main">Total earned</span><span class="k bars">Profit by month (scaled to the best month)</span><span class="pj-best">Best month <b class="num">$${best}</b>, ${new Date(y0, m0 + bi, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</span></div>`,
       { cls: 'pj-hero pj-past-hero', status: 'off' });
 
     const retro = h.panel('Retrospective', '', `<dl class="pj-retro">${p.retro.map(([k, v]) =>

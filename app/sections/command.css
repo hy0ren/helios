@@ -55,7 +55,7 @@
 .sec-command .ov-ro:hover b,.sec-command .ov-ro:focus-visible b{color:var(--arc-hi)}
 /* under the orb: the state word */
 .sec-command .ov-sys{display:grid;justify-items:center;gap:6px;margin-top:4px}
-.sec-command .ov-word{display:flex;align-items:center;gap:7px;font:500 var(--t-xs)/1 var(--ui);color:var(--ink-2);white-space:nowrap}
+.sec-command .ov-word{display:flex;align-items:center;gap:8px;font:500 var(--t-xs)/1 var(--ui);color:var(--ink-2);white-space:nowrap}
 .sec-command .ov-word .dot{background:var(--ink-2)}
 .sec-command .ov-console[data-state="listen"] .ov-word{color:var(--arc-hi)}
 .sec-command .ov-console[data-state="listen"] .ov-word .dot{background:var(--arc)}
@@ -219,7 +219,7 @@
 .sec-command .kn-input:focus{border-color:var(--arc)}
 .sec-command .kn-input::-webkit-search-cancel-button{display:none}
 .sec-command .kn-search>.btn{position:absolute;right:6px}
-.sec-command .kn-off{position:absolute;right:14px;display:inline-flex;align-items:center;gap:7px;font-size:var(--t-sm);color:var(--ink-2);pointer-events:none;white-space:nowrap}
+.sec-command .kn-off{position:absolute;right:14px;display:inline-flex;align-items:center;gap:8px;font-size:var(--t-sm);color:var(--ink-2);pointer-events:none;white-space:nowrap}
 .sec-command .kn-scope{margin-top:12px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:2px;margin-left:-2px;margin-right:-2px}
 .sec-command .kn-scope::-webkit-scrollbar{display:none}
 .sec-command .kn-scope .chip{flex:none}
@@ -256,7 +256,7 @@
 .sec-command .cx-e.ai>p{max-width:68ch}
 .sec-command .cx-e .who{justify-content:flex-start;gap:10px}
 /* Daniel's turns are bubbles on the right; Helios answers full width on the canvas. The name is for screen readers: the side says who */
-.sec-command .cx-log:where(:not(.ws-log)) .entry.me{align-self:flex-end;max-width:min(64ch,82%);padding:9px 14px 10px;border-radius:18px 18px 6px 18px;background:var(--raised)}
+.sec-command .cx-log:where(:not(.ws-log)) .entry.me{align-self:flex-end;max-width:min(64ch,82%);padding:8px 14px 10px;border-radius:18px 18px 6px 18px;background:var(--raised)}
 .sec-command .cx-log .entry.me p{color:var(--ink)}
 .sec-command .cx-log .entry.me .who{justify-content:flex-end;margin-bottom:2px}
 .sec-command .cx-log .entry.me .who b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -278,7 +278,7 @@
 .sec-command .cx-table .table td{white-space:nowrap}
 .sec-command .cx-table{overflow-x:auto}
 .sec-command .cx-table .table th{background:var(--display)}
-.sec-command .cx-bf{display:flex;justify-content:space-between;gap:12px;padding:9px 0 4px;border-top:1px solid var(--line-2);font-size:var(--t-sm);color:var(--ink-2)}
+.sec-command .cx-bf{display:flex;justify-content:space-between;gap:12px;padding:8px 0 4px;border-top:1px solid var(--line-2);font-size:var(--t-sm);color:var(--ink-2)}
 .sec-command .cx-bf b{font:600 var(--t-md)/1 var(--num);color:var(--ink)}
 .sec-command .cx-codeblock{padding:12px 14px 14px}
 .sec-command .cx-codeblock .cx-bh{font:500 var(--t-sm)/1.2 var(--num);color:var(--ink-2)}

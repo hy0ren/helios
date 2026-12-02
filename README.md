@@ -6,7 +6,7 @@ The project is designed for one owner and a locally managed environment. The bra
 
 ## What it does
 
-- **Chat and voice:** stream conversations, save and resume chats, use local dictation, and route sensitive turns to local models.
+- **Chat and voice:** stream conversations, save and resume chats, use local dictation, and route sensitive turns to local models. In the Chats workspace, you can keep an exact Claude, Codex, or Antigravity model with an individual chat on this device.
 - **Projects and agents:** organize work by project; use guided coding sessions, isolated project windows, dispatcher sessions, checkpoints, and Git review tools.
 - **Personal knowledge:** search and work with a Markdown vault, collections, briefings, routines, people, and project notes.
 - **Connected services:** use configured calendar, email, contacts, health, weather, markets, GitHub, YouTube, and other connectors through the brain.
@@ -31,7 +31,7 @@ In the desktop app, choose **File → Remote Brains** to open another Brain’s 
 
 In a remote project chat, open **Terminal** and choose **Start shell**. A fresh passkey confirmation starts a shell on that Brain inside the project sandbox. Network access, the running Helios installation, and private Brain data are outside that sandbox. Closing the dock stops its shells, and losing the connection for 30 seconds releases them automatically.
 
-To preview a Node HTTP development server in a **Remote Brains** window, check **Enable preview** before starting the shell. Run the server from the checkout, then choose it under **Servers**. The shell connects to a private local socket owned by the Brain, and Electron displays the page and its HTTP assets in an isolated pane. Use **Reload** after changing the app.
+To preview a Node HTTP development server in a **Remote Brains** window, check **Enable preview** before starting the shell. Run the server from the checkout, then choose it under **Servers**. The shell connects to a private local socket owned by the Brain, and Electron displays the page and its HTTP assets in an isolated pane. A visible preview reloads its current page after source changes in the checkout. You can also use **Reload**.
 
 ## Security and data boundaries
 

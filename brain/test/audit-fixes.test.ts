@@ -55,7 +55,7 @@ test('comms: local DM/thread sensitivity, subagent/DM/archived guards, and spawn
     cancelJob: async () => true,
   };
   const comms = createComms({ vault, agents: agents as never, runner: runner as never });
-  const settle = () => new Promise(r => setTimeout(r, 25));
+  const settle = () => comms.idle();
 
   // Daniel's post to a local-only agent DM is tagged local.
   const dmMsg = await comms.post('dm-coder', { text: 'private finances' });

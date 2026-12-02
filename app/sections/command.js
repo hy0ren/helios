@@ -201,13 +201,30 @@
       ['Memory', hl ? `${Math.round(hl.studio.memUsed / hl.studio.memTotal * 100)}%` : '—', 315, hl ? `${gb(hl.studio.memUsed)} of ${gb(hl.studio.memTotal)} GB of memory in use.` : 'Waiting for the brain.']
     ];
   }
+  function ovGreeting(now) {
+    if (!H.live) return 'Good morning, Daniel';
+    if (!S.openedAt) S.openedAt = now.getTime();
+    const minsOpen = Math.floor((now.getTime() - S.openedAt) / 60000);
+    if (minsOpen >= 30) {
+      const need = jobsByState().need.length;
+      if (need === 1) return 'One thing waiting, Daniel';
+      if (need > 1 && need <= 4) return `${['', '', 'Two', 'Three', 'Four'][need]} things waiting, Daniel`;
+      const lines = ['What’s next, Daniel', 'Ready when you are, Daniel', 'Still with you, Daniel'];
+      return lines[Math.floor(minsOpen / 30 - 1) % lines.length];
+    }
+    const hr = now.getHours();
+    if (hr < 5 || hr >= 23) return 'Late night, Daniel';
+    if (hr < 12) return 'Good morning, Daniel';
+    if (hr < 18) return 'Good afternoon, Daniel';
+    return 'Good evening, Daniel';
+  }
   const overview = {
     live: true,
     render() {
-      const now = new Date(), part = now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening';
+      const now = new Date();
       const clock = H.live ? `<div class="ov-clock"><b class="num">${hm(now.getHours() * 60 + now.getMinutes())}</b><span>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span></div>`
         : `<div class="ov-clock"><b class="num">9:52 AM</b><span>Tuesday, October 20, 2026</span></div>`;
-      return h.pageHead(H.live ? `Good ${part}, Daniel.` : 'Good morning, Daniel.', `<span class="ov-status">${H.live ? liveStatus() : ovStatus()}</span>`, (H.weather ? H.weather.slot() : '') + clock) +
+      return h.pageHead(ovGreeting(now), `<span class="ov-status">${H.live ? liveStatus() : ovStatus()}</span>`, (H.weather ? H.weather.slot() : '') + clock) +
         `<div class="ov-deck">` +
           `<div class="ov-col ov-left">${H.live ? liveLeft() : ovLeft()}</div>` +
           `<section class="ov-console" aria-label="Talk to Helios" data-state="idle">` +
@@ -318,8 +335,17 @@
         }, 700);
       }
       /* sample mode: the prototype's scripted exchange; live voice (41-voice.js) owns the mic and Ctrl */
-      if (H.live) H.voice.paint();
-      if (H.live) H.markets.fillOverview(el);
+      if (H.live) {
+        H.voice.paint();
+        H.markets.fillOverview(el);
+        iv2 = setInterval(() => {
+          const now = new Date();
+          const h1 = $('.page-head h1'), clk = $('.ov-clock b'), day = $('.ov-clock span');
+          if (h1) h1.textContent = ovGreeting(now);
+          if (clk) clk.textContent = hm(now.getHours() * 60 + now.getMinutes());
+          if (day) day.textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+        }, 60000);
+      }
       if (!H.live) { mic.addEventListener('click', () => (listening ? stop() : start())); iv2 = setInterval(() => tickBoards(el), 4000); }
       const blocked = () => document.querySelector('#layer .menu, dialog[open]');
       const offKey = H.live ? () => {} : H.holdCtrl(() => !blocked() && !H.inPanel(), start, stop);   /* the chat panel owns Ctrl while you're in it */
