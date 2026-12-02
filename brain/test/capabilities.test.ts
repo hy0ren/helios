@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { CLAUDE_FALLBACK, CODEX_FALLBACK, LEVELS, clamp, createCapabilities, parseClaudeInit, parseCodexCache } from '../src/capabilities.ts';
+import { CLAUDE_FALLBACK, CODEX_FALLBACK, LEVELS, clamp, createCapabilities, parseAntigravityModels, parseClaudeInit, parseCodexCache } from '../src/capabilities.ts';
 
 const init = JSON.parse(readFileSync(new URL('./fixtures/claude-init.json', import.meta.url), 'utf8'));
 const lv = (...xs: string[]) => xs.map(effort => ({ effort }));
@@ -95,4 +95,37 @@ test('an answer without models is a failure, not an empty cache', async () => {
   t = 6 * 60_000;
   assert.equal((await c.claude('opus')).fast, 'Uses extra usage credits');
   assert.equal(n, 2);
+});
+
+test('parseAntigravityModels extracts Gemini models and strips ANSI spinner output', () => {
+  const out = '\x1b[2K\r⠋ Loading models...\n\x1b[2K\rgemini-4-neon-high             Gemini 4 Neon (High)\ngemini-4-carbon-low            Gemini 4 Carbon (Low)\nclaude-sonnet-4-6              Claude Sonnet 4.6\n';
+  assert.deepEqual(parseAntigravityModels(out), [
+    { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+    { id: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)' },
+  ]);
+});
+
+test('antigravity models are cached for 24 hours and fall back gracefully on failure', async () => {
+  let t = 0, n = 0;
+  const agy = [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }];
+  const c = createCapabilities({
+    probe: async () => init,
+    probeAgy: async () => { n++; return agy; },
+    home: await home(),
+    now: () => t,
+  });
+  assert.deepEqual((await c.all()).antigravity, agy);
+  t = 23 * 3600_000;
+  assert.deepEqual((await c.all()).antigravity, agy);
+  assert.equal(n, 1);
+  t = 25 * 3600_000;
+  assert.deepEqual((await c.all()).antigravity, agy);
+  assert.equal(n, 2);
+
+  const failing = createCapabilities({
+    probe: async () => init,
+    probeAgy: async () => { throw new Error('agy missing'); },
+    home: await home(),
+  });
+  assert.equal((await failing.all()).antigravity, undefined);
 });

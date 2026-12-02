@@ -12,11 +12,13 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createCompanion, companionAsset, preload } from './companion.mjs';
-import { registerApprovals } from './approve.mjs';
+import { brain as requestBrain, registerApprovals } from './approve.mjs';
 import { installMenu } from './menu.mjs';
 import { createRestartActions, restartBrain } from './restart.mjs';
 import { projectTerminalShortcut, registerProjectTerminals } from './project-terminal.mjs';
 import { registerProjectPreview } from './project-preview.mjs';
+import { createRemoteBrains } from './remote-brains.mjs';
+import { STARTUP_URL, isStartupAsset, startupAsset } from './startup.mjs';
 
 const APP_ICON = fileURLToPath(new URL('../app/brand/helios-app-icon.png', import.meta.url));
 app.setName('Helios');
@@ -35,8 +37,6 @@ const external = (u) => {
   if (!TEST) return void shell.openExternal(u).catch(() => {});
   const l = globalThis.__heliosExternal; l.push(u); if (l.length > 50) l.shift();
 };
-const WAITING = 'data:text/html;charset=utf-8,' + encodeURIComponent(
-  '<!doctype html><meta charset=utf-8><title>Helios</title><body style="margin:0;height:100vh;display:grid;place-items:center;background:#0A0E13;color:#8A94A3;font:15px -apple-system,system-ui,sans-serif;-webkit-app-region:drag">Starting Helios…');
 const GEO = new Set(['geolocation', 'geolocation-approximate']);
 const ALLOWED = new Set(['clipboard-sanitized-write']); // UI only copies (navigator.clipboard.writeText); WebAuthn needs no grant
 
@@ -48,6 +48,8 @@ const isBrain = (u) => { try { const x = new URL(u); return x.protocol === 'heli
 const isMainUrl = (u) => typeof u === 'string' && u.split('#')[0] === BASE;
 const isMainPage = (event) => !!win && !win.isDestroyed() && event.sender === win.webContents
   && event.senderFrame === event.sender.mainFrame && isMainUrl(event.senderFrame?.url);
+const isStartupPage = event => !!win && !win.isDestroyed() && event.sender === win.webContents
+  && event.senderFrame === event.sender.mainFrame && event.senderFrame?.url === STARTUP_URL;
 
 const HOP = new Set(['set-cookie', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']);
 // Only talk to a socket that is Daniel's, in a folder only Daniel can enter: otherwise another user could stand up
@@ -90,11 +92,35 @@ async function projectFolder(id) {
     await response.body?.cancel();
     throw Error(response.status >= 500 ? 'The Helios Brain is unavailable' : 'This project folder is unavailable');
   }
-  const {path, project = path, settled} = await response.json();
+  const {path, project = path, settled, settlement, worktreeCreatedAt, worktreeSetup, worktreeSetupAttempt, worktreeSetupAt, worktreeSetupManaged} = await response.json();
   if (typeof path !== 'string' || !isAbsolute(path) || await realpath(path).catch(()=>null) !== path || !(await stat(path).catch(()=>null))?.isDirectory()) {
     throw Error('This project folder is unavailable');
   }
-  return {path, project:typeof project === 'string' && isAbsolute(project) ? project : path, settled:settled===true};
+  return {path, project:typeof project === 'string' && isAbsolute(project) ? project : path, settled:settled===true,
+    worktreeCreatedAt:Number.isSafeInteger(worktreeCreatedAt) && worktreeCreatedAt>=0 ? worktreeCreatedAt : undefined,
+    setupManaged:worktreeSetupManaged===true,
+    setup:(worktreeSetup==='pending'||worktreeSetup==='failed') && typeof worktreeSetupAttempt==='string' &&
+      /^[0-9a-f-]{36}$/.test(worktreeSetupAttempt) && Number.isSafeInteger(worktreeSetupAt) && worktreeSetupAt>=0 ?
+      {state:worktreeSetup,attempt:worktreeSetupAttempt,at:worktreeSetupAt} : undefined,
+    settlement:typeof settlement?.id==='string' && /^[0-9a-f-]{36}$/.test(settlement.id) &&
+      Number.isSafeInteger(settlement.at) && settlement.at>=0 ? {id:settlement.id,at:settlement.at} : undefined};
+}
+
+async function reportWorktreeSetup(id, attempt, outcome) {
+  if (!ownSocket()) throw Error('Helios brain is unavailable');
+  const {status,json} = await requestBrain(SOCKET,'POST','/api/harness/sessions/'+id+'/worktree-setup',
+    {outcome,attempt},{'x-helios-worktree-setup':'native'});
+  if (status!==200) throw Error(json.error ?? 'Could not report worktree setup');
+  return json;
+}
+async function confirmBackgroundActions(window, project) {
+  if (TEST) return globalThis.__heliosBackgroundActionsDialog===0;
+  const {response}=await dialog.showMessageBox(window,{
+    type:'question',buttons:['Enable Background Actions','Cancel'],defaultId:1,cancelId:1,noLink:true,
+    message:'Run automatic worktree actions in the Brain?',
+    detail:project+'\n\nThe Brain will run saved setup and cleanup commands in their worktrees while the app is closed. Commands have local worktree access. Recent command output is saved on this Mac and appears in Terminal.'
+  });
+  return response===0;
 }
 
 let choosingProjectFolder = false;
@@ -211,7 +237,7 @@ function createWindow() {
       if (!managed.isDestroyed()) await managed.loadURL(BASE);
     } catch {
       if (managed.isDestroyed()) return;
-      if (!managed.webContents.getURL().startsWith('data:')) await managed.loadURL(WAITING).catch(() => {});
+      if (managed.webContents.getURL() !== STARTUP_URL) await managed.loadURL(STARTUP_URL).catch(() => {});
       if (!managed.isDestroyed()) timer = setTimeout(load, RETRY_MS);
     } finally { loading = false; }
   }
@@ -228,9 +254,18 @@ function createWindow() {
   wc.on('before-input-event',(event,input)=>{
     if (wc.getURL().startsWith(BASE+'#/chats/')) projectTerminalShortcut(event,input,wc);
   });
-  const guard = (e) => { if (!isMainUrl(e.url)) e.preventDefault(); };
+  const guard = e => {
+    if (wc.getURL()===STARTUP_URL && e.url!==STARTUP_URL) { e.preventDefault(); return; }
+    if (isMainUrl(e.url)) return;
+    const url = URL.parse(e.url);
+    // Library articles run in the scriptless reader iframe behind the Brain's Kiwix CSP.
+    if (e.isMainFrame === false && e.frame?.parent === wc.mainFrame &&
+        url?.protocol === 'helios:' && url.host === 'app' && !url.username && !url.password &&
+        url.pathname.startsWith('/kiwix/content/')) return;
+    e.preventDefault();
+  };
   for (const ev of ['will-navigate', 'will-redirect', 'will-frame-navigate']) wc.on(ev, guard);
-  wc.setWindowOpenHandler(({ url }) => { if (isHttpUrl(url)) external(url); return { action: 'deny' }; });
+  wc.setWindowOpenHandler(({ url }) => { if (isMainUrl(wc.getURL()) && isHttpUrl(url)) external(url); return { action: 'deny' }; });
   // Brain went away mid-session (failed main-frame load): fall back to the waiting page and retry.
   wc.on('did-fail-load', (_e, _c, _d, u, main) => { if (main && isBrain(u)) load(); });
   load();
@@ -251,20 +286,37 @@ else {
     if (process.platform === 'darwin' && app.dock) app.dock.setIcon(nativeImage.createFromPath(APP_ICON));
     // This app owns the default session's single onBeforeRequest listener. Keep future interception here.
     session.defaultSession.webRequest.onBeforeRequest((details, cb) => {
-      if (!isBrain(details.url) || details.method === 'GET' || details.method === 'HEAD') return cb({});
+      const reading = details.method === 'GET' || details.method === 'HEAD';
+      if (details.frame?.url.split('#')[0]===STARTUP_URL) {
+        const reconnecting = details.resourceType==='mainFrame' && details.url===BASE;
+        return cb({cancel:!reading || !isStartupAsset(details.url) && !reconnecting});
+      }
+      if (!isBrain(details.url) || reading) return cb({});
       const wc = [...owned].find(w => !w.isDestroyed() && w.webContents.id === details.webContentsId)?.webContents;
       const trusted = wc && details.webContentsId === wc.id && details.frame === wc.mainFrame &&
-        isBrain(details.frame.url) && details.initiatorOrigin === ORIGIN;
+        (isMainUrl(details.frame.url) || details.frame.url===BASE+'__companion/index.html') && details.initiatorOrigin === ORIGIN;
       cb({ cancel: !trusted });
     });
-    protocol.handle('helios', async (req) => (isBrain(req.url) && await companionAsset(req)) || toBrain(req));
+    protocol.handle('helios', async req => (isBrain(req.url) && (await startupAsset(req) || await companionAsset(req))) || toBrain(req));
     ipcMain.handle('helios:open-project', openProject);
     ipcMain.handle('helios:choose-project-folder', chooseProjectFolder);
+    const remoteWindows=new WeakMap();
+    const remoteOwner=event=>{
+      const context=remoteWindows.get(event.sender);
+      return context && !context.owner.isDestroyed() && event.senderFrame===event.sender.mainFrame &&
+        event.senderFrame?.url.split('#')[0]===context.origin+'/' ? context : null;
+    };
+    const openRemoteBrain = createRemoteBrains({BrowserWindow,session,icon:APP_ICON,preload,
+      onWindow:(owner,origin)=>remoteWindows.set(owner.webContents,{owner,origin}),
+      external:TEST ? external : url => shell.openExternal(url),
+      testOrigin:TEST ? process.env.HELIOS_TEST_REMOTE_ORIGIN : undefined});
+    ipcMain.handle('helios:open-remote-brain',(event,address,inBrowser) => isMainPage(event) || isStartupPage(event)
+      ? openRemoteBrain(address,inBrowser) : {ok:false,error:'Forbidden'});
     ipcMain.on('helios:menu-shortcuts',(event,values)=>{
       if (isMainPage(event)) refreshMenu.setShortcuts?.(values);
     });
-    registerProjectTerminals({app,getWindow:()=>win,isMainPage,folder:projectFolder});
-    registerProjectPreview({getWindow:()=>win,isMainPage,folder:projectFolder,copyImage:TEST ? image=>{
+    registerProjectTerminals({app,getWindow:()=>win,isMainPage,folder:projectFolder,reportWorktreeSetup,confirmBackgroundActions});
+    registerProjectPreview({getWindow:()=>win,isMainPage,remoteOwner,folder:projectFolder,copyImage:TEST ? image=>{
       globalThis.__heliosPreviewCapture = {...image.getSize(),png:image.toPNG().subarray(0,8).toString('hex')};
     } : undefined});
     createWindow();

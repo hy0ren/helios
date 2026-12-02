@@ -3,12 +3,12 @@
 :root{--tint:15%}
 
 /* ---------- badge: a short label in a tinted capsule. Tones: (neutral) go stop warn arc ember; .with-dot adds a leading dot; .sm is 18px ---------- */
-.badge{display:inline-flex;align-items:center;gap:5px;flex:none;height:22px;padding:0 9px;border-radius:var(--r-pill);background:var(--raised);
+.badge{display:inline-flex;align-items:center;gap:5px;flex:none;height:22px;padding:0 9px;border-radius:var(--r-ctl);background:var(--raised);
   font:500 var(--t-xs)/1 var(--ui);color:var(--ink-2);white-space:nowrap;font-variant-numeric:tabular-nums}
 .badge.sm{height:18px;padding:0 7px}
 .badge.num{font-family:var(--num)}
 .badge .ic{width:12px;height:12px}
-.badge.with-dot::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
+.badge.with-dot::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;corner-shape:round;background:currentColor}
 .badge.go{background:color-mix(in srgb,var(--go) var(--tint),transparent);color:var(--go)}
 .badge.stop,.badge.warn{background:color-mix(in srgb,var(--stop) var(--tint),transparent);color:var(--stop)}
 .badge.arc{background:color-mix(in srgb,var(--arc) var(--tint),transparent);color:var(--arc-hi)}
@@ -22,14 +22,14 @@
 
 /* ---------- meter: a pill-ended progress track. The fill is <i style="width:N%">; an optional <u style="left:N%"> marks a plan or target.
    Tones on the meter: (arc) go stop ember; .thin is 4px ---------- */
-.meter{position:relative;display:block;height:6px;border-radius:var(--r-pill);background:var(--line-2)}
+.meter{position:relative;display:block;height:6px;border-radius:var(--r-sharp);background:var(--line-2)}
 .meter.thin{height:4px}
 .meter>i{position:absolute;left:0;top:0;bottom:0;max-width:100%;border-radius:inherit;background:var(--arc)}
 .meter.go>i{background:var(--go)} .meter.stop>i{background:var(--stop)} .meter.ember>i{background:var(--ember)}
 .meter>u{position:absolute;top:-3px;bottom:-3px;width:1px;margin-left:-.5px;background:var(--tick-hi)}
 
 /* ---------- segmented bar: shares of a whole, side by side. <i class="go|arc|ember|stop|flat" style="flex:N"> ---------- */
-.segbar{display:flex;gap:2px;height:6px;border-radius:var(--r-pill);overflow:hidden;background:var(--line)}
+.segbar{display:flex;gap:2px;height:6px;border-radius:var(--r-sharp);overflow:hidden;background:var(--line)}
 .segbar>i{min-width:2px;background:var(--ink-3)}
 /* softened over the display so a long bar sits with the panel instead of glowing (the heat map breadth, connector health) */
 .segbar>i.go{background:color-mix(in srgb,var(--go) 65%,var(--display))} .segbar>i.arc{background:color-mix(in srgb,var(--arc) 65%,var(--display))}

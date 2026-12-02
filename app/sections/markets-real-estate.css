@@ -71,7 +71,7 @@
 .sec-briefing .re-line{fill:none;stroke:var(--re-c);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .sec-briefing .re-plot>span{position:absolute;left:calc(100% + 6px);transform:translateY(-50%);font-size:var(--t-xs);color:var(--ink-3);white-space:nowrap;pointer-events:none}
 .sec-briefing .re-cross{position:absolute;top:0;bottom:0;width:1px;background:var(--tick-hi);pointer-events:none}
-.sec-briefing .re-dot{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:var(--re-c);box-shadow:0 0 0 3px color-mix(in srgb,var(--re-c) 22%,transparent);pointer-events:none;transition:left var(--motion-ui) var(--spring),top var(--motion-ui) var(--spring)}
+.sec-briefing .re-dot{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;corner-shape:round;background:var(--re-c);box-shadow:0 0 0 3px color-mix(in srgb,var(--re-c) 22%,transparent);pointer-events:none;transition:left var(--motion-ui) var(--spring),top var(--motion-ui) var(--spring)}
 .sec-briefing .re-x{position:relative;height:16px;margin:6px 52px 0 0;font-size:var(--t-xs);color:var(--ink-3)}
 .sec-briefing .re-x span{position:absolute;transform:translateX(-50%);white-space:nowrap}
 .sec-briefing .re-changes{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;font-size:var(--t-xs);color:var(--ink-3)}
@@ -96,7 +96,7 @@
 .sec-briefing .re-totals span{display:block;font-size:var(--t-xs);color:var(--ink-3)}
 .sec-briefing .re-totals b{display:block;font:600 28px/1.1 var(--num);font-variant-numeric:tabular-nums;letter-spacing:-.02em;color:var(--ink);margin-top:6px}
 .sec-briefing .re-verdict{margin:14px 0;font-size:var(--t-md);color:var(--ink);line-height:1.5}
-.sec-briefing .re-bar{display:flex;gap:3px;height:14px;margin-bottom:10px;border-radius:var(--r-pill);overflow:hidden}
+.sec-briefing .re-bar{display:flex;gap:3px;height:14px;margin-bottom:10px;border-radius:var(--r-sharp);overflow:hidden}
 .sec-briefing .re-bar i{min-width:2px}
 .sec-briefing .re-c0{background:var(--arc)}
 .sec-briefing .re-c1{background:color-mix(in srgb,var(--arc) 70%,var(--display))}
@@ -107,7 +107,7 @@
 .sec-briefing .re-legend th{position:static}
 .sec-briefing .re-legend td{height:28px;font-size:var(--t-sm);color:var(--ink-2)}
 .sec-briefing .re-legend td.num{color:var(--ink)}
-.sec-briefing .re-key{display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:50%;vertical-align:-1px}
+.sec-briefing .re-key{display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:50%;corner-shape:round;vertical-align:-1px}
 .sec-briefing .re-loan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px;margin:14px 0 0;padding:0}
 .sec-briefing .re-loan dt{font-size:var(--t-xs);color:var(--ink-3)}
 .sec-briefing .re-loan dd{margin:4px 0 0;font:600 var(--t-md) var(--num);font-variant-numeric:tabular-nums;color:var(--ink)}

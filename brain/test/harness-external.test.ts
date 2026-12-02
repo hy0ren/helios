@@ -100,12 +100,15 @@ test('each tool runs as helios-agent with Daniel\'s text only: no token, URL or 
   assert.deepEqual(config.disabled_providers, ['anthropic', 'openai']);
   assert.deepEqual(config.permission, { edit: 'allow', bash: 'allow', webfetch: 'allow', external_directory: 'deny' });
   assert.deepEqual(spec('Hermes').args.slice(4, 7), ['hermes', 'chat', '-q']);
-  assert.deepEqual(spec('Antigravity').args.slice(4, 7), ['agy', '-p', '--dangerously-skip-permissions']);
+  assert.deepEqual(spec('Antigravity').args.slice(4, 9), ['agy', '-p', '--output-format', 'stream-json', '--dangerously-skip-permissions']);
+  assert.deepEqual(spec('Antigravity', { model: 'gemini-4-neon-high', effort: 'high', resume: 'ag-9' }).args.slice(4, 15),
+    ['agy', '-p', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--model', 'gemini-4-neon-high', '--effort', 'high', '--resume', 'ag-9']);
   assert.match(spec('Hermes', { transcript: 'Daniel: earlier' }).files['task.md'], /Daniel: earlier[\s\S]*SECRET-TEXT/);
 });
 
 const SCRIPTS: Record<string, string> = {
   cursor: `process.stdout.write(JSON.stringify({type:'system',session_id:'cur-42'})+'\\n'+JSON.stringify({type:'tool_call',subtype:'started',tool_call:{editToolCall:{args:{path:'a.ts'}}}})+'\\n'+JSON.stringify({type:'tool_call',subtype:'started',tool_call:{shellToolCall:{args:{command:'npm test'}}}})+'\\n'+JSON.stringify({type:'result',subtype:'success',result:'All done',session_id:'cur-42'})+'\\n')`,
+  antigravity: `process.stdout.write(JSON.stringify({event:'tool_use',name:'Edit',input:{file_path:'b.ts'}})+'\\n'+JSON.stringify({event:'text',text:'Streamed answer'})+'\\n'+JSON.stringify({event:'result',status:'SUCCESS',session_id:'ag-77',response:'Streamed answer'})+'\\n')`,
   plain: `process.stdout.write('Hermes reply\\n')`,
   silent: `setTimeout(()=>{},60000)`,
   slow: `process.stdout.write('{}\\n');setTimeout(()=>{},60000)`,
@@ -159,6 +162,26 @@ test('Cursor steps become tool rows, the reply is text, and its session id is pa
   await assert.rejects(readFile(join(task, 'task.md'), 'utf8'), { code: 'ENOENT' }, 'turn dir is cleaned up after exit');
   await b.run('Cursor', 'and the next');
   assert.deepEqual(b.calls[1].args.slice(b.calls[1].args.indexOf('--resume'), b.calls[1].args.indexOf('--resume') + 2), ['--resume', 'cur-42']);
+  await b.run('Cursor', 'Replace the last prompt', {
+    historyRevision: 7,
+    history: [{role:'user',text:'Retained prompt'}],
+  });
+  assert.ok(!b.calls[2].args.includes('--resume'));
+  assert.match(b.calls[2].taskText!, /Retained prompt/);
+  assert.doesNotMatch(b.calls[2].taskText!, /and the next/);
+});
+
+test('Antigravity streams tool calls and text, avoids duplicating result text, and resumes next turn', async t => {
+  const b = await backend(t, 'antigravity');
+  const r = await b.run('Antigravity', 'check b.ts');
+  assert.equal(r.error, undefined);
+  assert.deepEqual(r.events[0], { t: 'backend', target: 'Antigravity', reason: 'Antigravity selected' });
+  const calls = r.events.filter(e => e.t === 'tool_call');
+  assert.deepEqual(calls.map(c => [c.risk, c.name]), [['write', 'Edit b.ts']]);
+  assert.deepEqual(r.events.filter(e => e.t === 'text'), [{ t: 'text', v: 'Streamed answer' }]);
+  assert.ok(!b.calls[0].args.includes('--resume'));
+  await b.run('Antigravity', 'follow up');
+  assert.deepEqual(b.calls[1].args.slice(b.calls[1].args.indexOf('--resume'), b.calls[1].args.indexOf('--resume') + 2), ['--resume', 'ag-77']);
 });
 
 test('Hermes answers in plain text and gets the recent transcript', async t => {

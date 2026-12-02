@@ -15,13 +15,12 @@
 /* head: project mark + name; status pill leads the description */
 .sec-projects .page-head h1{display:flex;align-items:center;flex-wrap:wrap;column-gap:12px}
 .sec-projects .pj-title{display:inline-flex;align-items:center;gap:10px;border-radius:var(--r-display)}
-.sec-projects .pj-mark{width:32px;height:32px;flex:none;border-radius:50%;display:grid;place-items:center;color:var(--pj-hue);
-  background:color-mix(in srgb,var(--pj-hue) 8%,transparent);border:1px solid color-mix(in srgb,var(--pj-hue) 30%,transparent)}
-.sec-projects .pj-mark .ic{width:22px;height:22px}
+.sec-projects .pj-mark{width:34px;height:34px;flex:none;border-radius:var(--r-group);display:grid;place-items:center;color:var(--pj-hue);
+  background:color-mix(in srgb,var(--pj-hue) 20%,var(--display))}
+.sec-projects .pj-mark .ic{width:20px;height:20px}
 .sec-projects .page-head .sub{max-width:none}
-.sec-projects .page-head:has(.pj-title) .sub{padding-left:42px}
-.sec-projects .pj-status{display:inline-flex;vertical-align:2px;margin-right:12px}
-.sec-projects .pj-status .pill{font:500 var(--t-sm)/1 var(--ui)}
+.sec-projects .page-head:has(.pj-title) .sub{padding-left:44px}
+.sec-projects .pj-status{display:inline-flex;vertical-align:middle;margin-right:10px}
 
 /* signature display */
 .sec-projects .pj-hero{padding-bottom:16px}
@@ -47,7 +46,7 @@
 .sec-projects .pj-plot .now{stroke:var(--ink);stroke-width:1.5;opacity:.85}
 .sec-projects .pj-gl{position:absolute;left:-44px;width:38px;transform:translateY(-50%);text-align:right;font-size:var(--t-xs);color:var(--ink-3)}
 .sec-projects .pj-end{position:absolute;width:0;height:0}
-.sec-projects .pj-end i{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:var(--arc-hi);box-shadow:0 0 0 3px var(--display)}
+.sec-projects .pj-end i{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;corner-shape:round;background:var(--arc-hi);box-shadow:0 0 0 3px var(--display)}
 .sec-projects .pj-end b{position:absolute;right:10px;bottom:6px;font-size:var(--t-lg);font-weight:600;color:var(--ink);white-space:nowrap}
 .sec-projects .pj-end.ref i{background:var(--tick-hi)}
 .sec-projects .pj-end.ref b{font-size:var(--t-sm);font-weight:500;color:var(--ink-3);right:auto;left:-30px;bottom:auto;top:8px}
@@ -142,17 +141,18 @@
 .sec-projects .pj-project-nav:is(:hover,:focus-visible){color:var(--ink)}
 .sec-projects .pj-project-nav .ic{width:14px;height:14px}
 .sec-projects .pj-portfolio{display:grid}
-.sec-projects .pj-project-row{transition:background-color var(--motion-fast) var(--ease-out);position:relative;display:grid;grid-template-columns:28px minmax(130px,1.2fr) minmax(100px,.7fr) minmax(140px,1fr) 14px;align-items:center;gap:12px;min-width:0;min-height:64px;padding:10px 4px;border-top:1px solid var(--line);border-radius:var(--r-ctl);color:var(--ink);text-decoration:none}
+.sec-projects .pj-project-row{transition:background-color var(--motion-fast) var(--ease-out);position:relative;display:grid;grid-template-columns:32px minmax(130px,1.2fr) minmax(100px,.7fr) minmax(140px,1fr) 14px;align-items:center;gap:12px;min-width:0;min-height:64px;padding:10px 4px;border-top:1px solid var(--line);border-radius:var(--r-ctl);color:var(--ink);text-decoration:none}
 .sec-projects .pj-project-row:first-child{border-top:0}
 .sec-projects .pj-project-row:is(:hover,:focus-visible){background:var(--raised)}
-.sec-projects .pj-project-icon{display:grid;place-items:center;width:28px;height:28px;color:var(--ink-2)}
-.sec-projects .pj-project-icon .ic{width:20px;height:20px}
+.sec-projects .pj-project-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-ctl);background:var(--raised);color:var(--ink-2)}
+.sec-projects .pj-project-icon .ic{width:18px;height:18px}
+.sec-projects .pj-project-row:is(:hover,:focus-visible) .pj-project-icon{background:var(--display);color:var(--ink)}
 .sec-projects .pj-project-row>.ic{grid-column:5;width:14px;height:14px;color:var(--ink-3)}
 .sec-projects .pj-project-info{display:grid;gap:3px;min-width:0}
 .sec-projects .pj-project-info b{font-weight:600;font-size:var(--t-md);line-height:1.3}
 .sec-projects .pj-project-info small{font-size:var(--t-sm);color:var(--ink-2);line-height:1.3}
 .sec-projects .pj-project-stage{font-size:var(--t-sm);line-height:1.35;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sec-projects .pj-project-stage .pill{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-projects .pj-project-stage .badge{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .sec-projects .pj-project-next{font-size:var(--t-sm);line-height:1.4;color:var(--ink-2);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sec-projects .pj-overview-focus{display:grid}
 .sec-projects .pj-overview-focus>.row{min-height:56px}
@@ -163,19 +163,22 @@
 .sec-projects .pj-detail-head h4{margin:0;font-size:var(--t-md);font-weight:600}
 .sec-projects .pj-detail-head>b{font-size:var(--t-md);font-weight:600;line-height:1.35}
 .sec-projects .pj-detail>p{margin:0;line-height:1.5}
-.sec-projects .pj-caption{display:inline-block;font-size:var(--t-xs);line-height:1.4;color:var(--ink-2)}
+.sec-projects .pj-caption{display:inline-flex;align-items:center;gap:4px;margin-top:auto;font-size:var(--t-xs);line-height:1.4;color:var(--ink-2)}
 .sec-projects .pj-decision{display:flex;align-items:center;justify-content:space-between;gap:18px;padding-top:14px;margin-top:14px;border-top:1px solid var(--line)}
 .sec-projects .pj-decision p{margin:0;max-width:64ch;font-size:var(--t-sm);line-height:1.5;color:var(--ink-2)}
 .sec-projects .pj-decision .btn{flex:none}
 
 /* Clothing identity: wordmarks carry the visual weight; concepts are a quiet
    comparison list so choosing a direction remains the primary action. */
-.sec-projects .pj-identity{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:4px 0 16px}
-.sec-projects .pj-identity-option{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:10px;min-width:0;min-height:108px;padding:16px 16px 14px 0;border:0;border-top:2px solid var(--line-2);border-radius:0;background:transparent;text-align:left;color:var(--ink);font:inherit;cursor:pointer}
-.sec-projects .pj-identity-option+.pj-identity-option{padding-left:20px;padding-right:0;border-left:1px solid var(--line)}
-.sec-projects .pj-identity-option:is(:hover,:focus-visible) .pj-wordmark{color:var(--arc-hi)}
-.sec-projects .pj-identity-option[aria-pressed="true"]{border-top-color:var(--arc)}
-.sec-projects .pj-wordmark{font-family:var(--ui);font-size:22px;line-height:1.1;font-weight:600;letter-spacing:-.015em;overflow-wrap:anywhere}
+/* the two directions are big, pressable tiles: the chosen one gets a ring and a check */
+.sec-projects .pj-identity{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:4px 0 16px}
+.sec-projects .pj-identity-option{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:8px;min-width:0;min-height:124px;padding:18px 18px 16px;border:0;border-radius:var(--r-group);background:var(--raised);text-align:left;color:var(--ink);font:inherit;cursor:pointer;
+  transition:background-color var(--motion-fast) var(--ease-out),box-shadow var(--motion-fast) var(--ease-out),transform var(--motion-ui) var(--spring)}
+.sec-projects .pj-identity-option:hover{background:var(--hover)}
+.sec-projects .pj-identity-option:active{transform:scale(.985);transition-duration:0s}
+.sec-projects .pj-identity-option[aria-pressed="true"]{box-shadow:inset 0 0 0 1.5px var(--arc)}
+.sec-projects .pj-identity-option[aria-pressed="true"] .pj-caption{color:var(--arc-hi)}
+.sec-projects .pj-wordmark{font-family:var(--ui);font-size:28px;line-height:1.05;font-weight:600;letter-spacing:-.025em;overflow-wrap:anywhere}
 .sec-projects .pj-identity-option small{font-size:var(--t-sm);color:var(--ink-2);line-height:1.4}
 .sec-projects .pj-concepts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px}
 .sec-projects .pj-concept{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 16px;gap:3px 12px;align-content:center;min-height:58px;padding:10px 4px;border:0;border-top:1px solid var(--line);border-radius:var(--r-ctl);background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}
@@ -286,7 +289,7 @@
 .sec-projects .pj-package small{font-size:var(--t-xs);line-height:1.45;color:var(--ink-2)}
 
 @container main (max-width:760px){
-  .sec-projects .pj-project-row{grid-template-columns:26px minmax(0,1fr) minmax(110px,.7fr) 14px;gap:5px 10px;padding:12px 4px}
+  .sec-projects .pj-project-row{grid-template-columns:32px minmax(0,1fr) minmax(110px,.7fr) 14px;gap:5px 10px;padding:12px 4px}
   .sec-projects .pj-project-icon{grid-row:1/3;align-self:start}
   .sec-projects .pj-project-info{grid-column:2}
   .sec-projects .pj-project-stage{grid-column:3;grid-row:1/3;justify-self:end}
@@ -298,13 +301,12 @@
   .sec-projects .pj-identity-option{min-height:96px}
 }
 @container main (max-width:560px){
-  .sec-projects .pj-project-row{grid-template-columns:24px minmax(0,1fr) 14px;column-gap:9px}
-  .sec-projects .pj-project-icon{grid-row:1/4;width:24px}
+  .sec-projects .pj-project-row{grid-template-columns:32px minmax(0,1fr) 14px;column-gap:10px}
+  .sec-projects .pj-project-icon{grid-row:1/4}
   .sec-projects .pj-project-stage{grid-column:2;grid-row:2;justify-self:start;padding-top:2px}
   .sec-projects .pj-project-next{grid-column:2;grid-row:3;padding-top:3px}
   .sec-projects .pj-project-row>.ic{grid-column:3;grid-row:1/4}
-  .sec-projects .pj-identity-option{padding:14px 0;min-height:92px}
-  .sec-projects .pj-identity-option+.pj-identity-option{padding-left:14px}
+  .sec-projects .pj-identity-option{padding:14px;min-height:100px}
   .sec-projects .pj-wordmark{font-size:20px}
   .sec-projects .pj-concepts{column-gap:14px}
   .sec-projects .pj-decision{align-items:flex-start;flex-direction:column;gap:10px}
@@ -328,7 +330,6 @@
 @container main (max-width:380px){
   .sec-projects .pj-identity{grid-template-columns:minmax(0,1fr)}
   .sec-projects .pj-identity-option{min-height:82px}
-  .sec-projects .pj-identity-option+.pj-identity-option{border-left:0;padding-left:0;margin-top:12px;border-top-width:2px}
   .sec-projects .pj-concepts{grid-template-columns:minmax(0,1fr)}
   .sec-projects .pj-board{grid-template-columns:minmax(0,1fr);gap:16px}
   .sec-projects .pj-week-grid{grid-template-columns:minmax(0,1fr);gap:12px}
@@ -340,7 +341,7 @@
   .sec-projects .pj-project-next{overflow-wrap:anywhere}
 }
 /* press: rows and cards answer on pointer-down */
-.sec-projects :is(.pj-project-row,.pj-identity-option,.pj-concept,.pj-work-card,.pj-session,.pj-package):active{background:var(--hover);transition-duration:0s}
+.sec-projects :is(.pj-project-row,.pj-concept,.pj-work-card,.pj-session,.pj-package):active{background:var(--hover);transition-duration:0s}
 @media (forced-colors:active){
   .sec-projects .pj-gear-row input[type="checkbox"]{appearance:auto}
   .sec-projects .pj-gear-row input[type="checkbox"]:checked::after{display:none}

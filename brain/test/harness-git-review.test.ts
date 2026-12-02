@@ -4,8 +4,79 @@ import { execFileSync } from 'node:child_process';
 import { link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { captureGitCheckpoint, createGitWorktree, gitReview, linkedProjectRoot, prepareCheckpointRestore, prepareGitInit, prepareWorktreeRemoval, stagedGitCommit, updateGitIndex } from '../src/harness/git-review.ts';
+import { captureGitCheckpoint, createGitWorktree, gitReview, linkedProjectRoot, prepareCheckpointRestore, prepareGitBranchSwitch, prepareGitInit, prepareWorktreeRemoval, stagedGitCommit, updateGitIndex } from '../src/harness/git-review.ts';
 import { writeGitHistory, writeGitWorktree } from '../../app/tests/fixtures/git-history.mjs';
+
+test('branch switch preserves local files, rejects stale approval and refuses to overwrite edits', {skip:process.platform!=='darwin'}, async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-switch-test-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'project'), scope={cwd,dirs:[],homeForTests:root};
+  const git=(...args:string[])=>execFileSync('/usr/bin/git',['-C',cwd,...args],{
+    env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'},encoding:'utf8',
+  }).trim();
+  await mkdir(cwd);
+  git('init','-q','-b','feature');
+  const history=await writeGitHistory(cwd,'feature');
+  git('read-tree','--reset','-u',history.head);
+  git('branch','target',history.base);
+  await assert.rejects(prepareGitBranchSwitch(scope,'refs/heads/feature~1'),/existing local Git branch/i);
+  await writeFile(join(cwd,'keep.txt'),'Keep local draft\n');
+  git('add','--','keep.txt');
+  const task=await prepareGitBranchSwitch(scope,'refs/heads/target');
+  assert.equal(task.current,'feature');
+  assert.deepEqual(task.paths,['readme.txt']);
+  await writeFile(join(cwd,'other.txt'),'Change since preview\n');
+  await assert.rejects(task.switch(task.revision,async()=>assert.fail('stale approval')),/checkout changed/i);
+  await writeFile(join(cwd,'readme.txt'),'Do not overwrite me\n');
+  const conflict=await prepareGitBranchSwitch(scope,'refs/heads/target');
+  await assert.rejects(conflict.switch(conflict.revision,async()=>{}),/could not switch/i);
+  assert.equal(git('branch','--show-current'),'feature');
+  assert.equal(await readFile(join(cwd,'readme.txt'),'utf8'),'Do not overwrite me\n');
+  await writeFile(join(cwd,'readme.txt'),'branch-only version\n');
+  const clean=await prepareGitBranchSwitch(scope,'refs/heads/target');
+  assert.deepEqual(await clean.switch(clean.revision,async()=>{}),{branch:'target',head:history.base});
+  assert.equal(await readFile(join(cwd,'readme.txt'),'utf8'),'base-only version\n');
+  assert.equal(await readFile(join(cwd,'keep.txt'),'utf8'),'Keep local draft\n');
+  assert.equal(git('show',':keep.txt'),'Keep local draft');
+  assert.equal(await readFile(join(cwd,'other.txt'),'utf8'),'Change since preview\n');
+  await createGitWorktree(scope,{name:'occupied',start:'refs/heads/feature',attach:true});
+  await assert.rejects(prepareGitBranchSwitch(scope,'refs/heads/feature'),/checked out in another worktree/i);
+});
+
+test('creating a branch keeps staged, unstaged and untracked edits and rechecks its review', {skip:process.platform!=='darwin'}, async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-create-branch-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'project'),scope={cwd,dirs:[],homeForTests:root};
+  await mkdir(cwd);
+  const git=(...args:string[])=>execFileSync('/usr/bin/git',['-C',cwd,...args],{
+    env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'},encoding:'utf8',
+  }).trim();
+  git('init','-q','-b','feature');
+  const {head}=await writeGitHistory(cwd,'feature');
+  git('read-tree','--reset','-u',head);
+  await writeFile(join(cwd,'readme.txt'),'staged edit\n');
+  git('add','readme.txt');
+  await writeFile(join(cwd,'readme.txt'),'working edit\n');
+  await writeFile(join(cwd,'scratch.txt'),'untracked edit\n');
+  await assert.rejects(prepareGitBranchSwitch(scope,'refs/heads/bad..name',true),/valid/i);
+  await assert.rejects(prepareGitBranchSwitch(scope,'refs/heads/feature',true),/exists|conflict/i);
+  await assert.rejects(prepareGitBranchSwitch(scope,'refs/heads/feature/nested',true),/exists|conflict/i);
+  const stale=await prepareGitBranchSwitch(scope,'refs/heads/new/topic',true);
+  assert.equal(stale.creating,true);
+  assert.equal(stale.from,head);
+  assert.deepEqual(stale.paths,[]);
+  await writeFile(join(cwd,'another.txt'),'new file\n');
+  await assert.rejects(stale.switch(stale.revision,async()=>assert.fail('stale approval')),/changed/i);
+  const raced=await prepareGitBranchSwitch(scope,'refs/heads/raced',true);
+  await assert.rejects(raced.switch(raced.revision,async()=>{git('branch','raced');}),/exists|conflict|changed/i);
+  const task=await prepareGitBranchSwitch(scope,'refs/heads/new/topic',true);
+  assert.deepEqual(await task.switch(task.revision,async()=>{}),{branch:'new/topic',head});
+  assert.equal(git('show',':readme.txt'),'staged edit');
+  assert.equal(await readFile(join(cwd,'readme.txt'),'utf8'),'working edit\n');
+  assert.equal(await readFile(join(cwd,'scratch.txt'),'utf8'),'untracked edit\n');
+  assert.equal(git('branch','--show-current'),'new/topic');
+  assert.throws(()=>git('config','--get','branch.new/topic.merge'));
+});
 
 test('Git initialization reviews an existing folder and leaves its files unstaged', { skip: process.platform !== 'darwin' }, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(),'helios-git-init-')));

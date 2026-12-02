@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Comms in live mode against a real brain on a temp vault. The agent CLI is a fixture (HELIOS_TEST_AGENT_CLI): a DM wakes
    Scout, a subagent is spawned and answers, an @mention wakes Ledger into a thread, and a Stop cancels it. Search, edit the
-   topic, and delete a message run through the real API.
+   topic, edit and pin a message and react to it, and delete a message run through the real API.
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/comms-live.mjs */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -41,6 +41,7 @@ try {
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.current.section && Helios.data.list('agents').length === 14 && !Helios.booting);
+  await page.waitForFunction(() => Helios.findPage('comms', 'dm-scout'));
   const log = page.locator('.cm-log'), composer = page.locator('.cm-compose textarea'), send = page.locator('.cm-compose .cm-send');
   const sendText = async text => { await composer.fill(text); await send.click(); };
   const go = async pid => { await page.evaluate(p => Helios.navigate('comms', p), pid); await log.waitFor(); };
@@ -91,13 +92,37 @@ try {
   await page.locator('dialog.dlg button[type="submit"]').click();
   await page.locator('.cm-topic', { hasText: 'Comms live test topic' }).waitFor();
 
-  // 6. Delete Daniel's own "hello": it renders as "Message deleted".
+  // 6. Delete Daniel's own "hello": it renders as "Message deleted" at once; the DELETE reaches the brain once Undo lapses (5s).
   await go('dm-scout');
   const mine = log.locator('.cm-msg', { hasText: 'hello' });
   await mine.hover();
+  const deleted = page.waitForResponse(r => r.request().method() === 'DELETE' && /\/api\/comms\/dm-scout\/messages\//.test(r.url()), { timeout: 10000 });
   await mine.locator('[data-act="delete"]').click();
-  await page.locator('dialog.dlg button[type="submit"]').click();
   await log.locator('.cm-gone', { hasText: 'Message deleted' }).waitFor();
+  assert.equal((await deleted).status(), 200, 'the delete reaches the brain after the undo window');
+
+  // 7a. Edit Daniel's own message: the editor saves through the brain (PATCH) and the message says it was edited.
+  await go('dm-scout');
+  await sendText('first draft');
+  await page.waitForFunction(() => !document.querySelector('.cm-state'));   /* the live send replaces its pending copy */
+  const draft = log.locator('.cm-msg', { hasText: 'first draft' });
+  await draft.hover();
+  await draft.locator('[data-act="edit"]').click();
+  await page.locator('.cm-edit textarea').fill('second draft');
+  await page.locator('.cm-edit textarea').press('Enter');
+  await log.locator('.cm-msg', { hasText: 'second draft' }).locator('.cm-edited').waitFor();
+  assert.equal(await log.locator('.cm-msg', { hasText: 'first draft' }).count(), 0, 'the edit replaces the text');
+
+  // 7b. Pin the message: the Pinned button counts it. A reaction adds Daniel's chip.
+  const edited = log.locator('.cm-msg', { hasText: 'second draft' });
+  await edited.hover();
+  await edited.locator('[data-act="pin"]').click();
+  await page.waitForFunction(() => document.querySelector('.cm-pin-n')?.textContent === '1');
+  assert.equal(await page.locator('.cm-pins').isVisible(), true, 'a pin shows the Pinned button');
+  await edited.hover();
+  await edited.locator('[data-act="react"]').click();
+  await page.locator('.menu-item', { hasText: '✅' }).click();
+  await edited.locator('.cm-react.on', { hasText: '✅' }).waitFor();
 
   // 7. The sidebar lists #general and a DM for each agent.
   await page.locator('#tree .t-row[data-page="general"]').waitFor();

@@ -114,7 +114,8 @@
     historyError.textContent=state.historyError ?? '';
     historyError.hidden=!state.historyError;
     const running=state.status==='Shell running';
-    start.disabled=running||state.status==='Stopping shell…'||state.status==='Starting shell…';
+    get('status').dataset.state=running?'running':state.status==='Action failed'?'failed':'idle';
+    start.disabled=state.readOnly||running||state.status==='Stopping shell…'||state.status==='Starting shell…';
     interrupt.disabled=stop.disabled=!running;
     syncMode();
     updateSelection();

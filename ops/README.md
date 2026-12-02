@@ -22,7 +22,12 @@ Secrets live in the repo's gitignored `.env` (mode 0600; Daniel's call Nov 19). 
     # B2 repos only (required when the repo starts with b2:):
     B2_ACCOUNT_ID=…
     B2_ACCOUNT_KEY=…
-The repo sits in ~/Documents, which iCloud syncs, so `.env` is uploaded to iCloud as plain text.
+The repo sits in ~/Documents, which iCloud syncs, so `.env` is uploaded to iCloud as plain text unless you exclude the folder from iCloud Drive:
+
+    bash ops/unsync-github.sh --dry-run
+    bash ops/unsync-github.sh
+
+That moves `~/Documents/GitHub` to `~/Documents/GitHub.nosync` (stopping iCloud sync and `dataless` evictions) and leaves a `~/Documents/GitHub -> GitHub.nosync` symlink so existing paths and launchd plists keep working.
 Keep the passphrase somewhere only you hold: without it the backup is unrecoverable.
 
 Initialise once, then test:

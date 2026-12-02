@@ -86,6 +86,37 @@ test('steering refreshes a managed turn before acting on the model’s stale pro
   assert.equal(await f.harness.steer(id,turnId,'Too late',false),false);
 });
 
+test('a queued message can steer the active turn exactly once', {timeout:10_000}, async t => {
+  const started=Promise.withResolvers<void>(), release=Promise.withResolvers<void>(), prompts:string[]=[];
+  const codex = async function* ({prompt}: {prompt:string}) {
+    prompts.push(prompt);
+    if (prompts.length===1) {started.resolve();await release.promise;}
+    yield {kind:'text',text:'{"final":"Finished"}'};
+    yield {kind:'done'};
+  };
+  const f=await fixture(t,{tools:[],codex});
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Codex',mode:'plan'});
+  const {turnId}=await f.harness.send(id,'Initial request');
+  await started.promise;
+  try {
+    const queued=await f.harness.send(id,'Queued direction');
+    const steering=f.harness.steerQueued(id,turnId,queued.turnId);
+    await f.harness.cancelQueued(id,turnId);
+    release.resolve();
+    assert.equal(await steering,true);
+    const events=await settle(f.harness,id);
+    assert.equal(prompts.length,2);
+    assert.match(prompts[1],/Queued direction/);
+    assert.ok(events.some(e=>e.t==='steer'&&e.turnId===turnId&&e.queuedTurnId===queued.turnId));
+    assert.ok(!events.some(e=>e.turnId===queued.turnId&&e.t==='done'));
+    assert.equal(await f.harness.cancelQueued(id,queued.turnId),false);
+    await f.harness.close();
+    const recovered=await createHarness({vault:f.vault,index:new Index(':memory:'),log:new EventLog(f.vault),dataDir:f.dir});
+    try {assert.deepEqual(recovered.events(id),events);}
+    finally {await recovered.close();}
+  } finally {release.resolve();}
+});
+
 test('local steering stays local and carries the stricter sensitivity forward', {timeout:10_000}, async t => {
   const first = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const prompts: any[] = [];

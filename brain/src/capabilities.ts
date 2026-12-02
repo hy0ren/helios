@@ -1,12 +1,13 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 export type Level = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export const LEVELS: readonly Level[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 export interface ModelCaps { levels: Level[]; fast: string | null; ultra: boolean }   // fast: the note to show, null when absent
-export interface Capabilities { claude: Record<string, ModelCaps>; codex: Record<string, ModelCaps>; codexDefault: string }
+export interface Capabilities { claude: Record<string, ModelCaps>; codex: Record<string, ModelCaps>; codexDefault: string; antigravity?: { id: string; label: string }[] }
 
 export const CLAUDE_FALLBACK: ModelCaps = { levels: [...LEVELS], fast: null, ultra: false };
 export const CODEX_FALLBACK: ModelCaps = { levels: ['low', 'medium', 'high'], fast: null, ultra: false };
@@ -64,13 +65,46 @@ function probeClaude(): Promise<unknown> {
   });
 }
 
-export function createCapabilities(o: { probe?: () => Promise<unknown>; home?: string; now?: () => number } = {}) {
+export function parseAntigravityModels(stdout: string): { id: string; label: string }[] {
+  const out: { id: string; label: string }[] = [], seen = new Set<string>();
+  const clean = stdout.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+  for (const raw of clean.split(/\r?\n/)) {
+    const line = raw.split('\r').pop()!.trim();
+    const m = /^([a-zA-Z0-9][a-zA-Z0-9._:-]{1,79})\s{2,}(.+)$/.exec(line);
+    if (!m || !/^gemini-/i.test(m[1]) || seen.has(m[1])) continue;
+    seen.add(m[1]);
+    out.push({ id: m[1], label: m[2].trim() });
+  }
+  return out;
+}
+
+async function probeAntigravity(home: string): Promise<{ id: string; label: string }[]> {
+  for (const bin of ['agy', join(home, '.local/bin/agy'), join(home, '.antigravity/bin/agy'), '/opt/homebrew/bin/agy', '/usr/local/bin/agy']) {
+    try {
+      const { stdout } = await promisify(execFile)(bin, ['models'], { timeout: 10_000 });
+      const parsed = parseAntigravityModels(stdout);
+      if (parsed.length) return parsed;
+    } catch { /* try next path */ }
+  }
+  return [];
+}
+
+export function createCapabilities(o: { probe?: () => Promise<unknown>; probeAgy?: () => Promise<{ id: string; label: string }[]>; home?: string; now?: () => number } = {}) {
   const probe = o.probe ?? probeClaude, home = o.home ?? homedir(), now = o.now ?? Date.now;
+  const probeAgy = o.probeAgy ?? (o.probe ? async () => [] : () => probeAntigravity(home));
   let cached: { at: number; value: Capabilities } | undefined, failedAt: number | undefined, inflight: Promise<Record<string, ModelCaps>> | undefined;
+  let agyCached: { at: number; models: { id: string; label: string }[] } | undefined, agyInflight: Promise<{ id: string; label: string }[]> | undefined;
   async function readCodex() {
     const codex = await readFile(join(home, '.codex/models_cache.json'), 'utf8').then(s => parseCodexCache(JSON.parse(s))).catch(() => ({}));
     const codexDefault = await readFile(join(home, '.codex/config.toml'), 'utf8').then(s => /^model\s*=\s*"([^"]+)"/m.exec(s)?.[1] ?? '').catch(() => '');
     return { codex, codexDefault };
+  }
+  async function readAgy(): Promise<{ id: string; label: string }[]> {
+    const at = now();
+    if (agyCached && at - agyCached.at < (agyCached.models.length ? DAY : FAIL_WAIT)) return agyCached.models;
+    const models = await (agyInflight ??= probeAgy().catch(() => []).finally(() => { agyInflight = undefined; }));
+    agyCached = { at: now(), models };
+    return models;
   }
   // One probe at a time, shared by concurrent callers. An answer without a model list counts as a failure.
   function probeOnce() {
@@ -81,11 +115,11 @@ export function createCapabilities(o: { probe?: () => Promise<unknown>; home?: s
   }
   async function all(): Promise<Capabilities> {
     if (cached && now() - cached.at < DAY) return cached.value;
-    const at = now(), codex = await readCodex();
+    const at = now(), [codex, antigravity] = await Promise.all([readCodex(), readAgy()]);
     // A failed probe is remembered for 5 minutes: the fallback serves meanwhile, without a 10-second stall per call.
-    if (failedAt !== undefined && at - failedAt < FAIL_WAIT) return { claude: {}, ...codex };
-    try { cached = { at, value: { claude: await probeOnce(), ...codex } }; failedAt = undefined; return cached.value; }
-    catch { failedAt = at; return { claude: {}, ...codex }; }
+    if (failedAt !== undefined && at - failedAt < FAIL_WAIT) return { claude: {}, ...codex, ...(antigravity.length ? { antigravity } : {}) };
+    try { cached = { at, value: { claude: await probeOnce(), ...codex, ...(antigravity.length ? { antigravity } : {}) } }; failedAt = undefined; return cached.value; }
+    catch { failedAt = at; return { claude: {}, ...codex, ...(antigravity.length ? { antigravity } : {}) }; }
   }
   return {
     all,

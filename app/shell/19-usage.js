@@ -5,7 +5,8 @@
   const SAMPLE = { at: new Date().toISOString(), tools: [
     { tool: 'claude', name: 'Claude', status: 'ok', plan: 'max', windows: [{ label: '5 hours', usedPct: 32, resetsAt: new Date(Date.now() + 9e6).toISOString() }, { label: 'Weekly', usedPct: 18, resetsAt: new Date(Date.now() + 3e8).toISOString() }], banked: [], bankedKnown: false },
     { tool: 'codex', name: 'Codex', status: 'ok', plan: 'plus', windows: [{ label: '5 hours', usedPct: 4, resetsAt: new Date(Date.now() + 14e6).toISOString() }, { label: 'Weekly', usedPct: 1, resetsAt: new Date(Date.now() + 4e8).toISOString() }], banked: [{ title: 'Full reset (Weekly + 5 hr)', expiresAt: new Date(Date.now() + 2e9).toISOString() }], bankedKnown: true },
-    { tool: 'cursor', name: 'Cursor', status: 'signed-out', windows: [], banked: [], bankedKnown: false, note: 'Run cursor-agent login to connect it.' } ] };
+    { tool: 'cursor', name: 'Cursor', status: 'signed-out', windows: [], banked: [], bankedKnown: false, note: 'Run cursor-agent login to connect it.' },
+    { tool: 'antigravity', name: 'Antigravity', status: 'unavailable', windows: [], banked: [], bankedKnown: false, note: 'Installed, but Antigravity’s command line doesn’t report quota limits. Check usage in Antigravity.' } ] };
   let data = null, loaded = 0, loading = null, failed = false;
   function load(fresh = false) {
     if (!H.live) { data = SAMPLE; return Promise.resolve(data); }

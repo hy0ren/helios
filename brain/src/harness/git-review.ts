@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, resolve as absolutePath } from 'node:path';
 import { promisify } from 'node:util';
@@ -242,8 +242,9 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     const home = scope.homeForTests ?? homedir();
     const xdg = (!scope.homeForTests && process.env.XDG_CONFIG_HOME) || join(home,'.config');
     const global = scope.homeForTests ? undefined : process.env.GIT_CONFIG_GLOBAL;
-    const system = scope.homeForTests ? undefined : process.env.GIT_CONFIG_SYSTEM;
-    const paths = [join(home,'.gitconfig'),join(xdg,'git/config'),'/private/etc/gitconfig',global,system]
+    // Apple's Git opens /etc/gitconfig through a symlink. Use the sandboxed path directly.
+    const system = scope.homeForTests ? undefined : process.env.GIT_CONFIG_SYSTEM ?? '/private/etc/gitconfig';
+    const paths = [join(home,'.gitconfig'),join(xdg,'git/config'),global,system]
       .filter((path): path is string=>typeof path==='string' && isAbsolute(path));
     return {paths,environment:{HOME:home,XDG_CONFIG_HOME:xdg,GIT_CONFIG_GLOBAL:global,GIT_CONFIG_SYSTEM:system,
       GIT_CONFIG_NOSYSTEM:scope.homeForTests ? '1' : process.env.GIT_CONFIG_NOSYSTEM}};
@@ -488,6 +489,32 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     const update = ['-c', 'core.logAllRefUpdates=false', 'update-ref', '--no-deref'];
     await read(remove ? [...update, '-d', ref, commit] : [...update, ref, commit, '0'.repeat(commit.length)], { sandbox });
   };
+  const switchBranch = async (branch:string, paths:string[], start?:string) => {
+    const locations = new Set(['HEAD','HEAD.lock','index','index.lock','logs','logs/HEAD'].map(path=>join(gitDir,path)));
+    if(start!==undefined){
+      for(const base of [join(common,'refs/heads'),join(common,'logs/refs/heads')]){
+        const refPath=join(base,branch);
+        locations.add(refPath+'.lock');
+        for(let path=refPath;path!==common;path=dirname(path))locations.add(path);
+      }
+    }
+    for(const path of paths){
+      for(let absolute=join(cwd,path);absolute!==cwd;absolute=dirname(absolute))locations.add(absolute);
+    }
+    for(const location of locations){
+      if(await canonical(location)!==location||deniedByPolicy(location,policy,true)||
+        protectedPaths.some(root=>inside(root,location)||inside(location,root)))throw Error('The branch switch touches a protected path');
+      const entry=await lstat(location).catch(error=>{
+        if(error.code!=='ENOENT')throw error;
+      });
+      if(entry&&!entry.isDirectory()&&(!entry.isFile()||entry.nlink!==1))throw Error('The branch switch touches an unsupported file');
+    }
+    const sandbox=(await profile(readScopes,null,protectedPaths,undefined,policy,git,{roots:[],paths:[...locations,cwd]})).source;
+    try {
+      await read(['-c','core.splitIndex=false','-c','core.untrackedCache=false','switch','--no-guess',
+        '--no-recurse-submodules','--no-overwrite-ignore',...(start!==undefined?['--create',branch,'--no-track',start]:['--',branch])],{sandbox});
+    }catch{throw Error('Git could not switch branches. Check for local edits or a branch checked out in another worktree.');}
+  };
   const importPack = async (input: string) => {
     const objects = join(common,'objects'), pack = join(objects,'pack');
     for (const path of [objects,pack]) {
@@ -503,7 +530,7 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     catch { throw Error('Could not import the verified pull request into this checkout'); }
   };
   return { cwd, gitDir, common, protectedPaths, policy, run, read, removeWorktree, updateIndex, applyIndexHunk, commitSnapshot, restoreEdits, restoreSeries, checkpointRef, importPack,
-    checkPushConfig,makePushPack };
+    checkPushConfig,makePushPack,switchBranch };
 }
 
 type Checkout = NonNullable<Awaited<ReturnType<typeof openCheckout>>>;
@@ -750,6 +777,90 @@ export async function prepareWorktreeRemoval(scope: ScopeContext, path: string) 
   }};
 }
 
+export async function prepareWorktreeGroupRemoval(scope: ScopeContext, allowMissingParent = false) {
+  const paths = [scope.cwd, ...scope.dirs].map(path => absolutePath(path));
+  if (paths.length < 2 || new Set(paths).size !== paths.length) throw Error('Choose distinct worktrees in one group');
+  const parent = dirname(paths[0]);
+  if (paths.some(path => dirname(path) !== parent) || await canonical(parent) !== parent) {
+    throw Error('Choose worktrees in one canonical group folder');
+  }
+  const protectedPaths = await protectedRoots(scope), policy = await protection(scope);
+  if (deniedByPolicy(parent, policy, true) || protectedPaths.some(root => inside(root, parent) || inside(parent, root))) {
+    throw Error('The group contains protected Helios data');
+  }
+  const readGroup = () => lstat(parent,{bigint:true}).catch(error=>{
+    if(allowMissingParent&&error.code==='ENOENT')return null;
+    throw error;
+  });
+  const groupInfo = await readGroup();
+  if(!groupInfo){
+    const revision=createHash('sha256').update(JSON.stringify([parent,paths,null])).digest('hex');
+    return {path:parent,repositories:paths.map(path=>({path,missing:true as const})),revision,async remove(confirmed:string){
+      if(confirmed!==revision||await readGroup()||await canonical(parent)!==parent)throw Error('The group changed. Check cleanup again.');
+      return {path:parent,removed:[]};
+    }};
+  }
+  if (!groupInfo.isDirectory()) throw Error('The group folder changed. Check cleanup again.');
+  const identity = [String(groupInfo.dev), String(groupInfo.ino), String(groupInfo.birthtimeNs)];
+  const checkContainer = async () => {
+    const info = await lstat(parent, {bigint:true});
+    if (!info.isDirectory() || await realpath(parent) !== parent ||
+      JSON.stringify([String(info.dev),String(info.ino),String(info.birthtimeNs)]) !== JSON.stringify(identity)) {
+      throw Error('The group folder changed. Check cleanup again.');
+    }
+    const entries = await readdir(parent);
+    if (entries.some(name => !paths.includes(join(parent,name)))) throw Error('The group folder contains unrelated files');
+    return new Set(entries.map(name=>join(parent,name)));
+  };
+  const inspect = async () => {
+    await checkContainer();
+    const members: ({path:string; branch?:string; revision:string; remove:(confirmed:string)=>Promise<void>} | {path:string; revision:null})[] = [];
+    for (const path of paths) {
+      const entry = await lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      if (!entry) { members.push({path,revision:null}); continue; }
+      if (!entry.isDirectory() || await realpath(path) !== path || deniedByPolicy(path,policy,true) ||
+        protectedPaths.some(root => inside(root,path) || inside(path,root))) throw Error('The worktree folder changed or is protected');
+      const memberScope = {...scope,cwd:path,dirs:[],protectedPaths};
+      await resolve('.',memberScope);
+      const linked = await openCheckout(memberScope,true);
+      if (!linked || linked.gitDir === linked.common) throw Error('Every group member must be a linked worktree');
+      const original = dirname(linked.common);
+      const sourceScope = {...scope,cwd:original,dirs:[],protectedPaths};
+      const source = await openCheckout(sourceScope);
+      if (!source || source.cwd !== original || source.gitDir !== linked.common || source.common !== linked.common) {
+        throw Error('Unable to verify the original repository');
+      }
+      members.push(await prepareWorktreeRemoval(sourceScope,path));
+    }
+    const revision = createHash('sha256').update(JSON.stringify([parent,identity,members.map(member => [member.path,member.revision])])).digest('hex');
+    return {members,revision};
+  };
+  const preview = await inspect();
+  return {path:parent,repositories:preview.members.map(member => ({path:member.path,...(member.revision===null?{missing:true as const}:
+    member.branch?{branch:member.branch}:{})})),
+    revision:preview.revision,async remove(confirmed:string) {
+      if (confirmed !== preview.revision || (await inspect()).revision !== confirmed) throw Error('The group changed. Check cleanup again.');
+      const removed:string[] = [];
+      try {
+        for (const member of preview.members) {
+          if (!('remove' in member)) continue;
+          // Each removal repeats its own checks; the group identity and contents must also stay intact.
+          const present=await checkContainer();
+          if (preview.members.some(item=>present.has(item.path)!==(item.revision!==null&&!removed.includes(item.path)))) {
+            throw Error('The group changed. Check cleanup again.');
+          }
+          await member.remove(member.revision);
+          removed.push(member.path);
+        }
+        if ((await checkContainer()).size) throw Error('The group changed. Check cleanup again.');
+        await rmdir(parent);
+        return {path:parent,removed};
+      } catch (error) {
+        throw Error(`${(error as Error).message}${removed.length ? ` Removed: ${removed.join(', ')}.` : ''}`);
+      }
+    }};
+}
+
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 async function newFileEdits(checkout: NonNullable<Awaited<ReturnType<typeof openCheckout>>>, scope: ScopeContext) {
   const { cwd, policy, protectedPaths, read } = checkout;
@@ -832,8 +943,8 @@ async function repositoryIdentity(common: string) {
   return `${info.dev}:${info.ino}`;
 }
 
-export async function captureGitCheckpoint(scope: ScopeContext): Promise<GitCheckpoint> {
-  const checkout = await openCheckout(scope);
+export async function captureGitCheckpoint(scope: ScopeContext, linkedOnly = false): Promise<GitCheckpoint> {
+  const checkout = await openCheckout(scope, linkedOnly);
   if (!checkout) throw Error('Open a Git checkout to save a checkpoint');
   const { common, run } = checkout;
   const repository = await repositoryIdentity(common);
@@ -858,8 +969,8 @@ export async function comparisonCheckpoint(scope: ScopeContext, start: string, c
 }
 
 type RestoreStep = {patch:Buffer;reverse?:true;staged?:true};
-export async function prepareCheckpointRestore(scope:ScopeContext, saved:GitCheckpoint) {
-  const checkout=await openCheckout(scope);
+async function checkpointRestorePlan(scope:ScopeContext, saved:GitCheckpoint, linkedOnly = false) {
+  const checkout=await openCheckout(scope,linkedOnly);
   if(!checkout||checkout.common!==saved.common||await repositoryIdentity(checkout.common)!==saved.repository){
     throw Error('This checkpoint belongs to a different repository');
   }
@@ -945,6 +1056,10 @@ export async function prepareCheckpointRestore(scope:ScopeContext, saved:GitChec
     }) : [];
   return {path:checkout.cwd,commit:saved.commit,currentCommit:prepared.current.commit,
     paths:prepared.paths,stagedPaths,revision:prepared.revision,
+    inspect,
+    async apply(current:Awaited<ReturnType<typeof inspect>>) {
+      await checkout.restoreSeries(current.current.commit,current.paths,current.transition,false);
+    },
     async restore(confirmed:string, recover:(snapshot:GitCheckpoint)=>Promise<void>){
       const current=await inspect();
       if(current.revision!==confirmed||confirmed!==prepared.revision)throw Error('The checkout changed. Review the restore again.');
@@ -953,6 +1068,82 @@ export async function prepareCheckpointRestore(scope:ScopeContext, saved:GitChec
       const latest=await inspect();
       if(latest.revision!==confirmed)throw Error('The checkout changed. Review the restore again.');
       await checkout.restoreSeries(latest.current.commit,latest.paths,latest.transition,false);
+    }};
+}
+
+export async function prepareCheckpointRestore(scope:ScopeContext, saved:GitCheckpoint, linkedOnly = false) {
+  const {inspect: _inspect, apply: _apply, ...plan} = await checkpointRestorePlan(scope,saved,linkedOnly);
+  return plan;
+}
+
+export type GroupedCheckpoint = GitCheckpoint & {companions?: {path:string;snapshot:GitCheckpoint}[]};
+export async function prepareGroupedCheckpointRestore(scope:ScopeContext, saved:GroupedCheckpoint, linkedOnly = false) {
+  if (!saved.companions?.length) return {...await prepareCheckpointRestore({...scope,dirs:[]},saved,linkedOnly),repositories:undefined};
+  const protectedPaths = await protectedRoots(scope), policy = await protection(scope);
+  const seen = new Set<string>();
+  async function checkedScope(path:string, main = false): Promise<ScopeContext> {
+    if ((!main && !scope.dirs.includes(path)) || !isAbsolute(path) || await realpath(path).catch(() => '') !== path ||
+        deniedByPolicy(path,policy,true) || protectedPaths.some(root => inside(root,path) || inside(path,root))) {
+      throw Error('A checkpoint repository is outside the writable project scope');
+    }
+    const target = {...scope,cwd:path,dirs:[]};
+    if (await resolve('.',target) !== path) throw Error('A checkpoint repository changed. Review the restore again.');
+    return target;
+  }
+  const members = [{path:scope.cwd,snapshot:saved},...saved.companions];
+  for (const [index,member] of members.entries()) {
+    await checkedScope(member.path,index === 0);
+    if ([...seen].some(path=>inside(path,member.path) || inside(member.path,path))) throw Error('Overlapping checkpoint repositories');
+    seen.add(member.path);
+  }
+  async function prepareAll() {
+    const plans:Awaited<ReturnType<typeof checkpointRestorePlan>>[] = [];
+    for (const [index,member] of members.entries()) {
+      const target = await checkedScope(member.path,index === 0);
+      plans.push(await checkpointRestorePlan(target,member.snapshot,linkedOnly));
+    }
+    return plans;
+  }
+  const plans = await prepareAll();
+  const revision = (items:typeof plans) => createHash('sha256').update(JSON.stringify(
+    items.map((plan,index)=>[members[index].path,members[index].snapshot,plan.revision])
+  )).digest('hex');
+  const preparedRevision = revision(plans);
+  const repositories = plans.map(plan=>({path:plan.path,commit:plan.commit,currentCommit:plan.currentCommit,
+    paths:plan.paths,stagedPaths:plan.stagedPaths}));
+  const paths = [...new Set(repositories.flatMap(repo=>repo.paths.map(path=>join(repo.path,path))))].sort();
+  const stagedPaths = [...new Set(repositories.flatMap(repo=>repo.stagedPaths.map(path=>join(repo.path,path))))].sort();
+  async function checkCurrent() {
+    const states=[];
+    for(const [index,plan] of plans.entries()){
+      await checkedScope(plan.path,index===0);
+      const state=await plan.inspect();
+      if(state.revision!==plan.revision)throw Error('The checkout changed. Review the restore again.');
+      states.push(state);
+    }
+    return states;
+  }
+  return {...repositories[0],paths,stagedPaths,revision:preparedRevision,repositories,
+    async restore(confirmed:string,recover:(snapshot:GroupedCheckpoint)=>Promise<void>) {
+      if (confirmed !== preparedRevision) throw Error('The checkout changed. Review the restore again.');
+      if (!paths.length) throw Error('The checkout already matches this checkpoint');
+      const states=await checkCurrent();
+      await recover({...states[0].current,companions:states.slice(1).map((state,index)=>({path:members[index+1].path,snapshot:state.current}))});
+      await checkCurrent();
+      const started:string[] = [], applied:string[] = [];
+      try {
+        for (const [index,plan] of plans.entries()) {
+          if (!plan.paths.length) continue;
+          await checkedScope(plan.path,index===0);
+          const state=await plan.inspect();
+          if(state.revision!==plan.revision)throw Error('The checkout changed. Review the restore again.');
+          started.push(plan.path);
+          await plan.apply(state);
+          applied.push(plan.path);
+        }
+      } catch (error) {
+        throw Error(`Checkpoint restore failed. Started: ${started.join(', ') || 'none'}. Applied: ${applied.join(', ') || 'none'}. ${(error as Error).message}`,{cause:error});
+      }
     }};
 }
 
@@ -1167,7 +1358,11 @@ async function requireRecentCommit(run: GitRead, range: string[] | null, id: str
   if (!ids.includes(id)) throw Error('This commit is outside the recent commits. Refresh the list.');
 }
 
-export async function createGitWorktree(scope: ScopeContext, { name, start, base, branch, attach, carryEdits }: WorktreeRequest, origin?: WorktreeOrigin) {
+export async function createGitWorktree(scope: ScopeContext, request: WorktreeRequest, origin?: WorktreeOrigin) {
+  return createWorktree(scope, request, origin);
+}
+
+async function createWorktree(scope: ScopeContext, { name, start, base, branch, attach, carryEdits }: WorktreeRequest, origin?: WorktreeOrigin, destination?: string) {
   const checkpoint = origin && 'checkpoint' in origin ? origin.checkpoint : undefined;
   const pullRepository = origin && 'pullRepository' in origin ? origin.pullRepository : undefined;
   if (typeof name !== 'string' || !name || name.length > 100 || name.trim() !== name || basename(name) !== name
@@ -1187,7 +1382,7 @@ export async function createGitWorktree(scope: ScopeContext, { name, start, base
   const checkout = await openCheckout(scope);
   if (!checkout) throw Error('Open a Git checkout to create a worktree');
   const { cwd, common, protectedPaths, policy, run } = checkout;
-  const path = join(dirname(cwd), name), registry = join(common, 'worktrees');
+  const path = destination ?? join(dirname(cwd), name), registry = join(common, 'worktrees');
   const protectedLocation = (p: string) => deniedByPolicy(p, policy, true) || protectedPaths.some(root => inside(root, p) || inside(p, root));
   if ([path, registry].some(protectedLocation)) {
     throw Error('Worktree destination or registry is protected');
@@ -1277,6 +1472,162 @@ export async function createGitWorktree(scope: ScopeContext, { name, start, base
   }
 }
 
+
+export async function createGitWorktreeGroup(scope: ScopeContext, request: WorktreeRequest, repositories: readonly string[], options?: {checkpoint?: GroupedCheckpoint; siblingOfGroup?: true}) {
+  // Resolve each selection against the original scope before granting it a checkout scope.
+  const main = await openCheckout(scope);
+  if (!main) throw Error('Open a Git checkout to create a worktree');
+  if (!Array.isArray(repositories) || repositories.length > 32) throw Error('Invalid companion repositories');
+  const checkouts = [main];
+  for (const repository of repositories) {
+    if (typeof repository !== 'string') throw Error('Invalid companion repository');
+    const path = await resolve(repository, scope);
+    const checkout = await openCheckout({ ...scope, cwd: path, dirs: [], protectedPaths: main.protectedPaths });
+    if (!checkout || checkout.cwd !== path) throw Error('Choose a Git checkout for each companion repository');
+    if (checkouts.some(existing => existing.common === checkout.common)) throw Error('Choose distinct Git repositories');
+    checkouts.push(checkout);
+  }
+  for (const checkout of checkouts) {
+    if (deniedByPolicy(checkout.cwd, checkout.policy, true) || checkout.protectedPaths.some(root => inside(root, checkout.cwd) || inside(checkout.cwd, root))) {
+      throw Error('Choose repositories outside protected Helios data');
+    }
+  }
+  const name = request.name;
+  if (typeof name !== 'string' || !name || name.length > 100 || name.trim() !== name || basename(name) !== name
+    || name === '.' || name === '..' || name.toLowerCase() === '.git' || /[\\\r\n\0]/.test(name)) throw Error('Invalid worktree folder name');
+  const projectRoot = options?.siblingOfGroup ? await linkedProjectRoot({...scope, dirs: []}) : main.cwd;
+  if (!projectRoot) throw Error('Unable to verify the original project for this worktree group');
+  const container = join(dirname(projectRoot), name);
+  const forbidden = (path: string) => deniedByPolicy(path, main.policy, true)
+    || main.protectedPaths.some(root => inside(root, path) || inside(path, root));
+  if (forbidden(container) || await canonical(container) !== container) throw Error('Worktree destination is protected or changed');
+  const names = new Set<string>();
+  const paths = checkouts.map(checkout => {
+    const base = basename(checkout.cwd);
+    let child = base, suffix = 2;
+    while (names.has(child.normalize('NFC').toLowerCase())) child = `${base}-${suffix++}`;
+    names.add(child.normalize('NFC').toLowerCase());
+    return join(container, child);
+  });
+  if (request.branch !== undefined) {
+    if (typeof request.branch !== 'string' || !request.branch || request.branch.length > 120 || request.branch.startsWith('-')
+      || request.branch === 'HEAD' || !validPath(request.branch) || /[\x00-\x20\x7f\\]/.test(request.branch)) throw Error('Invalid branch name');
+    const ref = 'refs/heads/' + request.branch;
+    for (const checkout of checkouts) {
+      await checkout.run(['check-ref-format', ref]).catch(() => { throw Error('Invalid branch name'); });
+      if ((await checkout.run(['for-each-ref', '--format=%(refname)', ref])).split('\n').includes(ref)) throw Error(`Branch ${request.branch} already exists in ${checkout.cwd}.`);
+    }
+  }
+  const checkpoint = options?.checkpoint;
+  let snapshots: GitCheckpoint[] | undefined;
+  if (checkpoint) {
+    if (request.start !== 'HEAD' || request.carryEdits || request.attach || request.base) throw Error('Invalid worktree checkpoint');
+    const companions = checkpoint.companions ?? [];
+    if (!Array.isArray(companions) || companions.length !== repositories.length) throw Error('Choose every checkpoint repository');
+    const byPath = new Map<string, GitCheckpoint>();
+    for (const member of companions) {
+      if (!member || typeof member.path !== 'string' || byPath.has(member.path) || !member.snapshot) throw Error('Invalid checkpoint repositories');
+      byPath.set(member.path, member.snapshot);
+    }
+    snapshots = [checkpoint];
+    for (const checkout of checkouts.slice(1)) {
+      const snapshot = byPath.get(checkout.cwd);
+      if (!snapshot) throw Error('Choose every checkpoint repository');
+      snapshots.push(snapshot);
+      byPath.delete(checkout.cwd);
+    }
+    if (byPath.size) throw Error('Choose every checkpoint repository');
+    for (const [index, checkout] of checkouts.entries()) {
+      const saved = snapshots[index];
+      if (saved.common !== checkout.common || saved.repository !== await repositoryIdentity(checkout.common)) throw Error('This checkpoint belongs to a different repository');
+      if (!commitId.test(saved.commit) || (await checkout.run(['rev-parse', '--verify', '--quiet', saved.commit + '^{commit}'], true)).trim() !== saved.commit) {
+        throw Error('The checkpoint’s starting commit is unavailable in this repository');
+      }
+    }
+  }
+  const starts = await Promise.all(checkouts.slice(1).map(async checkout => {
+    if (checkpoint) return 'HEAD';
+    const candidate = branchRef.test(request.start) ? request.start : request.base;
+    if (candidate && branchRef.test(candidate)) {
+      const refs = await checkout.run(['for-each-ref', '--format=%(refname)%09%(symref)', candidate]);
+      if (refs.split('\n').includes(candidate + '\t')) return candidate;
+    }
+    return 'HEAD';
+  }));
+  for (let i = 0; !checkpoint && i < checkouts.length; i++) {
+    const checkout = checkouts[i], start = i ? starts[i - 1] : request.start;
+    try {
+      const resolved = start === 'HEAD' || commitId.test(start) ? start : await branchId(checkout.run, start);
+      const commit = (await checkout.run(['rev-parse', '--verify', '--quiet', resolved + '^{commit}'], true)).trim();
+      if (!commitId.test(commit)) throw Error('Starting commit is unavailable');
+    } catch { throw Error(`Starting commit is unavailable in ${checkout.cwd}.`); }
+  }
+  const created: { scope: ScopeContext; path: string; identity: [bigint, bigint]; branch?: string }[] = [];
+  let containerCreated = false;
+  let containerIdentity: [bigint, bigint] | undefined;
+  const cleanup = async () => {
+    const leftovers: string[] = [];
+    for (const item of [...created].reverse()) {
+      try {
+        const info = await lstat(item.path, { bigint: true });
+        if (!info.isDirectory() || info.dev !== item.identity[0] || info.ino !== item.identity[1]) throw Error('Worktree folder changed');
+        const removal = await prepareWorktreeRemoval(item.scope, item.path);
+        const current = await lstat(item.path, { bigint: true });
+        if (!current.isDirectory() || current.dev !== item.identity[0] || current.ino !== item.identity[1]) throw Error('Worktree folder changed');
+        await removal.remove(removal.revision);
+      } catch (error) {
+        leftovers.push(`${item.path}: ${(error as Error).message}`);
+      }
+      if (item.branch) leftovers.push(`Branch ${item.branch} remains in ${item.scope.cwd}.`);
+    }
+    if (containerCreated) {
+      try {
+        const info = await lstat(container, { bigint: true });
+        if (!info.isDirectory() || !containerIdentity || info.dev !== containerIdentity[0] || info.ino !== containerIdentity[1]) throw Error('Folder changed');
+        await rmdir(container); containerCreated = false;
+      }
+      catch { leftovers.push(`Folder remains at ${container}.`); }
+    }
+    return leftovers;
+  };
+  try {
+    await mkdir(container, { mode: 0o700 });
+    containerCreated = true;
+    const info = await lstat(container, { bigint: true });
+    containerIdentity = [info.dev, info.ino];
+    if (await realpath(container) !== container) throw Error('Worktree destination changed');
+    for (let i = 0; i < checkouts.length; i++) {
+      const current = await lstat(container, { bigint: true });
+      if (!current.isDirectory() || current.dev !== containerIdentity![0] || current.ino !== containerIdentity![1] || await realpath(container) !== container) throw Error('Worktree destination changed');
+      const checkout = checkouts[i], checkoutScope = { ...scope, cwd: checkout.cwd, dirs: [], protectedPaths: main.protectedPaths };
+      const options: WorktreeRequest = i === 0 ? request : {
+        name: basename(paths[i]), start: starts[i - 1], ...(request.branch ? { branch: request.branch } : {}),
+        ...(request.carryEdits ? { carryEdits: true as const } : {})
+      };
+      try {
+        const result = await createWorktree(checkoutScope, options, snapshots ? {checkpoint: snapshots[i]} : undefined, paths[i]);
+        const info = await lstat(result.path, { bigint: true });
+        if (!info.isDirectory()) throw Error(`Unable to verify worktree at ${result.path}.`);
+        created.push({ scope: checkoutScope, path: result.path, identity: [info.dev, info.ino], ...(result.branch && options.branch ? { branch: result.branch } : {}) });
+      } catch (error) {
+        const folderRemains = await lstat(paths[i]).then(() => true, () => false);
+        let detail = folderRemains ? ` Folder remains at ${paths[i]}.` : '';
+        if (options.branch) {
+          const ref = 'refs/heads/' + options.branch;
+          if ((await checkout.run(['for-each-ref', '--format=%(refname)', ref]).catch(() => '')).split('\n').includes(ref)) {
+            detail += ` Branch ${options.branch} remains in ${checkout.cwd}.`;
+          }
+        }
+        throw Error(`${(error as Error).message}${detail}`);
+      }
+    }
+    return { path: paths[0], dirs: paths.slice(1) };
+  } catch (error) {
+    const leftovers = await cleanup();
+    throw Error(`${(error as Error).message}${leftovers.length ? ' Leftovers: ' + leftovers.join(' ') : ''}`);
+  }
+}
+
 async function branchChoices(run: GitRead) {
   const refs = await run(['for-each-ref', '--format=%(refname)%09%(symref)', 'refs/heads', 'refs/remotes']);
   return refs.trimEnd().split('\n').filter(Boolean).flatMap(line => {
@@ -1294,6 +1645,56 @@ export async function worktreeBases(scope: ScopeContext) {
     checkout.run(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], true),
   ]);
   return { branch: branch.trim().replace(/^refs\/heads\//,'') || null, bases, hasHead: commitId.test(head.trim()) };
+}
+
+export async function prepareGitBranchSwitch(scope:ScopeContext,ref:string,create=false) {
+  const invalid=create?'Choose a valid new local Git branch':'Choose an existing local Git branch';
+  if(typeof ref!=='string'||!branchRef.test(ref)||!ref.startsWith('refs/heads/')||ref.length>300)throw Error(invalid);
+  const checkout=await openCheckout(scope);
+  if(!checkout)throw Error('Open a Git checkout to switch branches');
+  const {cwd,gitDir,run}=checkout, branch=ref.slice('refs/heads/'.length);
+  await run(['check-ref-format',ref]).catch(()=>{throw Error(invalid);});
+  if(create)await run(['check-ref-format','--branch',branch]).catch(()=>{throw Error(invalid);});
+  async function inspect() {
+    if(await gitOperationInProgress(gitDir))throw Error('Finish the current Git operation before switching branches');
+    const [selected,head,target,branches,status]=await Promise.all([
+      run(['symbolic-ref','--quiet','--no-recurse','HEAD'],true),
+      run(['rev-parse','--verify','--quiet','HEAD^{commit}'],true),
+      create?run(['for-each-ref','--format=%(refname)','refs/heads']):run(['rev-parse','--verify','--quiet',ref+'^{commit}'],true),
+      create?'':run(['worktree','list','--porcelain','-z']),
+      run(statusArgs),
+    ]);
+    const current=selected.trim(), from=head.trim(), to=create?from:target.trim();
+    if(create && target.split('\n').some(name=>name===ref||name.startsWith(ref+'/')||ref.startsWith(name+'/')))throw Error('This branch already exists or conflicts with an existing branch');
+    if(!create && current===ref)throw Error('This checkout is already on that branch');
+    if(!commitId.test(from)||!commitId.test(to)||(!create&&(await run(['symbolic-ref','--quiet','--no-recurse',ref],true)).trim())){
+      throw Error('The branch or current commit is unavailable');
+    }
+    if(!create&&branches.split('\0').includes('branch '+ref))throw Error('This branch is checked out in another worktree');
+    const entries=create?[]:(await run([...diffArgs.slice(0,-1),'--ignore-submodules=none','--raw','--no-abbrev','-z',from,to,'--']))
+      .split('\0').filter(Boolean);
+    const paths:string[]=[];
+    for(let i=0;i<entries.length;i+=2){
+      const path=entries[i+1];
+      if(!/^:(000000|100644|100755|120000) (000000|100644|100755|120000) [a-f0-9]+ [a-f0-9]+ [AMDT]$/.test(entries[i])||
+        !path||!validPath(path))throw Error('This branch includes unsupported Git entries');
+      await resolve('./'+path,scope,true);
+      paths.push(path);
+    }
+    const revision=createHash('sha256').update(JSON.stringify([cwd,gitDir,current,from,ref,to,paths,status,...(create?[true]:[])])).digest('hex');
+    return {current:current.replace(/^refs\/heads\//,'')||null,from,to,paths,revision};
+  }
+  const preview=await inspect();
+  return {path:cwd,branch,...preview,...(create?{creating:true as const}:{}),async switch(confirmed:string,approve:()=>Promise<void>){
+    if(confirmed!==preview.revision||(await inspect()).revision!==confirmed)throw Error('The checkout changed. Review the branch switch again');
+    await approve();
+    if((await inspect()).revision!==confirmed)throw Error('The checkout changed. Review the branch switch again');
+    await checkout.switchBranch(branch,preview.paths,create?preview.from:undefined);
+    const selected=(await run(['symbolic-ref','--quiet','--no-recurse','HEAD'],true)).trim();
+    const head=(await run(['rev-parse','--verify','HEAD^{commit}'])).trim();
+    if(selected!==ref||head!==preview.to)throw Error('The checkout changed during the branch switch. Refresh Git changes');
+    return {branch,head};
+  }};
 }
 
 export function gitReview(scope: ScopeContext): Promise<GitStatus | null>;

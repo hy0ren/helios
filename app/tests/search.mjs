@@ -169,7 +169,11 @@ try {
   await page.locator('.search-close').click(); await page.unroute('**/api/search?q=axolotl');
   await page.evaluate(() => { window.fetch = window.searchTestFetch; delete window.searchTestFetch; });
   await page.evaluate(() => { Helios.panel.open(); Helios.panel.tabs.open(); });
-  await page.locator('#hp-model').click(); await page.getByRole('menuitemradio', { name: /^Claude/ }).click();
+  await page.locator('#hp-model').click();
+  const modelPicker=page.getByRole('dialog',{name:'Model and intelligence'});
+  await modelPicker.getByLabel('Provider').selectOption('Claude');
+  await modelPicker.getByRole('button',{name:'Apply',exact:true}).click();
+  await modelPicker.waitFor({state:'detached'});
   await page.locator('#hp-input').fill('@axolotl'); await page.locator('#hp-note-picker').waitFor();
   await page.locator('#hp-input').press('Enter');
   assert.equal(requests.length, 0); assert.equal(cloudCalls + localCalls, 0);

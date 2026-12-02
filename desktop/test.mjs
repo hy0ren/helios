@@ -3,14 +3,16 @@
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/test.mjs */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, realpath, writeFile, rm, symlink, link } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { mkdtemp, mkdir, readFile, realpath, writeFile, rm, stat, symlink, link } from 'node:fs/promises';
+import { createServer, connect } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import { writeGitHistory } from '../app/tests/fixtures/git-history.mjs';
+import { STARTUP_URL } from './startup.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), repo = resolve(here, '..'), require = createRequire(import.meta.url);
 let _electron;
@@ -22,6 +24,7 @@ assert(_electron, 'Playwright _electron required');
 const built = spawnSync('python3', [join(repo, 'app/assemble.py'), '--out', join(repo, 'app/dist/index.html')], { encoding: 'utf8' });
 assert.equal(built.status, 0, built.stderr);
 const work = await mkdtemp(join(tmpdir(), 'helios-desktop-'));
+let cleanupFixture;
 const vault = join(work, 'vault'), home = join(work, 'home');
 await mkdir(home);
 const personPath = join(vault, 'Helios/People/Desktop Avery.md');
@@ -44,9 +47,10 @@ updated: "2026-10-01T09:00:00Z"
 ---
 Private fixture notes.
 `);
-const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const sparePort = () => new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const port = await sparePort();
 const origin = 'helios://app', socket = join(work, 'b.sock'); // short path: macOS caps socket paths at 104 bytes
-let brain, app, replacement;
+let brain, app, replacement, remoteBrain, remoteOrigin;
 let foreignHits = 0, unavailableHits = 0;
 const foreignServer = createHttpServer((req, res) => {
   if (req.url==='/unavailable') { unavailableHits++; res.destroy(); return; }
@@ -81,8 +85,17 @@ const at = (u) => { const x = new URL(String(u)); return x.protocol + '//' + x.h
 const fixtureBin = join(work,'bin'), probeFixture = join(work,'online.mjs');
 await mkdir(fixtureBin);
 await writeFile(probeFixture, `const fetchNetwork = globalThis.fetch;
-globalThis.fetch = (address, options) => address === 'https://www.apple.com/library/test/success.html'
-  ? Promise.resolve(new Response(null)) : fetchNetwork(address, options);
+globalThis.fetch = (address, options) => {
+  if (address === 'https://www.apple.com/library/test/success.html') return Promise.resolve(new Response(null));
+  if (String(address) === 'http://127.0.0.1:4110/content/test/Reader')
+    return Promise.resolve(new Response('<h1>Library reader fixture</h1><a href="/content/test/Redirect">Next article</a>',
+      {headers:{'content-type':'text/html'}}));
+  if (String(address) === 'http://127.0.0.1:4110/content/test/Redirect')
+    return Promise.resolve(new Response(null,{status:302,headers:{location:'/content/test/Next'}}));
+  if (String(address) === 'http://127.0.0.1:4110/content/test/Next')
+    return Promise.resolve(new Response('<h1>Next library article</h1>',{headers:{'content-type':'text/html'}}));
+  return fetchNetwork(address, options);
+};
 `);
 await writeFile(join(fixtureBin,'codex'), `#!${process.execPath}
 const {readFileSync} = require('node:fs');
@@ -98,22 +111,34 @@ const startBrain = () => {
   brain = spawn(process.execPath, ['--import',probeFixture,join(repo, 'brain/src/main.ts')], { env: { ...process.env, PATH:fixtureBin+':'+process.env.PATH, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_SOCKET: socket, HELIOS_TEST_AGENT_CLI: join(repo, 'app/tests/fixtures/fake-agent.mjs'), HELIOS_JOBS_DIR: join(work, 'jobs') }, stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((ok, bad) => { brain.stdout.on('data', d => /listening/.test(d) && ok()); brain.once('exit', c => bad(new Error('brain exited ' + c))); });
 };
+const userData = join(home,'Library','Application Support','Helios');
 const startDesktop = () => _electron.launch({
   executablePath: createRequire(join(here, 'package.json'))('electron'),
   args: [join(here, 'main.mjs')],
-  env: { ...process.env, HOME: home, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: socket, HELIOS_TEST_NO_EXTERNAL: '1', HELIOS_RETRY_MS: '500', ELECTRON_USER_DATA: join(work, 'ud') },
+  env: { ...process.env, HOME: home, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: socket, HELIOS_TEST_NO_EXTERNAL: '1', HELIOS_TEST_REMOTE_ORIGIN: remoteOrigin || '', HELIOS_RETRY_MS: '500', ELECTRON_USER_DATA: userData },
 });
 try {
+  const remotePort=await sparePort();
+  remoteOrigin='http://localhost:'+remotePort;
   // Brain is down: the window shows the local "Starting Helios…" page.
   app = await startDesktop();
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   await page.getByText('Starting Helios').waitFor();
-  assert(!page.url().startsWith(origin), 'must not be on the brain yet');
+  assert.equal(page.url(),STARTUP_URL,'startup loads from the desktop bundle');
+  const startupAddress=page.getByRole('textbox',{name:'Tailnet address or pairing link'});
+  await startupAddress.waitFor();
+  assert.deepEqual(await page.evaluate(()=>Object.keys(window.heliosDesktop).sort()),['onRemoteMenu','openRemoteBrain']);
+  const startupRequests=await page.evaluate(async()=>Promise.all(['GET','POST'].map(async method=>{
+    try { return (await fetch('/api/people',{method})).status; } catch { return 'blocked'; }
+  })));
+  assert.deepEqual(startupRequests,['blocked','blocked']);
+  await app.evaluate(({Menu})=>Menu.getApplicationMenu().getMenuItemById('remote-brains').click());
+  await page.waitForFunction(()=>document.activeElement?.matches('[name="address"]'));
 
   // Brain comes up: the window moves to it.
   await startBrain();
-  await page.waitForURL(u => at(u) === origin, {waitUntil:'domcontentloaded'});
+  await page.waitForURL(u => u.href.split('#')[0] === origin+'/', {waitUntil:'domcontentloaded'});
   // The socket vouches for Daniel's macOS user: no passkey screen, and data loads.
   await page.locator('#app').waitFor();
   assert.equal(await page.locator('.signin').count(), 0, 'desktop app must not ask for a passkey');
@@ -137,6 +162,23 @@ try {
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+t' : 'Control+t');
   await page.waitForFunction(n => Helios.panel.tabs.list().length === n + 2, chatCount);
   assert.equal(await page.evaluate(() => Helios.panel.tabs.list().length), chatCount + 2, 'the native shortcut opens exactly one tab');
+  {
+    await page.evaluate(()=>Helios.navigate('chats','start'));
+    const active=page.locator('.ws-win.focus');
+    const draft=active.getByRole('textbox',{name:'Message',exact:true});
+    await draft.fill('Unsent native tab draft');
+    await active.getByRole('button',{name:'Close window',exact:true}).click();
+    assert.equal(await draft.inputValue(),'');
+    const shortcut=await app.evaluate(({Menu})=>Menu.getApplicationMenu().getMenuItemById('reopen-closed-tab').accelerator);
+    assert.ok(shortcut.split('+').includes('Shift')&&shortcut.endsWith('+T'));
+    await page.keyboard.press(process.platform==='darwin'?'Meta+Shift+t':'Control+Shift+t');
+    await page.waitForFunction(()=>document.querySelector('.ws-win.focus textarea')?.value==='Unsent native tab draft');
+    assert.equal(await page.locator('.ws-tab-item').count(),2);
+    await draft.fill('');
+    await active.getByRole('button',{name:'Close window',exact:true}).click();
+    await page.evaluate(()=>Helios.navigate('command','overview'));
+    await page.waitForFunction(()=>Helios.current.section==='command');
+  }
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+u' : 'Control+Shift+u');
   const conversationSwitcher = page.getByRole('dialog',{name:'Switch conversation'});
   await conversationSwitcher.waitFor();
@@ -241,6 +283,40 @@ try {
   const {id:projectId}=await projectResponse.json();
   await folderDialog.waitFor({state:'detached'});
   await page.waitForFunction(id=>Helios.current.section==='chats' && Helios.current.page===id,projectId);
+  const originalBranch = fixtureGit('branch','--show-current').toString().trim();
+  fixtureGit('branch','native-switch-fixture');
+  const ref = 'refs/heads/native-switch-fixture';
+  const branchPreview = await page.evaluate(({id,ref})=>Helios.call('POST','/api/harness/sessions/'+id+'/git/preview-switch-branch',{ref}),{id:projectId,ref});
+  const branchInput = {ref,revision:branchPreview.revision};
+  const forgedSwitch = await page.evaluate(async ({id,input})=>(await fetch('/api/harness/sessions/'+id+'/git/submit-switch-branch',{
+    method:'POST',headers:{'content-type':'application/json','x-helios-approver':'desktop'},body:JSON.stringify(input)
+  })).status,{id:projectId,input:branchInput});
+  assert.equal(forgedSwitch,403);
+  const nativeSwitch = () => page.evaluate(({id,input})=>window.heliosDesktop.switchGitBranch(id,input),{id:projectId,input:branchInput});
+  assert.deepEqual(await nativeSwitch(),{ok:false,cancelled:true});
+  assert.equal(fixtureGit('branch','--show-current').toString().trim(),originalBranch);
+  await app.evaluate(() => { globalThis.__heliosBranchDialog=0; });
+  const switched = await nativeSwitch();
+  assert.equal(switched.ok,true,switched.error);
+  assert.equal(fixtureGit('branch','--show-current').toString().trim(),'native-switch-fixture');
+  fixtureGit('switch','-q',originalBranch);
+  const createRef='refs/heads/native-created-fixture';
+  const originalHead=fixtureGit('rev-parse','HEAD').toString().trim();
+  await writeFile(join(projectDir,'native-dirty.txt'),'Native dirty fixture\n');
+  const createPreview=await page.evaluate(({id,ref})=>Helios.call('POST','/api/harness/sessions/'+id+'/git/preview-switch-branch',{ref,create:true}),{id:projectId,ref:createRef});
+  const createInput={ref:createRef,create:true,revision:createPreview.revision};
+  const nativeCreate=()=>page.evaluate(({id,input})=>window.heliosDesktop.switchGitBranch(id,input),{id:projectId,input:createInput});
+  await app.evaluate(() => { globalThis.__heliosBranchDialog=1; });
+  assert.deepEqual(await nativeCreate(),{ok:false,cancelled:true});
+  assert.equal(fixtureGit('branch','--show-current').toString().trim(),originalBranch);
+  assert.equal(fixtureGit('branch','--list','native-created-fixture').toString().trim(),'');
+  await app.evaluate(() => { globalThis.__heliosBranchDialog=0; });
+  const createdBranch=await nativeCreate();
+  assert.equal(createdBranch.ok,true,createdBranch.error);
+  assert.equal(fixtureGit('branch','--show-current').toString().trim(),'native-created-fixture');
+  assert.equal(fixtureGit('rev-parse','HEAD').toString().trim(),originalHead);
+  assert.equal(await readFile(join(projectDir,'native-dirty.txt'),'utf8'),'Native dirty fixture\n');
+  fixtureGit('switch','-q',originalBranch);
   const removedCheckout = await page.evaluate(id=>Helios.call('POST','/api/harness/sessions/'+id+'/git/worktree',{
     name:'remove-worktree-fixture',start:'HEAD',branch:'remove-worktree-fixture'
   }),projectId);
@@ -593,17 +669,23 @@ try {
     const result = await page.evaluate(([id,target]) => window.heliosDesktop.openProject(id,target), [id,target]);
     assert.equal(result.ok,false);
   }
-  const unauthorized = await app.evaluate(async ({BrowserWindow}, { preload, id }) => {
+  const unauthorized = await app.evaluate(async ({BrowserWindow}, { preload, id, startupURL, appURL }) => {
     const other = new BrowserWindow({show:false,webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true}});
     try {
       await other.loadURL('data:text/html,<title>Other window</title>');
-      return await other.webContents.executeJavaScript(`Promise.all([
+      const unrelatedBridge=await other.webContents.executeJavaScript('typeof window.heliosDesktop');
+      await other.loadURL(startupURL);
+      const remote=await other.webContents.executeJavaScript("window.heliosDesktop.openRemoteBrain('https://studio.tailnet.ts.net',true)");
+      await other.loadURL(appURL);
+      const project=await other.webContents.executeJavaScript(`Promise.all([
         window.heliosDesktop.openProject(${JSON.stringify(id)},'terminal'),
         window.heliosDesktop.openProjectFile(${JSON.stringify(id)},'vscode','README.md',1)
       ])`);
+      return {unrelatedBridge,remote,project};
     } finally { other.destroy(); }
-  }, { preload:join(here,'preload.cjs'),id:projectId });
-  assert.deepEqual(unauthorized, [{ok:false,error:'Forbidden'},{ok:false,error:'Forbidden'}]);
+  }, { preload:join(here,'preload.cjs'),id:projectId,startupURL:STARTUP_URL,appURL:origin+'/' });
+  const forbidden = {ok:false,error:'Forbidden'};
+  assert.deepEqual(unauthorized, {unrelatedBridge:'undefined',remote:forbidden,project:[forbidden,forbidden]});
   assert.equal(await app.evaluate(() => globalThis.__heliosProjectLaunches.length),2);
 
   const sourceName = "- editor #1's file.txt", sourcePath = join(projectDir,sourceName);
@@ -842,9 +924,10 @@ print('mouse-fixture:' + data.hex())
   await terminalEval("document.getElementById('actions-open').click()");
   await waitTerminal("document.getElementById('actions-list').textContent==='No saved actions' && !document.getElementById('action-editor').elements.name.disabled");
   const actionButton = label => terminalEval("document.querySelector('#actions-list button[aria-label='+JSON.stringify(" + JSON.stringify(label) + ")+']').click()");
-  const editAction = (name, command, stopOnSettle=false) => terminalEval("(() => {" +
+  const editAction = (name, command, stopOnSettle=false, runOnSettle=false, runOnWorktreeCreate=false) => terminalEval("(() => {" +
     "const form=document.getElementById('action-editor'); form.elements.name.value="+JSON.stringify(name)+";" +
-    "form.elements.command.value="+JSON.stringify(command)+"; form.elements.stopOnSettle.checked="+stopOnSettle+"; form.requestSubmit();})()");
+    "form.elements.command.value="+JSON.stringify(command)+"; form.elements.stopOnSettle.checked="+stopOnSettle+
+    "; form.elements.runOnSettle.checked="+runOnSettle+"; form.elements.runOnWorktreeCreate.checked="+runOnWorktreeCreate+"; form.requestSubmit();})()");
   assert.equal((await terminalEval("testControl('action-save',{name:'Invalid',command:'one\\x1btwo'})")).ok,false);
   await editAction('Draft fixture','/bin/false');
   await waitTerminal("document.getElementById('actions-list').textContent.includes('Draft fixture')");
@@ -1251,10 +1334,15 @@ print('mouse-fixture:' + data.hex())
   await page.locator('#write-probe').evaluate(el => el.remove());
 
   // The real source reader uses allow-same-origin without scripts. Its presence cannot block app writes.
-  const readerAttached = page.waitForEvent('frameattached');
-  await page.evaluate(() => { const frame = document.createElement('iframe'); frame.id = 'reader-probe'; frame.sandbox = 'allow-same-origin'; frame.src = '/api/people'; document.body.append(frame); });
-  const reader = await readerAttached;
-  await reader.waitForURL('helios://app/api/people');
+  await page.waitForFunction(()=>Helios.chat?.readSource&&!Helios.booting);
+  const readerPath = '/kiwix/content/test/Reader';
+  await page.evaluate(path => Helios.chat.readSource(path,'Library reader fixture'),readerPath);
+  const readerDialog = page.getByRole('dialog',{name:'Library source'});
+  const readerFrame = page.locator('.chat-source-reader iframe');
+  await readerFrame.contentFrame().getByRole('heading',{name:'Library reader fixture'}).waitFor();
+  const reader = page.frames().find(frame=>frame.url()===origin+readerPath);
+  assert.ok(reader);
+  assert.equal(await readerFrame.getAttribute('sandbox'),'allow-same-origin');
   assert.equal(await page.evaluate(async () => (await fetch('/api/people/desktop-avery', {
     method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{"cadence":14}',
   })).status), 200, 'parent remains writable while source reader exists');
@@ -1262,12 +1350,21 @@ print('mouse-fixture:' + data.hex())
     try { return (await fetch('helios://app/api/people/desktop-avery', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{"cadence":60}' })).status; }
     catch { return 'blocked'; }
   }), 'blocked', 'read-only sandboxed source frame cannot write');
+  await readerFrame.contentFrame().getByRole('link',{name:'Next article'}).click();
+  await readerFrame.contentFrame().getByRole('heading',{name:'Next library article'}).waitFor();
   const foreignBeforeChild = foreignHits;
-  await page.locator('#reader-probe').evaluate((el, url) => { el.src = url; }, foreignURL);
+  await readerFrame.evaluate((el, url) => { el.src = url; }, foreignURL);
   await page.waitForTimeout(300);
-  assert.notEqual(reader.url(), foreignURL, 'foreign child navigation is blocked');
+  assert.notEqual(reader.url(),foreignURL,'foreign child navigation is blocked');
   assert.equal(foreignHits, foreignBeforeChild, 'foreign child navigation never reaches the foreign server');
-  await page.locator('#reader-probe').evaluate(el => el.remove());
+  await readerFrame.evaluate(el=>{el.src='/api/people';});
+  await page.waitForTimeout(300);
+  assert.notEqual(reader.url(),origin+'/api/people','a source frame cannot navigate to the app API');
+  await readerDialog.getByRole('button',{name:'Close'}).click();
+  const mainURL = page.url();
+  await page.evaluate(path => { location.href = path; },readerPath);
+  await page.waitForTimeout(300);
+  assert.equal(page.url(),mainURL,'the main frame cannot navigate to an article');
 
   // Untrusted top-level documents (opaque data, file, and foreign HTTP) also cannot write.
   const foreignFile = join(work, 'foreign.html');
@@ -1442,7 +1539,7 @@ print('mouse-fixture:' + data.hex())
   assert.equal(await terminalEval(hasSavedColor),true,'saved scrollback retains ANSI color');
   await terminalEval("document.getElementById('keep-history').click()");
   await waitTerminal("document.getElementById('keep-history').getAttribute('aria-pressed')==='false'");
-  await assert.rejects(readFile(join(work,'ud','terminal-history',projectId+'.json')), {code:'ENOENT'});
+  await assert.rejects(readFile(join(userData,'terminal-history',projectId+'.json')), {code:'ENOENT'});
   console.log('desktop scrollback survives relaunch with styles and can be removed');
 
   await openTerminalFor(reopened,linkedId);
@@ -1547,8 +1644,422 @@ print('mouse-fixture:' + data.hex())
   assert.equal((await shellControl('line','still-running')).ok,true);
   await waitTerminal("document.getElementById('output').textContent.includes('action-received:still-running')");
   console.log('desktop chat settlement stops opted-in actions and preserves other runs');
+
+  await terminalEval("document.getElementById('actions-open').click()");
+  await waitTerminal("document.getElementById('actions-list').textContent.includes('Other fixture')");
+  await editAction('Cleanup fixture','printf "%s\\n" settled >> settlement-marker.txt',false,true);
+  await waitTerminal("document.getElementById('actions-list').textContent.includes('Cleanup fixture')");
+  await terminalEval("document.getElementById('actions-close').click()");
+  const {id:cleanupId}=await reopened.evaluate(cwd=>Helios.call('POST','/api/harness/sessions',{cwd,backend:'Local coder',mode:'plan'}),linkedDir);
+  const cleanupFile=join(linkedDir,'settlement-marker.txt');
+  const notifyCleanup=()=>reopened.evaluate(id=>window.heliosDesktop.terminalSessionChanged(id,true),cleanupId);
+  await notifyCleanup();
+  await new Promise(resolve=>setTimeout(resolve,200));
+  await assert.rejects(readFile(cleanupFile),{code:'ENOENT'});
+  const cleanupState=settled=>reopened.evaluate(({id,settled})=>Helios.call('POST','/api/harness/sessions/'+id+'/organization',{settled}),{id:cleanupId,settled});
+  const cleanupOutput=()=>readFile(cleanupFile,'utf8').catch(error=>{if (error.code!=='ENOENT') throw error;});
+  const waitCleanup=async expected=>{
+    for(let attempt=0;attempt<120;attempt++){
+      if (await cleanupOutput()===expected) return;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.equal(await cleanupOutput(),expected);
+  };
+  await cleanupState(true);
+  await waitCleanup('settled\n');
+  await Promise.all([notifyCleanup(),notifyCleanup()]);
+  await new Promise(resolve=>setTimeout(resolve,200));
+  assert.equal(await cleanupOutput(),'settled\n');
+  await cleanupState(false);
+  await cleanupState(true);
+  await waitCleanup('settled\nsettled\n');
+  assert.equal(await readFile(join(projectDir,'settlement-marker.txt'),'utf8').catch(error=>{
+    if (error.code!=='ENOENT') throw error;
+  }),undefined);
+  console.log('desktop cleanup actions run once per verified checkout settlement with the terminal closed');
+
+  await openTerminalFor(reopened,linkedId);
+  await terminalEval("document.getElementById('actions-open').click()");
+  await waitTerminal("document.getElementById('actions-list').textContent.includes('Cleanup fixture')");
+  await editAction('Setup fixture','printf "%s\\n" "$$" > setup-pid.txt; printf "%s\\n" setup-terminal-output; printf "%s\\n" "$T3CODE_PROJECT_ROOT" >> setup-marker.txt; read setup_input; printf "setup received: %s\\n" "$setup_input"; [[ "$setup_input" != fail-setup ]]',true,false,true);
+  await waitTerminal("document.getElementById('actions-list').textContent.includes('Setup fixture')");
+  await terminalEval("document.getElementById('actions-close').click()");
+  const makeSetupChat=(cwd,worktree)=>reopened.evaluate(({cwd,worktree})=>Helios.call('POST','/api/harness/sessions',{
+    cwd,backend:'Local coder',mode:'plan',...(worktree?{worktree:{name:worktree,start:'HEAD'}}:{})
+  }),{cwd,worktree});
+  const {id:reusedId}=await makeSetupChat(linkedDir,false);
+  const {id:setupId}=await makeSetupChat(projectDir,'auto-setup-fixture');
+  const setupPath=join(await realpath(work),'auto-setup-fixture','setup-marker.txt');
+  const setupOutput=()=>readFile(setupPath,'utf8').catch(error=>{if (error.code!=='ENOENT') throw error;});
+  for(let attempt=0;attempt<120&&!await setupOutput();attempt++)await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(await setupOutput(),projectDir+'\n');
+  await reopened.evaluate(ids=>{
+    for (const id of ids) window.heliosDesktop.terminalSessionChanged(id,false,true);
+  },[setupId,setupId,reusedId,projectId]);
+  await new Promise(resolve=>setTimeout(resolve,250));
+  assert.equal(await setupOutput(),projectDir+'\n');
+  await assert.rejects(readFile(join(linkedDir,'setup-marker.txt')),{code:'ENOENT'});
+  await assert.rejects(readFile(join(projectDir,'setup-marker.txt')),{code:'ENOENT'});
+  const setupPid=Number(await readFile(join(dirname(setupPath),'setup-pid.txt'),'utf8'));
+  assert.ok(Number.isSafeInteger(setupPid) && setupPid>1);
+  const setupRunning=()=>{
+    try { process.kill(setupPid,0); return true; }
+    catch (error) { if (error.code==='ESRCH') return false; throw error; }
+  };
+  assert.equal(setupRunning(),true);
+  await reopened.evaluate(id=>Helios.call('POST','/api/harness/sessions/'+id+'/organization',{settled:true}),setupId);
+  for(let attempt=0;attempt<120&&setupRunning();attempt++)await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(setupRunning(),false,'settlement stops an opted-in setup action without an open terminal');
+  await openTerminalFor(reopened,setupId);
+  await waitTerminal("Array.from(document.querySelectorAll('[role=tab]')).some(tab=>tab.textContent==='Setup fixture')");
+  const setupTab=await terminalEval("Array.from(document.querySelectorAll('[role=tab]')).find(tab=>tab.textContent==='Setup fixture').dataset.id");
+  assert.equal((await shellControl('tab-select',setupTab)).ok,true);
+  await waitTerminal("document.getElementById('status').textContent==='Shell stopped' && document.getElementById('output').textContent.includes('setup-terminal-output')");
+  assert.equal(await terminalEval("document.getElementById('output').textContent"),'setup-terminal-output\n');
+  assert.equal(await setupOutput(),projectDir+'\n','opening the terminal does not rerun setup');
+  assert.equal(setupRunning(),false);
+  const {id:liveSetupId}=await makeSetupChat(projectDir,'auto-setup-live');
+  const liveSetupMarker=join(await realpath(work),'auto-setup-live','setup-marker.txt');
+  for(let attempt=0;attempt<120;attempt++){
+    const started=await readFile(liveSetupMarker,'utf8').catch(error=>{if(error.code!=='ENOENT')throw error;});
+    if(started)break;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.equal(await readFile(liveSetupMarker,'utf8'),projectDir+'\n');
+  await openTerminalFor(reopened,liveSetupId);
+  await waitTerminal("Array.from(document.querySelectorAll('[role=tab]')).some(tab=>tab.textContent==='Setup fixture')");
+  const liveSetupTab=await terminalEval("Array.from(document.querySelectorAll('[role=tab]')).find(tab=>tab.textContent==='Setup fixture').dataset.id");
+  assert.equal((await shellControl('tab-select',liveSetupTab)).ok,true);
+  await waitTerminal("document.getElementById('status').textContent==='Shell running' && document.getElementById('output').textContent.includes('setup-terminal-output')");
+  assert.equal((await shellControl('line','live-output-fixture')).ok,true);
+  await waitTerminal("document.getElementById('status').textContent==='Shell exited' && document.getElementById('output').textContent.includes('setup received: live-output-fixture')");
+  assert.equal(await readFile(liveSetupMarker,'utf8'),projectDir+'\n');
+  const firstPrompt='First prompt waits for interactive setup';
+  const {id:gatedId}=await reopened.evaluate(({cwd,firstMessage})=>Helios.call('POST','/api/harness/sessions',{
+    cwd,backend:'Local coder',mode:'plan',worktree:{name:'auto-setup-gated',start:'HEAD'},
+    waitForWorktreeSetup:true,firstMessage
+  }),{cwd:projectDir,firstMessage:firstPrompt});
+  const session=()=>reopened.evaluate(id=>Helios.call('GET','/api/harness/sessions/'+id),gatedId);
+  const events=()=>reopened.evaluate(async id=>{
+    const response=await fetch('/api/harness/sessions/'+id+'/events'), reader=response.body.getReader();
+    const decoder=new TextDecoder(); let text='';
+    while(!text.includes(': ok\n\n')){
+      const chunk=await reader.read(); if(chunk.done)break; text+=decoder.decode(chunk.value,{stream:true});
+    }
+    await reader.cancel();
+    return text.split('\n').filter(line=>line.startsWith('data: ')).map(line=>JSON.parse(line.slice(6)));
+  },gatedId);
+  const gatedMarker=join(await realpath(work),'auto-setup-gated','setup-marker.txt');
+  for(let attempt=0;attempt<120;attempt++){
+    if(await readFile(gatedMarker,'utf8').catch(error=>{if(error.code!=='ENOENT')throw error;}))break;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.equal(await readFile(gatedMarker,'utf8'),projectDir+'\n');
+  const gatedPending=await session();
+  assert.equal(gatedPending.worktreeSetup,'pending');
+  assert.ok((await events()).some(event=>event.t==='user'&&event.v===firstPrompt));
+  assert.ok((await events()).every(event=>event.t==='user'),'first prompt is held while setup runs');
+  assert.equal(await reopened.evaluate(async ({id,attempt})=>(await fetch('/api/harness/sessions/'+id+'/worktree-setup',{
+    method:'POST',headers:{'content-type':'application/json','x-helios-worktree-setup':'native'},
+    body:JSON.stringify({outcome:'ready',attempt})
+  })).status,{id:gatedId,attempt:gatedPending.worktreeSetupAttempt}),403,'renderer cannot forge a native setup result');
+  assert.equal((await session()).worktreeSetup,'pending');
+  await reopened.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),gatedId);
+  const gatedPane=reopened.locator('.ws-win.focus');
+  await gatedPane.getByText('Waiting for worktree setup before the first turn.',{exact:true}).waitFor();
+  await openTerminalFor(reopened,gatedId);
+  const setupTabs="Array.from(document.querySelectorAll('[role=tab]')).filter(tab=>tab.textContent==='Setup fixture')";
+  const selectSetup=async count=>{
+    await waitTerminal(setupTabs+'.length==='+count);
+    const tab=await terminalEval(setupTabs+'.at(-1).dataset.id');
+    assert.equal((await shellControl('tab-select',tab)).ok,true);
+    await waitTerminal("document.getElementById('status').textContent==='Shell running' && document.getElementById('output').textContent.includes('setup-terminal-output')");
+  };
+  await selectSetup(1);
+  assert.equal((await shellControl('line','fail-setup')).ok,true);
+  const retrySetup=gatedPane.getByRole('button',{name:'Retry setup',exact:true});
+  await retrySetup.waitFor();
+  assert.equal((await session()).worktreeSetup,'failed');
+  assert.ok((await events()).every(event=>event.t==='user'),'failed setup keeps the first prompt queued');
+  const earlierAction=await terminalEval("window.heliosTerminal.state().then(s=>s.tabs.find(tab=>tab.name==='Imported fixture')?.id)");
+  if (earlierAction) {
+    assert.equal((await shellControl('tab-select',earlierAction)).ok,true);
+    assert.equal((await shellControl('tab-close')).ok,true);
+  }
+  await retrySetup.evaluate(button=>button.click());
+  await gatedPane.getByText('Waiting for worktree setup before the first turn.',{exact:true}).waitFor();
+  assert.notEqual((await session()).worktreeSetupAttempt,gatedPending.worktreeSetupAttempt);
+  await openTerminalFor(reopened,gatedId);
+  await selectSetup(2);
+  assert.equal((await shellControl('line','gated-output-fixture')).ok,true);
+  await waitTerminal("document.getElementById('status').textContent==='Shell exited' && document.getElementById('output').textContent.includes('setup received: gated-output-fixture')");
+  for(let attempt=0;attempt<120;attempt++){
+    if(!(await session()).worktreeSetup && (await events()).some(event=>event.t!=='user'))break;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.equal((await session()).worktreeSetup,undefined,'successful setup clears the gate');
+  await gatedPane.getByText('Waiting for worktree setup before the first turn.',{exact:true}).waitFor({state:'hidden'});
+  assert.ok((await events()).some(event=>event.t!=='user'),'first prompt starts after setup');
+  console.log('desktop setup actions run once in a new linked worktree with the terminal closed');
+
+  const cleanupBeforeQuit = await cleanupOutput(), gatedBeforeQuit = await readFile(gatedMarker,'utf8');
+  const offlineCall = (path, body) => JSON.parse(execFileSync('/usr/bin/curl',[
+    '--silent','--show-error','--fail','--unix-socket',socket,
+    ...(body===undefined?[]:['-H','Content-Type: application/json','--data',JSON.stringify(body)]),'http://localhost'+path
+  ],{encoding:'utf8',timeout:15000}));
+  const sessionsURL='/api/harness/sessions';
+  const {id:interruptedSetup}=offlineCall(sessionsURL,{
+    cwd:projectDir,backend:'Local coder',mode:'plan',worktree:{name:'auto-setup-interrupted',start:'HEAD'},
+    waitForWorktreeSetup:true,firstMessage:'Retain this prompt if setup is interrupted'
+  });
+  const interruptedMarker=join(await realpath(work),'auto-setup-interrupted','setup-marker.txt');
+  async function waitForMarker(path) {
+    for(let attempt=0;attempt<120;attempt++){
+      if(await readFile(path,'utf8').catch(error=>{if(error.code!=='ENOENT')throw error;}))break;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.equal(await readFile(path,'utf8'),projectDir+'\n');
+  }
+  await waitForMarker(interruptedMarker);
+  await app.close();
+  const {id:closedCleanup}=offlineCall(sessionsURL,{cwd:linkedDir,backend:'Local coder',mode:'plan'});
+  offlineCall(sessionsURL+'/'+closedCleanup+'/organization',{settled:true});
+  const {id:closedSetup}=offlineCall(sessionsURL,{
+    cwd:projectDir,backend:'Local coder',mode:'plan',worktree:{name:'auto-setup-closed-app',start:'HEAD'},
+    waitForWorktreeSetup:true,firstMessage:'Keep this prompt until Helios reopens'
+  });
+  const offlineMarker=join(await realpath(work),'auto-setup-closed-app','setup-marker.txt');
+  await assert.rejects(readFile(offlineMarker),{code:'ENOENT'});
+  assert.equal(await cleanupOutput(),cleanupBeforeQuit);
+  app = await startDesktop();
+  const resumed = await app.firstWindow();
+  await resumed.waitForURL(u=>at(u)===origin);
+  await resumed.waitForFunction(()=>window.Helios?.current?.section && !Helios.booting);
+  await resumed.waitForFunction(id=>Helios.call('GET','/api/harness/sessions/'+id).then(state=>state.worktreeSetup==='failed'),interruptedSetup);
+  assert.equal(await readFile(interruptedMarker,'utf8'),projectDir+'\n','an interrupted action waits for an explicit retry');
+  await waitCleanup(cleanupBeforeQuit+'settled\n');
+  await waitForMarker(offlineMarker);
+  await openTerminalFor(resumed,closedSetup);
+  await selectSetup(1);
+  assert.equal((await shellControl('line','resume-offline-setup')).ok,true);
+  await resumed.waitForFunction(id=>Helios.call('GET','/api/harness/sessions/'+id).then(state=>!state.worktreeSetup),closedSetup);
+  assert.equal(await cleanupOutput(),cleanupBeforeQuit+'settled\n');
+  assert.equal(await readFile(gatedMarker,'utf8'),gatedBeforeQuit,'finished setup is not repeated after reopening Helios');
+  console.log('desktop resumes missed worktree actions on reopening and keeps durable setup receipts');
+
+  await openTerminalFor(resumed,linkedId);
+  await terminalEval("document.getElementById('actions-open').click()");
+  await waitTerminal("document.getElementById('actions-list').textContent.includes('Setup fixture')");
+  await actionButton('Remove Setup fixture');
+  await waitTerminal("!document.getElementById('actions-list').textContent.includes('Setup fixture')");
+  await editAction('Background setup','printf "%s\\n" "$T3CODE_PROJECT_ROOT" >> setup-marker.txt; printf "background-setup-terminal-output\\n"',false,false,true);
+  await waitTerminal("document.getElementById('actions-list').textContent.includes('Background setup')");
+  assert.equal((await shellControl('action-background',true)).cancelled,true);
+  assert.equal((await shellControl('actions-list')).background,null);
+  await app.evaluate(()=>{globalThis.__heliosBackgroundActionsDialog=0;});
+  const backgroundSetting = await shellControl('action-background',true);
+  assert.ok(backgroundSetting.ok && Number.isSafeInteger(backgroundSetting.background.enabledAt));
+
+  const cleanupBeforeBackground=await cleanupOutput();
+  await app.close();
+  const {id:headlessCleanup}=offlineCall(sessionsURL,{cwd:linkedDir,backend:'Local coder',mode:'plan'});
+  offlineCall(sessionsURL+'/'+headlessCleanup+'/organization',{settled:true});
+  const {id:headlessSetup}=offlineCall(sessionsURL,{
+    cwd:projectDir,backend:'Local coder',mode:'plan',worktree:{name:'auto-setup-brain-only',start:'HEAD'},
+    waitForWorktreeSetup:true,firstMessage:'Start after background setup'
+  });
+  const headlessMarker=join(await realpath(work),'auto-setup-brain-only','setup-marker.txt');
+  await waitForMarker(headlessMarker);
+  await waitCleanup(cleanupBeforeBackground+'settled\n');
+  for(let attempt=0;attempt<120&&offlineCall(sessionsURL+'/'+headlessSetup).worktreeSetup;attempt++){
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.equal(offlineCall(sessionsURL+'/'+headlessSetup).worktreeSetup,undefined);
+  assert.equal(await readFile(headlessMarker,'utf8'),projectDir+'\n');
+  console.log('Brain completes setup and cleanup while Electron is closed');
+  app = await startDesktop();
+  const afterBackground = await app.firstWindow();
+  await afterBackground.waitForURL(u=>at(u)===origin);
+  await afterBackground.waitForFunction(()=>window.Helios?.workspace?.projects?.().length>0 && !Helios.booting);
+  await new Promise(resolve=>setTimeout(resolve,250));
+  assert.equal(await readFile(headlessMarker,'utf8'),projectDir+'\n','desktop leaves completed Brain setup intact');
+  assert.equal(await cleanupOutput(),cleanupBeforeBackground+'settled\n','desktop leaves completed Brain cleanup intact');
+  await openTerminalFor(afterBackground,headlessSetup);
+  await waitTerminal("Array.from(document.querySelectorAll('[role=tab]')).some(tab=>tab.textContent==='Background setup')");
+  const backgroundTab=await terminalEval("Array.from(document.querySelectorAll('[role=tab]')).find(tab=>tab.textContent==='Background setup').dataset.id");
+  assert.equal((await shellControl('tab-select',backgroundTab)).ok,true);
+  await waitTerminal("document.getElementById('status').textContent==='Action completed' && document.getElementById('output').textContent.includes('background-setup-terminal-output') && document.getElementById('start').disabled && window.heliosTerminal.state().then(s=>s.readOnly)");
+  console.log('desktop shows completed Brain action output in a read-only terminal');
+  cleanupFixture=await mkdtemp(join(tmpdir(),'helios-desktop-cleanup-'));
+  const cleanupRepos=await Promise.all(['cleanup-primary-','cleanup-companion-'].map(prefix=>mkdtemp(join(cleanupFixture,prefix)).then(path=>realpath(path))));
+  for(const path of cleanupRepos){
+    execFileSync('/usr/bin/git',['-C',path,'init','-q','-b','main'],{env:{PATH:'/usr/bin:/bin',HOME:home,GIT_CONFIG_NOSYSTEM:'1'}});
+    await writeGitHistory(path,'main');
+  }
+  const {id:groupId}=offlineCall(sessionsURL,{cwd:cleanupRepos[0],backend:'Local coder',mode:'plan',
+    worktree:{name:'desktop-cleanup-group',repositories:[cleanupRepos[1]]}});
+  const createdGroup=offlineCall(sessionsURL+'/'+groupId), groupFolder=dirname(createdGroup.cwd);
+  const cancelledGroup=await afterBackground.evaluate(id=>window.heliosDesktop.removeWorktreeGroup(id),groupId);
+  assert.equal(cancelledGroup.cancelled,true,JSON.stringify(cancelledGroup));
+  assert.ok((await stat(createdGroup.cwd)).isDirectory());
+  assert.ok((await stat(createdGroup.dirs[0])).isDirectory());
+  await app.evaluate(()=>{globalThis.__heliosWorktreeGroupDialog=0;});
+  const removedGroup=await afterBackground.evaluate(id=>window.heliosDesktop.removeWorktreeGroup(id),groupId);
+  assert.equal(removedGroup.ok,true,JSON.stringify(removedGroup));
+  assert.deepEqual(removedGroup.removed,[createdGroup.cwd,...createdGroup.dirs]);
+  await assert.rejects(stat(groupFolder),{code:'ENOENT'});
+  assert.equal(offlineCall(sessionsURL+'/'+groupId).archived,true);
+  console.log('desktop native confirmation removes a coordinated workspace only after approval');
+  const remoteHome=join(work,'remote-home');
+  await mkdir(remoteHome);
+  remoteBrain=spawn(process.execPath,['--import',probeFixture,join(repo,'brain/src/main.ts')],{
+    env:{...process.env,HOME:remoteHome,HELIOS_CONNECTORS_DISABLED:'1',HELIOS_VAULT:join(work,'remote-vault'),
+      HELIOS_PORT:String(remotePort),HELIOS_SOCKET:join(work,'remote.sock'),HELIOS_JOBS_DIR:join(work,'remote-jobs')},
+    stdio:['ignore','pipe','pipe']});
+  await new Promise((ok,bad)=>{
+    remoteBrain.stdout.on('data',d=>/listening/.test(d)&&ok());
+    remoteBrain.once('exit',code=>bad(Error('remote fixture Brain exited '+code)));
+  });
+  {
+    const page=afterBackground;
+    const openBrains=()=>app.evaluate(({Menu})=>Menu.getApplicationMenu().getMenuItemById('remote-brains').click());
+    await openBrains();
+    const picker=page.getByRole('dialog',{name:'Remote Brains'}), address=picker.getByRole('textbox',{name:'Tailnet address or pairing link'});
+    await address.fill('https://studio.tailnet.ts.net@outside.example');
+    await picker.getByRole('button',{name:'Open workspace'}).click();
+    await picker.getByRole('alert').getByText('Enter a tailnet HTTPS address or a Helios pairing link.').waitFor();
+    await address.fill(remoteOrigin);
+    const opening=app.waitForEvent('window');
+    await picker.getByRole('button',{name:'Open workspace'}).click();
+    const remotePage=await opening;
+    await remotePage.waitForURL(url=>url.origin===remoteOrigin);
+    await picker.waitFor({state:'detached'});
+    assert.deepEqual(await remotePage.evaluate(()=>[typeof window.heliosDesktop,typeof window.require,typeof window.process]),
+      ['undefined','undefined','undefined']);
+    assert.equal(await remotePage.evaluate(async()=>(await fetch('/api/harness/sessions')).status),401);
+    const cdp=await app.context().newCDPSession(remotePage);
+    await cdp.send('WebAuthn.enable');
+    await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true}});
+    await remotePage.locator('.signin-go').click();
+    await remotePage.locator('.signin').waitFor({state:'detached'});
+    const remoteRepo=join(remoteHome,'remote-project');
+    await mkdir(remoteRepo);
+    await writeFile(join(remoteRepo,'README.md'),'Project on the remote Brain');
+    await remotePage.locator('#tree [data-add="ws-project"]').click();
+    const newRemoteProject=remotePage.getByRole('dialog',{name:'New project',exact:true});
+    await newRemoteProject.locator('[name="cwd"]').fill(await realpath(remoteRepo));
+    await newRemoteProject.locator('[name="backend"]').selectOption('Local coder');
+    const created=remotePage.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/harness/sessions'&&r.ok());
+    await newRemoteProject.getByRole('button',{name:'Create',exact:true}).click();
+    const {id:remoteId}=await (await created).json();
+    await remotePage.waitForFunction(id=>Helios.current.page===id,remoteId);
+    assert.equal(await remotePage.evaluate(id=>Helios.call('GET','/api/harness/sessions').then(rows=>rows.some(row=>row.id===id)),remoteId),true);
+    assert.equal(await page.evaluate(id=>Helios.call('GET','/api/harness/sessions').then(rows=>rows.some(row=>row.id===id)),remoteId),false);
+    await remotePage.locator('.ws-win.focus').getByRole('button',{name:'Terminal',exact:true}).click();
+    const remoteDock=remotePage.getByRole('region',{name:'Project terminal',exact:true});
+    await remoteDock.getByRole('checkbox',{name:'Enable preview'}).check();
+    await remoteDock.getByRole('button',{name:'Start shell',exact:true}).click();
+    await remoteDock.locator('[data-status]').filter({hasText:'Shell running'}).waitFor();
+    const input=remoteDock.getByRole('textbox',{name:'Terminal keyboard input',exact:true});
+    await input.focus();
+    await remotePage.keyboard.insertText('printf "remote project\\n" > terminal.txt; printf "remote shell ready\\n"');
+    await input.press('Enter');
+    await remotePage.waitForFunction(()=>[...document.querySelectorAll('.ws-remote-terminal [data-terminal=screen-rows]>div')]
+      .some(line=>line.textContent.trim()==='remote shell ready'));
+    assert.equal(await readFile(join(remoteRepo,'terminal.txt'),'utf8'),'remote project\n');
+    const previewPort=new URL(previewURL).port;
+    await writeFile(join(remoteRepo,'preview-fixture.cjs'),`const http = require('node:http');
+http.createServer((request,response)=>{
+ if(request.url==='/asset.js') return response.writeHead(200,{'content-type':'text/javascript'}).end('document.querySelector("h1").textContent="Remote asset loaded"');
+ if(request.url==='/remote-page') return response.writeHead(200,{'content-type':'text/html'}).end('<h1>Remote route</h1>');
+ response.writeHead(200,{'content-type':'text/html'}).end('<h1>Remote markup</h1><script src="/asset.js"></script><a href="/remote-page">Open remote page</a>');
+}).listen(${previewPort},'0.0.0.0',()=>console.log('Remote preview listening'));
+`);
+    await input.focus();
+    await remotePage.keyboard.insertText('node preview-fixture.cjs');
+    await input.press('Enter');
+    await remotePage.waitForFunction(()=>[...document.querySelectorAll('.ws-remote-terminal [data-terminal=screen-rows]>div')]
+      .some(line=>line.textContent.trim()==='Remote preview listening'));
+    const localBefore=previewRequests.length;
+    await remotePage.locator('.ws-win.focus').getByRole('button',{name:'Project servers',exact:true}).click();
+    const remoteServers=remotePage.getByRole('dialog',{name:'Project servers'});
+    await remoteServers.getByRole('button',{name:'Open '+previewURL,exact:true}).click();
+    const remotePreview=remotePage.getByRole('region',{name:'Project preview',exact:true});
+    await remotePreview.waitFor();
+    const inPreview=(code)=>app.evaluate(async ({BrowserWindow},{origin,code})=>{
+      const window=BrowserWindow.getAllWindows().find(item=>item.webContents.getURL().startsWith(origin+'/'));
+      const view=window?.contentView.children.find(item=>item.webContents?.getURL().startsWith('http://127.0.0.1:'));
+      return view?.webContents.executeJavaScript(code);
+    },{origin:remoteOrigin,code});
+    for(let attempt=0;attempt<80;attempt++){
+      if(await inPreview('document.querySelector("h1")?.textContent')==='Remote asset loaded')break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.equal(await inPreview('document.querySelector("h1")?.textContent'),'Remote asset loaded');
+    assert.equal(await inPreview('typeof window.heliosDesktop + "," + typeof window.heliosRemotePreview + "," + document.cookie'),'undefined,undefined,');
+    assert.equal(await inPreview('fetch('+JSON.stringify(remoteOrigin+'/api/health')+').then(()=>true,()=>false)'),false);
+    assert.equal(previewRequests.length,localBefore,'the preview never connects to the desktop loopback server with the same port');
+    await inPreview('document.querySelector("a").click()');
+    for(let attempt=0;attempt<50;attempt++){
+      if(await inPreview('document.querySelector("h1")?.textContent')==='Remote route')break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.equal(await inPreview('document.querySelector("h1")?.textContent'),'Remote route');
+    console.log('desktop previews a remote project server in an isolated native view');
+    await remoteDock.getByRole('button',{name:'Close',exact:true}).click();
+    await remoteDock.waitFor({state:'detached'});
+    await openBrains();
+    assert.equal(await address.inputValue(),remoteOrigin);
+    await picker.getByRole('button',{name:'Open workspace'}).click();
+    await picker.waitFor({state:'detached'});
+    assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length),2,'Reopening focuses the existing remote window');
+    const blocked=await remotePage.evaluate(async()=>{
+      try { return (await fetch('helios://app/api/people')).ok; } catch { return false; }
+    });
+    assert.equal(blocked,false);
+    await remotePage.close();
+    await openBrains();
+    assert.equal(await address.inputValue(),remoteOrigin);
+    await picker.getByRole('button',{name:'Open in browser'}).click();
+    await picker.waitFor({state:'detached'});
+    assert.equal(await app.evaluate(()=>globalThis.__heliosExternal.at(-1)),remoteOrigin+'/#/chats/start');
+    console.log('desktop opens a passkey-authenticated second Brain with its own project sessions');
+
+    await app.close();
+    process.kill(replacement,'SIGTERM');
+    const listenerStopped = () => new Promise(resolve=>{
+      const client=connect(port,'127.0.0.1');
+      const finish=stopped=>{client.destroy();resolve(stopped);};
+      client.once('connect',()=>finish(false));
+      client.once('error',error=>finish(error.code==='ECONNREFUSED'));
+      client.setTimeout(1000,()=>finish(false));
+    });
+    for(let attempt=0;attempt<100 && !await listenerStopped();attempt++)await new Promise(resolve=>setTimeout(resolve,50));
+    assert.equal(await listenerStopped(),true);
+    replacement=undefined;
+    app=await startDesktop();
+    const offline=await app.firstWindow();
+    await offline.waitForURL(STARTUP_URL);
+    const offlineAddress=offline.getByRole('textbox',{name:'Tailnet address or pairing link'});
+    assert.equal(await offlineAddress.inputValue(),remoteOrigin,'the startup page reads the saved address');
+    const reopening=app.waitForEvent('window');
+    await offline.getByRole('button',{name:'Open workspace'}).click();
+    const reopened=await reopening;
+    await reopened.waitForFunction(id=>window.Helios?.workspace?.projects().some(project=>project.id===id),remoteId);
+    assert.equal(offline.url(),STARTUP_URL,'the project opened with the local Brain stopped');
+    await offline.getByRole('button',{name:'Forget address'}).click();
+    assert.equal(await offlineAddress.inputValue(),'');
+    await startBrain();
+    await offline.waitForURL(u=>u.href.split('#')[0]===origin+'/');
+    await offline.waitForFunction(()=>window.Helios?.current?.section && !Helios.booting);
+    await openBrains();
+    assert.equal(await offline.getByRole('dialog',{name:'Remote Brains'}).getByRole('textbox',{name:'Tailnet address or pairing link'}).inputValue(),'');
+    assert.equal(reopened.isClosed(),false);
+    console.log('desktop reopens a saved remote workspace while the local Brain is stopped and reconnects independently');
+  }
 } finally {
   await app?.close().catch(() => {});
+  if (remoteBrain && remoteBrain.exitCode === null) await new Promise(ok=>{remoteBrain.once('exit',ok);remoteBrain.kill('SIGTERM');});
   if (brain && brain.exitCode === null) await new Promise(ok => { brain.once('exit', ok); brain.kill('SIGTERM'); });
   if (!replacement && brain?.exitCode === 0) {
     try { replacement = Number(execFileSync('/usr/sbin/lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim()); } catch {}
@@ -1565,4 +2076,5 @@ print('mouse-fixture:' + data.hex())
   previewServer.closeAllConnections();
   await new Promise(ok => previewServer.close(ok));
   await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if(cleanupFixture)await rm(cleanupFixture,{recursive:true,force:true,maxRetries:5,retryDelay:100});
 }

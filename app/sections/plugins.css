@@ -27,7 +27,7 @@
 /* matrix cells: a quiet check when in sync, a half-filled ember square when it differs, an ember ring when it waits on you, a dashed ring when missing */
 .sec-plugins .th-c{display:inline-grid;place-items:center;width:22px;height:22px;vertical-align:middle}
 .sec-plugins .th-c.ok{color:var(--ink-3)}
-.sec-plugins .th-c i{display:block;width:12px;height:12px;border-radius:50%}
+.sec-plugins .th-c i{display:block;width:12px;height:12px;border-radius:50%;corner-shape:round}
 .sec-plugins .th-c.diff i{width:12px;height:12px;border-radius:3px;border:1.5px solid var(--ember);background:linear-gradient(90deg,var(--ember) 50%,transparent 50%)}
 .sec-plugins .th-c.wait i{border:2px solid var(--ember)}
 .sec-plugins .th-c.miss i{border:1.5px dashed var(--ink-2)}
@@ -42,7 +42,10 @@
 .sec-plugins .pl-pad{padding:12px 14px}
 .sec-plugins .pl-pad .seg{margin-bottom:12px}
 .sec-plugins .pl-dim{color:var(--ink-2);font-size:var(--t-sm);line-height:1.45}
-.sec-plugins .pl-need{color:var(--ember-hi);font-size:var(--t-sm);white-space:nowrap}
+/* what waits on Daniel reads as an ember capsule, the kit badge's ember tone */
+.sec-plugins .pl-need{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:var(--r-ctl);background:color-mix(in srgb,var(--ember) var(--tint),transparent);color:var(--ember-hi);font:500 var(--t-xs)/1 var(--ui);white-space:nowrap}
+.sec-plugins .pl-tile{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-ctl);background:var(--raised);color:var(--ink-2)}
+.sec-plugins a.lrow:hover .pl-tile{background:var(--display);color:var(--ink)}
 .sec-plugins .pl-ver{margin-left:6px;font-weight:400;color:var(--ink-3);font-size:var(--t-sm)}
 .sec-plugins .lrow.sel{background:var(--raised);box-shadow:inset 2px 0 0 var(--arc)}
 .sec-plugins .lrow code{font-size:var(--t-xs);color:var(--ink-2);overflow-wrap:anywhere}
@@ -102,9 +105,9 @@
 .dlg .th-plug .check input:checked~.check-text{color:var(--ink);text-decoration:none}
 
 /* Plugin rows: the whole row is the target, with the shared hover, press and focus ring. */
-.sec-plugins .lgroup-body .lrow{width:100%;transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+.sec-plugins .lgroup-body .lrow{width:100%;transition:background var(--motion-fast) var(--ease-out)}
 .sec-plugins a.lrow,.sec-plugins button.lrow{cursor:pointer}
 .sec-plugins a.lrow:hover,.sec-plugins button.lrow:hover{background:var(--hover)}
-.sec-plugins a.lrow:active,.sec-plugins button.lrow:active{background:var(--raised);transform:translateY(1px);transition-duration:0s}
+.sec-plugins a.lrow:active,.sec-plugins button.lrow:active{background:var(--hover);transition-duration:0s}
 .sec-plugins a.lrow:focus-visible,.sec-plugins button.lrow:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
 @media (prefers-reduced-motion:reduce){.sec-plugins .lgroup-body .lrow{transition:none}}

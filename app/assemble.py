@@ -54,6 +54,10 @@ def main() -> int:
     body = parts / "body.html"
     shell_css = [style(p, f"shell/{p.name}") for p in sorted(parts.glob("*.css"))]
     shell_js = [script(p, f"shell/{p.name}") for p in sorted(parts.glob("*.js"))]
+    terminal = HERE.parent / "desktop" / "terminal"
+    shell_js.append(script(terminal / "pane.js", "desktop/terminal/pane.js"))
+    terminal_html = (terminal / "index.html").read_text(encoding="utf-8")
+    terminal_pane = terminal_html.split("<!--@@TERMINAL_PANE_START@@-->", 1)[1].split("<!--@@TERMINAL_PANE_END@@-->", 1)[0]
 
     sec = HERE / "sections"
     if args.only:
@@ -75,7 +79,7 @@ def main() -> int:
     favicon = base64.b64encode((HERE / "brand" / "helios-app-icon.svg").read_bytes()).decode()
     shell = shell.replace("<!--@@HELIOS_FAVICON@@-->", f'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,{favicon}">')
     replacements = {
-        MARKS[0]: body_text,
+        MARKS[0]: body_text + '<template id="helios-terminal-pane">' + terminal_pane + '</template>',
         MARKS[1]: "\n".join(shell_css),
         MARKS[2]: "\n".join(shell_js),
         MARKS[3]: "\n".join(css),

@@ -7,8 +7,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # Never the real home or vault: backup.sh --dry-run reads the vault's Chats frontmatter to build off-site excludes.
 mkdir -p "$T/home"; export HOME="$T/home" HELIOS_VAULT="$T/vault"
 
-for f in install.sh backup.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh; do bash -n "$f" || fail "syntax $f"; done
-if command -v shellcheck >/dev/null; then shellcheck install.sh backup.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh || fail shellcheck; else echo "skip shellcheck"; fi
+for f in install.sh backup.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh unsync-github.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh; do bash -n "$f" || fail "syntax $f"; done
+if command -v shellcheck >/dev/null; then shellcheck install.sh backup.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh unsync-github.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh || fail shellcheck; else echo "skip shellcheck"; fi
 
 # Agent users (Phase 5 Task 1): only syntax, the rendered sudoers and argument checks here; ops/test-agent-user.sh is the
 # Studio part. Nothing below runs as root or creates a user.
@@ -161,4 +161,13 @@ bash claude-usage-link.sh "$T/status.sh" >/dev/null || fail "usage link"
 bash claude-usage-link.sh "$T/status.sh" >/dev/null || fail "usage link twice"
 [ "$(grep -c helios-usage "$T/status.sh")" = 1 ] || fail "usage link must add one line"
 bash -n "$T/status.sh" || fail "usage link broke the script"
+# unsync-github.sh excludes a folder via .nosync + symlink idempotently.
+mkdir -p "$T/gh/repo"
+printf 'ok\n' > "$T/gh/repo/a.txt"
+bash unsync-github.sh --dry-run --dir "$T/gh" | grep -qF "gh.nosync" || fail "unsync-github dry-run"
+[ ! -L "$T/gh" ] || fail "unsync-github dry-run modified folder"
+bash unsync-github.sh --dir "$T/gh" >/dev/null || fail "unsync-github run"
+[ -L "$T/gh" ] && [ "$(readlink "$T/gh")" = "gh.nosync" ] || fail "unsync-github symlink"
+[ -f "$T/gh/repo/a.txt" ] || fail "unsync-github preserved files"
+bash unsync-github.sh --dir "$T/gh" >/dev/null || fail "unsync-github idempotent"
 echo "ops tests passed"

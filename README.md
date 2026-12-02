@@ -25,7 +25,13 @@ Features depend on local configuration and connected services. Credentials and p
 | CLI | `cli/` | Ink-based `helios` command-line client using the brain's owner-only socket. |
 | Operations | `ops/` | Operator-run scripts and launchd templates for local setup, backup, and selected services. |
 
-The TCP API binds to `127.0.0.1:4100` and requires a passkey session for protected routes. The desktop and CLI use an owner-only Unix socket. Optional phone access is configured by the operator through Tailscale; the service itself does not bind publicly.
+The TCP API binds to `127.0.0.1:4100` and requires a passkey session for protected routes. The desktop and CLI reach the local Brain through an owner-only Unix socket. The operator can configure private HTTPS access through Tailscale.
+
+In the desktop app, choose **File → Remote Brains** to open another Brain’s project workspace. The same picker is available on the startup screen while the local Brain is offline. Enter a tailnet HTTPS address or a pairing link from that Brain. Each remote window uses its own passkey session, and **Open in browser** uses the system browser.
+
+In a remote project chat, open **Terminal** and choose **Start shell**. A fresh passkey confirmation starts a shell on that Brain inside the project sandbox. Network access, the running Helios installation, and private Brain data are outside that sandbox. Closing the dock stops its shells, and losing the connection for 30 seconds releases them automatically.
+
+To preview a Node HTTP development server in a **Remote Brains** window, check **Enable preview** before starting the shell. Run the server from the checkout, then choose it under **Servers**. The shell connects to a private local socket owned by the Brain, and Electron displays the page and its HTTP assets in an isolated pane. Use **Reload** after changing the app.
 
 ## Security and data boundaries
 

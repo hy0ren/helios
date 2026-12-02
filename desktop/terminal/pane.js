@@ -1,6 +1,7 @@
-window.createTerminalPane = (content, preferences, select, reportError) => {
+window.createTerminalPane = (content, preferences, select, reportError, transport) => {
   'use strict';
-  const terminal = window.heliosTerminal, get = name => content.querySelector('[data-terminal="' + name + '"]');
+  const terminal = transport ?? window.heliosTerminal;
+  const get = name => content.querySelector('[data-terminal="' + name + '"]');
   const output = get('output'), line = get('line'), run = get('run');
   const screen = get('screen'), rows = get('screen-rows'), cursor = get('cursor'), keys = get('keys');
   const historySpace = get('history-space'), historyRows = get('history-rows'), liveScreen = get('live-screen'), liveOutput = get('live-output');
@@ -204,7 +205,8 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
     }
     if(switched)output.scrollTop=saved?.scroll ?? output.scrollHeight;
     run.disabled=line.disabled=!state.focused||state.status!=='Shell running';
-    keys.readOnly=!state.focused;
+    screen.setAttribute('aria-label',state.readOnly?'Action output':'Interactive shell');
+    keys.readOnly=state.readOnly||!state.focused;
     keys.tabIndex=state.focused?0:-1;
     if(enteringAlternate&&!interactive)setInteractive(true,state.focused&&!switched);
     draw(state.screen);
@@ -320,7 +322,7 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
         return;
       }
     }
-    if(event.metaKey)return;
+    if(event.metaKey || current.readOnly)return;
     let chars;
     const arrows={ArrowUp:'A',ArrowDown:'B',ArrowRight:'C',ArrowLeft:'D',Home:'H',End:'F'};
     const fixed={Enter:'\r',Backspace:'\x7f',Tab:event.shiftKey?'\x1b[Z':'\t',Escape:'\x1b',
@@ -356,6 +358,7 @@ window.createTerminalPane = (content, preferences, select, reportError) => {
 
   return {
     render, remember, focusInput, showMatch,
+    destroy:()=>{resizer.disconnect();current=undefined;},
     tab:()=>current?.tab,
     isInteractive:()=>interactive,
     toggle:()=>setInteractive(!interactive),

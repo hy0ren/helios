@@ -97,7 +97,7 @@
 .sec-briefing .mb-breadth{font-size:var(--t-sm);color:var(--ink-2)}
 .sec-briefing .mb-none{font-size:var(--t-sm);color:var(--ink-2)}
 .sec-briefing .mb-dots{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 6px}
-.sec-briefing .mb-dots b{width:8px;height:8px;border-radius:50%;background:var(--go)}
+.sec-briefing .mb-dots b{width:8px;height:8px;border-radius:50%;corner-shape:round;background:var(--go)}
 .sec-briefing .mb-dots b.down{background:var(--stop)}
 .sec-briefing .mb-dots b.flat{background:var(--tick)}
 .sec-briefing .mb-move{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:28px;font-size:var(--t-sm);color:var(--ink-2)}

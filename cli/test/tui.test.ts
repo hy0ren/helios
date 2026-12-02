@@ -274,6 +274,37 @@ test('a subagent’s own text and Daniel’s messages to it stay out of the tran
     { seq: 4, turnId: 't', t: 'text', v: 'done' },
   ];
   const view = events.reduce((v, e) => apply(v, e, 0), emptyView());
-  assert.deepEqual(view.items, [{ kind: 'you', text: 'go' }, { kind: 'helios', text: 'done' }]);
+  assert.deepEqual(view.items, [{ kind: 'you', text: 'go', turnId: 't' }, { kind: 'helios', text: 'done', turnId: 't' }]);
   assert.equal(view.seq, 4);
+});
+
+test('a queued steer replaces only the prompt it consumed', () => {
+  const events = [
+    { seq: 1, turnId: 'active', t: 'user', v: 'Start here' },
+    { seq: 2, turnId: 'consumed', t: 'user', v: 'Change direction' },
+    { seq: 3, turnId: 'waiting', t: 'user', v: 'Change direction' },
+    { seq: 4, turnId: 'active', t: 'steer', v: 'Change direction', queuedTurnId: 'consumed' },
+    { seq: 5, turnId: 'active', t: 'text', v: 'Changed' },
+  ];
+  const view = events.reduce((current, event) => apply(current, event, 0), emptyView());
+  assert.deepEqual(view.items, [
+    { kind: 'you', text: 'Start here', turnId: 'active' },
+    { kind: 'you', text: 'Change direction', turnId: 'waiting' },
+    { kind: 'you', text: 'Change direction', turnId: 'active' },
+    { kind: 'helios', text: 'Changed', turnId: 'active' },
+  ]);
+});
+
+test('rewind removes the archived turn and its streamed reply from the CLI', () => {
+  const events = [
+    { seq: 1, turnId: 'kept', t: 'user', v: 'Kept' },
+    { seq: 2, turnId: 'kept', t: 'text', v: 'First reply' },
+    { seq: 3, turnId: 'edited', t: 'user', v: 'Original' },
+    { seq: 4, turnId: 'edited', t: 'text', v: 'Original reply' },
+    { seq: 5, turnId: 'edited', t: 'rewind', removed: ['edited'] },
+    { seq: 6, turnId: 'replacement', t: 'user', v: 'Revised' },
+  ];
+  const view = events.reduce((current, event) => apply(current, event, 0), emptyView());
+  assert.deepEqual(view.items.map(item=>item.turnId),['kept','kept','replacement']);
+  assert.equal(view.seq,6);
 });

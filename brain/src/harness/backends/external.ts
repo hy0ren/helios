@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseEvent, type LaunchSpec } from '../../jobs/launch.ts';
+import { validModelName } from '../../models.ts';
 import type { Backend, HarnessConfig, HarnessContext, HarnessEvent } from '../session.ts';
 
 // Daniel's calls (Nov 12, Nov 16): these tools work on their own, as helios-agent, in folders he granted with ops/grant-folder.sh.
@@ -15,7 +16,7 @@ const SUDO = ['-n', '-u', 'helios-agent', '-H'];
 const LOCAL_ONLY = 'This project has local-only context. Use a local model.';
 
 // window: Hermes's turn token and the brain's URL (dispatcher spec), in the environment only, as jobs pass theirs.
-export function externalSpec(tool: External, o: { cwd: string; text: string; dir: string; resume?: string; transcript?: string; window?: { token: string; url: string } }): LaunchSpec {
+export function externalSpec(tool: External, o: { cwd: string; text: string; dir: string; resume?: string; transcript?: string; model?: string; effort?: string; window?: { token: string; url: string } }): LaunchSpec {
   // Daniel's text (and, without a resume id, this conversation): no vault context, no memory, no Helios tools.
   const prompt = o.transcript ? `Earlier in this conversation:\n${o.transcript}\n\nDaniel now says:\n${o.text}\n` : `${o.text}\n`;
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: process.env.LANG ?? 'en_US.UTF-8' };
@@ -25,7 +26,12 @@ export function externalSpec(tool: External, o: { cwd: string; text: string; dir
   if (tool === 'Hermes') return o.window
     ? { ...base, env: { ...env, HELIOS_JOB_TOKEN: o.window.token, HELIOS_URL: o.window.url }, args: [...SUDO, '--preserve-env=HELIOS_JOB_TOKEN,HELIOS_URL', 'hermes', 'chat', '-q', pointer] }
     : { ...base, args: [...SUDO, 'hermes', 'chat', '-q', pointer] };
-  if (tool === 'Antigravity') return { ...base, args: [...SUDO, 'agy', '-p', '--dangerously-skip-permissions', pointer] };
+  if (tool === 'Antigravity') {
+    const model = o.model && validModelName(o.model) ? ['--model', o.model] : [];
+    const effort = o.effort && ['low', 'medium', 'high', 'xhigh', 'max'].includes(o.effort) ? ['--effort', o.effort] : [];
+    const resume = o.resume ? ['--resume', o.resume] : [];
+    return { ...base, args: [...SUDO, 'agy', '-p', '--output-format', 'stream-json', '--dangerously-skip-permissions', ...model, ...effort, ...resume, pointer] };
+  }
   const config = { disabled_providers: ['anthropic', 'openai'], permission: { edit: 'allow', bash: 'allow', webfetch: 'allow', external_directory: 'deny' } };
   // The folder is helios-agent's to write, so its opencode.json and .opencode/ must not count: project config is off, and the
   // inline config outranks project, .opencode and global config (opencode.ai docs, config precedence). Environment only, never argv.
@@ -60,26 +66,30 @@ const MAX_RESUME = 200;
 
 // windows and url: a Hermes turn gets a window token for the six window tools (agent-api.ts), revoked when the turn ends.
 export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(sessionId: string): Promise<string>; startTimeoutMs?: number;
+  models?: { choices?(): Promise<{ antigravity?: string }> };
   windows?: { issue(ctx: HarnessContext): { token: string; revoke(): void } }; url?: string }) {
   const spawn = o.spawn ?? nodeSpawn;
-  const resumeIds = new Map<string, string>();   // harness session → the tool's own session id
+  const resumeIds = new Map<string, { id: string; tool: External; revision?: number }>();
   return (config: Readonly<HarnessConfig>): Backend => {
     const tool = config.backend as External, closed = new AbortController();
     return {
       async *turn(_history, text, ctx): AsyncIterable<HarnessEvent> {
         if (ctx.getSensitivity() !== 'cloud') throw Error(LOCAL_ONLY);
         const why = await refusal(config, o.grants); if (why) throw Error(why);
-        const resume = resumeIds.get(config.id);
-        if (resume !== undefined) { resumeIds.delete(config.id); resumeIds.set(config.id, resume); }
+        const saved = resumeIds.get(config.id);
+        if (saved) resumeIds.delete(config.id);
+        const resume = saved?.tool === tool && saved.revision === ctx.historyRevision ? saved.id : undefined;
+        if (saved && resume !== undefined) resumeIds.set(config.id, saved);
         const dir = await o.dir(config.id);
         const win = tool === 'Hermes' && o.windows && o.url ? o.windows.issue(ctx) : undefined;
         try {
-          const spec = externalSpec(tool, { cwd: config.cwd, text, dir, resume, transcript: resume ? undefined : transcript(ctx.history) || undefined, window: win && { token: win.token, url: o.url! } });
+          const model = tool === 'Antigravity' ? (config.model || (await o.models?.choices?.())?.antigravity || undefined) : undefined;
+          const spec = externalSpec(tool, { cwd: config.cwd, text, dir, resume, transcript: resume ? undefined : transcript(ctx.history) || undefined, model, effort: tool === 'Antigravity' ? config.effort : undefined, window: win && { token: win.token, url: o.url! } });
           for (const [name, body] of Object.entries(spec.files)) await writeFile(join(dir, name), body, { mode: 0o644, flag: 'wx' });
           yield { t: 'backend', target: tool, reason: `${tool} selected` };
           const notStarted = `${tool} didn't start. Check it is installed and signed in for helios-agent.`;
-          const target = tool === 'Cursor' ? 'cursor' : tool === 'OpenCode' ? 'opencode' : null;   // the others answer in plain text
-          const queue: HarnessEvent[] = []; let wake = () => {}, end: Error | null | undefined, started = false, out = '', buffer = '', failed: string | undefined;
+          const target = tool === 'Cursor' ? 'cursor' : tool === 'OpenCode' ? 'opencode' : tool === 'Antigravity' ? 'antigravity' : null;   // Hermes answers in plain text
+          const queue: HarnessEvent[] = []; let wake = () => {}, end: Error | null | undefined, started = false, out = '', buffer = '', failed: string | undefined, streamed = false;
           const push = (e: HarnessEvent) => { queue.push(e); wake(); };
           const finish = (e: Error | null) => { if (end === undefined) { end = e; wake(); } };
           let child: ChildProcess;
@@ -111,9 +121,9 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
               const line = buffer.slice(0, i).trim(); buffer = buffer.slice(i + 1);
               let e: any;
               try { e = JSON.parse(line); } catch { continue; }
-              const id = target === 'cursor' ? e?.session_id : e?.sessionID ?? e?.part?.sessionID;
+              const id = target === 'cursor' ? e?.session_id : target === 'antigravity' ? e?.session_id ?? e?.conversation_id : e?.sessionID ?? e?.part?.sessionID;
               if (typeof id === 'string' && /^[\w-]{1,200}$/.test(id)) {
-                resumeIds.delete(config.id); resumeIds.set(config.id, id);
+                resumeIds.delete(config.id); resumeIds.set(config.id, {id,tool,revision:ctx.historyRevision});
                 while (resumeIds.size > MAX_RESUME) resumeIds.delete(resumeIds.keys().next().value!);
               }
               const parsed = parseEvent(target, e);
@@ -122,7 +132,7 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
                 push({ t: 'tool_call', id, name: summary, input: touched.length ? { paths: touched } : {}, risk: touched.length ? 'write' : 'exec' });
                 push({ t: 'tool_result', id, ok: true, summary });
               }
-              if (parsed.text) push({ t: 'text', v: parsed.text });
+              if (parsed.text && !(parsed.end && streamed)) { streamed = true; push({ t: 'text', v: parsed.text }); }
               if (parsed.end && !parsed.end.ok) failed = parsed.end.message;
             }
           });

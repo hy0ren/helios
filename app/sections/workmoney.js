@@ -950,7 +950,7 @@
   const PLAID_WHAT = { Financial: 'Balance, Transactions, Investments and Liabilities', 'Credit cards': 'Liabilities', HYSA: 'Balance and Transactions', Checking: 'Balance and Transactions', Brokerage: 'Investments', Retirement: 'Investments' };
   function finPage(title, body) {
     const v = fin(), what = PLAID_WHAT[title];
-    if (FIN.err) return h.pageHead(title, `Couldn’t load this page: ${esc(FIN.err)}`);
+    if (FIN.err) return h.pageHead(title, `Couldn’t load this page: ${esc(FIN.err)}`) + (what ? `<div class="u-col">${liveAccess(what)}</div>` : '');
     if (!v) return h.skeleton(title);
     return body(v, liveAccess(what));
   }
@@ -996,7 +996,7 @@
       const flagged = h.panel('Flagged', `${dup.size + up.size}`, dup.size || up.size ? rowsOf([...TX.filter(t => dup.has(t.id)).map(t => [`${t.merchant} ${usd(t.amount)}`, `Possible duplicate, ${t.displayDate || t.date}`]), ...[...up.values()].map(u => [u.merchant, `Price went from ${usd(u.from)} to ${usd(u.to)}`])], ([a, b]) => row(a, b))
         : h.empty('No duplicate charges or price rises.'), { status: dup.size || up.size ? 'you' : 'ok', foot: 'Dispute a charge in your bank’s app.' });
       return h.pageHead('Checking', `${TX.length} transactions in the last two years. ${roOnly}`) +
-        `<div class="stack">${flagged}${h.panel('Transactions', 'Latest', table, { status: 'none' })}</div>`;
+        `<div class="stack">${flagged}${h.panel('Transactions', 'Latest', table, { status: 'none', foot: acc })}</div>`;
     });
   }
   function finBrokerage() {

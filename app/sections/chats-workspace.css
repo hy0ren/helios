@@ -3,7 +3,9 @@
 .sec-chats .ws-tabs{display:flex;align-items:stretch;flex:none;min-width:0;min-height:36px;background:var(--bezel);border-bottom:1px solid var(--line)}
 .sec-chats .ws-tablist{display:flex;min-width:0;overflow:auto;scrollbar-width:thin}
 .sec-chats .ws-tab-item{display:flex;align-items:center;max-width:232px;min-width:112px;min-height:35px;border-right:1px solid var(--line);color:var(--ink-2)}
-.sec-chats .ws-tab-item.active{background:var(--display);border-top:2px solid var(--ember);color:var(--ink)}
+.sec-chats .ws-tab-item.active{background:var(--display);box-shadow:inset 0 2px var(--ember);color:var(--ink)}
+.sec-chats .ws-tab-item[data-drop="before"]{box-shadow:inset 2px 0 var(--arc)}
+.sec-chats .ws-tab-item[data-drop="after"]{box-shadow:inset -2px 0 var(--arc)}
 .sec-chats .ws-tab-item:not(.active):is(:hover,:focus-within){background:var(--raised)}
 .sec-chats .ws-tab-item:not(.active):active{background:var(--hover);transition-duration:0s}
 .sec-chats .ws-tab{display:flex;align-items:center;gap:8px;flex:1;align-self:stretch;min-width:0;padding:0 7px 0 13px;border:0;background:none;color:inherit;text-align:left;font:500 var(--t-sm)/1.2 var(--ui);cursor:pointer}
@@ -12,11 +14,12 @@
 .sec-chats .ws-tab-new{width:36px;align-self:center;margin-inline:4px}
 .sec-chats :is(.ws-tab-close,.ws-tab-new):is(:hover,:focus-visible){background:var(--raised);color:var(--ink)}
 @media (hover:hover){.sec-chats .ws-tab-item:not(.active):not(:hover):not(:focus-within) .ws-tab-close{opacity:0}}
-.sec-chats .ws-tab-item[data-s="run"] .ws-tab::before,.sec-chats .ws-tab-item[data-s="you"] .ws-tab::before{content:"";flex:none;width:5px;height:5px;border-radius:50%;background:var(--arc)}
+.sec-chats .ws-tab-item[data-s="run"] .ws-tab::before,.sec-chats .ws-tab-item[data-s="you"] .ws-tab::before{content:"";flex:none;width:5px;height:5px;border-radius:50%;corner-shape:round;background:var(--arc)}
 .sec-chats .ws-tab-item[data-s="you"] .ws-tab::before{background:var(--ember)}
 .sec-chats :is(.ws-tab-close,.ws-tab-new) .ic{width:15px;height:15px}
 .sec-chats .ws-root{flex:1;min-height:0;min-width:0;display:flex}
 .sec-chats .ws-split{flex:1 1 0px;min-width:0;min-height:0;display:flex}
+.sec-chats .ws-split>:is(.ws-win,.ws-split){flex:var(--ws-tile-flex,1 1 0px)}
 .sec-chats .ws-split.ws-col{flex-direction:column}
 .sec-chats .ws-div{flex:0 0 6px;position:relative;cursor:col-resize;touch-action:none;background:var(--bezel)}
 .sec-chats .ws-split.ws-col>.ws-div{cursor:row-resize}
@@ -27,7 +30,7 @@
 .sec-chats .ws-split .ws-win.focus>.ws-head{border-bottom-color:color-mix(in srgb,var(--arc) 40%,var(--line))}
 .sec-chats .ws-win[data-s="you"]>.ws-head{border-bottom-color:var(--ember-line)}
 .sec-chats .ws-head{flex:none;display:flex;align-items:center;gap:4px;min-height:36px;padding:4px 6px 4px 12px;border-bottom:1px solid var(--line)}
-.sec-chats .ws-dot{flex:none;width:6px;height:6px;margin-right:4px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--tick-hi)}
+.sec-chats .ws-dot{flex:none;width:6px;height:6px;margin-right:4px;border-radius:50%;corner-shape:round;box-shadow:inset 0 0 0 1.5px var(--tick-hi)}
 .sec-chats .ws-win[data-s="run"]>.ws-head>.ws-dot{background:var(--arc);box-shadow:none}
 .sec-chats .ws-win[data-s="you"]>.ws-head>.ws-dot{background:var(--ember);box-shadow:none}
 .sec-chats .ws-win[data-s="warn"]>.ws-head>.ws-dot{background:var(--stop);box-shadow:none}
@@ -36,21 +39,21 @@
 .sec-chats .ws-head .btn-icon{width:26px;height:26px;padding:0;color:var(--ink-3)}
 .sec-chats .ws-head .btn-icon:is(:hover,:focus-visible){color:var(--ink)}
 /* a narrow window (four across): the folder and chips take their own line under the title and the window buttons */
-@container ws (max-width:440px){
+@container ws (max-width:520px){
   .sec-chats .ws-head{flex-wrap:wrap;row-gap:2px}
   .sec-chats .ws-title{flex:1 1 0}
   .sec-chats .ws-extra:not(:empty){order:1;flex:1 0 100%;margin:0;padding:0 0 2px 10px}
 }
 
-.sec-chats .ws-pane{--ws-reading-width:760px;--ws-gutter:clamp(12px,4cqi,28px);flex:1;min-height:0;display:flex;flex-direction:column}
-.sec-chats .ws-log.cx-log{flex:1;min-height:0;overflow:auto;overflow-wrap:anywhere;gap:18px;padding-block:20px;padding-inline:max(var(--ws-gutter),calc((100% - var(--ws-reading-width))/2));scrollbar-gutter:stable both-edges}
+.sec-chats .ws-pane{--ws-reading-width:760px;--ws-gutter:clamp(12px,4cqi,28px);--ws-inset:max(var(--ws-gutter),calc((100cqi - var(--ws-reading-width))/2 - var(--ws-scrollbar,0px)));--ws-column-inset:calc(var(--ws-inset) + var(--ws-scrollbar,0px));flex:1;min-height:0;display:flex;flex-direction:column}
+.sec-chats .ws-log.cx-log{flex:1;min-height:0;overflow:auto;overflow-wrap:anywhere;gap:18px;padding-block:20px;padding-inline:var(--ws-inset);scrollbar-gutter:stable both-edges;scrollbar-width:thin}
 .sec-chats .ws-turn{display:flex;flex-direction:column;gap:12px}
 .sec-chats .ws-turn:empty{display:none}
 .sec-chats .ws-fork-actions{display:flex;flex-wrap:wrap;gap:6px}
 .sec-chats .ws-turn+.ws-turn{margin-top:24px}
-.sec-chats .ws-turn-nav{padding:4px 16px 0}
+.sec-chats .ws-turn-nav{padding:4px var(--ws-column-inset) 0}
 .sec-chats .ws-turn-nav select{width:100%;min-width:0}
-.sec-chats .ws-lineage{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 16px}
+.sec-chats .ws-lineage{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px var(--ws-column-inset)}
 .sec-chats .ws-lineage[hidden]{display:none}
 .sec-chats .ws-lineage span,.ws-related-sessions button{overflow-wrap:anywhere;white-space:normal}
 .sec-chats .ws-lineage small{flex-basis:100%}
@@ -60,7 +63,7 @@
 .sec-chats .ws-turn .ws-queued{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .sec-chats .ws-rec{display:contents}
 .sec-chats .ws-empty{color:var(--ink-3);font-size:var(--t-md)}
-.sec-chats .ws-dock{flex:none;width:min(100%,calc(var(--ws-reading-width) + 2 * var(--ws-gutter)));margin-inline:auto;padding:0 var(--ws-gutter) 12px}
+.sec-chats .ws-dock{flex:none;min-width:0;padding:0 var(--ws-column-inset) 12px}
 .sec-chats .ws-dock .composer{margin:0}
 .sec-chats .ws-dock .composer:has(.ws-file-mention){position:relative}
 .sec-chats .ws-file-mention{position:absolute;inset-inline:0;bottom:calc(100% + 6px);z-index:3;padding:4px;background:var(--material);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);border:1px solid var(--line-2);border-radius:var(--r-float);box-shadow:var(--shadow-float),var(--material-edge)}
@@ -84,8 +87,8 @@
 .ws-stash-entry{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;width:100%;padding-top:8px;border-top:1px solid var(--line)}
 .ws-stash-entry p{overflow-wrap:anywhere}
 .ws-stash-actions{display:flex;flex-wrap:wrap;gap:6px}
-.sec-chats .ws-corner .ws-watch{padding-right:52px}
-@container wsp (max-width:860px){.sec-chats .ws-corner .ws-dock{padding-right:52px}}
+@container wsp (max-width:860px){.sec-chats .ws-corner :is(.ws-dock,.ws-watch){padding-inline-end:max(52px,var(--ws-column-inset))}}
+@media (max-width:639px){.app.panel-hidden .sec-chats .ws-corner :is(.ws-dock,.ws-watch){padding-inline-end:var(--ws-column-inset)}}
 .sec-chats .ws-ctx{padding:0 6px 8px}
 .sec-chats .ws-ctx:empty{display:none}
 
@@ -98,6 +101,7 @@
 /* narrow canvas: only the focused window shows; the others stay open and come back from the list */
 @container main (max-width:600px){
   .sec-chats .ws-win:not(.focus),.sec-chats .ws-div,.sec-chats .ws-split:not(:has(.ws-win.focus)){display:none}
+  .sec-chats .ws-split>:is(.ws-win,.ws-split){flex:1 1 0px}
 }
 
 /* project windows: quiet tool rows, permission prompts that need Daniel, one row per subagent */
@@ -123,6 +127,10 @@
 .sec-chats .ws-patch-add,.ws-git .ws-patch-add{color:var(--go)}
 .sec-chats .ws-patch-remove,.ws-git .ws-patch-remove{color:var(--stop)}
 .ws-git-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--ink-2);overflow-wrap:anywhere}
+.ws-git-head>[role="status"]{min-width:0;flex:1}
+.ws-git-head>.btn{flex:none}
+.ws-git-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ws-git-actions:has(>:not([hidden])){margin-block:8px}
 .ws-git-files{max-height:min(48vh,420px);overflow:auto;padding:4px 0}
 .ws-git-files summary{cursor:pointer;padding:4px 0;overflow-wrap:anywhere;color:var(--ink)}
 .ws-git-files pre{overflow:auto;max-height:200px;padding:8px;background:var(--bezel);border-radius:var(--r-ctl);font-size:var(--t-xs)}
@@ -137,10 +145,20 @@
 .ws-pull-editor,.ws-pull-drafts{margin:8px 0}
 .ws-carry-edits{display:flex;align-items:baseline;gap:8px;font-size:var(--t-sm);color:var(--ink-2)}
 .ws-project-folder-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
+.ws-project-folder-field>.field{min-width:0;margin-bottom:0}
+.ws-project-folder-field>.btn{white-space:normal}
+[data-companion-folders]{padding:8px 0;border-block:1px solid var(--line)}
+[data-companion-folders]>summary{cursor:pointer;color:var(--ink-2);font-weight:600}
+[data-companion-folders]>.field{margin:8px 0 6px}
+[data-companion-folders]>.hint{margin:4px 0 0}
 .ws-checkpoint-list{max-height:36vh;overflow:auto}
 .ws-checkpoint-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
 .ws-checkpoint-row strong{flex-basis:100%;overflow-wrap:anywhere}
 .ws-checkpoint-row small{margin-right:auto}
+.ws-cleanup-paths{min-width:0;overflow-wrap:anywhere}
+.ws-cleanup-paths ul{max-height:32dvh;overflow:auto;margin:6px 0 0;padding:0;list-style:none}
+.ws-cleanup-paths li{display:grid;gap:3px;padding:8px 0;border-top:1px solid var(--line)}
+.ws-cleanup-paths small{color:var(--ink-2)}
 .ws-pull-title,.ws-pull-meta{overflow-wrap:anywhere}
 .ws-pull-target{outline:1px solid var(--arc);outline-offset:1px;background:var(--bezel)}
 .ws-pull-activity{margin:6px 0}
@@ -149,14 +167,43 @@
 .ws-pull-viewed input{margin:0;accent-color:var(--arc)}
 .ws-pull-commit,.ws-pull-pages{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ws-pull-commit button{flex:none}
-.sec-chats .ws-terminal-dock{flex:0 1 var(--terminal-height,min(38vh,380px));min-height:136px;max-height:max(136px,65%);display:flex;flex-direction:column;border-top:1px solid var(--line);background:var(--bezel);overflow:hidden}
+.sec-chats .ws-terminal-dock{flex:0 1 var(--terminal-height,min(38vh,380px));min-height:min(var(--terminal-min,208px),100%);max-height:clamp(min(var(--terminal-min,208px),100%),65%,100%);display:flex;flex-direction:column;border-top:1px solid var(--line);background:var(--bezel);overflow:hidden}
 .ws-terminal-grip{flex:0 0 12px;display:grid;place-items:center;cursor:ns-resize;touch-action:none}
 .ws-terminal-grip::after{content:'';width:44px;height:2px;border-radius:2px;background:var(--ink-3)}
 .ws-terminal-grip:is(:hover,:focus-visible)::after{background:var(--arc)}
 .ws-terminal-grip:focus-visible{outline:1px solid var(--arc);outline-offset:-2px}
-.ws-terminal-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px;gap:8px}
-.ws-terminal-actions{display:flex;gap:6px}
-.ws-terminal-slot{flex:1;min-height:80px;color:var(--ink-3)}
+.ws-terminal-head{display:flex;justify-content:space-between;align-items:center;padding:4px 12px;gap:8px}
+.ws-terminal-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
+.ws-terminal-slot{flex:1;min-height:0;color:var(--ink-3)}
+.ws-remote-terminal{display:flex;flex-direction:column;min-width:0;color:var(--ink);background:#0a0e13}
+.ws-remote-toolbar,.ws-remote-tabs{display:flex;align-items:center;gap:4px;min-width:0;flex:none;border-bottom:1px solid var(--line);background:var(--bezel)}
+.ws-remote-toolbar{flex-wrap:wrap;padding:3px 12px}
+.ws-remote-tabs{min-height:34px;padding-inline-end:5px}
+.ws-remote-toolbar :is([data-path],[data-status]){font-size:var(--t-xs);color:var(--ink-2)}
+.ws-remote-toolbar [data-path]{flex:1;min-width:8ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ws-remote-toolbar [data-status]{white-space:nowrap}
+.ws-remote-toolbar:has([data-stop]:enabled) [data-status]{color:var(--arc-hi)}
+.ws-remote-toolbar:has([data-stop]:enabled) [data-start],.ws-remote-toolbar :is([data-interrupt],[data-stop]):disabled{display:none}
+.ws-remote-preview-option{display:inline-flex;align-items:center;gap:4px;font-size:var(--t-xs);white-space:nowrap}
+.ws-remote-tabs [role=tablist]{align-self:stretch;flex:1;min-width:0;display:flex;overflow:auto;scrollbar-width:thin}
+.ws-remote-tabs [role=tab]{flex:none;padding:0 12px;border:0;border-right:1px solid var(--line);background:none;color:var(--ink-2);font:500 var(--t-sm)/1.2 var(--ui);cursor:pointer}
+.ws-remote-tabs [role=tab]:is(:hover,:focus-visible){color:var(--ink)}
+.ws-remote-tabs [role=tab]:focus-visible{outline-offset:-2px}
+.ws-remote-tabs [aria-selected=true]{color:var(--ink);background:var(--void);box-shadow:inset 0 2px var(--ember)}
+.ws-remote-terminal .terminal-pane{position:relative;flex:1;min-height:0;display:flex;padding:6px 12px}
+.ws-remote-terminal [data-terminal=screen]{position:relative;flex:1;min-width:0;min-height:0;overflow:auto;overflow-anchor:none;scrollbar-gutter:stable;font:12px/1.5 ui-monospace,monospace;cursor:text}
+.ws-remote-terminal [data-terminal=screen][data-alternate=true]{overflow:hidden}
+.ws-remote-terminal :is([data-terminal=screen-rows],[data-terminal=history-rows]){white-space:pre}
+.ws-remote-terminal :is([data-terminal=screen-rows],[data-terminal=history-rows])>div{height:1.5em}
+.ws-remote-terminal :is([data-terminal=history-space],[data-terminal=live-screen]){position:relative}
+.ws-remote-terminal [data-terminal=history-space]{overflow:hidden}
+.ws-remote-terminal [data-terminal=history-rows]{position:absolute;left:0}
+.ws-remote-terminal [data-terminal=cursor]{position:absolute;inset:0 auto auto 0;width:1ch;height:1.5em;background:var(--arc);opacity:.4;pointer-events:none}
+.ws-remote-terminal :is([data-terminal=keys],[data-terminal=cell-size]){position:absolute;pointer-events:none;font:12px/1.5 ui-monospace,monospace}
+.ws-remote-terminal [data-terminal=cell-size]{visibility:hidden}
+.ws-remote-terminal [data-terminal=keys]{opacity:0;width:1px;height:1px;bottom:0}
+.ws-remote-terminal [data-terminal=live-output]{position:absolute;right:18px;bottom:10px;z-index:1}
+.ws-remote-error{padding:2px 12px;color:var(--stop);overflow-wrap:anywhere}
 .sec-chats .ws-terminal-maximized>.ws-terminal-dock{flex:1;max-height:none;border-top:0}
 .sec-chats .ws-terminal-maximized>:not(.ws-terminal-dock),.ws-terminal-maximized .ws-terminal-grip{display:none}
 .sec-chats .ws-project-layout{flex-direction:row;min-width:0}
@@ -177,8 +224,9 @@
 .ws-preview-tab-panel[hidden]{display:none}
 .ws-project-server{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-block:6px}
 .ws-project-preview form,.ws-preview-actions{display:flex;gap:6px;align-items:center}
-.ws-preview-actions{flex-wrap:wrap}
-.ws-project-preview form .input,.ws-preview-actions [role=status]{flex:1;min-width:0}
+.ws-preview-actions{flex-wrap:wrap;max-height:min(106px,40%);overflow:auto;scrollbar-width:thin}
+.ws-project-preview form .input{flex:1;min-width:0}
+.ws-preview-actions [role=status]{flex:1 0 100%;min-width:0}
 .ws-preview-actions [role=status]{font-size:var(--t-xs);overflow-wrap:anywhere}
 .ws-preview-slot{flex:1;min-height:0;background:var(--display);border-radius:var(--r-ctl)}
 .ws-preview-console{flex:0 1 34%;min-height:85px;max-height:230px;min-width:0;display:flex;flex-direction:column;border-top:1px solid var(--line)}
@@ -210,10 +258,10 @@
 .sec-chats .ws-sub b{flex:none;font-weight:500;color:var(--ink)}
 .sec-chats .ws-sub[data-s="run"] .ws-dot{background:var(--arc);box-shadow:none}
 .sec-chats .ws-step{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sec-chats .ws-watch{flex:none;padding:8px 16px 12px;border-top:1px solid var(--line);font-size:var(--t-sm)}
+.sec-chats .ws-watch{flex:none;padding:8px var(--ws-column-inset) 12px;border-top:1px solid var(--line);font-size:var(--t-sm)}
 
 /* Turns: Daniel's sit in a quiet full-width block (a display surface, not a bubble); Helios's carry the ember name. */
-.sec-chats .ws-log .entry.me{padding:3px 12px;border-left:2px solid var(--ember-line);color:var(--ink)}
+.sec-chats .ws-log .entry.me{padding:6px 12px;border-inline-start:2px solid var(--ember-line);background:var(--bezel);color:var(--ink)}
 .sec-chats .ws-log .entry.me>p{white-space:pre-wrap;line-height:1.55}
 .sec-chats .ws-turn .entry.me:has(>.ws-turn-link){position:relative;padding-inline-end:34px}
 .sec-chats .ws-turn-link{position:absolute;inset-block-start:3px;inset-inline-end:3px;opacity:.65}
@@ -245,24 +293,25 @@
 
 /* Small windows (three or four rows): the log keeps the room. The composer is one line; its chips show while Daniel is in it, and a chip that is on (Force local) always shows. */
 .sec-chats .ws-pane{container:wsp / size}
-@container wsp (min-width:440px) and (min-height:360px){
+@container wsp (min-height:301px){
   .sec-chats .ws-dock .comp-input{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:7px 8px}
   .sec-chats .ws-dock .comp-input textarea{grid-area:1/1/2/-1;width:100%;min-height:46px;padding:4px}
   .sec-chats .ws-dock .comp-input::before{content:"";grid-area:2/1/3/-1;align-self:start;border-top:1px solid var(--line);pointer-events:none}
-  .sec-chats .ws-compose-tools{grid-area:2/1;align-self:end;padding-top:5px}
+  .sec-chats .ws-dock .ws-compose-tools{grid-area:2/1;align-self:center;padding:5px 0 0}
   .sec-chats .ws-compose-actions{grid-area:2/2;align-self:end;padding-top:5px}
 }
 @container wsp (max-height:300px){
-  .sec-chats .ws-log.cx-log{gap:10px;padding:8px 12px}
+  .sec-chats .ws-log.cx-log{gap:10px;padding-block:8px}
   .sec-chats .ws-ctx:empty{display:none}
-  .sec-chats .ws-dock{padding:0 6px 6px}
+  .sec-chats .ws-dock{padding-block-end:6px}
   .sec-chats .chat-compose .comp-input{padding:1px 4px}
+  .sec-chats .chat-compose .comp-input:has(>.comp-foot){flex-wrap:wrap}
+  .sec-chats .chat-compose .comp-foot{order:1;flex:1 0 100%;padding:0 0 3px}
   .sec-chats .chat-compose textarea{min-height:28px;padding:4px}
   .sec-chats .chat-compose .round-btn{width:28px;height:28px}
   .sec-chats .chat-compose:not(:focus-within) .comp-foot>:not([aria-pressed="true"]){display:none}
-  .sec-chats .chat-compose:not(:focus-within) .comp-foot{padding-top:2px}
+  .sec-chats .chat-compose:not(:focus-within) .comp-foot:not(:has([aria-pressed="true"])){display:none}
   .sec-chats .ws-turn+.ws-turn{margin-top:14px}
-  .sec-chats .ws-log .entry.me{padding-block:6px}
 }
 .ws-excerpts{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .ws-excerpts[hidden],.ws-excerpt-preview[hidden]{display:none}
@@ -274,7 +323,7 @@
 .ws-screenshot[hidden]{display:none}
 .ws-screenshot img{width:48px;height:40px;object-fit:contain;border:1px solid var(--line);border-radius:var(--r-ctl)}
 .ws-excerpt-preview{flex-basis:100%;max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:8px;border:1px solid var(--line);border-radius:8px}
-.sec-chats .ws-find{display:flex;align-items:center;gap:6px;padding:6px 16px}
+.sec-chats .ws-find{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px var(--ws-column-inset,12px)}
 .sec-chats .ws-find[hidden]{display:none}
 .sec-chats .ws-find input{flex:1;min-width:0}
 .sec-chats .ws-project-preview .ws-preview-find{padding:0;flex-wrap:wrap}

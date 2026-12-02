@@ -47,6 +47,18 @@
     return !!H.current?.section && !H.booting && allowsDialog(commands.get(id),activeDialog()) && run(id);
   }
   const click = id => () => document.getElementById(id)?.click();
+  function remoteBrains() {
+    const picker = window.HeliosRemoteBrains;
+    let connect;
+    H.openDialog({title:'Remote Brains',submit:'Open workspace',
+      text:'Open projects on another Helios Brain on your tailnet. Use that Brain’s passkey or a new pairing link.',
+      fields:picker.fields,
+      init(dialog) {
+        connect = picker.bind(dialog.querySelector('form'),()=>{ if (dialog.open) dialog.close(); });
+      },
+      onSubmit() { queueMicrotask(()=>{ void connect(); }); return ''; }
+    });
+  }
   const panelTab = () => { H.panel.tabs.open(); H.panel.ask(''); };
   const step = direction => {
     if (workspace()) H.workspace.stepTab(direction);
@@ -67,30 +79,43 @@
     else { const tab = H.panel.tabs.list().find(t => t.active); if (tab) H.panel.tabs.close(tab.id); }
   },{key: mod+'+KeyW',when:() => workspace() || panel()});
   const shift = key => (mac ? 'Shift+Meta' : 'Control+Shift')+'+'+key;
+  const closedChatTab = () => workspace() && H.workspace.canReopenTab();
+  add('reopen-closed-tab','Reopen closed tab','Chats',() => {
+    const preview = pane()?.reopenPreviewTab;
+    if (closedChatTab() && (!preview || document.activeElement?.closest('.ws-tabs'))) H.workspace.reopenTab();
+    else preview?.();
+  },{key:shift('KeyT'),when:() => closedChatTab() || pane()?.reopenPreviewTab});
   add('switch-conversation','Switch conversation','Chats',() => H.search.openConversations(),{key:shift('KeyU'),when:() => H.live});
   add('copy-conversation-link','Copy conversation link','Chats',() => pane().copyConversationLink(),{key:shift('KeyC'),when:() => pane()?.copyConversationLink});
   add('open-conversation-link','Open conversation link','Chats',() => H.workspace.openConversationLink(),{key:'',when:() => H.live && H.workspace?.openConversationLink});
   add('next-chat','Next chat tab','Chats',() => step(1),{key:shift('BracketRight'),when:() => workspace() || panel()});
   add('previous-chat','Previous chat tab','Chats',() => step(-1),{key:shift('BracketLeft'),when:() => workspace() || panel()});
+  add('move-chat-tab-left','Move chat tab left','Chats',() => H.workspace.moveActiveTab(-1),{key:'',when:() => workspace() && H.workspace.canMoveActiveTab(-1)});
+  add('move-chat-tab-right','Move chat tab right','Chats',() => H.workspace.moveActiveTab(1),{key:'',when:() => workspace() && H.workspace.canMoveActiveTab(1)});
   add('split-right','Split chat right','Chats',() => H.workspace.open({kind:'chat',id:''},'right'),{key:'',when:workspace});
   add('split-down','Split chat down','Chats',() => H.workspace.open({kind:'chat',id:''},'down'),{key:'',when:workspace});
   add('new-project-chat','New project chat','Project chat',() => H.workspace.newProject(),{key:'',when:() => H.live && H.workspace?.newProject});
   add('clone-project','Clone GitHub repository','Project chat',() => H.workspace.cloneProject(),{key:'',when:() => H.live && H.workspace?.cloneProject});
+  add('remote-brains','Open remote workspace','Project chat',remoteBrains,{key:'',when:() => !!window.heliosDesktop?.openRemoteBrain});
   if (window.heliosDesktop?.chooseProjectFolder) {
     add('open-project-folder','Open project folder','Project chat',() => H.workspace.newProject('',undefined,{browse:true}),{
       key:mod+'+KeyO',when:() => H.live && H.workspace?.newProject,
       inDialog:dialog => !dialog.inert && dialog.querySelector('[data-browse-folder]')
     });
   }
-  add('toggle-terminal','Toggle project terminal','Project chat',() => pane().toggleTerminal(),{hint:'Control+Backquote',when:() => pane()?.toggleTerminal && window.heliosDesktop?.projectTerminal});
-  add('toggle-preview','Toggle project preview','Project chat',() => pane().togglePreview(),{key:'',when:() => pane()?.togglePreview && window.heliosDesktop?.projectPreview});
-  add('project-servers','Open project servers','Project chat',() => pane().showProjectServers(),{key:'',when:() => pane()?.showProjectServers && window.heliosDesktop?.projectServers});
-  add('new-preview-tab','New preview tab','Project chat',() => pane().newPreviewTab(),{key:'',when:() => pane()?.newPreviewTab && window.heliosDesktop?.previewTabs});
-  add('reopen-preview-tab','Reopen closed preview tab','Project chat',() => pane().reopenPreviewTab(),{key:shift('KeyT'),when:() => pane()?.reopenPreviewTab});
+  add('toggle-terminal','Toggle project terminal','Project chat',() => pane().toggleTerminal(),{
+    ...(window.heliosDesktop?.projectTerminal ? {hint:'Control+Backquote'} : {key:'Control+Backquote'}),
+    when:() => !!pane()?.toggleTerminal
+  });
+  add('toggle-preview','Toggle project preview','Project chat',() => pane().togglePreview(),{key:'',when:() => !!pane()?.togglePreview});
+  add('project-servers','Open project servers','Project chat',() => pane().showProjectServers(),{key:'',when:() => !!pane()?.showProjectServers});
+  add('new-preview-tab','New preview tab','Project chat',() => pane().newPreviewTab(),{key:'',when:() => pane()?.newPreviewTab && (window.heliosDesktop?.previewTabs || window.heliosRemotePreview?.previewTabs)});
+  add('reopen-preview-tab','Reopen closed preview tab','Project chat',() => pane().reopenPreviewTab(),{key:'',when:() => pane()?.reopenPreviewTab});
   add('close-preview-tab','Close preview tab','Project chat',() => pane().previewTabs.closeTab(),{key:'',when:() => pane()?.previewTabs});
   add('next-preview-tab','Next preview tab','Project chat',() => pane().previewTabs.step(1),{key:'',when:() => pane()?.previewTabs});
   add('previous-preview-tab','Previous preview tab','Project chat',() => pane().previewTabs.step(-1),{key:'',when:() => pane()?.previewTabs});
   add('git-changes','Open Git changes','Project chat',() => pane().openGitChanges(),{key:'',when:() => pane()?.openGitChanges});
+  add('switch-git-branch','Switch Git branch','Project chat',() => pane().chooseGitBranch(),{key:shift('KeyG'),when:() => pane()?.chooseGitBranch});
   add('project-files','Search project files','Project chat',() => pane().openFiles(),{key:'',when:() => pane()?.openFiles});
   add('project-content-search','Search project file contents','Project chat',() => pane().searchProjectContents(),{
     key:shift('KeyF'),when:() => pane()?.searchProjectContents,

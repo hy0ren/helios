@@ -20,7 +20,8 @@ export type SessionEvent = HarnessEvent
   | { t: 'queue_cancelled' }
   | { t: 'queue_edited'; text: string }
   | { t: 'queue_moved'; before: string }
-  | { t: 'steer'; v: string }
+  | { t: 'steer'; v: string; queuedTurnId?: string }
+  | { t: 'rewind'; removed: string[] }
   | { t: 'checkpoint'; state: 'saving' | 'saved' }
   | { t: 'checkpoint'; state: 'failed'; message: string };
 export type WireEvent = SessionEvent & { seq: number; turnId: string };

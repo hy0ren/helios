@@ -6,11 +6,15 @@
   const H = window.Helios;
   if (!H || !H.addViews) return;
   const STORE = 'helios.workspace', MIN_W = 240, MIN_H = 180, GAP = 6;
+  const TAB_DRAG_TYPE = 'application/x-helios-chat-tab';
   const SVG = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>`;
   const SPLIT = { right: SVG('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M12 4.5v15"/>'), down: SVG('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 12h17"/>') };
   const factories = new Map(), owners = [], wins = new Map(), fresh = new Set();
+  const closedTabs = [];
   let tree = null, focusKey = '', root = null, tabsRoot = null, tabs = [], pendingTabFocus = '', loaded = false, seen = new Set(), saveTimer = 0, selfNav = false;
+  let draggedTab = '', dropMarker = null;
   const key = l => l.kind + ':' + l.id + (l.role ? ':' + l.role : '');
+  const newDraftLeaf = () => ({kind:'chat',id:'',role:'new-'+Math.random().toString(36).slice(2,8)});
   const pageOf = l => l.id || 'start';
   const leaves = (n, out = []) => { if (n) { if (n.dir) { leaves(n.a, out); leaves(n.b, out); } else out.push(n); } return out; };
   const chatIds = () => new Set(H.data.list('chats').map(c => c.id));
@@ -98,6 +102,13 @@
       `<button class="btn btn-icon" type="button" data-ws="close" aria-label="Close window" data-tip="Close window">${H.icon('x')}</button></header>`;
     w.pane = factories.get(leaf.kind)(leaf, win);
     w.el.appendChild(w.pane.node);
+    const log = w.pane.node.querySelector('.ws-log');
+    if (log) {
+      w.logSize = new ResizeObserver(() => {
+        log.parentElement.style.setProperty('--ws-scrollbar', (log.offsetWidth - log.clientWidth) / 2 + 'px');
+      });
+      w.logSize.observe(log);
+    }
     w.el.querySelector('[data-ws="menu"]').hidden = !w.pane.menu;
     const take = e => { if (!restoring && !e.target.closest('[data-ws="close"]')) focus(key(w.leaf)); };   /* closing a window doesn't focus it first */
     w.el.addEventListener('pointerdown', take, true); w.el.addEventListener('focusin', take);
@@ -105,7 +116,7 @@
       const b = e.target.closest('[data-ws]'), k = key(w.leaf);
       if (!b) { if (w.pane.onHead && e.target.closest('.ws-extra')) w.pane.onHead(e); return; }
       const act = b.dataset.ws;
-      if (act === 'close') close(k);
+      if (act === 'close') closeTab(k);
       else if (act === 'menu') { const items = w.pane.menu(); H.popMenu(b, items, it => it.run()); }
       else { focus(k); split(act); }
     });
@@ -115,6 +126,11 @@
     w.el.addEventListener('click', e => { const b = e.target.closest('.ws-send'); if (b) sendTo(w, b); });
     w.el.addEventListener('keydown', e => { const b = e.target.closest('.ws-send'); if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); sendTo(w, b); } });
     wins.set(key(leaf), w);
+    const closed = closedTabs.findIndex(entry => key(entry.leaf) === key(leaf));
+    if (closed >= 0) {
+      const [{ draft }] = closedTabs.splice(closed,1);
+      if (draft) w.pane.restore?.(draft);
+    }
     return w;
   }
   /* hand a reply to another window's draft; nothing is sent. Local-only content only lands on a local model. */
@@ -148,7 +164,7 @@
     const tab = tabsRoot && [...tabsRoot.querySelectorAll('.ws-tab-item')].find(n => n.dataset.key === key(w.leaf));
     if (tab) { tab.querySelector('.ws-tab-title').textContent = title; tab.dataset.s = state; tab.querySelector('.ws-tab-close').setAttribute('aria-label', 'Close ' + title); }
   }
-  function drop(k) { const w = wins.get(k); if (!w) return; wins.delete(k); w.mo.disconnect(); try { w.pane.destroy(); } catch (e) { console.error(e); } w.el.remove(); }
+  function drop(k) { const w = wins.get(k); if (!w) return; wins.delete(k); w.mo.disconnect(); w.logSize?.disconnect(); try { w.pane.destroy(); } catch (e) { console.error(e); } w.el.remove(); }
 
   /* ---------- painting ---------- */
   function build(n) {
@@ -158,7 +174,10 @@
     div.setAttribute('role', 'separator'); div.setAttribute('aria-orientation', n.dir === 'row' ? 'vertical' : 'horizontal');
     /* each side starts from its own dividers, so the ratio shares only window space: equal ratios make equal windows at any depth */
     const ba = (items(n.a, n.dir).length - 1) * GAP, bb = (items(n.b, n.dir).length - 1) * GAP;
-    const size = () => { a.style.flex = `${n.ratio} 1 ${ba}px`; b.style.flex = `${1 - n.ratio} 1 ${bb}px`; };
+    const size = () => {
+      a.style.setProperty('--ws-tile-flex', `${n.ratio} 1 ${ba}px`);
+      b.style.setProperty('--ws-tile-flex', `${1 - n.ratio} 1 ${bb}px`);
+    };
     size();
     div.addEventListener('pointerdown', e => {
       e.preventDefault(); div.setPointerCapture(e.pointerId);
@@ -179,8 +198,33 @@
     if (button) button.focus({ preventScroll: true });
   }
   function newTab() {
-    open({kind:'chat',id:'',role:'new-'+Math.random().toString(36).slice(2,8)},'tab');
+    open(newDraftLeaf(),'tab');
     wins.get(focusKey)?.el.querySelector('.ws-dock textarea')?.focus();
+  }
+  function canMoveTab(k, to) {
+    const from = tabs.indexOf(k);
+    return from >= 0 && to >= 0 && to < tabs.length && from !== to;
+  }
+  function moveTab(k, to) {
+    if (!canMoveTab(k,to)) return false;
+    const focused = tabsRoot?.querySelector('.ws-tab:focus')?.parentElement.dataset.key;
+    tabs.splice(tabs.indexOf(k),1);
+    tabs.splice(to,0,k);
+    paintTabs();
+    if (focused) [...tabsRoot.querySelectorAll('.ws-tab-item')].find(item=>item.dataset.key===focused)
+      ?.querySelector('.ws-tab').focus({preventScroll:true});
+    save();
+    return true;
+  }
+  function markDrop(item, side) {
+    if (dropMarker === item && item?.dataset.drop === side) return;
+    if (dropMarker) delete dropMarker.dataset.drop;
+    dropMarker = item;
+    if (item) item.dataset.drop = side;
+  }
+  function finishDrag() {
+    draggedTab = '';
+    markDrop(null);
   }
   function paintTabs() {
     if (!tabsRoot) return;
@@ -191,17 +235,67 @@
       const item = document.createElement('div'), tab = document.createElement('button'), title = document.createElement('span'), closeButton = document.createElement('button');
       item.className = 'ws-tab-item' + (k === focusKey ? ' active' : ''); item.dataset.key = k; item.dataset.s = w.pane.state() || '';
       tab.className = 'ws-tab'; tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(k === focusKey)); tab.tabIndex = k === focusKey ? 0 : -1;
+      if (tabs.length > 1) {
+        tab.draggable = true;
+        tab.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
+      }
       title.className = 'ws-tab-title'; title.textContent = w.pane.title(); tab.append(title);
       tab.addEventListener('click', () => focusTab(k));
+      tab.addEventListener('dragstart', e => {
+        if (tabs.length < 2 || !e.dataTransfer) return;
+        draggedTab = k;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData(TAB_DRAG_TYPE, '1');
+      });
+      tab.addEventListener('dragend', finishDrag);
+      const targetSide = e => {
+        const bounds = item.getBoundingClientRect();
+        return e.clientX >= bounds.left + bounds.width / 2 ? 'after' : 'before';
+      };
+      item.addEventListener('dragover', e => {
+        if (!draggedTab || draggedTab === k || !e.dataTransfer?.types.includes(TAB_DRAG_TYPE)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        markDrop(item,targetSide(e));
+      });
+      item.addEventListener('dragleave', e => {
+        if (dropMarker === item && !item.contains(e.relatedTarget)) markDrop(null);
+      });
+      item.addEventListener('drop', e => {
+        const from = tabs.indexOf(draggedTab), target = tabs.indexOf(k);
+        if (from < 0 || target < 0 || from === target || !e.dataTransfer?.types.includes(TAB_DRAG_TYPE)) return;
+        e.preventDefault();
+        const key = draggedTab;
+        const edge = target + (targetSide(e)==='after' ? 1 : 0);
+        finishDrag();
+        moveTab(key,edge-(from<edge ? 1 : 0));
+      });
+      item.addEventListener('contextmenu', e => {
+        if (tabs.length < 2 && !closedTabs.length) return;
+        e.preventDefault();
+        const at = tabs.indexOf(k);
+        H.popMenu(tab,[
+          ...(tabs.length > 1 ? [
+            {label:'Move tab left',run:()=>moveTab(k,tabs.indexOf(k)-1),disabled:!canMoveTab(k,at-1)},
+            {label:'Move tab right',run:()=>moveTab(k,tabs.indexOf(k)+1),disabled:!canMoveTab(k,at+1)},
+          ] : []),
+          ...(closedTabs.length ? [{label:'Reopen closed chat tab',run:reopenTab}] : []),
+        ],({run})=>run());
+      });
       tab.addEventListener('keydown', e => {
         const i = tabs.indexOf(k); let next = -1;
+        if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && ['ArrowLeft','ArrowRight'].includes(e.key)) {
+          e.preventDefault();
+          moveTab(k,i+(e.key==='ArrowLeft' ? -1 : 1));
+          return;
+        }
         if (e.key === 'ArrowRight') next = (i + 1) % tabs.length;
         else if (e.key === 'ArrowLeft') next = (i + tabs.length - 1) % tabs.length;
         else if (e.key === 'Home') next = 0; else if (e.key === 'End') next = tabs.length - 1;
-        else if (e.key === 'Delete') { e.preventDefault(); close(k); tabsRoot?.querySelector('.ws-tab[aria-selected="true"]')?.focus(); return; }
+        else if (e.key === 'Delete') { e.preventDefault(); closeTab(k); tabsRoot?.querySelector('.ws-tab[aria-selected="true"]')?.focus(); return; }
         if (next >= 0) { e.preventDefault(); const target = tabs[next]; focusTab(target); }
       });
-      closeButton.className = 'ws-tab-close'; closeButton.type = 'button'; closeButton.setAttribute('aria-label', 'Close ' + w.pane.title()); closeButton.innerHTML = H.icon('x'); closeButton.addEventListener('click', () => close(k));
+      closeButton.className = 'ws-tab-close'; closeButton.type = 'button'; closeButton.setAttribute('aria-label', 'Close ' + w.pane.title()); closeButton.innerHTML = H.icon('x'); closeButton.addEventListener('click', () => closeTab(k));
       item.append(tab, closeButton); list.append(item);
     });
     const add = document.createElement('button'); add.className = 'ws-tab-new'; add.type = 'button'; add.setAttribute('aria-label', 'New conversation'); add.textContent = '+'; add.addEventListener('click', newTab);
@@ -246,9 +340,9 @@
     navigateTo(k);
   }
   function split(where) { return open({ kind: 'chat', id: '' }, where); }
-  function open(leaf, where) {
+  function open(leaf, where, tabIndex = tabs.length) {
     /* a split always makes a new empty window: each gets its own tag (the role slot) so several can be open */
-    if (leaf.kind === 'chat' && !leaf.id && (where === 'right' || where === 'down')) leaf = { kind: 'chat', id: '', role: 'new-' + Math.random().toString(36).slice(2, 8) };
+    if (leaf.kind === 'chat' && !leaf.id && (where === 'right' || where === 'down')) leaf = newDraftLeaf();
     const k = key(leaf);
     const existing = wins.get(k);
     if (existing && (!(where === 'right' || where === 'down') || leaves(tree).some(l => key(l) === k))) { focus(k); return true; }
@@ -268,9 +362,28 @@
       const old = focusKey; tree = swap(tree, old, leaf);
       if (where === 'focus') { tabs = tabs.filter(t => t !== old); drop(old); }
     }
-    if (!existing) { make(leaf); tabs.push(k); }
+    if (!existing) { make(leaf); tabs.splice(Math.min(tabIndex,tabs.length),0,k); }
     focusKey = k;
     paint(); save(); navigateTo(k);
+    return true;
+  }
+  function closeTab(k) {
+    const w = wins.get(k);
+    if (!w) return;
+    if (w.leaf.kind === 'chat' || w.leaf.kind === 'project') {
+      const draft = w.pane.save?.('closed');
+      if (w.leaf.id || draft?.draft || draft?.excerpts?.length || draft?.attachment) {
+        const leaf = w.leaf.id || w.leaf.role ? w.leaf : newDraftLeaf();
+        closedTabs.push({leaf,draft,at:tabs.indexOf(k)});
+        if (closedTabs.length > 10) closedTabs.shift();
+      }
+    }
+    close(k);
+  }
+  function reopenTab() {
+    const entry = closedTabs.at(-1);
+    if (!entry || !open(entry.leaf,'tab',entry.at)) return false;
+    focusTab(key(entry.leaf));
     return true;
   }
   function close(k) {
@@ -387,7 +500,11 @@
   H.workspace = {
     register(kind, factory, owns) { factories.set(kind, factory); if (owns) owners.push({ kind, owns }); },
     open, close, newTab, copyConversationLink, openConversationLink,
-    closeActiveTab: () => close(focusKey),
+    closeActiveTab: () => closeTab(focusKey),
+    canReopenTab: () => closedTabs.length > 0,
+    reopenTab,
+    canMoveActiveTab: direction => canMoveTab(focusKey,tabs.indexOf(focusKey)+direction),
+    moveActiveTab: direction => moveTab(focusKey,tabs.indexOf(focusKey)+direction),
     stepTab(direction) {
       if (tabs.length > 1) focusTab(tabs[(tabs.indexOf(focusKey) + direction + tabs.length) % tabs.length]);
     },
@@ -404,6 +521,10 @@
     H.addViews('chats', Object.fromEntries([...ids].map(id => [id, view])));
     ids.forEach(id => fresh.delete(id));
     const gone = [...wins.keys()].filter(k => { const l = wins.get(k).leaf; return l.kind === 'chat' && seen.has(l.id) && !ids.has(l.id); });
+    for (let i=closedTabs.length-1;i>=0;i--) {
+      const {id} = closedTabs[i].leaf;
+      if (seen.has(id) && !ids.has(id)) closedTabs.splice(i,1);
+    }
     seen = ids;
     gone.forEach(close);
     wins.forEach(head);

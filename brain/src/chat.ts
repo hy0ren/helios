@@ -27,7 +27,7 @@ export interface ChatEvent { event: 'meta' | 'text' | 'thinking' | 'done' | 'err
 export interface ChatSource { lib: string; t: string; ref: string; s?: string }
 interface Dependencies {
   dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'> & Partial<Pick<Index, 'list'>>; caps: Caps; models: Pick<ModelManager, 'url'> & Partial<Pick<ModelManager, 'choices'>>;
-  local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; free?: Pick<Free, 'stream'>; internet?: () => Promise<boolean>;
+  local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; free?: Pick<Free, 'stream'>; geminiKey?: () => Promise<string | null>; internet?: () => Promise<boolean>;
   ground?: (text: string) => Promise<{ passages: ChatSource[]; block: string }>;
   replyMs?: number; keepMs?: number; capabilities?: Pick<ReturnType<typeof createCapabilities>, 'claude' | 'codex'>;
   instructions?: () => Promise<string>;   // Daniel's custom instructions (Settings), for chat replies only
@@ -46,7 +46,7 @@ export function validateChatRequest(value: unknown): ChatRequest {
   const raw = value as ChatRequest;
   const r = { ...raw, context: raw.context === undefined ? [] : raw.context };
   if (!r || typeof r !== 'object' || Array.isArray(r) || typeof r.text !== 'string' || !r.text.trim() || r.text.length > 200_000
-    || !['Auto', 'Claude', 'Codex', 'Free', 'Local general', 'Local coder'].includes(r.choice) || !['Low', 'Medium', 'High', 'Extra high', 'Max'].includes(r.effort)
+    || !['Auto', 'Claude', 'Codex', 'Antigravity', 'Free', 'Local general', 'Local coder'].includes(r.choice) || !['Low', 'Medium', 'High', 'Extra high', 'Max'].includes(r.effort)
     || !Array.isArray(r.context) || r.context.length > 50 || r.context.some(p => typeof p !== 'string' || !p.endsWith('.md') || p.includes('\\') || p.startsWith('/') || p.split('/').some(x => !x || x === '.' || x === '..'))
     || (r.chatId !== undefined && (typeof r.chatId !== 'string' || !/^chat-[0-9a-f-]{36}$/.test(r.chatId)))
     || (r.via !== undefined && r.via !== 'voice')
@@ -60,6 +60,7 @@ const FREE_SYSTEM = `You are Helios, Daniel's personal assistant. Daniel built H
 Answer what Daniel asks, plainly and briefly. You only know what is in this conversation and the context given to you. If you don't know something, say so, and say what would answer it.
 Never invent products, plans, tiers, prices, policies, providers or features. Never speak as a company or a support desk. Never offer upgrades or purchases.`;
 const NOT_LOADED = 'No local model is loaded. Load one in Command → Local models, or choose Claude or Codex.';
+const GEMINI_KEY_MISSING = 'Add GEMINI_API_KEY to .env to use Gemini in regular chat, or use Antigravity in a granted project folder.';
 const fallbackTitle = (text: string) => text.trim().split(/\s+/).slice(0, 6).join(' ').slice(0, 100) || 'New chat';
 // Escape all message headings so a message cannot impersonate a persisted role block.
 const escapeBody = (text: string) => text.replace(/^(\\*#)/gm, '\\$1');
@@ -142,6 +143,11 @@ export function createChatService(deps: Dependencies) {
       } else if (target === 'codex') {
         const caps = await deps.capabilities?.codex(choices.codex) ?? CODEX_FALLBACK, effort = clamp(caps.levels, wanted);
         output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal, ...(choices.codex ? { model: choices.codex } : {}), ...(effort ? { effort } : {}), ...(caps.ultra && ultra ? { ultra: true } : {}), ...(caps.fast && fast ? { fast: true } : {}) });
+      } else if (target === 'gemini') {
+        const key = await deps.geminiKey?.().catch(() => null);
+        if (!key) throw new Error(GEMINI_KEY_MISSING);
+        const msgs = [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user' as const, content: prompt }];
+        output = local('https://generativelanguage.googleapis.com/v1beta/openai', msgs, controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, auth: { model: choices.antigravity || 'gemini-3.5-flash', key } });
       }
       else if (target === 'free') {
         if (!deps.free) throw new Error(FREE_NONE);
@@ -168,7 +174,7 @@ export function createChatService(deps: Dependencies) {
     } catch (e) {
       success = false;
       const message = (e as Error).message;
-      yield { event: 'error', data: { message: message === NOT_LOADED || message === FREE_NONE || message === CLAUDE_LOGIN_REQUIRED ? message : turnSaved ? 'Reply interrupted' : message, retryLocal: turnSaved && !target.startsWith('local') } };
+      yield { event: 'error', data: { message: message === NOT_LOADED || message === FREE_NONE || message === CLAUDE_LOGIN_REQUIRED || message === GEMINI_KEY_MISSING ? message : turnSaved ? 'Reply interrupted' : message, retryLocal: turnSaved && !target.startsWith('local') } };
     } finally {
       try {
         if (turnSaved && note) {

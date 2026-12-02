@@ -4,7 +4,7 @@
 .view-schedule .sc-rail{position:relative;display:block;height:20px;background:linear-gradient(var(--line-2),var(--line-2)) center/100% 1px no-repeat,
   linear-gradient(90deg,transparent calc(25% - .5px),var(--line) calc(25% - .5px) calc(25% + .5px),transparent calc(25% + .5px) calc(50% - .5px),var(--line) calc(50% - .5px) calc(50% + .5px),transparent calc(50% + .5px) calc(75% - .5px),var(--line) calc(75% - .5px) calc(75% + .5px),transparent calc(75% + .5px))}
 /* a run: arc blue while it's still ahead, a quiet ring once it's passed */
-.view-schedule .sc-rail b{position:absolute;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--arc);box-shadow:0 0 0 2px var(--bezel)}
+.view-schedule .sc-rail b{position:absolute;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;corner-shape:round;background:var(--arc);box-shadow:0 0 0 2px var(--bezel)}
 .view-schedule .sc-rail b.past{background:var(--bezel);box-shadow:inset 0 0 0 1.5px var(--ink-3)}
 /* every few minutes: a dashed band instead of a crowd of dots */
 .view-schedule .sc-band{position:absolute;inset:50% 0 auto;height:3px;margin-top:-1.5px;border-radius:2px;background:repeating-linear-gradient(90deg,var(--arc) 0 4px,transparent 4px 7px);opacity:.7}

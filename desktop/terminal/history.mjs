@@ -11,6 +11,8 @@ const styleValid = s => s && color(s.fg) && color(s.bg)
 const rowsValid = rows => Array.isArray(rows) && rows.length <= 1000 && rows.every(row=>Array.isArray(row)
   && row.length <= 160 && row.every(run=>Array.isArray(run) && run.length === 2
     && typeof run[0] === 'string' && visible.test(run[0]) && styleValid(run[1])));
+const actionOutputValid = value => value === undefined || (value && typeof value.key === 'string'
+  && /^[0-9a-f]{64}$/.test(value.key) && typeof value.ok === 'boolean');
 
 export function terminalHistory(userData) {
   const dir = join(userData, 'terminal-history');
@@ -39,7 +41,8 @@ export function terminalHistory(userData) {
       const state = JSON.parse(data.toString('utf8',0,offset));
       if (state?.version !== 1 || state.path !== path || !Array.isArray(state.tabs)
         || state.tabs.length < 1 || state.tabs.length > 4 || state.tabs.some(tab=>!tab || typeof tab.name !== 'string'
-          || !visible.test(tab.name) || tab.name.length > 60 || !rowsValid(tab.rows))) return null;
+          || !visible.test(tab.name) || tab.name.length > 60 || !rowsValid(tab.rows)
+          || !actionOutputValid(tab.actionOutput))) return null;
       return state;
     } catch { return null; }
     finally { if (fd !== undefined) closeSync(fd); }

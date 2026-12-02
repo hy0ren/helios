@@ -340,7 +340,7 @@
       `<div class="wx-mks" role="group" aria-label="Cities on the map"></div><div class="wx-tip" hidden></div></div>` +
       `<div class="wx-zoom">${[['in', 'plus', 'Zoom in'], ['out', 'minus', 'Zoom out'], ['world', 'globe', 'Show the whole world']].map(([z, ic, l]) =>
         `<button type="button" class="btn btn-icon" data-wx-zoom="${z}" aria-label="${l}" data-tip="${z === 'world' ? 'World' : l}">${ic === 'minus' ? '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/></svg>' : H.icon(ic)}</button>`).join('')}</div>` +
-      `<p class="wx-legend"><span>${dot('here')}Where you are</span>${home ? `<span>${dot('home')}Home city</span>` : ''}<span><i class="wx-key" style="width:18px;border-radius:var(--r-pill);background:linear-gradient(90deg,${tone(SCALE[0])},${tone(60)},${tone(SCALE[1])})" aria-hidden="true"></i>City, colored by temperature</span><span><i class="wx-key night" aria-hidden="true"></i>Night now</span></p></div>` +
+      `<p class="wx-legend"><span>${dot('here')}Where you are</span>${home ? `<span>${dot('home')}Home city</span>` : ''}<span><i class="wx-key" style="width:18px;border-radius:var(--r-sharp);background:linear-gradient(90deg,${tone(SCALE[0])},${tone(60)},${tone(SCALE[1])})" aria-hidden="true"></i>City, colored by temperature</span><span><i class="wx-key night" aria-hidden="true"></i>Night now</span></p></div>` +
       (sel ? picked(sel) : '');
   }
   const picked = (c) => `<div class="wx-sel"><div class="wx-sel-head"><b>${esc(c.city)}</b><span class="num">${liveClock(c.tz)}</span>` +

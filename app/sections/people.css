@@ -38,7 +38,7 @@
 .sec-pillars.view-social .pp-m-track b{position:absolute;top:0;height:6px;border-radius:var(--r-sharp)}
 .sec-pillars.view-social .pp-m-track b.over{background:var(--ember);border-radius:0 var(--r-sharp) var(--r-sharp) 0}
 .sec-pillars.view-social .pp-meter.due .pp-m-track b.over{background:var(--ink-2)}
-.sec-pillars.view-social .pp-m-track s{position:absolute;top:-3px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--ink);border:2px solid var(--display)}
+.sec-pillars.view-social .pp-m-track s{position:absolute;top:-3px;width:12px;height:12px;margin-left:-6px;border-radius:50%;corner-shape:round;background:var(--ink);border:2px solid var(--display)}
 .sec-pillars.view-social .pp-m-ticks{position:absolute;top:16px;left:0;right:0;height:22px}
 .sec-pillars.view-social .pp-m-ticks i{position:absolute;top:0;width:1px;height:4px;background:var(--tick)}
 .sec-pillars.view-social .pp-m-ticks i.mj{height:6px;background:var(--tick-hi)}
@@ -96,7 +96,7 @@
 .sec-pillars.view-social .pp-b-track b.over{background:var(--ember);border-radius:0 2px 2px 0}
 .sec-pillars.view-social .pp-b-row.due .pp-b-track b.over{background:var(--ink-2)}
 .sec-pillars.view-social .pp-b-track i.goal{position:absolute;top:1px;width:1.4px;height:14px;background:var(--ink-2)}
-.sec-pillars.view-social .pp-b-track s{position:absolute;top:4px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--ink)}
+.sec-pillars.view-social .pp-b-track s{position:absolute;top:4px;width:8px;height:8px;margin-left:-4px;border-radius:50%;corner-shape:round;background:var(--ink)}
 .sec-pillars.view-social .pp-b-val{font-size:var(--t-lg);font-weight:500;text-align:right}
 .sec-pillars.view-social .pp-b-val small{font-size:var(--t-xs);color:var(--ink-3);margin-left:1px}
 .sec-pillars.view-social .pp-b-row.drift .pp-b-val{color:var(--ember-hi)}
@@ -148,7 +148,7 @@
 .sec-pillars.view-romantic .pp-r-ev::before{content:"";position:absolute;left:0;width:1px;background:var(--tick-hi)}
 .sec-pillars.view-romantic .pp-r-ev.up::before{top:2px;height:69px}
 .sec-pillars.view-romantic .pp-r-ev.dn::before{bottom:2px;height:71px}
-.sec-pillars.view-romantic .pp-r-ev>i{position:absolute;left:-4.5px;width:10px;height:10px;border-radius:50%;background:var(--ink);border:2px solid var(--display)}
+.sec-pillars.view-romantic .pp-r-ev>i{position:absolute;left:-4.5px;width:10px;height:10px;border-radius:50%;corner-shape:round;background:var(--ink);border:2px solid var(--display)}
 .sec-pillars.view-romantic .pp-r-ev.up>i{top:70px}
 .sec-pillars.view-romantic .pp-r-ev.dn>i{bottom:72px}
 .sec-pillars.view-romantic .pp-r-ev.need>i{background:var(--ember)}
@@ -181,7 +181,7 @@
 .sec-pillars.view-romantic .pp-mem li::after{content:"";position:absolute;left:74px;top:0;bottom:0;width:1px;background:var(--line-2)}
 .sec-pillars.view-romantic .pp-mem li:first-child::after{top:17px}
 .sec-pillars.view-romantic .pp-mem li:last-child::after{bottom:auto;height:17px}
-.sec-pillars.view-romantic .pp-mem li::before{content:"";position:absolute;z-index:1;left:71px;top:14px;width:7px;height:7px;border-radius:50%;background:var(--ink-2);box-shadow:0 0 0 3px var(--display)}
+.sec-pillars.view-romantic .pp-mem li::before{content:"";position:absolute;z-index:1;left:71px;top:14px;width:7px;height:7px;border-radius:50%;corner-shape:round;background:var(--ink-2);box-shadow:0 0 0 3px var(--display)}
 .sec-pillars.view-romantic .pp-mem time{font-size:var(--t-sm);color:var(--ink-2);padding-top:1px;white-space:nowrap}
 .sec-pillars.view-romantic .pp-mem .t{font-weight:500;color:var(--ink);line-height:1.3}
 .sec-pillars.view-romantic .pp-mem .s{font-size:var(--t-md);color:var(--ink-2);line-height:1.45;margin-top:3px;max-width:60ch}

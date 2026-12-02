@@ -1,10 +1,10 @@
 // Folds the brain's ordered session events into what the transcript shows.
 export interface WireEvent { seq: number; turnId: string; t: string; [k: string]: any }
-export type Item =
+export type Item = { turnId: string } & (
   | { kind: 'you'; text: string }
   | { kind: 'helios'; text: string }
-  | { kind: 'tool'; id: string; turnId: string; name: string; input: any; ok?: boolean; summary?: string; diff?: string; started: number; ended?: number; sub?: string }
-  | { kind: 'note'; text: string; tone: 'error' | 'info' };
+  | { kind: 'tool'; id: string; name: string; input: any; ok?: boolean; summary?: string; diff?: string; started: number; ended?: number; sub?: string }
+  | { kind: 'note'; text: string; tone: 'error' | 'info' });
 export interface Permission { id: string; name: string; input: any; reason: string }
 export interface View { items: Item[]; seq: number; state: string; permission: Permission | null; backend: string; backendSeq: number; reason: string; outcome?: string }
 export const emptyView = (): View => ({ items: [], seq: 0, state: 'idle', permission: null, backend: '', backendSeq: 0, reason: '' });
@@ -16,9 +16,20 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
   // A subagent's own conversation (sub-tagged text and messages) belongs to its window in the app, not this transcript.
   if ((e.t === 'text' || e.t === 'user') && e.sub !== undefined) return v;
   switch (e.t) {
-    case 'user': v.items.push({ kind: 'you', text: e.v }); v.outcome = undefined; break;
-    case 'steer': v.items.push({ kind: 'you', text: e.v }); break;
-    case 'text': if (last?.kind === 'helios') v.items[v.items.length - 1] = { ...last, text: last.text + e.v }; else v.items.push({ kind: 'helios', text: e.v }); break;
+    case 'user': v.items.push({ kind: 'you', text: e.v, turnId:e.turnId }); v.outcome = undefined; break;
+    case 'steer':
+      if(e.queuedTurnId)v.items=v.items.filter(item=>item.kind!=='you'||item.turnId!==e.queuedTurnId);
+      v.items.push({ kind:'you',text:e.v,turnId:e.turnId });
+      break;
+    case 'rewind': {
+      const removed = new Set(e.removed);
+      v.items = v.items.filter(item => !removed.has(item.turnId));
+      v.outcome = undefined;
+      v.permission = null;
+      v.state = 'idle';
+      break;
+    }
+    case 'text': if (last?.kind === 'helios' && last.turnId === e.turnId) v.items[v.items.length - 1] = { ...last, text: last.text + e.v }; else v.items.push({ kind: 'helios', text: e.v, turnId:e.turnId }); break;
     // sub: the role of the subagent that ran this step; it renders under that subagent's task line.
     case 'tool_call': v.items.push({ kind: 'tool', id: e.id, turnId: e.turnId, name: e.name, input: e.input, started: now, ...(typeof e.sub === 'string' ? { sub: e.sub } : {}) }); break;
     case 'tool_result': {
@@ -32,8 +43,8 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
     case 'status': v.state = e.state; if (e.state === 'idle') v.permission = null; break;
     case 'backend': v.backend = e.target; v.backendSeq = e.seq; v.reason = e.reason; break;
     // An outward action (send, publish, install) waits for Daniel in the app or on the phone; the terminal can't approve it.
-    case 'approval': v.items.push({ kind: 'note', text: `Waiting for your approval in Helios: ${e.action} (${String(e.detail).slice(0, 120)})`, tone: 'info' }); break;
-    case 'error': v.items.push({ kind: 'note', text: e.message, tone: 'error' }); break;
+    case 'approval': v.items.push({ kind: 'note', text: `Waiting for your approval in Helios: ${e.action} (${String(e.detail).slice(0, 120)})`, tone: 'info', turnId:e.turnId }); break;
+    case 'error': v.items.push({ kind: 'note', text: e.message, tone: 'error', turnId:e.turnId }); break;
     case 'done': v.outcome = e.outcome; break;
   }
   return v;

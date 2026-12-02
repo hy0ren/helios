@@ -274,6 +274,13 @@ test('Comms routes: overview, channels, posting, bad ids; 503 when Comms is off'
     const og = { origin: (mac as any).origin };
     const patched = await mac.req('PATCH', '/api/comms/channels/drops', { topic: 'Capsule two' }, og); assert.equal(patched.body.topic, 'Capsule two', JSON.stringify(patched));
     assert.equal(JSON.parse((await get(srv.url, '/api/comms/search?q=hello')).body)[0].text, 'hello');
+    const msg = posted.body.id;
+    assert.equal((await mac.req('PATCH', `/api/comms/drops/messages/${msg}`, { text: 'hello again' }, og)).body.text, 'hello again');
+    assert.equal((await mac.req('PATCH', `/api/comms/drops/messages/${msg}`, { pinned: true }, og)).body.pinned, true);
+    assert.equal((await mac.req('PATCH', `/api/comms/drops/messages/${msg}`, { pinned: 'yes' }, og)).status, 400);
+    assert.equal((await mac.req('PATCH', '/api/comms/drops/messages/m-00000000-0000-0000-0000-000000000000', { text: 'x' }, og)).status, 404);
+    assert.equal((await mac.post(`/api/comms/drops/messages/${msg}/reactions`, { emoji: '👍' })).body.reactions['👍'][0], 'daniel');
+    assert.equal((await mac.post(`/api/comms/drops/messages/${msg}/reactions`, { emoji: '🔥' })).status, 400);
     assert.equal((await mac.req('DELETE', `/api/comms/drops/messages/${posted.body.id}`, undefined, og)).status, 200);
     assert.equal((await mac.req('DELETE', '/api/comms/channels/general', undefined, og)).status, 400);
     assert.equal((await mac.req('DELETE', '/api/comms/channels/drops', undefined, og)).status, 200);

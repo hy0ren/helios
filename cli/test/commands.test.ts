@@ -99,6 +99,21 @@ test('/model add sends the repo, file, role and name, and shows the brain’s re
   await runCommand('/model add owner/x', c); assert.equal(said.at(-1)![1], 'error'); assert.equal(bodies.length, 2);
 });
 
+test('/model antigravity and /model gemini select Antigravity and save Gemini model choices', async () => {
+  const chosen: any[] = [], configs: any[] = [];
+  const { c, said } = context({
+    choose: async (p: any) => { chosen.push(p); return { choices: { claude: 'sonnet', codex: '', antigravity: p.antigravity ?? '', general: 'local-general', coder: 'local-coder' }, claude: [], codex: [], antigravity: ['gemini-3.5-pro'], local: [] }; },
+    config: async (_: string, p: any) => { configs.push(p); return { backend: p.backend }; },
+    get: async () => ({ backend: 'Antigravity', state: 'idle' }),
+  });
+  await runCommand('/model antigravity gemini-3.5-pro', c);
+  assert.deepEqual(chosen[0], { antigravity: 'gemini-3.5-pro' });
+  assert.deepEqual(configs[0], { backend: 'Antigravity' });
+  assert.match(said.at(-1)![0], /Antigravity \(gemini-3\.5-pro\)/);
+  await runCommand('/model gemini', c);
+  assert.deepEqual(configs[1], { backend: 'Antigravity' });
+});
+
 test('/team lists teams; /team <name> uses one with its orchestrator model; /team off stops', async () => {
   const patches: any[] = [];
   const list = [{ name: 'web-build', when: 'Building a website', orchestrator: { model: 'Claude' }, members: [{ role: 'builder' }, { role: 'tester' }] }, { name: 'broken', error: 'Team broken: deployer has no tool "deploy"' }];

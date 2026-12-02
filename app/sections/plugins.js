@@ -16,7 +16,7 @@
   const approveMcp = (after) => H.approveMcp && H.approveMcp(after);
 
   const TOOLS = ['Claude Code', 'Codex', 'Cursor', 'Antigravity', 'OpenCode'];
-  const MCP_PATHS = ['~/.claude.json', '~/.codex/config.toml', '~/.cursor/mcp.json', '~/.gemini/settings.json', '~/.config/opencode/opencode.json'];
+  const MCP_PATHS = ['~/.claude.json', '~/.codex/config.toml', '~/.cursor/mcp.json', '~/.gemini/antigravity/mcp_config.json', '~/.config/opencode/opencode.json'];
   const skillPaths = (n) => [`~/.claude/skills/${n}/`, `~/.codex/skills/${n}/`, `~/.cursor/skills/${n}/`, `~/.gemini/skills/${n}/`, `~/.config/opencode/skills/${n}/`];
   const HUB = H.data.collection('tools', H.fixtures.tools);
   const FOUND = [
@@ -25,9 +25,9 @@
   ];
   const WORDS = { ok: 'Installed', diff: 'Differs from hub', miss: 'Missing', wait: 'Waiting on you', off: 'Not there' };
   function hubItems() {
-    /* Hermes-written skills you added to the hub sync to all 5 tools like any hub skill */
-    const shared = HERMES_SKILLS.filter(x => (S.hermesShared || {})[x.id]).map(x => ({ ...x, g: 'Skills', kind: 'Skill', src: 'hermes', hermes: true, shared: true, st: ['ok', 'ok', 'ok', 'ok', 'ok'] }));
-    const list = HUB.concat(S.imported ? FOUND : [], shared, S.mcpAdded || []);
+    /* Hermes-written skills you added to the hub sync to all 5 tools like any hub skill (sample mode only) */
+    const shared = H.live ? [] : HERMES_SKILLS.filter(x => (S.hermesShared || {})[x.id]).map(x => ({ ...x, g: 'Skills', kind: 'Skill', src: 'hermes', hermes: true, shared: true, st: ['ok', 'ok', 'ok', 'ok', 'ok'] }));
+    const list = HUB.concat(!H.live && S.imported ? FOUND : [], shared, H.live ? [] : (S.mcpAdded || []));
     /* keep each group together so the matrix shows one Skills heading (stable sort) */
     const G = ['Instruction files', 'Skills', 'MCP servers'];
     list.sort((x, y) => G.indexOf(x.g) - G.indexOf(y.g));
@@ -54,7 +54,7 @@
     if (it.outside) acts = h.button('Add to the hub', { attrs: 'data-th="adopt"' });
     else if (d && it.diff) {
       block = `<p class="pl-dim">Difference in ${TOOLS[d[1]]}. Hub, updated ${esc(it.upd)}, against the ${esc(it.diff[0])}.</p>` +
-        diffPre(it.diff[1], `${esc(it.name)} difference in ${TOOLS[d[1]]}`);
+        diffPre(it.diff[1], `${it.name} difference in ${TOOLS[d[1]]}`);
       acts = h.button(`Push hub version to ${TOOLS[d[1]]}`, { attrs: `data-th="push" data-i="${d[1]}"` }) +
         h.button(`Keep the ${TOOLS[d[1]]} version`, { attrs: `data-th="keep" data-i="${d[1]}"` });
     } else if (odd.length) {
@@ -148,13 +148,14 @@
       }).join('');
       const legend = `<span class="th-legend"><span>${cell('ok')}Installed</span><span>${cell('diff')}Differs</span><span>${cell('miss')}Missing</span><span>${cell('wait')}Needs approval</span><span>${cell('off')}Not in the hub</span></span>`;
       const matrix = `<table class="table th-table"><thead><tr><th><span class="sr-only">Item</span></th>${TOOLS.map(t => `<th>${t}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
-      const toolRows = TOOL_SETUP.map((t, i) => h.lrow(TOOLS[i], `Config at ${esc(t.cfg)}`,
-        `<span class="pl-dim">${items.filter(x => x.st[i] === 'ok').length} of ${items.length} in sync</span>`, { href: `#/plugins/tool-${t.id}` })).join('');
+      const tile = ic => `<span class="pl-tile">${H.icon(ic, 's16')}</span>`;
+      const toolRows = TOOL_SETUP.map((t, i) => { const n = items.filter(x => x.st[i] === 'ok').length;
+        return h.lrow(TOOLS[i], `Config at ${esc(t.cfg)}`, n === items.length ? h.badge('In sync', 'go') : h.badge(`${n} of ${items.length} in sync`, '', 'num'), { href: `#/plugins/tool-${t.id}`, lead: tile('terminal') }); }).join('');
       const pages = h.group('', [
-        h.lrow('MCP servers', 'Shared across your 5 coding tools', `<span class="pl-dim">${plural(mcpItems().length, 'server')}</span>`, { href: '#/plugins/mcp' }),
-        h.lrow('Skills', 'Written by you, imported, or by Hermes', `<span class="pl-dim">${plural(skillItems().length, 'skill')}</span>`, { href: '#/plugins/skills' }),
-        h.lrow('Tools', 'Agents Helios can hand work to', `<span class="pl-dim">${plural((H.live ? LIVE_TOOLS : AGENT_TOOLS).length, 'tool')}</span>`, { href: '#/plugins/tools' }),
-        h.lrow('Instructions', 'The AGENTS.md and CLAUDE.md files every tool reads', `<span class="pl-dim">${plural(instrFiles().length, 'file')}</span>`, { href: '#/plugins/instructions' })
+        h.lrow('MCP servers', 'Shared across your 5 coding tools', `<span class="pl-dim">${plural(mcpItems().length, 'server')}</span>`, { href: '#/plugins/mcp', lead: tile('database') }),
+        h.lrow('Skills', 'Written by you, imported, or by Hermes', `<span class="pl-dim">${plural(skillItems().length, 'skill')}</span>`, { href: '#/plugins/skills', lead: tile('book') }),
+        h.lrow('Tools', 'Agents Helios can hand work to', `<span class="pl-dim">${plural((H.live ? LIVE_TOOLS : AGENT_TOOLS).length, 'tool')}</span>`, { href: '#/plugins/tools', lead: tile('tools') }),
+        h.lrow('Instructions', 'The AGENTS.md and CLAUDE.md files every tool reads', `<span class="pl-dim">${plural(instrFiles().length, 'file')}</span>`, { href: '#/plugins/instructions', lead: tile('note') })
       ].join(''));
       return h.pageHead('Plugins', `Your skills, MCP servers and instruction files, synced to 5 coding tools. ${andList([
           nDiff && plural(nDiff, 'copy differs', 'copies differ'),
@@ -455,24 +456,29 @@
   const AGENT_TOOLS = [
     { id: 'claude', name: 'Claude Code', kind: 'Coding agent CLI', auth: 'Subscription', authSub: 'Claude Max, signed in', ver: '2.1.14', realm: 'Photography repo', agent: 'Builder', page: 'tool-claude' },
     { id: 'codex', name: 'Codex', kind: 'Coding agent CLI', auth: 'Subscription', authSub: 'ChatGPT Pro, signed in', ver: '0.47.0', realm: 'Job applications', agent: 'Recruiter', page: 'tool-codex' },
+    { id: 'antigravity', name: 'Antigravity', kind: 'Google Antigravity CLI (Gemini models)', auth: 'Google account', authSub: 'Signed in as helios-agent', ver: '1.2', realm: 'Granted project folders', agent: 'Project chats', page: 'tool-antigravity' },
+    { id: 'cursor', name: 'Cursor', kind: 'Coding agent CLI', auth: 'Subscription', authSub: 'Cursor Pro, signed in', ver: '1.9', realm: 'Granted project folders', agent: 'Project chats', page: 'tool-cursor' },
     { id: 'opencode', name: 'OpenCode', kind: 'Coding agent CLI', auth: 'No account', authSub: 'Uses local models on the Studio', ver: '0.15.2', realm: 'Helios repo', agent: 'Sketch', page: 'tool-opencode' },
     { id: 'coder', name: 'Local coder', kind: 'Helios Coder 80B', auth: 'No account', authSub: 'Runs on the model server', ver: 'Oct 12 build', realm: 'Offline builds', agent: 'any agent when offline' },
     { id: 'hermes', name: 'Hermes', kind: 'Nous Research Hermes Agent', auth: 'No account', authSub: 'Sandboxed, local model', ver: '0.9.2', realm: 'Its own building in Agent city', agent: 'Hermes' }
   ];
-  /* live: the agent CLIs the job runner can launch, and which agents use each (no versions: the brain doesn't read them) */
+  /* live: the agent CLIs the job runner and project harnesses can launch, and which agents use each (no versions: the brain doesn't read them) */
   const LIVE_TOOLS = [['claude', 'Claude Code', 'Coding agent CLI', 'Subscription', 'Your Claude plan, signed in as helios-agent', 'tool-claude'],
     ['codex', 'Codex', 'Coding agent CLI', 'Subscription', 'Your ChatGPT plan, signed in as helios-agent', 'tool-codex'],
+    ['antigravity', 'Antigravity', 'Google Antigravity CLI (Gemini models)', 'Google account', 'Signed in via agy as helios-agent', 'tool-antigravity'],
+    ['cursor', 'Cursor', 'Coding agent CLI', 'Subscription', 'Your Cursor plan, signed in as helios-agent', 'tool-cursor'],
     ['local', 'OpenCode', 'Coding agent CLI on local models', 'No account', 'Helios Coder and Helios General on the Studio', 'tool-opencode'],
     ['hermes', 'Hermes', 'Nous Research Hermes Agent', 'No account', 'Sandboxed, local model, Helios MCP only', '']];
-  const toolUsers = (k) => (H.agents ? H.agents.list() : []).filter(a => k === 'claude' ? a.tool === 'Claude Code' : k === 'codex' ? a.tool === 'Codex' : k === 'hermes' ? a.tool === 'Hermes Agent' : /^Helios (Coder|General)$/.test(a.tool)).map(a => a.n);
+  const toolUsers = (k) => (H.agents ? H.agents.list() : []).filter(a => k === 'claude' ? a.tool === 'Claude Code' : k === 'codex' ? a.tool === 'Codex' : k === 'cursor' ? a.tool === 'Cursor' : k === 'antigravity' ? a.tool === 'Antigravity' : k === 'hermes' ? a.tool === 'Hermes Agent' : /^Helios (Coder|General)$/.test(a.tool)).map(a => a.n);
   const tools = {
     live: true,
     render() {
-      const editors = 'Cursor and Antigravity are editors you drive yourself. Helios keeps their plugins in sync but doesn’t call them.';
+      const editors = 'Cursor, OpenCode, Hermes and Antigravity run in project folders you grant with ops/grant-folder.sh.';
       if (H.live) {
         const rows = LIVE_TOOLS.map(([k, name, kind, auth, sub, page]) => { const who = toolUsers(k);
-          return h.lrow(esc(name), `${esc(kind)}. Sign-in: ${esc(auth)}, ${esc(sub)}.`, `<span class="pl-dim">${who.length ? esc(andList(who)) : 'No agent yet'}</span>`,
-            { href: page ? `#/plugins/${page}` : '', attrs: `tabindex="0"${h.ai(`${name}, ${kind}\nSign-in: ${auth} (${sub}). Used by ${who.length ? andList(who) : 'no agent yet'}.`, '')}` }); }).join('');
+          const fallback = k === 'antigravity' || k === 'cursor' ? 'Granted project folders' : 'No agent yet';
+          return h.lrow(esc(name), `${esc(kind)}. Sign-in: ${esc(auth)}, ${esc(sub)}.`, `<span class="pl-dim">${who.length ? esc(andList(who)) : fallback}</span>`,
+            { href: page ? `#/plugins/${page}` : '', attrs: `tabindex="0"${h.ai(`${name}, ${kind}\nSign-in: ${auth} (${sub}). Used by ${who.length ? andList(who) : fallback.toLowerCase()}.`, '')}` }); }).join('');
         return h.pageHead('Tools', `${plural(LIVE_TOOLS.length, 'tool')} Helios can hand work to. Each agent uses the one its note names.`) +
           '<div class="u-col">' + h.group('Callable tools', rows, { sub: editors }) + '</div>';
       }

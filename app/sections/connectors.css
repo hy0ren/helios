@@ -5,6 +5,7 @@
 /* every row's icon is one 36px tile, letter monograms and brand marks alike, centred in the same column */
 .sec-connectors .lrow-lead{width:36px;height:36px;display:flex;align-items:center;justify-content:center}
 .sec-connectors .lrow-lead .plate{width:36px;height:36px;margin:0}
+.sec-connectors .cn-sync{min-width:92px;text-align:right;font:400 var(--t-xs)/1.2 var(--num);font-variant-numeric:tabular-nums;color:var(--ink-3);white-space:nowrap}
 .sec-connectors .lrow-lead .plate.mark b{font-size:var(--t-md)}
 /* not linked yet: the plate is quieter until it's linked */
 .sec-connectors .lrow.pending .plate{filter:saturate(.35);opacity:.75}
@@ -22,7 +23,7 @@
 .sec-connectors .lrow-trail{flex-wrap:wrap;justify-content:flex-end;gap:6px 8px}
 .sec-connectors .lrow-desc .cn-pill{margin:0 4px 2px 0;vertical-align:1px}
 /* a last sync, or Live, as a go-dotted pill */
-.sec-connectors .lrow-trail .pill{height:22px;padding:0 9px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--go) 12%,transparent);color:var(--ink-2);font-size:var(--t-sm)}
+.sec-connectors .lrow-trail .pill{height:22px;padding:0 9px;border-radius:var(--r-ctl);background:color-mix(in srgb,var(--go) 12%,transparent);color:var(--ink-2);font-size:var(--t-sm)}
 
 /* the money promise: a calm callout with a lock, after the Plaid rows */
 .sec-connectors .cn-callout{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;margin:8px 8px 10px;padding:10px 12px;border-radius:var(--r-group);background:color-mix(in srgb,var(--go) 7%,transparent);box-shadow:inset 2px 0 0 color-mix(in srgb,var(--go) 60%,transparent)}
@@ -49,7 +50,7 @@
 .sec-connectors .cn-ok-head:hover{background:color-mix(in srgb,var(--go) 6%,transparent)}
 .sec-connectors .cn-ok-head:active{background:var(--hover);transition-duration:0s}
 .sec-connectors .cn-ok-head:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
-.sec-connectors .cn-ok-ic{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:color-mix(in srgb,var(--go) 18%,transparent);color:var(--go)}
+.sec-connectors .cn-ok-ic{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;corner-shape:round;background:color-mix(in srgb,var(--go) 18%,transparent);color:var(--go)}
 .sec-connectors .cn-ok-t b{display:block;font-weight:600;color:var(--ink)}
 .sec-connectors .cn-ok-t span{font-size:var(--t-sm);color:var(--ink-2)}
 .sec-connectors .cn-ok .chev{color:var(--ink-3);transition:transform var(--motion-fast) var(--ease-out)}

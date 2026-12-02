@@ -7,6 +7,23 @@ const denied = () => ({ok:false,error:'Forbidden'});
 const loopback = new Set(['127.0.0.1','localhost','[::1]']);
 const viewports = {phone:{width:390,height:844},tablet:{width:768,height:1024},desktop:{width:1280,height:800}};
 const previewLimit = 12;
+const projectId = /^chat-[a-f0-9-]{36}$/, sessionHeader = /^[A-Za-z0-9_-]{43}$/;
+async function remotePreviewJSON(remote,path,header,signal,limit) {
+  const response=await remote.owner.webContents.session.fetch(remote.origin+path,{
+    credentials:'include',cache:'no-store',redirect:'error',signal,headers:{'X-Helios-Session':header}
+  });
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) {
+    await response.body?.cancel();
+    throw Error('The remote Brain preview is unavailable');
+  }
+  const chunks=[];
+  let size=0;
+  for await (const chunk of response.body) {
+    if ((size+=chunk.byteLength)>limit) throw Error('The preview response is too large');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
 const diagnosticLimit=150, consoleLevels=new Set(['debug','info','warning','error']);
 const diagnosticFeed=()=>({messages:[],version:0,discarded:0});
 function addDiagnostic(feed,message) {
@@ -33,7 +50,7 @@ function previewAddress(input) {
   } catch { return null; }
 }
 
-export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=image=>clipboard.writeImage(image)}) {
+export function registerProjectPreview({getWindow,isMainPage,remoteOwner=()=>null,folder,copyImage=image=>clipboard.writeImage(image)}) {
   const owners = new WeakMap();
   const entries = new Map(), slots = [];
   let visibleEntry;
@@ -55,10 +72,31 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
     const status=Number.isInteger(request.statusCode) && request.statusCode>=100 && request.statusCode<=599 ? request.statusCode : null;
     addDiagnostic(entry.network,{path:tracked.path,method:tracked.method,status,duration:Math.round(performance.now()-tracked.start),failed:failed||status===null});
   }
-  function makeSlot() {
+  function makeSlot(remote) {
     // Each tab gets a private partition. Reuse empty slots so closed tabs don't accumulate sessions.
     const isolated = session.fromPartition('helios-project-preview-'+slots.length,{cache:false});
-    const slot = {isolated, direct:isolated.setProxy({mode:'direct'}).then(()=>true,()=>false), busy:false, entry:null};
+    const config=remote ? {mode:'fixed_servers',proxyRules:'127.0.0.1:1',proxyBypassRules:'<-loopback>'} : {mode:'direct'};
+    const slot = {isolated, remote, direct:isolated.setProxy(config).then(()=>true,()=>false), busy:false, entry:null};
+    if (remote) isolated.protocol.handle('http',async request=>{
+      const entry=slot.entry;
+      if (!entry?.remote || !accepts(entry,request.url) || !['GET','HEAD'].includes(request.method)) return new Response(null,{status:403});
+      const url=new URL(request.url), query=new URLSearchParams({path:url.pathname+url.search,head:request.method==='HEAD'?'1':'0'});
+      try {
+        const path='/api/harness/sessions/'+entry.id+'/preview/'+entry.remote.terminal+'/'+url.port+'?'+query;
+        const signal=AbortSignal.any([request.signal,entry.remote.cancellation.signal,AbortSignal.timeout(12_000)]);
+        const {status,headers,content}=await remotePreviewJSON(entry.remote.context,path,entry.remote.header,signal,12*1024*1024);
+        if (typeof content!=='string' || !Number.isInteger(status) || status<200 || status>599) throw Error();
+        const safe = new Headers({'cache-control':'no-store','x-content-type-options':'nosniff'});
+        for (const key of ['content-type','content-encoding','location']) {
+          const value=headers?.[key];
+          if (typeof value==='string' && (key!=='location' || value.startsWith('/') && !value.startsWith('//') && !value.includes('\\'))) safe.set(key,value);
+        }
+        const body=request.method==='HEAD' || [204,205,304].includes(status) ? null : Buffer.from(content,'base64');
+        return new Response(body,{status,headers:safe});
+      } catch {
+        return new Response('The remote project server is unavailable',{status:502,headers:{'content-type':'text/plain'}});
+      }
+    });
     slots.push(slot);
     isolated.webRequest.onBeforeRequest((request,done)=>{
       const entry = slot.entry;
@@ -109,6 +147,7 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
     hide(entry);
     cancelPick(entry);
     clearFind(entry);
+    entry.remote?.cancellation.abort();
     entries.delete(entry.handle);
     entry.slot.entry = null;
     if (!entry.owner.isDestroyed()) entry.owner.contentView.removeChildView(entry.view);
@@ -171,30 +210,54 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
     entry.emulated=!!emulate;
   }
   const bound = (event,handle) => {
-    if (!isMainPage(event)) return null;
+    const owner=isMainPage(event) ? getWindow() : remoteOwner(event)?.owner;
     const entry = entries.get(handle);
-    return entry?.owner === getWindow() ? entry : null;
+    return owner && entry?.owner===owner ? entry : null;
   };
 
-  ipcMain.handle('helios:preview-show',async (event,id,input,previousHandle)=>{
-    if (!isMainPage(event)) return denied();
+  async function getRemoteServers(context,id,header) {
+    if (!context || typeof id!=='string' || !projectId.test(id) || typeof header!=='string' || !sessionHeader.test(header)) throw Error('Forbidden');
+    const result=await remotePreviewJSON(context,'/api/harness/sessions/'+id+'/preview-servers',header,AbortSignal.timeout(5000),128*1024);
+    return Array.isArray(result.servers) ? result.servers.filter(s=>s && typeof s.id==='string' && /^[a-f0-9-]{36}$/.test(s.id) &&
+      Number.isInteger(s.port) && s.port>0 && s.port<=65535).slice(0,48) : [];
+  }
+  ipcMain.handle('helios:remote-preview-servers',async (event,id,header)=>{
+    try {
+      const servers=await getRemoteServers(remoteOwner(event),id,header);
+      return {ok:true,servers:servers.map(s=>({address:'http://127.0.0.1:'+s.port+'/',shell:'Remote terminal'}))};
+    } catch { return {ok:false,error:'Could not check remote project servers'}; }
+  });
+
+  ipcMain.handle('helios:preview-show',async (event,id,input,previousHandle,header)=>{
+    const context=isMainPage(event) ? null : remoteOwner(event);
+    const owner=context?.owner || (isMainPage(event) ? getWindow() : null);
+    if (!owner) return denied();
     const url = previewAddress(input);
     if (!url) return {ok:false,error:'Enter an HTTP or HTTPS address for a local dev server, including its port.'};
-    const owner = getWindow();
+    if (context && (url.protocol!=='http:' || url.hostname==='[::1]')) return {ok:false,error:'Use the HTTP address listed under Project servers.'};
+    if (context) url.hostname='127.0.0.1';
     observe(owner);
     const version = owners.get(owner);
-    const current = () => !owner.isDestroyed() && owner === getWindow() && owners.get(owner) === version && isMainPage(event);
+    const current = () => !owner.isDestroyed() && owners.get(owner)===version && (context ? remoteOwner(event)===context : owner===getWindow() && isMainPage(event));
     const previous = previousHandle === undefined ? null : bound(event,previousHandle);
     if (previousHandle !== undefined && (!previous || previous.id !== id || previous.slot.busy)) return denied();
-    const slot = previous?.slot || slots.find(s=>!s.entry&&!s.busy) || (slots.length<previewLimit ? makeSlot() : null);
+    if (!previous && slots.filter(s=>s.entry||s.busy).length>=previewLimit) return {ok:false,error:'Close a preview tab before opening another.'};
+    const remote=!!context;
+    const slot = previous?.slot || slots.find(s=>s.remote===remote&&!s.entry&&!s.busy) ||
+      (slots.filter(s=>s.remote===remote).length<previewLimit && entries.size<previewLimit ? makeSlot(remote) : null);
     if (!slot) return {ok:false,error:'Close a preview tab before opening another.'};
     slot.busy = true;
     const {isolated,direct} = slot;
     let entry;
     try {
-      await folder(id);
+      let binding;
+      if (context) {
+        const matches=(await getRemoteServers(context,id,header)).filter(s=>s.port===Number(url.port));
+        if (matches.length!==1) return {ok:false,error:matches.length ? 'More than one remote shell uses that port.' : 'Start the server in a preview-enabled remote shell first.'};
+        binding={context,terminal:matches[0].id,header,cancellation:new AbortController()};
+      } else await folder(id);
       if (!current() || previous && !live(previous)) return denied();
-      if (previous?.origin === url.origin) return {ok:true,handle:previous.handle,address:url.href};
+      if (previous?.origin === url.origin && (!binding || previous.remote?.terminal===binding.terminal && previous.remote.header===header)) return {ok:true,handle:previous.handle,address:url.href};
       if (previous) {
         publish(previous,'closed');
         close(previous);
@@ -207,7 +270,7 @@ export function registerProjectPreview({getWindow,isMainPage,folder,copyImage=im
         nodeIntegration:false,webSecurity:true,webviewTag:false,devTools:false,disableDialogs:true}});
       const wc = view.webContents;
       const socket = url.protocol === 'https:' ? 'wss://' : 'ws://';
-      slot.entry = entry = {owner,id,slot,view,wc,handle:randomUUID(),origin:url.origin,socketOrigin:socket+url.host,address:url.href,revision:0,viewport:'fit',
+      slot.entry = entry = {owner,id,slot,view,wc,handle:randomUUID(),origin:url.origin,socketOrigin:remote ? null : socket+url.host,address:url.href,revision:0,viewport:'fit',remote:binding,
         console:diagnosticFeed(),network:diagnosticFeed(),pendingNetwork:new Map()};
       entries.set(entry.handle,entry);
       wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');

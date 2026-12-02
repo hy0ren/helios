@@ -25,16 +25,18 @@ import { emptyTrash, listTrash, moveToTrash, purgeFromTrash } from './trash.ts';
 import { createUsage } from './usage.ts';
 import { FOLDERS } from './vault.ts';
 import { trashPerson } from './people.ts';
-import { createAuth, HttpError, type Auth } from './auth.ts';
+import { createAuth, HttpError, type Auth, type Session } from './auth.ts';
 import { harnessHttp } from './harness/http.ts';
+import { createRemoteTerminals } from './harness/remote-terminals.ts';
 import { CalendarError, type Gcal } from './connectors/gcal.ts';
+import { proposalRecord } from './calendar.ts';
 import { PlaidError } from './connectors/plaid.ts';
 import type { Harness } from './harness/session.ts';
 import type { ConnectorRegistry } from './connectors/base.ts';
 import { MailError, type Gmail } from './connectors/gmail.ts';
 import { OAuthError, type GoogleOAuth } from './google/oauth.ts';
 import { peopleNotes, personRecord, addPerson, CIRCLES, validBday, validSince } from './people.ts';
-import { agentRecord, modelOptions, type Agents } from './agents.ts';
+import { agentRecord, GEMINI_MODELS, modelOptions, type Agents } from './agents.ts';
 import { setBasis } from './finance.ts';
 import type { Runner } from './jobs/runner.ts';
 import type { Comms } from './comms.ts';
@@ -161,6 +163,15 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const root = resolve(deps.appDir);
   const realRoot = await realpath(root);
   const auth = await createAuth(config, deps.now, deps.setupCode);
+  async function terminalFolder(id: string) {
+    try {
+      if (!deps.harness || deps.harness.get(id).archived) throw Error();
+      const project = await deps.harness.projectFolder(id);
+      if (project.worktreeSetup) throw Error();
+      return project.path;
+    } catch { throw new HttpError(404,'This project checkout is unavailable for a terminal'); }
+  }
+  const terminals = deps.harness ? createRemoteTerminals({folder:terminalFolder,protectedPaths:[deps.vault.root,config.dataDir]}) : undefined;
   const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.gmail ? { sendDraft: deps.gmail.sendDraft } : {}), ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}), ...(deps.comms ? { comms: deps.comms } : {}) }) : undefined;
 
   async function serveStatic(path: string, res: ServerResponse) {
@@ -203,7 +214,52 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   // Single dispatch point for /api/* (behind the session guard below).
   const usage = createUsage();
   const touched = (paths: string[]) => Promise.all([...new Set(paths)].map(p => syncNote(deps.vault, index, p)));
-  async function api(path: string, req: IncomingMessage, res: ServerResponse, local = false) {
+  async function api(path: string, req: IncomingMessage, res: ServerResponse, local = false, session?:Session) {
+    const projectPreview = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/(?:preview-servers|preview\/([0-9a-f-]{36})\/([1-9]\d{0,4}))$/.exec(path);
+    if (projectPreview) {
+      if (!terminals?.available || local || !session) return json(res,404,{error:'Remote preview unavailable'});
+      if (req.method!=='GET') return json(res,405,{error:'Method not allowed'});
+      res.setHeader('cache-control','no-store');
+      res.setHeader('x-content-type-options','nosniff');
+      const [,project,id,port]=projectPreview;
+      if (!id) return json(res,200,{servers:await terminals.previewServers(session.hash,project)});
+      const query = new URL(req.url!,'http://localhost').searchParams;
+      const cancel = new AbortController();
+      const disconnect=()=>cancel.abort();
+      res.on('close',disconnect);
+      try {
+        // The authenticated origin carries an envelope, never a runnable development document.
+        const result=await terminals.preview(id,session.hash,project,Number(port),query.get('path') || '/',query.get('head')==='1',cancel.signal);
+        if (!res.destroyed) return json(res,200,result);
+      } finally { res.removeListener('close',disconnect); }
+      return;
+    }
+    const projectTerminal = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/terminal(?:\/([0-9a-f-]{36}))?$/.exec(path);
+    if (projectTerminal) {
+      if (!terminals?.available || local || !session) return json(res,404,{error:'Remote terminal unavailable'});
+      const [,project,id] = projectTerminal;
+      res.setHeader('cache-control','no-store');
+      if (req.method==='POST' && !id) {
+        const input = await body(req,4096);
+        if (!input || typeof input!=='object' || Array.isArray(input) || Object.keys(input).some(key=>key!=='preview') ||
+            'preview' in input && input.preview!==true) throw new HttpError(400,'Invalid terminal start request');
+        const preview='preview' in input && input.preview===true;
+        await auth.requireStepUp(req);
+        const checkout = await terminalFolder(project);
+        await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by:'passkey',
+          title:preview ? 'Approved opening a remote project terminal with preview' : 'Approved opening a remote project terminal',detail:project});
+        const opened = await terminals.open(session.hash,project,()=>auth.sessionActive(req),checkout,preview);
+        if (res.destroyed) { terminals.act(opened.id,session.hash,project,{action:'close'}); return; }
+        return json(res,201,opened);
+      }
+      if (id && req.method==='GET') {
+        const after = Number(new URL(req.url!,'http://localhost').searchParams.get('after') ?? -1);
+        if (!Number.isSafeInteger(after) || after < -1) throw new HttpError(400,'Invalid terminal revision');
+        return json(res,200,terminals.state(id,session.hash,project,after));
+      }
+      if (id && req.method==='POST') return json(res,200,terminals.act(id,session.hash,project,await body(req,400 * 1024)));
+      return json(res,405,{error:'Method not allowed'});
+    }
     if (path === '/api/restart') {
       if (!local || req.headers['x-helios-control'] !== 'restart') return json(res, 403, { error: 'Use the native Helios restart menu' });
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
@@ -260,7 +316,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return json(res, 400, { error: (error as Error).message });
       }
     }
-    const gitApproval = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/git\/(preview|submit)-(remove-worktree|commit|push|restore|init|publish)$/.exec(path);
+    const gitApproval = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/git\/(preview|submit)-(remove-worktree(?:-group)?|commit|push|restore|rewind|init|publish|switch-branch)$/.exec(path);
     if (gitApproval) {
       const [,id,action,operation] = gitApproval, submitting = action === 'submit';
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
@@ -275,6 +331,29 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         const input = await body(req, 32 * 1024);
         const by = local ? 'desktop' : 'passkey';
         const validRevision = typeof input?.revision === 'string' && /^[a-f0-9]{64}$/.test(input.revision);
+        if(operation==='remove-worktree-group'){
+          if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>key!=='revision')||
+            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid workspace cleanup request');
+          return json(res,200,submitting ? await deps.harness.removeWorktreeGroup(id,input.revision,by) :
+            await deps.harness.previewWorktreeGroupRemoval(id,input.revision));
+        }
+        if(operation==='switch-branch'){
+          if(!input||Array.isArray(input)||typeof input.ref!=='string'||Object.keys(input).some(key=>!['ref','revision','create'].includes(key))||
+            Object.hasOwn(input,'create')&&input.create!==true||
+            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid Git branch switch request');
+          return json(res,200,submitting ? await deps.harness.switchBranch(id,input.ref,input.revision,by,input.create===true) :
+            await deps.harness.previewBranchSwitch(id,input.ref,input.revision,input.create===true));
+        }
+        if(operation==='rewind'){
+          if(!input||Array.isArray(input)||typeof input.turnId!=='string'||!/^[a-f0-9-]{36}$/.test(input.turnId)||
+            !Number.isSafeInteger(input.sequence)||input.sequence<1||
+            Object.keys(input).some(key=>key!=='turnId'&&key!=='sequence'&&key!=='revision')||
+            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid worktree rewind request');
+          if(submitting)return json(res,200,await deps.harness.rewindWithRestore(id,input.turnId,input.sequence,input.revision,by));
+          const preview=await deps.harness.previewRewindRestore(id,input.turnId,input.sequence);
+          if(input.revision!==undefined&&input.revision!==preview.revision)throw Error('The checkout changed. Review the restore again.');
+          return json(res,200,preview);
+        }
         if(operation==='init'){
           if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>key!=='revision')||
             (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid Git initialization request');
@@ -342,7 +421,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
           await deps.harness.previewClone(input.repository,input.parent));
       } catch (error) { return json(res,400,{error:(error as Error).message}); }
     }
-    if (path.startsWith('/api/harness/')) return harnessHttp(deps.harness, path, req, res);
+    if (path.startsWith('/api/harness/')) return harnessHttp(deps.harness, path, req, res, local);
     // Daniel adds someone himself: a new note, or the person of that name moved into the circle.
     if (path === '/api/people' && req.method === 'POST') {
       const input = await body(req, 16 * 1024), queue = deps.peopleQueue ?? (fn => fn());
@@ -414,8 +493,16 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       const one = /^\/api\/comms\/([a-z0-9][a-z0-9-]{0,39})\/messages\/(m-[0-9a-f-]{36})$/.exec(path);
       if (one) {
-        if (req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
-        try { return json(res, 200, await deps.comms.deleteMessage(one[1], one[2])); }
+        try {
+          if (req.method === 'DELETE') return json(res, 200, await deps.comms.deleteMessage(one[1], one[2]));
+          if (req.method === 'PATCH') return json(res, 200, await deps.comms.updateMessage(one[1], one[2], await body(req, 4 * 1024) as any));
+          return json(res, 405, { error: 'Method not allowed' });
+        } catch (e) { return /^No such/.test((e as Error).message) ? json(res, 404, { error: (e as Error).message }) : fail(e); }
+      }
+      const react = /^\/api\/comms\/([a-z0-9][a-z0-9-]{0,39})\/messages\/(m-[0-9a-f-]{36})\/reactions$/.exec(path);
+      if (react) {
+        if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+        try { return json(res, 200, await deps.comms.react(react[1], react[2], ((await body(req, 1024)) as any)?.emoji)); }
         catch (e) { return /^No such/.test((e as Error).message) ? json(res, 404, { error: (e as Error).message }) : fail(e); }
       }
       const stop = /^\/api\/comms\/jobs\/(job-[0-9a-f-]{36})\/stop$/.exec(path);
@@ -790,6 +877,25 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       await auth.requireStepUp(req);
       return json(res, 200, await deps.gcal.approve(approveProposal[1], async (detail, agent) => ({ id: randomUUID(), agent, action: 'calendar.write', detail, at: new Date(deps.now?.() ?? Date.now()).toISOString(), by: 'passkey' })));
     }
+    const proposalAction = /^\/api\/proposals\/([A-Za-z0-9-]{1,80})\/(dismiss|restore)$/.exec(path);
+    if (proposalAction) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      const [, id, action] = proposalAction;
+      let note;
+      try { note = await deps.vault.read(`Calendar/Proposals/${id}.md`); }
+      catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return json(res, 404, { error: 'Proposal not found' }); throw e; }
+      if (note.fm.type !== 'proposal') return json(res, 404, { error: 'Proposal not found' });
+      if (action === 'dismiss') {
+        if (note.fm.status === 'approved') return json(res, 409, { error: 'Proposal already approved' });
+        await deps.vault.write(note.path, { ...note.fm, status: 'dismissed' } as any, note.body);
+        index.remove('proposals', id);
+      } else {
+        if (note.fm.status !== 'dismissed') return json(res, 409, { error: 'Proposal is not dismissed' });
+        const saved = await deps.vault.write(note.path, { ...note.fm, status: 'pending' } as any, note.body);
+        index.upsert('proposals', proposalRecord(saved), saved);
+      }
+      return json(res, 200, { ok: true, id });
+    }
     if (path === '/api/connectors') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.connectors) return json(res, 503, { error: 'Connectors unavailable' });
@@ -957,18 +1063,22 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const query = new URL(req.url!, 'http://local').searchParams;
       if (query.has('provider') || query.has('model')) {
         const provider = query.get('provider'), model = query.get('model');
-        if ((provider !== 'claude' && provider !== 'codex') || !validModelName(model)) return json(res, 400, { error: 'Choose a Claude or Codex model' });
+        if ((provider !== 'claude' && provider !== 'codex' && provider !== 'antigravity') || !validModelName(model)) return json(res, 400, { error: 'Choose a Claude, Codex or Antigravity model' });
+        if (provider === 'antigravity') return json(res, 200, { levels: [...CLAUDE_FALLBACK.levels], fast: null, ultra: false });
         const fallback = provider === 'claude' ? CLAUDE_FALLBACK : CODEX_FALLBACK;
         return json(res, 200, await (cap?.[provider](model) ?? fallback));
       }
       const c = await deps.models.choices?.() ?? DEFAULT_CHOICES;
       const [claude, codex, dflt] = [await (cap?.claude(c.claude) ?? CLAUDE_FALLBACK), await (cap?.codex(c.codex) ?? CODEX_FALLBACK), (await cap?.all())?.codexDefault ?? ''];
-      return json(res, 200, { claude: { model: c.claude, levels: claude.levels, fast: claude.fast }, codex: { model: c.codex || dflt, levels: codex.levels, ultra: codex.ultra, fast: codex.fast }, free: { levels: FREE_CAPS.levels }, local: { levels: [], thinking: true } });
+      return json(res, 200, { claude: { model: c.claude, levels: claude.levels, fast: claude.fast }, codex: { model: c.codex || dflt, levels: codex.levels, ultra: codex.ultra, fast: codex.fast }, antigravity: { model: c.antigravity, levels: [...CLAUDE_FALLBACK.levels], fast: null }, free: { levels: FREE_CAPS.levels }, local: { levels: [], thinking: true } });
     }
     // Daniel's model per provider and per local role, shared by the app's chat and the CLI.
     if (path === '/api/model-choices') {
       if (!deps.models) return json(res, 503, { error: 'Models unavailable' });
-      const view = async () => ({ choices: await deps.models!.choices(), claude: ['opus', 'sonnet', 'haiku'], codex: deps.models!.codexUsed(), local: deps.models!.status() });
+      const view = async () => {
+        const dyn = (await deps.capabilities?.all())?.antigravity;
+        return { choices: await deps.models!.choices(), claude: ['opus', 'sonnet', 'haiku'], codex: deps.models!.codexUsed(), antigravity: dyn?.length ? dyn.map(m => m.id) : GEMINI_MODELS.map(([id]) => id), local: deps.models!.status() };
+      };
       if (req.method === 'GET') return json(res, 200, await view());
       if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
       if (await deps.models.choose(await body(req, 8 * 1024) as never) === 'invalid') return json(res, 400, { error: 'Invalid model choice' });
@@ -1041,7 +1151,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       res.once('close', () => { clearInterval(hb); clients.delete(res); });
       return;
     }
-    if (path === '/api/health') return json(res, 200, await health());
+    if (path === '/api/health') return json(res, 200, {...await health(),...(!local && terminals?.available ? {remoteTerminal:true} : {})});
     if (path === '/api/wellness' && req.method === 'GET') return deps.wellness ? json(res, 200, await deps.wellness.view()) : json(res, 503, { error: 'Wellness unavailable' });
     if (path === '/api/markets/real-estate') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
@@ -1162,9 +1272,9 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return await api(path, req, res, true);
       }
       if (path.startsWith('/api/auth/')) return await auth.route(path, req, res);
-      await auth.requireSession(req, path !== '/api/stream'); // R3: no personal data for unauthenticated local processes, GET included
+      const session = await auth.requireSession(req, path !== '/api/stream'); // R3: no personal data for unauthenticated local processes, GET included
       auth.refreshCookie(req, res);
-      await api(path, req, res);
+      await api(path, req, res, false, session);
     } catch (err) {
       if (err instanceof MailError || err instanceof OAuthError || err instanceof CalendarError || err instanceof PlaidError) { if (!res.headersSent) json(res, err.status, { error: err.message }); else res.end(); return; }
       if (err instanceof HttpError) { if (!res.headersSent) json(res, err.status, { error: err.message }); else res.end(); return; }
@@ -1183,13 +1293,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       await prepareSocket(config.socket);
       await new Promise<void>((ok, bad) => { sock.once('error', bad); sock.listen(config.socket!, ok); });
       await chmod(config.socket, 0o600); // owner only; its directory is checked to be 0700 too
-    } catch (e) { server.close(); server.closeAllConnections(); throw e; } // don't leave the TCP listener behind
+    } catch (e) { server.close(); server.closeAllConnections(); await terminals?.close(); throw e; } // don't leave the TCP listener behind
     servers.push(sock);
   }
   const closeOne = (s: typeof server) => new Promise<void>((ok) => { s.close(() => ok()); s.closeAllConnections(); });
   return {
     url: `http://127.0.0.1:${port}`,
     auth,
-    close: async () => { deps.voice?.close(); deps.google?.close(); for (const c of clients.keys()) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), deps.harness?.close()]); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
+    close: async () => { deps.voice?.close(); deps.google?.close(); for (const c of clients.keys()) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), terminals?.close(), deps.harness?.close()]); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
   };
 }

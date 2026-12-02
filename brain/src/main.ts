@@ -1,6 +1,7 @@
 import { createSpeech } from './voice/speech.ts';
 import { createRestart } from './restart.ts';
 import { createVoiceTurn } from './voice/turn.ts';
+import { startWorktreeActions } from './harness/worktree-actions.ts';
 import { chmod, mkdir, readFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -141,7 +142,7 @@ const jobsDir = process.env.HELIOS_JOBS_DIR ?? (connectorsEnabled ? '/Users/Shar
 const free = createFree({ secrets });
 const capabilities = createCapabilities();
 const instructions = createInstructions(vault);
-const chat = createChatService({ vault, index, models, caps, capabilities, free, dataDir: config.dataDir, ground: createGround(knowledge), instructions: instructions.text });
+const chat = createChatService({ vault, index, models, caps, capabilities, free, geminiKey: () => secrets.get('GEMINI_API_KEY'), dataDir: config.dataDir, ground: createGround(knowledge), instructions: instructions.text });
 // Brain data (sessions, passkeys, socket) is never inside a harness tool's reach.
 const protectedPaths = [config.dataDir];
 // "Helios, brief me": today's Herald briefing, read by the local TTS.
@@ -160,7 +161,7 @@ const tools = [...createTools({ vault, index, knowledge, protectedPaths }), task
 const runTool = createDispatcher({ tools, permissions, protectedPaths });
 // A Hermes window's turn gets a window token for the window tools (dispatcher spec), checked by the agent routes.
 const windows = createWindowTokens();
-const external = createExternalBackend({ grants, dir: turnDir(jobsDir), windows, url: `http://127.0.0.1:${config.port}` });
+const external = createExternalBackend({ grants, dir: turnDir(jobsDir), windows, models, url: `http://127.0.0.1:${config.port}` });
 const backendFactory = createBackendFactory({ models, caps, tools, internet: realProbe, free, capabilities, context: createContext({ vault }), teams, skills, external });
 await teams.seed();
 // Team proposals: the task's folder decides its sensitivity; past team runs come from the event log.
@@ -374,12 +375,14 @@ try { server = await startServer({ config, vault, log, index, policy, appDir, ve
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }
 scheduler.start();
+const stopWorktreeActions=startWorktreeActions({harness,dataDir:config.dataDir,protectedPaths:[vault.root,config.dataDir],log});
 const { url } = server;
 let stopping = false;
 const stop = async () => {
   if (stopping) return;
   stopping = true; watcher.close(); clearInterval(capsTimer); await mcpTools.close();
   await scheduler.close();
+  await stopWorktreeActions();
   await server.close();
   connectorCache.close();
 };

@@ -41,6 +41,7 @@
     <button id="terminal-find-close" type="button" aria-label="Close terminal search">Close</button>
   </div>
   <div id="tab-content" role="tabpanel">
+  <!--@@TERMINAL_PANE_START@@-->
   <section class="terminal-pane" id="primary-pane">
     <button type="button" data-terminal="pane-title" class="pane-title" aria-pressed="true" hidden></button>
     <span id="cell-size" data-terminal="cell-size" aria-hidden="true">M</span>
@@ -60,6 +61,7 @@
       <button id="run" data-terminal="run" type="submit" disabled>Send</button>
     </form>
   </section>
+  <!--@@TERMINAL_PANE_END@@-->
   <div id="split-divider" role="separator" aria-label="Resize terminal panes" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" tabindex="0" hidden></div>
   </div>
   <p id="error" role="alert" hidden></p>
@@ -80,12 +82,20 @@
       <button id="action-import-open" type="button">Import t3.json</button>
       <button id="actions-close" type="button">Close</button>
     </header>
+    <div id="action-background-setting">
+      <label><input id="action-background" type="checkbox" aria-describedby="action-background-hint"> Run automatic actions in the Brain</label>
+      <small id="action-background-hint">Runs in the worktree with local access, even when Helios is closed.</small>
+    </div>
     <div id="actions-list" aria-label="Saved actions"></div>
     <form id="action-editor">
       <label>Name <input name="name" maxlength="60" required autocomplete="off"></label>
       <label>Shell command <textarea name="command" rows="2" maxlength="4096" required autocomplete="off" spellcheck="false"></textarea></label>
       <label class="action-stop"><input type="checkbox" name="stopOnSettle" aria-describedby="action-stop-hint"> Stop when chat settles</label>
       <small id="action-stop-hint">Applies to new runs of this action.</small>
+      <label class="action-stop"><input type="checkbox" name="runOnSettle" aria-describedby="action-run-hint"> Run in worktree when chat settles</label>
+      <small id="action-run-hint">Pending cleanup runs when Helios opens again.</small>
+      <label class="action-stop"><input type="checkbox" name="runOnWorktreeCreate" aria-describedby="action-create-hint"> Run when a worktree chat is created</label>
+      <small id="action-create-hint">Pending setup runs when Helios opens again.</small>
       <div>
         <button type="submit">Save action</button>
         <button id="action-cancel" type="button" hidden>Cancel editing</button>

@@ -4,7 +4,11 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { request } from 'node:http';
 
-function brain(socket, method, path, body, headers = {}, timeout = 10_000) {
+const checkoutCounts = ({path,paths,stagedPaths=[]}) => [path,paths.length+' affected paths · '+stagedPaths.length+' staged after restore'];
+const checkoutGroups = repositories => repositories.map(repository => [...checkoutCounts(repository),
+  'Snapshot '+repository.commit.slice(0,12)+' · Current commit '+repository.currentCommit.slice(0,12)].join('\n'));
+
+export function brain(socket, method, path, body, headers = {}, timeout = 10_000) {
   return new Promise((ok, bad) => {
     const data = body === undefined ? undefined : JSON.stringify(body);
     const r = request({ socketPath: socket, path, method, headers: { host: 'localhost', ...(data ? { 'content-type': 'application/json' } : {}), ...headers } }, res => {
@@ -32,7 +36,7 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
       if (!ownSocket()) throw Error('Helios brain is not running');
       return withLock(async () => {
         const path = '/api/harness/sessions/' + id + '/' + group + '/';
-        const preview = await brain(socket, 'POST', path + 'preview-'+scope, input, {}, ['push','restore','publish'].includes(scope) ? 45_000 : 10_000);
+        const preview = await brain(socket, 'POST', path + 'preview-'+scope, input, {}, scope==='remove-worktree-group' ? 90_000 : ['push','restore','rewind','publish'].includes(scope) ? 45_000 : 10_000);
         if (preview.status !== 200) return { ok: false, error: preview.json.error ?? 'Could not prepare the request' };
         if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
         const {message,detail,label,submission}=confirmDetails(preview.json,input);
@@ -43,7 +47,7 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
         if (confirm.response !== 0) return { ok: false, cancelled: true };
         if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
         const result = await brain(socket, 'POST', path + 'submit-'+scope, submission, { 'x-helios-approver': 'desktop' },
-          ['push','publish'].includes(scope) ? 220_000 : group==='git' ? 45_000 : 25_000);
+          ['push','publish'].includes(scope) ? 220_000 : scope==='remove-worktree-group' ? 120_000 : group==='git' ? 45_000 : 25_000);
         return result.status === 200 ? { ok: true, ...result.json } : { ok: false, error: result.json.error ?? 'Could not submit the request' };
       });
     });
@@ -69,6 +73,13 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
     detail:[path,branch ? 'The branch '+branch+' will be kept.' : 'The commit is kept by an existing branch or tag.'].join('\n\n'),
     submission:{checkout:path,revision},
   }),()=>globalThis.__heliosWorktreeDialog,'git');
+  confirmSubmission('remove-worktree-group',({path,repositories,revision})=>({
+    label:'Clean up workspace',message:'Remove this workspace from disk?',
+    detail:[path,...repositories.map(repository => repository.path+'\n'+(repository.missing ? 'Checkout already absent.' : repository.branch
+      ? 'Branch '+repository.branch+' will be kept.' : 'The commit is kept by an existing branch or tag.')),
+      'The conversation will be archived.'].join('\n\n'),
+    submission:{revision},
+  }),()=>globalThis.__heliosWorktreeGroupDialog,'git');
   confirmSubmission('commit',({path,branch,message,author,files,revision})=>({
     label:'Create commit',message:'Create this local Git commit?',
     detail:[path,branch+' · '+author,files.length+' staged '+(files.length===1?'path':'paths'),message].join('\n\n'),
@@ -90,13 +101,26 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
       'Branch '+branch+' at '+head,'Files and commit history reachable from this commit will be uploaded.'].join('\n\n'),
     submission:{name:repository.split('/')[1],private:isPrivate,revision},
   }),()=>globalThis.__heliosPublishDialog,'git');
-  confirmSubmission('restore',({checkpoint,path,label,commit,currentCommit=commit,paths,stagedPaths=[],revision})=>({
-    label:'Restore checkpoint',message:'Restore “'+label+'” in this checkout?',
-    detail:[path,'Snapshot '+commit.slice(0,12)+' · Current commit '+currentCommit.slice(0,12),
-      paths.length+' affected paths · '+stagedPaths.length+' staged after restore',
+  confirmSubmission('restore',({checkpoint,path,label,commit,currentCommit=commit,paths,stagedPaths=[],repositories,revision})=>({
+    label:'Restore checkpoint',message:'Restore “'+label+'” '+(repositories?'across these repositories':'in this checkout')+'?',
+    detail:[...(repositories ? checkoutGroups(repositories) : [...checkoutCounts({path,paths,stagedPaths}),
+      'Snapshot '+commit.slice(0,12)+' · Current commit '+currentCommit.slice(0,12)]),
       'Helios will save a recovery checkpoint for the current edits before restoring.'].join('\n\n'),
     submission:{checkpoint,revision},
   }),()=>globalThis.__heliosRestoreDialog,'git');
+  confirmSubmission('rewind',({turnId,sequence,path,paths,stagedPaths,repositories,revision})=>({
+    label:'Restore files and rewind',message:'Restore worktree files and return to this prompt?',
+    detail:[...(repositories ? checkoutGroups(repositories) : checkoutCounts({path,paths,stagedPaths})),
+      'Helios saves the current edits in a recovery checkpoint. The earlier conversation remains available in Conversation versions.'].join('\n\n'),
+    submission:{turnId,sequence,revision},
+  }),()=>globalThis.__heliosRewindDialog,'git');
+  confirmSubmission('switch-branch',({path,branch,current,from,paths,revision,creating},input)=>({
+    label:creating?'Create and switch':'Switch branch',
+    message:creating?'Create and switch to '+branch+'?':'Switch this checkout to '+branch+'?',
+    detail:[path,(current||'Detached HEAD')+' → '+branch,
+      creating?'Starts at commit '+from.slice(0,12):paths.length+' affected '+(paths.length===1?'path':'paths')].join('\n\n'),
+    submission:{ref:input.ref,revision,...(creating?{create:true}:{})},
+  }),()=>globalThis.__heliosBranchDialog,'git');
   confirmSubmission('creation',({repository,headRepository,branch,base,headCommit,baseCommit,title,body,draft,revision})=>({
     label:draft?'Create draft PR':'Create pull request',
     message:'Create this pull request on GitHub?',

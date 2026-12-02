@@ -38,10 +38,12 @@ async function registry(t: any) {
 
 test('choices default, save beside the registry, and refuse bad names, wrong roles and unknown keys', async t => {
   const { vault, manager, models } = await registry(t);
-  assert.deepEqual(await manager.choices(), { claude: 'sonnet', codex: '', general: 'local-general', coder: 'local-coder' });
-  assert.deepEqual(await manager.choose({ claude: 'opus', codex: 'gpt-5.5-codex', general: 'general-b' }), { claude: 'opus', codex: 'gpt-5.5-codex', general: 'general-b', coder: 'local-coder' });
+  assert.deepEqual(await manager.choices(), { claude: 'sonnet', codex: '', antigravity: '', general: 'local-general', coder: 'local-coder' });
+  assert.deepEqual(await manager.choose({ claude: 'opus', codex: 'gpt-5.5-codex', antigravity: 'fixture-model', general: 'general-b' }),
+    { claude: 'opus', codex: 'gpt-5.5-codex', antigravity: 'fixture-model', general: 'general-b', coder: 'local-coder' });
   const fm = (await vault.read('System/Models.md')).fm as any;
-  assert.equal(fm.choices.claude, 'opus'); assert.deepEqual(fm.models, models); assert.deepEqual(fm.codexUsed, ['gpt-5.5-codex']);
+  assert.equal(fm.choices.claude, 'opus'); assert.equal(fm.choices.antigravity, 'fixture-model');
+  assert.deepEqual(fm.models, models); assert.deepEqual(fm.codexUsed, ['gpt-5.5-codex']);
   for (const bad of [{ general: 'coder-a' }, { coder: 'nope' }, { claude: 'bad name' }, { codex: '-oops' }, { claude: 'x'.repeat(81) }, { other: 'x' }])
     assert.equal(await manager.choose(bad as never), 'invalid', JSON.stringify(bad));
   assert.equal((await manager.choices()).claude, 'opus');

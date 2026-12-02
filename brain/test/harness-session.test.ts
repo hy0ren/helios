@@ -5,12 +5,13 @@ import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { harnessHttp } from '../src/harness/http.ts';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Vault } from '../src/vault.ts';
 import { Index } from '../src/index-db.ts';
 import { EventLog } from '../src/log.ts';
-import { createHarness, type Backend, type HarnessContext } from '../src/harness/session.ts';
+import { createHarness, type Backend, type Harness, type HarnessContext } from '../src/harness/session.ts';
 import { writeGitHistory } from '../../app/tests/fixtures/git-history.mjs';
+import { projectActionReceipts } from '../../desktop/terminal/action-receipts.mjs';
 async function fixture(t: any, backendFactory?: any, overrides:Partial<Parameters<typeof createHarness>[0]>={}) {
   const dir = await mkdtemp(join(tmpdir(), 'harness-'));
   const vault = new Vault(join(dir,'vault')); await vault.ensureLayout(); const index = new Index(':memory:');
@@ -19,7 +20,108 @@ async function fixture(t: any, backendFactory?: any, overrides:Partial<Parameter
   t.after(async () => { await harness.close(); await rm(dir, {recursive:true,force:true}); });
   return {dir,vault,index,deps,harness};
 }
-async function idle(h: any,id: string) { for(let i=0;i<200;i++){ if(h.get(id).state==='idle') return; await new Promise(r=>setTimeout(r,5)); } throw Error('timeout'); }
+async function idle(h: Harness,id: string) {
+  if(h.get(id).state==='idle')return;
+  await new Promise<void>((resolve,reject)=>{
+    const stop=h.subscribe(id,event=>{
+      if(event.t!=='status'||event.state!=='idle'||h.get(id).state!=='idle')return;
+      stop();
+      clearTimeout(timer);
+      resolve();
+    });
+    const timer=setTimeout(()=>{
+      stop();
+      reject(Error('Project session did not become idle'));
+    },12_000);
+  });
+}
+test('Git review selects only a saved additional directory', {skip:process.platform!=='darwin'}, async t => {
+  const f=await fixture(t), root=await realpath(await mkdtemp(join(tmpdir(),'helios-git-select-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const primary=join(root,'primary'), extra=join(root,'extra'), other=join(root,'other');
+  for(const [path,branch] of [[primary,'primary'],[extra,'extra'],[other,'other']]){
+    await mkdir(path); execFileSync('/usr/bin/git',['-C',path,'init','-q','-b',branch]);
+  }
+  await writeFile(join(extra,'new.txt'),'additional repository\n');
+  const {id}=await f.harness.create({cwd:primary,dirs:[extra],backend:'Local coder',mode:'plan'});
+  const server=createServer((req,res)=>void harnessHttp(f.harness,new URL(req.url!,'http://x').pathname,req,res)).listen(0,'127.0.0.1');
+  await new Promise<void>(resolve=>server.once('listening',resolve)); t.after(()=>server.close());
+  const url=`http://127.0.0.1:${(server.address() as {port:number}).port}/api/harness/sessions/${id}/git`;
+  const get=(params:Record<string,string>)=>fetch(url+'?'+new URLSearchParams(params));
+  assert.equal((await (await get({})).json()).branch,'primary');
+  assert.equal((await (await get({repository:extra})).json()).branch,'extra');
+  assert.match((await (await get({repository:extra,path:'new.txt',kind:'untracked'})).json()).patch,/additional repository/);
+  const write=await fetch(url+'/index?'+new URLSearchParams({repository:extra}),{
+    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:'new.txt',action:'stage'})
+  });
+  assert.equal(write.status,400);
+  assert.match((await write.json()).error,/read-only/);
+  for(const repository of [other,extra+'/../other','relative',f.vault.root]) assert.equal((await get({repository})).status,400);
+  assert.equal((await fetch(url+'?repository='+encodeURIComponent(extra)+'&repository='+encodeURIComponent(extra))).status,400);
+  const protectedDir=dirname(await realpath(f.dir));
+  const protectedSession=await f.harness.create({cwd:primary,dirs:[protectedDir],backend:'Local coder',mode:'plan'});
+  await assert.rejects(f.harness.gitChanges(protectedSession.id,undefined,protectedDir),/protected/i);
+  await rm(extra,{recursive:true}); await symlink(other,extra);
+  assert.equal((await get({repository:extra})).status,400);
+});
+test('rewinding a prompt keeps the session and journals a recoverable cut across restart', async t => {
+  const histories: string[][] = [];
+  const f = await fixture(t, () => ({
+    async *turn(_events: unknown, text: string, ctx: HarnessContext) {
+      histories.push(ctx.history.map(message => message.text));
+      yield {t:'text',v:'Reply to '+text};
+    },
+    close() {},
+  }));
+  const {id} = await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'plan'});
+  const {turnId:kept} = await f.harness.send(id,'Keep the first prompt');
+  await idle(f.harness,id);
+  const {turnId:edited} = await f.harness.send(id,'Original second prompt',undefined,true);
+  await idle(f.harness,id);
+  const {turnId:later} = await f.harness.send(id,'Later prompt');
+  await idle(f.harness,id);
+  const before = f.harness.events(id);
+  await assert.rejects(f.harness.rewind(id,edited,before.length-1),/conversation changed/i);
+  const draft = await f.harness.rewind(id,edited,before.length);
+  assert.deepEqual(draft,{text:'Original second prompt',localOnly:true});
+  const events = f.harness.events(id);
+  assert.deepEqual(events.slice(0,-1),before);
+  assert.deepEqual(events.at(-1),{t:'rewind',turnId:edited,removed:[edited,later],seq:before.length+1});
+  assert.equal(f.harness.get(id).sensitivity,'local');
+  await assert.rejects(f.harness.fork(id,edited), /completed turn/i);
+  assert.ok(await f.harness.fork(id,kept));
+  await f.harness.close();
+  const restored = await createHarness({...f.deps,index:new Index(':memory:')});
+  t.after(()=>restored.close());
+  assert.deepEqual(restored.events(id),events);
+  await restored.send(id,'Revised second prompt');
+  await idle(restored,id);
+  assert.deepEqual(histories.at(-1),['Keep the first prompt','Reply to Keep the first prompt']);
+  assert.deepEqual(await restored.rewindHistory(id),[{revision:events.length,prompt:'Original second prompt',count:2}]);
+  const active = restored.events(id);
+  const {id:archive} = await restored.recoverRewind(id,events.length);
+  assert.notEqual(archive,id);
+  assert.equal(restored.get(archive).sensitivity,'local');
+  assert.deepEqual(restored.events(archive).flatMap(event=>event.t==='user'?[event.v]:[]),[
+    'Keep the first prompt','Original second prompt','Later prompt',
+  ]);
+  assert.ok(restored.events(archive).some(event=>event.t==='text'&&event.v==='Reply to Later prompt'));
+  assert.deepEqual(restored.events(id),active);
+  await restored.rewind(id,kept,active.length);
+  const [latest,original] = await restored.rewindHistory(id);
+  assert.equal(original.revision,events.length);
+  assert.equal(latest.count,2);
+  await restored.close();
+  const reopened = await createHarness({...f.deps,index:new Index(':memory:')});
+  t.after(()=>reopened.close());
+  const {id:secondArchive} = await reopened.recoverRewind(id,latest.revision);
+  assert.deepEqual(reopened.events(secondArchive).flatMap(event=>event.t==='user'?[event.v]:[]),[
+    'Keep the first prompt','Revised second prompt',
+  ]);
+  assert.deepEqual(reopened.events(archive).flatMap(event=>event.t==='user'?[event.v]:[]),[
+    'Keep the first prompt','Original second prompt','Later prompt',
+  ]);
+});
 test('creating a project session with a first message saves and runs exactly one turn', async t => {
   const seen:string[]=[];
   const f=await fixture(t,()=>({
@@ -91,6 +193,32 @@ test('pinning and archiving projects keeps sessions and survives restart', async
   assert.equal(recovered.get(id).backend, 'Local coder');
   assert.equal(recovered.get(id).mode, 'plan');
 });
+test('project repository lists persist and do not add folders to sessions implicitly', {skip:process.platform!=='darwin'}, async t => {
+  const f=await fixture(t), root=await realpath(await mkdtemp(join(tmpdir(),'helios-project-repositories-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'main'), repository=join(root,'repo'), plain=join(root,'plain'), moved=join(root,'moved');
+  for(const path of [cwd,repository,plain])await mkdir(path);
+  execFileSync('/usr/bin/git',['-C',repository,'init','-q']);
+  await symlink(repository,moved);
+  const input={cwd,backend:'Local coder',mode:'plan'} as const;
+  const {id}=await f.harness.create(input);
+  await f.harness.organizeProject(cwd,{repositories:[cwd,repository,repository]});
+  await f.harness.organizeProject(cwd,{pinned:true});
+  const saved=[{folder:cwd,pinned:true,archived:false,repositories:[repository]}];
+  for(const candidate of [plain,moved,await realpath(f.dir)]){
+    await assert.rejects(f.harness.organizeProject(cwd,{repositories:[candidate]}));
+    assert.deepEqual(await f.harness.projectOrganization(),saved);
+  }
+  assert.deepEqual(f.harness.get(id).dirs,[]);
+  await f.harness.close();
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});
+  t.after(()=>recovered.close());
+  assert.deepEqual(await recovered.projectOrganization(),saved);
+  const second=await recovered.create(input);
+  assert.deepEqual(recovered.get(second.id).dirs,[]);
+  await recovered.organizeProject(cwd,{repositories:[]});
+  assert.deepEqual(await recovered.projectOrganization(),[{folder:cwd,pinned:true,archived:false}]);
+});
 test('session pins and archives survive restart without changing turn history', async t => {
   const f = await fixture(t, () => ({ async *turn() { yield { t: 'text', v: 'reply' }; }, close() {} }));
   const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'plan' });
@@ -139,6 +267,44 @@ test('settled sessions persist independently and reopen only after a saved turn'
   assert.equal(recovered.get(id).settled,true);
   await recovered.organizeSession(id,{settled:false});
   await assert.rejects(recovered.organizeSession(id,{settled:true}),/unarchive/i);
+});
+test('linked worktree settlements keep a stable identity until the chat settles again', {skip:process.platform!=='darwin'}, async t => {
+  let now=Date.now();
+  const f=await fixture(t,()=>({async *turn(){yield {t:'text',v:'reply'};},close(){}}),{now:()=>now});
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-settle-worktree-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'project');
+  await mkdir(cwd);
+  execFileSync('/usr/bin/git',['-C',cwd,'init','-q','-b','feature']);
+  await writeGitHistory(cwd,'feature');
+  const config={cwd,backend:'Local coder',mode:'plan'} as const;
+  const {id}=await f.harness.create({...config,worktree:{name:'settlement-fixture',start:'HEAD'}});
+  const {id:primary}=await f.harness.create(config);
+  await f.harness.organizeSession(primary,{settled:true});
+  assert.equal((await f.harness.projectFolder(primary)).settlement,undefined);
+  await f.harness.organizeSession(id,{settled:true});
+  const first=(await f.harness.projectFolder(id)).settlement;
+  assert.ok(first?.id);
+  assert.equal(first.at,now);
+  await f.harness.organizeSession(id,{settled:true});
+  assert.deepEqual((await f.harness.projectFolder(id)).settlement,first);
+  await f.harness.close();
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});
+  t.after(()=>recovered.close());
+  assert.deepEqual((await recovered.projectFolder(id)).settlement,first);
+  await recovered.send(id,'Reopen the worktree chat');
+  await idle(recovered,id);
+  assert.equal((await recovered.projectFolder(id)).settlement,undefined);
+  await recovered.close();
+  now+=7*24*60*60*1000;
+  const automatic=await createHarness({...f.deps,index:new Index(':memory:')});
+  t.after(()=>automatic.close());
+  const next=(await automatic.projectFolder(id)).settlement;
+  assert.ok(next?.id);
+  assert.notEqual(next.id,first.id);
+  assert.equal(next.at,now);
+  await automatic.organizeSession(id,{archived:true});
+  assert.equal((await automatic.projectFolder(id)).settlement,undefined);
 });
 test('the chats collection reports working and attention state for sessions without an open pane', async t => {
   let now=Date.now();
@@ -362,6 +528,10 @@ test('starting an isolated session validates first, then opens a named worktree'
   assert.equal(f.harness.get(id).cwd, path);
   assert.equal(f.harness.get(id).projectRoot, cwd);
   assert.equal(f.harness.get(id).mode, 'plan');
+  const {worktreeCreatedAt} = f.harness.get(id);
+  assert.ok(Number.isSafeInteger(worktreeCreatedAt));
+  assert.equal((await f.harness.projectFolder(id)).worktreeCreatedAt, worktreeCreatedAt);
+  await assert.rejects(f.harness.create({cwd:path,backend:'Local coder',mode:'plan',worktreeCreatedAt} as any),/invalid harness config/i);
   assert.equal((await f.harness.gitChanges(id))?.branch, 'helios/isolated');
   assert.equal(await readFile(join(path, 'readme.txt'), 'utf8'), 'branch-only version\n');
   assert.deepEqual(f.harness.events(id), []);
@@ -372,11 +542,18 @@ test('starting an isolated session validates first, then opens a named worktree'
   t.after(() => recovered.close());
   assert.equal(recovered.get(id).cwd, path);
   assert.equal(recovered.get(id).projectRoot, cwd);
+  assert.equal((await recovered.projectFolder(id)).worktreeCreatedAt, worktreeCreatedAt);
+  const {id:reused} = await recovered.create({cwd:path,backend:'Local coder',mode:'plan'});
+  assert.equal((await recovered.projectFolder(reused)).worktreeCreatedAt,undefined);
+  await recovered.organizeSession(id,{archived:true});
+  assert.equal((await recovered.projectFolder(id)).worktreeCreatedAt,undefined);
+  await recovered.organizeSession(id,{archived:false});
   await writeFile(join(path, 'readme.txt'), 'pending edit\n');
   const { turnId } = await recovered.send(id, 'continue the review'); await idle(recovered, id);
   const { id: fork } = await recovered.fork(id, turnId, { worktree: { name:'handoff', branch:'helios/handoff', carryEdits:true } });
   const handoff = join(root, 'handoff');
   assert.equal(recovered.get(fork).cwd, handoff);
+  assert.ok(Number.isSafeInteger((await recovered.projectFolder(fork)).worktreeCreatedAt));
   assert.equal(recovered.get(fork).sensitivity, 'local');
   assert.equal(recovered.get(fork).mode, 'plan');
   assert.deepEqual(recovered.get(fork).forkedFrom, { id, turnId });
@@ -476,6 +653,160 @@ test('a saved checkpoint survives restart and restores its Git state and convers
   await recovered.removeCheckpoint(id, saved.id);
   assert.deepEqual(await recovered.listCheckpoints(id), []);
   assert.equal(git(cwd, 'for-each-ref', '--format=%(refname)', 'refs/helios/checkpoints'), '');
+});
+test('a working project chat blocks branch switches in its shared checkout', {skip:process.platform!=='darwin'}, async t => {
+  const hold=Promise.withResolvers<void>(), entered=Promise.withResolvers<void>();
+  const f=await fixture(t,()=>({
+    async *turn() {
+      entered.resolve();
+      await hold.promise;
+      yield {t:'text',v:'Finished'};
+    },
+    close() {},
+  }));
+  const cwd=await realpath(await mkdtemp(join(tmpdir(),'helios-shared-switch-')));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const git=(...args:string[])=>execFileSync('/usr/bin/git',['-C',cwd,...args]);
+  git('init','-q','-b','feature');
+  const history=await writeGitHistory(cwd,'feature');
+  git('read-tree','--reset','-u',history.head);
+  git('branch','target',history.base);
+  const config={cwd,backend:'Local coder',mode:'plan'} as const;
+  const {id}=await f.harness.create(config), {id:peer}=await f.harness.create(config);
+  const ref='refs/heads/target';
+  const preview=await f.harness.previewBranchSwitch(id,ref);
+  try {
+    await f.harness.send(peer,'Keep the checkout busy');
+    await entered.promise;
+    await assert.rejects(f.harness.previewBranchSwitch(id,ref),/finish before switching branches/i);
+    await assert.rejects(f.harness.switchBranch(id,ref,preview.revision,'desktop'),/finish before switching branches/i);
+    assert.equal(git('branch','--show-current').toString().trim(),'feature');
+  } finally {
+    hold.resolve();
+  }
+  await idle(f.harness,peer);
+  assert.deepEqual(await f.harness.switchBranch(id,ref,preview.revision,'desktop'),{branch:'target',head:history.base});
+});
+test('an isolated project saves the exact worktree state from before a turn', {skip:process.platform!=='darwin'}, async t => {
+  const f=await fixture(t,config=>({
+    async *turn() {
+      await writeFile(join(config.cwd,'readme.txt'),'Agent change\n');
+      yield {t:'text',v:'Edited'};
+    },
+    close() {},
+  }));
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-rewind-worktree-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'checkpoint-source');
+  await mkdir(cwd);
+  execFileSync('/usr/bin/git',['-C',cwd,'init','-q','-b','feature']);
+  await writeGitHistory(cwd,'feature');
+  const {id}=await f.harness.create({
+    cwd,backend:'Local coder',mode:'default',worktree:{name:'rewind-fixture',start:'HEAD'},
+  });
+  const checkout=f.harness.get(id).cwd;
+  await f.harness.setAutomaticCheckpoints(id,true);
+  await writeFile(join(checkout,'readme.txt'),'Manual change just before sending\n');
+  const {turnId}=await f.harness.send(id,'Edit the fixture');
+  await idle(f.harness,id);
+  const checkpoints=await f.harness.listCheckpoints(id);
+  assert.equal(checkpoints.length,2);
+  const before=checkpoints.find(checkpoint=>checkpoint.before===checkout)!;
+  assert.equal(before.turnId,turnId);
+  const sequence=f.harness.events(id).length;
+  const {id:other}=await f.harness.create({cwd:checkout,backend:'Local coder',mode:'plan'});
+  await assert.rejects(f.harness.previewRewindRestore(id,turnId,sequence),/another project session/i);
+  const otherNote=(await f.vault.list('Chats')).find(note=>note.fm.id===other)!;
+  await f.harness.trashChat(otherNote.path,'Other project chat');
+  const result=await f.harness.previewRewindRestore(id,turnId,sequence);
+  assert.deepEqual(result.paths,['readme.txt']);
+  assert.equal(result.checkpoint,before.id);
+  await writeFile(join(checkout,'readme.txt'),'An edit made after the preview\n');
+  await assert.rejects(f.harness.rewindWithRestore(id,turnId,sequence,result.revision,'desktop'),/checkout changed/i);
+  assert.equal(f.harness.events(id).length,sequence);
+  const current=await f.harness.previewRewindRestore(id,turnId,sequence);
+  const restored=await f.harness.rewindWithRestore(id,turnId,sequence,current.revision,'desktop');
+  assert.equal(await readFile(join(checkout,'readme.txt'),'utf8'),'Manual change just before sending\n');
+  assert.equal(f.harness.events(id).at(-1)?.t,'rewind');
+  const recovery=await f.harness.previewCheckpointRestore(id,restored.recovery!.id);
+  await f.harness.restoreCheckpoint(id,restored.recovery!.id,recovery.revision,'desktop');
+  assert.equal(await readFile(join(checkout,'readme.txt'),'utf8'),'An edit made after the preview\n');
+});
+test('forking a grouped checkpoint restores saved edits in a new sibling workspace', {skip:process.platform!=='darwin'}, async t=>{
+  const f=await fixture(t,()=>({async *turn(){yield {t:'text',v:'Saved response'};},close(){}}));
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-group-fork-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'main'), companion=join(root,'companion');
+  const git=(path:string,...args:string[])=>execFileSync('/usr/bin/git',['-C',path,...args],{
+    env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'},encoding:'utf8'
+  }).trim();
+  for(const path of [cwd,companion]){await mkdir(path);git(path,'init','-q','-b','main');await writeGitHistory(path,'main');}
+  const {id}=await f.harness.create({cwd,backend:'Local coder',mode:'plan',worktree:{name:'original-group',repositories:[companion]}});
+  const source=f.harness.get(id), mainFile=join(source.cwd,'readme.txt'), extraFile=join(source.dirs[0],'notes.txt');
+  const {turnId}=await f.harness.send(id,'Keep this conversation');
+  await idle(f.harness,id);
+  await writeFile(mainFile,'Staged edit\n'); git(source.cwd,'add','--','readme.txt');
+  await writeFile(mainFile,'Unstaged edit\n');
+  await writeFile(extraFile,'Untracked companion file\n');
+  const checkpoint=await f.harness.saveCheckpoint(id,'Across both repositories');
+  await writeFile(mainFile,'Newer source edits\n');
+  await writeFile(extraFile,'Newer companion edits\n');
+  const fork=await f.harness.fork(id,turnId,{worktree:{name:'resumed-group',checkpoint:checkpoint.id,branch:'continued'}});
+  const next=f.harness.get(fork.id), dest=join(root,'resumed-group');
+  assert.equal(next.worktreeGroup,true);
+  assert.equal(dirname(next.cwd),dest);
+  assert.equal(dirname(next.dirs[0]),dest);
+  assert.equal(git(next.cwd,'branch','--show-current'),'continued');
+  assert.equal(git(next.dirs[0],'branch','--show-current'),'continued');
+  assert.equal(git(next.cwd,'show',':readme.txt'),'Staged edit');
+  assert.equal(await readFile(join(next.cwd,'readme.txt'),'utf8'),'Unstaged edit\n');
+  assert.equal(await readFile(join(next.dirs[0],'notes.txt'),'utf8'),'Untracked companion file\n');
+  assert.equal(await readFile(mainFile,'utf8'),'Newer source edits\n');
+  assert.equal(await readFile(extraFile,'utf8'),'Newer companion edits\n');
+  assert.ok(f.harness.events(fork.id).some(event=>event.t==='text'&&event.v==='Saved response'));
+});
+test('rewind restores every coordinated checkout and saves recovery for both', {skip:process.platform!=='darwin'}, async t=>{
+  const f=await fixture(t,config=>({async *turn(){
+    for(const path of [config.cwd,...config.dirs])await writeFile(join(path,'readme.txt'),'Agent edits\n');
+    yield {t:'text',v:'Edited each repository'};
+  },close(){}}));
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-group-rewind-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'main'), companion=join(root,'companion');
+  for(const path of [cwd,companion]){
+    await mkdir(path);
+    execFileSync('/usr/bin/git',['-C',path,'init','-q','-b','main']);
+    await writeGitHistory(path,'main');
+  }
+  const {id}=await f.harness.create({cwd,backend:'Local coder',mode:'plan',worktree:{name:'together',repositories:[companion]}});
+  const [mainFile,companionFile]=[f.harness.get(id).cwd,...f.harness.get(id).dirs].map(path=>join(path,'readme.txt'));
+  await writeFile(mainFile,'Main before\n');
+  await writeFile(companionFile,'Companion before\n');
+  await f.harness.setAutomaticCheckpoints(id,true);
+  const {turnId}=await f.harness.send(id,'Edit both repositories');
+  await idle(f.harness,id);
+  await f.harness.close();
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());
+  assert.equal(recovered.get(id).worktreeGroup,true);
+  const sequence=recovered.events(id).length;
+  const preview=await recovered.previewRewindRestore(id,turnId,sequence);
+  assert.deepEqual(preview.repositories?.map(repo=>repo.paths),[['readme.txt'],['readme.txt']]);
+  await writeFile(companionFile,'Changed after approval preview\n');
+  await assert.rejects(recovered.rewindWithRestore(id,turnId,sequence,preview.revision,'desktop'),/checkout changed/i);
+  assert.equal(await readFile(mainFile,'utf8'),'Agent edits\n');
+  assert.equal(recovered.events(id).length,sequence);
+  const fresh=await recovered.previewRewindRestore(id,turnId,sequence);
+  const result=await recovered.rewindWithRestore(id,turnId,sequence,fresh.revision,'desktop');
+  assert.equal(result.recovery?.repositories,2);
+  assert.equal(await readFile(mainFile,'utf8'),'Main before\n');
+  assert.equal(await readFile(companionFile,'utf8'),'Companion before\n');
+  assert.equal(recovered.events(id).at(-1)?.t,'rewind');
+  const restore=await recovered.previewCheckpointRestore(id,result.recovery!.id);
+  await recovered.restoreCheckpoint(id,restore.checkpoint,restore.revision,'desktop');
+  assert.equal(await readFile(mainFile,'utf8'),'Agent edits\n');
+  assert.equal(await readFile(companionFile,'utf8'),'Changed after approval preview\n');
+  await recovered.removeCheckpoint(id,result.recovery!.id);
+  assert.ok((await recovered.listCheckpoints(id)).every(entry=>entry.id!==result.recovery!.id));
 });
 test('automatic checkpoints pin each finished turn before the next queued turn and survive restart', { skip: process.platform !== 'darwin' }, async t => {
   let release!: () => void, began!: () => void;
@@ -831,6 +1162,22 @@ test('side chats snapshot completed turns while the parent works and survive rec
   await assert.rejects(recovered.ask(id,side.id,'follow up from another window','cloud'),/unarchive/i);
   await assert.rejects(recovered.sideChat(id,'another'),/unarchive/i);
 });
+test('a side chat started with a local-only draft keeps the draft local from its first turn', async t => {
+  const levels:string[]=[];
+  const f=await fixture(t,()=>({async *turn(_events:unknown,_text:string,ctx:HarnessContext){
+    levels.push(ctx.getSensitivity());
+    yield {t:'text',v:'Private reply'};
+  },close(){}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'plan'});
+  const side=await f.harness.sideChat(id,'Private draft',true);
+  await idle(f.harness,side.id);
+  assert.deepEqual(levels,['local']);
+  assert.equal(f.harness.get(side.id).sensitivity,'local');
+  assert.equal(f.harness.get(id).sensitivity,'cloud');
+  assert.deepEqual(await f.harness.sideReply(side.id,side.turnId),{parentId:id,text:'Private reply',localOnly:true});
+  await f.harness.update(id,{backend:'Codex'});
+  await assert.rejects(f.harness.sideChat(id,'Private draft',true),/choose a local model/i);
+});
 test('a project fork copies completed conversation through the selected turn and inherits privacy', async t => {
   const histories: { text: string; history: readonly unknown[] }[] = [];
   const f = await fixture(t, () => ({
@@ -1073,6 +1420,7 @@ test('model comparisons start independent worktrees from one snapshot', { skip: 
   assert.equal(results.length,2);
   const ids=results.map((r:any)=>r.id); assert.ok(ids.every(Boolean));
   const paths=ids.map((id:string)=>f.harness.get(id).cwd); assert.notEqual(paths[0],paths[1]);
+  for(const id of ids) assert.ok(Number.isSafeInteger((await f.harness.projectFolder(id)).worktreeCreatedAt));
   for(const path of paths) assert.equal(await readFile(join(path,'readme.txt'),'utf8'),'shared edit\n');
   await writeFile(join(paths[0],'readme.txt'),'independent\n');
   assert.equal(await readFile(join(paths[1],'readme.txt'),'utf8'),'shared edit\n');
@@ -1113,4 +1461,143 @@ test('comparison reports an individual session failure without losing successful
   assert.ok(retried[0].id);
   assert.deepEqual(harness.list().map(session=>session.backend),['Claude','Codex']);
   for (const {id} of [...results.filter(row=>row.id),...retried]) await idle(harness,id);
+});
+
+test('coordinated cleanup checks the whole workspace and preserves its archived chat', {skip:process.platform!=='darwin'}, async t=>{
+  const f=await fixture(t,()=>({async *turn(){yield {t:'text',v:'Kept conversation'};},close(){}}));
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-cleanup-group-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'main'), companion=join(root,'companion');
+  const git=(path:string,...args:string[])=>execFileSync('/usr/bin/git',['-C',path,...args],{
+    env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'},encoding:'utf8'
+  }).trim();
+  for(const path of [cwd,companion]){await mkdir(path);git(path,'init','-q','-b','main');await writeGitHistory(path,'main');}
+  const {id}=await f.harness.create({cwd,backend:'Local coder',mode:'plan',worktree:{name:'cleanup',branch:'kept',repositories:[companion]}});
+  const source=f.harness.get(id), members=[source.cwd,...source.dirs], container=dirname(source.cwd);
+  await f.harness.send(id,'Archive this project chat'); await idle(f.harness,id);
+  const receipts=projectActionReceipts(f.dir), key=JSON.stringify([id,'runOnWorktreeCreate',source.worktreeCreatedAt]);
+  assert.ok(receipts.claim(key,{pid:process.pid}));
+  await assert.rejects(f.harness.previewWorktreeGroupRemoval(id),/worktree action to finish/i);
+  receipts.finish(key,'succeeded');
+  const preview=await f.harness.previewWorktreeGroupRemoval(id);
+  assert.deepEqual(preview.repositories,members.map(path=>({path,branch:'kept'})));
+  const extra=join(container,'keep.txt');
+  await writeFile(extra,'Outside the checkouts');
+  await assert.rejects(f.harness.previewWorktreeGroupRemoval(id),/unrelated files/i);
+  await rm(extra);
+  const edited=join(members[1],'readme.txt'), original=await readFile(edited);
+  await writeFile(edited,'Dirty companion\n');
+  await assert.rejects(f.harness.removeWorktreeGroup(id,preview.revision,'desktop'),/local changes/i);
+  assert.equal(f.harness.get(id).archived,undefined);
+  for(const path of members)assert.ok((await stat(path)).isDirectory());
+  await writeFile(edited,original);
+  const ready=await f.harness.previewWorktreeGroupRemoval(id);
+  const result=await f.harness.removeWorktreeGroup(id,ready.revision,'desktop');
+  assert.deepEqual(result.removed,members);
+  await assert.rejects(stat(container),{code:'ENOENT'});
+  for(const path of [cwd,companion])assert.equal(git(path,'branch','--list','kept'),'kept');
+  await f.harness.close();
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());
+  assert.equal(recovered.get(id).archived,true);
+  assert.equal(recovered.get(id).worktreeCleanup,'removed');
+  assert.ok(recovered.events(id).some(event=>event.t==='text'&&event.v==='Kept conversation'));
+  await assert.rejects(recovered.send(id,'Write again'),/retired for cleanup/i);
+  const retry=await recovered.create({cwd,backend:'Local coder',mode:'plan',worktree:{name:'remaining-group',repositories:[companion]}});
+  const remaining=recovered.get(retry.id);
+  git(companion,'worktree','remove','--',remaining.dirs[0]);
+  const retryPreview=await recovered.previewWorktreeGroupRemoval(retry.id);
+  assert.deepEqual(retryPreview.repositories[1],{path:remaining.dirs[0],missing:true});
+  assert.deepEqual((await recovered.removeWorktreeGroup(retry.id,retryPreview.revision,'desktop')).removed,[remaining.cwd]);
+  await assert.rejects(stat(dirname(remaining.cwd)),{code:'ENOENT'});
+});
+
+test('coordinated worktrees isolate every selected repository in the session', {skip:process.platform!=='darwin'}, async t=>{
+  const f=await fixture(t), root=await realpath(await mkdtemp(join(tmpdir(),'helios-worktree-group-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'main','code'), companion=join(root,'companion','code');
+  const git=(path:string,...args:string[])=>execFileSync('/usr/bin/git',['-C',path,...args],{
+    env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'},encoding:'utf8'
+  }).trim();
+  for(const path of [cwd,companion]){await mkdir(path,{recursive:true});git(path,'init','-q','-b','main');}
+  await writeGitHistory(cwd,'main',{'main.txt':'from main\n'});
+  await writeGitHistory(cwd,'topic',{'topic.txt':'from topic\n'});
+  await writeGitHistory(companion,'main',{'companion.txt':'from companion\n'});
+  const input={cwd,backend:'Local coder',mode:'plan'} as const;
+  const worktree={name:'grouped',branch:'feature/grouped',start:'refs/heads/topic',repositories:[companion]};
+  const {id}=await f.harness.create({...input,worktree,waitForWorktreeSetup:true,firstMessage:'Review both repositories'});
+  const saved=f.harness.get(id), container=join(dirname(cwd),'grouped');
+  assert.equal(saved.cwd,join(container,'code'));
+  assert.deepEqual(saved.dirs,[join(container,'code-2')]);
+  assert.equal(saved.projectRoot,cwd);
+  assert.equal(saved.worktreeSetup,'pending');
+  assert.equal(git(saved.cwd,'branch','--show-current'),'feature/grouped');
+  assert.equal(git(saved.dirs[0],'branch','--show-current'),'feature/grouped');
+  assert.equal(await readFile(join(saved.cwd,'topic.txt'),'utf8'),'from topic\n');
+  assert.equal(await readFile(join(saved.dirs[0],'companion.txt'),'utf8'),'from companion\n');
+  assert.equal(git(cwd,'branch','--show-current'),'main');
+  assert.equal(git(companion,'branch','--show-current'),'main');
+  await assert.rejects(f.harness.create({...input,worktree:{...worktree,name:'collision'}}),/branch .*already exists/i);
+  await assert.rejects(stat(join(dirname(cwd),'collision')),{code:'ENOENT'});
+  await assert.rejects(f.harness.create({...input,worktree:{...worktree,name:'duplicate',repositories:[saved.dirs[0],companion]}}),/distinct Git repositories/i);
+  for(const path of [cwd,companion]){git(path,'read-tree','HEAD');git(path,'checkout-index','-a');}
+  await writeFile(join(companion,'.env'),'protected fixture\n');
+  git(companion,'add','--','.env');
+  await assert.rejects(f.harness.create({...input,worktree:{name:'rollback',carryEdits:true,repositories:[companion]}}),/protected/i);
+  const rolledBack=join(dirname(cwd),'rollback');
+  await assert.rejects(stat(rolledBack),{code:'ENOENT'});
+  assert.ok(!git(cwd,'worktree','list','--porcelain').includes(rolledBack));
+  assert.equal(f.harness.list().length,1);
+  await f.harness.close();
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());
+  assert.deepEqual(recovered.get(id).dirs,saved.dirs);
+});
+
+test('worktree setup gates queued prompts durably and ignores stale retry results', {skip:process.platform!=='darwin'}, async t=>{
+  const calls:string[]=[];
+  const f=await fixture(t,()=>({async *turn(_events:unknown,text:string){calls.push(text);yield {t:'text',v:'done'};},close(){}}));
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-setup-gate-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'repo');await mkdir(cwd);
+  execFileSync('/usr/bin/git',['-C',cwd,'init','-q','-b','main'],{env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'}});
+  await writeGitHistory(cwd,'main');
+  await assert.rejects(f.harness.create({cwd,backend:'Local coder',mode:'plan',waitForWorktreeSetup:true}),/setup wait/i);
+  const {id}=await f.harness.create({cwd,backend:'Local coder',mode:'plan',worktree:{name:'waiting'},waitForWorktreeSetup:true,firstMessage:'first'});
+  const initial=f.harness.get(id);
+  assert.equal(initial.worktreeSetup,'pending');
+  assert.equal((await f.harness.projectFolder(id)).worktreeSetupAttempt,initial.worktreeSetupAttempt);
+  await f.harness.send(id,'second');
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.deepEqual(calls,[]);
+  await f.harness.resolveWorktreeSetup(id,'failed',initial.worktreeSetupAttempt);
+  await f.harness.close();
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());
+  assert.equal(recovered.get(id).worktreeSetup,'failed');
+  assert.deepEqual(calls,[]);
+  const retried=await recovered.retryWorktreeSetup(id);
+  assert.notEqual(retried.worktreeSetupAttempt,initial.worktreeSetupAttempt);
+  await recovered.resolveWorktreeSetup(id,'ready',initial.worktreeSetupAttempt);
+  assert.equal(recovered.get(id).worktreeSetup,'pending');
+  await recovered.resolveWorktreeSetup(id,'skip');
+  for(let i=0;i<100 && calls.length<2;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(calls,['first','second']);
+  await idle(recovered,id);
+  assert.equal(recovered.get(id).worktreeSetup,undefined);
+});
+
+test('comparison gates each worktree independently', {skip:process.platform!=='darwin'}, async t=>{
+  const calls:string[]=[];
+  const f=await fixture(t,()=>({async *turn(_events:unknown,text:string){calls.push(text);yield {t:'text',v:'done'};},close(){}}));
+  const root=await realpath(await mkdtemp(join(tmpdir(),'helios-setup-compare-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cwd=join(root,'repo');await mkdir(cwd);
+  execFileSync('/usr/bin/git',['-C',cwd,'init','-q','-b','main'],{env:{PATH:'/usr/bin:/bin',HOME:root,GIT_CONFIG_NOSYSTEM:'1'}});
+  await writeGitHistory(cwd,'main');
+  const {results}=await f.harness.compareModels({cwd,mode:'plan',firstMessage:'compare',worktree:{},models:[{backend:'Claude'},{backend:'Codex'}],waitForWorktreeSetup:true});
+  assert.equal(results.length,2);
+  const [a,b]=results.map(row=>row.id!);
+  assert.equal(f.harness.get(a).worktreeSetup,'pending');assert.equal(f.harness.get(b).worktreeSetup,'pending');
+  await f.harness.resolveWorktreeSetup(a,'ready',f.harness.get(a).worktreeSetupAttempt);
+  for(let i=0;i<100 && !calls.length;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(calls,['compare']);
+  assert.equal(f.harness.get(b).worktreeSetup,'pending');
 });

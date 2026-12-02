@@ -9,4 +9,4 @@
 .plate.stack::before,.plate.stack::after{content:"";position:absolute;inset:0;border-radius:10px;border:1px solid color-mix(in srgb,var(--ink-3) 40%,transparent);background:color-mix(in srgb,var(--ink-3) 18%,var(--bezel));z-index:-1}
 .plate.stack::before{transform:translate(3px,-3px) scale(.94)}
 .plate.stack::after{transform:translate(6px,-6px) scale(.88);opacity:.5}
-.plate i{position:absolute;right:-7px;bottom:-6px;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:var(--r-pill);background:var(--bezel);border:1px solid var(--line-2);font:600 11px/16px var(--ui);font-style:normal;text-align:center;color:var(--ink)}
+.plate i{position:absolute;right:-7px;bottom:-6px;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:var(--r-ctl);background:var(--bezel);border:1px solid var(--line-2);font:600 11px/16px var(--ui);font-style:normal;text-align:center;color:var(--ink)}

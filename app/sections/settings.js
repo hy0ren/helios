@@ -19,6 +19,11 @@
   /* A few short choices: a segmented control, like Claude Code's. Same data-set hook as a select; the button carries the value. */
   const seg = (key, list, on, label) => `<div class="seg" role="group" aria-label="${label}">${list.map(([v, l, tip]) => `<button type="button" data-set="${key}" data-value="${esc(v)}" aria-pressed="${v === on}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(l)}</button>`).join('')}</div>`;
   /* On or off: a switch, like Claude Code's toggles. Same data-set hook; a click flips aria-checked and saves "on" or "off". */
+  /* the theme picker shows each theme as a small window in its own colours, like macOS Appearance. Still a .seg, so the same click hook saves it */
+  const thumb = t => `<span class="set-thumb" data-t="${t}"><i class="s"></i><i class="c"></i><i class="l"></i><b></b></span>`;
+  const themes = () => { const on = window.HeliosTheme.get();
+    return `<div class="seg set-themes" role="group" aria-label="Theme">${THEMES.map(([id, tip]) => `<button type="button" data-set="theme" data-value="${id}" aria-pressed="${id === on}" title="${esc(tip)}">` +
+      (id === 'auto' ? `<span class="set-thumb split">${thumb('helios')}${thumb('apollo')}</span>` : thumb(id)) + `<span>${esc(window.HeliosTheme.NAMES[id])}</span></button>`).join('')}</div>`; };
   const toggle = (key, on, label) => `<button type="button" class="set-switch" role="switch" data-set="${key}" aria-checked="${!!on}" aria-label="${label}"${saving.has(key) ? ' disabled' : ''}></button>`;
   const select = (key, list, on, label) => `<select class="input" data-set="${key}" aria-label="${label}"${saving.has(key) ? ' disabled' : ''}>${opts(list, on)}</select>`;
   async function loadAll() {
@@ -412,7 +417,7 @@
     personalization: { title: 'Personalization', body: () =>
       h.group('Custom instructions', instructionsBlock(), { sub: 'What Helios should know about you and how it should answer. Added to every chat, on every model, including cloud models, so keep private details out.' }) },
     appearance: { title: 'Appearance', body: () =>
-      h.group('Display', h.lrow('Theme', 'Helios is dark, Luna darker for night, Apollo light for day. Auto follows the clock.', seg('theme', THEMES.map(([id, sub]) => [id, window.HeliosTheme.NAMES[id], sub]), window.HeliosTheme.get(), 'Theme')) + motionRow()) },
+      h.group('Display', h.lrow('Theme', 'Helios is dark, Luna darker for night, Apollo light for day. Auto follows the clock.', themes()) + motionRow()) },
     models: { title: 'Models', body: () =>
       h.group('Chats', h.lrow('Default model', 'What new chats use. You can still change it in any chat.', select('p:model', H.MODELS.map(([l]) => [l, l]), H.prefs.model(), 'Default model')) +
         h.lrow('Thinking level', 'How hard Helios thinks by default.', seg('p:effort', H.EFFORTS.map(([l, tip]) => [l, l, tip]), H.prefs.effort(), 'Thinking level')) +

@@ -21,12 +21,13 @@
     });
   });
   /* project sessions (harness notes in the same store) list under Projects, never as chats */
+  const chats = pids => H.data.list('chats').filter(c => !pids.has(c.id) && c.type !== 'harness').sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   H.chatsTree = () => {
     const sec = H.sections.find(s => s.id === 'chats'), projects = H.workspace && H.workspace.projects ? H.workspace.projects() : [], pids = new Set(projects.map(p => p.id));
     const state = {}, BADGE = { run: { text: 'Working', tone: 'run' }, you: { text: 'Needs you', tone: 'need' } };
     const groupWorking = H.prefs?.flag('workingGroup');
     if (H.workspace) H.workspace.windows().forEach(w => { if (w.leaf.kind !== 'sub') state[w.leaf.id] = BADGE[w.pane.state()]; });
-    const list = H.data.list('chats').filter(c => !pids.has(c.id) && c.type !== 'harness').sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    const list = chats(pids);
     /* pinned chats lead Recent; archived ones wait, closed, at its end */
     const row = c => ({ id: c.id, label: c.title || 'Untitled chat', icon: c.pinned ? 'pin' : 'message', kind: 'note', badge: state[c.id] });
     const open = list.filter(c => !c.archived).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)), shelved = list.filter(c => c.archived);
@@ -75,7 +76,16 @@
   };
   H.on('data', ({ type }) => { if (type === 'chats' && H.live) H.chatsTree(); });
   H.on('prefs', ({ key }) => { if (key === 'workingGroup' && H.live) H.chatsTree(); });
-  H.addViews('chats', { start: { live: true, render: () => H.h.pageHead('Chats', 'Everything you talk about with Helios, in one place.') +
-    H.h.empty('No chats yet. Start one in the Helios panel and it shows up here.', H.h.button('New chat', { variant: 'primary', attrs: 'data-start-chat' })),
+  /* the start page lists the same chats as Recent, with where each one left off */
+  const when = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
+  const last = c => c.sub || (Array.isArray(c.messages) && c.messages.length ? String(c.messages[c.messages.length - 1].text || '').slice(0, 140) : '');
+  H.addViews('chats', { start: { live: true, render: () => {
+    const { h } = H, pids = new Set(H.workspace?.projects?.().map(p => p.id) || []), list = chats(pids).filter(c => !c.archived);
+    const start = h.button('New chat', { variant: 'primary', icon: 'plus', attrs: 'data-start-chat' });
+    if (!list.length) return h.pageHead('Chats', 'Everything you talk about with Helios, in one place.') + h.empty('No chats yet. Start one here or in the Helios panel.', start);
+    return h.pageHead('Chats', 'Everything you talk about with Helios, in one place.', start) + h.group('', list.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)).map(c =>
+      h.lrow(h.esc(c.title || 'Untitled chat'), h.esc(last(c)), `<span class="num">${when(c.updatedAt)}</span>`,
+        { href: '#/chats/' + encodeURIComponent(c.id), cls: 'ch-row', lead: `<span class="ch-ic">${H.icon(c.pinned ? 'pin' : 'message')}</span>` })).join(''));
+  },
     mount(el) { el.addEventListener('click', e => { if (e.target.closest('[data-start-chat]')) H.panel.ask('', { title: 'New chat' }); }); } } });
 })();

@@ -172,3 +172,96 @@ test('Daniel deletes only his own messages; agents and search never see them', a
   assert.ok(!read.messages.some(m => m.id === mine.id));
   assert.deepEqual(await comms.search('a'), [], 'one letter searches nothing');
 });
+
+test('members: a channel can hold a list of agents; checked at the boundary', async () => {
+  const { comms } = await setup();
+  const c = await comms.createChannel({ name: 'crew', members: ['scout', 'scout', 'ledger'] });
+  assert.deepEqual(c.members, ['scout', 'ledger']);
+  await assert.rejects(comms.createChannel({ name: 'ghosts', members: ['ghost'] }), /No agent named ghost/);
+  await assert.rejects(comms.createChannel({ name: 'bad', members: 'scout' }), /agent ids/);
+  assert.equal((await comms.createChannel({ name: 'open', members: [] })).members, undefined, 'an empty list is everyone');
+  assert.deepEqual((await comms.updateChannel('crew', { members: ['coder'] })).members, ['coder']);
+  assert.equal((await comms.updateChannel('crew', { members: [] })).members, undefined);
+  await assert.rejects(comms.updateChannel('dm-scout', { members: ['scout'] }), /one agent/);
+  await assert.rejects(comms.updateChannel('general', { members: ['scout'] }), /every agent/);
+});
+
+test('@channel and @here: Daniel wakes a channel’s members, skipping paused agents silently; agents never fan out', async () => {
+  const { comms, runner, list } = await setup();
+  await comms.createChannel({ name: 'crew', members: ['scout', 'ledger'] });
+  await comms.post('crew', { text: '@channel status please' });
+  await settle();
+  assert.deepEqual(runner.started.map(s => s.agent.id), ['scout', 'ledger']);
+  list[1].paused = true;
+  await comms.post('crew', { text: 'Quick one @here' });
+  await settle();
+  assert.deepEqual(runner.started.slice(2).map(s => s.agent.id), ['scout']);
+  assert.ok(!(await comms.messages('crew')).some(m => /paused/.test(m.text)), 'no paused notice for a broadcast');
+  await comms.post('general', { text: '@HERE hello all' });
+  await settle();
+  assert.deepEqual(runner.started.slice(3).map(s => s.agent.id), ['scout', 'coder', 'hermes'], 'no list means every unpaused agent');
+  await comms.post('general', { text: '@ledger @channel numbers?' });
+  await settle();
+  assert.ok((await comms.messages('general')).some(m => m.from === 'helios' && m.text === 'Ledger is paused.'), 'a paused agent named by hand still says so');
+  const before = runner.started.length;
+  await comms.agentPost(ctx('job-m', list[0]), { channel: 'general', text: '@channel update from scout' });
+  await settle();
+  assert.equal(runner.started.length, before, 'an agent’s @channel wakes nobody');
+});
+
+test('edit: Daniel changes only his own live messages; an edit wakes nobody', async () => {
+  const { comms, runner } = await setup();
+  const mine = await comms.post('dm-scout', { text: 'first draft' });
+  await settle();
+  runner.end(runner.started[0].id, 'noted');
+  await settle();
+  const reply = (await comms.messages('dm-scout')).at(-1)!;
+  const before = runner.started.length;
+  const edited = await comms.updateMessage('dm-scout', mine.id, { text: '  second draft ' });
+  assert.equal(edited.text, 'second draft');
+  assert.match(edited.edited!, /^\d{4}-/);
+  await settle();
+  assert.equal(runner.started.length, before, 'an edit wakes nobody');
+  assert.equal((await comms.messages('dm-scout')).find(m => m.id === mine.id)!.text, 'second draft');
+  await assert.rejects(comms.updateMessage('dm-scout', reply.id, { text: 'mine now' }), /Only your own/);
+  await assert.rejects(comms.updateMessage('dm-scout', mine.id, { text: '  ' }), /Write a message/);
+  await assert.rejects(comms.updateMessage('dm-scout', mine.id, { text: 'x', pinned: true }), /not both/);
+  await assert.rejects(comms.updateMessage('dm-scout', mine.id, {}), /Send text or pinned/);
+  await assert.rejects(comms.updateMessage('dm-scout', 'm-0', { text: 'x' }), /No such message/);
+  await comms.deleteMessage('dm-scout', mine.id);
+  await assert.rejects(comms.updateMessage('dm-scout', mine.id, { text: 'back' }), /was deleted/);
+});
+
+test('pins: any message can be pinned; agents read the readable pins first in their briefing', async () => {
+  const { comms, runner } = await setup();
+  const note = await comms.post('general', { text: 'Budget cap is 500 this month' });
+  assert.equal((await comms.updateMessage('general', note.id, { pinned: true })).pinned, true);
+  await comms.post('general', { text: '@scout start' });
+  await settle();
+  assert.match(runner.started.at(-1)!.task, /Pinned in this channel:\n\n\[Daniel\] Budget cap is 500 this month/);
+  await comms.post('general', { text: '@coder summarize my journal' });
+  await settle();
+  runner.end(runner.started.at(-1)!.id, 'PRIVATE SUMMARY');
+  await settle();
+  const secret = (await comms.messages('general')).at(-1)!;
+  await comms.updateMessage('general', secret.id, { pinned: true });
+  await comms.post('general', { text: '@scout again' });
+  await settle();
+  assert.ok(!runner.started.at(-1)!.task.includes('PRIVATE SUMMARY'), 'a pin a cloud agent can’t read stays out');
+  await comms.updateMessage('general', note.id, { pinned: false });
+  await comms.post('general', { text: '@scout once more' });
+  await settle();
+  assert.ok(!runner.started.at(-1)!.task.includes('Pinned in this channel'), 'unpinned: no section');
+});
+
+test('reactions: Daniel toggles one of the fixed set on any live message', async () => {
+  const { comms } = await setup();
+  const m = await comms.post('general', { text: 'ship it' });
+  assert.deepEqual((await comms.react('general', m.id, '👍')).reactions, { '👍': ['daniel'] });
+  await comms.react('general', m.id, '🎉');
+  assert.deepEqual((await comms.react('general', m.id, '👍')).reactions, { '🎉': ['daniel'] }, 'the second tap removes it; the other stays');
+  assert.equal((await comms.react('general', m.id, '🎉')).reactions, undefined, 'an empty set goes');
+  await assert.rejects(comms.react('general', m.id, '🔥'), /Pick a reaction/);
+  await assert.rejects(comms.react('general', m.id, 42), /Pick a reaction/);
+  assert.equal((await comms.messages('general')).find(x => x.id === m.id)!.reactions, undefined);
+});

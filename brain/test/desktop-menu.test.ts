@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { installMenu } from '../../desktop/menu.mjs';
+import { createRemoteBrains } from '../../desktop/remote-brains.mjs';
+import { STARTUP_URL, startupAsset } from '../../desktop/startup.mjs';
 
 function fixture() {
   let url = 'helios://app/', loading = false, destroyed = false, top = false, installed: any;
@@ -19,6 +21,20 @@ function fixture() {
     url: (value: string) => { url = value; refresh(); }, loading: (value: boolean) => { loading = value; refresh(); }, destroy: () => { destroyed = true; refresh(); } };
 }
 
+test('the remote Brain launcher returns the HTTPS origin without the pairing code', async () => {
+  const launches: string[] = [];
+  const open = createRemoteBrains({external: (url: string) => { launches.push(url); }});
+  const origin = 'https://studio.tailnet.ts.net', pair = origin+'/#/pair/fixture_pairing_code123';
+  for (const rejected of ['http://studio.tailnet.ts.net','http://localhost:4100','helios://app/',
+    'https://studio.tailnet.ts.net@outside.example', 'https://studio.tailnet.ts.net.outside.example',
+    origin+':444',origin+'/api/people',origin+'/?key=1',origin+'/#/projects']) {
+    assert.equal((await open(rejected,true)).ok,false,rejected);
+  }
+  assert.deepEqual(await open(origin,true),{ok:true,origin});
+  assert.deepEqual(await open(pair,true),{ok:true,origin});
+  assert.deepEqual(launches,[origin+'/#/chats/start',pair]);
+});
+
 test('native menus provide app actions, standard editing roles and distinct chat/window shortcuts', () => {
   const f = fixture();
   assert.deepEqual(f.menu().items.map((m: any) => m.label), ['Helios', 'File', 'Edit', 'View', 'Window']);
@@ -26,7 +42,8 @@ test('native menus provide app actions, standard editing roles and distinct chat
   assert.equal(f.item('new-chat-tab').accelerator, 'CmdOrCtrl+T');
   assert.equal(f.item('close-chat').accelerator, 'CmdOrCtrl+W');
   assert.equal(f.item('close-window').accelerator, 'CmdOrCtrl+Shift+W');
-  assert.equal(f.item('reopen-preview-tab').accelerator, 'CmdOrCtrl+Shift+T');
+  assert.equal(f.item('reopen-closed-tab').accelerator, 'CmdOrCtrl+Shift+T');
+  assert.equal(f.item('reopen-preview-tab').accelerator, undefined);
   const roles = f.menu().items.flatMap((m: any) => m.submenu || []).map((m: any) => m.role);
   for (const role of ['undo', 'redo', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'selectAll', 'reload', 'resetZoom', 'zoomIn', 'zoomOut', 'togglefullscreen', 'minimize', 'zoom']) assert.ok(roles.includes(role), role);
   for (const id of ['new-chat', 'new-project', 'new-section', 'new-pillar', 'search', 'settings', 'toggle-sidebar', 'toggle-panel', 'go-trash', 'go-chats', 'next-chat', 'previous-chat']) {
@@ -40,12 +57,22 @@ test('native menus provide app actions, standard editing roles and distinct chat
   f.item('new-chat-tab').click(); assert.deepEqual(f.sent.at(-1), ['helios:menu','new-chat-tab']);
 });
 
-test('menu commands never reach startup, companion, foreign or loading documents', () => {
+test('only the remote menu command reaches the bundled startup page', async () => {
   const f = fixture();
-  for (const url of ['data:text/html,Starting', 'helios://app/__companion/index.html', 'https://example.com/', 'helios://app.evil/', 'helios://app/other']) {
+  for (const url of ['data:text/html,Starting', 'helios://app/__companion/index.html', 'https://example.com/', 'helios://app.evil/', 'helios://app/other', STARTUP_URL+'?other=1']) {
     f.url(url); assert.equal(f.item('new-chat').enabled, false); f.item('new-chat').click();
+    assert.equal(f.item('remote-brains').enabled, false); f.item('remote-brains').click();
   }
   assert.deepEqual(f.sent, []);
+  f.url(STARTUP_URL);
+  assert.equal(f.item('new-chat').enabled, false); f.item('new-chat').click();
+  assert.equal(f.item('remote-brains').enabled, true); f.item('remote-brains').click();
+  assert.deepEqual(f.sent.splice(0), [['helios:menu', 'remote-brains']]);
+  const asset = await startupAsset(new Request(STARTUP_URL));
+  assert.equal(asset?.status,200);
+  assert.match(asset?.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+  assert.equal((await startupAsset(new Request(STARTUP_URL,{method:'POST'})))?.status,404);
+  assert.equal((await startupAsset(new Request(STARTUP_URL+'?anything')))?.status,404);
   f.url('helios://app/#/chats/start'); f.loading(true);
   assert.equal(f.item('new-chat').enabled, false); f.item('new-chat').click(); assert.deepEqual(f.sent, []);
   f.loading(false); assert.equal(f.item('new-chat').enabled, true); f.item('new-chat').click();

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, stat, writeFile, unlink } from 'node:fs/promises';
 import { basename, dirname, relative, isAbsolute, join } from 'node:path';
 import type { Team, Teams } from './teams.ts';
@@ -9,7 +9,7 @@ import type { EventLog } from '../log.ts';
 import { COLLECTIONS } from '../collections.ts';
 import { moveToTrash } from '../trash.ts';
 import type { HarnessEvent, Outcome, SessionEvent, WireEvent } from './events.ts';
-import { captureGitCheckpoint, comparisonCheckpoint, createGitWorktree, githubPullCheckout, githubPullSource, githubRepositories, gitReview, isGitBranchRef, linkedProjectRoot, prepareCheckpointRestore, prepareGitInit, prepareGithubBranchPush, prepareGithubPublishSource, prepareWorktreeRemoval, stagedGitCommit, updateGitCheckpointRef, updateGitIndex, worktreeBases, type GitCheckpoint, type GitIndexAction, type GitIndexHunk, type GitQuery, type WorktreeRequest } from './git-review.ts';
+import { captureGitCheckpoint, comparisonCheckpoint, createGitWorktree, createGitWorktreeGroup, githubPullCheckout, githubPullSource, githubRepositories, gitReview, isGitBranchRef, linkedProjectRoot, prepareGroupedCheckpointRestore, prepareGitBranchSwitch, prepareGitInit, prepareGithubBranchPush, prepareGithubPublishSource, prepareWorktreeGroupRemoval, prepareWorktreeRemoval, stagedGitCommit, updateGitCheckpointRef, updateGitIndex, worktreeBases, type GitIndexAction, type GitIndexHunk, type GitQuery, type WorktreeRequest } from './git-review.ts';
 import { GithubRateLimit, GithubReviewRejected, githubIssueTarget, githubIssueUrl, githubPullTarget, githubPullUrl, pullRevision, type createGithubPullReview, type GithubInboxQuery, type PullPart } from './pull-review.ts';
 import { pullWatchUpdate, terminalPull, validPullWatch, type PullWatch } from './pull-monitor.ts';
 import { pullViewedStore } from './pull-viewed.ts';
@@ -19,7 +19,8 @@ import type { GithubPullPack } from './pull-fetch.ts';
 import { pushRepository, type createGithubPush } from './github-push.ts';
 import { githubPublishName, type createGithubPublish } from './github-publish.ts';
 import { downloadGithubClone, planGithubClone, type GithubClone } from './github-clone.ts';
-import { checkpointLabel, checkpointStore } from './checkpoints.ts';
+import { checkpointLabel, checkpointStore, type ProjectCheckpoint } from './checkpoints.ts';
+import { worktreeActionRunning } from './worktree-actions.ts';
 import { inside, protectedRoots, resolve as resolveProjectPath } from './scope.ts';
 import { promptStashStore } from './prompt-stash.ts';
 import { validScreenshot } from './image.ts';
@@ -33,25 +34,29 @@ export type Choice = 'Auto' | 'Claude' | 'Codex' | 'Local general' | 'Local code
 export type Mode = 'default' | 'acceptEdits' | 'plan';
 export type Effort = Level;
 type CreateSession = { cwd: string; backend: Choice; model?: string; mode: Mode; dirs?: string[]; effort?: Effort; fast?: boolean; ultra?: boolean; thinking?: boolean; team?: string; noninteractive?: boolean };
-type NewSessionWorktree = { name: string; branch?: string; carryEdits?: true; start?: string };
-type ForkWorktree = Omit<NewSessionWorktree, 'start'> & { checkpoint?: string };
-function checkedSessionWorktree(value: unknown, kind?: 'fork' | 'create'): ForkWorktree & {start?:string} {
-  const worktree = value as ForkWorktree & {start?:string};
+type NewSessionWorktree = { name: string; branch?: string; carryEdits?: true; start?: string; repositories?: string[] };
+type ForkWorktree = Omit<NewSessionWorktree, 'start' | 'repositories'> & { checkpoint?: string };
+const validRepositories=(value:unknown):value is string[]=>Array.isArray(value)&&value.length<=32
+  && value.every(path=>typeof path==='string'&&path.length<=4096&&isAbsolute(path)&&!/[\0\r\n]/.test(path));
+function checkedSessionWorktree(value: unknown, kind?: 'fork' | 'create'): ForkWorktree & NewSessionWorktree {
+  const worktree = value as ForkWorktree & NewSessionWorktree;
   if(!worktree||typeof worktree!=='object'||Array.isArray(worktree)||Object.keys(worktree).some(k=>!['name','branch','carryEdits'].includes(k)
-    &&!(kind==='fork'&&k==='checkpoint')&&!(kind==='create'&&k==='start'))
+    &&!(kind==='fork'&&k==='checkpoint')&&!(kind==='create'&&(k==='start'||k==='repositories')))
     ||typeof worktree.name!=='string'||Object.hasOwn(worktree,'branch')&&typeof worktree.branch!=='string'
     ||Object.hasOwn(worktree,'start')&&worktree.start!=='HEAD'&&!isGitBranchRef(worktree.start)
+    ||Object.hasOwn(worktree,'repositories')&&!validRepositories(worktree.repositories)
     ||Object.hasOwn(worktree,'carryEdits')&&worktree.carryEdits!==true
     ||Object.hasOwn(worktree,'checkpoint')&&(typeof worktree.checkpoint!=='string'||!worktree.checkpoint||worktree.carryEdits))throw Error('Invalid new session worktree');
   return worktree;
 }
 type Organization = { pinned: boolean; archived: boolean };
-type SessionOrganization = Organization & { settled: boolean; snoozedUntil?: string; autoSettle?: false };
+type Settlement = { id: string; at: number };
+type SessionOrganization = Organization & { settled: boolean; settlement?: Settlement; snoozedUntil?: string; autoSettle?: false };
 type SessionOrganizationPatch = Partial<Organization & { settled: boolean; snoozedUntil: string | null; autoSettle: boolean }>;
 const AUTO_SETTLE_AFTER_MS=7*24*60*60*1000;
 type ProjectDefaults = { backend: Exclude<Choice,External>; effort: Effort; model?: string; checkout?: 'worktree'; branchPrefix?: string };
-type ProjectOrganization = Organization & { folder: string; defaults?: ProjectDefaults };
-type ProjectOrganizationPatch = Partial<Organization & { defaults: ProjectDefaults | null }>;
+type ProjectOrganization = Organization & { folder: string; defaults?: ProjectDefaults; repositories?: string[] };
+type ProjectOrganizationPatch = Partial<Organization & { defaults: ProjectDefaults | null; repositories: string[] }>;
 const validOrganizationPatch = (patch: Partial<Organization>) => patch && Object.keys(patch).length === 1
   && Object.entries(patch).every(([key,value])=>(key==='pinned'||key==='archived')&&typeof value==='boolean');
 const snoozeDeadline = (value: unknown) => value==='indefinite' ? Infinity
@@ -66,7 +71,7 @@ const validSessionOrganizationPatch = (patch: SessionOrganizationPatch) => !!pat
   && Object.entries(patch).every(([key,value])=>key==='snoozedUntil' ? value===null||validSnooze(value)
     : (key==='pinned'||key==='archived'||key==='settled'||key==='autoSettle')&&typeof value==='boolean');
 const efforts: readonly Effort[] = LEVELS;
-const validSessionModel = (backend: Choice, model: unknown) => model===undefined || ((backend==='Claude'||backend==='Codex') && validModelName(model));
+const validSessionModel = (backend: Choice, model: unknown) => model===undefined || ((backend==='Claude'||backend==='Codex'||backend==='Antigravity') && validModelName(model));
 const validBranchPrefix = (prefix: unknown) => typeof prefix==='string' && prefix.length<=60
   && /^(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)+$/.test(prefix) && !prefix.includes('..') && !prefix.includes('.lock/');
 const validProjectDefaults = (value: ProjectDefaults) => value && typeof value==='object' && !Array.isArray(value)
@@ -87,6 +92,7 @@ export interface HistoryMessage {
 export interface HarnessContext {
   signal: AbortSignal; session: Readonly<HarnessConfig>;
   history: readonly Readonly<HistoryMessage>[];
+  historyRevision?: number;
   image?: string;
   runTool(name: string, input: unknown): Promise<unknown>;
   emit(event: HarnessEvent): Promise<void>;
@@ -123,10 +129,10 @@ interface Dependencies {
   autoSettleIntervalMs?:number;
 }
 // from: another window asked (ask_session); sub: Daniel talking to an idle subagent of this session.
-type Message = {id:string;text:string;at:string;from?:{id:string;title:string};sub?:string};
-type SteeringRequest = {text:string;localOnly:boolean;resolve:(delivered:boolean)=>void};
+type Message = {id:string;text:string;at:string;localOnly?:true;from?:{id:string;title:string};sub?:string};
+type SteeringRequest = {text:string;localOnly:boolean;queuedTurnId?:string;resolve:(delivered:boolean)=>void};
 type RecordLine = {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
-interface Session {config:HarnessConfig;projectRoot?:string;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;steerTarget?:string;steerClosed?:true;steerRequest?:SteeringRequest;steeredSize?:number;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
+interface Session {config:HarnessConfig;projectRoot?:string;worktreeCreatedAt?:number;worktreeGroup?:true;worktreeCleanup?:'pending'|'removed';worktreeSetup?:'pending'|'failed'|'ready';worktreeSetupAttempt?:string;worktreeSetupAt?:number;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;steerTarget?:string;steerClosed?:true;steerRequest?:SteeringRequest;steeredSize?:number;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
 const choices = ['Auto','Claude','Codex','Local general','Local coder','Free',...EXTERNAL];
 const levels = ['cloud','summary','local'];
 const escapeBody = (s:string) => s.replace(/^(\\*#)/gm,'\\$1');
@@ -235,6 +241,21 @@ function reviseMessages(messages:Message[],turnId:string,event:QueueChange):Mess
   next.splice(before,0,message);
   return next;
 }
+function transcriptMessages(records:readonly RecordLine[]) {
+  let messages:Message[]=[];
+  for(const record of records){
+    if(record.kind==='message'){messages.push(record.message);continue;}
+    if(record.kind!=='event')continue;
+    const {event}=record;
+    if(event.t==='queue_edited'||event.t==='queue_moved')messages=reviseMessages(messages,event.turnId,event);
+    if(event.t==='steer'&&event.queuedTurnId)messages=messages.filter(message=>message.id!==event.queuedTurnId);
+    if(event.t==='rewind'){
+      const removed=new Set(event.removed);
+      messages=messages.filter(message=>!removed.has(message.id));
+    }
+  }
+  return messages;
+}
 function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
   if(!e||typeof e!=='object'||Array.isArray(e)||e.seq!==seq||!ids.has(e.turnId))return false;
   switch(e.t){
@@ -250,7 +271,8 @@ function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
     case 'error':return typeof e.message==='string';
     case 'done':return (e.outcome===undefined||['success','error','permission_denied','interrupted'].includes(e.outcome))&&(e.deniedTools===undefined||Array.isArray(e.deniedTools)&&e.deniedTools.every((n:unknown)=>typeof n==='string'));
     case 'queue_cancelled':return true;
-    case 'steer':return validPrompt(e.v);
+    case 'steer':return validPrompt(e.v)&&(e.queuedTurnId===undefined||e.queuedTurnId!==e.turnId&&ids.has(e.queuedTurnId));
+    case 'rewind':return Array.isArray(e.removed)&&e.removed[0]===e.turnId&&new Set(e.removed).size===e.removed.length&&e.removed.every((id:unknown)=>typeof id==='string'&&ids.has(id));
     case 'queue_edited':return validPrompt(e.text);
     case 'queue_moved':return e.before!==e.turnId&&ids.has(e.before);
     case 'checkpoint':return e.state==='saving'||e.state==='saved'||e.state==='failed'&&typeof e.message==='string';
@@ -261,6 +283,7 @@ export async function createHarness(deps: Dependencies) {
   const sessions = new Map<string,Session>(); const tasks=new Set<Promise<void>>(); const cleanups=new Set<Promise<void>>(); const backendClosures=new WeakMap<Backend,Promise<void>>(); let closed=false; let chain:Promise<unknown>=Promise.resolve();
   const mutate = <T>(fn:()=>Promise<T>):Promise<T> => {const p=chain.then(fn);chain=p.catch(()=>{});return p;};
   const now=deps.now??Date.now;
+  const newSettlement=():Settlement=>({id:randomUUID(),at:now()});
   const grants=deps.grants??{covers:async()=>false};
   const getSession=(id:string)=>{const s=sessions.get(id);if(!s)throw Error('Session not found');return s;};
   const stash=promptStashStore(deps.dataDir);
@@ -273,23 +296,65 @@ export async function createHarness(deps: Dependencies) {
   const projectScope=(cwd:string)=>({cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]});
   const cloning=new Set<string>();
   const publishing=new Set<string>();
-  const worktreeUsed=(checkout:string)=>[...sessions.values()].some(s=>[s.config.cwd,...s.config.dirs].some(path=>inside(path,checkout)||inside(checkout,path)));
+  const usesCheckout=(s:Session,checkout:string)=>[s.config.cwd,...s.config.dirs]
+    .some(path=>inside(path,checkout)||inside(checkout,path));
+  const worktreeUsed=(checkout:string)=>[...sessions.values()].some(s=>usesCheckout(s,checkout));
   const worktreeInUse='A saved project session uses this folder.';
-  const requireIdleCheckout=(cwd:string)=>{
-    if([...sessions.values()].some(s=>(working(s)||capturing.has(s.config.id))&&[s.config.cwd,...s.config.dirs]
-      .some(path=>inside(path,cwd)||inside(cwd,path))))throw Error('Wait for project sessions using this checkout to finish before restoring');
+  const requireIdleCheckout=(cwd:string,operation='restoring')=>{
+    if([...sessions.values()].some(s=>(working(s)||capturing.has(s.config.id))&&usesCheckout(s,cwd))){
+      throw Error('Wait for project sessions using this checkout to finish before '+operation);
+    }
   };
-  async function persistCheckpoint(s:Session,turnId:string,label:string,snapshot:GitCheckpoint,automatic?:true) {
-    const id=await requireSavedSession(s.config.id), checkpoint=randomUUID(), scope=projectScope(s.config.cwd);
-    await updateGitCheckpointRef(scope,snapshot,checkpoint);
+  const checkpointPaths=(s:Session)=>[s.config.cwd,...(s.worktreeGroup?s.config.dirs:[])];
+  const checkpointScope=(s:Session)=>({...projectScope(s.config.cwd),dirs:s.worktreeGroup?[...s.config.dirs]:[]});
+  function requireIdleCheckouts(s:Session) {
+    for(const path of checkpointPaths(s))requireIdleCheckout(path);
+  }
+  async function requireUnsharedWorktree(source:Session) {
+    const paths=checkpointPaths(source);
+    for(const peer of sessions.values()){
+      if(peer===source||!paths.some(path=>usesCheckout(peer,path)))continue;
+      if(!working(peer)&&!capturing.has(peer.config.id)){
+        try{await requireSavedSession(peer.config.id);}
+        catch(error){if((error as Error).message==='Session not found')continue;throw error;}
+      }
+      throw Error('Another project session uses this checkout');
+    }
+  }
+  async function prepareGroupCleanup(id:string) {
+    const source=getSession(await requireSavedSession(id));
+    if(!source.worktreeGroup||source.worktreeCleanup==='removed')throw Error('This session has no coordinated workspace to clean up');
+    requireIdleCheckouts(source);
+    await requireUnsharedWorktree(source);
+    if(await worktreeActionRunning(summary(source),deps.dataDir))throw Error('Wait for the worktree action to finish before cleaning up');
+    return {source,plan:await prepareWorktreeGroupRemoval(checkpointScope(source),source.worktreeCleanup==='pending')};
+  }
+  async function captureProjectCheckpoint(s:Session,linkedOnly=false):Promise<ProjectCheckpoint> {
+    const [main,...paths]=checkpointPaths(s);
+    const snapshot=await captureGitCheckpoint(projectScope(main),linkedOnly||paths.length>0);
+    if(!paths.length)return snapshot;
+    const companions=[];
+    for(const path of paths)companions.push({path,snapshot:await captureGitCheckpoint(projectScope(path),true)});
+    return {...snapshot,companions};
+  }
+  function checkpointRefs(s:Session,snapshot:ProjectCheckpoint) {
+    const parts=[{path:s.config.cwd,snapshot},...(snapshot.companions??[])];
+    if(parts.slice(1).some(({path})=>!s.worktreeGroup||!s.config.dirs.includes(path)))throw Error('A saved repository is outside this worktree group');
+    return parts;
+  }
+  async function persistCheckpoint(s:Session,turnId:string,label:string,snapshot:ProjectCheckpoint,automatic?:true,before?:string) {
+    const id=await requireSavedSession(s.config.id), checkpoint=randomUUID(), refs=checkpointRefs(s,snapshot);
+    const retained:typeof refs=[];
+    let result:Awaited<ReturnType<typeof checkpoints.add>>;
     try {
-      const {saved,expired}=await checkpoints.add(id,checkpoint,turnId,label,snapshot,automatic);
-      for(const old of expired)await updateGitCheckpointRef(scope,old,old.id,true).catch(()=>{});
-      return saved;
+      for(const ref of refs){await updateGitCheckpointRef(projectScope(ref.path),ref.snapshot,checkpoint);retained.push(ref);}
+      result=await checkpoints.add(id,checkpoint,turnId,label,snapshot,automatic,before);
     } catch(error){
-      await updateGitCheckpointRef(scope,snapshot,checkpoint,true).catch(()=>{});
+      for(const ref of retained)await updateGitCheckpointRef(projectScope(ref.path),ref.snapshot,checkpoint,true).catch(()=>{});
       throw error;
     }
+    for(const old of result.expired)for(const ref of checkpointRefs(s,old))await updateGitCheckpointRef(projectScope(ref.path),ref.snapshot,old.id,true).catch(()=>{});
+    return result.saved;
   }
   const organizationPath=join(deps.dataDir,'project-organization.json');
   const organizationLimit=1000;
@@ -303,19 +368,29 @@ export async function createHarness(deps: Dependencies) {
       const rows=JSON.parse(text);
       if(!Array.isArray(rows)||rows.length>organizationLimit||!rows.every(row=>row&&validProjectFolder(row.folder)
         &&typeof row.pinned==='boolean'&&typeof row.archived==='boolean'
-        &&(row.defaults===undefined||validProjectDefaults(row.defaults))))throw Error('Invalid project organization');
-      return rows.map(({folder,pinned,archived,defaults})=>({folder,pinned,archived,...(defaults?{defaults}:{})}));
+        &&(row.defaults===undefined||validProjectDefaults(row.defaults))
+        &&(row.repositories===undefined||validRepositories(row.repositories))))throw Error('Invalid project organization');
+      return rows.map(({folder,pinned,archived,defaults,repositories})=>({folder,pinned,archived,...(defaults?{defaults}:{}),
+        ...(repositories?.length?{repositories}:{})}));
     } catch { throw Error('Could not read project organization'); }
   }
   const organizeProject=(folder:string,patch:ProjectOrganizationPatch)=>mutate(async()=>{
     const defaultsPatch=patch && Object.keys(patch).length===1 && Object.hasOwn(patch,'defaults')
       && (patch.defaults===null || validProjectDefaults(patch.defaults!));
-    if(closed||!validProjectFolder(folder)||!(defaultsPatch||validOrganizationPatch(patch)))throw Error('Invalid project organization request');
+    const repositoriesPatch=patch && Object.keys(patch).length===1 && Object.hasOwn(patch,'repositories') && validRepositories(patch.repositories);
+    if(closed||!validProjectFolder(folder)||!(defaultsPatch||repositoriesPatch||validOrganizationPatch(patch)))throw Error('Invalid project organization request');
     const rows=await projectOrganization(), index=rows.findIndex(row=>row.folder===folder);
     if(index<0&&![...sessions.values()].some(s=>(s.projectRoot||s.config.cwd)===folder))throw Error('Unknown project');
-    const {defaults,...row}={folder,pinned:false,archived:false,...rows[index],...patch};
-    const next={...row,...(defaults?{defaults}:{})};
-    const keep=next.pinned||next.archived||next.defaults;
+    const {defaults,repositories,...row}={folder,pinned:false,archived:false,...rows[index],...patch};
+    const additional=repositoriesPatch?[...new Set(repositories)].filter(path=>path!==folder):repositories;
+    if(repositoriesPatch)for(const path of additional!){
+      const scope=projectScope(path);
+      const canonical=await resolveProjectPath('.',scope);
+      if((await protectedRoots(scope)).some(root=>inside(canonical,root)))throw Error('This folder contains protected Helios data');
+      if(!await worktreeBases(scope))throw Error('Choose a Git repository folder');
+    }
+    const next={...row,...(defaults?{defaults}:{}),...(additional?.length?{repositories:additional}:{})};
+    const keep=next.pinned||next.archived||next.defaults||next.repositories;
     if(index<0) { if(keep)rows.push(next); }
     else if(keep)rows[index]=next;
     else rows.splice(index,1);
@@ -342,7 +417,7 @@ export async function createHarness(deps: Dependencies) {
     ...(s.config.githubIssues?{githubIssues:Object.freeze(s.config.githubIssues.map(issue=>Object.freeze({...issue})))}:{}),
     ...(s.config.pullRequests?{pullRequests:Object.freeze(s.config.pullRequests.map(link=>Object.freeze({...link})))}:{})});
   const canSteer=(a:Session['active'])=>!!(a?.backend?.steering&&a.steerTarget&&!a.steerClosed&&!a.failed&&!a.permission&&!a.controller.signal.aborted);
-  const summary=(s:Session)=>({...snapshot(s),...(s.config.pullRequests?.length?{pullRequest:{...s.config.pullRequests[0]}}:{}),...s.organization,settled:s.organization?.settled??false,...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,...(canSteer(s.active)?{steerTurnId:s.active!.id}:{}),state:s.state==='idle'&&working(s)?'thinking':s.state,subs:deps.subs?.roles(s.config.id)??[]});
+  const summary=(s:Session)=>({...snapshot(s),...(s.worktreeCreatedAt!==undefined?{worktreeCreatedAt:s.worktreeCreatedAt}:{}),...(s.worktreeGroup?{worktreeGroup:true as const}:{}),...(s.worktreeCleanup?{worktreeCleanup:s.worktreeCleanup}:{}),...(s.worktreeSetup?{worktreeSetupManaged:true as const}:{}),...(s.worktreeSetup && s.worktreeSetup!=='ready'?{worktreeSetup:s.worktreeSetup,worktreeSetupAttempt:s.worktreeSetupAttempt,worktreeSetupAt:s.worktreeSetupAt}:{}),...(s.config.pullRequests?.length?{pullRequest:{...s.config.pullRequests[0]}}:{}),...s.organization,settled:s.organization?.settled??false,...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,...(canSteer(s.active)?{steerTurnId:s.active!.id}:{}),state:s.state==='idle'&&working(s)?'thinking':s.state,subs:deps.subs?.roles(s.config.id)??[]});
   function closeBackend(backend?:Backend):Promise<void> {
     if(!backend)return Promise.resolve();
     const existing=backendClosures.get(backend);if(existing)return existing;
@@ -351,6 +426,8 @@ export async function createHarness(deps: Dependencies) {
   }
   function workspaceState(s:Session,event?:WireEvent) {
     const status=event?.t==='status'?event.state:s.state;
+    if(s.worktreeSetup==='failed')return 'attention';
+    if(s.worktreeSetup==='pending')return 'working';
     if(status==='waiting'||event?.t==='permission'||event?.t==='approval'||[...s.active?.approvals??[]].some(id=>deps.approvalPending?.(id)))return 'attention';
     if(status!=='idle'||working(s)||event?.t==='user'&&!event.undelivered)return 'working';
     const watching=[...s.pullTracking.values()].filter(row=>row.watch?.enabled);
@@ -371,12 +448,12 @@ export async function createHarness(deps: Dependencies) {
     const temp=`${file}.tmp-${randomUUID()}`;
     // Its subagents' kept conversations ride along, as one last line rewritten with every save (restored on startup).
     const subs=deps.subs?.saved(s.config.id)??[];
-    const metadata=[{kind:'activity',at:s.lastActivityAt},...(subs.length?[{kind:'subs',subs}]:[]),...(s.organization?[{kind:'organization',...s.organization}]:[]),
+    const metadata=[{kind:'activity',at:s.lastActivityAt},...(s.worktreeCreatedAt!==undefined?[{kind:'worktreeCreated',at:s.worktreeCreatedAt}]:[]),...(s.worktreeGroup?[{kind:'worktreeGroup'}]:[]),...(s.worktreeCleanup?[{kind:'worktreeCleanup',state:s.worktreeCleanup}]:[]),...(s.worktreeSetup?[{kind:'worktreeSetup',state:s.worktreeSetup,attempt:s.worktreeSetupAttempt,at:s.worktreeSetupAt}]:[]),...(subs.length?[{kind:'subs',subs}]:[]),...(s.organization?[{kind:'organization',...s.organization}]:[]),
       ...[...s.pullTracking].flatMap(([link,{watch}])=>watch?[{kind:'pullWatch',link,watch}]:[]),
       ...(s.customTitle?[{kind:'customTitle'}]:[])];
     try {
       await writeFile(temp,[...records,...metadata].map(r=>JSON.stringify(r)).join('\n')+'\n',{flag:'wx',mode:0o600});
-      const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,effort:s.config.effort??'medium',...(s.config.fast?{fast:true}:{}),...(s.config.ultra?{ultra:true}:{}),...(s.config.thinking===false?{thinking:false}:{}),...(s.config.team?{team:s.config.team}:{}),...(s.organization?.settled?{settled:true}:{}),...(s.organization?.snoozedUntil?{snoozedUntil:s.organization.snoozedUntil}:{}),...(s.organization?.autoSettle===false?{autoSettle:false}:{}),workspaceState:workspaceState(s,event),workspaceActivityAt:s.lastActivityAt,sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
+      const note=await deps.vault.write(s.path,{id:s.config.id,type:'harness',title:s.title,cwd:s.config.cwd,dirs:[...s.config.dirs],backend:s.config.backend,mode:s.config.mode,effort:s.config.effort??'medium',...(s.config.fast?{fast:true}:{}),...(s.config.ultra?{ultra:true}:{}),...(s.config.thinking===false?{thinking:false}:{}),...(s.config.team?{team:s.config.team}:{}),...(s.organization?.settled?{settled:true}:{}),...(s.organization?.snoozedUntil?{snoozedUntil:s.organization.snoozedUntil}:{}),...(s.organization?.autoSettle===false?{autoSettle:false}:{}),...(s.worktreeSetup==='pending'||s.worktreeSetup==='failed'?{worktreeSetup:s.worktreeSetup}:{}),workspaceState:workspaceState(s,event),workspaceActivityAt:s.lastActivityAt,sensitivity:s.config.sensitivity,source:{kind:'user',ref:s.config.id}},body);
       await rename(temp,file);
       try { deps.index.upsert('chats',COLLECTIONS.chats.toRecord(note),note); }
       catch { console.error('helios: could not index harness session', s.config.id); }
@@ -385,7 +462,7 @@ export async function createHarness(deps: Dependencies) {
   async function emit(s:Session,event:SessionEvent,turnId:string) {
     const wire={...event,seq:s.events.length+1,turnId} as WireEvent;
     const {organization:previous,lastActivityAt}=s;
-    if(event.t==='user'&&!event.undelivered||event.t==='steer'||event.t==='permission'||event.t==='approval'||event.t==='status'&&event.state==='idle')s.lastActivityAt=now();
+    if(event.t==='user'&&!event.undelivered||event.t==='steer'||event.t==='rewind'||event.t==='permission'||event.t==='approval'||event.t==='status'&&event.state==='idle')s.lastActivityAt=now();
     if(previous?.snoozedUntil&&(event.t==='user'&&!event.undelivered||event.t==='permission'||event.t==='approval'||event.t==='error'||event.t==='checkpoint'&&event.state==='failed')){
       s.organization={...previous,snoozedUntil:undefined};
     }
@@ -406,12 +483,16 @@ export async function createHarness(deps: Dependencies) {
   }
   // A new turn: its message, its user event, then the queue.
   async function enqueue(s:Session,m:Message,event:SessionEvent) {
-    const {title,updatedAt,organization}=s, recordCount=s.records.length;
-    if(organization?.settled&&!m.sub)s.organization={...organization,settled:false};
+    const {title,updatedAt,organization,config}=s, recordCount=s.records.length;
+    if(m.localOnly&&config.sensitivity!=='local'){
+      s.config={...config,sensitivity:'local'};
+      s.records.push({kind:'config',config:s.config,title});
+    }
+    if(organization?.settled&&!m.sub)s.organization={...organization,settled:false,settlement:undefined};
     s.messages.push(m);s.updatedAt=m.at;s.records.push({kind:'message',message:m});
     if(s.messages.length===1&&!s.customTitle){s.title=m.text.trim().slice(0,100);s.records.push({kind:'config',config:s.config,title:s.title});}
     try { await emit(s,event,m.id); }
-    catch(error){s.messages.pop();s.records.length=recordCount;s.title=title;s.updatedAt=updatedAt;s.organization=organization;throw error;}
+    catch(error){s.messages.pop();s.records.length=recordCount;s.title=title;s.updatedAt=updatedAt;s.organization=organization;s.config=config;throw error;}
     s.queue.push(m);
   }
   // What an asked window said: its own text (or errors), the files it wrote, and its level, which the asker rises to.
@@ -467,8 +548,9 @@ export async function createHarness(deps: Dependencies) {
     }
   }
   const fresh=async(config:HarnessConfig):Promise<Session>=>({config,pullTracking:new Map(config.pullRequests?.map(({url})=>[url,{}])),projectRoot:await projectRoot(config.cwd),title:'New harness session',updatedAt:new Date().toISOString(),lastActivityAt:now(),path:`Chats/${new Date().toISOString().slice(0,10)}-${config.id}.md`,records:[{kind:'config',config,title:'New harness session'}],events:[],messages:[],queue:[],state:'idle',listeners:new Set()});
-  async function saveGithubSession(config:HarnessConfig,label:string,title:string) {
+  async function saveGithubSession(config:HarnessConfig,label:string,title:string,worktreeCreatedAt?:number) {
     const s=await fresh(config);
+    s.worktreeCreatedAt=worktreeCreatedAt;
     s.title=(label+(title?' · '+title.replace(/[\x00-\x1f\x7f]+/g,' '):'')).slice(0,100);
     s.customTitle=true;
     s.records=[{kind:'config',config,title:s.title},{kind:'customTitle'}];
@@ -476,10 +558,13 @@ export async function createHarness(deps: Dependencies) {
     sessions.set(config.id,s);
     return s;
   }
-  async function createSession(input:CreateSession, firstMessage?:string) {
+  async function createSession(input:CreateSession, firstMessage?:string, worktreeCreatedAt?:number, waitForWorktreeSetup=false, worktreeGroup?:true) {
     const session=await mutate(async()=>{
       if(closed)throw Error('Harness closed');
       const config=await validate(input), s=await fresh(config);
+      s.worktreeCreatedAt=worktreeCreatedAt;
+      s.worktreeGroup=worktreeGroup;
+      if(waitForWorktreeSetup){s.worktreeSetup='pending';s.worktreeSetupAttempt=randomUUID();s.worktreeSetupAt=now();}
       if(firstMessage!==undefined) {
         const m={id:randomUUID(),text:firstMessage,at:new Date().toISOString()};
         await enqueue(s,m,{t:'user',v:firstMessage});
@@ -490,22 +575,33 @@ export async function createHarness(deps: Dependencies) {
     if(firstMessage!==undefined)start(session);
     return {id:session.config.id};
   }
-  async function create(raw:CreateSession & {worktree?:NewSessionWorktree;firstMessage?:string}) {
+  async function create(raw:CreateSession & {worktree?:NewSessionWorktree;firstMessage?:string;waitForWorktreeSetup?:true}) {
     if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Invalid harness config');
-    const {worktree,firstMessage,...input}=raw;
+    const {worktree,firstMessage,waitForWorktreeSetup,...input}=raw;
+    if(waitForWorktreeSetup!==undefined && (waitForWorktreeSetup!==true || !Object.hasOwn(raw,'worktree')))throw Error('Invalid worktree setup wait');
     if(Object.hasOwn(raw,'firstMessage')&&!validPrompt(firstMessage))throw Error('Invalid first project message');
     if(!Object.hasOwn(raw,'worktree'))return createSession(input,firstMessage);
     if(closed)throw Error('Harness closed');
-    const checkout=checkedSessionWorktree(worktree,'create');
+    const {repositories,...checkout}=checkedSessionWorktree(worktree,'create');
     if(isExternal(input.backend))throw Error('Choose an existing folder already granted to this model');
+    if(repositories?.length) {
+      if(Object.hasOwn(input,'dirs'))throw Error('Choose the repositories to isolate in the worktree request');
+      const source=await validate({...input,dirs:repositories});
+      const scope={...projectScope(source.cwd),dirs:[...source.dirs]};
+      const group=await createGitWorktreeGroup(scope,{...checkout,start:checkout.start??'HEAD'},source.dirs);
+      try { return await createSession({...input,cwd:group.path,dirs:group.dirs},firstMessage,now(),waitForWorktreeSetup,true); }
+      catch(error){throw Error(`Worktrees kept at ${dirname(group.path)}. Open the main checkout at ${group.path} to retry. ${(error as Error).message}`);}
+    }
     const source=await validate(input);
     const {path}=await createGitWorktree({cwd:source.cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]}, {...checkout,start:checkout.start??'HEAD'});
-    try { return await createSession({...input,cwd:path},firstMessage); }
+    const worktreeCreatedAt=now();
+    try { return await createSession({...input,cwd:path},firstMessage,worktreeCreatedAt,waitForWorktreeSetup); }
     catch(error){throw Error(`Worktree created at ${path}. Open that folder to retry. ${(error as Error).message}`);}
   }
   async function compareModels(raw:any) {
-    if(!raw || typeof raw!=='object' || Array.isArray(raw) || Object.keys(raw).some(k=>!['cwd','mode','firstMessage','worktree','models','revision'].includes(k))
+    if(!raw || typeof raw!=='object' || Array.isArray(raw) || Object.keys(raw).some(k=>!['cwd','mode','firstMessage','worktree','models','revision','waitForWorktreeSetup'].includes(k))
       || (raw.revision!==undefined && (typeof raw.revision!=='string' || !/^[a-f0-9]{64}$/.test(raw.revision)))
+      || (raw.waitForWorktreeSetup!==undefined && raw.waitForWorktreeSetup!==true)
       || !validPrompt(raw.firstMessage) || !Array.isArray(raw.models) || raw.models.length<1 || raw.models.length>8) throw Error('Invalid model comparison');
     const worktree=raw.worktree;
     if(!worktree || typeof worktree!=='object' || Array.isArray(worktree) || Object.keys(worktree).some(k=>!['start','carryEdits','branchPrefix'].includes(k))
@@ -535,7 +631,8 @@ export async function createHarness(deps: Dependencies) {
         const suffix=randomUUID().slice(0,12), name=`helios-compare-${suffix}`;
         const branch=(worktree.branchPrefix??'helios/')+'compare-'+suffix;
         const {path}=await createGitWorktree(scope,{name,start:'HEAD',branch},{checkpoint});
-        try { results.push({...identity,...await createSession({cwd:path,mode:raw.mode,...choice},raw.firstMessage)}); }
+        const worktreeCreatedAt=now();
+        try { results.push({...identity,...await createSession({cwd:path,mode:raw.mode,...choice},raw.firstMessage,worktreeCreatedAt,raw.waitForWorktreeSetup===true)}); }
         catch(error) { throw Error(`Worktree created at ${path}. Open that folder to retry. ${(error as Error).message}`); }
       } catch(error) { results.push({...identity,error:(error as Error).message}); }
     }
@@ -547,7 +644,7 @@ export async function createHarness(deps: Dependencies) {
     const off=await Promise.all([deps.vault.root,deps.dataDir].map(p=>realpath(p).catch(()=>p)));
     if(off.some(p=>within(p,cwd)||within(cwd,p)))return false;
     if(await grants.covers(cwd))return true;
-    for(const s of sessions.values())if(within(s.config.cwd,cwd)&&await deps.vault.read(s.path).then(()=>true,()=>false))return true;   // a trashed project no longer counts
+    for(const s of sessions.values())if(!s.worktreeCleanup&&within(s.config.cwd,cwd)&&await deps.vault.read(s.path).then(()=>true,()=>false))return true;   // a trashed project no longer counts
     return false;
   }
   // wait, read and stop reach only windows this one opened.
@@ -563,10 +660,24 @@ export async function createHarness(deps: Dependencies) {
   const lastTurn=(t:Session)=>t.messages.findLast(m=>!m.sub)?.id??'';
   // With a turnId, only that turn (an asking window stopping its ask): Daniel's own queued messages stay.
   const interrupt=(id:string,turnId?:string)=>mutate(async()=>{const s=getSession(id),a=turnId===undefined||s.active?.id===turnId?s.active:undefined;const queued=turnId===undefined?s.queue.splice(0):s.queue.filter(m=>m.id===turnId);if(turnId!==undefined){if(!a&&!queued.length)return;s.queue=s.queue.filter(m=>m.id!==turnId);}if(a){if(a.permission){await emit(s,{t:'permission_resolved',id:a.permission.call.id,decision:'deny'},a.id);a.permission.resolve('deny');a.permission=undefined;}a.controller.abort();s.active=undefined;void closeBackend(a.backend).catch(()=>{});}s.records.push({kind:'clear'});for(const m of queued){screenshots.delete(m.id);await emit(s,{t:'error',message:'Queued message cancelled by interrupt'},m.id);await emit(s,{t:'done',outcome:'interrupted'},m.id);await emit(s,{t:'status',state:'idle'},m.id);}if(a){await emit(s,{t:'error',message:'Turn interrupted'},a.id);await emit(s,{t:'done',outcome:'interrupted'},a.id);await emit(s,{t:'status',state:'idle'},a.id);}else await save(s);});
+  async function requestSteering(id:string,turnId:string,read:(s:Session)=>Omit<SteeringRequest,'resolve'>|undefined) {
+    const request=await mutate(async()=>{
+      const s=getSession(await requireSavedSession(id)), a=s.active;
+      if(closed||!a||a.id!==turnId||!canSteer(a)||a.steerRequest)return;
+      const next=read(s);
+      if(!next||next.localOnly&&!a.steerTarget?.startsWith('local-'))return;
+      const prompt=s.messages.find(m=>m.id===a.id);
+      if((a.steeredSize??prompt?.text.length??0)+next.text.length>200_000)throw Error('This turn’s steering text is too long');
+      const {promise,resolve}=Promise.withResolvers<boolean>();
+      a.steerRequest={...next,resolve};
+      return {promise};
+    });
+    return request ? await request.promise : false;
+  }
   const logRun=(title:string,outcome:'done'|'fail'|'cancel',detail:string,from:string)=>void deps.log.append({type:'run',agent:'Helios',title,outcome,detail,link:['Chat',from]}).catch(()=>{});
   async function pump(s:Session) {
     const claim=await mutate(async()=>{
-      if(closed||s.active||s.checkpointing||!s.queue.length)return;
+      if(closed||s.active||s.checkpointing||s.worktreeSetup==='pending'||s.worktreeSetup==='failed'||!s.queue.length)return;
       const m=s.queue.shift()!;
       const screenshot=screenshots.get(m.id);
       screenshots.delete(m.id);
@@ -618,7 +729,7 @@ export async function createHarness(deps: Dependencies) {
         if(e.t==='tool_result'){const call=s.events.find(call=>call.t==='tool_call'&&call.turnId===e.turnId&&call.id===e.id);history.push({role:'tool',text:e.summary,toolCallId:e.id,name:call?.t==='tool_call'?call.name:undefined});}
       }
     }
-    const ctx:HarnessContext={signal:active.controller.signal,session:config,history:Object.freeze(history.map(value=>Object.freeze(value))),...(screenshot?{image:screenshot.data}:{}),emit:publish,getSensitivity:()=>s.config.sensitivity,denied:name=>{if(typeof name==='string'&&!active.denied.includes(name))active.denied.push(name);},
+    const ctx:HarnessContext={signal:active.controller.signal,session:config,history:Object.freeze(history.map(value=>Object.freeze(value))),historyRevision:s.events.findLast(event=>event.t==='rewind')?.seq,...(screenshot?{image:screenshot.data}:{}),emit:publish,getSensitivity:()=>s.config.sensitivity,denied:name=>{if(typeof name==='string'&&!active.denied.includes(name))active.denied.push(name);},
       // One level: an opened window never opens or asks windows. One hop: a window answering another opens and asks none,
       // and starts no subagent unless its own dispatcher is the one asking.
       runTool:async(name,input)=>{if(!current())throw Error('Turn interrupted');
@@ -627,15 +738,23 @@ export async function createHarness(deps: Dependencies) {
       takeSteering:finishing=>mutate(async()=>{
         const request=active.steerRequest;
         active.steerRequest=undefined;
-        if(!request||!current()||request.localOnly&&!active.steerTarget?.startsWith('local-')){
+        const at=request?.queuedTurnId ? s.queue.findIndex(item=>item.id===request.queuedTurnId&&ownPrompt(item)&&item.text===request.text) : -1;
+        if(!request||!current()||request.queuedTurnId&&at<0||request.localOnly&&!active.steerTarget?.startsWith('local-')){
           if(finishing)active.steerClosed=true;
           request?.resolve(false);
           return;
         }
         const previous=s.config, raised=request.localOnly&&previous.sensitivity!=='local';
         if(raised){s.config={...previous,sensitivity:'local'};s.records.push({kind:'config',config:s.config,title:s.title});}
-        try { await emit(s,{t:'steer',v:request.text},m.id); }
-        catch(error) {if(raised){s.records.pop();s.config=previous;}request.resolve(false);throw error;}
+        const messages=s.messages;
+        const queued=at<0 ? undefined : s.queue.splice(at,1)[0];
+        if(queued)s.messages=messages.filter(item=>item.id!==queued.id);
+        try { await emit(s,{t:'steer',v:request.text,...(queued?{queuedTurnId:queued.id}:{})},m.id); }
+        catch(error) {
+          if(raised){s.records.pop();s.config=previous;}
+          if(queued){s.queue.splice(at,0,queued);s.messages=messages;}
+          request.resolve(false);throw error;
+        }
         active.steeredSize=(active.steeredSize??m.text.length)+request.text.length;
         request.resolve(true);
         return request.text;
@@ -663,6 +782,19 @@ export async function createHarness(deps: Dependencies) {
       if(!current())return;
       if(screenshot&&(config.backend!==screenshot.backend||ctx.getSensitivity()!=='cloud'))throw Error('The model or privacy level changed. Reattach the image to send it again.');
       const why=await refusal(config,grants);if(why)throw Error(why);   // a grant can be revoked between turns
+      if(config.autoCheckpoint&&ownPrompt(m)&&s.projectRoot&&s.projectRoot!==config.cwd){
+        try {
+          await requireUnsharedWorktree(s);
+          if(!current())return;
+          const saved=await captureProjectCheckpoint(s,true);
+          await mutate(async()=>{
+            if(!current())return;
+            await requireUnsharedWorktree(s);
+            await persistCheckpoint(s,m.id,('Before '+m.text.replace(/[\s\0]+/g,' ').trim()).slice(0,100),saved,true,config.cwd);
+          });
+        } catch { /* A missing snapshot leaves the conversation-only rewind available. */ }
+        if(!current())return;
+      }
       if(m.sub){if(!deps.subs)throw Error(GONE);await deps.subs.followUp(ctx,m.sub,m.text);}
       else {
         const backend=await (deps.backendFactory?.(config)??Promise.reject(Error('Harness backend unavailable')));active.backend=backend;
@@ -706,10 +838,12 @@ export async function createHarness(deps: Dependencies) {
       await mutate(()=>emit(s,{t:'checkpoint',state:'saving'},m.id));
       await cleanup;
       if(closed)throw Error('The Brain shut down while saving the checkpoint');
-      const snapshot=await captureGitCheckpoint(projectScope(s.config.cwd));
+      if(s.worktreeGroup)await requireUnsharedWorktree(s);
+      const snapshot=await captureProjectCheckpoint(s);
       const label=m.text.replace(/[\s\0]+/g,' ').trim().slice(0,100);
       await mutate(async()=>{
         if(closed)throw Error('The Brain shut down while saving the checkpoint');
+        if(s.worktreeGroup)await requireUnsharedWorktree(s);
         await persistCheckpoint(s,m.id,label,snapshot,true);
         await emit(s,{t:'checkpoint',state:'saved'},m.id);
       });
@@ -722,12 +856,43 @@ export async function createHarness(deps: Dependencies) {
       });
     }
   }
+  function rewindTarget(s:Session,turnId:string,revision:number) {
+    if(working(s))throw Error('Wait for the turn and its queue to finish before editing this conversation');
+    if(deps.subs?.roles(s.config.id).length)throw Error('Use Edit in new session to continue separately from this chat’s subagents');
+    if(revision!==s.events.length)throw Error('The conversation changed. Select the turn again.');
+    const at=s.messages.findIndex(message=>message.id===turnId&&ownPrompt(message));
+    if(at<0||!completedTurns(s).some(turn=>turn.id===turnId))throw Error('Choose a completed turn in this project');
+    return at;
+  }
+  async function applyRewind(s:Session,turnId:string,at:number) {
+    const messages=s.messages, target=messages[at];
+    const removed=messages.slice(at).map(message=>message.id);
+    s.messages=messages.slice(0,at);
+    try { await emit(s,{t:'rewind',removed},turnId); }
+    catch(error){s.messages=messages;throw error;}
+    const hadImage=s.events.some(event=>event.t==='user'&&event.turnId===turnId&&event.screenshot);
+    return {text:target.text,...(s.config.sensitivity!=='cloud'?{localOnly:true as const}:{}),...(hadImage?{hadImage:true as const}:{})};
+  }
+  async function prepareRewindRestore(id:string,turnId:string,sequence:number) {
+    if(closed)throw Error('Harness closed');
+    const s=getSession(await requireSavedSession(id));
+    await requireSideParent(s);
+    const at=rewindTarget(s,turnId,sequence), cwd=s.config.cwd;
+    requireIdleCheckouts(s);
+    await requireUnsharedWorktree(s);
+    const before=(await checkpoints.list(id)).find(entry=>entry.turnId===turnId&&entry.before===cwd);
+    if(!before)throw Error('No checkpoint from before this turn is available for this worktree');
+    const saved=await checkpoints.get(id,before.id);
+    const plan=await prepareGroupedCheckpointRestore(checkpointScope(s),saved,true);
+    const revision=createHash('sha256').update(JSON.stringify([id,turnId,sequence,saved.id,plan.revision])).digest('hex');
+    return {s,at,saved,plan,revision};
+  }
   const recoveredProjects=new Map<string,string|undefined>();
   for(const note of await deps.vault.list('Chats')) {
     if(note.fm.type!=='harness'||!/^chat-[0-9a-f-]{36}$/.test(note.fm.id))continue;
     const records:RecordLine[]=[];const raw=await readFile(await deps.vault.resolve(`System/Harness/${note.fm.id}.jsonl`),'utf8').catch((e)=>{if(e.code==='ENOENT')return '';throw e;});
     const recoveredIds=new Set<string>();let nextSeq=1;let subs:unknown[]=[];let organization:SessionOrganization|undefined;
-    let customTitle:true|undefined, legacyWatch:PullWatch|undefined, activity:number|undefined;
+    let customTitle:true|undefined, legacyWatch:PullWatch|undefined, activity:number|undefined, worktreeCreatedAt:number|undefined, worktreeSetup:Session['worktreeSetup'], worktreeSetupAttempt:string|undefined, worktreeSetupAt:number|undefined, worktreeGroup:true|undefined, worktreeCleanup:Session['worktreeCleanup'];
     const watches=new Map<string,PullWatch>();
     for(const line of raw.split('\n')){try{
       const r=JSON.parse(line);if(!r||typeof r!=='object'||Array.isArray(r))continue;
@@ -744,12 +909,26 @@ export async function createHarness(deps: Dependencies) {
         }
         continue;
       }
+      if(r.kind==='worktreeSetup'){
+        if(['pending','failed','ready'].includes(r.state) && typeof r.attempt==='string' && /^[0-9a-f-]{36}$/.test(r.attempt) && Number.isSafeInteger(r.at) && r.at>=0){worktreeSetup=r.state;worktreeSetupAttempt=r.attempt;worktreeSetupAt=r.at;}
+        continue;
+      }
+      if(r.kind==='worktreeCreated'){
+        if(worktreeCreatedAt===undefined&&Number.isSafeInteger(r.at)&&r.at>=0)worktreeCreatedAt=r.at;
+        continue;
+      }
       if(r.kind==='activity'){
         if(Number.isSafeInteger(r.at)&&r.at>=0)activity=r.at;
         continue;
       }
+      if(r.kind==='worktreeGroup'){worktreeGroup=true;continue;}
+      if(r.kind==='worktreeCleanup'){if(r.state==='pending'||r.state==='removed')worktreeCleanup=r.state;continue;}
       if(r.kind==='organization'){
+        const settlement=r.settlement;
+        const validSettlement=r.settled===true&&typeof settlement?.id==='string'&&/^[0-9a-f-]{36}$/.test(settlement.id)
+          &&Number.isSafeInteger(settlement.at)&&settlement.at>=0;
         if(typeof r.pinned==='boolean'&&typeof r.archived==='boolean')organization={pinned:r.pinned,archived:r.archived,settled:r.settled===true,
+          ...(validSettlement?{settlement:{id:settlement.id,at:settlement.at}}:{}),
           ...(!r.archived&&r.settled!==true&&validSnooze(r.snoozedUntil)?{snoozedUntil:r.snoozedUntil}:{}),...(r.autoSettle===false?{autoSettle:false}:{})};
         continue;
       }
@@ -763,17 +942,13 @@ export async function createHarness(deps: Dependencies) {
         }
       }else if(r.kind==='message'){
         const m=r.message;
-        if(m&&typeof m==='object'&&typeof m.id==='string'&&/^[0-9a-f-]{36}$/.test(m.id)&&!recoveredIds.has(m.id)&&typeof m.text==='string'&&m.text.trim()&&m.text.length<=200_000&&typeof m.at==='string'&&Number.isFinite(Date.parse(m.at))&&(m.from===undefined||typeof m.from?.id==='string'&&typeof m.from?.title==='string')&&(m.sub===undefined||typeof m.sub==='string')){records.push(r);recoveredIds.add(m.id);}
+        if(m&&typeof m==='object'&&typeof m.id==='string'&&/^[0-9a-f-]{36}$/.test(m.id)&&!recoveredIds.has(m.id)&&typeof m.text==='string'&&m.text.trim()&&m.text.length<=200_000&&(m.localOnly===undefined||m.localOnly===true)&&typeof m.at==='string'&&Number.isFinite(Date.parse(m.at))&&(m.from===undefined||typeof m.from?.id==='string'&&typeof m.from?.title==='string')&&(m.sub===undefined||typeof m.sub==='string')){records.push(r);recoveredIds.add(m.id);}
       }else if(r.kind==='event'&&validRecoveredEvent(r.event,nextSeq,recoveredIds)){records.push(r);nextSeq++;}
     }catch{}}
 
     const configs=records.filter(r=>r.kind==='config');if(!configs.length)continue;const latest=configs.at(-1) as Extract<RecordLine,{kind:'config'}>;
     const events=records.filter(r=>r.kind==='event').map(r=>(r as any).event) as WireEvent[];
-    let messages:Message[]=[];
-    for(const r of records){
-      if(r.kind==='message')messages.push(r.message);
-      if(r.kind==='event'&&(r.event.t==='queue_edited'||r.event.t==='queue_moved'))messages=reviseMessages(messages,r.event.turnId,r.event);
-    }
+    const messages=transcriptMessages(records);
     const updatedAt=records.findLast(r=>r.kind==='message')?.message.at??(typeof note.fm.updated==='string'?note.fm.updated:'');
     const restoredAt=now();
     let lastActivityAt=Math.min(restoredAt,activity??(Date.parse(note.fm.updated)||Date.parse(updatedAt)||restoredAt));
@@ -783,16 +958,24 @@ export async function createHarness(deps: Dependencies) {
     }
     const {cwd}=latest.config;
     if(!recoveredProjects.has(cwd))recoveredProjects.set(cwd,await projectRoot(cwd));
+    if(!worktreeGroup&&worktreeCreatedAt!==undefined&&recoveredProjects.get(cwd)&&latest.config.dirs.length
+      && validRepositories(latest.config.dirs)&&latest.config.dirs.every(path=>path!==cwd&&dirname(path)===dirname(cwd))){
+      // Earlier coordinated checkouts have the same parent and distinct, verified Git roots.
+      const roots=[recoveredProjects.get(cwd)];
+      for(const path of latest.config.dirs)roots.push(await projectRoot(path));
+      if(roots.every(Boolean)&&new Set(roots).size===roots.length)worktreeGroup=true;
+    }
     const pullTracking=new Map<string,PullTracking>();
     for(const [position,{url}] of (latest.config.pullRequests??[]).entries()){
       const watch=watches.get(url)??(position===0&&!watches.size?legacyWatch:undefined);
       pullTracking.set(url,watch?{watch:organization?.archived?{...watch,enabled:false}:watch}:{});
     }
-    const s:Session={config:latest.config,pullTracking,projectRoot:recoveredProjects.get(cwd),organization,title:latest.title,customTitle,updatedAt,lastActivityAt,path:note.path,records,events,messages,queue:[],state:'idle',listeners:new Set()};sessions.set(s.config.id,s);
+    const s:Session={config:latest.config,pullTracking,projectRoot:recoveredProjects.get(cwd),worktreeCreatedAt,worktreeGroup,worktreeCleanup,worktreeSetup,worktreeSetupAttempt,worktreeSetupAt,organization,title:latest.title,customTitle,updatedAt,lastActivityAt,path:note.path,records,events,messages,queue:[],state:'idle',listeners:new Set()};sessions.set(s.config.id,s);
     try{deps.subs?.restore(s.config.id,subs);}catch{console.error('helios: could not restore subagents of', s.config.id);}
     const finished=new Set(events.filter(e=>e.t==='queue_cancelled'||e.t==='status'&&e.state==='idle').map(e=>e.turnId));
     const unfinished=s.messages.filter(m=>!finished.has(m.id));
     for(const m of unfinished){
+      if(s.worktreeSetup==='pending'||s.worktreeSetup==='failed'){s.queue.push(m);continue;}
       // Replay in journal order: each resolution closes the latest open prompt with that id.
       const open:string[]=[];
       for(const e of events){if(e.turnId!==m.id)continue;if(e.t==='permission')open.push(e.id);else if(e.t==='permission_resolved'){const i=open.lastIndexOf(e.id);if(i>=0)open.splice(i,1);}}
@@ -862,7 +1045,7 @@ export async function createHarness(deps: Dependencies) {
       try {
         await requireSavedSession(id);
         if(capturing.has(id))continue;
-        s.organization={pinned:false,archived:false,...previous,settled:true};
+        s.organization={pinned:false,archived:false,...previous,settled:true,settlement:newSettlement()};
         await save(s);
       } catch { s.organization=previous; }
     }
@@ -1081,6 +1264,7 @@ export async function createHarness(deps: Dependencies) {
       await requireSavedSession(id);
       await githubPullCheckout(scope,target.repository);
       const worktree=checkout?(await createGitWorktree(scope,{...checkout,start:'HEAD'})).path:undefined;
+      const worktreeCreatedAt=worktree?now():undefined;
       try{
         return await mutate(async()=>{
           const s=getSession(await requireSavedSession(id));
@@ -1088,7 +1272,7 @@ export async function createHarness(deps: Dependencies) {
           const config=await inheritConfig(s,worktree??cwd,worktree?[]:s.config.dirs);
           await githubPullCheckout(projectScope(config.cwd),target.repository);
           config.githubIssues=[{url:issue.url,title:issue.title}];
-          const created=await saveGithubSession(config,'Issue #'+target.number,issue.title);
+          const created=await saveGithubSession(config,'Issue #'+target.number,issue.title,worktreeCreatedAt);
           return {session:summary(created),draft:'Investigate this GitHub issue and propose an approach.\n\n'+issue.url};
         });
       }catch(error){
@@ -1133,6 +1317,7 @@ export async function createHarness(deps: Dependencies) {
     organizeSession:(id:string,patch:SessionOrganizationPatch)=>mutate(async()=>{
       if(!validSessionOrganizationPatch(patch))throw Error('Invalid session organization request');
       const s=getSession(await requireSavedSession(id)), {organization:previous,pullTracking:previousTracking,lastActivityAt}=s;
+      if(s.worktreeCleanup&&patch.archived===false)throw Error('This workspace has been retired for cleanup');
       const {snoozedUntil,autoSettle,...changes}=patch;
       if(autoSettle!==undefined&&s.config.sideOf)throw Error('Auto-settle is only available for project chats');
       if(snoozedUntil){
@@ -1142,6 +1327,8 @@ export async function createHarness(deps: Dependencies) {
       }
       if(patch.settled&&(s.organization?.archived||working(s)||capturing.has(id)||[...s.pullTracking.values()].some(row=>row.watch?.enabled)))throw Error('Finish active work and unarchive this session before settling it');
       s.organization={pinned:false,archived:false,settled:false,...previous,...changes};
+      if(changes.settled===true&&!previous?.settled)s.organization.settlement=newSettlement();
+      if(changes.settled===false)s.organization.settlement=undefined;
       if(snoozedUntil!==undefined||changes.archived||changes.settled)s.organization.snoozedUntil=snoozedUntil??undefined;
       if(autoSettle!==undefined)s.organization.autoSettle=autoSettle?undefined:false;
       if(changes.settled===false&&previous?.settled||changes.archived===false&&previous?.archived||snoozedUntil===null&&previous?.snoozedUntil||
@@ -1160,24 +1347,23 @@ export async function createHarness(deps: Dependencies) {
     listCheckpoints:async(id:string)=>checkpoints.list(await requireSavedSession(id)),
     previewCheckpointRestore:async(id:string,checkpoint:string,revision?:string)=>{
       const source=getSession(await requireSavedSession(id));
-      requireIdleCheckout(source.config.cwd);
+      requireIdleCheckouts(source);
       const saved=await checkpoints.get(id,checkpoint);
-      const plan=await prepareCheckpointRestore(projectScope(source.config.cwd),saved);
+      const plan=await prepareGroupedCheckpointRestore(checkpointScope(source),saved);
       if(revision!==undefined&&revision!==plan.revision)throw Error('The checkout changed. Review the restore again.');
-      const {path,commit,currentCommit,paths,stagedPaths,revision:preview}=plan;
-      return {path,commit,currentCommit,paths,stagedPaths,revision:preview,label:saved.label,checkpoint};
+      const {path,commit,currentCommit,paths,stagedPaths,repositories,revision:preview}=plan;
+      return {path,commit,currentCommit,paths,stagedPaths,repositories,revision:preview,label:saved.label,checkpoint};
     },
     restoreCheckpoint:(id:string,checkpoint:string,revision:string,by:'desktop'|'passkey')=>mutate(async()=>{
-      const source=getSession(await requireSavedSession(id)),cwd=source.config.cwd;
-      requireIdleCheckout(cwd);
+      const source=getSession(await requireSavedSession(id));
+      requireIdleCheckouts(source);
       const saved=await checkpoints.get(id,checkpoint);
-      const plan=await prepareCheckpointRestore(projectScope(cwd),saved);
-      const turn=completedTurns(source).at(-1)?.id;
-      if(!turn)throw Error('Finish a turn before restoring this checkout');
+      const plan=await prepareGroupedCheckpointRestore(checkpointScope(source),saved);
+      const turn=completedTurns(source).at(-1)?.id??saved.turnId;
       let recovery:Awaited<ReturnType<typeof persistCheckpoint>>|undefined;
       try{
         await plan.restore(revision,async snapshot=>{
-          requireIdleCheckout(cwd);
+          requireIdleCheckouts(source);
           await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,
             title:'Approved in-place checkpoint restore',detail:revision});
           recovery=await persistCheckpoint(source,turn,('Before restoring '+saved.label).slice(0,100),snapshot);
@@ -1204,11 +1390,13 @@ export async function createHarness(deps: Dependencies) {
     }),
     removeCheckpoint:(id:string,checkpoint:string)=>mutate(async()=>{
       const source=getSession(await requireSavedSession(id)), saved=await checkpoints.get(id,checkpoint);
-      const scope=projectScope(source.config.cwd);
-      await updateGitCheckpointRef(scope,saved,checkpoint,true);
-      try { return await checkpoints.remove(id,checkpoint); }
+      const refs=checkpointRefs(source,saved), cleared:typeof refs=[];
+      try {
+        for(const ref of refs){await updateGitCheckpointRef(projectScope(ref.path),ref.snapshot,checkpoint,true);cleared.push(ref);}
+        return await checkpoints.remove(id,checkpoint);
+      }
       catch(error){
-        await updateGitCheckpointRef(scope,saved,checkpoint).catch(()=>{});
+        for(const ref of cleared)await updateGitCheckpointRef(projectScope(ref.path),ref.snapshot,checkpoint).catch(()=>{});
         throw error;
       }
     }),
@@ -1222,19 +1410,29 @@ export async function createHarness(deps: Dependencies) {
       capturing.add(id);
       try{
         const cursor=source.events.length, cwd=source.config.cwd;
-        const snapshot=await captureGitCheckpoint(projectScope(cwd));
+        if(source.worktreeGroup)await requireUnsharedWorktree(source);
+        const snapshot=await captureProjectCheckpoint(source);
         return await mutate(async()=>{
           if(closed||working(source)||source.events.length!==cursor||source.config.cwd!==cwd)throw Error('The session changed while saving. Try again when it is idle');
+          if(source.worktreeGroup)await requireUnsharedWorktree(source);
           return persistCheckpoint(source,turnId,label,snapshot);
         });
       }finally{capturing.delete(id);}
     },
     projectFolder:async(id:string)=>{
       const source=getSession(await requireSavedSession(id));
+      if(source.worktreeCleanup)throw Error('This workspace has been retired for cleanup');
       const scope=projectScope(source.config.cwd), path=await resolveProjectPath('.',scope);
       if((await protectedRoots(scope)).some(root=>inside(path,root)))throw Error('This folder contains protected Helios data');
       const project=source.projectRoot && await linkedProjectRoot(scope);
-      return {path,project:project || path,...(source.organization?.settled ? {settled:true} : {})};
+      const settlement=project&&project!==path&&source.organization?.settled&&!source.organization.archived&&!source.config.sideOf&&
+        ![...sessions.values()].some(peer=>(working(peer)||capturing.has(peer.config.id))&&usesCheckout(peer,path))
+        ? source.organization.settlement : undefined;
+      const worktreeCreatedAt=project&&project!==path&&!source.organization?.archived&&!source.organization?.settled
+        ? source.worktreeCreatedAt : undefined;
+      return {path,project:project || path,...(worktreeCreatedAt!==undefined?{worktreeCreatedAt}:{}),
+        ...(worktreeCreatedAt!==undefined&&source.worktreeSetup?{worktreeSetupManaged:true as const}:{}),
+        ...(worktreeCreatedAt!==undefined && source.worktreeSetup && source.worktreeSetup!=='ready'?{worktreeSetup:source.worktreeSetup,worktreeSetupAttempt:source.worktreeSetupAttempt,worktreeSetupAt:source.worktreeSetupAt}:{}),...(source.organization?.settled ? {settled:true} : {}),...(settlement?{settlement}: {})};
     },
     previewClone:async(repository:string,parent:string)=>{
       if(!deps.githubClone)throw Error('GitHub clone is unavailable');
@@ -1258,8 +1456,15 @@ export async function createHarness(deps: Dependencies) {
       const source=getSession(await requireSavedSession(id));
       return projectFiles(query,{...projectScope(source.config.cwd),signal});
     },
-    gitChanges:(id:string,query?:GitQuery)=>{
-      const scope={cwd:getSession(id).config.cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]};
+    gitChanges:async(id:string,query?:GitQuery,repository?:string)=>{
+      const source=repository===undefined?getSession(id):getSession(await requireSavedSession(id));
+      if(repository!==undefined && (!isAbsolute(repository)||!source.config.dirs.includes(repository)))throw Error('Choose a saved additional directory');
+      const scope=projectScope(repository??source.config.cwd);
+      if(repository!==undefined){
+        if(query&&'worktrees' in query)throw Error('Worktree review requires the primary repository');
+        const path=await resolveProjectPath('.',scope);
+        if(path!==repository||(await protectedRoots(scope)).some(root=>inside(path,root)))throw Error('This folder contains protected Helios data');
+      }
       return gitReview(scope,query);
     },
     previewGitInit:async(id:string,confirmed?:string)=>{
@@ -1371,6 +1576,33 @@ export async function createHarness(deps: Dependencies) {
         throw error;
       }
     },
+    previewBranchSwitch:async(id:string,ref:string,revision?:string,create=false)=>{
+      const source=getSession(await requireSavedSession(id));
+      requireIdleCheckout(source.config.cwd,'switching branches');
+      const {switch:_,...preview}=await prepareGitBranchSwitch(projectScope(source.config.cwd),ref,create);
+      if(revision!==undefined&&preview.revision!==revision)throw Error('The checkout changed. Review the branch switch again');
+      return preview;
+    },
+    switchBranch:(id:string,ref:string,revision:string,by:'desktop'|'passkey',create=false)=>mutate(async()=>{
+      const source=getSession(await requireSavedSession(id)), cwd=source.config.cwd;
+      requireIdleCheckout(cwd,'switching branches');
+      const plan=await prepareGitBranchSwitch(projectScope(cwd),ref,create);
+      const detail=reviewHash([id,revision]);
+      let approved=false;
+      try{
+        const result=await plan.switch(revision,async()=>{
+          requireIdleCheckout(cwd,'switching branches');
+          await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,
+            title:create?'Approved creating a Git branch':'Approved switching Git branches',detail});
+          approved=true;
+        });
+        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',title:create?'Created and switched Git branches':'Switched Git branches',detail}).catch(()=>{});
+        return result;
+      }catch(error){
+        if(approved)await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'fail',title:create?'Git branch creation failed':'Git branch switch failed',detail}).catch(()=>{});
+        throw error;
+      }
+    }),
     previewCommit:async(id:string,message:string,revision?:string)=>{
       const source=getSession(await requireSavedSession(id));
       const preview=await stagedGitCommit(projectScope(source.config.cwd),message);
@@ -1390,6 +1622,36 @@ export async function createHarness(deps: Dependencies) {
       }catch(error){
         if(approved)await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'fail',title:'Local Git commit failed',detail}).catch(()=>{});
         throw error;
+      }
+    }),
+    previewWorktreeGroupRemoval:async(id:string,revision?:string)=>{
+      const {plan:{path,repositories,revision:current}}=await prepareGroupCleanup(id);
+      if(revision!==undefined&&revision!==current)throw Error('The group changed. Check cleanup again.');
+      return {path,repositories,revision:current};
+    },
+    removeWorktreeGroup:(id:string,revision:string,by:'desktop'|'passkey')=>mutate(async()=>{
+      const {source,plan}=await prepareGroupCleanup(id);
+      if(revision!==plan.revision)throw Error('The group changed. Check cleanup again.');
+      const detail=reviewHash([id,revision]);
+      await deps.log.append({type:'approval',agent:'owner',action:'delete',outcome:'done',by,
+        title:'Approved archiving the chat and removing its Git worktrees',detail});
+      const {organization,pullTracking,worktreeCleanup}=source;
+      source.worktreeCleanup='pending';
+      source.organization={pinned:false,settled:false,...organization,archived:true,snoozedUntil:undefined};
+      source.pullTracking=new Map([...pullTracking].map(([url,row])=>[url,{...row,watch:row.watch?{...row.watch,enabled:false}:undefined}]));
+      try { await save(source); }
+      catch(error){source.organization=organization;source.pullTracking=pullTracking;source.worktreeCleanup=worktreeCleanup;throw error;}
+      if(organization?.snoozedUntil)armSnoozeTimer();
+      try {
+        if(await worktreeActionRunning(summary(source),deps.dataDir))throw Error('Wait for the worktree action to finish before retrying');
+        const result=await plan.remove(revision);
+        source.worktreeCleanup='removed';
+        await save(source);
+        await deps.log.append({type:'action',agent:'owner',action:'delete',outcome:'done',title:'Removed a coordinated Git workspace',detail}).catch(()=>{});
+        return {ok:true,...result};
+      } catch(error){
+        await deps.log.append({type:'action',agent:'owner',action:'delete',outcome:'fail',title:'Coordinated workspace cleanup did not finish',detail}).catch(()=>{});
+        throw Error('The chat is archived. '+(error as Error).message);
       }
     }),
     inspectWorktreeCleanup:async(id:string,checkout:string)=>{
@@ -1738,13 +2000,14 @@ export async function createHarness(deps: Dependencies) {
         await use(pack);
       }));
       const {path}=await createGitWorktree(scope,{name:input.name,branch:input.branch,start:head}, {pullRepository:target.repository,withPack});
+      const worktreeCreatedAt=now();
       try {
         return await mutate(async()=>{
           if(closed)throw Error('Harness closed');
           await requireSavedSession(id);
           const config=await inheritConfig(source,path,[]);
           config.pullRequests=[{url:githubPullUrl(target),revision:overview.revision}];
-          await saveGithubSession(config,'PR #'+target.number,overview.title);
+          await saveGithubSession(config,'PR #'+target.number,overview.title,worktreeCreatedAt);
           return {id:config.id};
         });
       }catch(error){throw Error(`Worktree created at ${path}. Open that folder to retry. ${(error as Error).message}`);}
@@ -1756,13 +2019,14 @@ export async function createHarness(deps: Dependencies) {
       return createGitWorktree({cwd:source.config.cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]},input);
     },
     create,
-    sideChat:async(id:string,text:string)=>{
+    sideChat:async(id:string,text:string,localOnly=false)=>{
       const result=await mutate(async()=>{
-        if(closed||!validPrompt(text))throw Error('Invalid harness message');
+        if(closed||!validPrompt(text)||typeof localOnly!=='boolean')throw Error('Invalid harness message');
         const source=getSession(await requireSavedSession(id));
         if(source.organization?.archived)throw Error('Unarchive this session before starting a side chat');
         if(source.config.sideOf||source.config.openedBy)throw Error('Side chats require a project session');
         if(isExternal(source.config.backend))throw Error('Choose a Helios model before starting a side chat');
+        if(localOnly&&!LOCAL_MODELS.includes(source.config.backend))throw Error('Choose a local model to send local-only content');
         const note=await deps.vault.read(source.path);
         if(note.fm.id!==id||note.fm.type!=='harness')throw Error('Session not found');
         const turns=completedTurns(source), last=turns.at(-1);
@@ -1772,7 +2036,7 @@ export async function createHarness(deps: Dependencies) {
         config=await validate({fast:!!source.config.fast,ultra:!!source.config.ultra,thinking:source.config.thinking!==false,...(source.config.team?{team:source.config.team}:{})},config);
         const s=await fresh(config);
         replayConversation(s,context);
-        const message={id:randomUUID(),text,at:new Date().toISOString()};
+        const message:Message={id:randomUUID(),text,at:new Date().toISOString(),...(localOnly?{localOnly:true}:{})};
         s.title=text.trim().slice(0,100);
         s.records.push({kind:'config',config,title:s.title});
         await enqueue(s,message,{t:'user',v:text});
@@ -1800,25 +2064,113 @@ export async function createHarness(deps: Dependencies) {
       const localOnly=side.config.sensitivity!=='cloud'||await deps.vault.sensitivityFor(side.path)!=='cloud';
       return {parentId,text,localOnly};
     }),
+    rewind:(id:string,turnId:string,revision:number)=>mutate(async()=>{
+      if(closed)throw Error('Harness closed');
+      const s=getSession(await requireSavedSession(id));
+      await requireSideParent(s);
+      return applyRewind(s,turnId,rewindTarget(s,turnId,revision));
+    }),
+    previewRewindRestore:async(id:string,turnId:string,sequence:number)=>{
+      const {saved,plan,revision}=await prepareRewindRestore(id,turnId,sequence);
+      const {path,commit,currentCommit,paths,stagedPaths,repositories}=plan;
+      return {turnId,sequence,path,commit,currentCommit,paths,stagedPaths,repositories,checkpoint:saved.id,revision};
+    },
+    rewindWithRestore:(id:string,turnId:string,sequence:number,revision:string,by:'desktop'|'passkey')=>mutate(async()=>{
+      const {s,at,saved,plan,revision:current}=await prepareRewindRestore(id,turnId,sequence);
+      if(current!==revision)throw Error('The checkout changed. Review the restore again.');
+      let recovery:Awaited<ReturnType<typeof persistCheckpoint>>|undefined;
+      await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,
+        title:'Approved worktree restore and conversation rewind',detail:revision});
+      try {
+        if(plan.paths.length)await plan.restore(plan.revision,async snapshot=>{
+          requireIdleCheckouts(s);
+          await requireUnsharedWorktree(s);
+          recovery=await persistCheckpoint(s,turnId,('Before rewinding '+saved.label.replace(/^Before /,'')).slice(0,100),snapshot);
+        });
+        const draft=await applyRewind(s,turnId,at);
+        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',
+          title:'Restored a worktree and rewound its conversation',detail:revision}).catch(()=>{});
+        return {...draft,...(recovery?{recovery}:{})};
+      }catch(error){
+        if(!recovery)throw error;
+        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'fail',
+          title:'Worktree rewind did not finish',detail:revision}).catch(()=>{});
+        throw Error('The rewind did not finish. Recovery checkpoint “'+recovery.label+'” was saved. '+(error as Error).message);
+      }
+    }),
+    rewindHistory:async(id:string)=>{
+      const s=getSession(await requireSavedSession(id));
+      const prompts=new Map<string,string>();
+      const history=[];
+      for(const event of s.events){
+        if(event.t==='user'&&!event.sub)prompts.set(event.turnId,event.v);
+        else if(event.t==='queue_edited')prompts.set(event.turnId,event.text);
+        else if(event.t==='rewind')history.push({revision:event.seq,prompt:(prompts.get(event.turnId)??'').slice(0,200),count:event.removed.length});
+      }
+      return history.reverse();
+    },
+    recoverRewind:(id:string,revision:number)=>mutate(async()=>{
+      if(closed)throw Error('Harness closed');
+      const source=getSession(await requireSavedSession(id));
+      const rewind=source.events[revision-1];
+      if(rewind?.t!=='rewind')throw Error('Choose a saved conversation');
+      const boundary=source.records.findIndex(record=>record.kind==='event'&&record.event.seq===revision);
+      if(boundary<0)throw Error('Saved conversation unavailable');
+      const config=await inheritConfig(source,source.config.cwd,source.config.dirs);
+      config.forkedFrom={id,turnId:rewind.turnId};
+      const copy=await fresh(config);
+      copy.title=('Recovered: '+source.title).slice(0,100);
+      copy.customTitle=true;
+      copy.records=[{kind:'config',config,title:copy.title}];
+      copy.messages=transcriptMessages(source.records.slice(0,boundary));
+      const eventsByTurn=new Map(copy.messages.map(message=>[message.id,[] as WireEvent[]]));
+      for(const event of source.events.slice(0,revision-1)){
+        if(event.t!=='rewind'&&event.t!=='queue_moved'&&event.t!=='queue_edited')eventsByTurn.get(event.turnId)?.push(event);
+      }
+      for(const message of copy.messages){
+        copy.records.push({kind:'message',message});
+        for(const event of eventsByTurn.get(message.id)!){
+          const wire={...event,seq:copy.events.length+1};
+          if(wire.t==='user'&&!wire.sub)wire.v=message.text;
+          if(wire.t==='steer')delete wire.queuedTurnId;
+          copy.events.push(wire);
+          copy.records.push({kind:'event',event:wire});
+        }
+      }
+      await save(copy);
+      sessions.set(config.id,copy);
+      return {id:config.id};
+    }),
     fork:async(id:string,turnId:string,options?:{before?:true;worktree?:ForkWorktree})=>{
-      let destination:string|undefined;
+      let destination:string|undefined, worktreeCreatedAt:number|undefined, groupedDirs:string[]|undefined;
       if(options&&Object.hasOwn(options,'worktree')){
         const {checkpoint,...checkout}=checkedSessionWorktree(options.worktree,'fork');
         const source=getSession(await requireSavedSession(id));
         if(checkout.carryEdits&&working(source))throw Error('Wait for this session to finish before copying its edits');
         forkConversation(source,turnId,options.before===true);
         const saved=checkpoint?await checkpoints.get(id,checkpoint):undefined;
-        if(saved&&(saved.turnId!==turnId||options.before))throw Error('This checkpoint belongs to a different point in the conversation');
-        ({path:destination}=await createGitWorktree({cwd:source.config.cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]}, {...checkout,start:'HEAD'},saved?{checkpoint:saved}:undefined));
+        if(saved&&(saved.turnId!==turnId||saved.before||options.before))throw Error('This checkpoint belongs to a different point in the conversation');
+        if(saved?.companions?.length&&!source.worktreeGroup)throw Error('This checkpoint belongs to a different worktree group');
+        const request={...checkout,start:'HEAD'}, scope=projectScope(source.config.cwd);
+        if(source.worktreeGroup&&(!saved||saved.companions?.length)){
+          if(checkout.carryEdits)requireIdleCheckouts(source);
+          const dirs=[...source.config.dirs];
+          const group=await createGitWorktreeGroup({...scope,dirs},request,dirs,{checkpoint:saved,siblingOfGroup:true});
+          destination=group.path;
+          groupedDirs=group.dirs;
+        } else ({path:destination}=await createGitWorktree(scope,request,saved?{checkpoint:saved}:undefined));
+        worktreeCreatedAt=now();
       }
       return mutate(async()=>{
         if(closed)throw Error('Harness closed');
         const source=getSession(id),{context,draft,omitted}=forkConversation(source,turnId,options?.before===true);
         const note=await deps.vault.read(source.path).catch(error=>{if(error.code==='ENOENT')throw Error('Session not found');throw error;});
         if(note.fm.id!==id||note.fm.type!=='harness')throw Error('Session not found');
-        const config=await inheritConfig(source,destination??source.config.cwd,destination?[]:source.config.dirs);
+        const config=await inheritConfig(source,destination??source.config.cwd,destination?(groupedDirs??[]):source.config.dirs);
         config.forkedFrom={id,turnId,...(omitted?{omitted}:{})};
         const s=await fresh(config);
+        s.worktreeCreatedAt=worktreeCreatedAt;
+        s.worktreeGroup=destination?(groupedDirs?.length?true:undefined):source.worktreeGroup;
         s.title=('Fork of '+source.title).slice(0,100);
         s.records=[{kind:'config',config,title:s.title}];
         replayConversation(s,context);
@@ -1826,6 +2178,7 @@ export async function createHarness(deps: Dependencies) {
         sessions.set(config.id,s);
         return {id:config.id,...(draft===undefined?{}:{draft})};
       }).catch(error=>{
+        if(destination&&groupedDirs?.length)throw Error(`Worktrees kept at ${dirname(destination)}. Could not continue the session. ${(error as Error).message}`);
         if(destination)throw Error(`Worktree created at ${destination}. Could not continue the session. ${(error as Error).message}`);
         throw error;
       });
@@ -1835,20 +2188,45 @@ export async function createHarness(deps: Dependencies) {
     propose:async(task:string,cwd:string)=>{if(!deps.propose||!deps.teams)throw Error('Teams unavailable');if(typeof task!=='string'||!task.trim()||task.length>20_000)throw Error('Describe the task');const p=await deps.propose(task,cwd);const team=await deps.teams.save({...p.team,name:'proposal'},`Proposed for: ${task.slice(0,500)}\n\nWhy:\n${p.why.map(w=>`- ${w}`).join('\n')}\n`);return {team,why:p.why};},
     setTeamModel:async(name:string,who:string,model:string)=>{if(!deps.teams)throw Error('Teams unavailable');return deps.teams.setModel(name,who,model);},get:(id:string)=>summary(getSession(id)),
     update:(id:string,patch:Partial<Pick<HarnessConfig,'backend'|'mode'|'dirs'|'effort'|'fast'|'ultra'|'thinking'|'team'> & {model:string|null}>)=>mutate(async()=>{const s=getSession(id);
+      if(s.worktreeGroup&&patch&&Object.hasOwn(patch,'dirs'))throw Error('The folders in a coordinated worktree cannot be changed');
       // A model or effort switch is safe mid-turn (the running turn keeps its frozen config); mode and folders change authority, so they wait.
       const onlyBackend=patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length>=1&&Object.keys(patch).every(k=>k==='backend'||k==='model'||k==='effort'||k==='team'||k==='fast'||k==='ultra'||k==='thinking');
       if(working(s)&&!onlyBackend)throw Error('Wait for the turn to finish or interrupt before changing mode or folders');s.config=await validate(patch,s.config);s.records.push({kind:'config',config:s.config,title:s.title});await save(s);return summary(s);}),
-    send:async(id:string,text:string,image?:unknown):Promise<{turnId:string}>=>{
+    resolveWorktreeSetup:async(id:string,outcome:'ready'|'failed'|'skip',attempt?:string)=>{
+      const s=await mutate(async()=>{
+        const s=getSession(await requireSavedSession(id)), previous=s.worktreeSetup;
+        if(!['ready','failed','skip'].includes(outcome) || (attempt!==undefined && (typeof attempt!=='string'||!/^[0-9a-f-]{36}$/.test(attempt))))throw Error('Invalid worktree setup outcome');
+        if(outcome!=='skip' && attempt!==undefined && attempt!==s.worktreeSetupAttempt)return s;
+        if(outcome==='skip' ? previous!=='pending'&&previous!=='failed'&&previous!=='ready' : previous!=='pending'&&previous!==outcome)throw Error('Worktree setup is not pending');
+        const next=outcome==='skip'?'ready':outcome;
+        if(previous!==next){s.worktreeSetup=next;try{await save(s);}catch(error){s.worktreeSetup=previous;throw error;}}
+        return s;
+      });
+      if(s.worktreeSetup==='ready')start(s);
+      return summary(s);
+    },
+    retryWorktreeSetup:(id:string)=>mutate(async()=>{
+      const s=getSession(await requireSavedSession(id));
+      if(s.worktreeSetup!=='failed')throw Error('Worktree setup has not failed');
+      const previousAttempt=s.worktreeSetupAttempt, previousAt=s.worktreeSetupAt;
+      s.worktreeSetup='pending';s.worktreeSetupAttempt=randomUUID();s.worktreeSetupAt=now();
+      try{await save(s);}catch(error){s.worktreeSetup='failed';s.worktreeSetupAttempt=previousAttempt;s.worktreeSetupAt=previousAt;throw error;}
+      return summary(s);
+    }),
+    send:async(id:string,text:string,image?:unknown,localOnly=false):Promise<{turnId:string}>=>{
       const turnId=await mutate(async()=>{
-        if(closed||!validPrompt(text))throw Error('Invalid harness message');
+        if(closed||!validPrompt(text)||typeof localOnly!=='boolean')throw Error('Invalid harness message');
         const s=getSession(id), backend=s.config.backend;
+        if(s.worktreeCleanup)throw Error('This workspace has been retired for cleanup');
+        if(localOnly&&!LOCAL_MODELS.includes(backend))throw Error('Choose a local model to send local-only content');
         await requireSideParent(s);
         if(image!==undefined){
+          if(s.worktreeSetup==='pending'||s.worktreeSetup==='failed')throw Error('Wait for worktree setup before sending an image');
           if(!validScreenshot(image))throw Error('Attach a JPEG image no larger than 576 KB');
           if(s.config.sensitivity!=='cloud'||!['Claude','Codex'].includes(backend))throw Error('Choose Claude or Codex in a cloud-level project chat to send an image');
           if(working(s))throw Error('Wait for the current turn to finish before sending an image');
         }
-        const m={id:randomUUID(),text,at:new Date().toISOString()};
+        const m:Message={id:randomUUID(),text,at:new Date().toISOString(),...(localOnly?{localOnly:true}:{})};
         await enqueue(s,m,{t:'user',v:text,...(image?{screenshot:true as const}:{})});
         if(typeof image==='string')screenshots.set(m.id,{data:image,backend});
         return m.id;
@@ -1857,17 +2235,12 @@ export async function createHarness(deps: Dependencies) {
     },
     steer:async(id:string,turnId:string,text:unknown,localOnly:boolean)=>{
       if(!validPrompt(text)||typeof localOnly!=='boolean')throw Error('Invalid steering message');
-      const request=await mutate(async()=>{
-        const s=getSession(await requireSavedSession(id)), a=s.active;
-        if(closed||!a||a.id!==turnId||!canSteer(a)||a.steerRequest||localOnly&&!a.steerTarget?.startsWith('local-'))return;
-        const prompt=s.messages.find(m=>m.id===a.id);
-        if((a.steeredSize??prompt?.text.length??0)+text.length>200_000)throw Error('This turn’s steering text is too long');
-        const {promise,resolve}=Promise.withResolvers<boolean>();
-        a.steerRequest={text,localOnly,resolve};
-        return {promise};
-      });
-      return request ? await request.promise : false;
+      return requestSteering(id,turnId,()=>({text,localOnly}));
     },
+    steerQueued:(id:string,turnId:string,queuedTurnId:string)=>requestSteering(id,turnId,s=>{
+      const queued=s.queue.find(item=>item.id===queuedTurnId&&ownPrompt(item));
+      if(queued&&!screenshots.has(queued.id))return {text:queued.text,localOnly:!!queued.localOnly,queuedTurnId};
+    }),
     cancelQueued:(id:string,turnId:string)=>mutate(async()=>{
       if(closed)throw Error('Harness closed');
       const s=getSession(id);

@@ -746,7 +746,7 @@
   const ai = (time, body, desc) => `<div class="entry ai cx-e"${h.ai(desc || `Helios reply at ${time}\n${((body.match(/<p>([\s\S]*?)<\/p>/) || [])[1] || '').replace(/<[^>]+>/g, '')}`.trim(), 'note')} tabindex="0"><div class="who"><b>Helios</b><span>${time}</span></div>${body}</div>`;
   const P = (s) => `<p>${s}</p>`;
   const plan = (title, steps, desc) => `<div class="cx-block cx-plan" tabindex="0"${h.ai(desc || title, 'note', 'Turn into tasks')}><div class="cx-bh">${title}</div><ol>` +
-    steps.map(([s, st]) => `<li class="${st || ''}"><span class="cx-n num"></span><span>${s}</span>${st === 'done' ? `<span class="cx-st">Done</span>` : st === 'now' ? `<span class="cx-st arc">Now</span>` : ''}</li>`).join('') + `</ol></div>`;
+    steps.map(([s, st]) => `<li class="${st || ''}"><span class="cx-n num"></span><span>${s}</span>${st === 'done' ? `<span class="cx-st">Done</span>` : st === 'now' ? h.badge('Now', 'arc', 'sm') : ''}</li>`).join('') + `</ol></div>`;
   const table = (head, rows, opts) => `<div class="cx-block cx-table"${opts && opts.ai ? h.ai(opts.ai, 'note') + ' tabindex="0"' : ''}>${opts && opts.title ? `<div class="cx-bh">${opts.title}</div>` : ''}<table class="table"><thead><tr>${head.map(([t, r]) => `<th${r ? ' class="r"' : ''}>${t}</th>`).join('')}</tr></thead><tbody>` +
     rows.map(r => `<tr${r.ai ? h.ai(r.ai, r.kind || '', r.actions) + ' tabindex="0"' : ''}>${r.c.map((c, i) => `<td${head[i][1] ? ' class="r"' : ''}>${c}</td>`).join('')}</tr>`).join('') + `</tbody></table>${opts && opts.foot ? `<div class="cx-bf">${opts.foot}</div>` : ''}</div>`;
   const code = (file, lines, desc) => `<div class="cx-block cx-codeblock" tabindex="0"${h.ai(desc, 'note', 'Explain this change')}><div class="cx-bh">${ic('note', 's14')}${file}<span class="faint">${lines.filter(l => l[0] === '+').length} added, ${lines.filter(l => l[0] === '-').length} removed</span></div>` +
@@ -889,8 +889,9 @@
         const unbindNotes=live ? H.chat.bindNotes(ta,'cx-note-picker',note=>{live.contextNote=note; renderNote();}) : null;
         const chip=()=>el.querySelector('[data-cx="model"]'), paint=()=>H.paintModelChip(chip(), S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort());
         const setEffort=label=>{ S.cxEffort=label; paint(); };
-        const openPicker=b=>H.modelMenu(b, S.cxModel || H.prefs.model(), label=>{ S.cxModel=label; paint(); }, S.cxEffort || H.prefs.effort(), setEffort);
-        const unbindSlash=H.chat.bindCommands(ta,'cx-slash-picker',{ model:()=>openPicker(chip()), effort:()=>H.effortMenu(chip(), S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort(), setEffort), local:()=>el.querySelector('[data-cx="local"]').click(), send:()=>send() });
+        const setModel=label=>{ S.cxModel=label; paint(); };
+        const openPicker=b=>H.modelMenu(b, S.cxModel || H.prefs.model(), setModel, S.cxEffort || H.prefs.effort(), setEffort);
+        const unbindSlash=H.chat.bindCommands(ta,'cx-slash-picker',{ model:()=>openPicker(chip()), effort:()=>H.effortMenu(chip(), S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort(), setEffort,setModel), local:()=>el.querySelector('[data-cx="local"]').click(), send:()=>send() });
         /* the canvas is the one conversation surface here: tuck the Helios panel away on the way in,
            bring it back when Daniel leaves the chats (re-renders and chat-to-chat moves keep it as he left it) */
         if (!S.inChat) { S.inChat = true; if (H.panel.isOpen()) { S.chatHidPanel = true; H.panel.close({ instant: true }); } }

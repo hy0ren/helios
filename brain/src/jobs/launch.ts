@@ -78,7 +78,7 @@ function step(name: string, input: any): [string, string[]] {
 }
 
 // One line of a tool's JSON stream → the steps it shows and, at the end, how the run finished.
-export function parseEvent(target: AgentTool, e: Event): Parsed {
+export function parseEvent(target: AgentTool | 'antigravity', e: Event): Parsed {
   if (target === 'claude') {
     if (e.type === 'assistant' && Array.isArray(e.message?.content))
       return { steps: e.message.content.filter((b: any) => b.type === 'tool_use').map((b: any) => step(b.name, b.input)) };
@@ -108,6 +108,26 @@ export function parseEvent(target: AgentTool, e: Event): Parsed {
     return { steps: [] };
   }
   if (target === 'hermes') return { steps: [] }; // plain text out; the run ends with its exit code
+  if (target === 'antigravity') {
+    const kind = String(e.event ?? e.type ?? '');
+    if (kind === 'tool_use' || kind === 'tool_call') {
+      const name = String(e.name ?? e.tool ?? e.part?.tool ?? 'tool');
+      const input = e.input ?? e.args ?? e.part?.state?.input;
+      return { steps: [step(name, input)] };
+    }
+    if (kind === 'text' || kind === 'content_block_delta') {
+      const t = e.text ?? e.delta?.text ?? e.content ?? e.part?.text;
+      return typeof t === 'string' && t ? { steps: [], text: t } : { steps: [] };
+    }
+    if (kind === 'result') {
+      const bad = e.is_error || (typeof e.status === 'string' && e.status.toUpperCase() !== 'SUCCESS') || (typeof e.subtype === 'string' && e.subtype !== 'success');
+      if (bad) return { steps: [], end: { ok: false, message: String(e.error?.message ?? e.error ?? e.response ?? e.result ?? 'Antigravity stopped with an error') } };
+      const text = typeof e.response === 'string' ? e.response : typeof e.result === 'string' ? e.result : undefined;
+      return { steps: [], end: { ok: true }, ...(text ? { text } : {}) };
+    }
+    if (kind === 'error') return { steps: [], end: { ok: false, message: String(e.error?.message ?? e.message ?? 'Antigravity stopped with an error') } };
+    return { steps: [] };
+  }
   if (target === 'cursor') {
     if (e.type === 'tool_call' && e.subtype === 'started') { const [kind, call] = Object.entries(e.tool_call ?? {})[0] ?? ['tool', {}]; return { steps: [step(String(kind).replace(/ToolCall$/, ''), (call as any)?.args)] }; }
     if (e.type === 'result') {

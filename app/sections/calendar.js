@@ -13,17 +13,6 @@
   tick();
   const CALS = { personal: 'Personal', training: 'Training', school: 'School and research', social: 'Social' };
   const calKey = c => Object.hasOwn(CALS, c) ? c : 'personal';
-  const DISMISSED_KEY = 'helios.dismissedProposals';
-  function loadDismissed() {
-    if (!H.live) return new Set();
-    try { return new Set(JSON.parse(localStorage.getItem(DISMISSED_KEY) || '[]')); } catch { return new Set(); }
-  }
-  function saveDismissed(set) {
-    if (!H.live) return;
-    try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...set].slice(-200))); } catch {}
-  }
-  const dismissed = loadDismissed();
-  const activeProps = st => st.props.filter(p => !dismissed.has(p.id));
   const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const DAYN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -63,7 +52,7 @@
       if (k < from) k = addD(k, Math.ceil(diff(k, from) / step) * step);
       for (; k <= to; k = addD(k, step)) out.push({ ...o, date: k });
     });
-    activeProps(st).forEach(p => { if (p.ev.date >= from && p.ev.date <= to) out.push({ ...p.ev, prop: p }); });
+    st.props.forEach(p => { if (p.ev.date >= from && p.ev.date <= to) out.push({ ...p.ev, prop: p }); });
     return out.sort((a, b) => a.date.localeCompare(b.date) || (a.allDay ? -1 : b.allDay ? 1 : a.s - b.s));
   }
   const isPast = o => o.date < TODAY || (o.date === TODAY && !o.allDay && o.e <= NOW_M);
@@ -171,7 +160,7 @@
     const [a, b] = range(st), unit = VIEWS[st.view].toLowerCase();
     const inRange = between(a, b).filter(o => !o.prop).length;
     const todays = between(TODAY, TODAY).filter(o => !o.prop), next = todays.find(o => !o.allDay && o.s > NOW_M);
-    const visProps = activeProps(st);
+    const visProps = st.props;
     const sub = (todays.length ? `You have ${todays.length} event${todays.length === 1 ? '' : 's'} today${next ? `, and the next is at ${hm(next.s)}${next.loc ? ' in ' + esc(next.loc) : ''}` : ''}.` : 'Nothing on the calendar today.') +
       (visProps.length ? ` ${visProps.length} ${visProps.length === 1 ? 'change' : 'changes'} from your agents ${visProps.length === 1 ? 'is' : 'are'} waiting for you.` : '');
     const head = h.button('', { variant: 'icon', icon: 'chevron-left', attrs: `data-c="prev" aria-label="Previous ${unit}" data-tip="Previous ${unit}"` }) +
@@ -308,13 +297,20 @@
   function dismiss(pid) {
     const st = S(), i = st.props.findIndex(x => x.id === pid), p = st.props[i];
     if (i < 0) return;
-    if (H.live) { dismissed.add(pid); saveDismissed(dismissed); }
     st.props.splice(i, 1); H.rerender();
-    H.toast(`Dismissed ${p.ev.title}`, { action: { label: 'Undo', run: () => {
-      if (H.live) { dismissed.delete(pid); saveDismissed(dismissed); }
+    const restoreLocal = () => {
       if (!st.props.some(x => x.id === p.id)) st.props.splice(Math.min(i, st.props.length), 0, p);
       if (H.current.page === 'calendar') H.rerender();
-    } } });
+    };
+    if (H.live) {
+      H.call('POST', `/api/proposals/${encodeURIComponent(pid)}/dismiss`, {}).then(() => {
+        H.toast(`Dismissed ${p.ev.title}`, { action: { label: 'Undo', run: () => {
+          H.call('POST', `/api/proposals/${encodeURIComponent(pid)}/restore`, {}).then(restoreLocal, err => H.toast(`Couldn't restore ${p.ev.title}: ${err.message}`));
+        } } });
+      }, err => { restoreLocal(); H.toast(`Couldn't dismiss ${p.ev.title}: ${err.message}`); });
+      return;
+    }
+    H.toast(`Dismissed ${p.ev.title}`, { action: { label: 'Undo', run: restoreLocal } });
   }
 
   /* ---------- event popover (a floating layer, so it lives on body) ---------- */
@@ -326,7 +322,7 @@
   }
   function openPop(anchor) {
     closePop();
-    const st = S(), id = anchor.dataset.ev, p = anchor.dataset.prop && activeProps(st).find(x => x.id === anchor.dataset.prop);
+    const st = S(), id = anchor.dataset.ev, p = anchor.dataset.prop && st.props.find(x => x.id === anchor.dataset.prop);
     const base = p ? p.ev : st.events.find(x => x.id === id);
     if (!base) return;
     const o = { ...base, date: anchor.dataset.date, prop: p || null };

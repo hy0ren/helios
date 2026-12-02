@@ -1,32 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
-if (process.isMainFrame) contextBridge.exposeInMainWorld('heliosDesktop', Object.freeze({
-  companion: () => ipcRenderer.invoke('helios:companion', 'open'),
-  collapse: () => ipcRenderer.invoke('helios:companion', 'collapse'),
-  hide: () => ipcRenderer.invoke('helios:companion', 'hide'),
-  showApp: () => ipcRenderer.invoke('helios:companion', 'app'),
-  state: () => ipcRenderer.invoke('helios:companion', 'state'),
-  selection: value => ipcRenderer.invoke('helios:selection', value),
-  capture: () => ipcRenderer.invoke('helios:capture'),
-  transcribe: audio => ipcRenderer.invoke('helios:dictation', audio),
-  approve: (id, decision, options = {}) => ipcRenderer.invoke('helios:approve', { id, decision, ...options }),
-  submitReview: (id, review) => ipcRenderer.invoke('helios:submit-review', id, review),
-  requestReviewers: (id, request) => ipcRenderer.invoke('helios:submit-reviewers', id, request),
-  replyToReview: (id, request) => ipcRenderer.invoke('helios:submit-reply', id, request),
-  removeWorktree: (id, checkout) => ipcRenderer.invoke('helios:submit-remove-worktree', id, { checkout }),
-  createCommit: (id, input) => ipcRenderer.invoke('helios:submit-commit', id, input),
-  initializeGit: (id, input) => ipcRenderer.invoke('helios:submit-init', id, input),
-  pushBranch: (id, input) => ipcRenderer.invoke('helios:submit-push', id, input),
-  publishRepository: (id, input) => ipcRenderer.invoke('helios:submit-publish', id, input),
-  restoreCheckpoint: (id, input) => ipcRenderer.invoke('helios:submit-restore', id, input),
-  createPullRequest: (id, input) => ipcRenderer.invoke('helios:submit-creation', id, input),
-  mergePullRequest: (id, input) => ipcRenderer.invoke('helios:submit-merge', id, input),
-  pair: () => ipcRenderer.invoke('helios:pair'),
-  ingestToken: () => ipcRenderer.invoke('helios:ingest-token'),
-  removePasskey: (id) => ipcRenderer.invoke('helios:remove-passkey', id),
-  chooseProjectFolder: () => ipcRenderer.invoke('helios:choose-project-folder'),
-  cloneProject: input => ipcRenderer.invoke('helios:clone-project', input),
+const documentURL = process.isMainFrame && location.href.split('#')[0];
+const previewBridge = {
   previewTabs: true,
-  projectPreview: (id, address, previousHandle) => ipcRenderer.invoke('helios:preview-show', id, address, previousHandle),
+  projectPreview: (id, address, previousHandle, header) => ipcRenderer.invoke('helios:preview-show', id, address, previousHandle, header),
   previewLayout: (handle, bounds) => ipcRenderer.send('helios:preview-layout', handle, bounds),
   previewLoad: (handle, address) => ipcRenderer.invoke('helios:preview-load', handle, address),
   previewAddress: handle => ipcRenderer.invoke('helios:preview-address', handle),
@@ -52,12 +28,54 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld('heliosDesktop', Object
     ipcRenderer.on('helios:preview-state', fn);
     return () => ipcRenderer.removeListener('helios:preview-state', fn);
   },
+};
+const remoteOrigin = process.argv.find(arg=>arg.startsWith('--helios-remote-preview='))?.slice('--helios-remote-preview='.length);
+if (remoteOrigin && documentURL===remoteOrigin+'/') {
+  contextBridge.exposeInMainWorld('heliosRemotePreview',Object.freeze({...previewBridge,
+    projectServers:(id,header)=>ipcRenderer.invoke('helios:remote-preview-servers',id,header)
+  }));
+} else if (documentURL === 'helios://app/__startup/index.html') {
+  contextBridge.exposeInMainWorld('heliosDesktop', Object.freeze({
+    openRemoteBrain: (address, inBrowser) => ipcRenderer.invoke('helios:open-remote-brain', address, inBrowser),
+    onRemoteMenu: callback => { ipcRenderer.on('helios:menu', (_event, command) => { if (command==='remote-brains') callback(); }); }
+  }));
+} else if (documentURL === 'helios://app/' || documentURL === 'helios://app/__companion/index.html') contextBridge.exposeInMainWorld('heliosDesktop', Object.freeze({
+  companion: () => ipcRenderer.invoke('helios:companion', 'open'),
+  collapse: () => ipcRenderer.invoke('helios:companion', 'collapse'),
+  hide: () => ipcRenderer.invoke('helios:companion', 'hide'),
+  showApp: () => ipcRenderer.invoke('helios:companion', 'app'),
+  state: () => ipcRenderer.invoke('helios:companion', 'state'),
+  selection: value => ipcRenderer.invoke('helios:selection', value),
+  capture: () => ipcRenderer.invoke('helios:capture'),
+  transcribe: audio => ipcRenderer.invoke('helios:dictation', audio),
+  approve: (id, decision, options = {}) => ipcRenderer.invoke('helios:approve', { id, decision, ...options }),
+  submitReview: (id, review) => ipcRenderer.invoke('helios:submit-review', id, review),
+  requestReviewers: (id, request) => ipcRenderer.invoke('helios:submit-reviewers', id, request),
+  replyToReview: (id, request) => ipcRenderer.invoke('helios:submit-reply', id, request),
+  removeWorktree: (id, checkout) => ipcRenderer.invoke('helios:submit-remove-worktree', id, { checkout }),
+  removeWorktreeGroup: id => ipcRenderer.invoke('helios:submit-remove-worktree-group', id, {}),
+  createCommit: (id, input) => ipcRenderer.invoke('helios:submit-commit', id, input),
+  initializeGit: (id, input) => ipcRenderer.invoke('helios:submit-init', id, input),
+  pushBranch: (id, input) => ipcRenderer.invoke('helios:submit-push', id, input),
+  publishRepository: (id, input) => ipcRenderer.invoke('helios:submit-publish', id, input),
+  restoreCheckpoint: (id, input) => ipcRenderer.invoke('helios:submit-restore', id, input),
+  rewindWithRestore: (id, input) => ipcRenderer.invoke('helios:submit-rewind', id, input),
+  switchGitBranch: (id, input) => ipcRenderer.invoke('helios:submit-switch-branch', id, input),
+  createPullRequest: (id, input) => ipcRenderer.invoke('helios:submit-creation', id, input),
+  mergePullRequest: (id, input) => ipcRenderer.invoke('helios:submit-merge', id, input),
+  pair: () => ipcRenderer.invoke('helios:pair'),
+  ingestToken: () => ipcRenderer.invoke('helios:ingest-token'),
+  removePasskey: (id) => ipcRenderer.invoke('helios:remove-passkey', id),
+  chooseProjectFolder: () => ipcRenderer.invoke('helios:choose-project-folder'),
+  openRemoteBrain: (address, inBrowser) => ipcRenderer.invoke('helios:open-remote-brain', address, inBrowser),
+  cloneProject: input => ipcRenderer.invoke('helios:clone-project', input),
+  ...previewBridge,
   ...(process.platform === 'darwin' ? {
     openProject: (id, target) => ipcRenderer.invoke('helios:open-project', id, target),
     openProjectFile: (id,target,file,line) => ipcRenderer.invoke('helios:open-project',id,target,file,line),
     projectServers: id => ipcRenderer.invoke('helios:project-servers', id),
     projectTerminal: (id, bounds) => ipcRenderer.invoke('helios:terminal-show', id, bounds),
-    terminalSessionChanged: id => ipcRenderer.send('helios:terminal-session-changed', id),
+    terminalSessionChanged: (id, settled, worktreeCreated) => ipcRenderer.send('helios:terminal-session-changed', id, settled, worktreeCreated),
     terminalLayout: (handle, bounds) => ipcRenderer.send('helios:terminal-layout', handle, bounds),
     onTerminalHidden: callback => {
       const fn = (_event, handle) => callback(handle);

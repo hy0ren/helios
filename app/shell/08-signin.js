@@ -31,8 +31,9 @@
   };
   // A fresh passkey assertion for one approval: single-use token, valid 60 s, sent as X-Helios-StepUp.
   const stepUp = async () => {
-    const o = await post('/api/auth/stepup/options');
-    return (await post('/api/auth/stepup/verify', await W().startAuthentication({ optionsJSON: o }))).stepUpToken;
+    const session = headers();
+    const o = await post('/api/auth/stepup/options', {}, session);
+    return (await post('/api/auth/stepup/verify', await W().startAuthentication({ optionsJSON: o }), session)).stepUpToken;
   };
 
   const mock = () => location.protocol === 'file:' ||

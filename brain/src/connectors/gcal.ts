@@ -167,7 +167,7 @@ export function createGcal(o: Options) {
   const approve = (id: string, approve: (detail: string, agent: string) => Promise<Approval>) => serial(async () => {
     if (!/^[A-Za-z0-9-]{1,80}$/.test(id)) throw new CalendarError(404, 'Proposal not found');
     const note = await o.vault.read(`Calendar/Proposals/${id}.md`).catch(() => { throw new CalendarError(404, 'Proposal not found'); });
-    if (note.fm.type !== 'proposal' || note.fm.status === 'approved' || typeof note.fm.agent !== 'string' || !validEvent(note.fm.ev)) throw new CalendarError(409, 'Proposal unavailable');
+    if (note.fm.type !== 'proposal' || note.fm.status === 'approved' || note.fm.status === 'dismissed' || typeof note.fm.agent !== 'string' || !validEvent(note.fm.ev)) throw new CalendarError(409, 'Proposal unavailable');
     const ev = note.fm.ev as CalendarEvent, calendar = await calendarFor(ev.cal);
     const detail = createHash('sha256').update(JSON.stringify([id, ev])).digest('hex');
     const result = await o.policy.execute(note.fm.agent, 'calendar.write', { detail, approval: await approve(detail, note.fm.agent) }, async () => {
@@ -184,7 +184,7 @@ export function createGcal(o: Options) {
     if (!result.ok) throw new CalendarError(403, 'Approval required');
     return result.value;
   });
-  const definition: ConnectorDef = { id: 'gcal', name: 'Google Calendar', logo: 'calendar', what: 'Events, both ways', pillars: ['Personal'], tier: 'summary', access: 'Read · your edits · approved proposals', every: 'every 5m', sync: c => sync({ signal: c.signal }) };
+  const definition: ConnectorDef = { id: 'gcal', name: 'Google Calendar', logo: 'calendar', what: 'Events, both ways', pillars: ['Briefing', 'Social', 'Professional'], tier: 'summary', access: 'Read · your edits · approved proposals', every: 'every 5m', sync: c => sync({ signal: c.signal }) };
   return { sync, create, update, remove, approve, calendars, choose, definition };
 }
 export type Gcal = ReturnType<typeof createGcal>;

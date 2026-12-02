@@ -28,11 +28,11 @@
     node.innerHTML = `<div class="ws-log cx-log" role="log"><div class="ws-rec"></div><div class="cx-new"></div></div>` +
       `<div class="ws-dock"><div class="composer chat-compose"><div class="ws-ctx"></div><div class="comp-input">` +
       `<label class="sr-only" for="ws-in-${n}">Message</label><textarea id="ws-in-${n}" rows="1" placeholder="Ask Helios…"></textarea>` +
+      `<div class="ws-compose-tools comp-foot"><button class="comp-chip" type="button" data-cx="local" aria-pressed="false">Force local</button>` +
+      H.effortChip('data-cx="model"', model, effort) + `</div>` +
       `<div class="ws-compose-actions">` +
       `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button>` +
-      `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button></div></div>` +
-      `<div class="comp-foot"><button class="comp-chip" type="button" data-cx="local" aria-pressed="false">Force local</button><span class="spacer"></span>` +
-      H.effortChip('data-cx="model"', model, effort) + `</div></div></div>`;
+      `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button></div></div></div></div>`;
     const log = node.querySelector('.ws-log'), rec = node.querySelector('.ws-rec'), live = node.querySelector('.cx-new'), ta = node.querySelector('textarea');
     const composer = node.querySelector('.composer'), chip = node.querySelector('[data-cx="model"]'), localChip = node.querySelector('[data-cx="local"]');
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
@@ -104,9 +104,10 @@
       c.appendChild(x); box.appendChild(c);
     }
     const setEffort = v => { effort = v; paintChips(); updateDraft(); };
-    const openPicker = () => { updateDraft(); H.modelMenu(chip, model, v => { model = v; paintChips(); win.save(); }, effort, setEffort); };
+    const setModel = v => { model = v; paintChips(); win.save(); };
+    const openPicker = () => { updateDraft(); H.modelMenu(chip, model, setModel, effort, setEffort); };
     const unbindNotes = H.chat.bindNotes(ta, 'ws-note-' + n, picked => { note = picked; renderNote(); updateDraft(); });
-    const unbindSlash = H.chat.bindCommands(ta, 'ws-slash-' + n, { model: openPicker, effort: () => H.effortMenu(chip, model, effort, setEffort), local: () => localChip.click(), send,
+    const unbindSlash = H.chat.bindCommands(ta, 'ws-slash-' + n, { model: openPicker, effort: () => H.effortMenu(chip, model, effort, setEffort,setModel), local: () => localChip.click(), send,
       newChat: () => H.workspace.open({ kind: 'chat', id: '' }, 'right'), project: H.workspace.newProject && (() => H.workspace.newProject()) });
     ta.addEventListener('input', updateDraft);
     ta.addEventListener('focus', grow);

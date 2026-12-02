@@ -165,3 +165,22 @@ test('diffs never show a literal secret, in the plan, the approval or its notifi
   assert.doesNotMatch(JSON.stringify(f.approvals.pending()), /ghp_/);
   assert.doesNotMatch(JSON.stringify(f.events), /ghp_/);
 });
+
+test('records extract SKILL.md descriptions and non-secret MCP metadata', async () => {
+  const f = await setup();
+  await f.master.writeSkill('frontmatter-skill', '---\nname: frontmatter-skill\ndescription: Tailors resumes without inventing experience.\n---\n# Ignored\n');
+  await f.master.writeSkill('prose-skill', '# Heading\n\nExports notes cleanly to Markdown.\n');
+  const m = await f.master.read();
+  m.mcp.notion = { command: 'npx', args: ['-y', '@notionhq/notion-mcp-server'], env: { NOTION_TOKEN: 'keychain:mcp-notion-NOTION_TOKEN', LOG_LEVEL: 'info' } };
+  await f.master.writeMcp(m.mcp);
+  const recs = await f.hub.records() as any[];
+  assert.equal(recs.find(r => r.id === 'skill:frontmatter-skill')?.what, 'Tailors resumes without inventing experience.');
+  assert.equal(recs.find(r => r.id === 'skill:prose-skill')?.what, 'Exports notes cleanly to Markdown.');
+  assert.deepEqual(recs.find(r => r.id === 'mcp:linear')?.meta, { tr: 'Remote URL', run: 'https://mcp.linear.app/sse', sec: null });
+  assert.deepEqual(recs.find(r => r.id === 'mcp:notion')?.meta, { tr: 'Local command', run: 'npx -y @notionhq/notion-mcp-server', sec: 'NOTION_TOKEN' });
+  const gh = recs.find(r => r.id === 'mcp:github');
+  assert.equal(gh?.outside, true);
+  assert.equal(gh?.meta?.tr, 'Local command');
+  assert.equal(gh?.meta?.sec, 'GITHUB_TOKEN');
+  assert.doesNotMatch(JSON.stringify(recs), /ghp_fixtureSecret123/);
+});

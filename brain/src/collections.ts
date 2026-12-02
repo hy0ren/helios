@@ -65,7 +65,7 @@ export function mailRecord(n: Note): object {
 }
 export const COLLECTIONS: Record<string, Collection> = {
   agents: { folder: 'Agents', toRecord: agentRecord, toRecords: agentRecords }, mail: { folder: 'Mail', toRecord: mailRecord, toRecords: n => n.fm.type === 'mail' ? [mailRecord(n)] : [] }, events: { folder: 'Calendar', toRecord: eventRecord, toRecords: n => n.fm.type === 'event' ? [eventRecord(n)] : [] },
-  proposals: { folder: 'Calendar/Proposals', toRecord: proposalRecord, toRecords: n => n.fm.type === 'proposal' && n.fm.status !== 'approved' ? [proposalRecord(n)] : [] }, chats: { folder: 'Chats', toRecord: chatRecord },
+  proposals: { folder: 'Calendar/Proposals', toRecord: proposalRecord, toRecords: n => n.fm.type === 'proposal' && n.fm.status !== 'approved' && n.fm.status !== 'dismissed' ? [proposalRecord(n)] : [] }, chats: { folder: 'Chats', toRecord: chatRecord },
   jobs: c(null), knowledge: c(null), connectors: { folder: null, file: 'System/Connectors.md', toRecord: generic, toRecords: connectorRecords },
   runs: c(null), // derived from the log (type 'run')
   people: { folder: 'People', toRecord: personRecord, toRecords: n => n.fm.type === 'person' ? [personRecord(n)] : [] }, tools: c(null), projects: c(null), training: c(null), // projects: one record per Projects/<Name>/ folder, refreshed by main.ts

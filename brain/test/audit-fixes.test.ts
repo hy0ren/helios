@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, mkdir, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,7 @@ import { createTeams } from '../src/harness/teams.ts';
 import { createChatService } from '../src/chat.ts';
 import { notesText } from '../src/connectors/apple-notes.ts';
 import { timeoutSignal } from '../src/connectors/base.ts';
+import { startServer } from '../src/server.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/jobs/fake-cli.mjs', import.meta.url));
 const agentDef = (id: string, n: string, tool: AgentDef['tool'] = 'claude', extra: Partial<AgentDef> = {}): AgentDef => ({
@@ -234,4 +236,34 @@ test('runner & team-run: jobDir cleaned up after exit; summary sensitivity block
   for (let i = 0; i < 200 && runner.isRunning(jobId); i++) await new Promise(r => setTimeout(r, 10));
   await new Promise(r => setTimeout(r, 30));
   assert.equal(cloudRuns.agent(ctx.agent.id), undefined, 'team defs are pruned when run ends');
+});
+
+test('proposals: POST /api/proposals/:id/dismiss and restore persist across index rebuild', async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'audit-prop-'))); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  const log = new EventLog(vault), index = new Index(':memory:');
+  const appDir = join(dir, 'app'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), 'ok');
+  await vault.write('Calendar/Proposals/prop-1.md', {
+    id: 'prop-1', type: 'proposal', status: 'pending', agent: 'Pacer', why: 'Suggested run',
+    ev: { id: 'ev-1', title: 'Long run', date: '2026-10-24', s: 480, e: 540, cal: 'training' },
+    sensitivity: 'summary', source: { kind: 'agent', ref: 'pacer' }, created: '2026-10-20T00:00:00Z', updated: '2026-10-20T00:00:00Z',
+  } as any, '');
+  await index.rebuild(vault, log);
+  assert.equal(index.list('proposals').length, 1);
+  const socket = join(dir, 'b.sock');
+  const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [], socket } as never, vault, log, index, policy: createPolicy(log), appDir, probe: async () => true });
+  t.after(() => server.close());
+  const post = (path: string) => new Promise<{ status: number; body: any }>((ok, bad) => {
+    const req = request({ socketPath: socket, path, method: 'POST', headers: { host: 'localhost', 'content-type': 'application/json' } }, res => {
+      let s = ''; res.on('data', c => s += c); res.on('end', () => ok({ status: res.statusCode!, body: JSON.parse(s) }));
+    });
+    req.on('error', bad); req.end('{}');
+  });
+  assert.equal((await post('/api/proposals/prop-1/dismiss')).status, 200);
+  assert.equal(index.list('proposals').length, 0);
+  await index.rebuild(vault, log);
+  assert.equal(index.list('proposals').length, 0, 'dismissed proposal stays excluded after rebuild');
+  assert.equal((await post('/api/proposals/prop-1/restore')).status, 200);
+  assert.equal(index.list('proposals').length, 1, 'restored proposal reappears');
+  assert.equal((await post('/api/proposals/missing/dismiss')).status, 404);
 });

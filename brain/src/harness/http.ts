@@ -9,7 +9,7 @@ async function body(req:IncomingMessage,limit=1024*1024) {
   for await(const chunk of req.iterator({destroyOnReturn:false})){size+=chunk.length;if(size>limit){req.resume();throw Error('Request too large');}chunks.push(chunk);}
   const value=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid request');return value;
 }
-export async function harnessHttp(harness:Harness|undefined,path:string,req:IncomingMessage,res:ServerResponse) {
+export async function harnessHttp(harness:Harness|undefined,path:string,req:IncomingMessage,res:ServerResponse,local=false) {
   if(!harness)return json(res,503,{error:'Harness unavailable'});
   if(path==='/api/harness/projects/compare-models'){
     res.setHeader('cache-control','no-store');
@@ -80,10 +80,24 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,202,await harness.tellSub(sub[1],decodeURIComponent(sub[2]),input.text));
     }catch(e){const m=(e as Error).message;return json(res,m===GONE||m==='Session not found'?404:400,{error:m});}
   }
-  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions)(?:\/([^/]+))?)?)?$/.exec(path);
+  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|steer-queued|rewind|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions|worktree-setup)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;
   try{
+    if(action==='git' && (req.method!=='GET'||pid) && new URL(req.url!,'http://x').searchParams.has('repository'))throw Error('Additional repository review is read-only');
+    if(action==='worktree-setup'&&!pid){
+      res.setHeader('cache-control','no-store');
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      const {outcome,attempt,...extra}=await body(req,2048);
+      if(Object.keys(extra).length)throw Error('Invalid worktree setup request');
+      if(outcome==='ready'||outcome==='failed'){
+        if(!local||req.headers['x-helios-worktree-setup']!=='native')return json(res,403,{error:'The desktop runner reports setup results'});
+        if(typeof attempt!=='string'||!/^[0-9a-f-]{36}$/.test(attempt))throw Error('Invalid worktree setup attempt');
+        return json(res,200,await harness.resolveWorktreeSetup(id,outcome,attempt));
+      }
+      if((outcome!=='skip'&&outcome!=='retry')||attempt!==undefined)throw Error('Invalid worktree setup request');
+      return json(res,200,outcome==='retry'?await harness.retryWorktreeSetup(id):await harness.resolveWorktreeSetup(id,outcome));
+    }
     if(action==='stashes'||action==='checkpoints')res.setHeader('cache-control','no-store');
     if(action==='files'&&!pid){
       res.setHeader('cache-control','no-store');
@@ -187,6 +201,12 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       if(action==='git'&&!pid){
         const query=new URL(req.url!,'http://x').searchParams, path=query.get('path'), kind=query.get('kind');
         res.setHeader('cache-control','no-store');
+        const repositories=query.getAll('repository');
+        if(repositories.length>1||repositories.length===1&&(!repositories[0]||repositories[0].length>4096||repositories[0].includes('\0')))throw Error('Invalid Git repository');
+        const repository=repositories[0];
+        if(repository!==undefined&&query.has('worktrees'))throw Error('Worktree review requires the primary repository');
+        query.delete('repository');
+        const changes=(selection?:Parameters<Harness['gitChanges']>[1])=>harness.gitChanges(id,selection,repository);
         const base=query.get('base'),revision=query.get('revision');
         if(query.has('review')){
           const checkout=query.get('checkout'), exporting=query.get('export');
@@ -195,31 +215,31 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
           const review={worktrees:true,checkout,review:true} as const;
           if(exporting!==null){
             if(exporting!=='1'||!base||!revision||path!==null||kind!==null)throw Error('Invalid worktree patch export request');
-            return json(res,200,await harness.gitChanges(id,{...review,selection:{base,revision,exportPatch:true}}));
+            return json(res,200,await changes({...review,selection:{base,revision,exportPatch:true}}));
           }
           if(base!==null){
             if(!base||kind!==null||(path===null?revision!==null:!path||!revision))throw Error('Invalid worktree comparison request');
             const selection=path===null?{base}:{base,path,revision:revision!};
-            return json(res,200,await harness.gitChanges(id,{...review,selection}));
+            return json(res,200,await changes({...review,selection}));
           }
           if(revision!==null)throw Error('Invalid worktree review request');
-          if(path===null&&kind===null)return json(res,200,await harness.gitChanges(id,review));
+          if(path===null&&kind===null)return json(res,200,await changes(review));
           if(!path||kind!=='staged'&&kind!=='working'&&kind!=='untracked')throw Error('Invalid worktree patch request');
-          return json(res,200,await harness.gitChanges(id,{...review,selection:{path,kind}}));
+          return json(res,200,await changes({...review,selection:{path,kind}}));
         }
         if(query.has('export')){
           const link=query.get('link'), commit=query.get('commit');
           if(query.size>3||query.get('export')!=='1'||[...query.keys()].some(key=>query.getAll(key).length!==1))throw Error('Invalid Git patch export request');
-          if(link&&link.length<=2048&&revision&&query.size===3)return json(res,200,await harness.gitChanges(id,{link,revision,exportPatch:true}));
-          if(commit&&((base===null&&query.size===2)||(base&&query.size===3)))return json(res,200,await harness.gitChanges(id,{commit,...(base?{base}:{}),exportPatch:true}));
-          if(base&&revision&&query.size===3)return json(res,200,await harness.gitChanges(id,{base,revision,exportPatch:true}));
+          if(link&&link.length<=2048&&revision&&query.size===3)return json(res,200,await changes({link,revision,exportPatch:true}));
+          if(commit&&((base===null&&query.size===2)||(base&&query.size===3)))return json(res,200,await changes({commit,...(base?{base}:{}),exportPatch:true}));
+          if(base&&revision&&query.size===3)return json(res,200,await changes({base,revision,exportPatch:true}));
           throw Error('Invalid Git patch export request');
         }
         if(query.has('link')){
           const link=query.get('link');
           if(!link||link.length>2048||query.getAll('link').length!==1
             ||(path===null?query.size!==1:!path||!revision||query.size!==3||query.getAll('path').length!==1||query.getAll('revision').length!==1))throw Error('Invalid Git commit link request');
-          return json(res,200,await harness.gitChanges(id,path===null?{link}:{link,path,revision:revision!}));
+          return json(res,200,await changes(path===null?{link}:{link,path,revision:revision!}));
         }
         if(query.has('worktrees')){
           const checkout=query.get('checkout'), cleanup=query.get('cleanup');
@@ -227,8 +247,8 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
             ||(cleanup!==null&&(cleanup!=='1'||checkout===null))
             ||(checkout!==null&&(!checkout||checkout.length>4096||checkout.includes('\0'))))throw Error('Invalid Git worktree request');
           if(checkout!==null&&cleanup!==null)return json(res,200,await harness.inspectWorktreeCleanup(id,checkout));
-          if(checkout!==null)return json(res,200,await harness.gitChanges(id,{worktrees:true,checkout}));
-          return json(res,200,await harness.gitChanges(id,{worktrees:true}));
+          if(checkout!==null)return json(res,200,await changes({worktrees:true,checkout}));
+          return json(res,200,await changes({worktrees:true}));
         }
         if(query.has('commits')||query.has('commit')){
           const commit=query.get('commit');
@@ -236,19 +256,20 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
             ||base===''||path==='')throw Error('Invalid Git commit review request');
           if(query.has('commits')){
             if(query.get('commits')!=='1'||commit!==null||path!==null)throw Error('Invalid Git commit history request');
-            return json(res,200,await harness.gitChanges(id,{commits:true,...(base?{base}:{})}));
+            return json(res,200,await changes({commits:true,...(base?{base}:{})}));
           }
           if(!commit)throw Error('Invalid Git commit review request');
-          return json(res,200,await harness.gitChanges(id,{commit,...(base?{base}:{}),...(path?{path}:{})}));
+          return json(res,200,await changes({commit,...(base?{base}:{}),...(path?{path}:{})}));
         }
         if(base!==null){
           if(!base||kind!==null||path===null&&revision!==null||path!==null&&(!path||!revision))throw Error('Invalid Git comparison request');
-          return json(res,200,await harness.gitChanges(id,path===null?{base}:{base,path,revision:revision!}));
+          return json(res,200,await changes(path===null?{base}:{base,path,revision:revision!}));
         }
-        if(path===null&&kind===null)return json(res,200,await harness.gitChanges(id));
+        if(path===null&&kind===null)return json(res,200,await changes());
         if(!path||kind!=='staged'&&kind!=='working'&&kind!=='untracked')throw Error('Invalid Git review request');
-        return json(res,200,await harness.gitChanges(id,{path,kind}));
+        return json(res,200,await changes({path,kind}));
       }
+      if(action==='rewind'&&!pid)return json(res,200,await harness.rewindHistory(id));
       if(action==='events'){
         const raw=new URL(req.url!,'http://x').searchParams.get('after')??'0';if(!/^\d+$/.test(raw))throw Error('Invalid event cursor');
         const events=harness.events(id,Number(raw));
@@ -353,8 +374,13 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,201,await harness.createWorktree(id,input));
     }
     if(action==='side-chat'){
-      if(pid||Object.keys(input).length!==1||typeof input.text!=='string')throw Error('Invalid side chat request');
-      return json(res,201,await harness.sideChat(id,input.text));
+      if(pid||Object.keys(input).some(key=>key!=='text'&&key!=='localOnly')||typeof input.text!=='string')throw Error('Invalid side chat request');
+      return json(res,201,await harness.sideChat(id,input.text,input.localOnly));
+    }
+    if(action==='rewind'){
+      if(Object.keys(input).length!==1||!Number.isSafeInteger(input.revision)||input.revision<1||pid&&!/^[0-9a-f-]{36}$/.test(pid))throw Error('Invalid rewind request');
+      if(!pid)return json(res,201,await harness.recoverRewind(id,input.revision));
+      return json(res,200,await harness.rewind(id,pid,input.revision));
     }
     if(action==='fork'){
       if(pid||Object.keys(input).some(k=>!['turnId','before','worktree'].includes(k))||typeof input.turnId!=='string'||!/^[0-9a-f-]{36}$/.test(input.turnId)
@@ -378,11 +404,17 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       }
       return ok?json(res,200,{ok:true}):json(res,409,{error:'The queue changed. Check the current message and try again.'});
     }
-    if(action==='messages'){if(Object.keys(input).some(k=>k!=='text'&&k!=='image'))throw Error('Invalid message');return json(res,202,{ok:true,...await harness.send(id,input.text,input.image)});}
+    if(action==='messages'){if(Object.keys(input).some(k=>!['text','image','localOnly'].includes(k)))throw Error('Invalid message');return json(res,202,{ok:true,...await harness.send(id,input.text,input.image,input.localOnly)});}
     if(action==='steer'){
       if(!pid||!/^[0-9a-f-]{36}$/.test(pid)||Object.keys(input).some(k=>k!=='text'&&k!=='localOnly'))throw Error('Invalid steering message');
       const ok=await harness.steer(id,pid,input.text,input.localOnly);
       return ok?json(res,200,{ok:true}):json(res,409,{error:input.localOnly?'A local model must be running this turn to steer with local-only content.':'This turn could not accept the follow-up. Send it as a new message or try again.'});
+    }
+    if(action==='steer-queued'){
+      const turn=/^[0-9a-f-]{36}$/;
+      if(!pid||!turn.test(pid)||Object.keys(input).length!==1||typeof input.turnId!=='string'||!turn.test(input.turnId))throw Error('Invalid queued steering request');
+      const ok=await harness.steerQueued(id,input.turnId,pid);
+      return ok?json(res,200,{ok:true}):json(res,409,{error:'This turn could not accept the queued message.'});
     }
     if(action==='config'||!action)return json(res,200,await harness.update(id,input));
     if(action==='interrupt'){if(Object.keys(input).length)throw Error('Invalid interrupt');await harness.interrupt(id);return json(res,200,{ok:true});}

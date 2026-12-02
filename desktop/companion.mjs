@@ -24,7 +24,8 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
   let window, view = 'orb', selection = {}, target = null, contextError = '', shortcut = false, tray, transcribing = false, capturing = false;
   let opening, ready = false, dictateOnLoad = false;
   const expanded = () => view === 'expanded';
-  const trusted = event => owned.has(BrowserWindow.fromWebContents(event.sender)) && event.senderFrame === event.sender.mainFrame && event.senderFrame.url.startsWith(ORIGIN + '/');
+  const trusted = event => owned.has(BrowserWindow.fromWebContents(event.sender)) && event.senderFrame === event.sender.mainFrame &&
+    (event.senderFrame.url.split('#')[0] === ORIGIN+'/' || event.senderFrame.url === ROOT+'index.html');
   const onlyCompanion = event => trusted(event) && event.sender === window?.webContents && event.senderFrame.url === ROOT+'index.html';
   const state = () => ({selection, target: target ? {app:target.app,title:target.title} : null, expanded:expanded(), shortcut, contextError});
   const isHttpUrl = u => { try { const x = new URL(u); return (x.protocol === 'http:' || x.protocol === 'https:') && !!x.hostname; } catch { return false; } };

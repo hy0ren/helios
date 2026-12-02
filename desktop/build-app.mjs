@@ -64,12 +64,12 @@ try {
     }
     const app = join(resources, 'app');
     await mkdir(join(app, 'desktop'), { recursive: true });
-    for (const name of ['main.mjs', 'menu.mjs', 'restart.mjs', 'preload.cjs', 'approve.mjs', 'companion.mjs', 'context.mjs', 'dictation.mjs', 'companion', 'native-view.mjs', 'preview-picker.mjs', 'project-preview.mjs', 'project-terminal.mjs', 'terminal']) {
+    for (const name of ['main.mjs', 'menu.mjs', 'restart.mjs', 'preload.cjs', 'approve.mjs', 'companion.mjs', 'context.mjs', 'dictation.mjs', 'companion', 'native-view.mjs', 'preview-picker.mjs', 'project-preview.mjs', 'project-terminal.mjs', 'remote-brains.mjs', 'startup.mjs', 'startup', 'terminal']) {
       await cp(join(repo, 'desktop', name), join(app, 'desktop', name), { recursive: true });
     }
     await cp(join(repo, 'app/brand'), join(app, 'app/brand'), { recursive: true });
     await mkdir(join(app, 'app/shell'), { recursive: true });
-    for (const name of ['20-orb.js', '29-composer-keys.js', '06-themes.css']) await cp(join(repo, 'app/shell', name), join(app, 'app/shell', name));
+    for (const name of ['20-orb.js', '29-composer-keys.js', '43-remote-brains.js', '06-themes.css']) await cp(join(repo, 'app/shell', name), join(app, 'app/shell', name));
     await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'helios-desktop-app', version: '0.0.0', type: 'module', main: 'desktop/main.mjs', heliosBuild: true }, null, 2) + '\n');
     const helper = join(repo, 'tools/desktop/bin/helios-context');
     const helperStat = await exists(helper);

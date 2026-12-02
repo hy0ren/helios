@@ -22,9 +22,9 @@ export const DEFAULT_MODELS: Model[] = [
   { id: 'local-coder', name: 'Helios Coder', role: 'coder', repo: 'unsloth/Qwen3-Coder-Next-GGUF', file: 'Qwen3-Coder-Next-Q4_K_M.gguf', sizeGB: 48.528320544, ctx: 32768, port: 4112, offlineDefaultFor: ['code'], revision: 'ce09c67b53bc8739eef83fe67b2f5d293c270632' },
 ];
 // Daniel's chosen model per provider and per local role (System/Models.md `choices`). Claude: an alias or full name;
-// Codex: '' for its own default, or a model name; general/coder: a registry id with that role.
-export interface ModelChoices { claude: string; codex: string; general: string; coder: string }
-export const DEFAULT_CHOICES: ModelChoices = { claude: 'sonnet', codex: '', general: 'local-general', coder: 'local-coder' };
+// Codex / Antigravity: '' for its own default, or a model name; general/coder: a registry id with that role.
+export interface ModelChoices { claude: string; codex: string; antigravity: string; general: string; coder: string }
+export const DEFAULT_CHOICES: ModelChoices = { claude: 'sonnet', codex: '', antigravity: '', general: 'local-general', coder: 'local-coder' };
 const NAME = /^[A-Za-z0-9][\w.:-]{0,79}$/;
 export const validModelName = (name: unknown): name is string => typeof name === 'string' && NAME.test(name);
 interface Options {
@@ -136,6 +136,7 @@ export class ModelManager {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).some(k => !(k in DEFAULT_CHOICES))
       || ('claude' in patch && !validModelName(patch.claude))
       || ('codex' in patch && !(patch.codex === '' || validModelName(patch.codex)))
+      || ('antigravity' in patch && !(patch.antigravity === '' || validModelName(patch.antigravity)))
       || ('general' in patch && !role(patch.general, 'general')) || ('coder' in patch && !role(patch.coder, 'coder'))) return 'invalid';
     this.#choices = { ...this.#choices, ...patch };
     if (patch.codex) this.#codexUsed = [patch.codex, ...this.#codexUsed.filter(n => n !== patch.codex)].slice(0, 20);

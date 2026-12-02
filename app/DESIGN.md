@@ -63,11 +63,13 @@ Names, times and short phrases that must not split get `.nw` (`<span class="nw">
 | Small | 4 to 6px | `--r-ctl` 5px | Buttons, inputs, chips, `.seg` (6px outer, 4px inner), tabs, menu items, row and tree hovers, rail buttons, tooltips, keycaps and checkboxes (3px) |
 | Group | 8px | `--r-group` 8px | The bordered list surface on utility pages (`h.group`) |
 | Medium | 10 to 12px | `--r-float` 10px | Floating layers: menus, submenus, mini chat, dialogs, toasts, the narrow tree popover, and the composer |
-| Round | full | `50%`, `--r-pill` | The orb, avatars, dots and the mic; the kit's badges, meters and segmented bars (pill ends) |
+| Round | full | `50%` | The orb, avatars, dots, the mic and switch tracks. Nothing else is a capsule: badges, chips and labels use `--r-ctl` (Daniel's call, Dec 2) |
+
+Every corner is an Apple-style squircle (`corner-shape:squircle` on every element, in `shell.html`; Daniel's call, Dec 3). A circle adds `corner-shape:round` beside its `border-radius:50%`, or it turns into a rounded square. The switches keep squircle tracks and knobs. Browsers without `corner-shape` (Safari today) draw ordinary round corners.
 
   Never chamfer or cut corners, and never use a radius larger than 12px.
 - **Surfaces**: `--void` canvas, then `.mfd` displays on `--display`, then `--raised` for selected rows, secondary buttons, `.stat-card` readouts and grouped settings cards. Don't nest displays. Inside a display, separate rows with 1px `--line` dividers; the only cards inside a display are `.stat-card` readouts. Floating layers (menus, toasts, tooltips, section popovers) are frosted: `--material` with `backdrop-filter`, see `shell/91-apple.css`.
-- **Lines**: 1px borders and dividers. Progress (`.meter`) and segmented bars (`.segbar`) are 6px (4px `.thin`) with pill ends (Dec 2026 redesign; the older `.prog` and `.strip` instruments keep square ends). Instrument ticks are 0.8–1.4px in `--tick` or `--tick-hi`.
+- **Lines**: 1px borders and dividers. Progress (`.meter`) and segmented bars (`.segbar`) are 6px (4px `.thin`) with `--r-sharp` ends, like the older `.prog` and `.strip` instruments. Instrument ticks are 0.8–1.4px in `--tick` or `--tick-hi`.
 - **Shadow**: only floating layers (menus, mini chat, dialogs, toasts) carry `--shadow-float`.
 - **Motion**: use `--motion-fast` (160ms) for controls, `--motion-ui` (220ms) for small surfaces, and `--motion-panel` (380ms) for columns. Colour and opacity changes use `--ease-out`; anything that moves (transform, size, position) uses `--spring`, a critically damped spring. `--spring-bounce` is only for a sheet settling after a flick. Keep movement small and animate explicit properties. `shell/90-motion.css` and `shell/91-apple.css` apply these across all sections.
 - **Press feedback**: a clickable row, tile or card shows its pressed state on pointer-down with no transition (`:active{background:var(--hover);transition-duration:0s}`); small chips and toggles scale to .96. Anything shown on `:hover` also shows on `:focus-visible`.
@@ -208,9 +210,9 @@ Heights line up: `.btn.sm` and panel tabs are 24px, `.btn`, `.seg` (outer) and i
 
 Use these before writing a section-local version. A section keeps only layout (width, margin, grid placement) under its own class. Tints are one formula: the tone at `--tint` (15%) over what's behind.
 
-- `.badge`: a short label in a tinted 22px capsule. Tones: none (neutral), `.go`, `.stop`/`.warn`, `.arc`, `.ember`; modifiers `.with-dot` (leading dot; not `.dot`, which is the shared 7px dot), `.sm` (18px), `.num` (number font). Use it for counts, access levels, "in 14 days", "On pace"/"Behind". `.pill` stays the dot-plus-word status.
+- `.badge`: a short label in a tinted 22px rounded rectangle (`--r-ctl`). Tones: none (neutral), `.go`, `.stop`/`.warn`, `.arc`, `.ember`; modifiers `.with-dot` (leading dot; not `.dot`, which is the shared 7px dot), `.sm` (18px), `.num` (number font). Use it for counts, access levels, "in 14 days", "On pace"/"Behind". `.pill` stays the dot-plus-word status.
 - `.delta.tile`: a signed change in a tinted tile (go up, stop down). `h.delta(pct, digits, suffix, {tile:true})`.
-- `.meter`: a pill-ended progress track; `i` is the fill (width %), an optional `u` is a plan or target tick. Tones `.go`, `.stop`, `.ember` (default arc); `.thin` is 4px.
+- `.meter`: a progress track with `--r-sharp` ends; `i` is the fill (width %), an optional `u` is a plan or target tick. Tones `.go`, `.stop`, `.ember` (default arc); `.thin` is 4px.
 - `.segbar`: shares of a whole, `i.go|arc|ember|stop|flat` with `flex:N`. Always pair it with readable counts.
 - `.stat-card`: a quiet `--raised` card around an `h.stat` readout, optionally with a `.meter`.
 - `.daybadge`: a date number over its weekday (`small`) in a 46px tile; `.today` adds a hairline ring, `.past` dims it.

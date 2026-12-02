@@ -13,6 +13,7 @@ export const DESCRIBE: Record<string, string> = {
 export const COMMANDS = Object.keys(DESCRIBE);
 // Short names people actually type: /model claude, /model local, /model coder.
 const ALIASES: Record<string, string> = { auto: 'Auto', claude: 'Claude', sonnet: 'Claude', anthropic: 'Claude', codex: 'Codex', gpt: 'Codex', openai: 'Codex',
+  antigravity: 'Antigravity', agy: 'Antigravity', gemini: 'Antigravity',
   free: 'Free', local: 'Local coder', coder: 'Local coder', 'local coder': 'Local coder', general: 'Local general', 'local general': 'Local general' };
 export const choiceFor = (raw: string): string | undefined => ALIASES[raw.trim().toLowerCase().replace(/\s+/g, ' ')];
 export interface CommandContext {
@@ -23,7 +24,7 @@ export interface CommandContext {
   lastReply(): string; send(text: string): Promise<void>;
   copy?: (text: string) => Promise<void>; shell?: (command: string, cwd: string) => Promise<string>;
 }
-export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|local <id>|general|free|auto], /model add <repo> <file> <general|coder> [name], /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan>, /add-dir <path>, /clear, /resume [id], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
+export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|antigravity [gemini-model]|local <id>|general|free|auto], /model add <repo> <file> <general|coder> [name], /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan>, /add-dir <path>, /clear, /resume [id], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
 const INIT = 'Read this project (its layout, package files, scripts and any existing README or AGENTS.md) and write HELIOS.md in the project root: what the project is, how to build and test it, its layout, and conventions to follow. Keep it short and factual.';
 
 // User-run shell command: bounded output, never sent to the model.
@@ -49,8 +50,8 @@ export async function runCommand(input: string, c: CommandContext): Promise<void
       case '/model': {
         if (!arg) {
           const [s, v] = await Promise.all([c.api.get(c.id), c.api.choices()]), name = (id: string) => v.local.find(m => m.id === id)?.name ?? id;
-          return c.say(`Model: ${s.backend}\nClaude: ${v.choices.claude}\nCodex: ${v.choices.codex || 'Codex default'}\nLocal general: ${name(v.choices.general)}\nLocal coder: ${name(v.choices.coder)}`
-            + `\nSwitch with /model claude [opus|sonnet|haiku], /model codex [name], /model local <id> (${v.local.map(m => m.id).join(', ')}), /model general or /model auto.`);
+          return c.say(`Model: ${s.backend}\nClaude: ${v.choices.claude}\nCodex: ${v.choices.codex || 'Codex default'}\nAntigravity: ${v.choices.antigravity || 'Antigravity default'}\nLocal general: ${name(v.choices.general)}\nLocal coder: ${name(v.choices.coder)}`
+            + `\nSwitch with /model claude [opus|sonnet|haiku], /model codex [name], /model antigravity [gemini-model], /model local <id> (${v.local.map(m => m.id).join(', ')}), /model general or /model auto.`);
         }
         if (/^add(\s|$)/i.test(arg)) {
           // /model add <repo> <file> <general|coder> [name]: the brain checks it on Hugging Face and downloads it in the background.
@@ -63,12 +64,13 @@ export async function runCommand(input: string, c: CommandContext): Promise<void
         let choice = choiceFor(arg);
         const [provider, ...rest] = arg.split(/\s+/), named = choice ? '' : rest.join(' '), p = provider.toLowerCase();
         if (named && (p === 'claude' || p === 'codex')) { await c.api.choose({ [p]: named }); choice = p === 'claude' ? 'Claude' : 'Codex'; }
+        else if (named && (p === 'antigravity' || p === 'agy' || p === 'gemini')) { await c.api.choose({ antigravity: named }); choice = 'Antigravity'; }
         else if (named && p === 'local') {
           const m = (await c.api.choices()).local.find(x => x.id === named);
           if (!m) return c.say(`No local model "${named}". See /model for the list.`, 'error');
           await c.api.choose({ [m.role]: m.id }); choice = m.role === 'general' ? 'Local general' : 'Local coder';
         }
-        if (!choice) return c.say(`No model called "${arg}". Choose claude, codex, local (coder), general, free or auto.`, 'error');
+        if (!choice) return c.say(`No model called "${arg}". Choose claude, codex, antigravity (gemini), local (coder), general, free or auto.`, 'error');
         const s = await c.api.config(c.id, { backend: choice }); c.configured?.(s);
         return c.say(`Model: ${s.backend}${named ? ` (${named})` : ''}${(await c.api.get(c.id)).state !== 'idle' ? ', from the next turn' : ''}.`);
       }

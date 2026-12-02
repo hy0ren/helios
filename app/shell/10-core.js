@@ -70,6 +70,9 @@
     settings: `<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`,
     more: `<circle cx="6" cy="12" r="1.3" ${F}/><circle cx="12" cy="12" r="1.3" ${F}/><circle cx="18" cy="12" r="1.3" ${F}/>`,
     heart: `<path d="M12 19.5s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 7.5 2.5c0 5.4-7.5 10-7.5 10Z"/>`,
+    star: `<path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6z"/>`,
+    bookmark: `<path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5L12 16.5l-6.5 4V5A1.5 1.5 0 0 1 7 3.5Z"/>`,
+    smile: `<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4 4 0 0 0 7 0M9.5 9.5v.01M14.5 9.5v.01"/>`,
     wallet: `<path d="M4 8a2.5 2.5 0 0 1 2.5-2.5h10.5v3"/><rect x="4" y="8.5" width="16.5" height="11" rx="2.5"/><path d="M16 14h1.5"/>`,
     activity: `<path d="M3.5 12h4l2.5-6 4 12 2.5-6h4"/>`,
     book: `<path d="M5 18.5V6a2.5 2.5 0 0 1 2.5-2.5H19v13H7.5A2.5 2.5 0 0 0 5 19a2.5 2.5 0 0 0 2.5 2.5H19"/>`,
@@ -631,7 +634,7 @@
   function rowHtml(sec, n, kid) {
     const b = n.badge, badge = badgeHtml(b);
     const desc = n.ai || `${sec.label}: ${kid ? kid.label + ', ' : ''}${n.label}`;
-    const row = `<a class="t-row${kid ? ' kid' : ''}" href="${hashFor(sec.id, n.id)}" data-page="${esc(n.id)}"${b && b.label ? ` data-tip="${esc(b.label)}"` : ''}${ai(desc, n.kind, n.actions)}>` +
+    const row = `<a class="t-row${kid ? ' kid' : ''}${n.dim ? ' dim' : ''}" href="${hashFor(sec.id, n.id)}" data-page="${esc(n.id)}"${b && b.label ? ` data-tip="${esc(b.label)}"` : ''}${ai(desc, n.kind, n.actions)}>` +
       `${kid ? '' : icon(n.icon || 'note')}<span class="t-label">${esc(n.label)}</span>${badge}</a>`;
     return H.live && sec.id === 'chats' ? `<div class="t-item t-chat">${row}<button class="t-chat-trash" type="button" data-chat-trash="${esc(n.id)}" aria-label="Move ${esc(n.label)} to Trash" data-tip="Move to Trash">${icon('trash')}</button></div>` : row;
   }
@@ -1130,7 +1133,7 @@
       const count = notes.length ? notes.length + (notes.length === 1 ? ' note' : ' notes') : 'Empty';
       const noteBody = notes.length
         ? `<div class="rows">` + notes.map((n, i) =>
-          `<div class="row" tabindex="0"${H.live ? ` data-gv="open" data-note-id="${esc(n.id)}"` : ''}${ai(`Note in ${ctx.label}: ${n.title}`, 'note')}><span class="row-lead">${icon('note')}</span>` +
+          `<div class="row" tabindex="0"${H.live ? ` data-gv="open" data-note-id="${esc(n.id)}"` : ''}${ai(`Note in ${ctx.label}: ${n.title}`, 'note')}><span class="row-lead gv-ic">${icon('note', 's16')}</span>` +
           `<div class="row-main"><div class="row-title">${esc(n.title)}</div><div class="row-meta">${H.live ? '' : 'Created '}${esc(n.when)}</div></div>` +
           `<div class="row-trail">${h.button('', { variant: 'icon', size: 'sm', icon: 'trash', cls: 'on-hover', attrs: `data-gv="del" data-note-id="${esc(n.id)}" aria-label="Delete ${esc(n.title)}"` })}</div></div>`
         ).join('') + `</div>`
@@ -1143,7 +1146,7 @@
         head: notes.length ? acts : ''
       });
 
-      const side = h.panel('Folder', isNew ? 'Created today' : '', `<div class="gv-path">${crumbs.map((c, i) => i === crumbs.length - 1 ? `<b>${esc(c)}</b>` : esc(c)).join(' / ')}</div>`, { status: 'none' }) +
+      const side = h.panel('Folder', isNew ? 'Created today' : '', `<div class="gv-path">${crumbs.map((c, i) => i === crumbs.length - 1 ? `<b>${esc(c)}</b>` : `<span>${esc(c)}</span>`).join(icon('chevron-right', 's12 gv-sep'))}</div>`, { status: 'none' }) +
         h.panel('Helios could start with', '', `<div class="rows">` + sugg.map(s =>
           `<button type="button" class="row click" data-gv="suggest" data-text="${esc(s)}"${ai(`Suggested start for ${ctx.label}: ${s}`, 'note')}>` +
           `<span class="row-main"><span class="row-title">${esc(s)}</span></span><span class="row-lead">${icon('chevron-right', 's16')}</span></button>`

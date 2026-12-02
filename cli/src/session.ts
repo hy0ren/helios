@@ -6,7 +6,7 @@ export interface TeamDetail { name: string; when: string; orchestrator: { model:
 // A team the brain can use, or why it can't (a broken note).
 export type TeamSummary = { name: string; when: string; orchestrator: { model: string }; members: { role: string }[] } | { name: string; error: string };
 export interface SessionSummary { id: string; cwd: string; dirs: string[]; backend: string; mode: string; effort?: string; team?: string; sensitivity: string; title: string; state: string; pendingPermissionId?: string; updatedAt?: string }
-export interface ModelChoices { choices: { claude: string; codex: string; general: string; coder: string }; claude: string[]; codex: string[]; local: { id: string; name: string; role: 'general' | 'coder'; loaded: boolean }[] }
+export interface ModelChoices { choices: { claude: string; codex: string; antigravity?: string; general: string; coder: string }; claude: string[]; codex: string[]; antigravity?: string[]; local: { id: string; name: string; role: 'general' | 'coder'; loaded: boolean }[] }
 const base = '/api/harness/sessions';
 
 function sessionId(id: string): string {

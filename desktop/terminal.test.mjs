@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { chmodSync, linkSync, lstatSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, linkSync, lstatSync, mkdtempSync, realpathSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { projectActionOutput } from './terminal/action-output.mjs';
+import { projectActionReceipts } from './terminal/action-receipts.mjs';
 import { terminalHistory } from './terminal/history.mjs';
 import { projectActions, readT3Actions } from './terminal/actions.mjs';
 import { createScreen } from './terminal/screen.mjs';
@@ -245,6 +248,60 @@ test('T3 preview imports selected stop on settle and keeps existing duplicates u
   assert.equal(actions.some(action=>action.name === 'Unselected'),false);
 });
 
+test('settlement hooks require explicit opt-in and record when the saved command was enabled', async t => {
+  const checkout = realpathSync(mkdtempSync(join(tmpdir(),'helios-action-settlement-')));
+  t.after(()=>rmSync(checkout,{recursive:true,force:true}));
+  let now = 100;
+  const project = '/fixture/project', store = projectActions(checkout,()=>now);
+  const command = 'echo clean';
+  const [original] = store.save(project,{name:'Clean',command});
+  assert.equal(original.runOnSettle,undefined);
+  const [enabled] = store.save(project,{...original,runOnSettle:true});
+  assert.equal(enabled.runOnSettle,true);
+  assert.equal(enabled.runOnSettleSince,100);
+  now = 200;
+  const [renamed] = store.save(project,{...enabled,name:'Cleanup'});
+  assert.equal(renamed.runOnSettleSince,100);
+  const [updated] = store.save(project,{...renamed,command:'echo revised'});
+  assert.equal(updated.runOnSettleSince,200);
+  const [disabled] = store.save(project,{...updated,runOnSettle:false});
+  assert.equal(disabled.runOnSettleSince,undefined);
+  assert.throws(()=>store.save(project,{...disabled,runOnSettle:'true'}),/run on settle/i);
+  writeFileSync(join(checkout,'t3.json'),JSON.stringify({scripts:[
+    {name:'Auto clean',command,runOnSettle:true},
+    {name:'Manual clean',command,runOnSettle:'true'},
+  ]}));
+  const {candidates} = await readT3Actions(checkout);
+  assert.deepEqual(candidates,[{name:'Auto clean',command,runOnSettle:true},{name:'Manual clean',command}]);
+  assert.equal(store.read(project).length,1);
+  const [,scheduled,manual] = store.importActions(project,candidates);
+  assert.equal(scheduled.runOnSettle,true);
+  assert.equal(scheduled.runOnSettleSince,200);
+  assert.equal(manual.runOnSettleSince,undefined);
+});
+
+test('imported worktree setup commands keep their own opt-in and enable time', async t => {
+  const checkout = realpathSync(mkdtempSync(join(tmpdir(),'helios-action-worktree-')));
+  t.after(()=>rmSync(checkout,{recursive:true,force:true}));
+  let now = 100;
+  const store = projectActions(checkout,()=>now), project = '/fixture/project';
+  writeFileSync(join(checkout,'t3.json'),JSON.stringify({scripts:[
+    {name:'Setup',command:'echo setup',runOnWorktreeCreate:true},
+    {name:'Manual',command:'echo manual',runOnWorktreeCreate:'true'},
+  ]}));
+  const {candidates} = await readT3Actions(checkout);
+  assert.deepEqual(candidates,[{name:'Setup',command:'echo setup',runOnWorktreeCreate:true},{name:'Manual',command:'echo manual'}]);
+  const [setup] = store.importActions(project,[candidates[0]]);
+  assert.equal(setup.runOnWorktreeCreateSince,100);
+  assert.equal(setup.runOnSettle,undefined);
+  now = 200;
+  const [edited] = store.save(project,{...setup,command:'echo revised',runOnSettle:true});
+  assert.equal(edited.runOnWorktreeCreateSince,200);
+  assert.equal(edited.runOnSettleSince,200);
+  assert.throws(()=>store.save(project,{...edited,runOnWorktreeCreate:'true'}),/worktree creation/i);
+  assert.deepEqual(store.read(project),[edited]);
+});
+
 test('saved project actions reject unsafe directory and file permissions', t => {
   const data = mkdtempSync(join(tmpdir(),'helios-action-perms-'));
   t.after(()=>rmSync(data,{recursive:true,force:true}));
@@ -257,4 +314,107 @@ test('saved project actions reject unsafe directory and file permissions', t => 
   chmodSync(dir,0o700);
   const [file] = store.read(project);
   assert.equal(file.name,'Build');
+});
+
+test('background action consent is private, per project, and retains its enable time', t => {
+  const data = mkdtempSync(join(tmpdir(),'helios-action-background-'));
+  t.after(()=>rmSync(data,{recursive:true,force:true}));
+  let now = 123;
+  const store = projectActions(data,()=>now), project = '/fixture/project';
+  assert.equal(store.background(project),null);
+  assert.deepEqual(store.setBackground(project,true),{enabledAt:123});
+  now = 456;
+  assert.deepEqual(store.setBackground(project,true),{enabledAt:123});
+  assert.equal(projectActions(data).background('/other/project'),null);
+  assert.deepEqual(projectActions(data).background(project),{enabledAt:123});
+  const dir = join(data,'project-actions');
+  const path = join(dir,createHash('sha256').update(project).digest('hex')+'.json.background');
+  assert.equal(lstatSync(dir).mode & 0o777,0o700);
+  assert.equal(lstatSync(path).mode & 0o777,0o600);
+  assert.throws(()=>store.setBackground(project,1),/boolean/);
+  chmodSync(path,0o644);
+  assert.throws(()=>store.background(project),/Could not read/);
+  chmodSync(path,0o600);
+  assert.equal(store.setBackground(project,false),null);
+  assert.equal(store.background(project),null);
+  assert.deepEqual(store.setBackground(project,true),{enabledAt:456});
+  rmSync(path);
+  symlinkSync('/dev/null',path);
+  assert.throws(()=>store.background(project),/Could not open/);
+});
+
+test('action receipts persist private claims and outcomes without storing keys', t => {
+  const userData = mkdtempSync(join(tmpdir(),'helios-receipts-'));
+  t.after(()=>rmSync(userData,{recursive:true,force:true}));
+  const first = projectActionReceipts(userData,()=>1234), second = projectActionReceipts(userData,()=>9999);
+  assert.equal(first.epoch,1234);
+  assert.equal(second.epoch,1234);
+  assert.equal(first.read('secret command'),null);
+  assert.equal(first.claim('secret command'),true);
+  assert.equal(second.claim('secret command'),false);
+  assert.equal(second.read('secret command'),'started');
+  assert.throws(()=>first.finish('missing','failed'),/not claimed/);
+  assert.throws(()=>first.finish('secret command','other'),/outcome/);
+  second.finish('secret command','succeeded');
+  first.finish('secret command','succeeded');
+  assert.throws(()=>first.finish('secret command','failed'),{code:'EEXIST'});
+  assert.equal(projectActionReceipts(userData).read('secret command'),'succeeded');
+  assert.equal(first.claim('another'),true);
+  first.finish('another','failed');
+  assert.equal(second.read('another'),'failed');
+  const dir = join(userData,'action-receipts');
+  assert.equal(lstatSync(dir).mode & 0o777,0o700);
+  for (const name of readdirSync(dir)) {
+    assert.equal(name.includes('secret command'),false);
+    assert.equal(lstatSync(join(dir,name)).mode & 0o777,0o600);
+  }
+});
+
+test('action receipts reject unsafe directories and receipt symlinks', t => {
+  const userData = mkdtempSync(join(tmpdir(),'helios-receipts-'));
+  t.after(()=>rmSync(userData,{recursive:true,force:true}));
+  const store = projectActionReceipts(userData,()=>1), dir = join(userData,'action-receipts');
+  symlinkSync(join(dir,'epoch'),join(dir,createHash('sha256').update('key').digest('hex')+'.claim'));
+  assert.throws(()=>store.read('key'));
+  assert.equal(store.claim('key'),false);
+  chmodSync(dir,0o755);
+  assert.throws(()=>store.claim('other'),/Unsafe/);
+  assert.throws(()=>projectActionReceipts(userData),/Unsafe/);
+});
+
+
+test('action output is private, bound, immutable, and bounded', t => {
+  const data = mkdtempSync(join(tmpdir(),'helios-action-output-'));
+  t.after(()=>rmSync(data,{recursive:true,force:true}));
+  const store = projectActionOutput(data), binding = {id:'chat-'+'a'.repeat(36),path:'/checkout',project:'/project'};
+  const report = i => ({key:i.toString(16).padStart(64,'0'),name:'Build',output:'\x1b[31moutput '+i,ok:true});
+  assert.deepEqual(store.read(binding),[]);
+  store.write(binding,report(0));
+  store.write(binding,{...report(0),output:'replacement'});
+  assert.deepEqual(store.read(binding),[report(0)]);
+  assert.deepEqual(store.read({...binding,path:'/other'}),[]);
+  assert.throws(()=>store.write({...binding,project:'/other'},report(1)));
+  for (let i=1;i<14;i++) store.write(binding,report(i));
+  assert.deepEqual(store.read(binding),Array.from({length:12},(_,i)=>report(i+2)));
+  const dir = join(data,'action-output'), file = join(dir,binding.id+'.json');
+  assert.equal(lstatSync(dir).mode & 0o777,0o700);
+  assert.equal(lstatSync(file).mode & 0o777,0o600);
+  renameSync(file,file+'.old');
+  symlinkSync(file+'.old',file);
+  assert.deepEqual(store.read(binding),[]);
+  assert.throws(()=>store.write(binding,report(20)));
+  rmSync(file); linkSync(file+'.old',file);
+  assert.deepEqual(store.read(binding),[]);
+  assert.throws(()=>store.write(binding,report(20)));
+});
+
+test('action output retains at most 24 sessions and rejects invalid reports', t => {
+  const data = mkdtempSync(join(tmpdir(),'helios-action-output-'));
+  t.after(()=>rmSync(data,{recursive:true,force:true}));
+  const store = projectActionOutput(data), binding = {id:'chat-'+'0'.repeat(36),path:'/checkout',project:'/project'};
+  const report = {key:'a'.repeat(64),name:'Build',output:'x'.repeat(30000),ok:false};
+  for (let i=0;i<25;i++) store.write({...binding,id:'chat-'+i.toString(16).padStart(36,'0')},report);
+  assert.equal(readdirSync(join(data,'action-output')).filter(n=>n.endsWith('.json')).length,24);
+  assert.throws(()=>store.write(binding,{...report,key:'../bad'}));
+  assert.throws(()=>store.write(binding,{...report,output:'x'.repeat(30001)}));
 });

@@ -216,8 +216,8 @@
 .sec-agents .ac-ev > .dot{align-self:start;margin-top:6px}
 .sec-agents .ac-ev-t{font-size:14px;line-height:1.35;color:var(--ink-2);min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 /* an agent's name as a small token; a working agent carries an arc dot */
-.sec-agents .ac-tok{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px 0 7px;margin-right:2px;border-radius:var(--r-pill);background:var(--raised);font:500 var(--t-xs)/1 var(--ui);color:var(--ink);vertical-align:1px;white-space:nowrap}
-.sec-agents .ac-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--arc);box-shadow:0 0 0 3px var(--arc-wash)}
+.sec-agents .ac-tok{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px 0 7px;margin-right:2px;border-radius:var(--r-ctl);background:var(--raised);font:500 var(--t-xs)/1 var(--ui);color:var(--ink);vertical-align:1px;white-space:nowrap}
+.sec-agents .ac-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--arc);box-shadow:0 0 0 3px var(--arc-wash)}
 .sec-agents .ac-ev.need .ac-tok{color:var(--ember-hi)}
 .sec-agents .ac-ev-t b{font-weight:500;color:var(--ink)}
 .sec-agents .ac-ev-r{justify-self:end}
@@ -321,15 +321,15 @@
 .sec-agents .bd-diff{display:grid;grid-template-columns:14px minmax(0,1fr);gap:8px;align-items:start;padding:6px 0;border-top:1px solid var(--line);font-size:var(--t-sm);line-height:1.3;color:var(--ink);border-radius:6px}
 .sec-agents .bd-diff:first-of-type{border-top:0;padding-top:2px}
 .sec-agents .bd-diff small{display:block;font-size:var(--t-xs);color:var(--ink-2)}
-.sec-agents .bd-diff i{width:8px;height:8px;margin:5px 0 0 2px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--ink-2)}
+.sec-agents .bd-diff i{width:8px;height:8px;margin:5px 0 0 2px;border-radius:50%;corner-shape:round;box-shadow:inset 0 0 0 1.5px var(--ink-2)}
 .sec-agents .bd-diff.need i{background:var(--ember);box-shadow:none}
 .sec-agents .bd-diff.need small{color:var(--ember-hi)}
 .sec-agents .bd-diff.run i{background:var(--arc);box-shadow:none}
 
 /* ---------- Live activity ---------- */
 
-.sec-agents .ac-sw{position:relative;display:inline-block;width:36px;height:20px;border-radius:10px;background:var(--line-2);vertical-align:middle}
-.sec-agents .ac-sw i{position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--ink-2);transition:transform var(--motion-ui) var(--ease-out),background-color var(--motion-fast) var(--ease-out)}
+.sec-agents .ac-sw{position:relative;display:inline-block;width:36px;height:20px;border-radius:10px;corner-shape:squircle;background:var(--line-2);vertical-align:middle}
+.sec-agents .ac-sw i{position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;corner-shape:squircle;background:var(--ink-2);transition:transform var(--motion-ui) var(--ease-out),background-color var(--motion-fast) var(--ease-out)}
 .sec-agents .ac-sw[aria-checked="true"]{background:var(--cv-switch-on)}
 .sec-agents .ac-sw[aria-checked="true"] i{transform:translateX(16px);background:var(--arc-hi)}
 .sec-agents .ac-sw:focus-visible{border-radius:10px}
@@ -442,7 +442,7 @@
 .sec-agents .bd-crown{position:relative;height:30px}
 .sec-agents .bd-crown.hq{height:120px}
 .sec-agents .bd-mastl{position:absolute;left:50%;bottom:0;width:1.5px;height:20px;background:var(--tick-hi)}
-.sec-agents .bd-crown .bd-beacon{position:absolute;left:50%;bottom:18px;width:7px;height:7px;margin-left:-2.75px;border-radius:50%;background:var(--tick-hi)}
+.sec-agents .bd-crown .bd-beacon{position:absolute;left:50%;bottom:18px;width:7px;height:7px;margin-left:-2.75px;border-radius:50%;corner-shape:round;background:var(--tick-hi)}
 .sec-agents .bd-crown .bd-beacon.run{background:var(--arc);box-shadow:0 0 8px var(--arc)}
 .sec-agents .bd-crown .bd-beacon.need{background:var(--ember);box-shadow:0 0 8px var(--ember)}
 .sec-agents .bd-padl{position:absolute;left:50%;bottom:0;width:110px;height:2px;margin-left:-55px;border-radius:1px;background:color-mix(in srgb,var(--ember) 60%,transparent)}
@@ -484,7 +484,7 @@
 .sec-agents .ac-feed{position:relative}
 /* the freshest row: a short rounded arc mark inset from the edge, over a faint arc wash */
 .sec-agents .ac-feed.fresh{background:color-mix(in srgb,var(--arc) 7%,transparent);border-radius:var(--r-ctl)}
-.sec-agents .ac-feed.fresh::before{content:"";position:absolute;left:3px;top:10px;bottom:10px;width:3px;border-radius:var(--r-pill);background:var(--arc);animation:ac-fresh 2.6s ease-out forwards}
+.sec-agents .ac-feed.fresh::before{content:"";position:absolute;left:3px;top:10px;bottom:10px;width:3px;border-radius:var(--r-sharp);background:var(--arc);animation:ac-fresh 2.6s ease-out forwards}
 .sec-agents .ac-feed.ac-warn .lrow-desc{color:var(--stop)}
 /* the feed's status pills: a tinted pill, not ember text */
 .sec-agents .ac-feed time{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}

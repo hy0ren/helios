@@ -1,4 +1,6 @@
 // Native menus send a fixed command to the main app; editing and window roles stay native.
+import { STARTUP_URL } from './startup.mjs';
+
 const modifiers = { Control:'Control', Alt:'Alt', Shift:'Shift', Meta:'Super' };
 const punctuation = { BracketLeft:'[', BracketRight:']', Comma:',', Period:'.', Backquote:'`', Backslash:'\\', Slash:'/', Minus:'-', Equal:'=', Space:'Space' };
 const nativeDefaults = {
@@ -9,7 +11,7 @@ const nativeDefaults = {
   'toggle-sidebar':'CmdOrCtrl+B', 'toggle-panel':'CmdOrCtrl+J', back:'CmdOrCtrl+[', forward:'CmdOrCtrl+]',
   'go-overview':'CmdOrCtrl+1', 'go-chats':'CmdOrCtrl+2', 'go-briefings':'CmdOrCtrl+3', 'go-pillars':'CmdOrCtrl+4',
   'go-projects':'CmdOrCtrl+5', 'go-agents':'CmdOrCtrl+6', 'go-connectors':'CmdOrCtrl+7', 'go-plugins':'CmdOrCtrl+8', 'go-comms':'CmdOrCtrl+9',
-  'next-chat':'CmdOrCtrl+Shift+]', 'previous-chat':'CmdOrCtrl+Shift+[', 'reopen-preview-tab':'CmdOrCtrl+Shift+T'
+  'next-chat':'CmdOrCtrl+Shift+]', 'previous-chat':'CmdOrCtrl+Shift+[', 'reopen-closed-tab':'CmdOrCtrl+Shift+T'
 };
 function acceleratorFor(value, platform) {
   if (typeof value !== 'string' || value.length > 60) return '';
@@ -24,15 +26,17 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
   const commands = [];
   const fixed = new Set();
   let menu, applied = JSON.stringify(nativeDefaults);
-  function ready() {
+  function ready(command) {
     const window = getMain();
-    return window && !window.isDestroyed() && window.webContents.getURL().split('#')[0] === 'helios://app/' && !window.webContents.isLoadingMainFrame();
+    if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) return false;
+    const url = window.webContents.getURL();
+    return url.split('#')[0] === 'helios://app/' || command==='remote-brains' && url===STARTUP_URL;
   }
   function action(id, label, accelerator) {
     commands.push(id);
     if (accelerator) fixed.add(id);
     return { id, label, ...(accelerator ? { accelerator } : {}), enabled: false, click() {
-      if (!ready()) return;
+      if (!ready(id)) return;
       showMain(); getMain().webContents.send('helios:menu', id);
     } };
   }
@@ -48,7 +52,8 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
     { label: 'File', submenu: [
       action('new-chat', 'New chat'), action('new-chat-tab', 'New chat tab'),
       { type: 'separator' }, action('open-project-folder', 'Open project folder…'), action('clone-project', 'Clone GitHub repository…'), action('new-project', 'New project…'), action('new-project-chat', 'New project chat…'), action('new-section', 'New section…'), action('new-pillar', 'New pillar…'),
-      { type: 'separator' }, action('close-chat', 'Close chat tab'),
+      action('remote-brains', 'Remote Brains…'),
+      { type: 'separator' }, action('close-chat', 'Close chat tab'), action('reopen-closed-tab','Reopen closed tab'),
       { id: 'close-window', role: 'close', label: 'Close window', accelerator: 'CmdOrCtrl+Shift+W' },
     ] },
     { label: 'Edit', submenu: [
@@ -105,8 +110,7 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
     refresh();
   }
   function refresh() {
-    const enabled = !!ready();
-    commands.forEach(id => { menu.getMenuItemById(id).enabled = enabled; });
+    commands.forEach(id => { menu.getMenuItemById(id).enabled = ready(id); });
     const companion = !!getCompanion();
     ['ask-helios', 'show-orb', 'hide-orb'].forEach(id => { menu.getMenuItemById(id).enabled = companion; });
     const window = getMain(), exists = !!window && !window.isDestroyed();

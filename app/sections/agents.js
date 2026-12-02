@@ -998,7 +998,7 @@
     const v = a.pct != null ? `${a.pct}%` : a.read;
     const bar = a.pct != null ? h.meter(a.pct / 100, { cls: 'ac-bar', attrs: `role="progressbar" aria-label="${esc(a.n)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${a.pct}"` }) : '';
     return h.lrow(`<span class="ac-dot" aria-hidden="true"></span>${esc(a.n)}`, esc(a.meta || a.task), `${bar}<span class="ac-now-v num">${esc(v)}</span>`,
-      { cls: 'ac-now', lead: h.avatar(ini(a.n), 'arc', 'xs'), attrs: `data-agent="${a.id}" tabindex="0"${aiAgent(a)}` });
+      { cls: 'ac-now', lead: h.avatar(ini(a.n), 'arc'), attrs: `data-agent="${a.id}" tabindex="0"${aiAgent(a)}` });
   }
   function activityView() {
     const s = S(), all = allLog(), rows = all.filter(shown), c = counts();
@@ -1054,7 +1054,7 @@
     const on = !a.paused, trail = a.s === 'need' ? h.badge('Waiting on you', 'ember') : a.paused ? h.badge('Paused', '', 'faint')
       : a.warn ? h.badge('Last run failed', 'stop') : a.s === 'run' && !a.always ? h.badge('Running now', 'arc') : h.badge(esc(a.next));
     return h.lrow(esc(a.n), `${esc(a.cadence)}. ${esc(B[a.b].name)} building.`, `${trail}<button type="button" class="ac-sw" role="switch" aria-checked="${on}" data-ac="pause" data-id="${a.id}" aria-label="Run ${esc(a.n)}" data-tip="${on ? 'Pause' : 'Resume'} ${esc(a.n)}"><i></i></button>`,
-      { cls: 'ac-row', attrs: `tabindex="0"${aiAgent(a)}` });
+      { cls: 'ac-row', lead: h.avatar(ini(a.n), a.paused ? '' : tone(a.s)), attrs: `tabindex="0"${aiAgent(a)}` });
   }
   function schedGroups() {
     return GROUPS.map(([g, label]) => {

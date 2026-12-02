@@ -28,6 +28,22 @@ const MODEL = /^[A-Za-z0-9][\w.:\/-]{0,99}$/;
 const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'], CODEX_LEVELS = ['none', 'minimal', ...CLAUDE_LEVELS, 'ultra'];
 const LEVELS: Partial<Record<AgentTool, string[]>> = { claude: CLAUDE_LEVELS, codex: CODEX_LEVELS, opencode: CODEX_LEVELS, cursor: [] };
 const CLAUDE_MODELS = [['claude-fable-5-1', 'Fable 5.1'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
+export const GEMINI_MODELS = [
+  ['gemini-4-neon-high', 'Gemini 4 Neon (High)'],
+  ['gemini-4-neon-xhigh', 'Gemini 4 Neon (XHigh)'],
+  ['gemini-4-neon-medium', 'Gemini 4 Neon (Medium)'],
+  ['gemini-4-neon-low', 'Gemini 4 Neon (Low)'],
+  ['gemini-4-carbon-high', 'Gemini 4 Carbon (High)'],
+  ['gemini-4-carbon-medium', 'Gemini 4 Carbon (Medium)'],
+  ['gemini-4-carbon-low', 'Gemini 4 Carbon (Low)'],
+  ['gemini-4-hydrogen-high', 'Gemini 4 Hydrogen (High)'],
+  ['gemini-4-hydrogen-xhigh', 'Gemini 4 Hydrogen (XHigh)'],
+  ['gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen (Medium)'],
+  ['gemini-4-hydrogen-low', 'Gemini 4 Hydrogen (Low)'],
+  ['gemini-pro-orchestrator-neon', 'Orchestrator (Neon)'],
+  ['gemini-pro-orchestrator', 'Orchestrator (Carbon)'],
+  ['gemini-pro-orchestrator-argon', 'Orchestrator (Argon)'],
+] as const;
 const validModel = (tool: AgentTool, m: unknown): m is string => tool in LEVELS && typeof m === 'string' && MODEL.test(m);
 const validEffort = (tool: AgentTool, e: unknown): e is string => typeof e === 'string' && !!LEVELS[tool]?.includes(e);
 
@@ -39,6 +55,7 @@ export async function modelOptions(home = homedir(), caps?: Pick<ReturnType<type
   return {
     claude: { models: CLAUDE_MODELS.map(([id, label]) => ({ id, label, efforts: (claudeCaps[id] ?? claudeCaps[id.split('-')[1]])?.levels as string[] ?? (live ? CLAUDE_FALLBACK.levels : CLAUDE_LEVELS) })), efforts: CLAUDE_LEVELS },
     codex: { models: codex, efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+    antigravity: { models: (live?.antigravity?.length ? live.antigravity : GEMINI_MODELS.map(([id, label]) => ({ id, label }))).map(m => ({ ...m, efforts: CLAUDE_LEVELS })), efforts: CLAUDE_LEVELS },
     cursor: { models: [], efforts: [] },   // the names depend on the Cursor plan: typed exactly as `cursor-agent models` lists them
     opencode: { models: [], efforts: ['low', 'medium', 'high', 'max'] },   // provider/model, with a provider-specific variant
   };

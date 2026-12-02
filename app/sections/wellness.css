@@ -38,7 +38,7 @@
 .wl-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .wl-svg polyline{fill:none;stroke:var(--arc);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .wl-svg polyline.plan{stroke:var(--tick-hi);stroke-dasharray:4 4}
-.wl-pt{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--arc);box-shadow:0 0 0 2px var(--display);pointer-events:none;z-index:1}
+.wl-pt{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;corner-shape:round;background:var(--arc);box-shadow:0 0 0 2px var(--display);pointer-events:none;z-index:1}
 .wl-pt.plan{background:var(--display);box-shadow:inset 0 0 0 1.5px var(--tick-hi),0 0 0 2px var(--display)}
 .wl-pt.hi{width:10px;height:10px;margin:-5px 0 0 -5px;background:var(--arc-hi)}
 .wl-pt.race{width:10px;height:10px;margin:-5px 0 0 -5px;background:var(--ink)}
@@ -50,9 +50,9 @@
 .wl-legend .wl-lnote{color:var(--ink-3);margin-left:auto}
 .sw{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--tick-hi)}
 .sw.now,.sw.sleep{background:var(--arc)}
-.sw.dot{width:9px;height:9px;border-radius:50%;background:var(--ink)}
+.sw.dot{width:9px;height:9px;border-radius:50%;corner-shape:round;background:var(--ink)}
 .sw.pinsw{position:relative;width:2px;height:12px;border-radius:1px;margin:0 3px}
-.sw.pinsw::before{content:"";position:absolute;left:50%;top:-1px;width:7px;height:7px;transform:translateX(-50%);border-radius:50%;background:var(--ink)}
+.sw.pinsw::before{content:"";position:absolute;left:50%;top:-1px;width:7px;height:7px;transform:translateX(-50%);border-radius:50%;corner-shape:round;background:var(--ink)}
 .sw.plan{background:transparent;border:1px dashed var(--tick-hi)}
 .sw.line{width:16px;height:2px;border-radius:1px;background:var(--arc)}
 /* planned polyline is 2px dashed, reference lines are 1px dashed, same as the chart marks */
@@ -105,12 +105,12 @@
 :is(.wl-blk,.wl-pin).lab-l span{right:calc(100% + 9px)}
 /* pins: anything under 30 minutes; stem plus a cap, filled when done */
 .wl-pin{position:absolute;top:5px;bottom:4px;width:2px;margin-left:-1px;border-radius:1px;background:var(--tick-hi);z-index:1}
-.wl-pin::before{content:"";position:absolute;left:50%;top:-2px;width:8px;height:8px;transform:translateX(-50%);border-radius:50%;background:var(--bezel);box-shadow:inset 0 0 0 1.5px var(--tick-hi)}
+.wl-pin::before{content:"";position:absolute;left:50%;top:-2px;width:8px;height:8px;transform:translateX(-50%);border-radius:50%;corner-shape:round;background:var(--bezel);box-shadow:inset 0 0 0 1.5px var(--tick-hi)}
 .wl-pin.done{background:var(--ink-2)}
 .wl-pin.done::before{background:var(--ink);box-shadow:none}
 .wl-pin::after{content:"";position:absolute;inset:-4px -7px}
 .wl-pin:focus-visible{outline-offset:3px}
-.wl-mk{position:absolute;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--bezel);box-shadow:inset 0 0 0 1.5px var(--tick-hi);z-index:1}
+.wl-mk{position:absolute;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;corner-shape:round;background:var(--bezel);box-shadow:inset 0 0 0 1.5px var(--tick-hi);z-index:1}
 .wl-mk.done{background:var(--ink);box-shadow:0 0 0 2px var(--bezel)}
 .wl-mk::before{content:"";position:absolute;inset:-7px}
 .wl-now{position:absolute;top:14px;bottom:-4px;left:calc(var(--ll) + (100% - var(--ll) - var(--le)) * var(--x) / 100);width:0;border-left:1.5px solid var(--ink);pointer-events:none;z-index:2}

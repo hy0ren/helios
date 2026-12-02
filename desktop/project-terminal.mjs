@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { projectActions, readT3Actions } from './terminal/actions.mjs';
+import { projectActionOutput } from './terminal/action-output.mjs';
+import { projectActionReceipts } from './terminal/action-receipts.mjs';
 import { terminalHistory } from './terminal/history.mjs';
 import { createScreen } from './terminal/screen.mjs';
 import { findProjectServers } from './terminal/servers.mjs';
@@ -13,6 +15,7 @@ const preload = fileURLToPath(new URL('./terminal/preload.cjs', import.meta.url)
 const helper = fileURLToPath(new URL('./terminal/pty.py', import.meta.url));
 const limit = 64_000;
 const maxTabs = 4, maxShells = 12;
+const maxPendingActionTabs = 24;
 const sessionId = /^chat-[a-f0-9-]{36}$/;
 const validSplitRatio = value => Number.isInteger(value) && value >= 25 && value <= 75;
 const denied = () => ({ ok:false, error:'Forbidden' });
@@ -49,7 +52,7 @@ function plainOutput() {
   };
 }
 
-export function registerProjectTerminals({ app, getWindow, isMainPage, folder }) {
+export function registerProjectTerminals({ app, getWindow, isMainPage, folder, reportWorktreeSetup, confirmBackgroundActions }) {
   const terminalSession = session.fromPartition('helios-project-terminal');
   terminalSession.setPermissionRequestHandler((_wc,_name,done)=>done(false));
   terminalSession.setPermissionCheckHandler(()=>false);
@@ -61,12 +64,29 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
   }
   terminalSession.on('select-serial-port',(event,_ports,_wc,done)=>{event.preventDefault(); done('');});
   const entries = new Map(), ownerVersions = new WeakMap(), shells = new Set();
-  const actions = projectActions(app.getPath('userData'));
-  const history = terminalHistory(app.getPath('userData'));
-  let visible, opening = false;
+  const userData = app.getPath('userData');
+  const actions = projectActions(userData);
+  const actionOutput = projectActionOutput(userData);
+  const history = terminalHistory(userData);
+  let receipts;
+  try { receipts = projectActionReceipts(userData); }
+  catch { /* Existing shells and manual actions work independently of automatic runs. */ }
+  const sessionRequests = new Map(), claimedSettlements = new Map(), claimedSetups = new Map();
+  const backgroundActions = new Map();
+  const pendingActionTabs = new Map();
+  const setupAttempts = new Map();
+  const shellWaiters = new Set();
+  let quitting = false;
+  app.once('before-quit',()=>{
+    quitting = true;
+    wakeShellWaiters();
+    for (const tab of backgroundActions.keys()) stop(tab);
+  });
+  let visible, outputTimer, opening = false;
   const status = tab => tab.starting && !tab.child ? 'Starting shell…' : tab.status;
+  const outputStatus = ok => ok ? 'Action completed' : 'Action failed';
   const shown = (entry,tab) => entry.active === tab || entry.split?.tabs.includes(tab);
-  const pane = tab => ({ tab:tab.id, generation:tab.generation, text:tab.text, status:status(tab), screen:tab.screen?.snapshot() ?? null });
+  const pane = tab => ({ tab:tab.id, generation:tab.generation, text:tab.text, status:status(tab), readOnly:!!tab.actionOutput, screen:tab.screen?.snapshot() ?? null });
   const state = entry => {
     const { active, split } = entry, selected = pane(active);
     return {
@@ -80,6 +100,13 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
   const send = entry => {
     if (visible === entry && !entry.view.webContents.isDestroyed()) entry.view.webContents.send('helios:terminal-output', state(entry));
   };
+  function wakeShellWaiters() {
+    for (const resolve of shellWaiters) resolve();
+    shellWaiters.clear();
+  }
+  function releaseShell(tab) {
+    if (shells.delete(tab)) wakeShellWaiters();
+  }
   function saveHistory(entry) {
     clearTimeout(entry.historyTimer);
     entry.historyTimer = undefined;
@@ -88,7 +115,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       path:entry.path, nextTab:entry.nextTab, active:entry.tabs.indexOf(entry.active),
       split:entry.split && {direction:entry.split.direction, indices:entry.split.tabs.map(tab=>entry.tabs.indexOf(tab))},
       splitRatios:entry.splitRatios,
-      tabs:entry.tabs.map(tab=>({name:tab.name, rows:tab.screen?.archive() ?? []})),
+      tabs:entry.tabs.map(tab=>({name:tab.name, rows:tab.screen?.archive() ?? [], actionOutput:tab.actionOutput})),
     });
     entry.historyDirty = false;
   }
@@ -108,6 +135,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
   }
   function detach(entry, notify = false) {
     if (visible !== entry) return;
+    clearInterval(outputTimer);
     visible = undefined;
     entry.actionPreview = undefined;
     if (entry.owner.isDestroyed()) return;
@@ -132,15 +160,63 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     }
     entry.active = tab;
   }
-  function addTab(entry, name) {
-    const tab = { id:randomUUID(), name:name ?? 'Shell '+entry.nextTab++, generation:0, text:'', status:'Shell stopped', columns:110, rows:30 };
+  function makeTab(name) {
+    return { id:randomUUID(), name, generation:0, text:'', status:'Shell stopped', columns:110, rows:30 };
+  }
+  function attachTab(entry, tab) {
+    tab.entry = entry;
     entry.tabs.push(tab);
     return tab;
+  }
+  function addTab(entry, name) {
+    return attachTab(entry,makeTab(name ?? 'Shell '+entry.nextTab++));
+  }
+  function attachActionTabs(entry) {
+    let attached = false;
+    for (const [tab, location] of pendingActionTabs) {
+      if (location.id !== entry.id) continue;
+      if (location.path !== entry.path || location.project !== entry.project) {
+        pendingActionTabs.delete(tab);
+        closeTab(tab);
+      } else if (entry.tabs.length < maxTabs) {
+        pendingActionTabs.delete(tab);
+        attachTab(entry,tab);
+        attached = true;
+      }
+    }
+    if (attached) touchHistory(entry);
+  }
+  function attachActionOutput(entry) {
+    if (entry.tabs.length >= maxTabs) return false;
+    let attached = false;
+    for (const report of actionOutput.read(entry)) {
+      if (entry.seenActionOutput.has(report.key)) continue;
+      const tab = addTab(entry,report.name);
+      const output = report.output.replace(/\r?\n/g,'\r\n');
+      tab.actionOutput = {key:report.key,ok:report.ok};
+      tab.generation = 1;
+      tab.status = outputStatus(report.ok);
+      tab.text = plainOutput()(output);
+      tab.screen = createScreen(tab.columns,tab.rows);
+      tab.screen.write(output);
+      entry.seenActionOutput.add(report.key);
+      attached = true;
+      if (entry.tabs.length >= maxTabs) break;
+    }
+    if (attached) touchHistory(entry);
+    return attached;
+  }
+  function trimPendingActions() {
+    for (const tab of pendingActionTabs.keys()) {
+      if (pendingActionTabs.size <= maxPendingActionTabs) break;
+      if (!backgroundActions.has(tab)) pendingActionTabs.delete(tab);
+    }
   }
   function closeTab(tab) {
     stop(tab);
     clearTimeout(tab.flush);
     tab.flush = undefined;
+    tab.entry = undefined;
   }
   function dispose(entry) {
     detach(entry);
@@ -166,7 +242,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     const wc = view.webContents;
     for (const event of ['will-navigate','will-redirect','will-frame-navigate','will-attach-webview']) wc.on(event,e=>e.preventDefault());
     wc.setWindowOpenHandler(()=>({action:'deny'}));
-    const entry = { owner, id, path, project, settled, view, handle:randomUUID(), tabs:[], nextTab:1, splitRatios:{right:50,down:50} };
+    const entry = { owner, id, path, project, settled, view, handle:randomUUID(), tabs:[], nextTab:1, splitRatios:{right:50,down:50}, seenActionOutput:new Set() };
     wc.on('before-input-event',(event,input)=>{
       if (visible===entry && !entry.suspended) projectTerminalShortcut(event,input,owner.webContents);
     });
@@ -177,8 +253,14 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
         const ratio = saved.splitRatios?.[direction];
         if (validSplitRatio(ratio)) entry.splitRatios[direction] = ratio;
       }
-      for (const {name, rows} of saved.tabs) {
+      for (const {name, rows, actionOutput} of saved.tabs) {
         const tab = addTab(entry,name);
+        if (actionOutput) {
+          tab.actionOutput = actionOutput;
+          tab.generation = 1;
+          tab.status = outputStatus(actionOutput.ok);
+          entry.seenActionOutput.add(actionOutput.key);
+        }
         if (rows.length) {
           tab.screen = createScreen(tab.columns,tab.rows,undefined,rows);
           tab.text = rowsText(rows);
@@ -222,6 +304,8 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
         catch (error) { dispose(entry); throw error; }
       }
       if (!current()) return denied();
+      attachActionTabs(entry);
+      attachActionOutput(entry);
       if (visible) detach(visible,true);
       entry.handle = randomUUID();
       visible = entry;
@@ -231,34 +315,62 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       entry.view.setBounds(box);
       entry.view.webContents.focus();
       send(entry);
+      outputTimer = setInterval(()=>{ if (!entry.suspended && attachActionOutput(entry)) send(entry); },2000);
+      outputTimer.unref();
       if (!entry.active.generation) void startShell(entry,entry.active,entry.handle);
       return {ok:true,handle:entry.handle};
     } catch (error) { return {ok:false,error:error.message}; }
     finally { opening = false; }
   });
-  ipcMain.on('helios:terminal-session-changed',async (event,id)=>{
+  ipcMain.on('helios:terminal-session-changed',async (event,id,settledHint,createdHint)=>{
     if (!isMainPage(event) || typeof id !== 'string' || !sessionId.test(id)) return;
     const entry = entries.get(id), owner = getWindow();
-    if (!entry || entry.owner !== owner) return;
-    const version = ownerVersions.get(owner), request = entry.settleRequest = {};
+    if (entry ? entry.owner !== owner : settledHint !== true && createdHint !== true) return;
+    observeOwner(owner);
+    const version = ownerVersions.get(owner), request = {};
+    sessionRequests.set(id,request);
     try {
-      const {path,project,settled} = await folder(id);
+      const location = await folder(id);
+      const {path,project,settled,settlement,worktreeCreatedAt,setup} = location;
       if (!isMainPage(event) || getWindow() !== owner || ownerVersions.get(owner) !== version ||
-          entries.get(id) !== entry || entry.settleRequest !== request || path !== entry.path || project !== entry.project) return;
-      const shouldSettle = settled && !entry.settled;
-      entry.settled = settled;
-      if (!shouldSettle) return;
-      for (const tab of entry.tabs) {
-        if (tab.stopOnSettle) {
-          stop(tab);
-          continue;
+          sessionRequests.get(id) !== request) return;
+      if (entry && entries.get(id) === entry && path === entry.path && project === entry.project) {
+        const shouldSettle = settled && !entry.settled;
+        entry.settled = settled;
+        if (shouldSettle) {
+          for (const tab of entry.tabs) {
+            if (tab.stopOnSettle) {
+              stop(tab);
+              continue;
+            }
+            const control = tab.child?.stdio[3];
+            if (tab.interactive && tab.status === 'Shell running' && tab.child?.stdin.writableLength === 0 &&
+                control?.writable && control.writableLength < 1024) control.write('settle\n');
+          }
+          send(entry);
         }
-        const control = tab.child?.stdio[3];
-        if (tab.interactive && tab.status === 'Shell running' && tab.child?.stdin.writableLength === 0 &&
-            control?.writable && control.writableLength < 1024) control.write('settle\n');
       }
-      send(entry);
+      if (settled) {
+        for (const [tab, job] of backgroundActions) {
+          if (tab.stopOnSettle && job.id === id && job.trigger === 'runOnWorktreeCreate') stop(tab);
+        }
+      }
+      if (path !== project) {
+        if (settled && settlement) {
+          await scheduleActions(id,location,'runOnSettle',settlement.at,settlement.id,claimedSettlements,
+            current=>current.settled && current.settlement?.id === settlement.id);
+        } else if ((location.setupManaged || setup) && worktreeCreatedAt !== undefined) {
+          claimedSetups.set(id,worktreeCreatedAt);
+          if (setup?.state === 'pending') await runRequiredSetup(id,location);
+          else setupAttempts.delete(id);
+        } else if (!settled && worktreeCreatedAt !== undefined) {
+          setupAttempts.delete(id);
+          await scheduleActions(id,location,'runOnWorktreeCreate',worktreeCreatedAt,worktreeCreatedAt,claimedSetups,
+            current=>!current.settled && current.worktreeCreatedAt === worktreeCreatedAt);
+        }
+      }
     } catch { /* Preserve shells when the session cannot be verified. */ }
+    finally { if (sessionRequests.get(id) === request) sessionRequests.delete(id); }
   });
   ipcMain.on('helios:terminal-layout', (event,handle,rect) => {
     if (!visible || !isMainPage(event) || visible.handle !== handle) return;
@@ -307,7 +419,8 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
   function launch(entry, tab, action) {
     const previousRows = entry.keepHistory ? tab.screen?.archive() : undefined;
     const {HOME,USER,LOGNAME,PATH,LANG,LC_CTYPE,TMPDIR} = process.env;
-    const env = Object.fromEntries(Object.entries({HOME,USER,LOGNAME,PATH,LANG,LC_CTYPE,TMPDIR,TERM:'xterm-256color'}).filter(([,v])=>v!==undefined));
+    const env = Object.fromEntries(Object.entries({HOME,USER,LOGNAME,PATH,LANG,LC_CTYPE,TMPDIR,TERM:'xterm-256color',
+      T3CODE_PROJECT_ROOT:action ? entry.project : undefined}).filter(([,v])=>v!==undefined));
     const args = ['-I',helper,String(tab.columns),String(tab.rows)];
     const stdio = ['pipe','pipe','pipe','pipe'];
     if (action) {
@@ -329,39 +442,125 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     const clean = plainOutput();
     const append = chunk => {
       tab.text = (tab.text + clean(chunk)).slice(-limit);
-      if (!tab.flush && entry === visible && shown(entry,tab)) tab.flush = setTimeout(()=>{
+      const current = tab.entry;
+      if (!tab.flush && current && current === visible && shown(current,tab)) tab.flush = setTimeout(()=>{
         tab.flush=undefined;
-        if (shown(entry,tab)) send(entry);
+        if (tab.entry === current && shown(current,tab)) send(current);
       },80);
     };
     child.stdout.setEncoding('utf8').on('data',chunk=>{
       screen.write(chunk);
       append(chunk);
-      if (entry.tabs.includes(tab)) touchHistory(entry);
+      if (tab.entry) touchHistory(tab.entry);
     });
     child.stderr.setEncoding('utf8').on('data',append);
     child.stdin.on('error',()=>{});
     child.stdio[3].on('error',()=>{});
     child.once('error',()=>{
       if (tab.child === child) tab.child = undefined;
-      shells.delete(tab);
+      releaseShell(tab);
       tab.status='Could not start the project shell';
-      if (entry.tabs.includes(tab)) send(entry);
+      if (tab.entry) send(tab.entry);
     });
     child.once('close',(code,signal)=>{
       if (tab.child === child) tab.child = undefined;
-      shells.delete(tab);
+      releaseShell(tab);
       if (tab.status !== 'Could not start the project shell') tab.status = tab.status === 'Stopping shell…' || signal || code > 128
         ? 'Shell stopped' : 'Shell exited' + (code ? ' ('+code+')' : '');
-      if (entry.tabs.includes(tab)) send(entry);
+      if (tab.entry) send(tab.entry);
     });
     if (action) {
       const script = child.stdio[4];
       script.on('error',()=>{});
       script.end(action.command+'\0');
     }
+    return child;
+  }
+  async function scheduleActions(id, {path,project}, trigger, at, event, claims, isCurrent) {
+    if (!receipts || at < receipts.epoch || claims.get(id) === event || brainOwnsActions(project,at)) return;
+    const since = trigger+'Since';
+    const eligible = actions.read(project).filter(action=>action[trigger] && action[since] < at);
+    if (!eligible.length) return;
+    const key = JSON.stringify([id,trigger,event]);
+    if (!receipts.claim(key,{pid:process.pid})) return;
+    claims.set(id,event);
+    const ok = await runActions(id,{path,project},trigger,eligible,current=>claims.get(id) === event && isCurrent(current)).catch(()=>false);
+    receipts.finish(key,ok?'succeeded':'failed');
+  }
+  async function runRequiredSetup(id, location) {
+    const {setup} = location;
+    if (brainOwnsActions(location.project,setup.at)) return;
+    const earlier = setupAttempts.get(id);
+    let result = earlier?.attempt === setup.attempt ? earlier.result : undefined;
+    if (!result) {
+      result = (async()=>{
+        if (!receipts || setup.at < receipts.epoch) return false;
+        const key = JSON.stringify([id,'required-setup',setup.attempt]);
+        if (!receipts.claim(key,{pid:process.pid})) {
+          const state = receipts.read(key);
+          return state==='started' && receipts.running(key) ? undefined : state==='succeeded';
+        }
+        const eligible = actions.read(location.project).filter(action=>
+          action.runOnWorktreeCreate && action.runOnWorktreeCreateSince <= setup.at);
+        const ok = await runActions(id,location,'runOnWorktreeCreate',eligible,current=>
+          current.setup?.state === 'pending' && current.setup.attempt === setup.attempt).catch(()=>false);
+        receipts.finish(key,ok?'succeeded':'failed');
+        return ok;
+      })().catch(()=>false);
+      setupAttempts.set(id,{attempt:setup.attempt,result});
+    }
+    const ok = await result;
+    if (ok===undefined) {
+      if (setupAttempts.get(id)?.result===result) setupAttempts.delete(id);
+    } else if (!quitting) await reportWorktreeSetup(id,setup.attempt,ok?'ready':'failed');
+  }
+  function brainOwnsActions(project, at) {
+    const background = actions.background(project);
+    return !!background && background.enabledAt < at;
+  }
+  async function runActions(id, {path,project}, trigger, eligible, isCurrent) {
+    const since = trigger+'Since';
+    let succeeded = true;
+    for (const action of eligible) {
+      for (;;) {
+        if (quitting) return false;
+        if (shells.size >= maxShells) await new Promise(resolve=>shellWaiters.add(resolve));
+        if (quitting) return false;
+        const current = await folder(id);
+        if (quitting || current.path !== path || current.project !== project || !isCurrent(current)) return false;
+        if (shells.size < maxShells) break;
+      }
+      const saved = actions.read(project).find(item=>item.id === action.id);
+      if (!saved?.[trigger] || saved[since] !== action[since] || saved.command !== action.command) {
+        succeeded = false;
+        continue;
+      }
+      const existing = entries.get(id);
+      const tab = makeTab(saved.name);
+      if (existing?.path === path && existing.project === project && existing.tabs.length < maxTabs) attachTab(existing,tab);
+      else pendingActionTabs.set(tab,{id,path,project});
+      shells.add(tab);
+      backgroundActions.set(tab,{id,trigger});
+      trimPendingActions();
+      try {
+        const child = launch(tab.entry ?? {path,project},tab,saved);
+        if (tab.entry) send(tab.entry);
+        const cleanExit = await new Promise(resolve=>child.once('close',(code,signal)=>resolve(code===0 && !signal)));
+        succeeded &&= cleanExit;
+      } catch {
+        succeeded = false;
+        tab.status = 'Could not start the project action';
+        if (tab.entry) send(tab.entry);
+      } finally {
+        releaseShell(tab);
+        backgroundActions.delete(tab);
+        trimPendingActions();
+      }
+    }
+    return succeeded;
   }
   async function startShell(entry,tab,handle) {
+    if (tab.actionOutput) return denied();
     if (tab.child || tab.starting) return {ok:true};
     if (shells.size >= maxShells) return {ok:false,error:'Stop a project shell before starting another'};
     shells.add(tab);
@@ -374,7 +573,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
     } catch { return {ok:false,error:'Could not open the project shell'}; }
     finally {
       tab.starting = false;
-      if (!tab.child) shells.delete(tab);
+      if (!tab.child) releaseShell(tab);
       if (entry.tabs.includes(tab)) send(entry);
     }
   }
@@ -401,16 +600,29 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
         return {ok:true};
       } catch (error) { return {ok:false,error:error.message}; }
     }
-    if (['actions-list','action-save','action-remove','action-run','action-import-preview','action-import'].includes(action)) {
+    if (['actions-list','action-save','action-remove','action-run','action-import-preview','action-import','action-background'].includes(action)) {
       if (entry.actionPending) return {ok:false,error:'A project action request is already in progress'};
       entry.actionPending = true;
       try {
         const location = await folder(entry.id);
         const current = () => entry === visible && !entry.suspended && entry.handle === handle && entry.active === tab;
         if (!current() || location.path !== entry.path || location.project !== entry.project) return denied();
-        if (action === 'actions-list') return {ok:true,actions:actions.read(entry.project)};
-        if (action === 'action-save') return {ok:true,actions:actions.save(entry.project,value ?? {})};
-        if (action === 'action-remove') return {ok:true,actions:actions.remove(entry.project,value)};
+        const response = list => ({ok:true,actions:list,background:actions.background(entry.project)});
+        if (action === 'actions-list') return response(actions.read(entry.project));
+        if (action === 'action-save') return response(actions.save(entry.project,value ?? {}));
+        if (action === 'action-remove') return response(actions.remove(entry.project,value));
+        if (action === 'action-background') {
+          if (typeof value!=='boolean') return denied();
+          if (value && !actions.background(entry.project)) {
+            if (!await confirmBackgroundActions(entry.owner,entry.project)) {
+              return {...response(actions.read(entry.project)),cancelled:true};
+            }
+            const latest = await folder(entry.id);
+            if (!current() || latest.path!==entry.path || latest.project!==entry.project) return denied();
+          }
+          actions.setBackground(entry.project,value);
+          return response(actions.read(entry.project));
+        }
         if (action === 'action-import-preview') {
           entry.actionPreview = undefined;
           const {candidates,skipped} = await readT3Actions(entry.path);
@@ -426,7 +638,7 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
             || !indices.every(i=>Number.isInteger(i) && i >= 0 && i < preview.candidates.length)) return denied();
           const result = actions.importActions(entry.project,indices.map(i=>preview.candidates[i]));
           entry.actionPreview = undefined;
-          return {ok:true,actions:result};
+          return response(result);
         }
         const saved = actions.read(entry.project).find(item=>item.id===value);
         if (!saved) throw Error('This project action no longer exists');
@@ -532,6 +744,8 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder })
       entry.active = entry.split?.tabs.find(item=>item!==tab) ?? entry.tabs[Math.min(index,entry.tabs.length-1)];
       entry.split = null;
       closeTab(tab);
+      attachActionTabs(entry);
+      attachActionOutput(entry);
       touchHistory(entry);
       flushHistory(entry);
       send(entry);

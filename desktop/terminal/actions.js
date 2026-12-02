@@ -6,8 +6,9 @@
     const importOpen = get('action-import-open'), importPanel = get('action-import');
     const importList = get('action-import-candidates'), importSummary = get('action-import-summary');
     const importConfirm = get('action-import-confirm'), importBack = get('action-import-back');
-    const {name, command, stopOnSettle} = form.elements;
-    let binding, editing, preview, saved = [], busy = false;
+    const backgroundSetting = get('action-background-setting'), backgroundInput = get('action-background');
+    const {name, command, stopOnSettle, runOnSettle, runOnWorktreeCreate} = form.elements;
+    let binding, editing, preview, saved = [], background = null, busy = false;
 
     function reset() {
       editing = undefined;
@@ -15,14 +16,19 @@
       cancel.hidden = true;
     }
     function showSettlement(container, action) {
-      if (!action.stopOnSettle) return;
-      const note = document.createElement('small');
-      note.className = 'action-settlement-note';
-      note.textContent = 'Stops when chat settles';
-      container.append(note);
+      for (const [enabled, text] of [[action.stopOnSettle, 'Stops when chat settles'], [action.runOnSettle, 'Runs in worktree when chat settles'], [action.runOnWorktreeCreate, 'Runs when a worktree chat is created']]) {
+        if (!enabled) continue;
+        const note = document.createElement('small');
+        note.className = 'action-settlement-note';
+        note.textContent = text;
+        container.append(note);
+      }
     }
     function render() {
       list.hidden = form.hidden = importOpen.hidden = !!preview;
+      backgroundSetting.hidden = !!preview;
+      backgroundInput.checked = background !== null;
+      backgroundInput.disabled = busy;
       importOpen.disabled = busy;
       importPanel.hidden = !preview;
       if (preview) {
@@ -74,6 +80,8 @@
           name.value = action.name;
           command.value = action.command;
           stopOnSettle.checked = action.stopOnSettle === true;
+          runOnSettle.checked = action.runOnSettle === true;
+          runOnWorktreeCreate.checked = action.runOnWorktreeCreate === true;
           cancel.hidden = false;
           name.focus();
         });
@@ -108,7 +116,8 @@
           }
           preview = {token:result.token,candidates,indices,selected:new Set(),skipped:result.skipped+result.candidates.length-candidates.length};
         } else {
-          saved = result.actions;
+          if (Array.isArray(result.actions)) saved = result.actions;
+          if ('background' in result) background = result.background;
           if (action === 'action-import') preview = undefined;
           if (action === 'action-save' || action === 'action-remove' && editing === value) reset();
         }
@@ -122,12 +131,14 @@
     open.onclick = () => {
       if (!binding || busy || dialog.open) return;
       saved = [];
+      background = null;
       preview = undefined;
       reset();
       dialog.showModal();
       perform('actions-list');
     };
     get('actions-close').onclick = () => dialog.close();
+    backgroundInput.onchange = () => perform('action-background', backgroundInput.checked);
     importOpen.onclick = async () => {
       await perform('action-import-preview');
       if (preview && dialog.open) (importList.querySelector('input') ?? importBack).focus();
@@ -147,7 +158,7 @@
     cancel.onclick = () => { reset(); name.focus(); };
     form.onsubmit = event => {
       event.preventDefault();
-      perform('action-save', {id:editing, name:name.value.trim(), command:command.value, stopOnSettle:stopOnSettle.checked});
+      perform('action-save', {id:editing, name:name.value.trim(), command:command.value, stopOnSettle:stopOnSettle.checked, runOnSettle:runOnSettle.checked, runOnWorktreeCreate:runOnWorktreeCreate.checked});
     };
     return state => {
       if (dialog.open && binding?.handle !== state.handle) dialog.close();

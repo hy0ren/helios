@@ -5,7 +5,7 @@
 .signin-mark{color:var(--ink);margin-bottom:10px}
 .signin-mark .tb-wordmark{width:116px;height:24px}
 .signin-status{display:flex;align-items:center;gap:8px;font-size:var(--t-xs);color:var(--ember-hi)}
-.signin-status .dot{width:7px;height:7px;border-radius:50%;background:var(--ember)}
+.signin-status .dot{width:7px;height:7px;border-radius:50%;corner-shape:round;background:var(--ember)}
 .signin h1{font-size:var(--t-h1);font-weight:600;line-height:1.2}
 .signin-sub{color:var(--ink-2);max-width:40ch}
 .signin-go{margin-top:8px;width:100%}

@@ -34,14 +34,14 @@
   .ph-tab{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:var(--ph-bar);
     color:var(--ink-3);font:500 var(--t-xs)/1 var(--ui)}
   .ph-tab .ic{width:22px;height:22px}
-  .ph-ic{position:relative;display:grid;place-items:center;width:44px;height:28px;border-radius:var(--r-pill)}
+  .ph-ic{position:relative;display:grid;place-items:center;width:44px;height:28px;border-radius:var(--r-ctl)}
   .ph-tab:active .ph-ic{background:var(--hover)}
   .ph-tab[aria-current="page"]{color:var(--ink)}
   .ph-tab[aria-current="page"] .ph-ic{background:var(--raised)}
   /* the rail's ember marker, turned to sit on the bar's top edge */
   .ph-tab[aria-current="page"]::before{content:"";position:absolute;top:-1px;left:50%;width:28px;height:2px;margin-left:-14px;background:var(--ember)}
   .ph-tab[aria-expanded="true"]{color:var(--ink)}
-  .ph-dot{position:absolute;top:2px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--ember);box-shadow:0 0 0 2px var(--bezel)}
+  .ph-dot{position:absolute;top:2px;right:9px;width:8px;height:8px;border-radius:50%;corner-shape:round;background:var(--ember);box-shadow:0 0 0 2px var(--bezel)}
 
   /* the section's page list: a sheet above the tab bar */
   .side{left:8px;right:8px;top:auto;bottom:calc(var(--ph-bar) + env(safe-area-inset-bottom) + 8px);width:auto;max-height:min(70dvh,560px)}

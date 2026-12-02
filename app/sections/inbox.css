@@ -5,7 +5,7 @@
 
 /* the ember dot marks only Needs you rows; every other row is read by its title weight alone */
 .sec-command.view-inbox .nf-row .lrow-lead{height:18px}
-.sec-command.view-inbox .nf-dot{width:7px;height:7px;border-radius:50%;background:var(--ember)}
+.sec-command.view-inbox .nf-dot{width:7px;height:7px;border-radius:50%;corner-shape:round;background:var(--ember)}
 .sec-command.view-inbox .nf-row:not(.read) .lrow-title{font-weight:600}
 .sec-command.view-inbox .nf-row.read .lrow-title{font-weight:400;color:var(--ink-2)}
 .sec-command.view-inbox .nf-done{color:var(--ink-2)}

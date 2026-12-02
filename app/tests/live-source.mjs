@@ -195,7 +195,7 @@ try {
   const t0 = Date.now();
   await page.locator('#conn-banner[data-conn="unreachable"]:not([hidden])').waitFor({ timeout: 15000 });
   console.log(`unreachable after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  await page.locator('#main-scroll .sh-health', { hasText: 'Unreachable' }).waitFor();
+  await page.getByRole('region', { name: 'Mac Studio health' }).getByText('Unreachable', { exact: true }).waitFor();
   await page.locator('#main-scroll .row', { hasText: 'No link' }).waitFor();
   await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));
   await writeFile(join(vault, 'Helios/People/rae.md'), person('rae', 'Rae Offline'));

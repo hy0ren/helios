@@ -90,9 +90,14 @@ try {
   await page.evaluate(()=>Helios.closeSettings());
   await page.locator('dialog.settings-dlg[open]').waitFor({state:'hidden'});
   const chip = page.locator('#hp-effort');
-  await page.locator('#hp-model').click(); await page.getByRole('menuitem', { name: /^Effort/ }).click();
-  assert.deepEqual(await page.locator('[role="menu"] [role^="menuitem"]').evaluateAll(i => i.map(x => x.innerText.split('\n')[0])), ['Low', 'Medium', 'High', 'Extra high', 'Max']);
-  await page.locator('[role="menu"] [role^="menuitem"]').filter({ hasText: 'Extra high' }).click();
+  await page.locator('#hp-model').click();
+  const modelPicker=page.getByRole('dialog',{name:'Model and intelligence'});
+  const intelligence=modelPicker.getByRole('slider',{name:'Intelligence'});
+  await intelligence.waitFor();
+  assert.deepEqual(await modelPicker.locator('.model-picker-stops span').allTextContents(),['Low','Medium','High','Extra high','Max']);
+  await intelligence.press('End'); await intelligence.press('ArrowLeft');
+  await modelPicker.getByRole('button',{name:'Apply',exact:true}).click();
+  await modelPicker.waitFor({state:'detached'});
   assert.equal(await chip.textContent(), 'Extra high');
   let sent;
   await page.route('**/api/chat', r => { sent = JSON.parse(r.request().postData()); r.abort(); });

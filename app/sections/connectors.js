@@ -83,7 +83,8 @@
   const pill = (text, tone = '') => h.badge(esc(text), tone, 'cn-pill');
   const access = (c) => pill(c.access, /read-only/i.test(c.access) ? '' : 'arc');
   const stopPill = (text) => pill(text, 'stop');
-  const syncPill = (c) => c.last === 'Live' ? h.pill('Live') : pill(`Synced ${c.last}`);
+  /* only the access level is a capsule; when it last synced is quiet text, so a long list doesn't read as a wall of chips */
+  const syncPill = (c) => c.last === 'Live' ? h.pill('Live') : `<span class="cn-sync">Synced ${esc(c.last)}</span>`;
   /* the tier, as Helios's privacy model names it: a calm icon and tint, never ember */
   const TIER_BADGE = { local: 'Local', summary: 'Summary', cloud: 'Cloud' }, TIER_ICON = { local: 'home', summary: 'filter', cloud: 'globe' }, TIER_TONE = { local: 'go', summary: 'arc', cloud: '' };
   const tierBadge = (k) => h.badge(ic(TIER_ICON[k], 's14') + TIER_BADGE[k], TIER_TONE[k], `cn-tier ${k}`);

@@ -10,13 +10,14 @@ import type { Runner, JobEnd } from './jobs/runner.ts';
 // System/Comms; a DM or an @mention starts a job for that agent and its answer posts back. Agents post and spawn
 // subagents through job tools. Every rule lives here: hops, subagent limits, and which messages a cloud agent may read.
 export type Level = 'local' | 'cloud';
-export interface Channel { id: string; name: string; topic: string; kind: 'channel' | 'dm'; agent?: string; created: string; archived?: boolean }
-export interface Message { id: string; ts: string; channel: string; from: string; name?: string; text: string; thread?: string; job?: string; sub?: string; hop: number; level: Level; deleted?: boolean }
+export interface Channel { id: string; name: string; topic: string; kind: 'channel' | 'dm'; agent?: string; members?: string[]; created: string; archived?: boolean }
+export interface Message { id: string; ts: string; channel: string; from: string; name?: string; text: string; thread?: string; job?: string; sub?: string; hop: number; level: Level; deleted?: boolean; edited?: string; pinned?: boolean; reactions?: Record<string, string[]> }
 interface Work { job: string; agent: AgentDef; channel: string; thread?: string; hop: number; sub: boolean; subs: number; since: string; parent?: string }
 
 export const MAX_HOPS = 3, MAX_SUBS = 4, CONTEXT = 20;
 const DIR = 'System/Comms', CHANNELS = `${DIR}/channels.json`;
-const ID = /^[a-z0-9][a-z0-9-]{0,39}$/, MSG = /^m-[0-9a-f-]{36}$/;
+const ID = /^[a-z0-9][a-z0-9-]{0,39}$/, MSG = /^m-[0-9a-f-]{36}$/, EVERYONE = /(?<![\w@])@(channel|here)(?![\w-])/i;
+export const REACTIONS = ['👍', '✅', '👀', '❤️', '🎉', '❓'];
 const isLocal = (a: AgentDef) => a.tool === 'local-coder' || a.tool === 'local-general';
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 
@@ -74,6 +75,23 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     return msg;
   }
 
+  // Every change to one stored message (delete, Daniel's edit, pin, reaction): an atomic rewrite under the write lock.
+  async function rewrite(channelId: string, id: string, fn: (m: Message) => void): Promise<Message> {
+    await channel(channelId);
+    if (!MSG.test(id)) throw new Error('No such message');
+    const hit = await serial(async () => {
+      const list = await messages(channelId), m = list.find(x => x.id === id);
+      if (!m) throw new Error('No such message');
+      fn(m);
+      const file = await d.vault.resolve(`${DIR}/${channelId}.jsonl`), tmp = `${file}.tmp-${randomUUID()}`;
+      await writeFile(tmp, list.map(x => JSON.stringify(x) + '\n').join(''), { flag: 'wx' });
+      await rename(tmp, file);
+      return m;
+    });
+    changed();
+    return hit;
+  }
+
   const agentOf = (id: string) => d.agents.get(id) ?? subDefs.get(id);
   function mentioned(text: string): AgentDef[] {
     const names = new Set([...text.matchAll(/@([a-z0-9][\w-]*)/gi)].map(m => m[1].toLowerCase()));
@@ -83,12 +101,13 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
   const readable = (a: AgentDef, list: Message[]) => list.filter(m => !m.deleted && (isLocal(a) || m.level === 'cloud'));
   const who = (m: Message) => m.from === 'daniel' ? 'Daniel' : m.from === 'helios' ? 'Helios' : m.name ?? agentOf(m.from)?.n ?? m.from;
 
-  function brief(a: AgentDef, c: Channel, context: Message[], sub = false) {
+  function brief(a: AgentDef, c: Channel, context: Message[], pinned: Message[], sub = false) {
     const where = c.kind === 'dm' ? `a direct message with Daniel` : `the #${c.name} channel`;
     const lines = context.map(m => `[${who(m)}] ${m.text}`).join('\n\n');
+    const pins = pinned.length ? `Pinned in this channel:\n\n${pinned.map(m => `[${who(m)}] ${m.text.slice(0, 500)}`).join('\n\n')}\n\n` : '';
     return `You are ${a.n} in Helios Comms, in ${where}. Your final answer is posted there as your reply, so write it as a chat message: short, plain, no preamble.\n`
       + (sub ? '' : `Helios tools: comms_post sends a message to a channel (mention @name to bring another agent in), comms_read reads a channel, comms_spawn starts a subagent for a piece of the work and waits for its answer.\n`)
-      + `\nThe conversation so far:\n\n${lines}`;
+      + `\n${pins}The conversation so far:\n\n${lines}`;
   }
 
   // Start a job for an agent that was messaged; its answer posts back in the same place.
@@ -96,11 +115,11 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     const thread = m.thread ?? (c.kind === 'dm' ? undefined : m.id);
     if (a.paused) { await append({ channel: c.id, from: 'helios', text: `${a.n} is paused.`, thread, hop: m.hop, level: 'cloud' }); return; }
     const all = await messages(c.id), here = all.filter(x => thread ? x.id === thread || x.thread === thread : !x.thread);
-    const context = readable(a, here).slice(-CONTEXT);
+    const context = readable(a, here).slice(-CONTEXT), pinned = readable(a, all).filter(x => x.pinned).slice(-10);
     let job = '', ended: Promise<JobEnd> | undefined;
     try {
       // The wait is registered before the job starts, so even a job that ends at once is heard.
-      await d.runner.startDef(a, brief(a, c, context), { onCreate: id => { job = id; ended = d.runner.waitEnd(id); work.set(id, { job: id, agent: a, channel: c.id, thread, hop: m.hop + 1, sub: false, subs: 0, since: now().toISOString() }); changed(); } });
+      await d.runner.startDef(a, brief(a, c, context, pinned), { onCreate: id => { job = id; ended = d.runner.waitEnd(id); work.set(id, { job: id, agent: a, channel: c.id, thread, hop: m.hop + 1, sub: false, subs: 0, since: now().toISOString() }); changed(); } });
     } catch (e) {
       work.delete(job); changed();
       await append({ channel: c.id, from: 'helios', text: `${a.n} couldn't start: ${(e as Error).message}`, thread, hop: m.hop, level: 'cloud' });
@@ -122,12 +141,37 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     const c = await channel(m.channel);
     const targets = new Map<string, AgentDef>();
     if (c.kind === 'dm' && m.from === 'daniel' && c.agent) { const a = d.agents.get(c.agent); if (a) targets.set(a.id, a); }
+    // Daniel's @channel or @here wakes the channel's members (every agent without a list); paused agents are skipped silently.
+    if (c.kind === 'channel' && m.from === 'daniel' && EVERYONE.test(m.text)) for (const a of d.agents.list()) if (!a.paused && (!c.members || c.members.includes(a.id))) targets.set(a.id, a);
     for (const a of mentioned(m.text)) targets.set(a.id, a);
     targets.delete(m.from);
     for (const a of targets.values()) await wake(a, c, m);
   }
 
   const text = (t: unknown) => { if (typeof t !== 'string' || !t.trim() || t.length > 20_000) throw new Error('Write a message'); return t.trim(); };
+  // Channel members are known agent ids; none (or an empty list) means every agent.
+  const memberIds = (v: unknown): string[] | undefined => {
+    if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) throw new Error('Members are agent ids');
+    const ids = [...new Set(v as string[])];
+    for (const id of ids) if (!d.agents.get(id)) throw new Error(`No agent named ${id}`);
+    return ids.length ? ids : undefined;
+  };
+  // Daniel edits his own message; an edit never re-routes, so it wakes nobody.
+  async function editMessage(channelId: string, id: string, v: unknown) {
+    const t = text(v);
+    return rewrite(channelId, id, m => {
+      if (m.from !== 'daniel') throw new Error('Only your own messages can be edited');
+      if (m.deleted) throw new Error('That message was deleted');
+      m.text = t; m.edited = now().toISOString();
+    });
+  }
+  // Any message can be pinned; agents read the pins in their briefing.
+  async function pinMessage(channelId: string, id: string, pinned: boolean) {
+    return rewrite(channelId, id, m => {
+      if (m.deleted) throw new Error('That message was deleted');
+      if (pinned) m.pinned = true; else delete m.pinned;
+    });
+  }
   async function threadOf(channelId: string, t: unknown): Promise<string | undefined> {
     if (t === undefined || t === null || t === '') return undefined;
     if (typeof t !== 'string' || !MSG.test(t)) throw new Error('No such thread');
@@ -149,7 +193,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       };
     },
     messages: (id: string) => messages(id).then(ms => ms.slice(-500)),
-    async createChannel(input: { name?: unknown; topic?: unknown }) {
+    async createChannel(input: { name?: unknown; topic?: unknown; members?: unknown }) {
       const name = typeof input?.name === 'string' ? slug(input.name) : '';
       if (!name || name.startsWith('dm-')) throw new Error('Give the channel a name');
       const topic = typeof input.topic === 'string' ? input.topic.trim().slice(0, 200) : '';
@@ -157,12 +201,14 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
         const list = await readChannels();
         if (list.some(c => c.id === name)) throw new Error(`#${name} already exists`);
         const c: Channel = { id: name, name, topic, kind: 'channel', created: now().toISOString() };
+        const members = input.members === undefined ? undefined : memberIds(input.members);
+        if (members) c.members = members;
         await writeChannels([...list.filter(x => x.created), c]);
         changed();
         return c;
       });
     },
-    async updateChannel(id: string, input: { name?: unknown; topic?: unknown }) {
+    async updateChannel(id: string, input: { name?: unknown; topic?: unknown; members?: unknown }) {
       if (!input || typeof input !== 'object') throw new Error('Give a name or a topic');
       return editChannels(list => {
         const c = list.find(x => x.id === id && !x.archived);
@@ -176,6 +222,12 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
         if (input.topic !== undefined) {
           if (typeof input.topic !== 'string') throw new Error('Give a topic');
           c.topic = input.topic.trim().slice(0, 200);
+        }
+        if (input.members !== undefined) {
+          if (c.kind === 'dm') throw new Error('A direct message has one agent');
+          if (c.id === 'general') throw new Error('#general has every agent');
+          const members = memberIds(input.members);
+          if (members) c.members = members; else delete c.members;
         }
         return c;
       });
@@ -192,19 +244,34 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     },
     // Daniel removes his own message; it leaves a marker so a thread under it still reads.
     async deleteMessage(channelId: string, id: string) {
-      await channel(channelId);
-      if (!MSG.test(id)) throw new Error('No such message');
-      await serial(async () => {
-        const list = await messages(channelId), m = list.find(x => x.id === id);
-        if (!m) throw new Error('No such message');
+      await rewrite(channelId, id, m => {
         if (m.from !== 'daniel') throw new Error('Only your own messages can be deleted');
         m.text = ''; m.deleted = true;
-        const file = await d.vault.resolve(`${DIR}/${channelId}.jsonl`), tmp = `${file}.tmp-${randomUUID()}`;
-        await writeFile(tmp, list.map(x => JSON.stringify(x) + '\n').join(''), { flag: 'wx' });
-        await rename(tmp, file);
       });
-      changed();
       return { ok: true };
+    },
+    // PATCH body: { text } edits Daniel's message; { pinned } pins or unpins any message. Never both.
+    async updateMessage(channelId: string, id: string, input: { text?: unknown; pinned?: unknown }) {
+      const keys = input && typeof input === 'object' ? Object.keys(input) : [];
+      if (keys.includes('text') && keys.includes('pinned')) throw new Error('Send text or pinned, not both');
+      if (keys.includes('pinned')) {
+        if (typeof input.pinned !== 'boolean') throw new Error('Pin or unpin');
+        return pinMessage(channelId, id, input.pinned);
+      }
+      if (keys.includes('text')) return editMessage(channelId, id, input.text);
+      throw new Error('Send text or pinned');
+    },
+    // Toggles Daniel's reaction; an emoji outside REACTIONS is refused.
+    async react(channelId: string, id: string, emoji: unknown) {
+      if (typeof emoji !== 'string' || !REACTIONS.includes(emoji)) throw new Error('Pick a reaction');
+      const key = emoji;
+      return rewrite(channelId, id, m => {
+        if (m.deleted) throw new Error('That message was deleted');
+        const reactions = { ...m.reactions }, users = reactions[key] ?? [];
+        const next = users.includes('daniel') ? users.filter(x => x !== 'daniel') : [...users, 'daniel'];
+        if (next.length) reactions[key] = next; else delete reactions[key];
+        if (Object.keys(reactions).length) m.reactions = reactions; else delete m.reactions;
+      });
     },
     // ponytail: a full scan of every channel; an index when Comms holds more than a few thousand messages.
     async search(q: unknown) {

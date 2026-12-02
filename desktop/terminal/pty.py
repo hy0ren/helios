@@ -47,9 +47,10 @@ def session_processes(session, strict=False):
 signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGHUP, stop)
 action = sys.argv[3:] == ["--action"]
+sandbox = sys.argv[4] if len(sys.argv) == 5 and sys.argv[3] == "--sandbox-shell" else None
 startup = None
 settle_read = settle_write = None
-if not action:
+if not action and sandbox is None:
     startup = tempfile.TemporaryDirectory(prefix="helios-shell-")
     # This private startup file replaces the skipped user rc files. Only the active
     # line editor can read settlement requests, so a builtin running in zsh is safe.
@@ -91,13 +92,16 @@ if pid == 0:
         # Keep the stored command out of process arguments and terminal echo.
         script = 'IFS= read -r -d "" helios_action <&4 || exit 1; exec 4<&-; eval "$helios_action"'
         os.execve("/bin/zsh", ["zsh", "-f", "-c", script], os.environ)
+    if sandbox is not None:
+        tty = os.ttyname(0)
+        os.execve("/usr/bin/sandbox-exec", ["sandbox-exec", "-D", "HELIOS_PTY=" + tty, "-f", sandbox, "/bin/zsh", "-f", "-i"], os.environ)
     os.close(settle_write)
     os.set_inheritable(settle_read, True)
     env = dict(os.environ, ZDOTDIR=startup.name, HELIOS_SETTLE_FD=str(settle_read))
     os.execve("/bin/zsh", ["zsh", "-d", "-i"], env)
 if action:
     os.close(4)
-else:
+elif settle_read is not None:
     os.close(settle_read)
     os.set_blocking(settle_write, False)
 

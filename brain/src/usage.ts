@@ -1,12 +1,12 @@
 import { spawn, execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 export interface UsageWindow { label: string; usedPct: number; resetsAt: string | null }
 export interface ToolUsage {
-  tool: 'claude' | 'codex' | 'cursor'; name: string; status: 'ok' | 'not-linked' | 'signed-out' | 'not-installed' | 'unavailable';
+  tool: 'claude' | 'codex' | 'cursor' | 'antigravity'; name: string; status: 'ok' | 'not-linked' | 'signed-out' | 'not-installed' | 'unavailable';
   plan?: string; windows: UsageWindow[]; banked: { title: string; expiresAt: string | null }[]; bankedKnown: boolean; credits?: string; note?: string; seenAt?: string;
 }
 type Rpc = () => Promise<any>;
@@ -66,15 +66,53 @@ export function parseCursor(out: string): ToolUsage {
   return { ...base, status: 'unavailable', note: 'Signed in, but Cursor’s command line doesn’t report usage. Its limits are monthly, on the Cursor dashboard.' };
 }
 
-export function createUsage(o: { home?: string; codex?: Rpc; cursor?: () => Promise<string>; now?: () => number } = {}) {
+const ANTIGRAVITY_APPS = ['/Applications/Antigravity.app', '/Applications/Antigravity IDE.app'];
+const antigravityBins = (home: string) => ['agy', join(home, '.local/bin/agy'), join(home, '.antigravity/bin/agy'), '/opt/homebrew/bin/agy', '/usr/local/bin/agy'];
+const realAntigravity = (home: string) => async () => {
+  let last: any;
+  for (const bin of antigravityBins(home)) {
+    try {
+      const { stdout } = await promisify(execFile)(bin, ['--version'], { timeout: 15_000 });
+      return stdout;
+    } catch (e: any) {
+      last = e;
+      if (e?.code !== 'ENOENT') throw e;
+    }
+  }
+  for (const app of ANTIGRAVITY_APPS) {
+    if (await stat(app).then(s => s.isDirectory(), () => false)) return 'app-installed';
+  }
+  throw last;
+};
+export function parseAntigravity(out: string | Record<string, any>, now = Date.now()): ToolUsage {
+  const base = { tool: 'antigravity' as const, name: 'Antigravity', windows: [], banked: [], bankedKnown: false };
+  if (out && typeof out === 'object') {
+    const win = (name: string, w: any): UsageWindow | null => { if (!w || typeof w.used_percentage !== 'number') return null; const resetsAt = when(w.resets_at), passed = !!resetsAt && Date.parse(resetsAt) <= now; return { label: name, usedPct: passed ? 0 : pct(w.used_percentage), resetsAt: passed ? null : resetsAt }; };
+    const windows = [win('5 hours', out.rate_limits?.five_hour), win('Weekly', out.rate_limits?.seven_day)].filter(Boolean) as UsageWindow[];
+    const seenAt = when(out.at);
+    if (windows.length) return { ...base, status: 'ok', windows, ...(seenAt ? { seenAt } : {}), note: 'Updates from Antigravity.' };
+  }
+  const text = typeof out === 'string' ? out : '';
+  if (text === 'app-installed') return { ...base, status: 'unavailable', note: 'Installed, but Antigravity doesn’t expose quota limits outside the app. Check usage in Antigravity.' };
+  if (/not logged in|sign in|unauthenticated/i.test(text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''))) return { ...base, status: 'signed-out', note: 'Run agy to sign in with your Google account.' };
+  return { ...base, status: 'unavailable', note: 'Installed, but Antigravity’s CLI doesn’t report quota non-interactively. Check /usage in agy or the Antigravity app.' };
+}
+
+export function createUsage(o: { home?: string; codex?: Rpc; cursor?: () => Promise<string>; antigravity?: () => Promise<string>; now?: () => number } = {}) {
   const now = o.now ?? Date.now, home = o.home ?? homedir();
   let cached: { at: number; tools: ToolUsage[] } | null = null, running: Promise<ToolUsage[]> | null = null;
   const failed = (tool: ToolUsage['tool'], name: string, e: any): ToolUsage => ({ tool, name, status: e?.code === 'ENOENT' ? 'not-installed' : 'unavailable', windows: [], banked: [], bankedKnown: false, note: e?.code === 'ENOENT' ? 'Not installed on this Mac.' : 'Couldn’t read it just now.' });
+  const readAntigravity = async () => {
+    const snap = await readFile(join(home, '.gemini/antigravity/helios-usage.json'), 'utf8').then(s => parseAntigravity(JSON.parse(s), now())).catch(() => null);
+    if (snap?.status === 'ok') return snap;
+    return (o.antigravity ?? realAntigravity(home))().then(out => parseAntigravity(out, now())).catch(e => failed('antigravity', 'Antigravity', e));
+  };
   const read = async () => {
     const tools = await Promise.all([
       readFile(join(home, '.claude/helios-usage.json'), 'utf8').then(s => parseClaude(JSON.parse(s), now())).catch(() => parseClaude(null, now())),
       (o.codex ?? realCodex)().then(parseCodex).catch(e => failed('codex', 'Codex', e)),
       (o.cursor ?? realCursor)().then(parseCursor).catch(e => failed('cursor', 'Cursor', e)),
+      readAntigravity(),
     ]);
     cached = { at: now(), tools };
     return tools;

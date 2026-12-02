@@ -108,9 +108,50 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
     return { approvalId: id };
   }
 
+// Extract a short one-line purpose from a SKILL.md (YAML frontmatter `description:` first, else first prose line).
+function skillDesc(body: string | null | undefined): string {
+  if (!body) return 'A skill in the hub.';
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(body);
+  if (fm) {
+    const lines = fm[1].split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^description:\s*(.*)$/.exec(lines[i]);
+      if (!m) continue;
+      let val = m[1].trim();
+      if (!val || /^[>|][+-]?$/.test(val)) {
+        const next: string[] = [];
+        for (let j = i + 1; j < lines.length && /^[ \t]+/.test(lines[j]); j++) next.push(lines[j].trim());
+        val = next.join(' ').trim();
+      } else if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1).trim();
+      }
+      if (val) return val.length > 160 ? val.slice(0, 157).trimEnd() + '…' : val;
+    }
+  }
+  const rest = fm ? body.slice(fm[0].length) : body;
+  for (const raw of rest.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('```') || line.startsWith('<!--') || /^[-*_]{3,}$/.test(line)) continue;
+    const clean = line.replace(/^[-*+]\s+/, '').replace(/`([^`]+)`/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').trim();
+    if (clean) return clean.length > 160 ? clean.slice(0, 157).trimEnd() + '…' : clean;
+  }
+  return 'A skill in the hub.';
+}
+
+// Non-secret display metadata for an MCP server (never includes secret values, only env key names).
+function mcpMeta(s: McpServer | undefined) {
+  if (!s) return { tr: 'Local command', run: '', sec: null as string | null };
+  const secKeys = Object.entries(s.env ?? {}).filter(([k, v]) => SECRET.test(k) || v.startsWith('keychain:')).map(([k]) => k);
+  return {
+    tr: s.url ? 'Remote URL' : 'Local command',
+    run: s.url ?? [s.command, ...(s.args ?? [])].filter(Boolean).join(' '),
+    sec: secKeys.length ? secKeys.join(', ') : null,
+  };
+}
+
   // The prototype's Tool rows: one per hub item, a state per tool (ok, diff, miss, wait).
   async function records() {
-    const { changes, m, states } = await plan(), at = new Date().toISOString();
+    const { changes, m, states, skillBodies } = await plan(), at = new Date().toISOString();
     const st = (item: string) => d.adapters.map(a => {
       const c = changes.find(x => x.key === `${a.id}:${item}`);
       if (waiting.has(`${a.id}:${item}`)) return 'wait';
@@ -122,9 +163,9 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
     const base = (id: string) => ({ id, upd: 'Now', createdAt: at, updatedAt: at, provenance: { kind: 'vault', ref: id.startsWith('skill:') ? 'Tools/skills' : id === 'instructions' ? 'Tools/AGENTS.md' : 'Tools/mcp.json' } });
     return [
       ...(m.instructions !== null ? [{ ...base('instructions'), g: 'Instruction files', name: 'AGENTS.md', sub: 'Global', kind: 'Instructions', st: st('instructions'), what: 'Your global instructions for every coding tool.' }] : []),
-      ...m.skills.map(n => ({ ...base(`skill:${n}`), g: 'Skills', name: n, sub: 'Skill', kind: 'Skill', st: st(`skill:${n}`), what: 'A skill in the hub.', family: family(`skill:${n}`) })),
+      ...m.skills.map(n => ({ ...base(`skill:${n}`), g: 'Skills', name: n, sub: 'Skill', kind: 'Skill', st: st(`skill:${n}`), what: skillDesc(skillBodies.get(n)), family: family(`skill:${n}`) })),
       ...Object.entries(m.mcp).map(([n, s]) => ({ ...base(`mcp:${n}`), g: 'MCP servers', name: n, sub: s.url ? 'Remote' : 'Local', kind: 'MCP server',
-        st: st(n), what: s.url ? `Connects to ${s.url}` : `Runs ${[s.command, ...(s.args ?? [])].join(' ')}`, family: family(n) })),
+        st: st(n), what: s.url ? `Connects to ${s.url}` : `Runs ${[s.command, ...(s.args ?? [])].join(' ')}`, meta: mcpMeta(s), family: family(n) })),
       ...outside(states, 'skill:', s => s.skills.filter(n => !m.skills.includes(n))),
       ...outside(states, '', s => Object.keys(s.mcp).filter(n => !m.mcp[n])),
     ];
@@ -134,8 +175,10 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
       return all.map(n => {
         const where = d.adapters.filter((_, i) => found[i].includes(n)).map(a => NAMES[a.id]);
         const plugin = states.map(s => s.plugins?.[prefix + n]).find(Boolean), from = plugin ? `${plugin} plugin` : where.join(', ');
+        const server = skill ? undefined : states.find(s => s.mcp[n])?.mcp[n];
         return { ...base(skill ? `skill:${n}` : `mcp:${n}`), provenance: { kind: 'service', ref: from },
-          g: skill ? 'Skills' : 'MCP servers', name: n, sub: plugin ? from : 'Not in the hub', kind: skill ? 'Skill' : 'MCP server', outside: true, from, family: family(prefix + n),
+          g: skill ? 'Skills' : 'MCP servers', name: n, sub: plugin ? from : server ? (server.url ? 'Remote' : 'Local') : 'Not in the hub', kind: skill ? 'Skill' : 'MCP server', outside: true, from, family: family(prefix + n),
+          ...(server ? { meta: mcpMeta(server) } : {}),
           st: found.map(f => (f.includes(n) ? 'ok' : 'off')),
           what: `Only in ${where.join(', ')}${plugin ? `, from the ${plugin} plugin` : ''}. Not in the hub, so Helios shows it but doesn't sync it.` };
       });
