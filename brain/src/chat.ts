@@ -20,7 +20,7 @@ const deep = (e: string) => e === 'High' || e === 'Extra high' || e === 'Max';
 
 export interface ChatRequest {
   chatId?: string; text: string; choice: RouteRequest['choice']; effort: 'Low' | 'Medium' | 'High' | 'Extra high' | 'Max';
-  fast?: boolean; ultra?: boolean; thinking?: boolean; model?: string;
+  fast?: boolean; ultra?: boolean; thinking?: boolean; model?: string; skills?: string[];
   context: string[]; via?: 'voice'; forceLocal?: boolean; inlineContext?: { text: string; section: string; sensitivity?: Sensitivity }[];
 }
 export interface ChatEvent { event: 'meta' | 'text' | 'thinking' | 'done' | 'error'; data: Record<string, unknown> }
@@ -31,6 +31,7 @@ interface Dependencies {
   ground?: (text: string) => Promise<{ passages: ChatSource[]; block: string }>;
   replyMs?: number; keepMs?: number; capabilities?: Pick<ReturnType<typeof createCapabilities>, 'claude' | 'codex'>;
   instructions?: () => Promise<string>;   // Daniel's custom instructions (Settings), for chat replies only
+  skills?: { load(name: string): Promise<string> };
 }
 const rank = { cloud: 0, summary: 1, local: 2 };
 const stricter = (a: Sensitivity, b: Sensitivity): Sensitivity => rank[a] >= rank[b] ? a : b;
@@ -52,6 +53,7 @@ export function validateChatRequest(value: unknown): ChatRequest {
     || (r.via !== undefined && r.via !== 'voice')
     || (r.forceLocal !== undefined && typeof r.forceLocal !== 'boolean')
     || (r.model !== undefined && (!['Claude', 'Codex', 'Antigravity'].includes(r.choice) || !validModelName(r.model)))
+    || (r.skills !== undefined && (!Array.isArray(r.skills) || r.skills.length > 10 || r.skills.some(s => typeof s !== 'string' || !/^[A-Za-z0-9][\w.-]{0,60}$/.test(s))))
     || [r.fast, r.ultra, r.thinking].some(b => b !== undefined && typeof b !== 'boolean')
     || (r.inlineContext !== undefined && (!Array.isArray(r.inlineContext) || r.inlineContext.length > 50 || r.inlineContext.some(c => !c || typeof c.text !== 'string' || c.text.length > 200_000 || typeof c.section !== 'string' || !c.section || (c.sensitivity !== undefined && !['cloud', 'summary', 'local'].includes(c.sensitivity)))))) throw new Error('Invalid chat request');
   return r;
@@ -127,7 +129,19 @@ export function createChatService(deps: Dependencies) {
       let prompt = `${body}\nContext:\n${contexts.join('\n\n')}`;
       if (routing.summarizeFirst) prompt = await localText([{ role: 'system', content: 'Produce a privacy-preserving summary of this conversation and context for a cloud assistant. Remove private source details and identifiers; retain only the abstract request and necessary non-sensitive context.' }, { role: 'user', content: `${grounded.block}\n\n${prompt}` }], controller.signal);
       const custom = (await deps.instructions?.().catch(() => '') ?? '').trim();
-      const system = (grounded.block ? grounded.block + '\n\n' : '') + (target === 'free' ? FREE_SYSTEM : 'You are Helios.') + (custom ? `\n\nDaniel's instructions:\n${custom}` : '') + (deep(req.effort) ? '\n\nThink step by step.' : '');
+      const inlineSkills = [...req.text.matchAll(/(?:^|\s)\/skill\s+([A-Za-z0-9][\w.-]{0,60})\b/gi)].map(m => m[1]);
+      const skillNames = [...new Set([...(req.skills ?? []), ...inlineSkills])].slice(0, 10);
+      const loadedSkills: string[] = [];
+      if (deps.skills) {
+        for (const name of skillNames) {
+          const skillBody = await deps.skills.load(name).catch(() => null);
+          if (skillBody) loadedSkills.push(`Skill "${name}":\n${skillBody.trim()}`);
+        }
+      }
+      const isGoal = /(?:^|\s)\/goal(?:\s|$)/i.test(req.text);
+      const goalBlock = isGoal ? '\n\nGoal mode: Work thoroughly and autonomously toward Daniel\'s goal until it is fully complete. Break the work into clear steps, verify each result, and only stop when the goal is achieved or you are genuinely blocked.' : '';
+      const skillsBlock = loadedSkills.length ? `\n\nLoaded skills (follow these instructions for this request):\n\n${loadedSkills.join('\n\n---\n\n')}` : '';
+      const system = (grounded.block ? grounded.block + '\n\n' : '') + (target === 'free' ? FREE_SYSTEM : 'You are Helios.') + (custom ? `\n\nDaniel's instructions:\n${custom}` : '') + skillsBlock + goalBlock + (deep(req.effort) || isGoal ? '\n\nThink step by step.' : '');
       const cliPrompt = `${system}\n\n${prompt}`;
       // Daniel's saved model per provider; effort is passed through, never a model swap.
       const choices = await deps.models.choices?.() ?? DEFAULT_CHOICES, wanted = EFFORT[req.effort];

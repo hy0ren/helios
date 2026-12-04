@@ -202,6 +202,8 @@
   /* repaint a block and put focus back on the same control, counted from the end so a panel added near the top doesn't shift it */
   const FOCUSABLE = '[tabindex], a, button';
   function repaint(el, html) {
+    const fresh = document.createElement('template'); fresh.innerHTML = html;
+    if (fresh.innerHTML === el.innerHTML) return;   /* nothing changed: keep the nodes, so focus and anything mid-read stay put */
     const all = [...el.querySelectorAll(FOCUSABLE)], from = el.contains(document.activeElement) ? all.length - all.indexOf(document.activeElement) : 0;
     el.innerHTML = html;
     if (from) { const next = [...el.querySelectorAll(FOCUSABLE)]; next[next.length - from]?.focus({ preventScroll: true }); }

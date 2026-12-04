@@ -2,17 +2,25 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { validScreenshot } from './image.ts';
+import { MAX_SCREENSHOTS, validScreenshot } from './image.ts';
 
-type Excerpt = {name:string;text:string;at?:number} & ({kind?:'file'} | {kind:'reply';source:number;comment?:string;localOnly?:boolean});
+type Excerpt = {name:string;text:string;at?:number} & ({kind?:'file'} | {kind:'paste'} | {kind:'upload';uploadId:string} | {kind:'reply';source:number;comment?:string;localOnly?:boolean});
 type PromptImage = {kind:'attachment'|'preview';data:string};
-type PromptDraft = {text:string;excerpts?:Excerpt[];localOnly?:boolean;image?:PromptImage};
+type PromptDraft = {text:string;excerpts?:Excerpt[];localOnly?:boolean;image?:PromptImage;images?:PromptImage[]};
 type StashedPrompt = PromptDraft & {id:string;createdAt:string};
 const MAX_TEXT = 200_000;
 const MAX_ENTRIES = 20;
 const MAX_BYTES = 4 * 1024 * 1024;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const record = (value: unknown): value is Record<string,unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+function promptImage(value: unknown): PromptImage {
+  if (!record(value) || (value.kind !== 'attachment' && value.kind !== 'preview') || !validScreenshot(value.data)) throw Error('Invalid prompt image');
+  return {kind:value.kind,data:value.data};
+}
+export function stashMetadata({image,images,...entry}: StashedPrompt) {
+  return {...entry,...(image?{imageKind:image.kind}:{}),...(images?{imageKinds:images.map(item=>item.kind)}:{})};
+}
 
 function draft(value: unknown): PromptDraft {
   const input = typeof value === 'string' ? {text:value} : value;
@@ -32,8 +40,13 @@ function draft(value: unknown): PromptDraft {
       size += 2;
     }
     const content = {name:item.name,text:item.text,...(at === undefined ? {} : {at})};
-    size += (size ? 2 : 0) + item.text.length + 2*item.text.split('\n').length;
-    if (item.kind === 'reply') {
+    size += (size ? 2 : 0) + (item.kind === 'upload' ? 0 : item.text.length + 2*item.text.split('\n').length);
+    if (item.kind === 'upload') {
+      if (item.text !== '' || /[\x00-\x1f\x7f/\\]/.test(item.name) || Buffer.byteLength(item.name, 'utf8') > 255 ||
+          typeof item.uploadId !== 'string' || !uuid.test(item.uploadId)) throw Error('Invalid prompt upload');
+      size += `Uploaded file: ${item.name}\n@upload:${item.uploadId}`.length;
+      excerpts.push({...content,kind:'upload',uploadId:item.uploadId});
+    } else if (item.kind === 'reply') {
       const {source,comment,localOnly} = item;
       if (!item.text.trim() || typeof source !== 'number' || !Number.isSafeInteger(source) || source <= 0 ||
           (comment !== undefined && (typeof comment !== 'string' || comment.length > 4000)) ||
@@ -41,6 +54,9 @@ function draft(value: unknown): PromptDraft {
       const note = comment?.trim();
       size += 'Assistant quote\n'.length + (note ? '\n\nComment: '.length + note.length : 0);
       excerpts.push({...content,kind:'reply',source,...(comment ? {comment} : {}),...(localOnly ? {localOnly} : {})});
+    } else if (item.kind === 'paste') {
+      size += 'Pasted text\n'.length;
+      excerpts.push({...content,kind:'paste'});
     } else {
       if (item.kind !== undefined && item.kind !== 'file') throw Error('Invalid prompt excerpt');
       size += (item.kind === 'file' ? 'File excerpt from \n' : 'Terminal excerpt from \n').length + item.name.length;
@@ -48,14 +64,14 @@ function draft(value: unknown): PromptDraft {
     }
     if (size > MAX_TEXT) throw Error('Invalid prompt draft');
   }
-  let image: PromptImage | undefined;
-  if (input.image !== undefined) {
-    if (!record(input.image) || (input.image.kind !== 'attachment' && input.image.kind !== 'preview') ||
-        !validScreenshot(input.image.data)) throw Error('Invalid prompt image');
-    image = {kind:input.image.kind,data:input.image.data};
+  const image = input.image===undefined ? undefined : promptImage(input.image);
+  let images: PromptImage[] | undefined;
+  if (input.images!==undefined) {
+    if (image || !Array.isArray(input.images) || input.images.length<1 || input.images.length>MAX_SCREENSHOTS) throw Error('Invalid prompt images');
+    images = Array.from(input.images,promptImage);
   }
-  if (!input.text.trim() && !excerpts.length && !image) throw Error('Invalid prompt draft');
-  return {text:input.text,...(excerpts.length ? {excerpts} : {}),...(input.localOnly ? {localOnly:true} : {}),...(image ? {image} : {})};
+  if (!input.text.trim() && !excerpts.length && !image && !images) throw Error('Invalid prompt draft');
+  return {text:input.text,...(excerpts.length ? {excerpts} : {}),...(input.localOnly ? {localOnly:true} : {}),...(image ? {image} : {}),...(images ? {images} : {})};
 }
 
 export function promptStashStore(dataDir: string) {

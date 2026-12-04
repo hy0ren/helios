@@ -62,7 +62,7 @@ export async function modelOptions(home = homedir(), caps?: Pick<ReturnType<type
 }
 
 const SEEDS = fileURLToPath(new URL('../seed/agents/', import.meta.url));
-const LABEL: Record<AgentTool, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Helios Coder', 'local-general': 'Helios General', hermes: 'Hermes Agent', cursor: 'Cursor', opencode: 'OpenCode' };
+const LABEL: Record<AgentTool, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Local coder', 'local-general': 'Helios General', hermes: 'Hermes Agent', cursor: 'Cursor', opencode: 'OpenCode' };
 
 // Every workspace is its own folder in the shared Workspaces folder: the agent users can't reach Daniel's home, and
 // ops/agent-user.sh (run as root) is only ever handed a path in here. APFS is case-insensitive, so overlap is too.
@@ -135,6 +135,9 @@ function agentPatch(input: unknown): Partial<Pick<AgentDef, 'paused' | 'limits' 
 
 export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string }) {
   let byId = new Map<string, AgentDef>();
+  // One at a time: a reload that read the notes before a save would otherwise put the old limits back.
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
   const seedDir = d.seedDir ?? SEEDS;
 
   const REMOVED = 'System/RemovedAgents.md';
@@ -218,6 +221,7 @@ export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string 
     return paths;
   }
 
-  return { seed, load, patch, place, remove, get: (id: string) => byId.get(id), list: () => [...byId.values()], note: (id: string) => byId.get(id)?.path };
+  return { seed, load: () => serial(load), patch: (id: string, input: unknown) => serial(() => patch(id, input)),
+    place: (id: string, b: string, fl: number) => serial(() => place(id, b, fl)), remove: (id: string) => serial(() => remove(id)), get: (id: string) => byId.get(id), list: () => [...byId.values()], note: (id: string) => byId.get(id)?.path };
 }
 export type Agents = ReturnType<typeof createAgents>;

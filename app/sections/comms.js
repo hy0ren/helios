@@ -7,13 +7,18 @@
   const H = window.Helios;
   if (!H || !H.addViews) return;
   const h = H.h, esc = h.esc;
-  const GROUP_MS = 5 * 60000, NEAR = 40, DAY = 864e5, READ_KEY = 'helios.comms.read.v1', DRAFT_KEY = 'helios.comms.drafts.v1',
+  const GROUP_MS = 5 * 60000, NEAR = 40, DAY = 864e5, MAX = 20000, WARN = 18000, READ_KEY = 'helios.comms.read.v1', DRAFT_KEY = 'helios.comms.drafts.v1',
     SIDE_KEY = 'helios.comms.side.v1', STAR_KEY = 'helios.comms.star.v1', MUTE_KEY = 'helios.comms.mute.v1', SAVED_KEY = 'helios.comms.saved.v1';
   /* the six reactions the brain accepts (REACTIONS in brain/src/comms.ts); @channel is the everyone entry of the agent list */
   const REACT = { '👍': 'Thumbs up', '✅': 'Done', '👀': 'Looking', '❤️': 'Love', '🎉': 'Celebrate', '❓': 'Question' };
   const EVERYONE = { id: 'channel', n: 'Everyone', role: 'Everyone in this channel', everyone: true };
   const C = { channels: [], agents: [], working: [], msgs: {}, loaded: false, inited: false, thread: null, drawer: false, stick: true,
-    search: null, jump: null, unread: null, started: new Map(), open: new Set(), fresh: 0, stopping: new Set(), dels: new Map(), editing: null };
+    search: null, jump: null, unread: null, started: new Map(), open: new Set(), fresh: 0, stopping: new Set(), dels: new Map(), editing: null,
+    profile: null, error: null };
+  const SUGGEST = ['What are you working on?', 'Summarize what you did today', 'What’s blocking you?'];
+  /* the composer's formatting row; null draws a separator */
+  const FMT = [['mention', 'Mention an agent', 'at'], null, ['bold', 'Bold', 'bold'], ['code', 'Code', 'code'], ['block', 'Code block', 'code-block'], ['quote', 'Quote', 'quote']];
+  const held = () => !!(H.live && H.conn && H.conn.readOnly);
   let root = null, page = null, lastPage = null, seq = 0, searchTimer = 0, searchSeq = 0, seenFor = null, seenIds = null;
 
   /* ---------- time and identity ---------- */
@@ -145,7 +150,7 @@
       (mine ? btn('edit', 'Edit', 'pen') + btn('delete', 'Delete message', 'trash') : '') + '</div>';
   }
   /* a message still on its way reads Sending; one that failed keeps its text and offers Retry or Remove */
-  const stateHtml = m => (m.failed ? `<div class="cm-unsent"><span>Didn't send</span><button type="button" class="btn btn-ghost sm" data-retry="${esc(m.id)}">Retry</button>` +
+  const stateHtml = m => (m.queued ? `<div class="cm-unsent wait"><span>Sends when the Mac Studio is back</span><button type="button" class="btn btn-ghost sm" data-remove="${esc(m.id)}">Remove</button></div>` : m.failed ? `<div class="cm-unsent"><span>Didn't send</span><button type="button" class="btn btn-ghost sm" data-retry="${esc(m.id)}">Retry</button>` +
     `<button type="button" class="btn btn-ghost sm" data-remove="${esc(m.id)}">Remove</button></div>` : m.pending ? '<span class="cm-state">Sending</span>' : '');
   /* a reply count shows up to three distinct repliers as tiny tiles before the count */
   function msgHtml(m, list, cont) {
@@ -165,11 +170,8 @@
   function logHtml(c, list) {
     const tops = list.filter(m => !m.thread), work = C.working.filter(w => w.channel === c.id), u = C.unread;
     let html = '', day = null, grp = null, open = false, divided = false;
-    if (!tops.length) {
-      const n = agentName(c.agent);
-      html = c.kind === 'dm' ? `<p class="cm-empty">Message ${esc(n)}. ${esc(n)} answers here.</p>`
-        : `<div class="cm-intro"><h2>#${esc(c.name)}</h2>${c.topic ? `<p>${esc(c.topic)}</p>` : ''}<p>Mention @scout or any agent to bring them in.</p></div>`;
-    }
+    /* the brain sends the latest 500; below that the whole history is here, so it opens with the channel's intro */
+    html = list.length < 500 ? introHtml(c, tops.length) : '<p class="cm-older">Showing the latest 500 messages. Search finds older ones.</p>';
     tops.forEach(m => {
       const k = dkey(ms(m.ts)), who = whoOf(m), key = m.from + '|' + (m.name || '');
       if (k !== day) {
@@ -184,8 +186,9 @@
       const head = !grp || grp.key !== key || ms(m.ts) - grp.last > GROUP_MS;
       if (head) {
         if (open) html += '</div></div>';
+        const nm = who.cls === 'ai' && !who.sub && agentOf(m.from) ? `<button type="button" class="cm-name" data-profile="${esc(m.from)}">${esc(who.name)}</button>` : `<b class="cm-name">${esc(who.name)}</b>`;
         html += `<div class="cm-grp${who.sub ? ' sub' : ''}"><div class="${tileOf(who, m)}" aria-hidden="true">${esc(who.ini)}</div>` +
-          `<div class="cm-col"><div class="cm-meta"><b class="cm-name">${esc(who.name)}</b><time class="num" datetime="${iso(m.ts)}" title="${full(m.ts)}">${clock(m.ts)}</time></div>`;
+          `<div class="cm-col"><div class="cm-meta">${nm}<time class="num" datetime="${iso(m.ts)}" title="${full(m.ts)}">${clock(m.ts)}</time></div>`;
         open = true;
       }
       grp = { key, last: ms(m.ts) };
@@ -197,15 +200,58 @@
   const statusOf = a => (isWorking(a.id) ? '<span class="dot run" aria-hidden="true"></span><span class="sr-only">working</span>'
     : a.paused ? '<span class="dot off" aria-hidden="true"></span><span class="sr-only">paused</span>' : '');
   function memberRow(a, c) {
-    const st = statusOf(a), dm = dmOf(a.id), w = C.working.find(x => x.agent === a.id), prog = w ? workInfo(w).prog : '';
+    const st = statusOf(a), w = C.working.find(x => x.agent === a.id), prog = w ? workInfo(w).prog : '';
     const rm = hasList(c) ? `<button type="button" class="btn btn-icon sm cm-mem-x" data-remove-member="${esc(a.id)}" aria-label="Remove ${esc(a.n)} from #${esc(c.name)}" data-tip="Remove from channel">${H.icon('x')}</button>` : '';
     const inner = `<span class="${tileOf({ cls: 'ai' }, { from: a.id })}" aria-hidden="true">${esc(ini(a.n))}</span>` +
       `<span class="cm-mem-main"><span class="cm-mem-n">${esc(a.n)}</span><span class="cm-mem-r">${esc([a.role, a.tool].filter(Boolean).join(', '))}</span>` +
       (prog ? `<span class="cm-mem-p">${esc(prog)}</span>` : '') + `</span>` +
       `<span class="cm-mem-s">${st}</span>`;
-    /* a DM row opens the DM; the remove control sits beside the link, never inside it */
-    return `<div class="cm-member">` + (dm ? `<a class="cm-mem-open" href="#/comms/${encodeURIComponent(pageIdOf(dm))}">${inner}</a>` : inner) + rm + '</div>';
+    /* a row opens the agent's profile; the remove control sits beside it, never inside it */
+    return `<div class="cm-member"><button type="button" class="cm-mem-open" data-profile="${esc(a.id)}">${inner}</button>` + rm + '</div>';
   }
+  /* the start of a channel's history: what it is for, who is in it, and a way in */
+  function introHtml(c, n) {
+    if (c.kind === 'dm') {
+      const a = agentOf(c.agent), nm = esc(agentName(c.agent)), sub = a ? [a.role, a.tool].filter(Boolean).join(', ') : '';
+      return `<div class="cm-intro dm"><span class="${tileOf({ cls: 'ai' }, { from: c.agent })} lg" aria-hidden="true">${esc(ini(agentName(c.agent)))}</span>` +
+        `<h2>${nm}</h2>${sub ? `<p class="cm-intro-sub">${esc(sub)}</p>` : ''}<p>This is the start of your conversation with ${nm}. ${nm} answers here and can start subagents for parts of a job.</p>` +
+        (n ? '' : '<div class="cm-intro-row">' + SUGGEST.map(s => `<button type="button" class="btn btn-ghost sm cm-suggest" data-suggest="${esc(s)}">${esc(s)}</button>`).join('') + '</div>') + '</div>';
+    }
+    const mem = membersOf(c), nm = esc(c.name);
+    const tiles = mem.slice(0, 4).map(a => `<span class="cm-tile ai" aria-hidden="true">${esc(ini(a.n))}</span>`).join('');
+    return `<div class="cm-intro"><span class="cm-intro-mark" aria-hidden="true">#</span><h2>#${nm}</h2>` +
+      `<p>This is the start of #${nm}.${c.topic ? ' ' + esc(c.topic) : ''}</p>${n ? '' : '<p>Mention @scout or any agent to bring them in.</p>'}` +
+      `<div class="cm-intro-row"><button type="button" class="cm-stack" data-cm="side-open" aria-label="Show ${mem.length} ${mem.length === 1 ? 'member' : 'members'}"><span class="cm-who">${tiles}</span><span class="num">${mem.length}</span></button>` +
+      `<button type="button" class="btn btn-ghost sm" data-cm="topic">${c.topic ? 'Edit topic' : 'Add a topic'}</button>` +
+      (listable(c) ? '<button type="button" class="btn btn-ghost sm" data-cm="agents">Add agents</button>' : '') + '</div></div>';
+  }
+  /* an agent's profile in the right pane: status, what it is doing, what it said lately, where it is */
+  function profileHtml(a, c) {
+    const n = esc(a.n), inDm = c.kind === 'dm', dm = dmOf(a.id);
+    const work = C.working.filter(w => w.agent === a.id || (w.sub && (parentJob(w) || {}).agent === a.id)), top = work.find(w => !w.sub);
+    const wc = top && C.channels.find(ch => ch.id === top.channel);
+    const st = isWorking(a.id) ? `<span class="dot run" aria-hidden="true"></span>Working${wc ? ' in ' + esc(chanLabel(wc)) : ''}`
+      : a.paused ? '<span class="dot off" aria-hidden="true"></span>Paused' : '<span class="dot ok" aria-hidden="true"></span>Available';
+    const recent = Object.values(C.msgs).flat().filter(m => m.from === a.id && !m.sub && !m.deleted).sort(byTs).slice(-4).reverse();
+    const rooms = C.channels.filter(ch => ch.kind !== 'dm' && (!hasList(ch) || ch.members.includes(a.id)));
+    const facts = [['Handle', '@' + a.id], ['Role', a.role], ['Runs on', a.tool]].filter(f => f[1]);
+    const head = (t, x) => `<h3 class="cm-prof-h">${t}${x != null ? `<span class="ro">${x}</span>` : ''}</h3>`;
+    return `<div class="cm-side-head">${inDm ? '' : `<button type="button" class="btn btn-icon" data-profile-back aria-label="Back to members" data-tip="Back to members">${H.icon('chevron-left')}</button>`}` +
+      `<h2>Profile</h2><button type="button" class="btn btn-icon cm-close-narrow" data-cm="close-drawer" aria-label="Close profile">${H.icon('x')}</button></div>` +
+      `<div class="cm-prof"><span class="${tileOf({ cls: 'ai' }, { from: a.id })} lg" aria-hidden="true">${esc(ini(a.n))}</span>` +
+      `<h3 class="cm-prof-n" tabindex="-1">${n}</h3><p class="cm-prof-s">${st}</p><div class="cm-prof-acts">` +
+      (!inDm && dm ? `<a class="btn btn-primary sm" href="#/comms/${encodeURIComponent(pageIdOf(dm))}">Message</a>` : '') +
+      (inDm ? '' : `<button type="button" class="btn sm" data-mention="${esc(a.id)}">Mention</button>`) +
+      (H.agents && H.agents.get && H.agents.get(a.id) ? `<button type="button" class="btn btn-ghost sm" data-open-agent="${esc(a.id)}">Open in Agents</button>` : '') + '</div></div>' +
+      `<dl class="cm-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` +
+      (work.length ? head('Working on') + workHtml(work) : '') +
+      (recent.length ? head('Recent messages') + recent.map(x => `<button type="button" class="cm-hit" data-hit="${esc(x.id)}" data-ch="${esc(x.channel)}"${x.thread ? ` data-thread="${esc(x.thread)}"` : ''}>` +
+        `<span class="cm-hit-meta"><b>${esc(chanLabel(C.channels.find(ch => ch.id === x.channel) || { name: x.channel }))}</b><time class="num" title="${full(x.ts)}">${esc(dayLabel(x.ts))}, ${clock(x.ts)}</time></span>` +
+        `<span class="cm-hit-t">${esc(x.text)}</span></button>`).join('') : '') +
+      (rooms.length ? head('Channels', rooms.length) + '<div class="cm-rooms">' + rooms.map(ch => `<a class="cm-room" href="#/comms/${encodeURIComponent(pageIdOf(ch))}"${ch.id === c.id ? ' aria-current="page"' : ''}>#${esc(ch.name)}</a>`).join('') + '</div>' : '');
+  }
+  const toolbarHtml = () => FMT.map(f => f ? `<ui-toolbar-button><button type="button" class="btn btn-icon sm" data-fmt="${f[0]}" aria-label="${f[1]}" data-tip="${f[1]}">${H.icon(f[2])}</button></ui-toolbar-button>`
+    : '<ui-toolbar-separator></ui-toolbar-separator>').join('');
   /* Search hits: the match is wrapped in <mark> (arc text, set in CSS); the text is escaped first */
   function markText(text, q) {
     const s = String(text), low = s.toLowerCase(), needle = q.toLowerCase();
@@ -235,7 +281,8 @@
       const wait = H.live && !C.loaded;
       title.textContent = wait ? 'Comms' : 'Not found';
       topic.textContent = '';
-      log.innerHTML = `<p class="cm-empty">${wait ? 'Loading your channels.' : 'No channel or agent by that name. Pick one on the left.'}</p>`;
+      log.innerHTML = wait && C.error ? `<div class="cm-empty cm-failed" role="alert"><p>Couldn’t load Comms. ${esc(C.error)}</p><button type="button" class="btn sm" data-cm="reload">Try again</button></div>`
+        : `<p class="cm-empty">${wait ? 'Loading your channels.' : 'No channel or agent by that name. Pick one on the left.'}</p>`;
       paintSide(null, []);
       paintJump();
       root.querySelector('.cm-pins').hidden = true;
@@ -280,7 +327,9 @@
     const body = root.querySelector('.cm-side-body'), tf = root.querySelector('.cm-thread');
     const th = c && C.thread && C.thread.ch === c.id ? list.find(m => m.id === C.thread.root) : null;
     if (C.thread && !th) C.thread = null;
-    const mode = th ? 'thread' : 'members', flip = !!body.dataset.mode && body.dataset.mode !== mode;
+    /* a DM's pane is its agent's profile; in a channel a member's name opens theirs */
+    const pid = !th && c ? (C.profile && C.profile.ch === c.id ? C.profile.agent : c.kind === 'dm' ? c.agent : null) : null, pa = pid ? agentOf(pid) : null;
+    const mode = th ? 'thread' : pa ? 'profile' : 'members', flip = !!body.dataset.mode && body.dataset.mode !== mode;
     body.dataset.mode = mode;
     if (th) {
       body.innerHTML = `<div class="cm-side-head"><h2>Thread</h2><button type="button" class="btn btn-icon" data-close-thread aria-label="Close thread">${H.icon('x')}</button></div>` +
@@ -290,6 +339,9 @@
       paintMd(body);
       tf.hidden = false;
       tf.querySelector('textarea').placeholder = 'Reply in thread';
+    } else if (pa) {
+      body.innerHTML = profileHtml(pa, c);
+      tf.hidden = true;
     } else {
       const shown = membersOf(c), working = shown.filter(a => isWorking(a.id)), paused = shown.filter(a => !isWorking(a.id) && a.paused), free = shown.filter(a => !isWorking(a.id) && !a.paused);
       const ck = c ? c.id : '';
@@ -341,12 +393,15 @@
     });
   }
   /* the right pane folds away on a wide canvas when Members is closed for this channel, unless a thread is open in it */
-  const folded = () => { const c = chanOf(page); return !!c && !C.thread && !!sideMap()[c.id]; };
+  const folded = () => { const c = chanOf(page); return !!c && !C.thread && !C.profile && !!sideMap()[c.id]; };
   function apply() {
     if (!root) return;
     const cm = root.querySelector('.cm');
     cm.classList.toggle('drawer', C.drawer); cm.classList.toggle('side-off', folded());
-    root.querySelector('.cm-side-toggle').setAttribute('aria-expanded', String(narrow() ? C.drawer : !folded()));
+    const tg = root.querySelector('.cm-side-toggle'), oc = chanOf(page);
+    tg.setAttribute('aria-expanded', String(narrow() ? C.drawer : !folded()));
+    tg.textContent = oc && oc.kind === 'dm' ? 'Profile' : 'Members';
+    root.querySelector('.cm-offline').hidden = !held();
     root.querySelector('.cm-saved').setAttribute('aria-pressed', String(!!(C.search && C.search.saved)));
     root.querySelector('.cm-pins').setAttribute('aria-pressed', String(!!(C.search && C.search.pins)));
   }
@@ -356,8 +411,13 @@
   const mention = ta => { const pos = ta.selectionStart, m = /(^|\s)@([A-Za-z0-9_-]*)$/.exec(ta.value.slice(0, pos)); return m ? { start: pos - m[2].length - 1, pos, q: m[2].toLowerCase() } : null; };
   function bindComposer(ta, pop, form, draftKey, slash) {
     let list = [], i = 0, off = false;
-    const send = form.querySelector('button[type="submit"]');
-    ta._sync = () => { send.disabled = !ta.value.trim(); };
+    const send = form.querySelector('button[type="submit"]'), count = form.querySelector('.cm-count');
+    /* the brain takes up to MAX characters; the count shows near the limit and Send stops past it */
+    ta._sync = () => {
+      const n = ta.value.trim().length;
+      send.disabled = !n || n > MAX;
+      if (count) { count.hidden = n < WARN; count.textContent = `${n.toLocaleString()} / ${MAX.toLocaleString()}`; count.classList.toggle('over', n > MAX); }
+    };
     const saved = () => { ta._sync(); if (draftKey) setDraft(draftKey, ta.value); };
     const hide = () => { list = []; pop.hidden = true; pop.innerHTML = ''; ta.setAttribute('aria-expanded', 'false'); ta.removeAttribute('aria-activedescendant'); };
     const mark = () => {
@@ -414,18 +474,23 @@
     pop.addEventListener('click', e => { const b = e.target.closest('[data-pick]'); if (b) pick(b.dataset.pick); });
     ta._sync();
   }
-  async function send(text, thread) {
-    const c = chanOf(page); if (!c) return;
-    C.stick = true;
-    const local = { id: (H.live ? 'pending-' : 'local-') + (++seq), ts: Date.now(), channel: c.id, from: 'daniel', text, thread: thread || undefined, hop: 0, level: 'local', pending: H.live };
+  async function send(text, thread, cid) {
+    const c = cid ? C.channels.find(x => x.id === cid) : chanOf(page); if (!c) return;
+    if (!cid) C.stick = true;
+    const wait = held(), local = { id: (H.live ? 'pending-' : 'local-') + (++seq), ts: Date.now(), channel: c.id, from: 'daniel', text, thread: thread || undefined, hop: 0, level: 'local', pending: H.live && !wait, queued: wait };
     addMsg(c.id, local); markRead(c.id); paint();
-    if (!H.live) return;
+    if (!H.live || wait) return;
     try {
       const m = await H.call('POST', `/api/comms/${encodeURIComponent(c.id)}/messages`, thread ? { text, thread } : { text });
       C.msgs[c.id] = (C.msgs[c.id] || []).filter(x => x !== local);
       if (m && m.id) addMsg(c.id, m);
       paint();
     } catch (e) { local.pending = false; local.failed = true; paint(); }
+  }
+  /* messages held while the Studio was unreachable go out, oldest first, once it is back */
+  function flushQueued() {
+    if (held()) return;
+    Object.values(C.msgs).flat().filter(m => m.queued).sort(byTs).forEach(m => { dropMsg(m.channel, m.id); send(m.text, m.thread || null, m.channel); });
   }
   function addMsg(cid, m) { C.msgs[cid] = (C.msgs[cid] || []).filter(x => x.id !== m.id).concat(m).sort(byTs); }
   function dropMsg(cid, id) { const m = (C.msgs[cid] || []).find(x => x.id === id); C.msgs[cid] = (C.msgs[cid] || []).filter(x => x.id !== id); return m; }
@@ -793,7 +858,53 @@
     if (t.closest('[data-cm="close-drawer"]')) { C.drawer = false; apply(); root.querySelector('.cm-side-toggle').focus(); return; }
     if (t.closest('[data-cm="side"]')) return toggleSide();
     const stop = t.closest('[data-stop]');
-    if (stop) stopJob(stop.dataset.stop);
+    if (stop) return stopJob(stop.dataset.stop);
+    const prof = t.closest('[data-profile]');
+    if (prof && c) return openProfile(c, prof.dataset.profile);
+    if (t.closest('[data-profile-back]') && c) {
+      const was = C.profile && C.profile.agent; C.profile = null; paint(); apply();
+      return root.querySelector(`.cm-side [data-profile="${CSS.escape(was || '')}"]`)?.focus();
+    }
+    const men = t.closest('[data-mention]');
+    if (men) return insertText(root.querySelector('.cm-compose textarea'), '@' + men.dataset.mention + ' ');
+    const sug = t.closest('[data-suggest]');
+    if (sug) { const ta = root.querySelector('.cm-compose textarea'); ta.value = sug.dataset.suggest; autosize(ta); ta.dispatchEvent(new Event('input')); return ta.focus(); }
+    const oa = t.closest('[data-open-agent]');
+    if (oa && H.agents && H.agents.open) return H.agents.open(oa.dataset.openAgent);
+    const fmt = t.closest('[data-fmt]');
+    if (fmt) return format(fmt.closest('form').querySelector('textarea'), fmt.dataset.fmt);
+    if (t.closest('[data-cm="topic"]') && c) return editTopic(c);
+    if (t.closest('[data-cm="side-open"]') && c) {
+      C.profile = null;
+      if (narrow()) C.drawer = true; else { const sides = sideMap(); delete sides[c.id]; lsSet(SIDE_KEY, sides); }
+      paint(); apply(); return;
+    }
+    if (t.closest('[data-cm="reload"]')) return refresh();
+  }
+  function openProfile(c, id) {
+    if (!agentOf(id)) return;
+    C.profile = { ch: c.id, agent: id }; C.thread = null;
+    if (narrow()) C.drawer = true;
+    paint(); apply();
+    root.querySelector('.cm-side [data-profile-back], .cm-side .cm-prof-n')?.focus();
+  }
+  /* puts text at the cursor (replacing a selection), with a space before it when it would run into a word */
+  function insertText(ta, text) {
+    const a = ta.selectionStart, pre = a && !/\s/.test(ta.value[a - 1]) ? ' ' : '';
+    ta.focus(); ta.setRangeText(pre + text, a, ta.selectionEnd, 'end');
+    autosize(ta); ta.dispatchEvent(new Event('input'));
+  }
+  /* Markdown marks around the selection, or the cursor between them; a quote marks each selected line */
+  function format(ta, k) {
+    if (k === 'mention') return insertText(ta, '@');
+    const a = ta.selectionStart, b = ta.selectionEnd, v = ta.value, sel = v.slice(a, b);
+    const wrap = (l, r) => { ta.setRangeText(l + sel + r, a, b); ta.setSelectionRange(a + l.length, a + l.length + sel.length); };
+    ta.focus();
+    if (k === 'bold') wrap('**', '**');
+    else if (k === 'code') wrap('`', '`');
+    else if (k === 'block') wrap((a && v[a - 1] !== '\n' ? '\n' : '') + '```\n', '\n```');
+    else if (k === 'quote') { const s = v.lastIndexOf('\n', a - 1) + 1; ta.setRangeText(v.slice(s, b).split('\n').map(l => '> ' + l).join('\n'), s, b, 'end'); }
+    autosize(ta); ta.dispatchEvent(new Event('input'));
   }
   /* slash commands for the main composer: `arg` is shown in the list, `ok` says where a command works */
   const SLASH = {
@@ -820,7 +931,7 @@
     if (narrow() || !c) { C.drawer = !C.drawer; return apply(); }
     const sides = sideMap();
     if (folded()) delete sides[c.id];
-    else { sides[c.id] = true; C.thread = null; C.drawer = false; }
+    else { sides[c.id] = true; C.thread = null; C.profile = null; C.drawer = false; }
     lsSet(SIDE_KEY, sides); paint(); apply();
   }
   function onSubmit(e) {
@@ -829,6 +940,7 @@
     e.preventDefault();
     const ta = f.querySelector('textarea'), text = ta.value.trim();
     if (!text) return;
+    if (text.length > MAX) return H.toast(`That message is ${text.length.toLocaleString()} characters. Comms takes up to ${MAX.toLocaleString()}.`);
     const clear = () => { ta.value = ''; autosize(ta); if (ta._hide) ta._hide(); if (ta._sync) ta._sync(); if (f.dataset.cm === 'compose') setDraft(page, ''); };
     if (f.dataset.cm === 'compose') {
       const r = runSlash(text);
@@ -873,8 +985,10 @@
     ensure();
     if (H.live) {
       let o;
-      try { o = await H.call('GET', '/api/comms'); } catch (e) { return; }
+      try { o = await H.call('GET', '/api/comms'); }
+      catch (e) { if (gen === refreshGen) { C.error = (e && e.message) || 'The brain did not answer.'; paint(); } return; }
       if (gen !== refreshGen) return;
+      C.error = null;
       C.channels = o.channels || []; C.agents = o.agents || []; C.working = o.working || []; C.loaded = true;
       C.stopping.forEach(j => { if (!C.working.some(w => w.job === j)) C.stopping.delete(j); });
       const open = chanOf(page);
@@ -885,7 +999,7 @@
         try {
           const list = (await H.call('GET', `/api/comms/${encodeURIComponent(c.id)}/messages`)).slice().sort(byTs)
             .map(m => (C.dels.has(m.id) ? Object.assign(m, { deleted: true, text: '' }) : m));   /* a pending delete still reads deleted */
-          if (gen === refreshGen) C.msgs[c.id] = list.concat((C.msgs[c.id] || []).filter(m => m.pending || m.failed));
+          if (gen === refreshGen) C.msgs[c.id] = list.concat((C.msgs[c.id] || []).filter(m => m.pending || m.failed || m.queued));
         }
         catch (e) { /* keep the copy we have */ }
       }));
@@ -962,21 +1076,23 @@
       `<button type="button" class="btn btn-icon cm-more" data-cm="more" aria-label="Channel actions" aria-haspopup="menu" data-tip="Channel actions">${H.icon('more')}</button>` +
       `<button type="button" class="btn btn-ghost sm cm-side-toggle" data-cm="side" aria-controls="cm-side" aria-expanded="false">Members</button></div></header>` +
       `<div class="cm-log" role="log" aria-label="Messages" tabindex="-1"></div>` +
-      `<form class="cm-compose" data-cm="compose"><button type="button" class="cm-jump" data-jump hidden>${H.icon('arrow-down')}<span></span></button><div class="cm-box"><div class="cm-pop" id="cm-pop" role="listbox" aria-label="Agents" hidden></div>` +
+      `<form class="cm-compose" data-cm="compose"><button type="button" class="cm-jump" data-jump hidden>${H.icon('arrow-down')}<span></span></button>` +
+      `<p class="cm-offline" role="status" hidden>Can’t reach the Mac Studio. What you send now goes out when it’s back.</p><div class="cm-box"><div class="cm-pop" id="cm-pop" role="listbox" aria-label="Agents" hidden></div>` +
       `<textarea class="cm-input" rows="1" placeholder="Message" aria-label="Message" aria-autocomplete="list" aria-controls="cm-pop" aria-expanded="false"></textarea>` +
-      `<button type="submit" class="round-btn send cm-send" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div></form>` +
-      `<p class="cm-hint" hidden>Shift+Enter for a new line</p></section>` +
+      `<button type="submit" class="round-btn send cm-send" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div>` +
+      `<div class="cm-bar"><ui-toolbar class="cm-tb" aria-label="Formatting">${toolbarHtml()}</ui-toolbar><p class="cm-hint" hidden>Shift+Enter for a new line</p><span class="cm-count num" aria-live="polite" hidden></span></div></form></section>` +
       `<div class="cm-scrim" data-cm="close-drawer" aria-hidden="true"></div>` +
       `<aside class="cm-side" id="cm-side" aria-label="Thread and members"><div class="cm-side-body"></div>` +
       `<form class="cm-thread" data-cm="thread" hidden><div class="cm-box"><div class="cm-pop" id="cm-tpop" role="listbox" aria-label="Agents" hidden></div>` +
       `<textarea class="cm-input" rows="1" placeholder="Reply in thread" aria-label="Reply in thread" aria-autocomplete="list" aria-controls="cm-tpop" aria-expanded="false"></textarea>` +
-      `<button type="submit" class="round-btn send cm-send" aria-label="Reply" data-tip="Reply">${H.icon('arrow-up')}</button></div></form></aside></div>`;
+      `<button type="submit" class="round-btn send cm-send" aria-label="Reply" data-tip="Reply">${H.icon('arrow-up')}</button></div>` +
+      `<div class="cm-bar"><ui-toolbar class="cm-tb" aria-label="Formatting">${toolbarHtml()}</ui-toolbar><span class="cm-count num" aria-live="polite" hidden></span></div></form></aside></div>`;
   }
   function mount(el, ctx) {
     root = el; page = ctx.page;
     ensure();
     if (lastPage !== page) {
-      lastPage = page; C.thread = null; C.drawer = false; C.stick = true; C.search = null; C.unread = null; C.fresh = 0; seenFor = null; searchSeq++; C.editing = null;
+      lastPage = page; C.thread = null; C.drawer = false; C.stick = true; C.search = null; C.unread = null; C.fresh = 0; seenFor = null; searchSeq++; C.editing = null; C.profile = null;
       const c = chanOf(page);
       if (C.jump && (!c || C.jump.ch !== c.id)) C.jump = null;
     }
@@ -1034,6 +1150,7 @@
     side.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
       if (narrow()) { if (!C.drawer) return; e.stopPropagation(); C.drawer = false; apply(); el.querySelector('.cm-side-toggle').focus(); return; }
+      if (C.profile && !C.thread) { e.stopPropagation(); return root.querySelector('[data-profile-back]')?.click(); }
       if (!C.thread || e.target.value) return;
       e.stopPropagation(); C.thread = null; C.drawer = false; paint(); apply(); el.querySelector('.cm-compose textarea').focus();
     });
@@ -1069,9 +1186,9 @@
     });
     document.addEventListener('keydown', onKey);
     document.addEventListener('keydown', onNav);
-    const timer = setInterval(tick, 1000);
+    const timer = setInterval(tick, 1000), offConn = H.on('conn', () => { flushQueued(); apply(); });
     apply(); paint(); refresh();   /* refresh ends by painting and then jumping, so a copied link's highlight survives the repaint */
-    return () => { clearInterval(timer); clearTimeout(searchTimer); document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onNav); };
+    return () => { offConn(); clearInterval(timer); clearTimeout(searchTimer); document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onNav); };
   }
   const VIEW = { live: true, render, mount };
   H.addViews('comms', { general: VIEW });

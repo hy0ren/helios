@@ -3,12 +3,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import type { Vault } from '../vault.ts';
+import { VALID_MODES, type Mode } from './session-model.ts';
 
 // A team (Helios/Teams/<name>.md): an orchestrator model and members, each with a model, tools, a mode and a review
 // level. The orchestrator hands work to members with the task tool; `review: full` has a fresh reviewer check it.
 export const MODELS = ['Auto', 'Claude', 'Codex', 'Local general', 'Local coder'] as const;
-const MODES = ['default', 'acceptEdits', 'plan'], REVIEWS = ['none', 'light', 'full'];
-export interface Member { role: string; model: typeof MODELS[number]; tools: string[]; mode: 'default' | 'acceptEdits' | 'plan'; review: 'none' | 'light' | 'full' }
+const MODES = VALID_MODES, REVIEWS = ['none', 'light', 'full'];
+export interface Member { role: string; model: typeof MODELS[number]; tools: string[]; mode: Mode; review: 'none' | 'light' | 'full' }
 export interface Team { name: string; when: string; orchestrator: { model: typeof MODELS[number] }; members: Member[] }
 const SEEDS = fileURLToPath(new URL('../../seed/teams/', import.meta.url));
 const SEEDED = 'System/Seeded.md', NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;

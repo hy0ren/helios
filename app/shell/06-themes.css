@@ -3,60 +3,60 @@
    (--arc is "working" and links, --ember is "needs you", --ink the text), so components never ask which theme is on.
    Sections with their own drawing tokens keep their theme blocks in their own CSS. */
 
-/* Luna: darker, for night. True black for OLED, moonlight silver-blue for arc, a banked ember */
+/* Luna: darker, for night. Deep obsidian surfaces, #2F71E4 blue primary, warm banked ember */
 :root[data-theme="luna"]{
   color-scheme:dark;
-  --void:#000000; --bezel:#030507; --display:#07090C; --raised:#0D1116; --hover:#12171D;
-  --line:#12181F; --line-2:#1C242D; --tick:#2A333D; --tick-hi:#56606B;
-  --ink:#DCE3EA; --ink-2:#8A96A2; --ink-3:#6F7B87;
-  --ember:#E07A24; --ember-hi:#F0A35E; --ember-ink:#160A00; --ember-wash:rgba(224,122,36,.10); --ember-line:rgba(224,122,36,.34);
-  --arc:#9CC3E6; --arc-hi:#C8DEF2; --arc-ink:#06101A; --arc-wash:rgba(156,195,230,.10);
+  --void:#030406; --bezel:#07090D; --display:#0C0E14; --raised:#121620; --hover:#191E2B;
+  --line:#151A24; --line-2:#222938; --tick:#323C50; --tick-hi:#5E6A80;
+  --ink:#EEF2F7; --ink-2:#919CAE; --ink-3:#6B7688;
+  --ember:#E87F24; --ember-hi:#F2A760; --ember-ink:#160A00; --ember-wash:rgba(232,127,36,.10); --ember-line:rgba(232,127,36,.34);
+  --arc:#2F71E4; --arc-hi:#74A8FF; --arc-ink:#FFFFFF; --arc-wash:rgba(47,113,228,.14);
   --go:#4BC08E; --stop:#E85A5A;
-  --shadow-float:0 18px 48px rgba(0,0,0,.7);
+  --shadow-float:0 18px 48px rgba(0,0,0,.72);
 }
 
-/* Apollo: light, for day. Cool porcelain surfaces (raised panels are the lightest), deep navy ink, cobalt arc, gold ember.
+/* Apollo: light, for day. Crisp white/cool surfaces, deep ink, #2F71E4 blue, warm amber ember.
    On light, the -hi variants are the stronger, darker ones, because they carry text: --arc-hi and --ember-hi pass 4.5:1 on --raised */
 :root[data-theme="apollo"]{
   color-scheme:light;
-  --void:#E6EAEF; --bezel:#DCE2E8; --display:#F4F6F9; --raised:#FFFFFF; --hover:#EBEFF4;
-  --line:#D6DDE4; --line-2:#C0CAD3; --tick:#A1ACB8; --tick-hi:#6B7783;
-  --ink:#0E1A26; --ink-2:#3D4B59; --ink-3:#5A6774;
-  --ember:#E5A01E; --ember-hi:#94560A; --ember-ink:#1A0F00; --ember-wash:rgba(229,160,30,.14); --ember-line:rgba(180,112,10,.45);
-  --arc:#1F6FD6; --arc-hi:#1659B0; --arc-ink:#FFFFFF; --arc-wash:rgba(31,111,214,.10);
+  --void:#E8ECF2; --bezel:#DFE5EE; --display:#F6F8FB; --raised:#FFFFFF; --hover:#EDF1F7;
+  --line:#D5DCE6; --line-2:#BDC8D8; --tick:#9BA8BC; --tick-hi:#647388;
+  --ink:#0E1624; --ink-2:#3C495C; --ink-3:#5A687D;
+  --ember:#E58A1E; --ember-hi:#A85908; --ember-ink:#FFFFFF; --ember-wash:rgba(229,138,30,.12); --ember-line:rgba(200,115,15,.42);
+  --arc:#2F71E4; --arc-hi:#1F56B8; --arc-ink:#FFFFFF; --arc-wash:rgba(47,113,228,.12);
   --go:#13895A; --stop:#C93434;
-  --shadow-float:0 18px 48px rgba(14,26,38,.16), 0 2px 6px rgba(14,26,38,.08);
+  --shadow-float:0 18px 48px rgba(14,22,36,.16), 0 2px 6px rgba(14,22,36,.08);
 }
 
 /* ---------- shell extras: tokens for colours the shell used to hard-code (Helios values first, then each theme) ---------- */
 /* scrims dim the page under the narrow-screen panel and dialogs; the title glow is a dark-only lamp, so Apollo drops it.
    Orb: canvas has no CSS, so 20-orb.js reads these and re-reads on 'helios-theme'. Triples are r,g,b (alpha is the orb's own);
    --orb-p-* are "hue hue-spread saturation lightness lightness-spread" for the particle shell; *-2 is where a lerp ends.
-   'lighter' blending vanishes on white, so Apollo paints over (source-over) in darker, saturated cobalt and gold. */
+   'lighter' blending vanishes on white, so Apollo paints over (source-over) in saturated blue and orange. */
 :root{
-  --scrim:rgba(2,4,8,.6); --scrim-strong:rgba(2,4,8,.7); --glow-title:rgba(140,203,255,.25);
-  --orb-blend:lighter; --orb-ring:rgba(255,138,31,.28);
-  --orb-p-arc:200 14 100 52 22; --orb-p-ember:22 16 100 52 22;
-  --orb-arc-blue:120,200,255; --orb-arc-ember:255,170,70;
-  --orb-core-0:rgba(255,252,240,1); --orb-core-1:rgba(255,190,80,.85); --orb-core-2:rgba(255,120,20,0);
-  --orb-core-line:255,215,150; --orb-core-line-2:255,255,210;
-  --orb-bar-arc:90,180,255; --orb-bar-ember:255,140,40; --orb-bar-ember-2:255,210,40;
+  --scrim:rgba(3,5,9,.64); --scrim-strong:rgba(3,5,9,.76); --glow-title:rgba(255,138,31,.28);
+  --orb-blend:lighter; --orb-ring:rgba(47,113,228,.40);
+  --orb-p-arc:26 14 96 54 18; --orb-p-ember:218 14 90 56 22;
+  --orb-arc-blue:255,152,56; --orb-arc-ember:78,142,250;
+  --orb-core-0:rgba(255,255,255,1); --orb-core-1:rgba(116,168,255,.90); --orb-core-2:rgba(47,113,228,0);
+  --orb-core-line:165,204,255; --orb-core-line-2:255,255,255;
+  --orb-bar-arc:255,148,48; --orb-bar-ember:47,113,228; --orb-bar-ember-2:142,190,255;
 }
 :root[data-theme="luna"]{
-  --scrim:rgba(0,0,0,.7); --scrim-strong:rgba(0,0,0,.78); --glow-title:rgba(200,222,242,.2);
-  --orb-ring:rgba(224,122,36,.2);
-  --orb-p-arc:208 10 45 66 16; --orb-p-ember:24 10 60 34 10;
-  --orb-arc-blue:156,195,230; --orb-arc-ember:200,108,36;
-  --orb-core-0:rgba(236,242,250,.95); --orb-core-1:rgba(156,195,230,.6); --orb-core-2:rgba(90,120,160,0);
-  --orb-core-line:190,208,230; --orb-core-line-2:230,240,250;
-  --orb-bar-arc:156,195,230; --orb-bar-ember:200,100,36; --orb-bar-ember-2:224,150,80;
+  --scrim:rgba(0,0,0,.74); --scrim-strong:rgba(0,0,0,.82); --glow-title:rgba(232,127,36,.22);
+  --orb-ring:rgba(47,113,228,.30);
+  --orb-p-arc:26 12 80 42 14; --orb-p-ember:218 14 82 54 18;
+  --orb-arc-blue:228,128,44; --orb-arc-ember:78,142,250;
+  --orb-core-0:rgba(246,250,255,.96); --orb-core-1:rgba(100,156,248,.74); --orb-core-2:rgba(47,113,228,0);
+  --orb-core-line:146,188,252; --orb-core-line-2:245,250,255;
+  --orb-bar-arc:224,122,36; --orb-bar-ember:47,113,228; --orb-bar-ember-2:128,176,252;
 }
 :root[data-theme="apollo"]{
-  --scrim:rgba(14,26,38,.28); --scrim-strong:rgba(14,26,38,.36); --glow-title:transparent;
-  --orb-blend:source-over; --orb-ring:rgba(180,112,10,.4);
-  --orb-p-arc:214 12 85 40 12; --orb-p-ember:36 10 92 42 10;
-  --orb-arc-blue:31,111,214; --orb-arc-ember:200,130,20;
-  --orb-core-0:rgba(255,214,110,1); --orb-core-1:rgba(240,170,40,.8); --orb-core-2:rgba(229,160,30,0);
-  --orb-core-line:214,140,20; --orb-core-line-2:180,105,10;
-  --orb-bar-arc:31,111,214; --orb-bar-ember:200,120,20; --orb-bar-ember-2:229,160,30;
+  --scrim:rgba(14,22,36,.28); --scrim-strong:rgba(14,22,36,.36); --glow-title:transparent;
+  --orb-blend:source-over; --orb-ring:rgba(47,113,228,.40);
+  --orb-p-arc:30 12 90 46 10; --orb-p-ember:218 12 86 48 12;
+  --orb-arc-blue:220,126,24; --orb-arc-ember:47,113,228;
+  --orb-core-0:rgba(255,255,255,1); --orb-core-1:rgba(92,150,248,.85); --orb-core-2:rgba(47,113,228,0);
+  --orb-core-line:47,113,228; --orb-core-line-2:26,90,200;
+  --orb-bar-arc:220,120,22; --orb-bar-ember:47,113,228; --orb-bar-ember-2:116,168,255;
 }

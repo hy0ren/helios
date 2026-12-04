@@ -17,7 +17,7 @@ function setup(script: Script, o: { permissions?: any } = {}) {
   });
   // The task tool and the dispatcher refer to each other, so the dispatcher is bound late (as in main.ts).
   let runTool!: ReturnType<typeof createDispatcher>;
-  const task: Tool = createTaskTool({ backendFactory: () => factory, runTool: (n, i, c) => runTool(n, i, c), tools: () => [...TOOLS, task] });
+  const task = createTaskTool({ backendFactory: () => factory, runTool: (n, i, c) => runTool(n, i, c), tools: () => [...TOOLS, task] });
   runTool = createDispatcher({ tools: [...TOOLS, task], permissions: o.permissions ?? allow });
   return { task, runTool, configs };
 }
@@ -38,6 +38,20 @@ test('only the parent turn can consume its steering request', async () => {
   assert.equal(result.ok,true);
   assert.match(result.output,/Child has no parent steering/);
   assert.equal(consumed,0);
+});
+
+test('a fresh project context cannot continue a subagent from the earlier session', async ()=>{
+  const s = setup(async ctx=>ctx.history.map(row=>row.text).join(' ') || 'Fresh answer');
+  const original = parent(), fresh = parent({}, {contextGeneration:'01234567-1234-4123-8123-0123456789ab'});
+  await call(s,original,{role:'reader',prompt:'Old task'});
+  assert.deepEqual(s.task.subs.roles(original.ctx.session.id),['reader']);
+  assert.deepEqual(s.task.subs.roles(fresh.ctx.session.id,fresh.ctx.contextGeneration),[]);
+  await assert.rejects(s.task.subs.followUp(fresh.ctx,'reader','new task'),/isn't running/);
+  await call(s,fresh,{role:'reader',prompt:'Fresh task'});
+  const restored = setup(async ctx=>ctx.history.map(row=>row.text).join(' '));
+  restored.task.subs.restore(fresh.ctx.session.id,s.task.subs.saved(fresh.ctx.session.id));
+  await restored.task.subs.followUp(fresh.ctx,'reader','more');
+  assert.equal(fresh.emitted.at(-1).v,'Fresh task Fresh answer');
 });
 
 test('a child refused a tool its parent did not give it; allowed tools run and the child reports back', async () => {

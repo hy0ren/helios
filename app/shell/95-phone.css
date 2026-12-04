@@ -39,7 +39,7 @@
   .ph-tab[aria-current="page"]{color:var(--ink)}
   .ph-tab[aria-current="page"] .ph-ic{background:var(--raised)}
   /* the rail's ember marker, turned to sit on the bar's top edge */
-  .ph-tab[aria-current="page"]::before{content:"";position:absolute;top:-1px;left:50%;width:28px;height:2px;margin-left:-14px;background:var(--ember)}
+  .ph-tab[aria-current="page"]::before{content:"";position:absolute;top:-1px;left:50%;width:28px;height:2px;margin-left:-14px;background:var(--arc)}
   .ph-tab[aria-expanded="true"]{color:var(--ink)}
   .ph-dot{position:absolute;top:2px;right:9px;width:8px;height:8px;border-radius:50%;corner-shape:round;background:var(--ember);box-shadow:0 0 0 2px var(--bezel)}
 

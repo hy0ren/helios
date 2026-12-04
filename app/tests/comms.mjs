@@ -107,14 +107,15 @@ try {
   await page.locator('.cm-text pre').waitFor();
   assert.match(await page.locator('.cm-text code').first().evaluate(e => getComputedStyle(e).fontFamily), /monospace|Menlo/, 'inline code uses the monospace face');
 
-  // G1: no pills: every corner in Comms is a small rounded rectangle, or a circle (avatars, the send button)
-  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.sec-comms *')].filter(e => {
+  // G1: capsules only where they are meant: the jump button, the intro's member stack, suggestions and channel chips
+  const PILLS = ['cm-jump', 'cm-stack', 'cm-suggest', 'cm-room'];
+  assert.deepEqual(await page.evaluate(PILLS => [...document.querySelectorAll('.sec-comms *')].filter(e => {
     const rs = getComputedStyle(e).borderTopLeftRadius, square = Math.abs(e.getBoundingClientRect().width - e.getBoundingClientRect().height) < 1;
-    return rs.endsWith('%') ? !(square && rs === '50%') : parseFloat(rs) > 12;   /* a circle reads as 50% */
-  }).map(e => String(e.className.baseVal ?? e.className))), [], 'no pill-shaped corners in Comms');
-  // corners are squircles; circles opt back into round (a round corner computes as superellipse(1))
-  assert.deepEqual(await page.evaluate(() => ['.cm-send', '.cm-tile', '.cm-compose .cm-box'].map(q => getComputedStyle(document.querySelector('.sec-comms ' + q)).cornerTopLeftShape)),
-    ['superellipse(1)', 'superellipse(1)', 'superellipse(2)'], 'circles stay round while boxes get squircle corners');
+    return !PILLS.some(c => e.classList.contains(c)) && (rs.endsWith('%') ? !(square && rs === '50%') : parseFloat(rs) > 12);   /* a circle reads as 50% */
+  }).map(e => String(e.className.baseVal ?? e.className)), PILLS), [], 'no stray pill-shaped corners in Comms');
+  // squircles only on the big surfaces; small controls and circles keep plain round corners (superellipse(1))
+  assert.deepEqual(await page.evaluate(() => ['.cm-send', '.cm-tile', '.cm-find', '.cm-compose .cm-box'].map(q => getComputedStyle(document.querySelector('.sec-comms ' + q)).cornerTopLeftShape)),
+    ['superellipse(1)', 'superellipse(1)', 'superellipse(1)', 'superellipse(2)'], 'the composer is a squircle; controls and circles are round');
 
   // a long message collapses to 14 lines; Show more opens it, and it stays open through a repaint
   await box.fill('word '.repeat(300));
@@ -419,6 +420,41 @@ try {
   await page.locator('.cm-title', { hasText: '#research' }).waitFor();
   assert.equal(await tree.locator('[data-page="research"]').count(), 1, 'the new channel is in the tree');
   assert.match(await page.locator('.cm-intro').innerText(), /Mention @scout or any agent to bring them in\./, 'a new channel says how to bring agents in');
+  assert.match(await page.locator('.cm-intro').innerText(), /This is the start of #research\. Papers and market notes/, 'the intro names the channel and its topic');
+  assert.equal(await page.locator('.cm-intro [data-cm="topic"]').innerText(), 'Edit topic', 'a channel with a topic offers to edit it');
+  assert.equal(await page.locator('.cm-intro [data-cm="agents"]').count(), 1, 'a listable channel offers Add agents from its intro');
+  assert.match(await page.locator('.cm-stack').getAttribute('aria-label'), /^Show \d+ members$/, 'the member stack is named by its count');
+
+  // the formatting toolbar: Bold and Code wrap the selection, Quote marks each line, Mention opens the agent list
+  const ta = page.locator('.cm-compose textarea'), fmt = k => page.locator(`.cm-compose [data-fmt="${k}"]`);
+  assert.equal(await page.locator('.cm-compose .cm-tb').getAttribute('aria-label'), 'Formatting', 'the toolbar is named');
+  await ta.fill('ship it'); await ta.evaluate(e => e.setSelectionRange(0, 4));
+  await fmt('bold').click();
+  assert.equal(await ta.inputValue(), '**ship** it', 'Bold wraps the selection');
+  assert.deepEqual(await ta.evaluate(e => [e.selectionStart, e.selectionEnd]), [2, 6], 'the selection stays on the wrapped text');
+  await fmt('code').click();
+  assert.equal(await ta.inputValue(), '**`ship`** it', 'Code wraps it in backticks');
+  await ta.fill('one\ntwo'); await ta.evaluate(e => e.setSelectionRange(1, 6));
+  await fmt('quote').click();
+  assert.equal(await ta.inputValue(), '> one\n> two', 'Quote marks every selected line');
+  await ta.fill('ask'); await ta.evaluate(e => e.setSelectionRange(3, 3));
+  await fmt('mention').click();
+  assert.equal(await ta.inputValue(), 'ask @', 'Mention adds an @ after a space');
+  await page.locator('#cm-pop').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.matches('.cm-compose textarea')), true, 'focus goes back to the field');
+  await ta.press('Escape');
+
+  // the length limit: the count shows near 20,000 and Send stops past it
+  await ta.fill('x'.repeat(18500));
+  assert.equal(await page.locator('.cm-compose .cm-count').innerText(), '18,500 / 20,000', 'the count shows near the limit');
+  assert.equal(await page.locator('.cm-compose .cm-send').isDisabled(), false, 'a long message under the limit can send');
+  await ta.fill('x'.repeat(20001));
+  assert.equal(await page.locator('.cm-compose .cm-count.over').count(), 1, 'past the limit the count turns red');
+  assert.equal(await page.locator('.cm-compose .cm-send').isDisabled(), true, 'past the limit Send is off');
+  await ta.press('Enter');
+  assert.equal(await page.locator('.cm-intro').count(), 1, 'Enter past the limit sends nothing');
+  await ta.fill('');
+  assert.equal(await page.locator('.cm-compose .cm-count').isHidden(), true, 'the count hides again');
 
   // channel actions: edit the topic, then archive (it leaves the tree and the page goes back to general)
   await page.locator('[data-cm="more"]').click();
@@ -642,6 +678,29 @@ try {
   await page.waitForFunction(() => !document.querySelector('.cm.drawer'));
   assert.equal(await page.locator('.cm-side').evaluate(e => e.style.transform), '', 'the swipe leaves no inline position behind');
   await page.setViewportSize({ width: 1440, height: 900 });
+
+  // profiles: a member row opens the agent's profile; Mention fills the composer; Escape goes back to members
+  await page.evaluate(() => { localStorage.removeItem('helios.comms.side.v1'); Helios.navigate('comms', 'general'); });
+  await page.locator('.cm-mem-open[data-profile="scout"]').click();
+  assert.equal(await page.locator('.cm-prof-n').innerText(), 'Scout', 'a member row opens the profile');
+  assert.equal(await page.evaluate(() => document.activeElement.matches('[data-profile-back]')), true, 'focus moves to Back');
+  assert.match(await page.locator('.cm-facts').innerText(), /@scout[\s\S]*Market research[\s\S]*Claude Code/, 'the profile lists handle, role and tool');
+  assert.equal(await page.locator('.cm-prof-acts a', { hasText: 'Message' }).getAttribute('href'), '#/comms/dm-scout', 'Message opens the DM');
+  assert.ok(await page.locator('.cm-side .cm-hit').count() > 0, 'the profile shows recent messages');
+  await page.locator('.cm-prof-acts [data-mention]').click();
+  assert.equal(await page.locator('.cm-compose textarea').inputValue(), '@scout ', 'Mention puts the handle in the composer');
+  await page.locator('.cm-compose textarea').fill('');
+  await page.locator('[data-profile-back]').focus();
+  await page.keyboard.press('Escape');
+  await page.locator('.cm-side-head h2', { hasText: 'Members' }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.matches('.cm-mem-open[data-profile="scout"]')), true, 'Escape returns focus to the row');
+  await page.locator('.cm-grp button.cm-name[data-profile]').first().click();
+  assert.equal(await page.locator('.cm-prof').count(), 1, 'an agent name in the log opens its profile');
+  await page.evaluate(() => Helios.navigate('comms', 'dm-scout'));
+  await page.locator('.cm-title', { hasText: 'Scout' }).waitFor();
+  assert.equal(await page.locator('.cm-side-toggle').innerText(), 'Profile', 'a DM names its pane Profile');
+  assert.equal(await page.locator('.cm-prof-n').innerText(), 'Scout', 'a DM shows its agent beside the conversation');
+  assert.equal(await page.locator('[data-profile-back]').count(), 0, 'a DM profile has no way back to members');
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('comms: all checks passed');

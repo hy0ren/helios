@@ -724,3 +724,108 @@ test('a worktree can carry staged, unstaged and new files without touching the s
   await assert.rejects(createGitWorktree(scope, { name: 'protected', start: 'HEAD', carryEdits: true }), /protected/i);
   await assert.rejects(readFile(join(root, 'protected', '.git')), { code: 'ENOENT' });
 });
+
+test('git graph returns branches, worktrees, merge DAG and hides helios checkpoint refs', { skip: process.platform !== 'darwin' }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'helios-git-graph-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, 'repo'), empty = join(root, 'empty'), notGit = join(root, 'plain');
+  await Promise.all([mkdir(cwd), mkdir(empty), mkdir(notGit)]);
+  const git = (at: string, ...args: string[]) => execFileSync('/usr/bin/git', ['-C', at, ...args], {
+    env: {
+      PATH: '/usr/bin:/bin', HOME: root, GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Daniel', GIT_AUTHOR_EMAIL: 'daniel@example.com',
+      GIT_COMMITTER_NAME: 'Daniel', GIT_COMMITTER_EMAIL: 'daniel@example.com',
+    },
+    encoding: 'utf8',
+  }).trim();
+
+  assert.equal(await gitReview({ cwd: notGit, dirs: [] }, { graph: true }), null);
+
+  git(empty, 'init', '-q', '-b', 'main');
+  const unborn = await gitReview({ cwd: empty, dirs: [] }, { graph: true });
+  assert.ok(unborn);
+  assert.equal(unborn.head, '');
+  assert.equal(unborn.branch, 'main');
+  assert.deepEqual(unborn.branches, []);
+  assert.deepEqual(unborn.commits, []);
+  assert.equal(unborn.worktrees.length, 1);
+  assert.equal(unborn.worktrees[0].current, true);
+  assert.equal(unborn.worktrees[0].primary, true);
+
+  git(cwd, 'init', '-q', '-b', 'main');
+  await writeFile(join(cwd, 'app.txt'), 'v1\n');
+  git(cwd, 'add', 'app.txt');
+  git(cwd, 'commit', '-q', '-m', 'Initial commit');
+  const c1 = git(cwd, 'rev-parse', 'HEAD');
+
+  git(cwd, 'checkout', '-q', '-b', 'feat/ui');
+  await writeFile(join(cwd, 'ui.txt'), 'button\n');
+  git(cwd, 'add', 'ui.txt');
+  git(cwd, 'commit', '-q', '-m', 'Add UI button');
+  const featCommit = git(cwd, 'rev-parse', 'HEAD');
+
+  git(cwd, 'checkout', '-q', 'main');
+  await writeFile(join(cwd, 'app.txt'), 'v2\n');
+  git(cwd, 'add', 'app.txt');
+  git(cwd, 'commit', '-q', '-m', 'Main update');
+  git(cwd, 'merge', '--no-ff', '-q', 'feat/ui', '-m', 'Merge feat/ui');
+  const mergeCommit = git(cwd, 'rev-parse', 'HEAD');
+
+  // Add a hidden Helios checkpoint commit/ref and verify it never leaks into the graph.
+  const cpCommit = git(cwd, 'commit-tree', `${c1}^{tree}`, '-p', c1, '-m', 'Hidden checkpoint ref');
+  git(cwd, 'update-ref', 'refs/helios/checkpoints/test', cpCommit);
+
+  const scope = { cwd, dirs: [] };
+  const wtAttached = await createGitWorktree(scope, { name: 'wt-topic', start: 'HEAD', branch: 'topic/wt' });
+  const wtDetached = await createGitWorktree(scope, { name: 'wt-detached', start: 'HEAD' });
+  await writeFile(join(wtAttached.path, 'topic.txt'), 'wt work\n');
+  git(wtAttached.path, 'add', 'topic.txt');
+  git(wtAttached.path, 'commit', '-q', '-m', 'Worktree topic commit');
+  const topicCommit = git(wtAttached.path, 'rev-parse', 'HEAD');
+
+  const graph = await gitReview(scope, { graph: true });
+  assert.ok(graph);
+  assert.equal(graph.cwd, cwd);
+  assert.equal(graph.head, mergeCommit);
+  assert.equal(graph.branch, 'main');
+
+  assert.equal(graph.worktrees.length, 3);
+  const curWt = graph.worktrees.find(w => w.path === cwd);
+  assert.equal(curWt?.current, true);
+  assert.equal(curWt?.primary, true);
+  assert.equal(curWt?.branch, 'main');
+  const topicWt = graph.worktrees.find(w => w.path === wtAttached.path);
+  assert.equal(topicWt?.branch, 'topic/wt');
+  assert.equal(topicWt?.commit, topicCommit);
+  const detachedWt = graph.worktrees.find(w => w.path === wtDetached.path);
+  assert.equal(detachedWt?.detached, true);
+  assert.equal(detachedWt?.commit, mergeCommit);
+
+  const mainBr = graph.branches.find(b => b.name === 'main' && b.kind === 'local');
+  assert.equal(mainBr?.current, true);
+  assert.equal(mainBr?.worktreePath, cwd);
+  const topicBr = graph.branches.find(b => b.name === 'topic/wt');
+  assert.equal(topicBr?.worktreePath, wtAttached.path);
+  assert.equal(graph.branches.some(b => b.ref.includes('helios')), false);
+
+  assert.equal(graph.commits.some(c => c.id === cpCommit), false);
+  const mergeRow = graph.commits.find(c => c.id === mergeCommit);
+  assert.ok(mergeRow);
+  assert.equal(mergeRow.parents.length, 2);
+  assert.equal(mergeRow.parents[1], featCommit);
+  assert.equal(mergeRow.short, mergeCommit.slice(0, 7));
+
+  const limited = await gitReview(scope, { graph: true, limit: 2 });
+  assert.ok(limited);
+  assert.equal(limited.commits.length, 2);
+  assert.equal(limited.truncated, true);
+
+  assert.deepEqual(await gitReview(scope, { graph: true, commit: topicCommit }), { files: [{ path: 'topic.txt', status: 'A' }] });
+  await assert.rejects(gitReview(scope, { graph: true, commit: cpCommit }), /outside the recent graph commits/i);
+
+  const filteredWt = await gitReview({ cwd, dirs: [], protectedPaths: [wtDetached.path] }, { graph: true });
+  assert.ok(filteredWt);
+  assert.equal(filteredWt.worktrees.some(w => w.path === wtDetached.path), false);
+
+  await assert.rejects(gitReview({ cwd: join(root, 'missing'), dirs: [] }, { graph: true }));
+});

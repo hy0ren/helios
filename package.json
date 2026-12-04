@@ -8,6 +8,7 @@
   "scripts": {
     "test": "node --test \"brain/test/**/*.test.ts\"",
     "build:app": "python3 app/assemble.py --out app/dist/index.html",
+    "build:pdf-preview": "bash tools/pdf-preview/build.sh",
     "start": "node brain/src/main.ts",
     "desktop": "node desktop/build-app.mjs --open",
     "cli": "npm run start --workspace @helios/cli --"
@@ -15,6 +16,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@simplewebauthn/server": "14.0.3",
+    "@ui-sdk/web": "0.1.0-beta.24",
     "diff": "^9.0.0",
     "fast-xml-parser": "^5.11.2",
     "smol-toml": "^1.9.1",

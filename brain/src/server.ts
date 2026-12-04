@@ -95,11 +95,12 @@ export interface Deps {
   push?: Push;
   schedule?: () => unknown[];
   hub?: { sync: Hub; importAll(items?: string[]): Promise<object>; refresh(): Promise<void> };
+  skills?: { list(): Promise<{ name: string; description: string }[]>; load(name: string): Promise<string> };
   setupCode?: string; // required for the first passkey once the helios-agent user exists
   probe?: Probe; heartbeatMs?: number; version?: string; now?: () => number;
 }
 
-const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com/link/v2/stable/link-initialize.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' https://cdn.plaid.com; frame-ancestors 'none'";
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com/link/v2/stable/link-initialize.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'self' https://cdn.plaid.com; frame-ancestors 'none'";
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
@@ -214,6 +215,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   // Single dispatch point for /api/* (behind the session guard below).
   const usage = createUsage();
   const touched = (paths: string[]) => Promise.all([...new Set(paths)].map(p => syncNote(deps.vault, index, p)));
+  // Space edits share one manifest and may move the folders where page notes are saved.
+  let spaceWrites: Promise<unknown> = Promise.resolve();
+  function queueSpaceWrite<T>(write: () => Promise<T>): Promise<T> {
+    const next = spaceWrites.then(write);
+    spaceWrites = next.catch(() => {});
+    return next;
+  }
   async function api(path: string, req: IncomingMessage, res: ServerResponse, local = false, session?:Session) {
     const projectPreview = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/(?:preview-servers|(preview|preview-revision)\/([0-9a-f-]{36})\/([1-9]\d{0,4}))$/.exec(path);
     if (projectPreview) {
@@ -556,6 +564,18 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       return json(res, 404, { error: 'Not found' });
     }
+    if (path === '/api/skills') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.skills) return json(res, 503, { error: 'Skills unavailable' });
+      return json(res, 200, { skills: await deps.skills.list() });
+    }
+    const skillMatch = /^\/api\/skills\/([A-Za-z0-9][\w.-]{0,60})$/.exec(path);
+    if (skillMatch) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.skills) return json(res, 503, { error: 'Skills unavailable' });
+      try { return json(res, 200, { name: skillMatch[1], body: await deps.skills.load(skillMatch[1]) }); }
+      catch (e) { return json(res, 404, { error: (e as Error).message }); }
+    }
     if (path === '/api/push/key') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.push) return json(res, 503, { error: 'Push unavailable' });
@@ -694,51 +714,65 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return json(res, 200, r);
     }
     // Sections, pillars and their notes; every change lands in the vault, then those files in the index.
-    const finish = async <T>(r: { result: T; paths: string[] } | { error: string; status: number }, ok = 200) => {
+    const finish = <T>(write: () => Promise<{ result: T; paths: string[] } | { error: string; status: number }>, ok = 200) => queueSpaceWrite(async () => {
+      const r = await write();
       if ('error' in r) return json(res, r.status, { error: r.error });
       await touched(r.paths);
       return json(res, ok, r.result ?? { ok: true });
-    };
-    if (path === '/api/spaces' && req.method === 'POST') return finish(await createSpace(deps.vault, await body(req, 16 * 1024)), 201);
+    });
+    if (path === '/api/spaces' && req.method === 'POST') {
+      const input = await body(req, 16 * 1024);
+      return finish(() => createSpace(deps.vault, input), 201);
+    }
     const spaceRoute = /^\/api\/spaces\/(u-[a-z0-9-]{1,80})(?:\/pages(?:\/([a-z0-9-]{1,60}))?)?$/.exec(path);
     if (spaceRoute) {
       const [, id, page] = spaceRoute, pages = path.includes('/pages');
-      if (!pages && req.method === 'PATCH') return finish(await patchSpace(deps.vault, id, await body(req, 16 * 1024)));
-      if (!pages && req.method === 'DELETE') return finish(await trashSpace(deps.vault, id));
-      if (pages && !page && req.method === 'POST') return finish(await addPage(deps.vault, id, await body(req, 16 * 1024)), 201);
-      if (page && req.method === 'PATCH') return finish(await renamePage(deps.vault, id, page, await body(req, 16 * 1024)));
-      if (page && req.method === 'DELETE') return finish(await trashPage(deps.vault, id, page));
+      if ((!pages || page) && req.method === 'PATCH') {
+        const input = await body(req, 16 * 1024);
+        if (page) return finish(() => renamePage(deps.vault, id, page, input));
+        return finish(() => patchSpace(deps.vault, id, input));
+      }
+      if (!pages && req.method === 'DELETE') return finish(() => trashSpace(deps.vault, id));
+      if (page && req.method === 'DELETE') return finish(() => trashPage(deps.vault, id, page));
+      if (pages && !page && req.method === 'POST') {
+        const input = await body(req, 16 * 1024);
+        return finish(() => addPage(deps.vault, id, input), 201);
+      }
       return json(res, 405, { error: 'Method not allowed' });
     }
     if (path === '/api/notes' && req.method === 'POST') {
-      const r = await createNote(deps.vault, await body(req, 2 * 1024 * 1024));
-      if ('error' in r) return json(res, r.status, { error: r.error });
-      await touched([r.path]);
-      return json(res, 201, noteRecord(r));
+      const input = await body(req, 2 * 1024 * 1024);
+      return finish(async () => {
+        const r = await createNote(deps.vault, input);
+        return 'error' in r ? r : { result: noteRecord(r), paths: [r.path] };
+      }, 201);
     }
     const noteId = /^\/api\/notes\/(note-[0-9a-f-]{36})$/.exec(path)?.[1];
     if (noteId) {
-      if (req.method === 'DELETE') return finish(await trashNote(deps.vault, noteId));
+      if (req.method === 'DELETE') return finish(() => trashNote(deps.vault, noteId));
       if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
-      const r = await patchNote(deps.vault, noteId, await body(req, 2 * 1024 * 1024));
-      return finish('error' in r ? r : { result: noteRecord(r.result), paths: r.paths });
+      const input = await body(req, 2 * 1024 * 1024);
+      return finish(async () => {
+        const r = await patchNote(deps.vault, noteId, input);
+        return 'error' in r ? r : { result: noteRecord(r.result), paths: r.paths };
+      });
     }
     if (path === '/api/trash') {
       if (req.method === 'GET') return json(res, 200, await listTrash(deps.vault));
       if (req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
-      await emptyTrash(deps.vault);
+      await queueSpaceWrite(() => emptyTrash(deps.vault));
       return json(res, 200, { ok: true });
     }
     const trashed = /^\/api\/trash\/([A-Za-z0-9_-]{1,800})(\/restore)?$/.exec(path);
     if (trashed) {
-      if (trashed[2] && req.method === 'POST') {
+      if (trashed[2] && req.method === 'POST') return queueSpaceWrite(async () => {
         const r = await restoreItem(deps.vault, trashed[1]);
         if ('error' in r) return json(res, r.status, { error: r.error });
         await touched(r.paths); await deps.agents?.load();
         return json(res, 200, { ok: true });
-      }
+      });
       if (trashed[2] || req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
-      return await purgeFromTrash(deps.vault, trashed[1]) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'That’s no longer in the trash' });
+      return await queueSpaceWrite(() => purgeFromTrash(deps.vault, trashed[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'That’s no longer in the trash' });
     }
     if (path === '/api/city' && req.method === 'GET') return deps.city ? json(res, 200, await deps.city.view()) : json(res, 503, { error: 'Agent city unavailable' });
     if (path === '/api/schedule') return req.method === 'GET' ? json(res, 200, { jobs: deps.schedule?.() ?? [] }) : json(res, 405, { error: 'Method not allowed' });
@@ -762,6 +796,28 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const hit = ref ? await deps.vault.read(ref).catch(() => undefined) : undefined;
       return hit?.fm.id === id ? hit : (await deps.vault.list('Chats')).find(n => n.fm.id === id);
     };
+    const modelSelectionChat = /^\/api\/chats\/(chat-[0-9a-z-]{1,60})\/model-selection$/.exec(path)?.[1];
+    if (modelSelectionChat) {
+      const note = await findChat(modelSelectionChat);
+      if (!note || note.fm.type !== 'chat') return json(res, 404, { error: 'That chat is gone' });
+      const rel = `System/Chat model selections/${modelSelectionChat}.md`;
+      if (req.method === 'GET') {
+        const saved = await deps.vault.read(rel).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
+        return json(res, 200, saved ? { configured: true, selection: saved.fm.selection ?? null } : { configured: false, selection: null });
+      }
+      if (req.method !== 'PATCH') return json(res, 405, { error: 'Method not allowed' });
+      const input = await body(req, 4096) as any;
+      const selection = input?.selection;
+      const valid = input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).length === 1 && 'selection' in input
+        && (selection === null || (selection && typeof selection === 'object' && !Array.isArray(selection)
+          && Object.keys(selection).length === 3 && ['provider', 'version', 'effort'].every(k => Object.hasOwn(selection, k))
+          && ['Claude', 'Codex', 'Antigravity'].includes(selection.provider)
+          && (selection.version === '' || validModelName(selection.version))
+          && ['Low', 'Medium', 'High', 'Extra high', 'Max'].includes(selection.effort)));
+      if (!valid) return json(res, 400, { error: 'Invalid model selection' });
+      await deps.vault.write(rel, { id: `model-selection-${modelSelectionChat}`, type: 'chat-model-selection', sensitivity: 'cloud', source: { kind: 'user', ref: modelSelectionChat }, selection }, '');
+      return json(res, 200, { configured: true, selection });
+    }
     const chatRoute = /^\/api\/chats\/(chat-[0-9a-z-]{1,60})$/.exec(path)?.[1];
     if (chatRoute && (req.method === 'PATCH' || req.method === 'DELETE')) {
       const note = await findChat(chatRoute);

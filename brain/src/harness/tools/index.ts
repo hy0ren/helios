@@ -10,6 +10,7 @@ import { bashTool } from './bash.ts';
 import { knowledgeTool } from './knowledge.ts';
 import type { KnowledgeBroker } from './knowledge.ts';
 import { vaultTool } from './vault.ts';
+import { readLinkedProjectHistoryTool, readProjectHistoryTool } from './history.ts';
 import type { VaultBroker, SearchIndex } from './vault.ts';
 import type { ToolContext, Sensitivity } from './types.ts';
 export type { Tool, ToolContext, ToolResult, Sensitivity } from './types.ts';
@@ -18,7 +19,7 @@ export function createTools(options: ToolOptions = {}) {
  const context = (ctx: ToolContext): ToolContext => ({
   ...ctx, protectedPaths: [...(ctx.protectedPaths ?? []), ...(options.protectedPaths ?? [])],
  });
- return [readTool, writeTool, editTool, globTool, grepTool, bashTool, knowledgeTool(options.knowledge), vaultTool(options.vault, options.index)].map(tool => ({
+ const projectTools = [readTool, writeTool, editTool, globTool, grepTool, bashTool, knowledgeTool(options.knowledge), vaultTool(options.vault, options.index)].map(tool => ({
   ...tool,
   preflight: (input: unknown, ctx: ToolContext) => tool.preflight(input, context(ctx)),
   async run(input: any, supplied: ToolContext) {
@@ -46,4 +47,5 @@ export function createTools(options: ToolOptions = {}) {
    } catch (e) { return { ok: false, output: (e as Error).message }; }
   },
  }));
+ return [...projectTools,readProjectHistoryTool,readLinkedProjectHistoryTool];
 }

@@ -1,0 +1,29 @@
+.sec-pillars.view-overview .page-head{align-items:center;margin-bottom:clamp(20px,4cqi,36px)}
+.sec-pillars.view-overview .page-head h1{font:650 clamp(2rem,6cqi,3.25rem)/1.06 var(--ui);letter-spacing:-.03em}
+.sec-pillars.view-overview .pillar-directory{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));column-gap:clamp(12px,2.5cqi,24px);row-gap:clamp(24px,4cqi,40px)}
+.sec-pillars.view-overview .pillar-group{min-width:0}
+.sec-pillars.view-overview .pillar-group h2{margin:0;font:650 var(--t-lg)/1.25 var(--ui);letter-spacing:-.01em}
+.sec-pillars.view-overview .pillar-title{display:block;border-radius:var(--r-group);color:var(--ink);overflow-wrap:anywhere}
+.sec-pillars.view-overview .pillar-cover{display:block;width:100%;height:auto;aspect-ratio:5/4;object-fit:cover;border-radius:var(--r-group);background:var(--display)}
+.sec-pillars.view-overview .pillar-name{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:44px;padding:6px 3px}
+.sec-pillars.view-overview .pillar-name>.chev{flex:none;color:var(--ink-2)}
+.sec-pillars.view-overview .pillar-title:is(:hover,:focus-visible) .pillar-name{color:var(--arc-hi)}
+.sec-pillars.view-overview .pillar-title:active,.sec-pillars.view-overview .lrow:active{background:var(--raised);transition-duration:0s}
+.sec-pillars.view-overview .pillar-pages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));gap:2px 4px;margin:0;padding:6px 0 0;border-top:1px solid var(--line);list-style:none}
+.sec-pillars.view-overview .pillar-pages>li:last-child:nth-child(odd){grid-column:1/-1}
+.sec-pillars.view-overview .lrow{height:100%;min-height:44px;gap:4px;padding:4px;border-radius:var(--r-ctl);flex-wrap:nowrap}
+.sec-pillars.view-overview .lrow:focus-visible{background:var(--hover);outline-offset:-2px}
+.sec-pillars.view-overview .lrow-trail{width:auto}
+.sec-pillars.view-overview .lrow-title{white-space:normal;overflow-wrap:anywhere;color:var(--ink-2)}
+.sec-pillars.view-overview .lrow:is(:hover,:focus-visible) .lrow-title{color:var(--ink)}
+.sec-pillars.view-overview .pillar-empty{margin:0;padding:12px 3px;border-top:1px solid var(--line);color:var(--ink-2);font-size:var(--t-sm)}
+@container main (max-width:475px){
+  .sec-pillars.view-overview .pillar-directory{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sec-pillars.view-overview .pillar-pages{grid-template-columns:minmax(0,1fr)}
+}
+@container main (max-width:270px){
+  .sec-pillars.view-overview .pillar-directory{grid-template-columns:minmax(0,1fr)}
+}
+@media (prefers-contrast:more){
+  .sec-pillars.view-overview :is(.pillar-pages,.pillar-empty){border-color:var(--ink-2)}
+}

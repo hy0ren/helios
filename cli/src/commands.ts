@@ -24,7 +24,7 @@ export interface CommandContext {
   lastReply(): string; send(text: string): Promise<void>;
   copy?: (text: string) => Promise<void>; shell?: (command: string, cwd: string) => Promise<string>;
 }
-export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|antigravity [gemini-model]|local <id>|general|free|auto], /model add <repo> <file> <general|coder> [name], /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan>, /add-dir <path>, /clear, /resume [id], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
+export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|antigravity [gemini-model]|local <id>|general|free|auto], /model add <repo> <file> <general|coder> [name], /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan|review|auto|turbo>, /add-dir <path>, /clear, /resume [id], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
 const INIT = 'Read this project (its layout, package files, scripts and any existing README or AGENTS.md) and write HELIOS.md in the project root: what the project is, how to build and test it, its layout, and conventions to follow. Keep it short and factual.';
 
 // User-run shell command: bounded output, never sent to the model.

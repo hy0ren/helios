@@ -255,7 +255,7 @@
 
     const stack = h.panel('What Helios runs', 'On the Mac Studio', `<div class="rows">` + [
       ['tools', 'Coding tools', 'Claude Code, Codex, Cursor, Antigravity, OpenCode', '5', 'tools', '3 differ'],
-      ['cpu', 'Local models', 'Helios General 235B, Helios Coder 80B, Whisper large, voice', '4', 'models', ''],
+      ['cpu', 'Local models', 'Helios General (Flash Next), Whisper large, voice', '3', 'models', ''],
       ['book', 'Offline knowledge', 'Wikipedia, Stack Overflow, WikiMed, Gutenberg and 3 more', '7', 'knowledge', '']
     ].map(([ic, t, m, n, pg, warn]) => `<a class="row" href="#/command/${pg}"${h.ai(t + '\n' + m + '.' + (warn ? ' ' + warn + '.' : ''), 'metric')}>` +
       `<span class="row-lead">${h.icon(ic, 's16')}</span><span class="row-main"><span class="row-title">${t}</span><span class="row-meta">${m}</span></span>` +
@@ -330,6 +330,7 @@
     }
     const onClick=e=>{
       if(e.target.closest('[data-new-project]')){if(H.dialogs)H.dialogs.addProject();return;}
+      if(e.target.closest('[data-open-code-folder]')){H.workspace.newProject();return;}
       const b=e.target.closest('[data-pj]');
       if(!b || !el.contains(b)) return;
       const act=b.dataset.pj, value=b.dataset.value, title=b.dataset.title, s=st();
@@ -400,7 +401,8 @@
   function liveOverview() {
     const all = H.data.list('projects'), active = all.filter(p => !p.past), past = all.filter(p => p.past);
     const rows = list => list.map(p => `<a class="pj-project-row" href="#/projects/${p.id}"><span class="pj-project-icon">${h.icon(p.icon)}</span><span class="pj-project-info"><b>${esc(p.name)}</b><small>${esc(p.line)}</small></span><span class="pj-project-stage">${h.pill(p.status[0], p.status[1])}</span><span class="pj-project-next">${esc(p.next)}</span>${h.icon('chevron-right', 's14')}</a>`).join('');
-    return h.pageHead('Current projects', all.length ? `${active.length} active, ${past.length} past. Each lives in a folder under Projects in your vault.` : 'No projects yet.', h.button('New project', { attrs: 'data-new-project="1"' })) +
+    const openCode = H.workspace?.newProject ? h.button('Open code folder', { icon: 'folder', attrs: 'data-open-code-folder' }) : '';
+    return h.pageHead('Current projects', all.length ? `${active.length} active, ${past.length} past. Each lives in a folder under Projects in your vault.` : 'No projects yet.', openCode + h.button('New project', { attrs: 'data-new-project="1"' })) +
       h.panel('Active', `${active.length}`, active.length ? `<div class="pj-portfolio">${rows(active)}</div>` : h.empty('Add a project to get started.'), { status: 'run' }) +
       (past.length ? h.panel('Past', `${past.length}`, `<div class="pj-portfolio">${rows(past)}</div>`, { status: 'off' }) : '');
   }

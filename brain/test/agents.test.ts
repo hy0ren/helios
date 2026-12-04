@@ -46,6 +46,20 @@ test('Ledger reads Financial in its realm, but a saved money.move limit is ignor
   assert.equal(policy.decision(agents.get('ledger'), 'local.write'), 'ask');
 });
 
+test('a reload that read the notes before a save never puts the old limits back', async () => {
+  const { vault, agents } = await setup();
+  await agents.seed(); await agents.load();
+  let release!: () => void; const gate = new Promise<void>(r => { release = r; });
+  const list = vault.list.bind(vault);
+  vault.list = (async (...a: Parameters<typeof list>) => { const notes = await list(...a); await gate; return notes; }) as typeof vault.list;
+  const reloading = agents.load();
+  await new Promise(r => setTimeout(r, 50));   // the reload has read every note and waits
+  const saving = agents.patch('scout', { limits: { 'local.write': 'allow' } });
+  await new Promise(r => setTimeout(r, 50));
+  release(); await Promise.all([reloading, saving]);
+  assert.equal(agents.get('scout')?.limits['local.write'], 'allow', 'Allow from now on survives a reload that overlapped it');
+});
+
 test('an agent note with an unknown tool is skipped with a warn event', async () => {
   const { vault, log, agents } = await setup();
   await vault.write('Agents/rogue.md', { id: 'rogue', type: 'agent', sensitivity: 'cloud', source: { kind: 'user', ref: 'Agents/rogue.md' },

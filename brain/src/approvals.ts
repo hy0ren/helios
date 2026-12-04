@@ -4,7 +4,7 @@ import type { Approval } from './policy.ts';
 import type { Agents } from './agents.ts';
 
 // rememberable: a saved limit means exactly what this prompt asks. Only a plain in-realm policy prompt does; realm, tool and question prompts don't.
-export interface ApprovalRequest { agent: string; action: Action; detail: string; why: string; jobId?: string; rememberable?: boolean }
+export interface ApprovalRequest { agent: string; action: Action; detail: string; why: string; jobId?: string; rememberable?: boolean; projectSessionId?: string }
 export type ApprovalResult = { approval: Approval; note?: string } | 'denied' | 'expired';
 export interface PendingApproval { id: string; agent: string; by: string; action: Action; detail: string; why: string; jobId?: string; at: string; rememberable?: boolean }
 interface JobControl { isRunning(id: string): boolean; mark(id: string, state: 'need' | 'run', detail?: string): Promise<void>; fail(id: string, detail: string): Promise<void> }
@@ -33,7 +33,12 @@ export function createApprovals(d: { log: EventLog; agents: Pick<Agents, 'get' |
     // Recorded before anyone can act on it; the approval id rides in `approvalId`, never `detail` (policy replays detail as used ids).
     await d.log.append({ type: 'approval', agent: r.agent, action: r.action, outcome: 'need', title: `${by} asks to ${r.action}`, detail: r.detail, jobId: r.jobId, approvalId: id });
     if (!ended(r.jobId)) {
-      await d.log.append({ type: 'notify', tone: 'need', source: 'agent', by, title: `${by} needs you`, detail: `${r.why} (${r.action}: ${r.detail})`, link: ['command', 'jobs'] });
+      const project = r.projectSessionId && /^chat-[a-f0-9-]{36}$/.test(r.projectSessionId) ? r.projectSessionId : undefined;
+      await d.log.append({ type: 'notify', tone: 'need', source: 'agent', ...(project ? {
+        by: 'Helios', title: 'Project turn needs approval', detail: 'Open Helios to review the request.', link: ['chats', project]
+      } : {
+        by, title: `${by} needs you`, detail: `${r.why} (${r.action}: ${r.detail})`, link: ['command', 'jobs']
+      }) });
       if (r.jobId) await d.jobs?.mark(r.jobId, 'need', `${r.action}: ${r.detail}`);
     }
     const timer = setTimeout(() => {

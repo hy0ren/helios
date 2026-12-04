@@ -1,6 +1,6 @@
 // The app's tokens (spec §5.10). Ink/chalk downsample 24-bit to 256 colors itself.
-const deck = { ember: '#FF8A1F', flare: '#FFC46B', arc: '#3FA9FF', ink: '#EAF0F5', ink2: '#93A1AE', tick: '#3A4856', go: '#3DDC97', stop: '#FF5C5C' };
-const apollo = { ember: '#D96A00', flare: '#A84A00', arc: '#1F7FD1', ink: '#16202A', ink2: '#5B6875', tick: '#B8C2CC', go: '#1E9E6A', stop: '#D13B3B' };
+const deck = { ember: '#FF8A1F', flare: '#FFB15C', arc: '#2F71E4', ink: '#F5F7FA', ink2: '#A0AAB8', tick: '#3F4A5E', go: '#3DDC97', stop: '#FF5C5C' };
+const apollo = { ember: '#E58A1E', flare: '#A85908', arc: '#2F71E4', ink: '#0E1624', ink2: '#5A687D', tick: '#9BA8BC', go: '#13895A', stop: '#C93434' };
 export type Palette = typeof deck;
 export interface Theme { plain: boolean; motion: boolean; color: Palette | null }
 
@@ -46,8 +46,15 @@ export function glow(theme: Theme, t: number): string | undefined {
   const channels = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)), a = channels(theme.color.ember), b = channels(theme.color.flare);
   return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('');
 }
-export const MODES = ['default', 'acceptEdits', 'plan'] as const;
-export const modeLabel = { default: 'edits ask first', acceptEdits: 'edits allowed', plan: 'read only' } as const;
+export const MODES = ['default', 'acceptEdits', 'plan', 'review', 'auto', 'turbo'] as const;
+export const modeLabel = {
+  default: 'edits ask first',
+  acceptEdits: 'edits allowed',
+  plan: 'read only',
+  review: 'request review',
+  auto: 'auto',
+  turbo: 'turbo',
+} as const;
 export function gauge(percent: number | null): string {
   if (percent === null) return '—';
   const full = Math.round(Math.max(0, Math.min(100, percent)) / 12.5);

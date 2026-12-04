@@ -36,6 +36,9 @@ try {
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
   await page.goto(`http://localhost:${port}/`); await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.current.section);
+  /* collections still landing after sign-in re-render the page: wait for a quiet 400 ms before using it */
+  await page.evaluate(() => { window.__rendered = performance.now(); Helios.on('render', () => { window.__rendered = performance.now(); }); });
+  const settled = () => page.waitForFunction(() => !Helios.booting && performance.now() - window.__rendered > 400);
   const { REGIONS } = await import('../../brain/src/connectors/real-estate.ts');
   const metric = (value, kind) => ({ value, kind, date: '2026-09-30', mom: 1.2, yoy: -2.5, status: 'ok', source: 'Zillow Research', fetchedAt: '2026-11-10T12:00:00Z', outdated: false, url: 'https://files.zillowstatic.com/research/public_csvs/example.csv', points: Array.from({ length: 72 }, (_, i) => ({ date: new Date(Date.UTC(2020, 10 + i, 0)).toISOString().slice(0, 10), value: value * (.7 + .3 * i / 71) })) });
   const data = { checkedAt: '2026-11-10T12:00:00Z', source: 'Zillow Research', regions: REGIONS.map((r, i) => ({ id: r.id, name: r.name, geography: r.geo, scope: r.scope, home: metric(1000000 + i * 10000, 'Typical home value'), condo: metric(500000 + i * 10000, 'Typical condo/co-op value'), rent: metric(3000 + i * 100, 'All rental types'), apartmentRent: r.geo === 'metro' ? metric(2700 + i * 100, 'Multifamily apartment asking rent') : null })) };
@@ -44,7 +47,7 @@ try {
   await page.evaluate(() => Helios.navigate('briefing', 'real-estate'));
   const main = page.locator('#main-scroll');
   await main.getByRole('heading', { name: 'Real estate', exact: true }).waitFor();
-  await main.locator('[data-re-region]').first().waitFor(); assert.equal(await main.locator('[data-re-region]').count(), 8);
+  await main.locator('[data-re-region]').first().waitFor(); await settled(); assert.equal(await main.locator('[data-re-region]').count(), 8);
   await main.getByRole('heading', { name: 'Rent versus buy', exact: true }).waitFor();
   assert.match(await main.locator('[data-re-detail]').innerText(), /All rental types/);
   assert.match(await main.innerText(), /Sep 2026/); assert.match(await main.innerText(), /Monthly/);
@@ -63,7 +66,7 @@ try {
   const order = () => main.locator('[data-re-region]').evaluateAll(b => b.map(x => x.dataset.reRegion));
   await main.locator('[data-re-sort="value"]').click();
   assert.equal(await main.locator('th:has([data-re-sort="value"])').getAttribute('aria-sort'), 'descending');
-  assert.equal((await order())[0], 'seattle'); assert.ok(await main.locator('[data-re-sort="value"]').evaluate(b => b === document.activeElement), 'sort keeps focus');
+  assert.equal((await order())[0], 'seattle'); assert.ok(await page.evaluate(() => document.activeElement.matches('#main-scroll [data-re-sort="value"]')), 'sort keeps focus');
   await main.locator('[data-re-sort="value"]').click(); assert.equal((await order())[0], 'irvine');
   assert.equal(await main.locator('th:has([data-re-sort="value"])').getAttribute('aria-sort'), 'ascending');
   await main.locator('[data-re-sort="name"]').click(); assert.equal((await order())[0], 'austin');

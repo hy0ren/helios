@@ -129,6 +129,29 @@ try {
   assert.ok(await page.locator('#tree .t-row[data-page^="dm-"]').count() >= 2, 'the sidebar lists DMs for agents');
   assert.equal(await page.locator('#tree .t-row[data-page="dm-scout"]').count(), 1);
 
+  // 8. The formatting row upgrades to a ui-sdk toolbar: one tab stop, and the arrow keys move along it.
+  await go('general');
+  await page.waitForFunction(() => customElements.get('ui-toolbar') && customElements.get('ui-toolbar-button'));
+  const tb = page.locator('.cm-compose .cm-tb');
+  await tb.locator('[data-fmt="bold"]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.fmt), 'code', 'ArrowRight moves to the next button');
+  assert.equal(await tb.locator('button[tabindex="0"]').count(), 1, 'the toolbar is one tab stop');
+  await tb.locator('[data-fmt="code"]').click();
+  assert.equal(await composer.inputValue(), '``', 'a toolbar button still formats once upgraded');
+  await composer.fill('');
+
+  // 9. While the Mac Studio is unreachable a message waits in the log, then goes out when it is back.
+  await page.evaluate(() => Helios.conn.set('unreachable'));
+  await page.locator('.cm-offline').waitFor();
+  await sendText('held for later');
+  const held = log.locator('.cm-msg', { hasText: 'held for later' });
+  await held.locator('.cm-unsent.wait').waitFor();
+  await page.evaluate(() => Helios.conn.set('nominal'));
+  await held.locator('.cm-unsent').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => [...document.querySelectorAll('.cm-msg')].some(m => m.textContent.includes('held for later') && !m.dataset.mid.startsWith('pending-')));
+  assert.equal(await page.locator('.cm-offline').isHidden(), true, 'the offline note clears');
+
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);
   console.log('comms-live: PASS');

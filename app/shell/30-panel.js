@@ -238,7 +238,7 @@
     context: function (text, section) {
       section = section || [H.current.section, H.current.page].join('/');
       /* briefings include people derived from Messages: local models only (the brain enforces this too) */
-      var local = /financial|wellness|social|romantic|people|briefing/i.test(section);
+      var local = /financial|wellness|social|romantic|people|briefing|^pillars\/(?:overview$|u-)/i.test(section);
       return { context: [], forceLocal: local, inlineContext: text ? [{ text: text, section: section, sensitivity: local ? 'local' : /mail|calendar|event/i.test(section) ? 'summary' : 'cloud' }] : [] };
     },
     notes: async function (query) {
@@ -446,15 +446,49 @@
     ['Codex', 'Codex in the cloud, for code changes'],
     ['Antigravity', 'Google Antigravity & Gemini models'],
     ['Local general', 'Helios General (Qwen3.8 Flash Next) on the Mac Studio'],
-    ['Local coder', 'Helios Coder (Qwen3 Coder Next) on the Mac Studio'],
+    ['Local coder', 'Code on the Mac Studio: Helios General, or a coder model you add'],
     ['Free', 'Free cloud models, the last backup']
   ];
   var EFFORTS = [['Low', 'Fast answers for quick questions'], ['Medium', 'Balanced, the default'], ['High', 'Slower, thinks it through'], ['Extra high', 'For hard problems'], ['Max', 'Takes as long as it needs']];
   var saved = function (k, d) { try { return localStorage.getItem('helios.' + k) || d; } catch (e) { return d; } };
   H.prefs = { model: function () { return saved('model', 'Auto'); }, effort: function () { return saved('effort', 'Medium'); },
+    localPermissions: function () {
+      var v = saved('localPermissions', 'default');
+      return ['review', 'default', 'auto', 'turbo', 'acceptEdits', 'plan'].includes(v) ? v : 'default';
+    },
     set: function (k, v) { try { localStorage.setItem('helios.' + k, v); } catch (e) {} H.emit('prefs', { key: k, value: v }); },
     /* Flags use '1' for on and '' for off. Thinking and the Working group default on. */
     flag: function (k) { var on = k === 'thinking' || k === 'workingGroup'; try { var v = localStorage.getItem('helios.' + k); return v == null ? on : v === '1'; } catch (e) { return on; } } };
+  H.LOCAL_PERMISSIONS = [
+    ['review', 'Request Review', 'Every command requires approval.'],
+    ['default', 'Default', 'Ask before sensitive operations.'],
+    ['auto', 'Auto', 'Automatically decide if commands run.'],
+    ['turbo', 'Turbo', 'Run all commands without restrictions.'],
+    ['acceptEdits', 'Accept edits', 'Allow file edits automatically; ask for commands.'],
+    ['plan', 'Plan only', 'Read-only: inspect and plan without edits or commands.']
+  ];
+  H.PERM_SVG = {
+    review: '<svg class="perm-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+    default: '<svg class="perm-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1"/></svg>',
+    auto: '<svg class="perm-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3Z"/></svg>',
+    turbo: '<svg class="perm-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3Z"/><path d="M12 8v5"/><circle cx="12" cy="16" r=".8" fill="currentColor"/></svg>',
+    acceptEdits: '<svg class="perm-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3Z"/><path d="M9 12l2 2 4-4"/></svg>',
+    plan: '<svg class="perm-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>'
+  };
+  H.openPermissionsMenu = function (anchor, currentMode, onPick) {
+    var settingsDefault = H.prefs.localPermissions();
+    var toItem = function (m) {
+      return {
+        label: m[1], sub: m[2], value: m[0], checked: m[0] === currentMode,
+        badge: m[0] === settingsDefault ? 'From settings' : undefined,
+        badgeInfo: m[0] === settingsDefault ? 'Configured in Settings → General (Default local permissions).' : undefined,
+        logo: '<span class="perm-logo">' + (H.PERM_SVG[m[0]] || H.PERM_SVG.default) + '</span>'
+      };
+    };
+    var primary = H.LOCAL_PERMISSIONS.slice(0, 4).map(toItem);
+    var extra = H.LOCAL_PERMISSIONS.slice(4).map(toItem);
+    popMenu(anchor, [{ head: 'Local Permissions' }].concat(primary, [{ sep: true }], extra), function (it) { onPick(it.value); }, { cls: 'perm-menu', label: 'Local Permissions' });
+  };
   H.MODELS = MODELS; H.EFFORTS = EFFORTS;   /* one list: Command center's chat reuses these */
   /* What each model offers, from the brain (GET /api/models/capabilities); a sample in mock mode, the brain's own fallback until it answers. */
   var LEVEL = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }, ALL = Object.keys(LEVEL);
@@ -940,7 +974,11 @@
       if (it.head) return '<div class="cm-sub" role="presentation">' + esc(it.head) + '</div>';
       return '<button class="menu-item' + (it.sub ? ' tall' : '') + (it.logo ? ' has-logo' : '') + '" type="button" role="menuitem' + (it.toggle ? 'checkbox' : it.checked != null ? 'radio' : '') + '"' +
         (it.checked != null ? ' aria-checked="' + !!it.checked + '"' : '') + (it.more ? ' aria-haspopup="menu"' : '') + (it.disabled ? ' disabled' : '') + ' data-i="' + i + '">' + (it.logo || (it.icon ? ic(it.icon) : '')) +
-        '<span class="mi-text"><span>' + esc(it.label) + '</span>' + (it.sub ? '<span class="mi-sub">' + esc(it.sub) + '</span>' : '') + '</span>' +
+        '<span class="mi-text"><span class="mi-label">' + esc(it.label) +
+        (it.badge ? '<span class="mi-badge"' + (it.badgeInfo ? ' title="' + esc(it.badgeInfo) + '"' : '') + '>' + esc(it.badge) +
+          (it.badgeInfo ? '<svg class="mi-badge-info" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7v4"/><circle cx="8" cy="5" r=".6" fill="currentColor" stroke="none"/></svg>' : '') +
+          '</span>' : '') +
+        '</span>' + (it.sub ? '<span class="mi-sub">' + esc(it.sub) + '</span>' : '') + '</span>' +
         (it.note ? '<span class="mi-note">' + esc(it.note) + '</span>' : '') + (it.key ? '<span class="mi-key">' + esc(it.key) + '</span>' : '') +
         (it.checked && !it.toggle ? '<span class="mi-check" aria-hidden="true">' + ic('check', 's12') + '</span>' : '') +
         (it.more ? ic('chevron-right', 'mi-more') : '') + (it.toggle ? '<span class="mi-switch" aria-hidden="true"></span>' : '') + '</button>';

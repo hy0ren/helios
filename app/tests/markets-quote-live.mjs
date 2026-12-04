@@ -146,7 +146,7 @@ try {
   assert.ok(Math.abs(mark - (267.02 - 210) / 140 * 100) < .1, 'the current price sits where it belongs on the range');
   assert.match(await flat(cons), /Upside to the mean target \+11\.75%/);
   await cons.getByText("Analyst opinions collected by Yahoo. Helios doesn't recommend trades.", { exact: true }).waitFor();
-  const neutral = await cons.locator('.delta').first().evaluate(e => { const d = document.createElement('i'); d.style.color = 'var(--ink-2)'; document.body.append(d); const same = getComputedStyle(d).color === getComputedStyle(e).color; d.remove(); return same; });
+  const neutral = await page.evaluate(() => { const e = document.querySelector('#main-scroll .q-up .delta'), d = document.createElement('i'); d.style.color = 'var(--ink-2)'; document.body.append(d); const same = getComputedStyle(d).color === getComputedStyle(e).color; d.remove(); return same; });
   assert.equal(neutral, true, 'upside stays neutral');
 
   const actions = panel('Analyst actions');

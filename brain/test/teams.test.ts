@@ -44,7 +44,7 @@ test('a team note naming an unknown tool fails validation with the member and th
 });
 
 // A fake backend per child; records each child's config and answers with a script.
-function harness(tm: ReturnType<typeof createTeams>, answer: (config: Readonly<HarnessConfig>, text: string, ctx: any) => Promise<string>, backendEvents: any[] = []) {
+function harness(tm: ReturnType<typeof createTeams>, answer: (config: Readonly<HarnessConfig>, text: string, ctx: any) => Promise<string>, backendEvents: any[] = [], team = 'web-build') {
   const configs: HarnessConfig[] = [];
   const fake = (n: string, risk: Tool['risk']): Tool => ({ name: n, description: n, risk, schema: { type: 'object' }, preflight: async () => {}, run: async () => ({ ok: true, output: 'ok' }) });
   const tools: Tool[] = NAMES.filter(n => n !== 'task').map(n => fake(n, n === 'bash' ? 'exec' : /write|edit/.test(n) ? 'write' : 'read'));
@@ -52,7 +52,7 @@ function harness(tm: ReturnType<typeof createTeams>, answer: (config: Readonly<H
   const factory = (config: Readonly<HarnessConfig>): Backend => ({ async *turn(_h, text, ctx) { configs.push(config as HarnessConfig); for (const e of backendEvents) yield e; yield { t: 'text', v: await answer(config, text, ctx) }; }, close() {} });
   const task = createTaskTool({ backendFactory: () => factory, runTool: (n, i, c) => runTool(n, i, c), tools: () => [...tools, task], teams: tm });
   runTool = createDispatcher({ tools: [...tools, task], permissions: { check: async () => 'allow' as const } });
-  const ctx = { signal: new AbortController().signal, session: { id: 'chat-t', cwd: '/w', dirs: [], backend: 'Claude', mode: 'default', sensitivity: 'cloud', team: 'web-build' },
+  const ctx = { signal: new AbortController().signal, session: { id: 'chat-t', cwd: '/w', dirs: [], backend: 'Claude', mode: 'default', sensitivity: 'cloud', team },
     history: [], emit: async () => {}, getSensitivity: () => 'cloud', updateSensitivity: async () => {}, waitPermission: async () => 'allow', readNote: async () => { throw new Error('x'); }, denied: () => {}, runTool: async () => ({}) } as any;
   return { configs, call: (input: object) => runTool('task', input, ctx) as Promise<{ ok: boolean; output: string }> };
 }
@@ -109,4 +109,32 @@ test('a session can use a team: it is saved with the session, an unknown team is
   await assert.rejects(h.create({ cwd: dir, backend: 'Claude', mode: 'default', team: 'nope' } as never), /No team called nope/);
   assert.equal((await h.update(id, { team: '' } as never)).team, undefined);
   assert.deepEqual((await h.teams()).map((x: any) => x.name), ['code-review', 'paper-draft', 'research', 'web-build']);
+});
+
+test('team definitions accept review, auto, and turbo member modes and clamp to the parent mode', async t => {
+  const { vault, teams: tm } = await teams(t);
+  await vault.write('Teams/modes.md', {
+    id: 'team-modes', type: 'team', sensitivity: 'cloud', source: { kind: 'user', ref: 'x' },
+    when: 'testing modes', orchestrator: { model: 'Claude' },
+    members: [
+      { role: 'reviewer', model: 'Local coder', tools: ['read_file'], mode: 'review', review: 'none' },
+      { role: 'builder', model: 'Local coder', tools: ['read_file', 'write_file'], mode: 'auto', review: 'none' },
+      { role: 'runner', model: 'Local coder', tools: ['read_file', 'bash'], mode: 'turbo', review: 'none' },
+    ],
+  } as never, '');
+  const loaded = await tm.get('modes');
+  assert.deepEqual(loaded.members.map(m => m.mode), ['review', 'auto', 'turbo']);
+
+  await vault.write('Teams/bad-mode.md', {
+    id: 'team-bad-mode', type: 'team', sensitivity: 'cloud', source: { kind: 'user', ref: 'x' },
+    when: 'bad', orchestrator: { model: 'Claude' },
+    members: [{ role: 'x', model: 'Local coder', tools: ['read_file'], mode: 'invalid', review: 'none' }],
+  } as never, '');
+  await assert.rejects(tm.get('bad-mode'), /mode is one of/);
+
+  // Parent session in 'default' clamps 'auto' -> 'default' and keeps 'review' -> 'review'
+  const h = harness(tm, async () => 'ok', [], 'modes');
+  await h.call({ role: 'builder', prompt: 'try', mode: 'turbo' });
+  await h.call({ role: 'reviewer', prompt: 'inspect' });
+  assert.deepEqual(h.configs.map(c => c.mode), ['default', 'review']);
 });

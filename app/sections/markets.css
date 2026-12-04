@@ -25,6 +25,7 @@
 /* a rise in stockpiles or yields is neither good nor bad, so they keep neutral colors */
 .sec-briefing .mkt-calm .delta,.sec-briefing .mkt-calm :is(.mr,.mb-move)>.delta.up,.sec-briefing .mkt-calm :is(.mr,.mb-move)>.delta.down{color:var(--ink-2);background:var(--raised)}
 .sec-briefing .mkt-calm .spark{--sk-c:var(--ink-2)}
+.sec-briefing .mkt-supply .mr>.delta:is(.up,.down,.flat){background:none}
 
 .sec-briefing .mkt-read{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
 .sec-briefing .mkt-read span:first-child{color:var(--ink-2)}
@@ -83,8 +84,10 @@
 .sec-briefing .mkt-note .btn{margin-left:6px}
 /* header controls share the title's centre line and a 28px height, like the buttons beside them */
 .sec-briefing .page-head{align-items:flex-start}
-.sec-briefing .page-head .actions{height:28px;align-items:center;margin-top:-1px}
-.sec-briefing .page-head .actions>.seg{height:28px;box-sizing:border-box}
+@media (min-width:640px){
+  .sec-briefing .page-head .actions{height:28px;align-items:center;margin-top:-1px}
+  .sec-briefing .page-head .actions>.seg{height:28px;box-sizing:border-box}
+}
 
 /* Overview pulse: six cells of one display, hairlines between them, flush to its edges */
 .sec-briefing .mb-pulse-panel{--px:14px;--pb:10px}
@@ -165,7 +168,7 @@
   .sec-briefing .mr{grid-template-columns:minmax(0,1fr) var(--sk) 84px var(--chip);gap:8px}
   .sec-briefing .mb-pulses{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-@container main (max-width:800px){
+@container main (max-width:1150px){
   .sec-briefing .mb-board+.mfd .mkt-two{grid-template-columns:minmax(0,1fr)}
   .sec-briefing .mb-board+.mfd .mkt-two>.mr:nth-child(2){border-top:1px solid var(--line)}
 }
@@ -260,3 +263,9 @@
 /* the ticker search list is a floating layer: frosted when the system allows it, solid otherwise */
 @media(prefers-reduced-transparency:reduce){.sec-briefing .mk-results{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none}}
 @media(prefers-contrast:more){.sec-briefing .mk-results{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:var(--ink-3)}}
+/* Boards: each row leads with its page's sidebar icon and ends on the headline figure and its day change */
+.sec-briefing .mkt-board .mkt-tile{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-ctl);background:var(--raised);color:var(--ink-2)}
+.sec-briefing a.mkt-board:hover .mkt-tile{background:var(--display);color:var(--ink)}
+.sec-briefing .mkt-board .lrow-trail{gap:12px}
+.sec-briefing .mkt-board .lrow-trail .delta{min-width:56px;text-align:right}
+.sec-briefing .mkt-board .lrow-trail .num{color:var(--ink)}

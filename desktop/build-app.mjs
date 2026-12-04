@@ -47,8 +47,14 @@ try {
   if (await running()) {
     if (!open) throw Error('Quit the generated Helios.app before rebuilding it.');
     await run('/usr/bin/open', [output]);
+    console.log('Opened the running Helios.app. Quit Helios and rerun this command to build the latest changes.');
   } else {
     await run('python3', [join(repo, 'app/assemble.py'), '--out', join(repo, 'app/dist/index.html')], { cwd: repo });
+    const developerTools = await run('/usr/bin/xcode-select', ['-p']).catch(() => null);
+    if (developerTools) {
+      await run('/bin/bash', [join(repo,'tools/pdf-preview/build.sh')], { cwd: repo, timeout:30_000 })
+        .catch(() => { console.warn('Could not build the PDF page renderer. The first-page preview is still available.'); });
+    }
     work = await mkdtemp(join(dist, '.helios-build-'));
     const bundle = join(work, 'Helios.app');
     const vendor = join(repo, 'desktop/node_modules/electron/dist/Electron.app');

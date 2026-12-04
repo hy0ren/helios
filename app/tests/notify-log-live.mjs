@@ -80,6 +80,14 @@ try {
   const sub = await main.locator('.page-head .sub').textContent();
   assert.match(sub, /While you slept, agents ran 2 times and 1 failed\./, 'live subtitle counts the runs between 11 PM and 7 AM');
 
+  const inPlace = await page.evaluate(() => {
+    const page = document.querySelector('#main-scroll').firstElementChild;
+    const rows = Helios.data.list('notifications').map(row => ({ ...row, read: false }));
+    Helios.data.replace('notifications', rows);
+    return { samePage: document.querySelector('#main-scroll').firstElementChild === page, unread: Helios.notify.unread() };
+  });
+  assert.deepEqual(inPlace, { samePage: true, unread: 1 }, 'incoming alerts update the badge without replacing the current page');
+
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);
   console.log('notify-log-live: PASS');

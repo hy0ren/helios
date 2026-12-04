@@ -1,63 +1,71 @@
-/* The model picker: it opens inside the chat box, above the text. Search, a flat list of models, then intelligence. */
-.mp{display:flex;flex-direction:column;container-type:inline-size;border-bottom:1px solid var(--line);animation:mp-in var(--motion-ui) var(--ease-out)}
+/* The picker sits above the message field and shares the composer's surface. */
+.mp{display:flex;flex-direction:column;min-width:0;container-type:inline-size;border-bottom:1px solid var(--line);animation:mp-in var(--motion-ui) var(--ease-out)}
+.mp [hidden]{display:none}
 .mp.mp-float{position:fixed;z-index:60;width:min(560px,calc(100vw - 16px));border:1px solid var(--line-2);border-radius:var(--r-float);background:var(--display);box-shadow:var(--shadow-float)}
 @keyframes mp-in{from{opacity:0;transform:translateY(6px)}}
-.mp-search{display:flex;align-items:center;gap:8px;padding:8px 12px 6px;color:var(--ink-3)}
+.mp-head,.mp-search,.mp-range-head,.mp-footer{display:flex;align-items:center;gap:8px}
+.mp-head{min-height:32px;padding:4px 12px;color:var(--ink);font-size:var(--t-md)}
+.mp-head kbd{margin-left:auto;font-size:10px;color:var(--ink-3)}
+.mp-back{display:grid;place-items:center;width:24px;height:24px;margin-left:-5px;padding:0;border:0;border-radius:var(--r-ctl);background:none;color:var(--ink-2);cursor:pointer}
+.mp-back:hover{background:var(--hover);color:var(--ink)}
+.mp-search{margin:0 8px 4px;padding:4px 8px;min-height:29px;border:1px solid var(--line);border-radius:var(--r-ctl);color:var(--ink-3)}
+.mp-search:focus-within{border-color:var(--arc)}
 .mp-q{flex:1;min-width:0;border:0;background:none;outline:none;padding:0;font:inherit;font-size:var(--t-sm);color:var(--ink)}
 .mp-q::placeholder{color:var(--ink-3)}
-.mp-search kbd{font-size:10px;line-height:16px;color:var(--ink-3)}
-.mp-list{max-height:min(236px,38vh);overflow-y:auto;overscroll-behavior:contain;padding:2px 6px 6px;scroll-padding:6px}
+.mp-list{max-height:min(192px,30vh);overflow-y:auto;overscroll-behavior:contain;padding:2px 6px 6px;scroll-padding:4px}
 .mp-row{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;font-size:var(--t-sm);border-radius:var(--r-ctl);cursor:pointer;color:var(--ink)}
-.mp-row[aria-selected=true]{background:var(--hover)}
+.mp-row:hover,.mp-row[aria-selected=true]{background:var(--hover)}
 .mp-row[aria-disabled=true]{cursor:default;color:var(--ink-3)}
 .mp-row[aria-disabled=true] .mp-logo{opacity:.5}
 .mp-logo{display:inline-flex;flex:none}
 .mp-logo .m-logo{width:20px;height:20px;border-radius:6px}
 .mp-logo .m-logo svg{width:12px;height:12px}
-.mp-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:500}
-.mp-note{flex:none;font-size:var(--t-xs);color:var(--ink-3)}
-.mp-on{display:inline-flex;flex:none;color:var(--arc-hi)}
-.mp-feats{display:flex;gap:4px;margin-left:auto;flex:none}
-.mp-feat{display:grid;place-items:center;width:18px;height:18px;border-radius:5px;background:color-mix(in srgb,var(--f,var(--ink-2)) 14%,transparent);color:var(--f,var(--ink-2))}
-.mp-feat.arc{--f:var(--arc-hi)}
-.mp-feat.go{--f:var(--go)}
-.mp-feat.gold{--f:#E5B44A}
-.mp-empty{margin:0;padding:14px 8px;color:var(--ink-3);font-size:var(--t-sm)}
-.mp-tune{display:flex;align-items:center;flex-wrap:nowrap;gap:10px;height:36px;padding:0 10px 0 14px;overflow:hidden;white-space:nowrap;border-top:1px solid var(--line);font-size:var(--t-sm);color:var(--ink-2)}
-.mp-bars{display:inline-flex;align-items:flex-end;gap:3px;height:18px;flex:none}
-.mp-bar{width:8px;height:var(--h);padding:0;border:0;border-radius:2px;background:var(--line-2);cursor:pointer;transition:background var(--motion-fast) var(--ease-out),height var(--motion-fast) var(--ease-out)}
-.mp-bar::before{content:'';position:absolute;inset:-8px -2px}
-.mp-bar{position:relative}
-.mp-bar.lit{background:var(--arc)}
-.mp-bar:hover{filter:none;background:var(--arc-hi)}
-.mp-bar:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
-.mp-level{flex:none;min-width:64px;font-weight:600;color:var(--ink)}
-.mp-flags{display:flex;flex-wrap:nowrap;gap:6px;min-width:0}
+.mp-name,.mp-note,.mp-choice{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mp-name,.mp-choice{font-weight:600}
+.mp-note{margin-left:auto;font-size:var(--t-xs);color:var(--ink-3)}
+.mp-on,.mp-more{display:inline-flex;flex:none;margin-left:auto;color:var(--arc-hi)}
+.mp-note~.mp-on,.mp-note~.mp-more,.mp-on+.mp-more{margin-left:0}
+.mp-more{color:var(--ink-3)}
+.mp-empty{margin:0;padding:8px;color:var(--ink-3);font-size:var(--t-sm)}
+.mp-tune{display:grid;gap:8px;padding:8px 12px;border-top:1px solid var(--line);font-size:var(--t-sm);color:var(--ink-2)}
+.mp-range{min-width:0}
+.mp-range-head{justify-content:space-between}
+.mp-level{font-weight:600;color:var(--arc-hi)}
+.mp-slider{--mp-progress:0%;display:block;appearance:none;width:100%;height:22px;margin:0;background:none;cursor:pointer}
+.mp-slider:disabled{cursor:default;opacity:.55}
+.mp-slider::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(to right,var(--arc) var(--mp-progress),var(--line-2) var(--mp-progress))}
+.mp-slider::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(to right,var(--arc) var(--mp-progress),var(--line-2) var(--mp-progress))}
+.mp-slider::-webkit-slider-thumb{appearance:none;width:12px;height:12px;margin-top:-4px;border-radius:50%;background:var(--arc-hi)}
+.mp-slider::-moz-range-thumb{width:12px;height:12px;border:0;border-radius:50%;background:var(--arc-hi)}
+.mp-slider:focus-visible,.mp-flag:has(:focus-visible){outline:2px solid var(--arc);outline-offset:2px}
+.mp-endpoints{display:flex;justify-content:space-between;font-size:var(--t-xs);color:var(--ink-3)}
+.mp-flags{display:flex;flex-wrap:wrap;gap:6px}
 .mp-flags:empty{display:none}
-.mp-flag{flex:none;display:inline-flex;align-items:center;gap:6px;height:24px;font-size:var(--t-xs);padding:0 10px 0 8px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--ink-2);cursor:pointer;white-space:nowrap}
-.mp-flag:has(:checked){background:color-mix(in srgb,var(--arc) var(--tint),var(--display));color:var(--ink)}
-.mp-flag input{margin:0;accent-color:var(--arc)}
+.mp-flag{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:26px;padding:2px 8px;border:1px solid var(--line-2);border-radius:var(--r-ctl);background:var(--display);color:var(--ink-2);cursor:pointer}
+.mp-flag::before{content:"";width:7px;height:7px;flex:none;border:1px solid var(--ink-3);border-radius:50%}
+.mp-flag:has(:checked)::before{border-color:var(--arc-hi);background:var(--arc-hi)}
+.mp-flag:hover,.mp-flag:has(:checked){color:var(--ink);border-color:var(--arc)}
+.mp-flag:has(:checked){background:color-mix(in srgb,var(--arc) 12%,var(--display))}
+.mp-flag input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .mp-flag small{color:var(--ink-3);font-size:var(--t-xs)}
-.mp-status:empty{display:none}
-.mp-status{font-size:var(--t-xs);color:var(--ink-2)}
-.mp-add{flex:none;font-size:var(--t-xs);display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:0;border-radius:var(--r-ctl);background:none;color:var(--ink-2);font:inherit;cursor:pointer}
-.mp-add:hover{background:var(--hover);color:var(--ink);filter:none}
-.mp-keys{flex:none;margin-left:auto;white-space:nowrap;font-size:var(--t-xs);color:var(--ink-3)}
-.mp-keys kbd{min-width:0;padding:0 4px;font-size:10px;line-height:14px;margin:0 1px 0 6px}
-.mp-keys kbd:first-child{margin-left:0}
-@media (pointer:coarse){.mp-row{min-height:44px}}
-@media (pointer:coarse),(max-width:600px){.mp-keys{display:none}}
-@media (prefers-reduced-motion:reduce){.mp{animation:none}.mp-bar{transition:none}}
-/* In a chat box the picker and the text field are one card: the picker sits on the field and the card grows upward. */
+.mp-footer{justify-content:space-between;padding:7px 8px 7px 12px;border-top:1px solid var(--line)}
+.mp-summary{display:grid;min-width:0;gap:2px;font-size:var(--t-xs);color:var(--ink-2)}
+.mp-status:empty,.mp-choice:empty{display:none}
+.mp-apply{flex:none;margin-left:auto}
+.mp-add{justify-self:start;padding:2px 0;border:0;background:none;color:var(--arc-hi);font:inherit;cursor:pointer}
+.mp-add svg{vertical-align:middle;margin-right:4px}
 .chat-compose>.mp{border:1px solid var(--line-2);border-bottom:0;border-radius:12px 12px 0 0;background:var(--raised)}
-.chat-compose:has(>.mp)>.comp-input{border-top-color:var(--line);border-radius:0 0 12px 12px}
-.chat-compose>.mp .mp-row[aria-selected=true]{background:color-mix(in srgb,var(--ink) 7%,transparent)}
-.chat-compose>.mp .mp-tune{border-color:var(--line)}
-/* Providers first; a provider with several models opens them, with a back arrow in the search field. */
-.mp-more{display:inline-flex;flex:none;margin-left:-2px;color:var(--ink-3)}
-.mp-back{display:grid;place-items:center;width:24px;height:24px;margin:-4px 0 -4px -6px;padding:0;border:0;border-radius:var(--r-ctl);background:none;color:var(--ink-2);cursor:pointer}
-.mp-back:hover{background:var(--hover);color:var(--ink);filter:none}
-.mp-in .mp-glass{display:none}
-/* The bottom bar is one line whatever row is highlighted, so the card never changes height under the mouse. */
-@container (max-width:640px){.mp-keys{display:none}}
-@container (max-width:460px){.mp-tune-label,.mp-flag small{display:none}}
+.chat-compose:has(>.mp)>.comp-input,.sec-chats .ws-dock .chat-compose:has(>.mp)>.comp-input{border-top-color:var(--line);border-radius:0 0 12px 12px}
+.composer.compact:has(>.mp){flex-wrap:wrap}
+.composer.compact>.mp{flex:0 0 calc(100% + 4px);margin:-4px -4px 2px 0;border-radius:var(--r-float) var(--r-float) 0 0}
+.minichat .mp-list{max-height:min(154px,25vh)}
+.composer.compact:has(>.mp) textarea{flex:1 1 0;width:0;min-width:0}
+@container wsp (max-height:300px){
+  .ws-dock .mp{max-height:max(80px,calc(100cqh - 56px));overflow:auto;overscroll-behavior:contain}
+  .ws-dock .mp>*{flex-shrink:0}
+  .ws-dock .mp-list{max-height:90px}
+  .sec-chats .chat-compose:has(>.mp) .comp-foot{display:none}
+}
+@container (max-width:320px){.mp-flag small{display:none}}
+@media (pointer:coarse){.mp-row{min-height:44px}.mp-slider,.mp-flag{min-height:34px}}
+@media (prefers-reduced-motion:reduce){.mp{animation:none}}

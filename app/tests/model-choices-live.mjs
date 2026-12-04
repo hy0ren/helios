@@ -42,7 +42,7 @@ try {
   const option=name=>picker.getByRole('option',{name:typeof name==='string' ? new RegExp('^'+name.replace(/[.]/g,'\\.')+'(,|$)') : name}).first();
   const saved = async () => (await page.evaluate(() => Helios.call('GET', '/api/model-choices'))).choices;
   const open=async()=>{ await page.locator('#hp-model').click(); await picker.getByRole('option').first().waitFor(); };
-  const use=async name=>{ await option(name).click(); await picker.waitFor({state:'detached'}); };
+  const use=async name=>{ await option(name).click(); await picker.getByRole('button',{name:'Use model'}).click(); await picker.waitFor({state:'detached'}); };
   const highlighted=()=>picker.locator('[role=option][aria-selected=true]').getAttribute('aria-label');
 
   await open();
@@ -66,10 +66,11 @@ try {
 
   await open();
   assert.match(await picker.getByRole('option',{name:/Local general/}).first().getAttribute('aria-label'),/Helios General/);
-  assert.match(await picker.getByRole('option',{name:/Local coder/}).first().getAttribute('aria-label'),/Helios Coder/);
+  assert.match(await picker.getByRole('option',{name:/Local coder/}).first().getAttribute('aria-label'),/Runs on Local general/, 'with no coder model, code runs on the general one');
   // Adding a local model: the dialog's fields go to the brain (intercepted here: no Hugging Face from tests).
   let added = null;
   await page.route('**/api/models', r => { if (r.request().method() !== 'POST') return r.continue(); added = r.request().postDataJSON(); return r.fulfill({ status: 201, json: { id: 'local-small', name: 'Small', role: 'coder', state: 'downloading', loaded: false } }); });
+  await picker.getByRole('option',{name:/Local coder/}).first().click();
   await picker.getByRole('button',{name:'Add local model'}).click();
   await page.locator('dialog.dlg input[name="repo"]').fill('owner/small-GGUF');
   await page.locator('dialog.dlg input[name="file"]').fill('small.gguf');

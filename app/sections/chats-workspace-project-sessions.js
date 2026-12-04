@@ -438,6 +438,38 @@
       }
     });
   };
+  function projectFolderDrop(target, onPicked, ready) {
+    const resolveFolder = window.heliosDesktop?.resolveDroppedProjectFolder;
+    if (!resolveFolder) return;
+    const accepting = event => ready() && event.dataTransfer?.types.includes('Files');
+    const clear = () => target.classList.remove('ws-project-drop-active');
+    target.addEventListener('dragover', event => {
+      if (!accepting(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      target.classList.add('ws-project-drop-active');
+    });
+    target.addEventListener('dragleave', event => {
+      if (!target.contains(event.relatedTarget)) clear();
+    });
+    target.addEventListener('drop', async event => {
+      clear();
+      if (!accepting(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const files = event.dataTransfer.files;
+      if (files.length!==1) { H.toast('Drop one project folder at a time.'); return; }
+      try {
+        const result = await resolveFolder(files[0]);
+        if (!ready()) return;
+        if (!result.ok) throw Error(result.error);
+        onPicked(result.path);
+      } catch (error) {
+        if (ready()) H.toast(error.message);
+      }
+    });
+  }
+
   H.workspace.newProject = function (cwd = '', projectRoot, { browse: browseOnOpen = false, firstMessage } = {}) {
     if (browseOnOpen) {
       const button = document.querySelector('dialog[open]:not([inert]) [data-browse-folder]');
@@ -450,10 +482,14 @@
     const browse = window.heliosDesktop?.chooseProjectFolder;
     const folderPath = value => value===cwd || value===pickedFolder ? value : value.trim();
     const mac = /Mac|iP/.test(navigator.platform);
-    H.openDialog({ title: cwd ? 'New session' : 'New project', text: 'Helios works in this folder and asks before it changes anything, unless you pick another mode.', submit: 'Create',
+    const folderHint = browse ? 'Browse for a repository folder on your Mac, select a checkout below, or clone from GitHub.'
+      : 'Select a checkout or enter the repository folder’s absolute path on the Mac running this Brain.';
+    H.openDialog({ title: cwd ? 'New session' : 'New project',
+      text: cwd ? 'Helios works in this folder and asks before it changes anything, unless you pick another mode.' : folderHint, submit: 'Create',
       fields: `<div class="ws-project-folder-field"><label class="field"><span>Folder</span><input class="input" name="cwd" list="ws-dirs" autocomplete="off" spellcheck="false" placeholder="An absolute path" value="${esc(cwd)}">` +
         `<datalist id="ws-dirs">${dirs.map(d => `<option value="${esc(d)}">`).join('')}</datalist></label>` +
-        (browse ? '<button type="button" class="btn" data-browse-folder>Browse folder</button>' : '') + '</div>' +
+        '<button type="button" class="btn" data-browse-folder>Browse folder</button></div>' +
+        (!cwd ? H.workspace.checkoutField : '') +
         (!cwd ? '<div><button type="button" class="btn sm" data-open-clone>Clone from GitHub</button></div>' : '') +
         '<details data-companion-folders><summary>Additional repositories</summary>' +
         '<label class="field"><span>Repository folders</span><textarea class="input" name="dirs" rows="2" maxlength="32768" spellcheck="false" placeholder="One absolute folder path per line"></textarea></label>' +
@@ -623,6 +659,7 @@
           updateModel(saved?.effort);
         }
         setModelVersion(); updateModel();
+        if (form.elements.mode) form.elements.mode.value = H.prefs.localPermissions();
         applyDefaults();
         input.oninput = () => { applyDefaults(); updateCheckout(); };
         const browseButton = d.querySelector('[data-browse-folder]');
@@ -669,22 +706,27 @@
           if (comparing && checkout.value==='worktree') submit.click();
           else start();
         });
+        const applyFolder = path => {
+          if (!d.open || !d.isConnected || busy) return;
+          pickedFolder = input.value = path;
+          syncCheckout?.();
+          applyDefaults();
+          updateCheckout();
+          error.hidden = true;
+          input.focus();
+        };
+        const syncCheckout = H.workspace.bindCheckoutField(d, input, applyFolder);
+        projectFolderDrop(input.closest('.ws-project-folder-field'), applyFolder, () => d.open && d.isConnected && !busy);
         if (browseButton) browseButton.onclick = async () => {
           if (browseButton.disabled || busy) return;
+          if (!browse) { H.workspace.pickFolder(applyFolder); return; }
           const submit = form.querySelector('[type="submit"]');
           browseButton.disabled = submit.disabled = true;
           try {
             const result = await browse();
             if (!d.open || d.inert || !d.isConnected) return;
             if (!result?.ok) throw new Error(result?.error || 'Could not choose a folder.');
-            if (result.path) {
-              pickedFolder = result.path;
-              input.value = result.path;
-              applyDefaults();
-              updateCheckout();
-              error.hidden = true;
-              input.focus();
-            }
+            if (result.path) applyFolder(result.path);
           } catch (err) {
             if (d.open && !d.inert && d.isConnected) {
               error.textContent = err.message || 'Could not choose a folder.';
@@ -1004,6 +1046,7 @@
     return { open, destroy() { hide(false); document.removeEventListener('keydown',key); } };
   }
 
+  H.workspace.refreshProjects = refresh;
   Object.assign(wsp, {
     versionField, modelVersion, selectedModel, modelCaps, noModelCaps, capsKey,
     requestModelCaps, suggestWorktreeBranch, refresh, cacheSession,
@@ -1021,6 +1064,8 @@
     if (ids !== have || wsp.list.some(session => organizationChanged(session, byId.get(session.id)))) refresh();
   });
   H.on('start', () => {
+    projectFolderDrop(document.querySelector('#side'), folder => H.workspace.newProject(folder),
+      () => H.live && H.current.section==='chats' && !document.querySelector('dialog[open]'));
     document.querySelector('#tree').addEventListener('click', e => {
       if (e.target.closest('[data-add="ws-organize-projects"]')) {
         e.preventDefault(); e.stopPropagation(); organizeProjects(); return;

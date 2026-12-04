@@ -19,13 +19,13 @@
   const rowsOf = () => state.heatmap?.data?.rows || [];
   function moversPanel(compact) {
     const rows = rowsOf().filter(r => r.pct != null), up = rows.filter(r => r.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 5), down = rows.filter(r => r.pct < 0).sort((a, b) => a.pct - b.pct).slice(0, 5);
-    const list = (title, picks) => `<div class="mm-mv-col"><p class="mm-mv-h">${title}</p>${picks.length ? picks.map(r => `<a class="mm-mv" href="${esc(mk.href(r.symbol))}"><b>${esc(r.symbol)}</b>${compact ? '' : `<span>${esc(r.name)}</span>`}${h.delta(r.pct, null, null, { tile: true })}</a>`).join('') : '<p class="mm-meta">None today.</p>'}</div>`;
+    const list = (title, picks) => `<div class="mm-mv-col"><p class="mm-mv-h">${title}</p>${picks.length ? picks.map(r => `<a class="mm-mv" href="${esc(mk.href(r.symbol))}"><b>${esc(r.symbol)}</b>${compact ? '' : `<span>${esc(r.name)}</span>`}${h.delta(r.pct)}</a>`).join('') : '<p class="mm-meta">None today.</p>'}</div>`;
     return h.panel('Biggest movers', 'S&P 500 companies', !state.heatmap ? h.skeletonRows(5) : rows.length ? `<div class="mm-mv-cols">${list('Gainers', up)}${list('Decliners', down)}</div>` : empty('movers', 'Finviz'), { status: 'none', cls: compact ? 'mm-movers mm-compact' : 'mm-movers' });
   }
   function sectorPanel() {
     const by = groups(rowsOf(), 'sector').map(s => { const known = s.rows.filter(r => r.pct != null); return { name: s.name, value: s.value, up: known.filter(r => r.pct > 0).length, down: known.filter(r => r.pct < 0).length, avg: weighted(s.rows) }; }).sort((a, b) => b.value - a.value);
     if (!by.length) return '';
-    return h.panel('Sectors', 'Largest first', `<table class="table"><thead><tr><th>Sector</th><th class="r">Up</th><th class="r">Down</th><th class="r">Average change</th></tr></thead><tbody>${by.map(s => `<tr><td><button type="button" class="mm-sec" data-sector-pick="${esc(s.name)}" aria-pressed="false">${esc(s.name)}</button></td><td class="r num">${s.up}</td><td class="r num">${s.down}</td><td class="r">${s.avg == null ? '—' : h.delta(s.avg, null, null, { tile: true })}</td></tr>`).join('')}</tbody></table>`, { status: 'none', cls: 'mm-sectors', foot: 'Average change is weighted by market capitalization. Select a sector to show only it on the map.' });
+    return h.panel('Sectors', 'Largest first', `<table class="table"><thead><tr><th>Sector</th><th class="r">Up</th><th class="r">Down</th><th class="r">Average change</th></tr></thead><tbody>${by.map(s => `<tr><td><button type="button" class="mm-sec" data-sector-pick="${esc(s.name)}" aria-pressed="false">${esc(s.name)}</button></td><td class="r num">${s.up}</td><td class="r num">${s.down}</td><td class="r">${s.avg == null ? '—' : h.delta(s.avg)}</td></tr>`).join('')}</tbody></table>`, { status: 'none', cls: 'mm-sectors', foot: 'Average change is weighted by market capitalization. Select a sector to show only it on the map.' });
   }
   function mapPanel(full) {
     const v = state.heatmap, rows = v?.data?.rows;
@@ -34,7 +34,8 @@
       `<div class="mm-map-wrap"><div class="mm-map${full ? ' mm-map-full' : ''}" data-map-canvas role="group" aria-label="S&P 500 companies, sized by market capitalization"></div><div class="mm-tip" data-map-tip role="tooltip" hidden></div></div>` +
       `<div class="mm-foot"><div class="mm-legend" aria-label="Daily percentage change color legend"><div class="mm-legend-scale"><div class="mm-legend-bar">${['down3', 'down2', 'down1', 'flat', 'up1', 'up2', 'up3'].map(t => `<i data-tone="${t}"></i>`).join('')}</div><div class="mm-legend-labels"><span>−3%</span><span>0%</span><span>+3%</span></div></div><span class="mm-legend-missing"><i data-tone="missing"></i>No data</span></div>` +
       `<p class="mm-meta" data-map-count>${rows.length} companies. Area is market cap, color is today’s change.</p></div><p class="mm-meta">${esc(note(v))}</p>`;
-    return h.panel('S&P 500 heat map', 'Daily performance', body, { status: v?.status === 'stale' ? 'warn' : 'none', cls: 'mm-heatmap', head: full ? '' : '<a class="btn sm" href="#/briefing/heatmap">Expand map</a>', foot: '<a href="https://finviz.com/map.ashx?t=sec" target="_blank" rel="noopener noreferrer">Finviz</a>. Quotes may be delayed. Sector and industry groups; sizes use company market cap, not index weights.' });
+    return h.panel(full ? 'Every company, by sector' : 'S&P 500 heat map', 'Daily performance', body,   /* full: the page title already names the map */
+      { status: v?.status === 'stale' ? 'warn' : 'none', cls: 'mm-heatmap', head: full ? '' : '<a class="btn sm" href="#/briefing/heatmap">Expand map</a>', foot: '<a href="https://finviz.com/map.ashx?t=sec" target="_blank" rel="noopener noreferrer">Finviz</a>. Quotes may be delayed. Sector and industry groups; sizes use company market cap, not index weights.' });
   }
 
   // Squarified treemap: each row is packed along the short edge, minimizing the worst tile aspect ratio.

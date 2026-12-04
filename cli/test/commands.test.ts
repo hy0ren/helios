@@ -200,3 +200,18 @@ test('completeFiles keeps symlinks inside cwd and branchOf supports Git worktree
   await writeFile(join(wt, '.git'), `gitdir: ${gitdir}\n`);
   assert.equal(await branchOf(wt), 'worktree-branch');
 });
+
+test('/mode accepts all six Local Permissions modes and refuses unknown ones', async () => {
+  const patches: string[] = []; let configured: any;
+  const { c, said } = context({ config: async (_id: string, p: any) => { patches.push(p.mode); return { mode: p.mode, backend: 'Auto' }; } });
+  c.configured = s => { configured = s; };
+  for (const mode of ['review', 'default', 'acceptEdits', 'auto', 'turbo', 'plan']) {
+    await runCommand(`/mode ${mode}`, c);
+    assert.equal(patches.at(-1), mode);
+    assert.equal(configured.mode, mode);
+    assert.deepEqual(said.at(-1), [`Mode: ${mode}`, 'info']);
+  }
+  await runCommand('/mode bogus', c);
+  assert.equal(said.at(-1)![1], 'error');
+  assert.equal(patches.length, 6);
+});

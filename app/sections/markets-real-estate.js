@@ -5,7 +5,7 @@
   const money = (n, decimals = 0) => n == null ? '—' : '$' + mk.fmt.number(n, decimals);
   const month = date => date ? new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : 'No data';
   const change = n => n == null ? '—' : `${n > 0 ? '+' : ''}${mk.fmt.number(n, 1)}%`;
-  const delta = n => n == null ? '<span class="delta flat">—</span>' : h.delta(n, 1, null, { tile: true });
+  const delta = n => n == null ? '<span class="delta flat">—</span>' : h.delta(n, 1);
   const key = date => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
   const region = () => s.view?.regions.find(r => r.id === s.id) || s.view?.regions[0];
   const price = r => s.mode === 'housing' ? r.home : r.condo;
@@ -126,9 +126,14 @@
       const paint = () => { if (!disposed && root.isConnected) root.innerHTML = page(); };
       const load = async () => {
         if (pending || disposed || !H.live) return; pending = true;
-        try { const view = await H.call('GET', '/api/markets/real-estate'); if (!Array.isArray(view?.regions) || !view.regions.length) throw 0; if (!disposed) { s.view = view; s.failed = false; seed(); } }
+        let changed = true;
+        try {
+          const view = await H.call('GET', '/api/markets/real-estate'); if (!Array.isArray(view?.regions) || !view.regions.length) throw 0;
+          changed = s.failed || JSON.stringify(view) !== JSON.stringify(s.view);   /* the same figures again: don't repaint under Daniel's focus */
+          if (!disposed && changed) { s.view = view; s.failed = false; seed(); }
+        }
         catch { if (!disposed) s.failed = true; }
-        finally { pending = false; if (!disposed) paint(); }
+        finally { pending = false; if (!disposed && changed) paint(); }
       };
       const listOf = type => points(type === 'price' ? price(region()) : rent(region()));
       root.addEventListener('click', e => {

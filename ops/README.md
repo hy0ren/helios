@@ -45,6 +45,12 @@ Nothing derived from Messages ever goes to an outside provider. Everything stays
 ## Time Machine
 Enable in System Settings > General > Time Machine and include the vault. Complements restic (local vs off-site).
 
+## Folder search index
+    bash tools/folder-index/build.sh    # needs Rust (rustup); builds tools/folder-index/bin/helios-folder-index
+The folder picker's search reads an index of every folder in home that this Rust helper builds in about a second,
+refreshed in the background once it is a minute old. Without it, search walks a few levels and stops after 2.5 seconds.
+Rebuild after pulling changes to `tools/folder-index/`; the brain picks up the new binary on its next index.
+
 ## Contacts
     bash tools/contacts/build.sh    # builds ~/Helios/bin/helios-contacts
     ~/Helios/bin/helios-contacts > /dev/null

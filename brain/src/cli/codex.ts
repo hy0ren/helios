@@ -1,11 +1,11 @@
-import { writeFile, rm } from 'node:fs/promises';
+import { open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Level } from '../capabilities.ts';
 import { stream, failure, type Delta, type Event, type RunOptions } from './stream.ts';
 export type { Delta } from './stream.ts';
 
-export async function* runCodex(opts: RunOptions & { model?: string; effort?: Level; ultra?: boolean; fast?: boolean; image?: string }): AsyncIterable<Delta> {
+export async function* runCodex(opts: RunOptions & { model?: string; effort?: Level; ultra?: boolean; fast?: boolean; image?: string; images?: string[] }): AsyncIterable<Delta> {
   let sessionId: string | undefined, startupDiagnostic = false, textStarted = false;
   function parse(event: Event): Delta[] {
     if (event.type === 'thread.started' && typeof event.thread_id === 'string') sessionId = event.thread_id;
@@ -37,13 +37,19 @@ export async function* runCodex(opts: RunOptions & { model?: string; effort?: Le
     'features.tool_suggest=false', 'features.code_mode_host=false', 'features.hooks=false', 'features.remote_plugin=false', 'features.memories=false',
     'features.multi_agent=false', 'features.goals=false', 'features.code_mode.enabled=false', 'agents.enabled=false',
     'apps._default.enabled=false', 'analytics.enabled=false', 'web_search="disabled"', 'project_doc_max_bytes=0', 'history.persistence="none"'];
+  const images = opts.images ?? (opts.image ? [opts.image] : []);
+  const imagePaths = images.map(() => join(opts.cwd, `image-${randomUUID()}.jpg`));
   const args = ['--no-daemon', '-a', 'never', 'exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
     '--ephemeral', '--sandbox', 'read-only', '--strict-config', '-C', opts.cwd, ...(opts.model ? ['-m', opts.model] : []),
-    ...[...settings, ...(opts.ultra ? ['model_reasoning_effort="ultra"'] : opts.effort ? [`model_reasoning_effort="${opts.effort}"`] : []), ...(opts.fast ? ['service_tier="priority"'] : [])].flatMap(s => ['-c', s]), ...(opts.image ? ['--image', join(opts.cwd, `image-${randomUUID()}.jpg`), '--'] : []), '-']; // '-': read the prompt from stdin
-  const imagePath = opts.image ? args[args.indexOf('--image') + 1] : undefined;
-  let imageWritten = false;
+    ...[...settings, ...(opts.ultra ? ['model_reasoning_effort="ultra"'] : opts.effort ? [`model_reasoning_effort="${opts.effort}"`] : []), ...(opts.fast ? ['service_tier="priority"'] : [])].flatMap(s => ['-c', s]), ...(imagePaths.length ? [...imagePaths.flatMap(path => ['--image', path]), '--'] : []), '-']; // '-': read the prompt from stdin
+  const written: string[] = [];
   try {
-    if (imagePath) { await writeFile(imagePath, Buffer.from(opts.image!, 'base64'), { mode: 0o600, flag: 'wx' }); imageWritten = true; }
+    for (let i = 0; i < imagePaths.length; i++) {
+      const file = await open(imagePaths[i], 'wx', 0o600);
+      written.push(imagePaths[i]);
+      try { await file.writeFile(Buffer.from(images[i], 'base64')); }
+      finally { await file.close(); }
+    }
     yield* stream('codex', args, opts, parse);
-  } finally { if (imagePath && imageWritten) await rm(imagePath, { force: true }); }
+  } finally { await Promise.all(written.map(path => rm(path, { force: true }))); }
 }

@@ -316,3 +316,38 @@ test('Comms routes: overview, channels, posting, bad ids; 503 when Comms is off'
     assert.equal((await mac.req('DELETE', '/api/comms/channels/nope', undefined, og)).status, 404);
   } finally { await srv.close(); }
 });
+
+test('saved chat model selections are authenticated, validated and independent of transcripts', async t => {
+  const { srv, mac, dir, passkey } = await setup();
+  t.after(async () => { await srv.close(); await rm(dir, { recursive: true, force: true }); });
+  const vault = new Vault(join(dir, 'Helios'));
+  const fm = { id: 'chat-saved', type: 'chat', sensitivity: 'cloud' as const, source: { kind: 'user' as const, ref: 'chat-saved' } };
+  await vault.write('Chats/saved.md', fm, 'Original transcript');
+  await vault.write('Chats/window.md', { ...fm, id: 'chat-window', type: 'harness' }, 'Window transcript');
+  const path = '/api/chats/chat-saved/model-selection';
+  const patch = (value: unknown, origin = mac.origin) => mac.req('PATCH', path, value, { origin });
+  const stranger = new Client(srv.url, mac.host);
+  assert.equal((await stranger.get(path)).status, 401);
+  assert.equal((await stranger.req('PATCH', path, { selection: null }, { origin: mac.origin })).status, 401);
+  assert.equal((await patch({ selection: null }, 'http://evil.example')).status, 403);
+  assert.equal((await mac.get('/api/chats/chat-missing/model-selection')).status, 404);
+  assert.equal((await mac.get('/api/chats/chat-window/model-selection')).status, 404);
+  assert.equal((await mac.req('PATCH', '/api/chats/chat-window/model-selection', { selection: null }, { origin: mac.origin })).status, 404);
+  assert.deepEqual((await mac.get(path)).body, { configured: false, selection: null });
+  const selection = { provider: 'Codex', version: '', effort: 'Extra high' };
+  assert.deepEqual((await patch({ selection })).body, { configured: true, selection });
+  assert.deepEqual((await mac.get(path)).body, { configured: true, selection });
+  const otherDevice = new Client(srv.url, mac.host);
+  assert.equal((await otherDevice.login(passkey)).status, 200);
+  assert.deepEqual((await otherDevice.get(path)).body, { configured: true, selection });
+  for (const invalid of [ {}, { selection, extra: 1 }, { selection: { ...selection, extra: 1 } },
+    { selection: { ...selection, provider: 'Auto' } }, { selection: { ...selection, version: '../bad' } },
+    { selection: { ...selection, effort: 'Ultra' } }, { selection: [] } ]) {
+    assert.equal((await patch(invalid)).status, 400);
+  }
+  assert.deepEqual((await patch({ selection: null })).body, { configured: true, selection: null });
+  assert.deepEqual((await mac.get(path)).body, { configured: true, selection: null });
+  const transcript = await vault.read('Chats/saved.md');
+  assert.equal(transcript.body, 'Original transcript');
+  assert.equal(transcript.fm.selection, undefined);
+});

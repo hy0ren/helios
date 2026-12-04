@@ -123,6 +123,21 @@ async function confirmBackgroundActions(window, project) {
   return response===0;
 }
 
+async function validateProjectFolder(event, selected) {
+  if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
+  try {
+    if (typeof selected !== 'string' || !isAbsolute(selected)) throw Error('Invalid folder');
+    const path = await realpath(selected);
+    const isDirectory = (await stat(path)).isDirectory();
+    if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
+    if (!isDirectory) return {ok:false,error:'Choose a project folder.'};
+    if (/[\r\n]/.test(path)) return {ok:false,error:'Choose a folder without a line break in its name'};
+    return {ok:true,path};
+  } catch {
+    return {ok:false,error:'Could not open the selected folder'};
+  }
+}
+
 let choosingProjectFolder = false;
 async function chooseProjectFolder(event) {
   if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
@@ -132,19 +147,14 @@ async function chooseProjectFolder(event) {
     const result = await dialog.showOpenDialog(win,{title:'Choose a project folder',properties:['openDirectory']});
     if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
     if (result.canceled) return {ok:true};
-    const selected = result.filePaths[0];
-    if (typeof selected !== 'string' || !isAbsolute(selected)) throw Error('Invalid folder');
-    const path = await realpath(selected);
-    if (!(await stat(path)).isDirectory()) throw Error('Invalid folder');
-    if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
-    if (/[\r\n]/.test(path)) return {ok:false,error:'Choose a folder without a line break in its name'};
-    return {ok:true,path};
+    return await validateProjectFolder(event,result.filePaths[0]);
   } catch {
     return {ok:false,error:'Could not open the selected folder'};
   } finally { choosingProjectFolder = false; }
 }
 
 const projectEditors = {
+  antigravity: {label:'Antigravity', bundle:'com.google.antigravity', app:'Antigravity.app', bin:'agy', args:[]},
   vscode: {label:'VS Code', bundle:'com.microsoft.VSCode', app:'Visual Studio Code.app', bin:'code', args:[]},
   cursor: {label:'Cursor', bundle:'com.todesktop.230313mzl4w4u92', app:'Cursor.app', bin:'cursor', args:['--classic']},
 };
@@ -220,7 +230,7 @@ function showMain() {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1440, height: 900, backgroundColor: '#0A0E13', show: false,
+    width: 1440, height: 900, backgroundColor: '#0D1016', show: false,
     icon: APP_ICON,
     titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 }, // titlebar is 40px; lights are 12px
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -300,6 +310,7 @@ else {
     protocol.handle('helios', async req => (isBrain(req.url) && (await startupAsset(req) || await companionAsset(req))) || toBrain(req));
     ipcMain.handle('helios:open-project', openProject);
     ipcMain.handle('helios:choose-project-folder', chooseProjectFolder);
+    ipcMain.handle('helios:resolve-dropped-project-folder', validateProjectFolder);
     const remoteWindows=new WeakMap();
     const remoteOwner=event=>{
       const context=remoteWindows.get(event.sender);

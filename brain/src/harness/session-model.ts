@@ -15,8 +15,11 @@ import type { GithubClone } from './github-clone.ts';
 import { EXTERNAL, isExternal, type External } from './backends/external.ts';
 import { LEVELS, type Level } from '../capabilities.ts';
 import { validModelName } from '../models.ts';
+import { MAX_SCREENSHOTS } from './image.ts';
+import { projectReferences } from './project-references.ts';
 export type Choice = 'Auto' | 'Claude' | 'Codex' | 'Local general' | 'Local coder' | 'Free' | External;
-export type Mode = 'default' | 'acceptEdits' | 'plan';
+export type Mode = 'review' | 'default' | 'acceptEdits' | 'auto' | 'turbo' | 'plan';
+export const VALID_MODES: readonly Mode[] = ['review', 'default', 'acceptEdits', 'auto', 'turbo', 'plan'];
 export type Effort = Level;
 export type CreateSession = { cwd: string; backend: Choice; model?: string; mode: Mode; dirs?: string[]; effort?: Effort; fast?: boolean; ultra?: boolean; thinking?: boolean; team?: string; noninteractive?: boolean };
 export type NewSessionWorktree = { name: string; branch?: string; carryEdits?: true; start?: string; repositories?: string[] };
@@ -74,11 +77,19 @@ export interface HistoryMessage {
   role: 'user' | 'assistant' | 'tool'; text: string;
   toolCall?: {id:string;name:string;input:unknown}; toolCallId?:string; name?:string;
 }
+export interface ProjectHistoryMessage { role: 'user' | 'assistant'; text: string }
+export interface ProjectHistory { messages: readonly ProjectHistoryMessage[]; sensitivity: Sensitivity }
 export interface HarnessContext {
   signal: AbortSignal; session: Readonly<HarnessConfig>;
   history: readonly Readonly<HistoryMessage>[];
   historyRevision?: number;
+  contextGeneration?: string;
+  turnId?: string; previousTurnId?: string;
+  readProjectHistory?(): Promise<ProjectHistory>;
+  readLinkedProjectHistory?(id:string): Promise<ProjectHistory>;
+  prepareProjectUploads?(scratch:string): Promise<void>;
   image?: string;
+  images?: string[];
   runTool(name: string, input: unknown): Promise<unknown>;
   emit(event: HarnessEvent): Promise<void>;
   takeSteering?(finishing?: boolean): Promise<string | undefined>;
@@ -91,10 +102,10 @@ export interface HarnessContext {
 // The task tool's kept subagent conversations, so Daniel can talk to one (tools/task.ts).
 // report: called once if a queued message is never delivered (the subagent stopped or failed first). saved/restore: its
 // conversations, written with the session's records and read back on startup.
-export interface Subs { roles(id: string): string[]; tell(id: string, role: string, text: string, canQueue: boolean, report: (why: 'stopped' | 'error') => void): 'queued' | 'idle' | undefined; followUp(ctx: HarnessContext, role: string, text: string): Promise<void>; saved(id: string): unknown[]; restore(id: string, list: unknown[]): void }
+export interface Subs { roles(id: string, generation?: string): string[]; tell(id: string, role: string, text: string, canQueue: boolean, report: (why: 'stopped' | 'error') => void, generation?: string): 'queued' | 'idle' | undefined; followUp(ctx: HarnessContext, role: string, text: string): Promise<void>; saved(id: string): unknown[]; restore(id: string, list: unknown[]): void }
 export interface Backend { steering?:true; turn(history: readonly WireEvent[], text: string, ctx: HarnessContext): AsyncIterable<HarnessEvent>; close(): void | Promise<void> }
 export interface Dependencies {
-  vault: Vault; index: Pick<Index,'upsert'>; log: EventLog; dataDir: string;
+  vault: Vault; index: Pick<Index,'upsert'>; log: EventLog; dataDir: string; checkoutsRoot?: string; homeDir?: string; folderIndexer?: string;
   backendFactory?: (config: Readonly<HarnessConfig>) => Backend | Promise<Backend>;
   runTool?: (name: string,input: unknown,ctx: HarnessContext) => Promise<unknown>;
   rememberPermission?: (call: PermissionCall,config: Readonly<HarnessConfig>) => Promise<void>;
@@ -114,7 +125,7 @@ export interface Dependencies {
   autoSettleIntervalMs?:number;
 }
 // from: another window asked (ask_session); sub: Daniel talking to an idle subagent of this session.
-export type Message = {id:string;text:string;at:string;localOnly?:true;from?:{id:string;title:string};sub?:string};
+export type Message = {id:string;text:string;at:string;localOnly?:true;from?:{id:string;title:string};sub?:string;chatReferences?:string[]};
 export type SteeringRequest = {text:string;localOnly:boolean;queuedTurnId?:string;resolve:(delivered:boolean)=>void};
 export type RecordLine = {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
 export interface Session {config:HarnessConfig;projectRoot?:string;worktreeCreatedAt?:number;worktreeGroup?:true;worktreeCleanup?:'pending'|'removed';worktreeSetup?:'pending'|'failed'|'ready';worktreeSetupAttempt?:string;worktreeSetupAt?:number;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;steerTarget?:string;steerClosed?:true;steerRequest?:SteeringRequest;steeredSize?:number;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
@@ -180,8 +191,44 @@ export function completedTurns(source:Session) {
     return [{id,text:prompt.text,outcome}];
   });
 }
+export function conversationSections(events: readonly WireEvent[]) {
+  type Reset = Extract<WireEvent,{t:'context_reset'}>;
+  const turns = new Map<string,Reset|undefined>();
+  let latest: Reset | undefined;
+  for (const event of events) {
+    if (event.t==='context_reset') latest=event;
+    else if (event.t==='user' && !turns.has(event.turnId)) turns.set(event.turnId,latest);
+  }
+  return {latest,turns};
+}
+
+export function linkedProjectHistory(source: Session): ProjectHistoryMessage[] {
+  const {latest,turns:sections}=conversationSections(source.events);
+  const eligible=completedTurns(source).filter(turn=>sections.get(turn.id)===latest);
+  const byTurn=new Map(eligible.map(turn=>[turn.id,[] as WireEvent[]]));
+  for (const event of source.events) byTurn.get(event.turnId)?.push(event);
+  const history: ProjectHistoryMessage[]=[];
+  for (const turn of eligible) {
+    history.push({role:'user',text:turn.text});
+    let reply: string[]=[];
+    const finishReply=()=>{
+      if (!reply.length) return;
+      history.push({role:'assistant',text:reply.join('')});
+      reply=[];
+    };
+    for (const event of byTurn.get(turn.id)!) {
+      if (event.t==='text'&&!event.sub) reply.push(event.v);
+      if (event.t==='steer') { finishReply(); history.push({role:'user',text:event.v}); }
+    }
+    finishReply();
+  }
+  return history;
+}
+
 export function forkConversation(source:Session,turnId:string,before:boolean) {
-  const turns=completedTurns(source), end=turns.findIndex(m=>m.id===turnId);
+  const {turns:sections} = conversationSections(source.events);
+  const section = sections.get(turnId);
+  const turns=completedTurns(source).filter(turn=>sections.get(turn.id)===section), end=turns.findIndex(m=>m.id===turnId);
   if(end<0)throw Error('Choose a completed turn in this project');
   const eligible=turns.slice(0,before?end:end+1);
   const replies=new Map(eligible.map(m=>[m.id,{chunks:[] as string[],chars:0}]));
@@ -218,7 +265,13 @@ export function forkConversation(source:Session,turnId:string,before:boolean) {
 }
 export type QueueChange = Extract<SessionEvent,{t:'queue_edited'|'queue_moved'}>;
 export function reviseMessages(messages:Message[],turnId:string,event:QueueChange):Message[] {
-  if(event.t==='queue_edited')return messages.map(m=>m.id===turnId?{...m,text:event.text}:m);
+  if(event.t==='queue_edited')return messages.map(m=>{
+    if(m.id!==turnId)return m;
+    const {chatReferences,...message}=m;
+    const tokens=chatReferences ? projectReferences(event.text) : undefined;
+    const remaining=chatReferences?.filter(id=>tokens?.has(id));
+    return {...message,text:event.text,...(remaining?.length?{chatReferences:remaining}:{})};
+  });
   const at=messages.findIndex(m=>m.id===turnId), before=messages.findIndex(m=>m.id===event.before);
   if(before<0||at<=before)return messages;
   const next=messages.slice();
@@ -242,9 +295,12 @@ export function transcriptMessages(records:readonly RecordLine[]) {
   return messages;
 }
 export function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
-  if(!e||typeof e!=='object'||Array.isArray(e)||e.seq!==seq||!ids.has(e.turnId))return false;
+  if(!e||typeof e!=='object'||Array.isArray(e)||e.seq!==seq)return false;
+  if(e.t==='context_reset')return typeof e.turnId==='string'&&/^[0-9a-f-]{36}$/.test(e.turnId)&&!ids.has(e.turnId);
+  if(!ids.has(e.turnId))return false;
   switch(e.t){
-    case 'user':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string')&&(e.queued===undefined||e.queued===true)&&(e.undelivered===undefined||typeof e.sub==='string'&&['stopped','error'].includes(e.undelivered))&&(e.from===undefined||typeof e.from?.id==='string'&&typeof e.from?.title==='string')&&(e.screenshot===undefined||e.screenshot===true&&!e.sub&&!e.from);
+    case 'user':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string')&&(e.queued===undefined||e.queued===true)&&(e.undelivered===undefined||typeof e.sub==='string'&&['stopped','error'].includes(e.undelivered))&&(e.from===undefined||typeof e.from?.id==='string'&&typeof e.from?.title==='string')&&(e.screenshot===undefined||e.screenshot===true&&!e.sub&&!e.from)
+      &&(e.imageCount===undefined||e.screenshot===true&&Number.isInteger(e.imageCount)&&e.imageCount>=2&&e.imageCount<=MAX_SCREENSHOTS);
     case 'text':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string');
     case 'tool_call':return typeof e.id==='string'&&typeof e.name==='string'&&['read','write','exec'].includes(e.risk)&&Object.hasOwn(e,'input');
     case 'tool_result':return typeof e.id==='string'&&typeof e.ok==='boolean'&&typeof e.summary==='string'&&(e.diff===undefined||typeof e.diff==='string')&&(e.session===undefined||typeof e.session==='string');

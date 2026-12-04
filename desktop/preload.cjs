@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const documentURL = process.isMainFrame && location.href.split('#')[0];
 const previewBridge = {
   previewTabs: true,
@@ -67,6 +67,14 @@ if (remoteOrigin && documentURL===remoteOrigin+'/') {
   ingestToken: () => ipcRenderer.invoke('helios:ingest-token'),
   removePasskey: (id) => ipcRenderer.invoke('helios:remove-passkey', id),
   chooseProjectFolder: () => ipcRenderer.invoke('helios:choose-project-folder'),
+  ...(documentURL === 'helios://app/' ? {
+    selectedFilePath: file => webUtils.getPathForFile(file),
+    resolveDroppedProjectFolder(file) {
+      const path = webUtils.getPathForFile(file);
+      return path ? ipcRenderer.invoke('helios:resolve-dropped-project-folder', path)
+        : Promise.resolve({ok:false,error:'Choose a folder from Finder.'});
+    },
+  } : {}),
   openRemoteBrain: (address, inBrowser) => ipcRenderer.invoke('helios:open-remote-brain', address, inBrowser),
   cloneProject: input => ipcRenderer.invoke('helios:clone-project', input),
   ...previewBridge,

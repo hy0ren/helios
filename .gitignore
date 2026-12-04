@@ -8,6 +8,7 @@ app/dist/
 node_modules/
 app/shots/
 tools/desktop/bin/
+tools/pdf-preview/bin/
 
 # Local companion design previews
 .superdesign/tmp/
@@ -22,3 +23,5 @@ tools/voice/.venv/
 tools/markets/.venv/
 .superpowers/brainstorm/.last-port
 .superpowers/brainstorm/.last-token
+tools/folder-index/bin/
+tools/folder-index/target/

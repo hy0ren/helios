@@ -25,6 +25,11 @@
   }
   H.on('data', ({ type }) => { if (H.live && type === 'spaces') apply(); });
 
+  function navigateWhenReady(section, page) {
+    next = [section, page];
+    apply();
+  }
+
   const call = (method, path, body, done) => H.call(method, path, body).then(done, e => H.toast(e.message));
   /* which added section or pillar a page belongs to, and which of its pages it is */
   function owner(ctx) {
@@ -39,10 +44,19 @@
   const TRASHED = 'It moves to Trash in Command center, so you can still restore it.';
 
   const addPage = (space) => named('New page', 'Name', '', 'Add page', label => call('POST', `/api/spaces/${encodeURIComponent(space.id)}/pages`, { label }, p => {
-    next = space.kind === 'pillar' ? ['pillars', space.id + ':' + p.id] : [space.id, p.id]; H.toast(`Added ${p.label}`); }));
+    if (space.kind === 'pillar') navigateWhenReady('pillars', space.id + ':' + p.id);
+    else navigateWhenReady(space.id, p.id);
+    H.toast(`Added ${p.label}`);
+  }));
 
   H.spaces = {
-    create(kind, label, icon, pages, go) { return call('POST', '/api/spaces', { kind, label, icon, pages }, s => { next = kind === 'pillar' ? ['pillars', s.id] : (s.pages && s.pages[0] ? [s.id, s.pages[0].id] : ['command', 'overview']); H.toast(`Added ${s.label}`); }); },
+    async create(kind, label, icon, pages) {
+      const s = await H.call('POST', '/api/spaces', { kind, label, icon, pages });
+      if (kind === 'pillar') navigateWhenReady('pillars', s.id);
+      else navigateWhenReady(s.id, s.pages[0].id);
+      H.toast(`Added ${s.label}`);
+      return true;
+    },
     addPage() { const hit = owner(H.current); if (hit) addPage(hit.space); },
     /* the header buttons on an added page */
     actions(ctx) {
@@ -63,8 +77,11 @@
       }));
       else if (kind === 'rename-space') named('Rename ' + word, 'Name', space.label, 'Rename', label => call('PATCH', `/api/spaces/${encodeURIComponent(space.id)}`, { label }, () => H.toast('Renamed')));
       else if (kind === 'del-space') confirm(`Delete ${space.label}?`, 'Every page and note in it goes with it. ' + TRASHED, 'Delete ' + word, () => {
-        if (space.kind === 'pillar') H.navigate('pillars', 'wellness');
-        call('DELETE', `/api/spaces/${encodeURIComponent(space.id)}`, undefined, () => H.toast(`Deleted ${space.label}`)); });
+        call('DELETE', `/api/spaces/${encodeURIComponent(space.id)}`, undefined, () => {
+          if (space.kind === 'pillar' && H.current.section === ctx.section && H.current.page === ctx.page) H.navigate('pillars', 'overview');
+          H.toast(`Deleted ${space.label}`);
+        });
+      });
       else return false;
       return true;
     },

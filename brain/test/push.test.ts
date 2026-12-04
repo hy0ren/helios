@@ -41,6 +41,16 @@ test('a need notification goes to every phone, with the page to open', async () 
   assert.deepEqual(f.sent[0].payload, { title: 'Scout needs you', body: 'Approve an email', url: '#/command/jobs' });
 });
 
+test('a project alert has a private lock-screen message and a Chats route', async () => {
+  const f = await setup();
+  await f.push.subscribe(sub(1));
+  const project = 'chat-12345678-1234-1234-1234-123456789abc';
+  await f.push.notify(ev('need', { title: 'Project turn needs approval', detail: 'Open Helios to review the request.', link: ['chats', project] }));
+  assert.deepEqual(f.sent[0].payload, {
+    title: 'Project turn needs approval', body: 'Open Helios to review the request.', url: '#/chats/' + project,
+  });
+});
+
 test('info is not pushed; done and warn are', async () => {
   const f = await setup();
   await f.push.subscribe(sub(1));

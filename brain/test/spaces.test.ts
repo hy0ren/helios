@@ -26,6 +26,24 @@ async function serve(t: any) {
   return { dir, vault, index, mac, call, origin };
 }
 
+test('concurrent pillar edits keep both folders and reject a duplicate name', async t => {
+  const { vault, mac, call } = await serve(t);
+  const results = await Promise.all(['Creative', 'Travel', 'creative'].map(label => call('POST', '/api/spaces', { kind: 'pillar', label })));
+  assert.deepEqual(results.map(r => r.status).sort(), [201, 201, 409]);
+  const saved = (await vault.read('System/Spaces.md')).fm.spaces as { id: string }[];
+  assert.deepEqual(saved.map(s => s.id).sort(), ['u-creative', 'u-travel']);
+
+  const [page, renamed] = await Promise.all([
+    call('POST', '/api/spaces/u-creative/pages', { label: 'Writing' }),
+    call('PATCH', '/api/spaces/u-creative', { label: 'Creative work' }),
+  ]);
+  assert.equal(page.status, 201);
+  assert.equal(renamed.status, 200);
+  const creative = (await mac.get('/api/spaces')).body.find((s: { id: string }) => s.id === 'u-creative');
+  assert.equal(creative.label, 'Creative work');
+  assert.equal(creative.pages[0].label, 'Writing');
+});
+
 test('a section, its page and a note are real files that survive a rebuilt index, rename and delete', async t => {
   const { dir, vault, index, mac, call } = await serve(t);
   const made = await call('POST', '/api/spaces', { kind: 'section', label: 'Travel', icon: 'plane' });

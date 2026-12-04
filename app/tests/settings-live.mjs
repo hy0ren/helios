@@ -67,7 +67,7 @@ try {
 
   // The sidebar shows real numbers: no sample job count, and the gauges read this Mac.
   assert.equal(await page.evaluate(() => Helios.sections.find(s => s.id === 'briefing').tree.flatMap(n => n.items || [n]).find(n => n.id === 'jobs').badge), undefined);
-  await page.waitForFunction(() => document.querySelector('#side-foot .gauge').dataset.frac !== '0.668');
+  await page.waitForFunction(() => document.querySelector('#side-foot .gauge').dataset.frac !== '0.453');
   assert.doesNotMatch(await page.locator('#side-foot').textContent(), /of 256 GB/);
 
   await page.evaluate(()=>Helios.openSettings('general'));
@@ -92,11 +92,12 @@ try {
   const chip = page.locator('#hp-effort');
   await page.locator('#hp-model').click();
   const modelPicker=page.getByRole('group',{name:'Model and intelligence'});
-  const intelligence=modelPicker.getByRole('radiogroup',{name:'Intelligence'});
-  await intelligence.getByRole('radio').first().waitFor();
-  assert.deepEqual(await intelligence.getByRole('radio').evaluateAll(r=>r.map(b=>b.getAttribute('aria-label'))),['Low','Medium','High','Extra high','Max']);
-  await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft');
-  await page.keyboard.press('Enter');
+  await modelPicker.locator('[role=option][aria-selected=true]').click();
+  const intelligence=modelPicker.getByRole('slider',{name:'Intelligence'});
+  await intelligence.waitFor();
+  assert.equal(await intelligence.getAttribute('max'),'4');
+  await intelligence.press('End'); await intelligence.press('ArrowLeft');
+  await modelPicker.getByRole('button',{name:'Use model'}).click();
   await modelPicker.waitFor({state:'detached'});
   assert.equal(await chip.textContent(), 'Extra high');
   let sent;
@@ -132,7 +133,7 @@ try {
   const menu = async name => { await main.locator('.ws-win.focus [data-ws="menu"]').click(); await page.getByRole('menuitem', { name }).click(); };
   await main.locator('.ws-win.focus [data-ws="menu"]').click();
   assert.deepEqual(await page.locator('[role="menu"] [role^="menuitem"]').evaluateAll(i => i.map(x => x.innerText.trim())),
-    ['Rename', 'Find in chat', 'Pin chat', 'Branch to new chat', 'Copy link', 'Copy as Markdown', 'Save as note', 'Archive chat', 'Move to Trash']);
+    ['Choose project folder…', 'Rename', 'Find in chat', 'Pin chat', 'Branch to new chat', 'Copy link', 'Copy as Markdown', 'Save as note', 'Archive chat', 'Move to Trash']);
   await page.keyboard.press('Escape');
   await menu('Find in chat');
   await main.locator('.ws-win.focus .ws-find input').fill('April');

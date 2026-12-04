@@ -49,7 +49,7 @@ export function createMcpTools(o: {
           const h = ctx.harness as HarnessContext | undefined;
           if (!h) throw new Error('Outward actions run only in a Helios session');
           const detail = `${name} ${JSON.stringify(input).slice(0, 500)}`;
-          const { id, result } = await o.approvals.ask({ agent: 'helios', action: outward, detail, why: `Your Helios session in ${h.session.cwd} wants to ${outward} with ${server}` });
+          const { id, result } = await o.approvals.ask({ agent: 'helios', action: outward, detail, projectSessionId: h.session.id, why: `Your Helios session in ${h.session.cwd} wants to ${outward} with ${server}` });
           await h.emit({ t: 'approval', id, action: outward, detail });
           const answer = await Promise.race([result, new Promise<'interrupted'>(ok => ctx.signal.addEventListener('abort', () => ok('interrupted'), { once: true }))]);
           if (typeof answer !== 'object') return { ok: false, output: `Not approved in Helios: ${outward}` };

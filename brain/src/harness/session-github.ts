@@ -211,6 +211,48 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
     },
     githubInboxPage:async(id:string,repository:string,filter:GithubInboxQuery)=>
       (await githubInboxScope(id,repository)).inbox(repository,filter),
+    githubPullSuggestions:async(id:string, query:string)=>{
+      if(!github)throw Error('GitHub is unavailable');
+      const source=getSession(await requireSavedSession(id)), cwd=source.config.cwd;
+      const [repository]=await githubRepositories(projectScope(cwd));
+      const numeric=/^\d+$/.test(query), needle=query.toLowerCase();
+      const linked=(source.config.pullRequests??[]).flatMap(({url})=>{
+        const target=githubPullTarget(url);
+        if(!target)return [];
+        const state=source.pullTracking.get(url)?.watch?.snapshot.state;
+        return [{number:target.number,title:target.repository,url,linked:true as const,...(state?{state}:{})}];
+      });
+      type Suggestion = {number:number;title:string;url:string;state?:'Open'|'Draft'|'Merged'|'Closed';linked?:true};
+      let listed:Suggestion[]=[];
+      if(repository){
+        try {
+          listed=(await github.inbox(repository,{kind:'pulls',state:'all',page:1,query:numeric?'':query,order:'created-desc'})).items;
+        } catch(error) { if(!linked.length)throw error; }
+      }
+      const exactNumber=numeric&&/^[1-9][0-9]{0,9}$/.test(query)?Number(query):undefined;
+      let exact=listed.find(row=>row.number===exactNumber);
+      if(repository&&exactNumber&&!exact){
+        const target={repository,number:exactNumber};
+        const info=await github(target,undefined,async()=>false).catch(()=>null);
+        if(info&&'title' in info)exact={number:exactNumber,title:info.title,state:info.state,url:githubPullUrl(target)};
+      }
+      const byUrl=new Map(listed.map(item=>[item.url,item]));
+      if(exact)byUrl.set(exact.url,exact);
+      const linkedUrls=new Set(linked.map(item=>item.url));
+      const items=new Map<string,Suggestion>();
+      const add=(item:Suggestion)=>{
+        if(!items.has(item.url))items.set(item.url,{...item,...(linkedUrls.has(item.url)?{linked:true}:{})});
+      };
+      if(exact)add(exact);
+      for(const item of linked){
+        const result=byUrl.get(item.url)??item;
+        if(!query||(numeric?String(result.number).includes(query):result.title.toLowerCase().includes(needle)))add(result);
+      }
+      for(const item of listed)if(!numeric||String(item.number).includes(query))add(item);
+      await requireSavedSession(id);
+      if(source.config.cwd!==cwd)throw Error('The project changed during the search');
+      return {items:[...items.values()].slice(0,12)};
+    },
     githubInboxIssue:async(id:string,repository:string,number:number,page?:number)=>{
       const issue=await (await githubInboxScope(id,repository)).inboxIssue(repository,number,page);
       return 'url' in issue?{...issue,linked:!!getSession(id).config.githubIssues?.some(row=>row.url===issue.url)}:issue;

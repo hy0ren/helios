@@ -6,6 +6,7 @@ import { DEFAULT_CHOICES, type ModelChoices } from '../../models.ts';
 import { teamPrompt, type Teams } from '../teams.ts';
 import type { Skills } from '../skills.ts';
 import type { Tool } from '../tools/index.ts';
+import { LINKED_PROJECT_HISTORY_TOOL, PROJECT_HISTORY_TOOL } from '../tools/history.ts';
 import type { Backend, HarnessConfig, HarnessContext, HarnessEvent } from '../session.ts';
 import { completion, localHistory, localTurn, type LocalMessage } from './local.ts';
 import { cloudTurn, CapHit, SensitivityRaised, type Provider } from './cloud.ts';
@@ -30,8 +31,11 @@ export interface BackendOptions {
 const LOCAL = { reason: 'stays on the Studio' };
 const CONTINUE = 'Continue this turn from the tool results above; don’t redo steps that already ran.';
 const MODES = {
+  review: 'Request Review: every edit and command requires Daniel’s approval before running.',
   default: 'Edits and commands ask Daniel first; a refused step is final for this turn.',
   acceptEdits: 'File edits are allowed without asking; commands still ask Daniel first.',
+  auto: 'Auto: file edits and safe read-only/test commands run automatically; sensitive or destructive commands ask Daniel first.',
+  turbo: 'Turbo: file edits and commands run automatically within the project sandbox.',
   plan: 'Read-only: you can read and search, but every edit and command is refused. Investigate, then give Daniel a concrete plan instead of changing anything.',
 };
 // How Helios works in a project, for every model. Kept short: models follow a few clear rules better than many.
@@ -58,7 +62,7 @@ export function createBackendFactory(o: BackendOptions) {
       if (!o.external) throw new Error('Harness backend unavailable');
       const backend = o.external(config);
       return { ...backend, async *turn(history, text, ctx) {
-        if (ctx.image) throw new Error('Images require explicitly selecting Claude or Codex');
+        if (ctx.image || ctx.images?.length) throw new Error('Images require explicitly selecting Claude or Codex');
         yield* backend.turn(history, text, ctx);
       } };
     }
@@ -69,10 +73,14 @@ export function createBackendFactory(o: BackendOptions) {
     return {
       steering:true,
       async *turn(_history, text, ctx): AsyncIterable<HarnessEvent> {
-        if (ctx.image && !['Claude', 'Codex'].includes(config.backend)) throw new Error('Images require explicitly selecting Claude or Codex');
-        if (ctx.image && ctx.getSensitivity() !== 'cloud') throw new Error('Images require cloud sensitivity');
+        const hasImages = !!(ctx.image || ctx.images?.length);
+        if (hasImages && !['Claude', 'Codex'].includes(config.backend)) throw new Error('Images require explicitly selecting Claude or Codex');
+        if (hasImages && ctx.getSensitivity() !== 'cloud') throw new Error('Images require cloud sensitivity');
         const signal = AbortSignal.any([ctx.signal, controller.signal]);
-        const scoped = { ...ctx, signal } as HarnessContext;
+        const tools = o.tools.filter(t=>(t.name!==PROJECT_HISTORY_TOOL||ctx.readProjectHistory)&&(t.name!==LINKED_PROJECT_HISTORY_TOOL||ctx.readLinkedProjectHistory));
+        const scoped = { ...ctx, signal,
+          readProjectHistory: tools.some(t=>t.name===PROJECT_HISTORY_TOOL) ? ctx.readProjectHistory : undefined,
+          readLinkedProjectHistory: tools.some(t=>t.name===LINKED_PROJECT_HISTORY_TOOL) ? ctx.readLinkedProjectHistory : undefined };
         // A team session's orchestrator sees its members (Task 10).
         const team = config.team && o.teams ? '\n\n' + teamPrompt(await o.teams.get(config.team)) : '';
         // Skills: names and descriptions only; a body comes in through load_skill.
@@ -84,13 +92,13 @@ export function createBackendFactory(o: BackendOptions) {
         async function* local(role: 'general' | 'coder', extra: string[] = [], messages?: LocalMessage[]): AsyncIterable<HarnessEvent> {
           // An unloaded coder falls back to the general model; say so rather than switch silently.
           if (role === 'coder' && !o.models.url('coder') && o.models.url('general')) yield { t: 'backend', target: 'local-general', reason: "Local coder isn't loaded; using Local general" };
-          yield* localTurn((m, t, s) => { const u = o.models.url(role) ?? o.models.url('general'); if (!u) throw new Error('Local model unavailable'); return completion(u, m, t, s, undefined, { chat_template_kwargs: { enable_thinking: thinking } }); }, o.tools, messages ?? [...localHistory(scoped, system, text), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
+          yield* localTurn((m, t, s) => { const u = o.models.url(role) ?? o.models.url('general'); if (!u) throw new Error('Local model unavailable'); return completion(u, m, t, s, undefined, { chat_template_kwargs: { enable_thinking: thinking } }); }, tools, messages ?? [...localHistory(scoped, system, text), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
         }
         // Summary-level context never goes to a cloud harness turn; it stays local.
         const level = ctx.getSensitivity() === 'cloud' ? 'cloud' : 'local';
         const r = route({ kind: 'code', choice: config.backend, sensitivity: level, internet: await o.internet().catch(() => false), caps: o.caps, localReady: !!(o.models.url('coder') || o.models.url('general')) });
         if ('wait' in r) throw new Error(r.reason);
-        if (ctx.image && r.target !== config.backend.toLowerCase()) throw new Error('Image model unavailable. Select Claude or Codex and retry.');
+        if (hasImages && r.target !== config.backend.toLowerCase()) throw new Error('Image model unavailable. Select Claude or Codex and retry.');
         let target: Target = r.target;
         yield { t: 'backend', target, reason: r.reason };
         if (target === 'claude' || target === 'codex') {
@@ -100,10 +108,10 @@ export function createBackendFactory(o: BackendOptions) {
           const caps = (target === 'claude' ? await o.capabilities?.claude(model) : await o.capabilities?.codex(model)) ?? (target === 'claude' ? CLAUDE_FALLBACK : CODEX_FALLBACK), effort = clamp(caps.levels, config.effort ?? 'medium');
           const extra = { ...(effort ? { effort } : {}), ...(caps.fast && fast ? { fast: true } : {}), ...(target === 'codex' && caps.ultra && ultra ? { ultra: true } : {}) };
           const provider: Provider = opts => cloud({ ...opts, ...(model ? { model } : {}), ...extra });
-          try { yield* cloudTurn(provider, o.tools, system, scoped, text, steps, done); return; }
+          try { yield* cloudTurn(provider, tools, system, scoped, text, steps, done); return; }
           catch (e) {
             if (e instanceof SensitivityRaised) {
-              if (ctx.image) throw new Error('Image turn stopped because sensitivity increased');
+              if (hasImages) throw new Error('Image turn stopped because sensitivity increased');
               yield { t: 'backend', target: 'local-general', ...LOCAL };
               yield* local('general', [CONTINUE]); return;
             }
@@ -122,7 +130,7 @@ export function createBackendFactory(o: BackendOptions) {
           const msgs: LocalMessage[] = [...localHistory(scoped, system, text), ...done, ...(done.length ? [CONTINUE] : []).map(content => ({ role: 'user' as const, content }))];
           // Free isn't a dispatcher harness: it can't open or ask windows.
           const NO_DISPATCH = "A turn on Free can't open or ask windows.", ban = ['open_session', 'ask_session'];
-          const freeTools = o.tools.filter(t => !ban.includes(t.name));
+          const freeTools = tools.filter(t => !ban.includes(t.name));
           const freeCtx = { ...scoped, runTool: (n: string, i: unknown) => ban.includes(n) ? Promise.resolve({ ok: false, output: NO_DISPATCH }) : scoped.runTool(n, i) } as HarnessContext;
           let shown = '';
           try {

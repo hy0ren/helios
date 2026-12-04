@@ -96,7 +96,7 @@
 .sec-briefing .re-totals span{display:block;font-size:var(--t-xs);color:var(--ink-3)}
 .sec-briefing .re-totals b{display:block;font:600 28px/1.1 var(--num);font-variant-numeric:tabular-nums;letter-spacing:-.02em;color:var(--ink);margin-top:6px}
 .sec-briefing .re-verdict{margin:14px 0;font-size:var(--t-md);color:var(--ink);line-height:1.5}
-.sec-briefing .re-bar{display:flex;gap:3px;height:14px;margin-bottom:10px;border-radius:var(--r-sharp);overflow:hidden}
+.sec-briefing .re-bar{display:flex;gap:3px;height:14px;margin-bottom:10px;border-radius:var(--r-pill);overflow:hidden}
 .sec-briefing .re-bar i{min-width:2px}
 .sec-briefing .re-c0{background:var(--arc)}
 .sec-briefing .re-c1{background:color-mix(in srgb,var(--arc) 70%,var(--display))}

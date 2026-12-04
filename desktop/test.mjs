@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Electron window against a real brain on a temp vault.
-   Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/test.mjs */
+   Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/test.mjs [--packaged] */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, realpath, writeFile, rm, stat, symlink, link } from 'node:fs/promises';
@@ -12,6 +12,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { writeGitHistory } from '../app/tests/fixtures/git-history.mjs';
+import { uploadPdfFixture } from '../app/tests/fixtures/upload-pdf.mjs';
 import { STARTUP_URL } from './startup.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), repo = resolve(here, '..'), require = createRequire(import.meta.url);
@@ -21,8 +22,13 @@ for (const c of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-co
 }
 assert(_electron, 'Playwright _electron required');
 
-const built = spawnSync('python3', [join(repo, 'app/assemble.py'), '--out', join(repo, 'app/dist/index.html')], { encoding: 'utf8' });
-assert.equal(built.status, 0, built.stderr);
+const args = process.argv.slice(2);
+const packaged = args.length === 1 && args[0] === '--packaged';
+assert(args.length === 0 || packaged, 'Usage: node desktop/test.mjs [--packaged]');
+if (!packaged) {
+  const built = spawnSync('python3', [join(repo, 'app/assemble.py'), '--out', join(repo, 'app/dist/index.html')], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+}
 const work = await mkdtemp(join(tmpdir(), 'helios-desktop-'));
 let cleanupFixture;
 const vault = join(work, 'vault'), home = join(work, 'home');
@@ -113,15 +119,20 @@ const startBrain = () => {
 };
 const userData = join(home,'Library','Application Support','Helios');
 const startDesktop = () => _electron.launch({
-  executablePath: createRequire(join(here, 'package.json'))('electron'),
-  args: [join(here, 'main.mjs')],
+  executablePath: packaged ? join(home, 'Applications/Helios.app/Contents/MacOS/Helios') : createRequire(join(here, 'package.json'))('electron'),
+  args: packaged ? [] : [join(here, 'main.mjs')],
   env: { ...process.env, HOME: home, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: socket, HELIOS_TEST_NO_EXTERNAL: '1', HELIOS_TEST_REMOTE_ORIGIN: remoteOrigin || '', HELIOS_RETRY_MS: '500', ELECTRON_USER_DATA: userData },
 });
 try {
+  if (packaged) {
+    const built = spawnSync(process.execPath, [join(here, 'build-app.mjs')], { env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 120000 });
+    assert.equal(built.status, 0, built.error?.message || built.stderr);
+  }
   const remotePort=await sparePort();
   remoteOrigin='http://localhost:'+remotePort;
   // Brain is down: the window shows the local "Starting Helios…" page.
   app = await startDesktop();
+  assert.equal(await app.evaluate(({app}) => app.isPackaged), packaged);
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   await page.getByText('Starting Helios').waitFor();
@@ -146,6 +157,7 @@ try {
   assert.equal(at(page.url()), origin);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await page.evaluate(() => typeof process), 'undefined');
+  assert.equal(await page.evaluate(() => import('/ui-sdk/web/switch.js').then(() => !!customElements.get('ui-switch'), e => e.message)), true, 'ui-sdk modules load over helios://');
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
   // Location (weather) is granted to the main window's own top frame only.
   const geoState = (name) => navigator.permissions.query({ name }).then(s => s.state, () => 'denied');
@@ -249,8 +261,11 @@ try {
     };
   },projectFolder);
   const sessionCount = await page.evaluate(async()=> (await Helios.call('GET','/api/harness/sessions')).length);
+  await page.evaluate(() => Helios.navigate('projects','p-overview'));
+  await page.getByRole('button',{name:'Open code folder',exact:true}).click();
   const folderDialog=page.getByRole('dialog',{name:'New project',exact:true});
   const openFolderShortcut=process.platform==='darwin'?'Meta+o':'Control+o';
+  await folderDialog.waitFor({timeout:5000});
   await page.keyboard.press(openFolderShortcut);
   const browseFolder=folderDialog.getByRole('button',{name:'Browse folder',exact:true}), folderInput=folderDialog.getByLabel('Folder',{exact:true});
   await browseFolder.waitFor({timeout:5000});
@@ -283,6 +298,87 @@ try {
   const {id:projectId}=await projectResponse.json();
   await folderDialog.waitFor({state:'detached'});
   await page.waitForFunction(id=>Helios.current.section==='chats' && Helios.current.page===id,projectId);
+  const dropClient = await page.context().newCDPSession(page);
+  const dropOn = async (target, files) => {
+    const bounds = await target.boundingBox();
+    assert.ok(bounds,'drop target is visible');
+    const point = {x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2,data:{items:[],files,dragOperationsMask:1}};
+    for (const type of ['dragEnter','dragOver','drop']) await dropClient.send('Input.dispatchDragEvent',{type,...point});
+  };
+  const projectDock = page.locator('.ws-win.focus .ws-dock');
+  const binaryFile = join(projectDir,'sample.bin');
+  await writeFile(binaryFile,Buffer.from([0,255,3]));
+  await projectDock.locator('input[type="file"]:not([accept])').setInputFiles(binaryFile);
+  await projectDock.getByRole('button',{name:'Remove upload sample.bin',exact:true}).click();
+  const directBinary = await page.evaluate(async id=>{
+    const url='/api/harness/sessions/'+id+'/attachments';
+    const [file]=await Helios.call('GET',url);
+    const bytes=Array.from(new Uint8Array(await (await fetch(url+'/'+file.id)).arrayBuffer()));
+    await Helios.call('POST',url+'/'+file.id+'/remove');
+    return {name:file.name,bytes};
+  },projectId);
+  assert.deepEqual(directBinary,{name:'sample.bin',bytes:[0,255,3]});
+  await dropOn(projectDock,[projectFolder]);
+  const folderChip = projectDock.locator('.ws-link-chip').filter({hasText:'Folder path'});
+  await folderChip.waitFor({timeout:5000});
+  assert.equal(await folderChip.getAttribute('title'),projectDir);
+  await folderChip.getByRole('button',{name:/^Remove -project with spaces/}).click();
+  await rm(binaryFile);
+  const uploaded = await page.evaluate(async id=>{
+    const url='/api/harness/sessions/'+id+'/attachments';
+    const response=await fetch(url,{method:'POST',headers:{'content-type':'application/octet-stream','x-attachment-name':'example.bin'},body:new Uint8Array([0,9,255])});
+    if(!response.ok)throw Error(await response.text());
+    const saved=await response.json();
+    const resource=url+'/'+saved.id;
+    const get=await fetch(resource);
+    const bytes=Array.from(new Uint8Array(await get.arrayBuffer()));
+    const removal=await fetch(resource+'/remove',{method:'POST'});
+    return {name:saved.name,bytes,download:get.status,removal:removal.status};
+  },projectId);
+  assert.deepEqual(uploaded,{name:'example.bin',bytes:[0,9,255],download:200,removal:200});
+  if(process.platform==='darwin'){
+    const thumbnail = await page.evaluate(async ({id,bytes})=>{
+      const url='/api/harness/sessions/'+id+'/attachments';
+      const uploaded=await fetch(url,{method:'POST',headers:{'content-type':'application/octet-stream','x-attachment-name':'example.pdf'},body:new Uint8Array(bytes)});
+      if(!uploaded.ok)throw Error(await uploaded.text());
+      const {id:key}=await uploaded.json();
+      const resource=url+'/'+key;
+      const preview=await fetch(resource+'/preview');
+      const image=await preview.arrayBuffer();
+      const pages=Number(preview.headers.get('x-pdf-pages'));
+      let laterPage, invalidQuery;
+      if(pages>1){
+        const later=await fetch(resource+'/preview?page=2');
+        const pixels=new DataView(await later.arrayBuffer());
+        laterPage=later.ok && pixels.getUint32(20)>pixels.getUint32(16);
+        invalidQuery=(await fetch(resource+'/preview?page=1&page=2')).status;
+      }
+      await fetch(resource+'/remove',{method:'POST'});
+      return {status:preview.status,type:preview.headers.get('content-type'),header:[...new Uint8Array(image,0,8)],pages,laterPage,invalidQuery};
+    },{id:projectId,bytes:[...uploadPdfFixture()]});
+    assert.deepEqual({status:thumbnail.status,type:thumbnail.type,header:thumbnail.header},{status:200,type:'image/png',header:[137,80,78,71,13,10,26,10]});
+    if(process.env.HELIOS_PDF_RENDERER)assert.equal(thumbnail.pages,2);
+    if(thumbnail.pages>1){
+      assert.equal(thumbnail.laterPage,true);
+      assert.equal(thumbnail.invalidQuery,400);
+    }
+  }
+  const sidebar = page.locator('#side');
+  await dropOn(sidebar,[join(projectDir,'.git','HEAD')]);
+  await page.getByText('Choose a project folder.',{exact:true}).waitFor({timeout:5000});
+  await dropOn(sidebar,[projectFolder]);
+  const droppedProject = page.getByRole('dialog',{name:'New session',exact:true});
+  await droppedProject.waitFor({timeout:5000});
+  assert.equal(await droppedProject.getByLabel('Folder',{exact:true}).inputValue(),projectDir);
+  await dropOn(droppedProject.locator('.ws-project-folder-field'),[work]);
+  await page.waitForFunction(path=>document.querySelector('dialog[open] [name="cwd"]')?.value===path,await realpath(work));
+  await droppedProject.getByRole('button',{name:'Cancel',exact:true}).click();
+  await droppedProject.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(async()=> (await Helios.call('GET','/api/harness/sessions')).length),sessionCount+1);
+  assert.deepEqual(await page.evaluate(() => window.heliosDesktop.resolveDroppedProjectFolder(new File(['fixture'],'fake-folder'))),
+    {ok:false,error:'Choose a folder from Finder.'});
+  console.log('desktop project folder drop prefills setup without creating a session');
+  await dropClient.detach();
   const originalBranch = fixtureGit('branch','--show-current').toString().trim();
   fixtureGit('branch','native-switch-fixture');
   const ref = 'refs/heads/native-switch-fixture';
@@ -2054,7 +2150,7 @@ http.createServer((request,response)=>{
     const reopening=app.waitForEvent('window');
     await offline.getByRole('button',{name:'Open workspace'}).click();
     const reopened=await reopening;
-    await reopened.waitForFunction(id=>window.Helios?.workspace?.projects().some(project=>project.id===id),remoteId);
+    await reopened.waitForFunction(id=>window.Helios?.workspace?.projects?.().some(project=>project.id===id),remoteId);
     assert.equal(offline.url(),STARTUP_URL,'the project opened with the local Brain stopped');
     await offline.getByRole('button',{name:'Forget address'}).click();
     assert.equal(await offlineAddress.inputValue(),'');

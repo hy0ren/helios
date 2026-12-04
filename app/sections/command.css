@@ -66,17 +66,17 @@
 .sec-command .ov-anno{display:flex;justify-content:space-between;gap:12px;margin-top:2px;font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap}
 .sec-command .ov-anno b{font:500 var(--t-md)/1 var(--num);color:var(--ink);margin-left:5px}
 .sec-command .ov-caption{min-height:62px;max-width:44ch;text-align:center;margin-top:8px}
-.sec-command .ov-who{font-size:var(--t-sm);color:var(--ember-hi);font-weight:500}
+.sec-command .ov-who{font-size:var(--t-sm);color:var(--arc-hi);font-weight:500}
 .sec-command .ov-who.you{color:var(--arc-hi)}
 .sec-command .ov-cap{font-size:var(--t-lg);line-height:1.35;color:var(--ink);margin:2px 0 0;text-wrap:balance;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .sec-command .ov-cap.dim{color:var(--ink-2)}
 /* Helios's latest thought while it works (41-voice.js): one quiet arc line under Daniel's words, gone once the reply starts */
 .sec-command .ov-think{margin:6px auto 0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--t-sm);line-height:1.5;color:var(--arc)}
 .sec-command .ov-talk{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:8px}
-.sec-command .ov-mic{position:relative;display:grid;place-items:center;width:52px;height:52px;border-radius:50%;corner-shape:round;border:1.5px solid var(--ember);color:var(--ember);background:color-mix(in srgb,var(--ember) 6%,transparent);cursor:pointer}
+.sec-command .ov-mic{position:relative;display:grid;place-items:center;width:52px;height:52px;border-radius:50%;corner-shape:round;border:1.5px solid var(--arc);color:var(--arc-hi);background:color-mix(in srgb,var(--arc) 10%,transparent);cursor:pointer}
 .sec-command .ov-mic .ic{width:22px;height:22px;stroke-width:1.6}
 .ov-mic, #hp-mic, [data-cx="mic"]{touch-action:none;-webkit-touch-callout:none}
-.sec-command .ov-mic:hover,.sec-command .ov-mic:focus-visible{background:var(--ember-wash)}
+.sec-command .ov-mic:hover,.sec-command .ov-mic:focus-visible{background:var(--arc-wash);color:var(--ink)}
 .sec-command .ov-mic:focus-visible{border-radius:50%;corner-shape:round;outline-offset:3px}
 .sec-command .ov-mic[aria-pressed="true"]{background:var(--arc);border-color:var(--arc);color:var(--arc-ink)}
 .sec-command .ov-mic[aria-pressed="true"]::after{content:"";position:absolute;inset:-7px;border-radius:50%;corner-shape:round;border:1px solid color-mix(in srgb,var(--arc) 50%,transparent);animation:ov-halo 1.6s ease-out infinite}
@@ -152,6 +152,7 @@
 .sec-command .jb-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 4px}
 .sec-command .jb-filters select.input{width:auto;min-width:200px;height:28px}
 .sec-command .jb-filters .seg{max-width:100%;overflow-x:auto;scrollbar-width:none;margin:0}
+.sec-command .jb-filters .seg button{white-space:nowrap}
 .sec-command .jb-meter{display:flex;align-items:center;gap:10px}
 .sec-command .jb-mbar{width:128px}
 .sec-command .jb-mpct{font:500 var(--t-md)/1 var(--num);color:var(--arc-hi)}
@@ -256,7 +257,7 @@
 .sec-command .cx-e.ai>p{max-width:68ch}
 .sec-command .cx-e .who{justify-content:flex-start;gap:10px}
 /* Daniel's turns are bubbles on the right; Helios answers full width on the canvas. The name is for screen readers: the side says who */
-.sec-command .cx-log:where(:not(.ws-log)) .entry.me{align-self:flex-end;max-width:min(64ch,82%);padding:8px 14px 10px;border-radius:18px 18px 6px 18px;background:var(--raised)}
+.sec-command .cx-log:where(:not(.ws-log)) .entry.me{corner-shape:squircle;align-self:flex-end;max-width:min(64ch,82%);padding:8px 14px 10px;border-radius:18px 18px 6px 18px;background:var(--raised)}
 .sec-command .cx-log .entry.me p{color:var(--ink)}
 .sec-command .cx-log .entry.me .who{justify-content:flex-end;margin-bottom:2px}
 .sec-command .cx-log .entry.me .who b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

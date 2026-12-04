@@ -46,7 +46,7 @@ export function createRemoteBrains({ BrowserWindow, session, icon, external, tes
     isolated.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
       permission === 'clipboard-sanitized-write' && sameOrigin(requestingOrigin));
     const title = 'Helios — ' + new URL(origin).hostname;
-    const window = new BrowserWindow({width:1260,height:850,show:false,title,icon,backgroundColor:'#0A0E13',
+    const window = new BrowserWindow({width:1260,height:850,show:false,title,icon,backgroundColor:'#0D1016',
       webPreferences:{partition,contextIsolation:true,nodeIntegration:false,sandbox:true,
         ...(preload ? {preload,additionalArguments:['--helios-remote-preview='+origin]} : {})}});
     onWindow?.(window,origin);

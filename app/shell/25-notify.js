@@ -68,6 +68,7 @@
   };
   if (pushable()) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
+  H.on('data', ({ type }) => { if (type === 'notifications' && H.data.status(type).status === 'ready') changed(); });
   H.on('start', sync);
   H.on('render', sync);   /* catches approvals undone elsewhere without a toast */
 })();

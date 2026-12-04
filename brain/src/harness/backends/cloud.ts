@@ -7,8 +7,9 @@ import type { Level } from '../../capabilities.ts';
 import type { Tool } from '../tools/index.ts';
 import type { HarnessContext, HarnessEvent } from '../session.ts';
 import { MAX_STEPS, type LocalMessage } from './local.ts';
+import { HISTORY_BYTES, historyNotice, historyLine, portableHistory } from './history.ts';
 
-export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal; model?: string; effort?: Level; fast?: boolean; ultra?: boolean; image?: string }) => AsyncIterable<Delta>;
+export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal; model?: string; effort?: Level; fast?: boolean; ultra?: boolean; image?: string; images?: string[] }) => AsyncIterable<Delta>;
 export class CapHit extends Error { resetsAt?: string; constructor(resetsAt?: string) { super('Usage limit reached'); this.resetsAt = resetsAt; } }
 export class SensitivityRaised extends Error {}
 
@@ -60,9 +61,9 @@ async function* ask(provider: Provider, prompt: string, ctx: HarnessContext): As
   const cwd = await mkdtemp(join(tmpdir(), 'helios-harness-'));
   try {
     if (ctx.getSensitivity() !== 'cloud') throw new SensitivityRaised();
-    const {signal,image} = ctx;
+    const {signal,image,images} = ctx;
     let text = '', done = false;
-    for await (const d of provider({ prompt, cwd, signal, ...(image ? { image } : {}) })) {
+    for await (const d of provider({ prompt, cwd, signal, ...(images ? { images } : image ? { image } : {}) })) {
       if (d.kind === 'text') { text += d.text; if (text.length > 200_000) throw new Error('Cloud reply too large'); }
       else if (d.kind === 'thinking') yield { t: 'thinking', v: d.text };
       else if (d.kind === 'error') { if (d.cap) throw new CapHit(d.cap.resetsAt); throw new Error(d.message === CLAUDE_LOGIN_REQUIRED ? CLAUDE_LOGIN_REQUIRED : 'Model request failed'); }
@@ -85,9 +86,9 @@ function render(entries: { text: string; result?: boolean }[]): string {
 }
 
 export async function* cloudTurn(provider: Provider, tools: Tool[], system: string, ctx: HarnessContext, text: string, steps = { used: 0 }, done: LocalMessage[] = []): AsyncIterable<HarnessEvent> {
-  const entries: { text: string; result?: boolean }[] = [];
-  for (const h of ctx.history) entries.push(h.toolCall ? { text: `Helios used ${h.toolCall.name} ${JSON.stringify(h.toolCall.input)}` }
-    : { text: `${h.role === 'user' ? 'Daniel' : h.role === 'tool' ? 'Tool result' : 'Helios'}: ${h.text}`, result: h.role === 'tool' });
+  const retained = portableHistory(ctx.history, HISTORY_BYTES.cloud);
+  const entries: { text: string; result?: boolean }[] = retained.lines.map(line => ({ text: historyLine(line) }));
+  if (retained.shortened) entries.unshift({ text: historyNotice(!!ctx.readProjectHistory) });
   entries.push({ text: `Daniel: ${text}` });
   async function steer(finishing = false) {
     const next = await ctx.takeSteering?.(finishing);

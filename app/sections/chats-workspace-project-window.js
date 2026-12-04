@@ -4,9 +4,9 @@
   const H = window.Helios, wsp = H?._wsp;
   if (!H || !H.workspace || !wsp) return;
   const {
-    esc, BASE, GONE, MODES, EFFORT, flagOf, TOOLS, OWN, own, carryEditsField,
+    esc, BASE, GONE, MODES, PERM_SVG, openPermissionsMenu, EFFORT, flagOf, TOOLS, OWN, own, carryEditsField,
     openBesideProject, folder, turnLabel, draftSeparator, record,
-    organizationChanged, displayTitle, isProject, el, arg,
+    organizationChanged, displayTitle, isProject, el, arg, ownerChatReferences, ownerUploadReferences, openStoredProjectUpload, projectChat,
     composer, installPromptStash, follow, writer, commitLink, pullLocation,
     openProjectFiles,
     openPullReview, openGitReview, trackChanges,
@@ -49,6 +49,144 @@
     setupNotice.hidden = true;
     setupNotice.setAttribute('role','status');
     chat.prepend(setupNotice);
+
+    let gitBarState = { branch: '', localBranches: [], worktrees: [], isLinked: false, dirty: 0 };
+    let envBar = null, preferCloud = !!H.workspace.isRemoteHost?.();
+    function paintEnvBar() {
+      if (!envBar || !s) return;
+      envBar.update({
+        target: gitBarState.isLinked ? 'worktree' : (preferCloud ? 'cloud' : 'computer'),
+        folderName: folder(s.cwd),
+        folderPath: s.cwd,
+        branch: gitBarState.branch,
+        dirty: gitBarState.dirty,
+        mode: s.mode || 'default',
+        hidePermissions: own(s.backend),
+      });
+    }
+    async function refreshGitBar() {
+      if (!node.isConnected) return;
+      const isLinked = !!(s?.projectRoot && s.cwd && s.projectRoot !== s.cwd);
+      try {
+        const [status, wtRes, basesRes] = await Promise.all([
+          H.call('GET', `${BASE}/${id}/git`).catch(() => null),
+          H.call('GET', `${BASE}/${id}/git?worktrees=1`).catch(() => null),
+          s?.cwd ? H.call('POST', '/api/harness/projects/worktree-bases', { folder: s.cwd }).catch(() => null) : null,
+        ]);
+        if (!node.isConnected) return;
+        const branch = status?.branch || basesRes?.branch || '';
+        const worktrees = Array.isArray(wtRes?.worktrees) ? wtRes.worktrees : [];
+        const localBranches = Array.isArray(basesRes?.bases) ? basesRes.bases.filter(r => r.startsWith('refs/heads/')) : [];
+        const dirty = status ? (Array.isArray(status.files) ? status.files.length : ((status.working?.length || 0) + (status.staged?.length || 0))) : 0;
+        gitBarState = { branch, localBranches, worktrees, isLinked, dirty };
+      } catch {
+        gitBarState = { branch: '', localBranches: [], worktrees: [], isLinked, dirty: 0 };
+      }
+      paintEnvBar();
+    }
+    async function openWorktreeSession(wtPath) {
+      const existing = wsp.list.find(x => x.cwd === wtPath && !x.archived);
+      if (existing) {
+        openBesideProject(existing.id);
+        return;
+      }
+      try {
+        const created = await H.call('POST', BASE, {
+          cwd: wtPath,
+          backend: s?.backend || 'Auto',
+          ...(s?.model ? { model: s.model } : {}),
+          mode: s?.mode || 'default',
+          effort: s?.effort || 'medium',
+        });
+        H.addViews('chats', { [created.id]: H.workspace.view });
+        await refresh();
+        openBesideProject(created.id);
+      } catch (err) {
+        H.toast(err.message);
+      }
+    }
+    async function switchToFolder(targetFolder) {
+      if (!targetFolder || targetFolder === s?.cwd) return;
+      const existing = wsp.list.find(x => (x.cwd === targetFolder || x.projectRoot === targetFolder) && !x.archived);
+      if (existing) {
+        H.workspace.open({ kind: 'project', id: existing.id }, 'tab');
+        return;
+      }
+      try {
+        const created = await H.call('POST', BASE, {
+          cwd: targetFolder,
+          backend: s?.backend || 'Auto',
+          ...(s?.model ? { model: s.model } : {}),
+          mode: s?.mode || H.prefs.localPermissions(),
+          effort: s?.effort || 'medium',
+        });
+        H.addViews('chats', { [created.id]: H.workspace.view });
+        await refresh();
+        H.workspace.open({ kind: 'project', id: created.id }, 'tab');
+      } catch (err) {
+        H.toast(err.message);
+      }
+    }
+    function openAddWorktreeDialog(startRef) {
+      if (!s) return;
+      const startBranch = typeof startRef === 'string' && startRef
+        ? startRef.replace(/^refs\/(?:heads|remotes)\//, '')
+        : '';
+      H.openDialog({
+        title: 'Add worktree',
+        submit: 'Create worktree',
+        fields: (startBranch ? `<p class="faint">Starts from branch <strong>${esc(startBranch)}</strong>.</p>` : '') +
+          H.dialogField('Worktree folder name', 'name', 'feature-name', 'Created beside the repository root.') +
+          H.dialogField('New branch name', 'branch', 'helios/feature-name', 'Leave blank for detached HEAD.') +
+          (startBranch ? '' : carryEditsField),
+        init(dialog) {
+          suggestWorktreeBranch(dialog, id);
+          const nameInput = dialog.querySelector('[name="name"]');
+          const branchInput = dialog.querySelector('[name="branch"]');
+          if (nameInput && branchInput) {
+            let touched = false;
+            branchInput.addEventListener('input', () => { touched = true; });
+            nameInput.addEventListener('input', () => {
+              if (touched) return;
+              const slug = nameInput.value.trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+              if (slug) branchInput.value = (branchInput.dataset.prefix || 'helios/') + slug;
+            });
+          }
+        },
+        onSubmit(form, dialog) {
+          const submit = form.querySelector('[type=submit]');
+          if (submit.disabled) return 'Creating worktree…';
+          const name = form.elements.name.value.trim();
+          const branch = form.elements.branch.value.trim();
+          const carryEdits = !!form.elements.carryEdits?.checked;
+          if (!name) return 'Enter a worktree folder name.';
+          submit.disabled = true;
+          const worktree = { name, ...(startRef ? { start: startRef } : {}), ...(branch ? { branch } : {}), ...(carryEdits ? { carryEdits: true } : {}) };
+          H.call('POST', BASE, {
+            cwd: s.projectRoot || s.cwd,
+            backend: s.backend,
+            ...(s.model ? { model: s.model } : {}),
+            mode: s.mode,
+            effort: s.effort || 'medium',
+            worktree,
+          }).then(async created => {
+            H.addViews('chats', { [created.id]: H.workspace.view });
+            await refresh();
+            if (dialog.open) dialog.close();
+            openBesideProject(created.id);
+            refreshGitBar();
+            H.toast('Worktree created');
+          }, err => {
+            if (!dialog.open) return;
+            const m = dialog.querySelector('.dlg-error');
+            m.textContent = err.message;
+            m.hidden = false;
+            submit.disabled = false;
+          });
+          return 'Creating worktree…';
+        },
+      });
+    }
     function showSetupNotice() {
       setupNotice.replaceChildren();
       const state = s?.worktreeSetup;
@@ -136,10 +274,18 @@
         }
       });
     }
-    function postProjectPrompt(text,image,localOnly) {
+    function resetAgentContext() {
+      return H.call('POST', `${BASE}/${id}/context-reset`, {});
+    }
+    function postProjectPrompt(text,images,localOnly,chatReferences) {
+      if (text.trim() === '/clear') {
+        if (images.length) return Promise.reject(Error('Remove attachments before starting a new agent session.'));
+        return resetAgentContext();
+      }
       const side = /^\/(?:side|btw)(?=\s|$)/i.exec(text);
-      if (side) return startSideChat(text.slice(side[0].length).trim(),image,localOnly);
-      return H.call('POST', `${BASE}/${id}/messages`, {text,...(image ? {image} : {}),...(localOnly ? {localOnly:true} : {})});
+      if (side && chatReferences.length) return Promise.reject(Error('Use Send in a project chat to include chat references.'));
+      if (side) return startSideChat(text.slice(side[0].length).trim(),images.length ? images : undefined,localOnly);
+      return H.call('POST', `${BASE}/${id}/messages`, {text,...(chatReferences.length ? {chatReferences} : {}),...(images.length === 1 ? {image:images[0]} : images.length ? {images} : {}),...(localOnly ? {localOnly:true} : {})});
     }
     const steerButton = el('button','btn sm','Steer');
     steerButton.type = 'button';
@@ -153,8 +299,12 @@
     const offSteerShortcut = H.on('prefs', ({key}) => { if (key==='sendShortcut') updateSteerShortcut(); });
     const draft = composer(dock, 'Tell Helios what to do in this folder…', postProjectPrompt,
       () => [...sent.values()].map(turn => turn.promptText), {images:true,files:`${BASE}/${id}/files`,save:win.save,takesLocal,
+        references:{currentId:id,enabled:()=>!!s && !s.openedBy && !s.noninteractive &&
+          ['Auto','Claude','Codex','Free','Local general','Local coder'].includes(s.backend)},
+        pane: node, onOpenProjectFiles: () => showProjectFiles(), getPreviewUrl: () => pv?.preview?.url || '',
         canSteer:()=>!steerButton.hidden && !steerButton.disabled,
         async postSteer(text,localOnly) {
+          if (text.trim() === '/clear') return resetAgentContext();
           const turnId=s?.steerTurnId;
           if (!turnId) throw Error('The current turn is unavailable for steering');
           steerButton.disabled=true;
@@ -172,6 +322,64 @@
       });
     steerButton.onclick = () => draft.steer();
     dock.querySelector('.ws-compose-actions').prepend(steerButton);
+    envBar = H.workspace.createEnvBar ? H.workspace.createEnvBar({
+      projectModeAttr: true,
+      onTarget(anchor) {
+        if (!s) return;
+        const items = [
+          { head: 'Environment' },
+          { label: 'This Computer', sub: s.projectRoot || s.cwd, checked: !gitBarState.isLinked && !preferCloud, run: () => { preferCloud = false; if (gitBarState.isLinked && s.projectRoot) openWorktreeSession(s.projectRoot); else paintEnvBar(); } },
+          { label: 'Cloud (Mac Studio)', sub: 'Mac Studio over Tailscale · ' + folder(s.projectRoot || s.cwd), checked: !gitBarState.isLinked && preferCloud, run: () => { preferCloud = true; if (gitBarState.isLinked && s.projectRoot) openWorktreeSession(s.projectRoot); else paintEnvBar(); } },
+          { label: 'Worktree', sub: gitBarState.isLinked ? folder(s.cwd) : 'Create or switch worktree', checked: gitBarState.isLinked, run: () => { if (!gitBarState.isLinked) openAddWorktreeDialog(); } },
+          ...(gitBarState.worktrees.length ? [{ sep: true }, { head: 'Worktrees' }, ...gitBarState.worktrees.map(wt => ({
+            label: wt.branch || 'Detached HEAD', sub: folder(wt.path), run: () => openWorktreeSession(wt.path),
+          }))] : []),
+          { sep: true },
+          { label: 'Add worktree…', icon: 'plus', run: () => openAddWorktreeDialog() },
+          { label: 'View branch & worktree graph', icon: 'git', run: () => win.openSideTab?.('graph') },
+          { label: 'New plain chat', icon: 'message', run: () => H.workspace.open({ kind: 'chat', id: '' }, 'tab') },
+        ];
+        H.popMenu(anchor, items, it => it.run?.(), { label: 'Environment' });
+      },
+      onFolder(anchor) {
+        if (!s) return;
+        const others = (H.workspace.knownFolders?.() || []).filter(p => p !== s.cwd).slice(0, 12);
+        const items = [
+          { head: 'Project folder' },
+          { label: folder(s.cwd), sub: s.cwd, checked: true, icon: 'folder', run: () => {} },
+          ...others.map(p => ({ label: folder(p), sub: p, icon: 'folder', run: () => switchToFolder(p) })),
+          { sep: true },
+          { label: 'Browse folder…', icon: 'plus', run: () => H.workspace.pickFolder(switchToFolder) },
+          { label: `New session in ${folder(s.projectRoot || s.cwd)}…`, icon: 'terminal', run: () => H.workspace.newProject(s.projectRoot || s.cwd) },
+          { label: 'Project files…', icon: 'note', run: () => showProjectFiles() },
+        ];
+        H.popMenu(anchor, items, it => it.run?.(), { label: 'Project folder' });
+      },
+      onBranch(anchor) {
+        const prefix = 'refs/heads/';
+        const others = gitBarState.localBranches.filter(ref => ref.slice(prefix.length) !== gitBarState.branch).slice(0, 12);
+        const items = [
+          { head: 'Git branch' },
+          { label: gitBarState.branch || 'Detached HEAD', checked: true, run: () => chooseGitBranch() },
+          ...others.map(ref => ({ label: ref.slice(prefix.length), run: () => chooseGitBranch(ref) })),
+          { label: 'Switch or create branch…', icon: 'git', run: () => chooseGitBranch() },
+          { sep: true },
+          { label: 'View branch & worktree graph', icon: 'git', run: () => win.openSideTab?.('graph') },
+          { label: 'Add worktree…', icon: 'plus', run: () => openAddWorktreeDialog() },
+          { label: 'Review Git changes…', run: () => openGitReview(id, addReviewDraft) },
+        ];
+        H.popMenu(anchor, items, it => it.run?.(), { label: 'Git branch' });
+      },
+      onChanges: () => openGitReview(id, addReviewDraft),
+      onPermissions: anchor => s && !own(s.backend) && openPermissionsMenu(anchor, s.mode, mode => config({ mode })),
+    }) : null;
+    if (envBar) {
+      dock.querySelector('.composer')?.prepend(envBar.el);
+      const sendBtn = dock.querySelector('.ws-compose-actions .send');
+      if (sendBtn && envBar.permBtn) sendBtn.before(envBar.permBtn);
+      envBar.placeInTools?.(dock.querySelector('.ws-compose-tools'));
+    }
+    paintEnvBar();
     const cite = el('button','btn sm ws-cite','Cite in composer');
     cite.type = 'button';
     cite.hidden = true;
@@ -229,7 +437,7 @@
     git.setAttribute('aria-label', 'Git changes');
     git.onclick = () => openGitReview(id, addReviewDraft);
     dock.querySelector('.ws-compose-tools').append(git);
-    async function chooseGitBranch() {
+    async function chooseGitBranch(initialRef) {
       const url = `${BASE}/${id}/git`;
       const prefix = 'refs/heads/';
       try {
@@ -248,6 +456,7 @@
           init(dialog) {
             const choice = dialog.querySelector('select'), field = dialog.querySelector('[data-new-branch]');
             const name = field.querySelector('input');
+            if (typeof initialRef === 'string' && initialRef && branches.includes(initialRef)) choice.value = initialRef;
             function reset() {
               const creating = !choice.value;
               preview = undefined;
@@ -302,6 +511,7 @@
                 saved = await H.call('POST', url+'/submit-switch-branch', input, {'X-Helios-StepUp':step});
               }
               dialog.close();
+              refreshGitBar();
               H.toast(creating ? 'Created and switched to '+saved.branch : 'Switched to '+saved.branch);
             })().then(() => { message.hidden = true; }, error => {
               preview = undefined;
@@ -404,6 +614,7 @@
     }
     function refreshModelHead() {
       showSteering(!!s.steerTurnId);
+      paintEnvBar();
       if (s.model) {
         const {backend,model} = s, entry = requestModelCaps(backend,model);
         if (!entry.value) entry.pending.then(() => {
@@ -419,13 +630,14 @@
         if (sequence !== loadSequence) return;
         const changed = organizationChanged(s, v);
         s = v;
+        draft.refreshReferences();
         if (!canTerminal()) terminal?.close();
         syncTerminal();
         if (changed) cacheSession(v);
-        showHandoffNotice(); showSetupNotice(); refreshModelHead();
+        showHandoffNotice(); showSetupNotice(); refreshModelHead(); refreshGitBar();
       }, e => { if (sequence === loadSequence && /not found/i.test(e.message)) win.close(); });
     };
-    const config = (patch, onError = e => H.toast(e.message)) => H.call('POST', `${BASE}/${id}/config`, patch).then(v => { s = v; refreshModelHead(); return true; }, onError);
+    const config = (patch, onError = e => H.toast(e.message)) => H.call('POST', `${BASE}/${id}/config`, patch).then(v => { s = v; draft.refreshReferences(); refreshModelHead(); return true; }, onError);
     function openModelMenu(button) {
       const {backend,model} = s;
       function show(anchor) {
@@ -950,6 +1162,37 @@
       }
       box.appendChild(acts); asks.set(e.id, box); out.add(box);
     }
+    function renderPromptReferences(turn, refs, text) {
+      const body = turn.prompt?.firstElementChild;
+      if (!body) return;
+      const matches = [], approved = new Set(Array.isArray(refs) ? refs : []);
+      if (approved.size) ownerChatReferences(text,matches);
+      const links = matches.filter(match=>approved.has(match.id)).map(match=>{
+        const source=projectChat(match.id);
+        return {...match,title:source ? displayTitle(source) || 'Project chat':'Unavailable project chat',available:!!source};
+      });
+      turn.chatReferences = [...new Set(links.map(link=>link.id))];
+      if(turn.ownPrompt)links.push(...ownerUploadReferences(text).map(file=>({...file,title:file.name,available:true,upload:true})));
+      links.sort((a,b)=>a.start-b.start);
+      const presentation = JSON.stringify(links);
+      if (turn.presentedText===text && turn.referencePresentation===presentation) return;
+      turn.presentedText=text; turn.referencePresentation=presentation;
+      body.classList.toggle('ws-chat-references-sent',!!links.length);
+      body.replaceChildren();
+      let at=0;
+      for (const {id:ref,start,end,title,available,upload} of links) {
+        if(start<at)continue;
+        body.append(text.slice(at,start));
+        const button = el('button','ws-chat-reference-open',title);
+        button.type = 'button'; button.disabled = !available;
+        button.setAttribute('aria-label',upload ? 'Open uploaded file '+title : available ? 'Open '+title : title);
+        if(upload)button.onclick=()=>openStoredProjectUpload(id,{id:ref,name:title});
+        else if (available) button.onclick = () => H.workspace.open({kind:'project',id:ref},'tab');
+        body.append(button);
+        at=end;
+      }
+      body.append(text.slice(at));
+    }
     function apply(e) {
       eventSequence = Math.max(eventSequence,e.seq);
       timeline.stick(() => {
@@ -958,6 +1201,11 @@
           select.parentElement.hidden = select.options.length < 3;
           latestHandoff = [...sent].findLast(([,turn])=>turn.hasForkActions)?.[0] || '';
           for (const [role,row] of lastSubRows) if (!log.contains(row)) lastSubRows.delete(role);
+          void load();
+          return;
+        }
+        if (e.t === 'context_reset') {
+          timeline.add(el('div', 'ws-context-reset', 'New agent session'));
           void load();
           return;
         }
@@ -976,9 +1224,10 @@
           case 'user':
             if (s?.settled || s?.snoozedUntil) void load();
             turn.prompt = out.entry('me', e.v, e.from ? `From ${e.from.title}` : '');
-            if (e.screenshot) turn.prompt.append(el('p','faint','Image attached'));
+            if (e.screenshot) turn.prompt.append(el('p','faint',e.imageCount > 1 ? `${e.imageCount} images attached` : 'Image attached'));
             turn.ownPrompt = !e.from;
             turn.promptText = e.v;
+            renderPromptReferences(turn,e.chatReferences,e.v);
             turn.prompt.tabIndex = -1;
             const copyLink = el('button', 'btn btn-icon ws-turn-link');
             copyLink.type = 'button';
@@ -1004,8 +1253,8 @@
             break;
           }
           case 'queue_edited':
-            if (turn.prompt) turn.prompt.firstElementChild.textContent = e.text;
             if (turn.option) turn.option.textContent = turnLabel(e.text);
+            renderPromptReferences(turn,turn.chatReferences,e.text);
             turn.promptText = e.text;
             turn.revision = e.seq;
             break;
@@ -1090,9 +1339,13 @@
       if (type !== 'chats') return;
       const chat = H.data.list('chats').find(row => row.id === id);
       if (s && chat && organizationChanged(s, chat)) void load();
+      draft.refreshReferences();
+      for (const turn of turns.values()) if (turn.chatReferences?.length) renderPromptReferences(turn,turn.chatReferences,turn.promptText);
       showHandoffNotice(); win.refresh();
     });
     const offSetup = H.on('project-sessions', () => {
+      draft.refreshReferences();
+      for (const turn of turns.values()) if (turn.chatReferences?.length) renderPromptReferences(turn,turn.chatReferences,turn.promptText);
       const current = wsp.list.find(item => item.id === id);
       if (current && s?.worktreeSetup !== current.worktreeSetup) { s = current; syncTerminal(); showSetupNotice(); win.refresh(); }
     });
@@ -1103,9 +1356,11 @@
     function applySession(summary) {
       ++loadSequence;
       s = summary;
+      draft.refreshReferences();
       if (!canTerminal()) terminal?.close();
       syncTerminal();
       showSetupNotice();
+      refreshGitBar();
       cacheSession(summary);
       refreshModelHead();
     }
@@ -1466,12 +1721,115 @@
         }
       });
     }
+    async function copyTranscript() {
+      const lines = [];
+      for (const el of log.querySelectorAll('.ws-turn > .entry')) {
+        if (el.classList.contains('me')) {
+          const text = el.querySelector('p')?.textContent || '';
+          if (text) lines.push(`**Daniel:** ${text}`);
+        } else if (el.dataset.wsReply !== undefined) {
+          const text = (el._md ?? el.querySelector('.md')?.textContent ?? '').trimEnd();
+          if (text) lines.push(`**Helios:** ${text}`);
+        }
+      }
+      if (!lines.length) { H.toast('Nothing to copy yet'); return; }
+      try {
+        await navigator.clipboard.writeText(lines.join('\n\n'));
+        H.toast('Copied conversation');
+      } catch {
+        H.toast('Couldn’t copy the conversation');
+      }
+    }
+    function getSummaryData() {
+      const turnList = [];
+      for (const el of log.querySelectorAll('.ws-turn > .entry')) {
+        if (el.classList.contains('me')) turnList.push('me');
+        else if (el.dataset.wsReply !== undefined) turnList.push('ai');
+      }
+      return {
+        title: s ? displayTitle(s) : record(id)?.title || 'Project',
+        count: turnList.length,
+        folderPath: s?.cwd || '',
+        branchName: gitBarState.branch || '',
+        model: s?.backend || '',
+        effort: EFFORT[s?.effort] || 'Medium',
+        permMode: (MODES.find(m => m[0] === s?.mode) || MODES[1])[1],
+        dirty: gitBarState.dirty || 0,
+      };
+    }
     return {
       node,
       title: () => s ? displayTitle(s) : record(id)?.title || 'Project',
       state: () => asks.size ? 'you' : running() ? 'run' : '',
+      rename: () => s && renameSession(),
+      isPinned: () => !!s?.pinned,
+      togglePin: () => s && !s.archived && organizeSession('pinned', !s.pinned, s.pinned ? 'Session unpinned' : 'Session pinned'),
+      canPin: () => !!s && !s.archived,
+      isArchived: () => !!s?.archived,
+      toggleArchive: () => s && !s.worktreeCleanup && organizeSession('archived', !s.archived, s.archived ? 'Session restored' : 'Session archived'),
+      canArchive: () => !!s && !s.worktreeCleanup,
+      getFolder: () => s?.cwd || '',
+      getBranch: () => gitBarState.branch || '',
+      getModelLabel: () => s ? (own(s.backend) ? s.backend : `${s.backend} (${EFFORT[s.effort] || 'Medium'})`) : '',
+      getPermLabel: () => s ? (own(s.backend) ? 'On its own' : (MODES.find(m => m[0] === s.mode) || MODES[1])[1]) : '',
+      getDirtyCount: () => gitBarState.dirty || 0,
+      getSubs: () => Array.isArray(s?.subs) ? [...s.subs] : [],
+      openSub: role => openBesideProject && H.workspace.open({ kind: 'sub', id, role }, 'right'),
+      getGitStatus: () => H.call('GET', `${BASE}/${id}/git`).catch(() => null),
+      getGitPatch: (path, kind) => H.call('GET', `${BASE}/${id}/git?` + new URLSearchParams({ path, kind })).catch(() => null),
+      getGitGraph: (limit) => H.call('GET', `${BASE}/${id}/git?` + new URLSearchParams({ graph: '1', ...(limit ? { limit: String(limit) } : {}) })),
+      getGitCommitFiles: (commit) => H.call('GET', `${BASE}/${id}/git?` + new URLSearchParams({ graph: '1', commit })),
+      stageGitFile: (path, action) => H.call('POST', `${BASE}/${id}/git/index`, { path, action }),
+      openIde: target => openProjectTool(target),
+      openWorktreeSession,
+      openAddWorktreeDialog,
+      continueInWorktree: () => latestHandoff && !forking && continueInWorktree(latestHandoff),
+      canContinueInWorktree: () => !!latestHandoff && !forking,
+      copyTranscript,
+      getSummaryData,
+      findInChat: () => find.open(),
+      extraMenu: () => !s ? [] : [
+        { label: 'New agent session', run: () => resetAgentContext().catch(err => H.toast(err.message)) },
+        ...(window.heliosDesktop?.openProject ? [
+          { label: 'Open in Terminal', icon: 'terminal', run: () => openProjectTool('terminal') },
+          { label: 'Open in Finder', icon: 'folder', run: () => openProjectTool('finder') },
+          ...(window.heliosDesktop.openProjectFile ? [
+            { label: 'Open checkout in VS Code', run: () => openProjectTool('vscode') },
+            { label: 'Open checkout in Cursor', run: () => openProjectTool('cursor') },
+          ] : [])
+        ] : []),
+        ...(canTerminal() ? [{label:'Project terminal',icon:'terminal',run:openProjectTerminal}] : []),
+        { label: 'Continue in new session', disabled: !latestHandoff || forking, run: () => forkSession(latestHandoff) },
+        { label: 'Related sessions', run: showRelatedSessions },
+        { label: 'Conversation versions', run: showRewindHistory },
+        { label: 'Checkpoints', run: showCheckpoints },
+        ...(s.worktreeGroup && s.worktreeCleanup !== 'removed' ? [{ label: 'Clean up workspace…', disabled: running() || cleaningWorkspace, run: cleanWorkspace }] : []),
+        { label: 'Switch Git branch…', run: chooseGitBranch },
+        { label: 'Project files', icon: 'folder', run: showProjectFiles },
+        { label: 'Find in chat', icon: 'search', run: find.open },
+        { label: 'Review GitHub pull request', run: reviewPullRequest },
+        { label: 'Open GitHub issue', run: openIssueLink },
+        ...(s.pullRequests?.length ? [{ label:s.pullRequests.length===1?'Review linked pull request':'Review linked pull requests',run:showLinkedPulls }] : []),
+        ...(!s.archived && !s.settled && !s.sideOf ? [{
+          label: s.snoozedUntil ? 'Wake session' : 'Snooze session',
+          sub: !s.snoozedUntil ? undefined : s.snoozedUntil === 'indefinite' ? 'Snoozed indefinitely' :
+            `Wakes ${new Date(s.snoozedUntil).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`,
+          run: () => s.snoozedUntil ? organizeSession('snoozedUntil', null, 'Session awake') : showSnoozeSession()
+        }] : []),
+        ...(!s.archived && !s.sideOf ? [{
+          label: s.settled ? 'Return to active' : 'Settle session',
+          disabled: !s.settled && running(),
+          run: () => organizeSession('settled', !s.settled, s.settled ? 'Session active' : 'Session settled')
+        }] : []),
+        ...(!s.archived && !s.sideOf ? [{
+          label: s.autoSettle === false ? 'Turn on auto-settle' : 'Turn off auto-settle',
+          sub: s.autoSettle === false ? 'Auto-settle is off' : 'After 7 idle days or when watched pull requests close',
+          run: () => organizeSession('autoSettle', s.autoSettle === false, s.autoSettle === false ? 'Auto-settle on' : 'Auto-settle off')
+        }] : []),
+      ],
       menu: () => !s ? [{ label: 'Loading session…', disabled: true }] : [
         { label: 'Rename session', run: renameSession },
+        { label: 'New agent session', run: () => resetAgentContext().catch(err => H.toast(err.message)) },
         { label: 'Copy link', run: () => H.workspace.copyConversationLink(id) },
         ...(window.heliosDesktop?.openProject ? [
           { label: 'Open in Terminal', icon: 'terminal', run: () => openProjectTool('terminal') },
@@ -1520,8 +1878,7 @@
       ],
       headHtml: () => !s ? '' : `<span class="ws-folder" data-tip="${esc(s.cwd)}">${esc(folder(s.cwd))}</span>` + (own(s.backend)
         ? H.modelChip(`data-wp="model"${s.model ? ` data-tip="${esc(s.model)}"` : ''}`, s.backend, s.model || '') + '<span class="comp-chip">On its own</span>'
-        : H.modelChip(`data-wp="model"${s.model ? ` data-tip="${esc(s.model)}"` : ''}`, s.backend, H.effortText(s.backend, EFFORT[s.effort] || 'Medium', modelFlags())) +
-        `<button class="comp-chip" type="button" data-wp="mode" aria-haspopup="menu" aria-label="Mode: ${esc((MODES.find(m => m[0] === s.mode) || MODES[0])[1])}">${esc((MODES.find(m => m[0] === s.mode) || MODES[0])[1])}</button>`) +
+        : H.modelChip(`data-wp="model"${s.model ? ` data-tip="${esc(s.model)}"` : ''}`, s.backend, H.effortText(s.backend, EFFORT[s.effort] || 'Medium', modelFlags()))) +
         (s.githubIssues?.length ? `<button class="comp-chip" type="button" data-wp="issues" aria-label="Linked GitHub issues">Issues ${s.githubIssues.length}</button>` : '') +
         (running() ? '<button class="btn sm" type="button" data-wp="stop">Stop</button>' : ''),
       onHead(e) {
@@ -1529,7 +1886,6 @@
         if (!b || !s) return;
         const act = b.dataset.wp;
         if (act === 'model') openModelMenu(b);
-        else if (act === 'mode') H.popMenu(b, MODES.map(m => ({ label: m[1], value: m[0], checked: m[0] === s.mode })), it => config({ mode: it.value }));
         else if (act === 'issues') showLinkedIssues();
         else if (act === 'stop') H.call('POST', `${BASE}/${id}/interrupt`, {}).catch(err => H.toast(err.message));
       },

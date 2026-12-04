@@ -7,100 +7,98 @@
    agents.js reads the --cv- body, glass and rim tokens to shade facets, so those stay 6-digit hex in every theme.
    Canvas tokens are plain colours (never color-mix()), because canvas takes the computed string as it is. */
 :root{
-  --cv-table:#0A1118; --cv-table-edge:#223040; --cv-rim-l:#070B10; --cv-rim-r:#0C131B;
-  --cv-grid:#111B25; --cv-grid-mj:#18242F; --cv-grid-ring:var(--line); --cv-tick:#26323F; --cv-tick-mj:#4C5B6A;
-  --cv-route:#223040; --cv-trail-head:#EAF6FF; --cv-lead:var(--tick); --cv-beacon:var(--tick-hi);
-  --cv-edge:#35475A; --cv-top:#1C2936; --cv-top-edge:#3E5062; --cv-slab:#0A1016; --cv-dome:#1E2C3A; --cv-dome-shade:#141F2A;
-  --cv-body-l:#0F1821; --cv-body-r:#18242F;
-  --cv-glass-run-l:#2470AE; --cv-glass-run-r:#3592DA; --cv-glass-run-m:#1B5283; --cv-glass-run-fig:#F2F9FF;
+  --cv-table:#0C0F16; --cv-table-edge:#232C3D; --cv-rim-l:#080A0E; --cv-rim-r:#0F131C;
+  --cv-grid:#131822; --cv-grid-mj:#1B2230; --cv-grid-ring:var(--line); --cv-tick:#293245; --cv-tick-mj:#52607A;
+  --cv-route:#232C3D; --cv-trail-head:#F5F8FF; --cv-lead:var(--tick); --cv-beacon:var(--tick-hi);
+  --cv-edge:#37445C; --cv-top:#1C2332; --cv-top-edge:#42516B; --cv-slab:#0B0E14; --cv-dome:#1F2738; --cv-dome-shade:#151B28;
+  --cv-body-l:#10151F; --cv-body-r:#19202E;
+  --cv-glass-run-l:#1E54B3; --cv-glass-run-r:#2F71E4; --cv-glass-run-m:#153B80; --cv-glass-run-fig:#FFFFFF;
   --cv-glass-need-l:#A65817; --cv-glass-need-r:#DB7521; --cv-glass-need-m:#6B380C; --cv-glass-need-fig:#FFF3E6;
-  --cv-glass-sched-l:#1A2734; --cv-glass-sched-r:#263646; --cv-glass-sched-m:#0F1821;
-  --cv-glass-off-l:#0E151C; --cv-glass-off-r:#121A22; --cv-glass-off-m:var(--line);
-  --cv-key-sched:#192633; --cv-switch-on:#1F4C74;
-  --bd-mock:#C9D1D8; --bd-mock-edge:#E8EDF1; --bd-mock-line:#7D8994;
+  --cv-glass-sched-l:#1A2230; --cv-glass-sched-r:#263144; --cv-glass-sched-m:#10151F;
+  --cv-glass-off-l:#0F131B; --cv-glass-off-r:#141924; --cv-glass-off-m:var(--line);
+  --cv-key-sched:#1A2230; --cv-switch-on:#1F4A94;
+  --bd-mock:#D0D7E2; --bd-mock-edge:#F5F7FA; --bd-mock-line:#7D8899;
   /* the room: slab, floor, back walls and the town through the windows */
-  --bd-floor:#151E28; --bd-grid:#1B2632; --bd-lip:#0B1117; --bd-lip2:#111921; --bd-wall-l:#0D141B; --bd-wall-r:#131C26; --bd-edge:#2A3744;
-  --bd-sky:#05080C; --bd-town:#0F1720; --bd-lit-cool:rgba(140,203,255,.6); --bd-lit-warm:rgba(255,177,92,.28); --bd-door:rgba(140,203,255,.12);
-  --bd-pool-run:rgba(63,169,255,.15); --bd-pool-need:rgba(255,138,31,.17); --bd-rug:rgba(63,169,255,.05); --bd-empty:rgba(147,161,174,.55);
+  --bd-floor:#141924; --bd-grid:#1B2230; --bd-lip:#0B0E14; --bd-lip2:#10141D; --bd-wall-l:#0D1118; --bd-wall-r:#131822; --bd-edge:#2C3445;
+  --bd-sky:#080A0E; --bd-town:#10151F; --bd-lit-cool:rgba(116,168,255,.6); --bd-lit-warm:rgba(255,177,92,.30); --bd-door:rgba(116,168,255,.14);
+  --bd-pool-run:rgba(47,113,228,.18); --bd-pool-need:rgba(255,138,31,.17); --bd-rug:rgba(47,113,228,.07); --bd-empty:rgba(160,170,184,.55);
   /* furniture: each box is its top, left face, right face */
-  --bd-top:#56636F; --bd-desk:#3A4856; --bd-side:#2A3744; --bd-chair:#1E2933; --bd-chair-l:#151E28; --bd-chair-r:#1B2530;
-  --bd-table-top:#4C5B6A; --bd-table-l:#2A3744; --bd-table-r:#3A4856; --bd-table-item:rgba(234,240,245,.5);
-  --bd-pot-top:#3A4856; --bd-pot-l:#2A3744; --bd-pot-r:#323F4D; --bd-plant:#2F5A4A;
-  --bd-shelf-top:#2A3744; --bd-shelf-l:#1B2530; --bd-shelf-r:#222E3A; --bd-books:#4C5B6A;
-  --bd-sofa-top:#2C3B4B; --bd-sofa-l:#1E2933; --bd-sofa-r:#243241;
-  --bd-kit-top:#56636F; --bd-kit-l:#2A3744; --bd-kit-r:#3A4856; --bd-led-cool:rgba(140,203,255,.6); --bd-led-warm:#FF8A1F;
-  --bd-paper:#C9D1D8; --bd-paper-side:#9AA6B1;
+  --bd-top:#556072; --bd-desk:#394354; --bd-side:#293242; --bd-chair:#1E2533; --bd-chair-l:#141924; --bd-chair-r:#1A202D;
+  --bd-table-top:#4B5668; --bd-table-l:#293242; --bd-table-r:#394354; --bd-table-item:rgba(245,247,250,.5);
+  --bd-pot-top:#394354; --bd-pot-l:#293242; --bd-pot-r:#323C4D; --bd-plant:#2F5E4E;
+  --bd-shelf-top:#293242; --bd-shelf-l:#1A202D; --bd-shelf-r:#222A38; --bd-books:#4B5668;
+  --bd-sofa-top:#2C384D; --bd-sofa-l:#1E2533; --bd-sofa-r:#242E40;
+  --bd-kit-top:#556072; --bd-kit-l:#293242; --bd-kit-r:#394354; --bd-led-cool:rgba(116,168,255,.65); --bd-led-warm:#FF8A1F;
+  --bd-paper:#D0D7E2; --bd-paper-side:#9BA6B8;
   /* screens and figures by agent state */
-  --bd-screen-run:#3FA9FF; --bd-screen-need:#FF8A1F; --bd-screen-sched:#1E3448; --bd-screen-off:#0E141B; --bd-screen-back:#05080C;
-  --bd-screen-line:rgba(234,246,255,.8); --bd-glow-run:rgba(63,169,255,.3); --bd-glow-need:rgba(255,138,31,.3);
-  --bd-cloth-run:#8CCBFF; --bd-cloth-need:#FFB15C; --bd-cloth-sched:#64727F; --bd-cloth-off:#3A4856;
-  --bd-head:#EAF0F5; --bd-head-off:#64727F; --bd-head-line:transparent; --bd-leg:#3A4856;
-  --bd-ink:#93A1AE; --bd-label-me:#EAF0F5; --bd-sel:#3FA9FF; --bd-carry:#EAF0F5; --bd-carry-ink:#3FA9FF; --bd-mark:#FF8A1F; --bd-mark-ink:#1A0C00;
+  --bd-screen-run:#2F71E4; --bd-screen-need:#FF8A1F; --bd-screen-sched:#1E2E47; --bd-screen-off:#13161E; --bd-screen-back:#080A0E;
+  --bd-screen-line:rgba(245,248,255,.85); --bd-glow-run:rgba(47,113,228,.34); --bd-glow-need:rgba(255,138,31,.30);
+  --bd-cloth-run:#74A8FF; --bd-cloth-need:#FFB15C; --bd-cloth-sched:#6D7A90; --bd-cloth-off:#3F4A5E;
+  --bd-head:#F5F7FA; --bd-head-off:#6D7A90; --bd-head-line:transparent; --bd-leg:#3F4A5E;
+  --bd-ink:#A0AAB8; --bd-label-me:#F5F7FA; --bd-sel:#2F71E4; --bd-carry:#F5F7FA; --bd-carry-ink:#2F71E4; --bd-mark:#FF8A1F; --bd-mark-ink:#1A0C00;
   /* the lift: its glass cab, cables and car */
-  --bd-lift:#0B1117; --bd-lift-glass:rgba(140,203,255,.28); --bd-cable:rgba(140,203,255,.22);
-  --bd-car-top:#243241; --bd-car-l:#1A232D; --bd-car-r:#202B37; --bd-car-strip:#3FA9FF;
+  --bd-lift:#0B0E14; --bd-lift-glass:rgba(116,168,255,.28); --bd-cable:rgba(116,168,255,.22);
+  --bd-car-top:#242E40; --bd-car-l:#1A1F2A; --bd-car-r:#202736; --bd-car-strip:#2F71E4;
 }
-/* Luna: the city late at night. Near-black table and rooms, moonlight silver-blue where Helios has arc, a banked ember,
-   fewer and dimmer warm windows in town; figures stay light so they read */
+/* Luna: the city late at night. Near-black obsidian table and rooms, #2F71E4 blue for working, banked ember for needs you */
 :root[data-theme="luna"]{
-  --cv-table:#05080B; --cv-table-edge:#18212A; --cv-rim-l:#020304; --cv-rim-r:#06090C;
-  --cv-grid:#0A1016; --cv-grid-mj:#10171E; --cv-tick:#1B232C; --cv-tick-mj:#3C4651;
-  --cv-route:#18212A; --cv-trail-head:#EEF5FB; --cv-edge:#26313C; --cv-top:#121A22; --cv-top-edge:#2C3743; --cv-slab:#040608;
-  --cv-dome:#141D26; --cv-dome-shade:#0D141B; --cv-body-l:#090E13; --cv-body-r:#10161C;
-  --cv-glass-run-l:#557894; --cv-glass-run-r:#7FA5C7; --cv-glass-run-m:#344C61; --cv-glass-run-fig:#F2F7FC;
+  --cv-table:#06080C; --cv-table-edge:#19202E; --cv-rim-l:#030406; --cv-rim-r:#080A10;
+  --cv-grid:#0B0F17; --cv-grid-mj:#111722; --cv-tick:#1D2433; --cv-tick-mj:#3E485C;
+  --cv-route:#19202E; --cv-trail-head:#F2F6FF; --cv-edge:#283245; --cv-top:#131926; --cv-top-edge:#2E3A50; --cv-slab:#05070B;
+  --cv-dome:#151C2B; --cv-dome-shade:#0E131E; --cv-body-l:#0A0E16; --cv-body-r:#101622;
+  --cv-glass-run-l:#1E54B3; --cv-glass-run-r:#2F71E4; --cv-glass-run-m:#153B80; --cv-glass-run-fig:#FFFFFF;
   --cv-glass-need-l:#8A4710; --cv-glass-need-r:#BA6519; --cv-glass-need-m:#552A07; --cv-glass-need-fig:#FCEDDF;
-  --cv-glass-sched-l:#111A23; --cv-glass-sched-r:#18232E; --cv-glass-sched-m:#090E13;
-  --cv-glass-off-l:#080C10; --cv-glass-off-r:#0B1015;
-  --cv-key-sched:#111922; --cv-switch-on:#2F4B64;
-  --bd-mock:#A9B2BA; --bd-mock-edge:#C8D0D7; --bd-mock-line:#68737D;
-  --bd-floor:#0E141A; --bd-grid:#141B23; --bd-lip:#05080B; --bd-lip2:#0A0E13; --bd-wall-l:#080B10; --bd-wall-r:#0C1117; --bd-edge:#222B35;
-  --bd-sky:#000000; --bd-town:#080C11; --bd-lit-cool:rgba(156,195,230,.45); --bd-lit-warm:rgba(224,122,36,.12); --bd-door:rgba(156,195,230,.09);
-  --bd-pool-run:rgba(156,195,230,.10); --bd-pool-need:rgba(224,122,36,.14); --bd-rug:rgba(156,195,230,.035); --bd-empty:rgba(138,150,162,.6);
-  --bd-top:#3B444E; --bd-desk:#272F38; --bd-side:#1C242D; --bd-chair:#141A21; --bd-chair-l:#0D1218; --bd-chair-r:#12181F;
-  --bd-table-top:#343E48; --bd-table-l:#1C242D; --bd-table-r:#272F38; --bd-table-item:rgba(220,227,234,.4);
-  --bd-pot-top:#272F38; --bd-pot-l:#1C242D; --bd-pot-r:#222A33; --bd-plant:#1E3B31;
-  --bd-shelf-top:#1C242D; --bd-shelf-l:#12181F; --bd-shelf-r:#171E26; --bd-books:#343E48;
-  --bd-sofa-top:#1E2833; --bd-sofa-l:#141A21; --bd-sofa-r:#19212A;
-  --bd-kit-top:#3B444E; --bd-kit-l:#1C242D; --bd-kit-r:#272F38; --bd-led-cool:rgba(156,195,230,.55); --bd-led-warm:#E07A24;
-  --bd-paper:#A9B2BA; --bd-paper-side:#7F8A94;
-  --bd-screen-run:#9CC3E6; --bd-screen-need:#E07A24; --bd-screen-sched:#142231; --bd-screen-off:#07090C; --bd-screen-back:#000000;
-  --bd-screen-line:rgba(232,242,250,.75); --bd-glow-run:rgba(156,195,230,.22); --bd-glow-need:rgba(224,122,36,.26);
-  --bd-cloth-run:#C8DEF2; --bd-cloth-need:#F0A35E; --bd-cloth-sched:#56606B; --bd-cloth-off:#2A333D;
-  --bd-head:#DCE3EA; --bd-head-off:#56606B; --bd-leg:#2A333D;
-  --bd-ink:#8A96A2; --bd-label-me:#DCE3EA; --bd-sel:#9CC3E6; --bd-carry:#DCE3EA; --bd-carry-ink:#9CC3E6; --bd-mark:#E07A24; --bd-mark-ink:#160A00;
-  --bd-lift:#05080B; --bd-lift-glass:rgba(156,195,230,.24); --bd-cable:rgba(156,195,230,.18);
-  --bd-car-top:#19222B; --bd-car-l:#12171D; --bd-car-r:#161D25; --bd-car-strip:#9CC3E6;
+  --cv-glass-sched-l:#111824; --cv-glass-sched-r:#182131; --cv-glass-sched-m:#0A0E16;
+  --cv-glass-off-l:#080B12; --cv-glass-off-r:#0C101A;
+  --cv-key-sched:#111824; --cv-switch-on:#1F4A94;
+  --bd-mock:#AAB4C4; --bd-mock-edge:#CCD4E0; --bd-mock-line:#697487;
+  --bd-floor:#0E121B; --bd-grid:#141A26; --bd-lip:#06080C; --bd-lip2:#0B0F17; --bd-wall-l:#080B11; --bd-wall-r:#0D111A; --bd-edge:#222938;
+  --bd-sky:#030406; --bd-town:#090D14; --bd-lit-cool:rgba(116,168,255,.45); --bd-lit-warm:rgba(232,127,36,.16); --bd-door:rgba(116,168,255,.10);
+  --bd-pool-run:rgba(47,113,228,.14); --bd-pool-need:rgba(232,127,36,.14); --bd-rug:rgba(47,113,228,.05); --bd-empty:rgba(145,156,174,.6);
+  --bd-top:#3C4454; --bd-desk:#282F3D; --bd-side:#1D2330; --bd-chair:#151A24; --bd-chair-l:#0E121A; --bd-chair-r:#121721;
+  --bd-table-top:#353D4D; --bd-table-l:#1D2330; --bd-table-r:#282F3D; --bd-table-item:rgba(238,242,247,.4);
+  --bd-pot-top:#282F3D; --bd-pot-l:#1D2330; --bd-pot-r:#232A38; --bd-plant:#1E3D33;
+  --bd-shelf-top:#1D2330; --bd-shelf-l:#121721; --bd-shelf-r:#181E2B; --bd-books:#353D4D;
+  --bd-sofa-top:#1F2738; --bd-sofa-l:#151A24; --bd-sofa-r:#1A202E;
+  --bd-kit-top:#3C4454; --bd-kit-l:#1D2330; --bd-kit-r:#282F3D; --bd-led-cool:rgba(116,168,255,.55); --bd-led-warm:#E87F24;
+  --bd-paper:#AAB4C4; --bd-paper-side:#808A9C;
+  --bd-screen-run:#2F71E4; --bd-screen-need:#E87F24; --bd-screen-sched:#16233B; --bd-screen-off:#0C0E14; --bd-screen-back:#030406;
+  --bd-screen-line:rgba(238,244,255,.78); --bd-glow-run:rgba(47,113,228,.28); --bd-glow-need:rgba(232,127,36,.26);
+  --bd-cloth-run:#74A8FF; --bd-cloth-need:#F2A760; --bd-cloth-sched:#5E6A80; --bd-cloth-off:#323C50;
+  --bd-head:#EEF2F7; --bd-head-off:#5E6A80; --bd-leg:#323C50;
+  --bd-ink:#919CAE; --bd-label-me:#EEF2F7; --bd-sel:#2F71E4; --bd-carry:#EEF2F7; --bd-carry-ink:#2F71E4; --bd-mark:#E87F24; --bd-mark-ink:#160A00;
+  --bd-lift:#06080C; --bd-lift-glass:rgba(116,168,255,.24); --bd-cable:rgba(116,168,255,.18);
+  --bd-car-top:#19202E; --bd-car-l:#121620; --bd-car-r:#161C29; --bd-car-strip:#2F71E4;
 }
-/* Apollo: the city by day. A porcelain table with soft survey lines, concrete and daylit glass, cobalt for working,
-   gold for needs you; rooms with light walls and pale sky, a light grey skyline, mid-grey furniture and navy labels */
+/* Apollo: the city by day. Cool white/mist table with #2F71E4 blue for working and warm orange for needs you */
 :root[data-theme="apollo"]{
-  --cv-table:#E4E9EE; --cv-table-edge:#BCC6D0; --cv-rim-l:#B4BFCA; --cv-rim-r:#CAD2DA;
-  --cv-grid:#D5DCE3; --cv-grid-mj:#C5CED7; --cv-grid-ring:#AEB9C4; --cv-tick:#BAC4CE; --cv-tick-mj:#7D8A97;
-  --cv-route:#B9C4CF; --cv-trail-head:#0B4A9E; --cv-edge:#8693A0; --cv-top:#D9DFE5; --cv-top-edge:#A3AFBB; --cv-slab:#AAB5C1;
-  --cv-dome:#CBD3DC; --cv-dome-shade:#AFBAC6; --cv-body-l:#B9C3CE; --cv-body-r:#D4DBE3;
-  --cv-glass-run-l:#1A5FB8; --cv-glass-run-r:#2F7FE0; --cv-glass-run-m:#134A90; --cv-glass-run-fig:#FFFFFF;
-  --cv-glass-need-l:#C78A12; --cv-glass-need-r:#E5A01E; --cv-glass-need-m:#8A5A08; --cv-glass-need-fig:#3D2600;
-  --cv-glass-sched-l:#7E95AE; --cv-glass-sched-r:#98ADC3; --cv-glass-sched-m:#6A8099;
-  --cv-glass-off-l:#CBD2D9; --cv-glass-off-r:#DCE1E6; --cv-glass-off-m:#B3BDC7;
-  --cv-key-sched:#98ADC3; --cv-switch-on:#A9C7EE;
-  --bd-mock:#DDE3E9; --bd-mock-edge:#7D8994; --bd-mock-line:#8794A1;
-  --bd-floor:#F2F4F7; --bd-grid:#E1E6EB; --bd-lip:#B4BFCA; --bd-lip2:#CAD2DA; --bd-wall-l:#DCE2E8; --bd-wall-r:#E9EDF1; --bd-edge:#A9B5C1;
-  --bd-sky:#D5E5F5; --bd-town:#B9C4CF; --bd-lit-cool:rgba(255,255,255,.85); --bd-lit-warm:rgba(31,111,214,.22); --bd-door:rgba(31,111,214,.10);
-  --bd-pool-run:rgba(31,111,214,.10); --bd-pool-need:rgba(229,160,30,.18); --bd-rug:rgba(31,111,214,.06); --bd-empty:#5A6774;
-  --bd-top:#C3CCD5; --bd-desk:#97A3AF; --bd-side:#AAB5C0; --bd-chair:#8D99A5; --bd-chair-l:#76838F; --bd-chair-r:#84909C;
-  --bd-table-top:#B3BDC7; --bd-table-l:#8794A1; --bd-table-r:#9AA6B2; --bd-table-item:rgba(255,255,255,.85);
-  --bd-pot-top:#A3AEBA; --bd-pot-l:#7D8994; --bd-pot-r:#8E9AA6; --bd-plant:#5B9A7C;
-  --bd-shelf-top:#B3BDC7; --bd-shelf-l:#8F9BA7; --bd-shelf-r:#A0ABB7; --bd-books:#6B7783;
-  --bd-sofa-top:#93A8BE; --bd-sofa-l:#768CA3; --bd-sofa-r:#859AB0;
-  --bd-kit-top:#C3CCD5; --bd-kit-l:#8F9BA7; --bd-kit-r:#A3AEBA; --bd-led-cool:#1F6FD6; --bd-led-warm:#E5A01E;
-  --bd-paper:#FFFFFF; --bd-paper-side:#C3CCD5;
-  --bd-screen-run:#1F6FD6; --bd-screen-need:#E5A01E; --bd-screen-sched:#9FB3C8; --bd-screen-off:#D3DAE1; --bd-screen-back:#3D4B59;
-  --bd-screen-line:rgba(255,255,255,.85); --bd-glow-run:rgba(31,111,214,.22); --bd-glow-need:rgba(229,160,30,.30);
-  --bd-cloth-run:#3F84DB; --bd-cloth-need:#E3A12C; --bd-cloth-sched:#8193A6; --bd-cloth-off:#AAB4BE;
-  --bd-head:#F2E6DA; --bd-head-off:#CFC8C0; --bd-head-line:#8C7766; --bd-leg:#5A6774;
-  --bd-ink:#3D4B59; --bd-label-me:#0E1A26; --bd-sel:#1F6FD6; --bd-carry:#FFFFFF; --bd-carry-ink:#1F6FD6; --bd-mark:#E5A01E; --bd-mark-ink:#1A0F00;
-  --bd-lift:#CAD2DA; --bd-lift-glass:rgba(31,111,214,.35); --bd-cable:rgba(31,111,214,.25);
-  --bd-car-top:#C3CCD5; --bd-car-l:#9AA6B2; --bd-car-r:#AEB9C4; --bd-car-strip:#1F6FD6;
+  --cv-table:#E6EBF2; --cv-table-edge:#BDC8D8; --cv-rim-l:#B2BECF; --cv-rim-r:#C8D2E0;
+  --cv-grid:#D6DFEB; --cv-grid-mj:#C4D0E0; --cv-grid-ring:#AAB8CC; --cv-tick:#B8C4D6; --cv-tick-mj:#7A8A9E;
+  --cv-route:#B8C4D6; --cv-trail-head:#1F56B8; --cv-edge:#8494A8; --cv-top:#DAE2EC; --cv-top-edge:#A0AFC2; --cv-slab:#A7B6C9;
+  --cv-dome:#CBD4E2; --cv-dome-shade:#AEBBD0; --cv-body-l:#B8C4D4; --cv-body-r:#D4DDE8;
+  --cv-glass-run-l:#1F56B8; --cv-glass-run-r:#2F71E4; --cv-glass-run-m:#163E88; --cv-glass-run-fig:#FFFFFF;
+  --cv-glass-need-l:#C47110; --cv-glass-need-r:#E58A1E; --cv-glass-need-m:#8A4B08; --cv-glass-need-fig:#FFFFFF;
+  --cv-glass-sched-l:#7E93AD; --cv-glass-sched-r:#98ACC4; --cv-glass-sched-m:#697E99;
+  --cv-glass-off-l:#CBD3DE; --cv-glass-off-r:#DCE2EB; --cv-glass-off-m:#B2BDCC;
+  --cv-key-sched:#98ACC4; --cv-switch-on:#A3C4FA;
+  --bd-mock:#DEE4EE; --bd-mock-edge:#7B8A9E; --bd-mock-line:#8595AA;
+  --bd-floor:#F5F7FB; --bd-grid:#E2E8F0; --bd-lip:#B2BECF; --bd-lip2:#C8D2E0; --bd-wall-l:#DFE5EE; --bd-wall-r:#EBF0F7; --bd-edge:#A8B6C9;
+  --bd-sky:#D6E5FA; --bd-town:#B8C4D4; --bd-lit-cool:rgba(255,255,255,.85); --bd-lit-warm:rgba(47,113,228,.22); --bd-door:rgba(47,113,228,.10);
+  --bd-pool-run:rgba(47,113,228,.12); --bd-pool-need:rgba(229,138,30,.18); --bd-rug:rgba(47,113,228,.06); --bd-empty:#5A687D;
+  --bd-top:#C2CDD9; --bd-desk:#95A3B5; --bd-side:#A9B6C6; --bd-chair:#8B9AAD; --bd-chair-l:#748396; --bd-chair-r:#8291A3;
+  --bd-table-top:#B1BFCF; --bd-table-l:#8694A8; --bd-table-r:#99A7BA; --bd-table-item:rgba(255,255,255,.85);
+  --bd-pot-top:#A1B0C2; --bd-pot-l:#7B8A9E; --bd-pot-r:#8D9CAF; --bd-plant:#5B9A7C;
+  --bd-shelf-top:#B1BFCF; --bd-shelf-l:#8E9DB0; --bd-shelf-r:#9FADC0; --bd-books:#68778C;
+  --bd-sofa-top:#91A6C2; --bd-sofa-l:#7489A6; --bd-sofa-r:#8398B3;
+  --bd-kit-top:#C2CDD9; --bd-kit-l:#8E9DB0; --bd-kit-r:#A1B0C2; --bd-led-cool:#2F71E4; --bd-led-warm:#E58A1E;
+  --bd-paper:#FFFFFF; --bd-paper-side:#C2CDD9;
+  --bd-screen-run:#2F71E4; --bd-screen-need:#E58A1E; --bd-screen-sched:#9DB1C9; --bd-screen-off:#D3DCE6; --bd-screen-back:#3C495C;
+  --bd-screen-line:rgba(255,255,255,.85); --bd-glow-run:rgba(47,113,228,.24); --bd-glow-need:rgba(229,138,30,.28);
+  --bd-cloth-run:#4582EB; --bd-cloth-need:#E58A1E; --bd-cloth-sched:#8092A8; --bd-cloth-off:#A9B5C4;
+  --bd-head:#F2E6DA; --bd-head-off:#CFC8C0; --bd-head-line:#8C7766; --bd-leg:#5A687D;
+  --bd-ink:#3C495C; --bd-label-me:#0E1624; --bd-sel:#2F71E4; --bd-carry:#FFFFFF; --bd-carry-ink:#2F71E4; --bd-mark:#E58A1E; --bd-mark-ink:#FFFFFF;
+  --bd-lift:#C8D2E0; --bd-lift-glass:rgba(47,113,228,.32); --bd-cable:rgba(47,113,228,.24);
+  --bd-car-top:#C2CDD9; --bd-car-l:#99A7BA; --bd-car-r:#ADBBD0; --bd-car-strip:#2F71E4;
 }
 /* by day the sprite glass is a mid blue-grey: screen washes state colour out and multiply muddies it, so it lies over the glass
    at most of its strength, solid enough to read as cobalt or gold while the reflections still show through */
@@ -328,8 +326,8 @@
 
 /* ---------- Live activity ---------- */
 
-.sec-agents .ac-sw{position:relative;display:inline-block;width:36px;height:20px;border-radius:10px;corner-shape:squircle;background:var(--line-2);vertical-align:middle}
-.sec-agents .ac-sw i{position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;corner-shape:squircle;background:var(--ink-2);transition:transform var(--motion-ui) var(--ease-out),background-color var(--motion-fast) var(--ease-out)}
+.sec-agents .ac-sw{position:relative;display:inline-block;width:36px;height:20px;border-radius:10px;background:var(--line-2);vertical-align:middle}
+.sec-agents .ac-sw i{position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--ink-2);transition:transform var(--motion-ui) var(--ease-out),background-color var(--motion-fast) var(--ease-out)}
 .sec-agents .ac-sw[aria-checked="true"]{background:var(--cv-switch-on)}
 .sec-agents .ac-sw[aria-checked="true"] i{transform:translateX(16px);background:var(--arc-hi)}
 .sec-agents .ac-sw:focus-visible{border-radius:10px}

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { parseEvent, type LaunchSpec } from '../../jobs/launch.ts';
 import { validModelName } from '../../models.ts';
 import type { Backend, HarnessConfig, HarnessContext, HarnessEvent } from '../session.ts';
+import { HISTORY_BYTES, HISTORY_NOTICE, historyLine, portableHistory } from './history.ts';
 
 // Daniel's calls (Nov 12, Nov 16): these tools work on their own, as helios-agent, in folders he granted with ops/grant-folder.sh.
 export type External = 'Cursor' | 'OpenCode' | 'Hermes' | 'Antigravity';
@@ -59,7 +60,10 @@ export function turnDir(jobsDir: string) {
 }
 
 function transcript(history: HarnessContext['history']): string {
-  return history.filter(m => m.text && m.role !== 'tool').map(m => `${m.role === 'user' ? 'Daniel' : 'Helios'}: ${m.text}`).join('\n\n').slice(-20_000);
+  const retained = portableHistory(history, HISTORY_BYTES.external, false);
+  const lines = retained.lines.map(historyLine);
+  if (retained.shortened) lines.unshift(HISTORY_NOTICE);
+  return lines.join('\n\n');
 }
 
 const MAX_RESUME = 200;
@@ -69,7 +73,7 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
   models?: { choices?(): Promise<{ antigravity?: string }> };
   windows?: { issue(ctx: HarnessContext): { token: string; revoke(): void } }; url?: string }) {
   const spawn = o.spawn ?? nodeSpawn;
-  const resumeIds = new Map<string, { id: string; tool: External; revision?: number }>();
+  const resumeIds = new Map<string, { id: string; tool: External; revision?: number; turnId?: string; model?: string }>();
   return (config: Readonly<HarnessConfig>): Backend => {
     const tool = config.backend as External, closed = new AbortController();
     return {
@@ -78,12 +82,13 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
         const why = await refusal(config, o.grants); if (why) throw Error(why);
         const saved = resumeIds.get(config.id);
         if (saved) resumeIds.delete(config.id);
-        const resume = saved?.tool === tool && saved.revision === ctx.historyRevision ? saved.id : undefined;
-        if (saved && resume !== undefined) resumeIds.set(config.id, saved);
         const dir = await o.dir(config.id);
         const win = tool === 'Hermes' && o.windows && o.url ? o.windows.issue(ctx) : undefined;
         try {
           const model = tool === 'Antigravity' ? (config.model || (await o.models?.choices?.())?.antigravity || undefined) : undefined;
+          const resume = saved?.tool === tool && saved.model === model && saved.revision === ctx.historyRevision &&
+            saved.turnId === ctx.previousTurnId ? saved.id : undefined;
+          let providerSessionId = resume;
           const spec = externalSpec(tool, { cwd: config.cwd, text, dir, resume, transcript: resume ? undefined : transcript(ctx.history) || undefined, model, effort: tool === 'Antigravity' ? config.effort : undefined, window: win && { token: win.token, url: o.url! } });
           for (const [name, body] of Object.entries(spec.files)) await writeFile(join(dir, name), body, { mode: 0o644, flag: 'wx' });
           yield { t: 'backend', target: tool, reason: `${tool} selected` };
@@ -122,10 +127,7 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
               let e: any;
               try { e = JSON.parse(line); } catch { continue; }
               const id = target === 'cursor' ? e?.session_id : target === 'antigravity' ? e?.session_id ?? e?.conversation_id : e?.sessionID ?? e?.part?.sessionID;
-              if (typeof id === 'string' && /^[\w-]{1,200}$/.test(id)) {
-                resumeIds.delete(config.id); resumeIds.set(config.id, {id,tool,revision:ctx.historyRevision});
-                while (resumeIds.size > MAX_RESUME) resumeIds.delete(resumeIds.keys().next().value!);
-              }
+              if (typeof id === 'string' && /^[\w-]{1,200}$/.test(id)) providerSessionId = id;
               const parsed = parseEvent(target, e);
               for (const [summary, touched] of parsed.steps) {
                 const id = randomUUID();
@@ -147,6 +149,10 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
               await new Promise<void>(r => { wake = r; });
             }
             if (end) throw end;
+            if (providerSessionId) {
+              resumeIds.set(config.id, {id:providerSessionId,tool,model,revision:ctx.historyRevision,turnId:ctx.turnId});
+              while (resumeIds.size > MAX_RESUME) resumeIds.delete(resumeIds.keys().next().value!);
+            }
           } finally {
             clearTimeout(timer); signals.removeEventListener('abort', abort); stop();
           }

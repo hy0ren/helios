@@ -21,7 +21,7 @@
   const rise = r => (r.pct === null ? r.change : r.pct) >= 0;
   /* FRED series that have a Yahoo quote page */
   const QUOTE = { SP500: '^GSPC', NASDAQCOM: '^IXIC', DJIA: '^DJI', NIKKEI225: '^N225', CBBTCUSD: 'BTC-USD', CBETHUSD: 'ETH-USD', CBLTCUSD: 'LTC-USD', CBBCHUSD: 'BCH-USD', NASDAQQGLDI: 'GC=F', NASDAQQSLVO: 'SI=F', DCOILWTICO: 'CL=F', DCOILBRENTEU: 'BZ=F', DHHNGSP: 'NG=F', PCOPPUSDM: 'HG=F', PWHEAMTUSDM: 'ZW=F', DEXUSEU: 'EURUSD=X', DEXUSUK: 'GBPUSD=X', DEXJPUS: 'JPY=X', DEXCHUS: 'CNY=X', DGS10: '^TNX', DGS30: '^TYX' };
-  const line = (r, bare) => { const quote = QUOTE[r.id], tag = quote ? 'a' : 'div'; return `<${tag} class="mr" ${quote ? `href="${esc(mk.href(quote))}"` : 'tabindex="0"'}${ai(`${r.name}, ${value(r)}\nAs of ${day(r.date)}, from ${r.source}.`, 'metric')}><span class="mr-n">${esc(r.name)}</span>${bare ? '' : spark(r.points, rise(r))}<b class="num">${value(r)}</b>${delta(r, { tile: true })}</${tag}>`; };
+  const line = (r, bare, tile = true) => { const quote = QUOTE[r.id], tag = quote ? 'a' : 'div'; return `<${tag} class="mr" ${quote ? `href="${esc(mk.href(quote))}"` : 'tabindex="0"'}${ai(`${r.name}, ${value(r)}\nAs of ${day(r.date)}, from ${r.source}.`, 'metric')}><span class="mr-n">${esc(r.name)}</span>${bare ? '' : spark(r.points, rise(r))}<b class="num">${value(r)}</b>${delta(r, tile ? { tile: true } : null)}</${tag}>`; };
   const asOf = list => list.length ? day(list.reduce((a, r) => r.date > a ? r.date : a, list[0].date)) : '';
   /* bare: no sparklines, for a display whose one chart is drawn beside its rows */
   const group = (title, list, cls, foot, close = true, lead = '', bare = false) => list.length ? h.panel(title, asOf(list) + (close ? ' close' : ''), lead + list.map(r => line(r, bare)).join(''), { cls, foot }) : '';
@@ -89,11 +89,12 @@
     return `${moved[0].name} led, ${dir(moved[0].pct)}${second ? `, and ${second}` : ''}.`;
   }
   /* the six boards, each with its one headline figure from the rows already loaded */
-  const BOARDS = [['domestic', 'Domestic markets', 'SP500'], ['international', 'International markets', 'NIKKEI225'], ['oil', 'Oil and energy', 'DCOILWTICO'], ['materials', 'Materials', 'PCOPPUSDM'], ['metals', 'Precious metals', 'NASDAQQGLDI'], ['crypto', 'Crypto', 'CBBTCUSD']];
+  /* the same icons as the sidebar's Markets pages */
+  const BOARDS = [['domestic', 'Domestic markets', 'SP500', 'flag'], ['international', 'International markets', 'NIKKEI225', 'globe'], ['oil', 'Oil and energy', 'DCOILWTICO', 'bolt'], ['materials', 'Materials', 'PCOPPUSDM', 'tools'], ['metals', 'Precious metals', 'NASDAQQGLDI', 'database'], ['crypto', 'Crypto', 'CBBTCUSD', 'cpu']];
   function boards(rows) {
-    return h.group('Boards', BOARDS.map(([id, title, key]) => {
+    return h.group('Boards', BOARDS.map(([id, title, key, ic]) => {
       const r = rows.find(x => x.id === key);
-      return h.lrow(title, r ? esc(r.name) : '', r ? `<span class="num">${value(r)}</span>` : '', { href: '#/briefing/' + id });
+      return h.lrow(title, r ? esc(r.name) : '', r ? `<span class="num">${value(r)}</span>${r.pct == null ? '' : delta(r)}` : '', { href: '#/briefing/' + id, cls: 'mkt-board', lead: `<span class="mkt-tile">${H.icon(ic, 's16')}</span>` });
     }).join(''));
   }
   function setup(need) {
@@ -102,7 +103,7 @@
       (need.includes('FRED') ? field('fred', 'FRED key', 'https://fred.stlouisfed.org/docs/api/api_key.html', 'Get a FRED key') : '') + (need.includes('EIA') ? field('eia', 'EIA key', 'https://www.eia.gov/opendata/register.php', 'Get an EIA key') : '') +
       `<div class="mkt-keys-go">${h.button('Save keys', { variant: 'primary', attrs: 'type="submit"' })}<span class="mkt-err" role="alert"></span></div></form>`, { status: 'you', cls: 'mkt-full' });
   }
-  mk.supplyPanel = list => list.length ? h.panel('US oil supply', 'Week ending ' + asOf(list), `<div class="mkt-two">${list.map(line).join('')}</div>`, { cls: 'mkt-full mkt-calm', foot: 'Weekly, from the US Energy Information Administration.' }) : '';
+  mk.supplyPanel = list => list.length ? h.panel('US oil supply', 'Week ending ' + asOf(list), `<div class="mkt-two">${list.map(r => line(r, false, false)).join('')}</div>`, { cls: 'mkt-full mkt-calm mkt-supply', foot: 'Weekly, from the US Energy Information Administration.' }) : '';
   function page(v) {
     const of = g => v.rows.filter(r => r.group === g), action = H.live && v.rows.length ? h.button('Check again', { icon: 'refresh', attrs: 'data-mkt="refresh"' }) : '';
     const missing = v.failed.length ? `<p class="mkt-note">Couldn’t update ${esc(v.failed.join(', '))}. Showing the last figures Helios has.</p>` : '';

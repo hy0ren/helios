@@ -123,7 +123,10 @@ async function backend(t: any, scenario: string, o: { startTimeoutMs?: number } 
       if (m) { try { taskText = readFileSync(join(m[1], 'task.md'), 'utf8'); } catch {} }
       calls.push({ args, env: opts.env, cwd: opts.cwd, files: [], taskText });
       if (scenario === 'nospawn') return spawn('/nonexistent-helios-tool', [], opts);
-      const child = spawn(process.execPath, ['-e', SCRIPTS[scenario]], { ...opts, env: { PATH: process.env.PATH } }); children.push(child); return child;
+      const script = scenario === 'cursor' && args.includes('--resume')
+        ? `process.stdout.write(JSON.stringify({type:'result',subtype:'success',result:'Resumed reply'})+'\\n')`
+        : SCRIPTS[scenario];
+      const child = spawn(process.execPath, ['-e', script], { ...opts, env: { PATH: process.env.PATH } }); children.push(child); return child;
     }) as never });
   const run = async (backend: string, text: string, ctx: Partial<HarnessContext> = {}) => {
     const config: HarnessConfig = { id: 'chat-1', cwd: f.proj, dirs: [], backend: backend as never, mode: 'default', sensitivity: 'cloud' };
@@ -148,7 +151,7 @@ test('a non-cloud session refuses the turn and never spawns', async t => {
 
 test('Cursor steps become tool rows, the reply is text, and its session id is passed back next turn', async t => {
   const b = await backend(t, 'cursor');
-  const r = await b.run('Cursor', 'fix the bug');
+  const r = await b.run('Cursor', 'fix the bug', { turnId: 'first-cursor-turn' });
   assert.equal(r.error, undefined);
   assert.deepEqual(r.events[0], { t: 'backend', target: 'Cursor', reason: 'Cursor selected' });
   const calls = r.events.filter(e => e.t === 'tool_call'), results = r.events.filter(e => e.t === 'tool_result');
@@ -160,15 +163,49 @@ test('Cursor steps become tool rows, the reply is text, and its session id is pa
   const task = b.calls[0].args.at(-1)!.match(/in (\S+)\/task\.md/)![1];
   assert.equal(b.calls[0].taskText, 'fix the bug\n');
   await assert.rejects(readFile(join(task, 'task.md'), 'utf8'), { code: 'ENOENT' }, 'turn dir is cleaned up after exit');
-  await b.run('Cursor', 'and the next');
+  await b.run('Cursor', 'and the next', { turnId: 'second-cursor-turn', previousTurnId: 'first-cursor-turn' });
   assert.deepEqual(b.calls[1].args.slice(b.calls[1].args.indexOf('--resume'), b.calls[1].args.indexOf('--resume') + 2), ['--resume', 'cur-42']);
+  await b.run('Cursor', 'third turn', { turnId: 'third-cursor-turn', previousTurnId: 'second-cursor-turn' });
+  assert.ok(b.calls[2].args.includes('--resume'), 'a successful resume keeps its cursor without repeating the session ID');
   await b.run('Cursor', 'Replace the last prompt', {
     historyRevision: 7,
     history: [{role:'user',text:'Retained prompt'}],
   });
-  assert.ok(!b.calls[2].args.includes('--resume'));
-  assert.match(b.calls[2].taskText!, /Retained prompt/);
-  assert.doesNotMatch(b.calls[2].taskText!, /and the next/);
+  assert.ok(!b.calls[3].args.includes('--resume'));
+  assert.match(b.calls[3].taskText!, /Retained prompt/);
+  assert.doesNotMatch(b.calls[3].taskText!, /and the next/);
+});
+
+test('returning after another provider uses a bounded portable handoff rather than a stale native resume', async t => {
+  const b = await backend(t, 'cursor');
+  await b.run('Cursor', 'First goal', { turnId: 'cursor-turn' });
+  const current = 'Continue with this full prompt — ' + 'x'.repeat(40_000);
+  await b.run('Cursor', current, {
+    turnId: 'new-cursor-turn', previousTurnId: 'turn-on-a-different-provider',
+    history: [
+      { role: 'user', text: 'First goal: preserve the API' },
+      { role: 'assistant', text: 'Older answer ' + '🚀'.repeat(15_000) },
+      { role: 'user', text: 'Latest request: verify compatibility' },
+      { role: 'tool', text: 'private Helios tool output', name: 'read_file' },
+      { role: 'assistant', text: 'Work from the intervening provider' },
+    ],
+  });
+  assert.ok(!b.calls[1].args.includes('--resume'));
+  const task = b.calls[1].taskText!;
+  assert.ok(task.endsWith(current + '\n'));
+  assert.ok(Buffer.byteLength(task.slice(0,-current.length)) < 21_000);
+  assert.match(task, /First goal:[\s\S]*Latest request:[\s\S]*intervening provider/);
+  assert.doesNotMatch(task, /private Helios tool output|\uFFFD/);
+});
+
+test('a fresh project context starts a new native provider session and can resume it on the next turn', async t => {
+  const b = await backend(t,'cursor');
+  await b.run('Cursor','Old context',{turnId:'old-cursor-turn'});
+  await b.run('Cursor','New context',{turnId:'fresh-cursor-turn',historyRevision:9});
+  assert.ok(!b.calls[1].args.includes('--resume'));
+  assert.equal(b.calls[1].taskText,'New context\n');
+  await b.run('Cursor','Continue',{turnId:'next-cursor-turn',previousTurnId:'fresh-cursor-turn',historyRevision:9});
+  assert.ok(b.calls[2].args.includes('--resume'));
 });
 
 test('Antigravity streams tool calls and text, avoids duplicating result text, and resumes next turn', async t => {

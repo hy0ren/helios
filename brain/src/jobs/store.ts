@@ -4,7 +4,7 @@ import { localDay, localClock, localMidnight } from '../dates.ts';
 // Agent jobs are folded from their `run` events (one record per job, not per event); scheduler runs use other ids.
 export const isAgentJob = (e: HeliosEvent): boolean => e?.type === 'run' && typeof e.jobId === 'string' && /^job-[0-9a-f-]{36}$/.test(e.jobId);
 
-const LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Helios Coder', 'local-general': 'Helios General', hermes: 'Hermes Agent', cursor: 'Cursor', opencode: 'OpenCode' };
+const LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Local coder', 'local-general': 'Helios General', hermes: 'Hermes Agent', cursor: 'Cursor', opencode: 'OpenCode' };
 const TERMINAL = new Set(['done', 'fail', 'cancel']);
 
 export interface JobRecord {

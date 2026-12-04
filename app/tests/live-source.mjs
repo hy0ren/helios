@@ -90,6 +90,34 @@ try {
   assert.equal(await page.locator('.tb-sample').count(), 0, 'no Sample data chip in live mode');
   assert.ok(await page.evaluate(() => sessionStorage.length === 0 && /^[A-Za-z0-9_-]{43}$/.test(localStorage.getItem('helios.session'))), 'session header token kept in localStorage');
 
+  // Pillars opens on a directory with keyboard navigation.
+  await page.getByRole('button', { name: 'Pillars', exact: true }).click();
+  const pillars = page.locator('#main-scroll');
+  await pillars.getByRole('heading', { name: 'Pillars', exact: true }).waitFor();
+  for (const name of ['Professional', 'Social', 'Romantic', 'Financial', 'Wellness']) {
+    await pillars.getByRole('link', { name, exact: true }).waitFor();
+  }
+  await page.waitForFunction(() => {
+    const covers = [...document.querySelectorAll('.pillar-cover')];
+    return covers.length === 5 && covers.every(image => image.complete && image.naturalWidth > 0);
+  });
+  await pillars.getByRole('link', { name: 'Credit cards', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => Helios.current.page === 'financial:Credit cards');
+  await page.goBack();
+  const newPillar = pillars.getByRole('button', { name: 'New pillar', exact: true });
+  await newPillar.waitFor();
+  assert.equal(await page.evaluate(() => Helios.chat.context('Pillars').forceLocal), true, 'Pillars overview context stays local');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await pillars.getByRole('navigation', { name: 'Pillar pages' }).evaluate(el => el.scrollWidth <= el.clientWidth), true, 'directory fits a phone');
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await newPillar.focus();
+  await page.keyboard.press('Enter');
+  const pillarDialog = page.getByRole('dialog', { name: 'Add pillar' });
+  await pillarDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await pillarDialog.waitFor({ state: 'detached' });
+  assert.equal(await newPillar.evaluate(el => el === document.activeElement), true, 'Cancel returns focus to New pillar');
+
   // Every page renders without errors or prototype content on an empty vault.
   const pages = await page.evaluate(() => Helios.sections.flatMap(s => Helios.listPages(s.id).map(p => [s.id, p.id])));
   const prototypeNames = ['Marcus Lee', 'Chris Novak', 'Fathom', 'Kestrel', 'Harbor & Pine', 'Lattice Pay', 'Halyard', 'Brightline', 'Northbeam', 'Chase Sapphire', 'Amex Gold',
@@ -139,6 +167,12 @@ try {
   await page.waitForFunction(() => Helios.current.page === 'p-overview' && !Helios.data.stored('projects').some(p => p.id === 'p-drone'));
   assert.equal(await page.locator('#main-scroll .pj-project-row', { hasText: 'Drone' }).count(), 0);
   assert.equal((await readdir(join(vault, 'Helios/.trash/Projects'))).filter(f => !f.endsWith('.json')).length, 1);
+  await page.getByRole('button', { name: 'Open code folder', exact: true }).click();
+  const codeFolder = page.getByRole('dialog', { name: 'New project', exact: true });
+  await codeFolder.getByText(/absolute path on the Mac running this Brain/).waitFor();
+  await codeFolder.getByRole('combobox', { name: 'Git checkouts on this Brain' }).waitFor();
+  await codeFolder.getByRole('button', { name: 'Cancel' }).click();
+  await codeFolder.waitFor({ state: 'detached' });
   // Sections, pages and notes made in the UI are vault files: they survive a reload, then rename, delete and restore.
   await page.evaluate(() => Helios.dialogs.addSection());
   await page.locator('dialog.dlg [name="name"]').fill('Travel');
@@ -179,6 +213,37 @@ try {
   await page.locator('#conn-banner').waitFor({ state: 'hidden' });
   await page.unroute('**/api/health');
 
+  // A failed create keeps the draft. A refresh that beats the POST response still lands on the new pillar.
+  let createAttempts = 0;
+  const createPillar = async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    if (++createAttempts === 1) return route.fulfill({ status: 503, json: { error: 'Could not save the pillar. Try again.' } });
+    const response = await route.fetch();
+    await page.waitForFunction(() => !!Helios.findPage('pillars', 'u-creative'));
+    await route.fulfill({ response });
+  };
+  await page.evaluate(() => Helios.navigate('pillars', 'overview'));
+  await page.route('**/api/spaces', createPillar);
+  await newPillar.click();
+  await pillarDialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Creative');
+  await pillarDialog.getByRole('textbox', { name: /^Pages/ }).fill('Writing & editing');
+  const savePillar = pillarDialog.getByRole('button', { name: 'Add pillar', exact: true });
+  await savePillar.click();
+  await pillarDialog.getByRole('alert').getByText('Could not save the pillar. Try again.').waitFor();
+  assert.equal(await pillarDialog.getByRole('textbox', { name: 'Name', exact: true }).inputValue(), 'Creative');
+  await savePillar.click();
+  await page.waitForFunction(() => Helios.current.page === 'u-creative');
+  await page.unroute('**/api/spaces', createPillar);
+  await page.locator('#tree [data-page="overview"]').click();
+  await pillars.getByRole('link', { name: 'Creative', exact: true }).waitFor();
+  await page.reload();
+  await pillars.getByRole('link', { name: 'Writing & editing', exact: true }).click();
+  await page.waitForFunction(() => Helios.current.page === 'u-creative:writing-editing');
+  await pillars.getByRole('button', { name: 'Delete pillar', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Delete Creative?' }).getByRole('button', { name: 'Delete pillar', exact: true }).click();
+  await pillars.getByRole('heading', { name: 'Pillars', exact: true }).waitFor();
+  await pillars.getByRole('link', { name: 'Creative', exact: true }).waitFor({ state: 'detached' });
+
   // An Obsidian edit reaches the open page without a reload.
   await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));
   await writeFile(join(vault, 'Helios/People/quinn.md'), person('quinn', 'Quinn Tester'));
@@ -190,7 +255,7 @@ try {
   await page.evaluate(() => Helios.navigate('command', 'system'));
   await page.locator('[data-up]', { hasText: /^\d+[dh] \d+[hm]$/ }).waitFor();
   const studio = await page.locator('#main-scroll').textContent();
-  assert.doesNotMatch(studio, /4d 6h|171 of 256/, 'no sample Studio readings in live mode');
+  assert.doesNotMatch(studio, /4d 6h|116 of 256/, 'no sample Studio readings in live mode');
   await stopBrain();
   const t0 = Date.now();
   await page.locator('#conn-banner[data-conn="unreachable"]:not([hidden])').waitFor({ timeout: 15000 });

@@ -90,7 +90,7 @@ async function main(args: string[]): Promise<void> {
   const takesValue = new Set(['--resume', 'attach', '--theme', '--model', '--mode']);
   const known = new Set(['-c', '--plain', ...takesValue]);
   if (args.some((a, i) => a.startsWith('-') && !known.has(a) || (!a.startsWith('-') && !takesValue.has(args[i - 1]) && a !== 'attach')))
-    throw new Error('Usage: helios [-c | --resume <id> | attach <id>] [--model <name>] [--mode <mode>] [--plain] [--theme apollo]\n       helios -p "<task>" [--mode plan|acceptEdits] [--model <name>] [--output text|json|stream-json]\n       helios status | helios ask "<question>"');
+    throw new Error('Usage: helios [-c | --resume <id> | attach <id>] [--model <name>] [--mode <mode>] [--plain] [--theme apollo]\n       helios -p "<task>" [--mode review|default|acceptEdits|auto|turbo|plan] [--model <name>] [--output text|json|stream-json]\n       helios status | helios ask "<question>"');
   for (const f of takesValue) value(args, f);
   const { interactive } = await import('./interactive.ts');
   await interactive({ args, cwd, mode, backend, resume: value(args, '--resume') ?? value(args, 'attach'), continue: args.includes('-c') });

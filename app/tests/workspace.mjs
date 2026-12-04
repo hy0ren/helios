@@ -31,6 +31,7 @@ const appDir = join(dir, 'app');
 assert.equal(spawnSync('python3', ['app/assemble.py', '--out', join(appDir, 'index.html')]).status, 0);
 const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
 const index = new Index(':memory:'), log = new EventLog(vault);
+log.on(event => { if (event.type === 'notify' || event.type === 'notify.read') index.apply(event); });
 const [A, B, C, E, F, G, K] = [0, 1, 2, 3, 4, 5, 6].map(() => 'chat-' + randomUUID());
 const titles = { [A]: 'Alpha', [B]: 'Bravo', [C]: 'Charlie', [E]: 'Echo', [F]: 'Foxtrot', [G]: 'Golf', [K]: 'Kilo' };
 for (const [i, id] of [A, B, C, E, F, G, K].entries()) {
@@ -94,6 +95,10 @@ const backend = config => ({
         if (direction) { yield {t:'text',v:'Applied direction: '+direction}; return; }
         await wait(10);
       }
+      return;
+    }
+    if (text === 'After reset fixture') {
+      yield {t:'text',v:'Provider history entries: '+ctx.history.length};
       return;
     }
     if (text.endsWith(' ask')) { const r = await ctx.runTool('ask_session', { session: target, message: 'Check <b>this</b>' }); yield { t: 'text', v: 'Sender heard: ' + r.output }; }
@@ -805,6 +810,17 @@ try {
   const ask = proj.locator('.ws-ask');
   assert.match(await ask.innerText(), /write_file/); assert.match(await ask.innerText(), /Writes a file in the project/); assert.match(await ask.innerText(), /onerror=alert\(2\)/);
   for (const name of ['Allow', 'Always allow', 'Deny']) assert.equal(await ask.getByRole('button', { name, exact: true }).count(), 1);
+  await page.evaluate(() => Helios.navigate('command', 'inbox'));
+  const projectAlert = page.locator('.nf-row').filter({ hasText: 'Project turn needs approval' });
+  await projectAlert.waitFor();
+  assert.doesNotMatch(await projectAlert.innerText(), /write_file|onerror|proj-folder/);
+  assert.deepEqual(await page.evaluate(() => Helios.notify.list().find(n => n.title === 'Project turn needs approval').link), ['chats', P]);
+  await projectAlert.press('Enter');
+  await page.waitForFunction(id => Helios.current.section === 'chats' && Helios.current.page === id, P);
+  assert.equal(new URL(page.url()).hash, '#/chats/' + P);
+  await ask.getByRole('button', { name: 'Allow', exact: true }).waitFor();
+  assert.equal(harness.get(P).state, 'waiting', 'opening an alert leaves the decision to the user');
+
   await page.evaluate(()=>Helios.prefs.set('sendShortcut','modifier'));
   const queuedComposer = proj.getByRole('textbox',{name:'Message'});
   await queuedComposer.fill('Cancel this follow-up');
@@ -947,6 +963,51 @@ try {
   await editTurn.locator('.entry.me:focus').waitFor();
   await page.evaluate(id=>Helios.navigate('chats',id),P);
   await page.waitForURL(appOrigin+'/#/chats/'+P);
+
+  {
+    // A copied prompt link preserves the draft text and only adds it to another draft.
+    const promptText='Review <staged> & keep spacing\n  before sending';
+    await page.evaluate(() => { window.testPromptLink=''; navigator.clipboard.writeText = async text => { window.testPromptLink=text; }; });
+    await recall.fill(promptText);
+    assert.equal(await page.evaluate(()=>Helios.commands.run('copy-prompt-link')),true);
+    await page.waitForFunction(()=>window.testPromptLink.includes('prompt='));
+    const promptLink=await page.evaluate(()=>window.testPromptLink);
+    const link=new URL(promptLink);
+    assert.equal(link.search,'','prompts live in the URL fragment');
+    assert.equal(new URLSearchParams(link.hash.split('?')[1]).get('prompt'),promptText);
+    const originalTurns=harness.events(P).filter(e=>e.t==='user').length;
+    await recall.fill('Existing draft');
+    await page.evaluate(url=>{ location.hash=new URL(url).hash; },promptLink);
+    const addPrompt=page.getByRole('dialog',{name:'Add linked prompt to draft?'});
+    await addPrompt.waitFor();
+    await page.waitForURL(appOrigin+'/#/chats/'+P);
+    assert.equal(await addPrompt.getByRole('textbox',{name:'Linked prompt'}).inputValue(),promptText);
+    await addPrompt.getByRole('button',{name:'Cancel'}).click();
+    assert.equal(await recall.inputValue(),'Existing draft');
+    await page.evaluate(url=>{ location.hash=new URL(url).hash; },promptLink);
+    await addPrompt.getByRole('button',{name:'Add to draft'}).click();
+    await addPrompt.waitFor({state:'detached'});
+    await page.waitForFunction(text=>document.querySelector('.ws-win.focus .ws-dock textarea')?.value===text,
+      'Existing draft\n\n'+promptText);
+    assert.equal(harness.events(P).filter(e=>e.t==='user').length,originalTurns);
+    await recall.fill('');
+
+    // Pasting a new-chat prompt from a different device uses this Brain and strips invisible controls.
+    const newPrompt='New draft'+String.fromCharCode(0x202e)+' for review';
+    assert.equal(await page.evaluate(()=>Helios.commands.run('open-conversation-link')),true);
+    await reference.getByRole('textbox',{name:'Link'}).fill('https://other-helios.example/#/chats/start?'+new URLSearchParams({prompt:newPrompt}));
+    await reference.getByRole('button',{name:'Open',exact:true}).click();
+    await page.waitForURL(appOrigin+'/#/chats/start');
+    const imported=page.locator('.ws-win.focus .ws-dock textarea');
+    await page.waitForFunction(()=>document.querySelector('.ws-win.focus .ws-dock textarea')?.value==='New draft for review');
+    await page.evaluate(()=>Helios.workspace.windows().find(w=>w.focused).pane.forceLocal());
+    assert.equal(await page.evaluate(()=>Helios.commands.run('copy-prompt-link')),true);
+    await page.getByText('Local-only drafts stay in Helios',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.testPromptLink),promptLink);
+    await imported.fill('');
+    await page.evaluate(id=>{ Helios.workspace.closeActiveTab(); Helios.navigate('chats',id); },P);
+    await page.waitForURL(appOrigin+'/#/chats/'+P);
+  }
 
   // Find is scoped to conversation text, including phrases split across Markdown nodes.
   await recall.press('Control+f');
@@ -1213,7 +1274,7 @@ try {
   let picker = page.getByRole('group', {name:'Model and intelligence'});
   const highlighted = () => picker.locator('[role=option][aria-selected=true]').getAttribute('aria-label');
   assert.match(await highlighted(), /^Cursor/);
-  assert.equal(await picker.getByRole('radio').count(), 0);
+  assert.equal(await picker.getByRole('slider',{name:'Intelligence'}).count(), 0);
   await page.keyboard.press('Escape');
   // A project model and its intelligence are saved together in one request.
   {
@@ -1225,9 +1286,10 @@ try {
     await xw.waitFor();
     await xw.locator('[data-wp="model"]').click();
     await picker.getByRole('option', {name:/^Codex(,|$)/}).click();
-    await picker.getByRole('option', {name:/^gpt-project(,|$)/}).hover();
-    await picker.getByRole('radio').first().waitFor();
-    await page.keyboard.press('Home'); await page.keyboard.press('Enter');
+    await picker.getByRole('option', {name:/^gpt-project(,|$)/}).click();
+    await picker.getByRole('slider',{name:'Intelligence'}).first().waitFor();
+    await picker.getByRole('slider',{name:'Intelligence'}).press('Home');
+    await picker.getByRole('button',{name:'Use model'}).click();
     await xw.locator('[data-wp="model"][data-tip="gpt-project"]').waitFor();
     assert.equal(cfg.length, 1, 'one config request');
     assert.equal(cfg[0].backend, 'Codex');
@@ -1235,13 +1297,52 @@ try {
     assert.equal(cfg[0].effort, 'low');
     await xw.locator('[data-wp="model"]').click();
     await picker.getByRole('option', {name:/^Codex(,|$)/}).click();
-    await picker.getByRole('radio').first().waitFor();
+    await picker.getByRole('slider',{name:'Intelligence'}).first().waitFor();
     assert.match(await highlighted(), /^gpt-project/);
     assert.equal(await picker.getByLabel('Ultra').count(), 0, 'exact model capabilities suppress unsupported flags');
     assert.equal(await picker.getByLabel('Fast').count(), 0);
     await page.keyboard.press('Escape');
     page.off('request', spy);
     const composer = xw.locator('.ws-dock'), box = composer.getByRole('textbox');
+    const clipboard = (text,inline=false) => box.evaluate((input,{text,inline}) => {
+      if (inline) input.dispatchEvent(new KeyboardEvent('keydown',{key:'V',metaKey:true,shiftKey:true,bubbles:true}));
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain',text);
+      return input.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+    },{text,inline});
+    const pastedText = 'Pasted fixture\n'+'é'.repeat(16_384)+'\nEnd of pasted fixture';
+    assert.equal(await clipboard('short clipboard text'),true);
+    assert.equal(await clipboard(pastedText,true),true);
+    await box.fill('BeforeREPLACEAfter');
+    await box.evaluate(input=>input.setSelectionRange(6,13));
+    assert.equal(await clipboard(pastedText),false);
+    const pasteChip = composer.getByRole('button',{name:'Pasted text',exact:true});
+    await pasteChip.waitFor();
+    assert.equal(await box.inputValue(),'BeforeAfter');
+    await pasteChip.click();
+    assert.equal(await composer.locator('.ws-excerpt-preview:visible').textContent(),pastedText);
+    assert.equal(await clipboard('z'.repeat(200_001)),false);
+    assert.equal(await box.inputValue(),'BeforeAfter','oversized paste does not replace the draft');
+    await page.reload(); await signedIn(); await xw.waitFor();
+    await pasteChip.waitFor();
+    assert.equal(await box.inputValue(),'BeforeAfter');
+    const stashPath = `/api/harness/sessions/${X}/stashes`;
+    await box.press('Control+s');
+    await pasteChip.waitFor({state:'detached'});
+    const pastedDraft = (await page.evaluate(url=>Helios.call('GET',url),stashPath))[0];
+    assert.deepEqual(pastedDraft.excerpts,[{kind:'paste',name:'Pasted text',text:pastedText,at:6}]);
+    const restoredPaste = page.waitForResponse(r=>r.url().endsWith(stashPath+'/'+pastedDraft.id) && r.request().method()==='POST' && r.ok());
+    await box.press('Control+s');
+    await pasteChip.waitFor();
+    await restoredPaste;
+    const pastedMessagePath = url=>url.pathname.endsWith(`/sessions/${X}/messages`);
+    const sentPaste = page.waitForRequest(r=>r.method()==='POST' && pastedMessagePath(new URL(r.url())));
+    await page.route(pastedMessagePath,r=>r.fulfill({status:400,json:{error:'Fixture paste send rejected'}}),{times:1});
+    await box.press('Enter');
+    assert.equal((await sentPaste).postDataJSON().text,'Before\n\nPasted text\n'+pastedText.split('\n').map(line=>'> '+line).join('\n')+'\n\nAfter');
+    await pasteChip.waitFor();
+    await composer.getByRole('button',{name:'Remove pasted text',exact:true}).click();
+    await box.fill('');
     const image = composer.getByRole('img',{name:'Attached image'});
     const file = await page.evaluateHandle(async () => {
       const canvas = document.createElement('canvas');
@@ -1271,32 +1372,111 @@ try {
     console.log('workspace: image-only stash, metadata and recovery passed');
     const drop = () => composer.evaluate((node,dataTransfer) => node.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true})),file);
     assert.equal(await drop(),false);
-    await page.getByText('Remove the attached image before adding another',{exact:true}).waitFor();
-    assert.equal(await image.getAttribute('src'),original);
+    await image.nth(1).waitFor();
+    assert.equal(await image.first().getAttribute('src'),original);
+    await composer.getByRole('button',{name:'Remove attached image 2',exact:true}).click();
     await composer.getByRole('button',{name:'Remove attached image'}).click();
     const chooser = page.waitForEvent('filechooser');
     await composer.getByRole('button',{name:'Attach image',exact:true}).click();
     const bytes = await file.evaluate(async data => Array.from(new Uint8Array(await data.files[0].arrayBuffer())));
-    await (await chooser).setFiles({name:'layout.png',mimeType:'image/png',buffer:Buffer.from(bytes)});
-    await image.waitFor({timeout:4000});
-    await composer.getByRole('button',{name:'Remove attached image'}).click();
+    const otherBytes = await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 10; canvas.height = 20;
+      const brush = canvas.getContext('2d');
+      brush.fillStyle = '#c60';
+      brush.fillRect(0,0,10,20);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    });
+    await (await chooser).setFiles([bytes,otherBytes].map((data,i)=>({name:`layout-${i+1}.png`,mimeType:'image/png',buffer:Buffer.from(data)})));
+    await image.nth(1).waitFor({timeout:4000});
+    const secondImage = await image.nth(1).getAttribute('src');
+    assert.notEqual(original,secondImage);
     assert.equal(await drop(),false);
-    await image.waitFor({timeout:4000});
+    await image.nth(2).waitFor();
+    await composer.getByRole('button',{name:'Remove attached image 3',exact:true}).click();
+    await box.press('Control+s');
+    await image.first().waitFor({state:'detached'});
+    const multi = (await page.evaluate(url=>Helios.call('GET',url),imageStash))[0];
+    assert.deepEqual(multi.imageKinds,['attachment','attachment']);
+    assert.equal(multi.images,undefined,'list responses contain no JPEG bytes');
+    const restored = page.waitForResponse(r=>r.url().endsWith(imageStash+'/'+multi.id) && r.request().method()==='POST' && r.ok());
+    await box.press('Control+s');
+    await image.nth(1).waitFor();
+    await restored;
     assert.equal(harness.events(X).filter(event=>event.t==='user').length,0);
-    const posted = page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith(`/sessions/${X}/messages`));
     await box.fill('Check the attached layout');
     await file.dispose();
     await page.reload(); await signedIn(); await xw.waitFor();
     assert.equal(await box.inputValue(),'Check the attached layout');
-    await image.waitFor({timeout:4000});
-    assert.equal(await image.getAttribute('src'),original);
+    await image.nth(1).waitFor({timeout:4000});
+    assert.equal(await image.first().getAttribute('src'),original);
+    assert.equal(await image.nth(1).getAttribute('src'),secondImage);
+    const messagePath = url=>url.pathname.endsWith(`/sessions/${X}/messages`);
+    const rejected = page.waitForRequest(r=>r.method()==='POST'&&messagePath(new URL(r.url())));
+    await page.route(messagePath,r=>r.fulfill({status:400,json:{error:'Fixture image send rejected'}}),{times:1});
+    await box.fill('');
     await box.press('Enter');
-    assert.match((await posted).postDataJSON().image,/^\/9j\//);
-    await xw.getByText('Image attached',{exact:true}).waitFor();
-    await image.waitFor({state:'detached'});
+    assert.equal((await rejected).postDataJSON().text,'Inspect the attached images.');
+    await page.getByText('Fixture image send rejected',{exact:true}).waitFor();
+    await image.nth(1).waitFor();
+    assert.equal(await box.inputValue(),'');
+    await box.fill('Check the attached layout');
+    const posted = page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith(`/sessions/${X}/messages`));
+    await box.press('Enter');
+    const payload = (await posted).postDataJSON();
+    assert.deepEqual(payload.images,[original.split(',')[1],secondImage.split(',')[1]]);
+    await xw.getByText('2 images attached',{exact:true}).waitFor();
+    await image.first().waitFor({state:'detached'});
     await page.reload(); await signedIn(); await xw.waitFor();
     assert.equal(await box.inputValue(),'');
     assert.equal(await image.count(),0);
+    const sourceChat = await page.evaluate(async cwd=>{
+      const {id}=await Helios.call('POST','/api/harness/sessions',{cwd,backend:'Codex',mode:'default'});
+      await Helios.call('POST',`/api/harness/sessions/${id}/title`,{title:'Mentionable project fixture'});
+      return id;
+    },folder);
+    await page.waitForFunction(id=>Helios.workspace.projects().some(s=>s.id===id),sourceChat);
+    await box.fill('@Mentionable');
+    await composer.getByRole('option',{name:'Chat Mentionable project fixture',exact:true}).click();
+    const token = '@chat:'+sourceChat;
+    assert.equal(await box.inputValue(),token+' ');
+    const draftReference = composer.getByRole('button',{name:'Open Mentionable project fixture',exact:true});
+    await draftReference.waitFor();
+    await page.reload(); await signedIn(); await xw.waitFor();
+    assert.equal(await box.inputValue(),token+' ');
+    await draftReference.waitFor();
+    await composer.getByRole('button',{name:'Remove reference to Mentionable project fixture',exact:true}).click();
+    assert.equal((await box.inputValue()).trim(),'');
+    await draftReference.waitFor({state:'detached'});
+    const chatRow = page.locator(`#tree [data-project-chat-drag][data-page="${sourceChat}"]`);
+    const transfer = await page.evaluateHandle(()=>new DataTransfer());
+    await chatRow.dispatchEvent('dragstart',{dataTransfer:transfer});
+    await composer.dispatchEvent('dragenter',{dataTransfer:transfer});
+    await composer.dispatchEvent('drop',{dataTransfer:transfer});
+    await chatRow.dispatchEvent('dragend',{dataTransfer:transfer});
+    await transfer.dispose();
+    assert.equal(await box.inputValue(),token+' ');
+    await draftReference.waitFor();
+    await box.fill('');
+    assert.equal(await clipboard('https://example.com/#/chats/'+sourceChat),true);
+    assert.equal(await clipboard((await page.evaluate(()=>location.href.split('#')[0]))+'#/chats/'+sourceChat),false);
+    assert.equal(await box.inputValue(),token);
+    const referenced = page.waitForRequest(r=>r.method()==='POST' && r.url().endsWith(`/sessions/${X}/messages`));
+    await box.press('Enter');
+    assert.deepEqual((await referenced).postDataJSON(),{text:token,chatReferences:[sourceChat]});
+    const quoted = page.waitForRequest(r=>r.method()==='POST' && r.url().endsWith(`/sessions/${X}/messages`));
+    await box.fill('> '+token);
+    await box.press('Enter');
+    assert.deepEqual((await quoted).postDataJSON(),{text:'> '+token});
+    const sentReference = xw.locator('.ws-chat-references-sent').getByRole('button',{name:'Open Mentionable project fixture',exact:true});
+    await sentReference.waitFor();
+    assert.equal(await sentReference.count(),1);
+    await page.reload(); await signedIn(); await xw.waitFor();
+    await sentReference.click();
+    await page.waitForFunction(id=>Helios.current.page===id,sourceChat);
+    await page.locator('.ws-win.focus [data-ws="close"]').click();
+    await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'tab'),X);
     await xw.locator('[data-ws="close"]').click();
   }
   // Send to… from the local-only chat: refused, as for any cloud window.
@@ -1625,7 +1805,7 @@ try {
   const filesEndpoint = server.url+'/api/harness/sessions/'+gitId+'/files';
   assert.equal((await fetch(filesEndpoint+'?kind=directory')).status,401);
   const fileDraft = proj.locator('.ws-dock textarea');
-  const suggestions = proj.getByRole('listbox',{name:'Project file suggestions'});
+  const suggestions = proj.getByRole('listbox',{name:'Project file and chat suggestions'});
   await fileDraft.fill('Read @hello');
   await suggestions.getByRole('option',{name:'preview-fixture/hello & world.txt',exact:true}).waitFor();
   await fileDraft.press('Enter');
@@ -2528,6 +2708,24 @@ try {
   await page.reload();
   await page.waitForFunction(()=>Helios.live&&Helios.workspace);
   await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),gitId);
+  const pullPrompt = page.locator('.ws-win.focus .ws-dock textarea');
+  await pullPrompt.fill('# Heading');
+  assert.equal(await pullPrompt.getAttribute('aria-expanded'),'false');
+  await pullPrompt.fill('> #43');
+  assert.equal(await pullPrompt.getAttribute('aria-expanded'),'false');
+  await pullPrompt.fill('#43');
+  const pullSuggestions = page.getByRole('listbox',{name:'Pull request suggestions'});
+  await pullSuggestions.getByRole('option',{name:/#43.*Second fixture PR/}).waitFor();
+  await pullPrompt.press('Enter');
+  assert.equal((await pullPrompt.inputValue()).trim(),alternatePull);
+  const suggestionLink = page.locator('.ws-win.focus .ws-pull-reference');
+  assert.equal(await suggestionLink.getAttribute('href'),alternatePull);
+  assert.deepEqual(harness.get(gitId).pullRequests.map(item=>item.url),[alternatePull,pull]);
+  await pullPrompt.fill('#');
+  await pullSuggestions.getByRole('option',{name:/#42.*Improve the editor/}).waitFor();
+  await pullPrompt.press('Escape');
+  await pullSuggestions.waitFor({state:'hidden'});
+  await pullPrompt.fill('');
   await sessionMenu.click();
   await page.getByRole('menuitem',{name:'Review linked pull requests',exact:true}).click();
   const linkedPulls=page.getByRole('dialog',{name:'Linked pull requests',exact:true});
@@ -3408,6 +3606,22 @@ try {
   await page.waitForFunction(()=>document.querySelector('.ws-win.focus .ws-dock textarea')?.value==='Keep this follow-up');
   await page.evaluate(()=>Helios.prefs.set('sendShortcut','enter'));
   console.log('workspace: steering stays in the active turn and unsuccessful follow-ups return to the composer');
+  await steer.waitFor({state:'hidden'});
+  steerGate=gate();
+  await sendClone('Finish before steering fixture');
+  await steer.waitFor();
+  await cloneComposer.fill('/clear');
+  await cloneComposer.press(modifier+'+Enter');
+  await cloneWin.locator('.ws-context-reset').getByText('New agent session',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('.ws-win.focus .ws-dock textarea')?.value==='');
+  await sendClone('After reset fixture');
+  steerGate.open();
+  await cloneWin.getByText('Provider history entries: 0',{exact:true}).waitFor();
+  assert.ok(harness.events(cloneId).every(e=>e.t!=='user' || e.v!=='/clear'));
+  await page.reload(); await signedIn();
+  await cloneWin.locator('.ws-context-reset').getByText('New agent session',{exact:true}).waitFor();
+  await cloneWin.getByText('Applied direction: Use a different approach',{exact:true}).waitFor();
+  await cloneWin.getByText('Provider history entries: 0',{exact:true}).waitFor();
 
   const mainRepo = await realpath(await mkdtemp(join(dir,'main-repo-'))), companionRepo = await realpath(await mkdtemp(join(dir,'companion-repo-')));
   git(mainRepo, 'init', '-q', '-b', 'project-main');

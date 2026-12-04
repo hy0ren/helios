@@ -170,7 +170,16 @@ test('resuming another session replaces its mode and model, and stale events can
   assert.match(r.lastFrame()!, /model codex.*read only/);
   assert.doesNotMatch(r.lastFrame()!, /Stale reply/);
   r.stdin.write('\x1b[Z');
-  await until(last(f.calls, ['config', { mode: 'default' }]), 'cycle from the resumed mode');
+  await until(last(f.calls, ['config', { mode: 'review' }]), 'cycle from the resumed mode');
+  await until(rendered(r, 'request review'), 'review status label');
+  r.stdin.write('\x1b[Z');
+  await until(last(f.calls, ['config', { mode: 'auto' }]), 'cycle to auto');
+  await until(rendered(r, 'auto'), 'auto status label');
+  r.stdin.write('\x1b[Z');
+  await until(last(f.calls, ['config', { mode: 'turbo' }]), 'cycle to turbo');
+  await until(rendered(r, 'turbo'), 'turbo status label');
+  r.stdin.write('\x1b[Z');
+  await until(last(f.calls, ['config', { mode: 'default' }]), 'cycle back to default');
 });
 
 test('a closed event stream resumes after the last displayed event', async t => {

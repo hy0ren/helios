@@ -1,6 +1,6 @@
-/* The approved copper/ivory mark is shared by the titlebar, favicon and native icon. */
-.tb-mark path:nth-child(even){fill:#F4EBDD}
-:root[data-theme="apollo"] .tb-mark path:nth-child(even){fill:#20201F}
+/* The approved copper/orange & white mark is shared by the titlebar, favicon and native icon. */
+.tb-mark path:nth-child(even){fill:#F5F7FA}
+:root[data-theme="apollo"] .tb-mark path:nth-child(even){fill:#141A24}
 .tb-title{display:flex;align-items:center;justify-content:center;gap:8px}
 .tb-mark{width:26px;height:26px;flex:none}
 @media(max-width:639px){.tb-title{gap:6px}.tb-mark{width:22px;height:22px}.tb-title .tb-wordmark{width:76px}}

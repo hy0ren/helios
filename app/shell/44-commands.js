@@ -88,6 +88,7 @@
   add('switch-conversation','Switch conversation','Chats',() => H.search.openConversations(),{key:shift('KeyU'),when:() => H.live});
   add('copy-conversation-link','Copy conversation link','Chats',() => pane().copyConversationLink(),{key:shift('KeyC'),when:() => pane()?.copyConversationLink});
   add('open-conversation-link','Open conversation link','Chats',() => H.workspace.openConversationLink(),{key:'',when:() => H.live && H.workspace?.openConversationLink});
+  add('copy-prompt-link','Copy prompt link','Chats',() => H.workspace.copyPromptLink(),{key:'',when:() => H.live && H.current.section==='chats' && H.workspace?.copyPromptLink});
   add('next-chat','Next chat tab','Chats',() => step(1),{key:shift('BracketRight'),when:() => workspace() || panel()});
   add('previous-chat','Previous chat tab','Chats',() => step(-1),{key:shift('BracketLeft'),when:() => workspace() || panel()});
   add('move-chat-tab-left','Move chat tab left','Chats',() => H.workspace.moveActiveTab(-1),{key:'',when:() => workspace() && H.workspace.canMoveActiveTab(-1)});
@@ -97,12 +98,11 @@
   add('new-project-chat','New project chat','Project chat',() => H.workspace.newProject(),{key:'',when:() => H.live && H.workspace?.newProject});
   add('clone-project','Clone GitHub repository','Project chat',() => H.workspace.cloneProject(),{key:'',when:() => H.live && H.workspace?.cloneProject});
   add('remote-brains','Open remote workspace','Project chat',remoteBrains,{key:'',when:() => !!window.heliosDesktop?.openRemoteBrain});
-  if (window.heliosDesktop?.chooseProjectFolder) {
-    add('open-project-folder','Open project folder','Project chat',() => H.workspace.newProject('',undefined,{browse:true}),{
-      key:mod+'+KeyO',when:() => H.live && H.workspace?.newProject,
-      inDialog:dialog => !dialog.inert && dialog.querySelector('[data-browse-folder]')
-    });
-  }
+  add('open-project-folder','Open project folder','Project chat',() => H.workspace.newProject('',undefined,{browse:true}),{
+    key:window.heliosDesktop?.chooseProjectFolder ? mod+'+KeyO' : '',
+    when:() => H.live && H.workspace?.newProject,
+    inDialog:dialog => !dialog.inert && dialog.querySelector('[data-browse-folder]')
+  });
   add('toggle-terminal','Toggle project terminal','Project chat',() => pane().toggleTerminal(),{
     ...(window.heliosDesktop?.projectTerminal ? {hint:'Control+Backquote'} : {key:'Control+Backquote'}),
     when:() => !!pane()?.toggleTerminal

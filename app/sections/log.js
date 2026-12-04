@@ -19,16 +19,16 @@
     return (p ? (a % 12 + (p === 'PM' ? 12 : 0)) : a) * 60 + b;
   };
 
-  const TOOLS = { cc: 'Claude Code', codex: 'Codex', oc: 'OpenCode', gen: 'Helios General 235B', coder: 'Helios Coder 80B', mcp: 'MCP servers' };
+  const TOOLS = { cc: 'Claude Code', codex: 'Codex', oc: 'OpenCode', gen: 'Helios General (Flash Next)', mcp: 'MCP servers' };
   /* agent jobs from the brain name their target, not the prototype's tool keys */
-  const LIVE_TOOLS = { claude: 'Claude Code', 'local-coder': 'Helios Coder', 'local-general': 'Helios General' };
+  const LIVE_TOOLS = { claude: 'Claude Code', 'local-coder': 'Local coder', 'local-general': 'Helios General' };
   const toolName = (t) => TOOLS[t] || LIVE_TOOLS[t] || t;
   const OUT = { run: ['Running', 'run'], done: ['Done', 'done'], fail: ['Failed', 'warn'], need: ['Waiting on you', 'need'], cancel: ['Cancelled', 'sched'], pause: ['Paused by you', 'sched'] };
   /* agent: [name, usual tool, building] (Agent city canon, plus Helios itself) */
   const AG = { helios: ['Helios', 'gen', 'b-hq'], scout: ['Scout', 'cc', 'b-clothing'], ledger: ['Ledger', 'oc', 'b-clothing'], sketch: ['Sketch', 'cc', 'b-clothing'],
     builder: ['Builder', 'cc', 'b-print'], lister: ['Lister', 'oc', 'b-print'], recruiter: ['Recruiter', 'codex', 'b-career'], tailor: ['Tailor', 'codex', 'b-career'],
     reader: ['Reader', 'gen', 'b-research'], scribe: ['Scribe', 'cc', 'b-research'], herald: ['Herald', 'gen', 'b-hq'], librarian: ['Librarian', 'gen', 'b-hq'],
-    sync: ['Sync', 'coder', 'b-hq'], triage: ['Triage', 'gen', 'b-hq'] };
+    sync: ['Sync', 'gen', 'b-hq'], triage: ['Triage', 'gen', 'b-hq'] };
   const DAYS = { 0: 'Today, Tue Oct 20', '-1': 'Yesterday, Mon Oct 19', '-3': 'Saturday, Oct 17' };
   /* live runs (brain log) can name any agent and any day: fall back instead of throwing */
   const ag = (id) => AG[id] || [id, 'gen', 'b-hq'];
@@ -55,7 +55,7 @@
   function entries() {
     const live = L.events.map(e => {
       const [n, tool, b] = ag(e.id);
-      if (e.kind === 'mcp') return { key: 'l' + e.n, d: 0, t: e.t, id: 'sync', tool: 'coder', out: 'run', x: 'Installing the Google Calendar MCP in Cursor. You approved it',
+      if (e.kind === 'mcp') return { key: 'l' + e.n, d: 0, t: e.t, id: 'sync', tool: 'gen', out: 'run', x: 'Installing the Google Calendar MCP in Cursor. You approved it',
         steps: [['Approved', `by you at ${esc(e.t)}`], ['Writing', 'the Google Calendar server into Cursor’s MCP config'], ['Next', 'a test call, calendar.list_events']], touched: ['~/.cursor/mcp.json'], go: ['Open MCP servers', '#/plugins/mcp'] };
       return { key: 'l' + e.n, d: 0, t: e.t, id: e.id, tool, out: e.kind === 'pause' ? 'pause' : 'done', x: e.kind === 'pause' ? `Paused by you from Agent city. ${n} stops until you resume it` : `Resumed by you. ${n} is back on its schedule`,
         steps: [[e.kind === 'pause' ? 'Paused' : 'Resumed', `with the controls in Agent city at ${esc(e.t)}`]], touched: [], go: ['Open ' + n + '’s building', '#/agents/' + b] };

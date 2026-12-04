@@ -194,6 +194,21 @@ test('attached JPEG reaches each CLI privately and Codex removes its temporary f
   assert.deepEqual(actual.input.message.content, [{ type:'image', source:{ type:'base64', media_type:'image/jpeg', data:image } }, { type:'text', text:claude.prompt }]);
 });
 
+test('multiple JPEGs reach each CLI in order and temporary files are removed', async t => {
+  const images = ['first fixture', 'second fixture'].map(s => Buffer.from(s).toString('base64'));
+  const codex = await fake(t, `const fs=require('node:fs'); const args=process.argv.slice(2); const paths=args.flatMap((a,i)=>a==='--image'?[args[i+1]]:[]); fs.writeFileSync('observed.json',JSON.stringify({args,paths,bytes:paths.map(p=>fs.readFileSync(p,'base64')),modes:paths.map(p=>fs.statSync(p).mode & 0o777)})); process.stdin.resume(); process.stdin.on('end',()=>console.log(JSON.stringify({type:'turn.completed'})));`);
+  await Array.fromAsync(runCodex({ ...codex, images }));
+  const observed = JSON.parse(await readFile(join(codex.cwd, 'observed.json'), 'utf8'));
+  assert.deepEqual(observed.bytes, images); assert.deepEqual(observed.modes, [0o600, 0o600]);
+  assert.deepEqual(observed.args.slice(-2), ['--', '-']);
+  for (const path of observed.paths) await assert.rejects(readFile(path), { code: 'ENOENT' });
+  const claude = await fake(t, `let s=''; process.stdin.on('data',d=>s+=d); process.stdin.on('end',()=>{ require('node:fs').writeFileSync('observed.json',JSON.stringify({args:process.argv.slice(2),input:JSON.parse(s)})); console.log(JSON.stringify({type:'result',subtype:'success'})); });`);
+  await Array.fromAsync(runClaude({ ...claude, images, resume:'prior' }));
+  const actual = JSON.parse(await readFile(join(claude.cwd, 'observed.json'), 'utf8'));
+  assert.ok(!actual.args.includes('--resume=prior'));
+  assert.deepEqual(actual.input.message.content, [...images.map(data => ({ type:'image', source:{ type:'base64', media_type:'image/jpeg', data } })), { type:'text', text:claude.prompt }]);
+});
+
 test('Claude thinking deltas and Codex reasoning items stream as thinking', async t => {
   const line = (x: unknown) => JSON.stringify(x) + '\n';
   const c = await fake(t, `process.stdout.write(${JSON.stringify(line({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'mull' } } }) + line({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'yes' } } }) + line({ type: 'assistant', message: { content: [{ type: 'text', text: 'yes' }] } }) + line({ type: 'result', subtype: 'success' }))});`);

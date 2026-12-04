@@ -10,10 +10,12 @@ import { EventLog } from '../src/log.ts';
 import { createHarness } from '../src/harness/session.ts';
 import { createDispatcher } from '../src/harness/dispatch.ts';
 import { createBackendFactory } from '../src/harness/backends/index.ts';
-import { parseProposal } from '../src/harness/backends/cloud.ts';
+import { cloudTurn, parseProposal } from '../src/harness/backends/cloud.ts';
+import { localHistory } from '../src/harness/backends/local.ts';
+import type { HarnessContext } from '../src/harness/session.ts';
 import { createContext } from '../src/harness/backends/context.ts';
 import { writeFile } from 'node:fs/promises';
-import type { Tool } from '../src/harness/tools/index.ts';
+import { createTools, type Tool } from '../src/harness/tools/index.ts';
 
 const sse = (events: unknown[]) => events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
 const delta = (d: object) => ({ choices: [{ delta: d }] });
@@ -56,6 +58,141 @@ const provider = (replies: string[], prompts: string[] = []) => async function* 
   prompts.push(opts.prompt); const reply = replies[Math.min(prompts.length - 1, replies.length - 1)];
   yield { kind: 'text' as const, text: reply }; yield { kind: 'done' as const };
 };
+
+test('fresh model requests carry bounded project history and the full new prompt', async () => {
+  const current = 'New request: ' + '¿'.repeat(45_000);
+  const history: HarnessContext['history'] = [
+    { role: 'user', text: 'Original goal: preserve the public API' },
+    { role: 'assistant', text: 'Old output: ' + '🚀'.repeat(30_000) },
+    { role: 'user', text: 'Recent request: test the existing endpoint' },
+    { role: 'assistant', text: '', toolCall: { id: 'old-call', name: 'test', input: { raw: 'old-private-tool-arguments' } } },
+    { role: 'tool', text: 'Three tests passed', toolCallId: 'old-call', name: 'test' },
+    { role: 'assistant', text: 'This is the partial reply before interruption' },
+  ];
+  const ctx = { history, signal: new AbortController().signal, getSensitivity: () => 'cloud' } as HarnessContext;
+  const prompts: string[] = [];
+  for await (const _ of cloudTurn(provider(['{"final":"done"}'], prompts), [], 'Project instructions', ctx, current)) {}
+  assert.ok(prompts[0].endsWith('Daniel: ' + current));
+  assert.ok(Buffer.byteLength(prompts[0].slice(0,-current.length)) < 65_000);
+  assert.match(prompts[0], /Original goal:[\s\S]*Recent request:[\s\S]*Three tests passed[\s\S]*partial reply/);
+  assert.match(prompts[0], /history was shortened/i);
+  assert.doesNotMatch(prompts[0], /old-private-tool-arguments|\uFFFD/);
+
+  const local = localHistory(ctx, 'Project instructions', current);
+  assert.deepEqual(local.at(-1), { role: 'user', content: current });
+  const retained = JSON.stringify(local.slice(0,-1));
+  assert.ok(Buffer.byteLength(retained) < 25_000);
+  assert.match(retained, /Original goal:[\s\S]*Recent request:[\s\S]*Three tests passed[\s\S]*partial reply/);
+  assert.doesNotMatch(retained, /old-private-tool-arguments|tool_calls|\uFFFD/);
+});
+
+test('switching project providers uses the saved conversation and keeps the new request intact', async t => {
+  const prompts: string[] = [];
+  const reported = 'Earlier partial work ' + '🛰️'.repeat(19_000);
+  const f = await fixture(t, { tools: [],
+    claude: provider([JSON.stringify({ final: reported })]),
+    codex: provider(['{"final":"Finished on Codex"}'], prompts),
+  });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'plan' });
+  const original = 'Keep the public API compatible';
+  await f.harness.send(id, original);
+  await settle(f.harness,id);
+  await f.harness.update(id,{ backend: 'Codex' });
+  const input = 'Continue on Codex with this complete request ' + 'ä'.repeat(40_000);
+  const { turnId } = await f.harness.send(id,input);
+  for (let i=0; i<200 && !f.harness.events(id).some(e=>e.t==='status' && e.state==='idle' && e.turnId===turnId); i++) {
+    await new Promise(r=>setTimeout(r,10));
+  }
+  assert.equal(prompts.length,1);
+  assert.match(prompts[0], /Keep the public API compatible[\s\S]*Earlier partial work/);
+  assert.match(prompts[0], /history was shortened/i);
+  assert.ok(prompts[0].endsWith('Daniel: ' + input));
+  assert.ok(f.harness.events(id).some(e=>e.t==='text' && e.v===reported), 'the source conversation is retained in full');
+});
+
+test('a model can find an omitted detail in its own project chat through the dispatcher', async t => {
+  const tools = createTools().filter(tool => tool.name === 'read_project_history');
+  assert.equal(tools.length,1,'the history tool is registered with the production harness tools');
+  const phrase = 'lost detail: API names are case sensitive';
+  const prompts: string[] = [];
+  const codex = provider([
+    '{"tool":{"name":"read_project_history","input":{"query":"lost detail"}}}',
+    '{"final":"Used earlier context"}',
+  ],prompts);
+  const f = await fixture(t, { tools, codex,
+    claude: provider([JSON.stringify({ final: 'Old reply ' + 'x'.repeat(80_000) + phrase })]),
+  });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'plan' });
+  await f.harness.send(id,'Preserve compatibility');
+  await settle(f.harness,id);
+  await f.harness.update(id,{ backend:'Codex' });
+  const { turnId } = await f.harness.send(id,'Check the old API detail before implementing');
+  for (let i=0; i<300 && !f.harness.events(id).some(e=>e.t==='status' && e.state==='idle' && e.turnId===turnId); i++) {
+    await new Promise(r=>setTimeout(r,10));
+  }
+  assert.equal(prompts.length,2);
+  assert.match(prompts[0], /history was shortened[\s\S]*read_project_history/i);
+  assert.ok(!prompts[0].includes(phrase));
+  assert.ok(prompts[1].includes(phrase));
+  const result = f.harness.events(id).find(e=>e.turnId===turnId && e.t==='tool_result');
+  assert.deepEqual(result?.t==='tool_result' && [result.ok,result.summary],[true,'Project history results']);
+});
+
+test('a project reference offers on-demand lookup through the managed cloud dispatcher', async t => {
+  const phrase = 'Linked launch date is March 19';
+  const prompts: string[] = [];
+  let chat = '';
+  const codex = async function* ({prompt}: {prompt:string}) {
+    prompts.push(prompt);
+    yield {kind:'text',text:prompts.length===1
+      ? JSON.stringify({tool:{name:'read_linked_project_history',input:{chat,query:'launch date'}}})
+      : '{"final":"Confirmed launch date"}'};
+    yield {kind:'done'};
+  };
+  const tools = createTools().filter(tool=>tool.name==='read_linked_project_history');
+  const f = await fixture(t,{tools,codex,claude:provider([JSON.stringify({final:phrase})])});
+  chat = (await f.harness.create({cwd:f.dir,backend:'Claude',mode:'plan'})).id;
+  await f.harness.send(chat,'Record the decision');
+  await settle(f.harness,chat);
+  const {id} = await f.harness.create({cwd:f.dir,backend:'Codex',mode:'plan'});
+  const {turnId} = await f.harness.send(id,'Check @chat:'+chat,undefined,false,[chat]);
+  const events = await settle(f.harness,id);
+  assert.equal(prompts.length,2);
+  assert.match(prompts[0],/read_linked_project_history/);
+  assert.ok(!prompts[0].includes(phrase));
+  assert.ok(prompts[1].includes(phrase));
+  const result = events.find(e=>e.t==='tool_result'&&e.turnId===turnId);
+  assert.deepEqual(result?.t==='tool_result'&&[result.ok,result.summary],[true,'Linked project history results']);
+});
+
+test('history made local during a lookup reaches only the local fallback', async t => {
+  const requests: unknown[] = [], prompts: string[] = [];
+  const url = await fakeModel(t, [[sse([delta({content:'Used the detail locally'})])]], requests);
+  const phrase = 'private detail: retain the original type signature';
+  const codex = async function* ({prompt}: {prompt:string}) {
+    prompts.push(prompt);
+    await f.vault.write('System/Sensitivity.md', {
+      id:'sensitivity', type:'settings', sensitivity:'local', source:{kind:'user',ref:'fixture'}, folders:{Chats:'local'},
+    }, '');
+    yield {kind:'text',text:'{"tool":{"name":"read_project_history","input":{"query":"private detail"}}}'};
+    yield {kind:'done'};
+  };
+  const f = await fixture(t, { url, codex, tools:createTools().filter(tool => tool.name==='read_project_history'),
+    claude: provider([JSON.stringify({final:'Old reply '+ 'x'.repeat(80_000) + phrase})]),
+  });
+  const {id} = await f.harness.create({cwd:f.dir,backend:'Claude',mode:'plan'});
+  await f.harness.send(id,'Preserve compatibility');
+  await settle(f.harness,id);
+  await f.harness.update(id,{backend:'Codex'});
+  const {turnId} = await f.harness.send(id,'Check the old type signature');
+  const events = await settle(f.harness,id);
+  assert.equal(prompts.length,1);
+  assert.ok(!prompts[0].includes(phrase));
+  assert.equal(requests.length,1);
+  assert.ok(JSON.stringify(requests[0]).includes(phrase));
+  assert.equal(f.harness.get(id)?.sensitivity,'local');
+  assert.ok(events.some(e=>e.turnId===turnId && e.t==='text' && e.v==='Used the detail locally'));
+});
 
 test('steering refreshes a managed turn before acting on the model’s stale proposal', async t => {
   const prompts: string[] = [], calls: unknown[] = [];
@@ -521,9 +658,9 @@ test('a Free window stops waiting on a provider when Free gives up on it', async
 });
 
 test('screenshots stay with each cloud call and never fall back after sensitivity rises', async () => {
-  const seen: string[] = []; let level = 'cloud'; let calls = 0;
+  const seen: unknown[] = []; let level = 'cloud'; let calls = 0;
   const model = async function* (opts: any) {
-    seen.push(opts.image); calls++;
+    seen.push(opts.images ?? opts.image); calls++;
     yield { kind:'text' as const, text: calls === 1 ? '{"tools":[{"name":"read_file","input":{}}]}' : '{"final":"done"}' };
     yield { kind:'done' as const };
   };
@@ -531,9 +668,11 @@ test('screenshots stay with each cloud call and never fall back after sensitivit
   const ctx: any = { image:'fixture', history:[], signal:new AbortController().signal, getSensitivity:() => level, runTool:async () => ({ ok:true, output:'ok' }), emit:async () => {} };
   await Array.fromAsync(make('Claude').turn([], 'look', ctx));
   assert.deepEqual(seen, ['fixture', 'fixture']);
-  calls = 0; seen.length = 0; ctx.runTool = async () => { level = 'local'; return { ok:true, output:'private' }; };
+  calls = 0; seen.length = 0; delete ctx.image;
+  const images = ctx.images = ['first screenshot','second screenshot'];
+  ctx.runTool = async () => { level = 'local'; return { ok:true, output:'private' }; };
   await assert.rejects(Array.fromAsync(make('Codex').turn([], 'look', ctx)), /sensitivity increased/);
-  assert.deepEqual(seen, ['fixture']);
+  assert.deepEqual(seen, [images]);
   level = 'cloud'; await assert.rejects(Array.fromAsync(make('Auto').turn([], 'look', ctx)), /explicitly selecting/);
   level = 'local'; await assert.rejects(Array.fromAsync(make('Claude').turn([], 'look', ctx)), /cloud sensitivity/);
 });

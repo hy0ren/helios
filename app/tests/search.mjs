@@ -110,14 +110,14 @@ try {
   await page.keyboard.press('Escape');
   await checkpoints.waitFor({state:'detached'});
   await page.keyboard.press(modifier+'+Shift+a');
-  await page.getByRole('menuitemradio',{name:'Plan only',exact:true}).waitFor();
+  await page.getByRole('menuitemradio',{name:/^Plan only\b/}).waitFor();
   await page.keyboard.press('Escape');
   await page.keyboard.press(modifier+'+Alt+7');
   await palette.getByRole('combobox').fill('> new session in this project');
   await palette.getByRole('combobox').press('Enter');
   const newSession=page.getByRole('dialog',{name:'New session'});
   assert.equal(await newSession.getByLabel('Folder',{exact:true}).inputValue(),projectFolder);
-  assert.equal(await newSession.getByRole('button',{name:'Browse folder'}).count(),0);
+  assert.equal(await newSession.getByRole('button',{name:'Browse folder'}).count(),1);
   await page.keyboard.press('Escape');
   await newSession.waitFor({state:'detached'});
   await page.keyboard.press(modifier+'+Shift+u');

@@ -37,10 +37,29 @@ function matches(rule:string,name:string,input:any):boolean {
  const regex=pattern.split('**').map(p=>p.split('*').map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('[^/]*')).join('.*');
  return new RegExp('^'+regex+'$').test(path.replace(/^\.\//,''));
 }
+function safeAutoCommand(input:unknown):boolean {
+ let raw=typeof (input as any)?.command==='string'?(input as any).command.trim():'';
+ const env=/^(PATH=[A-Za-z0-9_./:@-]+(?::\$PATH)?)\s+([\s\S]+)$/.exec(raw);
+ if(env){if(env[1].includes('..'))return false;raw=env[2];}
+ const words=argv(raw);if(!words?.length)return false;
+ const [cmd,sub,arg2]=words;
+ if(cmd==='git')return ['status','diff','log','show','branch','rev-parse','ls-files'].includes(sub??'')&&(sub!=='branch'||!words.slice(2).some(w=>/^(-[dDmMcC]|--(delete|move|copy)(?:=|$))/.test(w)));
+ if(['ls','pwd','cat','head','tail','wc','grep','rg','find','which','stat','file','echo'].includes(cmd))return true;
+ if(cmd==='npm')return sub==='test'||(sub==='run'&&['test','lint','typecheck','check','build','build:app'].includes(arg2??''));
+ if(cmd==='pnpm'||cmd==='yarn')return ['test','lint','typecheck','check','build'].includes(sub??'');
+ if(cmd==='node')return sub==='--test'||sub==='--check';
+ if(cmd==='tsc'||(cmd==='npx'&&sub==='tsc'))return words.includes('--noEmit');
+ if(cmd==='pytest'||(cmd==='go'&&sub==='test')||(cmd==='cargo'&&['test','check','clippy'].includes(sub??'')))return true;
+ if(cmd==='python3')return sub==='app/assemble.py'||(sub==='-m'&&['unittest','pytest'].includes(arg2??''));
+ return false;
+}
 export function check(tool:Pick<Tool,'name'|'risk'>,input:unknown,ctx:{mode:Mode;rules:Rules}):'allow'|'ask'|'deny' {
  if(ctx.mode==='plan'&&tool.risk!=='read')return 'deny';
  if(ctx.rules.deny.some(r=>matches(r,tool.name,input)))return 'deny';
+ if(ctx.mode==='review')return tool.risk==='read'?'allow':'ask';
  if(ctx.rules.allow.some(r=>matches(r,tool.name,input)))return 'allow';
+ if(ctx.mode==='turbo')return 'allow';
+ if(ctx.mode==='auto')return tool.risk==='read'||tool.risk==='write'||(tool.name==='bash'&&safeAutoCommand(input))?'allow':'ask';
  return tool.risk==='read'||tool.risk==='write'&&ctx.mode==='acceptEdits'?'allow':'ask';
 }
 export function rememberRule(call:Call):string {

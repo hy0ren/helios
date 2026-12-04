@@ -2,6 +2,7 @@ import type { Tool } from '../tools/index.ts';
 import type { Extra } from '../../local-llm.ts';
 import { routedVia, type FreeAuth } from '../../free.ts';
 import type { HarnessContext, HarnessEvent } from '../session.ts';
+import { HISTORY_BYTES, historyNotice, historyLine, portableHistory } from './history.ts';
 
 export const MAX_STEPS = 40;
 type Call = { id: string; name: string; arguments: string };
@@ -47,12 +48,17 @@ export async function* completion(url: string, messages: LocalMessage[], tools: 
 }
 
 export function localHistory(ctx: HarnessContext, system: string, text: string): LocalMessage[] {
-  const messages: LocalMessage[] = [{ role: 'system', content: system }];
-  for (const h of ctx.history) {
-    if (h.role === 'user') messages.push({ role: 'user', content: h.text });
-    else if (h.role === 'assistant' && h.toolCall) messages.push({ role: 'assistant', content: '', tool_calls: [{ id: h.toolCall.id, type: 'function', function: { name: h.toolCall.name, arguments: JSON.stringify(h.toolCall.input) } }] });
-    else if (h.role === 'assistant') messages.push({ role: 'assistant', content: h.text });
-    else if (h.toolCallId) messages.push({ role: 'tool', tool_call_id: h.toolCallId, content: h.text });
+  const retained = portableHistory(ctx.history, HISTORY_BYTES.local);
+  const content = retained.shortened ? system+'\n\n'+historyNotice(!!ctx.readProjectHistory) : system;
+  const messages: LocalMessage[] = [{ role: 'system', content }];
+  for (const line of retained.lines) {
+    if (line.role === 'user') messages.push({ role: 'user', content: line.text });
+    else {
+      const text = line.role === 'tool' ? historyLine(line) : line.text;
+      const previous = messages.at(-1);
+      if (previous?.role === 'assistant') previous.content += '\n\n'+text;
+      else messages.push({ role: 'assistant', content: text });
+    }
   }
   messages.push({ role: 'user', content: text });
   return messages;

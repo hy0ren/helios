@@ -50,7 +50,7 @@
   const hash = (t) => [...t].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
   /* a brand whose name is in the item's name or id, longest first: "Google Calendar" is Google Calendar, not Google */
   const brandOf = (...names) => { const B = MARKS || {}, keys = Object.keys(B).sort((a, b) => b.length - a.length);
-    for (const t of names) { const k = String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^gcal/, 'googlecalendar'); const hit = keys.find(x => k.includes(x)); if (hit) return hit; } return ''; };
+    for (const t of names) { const k = String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^gcal/, 'googlecalendar').replace(/codex/, 'openai'); const hit = keys.find(x => k.includes(x)); if (hit) return hit; } return ''; };
   /* a brand gets its own mark in white on its own colour; a near-black brand sits on graphite */
   function brandArt(slug) {
     const [hex, d] = MARKS[slug], r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4), 16);
@@ -77,7 +77,7 @@
 
   /* Compact provider/harness logos for the model selector chip and popover (T3 Code-style). */
   const MODEL_LOGOS = {
-    auto: ['FF8A1F', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2.2a6.8 6.8 0 1 1 0 13.6 6.8 6.8 0 0 1 0-13.6zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z'],
+    auto: ['2F71E4', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2.2a6.8 6.8 0 1 1 0 13.6 6.8 6.8 0 0 1 0-13.6zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z'],
     claude: MARKS.claude,
     codex: MARKS.openai,
     antigravity: ['8AB4F8', MARKS.googlegemini[1]],

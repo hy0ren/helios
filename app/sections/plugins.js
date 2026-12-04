@@ -491,7 +491,7 @@
     { id: 'antigravity', name: 'Antigravity', kind: 'Google Antigravity CLI (Gemini models)', auth: 'Google account', authSub: 'Signed in as helios-agent', ver: '1.2', realm: 'Granted project folders', agent: 'Project chats', page: 'tool-antigravity' },
     { id: 'cursor', name: 'Cursor', kind: 'Coding agent CLI', auth: 'Subscription', authSub: 'Cursor Pro, signed in', ver: '1.9', realm: 'Granted project folders', agent: 'Project chats', page: 'tool-cursor' },
     { id: 'opencode', name: 'OpenCode', kind: 'Coding agent CLI', auth: 'No account', authSub: 'Uses local models on the Studio', ver: '0.15.2', realm: 'Helios repo', agent: 'Sketch', page: 'tool-opencode' },
-    { id: 'coder', name: 'Local coder', kind: 'Helios Coder 80B', auth: 'No account', authSub: 'Runs on the model server', ver: 'Oct 12 build', realm: 'Offline builds', agent: 'any agent when offline' },
+    { id: 'coder', name: 'Local coder', kind: 'Helios General (Flash Next)', auth: 'No account', authSub: 'Runs on the model server', ver: 'Oct 12 build', realm: 'Offline builds', agent: 'any agent when offline' },
     { id: 'hermes', name: 'Hermes', kind: 'Nous Research Hermes Agent', auth: 'No account', authSub: 'Sandboxed, local model', ver: '0.9.2', realm: 'Its own building in Agent city', agent: 'Hermes' }
   ];
   /* live: the agent CLIs the job runner and project harnesses can launch, and which agents use each (no versions: the brain doesn't read them) */
@@ -499,7 +499,7 @@
     ['codex', 'Codex', 'Coding agent CLI', 'Subscription', 'Your ChatGPT plan, signed in as helios-agent', 'tool-codex'],
     ['antigravity', 'Antigravity', 'Google Antigravity CLI (Gemini models)', 'Google account', 'Signed in via agy as helios-agent', 'tool-antigravity'],
     ['cursor', 'Cursor', 'Coding agent CLI', 'Subscription', 'Your Cursor plan, signed in as helios-agent', 'tool-cursor'],
-    ['local', 'OpenCode', 'Coding agent CLI on local models', 'No account', 'Helios Coder and Helios General on the Studio', 'tool-opencode'],
+    ['local', 'OpenCode', 'Coding agent CLI on local models', 'No account', 'Helios General on the Studio', 'tool-opencode'],
     ['hermes', 'Hermes', 'Nous Research Hermes Agent', 'No account', 'Sandboxed, local model, Helios MCP only', '']];
   const toolUsers = (k) => (H.agents ? H.agents.list() : []).filter(a => k === 'claude' ? a.tool === 'Claude Code' : k === 'codex' ? a.tool === 'Codex' : k === 'cursor' ? a.tool === 'Cursor' : k === 'antigravity' ? a.tool === 'Antigravity' : k === 'hermes' ? a.tool === 'Hermes Agent' : /^Helios (Coder|General)$/.test(a.tool)).map(a => a.n);
   const tools = {

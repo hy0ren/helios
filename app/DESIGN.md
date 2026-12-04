@@ -60,12 +60,13 @@ Names, times and short phrases that must not split get `.nw` (`<span class="nw">
 | Role | Radius | Token | Examples |
 |---|---|---|---|
 | Sharp | 0 to 2px | `--r-sharp` 2px, `--r-display` 2px | `.mfd` displays and instrument panels, tables, readouts, meters, `.prog` bars, `.strip` segments, gauges, chart wells, `.task-card`, `.pill.tag` |
-| Small | 4 to 6px | `--r-ctl` 5px | Buttons, inputs, chips, `.seg` (6px outer, 4px inner), tabs, menu items, row and tree hovers, rail buttons, tooltips, keycaps and checkboxes (3px) |
-| Group | 8px | `--r-group` 8px | The bordered list surface on utility pages (`h.group`) |
-| Medium | 10 to 12px | `--r-float` 10px | Floating layers: menus, submenus, mini chat, dialogs, toasts, the narrow tree popover, and the composer |
-| Round | full | `50%` | The orb, avatars, dots, the mic and switch tracks. Nothing else is a capsule: badges, chips and labels use `--r-ctl` (Daniel's call, Dec 2) |
+| Small | 4 to 6px | `--r-ctl` 6px | Buttons, inputs, chips, `.seg` (6px outer, 4px inner), tabs, menu items, row and tree hovers, rail buttons, tooltips, keycaps and checkboxes (3px) |
+| Group | 10px | `--r-group` 10px | The bordered list surface on utility pages (`h.group`) |
+| Medium | 12px | `--r-float` 12px | Floating layers: menus, submenus, mini chat, dialogs, toasts, the narrow tree popover, and the composer |
+| Round | full | `50%` | The orb, avatars, dots, the mic and switch tracks |
+| Capsule | full | `--r-pill` | A few soft, borderless things: filter `.chip`s, the panel's quick commands, the Sample data tag, Comms' Jump to latest, member stack, suggestions and channel chips. Never status badges, never primary buttons, never a tinted capsule badge (Daniel's call, Dec 4) |
 
-Every corner is an Apple-style squircle (`corner-shape:squircle` on every element, in `shell.html`; Daniel's call, Dec 3). A circle adds `corner-shape:round` beside its `border-radius:50%`, or it turns into a rounded square. The switches keep squircle tracks and knobs. Browsers without `corner-shape` (Safari today) draw ordinary round corners.
+Squircles (`corner-shape:squircle`) go only on the big rounded surfaces, where the curve reads: floating layers, dialogs, toasts, the composer, grouped surfaces, stat cards, app-icon plates and project windows (the list is in `shell.html`; sections add their own big surfaces). Small controls, chips and capsules keep plain round corners (Daniel's call, Dec 4, replacing squircles everywhere). Browsers without `corner-shape` draw ordinary round corners.
 
   Never chamfer or cut corners, and never use a radius larger than 12px.
 - **Surfaces**: `--void` canvas, then `.mfd` displays on `--display`, then `--raised` for selected rows, secondary buttons, `.stat-card` readouts and grouped settings cards. Don't nest displays. Inside a display, separate rows with 1px `--line` dividers; the only cards inside a display are `.stat-card` readouts. Floating layers (menus, toasts, tooltips, section popovers) are frosted: `--material` with `backdrop-filter`, see `shell/91-apple.css`.
@@ -197,7 +198,7 @@ h.pageHead('Settings', 'Changes save as you make them.') + `<div class="u-col">`
 <span class="kbd">⌘</span><span class="kbd">K</span>
 ```
 
-Heights line up: `.btn.sm` and panel tabs are 24px, `.btn`, `.seg` (outer) and icon buttons are 28px, `.chip` is 26px, `.input` is 30px and `.btn.lg` 32px. List rows are 34px, tree rows 28px (26px for nested pages), menu items 28px and table rows 32px. Buttons nudge down 1px while pressed; disabled controls dim to 45% and ignore hover. The shell does not toggle `aria-pressed` on `.seg` or `.chip` buttons. Do that in your `mount`. `.field .error` is a 12px stop-coloured message. `textarea.input` grows from 64px.
+Heights line up: `.btn.sm` and panel tabs are 24px, `.btn`, `.seg` (outer) and icon buttons are 28px, `.chip` is 26px, `.input` is 30px and `.btn.lg` 32px. List rows are 34px, tree rows 28px (26px for nested pages), menu items 28px and table rows 32px. Buttons carry no outline: a secondary `.btn` is a quiet translucent fill of `--ink`, `.btn-arc` and `.btn-danger` are tinted fills, `.btn-ghost` and icon buttons are bare until hover, and `.btn-primary` is solid arc. Outlines stay on fields, keycaps and the ember needs-you border. Buttons nudge down 1px while pressed; disabled controls dim to 45% and ignore hover. The shell does not toggle `aria-pressed` on `.seg` or `.chip` buttons. Do that in your `mount`. `.field .error` is a 12px stop-coloured message. `textarea.input` grows from 64px.
 
 ### Status, people, inline entities
 

@@ -558,7 +558,7 @@
       head.addEventListener('pointerup', up);
       head.addEventListener('pointercancel', up);
     });
-    head.addEventListener('click', e => {
+    w.addEventListener('click', e => {   /* the head's buttons and the model chip in the message box */
       const b = e.target.closest('[data-mc]');
       if (!b) return;
       if (b.dataset.mc === 'close') closeChat(c);

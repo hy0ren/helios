@@ -40,10 +40,11 @@ await s.connect(new StdioServerTransport());
   const tools: Tool[] = [];
   await mcp.refresh(tools);
   const read = async () => (await import('node:fs/promises')).readFile(ran, 'utf8').catch(() => '');
-  return { dir, vault, tools, approvals, read };
+  return { dir, vault, log, tools, approvals, read };
 }
+const projectSessionId = 'chat-12345678-1234-1234-1234-123456789abc';
 const harnessCtx = (o: { mode?: string; answer?: 'allow' | 'deny'; asked?: any[]; emitted?: any[] } = {}) => ({
-  signal: new AbortController().signal, session: { id: 'chat-m', cwd: '/w', dirs: [], backend: 'Auto', mode: o.mode ?? 'default', sensitivity: 'cloud' },
+  signal: new AbortController().signal, session: { id: projectSessionId, cwd: '/w', dirs: [], backend: 'Auto', mode: o.mode ?? 'default', sensitivity: 'cloud' },
   history: [], emit: async (e: any) => { o.emitted?.push(e); }, getSensitivity: () => 'cloud', updateSensitivity: async () => {},
   waitPermission: async (c: any) => { o.asked?.push(c); return o.answer ?? 'allow'; }, readNote: async () => { throw new Error('x'); }, denied: () => {}, runTool: async () => ({}) }) as any;
 const permissions = { check: async (tool: Tool, _i: unknown, c: any) => (c.mode === 'plan' && tool.risk !== 'read' ? 'deny' as const : tool.risk === 'read' ? 'allow' as const : 'ask' as const) };
@@ -70,6 +71,12 @@ test('an outward action never runs until Daniel decides in Helios; the CLI promp
   assert.deepEqual([p.agent, p.action], ['helios', 'send']); assert.match(p.detail, /send_message/);
   assert.equal(asked.length, 0, 'no y/n in the terminal: only the app or phone can approve');
   assert.ok(emitted.some(e => e.t === 'approval' && e.action === 'send'), 'the CLI shows it is waiting for Helios');
+  const alerts = (await f.log.all()).filter(e => e.type === 'notify');
+  assert.deepEqual(alerts.map(({ title, detail, link }) => ({ title, detail, link })), [
+    { title: 'Project turn needs approval', detail: 'Open Helios to review the request.', link: ['chats', projectSessionId] },
+  ]);
+  assert.doesNotMatch(JSON.stringify(alerts), /send_message|alex|\/w/);
+
   await new Promise(r => setTimeout(r, 50)); assert.equal(await f.read(), '', 'not run while waiting');
   await f.approvals.decide(p.id, { decision: 'approve' });
   assert.equal((await pending).output, 'sent'); assert.equal(await f.read(), 'sent\n');

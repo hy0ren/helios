@@ -69,7 +69,7 @@
     return 'at ' + new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   };
   const short = (t) => { const m = Math.round((Date.now() - t) / MIN); return m < 1 ? 'now' : m < 60 ? m + 'm' : Math.floor(m / 60) + 'h'; };
-  const LOCAL = 'Helios General and Helios Coder';
+  const LOCAL = 'Helios General';
   const VIEW = {
     nominal: { dot: 'ok', label: 'Studio online', word: 'Online' },
     syncing: { dot: 'run', label: 'Syncing', word: 'Syncing' },

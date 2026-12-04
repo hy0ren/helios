@@ -147,7 +147,7 @@
     ['Agents', `${workingCount()}/13`, 135, `${workingCount()} of 13 agents are working.`],
     ['Uptime', '4d 6h', 180, 'The Mac Studio has been up 4 days 6 hours, since the Oct 16 update.'],
     ['Inbox', '31', 225, '31 unread emails; Triage sorts them every 15 minutes, 2 need replies.'],
-    ['Memory', '67%', 315, '171 of 256 GB of unified memory in use, mostly the two local models.']
+    ['Memory', '45%', 315, '116 of 256 GB of unified memory in use, mostly Helios General.']
   ];
   function ovReadouts() {
     return (H.live ? liveReadouts() : READOUTS()).map(([l, v, a, d]) => `<div class="ov-ro" role="listitem" data-a="${a}" tabindex="0"${h.ai(`${l}, ${v}\n${d}`, 'metric')}><span>${l}</span><b class="num">${v}</b></div>`).join('');
@@ -395,7 +395,7 @@
   function effSt(j) { return j.id === 'mcp' && S.mcpApproved ? 'run' : j.st; }
 
   /* ---------- live Jobs: the brain's agent jobs and the requests waiting on Daniel ---------- */
-  const CAT = { 'Claude Code': 'cc', Codex: 'codex', Cursor: 'cursor', OpenCode: 'opencode', 'Hermes Agent': 'hermes', 'Helios Coder': 'local', 'Helios General': 'local' };
+  const CAT = { 'Claude Code': 'cc', Codex: 'codex', Cursor: 'cursor', OpenCode: 'opencode', 'Hermes Agent': 'hermes', 'Local coder': 'local', 'Helios General': 'local' };
   const VERB = { read: 'read a note', 'local.write': 'work outside its workspace', send: 'send an email', 'calendar.write': 'change your calendar', install: 'install something', delete: 'delete files', publish: 'publish', draft: 'draft' };
   const api = (path, body) => fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
     headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), body && body.stepUp ? { 'X-Helios-StepUp': body.stepUp } : {}),
@@ -544,14 +544,14 @@
   const MINIS = [
     ['gpu', 'GPU', 'M3 Ultra, 80-core, mostly Helios General', 38, 12, 100, v => Math.round(v) + '%'],
     ['cpu', 'CPU', 'Load across 32 cores, mostly the model server', 42, 10, 100, v => Math.round(v) + '%'],
-    ['mem', 'Unified memory', '67% in use, 85 GB free', 171, 1.5, 256, v => Math.round(v) + '<small> of 256 GB</small>'],
+    ['mem', 'Unified memory', '45% in use, 140 GB free', 116, 1.5, 256, v => Math.round(v) + '<small> of 256 GB</small>'],
     ['net', 'Network', 'Over Tailscale, mostly model downloads', 12.4, 6, 40, v => v.toFixed(1) + '<small> MB/s</small>']
   ];
   const PROCS = [
-    ['Helios General 235B', 'Model server', 18.2, 122], ['Helios Coder 80B', 'Model server', 6.4, 44], ['Kiwix', 'Offline libraries', 0.8, 3.1],
+    ['Helios General (Flash Next)', 'Model server', 18.2, 111], ['Kiwix', 'Offline libraries', 0.8, 3.1],
     ['brain service', 'Helios', 3.6, 2.4], ['Builder', 'Agent in Claude Code', 4.7, 1.2], ['Recruiter', 'Agent in Codex', 2.9, 0.9]
   ];
-  const SERVICES = [['Brain', 'Up 4 days 6 hours'], ['Model server', '2 models loaded, 24 tok/s'], ['Kiwix', '7 libraries, 412 GB'], ['Tailscale', 'Connected, 3 devices'], ['Backup', 'Time Machine 9:00 AM, off-site 3:00 AM']];
+  const SERVICES = [['Brain', 'Up 4 days 6 hours'], ['Model server', '1 model loaded, 24 tok/s'], ['Kiwix', '7 libraries, 412 GB'], ['Tailscale', 'Connected, 3 devices'], ['Backup', 'Time Machine 9:00 AM, off-site 3:00 AM']];
   /* [title, detail, problem]: a problem shows in --stop; a healthy service shows only its detail */
   function serviceRows() {
     if (!H.live) return SERVICES.map(([n, d]) => [n, d, '']);
@@ -580,7 +580,7 @@
     render() {
       const V = S.sysVals || (S.sysVals = {});
       MINIS.forEach(([k, , , base]) => { if (V[k] == null) V[k] = base; });
-      const summary = healthSummary(STUDIO.nominal, `${Math.round(V.mem)}<small> of 256 GB</small>`, Math.round(V.mem / 256 * 100), 'Unified memory in use, 85 GB free');
+      const summary = healthSummary(STUDIO.nominal, `${Math.round(V.mem)}<small> of 256 GB</small>`, Math.round(V.mem / 256 * 100), 'Unified memory in use, 140 GB free');
       const mac = h.group('This Mac', MINIS.map(([k, t, d, , , , fmt]) => valueRow(t, d, `<b class="sh-val num" data-v="${k}">${fmt(V[k])}</b>`, `${t}\n${d}`)).join('') +
         valueRow('Uptime', '', `<b class="sh-val num" data-up>4d 6h</b>`) +
         valueRow('Chip temperature', '', `<b class="sh-val num" data-temp>52 °C</b>`) +
@@ -603,7 +603,7 @@
         const t = el.querySelector('[data-temp]'); if (t) t.textContent = (51 + Math.round(Math.random() * 2)) + ' °C';
       }, reduced ? 3000 : 1000);
       el.addEventListener('click', (e) => {
-        if (e.target.closest('[data-sh="ask"]')) H.panel.ask('How is the Mac Studio doing?', { title: 'Studio health', context: 'Health 96, 171 of 256 GB memory, chip 52 °C' });
+        if (e.target.closest('[data-sh="ask"]')) H.panel.ask('How is the Mac Studio doing?', { title: 'Studio health', context: 'Health 96, 116 of 256 GB memory, chip 52 °C' });
       });
       return () => clearInterval(iv);
     }
@@ -611,8 +611,7 @@
 
   /* ================= Local models ================= */
   const MODELS = [
-    { id: 'general', name: 'Helios General 235B', role: 'Chat, abliterated', gb: 122, q: '4-bit, 128K context', speed: '24 tok/s', tone: 'a' },
-    { id: 'coder', name: 'Helios Coder 80B', role: 'Code', gb: 44, q: '4-bit, 256K context', speed: '61 tok/s', tone: 'b' },
+    { id: 'general', name: 'Helios General (Flash Next)', role: 'Chat and code', gb: 111, q: '4-bit, 32K context', speed: '24 tok/s', tone: 'a' },
     { id: 'whisper', name: 'Whisper large v3', role: 'Speech to text', gb: 3.1, q: 'Full precision', speed: '38× real time', tone: 'c' },
     { id: 'voice', name: 'Helios Voice', role: 'Text to speech', gb: 1.9, q: 'Full precision', speed: '0.2 s to first word', tone: 'd' },
     { id: 'llama', name: 'Llama 3.3 70B Instruct', role: 'Chat, spare', gb: 40, q: '4-bit, 128K context', speed: '31 tok/s', tone: 'e' },
@@ -627,7 +626,7 @@
   const TOTAL = 256;
   const gb = (n) => (n % 1 ? n.toFixed(1) : String(n));
   function modelState() {
-    return S.models || (S.models = { loaded: { general: true, coder: true, whisper: true, voice: true, llama: false, gemma: false }, chat: 'general', code: 'coder', hf: false, got: {} });
+    return S.models || (S.models = { loaded: { general: true, whisper: true, voice: true, llama: false, gemma: false }, chat: 'general', code: 'general', hf: false, got: {} });
   }
 
   const models = {
@@ -653,7 +652,7 @@
       }).join(''), { sub: `${HF.length} results for your Mac Studio` }) : '';
       const defs = h.group('Offline defaults',
         h.lrow('<label for="mm-chat">Chat</label>', 'Answers when you’re offline', `<select id="mm-chat" class="input" data-mm="chat">${opt(['general', 'llama'], M.chat)}</select>`) +
-        h.lrow('<label for="mm-code">Code</label>', 'Writes code when you’re offline', `<select id="mm-code" class="input" data-mm="code">${opt(['coder', 'general'], M.code)}</select>`) +
+        h.lrow('<label for="mm-code">Code</label>', 'Writes code when you’re offline', `<select id="mm-code" class="input" data-mm="code">${opt(['general', 'llama'], M.code)}</select>`) +
         h.lrow('<label for="mm-stt">Speech to text</label>', 'Whisper large v3 is the only speech-to-text model installed', `<select id="mm-stt" class="input" disabled title="Whisper large v3 is the only speech-to-text model installed">${opt(['whisper'], 'whisper')}</select>`) +
         h.lrow('<label for="mm-voice">Voice</label>', 'Helios Voice is the only voice model installed', `<select id="mm-voice" class="input" disabled title="Helios Voice is the only voice model installed">${opt(['voice'], 'voice')}</select>`),
         { sub: 'When you’re online, Auto can also use Claude or Codex' });

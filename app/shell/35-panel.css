@@ -1,16 +1,16 @@
 /* Chat composer shared by the panel and the full conversation. */
 
 .composer.chat-compose{border:0;border-radius:0;background:none}
-.chat-compose .comp-input{display:flex;align-items:flex-end;gap:2px;padding:3px 5px;min-width:0;border:1px solid var(--line-2);border-radius:12px;background:var(--raised);transition:border-color .15s}
-.chat-compose .comp-input:focus-within,.chat-compose.listening .comp-input{border-color:var(--arc)}
+.chat-compose .comp-input{display:flex;align-items:flex-end;gap:4px;padding:6px 8px;min-width:0;border:1px solid color-mix(in srgb,var(--arc) 34%,var(--line-2));border-radius:20px;background:var(--raised);transition:border-color .15s,box-shadow .15s}
+.chat-compose .comp-input:focus-within,.chat-compose.listening .comp-input{border-color:var(--arc);box-shadow:0 0 0 1px color-mix(in srgb,var(--arc) 34%,transparent)}
 .chat-compose.thinking .comp-input{border-color:var(--arc)}
-.chat-compose textarea{flex:1;min-width:0;width:0;min-height:32px;padding:6px 4px;font-size:var(--t-md);line-height:20px}
-.chat-compose .round-btn{width:30px;height:32px;border-radius:var(--r-ctl);color:var(--ink-2)}
+.chat-compose textarea{flex:1;min-width:0;width:0;min-height:32px;padding:6px 6px;font-size:var(--t-md);line-height:20px}
+.chat-compose .round-btn{width:32px;height:32px;border-radius:999px;color:var(--ink-2)}
 .chat-compose .round-btn:hover{color:var(--ink)}
 .chat-compose .round-btn .ic{width:18px;height:18px}
-.chat-compose .round-btn.send{background:none;border:0}
-.chat-compose .round-btn.send:hover{background:var(--hover);color:var(--ember)}
-.chat-compose .round-btn:disabled{opacity:.4;cursor:default}
+.chat-compose .round-btn.send{background:var(--arc);border:0;color:var(--arc-ink)}
+.chat-compose .round-btn.send:hover{background:#4281EE;color:#FFFFFF}
+.chat-compose .round-btn:disabled{opacity:.45;cursor:default}
 .comp-stop-mark{width:12px;height:12px;border-radius:3px;background:currentColor}
 .chat-compose .comp-foot{padding:4px 2px 0;gap:4px}
 .chat-compose .comp-chip{height:24px;padding:0 6px;font-size:var(--t-sm)}
@@ -33,7 +33,7 @@
 @media (max-width:639px){.chat-compose .round-btn{width:36px;height:40px}.chat-compose .comp-chip{min-height:36px}.chat-compose textarea{min-height:40px;padding:10px 4px;font-size:16px}}
 
 .composer .comp-foot{flex-wrap:wrap}
-.composer .comp-chip[aria-pressed="true"]{background:var(--ember-wash);color:var(--ember)}
+.composer .comp-chip[aria-pressed="true"]{background:var(--arc-wash);color:var(--arc-hi)}
 .chat-sources{font-size:var(--t-sm);color:var(--ink-3)}
 .chat-sources a{color:var(--arc-hi);text-decoration:underline}
 
@@ -48,7 +48,7 @@
 .entry .md{min-width:0;overflow-wrap:anywhere;font-size:var(--t-md);line-height:1.5;color:var(--ink)}
 .entry .md :where(blockquote,h6,hr){margin:0}
 .entry .md>*+*,.entry .md blockquote>*+*,.entry .md li>:is(p,div,blockquote)+*{margin-top:8px}
-.entry .md :is(p,ul,ol,blockquote,h3,h4,h5,h6){max-width:68ch}
+.entry .md :is(p,ul,ol,blockquote,h3,h4,h5,h6){max-width:none}
 .entry .md p{white-space:normal}
 .entry .md .md-plain{white-space:pre-wrap}
 .entry .md :is(h3,h4){font:600 var(--t-lg)/1.35 var(--ui)}
@@ -79,7 +79,7 @@
 .entry .md .table .md-c{text-align:center}
 
 /* Reasoning while Helios works: an arc rule (machine work) like the ember rule on Daniel's messages, one live line, the rest folded */
-.chat-thought{margin:2px 0 8px;padding-left:10px;border-left:2px solid var(--arc-wash);max-width:68ch}
+.chat-thought{margin:2px 0 8px;padding-left:10px;border-left:2px solid var(--arc-wash);max-width:none}
 .chat-thought.live{border-left-color:var(--arc)}
 .chat-thought summary{display:flex;align-items:baseline;gap:8px;min-width:0;list-style:none;cursor:pointer;font-size:var(--t-sm);line-height:1.5;color:var(--ink-3)}
 .chat-thought summary::-webkit-details-marker{display:none}
@@ -91,3 +91,14 @@
 .chat-thought .ct-body{margin-top:6px;max-height:240px;overflow-y:auto}
 .entry .chat-thought .md,.entry .chat-thought .md li{font-size:var(--t-sm);line-height:1.55;color:var(--ink-2)}
 @keyframes ct-breathe{from{opacity:1}to{opacity:.55}}
+
+/* Local Permissions popover (shared across regular chats, project windows, and menus) */
+.menu.perm-menu{min-width:300px;max-width:348px;padding:6px;border-radius:14px}
+.menu.perm-menu .cm-sub{padding:6px 10px 4px;font-size:var(--t-xs);font-weight:600;color:var(--ink-3);letter-spacing:.01em}
+.menu.perm-menu .menu-item.tall{padding:9px 10px;border-radius:10px;gap:11px;align-items:center}
+.menu.perm-menu .perm-logo{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;flex:none;color:var(--ink-2)}
+.menu.perm-menu .perm-ic{width:18px;height:18px;display:block}
+.menu.perm-menu .menu-item[aria-checked="true"] .perm-logo{color:var(--ink)}
+.menu .mi-label{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:500}
+.menu .mi-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--ink-3) 18%,transparent);color:var(--ink-2);font-size:11px;font-weight:500;line-height:1.45}
+.menu .mi-badge-info{width:12px;height:12px;flex:none;opacity:.8}

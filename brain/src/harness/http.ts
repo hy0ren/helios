@@ -1,8 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import type { Harness } from './session.ts';
 import type { ProjectFileQuery } from './tools/filesystem.ts';
 import { githubPullTarget, pullRevision, validInboxInvolvement, validInboxOrder, type GithubInboxQuery } from './pull-review.ts';
 import { GONE } from './tools/task.ts';
+import { MAX_SCREENSHOTS, SCREENSHOT_BYTES } from './image.ts';
+import { stashMetadata } from './prompt-stash.ts';
+import { pdfPage } from './upload-preview.ts';
 const json=(res:ServerResponse,status:number,value:unknown)=>res.writeHead(status,{'content-type':'application/json'}).end(JSON.stringify(value));
 async function body(req:IncomingMessage,limit=1024*1024) {
   const chunks:Buffer[]=[];let size=0;
@@ -18,6 +22,20 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,200,await harness.compareModels(await body(req,1024*1024+768_000)));
     } catch(error){return json(res,400,{error:(error as Error).message});}
   }
+  if(path==='/api/harness/projects/local-checkouts'){
+    res.setHeader('cache-control','no-store');
+    if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+    if(new URL(req.url!,'http://x').searchParams.size)return json(res,400,{error:'This picker lists checkouts on the Brain only'});
+    try { return json(res,200,await harness.localCheckouts()); }
+    catch { return json(res,500,{error:'Could not list Git checkouts on this Brain'}); }
+  }
+  if(path==='/api/harness/projects/folders'){
+    res.setHeader('cache-control','no-store');
+    if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+    const params=new URL(req.url!,'http://x').searchParams;
+    try { return json(res,200,await harness.browseFolders(params.get('path')??undefined,params.get('q')??undefined)); }
+    catch(error){return json(res,400,{error:(error as Error).message});}
+  }
   if(path==='/api/harness/projects/worktree-bases'){
     res.setHeader('cache-control','no-store');
     try {
@@ -25,6 +43,16 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       const input=await body(req,8192);
       if(Object.keys(input).length!==1||typeof input.folder!=='string')throw Error('Invalid project folder');
       return json(res,200,await harness.worktreeBases(input.folder));
+    } catch(error){return json(res,400,{error:(error as Error).message});}
+  }
+  if(path==='/api/harness/projects/git-graph'){
+    res.setHeader('cache-control','no-store');
+    try {
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      const input=await body(req,8192);
+      if(Object.keys(input).some(k=>k!=='folder'&&k!=='limit')||typeof input.folder!=='string')throw Error('Invalid Git graph request');
+      if(input.limit!==undefined&&(typeof input.limit!=='number'||!Number.isInteger(input.limit)||input.limit<1||input.limit>200))throw Error('Invalid Git graph limit');
+      return json(res,200,await harness.gitGraph(input.folder,input.limit));
     } catch(error){return json(res,400,{error:(error as Error).message});}
   }
   if(path==='/api/harness/projects/github'){
@@ -80,7 +108,54 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,202,await harness.tellSub(sub[1],decodeURIComponent(sub[2]),input.text));
     }catch(e){const m=(e as Error).message;return json(res,m===GONE||m==='Session not found'?404:400,{error:m});}
   }
-  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|steer-queued|rewind|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions|worktree-setup)(?:\/([^/]+))?)?)?$/.exec(path);
+  const upload=/^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/attachments(?:\/([0-9a-f-]{36})(?:\/(remove|preview))?)?$/.exec(path);
+  if(upload){
+    const [,session,key,operation]=upload;
+    res.setHeader('cache-control','no-store');
+    res.setHeader('x-content-type-options','nosniff');
+    try {
+      const query=new URL(req.url!,'http://x').searchParams;
+      const page=query.get('page');
+      if(query.size&&(operation!=='preview'||req.method!=='GET'||query.size!==1||!page||!/^[1-9]\d{0,8}$/.test(page)))throw Error('Invalid attachment request');
+      if(req.method==='POST'&&!key){
+        const name=req.headers['x-attachment-name'];
+        if(req.headers['content-type']!=='application/octet-stream'||typeof name!=='string'||name.length>2048)throw Error('Invalid attachment upload');
+        return json(res,201,await harness.uploadProjectAttachment(session,decodeURIComponent(name),req.iterator({destroyOnReturn:false})));
+      }
+      if(req.method==='GET'&&!key)return json(res,200,await harness.projectAttachments(session));
+      if(req.method==='POST'&&key&&operation==='remove'){
+        if(Object.keys(await body(req,1024)).length)throw Error('Invalid attachment removal');
+        return json(res,200,await harness.removeProjectAttachment(session,key));
+      }
+      if(req.method==='GET'&&key&&operation==='preview'){
+        const controller=new AbortController(), abort=()=>controller.abort();
+        res.once('close',abort);
+        if(res.destroyed)abort();
+        try {
+          const {name,stream}=await harness.readProjectAttachment(session,key);
+          try {
+            const {png,pages}=await pdfPage(name,stream,{page:page===null?1:Number(page),signal:controller.signal});
+            if(!res.destroyed)res.writeHead(200,{'content-type':'image/png','content-length':png.length,...(pages?{'x-pdf-pages':pages}:{})}).end(png);
+          } finally { stream.destroy(); }
+        } finally { res.removeListener('close',abort); }
+        return;
+      }
+      if(req.method==='GET'&&key&&!operation){
+        const {name,size,stream}=await harness.readProjectAttachment(session,key);
+        const filename=encodeURIComponent(name).replace(/['()*]/g,char=>'%'+char.charCodeAt(0).toString(16).toUpperCase());
+        res.writeHead(200,{'content-type':'application/octet-stream','content-length':size,'content-disposition':`attachment; filename*=UTF-8''${filename}`});
+        await pipeline(stream,res);
+        return;
+      }
+      return json(res,405,{error:'Method not allowed'});
+    } catch (error) {
+      if(res.headersSent||res.destroyed)return;
+      req.resume();
+      const message=(error as Error).message;
+      return json(res,/^(?:Session|Attachment) not found$/.test(message)?404:400,{error:message});
+    }
+  }
+  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|steer-queued|rewind|context-reset|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions|worktree-setup)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;
   try{
@@ -144,10 +219,16 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       }
       if(action==='stashes'){
         if(pid)return json(res,200,await harness.stashedPrompt(id,pid));
-        const prompts=(await harness.promptStash(id)).map(({image,...entry})=>({...entry,...(image?{imageKind:image.kind}:{})}));
+        const prompts=(await harness.promptStash(id)).map(stashMetadata);
         return json(res,200,prompts);
       }
       if(action==='checkpoints'&&!pid)return json(res,200,await harness.listCheckpoints(id));
+      if(action==='pull'&&pid==='suggestions'){
+        res.setHeader('cache-control','no-store');
+        const query=new URL(req.url!,'http://x').searchParams, text=query.get('q');
+        if(query.size!==1||text===null||!/^[\p{L}\p{N}_-]{0,64}$/u.test(text))throw Error('Invalid pull request search');
+        return json(res,200,await harness.githubPullSuggestions(id,text));
+      }
       if(action==='folder'&&!pid){
         res.setHeader('cache-control','no-store');
         return json(res,200,await harness.projectFolder(id));
@@ -205,6 +286,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
         if(repositories.length>1||repositories.length===1&&(!repositories[0]||repositories[0].length>4096||repositories[0].includes('\0')))throw Error('Invalid Git repository');
         const repository=repositories[0];
         if(repository!==undefined&&query.has('worktrees'))throw Error('Worktree review requires the primary repository');
+        if(repository!==undefined&&query.has('graph'))throw Error('Git graph requires the primary repository');
         query.delete('repository');
         const changes=(selection?:Parameters<Harness['gitChanges']>[1])=>harness.gitChanges(id,selection,repository);
         const base=query.get('base'),revision=query.get('revision');
@@ -240,6 +322,15 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
           if(!link||link.length>2048||query.getAll('link').length!==1
             ||(path===null?query.size!==1:!path||!revision||query.size!==3||query.getAll('path').length!==1||query.getAll('revision').length!==1))throw Error('Invalid Git commit link request');
           return json(res,200,await changes(path===null?{link}:{link,path,revision:revision!}));
+        }
+        if(query.has('graph')){
+          const rawLimit=query.get('limit'), commit=query.get('commit');
+          if(query.get('graph')!=='1'||[...query.keys()].some(key=>!['graph','limit','commit'].includes(key)||query.getAll(key).length!==1)
+            ||(rawLimit!==null&&!/^[1-9][0-9]{0,2}$/.test(rawLimit))
+            ||(commit!==null&&(!commit||rawLimit!==null)))throw Error('Invalid Git graph request');
+          if(commit!==null)return json(res,200,await changes({graph:true,commit}));
+          const limit=rawLimit!==null?Math.max(1,Math.min(200,Number(rawLimit))):80;
+          return json(res,200,await changes({graph:true,limit}));
         }
         if(query.has('worktrees')){
           const checkout=query.get('checkout'), cleanup=query.get('cleanup');
@@ -282,7 +373,8 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       }
     }
     if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
-    const input=await body(req,!id || action==='messages' || action==='side-chat' || action==='stashes'&&!pid ? 1024*1024+768_000 : undefined);
+    const attachmentLimit = action==='messages' || action==='stashes'&&!pid ? MAX_SCREENSHOTS*SCREENSHOT_BYTES : !id || action==='side-chat' ? SCREENSHOT_BYTES : 0;
+    const input=await body(req,1024*1024+attachmentLimit);
     if(!id)return json(res,201,await harness.create(input));
     if(action==='title'&&!pid){
       if(Object.keys(input).length!==1||typeof input.title!=='string')throw Error('Invalid session title');
@@ -291,9 +383,8 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
     if(action==='organization'&&!pid)return json(res,200,await harness.organizeSession(id,input));
     if(action==='stashes'){
       if(pid&&Object.keys(input).length===0)return json(res,200,await harness.removeStashedPrompt(id,pid));
-      if(!pid&&Object.keys(input).every(key=>['text','excerpts','localOnly','image'].includes(key))){
-        const {image,...entry}=await harness.stashPrompt(id,input);
-        return json(res,201,{...entry,...(image?{imageKind:image.kind}:{})});
+      if(!pid&&Object.keys(input).every(key=>['text','excerpts','localOnly','image','images'].includes(key))){
+        return json(res,201,stashMetadata(await harness.stashPrompt(id,input)));
       }
       throw Error('Invalid prompt stash request');
     }
@@ -404,7 +495,15 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       }
       return ok?json(res,200,{ok:true}):json(res,409,{error:'The queue changed. Check the current message and try again.'});
     }
-    if(action==='messages'){if(Object.keys(input).some(k=>!['text','image','localOnly'].includes(k)))throw Error('Invalid message');return json(res,202,{ok:true,...await harness.send(id,input.text,input.image,input.localOnly)});}
+    if(action==='messages'){
+      const {text,image,images,localOnly,chatReferences,...extra}=input;
+      if(Object.keys(extra).length || image!==undefined&&(typeof image!=='string'||images!==undefined) || images!==undefined&&!Array.isArray(images)) throw Error('Invalid message');
+      return json(res,202,{ok:true,...await harness.send(id,text,images??image,localOnly,chatReferences)});
+    }
+    if(action==='context-reset'){
+      if(pid||Object.keys(input).length)throw Error('Invalid agent session reset');
+      return json(res,200,await harness.resetContext(id));
+    }
     if(action==='steer'){
       if(!pid||!/^[0-9a-f-]{36}$/.test(pid)||Object.keys(input).some(k=>k!=='text'&&k!=='localOnly'))throw Error('Invalid steering message');
       const ok=await harness.steer(id,pid,input.text,input.localOnly);

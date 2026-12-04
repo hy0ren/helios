@@ -8,6 +8,32 @@ import { join } from 'node:path';
 import { createTools } from '../src/harness/tools/index.ts';
 import { projectFiles } from '../src/harness/tools/filesystem.ts';
 import { developerDir, runtimePaths } from '../src/harness/tools/sandbox.ts';
+test('project history searches literally, pages messages, and requires its current chat context', async ()=>{
+ const history=createTools().find(tool=>tool.name==='read_project_history')!;
+ const folder={cwd:'/fixture',dirs:[],signal:new AbortController().signal};
+ const long='x'.repeat(7999)+'🧩more';
+ const ctx={...folder,harness:{readProjectHistory:async()=>({
+  sensitivity:'local',
+  messages:['Literal [x].',long,'Three','Four','Five','Six','Seven'].map(text=>({role:'assistant',text})),
+ })}};
+ const output=async (input:unknown)=>{
+  const result=await history.run(input,ctx);
+  assert.equal(result.ok,true,result.output);
+  assert.equal(result.sensitivity,'local');
+  return JSON.parse(result.output.slice(result.output.indexOf('\n')+1));
+ };
+ assert.equal((await history.run({},folder)).ok,false);
+ assert.equal((await history.run({session:'another chat'},ctx)).ok,false);
+ assert.equal((await history.run({query:'x',offset:1},ctx)).ok,false);
+ const latest=await output({});
+ assert.deepEqual(latest.results.map((entry:{message:number})=>entry.message),[7,6,5,4,3]);
+ assert.deepEqual((await output({before:latest.nextBefore})).results.map((entry:{message:number})=>entry.message),[2,1]);
+ assert.equal((await output({query:'[X].'})).results[0].text,'Literal [x].');
+ const first=await output({message:2});
+ assert.equal(first.nextOffset,7999);
+ assert.equal(first.text+(await output({message:2,offset:first.nextOffset})).text,long);
+});
+
 test('project browsing lists paged folders and previews regular UTF-8 files inside the checkout', {skip:process.platform!=='darwin'}, async t=>{
  const {mkdir,rename,link}=await import('node:fs/promises');
  const base=await mkdtemp(join(tmpdir(),'helios-project-files-')), cwd=join(base,'checkout'), outside=join(base,'outside');

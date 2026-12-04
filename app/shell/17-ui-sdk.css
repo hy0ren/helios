@@ -1,0 +1,12 @@
+/* ui-sdk's components (vendor/ui-sdk) drawn in Helios colours. Checked and filled states are arc, like .check and the menu switches. */
+:root{
+  --ui-background:var(--display); --ui-foreground:var(--ink);
+  --ui-muted:var(--raised); --ui-muted-foreground:var(--ink-2);
+  --ui-border:var(--line); --ui-input:var(--line-2);
+  --ui-primary:var(--arc); --ui-primary-foreground:var(--arc-ink);
+  --ui-destructive:var(--stop);
+  --ui-ring:var(--arc); --ui-ring-border:var(--arc);
+  --ui-overlay:var(--scrim); --ui-shadow:var(--shadow-float);
+  --ui-radius:var(--r-ctl);
+  --ui-font-sans:var(--ui); --ui-font-size:var(--t-sm);
+}

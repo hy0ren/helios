@@ -43,6 +43,19 @@ test('load waits for health, loopback arguments, status/url and unload', async t
   assert.deepEqual(events.map(e => e.type), ['system', 'system']);
 });
 
+test('with no coder in the registry the general model writes code; a registered coder never borrows it', async t => {
+  const { manager, vault, model, dir, log } = await fixture(t);
+  await manager.load('general');
+  assert.equal(manager.url('coder'), `http://127.0.0.1:${model.port}`);
+  await manager.close();
+  const note = await vault.read('System/Models.md');
+  await vault.write(note.path, { ...note.fm, models: [model, { ...model, id: 'coder', role: 'coder', port: await port() }] }, note.body);
+  const m = await ModelManager.create(vault, log, { modelsDir: join(dir, 'weights'), executable: join(dir, 'llama-server'), freeMemory: () => 10e9, timeoutMs: 5000 });
+  t.after(() => m.close());
+  await m.load('general');
+  assert.equal(m.url('coder'), null);
+});
+
 test('memory refuses before spawn and unknown IDs reject', async t => {
   const { manager, dir } = await fixture(t, { freeMemory: () => 1e9 });
   await assert.rejects(manager.load('general'), /Not enough memory: needs 1.25 GB, 1.00 GB free/);
@@ -108,9 +121,8 @@ test('missing files/shards refuse load and defaults are persistent registry data
   await rm(await vault.resolve('System/Models.md'));
   const defaults = await ModelManager.create(vault, log, { modelsDir: join(vault.root, '../weights') });
   t.after(() => defaults.close());
-  assert.equal((await vault.read('System/Models.md')).fm.models.length, 2);
+  assert.equal((await vault.read('System/Models.md')).fm.models.length, 1);
   assert.equal(DEFAULT_MODELS[0].sizeGB, 111.334654778);
-  assert.equal(DEFAULT_MODELS[1].sizeGB, 48.528320544);
   await assert.rejects(defaults.load(DEFAULT_MODELS[0].id), /ENOENT/);
   const m = DEFAULT_MODELS[0]; const file = join(vault.root, `../weights/${m.repo}/${m.file}`);
   await mkdir(join(file, '..'), { recursive: true }); await writeFile(file, 'first shard');

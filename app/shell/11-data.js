@@ -82,7 +82,10 @@
     const store = stores.get(type) || {value: []};
     if (store.object) { Object.keys(store.object).forEach(k => delete store.object[k]); next.forEach(r => { store.object[r.id] = r; }); }
     store.value.splice(0, store.value.length, ...next); store.status = 'ready'; store.error = null; stores.set(type, store);
-    H.emit('data', {type}); if (H.current.section) H.rerender(); return list(type);
+    H.emit('data', {type});
+    // Notification data updates the badges and inbox through their own listener.
+    if (type !== 'notifications' && H.current.section) H.rerender();
+    return list(type);
   }
   async function load(type, source) {
     const generation=(generations.get(type)||0)+1;generations.set(type,generation);

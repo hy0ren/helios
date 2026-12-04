@@ -32,7 +32,8 @@ type GitCommitQuery = { commit: string; base?: string };
 type GitCommitFile = GitCommitQuery & { path: string };
 type GitLink = { link: string; path?: string; revision?: string };
 type GitExport = { exportPatch: true } & (GitCommitQuery | (GitBase & { revision: string }) | { link: string; revision: string });
-export type GitQuery = GitFile | GitBase | GitComparisonFile | GitWorktreeQuery | GitWorktreeStatusQuery | GitWorktreeCleanupQuery | GitWorktreeReviewQuery | GitHistoryQuery | GitCommitQuery | GitCommitFile | GitLink | GitExport;
+type GitGraphQuery = { graph: true; limit?: number; commit?: string };
+export type GitQuery = GitFile | GitBase | GitComparisonFile | GitWorktreeQuery | GitWorktreeStatusQuery | GitWorktreeCleanupQuery | GitWorktreeReviewQuery | GitHistoryQuery | GitCommitQuery | GitCommitFile | GitLink | GitExport | GitGraphQuery;
 type GitStatus = { branch: string; bases: string[]; files: { path: string; staged: string; working: string }[]; canPublish?: true };
 type GitChangedFiles = { files: { path: string; status: string }[] };
 type GitComparison = GitChangedFiles & { revision: string };
@@ -40,12 +41,16 @@ type GitHistory = { commits: { id: string; date: string; subject: string }[] };
 type GitLinkedCommit = GitChangedFiles & { commit: string };
 type GitPatch = { patch: string; omitted?: true; hunkRevision?: string };
 type GitWorktrees = { worktrees: { path: string; branch?: string; locked?: true }[] };
+export type GitGraphBranch = { ref: string; name: string; kind: 'local' | 'remote'; commit: string; current?: true; upstream?: string; ahead?: number; behind?: number; worktreePath?: string };
+export type GitGraphWorktree = { path: string; name: string; commit: string; branch?: string; detached?: true; locked?: true; current?: true; primary?: true };
+export type GitGraphCommit = { id: string; short: string; parents: string[]; time: number; date: string; author: string; subject: string };
+export type GitGraph = { cwd: string; head: string; branch: string; branches: GitGraphBranch[]; worktrees: GitGraphWorktree[]; commits: GitGraphCommit[]; truncated?: true };
 export type WorktreeRequest = { name: string; start: string; base?: string; branch?: string; attach?: true; carryEdits?: true };
 export type GitCheckpoint = { common: string; repository: string; commit: string; staged: string; working: string; newFiles?: string };
 type WorktreeOrigin = { checkpoint: GitCheckpoint } | { pullRepository: string; withPack?: (use:(pack:string)=>Promise<void>)=>Promise<void> };
 type GitWorktreeStatus = { changed: boolean };
 type GitWorktreeCleanup = { blockers: string[] };
-type GitReviewResult = GitStatus | GitComparison | GitPatch | GitWorktrees | GitWorktreeStatus | GitWorktreeCleanup | GitHistory | GitChangedFiles | GitLinkedCommit | null;
+type GitReviewResult = GitStatus | GitComparison | GitPatch | GitWorktrees | GitWorktreeStatus | GitWorktreeCleanup | GitHistory | GitChangedFiles | GitLinkedCommit | GitGraph | null;
 const exec = promisify(execFile);
 const creating = new Set<string>();
 const statusArgs = ['status', '--porcelain=v1', '-z', '--ignore-submodules=all', '--untracked-files=all', '--no-renames'];
@@ -130,9 +135,16 @@ async function linkedDirectories(cwd: string, protectedPaths: string[], policy: 
   return { gitDir, common };
 }
 
-async function worktreeChoices(list: string, cwd: string, common: string, protectedPaths: string[], policy: Awaited<ReturnType<typeof protection>>) {
-  const worktrees: GitWorktrees['worktrees'] = [];
-  const seen = new Set([cwd]);
+async function listValidatedWorktrees(
+  list: string,
+  cwd: string,
+  common: string,
+  protectedPaths: string[],
+  policy: Awaited<ReturnType<typeof protection>>,
+  includeCurrent: boolean
+): Promise<GitGraphWorktree[]> {
+  const worktrees: GitGraphWorktree[] = [];
+  const seen = new Set(includeCurrent ? [] : [cwd]);
   for (const record of list.split('\0\0')) {
     const [entry, ...fields] = record.split('\0');
     if (!entry.startsWith('worktree ') || fields.includes('bare')) continue;
@@ -145,13 +157,32 @@ async function worktreeChoices(list: string, cwd: string, common: string, protec
       const dotGit = join(path, '.git'), info = await lstat(dotGit);
       const repo = info.isDirectory() ? dotGit : info.isFile() ? (await linkedDirectories(path, protectedPaths, policy)).common : null;
       if (repo !== common) continue;
+      const headRaw = fields.find(f => f.startsWith('HEAD '))?.slice('HEAD '.length) ?? '';
+      const commit = commitId.test(headRaw) ? headRaw : '';
       const branch = fields.find(f => f.startsWith('branch refs/heads/'))?.slice('branch refs/heads/'.length);
       seen.add(path);
       const locked = fields.some(field => field === 'locked' || field.startsWith('locked '));
-      worktrees.push({ path, ...(branch ? { branch } : {}), ...(locked ? {locked:true} : {}) });
+      const detached = !branch && fields.includes('detached');
+      worktrees.push({
+        path,
+        name: basename(path) || path,
+        commit,
+        ...(branch ? { branch } : {}),
+        ...(detached ? { detached: true } : {}),
+        ...(locked ? { locked: true } : {}),
+        ...(path === cwd ? { current: true } : {}),
+        ...(info.isDirectory() ? { primary: true } : {}),
+      });
     } catch { /* A removed or unverifiable checkout can't be opened here. */ }
   }
-  return { worktrees };
+  return worktrees;
+}
+
+async function worktreeChoices(list: string, cwd: string, common: string, protectedPaths: string[], policy: Awaited<ReturnType<typeof protection>>) {
+  const rows = await listValidatedWorktrees(list, cwd, common, protectedPaths, policy, false);
+  return {
+    worktrees: rows.map(({ path, branch, locked }) => ({ path, ...(branch ? { branch } : {}), ...(locked ? { locked: true as const } : {}) }))
+  };
 }
 
 export async function prepareGitInit(scope: ScopeContext) {
@@ -1697,12 +1728,104 @@ export async function prepareGitBranchSwitch(scope:ScopeContext,ref:string,creat
   }};
 }
 
+async function readGraphHeads(checkout: Checkout) {
+  const { cwd, common, protectedPaths, policy, run } = checkout;
+  const [branchOut, headOut, wtListOut] = await Promise.all([
+    run(['symbolic-ref', '--quiet', 'HEAD'], true),
+    run(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], true),
+    run(['worktree', 'list', '--porcelain', '-z']),
+  ]);
+  const branch = branchOut.trim().replace(/^refs\/heads\//, '');
+  const headTrim = headOut.trim();
+  const head = commitId.test(headTrim) ? headTrim : '';
+  const worktrees = await listValidatedWorktrees(wtListOut, cwd, common, protectedPaths, policy, true);
+  const extraSet = new Set<string>();
+  if (head) extraSet.add(head);
+  for (const wt of worktrees) {
+    if (wt.detached && wt.commit) extraSet.add(wt.commit);
+  }
+  return { branch, head, worktrees, extraCommits: [...extraSet] };
+}
+
+async function readGitGraph(checkout: Checkout, limit = 80): Promise<GitGraph> {
+  const { cwd } = checkout;
+  const capped = Math.max(1, Math.min(200, Math.floor(limit || 80)));
+  const [{ branch, head, worktrees, extraCommits }, refsOut] = await Promise.all([
+    readGraphHeads(checkout),
+    checkout.run(['for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(symref)%09%(objectname)%09%(upstream:short)%09%(upstream:track)', 'refs/heads', 'refs/remotes']),
+  ]);
+  const worktreeByBranch = new Map<string, string>();
+  for (const wt of worktrees) {
+    if (wt.branch && !worktreeByBranch.has(wt.branch)) worktreeByBranch.set(wt.branch, wt.path);
+  }
+  const branches: GitGraphBranch[] = [];
+  for (const line of refsOut.split('\n')) {
+    if (!line) continue;
+    const [ref = '', symref = '', oid = '', upstream = '', track = ''] = line.split('\t');
+    if (symref || !commitId.test(oid)) continue;
+    if (!ref.startsWith('refs/heads/') && !ref.startsWith('refs/remotes/')) continue;
+    const kind = ref.startsWith('refs/heads/') ? 'local' : 'remote';
+    const name = ref.slice(kind === 'local' ? 'refs/heads/'.length : 'refs/remotes/'.length);
+    const aheadMatch = /\bahead (\d+)\b/.exec(track);
+    const behindMatch = /\bbehind (\d+)\b/.exec(track);
+    const worktreePath = kind === 'local' ? worktreeByBranch.get(name) : undefined;
+    branches.push({
+      ref,
+      name,
+      kind,
+      commit: oid,
+      ...(kind === 'local' && branch && name === branch ? { current: true as const } : {}),
+      ...(upstream ? { upstream } : {}),
+      ...(aheadMatch ? { ahead: Number(aheadMatch[1]) } : {}),
+      ...(behindMatch ? { behind: Number(behindMatch[1]) } : {}),
+      ...(worktreePath ? { worktreePath } : {}),
+    });
+  }
+  if (!branches.length && !extraCommits.length) {
+    return { cwd, head: '', branch, branches: [], worktrees, commits: [] };
+  }
+  const logOut = await checkout.run([
+    'log', '--topo-order', '-z', '--no-notes', '--no-show-signature', '-n', String(capped + 1),
+    '--date=short', '--format=%H%x00%P%x00%ct%x00%ad%x00%an%x00%s',
+    '--branches', '--remotes', ...extraCommits,
+  ]);
+  const fields = logOut.split('\0');
+  const commits: GitGraphCommit[] = [];
+  for (let i = 0; i + 5 < fields.length; i += 6) {
+    const id = fields[i];
+    if (!commitId.test(id)) continue;
+    const parents = fields[i + 1].split(/\s+/).filter(p => commitId.test(p));
+    const time = Number(fields[i + 2]) || 0;
+    commits.push({
+      id,
+      short: id.slice(0, 7),
+      parents,
+      time,
+      date: fields[i + 3],
+      author: fields[i + 4],
+      subject: fields[i + 5],
+    });
+  }
+  const truncated = commits.length > capped;
+  return {
+    cwd,
+    head,
+    branch,
+    branches,
+    worktrees,
+    commits: truncated ? commits.slice(0, capped) : commits,
+    ...(truncated ? { truncated: true as const } : {}),
+  };
+}
+
 export function gitReview(scope: ScopeContext): Promise<GitStatus | null>;
 export function gitReview(scope: ScopeContext, query: GitFile | GitComparisonFile | GitCommitFile | GitExport): Promise<GitPatch | null>;
 export function gitReview(scope: ScopeContext, query: GitCommitQuery): Promise<GitChangedFiles | null>;
 export function gitReview(scope: ScopeContext, query: { link: string; path: string; revision: string }): Promise<GitPatch | null>;
 export function gitReview(scope: ScopeContext, query: GitLink): Promise<GitLinkedCommit | null>;
 export function gitReview(scope: ScopeContext, query: GitHistoryQuery): Promise<GitHistory | null>;
+export function gitReview(scope: ScopeContext, query: { graph: true; commit: string }): Promise<GitChangedFiles | null>;
+export function gitReview(scope: ScopeContext, query: GitGraphQuery): Promise<GitGraph | null>;
 export function gitReview(scope: ScopeContext, query: GitBase): Promise<GitComparison | null>;
 export function gitReview(scope: ScopeContext, query: GitWorktreeReviewQuery & { selection: GitFile | GitComparisonFile | GitComparisonExport }): Promise<GitPatch | null>;
 export function gitReview(scope: ScopeContext, query: GitWorktreeReviewQuery & { selection: GitBase }): Promise<GitComparison | null>;
@@ -1754,6 +1877,16 @@ async function readGitReview(scope: ScopeContext, checkout: Checkout, query?: Gi
     if (path === undefined) return { files };
     if (!files.some(file => file.path === path)) throw Error('This file was not changed in this commit');
     return { patch: await run([...args, '-p', ...revisions, '--', path]) };
+  }
+  if (query && 'graph' in query) {
+    if (query.commit !== undefined) {
+      if (!commitId.test(query.commit)) throw Error('Invalid Git commit');
+      const { extraCommits } = await readGraphHeads(checkout);
+      const ids = (await run(['rev-list', '-n', '200', '--branches', '--remotes', ...extraCommits])).split('\n');
+      if (!ids.includes(query.commit)) throw Error('This commit is outside the recent graph commits. Refresh the graph.');
+      return commitDiff(query.commit);
+    }
+    return readGitGraph(checkout, query.limit);
   }
   if (query && 'worktrees' in query) {
     if (!('checkout' in query)) return worktreeChoices(await run(['worktree','list','--porcelain','-z']),cwd,common,protectedPaths,policy);

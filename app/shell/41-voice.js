@@ -80,11 +80,13 @@
     if (!recorder) { stop(); return; }
     const token = generation, r = recorder;
     state('thinking');
-    r.onstop = () => {
+    r.onstop = async () => {
       if (token !== generation) return;
       const blob = new Blob(chunks, { type: r.mimeType });
       recorder = null; chunks = [];
-      const { inlineContext, ...request } = turn?.request || {};
+      const options = await turn?.request;
+      if (token !== generation) return;
+      const { inlineContext, ...request } = options || {};
       const query = new URLSearchParams();
       Object.entries(request).forEach(([k, v]) => { if (v != null) query.set(k, typeof v === 'object' ? JSON.stringify(v) : v); });
       if (inlineContext?.length) {

@@ -73,6 +73,11 @@
     star: `<path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6z"/>`,
     bookmark: `<path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5L12 16.5l-6.5 4V5A1.5 1.5 0 0 1 7 3.5Z"/>`,
     smile: `<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4 4 0 0 0 7 0M9.5 9.5v.01M14.5 9.5v.01"/>`,
+    at: `<circle cx="12" cy="12" r="3.5"/><path d="M15.5 8.5v4.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.4 6.8"/>`,
+    bold: `<path d="M7.5 5h5.5a3.5 3.5 0 0 1 0 7H7.5zM7.5 12h6.5a3.5 3.5 0 0 1 0 7H7.5z"/>`,
+    code: `<path d="m9 7.5-4.5 4.5L9 16.5M15 7.5l4.5 4.5-4.5 4.5"/>`,
+    'code-block': `<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="m10 9.5-2.5 2.5 2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/>`,
+    quote: `<path d="M5.5 5.5v13M10 8h8.5M10 12h8.5M10 16h5.5"/>`,
     wallet: `<path d="M4 8a2.5 2.5 0 0 1 2.5-2.5h10.5v3"/><rect x="4" y="8.5" width="16.5" height="11" rx="2.5"/><path d="M16 14h1.5"/>`,
     activity: `<path d="M3.5 12h4l2.5-6 4 12 2.5-6h4"/>`,
     book: `<path d="M5 18.5V6a2.5 2.5 0 0 1 2.5-2.5H19v13H7.5A2.5 2.5 0 0 0 5 19a2.5 2.5 0 0 0 2.5 2.5H19"/>`,
@@ -345,7 +350,8 @@
         { id: 'day-1017', label: 'Sat, Oct 17', icon: 'note', kind: 'note' }
       ] }
     ] },
-    { id: 'pillars', label: 'Pillars', icon: 'pillars', def: 'social:Friendship', tree: [
+    { id: 'pillars', label: 'Pillars', icon: 'pillars', def: 'overview', tree: [
+      { id: 'overview', label: 'Overview', icon: 'grid' },
       { id: 'professional', label: 'Professional', icon: 'briefcase', kids: kids('professional', ['Career', 'Academic', 'Clubs', 'Research', 'Personal projects']) },
       { id: 'social', label: 'Social', icon: 'users', kids: kids('social', ['Friendship', 'Family', 'Professional network', 'Mentorship']) },
       { id: 'romantic', label: 'Romantic', icon: 'heart', kids: kids('romantic', ['Alex']) },
@@ -634,7 +640,8 @@
   function rowHtml(sec, n, kid) {
     const b = n.badge, badge = badgeHtml(b);
     const desc = n.ai || `${sec.label}: ${kid ? kid.label + ', ' : ''}${n.label}`;
-    const row = `<a class="t-row${kid ? ' kid' : ''}${n.dim ? ' dim' : ''}" href="${hashFor(sec.id, n.id)}" data-page="${esc(n.id)}"${b && b.label ? ` data-tip="${esc(b.label)}"` : ''}${ai(desc, n.kind, n.actions)}>` +
+    const projectChat = H.live && sec.id === 'chats' && /^chat-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(n.id) && H.workspace?.projects?.().some(s => s.id === n.id);
+    const row = `<a class="t-row${kid ? ' kid' : ''}${n.dim ? ' dim' : ''}" href="${hashFor(sec.id, n.id)}" data-page="${esc(n.id)}"${projectChat ? ' draggable="true" data-project-chat-drag' : ''}${b && b.label ? ` data-tip="${esc(b.label)}"` : ''}${ai(desc, n.kind, n.actions)}>` +
       `${kid ? '' : icon(n.icon || 'note')}<span class="t-label">${esc(n.label)}</span>${badge}</a>`;
     return H.live && sec.id === 'chats' ? `<div class="t-item t-chat">${row}<button class="t-chat-trash" type="button" data-chat-trash="${esc(n.id)}" aria-label="Move ${esc(n.label)} to Trash" data-tip="Move to Trash">${icon('trash')}</button></div>` : row;
   }
@@ -940,7 +947,7 @@
 
   /* ---------- dialogs ---------- */
   let dlgN = 0;
-  /* opt: {title, text, fields (HTML), submit (label), onSubmit(form) -> true | error message, init(dialog)} */
+  /* onSubmit returns true to close, or an error message. It can return a promise. */
   function openDialog(opt) {
     const id = 'dlg-t' + (++dlgN);
     const d = document.createElement('dialog');
@@ -953,21 +960,36 @@
     if (H.motion) H.motion.dialog(d);
     const back = document.activeElement;
     const form = d.querySelector('form'), err = d.querySelector('.dlg-error');
+    const submit = form.querySelector('[type=submit]'), cancel = form.querySelector('[data-cancel]');
+    let saving = false;
     d.addEventListener('close', () => { d.remove(); if (back && back.isConnected && back.focus) back.focus(); });
+    d.addEventListener('cancel', e => { if (saving) e.preventDefault(); });
     d.addEventListener('click', (e) => {
-      if (e.target.closest('[data-cancel]')) { d.close(); return; }
+      if (e.target.closest('[data-cancel]')) { if (!saving) d.close(); return; }
       if (e.target === d) {
         const r = d.getBoundingClientRect();
-        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+        if (!saving && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) d.close();
       }
       const pick = e.target.closest('[data-pick]');
       if (pick) {
         $$(`[data-pick="${pick.dataset.pick}"]`, d).forEach(b => b.setAttribute('aria-pressed', String(b === pick)));
       }
     });
-    form.addEventListener('submit', (e) => {
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const res = opt.onSubmit(form, d);
+      if (saving) return;
+      let res = opt.onSubmit(form, d);
+      if (res?.then) {
+        saving = submit.disabled = cancel.disabled = true;
+        submit.textContent = 'Saving…';
+        err.hidden = true;
+        try { res = await res; }
+        catch (error) { res = error.message; }
+        finally {
+          saving = submit.disabled = cancel.disabled = false;
+          submit.textContent = opt.submit;
+        }
+      }
       if (res === true) { d.close(); return; }
       err.textContent = res; err.hidden = false;
       const first = form.querySelector('input'); if (first) first.focus();
@@ -1038,7 +1060,7 @@
         let id = 'u-' + slug(name), i = 2;
         while (section(id)) id = 'u-' + slug(name) + '-' + i++;
         const tree = STARTS[picked(d, 'start') || 'blank']();
-        if (H.live) { H.spaces.create('section', name, picked(d, 'icon') || 'folder', tree.map(({ label, icon }) => ({ label, icon }))); return true; }
+        if (H.live) return H.spaces.create('section', name, picked(d, 'icon') || 'folder', tree.map(({ label, icon }) => ({ label, icon })));
         tree.forEach(n => { n.isNew = true; });
         H.sections.push({ id, label: name, icon: picked(d, 'icon') || 'folder', def: 'home', tree, user: true });
         buildSwitcher();
@@ -1053,15 +1075,15 @@
     const sec = section('pillars');
     openDialog({
       title: 'Add pillar',
-      text: 'Pillars are the big areas of your life. Each one gets a folder in your vault, and Helios keeps an eye on it in your briefings.',
+      text: 'Each pillar gets a folder in your vault.',
       fields: field('Name', 'name', 'Creative, Faith, Learning') +
-        field('Areas', 'areas', 'Writing, Photography', 'Optional. Separate areas with commas; each becomes a page, like Friendship under Social.'),
+        field('Pages (optional)', 'areas', 'Writing, Photography', 'Separate page names with commas.'),
       submit: 'Add pillar',
       onSubmit(form) {
         const name = val(form, 'name').trim();
         if (!name) return 'Give the pillar a name.';
         const areas = val(form, 'areas').split(',').map(s => s.trim()).filter(Boolean);
-        if (H.live) { H.spaces.create('pillar', name, 'pillars', areas.map(label => ({ label }))); return true; }
+        if (H.live) return H.spaces.create('pillar', name, 'pillars', areas.map(label => ({ label })));
         const id = uniqueId(sec, slug(name));
         const node = { id, label: name, icon: 'pillars', isNew: true, kids: areas.map(a => ({ id: id + ':' + a, label: a, isNew: true })) };
         const at = sec.tree.findIndex(n => n.add);
@@ -1245,6 +1267,15 @@
       }
     });
     find.addEventListener('blur', () => { if (!find.value) closeFind(); });
+    $('#tree').addEventListener('dragstart', e => {
+      const row = e.target.closest('[data-project-chat-drag]');
+      if (!row || !e.dataTransfer) return;
+      H.draggedProjectChat = row.dataset.page;
+      e.dataTransfer.effectAllowed = 'copy';
+      e.dataTransfer.clearData();
+      e.dataTransfer.setData('application/x-helios-project-chat', row.dataset.page);
+    });
+    $('#tree').addEventListener('dragend', () => { H.draggedProjectChat = ''; });
     $('#tree').addEventListener('click', (e) => {
       const fold = e.target.closest('.tree-ghead, .t-toggle');
       if (fold) { setOpen(fold, fold.getAttribute('aria-expanded') !== 'true'); return; }

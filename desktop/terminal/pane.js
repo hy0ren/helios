@@ -27,7 +27,7 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
       for(const [text,attributes] of row){
         const span=document.createElement('span');
         span.textContent=text;
-        const fg=color(attributes.fg,'#d6dfec'), bg=color(attributes.bg,'#0a0e13');
+        const fg=color(attributes.fg,'#f5f7fa'), bg=color(attributes.bg,'#0d1016');
         span.style.color=attributes.reverse?bg:fg;span.style.backgroundColor=attributes.reverse?fg:bg;
         if(attributes.bold)span.style.fontWeight='bold';
         if(attributes.underline)span.style.textDecoration='underline';
