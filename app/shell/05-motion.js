@@ -30,6 +30,29 @@
       { opacity: 1, translate: '0 0' }
     ], { duration: 180 });
   }
+  /* A page change: the page left (already lifted into a .page-ghost) blurs away against the direction of travel while the new
+     page's head and displays slide in one after another from it. dir is 1 moving down the rail or tree, -1 moving up. */
+  const swing = 'cubic-bezier(.32,.72,0,1)';
+  const TILE = '.page-head,.mfd,.lgroup,.plate,.stat-card';
+  function tiles(page) {
+    const picks = Array.from(page.querySelectorAll(TILE)).filter(t => !t.parentElement.closest(TILE));
+    const loose = Array.from(page.children).filter(c => !c.matches(TILE) && !c.querySelector(TILE));
+    return picks.concat(loose).sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1).slice(0, 24);
+  }
+  function pageSwap(ghost, page, dir = 1) {
+    if (ghost) {
+      const gone = () => ghost.remove();
+      const a = animate(ghost, [
+        { opacity: 1 },
+        { opacity: 0, translate: `0 ${dir * -22}px`, scale: '.985', filter: 'blur(5px)' }
+      ], { duration: 200, easing: swing, fill: 'forwards' });
+      if (a) a.finished.then(gone, gone); else gone();
+    }
+    tiles(page).forEach((t, i) => animate(t, [
+      { opacity: 0, translate: `0 ${dir * 28}px`, scale: '.97', filter: 'blur(6px)' },
+      { opacity: 1, translate: '0 0', scale: '1', filter: 'blur(0)' }
+    ], { duration: 500, delay: 50 + Math.min(i, 8) * 45, easing: swing, fill: 'backwards' }));
+  }
   function exit(el, done, options) {
     const style = getComputedStyle(el);
     const animation = animate(el, [
@@ -98,5 +121,5 @@
       });
     }
   });
-  H.motion = { animate, enter, switchView, exit, disclosure, dialog, reduced, easing };
+  H.motion = { animate, enter, switchView, pageSwap, exit, disclosure, dialog, reduced, easing };
 })();

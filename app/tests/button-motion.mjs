@@ -96,9 +96,9 @@ try {
     window.viewAnimations = [];
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (frames, options) {
-      if (this.matches('#main-scroll > .page, #hp-thread')) {
-        window.viewAnimations.push({ view: this.id || 'page', from: frames[0], duration: options.duration });
-      }
+      if (this.matches('#hp-thread')) window.viewAnimations.push({ view: this.id, from: frames[0], duration: options.duration });
+      else if (this.matches('.page-ghost')) window.viewAnimations.push({ view: 'ghost', to: frames[1], duration: options.duration });
+      else if (this.closest('#main-scroll > .page')) window.viewAnimations.push({ view: 'tile', from: frames[0], delay: options.delay, duration: options.duration });
       return animate.call(this, frames, options);
     };
   });
@@ -108,9 +108,12 @@ try {
   await viewAnimations();
   await page.locator('#tree a[data-page="jobs"]').click();
   await page.locator('#main-scroll > .view-jobs').waitFor();
-  const [navigation] = await viewAnimations();
-  assert.equal(navigation.view, 'page');
-  assert.ok(navigation.duration <= 200 && navigation.from.opacity >= .7, 'navigation is quick and remains readable');
+  const navigation = await viewAnimations();
+  const ghost = navigation.find(a => a.view === 'ghost'), arriving = navigation.filter(a => a.view === 'tile');
+  assert.ok(ghost && ghost.duration <= 200 && ghost.to.opacity === 0, 'the page left blurs away quickly');
+  assert.ok(arriving.length >= 2, 'the new page arrives display by display');
+  assert.ok(arriving.every(a => a.duration <= 500 && a.delay <= 410), 'the entrance stays short');
+  await page.waitForFunction(() => !document.querySelector('.page-ghost'));
   await page.evaluate(() => {
     Helios.rerender();
     Helios.navigate('command', 'jobs');
@@ -118,6 +121,12 @@ try {
   });
   await page.waitForFunction(() => Helios.query['motion-test'] === '1');
   assert.deepEqual(await viewAnimations(), [], 'same-page updates do not replay navigation');
+  const ink = page.locator('#rail-secs .rail-ink');
+  await page.locator('#rail-secs [data-sec="pillars"]').click();
+  await page.waitForFunction(() => Helios.current.section === 'pillars');
+  const down = (await viewAnimations()).filter(a => a.view === 'tile');
+  assert.ok(down.length && parseFloat(String(down[0].from.translate).split(' ')[1]) > 0, 'moving down the rail, the new page rises from below');
+  assert.equal(await ink.evaluate(el => el.style.translate), await page.locator('#rail-secs [data-sec="pillars"]').evaluate(b => `${b.offsetLeft}px ${b.offsetTop}px`), 'the rail selection slides to the section picked');
 
   const tabs = page.locator('#hp-tabs-list');
   const selected = tabs.locator('[role="tab"][aria-selected="true"]');

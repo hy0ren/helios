@@ -522,6 +522,7 @@
     const changed = H.current.section !== sec.id || H.current.page !== page;
     const secChanged = H.current.section !== sec.id;
     const switching = changed && H.current.section !== null;
+    navDir = travel(sec.id, page);
     H.current = { section: sec.id, page };
     lastPage[sec.id] = page;
     if (query.noagent) closePanel(true);
@@ -529,6 +530,18 @@
     if (changed) H.emit('navigate', { section: sec.id, page });
     if (sec.id !== 'settings' && sec.id !== treeSec) buildTree(true);
     render(true, switching && sec.id !== 'settings');
+  }
+
+  /* which way a page change moves: down (1) or up (-1) the rail for a new section, the tree within one */
+  let navDir = 1;
+  function travel(sid, page) {
+    const { section: was, page: from } = H.current;
+    if (was !== sid) {
+      const ids = H.sections.filter(s => !s.hidden).map(s => s.id);
+      return ids.indexOf(sid) < ids.indexOf(was) ? -1 : 1;
+    }
+    const rows = $$('#tree .t-row[data-page]').map(r => r.dataset.page);
+    return rows.indexOf(page) > -1 && rows.indexOf(page) < rows.indexOf(from) ? -1 : 1;
   }
 
   /* ---------- rendering ---------- */
@@ -573,6 +586,18 @@
       const h1 = el.querySelector('.page-head h1');
       if (h1) h1.append(' ', b); else el.prepend(b);
     }
+    /* the page being left keeps its place in a ghost layer behind the new one while it blurs away (H.motion.pageSwap) */
+    const leaving = switching && !booting && H.motion ? scroller.firstElementChild : null;
+    let ghost = null;
+    scroller.parentElement.querySelectorAll(':scope > .page-ghost').forEach(g => g.remove());
+    if (leaving) {
+      ghost = document.createElement('div');
+      ghost.className = 'page-ghost'; ghost.inert = true; ghost.setAttribute('aria-hidden', 'true');
+      ghost.style.width = scroller.clientWidth + 'px';
+      leaving.style.marginTop = -scroller.scrollTop + 'px';
+      ghost.append(leaving);
+      scroller.parentElement.append(ghost);
+    }
     scroller.getAnimations({ subtree: true }).forEach(a => a.cancel());
     scroller.replaceChildren(el);
     scroller.dataset.sk = booting ? skKey : '';
@@ -590,7 +615,7 @@
         if (selection && replacement.setSelectionRange) replacement.setSelectionRange(...selection);
       }
     }
-    if (switching && !booting && H.motion) H.motion.switchView(el);
+    if (switching && !booting && H.motion) H.motion.pageSwap(ghost, el, navDir);
     document.title = ctx.label + ' - Helios';
     markCurrent();
     H.emit('render', { section: sec.id, page, el, query: H.query });
@@ -624,11 +649,23 @@
 
   /* ---------- icon rail (sections; user-added ones sit above the "+") ---------- */
   function buildSwitcher() {
-    $('#rail-secs').innerHTML = H.sections.filter(s => !s.hidden).map((s, i) =>
+    $('#rail-secs').innerHTML = '<span class="rail-ink off" aria-hidden="true"></span>' + H.sections.filter(s => !s.hidden).map((s, i) =>
       `<button type="button" class="rail-btn" data-sec="${esc(s.id)}" aria-label="${esc(s.label)}" data-tip="${esc(s.label)}"${i < 9 ? ` data-keys="⌘ ${i + 1}"` : ''}>${icon(s.icon)}</button>`
     ).join('') + `<span class="rail-sep" role="separator"></span>` +
       `<button type="button" class="rail-btn rail-add" data-add="section" aria-label="Add section" data-tip="Add section">${icon('plus')}</button>`;
     markCurrent();
+  }
+
+  /* the sliding selection behind the current section's button; it jumps without sliding the first time it appears */
+  function placeInk() {
+    const ink = $('#rail-secs .rail-ink'), on = $('#rail-secs .rail-btn[aria-current="page"]');
+    if (!ink) return;
+    if (!on) { ink.classList.add('off'); return; }
+    const first = ink.classList.contains('off');
+    ink.classList.toggle('still', first);
+    ink.style.translate = `${on.offsetLeft}px ${on.offsetTop}px`;
+    ink.classList.remove('off');
+    if (first) requestAnimationFrame(() => ink.classList.remove('still'));
   }
 
   /* ---------- tree ---------- */
@@ -713,6 +750,7 @@
     $$('#rail .rail-btn[data-sec]').forEach(b => {
       if (b.dataset.sec === sid) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
+    placeInk();
     $$('#tree .t-row[data-page]').forEach(r => {
       const on = r.dataset.page === page;
       if (on) {
