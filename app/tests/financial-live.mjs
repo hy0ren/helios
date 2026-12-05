@@ -10,6 +10,8 @@ import { tmpdir, homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import { ConnectorCache } from '../../brain/src/connector-cache.ts';
+import { localDay } from '../../brain/src/dates.ts';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), require = createRequire(import.meta.url);
 let chromium;
@@ -32,6 +34,15 @@ const svc = ref => ({ sensitivity: 'local', source: { kind: 'service', ref } });
 await put('Pillars/Financial/Accounts/chk.md', { type: 'account', ...svc('plaid:chk'), name: 'Checking', mask: '2290', kind: 'depository', sub: 'checking', cash: 3380.55, current: 3380.55 });
 await put('Pillars/Financial/Accounts/sav.md', { type: 'account', ...svc('plaid:sav'), name: 'Ally HYSA', mask: '', kind: 'depository', sub: 'savings', cash: 11240, current: 11240 });
 await put('Pillars/Financial/Holdings/vti.md', { type: 'holding', ...svc('plaid:vti'), id: 'hold-vti', t: 'VTI', n: 'Vanguard Total', sh: 10, px: 250, d: 0, plaid: [{ sh: 10, px: 200, date: '2026-10-27' }] });
+const dataDir = join(home, 'Library', 'Application Support', 'Helios');
+await mkdir(dataDir, { recursive: true, mode: 0o700 });
+const cache = new ConnectorCache(join(dataDir, 'index.db'));
+const transactions = [24, 0].map((hours, i) => ({
+  id: 'tx-review-' + i, item: 'fixture', account: 'chk', date: localDay(new Date(Date.now() - hours * 3600000)),
+  merchant: 'Trail Supply', amount: -48, currency: 'USD', category: 'GENERAL_MERCHANDISE'
+}));
+cache.putTransactions(transactions, []);
+cache.close();
 const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 try {
@@ -40,6 +51,9 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
+  await page.route('**/api/transactions', route => route.fulfill({ json: transactions.map(t => ({
+    ...t, createdAt: t.date, updatedAt: t.date, provenance: { kind: 'service', ref: t.id }
+  })) }));
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
@@ -52,6 +66,18 @@ try {
   await main.getByText('$14,621 in cash', { exact: false }).waitFor();
   assert.equal(await main.locator('.page-sample').count(), 0, 'Financial is live');
   assert.ok(!/Chase Sapphire|Amex Gold|Fidelity/.test(await main.textContent()), 'no prototype accounts');
+  const balances = main.locator('[data-pillar-plot="account-balances"]');
+  const savings = balances.getByRole('button', { name: 'Ally HYSA, $11,240.00' });
+  await savings.click();
+  assert.equal(await savings.getAttribute('aria-pressed'), 'true');
+
+  await page.evaluate(() => Helios.navigate('pillars', 'financial:Checking'));
+  const spending = main.locator('[data-pillar-plot="monthly-spending"]');
+  await spending.getByRole('button', { name: /\$48\.00/ }).first().click();
+  await spending.getByText('Trail Supply · $48.00', { exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Needs review (1)' }).click();
+  await main.getByRole('button', { name: 'Mark reviewed' }).click();
+  await main.getByText('No flagged entries left to review.').waitFor();
 
   await page.evaluate(() => Helios.navigate('pillars', 'financial:Brokerage'));
   await main.getByText('from Plaid').first().waitFor();
@@ -70,5 +96,5 @@ try {
 } finally {
   await browser?.close();
   await new Promise(ok => { if (brain.exitCode !== null) return ok(); brain.once('exit', ok); brain.kill('SIGTERM'); });
-  await rm(work, { recursive: true, force: true });
+  await rm(work, { recursive: true, force: true, maxRetries: 5 });
 }

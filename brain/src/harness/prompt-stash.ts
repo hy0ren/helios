@@ -4,7 +4,7 @@ import { open, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MAX_SCREENSHOTS, validScreenshot } from './image.ts';
 
-type Excerpt = {name:string;text:string;at?:number} & ({kind?:'file'} | {kind:'paste'} | {kind:'upload';uploadId:string} | {kind:'reply';source:number;comment?:string;localOnly?:boolean});
+type Excerpt = {name:string;text:string;at?:number} & ({kind?:undefined} | {kind:'file'|'diff';comment?:string} | {kind:'paste'} | {kind:'upload';uploadId:string} | {kind:'reply';source:number;comment?:string;localOnly?:boolean});
 type PromptImage = {kind:'attachment'|'preview';data:string};
 type PromptDraft = {text:string;excerpts?:Excerpt[];localOnly?:boolean;image?:PromptImage;images?:PromptImage[]};
 type StashedPrompt = PromptDraft & {id:string;createdAt:string};
@@ -57,10 +57,16 @@ function draft(value: unknown): PromptDraft {
     } else if (item.kind === 'paste') {
       size += 'Pasted text\n'.length;
       excerpts.push({...content,kind:'paste'});
+    } else if (item.kind === 'file' || item.kind === 'diff') {
+      const {comment} = item;
+      if (comment !== undefined && (typeof comment !== 'string' || comment.length > 4000)) throw Error('Invalid excerpt comment');
+      const note = comment?.trim();
+      size += (item.kind === 'file' ? 'File excerpt from \n' : 'Diff excerpt from \n').length + item.name.length + (note ? '\n\nComment: '.length + note.length : 0);
+      excerpts.push({...content,kind:item.kind,...(comment ? {comment} : {})});
     } else {
-      if (item.kind !== undefined && item.kind !== 'file') throw Error('Invalid prompt excerpt');
-      size += (item.kind === 'file' ? 'File excerpt from \n' : 'Terminal excerpt from \n').length + item.name.length;
-      excerpts.push({...content,...(item.kind ? {kind:item.kind} : {})});
+      if (item.kind !== undefined) throw Error('Invalid prompt excerpt');
+      size += 'Terminal excerpt from \n'.length + item.name.length;
+      excerpts.push(content);
     }
     if (size > MAX_TEXT) throw Error('Invalid prompt draft');
   }

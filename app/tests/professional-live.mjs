@@ -58,6 +58,25 @@ try {
   assert.match(await main.textContent(), /in 5 days/);
   assert.equal(await main.locator('.page-sample').count(), 0, 'Career is live');
   assert.ok(!/Fathom|Lattice Pay|Chris Novak is waiting/.test(await main.textContent()), 'no prototype roles');
+  const stages = main.locator('[data-pillar-plot="career-stages"]');
+  const offer = stages.getByRole('button', { name: 'Offer, 1 role' });
+  await offer.click();
+  assert.equal(await offer.getAttribute('aria-pressed'), 'true');
+  assert.equal(await main.locator('[data-work-stage="offer"]').getAttribute('data-highlight'), 'true');
+  await offer.press('ArrowLeft');
+  assert.equal(await stages.getByRole('button', { name: 'Interviewing, 0 roles' }).evaluate(el => document.activeElement === el), true);
+  await main.getByRole('button', { name: 'Move stage for Harbor & Pine - Summer analyst' }).click();
+  const move = page.getByRole('dialog', { name: 'Move stage' });
+  await move.locator('ui-select:defined ui-select-trigger:defined').waitFor();
+  await move.locator('ui-select-trigger button').click();
+  await move.getByRole('option', { name: 'Accepted', exact: true }).click();
+  assert.equal(await move.locator('form').evaluate(form => new FormData(form).get('stage')), 'accepted');
+  const moveResponse = page.waitForResponse(r => r.url().endsWith('/api/professional/stage'));
+  await move.getByRole('button', { name: 'Move role' }).click();
+  const moved = await moveResponse;
+  assert.equal(moved.status(), 200, await moved.text());
+  await main.locator('[data-work-stage="accepted"]').getByText('Harbor & Pine - Summer analyst').waitFor();
+  assert.match(await readFile(join(vault, 'Helios/Pillars/Professional/Career/Roles/Harbor & Pine - Summer analyst.md'), 'utf8'), /stage: accepted/);
   await main.locator('[data-linkedin]').setInputFiles(join(work, 'export.zip'));
   await page.locator('.toast', { hasText: 'Imported LinkedIn: 1 new' }).waitFor();
   const chris = await readFile(join(vault, 'Helios/People/Chris Novak.md'), 'utf8');
@@ -66,6 +85,7 @@ try {
   await page.evaluate(() => Helios.navigate('pillars', 'professional:Academic'));
   await main.getByText('Projected term GPA is 3.70.', { exact: false }).waitFor();
   assert.match(await main.textContent(), /Stochastic processes is your lowest class/);
+  await main.locator('[data-pillar-plot="academic-grades"]').getByRole('button', { name: 'Algorithms, 95%' }).click();
 
   await page.evaluate(() => Helios.navigate('pillars', 'professional'));
   await main.getByText('Answer by').first().waitFor();
@@ -76,5 +96,5 @@ try {
 } finally {
   await browser?.close();
   await new Promise(ok => { if (brain.exitCode !== null) return ok(); brain.once('exit', ok); brain.kill('SIGTERM'); });
-  await rm(work, { recursive: true, force: true });
+  await rm(work, { recursive: true, force: true, maxRetries: 5 });
 }

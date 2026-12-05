@@ -1,10 +1,14 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, readdir, readFile, realpath } from 'node:fs/promises';
+import { sep } from 'node:path';
+import { listSkillFiles } from '../hub/skill-files.ts';
 import { parse } from 'yaml';
 import type { Vault } from '../vault.ts';
 import type { Tool } from './tools/types.ts';
 
 // The tool hub's skills (Helios/Tools/skills/<name>/SKILL.md). The model sees each one's name and description; a body
-// enters the context only when loaded (the model calls load_skill, or Daniel types /skill <name>).
+// enters the context only when loaded (the model calls load_skill, or Daniel types /skill <name>). A skill is a folder: loading
+// lists the files beside SKILL.md, and load_skill with `file` reads one text file inside that folder, never through a link.
 const ROOT = 'Tools/skills', NAME = /^[A-Za-z0-9][\w.-]{0,60}$/, LIMIT = 64 * 1024;
 
 export function createSkills(o: { vault: Pick<Vault, 'resolve'> }) {
@@ -21,10 +25,25 @@ export function createSkills(o: { vault: Pick<Vault, 'resolve'> }) {
       }
       return out;
     },
-    async load(name: string): Promise<string> {
+    async load(name: string, rel?: string): Promise<string> {
       if (typeof name !== 'string' || !NAME.test(name)) throw new Error('No such skill');
       const text = await file(name).catch(() => { throw new Error(`No skill called ${name}`); });
-      return split(text).body.slice(0, LIMIT);
+      const dir = await o.vault.resolve(`${ROOT}/${name}`);
+      if (rel === undefined) {
+        const files = [...(await listSkillFiles(dir, { hash: false }).catch(() => null) ?? new Map()).keys()].filter(f => f !== 'SKILL.md');
+        const list = files.length ? `\n\nFiles in this skill (read one with load_skill and file):\n${files.slice(0, 200).map(f => `- ${f}`).join('\n')}${files.length > 200 ? `\n… and ${files.length - 200} more` : ''}` : '';
+        return split(text).body.slice(0, LIMIT) + list;
+      }
+      if (typeof rel !== 'string' || rel.startsWith('/') || rel.split('/').some(p => !p || p === '.' || p === '..') || rel.includes('\0')) throw new Error('No such file in this skill');
+      const root = await realpath(dir), abs = await o.vault.resolve(`${ROOT}/${name}/${rel}`);
+      const fh = await open(abs, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => { throw new Error(`No file ${rel} in ${name}`); });
+      try {
+        // The folder itself mustn't be reached through a link either: the file's real place must be inside it.
+        if (!(await fh.stat()).isFile() || !(await realpath(abs)).startsWith(root + sep)) throw new Error(`No file ${rel} in ${name}`);
+        const buf = Buffer.alloc(LIMIT), { bytesRead } = await fh.read(buf, 0, LIMIT, 0);
+        if (buf.subarray(0, bytesRead).includes(0)) throw new Error(`${rel} isn't a text file`);
+        return buf.subarray(0, bytesRead).toString('utf8');
+      } finally { await fh.close(); }
     },
   };
 }
@@ -32,12 +51,13 @@ export type Skills = ReturnType<typeof createSkills>;
 
 export const skillTool = (skills: Pick<Skills, 'load'>): Tool => {
   const preflight = async (input: any) => {
-    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => k !== 'name') || typeof input.name !== 'string') throw new Error('Invalid tool input');
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => k !== 'name' && k !== 'file') || typeof input.name !== 'string'
+      || (input.file !== undefined && typeof input.file !== 'string')) throw new Error('Invalid tool input');
   };
-  return { name: 'load_skill', description: 'Load a skill by name: its instructions for a kind of task.', risk: 'read',
-    schema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string' } } }, preflight,
+  return { name: 'load_skill', description: 'Load a skill by name: its instructions for a kind of task. Pass file to read one of the files it lists.', risk: 'read',
+    schema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string' }, file: { type: 'string', description: 'A path the skill lists, like reference/guide.md' } } }, preflight,
     async run(input) {
-      try { await preflight(input); return { ok: true, output: await skills.load((input as { name: string }).name) }; }
+      try { await preflight(input); const { name, file } = input as { name: string; file?: string }; return { ok: true, output: await skills.load(name, file) }; }
       catch (e) { return { ok: false, output: (e as Error).message }; }
     } };
 };

@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ToolAdapter, Master, McpServer } from '../master.ts';
 import { jsonServers, listSkills, readText, standard, toStandard, writeShared } from './files.ts';
@@ -33,7 +33,7 @@ async function plugins(home: string) {
   return { skills, mcp, from, odd };
 }
 
-export function claudeAdapter(home: string, master: Pick<Master, 'skill'>): ToolAdapter {
+export function claudeAdapter(home: string, master: Pick<Master, 'skillDir'>): ToolAdapter {
   const files = { skills: join(home, SKILLS), instructions: join(home, INSTRUCTIONS) }, mcp = jsonServers(join(home, CONFIG), 'mcpServers', standard, toStandard);
   const ownSkill = (name: string) => readText(join(files.skills, name, 'SKILL.md'));
   return {
@@ -60,5 +60,6 @@ export function claudeAdapter(home: string, master: Pick<Master, 'skill'>): Tool
       await mcp.write(state, only); await writeShared(files, master, state, only);
     },
     async skill(name) { const file = (await plugins(home)).skills.get(name)?.file; return await ownSkill(name) ?? (file ? readText(file) : null); },
+    async skillDir(name) { if (await ownSkill(name) !== null) return join(files.skills, name); const file = (await plugins(home)).skills.get(name)?.file; return file ? dirname(file) : null; },
   };
 }

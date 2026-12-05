@@ -66,7 +66,11 @@
     const r = await fetch('/api/push/subscribe', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'content-type': 'application/json' }, auth), body: JSON.stringify(sub.toJSON()) });
     return r.ok;
   };
-  if (pushable()) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  H.on('start', () => {
+    if (H.live && window.isSecureContext && /^https?:$/.test(location.protocol) && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  });
 
   H.on('data', ({ type }) => { if (type === 'notifications' && H.data.status(type).status === 'ready') changed(); });
   H.on('start', sync);

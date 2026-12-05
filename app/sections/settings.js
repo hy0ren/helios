@@ -417,13 +417,22 @@
       else H.notify.enablePush().then(() => H.rerender(), err => H.toast(err.message));
     };
     el.addEventListener('change', change); el.addEventListener('input', input); el.addEventListener('keydown', keydown); el.addEventListener('click', click);
+    el.addEventListener('valuechange', e => {
+      if (e.target.matches('[data-set="p:projectFollowup"]') && e.detail.value != null) apply(e.target, e.detail.value);
+    }, true);
+    el.addEventListener('checkedchange', e => {
+      if (e.target.matches('ui-switch[data-pref="projectMarkdown"]')) H.prefs.set('projectMarkdown',e.detail.value ? '1' : '');
+    }, true);
   }
   const pages = {
     general: { title: 'General', body: () =>
       h.group('Chats', h.lrow('Working group', 'Group unpinned project chats that are running or watching a pull request.',
         toggle('p:workingGroup', H.prefs.flag('workingGroup'), 'Working group')) +
         h.lrow('Default local permissions', 'Approval policy new chats and project sessions start with.',
-          select('p:localPermissions', (H.LOCAL_PERMISSIONS || []).map(([v, l]) => [v, l]), H.prefs.localPermissions(), 'Default local permissions'))) +
+          select('p:localPermissions', (H.LOCAL_PERMISSIONS || []).map(([v, l]) => [v, l]), H.prefs.localPermissions(), 'Default local permissions')) +
+        h.lrow('Live Markdown', 'Show formatting as you type in project chats.',
+          '<ui-switch class="set-markdown-switch" data-pref="projectMarkdown" aria-label="Live Markdown"'+
+          (H.prefs.flag('projectMarkdown') ? ' default-checked' : '')+'><ui-switch-thumb></ui-switch-thumb></ui-switch>')) +
       h.group('Notifications', notificationRows()) +
       h.group('Everything else', [['Usage', 'command', 'usage', 'Subscription limits and resets'], ['Connectors', 'connectors', 'linked', 'Linked accounts and their health'], ['Plugins', 'plugins', 'overview', 'Skills, MCP servers and tools'], ['Local models', 'command', 'models', 'Load or add models on this Mac'], ['Offline knowledge', 'command', 'knowledge', 'Libraries Helios can search'], ['Trash', 'command', 'trash', 'Restore or permanently delete']].map(([l, s, p, sub]) => h.lrow(l, sub, '', { href: `#/${s}/${p}` })).join('')) },
     personalization: { title: 'Personalization', body: () =>
@@ -440,7 +449,9 @@
       h.group('Models', modelRows()) },
     keyboard: { title: 'Keyboard', body: () =>
       h.group('Composer', h.lrow('Send shortcut', 'Shift + Enter always starts a new line.',
-        select('p:sendShortcut', [['enter','Enter'],['modifier',H.chatKeys.modifierLabel]], H.chatKeys.preference(), 'Send shortcut'))) +
+        select('p:sendShortcut', [['enter','Enter'],['modifier',H.chatKeys.modifierLabel]], H.chatKeys.preference(), 'Send shortcut')) +
+        h.lrow('Project chat follow-up', 'Default for messages sent while a project chat is working. Applies on this device.',
+          `<ui-select data-set="p:projectFollowup" default-value="${H.chatKeys.projectFollowup()}"><ui-select-trigger><button type="button" class="input" aria-label="Project chat follow-up"><ui-select-value></ui-select-value></button></ui-select-trigger><ui-select-content><ui-select-item value="steer">Steer</ui-select-item><ui-select-item value="queue">Queue</ui-select-item></ui-select-content></ui-select>`)) +
       shortcutGroups(), actions: h.button('Reset to defaults', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="keys-reset"' }) },
     voice: { title: 'Voice', body: () => h.group('', voiceRows()) },
     accounts: { title: 'Accounts', body: () =>

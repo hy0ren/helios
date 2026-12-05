@@ -177,19 +177,142 @@
     const sky = cls === 'wx-lead-body' ? '' : skyScene(c);
     return `<div class="wx-fore ${cls}">${sky}<div>` +
       `<div class="wx-hero">${glyph(c.icon)}<b class="num">${c.temp}°</b><div><div class="wx-sky">${esc(c.desc)}</div>` +
-      `<div class="wx-feels"><span class="badge wx-pill">Feels like <span class="num">${c.feels}°</span></span><span class="badge wx-pill">Low <span class="num">${c.low}°</span></span><span class="badge wx-pill">High <span class="num">${c.high}°</span></span></div></div></div>` +
+      `<div class="wx-feels"><span class="badge wx-pill lg">Feels like <span class="num">${c.feels}°</span></span><span class="badge wx-pill lg">Low <span class="num">${c.low}°</span></span><span class="badge wx-pill lg">High <span class="num">${c.high}°</span></span></div></div></div>` +
       `<h4 class="wx-sub">Next 24 hours</h4>${hours(c)}</div>` +
-      `<div><h4 class="wx-sub">Next ${c.days.length} days</h4><div class="wx-week">${week(c)}</div></div>` +
-      `<div class="wx-facts">${facts.map(([l, v]) => `<div><span>${l}</span><b class="num">${v}</b></div>`).join('')}</div></div>`;
+      `<div><h4 class="wx-sub">Next ${c.days.length} days</h4><div class="wx-week lg">${week(c)}</div></div>` +
+      `<div class="wx-facts">${facts.map(([l, v]) => `<div class="lg"><span>${l}</span><b class="num">${v}</b></div>`).join('')}</div></div>`;
   }
   const marker = (c, cls) => H.icon(c.here ? 'location' : 'home', cls);
-  const lead = (c) => h.panel(`${marker(c, 's16 wx-pin')}${esc(c.city)}`, c.here ? 'Where you are' : 'Home city', forecast(c, 'wx-lead-body'),
-    { status: 'none', cls: 'wx-lead', ai: summary(c), kind: 'metric' });
-  function outlook(c) {
-    const wet = c.hours.reduce((a, p) => (p.pop > a.pop ? p : a));
-    if (wet.pop < 30) return `Dry in ${esc(c.city)} for the next 24 hours.`;
-    return `${String(wet.icon).startsWith('13') ? 'Snow' : 'Rain'} is ${wet.pop >= 60 ? 'likely' : 'possible'} in ${esc(c.city)} around <span class="nw">${hour(at(wet.at, c.tz))}</span>, a <span class="num">${wet.pop}%</span> chance.`;
+  /* ---------- your sky: the next day as a line, the temperature standing on it, lit by the real sun or moon ---------- */
+  const WORDS = { clear: 'Clear', partly: 'Few clouds', cloud: 'Cloudy', rain: 'Rain', storm: 'Thunderstorm', snow: 'Snow', fog: 'Fog' };
+  const sameDay = (a, b) => a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10);
+  const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+  const compass = (az) => COMPASS[Math.round(az / 45) % 8];
+  function lightLine(sky) {
+    if (!sky) return '';
+    if (sky.sun.altitude > SUN_HORIZON) return `Sun ${Math.round(sky.sun.altitude)}° up in the ${compass(sky.sun.azimuth)}`;
+    if (sky.moon.altitude > 0) return `Sun down, moon ${Math.round(sky.moon.altitude)}° up in the ${compass(sky.moon.azimuth)}`;
+    return 'Sun and moon both down';
   }
+  /* The page's one light. A shadow on the ground falls toward you when the light is south of you (the sky faces south), away
+     when it is north, slants away from it sideways and lengthens as it sinks. At night the moon casts a fainter one. */
+  function castOf(sky) {
+    const src = !sky ? null : sky.sun.altitude > SUN_HORIZON ? sky.sun : sky.moon.altitude > 0 ? sky.moon : null;
+    if (!src) return { sy: -.12, sk: 0, a: .16 };
+    const run = Math.min(1 / Math.tan(Math.max(src.altitude, 5) * RAD), 4), az = src.azimuth * RAD;
+    const sy = Math.max(-1.1, Math.min(1.1, Math.cos(az) * run * .28)) || -.1;
+    return { sy, sk: Math.max(-60, Math.min(60, Math.sin(az) * run * 25)) * (sy < 0 ? 1 : -1), a: src === sky.sun ? .5 : .24 };
+  }
+  /* the same light for everything else on the page: drop shadows slant away from it, highlights sit on its side, and the
+     week's columns lay a short shadow on the ground */
+  function lightVars(sky) {
+    const L = castOf(sky), src = !sky ? null : sky.sun.altitude > SUN_HORIZON ? sky.sun : sky.moon.altitude > 0 ? sky.moon : null;
+    const side = src ? Math.sin(src.azimuth * RAD) : 0, run = src ? Math.min(1 / Math.tan(Math.max(src.altitude, 5) * RAD), 5) : .3;
+    return `--wx-sx:${(side * run * 4).toFixed(1)}px;--wx-sy:${(4 + run * 1.2).toFixed(1)}px;--wx-sa:${L.a};--wx-hl:${side > .1 ? 2 : side < -.1 ? -2 : 0}px;--wx-sk:${L.sk.toFixed(1)}deg;--wx-cy:${(L.sy * .25).toFixed(3)}`;
+  }
+  /* compass panorama: east at the left, south in the middle, west at the right; the horizon sits at 60% */
+  const disc = (p) => !p || p.altitude < -8 ? '' : `--wx-x:${(6 + 88 * p.azimuth / 360).toFixed(3)}%;--wx-y:${(60 - 54 * p.altitude / 90).toFixed(3)}%;--wx-v:visible`;
+
+  const X0 = 30, XW = 940, FLOOR = 720, RISE = 200;   /* viewBox units: the line runs between 52% and 72% of the sky's height */
+  function dayLine(c) {
+    const now = Date.now() / 1000, slot = (c.hours || []).find(p => p.at > now - 5400);
+    const pts = [{ at: now, temp: c.temp, pop: slot ? slot.pop : 0, icon: c.icon, desc: c.desc },
+      ...(c.hours || []).filter(p => p.at > now + 1800).map(p => ({ ...p, desc: WORDS[skyKind(p.icon)] }))];
+    const t0 = now, span = Math.max(pts[pts.length - 1].at - t0, 3600);
+    const temps = pts.map(p => p.temp), lo = Math.min(...temps) - 2, range = Math.max(Math.max(...temps) - lo + 2, 6);
+    const xy = pts.map(p => [X0 + (p.at - t0) / span * XW, FLOOR - (p.temp - lo) / range * RISE]);
+    /* Catmull-Rom through the points, sampled densely: the figure stands exactly on the drawn line and its number matches */
+    const curve = [[0, xy[0][1]]];
+    for (let i = 0; i < xy.length - 1; i++) {
+      const p0 = xy[i - 1] || xy[i], p1 = xy[i], p2 = xy[i + 1], p3 = xy[i + 2] || p2;
+      for (let s = 0; s < 24; s++) {
+        const t = s / 24, t2 = t * t, t3 = t2 * t;
+        const pt = [0, 1].map(k => .5 * (2 * p1[k] + (p2[k] - p0[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 + (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * t3));
+        pt[0] = Math.max(pt[0], curve[curve.length - 1][0]);
+        curve.push(pt);
+      }
+    }
+    curve.push(xy[xy.length - 1], [1000, xy[xy.length - 1][1]]);
+    return { c, pts, t0, span, lo, range, curve };
+  }
+  function yAt(curve, x) {
+    let i = 1; while (i < curve.length - 1 && curve[i][0] < x) i++;
+    const [ax, ay] = curve[i - 1], [bx, by] = curve[i];
+    return bx === ax ? by : ay + (by - ay) * (x - ax) / (bx - ax);
+  }
+  /* everything the sky shows at one point along the day, p from 0 (now) to 1 */
+  function frame(D, p) {
+    const c = D.c, when = D.t0 + p * D.span, x = X0 + p * XW, y = yAt(D.curve, x);
+    const temp = Math.round(D.lo + (FLOOR - y) / RISE * D.range);
+    const slot = D.pts.reduce((a, q) => (Math.abs(q.at - when) < Math.abs(a.at - when) ? q : a));
+    const sky = skyPositions(c.lat, c.lon, when * 1000), L = castOf(sky), kind = skyKind(slot.icon);
+    const alt = sky ? sky.sun.altitude : String(slot.icon).endsWith('n') ? -20 : 30;
+    const d = at(when, c.tz), today = sameDay(d, nowIn(c.tz));
+    const label = p < .01 ? 'Now' : `${today ? 'Today' : 'Tomorrow'}, ${clock(d)}`;
+    const desc = p < .01 ? c.desc : slot.desc;
+    return {
+      phase: alt > 6 ? 'day' : alt > -6 ? 'dusk' : 'night',
+      fall: slot.pop >= 30 || ['rain', 'storm', 'snow'].includes(kind) ? (kind === 'snow' ? 'snow' : 'rain') : '',
+      cloud: kind !== 'clear', sun: disc(sky && sky.sun), moon: disc(sky && sky.moon), label,
+      mast: `--x:${x / 10}%;--y:${y / 10}%;--k:${(.04 + p * .92).toFixed(3)};--sy:${L.sy.toFixed(3)};--sk:${L.sk.toFixed(1)}deg;--ma:${L.a}`,
+      read: `<div class="wxs-when"><b>${label}</b>${p < .01 ? `, ${clock(d)}` : ''}</div>` +
+        `<div class="wxs-sky">${glyph(p < .01 ? c.icon : slot.icon)}${esc(desc)}${slot.pop >= 20 ? `<span class="badge arc sm num">${slot.pop}% rain</span>` : ''}</div>` +
+        `${sky ? `<div class="wxs-light">${lightLine(sky)}</div>` : ''}` +
+        `<span class="wxs-fig num"><span class="wxs-cast" aria-hidden="true">${temp}°</span><span class="wxs-txt">${temp}°</span></span>`,
+      aria: `${label}, ${temp} degrees, ${lower(desc)}${slot.pop >= 20 ? `, ${slot.pop}% chance of rain` : ''}`,
+    };
+  }
+  const STARS = Array.from({ length: 46 }, (_, i) => `<i style="left:${(i * 37 + 5) % 100}%;top:${(i * 23 + 7) % 52}%"></i>`).join('');
+  const DROPS = Array.from({ length: 60 }, (_, i) => `<i style="--x:${(i * 29 + 3) % 104}%;--i:${i % 17}"></i>`).join('');
+  function skyStage(D) {
+    const F = frame(D, 0), c = D.c;
+    const path = 'M' + D.curve.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join('L');
+    const ticks = D.pts.map((p, i) => i === 0 ? `<span class="wxs-tick now" style="left:${X0 / 10 + 1}%">Now</span>` :
+      `<span class="wxs-tick" style="left:${(X0 + (p.at - D.t0) / D.span * XW) / 10}%">${hour(at(p.at, c.tz))}</span>`).join('');
+    return `<div class="wxs-stage" data-wx-phase="${F.phase}" data-wx-fall="${F.fall}"${F.cloud ? ' data-wx-cloud' : ''} role="img" tabindex="0" aria-label="${esc(F.aria)}"${h.ai(summary(c), 'metric')}>` +
+      `<div class="wxs-stars">${STARS}</div><i class="wxs-band"></i><i class="wxs-disc wxs-sun" style="${F.sun}"></i><i class="wxs-disc wxs-moon" style="${F.moon}"></i>` +
+      `<i class="wxs-cloud" style="--cx:44%"></i><i class="wxs-cloud" style="--cx:12%"></i><div class="wxs-fall">${DROPS}</div>` +
+      `<svg class="wxs-land" viewBox="0 0 1000 1000" preserveAspectRatio="none"><polygon class="wxs-far" points="0,640 70,600 150,630 240,560 330,610 420,575 510,630 600,585 690,540 780,600 870,570 940,615 1000,590 1000,1000 0,1000"/>` +
+      `<path class="wxs-mid" d="${path}L1000,1000L0,1000Z"/><path class="wxs-rim" d="${path}" vector-effect="non-scaling-stroke"/></svg>` +
+      `<div class="wxs-near">${ticks}</div><div class="wxs-mast" style="${F.mast}"><i class="wxs-foot"></i><div class="wxs-obj">${F.read}</div></div></div>`;
+  }
+  function paintSky(el, p) {
+    const D = S.day, stage = el.querySelector('.wxs-stage');
+    if (!D || !stage) return;
+    const F = frame(D, p);
+    stage.dataset.wxPhase = F.phase; stage.dataset.wxFall = F.fall; stage.toggleAttribute('data-wx-cloud', F.cloud);
+    stage.setAttribute('aria-label', F.aria);
+    stage.querySelector('.wxs-sun').style.cssText = F.sun; stage.querySelector('.wxs-moon').style.cssText = F.moon;
+    stage.querySelector('.wxs-mast').style.cssText = F.mast; stage.querySelector('.wxs-obj').innerHTML = F.read;
+    el.querySelector('.wxs-at').textContent = F.label;
+    el.querySelector('.wxs-scrub').setAttribute('aria-valuetext', F.aria);
+  }
+
+  /* the timeline you drag, with Daniel's own plans staked along it at their hour */
+  function stakes(D) {
+    const list = (H.data && H.data.list('events')) || [], now = Date.now(), end = (D.t0 + D.span) * 1000 - 3600e3;
+    const ms = (o) => { const [y, m, d] = String(o.date).split('-').map(Number); return new Date(y, m - 1, d).getTime() + (o.s || 0) * 60e3; };
+    const up = list.filter(o => !o.allDay && o.date && Number.isFinite(o.s)).map(o => ({ o, t: ms(o) })).filter(e => e.t >= now && e.t <= end).sort((a, b) => a.t - b.t).slice(0, 6);
+    return up.map((e, i) => {
+      const x = (e.t / 1000 - D.t0) / D.span * 100, next = up[i + 1], tight = next && ((next.t - e.t) / 1000 / D.span) < .15;
+      return `<div class="wxs-stake${e.t - now <= 15 * 60e3 ? ' soon' : ''}${tight ? ' tight' : ''}" style="--x:${x.toFixed(2)}%"><b class="num">${clock(at(e.t / 1000, D.c.tz)).replace(':00 ', ' ')}</b><span>${esc(e.o.title)}</span></div>`;
+    }).join('');
+  }
+  function facts(c) {
+    const now = Date.now() / 1000;
+    const next = [c.sunrise, c.sunset, c.sunrise + 86400, c.sunset + 86400].filter(t => Number.isFinite(t) && t > now).sort((a, b) => a - b)[0];
+    const sun = next ? (() => { const m = Math.round((next - now) / 60); return [[(next - c.sunrise) % 86400 === 0 ? 'Sunrise' : 'Sunset', `${clock(at(next, c.tz))}, in ${Math.floor(m / 60)} h ${m % 60} min`]]; })() : [];
+    return [['Feels like', `${c.feels}°`], ['Wind', `${c.wind} mph`], ['Humidity', `${c.humidity}%`], ...(c.visibility === null ? [] : [['Visibility', `${c.visibility} mi`]]), ...sun]
+      .map(([l, v]) => `<div><dt>${l}</dt><dd class="num">${v}</dd></div>`).join('');
+  }
+  function headline(D) {
+    const c = D.c, wet = D.pts.reduce((a, p) => (p.pop > a.pop ? p : a));
+    const n = Math.round(D.span / 3600);
+    if (wet.pop < 30) return `Dry for the next ${n} hour${n === 1 ? '' : 's'}`;
+    const d = at(wet.at, c.tz);
+    return `${String(wet.icon).startsWith('13') ? 'Snow' : 'Rain'} ${wet.pop >= 60 ? 'likely' : 'possible'} around ${hour(d)}${sameDay(d, nowIn(c.tz)) ? '' : ' tomorrow'}`;
+  }
+
 
   /* ---------- where Daniel is ---------- */
   /* The last fix answers at once and a fresh one is asked for behind it, for next time; a refusal is remembered so Helios
@@ -234,12 +357,12 @@
     const places = [['Chicago', 'US', -6, 41, 41.88, -87.63, 1], ['Tokyo', 'JP', 9, 58, 35.68, 139.69], ['Seoul', 'KR', 9, 47, 37.57, 126.98], ['Shanghai', 'CN', 8, 60, 31.23, 121.47], ['Singapore', 'SG', 8, 84, 1.29, 103.85], ['Hong Kong', 'HK', 8, 74, 22.29, 114.16],
       ['Moscow', 'RU', 3, 30, 55.75, 37.62], ['Paris', 'FR', 1, 49, 48.85, 2.35], ['London', 'GB', 0, 50, 51.51, -0.13], ['New York', 'US', -5, 46, 40.71, -74.01], ['Miami', 'US', -5, 78, 25.77, -80.19], ['San Francisco', 'US', -8, 60, 37.77, -122.42]];
     const skies = [['01d', 'Clear sky'], ['02d', 'Few clouds'], ['04d', 'Overcast clouds'], ['10d', 'Light rain'], ['13d', 'Light snow'], ['50d', 'Mist']];
-    const t0 = Math.floor(Date.now() / 1000), slot = (i, n) => skies[(i + n) % skies.length];
+    const t0 = Math.floor(Date.now() / 1000), slot = (i, n, base) => { const k = skies[(i + n) % skies.length]; return k[1] === 'Light snow' && base > 36 ? skies[3] : k; };
     return { cities: places.map(([city, country, off, base, lat, lon, home], i) => {
-      const hrs = Array.from({ length: 8 }, (_, n) => ({ at: t0 + n * 10800, temp: Math.round(base + 6 * Math.sin((n + i) / 2.4)), pop: (n + i) % 4 ? 0 : 40, icon: slot(i, n >> 1)[0] }));
-      const temps = hrs.map(x => x.temp), tz = off * 3600;
-      return { city, country, lat, lon, home: !!home, here: !!home, tz, temp: temps[0], feels: temps[0] - 3, desc: slot(i, 0)[1], icon: slot(i, 0)[0], low: Math.min(...temps), high: Math.max(...temps), humidity: 62, wind: 7 + i, pressure: 1016, visibility: 6, sunrise: t0 - 3 * 3600, sunset: t0 + 6 * 3600, hours: hrs,
-        days: Array.from({ length: 5 }, (_, n) => ({ date: new Date((t0 + tz) * 1000 + n * 864e5).toISOString().slice(0, 10), low: base - 5 + (n * 3 % 5), high: base + 6 + (n * 2 % 5), pop: n % 2 ? 50 : 0, icon: slot(i, n)[0], desc: slot(i, n)[1] })) };
+      const hrs = Array.from({ length: 8 }, (_, n) => ({ at: t0 + n * 10800, temp: Math.round(base + 6 * Math.sin((n + i) / 2.4)), pop: (n + i) % 4 ? 0 : 40, icon: slot(i, n >> 1, base)[0] }));
+      const temps = hrs.map(x => x.temp), tz = off * 3600, day0 = Math.floor((t0 + tz) / 86400) * 86400 - tz;
+      return { city, country, lat, lon, home: !!home, here: !!home, tz, temp: temps[0], feels: temps[0] - 3, desc: slot(i, 0, base)[1], icon: slot(i, 0, base)[0], low: Math.min(...temps), high: Math.max(...temps), humidity: 62, wind: 7 + i, pressure: 1016, visibility: 6, sunrise: day0 + 7 * 3600 + 300, sunset: day0 + 18 * 3600 + 600, hours: hrs,
+        days: Array.from({ length: 5 }, (_, n) => ({ date: new Date((t0 + tz) * 1000 + n * 864e5).toISOString().slice(0, 10), low: base - 5 + (n * 3 % 5), high: base + 6 + (n * 2 % 5), pop: n % 2 ? 50 : 0, icon: slot(i, n, base)[0], desc: slot(i, n, base)[1] })) };
     }) };
   }
 
@@ -559,10 +682,14 @@
     const cities = d.cities || [], first = cities.find(c => c.here) || cities.find(c => c.home);
     const locateBtn = canLocate() && !S.fix ? h.button('Use my location', { icon: 'location', attrs: 'data-wx-locate' }) : '';
     if (!first) return h.pageHead('Weather', '') + h.panel('Weather', '', h.empty('Set your home city, or use your location, to see your weather here.', h.button('Set home city', { variant: 'primary', attrs: 'data-wx-setup' }) + locateBtn), { status: 'off' });
-    const hot = cities.filter(c => !same(c, first)).sort((a, b) => b.temp - a.temp)[0];
-    return h.pageHead('Weather', outlook(first) + (hot ? ` ${esc(hot.city)} is the warmest on the board, at <span class="num">${hot.temp}°</span>.` : ''),
-      locateBtn + (H.live ? h.button('Home city', { icon: 'home', attrs: 'data-wx-setup' }) : '')) +
-      `<div class="stack">${lead(first)}${cityBoard(cities, first)}</div>`;
+    const D = S.day = dayLine(first), updated = new Date(S.at || Date.now()).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const lead = `<section class="wxs-act wxs-lead"><div class="wxs-kicker">${marker(first, 's16')}<span class="wxs-where"><b>${esc(first.city)}</b>, ${first.here ? 'where you are' : 'your home city'}</span>` +
+      `<span class="num wxs-updated">Updated ${updated}</span><span class="wxs-acts">${locateBtn}${H.live ? h.button('Home city', { icon: 'home', attrs: 'data-wx-setup' }) : ''}</span></div>` +
+      `<h1 class="wxs-h">${headline(D)}</h1><p class="wxs-cue">Drag the timeline under the sky to see any hour.</p>${skyStage(D)}` +
+      `<div class="wxs-timeline"><div class="wxs-stakes">${stakes(D)}</div><input type="range" class="wxs-scrub" min="0" max="96" step="1" value="0" aria-label="Time in the next ${Math.round(D.span / 3600)} hours" aria-valuetext="${esc(frame(D, 0).aria)}"></div>` +
+      `<div class="wxs-under"><span class="wxs-at num">Now</span><dl class="wxs-facts">${facts(first)}</dl></div></section>`;
+    const days = first.days && first.days.length ? h.panel(`Next ${first.days.length} days`, esc(first.city), `<div class="wx-week">${week(first)}</div>`, { status: 'none', cls: 'wx-days lg' }) : '';
+    return `<div class="wxs-page" style="${lightVars(skyPositions(first.lat, first.lon, Date.now()))}">${lead}</div><div class="stack wx-below">${days}${cityBoard(cities, first)}</div>`;
   }
   H.addViews('briefing', { weather: {
     live: true,
@@ -575,7 +702,7 @@
         const fix = await where();
         try {
           const d = await near('/api/weather/cities', fix);
-          if (g === gen) { S.fix = fix; S.data = d; S.error = null; }
+          if (g === gen) { S.fix = fix; S.data = d; S.error = null; S.at = Date.now(); }
         } catch (e) { if (g === gen) S.error = e.message; }
         clearTimeout(more);
         if (alive && S.data && S.data.pending) more = setTimeout(load, 15_000);   /* cities still loading behind OpenWeather's rate limit */
@@ -601,14 +728,16 @@
         if (H.motion) H.motion.enter(row.nextElementSibling);
         row.scrollIntoView({ block: 'nearest' });
       };
+      const onInput = (e) => { if (e.target.matches('.wxs-scrub')) paintSky(el, e.target.value / 96); };
       el.addEventListener('click', onClick);
+      el.addEventListener('input', onInput);
       const clocks = setInterval(() => {
         el.querySelectorAll('[data-wx-clock]').forEach(n => { n.textContent = clock(nowIn(Number(n.dataset.wxClock))); });
         const scene = el.querySelector('.wx-scene');
         if (scene) updateSky(scene, Date.now());
       }, TICK);
       const refresh = H.live ? setInterval(load, REFRESH) : 0;
-      return () => { alive = false; clearTimeout(more); unglobe(); reloads.delete(load); el.removeEventListener('click', onClick); clearInterval(clocks); clearInterval(refresh); };
+      return () => { alive = false; clearTimeout(more); unglobe(); reloads.delete(load); el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); clearInterval(clocks); clearInterval(refresh); };
     },
   } });
 

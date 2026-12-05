@@ -1,4 +1,8 @@
-import { realpath } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { access, realpath, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { brain, BrainUnavailable } from './brain.ts';
 import { sessions } from './session.ts';
 import { runPrint, readStdin } from './print.ts';
@@ -19,6 +23,17 @@ async function withAbort<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T>
 }
 
 async function main(args: string[]): Promise<void> {
+  if (args[0] === 'open') {
+    const paths = args[1] === '--' ? args.slice(2) : args.slice(1);
+    if (paths.length > 1 || (args[1] !== '--' && paths[0]?.startsWith('-'))) throw Error('Usage: helios open [--] [folder]');
+    if (process.platform !== 'darwin') throw Error('Helios desktop runs on macOS.');
+    const path = await realpath(paths[0] ?? process.cwd()).catch(() => null);
+    if (!path || /[\r\n]/.test(path) || !(await stat(path)).isDirectory()) throw Error('Choose an existing project folder without a line break in its name.');
+    const app = join(homedir(), 'Applications/Helios.app');
+    await access(join(app,'Contents/MacOS/Helios')).catch(() => { throw Error('Helios.app is missing. Run npm run desktop from the Helios checkout.'); });
+    await promisify(execFile)('/usr/bin/open', ['-a', app, path]);
+    return;
+  }
   if (args[0] === 'status' && args.length === 1) {
     const [health, models, caps] = await Promise.all([brain.get('/api/health'), brain.get('/api/models'), brain.get('/api/caps')]);
     const gib = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
@@ -90,7 +105,7 @@ async function main(args: string[]): Promise<void> {
   const takesValue = new Set(['--resume', 'attach', '--theme', '--model', '--mode']);
   const known = new Set(['-c', '--plain', ...takesValue]);
   if (args.some((a, i) => a.startsWith('-') && !known.has(a) || (!a.startsWith('-') && !takesValue.has(args[i - 1]) && a !== 'attach')))
-    throw new Error('Usage: helios [-c | --resume <id> | attach <id>] [--model <name>] [--mode <mode>] [--plain] [--theme apollo]\n       helios -p "<task>" [--mode review|default|acceptEdits|auto|turbo|plan] [--model <name>] [--output text|json|stream-json]\n       helios status | helios ask "<question>"');
+    throw new Error('Usage: helios [-c | --resume <id> | attach <id>] [--model <name>] [--mode <mode>] [--plain] [--theme apollo]\n       helios -p "<task>" [--mode review|default|acceptEdits|auto|turbo|plan] [--model <name>] [--output text|json|stream-json]\n       helios status | helios ask "<question>" | helios open [folder]');
   for (const f of takesValue) value(args, f);
   const { interactive } = await import('./interactive.ts');
   await interactive({ args, cwd, mode, backend, resume: value(args, '--resume') ?? value(args, 'attach'), continue: args.includes('-c') });

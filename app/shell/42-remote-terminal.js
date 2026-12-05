@@ -5,28 +5,39 @@
 
   H.mountRemoteTerminal = (slot, project, onHide) => {
     const base = '/api/harness/sessions/'+project+'/terminal';
+    const findId='remote-terminal-find-'+(++panelNumber);
     slot.removeAttribute('role');
     slot.classList.add('ws-remote-terminal');
     slot.innerHTML = '<div class="ws-remote-toolbar"><span data-path></span><span role="status" data-status></span>' +
       (window.heliosRemotePreview ? '<label class="ws-remote-preview-option"><input type="checkbox" data-preview> Enable preview</label>' : '') +
       '<button type="button" class="btn sm" data-start>Start shell</button><button type="button" class="btn sm" data-interrupt>Interrupt</button>' +
-      '<button type="button" class="btn sm" data-stop>Stop shell</button></div>' +
+      '<button type="button" class="btn sm" data-stop>Stop shell</button>' +
+      `<ui-button><button type="button" class="btn sm" aria-label="Find in terminal" aria-controls="${findId}" aria-expanded="false" data-terminal-find-open disabled>Find</button></ui-button>` +
+      '<ui-button><button type="button" class="btn sm" aria-label="Copy terminal output" data-copy hidden>Copy output</button></ui-button></div>' +
       '<div class="ws-remote-tabs"><div role="tablist" aria-label="Remote shells"></div>' +
       '<button type="button" class="btn sm" data-add aria-label="New shell tab">+</button>' +
       '<button type="button" class="btn sm" data-close aria-label="Close shell tab">×</button></div>' +
+      `<div class="ws-remote-find" id="${findId}" data-terminal-find role="search" aria-label="Find in terminal" hidden>` +
+      '<ui-input><input class="input" type="search" data-terminal-find-query aria-label="Find in terminal" maxlength="160" autocomplete="off"></ui-input>' +
+      '<span data-terminal-find-status role="status"></span>' +
+      '<ui-button><button type="button" class="btn sm" data-terminal-find-prev disabled>Previous</button></ui-button>' +
+      '<ui-button><button type="button" class="btn sm" data-terminal-find-next disabled>Next</button></ui-button>' +
+      '<ui-button><button type="button" class="btn sm" data-terminal-find-close>Close search</button></ui-button></div>' +
       '<p class="ws-remote-error" role="alert" hidden></p>';
     const get = selector => slot.querySelector(selector);
     const list = get('[role=tablist]'), start = get('[data-start]'), interrupt = get('[data-interrupt]'), stop = get('[data-stop]');
     const preview = get('[data-preview]');
+    const copy = get('[data-copy]');
     const add = get('[data-add]'), close = get('[data-close]'), error = get('[role=alert]'), status = get('[data-status]');
     const element = document.querySelector('#helios-terminal-pane').content.firstElementChild.cloneNode(true);
-    element.id = 'remote-shell-panel-'+(++panelNumber);
+    element.id = 'remote-shell-panel-'+panelNumber;
     element.setAttribute('role','tabpanel');
     for (const child of element.querySelectorAll('[id]')) child.id = element.id+'-'+child.id;
     element.querySelector('label').htmlFor = element.querySelector('[data-terminal=line]').id;
     slot.append(element);
 
     const tabs = [], preferences = new Map();
+    const order = H.bindTabOrder(list,tabs);
     let selected, serial = 0, disposed = false;
     const report = message => { error.hidden = !message; error.textContent = message || ''; };
     function request(tab, action, value) {
@@ -37,12 +48,14 @@
       tab.queue = send.catch(()=>{});
       return send;
     }
-    const pane = window.createTerminalPane(element,preferences,()=>{},report,{
-      control:(action,value,tab,handle)=>{
+    const control = (action,value,tab,handle)=>{
         if (action==='hide') { onHide(); return {ok:true}; }
-        return request(tabs.find(item=>item.id===tab && item.remote===handle),action,value);
-      }
-    });
+        const sent=request(tabs.find(item=>item.id===tab && item.remote===handle),action,value);
+        return action==='history' ? sent.then(result=>result.ok && Array.isArray(result.rows)
+          ? {ok:true,page:{first:result.first,rows:result.rows}} : {ok:false}) : sent;
+    };
+    const pane = window.createTerminalPane(element,preferences,()=>{},report,{control});
+    const find = window.createTerminalFind(name=>get('[data-'+name+']'),()=>pane,control,slot);
     function render() {
       if (disposed || !selected) return;
       const running = !!selected.remote && selected.status==='Shell running';
@@ -51,6 +64,7 @@
       start.disabled = selected.starting || !!selected.remote;
       if (preview) { preview.checked=!!selected.preview; preview.disabled=start.disabled; }
       interrupt.disabled = stop.disabled = !running;
+      copy.hidden = !selected.screen || !selected.remote;
       add.disabled = tabs.length>=4;
       close.disabled = tabs.length<=1;
       element.setAttribute('aria-labelledby',selected.button.id);
@@ -58,8 +72,10 @@
         tab.button.setAttribute('aria-selected',String(tab===selected));
         tab.button.tabIndex=tab===selected ? 0 : -1;
       }
-      pane.render({tab:selected.id,name:selected.name,handle:selected.remote,generation:selected.generation,focused:true,
-        status:selected.status,screen:selected.screen,readOnly:!running,text:''});
+      const state={tab:selected.id,name:selected.name,handle:selected.remote,generation:selected.generation,focused:true,
+        status:selected.status,screen:selected.screen,readOnly:!running,text:''};
+      pane.render(state);
+      find.update(state,pane);
     }
     function select(tab, focus = false) {
       if (selected!==tab) { pane.remember(); selected=tab; report(); render(); }
@@ -72,7 +88,7 @@
       button.setAttribute('role','tab'); button.setAttribute('aria-controls',element.id);
       const tab = {id,name,button,queue:Promise.resolve(),generation:0,status:'Ready'};
       button.onclick=()=>select(tab);
-      list.append(button); tabs.push(tab); select(tab,true);
+      list.append(button); tabs.push(tab); order.refresh(); select(tab,true);
     }
     function disconnect(id) {
       if (!id) return;
@@ -137,22 +153,51 @@
     if (preview) preview.onchange=()=>{selected.preview=preview.checked;};
     interrupt.onclick = () => { void request(selected,'keys','\x03').catch(e=>report(e.message)); };
     stop.onclick = () => { stopTab(selected); render(); };
+    copy.onclick = async () => {
+      try {
+        const text=request(selected,'copy-output').then(result=>{
+          if (typeof result.text!=='string') throw Error(result.error || 'Could not read terminal output');
+          return result.text;
+        });
+        if (navigator.clipboard?.write && typeof ClipboardItem==='function') {
+          await navigator.clipboard.write([new ClipboardItem({'text/plain':text.then(value=>new Blob([value],{type:'text/plain'}))})]);
+        } else {
+          const value=await text;
+          await navigator.clipboard.writeText(value);
+        }
+        if (!disposed) H.toast('Terminal output copied');
+      } catch (err) { if (!disposed) report(err.message || 'Could not copy terminal output'); }
+    };
     add.onclick = newTab;
     close.onclick = () => {
       if (tabs.length<=1) return;
       const index=tabs.indexOf(selected);
       stopTab(selected); preferences.delete(selected.id); selected.button.remove(); tabs.splice(index,1);
+      order.refresh();
       selected=null; select(tabs[Math.min(index,tabs.length-1)],true);
     };
     list.onkeydown = e => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const index = tabs.indexOf(selected);
       const next = {ArrowLeft:(index+tabs.length-1)%tabs.length,ArrowRight:(index+1)%tabs.length,Home:0,End:tabs.length-1}[e.key];
       if (next===undefined) return;
       e.preventDefault(); select(tabs[next],true);
     };
+    const mac = /Mac|iP/.test(navigator.platform);
+    slot.addEventListener('keydown',event=>{
+      const modifier = mac ? event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey
+        : event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey;
+      if (event.defaultPrevented || event.isComposing || !modifier || !['BracketLeft','BracketRight'].includes(event.code)) return;
+      event.preventDefault(); event.stopPropagation();
+      if (event.repeat || tabs.length<2) return;
+      const step=event.code==='BracketLeft' ? -1 : 1;
+      select(tabs[(tabs.indexOf(selected)+step+tabs.length)%tabs.length]);
+      if (selected.status==='Shell running') pane.focusInput();
+      else selected.button.focus();
+    },true);
     const destroy = () => {
       if (disposed) return;
-      disposed=true; tabs.forEach(stopTab); pane.destroy();
+      disposed=true; order.dispose(); tabs.forEach(stopTab); find.destroy(); pane.destroy();
       window.removeEventListener('pagehide',destroy);
     };
     window.addEventListener('pagehide',destroy);

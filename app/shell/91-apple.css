@@ -22,6 +22,38 @@ body{font-optical-sizing:auto}
   :where(.token,.pill[role="button"],button.pill,.ph-tab .ph-ic,.seg button,.chip):active{scale:.96;transition-duration:60ms}
 }
 
+/* ---------- hover and press: quick to answer, gentle to let go ----------
+   A highlight arrives fast and leaves slowly, so sweeping the pointer across a list leaves a soft trail instead of flicker.
+   A press sinks quickly and springs back on release; the spring starts from wherever the press got to. */
+:where(button,a,[role="button"],.row,.item,.mfd,.token,.pill,.on-hover){
+  --button-feedback:filter var(--motion-ui) var(--ease-out),scale var(--button-feedback-time,var(--motion-panel)) var(--spring)}
+:where(.row,.lrow,.item,.mk,.t-row,.menu-item,.stat-card,.ev,.br-col,.br-goals>div,.br-sp,.br-yl-row,.br-mx-row,.wx-row,.wx-day){
+  transition-duration:260ms}
+@media(hover:hover){
+  :where(.row,.lrow,.item,.mk,.t-row,.menu-item,.stat-card,.ev,.br-col,.br-goals>div,.br-sp,.br-yl-row,.br-mx-row,.wx-row,.wx-day):hover{transition-duration:90ms}
+}
+@media(prefers-reduced-motion:no-preference){
+  /* a row that goes somewhere points the way: its chevron leans toward the next page */
+  :where(.chev){transition:translate var(--motion-panel) var(--spring),color var(--motion-fast) var(--ease-out)}
+  @media(hover:hover){
+    :where(a,[role="button"],button,.lrow,.row):hover :where(.chev){translate:2px 0}
+  }
+  /* a row's picture lifts a touch under the pointer and settles back on a spring */
+  :where(.lrow-lead,.row-lead)>:where(.plate,.avatar){transition:scale var(--motion-panel) var(--spring)}
+  @media(hover:hover){
+    :where(.lrow,.row):hover>:where(.lrow-lead,.row-lead)>:where(.plate,.avatar){scale:1.06}
+  }
+  :where(.lrow,.row):active>:where(.lrow-lead,.row-lead)>:where(.plate,.avatar){scale:.96;transition-duration:80ms}
+  /* cards give a little under a press, like the buttons do */
+  :where(.stat-card[tabindex],.br-tiles .mk,a.mk,.pillar-title){transition:scale var(--motion-panel) var(--spring),background-color 260ms var(--ease-out)}
+  :where(.stat-card[tabindex],.br-tiles .mk,a.mk,.pillar-title):active{scale:.985;transition-duration:80ms,0s}
+  /* icons inside a button answer the hover, so the whole control feels alive rather than just recoloured */
+  :where(.btn,.seg button,.titlebar button,.rail-btn)>:where(svg.ic,.ic){transition:scale var(--motion-panel) var(--spring)}
+  @media(hover:hover){
+    :where(.btn,.titlebar button,.rail-btn):hover:where(:not(:disabled,[aria-disabled="true"]))>:where(svg.ic,.ic){scale:1.08}
+  }
+}
+
 /* ---------- typography: tracking tightens as type grows, leading tightens with it ---------- */
 .page-head h1{letter-spacing:-.012em}
 :where(.t-xl,.t-2xl,.stat.lg .stat-value){letter-spacing:-.02em;line-height:1.05}
@@ -37,6 +69,26 @@ body{font-optical-sizing:auto}
 /* a modal task dims and softens what's behind it */
 .dlg::backdrop{-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .dlg{box-shadow:var(--shadow-float),var(--material-edge)}
+
+/* ---------- liquid glass (Daniel's call, Dec 5), after Apple's: for things that float over something worth seeing (a sky, a
+   heat map, a chart line). Nearly clear; a light blur that lifts the colour behind it; the backdrop bent and split into its
+   colours at the rim (#lg-lens, 91-glass.js); an edge lit all the way round, brightest top left, with light gathering along
+   the bottom inside edge; a soft light under the pointer. Content keeps its own colour; the glass only carries light.
+   Over a plain surface it shows almost nothing, so don't use it there. It stays glass under Reduce transparency and
+   Increase contrast: Daniel has both on and asked for glass. ---------- */
+.lg-defs{position:absolute;width:0;height:0;overflow:hidden}
+.lg{
+  --lg-blur:blur(3px) saturate(165%) brightness(1.05);
+  position:relative;overflow:hidden;isolation:isolate;background:rgb(255 255 255 / .03);
+  -webkit-backdrop-filter:var(--lg-blur);backdrop-filter:var(--lg-blur);
+  box-shadow:inset 1.5px 1.5px 1px -.5px rgb(255 255 255 / .62),inset -1px -1px 1px -.5px rgb(255 255 255 / .26),
+    inset 0 0 0 .5px rgb(255 255 255 / .18),inset 0 -12px 18px -14px rgb(255 255 255 / .2),inset 0 0 24px rgb(255 255 255 / .045),
+    0 16px 36px -14px rgb(0 0 0 / .55),0 2px 6px -2px rgb(0 0 0 / .25)}
+:root[data-lens] .lg{backdrop-filter:url(#lg-lens) var(--lg-blur)}
+.lg::after{content:"";position:absolute;z-index:-1;left:var(--lg-x,24%);top:var(--lg-y,0);width:150px;aspect-ratio:1;translate:-50% -50%;border-radius:50%;
+  background:#fff;filter:blur(44px);opacity:.06;pointer-events:none;transition:opacity .5s var(--ease-out)}
+.lg:hover::after{opacity:.13}
+:root[data-theme="apollo"] .lg{background:rgb(255 255 255 / .4)}
 
 /* materialize rather than fade: scale and a little focus arrive together, from the trigger (--ox/--oy) */
 @keyframes surface-in{from{opacity:0;transform:translateY(4px) scale(.96);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}

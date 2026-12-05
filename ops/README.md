@@ -51,6 +51,12 @@ The folder picker's search reads an index of every folder in home that this Rust
 refreshed in the background once it is a minute old. Without it, search walks a few levels and stops after 2.5 seconds.
 Rebuild after pulling changes to `tools/folder-index/`; the brain picks up the new binary on its next index.
 
+## File search
+    bash tools/file-search/build.sh    # needs Rust (rustup); builds tools/file-search/bin/helios-file-search
+Agents' grep and glob, and the project view's file and content search, run through this Rust helper, inside the same
+read-only sandbox as before. A regex or glob it can't match exactly, or a missing binary, falls back to the Node worker.
+Rebuild after pulling changes to `tools/file-search/`.
+
 ## Contacts
     bash tools/contacts/build.sh    # builds ~/Helios/bin/helios-contacts
     ~/Helios/bin/helios-contacts > /dev/null

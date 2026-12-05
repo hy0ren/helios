@@ -28,6 +28,23 @@
     const log = node.querySelector('.ws-log'), select = node.querySelector('select'), timeline = writer(log);
     const find = projectFind(node, log);
     log.addEventListener('click', event => {
+      const source = event.target.closest('[data-ws-reply] button[data-project-file]');
+      if (source) {
+        const {projectFile,line,end} = source.dataset;
+        const absolute = projectFile.startsWith('/');
+        const root = absolute ? [s?.cwd,...(s?.dirs || [])].filter(path=>path && projectFile.startsWith(path+'/'))
+          .sort((a,b)=>b.length-a.length)[0] : s?.cwd;
+        if (!root) {
+          H.toast('This file is outside the project folder');
+          return;
+        }
+        showProjectFiles('search',{
+          file:absolute ? projectFile.slice(root.length+1) : projectFile,
+          repository:root===s.cwd ? undefined : root,
+          line:line ? Number(line) : undefined, end:end ? Number(end) : undefined
+        });
+        return;
+      }
       const anchor = event.target.closest('[data-ws-reply] a[href]');
       if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const pull = pullLocation(anchor.href);
@@ -288,17 +305,24 @@
       return H.call('POST', `${BASE}/${id}/messages`, {text,...(chatReferences.length ? {chatReferences} : {}),...(images.length === 1 ? {image:images[0]} : images.length ? {images} : {}),...(localOnly ? {localOnly:true} : {})});
     }
     const steerButton = el('button','btn sm','Steer');
+    const alternateControl = el('ui-button');
+    alternateControl.append(steerButton);
+    alternateControl.dataset.agentConfirm = 'Sends the current project draft.';
     steerButton.type = 'button';
-    steerButton.hidden = true;
+    alternateControl.hidden = steerButton.hidden = true;
     function updateSteerShortcut() {
       const shortcut=H.chatKeys.alternateShortcut();
-      steerButton.title='Send this draft at the next model step ('+shortcut.label+')';
+      const queue=H.chatKeys.projectFollowup()==='steer';
+      steerButton.textContent=queue ? 'Queue' : 'Steer';
+      steerButton.title=(queue ? 'Send this draft after the current turn' : 'Send this draft at the next model step')+' ('+shortcut.label+')';
       steerButton.setAttribute('aria-keyshortcuts',shortcut.keys);
     }
     updateSteerShortcut();
-    const offSteerShortcut = H.on('prefs', ({key}) => { if (key==='sendShortcut') updateSteerShortcut(); });
+    const offSteerShortcut = H.on('prefs', ({key}) => {
+      if (key==='sendShortcut'||key==='projectFollowup') { updateSteerShortcut(); draft.refreshFollowup(); }
+    });
     const draft = composer(dock, 'Tell Helios what to do in this folder…', postProjectPrompt,
-      () => [...sent.values()].map(turn => turn.promptText), {images:true,files:`${BASE}/${id}/files`,save:win.save,takesLocal,
+      () => [...sent.values()].map(turn => ({text:turn.promptText,localOnly:s?.sensitivity==='local'})), {images:true,files:`${BASE}/${id}/files`,save:win.save,takesLocal,
         references:{currentId:id,enabled:()=>!!s && !s.openedBy && !s.noninteractive &&
           ['Auto','Claude','Codex','Free','Local general','Local coder'].includes(s.backend)},
         pane: node, onOpenProjectFiles: () => showProjectFiles(), getPreviewUrl: () => pv?.preview?.url || '',
@@ -310,7 +334,7 @@
           steerButton.disabled=true;
           steerButton.textContent='Steering…';
           try { await H.call('POST',`${BASE}/${id}/steer/${turnId}`,{text,localOnly}); }
-          finally { steerButton.disabled=false; steerButton.textContent='Steer'; }
+          finally { steerButton.disabled=false; updateSteerShortcut(); }
         },
         openQuote(source) {
           const reply = log.querySelector(`[data-quote-source="${source}"]`);
@@ -320,8 +344,8 @@
           return true;
         }
       });
-    steerButton.onclick = () => draft.steer();
-    dock.querySelector('.ws-compose-actions').prepend(steerButton);
+    steerButton.onclick = () => draft.alternate();
+    dock.querySelector('.ws-compose-actions').prepend(alternateControl);
     envBar = H.workspace.createEnvBar ? H.workspace.createEnvBar({
       projectModeAttr: true,
       onTarget(anchor) {
@@ -405,7 +429,7 @@
       if (!draft.attachQuote(quote)) { H.toast('This quote would make the draft too long.'); return; }
       window.getSelection().removeAllRanges();
       updateCite();
-      dock.querySelector('textarea').focus();
+      dock.querySelector('.comp-input textarea').focus();
     };
     const firstMessage = firstMessageDrafts.get(id);
     if (firstMessage !== undefined) {
@@ -413,8 +437,8 @@
       draft(firstMessage,false);
     }
     let fileDialog;
-    const showProjectFiles = (mode = 'search') => {
-      const dialog = fileDialog = openProjectFiles(id,excerpt=>node.isConnected && draft.attachFile(excerpt),()=>dock.querySelector('textarea').focus(),mode);
+    const showProjectFiles = (mode = 'search', source) => {
+      const dialog = fileDialog = openProjectFiles(id,excerpt=>node.isConnected && draft.attachFile(excerpt),()=>dock.querySelector('.comp-input textarea').focus(),mode,source,s?.dirs);
       dialog.addEventListener('close',()=>{ if (fileDialog === dialog) fileDialog = undefined; },{once:true});
     };
     function searchProjectContents() {
@@ -426,10 +450,16 @@
       mode.dispatchEvent(new Event('change'));
       fileDialog.querySelector('input[type=search]').focus();
     }
-    function addReviewDraft(text) {
+    function addReviewDraft(content, dialog) {
       if (!node.isConnected) { H.toast('Reopen this project session to add the change to its draft'); return; }
-      const existing = dock.querySelector('textarea').value;
-      draft((existing ? '\n\n' : 'What should I know about this change?\n\n') + text);
+      const message = dock.querySelector('.comp-input textarea');
+      if (typeof content !== 'string') {
+        if (!draft.attachDiff(content)) return false;
+        if (dialog?.open) dialog.addEventListener('close',()=>message.focus(),{once:true});
+        else message.focus();
+        return true;
+      }
+      draft((message.value ? '\n\n' : 'What should I know about this change?\n\n') + content);
     }
     installPromptStash(dock, id, draft);
     const git = el('button', 'btn sm ws-git-button', 'Git');
@@ -608,11 +638,15 @@
       });
     }
     const modelFlags = () => ({ ...flagOf(s), capabilities:s.model ? modelCaps.get(capsKey(s.backend,s.model))?.value || noModelCaps : undefined });
+    const modelEffort = () => own(s.backend) && s.backend!=='Antigravity' ? '' :
+      H.effortText(s.backend, EFFORT[s.effort] || 'Medium', modelFlags());
     function showSteering(available) {
-      steerButton.hidden=!available;
+      alternateControl.hidden=steerButton.hidden=!available;
+      draft.refreshFollowup();
       log.querySelectorAll('[data-queue-steer]').forEach(button=>{button.hidden=!available;});
     }
     function refreshModelHead() {
+      refreshQueuePause();
       showSteering(!!s.steerTurnId);
       paintEnvBar();
       if (s.model) {
@@ -675,7 +709,7 @@
         select.append(option);
         select.parentElement.hidden = select.options.length < 3;
       }
-      turn = { group, option, sub, out: writer(group, false), subs: new Map(), tasks: new Map(), reply: null, prompt: null, queued: null, changeCalls: new Map() };
+      turn = { group, option, sub, out: writer(group, false, true), subs: new Map(), tasks: new Map(), reply: null, prompt: null, queued: null, changeCalls: new Map() };
       turns.set(e.turnId, turn);
       pending.add(e.turnId);
       return turn;
@@ -1081,18 +1115,69 @@
         }
       });
     }
-    const messageInput = dock.querySelector('textarea');
+    const messageInput = dock.querySelector('.comp-input textarea');
+    const queuePause = el('div', 'ws-queued faint');
+    const queuePauseStatus = el('span', null, 'Queued messages paused');
+    const resumeControl = el('ui-button');
+    const nextControl = el('ui-button'), sendNext = el('button','btn sm','Send next');
+    sendNext.type='button';
     const macQueueKeys = /Mac|iP/.test(navigator.platform);
-    chat.addEventListener('keydown',event=>{
+    sendNext.setAttribute('aria-keyshortcuts',(macQueueKeys ? 'Meta' : 'Control')+'+Shift+Enter');
+    sendNext.title = 'Send the first paused message ('+(macQueueKeys ? 'Command' : 'Ctrl')+' + Shift + Enter)';
+    nextControl.dataset.agentConfirm = 'Runs the first paused message in this project.';
+    nextControl.append(sendNext);
+    const resumeQueue = el('button', 'btn sm', 'Resume queued messages');
+    resumeQueue.type = 'button';
+    resumeControl.dataset.agentConfirm = 'Runs queued messages in this project.';
+    resumeControl.append(resumeQueue);
+    queuePause.append(queuePauseStatus,nextControl,resumeControl);
+    queuePause.hidden = true;
+    dock.before(queuePause);
+    const queuedHead = () => log.querySelector('[data-queue-turn]')?.dataset.queueTurn;
+    let activeQueueTurn, sendingNext = false;
+    function refreshQueuePause() {
+      const paused = !!s?.queuePaused;
+      queuePause.hidden = !paused || !queuedHead();
+      if (queuePause.hidden && queuePause.contains(document.activeElement)) messageInput.focus();
+      sendNext.disabled = sendingNext || !!activeQueueTurn || !!s?.worktreeSetup || !!s?.archived || !!s?.worktreeCleanup;
+      log.querySelectorAll('[data-queue-status]').forEach(status => {
+        status.textContent = paused ? 'Queued · paused' : 'Queued';
+      });
+    }
+    resumeQueue.onclick = async () => {
+      if (resumeQueue.disabled) return;
+      const hadFocus = document.activeElement === resumeQueue;
+      resumeQueue.disabled = true;
+      try {
+        applySession(await H.call('POST', `${BASE}/${id}/resume-queue`, {}));
+        if (hadFocus && !s?.queuePaused) messageInput.focus();
+      }
+      catch (error) { H.toast(error.message); }
+      finally { resumeQueue.disabled = false; }
+    };
+    sendNext.onclick = async () => {
+      const turn = queuedHead(), hadFocus = document.activeElement===sendNext;
+      if (!turn || queuePause.hidden || sendNext.disabled) return;
+      sendingNext = true; refreshQueuePause();
+      try {
+        await H.call('POST',`${BASE}/${id}/send-next-queued/${turn}`,{});
+        if (hadFocus) messageInput.focus();
+      } catch (error) { H.toast(error.message); }
+      finally { sendingNext = false; refreshQueuePause(); }
+    };
+    function queuedShortcut(event, paused) {
+      if (paused===queuePause.hidden) return;
       if(event.defaultPrevented||event.isComposing||event.key!=='Enter'||!event.shiftKey||event.altKey||
           !(macQueueKeys ? event.metaKey&&!event.ctrlKey : event.ctrlKey&&!event.metaKey)||
           !node.closest('.ws-win.focus'))return;
       if(event.target!==messageInput&&event.target.closest('input, textarea, select, [contenteditable]'))return;
-      const steer=log.querySelector('[data-queue-steer]:not([hidden])');
-      if(!steer||steer.disabled)return;
+      const action=paused ? sendNext : log.querySelector('[data-queue-steer]:not([hidden])');
+      if(!action||action.disabled)return;
       event.preventDefault();
-      if(!event.repeat)steer.click();
-    });
+      if(!event.repeat)action.click();
+    }
+    chat.addEventListener('keydown',event=>queuedShortcut(event,true),true);
+    chat.addEventListener('keydown',event=>queuedShortcut(event,false));
     messageInput.setAttribute('aria-keyshortcuts','Alt+ArrowUp');
     messageInput.addEventListener('keydown',event=>{
       if (event.defaultPrevented || event.isComposing || event.key !== 'ArrowUp' || !event.altKey ||
@@ -1103,7 +1188,10 @@
       if (!event.repeat) editQueued(turn);
     });
     function showQueued(turn, e) {
-      const row = el('div', 'ws-queued faint', 'Queued');
+      const row = el('div', 'ws-queued faint');
+      const status = el('span', null, s?.queuePaused ? 'Queued · paused' : 'Queued');
+      status.dataset.queueStatus = '';
+      row.append(status);
       if (!e.from) {
         turn.group.dataset.queueTurn = e.turnId;
         turn.revision = e.seq;
@@ -1146,6 +1234,7 @@
       }
       turn.queued = turn.prompt.appendChild(row);
       refreshMoveButtons();
+      refreshQueuePause();
     }
     function ask(e, out) {
       const box = el('div', 'ws-ask'), acts = el('div', 'acts');
@@ -1196,6 +1285,11 @@
     function apply(e) {
       eventSequence = Math.max(eventSequence,e.seq);
       timeline.stick(() => {
+        if (e.t === 'queue_state') {
+          if (s) { s = { ...s, queuePaused: e.paused }; refreshQueuePause(); }
+          else void load();
+          return;
+        }
         if (e.t === 'rewind') {
           e.removed.forEach(removeRenderedTurn);
           select.parentElement.hidden = select.options.length < 3;
@@ -1236,11 +1330,13 @@
             copyLink.dataset.tip = 'Copy turn link';
             copyLink.onclick = () => H.workspace.copyConversationLink(id, e.turnId);
             turn.prompt.append(copyLink);
-            if (pending.size > 1) showQueued(turn, e);
+            if (s && e.queueResumed) { s = { ...s, queuePaused: false }; refreshQueuePause(); }
+            if (pending.size > 1 || s?.queuePaused) showQueued(turn, e);
             break;
           case 'queue_cancelled':
             pending.delete(e.turnId);
             hideQueued(turn);
+            if (s && e.queuePaused === false) { s = { ...s, queuePaused: false }; refreshQueuePause(); }
             out.line('Cancelled before starting', 'faint');
             break;
           case 'steer': {
@@ -1310,6 +1406,9 @@
           }
           case 'status':
             hideQueued(turn);
+            if (e.state==='idle') { if (activeQueueTurn===e.turnId) activeQueueTurn=undefined; }
+            else activeQueueTurn=e.turnId;
+            refreshQueuePause();
             if (e.state === 'waiting' || e.state === 'idle') showSteering(false);
             else if (e.state === 'running') load();
             if (e.state === 'thinking' && turn.ownPrompt) sent.set(e.turnId, turn);
@@ -1347,12 +1446,12 @@
       draft.refreshReferences();
       for (const turn of turns.values()) if (turn.chatReferences?.length) renderPromptReferences(turn,turn.chatReferences,turn.promptText);
       const current = wsp.list.find(item => item.id === id);
-      if (current && s?.worktreeSetup !== current.worktreeSetup) { s = current; syncTerminal(); showSetupNotice(); win.refresh(); }
+      if (current && s?.worktreeSetup !== current.worktreeSetup) { s = current; syncTerminal(); showSetupNotice(); refreshQueuePause(); win.refresh(); }
     });
     const offRender = H.on('render',scheduleJump);
     const stream = follow(id, apply, () => win.close());
     load();
-    const running = () => pending.size > 0;
+    const running = () => !!activeQueueTurn || pending.size > 0 && !s?.queuePaused;
     function applySession(summary) {
       ++loadSequence;
       s = summary;
@@ -1514,7 +1613,7 @@
       if (!canTerminal()) return;
       if (terminal) {
         terminal.close();
-        dock.querySelector('textarea').focus();
+        dock.querySelector('.comp-input textarea').focus();
       } else openProjectTerminal();
     }
     function openProjectTerminal() {
@@ -1612,7 +1711,7 @@
         if (!handle || excerpt?.handle !== handle || excerpt.id !== id || !panel.isConnected) return;
         if (!draft.attachTerminal(excerpt)) { H.toast('This terminal excerpt would make the draft too long.'); return; }
         terminal?.close();
-        dock.querySelector('textarea').focus();
+        dock.querySelector('.comp-input textarea').focus();
       });
       terminal = {close(focus=false) {
         if (handle) desktop.terminalLayout(handle,null);
@@ -1770,7 +1869,11 @@
       canArchive: () => !!s && !s.worktreeCleanup,
       getFolder: () => s?.cwd || '',
       getBranch: () => gitBarState.branch || '',
-      getModelLabel: () => s ? (own(s.backend) ? s.backend : `${s.backend} (${EFFORT[s.effort] || 'Medium'})`) : '',
+      getModelLabel: () => {
+        if (!s) return '';
+        const effort = modelEffort();
+        return [s.backend,s.model].filter(Boolean).join(' ') + (effort ? ' ('+effort.replaceAll(' · ', ', ')+')' : '');
+      },
       getPermLabel: () => s ? (own(s.backend) ? 'On its own' : (MODES.find(m => m[0] === s.mode) || MODES[1])[1]) : '',
       getDirtyCount: () => gitBarState.dirty || 0,
       getSubs: () => Array.isArray(s?.subs) ? [...s.subs] : [],
@@ -1876,9 +1979,9 @@
         ...(!s.worktreeCleanup ? [{ label: s.archived ? 'Restore session' : 'Archive session', icon: 'archive',
           run: () => organizeSession('archived', !s.archived, s.archived ? 'Session restored' : 'Session archived') }] : [])
       ],
-      headHtml: () => !s ? '' : `<span class="ws-folder" data-tip="${esc(s.cwd)}">${esc(folder(s.cwd))}</span>` + (own(s.backend)
-        ? H.modelChip(`data-wp="model"${s.model ? ` data-tip="${esc(s.model)}"` : ''}`, s.backend, s.model || '') + '<span class="comp-chip">On its own</span>'
-        : H.modelChip(`data-wp="model"${s.model ? ` data-tip="${esc(s.model)}"` : ''}`, s.backend, H.effortText(s.backend, EFFORT[s.effort] || 'Medium', modelFlags()))) +
+      headHtml: () => !s ? '' : `<span class="ws-folder" data-tip="${esc(s.cwd)}">${esc(folder(s.cwd))}</span>` +
+        H.modelChip(`data-wp="model"${s.model ? ` data-tip="${esc(s.model)}"` : ''}`, s.backend, modelEffort(), undefined, s.model) +
+        (own(s.backend) ? '<span class="comp-chip">On its own</span>' : '') +
         (s.githubIssues?.length ? `<button class="comp-chip" type="button" data-wp="issues" aria-label="Linked GitHub issues">Issues ${s.githubIssues.length}</button>` : '') +
         (running() ? '<button class="btn sm" type="button" data-wp="stop">Stop</button>' : ''),
       onHead(e) {
@@ -1944,7 +2047,7 @@
         if (at < 0) return;
         const [p] = pending.splice(at, 1);
         p.q.className = 'ws-undelivered faint'; p.q.textContent = `Not delivered, ${role} ${e.undelivered === 'error' ? 'ran into an error' : 'stopped'}`;
-        const i = mine.indexOf(e.v), ta = dock.querySelector('textarea');
+        const i = mine.indexOf(e.v), ta = dock.querySelector('.comp-input textarea');
         if (i >= 0) { mine.splice(i, 1); if (talk && !ta.value.trim()) draft(e.v); }
         return;
       }

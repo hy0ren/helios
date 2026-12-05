@@ -7,7 +7,7 @@ import { MODES } from './tui/theme.ts';
 // What each command does, shown as you type it.
 export const DESCRIBE: Record<string, string> = {
   '/model': 'Choose a model', '/effort': 'Change how hard Helios thinks', '/team': 'Work with a team of agents', '/skill': 'Use a skill',
-  '/mode': 'Choose what needs your OK', '/add-dir': 'Let Helios work in another folder', '/clear': 'Start a new chat', '/resume': 'Go back to an earlier chat',
+  '/mode': 'Choose what needs your OK', '/add-dir': 'Let Helios work in another folder', '/clear': 'Start a new chat', '/resume': 'Resume a chat or paused queue',
   '/status': 'Show this chat and its model', '/init': 'Write HELIOS.md for this project', '/copy': 'Copy the last reply', '/help': 'List every command', '/exit': 'Leave. The chat keeps running',
 };
 export const COMMANDS = Object.keys(DESCRIBE);
@@ -24,7 +24,7 @@ export interface CommandContext {
   lastReply(): string; send(text: string): Promise<void>;
   copy?: (text: string) => Promise<void>; shell?: (command: string, cwd: string) => Promise<string>;
 }
-export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|antigravity [gemini-model]|local <id>|general|free|auto], /model add <repo> <file> <general|coder> [name], /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan|review|auto|turbo>, /add-dir <path>, /clear, /resume [id], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
+export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|antigravity [gemini-model]|local <id>|general|free|auto], /model add <repo> <file> <general|coder> [name], /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan|review|auto|turbo>, /add-dir <path>, /clear, /resume [id|queue], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
 const INIT = 'Read this project (its layout, package files, scripts and any existing README or AGENTS.md) and write HELIOS.md in the project root: what the project is, how to build and test it, its layout, and conventions to follow. Keep it short and factual.';
 
 // User-run shell command: bounded output, never sent to the model.
@@ -118,11 +118,15 @@ export async function runCommand(input: string, c: CommandContext): Promise<void
         return c.switchTo({ id, mode: current.mode, backend: current.backend });
       }
       case '/resume': {
+        if (arg === 'queue') {
+          const s = await c.api.resumeQueue(c.id);
+          return c.say(s.queuePaused ? 'Queued messages remain paused.' : 'Queued messages resumed.');
+        }
         const list = (await c.api.list()).filter(s => s.cwd === c.cwd);
         if (arg) { const s = list.find(s => s.id === arg); if (!s) return c.say('No session with that id in this folder', 'error'); return c.switchTo(s); }
         return c.say(list.length ? list.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).map(s => `${s.id}  ${s.title}`).join('\n') + '\nResume with /resume <id>' : 'No sessions in this folder yet');
       }
-      case '/status': { const s = await c.api.get(c.id); return c.say(`Session ${s.id}\nFolder ${s.cwd}${s.dirs.length ? ' + ' + s.dirs.join(', ') : ''}\nModel ${s.backend}  mode ${s.mode}  data ${s.sensitivity}`); }
+      case '/status': { const s = await c.api.get(c.id); return c.say(`Session ${s.id}\nFolder ${s.cwd}${s.dirs.length ? ' + ' + s.dirs.join(', ') : ''}\nModel ${s.backend}  mode ${s.mode}  data ${s.sensitivity}${s.queuePaused ? "\nQueued messages paused. Use /resume queue to continue." : ""}`); }
       case '/init': return c.send(INIT);
       case '/copy': { const text = c.lastReply(); if (!text) return c.say('Nothing to copy yet', 'error'); await (c.copy ?? pbcopy)(text); return c.say('Copied the last reply'); }
       case '/help': return c.say(HELP);

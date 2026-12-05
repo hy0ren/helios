@@ -48,7 +48,7 @@
     const tag = (cls, value, at) => `<span class="num ${cls}" style="top:${(at / TALL * 100).toFixed(2)}%">${number(value, d)}</span>`, clear = at => Math.abs(at - y(last.c)) > 22;
     const legend = periods.length || marks.length ? `<div class="mk-legend">${periods.map(n => `<span><i class="mk-ma${n}"></i>${n}-${unit(range)} average</span>`).join('')}${marks.length ? `<span><i class="mk-level"></i>${marks.map(m => m[0]).join(' and ')}</span>` : ''}</div>` : '';
     const what = line ? `Line chart of closes, ${list.length} points` : `Candlestick chart, ${list.length} candles`;
-    return `<div class="mk-chart${line ? ' line' : ''}" data-candles><div class="mk-plot" tabindex="0" aria-describedby="mk-keys"><svg viewBox="0 0 ${W} ${TALL}" preserveAspectRatio="none" role="img" aria-label="${what}, latest close ${number(last.c, d)}">${grid}${levels}${rule(y(last.c), 'stroke:var(--tick-hi);stroke-width:1;stroke-dasharray:3 3')}${volume}${bars}${lines}</svg><i class="mk-cursor" data-cursor hidden></i></div>` +
+    return `<div class="mk-chart${line ? ' line' : ''}" data-candles><div class="mk-plot" tabindex="0" aria-describedby="mk-keys"><svg viewBox="0 0 ${W} ${TALL}" preserveAspectRatio="none" role="img" aria-label="${what}, latest close ${number(last.c, d)}">${grid}${levels}${rule(y(last.c), 'stroke:var(--tick-hi);stroke-width:1;stroke-dasharray:3 3')}${volume}${bars}${lines}</svg><i class="mk-cursor" data-cursor hidden></i></div><div class="mk-float lg" data-float aria-hidden="true" hidden></div>` +
       (clear(y(hi)) ? tag('', hi, y(hi)) : '') + tag('last', last.c, y(last.c)) + (clear(y(lo)) ? tag('', lo, y(lo)) : '') + `</div>` +
       `<div class="mk-time num"><span>${axis(list[0].t, range)}</span><span>${axis(mid.t, range)}</span><span>${axis(last.t, range)}</span></div>${legend}<div class="mk-ohlc" data-ohlc aria-live="polite">${readout(list, list.length - 1, range, d)}</div><span class="sr-only" id="mk-keys">Left and right arrow keys move along the chart, Home and End jump to either end, Escape returns to the latest.</span>`;
   };
@@ -61,8 +61,19 @@
       const out = root.querySelector('[data-ohlc]'), cursor = root.querySelector('[data-candles] [data-cursor]'), list = getCandles();
       if (!out || !cursor || !list.length) return;
       const i = at === null ? list.length - 1 : Math.min(list.length - 1, Math.floor(at * list.length));
-      out.innerHTML = readout(list, i, typeof range === 'function' ? range() : range, places(list.at(-1).c));
+      const span = typeof range === 'function' ? range() : range, d = places(list.at(-1).c);
+      out.innerHTML = readout(list, i, span, d);
       cursor.hidden = at === null; cursor.style.left = (i + .5) / list.length * 100 + '%';
+      /* while the pointer is on the chart, the close rides above the cursor on glass; the line bends under it */
+      const float = root.querySelector('[data-candles] [data-float]');
+      if (float) {
+        float.hidden = at === null;
+        if (at !== null) {
+          const c = list[i], prev = list[i - 1], plot = cursor.parentElement.clientWidth;
+          float.innerHTML = `<span>${mk.stamp(c.t, span)}</span><b class="num">${number(c.c, d)}</b>${prev && prev.c ? h.delta((c.c / prev.c - 1) * 100) : ''}`;
+          float.style.left = Math.max(0, Math.min(plot - float.offsetWidth, (i + .5) / list.length * plot - float.offsetWidth / 2)) + 'px';
+        }
+      }
       const plot = root.querySelector('.mk-plot');
       if (keep && plot && (!document.activeElement || document.activeElement === document.body)) plot.focus({ preventScroll: true });
     };

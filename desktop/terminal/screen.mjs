@@ -39,6 +39,16 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
   }
   const save = line => saveRuns(styledRuns(line));
   for (const row of previousRows) saveRuns(row);
+  function copyText() {
+    const lines = [], buffer = current();
+    if (!alternate) {
+      for (let index=firstSaved;index<nextSaved;index++) {
+        lines.push(saved[index % historyRows].runs.map(([text])=>text).join('').trimEnd());
+      }
+    }
+    lines.push(...buffer.grid.map(line=>line.map(cell=>cell.text).join('').trimEnd()));
+    return lines.join('\n').trimEnd();
+  }
   function archive() {
     const rows = [];
     let bytes = 0;
@@ -287,5 +297,5 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
     return { columns,height,lines:b.grid.map(styledRuns),alternate:!!alternate,applicationCursor,bracketedPaste,mouseMode,mouseEncoding,
       history:alternate?null:{first:firstSaved,next:nextSaved},cursor:cursorVisible?{row:b.row,column:b.col}:null };
   }
-  return {write,resize,snapshot,history,find,archive};
+  return {write,resize,snapshot,history,find,archive,copyText};
 }

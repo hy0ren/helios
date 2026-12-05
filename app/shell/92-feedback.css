@@ -1,0 +1,51 @@
+/* Feedback marks set by 92-feedback.js, plus smoother switches. Movement sits behind reduced motion; colour states don't. */
+:where(input,textarea,[contenteditable]){caret-color:var(--arc)}
+
+/* ---------- a button waiting on the brain: its label steps aside for a spinner, then a check or a shake ---------- */
+:is(button,[role=button],a.btn)[data-fx]{position:relative}
+:is(button,[role=button],a.btn)[data-fx=busy]{pointer-events:none}
+:is(button,[role=button],a.btn):is([data-fx=busy],[data-fx=done]){color:transparent!important}
+:is(button,[role=button],a.btn):is([data-fx=busy],[data-fx=done])>*{opacity:0}
+:is(button,[role=button],a.btn):is([data-fx=busy],[data-fx=done])::after{content:"";position:absolute;inset:0;margin:auto;width:14px;height:14px;box-sizing:border-box}
+:is(button,[role=button],a.btn)[data-fx=busy]::after{border-radius:50%;border:2px solid color-mix(in srgb,var(--ink) 22%,transparent);border-top-color:var(--ink);animation:fx-spin 700ms linear infinite}
+.btn-primary[data-fx=busy]::after{border-color:color-mix(in srgb,var(--arc-ink) 30%,transparent);border-top-color:var(--arc-ink)}
+:is(button,[role=button],a.btn)[data-fx=done]::after{width:16px;height:16px;background:var(--go);
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/contain no-repeat;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/contain no-repeat}
+.btn-primary[data-fx=done]::after{background:var(--arc-ink)}
+:is(button,[role=button],a.btn)[data-fx=fail]{box-shadow:0 0 0 2px color-mix(in srgb,var(--stop) 55%,transparent)}
+@keyframes fx-spin{to{rotate:1turn}}
+
+/* ---------- switches slide instead of jumping (ui-sdk pushes the thumb across with an auto margin, which can't animate) ---------- */
+html [data-slot="switch-thumb"][data-checked]{margin-inline-start:0;translate:calc(1.25rem - 6px) 0}
+
+@media(prefers-reduced-motion:no-preference){
+  :is(button,[role=button],a.btn)[data-fx=done]::after{animation:fx-pop 420ms var(--spring-bounce)}
+  :is(button,[role=button],a.btn)[data-fx=fail]{animation:fx-shake 420ms var(--ease-out)}
+  [data-slot="switch-thumb"]{transition:translate var(--motion-panel) var(--spring),background-color var(--motion-fast) var(--ease-out)}
+  [data-slot="switch"]{transition:background-color var(--motion-ui) var(--ease-out),border-color var(--motion-ui) var(--ease-out)}
+  [data-slot="switch"]:active [data-slot="switch-thumb"]{scale:1.15 .9}
+  /* a segmented control's chosen side slides its fill in, and a press sinks a little */
+  .seg>button{transition:background-color var(--motion-ui) var(--ease-out),color var(--motion-fast) var(--ease-out),box-shadow var(--motion-ui) var(--ease-out),scale var(--motion-panel) var(--spring)}
+
+  /* what re-rendered: new rows rise into place one after another, changed numbers glow, a new choice settles */
+  .fx-in{animation:fx-in 440ms var(--spring) both;animation-delay:calc(var(--fx-i, 0) * 35ms)}
+  .fx-bump{animation:fx-bump 900ms var(--ease-out)}
+  .fx-select{animation:fx-select 380ms var(--spring)}
+  /* a typed letter in a chat box: drawn over the real one in arc, it settles down onto it and fades into the text */
+  .comp-input{position:relative}
+  .fx-ink{position:absolute;pointer-events:none;white-space:pre;color:var(--arc-hi);text-shadow:0 0 10px color-mix(in srgb,var(--arc) 70%,transparent);animation:fx-ink 340ms var(--ease-out) both}
+  /* the real page replacing its loading placeholder */
+  .fx-reveal{animation:fx-reveal 280ms var(--ease-out)}
+}
+@media(prefers-reduced-motion:reduce){
+  :is(button,[role=button],a.btn)[data-fx=busy]::after{animation:fx-breathe 1.2s ease-in-out infinite}
+}
+@keyframes fx-pop{from{scale:.4;opacity:0}}
+@keyframes fx-shake{20%{translate:-4px 0}40%{translate:4px 0}60%{translate:-3px 0}80%{translate:2px 0}}
+@keyframes fx-in{from{opacity:0;translate:0 6px;scale:.985}}
+@keyframes fx-bump{from{color:var(--arc-hi);text-shadow:0 0 14px color-mix(in srgb,var(--arc) 50%,transparent)}}
+@keyframes fx-select{from{scale:.94;opacity:.7}}
+@keyframes fx-reveal{from{opacity:0}}
+@keyframes fx-ink{from{opacity:1;translate:0 -3px;scale:1.12}60%{opacity:.7}to{opacity:0;translate:0 0;scale:1}}
+@keyframes fx-breathe{50%{opacity:.4}}

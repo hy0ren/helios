@@ -222,8 +222,12 @@ try {
   assert.match(await flat(ohlc), /Close 682\.00 Change −0\.29%/);
   assert.equal(await main.locator('[data-cursor]').isVisible(), true);
   await page.keyboard.press('Home'); assert.match(await flat(ohlc), /Close 682\.00 Volume/, 'the first candle has no change');
+  { const float = main.locator('[data-float]'), f = await float.boundingBox(), c = await main.locator('.mk-plot').boundingBox();
+    assert.match(await flat(float), /682\.00/, 'the glass readout above the cursor shows the close');
+    assert.ok(f.x >= c.x - 1 && f.x + f.width <= c.x + c.width + 1, 'the glass readout stays inside the chart at its left edge'); }
   await page.keyboard.press('ArrowRight'); assert.match(await flat(ohlc), /Close 680\.00 Change −0\.29%/);
   await page.keyboard.press('Escape'); assert.equal(await main.locator('[data-cursor]').isVisible(), false);
+  assert.equal(await main.locator('[data-float]').isVisible(), false, 'the glass readout leaves with the cursor');
   assert.match(await flat(ohlc), /Close 686\.00 Change \+0\.59%/);
   // A tap keeps its readout when the finger lifts
   await page.evaluate(() => { const svg = document.querySelector('[data-candles] svg'), r = svg.getBoundingClientRect(), o = { bubbles: true, pointerType: 'touch', clientX: r.left + r.width * .1, clientY: r.top + 20 }; svg.dispatchEvent(new PointerEvent('pointerdown', o)); document.querySelector('[data-q-root]').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'touch' })); });

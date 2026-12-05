@@ -34,7 +34,7 @@ async function routines(vault: Vault): Promise<{ morning: string[]; night: strin
   return { morning: list(f?.morning), night: list(f?.night) };
 }
 
-// A day's note has four writers (routine checks, mood, Health, Garmin), each a read-then-write: one at a time per day.
+// The manual and imported entries share one read-then-write queue per day.
 const days = new Map<string, Promise<unknown>>();
 export function onDay<T>(vault: Vault, date: string, fn: () => Promise<T>): Promise<T> {
   const key = `${vault.root}|${date}`, run = (days.get(key) ?? Promise.resolve()).then(fn), tail = run.catch(() => {});
@@ -84,11 +84,30 @@ export async function setMood(vault: Vault, date: string, input: { score: number
   return { date, mood: note.fm.mood };
 }
 
+const CHECKIN_AREAS = ['wellness', 'health', 'fitness', 'appearance', 'mental'] as const;
+type CheckinArea = typeof CHECKIN_AREAS[number];
+function checkinsOf(value: unknown): Partial<Record<CheckinArea, string>> {
+  if (!value || typeof value !== 'object') return {};
+  const fields = value as Record<string, unknown>;
+  return Object.fromEntries(CHECKIN_AREAS.flatMap(key => typeof fields[key] === 'string' ? [[key, fields[key]]] : []));
+}
+
+export async function saveCheckin(vault: Vault, value: unknown, today = localDay()) {
+  if (!value || typeof value !== 'object') return 'invalid';
+  const { date, area, note } = value as Record<string, unknown>;
+  if (!ymd(date) || date < addDays(today, -(VIEW_DAYS - 1)) || date > today ||
+      !Number.isFinite(Date.parse(date)) || addDays(date, 0) !== date ||
+      !CHECKIN_AREAS.includes(area as CheckinArea) || typeof note !== 'string' || !note.trim() || note.length > 2000) return 'invalid';
+  const saved = await updateDay(vault, date, fm => ({ checkins: { ...checkinsOf(fm.checkins), [area as CheckinArea]: note.trim() } }));
+  return { path: saved.path, date };
+}
+
 export async function wellnessView(vault: Vault, now = new Date()) {
   const today = localDay(now), from = addDays(today, -(VIEW_DAYS - 1));
   const days = (await notes(vault, `${ROOT}/Daily`)).filter(n => ymd(n.fm.date) && n.fm.date >= from && n.fm.date <= today)
     .map(n => { const f = n.fm as any; return { date: f.date as string, sleepMin: f.sleepMin, rhr: f.rhr, hrv: f.hrv, steps: f.steps, weightKg: f.weightKg, mood: f.mood, moodNote: f.moodNote,
-      routines: Array.isArray(f.routines) ? f.routines : [], workouts: Array.isArray(f.workouts) ? f.workouts : [], garmin: f.garmin ?? null }; })
+      routines: Array.isArray(f.routines) ? f.routines : [], workouts: Array.isArray(f.workouts) ? f.workouts : [], garmin: f.garmin ?? null,
+      checkins: checkinsOf(f.checkins) }; })
     .sort((a, b) => a.date.localeCompare(b.date));
   const r = await routines(vault), done = new Set(days.find(d => d.date === today)?.routines ?? []);
   const steps = (k: 'morning' | 'night') => r[k].map(s => [s, done.has(`${k}:${s}`)] as [string, boolean]);

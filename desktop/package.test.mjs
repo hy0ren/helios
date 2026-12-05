@@ -44,10 +44,13 @@ try {
   for (const [key, expected] of [
     ['CFBundleName', 'Helios'], ['CFBundleDisplayName', 'Helios'], ['CFBundleExecutable', 'Helios'],
     ['CFBundleIdentifier', 'com.helios.desktop'], ['CFBundleIconFile', 'helios.icns'], ['LSUIElement', 'false'], ['LSBackgroundOnly', 'false'],
+    ['CFBundleDocumentTypes:0:LSItemContentTypes:0','public.folder'], ['CFBundleDocumentTypes:0:LSHandlerRank','Alternate'],
     ['NSLocationUsageDescription', 'Helios uses your location to show the weather where you are.'], ['NSLocationWhenInUseUsageDescription', 'Helios uses your location to show the weather where you are.'],
   ]) assert.equal((await run('/usr/libexec/PlistBuddy', ['-c', 'Print :' + key, info])).stdout.trim(), expected);
   const manifest = JSON.parse(await readFile(join(resources, 'app/package.json'), 'utf8'));
   assert.equal(manifest.heliosBuild, true); assert.equal(manifest.main, 'desktop/main.mjs');
+  assert.deepEqual(await readFile(join(resources, 'app/desktop/workspace-import.mjs')),
+    await readFile(join(repo, 'desktop/workspace-import.mjs')));
   for (const path of ['app/brand/helios-app-icon.png', 'app/brand/helios.icns', 'app/brand/helios-tray.png', 'app/shell/20-orb.js', 'app/shell/29-composer-keys.js', 'app/shell/06-themes.css', 'desktop/menu.mjs', 'desktop/restart.mjs', 'desktop/preload.cjs', 'desktop/approve.mjs', 'desktop/companion/index.html', 'desktop/companion/audio.js',
     'desktop/native-view.mjs', 'desktop/preview-picker.mjs', 'desktop/project-preview.mjs', 'desktop/project-terminal.mjs', 'desktop/remote-brains.mjs', 'desktop/startup.mjs', 'desktop/startup/index.html', 'desktop/startup/style.css', 'desktop/startup/ui.js', 'app/shell/43-remote-brains.js', ...['action-output.mjs', 'action-receipts.mjs', 'actions.js', 'actions.mjs', 'history.mjs', 'index.html', 'pane.js', 'preload.cjs', 'pty.py', 'screen.mjs', 'servers.mjs', 'style.css', 'ui.js'].map(name => 'desktop/terminal/' + name)]) {
     assert.deepEqual(await readFile(join(resources, 'app', path)), await readFile(join(repo, path)), path + ' is self-contained');

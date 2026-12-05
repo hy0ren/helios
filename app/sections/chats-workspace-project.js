@@ -61,42 +61,52 @@
   const imageLabel = kind => kind === 'preview' ? 'Preview screenshot' : 'Attached image';
   const draftAttachment = (data,kind) => ({data,label:imageLabel(kind),
     prompt:kind === 'preview' ? 'Inspect the attached preview screenshot.' : 'Inspect the attached image.'});
-  let imageStore;
-  function draftImage(key, write, value) {
-    imageStore ||= new Promise((resolve,reject) => {
-      if (!window.indexedDB) { reject(Error('Image storage is unavailable')); return; }
-      const request = indexedDB.open('helios.workspace',1);
-      request.onupgradeneeded = () => request.result.createObjectStore('images');
-      request.onsuccess = () => resolve(request.result);
+  let draftStore;
+  function draftRecord(table,key,write,value) {
+    draftStore ||= new Promise((resolve,reject) => {
+      if (!window.indexedDB) { reject(Error('Draft storage is unavailable')); return; }
+      const request = indexedDB.open('helios.workspace',2);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains('images')) request.result.createObjectStore('images');
+        request.result.createObjectStore('uploads');
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => { db.close(); draftStore=undefined; };
+        resolve(db);
+      };
       request.onerror = () => reject(request.error);
-      request.onblocked = () => reject(Error('Image storage is unavailable'));
+      request.onblocked = () => reject(Error('Draft storage is unavailable'));
     });
-    return imageStore.then(db => new Promise((resolve,reject) => {
-      const tx = db.transaction('images',write ? 'readwrite' : 'readonly'), store = tx.objectStore('images');
-      const request = write ? (value ? store.put(value,key) : store.delete(key)) : store.get(key);
+    return draftStore.then(db => new Promise((resolve,reject) => {
+      const tx = db.transaction(table,write ? 'readwrite' : 'readonly'), store = tx.objectStore(table);
+      const request = write ? (value ? store.put(value,key) : store.delete(key)) : key instanceof IDBKeyRange ? store.getAll(key) : store.get(key);
       tx.oncomplete = () => resolve(request.result);
       tx.onabort = () => reject(tx.error);
     }));
+  }
+  const draftImage = (key,write,value) => draftRecord('images',key,write,value);
+  function draftJpegPixels(image, {x,y,width,height}) {
+    const canvas = el('canvas'), context = canvas.getContext('2d',{alpha:false});
+    for (const [edge,quality] of [[1280,0.84],[1280,0.64],[960,0.68]]) {
+      const scale = Math.min(1,edge/Math.max(width,height));
+      canvas.width = Math.max(1,Math.round(width*scale));
+      canvas.height = Math.max(1,Math.round(height*scale));
+      context.fillStyle = '#fff';
+      context.fillRect(0,0,canvas.width,canvas.height);
+      context.drawImage(image,x,y,width,height,0,0,canvas.width,canvas.height);
+      const data = canvas.toDataURL('image/jpeg',quality).split(',')[1];
+      if (data?.startsWith('/9j/') && data.length<=768_000) return data;
+    }
+    throw Error('The image is too large to attach');
   }
   async function draftJpeg(file) {
     if (!imageTypes.includes(file.type)) throw Error('Choose a PNG, JPEG, or WebP image');
     if (file.size > 20_000_000) throw Error('Choose an image smaller than 20 MB');
     const bitmap = await createImageBitmap(file).catch(() => null);
     if (!bitmap) throw Error('Could not open that image');
-    try {
-      const canvas = el('canvas'), context = canvas.getContext('2d',{alpha:false});
-      for (const [edge,quality] of [[1280,0.84],[1280,0.64],[960,0.68]]) {
-        const scale = Math.min(1,edge/Math.max(bitmap.width,bitmap.height));
-        canvas.width = Math.max(1,Math.round(bitmap.width*scale));
-        canvas.height = Math.max(1,Math.round(bitmap.height*scale));
-        context.fillStyle = '#fff';
-        context.fillRect(0,0,canvas.width,canvas.height);
-        context.drawImage(bitmap,0,0,canvas.width,canvas.height);
-        const data = canvas.toDataURL('image/jpeg',quality).split(',')[1];
-        if (data?.startsWith('/9j/') && data.length<=768_000) return data;
-      }
-      throw Error('The image is too large to attach');
-    } finally { bitmap.close(); }
+    try { return draftJpegPixels(bitmap,{x:0,y:0,width:bitmap.width,height:bitmap.height}); }
+    finally { bitmap.close(); }
   }
 
   const chatRefId = /^chat-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -576,37 +586,126 @@
     const response=await fetch(url,{...options,credentials:'same-origin',cache:'no-store',headers:{...H.auth.headers(),...options.headers}});
     if(!response.ok){
       const body=await response.json().catch(()=>({}));
-      throw Error(typeof body?.error==='string' ? body.error : 'Request failed ('+response.status+')');
+      throw Object.assign(Error(typeof body?.error==='string' ? body.error : 'Request failed ('+response.status+')'),{status:response.status});
     }
     return response;
   }
-  async function uploadProjectFile(file, endpoint, request) {
-    if(file.size>10*1024*1024)throw Error(file.name+' exceeds 10 MiB.');
-    const response=await request(endpoint,{method:'POST',headers:{'content-type':'application/octet-stream','x-attachment-name':encodeURIComponent(file.name)},body:file});
+  const uploadLimit=10*1024*1024;
+  async function uploadProjectFile(file, endpoint, request, {id,name=file.name}={}) {
+    if(file.size>uploadLimit)throw Error(name+' exceeds 10 MiB.');
+    const headers={'content-type':'application/octet-stream','x-attachment-name':encodeURIComponent(name)};
+    if(id)headers['x-attachment-id']=id;
+    const response=await request(endpoint,{method:'POST',headers,body:file});
     const saved=await response.json();
     if(!validUploadRef(saved))throw Error('Helios returned an invalid upload reference.');
     return saved;
   }
 
+  function draftSourceStyling(input) {
+    if (!globalThis.CSS?.highlights || typeof Highlight!=='function') return {update() {}, dispose() {}};
+    const editor = input.parentElement, mirror = editor.querySelector('.ws-draft-source');
+    const source = mirror.appendChild(document.createTextNode('')), registered = [], marks = [];
+    const listeners = new AbortController(), options = {signal:listeners.signal};
+    let raw, composing = false, frame;
+    const metrics = ['fontFamily','fontSize','fontWeight','fontStyle','fontStretch','fontVariant','fontKerning',
+      'fontFeatureSettings','fontVariantLigatures','lineHeight','letterSpacing','wordSpacing','padding','tabSize',
+      'direction','textAlign','textIndent','textTransform','overflowWrap','wordBreak','whiteSpace'];
+    function scroll() { mirror.scrollTop = input.scrollTop; mirror.scrollLeft = input.scrollLeft; }
+    function sync() {
+      const style = getComputedStyle(input);
+      for (const name of metrics) mirror.style[name] = style[name];
+      mirror.style.width = input.clientWidth+'px';
+      scroll();
+    }
+    const resize = new ResizeObserver(sync);
+    resize.observe(input);
+    function clear() {
+      for (const [highlight,range] of registered) highlight.delete(range);
+      registered.length = marks.length = 0;
+    }
+    function add(kind,start,end) {
+      if (start===end) return;
+      const name='helios-draft-'+kind;
+      let highlight = CSS.highlights.get(name);
+      if (!highlight) {
+        highlight = new Highlight();
+        if (kind==='marker') highlight.priority = 1;
+        else if (kind==='heading') highlight.priority = -1;
+        CSS.highlights.set(name,highlight);
+      }
+      const range = new Range();
+      range.setStart(source,start); range.setEnd(source,end);
+      registered.push([highlight,range]);
+      return [highlight,range];
+    }
+    function paint() {
+      frame = undefined;
+      if (!editor.isConnected) return;
+      const focused = document.activeElement===input, length = input.value.length;
+      const enabled = !!length && length <= 16_000 && H.prefs.flag('projectMarkdown') && !composing &&
+        (!focused || input.selectionStart===input.selectionEnd);
+      if (!enabled) {
+        editor.removeAttribute('data-styled');
+        if (raw!==undefined) { clear(); raw = undefined; source.data = ''; }
+        return;
+      }
+      if (input.value!==raw) {
+        raw = input.value;
+        clear();
+        source.data = raw+'\n';
+        for (const {kind,start,end,markers} of H.markdown.draftRanges(raw)) {
+          const token = add(kind,start,end);
+          if (token) token[0].add(token[1]);
+          if (markers) marks.push({start:markers[0],end:markers[1],
+            parts:[add('marker',markers[0],start),add('marker',end,markers[1])].filter(Boolean)});
+        }
+      }
+      editor.toggleAttribute('data-styled',registered.length>0);
+      if (!registered.length) return;
+      const caret = focused ? input.selectionStart : -1;
+      for (const {start,end,parts} of marks) {
+        for (const [highlight,range] of parts) {
+          if (caret>=start && caret<=end) highlight.delete(range);
+          else if (!highlight.has(range)) highlight.add(range);
+        }
+      }
+      sync();
+    }
+    const update = () => { if (frame===undefined) frame = requestAnimationFrame(paint); };
+    for (const name of ['selectionchange','select','focus','blur','keyup','pointerup']) input.addEventListener(name,update,options);
+    input.addEventListener('compositionstart',() => {
+      composing = true; editor.removeAttribute('data-styled'); update();
+    },options);
+    input.addEventListener('compositionend',() => { composing = false; update(); },options);
+    input.addEventListener('scroll',scroll,options);
+    const offPreferences = H.on('prefs',event=>{ if (event.key==='projectMarkdown') update(); });
+    return {update, dispose() {
+      resize.disconnect(); listeners.abort(); offPreferences();
+      cancelAnimationFrame(frame); clear();
+    }};
+  }
+
   /* A draft box in a dock. A failed send puts the draft back. Returns appendDraft. */
   function composer(dock, placeholder, post, history, {images = false, files, save, takesLocal, openQuote, postSteer, canSteer, pane, onOpenProjectFiles, getPreviewUrl, references}) {
     const n = ++count;
-    dock.innerHTML = `<div class="composer chat-compose"><div class="comp-input"><label class="sr-only" for="ws-pin-${n}">Message</label><textarea id="ws-pin-${n}" rows="1"></textarea>` +
+    dock.innerHTML = `<div class="composer chat-compose"><div class="comp-input"><div class="ws-draft-editor"><div class="ws-draft-source" aria-hidden="true"></div><label class="sr-only" for="ws-pin-${n}">Message</label><textarea id="ws-pin-${n}" rows="1"></textarea></div>` +
       `<div class="ws-compose-tools"></div><div class="ws-compose-actions"><button class="round-btn send" type="button" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div></div></div>`;
     const formats = [['Bold','**',H.icon('bold')], ['Italic','_','<i aria-hidden="true">I</i>'], ['Inline code','`',H.icon('code')]];
     const formatButton = ([label, , icon]) => `<ui-toolbar-button><button class="btn btn-icon" type="button" aria-label="${label}" data-tip="${label}">${icon}</button></ui-toolbar-button>`;
     const markdownTools = el('div','ws-markdown-tools');
     markdownTools.innerHTML = `<ui-toolbar aria-label="Message formatting">${formats.map(formatButton).join('')}</ui-toolbar>` +
-      '<ui-collapsible><ui-collapsible-trigger><button class="btn sm" type="button">Preview Markdown</button></ui-collapsible-trigger>' +
+      '<ui-collapsible><ui-collapsible-trigger><button class="btn sm" type="button" disabled>Preview Markdown</button></ui-collapsible-trigger>' +
       '<ui-collapsible-panel hidden><section class="ws-markdown-preview md" aria-label="Markdown preview"></section></ui-collapsible-panel></ui-collapsible>';
     dock.querySelector('.comp-input').before(markdownTools);
-    const ta = dock.querySelector('textarea'), grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
+    const ta = dock.querySelector('.comp-input textarea'), grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
+    const sourceStyling = draftSourceStyling(ta);
     let recalled = -1, recallCaret = 0, excerpts = [], attachedImages = [], imageKey;
     let sendingImage = false, readingImage = false, steeringPending = false, localOnly = false, disposed = false;
     let reopeningAttachment = null;
     let previousText = '', inputRange, lastCaret = 0, inlinePasteUntil = 0;
     const positions = new WeakMap();
     const preview = markdownTools.querySelector('ui-collapsible'), previewBody = markdownTools.querySelector('.ws-markdown-preview');
+    customElements.whenDefined('ui-collapsible-trigger').then(()=>{ preview.querySelector('button').disabled=false; });
     let previewOpen = false, previewText;
     function updatePreview() {
       if (!previewOpen || ta.value === previewText) return;
@@ -614,7 +713,7 @@
       previewBody.replaceChildren(...(previewText.trim() ? H.markdown.render(previewText) : [el('p','faint','Your formatted message will appear here.')]));
     }
     preview.addEventListener('openchange',event=>{ previewOpen=event.detail.value; updatePreview(); });
-    const updateDraft = () => { previousText=ta.value; lastCaret=ta.selectionStart; syncPositions(); grow(); renderReferences(); updatePreview(); save(); };
+    const updateDraft = () => { previousText=ta.value; lastCaret=ta.selectionStart; syncPositions(); grow(); renderReferences(); updatePreview(); sourceStyling.update(); refreshFollowup(); save(); };
     const excerptCaret = () => document.activeElement===ta ? ta.selectionStart : Math.min(lastCaret,ta.value.length);
     ta.addEventListener('blur',()=>{ lastCaret=ta.selectionStart; inlinePasteUntil=0; });
     const filePicker = files && projectFilePicker(dock,ta,files,range=>{recalled=-1; rebaseExcerpts(range); updateDraft();},references);
@@ -663,30 +762,117 @@
     }
     const tray = el('div', 'ws-excerpts'), attachment = el('div', 'ws-screenshot');
     const uploadController = new AbortController();
-    const uploadStatus=el('p','faint ws-upload-progress');
-    uploadStatus.setAttribute('role','status');
-    let uploading=0;
-    tray.hidden = attachment.hidden = uploadStatus.hidden = true;
-    dock.querySelector('.comp-input').before(tray,attachment,uploadStatus);
+    const uploadRows=el('div','ws-excerpts');
+    const pendingUploads=new Map(), uploadPrefix=`${references?.currentId}:`;
+    let restoringUploads=!!references?.currentId, uploading=false, uploadTimer, retryDelay=10_000, renderedUploads;
+    tray.hidden = attachment.hidden = uploadRows.hidden = true;
+    dock.querySelector('.comp-input').before(tray,attachment,uploadRows);
     const canUploadBinary = () => !!references?.currentId && references.enabled();
+    const hasUploadSpace = () => excerpts.filter(item=>item.kind==='upload').length+pendingUploads.size<4;
+    const offline = () => navigator.onLine===false || H.conn?.readOnly;
+    const rememberUpload = (entry, value) => draftRecord('uploads',uploadPrefix+entry.id,true,value);
+    function paintUploads() {
+      const revision=JSON.stringify([...pendingUploads.values()].map(({id,state,error,memoryOnly})=>[id,state,error,memoryOnly]));
+      if(revision===renderedUploads)return;
+      renderedUploads=revision;
+      uploadRows.replaceChildren();
+      uploadRows.hidden=!pendingUploads.size;
+      for (const entry of pendingUploads.values()) {
+        const active=['uploading','saving','removing'].includes(entry.state);
+        const row=el('div','ws-excerpt'), status=el('span','ws-upload-progress');
+        status.setAttribute('role','status');
+        status.textContent=entry.state==='uploading' ? 'Uploading '+entry.name+'…' : entry.error ? entry.name+' · '+entry.error
+          : entry.state==='saving' ? 'Saving '+entry.name+'…' : entry.name+(entry.memoryOnly ? ' · Waiting in this window' : ' · Waiting to upload');
+        row.append(status);
+        for(const [label,action] of [['Retry',()=>{entry.state='ready'; entry.error=''; void runUploads();}],['Remove',async()=>{
+          const state=entry.state;
+          entry.state='removing'; paintUploads();
+          try {
+            if(!entry.memoryOnly)await rememberUpload(entry);
+            pendingUploads.delete(entry.id);
+            if(!disposed)ta.focus();
+          } catch(error) { entry.state=state; throw error; }
+          finally { if(!disposed)paintUploads(); }
+        }]]) {
+          const control=el('ui-button'), button=el('button','btn sm',label);
+          button.type='button'; button.setAttribute('aria-label',label+' upload '+entry.name);
+          button.onclick=()=>{
+            if(active || disposed)return;
+            Promise.resolve(action()).catch(error=>H.toast(error.message));
+          };
+          button.disabled=active;
+          control.append(button); row.append(control);
+        }
+        uploadRows.append(row);
+      }
+    }
+    async function runUploads() {
+      if (uploading||disposed||restoringUploads||!canUploadBinary()||offline()) { paintUploads(); return; }
+      uploading=true;
+      try {
+        for(const entry of pendingUploads.values()) {
+          if(disposed||offline()||!canUploadBinary())break;
+          if(entry.state!=='ready')continue;
+          entry.state='uploading'; paintUploads();
+          try {
+            const saved=await uploadProjectFile(entry.blob,projectUploadEndpoint(references.currentId),(url,options)=>
+              requestProjectResource(url,{...options,signal:AbortSignal.any([uploadController.signal,AbortSignal.timeout(60_000)])}),entry);
+            if(disposed)return;
+            pendingUploads.delete(entry.id);
+            addProjectUpload(saved,false);
+            save(true);
+            await rememberUpload(entry).catch(()=>{});
+            retryDelay=10_000;
+          } catch(error) {
+            if(disposed)return;
+            const transient=error instanceof TypeError || error.name==='TimeoutError' || [408,409,425,429].includes(error.status) || error.status>=500;
+            entry.state=transient ? 'waiting' : 'failed';
+            entry.error=transient ? '' : error.message;
+            if(transient && !uploadTimer) {
+              uploadTimer=setTimeout(()=>{uploadTimer=undefined; retryUploads();},retryDelay);
+              retryDelay=Math.min(60_000,retryDelay*2);
+            }
+          } finally { if(!disposed)paintUploads(); }
+        }
+      } finally { uploading=false; }
+    }
+    const loadUploads=references?.currentId ? Promise.resolve().then(()=>draftRecord('uploads',IDBKeyRange.bound(uploadPrefix,uploadPrefix+'\uffff'),false))
+      .then(items=>{
+        if(disposed)return;
+        for(const item of items) {
+          if(!validUploadRef(item)||!(item.blob instanceof Blob)||item.blob.size>uploadLimit)continue;
+          if(excerpts.some(excerpt=>excerpt.uploadId===item.id))rememberUpload(item).catch(()=>{});
+          else pendingUploads.set(item.id,{...item,state:'ready'});
+        }
+      }).catch(()=>{}).finally(()=>{ restoringUploads=false; if(!disposed)void runUploads(); }) : Promise.resolve();
+    function retryUploads() {
+      for(const entry of pendingUploads.values())if(entry.state==='waiting')entry.state='ready';
+      void runUploads();
+    }
+    const offUploadSource=references?.currentId && H.on('source',({type})=>{ if(type==='reconnect')retryUploads(); });
+    const offUploadConn=references?.currentId && H.on('conn',({settled,state})=>{ if(settled!=='unreachable'&&state!=='syncing')retryUploads(); });
+    if(references?.currentId)addEventListener('online',retryUploads);
     const showProjectUploads = () => openProjectUploads(references.currentId,canUploadBinary() ? addProjectUpload : undefined);
+    async function queueBinaryFile(file) {
+      await loadUploads;
+      if(disposed)return false;
+      if(!canUploadBinary())throw Error('Choose a managed project model to attach this upload.');
+      if(!hasUploadSpace())throw Error('Include up to four uploads per message.');
+      if(file.size>uploadLimit)throw Error(file.name+' exceeds 10 MiB.');
+      const record={id:crypto.randomUUID(),name:file.name,blob:file};
+      if(!validUploadRef(record))throw Error('Invalid attachment name.');
+      const entry={...record,state:'saving'};
+      pendingUploads.set(entry.id,entry); paintUploads();
+      try { await rememberUpload(entry,record); }
+      catch { entry.memoryOnly=true; if(!disposed)H.toast('This browser could not save the file for offline recovery.'); }
+      if(disposed)return false;
+      entry.state='ready'; paintUploads();
+      return true;
+    }
     const links = H.workspace.attachTools && pane ? H.workspace.attachTools({
       pane, dock, textarea: ta, onOpenProjectFiles, onOpenProjectUploads: references?.currentId ? showProjectUploads : undefined,
-      canUploadBinary, onBinaryFile: async file=>{
-        if(excerpts.filter(item=>item.kind==='upload').length+uploading>=4)throw Error('Include up to four uploads per message.');
-        uploading++;
-        uploadStatus.hidden=false;
-        uploadStatus.textContent='Uploading '+file.name+'…';
-        try {
-          const saved=await uploadProjectFile(file,projectUploadEndpoint(references.currentId),(url,options)=>
-            requestProjectResource(url,{...options,signal:uploadController.signal}));
-          if(!disposed)addProjectUpload(saved);
-        } finally {
-          uploading--;
-          uploadStatus.hidden=!uploading;
-          uploadStatus.textContent=uploading ? 'Uploading files…' : '';
-        }
-      }, getPreviewUrl, onChange: save,
+      canUploadBinary, onBinaryFile: async file=>{ if(await queueBinaryFile(file)) await runUploads(); },
+      getPreviewUrl, onChange:()=>{refreshFollowup(); save();},
       canProjectChat: id => !!references?.enabled() && id!==references.currentId && !!projectChat(id),
       onProjectChat: id => {
         if (!references?.enabled() || id===references.currentId || !projectChat(id)) return false;
@@ -701,13 +887,14 @@
       onTextFile: ({name,text}) => attachExcerpt({kind:'file',name,text}),
     }) : null;
     ta.placeholder = placeholder;
-    const excerptLabel = item => ({file:'File excerpt',reply:'Assistant quote',paste:'Pasted text',upload:'Uploaded file'})[item.kind] || 'Terminal excerpt';
+    const excerptLabel = item => ({file:'File excerpt',diff:'Diff excerpt',reply:'Assistant quote',paste:'Pasted text',upload:'Uploaded file'})[item.kind] || 'Terminal excerpt';
     const excerptText = item => {
       if (item.kind === 'upload') return 'Uploaded file: '+item.name+'\n@upload:'+item.uploadId;
       const block = item.text.split('\n').map(line => '> '+line).join('\n');
-      if (item.kind === 'reply') return 'Assistant quote\n'+block+(item.comment?.trim() ? '\n\nComment: '+item.comment.trim() : '');
       if (item.kind === 'paste') return 'Pasted text\n'+block;
-      return excerptLabel(item)+' from '+item.name+'\n'+block;
+      const heading = item.kind === 'reply' ? 'Assistant quote' : excerptLabel(item)+' from '+item.name;
+      const note = item.comment?.trim();
+      return heading+'\n'+block+(note ? '\n\nComment: '+note : '');
     };
     function formatDraft(text,items) {
       const at = item => item.at ?? text.length;
@@ -727,7 +914,36 @@
       const linked = links?.format() || '';
       return [linked, body].filter(Boolean).join('\n\n');
     };
+    function recalledPrompt(raw) {
+      const uploads=references?.currentId ? ownerUploadReferences(raw) : [];
+      if(!uploads.length||uploads.length>4)return {text:raw,items:[]};
+      const items=[];
+      let text='', offset=0;
+      for(const {id,name,start,end} of uploads) {
+        const before=raw.slice(offset,start);
+        text+=before.endsWith('\n\n') ? before.slice(0,-2) : before;
+        items.push({kind:'upload',name,text:'',uploadId:id,at:text.length});
+        offset=end+(raw.startsWith('\n\n',end) ? 2 : 0);
+      }
+      text+=raw.slice(offset);
+      return formatDraft(text,items)===raw ? {text,items} : {text:raw,items:[]};
+    }
     const editedPosition = (at,start,end,delta) => at>start ? (at>=end ? at+delta : start) : at;
+    function editMarkdown(start,end,replacement,position) {
+      const delta=replacement.length-(end-start);
+      const relocate=position || (at=>editedPosition(at,start,end,delta));
+      const next=ta.value.slice(0,start)+replacement+ta.value.slice(end);
+      const moved=excerpts.map(item=>item.at===undefined ? item : {...item,at:relocate(item.at)});
+      if(draftText(next,moved).length>draftLimit) { H.toast('This draft is too long to format.'); return false; }
+      ta.focus();
+      ta.setSelectionRange(start,end);
+      inputRange={start,end,position};
+      if (!document.execCommand('insertText',false,replacement)) {
+        ta.setRangeText(replacement,start,end,'end');
+        ta.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+      return true;
+    }
     function applyFormat(marker) {
       const {selectionStart,selectionEnd} = ta;
       let start = selectionStart, end = selectionEnd;
@@ -737,21 +953,80 @@
       const replacement = enclosed ? selected : marker+selected+marker;
       if (enclosed) { start-=marker.length; end+=marker.length; }
       const delta = replacement.length-(end-start);
-      const next = text.slice(0,start)+replacement+text.slice(end);
       const position = at => at>start && at<end
         ? start+offset+Math.min(selected.length,Math.max(0,at-selectionStart))
         : editedPosition(at,start,end,delta);
-      const moved = excerpts.map(item=>item.at===undefined ? item : {...item,at:position(item.at)});
-      if (draftText(next,moved).length>draftLimit) { H.toast('This draft is too long to format.'); return; }
-      ta.focus();
-      ta.setSelectionRange(start,end);
-      inputRange={start,end,position};
-      if (!document.execCommand('insertText',false,replacement)) {
-        ta.setRangeText(replacement,start,end,'end');
-        ta.dispatchEvent(new Event('input',{bubbles:true}));
-      }
+      if(!editMarkdown(start,end,replacement,position))return;
       ta.setSelectionRange(start+offset,start+offset+selected.length);
       lastCaret=ta.selectionStart;
+    }
+    const markdownList = /^(\s*)([-*+]|(\d{1,9})([.)]))[\t ]+(?:\[([ xX])\][\t ]+)?(.*)$/;
+    const fenceToken = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+    const closesFence = (token,fence) => token&&token[1][0]===fence[0]&&token[1].length>=fence.length&&!token[2].trim();
+    function markdownFence(lines) {
+      let fence='';
+      for(const row of lines) {
+        const token=fenceToken.exec(row);
+        if(!token)continue;
+        if(!fence) {
+          if(token[1][0]==='~'||!token[2].includes('`'))fence=token[1];
+        } else if(closesFence(token,fence))fence='';
+      }
+      return fence;
+    }
+    function continueMarkdown() {
+      const {value,selectionStart:start,selectionEnd:end}=ta;
+      if(start!==end || (end<value.length && value[end]!=='\n'))return false;
+      const lines=value.slice(0,start).split('\n'), line=lines.at(-1);
+      const fence=markdownFence(lines);
+      const indentation=/^[\t ]*/.exec(line)[0];
+      if(fence) { editMarkdown(start,end,'\n'+indentation); return true; }
+      const list=markdownList.exec(line);
+      const quote=/^(\s*(?:>[\t ]*)+)(.*)$/.exec(line);
+      if(!list&&!quote)return false;
+      const content=list ? list[6] : quote[2];
+      if(!content.trim())editMarkdown(start-line.length,end,'');
+      else {
+        const marker=list ? list[1]+(list[3] ? String(Number(list[3])+1)+list[4] : list[2])+' '+(list[5] ? '[ ] ' : '')
+          : quote[1].trimEnd()+' ';
+        editMarkdown(start,end,'\n'+marker);
+      }
+      return true;
+    }
+    function indentMarkdown(outdent) {
+      const {value,selectionStart,selectionEnd,selectionDirection}=ta;
+      const start=selectionStart ? value.lastIndexOf('\n',selectionStart-1)+1 : 0;
+      const last=value.indexOf('\n',Math.max(selectionStart,selectionEnd-1));
+      const end=last===-1 ? value.length : last;
+      const lines=value.slice(start,end).split('\n');
+      const preceding=start ? value.slice(0,start-1).split('\n') : [];
+      const fence=markdownFence(preceding), list=markdownList.exec(lines[0]);
+      const parent=preceding.length ? markdownList.exec(preceding.at(-1)) : null;
+      if(fence ? lines.some(line=>closesFence(fenceToken.exec(line),fence)) : !list||lines.some(line=>!markdownList.test(line)))return false;
+      if(!outdent&&!fence&&!parent)return false;
+      const width=fence ? 2 : Math.max(2,(parent?.[2].length || list[2].length)+1);
+      let offset=start;
+      const edits=lines.map(line=>{
+        const removed=outdent ? /^\t|^ */.exec(line)[0].slice(0,width).length : 0;
+        const added=outdent ? 0 : width;
+        const edit={offset,removed,added,text:' '.repeat(added)+line.slice(removed)};
+        offset+=line.length+1;
+        return edit;
+      });
+      if(outdent&&edits.every(edit=>!edit.removed))return false;
+      const position=at=>{
+        let shift=0;
+        for(const {offset,removed,added} of edits) {
+          if(at<offset)break;
+          shift+=added-Math.min(removed,at-offset);
+        }
+        return at+shift;
+      };
+      if(editMarkdown(start,end,edits.map(edit=>edit.text).join('\n'),position)) {
+        ta.setSelectionRange(position(selectionStart),position(selectionEnd),selectionDirection);
+        lastCaret=ta.selectionStart;
+      }
+      return true;
     }
     const formatButtons = markdownTools.querySelectorAll('ui-toolbar-button button');
     formats.forEach(([,marker],i)=>formatButtons[i].addEventListener('click',()=>applyFormat(marker)));
@@ -790,6 +1065,7 @@
       const row = el('div', 'ws-excerpt');
       const label = excerptLabel(excerpt);
       const quote = excerpt.kind === 'reply';
+      const code = excerpt.kind === 'file' || excerpt.kind === 'diff';
       const paste = excerpt.kind === 'paste';
       const upload = excerpt.kind === 'upload';
       const title = el('button', 'btn sm', paste ? label : label+' · '+excerpt.name);
@@ -804,6 +1080,7 @@
         const before=excerpt.at;
         excerpt.at=excerptCaret();
         if (draftText().length>draftLimit) { excerpt.at=before; H.toast('This draft is too long to move the excerpt.'); return; }
+        recalled = -1;
         syncPositions(); save(); ta.focus();
       };
       preview.hidden = true;
@@ -825,30 +1102,35 @@
       remove.setAttribute('aria-label', upload ? 'Remove upload '+excerpt.name : 'Remove '+label.toLowerCase()+(quote || paste ? '' : ' from '+excerpt.name));
       remove.onclick = () => {
         excerpts = excerpts.filter(item => item !== excerpt);
-        row.remove(); tray.hidden = !excerpts.length; save(); ta.focus();
+        recalled = -1;
+        row.remove(); tray.hidden = !excerpts.length; refreshFollowup(); save(); ta.focus();
       };
       row.append(title,position,place);
-      if (quote) {
+      if (quote || code) {
         const edit = el('button','btn sm',excerpt.comment ? 'Edit comment' : 'Add comment');
-        const comment = el('input','input ws-quote-comment');
+        const editor = code ? el('ui-textarea','ws-quote-comment') : el('input','input ws-quote-comment');
+        const comment = code ? el('textarea','input') : editor;
+        if (code) { comment.rows = 2; editor.append(comment); }
+        else comment.type = 'text';
+        const subject = `${quote ? 'quote' : excerpt.kind} comment`;
         edit.type = 'button';
-        comment.type = 'text';
         comment.maxLength = 4000;
         comment.value = excerpt.comment || '';
-        comment.hidden = !comment.value;
-        comment.setAttribute('aria-label','Quote comment');
+        editor.hidden = !comment.value;
+        comment.setAttribute('aria-label',quote ? 'Quote comment' : 'Comment on '+excerpt.name);
         const syncComment = () => {
           edit.textContent = excerpt.comment ? 'Edit comment' : 'Add comment';
-          edit.setAttribute('aria-label',excerpt.comment ? 'Edit quote comment' : 'Add quote comment');
-          edit.setAttribute('aria-expanded',String(!comment.hidden));
+          edit.setAttribute('aria-label',(excerpt.comment ? 'Edit ' : 'Add ')+subject+(code ? ' on '+excerpt.name : ''));
+          edit.setAttribute('aria-expanded',String(!editor.hidden));
         };
         syncComment();
-        edit.onclick = () => { comment.hidden = !comment.hidden; syncComment(); if (!comment.hidden) comment.focus(); };
-        comment.oninput = () => { excerpt.comment = comment.value; syncComment(); save(); };
-        row.append(edit,remove,comment,preview);
+        edit.onclick = () => { editor.hidden = !editor.hidden; syncComment(); if (!editor.hidden) comment.focus(); };
+        comment.oninput = () => { excerpt.comment = comment.value.slice(0,4000); syncComment(); refreshFollowup(); save(); };
+        row.append(edit,remove,editor,preview);
       } else if(upload)row.append(remove);
       else row.append(remove,preview);
       excerpts.push(excerpt);
+      refreshFollowup();
       tray.append(row);
       tray.hidden = false;
       recalled = -1;
@@ -861,13 +1143,13 @@
       save();
       return true;
     }
-    function addProjectUpload(file) {
+    function addProjectUpload(file, focus=true) {
       if(disposed)return;
       if(!canUploadBinary()) { H.toast('Choose a managed project model to attach this upload.'); return; }
       if(excerpts.some(item=>item.kind==='upload'&&item.uploadId===file.id) || ta.value.split('\n').includes('@upload:'+file.id))return;
-      if(excerpts.filter(item=>item.kind==='upload').length>=4) { H.toast('Include up to four uploads per message.'); return; }
+      if(!hasUploadSpace()) { H.toast('Include up to four uploads per message.'); return; }
       if(!attachExcerpt({kind:'upload',name:file.name,text:'',uploadId:file.id})) H.toast('The file is stored in Project uploads. Shorten the draft to attach it.');
-      ta.focus();
+      if(focus)ta.focus();
     }
     function showAttachments(values) {
       if (imageKey) draftImage(imageKey,true).catch(() => {});
@@ -886,6 +1168,7 @@
     }
     function renderAttachments(values) {
       attachedImages = values;
+      refreshFollowup();
       attachment.replaceChildren();
       attachment.hidden = !values.length;
       values.forEach((value,index) => {
@@ -921,6 +1204,7 @@
       if (sendingImage || steeringPending) return;
       if (readingImage) { H.toast('Wait for the image to finish loading'); return; }
       if (links?.reading()) { H.toast('Wait for the file to finish loading'); return; }
+      if (restoringUploads || pendingUploads.size) { H.toast('Wait for uploads to finish or remove them from the draft.'); return; }
       const imagePrompt = attachedImages.length > 1 ? 'Inspect the attached images.' : attachedImages[0]?.prompt;
       const text = draftText().trim() || imagePrompt || '';
       if (!text) { ta.focus(); return; }
@@ -982,7 +1266,18 @@
       updateDraft();
     });
     ta.addEventListener('focus', grow);
-    const steerDraft = () => send(true);
+    const prefersSteer = () => H.chatKeys.projectFollowup()==='steer';
+    const alternateDraft = () => send(!prefersSteer());
+    const defaultSteers = () => !!(canSteer?.()&&prefersSteer()&&!attachedImages.length&&!excerpts.some(item=>item.kind==='upload'||item.localOnly)
+      &&!localOnly&&!links?.hasLocal()&&!/^\s*\//.test(ta.value)&&!ownerChatReferences(ta.value).size);
+    const sendDefault = () => send(defaultSteers());
+    let tabLeavesComposer=false;
+    ta.addEventListener('blur',()=>{tabLeavesComposer=false;});
+    function refreshFollowup() {
+      const label=defaultSteers() ? 'Steer follow-up' : 'Send';
+      sendButton.setAttribute('aria-label',label);
+      sendButton.dataset.tip=label;
+    }
     ta.addEventListener('keydown', e => {
       if (!e.isComposing && !e.defaultPrevented && !e.altKey && e.shiftKey && (e.metaKey || e.ctrlKey)) {
         const marker = {b:'**',i:'_'}[e.key.toLowerCase()];
@@ -991,11 +1286,18 @@
       if (!e.isComposing && !e.defaultPrevented && !e.altKey && e.shiftKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='v') {
         inlinePasteUntil=performance.now()+1000;
       }
-      const alternate = canSteer?.() ? steerDraft : undefined;
-      if (e.isComposing || e.defaultPrevented || filePicker?.key(e) || H.chatKeys.handle(e,send,alternate)) return;
+      const alternate = canSteer?.() ? alternateDraft : undefined;
+      if (e.isComposing || e.defaultPrevented || filePicker?.key(e) || H.chatKeys.handle(e,sendDefault,alternate)) return;
+      if(e.key==='Tab'&&!e.metaKey&&!e.ctrlKey&&!e.altKey) {
+        if(!tabLeavesComposer&&indentMarkdown(e.shiftKey))e.preventDefault();
+        tabLeavesComposer=false;
+        return;
+      }
+      tabLeavesComposer=e.key==='Escape';
+      if(e.key==='Enter'&&e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&continueMarkdown()) { e.preventDefault(); return; }
       if (!history || e.altKey || e.shiftKey || e.metaKey || e.ctrlKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
       const up = e.key === 'ArrowUp';
-      if (recalled === -1 && (!up || ta.value || excerpts.length || attachedImages.length)) return;
+      if (recalled === -1 && (!up || ta.value || excerpts.length || attachedImages.length || restoringUploads || pendingUploads.size || links?.format())) return;
       const caret = ta.selectionStart;
       if (caret !== ta.selectionEnd || caret !== recallCaret && caret !== (up ? 0 : ta.value.length)) return;
       const prompts = history();
@@ -1003,14 +1305,19 @@
       if (!prompts.length) return;
       e.preventDefault();
       if (next < 0) return;
+      const entry=prompts[next];
+      const {text,items}=recalledPrompt(entry?.text || '');
+      excerpts=[]; tray.replaceChildren(); tray.hidden=true;
+      ta.value=text;
+      localOnly=!!entry?.localOnly;
+      for(const item of items)addExcerpt(item);
       recalled = next < prompts.length ? next : -1;
-      ta.value = prompts[recalled] || '';
       recallCaret = up ? 0 : ta.value.length;
       ta.setSelectionRange(recallCaret, recallCaret);
       updateDraft();
     });
     const sendButton = dock.querySelector('.send');
-    sendButton.addEventListener('click', () => send());
+    sendButton.addEventListener('click', sendDefault);
     ta.addEventListener('paste',event => {
       const clipboard = event.clipboardData;
       if (!clipboard) return;
@@ -1082,12 +1389,15 @@
         } else if (item.kind === 'reply' && Number.isSafeInteger(item.source) && item.source > 0) {
           restored.push({kind:'reply',name:item.name,text:item.text,source:item.source,...position,
             comment:typeof item.comment === 'string' ? item.comment.slice(0,4000) : '',localOnly:item.localOnly === true});
-        } else if (item.kind !== 'reply') restored.push({name:item.name,text:item.text,...position,...(['file','paste'].includes(item.kind)?{kind:item.kind}:{})});
+        } else if (item.kind === 'file' || item.kind === 'diff') {
+          restored.push({kind:item.kind,name:item.name,text:item.text,...position,
+            ...(typeof item.comment === 'string' && item.comment ? {comment:item.comment.slice(0,4000)} : {})});
+        } else if (item.kind !== 'reply') restored.push({name:item.name,text:item.text,...position,...(item.kind==='paste'?{kind:'paste'}:{})});
       }
       return restored;
     }
     const append = (text, focus = true) => { recalled = -1; ta.value += text; updateDraft(); if (focus) ta.focus(); };
-    return Object.assign(append, { refreshReferences:renderReferences, text:draftText, steer:steerDraft, markLocal() { localOnly = true; }, save(mode) {
+    return Object.assign(append, { refreshReferences() { renderReferences(); if(pendingUploads.size)void runUploads(); }, refreshFollowup, text:draftText, alternate:alternateDraft, markLocal() { localOnly = true; refreshFollowup(); }, save(mode) {
       if (!ta.value && !excerpts.length && !imageKey && !reopeningAttachment) return;
       if (mode === 'closed') {
         const attachment = attachedImages.length ? attachedImages : reopeningAttachment || (imageKey ? draftImage(imageKey,false).catch(()=>null) : null);
@@ -1095,12 +1405,12 @@
       }
       return {draft: ta.value, excerpts, localOnly, imageKey};
     }, hasStash() { return !!(draftText().trim() || imageKey); }, stash() {
-      if (readingImage || links?.reading()) throw Error('Wait for the attachment to finish loading');
+      if (readingImage || links?.reading() || restoringUploads || pendingUploads.size) throw Error('Wait for the attachment to finish loading');
       const images = attachedImages.map(item=>({data:item.data,kind:item.label===imageLabel('preview')?'preview':'attachment'}));
       return {text:ta.value,...(excerpts.length ? {excerpts:excerpts.map(item=>({...item}))} : {}),
         ...(localOnly ? {localOnly:true} : {}),...(images.length === 1 ? {image:images[0]} : images.length ? {images} : {})};
     }, clearStash(revision) {
-      if (readingImage || links?.reading() || JSON.stringify(this.stash()) !== revision) return;
+      if (readingImage || links?.reading() || restoringUploads || pendingUploads.size || JSON.stringify(this.stash()) !== revision) return;
       clear();
       if (attachedImages.length) showAttachments([]);
     }, async restoreStash(entry, focus) {
@@ -1111,7 +1421,7 @@
         if(uploads.has(item.uploadId))return false;
         uploads.add(item.uploadId); return true;
       });
-      if(uploads.size>4)throw Error('Include up to four uploads per message.');
+      if(uploads.size+pendingUploads.size>4)throw Error('Include up to four uploads per message.');
       const items = shiftedExcerpts(merged,ta.value.length+separator.length);
       const text = ta.value+separator+entry.text;
       if (formatDraft(text,[...excerpts,...items]).length > draftLimit) throw Error('The restored prompt would make this draft too long.');
@@ -1131,7 +1441,7 @@
       previousText=ta.value;
       lastCaret=ta.value.length;
       syncPositions(); renderReferences();
-      if (ta.value) requestAnimationFrame(grow);
+      if (ta.value) { requestAnimationFrame(grow); sourceStyling.update(); }
       if (images && saved.attachment) {
         readingImage = true;
         reopeningAttachment = Promise.resolve(saved.attachment);
@@ -1153,24 +1463,35 @@
       }
     }, dispose() {
       disposed = true;
+      sourceStyling.dispose();
       uploadController.abort();
+      clearTimeout(uploadTimer);
+      offUploadSource?.(); offUploadConn?.();
+      removeEventListener('online',retryUploads);
       if (imageKey) draftImage(imageKey,true).catch(() => {});
       imageKey = undefined;
-    }, attachScreenshot(data) {
-      if (!canAttach()) return;
-      showAttachments([...attachedImages,draftAttachment(data,'preview')]);
+    }, async attachUpload(file) {
+      const queued = await queueBinaryFile(file);
+      if (queued) void runUploads();
+      return queued;
+    }, attachScreenshot(data, crop) {
+      if (!canAttach()) return false;
+      showAttachments([...attachedImages,draftAttachment(crop ? draftJpegPixels(data,crop) : data,'preview')]);
       ta.focus();
+      return true;
     }, attachTerminal({name,text}) {
       return attachExcerpt({name,text});
-    }, attachFile({name,text}) {
-      return attachExcerpt({kind:'file',name,text});
+    }, attachFile({name,text,comment}) {
+      return attachExcerpt({kind:'file',name,text,...(comment ? {comment} : {})});
+    }, attachDiff({name,text,comment}) {
+      return attachExcerpt({kind:'diff',name,text,comment});
     }, attachQuote({source,text,localOnly}) {
       return attachExcerpt({kind:'reply',name:turnLabel(text),source,text,localOnly});
     } });
   }
 
   function installPromptStash(dock, id, appendDraft) {
-    const url = `${BASE}/${id}/stashes`, ta = dock.querySelector('textarea');
+    const url = `${BASE}/${id}/stashes`, ta = dock.querySelector('.comp-input textarea');
     const button = el('button', 'round-btn');
     button.type = 'button';
     button.innerHTML = H.icon('archive');
@@ -1269,7 +1590,7 @@
   }
 
   /* one log's rows, shared by project and subagent windows; every model and tool string goes in as text */
-  function writer(log, inlineDiffs = true) {
+  function writer(log, inlineDiffs = true, projectLinks = false) {
     const tools = new Map();
     const w = {
       stick(fn) { const near = log.scrollHeight - log.scrollTop - log.clientHeight < 80; fn(); if (near) log.scrollTop = log.scrollHeight; },
@@ -1278,7 +1599,7 @@
       /* Helios's and a subagent's words render as Markdown (H.markdown builds nodes, never HTML); Daniel's and "From" turns stay text */
       entry(role, text, label) {
         const n = el('div', 'entry ' + role);
-        if (role === 'ai') { n.dataset.wsReply = ''; H.markdown(n, text, true); } else n.appendChild(el('p', null, text));
+        if (role === 'ai') { n.dataset.wsReply = ''; n._mdProjectLinks = projectLinks; H.markdown(n, text, true); } else n.appendChild(el('p', null, text));
         if (label) n.dataset.label = label;
         return w.add(n);
       },
@@ -1335,7 +1656,72 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function patchCard(patch, path, suffix, { source, addDraft, downloadable = true, markRows = false, hunkAction }) {
+  function patchSelection(pre) {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    const startsHere = pre.contains(range.startContainer), endsHere = pre.contains(range.endContainer);
+    if (!startsHere && !endsHere) return;
+    if (!startsHere || !endsHere) return {outside:true};
+    const prefix = document.createRange();
+    prefix.selectNodeContents(pre);
+    prefix.setEnd(range.startContainer,range.startOffset);
+    const start = prefix.toString().length;
+    return {start,end:start + range.toString().replace(/\n$/,'').length};
+  }
+
+  function commentOnPatch(patch, path, source, hunks, picked, selection, addDraft) {
+    const hunk = selection ? hunks.find(row=>selection.start > row.start + row.header.length && selection.end <= row.end) : picked;
+    if (!hunk) { H.toast('Select lines within one diff hunk.'); return; }
+    const [,oldStart,newStart] = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.header);
+    const bodyStart = hunk.start + hunk.header.length + 1;
+    const body = patch.slice(bodyStart,hunk.end), rows = body.replace(/\n$/,'').split('\n');
+    let oldLine = Number(oldStart), newLine = Number(newStart);
+    const labels = rows.map(line=>{
+      switch (line[0]) {
+        case '-': return 'old line '+oldLine++;
+        case '+': return 'new line '+newLine++;
+        case ' ': return 'old line '+oldLine++ + ', new line '+newLine++;
+      }
+    });
+    const selectedFirst = selection ? body.slice(0,selection.start-bodyStart).split('\n').length-1 : rows.findIndex(line=>/^[+-]/.test(line));
+    const selectedLast = selection ? body.slice(0,selection.end-bodyStart).split('\n').length-1 : selectedFirst;
+    if (!labels[selectedFirst] || !labels[selectedLast]) { H.toast('Select a line from the body of the diff.'); return; }
+    const location = source+(path ? ' in '+JSON.stringify(path) : '');
+    H.openDialog({
+      title:'Comment on diff lines', text:location, submit:'Add to draft',
+      fields:'<div class="ws-diff-comment-range">'+
+        '<label class="field"><span>First diff line</span><select class="input" name="first"></select></label>'+
+        '<label class="field"><span>Last diff line</span><select class="input" name="last"></select></label></div>'+
+        '<ui-field class="field"><ui-field-label>Diff comment</ui-field-label><ui-textarea>'+
+        '<textarea class="input" name="comment" rows="3" maxlength="4000"></textarea></ui-textarea></ui-field>',
+      init(dialog) {
+        const {first,last,comment} = dialog.querySelector('form').elements;
+        for (const [select,initial] of [[first,selectedFirst],[last,selectedLast]]) {
+          labels.forEach((label,i)=>{
+            if (!label) return;
+            const option = el('option',null,label+'  '+rows[i].slice(0,100));
+            option.value = i;
+            select.append(option);
+          });
+          select.value = initial;
+        }
+        comment.focus();
+      },
+      onSubmit(form, dialog) {
+        const first = Number(form.elements.first.value), last = Number(form.elements.last.value);
+        const comment = form.elements.comment.value.trim();
+        if (last < first) return 'Choose an end line at or after the first line.';
+        if (!comment || comment.length > 4000) return 'Write a comment of up to 4,000 characters.';
+        const text = [hunk.fileHeader,hunk.header,...rows.slice(first,last+1)].filter(line=>line!==undefined).join('\n');
+        if (text.length > 12_000) return 'Choose a shorter range of diff lines.';
+        const name = location+' ('+labels[first]+(first===last ? '' : ' to '+labels[last])+')';
+        return addDraft({name,text,comment},dialog) || 'This excerpt could not fit in the current draft.';
+      }
+    });
+  }
+
+  function patchCard(patch, path, suffix, { source, checkout, addDraft, downloadable = true, markRows = false, hunkAction }) {
     const card = el('div', 'ws-patch-card'), pre = patchView(patch,markRows);
     const actions = el('div', 'ws-patch-actions');
     const copy = el('button', 'btn sm', 'Copy patch');
@@ -1365,9 +1751,11 @@
       actions.append(download);
     }
     const boundaries = [...patch.matchAll(/^(?:diff --git |@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)[^\n]*/gm)];
-    const hunks = boundaries.flatMap((row, i) => row[0].startsWith('@@') ? [{
-      header: row[0], start: row.index, end: boundaries[i + 1]?.index ?? patch.length
-    }] : []);
+    let fileHeader;
+    const hunks = boundaries.flatMap((row, i) => {
+      if (row[0].startsWith('diff --git ')) { fileHeader = row[0]; return []; }
+      return [{fileHeader,header:row[0],start:row.index,end:boundaries[i+1]?.index ?? patch.length}];
+    });
     if (hunks.length && (addDraft || hunkAction)) {
       const pick = el('select', 'input ws-patch-pick');
       pick.setAttribute('aria-label', 'Diff hunk');
@@ -1395,7 +1783,17 @@
           const excerpt = patch.slice(hunk.start, end).replace(/\n$/, '').split('\n').map(line => '> ' + line).join('\n');
           addDraft(`${source}${path ? ' in ' + JSON.stringify(path) : ''}:\n${excerpt}${end < hunk.end ? '\n> [Excerpt truncated]' : ''}`);
         };
-        actions.append(ask);
+        const comment = el('button','btn sm','Comment on lines…');
+        comment.type = 'button';
+        comment.setAttribute('aria-haspopup','dialog');
+        let selection;
+        comment.onpointerdown = () => { selection = patchSelection(pre); };
+        comment.onclick = event => {
+          const selected = event.detail ? selection || patchSelection(pre) : patchSelection(pre);
+          selection = undefined;
+          commentOnPatch(patch,path,checkout ? `${source} (${checkout})` : source,hunks,hunks[pick.selectedIndex],selected,addDraft);
+        };
+        actions.append(ask,comment);
       }
     }
     card.append(pre, actions);
@@ -1435,15 +1833,20 @@
     return {link,section,anchor,href:url.href};
   }
 
-  function openProjectFiles(id, attachFile, focusDraft, initialMode) {
+  function openProjectFiles(id, attachFile, focusDraft, initialMode, source, repositories = []) {
     const endpoint = BASE + '/' + id + '/files';
-    const read = query => H.call('GET',endpoint + '?' + new URLSearchParams(query));
+    const checkoutPicker = !repositories.length ? '' :
+      '<ui-select class="ws-file-checkout" default-value="'+esc(source?.repository || 'primary')+'">'+
+      '<ui-select-trigger><button type="button" class="input" aria-label="Repository"><ui-select-value></ui-select-value></button></ui-select-trigger>'+
+      '<ui-select-content><ui-select-item value="primary">Main checkout</ui-select-item>'+
+      repositories.map(path=>'<ui-select-item value="'+esc(path)+'">'+esc(folder(path))+'</ui-select-item>').join('')+
+      '</ui-select-content></ui-select>';
     return H.openDialog({
       title:'Project files', submit:'Close',
       fields:'<div class="ws-file-browser"><div class="ws-file-search" role="search" aria-label="Project file search">' +
         '<input class="input" type="search" aria-label="Search project files" placeholder="Search this checkout…" maxlength="256" autocomplete="off" spellcheck="false">' +
         '<select class="input" aria-label="Search in"><option value="search">Filenames</option><option value="content">Contents</option></select></div>' +
-        '<div class="ws-file-toolbar"><nav aria-label="Project folders"></nav>' +
+        '<div class="ws-file-toolbar">'+checkoutPicker+'<nav aria-label="Project folders"></nav>' +
         '<button type="button" class="btn sm" data-refresh>Refresh</button></div><div class="ws-file-columns">' +
         '<div><p class="faint" role="status" data-directory></p><div class="ws-file-list"></div>' +
         '<div class="ws-file-pages" hidden><button type="button" class="btn sm">Previous files</button>' +
@@ -1458,6 +1861,8 @@
         '<p class="faint" role="status" data-file-status>Choose a file to preview</p><pre tabindex="0" hidden></pre>' +
         '<div class="ws-file-range" hidden><label>First line <input class="input" type="number" min="1" step="1"></label>' +
         '<label>Last line <input class="input" type="number" min="1" step="1"></label>' +
+        '<ui-field class="ws-file-comment"><ui-field-label>Line comment (optional)</ui-field-label>'+
+        '<ui-textarea><textarea class="input" rows="2" maxlength="4000"></textarea></ui-textarea></ui-field>'+
         '<button type="button" class="btn sm">Add lines to draft</button><p class="faint" role="status"></p></div></section></div></div>',
       init(dialog) {
         dialog.classList.add('ws-file-dialog');
@@ -1468,19 +1873,25 @@
         const actions=preview.querySelector('.ws-file-actions'), launchStatus=preview.querySelector('[data-open-file-status]');
         const range=preview.querySelector('.ws-file-range'), [firstLine,lastLine]=range.querySelectorAll('input');
         const addLines=range.querySelector('button'), rangeStatus=range.querySelector('[role=status]');
+        const comment=range.querySelector('textarea');
         const queryInput=dialog.querySelector('input[type=search]'), mode=dialog.querySelector('[aria-label="Search in"]');
         mode.value=initialMode;
+        let repository=source?.repository;
+        const inCheckout=query=>({...query,...(repository ? {repository} : {})});
+        const read = query => H.call('GET',endpoint + '?' + new URLSearchParams(inCheckout(query)));
         let path='.', offset=0, directoryRequest=0, fileRequest=0, timer, searchRequest, selectedFile;
         function selectFile(value) {
           selectedFile=value;
           range.hidden=!value?.lines?.length;
           rangeStatus.textContent='';
+          comment.value='';
           if (actions) actions.hidden=!value;
           if (launchStatus) { launchStatus.textContent=''; launchStatus.hidden=true; }
           if (!range.hidden) {
             const last=value.lines.length, line=Math.max(1,Math.min(value.line||1,last));
             firstLine.max=lastLine.max=String(last);
-            firstLine.value=lastLine.value=String(line);
+            firstLine.value=String(line);
+            lastLine.value=String(Math.min(value.end || line,last));
           }
         }
         addLines.onclick=()=>{
@@ -1489,8 +1900,8 @@
             rangeStatus.textContent='Choose a line range within this preview.';
             return;
           }
-          const name='./'+current.file+':'+start+(start===end?'':'–'+end);
-          if (!attachFile({name,text:current.lines.slice(start-1,end).join('\n')})) {
+          const name=(current.repository ? current.repository+'/' : './')+current.file+':'+start+(start===end?'':'–'+end);
+          if (!attachFile({name,text:current.lines.slice(start-1,end).join('\n'),comment:comment.value.slice(0,4000).trim()})) {
             rangeStatus.textContent='This excerpt could not fit in the current draft.';
             return;
           }
@@ -1519,7 +1930,7 @@
           const current=selectedFile, target=launch.dataset.openFile;
           if (!current) return;
           launch.disabled=true;
-          const result=await window.heliosDesktop.openProjectFile(id,target,current.file,target==='finder'?undefined:current.line).catch(()=>null);
+          const result=await window.heliosDesktop.openProjectFile(id,target,current.file,target==='finder'?undefined:current.line,current.repository).catch(()=>null);
           launch.disabled=false;
           if (current!==selectedFile || !dialog.open) return;
           launchStatus.hidden=!!result?.ok;
@@ -1533,11 +1944,11 @@
           text.textContent='';
           text.hidden=true;
         }
-        async function showFile(file,button,line) {
+        async function showFile(file,button,line,end = line) {
           const current=++fileRequest;
           selectFile();
           for (const row of listing.children) row.removeAttribute('aria-current');
-          button.setAttribute('aria-current','true');
+          button?.setAttribute('aria-current','true');
           heading.textContent=file;
           text.textContent='';
           text.hidden=true;
@@ -1550,19 +1961,20 @@
               lines=result.text.split('\n').map(line=>line.replace(/\r$/,''));
               if (result.truncated || !lines.at(-1)) lines.pop();
             }
-            selectFile({file,line,lines});
+            selectFile({file,line,end,lines,repository});
             note.textContent=result.binary?'Preview unavailable for binary files':result.truncated?'Showing the first 128 KiB':result.text?'':'Empty file';
             if (!result.binary && result.text) {
               text.textContent=result.text;
               text.hidden=false;
               if (line) {
-                const lines=result.text.split('\n');
                 if (line<=lines.length) {
-                  const mark=el('mark','ws-file-match',lines[line-1]);
+                  const last = Math.min(end,lines.length);
+                  const mark=el('mark','ws-file-match',lines.slice(line-1,last).join('\n'));
                   const before=line===1?'':lines.slice(0,line-1).join('\n')+'\n';
-                  const after=line<lines.length?'\n'+lines.slice(line).join('\n'):'';
+                  const rest=result.text.split('\n').slice(last);
+                  const after=rest.length ? '\n'+rest.join('\n') : '';
                   text.replaceChildren(before,mark,after);
-                  note.textContent='Line '+line+(result.truncated?' · Showing the first 128 KiB':'');
+                  note.textContent=(last===line ? 'Line '+line : 'Lines '+line+'–'+last)+(result.truncated?' · Showing the first 128 KiB':'');
                   mark.scrollIntoView({block:'center',inline:'nearest'});
                 }
               }
@@ -1624,7 +2036,7 @@
             try {
               const response=await fetch(endpoint,{
                 method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
-                headers:{'content-type':'application/json',...H.auth.headers()},body:JSON.stringify({kind,q})
+                headers:{'content-type':'application/json',...H.auth.headers()},body:JSON.stringify(inCheckout({kind,q}))
               });
               if (!response.ok) throw Error('Project file search unavailable');
               const result=await response.json();
@@ -1651,11 +2063,19 @@
           if (event.key==='Enter' && !event.isComposing) { event.preventDefault(); search(0); }
         };
         mode.onchange=()=>search(0);
+        dialog.querySelector('.ws-file-checkout')?.addEventListener('valuechange',event=>{
+          const selected=event.detail.value;
+          repository=selected==='primary' ? undefined : selected;
+          void load('.');
+        });
         dialog.addEventListener('close',()=>{clearTimeout(timer); searchRequest?.abort();},{once:true});
         previous.onclick=()=>load(path,offset-200);
         next.onclick=()=>load(path,offset+200);
         dialog.querySelector('[data-refresh]').onclick=()=>queryInput.value.trim()?search(0):load(path);
-        load('.');
+        if (source) {
+          void load(source.file.split('/').slice(0,-1).join('/') || '.');
+          void showFile(source.file,null,source.line,source.end);
+        } else void load('.');
         queryInput.focus();
       },
       onSubmit:()=>true,

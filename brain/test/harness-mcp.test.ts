@@ -1,7 +1,7 @@
 // Task 13: the tool hub's MCP servers and skills in the harness; outward actions wait for an approval in Helios.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMcpTools } from '../src/harness/mcp-client.ts';
@@ -104,4 +104,25 @@ test("a skill is listed by name and description, and its body reaches the model 
   const loaded = await skillTool(skills).run({ name: 'release-notes' }, { cwd: dir, dirs: [], signal: new AbortController().signal });
   assert.match(loaded.output, /SECRET STEPS/);
   assert.equal((await skillTool(skills).run({ name: '../x' }, { cwd: dir, dirs: [], signal: new AbortController().signal })).ok, false);
+});
+
+test('load_skill lists a folder skill\'s files and reads one text file inside it, nothing outside', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'skills-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  const kit = join(vault.root, 'Tools/skills/kit');
+  await mkdir(join(kit, 'reference'), { recursive: true }); await mkdir(join(kit, 'assets')); await mkdir(join(vault.root, 'Tools/skills/other'));
+  await writeFile(join(kit, 'SKILL.md'), '---\ndescription: Kit\n---\nRead reference/guide.md first.\n');
+  await writeFile(join(kit, 'reference/guide.md'), 'GUIDE TEXT\n'); await writeFile(join(kit, 'assets/pic.bin'), Buffer.from([0, 1, 2]));
+  await writeFile(join(vault.root, 'Tools/skills/other/SKILL.md'), 'OTHER\n'); await writeFile(join(dir, 'outside.md'), 'OUTSIDE\n');
+  await mkdir(join(vault.root, 'Pillars/Financial'), { recursive: true }); await writeFile(join(vault.root, 'Pillars/Financial/x.md'), 'MONEY\n');
+  await symlink(join(vault.root, 'Pillars/Financial/x.md'), join(kit, 'reference/money.md'));
+  const tool = skillTool(createSkills({ vault })), ctx = { cwd: dir, dirs: [], signal: new AbortController().signal };
+  const run = (input: object) => tool.run(input, ctx) as Promise<{ ok: boolean; output: string }>;
+  const body = await run({ name: 'kit' });
+  assert.match(body.output, /Read reference\/guide\.md first/); assert.match(body.output, /^- reference\/guide\.md$/m); assert.match(body.output, /^- assets\/pic\.bin$/m);
+  assert.doesNotMatch(body.output, /money/, 'a link inside the folder isn\'t listed');
+  assert.deepEqual(await run({ name: 'kit', file: 'reference/guide.md' }), { ok: true, output: 'GUIDE TEXT\n' });
+  for (const file of ['../other/SKILL.md', '/etc/hosts', '../../../outside.md', 'reference/money.md', 'assets/pic.bin', 'reference', 'missing.md'])
+    assert.equal((await run({ name: 'kit', file })).ok, false, file);
+  assert.equal((await run({ name: 'kit', file: 'reference/guide.md', extra: 1 })).ok, false);
 });

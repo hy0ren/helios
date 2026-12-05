@@ -111,9 +111,10 @@ try {
   /* location allowed: the forecast where Daniel is leads, and the brain gets his coordinates rounded to two places */
   await page.clock.setFixedTime(new Date('2026-11-18T12:00:00Z'));
   await context.grantPermissions(['geolocation'],{origin:server.url});await context.setGeolocation({latitude:41.8781,longitude:-87.6298});
-  await page.goto(server.url+'/#/briefing/weather');await page.locator('.wx-lead').filter({hasText:'Here Town'}).waitFor();
+  await page.goto(server.url+'/#/briefing/weather');await page.locator('.wxs-lead').filter({hasText:'Here Town'}).waitFor();
   assert.ok(wxAsked.some(u=>u.endsWith('/api/weather/cities?lat=41.88&lon=-87.63')),wxAsked.join(' '));
-  assert.match(await page.locator('.wx-lead .ro').innerText(),/Where you are/);
+  assert.match(await page.locator('.wxs-where').innerText(),/where you are/);
+  await page.locator('.wxs-scrub').fill('96');assert.notEqual(await page.locator('.wxs-at').innerText(),'Now','the timeline under the sky plays the hours');
   assert.equal(await page.getByRole('button',{name:'Use my location'}).count(),0,'no location offer while the fix works');
   assert.deepEqual(await page.locator('.wx-row .wx-where b').allTextContents(),['HomevilleHome','Singapore','Moscow'],'home first, then the day moving west; the lead city is not repeated');
   assert.equal(await page.locator('.wx-open').count(),0,'every city starts folded');
@@ -172,8 +173,8 @@ try {
   assert.ok(wxAsked.some(u=>u.endsWith('/api/weather?lat=41.88&lon=-87.63')),'the Overview asks for the weather where Daniel is');
   /* location refused: the home city leads, no coordinates go out, the refusal is remembered and "Use my location" is the way back */
   await context.clearPermissions();await page.evaluate(()=>localStorage.removeItem('helios.weather.fix'));wxAsked.length=0;
-  await page.goto(server.url+'/#/briefing/weather');await page.locator('.wx-lead').filter({hasText:'Homeville'}).waitFor();
-  assert.match(await page.locator('.wx-lead .ro').innerText(),/Home city/);
+  await page.goto(server.url+'/#/briefing/weather');await page.locator('.wxs-lead').filter({hasText:'Homeville'}).waitFor();
+  assert.match(await page.locator('.wxs-where').innerText(),/your home city/);
   await page.getByRole('button',{name:'Use my location'}).waitFor();
   assert.ok(wxAsked.length&&wxAsked.every(u=>!u.includes('lat=')),wxAsked.join(' '));
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('helios.weather.fix')).denied),true);
@@ -199,7 +200,7 @@ try {
   assert.equal(await weatherDialog.getByRole('button',{name:'Save'}).isDisabled(),true,'a pending setup locks the submit action');
   releaseSetup();
   await weatherDialog.waitFor({state:'detached'});
-  await page.locator('.wx-lead').filter({hasText:'New Home'}).waitFor();
+  await page.locator('.wxs-lead').filter({hasText:'New Home'}).waitFor();
   assert.equal(setups,1,'a second submit cannot start another setup');
   const oldResponse=page.waitForResponse(async r=>r.url().endsWith('/api/weather') && (await r.json()).city==='Homeville');
   releaseOld(); await oldResponse;
@@ -213,7 +214,7 @@ try {
   await page.unroute('**/api/weather/setup');
   await context.grantPermissions(['geolocation'],{origin:server.url});
   await page.evaluate(()=>Helios.navigate('briefing','weather'));await page.getByRole('button',{name:'Use my location'}).click();
-  await page.locator('.wx-lead').filter({hasText:'Here Town'}).waitFor();
+  await page.locator('.wxs-lead').filter({hasText:'Here Town'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Use my location'}).count(),0,'a fresh fix retires the offer');
   /* the board's cities: remove one, add one with Enter, save sends the new list */
   await page.getByRole('button',{name:'Edit cities'}).first().click();

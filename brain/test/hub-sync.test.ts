@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,8 +27,15 @@ async function setup() {
   const hub = createHub({ adapters, master, log, approvals, policy: createPolicy(log), secretExec: '/opt/helios/helios-secret-exec' });
   await importAll(adapters, master);
   const cursorFile = join(home, '.cursor/mcp.json');
-  return { home, master, hub, approvals, events, cursorFile, adapters };
+  return { home, master, hub, approvals, events, cursorFile, adapters, vault };
 }
+async function kit(dir: string) {
+  await mkdir(join(dir, 'reference'), { recursive: true }); await mkdir(join(dir, 'scripts')); await mkdir(join(dir, 'assets'));
+  await writeFile(join(dir, 'SKILL.md'), '# Kit\n'); await writeFile(join(dir, 'reference/guide.md'), 'Guide\n');
+  await writeFile(join(dir, 'scripts/run.sh'), '#!/bin/sh\n'); await chmod(join(dir, 'scripts/run.sh'), 0o755);
+  await writeFile(join(dir, 'assets/pic.bin'), Buffer.from([0, 255]));
+}
+const tree = async (dir: string) => (await Promise.all((await readdir(dir, { recursive: true })).map(async r => ((await stat(join(dir, r))).isFile() ? r : null)))).filter(Boolean).sort();
 const until = async (fn: () => Promise<boolean> | boolean) => { for (let i = 0; i < 200 && !(await fn()); i++) await new Promise(r => setTimeout(r, 10)); assert.ok(await fn(), 'timed out'); };
 
 test('an item missing in Cursor is an add; a tool\'s own item is "only in" that tool, never a removal', async () => {
@@ -183,4 +190,52 @@ test('records extract SKILL.md descriptions and non-secret MCP metadata', async 
   assert.equal(gh?.meta?.tr, 'Local command');
   assert.equal(gh?.meta?.sec, 'GITHUB_TOKEN');
   assert.doesNotMatch(JSON.stringify(recs), /ghp_fixtureSecret123/);
+});
+
+test('a folder skill syncs whole, prunes only folders the hub made, and round-trips', async () => {
+  const f = await setup();
+  const codex = join(f.home, '.codex/skills/kit'), oc = join(f.home, '.config/opencode/skills/kit'), m = join(f.vault.root, 'Tools/skills/kit');
+  await kit(join(f.home, '.claude/skills/kit'));
+  assert.ok((await importAll(f.adapters, f.master)).added.includes('skill:kit'));
+  const add = (await f.hub.plan()).changes.find(c => c.key === 'codex:skill:kit')!;
+  assert.equal(add.change, 'add');
+  assert.match(add.diff, /^\+ # Kit$/m, 'SKILL.md shows as text');
+  assert.match(add.diff, /^\+ reference\/guide\.md \(6 B, [0-9a-f]{8}\)$/m);
+  assert.match(add.diff, /^\+ scripts\/run\.sh \(10 B, [0-9a-f]{8}, executable\)$/m);
+  assert.match(add.diff, /^= 4 files, /m);
+
+  // A file edited after the approval was asked for moves the diff: nothing is written blind.
+  let { approvalId } = await f.hub.apply(['codex:skill:kit']);
+  assert.match(f.approvals.pending()[0].detail, /\+ assets\/pic\.bin/);
+  await writeFile(join(m, 'assets/pic.bin'), Buffer.from([1]));
+  await f.approvals.decide(approvalId, { decision: 'approve' });
+  await new Promise(r => setTimeout(r, 50));
+  await assert.rejects(stat(codex));
+
+  ({ approvalId } = await f.hub.apply(['codex:skill:kit']));
+  await f.approvals.decide(approvalId, { decision: 'approve' });
+  await until(async () => (await stat(join(codex, 'scripts/run.sh')).catch(() => null)) !== null);
+  await until(() => f.events.some(e => e.type === 'run' && e.agent === 'sync' && e.tool === 'codex'));
+  assert.deepEqual(await tree(codex), ['SKILL.md', 'assets/pic.bin', 'reference/guide.md', 'scripts/run.sh']);
+  assert.equal((await stat(join(codex, 'scripts/run.sh'))).mode & 0o777, 0o755);
+  assert.deepEqual(await readFile(join(codex, 'assets/pic.bin')), Buffer.from([1]));
+
+  // OpenCode's own copy, with a file of its own; then the master drops one file and edits another.
+  await kit(oc); await writeFile(join(oc, 'mine.md'), 'mine\n');
+  await unlink(join(m, 'assets/pic.bin')); await writeFile(join(m, 'reference/guide.md'), 'Better guide\n');
+  const { changes } = await f.hub.plan(), c = changes.find(x => x.key === 'codex:skill:kit')!, o = changes.find(x => x.key === 'opencode:skill:kit')!;
+  assert.equal(c.change, 'update'); assert.equal(c.createdByHub, true);
+  assert.match(c.diff, /^~ reference\/guide\.md /m); assert.match(c.diff, /^- assets\/pic\.bin$/m);
+  assert.doesNotMatch(c.diff, /# Kit/, 'an unchanged SKILL.md isn\'t repeated');
+  assert.equal(o.change, 'update'); assert.equal(o.createdByHub, false);
+  assert.match(o.diff, /^~ reference\/guide\.md /m); assert.doesNotMatch(o.diff, /^- /m, 'a tool\'s own folder loses nothing');
+  ({ approvalId } = await f.hub.apply([c.key, o.key]));
+  await f.approvals.decide(approvalId, { decision: 'approve' });
+  await until(async () => (await readFile(join(oc, 'reference/guide.md'), 'utf8')) === 'Better guide\n' && (await stat(join(codex, 'assets/pic.bin')).catch(() => null)) === null);
+  assert.deepEqual(await tree(oc), ['SKILL.md', 'assets/pic.bin', 'mine.md', 'reference/guide.md', 'scripts/run.sh']);
+  assert.deepEqual(await tree(codex), ['SKILL.md', 'reference/guide.md', 'scripts/run.sh']);
+  await until(async () => !(await f.hub.plan()).changes.some(x => x.key === c.key || x.key === o.key));
+  assert.ok((await f.hub.plan()).changes.some(x => x.key === 'claude:skill:kit'), 'Claude\'s original copy now differs and waits for its own approval');
+  assert.ok(!(await f.master.created()).opencode?.includes('skill:kit'), 'updating OpenCode\'s copy doesn\'t make it the hub\'s');
+  assert.ok(!(await importAll(f.adapters, f.master)).added.includes('skill:kit'), 'a second import changes nothing');
 });

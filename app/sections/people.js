@@ -34,7 +34,6 @@
   const GROUPS = { Friendship: ['College', 'Hometown', 'Gym crew', 'Research lab'], Family: ['Family'], 'Professional network': ['Professional network'], Mentorship: ['Mentorship'] };
   /* live: groups are whatever Contacts says the people in that circle belong to */
   const groupsOf = (c) => H.live ? [...new Set(people().filter(p => p.circle === c).flatMap(p => p.groups))].sort() : GROUPS[c] || [];
-  const SHORT = { 'Professional network': 'Network' };
   const DEF_SEL = { Friendship: 'marcus', Family: 'mom', 'Professional network': 'chris', Mentorship: 'reyes' };
 
   function S() {
@@ -317,6 +316,14 @@
   /* ---------- shared click handling ---------- */
   const refocus = (sel) => { const n = document.querySelector('#main-scroll ' + sel); if (n) n.focus(); };
   function wire(el, ctx) {
+    el.addEventListener('pillar:select', (e) => {
+      if (e.detail.action !== 'contact-profile') return;
+      const p = byId(e.detail.id);
+      if (!p || p.circle !== ctx.sub) return;
+      S().sel[ctx.sub] = p.id;
+      H.rerender();
+      refocus(`[data-pillar-point="${CSS.escape(p.id)}"]`);
+    });
     el.addEventListener('change', (e) => {
       const filt = e.target.closest('select[data-pp-filter]');
       if (filt) { S().filter[ctx.sub] = filt.value; H.rerender(); refocus('select[data-pp-filter]'); return; }
@@ -326,8 +333,12 @@
       save(p, { bring: p.bring.map((b, j) => j === i ? [b[0], box.checked] : b) }, box.checked ? 'Marked as brought up' : 'Back on the list');
     });
     el.addEventListener('click', (e) => {
-      const row = e.target.closest('[data-pp-person]');
-      if (row) { const p = byId(row.dataset.ppPerson); S().sel[p.circle] = p.id; S().filter[p.circle] = 'All'; return; }
+      const scope = e.target.closest('[data-contact-scope]');
+      if (scope) {
+        S().contactScope = scope.dataset.contactScope;
+        H.rerender();
+        return;
+      }
       const b = e.target.closest('[data-pp]');
       if (!b) return;
       const a = b.dataset.pp, p = b.dataset.id ? byId(b.dataset.id) : null;
@@ -375,8 +386,9 @@
     const head = h.pageHead(esc(c), (!H.live && SUBLINE[c]) || `${count} in ${esc(c)}. Hangouts on your calendar log themselves.`,
       h.button(lv(c).btn, { variant: 'quiet', attrs: `data-pp="log" data-id="${sel || ''}"` }) +
       h.button(ADD[c], { variant: 'primary', icon: 'plus', attrs: 'data-pp="add"' }));
-    if (!inCircle.length) return head + h.panel('', '', h.empty(`No one in ${esc(c)} yet. Add someone, or move them here from another circle.`, `<button type="button" class="btn sm" data-pp="add">${ADD[c]}</button>`), { status: 'none' });
-    if (inCircle.length === 1) return head + detail;
+    const rhythm = contactPlot(shown, c, sel);
+    if (!inCircle.length) return head + rhythm + h.panel('', '', h.empty(`No one in ${esc(c)} yet. Add someone, or move them here from another circle.`, `<button type="button" class="btn sm" data-pp="add">${ADD[c]}</button>`), { status: 'none' });
+    if (inCircle.length === 1) return head + rhythm + detail;
     /* one-group circles (Family, Mentorship, Network) get no filter; friend groups get one select, not a wall of chips */
     const single = groups.length <= 1;
     const opts = [['All', inCircle.length], ...groups.map(g => [g, inCircle.filter(p => p.groups.includes(g)).length]), ...(drifting ? [['Drifting', drifting]] : [])];
@@ -384,31 +396,33 @@
       h.button(H.live ? 'Manage groups' : 'New group', { variant: 'ghost', attrs: 'data-pp="group"' });
     const empty = f === 'Drifting' ? h.empty('Nobody is drifting. Everyone here is inside the rhythm you set.', `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`)
       : h.empty(H.live ? `No one is in ${esc(f)}. Manage this group’s members in Contacts, then let Helios sync.` : `No one is in ${esc(f)} yet. Open a person and add the group to their profile, or log a hangout with someone new.`, `<button type="button" class="btn sm" data-pp="chip" data-v="All">Show everyone</button>`);
-    /* one column: the roster is a short list above the dossier, so no column is left short beside a long one */
     const roster = h.group(esc(c === 'Friendship' ? 'Friends' : c),
       shown.length ? `<div class="rows">${shown.map(p => rosterRow(p, sel)).join('')}</div>` : empty,
       { sub: f === 'All' ? count : `${shown.length} of ${inCircle.length}`, actions: filter });
-    return head + roster + detail;
+    return head + `<div class="pillar-circle"><div>${rhythm}${roster}</div>${detail}</div>`;
   }
 
   /* ---------- Social overview ---------- */
-  function board() {
-    const list = people().slice().sort((a, b) => ratio(b) - ratio(a));
-    const MAX = 100, pc = (x) => (Math.min(x, MAX) / MAX * 100).toFixed(2) + '%';
-    let axis = '';
-    for (let x = 0; x <= MAX; x += 10) axis += `<i class="${x % 30 === 0 ? 'mj' : ''}" style="left:${pc(x)}"></i>`;
-    [[0, '0'], [30, '1 mo'], [60, '2 mo'], [90, '3 mo']].forEach(([x, l]) => { axis += `<span style="left:${pc(x)}">${l}</span>`; });
-    const rows = list.map(p => {
-      const d = since(p.last), t = p.cadence, st = status(p);
-      return `<a class="pp-b-row ${st}" href="#/pillars/${encodeURIComponent('social:' + p.circle)}" data-pp-person="${p.id}"${h.ai(aiPerson(p), 'person')}>
-        <span class="pp-b-name"><b>${esc(p.name)}</b><small>${esc(SHORT[p.groups[0]] || p.groups[0])}</small></span>
-        <span class="pp-b-track" aria-hidden="true"><i class="goal" style="left:${pc(t)}"></i><b class="in" style="width:${pc(Math.min(d, t))}"></b>${d > t ? `<b class="over" style="left:${pc(t)};width:calc(${pc(d)} - ${pc(t)})"></b>` : ''}<s style="left:${pc(d)}"></s></span>
-        <span class="pp-b-val num">${p.last ? d : '–'}<small>d</small></span>
-        <span class="sr-only">${p.last ? d + ' days' : 'No contact yet'}, goal ${CAD[t].toLowerCase()}, ${st === 'ok' ? 'on track' : st === 'due' ? 'due' : 'drifting'}</span></a>`;
-    }).join('');
-    return h.panel('Time since you last connected', 'Sorted by drift',
-      `<div class="pp-board"><div class="pp-b-head" aria-hidden="true"><span></span><span class="pp-b-axis">${axis}</span><span></span></div>${rows}</div>`,
-      { cls: 'pp-board-mfd', foot: `<span class="pp-key"><i class="in"></i>Inside your goal</span><span class="pp-key"><i class="due"></i>Past it</span><span class="pp-key"><i class="over"></i>Drifting</span><span class="pp-key"><i class="goal"></i>Your goal for that person</span>` });
+  function contactPlot(list, circle, selectedId) {
+    const scope = circle ? 'all' : S().contactScope || 'all';
+    const waiting = list.filter(p => status(p) !== 'ok');
+    const shown = scope === 'due' ? waiting : list;
+    const controls = !circle && list.length ? `<div class="pillar-plot-ranges" role="group" aria-label="Show contacts">${[['all', 'All'], ['due', `Due (${waiting.length})`]].map(([key, label]) =>
+      `<ui-button>${h.button(label, { size: 'sm', variant: 'ghost', attrs: `data-contact-scope="${key}" aria-pressed="${scope === key}"` })}</ui-button>`).join('')}</div>` : '';
+    const points = shown.slice().sort((a, b) => ratio(b) - ratio(a)).slice(0, 8).map(p => {
+      const days = p.last ? Math.max(0, since(p.last)) : null;
+      return {
+        id: p.id, label: p.name, value: days, goal: p.cadence, compact: days == null ? '—' : `${days}d`,
+        reading: days == null ? 'No contact yet' : days === 0 ? 'Connected today' : `${days} ${days === 1 ? 'day' : 'days'} since contact`,
+        detail: `${p.circle} · ${CAD[p.cadence]}${p.last && p.lastWhat ? ' · ' + p.lastWhat : ''}`,
+        action: circle ? 'contact-profile' : '',
+        body: !circle ? `<a href="#/pillars/${encodeURIComponent('social:' + p.circle)}" data-person="${esc(p.id)}">Open profile</a>` : ''
+      };
+    });
+    return H.pillarPlot.plot({ id: 'contact-cadence', title: 'Contact cadence', kind: 'horizontal', points,
+      max: Math.max(0, ...points.map(p => p.goal)), initial: selectedId || points[0]?.id, controlled: Boolean(circle), controls,
+      note: 'The line on each bar marks that person’s contact goal.',
+      empty: scope === 'due' ? 'Everyone is inside their contact goal.' : 'Add someone to track when you last connected.' });
   }
   function socialView() {
     const L = people();
@@ -446,7 +460,7 @@
     const bdayLine = !H.live ? ', and Marcus’s birthday is Friday' : next ? `, and ${first(next)}’s birthday is ${since(nb(next)) === 0 ? 'today' : WDAY[new Date(parse(nb(next))).getUTCDay()]}` : '';
     return h.pageHead('Social', `${L.length} ${L.length === 1 ? 'person' : 'people'} across ${numw(gl.length).toLowerCase()} ${gl.length === 1 ? 'group' : 'groups'}. ${driftLine}${bdayLine}.`,
       h.button(H.live ? 'Manage groups' : 'New group', { variant: 'quiet', attrs: 'data-pp="group"' }) + h.button('Log a hangout', { variant: 'quiet', attrs: `data-pp="log" data-id="${H.live ? '' : 'marcus'}"` })) +
-      `<div class="pp-ov"><div class="pp-ov-main">${board()}<div class="pp-ov-pair">` +
+      `<div class="pp-ov"><div class="pp-ov-main">${contactPlot(L)}<div class="pp-ov-pair">` +
       h.panel('Coming up', H.live ? `${soon.length} ${soon.length === 1 ? 'date' : 'dates'}` : '5 dates', up || h.empty('No birthdays in the next two months.'), { cls: 'pp-up' }) +
       h.panel('Life updates', 'Latest first', news, { cls: 'pp-news' }) +
       `</div></div><div class="pp-ov-side">` +
@@ -465,6 +479,19 @@
     ['2026-09-05', 'Portland for Alex’s cousin’s wedding', 'You met the whole family. Grandma Rose wants the trail-map print of Forest Park.'],
     ['2026-06-14', 'Two years', 'Dinner at Osteria Nove, the same table as the first date.']
   ];
+  function journal(items) {
+    const { plot, dateText } = H.pillarPlot;
+    const shown = Boolean(S().journalExpanded?.[H.current.page]);
+    const points = (shown ? items : items.slice(0, 6)).map(i => ({
+      id: i.id, label: i.title, value: 1, reading: dateText(i.date, { month: 'short', day: 'numeric', year: 'numeric' }),
+      compact: dateText(i.date), detail: i.note
+    }));
+    return `<div class="pillar-journal">${plot({ id: 'shared-memories', title: 'Shared memories', kind: 'timeline',
+      points, initial: points[0]?.id, empty: 'Add a memory to start your timeline.',
+      actions: items.length <= 6 ? '' : `<ui-button>${h.button(shown ? 'Show fewer' : `Show all ${items.length} recent memories`,
+        { size: 'sm', variant: 'ghost', attrs: `data-al="journal-toggle" aria-expanded="${shown}"` })}</ui-button>` })}
+      <img src="icons/pillars/romantic.jpg" alt="" width="500" height="400" decoding="async"></div>`;
+  }
   function alexView() {
     const st = S();
     if (!st.memories) st.memories = MEM0.slice();
@@ -522,6 +549,7 @@
     const alexTok = h.token('Alex', { ai: 'Alex\nPartner since June 2024. Oat flat white; cashew allergy; big presentation Nov 12; birthday Jan 17.', kind: 'person' });
     return h.pageHead(alexTok, 'Together since June 2024, two years and four months. Maya visits Nov 1, and Alex’s big presentation is Nov 12.',
       h.button('Add a memory', { variant: 'quiet', icon: 'plus', attrs: 'data-al="mem"' }) + h.button('Plan a date', { variant: 'ghost', attrs: 'data-al="plan" data-q="Plan a date with Alex this month"' })) +
+      journal(st.memories.map(([date, title, note], i) => ({ id: String(i), date, title, note }))) +
       `<div class="pp-alex">` +
       h.panel('Coming up', '1 to book', ribbon, { status: 'you', cls: 'pp-coming', foot: h.button('Book a table', { variant: 'primary', size: 'sm', attrs: 'data-al="plan" data-q="Book a table for two on Saturday, Oct 24 at 7:30"' }) + `<span class="pp-c-note">Dinner on Sat, Oct 24 at 7:30 isn’t booked yet</span>` }) +
       `<div class="pp-a-main">` +
@@ -564,7 +592,7 @@
     const r = st.rom;
     if (!st.romLoaded || !r) return h.skeleton('Romantic');
     if (!r.person) return h.pageHead('Romantic', 'No partner here yet.', h.button(ADD.Romantic, { variant: 'primary', icon: 'plus', attrs: 'data-al="add"' })) +
-      h.panel('', '', h.empty('Add your partner, or right-click Romantic in the sidebar. Their page fills in from your notes and calendar.'), { status: 'none' });
+      journal([]) + h.panel('', '', h.empty('Add your partner, or right-click Romantic in the sidebar. Their page fills in from your notes and calendar.'), { status: 'none' });
     const name = r.person.name, fn = esc(name.split(/\s+/)[0]), [y, m] = String(r.since || '').split('-').map(Number);
     const line = r.since ? `Together since ${utc(`${y}-${m}-1`, { month: 'long', year: 'numeric' })}, ${esc(r.together)}.` : `Add <code>since: YYYY-MM</code> to ${fn}’s note to count your time together.`;
     const up = r.upcoming[0];
@@ -572,21 +600,50 @@
         <span class="row-main"><span class="row-title">${esc(i.title)}</span></span>${i.date ? `<span class="row-trail">${md(i.date)}</span>` : ''}</div>`).join('')}</div>` : h.empty(empty);
     const kind = (k) => `Add a note to Pillars/Romantic with <code>kind: ${k}</code>.`;
     return h.pageHead(h.token(esc(name), { ai: `${name}\n${line.replace(/<[^>]+>/g, '')}`, kind: 'person' }), line + (up ? ` Next up: ${esc(up.title)}, ${md(up.date)}.` : ''),
+      `<ui-button>${h.button('Add a memory', { variant: 'primary', icon: 'plus', attrs: 'data-al="journal-memory"' })}</ui-button>` +
       h.button('Plan a date', { variant: 'ghost', attrs: `data-al="plan" data-q="${esc(`Plan a date with ${name} this month`)}"` })) +
+      journal(r.memories || []) +
       `<div class="pp-alex">` +
       h.panel('Coming up', 'Next 30 days', list(r.upcoming, 'Nothing dated in the next 30 days.'), { status: r.upcoming.length ? 'you' : 'none', cls: 'pp-coming' }) +
       `<div class="pp-a-main">` +
-      h.panel('Date ideas', `${r.ideas.length} saved`, list(r.ideas, kind('idea')), { status: 'none', cls: 'pp-ideas' }) +
+      h.panel('Date ideas', `${r.ideas.length} saved`, list(r.ideas, 'No date ideas saved.'), { status: 'none', cls: 'pp-ideas',
+        foot: `<ui-button>${h.button('Save an idea', { size: 'sm', variant: 'ghost', attrs: 'data-al="journal-idea"' })}</ui-button>` }) +
       h.panel('Gift ideas', `${r.gifts.length} saved`, list(r.gifts, kind('gift')), { status: 'none' }) +
       `</div><div class="pp-a-side">` +
       h.panel('Things to remember', `${r.remember.length} notes`, list(r.remember, kind('remember')), { status: 'none' }) +
       `</div></div>`;
+  }
+  function addJournalEntry(person, kind) {
+    const memory = kind === 'memory', today = H.pillarPlot.localDay();
+    H.openDialog({
+      title: memory ? 'Add a memory' : 'Save a date idea', submit: memory ? 'Save memory' : 'Save idea',
+      fields: field(memory ? 'What happened' : 'Date idea', '<ui-input><input class="input" name="title" maxlength="120" autocomplete="off"></ui-input>') +
+        (memory ? field('Date', `<ui-input><input class="input" type="date" name="date" value="${today}" max="${today}"></ui-input>`) +
+          field('Worth remembering', '<textarea class="input" name="note" maxlength="2000"></textarea>') : ''),
+      async onSubmit(form) {
+        const values = new FormData(form), title = values.get('title').trim();
+        if (!title) return memory ? 'Enter what happened.' : 'Enter a date idea.';
+        if (memory && !form.elements.date.value) return 'Pick a date.';
+        await H.call('POST', '/api/romantic/entries', { person: person.id, kind, title,
+          ...(memory ? { date: values.get('date'), note: values.get('note') } : {}) });
+        invalidateRomantic();
+        H.toast(memory ? 'Memory saved' : 'Date idea saved');
+        return true;
+      }
+    });
   }
   function alexMount(el) {
     el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-al]');
       if (!b) return;
       const rom = H.live && S().rom && S().rom.person;
+      if (b.dataset.al === 'journal-toggle') {
+        const expanded = (S().journalExpanded ||= {});
+        expanded[H.current.page] = !expanded[H.current.page];
+        H.rerender();
+        return;
+      }
+      if (rom && b.dataset.al.startsWith('journal-')) { addJournalEntry(rom, b.dataset.al.slice(8)); return; }
       if (b.dataset.al === 'retry') { invalidateRomantic(); return; }
       if (b.dataset.al === 'add') { addPerson('Romantic'); return; }
       if (b.dataset.al === 'plan') H.openMiniChat(rom ? { title: rom.name, context: S().rom.since ? 'Partner since ' + S().rom.since : 'Partner', anchor: b.closest('[data-ai]') || b, question: b.dataset.q }

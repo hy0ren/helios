@@ -85,8 +85,14 @@ test('a Hermes job runs as helios-agent with the task in a job file, never in ar
 test('Hermes gets only the hub skills linked to it; unlinked copies are removed', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'hermes-skills-'));
   await mkdir(join(dir, 'stale')); await writeFile(join(dir, 'stale/SKILL.md'), 'old');
-  const master = { skill: async (n: string) => ({ pdf: '# pdf', research: '# research', deploy: '# deploy' } as Record<string, string>)[n] ?? null };
+  const hub = await mkdtemp(join(tmpdir(), 'hub-skills-'));
+  for (const n of ['pdf', 'research', 'deploy']) { await mkdir(join(hub, n)); await writeFile(join(hub, n, 'SKILL.md'), `# ${n}`); }
+  await mkdir(join(hub, 'pdf/reference')); await writeFile(join(hub, 'pdf/reference/tables.md'), 'Tables');
+  await mkdir(join(dir, 'pdf/reference'), { recursive: true }); await writeFile(join(dir, 'pdf/reference/old.md'), 'old');
+  const master = { skillDir: async (n: string) => join(hub, n) };
   await linkHermesSkills({ master, dir, linked: ['pdf', 'research', 'missing'] });
   assert.deepEqual((await readdir(dir)).sort(), ['pdf', 'research']);
   assert.equal(await readFile(join(dir, 'pdf/SKILL.md'), 'utf8'), '# pdf');
+  assert.equal(await readFile(join(dir, 'pdf/reference/tables.md'), 'utf8'), 'Tables', 'the whole folder');
+  assert.deepEqual(await readdir(join(dir, 'pdf/reference')), ['tables.md'], 'the folder is the hub\'s: it matches the master exactly');
 });

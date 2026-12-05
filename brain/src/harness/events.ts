@@ -15,9 +15,10 @@ export type Outcome = 'success' | 'error' | 'permission_denied' | 'interrupted';
 // from: another window asked this one; sub: Daniel talking to a subagent (queued until its current answer ends);
 // undelivered: a queued message the subagent never read, because it stopped or failed first (reported once, on the turn it was queued in).
 export type SessionEvent = HarnessEvent
-  | { t: 'user'; v: string; from?: { id: string; title: string }; sub?: string; queued?: true; undelivered?: 'stopped' | 'error'; screenshot?: true; imageCount?: number; chatReferences?: string[] }
+  | { t: 'user'; v: string; from?: { id: string; title: string }; sub?: string; queued?: true; undelivered?: 'stopped' | 'error'; screenshot?: true; imageCount?: number; chatReferences?: string[]; queueResumed?: true }
   | { t: 'permission_resolved'; id: string; decision: 'allow' | 'always' | 'deny' }
-  | { t: 'queue_cancelled' }
+  | { t: 'queue_cancelled'; queuePaused?: false }
+  | { t: 'queue_state'; paused: boolean }
   | { t: 'queue_edited'; text: string }
   | { t: 'queue_moved'; before: string }
   | { t: 'steer'; v: string; queuedTurnId?: string }

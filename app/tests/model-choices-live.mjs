@@ -46,8 +46,24 @@ try {
   const highlighted=()=>picker.locator('[role=option][aria-selected=true]').getAttribute('aria-label');
 
   await open();
+  const search=picker.getByRole('combobox',{name:'Search models'});
+  const mod=process.platform==='darwin'?'Meta':'Control';
   await option('Claude').click();
   assert.match(await highlighted(),/^Claude Sonnet/,'a provider opens at the model it uses');
+  await option('Claude Opus').click();
+  await search.press(mod+'+Shift+ArrowDown');
+  await picker.getByRole('listbox',{name:'Codex models',exact:true}).waitFor();
+  await search.press(mod+'+Shift+ArrowUp');
+  assert.match(await highlighted(),/^Claude Opus/,'cycling back restores the tentative selection');
+  assert.equal((await saved()).claude,'sonnet','keyboard preview does not save a model');
+  await search.press('ArrowLeft');
+  await picker.getByRole('listbox',{name:'Providers',exact:true}).waitFor();
+  await search.press('ArrowRight');
+  await picker.getByRole('listbox',{name:'Claude models',exact:true}).waitFor();
+  await search.fill('Opus');
+  await search.press('End'); await search.press('ArrowLeft');
+  assert.equal(await search.evaluate(input=>input.selectionStart),3,'arrow keys still move the search caret');
+  await search.fill('');
   await use('Claude Opus');
   assert.equal((await saved()).claude,'opus');
   assert.equal(await page.locator('#hp-model .cc-m').textContent(),'Claude');
@@ -91,6 +107,33 @@ try {
   assert.equal(await page.locator('#hp-model .cc-m').textContent(), 'Claude');
   assert.equal((await saved()).claude, 'opus');
   assert.match(await readFile(join(vault, 'Helios/System/Models.md'), 'utf8'), /claude: opus/);
+
+  await page.evaluate(() => Helios.panel.close());
+  const checkout=join(work,'checkout');
+  await mkdir(checkout);
+  const project=await page.evaluate(async cwd=>{
+    const row=await Helios.call('POST','/api/harness/sessions',{cwd,backend:'Claude',mode:'plan'});
+    Helios.navigate('chats',row.id);
+    return row.id;
+  },checkout);
+  const projectModel=page.locator('.ws-win.focus [data-wp="model"]');
+  await projectModel.click();
+  await option('Claude').click();
+  const inherited=option(/^Claude, Global default: (?:Claude )?Opus$/);
+  await inherited.waitFor({timeout:4000});
+  await inherited.click();
+  assert.match(await picker.locator('.mp-choice').textContent(),/Opus \(global default\)/);
+  await use('Claude Sonnet');
+  const config=()=>page.evaluate(id=>Helios.call('GET','/api/harness/sessions/'+id),project);
+  assert.equal((await config()).model,'sonnet');
+  assert.equal((await saved()).claude,'opus','a project override does not update the global choice');
+  await projectModel.click();
+  await option('Claude').click();
+  await inherited.click();
+  await picker.getByRole('button',{name:'Use model'}).click();
+  await picker.waitFor({state:'detached'});
+  assert.equal((await config()).model,undefined);
+  assert.equal((await saved()).claude,'opus');
   assert.deepEqual(errors, []);
   console.log('model-choices-live: PASS');
 } finally {

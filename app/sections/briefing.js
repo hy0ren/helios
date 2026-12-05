@@ -69,9 +69,9 @@
 
   /* ---------- shared bits ---------- */
   /* a market row opens its board (Markets lives in Briefings); the Markets panel header opens the overview */
-  const mk = (name, val, d, desc, href) => {
+  const mk = (name, val, d, desc, href, tile = true) => {
     const tag = href ? 'a' : 'div';
-    return `<${tag} class="mk"${href ? ` href="${href}"` : ' tabindex="0"'}${ai(desc, 'metric')}><div class="n">${name}<b>${val}</b></div>${h.delta(d, null, null, { tile: true })}</${tag}>`;
+    return `<${tag} class="mk"${href ? ` href="${href}"` : ' tabindex="0"'}${ai(desc, 'metric')}><div class="n">${name}<b>${val}</b></div>${h.delta(d, null, null, tile ? { tile: true } : null)}</${tag}>`;
   };
   const OPEN_MARKETS = '<a class="btn btn-ghost sm" href="#/briefing/markets">Open markets</a>';
   const BOARD_OF = { 'S&amp;P 500': 'domestic', Nasdaq: 'domestic', Dow: 'domestic', Gold: 'metals' };
@@ -215,11 +215,11 @@
         `<div class="br-col" tabindex="0"${ai(`${d}, Oct ${n}\n${note ? note + '. ' : ''}${act} of ${plan} miles planned.`, 'metric')}>
           <div class="br-bar">${plan ? `<i class="plan" style="height:${plan / Y * 100}%"></i>` : ''}${act ? `<i class="act" style="height:${act / Y * 100}%"></i>` : `<em>${note.split(' ')[0]}</em>`}${act ? `<b class="num" style="bottom:${Math.max(act, plan) / Y * 100}%">${act}${act < plan ? `<small> of ${plan}</small>` : ''}</b>` : ''}</div>
           <div class="br-dl">${d} <span class="num">${n}</span></div></div>`).join('')}</div></div>`;
-    const training = h.panel('Training', '42 of 43 mi', `<div class="br-train">${chart}<div class="br-train-stats">
+    const training = h.panel('Training', '42 of 43 mi', `<div class="br-train"><div>${chart}<p class="br-legend"><i class="act"></i>Run<i class="plan"></i>Planned</p></div><div class="br-train-stats">
         <div class="stat-card" tabindex="0"${ai('Run last week\n42 of 43 planned miles, Oct 12 to 18. 1 mile short on Wednesday’s tempo.', 'metric')}>${h.stat('42 <small>mi</small>', 'Run last week', '1 mi short on Wednesday’s tempo', 'lg')}${meter(42, 43, 'Miles run against the 43-mile plan')}</div>
         <div class="stat-card" tabindex="0"${ai('Longest run yet\n18 miles on Sunday, Oct 18, at 8:49 a mile.', 'metric')}>${h.stat('18 <small>mi</small>', 'Longest run yet', 'Sunday, 8:49 a mile')}</div>
         <div class="stat-card" tabindex="0"${ai('Easy pace\n9:12 a mile this week, 6 seconds faster than last week.', 'metric')}>${h.stat('9:12', 'Easy pace a mile', '6 sec faster than last week')}</div>
-      </div></div><p class="br-legend"><i class="act"></i>Run<i class="plan"></i>Planned</p>`, { status: 'ok' });
+      </div></div>`, { status: 'ok' });
 
     const cats = [['Groceries', 86, 90], ['Dining out', 74, 60], ['VYCE / Solace samples', 76, 100], ['Fun', 45, 60], ['Running gear', 39, 40], ['Transport', 22, 40]];
     const spending = h.panel('Spending', '$342 of $390', `<div class="br-spend">${cats.map(([n, s, p]) => {
@@ -393,8 +393,8 @@
     const mail = h.panel('Email that morning', `${d.mail.length} flagged`, d.mail.map(([f, s, o, tone = 'done']) =>
       `<div class="item" tabindex="0"${ai(`Email from ${f}: ${s}\n${o}.`, 'email')}><div class="br-mail-top"><span class="br-from">${f}</span></div><div class="act"><span class="t">${s}</span>${h.pill(o, tone)}</div></div>`).join(''), { status: 'none' });
     const markets = h.panel('Markets', d.markets.label, d.markets.rows.map(([n, v, dl]) =>
-      mk(n, v, dl, `${n.replace('&amp;', '&')}\n${v.replace(/<[^>]+>/g, '')}, ${dl >= 0 ? 'up' : 'down'} ${Math.abs(dl)}% at the Oct 16 close.`, boardHref(n))).join(''),
-      { head: OPEN_MARKETS, foot: d.markets.note });
+      mk(n, v, dl, `${n.replace('&amp;', '&')}\n${v.replace(/<[^>]+>/g, '')}, ${dl >= 0 ? 'up' : 'down'} ${Math.abs(dl)}% at the Oct 16 close.`, boardHref(n), false)).join(''),
+      { cls: 'br-past-mkt', head: OPEN_MARKETS, foot: d.markets.note });
     const well = h.panel('Wellness', `${d.well.filter(w => w[3]).length} of ${d.well.length} goals met`, `<div class="br-goals">${d.well.map(([v, l, s, ok]) =>
       `<div tabindex="0"${ai(`${l} on ${short}\n${v.replace(/<[^>]+>/g, '')}. ${s}. ${ok ? 'Met' : 'Missed'}.`, 'metric')}>${h.stat(v.replace(/ (mi|L|g)$/, ' <small>$1</small>'), `<span class="dot ${ok ? 'ok' : 'off'}" aria-hidden="true"></span>${l}`, s)}</div>`).join('')}</div>`);
     return h.pageHead(d.title, d.sub, readBtn(d.say) + nav) + cal + mail + well + went + markets + world;

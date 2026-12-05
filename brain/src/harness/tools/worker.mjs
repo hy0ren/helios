@@ -91,11 +91,11 @@ async function projectView() {
       allowed(child);
       if (entry.isDirectory()) { if (await safe(child) === child) pending.push(child); }
       else if (entry.isFile()) {
-       const path = relative(base, child), lower = path.toLowerCase(), basename = entry.name.toLowerCase();
+       const path = relative(base, child), lower = path.toLowerCase();
        if (path.length>2048 || !content && !lower.includes(query)) continue;
        const info = await lstat(child);
        if (!info.isFile() || info.nlink !== 1 || await safe(child) !== child) continue;
-       if (!content) matches.push({path, rank:basename === query ? 0 : basename.startsWith(query) ? 1 : basename.includes(query) ? 2 : 3});
+       if (!content) matches.push(path);
        else {
         if (info.size > 128 * 1024) { capped = true; continue; }
         if (bytesScanned + info.size > 5_000_000) { capped = stop = true; break; }
@@ -122,11 +122,7 @@ async function projectView() {
          const lines = text.split('\n');
          for (let index = 0; index < lines.length; index++) {
           const line = lines[index].replace(/\r$/, '');
-          const match = line.toLowerCase().indexOf(query);
-          if (match>=0) {
-           const start = Math.max(0,match-120), end = start+498;
-           matches.push({path,line:index+1,text:(start?'…':'')+line.slice(start,end)+(end<line.length?'…':'')});
-          }
+          if (line.toLowerCase().includes(query)) matches.push({path,line:index+1,text:line});
           if (matches.length > 20) { capped = stop = true; break; }
          }
         } finally { await file.close(); }
@@ -138,12 +134,8 @@ async function projectView() {
     if (await safe(dir) !== dir) throw Error('Outside the working folder');
    } catch { /* Inaccessible folders are omitted. */ }
   }
-  if (content) {
-   matches.sort((a,b)=>a.path.localeCompare(b.path,'en',{numeric:true}) || (a.path > b.path)-(a.path < b.path) || a.line-b.line);
-   return {matches:matches.slice(0,20),capped};
-  }
-  matches.sort((a,b)=>a.rank-b.rank || a.path.localeCompare(b.path,'en',{numeric:true}) || (a.path > b.path)-(a.path < b.path));
-  return {paths:matches.slice(0,20).map(item=>item.path),capped:capped || matches.length > 20};
+  /* Every match in walk order: the brain ranks, sorts and trims them (filesystem.ts), for this worker and the Rust one alike. */
+  return content ? {matches,capped} : {paths:matches,capped};
  }
  if (input.kind === 'directory') {
   const directory = await opendir(target), entries = [];

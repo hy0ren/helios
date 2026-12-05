@@ -48,6 +48,7 @@ test('view: Alex, upcoming in 30 days in order, undated items in their lists', a
   assert.equal(v.together, 'two years and four months');
   assert.deepEqual(v.upcoming.map(i => i.title), ['Dinner at Lupa', 'Anniversary']);
   assert.deepEqual(v.upcoming.map(i => i.date), ['2026-10-30', '2026-11-20']);
+  assert.deepEqual(v.memories.map(i => i.title), ['Old date']);
   assert.deepEqual(v.ideas.map(i => i.title), ['Sunrise hike']);
   assert.deepEqual(v.gifts.map(i => i.title), ['Green scarf']);
   assert.deepEqual(v.remember.map(i => i.title), ['Oat milk, no sugar']);
@@ -66,7 +67,7 @@ test('view without a romantic person is empty, not an error', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'rom-'));
   const vault = new Vault(join(dir, 'Helios'));
   const v = await romanticView(vault, '2026-10-24');
-  assert.deepEqual(v, { partners: [], person: null, since: null, together: '', upcoming: [], ideas: [], gifts: [], remember: [] });
+  assert.deepEqual(v, { partners: [], person: null, since: null, together: '', upcoming: [], memories: [], ideas: [], gifts: [], remember: [] });
 });
 
 test('GET /api/romantic needs a session', async () => {

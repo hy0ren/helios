@@ -8,12 +8,16 @@ The CLI uses the owner-only brain socket. An explicit `HELIOS_SOCKET` can select
 
 ```sh
 helios                      # open a session in this folder
+helios open                 # open project setup for this folder in the Mac app
+helios open ../my-repo      # open project setup for a different folder
 helios -c                   # continue the newest session here
 helios --resume <id>        # reopen a session
 helios attach <id>          # rejoin a running session, including an open permission prompt
 helios -p "fix the failing test" --mode acceptEdits --output json
 git diff | helios -p "review this"          # piped input is appended to the task
 ```
+
+`helios open` uses the local macOS app at `~/Applications/Helios.app`. Review the selected folder and choose **Create** in Helios to start the project chat. Use `helios open -- -folder` for a relative folder name that starts with a hyphen.
 
 Flags: `--model Auto|Claude|Codex|"Local general"|"Local coder"`, `--mode default|acceptEdits|plan`, `--plain` (no color or box drawing; `NO_COLOR` does the same), `--theme apollo` (light terminals; detected from `COLORFGBG` otherwise). `HELIOS_REDUCED_MOTION=1` stops the core glyph breathing.
 

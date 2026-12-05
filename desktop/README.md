@@ -42,6 +42,8 @@ Common shortcuts: ⌘N new chat, ⌘T new chat tab, ⌘W close the active panel 
 Closing a chat tab leaves its saved conversation in Chats. Renderer actions wait
 until the main app has loaded and leave an open dialog intact.
 
+When a project terminal has focus, **⌘⇧[** and **⌘⇧]** switch shell tabs. In a browser on other platforms, use **Ctrl+Alt+[** and **Ctrl+Alt+]**.
+
 After changing desktop code, quit Helios and run the build/open command above to
 update the packaged app. A page reload alone does not replace the native menu code.
 

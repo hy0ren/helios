@@ -2,7 +2,11 @@
 .sec-briefing .mm-panels>div{min-width:0}
 .sec-briefing .mm-full{grid-template-columns:1fr}
 .sec-briefing .mm-map-wrap{position:relative}
-.sec-briefing .mm-tip{position:absolute;z-index:3;pointer-events:none;max-width:260px;padding:10px 12px;background:var(--material);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);border:1px solid var(--line-2);border-radius:var(--r-float);box-shadow:var(--shadow-float),var(--material-edge);font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}
+.sec-briefing .mm-tip{position:absolute;z-index:3;pointer-events:none;max-width:260px;padding:10px 12px;border-radius:var(--r-float);font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}
+/* the card floats on the heat map as liquid glass (.lg): the tiles under it bend at its rim. Busy colour underneath, so a
+   heavier blur and a little shade than the glass elsewhere, to keep the words readable */
+.sec-briefing .mm-tip.lg{--lg-blur:blur(9px) saturate(170%) brightness(.92);background:rgb(8 10 16 / .26)}
+:root[data-theme="apollo"] .sec-briefing .mm-tip.lg{background:rgb(255 255 255 / .5);--lg-blur:blur(9px) saturate(150%) brightness(1.08)}
 .sec-briefing .mm-tip[hidden]{display:none}
 .sec-briefing .mm-tip p{margin:0}
 .sec-briefing .mm-tip p:first-child{color:var(--ink);margin-bottom:2px}
@@ -98,6 +102,3 @@
 @container main (max-width:640px){.sec-briefing .mm-full{grid-template-columns:minmax(0,1fr)}.sec-briefing .mm-full .mm-history{grid-template-columns:repeat(4,minmax(0,1fr));max-width:none}}
 @container main (min-width:401px) and (max-width:640px){.sec-briefing .mm-full .mm-fg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:24px;align-items:center}.sec-briefing .mm-full .mm-score{margin-bottom:12px}.sec-briefing .mm-full .mm-scale-labels{margin-bottom:0}}
 @container main (max-width:400px){.sec-briefing .mm-full .mm-history{grid-template-columns:repeat(2,minmax(0,1fr))}}
-/* the heat map tooltip is a floating readout: frosted when the system allows it, solid otherwise */
-@media(prefers-reduced-transparency:reduce){.sec-briefing .mm-tip{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none}}
-@media(prefers-contrast:more){.sec-briefing .mm-tip{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:var(--ink-3)}}

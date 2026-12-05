@@ -131,6 +131,8 @@ const backend = config => ({
     if (text === 'Follow-up while editing') yield { t: 'text', v: 'Follow-up answer' };
     if (text.startsWith('review-link ')) yield { t: 'text', v: `[Inspect commit](${text.slice('review-link '.length)})` };
     if (text.startsWith('pull-link ')) yield { t: 'text', v: `[Inspect pull request](${text.slice('pull-link '.length)})` };
+    if (text === 'source-links') yield {t:'text',v:'[Read the fixture](./source%20fixture.txt#L2-L3) and [blocked](../external.txt#L1).'};
+    if (text.startsWith('repo-source ')) yield {t:'text',v:'[Read companion]('+text.slice('repo-source '.length)+'/readme.txt#L1)'};
     if (text === 'markdown') for (const v of pieces(MD + '\n\n' + EVIL, 23)) { await wait(10); yield { t: 'text', v }; }
     if (text === 'edit') {
       const input = { path: '<img src=x onerror=alert(2)>.txt' };
@@ -422,6 +424,7 @@ try {
   const row = id => page.locator(`#tree .t-row[data-page="${id}"]`);
   const box = async id => { const b = await win(id).boundingBox(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) }; };
   const page_ = () => page.evaluate(() => Helios.current.page);
+  const shot = async name => { if (process.env.WORKSPACE_SCREENSHOT_DIR) { await mkdir(process.env.WORKSPACE_SCREENSHOT_DIR, { recursive: true }); await page.screenshot({ path: join(process.env.WORKSPACE_SCREENSHOT_DIR, name + '.png') }); } };
   const widthOf = async (id, want) => { let w; for (let i = 0; i < 40; i++) { w = (await box(id)).w; if (Math.abs(w - want) <= 4) break; await page.waitForTimeout(25); } return w; };
 
   // One window for the chat in the address.
@@ -607,6 +610,7 @@ try {
       scrolls: wide.scrollWidth > wide.clientWidth, inside: wide.getBoundingClientRect().right <= r.right && long.getBoundingClientRect().right <= r.right };
   });
   assert.deepEqual(fit, { win: true, root: true, scrolls: true, inside: true });
+  await shot('chats-1440');
   // Send to… hands on the Markdown as written, not the rendered text.
   await mdA.hover(); await mdA.locator('.ws-send').click();
   await page.getByRole('menuitem', { name: 'Bravo', exact: true }).click();
@@ -621,6 +625,15 @@ try {
   replyGate = gate();
   thinkNext = true; await win(A).locator('textarea').fill('Think first'); await win(A).locator('textarea').press('Enter');
   await page.waitForFunction(id => [...document.querySelectorAll('.ws-win')].some(w => w.querySelector('.chat-thought.live .ct-gist')?.textContent === 'Weighing the options'), A);
+  // Scrolled up while it works: three dots say Helios is still on it, and jump back to the latest.
+  const working = win(A).getByRole('button', { name: 'Helios is working, jump to latest' });
+  assert.equal(await working.count(), 0, 'hidden (inert) at the bottom');
+  await win(A).locator('.ws-log').evaluate(l => { l.scrollTop = 0; });
+  await working.waitFor();
+  await shot('thinking-1440');
+  await working.click();
+  await page.waitForFunction(id => { const w = [...document.querySelectorAll('.ws-win')].find(n => n.querySelector('.ws-title')?.textContent === 'Alpha'), l = w.querySelector('.ws-log');
+    return l.scrollHeight - l.scrollTop - l.clientHeight < 2 && !w.querySelector('.ws-thinking[data-show]'); });
   replyGate.open(); replyGate = null;
   await win(A).locator('.entry.me', { hasText: 'Think first' }).waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('.ws-win .ws-rec .chat-thought summary')].some(s => /^Thought for \d+s$/.test(s.textContent)));
@@ -688,6 +701,7 @@ try {
   await page.waitForFunction(() => [...document.querySelectorAll('.ws-win')].filter(n => n.offsetParent).length === 1);
   assert.equal(await page.locator('.ws-win.focus').isVisible(), true);
   assert.equal(await page_(), A);
+  await page.setViewportSize({ width: 390, height: 844 }); await shot('chats-390');
 
   // Project windows: the New project dialog in the list.
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -802,6 +816,17 @@ try {
   const mdP = proj.locator('[data-ws-reply]', { has: page.locator('.md table') });
   await mdP.locator('.md p', { hasText: '![pic](https://example.com/p.png)' }).waitFor();
   expectMarkdown(await rendered(mdP));
+  await writeFile(join(folder,'source fixture.txt'),'First\nSecond\nThird\nFourth\n');
+  await send('source-links'); await idle();
+  await proj.getByRole('button',{name:'Read the fixture',exact:true}).click({timeout:4000});
+  const linkedFile=page.getByRole('dialog',{name:'Project files',exact:true});
+  await linkedFile.locator('mark').waitFor();
+  assert.equal(await linkedFile.locator('mark').textContent(),'Second\nThird');
+  assert.equal(await linkedFile.getByRole('spinbutton',{name:'First line'}).inputValue(),'2');
+  assert.equal(await linkedFile.getByRole('spinbutton',{name:'Last line'}).inputValue(),'3');
+  await linkedFile.getByRole('button',{name:'Close',exact:true}).click();
+  await linkedFile.waitFor({state:'detached'});
+  assert.equal(await proj.getByRole('button',{name:'blocked',exact:true}).count(),0);
 
   // edit: a permission prompt makes the window need Daniel; Allow resolves it.
   await send('edit');
@@ -810,6 +835,7 @@ try {
   const ask = proj.locator('.ws-ask');
   assert.match(await ask.innerText(), /write_file/); assert.match(await ask.innerText(), /Writes a file in the project/); assert.match(await ask.innerText(), /onerror=alert\(2\)/);
   for (const name of ['Allow', 'Always allow', 'Deny']) assert.equal(await ask.getByRole('button', { name, exact: true }).count(), 1);
+  await shot('permission-1440');
   await page.evaluate(() => Helios.navigate('command', 'inbox'));
   const projectAlert = page.locator('.nf-row').filter({ hasText: 'Project turn needs approval' });
   await projectAlert.waitFor();
@@ -1290,7 +1316,10 @@ try {
     await picker.getByRole('slider',{name:'Intelligence'}).first().waitFor();
     await picker.getByRole('slider',{name:'Intelligence'}).press('Home');
     await picker.getByRole('button',{name:'Use model'}).click();
-    await xw.locator('[data-wp="model"][data-tip="gpt-project"]').waitFor();
+    const modelChip = xw.getByRole('button',{name:'Model: Codex, gpt-project, intelligence: Low',exact:true});
+    await modelChip.waitFor();
+    assert.equal(await modelChip.locator('.cc-version').textContent(),'gpt-project');
+    assert.equal(await modelChip.locator('.cc-e').textContent(),'Low');
     assert.equal(cfg.length, 1, 'one config request');
     assert.equal(cfg[0].backend, 'Codex');
     assert.equal(cfg[0].model, 'gpt-project');
@@ -1804,7 +1833,7 @@ try {
   await writeFile(join(fileRoot,'asset.bin'),Buffer.from([0,255,1]));
   const filesEndpoint = server.url+'/api/harness/sessions/'+gitId+'/files';
   assert.equal((await fetch(filesEndpoint+'?kind=directory')).status,401);
-  const fileDraft = proj.locator('.ws-dock textarea');
+  const fileDraft = proj.getByRole('textbox',{name:'Message',exact:true});
   const suggestions = proj.getByRole('listbox',{name:'Project file and chat suggestions'});
   await fileDraft.fill('Read @hello');
   await suggestions.getByRole('option',{name:'preview-fixture/hello & world.txt',exact:true}).waitFor();
@@ -1862,9 +1891,15 @@ try {
   const lastLine=filePreview.getByRole('spinbutton',{name:'Last line'});
   assert.equal(await firstLine.inputValue(),'1');
   await lastLine.fill('3');
+  const lineComment=filePreview.getByRole('textbox',{name:'Line comment (optional)',exact:true});
+  await lineComment.fill('Explain this markup.');
+  await lineComment.press('End');
+  await lineComment.press('Enter');
+  await lineComment.pressSequentially('Check Unicode too.');
   const attachRange = filePreview.getByRole('button',{name:'Add lines to draft',exact:true});
   await attachRange.click({timeout:3500});
   await filePreview.getByText('Choose a line range within this preview.',{exact:true}).waitFor();
+  assert.equal(await lineComment.inputValue(),'Explain this markup.\nCheck Unicode too.');
   await filePreview.locator('pre').evaluate(pre=>{
     const range=document.createRange();
     range.selectNodeContents(pre);
@@ -1881,6 +1916,16 @@ try {
   assert.equal(await proj.locator('.ws-excerpt-preview').textContent(),'<script>preview only</script>\n世界');
   assert.equal(harness.events(gitId).length,0,'attaching lines leaves them in the draft');
   await page.reload(); await signedIn(); await fileExcerpt.waitFor();
+  const draftFileComment=proj.getByRole('textbox',{name:'Comment on ./preview-fixture/hello & world.txt:1–2',exact:true});
+  assert.equal(await draftFileComment.inputValue(),'Explain this markup.\nCheck Unicode too.');
+  await draftFileComment.fill('Explain the markup and Unicode.');
+  await fileDraft.press('Control+s');
+  await fileExcerpt.waitFor({state:'detached'});
+  await fileDraft.press('Control+s');
+  await fileExcerpt.waitFor();
+  assert.equal(await draftFileComment.inputValue(),'Explain the markup and Unicode.');
+  assert.equal(await page.evaluate(() => Helios.workspace.windows().find(w=>w.focused).pane.appendDraft.text()),
+    'File excerpt from ./preview-fixture/hello & world.txt:1–2\n> <script>preview only</script>\n> 世界\n\nComment: Explain the markup and Unicode.');
   await proj.getByRole('button',{name:'Remove file excerpt from ./preview-fixture/hello & world.txt:1–2',exact:true}).click();
   await fileExcerpt.waitFor({state:'detached'});
   await fileDraft.press(contentShortcut);
@@ -1951,6 +1996,40 @@ try {
   await gitDraft.fill('');
   await proj.getByRole('button', { name: 'Git changes' }).click();
   const hunkFile = gitDialog.locator('details.ws-diff',{has:page.getByText('many-lines.txt',{exact:true})});
+  await hunkFile.locator('summary').click();
+  const changedLine=hunkFile.getByText('+second change',{exact:true});
+  const diffCommentAction=hunkFile.getByRole('button',{name:'Comment on lines…',exact:true});
+  const diffCommentDialog=page.getByRole('dialog',{name:'Comment on diff lines',exact:true});
+  await changedLine.evaluate(node=>window.getSelection().setBaseAndExtent(node.firstChild,node.textContent.length,node.firstChild,1));
+  await diffCommentAction.click();
+  const diffComment=diffCommentDialog.getByRole('textbox',{name:'Diff comment',exact:true});
+  await diffComment.and(page.locator(':focus')).waitFor();
+  const firstDiffLine=diffCommentDialog.getByRole('combobox',{name:'First diff line',exact:true});
+  assert.match(await firstDiffLine.locator('option:checked').textContent(),/^new line \d+\s+\+second change$/);
+  await diffCommentDialog.getByRole('button',{name:'Add to draft',exact:true}).click();
+  await diffCommentDialog.getByRole('alert').filter({hasText:/Write a comment/}).waitFor();
+  await diffCommentDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await diffCommentDialog.waitFor({state:'detached'});
+  await diffCommentAction.and(page.locator(':focus')).waitFor();
+  await page.evaluate(()=>window.getSelection().removeAllRanges());
+  await hunkFile.getByRole('combobox',{name:'Diff hunk'}).selectOption({index:1});
+  await diffCommentAction.press('Enter');
+  await firstDiffLine.selectOption(await firstDiffLine.locator('option').filter({hasText:'+second change'}).getAttribute('value'));
+  const lastDiffLine=diffCommentDialog.getByRole('combobox',{name:'Last diff line',exact:true});
+  await lastDiffLine.selectOption(await firstDiffLine.inputValue());
+  await diffComment.fill('Explain this replacement.\nKeep the public behavior.');
+  await diffCommentDialog.getByRole('button',{name:'Add to draft',exact:true}).click();
+  await gitDialog.waitFor({state:'detached'});
+  await gitDraft.and(page.locator(':focus')).waitFor();
+  const diffExcerpt=proj.getByRole('button',{name:/^Diff excerpt.*Working tree.*many-lines\.txt.*new line/});
+  await diffExcerpt.waitFor();
+  const pendingDiff=await page.evaluate(()=>Helios.workspace.windows().find(w=>w.focused).pane.appendDraft.text());
+  assert.match(pendingDiff,/^> \+second change$/m);
+  assert.match(pendingDiff,/\n\nComment: Explain this replacement\.\nKeep the public behavior\.$/);
+  assert.doesNotMatch(pendingDiff,/first change|^> -/m);
+  assert.deepEqual(harness.events(gitId),[]);
+  await proj.getByRole('button',{name:/^Remove diff excerpt from Working tree/}).click();
+  await proj.getByRole('button',{name:'Git changes'}).click();
   await hunkFile.locator('summary').click();
   await hunkFile.getByRole('combobox',{name:'Diff hunk'}).selectOption({index:1});
   await hunkFile.getByRole('button',{name:'Stage change',exact:true}).click();
@@ -3618,6 +3697,21 @@ try {
   steerGate.open();
   await cloneWin.getByText('Provider history entries: 0',{exact:true}).waitFor();
   assert.ok(harness.events(cloneId).every(e=>e.t!=='user' || e.v!=='/clear'));
+
+  await page.evaluate(()=>Helios.prefs.set('projectFollowup','steer'));
+  await sendClone('Steering fixture');
+  const queueOverride=cloneWin.getByRole('button',{name:'Queue',exact:true});
+  await queueOverride.waitFor();
+  assert.equal(await queueOverride.getAttribute('aria-keyshortcuts'),modifier+'+Enter');
+  await cloneComposer.fill('Follow-up while editing');
+  await cloneComposer.press(modifier+'+Enter');
+  await cloneWin.locator('.ws-turn[data-queue-turn]').getByText('Follow-up while editing',{exact:true}).waitFor();
+  await cloneComposer.fill('Steer from the primary action');
+  await cloneWin.getByRole('button',{name:'Steer follow-up',exact:true}).click();
+  await cloneWin.getByText('Applied direction: Steer from the primary action',{exact:true}).waitFor();
+  await cloneWin.getByText('Follow-up answer',{exact:true}).waitFor();
+  await queueOverride.waitFor({state:'hidden'});
+  await page.evaluate(()=>Helios.prefs.set('projectFollowup','queue'));
   await page.reload(); await signedIn();
   await cloneWin.locator('.ws-context-reset').getByText('New agent session',{exact:true}).waitFor();
   await cloneWin.getByText('Applied direction: Use a different approach',{exact:true}).waitFor();
@@ -3637,6 +3731,26 @@ try {
   const {id:multiRepoId} = await (await multiRepoStarted).json();
   assert.deepEqual(harness.get(multiRepoId).dirs,[companionRepo]);
   await page.waitForFunction(id=>Helios.current.page===id,multiRepoId);
+  await page.evaluate(({id,repo})=>Helios.call('POST','/api/harness/sessions/'+id+'/messages',{text:'repo-source '+repo}),{id:multiRepoId,repo:companionRepo});
+  await page.locator('.ws-win.focus').getByRole('button',{name:'Read companion',exact:true}).click();
+  const companionFiles=page.getByRole('dialog',{name:'Project files',exact:true});
+  const checkoutSelect=companionFiles.getByRole('combobox',{name:'Repository',exact:true});
+  await companionFiles.locator('mark').waitFor({timeout:5000});
+  assert.match(await checkoutSelect.textContent(),/companion-repo-/);
+  assert.equal(await companionFiles.locator('mark').textContent(),'companion changes');
+  await companionFiles.getByRole('combobox',{name:'Search in',exact:true}).selectOption('content');
+  await companionFiles.getByRole('searchbox',{name:'Search project files'}).fill('companion changes');
+  await companionFiles.getByRole('button',{name:/^readme\.txt:1/}).waitFor();
+  await checkoutSelect.click();
+  await page.getByRole('option',{name:'Main checkout',exact:true}).click();
+  assert.equal(await companionFiles.locator('mark').count(),0);
+  await companionFiles.getByRole('button',{name:'readme.txt',exact:true}).click();
+  await companionFiles.getByText('main changes',{exact:true}).waitFor();
+  await companionFiles.getByRole('button',{name:'Close',exact:true}).click();
+  await companionFiles.waitFor({state:'detached'});
+  await assert.rejects(page.evaluate(({id,root})=>Helios.call('GET','/api/harness/sessions/'+id+'/files?'+new URLSearchParams({
+    kind:'file',path:'README.md',repository:root
+  })),{id:multiRepoId,root:dir}),/saved additional directory/);
   await page.locator('.ws-win.focus').getByRole('button',{name:'Git changes',exact:true}).click();
   const multiRepoReview = page.getByRole('dialog',{name:'Git changes',exact:true});
   const repository = multiRepoReview.getByRole('combobox',{name:'Repository',exact:true});
@@ -3658,6 +3772,25 @@ try {
   await savedRepositoryDialog.waitFor({state:'detached'});
   assert.deepEqual((await harness.projectOrganization()).find(row=>row.folder===mainRepo).repositories,[companionRepo]);
   await page.reload(); await signedIn();
+  const archivedRoot=await realpath(await mkdtemp(join(dir,'archived-project-')));
+  await page.evaluate(async cwd=>{
+    await Helios.call('POST','/api/harness/sessions',{cwd,backend:'Local coder',mode:'plan'});
+    await Helios.call('POST','/api/harness/projects/organization',{folder:cwd,archived:true});
+  },archivedRoot);
+  assert.equal(await page.evaluate(()=>Helios.commands.run('new-project-chat')),true);
+  const projectsPicker=page.getByRole('dialog',{name:'Choose project',exact:true});
+  const projectSearchBox=projectsPicker.getByRole('searchbox',{name:'Search saved projects',exact:true});
+  await projectSearchBox.fill('archived-project');
+  await projectsPicker.getByText('No matching projects',{exact:true}).waitFor();
+  await projectSearchBox.fill(mainRepo.split('/').at(-1));
+  const savedProject=projectsPicker.getByRole('option',{name:new RegExp('^'+mainRepo.split('/').at(-1))});
+  await savedProject.press('Space');
+  await projectsPicker.getByRole('button',{name:'Continue',exact:true}).click();
+  await multiRepoSetup.getByRole('textbox',{name:'Repository folders',exact:true}).waitFor();
+  assert.equal(await multiRepoSetup.getByLabel('Folder',{exact:true}).inputValue(),mainRepo);
+  assert.equal(await multiRepoSetup.getByRole('textbox',{name:'Repository folders',exact:true}).inputValue(),companionRepo);
+  await multiRepoSetup.getByRole('button',{name:'Cancel',exact:true}).click();
+  await multiRepoSetup.waitFor({state:'detached'});
   await under(mainRepo).getByRole('button',{name:'New session'}).click();
   const proposedRepositories = multiRepoSetup.getByRole('textbox',{name:'Repository folders',exact:true});
   await proposedRepositories.waitFor();
@@ -3687,5 +3820,43 @@ try {
   assert.equal(await readFile(join(isolatedSession.cwd,'main.txt'),'utf8'),'isolated main\n');
   assert.equal(await readFile(join(isolatedSession.dirs[0],'companion.txt'),'utf8'),'isolated companion\n');
   console.log('workspace: a single chat creates worktrees for its saved repositories');
+  await multiRepoSetup.waitFor({state:'detached'});
+  await page.waitForFunction(id=>Helios.current.page===id,isolatedId);
+  const {id:pausedQueue}=await harness.create({cwd:backgroundRepo,backend:'Local coder',mode:'default'});
+  await harness.send(pausedQueue,'edit');
+  await until(()=>harness.get(pausedQueue).state==='waiting','project waiting before Stop');
+  const firstPaused=await harness.send(pausedQueue,'Follow-up while editing');
+  const secondPaused=await harness.send(pausedQueue,'plain');
+  await page.evaluate(id=>Helios.navigate('chats',id),pausedQueue);
+  await page.waitForFunction(id=>Helios.current.section==='chats'&&Helios.current.page===id,pausedQueue);
+  const pausedWindow=page.locator('.ws-win.focus');
+  const pausedComposer=pausedWindow.getByRole('textbox',{name:'Message',exact:true});
+  await pausedComposer.fill('Preserve this unsent draft');
+  await pausedWindow.getByRole('button',{name:'Stop',exact:true}).click();
+  const resumePausedQueue=pausedWindow.getByRole('button',{name:'Resume queued messages',exact:true});
+  await resumePausedQueue.waitFor();
+  assert.equal(await pausedWindow.getByText('Queued · paused',{exact:true}).count(),2);
+  assert.equal(harness.get(pausedQueue).queuePaused,true);
+  await page.waitForFunction(id=>JSON.parse(localStorage.getItem('helios.workspace'))?.prefs?.['project:'+id]?.draft==='Preserve this unsent draft',pausedQueue);
+  await page.reload();
+  await signedIn();
+  await resumePausedQueue.waitFor();
+  assert.equal(await pausedComposer.inputValue(),'Preserve this unsent draft');
+  await pausedWindow.getByRole('button',{name:'Send next',exact:true}).and(page.locator(':enabled')).waitFor();
+  const sentNext=page.waitForResponse(response=>response.url().endsWith('/'+pausedQueue+'/send-next-queued/'+firstPaused.turnId)&&response.ok());
+  await pausedComposer.press(modifier+'+Shift+Enter');
+  await sentNext;
+  await until(()=>harness.events(pausedQueue).some(e=>e.turnId===firstPaused.turnId&&e.t==='status'&&e.state==='idle'),'only the first paused turn runs');
+  assert.equal(harness.get(pausedQueue).queuePaused,true);
+  assert.equal(harness.events(pausedQueue).some(e=>e.turnId===secondPaused.turnId&&e.t==='status'),false);
+  assert.equal(await pausedComposer.inputValue(),'Preserve this unsent draft');
+  const resumed=page.waitForResponse(response=>response.url().endsWith('/'+pausedQueue+'/resume-queue')&&response.ok());
+  await resumePausedQueue.press('Enter');
+  await resumed;
+  await resumePausedQueue.waitFor({state:'hidden'});
+  await until(()=>harness.events(pausedQueue).some(e=>e.turnId===secondPaused.turnId&&e.t==='done'),'both queued turns run after Resume');
+  assert.deepEqual(harness.events(pausedQueue).filter(e=>e.t==='done'&&e.outcome==='success').map(e=>e.turnId),[firstPaused.turnId,secondPaused.turnId]);
+  assert.equal(await pausedComposer.inputValue(),'Preserve this unsent draft');
+  console.log('workspace: Send next runs only the first paused message and Resume runs the rest');
   assert.deepEqual(errors, []); console.log('workspace: PASS');
 } finally { steerGate?.open(); cloneGate?.open(); replyGate?.open(); hold?.open(); backgroundGate?.open(); await browser?.close(); await server.close(); await rm(dir, { recursive: true, force: true }); }

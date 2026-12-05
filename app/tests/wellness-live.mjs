@@ -63,6 +63,15 @@ try {
   await page.evaluate(() => Helios.navigate('pillars', 'wellness:Health'));
   await main.getByText('7h 06m').first().waitFor();
   assert.equal(await main.locator('.page-sample').count(), 0, 'Health is live');
+  const health = main.locator('[data-pillar-plot="health-days"]');
+  await health.getByRole('button', { name: '30 days' }).click();
+  assert.equal(await health.locator('[data-pillar-point]').count(), 30);
+  await health.locator(`[data-pillar-point="${ymd(today)}"]`).click();
+  await health.getByRole('button', { name: 'Write check-in' }).click();
+  const checkin = page.getByRole('dialog', { name: 'Write check-in' });
+  await checkin.getByRole('textbox', { name: 'Note' }).fill('Earlier bedtime helped.');
+  await checkin.getByRole('button', { name: 'Save check-in' }).click();
+  await health.getByText('Earlier bedtime helped.', { exact: true }).waitFor();
 
   await page.evaluate(() => Helios.navigate('pillars', 'wellness:Appearance'));
   await main.locator('[data-wl-check="morning"][data-step="Sunscreen"]').check();
@@ -72,7 +81,9 @@ try {
   await page.evaluate(() => Helios.navigate('pillars', 'wellness:Mental'));
   await main.locator('[data-wl-setmood="4"]').click();
   await main.getByText('Today: Good.').waitFor();
-  assert.match(await readFile(join(vault, `Helios/Pillars/Wellness/Daily/${ymd(today)}.md`), 'utf8'), /mood: 4/);
+  const daily = await readFile(join(vault, `Helios/Pillars/Wellness/Daily/${ymd(today)}.md`), 'utf8');
+  assert.match(daily, /mood: 4/);
+  assert.match(daily, /health: Earlier bedtime helped\./);
 
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);

@@ -9,6 +9,7 @@ export interface Class { name: string; credits: number; grades: Grade[] }
 const ROOT = 'Pillars/Professional';
 const CUTOFFS: [number, string, number][] = [[93, 'A', 4], [90, 'A-', 3.7], [87, 'B+', 3.3], [83, 'B', 3], [80, 'B-', 2.7], [77, 'C+', 2.3], [73, 'C', 2], [70, 'C-', 1.7], [60, 'D', 1], [0, 'F', 0]];
 const OPEN = new Set(['applied', 'interview', 'offer']);
+const STAGES = new Set([...OPEN, 'accepted', 'rejected']);
 const ANSWER_DAYS = 14;
 
 // Weighted average of the graded items so far; null until something is graded.
@@ -40,7 +41,7 @@ const daysUntil = (date: string, now: Date) => Math.round((Date.parse(`${date}T0
 const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : 0;
 
 export async function professionalView(vault: Vault, now = new Date()) {
-  const roles = (await notes(vault, 'Career/Roles', 'role')).map(n => ({ name: nameOf(n), stage: String(n.fm.stage ?? 'applied'), deadline: day(n.fm.deadline),
+  const roles = (await notes(vault, 'Career/Roles', 'role')).map(n => ({ id: n.fm.id, name: nameOf(n), stage: String(n.fm.stage ?? 'applied'), deadline: day(n.fm.deadline),
     contact: typeof n.fm.contact === 'string' ? n.fm.contact : '', path: n.path }));
   const answerBy = roles.filter(r => r.deadline && OPEN.has(r.stage)).map(r => ({ ...r, days: daysUntil(r.deadline, now) }))
     .filter(r => r.days >= 0 && r.days <= ANSWER_DAYS).sort((a, b) => a.days - b.days);
@@ -54,6 +55,26 @@ export async function professionalView(vault: Vault, now = new Date()) {
   const repos = (await notes(vault, 'Projects', 'repo')).map(n => ({ name: nameOf(n), url: String(n.fm.url ?? ''), lastPush: String(n.fm.lastPush ?? ''), openPRs: num(n.fm.openPRs), description: String(n.fm.description ?? '') }))
     .sort((a, b) => b.lastPush.localeCompare(a.lastPush));
   return { roles, answerBy, classes, gpa: gpa(classList), clubs, papers, repos };
+}
+
+const stageWrites = new WeakMap<Vault, Promise<unknown>>();
+export async function moveRole(vault: Vault, value: unknown) {
+  if (!value || typeof value !== 'object') return 'invalid';
+  const { id, from, stage } = value as Record<string, unknown>;
+  if (typeof id !== 'string' || !id || id.length > 1024 || typeof from !== 'string' ||
+    typeof stage !== 'string' || !STAGES.has(stage)) return 'invalid';
+  const run = (stageWrites.get(vault) ?? Promise.resolve()).then(async () => {
+    const matches = (await notes(vault, 'Career/Roles', 'role')).filter(n => n.fm.id === id);
+    if (!matches.length) return 'missing' as const;
+    if (matches.length !== 1) return 'conflict' as const;
+    const [role] = matches;
+    const current = String(role.fm.stage ?? 'applied');
+    if (current !== stage && current !== from) return 'conflict' as const;
+    if (current !== stage) await vault.write(role.path, { ...role.fm, stage }, role.body);
+    return { path: role.path, stage };
+  });
+  stageWrites.set(vault, run.catch(() => {}));
+  return run;
 }
 
 // One template per kind of note Daniel keeps, written once; his edits stay.

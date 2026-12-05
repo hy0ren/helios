@@ -210,6 +210,38 @@ try {
   await draftPreview.getByText('Check README.md',{exact:true}).waitFor();
   await previewButton.press('Space');
   await draftPreview.waitFor({state:'hidden'});
+  for(const [before,after] of [
+    ['- First','- First\n- '], ['  9. Previous','  9. Previous\n  10. '], ['- [x] Done','- [x] Done\n- [ ] '],
+    ['> A quote','> A quote\n> '], ['- First\n- ','- First\n'], ['```js\n  call();','```js\n  call();\n  '],
+    ['```js\n  call();\n```','```js\n  call();\n```\n'], ['Plain text','Plain text\n'],
+  ]) {
+    await composer.fill(before);
+    await composer.press('Shift+Enter');
+    assert.equal(await composer.inputValue(),after);
+  }
+  await composer.fill('- Undo the continuation');
+  await composer.press('Shift+Enter');
+  await composer.press(process.platform==='darwin'?'Meta+z':'Control+z');
+  assert.equal(await composer.inputValue(),'- Undo the continuation');
+  await composer.fill('- Parent\n- Child');
+  await composer.press('Tab');
+  assert.equal(await composer.inputValue(),'- Parent\n  - Child');
+  await composer.press('Shift+Tab');
+  assert.equal(await composer.inputValue(),'- Parent\n- Child');
+  await composer.fill('10. Parent\n11. Child');
+  await composer.press('Tab');
+  assert.equal(await composer.inputValue(),'10. Parent\n    11. Child');
+  await composer.press('Shift+Tab');
+  assert.equal(await composer.inputValue(),'10. Parent\n11. Child');
+  await composer.fill('```js\nfirst();\nsecond();\n```');
+  await composer.evaluate(input=>input.setSelectionRange(6,input.value.lastIndexOf('\n')));
+  await composer.press('Tab');
+  assert.equal(await composer.inputValue(),'```js\n  first();\n  second();\n```');
+  await composer.press('Shift+Tab');
+  assert.equal(await composer.inputValue(),'```js\nfirst();\nsecond();\n```');
+  await composer.press('Escape');
+  await composer.press('Tab');
+  assert.equal(await composer.evaluate(input=>document.activeElement===input),false);
   await composer.fill('Use @my-repo');
   const projectMention = win.getByRole('option', { name: 'Project my-repo', exact: true });
   await projectMention.waitFor();
@@ -245,6 +277,44 @@ try {
 
   const attachmentEndpoint = `/api/harness/sessions/${session.id}/attachments`;
   const fileInput = win.locator('.ws-dock input[type="file"]:not([accept])');
+  let uploadRequests=0, reconnect=false;
+  const uploadPath=url=>url.pathname===attachmentEndpoint;
+  const retryHandler=async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    uploadRequests++;
+    if(reconnect)return route.continue();
+    if(uploadRequests===1)assert.equal((await route.fetch()).status(),201);
+    await route.abort('internetdisconnected');
+  };
+  await page.route(uploadPath,retryHandler);
+  await fileInput.setInputFiles({name:'retry.pdf',mimeType:'application/pdf',buffer:uploadPdfFixture()});
+  await win.getByRole('status').filter({hasText:'retry.pdf · Waiting to upload'}).waitFor();
+  const beforeRetry=harness.events(session.id).length;
+  await composer.fill('Keep this offline');
+  await composer.press('Enter');
+  await page.getByText('Wait for uploads to finish or remove them from the draft.',{exact:true}).waitFor();
+  assert.equal(harness.events(session.id).length,beforeRetry);
+  await page.reload();
+  await win.getByRole('status').filter({hasText:'retry.pdf · Waiting to upload'}).waitFor();
+  reconnect=true;
+  await page.evaluate(()=>Helios.emit('source',{type:'reconnect'}));
+  await win.getByRole('button',{name:'Preview retry.pdf',exact:true}).waitFor();
+  assert.equal(await composer.inputValue(),'Keep this offline');
+  const retryFiles=await page.evaluate(endpoint=>Helios.call('GET',endpoint),attachmentEndpoint);
+  assert.equal(retryFiles.length,1,'a lost response and reload leave one stored upload');
+  assert.ok(uploadRequests>=2,'the pending attachment was retried after reloading');
+  await win.getByRole('button',{name:'Remove upload retry.pdf',exact:true}).click();
+  await page.evaluate(({endpoint,id})=>Helios.call('POST',endpoint+'/'+id+'/remove',{}),{endpoint:attachmentEndpoint,id:retryFiles[0].id});
+  await page.unroute(uploadPath,retryHandler);
+  await page.route(uploadPath,route=>route.abort('internetdisconnected'),{times:1});
+  await fileInput.setInputFiles({name:'remove-this.pdf',mimeType:'application/pdf',buffer:uploadPdfFixture()});
+  const pendingFile=win.getByRole('status').filter({hasText:'remove-this.pdf · Waiting to upload'});
+  await pendingFile.waitFor();
+  await win.getByRole('button',{name:'Remove upload remove-this.pdf',exact:true}).click();
+  await pendingFile.waitFor({state:'hidden'});
+  await page.evaluate(()=>Helios.emit('source',{type:'reconnect'}));
+  assert.deepEqual(await page.evaluate(endpoint=>Helios.call('GET',endpoint),attachmentEndpoint),[]);
+  await composer.fill('');
   const uploadGate=Promise.withResolvers();
   await page.route(url=>url.pathname===attachmentEndpoint,async route=>{ await uploadGate.promise; await route.continue(); },{times:1});
   try {
@@ -284,6 +354,18 @@ try {
   assert.match(included, /File excerpt from fixture\.txt\n> Selected text fixture\n> 界{40000}\n> Last line/);
   await win.locator('[data-ws-reply]', { hasText: 'Selected text fixture' }).waitFor();
   await win.getByRole('button',{name:'Open uploaded file fixture.pdf'}).waitFor();
+  await page.waitForFunction(id=>Helios.workspace.projects().some(row=>row.id===id&&row.state==='idle'),session.id);
+  await composer.press('ArrowUp');
+  await pdfChip.waitFor();
+  assert.ok(!(await composer.inputValue()).includes('@upload:'));
+  await composer.press('ArrowDown');
+  await pdfChip.waitFor({state:'detached'});
+  assert.equal(await composer.inputValue(),'');
+  await composer.press('ArrowUp');
+  await pdfChip.waitFor();
+  const repeat=page.waitForRequest(request=>request.method()==='POST'&&request.url().endsWith(`/sessions/${session.id}/messages`));
+  await composer.press('Enter');
+  assert.equal((await repeat).postDataJSON().text,included,'recall preserves the exact wire prompt');
   await page.evaluate(url=>Helios.call('POST',url+'/remove'),attachmentEndpoint+'/'+directUpload.id);
 
   for (const action of ['drop','paste']) {

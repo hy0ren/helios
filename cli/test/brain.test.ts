@@ -68,6 +68,19 @@ test('missing socket exits 2; unsafe directory, uid and non-sockets are refused'
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('open rejects invalid project folders before trying to launch the Mac app', {skip:process.platform!=='darwin'}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-cli-open-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const socket = join(dir,'missing.sock'), file = join(dir,'not a folder');
+  await writeFile(file,'fixture');
+  for (const path of [file,join(dir,'missing')]) {
+    const result = await run(socket,['open',path]);
+    assert.equal(result.code,1);
+    assert.match(result.err,/Choose an existing project folder/);
+  }
+  assert.match((await run(socket,['open','-folder'])).err,/Usage: helios open/);
+});
+
 test('brain API rejects path traversal segments including percent-encoded dot-dot', async () => {
   const b = createBrain({ socket: join(tmpdir(), 'unused.sock') });
   for (const bad of ['/api/harness/sessions/../health', '/api/harness/sessions/..', '/api/harness/sessions/%2e%2e/health', '/api/harness/sessions/%2E./health', '/api/harness/sessions/..%2fhealth', '/api/harness/%ZZ']) {

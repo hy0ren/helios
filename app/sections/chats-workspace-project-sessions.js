@@ -470,6 +470,59 @@
     });
   }
 
+  H.workspace.pickProject = function () {
+    let projects = [];
+    H.openDialog({
+      title:'Choose project', submit:'Continue',
+      fields:'<ui-input><input class="input" type="search" aria-label="Search saved projects" placeholder="Search saved projects…" autocomplete="off"></ui-input>'+
+        '<ui-listbox class="ws-fp-list ws-project-picker-list" aria-label="Saved projects"></ui-listbox>'+
+        '<p class="faint" role="status">Loading projects…</p><ui-button><button type="button" class="btn sm" data-other-folder>Open another folder…</button></ui-button>',
+      init(dialog) {
+        const search=dialog.querySelector('input'), list=dialog.querySelector('ui-listbox');
+        const status=dialog.querySelector('[role=status]'), submit=dialog.querySelector('[type=submit]');
+        const other=dialog.querySelector('[data-other-folder]');
+        submit.disabled=true;
+        other.onclick = () => {
+          dialog.addEventListener('close',()=>H.workspace.newProject(),{once:true});
+          dialog.close();
+        };
+        function render() {
+          const query=search.value.trim().toLowerCase();
+          const matches=projects.filter(path=>path.toLowerCase().includes(query));
+          list.api.clear();
+          submit.disabled=true;
+          list.replaceChildren(...matches.map(path=>{
+            const item=el('ui-listbox-item','ws-fp-row');
+            item.setAttribute('value',path);
+            item.setAttribute('label',folder(path)+' '+path);
+            item.title=path;
+            const name=el('span','ws-fp-name',folder(path));
+            name.append(el('small',null,path));
+            item.append(name);
+            return item;
+          }));
+          status.textContent=matches.length ? '' : projects.length ? 'No matching projects' : 'No saved projects';
+        }
+        list.addEventListener('valuechange',event=>{ submit.disabled=!event.detail.value; });
+        Promise.all([loadOrganization(),customElements.whenDefined('ui-listbox')]).then(()=>{
+          if (!dialog.open) return;
+          const archived = new Set(organization.filter(row=>row.archived).map(row=>row.folder));
+          projects = [...new Set([...organization.filter(row=>row.pinned).map(row=>row.folder),
+            ...H.workspace.projects().filter(row=>!row.archived).map(row=>row.projectRoot || row.cwd),
+            ...organization.map(row=>row.folder)])].filter(path=>path && !archived.has(path));
+          search.addEventListener('input',render);
+          render();
+        }).catch(()=>{ if (dialog.open) status.textContent='Could not load saved projects'; });
+      },
+      onSubmit(_form,dialog) {
+        const path=dialog.querySelector('ui-listbox').value;
+        if (!projects.includes(path)) return 'Choose a project folder.';
+        dialog.addEventListener('close',()=>H.workspace.newProject(path),{once:true});
+        return true;
+      }
+    });
+  };
+
   H.workspace.newProject = function (cwd = '', projectRoot, { browse: browseOnOpen = false, firstMessage } = {}) {
     if (browseOnOpen) {
       const button = document.querySelector('dialog[open]:not([inert]) [data-browse-folder]');
@@ -481,6 +534,7 @@
     const dirs = [...new Set([...pinned, ...wsp.list.filter(s => !archived.has(s.projectRoot || s.cwd)).flatMap(s => s.projectRoot ? [s.projectRoot, s.cwd] : [s.cwd])])];
     const browse = window.heliosDesktop?.chooseProjectFolder;
     const folderPath = value => value===cwd || value===pickedFolder ? value : value.trim();
+    const importWorkspace = !cwd && window.heliosDesktop?.importProjectWorkspace;
     const mac = /Mac|iP/.test(navigator.platform);
     const folderHint = browse ? 'Browse for a repository folder on your Mac, select a checkout below, or clone from GitHub.'
       : 'Select a checkout or enter the repository folder’s absolute path on the Mac running this Brain.';
@@ -490,10 +544,13 @@
         `<datalist id="ws-dirs">${dirs.map(d => `<option value="${esc(d)}">`).join('')}</datalist></label>` +
         '<button type="button" class="btn" data-browse-folder>Browse folder</button></div>' +
         (!cwd ? H.workspace.checkoutField : '') +
-        (!cwd ? '<div><button type="button" class="btn sm" data-open-clone>Clone from GitHub</button></div>' : '') +
+        (!cwd ? '<div class="ws-project-source-actions"><button type="button" class="btn sm" data-open-clone>Clone from GitHub</button>' +
+          (importWorkspace ? '<button type="button" class="btn sm" data-import-workspace>Import VS Code workspace</button>' : '') + '</div>' : '') +
         '<details data-companion-folders><summary>Additional repositories</summary>' +
         '<label class="field"><span>Repository folders</span><textarea class="input" name="dirs" rows="2" maxlength="32768" spellcheck="false" placeholder="One absolute folder path per line"></textarea></label>' +
         (browse ? '<button class="btn sm" type="button" data-browse-companion>Browse for a repository</button>' : '') +
+        '<div class="ws-discovered-repos" hidden><p class="hint" role="status"></p><ul></ul>' +
+        '<button type="button" class="btn sm">Add discovered repositories</button></div>' +
         '<p class="hint" data-companion-hint></p></details>' +
         checkoutField('Checkout') +
         '<div data-session-worktree hidden><label class="field"><span>Starting branch</span>' +
@@ -577,7 +634,58 @@
         message.addEventListener('input',updateStart);
         updateStart();
         let chosen = false, applied, repositoryProject, repositoriesEdited = false;
-        form.elements.dirs.addEventListener('input', () => { repositoriesEdited = true; });
+        const extraFolders = form.elements.dirs;
+        const discoveries = d.querySelector('.ws-discovered-repos');
+        const discoveryStatus = discoveries.querySelector('[role=status]');
+        const discoveryList = discoveries.querySelector('ul');
+        const addDiscoveries = discoveries.querySelector('button');
+        let discoveryRoot, discoveryTimer, scanVersion = 0, found = [], discoveryTruncated = false, available = [];
+        function paintDiscoveries() {
+          const existing = repositoryPaths(extraFolders.value);
+          available = found.filter(path => !existing.includes(path));
+          const canAdd = Math.max(0, 32 - existing.length);
+          discoveryStatus.textContent = discoveryTruncated ? 'Showing the repositories found within the scan limit.' : 'Git repositories found in this folder';
+          discoveryList.replaceChildren(...available.map(path => el('li','',path)));
+          discoveries.hidden = !available.length;
+          addDiscoveries.disabled = !canAdd;
+          addDiscoveries.textContent = canAdd && available.length > canAdd
+            ? 'Add first '+canAdd+' discovered repositories' : 'Add discovered repositories';
+          if (!canAdd) discoveryStatus.textContent = 'Remove a repository to add another. A chat supports 32 additional folders.';
+        }
+        function discoverRepositories() {
+          const folder = folderPath(input.value);
+          if (folder===discoveryRoot) return;
+          discoveryRoot = folder;
+          const version = ++scanVersion;
+          clearTimeout(discoveryTimer);
+          found = [];
+          discoveryTruncated = false;
+          paintDiscoveries();
+          if (!folder.startsWith('/')) return;
+          discoveryTimer = setTimeout(async () => {
+            try {
+              const result = await H.call('POST','/api/harness/projects/discover-repositories',{folder});
+              if (version!==scanVersion || !d.open || d.inert) return;
+              found = result.repositories;
+              discoveryTruncated = result.truncated;
+              paintDiscoveries();
+              if (available.length) extraFolders.closest('[data-companion-folders]').open = true;
+            } catch {}
+          }, 180);
+        }
+        d.addEventListener('close', () => clearTimeout(discoveryTimer));
+        extraFolders.addEventListener('input', () => { repositoriesEdited = true; paintDiscoveries(); });
+        addDiscoveries.onclick = () => {
+          const paths = repositoryPaths(extraFolders.value);
+          for (const path of available) {
+            if (paths.length >= 32 || [...paths,path].join('\n').length > extraFolders.maxLength) break;
+            paths.push(path);
+          }
+          extraFolders.value = paths.join('\n');
+          repositoriesEdited = true;
+          paintDiscoveries();
+          extraFolders.focus();
+        };
         let checkoutEdited = false;
         const worktreeOption = checkout.querySelector('[value="worktree"]');
         const baseStatus = d.querySelector('[data-worktree-base-status]');
@@ -649,6 +757,8 @@
             form.elements.dirs.value = savedRepositories.join('\n');
             if (savedRepositories.length) d.querySelector('[data-companion-folders]').open = true;
           }
+          discoverRepositories();
+          paintDiscoveries();
           const saved = projectDefaults(entered);
           if (skipModel || saved===applied) return;
           applied = saved;
@@ -663,6 +773,7 @@
         applyDefaults();
         input.oninput = () => { applyDefaults(); updateCheckout(); };
         const browseButton = d.querySelector('[data-browse-folder]');
+        const importButton = d.querySelector('[data-import-workspace]');
         const cloneButton = d.querySelector('[data-open-clone]');
         if (cloneButton) cloneButton.onclick = () => {
           d.addEventListener('close',H.workspace.cloneProject,{once:true});
@@ -681,6 +792,7 @@
             if (result.path && !dirs.disabled) {
               dirs.value = [dirs.value,result.path].filter(Boolean).join('\n');
               repositoriesEdited = true;
+              paintDiscoveries();
               dirs.focus();
             }
           } catch (err) {
@@ -717,23 +829,44 @@
         };
         const syncCheckout = H.workspace.bindCheckoutField(d, input, applyFolder);
         projectFolderDrop(input.closest('.ws-project-folder-field'), applyFolder, () => d.open && d.isConnected && !busy);
-        if (browseButton) browseButton.onclick = async () => {
-          if (browseButton.disabled || busy) return;
-          if (!browse) { H.workspace.pickFolder(applyFolder); return; }
-          const submit = form.querySelector('[type="submit"]');
-          browseButton.disabled = submit.disabled = true;
+        async function pickFromMac(pick, apply, fallback) {
+          if (submit.disabled || busy) return;
+          const controls = [browseButton, importButton, browseCompanion, submit].filter(Boolean);
+          controls.forEach(control => { control.disabled = true; });
           try {
-            const result = await browse();
+            const result = await pick();
             if (!d.open || d.inert || !d.isConnected) return;
-            if (!result?.ok) throw new Error(result?.error || 'Could not choose a folder.');
-            if (result.path) applyFolder(result.path);
+            if (!result?.ok) throw new Error(result?.error || fallback);
+            apply(result);
           } catch (err) {
             if (d.open && !d.inert && d.isConnected) {
-              error.textContent = err.message || 'Could not choose a folder.';
+              error.textContent = err.message || fallback;
               error.hidden = false;
             }
-          } finally { browseButton.disabled = submit.disabled = false; }
+          } finally { controls.forEach(control => { control.disabled = false; }); }
+        }
+        if (browseButton) browseButton.onclick = () => {
+          if (!browse) { H.workspace.pickFolder(applyFolder); return; }
+          void pickFromMac(browse, ({path}) => { if (path) applyFolder(path); }, 'Could not choose a folder.');
         };
+        if (importButton) importButton.onclick = () => void pickFromMac(importWorkspace, ({folders}) => {
+          if (!folders?.length) return;
+          const [folder, ...additional] = folders;
+          applyFolder(folder);
+          repositoriesEdited = true;
+          extraFolders.value = additional.join('\n');
+          paintDiscoveries();
+          if (additional.length) {
+            comparing = false;
+            if (own(backend.value)) {
+              chosen = true;
+              backend.value = 'Auto';
+              setModelVersion();
+            }
+            updateModel(effort.value);
+            extraFolders.closest('[data-companion-folders]').open = true;
+          }
+        }, 'Could not import the workspace.');
         backend.onchange = () => { chosen = true; setModelVersion(); updateModel(effort.value); };
         model.oninput = () => { chosen = true; };
         effort.onchange = () => { chosen = true; };
@@ -1011,7 +1144,7 @@
       content = new WeakMap();
       if (restore) {
         if (returnFocus?.isConnected && node.closest('.ws-win')?.contains(returnFocus)) returnFocus.focus({preventScroll:true});
-        else node.querySelector('.ws-dock textarea')?.focus({preventScroll:true});
+        else node.querySelector('.ws-dock .comp-input textarea')?.focus({preventScroll:true});
       }
     }
     function move(delta) {

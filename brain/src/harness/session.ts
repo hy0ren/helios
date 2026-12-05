@@ -22,7 +22,7 @@ import { inside, protectedRoots, resolve as resolveProjectPath } from './scope.t
 import { promptStashStore } from './prompt-stash.ts';
 import { projectAttachmentStore } from './attachment-store.ts';
 import { credentialPattern, permissionPattern } from './protected.ts';
-import { listLocalCheckouts } from './local-checkouts.ts';
+import { discoverProjectRepositories, listLocalCheckouts } from './local-checkouts.ts';
 import { browseFolders, createFolderIndex } from './folders.ts';
 import { MAX_SCREENSHOTS, validScreenshots } from './image.ts';
 import { validProjectReferences } from './project-references.ts';
@@ -53,6 +53,13 @@ export async function createHarness(deps: Dependencies) {
   const requestingReviewers=new Set<string>();
   const mergingPulls=new Set<string>();
   const projectScope=(cwd:string)=>({cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]});
+  async function repositoryScope(source:Session,repository?:string) {
+    if(repository===undefined)return projectScope(source.config.cwd);
+    if(!isAbsolute(repository)||!source.config.dirs.includes(repository))throw Error('Choose a saved additional directory');
+    const scope=projectScope(repository), path=await resolveProjectPath('.',scope);
+    if(path!==repository||(await protectedRoots(scope)).some(root=>inside(path,root)))throw Error('This folder contains protected Helios data');
+    return scope;
+  }
   const cloning=new Set<string>();
   const publishing=new Set<string>();
   const usesCheckout=(s:Session,checkout:string)=>[s.config.cwd,...s.config.dirs]
@@ -188,7 +195,7 @@ export async function createHarness(deps: Dependencies) {
     ...(s.config.githubIssues?{githubIssues:Object.freeze(s.config.githubIssues.map(issue=>Object.freeze({...issue})))}:{}),
     ...(s.config.pullRequests?{pullRequests:Object.freeze(s.config.pullRequests.map(link=>Object.freeze({...link})))}:{})});
   const canSteer=(a:Session['active'])=>!!(a?.backend?.steering&&a.steerTarget&&!a.steerClosed&&!a.failed&&!a.permission&&!a.controller.signal.aborted);
-  const summary=(s:Session)=>({...snapshot(s),...(s.worktreeCreatedAt!==undefined?{worktreeCreatedAt:s.worktreeCreatedAt}:{}),...(s.worktreeGroup?{worktreeGroup:true as const}:{}),...(s.worktreeCleanup?{worktreeCleanup:s.worktreeCleanup}:{}),...(s.worktreeSetup?{worktreeSetupManaged:true as const}:{}),...(s.worktreeSetup && s.worktreeSetup!=='ready'?{worktreeSetup:s.worktreeSetup,worktreeSetupAttempt:s.worktreeSetupAttempt,worktreeSetupAt:s.worktreeSetupAt}:{}),...(s.config.pullRequests?.length?{pullRequest:{...s.config.pullRequests[0]}}:{}),...s.organization,settled:s.organization?.settled??false,...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,...(canSteer(s.active)?{steerTurnId:s.active!.id}:{}),state:s.state==='idle'&&working(s)?'thinking':s.state,subs:deps.subs?.roles(s.config.id,s.events.findLast(e=>e.t==='context_reset')?.turnId)??[]});
+  const summary=(s:Session)=>({...snapshot(s),...(s.worktreeCreatedAt!==undefined?{worktreeCreatedAt:s.worktreeCreatedAt}:{}),...(s.worktreeGroup?{worktreeGroup:true as const}:{}),...(s.worktreeCleanup?{worktreeCleanup:s.worktreeCleanup}:{}),...(s.worktreeSetup?{worktreeSetupManaged:true as const}:{}),...(s.worktreeSetup && s.worktreeSetup!=='ready'?{worktreeSetup:s.worktreeSetup,worktreeSetupAttempt:s.worktreeSetupAttempt,worktreeSetupAt:s.worktreeSetupAt}:{}),...(s.config.pullRequests?.length?{pullRequest:{...s.config.pullRequests[0]}}:{}),...s.organization,settled:s.organization?.settled??false,...(s.projectRoot?{projectRoot:s.projectRoot}:{}),title:s.title,updatedAt:s.updatedAt,pendingPermissionId:s.active?.permission?.call.id,...(canSteer(s.active)?{steerTurnId:s.active!.id}:{}),...(s.queuePaused&&s.queue.length?{queuePaused:true as const}:{}),state:s.state==='idle'&&working(s)&&!s.queuePaused?'thinking':s.state,subs:deps.subs?.roles(s.config.id,s.events.findLast(e=>e.t==='context_reset')?.turnId)??[]});
   function closeBackend(backend?:Backend):Promise<void> {
     if(!backend)return Promise.resolve();
     const existing=backendClosures.get(backend);if(existing)return existing;
@@ -200,7 +207,7 @@ export async function createHarness(deps: Dependencies) {
     if(s.worktreeSetup==='failed')return 'attention';
     if(s.worktreeSetup==='pending')return 'working';
     if(status==='waiting'||event?.t==='permission'||event?.t==='approval'||[...s.active?.approvals??[]].some(id=>deps.approvalPending?.(id)))return 'attention';
-    if(status!=='idle'||working(s)||event?.t==='user'&&!event.undelivered)return 'working';
+    if(status!=='idle'||!!s.active||!!s.checkpointing||!s.queuePaused&&(s.queue.length>0||event?.t==='user'&&!event.undelivered))return 'working';
     const watching=[...s.pullTracking.values()].filter(row=>row.watch?.enabled);
     if(watching.some(({watch})=>watch?.snapshot.conflict||watch?.snapshot.runFailures||/^(failure|error):/.test(watch?.snapshot.status??'')))return 'attention';
     return watching.length?'working':'idle';
@@ -258,7 +265,7 @@ export async function createHarness(deps: Dependencies) {
   }
   // A new turn: its message, its user event, then the queue.
   async function enqueue(s:Session,m:Message,event:SessionEvent) {
-    const {title,updatedAt,organization,config}=s, recordCount=s.records.length;
+    const {title,updatedAt,organization,config,queuePaused}=s, recordCount=s.records.length;
     if(m.localOnly&&config.sensitivity!=='local'){
       s.config={...config,sensitivity:'local'};
       s.records.push({kind:'config',config:s.config,title});
@@ -266,8 +273,9 @@ export async function createHarness(deps: Dependencies) {
     if(organization?.settled&&!m.sub)s.organization={...organization,settled:false,settlement:undefined};
     s.messages.push(m);s.updatedAt=m.at;s.records.push({kind:'message',message:m});
     if(s.messages.length===1&&!s.customTitle){s.title=m.text.trim().slice(0,100);s.records.push({kind:'config',config:s.config,title:s.title});}
+    if(event.t==='user'&&event.queueResumed)s.queuePaused=false;
     try { await emit(s,event.t==='user'?userEventReferences(event,m.chatReferences):event,m.id); }
-    catch(error){s.messages.pop();s.records.length=recordCount;s.title=title;s.updatedAt=updatedAt;s.organization=organization;s.config=config;throw error;}
+    catch(error){s.messages.pop();s.records.length=recordCount;s.title=title;s.updatedAt=updatedAt;s.organization=organization;s.config=config;s.queuePaused=queuePaused;throw error;}
     s.queue.push(m);
   }
   // What an asked window said: its own text (or errors), the files it wrote, and its level, which the asker rises to.
@@ -434,7 +442,40 @@ export async function createHarness(deps: Dependencies) {
   const screenshots=new Map<string,{data:string[];backend:Choice}>();
   const lastTurn=(t:Session)=>t.messages.findLast(m=>!m.sub)?.id??'';
   // With a turnId, only that turn (an asking window stopping its ask): Daniel's own queued messages stay.
-  const interrupt=(id:string,turnId?:string)=>mutate(async()=>{const s=getSession(id),a=turnId===undefined||s.active?.id===turnId?s.active:undefined;const queued=turnId===undefined?s.queue.splice(0):s.queue.filter(m=>m.id===turnId);if(turnId!==undefined){if(!a&&!queued.length)return;s.queue=s.queue.filter(m=>m.id!==turnId);}if(a){if(a.permission){await emit(s,{t:'permission_resolved',id:a.permission.call.id,decision:'deny'},a.id);a.permission.resolve('deny');a.permission=undefined;}a.controller.abort();s.active=undefined;void closeBackend(a.backend).catch(()=>{});}s.records.push({kind:'clear'});for(const m of queued){screenshots.delete(m.id);await emit(s,{t:'error',message:'Queued message cancelled by interrupt'},m.id);await emit(s,{t:'done',outcome:'interrupted'},m.id);await emit(s,{t:'status',state:'idle'},m.id);}if(a){await emit(s,{t:'error',message:'Turn interrupted'},a.id);await emit(s,{t:'done',outcome:'interrupted'},a.id);await emit(s,{t:'status',state:'idle'},a.id);}else await save(s);});
+  async function setQueuePaused(s:Session,paused:boolean,turnId:string) {
+    const previous=s.queuePaused;
+    s.queuePaused=paused;
+    try { await emit(s,{t:'queue_state',paused},turnId); }
+    catch(error) { s.queuePaused=previous; throw error; }
+  }
+  const interrupt=(id:string,turnId?:string)=>mutate(async()=>{
+    const s=getSession(id), a=turnId===undefined||s.active?.id===turnId?s.active:undefined;
+    const preserve=turnId===undefined ? s.queue.filter(ownPrompt) : [];
+    const cancelled=turnId===undefined ? s.queue.filter(m=>!ownPrompt(m)) : s.queue.filter(m=>m.id===turnId);
+    if(turnId!==undefined&&!a&&!cancelled.length)return;
+    if(preserve.length&&!s.queuePaused)await setQueuePaused(s,true,preserve[0].id);
+    s.queue=s.queue.filter(m=>!cancelled.includes(m));
+    if(a){
+      if(a.permission){
+        await emit(s,{t:'permission_resolved',id:a.permission.call.id,decision:'deny'},a.id);
+        a.permission.resolve('deny');a.permission=undefined;
+      }
+      a.controller.abort();s.active=undefined;
+      void closeBackend(a.backend).catch(()=>{});
+    }
+    s.records.push({kind:'clear'});
+    for(const m of cancelled){
+      screenshots.delete(m.id);
+      await emit(s,{t:'error',message:'Queued message cancelled by interrupt'},m.id);
+      await emit(s,{t:'done',outcome:'interrupted'},m.id);
+      await emit(s,{t:'status',state:'idle'},m.id);
+    }
+    if(a){
+      await emit(s,{t:'error',message:'Turn interrupted'},a.id);
+      await emit(s,{t:'done',outcome:'interrupted'},a.id);
+      await emit(s,{t:'status',state:'idle'},a.id);
+    }else await save(s);
+  });
   async function requestSteering(id:string,turnId:string,read:(s:Session)=>Omit<SteeringRequest,'resolve'>|undefined) {
     const request=await mutate(async()=>{
       const s=getSession(await requireSavedSession(id)), a=s.active;
@@ -459,19 +500,25 @@ export async function createHarness(deps: Dependencies) {
     };
     return deps.log.append({ type: 'notify', source: 'agent', by: 'Helios', tone, link: ['chats', id], ...copy[tone] }).catch(() => {});
   };
+  async function claimTurn(s:Session,pausedHead?:string) {
+    const m=s.queue[0];
+    if(closed||s.active||s.checkpointing||s.worktreeSetup==='pending'||s.worktreeSetup==='failed'||!m)return;
+    if(!pausedHead && s.queuePaused)return;
+    if(pausedHead && (!s.queuePaused||m.id!==pausedHead||!ownPrompt(m)||s.worktreeCleanup||s.organization?.archived))return;
+    if(pausedHead)await emit(s,{t:'status',state:'thinking'},m.id);
+    s.queue.shift();
+    const screenshot=screenshots.get(m.id);
+    screenshots.delete(m.id);
+    const active:NonNullable<Session['active']>={id:m.id,controller:new AbortController(),denied:[],failed:false};
+    active.controller.signal.addEventListener('abort',()=>active.steerRequest?.resolve(false),{once:true});
+    s.active=active;
+    return {m,active,config:snapshot(s),screenshot,started:!!pausedHead};
+  }
   async function pump(s:Session) {
-    const claim=await mutate(async()=>{
-      if(closed||s.active||s.checkpointing||s.worktreeSetup==='pending'||s.worktreeSetup==='failed'||!s.queue.length)return;
-      const m=s.queue.shift()!;
-      const screenshot=screenshots.get(m.id);
-      screenshots.delete(m.id);
-      const active:NonNullable<Session['active']>={id:m.id,controller:new AbortController(),denied:[],failed:false};
-      active.controller.signal.addEventListener('abort',()=>active.steerRequest?.resolve(false),{once:true});
-      s.active=active;
-      return {m,active,config:snapshot(s),screenshot};
-    });
-    if(!claim)return;
-    const {m,active,config,screenshot}=claim;
+    const claim=await mutate(()=>claimTurn(s));
+    if(claim)await runTurn(s,claim);
+  }
+  async function runTurn(s:Session,{m,active,config,screenshot,started}:NonNullable<Awaited<ReturnType<typeof claimTurn>>>) {
     const current=()=>!closed&&s.active===active&&!active.controller.signal.aborted;
     // A window tool's call and prompt carry the target window's title, so the app never looks it up: an opened window
     // is titled by its task; wait, read and stop name only windows this one opened.
@@ -515,7 +562,7 @@ export async function createHarness(deps: Dependencies) {
       const own=byTurn.get(prior.id)!;
       // The backend sees completed turns in execution order, with the final prompt and without UI-only edits and titles.
       for(const event of own){
-        if(subText(event)||event.t==='queue_edited'||event.t==='queue_moved'||event.t==='checkpoint')continue;
+        if(subText(event)||event.t==='queue_edited'||event.t==='queue_moved'||event.t==='queue_state'||event.t==='checkpoint')continue;
         const {title:_,...e}=structuredClone(event) as WireEvent & {title?:string};
         eventHistory.push(e.t==='user'?userEventReferences({...e,v:prior.text}):e);
       }
@@ -610,7 +657,7 @@ export async function createHarness(deps: Dependencies) {
       readNote:async path=>{const level=await deps.vault.sensitivityFor(path);await ctx.updateSensitivity(level);if(config.sensitivity!==level&&levels.indexOf(level)>levels.indexOf(config.sensitivity))throw Error('Sensitivity changed; start a new turn');return deps.vault.read(path);},
     };
     try {
-      await publish({t:'status',state:'thinking'});
+      if(!started)await publish({t:'status',state:'thinking'});
       if(!current())return;
       if(screenshot&&(config.backend!==screenshot.backend||ctx.getSensitivity()!=='cloud'||await deps.vault.sensitivityFor(s.path)!=='cloud'))throw Error('The model or privacy level changed. Reattach the images to send them again.');
       if(!current())return;
@@ -684,7 +731,8 @@ export async function createHarness(deps: Dependencies) {
       start(s);
     }
   }
-  function start(s:Session) {const task=pump(s);tasks.add(task);void task.then(()=>tasks.delete(task),()=>tasks.delete(task));}
+  function trackTurn(task:Promise<void>) {tasks.add(task);void task.then(()=>tasks.delete(task),()=>tasks.delete(task));}
+  function start(s:Session) {trackTurn(pump(s));}
   async function finishAutomaticCheckpoint(s:Session,m:Message,cleanup:Promise<void>) {
     try {
       await mutate(()=>emit(s,{t:'checkpoint',state:'saving'},m.id));
@@ -837,9 +885,12 @@ export async function createHarness(deps: Dependencies) {
     const s:Session={config:latest.config,pullTracking,projectRoot:recoveredProjects.get(cwd),worktreeCreatedAt,worktreeGroup,worktreeCleanup,worktreeSetup,worktreeSetupAttempt,worktreeSetupAt,organization,title:latest.title,customTitle,updatedAt,lastActivityAt,path:note.path,records,events,messages,queue:[],state:'idle',listeners:new Set()};sessions.set(s.config.id,s);
     try{deps.subs?.restore(s.config.id,subs);}catch{console.error('helios: could not restore subagents of', s.config.id);}
     const finished=new Set(events.filter(e=>e.t==='queue_cancelled'||e.t==='status'&&e.state==='idle').map(e=>e.turnId));
+    const started=new Set(events.filter(e=>e.t==='status'||e.t==='done').map(e=>e.turnId));
+    const imageTurns=new Set(events.filter(e=>e.t==='user'&&e.screenshot).map(e=>e.turnId));
     const unfinished=s.messages.filter(m=>!finished.has(m.id));
     for(const m of unfinished){
       if(s.worktreeSetup==='pending'||s.worktreeSetup==='failed'){s.queue.push(m);continue;}
+      if(ownPrompt(m)&&!started.has(m.id)&&!imageTurns.has(m.id)) { s.queue.push(m); continue; }
       // Replay in journal order: each resolution closes the latest open prompt with that id.
       const open:string[]=[];
       for(const e of events){if(e.turnId!==m.id)continue;if(e.t==='permission')open.push(e.id);else if(e.t==='permission_resolved'){const i=open.lastIndexOf(e.id);if(i>=0)open.splice(i,1);}}
@@ -854,6 +905,11 @@ export async function createHarness(deps: Dependencies) {
         await emit(s,{t:'done',outcome:'interrupted'},m.id);
       }
       await emit(s,{t:'status',state:'idle'},m.id);
+    }
+    if(s.queue.length) {
+      const state=events.findLast(e=>e.t==='queue_state'||e.t==='queue_cancelled'&&e.queuePaused===false||e.t==='user'&&e.queueResumed);
+      if(state?.t==='queue_state'&&state.paused) s.queuePaused=true;
+      else if(s.worktreeSetup!=='pending'&&s.worktreeSetup!=='failed')await setQueuePaused(s,true,s.queue[0].id);
     }
     await save(s);
   }
@@ -924,15 +980,16 @@ export async function createHarness(deps: Dependencies) {
     ...githubSide.methods,
     projectOrganization, organizeProject, compareModels,
     projectAttachments: async (id:string) => attachments.list(await requireSavedSession(id)),
-    uploadProjectAttachment: async (id:string,name:string,source:AsyncIterable<Uint8Array>) => {
+    uploadProjectAttachment: async (id:string,name:string,source:AsyncIterable<Uint8Array>,requestId?:string) => {
       const session=getSession(await requireSavedSession(id));
       if(session.organization?.archived)throw Error('Unarchive this project chat before uploading a file');
       if(new RegExp(credentialPattern).test('/'+name)||new RegExp(permissionPattern).test('/'+name))throw Error('This file name is protected');
-      return attachments.save(id,name,source);
+      return attachments.save(id,name,source,requestId);
     },
     readProjectAttachment: async (id:string,key:string) => attachments.read(await requireSavedSession(id),key),
     removeProjectAttachment: async (id:string,key:string) => attachments.remove(await requireSavedSession(id),key),
     localCheckouts: () => listLocalCheckouts(deps.checkoutsRoot, [deps.vault.root, deps.dataDir]),
+    discoverProjectRepositories: (folder:unknown) => discoverProjectRepositories(folder, [deps.vault.root, deps.dataDir]),
     browseFolders: (path?:unknown,query?:unknown) => browseFolders(deps.homeDir ?? homedir(), [deps.vault.root, deps.dataDir], path, query, folderIndex),
     worktreeBases: async (folder:unknown) => {
       if (closed || !validProjectFolder(folder)) throw Error('Invalid project folder');
@@ -1092,19 +1149,14 @@ export async function createHarness(deps: Dependencies) {
         return result;
       } finally {cloning.delete(path);}
     },
-    projectFiles:async(id:string,query:ProjectFileQuery,signal:AbortSignal)=>{
+    projectFiles:async(id:string,query:ProjectFileQuery,signal:AbortSignal,repository?:string)=>{
       const source=getSession(await requireSavedSession(id));
-      return projectFiles(query,{...projectScope(source.config.cwd),signal});
+      return projectFiles(query,{...await repositoryScope(source,repository),signal});
     },
     gitChanges:async(id:string,query?:GitQuery,repository?:string)=>{
       const source=repository===undefined?getSession(id):getSession(await requireSavedSession(id));
-      if(repository!==undefined && (!isAbsolute(repository)||!source.config.dirs.includes(repository)))throw Error('Choose a saved additional directory');
-      const scope=projectScope(repository??source.config.cwd);
-      if(repository!==undefined){
-        if(query&&'worktrees' in query)throw Error('Worktree review requires the primary repository');
-        const path=await resolveProjectPath('.',scope);
-        if(path!==repository||(await protectedRoots(scope)).some(root=>inside(path,root)))throw Error('This folder contains protected Helios data');
-      }
+      const scope=await repositoryScope(source,repository);
+      if(repository!==undefined&&query&&'worktrees' in query)throw Error('Worktree review requires the primary repository');
       return gitReview(scope,query);
     },
     previewGitInit:async(id:string,confirmed?:string)=>{
@@ -1478,7 +1530,7 @@ export async function createHarness(deps: Dependencies) {
           if(working(s))throw Error('Wait for the current turn to finish before sending an image');
         }
         const m:Message={id:randomUUID(),text,at:new Date().toISOString(),...(localOnly?{localOnly:true}:{}),...(chatReferences?{chatReferences:[...chatReferences]}:{})};
-        await enqueue(s,m,{t:'user',v:text,...(images?{screenshot:true as const,...(images.length>1?{imageCount:images.length}:{})}:{})});
+        await enqueue(s,m,{t:'user',v:text,...(s.queuePaused?{queueResumed:true as const}:{}),...(images?{screenshot:true as const,...(images.length>1?{imageCount:images.length}:{})}:{})});
         if(images)screenshots.set(m.id,{data:[...images],backend});
         return m.id;
       });
@@ -1494,6 +1546,27 @@ export async function createHarness(deps: Dependencies) {
       const {turns:sections}=conversationSections(s.events);
       if(queued&&!queued.chatReferences?.length&&!projectUploadIds(queued.text).length&&!screenshots.has(queued.id)&&sections.get(turnId)===sections.get(queued.id))return {text:queued.text,localOnly:!!queued.localOnly,queuedTurnId};
     }),
+    sendNextQueued:async(id:string,turnId:string)=>{
+      const next=await mutate(async()=>{
+        const s=getSession(await requireSavedSession(id));
+        const claim=await claimTurn(s,turnId);
+        return claim && {s,claim};
+      });
+      if(!next)return false;
+      trackTurn(runTurn(next.s,next.claim));
+      return true;
+    },
+    resumeQueue:async(id:string)=>{
+      const s=await mutate(async()=>{
+        if(closed)throw Error('Harness closed');
+        const s=getSession(await requireSavedSession(id));
+        if(s.worktreeCleanup||s.organization?.archived)throw Error('This project queue cannot be resumed');
+        if(s.queuePaused&&s.queue.length)await setQueuePaused(s,false,s.queue[0].id);
+        return s;
+      });
+      start(s);
+      return summary(s);
+    },
     cancelQueued:(id:string,turnId:string)=>mutate(async()=>{
       if(closed)throw Error('Harness closed');
       const s=getSession(id);
@@ -1501,8 +1574,10 @@ export async function createHarness(deps: Dependencies) {
       const at=s.queue.findIndex(m=>m.id===turnId&&ownPrompt(m));
       if(at<0)return false;
       const [message]=s.queue.splice(at,1);
-      try { await emit(s,{t:'queue_cancelled'},turnId); }
-      catch(error){s.queue.splice(at,0,message);throw error;}
+      const paused=s.queuePaused;
+      if(!s.queue.length)s.queuePaused=false;
+      try { await emit(s,{t:'queue_cancelled',...(paused&&!s.queuePaused?{queuePaused:false as const}:{})},turnId); }
+      catch(error){s.queue.splice(at,0,message);s.queuePaused=paused;throw error;}
       screenshots.delete(turnId);
       return true;
     }),

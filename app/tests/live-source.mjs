@@ -294,6 +294,39 @@ try {
   await page.locator('.signin-go').click();
   await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.data.list('people').length === 2);
+
+  // A cold launch keeps the original route and goes through the normal session gate on recovery.
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js'));
+  await page.evaluate(()=>Helios.navigate('chats','start'));
+  await page.locator('.ws-win.focus').getByRole('textbox',{name:'Message',exact:true}).fill('Draft before disconnect');
+  const target=`http://localhost:${port}/?source=home-screen#/chats/start`;
+  await page.close();
+  await stopBrain();
+  const cold=await context.newPage();
+  await cold.setViewportSize({width:390,height:844});
+  const unavailable=await cold.goto(target);
+  assert.equal(unavailable.status(),503);
+  await cold.getByRole('heading',{name:'Can’t reach Helios'}).waitFor();
+  assert.equal(await cold.getByRole('textbox',{name:'Message',exact:true}).count(),0);
+  assert.equal(cold.url(),target);
+  assert.equal(await cold.evaluate(()=>fetch('/api/people').then(()=>false,()=>true)),true,'the worker never answers for the API');
+  assert.deepEqual(await cold.evaluate(()=>caches.keys()),[],'the worker does not keep live responses');
+  const manualRetry=cold.waitForEvent('framenavigated',{predicate:frame=>frame===cold.mainFrame()});
+  await cold.getByRole('button',{name:'Try again',exact:true}).press('Enter');
+  await manualRetry;
+  await startBrain();
+  await cold.waitForFunction(()=>document.querySelector('.ws-win.focus textarea')?.value==='Draft before disconnect');
+  assert.equal(cold.url(),target);
+  const session=await cold.evaluate(()=>localStorage.getItem('helios.session'));
+  assert.equal((await context.request.post(`http://localhost:${port}/api/auth/logout`,{data:{},headers:{origin:`http://localhost:${port}`,'x-helios-session':session}})).status(),200);
+  await cold.close();
+  await stopBrain();
+  const locked=await context.newPage();
+  await locked.goto(target);
+  await locked.getByRole('heading',{name:'Can’t reach Helios'}).waitFor();
+  await startBrain();
+  await locked.getByRole('button',{name:'Sign in with passkey',exact:true}).waitFor({timeout:20000});
+  assert.equal(locked.url(),target);
   console.log('live-source: PASS');
 } finally {
   await browser?.close();

@@ -19,6 +19,16 @@
   H.on('desktop-selection', sync); H.on('navigate', sync);
   H.on('start', function () {
     sync();
+    if (desktop.takeProjectFolder && H.workspace?.newProject) {
+      const openFolder = async () => {
+        const active = document.querySelector('dialog[open]:not([inert])');
+        if (active) { active.addEventListener('close',openFolder,{once:true}); return; }
+        const path = await desktop.takeProjectFolder().catch(() => null);
+        if (path) H.workspace.newProject(path);
+      };
+      desktop.onProjectFolderPending(openFolder);
+      void openFolder();
+    }
     const orb = document.getElementById('orb-fab');
     if (orb) orb.addEventListener('click', function (event) { event.preventDefault(); event.stopImmediatePropagation(); sync(); desktop.companion(); }, true);
   });

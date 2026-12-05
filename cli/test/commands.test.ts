@@ -215,3 +215,19 @@ test('/mode accepts all six Local Permissions modes and refuses unknown ones', a
   assert.equal(said.at(-1)![1], 'error');
   assert.equal(patches.length, 6);
 });
+
+
+test('/resume queue resumes the current queue without switching chats', async () => {
+  const calls: string[] = [];
+  const { c, said } = context({ resumeQueue: async (id: string) => { calls.push(id); return {}; } });
+  await runCommand('/resume queue', c);
+  assert.deepEqual(calls, ['chat-1']);
+  assert.equal(said.at(-1)![0], 'Queued messages resumed.');
+});
+
+test('resumeQueue posts to the current session endpoint', async () => {
+  const calls: unknown[] = [];
+  const api = sessions({ post: async (...args: unknown[]) => { calls.push(args); return {}; } } as any);
+  await api.resumeQueue('chat-1');
+  assert.deepEqual(calls, [['/api/harness/sessions/chat-1/resume-queue', {}]]);
+});

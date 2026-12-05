@@ -25,6 +25,9 @@ import { emptyTrash, listTrash, moveToTrash, purgeFromTrash } from './trash.ts';
 import { createUsage } from './usage.ts';
 import { FOLDERS } from './vault.ts';
 import { trashPerson } from './people.ts';
+import { moveRole } from './professional.ts';
+import { saveRomantic } from './romantic.ts';
+import { saveCheckin } from './routines.ts';
 import { createAuth, HttpError, type Auth, type Session } from './auth.ts';
 import { harnessHttp } from './harness/http.ts';
 import { createRemoteTerminals } from './harness/remote-terminals.ts';
@@ -671,12 +674,33 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!deps.ingestAuth) return json(res, 503, { error: 'Ingest unavailable' });
       return await deps.ingestAuth.revoke(ingestTokenId) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'Unknown token' });
     }
+    if (path === '/api/professional/stage' && req.method === 'POST') {
+      const moved = await moveRole(deps.vault, await body(req, 8 * 1024));
+      if (moved === 'invalid') return json(res, 400, { error: 'Choose a valid stage' });
+      if (moved === 'missing') return json(res, 404, { error: 'Role not found' });
+      if (moved === 'conflict') return json(res, 409, { error: 'This role changed. Check its current stage and try again.' });
+      await touched([moved.path]);
+      return json(res, 200, { stage: moved.stage });
+    }
+    if (path === '/api/romantic/entries' && req.method === 'POST') {
+      const saved = await saveRomantic(deps.vault, await body(req, 12 * 1024));
+      if (saved === 'invalid') return json(res, 400, { error: 'Enter a title and, for a memory, a valid date.' });
+      if (saved === 'missing') return json(res, 404, { error: 'Partner not found' });
+      await touched([saved.path]);
+      return json(res, 201, { id: saved.id });
+    }
     // Daniel's own Wellness entries: a routine step checked, or today's mood. Both land on today's local-only note.
     if (path === '/api/routines/check' || path === '/api/mood') {
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.wellness) return json(res, 503, { error: 'Wellness unavailable' });
       const r = await deps.wellness[path === '/api/mood' ? 'mood' : 'check'](await body(req, 8 * 1024));
       return r === 'invalid' ? json(res, 400, { error: path === '/api/mood' ? 'Mood is a whole number from 1 to 5' : 'Give a step from your morning or night routine' }) : json(res, 200, r);
+    }
+    if (path === '/api/wellness/checkin' && req.method === 'POST') {
+      const saved = await saveCheckin(deps.vault, await body(req, 12 * 1024));
+      if (saved === 'invalid') return json(res, 400, { error: 'Pick a day in the last 30 days and enter a note.' });
+      await touched([saved.path]);
+      return json(res, 200, { date: saved.date });
     }
     const oauthConnect = /^\/api\/(strava|etsy)\/connect$/.exec(path)?.[1] as 'strava' | 'etsy' | undefined;
     if (oauthConnect) {

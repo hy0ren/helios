@@ -70,7 +70,7 @@ try {
     }
     const app = join(resources, 'app');
     await mkdir(join(app, 'desktop'), { recursive: true });
-    for (const name of ['main.mjs', 'menu.mjs', 'restart.mjs', 'preload.cjs', 'approve.mjs', 'companion.mjs', 'context.mjs', 'dictation.mjs', 'companion', 'native-view.mjs', 'preview-picker.mjs', 'project-preview.mjs', 'project-terminal.mjs', 'remote-brains.mjs', 'startup.mjs', 'startup', 'terminal']) {
+    for (const name of ['main.mjs', 'menu.mjs', 'restart.mjs', 'preload.cjs', 'approve.mjs', 'companion.mjs', 'context.mjs', 'dictation.mjs', 'companion', 'native-view.mjs', 'preview-picker.mjs', 'project-preview.mjs', 'project-terminal.mjs', 'remote-brains.mjs', 'startup.mjs', 'startup', 'terminal', 'workspace-import.mjs']) {
       await cp(join(repo, 'desktop', name), join(app, 'desktop', name), { recursive: true });
     }
     await cp(join(repo, 'app/brand'), join(app, 'app/brand'), { recursive: true });
@@ -96,6 +96,13 @@ try {
       ['NSLocationUsageDescription', 'string', 'Helios uses your location to show the weather where you are.'],
       ['NSLocationWhenInUseUsageDescription', 'string', 'Helios uses your location to show the weather where you are.'],
     ]) await plist(info, key, type, value);
+    await plist(info,'CFBundleDocumentTypes','array','');
+    await plist(info,'CFBundleDocumentTypes:0','dict','');
+    await plist(info,'CFBundleDocumentTypes:0:CFBundleTypeName','string','Project folder');
+    await plist(info,'CFBundleDocumentTypes:0:CFBundleTypeRole','string','Viewer');
+    await plist(info,'CFBundleDocumentTypes:0:LSHandlerRank','string','Alternate');
+    await plist(info,'CFBundleDocumentTypes:0:LSItemContentTypes','array','');
+    await plist(info,'CFBundleDocumentTypes:0:LSItemContentTypes:0','string','public.folder');
     await cp(join(repo, 'app/brand/helios.icns'), join(resources, 'helios.icns'));
     for (const name of ['com.apple.FinderInfo', 'com.apple.ResourceFork']) await run('/usr/bin/xattr', ['-r', '-d', name, bundle]).catch(() => {});
     for (const name of ['com.apple.FinderInfo', 'com.apple.ResourceFork']) await run('/usr/bin/xattr', ['-d', name, bundle]).catch(() => {});

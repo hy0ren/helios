@@ -17,6 +17,7 @@
     <button id="stop" type="button" disabled>Stop shell</button>
     <button id="view-mode" type="button">Transcript view</button>
     <button id="terminal-find-open" type="button" aria-expanded="false" aria-controls="terminal-find" title="Find in terminal (⌘F)" disabled>Find</button>
+    <button id="copy-output" type="button" aria-label="Copy terminal output" disabled>Copy output</button>
     <button id="actions-open" type="button" aria-haspopup="dialog" disabled>Project actions</button>
     <button id="keep-history" type="button" aria-pressed="false" title="Keep recent output for this chat on this Mac. Turn off to remove the saved copy." disabled>Keep terminal history</button>
     <button id="attach-output" type="button" title="Select terminal output to add it to the chat draft" disabled>Add selection to chat</button>
@@ -33,6 +34,8 @@
     <button id="tab-close" type="button" aria-label="Close tab" title="Close tab and stop its shell" disabled>×</button>
     </div>
   </nav>
+  <span id="tab-move-status" class="terminal-sr-only" role="status"></span>
+  <span id="copy-output-status" class="terminal-sr-only" role="status"></span>
   <div id="terminal-find" role="search" aria-label="Find in terminal" hidden>
     <input id="terminal-find-query" type="search" aria-label="Find in terminal" maxlength="160" autocomplete="off" spellcheck="false">
     <span id="terminal-find-status" role="status"></span>
@@ -51,8 +54,8 @@
       <div id="live-screen" data-terminal="live-screen">
         <div id="screen-rows" data-terminal="screen-rows" aria-label="Terminal screen"></div>
         <span id="cursor" data-terminal="cursor" aria-hidden="true" hidden></span>
+        <textarea id="keys" data-terminal="keys" aria-label="Terminal keyboard input" autocomplete="off" spellcheck="false"></textarea>
       </div>
-      <textarea id="keys" data-terminal="keys" aria-label="Terminal keyboard input" autocomplete="off" spellcheck="false"></textarea>
     </section>
     <button id="live-output" data-terminal="live-output" type="button" hidden>Live output</button>
     <form id="command" data-terminal="command" hidden>

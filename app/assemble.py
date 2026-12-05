@@ -56,6 +56,7 @@ def main() -> int:
     shell_js = [script(p, f"shell/{p.name}") for p in sorted(parts.glob("*.js"))]
     terminal = HERE.parent / "desktop" / "terminal"
     shell_js.append(script(terminal / "pane.js", "desktop/terminal/pane.js"))
+    shell_js.append(script(terminal / "find.js", "desktop/terminal/find.js"))
     terminal_html = (terminal / "index.html").read_text(encoding="utf-8")
     terminal_pane = terminal_html.split("<!--@@TERMINAL_PANE_START@@-->", 1)[1].split("<!--@@TERMINAL_PANE_END@@-->", 1)[0]
 

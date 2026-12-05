@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, stat, symlink, truncate, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +23,15 @@ async function setup() {
   const master = createMaster({ vault, secrets });
   return { home, vault, store, master, adapters: createAdapters({ home, master }) };
 }
+// A multi-file skill: references, an executable script, a binary asset, Finder litter and two links that point outside it.
+async function kit(dir: string, outside: string) {
+  await mkdir(join(dir, 'reference'), { recursive: true }); await mkdir(join(dir, 'scripts')); await mkdir(join(dir, 'assets'));
+  await writeFile(join(dir, 'SKILL.md'), '# Kit\nRun scripts/run.sh.\n'); await writeFile(join(dir, 'reference/guide.md'), 'Guide\n');
+  await writeFile(join(dir, 'scripts/run.sh'), '#!/bin/sh\necho hi\n'); await chmod(join(dir, 'scripts/run.sh'), 0o755);
+  await writeFile(join(dir, 'assets/pic.bin'), Buffer.from([0, 1, 2, 255])); await writeFile(join(dir, '.DS_Store'), 'x');
+  await symlink(join(outside, 'secret.txt'), join(dir, 'leak.txt')); await symlink(outside, join(dir, 'reference/outside'));
+}
+const tree = async (dir: string) => (await Promise.all((await readdir(dir, { recursive: true })).map(async r => ((await stat(join(dir, r))).isFile() ? r : null)))).filter(Boolean).sort();
 const snapshot = async (home: string) => Object.fromEntries(await Promise.all(FILES.map(async f => [f, await readFile(join(home, f), 'utf8')])));
 
 test('each adapter reads its tool and round-trips it unchanged when writing the same state', async () => {
@@ -140,4 +149,44 @@ test('Claude skills installed by `npx skills` carry their source repo name as pa
   await writeFile(join(f.home, '.agents/.skill-lock.json'), JSON.stringify({ version: 3, skills: { pdf: { source: 'Paramchoudhary/ResumeSkills' } } }));
   const s = await f.adapters.find(a => a.id === 'claude')!.read();
   assert.deepEqual(s.packs, { 'skill:pdf': 'ResumeSkills' });
+});
+
+test('a skill folder that is a symlink (how `npx skills` and the astryx CLI install) is listed and read', async () => {
+  const f = await setup();
+  await mkdir(join(f.home, '.agents/skills/linked'), { recursive: true });
+  await writeFile(join(f.home, '.agents/skills/linked/SKILL.md'), '# Linked\n');
+  await symlink('../../.agents/skills/linked', join(f.home, '.claude/skills/linked'));
+  await symlink('../../nowhere', join(f.home, '.claude/skills/broken'));
+  const claude = f.adapters.find(a => a.id === 'claude')!, s = await claude.read();
+  assert.ok(s.skills.includes('linked'));
+  assert.ok(!s.skills.includes('broken'), 'a dangling link is skipped');
+  assert.equal(await claude.skill('linked'), '# Linked\n');
+});
+
+test('a folder skill imports whole: every file and its exec bit, never what a link inside it points to', async () => {
+  const f = await setup(), outside = join(f.home, 'outside');
+  await mkdir(outside); await writeFile(join(outside, 'secret.txt'), 'SECRET');
+  await kit(join(f.home, '.claude/skills/kit'), outside);
+  assert.ok((await importAll(f.adapters, f.master)).added.includes('skill:kit'));
+  const dir = join(f.vault.root, 'Tools/skills/kit');
+  assert.deepEqual(await tree(dir), ['SKILL.md', 'assets/pic.bin', 'reference/guide.md', 'scripts/run.sh']);
+  assert.deepEqual(await readFile(join(dir, 'assets/pic.bin')), Buffer.from([0, 1, 2, 255]));
+  assert.equal((await stat(join(dir, 'scripts/run.sh'))).mode & 0o777, 0o755);
+  assert.equal((await stat(join(dir, 'reference/guide.md'))).mode & 0o777, 0o644);
+  assert.deepEqual((await readdir(join(f.vault.root, 'Tools/skills'))).filter(n => n.startsWith('.')), [], 'no staging folder is left behind');
+  assert.deepEqual((await f.master.read()).skills.includes('kit'), true);
+});
+
+test('a folder skill that differs between tools is listed, and one over the size limit is refused whole', async () => {
+  const f = await setup(), outside = join(f.home, 'outside');
+  await mkdir(outside); await writeFile(join(outside, 'secret.txt'), 'SECRET');
+  await kit(join(f.home, '.claude/skills/kit'), outside); await kit(join(f.home, '.config/opencode/skills/kit'), outside);
+  await writeFile(join(f.home, '.config/opencode/skills/kit/reference/guide.md'), 'Another guide\n');
+  await mkdir(join(f.home, '.codex/skills/huge'), { recursive: true }); await writeFile(join(f.home, '.codex/skills/huge/SKILL.md'), '# Huge\n');
+  await writeFile(join(f.home, '.codex/skills/huge/photo.webp'), ''); await truncate(join(f.home, '.codex/skills/huge/photo.webp'), 65 * 1024 * 1024);
+  const r = await importAll(f.adapters, f.master);
+  assert.ok(r.differ.includes('skill:kit'), 'same SKILL.md, different reference file');
+  assert.ok(!r.added.includes('skill:huge'));
+  assert.ok(r.onlyIn.codex.some(n => /huge.*64 MB/.test(n)), 'the hub says why it left it');
+  assert.equal(await f.master.skill('huge'), null);
 });

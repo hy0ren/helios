@@ -8,6 +8,7 @@ const MAX_FILE = 10 * 1024 * 1024;
 const MAX_FILES = 20;
 const MAX_HEADER = 2048;
 const pending = new Map<string, number>();
+const writing = new Set<string>();
 const incoming = /^\.incoming-([1-9]\d{0,8})-([a-f0-9-]{36})$/;
 
 async function clearInterrupted(dir:string) {
@@ -64,26 +65,40 @@ export function projectAttachmentStore(dataDir: string) {
       return {file, folder, path:join(folder, id), name, size, offset:4 + length};
     } catch (error) { await file.close(); throw error; }
   }
-  async function find(session: string, id: string) {
-    if (typeof id !== 'string' || !uuid.test(id)) throw Error('Invalid attachment');
-    const dir = await directory(session);
+  async function lookup(dir: string, id: string) {
     for (let slot = 0; slot < MAX_FILES; slot++) {
       const entry = await readSlot(join(dir, String(slot)), id);
       if (entry) return entry;
     }
-    throw Error('Attachment not found');
+    return null;
+  }
+  async function find(session: string, id: string) {
+    if (typeof id !== 'string' || !uuid.test(id)) throw Error('Invalid attachment');
+    const entry = await lookup(await directory(session), id);
+    if (!entry) throw Error('Attachment not found');
+    return entry;
   }
   return {
-    async save(session: string, name: string, source: AsyncIterable<Uint8Array>) {
+    async save(session: string, name: string, source: AsyncIterable<Uint8Array>, requestId?: string) {
       name = displayName(name);
-      const dir = await directory(session), id = randomUUID();
+      if (requestId !== undefined && !uuid.test(requestId)) throw Error('Invalid upload ID');
+      const dir = await directory(session), id = requestId ?? randomUUID();
+      const claim = join(dir, id);
+      if (writing.has(claim)) throw Error('Upload is already in progress');
       const count = pending.get(dir) ?? 0;
       if (count >= MAX_FILES) throw Error('Too many uploads in progress');
       pending.set(dir, count + 1);
-      const folder = join(dir, `.incoming-${process.pid}-${id}`);
+      writing.add(claim);
+      const folder = join(dir, `.incoming-${process.pid}-${randomUUID()}`);
       const temporary = join(folder, '.upload'), completed = join(folder, id);
       let file;
       try {
+        const previous = requestId && await lookup(dir, id);
+        if (previous) {
+          await previous.file.close();
+          if (name !== previous.name) throw Error('Upload ID is already used');
+          return {id, name, size:previous.size};
+        }
         await mkdir(folder, {mode:0o700});
         file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
         const header = Buffer.from(JSON.stringify({name}));
@@ -110,6 +125,7 @@ export function projectAttachmentStore(dataDir: string) {
       } finally {
         await file?.close().catch(() => {});
         await rm(folder, {recursive:true, force:true}).catch(() => {});
+        writing.delete(claim);
         const remaining = (pending.get(dir) ?? 1) - 1;
         if (remaining) pending.set(dir, remaining); else pending.delete(dir);
       }

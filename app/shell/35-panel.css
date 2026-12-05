@@ -1,7 +1,7 @@
 /* Chat composer shared by the panel and the full conversation. */
 
 .composer.chat-compose{border:0;border-radius:0;background:none}
-.chat-compose .comp-input{display:flex;align-items:flex-end;gap:4px;padding:6px 8px;min-width:0;border:1px solid color-mix(in srgb,var(--arc) 34%,var(--line-2));border-radius:20px;background:var(--raised);transition:border-color .15s,box-shadow .15s}
+.chat-compose .comp-input{display:flex;align-items:flex-end;gap:4px;padding:6px 8px;min-width:0;border:1px solid color-mix(in srgb,var(--arc) 34%,var(--line-2));border-radius:var(--r-float);background:var(--raised);transition:border-color var(--motion-fast) var(--ease-out),box-shadow var(--motion-fast) var(--ease-out)}
 .chat-compose .comp-input:focus-within,.chat-compose.listening .comp-input{border-color:var(--arc);box-shadow:0 0 0 1px color-mix(in srgb,var(--arc) 34%,transparent)}
 .chat-compose.thinking .comp-input{border-color:var(--arc)}
 .chat-compose textarea{flex:1;min-width:0;width:0;min-height:32px;padding:6px 6px;font-size:var(--t-md);line-height:20px}
@@ -15,7 +15,7 @@
 .chat-compose .comp-foot{padding:4px 2px 0;gap:4px}
 .chat-compose .comp-chip{height:24px;padding:0 6px;font-size:var(--t-sm)}
 /* Model and intelligence selectors */
-.model-chip{display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 6px;border-radius:var(--r-ctl);border:1px solid var(--line);background:color-mix(in srgb,var(--raised) 82%,transparent);transition:background .15s,border-color .15s}
+.model-chip{display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 6px;border-radius:var(--r-ctl);border:1px solid var(--line);background:color-mix(in srgb,var(--raised) 82%,transparent);transition:background var(--motion-fast) var(--ease-out),border-color var(--motion-fast) var(--ease-out)}
 .model-chip:hover,.model-chip[aria-expanded="true"]{background:var(--hover);border-color:var(--line-2)}
 .model-chip .cc-logo{display:inline-flex;align-items:center;justify-content:center;flex:none}
 .model-chip .cc-logo .m-logo{width:16px;height:16px;border-radius:4px;background:none}
@@ -37,8 +37,8 @@
 .chat-sources{font-size:var(--t-sm);color:var(--ink-3)}
 .chat-sources a{color:var(--arc-hi);text-decoration:underline}
 
-.chat-source-reader{width:min(1000px,94vw);height:85vh;padding:16px;border:1px solid var(--line);border-radius:18px;background:var(--display);color:var(--ink);overflow:hidden}
-.chat-source-reader::backdrop{background:#000a}
+.chat-source-reader{width:min(1000px,94vw);height:85vh;padding:16px;border:1px solid var(--line);border-radius:var(--r-float);background:var(--display);color:var(--ink);overflow:hidden}
+.chat-source-reader::backdrop{background:var(--scrim)}
 .chat-source-reader>div{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}
 .chat-source-reader h2{font-size:var(--t-sm);margin:0}
 .chat-source-reader button{padding:8px 16px;border-radius:12px;cursor:pointer}
@@ -93,12 +93,12 @@
 @keyframes ct-breathe{from{opacity:1}to{opacity:.55}}
 
 /* Local Permissions popover (shared across regular chats, project windows, and menus) */
-.menu.perm-menu{min-width:300px;max-width:348px;padding:6px;border-radius:14px}
-.menu.perm-menu .cm-sub{padding:6px 10px 4px;font-size:var(--t-xs);font-weight:600;color:var(--ink-3);letter-spacing:.01em}
-.menu.perm-menu .menu-item.tall{padding:9px 10px;border-radius:10px;gap:11px;align-items:center}
+.menu.perm-menu{min-width:300px;max-width:348px;padding:6px;border-radius:var(--r-float)}
+.menu.perm-menu .cm-sub{padding:6px 10px 4px;font-size:var(--t-xs);font-weight:600;color:var(--ink-3)}
+.menu.perm-menu .menu-item.tall{padding:9px 10px;border-radius:var(--r-ctl);gap:11px;align-items:center}
 .menu.perm-menu .perm-logo{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;flex:none;color:var(--ink-2)}
 .menu.perm-menu .perm-ic{width:18px;height:18px;display:block}
 .menu.perm-menu .menu-item[aria-checked="true"] .perm-logo{color:var(--ink)}
 .menu .mi-label{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:500}
-.menu .mi-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--ink-3) 18%,transparent);color:var(--ink-2);font-size:11px;font-weight:500;line-height:1.45}
+.menu .mi-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:var(--r-ctl);background:var(--raised);color:var(--ink-2);font-size:var(--t-xs);font-weight:500;line-height:1.45}
 .menu .mi-badge-info{width:12px;height:12px;flex:none;opacity:.8}

@@ -31,7 +31,7 @@
     const v = state.heatmap, rows = v?.data?.rows;
     const body = !v ? h.skeletonRows(6) : !rows ? empty('S&P 500 map', 'Finviz') :
       `<div class="mm-map-controls"><span>Daily change, previous close</span><label>Sector <select class="input" data-map-sector aria-label="Heat map sector"><option value="">All sectors</option>${[...new Set(rows.map(r => r.sector))].sort().map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select></label></div><div class="mm-breadth" data-map-breadth></div>` +
-      `<div class="mm-map-wrap"><div class="mm-map${full ? ' mm-map-full' : ''}" data-map-canvas role="group" aria-label="S&P 500 companies, sized by market capitalization"></div><div class="mm-tip" data-map-tip role="tooltip" hidden></div></div>` +
+      `<div class="mm-map-wrap"><div class="mm-map${full ? ' mm-map-full' : ''}" data-map-canvas role="group" aria-label="S&P 500 companies, sized by market capitalization"></div><div class="mm-tip lg" data-map-tip role="tooltip" hidden></div></div>` +
       `<div class="mm-foot"><div class="mm-legend" aria-label="Daily percentage change color legend"><div class="mm-legend-scale"><div class="mm-legend-bar">${['down3', 'down2', 'down1', 'flat', 'up1', 'up2', 'up3'].map(t => `<i data-tone="${t}"></i>`).join('')}</div><div class="mm-legend-labels"><span>−3%</span><span>0%</span><span>+3%</span></div></div><span class="mm-legend-missing"><i data-tone="missing"></i>No data</span></div>` +
       `<p class="mm-meta" data-map-count>${rows.length} companies. Area is market cap, color is today’s change.</p></div><p class="mm-meta">${esc(note(v))}</p>`;
     return h.panel(full ? 'Every company, by sector' : 'S&P 500 heat map', 'Daily performance', body,   /* full: the page title already names the map */

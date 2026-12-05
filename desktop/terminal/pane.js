@@ -6,9 +6,10 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
   const screen = get('screen'), rows = get('screen-rows'), cursor = get('cursor'), keys = get('keys');
   const historySpace = get('history-space'), historyRows = get('history-rows'), liveScreen = get('live-screen'), liveOutput = get('live-output');
   const title = get('pane-title');
+  const mac = /Mac|iP/.test(navigator.platform);
   let interactive = false, current, lastSize = '', lastScreen = '', resizePending = false;
   let historyTop = null, historyPage = null, historyRequest = null, alignedScroll = 0;
-  let match;
+  let match, matchRange;
   let mousePress, lastMotion;
   const colors = ['#101721','#f4828c','#a5d591','#e6c378','#91b9ff','#c2a4f3','#87d3d8','#c4cedd',
     '#748399','#ff9f99','#b5eda2','#ffdd9a','#b1caff','#e2bcff','#a4f3ed','#f2f6ff'];
@@ -38,9 +39,16 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
     target.replaceChildren(lines);
   }
   const cellHeight = () => get('cell-size').getBoundingClientRect().height;
+  function clearMatchRange() {
+    if (!matchRange) return;
+    const highlights=CSS.highlights.get('terminal-match');
+    highlights?.delete(matchRange);
+    if (highlights?.size===0) CSS.highlights.delete('terminal-match');
+    matchRange=undefined;
+  }
   function paintMatch() {
+    clearMatchRange();
     if (!current?.focused) return;
-    CSS.highlights.delete('terminal-match');
     if (!match || !interactive) return;
     const live = current.screen?.history?.next ?? 0;
     const line = match.row>=live ? rows.children[match.row-live] :
@@ -58,7 +66,10 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
       }
       if (started && match.end<=end) {
         range.setEnd(text,match.end-offset);
-        CSS.highlights.set('terminal-match',new Highlight(range));
+        matchRange=range;
+        const highlights=CSS.highlights.get('terminal-match');
+        if (highlights) highlights.add(range);
+        else CSS.highlights.set('terminal-match',new Highlight(range));
         return;
       }
       offset = end;
@@ -178,6 +189,7 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
     if (!state) {
       current=undefined;
       resetHistory();
+      clearMatchRange();
       return;
     }
     const switched = state.tab !== current?.tab;
@@ -311,13 +323,17 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
   keys.addEventListener('keydown', event => {
     if(event.isComposing||!current?.focused)return;
     const history=current?.screen?.history;
-    if(event.shiftKey&&!event.altKey&&!event.ctrlKey&&history&&history.next>history.first){
-      const page=!event.metaKey&&['PageUp','PageDown'].includes(event.key);
-      const jump=event.metaKey&&['Home','End'].includes(event.key);
+    const pageKey = event.key==='PageUp' ? 5 : event.key==='PageDown' ? 6 : 0;
+    if(event.shiftKey&&!event.altKey&&history&&history.next>history.first&&!current.screen.alternate){
+      const page=pageKey&&!event.metaKey&&!event.ctrlKey;
+      const jump=(mac ? event.metaKey&&!event.ctrlKey : event.ctrlKey&&!event.metaKey)&&['Home','End'].includes(event.key);
       if(page||jump){
         event.preventDefault();event.stopPropagation();
         if(jump)screen.scrollTop=event.key==='Home'?0:screen.scrollHeight;
-        else screen.scrollTop+=(event.key==='PageUp'?-1:1)*screen.clientHeight;
+        else {
+          const top=historyTop===null ? (history.next-history.first)*cellHeight() : screen.scrollTop;
+          screen.scrollTop=top+(event.key==='PageUp'?-1:1)*screen.clientHeight;
+        }
         trackHistoryScroll();
         return;
       }
@@ -326,14 +342,15 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
     let chars;
     const arrows={ArrowUp:'A',ArrowDown:'B',ArrowRight:'C',ArrowLeft:'D',Home:'H',End:'F'};
     const fixed={Enter:'\r',Backspace:'\x7f',Tab:event.shiftKey?'\x1b[Z':'\t',Escape:'\x1b',
-      Insert:'\x1b[2~',Delete:'\x1b[3~',PageUp:'\x1b[5~',PageDown:'\x1b[6~',
+      Insert:'\x1b[2~',Delete:'\x1b[3~',
       F1:'\x1bOP',F2:'\x1bOQ',F3:'\x1bOR',F4:'\x1bOS',F5:'\x1b[15~',F6:'\x1b[17~',
       F7:'\x1b[18~',F8:'\x1b[19~',F9:'\x1b[20~',F10:'\x1b[21~',F11:'\x1b[23~',F12:'\x1b[24~'};
     if(event.ctrlKey&&event.shiftKey&&event.key==='Escape'){
       event.preventDefault();event.stopPropagation();control('hide');return;
     }
-    if(Object.hasOwn(arrows,event.key)){
-      const modifier=1+Number(event.shiftKey)+2*Number(event.altKey)+4*Number(event.ctrlKey);
+    const modifier=1+Number(event.shiftKey)+2*Number(event.altKey)+4*Number(event.ctrlKey);
+    if(pageKey) chars='\x1b['+pageKey+(modifier>1?';'+modifier:'')+'~';
+    else if(Object.hasOwn(arrows,event.key)){
       chars='\x1b'+(modifier>1?'[1;'+modifier:current?.screen?.applicationCursor?'O':'[')+arrows[event.key];
     } else if(Object.hasOwn(fixed,event.key)) chars=fixed[event.key];
     else if(event.ctrlKey&&/^[a-z]$/i.test(event.key))chars=String.fromCharCode(event.key.toUpperCase().charCodeAt(0)-64);
@@ -358,7 +375,7 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
 
   return {
     render, remember, focusInput, showMatch,
-    destroy:()=>{resizer.disconnect();current=undefined;},
+    destroy:()=>{clearMatchRange();resizer.disconnect();current=undefined;},
     tab:()=>current?.tab,
     isInteractive:()=>interactive,
     toggle:()=>setInteractive(!interactive),

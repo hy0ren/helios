@@ -17,6 +17,9 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
   if ((e.t === 'text' || e.t === 'user') && e.sub !== undefined) return v;
   switch (e.t) {
     case 'user': v.items.push({ kind: 'you', text: e.v, turnId:e.turnId }); v.outcome = undefined; break;
+    case 'queue_state':
+      if (e.paused) v.items.push({ kind: 'note', text: 'Queued messages paused. Use /resume queue to continue.', tone: 'info', turnId: e.turnId });
+      break;
     case 'steer':
       if(e.queuedTurnId)v.items=v.items.filter(item=>item.kind!=='you'||item.turnId!==e.queuedTurnId);
       v.items.push({ kind:'you',text:e.v,turnId:e.turnId });

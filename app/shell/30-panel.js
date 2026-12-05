@@ -457,8 +457,8 @@
       return ['review', 'default', 'auto', 'turbo', 'acceptEdits', 'plan'].includes(v) ? v : 'default';
     },
     set: function (k, v) { try { localStorage.setItem('helios.' + k, v); } catch (e) {} H.emit('prefs', { key: k, value: v }); },
-    /* Flags use '1' for on and '' for off. Thinking and the Working group default on. */
-    flag: function (k) { var on = k === 'thinking' || k === 'workingGroup'; try { var v = localStorage.getItem('helios.' + k); return v == null ? on : v === '1'; } catch (e) { return on; } } };
+    /* Flags use '1' for on and '' for off. */
+    flag: function (k) { var on = k === 'thinking' || k === 'workingGroup' || k === 'projectMarkdown'; try { var v = localStorage.getItem('helios.' + k); return v == null ? on : v === '1'; } catch (e) { return on; } } };
   H.LOCAL_PERMISSIONS = [
     ['review', 'Request Review', 'Every command requires approval.'],
     ['default', 'Default', 'Ask before sensitive operations.'],
@@ -519,10 +519,12 @@
   };
   /* One chip for every chat box: provider logo, model name, thinking level, and caret. H.modelMenu opens it. */
   var logoFor = function (name) { return H.modelLogo ? H.modelLogo(name) : ''; };
-  H.modelChip = function (attrs, model, effort, effortId) {
-    return '<button class="comp-chip model-chip" type="button" aria-expanded="false" aria-label="Model: ' + esc(model) + (effort ? ', intelligence: ' + esc(effort) : '') + '" ' + attrs + '>' +
+  H.modelChip = function (attrs, model, effort, effortId, version) {
+    return '<button class="comp-chip model-chip" type="button" aria-expanded="false" aria-label="Model: ' + esc(model) +
+      (version ? ', ' + esc(version) : '') + (effort ? ', intelligence: ' + esc(effort) : '') + '" ' + attrs + '>' +
       '<span class="cc-logo" aria-hidden="true">' + logoFor(model) + '</span>' +
-      '<span class="cc-m">' + esc(model) + '</span><span class="cc-e"' + (effortId ? ' id="' + effortId + '"' : '') + '>' + esc(effort) + '</span>' +
+      '<span class="cc-m">' + esc(model) + '</span>' + (version ? '<span class="cc-version">' + esc(version) + '</span>' : '') +
+      '<span class="cc-e"' + (effortId ? ' id="' + effortId + '"' : '') + '>' + esc(effort) + '</span>' +
       '<span class="cc-caret" aria-hidden="true">' + ic('chevron-down', 's12') + '</span></button>';
   };
   /* A chat box's chip: it keeps the model and saved effort, shows the level and switches that model gets, and repaints on any pref change. */

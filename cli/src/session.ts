@@ -5,7 +5,7 @@ export type Brain = ReturnType<typeof createBrain>;
 export interface TeamDetail { name: string; when: string; orchestrator: { model: string }; members: { role: string; model: string; tools: string[]; review: string }[] }
 // A team the brain can use, or why it can't (a broken note).
 export type TeamSummary = { name: string; when: string; orchestrator: { model: string }; members: { role: string }[] } | { name: string; error: string };
-export interface SessionSummary { id: string; cwd: string; dirs: string[]; backend: string; mode: string; effort?: string; team?: string; sensitivity: string; title: string; state: string; pendingPermissionId?: string; updatedAt?: string }
+export interface SessionSummary { id: string; cwd: string; dirs: string[]; backend: string; mode: string; effort?: string; team?: string; sensitivity: string; title: string; state: string; pendingPermissionId?: string; queuePaused?: boolean; updatedAt?: string }
 export interface ModelChoices { choices: { claude: string; codex: string; antigravity?: string; general: string; coder: string }; claude: string[]; codex: string[]; antigravity?: string[]; local: { id: string; name: string; role: 'general' | 'coder'; loaded: boolean }[] }
 const base = '/api/harness/sessions';
 
@@ -31,6 +31,7 @@ export function sessions(brain: Brain = defaultBrain) {
     choices: (): Promise<ModelChoices> => brain.get('/api/model-choices'),
     choose: (patch: Partial<ModelChoices['choices']>): Promise<ModelChoices> => brain.patch('/api/model-choices', patch),
     addModel: (body: { repo: string; file: string; role: string; name: string }): Promise<{ id: string; name: string; state: string }> => brain.post('/api/models', body),
+    resumeQueue: (id: string): Promise<SessionSummary> => brain.post(`${base}/${sessionId(id)}/resume-queue`, {}),
     interrupt: (id: string) => brain.post(`${base}/${sessionId(id)}/interrupt`, {}),
     permission: (id: string, pid: string, decision: 'allow' | 'always' | 'deny') => brain.post(`${base}/${sessionId(id)}/permissions/${encodeURIComponent(pid)}`, { decision }),
     async *events(id: string, after = 0, signal?: AbortSignal, onOpen?: () => void): AsyncIterable<WireEvent> {

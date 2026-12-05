@@ -595,7 +595,11 @@
      `training` collection. Daniel's checks and mood post back to the brain.
      ===================================================================== */
   const WEL = { v: null, err: '', loading: false, gen: 0 };
-  H.on('source', ({ type }) => { if (['notes', 'training', 'reconnect'].includes(type)) { WEL.gen++; WEL.v = null; WEL.err = ''; WEL.loading = false; if (/^wellness/.test(H.current.page || '')) H.rerender(); } });
+  function refreshWellness() {
+    WEL.gen++; WEL.v = null; WEL.err = ''; WEL.loading = false;
+    if (/^wellness/.test(H.current.page || '')) H.rerender();
+  }
+  H.on('source', ({ type }) => { if (['notes', 'training', 'reconnect'].includes(type)) refreshWellness(); });
   function wel() {
     if (!WEL.v && !WEL.loading && !WEL.err) {
       const gen = WEL.gen; WEL.loading = true;
@@ -604,12 +608,71 @@
     }
     return WEL.v;
   }
-  const page = (title, body) => { const v = wel(); return WEL.err ? h.pageHead(title, `Couldn’t load this page: ${esc(WEL.err)}`) : !v ? h.skeleton(title) : body(v); };
+  const page = (title, body) => {
+    const v = wel();
+    return WEL.err ? h.pageHead(title, `Couldn’t load this page: ${esc(WEL.err)}`) : !v ? h.skeleton(title) :
+      H.pillarPlot.afterHeading(body(v), wellnessPlot(title, v));
+  };
   const md = d => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const last = (v, k) => { for (let i = v.days.length - 1; i >= 0; i--) if (v.days[i][k] != null) return v.days[i]; return null; };
   const none = text => h.empty(text);
   const HAE = 'Set up Health Auto Export on your phone (see ops/README.md) and each day lands here.';
   const kpi = (desc, value, label) => h.stat(value, label).replace('<div class="stat', `<div tabindex="0"${ai(desc, 'metric')} class="stat`);
+  function wellnessPlot(title, data) {
+    const { plot, dateText, daysEnding } = H.pillarPlot;
+    const today = data?.today || '2026-10-20';
+    const area = title.toLowerCase();
+    const days = new Map((data?.days || NIGHTS.map((n, i) => ({
+      date: '2026-10-' + pad2(n.d + 1), sleepMin: n.m, mood: MOOD[i], routines: n.d === 19 ?
+        AM.filter(s => s[3]).map(s => 'morning:' + s[0]) : undefined,
+      workouts: n.d === 19 ? [{ type: 'Recovery run', min: 37 }] : []
+    }))).map(d => [d.date, d]));
+    const count = (n, name) => `${n} ${name}${n === 1 ? '' : 's'}`;
+    const healthLines = d => [
+      d.sleepMin != null && `Sleep ${dur(d.sleepMin)}`, d.steps != null && `${fmt(d.steps)} steps`,
+      d.rhr != null && `Resting heart rate ${d.rhr} bpm`, d.hrv != null && `HRV ${d.hrv} ms`,
+      d.weightKg != null && `${d.weightKg} kg`
+    ].filter(Boolean);
+    const healthMetric = ['sleepMin', 'steps', 'rhr', 'hrv', 'weightKg'].find(k => [...days.values()].some(d => d[k] != null)) || 'sleepMin';
+    const healthNames = { sleepMin: 'Sleep', steps: 'Steps', rhr: 'Resting heart rate', hrv: 'Heart rate variability', weightKg: 'Weight' };
+    const configs = {
+      Wellness: { id: 'wellness-days', title: 'Check-in calendar', kind: 'days',
+        point(d) {
+          const records = [healthLines(d).length || d.checkins?.health ? 'Health' : '', d.workouts?.length || d.checkins?.fitness ? 'Fitness' : '',
+            d.routines?.length || d.checkins?.appearance ? 'Appearance' : '', d.mood != null || d.checkins?.mental ? 'Mental' : ''].filter(Boolean);
+          return { value: records.length || null, reading: records.length ? `${count(records.length, 'area')} logged` : 'No check-in', detail: records.join(' · ') };
+        } },
+      Health: { id: 'health-days', title: healthNames[healthMetric] + ' by day', kind: 'line',
+        point: d => ({ value: d[healthMetric], reading: healthMetric === 'sleepMin' && d.sleepMin != null ? dur(d.sleepMin) : undefined, detail: healthLines(d).join(' · ') }) },
+      Fitness: { id: 'fitness-days', title: 'Workout minutes',
+        point(d) {
+          const workouts = d.workouts || [];
+          return { value: workouts.length ? workouts.reduce((minutes, w) => minutes + w.min, 0) : null,
+            detail: workouts.map(w => `${w.type} · ${w.min} min`).join(' / ') };
+        }, format: n => `${n} min` },
+      Appearance: { id: 'appearance-days', title: 'Routine consistency', kind: 'columns',
+        point(d) {
+          const checked = d.routines || [];
+          return { value: checked.length || null, reading: checked.length ? `${count(checked.length, 'step')} completed` : 'No steps logged',
+            detail: checked.map(step => step.replace(/^(morning|night):/, '')).join(' · ') };
+        } },
+      Mental: { id: 'mental-days', title: 'Mood over time', kind: 'line', max: 5,
+        point: d => ({ value: d.mood, reading: MOOD_W[d.mood], detail: d.moodNote }) }
+    };
+    const { point, ...config } = configs[title];
+    const points = daysEnding(today, 30).map(date => {
+      const entry = days.get(date) || {};
+      const sample = point(entry);
+      const note = data ? entry.checkins?.[area] : H.state.wellnessEntries?.[area + '/' + date];
+      return { id: date, label: dateText(date, { weekday: 'long', month: 'short', day: 'numeric' }),
+        short: dateText(date, { weekday: 'short' }), compact: config.kind === 'days' ? date.slice(-2).replace(/^0/, '') : '',
+        ...sample, ...(note ? { body: `<p class="pillar-log-note">${esc(note)}</p>` } : {}) };
+    });
+    const initial = points.slice(-7).findLast(p => Number.isFinite(p.value) || p.body)?.id || today;
+    return plot({ ...config, points: config.kind === 'days' ? points.slice(-7) : points, initial,
+      ranges: config.kind === 'days' ? undefined : [7, 30],
+      actions: `<ui-button>${h.button('Write check-in', { size: 'sm', variant: 'ghost', attrs: `data-wellness-entry="${area}"` })}</ui-button>` });
+  }
   function liveOverview() {
     return page('Wellness', v => {
       const s = last(v, 'sleepMin'), r = last(v, 'rhr'), st = v.days.find(d => d.date === v.today), m = last(v, 'mood');
@@ -652,7 +715,8 @@
   function liveMental() {
     return page('Mental', v => {
       const today = v.days.find(d => d.date === v.today), moods = v.days.filter(d => d.mood != null).slice(-14).reverse();
-      const picker = `<div class="chips" role="group" aria-label="Today’s mood">${[1, 2, 3, 4, 5].map(n => `<button type="button" class="chip" data-wl-setmood="${n}" aria-pressed="${today && today.mood === n}">${MOOD_W[n]}</button>`).join('')}</div>`;
+      const picker = `<form class="pillar-mood-form"><label class="field"><span>Note (optional)</span><textarea class="input" name="mood-note" maxlength="2000">${esc(today?.moodNote || '')}</textarea></label>
+        <div class="chips" role="group" aria-label="Save today’s mood">${[1, 2, 3, 4, 5].map(n => `<ui-button><button type="button" class="chip" data-wl-setmood="${n}" aria-label="Log mood: ${MOOD_W[n]}" aria-pressed="${today?.mood === n}">${MOOD_W[n]}</button></ui-button>`).join('')}</div></form>`;
       return h.pageHead('Mental', today && today.mood ? `Today: ${MOOD_W[today.mood]}.` : 'How are you today?') +
         `<div class="stack">${h.panel('Check in', md(v.today), picker, { status: 'none' })}${h.panel('Recent', `${moods.length} days`, moods.length ? `<div class="rows">${moods.map(d => `<div class="row"><span class="row-main"><span class="row-title">${md(d.date)}: ${MOOD_W[d.mood]}</span>${d.moodNote ? `<span class="row-meta">${esc(d.moodNote)}</span>` : ''}</span></div>`).join('')}</div>` : none('No check-ins yet.'), { status: 'none' })}</div>`;
     });
@@ -662,16 +726,44 @@
     H.call('POST', '/api/routines/check', { routine: c.dataset.wlCheck, step: c.dataset.step, done: c.checked }).catch(err => { c.checked = !c.checked; H.toast(err.message); });
   });
   document.addEventListener('click', e => {
+    const writer = e.target.closest('[data-wellness-entry]');
+    if (writer) {
+      const date = writer.closest('[data-pillar-plot]').querySelector('[data-pillar-point][aria-pressed="true"]').dataset.pillarPoint;
+      const area = writer.dataset.wellnessEntry;
+      const previous = H.live ? WEL.v?.days.find(d => d.date === date)?.checkins?.[area] : H.state.wellnessEntries?.[area + '/' + date];
+      H.openDialog({
+        title: previous ? 'Edit check-in' : 'Write check-in', text: H.pillarPlot.dateText(date, { weekday: 'long', month: 'long', day: 'numeric' }),
+        fields: `<label class="field"><span>Note</span><textarea class="input" name="wellness-note" maxlength="2000">${esc(previous || '')}</textarea></label>`,
+        submit: 'Save check-in',
+        init(d) { d.querySelector('textarea').focus(); },
+        async onSubmit(form) {
+          const note = form.elements['wellness-note'].value.trim();
+          if (!note) return 'Enter a note.';
+          if (H.live) { await H.call('POST', '/api/wellness/checkin', { area, date, note }); refreshWellness(); }
+          else { (H.state.wellnessEntries ||= {})[area + '/' + date] = note; H.rerender(); }
+          H.toast('Check-in saved');
+          return true;
+        }
+      });
+      return;
+    }
     const b = e.target.closest && e.target.closest('[data-wl-setmood]'); if (!b || !H.live) return;
-    H.call('POST', '/api/mood', { score: Number(b.dataset.wlSetmood) }).then(() => H.toast(`Checked in: ${MOOD_W[Number(b.dataset.wlSetmood)]}`), err => H.toast(err.message));
+    const form = b.closest('form');
+    if (form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    b.setAttribute('aria-busy', 'true');
+    const score = Number(b.dataset.wlSetmood);
+    H.call('POST', '/api/mood', { score, note: form.elements['mood-note'].value.trim() })
+      .then(() => H.toast(`Checked in: ${MOOD_W[score]}`), err => H.toast(err.message))
+      .finally(() => { delete form.dataset.saving; b.removeAttribute('aria-busy'); });
   });
 
-  const view = (render, real) => ({ render: () => (H.live ? real() : render()), mount, live: true });
+  const view = (title, render, real) => ({ render: () => (H.live ? real() : H.pillarPlot.afterHeading(render(), wellnessPlot(title))), mount, live: true });
   H.addViews('pillars', {
-    wellness: view(overview, liveOverview),
-    'wellness:Health': view(health, liveHealth),
-    'wellness:Fitness': view(fitness, liveFitness),
-    'wellness:Appearance': view(appearance, liveAppearance),
-    'wellness:Mental': view(mental, liveMental)
+    wellness: view('Wellness', overview, liveOverview),
+    'wellness:Health': view('Health', health, liveHealth),
+    'wellness:Fitness': view('Fitness', fitness, liveFitness),
+    'wellness:Appearance': view('Appearance', appearance, liveAppearance),
+    'wellness:Mental': view('Mental', mental, liveMental)
   });
 })();

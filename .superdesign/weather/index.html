@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Helios Weather prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600&family=Big+Shoulders+Display:wght@600;800&display=swap" rel="stylesheet">
+<style>
+/* Weather redesign prototype (daniels-ui). Sample data, real sun and moon. Three acts: your sky, the week, your cities. */
+:root{
+  --void:#080A0E;--bezel:#0D1016;--display:#13161E;--raised:#1A1F2A;--hover:#222836;
+  --line:#1E2430;--line-2:#2C3445;--ink:#F5F7FA;--ink-2:#A0AAB8;--ink-3:#768192;
+  --arc:#2F71E4;--arc-hi:#74A8FF;--ember-hi:#FFB15C;
+  --r-sharp:2px;--r-ctl:6px;--r-group:10px;--r-float:12px;
+  --ui:'Barlow',system-ui,sans-serif;--num:'Barlow Semi Condensed','Barlow',sans-serif;
+  --show:'Big Shoulders Display','Barlow Semi Condensed',sans-serif;
+  /* the page's one light: set from where the sun (or moon) really is over Chicago right now */
+  --sx:6px;--sy:6px;--sa:.45;--hl:-1px;
+  --ease:cubic-bezier(.2,.8,.2,1);
+}
+*{box-sizing:border-box}
+html{background:var(--void);color:var(--ink);font:400 13px/1.4 var(--ui);-webkit-font-smoothing:antialiased}
+body{margin:0}
+h1,h2,p{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--arc);outline-offset:2px;border-radius:var(--r-ctl)}
+.num{font-family:var(--num);font-variant-numeric:tabular-nums}
+.nw{white-space:nowrap}
+.g{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+main{max-width:1120px;margin:0 auto;padding:0 clamp(16px,3vw,32px)}
+.proto{position:fixed;bottom:10px;left:12px;z-index:9;border:1px dashed var(--line-2);border-radius:999px;padding:2px 9px;color:var(--ink-3);font-size:11px;background:var(--void)}
+
+/* shared header grammar: a quiet kicker that says where, a huge line that says what, a cue that says what to do */
+.kicker{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2)}
+.kicker b{font-weight:600;color:var(--ink)}
+.kicker .ic{width:16px;height:16px;color:var(--ink)}
+.kicker .acts{margin-left:auto;display:flex;gap:6px}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:var(--r-ctl);background:rgb(245 247 250 / .07);font-size:12px;font-weight:600;color:var(--ink)}
+.btn:hover{background:rgb(245 247 250 / .12)}
+.btn:active{transform:translateY(1px)}
+h1,h2{font-family:var(--show);font-weight:800;line-height:.9;letter-spacing:-.005em;text-wrap:balance}
+h1{font-size:clamp(56px,8.4vw,120px)}
+h2{font-size:clamp(46px,6.6vw,96px)}
+.cue{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--ink-2)}
+
+/* ---------- act 1: your sky ---------- */
+/* the sky is an ordinary block: scrolling just scrolls, the time slider plays the day */
+.pin1{display:flex;flex-direction:column;gap:14px;padding:22px 0 0}
+.stage{height:clamp(320px,58vh,540px);
+  --sky:#24557F;--band:#3C6F99;--band2:#5486AF;--far:#1A3F63;--mid:#14344F;--rim:#7AA5CB;--near:#0B1D2F;--cloud:#D9E4EE;
+  position:relative;overflow:hidden;border-radius:var(--r-sharp);background:var(--sky);container-type:size;
+  transition:background-color .9s var(--ease);
+}
+.stage[data-phase=day][data-wet]{--sky:#3A5064;--band:#4A6176;--band2:#5B7389;--far:#2C3F51;--mid:#21313F;--rim:#8EA4B8;--near:#141F29;--cloud:#AEBDCB}
+.stage[data-phase=dusk]{--sky:#2E3260;--band:#4A4475;--band2:#6A5A8E;--far:#232749;--mid:#1B1F3D;--rim:#A08BC0;--near:#11142B;--cloud:#8E88B0}
+.stage[data-phase=night]{--sky:#0B1430;--band:#111D3D;--band2:#18284D;--far:#0A1328;--mid:#091225;--rim:#3A5683;--near:#050A18;--cloud:#46526F}
+/* far: one flat haze line on the horizon, never a ramp */
+.band{position:absolute;left:0;right:0;bottom:36%;height:7%;background:var(--band2);transition:background-color .9s var(--ease)}
+.disc{position:absolute;left:var(--x);top:var(--y);translate:-50% -50%;aspect-ratio:1;border-radius:50%;visibility:var(--v,hidden)}
+.sun{width:clamp(34px,6cqw,64px);background:#FFE8BE;box-shadow:0 0 0 8px rgb(255 232 190 / .14),0 0 0 20px rgb(255 232 190 / .06)}
+.moon{width:clamp(24px,4cqw,44px);background:#E3EAF5;box-shadow:inset -10px -3px 0 0 rgb(10 18 40 / .6),0 0 0 7px rgb(227 234 245 / .06)}
+.stars i{position:absolute;width:2px;height:2px;border-radius:50%;background:#EAF1FF;opacity:0;transition:opacity 1.2s}
+.stage[data-phase=night] .stars i{opacity:.75}
+.stage[data-phase=dusk] .stars i:nth-child(3n){opacity:.4}
+.cloud{position:absolute;top:12%;left:var(--cx);width:22cqw;aspect-ratio:3.2;border-radius:999px;background:var(--cloud);opacity:0;transition:opacity 1s,background-color .9s}
+.cloud::before,.cloud::after{content:"";position:absolute;border-radius:50%;background:inherit;aspect-ratio:1}
+.cloud::before{width:42%;left:14%;bottom:38%}.cloud::after{width:52%;left:40%;bottom:30%}
+.cloud+.cloud{top:24%;width:14cqw}
+.stage[data-cloud] .cloud{opacity:.38}
+.rain{position:absolute;inset:0 0 30%;opacity:0;transition:opacity .6s}
+.stage[data-wet] .rain{opacity:1}
+.stage[data-wet] .sun{opacity:.3}
+.rain i{position:absolute;left:var(--x);top:-20%;width:1px;height:18px;background:#CFE3F5;opacity:.7;rotate:16deg;animation:fall calc(.7s + var(--i) * .03s) linear infinite;animation-delay:calc(var(--i) * -.21s)}
+@keyframes fall{to{transform:translate(-40px,60cqh)}}
+.land{position:absolute;inset:0;width:100%;height:100%}
+.land .far{fill:var(--far);transition:fill .9s var(--ease)}
+.land .mid{fill:var(--mid);transition:fill .9s var(--ease)}
+.land .rim{fill:none;stroke:var(--rim);stroke-width:2;transition:stroke .9s}
+/* middle: the temperature itself stands on the day's line, and the real sun casts its shadow across the ground */
+.mast{position:absolute;left:var(--x);top:var(--y);width:0;height:0}
+.foot{position:absolute;left:-5px;top:-5px;width:10px;height:10px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 3px var(--mid)}
+.obj{position:absolute;left:0;bottom:5px;transform:translateX(calc(var(--k) * -100%));display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+.obj .when{font-size:13px;color:var(--ink-2);white-space:nowrap}
+.obj .when b{color:var(--ink);font-weight:600}
+.obj .sky{display:flex;align-items:center;gap:7px;font-weight:500;white-space:nowrap}
+.obj .light{font-size:12px;color:var(--ink-2);white-space:nowrap}
+.pop{display:inline-flex;padding:1px 6px;border-radius:var(--r-ctl);background:rgb(47 113 228 / .22);color:var(--arc-hi);font:500 11px var(--num)}
+.fig{position:relative;display:block;margin-top:6px;font:800 var(--fs,160px)/.74 var(--show);letter-spacing:-.015em;white-space:nowrap}
+.fig .cast{position:absolute;left:0;bottom:0;color:rgb(0 0 0 / var(--ma,.4));transform-origin:50% 100%;transform:skewX(var(--sk,0deg)) scaleY(var(--sy,-.3));filter:blur(6px)}
+.fig .txt{position:relative;color:var(--ink)}
+/* close: the ground under your feet, hours only */
+.near{position:absolute;left:0;right:0;bottom:0;height:34px;background:var(--near);transition:background-color .9s var(--ease)}
+.tick{position:absolute;bottom:10px;white-space:nowrap;translate:-50% 0;font:500 11px var(--num);color:var(--ink-3)}
+.tick.now{color:var(--ink)}
+@container (max-width:680px){.tick:nth-of-type(even){display:none}}
+/* the timeline you drag, with today's plans staked along it at their hour */
+.timeline{position:relative;padding:36px 3% 0;container-type:inline-size}
+.stakes{position:absolute;left:3%;right:3%;top:0;height:32px}
+.stake{position:absolute;left:var(--x);bottom:2px;display:grid;padding-left:7px;border-left:1px solid var(--ink-3);font-size:11px;line-height:1.25;color:var(--ink-2);white-space:nowrap}
+.stake b{font:600 11px var(--num);color:var(--ink)}
+.stake.soon b{color:var(--ember-hi)}
+@container (max-width:620px){.stake span{display:none}}
+.timeline input{display:block;width:100%;margin:0;appearance:none;height:6px;border-radius:var(--r-sharp);background:var(--line-2)}
+.timeline input::-webkit-slider-thumb{appearance:none;width:18px;height:18px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 3px var(--void),0 0 0 4px var(--arc);cursor:grab}
+.now-out{font:600 15px var(--num);color:var(--ink)}
+.under{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 24px;align-items:center;padding:4px 3% 0}
+.facts{display:flex;gap:0;margin:0}
+.facts div{padding:0 14px;border-left:1px solid var(--line-2)}
+.facts div:first-child{border-left:0;padding-left:0}
+.facts dt{font-size:11px;color:var(--ink-3)}
+.facts dd{margin:0;font:600 15px var(--num);font-variant-numeric:tabular-nums}
+
+/* ---------- act 2: the week, five slabs standing on one ground ---------- */
+.act{padding:72px 0 0;display:flex;flex-direction:column;gap:14px}
+.slabs{position:relative;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(8px,2vw,24px);height:clamp(340px,50vh,440px);margin-top:28px}
+.day .well{border-bottom:1px solid var(--line-2);margin-inline:calc(clamp(8px,2vw,24px) / -2)}
+.day{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px}
+.day .well{order:-1;margin-bottom:12px}
+.dh{display:flex;align-items:center;gap:6px;font-weight:600}
+.dh+.desc{font-size:12px;color:var(--ink-2);text-align:center;min-height:16px}
+.well{position:relative;flex:1;width:100%}
+.slab,.wcast{position:absolute;left:22%;right:22%;bottom:0;height:var(--top);transform-origin:50% 100%}
+.wcast{background:rgb(0 0 0 / var(--sa));transform:skewX(var(--wsk)) scaleY(var(--wsy))}
+.slab{background:color-mix(in srgb,var(--t) 16%,var(--void));border-radius:var(--r-sharp) var(--r-sharp) 0 0}
+.slab .range{position:absolute;left:0;right:0;top:0;height:var(--rh);border-radius:var(--r-sharp);background:var(--t);box-shadow:inset var(--hl) 0 0 rgb(255 255 255 / .35)}
+.slab .hi{position:absolute;left:50%;bottom:calc(100% + 8px);translate:-50% 0;font:800 34px/1 var(--show);white-space:nowrap}
+.slab .lo{position:absolute;left:50%;top:calc(var(--rh) + 8px);translate:-50% 0;font:800 20px/1 var(--show);color:var(--ink-2);white-space:nowrap}
+.wet{padding:1px 6px;border-radius:var(--r-ctl);background:rgb(47 113 228 / .22);color:var(--arc-hi);font:500 11px var(--num)}
+.day.peak .dh b{color:var(--arc-hi)}
+.handoff{margin-top:12px;font-size:13px;color:var(--ink-2)}
+
+/* ---------- act 3: your cities, placed where their day is ---------- */
+.dayline{position:relative;height:clamp(340px,56vh,500px);margin-top:18px;overflow:hidden;border-radius:var(--r-sharp);background:#0B1430}
+.daylight{position:absolute;top:0;bottom:40px;left:25%;right:25%;background:#1D4A73}
+.daylight::before,.daylight::after{content:"";position:absolute;top:0;bottom:0;width:6%;background:#152447}
+.daylight::before{left:-6%}.daylight::after{right:-6%}
+.noon-sun{left:50%;top:13%;--v:visible}
+.dl-ground{position:absolute;left:0;right:0;bottom:0;height:40px;background:#050A18;border-top:1px solid #2A3A5C}
+.dl-ground span{position:absolute;bottom:12px;translate:-50% 0;font:500 11px var(--num);color:var(--ink-3)}
+.dl-well{position:absolute;left:0;right:0;top:24%;bottom:40px}
+.cpin{position:absolute;bottom:0;left:var(--x);height:var(--h);width:0;translate:var(--o) 0;transform-origin:50% 100%}
+.cpin .st{position:absolute;left:-1px;top:0;bottom:0;width:2px;background:rgb(245 247 250 / .55)}
+.cpin .hd{position:absolute;left:-8px;top:-8px;width:16px;height:16px;border-radius:50%;background:var(--t);box-shadow:var(--sx) var(--sy) 8px rgb(0 0 0 / var(--sa))}
+.cpin.night .hd{background:#0B1430;box-shadow:inset 0 0 0 3px var(--t)}
+.cpin .lb{position:absolute;left:14px;top:-12px;display:grid;line-height:1.15;text-align:left;white-space:nowrap}
+.cpin.flip .lb{left:auto;right:14px;text-align:right}
+.cpin .lb b{font:800 22px/1 var(--show)}
+.cpin .lb span{font-size:13px;color:var(--ink-2)}
+.cpin.mute:not(:hover):not(:focus-visible):not([aria-pressed=true]) .lb{visibility:hidden}
+.cpin:is(:hover,:focus-visible,[aria-pressed=true]){z-index:2}
+.cpin:is(:hover,:focus-visible,[aria-pressed=true]) .lb{padding:2px 6px;margin:-2px -6px;border-radius:var(--r-ctl);background:var(--void)}
+.cpin:hover .st,.cpin[aria-pressed=true] .st{background:var(--ink)}
+.cpin[aria-pressed=true] .hd{outline:2px solid var(--arc);outline-offset:2px}
+.cpin.home .lb span::after{content:", home";color:var(--ink-3)}
+.detail{padding:16px 18px;border-radius:var(--r-group);background:var(--display);box-shadow:var(--sx) var(--sy) 24px rgb(0 0 0 / var(--sa))}
+.detail:has(.empty){padding:0;background:none;box-shadow:none}
+.detail .empty{color:var(--ink-3);font-size:12px}
+.dt-head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.dt-head b{font:800 44px/.9 var(--show)}
+.dt-head .city{font:800 28px/1 var(--show)}
+.dt-head span{color:var(--ink-2)}
+.hrs{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));margin-top:14px;border-top:1px solid var(--line)}
+.hrs div{display:grid;justify-items:center;gap:4px;padding-top:10px;font-size:11px;color:var(--ink-2)}
+.hrs b{font:600 15px var(--num);color:var(--ink)}
+.end{display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:22px 0 48px;color:var(--ink-3);font-size:12px}
+
+/* scroll-driven entrances: the week stands up, the cities rise, as each comes into view */
+@supports (animation-timeline:view()){
+  .slab,.wcast{animation:rise linear both;animation-timeline:view();animation-range:entry calc(10% + var(--i) * 7%) cover calc(38% + var(--i) * 7%)}
+  .cpin{animation:rise linear both;animation-timeline:view();animation-range:entry 20% cover 45%}
+  .handoff,.act h2{animation:lift linear both;animation-timeline:view();animation-range:entry 0% cover 30%}
+}
+#pins.measure .cpin{animation:none !important}
+@keyframes rise{from{transform:scaleY(.04);opacity:.3}to{transform:none;opacity:1}}
+@keyframes lift{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none !important;transition:none !important}
+}
+@media (max-width:720px){
+  .under{grid-template-columns:1fr}
+  .slab .hi{font-size:22px}.slab .lo{font-size:16px}
+}
+</style>
+</head>
+<body>
+<span class="proto">Prototype, sample data</span>
+<main>
+  <section class="act1" id="sky">
+    <div class="pin1">
+      <div class="kicker">
+        <svg class="g ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/></svg>
+        <span><b>Chicago</b>, where you are</span><span class="num" id="updated"></span>
+        <span class="acts"><button class="btn" type="button" data-proto>Home city</button></span>
+      </div>
+      <h1 id="outlook">Rain likely around 3 PM</h1>
+      <p class="cue" id="cueText">Drag the timeline under the sky to see any hour</p>
+      <div class="stage" id="stage" aria-hidden="true">
+        <div class="stars" id="stars"></div>
+        <div class="band"></div>
+        <i class="disc sun" id="sun"></i><i class="disc moon" id="moon"></i>
+        <i class="cloud" style="--cx:44%"></i><i class="cloud" style="--cx:12%"></i>
+        <div class="rain" id="rain"></div>
+        <svg class="land" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+          <polygon class="far" points="0,640 70,600 150,630 240,560 330,610 420,575 510,630 600,585 690,540 780,600 870,570 940,615 1000,590 1000,1000 0,1000"/>
+          <path class="mid" id="terrain"/><path class="rim" id="rim" vector-effect="non-scaling-stroke"/>
+        </svg>
+        <div class="near" id="near"></div>
+        <div class="mast" id="mast"><i class="foot"></i><div class="obj" id="read"></div></div>
+      </div>
+      <div class="timeline"><div class="stakes" id="stakes"></div><input id="scrub" type="range" min="0" max="96" step="1" value="0" aria-label="Time in the next 24 hours"></div>
+      <div class="under"><span class="now-out" id="scrubOut">Now</span><dl class="facts" id="facts"></dl></div>
+    </div>
+  </section>
+
+  <section class="act" id="week">
+    <p class="kicker"><span><b>Next 5 days</b>, Chicago</span></p>
+    <h2 id="weekHead"></h2>
+    <p class="cue">The solid part of each column runs from the night’s low to the day’s high, all on one scale.</p>
+    <div class="slabs" id="slabs"></div>
+    <p class="handoff">Meanwhile, the same sun is crossing your other cities.</p>
+  </section>
+
+  <section class="act" id="world">
+    <p class="kicker"><span><b>Your 12 cities</b>, placed by the time of day where each one is</span></p>
+    <h2 id="worldHead"></h2>
+    <p class="cue">Height is temperature on one scale, 24° to 90°. Hollow means night there now. Pick one for its next 24 hours.</p>
+    <div class="dayline" id="dayline">
+      <div class="daylight"></div><i class="disc sun noon-sun"></i>
+      <div class="dl-well" id="pins" role="group" aria-label="Cities"></div>
+      <div class="dl-ground"><span style="left:2%">Midnight</span><span style="left:25%">6 AM</span><span style="left:50%">Noon</span><span style="left:75%">6 PM</span><span style="left:97%">Midnight</span></div>
+    </div>
+    <div class="detail" id="detail" aria-live="polite"><p class="empty">Pick a city above to see its next 24 hours here.</p></div>
+    <div class="end"><button class="btn" type="button" data-proto>Edit cities</button></div>
+  </section>
+</main>
+<script>
+(function () {
+  'use strict';
+  const RAD = Math.PI / 180, HOUR = 3600e3;
+  const $ = (s) => document.querySelector(s);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---------- the real sky (same math as app/sections/weather.js) ---------- */
+  function skyPositions(lat, lon, time) {
+    const { sin, cos, atan2, hypot } = Math;
+    const days = (time - Date.UTC(2000, 0, 1, 12)) / 864e5;
+    const tilt = (23.439 - .00000036 * days) * RAD;
+    const latitude = lat * RAD, sidereal = (280.46061837 + 360.98564736629 * days + lon) * RAD;
+    function horizontal(longitude, latE, parallax) {
+      const x = cos(longitude) * cos(latE), y = sin(longitude) * cos(latE), z = sin(latE);
+      const eY = y * cos(tilt) - z * sin(tilt), eZ = y * sin(tilt) + z * cos(tilt);
+      const meridian = x * cos(sidereal) + eY * sin(sidereal), east = eY * cos(sidereal) - x * sin(sidereal);
+      const north = eZ * cos(latitude) - meridian * sin(latitude), up = meridian * cos(latitude) + eZ * sin(latitude) - parallax;
+      return { azimuth: (atan2(east, north) / RAD + 360) % 360, altitude: atan2(up, hypot(north, east)) / RAD };
+    }
+    const g = (357.529 + .98560028 * days) * RAD, q = (280.459 + .98564736 * days) * RAD;
+    const sun = horizontal(q + (1.915 * sin(g) + .020 * sin(2 * g)) * RAD, 0, 0);
+    const ld = days + 1.5, node = (125.1228 - .0529538083 * ld) * RAD, peri = (318.0634 + .1643573223 * ld) * RAD, M = (115.3654 + 13.0649929509 * ld) * RAD;
+    const e = .0549, inc = 5.1454 * RAD, E = M + e * sin(M) * (1 + e * cos(M));
+    const ox = cos(E) - e, oy = Math.sqrt(1 - e * e) * sin(E), ang = atan2(oy, ox) + peri;
+    const D = node + peri + M - q, arg = peri + M, ev = M - 2 * D;
+    const lonM = node + atan2(sin(ang) * cos(inc), cos(ang)) + (-1.274 * sin(ev) + .658 * sin(2 * D) - .186 * sin(g)) * RAD;
+    const latM = Math.asin(sin(ang) * sin(inc)) - .173 * sin(arg - 2 * D) * RAD;
+    const dist = 60.2666 * hypot(ox, oy) - .58 * cos(ev) - .46 * cos(2 * D);
+    return { sun, moon: horizontal(lonM, latM, 1 / dist) };
+  }
+  const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+  const compass = (az) => COMPASS[Math.round(az / 45) % 8];
+  /* the one light: which way shadows fall (dir), how long per unit of height (run), how dark (a) */
+  /* a shadow cast on the ground: flipped toward you when the light is south of you, skewed away from it */
+  function castOf(sky) {
+    const s = sky.sun, m = sky.moon, src = s.altitude > -.833 ? s : m.altitude > 0 ? m : null;
+    if (!src) return { sy: -.12, sk: 0, a: .16 };
+    const run = Math.min(1 / Math.tan(Math.max(src.altitude, 5) * RAD), 4), az = src.azimuth * RAD;
+    const sy = Math.max(-1.1, Math.min(1.1, Math.cos(az) * run * .28)) || -.1;
+    return { sy, sk: Math.max(-60, Math.min(60, Math.sin(az) * run * 25)) * (sy < 0 ? 1 : -1), a: s.altitude > -.833 ? .5 : .24 };
+  }
+  function light(sky) {
+    const s = sky.sun, m = sky.moon;
+    const src = s.altitude > -.833 ? { p: s, a: .5 } : m.altitude > 0 ? { p: m, a: .24 } : null;
+    if (!src) return { side: 0, run: .3, a: .16 };
+    const alt = Math.max(src.p.altitude, 5) * RAD;
+    return { side: Math.sin(src.p.azimuth * RAD), run: Math.min(1 / Math.tan(alt), 5), a: src.a };
+  }
+
+  /* ---------- glyphs ---------- */
+  const CLOUD = '<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 8 3.5 3.5 0 0 0 7 15Z"/>';
+  const SKY = {
+    clear: '<circle cx="12" cy="12" r="3.5"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/>',
+    'clear-night': '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/>',
+    partly: '<circle cx="7.5" cy="7.5" r="2.4"/><path d="M7.5 2.2v1.3M2.2 7.5h1.3M3.8 3.8l.9.9M11.2 3.8l-.9.9"/><path d="M9.5 20h7.8a3.6 3.6 0 0 0 .5-7.15 5.2 5.2 0 0 0-10-.05A3.7 3.7 0 0 0 9.5 20Z"/>',
+    cloud: '<path d="M7 19h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 12 3.5 3.5 0 0 0 7 19Z"/>',
+    rain: CLOUD + '<path d="m9 18-1 3M13 18l-1 3M17 18l-1 3"/>',
+    snow: CLOUD + '<path d="M8 19h.01M12 18h.01M16 19h.01M10 21.5h.01M14 21.5h.01"/>',
+  };
+  const KIND = { '01': 'clear', '02': 'partly', '03': 'cloud', '04': 'cloud', '10': 'rain', '13': 'snow' };
+  const kind = (icon) => KIND[icon.slice(0, 2)] || 'cloud';
+  const glyph = (icon) => { const k = kind(icon), n = icon.endsWith('n') && SKY[k + '-night']; return `<svg class="g" viewBox="0 0 24 24" aria-hidden="true">${SKY[n ? k + '-night' : k]}</svg>`; };
+
+  /* temperature colour: muted stops so it reads as data, used flat (one colour per thing, never a ramp) */
+  const RAMP = [[24, [127, 167, 217]], [40, [108, 192, 196]], [56, [156, 203, 138]], [70, [214, 196, 122]], [82, [214, 150, 120]], [90, [208, 108, 100]]];
+  function tone(t) {
+    const v = Math.min(90, Math.max(24, t)); let i = 0;
+    while (i < RAMP.length - 2 && v > RAMP[i + 1][0]) i++;
+    const [a, ca] = RAMP[i], [b, cb] = RAMP[i + 1], k = (v - a) / (b - a);
+    return `rgb(${ca.map((c, j) => Math.round(c + (cb[j] - c) * k)).join(',')})`;
+  }
+
+  /* ---------- clocks ---------- */
+  const local = (ms, tz) => new Date(ms + tz * 1000);
+  const hr = (d) => d.getUTCHours() + d.getUTCMinutes() / 60;
+  const ampm = (d) => (d.getUTCHours() >= 12 ? 'PM' : 'AM');
+  const clock = (d) => `${d.getUTCHours() % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')} ${ampm(d)}`;
+  const hour = (d) => `${d.getUTCHours() % 12 || 12} ${ampm(d)}`;
+  const wday = (d) => d.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+
+  /* ---------- sample data: a day cycle per city, Chicago with a wet afternoon ---------- */
+  const NOW = Date.now(), T0 = Math.floor(NOW / HOUR) * HOUR;
+  const PLACES = [['Chicago', -6, 38, 41.88, -87.63, 1], ['Tokyo', 9, 52, 35.68, 139.69], ['Seoul', 9, 38, 37.57, 126.98], ['Shanghai', 8, 50, 31.23, 121.47], ['Singapore', 8, 84, 1.29, 103.85], ['Hong Kong', 8, 68, 22.29, 114.16],
+    ['Moscow', 3, 26, 55.75, 37.62], ['Paris', 1, 44, 48.85, 2.35], ['London', 0, 46, 51.51, -0.13], ['New York', -5, 40, 40.71, -74.01], ['Miami', -5, 76, 25.77, -80.19], ['San Francisco', -8, 56, 37.77, -122.42]];
+  const cities = PLACES.map(([city, off, base, lat, lon, home]) => {
+    const tz = off * 3600, at = (ms) => base + 6 * Math.cos((hr(local(ms, tz)) - 15) / 24 * 2 * Math.PI);
+    const hours = Array.from({ length: 9 }, (_, i) => {
+      const ms = T0 + i * 3 * HOUR, h = hr(local(ms, tz)), day = h >= 7 && h < 17.5;
+      const wet = home && i >= 1 && local(ms, tz).getUTCHours() >= 12 && local(ms, tz).getUTCHours() <= 18;
+      const pop = wet ? (local(ms, tz).getUTCHours() >= 14 && local(ms, tz).getUTCHours() <= 16 ? 60 : 40) : 0;
+      return { at: ms, temp: Math.round(at(ms)), pop, icon: (pop >= 40 ? '10' : i % 3 ? '02' : '03') + (day ? 'd' : 'n'), desc: pop >= 40 ? 'Light rain' : i % 3 ? 'Few clouds' : 'Overcast' };
+    });
+    return { city, tz, lat, lon, home: !!home, temp: hours[0].temp, desc: hours[0].desc, icon: hours[0].icon, hours, low: Math.min(...hours.map(h => h.temp)), high: Math.max(...hours.map(h => h.temp)) };
+  });
+  const me = cities[0];
+  const week = [[29, 41, 0, '02d', 'Few clouds'], [31, 44, 20, '03d', 'Overcast'], [36, 45, 70, '10d', 'Rain'], [30, 39, 40, '13d', 'Light snow'], [35, 52, 0, '01d', 'Clear']]
+    .map(([low, high, pop, icon, desc], n) => ({ date: new Date(NOW + me.tz * 1000 + (n + 1) * 864e5), low, high, pop, icon, desc }));
+  const EVENTS = [[5.5, 'Herald’s briefing'], [10, 'Research sync, Dr. Ana Reyes'], [14, 'Lattice Pay round 2'], [18.5, 'Easy 6 mi run']];
+
+  /* ---------- the page's one light ---------- */
+  const lightNow = light(skyPositions(me.lat, me.lon, NOW));
+  const root = document.documentElement.style;
+  root.setProperty('--sx', `${(lightNow.side * lightNow.run * 4).toFixed(1)}px`);
+  root.setProperty('--sy', `${(4 + lightNow.run * 1.2).toFixed(1)}px`);
+  root.setProperty('--sa', lightNow.a);
+  root.setProperty('--hl', `${(-Math.sign(lightNow.side) * 2) || 0}px`);
+
+  /* ---------- act 1 ---------- */
+  const SPAN = 24 * HOUR, X0 = 30, XW = 940;
+  const tmin = me.low - 2, tspan = Math.max(me.high - me.low + 4, 6), Y = (t) => 720 - (t - tmin) / tspan * 200;
+  const pts = me.hours.map((p, i) => [X0 + i / 8 * XW, Y(p.temp)]);
+  function smooth(pts) {
+    let d = `M0,${pts[0][1].toFixed(1)}L${pts[0].join(',')}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+      d += `C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)},${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+    }
+    return d + `L1000,${pts[pts.length - 1][1].toFixed(1)}`;
+  }
+  const terrain = $('#terrain'), line = smooth(pts); terrain.setAttribute('d', line + 'L1000,1000L0,1000Z'); $('#rim').setAttribute('d', line);
+  /* x to y along the drawn line, so the reading stands exactly on it and its number matches its height */
+  const lut = new Float32Array(1001), len = terrain.getTotalLength();
+  for (let s = 0; s <= 2000; s++) { const p = terrain.getPointAtLength(s / 2000 * len); if (p.x >= 0 && p.x <= 1000 && p.y < 999) lut[Math.round(p.x)] = p.y; }
+  for (let x = 1; x <= 1000; x++) if (!lut[x]) lut[x] = lut[x - 1];
+
+  $('#stars').innerHTML = Array.from({ length: 46 }, (_, i) => `<i style="left:${(i * 37 + 5) % 100}%;top:${(i * 23 + 7) % 52}%"></i>`).join('');
+  $('#rain').innerHTML = Array.from({ length: 70 }, (_, i) => `<i style="--x:${(i * 29 + 3) % 104}%;--i:${i % 17}"></i>`).join('');
+  $('#updated').textContent = `Updated ${clock(local(NOW - 6 * 60e3, me.tz))}`;
+
+  /* ground strip: hour ticks; the timeline: today's plans staked at their time */
+  const xAt = (ms) => (X0 + (ms - NOW) / SPAN * XW) / 10;
+  $('#near').innerHTML = me.hours.map((p, i) => i === 0 ? '' : `<span class="tick" style="left:${xAt(p.at)}%">${hour(local(p.at, me.tz))}</span>`).join('') + `<span class="tick now" style="left:${X0 / 10 + 1}%">Now</span>`;
+  const startH = hr(local(NOW, me.tz));
+  $('#stakes').innerHTML = EVENTS.map(([h, name]) => {
+    const ahead = ((h - startH) % 24 + 24) % 24, ms = NOW + ahead * HOUR;
+    if (ahead < .3 || ahead > 21.5) return '';
+    return `<div class="stake${ahead < 1 ? ' soon' : ''}" style="--x:${(ahead / 24 * 100).toFixed(2)}%"><b>${clock(local(ms, me.tz)).replace(':00 ', ' ')}</b><span>${name}</span></div>`;
+  }).join('');
+
+  const outlook = (() => {
+    const w = me.hours.reduce((a, p) => (p.pop > a.pop ? p : a));
+    return w.pop < 30 ? `Dry in Chicago all day` : `${w.icon.startsWith('13') ? 'Snow' : 'Rain'} ${w.pop >= 60 ? 'likely' : 'possible'} around ${hour(local(w.at, me.tz))}`;
+  })();
+  $('#outlook').textContent = outlook;
+
+  const stage = $('#stage'), mast = $('#mast'), read = $('#read'), scrub = $('#scrub');
+  const nextSun = (() => { for (let m = 0; m < 26 * 60; m += 5) { const ms = NOW + m * 60e3, up = skyPositions(me.lat, me.lon, ms).sun.altitude > -.833, was = skyPositions(me.lat, me.lon, ms - 5 * 60e3).sun.altitude > -.833; if (up !== was) return { ms, rise: up }; } return null; })();
+  const left = nextSun ? Math.round((nextSun.ms - NOW) / 60e3) : 0;
+  $('#facts').innerHTML = [['Feels like', `${me.temp - 3}°`], ['Wind', '8 mph NW'], ['Humidity', '62%'], [nextSun && nextSun.rise ? 'Sunrise' : 'Sunset', nextSun ? `${clock(local(nextSun.ms, me.tz))}, in ${Math.floor(left / 60)} h ${left % 60} m` : '—']]
+    .map(([l, v]) => `<div><dt>${l}</dt><dd>${v}</dd></div>`).join('');
+
+  function disc(el, p, horizonY = 60) {
+    if (p.altitude < -8) { el.style.cssText = ''; return; }
+    el.style.cssText = `--x:${(6 + 88 * p.azimuth / 360).toFixed(2)}%;--y:${(horizonY - 54 * p.altitude / 90).toFixed(2)}%;--v:visible`;
+  }
+  let last = -1;
+  function paint(p) {
+    if (p === last) return; last = p;
+    const ms = NOW + p * SPAN, xv = X0 + p * XW, yv = lut[Math.round(xv)];
+    const temp = Math.round(tmin + (720 - yv) / 200 * tspan);
+    const slot = me.hours[Math.min(8, Math.round(p * 8))], sky = skyPositions(me.lat, me.lon, ms), L = light(sky);
+    const phase = sky.sun.altitude > 6 ? 'day' : sky.sun.altitude > -6 ? 'dusk' : 'night';
+    stage.dataset.phase = phase;
+    stage.toggleAttribute('data-wet', slot.pop >= 30);
+    stage.toggleAttribute('data-cloud', slot.icon.startsWith('03') || slot.pop >= 30);
+    disc($('#sun'), sky.sun); disc($('#moon'), sky.moon);
+    const C = castOf(sky), fs = Math.max(96, Math.min(200, stage.clientHeight * .32));
+    mast.style.cssText = `--x:${xv / 10}%;--y:${yv / 10}%;--k:${(.04 + p * .92).toFixed(3)};--fs:${fs.toFixed(0)}px;--sy:${C.sy.toFixed(3)};--sk:${C.sk.toFixed(1)}deg;--ma:${C.a}`;
+    const d = local(ms, me.tz), dayLabel = d.getUTCDate() === local(NOW, me.tz).getUTCDate() ? 'Today' : 'Tomorrow';
+    const lit = sky.sun.altitude > -.833 ? `Sun ${Math.round(sky.sun.altitude)}° up in the ${compass(sky.sun.azimuth)}`
+      : sky.moon.altitude > 0 ? `Sun down, moon ${Math.round(sky.moon.altitude)}° up in the ${compass(sky.moon.azimuth)}` : 'Sun and moon both down';
+    read.innerHTML = `<div class="when">${p < .01 ? '<b>Now</b>' : `<b>${dayLabel}</b>`}, ${clock(d)}</div>` +
+      `<div class="sky">${glyph(slot.icon)}${slot.desc}${slot.pop >= 20 ? `<span class="pop">${slot.pop}% rain</span>` : ''}</div><div class="light">${lit}</div>` +
+      `<span class="fig num"><span class="cast" aria-hidden="true">${temp}°</span><span class="txt">${temp}°</span></span>`;
+    const label = p < .01 ? 'Now' : `${dayLabel.toLowerCase() === 'today' ? '' : 'Tomorrow '}${clock(d)}`;
+    $('#scrubOut').textContent = label;
+    scrub.setAttribute('aria-valuetext', `${label}, ${temp} degrees, ${slot.desc.toLowerCase()}`);
+  }
+  addEventListener('resize', () => { last = -1; paint(scrub.value / 96); });
+  scrub.addEventListener('input', () => paint(scrub.value / 96));
+  paint(0);
+
+  /* ---------- act 2 ---------- */
+  const wlo = Math.min(...week.map(d => d.low)) - 12, whi = Math.max(...week.map(d => d.high)) + 4, wspan = whi - wlo;
+  const wettest = week.reduce((a, d) => (d.pop > a.pop ? d : a)), warmest = week.reduce((a, d) => (d.high > a.high ? d : a));
+  const peak = wettest.pop >= 50 ? wettest : warmest;
+  $('#weekHead').textContent = wettest.pop >= 50 ? `Plan around ${wday(wettest.date)}’s ${wettest.icon.startsWith('13') ? 'snow' : 'rain'}` : `Warmest on ${wday(warmest.date)}, at ${warmest.high}°`;
+  $('#slabs').innerHTML = week.map((d, i) => `<div class="day${d === peak ? ' peak' : ''}" tabindex="0" aria-label="${wday(d.date)}: ${d.desc}, ${d.low} to ${d.high} degrees${d.pop >= 20 ? `, ${d.pop}% chance of rain or snow` : ''}">` +
+    `<div class="dh">${glyph(d.icon)}<b>${i === 0 ? 'Tomorrow' : wday(d.date)}</b></div><div class="desc">${d.desc}${d.pop >= 20 ? ` <span class="wet">${d.pop}%</span>` : ''}</div>` +
+    `<div class="well" style="--i:${i};--top:${((d.high - wlo) / wspan * 100).toFixed(1)}%;--rh:${((d.high - d.low) / (d.high - wlo) * 100).toFixed(1)}%;--t:${tone((d.low + d.high) / 2)}"><i class="wcast"></i><div class="slab">` +
+    `<i class="range"></i><span class="hi num">${d.high}°</span><span class="lo num">${d.low}°</span></div></div></div>`).join('');
+  const wc = castOf(skyPositions(me.lat, me.lon, NOW));
+  root.setProperty('--wsy', wc.sy.toFixed(3)); root.setProperty('--wsk', `${wc.sk.toFixed(1)}deg`);
+
+  /* ---------- act 3 ---------- */
+  const placed = cities.map(c => {
+    const sky = skyPositions(c.lat, c.lon, NOW);
+    return { c, x: hr(local(NOW, c.tz)) / 24 * 100, night: sky.sun.altitude < -.833 };
+  }).sort((a, b) => a.x - b.x);
+  /* cities in the same hour fan out a little so every one stays reachable */
+  placed.forEach((p, i) => { const grp = placed.filter(q => Math.abs(q.x - p.x) < 2.5); p.o = (grp.indexOf(p) - (grp.length - 1) / 2) * 22; });
+  const lit = placed.filter(p => !p.night).length;
+  $('#worldHead').textContent = `Daylight in ${lit} of your ${cities.length} cities`;
+  const pins = $('#pins');
+  pins.innerHTML = placed.map(({ c, x, night, o }) => `<button type="button" class="cpin${night ? ' night' : ''}${c.home ? ' home' : ''}" data-city="${c.city}" aria-pressed="false"` +
+    ` aria-label="${c.city}, ${c.temp} degrees, ${c.desc.toLowerCase()}, ${clock(local(NOW, c.tz))}${night ? ', night' : ''}${c.home ? ', home city' : ''}"` +
+    ` style="--x:${x.toFixed(2)}%;--o:${o}px;--h:${(24 + Math.min(1, Math.max(0, (c.temp - 24) / 66)) * 76).toFixed(1)}%;--t:${tone(c.temp)}">` +
+    `<i class="st"></i><i class="hd"></i><span class="lb"><b class="num">${c.temp}°</b><span>${c.city} ${clock(local(NOW, c.tz))}</span></span></button>`).join('');
+  /* labels go right of their head, else left; with both sides taken only the head shows (the label returns on hover, focus or pick) */
+  function placeLabels() {
+    pins.classList.add('measure');
+    const taken = [...pins.querySelectorAll('.hd')].map(h => h.getBoundingClientRect());
+    const hit = (r) => taken.some(t => r.left < t.right && r.right > t.left && r.top < t.bottom && r.bottom > t.top);
+    [...pins.querySelectorAll('.cpin')].sort((a, b) => parseFloat(b.style.getPropertyValue('--h')) - parseFloat(a.style.getPropertyValue('--h'))).forEach(b => {
+      b.classList.remove('flip', 'mute');
+      const lb = b.querySelector('.lb'), hd = b.querySelector('.hd').getBoundingClientRect(), w = lb.offsetWidth + 6, h = lb.offsetHeight, box = pins.getBoundingClientRect();
+      const right = { left: hd.right + 4, right: hd.right + 4 + w, top: hd.top - 4, bottom: hd.top - 4 + h }, leftSide = { left: hd.left - 4 - w, right: hd.left - 4, top: right.top, bottom: right.bottom };
+      const fits = (r) => r.left >= box.left && r.right <= box.right && !hit(r);
+      if (fits(right)) taken.push(right); else if (fits(leftSide)) { b.classList.add('flip'); taken.push(leftSide); } else b.classList.add('mute');
+    });
+    pins.classList.remove('measure');
+  }
+  requestAnimationFrame(placeLabels); addEventListener('resize', placeLabels); document.fonts.ready.then(placeLabels);
+  pins.addEventListener('click', (e) => {
+    const b = e.target.closest('.cpin'); if (!b) return;
+    const on = b.getAttribute('aria-pressed') !== 'true';
+    pins.querySelectorAll('.cpin').forEach(x => x.setAttribute('aria-pressed', String(on && x === b)));
+    const c = cities.find(x => x.city === b.dataset.city);
+    $('#detail').innerHTML = !on ? '<p class="empty">Pick a city above to see its next 24 hours here.</p>' :
+      `<div class="dt-head"><span class="city">${c.city}</span><b class="num">${c.temp}°</b><span>${c.desc}, ${c.low}° to ${c.high}° today. ${clock(local(NOW, c.tz))} there, ${Math.round((c.tz - me.tz) / 3600)} h from Chicago.</span></div>` +
+      `<div class="hrs">${c.hours.slice(0, 8).map(h => `<div><span>${hour(local(h.at, c.tz))}</span>${glyph(h.icon)}<b>${h.temp}°</b></div>`).join('')}</div>`;
+  });
+  document.addEventListener('click', (e) => { if (e.target.closest('[data-proto]')) alert('Prototype: this opens the same dialog as today.'); });
+  if (still) document.documentElement.classList.add('still');
+})();
+</script>
+</body>
+</html>

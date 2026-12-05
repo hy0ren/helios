@@ -2,10 +2,12 @@
   'use strict';
   const terminal = window.heliosTerminal, get = id => document.getElementById(id);
   const tabs = get('tabs'), tabNew = get('tab-new'), tabClose = get('tab-close'), preferences = new Map();
+  const tabMoveStatus = get('tab-move-status'), tabDragType = 'application/x-helios-terminal-tab';
   const tabRename = get('tab-rename'), nameDialog = get('tab-name-dialog'), tabName = get('tab-name');
   const nameSave = get('tab-name-save'), nameError = get('tab-name-error');
   const splitRight = get('split-right'), splitDown = get('split-down'), unsplit = get('unsplit');
   const attach = get('attach-output');
+  const copyOutput = get('copy-output'), copyStatus = get('copy-output-status');
   const keepHistory = get('keep-history'), historyError = get('history-error');
   const start = get('start'), interrupt = get('interrupt'), stop = get('stop'), mode = get('view-mode'), error = get('error');
   const layout = get('tab-content'), primary = get('primary-pane'), secondary = primary.cloneNode(true);
@@ -17,9 +19,9 @@
   layout.append(secondary);
   const panes = [primary,secondary].map(element => window.createTerminalPane(element,preferences,select,reportError));
   const updateActions = window.createProjectActions(get, terminal.control, tab => get('tab-'+tab)?.focus());
-  let current, renameBinding, splitDrag, attaching=false;
+  let current, renameBinding, splitDrag, tabDrag, dropTarget, attaching=false;
   const focused = () => panes.find(pane=>pane.tab()===current?.tab);
-  const updateFind = window.createTerminalFind(get,focused);
+  const find = window.createTerminalFind(get,focused,terminal.control);
   function setRatio(direction, value) {
     const first=Math.max(25,Math.min(75,Math.round(value)));
     ratios[direction]=first;
@@ -39,10 +41,11 @@
   const readSelection=()=>panes.map(pane=>pane.selection()).find(Boolean);
   const updateSelection=()=>{attach.disabled=attaching||!readSelection();};
   function renderTabs(state) {
+    const focusedTab = tabs.contains(document.activeElement) ? document.activeElement : null;
     const ids=new Set(state.tabs.map(tab=>tab.id));
     for(const id of preferences.keys())if(!ids.has(id))preferences.delete(id);
     for(const button of [...tabs.children])if(!ids.has(button.dataset.id))button.remove();
-    for(const tab of state.tabs){
+    for(const [index,tab] of state.tabs.entries()){
       let button=get('tab-'+tab.id);
       if(!button){
         button=document.createElement('button');
@@ -56,10 +59,15 @@
       }
       if (button.textContent!==tab.name) button.textContent=tab.name;
       button.title=tab.name+', '+tab.status;
+      button.draggable=state.tabs.length>1;
+      if (button.draggable) button.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
+      else button.removeAttribute('aria-keyshortcuts');
       button.dataset.running=String(tab.status==='Shell running');
       button.setAttribute('aria-selected',String(state.tab===tab.id));
       button.tabIndex=state.tab===tab.id?0:-1;
+      if (tabs.children[index]!==button) tabs.insertBefore(button,tabs.children[index]??null);
     }
+    if (focusedTab?.parentElement===tabs && document.activeElement!==focusedTab) focusedTab.focus({preventScroll:true});
     layout.setAttribute('aria-labelledby','tab-'+state.tab);
     tabNew.disabled=!state.canAdd;
     tabClose.disabled=state.tabs.length<2;
@@ -79,7 +87,11 @@
     const direction=state.split?.direction;
     const rebound=state.handle!==current?.handle;
     const layoutChanged=rebound||direction!==current?.split?.direction;
-    if(rebound)Object.assign(ratios,state.splitRatios);
+    if(rebound) {
+      Object.assign(ratios,state.splitRatios);
+      endTabDrag();
+      tabMoveStatus.textContent='';
+    }
     const layoutActionFocused=[splitRight,splitDown,unsplit].includes(document.activeElement);
     const tabActionFocused=document.activeElement===tabNew||document.activeElement===tabClose;
     const shown=state.split?.panes ?? [state];
@@ -102,7 +114,7 @@
     });
     renderTabs(state);
     updateActions(state);
-    updateFind(state,focused());
+    find.update(state,focused());
     if(switched){
       reportError();
       if(tabActionFocused)get('tab-'+state.tab)?.focus();
@@ -117,6 +129,7 @@
     get('status').dataset.state=running?'running':state.status==='Action failed'?'failed':'idle';
     start.disabled=state.readOnly||running||state.status==='Stopping shell…'||state.status==='Starting shell…';
     interrupt.disabled=stop.disabled=!running;
+    copyOutput.disabled=!state.screen && !state.text;
     syncMode();
     updateSelection();
     if (becameReady && !document.querySelector('dialog[open]') && (document.activeElement===document.body || switched || document.activeElement===start)) focused()?.focusInput();
@@ -144,6 +157,64 @@
   async function select(id) {
     if(await control('tab-select',id) && current?.tab===id)focused()?.focusInput();
   }
+  terminal.onCycle(delta=>{
+    if (!current || current.tabs.length<2 || document.querySelector('dialog[open]')) return;
+    const {tabs,tab}=current, index=tabs.findIndex(item=>item.id===tab);
+    if (index>=0) void select(tabs[(index+delta+tabs.length)%tabs.length].id);
+  });
+  async function moveTab(id,target,side) {
+    const {tabs:items,handle} = current;
+    const from = items.findIndex(tab=>tab.id===id), anchor = items.findIndex(tab=>tab.id===target);
+    if (from<0 || anchor<0 || from===anchor) return;
+    const edge = anchor+(side==='after' ? 1 : 0);
+    const to = edge-(from<edge ? 1 : 0);
+    if (to===from) return;
+    if (await control('tab-move',{id,target,side}) && current?.handle===handle) {
+      tabMoveStatus.textContent = items[from].name+' moved to position '+(to+1)+' of '+items.length;
+    }
+  }
+  function markTabDrop(button,side) {
+    if (dropTarget && dropTarget!==button) delete dropTarget.dataset.drop;
+    dropTarget=button;
+    if (button) button.dataset.drop=side;
+  }
+  function endTabDrag() {
+    tabDrag=undefined;
+    markTabDrop(null);
+  }
+  function tabDrop(event) {
+    const button=event.target.closest('[role="tab"]');
+    if (!button || tabDrag?.handle!==current?.handle || !tabDrag ||
+        !event.dataTransfer?.types.includes(tabDragType) || button.dataset.id===tabDrag.id) return;
+    const rect=button.getBoundingClientRect();
+    const after=event.clientX>=(rect.left+rect.right)/2;
+    return {button,side:after?'after':'before'};
+  }
+  tabs.addEventListener('dragstart',event=>{
+    const button=event.target.closest('[role="tab"]');
+    if (!button?.draggable || !current || !event.dataTransfer) return;
+    tabDrag={id:button.dataset.id,handle:current.handle};
+    event.dataTransfer.effectAllowed='move';
+    event.dataTransfer.setData(tabDragType,'1');
+  });
+  tabs.addEventListener('dragend',endTabDrag);
+  tabs.addEventListener('dragover',event=>{
+    const target=tabDrop(event);
+    if (!target) { markTabDrop(null); return; }
+    event.preventDefault();
+    event.dataTransfer.dropEffect='move';
+    markTabDrop(target.button,target.side);
+  });
+  tabs.addEventListener('dragleave',event=>{
+    if (dropTarget && !dropTarget.contains(event.relatedTarget)) markTabDrop(null);
+  });
+  tabs.addEventListener('drop',event=>{
+    const target=tabDrop(event), id=tabDrag?.id;
+    endTabDrag();
+    if (!target) return;
+    event.preventDefault();
+    void moveTab(id,target.button.dataset.id,target.side);
+  });
   const sameRenameTarget = target => target && target.tab===current?.tab && target.handle===current?.handle;
   function renameTab() {
     const tab = current?.tabs.find(item=>item.id===current.tab);
@@ -186,6 +257,14 @@
   stop.onclick=()=>control('stop');
   keepHistory.onclick=()=>control('keep-history',!current?.keepHistory);
   mode.onclick=()=>{focused()?.toggle();syncMode();updateSelection();};
+  let copyTimer;
+  copyOutput.onclick=async()=>{
+    if (!await control('copy-output',current.generation)) return;
+    copyStatus.textContent='Terminal output copied';
+    copyOutput.textContent='Copied';
+    clearTimeout(copyTimer);
+    copyTimer=setTimeout(()=>{copyOutput.textContent='Copy output';copyStatus.textContent='';},1300);
+  };
   tabNew.onclick=()=>control('tab-new');
   tabRename.onclick=renameTab;
   tabClose.onclick=()=>control('tab-close');
@@ -244,6 +323,13 @@
     const items=current?.tabs;
     if(!items||!event.target.matches('[role="tab"]'))return;
     const index=items.findIndex(tab=>tab.id===event.target.dataset.id);
+    if(index<0)return;
+    if(event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey && ['ArrowLeft','ArrowRight'].includes(event.key)){
+      const right=event.key==='ArrowRight', target=items[index+(right ? 1 : -1)];
+      event.preventDefault();
+      if (target) void moveTab(items[index].id,target.id,right?'after':'before');
+      return;
+    }
     if(event.key==='F2' && items[index]?.id===current.tab){event.preventDefault();renameTab();return;}
     let next;
     if(event.key==='ArrowLeft')next=(index-1+items.length)%items.length;

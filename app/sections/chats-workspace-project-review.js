@@ -8,6 +8,19 @@
     displayTitle, el, downloadPatch, patchCard, diffFind
   } = wsp;
 
+  function addPatchToDraft(addDraft, review) {
+    if (!addDraft) return;
+    return (content,commentDialog) => {
+      if (commentDialog) {
+        if (!addDraft(content,review)) return false;
+        commentDialog.addEventListener('close',()=>review.close(),{once:true});
+        return true;
+      }
+      review.addEventListener('close',()=>addDraft(content),{once:true});
+      review.close();
+    };
+  }
+
   function openPullReview(id, location, addDraft, applySession) {
     const {link,section:initialSection,anchor:initialAnchor,href} = location;
     const endpoint = `${BASE}/${id}/pull`;
@@ -398,10 +411,7 @@
               const row = el('details', 'ws-diff'), path = file.previous ? file.previous + ' → ' + file.path : file.path;
               const card = file.patch ? patchCard(file.patch,file.path,'',{
                   source:'GitHub pull request #' + overview.number + ' at commit ' + overview.revision.slice(41), downloadable:false, markRows:true,
-                  addDraft: text => {
-                    dialog.addEventListener('close', () => addDraft(text), {once:true});
-                    dialog.close();
-                  }
+                  addDraft: addPatchToDraft(addDraft,dialog)
                 }) : el('p', 'faint', 'GitHub has no inline preview for this file.');
               row.append(fileSummary(row,file,path), el('p', 'faint', [cap(file.status), '+' + file.additions, '−' + file.deletions].join(' · ')), card);
               if (drafts && file.anchors?.length) row.append(draftPicker(file,overview.revision,page));
@@ -1408,16 +1418,14 @@
                   : label;
                 sections[index].lastElementChild.replaceWith(patch ? patchCard(patch, file.path, kind, {
                   source: patchSource,
+                  checkout: repository.value || worktree,
                   hunkAction: !worktree && !repository.value && !revisionQuery && hunkRevision && (kind === 'working' || kind === 'staged') ? {
                     action: kind === 'working' ? 'stage' : 'unstage',
                     label: kind === 'working' ? 'Stage change' : 'Unstage change',
                     busy: () => updatingIndex || refresh.disabled,
                     run: (index, button) => updateIndex(file, kind === 'working' ? 'stage' : 'unstage', button, {revision:hunkRevision,index})
                   } : undefined,
-                  addDraft: addDraft && (text => {
-                    d.addEventListener('close', () => addDraft(text), { once: true });
-                    d.close();
-                  })
+                  addDraft: addPatchToDraft(addDraft,d)
                 }) : el('p','faint',error || 'No patch available'));
               });
             });

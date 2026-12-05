@@ -127,6 +127,9 @@ try {
   if (packaged) {
     const built = spawnSync(process.execPath, [join(here, 'build-app.mjs')], { env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 120000 });
     assert.equal(built.status, 0, built.error?.message || built.stderr);
+    const bundle = join(home,'Applications/Helios.app');
+    execFileSync('/usr/libexec/PlistBuddy',['-c',`Set :CFBundleIdentifier com.helios.desktop.test.${process.pid}`,join(bundle,'Contents/Info.plist')]);
+    execFileSync('/usr/bin/codesign',['--force','--deep','--sign','-',bundle],{stdio:'pipe'});
   }
   const remotePort=await sparePort();
   remoteOrigin='http://localhost:'+remotePort;
@@ -146,6 +149,19 @@ try {
   assert.deepEqual(startupRequests,['blocked','blocked']);
   await app.evaluate(({Menu})=>Menu.getApplicationMenu().getMenuItemById('remote-brains').click());
   await page.waitForFunction(()=>document.activeElement?.matches('[name="address"]'));
+  const startupProject=join(work,'-startup project');
+  await mkdir(startupProject);
+  const openFolder=path=>app.evaluate(({app},value)=>{
+    let handled = false;
+    app.emit('open-file',{preventDefault(){handled=true;}},value);
+    return handled;
+  },path);
+  if (packaged) {
+    const opened = spawnSync(process.execPath,[join(repo,'cli/src/main.ts'),'open','--','-startup project'],{
+      cwd:work,env:{...process.env,HOME:home,HELIOS_SOCKET:socket,ELECTRON_USER_DATA:userData,HELIOS_TEST_NO_EXTERNAL:'1'},encoding:'utf8',timeout:15000
+    });
+    assert.equal(opened.status,0,opened.error?.message || opened.stderr);
+  } else assert.equal(await openFolder(startupProject),true);
 
   // Brain comes up: the window moves to it.
   await startBrain();
@@ -165,6 +181,12 @@ try {
 
   // Native menu actions cross the preload bridge once and use the existing app controls.
   await page.waitForFunction(() => Helios.current.section && !Helios.booting);
+  const startupSetup=page.getByRole('dialog',{name:'New session',exact:true});
+  await startupSetup.waitFor();
+  assert.equal(await startupSetup.getByLabel('Folder',{exact:true}).inputValue(),await realpath(startupProject));
+  assert.deepEqual(await page.evaluate(()=>Helios.call('GET','/api/harness/sessions')),[]);
+  await startupSetup.getByRole('button',{name:'Cancel',exact:true}).click();
+  await startupSetup.waitFor({state:'detached'});
   assert.deepEqual(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(item => item.label)), ['Helios', 'File', 'Edit', 'View', 'Window']);
   assert.deepEqual(await app.evaluate(({ Menu }) => ['restart-brain', 'restart-helios'].map(id => Menu.getApplicationMenu().getMenuItemById(id).label)), ['Restart brain', 'Restart Helios']);
   assert.equal(await page.evaluate(async () => (await fetch('/api/restart', { method: 'POST', headers: { 'x-helios-control': 'restart' } })).status), 403, 'a renderer cannot forge the native restart marker');
@@ -289,6 +311,31 @@ try {
     dialog.showOpenDialog=globalThis.__originalFolderDialog;
     return globalThis.__folderDialogCalls;
   }),Array.from({length:3},()=>({owner:true,properties:['openDirectory']})));
+  const workspaceFile=join(work,'fixture.code-workspace');
+  await writeFile(workspaceFile, `{
+    // Resolution starts at the workspace file.
+    "folders": [
+      {"path": ${JSON.stringify(projectDir)}},
+      {"path": ${JSON.stringify(initFolder)}},
+    ],
+    "settings": {"fixture": "https://example.test/"},
+  }`);
+  await app.evaluate(({dialog},file)=>{
+    dialog.showOpenDialog=async (_owner, options)=>{
+      if (options.properties[0]!=='openFile' || options.filters[0]?.extensions[0]!=='code-workspace') {
+        throw Error('Expected the native VS Code workspace picker');
+      }
+      return {canceled:false,filePaths:[file]};
+    };
+  },workspaceFile);
+  const importWorkspace=folderDialog.getByRole('button',{name:'Import VS Code workspace'});
+  await importWorkspace.click({timeout:5000});
+  await folderDialog.getByLabel('Repository folders').waitFor({state:'visible'});
+  assert.equal(await folderDialog.getByLabel('Repository folders').inputValue(),initFolder);
+  assert.equal(await folderInput.inputValue(),projectDir);
+  assert.equal(await page.evaluate(async()=> (await Helios.call('GET','/api/harness/sessions')).length),sessionCount);
+  await app.evaluate(({dialog})=>{ dialog.showOpenDialog=globalThis.__originalFolderDialog; });
+  await folderDialog.getByLabel('Repository folders').fill('');
   await folderDialog.locator('[name="backend"]').selectOption('Local coder');
   await folderDialog.locator('[name="mode"]').selectOption('plan');
   const createdProject=page.waitForResponse(r=>r.url().endsWith('/api/harness/sessions')&&r.request().method()==='POST');
@@ -309,6 +356,7 @@ try {
   const binaryFile = join(projectDir,'sample.bin');
   await writeFile(binaryFile,Buffer.from([0,255,3]));
   await projectDock.locator('input[type="file"]:not([accept])').setInputFiles(binaryFile);
+  await projectDock.getByRole('button',{name:'Open Project uploads for sample.bin',exact:true}).waitFor();
   await projectDock.getByRole('button',{name:'Remove upload sample.bin',exact:true}).click();
   const directBinary = await page.evaluate(async id=>{
     const url='/api/harness/sessions/'+id+'/attachments';
@@ -370,10 +418,13 @@ try {
   const droppedProject = page.getByRole('dialog',{name:'New session',exact:true});
   await droppedProject.waitFor({timeout:5000});
   assert.equal(await droppedProject.getByLabel('Folder',{exact:true}).inputValue(),projectDir);
+  assert.equal(await openFolder(startupProject),true);
   await dropOn(droppedProject.locator('.ws-project-folder-field'),[work]);
   await page.waitForFunction(path=>document.querySelector('dialog[open] [name="cwd"]')?.value===path,await realpath(work));
   await droppedProject.getByRole('button',{name:'Cancel',exact:true}).click();
-  await droppedProject.waitFor({state:'detached'});
+  await page.waitForFunction(path=>document.querySelector('dialog[open] [name="cwd"]')?.value===path,await realpath(startupProject));
+  await startupSetup.getByRole('button',{name:'Cancel',exact:true}).click();
+  await startupSetup.waitFor({state:'detached'});
   assert.equal(await page.evaluate(async()=> (await Helios.call('GET','/api/harness/sessions')).length),sessionCount+1);
   assert.deepEqual(await page.evaluate(() => window.heliosDesktop.resolveDroppedProjectFolder(new File(['fixture'],'fake-folder'))),
     {ok:false,error:'Choose a folder from Finder.'});
@@ -561,6 +612,67 @@ try {
   await selectShotModel('Local coder');
   await viewport.selectOption('fit');
   await expectViewport(fitWidth,null,fitWidth<=600);
+  const annotateRegion=previewPanel.getByRole('button',{name:'Annotate region',exact:true});
+  const regionDialog=page.getByRole('dialog',{name:'Annotate preview region',exact:true});
+  await annotateRegion.click({timeout:5000});
+  await regionDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await regionDialog.waitFor({state:'detached'});
+  assert.equal(await thumbnail.count(),0,'canceling a region keeps the draft unchanged');
+  await annotateRegion.click();
+  const cropper=regionDialog.locator('ui-image-cropper');
+  await page.waitForFunction(()=>document.querySelector('ui-image-cropper')?.crop?.width>0);
+  const selection=cropper.getByRole('slider',{name:'Crop selection'});
+  const beforeCrop=await cropper.evaluate(picker=>picker.crop);
+  await selection.press('ArrowLeft');
+  const movedCrop=await cropper.evaluate(picker=>picker.crop);
+  assert.ok(movedCrop.x<beforeCrop.x,'the crop can be moved with the keyboard');
+  await cropper.locator('[position="se"]').scrollIntoViewIfNeeded();
+  const handle = await cropper.locator('[position="se"]').boundingBox();
+  assert.ok(handle);
+  const x = handle.x+handle.width/2, y = handle.y+handle.height/2;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x-24,y-16,{steps:4});
+  await page.mouse.up();
+  const selectedCrop=await cropper.evaluate(picker=>picker.crop);
+  assert.ok(selectedCrop.width<movedCrop.width && selectedCrop.height<movedCrop.height,'dragging a handle resizes the crop');
+  const composer=page.locator('.ws-win.focus .ws-dock textarea');
+  await regionDialog.getByRole('textbox',{name:'Note'}).fill('Adjust this part of the preview');
+  await regionDialog.getByRole('button',{name:'Add to draft',exact:true}).click();
+  await regionDialog.waitFor({state:'detached'});
+  await thumbnail.waitFor();
+  const cropSize=await thumbnail.evaluate(async image=>{ await image.decode(); return [image.naturalWidth,image.naturalHeight]; });
+  assert.deepEqual(cropSize,[Math.round(selectedCrop.width),Math.round(selectedCrop.height)]);
+  assert.match(await composer.inputValue(),/Region screenshot attached\nAdjust this part of the preview/);
+  await shotDraft.getByRole('button',{name:'Remove preview screenshot'}).click();
+  await composer.fill('');
+  const uploadsPath='/api/harness/sessions/'+projectId+'/attachments';
+  const countUploads=()=>page.evaluate(path=>Helios.call('GET',path).then(files=>files.length),uploadsPath);
+  const uploadsBefore=await countUploads();
+  const recordingReview=page.getByRole('dialog',{name:'Preview recording',exact:true});
+  await previewPanel.getByRole('button',{name:'Record preview',exact:true}).click({timeout:5000});
+  await previewPanel.getByText('Recording preview…',{exact:true}).waitFor();
+  await previewEval("document.body.style.background='#174882';");
+  await previewPanel.getByRole('button',{name:'Stop recording',exact:true}).click();
+  await recordingReview.waitFor();
+  const clipVideo=recordingReview.locator('video');
+  await page.waitForFunction(()=>document.querySelector('dialog[open] video')?.videoWidth>0);
+  assert.ok(await clipVideo.evaluate(video=>video.videoHeight>0 && video.currentSrc.startsWith('blob:')));
+  assert.equal(await recordingReview.getByRole('link',{name:'Download recording'}).count(),1);
+  assert.equal(await countUploads(),uploadsBefore,'recording and playback do not upload a clip');
+  const clipUpload=page.waitForResponse(response=>response.request().method()==='POST'
+    && new URL(response.url()).pathname===uploadsPath);
+  await recordingReview.getByRole('button',{name:'Add to draft',exact:true}).click();
+  const clipResponse=await clipUpload;
+  assert.equal(clipResponse.status(),201);
+  const uploadedClip=await clipResponse.json();
+  assert.match(uploadedClip.name,/^preview-.*\.webm$/);
+  assert.deepEqual(await page.evaluate(async path=>{
+    const response=await fetch(path,{headers:Helios.auth.headers()});
+    return [...new Uint8Array(await response.arrayBuffer()).slice(0,4)];
+  },uploadsPath+'/'+uploadedClip.id),[0x1a,0x45,0xdf,0xa3]);
+  await recordingReview.waitFor({state:'detached'});
+  await page.locator('.ws-win.focus .ws-dock').getByRole('button',{name:/Remove upload preview-.*\.webm/}).click();
   assert.equal((await page.evaluate(()=>window.heliosDesktop.previewScreenshot('invalid-handle'))).ok,false);
   assert.equal((await page.evaluate(()=>window.heliosDesktop.previewAttach('invalid-handle'))).ok,false);
   await previewPanel.getByRole('button',{name:'Find in preview',exact:true}).click();
@@ -639,7 +751,7 @@ try {
   assert.equal(await previewEval(`fetch('helios://app/api/people').then(()=>false,()=>true)`),true);
   assert.equal(await previewEval(`window.open(${JSON.stringify(foreignURL)}) === null`),true);
   assert.equal(foreignHits,foreignBefore,'preview cannot reach another loopback origin');
-  await previewPanel.getByRole('button',{name:'Annotate'}).click();
+  await previewPanel.getByRole('button',{name:'Annotate',exact:true}).click();
   const previewNote = page.getByRole('dialog',{name:'Annotate preview'});
   await previewNote.getByRole('textbox',{name:'Note'}).fill('Check the preview header');
   await previewNote.getByRole('button',{name:'Add to draft'}).click();
@@ -698,8 +810,17 @@ try {
   await previewEval("window.tabMarker = 'first tab'; history.pushState({}, '', '#first-tab')");
   await addressIs(previewURL+'#first-tab');
   const previewTabs = previewPanel.getByRole('tablist',{name:'Preview tabs'}).getByRole('tab');
+  await previewPanel.getByRole('button',{name:'Record preview',exact:true}).click();
+  await previewPanel.getByText('Recording preview…',{exact:true}).waitFor();
   await previewPanel.getByRole('button',{name:'New preview tab',exact:true}).click({timeout:3500});
   assert.equal(await previewTabs.count(),2);
+  assert.equal(await recordingReview.count(),0,'switching tabs ends recording without opening a dialog');
+  await previewTabs.first().click();
+  await previewPanel.getByRole('button',{name:'Review recording',exact:true}).click();
+  await recordingReview.getByRole('button',{name:'Discard recording',exact:true}).click();
+  await recordingReview.waitFor({state:'detached'});
+  assert.equal(await countUploads(),uploadsBefore+1,'discarding the parked recording creates no upload');
+  await previewTabs.last().click();
   await address.fill(previewURL+'details');
   await address.press('Enter');
   await readyTab.waitFor();
@@ -715,6 +836,17 @@ try {
   await previewTabs.first().press('ArrowRight');
   await addressIs(previewURL+'details');
   assert.equal(await viewport.inputValue(),'phone');
+  const orderedPreviewNames=await previewTabs.allTextContents();
+  await previewTabs.last().press('Alt+Shift+ArrowLeft');
+  assert.deepEqual(await previewTabs.allTextContents(),[orderedPreviewNames[1],orderedPreviewNames[0]]);
+  assert.equal(await previewTabs.first().getAttribute('aria-selected'),'true');
+  assert.equal(await previewTabs.first().evaluate(button=>document.activeElement===button),true);
+  await addressIs(previewURL+'details');
+  const previewTabBounds=await previewTabs.last().boundingBox();
+  await previewTabs.first().dragTo(previewTabs.last(),{targetPosition:{x:previewTabBounds.width-2,y:previewTabBounds.height/2}});
+  assert.deepEqual(await previewTabs.allTextContents(),orderedPreviewNames);
+  await addressIs(previewURL+'details');
+  assert.equal(await tabEval(previewURL+'#first-tab','window.tabMarker'),'first tab');
   await address.fill(foreignURL);
   await address.press('Enter');
   await readyTab.waitFor();
@@ -813,6 +945,17 @@ try {
     },before);
     assert.deepEqual(launched,{target,path:sourcePath,...(args?{line:2,args}:{})});
   }
+  const companionFilesRoot=await realpath(await mkdtemp(join(work,'editor-companion-')));
+  const companionSource=join(companionFilesRoot,'shared.txt');
+  await writeFile(companionSource,'Shared source\n');
+  const companionSession=await page.evaluate(({cwd,companion})=>Helios.call('POST','/api/harness/sessions',{
+    cwd,dirs:[companion],backend:'Local coder',mode:'plan'
+  }),{cwd:projectDir,companion:companionFilesRoot});
+  const launchCompanion=id=>page.evaluate(({id,repository})=>window.heliosDesktop.openProjectFile(id,'vscode','shared.txt',1,repository),
+    {id,repository:companionFilesRoot});
+  assert.equal((await launchCompanion(projectId)).ok,false,'an unrelated session cannot launch a companion file');
+  assert.equal((await launchCompanion(companionSession.id)).ok,true);
+  assert.equal(await app.evaluate(()=>globalThis.__heliosProjectLaunches.at(-1).path),companionSource);
   const beforeDenied = await launchCount();
   for (const [path,line] of [['.env',1],['../outside-editor.txt',1],['editor-link.txt',1],['editor-hardlink.txt',1],[outsideSource,1],[sourceName,0]]) {
     const result = await page.evaluate(({id,path,line}) => window.heliosDesktop.openProjectFile(id,'vscode',path,line),{id:projectId,path,line});
@@ -871,7 +1014,7 @@ try {
     const wc = terminalFocused ? owner.contentView.children.map(view=>view.webContents)
       .find(wc=>wc?.getURL().endsWith('/terminal/index.html')) : owner.webContents;
     wc.focus();
-    for (const type of ['keyDown','keyUp']) wc.sendInputEvent({type,keyCode,modifiers:[modifier]});
+    for (const type of ['keyDown','keyUp']) wc.sendInputEvent({type,keyCode,modifiers:modifier.split('+')});
   }, {terminalFocused,keyCode,modifier});
   await pressTerminalShortcut(false);
   await terminalPanel.waitFor();
@@ -1068,6 +1211,13 @@ print('mouse-fixture:' + data.hex())
   const historyCommand = "for i in {1..240}; do printf '\\033[31mhistory-%03d\\033[0m\\n' \"$i\"; done";
   assert.equal((await terminalEval("testControl('line'," + JSON.stringify(historyCommand) + ")")).ok,true);
   await waitTerminal("document.getElementById('screen-rows').textContent.includes('history-240')");
+  assert.deepEqual(await terminalEval("window.heliosTerminal.state().then(s=>testControl('copy-output',s.generation+1))"),{ok:false,error:'Forbidden'});
+  await terminalEval("document.getElementById('copy-output').click()");
+  await waitTerminal("document.getElementById('copy-output-status').textContent==='Terminal output copied'");
+  const clipboardOutput=await app.evaluate(()=>globalThis.__heliosTerminalClipboard);
+  assert.match(clipboardOutput,/\nhistory-001\n/);
+  assert.match(clipboardOutput,/\nhistory-240\n/);
+  assert.doesNotMatch(clipboardOutput,/\x1b/);
   await pressTerminalShortcut(true,'F','meta');
   await waitTerminal("document.activeElement.id==='terminal-find-query'");
   await terminalEval(`(()=>{const input=document.getElementById('terminal-find-query');input.value='HISTORY-23';input.dispatchEvent(new Event('input'));})()`);
@@ -1120,6 +1270,24 @@ print('mouse-fixture:' + data.hex())
   await showTerminal();
   await terminalEval("document.getElementById('keys').dispatchEvent(new KeyboardEvent('keydown',{key:'End',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}))");
   await waitTerminal("document.getElementById('live-output').hidden");
+  await writeFile(join(projectDir,'paging-fixture.py'),`import os, select, termios, tty
+previous = termios.tcgetattr(0)
+tty.setraw(0)
+data = b''
+try:
+    os.write(1, b'\\x1b[?1049h')
+    while data.count(b'~') < 2 and select.select([0], [], [], 4)[0]:
+        data += os.read(0, 256)
+finally:
+    os.write(1, b'\\x1b[?1049l')
+    termios.tcsetattr(0, termios.TCSANOW, previous)
+print('paging-fixture:' + data.hex())
+`);
+  await sendKeys('/usr/bin/python3 -I paging-fixture.py');
+  await waitTerminal("document.getElementById('screen').dataset.alternate==='true'");
+  await terminalEval("['PageUp','PageDown'].forEach(key=>document.getElementById('keys').dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey:true,bubbles:true,cancelable:true})))");
+  const pageBytes=Buffer.from('\x1b[5;2~\x1b[6;2~').toString('hex');
+  await waitTerminal(`document.getElementById('output').textContent.includes('paging-fixture:${pageBytes}')`);
   await terminalEval("document.getElementById('view-mode').click()");
   assert.equal(await terminalEval("testControl('line','/usr/bin/vim -Nu NONE -i NONE -n editor-fixture.txt').then(r=>r.ok)"),true);
   await waitTerminal("!document.getElementById('screen').hidden && document.getElementById('screen-rows').textContent.includes('editor-fixture.txt')");
@@ -1245,6 +1413,13 @@ print('mouse-fixture:' + data.hex())
     await waitTerminal("document.querySelectorAll('[role=tab]').length === " + total);
   }
   assert.equal(await terminalEval("document.getElementById('tab-new').disabled"),true);
+  await waitTerminal("document.getElementById('status').textContent==='Shell running'");
+  const beforeCycle=await terminalEval("window.heliosTerminal.state().then(s=>s.tab)");
+  const nextCycle=await terminalEval("window.heliosTerminal.state().then(s=>s.tabs[(s.tabs.findIndex(t=>t.id===s.tab)+1)%s.tabs.length].id)");
+  await pressTerminalShortcut(true,']','meta+shift');
+  await waitTerminal(`window.heliosTerminal.state().then(s=>s.tab===${JSON.stringify(nextCycle)})`);
+  await pressTerminalShortcut(true,'[','meta+shift');
+  await waitTerminal(`window.heliosTerminal.state().then(s=>s.tab===${JSON.stringify(beforeCycle)})`);
   assert.equal((await terminalEval("testControl('tab-new')")).ok,false);
   assert.match((await terminalEval("testControl('action-run',"+JSON.stringify(actionInfo.id)+")")).error,/Close a terminal tab/);
   assert.equal((await terminalEval("testControl('stop')")).ok,true);
@@ -1597,6 +1772,37 @@ print('mouse-fixture:' + data.hex())
   await resizeDivider('Home');
   await waitTerminal("window.heliosTerminal.state().then(s=>s.splitRatios?.down===25)");
   assert.equal((await terminalEval("testControl('tab-select',document.querySelector('[role=tab]').dataset.id)")).ok,true);
+  const terminalNames = () => terminalEval("Array.from(document.querySelectorAll('#tabs [role=tab]'),tab=>tab.textContent)");
+  const tabOrder = await terminalNames();
+  const peerName = tabOrder[1];
+  assert.equal(tabOrder[0],'Dev server');
+  const moveActiveRight = () => terminalEval(`(()=>{
+    const tab=document.querySelector('#tabs [aria-selected=true]');
+    tab.focus();
+    tab.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+  })()`);
+  await moveActiveRight();
+  await waitTerminal("document.querySelector('#tabs [role=tab]:last-child')?.textContent==='Dev server'");
+  assert.deepEqual(await terminalNames(),[peerName,'Dev server']);
+  assert.equal(await terminalEval("document.activeElement.matches('#tabs [aria-selected=true]')"),true);
+  assert.deepEqual(await selectedTerminal(),tabBeforeRename,'reordering keeps the active shell and handle');
+  assert.equal(await terminalEval('window.heliosTerminal.state().then(s=>s.generation)'),shellBeforeRename);
+  assert.equal((await terminalEval("testControl('tab-move',{id:'missing',target:document.querySelector('#tabs [role=tab]').dataset.id,side:'after'})")).ok,false);
+  assert.equal(await terminalEval(`(()=>{
+    const [source,target]=document.querySelectorAll('#tabs [role=tab]');
+    const dataTransfer=new DataTransfer(),rect=target.getBoundingClientRect();
+    source.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer}));
+    const options={bubbles:true,cancelable:true,dataTransfer,clientX:Math.floor(rect.right)-3};
+    target.dispatchEvent(new DragEvent('dragover',options));
+    const marker=target.dataset.drop;
+    target.dispatchEvent(new DragEvent('drop',options));
+    source.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer}));
+    return marker;
+  })()`),'after');
+  await waitTerminal("document.querySelector('#tabs [role=tab]:first-child')?.textContent==='Dev server'");
+  assert.deepEqual(await selectedTerminal(),tabBeforeRename,'dragging an inactive shell does not select it');
+  await moveActiveRight();
+  await waitTerminal("document.querySelector('#tabs [role=tab]:last-child')?.textContent==='Dev server'");
   await app.close();
   app = await startDesktop();
   const reopened = await app.firstWindow();
@@ -1623,6 +1829,7 @@ print('mouse-fixture:' + data.hex())
   await openTerminalFor(reopened,projectId);
   await waitTerminal("document.getElementById('output').textContent.includes('restored-output') && document.querySelectorAll('[role=tab]').length===2");
   await waitTerminal("document.querySelector('[role=tab][aria-selected=true]').textContent==='Dev server'");
+  assert.deepEqual(await terminalNames(),[peerName,'Dev server'],'kept history restores tab order');
   await waitTerminal("document.getElementById('status').textContent==='Shell running'");
   assert.equal(await terminalEval("document.getElementById('tab-content').dataset.split"),'down');
   assert.equal(await terminalEval("document.getElementById('split-divider').getAttribute('aria-valuenow')"),'25');
@@ -2063,6 +2270,12 @@ print('mouse-fixture:' + data.hex())
     await remotePage.waitForFunction(()=>[...document.querySelectorAll('.ws-remote-terminal [data-terminal=screen-rows]>div')]
       .some(line=>line.textContent.trim()==='remote shell ready'));
     assert.equal(await readFile(join(remoteRepo,'terminal.txt'),'utf8'),'remote project\n');
+    await remoteDock.getByRole('button',{name:'New shell tab',exact:true}).click();
+    const remoteShells=remoteDock.getByRole('tablist',{name:'Remote shells'});
+    await remoteShells.getByRole('tab',{name:'Shell 2',selected:true}).waitFor();
+    await remoteShells.getByRole('tab',{name:'Shell 2'}).press('Meta+Shift+BracketLeft');
+    await remoteShells.getByRole('tab',{name:'Shell 1',selected:true}).waitFor();
+    await input.and(remotePage.locator(':focus')).waitFor();
     const previewPort=new URL(previewURL).port;
     await writeFile(join(remoteRepo,'page-title.txt'),'Remote route');
     await writeFile(join(remoteRepo,'preview-fixture.cjs'),`const http = require('node:http');

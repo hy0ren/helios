@@ -13,7 +13,7 @@ The project is designed for one owner and a locally managed environment. The bra
 - **Daily workflows:** manage tasks and scheduled jobs, review events, and receive local notifications where configured. Paired devices with Web Push enabled can open a project chat from approval, completion, and failure alerts.
 - **Multiple clients:** use the same brain from the web app, Mac desktop app and companion, or `helios` terminal CLI.
 
-In a project chat, type `@` and a saved project’s folder name to insert its path. **Link folder** also accepts a checkout on the Brain Mac, and the Mac app accepts folder drops from Finder. In a managed project chat, pick, drop, or paste files into the composer to add an attachment to the draft. Supported text attaches as an excerpt and supported images attach inline. Other files upload to the project chat, where you can preview or download them from the attachment. The active chat’s file permissions apply to path references.
+In a project chat, type `@` and a saved project’s folder name to insert its path. **Link folder** also accepts a checkout on the Brain Mac, and the Mac app accepts folder drops from Finder. In a managed project chat, pick, drop, or paste files into the composer to add an attachment to the draft. Supported text attaches as an excerpt and supported images attach inline. Other files upload to the project chat, where you can preview or download them from the attachment. If the connection drops while your project chat is open, the browser keeps pending uploads locally and retries as the connection returns. You can send the draft once the uploads finish, or remove a pending attachment to send sooner. The active chat’s file permissions apply to path references.
 
 Use **+ → Project uploads** to store or download up to twenty files of 10 MiB each. Select **Preview** to inspect supported images, media, and text, browse ZIP folders, or view PDF pages on a macOS Brain. The Mac app build compiles the PDF page renderer when developer tools are installed. On a separate Brain Mac, run `npm run build:pdf-preview` to enable page navigation. The built-in preview shows the first page when the helper is absent. ZIP previews list filenames and sizes without extracting files. Select **Add to draft** to include a file in the next message. In a managed macOS project chat, Helios makes temporary copies of up to four selected uploads available to the permission-checked project shell for that turn.
 
@@ -30,6 +30,16 @@ Features depend on local configuration and connected services. Credentials and p
 | Operations | `ops/` | Operator-run scripts and launchd templates for local setup, backup, and selected services. |
 
 The TCP API binds to `127.0.0.1:4100` and requires a passkey session for protected routes. The desktop and CLI reach the local Brain through an owner-only Unix socket. The operator can configure private HTTPS access through Tailscale.
+
+**Stop** interrupts the current project turn and pauses its queued follow-ups. Edit or remove them while they are paused. Choose **Send next** or press **⌘⇧Enter** (**Ctrl+Shift+Enter** on other platforms) to run just the first paused message. Choose **Resume queued messages**, run `/resume queue` in the CLI, or send a new message to start the queue in order. Queued text also waits for you after a Brain restart.
+
+In **Settings → Keyboard**, choose whether project follow-ups queue or steer by default on this device. When the current turn supports steering, the composer shows the other action. Drafts that need their own turn, such as uploads or slash commands, keep using Send.
+
+In an empty project composer, press **↑** to recall a sent prompt, including its stored project uploads. Press **↓** to move forward through history or return to an empty draft.
+
+Use **Tab** and **Shift+Tab** to indent and outdent Markdown list items and fenced code in a project draft. Press **Escape**, then **Tab** to leave the composer.
+
+After Helios has loaded successfully on your phone, opening it while the Brain is unreachable shows a reconnect screen. It keeps the original page address and reopens it when the Brain answers. Helios checks your session again before showing the workspace.
 
 In the desktop app, choose **File → Remote Brains** to open another Brain’s project workspace. The same picker is available on the startup screen while the local Brain is offline. Enter a tailnet HTTPS address or a pairing link from that Brain. Each remote window uses its own passkey session, and **Open in browser** uses the system browser.
 

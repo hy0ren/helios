@@ -136,12 +136,15 @@ test('highly styled output hits the history memory budget before the row limit',
   assert.ok(screen.history(first,64).rows.every(row=>row.length===160));
 });
 
-test('archives scrollback and normal screen together without preserving alternate screen or control sequences', () => {
+test('archives the normal buffer and copies the buffer currently on screen', () => {
   const screen = createScreen(20, 2);
   screen.write('\x1b[31mold\x1b[0m\r\nrecent\r\nlast\x1b[?1049hfull-screen editor');
+  assert.equal(screen.copyText(),'full-screen editor');
   const rows = screen.archive();
   assert.deepEqual(savedText({rows}),['old','recent','last']);
   assert.equal(rows[0][0][1].fg,1);
+  screen.write('\x1b[?1049l');
+  assert.equal(screen.copyText(),'old\nrecent\nlast');
   const restored = createScreen(20,2,undefined,rows);
   assert.deepEqual(savedText(restored.history(0,64)),['old','recent','last']);
   assert.equal(row(restored,0),'');

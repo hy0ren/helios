@@ -30,7 +30,7 @@ function replaceServer(text: string, name: string, server: McpServer | undefined
   return [...lines.slice(0, start), ...block, ...lines.slice(end)].join('\n');
 }
 
-export function codexAdapter(home: string, master: Pick<Master, 'skill'>): ToolAdapter {
+export function codexAdapter(home: string, master: Pick<Master, 'skillDir'>): ToolAdapter {
   const file = join(home, CONFIG), files = { skills: join(home, SKILLS), instructions: join(home, INSTRUCTIONS) };
   return {
     id: 'codex',
@@ -51,5 +51,6 @@ export function codexAdapter(home: string, master: Pick<Master, 'skill'>): ToolA
       await writeShared(files, master, state, only);
     },
     skill: name => readText(join(files.skills, name, 'SKILL.md')),
+    skillDir: async name => join(files.skills, name),
   };
 }

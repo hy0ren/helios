@@ -45,6 +45,15 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,200,await harness.worktreeBases(input.folder));
     } catch(error){return json(res,400,{error:(error as Error).message});}
   }
+  if(path==='/api/harness/projects/discover-repositories'){
+    res.setHeader('cache-control','no-store');
+    if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+    try {
+      const input=await body(req,8192);
+      if(Object.keys(input).length!==1)throw Error('Invalid project folder');
+      return json(res,200,await harness.discoverProjectRepositories(input.folder));
+    } catch(error){return json(res,400,{error:(error as Error).message});}
+  }
   if(path==='/api/harness/projects/git-graph'){
     res.setHeader('cache-control','no-store');
     try {
@@ -120,7 +129,11 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       if(req.method==='POST'&&!key){
         const name=req.headers['x-attachment-name'];
         if(req.headers['content-type']!=='application/octet-stream'||typeof name!=='string'||name.length>2048)throw Error('Invalid attachment upload');
-        return json(res,201,await harness.uploadProjectAttachment(session,decodeURIComponent(name),req.iterator({destroyOnReturn:false})));
+        const requestId=req.headers['x-attachment-id'];
+        if(requestId!==undefined && typeof requestId!=='string')throw Error('Invalid upload ID');
+        const saved=await harness.uploadProjectAttachment(session,decodeURIComponent(name),req.iterator({destroyOnReturn:false}),requestId);
+        req.resume();
+        return json(res,201,saved);
       }
       if(req.method==='GET'&&!key)return json(res,200,await harness.projectAttachments(session));
       if(req.method==='POST'&&key&&operation==='remove'){
@@ -152,10 +165,11 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       if(res.headersSent||res.destroyed)return;
       req.resume();
       const message=(error as Error).message;
-      return json(res,/^(?:Session|Attachment) not found$/.test(message)?404:400,{error:message});
+      const status=/^(?:Session|Attachment) not found$/.test(message)?404:message==='Upload is already in progress'?409:400;
+      return json(res,status,{error:message});
     }
   }
-  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|steer-queued|rewind|context-reset|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|interrupt|events|config|permissions|worktree-setup)(?:\/([^/]+))?)?)?$/.exec(path);
+  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|steer-queued|send-next-queued|rewind|context-reset|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|resume-queue|interrupt|events|config|permissions|worktree-setup)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;
   try{
@@ -178,21 +192,25 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       res.setHeader('cache-control','no-store');
       const query=new URL(req.url!,'http://x').searchParams;
       let input:ProjectFileQuery;
+      let repository:unknown;
       if(req.method==='POST'){
-        const {kind,q,...rest}=await body(req,2048);
+        const {kind,q,repository:selected,...rest}=await body(req,16*1024);
+        repository=selected;
         if(query.size||Object.keys(rest).length||kind!=='search'&&kind!=='content'||typeof q!=='string')throw Error('Invalid project file request');
         input={kind,path:'.',q};
       }else if(req.method==='GET'){
         const kind=query.get('kind'), path=query.get('path')??'.', offset=query.get('offset'), q=query.get('q');
-        if(kind!=='directory'&&kind!=='file'&&kind!=='search'||[...query.keys()].some(key=>!['kind','path','offset','q'].includes(key)||query.getAll(key).length!==1)
+        repository=query.get('repository')??undefined;
+        if(kind!=='directory'&&kind!=='file'&&kind!=='search'||[...query.keys()].some(key=>!['kind','path','offset','q','repository'].includes(key)||query.getAll(key).length!==1)
           ||kind==='search'&&(q===null||offset!==null)||kind!=='search'&&q!==null
           ||offset!==null&&!/^\d{1,4}$/.test(offset))throw Error('Invalid project file request');
         input={kind,path,...(offset===null?{}:{offset:Number(offset)}),...(q===null?{}:{q})};
       }else return json(res,405,{error:'Method not allowed'});
+      if(repository!==undefined&&(typeof repository!=='string'||!repository||repository.length>4096||repository.includes('\0')))throw Error('Invalid project repository');
       const controller=new AbortController(), abort=()=>controller.abort();
       res.once('close',abort);
       if(res.destroyed)abort();
-      try{const view=await harness.projectFiles(id,input,controller.signal);
+      try{const view=await harness.projectFiles(id,input,controller.signal,repository);
         if(!res.destroyed)return json(res,200,view);
         return;
       }catch(error){if(!res.destroyed)throw error;return;
@@ -516,6 +534,14 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return ok?json(res,200,{ok:true}):json(res,409,{error:'This turn could not accept the queued message.'});
     }
     if(action==='config'||!action)return json(res,200,await harness.update(id,input));
+    if(action==='send-next-queued'){
+      if(!pid||!/^[0-9a-f-]{36}$/.test(pid)||Object.keys(input).length)throw Error('Invalid queued message');
+      return await harness.sendNextQueued(id,pid)?json(res,200,{ok:true}):json(res,409,{error:'The first paused message changed or a turn is running.'});
+    }
+    if(action==='resume-queue'){
+      if(pid||Object.keys(input).length)throw Error('Invalid queue resume');
+      return json(res,200,await harness.resumeQueue(id));
+    }
     if(action==='interrupt'){if(Object.keys(input).length)throw Error('Invalid interrupt');await harness.interrupt(id);return json(res,200,{ok:true});}
     if(action==='permissions'&&pid){if(Object.keys(input).some(k=>k!=='decision'))throw Error('Invalid permission');await harness.permission(id,pid,input.decision);return json(res,200,{ok:true});}
     return json(res,404,{error:'Not found'});

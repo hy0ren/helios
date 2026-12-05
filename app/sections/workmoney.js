@@ -183,7 +183,8 @@
       const n = APPS[k].length, open = S().lane === k;
       const list = open ? APPS[k] : APPS[k].slice(0, CAP);
       const more = n > CAP ? `<button type="button" class="wm-more" data-set="lane=${open ? '' : k}" aria-expanded="${open}">${open ? 'Show fewer' : `Show ${n - CAP} more`}</button>` : '';
-      return `<div class="wm-lane" role="group" aria-label="${k}, ${n}"><div class="wm-lane-h"><span>${k}</span><b class="num">${n}</b></div>${list.map(a => appItem(a, k)).join('')}${more}</div>`;
+      const stage = k === 'Interviewing' ? 'interview' : k.toLowerCase();
+      return `<div class="wm-lane" id="work-lane-${stage}" tabindex="-1" data-work-stage="${stage}" role="group" aria-label="${k}, ${n}"><div class="wm-lane-h"><span>${k}</span><b class="num">${n}</b></div>${list.map(a => appItem(a, k)).join('')}${more}</div>`;
     }).join('');
     const board = h.panel('Applications', `${appCount} roles for summer 2027`, `<div class="wm-board">${lanes}</div>`, { status: 'ok', cls: 'wm-boardd', head: ask('Paste a posting', 'Here is a posting link. Have Recruiter add it to Saved with its deadline.', 'ghost') });
 
@@ -874,7 +875,7 @@
     const v = pro();
     if (PRO.err) return h.pageHead(title, `Couldn’t load this page: ${esc(PRO.err)}`);
     if (!v) return h.skeleton(title);
-    return body(v);
+    return H.pillarPlot.afterHeading(body(v), professionalPlot(title, v));
   }
   const rowsOf = (items, row) => `<div class="rows">${items.map(row).join('')}</div>`;
   const row = (title, meta, trail, desc) => `<div class="row" tabindex="0"${ai(desc || title, 'note')}><span class="row-main"><span class="row-title">${esc(title)}</span>${meta ? `<span class="row-meta">${esc(meta)}</span>` : ''}</span>${trail ? `<span class="row-trail">${trail}</span>` : ''}</div>`;
@@ -882,17 +883,93 @@
     v.answerBy.length ? rowsOf(v.answerBy, r => row(r.name, `${r.stage[0].toUpperCase()}${r.stage.slice(1)}${r.contact ? ', ' + r.contact : ''}`, h.pill(`${dmd(r.deadline)}, ${inDays(r.days)}`, r.days <= 3 ? 'need' : ''), `${r.name}\nAnswer by ${dmd(r.deadline)}.`))
       : h.empty('No role needs an answer in the next two weeks.'), { status: v.answerBy.length ? 'you' : 'ok' });
   const STAGES = [['applied', 'Applied'], ['interview', 'Interviewing'], ['offer', 'Offer'], ['accepted', 'Accepted'], ['rejected', 'Rejected']];
+  const countOf = (n, item) => `${n} ${item}${n === 1 ? '' : 's'}`;
+  function professionalPlot(title, data) {
+    const { plot } = H.pillarPlot;
+    const v = data || {
+      roles: STAGES.flatMap(([stage, label]) => (APPS[label] || []).map(r => ({ stage, name: r.firm }))),
+      classes: COURSES.map(c => ({ name: c.name, pct: c.g, letter: c.L })),
+      clubs: [{ name: 'Triathlon club', hoursPerWeek: 2 }, { name: 'Quant finance society', hoursPerWeek: 3 }, { name: 'Running club', hoursPerWeek: 2 }],
+      papers: SECTIONS.filter(s => s.of).map(s => ({ name: s.n, words: s.w, targetWords: s.of })),
+      repos: PROJ.map(p => ({ name: p.name, description: p.kl }))
+    };
+    const stages = title === 'Career';
+    if (title === 'Professional' || stages) {
+      const points = STAGES.map(([id, label]) => {
+        const roles = v.roles.filter(role => role.stage === id);
+        return { id, label, value: roles.length, compact: String(roles.length), reading: countOf(roles.length, 'role'),
+          action: stages ? 'work-stage' : '', target: stages && (data || APPS[label]) ? 'work-lane-' + id : '',
+          detail: roles.slice(0, 5).map(role => role.name).join(' · '),
+          body: stages ? '' : `<a href="${pg('professional:Career')}">Open Career</a>` };
+      });
+      if (!data && stages && APPS.Saved.length) points.unshift({ id: 'saved', label: 'Saved', value: APPS.Saved.length, reading: countOf(APPS.Saved.length, 'role'), action: 'work-stage' });
+      return plot({ id: stages ? 'career-stages' : 'professional-stages', title: 'Work by stage', points: v.roles.length ? points : [],
+        initial: 'applied', note: stages ? 'Select a stage to highlight its lane.' : 'Applications and decisions across Career.',
+        empty: 'Career roles appear here once you add them.' });
+    }
+    const horizontal = (id, heading, rows, point, extra = {}) => plot({
+      id, title: heading, kind: 'horizontal', points: rows.slice(0, 10).map((row, i) => ({ id: String(i), label: row.name, ...point(row) })), ...extra
+    });
+    if (title === 'Academic') return horizontal('academic-grades', 'Grades by class', v.classes, c => ({
+      value: c.pct, reading: c.pct == null ? 'Ungraded' : `${c.pct}%`, detail: c.letter ? `Grade ${c.letter}` : ''
+    }), { max: 100, empty: 'Add classes to compare their grades.' });
+    if (title === 'Clubs') return horizontal('club-hours', 'Weekly commitments', v.clubs, c => ({
+      value: c.hoursPerWeek, reading: `${c.hoursPerWeek} h/wk`, detail: c.role
+    }), { empty: 'Add a club role to see its weekly hours.' });
+    if (title === 'Research') return horizontal('research-drafts', 'Draft progress', v.papers, p => ({
+      value: p.targetWords ? Math.round(p.words / p.targetWords * 100) : null, reading: p.targetWords ? `${Math.round(p.words / p.targetWords * 100)}%` : 'No target',
+      detail: `${p.words.toLocaleString()} words${p.targetWords ? ` of ${p.targetWords.toLocaleString()}` : ''}${p.due ? ` · Due ${dmd(p.due)}` : ''}`
+    }), { max: 100, empty: 'Add a paper and its word target to track your draft.' });
+    return horizontal('projects', 'Repository activity', v.repos, r => ({
+      value: r.openPRs, reading: r.openPRs == null ? 'Project' : countOf(r.openPRs, 'open pull request'),
+      compact: r.openPRs == null ? '—' : String(r.openPRs), detail: r.description,
+      body: /^https:\/\/github\.com\//.test(r.url || '') ? `<a rel="noopener noreferrer" target="_blank" href="${esc(r.url)}">View on GitHub</a>` : ''
+    }), { empty: 'Connect GitHub to see repository activity.' });
+  }
+
+  document.addEventListener('pillar:select', event => {
+    const { id, action } = event.detail;
+    if (action !== 'work-stage') return;
+    highlightStage(event.target.closest?.('.sec-pillars'), id);
+  });
+  function highlightStage(page, id) {
+    page.querySelectorAll('[data-work-stage]').forEach(lane => { lane.dataset.highlight = String(lane.dataset.workStage === id); });
+  }
+  function mountCareer(page) {
+    const mark = page.querySelector('[data-pillar-plot="career-stages"] [aria-pressed="true"]');
+    if (mark) highlightStage(page, mark.dataset.pillarPoint);
+  }
+  document.addEventListener('click', event => {
+    const trigger = event.target.closest?.('[data-work-move]');
+    const role = trigger && PRO.v?.roles.find(r => r.id === trigger.dataset.workMove);
+    if (!role) return;
+    H.openDialog({
+      title: 'Move stage', text: role.name, submit: 'Move role',
+      fields: `<ui-select name="stage" default-value="${esc(role.stage)}"><ui-select-label>Stage</ui-select-label>
+        <ui-select-trigger><button type="button" class="input"><ui-select-value></ui-select-value></button></ui-select-trigger>
+        <ui-select-content>${STAGES.map(([id, label]) => `<ui-select-item value="${id}">${label}</ui-select-item>`).join('')}</ui-select-content></ui-select>`,
+      async onSubmit(form) {
+        const stage = new FormData(form).get('stage');
+        if (!STAGES.some(([id]) => id === stage)) return 'Choose a stage.';
+        await H.call('POST', '/api/professional/stage', { id: role.id, stage, from: role.stage });
+        PRO.gen++; PRO.v = null; PRO.err = ''; PRO.loading = false;
+        if (H.current.page === 'professional:Career') H.rerender();
+        H.toast('Role moved');
+        return true;
+      }
+    });
+  });
   function proCareer() {
     return proPage('Career', v => {
       const open = v.roles.filter(r => ['applied', 'interview', 'offer'].includes(r.stage));
       const lanes = STAGES.map(([k, l]) => { const list = v.roles.filter(r => r.stage === k);
-        return `<div class="wm-lane" role="group" aria-label="${l}, ${list.length}"><div class="wm-lane-h"><span>${l}</span><b class="num">${list.length}</b></div>` +
-          list.map(r => `<div class="wm-app" tabindex="0"${ai(`${r.name}\nStage: ${l}.${r.deadline ? ' Deadline ' + dmd(r.deadline) + '.' : ''}`, null)}><div class="t">${esc(r.name)}</div>${r.deadline ? `<div class="wm-app-m">Deadline ${dmd(r.deadline)}</div>` : ''}</div>`).join('') + `</div>`; }).join('');
-      const board = h.panel('Applications', `${open.length} roles in play`, v.roles.length ? `<div class="wm-board">${lanes}</div>` : h.empty(`${TPL} Career/Roles, one note per role.`), { status: 'ok', cls: 'wm-boardd' });
+        return `<div class="wm-lane" id="work-lane-${k}" tabindex="-1" data-work-stage="${k}" role="group" aria-label="${l}, ${list.length}"><div class="wm-lane-h"><span>${l}</span><b class="num">${list.length}</b></div>` +
+          list.map(r => `<div class="wm-app" tabindex="0"${ai(`${r.name}\nStage: ${l}.${r.deadline ? ' Deadline ' + dmd(r.deadline) + '.' : ''}`, null)}><div class="t">${esc(r.name)}</div>${r.deadline ? `<div class="wm-app-m">Deadline ${dmd(r.deadline)}</div>` : ''}${r.id ? `<ui-button>${h.button('Move stage', { variant: 'ghost', size: 'sm', attrs: `data-work-move="${esc(r.id)}" aria-label="Move stage for ${esc(r.name)}"` })}</ui-button>` : ''}</div>`).join('') + `</div>`; }).join('');
+      const board = h.panel('Applications', `${open.length} roles in play`, v.roles.length ? `<div class="wm-board pillar-live-board">${lanes}</div>` : h.empty(`${TPL} Career/Roles, one note per role.`), { status: 'ok', cls: 'wm-boardd' });
       const linkedin = h.panel('Network', 'LinkedIn', `<p class="faint">Upload your LinkedIn data export (the zip). New connections join People in Professional network; people you already have keep their circle.</p>` +
         `<label class="btn sm ghost">Import LinkedIn export<input type="file" accept=".zip,application/zip" data-linkedin hidden></label>`, { status: 'none' });
       return h.pageHead('Career', `${word(open.length)} ${open.length === 1 ? 'role' : 'roles'} in play${v.answerBy.length ? `, ${v.answerBy.length} to answer within two weeks` : ''}.`) +
-        `<div class="stack"><div class="wm-trio"><div class="stack">${answerPanel(v)}</div><div class="stack">${linkedin}</div></div>${board}</div>`;
+        `<div class="stack">${board}<div class="wm-trio"><div class="stack">${answerPanel(v)}</div><div class="stack">${linkedin}</div></div></div>`;
     });
   }
   const word = (n) => n === 0 ? 'No' : String(n);
@@ -952,13 +1029,83 @@
     const v = fin(), what = PLAID_WHAT[title];
     if (FIN.err) return h.pageHead(title, `Couldn’t load this page: ${esc(FIN.err)}`) + (what ? `<div class="u-col">${liveAccess(what)}</div>` : '');
     if (!v) return h.skeleton(title);
-    return body(v, liveAccess(what));
+    return H.pillarPlot.afterHeading(body(v, liveAccess(what)), financialPlot(title, v));
   }
   const noPlaid = () => h.empty('Connect your bank through Plaid (read-only) in Connectors.', '<a class="btn sm" href="#/connectors/overview">Open Connectors</a>');
   const roOnly = 'Read-only: Helios can’t pay, transfer or trade.';
   const roPlaid = plaidFoot('Read-only via Plaid. Helios can’t pay, transfer or trade.');
   const isRet = (a) => /ira|401|403|retirement|pension/i.test(a.sub + ' ' + a.name);
   const pctTxt = (p) => p == null ? '—' : `${p > 0 ? '+' : ''}${p.toFixed(1)}%`;
+  function financialPlot(title, data) {
+    const { plot, dateText } = H.pillarPlot;
+    const accounts = data ? ACCOUNTS : ACCTS.map((a, i) => ({
+      id: String(i), name: a.name, mask: a.mask, current: a.bal, kind: a.page === 'Credit cards' ? 'credit' : '',
+      sub: a.page === 'HYSA' ? 'savings' : a.type, detail: a.note
+    }));
+    const amount = value => usd(value);
+    const accountPoints = (rows) => rows.filter(a => Number.isFinite(a.current)).slice(0, 12).map(a => ({
+      id: a.id, label: [a.name, a.mask].filter(Boolean).join(' '),
+      value: Math.abs(a.current), reading: a.kind === 'credit' ? `${amount(Math.abs(a.current))} owed` : amount(a.current),
+      compact: amount(a.current), detail: a.detail || a.sub || a.kind
+    }));
+    const horizontal = (id, heading, points, note, empty) => plot({ id, title: heading, points, kind: 'horizontal', note, empty, format: amount });
+    if (title === 'Financial') return horizontal('account-balances', 'Account balances', accountPoints(accounts),
+      'Latest balances from connected accounts.', 'Connect an account in Connectors to see its balance.');
+    if (title === 'Credit cards') return horizontal('card-statements', 'Statement balances', CARDS.map(c => ({
+      id: c.id, label: [c.name, c.mask].filter(Boolean).join(' '), value: c.bal,
+      detail: `Minimum ${amount(c.min)} · Due ${c.due}${c.auto ? ' · Autopay on' : ''}`
+    })), 'Select a card to see its due date and minimum.', 'Connect a credit card to see its statement.');
+    if (title === 'HYSA') return horizontal('savings-balances', 'Savings by account', accountPoints(accounts.filter(a => a.sub === 'savings')),
+      data?.cushion != null ? `Current cushion covers about ${data.cushion} months.` : '', 'Connect a savings account to see its balance.');
+    if (title === 'Retirement') return horizontal('retirement-balances', 'Retirement balances', accountPoints(accounts.filter(isRet)),
+      'Latest reported balances by account.', 'Connect a retirement account to see its balance.');
+    if (title === 'Brokerage') {
+      const holdings = HOLD.filter(x => x.sh * x.px > 0).sort((a, b) => b.sh * b.px - a.sh * a.px);
+      const total = sum(holdings.map(x => x.sh * x.px));
+      const points = holdings.slice(0, 5).map(x => ({
+        id: x.id, label: x.t, value: x.sh * x.px, detail: `${x.n} · ${+x.sh.toFixed(4)} shares`
+      }));
+      if (holdings.length > 5) points.push({ id: 'other-holdings', label: 'Other holdings',
+        value: sum(holdings.slice(5).map(x => x.sh * x.px)), detail: countOf(holdings.length - 5, 'holding') });
+      for (const p of points) {
+        p.compact = `${(p.value / total * 100).toFixed(1)}%`;
+        p.reading = `${amount(p.value)} · ${p.compact} of holdings`;
+      }
+      return plot({ id: 'holdings-allocation', title: 'Holdings by market value', points, kind: 'allocation', format: n => usd(n, false),
+        initial: points[0]?.id, empty: 'Connect an investment account to see your holdings.' });
+    }
+
+    const now = data ? new Date() : new Date(DAY0);
+    const { daysEnding, localDay } = H.pillarPlot;
+    const months = Array.from({ length: 12 }, (_, i) => {
+      const d = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 11 + i, 1)).toISOString().slice(0, 7);
+      return d;
+    });
+    const recentDays = daysEnding(data ? localDay(now) : '2026-10-20', 30);
+    const reportedMonths = new Set(TX.map(t => t.date.slice(0, 7)).filter(m => months.includes(m)));
+    const daily = reportedMonths.size < 2 && TX.some(t => t.date >= recentDays[0] && t.date <= recentDays.at(-1));
+    const dates = daily ? recentDays : months;
+    const bins = new Map(dates.map(date => [date, []]));
+    const covered = new Set();
+    for (const t of TX) {
+      const key = daily ? t.date : t.date.slice(0, 7);
+      if (!bins.has(key)) continue;
+      covered.add(key);
+      if (t.amount < 0 && !/^(INCOME|TRANSFER_IN|TRANSFER_OUT|LOAN_PAYMENTS)$/.test(t.category)) bins.get(key).push(t);
+    }
+    const points = Array.from(bins, ([date, charges]) => ({
+      id: date, label: daily ? dateText(date) : dateText(date + '-01', { month: 'long', year: 'numeric' }),
+      short: daily ? dateText(date, { day: 'numeric' }) : dateText(date + '-01', { month: 'short' }),
+      value: covered.has(date) ? -sum(charges.map(t => Math.round(t.amount * 100))) / 100 : null, compact: '',
+      detail: covered.has(date) ? countOf(charges.length, 'charge') : 'No transactions reported for this period.',
+      body: charges.length ? `<ul>${charges.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4).map(t => `<li>${esc(t.merchant)} · ${esc(amount(-t.amount))}</li>`).join('')}</ul>` : ''
+    }));
+    const initial = points.findLast(point => Number.isFinite(point.value))?.id;
+    return plot({ id: 'monthly-spending', title: daily ? 'Recent spending' : 'Monthly spending', kind: daily ? 'columns' : 'line',
+      points: covered.size ? points : [], initial, ranges: daily ? [7, 30] : [6, 12], format: amount,
+      note: 'Charges across connected accounts, excluding transfers and loan payments.',
+      empty: TX.length ? 'No transactions reported in the last 12 months.' : 'Spending appears when transactions are available.' });
+  }
   function finOverview() {
     return finPage('Financial', (v, acc) => {
       const dep = ACCOUNTS.filter(a => a.kind === 'depository'), cash = sum(dep.map(a => a.current)), inv = sum(HOLD.map(x => x.sh * x.px)), owed = sum(CARDS.map(c => c.bal));
@@ -989,14 +1136,28 @@
   }
   function finChecking() {
     return finPage('Checking', (v, acc) => {
-      const dup = new Set(v.flags.dup), up = new Map(v.flags.up.map(u => [u.merchant, u])), shown = TX.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
+      const dup = new Set(v.flags.dup), up = new Map(v.flags.up.map(u => [u.merchant, u]));
+      const recent = TX.slice().sort((a, b) => b.date.localeCompare(a.date));
+      const state = (S().checking ||= { reviewOnly: false, reviewed: new Set() });
+      const flag = t => dup.has(t.id) ? 'Possible duplicate' : up.has(t.merchant) && t.amount === -up.get(t.merchant).to ? `Up from ${usd(up.get(t.merchant).from)}` : '';
+      const forReview = recent.filter(t => flag(t) && !state.reviewed.has(t.id));
+      const shown = (state.reviewOnly ? forReview : recent).slice(0, 60);
+      const selected = shown.find(t => t.id === state.selected) || shown[0];
+      const filters = TX.length ? `<div class="pillar-ledger-filter" role="group" aria-label="Transactions to show">${[['all', 'Recent'], ['review', `Needs review (${forReview.length})`]].map(([key, label]) =>
+        `<ui-button>${h.button(label, { size: 'sm', variant: 'ghost', attrs: `data-ledger-filter="${key}" aria-pressed="${state.reviewOnly === (key === 'review')}"` })}</ui-button>`).join('')}</div>` : '';
       const table = shown.length ? `<div class="ac-tablewrap"><table class="table"><thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th class="r">Amount</th></tr></thead><tbody>` +
-        shown.map(t => `<tr tabindex="0"${ai(`${t.merchant} ${usd(t.amount)}\n${t.displayDate || t.date}, ${t.category}.${dup.has(t.id) ? ' Possible duplicate charge.' : ''}`, null)}><td class="muted wm-date">${esc(t.displayDate || t.date)}</td><td>${esc(t.merchant)}</td>` +
-          `<td class="muted">${dup.has(t.id) ? '<span class="ember">Possible duplicate</span>' : up.has(t.merchant) && t.amount === -up.get(t.merchant).to ? `Up from ${usd(up.get(t.merchant).from)}` : esc(t.category)}</td><td class="r num">${usd(t.amount)}</td></tr>`).join('') + `</tbody></table></div>` : noPlaid();
+        shown.map(t => `<tr${ai(`${t.merchant} ${usd(t.amount)}\n${t.displayDate || t.date}, ${t.category}.${dup.has(t.id) ? ' Possible duplicate charge.' : ''}`, null)}><td class="muted wm-date">${esc(t.displayDate || t.date)}</td>
+          <td><ui-button><button class="pillar-ledger-row" type="button" data-ledger-row="${esc(t.id)}" aria-label="${esc(`${t.merchant}, ${usd(t.amount)}, ${t.displayDate || t.date}`)}" aria-pressed="${selected?.id === t.id}">${esc(t.merchant)}</button></ui-button></td>` +
+          `<td class="muted">${flag(t) ? `<span class="ember">${esc(flag(t))}</span>` : esc(t.category)}</td><td class="r num">${usd(t.amount)}</td></tr>`).join('') + `</tbody></table></div>` :
+        state.reviewOnly ? h.empty('No flagged entries left to review.') : noPlaid();
+      const detail = selected ? h.panel('Selected transaction', '', `<div class="pillar-ledger-detail"><strong>${esc(selected.merchant)}</strong>
+        <b class="num">${usd(selected.amount)}</b><span>${esc(selected.displayDate || selected.date)} · ${esc(selected.category)}</span>
+        ${flag(selected) ? `<p>${esc(flag(selected))}</p><ui-button>${h.button(state.reviewed.has(selected.id) ? 'Undo review' : 'Mark reviewed', { size: 'sm', variant: 'ghost',
+          attrs: `data-ledger-review="${esc(selected.id)}"` })}</ui-button><small>Review status is saved for this session.</small>` : ''}</div>`, { status: 'none' }) : '';
       const flagged = h.panel('Flagged', `${dup.size + up.size}`, dup.size || up.size ? rowsOf([...TX.filter(t => dup.has(t.id)).map(t => [`${t.merchant} ${usd(t.amount)}`, `Possible duplicate, ${t.displayDate || t.date}`]), ...[...up.values()].map(u => [u.merchant, `Price went from ${usd(u.from)} to ${usd(u.to)}`])], ([a, b]) => row(a, b))
         : h.empty('No duplicate charges or price rises.'), { status: dup.size || up.size ? 'you' : 'ok', foot: 'Dispute a charge in your bank’s app.' });
       return h.pageHead('Checking', `${TX.length} transactions in the last two years. ${roOnly}`) +
-        `<div class="stack">${flagged}${h.panel('Transactions', 'Latest', table, { status: 'none', foot: acc })}</div>`;
+        `<div class="stack">${flagged}<div class="pillar-ledger">${h.panel('Transactions', '', filters + table, { status: 'none', foot: acc })}${detail}</div></div>`;
     });
   }
   function finBrokerage() {
@@ -1026,11 +1187,31 @@
       H.toast(`Imported LinkedIn: ${j.created} new in Professional network, ${j.matched} already in People`);
     } catch (err) { H.toast(err.message); } finally { input.value = ''; }
   });
-  const live = (mock, real, extra) => Object.assign(view(() => (H.live ? real() : mock()), extra), { live: true });
+  document.addEventListener('click', event => {
+    const control = event.target.closest?.('[data-ledger-filter], [data-ledger-row], [data-ledger-review]');
+    if (!control) return;
+    const state = S().checking;
+    const { ledgerFilter, ledgerRow, ledgerReview } = control.dataset;
+    if (ledgerFilter) state.reviewOnly = ledgerFilter === 'review';
+    if (ledgerRow) state.selected = ledgerRow;
+    if (ledgerReview) {
+      if (state.reviewed.has(ledgerReview)) state.reviewed.delete(ledgerReview);
+      else state.reviewed.add(ledgerReview);
+    }
+    H.rerender();
+    if (ledgerReview && state.reviewOnly) document.querySelector('[data-ledger-filter="review"]')?.focus({ preventScroll: true });
+  });
+  const live = (mock, real, extra) => Object.assign(view(() => {
+    if (H.live) return real();
+    const [branch, sub] = H.current.page.split(':');
+    const title = sub || (branch === 'professional' ? 'Professional' : 'Financial');
+    const chart = branch === 'professional' ? professionalPlot(title) : financialPlot(title);
+    return H.pillarPlot.afterHeading(mock(), chart);
+  }, extra), { live: true });
 
   H.addViews('pillars', {
     'professional': live(professionalView, proOverview, mountRunway),
-    'professional:Career': live(careerView, proCareer),
+    'professional:Career': live(careerView, proCareer, mountCareer),
     'professional:Academic': live(academicView, proAcademic),
     'professional:Clubs': live(clubsView, proClubs),
     'professional:Research': live(researchView, proResearch),

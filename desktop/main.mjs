@@ -19,6 +19,7 @@ import { projectTerminalShortcut, registerProjectTerminals } from './project-ter
 import { registerProjectPreview } from './project-preview.mjs';
 import { createRemoteBrains } from './remote-brains.mjs';
 import { STARTUP_URL, isStartupAsset, startupAsset } from './startup.mjs';
+import { readWorkspaceFolders } from './workspace-import.mjs';
 
 const APP_ICON = fileURLToPath(new URL('../app/brand/helios-app-icon.png', import.meta.url));
 app.setName('Helios');
@@ -123,13 +124,11 @@ async function confirmBackgroundActions(window, project) {
   return response===0;
 }
 
-async function validateProjectFolder(event, selected) {
-  if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
+async function projectDirectory(selected) {
   try {
     if (typeof selected !== 'string' || !isAbsolute(selected)) throw Error('Invalid folder');
     const path = await realpath(selected);
     const isDirectory = (await stat(path)).isDirectory();
-    if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
     if (!isDirectory) return {ok:false,error:'Choose a project folder.'};
     if (/[\r\n]/.test(path)) return {ok:false,error:'Choose a folder without a line break in its name'};
     return {ok:true,path};
@@ -138,18 +137,42 @@ async function validateProjectFolder(event, selected) {
   }
 }
 
+async function validateProjectFolder(event, selected) {
+  if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
+  const result = await projectDirectory(selected);
+  return isMainPage(event) ? result : {ok:false,error:'Forbidden'};
+}
+
+let pendingProjectFolder, folderRequest = 0;
+app.on('open-file', (event, selected) => {
+  event.preventDefault();
+  const request = ++folderRequest;
+  void projectDirectory(selected).then(result => {
+    if (!result.ok || request !== folderRequest) return;
+    pendingProjectFolder = result.path;
+    if (!win || win.isDestroyed()) return;
+    showMain();
+    if (isMainUrl(win.webContents.getURL())) win.webContents.send('helios:project-folder-pending');
+  });
+});
+
 let choosingProjectFolder = false;
-async function chooseProjectFolder(event) {
+async function chooseProjectFolder(event, workspace = false) {
   if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
   if (choosingProjectFolder) return {ok:false,error:'The folder picker is already open'};
   choosingProjectFolder = true;
   try {
-    const result = await dialog.showOpenDialog(win,{title:'Choose a project folder',properties:['openDirectory']});
+    const result = await dialog.showOpenDialog(win, workspace
+      ? {title:'Import VS Code workspace',properties:['openFile'],filters:[{name:'VS Code workspace',extensions:['code-workspace']}]}
+      : {title:'Choose a project folder',properties:['openDirectory']});
     if (!isMainPage(event)) return {ok:false,error:'Forbidden'};
     if (result.canceled) return {ok:true};
-    return await validateProjectFolder(event,result.filePaths[0]);
+    if (!workspace) return await validateProjectFolder(event,result.filePaths[0]);
+    const imported = await readWorkspaceFolders(result.filePaths[0])
+      .then(folders => ({ok:true,folders}), error => ({ok:false,error:error.message}));
+    return isMainPage(event) ? imported : {ok:false,error:'Forbidden'};
   } catch {
-    return {ok:false,error:'Could not open the selected folder'};
+    return {ok:false,error:workspace ? 'Could not open the workspace picker' : 'Could not open the selected folder'};
   } finally { choosingProjectFolder = false; }
 }
 
@@ -159,13 +182,15 @@ const projectEditors = {
   cursor: {label:'Cursor', bundle:'com.todesktop.230313mzl4w4u92', app:'Cursor.app', bin:'cursor', args:['--classic']},
 };
 
-async function openProject(event, id, target, file, line) {
+async function openProject(event, id, target, file, line, repository) {
   if (!isMainPage(event)) return { ok:false, error:'Forbidden' };
   const editor = typeof target==='string' && Object.hasOwn(projectEditors,target) ? projectEditors[target] : null;
   if (process.platform !== 'darwin' || !editor && !['terminal','finder'].includes(target) ||
     file!==undefined && (target==='terminal' || typeof file!=='string' || file.length>2048 || /[\u0000-\u001f\u007f-\u009f\ufffd]/u.test(file) ||
       file.split('/').some(part=>!part || part==='.' || part==='..')) ||
-    line!==undefined && (!editor || file===undefined || !Number.isSafeInteger(line) || line<1 || line>1_000_000)) {
+    line!==undefined && (!editor || file===undefined || !Number.isSafeInteger(line) || line<1 || line>1_000_000) ||
+    repository!==undefined && (file===undefined || typeof repository!=='string' || !isAbsolute(repository) || repository.length>4096 ||
+      /[\u0000-\u001f\u007f-\u009f\ufffd]/u.test(repository))) {
     return {ok:false,error:'Invalid project launcher request'};
   }
   let path;
@@ -173,10 +198,11 @@ async function openProject(event, id, target, file, line) {
     ({path} = await projectFolder(id));
     if (file!==undefined) {
       const query = new URLSearchParams({kind:'file',path:file});
+      if (repository!==undefined) query.set('repository',repository);
       const checked = await toBrain(new Request(BASE+'api/harness/sessions/'+id+'/files?'+query),5000);
       await checked.body?.cancel();
       if (!checked.ok || (await projectFolder(id)).path!==path) throw Error('This project file is unavailable');
-      path = join(path,file);
+      path = join(repository??path,file);
       const [canonical,info] = await Promise.all([realpath(path).catch(()=>null),lstat(path).catch(()=>null)]);
       if (canonical!==path || !info?.isFile() || info.nlink!==1) throw Error('This project file is unavailable');
     }
@@ -309,8 +335,15 @@ else {
     });
     protocol.handle('helios', async req => (isBrain(req.url) && (await startupAsset(req) || await companionAsset(req))) || toBrain(req));
     ipcMain.handle('helios:open-project', openProject);
-    ipcMain.handle('helios:choose-project-folder', chooseProjectFolder);
+    ipcMain.handle('helios:choose-project-folder', event => chooseProjectFolder(event));
+    ipcMain.handle('helios:import-workspace', event => chooseProjectFolder(event, true));
     ipcMain.handle('helios:resolve-dropped-project-folder', validateProjectFolder);
+    ipcMain.handle('helios:take-project-folder', event => {
+      if (!isMainPage(event)) return;
+      const folder = pendingProjectFolder;
+      pendingProjectFolder = undefined;
+      return folder;
+    });
     const remoteWindows=new WeakMap();
     const remoteOwner=event=>{
       const context=remoteWindows.get(event.sender);
@@ -326,7 +359,8 @@ else {
     ipcMain.on('helios:menu-shortcuts',(event,values)=>{
       if (isMainPage(event)) refreshMenu.setShortcuts?.(values);
     });
-    registerProjectTerminals({app,getWindow:()=>win,isMainPage,folder:projectFolder,reportWorktreeSetup,confirmBackgroundActions});
+    registerProjectTerminals({app,getWindow:()=>win,isMainPage,folder:projectFolder,reportWorktreeSetup,confirmBackgroundActions,
+      copyText:TEST ? text=>{globalThis.__heliosTerminalClipboard=text;} : undefined});
     registerProjectPreview({getWindow:()=>win,isMainPage,remoteOwner,folder:projectFolder,copyImage:TEST ? image=>{
       globalThis.__heliosPreviewCapture = {...image.getSize(),png:image.toPNG().subarray(0,8).toString('hex')};
     } : undefined});

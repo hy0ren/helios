@@ -4,6 +4,66 @@
   const H = window.Helios, wsp = H?._wsp;
   if (!H || !H.workspace || !wsp) return;
   const { esc, el, findBar, refresh } = wsp;
+  const recordingType = ['video/webm;codecs=vp8','video/webm'].find(type=>globalThis.MediaRecorder?.isTypeSupported(type));
+  const maxRecordingMs = 30_000, maxRecordingBytes = 8 * 1024 * 1024;
+
+  function startPreviewRecording(readFrame, onStarted) {
+    const canvas = el('canvas'), context = canvas.getContext('2d',{alpha:false});
+    const chunks = [];
+    let recorder, stream, interval, size = 0, stopping = false, discard = false;
+    const {promise:finished,resolve} = Promise.withResolvers();
+    const limit = setTimeout(()=>stop(),maxRecordingMs);
+    function complete() {
+      stream?.getTracks().forEach(track=>track.stop());
+      resolve(!discard && size ? new Blob(chunks,{type:'video/webm'}) : null);
+    }
+    function stop(cancel = false) {
+      discard ||= cancel;
+      if (stopping) return;
+      stopping = true;
+      clearTimeout(limit);
+      clearTimeout(interval);
+      if (recorder && recorder.state!=='inactive') recorder.stop();
+      else complete();
+    }
+    function openRecorder(image) {
+      const scale = Math.min(1,960/Math.max(image.naturalWidth,image.naturalHeight));
+      canvas.width = Math.max(1,Math.round(image.naturalWidth*scale));
+      canvas.height = Math.max(1,Math.round(image.naturalHeight*scale));
+      stream = canvas.captureStream(8);
+      recorder = new MediaRecorder(stream,{mimeType:recordingType,videoBitsPerSecond:1_250_000});
+      recorder.ondataavailable = event => {
+        if (!event.data.size || discard) return;
+        size += event.data.size;
+        if (size>maxRecordingBytes) { stop(true); return; }
+        chunks.push(event.data);
+        if (chunks.length===1 && !stopping) onStarted();
+      };
+      recorder.onstop = complete;
+      recorder.onerror = () => stop(true);
+      recorder.start(500);
+    }
+    async function frame() {
+      try {
+        const data = await readFrame();
+        if (data && !stopping) {
+          const image = new Image();
+          image.src = 'data:image/jpeg;base64,'+data;
+          await image.decode();
+          if (stopping) return;
+          if (!recorder) openRecorder(image);
+          const scale = Math.min(canvas.width/image.naturalWidth,canvas.height/image.naturalHeight);
+          const width = image.naturalWidth*scale, height = image.naturalHeight*scale;
+          context.fillStyle = '#000';
+          context.fillRect(0,0,canvas.width,canvas.height);
+          context.drawImage(image,(canvas.width-width)/2,(canvas.height-height)/2,width,height);
+        }
+        if (!stopping) interval=setTimeout(frame,125);
+      } catch { stop(true); }
+    }
+    void frame();
+    return {finished, stop, get stopping() { return stopping; }};
+  }
 
   function previewFind(panel,slot,desktop,getHandle) {
     const button=panel.querySelector('[data-preview-find]');
@@ -279,6 +339,7 @@
       previewButton.setAttribute('aria-expanded','true');
 
       const tabs = [];
+      const order = H.bindTabOrder(list,tabs);
       let selected;
       function select(tab) {
         if (!tab || selected === tab) return;
@@ -297,6 +358,7 @@
         tab.view.layout();
       }
       function close(focus=false) {
+        order.dispose();
         tabs.splice(0).forEach(tab=>tab.view.destroy());
         preview = null;
         panel.remove();
@@ -312,6 +374,7 @@
         tabs.splice(index,1);
         tab.view.destroy();
         tab.row.remove();
+        order.refresh();
         if (tab===selected) select(tabs[Math.min(index,tabs.length-1)]);
         selected.button.focus();
       }
@@ -352,6 +415,7 @@
         remove.onclick = () => closeTab(tab);
         row.append(button,remove);
         list.insertBefore(row,next?.row || null);
+        order.refresh();
         body.insertBefore(tab.view.node,next?.view.node || null);
         select(tab);
         tab.view.focusAddress();
@@ -392,6 +456,9 @@
         (desktop.previewPick ? '<button class="btn sm" type="button" data-pick-element disabled>Pick element</button>' : '') +
         (desktop.previewScreenshot ? '<button class="btn sm" type="button" data-preview-screenshot disabled>Copy screenshot</button>' : '') +
         (desktop.previewAttach ? '<button class="btn sm" type="button" data-preview-attach disabled>Attach screenshot</button>' : '') +
+        (desktop.previewAttach ? '<button class="btn sm" type="button" data-preview-region disabled>Annotate region</button>' : '') +
+        (desktop.previewAttach && recordingType && HTMLCanvasElement.prototype.captureStream
+          ? '<button class="btn sm" type="button" data-preview-record title="Record a silent clip of up to 30 seconds" disabled>Record preview</button>' : '') +
         (desktop.previewConsole ? '<button class="btn sm" type="button" data-preview-console aria-expanded="false" disabled>' +
           (desktop.previewNetwork ? 'Diagnostics' : 'Console') + '</button>' : '') +
         (desktop.previewFind ? '<button class="btn sm" type="button" data-preview-find aria-expanded="false" disabled>Find in preview</button>' : '') +
@@ -403,10 +470,13 @@
       const pick = panel.querySelector('[data-pick-element]');
       const screenshot = panel.querySelector('[data-preview-screenshot]');
       const attach = panel.querySelector('[data-preview-attach]');
+      const region = panel.querySelector('[data-preview-region]');
+      const record = panel.querySelector('[data-preview-record]');
       const viewport = panel.querySelector('[data-preview-viewport]');
       const back = panel.querySelector('[data-preview-back]'), forward = panel.querySelector('[data-preview-forward]');
       const slot = panel.querySelector('.ws-preview-slot'), status = panel.querySelector('[role=status]');
       let handle, picking = false, copying = false, previewState, destroyed = false, visible = false, lastBounds = '';
+      let recording, recordingReady, clip, reviewOnStop;
       const consoleView=previewDiagnostics(panel,desktop,()=>handle);
       const findView=previewFind(panel,slot,desktop,()=>handle);
       let navigation, displayedAddress = initial;
@@ -417,14 +487,20 @@
       const texts = {loading:'Loading preview…',ready:'Preview ready',error:'Could not load the project preview',closed:'Preview closed'};
       const state = value => {
         previewState = value;
-        status.textContent = picking && value==='ready' ? 'Click an element or press Escape.' : texts[value];
+        status.textContent = recording ? recording.stopping ? 'Preparing recording…' : recordingReady ? 'Recording preview…' : 'Starting recording…'
+          : picking && value==='ready' ? 'Click an element or press Escape.' : texts[value];
         reload.disabled = !handle || value === 'loading';
         consoleView?.update();
         findView?.update(visible && value==='ready'&&!picking,navigation?.address);
-        note.disabled = picking || value !== 'ready';
-        for (const button of [screenshot,attach]) if (button) button.disabled = picking || copying || value!=='ready';
+        note.disabled = picking || !!recording || value !== 'ready';
+        for (const button of [screenshot,attach,region]) if (button) button.disabled = picking || copying || !!recording || value!=='ready';
         if (viewport) viewport.disabled = picking || copying || value!=='ready';
-        if (pick) { pick.disabled = value!=='ready'; pick.textContent = picking ? 'Cancel pick' : 'Pick element'; }
+        if (pick) { pick.disabled = !!recording || value!=='ready'; pick.textContent = picking ? 'Cancel pick' : 'Pick element'; }
+        if (record) {
+          record.disabled = !!recording?.stopping || !recording && !clip && (picking || copying || value!=='ready');
+          record.textContent = recording ? 'Stop recording' : clip ? 'Review recording' : 'Record preview';
+          record.toggleAttribute('data-recording',!!recording);
+        }
         if (back && forward) {
           back.disabled = !navigation?.back || value==='loading' || picking;
           forward.disabled = !navigation?.forward || value==='loading' || picking;
@@ -438,6 +514,7 @@
         const bounds = on ? [x,y,width,height].join(':') : '';
         if (visible!==on) {
           visible = on;
+          if (!on && recording) { recording.stop(); state(previewState); }
           consoleView?.setVisible(on);
           findView?.update(on && previewState==='ready' && !picking,navigation?.address);
         }
@@ -481,7 +558,10 @@
           const result = await desktop.projectPreview(id,displayedAddress,handle,previewCredential());
           if (!result.ok) throw Error(result.error);
           if (destroyed) { desktop.previewLayout(result.handle,null); return; }
-          if (handle!==result.handle) lastBounds = '';
+          if (handle!==result.handle) {
+            recording?.stop();
+            lastBounds = '';
+          }
           handle = result.handle;
           label(result.address);
           layout();
@@ -500,21 +580,71 @@
         const result=await desktop.previewViewport(handle,viewport.value).catch(()=>null);
         if (visible && !result?.ok) H.toast('Could not change the preview viewport');
       };
-      async function capture(toDraft) {
+      async function capture(target) {
         const token = handle;
         copying = true;
         state(previewState);
-        const result=await (toDraft ? desktop.previewAttach(token) : desktop.previewScreenshot(token)).catch(()=>null);
+        const result=await (target==='clipboard' ? desktop.previewScreenshot(token) : desktop.previewAttach(token)).catch(()=>null);
         copying = false;
         if (destroyed) return;
         state(previewState);
         if (token!==handle || !visible) return;
         if (!result?.ok) H.toast(result?.error || 'Could not capture the preview screenshot');
-        else if (!toDraft) H.toast('Preview screenshot copied');
+        else if (target==='clipboard') H.toast('Preview screenshot copied');
+        else if (target==='region') annotate(result);
         else draft.attachScreenshot(result.image);
       }
-      if (screenshot) screenshot.onclick = () => capture(false);
-      if (attach) attach.onclick = () => capture(true);
+      if (screenshot) screenshot.onclick = () => capture('clipboard');
+      if (attach) attach.onclick = () => capture('draft');
+      if (region) region.onclick = () => capture('region');
+      if (record) record.onclick = () => {
+        if (recording) {
+          reviewOnStop = true;
+          recording.stop();
+          state(previewState);
+          return;
+        }
+        if (clip) { reviewRecording(); return; }
+        if (!visible || previewState!=='ready') return;
+        const token = handle;
+        recordingReady = reviewOnStop = false;
+        const current = recording = startPreviewRecording(async () => {
+          if (!visible || token!==handle || previewState!=='ready') return null;
+          const shot = await desktop.previewAttach(token).catch(()=>null);
+          return visible && token===handle && shot?.ok ? shot.image : null;
+        }, () => { recordingReady = true; state(previewState); });
+        state(previewState);
+        void current.finished.then(blob => {
+          if (recording!==current || destroyed) return;
+          recording = undefined;
+          if (blob) clip = new File([blob],'preview-'+new Date().toISOString().replace(/[:.]/g,'-')+'.webm',{type:blob.type});
+          state(previewState);
+          if (clip && reviewOnStop && visible) reviewRecording();
+          else if (!clip && visible) H.toast('Could not capture a preview recording');
+        });
+      };
+      function reviewRecording() {
+        const file = clip, url = URL.createObjectURL(file);
+        H.openDialog({title:'Preview recording',submit:'Add to draft',
+          fields:'<video class="ws-preview-clip" aria-label="Recorded preview" controls playsinline></video>'+
+            '<div class="ws-preview-clip-actions"><a class="btn sm" data-download-clip>Download recording</a>'+
+            '<button class="btn sm" type="button" data-discard-clip>Discard recording</button></div>',
+          init(dialog) {
+            dialog.querySelector('video').src = url;
+            const link = dialog.querySelector('[data-download-clip]');
+            link.href = url; link.download = file.name;
+            dialog.querySelector('[data-discard-clip]').onclick = () => { clip = undefined; state(previewState); dialog.close(); };
+            dialog.addEventListener('close',()=>setTimeout(()=>URL.revokeObjectURL(url),1000),{once:true});
+          },
+          async onSubmit() {
+            if (destroyed || !await draft.attachUpload(file)) return 'Could not add the recording to this draft';
+            clip = undefined;
+            state(previewState);
+            return true;
+          },
+        });
+        layout();
+      }
       if (back && forward) {
         const navigate = async offset => {
           const result=await desktop.previewNavigate(handle,offset).catch(()=>null);
@@ -542,15 +672,34 @@
         if (token===handle && visible && previewState==='ready' && result?.ok) annotate(result);
       };
       function annotate(result) {
-        H.openDialog({title:'Annotate preview',submit:'Add to draft',
+        const withRegion = !!result.image;
+        const cropField = withRegion ? '<ui-image-cropper class="ws-preview-crop" aria-label="Preview region" min-width="16" min-height="16">' +
+          '<ui-image-cropper-viewport><ui-image-cropper-image><img alt="Current preview"></ui-image-cropper-image>' +
+          '<ui-image-cropper-selection aria-label="Crop selection"></ui-image-cropper-selection>' +
+          ['nw','ne','se','sw'].map(position => '<ui-image-cropper-handle position="'+position+'"></ui-image-cropper-handle>').join('') +
+          '</ui-image-cropper-viewport></ui-image-cropper>' : '';
+        H.openDialog({title:withRegion ? 'Annotate preview region' : 'Annotate preview',submit:'Add to draft',
+          text:withRegion ? 'Move or resize the selection to crop the screenshot.' : undefined,
           textHtml:result.selector ? '<code>'+esc(result.selector)+'</code>' : undefined,
-          fields:'<label class="field">Note<textarea class="input" name="note" rows="4" maxlength="2000" required></textarea></label>',
+          fields:cropField+'<label class="field">Note<textarea class="input" name="note" rows="4" maxlength="2000" required></textarea></label>',
+          init(dialog) {
+            if (withRegion) dialog.querySelector('ui-image-cropper').setAttribute('src','data:image/jpeg;base64,'+result.image);
+          },
           onSubmit(form) {
             const text = form.elements.note.value.trim();
             if (!text) return 'Enter a note about this page';
-            const context = `Preview note for ${result.address}\n${result.selector ? 'Element: '+result.selector+'\n' : ''}${text}`;
+            const detail = withRegion ? 'Region screenshot attached\n' : result.selector ? 'Element: '+result.selector+'\n' : '';
+            const context = `Preview note for ${result.address}\n${detail}${text}`;
             const previous = draft.text();
             if (previous.length + context.length + 2 > 200_000) return 'This note would make the draft too long';
+            if (withRegion) {
+              const cropper = form.querySelector('ui-image-cropper'), crop = cropper.crop;
+              const image = cropper.querySelector('img');
+              if (!crop?.width || !crop.height || !image.naturalWidth) return 'The screenshot is not ready to crop';
+              try {
+                if (!draft.attachScreenshot(image,crop)) return 'Remove an attachment or wait for the current image';
+              } catch (error) { return error.message; }
+            }
             draft((previous ? '\n\n' : '')+context,false);
             return true;
           }
@@ -563,6 +712,8 @@
         destroy() {
         destroyed = true;
         visible = false;
+        recording?.stop(true);
+        recording = clip = undefined;
         if (handle) desktop.previewLayout(handle,null);
         handle = undefined;
         consoleView?.close();

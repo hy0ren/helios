@@ -2,7 +2,8 @@ import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/pro
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { McpServer, ToolState, Master } from '../master.ts';
+import { SKILL_NAME, type McpServer, type ToolState, type Master } from '../master.ts';
+import { copySkill, inside, listSkillFiles } from '../skill-files.ts';
 
 // Shared by the five adapters: read a tool's files, and write back only what changed, atomically.
 export const readText = (p: string) => readFile(p, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
@@ -17,16 +18,19 @@ export async function listSkills(dir: string | null): Promise<string[]> {
   if (!dir) return [];
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   const out: string[] = [];
-  for (const e of entries) if (e.isDirectory() && await readText(join(dir, e.name, 'SKILL.md')) !== null) out.push(e.name);
+  // A symlinked folder counts (`npx skills` and some CLIs link skills in); a dangling link has no SKILL.md and is skipped.
+  for (const e of entries) if ((e.isDirectory() || e.isSymbolicLink()) && await readText(join(dir, e.name, 'SKILL.md')).catch(() => null) !== null) out.push(e.name);
   return out.sort();
 }
 
-// Skills copy SKILL.md from the master; instructions replace the tool's file. Nothing the master lacks is touched.
-export async function writeShared(o: { skills: string | null; instructions: string | null }, master: Pick<Master, 'skill'>, state: ToolState, only: string[]) {
+// Skills copy their whole folder from the master (pruned to match only where the hub created it); instructions replace
+// the tool's file. Nothing the master lacks is touched.
+export async function writeShared(o: { skills: string | null; instructions: string | null }, master: Pick<Master, 'skillDir'>, state: ToolState, only: string[]) {
   for (const item of only) {
-    if (item.startsWith('skill:') && o.skills) {
-      const name = item.slice(6), body = state.skillBodies ? state.skillBodies.get(name) : await master.skill(name);
-      if (typeof body === 'string' && /^[\w.-]{1,80}$/.test(name)) await writeIfChanged(join(o.skills, name, 'SKILL.md'), body);
+    if (item.startsWith('skill:') && o.skills && SKILL_NAME.test(item.slice(6))) {
+      const name = item.slice(6), src = await master.skillDir(name), dest = join(o.skills, name);
+      const want = state.skillFiles?.has(name) ? state.skillFiles.get(name)! : await listSkillFiles(src);
+      if (src && want?.has('SKILL.md')) await copySkill(src, want, await listSkillFiles(dest), rel => inside(dest, rel), !!state.hubSkills?.includes(name));
     }
     if (item === 'instructions' && o.instructions && state.instructions !== null) await writeIfChanged(o.instructions, state.instructions);
   }

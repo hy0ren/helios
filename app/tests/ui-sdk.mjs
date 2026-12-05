@@ -64,13 +64,19 @@ try {
   await toggle.focus();
   await page.keyboard.press('Space');
   assert.equal(await toggle.getAttribute('aria-checked'), 'true', 'Space turns the switch on');
-  const [on, arc] = await page.evaluate(() => {
+  /* the switch eases into its checked colour and slides its thumb across, so read them once they settle */
+  const arc = await page.evaluate(() => {
     const probe = document.createElement('i');
     probe.style.color = 'var(--arc)';
     document.body.append(probe);
-    return [getComputedStyle(document.querySelector('ui-switch')).backgroundColor, getComputedStyle(probe).color];
+    return getComputedStyle(probe).color;
   });
-  assert.equal(on, arc, 'a checked switch is drawn in arc');
+  await page.waitForFunction(arc => getComputedStyle(document.querySelector('ui-switch')).backgroundColor === arc, arc, { timeout: 2000 })
+    .catch(() => assert.fail('a checked switch is drawn in arc'));
+  await page.waitForFunction(() => {
+    const s = document.querySelector('ui-switch').getBoundingClientRect(), t = document.querySelector('ui-switch-thumb').getBoundingClientRect();
+    return s.right - t.right < 5;
+  }, null, { timeout: 2000 }).catch(() => assert.fail('the thumb slides to the checked end'));
   assert.deepEqual(problems, []);
   console.log('PASS ui-sdk');
 } finally {

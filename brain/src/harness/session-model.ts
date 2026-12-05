@@ -128,7 +128,7 @@ export interface Dependencies {
 export type Message = {id:string;text:string;at:string;localOnly?:true;from?:{id:string;title:string};sub?:string;chatReferences?:string[]};
 export type SteeringRequest = {text:string;localOnly:boolean;queuedTurnId?:string;resolve:(delivered:boolean)=>void};
 export type RecordLine = {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
-export interface Session {config:HarnessConfig;projectRoot?:string;worktreeCreatedAt?:number;worktreeGroup?:true;worktreeCleanup?:'pending'|'removed';worktreeSetup?:'pending'|'failed'|'ready';worktreeSetupAttempt?:string;worktreeSetupAt?:number;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;steerTarget?:string;steerClosed?:true;steerRequest?:SteeringRequest;steeredSize?:number;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
+export interface Session {config:HarnessConfig;projectRoot?:string;worktreeCreatedAt?:number;worktreeGroup?:true;worktreeCleanup?:'pending'|'removed';worktreeSetup?:'pending'|'failed'|'ready';worktreeSetupAttempt?:string;worktreeSetupAt?:number;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];queuePaused?:boolean;state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;steerTarget?:string;steerClosed?:true;steerRequest?:SteeringRequest;steeredSize?:number;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
 export const choices = ['Auto','Claude','Codex','Local general','Local coder','Free',...EXTERNAL];
 export const levels = ['cloud','summary','local'];
 export const escapeBody = (s:string) => s.replace(/^(\\*#)/gm,'\\$1');
@@ -300,7 +300,8 @@ export function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
   if(!ids.has(e.turnId))return false;
   switch(e.t){
     case 'user':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string')&&(e.queued===undefined||e.queued===true)&&(e.undelivered===undefined||typeof e.sub==='string'&&['stopped','error'].includes(e.undelivered))&&(e.from===undefined||typeof e.from?.id==='string'&&typeof e.from?.title==='string')&&(e.screenshot===undefined||e.screenshot===true&&!e.sub&&!e.from)
-      &&(e.imageCount===undefined||e.screenshot===true&&Number.isInteger(e.imageCount)&&e.imageCount>=2&&e.imageCount<=MAX_SCREENSHOTS);
+      &&(e.imageCount===undefined||e.screenshot===true&&Number.isInteger(e.imageCount)&&e.imageCount>=2&&e.imageCount<=MAX_SCREENSHOTS)
+      &&(e.queueResumed===undefined||e.queueResumed===true&&!e.from&&!e.sub);
     case 'text':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string');
     case 'tool_call':return typeof e.id==='string'&&typeof e.name==='string'&&['read','write','exec'].includes(e.risk)&&Object.hasOwn(e,'input');
     case 'tool_result':return typeof e.id==='string'&&typeof e.ok==='boolean'&&typeof e.summary==='string'&&(e.diff===undefined||typeof e.diff==='string')&&(e.session===undefined||typeof e.session==='string');
@@ -311,7 +312,8 @@ export function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
     case 'approval':return typeof e.id==='string'&&typeof e.action==='string'&&typeof e.detail==='string';
     case 'error':return typeof e.message==='string';
     case 'done':return (e.outcome===undefined||['success','error','permission_denied','interrupted'].includes(e.outcome))&&(e.deniedTools===undefined||Array.isArray(e.deniedTools)&&e.deniedTools.every((n:unknown)=>typeof n==='string'));
-    case 'queue_cancelled':return true;
+    case 'queue_cancelled':return e.queuePaused===undefined||e.queuePaused===false;
+    case 'queue_state':return typeof e.paused==='boolean';
     case 'steer':return validPrompt(e.v)&&(e.queuedTurnId===undefined||e.queuedTurnId!==e.turnId&&ids.has(e.queuedTurnId));
     case 'rewind':return Array.isArray(e.removed)&&e.removed[0]===e.turnId&&new Set(e.removed).size===e.removed.length&&e.removed.every((id:unknown)=>typeof id==='string'&&ids.has(id));
     case 'queue_edited':return validPrompt(e.text);

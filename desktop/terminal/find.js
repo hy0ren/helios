@@ -1,8 +1,8 @@
-window.createTerminalFind = (get, output) => {
+window.createTerminalFind = (get, output, control, scope) => {
   'use strict';
   const panel=get('terminal-find'), field=get('terminal-find-query'), status=get('terminal-find-status');
   const open=get('terminal-find-open'), prev=get('terminal-find-prev'), next=get('terminal-find-next');
-  const terminal=window.heliosTerminal;
+  const abort = new AbortController(), mac = /Mac|iP/.test(navigator.platform);
   let state, pane, key, timer, version=0, matches=[], index=-1, capped=false;
   function label(text) {
     status.textContent=text;
@@ -26,7 +26,7 @@ window.createTerminalFind = (get, output) => {
     timer=undefined;
     const binding=state, at=key, query=field.value, request=++version;
     if (!binding?.screen || panel.hidden || !query.trim()) return;
-    const result=await terminal.control('find',{query,generation:binding.generation},binding.tab,binding.handle).catch(()=>null);
+    const result=await control('find',{query,generation:binding.generation},binding.tab,binding.handle).catch(()=>null);
     if (panel.hidden || at!==key || query!==field.value || request!==version) return;
     if (!result?.ok) { clear('Search unavailable'); return; }
     const previous=matches[index];
@@ -59,9 +59,10 @@ window.createTerminalFind = (get, output) => {
   field.oninput=reset;
   prev.onclick=()=>move(-1);
   next.onclick=()=>move(1);
-  document.addEventListener('keydown',event=>{
-    if (document.querySelector('dialog[open]') || event.isComposing) return;
-    if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase()==='f' && !open.disabled) {
+  (scope || document).addEventListener('keydown',event=>{
+    if (document.querySelector('dialog[open]') || event.isComposing || event.defaultPrevented) return;
+    const modifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (modifier && !event.altKey && !event.shiftKey && event.key.toLowerCase()==='f' && !open.disabled) {
       event.preventDefault(); event.stopPropagation(); show();
     } else if (!panel.hidden && panel.contains(event.target)) {
       if (event.key==='Escape') {
@@ -70,8 +71,8 @@ window.createTerminalFind = (get, output) => {
         event.preventDefault(); move(event.shiftKey?-1:1);
       }
     }
-  },true);
-  return (value,active) => {
+  },{capture:true,signal:abort.signal});
+  function update(value,active) {
     const id=[value.handle,value.tab,value.generation,!!value.screen?.alternate].join(':');
     state=value; open.disabled=!state.screen;
     if (id!==key) {
@@ -82,5 +83,6 @@ window.createTerminalFind = (get, output) => {
       pane=active;
       schedule();
     }
-  };
+  }
+  return {update,destroy(){abort.abort();panel.hidden=true;reset();}};
 };

@@ -4,7 +4,7 @@
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/projects-live.mjs */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
@@ -85,6 +85,65 @@ try {
   await page.getByText('Test save failed', { exact: true }).waitFor();
   await page.evaluate(() => Helios.rerender());
   assert.equal(await steps.first().isChecked(), true, 'a failed edit reverts after a rerender');
+
+  const canonicalWork = await realpath(work);
+  const projectRoot = join(canonicalWork,'code');
+  const nested = join(projectRoot,'packages','web');
+  const external = join(canonicalWork,'external');
+  for (const folder of [nested,external]) {
+    await mkdir(folder,{recursive:true});
+    assert.equal(spawnSync('/usr/bin/git',['init','-q',folder],{env}).status,0);
+  }
+  await page.evaluate(() => Helios.navigate('projects', 'p-overview'));
+  await main.getByRole('button',{name:'Open code folder',exact:true}).click();
+  const codeDialog = page.getByRole('dialog',{name:'New project',exact:true});
+  await codeDialog.getByLabel('Folder',{exact:true}).fill(projectRoot);
+  const addDiscovered = codeDialog.getByRole('button',{name:'Add discovered repositories',exact:true});
+  await addDiscovered.waitFor();
+  const additional = codeDialog.getByRole('textbox',{name:'Repository folders'});
+  assert.equal(await additional.inputValue(),'');
+  await additional.fill(external);
+  await addDiscovered.click();
+  assert.equal(await additional.inputValue(),[external,nested].join('\n'));
+  const created = page.waitForResponse(r => new URL(r.url()).pathname==='/api/harness/sessions' && r.request().method()==='POST' && r.ok());
+  await codeDialog.getByRole('button',{name:'Create',exact:true}).click();
+  const {id} = await (await created).json();
+  const session = await page.evaluate(id => Helios.call('GET','/api/harness/sessions/'+id),id);
+  assert.equal(session.cwd,projectRoot);
+  assert.deepEqual(session.dirs,[external,nested]);
+  const draft=page.locator('.ws-win.focus .ws-dock textarea');
+  const source='# Heading\n\n**strong** and _emphasis_, then `code`';
+  await draft.fill(source);
+  const ranges=style=>page.evaluate(style=>Array.from(CSS.highlights.get('helios-draft-'+style) || [],range=>range.toString()),style);
+  await page.waitForFunction(()=>CSS.highlights.get('helios-draft-strong')?.size===1);
+  assert.deepEqual(await ranges('strong'),['strong']);
+  assert.deepEqual(await ranges('code'),['code']);
+  const hiddenMarkers=await ranges('marker');
+  assert.ok(hiddenMarkers.includes('**'));
+  await draft.evaluate((input, position)=>input.setSelectionRange(position,position),source.indexOf('strong')+1);
+  await page.waitForFunction(()=>![...(CSS.highlights.get('helios-draft-marker') || [])].some(range=>range.toString()==='**'));
+  await draft.selectText();
+  await page.waitForFunction(()=>!document.querySelector('.ws-win.focus .ws-draft-editor')?.hasAttribute('data-styled'));
+  assert.equal(await draft.inputValue(),source);
+  await draft.evaluate(input=>input.setSelectionRange(input.value.length,input.value.length));
+  await draft.dispatchEvent('compositionstart',{bubbles:true});
+  await page.waitForFunction(()=>!document.querySelector('.ws-win.focus .ws-draft-editor')?.hasAttribute('data-styled'));
+  await draft.dispatchEvent('compositionend',{bubbles:true});
+  await page.waitForFunction(()=>document.querySelector('.ws-win.focus .ws-draft-editor')?.hasAttribute('data-styled'));
+  await page.evaluate(()=>Helios.openSettings('general'));
+  const liveMarkdown = page.getByRole('switch',{name:'Live Markdown',exact:true});
+  await liveMarkdown.waitFor();
+  assert.equal(await liveMarkdown.getAttribute('aria-checked'),'true');
+  await liveMarkdown.press('Space');
+  await page.waitForFunction(()=>!Helios.prefs.flag('projectMarkdown'));
+  await page.evaluate(()=>Helios.closeSettings());
+  await draft.focus();
+  await page.waitForFunction(()=>!CSS.highlights.get('helios-draft-strong')?.size);
+  await page.evaluate(()=>Helios.prefs.set('projectMarkdown','1'));
+  await page.waitForFunction(()=>CSS.highlights.get('helios-draft-strong')?.size===1);
+  const sent = page.waitForRequest(r => r.method()==='POST' && new URL(r.url()).pathname==='/api/harness/sessions/'+id+'/messages');
+  await draft.press('Enter');
+  assert.equal((await sent).postDataJSON().text,source);
 
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);

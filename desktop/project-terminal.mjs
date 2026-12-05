@@ -1,4 +1,4 @@
-import { WebContentsView, ipcMain, session } from 'electron';
+import { WebContentsView, clipboard, ipcMain, session } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +52,7 @@ function plainOutput() {
   };
 }
 
-export function registerProjectTerminals({ app, getWindow, isMainPage, folder, reportWorktreeSetup, confirmBackgroundActions }) {
+export function registerProjectTerminals({ app, getWindow, isMainPage, folder, reportWorktreeSetup, confirmBackgroundActions, copyText = text=>clipboard.writeText(text) }) {
   const terminalSession = session.fromPartition('helios-project-terminal');
   terminalSession.setPermissionRequestHandler((_wc,_name,done)=>done(false));
   terminalSession.setPermissionCheckHandler(()=>false);
@@ -244,7 +244,14 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder, r
     wc.setWindowOpenHandler(()=>({action:'deny'}));
     const entry = { owner, id, path, project, settled, view, handle:randomUUID(), tabs:[], nextTab:1, splitRatios:{right:50,down:50}, seenActionOutput:new Set() };
     wc.on('before-input-event',(event,input)=>{
-      if (visible===entry && !entry.suspended) projectTerminalShortcut(event,input,owner.webContents);
+      if (visible!==entry || entry.suspended) return;
+      if (input.type==='keyDown' && input.meta && input.shift && !input.alt && !input.control &&
+          ['BracketLeft','BracketRight'].includes(input.code)) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) wc.send('helios:terminal-cycle',input.code==='BracketLeft' ? -1 : 1);
+        return;
+      }
+      projectTerminalShortcut(event,input,owner.webContents);
     });
     const saved = history.read(id,path);
     entry.keepHistory = !!saved;
@@ -675,6 +682,13 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder, r
       const page = tab.screen?.history(value.from, value.count);
       return page ? {ok:true,page} : denied();
     }
+    if (action === 'copy-output') {
+      if (value !== tab.generation) return denied();
+      const text=tab.actionOutput || !tab.screen ? tab.text : tab.screen.copyText();
+      if (!text?.trim()) return {ok:false,error:'There is no terminal output to copy'};
+      copyText(text);
+      return {ok:true};
+    }
     if (action === 'find') {
       if (!tab.screen || value?.generation!==tab.generation || typeof value.query!=='string' ||
         !value.query.trim() || value.query.length>160) return denied();
@@ -723,6 +737,21 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder, r
       selectTab(entry,selected);
       touchHistory(entry);
       send(entry);
+      return {ok:true};
+    }
+    if (action === 'tab-move') {
+      const {id,target,side} = value ?? {};
+      const from = entry.tabs.findIndex(item=>item.id===id);
+      const anchor = entry.tabs.findIndex(item=>item.id===target);
+      if (from<0 || anchor<0 || !['before','after'].includes(side)) return denied();
+      const edge = anchor + (side==='after' ? 1 : 0);
+      const to = edge - (from<edge ? 1 : 0);
+      if (to!==from) {
+        const [moved] = entry.tabs.splice(from,1);
+        entry.tabs.splice(to,0,moved);
+        touchHistory(entry);
+        send(entry);
+      }
       return {ok:true};
     }
     if (action === 'tab-rename') {

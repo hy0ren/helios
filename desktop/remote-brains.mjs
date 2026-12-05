@@ -50,6 +50,12 @@ export function createRemoteBrains({ BrowserWindow, session, icon, external, tes
       webPreferences:{partition,contextIsolation:true,nodeIntegration:false,sandbox:true,
         ...(preload ? {preload,additionalArguments:['--helios-remote-preview='+origin]} : {})}});
     onWindow?.(window,origin);
+    window.webContents.on('before-input-event',(_event,input)=>{
+      if (input.type!=='keyDown' && input.type!=='keyUp') return;
+      const workspaceTab = input.type==='keyDown' && input.meta && input.shift && !input.alt && !input.control &&
+        ['BracketLeft','BracketRight'].includes(input.code);
+      window.webContents.setIgnoreMenuShortcuts(workspaceTab);
+    });
     window.on('page-title-updated', event => event.preventDefault());
     const guard = event => { if (!sameOrigin(event.url)) event.preventDefault(); };
     for (const name of ['will-navigate','will-frame-navigate','will-redirect']) window.webContents.on(name,guard);

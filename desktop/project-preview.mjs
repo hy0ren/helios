@@ -453,7 +453,8 @@ export function registerProjectPreview({getWindow,isMainPage,remoteOwner=()=>nul
         const shot=Math.max(width,height)>1280 ? image.resize(width>=height ? {width:1280} : {height:1280}) : image;
         const bytes=shot.toJPEG(82);
         if (!bytes.length || bytes.length>576_000) return {ok:false,error:'The screenshot is too large to attach'};
-        return {ok:true,image:bytes.toString('base64')};
+        const address=new URL(entry.wc.getURL());
+        return {ok:true,image:bytes.toString('base64'),address:address.origin+address.pathname};
       }
       copyImage(image);
       return {ok:true};

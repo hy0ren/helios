@@ -264,7 +264,7 @@
     if (ext === 'css') return { cls: 'ws-ft-css', txt: '{}' };
     if (ext === 'html' || ext === 'svg') return { cls: 'ws-ft-html', txt: '</>' };
     if (ext === 'json' || ext === 'webmanifest') return { cls: 'ws-ft-json', txt: '{}' };
-    if (ext === 'md') return { cls: 'ws-ft-md', txt: 'M' };
+    if (ext === 'md') return { cls: 'ws-ft-md', txt: 'MD' };
     return { cls: 'ws-ft-doc', txt: '·' };
   }
   function splitPath(p) {
@@ -432,11 +432,11 @@
     const tabs = isProj
       ? [['review', 'Review'], ['graph', 'Graph'], ['files', 'Files'], ['details', 'Details']]
       : [['review', 'Review'], ['graph', 'Graph'], ['files', 'Files'], ['plugins', 'Plugins']];
-    panel.innerHTML = `<div class="ws-sp-resizer" role="separator" aria-orientation="vertical" title="Drag to resize"></div>` +
+    panel.innerHTML = `<div class="ws-sp-resizer" aria-hidden="true" title="Drag to resize"></div>` +
       `<div class="ws-sp-head">` +
-      `<div class="ws-sp-tabs" role="tablist">${tabs.map(([id, label]) => `<button type="button" class="ws-sp-tab${tab === id ? ' active' : ''}" data-sp-tab="${id}" role="tab" aria-selected="${tab === id}">${id === 'review' ? MENU_IC.reviewDiff : id === 'graph' ? MENU_IC.git : ''}<span>${label}</span></button>`).join('')}` +
+      `<div class="ws-sp-tabs" role="group" aria-label="Side panel view">${tabs.map(([id, label]) => `<button type="button" class="ws-sp-tab${tab === id ? ' active' : ''}" data-sp-tab="${id}" aria-pressed="${tab === id}">${id === 'review' ? MENU_IC.reviewDiff : id === 'graph' ? MENU_IC.git : ''}<span>${label}</span></button>`).join('')}` +
       `<button type="button" class="btn btn-icon ws-sp-plus" aria-label="Quick open or add context" title="Open project files">${H.icon('plus')}</button></div>` +
-      `<div class="ws-sp-head-actions"><button type="button" class="btn btn-icon ws-sp-expand" aria-label="Toggle full panel width" aria-pressed="${panel.classList.contains('ws-sp-expanded')}" title="Expand panel">${HEAD_IC.expand}</button>` +
+      `<div class="ws-sp-head-actions"><button type="button" class="btn btn-icon ws-sp-expand" aria-label="Full width" aria-pressed="${panel.classList.contains('ws-sp-expanded')}" title="Full width">${HEAD_IC.expand}</button>` +
       `<button type="button" class="btn btn-icon ws-sp-close" aria-label="Close side panel" title="Close panel">${HEAD_IC.panel}</button></div></div>` +
       `<div class="ws-sp-body"><p class="faint">Loading…</p></div>`;
     panel.querySelector('.ws-sp-close').onclick = () => toggleSidePanel(w, false);
@@ -572,7 +572,7 @@
         diffsEl.replaceChildren();
         filesEl.replaceChildren();
         if (!filtered.length) {
-          diffsEl.innerHTML = `<p class="faint" style="padding:14px">${allFiles.length ? 'No matching files in this scope.' : 'Working tree clean — no uncommitted changes.'}</p>`;
+          diffsEl.innerHTML = `<p class="faint" style="padding:14px">${allFiles.length ? 'No matching files in this scope.' : 'No uncommitted changes.'}</p>`;
           filesEl.innerHTML = '<p class="faint" style="padding:10px">No files</p>';
           updateTotals();
           return;
@@ -588,9 +588,9 @@
           head.innerHTML = `<span class="ws-ft ${badge.cls}">${esc(badge.txt)}</span>` +
             `<span class="ws-rv-fname">${esc(name)}</span>` +
             (dir ? `<span class="ws-rv-fdir">${esc(dir)}</span>` : '') +
-            `<button type="button" class="ws-rv-stage" title="Click to ${si.nextLabel}">${esc(si.label)}</button>` +
+            `<button type="button" class="ws-rv-stage" aria-label="${esc(si.label)}, ${esc(si.nextLabel.toLowerCase())} ${esc(name)}" title="${esc(si.nextLabel)}">${esc(si.label)}</button>` +
             `<span class="ws-rv-card-stats"></span>` +
-            `<button type="button" class="ws-rv-chev" aria-expanded="${!isCollapsed}" aria-label="Toggle file diff">▾</button>`;
+            `<button type="button" class="ws-rv-chev" aria-expanded="${!isCollapsed}" aria-label="Show diff for ${esc(name)}">▾</button>`;
           const cardBody = document.createElement('div');
           cardBody.className = 'ws-rv-code';
           cardBody.hidden = isCollapsed;
@@ -831,6 +831,18 @@
         log.parentElement.style.setProperty('--ws-scrollbar', (log.offsetWidth - log.clientWidth) / 2 + 'px');
       });
       w.logSize.observe(log);
+      /* scrolled up while a reply runs: a quiet sign Helios is still working, which jumps back to the latest */
+      const dots = document.createElement('button');
+      dots.type = 'button'; dots.className = 'ws-thinking'; dots.inert = true; dots.setAttribute('aria-hidden', 'true');
+      dots.setAttribute('aria-label', 'Helios is working, jump to latest'); dots.dataset.tip = 'Jump to latest';
+      dots.innerHTML = '<i></i><i></i><i></i>';
+      (w.pane.node.querySelector('.ws-dock') || w.pane.node).append(dots);
+      w.thinking = () => {
+        const show = w.el.dataset.s === 'run' && log.scrollHeight - log.scrollTop - log.clientHeight > 80;
+        dots.toggleAttribute('data-show', show); dots.inert = !show; dots.setAttribute('aria-hidden', String(!show));
+      };
+      log.addEventListener('scroll', w.thinking, { passive: true });
+      dots.onclick = () => log.scrollTo({ top: log.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     }
     w.el.querySelector('[data-ws="menu"]').hidden = !w.pane.menu;
     const hideExtras = !w.pane.menu && !w.pane.rename;
@@ -887,6 +899,7 @@
     const p = w.pane, title = p.title(), extra = p.headHtml ? p.headHtml() : '';
     const state = p.state() || '';
     w.el.dataset.s = state;
+    w.thinking?.();
     /* the list shows which conversations are working or waiting on Daniel */
     if (state !== w.s) { w.s = state; clearTimeout(treeTimer); treeTimer = setTimeout(() => H.chatsTree && H.chatsTree(), 50); }
     w.el.querySelector('.ws-title').textContent = title;
@@ -931,7 +944,7 @@
   }
   function newTab() {
     open(newDraftLeaf(),'tab');
-    wins.get(focusKey)?.el.querySelector('.ws-dock textarea')?.focus();
+    wins.get(focusKey)?.el.querySelector('.ws-dock .comp-input textarea')?.focus();
   }
   function canMoveTab(k, to) {
     const from = tabs.indexOf(k);
@@ -1578,6 +1591,9 @@
         const list = dialog.querySelector('.ws-fp-list'), note = dialog.querySelector('.ws-fp-note'), empty = dialog.querySelector('.ws-fp-empty'), error = dialog.querySelector('.dlg-error');
         /* the box shows the path as browsed (Documents/GitHub); choosing it hands back where it really is */
         const setPath = (shown, real) => { pickedPath = path.value = shown; pickedReal = real; };
+        /* a path typed or pasted while a folder loads is Daniel's: the load doesn't write over it, until he browses again */
+        let typed = false;
+        path.addEventListener('input', () => { typed = true; });
         const place = (label, folder) => `<button type="button" class="ws-fp-place" data-go="${esc(folder)}" title="${esc(folder)}">${ENV_IC.folder}<span>${esc(label)}</span></button>`;
         const load = async (folder, query = '') => {
           const mine = ++seq;
@@ -1596,7 +1612,7 @@
                 .map(([label, rel]) => place(label, result.home + rel)).join('') +
               (recent.length ? '<span class="ws-fp-head">Recent</span>' + recent.map(f => place(f.split('/').pop() || f, f)).join('') : '');
             view = result;
-            if (!query) { setPath(result.path, result.real); try { localStorage.setItem(LAST, result.path); } catch {} }
+            if (!query && !typed) { setPath(result.path, result.real); try { localStorage.setItem(LAST, result.path); } catch {} }
             paint();
           } catch (err) {
             if (mine !== seq || !dialog.open) return;
@@ -1605,7 +1621,7 @@
             error.hidden = false;
           } finally { if (mine === seq) list.removeAttribute('aria-busy'); }
         };
-        const go = folder => { q.value = ''; clearTimeout(timer); load(folder); };
+        const go = folder => { q.value = ''; typed = false; clearTimeout(timer); load(folder); };
         function paint() {
           const parts = view.path === view.home ? [] : view.path.slice(view.home.length + 1).split('/');
           crumbs.innerHTML = [['Home', view.home], ...parts.map((p, i) => [p, view.home + '/' + parts.slice(0, i + 1).join('/')])]

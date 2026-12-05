@@ -38,7 +38,7 @@
     const scoped = typeof win?.apply==='function';
     const project = scoped && !win.chat;
     const flag = key=>win?.flag ? !!win.flag(key) : H.prefs.flag(key);
-    const drafts = new Map(), wanted = thinking || H.prefs.effort();
+    const drafts = new Map(), tentative = new Map(), wanted = thinking || H.prefs.effort();
     const draftFor = row => {
       const id = row.provider+'\n'+row.model;
       if (!drafts.has(id)) drafts.set(id,{flags:{}});
@@ -51,7 +51,7 @@
     box.setAttribute('role','group'); box.setAttribute('aria-label','Model and intelligence');
     box.innerHTML =
       '<div class="mp-head"><button type="button" class="mp-back" aria-label="All providers" hidden>'+ic('chevron-left','s16')+'</button><strong class="mp-title">Provider</strong><kbd>esc</kbd></div>'+
-      '<div class="mp-search">'+ic('search','s16')+'<input class="mp-q" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="mp-list" aria-label="Search models" placeholder="Search models…" spellcheck="false" autocomplete="off" maxlength="80"></div>'+
+      '<div class="mp-search">'+ic('search','s16')+'<input class="mp-q" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="mp-list" aria-label="Search models" aria-keyshortcuts="Control+Shift+ArrowUp Control+Shift+ArrowDown Meta+Shift+ArrowUp Meta+Shift+ArrowDown" placeholder="Search models…" spellcheck="false" autocomplete="off" maxlength="80"></div>'+
       '<div class="mp-list" id="mp-list" role="listbox" aria-label="Providers"></div>'+
       '<div class="mp-tune" hidden><div class="mp-range"><div class="mp-range-head"><label for="mp-effort">Intelligence</label><output class="mp-level" for="mp-effort"></output></div>'+
       '<input class="mp-slider" id="mp-effort" type="range" min="0" step="1"><div class="mp-endpoints" aria-hidden="true"><span></span><span></span></div></div>'+
@@ -64,6 +64,8 @@
       status = $('.mp-status'), add = $('.mp-add'), apply = $('.mp-apply');
     const named = id=>id.charAt(0).toUpperCase()+id.slice(1);
     const choice = key=>String(catalog.choices?.[key] || '');
+    const modelLabel = (key,id)=>registry[key]?.models?.find(item=>item.id===id)?.label ||
+      (key==='claude' && ['opus','sonnet','haiku'].includes(id) ? named(id) : id);
     const selectedModel = (name,key)=>scoped && cloud.has(key) ? (name===current ? win.model || '' : null) : choice(key);
     function build() {
       const out = [], seen = new Set(), push = row=>{
@@ -76,7 +78,9 @@
         const key = keys[name];
         if (cloud.has(key) && !scoped && !catalog.choices) push({provider:name,model:'',name,about});   /* no saved choices to change: the provider alone */
         else if (cloud.has(key)) {
-          if (scoped || key!=='claude' || !choice(key)) push({provider:name,model:'',name,note:scoped ? 'Provider default' : 'Default',about});
+          const inherited = project && choice(key) ? modelLabel(key,choice(key)) : '';
+          if (scoped || key!=='claude' || !choice(key)) push({provider:name,model:'',name,inherited,
+            note:inherited ? 'Global default: '+inherited : scoped ? 'Provider default' : 'Default',about});
           for (const item of registry[key]?.models || []) { const label = item.label || item.id; push({provider:name,model:item.id,name:key==='claude' && !/^claude/i.test(label) ? 'Claude '+label : label}); }
           for (const id of catalog[key] || []) push({provider:name,model:id,name:key==='claude' ? 'Claude '+named(id) : id});
           const saved = selectedModel(name,key); if (saved) push({provider:name,model:saved,name:saved});
@@ -105,15 +109,16 @@
       return out;
     }
     const sameModel = (a,b)=>!!a && !!b && a.provider===b.provider && a.model===b.model && !a.items;
-    function open(provider) {
+    function open(provider, keepSearch = false) {
       if (busy) return;
       const from = within || current;
-      within = provider; q.value = '';
+      within = provider;
+      if (!keepSearch) q.value = '';
       $('.mp-back').hidden = !provider;
       $('.mp-title').textContent = provider ? provider+' models' : 'Provider';
       list.setAttribute('aria-label',provider ? provider+' models' : 'Providers');
       q.placeholder = provider ? 'Search '+provider+' models…' : 'Search providers or models…';
-      selected = provider ? rows.find(row=>row.provider===provider && !row.disabled && (row.current || row.active))
+      selected = provider ? tentative.get(provider) || rows.find(row=>row.provider===provider && !row.disabled && (row.current || row.active))
         || rows.find(row=>row.provider===provider && !row.disabled) : null;
       render(provider ? row=>sameModel(row,selected) : row=>row.provider===from);
       tune();
@@ -173,7 +178,8 @@
       const exact = row && H.exactModelCaps(row.provider,model);
       pendingCaps = !!(row && H.live && cloud.has(keys[row.provider]) && validModel(model) && !exact);
       view = !row || pendingCaps ? {levels:[],toggles:[],shown:''} : viewFor(row,exact);
-      $('.mp-choice').textContent = row ? (row.model && !row.name.startsWith(row.provider) ? row.provider+' / '+row.name : row.name) : '';
+      $('.mp-choice').textContent = row?.inherited ? row.provider+' / '+row.inherited+' (global default)' :
+        row ? (row.model && !row.name.startsWith(row.provider) ? row.provider+' / '+row.name : row.name) : '';
       add.hidden = !H.live || !H.addLocalModel || !/^Local /.test(within);
       status.textContent = pendingCaps ? 'Checking model options…' : '';
       paintTune();
@@ -223,8 +229,9 @@
       if (!row || row.disabled || loading || busy) return;
       if (row.drill) { open(row.provider); q.focus(); return; }
       selected = row.items ? row.items[0] : row;
+      tentative.set(selected.provider,selected);
       render(candidate=>sameModel(candidate,row) || (row.items && candidate.provider===row.provider));
-      tune();
+      return tune();
     }
     async function commit() {
       const row = selected;
@@ -265,10 +272,37 @@
       close(true);
     }
     box.addEventListener('keydown',e=>{
+      if (e.defaultPrevented || e.isComposing) return;
       const inInput = e.target===q;
-      if (e.key==='Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
-      else if (e.key==='Backspace' && inInput && within && !q.value) { e.preventDefault(); open(''); }
-      else if (inInput && (e.key==='ArrowDown' || e.key==='ArrowUp')) { e.preventDefault(); move(e.key==='ArrowDown' ? 1 : -1); }
+      if (e.key==='Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
+      if (!loading && !busy && !e.altKey && e.shiftKey && (e.metaKey || e.ctrlKey) && (e.key==='ArrowDown' || e.key==='ArrowUp')) {
+        const names = providers().filter(row=>row.drill && !row.disabled).map(row=>row.provider);
+        if (!names.length) return;
+        const step = e.key==='ArrowDown' ? 1 : -1;
+        const at = names.indexOf(within || shown[hi]?.provider || current);
+        e.preventDefault(); e.stopPropagation();
+        const next = at<0 ? (step>0 ? 0 : names.length-1) : (at+step+names.length)%names.length;
+        open(names[next],true);
+        q.focus();
+        return;
+      }
+      if (inInput && !q.value && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !busy && !loading) {
+        if (within && (e.key==='ArrowLeft' || e.key==='Backspace')) { e.preventDefault(); open(''); return; }
+        if (e.key==='ArrowRight') {
+          const row = shown[hi];
+          if (!row || row.disabled) return;
+          e.preventDefault();
+          if (row.drill) pick(row);
+          else {
+            const picking = pick(row), model = selected;
+            void picking?.then(()=>{
+              if (handle.open && sameModel(model,selected) && document.activeElement===q && !slider.disabled) slider.focus();
+            });
+          }
+          return;
+        }
+      }
+      if (inInput && (e.key==='ArrowDown' || e.key==='ArrowUp') && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); move(e.key==='ArrowDown' ? 1 : -1); }
       else if (inInput && e.key==='Enter') {
         e.preventDefault();
         const row = shown[hi];

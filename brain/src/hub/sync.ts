@@ -1,10 +1,11 @@
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { EventLog } from '../log.ts';
 import type { createPolicy } from '../policy.ts';
 import type { Approvals } from '../approvals.ts';
-import { SECRET, type McpServer, type ToolAdapter, type ToolState, type Master } from './master.ts';
+import { SECRET, SKILL_NAME, type McpServer, type ToolAdapter, type ToolState, type Master } from './master.ts';
+import { copySkill, fileChanges, inside, listSkillFiles, LIMIT_TEXT, TooLarge } from './skill-files.ts';
 
 export interface Change { key: string; tool: string; item: string; change: 'add' | 'update' | 'remove'; diff: string; createdByHub: boolean }
 const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', opencode: 'OpenCode' };
@@ -39,6 +40,11 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
   async function plan() {
     const m = await d.master.read(), created = await d.master.created(), states = await Promise.all(d.adapters.map(a => a.read()));
     const skillBodies = new Map(await Promise.all(m.skills.map(async name => [name, await d.master.skill(name)] as const)));
+    // Whole folders, compared file by file. A master skill over the size limit (edited by hand) is left alone, and said so.
+    const large = (e: unknown) => { if (e instanceof TooLarge) return 'large' as const; throw e; };
+    const listed = new Map(await Promise.all(m.skills.map(async name => [name, await listSkillFiles(await d.master.skillDir(name)).catch(large)] as const)));
+    const skillFiles = new Map([...listed].map(([n, l]) => [n, l === 'large' ? null : l]));
+    const tooLarge = new Set([...listed].filter(([, l]) => l === 'large').map(([n]) => n));
     const changes: Change[] = [], onlyIn: Record<string, string[]> = {};
     const push = (tool: string, item: string, change: Change['change'], diff: string) =>
       changes.push({ key: `${tool}:${item}`, tool, item, change, diff, createdByHub: (created[tool] ?? []).includes(item) });
@@ -53,10 +59,15 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
       for (const name of Object.keys(s.mcp)) if (!m.mcp[name]) (mine.includes(name) ? push(a.id, name, 'remove', diffOf(`${a.id}: remove ${name}`, s.mcp[name], undefined)) : own.push(name));
       if (a.has.skills) {
         for (const [name, want] of skillBodies) {
-          if (want === null) continue;
-          const have = s.skills.includes(name) ? await a.skill(name) : null;
-          if (have === null) push(a.id, `skill:${name}`, 'add', diffOf(`${a.id}: add skill ${name}`, undefined, want));
-          else if (have !== want) push(a.id, `skill:${name}`, 'update', diffOf(`${a.id}: update skill ${name}`, have, want));
+          const files = skillFiles.get(name);
+          if (want === null || !files) continue;
+          const haveFiles = s.skills.includes(name) ? await listSkillFiles(await a.skillDir(name)).catch(large) : null;
+          if (haveFiles === 'large') continue;
+          const have = haveFiles ? await a.skill(name) : null;
+          // Extra files are part of the difference only in a folder the hub created: only there may a sync remove them.
+          const extra = fileChanges(haveFiles, files, mine.includes(`skill:${name}`)), tail = extra.length ? `\nFiles:\n${extra.join('\n')}` : '';
+          if (have === null) push(a.id, `skill:${name}`, 'add', diffOf(`${a.id}: add skill ${name}`, undefined, want) + tail);
+          else if (have !== want || extra.length) push(a.id, `skill:${name}`, 'update', diffOf(`${a.id}: update skill ${name}`, have === want ? undefined : have, have === want ? undefined : want) + tail);
         }
         for (const name of s.skills) if (!m.skills.includes(name) && !mine.includes(`skill:${name}`)) own.push(`skill:${name}`);
       }
@@ -64,21 +75,23 @@ export function createHub(d: { adapters: ToolAdapter[]; master: Master; log: Eve
         push(a.id, 'instructions', s.instructions === null ? 'add' : 'update', diffOf(`${a.id}: ${s.instructions === null ? 'add' : 'update'} instructions`, s.instructions, m.instructions));
       if (own.length) onlyIn[a.id] = own;
     }
-    return { changes, onlyIn, states, m, created, skillBodies };
+    return { changes, onlyIn, states, m, created, skillBodies, skillFiles, tooLarge };
   }
 
   async function write(approved: Change[]) {
-    const { changes, states, m, created, skillBodies } = await plan();
+    const { changes, states, m, created, skillFiles } = await plan();
     // Only what Daniel saw: a change whose diff moved since the approval is skipped, never written blind.
     const now = changes.filter(c => approved.some(a => a.key === c.key && a.diff === c.diff));
     for (const [i, a] of d.adapters.entries()) {
       const mine = now.filter(c => c.tool === a.id);
       if (!mine.length) continue;
-      const state: ToolState = { ...states[i], mcp: { ...states[i].mcp }, instructions: m.instructions, skillBodies };
+      const state: ToolState = { ...states[i], mcp: { ...states[i].mcp }, instructions: m.instructions, skillFiles,
+        hubSkills: (created[a.id] ?? []).filter(k => k.startsWith('skill:')).map(k => k.slice(6)) };
       for (const c of mine) if (!c.item.startsWith('skill:') && c.item !== 'instructions') { if (c.change === 'remove') delete state.mcp[c.item]; else state.mcp[c.item] = toolForm(m.mcp[c.item]); }
       await a.write(state, mine.map(c => c.item));
       const set = new Set(created[a.id] ?? []);
-      for (const c of mine) (c.change === 'remove' ? set.delete(c.item) : set.add(c.item));
+      // Updating a tool's own skill folder doesn't make it the hub's: its extra files stay safe from later prunes.
+      for (const c of mine) (c.change === 'remove' ? set.delete(c.item) : c.change === 'add' || !c.item.startsWith('skill:') ? set.add(c.item) : null);
       created[a.id] = [...set].sort();
       await d.master.setCreated(created);
       await d.log.append({ type: 'run', agent: 'sync', tool: a.id, outcome: 'done', title: `Synced ${mine.length} ${mine.length === 1 ? 'item' : 'items'} to ${NAMES[a.id]}`,
@@ -151,7 +164,7 @@ function mcpMeta(s: McpServer | undefined) {
 
   // The prototype's Tool rows: one per hub item, a state per tool (ok, diff, miss, wait).
   async function records() {
-    const { changes, m, states, skillBodies } = await plan(), at = new Date().toISOString();
+    const { changes, m, states, skillBodies, tooLarge } = await plan(), at = new Date().toISOString();
     const st = (item: string) => d.adapters.map(a => {
       const c = changes.find(x => x.key === `${a.id}:${item}`);
       if (waiting.has(`${a.id}:${item}`)) return 'wait';
@@ -163,7 +176,7 @@ function mcpMeta(s: McpServer | undefined) {
     const base = (id: string) => ({ id, upd: 'Now', createdAt: at, updatedAt: at, provenance: { kind: 'vault', ref: id.startsWith('skill:') ? 'Tools/skills' : id === 'instructions' ? 'Tools/AGENTS.md' : 'Tools/mcp.json' } });
     return [
       ...(m.instructions !== null ? [{ ...base('instructions'), g: 'Instruction files', name: 'AGENTS.md', sub: 'Global', kind: 'Instructions', st: st('instructions'), what: 'Your global instructions for every coding tool.' }] : []),
-      ...m.skills.map(n => ({ ...base(`skill:${n}`), g: 'Skills', name: n, sub: 'Skill', kind: 'Skill', st: st(`skill:${n}`), what: skillDesc(skillBodies.get(n)), family: family(`skill:${n}`) })),
+      ...m.skills.map(n => ({ ...base(`skill:${n}`), g: 'Skills', name: n, sub: 'Skill', kind: 'Skill', st: st(`skill:${n}`), what: tooLarge.has(n) ? `Over the skill limit (${LIMIT_TEXT}), so Sync leaves it alone.` : skillDesc(skillBodies.get(n)), family: family(`skill:${n}`) })),
       ...Object.entries(m.mcp).map(([n, s]) => ({ ...base(`mcp:${n}`), g: 'MCP servers', name: n, sub: s.url ? 'Remote' : 'Local', kind: 'MCP server',
         st: st(n), what: s.url ? `Connects to ${s.url}` : `Runs ${[s.command, ...(s.args ?? [])].join(' ')}`, meta: mcpMeta(s), family: family(n) })),
       ...outside(states, 'skill:', s => s.skills.filter(n => !m.skills.includes(n))),
@@ -199,14 +212,15 @@ export type Hub = ReturnType<typeof createHub>;
 
 // Hermes reads skills only from its external dir (read-only to it, Daniel's): exactly the hub skills its realm links
 // (`skill:<name>` in realm.tools). Nothing from a skill marketplace ever lands here.
-export async function linkHermesSkills(d: { master: Pick<Master, 'skill'>; dir: string; linked: string[] }) {
+// Each is the whole folder, matched to the master exactly; one over the size limit is left out.
+export async function linkHermesSkills(d: { master: Pick<Master, 'skillDir'>; dir: string; linked: string[] }) {
   await mkdir(d.dir, { recursive: true, mode: 0o755 });
   const keep = new Set<string>();
   for (const name of d.linked) {
-    const text = /^[\w.-]{1,80}$/.test(name) ? await d.master.skill(name) : null;
-    if (text === null) continue;
-    await mkdir(join(d.dir, name), { recursive: true, mode: 0o755 });
-    await writeFile(join(d.dir, name, 'SKILL.md'), text, { mode: 0o644 });
+    const src = SKILL_NAME.test(name) ? await d.master.skillDir(name) : null, want = await listSkillFiles(src).catch(() => null);
+    if (!src || !want?.has('SKILL.md')) continue;
+    const dest = join(d.dir, name);
+    await copySkill(src, want, await listSkillFiles(dest).catch(() => null), rel => inside(dest, rel), true);
     keep.add(name);
   }
   for (const e of await readdir(d.dir)) if (!keep.has(e)) await rm(join(d.dir, e), { recursive: true, force: true });

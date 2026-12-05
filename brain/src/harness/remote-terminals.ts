@@ -175,6 +175,17 @@ export function createRemoteTerminals({ folder, protectedPaths }:{folder:(projec
     if (!Number.isSafeInteger(from)||!Number.isSafeInteger(count)||count<1||count>64) throw new HttpError(400,'Invalid terminal history range');
     return {ok:true,...terminal.screen.history(from,count)};
    }
+   if (action==='copy-output') {
+    if (value!==undefined) throw new HttpError(400,'Invalid terminal copy request');
+    const text=terminal.screen.copyText();
+    if (!text.trim()) throw new HttpError(409,'There is no terminal output to copy');
+    return {ok:true,text};
+   }
+   if (action==='find') {
+    const query=(value as {query?:unknown} | null)?.query;
+    if (typeof query!=='string' || !query.trim() || query.length>160) throw new HttpError(400,'Invalid terminal search');
+    return {ok:true,...terminal.screen.find(query)};
+   }
    if (terminal.status!=='Shell running' && !(terminal.status===startingShell && action==='resize')) throw new HttpError(409,'The shell is unavailable');
    if (action==='resize') {
     if (!dimensions(value)) throw new HttpError(400,'Invalid terminal size');

@@ -1,0 +1,110 @@
+.sec-pillars { --pillar-plot-accent:#96b8d8; }
+.sec-pillars .page-head h1{font-size:clamp(1.9rem,5cqi,2.9rem);line-height:1.08;letter-spacing:-.035em}
+.sec-pillars.view-professional{--pillar-plot-accent:#e2b177}
+.sec-pillars.view-social{--pillar-plot-accent:#83b8ef}
+.sec-pillars.view-romantic{--pillar-plot-accent:#e69db0}
+.sec-pillars.view-financial{--pillar-plot-accent:#8bceb0}
+.sec-pillars.view-wellness{--pillar-plot-accent:#b9abed}
+.sec-pillars .pillar-plot{min-width:0;padding:clamp(14px,3cqi,24px);margin:0 0 22px;border:1px solid var(--line);border-radius:var(--r-group);background:var(--display);overflow-wrap:anywhere}
+.sec-pillars .pillar-plot-head{display:flex;justify-content:space-between;align-items:start;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.sec-pillars .pillar-plot-head h2{margin:0;font:650 clamp(1.1rem,3.2cqi,1.48rem)/1.2 var(--ui);letter-spacing:-.02em}
+.sec-pillars .pillar-plot-head p,.sec-pillars .pillar-plot-empty{color:var(--ink-2);margin:6px 0 0;font-size:var(--t-sm)}
+.sec-pillars .pillar-plot-ranges{display:flex;gap:4px}
+.sec-pillars .pillar-plot-ranges button[aria-pressed=true]{border-color:var(--pillar-plot-accent);color:var(--ink)}
+.sec-pillars .pillar-plot-graphic{position:relative;min-width:0;display:grid;grid-template-columns:repeat(var(--plot-count),minmax(0,1fr));--plot-height-view:clamp(84px,16cqi,140px)}
+.sec-pillars .pillar-plot-scroll[data-dense=true]{overflow-x:auto;scrollbar-width:thin;padding:3px}
+.sec-pillars .pillar-plot-scroll[data-dense=true] .pillar-plot-graphic{min-width:calc(var(--plot-count) * 30px)}
+.sec-pillars .pillar-plot:is(.pillar-plot--columns,.pillar-plot--line) .pillar-plot-graphic::before{content:"";position:absolute;inset:0 0 auto;height:var(--plot-height-view);background:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px 25%);border-bottom:1px solid var(--line);pointer-events:none}
+.sec-pillars .pillar-plot-line{position:absolute;inset:0;width:100%;height:var(--plot-height-view);overflow:visible;pointer-events:none;stroke:var(--pillar-plot-accent);stroke-width:2}
+.sec-pillars .pillar-mark-wrap{display:block;min-width:0}
+.sec-pillars .pillar-mark{appearance:none;position:relative;display:grid;align-content:start;gap:4px;width:100%;min-width:0;min-height:44px;border:0;border-radius:6px;padding:0 3px;background:transparent;color:var(--ink-2);font:inherit;text-align:center;cursor:pointer}
+.sec-pillars .pillar-mark:focus-visible{outline:2px solid var(--arc-hi);outline-offset:1px;z-index:1}
+.sec-pillars .pillar-mark:is(:hover,[aria-pressed=true]){background:color-mix(in srgb,var(--pillar-plot-accent) 8%,transparent);color:var(--ink)}
+.sec-pillars .pillar-mark-label,.sec-pillars .pillar-mark-value{font-size:var(--t-sm);line-height:1.15}
+.sec-pillars .pillar-mark-value{font-variant-numeric:tabular-nums}
+.sec-pillars .pillar-mark-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-pillars .pillar-plot:is(.pillar-plot--columns,.pillar-plot--line) .pillar-mark-shape{position:relative;display:block;height:var(--plot-height-view);margin-bottom:5px}
+.sec-pillars .pillar-mark-shape::before{content:"";position:absolute;background:var(--pillar-plot-accent);opacity:.62}
+.sec-pillars .pillar-mark:is(:hover,:focus-visible,[aria-pressed=true]) .pillar-mark-shape::before{opacity:1}
+.sec-pillars .pillar-plot--columns .pillar-mark-shape::before{left:50%;top:min(var(--plot-top),calc(100% - 2px));transform:translateX(-50%);width:min(56%,44px);height:max(2px,var(--plot-height));border-radius:4px 4px 0 0}
+.sec-pillars .pillar-plot--line .pillar-mark-shape::before{left:50%;top:var(--plot-y);transform:translate(-50%,-50%);width:7px;height:7px;border-radius:50%;outline:2px solid var(--display);opacity:1}
+.sec-pillars .pillar-plot--line .pillar-mark:is(:hover,:focus-visible,[aria-pressed=true]) .pillar-mark-shape::before{width:11px;height:11px}
+.sec-pillars .pillar-mark[data-missing=true] .pillar-mark-shape::before{display:none}
+.sec-pillars :is(.pillar-plot--line,.pillar-plot--columns) .pillar-mark[data-tick=false] :is(.pillar-mark-label,.pillar-mark-value){visibility:hidden}
+.sec-pillars .pillar-plot--horizontal .pillar-plot-graphic{display:grid;grid-template-columns:1fr;gap:5px}
+.sec-pillars .pillar-plot--horizontal .pillar-mark{align-content:center;grid-template-columns:minmax(5.5em,1fr) minmax(36px,3fr) max-content;align-items:center;gap:10px;padding:4px 8px;text-align:left}
+.sec-pillars .pillar-plot--horizontal .pillar-mark-shape{position:relative;order:1;height:7px;border-radius:6px;background:var(--line)}
+.sec-pillars .pillar-plot--horizontal .pillar-mark-shape::before{inset:0 auto 0 0;width:var(--plot-width);border-radius:inherit}
+.sec-pillars .pillar-plot--horizontal .pillar-mark-shape i{position:absolute;left:var(--plot-goal);height:15px;width:2px;background:var(--ink-2);top:-4px}
+.sec-pillars .pillar-plot--horizontal .pillar-mark-value{order:2}
+.sec-pillars .pillar-plot--days .pillar-mark{min-height:62px;padding:6px 2px;align-content:center;border:1px solid var(--line)}
+.sec-pillars .pillar-plot--days .pillar-plot-graphic{gap:5px}
+.sec-pillars .pillar-plot--days .pillar-mark-shape{display:none}
+.sec-pillars .pillar-plot--days .pillar-mark:is([aria-pressed=true],:hover){border-color:var(--pillar-plot-accent)}
+.sec-pillars .pillar-plot--timeline .pillar-plot-graphic{display:grid;grid-template-columns:1fr;gap:2px;border-inline-start:1px solid var(--line)}
+.sec-pillars .pillar-plot--timeline .pillar-mark{grid-template-columns:16px minmax(0,1fr) minmax(4rem,auto);align-items:center;align-content:center;gap:10px;text-align:start;padding:6px 10px 6px 0}
+.sec-pillars .pillar-plot--timeline .pillar-mark-shape::before{top:50%;left:0;width:7px;height:7px;transform:translate(-50%,-50%);border-radius:50%;outline:3px solid var(--display)}
+.sec-pillars .pillar-plot-reading{min-height:60px;padding-top:13px;margin-top:13px;border-top:1px solid var(--line)}
+.sec-pillars .pillar-plot-reading strong,.sec-pillars .pillar-plot-reading span{display:inline-block;margin:0 14px 4px 0}
+.sec-pillars .pillar-plot-reading span,.sec-pillars .pillar-plot-reading p{color:var(--ink-2);font-size:var(--t-sm);margin-block:0 5px}
+.sec-pillars .pillar-plot-reading a{display:inline-flex;min-height:44px;align-items:center}
+.sec-pillars .pillar-plot-reading ul{margin:0;padding:0;list-style:none}
+.sec-pillars .pillar-plot-reading li{padding:.35em 0}
+.sec-pillars .pillar-plot-reading li + li{border-top:1px solid var(--line)}
+.sec-pillars .pillar-plot-reading [hidden]{display:none}
+.sec-pillars .pillar-plot-reading [data-pillar-target]{margin-top:4px;min-height:44px}
+.sec-pillars .pillar-plot-reading [data-pillar-current]>div:first-child{display:flex;gap:4px 14px;flex-wrap:wrap;align-items:baseline}
+.sec-pillars .pillar-plot-reading [data-pillar-current] strong{margin-right:0}
+.sec-pillars .pillar-plot-reading .pillar-log-note{border-inline-start:2px solid var(--pillar-plot-accent);padding-inline-start:10px;white-space:pre-wrap}
+.sec-pillars .pillar-plot-reading:has([data-wellness-entry]){display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.sec-pillars .pillar-plot-reading [data-wellness-entry]{min-height:44px}
+
+.sec-pillars.view-professional .wm-lane[data-highlight=true]{outline:1px solid color-mix(in srgb,var(--pillar-plot-accent) 55%,transparent);outline-offset:-1px;border-radius:6px;background:color-mix(in srgb,var(--pillar-plot-accent) 7%,var(--display))}
+.sec-pillars.view-professional .wm-app [data-work-move]{margin-top:7px}
+@container main (min-width:820px){
+  .sec-pillars.view-professional .pillar-live-board{grid-template-columns:repeat(5,minmax(0,1fr))}
+}
+.sec-pillars.view-social .pillar-circle{display:grid;grid-template-columns:minmax(260px,.9fr) minmax(0,1.55fr);align-items:start;gap:16px}
+.sec-pillars.view-social .pillar-circle > *{min-width:0}
+.sec-pillars.view-romantic .pillar-journal{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(190px,.75fr);gap:16px;align-items:start}
+.sec-pillars.view-romantic .pillar-journal img{width:100%;max-height:340px;object-fit:cover;border-radius:var(--r-group);display:block}
+.sec-pillars.view-romantic .pillar-plot{background:color-mix(in srgb,var(--pillar-plot-accent) 4%,var(--display))}
+.sec-pillars.view-romantic .pillar-plot-reading p{white-space:pre-wrap}
+.sec-pillars.view-financial .pillar-plot{border-top:2px solid color-mix(in srgb,var(--pillar-plot-accent) 65%,var(--line))}
+.sec-pillars.view-financial .pillar-plot-reading strong,.sec-pillars.view-financial .pillar-mark-value{font-variant-numeric:tabular-nums}
+.sec-pillars.view-financial .pillar-ledger{display:grid;grid-template-columns:minmax(0,1fr) minmax(195px,.38fr);gap:16px;align-items:start}
+.sec-pillars.view-financial .pillar-ledger:has(>[data-s]:only-child){grid-template-columns:minmax(0,1fr)}
+.sec-pillars.view-financial .pillar-ledger-filter{display:flex;gap:5px;margin-bottom:12px;flex-wrap:wrap}
+.sec-pillars.view-financial .pillar-ledger-filter [aria-pressed=true]{border-color:var(--pillar-plot-accent);color:var(--ink)}
+.sec-pillars.view-financial .pillar-ledger-detail{display:grid;gap:8px;overflow-wrap:anywhere}
+.sec-pillars.view-financial .pillar-ledger-detail b{font-size:var(--t-xl)}
+.sec-pillars.view-financial .pillar-ledger-detail :is(span,small){color:var(--ink-2)}
+.sec-pillars.view-financial .pillar-ledger-detail p{margin:0}
+.sec-pillars.view-financial .pillar-ledger-row{border:0;padding:4px;border-radius:4px;min-height:44px;background:transparent;color:var(--ink);text-align:start;font:inherit;cursor:pointer}
+.sec-pillars.view-financial .pillar-ledger-row:is([aria-pressed=true],:hover){color:var(--pillar-plot-accent)}
+.sec-pillars.view-wellness .pillar-plot--columns .pillar-mark-shape::before{border-radius:12px 12px 2px 2px}
+.sec-pillars.view-wellness .pillar-mood-form{display:grid;gap:12px;align-items:start}
+.sec-pillars.view-overview .pillar-directory{margin-bottom:24px}
+.sec-pillars.view-overview .pillar-agenda-events li{display:grid;grid-template-columns:6rem minmax(0,1fr);gap:8px;align-items:baseline}
+.sec-pillars.view-overview .pillar-agenda-events time{color:var(--ink-2);font-variant-numeric:tabular-nums}
+.sec-pillars.view-overview .pillar-agenda-events span{color:var(--ink);font-size:inherit}
+@container main (max-width:610px){
+  .sec-pillars.view-social .pillar-circle,.sec-pillars.view-romantic .pillar-journal,.sec-pillars.view-financial .pillar-ledger{grid-template-columns:minmax(0,1fr)}
+  .sec-pillars.view-romantic .pillar-journal img{display:none}
+}
+@container main (max-width:410px){
+  .sec-pillars .pillar-mark-label,.sec-pillars .pillar-mark-value{font-size:11px}
+  .sec-pillars .pillar-plot--horizontal .pillar-mark{grid-template-columns:minmax(4.5em,1fr) minmax(36px,1.25fr) max-content;gap:6px}
+}
+
+.sec-pillars .pillar-plot--allocation .pillar-plot-scroll{display:grid;grid-template-columns:minmax(128px,190px) 1fr;gap:clamp(12px,4cqi,46px);align-items:center}
+.sec-pillars .pillar-allocation{aspect-ratio:1;display:grid;place-items:center;border-radius:50%;background:var(--pillar-alloc)}
+.sec-pillars .pillar-allocation span{display:grid;place-items:center;width:76%;height:76%;border-radius:50%;background:var(--display);font:650 clamp(1.1rem,4cqi,1.55rem)/1 var(--ui);font-variant-numeric:tabular-nums}
+.sec-pillars .pillar-plot--allocation .pillar-plot-graphic{grid-template-columns:minmax(0,1fr);gap:2px}
+.sec-pillars .pillar-plot--allocation .pillar-mark{grid-template-columns:12px minmax(0,1fr) max-content;align-content:center;align-items:center;gap:8px;text-align:start;padding:4px 8px}
+.sec-pillars .pillar-plot--allocation .pillar-mark-shape{position:relative;height:8px}
+.sec-pillars .pillar-plot--allocation .pillar-mark-shape::before{inset:0 auto 0 0;width:8px;border-radius:50%;opacity:1}
+@container main (max-width:410px){
+  .sec-pillars .pillar-plot--allocation .pillar-plot-scroll{grid-template-columns:minmax(0,1fr)}
+  .sec-pillars .pillar-allocation{width:136px;justify-self:center}
+}

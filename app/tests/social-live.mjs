@@ -73,8 +73,6 @@ try {
     window.EventSource = class extends Original { constructor(...args) { super(...args); (window.testStreams ||= []).push(this); } };
   });
   const page = await context.newPage(), errors = [];
-  const romanticRequests = [];
-  page.on('request', r => { if (r.url().endsWith('/api/romantic')) romanticRequests.push(r.url()); });
   page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
@@ -113,6 +111,8 @@ try {
 
   // A circle: changing Ben's goal rewrites only cadence in his note.
   await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));
+  await main.locator('[data-pillar-plot="contact-cadence"]').getByRole('button', { name: /^Ann Lee,/ }).click();
+  await main.locator('.pp-dossier', { hasText: 'Ann Lee' }).waitFor();
   await main.locator('[data-pp="sel"]', { hasText: 'Ben Ode' }).click();
   await main.locator('.pp-dossier', { hasText: 'Ben Ode' }).waitFor();
   assert.equal(await main.locator('.page-sample').count(), 0, 'Friendship is live');
@@ -217,20 +217,33 @@ try {
   await page.evaluate(() => Helios.source.poll());
   await main.getByText('Alex Fixture', { exact: true }).first().waitFor();
   assert.equal(await page.evaluate(() => Helios.chat.context('x').inlineContext[0].sensitivity), 'local', 'Romantic stays local');
-  const settledRomanticRequests = romanticRequests.length;
-  await page.evaluate(() => { for (let i = 0; i < 5; i++) Helios.rerender(); });
-  await page.waitForTimeout(100);
-  assert.equal(romanticRequests.length, settledRomanticRequests, 'rerenders never refetch a settled Romantic page');
+  const renderRequests = await page.evaluate(() => {
+    let count = 0;
+    const original = Helios.call;
+    Helios.call = (method, path, ...args) => {
+      if (path.startsWith('/api/romantic')) count++;
+      return original(method, path, ...args);
+    };
+    // Measure render calls separately from source refreshes after reconnect.
+    try { for (let i = 0; i < 5; i++) Helios.rerender(); }
+    finally { Helios.call = original; }
+    return count;
+  });
+  assert.equal(renderRequests, 0, 'rerenders never refetch a settled Romantic page');
   const alex = await main.textContent();
   assert.doesNotMatch(alex, /Maya|Osteria Nove|cashew|Portra/, 'no sample Alex content');
   assert.equal(await main.locator('.page-sample').count(), 0, 'Alex is live');
-
   // The sidebar's Romantic entries are the partners in the vault (no sample Alex); right-click Romantic adds one.
   const romanticKids = () => page.evaluate(() => Helios.sections.find(s => s.id === 'pillars').tree.find(n => n.id === 'romantic').kids.map(k => [k.id, k.label]));
   await until(async () => JSON.stringify(await romanticKids()) === JSON.stringify([['romantic:person-alex', 'Alex Fixture']]), 'the sidebar lists the vault’s partner, renamed');
   const tree = page.locator('#tree');
-  await tree.locator('.t-row[data-page="romantic"]').click({ button: 'right' });
-  await page.locator('.menu.float .menu-item', { hasText: 'Add romantic partner' }).click();
+  const partnerMenu = page.getByRole('menuitem', { name: 'Add romantic partner' });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    // Reconnect may finish a background render just as the menu opens.
+    await tree.locator('.t-row[data-page="romantic"]').click({ button: 'right' });
+    try { await partnerMenu.click({ timeout: 1500 }); break; }
+    catch (err) { if (err.name !== 'TimeoutError' || attempt === 2) throw err; }
+  }
   const dlg = page.locator('dialog.dlg');
   await dlg.locator('input[name="name"]').fill('Jamie Rivera');
   await dlg.locator('input[name="relation"]').fill('Partner');
@@ -264,11 +277,27 @@ try {
   await page.locator('.menu.float .menu-item', { hasText: 'Add a friend' }).waitFor();
   await page.keyboard.press('Escape');
 
+  await page.evaluate(() => Helios.navigate('pillars', 'romantic:person-alex'));
+  await main.getByRole('button', { name: 'Add a memory' }).click();
+  const memory = page.getByRole('dialog', { name: 'Add a memory' });
+  await memory.getByRole('textbox', { name: 'What happened' }).fill('Sunday at the lake');
+  await memory.locator('[name=date]').fill(day(-1));
+  await memory.getByRole('textbox', { name: 'Worth remembering' }).fill('We took the long trail.');
+  await memory.getByRole('button', { name: 'Save memory' }).click();
+  const timeline = main.locator('[data-pillar-plot="shared-memories"]');
+  await timeline.getByRole('button', { name: /^Sunday at the lake,/ }).click();
+  await timeline.getByText('We took the long trail.', { exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Save an idea' }).click();
+  const idea = page.getByRole('dialog', { name: 'Save a date idea' });
+  await idea.getByRole('textbox', { name: 'Date idea' }).fill('Try the new bakery');
+  await idea.getByRole('button', { name: 'Save idea' }).click();
+  await main.getByText('Try the new bakery', { exact: true }).waitFor();
+
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);
   console.log('social-live: PASS');
 } finally {
   await browser?.close();
   await new Promise(ok => { if (brain.exitCode !== null) return ok(); brain.once('exit', ok); brain.kill('SIGTERM'); });
-  await rm(work, { recursive: true, force: true });
+  await rm(work, { recursive: true, force: true, maxRetries: 5 });
 }

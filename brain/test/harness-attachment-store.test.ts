@@ -7,6 +7,30 @@ import { randomUUID } from 'node:crypto';
 import { projectAttachmentStore } from '../src/harness/attachment-store.ts';
 
 const source = async function* (data: Uint8Array) { yield data; };
+test('an upload ID survives a lost response without allocating another slot', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-attachment-retry-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const session = `chat-${randomUUID()}`, id = randomUUID(), bytes = Buffer.from('fixture');
+  const saved = await projectAttachmentStore(dir).save(session, 'retry.pdf', source(bytes), id);
+  assert.equal(saved.id,id);
+  const restarted = projectAttachmentStore(dir);
+  assert.deepEqual(await restarted.save(session,'retry.pdf',source(bytes),id),saved);
+  await assert.rejects(restarted.save(session,'other.pdf',source(bytes),id),/already used/);
+  assert.deepEqual(await restarted.list(session),[saved]);
+});
+test('two clients cannot reserve the same upload ID concurrently', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'helios-attachment-race-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const session = `chat-${randomUUID()}`, id = randomUUID(), bytes = Buffer.from('fixture');
+  const entered=Promise.withResolvers<void>(), release=Promise.withResolvers<void>();
+  const store=projectAttachmentStore(dir);
+  const first=store.save(session,'race.pdf',(async function* () { entered.resolve(); await release.promise; yield bytes; })(),id);
+  await entered.promise;
+  try { await assert.rejects(store.save(session,'race.pdf',source(bytes),id),/in progress/); }
+  finally { release.resolve(); }
+  const saved=await first;
+  assert.deepEqual(await store.save(session,'race.pdf',source(bytes),id),saved);
+});
 test('attachments are private, scoped, persistent and removable', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'helios-attachment-'));
   t.after(() => rm(dir, {recursive:true, force:true}));

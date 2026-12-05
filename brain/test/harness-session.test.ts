@@ -1186,14 +1186,59 @@ test('normal chat service refuses a harness id without overwriting canonical tra
   for await(const e of chat.stream({chatId:id,text:'wrong endpoint',choice:'Auto',effort:'Low',context:[]},new AbortController().signal)){assert.equal(e.event,'error');}
   assert.deepEqual((await f.vault.list('Chats'))[0],before);
 });
-test('restart marks pending permission and durable queued work interrupted without reexecuting',async t=>{
+test('restart interrupts the active turn and pauses queued messages until they are resumed',async t=>{
   let calls=0;
   const f=await fixture(t,()=>({async *turn(_h:any,_t:string,c:HarnessContext){calls++;await c.waitPermission({id:'pending',name:'bash',input:{command:'true'},reason:'run'});},close(){}}));
   const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});await f.harness.send(id,'first');await f.harness.send(id,'queued');
   for(let i=0;i<100&&f.harness.get(id).state!=='waiting';i++)await new Promise(r=>setTimeout(r,5));
   // A separate service reconstructs persisted state as after a crashed process; it never starts queued side effects.
   const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());
-  assert.equal(calls,1);assert.deepEqual(recovered.events(id).filter(e=>e.t==='permission_resolved').map(e=>e.decision),['deny']);assert.equal(recovered.get(id).state,'idle');assert.ok(recovered.events(id,0).some(e=>e.t==='permission'));assert.ok(recovered.events(id,0).some(e=>e.t==='error'&&e.message.includes('restart')));await assert.rejects(()=>recovered.permission(id,'pending','allow'));
+  assert.equal(calls,1);assert.deepEqual(recovered.events(id).filter(e=>e.t==='permission_resolved').map(e=>e.decision),['deny']);assert.equal(recovered.get(id).state,'idle');assert.equal(recovered.get(id).queuePaused,true);assert.ok(recovered.events(id,0).some(e=>e.t==='permission'));assert.ok(recovered.events(id,0).some(e=>e.t==='error'&&e.message.includes('restart')));await assert.rejects(()=>recovered.permission(id,'pending','allow'));
+});
+test('Stop pauses queued owner messages across restart and Resume runs them in order', async t=>{
+  const seen:string[]=[];
+  const f=await fixture(t,()=>({async *turn(_h:any,text:string,c:HarnessContext){
+    seen.push(text);
+    if(text==='active')await c.waitPermission({id:'stop-'+seen.length,name:'bash',input:{command:'true'},reason:'run'});
+    yield {t:'text',v:'done'};
+  },close(){}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Auto',mode:'default'});
+  await f.harness.send(id,'active');
+  await until(()=>f.harness.get(id).state==='waiting');
+  const first=await f.harness.send(id,'first');
+  const remove=await f.harness.send(id,'remove');
+  await f.harness.send(id,'second');
+  await f.harness.interrupt(id);
+  assert.equal(f.harness.get(id).queuePaused,true);
+  assert.equal(f.harness.get(id).state,'idle');
+  assert.equal(await f.harness.cancelQueued(id,remove.turnId),true);
+  await f.harness.close();
+  const recovered=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>recovered.close());
+  assert.equal(recovered.get(id).queuePaused,true);
+  assert.deepEqual(seen,['active']);
+  assert.equal(recovered.events(id).some(e=>e.turnId===first.turnId&&e.t==='done'),false);
+  assert.equal(await recovered.sendNextQueued(id,remove.turnId),false);
+  assert.deepEqual(await Promise.all([recovered.sendNextQueued(id,first.turnId),recovered.sendNextQueued(id,first.turnId)]),[true,false]);
+  await until(()=>recovered.events(id).some(e=>e.turnId===first.turnId&&e.t==='status'&&e.state==='idle'));
+  assert.deepEqual(seen,['active','first']);
+  assert.equal(recovered.get(id).queuePaused,true);
+  await recovered.close();
+  const restarted=await createHarness({...f.deps,index:new Index(':memory:')});t.after(()=>restarted.close());
+  assert.equal(restarted.get(id).queuePaused,true);
+  assert.deepEqual(seen,['active','first']);
+  await restarted.resumeQueue(id);
+  await until(()=>seen.length===3);
+  await idle(restarted,id);
+  assert.deepEqual(seen,['active','first','second']);
+  assert.equal(restarted.get(id).queuePaused,undefined);
+  await restarted.send(id,'active');
+  await until(()=>restarted.get(id).state==='waiting');
+  await restarted.send(id,'queued again');
+  await restarted.interrupt(id);
+  await restarted.send(id,'new message');
+  await until(()=>seen.length===6);
+  await idle(restarted,id);
+  assert.deepEqual(seen.slice(3),['active','queued again','new message']);
 });
 test('replay contains authoritative user turns and structured tool history; backend cannot forge a user',async t=>{
   const histories:any[]=[];
@@ -1302,9 +1347,10 @@ test('project prompt stashes survive restart and stay out of conversation and mo
   const second = await f.harness.stashPrompt(id, 'second draft');
   const draft = {text:'BeforeAfter',localOnly:true,excerpts:[
     {kind:'reply',name:'reply',text:'quoted words',source:8,comment:'Explain this',localOnly:true,at:6},
-    {kind:'file',name:'./example.txt:2',text:''},
+    {kind:'file',name:'./example.txt:2',text:'example',comment:'Check this line.\nExplain the result.'},
     {kind:'paste',name:'Pasted text',text:'first line\n\nlast line\n',at:6},
     {kind:'upload',name:'document.pdf',text:'',uploadId:'6fe70c0d-1e30-4e12-8c71-2d8f972f1d4a'},
+    {kind:'diff',name:'Working tree in example.txt (new line 2)',text:'@@ -2 +2 @@\n+new line',comment:'Keep this wording',at:6},
   ]};
   const quote = await f.harness.stashPrompt(id, draft);
   const jpeg = Buffer.from([0xff,0xd8,0xff,0xe0,0,2,0xff,0xd9]).toString('base64');
@@ -1318,6 +1364,8 @@ test('project prompt stashes survive restart and stay out of conversation and mo
   assert.deepEqual(quote, {...draft,id:quote.id,createdAt:quote.createdAt});
   await assert.rejects(f.harness.stashPrompt(id, {text:'',excerpts:[{...draft.excerpts[3],uploadId:'../file'}]}), /invalid upload|invalid prompt upload/i);
   await assert.rejects(f.harness.stashPrompt(id, {...draft,excerpts:[{...draft.excerpts[0],source:0}]}), /invalid/i);
+  await assert.rejects(f.harness.stashPrompt(id, {...draft,excerpts:[{...draft.excerpts[1],comment:'x'.repeat(4001)}]}), /invalid/i);
+  await assert.rejects(f.harness.stashPrompt(id, {...draft,excerpts:[{...draft.excerpts[1],text:'x'.repeat(199_975)}]}), /invalid/i);
   await assert.rejects(f.harness.stashPrompt(id, {text:'',excerpts:[{kind:'paste',name:'Pasted text',text:'x'.repeat(200_000)}]}), /invalid/i);
   await assert.rejects(f.harness.stashPrompt(id, {...draft,excerpts:[{...draft.excerpts[0],at:13}]}), /position/i);
   assert.deepEqual(await f.harness.promptStash(id), [group, image, quote, second, first]);
@@ -1337,8 +1385,8 @@ test('project prompt stashes survive restart and stay out of conversation and mo
   await recovered.removeStashedPrompt(id, first.id);
   assert.deepEqual(await recovered.promptStash(id), [group, image, quote, second]);
   await recovered.send(id, 'follow up'); await idle(recovered, id);
-  assert.doesNotMatch(JSON.stringify(histories), /private draft|second draft|quoted words/);
-  assert.doesNotMatch(JSON.stringify(recovered.events(id)), /private draft|second draft|quoted words/);
+  assert.doesNotMatch(JSON.stringify(histories), /private draft|second draft|quoted words|Check this line/);
+  assert.doesNotMatch(JSON.stringify(recovered.events(id)), /private draft|second draft|quoted words|Check this line/);
   assert.ok(!JSON.stringify(histories).includes(jpeg));
   assert.ok(!JSON.stringify(recovered.events(id)).includes(jpeg));
 });

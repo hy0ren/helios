@@ -14,7 +14,7 @@ function from(raw: any): McpServer | null {
 const to = (s: McpServer): object => s.url ? { type: 'remote', url: s.url, enabled: true }
   : { type: 'local', command: [s.command, ...(s.args ?? [])], ...(s.env ? { environment: s.env } : {}), enabled: true };
 
-export function opencodeAdapter(home: string, master: Pick<Master, 'skill'>): ToolAdapter {
+export function opencodeAdapter(home: string, master: Pick<Master, 'skillDir'>): ToolAdapter {
   const files = { skills: join(home, SKILLS), instructions: join(home, INSTRUCTIONS) }, mcp = jsonServers(join(home, CONFIG), 'mcp', from, to);
   return {
     id: 'opencode',
@@ -25,5 +25,6 @@ export function opencodeAdapter(home: string, master: Pick<Master, 'skill'>): To
     },
     async write(state, only) { await mcp.write(state, only); await writeShared(files, master, state, only); },
     skill: name => readText(join(files.skills, name, 'SKILL.md')),
+    skillDir: async name => join(files.skills, name),
   };
 }

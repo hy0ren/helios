@@ -68,6 +68,13 @@ if (remoteOrigin && documentURL===remoteOrigin+'/') {
   removePasskey: (id) => ipcRenderer.invoke('helios:remove-passkey', id),
   chooseProjectFolder: () => ipcRenderer.invoke('helios:choose-project-folder'),
   ...(documentURL === 'helios://app/' ? {
+    importProjectWorkspace: () => ipcRenderer.invoke('helios:import-workspace'),
+    takeProjectFolder: () => ipcRenderer.invoke('helios:take-project-folder'),
+    onProjectFolderPending: callback => {
+      const notify = () => callback();
+      ipcRenderer.on('helios:project-folder-pending', notify);
+      return () => ipcRenderer.removeListener('helios:project-folder-pending', notify);
+    },
     selectedFilePath: file => webUtils.getPathForFile(file),
     resolveDroppedProjectFolder(file) {
       const path = webUtils.getPathForFile(file);
@@ -80,7 +87,7 @@ if (remoteOrigin && documentURL===remoteOrigin+'/') {
   ...previewBridge,
   ...(process.platform === 'darwin' ? {
     openProject: (id, target) => ipcRenderer.invoke('helios:open-project', id, target),
-    openProjectFile: (id,target,file,line) => ipcRenderer.invoke('helios:open-project',id,target,file,line),
+    openProjectFile: (id,target,file,line,repository) => ipcRenderer.invoke('helios:open-project',id,target,file,line,repository),
     projectServers: id => ipcRenderer.invoke('helios:project-servers', id),
     projectTerminal: (id, bounds) => ipcRenderer.invoke('helios:terminal-show', id, bounds),
     terminalSessionChanged: (id, settled, worktreeCreated) => ipcRenderer.send('helios:terminal-session-changed', id, settled, worktreeCreated),

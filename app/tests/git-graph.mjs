@@ -177,6 +177,36 @@ try {
   const sessions = await page.evaluate(() => Helios.call('GET', '/api/harness/sessions'));
   assert.ok(sessions.some(s => s.cwd === realWtDir), 'linked worktree session opened cleanly');
 
+  if (process.env.WORKSPACE_SCREENSHOT_DIR) {
+    const out = process.env.WORKSPACE_SCREENSHOT_DIR;
+    await mkdir(out, { recursive: true });
+    await writeFile(join(realWtDir, 'ui.txt'), 'button\nlabel\n');
+    await writeFile(join(realWtDir, 'notes.md'), '# Notes\n');
+    const shoot = async name => { await page.waitForTimeout(300); await page.screenshot({ path: join(out, name + '.png') }); };
+    await shoot('graph-1440');
+    await wtPanel.locator('[data-sp-tab="review"]').click();
+    await wtPanel.locator('.ws-rv-card').first().waitFor();
+    await shoot('review-1440');
+    await wtPanel.locator('.ws-sp-close').click();
+    await shoot('project-1440');
+    for (const [w, h] of [[390, 844], [768, 1024]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await shoot(`project-${w}`);
+      await page.locator('.ws-tab-item', { hasText: 'New chat' }).click();
+      const chatClose = page.locator('.ws-win.focus .ws-side-panel:not([hidden]) .ws-sp-close');
+      if (await chatClose.count()) await chatClose.click();
+      await shoot(`chat-${w}`);
+      await page.locator('.ws-tab-item', { hasText: /session/ }).click();
+      await wtWin.locator('.ws-env-branch').click();
+      await page.locator('.menu').getByRole('menuitem', { name: /View branch & worktree graph/ }).click();
+      await wtPanel.locator('[data-sp-tab="review"]').click();
+      await wtPanel.locator('.ws-rv-card').first().waitFor();
+      await shoot(`review-${w}`);
+      await wtPanel.locator('.ws-sp-close').click();
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+
   assert.deepEqual(errors, []);
   console.log('PASS git-graph');
 } finally {

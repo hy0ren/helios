@@ -10,6 +10,10 @@
   };
   H.chatKeys = {
     preference,
+    projectFollowup() {
+      try { return localStorage.getItem('helios.projectFollowup')==='steer' ? 'steer' : 'queue'; }
+      catch { return 'queue'; }
+    },
     modifierLabel: modifier + ' + Enter',
     alternateShortcut() {
       const shifted = preference()==='modifier';

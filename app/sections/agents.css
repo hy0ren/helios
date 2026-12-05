@@ -500,7 +500,7 @@
 
 /* Live activity: header controls centre against the title block; focusable feed rows get the shared hover and focus ring. */
 .sec-agents.view-activity .page-head{align-items:center}
-.sec-agents .lgroup-body .lrow[tabindex]{cursor:pointer;margin-inline:4px;width:calc(100% - 8px);border-radius:var(--r-ctl);transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+.sec-agents .lgroup-body .lrow[tabindex]{cursor:pointer;margin-inline:4px;width:calc(100% - 8px);border-radius:max(0px, calc(var(--r-group) - 5px));transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
 .sec-agents .lgroup-body .lrow[tabindex]:hover,.sec-agents .lgroup-body .lrow[tabindex]:focus-visible{background:var(--hover)}
 .sec-agents .lgroup-body .lrow[tabindex]:active{background:var(--raised);transform:translateY(1px)}
 .sec-agents .lgroup-body .lrow[tabindex]:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}

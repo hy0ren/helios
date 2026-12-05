@@ -25,7 +25,7 @@
 .view-schedule .sc-ticks i:nth-child(4){left:75%}
 /* phone: the strips go, the next run stays */
 @container main (max-width:640px){
-  .view-schedule .sc-row .lrow-trail{grid-template-columns:auto}
+  .view-schedule .sc-row .lrow-trail{grid-template-columns:auto;padding-left:52px}
   .view-schedule .sc-rail,.view-schedule .sc-axis{display:none}
   .view-schedule .sc-next{text-align:left}
   .view-schedule .sc-next small{display:inline;margin-left:8px}

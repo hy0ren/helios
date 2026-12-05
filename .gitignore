@@ -25,3 +25,5 @@ tools/markets/.venv/
 .superpowers/brainstorm/.last-token
 tools/folder-index/bin/
 tools/folder-index/target/
+tools/file-search/bin/
+tools/file-search/target/

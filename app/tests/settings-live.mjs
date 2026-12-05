@@ -83,18 +83,26 @@ try {
   // Thinking level on the right-hand chat: every level, it sticks, and it goes out with the message.
   await page.evaluate(()=>Helios.openSettings('keyboard'));
   const sendShortcut=page.getByRole('combobox',{name:'Send shortcut'});
+  const followup=page.getByRole('combobox',{name:'Project chat follow-up'});
+  await followup.waitFor();
+  await followup.click();
+  await page.getByRole('option',{name:'Steer',exact:true}).click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('helios.projectFollowup')), 'steer');
   assert.equal(await sendShortcut.inputValue(),'enter');
   await sendShortcut.selectOption('modifier');
   await page.reload();
   assert.equal(await sendShortcut.inputValue(),'modifier');
+  await followup.waitFor();
+  assert.equal(await page.locator('ui-select[data-set="p:projectFollowup"]').evaluate(el => el.value), 'steer');
   await page.evaluate(()=>Helios.closeSettings());
   await page.locator('dialog.settings-dlg[open]').waitFor({state:'hidden'});
   const chip = page.locator('#hp-effort');
   await page.locator('#hp-model').click();
   const modelPicker=page.getByRole('group',{name:'Model and intelligence'});
-  await modelPicker.locator('[role=option][aria-selected=true]').click();
+  await modelPicker.locator('[role=option][aria-selected=true]').waitFor();
+  await modelPicker.getByRole('combobox',{name:'Search models'}).press('ArrowRight');
   const intelligence=modelPicker.getByRole('slider',{name:'Intelligence'});
-  await intelligence.waitFor();
+  await intelligence.and(page.locator(':focus')).waitFor();
   assert.equal(await intelligence.getAttribute('max'),'4');
   await intelligence.press('End'); await intelligence.press('ArrowLeft');
   await modelPicker.getByRole('button',{name:'Use model'}).click();
@@ -117,6 +125,8 @@ try {
   await page.evaluate(()=>Helios.openSettings('keyboard'));
   await page.getByRole('button',{name:'Reset to defaults'}).click();
   assert.equal(await sendShortcut.inputValue(),'enter');
+  await followup.waitFor();
+  assert.equal(await page.locator('ui-select[data-set="p:projectFollowup"]').evaluate(el => el.value), 'steer');
   await page.evaluate(()=>Helios.closeSettings());
   await page.locator('dialog.settings-dlg[open]').waitFor({state:'hidden'});
 
