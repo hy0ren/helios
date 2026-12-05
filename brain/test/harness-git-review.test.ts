@@ -267,6 +267,16 @@ test('Git stages and unstages a single reviewed hunk without touching the checko
   git('read-tree', head);
   git('checkout-index', '-a');
   await writeFile(join(cwd, path), contents(both));
+  const formatting = '   Line     1';
+  await writeFile(join(cwd, path), contents([formatting, ...lines.slice(1)]));
+  assert.equal((await gitReview(scope,{path,kind:'working',ignoreWhitespace:true}))?.patch,'');
+  await writeFile(join(cwd, path), contents([formatting, ...both.slice(1)]));
+  const filtered = await gitReview(scope,{path,kind:'working',ignoreWhitespace:true});
+  assert.match(filtered!.patch,/^\+Second edit$/m);
+  assert.doesNotMatch(filtered!.patch,/^\+ +Line +1$/m);
+  assert.equal(filtered!.hunkRevision,undefined);
+  assert.match((await gitReview(scope,{path,kind:'working'}))!.patch,/^\+ +Line +1$/m);
+  await writeFile(join(cwd, path), contents(both));
   await writeFile(join(cwd, 'other.txt'), 'unrelated edit\n');
   git('add', '--', 'other.txt');
   git('update-index', '--split-index');
@@ -289,6 +299,12 @@ test('Git stages and unstages a single reviewed hunk without touching the checko
   assert.equal(await readFile(join(cwd, path), 'utf8'), contents(both));
   assert.equal(git('show', ':other.txt'), 'unrelated edit\n');
   assert.equal(git('rev-parse', 'HEAD').trim(), head);
+  await writeFile(join(cwd, path), contents([formatting, ...both.slice(1)]));
+  await updateGitIndex(scope,path,'stage');
+  const stagedFiltered = await gitReview(scope,{path,kind:'staged',ignoreWhitespace:true});
+  assert.match(stagedFiltered!.patch,/^\+Second edit$/m);
+  assert.doesNotMatch(stagedFiltered!.patch,/^\+ +Line +1$/m);
+  assert.equal(stagedFiltered!.hunkRevision,undefined);
   await writeFile(join(cwd,'new.txt'),'new file\n');
   await updateGitIndex(scope,'new.txt','stage');
   assert.equal((await gitReview(scope,{path:'new.txt',kind:'staged'}))!.hunkRevision,undefined);
@@ -461,6 +477,7 @@ test('branch comparison uses the merge base, pins the patch list and refuses pro
   assert.match(patch!, /^-shared version$/m);
   assert.match(patch!, /^\+branch-only version$/m);
   assert.doesNotMatch(patch!, /base-only|working version/);
+  assert.deepEqual(await gitReview(scope,{...request,snapshot:true}),{commit:head,text:'branch-only version\n'});
   const exportQuery = { base, revision: result!.revision, exportPatch: true } as const;
   const exported = await gitReview(scope, exportQuery);
   assert.equal(exported?.omitted, true);
@@ -475,6 +492,7 @@ test('branch comparison uses the merge base, pins the patch list and refuses pro
   await assert.rejects(gitReview(scope, { ...request, path: 'private/note.txt' }), /outside/i);
   await writeFile(join(cwd, '.git', 'refs', 'heads', 'feature'), baseCommit + '\n');
   await assert.rejects(gitReview(scope, request), /refresh/i);
+  await assert.rejects(gitReview(scope,{...request,snapshot:true}),/refresh/i);
   await assert.rejects(gitReview(scope, exportQuery), /refresh/i);
 });
 
@@ -489,6 +507,7 @@ test('commit review lists branch history and shows individual first-parent patch
   const link = 'https://github.com/owner/fixture/commit/' + baseCommit;
   assert.deepEqual(await gitReview(scope, { link }), { commit: baseCommit, files: [{ path: 'readme.txt', status: 'M' }] });
   assert.match((await gitReview(scope, { link, path: 'readme.txt', revision: baseCommit }))!.patch, /^\+base-only version$/m);
+  assert.deepEqual(await gitReview(scope,{link,path:'readme.txt',revision:baseCommit,snapshot:true}),{commit:baseCommit,text:'base-only version\n'});
   assert.match((await gitReview(scope, { link, revision: baseCommit, exportPatch: true }))!.patch, /^\+base-only version$/m);
   await assert.rejects(gitReview(scope, { link, revision: head, exportPatch: true }), /refresh/i);
   await assert.rejects(gitReview(scope, { link, path: 'readme.txt', revision: head }), /refresh/i);
@@ -512,6 +531,9 @@ test('commit review lists branch history and shows individual first-parent patch
   const patch = (await gitReview(scope, { commit: head, path: 'readme.txt', base }))!.patch;
   assert.match(patch, /^\+branch-only version$/m);
   assert.doesNotMatch(patch, /working version/);
+  assert.deepEqual(await gitReview(scope,{commit:head,path:'readme.txt',base,snapshot:true}),{commit:head,text:'branch-only version\n'});
+  await assert.rejects(gitReview(scope,{commit:head,path:'.env',snapshot:true}),/outside/i);
+  await assert.rejects(gitReview(scope,{commit:head,path:'missing.txt',snapshot:true}),/changed in this commit/i);
   await assert.rejects(gitReview(scope, { commit: baseCommit }), /recent commits/i);
   await assert.rejects(gitReview(scope, { commit: 'HEAD~1' }), /invalid/i);
   await assert.rejects(gitReview(scope, { commit: head, path: '.env' }), /outside/i);

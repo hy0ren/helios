@@ -303,7 +303,8 @@ const githubPull = createGithubPullReview({ token:async () => 'fixture-github-to
   if (page.pathname === pull + '/files') {
     if (reviseDuringFileRead) { prHead = reviseDuringFileRead; reviseDuringFileRead = undefined; }
     if (page.searchParams.get('page') === '2') {
-      return Response.json([{filename:'second.txt',status:'added',patch:'@@ -0,0 +1 @@\n+next page patch',additions:1}]);
+      return Response.json([{filename:'second.txt',status:'modified',
+        patch:'@@ -1,2 +1,2 @@\n-old second line\n-whitespace fixture\n+next page patch\n+whitespace    fixture',additions:2,deletions:2}]);
     }
     return Response.json([{filename:'readme.txt',status:'modified',patch:'@@ -1 +1 @@\n-old line\n+fresh patch',additions:1,deletions:1},
       {filename:'public.txt',previous_filename:'.env',status:'renamed',patch:'PROTECTED_SENTINEL'}]);
@@ -921,6 +922,19 @@ try {
   await review.getByText('notes/new.txt', { exact: true }).click();
   await review.getByText('No patch recorded', { exact: true }).waitFor();
   assert.equal(await review.getByText('failed.txt', { exact: true }).count(), 0);
+  await proj.getByRole('button',{name:'Toggle side panel',exact:true}).click();
+  const turnPanel = proj.locator('.ws-side-panel');
+  await turnPanel.getByRole('button',{name:'Diff source',exact:true}).click();
+  await page.getByRole('menuitemradio',{name:'Turn changes',exact:true}).click();
+  await turnPanel.getByRole('combobox',{name:'Review turn',exact:true}).waitFor();
+  await turnPanel.getByRole('button',{name:'Find in diff',exact:true}).click();
+  await turnPanel.getByRole('searchbox',{name:'Find in diff',exact:true}).fill('three');
+  await turnPanel.getByText(/^1 of 1/).waitFor();
+  await turnPanel.locator('.ws-patch-add').filter({hasText:'+three'}).waitFor();
+  assert.equal(await turnPanel.locator('[data-turn-patch]').count(),2);
+  assert.equal(await turnPanel.locator('img, script').count(),0);
+  assert.equal(await turnPanel.getByRole('button',{name:'Commit',exact:true}).count(),0);
+  await turnPanel.getByRole('button',{name:'Close side panel',exact:true}).click();
   await followTurn.getByText('Follow-up answer', { exact: true }).waitFor();
   assert.equal(await editTurn.getByText('Edited the file.', { exact: true }).count(), 1);
   assert.equal(await followTurn.locator('.ws-diff, .ws-queued').count(), 0);
@@ -1198,7 +1212,7 @@ try {
   const widePatch = wideReview.locator('pre');
   await widePatch.waitFor();
   assert.ok(await widePatch.evaluate(n => n.scrollWidth > n.clientWidth), 'long patch lines scroll inside their file');
-  assert.ok(await page.locator('.ws-root').evaluate(n => n.scrollWidth <= n.clientWidth), 'the layout never widens');
+  assert.ok(await page.locator('#main-scroll .ws-root').evaluate(n => n.scrollWidth <= n.clientWidth), 'the layout never widens');
 
   // Reload: the project window comes back and replays its log.
   await page.reload(); await signedIn();
@@ -1706,7 +1720,7 @@ try {
   await checkGrid('same window');
   assert.equal(await page.evaluate(() => { const r = document.querySelector('.ws-root').getBoundingClientRect(), p = r && document.querySelector('.sec-chats').getBoundingClientRect(), t = document.querySelector('.ws-tabs').getBoundingClientRect(); return r.left === p.left && r.right === p.right && r.top === t.bottom && r.bottom === p.bottom; }), true, 'the canvas fills the space below the tabs');
   // Shrunk until every window is at its minimum (240x180), it all still fits and every window stays usable.
-  await page.setViewportSize({ width: 1226, height: 814 });
+  await page.setViewportSize({ width: 1242, height: 830 });   /* 8px more each way for the glass frame's inset pane */
   await page.waitForFunction(() => { const r = document.querySelector('.ws-win').getBoundingClientRect(); return Math.round(r.width) <= 243 && Math.round(r.height) <= 183; });
   await checkGrid('at the minimum');
   await page.setViewportSize({ width: 1512, height: 982 });
@@ -1750,7 +1764,7 @@ try {
   }
   await page.waitForFunction(() => document.querySelectorAll('.ws-win .ws-proj-log').length === 8);
   assert.deepEqual(await unusable(), [], 'project windows');
-  await page.setViewportSize({ width: 1226, height: 814 });
+  await page.setViewportSize({ width: 1234, height: 822 });   /* 8px more each way for the glass frame's inset pane */
   await page.waitForFunction(() => Math.round(document.querySelector('.ws-win').getBoundingClientRect().width) <= 243);
   assert.deepEqual(await unusable(), [], 'project windows at the minimum width');
   const t0 = Date.now(); await page.evaluate(() => Helios.call('GET', '/api/health')); assert.ok(Date.now() - t0 < 3000, 'the app still answers');
@@ -1835,8 +1849,14 @@ try {
   assert.equal((await fetch(filesEndpoint+'?kind=directory')).status,401);
   const fileDraft = proj.getByRole('textbox',{name:'Message',exact:true});
   const suggestions = proj.getByRole('listbox',{name:'Project file and chat suggestions'});
+  await page.waitForFunction(id=>Helios.current.page===id,gitId);
   await fileDraft.fill('Read @hello');
-  await suggestions.getByRole('option',{name:'preview-fixture/hello & world.txt',exact:true}).waitFor();
+  const helloFile = suggestions.getByRole('option',{name:'preview-fixture/hello & world.txt',exact:true});
+  await helloFile.waitFor();
+  await fileDraft.blur();
+  await suggestions.waitFor({state:'hidden'});
+  await fileDraft.focus();
+  await helloFile.waitFor();
   await fileDraft.press('Enter');
   assert.equal(await fileDraft.inputValue(),'Read `./preview-fixture/hello & world.txt` ');
   assert.equal(harness.events(gitId).length,0,'choosing a path leaves it in the draft');
@@ -1939,6 +1959,12 @@ try {
   await projectSearch.fill('private value');
   await browserFiles.getByText('No matching lines',{exact:true}).waitFor();
   assert.equal(await browserFiles.locator('.ws-file-list button').count(),0);
+  await writeFile(join(fileRoot,'large.txt'),'padding\n'.repeat(18_000)+'Large file search landmark\n');
+  await projectSearch.fill('Large file search landmark');
+  await browserFiles.getByRole('button',{name:/preview-fixture\/large\.txt:18001/}).click();
+  await filePreview.locator('mark').filter({hasText:'Large file search landmark'}).waitFor();
+  assert.equal(await firstLine.inputValue(),'18001');
+  assert.equal(await lastLine.inputValue(),'18001');
   await projectSearch.fill('');
   await browserFiles.getByRole('button',{name:'Open folder preview-fixture',exact:true}).waitFor();
   await browserFiles.getByRole('button',{name:'Close',exact:true}).click();
@@ -2480,6 +2506,19 @@ try {
   await prFind.press('Enter');
   await prFindStatus.getByText(/^2 of 2/).waitFor();
   await pr.getByText('+next page patch', {exact:true}).waitFor();
+  const pullWhitespace = pr.getByRole('switch',{name:'Ignore whitespace',exact:true});
+  await pullWhitespace.click();
+  await pr.getByText('1 whitespace-only line change hidden',{exact:true}).waitFor();
+  await pr.locator('pre [data-patch-row="4"]').waitFor({state:'hidden'});
+  await pr.getByText('+next page patch',{exact:true}).waitFor();
+  await prFind.fill('whitespace');
+  await prFindStatus.getByText(/^No matches/).waitFor();
+  await pullWhitespace.click();
+  await prFindStatus.getByText(/^1 of 2/).waitFor();
+  await prFind.fill('PATCH');
+  await prFindStatus.getByText(/^1 of 2/).waitFor();
+  await prFind.press('Enter');
+  await pr.getByText('+next page patch',{exact:true}).waitFor();
   assert.equal(await pullRequests.filter(path=>path.endsWith('/files')).length,searchedPages);
   await prFind.press('Shift+Enter');
   await pr.getByText('+fresh patch', {exact:true}).waitFor();
@@ -2844,6 +2883,17 @@ try {
   await deepLink.click();
   await pr.locator('.ws-pull-target').filter({hasText:'+next page patch'}).waitFor();
   assert.equal(await prView.inputValue(),'files');
+  const prLayout = pr.getByRole('radiogroup',{name:'Diff layout',exact:true});
+  await prLayout.getByRole('radio',{name:'Side by side',exact:true}).click();
+  await pr.locator('.ws-pull-target.ws-split-after').filter({hasText:'+next page patch'}).waitFor();
+  await prLayout.getByRole('radio',{name:'Unified',exact:true}).click();
+  await pr.locator('.ws-pull-target:not(.ws-split-after)').filter({hasText:'+next page patch'}).waitFor();
+  await pullWhitespace.click();
+  await pr.getByRole('button',{name:'Close',exact:true}).click();
+  await openDeepReview(pull+'/files#diff-'+secondHash+'R2');
+  await pr.locator('.ws-pull-target[data-patch-row="4"]').filter({hasText:'+whitespace fixture'}).waitFor();
+  assert.equal(await pullWhitespace.getAttribute('aria-checked'),'true');
+  await pullWhitespace.click();
   await pr.getByRole('button',{name:'Close',exact:true}).click();
   await openDeepReview(pull+'/commits/'+prBase);
   await pr.locator('.ws-pull-target').getByText(/Local fixture commit/).waitFor();
@@ -3201,7 +3251,7 @@ try {
   await assert.rejects(page.evaluate(({url,revision})=>Helios.call('POST',url+'/submit-init',{revision}),
     {url:initURL,revision:initRevision}),/step-up required/i);
   await page.evaluate(()=>Helios.navigate('chats','start'));
-  await page.locator('.ws-root').waitFor();
+  await page.locator('#main-scroll .ws-root').waitFor();
   await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'tab'),initId);
   await page.locator('.ws-win.focus').getByRole('button',{name:'Git changes',exact:true}).click();
   const initReview=page.getByRole('dialog',{name:'Git changes',exact:true});

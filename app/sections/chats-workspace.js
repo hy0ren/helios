@@ -5,6 +5,11 @@
   'use strict';
   const H = window.Helios;
   if (!H || !H.addViews) return;
+  const applyDiffPalette = enabled => document.documentElement.toggleAttribute('data-diff-colorblind',enabled);
+  applyDiffPalette(H.prefs.flag('gitColorblindDiff'));
+  H.on('prefs',({key,value})=>{
+    if (key==='gitColorblindDiff') applyDiffPalette(value==='1');
+  });
   const STORE = 'helios.workspace', MIN_W = 240, MIN_H = 180, GAP = 6;
   const TAB_DRAG_TYPE = 'application/x-helios-chat-tab';
   const SVG = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>`;
@@ -231,7 +236,7 @@
       const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
       if (m) {
         const nextNew = Number(m[2]);
-        if (inHunk && nextNew > prevEnd + 1) rows.push({ gap: nextNew - prevEnd - 1 });
+        if (inHunk) rows.push(nextNew > prevEnd + 1 ? {gap:nextNew - prevEnd - 1} : {boundary:true});
         oldLine = Number(m[1]);
         newLine = nextNew;
         prevEnd = nextNew - 1;
@@ -248,8 +253,8 @@
         del++;
         rows.push({ kind: 'del', ln: oldLine, text: line.slice(1) });
         oldLine++;
-      } else {
-        rows.push({ kind: 'ctx', ln: newLine, text: line.startsWith(' ') ? line.slice(1) : line });
+      } else if (line.startsWith(' ')) {
+        rows.push({ kind: 'ctx', ln: newLine, oldLn:oldLine, text: line.slice(1) });
         prevEnd = newLine;
         oldLine++;
         newLine++;
@@ -353,7 +358,7 @@
         let add = 0, del = 0;
         await Promise.all(st.files.slice(0, 10).map(async f => {
           const kind = f.staged === '?' ? 'untracked' : f.working !== ' ' ? 'working' : 'staged';
-          const res = await p.getGitPatch?.(f.path, kind);
+          const res = await p.getGitPatch?.(f.path, kind, H.prefs.flag('gitIgnoreWhitespace'));
           const parsed = parseUnifiedDiff(res?.patch);
           add += parsed.add; del += parsed.del;
         }));
@@ -426,6 +431,8 @@
   async function renderSidePanel(w) {
     const panel = w.sidePanel;
     if (!panel || panel.hidden) return;
+    w.clearReviewFind?.();
+    w.clearReviewFind = undefined;
     const esc = H.h.esc, p = w.pane, isProj = w.leaf.kind === 'project';
     const tab = w.sideTab || 'review';
     w.sideTab = tab;
@@ -492,37 +499,110 @@
         return;
       }
 
+      const repositories = p.getReviewRepositories?.() || [];
+      const names = repositories.map(path=>splitPath(path).name);
+      const repository = repositories.includes(w.reviewRepository) ? w.reviewRepository : undefined;
+      if (!repository && w.reviewRepository) {
+        w.reviewRepository = undefined;
+        w.reviewScope = 'uncommitted';
+        w.reviewCommit = undefined;
+        w.reviewTurn = undefined;
+      }
       const scope = w.reviewScope || 'uncommitted';
-      let showSearch = false, showFiles = w.reviewFilesOpen !== false, collapsed = new Set();
+      const branchComparison = scope.startsWith('refs/');
+      const commitReview = scope==='commits';
+      const turnReview = scope==='turns';
+      const revisionReview = branchComparison || commitReview;
+      const canStage = !revisionReview && !turnReview && !repository && !!p.stageGitFile;
+      const branchLabel = ref => ref.replace(/^refs\/(heads|remotes)\//,'');
+      const scopeLabel = branchComparison ? 'Branch changes' : commitReview ? 'Commits' : turnReview ? 'Turn changes' : scope==='staged' ? 'Staged' : scope==='working' ? 'Working' : 'Uncommitted';
+      let showFiles = w.reviewFilesOpen !== false;
+      const expansionOverrides = new Map();
+      let collapseByDefault = H._wsp.diffFileDefault()==='collapsed';
       body.classList.add('ws-rv-root');
       body.innerHTML = `<div class="ws-rv-bar">` +
-        `<button type="button" class="ws-rv-scope" aria-haspopup="menu"><span>${scope === 'staged' ? 'Staged' : scope === 'working' ? 'Working' : 'Uncommitted'}</span><span aria-hidden="true">▾</span></button>` +
+        `<ui-button><button type="button" class="ws-rv-scope" aria-haspopup="menu" aria-label="Diff source" aria-description="${scopeLabel}"><span>${scopeLabel}</span><span aria-hidden="true">▾</span></button></ui-button>` +
         `<span class="ws-rv-totals"></span>` +
         `<span class="ws-rv-spacer"></span>` +
-        `<div class="ws-rv-commit-group"><button type="button" class="ws-rv-commit">Commit</button><button type="button" class="ws-rv-commit-caret" aria-label="Commit options" aria-haspopup="menu" title="Commit staged changes">▾</button></div>` +
+        (canStage ? `<div class="ws-rv-commit-group"><button type="button" class="ws-rv-commit">Commit</button><button type="button" class="ws-rv-commit-caret" aria-label="Commit options" aria-haspopup="menu" title="Commit staged changes">▾</button></div>` : '') +
         `<button type="button" class="btn btn-icon ws-rv-more" aria-label="Review actions" aria-haspopup="menu">${HEAD_IC.dotsV}</button>` +
-        `<button type="button" class="btn btn-icon ws-rv-search-btn" aria-label="Filter changed files" aria-pressed="false">${H.icon('search')}</button>` +
+        `<ui-button><button type="button" class="btn btn-icon ws-rv-search-btn" aria-label="Find in diff" title="Find in diff">${H.icon('search')}</button></ui-button>` +
         `<button type="button" class="btn btn-icon ws-rv-tree-btn" aria-label="Toggle changed files list" aria-pressed="${showFiles}">${HEAD_IC.filesList}</button>` +
         `</div>` +
+        (repositories.length ? `<div class="ws-rv-repository"><ui-select class="ws-file-checkout" default-value="${esc(repository || 'primary')}">
+          <ui-select-trigger><button class="input" type="button" aria-label="Review repository"><ui-select-value></ui-select-value></button></ui-select-trigger>
+          <ui-select-content><ui-select-item value="primary">Main repository</ui-select-item>
+          ${repositories.map((path,i)=>`<ui-select-item value="${esc(path)}" title="${esc(path)}">${esc(names.indexOf(names[i])===names.lastIndexOf(names[i]) ? names[i] : path)}</ui-select-item>`).join('')}
+          </ui-select-content></ui-select></div>` : '') +
+        (branchComparison ? `<p class="ws-rv-comparison" role="status">Changes against ${esc(branchLabel(scope))}</p>` : '') +
+        (commitReview || turnReview ? '<div class="ws-rv-repository" data-review-history hidden></div>' : '') +
         `<div class="ws-rv-filter" hidden><input type="search" class="input ws-sp-search" placeholder="Filter changed files…" aria-label="Filter changed files"></div>` +
         `<div class="ws-rv-main"><div class="ws-rv-diffs"><p class="faint" style="padding:12px">Loading changes…</p></div>` +
         `<aside class="ws-rv-files"${showFiles ? '' : ' hidden'}></aside></div>`;
 
       const scopeBtn = body.querySelector('.ws-rv-scope');
+      body.querySelector('.ws-rv-repository ui-select')?.addEventListener('valuechange',event=>{
+        const next = event.detail.value==='primary' ? undefined : event.detail.value;
+        if (next===repository || next!==undefined && !repositories.includes(next)) return;
+        w.reviewRepository = next;
+        if (!turnReview) w.reviewScope = 'uncommitted';
+        w.reviewCommit = undefined;
+        queueMicrotask(()=>{
+          if (!body.isConnected || panel.hidden) return;
+          renderSidePanel(w);
+          panel.querySelector('.ws-rv-repository button')?.focus();
+        });
+      });
       const totalsEl = body.querySelector('.ws-rv-totals');
       const filterWrap = body.querySelector('.ws-rv-filter');
       const filterInput = filterWrap.querySelector('input');
       const diffsEl = body.querySelector('.ws-rv-diffs');
       const filesEl = body.querySelector('.ws-rv-files');
-      const cardMap = new Map(), patchCache = new Map();
-      let allFiles = [], activeFile = '';
+      const patchCache = new Map();
+      const isOpen = () => body.isConnected && !panel.hidden;
+      const find = H._wsp.diffFind(body,diffsEl,undefined,{
+        trigger:body.querySelector('.ws-rv-search-btn'),
+        anchor:body.querySelector('.ws-rv-main'),
+        isOpen,
+        locate:turnReview ? undefined : (patch,hit)=>{
+          let offset = 0;
+          for (const line of patch.querySelectorAll('.ws-dl-txt')) {
+            const end = offset + line.textContent.length;
+            if (hit.start >= offset && hit.end <= end) {
+              const range = document.createRange();
+              range.setStart(line.firstChild,hit.start-offset);
+              range.setEnd(line.firstChild,hit.end-offset);
+              return range;
+            }
+            offset = end + 1;
+          }
+        }
+      });
+      let ignoreWhitespace = H.prefs.flag('gitIgnoreWhitespace');
+      let splitDiff = H.prefs.flag('gitSplitDiff');
+      const offDiffPrefs = H.on('prefs',({key,value}) => {
+        if (!isOpen() || !['gitIgnoreWhitespace','gitSplitDiff','gitFileExpansion'].includes(key)) return;
+        if (key==='gitIgnoreWhitespace') ignoreWhitespace = value==='1';
+        else if (key==='gitSplitDiff') splitDiff = value==='1';
+        else { collapseByDefault = value==='collapsed'; expansionOverrides.clear(); }
+        patchCache.clear();
+        loadCardsAndSidebar();
+      });
+      const offTurnChanges = turnReview ? p.onReviewTurnChanges?.(scheduleTurnRefresh) : undefined;
+      w.clearReviewFind = () => { offTurnChanges?.(); offDiffPrefs(); find.dispose(); };
+      const historyPicker = body.querySelector('[data-review-history]');
+      let allFiles = [], bases = [], revision, activeFile = '';
 
       const kindFor = f => {
+        if (revisionReview || turnReview) return 'revision';
         if (scope === 'staged') return f.staged !== ' ' && f.staged !== '?' ? 'staged' : '';
         if (scope === 'working') return f.staged === '?' ? 'untracked' : f.working !== ' ' ? 'working' : '';
         return f.staged === '?' ? 'untracked' : f.staged !== ' ' && f.working === ' ' ? 'staged' : f.working !== ' ' ? 'working' : 'staged';
       };
-      const statusChar = f => f.staged === '?' ? '?' : (f.working !== ' ' ? f.working : f.staged) || 'M';
+      const statusChar = f => revisionReview || turnReview ? f.status : f.staged === '?' ? '?' : (f.working !== ' ' ? f.working : f.staged) || 'M';
+      const canOpen = f => !revisionReview && p.openFiles && (turnReview ? !!f.filePath : f.working !== 'D' && f.staged !== 'D');
+      const openRevisionFile = (path,line,selection) => H._wsp.openHistoricalFile(path,line,
+        ()=>p.getGitRevision({...selection,path,snapshot:'1'},repository));
       const stageInfo = f => f.staged === '?' ? { label: 'Untracked', act: 'stage', nextLabel: 'Stage' }
         : f.staged !== ' ' && f.working === ' ' ? { label: 'Staged', act: 'unstage', nextLabel: 'Unstage' }
         : f.staged !== ' ' ? { label: 'Partial', act: 'stage', nextLabel: 'Stage all' }
@@ -531,32 +611,73 @@
       const updateTotals = () => {
         let add = 0, del = 0;
         for (const v of patchCache.values()) { add += v.add || 0; del += v.del || 0; }
-        w.diffStats = { add, del };
+        if (!revisionReview && !turnReview && !repository) w.diffStats = { add, del };
         totalsEl.innerHTML = `<span class="ws-diff-add">+${add}</span> <span class="ws-diff-del">-${del}</span>`;
       };
 
-      const renderPatchBody = (cardBody, res, f, kind) => {
+      const renderPatchBody = (cardBody, res, parsed, f, kind, filtered, selection) => {
         if (!res) { cardBody.innerHTML = '<p class="faint ws-rv-msg">Diff unavailable.</p>'; return; }
+        if (res.error) {
+          const message = document.createElement('p');
+          message.className = 'faint ws-rv-msg';
+          message.textContent = res.error;
+          cardBody.replaceChildren(message);
+          return;
+        }
         if (res.omitted) { cardBody.innerHTML = '<p class="faint ws-rv-msg">Binary or oversized file omitted. Open full Git review to inspect.</p>'; return; }
-        const parsed = parseUnifiedDiff(res.patch);
         patchCache.set(f.path + ':' + kind, { add: parsed.add, del: parsed.del });
         const statsEl = cardBody.parentElement.querySelector('.ws-rv-card-stats');
         if (statsEl) statsEl.innerHTML = `<span class="ws-diff-add">+${parsed.add}</span> <span class="ws-diff-del">-${parsed.del}</span>`;
         updateTotals();
-        if (!parsed.rows.length) { cardBody.innerHTML = '<p class="faint ws-rv-msg">No textual diff lines.</p>'; return; }
+        if (!parsed.rows.length) {
+          const message = document.createElement('p');
+          message.className = 'faint ws-rv-msg';
+          message.textContent = filtered && res.patch==='' ? 'No changes after ignoring whitespace' : 'No textual diff lines.';
+          cardBody.replaceChildren(message);
+          return;
+        }
         const wrap = document.createElement('div');
-        wrap.className = 'ws-rv-lines';
-        for (const row of parsed.rows) {
+        wrap.className = 'ws-rv-lines' + (splitDiff ? ' ws-split-diff' : '');
+        const positions = splitDiff && H._wsp.splitDiffRows(parsed.rows.map(row=>row.kind || (row.gap ? 'meta' : 'boundary')));
+        for (const [i,row] of parsed.rows.entries()) {
+          if (row.boundary) continue;
           if (row.gap) {
             const gap = document.createElement('div');
             gap.className = 'ws-dl-gap';
             gap.innerHTML = `<span>+${row.gap} more lines</span>`;
+            if (positions) { gap.classList.add('ws-split-wide'); gap.style.gridRow = positions[i]; }
             wrap.append(gap);
             continue;
           }
           const lineEl = document.createElement('div');
           lineEl.className = 'ws-dl' + (row.kind === 'add' ? ' ws-dl-add' : row.kind === 'del' ? ' ws-dl-del' : '');
           lineEl.innerHTML = `<span class="ws-dl-num">${row.ln}</span><span class="ws-dl-txt">${esc(row.text)}</span>`;
+          if (positions) {
+            lineEl.classList.add(row.kind==='del' ? 'ws-split-before' : 'ws-split-after');
+            lineEl.style.gridRow = positions[i];
+            if (row.kind==='ctx') {
+              const duplicate = document.createElement('div');
+              duplicate.className = 'ws-dl ws-split-before ws-split-context';
+              duplicate.setAttribute('aria-hidden','true');
+              duplicate.dataset.diffText = row.text;
+              duplicate.style.gridRow = positions[i];
+              duplicate.innerHTML = `<span class="ws-dl-num">${row.oldLn}</span>`;
+              wrap.append(duplicate);
+            }
+          }
+          const opensSnapshot = selection && row.kind===(f.status==='D' ? 'del' : 'add');
+          if (opensSnapshot || canOpen(f) && row.kind==='add' && (kind!=='staged' || f.working===' ')) {
+            const control = document.createElement('ui-button');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = row.ln;
+            button.setAttribute('aria-label',`Open ${opensSnapshot ? 'revision of ' : ''}${f.path} at line ${row.ln}`);
+            button.setAttribute('aria-haspopup','dialog');
+            button.title = opensSnapshot ? 'Open file at revision' : `Open working copy at line ${row.ln}`;
+            button.onclick = () => opensSnapshot ? openRevisionFile(f.path,row.ln,selection) : p.openFiles('search',{file:f.path,line:row.ln,repository});
+            control.append(button);
+            lineEl.firstElementChild.replaceChildren(control);
+          }
           wrap.append(lineEl);
         }
         cardBody.replaceChildren(wrap);
@@ -568,18 +689,22 @@
           if (!kindFor(f)) return false;
           return !q || f.path.toLowerCase().includes(q);
         });
-        cardMap.clear();
+        find.reset();
         diffsEl.replaceChildren();
         filesEl.replaceChildren();
         if (!filtered.length) {
-          diffsEl.innerHTML = `<p class="faint" style="padding:14px">${allFiles.length ? 'No matching files in this scope.' : 'No uncommitted changes.'}</p>`;
+          const empty = turnReview ? 'No recorded changes for this turn in this repository.'
+            : branchComparison ? 'No branch changes.' : commitReview ? revision ? 'No files changed in this commit.' : 'No recent commits.' : 'No uncommitted changes.';
+          diffsEl.innerHTML = `<p class="faint" style="padding:14px">${allFiles.length ? 'No matching files in this scope.' : empty}</p>`;
           filesEl.innerHTML = '<p class="faint" style="padding:10px">No files</p>';
           updateTotals();
+          find.finish(false,allFiles.some(kindFor));
           return;
         }
         filtered.forEach((f, idx) => {
           const kind = kindFor(f), badge = fileBadge(f.path), { name, dir } = splitPath(f.path), st = statusChar(f), si = stageInfo(f);
-          const isCollapsed = collapsed.has(f.path);
+          const fileKey = f.key || f.path;
+          const isCollapsed = expansionOverrides.get(fileKey) ?? collapseByDefault;
           /* Card */
           const card = document.createElement('section');
           card.className = 'ws-rv-card' + (isCollapsed ? ' collapsed' : '');
@@ -588,7 +713,8 @@
           head.innerHTML = `<span class="ws-ft ${badge.cls}">${esc(badge.txt)}</span>` +
             `<span class="ws-rv-fname">${esc(name)}</span>` +
             (dir ? `<span class="ws-rv-fdir">${esc(dir)}</span>` : '') +
-            `<button type="button" class="ws-rv-stage" aria-label="${esc(si.label)}, ${esc(si.nextLabel.toLowerCase())} ${esc(name)}" title="${esc(si.nextLabel)}">${esc(si.label)}</button>` +
+            (revisionReview || canOpen(f) ? `<ui-button><button class="ws-rv-stage ws-rv-open" type="button" aria-label="Open ${revisionReview ? 'revision' : 'working copy'} of ${esc(f.path)}" aria-haspopup="dialog">Open</button></ui-button>` : '') +
+            (canStage ? `<button type="button" class="ws-rv-stage" data-review-stage aria-label="${esc(si.label)}, ${esc(si.nextLabel.toLowerCase())} ${esc(name)}" title="${esc(si.nextLabel)}">${esc(si.label)}</button>` : '') +
             `<span class="ws-rv-card-stats"></span>` +
             `<button type="button" class="ws-rv-chev" aria-expanded="${!isCollapsed}" aria-label="Show diff for ${esc(name)}">▾</button>`;
           const cardBody = document.createElement('div');
@@ -597,17 +723,47 @@
           cardBody.innerHTML = '<p class="faint ws-rv-msg">Loading diff…</p>';
           card.append(head, cardBody);
           diffsEl.append(card);
-          cardMap.set(f.path, { card, cardBody, f, kind, loaded: false });
 
+          const filtered = ignoreWhitespace, selection = revision;
+          const patches = turnReview ? f.patches.map(patch=>({
+            patch, whitespace:patch && filtered ? H._wsp.patchWhitespaceView(patch) : undefined
+          })) : [];
+          let request, rendered = false;
+          const readPatch = () => request ??= (selection
+            ? p.getGitRevision({...selection,path:f.path,...(filtered ? {ignoreWhitespace:'1'} : {})},repository)
+            : p.getGitPatch(f.path,kind,filtered,repository)).catch(error=>({error:error.message})).then(res=>({
+            res, parsed:parseUnifiedDiff(res?.patch)
+          }));
           const ensureLoaded = async () => {
-            const entry = cardMap.get(f.path);
-            if (!entry || entry.loaded) return;
-            entry.loaded = true;
-            const res = await p.getGitPatch(f.path, kind);
-            if (!panel.isConnected || w.sideTab !== 'review') return;
-            renderPatchBody(cardBody, res, f, kind);
+            if (turnReview) {
+              if (rendered) return;
+              rendered = true;
+              cardBody.replaceChildren(...patches.map(({patch,whitespace},index)=>{
+                if (!patch) {
+                  const status = document.createElement('p');
+                  status.className = 'faint ws-rv-msg';
+                  status.textContent = 'No patch recorded';
+                  return status;
+                }
+                const card = H._wsp.patchCard(patch,f.path,String(index+1),{
+                  source:'Recorded turn change',checkout:repository,addDraft:p.addReviewDraft,
+                  split:splitDiff,hiddenRows:whitespace?.hidden
+                });
+                card.dataset.turnPatch = index;
+                const parsed = parseUnifiedDiff(patch);
+                patchCache.set(fileKey+':'+index,{add:parsed.add,del:parsed.del});
+                return card;
+              }));
+              updateTotals();
+              return;
+            }
+            const {res,parsed} = await readPatch();
+            if (rendered || !isOpen() || !card.isConnected) return;
+            rendered = true;
+            renderPatchBody(cardBody,res,parsed,f,kind,filtered,selection);
           };
-          head.querySelector('.ws-rv-stage').onclick = async e => {
+          const stage = head.querySelector('[data-review-stage]');
+          if (stage) stage.onclick = async e => {
             e.stopPropagation();
             if (!p.stageGitFile) return;
             try {
@@ -616,72 +772,198 @@
               await refreshGit();
             } catch (err) { H.toast(err.message); }
           };
-          const toggleCard = () => {
-            const c = !cardBody.hidden;
+          const setCollapsed = c => {
             cardBody.hidden = c;
             card.classList.toggle('collapsed', c);
-            if (c) collapsed.add(f.path); else { collapsed.delete(f.path); ensureLoaded(); }
+            expansionOverrides.set(fileKey,c);
+            if (!c) ensureLoaded();
             head.querySelector('.ws-rv-chev').setAttribute('aria-expanded', String(!c));
           };
-          head.onclick = toggleCard;
+          find.add({
+            loaded:()=>rendered,
+            async read() {
+              if (turnReview) return patches.map(({patch,whitespace},index)=>({
+                patch:whitespace?.search || patch || undefined,
+                open() {
+                  if (!isOpen() || !card.isConnected) return;
+                  setCollapsed(false);
+                  return cardBody.querySelector(`[data-turn-patch="${index}"] pre`);
+                }
+              }));
+              const {res,parsed} = await readPatch();
+              if (!res || res.omitted || res.error) return [{}];
+              return [{
+                patch:parsed.rows.filter(row=>row.kind).map(row=>row.text).join('\n'),
+                async open() {
+                  if (!isOpen() || !card.isConnected) return;
+                  setCollapsed(false);
+                  await ensureLoaded();
+                  return cardBody;
+                }
+              }];
+            }
+          });
+          const openFile = head.querySelector('.ws-rv-open');
+          if (openFile) openFile.onclick = event => {
+            event.stopPropagation();
+            if (selection) openRevisionFile(f.path,undefined,selection);
+            else p.openFiles('search',{file:f.filePath || f.path,repository});
+          };
+          head.onclick = () => setCollapsed(!cardBody.hidden);
           if (!isCollapsed && idx < 15) ensureLoaded();
 
           /* Sidebar row */
           const row = document.createElement('button');
           row.type = 'button';
-          row.className = 'ws-rv-frow' + (activeFile === f.path ? ' active' : '');
+          row.className = 'ws-rv-frow' + (activeFile === fileKey ? ' active' : '');
           row.title = f.path;
           row.innerHTML = `<span class="ws-ft ${badge.cls}">${esc(badge.txt)}</span>` +
             `<span class="ws-rv-fn">${esc(name)}</span>` +
             (dir ? `<span class="ws-rv-fd">${esc(dir.length > 14 ? '…' + dir.slice(-11) : dir)}</span>` : '') +
             `<span class="ws-rv-st ws-st-${esc(st)}">${esc(st)}</span>`;
           row.onclick = () => {
-            activeFile = f.path;
+            activeFile = fileKey;
             filesEl.querySelectorAll('.ws-rv-frow').forEach(n => n.classList.toggle('active', n === row));
-            if (cardBody.hidden) { cardBody.hidden = false; card.classList.remove('collapsed'); collapsed.delete(f.path); }
-            ensureLoaded();
+            setCollapsed(false);
             card.scrollIntoView({ behavior: 'smooth', block: 'start' });
           };
           filesEl.append(row);
         });
+        find.finish();
       };
 
-      const refreshGit = async () => {
+      let refreshVersion = 0;
+      let historyChoices = [], optionMarkup = '';
+      const selectionKey = turnReview ? 'reviewTurn' : 'reviewCommit';
+      function paintHistoryPicker() {
+        const options = historyChoices.map(({id,subject,date})=>{
+          const label = turnReview ? subject : id.slice(0,8)+' · '+(subject || '(No subject)');
+          return `<ui-select-item value="${esc(id)}" title="${esc(date || label)}">${esc(label)}</ui-select-item>`;
+        }).join('');
+        historyPicker.hidden = !options;
+        if (options===optionMarkup) return;
+        optionMarkup = options;
+        historyPicker.innerHTML = options ? `<ui-select class="ws-file-checkout" default-value="${esc(w[selectionKey])}">
+          <ui-select-trigger><button class="input" type="button" aria-label="Review ${turnReview ? 'turn' : 'commit'}"><ui-select-value></ui-select-value></button></ui-select-trigger>
+          <ui-select-content>${options}</ui-select-content></ui-select>` : '';
+      }
+      historyPicker?.addEventListener('valuechange',event=>{
+        const id = event.detail.value;
+        if (id===w[selectionKey] || !historyChoices.some(item=>item.id===id)) return;
+        w[selectionKey] = id;
+        void refreshGit(true);
+      },true);
+      let turnRefreshQueued = false;
+      function scheduleTurnRefresh() {
+        if (turnRefreshQueued) return;
+        turnRefreshQueued = true;
+        queueMicrotask(()=>{
+          turnRefreshQueued = false;
+          if (isOpen()) void refreshGit(true);
+        });
+      }
+      const refreshGit = async (keepCommitChoices = false) => {
+        const current = ++refreshVersion;
+        find.reset();
         patchCache.clear();
-        const st = await p.getGitStatus();
-        if (!panel.isConnected || w.sideTab !== 'review') return;
-        allFiles = Array.isArray(st?.files) ? st.files : [];
-        await loadCardsAndSidebar();
+        if (turnReview) {
+          historyChoices = p.getReviewTurns();
+          if (!historyChoices.some(item=>item.id===w.reviewTurn)) w.reviewTurn = historyChoices[0]?.id;
+          paintHistoryPicker();
+          allFiles = p.getReviewTurnFiles(w.reviewTurn,repository);
+          await loadCardsAndSidebar();
+          return;
+        }
+        if (commitReview) {
+          allFiles = [];
+          diffsEl.innerHTML = '<p class="faint ws-rv-msg" role="status">Loading commit changes…</p>';
+          filesEl.replaceChildren();
+          updateTotals();
+        }
+        try {
+          const st = keepCommitChoices ? undefined : await p.getGitStatus(repository);
+          if (!isOpen() || current!==refreshVersion) return;
+          if (!keepCommitChoices) {
+            bases = st?.bases || [];
+            if (repository && !st) throw Error('No Git repository in this folder.');
+          }
+          if (commitReview && !keepCommitChoices) {
+            const history = st && await p.getGitRevision({commits:'1'},repository);
+            if (!isOpen() || current!==refreshVersion) return;
+            historyChoices = (history?.commits || []).slice(0,100);
+            if (!historyChoices.some(item=>item.id===w.reviewCommit)) w.reviewCommit = historyChoices[0]?.id;
+            paintHistoryPicker();
+          }
+          revision = commitReview && w.reviewCommit ? {commit:w.reviewCommit} : undefined;
+          const value = branchComparison ? await p.getGitRevision({base:scope},repository)
+            : revision ? await p.getGitRevision(revision,repository) : commitReview ? null : st;
+          if (!isOpen() || current!==refreshVersion) return;
+          if (branchComparison) revision = value?.revision ? {base:scope,revision:value.revision} : undefined;
+          allFiles = Array.isArray(value?.files) ? value.files : [];
+          await loadCardsAndSidebar();
+        } catch (error) {
+          if (!isOpen() || current!==refreshVersion) return;
+          allFiles = [];
+          await loadCardsAndSidebar();
+          diffsEl.querySelector('p').textContent = error.message;
+        }
       };
 
+      function chooseScope(value) {
+        w.reviewScope = value;
+        renderSidePanel(w);
+        panel.querySelector('.ws-rv-scope')?.focus();
+      }
       scopeBtn.onclick = () => {
         H.popMenu(scopeBtn, [
-          { label: 'Uncommitted', checked: scope === 'uncommitted', run: () => { w.reviewScope = 'uncommitted'; renderSidePanel(w); } },
-          { label: 'Staged only', checked: scope === 'staged', run: () => { w.reviewScope = 'staged'; renderSidePanel(w); } },
-          { label: 'Working tree', checked: scope === 'working', run: () => { w.reviewScope = 'working'; renderSidePanel(w); } },
+          { label: 'Uncommitted', checked: scope === 'uncommitted', run: () => chooseScope('uncommitted') },
+          { label: 'Staged only', checked: scope === 'staged', run: () => chooseScope('staged') },
+          { label: 'Working tree', checked: scope === 'working', run: () => chooseScope('working') },
+          ...(p.getGitRevision ? [{sep:true},{label:'Recent commits',checked:commitReview,run:()=>chooseScope('commits')}] : []),
+          ...(p.getReviewTurns ? [{label:'Turn changes',checked:turnReview,run:()=>chooseScope('turns')}] : []),
+          ...(bases.length && p.getGitRevision ? [{label:'Compare with branch',more:true,run:()=>H.popMenu(scopeBtn,
+            bases.map(ref=>({label:branchLabel(ref),checked:scope===ref,run:()=>chooseScope(ref)})),
+            item=>item.run(),{cls:'ws-win-menu',label:'Compare with branch'})}] : []),
         ], it => it.run(), { cls: 'ws-win-menu', label: 'Diff scope' });
       };
-      body.querySelector('.ws-rv-commit').onclick = () => p.openGitChanges?.();
+      const commitButton = body.querySelector('.ws-rv-commit');
+      if (commitButton) commitButton.onclick = () => p.openGitChanges?.();
       const caret = body.querySelector('.ws-rv-commit-caret');
-      caret.onclick = () => H.popMenu(caret, [
+      if (caret) caret.onclick = () => H.popMenu(caret, [
         { label: 'Commit staged changes…', run: () => p.openGitChanges?.() },
-        { label: 'Refresh diffs', run: refreshGit },
+        { label: 'Refresh diffs', run: () => refreshGit() },
       ], it => it.run(), { cls: 'ws-win-menu', label: 'Commit actions' });
       const rvMore = body.querySelector('.ws-rv-more');
-      rvMore.onclick = () => H.popMenu(rvMore, [
-        { label: 'Refresh diffs', run: refreshGit },
-        { label: 'Expand all files', run: () => { collapsed.clear(); loadCardsAndSidebar(); } },
-        { label: 'Collapse all files', run: () => { allFiles.forEach(f => collapsed.add(f.path)); loadCardsAndSidebar(); } },
-        { sep: true },
-        { label: 'Open full Git review…', run: () => p.openGitChanges?.() },
-      ], it => it.run(), { cls: 'ws-win-menu', label: 'Review actions' });
-      const sBtn = body.querySelector('.ws-rv-search-btn');
-      sBtn.onclick = () => {
-        showSearch = !showSearch;
-        filterWrap.hidden = !showSearch;
-        sBtn.setAttribute('aria-pressed', String(showSearch));
-        if (showSearch) filterInput.focus();
+      const expansionChoices = [['auto','Automatic'],['expanded','Expanded'],['collapsed','Collapsed']];
+      function showExpansionMenu() {
+        queueMicrotask(() => H.popMenu(rvMore,expansionChoices.map(([value,label])=>({
+          label, checked:value===H._wsp.diffFileDefault(), run:()=>H._wsp.setDiffFileDefault(value)
+        })),item=>item.run(),{cls:'ws-win-menu',label:'Open changed files'}));
+      }
+      function setFileFilter(show) {
+        filterWrap.hidden = !show;
+        if (show) filterInput.focus();
         else if (filterInput.value) { filterInput.value = ''; loadCardsAndSidebar(); }
+      }
+      rvMore.onclick = () => H.popMenu(rvMore, [
+        { label: 'Refresh diffs', run: () => refreshGit() },
+        { label: 'Ignore whitespace', toggle:true, checked:ignoreWhitespace,
+          run: item => H.prefs.set('gitIgnoreWhitespace',item.checked ? '1' : '') },
+        { label: 'Side-by-side diff', toggle:true, checked:splitDiff,
+          run: item => H.prefs.set('gitSplitDiff',item.checked ? '1' : '') },
+        { label: 'Filter changed files', checked:!filterWrap.hidden, run: () => setFileFilter(filterWrap.hidden) },
+        { label: 'Open changed files', more:true, run:showExpansionMenu },
+        { label: 'Expand all files', run: () => { allFiles.forEach(f => expansionOverrides.set(f.key || f.path,false)); loadCardsAndSidebar(); } },
+        { label: 'Collapse all files', run: () => { allFiles.forEach(f => expansionOverrides.set(f.key || f.path,true)); loadCardsAndSidebar(); } },
+        { sep: true },
+        { label: 'Open full Git review…', run: () => p.openGitChanges?.(repository) },
+      ], it => it.run(it), { cls: 'ws-win-menu', label: 'Review actions' });
+      filterInput.onkeydown = event => {
+        if (event.key !== 'Escape' || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setFileFilter(false);
+        rvMore.focus();
       };
       filterInput.oninput = () => loadCardsAndSidebar();
       const tBtn = body.querySelector('.ws-rv-tree-btn');
@@ -798,6 +1080,7 @@
     const btn = w.el.querySelector('[data-ws="panel"]');
     if (btn) btn.setAttribute('aria-pressed', String(next));
     if (next) renderSidePanel(w);
+    else w.clearReviewFind?.();
   }
 
   /* ---------- windows ---------- */
@@ -805,6 +1088,14 @@
     const w = { leaf, el: document.createElement('section'), extra: null };
     const win = { get leaf() { return w.leaf; }, refresh: () => head(w), focus: () => focus(key(w.leaf)), close: () => close(key(w.leaf)), rekey: l => rekey(key(w.leaf), l),
       openSideTab: tab => openSidePanelTab(w, tab),
+      revealTurnReview(turn,repository) {
+        if (w.sidePanel.contains(document.activeElement)) return;
+        w.reviewScope = 'turns';
+        w.reviewTurn = turn;
+        w.reviewRepository = repository;
+        w.reviewCommit = undefined;
+        openSidePanelTab(w,'review');
+      },
       save(now) { if (wins.get(key(w.leaf)) === w) (now === true ? flush : save)(); } };
     w.el.className = 'ws-win';
     w.el.innerHTML = `<header class="ws-head"><span class="ws-dot" aria-hidden="true"></span><span class="ws-title"></span><span class="ws-extra"></span>` +
@@ -909,7 +1200,7 @@
     const tab = tabsRoot && [...tabsRoot.querySelectorAll('.ws-tab-item')].find(n => n.dataset.key === key(w.leaf));
     if (tab) { tab.querySelector('.ws-tab-title').textContent = title; tab.dataset.s = state; tab.querySelector('.ws-tab-close').setAttribute('aria-label', 'Close ' + title); }
   }
-  function drop(k) { const w = wins.get(k); if (!w) return; wins.delete(k); w.mo.disconnect(); w.logSize?.disconnect(); try { w.pane.destroy(); } catch (e) { console.error(e); } w.el.remove(); }
+  function drop(k) { const w = wins.get(k); if (!w) return; wins.delete(k); w.clearReviewFind?.(); w.mo.disconnect(); w.logSize?.disconnect(); try { w.pane.destroy(); } catch (e) { console.error(e); } w.el.remove(); }
 
   /* ---------- painting ---------- */
   function build(n) {

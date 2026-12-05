@@ -25,6 +25,7 @@
     return `<div class="seg set-themes" role="group" aria-label="Theme">${THEMES.map(([id, tip]) => `<button type="button" data-set="theme" data-value="${id}" aria-pressed="${id === on}" title="${esc(tip)}">` +
       (id === 'auto' ? `<span class="set-thumb split">${thumb('helios')}${thumb('apollo')}</span>` : thumb(id)) + `<span>${esc(window.HeliosTheme.NAMES[id])}</span></button>`).join('')}</div>`; };
   const toggle = (key, on, label) => `<button type="button" class="set-switch" role="switch" data-set="${key}" aria-checked="${!!on}" aria-label="${label}"${saving.has(key) ? ' disabled' : ''}></button>`;
+  const preferenceSwitch = (key,label) => `<ui-switch class="set-pref-switch" data-pref="${key}" aria-label="${esc(label)}"${H.prefs.flag(key) ? ' default-checked' : ''}><ui-switch-thumb></ui-switch-thumb></ui-switch>`;
   const select = (key, list, on, label) => `<select class="input" data-set="${key}" aria-label="${label}"${saving.has(key) ? ' disabled' : ''}>${opts(list, on)}</select>`;
   async function loadAll() {
     if (!H.live || loading) return;
@@ -421,7 +422,7 @@
       if (e.target.matches('[data-set="p:projectFollowup"]') && e.detail.value != null) apply(e.target, e.detail.value);
     }, true);
     el.addEventListener('checkedchange', e => {
-      if (e.target.matches('ui-switch[data-pref="projectMarkdown"]')) H.prefs.set('projectMarkdown',e.detail.value ? '1' : '');
+      if (e.target.matches('ui-switch.set-pref-switch[data-pref]')) H.prefs.set(e.target.dataset.pref,e.detail.value ? '1' : '');
     }, true);
   }
   const pages = {
@@ -431,14 +432,20 @@
         h.lrow('Default local permissions', 'Approval policy new chats and project sessions start with.',
           select('p:localPermissions', (H.LOCAL_PERMISSIONS || []).map(([v, l]) => [v, l]), H.prefs.localPermissions(), 'Default local permissions')) +
         h.lrow('Live Markdown', 'Show formatting as you type in project chats.',
-          '<ui-switch class="set-markdown-switch" data-pref="projectMarkdown" aria-label="Live Markdown"'+
-          (H.prefs.flag('projectMarkdown') ? ' default-checked' : '')+'><ui-switch-thumb></ui-switch-thumb></ui-switch>')) +
+          preferenceSwitch('projectMarkdown','Live Markdown'))) +
       h.group('Notifications', notificationRows()) +
       h.group('Everything else', [['Usage', 'command', 'usage', 'Subscription limits and resets'], ['Connectors', 'connectors', 'linked', 'Linked accounts and their health'], ['Plugins', 'plugins', 'overview', 'Skills, MCP servers and tools'], ['Local models', 'command', 'models', 'Load or add models on this Mac'], ['Offline knowledge', 'command', 'knowledge', 'Libraries Helios can search'], ['Trash', 'command', 'trash', 'Restore or permanently delete']].map(([l, s, p, sub]) => h.lrow(l, sub, '', { href: `#/${s}/${p}` })).join('')) },
     personalization: { title: 'Personalization', body: () =>
       h.group('Custom instructions', instructionsBlock(), { sub: 'What Helios should know about you and how it should answer. Added to every chat, on every model, including cloud models, so keep private details out.' }) },
     appearance: { title: 'Appearance', body: () =>
-      h.group('Display', h.lrow('Theme', 'Helios is dark, Luna darker for night, Apollo light for day. Auto follows the clock.', themes()) + motionRow()) },
+      h.group('Display', h.lrow('Theme', 'Helios is dark, Luna darker for night, Apollo light for day. Auto follows the clock.', themes()) + motionRow()) +
+      h.group('Diffs and pull requests',
+        h.lrow('Colorblind-friendly diff colors', 'Use blue for additions and orange for removals.',
+          preferenceSwitch('gitColorblindDiff','Colorblind-friendly diff colors')) +
+        h.lrow('Open turn changes automatically', 'Show recorded changes when a turn in the focused project chat finishes.',
+          preferenceSwitch('gitAutoReviewChanges','Open turn changes automatically')) +
+        h.lrow('Open pull requests automatically', 'Show the GitHub pull request when a finished reply in the focused project chat links to one.',
+          preferenceSwitch('gitAutoReviewPulls','Open pull requests automatically'))) },
     models: { title: 'Models', body: () =>
       h.group('Chats', h.lrow('Default model', 'What new chats use. You can still change it in any chat.', select('p:model', H.MODELS.map(([l]) => [l, l]), H.prefs.model(), 'Default model')) +
         h.lrow('Thinking level', 'How hard Helios thinks by default.', seg('p:effort', H.EFFORTS.map(([l, tip]) => [l, l, tip]), H.prefs.effort(), 'Thinking level')) +

@@ -1,9 +1,11 @@
-import { constants, createReadStream } from 'node:fs';
+import { constants, createReadStream, createWriteStream, lstatSync, renameSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { open, opendir, writeFile, rename, unlink, readdir, lstat, realpath } from 'node:fs/promises';
 import { dirname, join, relative, matchesGlob } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const MAX_BYTES = 2_000_000;
+const PROJECT_FILE_BYTES = 512 * 1024;
 let request = '';
 for await (const chunk of process.stdin) {
  request += chunk;
@@ -97,13 +99,13 @@ async function projectView() {
        if (!info.isFile() || info.nlink !== 1 || await safe(child) !== child) continue;
        if (!content) matches.push(path);
        else {
-        if (info.size > 128 * 1024) { capped = true; continue; }
+        if (info.size > PROJECT_FILE_BYTES) { capped = true; continue; }
         if (bytesScanned + info.size > 5_000_000) { capped = stop = true; break; }
         const file = await open(child, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
          const stat = await file.stat();
          if (!stat.isFile() || stat.nlink !== 1 || await safe(child) !== child) continue;
-         if (stat.size > 128 * 1024) { capped = true; continue; }
+         if (stat.size > PROJECT_FILE_BYTES) { capped = true; continue; }
          const bytes = Buffer.alloc(stat.size + 1);
          let length = 0;
          while (length < bytes.length) {
@@ -152,29 +154,90 @@ async function projectView() {
   const offset = input.offset ?? 0, end = offset+200;
   return {entries:entries.slice(offset,end),more:end<entries.length,capped};
  }
+ return (await readProjectFile()).view;
+}
+const fileStamp = info => [info.dev,info.ino,info.mode,info.nlink,info.uid,info.gid,info.size,info.mtimeNs,info.ctimeNs].join(':');
+const fileRevision = (info,bytes) => createHash('sha256').update(fileStamp(info)+'\0').update(bytes).digest('hex');
+const invalidText = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u;
+const changed = () => Error('The file changed on disk. Reopen it to review the latest version.');
+async function copyProjectPreview() {
+ if (!within(base,target) || await safe(target)!==target) throw Error('Outside the working folder');
+ const file=await open(target,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+ try {
+  const info=await file.stat({bigint:true});
+  if (!info.isFile() || info.nlink!==1n) throw Error('Only regular project files can be previewed');
+  if (info.size>BigInt(input.limit)) throw Error('File exceeds the preview size limit');
+  const size=Number(info.size);
+  const source=file.createReadStream({start:0,end:size,autoClose:false});
+  await pipeline(source,createWriteStream(join(process.env.TMPDIR,'preview.bin'),{flags:'wx',mode:0o600}));
+  if (source.bytesRead!==size || await safe(target)!==target || fileStamp(await lstat(target,{bigint:true}))!==fileStamp(info)) throw changed();
+  return size;
+ } finally { await file.close(); }
+}
+async function readProjectFile(write = false) {
+ if (!within(base,target) || await safe(target,write) !== target) throw Error('Outside the working folder');
  const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
  try {
-  const info = await file.stat();
-  if (!info.isFile() || info.nlink !== 1) throw Error('Only regular project files can be previewed');
-  const bytes = Buffer.alloc(128 * 1024 + 1);
+  const info = await file.stat({bigint:true});
+  if (!info.isFile() || info.nlink !== 1n) throw Error('Only regular project files can be previewed');
+  if (/\.(pdf|zip)$/i.test(target)) return {info,view:{binary:true,truncated:info.size>BigInt(PROJECT_FILE_BYTES)}};
+  const bytes = Buffer.alloc(PROJECT_FILE_BYTES + 1);
   let length = 0;
   while (length < bytes.length) {
    const { bytesRead } = await file.read(bytes,length,bytes.length-length,null);
    if (!bytesRead) break;
    length += bytesRead;
   }
-  if (await safe(target) !== target) throw Error('Outside the working folder');
+  if (await safe(target,write) !== target) throw Error('Outside the working folder');
+  if (fileStamp(await lstat(target,{bigint:true})) !== fileStamp(info)) throw changed();
   const truncated = length === bytes.length, preview = bytes.subarray(0,Math.min(length,bytes.length-1));
   if (!preview.includes(0)) {
-   try { return { text:new TextDecoder('utf-8',{fatal:true}).decode(preview,{stream:truncated}),binary:false,truncated }; }
+   try {
+    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(preview,{stream:truncated});
+    const crlf=text.includes('\r\n'), rest=crlf ? text.replaceAll('\r\n','') : text;
+    const editable=!truncated && info.uid===BigInt(process.getuid()) && !(info.mode&0o7000n) &&
+     Boolean(info.mode&0o200n) && !invalidText.test(text) && !rest.includes('\r') && !(crlf && rest.includes('\n'));
+    return {info,crlf,bom:text.startsWith('\ufeff'),view:{text:text.replace(/^\ufeff/,''),binary:false,truncated,
+     ...(editable ? {revision:fileRevision(info,preview)} : {})}};
+   }
    catch { /* Bytes that are not UTF-8 are treated as binary. */ }
   }
-  return {binary:true,truncated};
+  return {info,view:{binary:true,truncated}};
  } finally { await file.close(); }
+}
+async function saveProjectFile() {
+ const {info,view,crlf,bom}=await readProjectFile(true);
+ if (!view.revision || view.revision!==input.revision) throw changed();
+ if (typeof input.text!=='string' || !input.text.isWellFormed() || invalidText.test(input.text) || input.text.includes('\r')) {
+  throw Error('Enter valid UTF-8 text with standard line breaks');
+ }
+ const bytes=Buffer.from((bom?'\ufeff':'')+(crlf ? input.text.replaceAll('\n','\r\n') : input.text));
+ if (bytes.length>PROJECT_FILE_BYTES) throw Error('File exceeds the 512 KiB edit limit');
+ if (input.preview) return view.revision;
+ const temp=join(dirname(target),'.helios-'+randomUUID()+'.tmp');
+ const file=await open(temp,'wx',0o600);
+ let replaced=false;
+ try {
+  if ((await file.stat({bigint:true})).gid!==info.gid) await file.chown(Number(info.uid),Number(info.gid));
+  await file.writeFile(bytes);
+  await file.chmod(Number(info.mode&0o777n));
+  await file.sync();
+  const replacement=await file.stat({bigint:true});
+  if (await safe(target,true)!==target || fileStamp(lstatSync(target,{bigint:true}))!==fileStamp(info) ||
+      fileStamp(lstatSync(temp,{bigint:true}))!==fileStamp(replacement)) throw changed();
+  renameSync(temp,target);
+  replaced=true;
+  return fileRevision(await file.stat({bigint:true}),bytes);
+ } finally {
+  await file.close();
+  if (!replaced) await unlink(temp).catch(()=>{});
+ }
 }
 async function run() {
  allowed(target, name === 'write_file' || name === 'edit_file');
  if (name === 'project_files') return {ok:true,output:'',view:await projectView()};
+ if (name === 'project_preview') return {ok:true,output:'',size:await copyProjectPreview()};
+ if (name === 'project_save') return {ok:true,output:'',revision:await saveProjectFile()};
  if (name === 'read_file') {
   let n = 0, chars = 0;
   const output = [];

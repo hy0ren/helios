@@ -107,7 +107,7 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
     historyRows.hidden=!browsing;
     if(!browsing)return;
     if(historyPage)historyRows.style.top=(historyPage.first-history.first)*height+'px';
-    const first=Math.max(history.first,Math.floor(history.first+screen.scrollTop/height));
+    const first=Math.max(history.first,Math.floor(historyTop));
     const end=Math.min(history.next,Math.ceil(first+screen.clientHeight/height)+1);
     if(first>=end||historyRequest||selectedOutput()||historyPage&&historyPage.first<=first&&historyPage.first+historyPage.rows.length>=end)return;
     const from=Math.max(history.first,first-4), binding=current;
@@ -311,6 +311,8 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
   const resizer=new ResizeObserver(()=>{if(interactive)alignHistory(current?.screen);size();});
   resizer.observe(screen);
   resizer.observe(output);
+  // A burst of output can expand scrollback without resizing the viewport.
+  resizer.observe(historySpace);
   get('command').onsubmit = async event => {
     event.preventDefault();
     if(!current?.focused)return;
@@ -327,14 +329,14 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
     if(event.shiftKey&&!event.altKey&&history&&history.next>history.first&&!current.screen.alternate){
       const page=pageKey&&!event.metaKey&&!event.ctrlKey;
       const jump=(mac ? event.metaKey&&!event.ctrlKey : event.ctrlKey&&!event.metaKey)&&['Home','End'].includes(event.key);
-      if(page||jump){
+      const height=cellHeight();
+      if(height&&(page||jump)){
         event.preventDefault();event.stopPropagation();
-        if(jump)screen.scrollTop=event.key==='Home'?0:screen.scrollHeight;
-        else {
-          const top=historyTop===null ? (history.next-history.first)*cellHeight() : screen.scrollTop;
-          screen.scrollTop=top+(event.key==='PageUp'?-1:1)*screen.clientHeight;
-        }
-        trackHistoryScroll();
+        const direction=event.key==='PageUp' ? -1 : 1;
+        const next=jump ? (event.key==='Home'?history.first:history.next) :
+          (historyTop ?? history.next)+direction*screen.clientHeight/height;
+        historyTop=next>=history.next-.05 ? null : Math.max(history.first,next);
+        alignHistory(current.screen);
         return;
       }
     }

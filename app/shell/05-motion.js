@@ -39,6 +39,22 @@
     const loose = Array.from(page.children).filter(c => !c.matches(TILE) && !c.querySelector(TILE));
     return picks.concat(loose).sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1).slice(0, 24);
   }
+  /* Hollow boxes where the old page's displays were, with their fill, corners and rim but none of their content, so
+     nothing in the ghost can be found, focused or read while it fades. */
+  function ghostOf(page, sheet) {
+    if (reduced()) return null;
+    const ghost = document.createElement('div'), frame = sheet.getBoundingClientRect();
+    ghost.className = 'page-ghost'; ghost.setAttribute('aria-hidden', 'true');
+    tiles(page).forEach(t => {
+      const r = t.getBoundingClientRect(), s = getComputedStyle(t), box = document.createElement('i');
+      if (r.bottom < frame.top || r.top > frame.bottom) return;
+      box.style.cssText = `position:absolute;left:${r.left - frame.left}px;top:${r.top - frame.top}px;width:${r.width}px;height:${r.height}px;` +
+        `background:${s.backgroundColor};border:${s.border};border-radius:${s.borderRadius};box-shadow:${s.boxShadow};box-sizing:border-box`;
+      ghost.append(box);
+    });
+    sheet.append(ghost);
+    return ghost;
+  }
   function pageSwap(ghost, page, dir = 1) {
     if (ghost) {
       const gone = () => ghost.remove();
@@ -49,8 +65,8 @@
       if (a) a.finished.then(gone, gone); else gone();
     }
     tiles(page).forEach((t, i) => animate(t, [
-      { opacity: 0, translate: `0 ${dir * 28}px`, scale: '.97', filter: 'blur(6px)' },
-      { opacity: 1, translate: '0 0', scale: '1', filter: 'blur(0)' }
+      { opacity: 0, translate: `0 ${dir * 28}px`, filter: 'blur(6px)' },
+      { opacity: 1, translate: '0 0', filter: 'blur(0)' }
     ], { duration: 500, delay: 50 + Math.min(i, 8) * 45, easing: swing, fill: 'backwards' }));
   }
   function exit(el, done, options) {
@@ -121,5 +137,5 @@
       });
     }
   });
-  H.motion = { animate, enter, switchView, pageSwap, exit, disclosure, dialog, reduced, easing };
+  H.motion = { animate, enter, switchView, ghostOf, pageSwap, exit, disclosure, dialog, reduced, easing };
 })();

@@ -10,7 +10,7 @@ import type { Sensitivity } from '../vault.ts';
 import { COLLECTIONS } from '../collections.ts';
 import { moveToTrash } from '../trash.ts';
 import type { HarnessEvent, Outcome, SessionEvent, WireEvent } from './events.ts';
-import { captureGitCheckpoint, comparisonCheckpoint, createGitWorktree, createGitWorktreeGroup, gitReview, isGitBranchRef, linkedProjectRoot, prepareGroupedCheckpointRestore, prepareGitBranchSwitch, prepareGitInit, prepareWorktreeGroupRemoval, prepareWorktreeRemoval, stagedGitCommit, updateGitCheckpointRef, updateGitIndex, worktreeBases, type GitIndexAction, type GitIndexHunk, type GitQuery, type WorktreeRequest } from './git-review.ts';
+import { captureGitCheckpoint, comparisonCheckpoint, createGitWorktree, createGitWorktreeGroup, gitReview, isGitBranchRef, linkedProjectRoot, prepareGroupedCheckpointRestore, prepareGitBranchSwitch, prepareGitInit, prepareWorktreeGroupRemoval, prepareWorktreeRemoval, reviewedWorktreeScope, stagedGitCommit, updateGitCheckpointRef, updateGitIndex, worktreeBases, type GitIndexAction, type GitIndexHunk, type GitQuery, type WorktreeRequest } from './git-review.ts';
 import { terminalPull, validPullWatch, type PullWatch } from './pull-monitor.ts';
 import { pullViewedStore } from './pull-viewed.ts';
 import { pullDraftStore, reviewHash } from './pull-drafts.ts';
@@ -26,7 +26,7 @@ import { discoverProjectRepositories, listLocalCheckouts } from './local-checkou
 import { browseFolders, createFolderIndex } from './folders.ts';
 import { MAX_SCREENSHOTS, validScreenshots } from './image.ts';
 import { validProjectReferences } from './project-references.ts';
-import { projectFiles, type ProjectFileQuery } from './tools/filesystem.ts';
+import { projectFiles, previewProjectFile, saveProjectFile, type ProjectFileQuery, type ProjectFileSave } from './tools/filesystem.ts';
 import { isExternal, refusal } from './backends/external.ts';
 import { GONE } from './tools/task.ts';
 import { validRepositories, checkedSessionWorktree, AUTO_SETTLE_AFTER_MS, validOrganizationPatch, snoozeDeadline, validSnooze, validSessionOrganizationPatch, efforts, validSessionModel, validBranchPrefix, validProjectDefaults, choices, levels, VALID_MODES, escapeBody, LOCAL_MODELS, ONE_HOP, ONE_LEVEL, NOT_MINE, titleFor, within, subText, validPrompt, ownPrompt, working, validForkSource, recoverIssueLinks, canonicalPullLink, recoverPullLinks, completedTurns, conversationSections, linkedProjectHistory, forkConversation, reviseMessages, transcriptMessages, validRecoveredEvent, type Choice, type CreateSession, type NewSessionWorktree, type ForkWorktree, type Settlement, type SessionOrganization, type SessionOrganizationPatch, type ProjectOrganization, type ProjectOrganizationPatch, type PullTracking, type HarnessConfig, type Decision, type HistoryMessage, type HarnessContext, type ProjectHistoryMessage, type Backend, type Dependencies, type Message, type SteeringRequest, type RecordLine, type Session, type ForkTurn, type QueueChange } from './session-model.ts';
@@ -59,6 +59,20 @@ export async function createHarness(deps: Dependencies) {
     const scope=projectScope(repository), path=await resolveProjectPath('.',scope);
     if(path!==repository||(await protectedRoots(scope)).some(root=>inside(path,root)))throw Error('This folder contains protected Helios data');
     return scope;
+  }
+  async function fileReadScope(source:Session,repository?:string,worktree?:string) {
+    if (worktree===undefined) return repositoryScope(source,repository);
+    if (repository!==undefined) throw Error('Choose either a repository or a worktree');
+    return reviewedWorktreeScope(projectScope(source.config.cwd),worktree);
+  }
+  async function projectFileEdit(id:string,input:ProjectFileSave,repository?:string) {
+    const source=getSession(await requireSavedSession(id));
+    if(source.worktreeCleanup)throw Error('This workspace has been retired for cleanup');
+    const scope=await repositoryScope(source,repository);
+    requireIdleCheckout(scope.cwd,'saving a project file');
+    const path=join(scope.cwd,input.path);
+    const confirmation=createHash('sha256').update(JSON.stringify([id,path,input.revision,input.text])).digest('hex');
+    return {scope,path,confirmation};
   }
   const cloning=new Set<string>();
   const publishing=new Set<string>();
@@ -1149,10 +1163,31 @@ export async function createHarness(deps: Dependencies) {
         return result;
       } finally {cloning.delete(path);}
     },
-    projectFiles:async(id:string,query:ProjectFileQuery,signal:AbortSignal,repository?:string)=>{
+    projectFiles:async(id:string,query:ProjectFileQuery,signal:AbortSignal,repository?:string,worktree?:string)=>{
       const source=getSession(await requireSavedSession(id));
-      return projectFiles(query,{...await repositoryScope(source,repository),signal});
+      return projectFiles(query,{...await fileReadScope(source,repository,worktree),signal});
     },
+    previewProjectFile:async<T>(id:string,path:string,signal:AbortSignal,repository:string|undefined,consume:(file:string,size:number)=>Promise<T>,worktree?:string)=>{
+      const source=getSession(await requireSavedSession(id));
+      return previewProjectFile(path,{...await fileReadScope(source,repository,worktree),signal},consume);
+    },
+    previewProjectFileSave:async(id:string,input:ProjectFileSave,signal:AbortSignal,repository?:string)=>{
+      const {scope,path,confirmation}=await projectFileEdit(id,input,repository);
+      await saveProjectFile(input,{...scope,signal},true);
+      return {path,confirmation};
+    },
+    submitProjectFileSave:(id:string,input:ProjectFileSave,confirmation:string,by:'desktop'|'passkey',repository?:string)=>mutate(async()=>{
+      const {scope,confirmation:expected}=await projectFileEdit(id,input,repository);
+      if(confirmation!==expected)throw Error('The proposed edit changed. Review it before saving.');
+      const result=await saveProjectFile(input,{...scope,signal:new AbortController().signal,beforeIO:async()=>{
+        requireIdleCheckout(scope.cwd,'saving a project file');
+        await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,
+          title:'Approved saving a project file',detail:confirmation});
+      }},false);
+      await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',
+        title:'Saved a project file',detail:confirmation}).catch(()=>{});
+      return {ok:true,revision:result.revision};
+    }),
     gitChanges:async(id:string,query?:GitQuery,repository?:string)=>{
       const source=repository===undefined?getSession(id):getSession(await requireSavedSession(id));
       const scope=await repositoryScope(source,repository);

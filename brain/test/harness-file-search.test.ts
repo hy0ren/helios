@@ -30,6 +30,8 @@ test('the Rust searcher answers grep, glob and project search exactly as the Nod
     'dist/out.js': 'needle()\n',
     'big/huge.txt': ('y'.repeat(99) + '\n').repeat(21_000) + 'needle\n',
     'wide/large.txt': 'needle\n' + 'z'.repeat(140 * 1024),
+    'wide/searchable.txt': 'z\n'.repeat(70_000) + 'Large file match\n',
+    'wide/too-large.txt': 'Large file match\n' + 'z'.repeat(512 * 1024),
   };
   for (let i = 0; i < 30; i++) files[`many/file-${i}.txt`] = `needle ${i}\n`;
   for (const [path, body] of Object.entries(files)) {
@@ -63,8 +65,16 @@ test('the Rust searcher answers grep, glob and project search exactly as the Nod
     await both('project_files', { kind: 'search', path: '.', q });
   for (const q of ['needle', 'É', 'école', 'arabic', 'zzz'])
     assert.ok((await both('project_files', { kind: 'content', path: '.', q })).view);
+  assert.deepEqual((await both('project_files', { kind: 'content', path: '.', q: 'large file match' })).view, {
+    matches: [{ path: 'wide/searchable.txt', line: 70_001, text: 'Large file match' }], capped: true,
+  });
+  const preview = (await filesystem('project_files', { kind: 'file', path: 'wide/searchable.txt' }, ctx)).view;
+  assert.ok(preview && 'text' in preview && preview.text?.endsWith('Large file match\n') && !preview.truncated);
 
   const policy = await protection(ctx), { source } = await profile([root], null, [], undefined, policy, helper);
   const run = spawnSync('/usr/bin/sandbox-exec', ['-p', source, helper], { input: ['kind', 'grep', 'target', root + '/a', 'base', root, 'q', 'needle', ...policy.readPatterns.flatMap(r => ['r', r])].join('\0') });
   assert.equal(run.status, 0, 'the searcher itself answered, inside the read-only sandbox: ' + run.stderr);
+  const content = spawnSync('/usr/bin/sandbox-exec', ['-p', source, helper], { input: ['kind', 'content-v2', 'target', root, 'base', root, 'q', 'large file match', ...policy.readPatterns.flatMap(r => ['r', r])].join('\0') });
+  assert.equal(content.status, 0, String(content.stderr));
+  assert.deepEqual(JSON.parse(String(content.stdout)).matches, [{ path: 'wide/searchable.txt', line: 70_001, text: 'Large file match' }]);
 });

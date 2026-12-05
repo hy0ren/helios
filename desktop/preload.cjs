@@ -55,6 +55,7 @@ if (remoteOrigin && documentURL===remoteOrigin+'/') {
   removeWorktree: (id, checkout) => ipcRenderer.invoke('helios:submit-remove-worktree', id, { checkout }),
   removeWorktreeGroup: id => ipcRenderer.invoke('helios:submit-remove-worktree-group', id, {}),
   createCommit: (id, input) => ipcRenderer.invoke('helios:submit-commit', id, input),
+  saveProjectFile: (id, input) => ipcRenderer.invoke('helios:submit-save', id, input),
   initializeGit: (id, input) => ipcRenderer.invoke('helios:submit-init', id, input),
   pushBranch: (id, input) => ipcRenderer.invoke('helios:submit-push', id, input),
   publishRepository: (id, input) => ipcRenderer.invoke('helios:submit-publish', id, input),

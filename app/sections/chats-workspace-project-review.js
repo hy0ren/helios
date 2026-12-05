@@ -5,8 +5,48 @@
   if (!H || !H.workspace || !wsp) return;
   const {
     esc, BASE, own, carryEditsField, openBesideProject, folder, cap,
-    displayTitle, el, downloadPatch, patchCard, diffFind
+    displayTitle, el, downloadPatch, patchCard, diffFind, openHistoricalFile
   } = wsp;
+
+  function diffLayoutControl(pull = false) {
+    return '<div class="ws-git-layout"><ui-segmented-control aria-label="Diff layout" default-value="'+
+      (H.prefs.flag('gitSplitDiff') ? 'split' : 'unified')+'"><ui-segmented-control-indicator></ui-segmented-control-indicator>'+
+      '<ui-segmented-control-item value="unified">Unified</ui-segmented-control-item>'+
+      '<ui-segmented-control-item value="split">Side by side</ui-segmented-control-item></ui-segmented-control>'+
+      '<ui-segmented-control aria-label="Open changed files" default-value="'+diffFileDefault()+'">'+
+      '<ui-segmented-control-indicator></ui-segmented-control-indicator>'+
+      '<ui-segmented-control-item value="auto">Auto</ui-segmented-control-item>'+
+      '<ui-segmented-control-item value="expanded">Expanded</ui-segmented-control-item>'+
+      '<ui-segmented-control-item value="collapsed">Collapsed</ui-segmented-control-item></ui-segmented-control>'+
+      (pull ? '<label class="ws-git-whitespace">Ignore whitespace <ui-switch aria-label="Ignore whitespace"'+
+        (H.prefs.flag('gitIgnoreWhitespace') ? ' default-checked' : '')+'><ui-switch-thumb></ui-switch-thumb></ui-switch></label>' : '')+'</div>';
+  }
+  function diffFileDefault() {
+    try {
+      const value = localStorage.getItem('helios.gitFileExpansion');
+      if (value==='expanded' || value==='collapsed') return value;
+    } catch {}
+    return 'auto';
+  }
+  function setDiffFileDefault(value) {
+    H.prefs.set('gitFileExpansion',value);
+  }
+  function bindDiffLayout(dialog,find,setInitialOpen = (row,open) => { row.open = open; }) {
+    const bar = dialog.querySelector('.ws-git-layout');
+    const [control,expansion] = bar.querySelectorAll('ui-segmented-control');
+    control.addEventListener('valuechange',event=>{
+      const split = event.detail.value==='split';
+      H.prefs.set('gitSplitDiff',split ? '1' : '');
+      find.leaveMatch();
+      for (const card of dialog.querySelectorAll('.ws-patch-card')) card.setDiffLayout(split);
+    });
+    expansion.addEventListener('valuechange',event=>{
+      const value = event.detail.value;
+      setDiffFileDefault(value);
+      for (const row of dialog.querySelectorAll('.ws-git-files > details.ws-diff')) setInitialOpen(row,value==='expanded');
+    });
+    return bar;
+  }
 
   function addPatchToDraft(addDraft, review) {
     if (!addDraft) return;
@@ -19,6 +59,49 @@
       review.addEventListener('close',()=>addDraft(content),{once:true});
       review.close();
     };
+  }
+
+  function pullWhitespace(patch) {
+    const lines = patch.split('\n',3001), hidden = new Set();
+    if (lines.length>3000) return {hidden,search:patch};
+    const before = [], after = [];
+    const normalize = line => line.slice(1).replace(/\s/gu,'');
+    function matchBlock() {
+      if (before.length && after.length && before.length*after.length<=65_536) {
+        const oldText = before.map(index=>normalize(lines[index])), newText = after.map(index=>normalize(lines[index]));
+        // Match in order so an insertion does not shift all the following comparisons.
+        const length = Array.from({length:before.length+1},()=>new Uint16Array(after.length+1));
+        for (let i=before.length-1;i>=0;i--) {
+          for (let j=after.length-1;j>=0;j--) {
+            length[i][j] = oldText[i]===newText[j] ? 1+length[i+1][j+1] : Math.max(length[i+1][j],length[i][j+1]);
+          }
+        }
+        let i=0, j=0;
+        while (i<before.length && j<after.length) {
+          if (oldText[i]===newText[j]) { hidden.add(before[i++]); hidden.add(after[j++]); }
+          else if (length[i+1][j]>=length[i][j+1]) i++;
+          else j++;
+        }
+      } else if (before.length===after.length) {
+        before.forEach((index,i)=>{
+          if (normalize(lines[index])===normalize(lines[after[i]])) { hidden.add(index); hidden.add(after[i]); }
+        });
+      }
+      before.length = after.length = 0;
+    }
+    let inHunk = false;
+    for (const [i,line] of lines.entries()) {
+      if (inHunk && line.startsWith('-')) before.push(i);
+      else if (inHunk && line.startsWith('+')) after.push(i);
+      else if (!line.startsWith('\\')) {
+        matchBlock();
+        if (line.startsWith('@@ ')) inHunk = true;
+        else if (line.startsWith('diff --git ')) inHunk = false;
+      }
+    }
+    matchBlock();
+    // Preserve original character offsets for diff search highlights.
+    return {hidden,search:hidden.size ? lines.map((line,i)=>hidden.has(i) ? '\0'.repeat(line.length) : line).join('\n') : patch};
   }
 
   function openPullReview(id, location, addDraft, applySession) {
@@ -47,7 +130,7 @@
         '<label class="field"><span>Inline review note</span><textarea class="input" maxlength="4000" rows="3"></textarea></label>' +
         '<button class="btn sm" type="button" data-save-draft>Save draft</button> <button class="btn sm" type="button" data-cancel-draft>Cancel</button></div>' +
         '<label class="field"><span>Pull request view</span><select class="input" data-pull-view><option value="">Overview</option><option value="files">Files</option><option value="commits">Commits</option><option value="activity">Activity</option><option value="checks">Checks</option></select></label>' +
-        '<p class="faint ws-pull-progress" aria-live="polite" hidden></p><div class="ws-git-files ws-pull-results"></div><div class="ws-pull-pages" hidden><button class="btn sm" type="button" data-prev>Previous</button><button class="btn sm" type="button" data-next>Next</button></div></div>',
+        diffLayoutControl(true)+'<p class="faint ws-pull-progress" aria-live="polite" hidden></p><div class="ws-git-files ws-pull-results"></div><div class="ws-pull-pages" hidden><button class="btn sm" type="button" data-prev>Previous</button><button class="btn sm" type="button" data-next>Next</button></div></div>',
       init(dialog) {
         dialog.querySelector('[data-cancel]').hidden = true;
         const status = dialog.querySelector('[role="status"]'), select = dialog.querySelector('[data-pull-view]');
@@ -64,6 +147,13 @@
         const notice = dialog.querySelector('[data-pull-watch-status]'), url = endpoint + '/watch';
         let overview, page = 1, request = 0, filePages = new Map(), fileRows = new Map(), anchor = initialAnchor;
         let watching, linked = false, busy = false, stale = false;
+        let filterWhitespace = H.prefs.flag('gitIgnoreWhitespace');
+        const whitespaceViews = new WeakMap();
+        function whitespaceView(file) {
+          if (!file.patch) return;
+          if (!whitespaceViews.has(file)) whitespaceViews.set(file,pullWhitespace(file.patch));
+          return whitespaceViews.get(file);
+        }
         function paintReviewers() {
           const pending=overview?.requested;
           const names=pending?[...pending.reviewers.map(name=>'@'+name),...pending.teams.map(name=>'Team '+name)]:[];
@@ -317,7 +407,7 @@
             for (let number=1;number<=20&&current()&&cache===filePages;number++) {
               const value = await readFiles(number);
               if (!current() || cache !== filePages) return;
-              const patches = value.files.map(file=>({patch:file.patch,open:()=>{
+              const patches = value.files.map(file=>({patch:filterWhitespace ? whitespaceView(file)?.search : file.patch,open:()=>{
                 if (cache !== filePages || select.value !== 'files') return;
                 if (page !== number || !fileRows.has(file.path)) {
                   request++;
@@ -405,17 +495,35 @@
           });
           return summary;
         }
+        const diffLayout = bindDiffLayout(dialog,find);
+        diffLayout.querySelector('ui-switch').addEventListener('checkedchange',event=>{
+          filterWhitespace = event.detail.value;
+          H.prefs.set('gitIgnoreWhitespace',filterWhitespace ? '1' : '');
+          for (const row of fileRows.values()) {
+            const card = row.querySelector('.ws-patch-card');
+            if (!card) continue;
+            const hidden = filterWhitespace ? row.whitespaceRows() : undefined;
+            const anchored = [...row.querySelectorAll('.ws-pull-target[data-patch-row]')]
+              .some(line=>hidden?.has(Number(line.dataset.patchRow)));
+            card.setWhitespaceRows(anchored ? undefined : hidden);
+          }
+          find.refresh();
+        });
         function render(value) {
           if (value.files) {
             for (const file of value.files) {
               const row = el('details', 'ws-diff'), path = file.previous ? file.previous + ' → ' + file.path : file.path;
+              row.whitespaceRows = () => whitespaceView(file)?.hidden;
               const card = file.patch ? patchCard(file.patch,file.path,'',{
                   source:'GitHub pull request #' + overview.number + ' at commit ' + overview.revision.slice(41), downloadable:false, markRows:true,
+                  split:H.prefs.flag('gitSplitDiff'),
+                  hiddenRows:filterWhitespace ? row.whitespaceRows() : undefined,
                   addDraft: addPatchToDraft(addDraft,dialog)
                 }) : el('p', 'faint', 'GitHub has no inline preview for this file.');
               row.append(fileSummary(row,file,path), el('p', 'faint', [cap(file.status), '+' + file.additions, '−' + file.deletions].join(' · ')), card);
               if (drafts && file.anchors?.length) row.append(draftPicker(file,overview.revision,page));
               fileRows.set(file.path,row);
+              row.open = diffFileDefault()==='expanded';
               results.append(row);
             }
             if (!value.files.length && !value.omitted) results.append(el('p', 'faint', 'No changed files on this page'));
@@ -488,15 +596,15 @@
             row.open = true;
             if (wanted.line) {
               const start=item.file.anchors?.find(line=>line.side===wanted.side&&line.line===wanted.line);
+              const anchors = item.file.anchors?.filter(line=>line.side===wanted.side&&line.line>=wanted.line&&line.line<=wanted.end) || [];
+              if (filterWhitespace && anchors.some(line=>row.whitespaceRows()?.has(line.row))) {
+                row.querySelector('.ws-patch-card')?.setWhitespaceRows(undefined);
+              }
               const lines=new Map([...row.querySelectorAll('[data-patch-row]')].map(span=>[Number(span.dataset.patchRow),span]));
               const first=start&&lines.get(start.row);
               if (!first) status.textContent = 'The file is open. The linked line is unavailable in this diff.';
               else {
-                for (const line of item.file.anchors) {
-                  if (line.side===wanted.side&&line.line>=wanted.line&&line.line<=wanted.end) {
-                    lines.get(line.row)?.classList.add('ws-pull-target');
-                  }
-                }
+                for (const line of anchors) lines.get(line.row)?.classList.add('ws-pull-target');
                 row=first;
               }
             }
@@ -508,6 +616,7 @@
         }
         async function load(refresh = false, keepFind = false) {
           const current = ++request, section = select.value, wanted = anchor;
+          diffLayout.hidden = section!=='files';
           status.textContent = 'Loading pull request…';
           if (keepFind) find.leaveMatch();
           else { find.reset(); filePages = new Map(); }
@@ -967,7 +1076,7 @@
     });
   }
 
-  function openGitReview(id, addDraft, linked, worktree) {
+  function openGitReview(id, addDraft, linked, worktree, openFile, initialRepository) {
     const url = `${BASE}/${id}/git`;
     const companionFolders = !linked && !worktree ? wsp.list.find(session=>session.id===id)?.dirs || [] : [];
     function startWorktreeSession(path) {
@@ -1039,6 +1148,9 @@
         '<label class="field ws-git-history-base" hidden><span>Commit range</span><select class="input"><option value="">Current history</option></select></label>' +
         '<label class="field ws-git-commit" hidden><span>Commit</span><select class="input" aria-label="Commit"></select></label>' +
         '<div class="ws-git-head"><span role="status"></span><button class="btn sm" type="button">Refresh</button></div>' +
+        '<label class="ws-git-whitespace">Ignore whitespace <ui-switch aria-label="Ignore whitespace"'+
+        (H.prefs.flag('gitIgnoreWhitespace') ? ' default-checked' : '')+'><ui-switch-thumb></ui-switch-thumb></ui-switch></label>' +
+        diffLayoutControl()+
         '<div class="ws-git-actions">' +
         (linked ? `<a class="btn sm" href="${esc(linked.href)}" target="_blank" rel="noopener noreferrer">Open in browser</a>` : '') +
         '<button class="btn sm btn-primary" type="button" data-git-init hidden>Initialize Git</button> ' +
@@ -1059,8 +1171,26 @@
         d.querySelector('[data-cancel]').hidden = true;
         const status = d.querySelector('[role="status"]'), list = d.querySelector('.ws-git-files'), refresh = d.querySelector('.ws-git-head button');
         const find = diffFind(d,list);
+        const autoOpened = new WeakSet();
+        function setInitialOpen(row,open) {
+          if (open && !row.open) autoOpened.add(row);
+          else if (!open) autoOpened.delete(row);
+          row.open = open;
+        }
+        bindDiffLayout(d,find,setInitialOpen);
+        const visiblePatches = new IntersectionObserver(entries=>{
+          for (const entry of entries) {
+            if (!entry.isIntersecting || !entry.target.open) continue;
+            visiblePatches.unobserve(entry.target);
+            entry.target.loadPatch();
+          }
+        },{root:list,rootMargin:'120px'});
+        d.addEventListener('close',()=>visiblePatches.disconnect(),{once:true});
+        const whitespace = d.querySelector('.ws-git-whitespace ui-switch');
+        let ignoreWhitespace = H.prefs.flag('gitIgnoreWhitespace');
         const repository = d.querySelector('[data-git-repository] select');
         for (const path of companionFolders) repository.add(new Option(path,path));
+        if (companionFolders.includes(initialRepository)) repository.value = initialRepository;
         repository.parentElement.hidden = !companionFolders.length;
         const source = d.querySelector('.ws-git-source select');
         const historyBase = d.querySelector('.ws-git-history-base select'), commit = d.querySelector('.ws-git-commit select');
@@ -1272,7 +1402,7 @@
         picker.querySelector('[data-worktree-review]').onclick = () => {
           const path = choices.value;
           if (!path) return;
-          d.addEventListener('close',()=>openGitReview(id,null,null,path),{once:true});
+          d.addEventListener('close',()=>openGitReview(id,null,null,path,openFile),{once:true});
           d.close();
         };
         picker.querySelector('[data-git-create]').onclick = () => {
@@ -1343,7 +1473,7 @@
         async function updateIndex(file, action, button, hunk) {
           if (updatingIndex || refresh.disabled) return;
           updatingIndex = true;
-          const controls = [refresh,source,createCommit,...list.querySelectorAll('[data-index-action]')];
+          const controls = [refresh,source,createCommit,whitespace,...list.querySelectorAll('[data-index-action]')];
           for (const control of controls) control.disabled = true;
           try {
             await H.call('POST',url+'/index',{path:file.path,action,...(hunk ? {hunk} : {})});
@@ -1364,6 +1494,8 @@
         }
         function showFile(file, revisionQuery) {
           const details = el('details', 'ws-diff'), summary = el('summary', null, file.path);
+          const checkout = repository.value || undefined;
+          const filtered = ignoreWhitespace;
           const labels = { A: 'Added', D: 'Deleted', M: 'Modified', T: 'Type changed' };
           const kinds = revisionQuery ? [['', labels[file.status] || 'Patch']] : file.staged === '?' ? [['untracked', 'Untracked']] : [
             ...(file.staged !== ' ' ? [['staged', 'Staged']] : []),
@@ -1389,7 +1521,7 @@
           let loading, displayed;
           function read() {
             return loading ??= Promise.all(kinds.map(async ([kind],index) => {
-              const query = revisionQuery ? { path:file.path, ...revisionQuery } : { path:file.path,kind };
+              const query = { path:file.path, ...(revisionQuery || {kind}), ...(filtered ? {ignoreWhitespace:'1'} : {}) };
               try {
                 const result = await readReview(query);
                 return {patch:result?.patch,hunkRevision:result?.hunkRevision,open:async()=>{
@@ -1418,7 +1550,16 @@
                   : label;
                 sections[index].lastElementChild.replaceWith(patch ? patchCard(patch, file.path, kind, {
                   source: patchSource,
+                  split:H.prefs.flag('gitSplitDiff'),
+                  whitespaceFiltered: filtered,
                   checkout: repository.value || worktree,
+                  openFile: revisionQuery
+                    ? line => openHistoricalFile(file.path,line,()=>readReview({...revisionQuery,path:file.path,snapshot:'1'}))
+                    : openFile && file.working !== 'D' && file.staged !== 'D'
+                      ? line => openFile({file:file.path,repository:checkout,worktree,line})
+                      : undefined,
+                  fileRevision: revisionQuery ? file.status==='D' ? 'before' : 'after' : undefined,
+                  workingLines: !!revisionQuery || kind!=='staged' || file.working===' ',
                   hunkAction: !worktree && !repository.value && !revisionQuery && hunkRevision && (kind === 'working' || kind === 'staged') ? {
                     action: kind === 'working' ? 'stage' : 'unstage',
                     label: kind === 'working' ? 'Stage change' : 'Unstage change',
@@ -1426,12 +1567,19 @@
                     run: (index, button) => updateIndex(file, kind === 'working' ? 'stage' : 'unstage', button, {revision:hunkRevision,index})
                   } : undefined,
                   addDraft: addPatchToDraft(addDraft,d)
-                }) : el('p','faint',error || 'No patch available'));
+                }) : el('p','faint',error || (filtered && patch==='' ? 'No changes after ignoring whitespace' : 'No patch available')));
               });
             });
             return displayed;
           }
-          details.addEventListener('toggle',()=>{if(details.open)display();});
+          details.loadPatch = display;
+          details.addEventListener('toggle',()=>{
+            if (!details.open || !details.isConnected || displayed) {
+              autoOpened.delete(details);
+              visiblePatches.unobserve(details);
+            } else if (autoOpened.has(details)) visiblePatches.observe(details);
+            else display();
+          });
           find.add({ read, loaded:()=>!!displayed });
           return details;
         }
@@ -1444,6 +1592,7 @@
           let focused;
           for (const file of files) {
             const details = list.appendChild(showFile(file, revisionQuery));
+            setInitialOpen(details,diffFileDefault()==='expanded');
             if (file.path===focusedPath) focused = details;
           }
           if (!files.length) list.appendChild(el('p', 'faint', 'No changes to review'));
@@ -1484,7 +1633,7 @@
         async function load(keepHistory = false, focusedPath) {
           const isHistory = source.value === 'commits';
           const base = isHistory ? historyBase.value : source.value;
-          for (const control of [refresh, repository, source, historyBase, commit]) control.disabled = true;
+          for (const control of [refresh, repository, source, historyBase, commit, whitespace]) control.disabled = true;
           historyBase.parentElement.hidden = !isHistory;
           initialize.hidden = true;
           commitWorktree.hidden = true;
@@ -1497,6 +1646,7 @@
           if (!isHistory) commit.parentElement.hidden = true;
           status.textContent = linked ? 'Looking for the commit…' : isHistory ? 'Reading commits…' : 'Reading Git changes…';
           find.reset();
+          visiblePatches.disconnect();
           list.replaceChildren();
           try {
             if (linked) {
@@ -1559,7 +1709,7 @@
             }
           } catch (error) { status.textContent = error.message; }
           finally {
-            for (const control of [refresh, repository, source, historyBase, commit]) control.disabled = false;
+            for (const control of [refresh, repository, source, historyBase, commit, whitespace]) control.disabled = false;
             if (focusedPath && d.open && !list.querySelector('details[open]')) refresh.focus();
           }
         }
@@ -1571,6 +1721,12 @@
         };
         refresh.onclick = () => { void load(); if (!repository.value) void loadWorktrees(); };
         commit.onchange = () => load(true);
+        whitespace.addEventListener('checkedchange',event=>{
+          if (refresh.disabled || updatingIndex) { event.detail.cancel(); return; }
+          ignoreWhitespace = event.detail.value;
+          H.prefs.set('gitIgnoreWhitespace',ignoreWhitespace ? '1' : '');
+          void load(true);
+        });
         load();
       },
       onSubmit: () => true
@@ -1604,11 +1760,14 @@
       const detail = el('details', 'ws-diff'), patches = [];
       detail.appendChild(el('summary', null, path || (call ? 'Patch from ' + call.name : 'Recorded patch')));
       let number = 0;
-      file = { detail, patches, render() {
+      file = { detail, path, label:detail.firstElementChild.textContent, patches, render() {
         if (!detail.open) return;
-        for (const patch of patches.splice(0)) detail.appendChild(patch ? patchCard(patch, path, String(++number), {
-          source: 'Recorded turn change', addDraft
-        }) : el('p', 'ws-line faint', 'No patch recorded'));
+        while (number<patches.length) {
+          const patch = patches[number++];
+          detail.appendChild(patch ? patchCard(patch, path, String(number), {
+            source: 'Recorded turn change', addDraft
+          }) : el('p', 'ws-line faint', 'No patch recorded'));
+        }
       } };
       detail.addEventListener('toggle', file.render);
       review.detail.appendChild(detail);
@@ -1620,7 +1779,8 @@
     }
     file.patches.push(patch);
     file.render();
+    return true;
   }
 
-  Object.assign(wsp, { openPullReview, openGitReview, trackChanges });
+  Object.assign(wsp, { openPullReview, openGitReview, trackChanges, diffFileDefault, setDiffFileDefault, patchWhitespaceView:pullWhitespace });
 })();

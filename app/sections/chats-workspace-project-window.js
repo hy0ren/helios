@@ -27,6 +27,24 @@
     node.append(chat);
     const log = node.querySelector('.ws-log'), select = node.querySelector('select'), timeline = writer(log);
     const find = projectFind(node, log);
+    const reviewWatchers = new Set();
+    function notifyReviewChanges() {
+      for (const notify of reviewWatchers) notify();
+    }
+    function recordedFiles(turnId,repository) {
+      const files = turns.get(turnId)?.review?.files;
+      if (!files) return [];
+      const roots = [s?.cwd,...(s?.dirs || [])].filter(Boolean).sort((a,b)=>b.length-a.length);
+      return [...files].flatMap(([key,file])=>{
+        const absolute = file.path?.startsWith('/');
+        const root = absolute ? roots.find(path=>file.path.startsWith(path+'/')) : undefined;
+        const checkout = root===s?.cwd ? undefined : root;
+        if (checkout!==repository) return [];
+        const path = root ? file.path.slice(root.length+1) : file.path;
+        const filePath = (!absolute || root) && path?.split('/').every(part=>part && part!=='.' && part!=='..') ? path : undefined;
+        return [{key,path:path || file.label,filePath,patches:file.patches,status:'M'}];
+      });
+    }
     log.addEventListener('click', event => {
       const source = event.target.closest('[data-ws-reply] button[data-project-file]');
       if (source) {
@@ -57,7 +75,7 @@
       const lookup = commitLink(anchor);
       if (!lookup) return;
       event.preventDefault();
-      openGitReview(id, addReviewDraft, { href: anchor.href, lookup });
+      showGitReview({ href: anchor.href, lookup });
     });
     const handoffNotice = el('div', 'ws-lineage faint');
     handoffNotice.hidden = true;
@@ -390,11 +408,11 @@
           { sep: true },
           { label: 'View branch & worktree graph', icon: 'git', run: () => win.openSideTab?.('graph') },
           { label: 'Add worktree…', icon: 'plus', run: () => openAddWorktreeDialog() },
-          { label: 'Review Git changes…', run: () => openGitReview(id, addReviewDraft) },
+          { label: 'Review Git changes…', run: () => showGitReview() },
         ];
         H.popMenu(anchor, items, it => it.run?.(), { label: 'Git branch' });
       },
-      onChanges: () => openGitReview(id, addReviewDraft),
+      onChanges: () => showGitReview(),
       onPermissions: anchor => s && !own(s.backend) && openPermissionsMenu(anchor, s.mode, mode => config({ mode })),
     }) : null;
     if (envBar) {
@@ -441,6 +459,13 @@
       const dialog = fileDialog = openProjectFiles(id,excerpt=>node.isConnected && draft.attachFile(excerpt),()=>dock.querySelector('.comp-input textarea').focus(),mode,source,s?.dirs);
       dialog.addEventListener('close',()=>{ if (fileDialog === dialog) fileDialog = undefined; },{once:true});
     };
+    function showGitReview(linked,repository) {
+      openGitReview(id, addReviewDraft, linked, undefined, source => showProjectFiles('search',source),repository);
+    }
+    function readGitReview(query = {},repository) {
+      const params = new URLSearchParams({...query,...(repository ? {repository} : {})});
+      return H.call('GET',`${BASE}/${id}/git`+(params.size ? '?'+params : ''));
+    }
     function searchProjectContents() {
       if (!fileDialog?.open) { showProjectFiles('content'); return; }
       if (fileDialog.inert) return;
@@ -465,7 +490,7 @@
     const git = el('button', 'btn sm ws-git-button', 'Git');
     git.type = 'button';
     git.setAttribute('aria-label', 'Git changes');
-    git.onclick = () => openGitReview(id, addReviewDraft);
+    git.onclick = () => showGitReview();
     dock.querySelector('.ws-compose-tools').append(git);
     async function chooseGitBranch(initialRef) {
       const url = `${BASE}/${id}/git`;
@@ -1282,7 +1307,24 @@
       }
       body.append(text.slice(at));
     }
-    function apply(e) {
+    function revealCompletedReview(turn,turnId) {
+      if (turn.outcome!=='success' || !turn.ownPrompt || document.hidden || H.current.section!=='chats' ||
+          !node.isConnected || !node.closest('.ws-win.focus') || document.querySelector('dialog[open]')) return;
+      if (turn.review && H.prefs.flag('gitAutoReviewChanges')) {
+        const repository = recordedFiles(turnId,undefined).length ? undefined
+          : (s?.dirs || []).find(path=>recordedFiles(turnId,path).length);
+        win.revealTurnReview(turnId,repository);
+      }
+      if (H.prefs.flag('gitAutoReviewPulls')) {
+        const pulls = new Map();
+        for (const anchor of turn.group.querySelectorAll('[data-ws-reply] a[href]')) {
+          const location = pullLocation(anchor.href);
+          if (location && !pulls.has(location.link)) pulls.set(location.link,location);
+        }
+        if (pulls.size===1) openPullReview(id,pulls.values().next().value,addReviewDraft,applySession);
+      }
+    }
+    function apply(e,replay) {
       eventSequence = Math.max(eventSequence,e.seq);
       timeline.stick(() => {
         if (e.t === 'queue_state') {
@@ -1292,6 +1334,7 @@
         }
         if (e.t === 'rewind') {
           e.removed.forEach(removeRenderedTurn);
+          notifyReviewChanges();
           select.parentElement.hidden = select.options.length < 3;
           latestHandoff = [...sent].findLast(([,turn])=>turn.hasForkActions)?.[0] || '';
           for (const [role,row] of lastSubRows) if (!log.contains(row)) lastSubRows.delete(role);
@@ -1304,7 +1347,7 @@
           return;
         }
         const turn = getTurn(e), { out, group, subs, tasks } = turn;
-        trackChanges(turn, e, addReviewDraft);
+        if (trackChanges(turn,e,addReviewDraft)) notifyReviewChanges();
         if (e.sub) {   /* a subagent's steps, words and Daniel's messages to it fold into its row; its prompts still need Daniel here */
           const thought = turn.subThought || (turn.subThought = {});   /* its reasoning so far: the row shows the latest line until its next step */
           if (e.t === 'thinking') { thought[e.sub] = ((thought[e.sub] || '') + e.v).slice(-4000); step(turn, e.sub, gist(thought[e.sub])); return; }
@@ -1426,6 +1469,7 @@
             turn.outcome = e.outcome ?? 'success';
             if (turn.ownPrompt && e.outcome !== 'error' && e.outcome !== 'interrupted') sent.set(e.turnId, turn);
             if (turn.reply) { turn.reply._thought?.settle(); H.markdown(turn.reply, turn.reply._md, true); }
+            if (!replay) revealCompletedReview(turn,e.turnId);
             turn.reply = null;
             load();
             break;
@@ -1878,8 +1922,25 @@
       getDirtyCount: () => gitBarState.dirty || 0,
       getSubs: () => Array.isArray(s?.subs) ? [...s.subs] : [],
       openSub: role => openBesideProject && H.workspace.open({ kind: 'sub', id, role }, 'right'),
-      getGitStatus: () => H.call('GET', `${BASE}/${id}/git`).catch(() => null),
-      getGitPatch: (path, kind) => H.call('GET', `${BASE}/${id}/git?` + new URLSearchParams({ path, kind })).catch(() => null),
+      getReviewRepositories: () => s?.dirs || [],
+      getReviewTurns: () => [...turns].reverse().flatMap(([id,turn])=>turn.review
+        ? [{id,subject:turn.option?.textContent || 'Earlier turn'}] : []).slice(0,100),
+      getReviewTurnFiles: recordedFiles,
+      onReviewTurnChanges(notify) {
+        reviewWatchers.add(notify);
+        return () => reviewWatchers.delete(notify);
+      },
+      addReviewDraft,
+      getGitStatus: repository => readGitReview({},repository).catch(error=>{
+        if (repository) throw error;
+        return null;
+      }),
+      getGitPatch: (path, kind, ignoreWhitespace, repository) =>
+        readGitReview({path,kind,...(ignoreWhitespace ? {ignoreWhitespace:'1'} : {})},repository).catch(error=>{
+          if (repository) throw error;
+          return null;
+        }),
+      getGitRevision: readGitReview,
       getGitGraph: (limit) => H.call('GET', `${BASE}/${id}/git?` + new URLSearchParams({ graph: '1', ...(limit ? { limit: String(limit) } : {}) })),
       getGitCommitFiles: (commit) => H.call('GET', `${BASE}/${id}/git?` + new URLSearchParams({ graph: '1', commit })),
       stageGitFile: (path, action) => H.call('POST', `${BASE}/${id}/git/index`, { path, action }),
@@ -1999,7 +2060,7 @@
       newPreviewTab() { if (pv.preview) pv.preview.addTab(); else pv.openProjectPreview(); },
       get reopenPreviewTab() { return pv.previewDesktop?.previewTabs && pv.closedPreviewTabs.length ? pv.reopenPreviewTab : null; },
       get previewTabs() { return pv.previewDesktop?.previewTabs ? pv.preview : null; },
-      openGitChanges: () => git.click(),
+      openGitChanges: repository => showGitReview(undefined,repository),
       get chooseGitBranch() { return s ? chooseGitBranch : null; },
       openFiles: showProjectFiles,
       searchProjectContents,

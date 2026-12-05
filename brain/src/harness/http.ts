@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import type { Harness } from './session.ts';
 import type { ProjectFileQuery } from './tools/filesystem.ts';
@@ -101,7 +102,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
     const send=(event:string,data:unknown)=>{if(!res.destroyed)res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);};
     const offs=want.map(([id,after])=>{
       let events;try{events=harness.events(id,Number(after));}catch{send('gone',{id});return undefined;}
-      for(const e of events)send('data',{id,seq:e.seq,data:e});
+      for(const e of events)send('data',{id,seq:e.seq,replay:true,data:e});
       return harness.subscribe(id,e=>send('data',{id,seq:e.seq,...((e as any).live?{live:true}:{}),data:e}));
     });
     res.write(': ok\n\n');
@@ -188,29 +189,63 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,200,outcome==='retry'?await harness.retryWorktreeSetup(id):await harness.resolveWorktreeSetup(id,outcome));
     }
     if(action==='stashes'||action==='checkpoints')res.setHeader('cache-control','no-store');
+    if(action==='files'&&pid==='preview'){
+      if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+      res.setHeader('cache-control','no-store');
+      res.setHeader('x-content-type-options','nosniff');
+      const query=new URL(req.url!,'http://x').searchParams;
+      const file=query.get('path'), repository=query.get('repository')??undefined, worktree=query.get('worktree')??undefined, page=query.get('page');
+      const pdf=Boolean(file && /\.pdf$/i.test(file));
+      if(!file || [...query.keys()].some(key=>!['path','repository','worktree','page'].includes(key)||query.getAll(key).length!==1) ||
+         repository!==undefined&&(!repository||repository.length>4096||repository.includes('\0')) ||
+         worktree!==undefined&&(repository!==undefined||!worktree||worktree.length>4096||worktree.includes('\0')) ||
+         page!==null&&(!pdf||!/^[1-9]\d{0,8}$/.test(page)))throw Error('Invalid project file preview request');
+      const controller=new AbortController(), abort=()=>controller.abort();
+      res.once('close',abort);
+      if(res.destroyed)abort();
+      try {
+        await harness.previewProjectFile(id,file,controller.signal,repository,async (snapshot,size)=>{
+          const stream=createReadStream(snapshot);
+          try {
+            if(pdf){
+              const {png,pages}=await pdfPage(file,stream,{page:page===null?1:Number(page),signal:controller.signal});
+              if(!res.destroyed)res.writeHead(200,{'content-type':'image/png','content-length':png.length,...(pages?{'x-pdf-pages':pages}:{})}).end(png);
+            } else if(!res.destroyed){
+              res.writeHead(200,{'content-type':'application/octet-stream','content-length':size,'content-disposition':'attachment'});
+              await pipeline(stream,res,{signal:controller.signal});
+            }
+          } finally { stream.destroy(); }
+        },worktree);
+      } catch(error) { if(!res.destroyed&&!res.headersSent)throw error; }
+      finally { res.removeListener('close',abort); }
+      return;
+    }
     if(action==='files'&&!pid){
       res.setHeader('cache-control','no-store');
       const query=new URL(req.url!,'http://x').searchParams;
       let input:ProjectFileQuery;
-      let repository:unknown;
+      let repository:unknown, worktree:unknown;
       if(req.method==='POST'){
-        const {kind,q,repository:selected,...rest}=await body(req,16*1024);
+        const {kind,q,repository:selected,worktree:checkout,...rest}=await body(req,16*1024);
         repository=selected;
+        worktree=checkout;
         if(query.size||Object.keys(rest).length||kind!=='search'&&kind!=='content'||typeof q!=='string')throw Error('Invalid project file request');
         input={kind,path:'.',q};
       }else if(req.method==='GET'){
         const kind=query.get('kind'), path=query.get('path')??'.', offset=query.get('offset'), q=query.get('q');
         repository=query.get('repository')??undefined;
-        if(kind!=='directory'&&kind!=='file'&&kind!=='search'||[...query.keys()].some(key=>!['kind','path','offset','q','repository'].includes(key)||query.getAll(key).length!==1)
+        worktree=query.get('worktree')??undefined;
+        if(kind!=='directory'&&kind!=='file'&&kind!=='search'||[...query.keys()].some(key=>!['kind','path','offset','q','repository','worktree'].includes(key)||query.getAll(key).length!==1)
           ||kind==='search'&&(q===null||offset!==null)||kind!=='search'&&q!==null
           ||offset!==null&&!/^\d{1,4}$/.test(offset))throw Error('Invalid project file request');
         input={kind,path,...(offset===null?{}:{offset:Number(offset)}),...(q===null?{}:{q})};
       }else return json(res,405,{error:'Method not allowed'});
       if(repository!==undefined&&(typeof repository!=='string'||!repository||repository.length>4096||repository.includes('\0')))throw Error('Invalid project repository');
+      if(worktree!==undefined&&(repository!==undefined||typeof worktree!=='string'||!worktree||worktree.length>4096||worktree.includes('\0')))throw Error('Invalid project worktree');
       const controller=new AbortController(), abort=()=>controller.abort();
       res.once('close',abort);
       if(res.destroyed)abort();
-      try{const view=await harness.projectFiles(id,input,controller.signal,repository);
+      try{const view=await harness.projectFiles(id,input,controller.signal,repository,worktree);
         if(!res.destroyed)return json(res,200,view);
         return;
       }catch(error){if(!res.destroyed)throw error;return;
@@ -306,6 +341,16 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
         if(repository!==undefined&&query.has('worktrees'))throw Error('Worktree review requires the primary repository');
         if(repository!==undefined&&query.has('graph'))throw Error('Git graph requires the primary repository');
         query.delete('repository');
+        const whitespace = query.getAll('ignoreWhitespace');
+        if(whitespace.length&&(whitespace.length!==1||whitespace[0]!=='1'||!path||query.has('export')||query.has('graph')||
+          query.has('worktrees')&&!query.has('review')||query.has('commits')))throw Error('Invalid Git whitespace filter');
+        query.delete('ignoreWhitespace');
+        const snapshot=query.getAll('snapshot');
+        if(snapshot.length&&(snapshot.length!==1||snapshot[0]!=='1'||!path||kind!==null||whitespace.length||
+          query.has('export')||query.has('graph')||query.has('commits')||
+          !['base','commit','link'].some(key=>query.has(key))))throw Error('Invalid historical file request');
+        query.delete('snapshot');
+        const patchView={...(whitespace.length?{ignoreWhitespace:true as const}:{}),...(snapshot.length?{snapshot:true as const}:{})};
         const changes=(selection?:Parameters<Harness['gitChanges']>[1])=>harness.gitChanges(id,selection,repository);
         const base=query.get('base'),revision=query.get('revision');
         if(query.has('review')){
@@ -319,13 +364,13 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
           }
           if(base!==null){
             if(!base||kind!==null||(path===null?revision!==null:!path||!revision))throw Error('Invalid worktree comparison request');
-            const selection=path===null?{base}:{base,path,revision:revision!};
+            const selection=path===null?{base}:{base,path,revision:revision!,...patchView};
             return json(res,200,await changes({...review,selection}));
           }
           if(revision!==null)throw Error('Invalid worktree review request');
           if(path===null&&kind===null)return json(res,200,await changes(review));
           if(!path||kind!=='staged'&&kind!=='working'&&kind!=='untracked')throw Error('Invalid worktree patch request');
-          return json(res,200,await changes({...review,selection:{path,kind}}));
+          return json(res,200,await changes({...review,selection:{path,kind,...patchView}}));
         }
         if(query.has('export')){
           const link=query.get('link'), commit=query.get('commit');
@@ -339,7 +384,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
           const link=query.get('link');
           if(!link||link.length>2048||query.getAll('link').length!==1
             ||(path===null?query.size!==1:!path||!revision||query.size!==3||query.getAll('path').length!==1||query.getAll('revision').length!==1))throw Error('Invalid Git commit link request');
-          return json(res,200,await changes(path===null?{link}:{link,path,revision:revision!}));
+          return json(res,200,await changes(path===null?{link}:{link,path,revision:revision!,...patchView}));
         }
         if(query.has('graph')){
           const rawLimit=query.get('limit'), commit=query.get('commit');
@@ -368,15 +413,15 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
             return json(res,200,await changes({commits:true,...(base?{base}:{})}));
           }
           if(!commit)throw Error('Invalid Git commit review request');
-          return json(res,200,await changes({commit,...(base?{base}:{}),...(path?{path}:{})}));
+          return json(res,200,await changes({commit,...(base?{base}:{}),...(path?{path,...patchView}:{})}));
         }
         if(base!==null){
           if(!base||kind!==null||path===null&&revision!==null||path!==null&&(!path||!revision))throw Error('Invalid Git comparison request');
-          return json(res,200,await changes(path===null?{base}:{base,path,revision:revision!}));
+          return json(res,200,await changes(path===null?{base}:{base,path,revision:revision!,...patchView}));
         }
         if(path===null&&kind===null)return json(res,200,await changes());
         if(!path||kind!=='staged'&&kind!=='working'&&kind!=='untracked')throw Error('Invalid Git review request');
-        return json(res,200,await changes({path,kind}));
+        return json(res,200,await changes({path,kind,...patchView}));
       }
       if(action==='rewind'&&!pid)return json(res,200,await harness.rewindHistory(id));
       if(action==='events'){

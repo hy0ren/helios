@@ -328,6 +328,39 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return json(res, 400, { error: (error as Error).message });
       }
     }
+    const projectFileSave = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/files\/(preview|submit)-save$/.exec(path);
+    if (projectFileSave) {
+      const [,id,action]=projectFileSave, submitting=action==='submit';
+      if (req.method!=='POST') return json(res,405,{error:'Method not allowed'});
+      if (!deps.harness) return json(res,503,{error:'Harness unavailable'});
+      res.setHeader('cache-control','no-store');
+      if (submitting) {
+        if (local) {
+          if (req.headers['x-helios-approver']!=='desktop') return json(res,403,{error:'Confirm in the Helios app'});
+        } else await auth.requireStepUp(req);
+      }
+      const value=await body(req,2 * 1024 * 1024);
+      if (!value || typeof value!=='object' || Array.isArray(value)) return json(res,400,{error:'Invalid project file edit'});
+      const {path:file,repository,revision,text,confirmation,...extra}=value as Record<string,unknown>;
+      if (Object.keys(extra).length || typeof file!=='string' || typeof revision!=='string' || typeof text!=='string' ||
+          repository!==undefined && (typeof repository!=='string' || !repository || repository.length>4096 || repository.includes('\0')) ||
+          (submitting ? typeof confirmation!=='string' || !/^[a-f0-9]{64}$/.test(confirmation) : confirmation!==undefined)) {
+        return json(res,400,{error:'Invalid project file edit'});
+      }
+      const input={path:file,revision,text};
+      const controller=new AbortController(), abort=()=>controller.abort();
+      if (!submitting) res.once('close',abort);
+      try {
+        const result=submitting
+          ? await deps.harness.submitProjectFileSave(id,input,confirmation as string,local?'desktop':'passkey',repository as string|undefined)
+          : await deps.harness.previewProjectFileSave(id,input,controller.signal,repository as string|undefined);
+        if (!res.destroyed) return json(res,200,result);
+      } catch (error) {
+        const message=(error as Error).message;
+        if (!res.destroyed) return json(res,/changed/.test(message)?409:400,{error:message});
+      } finally { res.removeListener('close',abort); }
+      return;
+    }
     const gitApproval = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/git\/(preview|submit)-(remove-worktree(?:-group)?|commit|push|restore|rewind|init|publish|switch-branch)$/.exec(path);
     if (gitApproval) {
       const [,id,action,operation] = gitApproval, submitting = action === 'submit';

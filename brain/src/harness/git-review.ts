@@ -14,11 +14,13 @@ import { pullPackLimit } from './pull-fetch.ts';
 import { pushPackLimit, pushRepository } from './github-push.ts';
 import { installGitDirectory } from './git-directory.ts';
 
-export type GitFile = { path: string; kind: 'staged' | 'working' | 'untracked' };
+type GitPatchView = { ignoreWhitespace?: true };
+export type GitFile = GitPatchView & { path: string; kind: 'staged' | 'working' | 'untracked' };
 export type GitIndexAction = 'stage' | 'unstage';
 export type GitIndexHunk = { revision: string; index: number };
 type GitBase = { base: string };
-type GitComparisonFile = GitBase & { path: string; revision: string };
+type GitHistoricalFile = GitPatchView & { path: string; snapshot?: true };
+type GitComparisonFile = GitBase & GitHistoricalFile & { revision: string };
 type GitWorktreeQuery = { worktrees: true };
 type GitWorktreeStatusQuery = GitWorktreeQuery & { checkout: string };
 type GitWorktreeCleanupQuery = GitWorktreeStatusQuery & { cleanup: true };
@@ -29,8 +31,8 @@ type GitWorktreeReviewQuery = GitWorktreeStatusQuery & {
 };
 type GitHistoryQuery = { commits: true; base?: string };
 type GitCommitQuery = { commit: string; base?: string };
-type GitCommitFile = GitCommitQuery & { path: string };
-type GitLink = { link: string; path?: string; revision?: string };
+type GitCommitFile = GitCommitQuery & GitHistoricalFile;
+type GitLink = GitPatchView & { link: string; path?: string; revision?: string; snapshot?: true };
 type GitExport = { exportPatch: true } & (GitCommitQuery | (GitBase & { revision: string }) | { link: string; revision: string });
 type GitGraphQuery = { graph: true; limit?: number; commit?: string };
 export type GitQuery = GitFile | GitBase | GitComparisonFile | GitWorktreeQuery | GitWorktreeStatusQuery | GitWorktreeCleanupQuery | GitWorktreeReviewQuery | GitHistoryQuery | GitCommitQuery | GitCommitFile | GitLink | GitExport | GitGraphQuery;
@@ -40,6 +42,7 @@ type GitComparison = GitChangedFiles & { revision: string };
 type GitHistory = { commits: { id: string; date: string; subject: string }[] };
 type GitLinkedCommit = GitChangedFiles & { commit: string };
 type GitPatch = { patch: string; omitted?: true; hunkRevision?: string };
+type GitFileSnapshot = { commit: string; text: string };
 type GitWorktrees = { worktrees: { path: string; branch?: string; locked?: true }[] };
 export type GitGraphBranch = { ref: string; name: string; kind: 'local' | 'remote'; commit: string; current?: true; upstream?: string; ahead?: number; behind?: number; worktreePath?: string };
 export type GitGraphWorktree = { path: string; name: string; commit: string; branch?: string; detached?: true; locked?: true; current?: true; primary?: true };
@@ -50,7 +53,7 @@ export type GitCheckpoint = { common: string; repository: string; commit: string
 type WorktreeOrigin = { checkpoint: GitCheckpoint } | { pullRepository: string; withPack?: (use:(pack:string)=>Promise<void>)=>Promise<void> };
 type GitWorktreeStatus = { changed: boolean };
 type GitWorktreeCleanup = { blockers: string[] };
-type GitReviewResult = GitStatus | GitComparison | GitPatch | GitWorktrees | GitWorktreeStatus | GitWorktreeCleanup | GitHistory | GitChangedFiles | GitLinkedCommit | GitGraph | null;
+type GitReviewResult = GitStatus | GitComparison | GitPatch | GitFileSnapshot | GitWorktrees | GitWorktreeStatus | GitWorktreeCleanup | GitHistory | GitChangedFiles | GitLinkedCommit | GitGraph | null;
 const exec = promisify(execFile);
 const creating = new Set<string>();
 const statusArgs = ['status', '--porcelain=v1', '-z', '--ignore-submodules=all', '--untracked-files=all', '--no-renames'];
@@ -675,8 +678,8 @@ if (!before) {
 }
 `;
 
-function indexDiffArgs(path: string, kind: IndexDiffKind) {
-  return [...textPatchArgs, ...(kind==='staged' ? ['--cached'] : []), '--', path];
+function indexDiffArgs(path: string, kind: IndexDiffKind, ignoreWhitespace = false) {
+  return [...textPatchArgs, ...(ignoreWhitespace ? ['--ignore-all-space'] : []), ...(kind==='staged' ? ['--cached'] : []), '--', path];
 }
 
 function indexDiff(raw: Buffer, cwd: string, path: string, kind: IndexDiffKind): {patch:string;hunks?:IndexHunks;revision?:string} {
@@ -757,6 +760,13 @@ async function otherWorktree(source: Checkout, path: string) {
   const target = await openCheckout(scope);
   if (!target || target.cwd !== path || target.common !== common) throw Error('This worktree is no longer available');
   return {selected,target};
+}
+
+export async function reviewedWorktreeScope(scope: ScopeContext, path: string): Promise<ScopeContext> {
+  const source = await openCheckout(scope);
+  if (!source) throw Error('This worktree is no longer available');
+  const {target} = await otherWorktree(source,path);
+  return {...scope,cwd:target.cwd,dirs:[]};
 }
 
 async function worktreeCleanup(target: Checkout, selected: GitWorktrees['worktrees'][number]) {
@@ -1819,9 +1829,11 @@ async function readGitGraph(checkout: Checkout, limit = 80): Promise<GitGraph> {
 }
 
 export function gitReview(scope: ScopeContext): Promise<GitStatus | null>;
+export function gitReview(scope: ScopeContext, query: GitHistoricalFile & { snapshot: true } &
+  (GitCommitQuery | (GitBase & {revision:string}) | {link:string;revision:string})): Promise<GitFileSnapshot | null>;
 export function gitReview(scope: ScopeContext, query: GitFile | GitComparisonFile | GitCommitFile | GitExport): Promise<GitPatch | null>;
 export function gitReview(scope: ScopeContext, query: GitCommitQuery): Promise<GitChangedFiles | null>;
-export function gitReview(scope: ScopeContext, query: { link: string; path: string; revision: string }): Promise<GitPatch | null>;
+export function gitReview(scope: ScopeContext, query: GitPatchView & { link: string; path: string; revision: string }): Promise<GitPatch | null>;
 export function gitReview(scope: ScopeContext, query: GitLink): Promise<GitLinkedCommit | null>;
 export function gitReview(scope: ScopeContext, query: GitHistoryQuery): Promise<GitHistory | null>;
 export function gitReview(scope: ScopeContext, query: { graph: true; commit: string }): Promise<GitChangedFiles | null>;
@@ -1842,6 +1854,8 @@ export async function gitReview(scope: ScopeContext, query?: GitQuery): Promise<
 
 async function readGitReview(scope: ScopeContext, checkout: Checkout, query?: GitQuery, allowIndexHunks = true): Promise<GitReviewResult> {
   const { cwd, common, protectedPaths, policy, run } = checkout;
+  const whitespaceArgs = query && 'ignoreWhitespace' in query && query.ignoreWhitespace ? ['--ignore-all-space'] : [];
+  const snapshot = query && 'snapshot' in query && query.snapshot;
   const visible = (path: string) => {
     const absolute = join(cwd, path);
     return validPath(path) && !deniedByPolicy(absolute, policy) && !protectedPaths.some(root => inside(root, absolute));
@@ -1868,6 +1882,18 @@ async function readGitReview(scope: ScopeContext, checkout: Checkout, query?: Gi
     const patch = await run([...args, ...binaryPatchArgs, ...revisions, '--', ...excluded], false, undefined, true);
     return { patch, ...(excluded.length ? { omitted: true } : {}) };
   }
+  async function readSnapshot(commit: string, path: string): Promise<GitFileSnapshot> {
+    const entry = (await run(['ls-tree','--full-tree','-z',commit,'--',path])).split('\0')[0];
+    const tab = entry.indexOf('\t');
+    const object = /^100(?:644|755) blob ([a-f0-9]{40}|[a-f0-9]{64})$/.exec(entry.slice(0,tab));
+    if (!object || entry.slice(tab+1)!==path) throw Error('This revision has no regular file at this path');
+    const size = Number((await run(['cat-file','-s',object[1]])).trim());
+    if (!Number.isSafeInteger(size) || size<0 || size>512*1024) throw Error('This revision is too large to preview');
+    const bytes = await checkout.read(['cat-file','blob',object[1]]);
+    if (bytes.length!==size || bytes.includes(0)) throw Error('This revision is unavailable as text');
+    try { return {commit,text:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}; }
+    catch { throw Error('This revision is unavailable as UTF-8 text'); }
+  }
   async function commitDiff(commit: string, path?: string, exportAll = false) {
     const [, parent] = (await run(['rev-list', '--parents', '-n', '1', commit, '--'])).trim().split(' ');
     const args = parent ? diffArgs : ['diff-tree', ...diffArgs.slice(1), '--root', '--no-commit-id', '-r'];
@@ -1875,8 +1901,10 @@ async function readGitReview(scope: ScopeContext, checkout: Checkout, query?: Gi
     if (exportAll) return exportPatch(args, revisions);
     const files = changedFiles(await run([...args, '--name-status', '-z', ...revisions, '--', ...(path ? [path] : [])]));
     if (path === undefined) return { files };
-    if (!files.some(file => file.path === path)) throw Error('This file was not changed in this commit');
-    return { patch: await run([...args, '-p', ...revisions, '--', path]) };
+    const changed = files.find(file => file.path === path);
+    if (!changed) throw Error('This file was not changed in this commit');
+    if (snapshot) return readSnapshot(changed.status==='D' ? parent : commit,path);
+    return { patch: await run([...args, '-p', ...whitespaceArgs, ...revisions, '--', path]) };
   }
   if (query && 'graph' in query) {
     if (query.commit !== undefined) {
@@ -1942,7 +1970,13 @@ async function readGitReview(scope: ScopeContext, checkout: Checkout, query?: Gi
     }
     if ('path' in query) {
       if (query.revision !== revision) throw Error('The branches changed. Refresh the comparison.');
-      return { patch: await run([...diffArgs, ancestor, head, '--', query.path]) };
+      if (snapshot) {
+        const changed = changedFiles(await run([...diffArgs,'--name-status','-z',ancestor,head,'--',query.path]))
+          .find(file=>file.path===query.path);
+        if (!changed) throw Error('This file was not changed in this comparison');
+        return readSnapshot(changed.status==='D' ? ancestor : head,query.path);
+      }
+      return { patch: await run([...diffArgs, ...whitespaceArgs, ancestor, head, '--', query.path]) };
     }
     return { revision, files: changedFiles(await run([...diffArgs, '--name-status', '-z', ancestor, head, '--'])) };
   }
@@ -1952,7 +1986,9 @@ async function readGitReview(scope: ScopeContext, checkout: Checkout, query?: Gi
       if (status !== `?? ${query.path}\0`) throw Error('This file is not untracked');
       return { patch: await run([...diffArgs, '--no-index', '--', '/dev/null', query.path], true) };
     }
-    const {patch,revision} = indexDiff(await checkout.read(indexDiffArgs(query.path,query.kind)),cwd,query.path,query.kind);
+    const raw = await checkout.read(indexDiffArgs(query.path,query.kind,query.ignoreWhitespace));
+    if (query.ignoreWhitespace) return {patch:raw.toString()};
+    const {patch,revision} = indexDiff(raw,cwd,query.path,query.kind);
     return {patch,...(allowIndexHunks && revision ? {hunkRevision:revision} : {})};
   }
   const [status, bases] = await Promise.all([

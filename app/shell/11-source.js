@@ -79,7 +79,7 @@
       if (!set) return;
       if (event === 'gone') { subs.delete(p.id); set.forEach(s => s.on('gone')); return; }
       if (p.live) { set.forEach(s => { try { s.on(event, p.data); } catch (err) { setTimeout(() => { throw err; }); } }); return; }   /* live-only (a model's reasoning): shown now, no seq of its own */
-      set.forEach(s => { if (p.seq > s.seq) { s.seq = p.seq; try { s.on(event, p.data); } catch (err) { setTimeout(() => { throw err; }); } } });   /* a render bug surfaces, the stream goes on */
+      set.forEach(s => { if (p.seq > s.seq) { s.seq = p.seq; try { s.on(event, p.data, p.replay === true); } catch (err) { setTimeout(() => { throw err; }); } } });   /* a render bug surfaces, the stream goes on */
     }
     function open() {
       clearTimeout(timer); ctl?.abort(); ctl = null;

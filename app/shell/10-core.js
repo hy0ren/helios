@@ -586,18 +586,9 @@
       const h1 = el.querySelector('.page-head h1');
       if (h1) h1.append(' ', b); else el.prepend(b);
     }
-    /* the page being left keeps its place in a ghost layer behind the new one while it blurs away (H.motion.pageSwap) */
-    const leaving = switching && !booting && H.motion ? scroller.firstElementChild : null;
-    let ghost = null;
+    /* the page being left becomes hollow copies of its displays behind the new one while they blur away (H.motion.pageSwap) */
     scroller.parentElement.querySelectorAll(':scope > .page-ghost').forEach(g => g.remove());
-    if (leaving) {
-      ghost = document.createElement('div');
-      ghost.className = 'page-ghost'; ghost.inert = true; ghost.setAttribute('aria-hidden', 'true');
-      ghost.style.width = scroller.clientWidth + 'px';
-      leaving.style.marginTop = -scroller.scrollTop + 'px';
-      ghost.append(leaving);
-      scroller.parentElement.append(ghost);
-    }
+    const ghost = switching && !booting && H.motion && scroller.firstElementChild ? H.motion.ghostOf(scroller.firstElementChild, scroller.parentElement) : null;
     scroller.getAnimations({ subtree: true }).forEach(a => a.cancel());
     scroller.replaceChildren(el);
     scroller.dataset.sk = booting ? skKey : '';

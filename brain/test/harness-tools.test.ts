@@ -6,7 +6,7 @@ import { realpathSync } from 'node:fs';
 const tmpdir = () => realpathSync(osTmp()); // scope grants are canonical, as a session stores them
 import { join } from 'node:path';
 import { createTools } from '../src/harness/tools/index.ts';
-import { projectFiles } from '../src/harness/tools/filesystem.ts';
+import { projectFiles, previewProjectFile, saveProjectFile } from '../src/harness/tools/filesystem.ts';
 import { developerDir, runtimePaths } from '../src/harness/tools/sandbox.ts';
 test('project history searches literally, pages messages, and requires its current chat context', async ()=>{
  const history=createTools().find(tool=>tool.name==='read_project_history')!;
@@ -49,7 +49,8 @@ test('project browsing lists paged folders and previews regular UTF-8 files insi
  await symlink(join(cwd,'folder'),join(cwd,'alias'));
  await link(join(outside,'probe.txt'),join(cwd,'hard.txt'));
  await writeFile(join(cwd,'binary'),Buffer.from([0,255,42]));
- await writeFile(join(cwd,'large'),'x'.repeat(131071)+'é');
+ const truncatedPrefix='x'.repeat(512 * 1024 - 1);
+ await writeFile(join(cwd,'large'),truncatedPrefix+'é');
  await writeFile(join(cwd,'~draft.txt'),'a relative file');
  const ctx={cwd,dirs:[outside],protectedPaths:[join(cwd,'bound')],signal:new AbortController().signal};
  await mkdir(join(cwd,'node_modules')); await writeFile(join(cwd,'node_modules','probe-dependency.txt'),'hidden');
@@ -72,10 +73,12 @@ test('project browsing lists paged folders and previews regular UTF-8 files insi
  await assert.rejects(projectFiles({kind:'search',path:'.',q:'x',offset:0},ctx));
  const root=await projectFiles({kind:'directory',path:'.'},ctx);
  assert.deepEqual('entries' in root && root.entries.map(item=>item.name),['folder','node_modules','~draft.txt','binary','hard.txt','large','probe.txt']);
- assert.deepEqual(await projectFiles({kind:'file',path:'~draft.txt'},ctx),{text:'a relative file',binary:false,truncated:false});
- assert.deepEqual(await projectFiles({kind:'file',path:'folder/probe.txt'},ctx),{text:'fable <script>\n世界\n',binary:false,truncated:false});
+ const draft=await projectFiles({kind:'file',path:'~draft.txt'},ctx);
+ assert.ok('text' in draft && draft.text==='a relative file' && !draft.binary && !draft.truncated && /^[a-f0-9]{64}$/.test(draft.revision ?? ''));
+ const sample=await projectFiles({kind:'file',path:'folder/probe.txt'},ctx);
+ assert.ok('text' in sample && sample.text==='fable <script>\n世界\n' && !sample.binary && !sample.truncated && sample.revision);
  assert.deepEqual(await projectFiles({kind:'file',path:'binary'},ctx),{binary:true,truncated:false});
- assert.deepEqual(await projectFiles({kind:'file',path:'large'},ctx),{text:'x'.repeat(131071),binary:false,truncated:true});
+ assert.deepEqual(await projectFiles({kind:'file',path:'large'},ctx),{text:truncatedPrefix,binary:false,truncated:true});
  for(const path of ['../outside/probe.txt',join(outside,'probe.txt'),'external/probe.txt','alias/probe.txt','hard.txt','.ENV.local','.git/config','bound/data.txt'])
   await assert.rejects(projectFiles({kind:'file',path},ctx));
  const swap={...ctx,async beforeIO(){await rename(join(cwd,'folder'),join(cwd,'original'));await symlink(outside,join(cwd,'folder'));}};
@@ -88,6 +91,50 @@ test('project browsing lists paged folders and previews regular UTF-8 files insi
  assert.ok('entries' in start && start.entries.length===200 && start.more);
  const end=await projectFiles({kind:'directory',path:'paged',offset:200},ctx);
  assert.deepEqual(end,{entries:[{name:'file201',kind:'file'}],more:false,capped:false});
+});
+test('project file saves preserve CRLF and permissions, and refuse stale revisions', {skip:process.platform!=='darwin'}, async t=>{
+ const {chmod,stat}=await import('node:fs/promises');
+ const cwd=await realpath(await mkdtemp(join(tmpdir(),'helios-edit-project-')));
+ t.after(()=>rm(cwd,{recursive:true,force:true}));
+ const path=join(cwd,'hello.txt'), ctx={cwd,dirs:[],signal:new AbortController().signal};
+ await writeFile(path,'one\r\ntwo\r\n');
+ await chmod(path,0o751);
+ const preview=await projectFiles({kind:'file',path:'hello.txt'},ctx);
+ assert.ok('revision' in preview && preview.revision);
+ const input={path:'hello.txt',revision:preview.revision,text:'line one\nline two\n'};
+ await saveProjectFile(input,ctx,true);
+ assert.equal(await readFile(path,'utf8'),'one\r\ntwo\r\n');
+ const saved=await saveProjectFile(input,ctx,false);
+ assert.notEqual(saved.revision,input.revision);
+ assert.equal(await readFile(path,'utf8'),'line one\r\nline two\r\n');
+ assert.equal((await stat(path)).mode&0o777,0o751);
+ await assert.rejects(saveProjectFile(input,ctx,false),/changed/i);
+ assert.equal(await readFile(path,'utf8'),'line one\r\nline two\r\n');
+ await writeFile(join(cwd,'.env'),'PRIVATE');
+ await assert.rejects(saveProjectFile({...input,path:'.env'},ctx,false));
+ assert.equal(await readFile(join(cwd,'.env'),'utf8'),'PRIVATE');
+});
+test('binary project previews use a bounded, verified checkout snapshot', {skip:process.platform!=='darwin'}, async t=>{
+ const {link,truncate}=await import('node:fs/promises');
+ const cwd=await realpath(await mkdtemp(join(tmpdir(),'helios-project-preview-')));
+ t.after(()=>rm(cwd,{recursive:true,force:true}));
+ const ctx={cwd,dirs:[],signal:new AbortController().signal};
+ const original=join(cwd,'example.zip'), bytes=Buffer.from('PK\x03\x04fixture');
+ await writeFile(original,bytes);
+ assert.deepEqual(await projectFiles({kind:'file',path:'example.zip'},ctx),{binary:true,truncated:false});
+ const read=(path:string)=>previewProjectFile(path,ctx,async file=>readFile(file));
+ assert.deepEqual(await read('example.zip'),bytes);
+ await symlink(original,join(cwd,'alias.zip'));
+ await assert.rejects(read('alias.zip'));
+ await link(original,join(cwd,'hard.zip'));
+ await assert.rejects(read('hard.zip'),/regular/);
+ await writeFile(join(cwd,'oversized.pdf'),'fixture');
+ await truncate(join(cwd,'oversized.pdf'),10*1024*1024+1);
+ await assert.rejects(read('oversized.pdf'),/size limit/);
+ await writeFile(join(cwd,'oversized.zip'),'fixture');
+ await truncate(join(cwd,'oversized.zip'),50*1024*1024+1);
+ await assert.rejects(read('oversized.zip'),/size limit/);
+ await assert.rejects(read('example.txt'),/PDF or ZIP/);
 });
 test('owned tools enforce scope and exact edit uniqueness', async () => {
  const root=await mkdtemp(join(tmpdir(),'helios-tools-')); const cwd=join(root,'cwd');

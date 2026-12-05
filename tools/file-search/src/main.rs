@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 const FALLBACK: u8 = 3;
 const READ_BUDGET: usize = 2_000_000;
+const PROJECT_FILE_BYTES: u64 = 512 * 1024;
 // Node streams files in 8 KiB reads and stops at the read that passes READ_BUDGET: lines that end before it still count.
 const LAST_FULL_READ: usize = READ_BUDGET / 8192 * 8192;
 const O_NOFOLLOW: i32 = 0x0100;
@@ -401,7 +402,7 @@ fn project(rules: &Rules, target: &str, base: &str, query: &str, content: bool) 
                 found.push((path, 0, String::new()));
                 continue;
             }
-            if info.len() > 128 * 1024 {
+            if info.len() > PROJECT_FILE_BYTES {
                 capped = true;
                 continue;
             }
@@ -415,7 +416,7 @@ fn project(rules: &Rules, target: &str, base: &str, query: &str, content: bool) 
             if !stat.is_file() || stat.nlink() != 1 || rules.safe(&child).as_deref() != Some(child.as_str()) {
                 continue;
             }
-            if stat.len() > 128 * 1024 {
+            if stat.len() > PROJECT_FILE_BYTES {
                 capped = true;
                 continue;
             }
@@ -500,7 +501,7 @@ fn run(request: &str) -> Result<Vec<u8>, Fallback> {
         "grep" => grep(&rules, target, base, Some(q), filter),
         "glob" => grep(&rules, target, base, None, Some(q)),
         "search" => project(&rules, target, base, q, false),
-        "content" => project(&rules, target, base, q, true),
+        "content-v2" => project(&rules, target, base, q, true),
         _ => Err(Fallback),
     }
 }

@@ -32,7 +32,7 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
     ipcMain.handle('helios:submit-'+scope, async (event, id, input) => {
       if (!trusted(event)) throw Error('Forbidden');
       if (typeof id !== 'string' || !/^chat-[0-9a-f-]{36}$/.test(id) || !input || typeof input !== 'object' ||
-          JSON.stringify(input).length > 24_000) throw Error('Invalid confirmation request');
+          JSON.stringify(input).length > (group==='files' ? 2 * 1024 * 1024 : 24_000)) throw Error('Invalid confirmation request');
       if (!ownSocket()) throw Error('Helios brain is not running');
       return withLock(async () => {
         const path = '/api/harness/sessions/' + id + '/' + group + '/';
@@ -85,6 +85,10 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
     detail:[path,branch+' · '+author,files.length+' staged '+(files.length===1?'path':'paths'),message].join('\n\n'),
     submission:{message,revision},
   }),()=>globalThis.__heliosCommitDialog,'git');
+  confirmSubmission('save',({path,confirmation},input)=>({
+    label:'Save file',message:'Save these changes to the project file?',
+    detail:path,submission:{...input,confirmation},
+  }),()=>globalThis.__heliosFileSaveDialog,'files');
   confirmSubmission('init',({path,branch,revision})=>({
     label:'Initialize Git',message:'Initialize a Git repository in this folder?',
     detail:[path,'Initial branch: '+branch,'Existing files will be left unstaged.'].join('\n\n'),

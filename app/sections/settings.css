@@ -75,11 +75,11 @@
 .sec-settings .set-switch:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
 .sec-settings .set-switch:disabled{opacity:.5;cursor:default}
 @media (prefers-reduced-motion:reduce){.sec-settings .set-switch,.sec-settings .set-switch::before{transition:none}}
-.sec-settings .set-markdown-switch{display:inline-flex;align-items:center;flex:none;width:34px;height:20px;padding:3px;border-radius:10px;background:var(--tick);cursor:pointer}
-.sec-settings .set-markdown-switch [data-slot="switch-thumb"]{width:14px;height:14px;border-radius:50%;background:var(--ink-2)}
-.sec-settings .set-markdown-switch[data-checked]{justify-content:flex-end;background:var(--arc)}
-.sec-settings .set-markdown-switch[data-checked] [data-slot="switch-thumb"]{background:var(--arc-ink)}
-.sec-settings .set-markdown-switch:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+.sec-settings .set-pref-switch{display:inline-flex;align-items:center;flex:none;width:34px;height:20px;padding:3px;border-radius:10px;background:var(--tick);cursor:pointer}
+.sec-settings .set-pref-switch [data-slot="switch-thumb"]{width:14px;height:14px;border-radius:50%;background:var(--ink-2)}
+.sec-settings .set-pref-switch[data-checked]{justify-content:flex-end;background:var(--arc)}
+.sec-settings .set-pref-switch[data-checked] [data-slot="switch-thumb"]{background:var(--arc-ink)}
+.sec-settings .set-pref-switch:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
 .sec-settings kbd{min-width:26px;height:22px;padding:0 8px;font-size:12px;line-height:20px;text-align:center}
 .sec-settings kbd.is-empty{border-color:transparent;background:none;color:var(--ink-3)}
 .sec-settings .set-head .actions{display:flex;gap:6px}

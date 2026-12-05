@@ -105,11 +105,22 @@ try {
   assert.equal(await shellTabs.first().getAttribute('aria-selected'),'true');
   await command('for i in {1..140}; do echo "scrollback-$i"; done; echo done-scrolling','done-scrolling');
   const liveOutput=dock.getByRole('button',{name:'Live output',exact:true});
+  const screen=dock.locator('[data-terminal=screen]');
+  await terminalKeys.press('Shift+PageUp');
+  await liveOutput.waitFor();
+  await page.waitForFunction(()=>{
+    const screen=document.querySelector('.ws-remote-terminal [data-terminal=screen]');
+    const history=screen?.querySelector('[data-terminal=history-space]');
+    return screen?.scrollTop>0 && screen.scrollTop<history.offsetHeight;
+  });
+  await terminalKeys.press('Shift+PageDown');
+  await liveOutput.waitFor({state:'hidden'});
+  assert.equal(await screen.evaluate(el=>el.scrollTop),await dock.locator('[data-terminal=history-space]').evaluate(el=>el.offsetHeight));
   await terminalKeys.press('Shift+PageUp');
   await liveOutput.waitFor();
   await terminalKeys.press('Control+Shift+Home');
   await dock.locator('[data-terminal=history-rows]').getByText('one-screen',{exact:true}).waitFor();
-  assert.equal(await dock.locator('[data-terminal=screen]').evaluate(screen=>screen.scrollTop),0);
+  assert.equal(await screen.evaluate(el=>el.scrollTop),0);
   await terminalKeys.press('Control+Shift+End');
   await liveOutput.waitFor({state:'hidden'});
   await page.evaluate(()=>{navigator.clipboard.write=async ([item])=>{

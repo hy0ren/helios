@@ -263,6 +263,7 @@
       timer=setTimeout(()=>search(at),140);
     }
     input.addEventListener('input',refresh);
+    input.addEventListener('focus',()=>queueMicrotask(refresh));
     input.addEventListener('blur',hide);
     input.addEventListener('select',()=>{if (active) refresh();});
     return {hide, key(event) {
@@ -386,7 +387,7 @@
     if (Object.hasOwn(uploadMedia,extension)) return uploadMedia[extension];
     if (/^(?:txt|md|markdown|csv|tsv|json|xml|html|css|js|mjs|ts|py|yaml|yml|log)$/.test(extension || '')) return ['text'];
   }
-  function showUploadedPdf(file, body, status, load, showError, setImage) {
+  function showPdfPreview(file, body, status, load, showError, setImage) {
     const nav=el('div','ws-stash-actions ws-pdf-pages'), position=el('span','faint');
     const prev=el('button','btn sm','Previous page'), next=el('button','btn sm','Next page');
     const image=el('img','ws-upload-media');
@@ -419,7 +420,7 @@
     prev.onclick=()=>show(page-1); next.onclick=()=>show(page+1);
     void show(1);
   }
-  function showUploadPreview(file, url, format, request) {
+  function showUploadPreview(file, url, format, request, pdfPageUrl = page=>url+'/preview?page='+page) {
     const [kind,type]=format;
     H.openDialog({title:'File preview',submit:'Close',
       fields:'<p class="faint" data-preview-file></p><p class="faint" role="status" data-preview-status>Loading preview…</p><div data-preview-content></div>',
@@ -440,7 +441,7 @@
           media.src=objectUrl;
         };
         if(kind==='pdf'){
-          showUploadedPdf(file,body,status,page=>request(url+'/preview?page='+page,{signal:controller.signal}),showError,setMedia);
+          showPdfPreview(file,body,status,page=>request(pdfPageUrl(page),{signal:controller.signal}),showError,setMedia);
           return;
         }
         void request(url,{signal:controller.signal}).then(response=>response.blob()).then(async bytes=>{
@@ -1585,7 +1586,7 @@
   let mux = null;
   function follow(id, onEvent, gone) {
     mux = mux || H.mux(BASE.replace('/sessions', '/events'), 's');
-    const stop = mux.follow(id, 0, (event, e) => { if (event === 'gone') gone(); else onEvent(e); });
+    const stop = mux.follow(id, 0, (event, e, replay) => { if (event === 'gone') gone(); else onEvent(e,replay); });
     return { reconnect: () => mux.reconnect(), stop };
   }
 
@@ -1625,13 +1626,72 @@
     return w;
   }
 
-  function patchView(patch, markRows) {
+  function splitDiffRows(kinds) {
+    let row = 2, left = 0, right = 0;
+    return kinds.map(kind => {
+      if (kind==='hidden') return;
+      if (kind==='del') return row + left++;
+      if (kind==='add') return row + right++;
+      row += Math.max(left,right);
+      left = right = 0;
+      return kind==='boundary' ? row : row++;
+    });
+  }
+
+  function splitPatchView(pre, lines, markRows, hiddenRows) {
+    let oldLine = 0, newLine = 0, inHunk = false;
+    const rows = lines.map(line => {
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (hunk) {
+        oldLine = Number(hunk[1]);
+        newLine = Number(hunk[2]);
+        inHunk = true;
+        return {kind:'hunk'};
+      }
+      if (inHunk && line.startsWith('-')) return {kind:'del',old:oldLine++};
+      if (inHunk && line.startsWith('+')) return {kind:'add',next:newLine++};
+      if (inHunk && line.startsWith(' ')) return {kind:'ctx',old:oldLine++,next:newLine++};
+      if (line.startsWith('diff --git ')) inHunk = false;
+      return {kind:'meta'};
+    });
+    if (!rows.some(row=>row.kind==='hunk')) return false;
+    pre.classList.add('ws-split-diff','ws-split-patch');
+    const positions = splitDiffRows(rows.map((row,index)=>hiddenRows?.has(index) ? 'hidden' : row.kind));
+    rows.forEach(({kind,old,next},i) => {
+      const text = lines[i];
+      if (!text && i===lines.length-1) return;
+      if (kind==='ctx') {
+        const duplicate = el('span','ws-split-before ws-split-context');
+        duplicate.setAttribute('aria-hidden','true');
+        duplicate.dataset.diffLine = old;
+        duplicate.dataset.diffText = text;
+        duplicate.style.gridRow = positions[i];
+        pre.append(duplicate);
+      }
+      const name = kind==='del' ? 'ws-split-before ws-patch-remove'
+        : kind==='add' ? 'ws-split-after ws-patch-add'
+        : kind==='ctx' ? 'ws-split-after'
+        : kind==='hunk' ? 'ws-split-wide ws-patch-hunk' : 'ws-split-wide';
+      const cell = el('span',name,text);
+      if (positions[i]===undefined) cell.hidden = true;
+      else cell.style.gridRow = positions[i];
+      if (old!==undefined || next!==undefined) cell.dataset.diffLine = next ?? old;
+      if (markRows && (kind==='del' || kind==='add')) cell.dataset.patchRow = i;
+      // Keep the original line breaks for patch search and review selections.
+      if (i<lines.length-1) cell.append(el('span','ws-split-line-end','\n'));
+      pre.append(cell);
+    });
+    return true;
+  }
+
+  function patchView(patch, markRows, split, hiddenRows) {
     const pre = el('pre');
     const lines = patch.split('\n', 3001);
     if (lines.length > 3000) { pre.textContent = patch; return pre; }
+    if (split && splitPatchView(pre,lines,markRows,hiddenRows)) return pre;
     let inHunk = false;
     for (const [i, line] of lines.entries()) {
-      if (i) pre.append('\n');
+      if (i && !hiddenRows?.has(i-1)) pre.append('\n');
       if (line.startsWith('diff --git ')) inHunk = false;
       if (line.startsWith('@@')) {
         inHunk = true;
@@ -1639,6 +1699,10 @@
       } else if (inHunk && /^[+-]/.test(line)) {
         const row = el('span',line[0]==='+'?'ws-patch-add':'ws-patch-remove',line);
         if (markRows) row.dataset.patchRow = i;
+        if (hiddenRows?.has(i)) {
+          row.hidden = true;
+          if (i<lines.length-1) row.append('\n');
+        }
         pre.append(row);
       } else pre.append(line);
     }
@@ -1663,6 +1727,11 @@
     const startsHere = pre.contains(range.startContainer), endsHere = pre.contains(range.endContainer);
     if (!startsHere && !endsHere) return;
     if (!startsHere || !endsHere) return {outside:true};
+    if (pre.classList.contains('ws-split-patch')) {
+      const side = node => (node.nodeType===Node.ELEMENT_NODE ? node : node.parentElement)
+        ?.closest('.ws-split-before') ? 'before' : 'after';
+      if (side(range.startContainer)!==side(range.endContainer)) return {crossColumn:true};
+    }
     const prefix = document.createRange();
     prefix.selectNodeContents(pre);
     prefix.setEnd(range.startContainer,range.startOffset);
@@ -1671,6 +1740,7 @@
   }
 
   function commentOnPatch(patch, path, source, hunks, picked, selection, addDraft) {
+    if (selection?.crossColumn) { H.toast('Select lines in one column, or choose a range in the comment dialog.'); return; }
     const hunk = selection ? hunks.find(row=>selection.start > row.start + row.header.length && selection.end <= row.end) : picked;
     if (!hunk) { H.toast('Select lines within one diff hunk.'); return; }
     const [,oldStart,newStart] = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.header);
@@ -1721,8 +1791,31 @@
     });
   }
 
-  function patchCard(patch, path, suffix, { source, checkout, addDraft, downloadable = true, markRows = false, hunkAction }) {
-    const card = el('div', 'ws-patch-card'), pre = patchView(patch,markRows);
+  function patchCard(patch, path, suffix, { source, checkout, addDraft, downloadable = true, markRows = false, hunkAction, openFile, workingLines, fileRevision, whitespaceFiltered, split = false, hiddenRows }) {
+    const card = el('div', 'ws-patch-card');
+    let pre = patchView(patch,markRows,split,hiddenRows);
+    const filterNote = el('p','faint ws-patch-filter-note');
+    function paintFilterNote() {
+      const count = hiddenRows?.size || 0;
+      filterNote.hidden = count===0;
+      filterNote.textContent = count ? `${count/2} whitespace-only line ${count===2 ? 'change' : 'changes'} hidden` : '';
+    }
+    function repaint() {
+      const targets = new Set([...pre.querySelectorAll('.ws-pull-target[data-patch-row]')].map(row=>row.dataset.patchRow));
+      const replacement = patchView(patch,markRows,split,hiddenRows);
+      for (const row of replacement.querySelectorAll('[data-patch-row]')) {
+        if (targets.has(row.dataset.patchRow)) row.classList.add('ws-pull-target');
+      }
+      pre.replaceWith(replacement);
+      pre = replacement;
+      paintFilterNote();
+    }
+    card.setDiffLayout = next => {
+      if (split!==next) { split = next; repaint(); }
+    };
+    card.setWhitespaceRows = next => {
+      if (hiddenRows!==next) { hiddenRows = next; repaint(); }
+    };
     const actions = el('div', 'ws-patch-actions');
     const copy = el('button', 'btn sm', 'Copy patch');
     copy.type = 'button';
@@ -1740,8 +1833,8 @@
         H.toast('Patch selected. Use your copy shortcut.');
       }
     };
-    actions.append(copy);
-    if (downloadable) {
+    if (!whitespaceFiltered) actions.append(copy);
+    if (downloadable && !whitespaceFiltered) {
       const download = el('button', 'btn sm', 'Download patch');
       download.type = 'button';
       download.onclick = () => {
@@ -1756,8 +1849,9 @@
       if (row[0].startsWith('diff --git ')) { fileHeader = row[0]; return []; }
       return [{fileHeader,header:row[0],start:row.index,end:boundaries[i+1]?.index ?? patch.length}];
     });
-    if (hunks.length && (addDraft || hunkAction)) {
-      const pick = el('select', 'input ws-patch-pick');
+    let pick;
+    if (hunks.length && (addDraft || hunkAction || openFile && workingLines)) {
+      pick = el('select', 'input ws-patch-pick');
       pick.setAttribute('aria-label', 'Diff hunk');
       pick.hidden = hunks.length === 1;
       for (const [i, hunk] of hunks.entries()) {
@@ -1796,7 +1890,34 @@
         actions.append(ask,comment);
       }
     }
-    card.append(pre, actions);
+    if (openFile) {
+      const control = el('ui-button'), button = el('button','btn sm',fileRevision ? 'Open file at revision' : 'Open working copy');
+      button.type = 'button';
+      button.setAttribute('aria-haspopup','dialog');
+      let line;
+      const updateTarget = () => {
+        line = undefined;
+        const hunk = workingLines && hunks[pick?.selectedIndex];
+        if (hunk) {
+          const [,oldStart,newStart] = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.header);
+          const before = fileRevision==='before';
+          let nextLine = Number(before ? oldStart : newStart);
+          for (const row of patch.slice(hunk.start+hunk.header.length+1,hunk.end).split('\n')) {
+            if (row.startsWith(before ? '-' : '+')) { line = nextLine; break; }
+            if (row.startsWith(' ')) nextLine++;
+          }
+        }
+        const target = fileRevision ? `revision of ${path}` : line ? path : `working copy of ${path}`;
+        button.setAttribute('aria-label',line ? `Open ${target} at line ${line}` : `Open ${target}`);
+      };
+      updateTarget();
+      pick?.addEventListener('change',updateTarget);
+      button.onclick = () => openFile(line);
+      control.append(button);
+      actions.append(control);
+    }
+    paintFilterNote();
+    card.append(filterNote,pre,actions);
     return card;
   }
 
@@ -1833,9 +1954,64 @@
     return {link,section,anchor,href:url.href};
   }
 
+  function paintProjectSource(node, file, value, match) {
+    const tokens=H.workspaceSourceTokens?.(file,value) || [];
+    if (!tokens.length && !match) { node.textContent=value; return; }
+    const output=document.createDocumentFragment();
+    let offset=0, index=0;
+    function appendUntil(end,parent) {
+      while (offset<end && index<tokens.length && tokens[index].start<end) {
+        const token=tokens[index];
+        if (offset<token.start) parent.append(value.slice(offset,token.start));
+        const next=Math.min(end,token.end);
+        parent.append(el('span','ws-source-'+token.kind,value.slice(Math.max(offset,token.start),next)));
+        offset=next;
+        if (offset===token.end) index++;
+      }
+      if (offset<end) parent.append(value.slice(offset,end));
+      offset=end;
+    }
+    let mark;
+    if (match) {
+      appendUntil(match.from,output);
+      mark=output.appendChild(el('mark','ws-file-match'));
+      appendUntil(match.to,mark);
+    }
+    appendUntil(value.length,output);
+    node.replaceChildren(output);
+    return mark;
+  }
+
+  function openHistoricalFile(file,line,read) {
+    H.openDialog({
+      title:'File at revision', text:file, submit:'Close',
+      fields:'<p class="faint" role="status">Loading revision…</p><pre class="ws-revision-file" tabindex="0" aria-label="File contents" hidden></pre>',
+      async init(dialog) {
+        dialog.querySelector('[data-cancel]').hidden = true;
+        const status = dialog.querySelector('[role=status]'), pre = dialog.querySelector('pre');
+        try {
+          const {commit,text} = await read();
+          if (!dialog.open) return;
+          const lines = text.split('\n');
+          const target = line && line<=lines.length && lines[line-1].length ? line : undefined;
+          const from = target && lines.slice(0,target-1).reduce((offset,row)=>offset+row.length+1,0);
+          const match = target ? {from,to:from+lines[target-1].replace(/\r$/,'').length} : undefined;
+          status.textContent = 'Commit '+commit.slice(0,12)+(target ? ' · Line '+target : '')+(text ? '' : ' · Empty file');
+          pre.hidden = !text;
+          paintProjectSource(pre,file,text,match)?.scrollIntoView({block:'center',inline:'nearest'});
+        } catch (error) {
+          if (dialog.open) status.textContent = error.message;
+        }
+      },
+      onSubmit:()=>true
+    });
+  }
+
   function openProjectFiles(id, attachFile, focusDraft, initialMode, source, repositories = []) {
     const endpoint = BASE + '/' + id + '/files';
-    const checkoutPicker = !repositories.length ? '' :
+    const worktree = source?.worktree;
+    const canSave = !worktree && (!window.heliosDesktop || typeof window.heliosDesktop.saveProjectFile==='function');
+    const checkoutPicker = worktree || !repositories.length ? '' :
       '<ui-select class="ws-file-checkout" default-value="'+esc(source?.repository || 'primary')+'">'+
       '<ui-select-trigger><button type="button" class="input" aria-label="Repository"><ui-select-value></ui-select-value></button></ui-select-trigger>'+
       '<ui-select-content><ui-select-item value="primary">Main checkout</ui-select-item>'+
@@ -1843,45 +2019,167 @@
       '</ui-select-content></ui-select>';
     return H.openDialog({
       title:'Project files', submit:'Close',
+      ...(worktree ? {text:worktree+' · Read-only worktree'} : {}),
       fields:'<div class="ws-file-browser"><div class="ws-file-search" role="search" aria-label="Project file search">' +
         '<input class="input" type="search" aria-label="Search project files" placeholder="Search this checkout…" maxlength="256" autocomplete="off" spellcheck="false">' +
         '<select class="input" aria-label="Search in"><option value="search">Filenames</option><option value="content">Contents</option></select></div>' +
         '<div class="ws-file-toolbar">'+checkoutPicker+'<nav aria-label="Project folders"></nav>' +
-        '<button type="button" class="btn sm" data-refresh>Refresh</button></div><div class="ws-file-columns">' +
+        '<button type="button" class="btn sm" data-refresh>Refresh</button><button type="button" class="btn sm" data-discard-drafts hidden>Discard unsaved edits</button></div><div class="ws-file-columns">' +
         '<div><p class="faint" role="status" data-directory></p><div class="ws-file-list"></div>' +
         '<div class="ws-file-pages" hidden><button type="button" class="btn sm">Previous files</button>' +
         '<button type="button" class="btn sm">Next files</button></div></div>' +
         '<section class="ws-file-preview" aria-label="File preview"><h3></h3>' +
-        (window.heliosDesktop?.openProjectFile
+        (!worktree && window.heliosDesktop?.openProjectFile
           ? '<div class="ws-file-actions" hidden><button type="button" class="btn sm" data-open-file="vscode">Open in VS Code</button>' +
             '<button type="button" class="btn sm" data-open-file="cursor">Open in Cursor</button>' +
             '<button type="button" class="btn sm" data-open-file="finder">Reveal in Finder</button></div>' +
             '<p class="faint" role="status" data-open-file-status hidden></p>'
           : '') +
-        '<p class="faint" role="status" data-file-status>Choose a file to preview</p><pre tabindex="0" hidden></pre>' +
+        '<p class="faint" role="status" data-file-status>Choose a file to preview</p>' +
+        '<button type="button" class="btn sm" data-preview-binary hidden>Preview file</button>' +
+        '<ui-segmented-control class="ws-file-view" aria-label="File view" default-value="source" hidden>' +
+        '<ui-segmented-control-indicator></ui-segmented-control-indicator>' +
+        '<ui-segmented-control-item value="preview">Preview</ui-segmented-control-item>' +
+        '<ui-segmented-control-item value="source">Source</ui-segmented-control-item></ui-segmented-control>' +
+        '<div class="ws-file-rendered" role="region" aria-label="Rendered file" tabindex="0" hidden></div>' +
+        '<p class="faint ws-file-rendered-note" role="status" hidden></p><pre tabindex="0" hidden></pre>' +
+        '<div class="ws-file-edit" hidden><button type="button" class="btn sm" data-edit>Edit file</button>' +
+        '<div data-editor hidden><ui-field><ui-field-label>File contents</ui-field-label><ui-textarea><textarea class="input" spellcheck="false"></textarea></ui-textarea></ui-field>' +
+        '<div class="ws-file-edit-actions"><button type="button" class="btn sm" data-save>Save file</button><button type="button" class="btn sm" data-discard>Discard changes</button></div>' +
+        '<p class="faint" role="status" data-edit-status></p></div></div>' +
         '<div class="ws-file-range" hidden><label>First line <input class="input" type="number" min="1" step="1"></label>' +
         '<label>Last line <input class="input" type="number" min="1" step="1"></label>' +
-        '<ui-field class="ws-file-comment"><ui-field-label>Line comment (optional)</ui-field-label>'+
+        '<ui-field class="ws-file-comment"'+(worktree ? ' hidden' : '')+'><ui-field-label>Line comment (optional)</ui-field-label>'+
         '<ui-textarea><textarea class="input" rows="2" maxlength="4000"></textarea></ui-textarea></ui-field>'+
-        '<button type="button" class="btn sm">Add lines to draft</button><p class="faint" role="status"></p></div></section></div></div>',
+        '<button type="button" class="btn sm"'+(worktree ? ' hidden' : '')+'>Add lines to draft</button><p class="faint" role="status"></p></div></section></div></div>',
       init(dialog) {
         dialog.classList.add('ws-file-dialog');
         dialog.querySelector('[data-cancel]').hidden = true;
         const nav=dialog.querySelector('nav'), listing=dialog.querySelector('.ws-file-list'), paging=dialog.querySelector('.ws-file-pages');
         const [previous,next]=paging.children, directoryStatus=dialog.querySelector('[data-directory]');
         const preview=dialog.querySelector('.ws-file-preview'), heading=preview.querySelector('h3'), note=preview.querySelector('[data-file-status]'), text=preview.querySelector('pre');
+        const binaryPreview=preview.querySelector('[data-preview-binary]');
+        const fileView=dialog.querySelector('.ws-file-view'), rendered=dialog.querySelector('.ws-file-rendered');
+        const renderNote=dialog.querySelector('.ws-file-rendered-note');
         const actions=preview.querySelector('.ws-file-actions'), launchStatus=preview.querySelector('[data-open-file-status]');
         const range=preview.querySelector('.ws-file-range'), [firstLine,lastLine]=range.querySelectorAll('input');
         const addLines=range.querySelector('button'), rangeStatus=range.querySelector('[role=status]');
         const comment=range.querySelector('textarea');
+        const edit=preview.querySelector('.ws-file-edit'), editButton=edit.querySelector('[data-edit]'), editor=edit.querySelector('[data-editor]');
+        const input=editor.querySelector('textarea'), save=editor.querySelector('[data-save]'), discard=editor.querySelector('[data-discard]'), editStatus=editor.querySelector('[data-edit-status]');
+        const discardDrafts=dialog.querySelector('[data-discard-drafts]');
+        const drafts=new Map();
+        let saving=false;
+        function showFileView(value) {
+          const showRendered=value==='preview' && rendered.hasChildNodes();
+          preview.dataset.fileView=showRendered?'preview':'source';
+          rendered.hidden=renderNote.hidden=!showRendered;
+        }
+        fileView.addEventListener('valuechange',event=>showFileView(event.detail.value));
+        function prepareFileView(file,content,startInSource) {
+          const {node,note:info}=H.workspaceFilePreview(file,content);
+          rendered.replaceChildren(...(node?[node]:[]));
+          renderNote.textContent=node?info:'';
+          fileView.hidden=!node;
+          const value=node && !startInSource?'preview':'source';
+          fileView.setAttribute('value',value);
+          showFileView(value);
+          if (!node && info) note.textContent=info;
+        }
+        const draftKey=(file,repo)=>JSON.stringify([repo || '',file]);
+        const hasDrafts=()=>drafts.size>0;
+        function syncEditButtons() {
+          const dirty=selectedFile && drafts.has(draftKey(selectedFile.file,selectedFile.repository));
+          save.disabled=saving || !dirty;
+          discardDrafts.hidden=drafts.size<=Number(!!dirty);
+          discardDrafts.disabled=saving;
+        }
+        const close=dialog.close.bind(dialog);
+        dialog.close=value=>{
+          if (!saving && !hasDrafts()) return close(value);
+          (editor.hidden ? note : editStatus).textContent='Save or discard your changes before closing.';
+        };
+        dialog.addEventListener('click',event=>{
+          if (saving) { event.preventDefault(); event.stopImmediatePropagation(); }
+        },true);
+        editButton.onclick=()=>{editor.hidden=false; editButton.hidden=true; syncEditButtons(); input.focus();};
+        input.oninput=()=>{
+          if (!selectedFile) return;
+          const key=draftKey(selectedFile.file,selectedFile.repository);
+          if (input.value===selectedFile.original) drafts.delete(key);
+          else drafts.set(key,{text:input.value,revision:selectedFile.revision,original:selectedFile.original});
+          editStatus.textContent=drafts.has(key)?'Unsaved changes':'';
+          syncEditButtons();
+        };
+        function reopenSelected() {
+          const current=selectedFile;
+          if (current) void showFile(current.file,listing.querySelector('[aria-current]'),current.line,current.end);
+        }
+        discard.onclick=()=>{
+          if (selectedFile) drafts.delete(draftKey(selectedFile.file,selectedFile.repository));
+          reopenSelected();
+        };
+        discardDrafts.onclick=()=>{ drafts.clear(); syncEditButtons(); reopenSelected(); };
+        save.onclick=async()=>{
+          const current=selectedFile;
+          if (!current || save.disabled) return;
+          const request={path:current.file,...(current.repository ? {repository:current.repository} : {}),revision:current.revision,text:input.value};
+          saving=save.disabled=discard.disabled=input.disabled=true;
+          editStatus.textContent='Preparing to save…';
+          try {
+            if (new TextEncoder().encode(request.text).length>512*1024) throw Error('File contents must be 512 KiB or less.');
+            let result;
+            if (window.heliosDesktop?.saveProjectFile) result=await window.heliosDesktop.saveProjectFile(id,request);
+            else {
+              const previewSave=await H.call('POST',endpoint+'/preview-save',request);
+              const step=await H.auth.stepUp();
+              result=await H.call('POST',endpoint+'/submit-save',{...request,confirmation:previewSave.confirmation},{'X-Helios-StepUp':step});
+            }
+            if (result.cancelled) { editStatus.textContent='Save cancelled'; return; }
+            if (!result?.ok) throw Error(result?.error || 'Could not save file');
+            drafts.delete(draftKey(current.file,current.repository));
+            if (selectedFile===current) {
+              current.original=request.text;
+              current.revision=result.revision;
+              current.lines=request.text.split('\n').map(line=>line.replace(/\r$/,''));
+              if (!current.lines.at(-1)) current.lines.pop();
+              paintProjectSource(text,current.file,request.text);
+              editStatus.textContent='Saved';
+            }
+          } catch (error) { editStatus.textContent=error.message || 'Could not save file'; }
+          finally {
+            saving=discard.disabled=input.disabled=false;
+            syncEditButtons();
+            if (selectedFile===current && dialog.open && !editor.hidden) input.focus();
+          }
+        };
+        dialog.addEventListener('keydown',event=>{
+          if (!event.isComposing && (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase()==='s' && !editor.hidden) {
+            event.preventDefault(); save.click();
+          }
+        });
         const queryInput=dialog.querySelector('input[type=search]'), mode=dialog.querySelector('[aria-label="Search in"]');
         mode.value=initialMode;
         let repository=source?.repository;
-        const inCheckout=query=>({...query,...(repository ? {repository} : {})});
+        const inCheckout=query=>({...query,...(worktree ? {worktree} : repository ? {repository} : {})});
         const read = query => H.call('GET',endpoint + '?' + new URLSearchParams(inCheckout(query)));
         let path='.', offset=0, directoryRequest=0, fileRequest=0, timer, searchRequest, selectedFile;
         function selectFile(value) {
           selectedFile=value;
+          binaryPreview.hidden=true;
+          if (!value) {
+            fileView.hidden=true;
+            rendered.replaceChildren();
+            renderNote.textContent='';
+            showFileView('source');
+          }
+          const draft=value && drafts.get(draftKey(value.file,value.repository));
+          edit.hidden=!canSave || !value?.revision && !draft; editor.hidden=true; editButton.hidden=false; editStatus.textContent='';
+          if (value?.revision || draft) {
+            if (draft) { value.original=draft.original; value.revision=draft.revision; input.value=draft.text; editor.hidden=false; editButton.hidden=true; editStatus.textContent='Unsaved changes'; }
+            else input.value=value.original;
+          }
+          syncEditButtons();
           range.hidden=!value?.lines?.length;
           rangeStatus.textContent='';
           comment.value='';
@@ -1895,6 +2193,8 @@
           }
         }
         addLines.onclick=()=>{
+          if (worktree) return;
+          if (saving || hasDrafts()) { rangeStatus.textContent='Save or discard your changes before adding lines.'; return; }
           const start=firstLine.valueAsNumber, end=lastLine.valueAsNumber, current=selectedFile;
           if (range.hidden || !current || !Number.isInteger(start) || !Number.isInteger(end) || start<1 || start>end || end>current.lines.length) {
             rangeStatus.textContent='Choose a line range within this preview.';
@@ -1956,28 +2256,37 @@
           try {
             const result=await read({kind:'file',path:file});
             if (!dialog.open || current!==fileRequest) return;
-            let lines=[];
+            const format=uploadPreviewKind(file);
+            if (format?.[0]==='pdf' || format?.[0]==='zip') {
+              selectFile({file,line,end,lines:[],repository});
+              const params=new URLSearchParams(inCheckout({path:file}));
+              const url=endpoint+'/preview?'+params;
+              binaryPreview.hidden=false;
+              binaryPreview.textContent='Preview '+format[0].toUpperCase();
+              binaryPreview.onclick=()=>showUploadPreview({name:file},url,format,requestProjectResource,page=>url+'&page='+page);
+              note.textContent='';
+              return;
+            }
+            let rawLines=[], lines=[];
             if (!result.binary && result.text) {
-              lines=result.text.split('\n').map(line=>line.replace(/\r$/,''));
+              rawLines=result.text.split('\n');
+              lines=rawLines.map(line=>line.replace(/\r$/,''));
               if (result.truncated || !lines.at(-1)) lines.pop();
             }
-            selectFile({file,line,end,lines,repository});
-            note.textContent=result.binary?'Preview unavailable for binary files':result.truncated?'Showing the first 128 KiB':result.text?'':'Empty file';
+            selectFile({file,line,end,lines,repository,revision:result.revision,original:result.text?.replace(/\r\n/g,'\n')});
+            note.textContent=result.binary?'Preview unavailable for binary files':result.truncated?'Showing the start of this file':result.text?'':'Empty file';
             if (!result.binary && result.text) {
-              text.textContent=result.text;
               text.hidden=false;
-              if (line) {
-                if (line<=lines.length) {
-                  const last = Math.min(end,lines.length);
-                  const mark=el('mark','ws-file-match',lines.slice(line-1,last).join('\n'));
-                  const before=line===1?'':lines.slice(0,line-1).join('\n')+'\n';
-                  const rest=result.text.split('\n').slice(last);
-                  const after=rest.length ? '\n'+rest.join('\n') : '';
-                  text.replaceChildren(before,mark,after);
-                  note.textContent=(last===line ? 'Line '+line : 'Lines '+line+'–'+last)+(result.truncated?' · Showing the first 128 KiB':'');
-                  mark.scrollIntoView({block:'center',inline:'nearest'});
-                }
+              prepareFileView(file,result.text,!!line);
+              let match;
+              if (line && line<=lines.length) {
+                const last=Math.min(Math.max(line,end ?? line),lines.length);
+                const from=rawLines.slice(0,line-1).reduce((offset,row)=>offset+row.length+1,0);
+                const to=rawLines.slice(line-1,last-1).reduce((offset,row)=>offset+row.length+1,from)+lines[last-1].length;
+                match={from,to};
+                note.textContent=(last===line ? 'Line '+line : 'Lines '+line+'–'+last)+(result.truncated?' · Showing the start of this file':'');
               }
+              paintProjectSource(text,file,result.text,match)?.scrollIntoView({block:'center',inline:'nearest'});
             }
           } catch (error) { if (dialog.open && current===fileRequest) note.textContent=error.message; }
         }
@@ -2083,23 +2392,28 @@
   }
 
   const findPattern = phrase => new RegExp(phrase.replace(/[.*+?^$\{\}()|[\]\\]/g,'\\$&'),'giu');
-  function findBar(label, placeholder = label) {
+  function findBar(label, placeholder = label, controls = false) {
     const bar = el('div', 'ws-find');
     bar.hidden = true;
     bar.setAttribute('role','search');
     bar.setAttribute('aria-label',label);
-    bar.innerHTML = '<input class="input" type="search" maxlength="200" aria-label="' + esc(label) + '" placeholder="' + esc(placeholder) + '">' +
-      '<span role="status"></span><button type="button" class="btn sm" aria-label="Previous match">↑</button>' +
-      '<button type="button" class="btn sm" aria-label="Next match">↓</button><button type="button" class="btn sm" aria-label="Close find">×</button>';
+    const control = (tag, html) => controls ? `<${tag}>${html}</${tag}>` : html;
+    bar.innerHTML = control('ui-input','<input class="input" type="search" maxlength="200" aria-label="' + esc(label) + '" placeholder="' + esc(placeholder) + '">') +
+      '<span role="status"></span>' +
+      control('ui-button','<button type="button" class="btn sm" aria-label="Previous match">↑</button>') +
+      control('ui-button','<button type="button" class="btn sm" aria-label="Next match">↓</button>') +
+      control('ui-button','<button type="button" class="btn sm" aria-label="Close find">×</button>');
     return bar;
   }
   const findHighlights = window.Highlight && window.CSS?.highlights ? new Highlight() : null;
   if (findHighlights) CSS.highlights.set('helios-thread-find', findHighlights);
-  function diffFind(dialog, list, pages) {
-    const button = el('button', 'btn sm', 'Find in diff'), bar = findBar('Find in diff');
+  function diffFind(container, list, pages, { trigger, anchor = list, isOpen = () => container.open, locate } = {}) {
+    const button = trigger || el('button', 'btn sm', 'Find in diff'), bar = findBar('Find in diff','Find in diff',!!trigger);
     button.type = 'button';
     button.hidden = true;
-    list.before(button,bar);
+    button.setAttribute('aria-expanded','false');
+    if (!trigger) anchor.before(button);
+    anchor.before(bar);
     const input = bar.querySelector('input'), status = bar.querySelector('[role=status]');
     const [previous,next,close] = bar.querySelectorAll('button');
     let files = [], matches = [], index = -1, version = 0, navigation = 0, timer, active, activePatch, partial, unavailable, ready;
@@ -2119,7 +2433,8 @@
     function hide() {
       cancel();
       bar.hidden = true;
-      if (!button.hidden && dialog.open) button.focus();
+      button.setAttribute('aria-expanded','false');
+      if (!button.hidden && isOpen()) button.focus();
     }
     function report() {
       const count = index >= 0 ? (index + 1) + ' of ' + matches.length : matches.length ? matches.length + ' matches' : 'No matches';
@@ -2131,26 +2446,30 @@
       const hit = matches[index], current = version;
       const step = ++navigation;
       report();
-      const pre = await hit.open();
-      if (!pre?.isConnected || !dialog.open || version !== current || navigation !== step) return;
+      const patch = await hit.open();
+      if (!patch?.isConnected || !isOpen() || version !== current || navigation !== step) return;
       clear();
-      const walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT), range = document.createRange();
+      const range = (locate || patchRange)(patch,hit);
+      if (!range) return;
+      active = range;
+      activePatch = patch;
+      if (findHighlights) findHighlights.add(range);
+      else patch.classList.add('ws-find-fallback');
+      const bounds = range.getBoundingClientRect(), box = patch.getBoundingClientRect();
+      if (bounds.left < box.left || bounds.right > box.right) patch.scrollLeft += bounds.left - box.left - 8;
+      if (bounds.top < box.top || bounds.bottom > box.bottom) patch.scrollTop += bounds.top - box.top - 8;
+      const viewport = list.getBoundingClientRect(), line = range.getBoundingClientRect();
+      if (line.top < viewport.top || line.bottom > viewport.bottom) list.scrollTop += line.top - viewport.top - 12;
+    }
+    function patchRange(patch, hit) {
+      const walk = document.createTreeWalker(patch, NodeFilter.SHOW_TEXT), range = document.createRange();
       let offset = 0, start = false;
       for (let text = walk.nextNode(); text; text = walk.nextNode()) {
         const end = offset + text.length;
         if (!start && hit.start < end) { range.setStart(text,hit.start-offset); start = true; }
         if (start && hit.end <= end) {
           range.setEnd(text,hit.end-offset);
-          active = range;
-          activePatch = pre;
-          if (findHighlights) findHighlights.add(range);
-          else pre.classList.add('ws-find-fallback');
-          const bounds = range.getBoundingClientRect(), box = pre.getBoundingClientRect();
-          if (bounds.left < box.left || bounds.right > box.right) pre.scrollLeft += bounds.left - box.left - 8;
-          if (bounds.top < box.top || bounds.bottom > box.bottom) pre.scrollTop += bounds.top - box.top - 8;
-          const viewport = list.getBoundingClientRect(), line = range.getBoundingClientRect();
-          if (line.top < viewport.top || line.bottom > viewport.bottom) list.scrollTop += line.top - viewport.top - 12;
-          break;
+          return range;
         }
         offset = end;
       }
@@ -2159,7 +2478,7 @@
       const phrase = input.value.trim();
       if (!phrase || !ready) return;
       status.textContent = 'Searching diff…';
-      const initialNavigation = navigation, stillHere = () => current === version && dialog.open;
+      const initialNavigation = navigation, stillHere = () => current === version && isOpen();
       const candidates = files.filter((file,i) => i < 40 || file.loaded());
       let cursor = 0, characters = 0, matchCount = 0, incomplete = unavailable || candidates.length < files.length;
       const atLimit = () => characters >= 2_000_000 || matchCount >= 10_000;
@@ -2169,7 +2488,7 @@
         const hits = [];
         for (const {patch,open} of patches) {
           if (atLimit()) { incomplete = true; break; }
-          if (!patch) { incomplete = true; continue; }
+          if (typeof patch !== 'string') { incomplete = true; continue; }
           characters += patch.length;
           if (characters > 2_000_000) { incomplete = true; break; }
           for (const m of patch.matchAll(pattern)) {
@@ -2226,6 +2545,7 @@
     function open() {
       if (button.hidden) return;
       bar.hidden = false;
+      button.setAttribute('aria-expanded','true');
       input.focus();
       input.select();
       schedule();
@@ -2235,8 +2555,8 @@
     previous.onclick = () => select(-1);
     next.onclick = () => select(1);
     close.onclick = hide;
-    dialog.addEventListener('keydown',event => {
-      if (event.isComposing || dialog.inert) return;
+    container.addEventListener('keydown',event => {
+      if (event.isComposing || container.inert || !isOpen()) return;
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && !button.hidden) {
         event.preventDefault();
         open();
@@ -2248,9 +2568,11 @@
         select(event.shiftKey ? -1 : 1);
       }
     });
-    dialog.addEventListener('close',cancel,{once:true});
+    container.addEventListener('close',cancel,{once:true});
     return {
       add(file) { files.push(file); },
+      refresh: schedule,
+      dispose: cancel,
       leaveMatch() { navigation++; clear(); index = -1; if (matches.length) report(); },
       reset() { cancel(); files = []; ready = partial = unavailable = false; button.hidden = true; status.textContent = ''; },
       finish(incomplete = false, available = files.length > 0) {
@@ -2266,7 +2588,7 @@
     esc, BASE, GONE, MODES, PERM_SVG, openPermissionsMenu, EFFORT, flagOf, TOOLS, OWN, own, carryEditsField,
     openBesideProject, folder, cap, turnLabel, draftSeparator, record,
     organizationChanged, displayTitle, isProject, el, arg, ownerChatReferences, ownerUploadReferences, openStoredProjectUpload, projectChat,
-    composer, installPromptStash, follow, writer, downloadPatch, patchCard,
-    commitLink, pullLocation, openProjectFiles, findPattern, findBar, diffFind, findHighlights
+    composer, installPromptStash, follow, writer, downloadPatch, patchCard, splitDiffRows,
+    commitLink, pullLocation, openProjectFiles, openHistoricalFile, findPattern, findBar, diffFind, findHighlights
   });
 })();

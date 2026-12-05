@@ -523,7 +523,7 @@ try {
   assert.equal(confirmedCommit.commit,fixtureGit('rev-parse','HEAD').toString().trim());
   assert.equal(await page.evaluate(() => typeof window.heliosDesktop.openProject), 'function');
   await page.evaluate(() => Helios.navigate('chats','start'));
-  await page.locator('.ws-root').waitFor();
+  await page.locator('#main-scroll .ws-root').waitFor();
   await page.evaluate(id => {
     Helios.addViews('chats', { [id]:Helios.workspace.view });
     Helios.workspace.open({kind:'project',id},'focus');
@@ -936,7 +936,7 @@ try {
     ['finder','Reveal in Finder'],
   ]) {
     const before = await launchCount();
-    await projectFilesDialog.getByRole('button',{name:label,exact:true}).click({timeout:3500});
+    await projectFilesDialog.getByRole('button',{name:label,exact:true}).click();
     const launched = await app.evaluate(async (_api,before) => {
       for (let i=0;i<100;i++) {
         if (globalThis.__heliosProjectLaunches.length>before) return globalThis.__heliosProjectLaunches.at(-1);
@@ -945,6 +945,17 @@ try {
     },before);
     assert.deepEqual(launched,{target,path:sourcePath,...(args?{line:2,args}:{})});
   }
+  await projectFilesDialog.getByRole('button',{name:'Edit file',exact:true}).click();
+  const sourceEditor=projectFilesDialog.getByRole('textbox',{name:'File contents',exact:true});
+  await sourceEditor.fill('heading\nnative editor marker\n');
+  const saveProjectFile=projectFilesDialog.getByRole('button',{name:'Save file',exact:true});
+  await saveProjectFile.click();
+  await projectFilesDialog.getByText('Save cancelled',{exact:true}).waitFor();
+  assert.equal(await readFile(sourcePath,'utf8'),'heading\neditor launch marker\n');
+  await app.evaluate(()=>{globalThis.__heliosFileSaveDialog=0;});
+  await saveProjectFile.click();
+  await projectFilesDialog.getByText('Saved',{exact:true}).waitFor();
+  assert.equal(await readFile(sourcePath,'utf8'),'heading\nnative editor marker\n');
   const companionFilesRoot=await realpath(await mkdtemp(join(work,'editor-companion-')));
   const companionSource=join(companionFilesRoot,'shared.txt');
   await writeFile(companionSource,'Shared source\n');
@@ -1720,7 +1731,7 @@ print('paging-fixture:' + data.hex())
     assert.equal(result.ok,true,result.error);
   };
   await page.evaluate(() => Helios.navigate('chats','start'));
-  await page.locator('.ws-root').waitFor();
+  await page.locator('#main-scroll .ws-root').waitFor();
   await page.evaluate(id => Helios.workspace.open({kind:'project',id},'tab'),projectId);
   const restartComposer = page.locator('.ws-win.focus .ws-dock');
   await restartComposer.locator('textarea').fill('Check this after restarting Helios');
@@ -1809,7 +1820,7 @@ print('paging-fixture:' + data.hex())
   await reopened.waitForURL(u => at(u) === origin, {waitUntil:'domcontentloaded'});
   await reopened.waitForFunction(() => window.Helios?.current?.section && !Helios.booting);
   await reopened.evaluate(() => Helios.navigate('chats','start'));
-  await reopened.locator('.ws-root').waitFor();
+  await reopened.locator('#main-scroll .ws-root').waitFor();
   await reopened.evaluate(id => Helios.workspace.open({kind:'project',id},'tab'),projectId);
   const recoveredComposer = reopened.locator('.ws-win.focus .ws-dock');
   assert.equal(await recoveredComposer.locator('textarea').inputValue(),'Check this after restarting Helios');
