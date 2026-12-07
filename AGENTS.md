@@ -67,6 +67,7 @@ Run the tests that cover what you changed, and the full set before you stage. Te
 - Per-phase plans: `docs/superpowers/plans/2026-10-24-phase-<n>-*.md`. Work one task at a time, in order: write the failing test, implement, make it pass, stage. Each plan opens with an "As built" note; where it disagrees with the steps below it, the note is right.
 - Phases 1–7 and both CLI parts are built. Full decision logs are local, not in git: `.superpowers/sdd/<plan>/progress.md`. Read the lines starting `- Ruling:` and `Phase 5` in the Phase 1 log before changing auth, the socket, the vault or the permission engine, and don't reverse a ruling without telling Daniel.
 - If the plan and the code disagree, the spec decides. If you can't tell, stop and ask.
+- Open work beyond the phases (safety nets, ops, phone performance, UI and UX, unbuilt features): `docs/production-backlog.md`. Pick from it when asked what to do next, and tick an item (`- [x]`) in the same change that finishes it.
 
 ## Security invariants (never loosen these)
 

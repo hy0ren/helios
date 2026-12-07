@@ -147,7 +147,7 @@
   }
 
   function projectFilePicker(dock, input, endpoint, onInsert, references) {
-    const menu = el('div','ws-file-mention'), status = el('p','faint'), list = el('div');
+    const menu = el('div','ws-file-mention liquid thick'), status = el('p','faint'), list = el('div');
     menu.hidden = true;
     list.id = input.id + '-files';
     list.setAttribute('role','listbox');
@@ -199,10 +199,7 @@
         input.setRangeText(path.url+' ',at.start,end,'end');
         hide(); onInsert({start:at.start,end}); input.focus(); return;
       }
-      const tick = String.fromCharCode(96), value=path.chat ? '@chat:'+path.id : path.project ? path.path : './'+path.name;
-      const runs = value.match(/\x60+/g) || [];
-      const fence = tick.repeat(1+Math.max(0,...runs.map(run=>run.length)));
-      const label = path.chat ? value : fence+(runs.length ? ' '+value+' ' : value)+fence;
+      const label = path.chat ? '@chat:'+path.id : projectFileReference(path.project ? path.path : './'+path.name);
       const end = input.value[at.end]===' ' ? at.end+1 : at.end;
       input.setRangeText(label+' ',at.start,end,'end');
       hide(); onInsert({start:at.start,end}); input.focus();
@@ -1791,8 +1788,9 @@
     });
   }
 
-  function patchCard(patch, path, suffix, { source, checkout, addDraft, downloadable = true, markRows = false, hunkAction, openFile, workingLines, fileRevision, whitespaceFiltered, split = false, hiddenRows }) {
+  function patchCard(patch, path, suffix, { source, showSource, checkout, addDraft, downloadable = true, markRows = false, hunkAction, openFile, workingLines, recordedLines, fileRevision, whitespaceFiltered, split = false, hiddenRows }) {
     const card = el('div', 'ws-patch-card');
+    if (showSource) card.append(el('p','faint ws-patch-filter-note',source));
     let pre = patchView(patch,markRows,split,hiddenRows);
     const filterNote = el('p','faint ws-patch-filter-note');
     function paintFilterNote() {
@@ -1850,7 +1848,7 @@
       return [{fileHeader,header:row[0],start:row.index,end:boundaries[i+1]?.index ?? patch.length}];
     });
     let pick;
-    if (hunks.length && (addDraft || hunkAction || openFile && workingLines)) {
+    if (hunks.length && (addDraft || hunkAction || openFile && (workingLines || recordedLines))) {
       pick = el('select', 'input ws-patch-pick');
       pick.setAttribute('aria-label', 'Diff hunk');
       pick.hidden = hunks.length === 1;
@@ -1893,26 +1891,40 @@
     if (openFile) {
       const control = el('ui-button'), button = el('button','btn sm',fileRevision ? 'Open file at revision' : 'Open working copy');
       button.type = 'button';
-      button.setAttribute('aria-haspopup','dialog');
-      let line;
+      if (!recordedLines) button.setAttribute('aria-haspopup','dialog');
+      let line, expectedLine, workingCopyAvailable = true;
+      const syncOpenButton = () => { button.hidden = !workingCopyAvailable || recordedLines && !line; };
+      if (recordedLines) card.setWorkingCopyAvailable = available => {
+        workingCopyAvailable = available;
+        syncOpenButton();
+      };
       const updateTarget = () => {
         line = undefined;
-        const hunk = workingLines && hunks[pick?.selectedIndex];
+        expectedLine = undefined;
+        const hunk = (workingLines || recordedLines) && hunks[pick?.selectedIndex];
         if (hunk) {
           const [,oldStart,newStart] = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.header);
           const before = fileRevision==='before';
           let nextLine = Number(before ? oldStart : newStart);
           for (const row of patch.slice(hunk.start+hunk.header.length+1,hunk.end).split('\n')) {
-            if (row.startsWith(before ? '-' : '+')) { line = nextLine; break; }
-            if (row.startsWith(' ')) nextLine++;
+            if (row.startsWith(before ? '-' : '+')) {
+              const content = row.slice(1).replace(/\r$/,'');
+              if (!recordedLines || content.trim()) {
+                line = nextLine;
+                if (recordedLines) expectedLine = content;
+                break;
+              }
+            }
+            if (row.startsWith(' ') || row.startsWith('+')) nextLine++;
           }
         }
         const target = fileRevision ? `revision of ${path}` : line ? path : `working copy of ${path}`;
-        button.setAttribute('aria-label',line ? `Open ${target} at line ${line}` : `Open ${target}`);
+        button.setAttribute('aria-label',line ? `Open ${target} at ${recordedLines ? 'recorded ' : ''}line ${line}` : `Open ${target}`);
+        if (recordedLines) syncOpenButton();
       };
       updateTarget();
       pick?.addEventListener('change',updateTarget);
-      button.onclick = () => openFile(line);
+      button.onclick = () => openFile(line,expectedLine);
       control.append(button);
       actions.append(control);
     }
@@ -2007,7 +2019,25 @@
     });
   }
 
-  function openProjectFiles(id, attachFile, focusDraft, initialMode, source, repositories = []) {
+  function projectFileReference(path) {
+    const runs=path.match(/\x60+/g) || [];
+    const fence=String.fromCharCode(96).repeat(1+Math.max(0,...runs.map(run=>run.length)));
+    return fence+(runs.length ? ' '+path+' ' : path)+fence;
+  }
+  const dockedFileDrafts = new Map();
+  function warnAboutFileDrafts(event) {
+    event.preventDefault();
+    event.returnValue=true;
+  }
+  function rememberDockedFileDrafts(id,drafts) {
+    const hadDrafts=dockedFileDrafts.size>0;
+    if (drafts.size) dockedFileDrafts.set(id,drafts);
+    else if (dockedFileDrafts.get(id)===drafts) dockedFileDrafts.delete(id);
+    const hasDrafts=dockedFileDrafts.size>0;
+    if (!hadDrafts && hasDrafts) addEventListener('beforeunload',warnAboutFileDrafts);
+    else if (hadDrafts && !hasDrafts) removeEventListener('beforeunload',warnAboutFileDrafts);
+  }
+  function openProjectFiles(id, attachFile, focusDraft, initialMode, source, repositories = [], { mount, openDocked, attachPath } = {}) {
     const endpoint = BASE + '/' + id + '/files';
     const worktree = source?.worktree;
     const canSave = !worktree && (!window.heliosDesktop || typeof window.heliosDesktop.saveProjectFile==='function');
@@ -2017,18 +2047,20 @@
       '<ui-select-content><ui-select-item value="primary">Main checkout</ui-select-item>'+
       repositories.map(path=>'<ui-select-item value="'+esc(path)+'">'+esc(folder(path))+'</ui-select-item>').join('')+
       '</ui-select-content></ui-select>';
-    return H.openDialog({
+    const options = {
       title:'Project files', submit:'Close',
       ...(worktree ? {text:worktree+' · Read-only worktree'} : {}),
       fields:'<div class="ws-file-browser"><div class="ws-file-search" role="search" aria-label="Project file search">' +
         '<input class="input" type="search" aria-label="Search project files" placeholder="Search this checkout…" maxlength="256" autocomplete="off" spellcheck="false">' +
         '<select class="input" aria-label="Search in"><option value="search">Filenames</option><option value="content">Contents</option></select></div>' +
         '<div class="ws-file-toolbar">'+checkoutPicker+'<nav aria-label="Project folders"></nav>' +
-        '<button type="button" class="btn sm" data-refresh>Refresh</button><button type="button" class="btn sm" data-discard-drafts hidden>Discard unsaved edits</button></div><div class="ws-file-columns">' +
+        '<button type="button" class="btn sm" data-refresh>Refresh</button>' +
+        (openDocked && !worktree ? '<ui-button><button type="button" class="btn sm" data-dock-file>Open beside chat</button></ui-button>' : '') +
+        '<button type="button" class="btn sm" data-discard-drafts hidden>Discard unsaved edits</button></div><div class="ws-file-columns">' +
         '<div><p class="faint" role="status" data-directory></p><div class="ws-file-list"></div>' +
         '<div class="ws-file-pages" hidden><button type="button" class="btn sm">Previous files</button>' +
         '<button type="button" class="btn sm">Next files</button></div></div>' +
-        '<section class="ws-file-preview" aria-label="File preview"><h3></h3>' +
+        '<section class="ws-file-preview" aria-label="File preview"><h3'+(mount ? ' tabindex="-1"' : '')+'></h3>' +
         (!worktree && window.heliosDesktop?.openProjectFile
           ? '<div class="ws-file-actions" hidden><button type="button" class="btn sm" data-open-file="vscode">Open in VS Code</button>' +
             '<button type="button" class="btn sm" data-open-file="cursor">Open in Cursor</button>' +
@@ -2036,6 +2068,7 @@
             '<p class="faint" role="status" data-open-file-status hidden></p>'
           : '') +
         '<p class="faint" role="status" data-file-status>Choose a file to preview</p>' +
+        (attachPath ? '<ui-button><button type="button" class="btn sm" data-attach-path hidden>Add path to draft</button></ui-button>' : '') +
         '<button type="button" class="btn sm" data-preview-binary hidden>Preview file</button>' +
         '<ui-segmented-control class="ws-file-view" aria-label="File view" default-value="source" hidden>' +
         '<ui-segmented-control-indicator></ui-segmented-control-indicator>' +
@@ -2053,11 +2086,16 @@
         '<ui-textarea><textarea class="input" rows="2" maxlength="4000"></textarea></ui-textarea></ui-field>'+
         '<button type="button" class="btn sm"'+(worktree ? ' hidden' : '')+'>Add lines to draft</button><p class="faint" role="status"></p></div></section></div></div>',
       init(dialog) {
-        dialog.classList.add('ws-file-dialog');
-        dialog.querySelector('[data-cancel]').hidden = true;
+        if (!mount) {
+          dialog.classList.add('ws-file-dialog');
+          dialog.querySelector('[data-cancel]').hidden = true;
+        }
+        let disposed=false;
+        const isOpen=()=>mount ? !disposed : dialog.open;
         const nav=dialog.querySelector('nav'), listing=dialog.querySelector('.ws-file-list'), paging=dialog.querySelector('.ws-file-pages');
         const [previous,next]=paging.children, directoryStatus=dialog.querySelector('[data-directory]');
         const preview=dialog.querySelector('.ws-file-preview'), heading=preview.querySelector('h3'), note=preview.querySelector('[data-file-status]'), text=preview.querySelector('pre');
+        const addPath=preview.querySelector('[data-attach-path]');
         const binaryPreview=preview.querySelector('[data-preview-binary]');
         const fileView=dialog.querySelector('.ws-file-view'), rendered=dialog.querySelector('.ws-file-rendered');
         const renderNote=dialog.querySelector('.ws-file-rendered-note');
@@ -2068,7 +2106,7 @@
         const edit=preview.querySelector('.ws-file-edit'), editButton=edit.querySelector('[data-edit]'), editor=edit.querySelector('[data-editor]');
         const input=editor.querySelector('textarea'), save=editor.querySelector('[data-save]'), discard=editor.querySelector('[data-discard]'), editStatus=editor.querySelector('[data-edit-status]');
         const discardDrafts=dialog.querySelector('[data-discard-drafts]');
-        const drafts=new Map();
+        const drafts=mount && dockedFileDrafts.get(id) || new Map();
         let saving=false;
         function showFileView(value) {
           const showRendered=value==='preview' && rendered.hasChildNodes();
@@ -2093,12 +2131,15 @@
           save.disabled=saving || !dirty;
           discardDrafts.hidden=drafts.size<=Number(!!dirty);
           discardDrafts.disabled=saving;
+          if (mount) rememberDockedFileDrafts(id,drafts);
         }
-        const close=dialog.close.bind(dialog);
-        dialog.close=value=>{
-          if (!saving && !hasDrafts()) return close(value);
-          (editor.hidden ? note : editStatus).textContent='Save or discard your changes before closing.';
-        };
+        if (!mount) {
+          const close=dialog.close.bind(dialog);
+          dialog.close=value=>{
+            if (!saving && !hasDrafts()) return close(value);
+            (editor.hidden ? note : editStatus).textContent='Save or discard your changes before closing.';
+          };
+        }
         dialog.addEventListener('click',event=>{
           if (saving) { event.preventDefault(); event.stopImmediatePropagation(); }
         },true);
@@ -2123,6 +2164,7 @@
         save.onclick=async()=>{
           const current=selectedFile;
           if (!current || save.disabled) return;
+          const key=draftKey(current.file,current.repository), savedDraft=drafts.get(key);
           const request={path:current.file,...(current.repository ? {repository:current.repository} : {}),revision:current.revision,text:input.value};
           saving=save.disabled=discard.disabled=input.disabled=true;
           editStatus.textContent='Preparing to save…';
@@ -2137,7 +2179,7 @@
             }
             if (result.cancelled) { editStatus.textContent='Save cancelled'; return; }
             if (!result?.ok) throw Error(result?.error || 'Could not save file');
-            drafts.delete(draftKey(current.file,current.repository));
+            if (drafts.get(key)===savedDraft) drafts.delete(key);
             if (selectedFile===current) {
               current.original=request.text;
               current.revision=result.revision;
@@ -2150,7 +2192,7 @@
           finally {
             saving=discard.disabled=input.disabled=false;
             syncEditButtons();
-            if (selectedFile===current && dialog.open && !editor.hidden) input.focus();
+            if (selectedFile===current && isOpen() && !editor.hidden) input.focus();
           }
         };
         dialog.addEventListener('keydown',event=>{
@@ -2166,6 +2208,7 @@
         let path='.', offset=0, directoryRequest=0, fileRequest=0, timer, searchRequest, selectedFile;
         function selectFile(value) {
           selectedFile=value;
+          if (addPath) addPath.hidden=!value;
           binaryPreview.hidden=true;
           if (!value) {
             fileView.hidden=true;
@@ -2192,6 +2235,11 @@
             lastLine.value=String(Math.min(value.end || line,last));
           }
         }
+        if (addPath) addPath.onclick=()=>{
+          if (!selectedFile) return;
+          attachPath(projectFileReference((selectedFile.repository ? selectedFile.repository+'/' : './')+selectedFile.file)+' ');
+          focusDraft();
+        };
         addLines.onclick=()=>{
           if (worktree) return;
           if (saving || hasDrafts()) { rangeStatus.textContent='Save or discard your changes before adding lines.'; return; }
@@ -2205,8 +2253,11 @@
             rangeStatus.textContent='This excerpt could not fit in the current draft.';
             return;
           }
-          dialog.addEventListener('close',focusDraft,{once:true});
-          dialog.close();
+          if (mount) focusDraft();
+          else {
+            dialog.addEventListener('close',focusDraft,{once:true});
+            dialog.close();
+          }
         };
         for (const input of [firstLine,lastLine]) input.onkeydown=event=>{
           if (event.key==='Enter' && !event.isComposing) { event.preventDefault(); addLines.click(); }
@@ -2232,7 +2283,7 @@
           launch.disabled=true;
           const result=await window.heliosDesktop.openProjectFile(id,target,current.file,target==='finder'?undefined:current.line,current.repository).catch(()=>null);
           launch.disabled=false;
-          if (current!==selectedFile || !dialog.open) return;
+          if (current!==selectedFile || !isOpen()) return;
           launchStatus.hidden=!!result?.ok;
           launchStatus.textContent=result?.ok?'':result?.error || 'Could not open this project file';
         };
@@ -2244,7 +2295,7 @@
           text.textContent='';
           text.hidden=true;
         }
-        async function showFile(file,button,line,end = line) {
+        async function showFile(file,button,line,end = line,expectedLine) {
           const current=++fileRequest;
           selectFile();
           for (const row of listing.children) row.removeAttribute('aria-current');
@@ -2255,10 +2306,11 @@
           note.textContent='Loading preview…';
           try {
             const result=await read({kind:'file',path:file});
-            if (!dialog.open || current!==fileRequest) return;
+            if (!isOpen() || current!==fileRequest) return;
+            const recorded = expectedLine!==undefined;
             const format=uploadPreviewKind(file);
             if (format?.[0]==='pdf' || format?.[0]==='zip') {
-              selectFile({file,line,end,lines:[],repository});
+              selectFile({file,line:recorded ? undefined : line,end:recorded ? undefined : end,lines:[],repository});
               const params=new URLSearchParams(inCheckout({path:file}));
               const url=endpoint+'/preview?'+params;
               binaryPreview.hidden=false;
@@ -2273,8 +2325,15 @@
               lines=rawLines.map(line=>line.replace(/\r$/,''));
               if (result.truncated || !lines.at(-1)) lines.pop();
             }
+            if (recorded) {
+              const index = result.truncated ? -1 : lines.indexOf(expectedLine);
+              line = end = index>=0 && lines.lastIndexOf(expectedLine)===index ? index+1 : undefined;
+            }
             selectFile({file,line,end,lines,repository,revision:result.revision,original:result.text?.replace(/\r\n/g,'\n')});
             note.textContent=result.binary?'Preview unavailable for binary files':result.truncated?'Showing the start of this file':result.text?'':'Empty file';
+            if (recorded && !line && !result.binary) {
+              note.textContent='Recorded line could not be located in the working copy'+(result.truncated?' · Showing the start of this file':'');
+            }
             if (!result.binary && result.text) {
               text.hidden=false;
               prepareFileView(file,result.text,!!line);
@@ -2288,7 +2347,7 @@
               }
               paintProjectSource(text,file,result.text,match)?.scrollIntoView({block:'center',inline:'nearest'});
             }
-          } catch (error) { if (dialog.open && current===fileRequest) note.textContent=error.message; }
+          } catch (error) { if (isOpen() && current===fileRequest) note.textContent=error.message; }
         }
         function renderBreadcrumbs() {
           nav.replaceChildren();
@@ -2313,7 +2372,7 @@
           directoryStatus.textContent='Reading folder…';
           try {
             const result=await read({kind:'directory',path:folder,offset:start});
-            if (!dialog.open || current!==directoryRequest) return;
+            if (!isOpen() || current!==directoryRequest) return;
             for (const entry of result.entries) {
               const row=el('button','btn sm',entry.name);
               row.type='button';
@@ -2329,7 +2388,7 @@
             paging.hidden=!result.more&&!start;
             previous.disabled=!start;
             next.disabled=!result.more;
-          } catch (error) { if (dialog.open && current===directoryRequest) directoryStatus.textContent=error.message; }
+          } catch (error) { if (isOpen() && current===directoryRequest) directoryStatus.textContent=error.message; }
         }
         function search(delay=150) {
           clearTimeout(timer);
@@ -2341,7 +2400,7 @@
           directoryStatus.textContent='Searching project files…';
           timer=setTimeout(async()=>{
             const controller=searchRequest=new AbortController();
-            const active=()=>dialog.open && !dialog.inert && current===directoryRequest;
+            const active=()=>isOpen() && !dialog.inert && current===directoryRequest;
             try {
               const response=await fetch(endpoint,{
                 method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
@@ -2374,21 +2433,46 @@
         mode.onchange=()=>search(0);
         dialog.querySelector('.ws-file-checkout')?.addEventListener('valuechange',event=>{
           const selected=event.detail.value;
-          repository=selected==='primary' ? undefined : selected;
+          const nextRepository=selected==='primary' ? undefined : selected;
+          if (nextRepository===repository) return;
+          repository=nextRepository;
           void load('.');
         });
-        dialog.addEventListener('close',()=>{clearTimeout(timer); searchRequest?.abort();},{once:true});
+        const dispose=()=>{disposed=true; clearTimeout(timer); searchRequest?.abort();};
+        dialog.addEventListener('close',dispose,{once:true});
         previous.onclick=()=>load(path,offset-200);
         next.onclick=()=>load(path,offset+200);
         dialog.querySelector('[data-refresh]').onclick=()=>queryInput.value.trim()?search(0):load(path);
-        if (source) {
-          void load(source.file.split('/').slice(0,-1).join('/') || '.');
-          void showFile(source.file,null,source.line,source.end);
-        } else void load('.');
-        queryInput.focus();
+        function openFileSource(target) {
+          if (saving) return;
+          if (repository!==target.repository) {
+            repository=target.repository;
+            const picker=dialog.querySelector('.ws-file-checkout');
+            if (picker) picker.value=repository || 'primary';
+          }
+          void load(target.file?.split('/').slice(0,-1).join('/') || '.');
+          if (target.file) void showFile(target.file,null,target.line,target.end,target.expectedLine);
+        }
+        const dock=dialog.querySelector('[data-dock-file]');
+        if (dock) dock.onclick=()=>{
+          if (hasDrafts()) { dialog.close(); return; }
+          const current=selectedFile;
+          dialog.addEventListener('close',()=>openDocked(current ? {file:current.file,repository,line:current.line,end:current.end} : {repository}),{once:true});
+          dialog.close();
+        };
+        if (source) openFileSource(source);
+        else void load('.');
+        if (!mount) queryInput.focus();
+        return {element:dialog,openFile:openFileSource,focus:target=>(target.file ? heading : queryInput).focus(),dispose};
       },
       onSubmit:()=>true,
-    });
+    };
+    if (!mount) return H.openDialog(options);
+    const panel=el('section','ws-docked-files');
+    panel.setAttribute('aria-label','Project files');
+    panel.innerHTML=options.fields;
+    mount.replaceChildren(panel);
+    return options.init(panel);
   }
 
   const findPattern = phrase => new RegExp(phrase.replace(/[.*+?^$\{\}()|[\]\\]/g,'\\$&'),'giu');

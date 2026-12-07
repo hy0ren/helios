@@ -160,6 +160,36 @@ test('symlink escaping appDir is 404', async () => {
   } finally { await srv.close(); }
 });
 
+test('the app page is gzipped for browsers that accept it and answers 304 when unchanged', async () => {
+  const { srv, appDir } = await setup();
+  try {
+    const page = '<html>' + 'flight deck '.repeat(500) + '</html>';
+    await writeFile(join(appDir, 'index.html'), page);
+    const raw = (headers: Record<string, string>) => new Promise<{ status: number; headers: Record<string, unknown>; body: Buffer }>((ok, bad) => {
+      const u = new URL(srv.url);
+      request({ host: u.hostname, port: u.port, path: '/', headers }, (r) => {
+        const chunks: Buffer[] = []; r.on('data', (c) => chunks.push(c)); r.on('end', () => ok({ status: r.statusCode!, headers: r.headers, body: Buffer.concat(chunks) }));
+      }).on('error', bad).end();
+    });
+    const zipped = await raw({ 'accept-encoding': 'gzip, br' });
+    assert.equal(zipped.headers['content-encoding'], 'gzip');
+    assert.equal(zipped.headers['vary'], 'accept-encoding');
+    assert.equal((await import('node:zlib')).gunzipSync(zipped.body).toString(), page);
+    assert.match(String(zipped.headers['content-security-policy']), /default-src 'self'/);
+    const plain = await raw({});
+    assert.equal(plain.headers['content-encoding'], undefined);
+    assert.equal(plain.body.toString(), page);
+    const etag = String(plain.headers.etag);
+    assert.ok(etag && etag === zipped.headers.etag);
+    assert.equal(plain.headers['cache-control'], 'no-cache');
+    const again = await raw({ 'if-none-match': etag, 'accept-encoding': 'gzip' });
+    assert.equal(again.status, 304);
+    assert.equal(again.body.length, 0);
+    await writeFile(join(appDir, 'index.html'), page + ' ');
+    assert.equal((await raw({ 'if-none-match': etag })).status, 200, 'a rebuilt app is sent again');
+  } finally { await srv.close(); }
+});
+
 test('HEAD /api/stream answers 200 and ends without registering an SSE client', async () => {
   const { srv, index } = await setup();
   try {

@@ -82,19 +82,19 @@ try {
 
   await open();
   assert.match(await picker.getByRole('option',{name:/Local general/}).first().getAttribute('aria-label'),/Helios General/);
-  assert.match(await picker.getByRole('option',{name:/Local coder/}).first().getAttribute('aria-label'),/Runs on Local general/, 'with no coder model, code runs on the general one');
+  assert.equal(await picker.getByRole('option',{name:/Local coder/}).count(), 0, 'Helios General is the only local model offered');
   // Adding a local model: the dialog's fields go to the brain (intercepted here: no Hugging Face from tests).
   let added = null;
-  await page.route('**/api/models', r => { if (r.request().method() !== 'POST') return r.continue(); added = r.request().postDataJSON(); return r.fulfill({ status: 201, json: { id: 'local-small', name: 'Small', role: 'coder', state: 'downloading', loaded: false } }); });
-  await picker.getByRole('option',{name:/Local coder/}).first().click();
+  await page.route('**/api/models', r => { if (r.request().method() !== 'POST') return r.continue(); added = r.request().postDataJSON(); return r.fulfill({ status: 201, json: { id: 'local-small', name: 'Small', role: 'general', state: 'downloading', loaded: false } }); });
+  await picker.getByRole('option',{name:/Local general/}).first().click();
   await picker.getByRole('button',{name:'Add local model'}).click();
   await page.locator('dialog.dlg input[name="repo"]').fill('owner/small-GGUF');
   await page.locator('dialog.dlg input[name="file"]').fill('small.gguf');
   await page.locator('dialog.dlg input[name="name"]').fill('Small');
-  await page.locator('dialog.dlg select[name="role"]').selectOption('coder');
+  assert.equal(await page.locator('dialog.dlg select[name="role"]').count(), 0, 'added models are general');
   await page.locator('dialog.dlg button[type="submit"]').click();
   for (let i = 0; i < 50 && !added; i++) await page.waitForTimeout(100);
-  assert.deepEqual(added, { repo: 'owner/small-GGUF', file: 'small.gguf', name: 'Small', role: 'coder' });
+  assert.deepEqual(added, { repo: 'owner/small-GGUF', file: 'small.gguf', name: 'Small', role: 'general' });
   await page.getByText(/Downloading Small/).first().waitFor();
   await page.unroute('**/api/models');
   // The exact model survives reopening the picker.
@@ -134,6 +134,30 @@ try {
   await picker.waitFor({state:'detached'});
   assert.equal((await config()).model,undefined);
   assert.equal((await saved()).claude,'opus');
+
+  for (const viewport of [{width:1024,height:640},{width:390,height:420}]) {
+    await page.setViewportSize(viewport);
+    const panelToggle=page.getByRole('button',{name:'Show Helios panel',exact:true});
+    await panelToggle.click();
+    const hidePanel=page.getByRole('button',{name:'Hide Helios panel',exact:true});
+    await open();
+    await option('Codex').click();
+    await picker.getByRole('listbox',{name:'Codex models',exact:true}).waitFor();
+    await page.waitForFunction(() => {
+      const panel=document.querySelector('#helios-panel').getBoundingClientRect();
+      const picker=document.querySelector('#hp-composer .mp').getBoundingClientRect();
+      const model=document.querySelector('#hp-model').getBoundingClientRect();
+      return picker.height>0 && picker.top>=panel.top && picker.bottom<=model.top && model.bottom<=panel.bottom;
+    });
+    await picker.getByRole('combobox',{name:'Search models'}).press('Escape');
+    await picker.waitFor({state:'detached'});
+    if (viewport.width===1024) {
+      await page.locator('#scrim').click({position:{x:300,y:200}});
+      await panelToggle.waitFor();
+    } else {
+      await hidePanel.click();
+    }
+  }
   assert.deepEqual(errors, []);
   console.log('model-choices-live: PASS');
 } finally {

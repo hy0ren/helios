@@ -1,11 +1,14 @@
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve as absolute } from 'node:path';
 import { parseEvent, type LaunchSpec } from '../../jobs/launch.ts';
 import { validModelName } from '../../models.ts';
 import type { Backend, HarnessConfig, HarnessContext, HarnessEvent } from '../session.ts';
 import { HISTORY_BYTES, HISTORY_NOTICE, historyLine, portableHistory } from './history.ts';
+import { cursorFileCall, openCodeFiles, scopedNativeChanges } from './external-changes.ts';
+import { observeWorkspace } from '../git-review.ts';
+import type { ToolFileChange } from '../tools/types.ts';
 
 // Daniel's calls (Nov 12, Nov 16): these tools work on their own, as helios-agent, in folders he granted with ops/grant-folder.sh.
 export type External = 'Cursor' | 'OpenCode' | 'Hermes' | 'Antigravity';
@@ -67,9 +70,10 @@ function transcript(history: HarnessContext['history']): string {
 }
 
 const MAX_RESUME = 200;
+const patchIdentity = ({path,diff}:ToolFileChange) => createHash('sha256').update(path).update('\0').update(diff ?? '').digest('hex');
 
 // windows and url: a Hermes turn gets a window token for the six window tools (agent-api.ts), revoked when the turn ends.
-export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(sessionId: string): Promise<string>; startTimeoutMs?: number;
+export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(sessionId: string): Promise<string>; startTimeoutMs?: number; protectedPaths?: string[];
   models?: { choices?(): Promise<{ antigravity?: string }> };
   windows?: { issue(ctx: HarnessContext): { token: string; revoke(): void } }; url?: string }) {
   const spawn = o.spawn ?? nodeSpawn;
@@ -94,8 +98,16 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
           yield { t: 'backend', target: tool, reason: `${tool} selected` };
           const notStarted = `${tool} didn't start. Check it is installed and signed in for helios-agent.`;
           const target = tool === 'Cursor' ? 'cursor' : tool === 'OpenCode' ? 'opencode' : tool === 'Antigravity' ? 'antigravity' : null;   // Hermes answers in plain text
-          const queue: HarnessEvent[] = []; let wake = () => {}, end: Error | null | undefined, started = false, out = '', buffer = '', failed: string | undefined, streamed = false;
-          const push = (e: HarnessEvent) => { queue.push(e); wake(); };
+          const scope = {cwd:config.cwd,dirs:[],protectedPaths:o.protectedPaths};
+          type ReviewResult = {event: Extract<HarnessEvent,{t:'tool_result'}>; files:NonNullable<ReturnType<typeof openCodeFiles>>};
+          const queue: (HarnessEvent | ReviewResult)[] = [];
+          const cursorWrites = new Map<string,{id:string;path:string;summary:string}>();
+          const signals = AbortSignal.any([ctx.signal, closed.signal]);
+          const compare = await observeWorkspace({...scope,signal:signals},true).catch(()=>undefined);
+          signals.throwIfAborted();
+          const nativePatches = new Set<string>();
+          let wake = () => {}, end: Error | null | undefined, started = false, settled = false, out = '', buffer = '', failed: string | undefined, streamed = false;
+          const push = (e: HarnessEvent | ReviewResult) => { queue.push(e); wake(); };
           const finish = (e: Error | null) => { if (end === undefined) { end = e; wake(); } };
           let child: ChildProcess;
           try { child = spawn(spec.cmd, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true }); }
@@ -109,7 +121,6 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
           };
           const timer = setTimeout(() => { if (!started) { finish(Error(notStarted)); stop(); } }, o.startTimeoutMs ?? 60_000);
           const abort = () => { finish(Error('Turn interrupted')); stop(); };
-          const signals = AbortSignal.any([ctx.signal, closed.signal]);
           signals.addEventListener('abort', abort, { once: true });
           if (signals.aborted) abort();
           child.on('error', () => finish(Error(notStarted)));
@@ -126,27 +137,74 @@ export function createExternalBackend(o: { grants: Grants; spawn?: Spawn; dir(se
               const line = buffer.slice(0, i).trim(); buffer = buffer.slice(i + 1);
               let e: any;
               try { e = JSON.parse(line); } catch { continue; }
+              if (!e || typeof e !== 'object' || Array.isArray(e)) continue;
               const id = target === 'cursor' ? e?.session_id : target === 'antigravity' ? e?.session_id ?? e?.conversation_id : e?.sessionID ?? e?.part?.sessionID;
               if (typeof id === 'string' && /^[\w-]{1,200}$/.test(id)) providerSessionId = id;
+              const cursor = target === 'cursor' ? cursorFileCall(e) : undefined;
+              if (cursor && e.subtype === 'started' && typeof cursor.call?.args?.path === 'string' && cursorWrites.size < 64) {
+                if (cursorWrites.has(cursor.id)) continue;
+                const path = cursor.call.args.path, id = randomUUID();
+                const summary = `${cursor.name} ${path}`.slice(0,120);
+                cursorWrites.set(cursor.id,{id,path,summary});
+                push({t:'tool_call',id,name:summary,input:{},risk:'write'});
+                continue;
+              }
+              if (cursor && (e.subtype === 'completed' || e.subtype === 'failed')) {
+                const pending = cursorWrites.get(cursor.id);
+                if (!pending) continue;
+                cursorWrites.delete(cursor.id);
+                const result = cursor.call?.result, returned = result?.success?.path;
+                const ok = e.subtype === 'completed' && !!result?.success && !result.failure;
+                const path = returned ?? pending.path;
+                const matches = typeof path === 'string' && absolute(scope.cwd,path) === absolute(scope.cwd,pending.path);
+                push({event:{t:'tool_result',id:pending.id,ok,summary:ok ? pending.summary : 'File operation failed'},
+                  files:ok && matches ? [{path}] : []});
+                continue;
+              }
+              const files = target === 'opencode' ? openCodeFiles(e,scope.cwd) : undefined;
+              if (files && e.part?.state?.status !== 'completed' && e.part?.state?.status !== 'error') continue;
               const parsed = parseEvent(target, e);
               for (const [summary, touched] of parsed.steps) {
                 const id = randomUUID();
-                push({ t: 'tool_call', id, name: summary, input: touched.length ? { paths: touched } : {}, risk: touched.length ? 'write' : 'exec' });
-                push({ t: 'tool_result', id, ok: true, summary });
+                push({ t: 'tool_call', id, name: summary, input: !files && touched.length ? { paths: touched } : {}, risk: files || touched.length ? 'write' : 'exec' });
+                const ok = files ? e.part.state.status === 'completed' : !touched.length;
+                const event = {t:'tool_result' as const,id,ok,summary:!files && touched.length ? 'No file operation result received' : summary};
+                push(files?.length ? {event,files} : event);
               }
               if (parsed.text && !(parsed.end && streamed)) { streamed = true; push({ t: 'text', v: parsed.text }); }
               if (parsed.end && !parsed.end.ok) failed = parsed.end.message;
             }
           });
           child.on('close', code => {
+            if (end!==undefined) return;
+            settled = true;
             if (!target && code === 0 && out.trim()) push({ t: 'text', v: out.trim() });
             finish(failed ? Error(failed) : code === 0 ? null : Error(started ? `${tool} stopped unexpectedly` : notStarted));
           });
           try {
             for (;;) {
-              while (queue.length) yield queue.shift()!;
+              while (queue.length) {
+                const entry = queue.shift()!;
+                if ('event' in entry) {
+                  const changes = await scopedNativeChanges(entry.files,scope,signals);
+                  if (compare) for (const change of changes) {
+                    if (change.diff && nativePatches.size < 256) nativePatches.add(patchIdentity(change));
+                  }
+                  yield changes.length ? {...entry.event,changes} : entry.event;
+                } else yield entry;
+              }
               if (end !== undefined) break;
               await new Promise<void>(r => { wake = r; });
+            }
+            for (const {id} of cursorWrites.values()) yield {t:'tool_result',id,ok:false,summary:'No file operation result received'};
+            if (compare && settled && !signals.aborted) {
+              const observed = (await compare().catch(()=>[])).filter(change=>!nativePatches.has(patchIdentity(change)));
+              if (observed.length && !signals.aborted) {
+                const id = randomUUID();
+                yield {t:'tool_call',id,name:'Compare workspace changes',input:{},risk:'read'};
+                yield {t:'tool_result',id,ok:true,summary:'Workspace changes observed during provider turn',
+                  changes:observed.map(change=>({...change,observed:change.observed==='provider-worktree' ? change.observed : 'provider'}))};
+              }
             }
             if (end) throw end;
             if (providerSessionId) {

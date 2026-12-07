@@ -3,8 +3,10 @@ import { mkdtemp, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { roots, protectedRoots, protection } from '../scope.ts';
+import { captureShellCommit, observeWorkspace } from '../git-review.ts';
 import { validateCommand } from './command.ts';
 import { profile } from './sandbox.ts';
+import { shellChanges } from './shell-changes.ts';
 import { tool } from './types.ts';
 import type { ToolResult } from './types.ts';
 import type { HarnessContext } from '../session-model.ts';
@@ -20,7 +22,14 @@ export const bashTool = tool('bash', 'exec', {
   const uploads = (ctx.harness as HarnessContext | undefined)?.prepareProjectUploads;
   const uploadDir = join(scratch, 'project-uploads');
   await uploads?.(uploadDir);
-  return await new Promise<ToolResult>(done => {
+  const {writes,commit,observe} = await validateCommand(input.command, ctx, true);
+  const changesAfter = writes.size ? await shellChanges(writes, scopes, {...ctx,protectedPaths}) : undefined;
+  const commitAfter = commit ? await captureShellCommit({...ctx,cwd:commit.repository,dirs:[],protectedPaths},ctx.signal,commit.operation).catch(()=>undefined) : undefined;
+  const observations = observe ? await Promise.all(scopes.slice(0,4).map(async cwd=>({
+   cwd,compare:await observeWorkspace({...ctx,cwd,dirs:[],protectedPaths}).catch(()=>undefined),
+  }))) : [];
+  ctx.signal.throwIfAborted();
+  const {result,settled} = await new Promise<{result:ToolResult;settled:boolean}>(done => {
    let output = '', truncated = false, finished = false, stopped = '';
    let killTimer: ReturnType<typeof setTimeout> | undefined;
    const child = spawn('/usr/bin/sandbox-exec', ['-p', config.source, '/bin/bash', '--noprofile', '--norc', '-c', input.command], {
@@ -49,10 +58,30 @@ export const bashTool = tool('bash', 'exec', {
     clearTimeout(timer); ctx.signal.removeEventListener('abort', abort);
     if (!stopped && killTimer) clearTimeout(killTimer);
     const suffix = (truncated ? '\n[output truncated]' : '') + (stopped ? '\n' + stopped : '') + (error ? '\n' + error : '');
-    done({ ok: ok && !stopped, output: (output + suffix).slice(0, 30000) });
+    done({result:{ok:ok && !stopped,output:(output + suffix).slice(0,30000)},settled:!stopped && !error});
    };
    child.on('error', error => finish(false, 'Sandbox startup failed: ' + error.message));
    child.on('close', code => finish(code === 0));
   });
+  if (!settled || ctx.signal.aborted) return result;
+  let changes = commitAfter && result.ok ? await commitAfter().catch(()=>undefined) : await changesAfter?.();
+  if (changes && commit && commit.repository!==ctx.cwd) changes = changes.map(change=>({...change,path:join(commit.repository,change.path)}));
+  if (observations.some(entry=>entry.compare)) {
+   const reviewed = await Promise.all(observations.map(async ({cwd,compare})=>{
+    const files = await compare?.().catch(()=>[]) ?? [];
+    return files.map(file=>cwd===ctx.cwd ? file : {...file,path:join(cwd,file.path)});
+   }));
+   changes ??= [];
+   const recorded = new Set(changes.map(change=>change.path));
+   let remaining = 64*1024-changes.reduce((bytes,change)=>bytes+Buffer.byteLength(change.diff ?? ''),0);
+   for (const change of reviewed.flat()) {
+    const size = Buffer.byteLength(change.diff ?? '');
+    if (changes.length>=8 || change.path.length>2048 || size>remaining || recorded.has(change.path)) continue;
+    remaining-=size;
+    recorded.add(change.path);
+    changes.push(change);
+   }
+  }
+  return changes?.length ? {...result,changes} : result;
  } finally { await rm(scratch, { recursive: true, force: true }); }
 });

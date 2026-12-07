@@ -1214,7 +1214,7 @@
       fields: field('Name', 'name', '', 'Scout, Ledger, Courier') + field('Job', 'role', '', 'Research tutoring prices') +
         `<label class="field"><span>Building</span><select class="input" name="bldg">${opts}</select></label>` +
         `<div class="cv-newb">${field('Building name', 'bname', '', 'Ivy West')}${modelGrid(first)}</div>` +
-        (H.live ? `<label class="field"><span>Runs on</span><select class="input" name="tool">${[['claude', 'Claude Code'], ['codex', 'Codex'], ['cursor', 'Cursor'], ['opencode', 'OpenCode'], ['hermes', 'Hermes Agent'], ['local-coder', 'Local coder (Helios General unless you add one)'], ['local-general', 'Helios General (local)']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>` : '') +
+        (H.live ? `<label class="field"><span>Runs on</span><select class="input" name="tool">${[['claude', 'Claude Code'], ['codex', 'Codex'], ['cursor', 'Cursor'], ['opencode', 'OpenCode'], ['hermes', 'Hermes Agent'], ['local-general', 'Helios General (local)']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>` : '') +
         `<label class="field"><span>Floor</span><select class="input" name="floor"></select><span class="cv-floor-help">Join an existing workspace or create one for a new task.</span></label>` +
         `<div class="cv-newfloor">${floorFields()}</div>`,
       submit: 'Add agent',

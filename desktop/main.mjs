@@ -243,6 +243,8 @@ async function openProject(event, id, target, file, line, repository) {
 
 function showDock() {
   if (process.platform !== 'darwin' || !app.dock) return;
+  // A test run can never become the active app, so Daniel's typing elsewhere can't land in its windows.
+  if (TEST) return app.setActivationPolicy('prohibited');
   app.setActivationPolicy('regular');
   void app.dock.show().then(() => app.dock.setIcon(nativeImage.createFromPath(APP_ICON)))
     .catch(error => console.error('helios: could not show Dock icon', error));

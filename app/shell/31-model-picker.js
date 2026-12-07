@@ -6,7 +6,7 @@
     claude:['opus','sonnet','haiku'],codex:[],antigravity:[],
     local:[{id:'local-general',name:'Helios General',role:'general',loaded:true}]
   };
-  const keys = {Claude:'claude',Codex:'codex',Antigravity:'antigravity','Local general':'general','Local coder':'coder'};
+  const keys = {Claude:'claude',Codex:'codex',Antigravity:'antigravity','Local general':'general'};
   const cloud = new Set(['claude','codex','antigravity']);
   const exactCaps = new Map();
   let active;
@@ -84,11 +84,11 @@
           for (const item of registry[key]?.models || []) { const label = item.label || item.id; push({provider:name,model:item.id,name:key==='claude' && !/^claude/i.test(label) ? 'Claude '+label : label}); }
           for (const id of catalog[key] || []) push({provider:name,model:id,name:key==='claude' ? 'Claude '+named(id) : id});
           const saved = selectedModel(name,key); if (saved) push({provider:name,model:saved,name:saved});
-        } else if (key==='general' || key==='coder') {
+        } else if (key==='general') {
           const items = (catalog.local || []).filter(item=>item.role===key);
-          for (const item of items) push({provider:name,model:item.id,name:item.name,note:item.state==='downloading' ? 'Downloading' : item.state==='failed' ? 'Failed' : item.loaded ? (key==='coder' ? 'Coder' : 'General') : 'Not loaded',
+          for (const item of items) push({provider:name,model:item.id,name:item.name,note:item.state==='downloading' ? 'Downloading' : item.state==='failed' ? 'Failed' : item.loaded ? 'General' : 'Not loaded',
             disabled:item.state==='downloading' || item.state==='failed'});
-          if (!items.length) push({provider:name,model:'',name,note:key==='coder' ? 'Runs on Local general' : 'No model yet'});
+          if (!items.length) push({provider:name,model:'',name,note:'No model yet'});
         } else push({provider:name,model:'',name,about});
       }
       for (const item of extra || []) if (item.label && !H.MODELS.some(m=>m[0]===item.label)) push({provider:item.label,model:'',name:item.label,note:'Coding tool'});
@@ -237,7 +237,7 @@
       const row = selected;
       if (!row || apply.disabled) return;
       busy = apply.disabled = true; status.textContent = '';
-      const name = row.provider, key = keys[name], local = key==='general' || key==='coder';
+      const name = row.provider, key = keys[name], local = key==='general';
       try {
         const draft = draftFor(row);
         const effort = view.levels.length ? (row.model && cloud.has(key) ? view.shown || view.levels[0] : draft.effort || wanted) : undefined;

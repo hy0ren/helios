@@ -3,14 +3,24 @@ import { constants } from 'node:fs';
 import { open, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pullRevision } from './pull-review.ts';
+import { changedLines, reviewHash } from './pull-drafts.ts';
 
 const maxRevisions=4, maxFiles=3000, maxBytes=900_000;
 const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
-type Revision = { revision:string; files:string[] };
+const hash=/^[a-f0-9]{64}$/;
+type ViewedFile = { path:string; revision:string; identity?:string };
+type PullFile = { blob?:string; previous?:string; status:string; additions:number; deletions:number; patch:string };
+
+export function pullFileIdentity(file:PullFile,anchors=changedLines(file.patch)) {
+  const additions=anchors.filter(line=>line.side==='right').length;
+  if (!file.blob || !/^[a-f0-9]{40}$/.test(file.blob) || !anchors.length
+    || additions!==file.additions || anchors.length-additions!==file.deletions) return;
+  return reviewHash([file.blob,file.previous ?? null,file.status,file.patch]);
+}
 
 export function pullViewedStore(dataDir:string) {
   const path=(link:string)=>join(dataDir,'pull-viewed-'+digest(link)+'.json');
-  async function read(link:string):Promise<Revision[]> {
+  async function read(link:string):Promise<ViewedFile[]> {
     const file=await open(path(link),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK).catch(error=>{
       if(error.code==='ENOENT')return null;
       throw Error('Could not read pull request review progress');
@@ -27,28 +37,41 @@ export function pullViewedStore(dataDir:string) {
         offset+=bytesRead;
       }
       if(offset!==info.size)throw Error('Invalid saved review progress');
-      const rows=JSON.parse(data.toString('utf8',0,offset));
-      if(!Array.isArray(rows)||rows.length>maxRevisions||rows.some(row=>!row||typeof row.revision!=='string'
+      const saved=JSON.parse(data.toString('utf8',0,offset));
+      if(saved?.version===2 && Array.isArray(saved.files) && saved.files.length<=maxFiles
+        && saved.files.every((file:ViewedFile)=>file && typeof file.path==='string' && hash.test(file.path)
+          && typeof file.revision==='string' && pullRevision.test(file.revision)
+          && (file.identity===undefined || typeof file.identity==='string' && hash.test(file.identity)))) return saved.files;
+      if(!Array.isArray(saved)||saved.length>maxRevisions||saved.some(row=>!row||typeof row.revision!=='string'
         ||!pullRevision.test(row.revision)||!Array.isArray(row.files)||row.files.length>maxFiles
-        ||row.files.some((key:unknown)=>typeof key!=='string'||!/^[0-9a-f]{64}$/.test(key))))throw Error('Invalid saved review progress');
-      return rows;
+        ||row.files.some((key:unknown)=>typeof key!=='string'||!hash.test(key))))throw Error('Invalid saved review progress');
+      const files=new Map<string,ViewedFile>();
+      for(const row of [...saved].reverse())for(const path of row.files){
+        files.delete(path);
+        files.set(path,{path,revision:row.revision});
+      }
+      return [...files.values()].slice(-maxFiles);
     }catch{throw Error('Could not read pull request review progress');}
     finally{await file.close();}
   }
   return {
-    async viewed(link:string,revision:string):Promise<(path:string)=>boolean> {
-      const files=new Set((await read(link)).find(item=>item.revision===revision)?.files);
-      return file=>files.has(digest(file));
+    async status(link:string,revision:string):Promise<(path:string,identity?:string)=>'viewed'|'changed'|'unviewed'> {
+      const files=new Map((await read(link)).map(file=>[file.path,file]));
+      return (path,identity)=>{
+        const previous=files.get(digest(path));
+        if(!previous)return 'unviewed';
+        if(previous.revision===revision)return 'viewed';
+        if(!identity||!previous.identity)return 'unviewed';
+        return previous.identity===identity ? 'viewed' : 'changed';
+      };
     },
-    async mark(link:string,revision:string,file:string,viewed:boolean) {
-      if(!pullRevision.test(revision))throw Error('Invalid pull request revision');
-      const rows=await read(link), key=digest(file), current=rows.find(item=>item.revision===revision);
-      const files=new Set(current?.files);
-      if(files.has(key)===viewed)return {viewed};
-      if(viewed)files.add(key);else files.delete(key);
-      if(files.size>maxFiles)throw Error('This revision has reached the saved file limit');
-      const revisions=rows.filter(item=>item.revision!==revision);
-      const next=files.size?[{revision,files:[...files]},...revisions].slice(0,maxRevisions):revisions;
+    async mark(link:string,revision:string,file:string,viewed:boolean,identity?:string) {
+      if(!pullRevision.test(revision) || identity!==undefined && !hash.test(identity))throw Error('Invalid pull request revision');
+      const rows=await read(link), key=digest(file), current=rows.find(item=>item.path===key);
+      if(viewed ? current?.revision===revision && current.identity===identity : !current)return {viewed};
+      const files=rows.filter(item=>item.path!==key);
+      if(viewed)files.push({path:key,revision,identity});
+      const next={version:2,files:files.slice(-maxFiles)};
       const filePath=path(link), temp=filePath+'.'+randomUUID()+'.tmp';
       try{
         await writeFile(temp,JSON.stringify(next),{flag:'wx',mode:0o600});

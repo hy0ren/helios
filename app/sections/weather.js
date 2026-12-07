@@ -177,10 +177,10 @@
     const sky = cls === 'wx-lead-body' ? '' : skyScene(c);
     return `<div class="wx-fore ${cls}">${sky}<div>` +
       `<div class="wx-hero">${glyph(c.icon)}<b class="num">${c.temp}°</b><div><div class="wx-sky">${esc(c.desc)}</div>` +
-      `<div class="wx-feels"><span class="badge wx-pill lg">Feels like <span class="num">${c.feels}°</span></span><span class="badge wx-pill lg">Low <span class="num">${c.low}°</span></span><span class="badge wx-pill lg">High <span class="num">${c.high}°</span></span></div></div></div>` +
+      `<div class="wx-feels"><span class="badge wx-pill liquid">Feels like <span class="num">${c.feels}°</span></span><span class="badge wx-pill liquid">Low <span class="num">${c.low}°</span></span><span class="badge wx-pill liquid">High <span class="num">${c.high}°</span></span></div></div></div>` +
       `<h4 class="wx-sub">Next 24 hours</h4>${hours(c)}</div>` +
-      `<div><h4 class="wx-sub">Next ${c.days.length} days</h4><div class="wx-week lg">${week(c)}</div></div>` +
-      `<div class="wx-facts">${facts.map(([l, v]) => `<div class="lg"><span>${l}</span><b class="num">${v}</b></div>`).join('')}</div></div>`;
+      `<div><h4 class="wx-sub">Next ${c.days.length} days</h4><div class="wx-week liquid">${week(c)}</div></div>` +
+      `<div class="wx-facts">${facts.map(([l, v]) => `<div class="liquid"><span>${l}</span><b class="num">${v}</b></div>`).join('')}</div></div>`;
   }
   const marker = (c, cls) => H.icon(c.here ? 'location' : 'home', cls);
   /* ---------- your sky: the next day as a line, the temperature standing on it, lit by the real sun or moon ---------- */
@@ -688,7 +688,7 @@
       `<h1 class="wxs-h">${headline(D)}</h1><p class="wxs-cue">Drag the timeline under the sky to see any hour.</p>${skyStage(D)}` +
       `<div class="wxs-timeline"><div class="wxs-stakes">${stakes(D)}</div><input type="range" class="wxs-scrub" min="0" max="96" step="1" value="0" aria-label="Time in the next ${Math.round(D.span / 3600)} hours" aria-valuetext="${esc(frame(D, 0).aria)}"></div>` +
       `<div class="wxs-under"><span class="wxs-at num">Now</span><dl class="wxs-facts">${facts(first)}</dl></div></section>`;
-    const days = first.days && first.days.length ? h.panel(`Next ${first.days.length} days`, esc(first.city), `<div class="wx-week">${week(first)}</div>`, { status: 'none', cls: 'wx-days lg' }) : '';
+    const days = first.days && first.days.length ? h.panel(`Next ${first.days.length} days`, esc(first.city), `<div class="wx-week">${week(first)}</div>`, { status: 'none', cls: 'wx-days liquid' }) : '';
     return `<div class="wxs-page" style="${lightVars(skyPositions(first.lat, first.lon, Date.now()))}">${lead}</div><div class="stack wx-below">${days}${cityBoard(cities, first)}</div>`;
   }
   H.addViews('briefing', { weather: {

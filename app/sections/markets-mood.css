@@ -3,10 +3,10 @@
 .sec-briefing .mm-full{grid-template-columns:1fr}
 .sec-briefing .mm-map-wrap{position:relative}
 .sec-briefing .mm-tip{position:absolute;z-index:3;pointer-events:none;max-width:260px;padding:10px 12px;border-radius:var(--r-float);font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}
-/* the card floats on the heat map as liquid glass (.lg): the tiles under it bend at its rim. Busy colour underneath, so a
+/* the card floats on the heat map as liquid glass (.liquid): the tiles under it bend at its rim. Busy colour underneath, so a
    heavier blur and a little shade than the glass elsewhere, to keep the words readable */
-.sec-briefing .mm-tip.lg{--lg-blur:blur(9px) saturate(170%) brightness(.92);background:rgb(8 10 16 / .26)}
-:root[data-theme="apollo"] .sec-briefing .mm-tip.lg{background:rgb(255 255 255 / .5);--lg-blur:blur(9px) saturate(150%) brightness(1.08)}
+.sec-briefing .mm-tip.liquid{--lg-blur:blur(9px) saturate(170%) brightness(.92);background:rgb(8 10 16 / .26)}
+:root[data-theme="apollo"] .sec-briefing .mm-tip.liquid{background:rgb(255 255 255 / .5);--lg-blur:blur(9px) saturate(150%) brightness(1.08)}
 .sec-briefing .mm-tip[hidden]{display:none}
 .sec-briefing .mm-tip p{margin:0}
 .sec-briefing .mm-tip p:first-child{color:var(--ink);margin-bottom:2px}

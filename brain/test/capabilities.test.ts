@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -128,4 +128,39 @@ test('antigravity models are cached for 24 hours and fall back gracefully on fai
     home: await home(),
   });
   assert.equal((await failing.all()).antigravity, undefined);
+});
+
+test('close kills the claude and agy probes still running and waits for them to exit', async () => {
+  const dir = await home(), bin = join(dir, 'bin');
+  await mkdir(bin);
+  // Like the real claude, each fake writes a file on its way out after SIGTERM.
+  for (const name of ['claude', 'agy']) await writeFile(join(bin, name),
+    `#!/bin/sh\necho $$ > "${join(dir, name)}.pid"\ntrap '/bin/kill $!; /bin/sleep 0.3; echo bye > "${join(dir, name)}.exit"; exit 0' TERM\n/bin/sleep 30 & wait\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    const read = (file: string) => readFile(join(dir, file), 'utf8').catch(() => '');
+    const pid = async (name: string) => {
+      for (let i = 0; i < 100; i++) { const p = Number(await read(name + '.pid')); if (p) return p; await new Promise(r => setTimeout(r, 50)); }
+      throw new Error(name + ' never started');
+    };
+    const alive = (p: number) => { try { process.kill(p, 0); return true; } catch { return false; } };
+    // agy is asked first: closing mid-probe ends it before close returns, and claude never starts.
+    const c = createCapabilities({ home: dir });
+    const answer = c.all();
+    const agy = await pid('agy');
+    await c.close();
+    assert.equal(await read('agy.exit'), 'bye\n', 'close waited for agy to finish exiting');
+    assert.equal(alive(agy), false);
+    assert.deepEqual((await answer).claude, {}, 'the lookup still answers, with the fallback');
+    assert.equal(await read('claude.pid'), '', 'claude never starts after close');
+    // claude mid-probe the same way.
+    const d = createCapabilities({ home: dir, probeAgy: async () => [] });
+    const second = d.all();
+    const claude = await pid('claude');
+    await d.close();
+    assert.equal(await read('claude.exit'), 'bye\n', 'close waited for claude to finish exiting');
+    assert.equal(alive(claude), false);
+    assert.deepEqual((await second).claude, {});
+  } finally { process.env.PATH = path; }
 });

@@ -288,6 +288,12 @@ try {
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);
 
+  // An uncaught failure is said out loud, once, instead of leaving a control quietly dead.
+  await page.evaluate(() => { setTimeout(() => { throw new Error('fixture failure'); }); Promise.reject(new Error('fixture rejection')); });
+  await page.waitForFunction(() => ['fixture failure', 'fixture rejection'].every(m => document.getElementById('helios-errors').textContent.includes(m)));
+  assert.equal(await page.locator('#toasts .toast-msg', { hasText: 'Something went wrong on this page' }).count(), 1);
+  errors.length = 0;
+
   // Session gone (signed out elsewhere / expired): the next brain call answers 401 and the page returns to sign-in.
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json', 'x-helios-session': localStorage.getItem('helios.session') || '' }, body: '{}' }));
   await page.locator('.signin-go', { hasText: 'Sign in with passkey' }).waitFor({ timeout: 10000 });

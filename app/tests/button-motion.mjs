@@ -98,7 +98,8 @@ try {
     Element.prototype.animate = function (frames, options) {
       if (this.matches('#hp-thread')) window.viewAnimations.push({ view: this.id, from: frames[0], duration: options.duration });
       else if (this.matches('.page-ghost')) window.viewAnimations.push({ view: 'ghost', to: frames[1], duration: options.duration });
-      else if (this.closest('#main-scroll > .page')) window.viewAnimations.push({ view: 'tile', from: frames[0], delay: options.delay, duration: options.duration });
+      else if (this.closest('#main-scroll > .page')) window.viewAnimations.push({ view: this.matches('path,polyline') ? 'line' : this.matches('.meter>i,.prog>i,.br-bar>i,.segbar') ? 'bar' : 'tile',
+        from: frames[0], delay: options.delay, duration: options.duration });
       return animate.call(this, frames, options);
     };
   });
@@ -114,6 +115,11 @@ try {
   assert.ok(arriving.length >= 2, 'the new page arrives display by display');
   assert.ok(arriving.every(a => a.duration <= 500 && a.delay <= 410), 'the entrance stays short');
   await page.waitForFunction(() => !document.querySelector('.page-ghost'));
+  await viewAnimations();
+  await page.evaluate(() => Helios.rerender());
+  const carried = (await viewAnimations()).filter(a => a.view === 'tile');
+  assert.ok(carried.length && carried.some(a => a.delay < 0), 'data landing mid-entrance carries the entrance on instead of snapping');
+  await page.waitForTimeout(950);
   await page.evaluate(() => {
     Helios.rerender();
     Helios.navigate('command', 'jobs');
@@ -127,6 +133,28 @@ try {
   const down = (await viewAnimations()).filter(a => a.view === 'tile');
   assert.ok(down.length && parseFloat(String(down[0].from.translate).split(' ')[1]) > 0, 'moving down the rail, the new page rises from below');
   assert.equal(await ink.evaluate(el => el.style.translate), await page.locator('#rail-secs [data-sec="pillars"]').evaluate(b => `${b.offsetLeft}px ${b.offsetTop}px`), 'the rail selection slides to the section picked');
+  // Dashboards: columns grow, readouts run up to their value, and fresh data runs a readout from its old value.
+  await page.evaluate(() => Helios.navigate('briefing', 'week'));
+  await page.waitForFunction(() => Helios.current.page === 'week');
+  const miles = page.locator('#main-scroll .stat-value').first(), value = async () => parseInt(await miles.textContent());
+  const early = await value();
+  assert.ok((await viewAnimations()).some(a => a.view === 'bar' && a.from.scale === '1 0'), 'chart columns grow up from their baseline');
+  await page.waitForTimeout(1300);
+  assert.ok(early < await value(), 'a readout runs up to its value as its display lands');
+  assert.equal(await value(), 42, 'and ends on the real value');
+  await miles.evaluate(el => { el.firstChild.nodeValue = '30 '; });
+  await page.evaluate(() => Helios.rerender());
+  await page.waitForTimeout(120);
+  const running = await value();
+  assert.ok(running >= 30 && running < 42, 'fresh data runs a readout from its old value');
+  // A view that fills in after it mounts still lands with the entrance, and its sparklines draw in.
+  await viewAnimations();
+  await page.evaluate(() => Helios.navigate('briefing', 'domestic'));
+  await page.locator('#main-scroll .spark-line').first().waitFor();
+  await page.waitForTimeout(100);
+  const markets = await viewAnimations();
+  assert.ok(markets.filter(a => a.view === 'tile').length >= 3, 'blocks added after mount land too');
+  assert.ok(markets.some(a => a.view === 'line'), 'chart lines draw in');
 
   const tabs = page.locator('#hp-tabs-list');
   const selected = tabs.locator('[role="tab"][aria-selected="true"]');

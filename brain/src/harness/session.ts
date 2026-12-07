@@ -10,9 +10,12 @@ import type { Sensitivity } from '../vault.ts';
 import { COLLECTIONS } from '../collections.ts';
 import { moveToTrash } from '../trash.ts';
 import type { HarnessEvent, Outcome, SessionEvent, WireEvent } from './events.ts';
-import { captureGitCheckpoint, comparisonCheckpoint, createGitWorktree, createGitWorktreeGroup, gitReview, isGitBranchRef, linkedProjectRoot, prepareGroupedCheckpointRestore, prepareGitBranchSwitch, prepareGitInit, prepareWorktreeGroupRemoval, prepareWorktreeRemoval, reviewedWorktreeScope, stagedGitCommit, updateGitCheckpointRef, updateGitIndex, worktreeBases, type GitIndexAction, type GitIndexHunk, type GitQuery, type WorktreeRequest } from './git-review.ts';
+import { captureGitCheckpoint, comparisonCheckpoint, createGitWorktree, createGitWorktreeGroup, gitReview, hostedReviewCheckout, hostedReviewRepositories, isGitBranchRef, linkedProjectRoot, prepareGroupedCheckpointRestore, prepareGitBranchSwitch, prepareGitInit, prepareWorktreeGroupRemoval, prepareWorktreeRemoval, reviewedWorktreeScope, stagedGitCommit, updateGitCheckpointRef, updateGitIndex, worktreeBases, type GitIndexAction, type GitIndexHunk, type GitQuery, type WorktreeRequest } from './git-review.ts';
 import { terminalPull, validPullWatch, type PullWatch } from './pull-monitor.ts';
 import { pullViewedStore } from './pull-viewed.ts';
+import { gitlabMergeTarget } from './gitlab-review.ts';
+import type { ReviewListQuery } from './pull-review.ts';
+import { bitbucketPullTarget } from './bitbucket-review.ts';
 import { pullDraftStore, reviewHash } from './pull-drafts.ts';
 import { reviewAttempts } from './pull-submit.ts';
 import { downloadGithubClone, planGithubClone } from './github-clone.ts';
@@ -48,6 +51,7 @@ export async function createHarness(deps: Dependencies) {
   const folderIndex=createFolderIndex(deps.homeDir ?? homedir(), [deps.vault.root, deps.dataDir], deps.folderIndexer);
   const checkpoints=checkpointStore(deps.dataDir), capturing=new Set<string>();
   const viewedFiles=pullViewedStore(deps.dataDir);
+  let draftingCommit=false;
   const reviewDrafts=pullDraftStore(deps.dataDir);
   const submissions=reviewAttempts(deps.dataDir);
   const requestingReviewers=new Set<string>();
@@ -992,6 +996,33 @@ export async function createHarness(deps: Dependencies) {
   const {watchTimer}=githubSide;
   return {
     ...githubSide.methods,
+    hostedReviewRepositories:async(id:string,provider:'gitlab'|'bitbucket')=>{
+      const source=getSession(await requireSavedSession(id));
+      const gitlab=provider==='gitlab';
+      const repositories=await hostedReviewRepositories(projectScope(source.config.cwd),gitlab?'gitlab.com':'bitbucket.org');
+      return {repositories:repositories.filter(repository=>{
+        const target=gitlab?gitlabMergeTarget('https://gitlab.com/'+repository+'/-/merge_requests/1')
+          :bitbucketPullTarget('https://bitbucket.org/'+repository+'/pull-requests/1');
+        return target?.repository===repository;
+      })};
+    },
+    listHostedReviews:async(id:string,provider:'gitlab'|'bitbucket',repository:string,query:ReviewListQuery)=>{
+      const gitlab=provider==='gitlab', review=gitlab?deps.gitlabReview:deps.bitbucketReview;
+      if(!review)throw Error('Source-control review is unavailable');
+      const source=getSession(await requireSavedSession(id));
+      await hostedReviewCheckout(projectScope(source.config.cwd),(gitlab?'gitlab.com/':'bitbucket.org/')+repository);
+      return review.list(repository,query);
+    },
+    hostedPullReview:async(id:string,provider:'gitlab'|'bitbucket',link:string,part?:{revision:string;page:number})=>{
+      const gitlab=provider==='gitlab';
+      const target=gitlab?gitlabMergeTarget(link):bitbucketPullTarget(link);
+      const review=gitlab?deps.gitlabReview:deps.bitbucketReview;
+      if(!target)throw Error('Enter a valid source-control review link');
+      if(!review)throw Error('Source-control review is unavailable');
+      const source=getSession(await requireSavedSession(id));
+      const visible=await hostedReviewCheckout(projectScope(source.config.cwd),(gitlab?'gitlab.com/':'bitbucket.org/')+target.repository);
+      return review(target,visible,part);
+    },
     projectOrganization, organizeProject, compareModels,
     projectAttachments: async (id:string) => attachments.list(await requireSavedSession(id)),
     uploadProjectAttachment: async (id:string,name:string,source:AsyncIterable<Uint8Array>,requestId?:string) => {
@@ -1242,6 +1273,24 @@ export async function createHarness(deps: Dependencies) {
         throw error;
       }
     }),
+    draftCommitMessage:async(id:string,signal=AbortSignal.timeout(30_000))=>{
+      if(!deps.writeGitDraft)throw Error('Local commit drafting is unavailable');
+      if(draftingCommit)throw Error('A commit message is already being drafted');
+      draftingCommit=true;
+      try {
+        const source=getSession(await requireSavedSession(id)), cwd=source.config.cwd;
+        const scope=projectScope(cwd);
+        const {revision,patch}=await stagedGitCommit(scope,null);
+        signal.throwIfAborted();
+        const message=(await deps.writeGitDraft('commit',patch,signal)).trim();
+        signal.throwIfAborted();
+        if(!message || message.length>4000 || message.includes('\0'))throw Error('The local model did not return a usable commit message');
+        if(getSession(await requireSavedSession(id)).config.cwd!==cwd || revision!==(await stagedGitCommit(projectScope(cwd),null)).revision) {
+          throw Error('Staged changes moved while drafting. Try again.');
+        }
+        return {message};
+      } finally { draftingCommit=false; }
+    },
     previewCommit:async(id:string,message:string,revision?:string)=>{
       const source=getSession(await requireSavedSession(id));
       const preview=await stagedGitCommit(projectScope(source.config.cwd),message);

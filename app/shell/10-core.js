@@ -589,6 +589,8 @@
     /* the page being left becomes hollow copies of its displays behind the new one while they blur away (H.motion.pageSwap) */
     scroller.parentElement.querySelectorAll(':scope > .page-ghost').forEach(g => g.remove());
     const ghost = switching && !booting && H.motion && scroller.firstElementChild ? H.motion.ghostOf(scroller.firstElementChild, scroller.parentElement) : null;
+    /* the same page re-rendering with fresh data: its readouts run from their old values (H.motion.settle) */
+    const figures = !switching && H.motion && scroller.firstElementChild ? H.motion.figures(scroller.firstElementChild) : null;
     scroller.getAnimations({ subtree: true }).forEach(a => a.cancel());
     scroller.replaceChildren(el);
     scroller.dataset.sk = booting ? skKey : '';
@@ -606,7 +608,10 @@
         if (selection && replacement.setSelectionRange) replacement.setSelectionRange(...selection);
       }
     }
-    if (switching && !booting && H.motion) H.motion.pageSwap(ghost, el, navDir);
+    if (H.motion && sec.id !== 'settings') {
+      if (switching && !booting) H.motion.pageSwap(ghost, el, navDir);
+      else if (!switching) { H.motion.carry(el); H.motion.settle(el, figures); }
+    }
     document.title = ctx.label + ' - Helios';
     markCurrent();
     H.emit('render', { section: sec.id, page, el, query: H.query });
@@ -742,6 +747,10 @@
       if (b.dataset.sec === sid) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
     placeInk();
+    /* where the tree's selection is now (a pill still gliding counts), so it can slide to the new row like the rail's */
+    const tree = $('#tree'), was = tree && (tree.querySelector(':scope > .tree-ink') || tree.querySelector('.t-row[aria-current="page"]'));
+    const from = was && was.getClientRects().length ? was.getBoundingClientRect() : null;
+    if (from) tree.classList.add('gliding');
     $$('#tree .t-row[data-page]').forEach(r => {
       const on = r.dataset.page === page;
       if (on) {
@@ -754,6 +763,27 @@
         }
       } else r.removeAttribute('aria-current');
     });
+    if (from) glideTree(tree, from);
+  }
+  /* A pill of the selection's fill slides from the row left to the row picked, then hands the fill back to the row.
+     .gliding holds the rows' own fill still meanwhile, so neither row fades in or out under it. */
+  function glideTree(tree, from) {
+    tree.querySelectorAll(':scope > .tree-ink').forEach(i => i.remove());
+    tree.querySelectorAll('.t-row.inked').forEach(r => r.classList.remove('inked'));
+    const to = tree.querySelector('.t-row[aria-current="page"]'), r = to && to.getBoundingClientRect();
+    const stop = () => { if (to) { to.classList.remove('inked'); getComputedStyle(to).backgroundColor; } tree.classList.remove('gliding'); };
+    if (!r || !r.height || (from.top === r.top && from.left === r.left) || !H.motion || H.motion.reduced()) { stop(); return; }
+    const t = tree.getBoundingClientRect(), ink = document.createElement('span');
+    ink.className = 'tree-ink'; ink.setAttribute('aria-hidden', 'true');
+    ink.style.cssText = `left:${r.left - t.left + tree.scrollLeft}px;top:${r.top - t.top + tree.scrollTop}px;width:${r.width}px;height:${r.height}px`;
+    tree.prepend(ink);
+    to.classList.add('inked');
+    const a = H.motion.animate(ink, [
+      { translate: `${from.left - r.left}px ${from.top - r.top}px`, width: from.width + 'px', height: from.height + 'px' },
+      { translate: '0 0', width: r.width + 'px', height: r.height + 'px' }
+    ], { duration: 460, easing: 'cubic-bezier(.32,.72,0,1)' });
+    const done = () => { if (ink.isConnected) { stop(); ink.remove(); } };
+    if (a) a.finished.then(done, done); else done();
   }
 
   /* ---------- tooltips: any [data-tip], optional data-keys="⌘ 1" ---------- */
@@ -840,7 +870,7 @@
     const host = $('dialog.settings-dlg[open]:not([inert])') || document.body;
     if (box.parentNode !== host) host.append(box);
     if (box.popover) { if (box.matches(':popover-open')) box.hidePopover(); box.showPopover(); }
-    t.className = 'toast' + (a ? '' : ' solo');
+    t.className = 'toast liquid thick' + (a ? '' : ' solo');
     t.innerHTML = `<span class="toast-msg">${esc(msg)}</span>` + (a ? `<button type="button" class="btn btn-ghost sm">${esc(a.label)}</button>` : '');
     box.appendChild(t);
     while (box.children.length > 3) box.firstElementChild.remove();

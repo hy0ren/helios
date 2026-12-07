@@ -104,6 +104,83 @@
     return {hidden,search:hidden.size ? lines.map((line,i)=>hidden.has(i) ? '\0'.repeat(line.length) : line).join('\n') : patch};
   }
 
+  function hostedReviewLink(value) {
+    const url=URL.parse(value);
+    if(!url||url.username||url.password||url.search)return;
+    if(url.origin==='https://bitbucket.org'){
+      const route=/^\/([\w.-]{1,100}\/[\w.-]{1,100})\/pull-requests\/([1-9]\d{0,9})(?:\/diff)?\/?$/.exec(url.pathname);
+      if(route&&!route[1].split('/').some(part=>part==='.'||part==='..'))return {
+        provider:'bitbucket',host:'Bitbucket',item:'pull request',link:url.origin+'/'+route[1].toLowerCase()+'/pull-requests/'+route[2]
+      };
+      return;
+    }
+    if(url.origin!=='https://gitlab.com')return;
+    const route=/^\/((?:[\w.-]{1,255}\/){1,12}[\w.-]{1,255})\/-\/merge_requests\/([1-9]\d{0,9})\/?$/.exec(url.pathname);
+    if(!route||route[1].length>768||route[1].split('/').some(part=>['.','..','-'].includes(part)))return;
+    return {provider:'gitlab',host:'GitLab',item:'merge request',link:url.origin+'/'+route[1]+'/-/merge_requests/'+route[2]};
+  }
+
+  function openHostedReview(id,{provider,host,item,link},addDraft) {
+    const endpoint=`${BASE}/${id}/pull/${provider}`;
+    const read=options=>H.call('GET',endpoint+'?'+new URLSearchParams({link,...options}));
+    return H.openDialog({title:`${host} ${item} review`,submit:'Close',
+      fields:'<div class="ws-git ws-pull"><div class="ws-git-head"><span role="status"></span><button class="btn sm" type="button" data-refresh>Refresh</button></div>'+
+        '<h3 class="ws-pull-title"></h3><p class="faint ws-pull-meta"></p><div class="ws-pull-body" data-description></div>'+
+        `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open on ${esc(host)}</a>`+
+        diffLayoutControl()+'<div class="ws-git-files ws-pull-results"></div><div class="ws-pull-pages" hidden>'+
+        '<button class="btn sm" type="button" data-prev>Previous</button><button class="btn sm" type="button" data-next>Next</button></div></div>',
+      init(dialog) {
+        dialog.querySelector('[data-cancel]').hidden=true;
+        const status=dialog.querySelector('[role=status]'), results=dialog.querySelector('.ws-pull-results');
+        const previous=dialog.querySelector('[data-prev]'), next=dialog.querySelector('[data-next]');
+        let page=1, revision, request=0;
+        const find=diffFind(dialog,results);
+        bindDiffLayout(dialog,find);
+        async function load(refresh=false) {
+          const current=++request;
+          const active=()=>dialog.open && current===request;
+          previous.parentElement.hidden=true;
+          find.reset();
+          results.replaceChildren();
+          status.textContent=`Loading ${item}…`;
+          try {
+            if(refresh||!revision){
+              const {meta}=await read();
+              if(!active())return;
+              revision=meta.revision;
+              dialog.querySelector('h3').textContent=meta.title;
+              dialog.querySelector('.ws-pull-meta').textContent=[meta.state,meta.author,meta.source&&meta.base?meta.source+' → '+meta.base:''].filter(Boolean).join(' · ');
+              H.markdown(dialog.querySelector('[data-description]'),meta.description,true);
+              if(!revision){status.textContent='The diff revision is unavailable. Refresh to try again.';return;}
+            }
+            const value=await read({revision,page});
+            if(!active())return;
+            for(const file of value.files){
+              const row=el('details','ws-diff');
+              row.open=diffFileDefault()==='expanded';
+              row.append(el('summary',null,file.previous ? file.previous+' → '+file.path : file.path),file.patch
+                ? patchCard(file.patch,file.path,'',{source:`${host} ${item} ${link}`,split:H.prefs.flag('gitSplitDiff'),addDraft:addPatchToDraft(addDraft,dialog)})
+                : el('p','faint',`${host} has no inline preview for this file.`));
+              results.append(row);
+              if(file.patch)find.add({patch:file.patch,open:()=>{row.open=true;return row.querySelector('pre');}});
+            }
+            if(value.omitted)results.append(el('p','faint','Some file diffs are unavailable in this review.'));
+            else if(!value.files.length)results.append(el('p','faint','No changed files on this page.'));
+            previous.disabled=page<=1;
+            next.disabled=!value.more;
+            previous.parentElement.hidden=previous.disabled&&next.disabled;
+            find.finish(value.omitted);
+            status.textContent=page>1?'Page '+page:'';
+          } catch(error) { if(active())status.textContent=error.message; }
+        }
+        dialog.querySelector('[data-refresh]').onclick=()=>{page=1;void load(true);};
+        previous.onclick=()=>{page--;void load();};
+        next.onclick=()=>{page++;void load();};
+        void load();
+      },onSubmit:()=>true
+    });
+  }
+
   function openPullReview(id, location, addDraft, applySession) {
     const {link,section:initialSection,anchor:initialAnchor,href} = location;
     const endpoint = `${BASE}/${id}/pull`;
@@ -129,7 +206,7 @@
         '<p class="faint" data-draft-status aria-live="polite"></p><div class="ws-pull-editor" hidden>' +
         '<label class="field"><span>Inline review note</span><textarea class="input" maxlength="4000" rows="3"></textarea></label>' +
         '<button class="btn sm" type="button" data-save-draft>Save draft</button> <button class="btn sm" type="button" data-cancel-draft>Cancel</button></div>' +
-        '<label class="field"><span>Pull request view</span><select class="input" data-pull-view><option value="">Overview</option><option value="files">Files</option><option value="commits">Commits</option><option value="activity">Activity</option><option value="checks">Checks</option></select></label>' +
+        '<label class="field"><span>Pull request view</span><select class="input" data-pull-view><option value="">Overview</option><option value="files">Files</option><option value="guide">Guide</option><option value="commits">Commits</option><option value="activity">Activity</option><option value="checks">Checks</option></select></label>' +
         diffLayoutControl(true)+'<p class="faint ws-pull-progress" aria-live="polite" hidden></p><div class="ws-git-files ws-pull-results"></div><div class="ws-pull-pages" hidden><button class="btn sm" type="button" data-prev>Previous</button><button class="btn sm" type="button" data-next>Next</button></div></div>',
       init(dialog) {
         dialog.querySelector('[data-cancel]').hidden = true;
@@ -145,7 +222,7 @@
         const linkButton = dialog.querySelector('[data-pull-link]');
         const watch = dialog.querySelector('[data-pull-watch]');
         const notice = dialog.querySelector('[data-pull-watch-status]'), url = endpoint + '/watch';
-        let overview, page = 1, request = 0, filePages = new Map(), fileRows = new Map(), anchor = initialAnchor;
+        let overview, page = 1, request = 0, filePages = new Map(), fileRows = new Map(), anchor = initialAnchor, guide, rewriteGuide;
         let watching, linked = false, busy = false, stale = false;
         let filterWhitespace = H.prefs.flag('gitIgnoreWhitespace');
         const whitespaceViews = new WeakMap();
@@ -231,6 +308,7 @@
         function draftPicker(file, revision, filePage) {
           const row = el('div','ws-patch-actions'), label = el('label','field');
           const choice = el('select','input ws-patch-pick');
+          choice.dataset.reviewLine = '';
           const lines = file.patch.split('\n');
           label.append(el('span',null,'Changed line for review'),choice);
           for (const [index,anchor] of file.anchors.entries()) {
@@ -377,6 +455,7 @@
           status.textContent = changedMessage;
           worktree.disabled = true;
           stale = true;
+          guide = undefined;
           paintReviewers();
           paintLink();
           paintDrafts();
@@ -462,15 +541,17 @@
         function fileSummary(row, file, path) {
           const summary = el('summary','ws-pull-file-summary'), label = el('label','ws-pull-viewed');
           const input = el('input');
+          const changedBadge = el('span','faint ws-pull-changed','Changed since viewed');
           const revision = overview.revision, filePage = page, key = revision+'\0'+file.path;
           input.type = 'checkbox';
           input.dataset.fileViewed = '';
           input.setAttribute('aria-label','Viewed '+path);
           input.checked = viewedEdits.get(key) ?? file.viewed;
           input.disabled = viewing.has(key);
+          changedBadge.hidden = !file.changedSinceViewed || viewedEdits.has(key);
           label.append(input,el('span',null,'Viewed'));
           label.addEventListener('click',event=>event.stopPropagation());
-          summary.append(el('span',null,path),label);
+          summary.append(el('span',null,path),changedBadge,label);
           input.addEventListener('change',async()=>{
             const before = viewedEdits.get(key) ?? !!file.viewed;
             let checked = before;
@@ -481,21 +562,25 @@
               checked = result.viewed;
               viewedEdits.set(key,checked);
               file.viewed = checked;
-              if (checked && row.isConnected) row.open = false;
+              if (row.isConnected) row.open = !checked;
             } catch(error) {
               if (dialog.open && overview.revision===revision && !changed(error)) status.textContent = error.message;
             } finally {
               viewing.delete(key);
               if (dialog.open && overview.revision===revision) {
-                const visible = fileRows.get(file.path)?.querySelector('[data-file-viewed]');
+                const visibleRow = fileRows.get(file.path);
+                const visible = visibleRow?.querySelector('[data-file-viewed]');
                 if (visible) { visible.checked = checked; visible.disabled = false; }
+                if (viewedEdits.has(key)) visibleRow?.querySelector('.ws-pull-changed')?.setAttribute('hidden','');
                 countViewed();
               }
             }
           });
           return summary;
         }
-        const diffLayout = bindDiffLayout(dialog,find);
+        const diffLayout = bindDiffLayout(dialog,find,(row,open)=>{
+          row.open = open && !row.querySelector('[data-file-viewed]').checked;
+        });
         diffLayout.querySelector('ui-switch').addEventListener('checkedchange',event=>{
           filterWhitespace = event.detail.value;
           H.prefs.set('gitIgnoreWhitespace',filterWhitespace ? '1' : '');
@@ -523,7 +608,9 @@
               row.append(fileSummary(row,file,path), el('p', 'faint', [cap(file.status), '+' + file.additions, '−' + file.deletions].join(' · ')), card);
               if (drafts && file.anchors?.length) row.append(draftPicker(file,overview.revision,page));
               fileRows.set(file.path,row);
-              row.open = diffFileDefault()==='expanded';
+              const key = overview.revision+'\0'+file.path;
+              row.open = !(viewedEdits.get(key) ?? file.viewed)
+                && (file.changedSinceViewed && !viewedEdits.has(key) || diffFileDefault()==='expanded');
               results.append(row);
             }
             if (!value.files.length && !value.omitted) results.append(el('p', 'faint', 'No changed files on this page'));
@@ -568,11 +655,60 @@
           status.textContent = page > 1 ? 'Page ' + page : '';
           select.disabled = false;
         }
+        function renderGuide() {
+          const current=request, revision=overview.revision;
+          if(guide?.revision!==revision)guide=undefined;
+          const control=el('ui-button'), write=el('button','btn sm',guide||rewriteGuide?'Rewrite guide':'Write guide');
+          write.type='button';
+          control.append(write);
+          const note=el('p','faint');
+          note.setAttribute('role','status');
+          results.replaceChildren(control,note);
+          if(rewriteGuide&&!guide)note.textContent='Write a new guide for this revision.';
+          if(guide){
+            if(guide.limited)note.textContent='This guide covers a subset of the pull request patches.';
+            const stops=el('ol','ws-pull-guide');
+            for(const entry of guide.entries){
+              const place=entry.anchor ? ` at ${entry.anchor.side==='right' ? 'new' : 'old'} line ${entry.anchor.line}` : '';
+              const stop=el('li'), control=el('ui-button'), button=el('button','btn sm','Review '+entry.path+place);
+              button.type='button';
+              button.onclick=()=>{
+                anchor={path:entry.path,...(entry.anchor ? {...entry.anchor,end:entry.anchor.line} : {})};
+                page=entry.page;
+                select.value='files';
+                void load();
+              };
+              stop.append(el('strong',null,entry.path));
+              if(entry.focus)stop.append(el('p','faint','Look closely'));
+              control.append(button);
+              stop.append(el('p',null,entry.note),control);
+              stops.append(stop);
+            }
+            results.append(stops);
+          }
+          control.addEventListener('action',event=>{
+            note.textContent='Writing guide with a local model…';
+            event.detail.waitUntil(H.call('POST',endpoint+'/guide',{link,revision}).then(value=>{
+              if(!dialog.open||current!==request)return;
+              guide=value;
+              rewriteGuide=false;
+              renderGuide();
+              results.querySelector('button')?.focus();
+            }).catch(error=>{
+              if(dialog.open&&current===request&&!changed(error))note.textContent=error.message;
+            }));
+          });
+        }
         async function fileHash(path) {
           const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(path));
           return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
         }
         async function locateAnchor(section, first, readPage, wanted, current) {
+          if(section==='files' && wanted.path){
+            const file=first.files.find(item=>item.path===wanted.path);
+            if(file)return {value:first,number:page,file};
+            return;
+          }
           let value = first;
           for (let number=1;number<=10&&current();number++) {
             if (number>1) value=await readPage(number);
@@ -605,6 +741,8 @@
               if (!first) status.textContent = 'The file is open. The linked line is unavailable in this diff.';
               else {
                 for (const line of anchors) lines.get(line.row)?.classList.add('ws-pull-target');
+                const choice=row.querySelector('[data-review-line]');
+                if(choice)choice.value=String(item.file.anchors.indexOf(start));
                 row=first;
               }
             }
@@ -653,6 +791,16 @@
             }
             if (section === 'files' && keepFind && filePages.has(page)) await verifyRevision();
             if (!dialog.open || current !== request) return;
+            if (section==='guide') {
+              const saved=await H.call('GET',endpoint+'/guide?'+new URLSearchParams({link,revision:overview.revision}));
+              if (!dialog.open || current !== request) return;
+              guide=saved.guide;
+              rewriteGuide=saved.rewrite;
+              renderGuide();
+              find.finish();
+              status.textContent='';
+              return;
+            }
             const readPage = number => section === 'files' ? readFiles(number) : read({section,page:number,revision:overview.revision});
             let value = section ? await readPage(page) : null;
             if (!dialog.open || current !== request) return;
@@ -676,7 +824,7 @@
               status.textContent = page > 1 ? 'Page ' + page : '';
             }
             if (match) revealAnchor(match,wanted);
-            else if (wanted) status.textContent = 'The linked item was unavailable in the first 10 pages. Open it on GitHub.';
+            else if (wanted) status.textContent = wanted.path ? 'The guided file is unavailable in this diff.' : 'The linked item was unavailable in the first 10 pages. Open it on GitHub.';
           } catch (error) {
             if (dialog.open && current === request) {
               if (!changed(error)) status.textContent = error.message;
@@ -866,8 +1014,30 @@
         H.dialogField('Base branch','base','Repository default',null)+
         '<label class="field"><span>Title</span><input class="input" name="title" maxlength="256"></label>'+
         '<label class="field"><span>Description</span><textarea class="input" name="body" rows="4" maxlength="4000"></textarea></label>'+
+        '<ui-button><button type="button" class="btn sm" data-draft-pull>Draft pull request</button></ui-button>'+
+        '<p class="faint" role="status" data-pull-draft-status hidden></p>'+
         '<label class="ws-carry-edits"><input type="checkbox" name="draft"> Create as draft</label></div>'+
         '<div data-pull-creation-review></div>',
+      init(dialog) {
+        const form=dialog.querySelector('form'), button=dialog.querySelector('[data-draft-pull]');
+        const status=dialog.querySelector('[data-pull-draft-status]'), submit=form.querySelector('[type=submit]');
+        let edits=0;
+        form.addEventListener('input',()=>edits++);
+        button.parentElement.addEventListener('action',event=>{
+          if(submit.disabled || preview) return;
+          const started=edits;
+          const input=Object.fromEntries(['repository','headRepository','base'].map(name=>[name,form.elements[name].value.trim()]));
+          status.hidden=false;
+          status.textContent='Drafting with a local model…';
+          event.detail.waitUntil(H.call('POST',endpoint+'draft-creation',input).then(draft=>{
+            if(!dialog.open || preview || submit.disabled) return;
+            if(edits!==started) { status.textContent='Your edits were kept'; return; }
+            form.elements.title.value=draft.title;
+            form.elements.body.value=draft.body;
+            status.textContent='Draft ready to edit';
+          }).catch(error=>{ if(dialog.open) status.textContent=error.message; }));
+        });
+      },
       onSubmit(form,dialog) {
         if (published) return true;
         const submit=form.querySelector('[type=submit]'),error=dialog.querySelector('.dlg-error'),fields=form.querySelector('[data-pull-creation-fields]');
@@ -876,7 +1046,7 @@
         const input=Object.fromEntries(['repository','headRepository','base','title','body'].map(name=>[name,form.elements[name].value.trim()]));
         input.draft=form.elements.draft.checked;
         if (!input.title) return 'Enter a title.';
-        const controls=fields.querySelectorAll('input,select,textarea');
+        const controls=fields.querySelectorAll('input,select,textarea,button');
         submit.disabled=true;
         controls.forEach(node=>node.disabled=true);
         void (async()=>{
@@ -1415,11 +1585,27 @@
           H.openDialog({
             title:'Commit staged changes',submit:'Review commit',
             fields:'<label class="field"><span>Commit message</span><textarea class="input" name="message" rows="4" maxlength="4000"></textarea></label>' +
+              '<ui-button><button type="button" class="btn sm" data-draft-commit>Draft commit message</button></ui-button>' +
+              '<p class="faint" role="status" data-commit-draft-status hidden></p>' +
               '<div data-commit-preview hidden></div>',
             init(dialog) {
               const field = dialog.querySelector('[name="message"]');
+              const draftButton = dialog.querySelector('[data-draft-commit]'), status = dialog.querySelector('[data-commit-draft-status]');
+              let edit=0;
               field.value = commitDraft;
-              field.oninput = () => { commitDraft = field.value; };
+              field.oninput = () => { commitDraft = field.value; edit++; };
+              draftButton.parentElement.addEventListener('action',event=>{
+                if (field.readOnly) return;
+                const started=edit;
+                status.hidden=false;
+                status.textContent='Drafting with a local model…';
+                event.detail.waitUntil(H.call('POST',url+'/draft-commit',{}).then(({message})=>{
+                  if (!dialog.open || field.readOnly) return;
+                  if (edit!==started) { status.textContent='Your edits were kept'; return; }
+                  commitDraft=field.value=message;
+                  status.textContent='Draft ready to edit';
+                }).catch(error=>{ if (dialog.open) status.textContent=error.message; }));
+              });
               field.focus();
             },
             onSubmit(form, dialog) {
@@ -1436,6 +1622,7 @@
                     if (!dialog.open) return;
                     preview = result;
                     field.readOnly = true;
+                    dialog.querySelector('[data-draft-commit]').hidden = true;
                     const paths = el('ul');
                     for (const path of preview.files) paths.appendChild(el('li',null,path));
                     review.replaceChildren(el('p','faint',preview.branch+' · '+preview.author),paths);
@@ -1462,6 +1649,7 @@
                   preview = undefined;
                   review.hidden = true;
                   field.readOnly = false;
+                  dialog.querySelector('[data-draft-commit]').hidden = false;
                   submit.textContent = 'Review commit';
                   error.textContent = e.name==='NotAllowedError' ? 'Commit cancelled' : e.message;
                 } finally { submit.disabled = false; }
@@ -1733,7 +1921,16 @@
     });
   }
 
-  function trackChanges(turn, e, addDraft) {
+  function recordedStatus(patch) {
+    if (!patch) return;
+    const header = patch.split(/^@@/m,1)[0];
+    const pair = /^--- ([^\r\n]+)\r?\n\+\+\+ ([^\r\n]+)/m.exec(header);
+    if (pair?.[1]==='/dev/null' && pair[2]!=='/dev/null') return 'A';
+    if (pair?.[2]==='/dev/null' && pair[1]!=='/dev/null') return 'D';
+    return 'M';
+  }
+
+  function trackChanges(turn, e, addDraft, workingFile) {
     if (e.t !== 'tool_call' && e.t !== 'tool_result') return;
     const key = JSON.stringify([e.sub || '', e.id]);
     if (e.t === 'tool_call') {
@@ -1744,7 +1941,9 @@
     const call = turn.changeCalls.get(key);
     turn.changeCalls.delete(key);
     const patch = typeof e.diff === 'string' ? e.diff : '';
-    if (!e.ok || !(patch || call?.risk === 'write' && call.path)) return;
+    const changes = Array.isArray(e.changes) && e.changes.length ? e.changes
+      : e.ok && (patch || call?.risk === 'write' && call.path) ? [{path:call?.path,diff:patch}] : [];
+    if (!changes.length) return;
     if (!turn.review) {
       const detail = el('details', 'ws-turn-review'), summary = el('summary');
       detail.appendChild(summary);
@@ -1753,34 +1952,54 @@
       turn.review = { detail, summary, files: new Map(), unknown: false };
     }
     const review = turn.review;
-    // Unknown paths get their own entry, since two patches from one tool may refer to different files.
-    const path = call?.path, fileKey = path ? 'file:' + path : 'result:' + key;
-    let file = review.files.get(fileKey);
-    if (!file) {
-      const detail = el('details', 'ws-diff'), patches = [];
-      detail.appendChild(el('summary', null, path || (call ? 'Patch from ' + call.name : 'Recorded patch')));
-      let number = 0;
-      file = { detail, path, label:detail.firstElementChild.textContent, patches, render() {
-        if (!detail.open) return;
-        while (number<patches.length) {
-          const patch = patches[number++];
-          detail.appendChild(patch ? patchCard(patch, path, String(number), {
-            source: 'Recorded turn change', addDraft
-          }) : el('p', 'ws-line faint', 'No patch recorded'));
-        }
-      } };
-      detail.addEventListener('toggle', file.render);
-      review.detail.appendChild(detail);
-      review.files.set(fileKey, file);
-      if (!path) review.unknown = true;
-      const n = review.files.size;
-      const unit = review.unknown ? (n === 1 ? 'entry' : 'entries') : (n === 1 ? 'file' : 'files');
-      review.summary.textContent = `Review changes (${n} ${unit})`;
+    for (const {path,diff,observed,status} of changes) {
+      const fileKey = path ? 'file:' + path : 'result:' + key;
+      let file = review.files.get(fileKey);
+      if (!file) {
+        const detail = el('details', 'ws-diff'), patches = [];
+        const label = path || (call ? 'Patch from ' + call.name : 'Recorded patch');
+        const summary = el('summary');
+        const summaryStatus = el('span','ws-rv-st');
+        summaryStatus.hidden = true;
+        summary.append(el('span',null,label),summaryStatus);
+        detail.appendChild(summary);
+        let number = 0;
+        file = { detail, path, label, summaryStatus, status:'M', statusLabel:'Modified', patches, render() {
+          if (!detail.open) return;
+          while (number<patches.length) {
+            const {patch,source,observed} = patches[number++];
+            detail.appendChild(patch ? patchCard(patch, path, String(number), {
+              source, showSource:observed, addDraft, openFile:workingFile(path), recordedLines:true
+            }) : el('p', 'ws-line faint', 'No patch recorded'));
+          }
+          for (const card of detail.children) card.setWorkingCopyAvailable?.(file.status!=='D');
+        } };
+        detail.addEventListener('toggle', file.render);
+        review.detail.appendChild(detail);
+        review.files.set(fileKey, file);
+        if (!path) review.unknown = true;
+      }
+      const latest = status==='A' || status==='D' ? status : recordedStatus(diff);
+      if (latest) {
+        file.initialStatus ??= latest;
+        file.status = latest==='D' ? 'D' : file.initialStatus==='A' ? 'A' : 'M';
+        file.statusLabel = file.status==='D' ? (file.initialStatus==='A' ? 'Added then deleted' : 'Deleted')
+          : file.status==='A' ? 'Added' : 'Modified';
+        file.summaryStatus.className = 'ws-rv-st ws-st-'+file.status;
+        file.summaryStatus.textContent = file.statusLabel;
+        file.summaryStatus.hidden = file.status==='M';
+      }
+      const source = observed === 'provider-worktree' ? 'Uncommitted change observed during provider turn'
+        : observed === 'provider' ? 'Workspace change observed during provider turn'
+        : observed ? 'Workspace change observed during shell command' : 'Recorded turn change';
+      file.patches.push({patch:diff || '',observed,source});
+      file.render();
     }
-    file.patches.push(patch);
-    file.render();
+    const n = review.files.size;
+    const unit = review.unknown ? (n === 1 ? 'entry' : 'entries') : (n === 1 ? 'file' : 'files');
+    review.summary.textContent = `Review changes (${n} ${unit})`;
     return true;
   }
 
-  Object.assign(wsp, { openPullReview, openGitReview, trackChanges, diffFileDefault, setDiffFileDefault, patchWhitespaceView:pullWhitespace });
+  Object.assign(wsp, { openPullReview, openHostedReview, hostedReviewLink, openGitReview, trackChanges, diffFileDefault, setDiffFileDefault, patchWhitespaceView:pullWhitespace });
 })();

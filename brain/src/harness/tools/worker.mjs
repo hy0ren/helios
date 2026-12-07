@@ -252,8 +252,10 @@ async function run() {
   return { ok: true, output: output.join('\n') };
  }
  if (name === 'write_file') {
+  const added = await lstat(target).then(()=>false,error=>error.code==='ENOENT');
   await atomic(target, input.content);
-  return { ok: true, output: 'Written ' + input.path, touched: [target] };
+  return { ok: true, output: 'Written ' + input.path, touched: [target],
+   ...(added && input.path.length<=2048 ? {changes:[{path:input.path,status:'A'}]} : {}) };
  }
  if (name === 'edit_file') {
   const before = await boundedRead(target), count = before.split(input.old).length - 1;

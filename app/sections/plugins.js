@@ -491,7 +491,6 @@
     { id: 'antigravity', name: 'Antigravity', kind: 'Google Antigravity CLI (Gemini models)', auth: 'Google account', authSub: 'Signed in as helios-agent', ver: '1.2', realm: 'Granted project folders', agent: 'Project chats', page: 'tool-antigravity' },
     { id: 'cursor', name: 'Cursor', kind: 'Coding agent CLI', auth: 'Subscription', authSub: 'Cursor Pro, signed in', ver: '1.9', realm: 'Granted project folders', agent: 'Project chats', page: 'tool-cursor' },
     { id: 'opencode', name: 'OpenCode', kind: 'Coding agent CLI', auth: 'No account', authSub: 'Uses local models on the Studio', ver: '0.15.2', realm: 'Helios repo', agent: 'Sketch', page: 'tool-opencode' },
-    { id: 'coder', name: 'Local coder', kind: 'Helios General (Flash Next)', auth: 'No account', authSub: 'Runs on the model server', ver: 'Oct 12 build', realm: 'Offline builds', agent: 'any agent when offline' },
     { id: 'hermes', name: 'Hermes', kind: 'Nous Research Hermes Agent', auth: 'No account', authSub: 'Sandboxed, local model', ver: '0.9.2', realm: 'Its own building in Agent city', agent: 'Hermes' }
   ];
   /* live: the agent CLIs the job runner and project harnesses can launch, and which agents use each (no versions: the brain doesn't read them) */

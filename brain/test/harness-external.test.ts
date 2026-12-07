@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -107,6 +107,77 @@ test('each tool runs as helios-agent with Daniel\'s text only: no token, URL or 
 });
 
 const SCRIPTS: Record<string, string> = {
+  'provider-commits': `
+    const fs=require('node:fs');
+    const {execFileSync}=require('node:child_process');
+    const git=(...args)=>execFileSync('/usr/bin/git',['-c','user.name=Fixture','-c','user.email=fixture@example.test',...args]);
+    git('merge','--ff-only','incoming');
+    fs.writeFileSync('managed.txt','provider first version\\n');
+    git('add','managed.txt'); git('commit','-qm','provider edit');
+    fs.writeFileSync('managed.txt','provider amended version\\n');
+    git('add','dirty.txt','managed.txt'); git('commit','-qm','provider edit','--amend');
+    fs.writeFileSync('another.txt','second provider commit\\n');
+    git('add','another.txt'); git('commit','-qm','another provider edit');
+    fs.writeFileSync('discarded.txt','discarded provider commit\\n');
+    git('add','discarded.txt'); git('commit','-qm','discarded provider edit');
+    git('reset','--hard','HEAD^');
+    fs.writeFileSync('managed.txt','working copy after commit\\n');
+    fs.appendFileSync('incoming.txt','working copy after fast-forward\\n');
+    fs.writeFileSync('dirty.txt','working copy after earlier dirty edit\\n');
+    fs.writeFileSync('prior.txt','updated without a commit\\n');
+    fs.writeFileSync('leftover.txt','new uncommitted file\\n');
+    git('add','leftover.txt');
+    console.log('Done');`,
+  'provider-fast-forward': `
+    require('node:child_process').execFileSync('/usr/bin/git',['merge','--ff-only','incoming']);
+    console.log('Done');`,
+  'provider-observed-error': `
+    const fs=require('node:fs');
+    fs.writeFileSync('managed.txt','updated in provider\\n');
+    fs.writeFileSync('new-from-provider.txt','created in provider\\n');
+    fs.writeFileSync('nested/vault/secret.txt','SYNTHETIC_PROTECTED_CONTENT\\n');
+    process.exitCode=1;`,
+  'opencode-observed': `
+    const fs=require('node:fs');
+    const before='before\\n', after='updated in provider\\n';
+    fs.writeFileSync('managed.txt',after);
+    fs.writeFileSync('new-from-provider.txt','created in provider\\n');
+    console.log(JSON.stringify({type:'tool_use',part:{tool:'edit',state:{status:'completed',input:{filePath:'managed.txt'},metadata:{filediff:{file:'managed.txt',before,after}}}}}));`,
+  'provider-observed-stop': `
+    require('node:fs').writeFileSync('managed.txt','changed before stop\\n');
+    console.log('still running');
+    setTimeout(()=>{},60000);`,
+  'cursor-review': `
+    const emit = event => console.log(JSON.stringify(event));
+    const write = (subtype, id, path, result) => emit({type:'tool_call',subtype,call_id:id,tool_call:{writeToolCall:{args:{path},result}}});
+    emit(null);
+    write('started','first','src/good.ts');
+    write('started','second','src/denied.ts');
+    write('started','third','src/unfinished.ts');
+    write('started','fourth','src/requested.ts');
+    write('completed','second','src/denied.ts',{failure:{error:'Denied'}});
+    write('completed','first','src/good.ts',{success:{path:process.cwd()+'/src/good.ts'}});
+    write('completed','fourth','src/requested.ts',{success:{path:'different.ts'}});
+    write('completed','first','src/good.ts',{success:{path:process.cwd()+'/src/good.ts'}});
+    emit({type:'result',subtype:'success',result:'Done'});`,
+  'opencode-review': `
+    const use = (tool,status,input,metadata) => console.log(JSON.stringify({type:'tool_use',part:{tool,state:{status,input,metadata}}}));
+    const diff = name => 'Index: '+name+'\\n===================================================================\\n--- '+name+'\\n+++ '+name+'\\n@@ -1 +1 @@\\n-old\\n+new\\n';
+    const name = process.cwd()+'/a.ts';
+    use('edit','completed',{filePath:name},{diff:diff(name),filediff:{file:name,before:'  old\\n',after:'  new\\n'}});
+    use('edit','error',{filePath:'failed.ts'},{diff:diff('failed.ts')});
+    use('edit','running',{filePath:'pending.ts'},{diff:diff('pending.ts')});
+    use('write','completed',{filePath:'new.ts'},{filepath:'new.ts'});
+    use('edit','completed',{filePath:'mismatch.ts'},{filediff:{file:'other.ts',before:'secret',after:'different'}});
+    use('apply_patch','completed',{}, {files:[
+      {filePath:'good.ts',diff:diff('unrelated.ts')},
+      {filePath:'.env',before:'SECRET',after:'CHANGED'},
+      {filePath:'escape/outside.ts',before:'SECRET',after:'CHANGED'},
+      {filePath:'nested/vault/secret.ts',before:'SECRET',after:'CHANGED'},
+      {filePath:'source.ts',movePath:'moved.ts',type:'move',before:'old\\n',after:'new\\n'},
+      {filePath:'added.ts',type:'add',before:'',after:'added\\n'},
+      {filePath:'removed.ts',type:'delete',before:'removed\\n',after:''},
+    ]});`,
   cursor: `process.stdout.write(JSON.stringify({type:'system',session_id:'cur-42'})+'\\n'+JSON.stringify({type:'tool_call',subtype:'started',tool_call:{editToolCall:{args:{path:'a.ts'}}}})+'\\n'+JSON.stringify({type:'tool_call',subtype:'started',tool_call:{shellToolCall:{args:{command:'npm test'}}}})+'\\n'+JSON.stringify({type:'result',subtype:'success',result:'All done',session_id:'cur-42'})+'\\n')`,
   antigravity: `process.stdout.write(JSON.stringify({event:'tool_use',name:'Edit',input:{file_path:'b.ts'}})+'\\n'+JSON.stringify({event:'text',text:'Streamed answer'})+'\\n'+JSON.stringify({event:'result',status:'SUCCESS',session_id:'ag-77',response:'Streamed answer'})+'\\n')`,
   plain: `process.stdout.write('Hermes reply\\n')`,
@@ -116,7 +187,7 @@ const SCRIPTS: Record<string, string> = {
 };
 async function backend(t: any, scenario: string, o: { startTimeoutMs?: number } = {}) {
   const f = await folders(t), calls: { args: string[]; env: any; cwd: any; files: string[]; taskText?: string }[] = [], children: any[] = [];
-  const make = createExternalBackend({ grants: f.grants, dir: turnDir(join(f.dir, 'jobs')), startTimeoutMs: o.startTimeoutMs,
+  const make = createExternalBackend({ grants: f.grants, dir: turnDir(join(f.dir, 'jobs')), startTimeoutMs: o.startTimeoutMs, protectedPaths:[join(f.proj,'nested/vault')],
     spawn: ((cmd: string, args: string[], opts: any) => {
       const m = args.at(-1)?.match(/in (\S+)\/task\.md/);
       let taskText: string | undefined;
@@ -149,6 +220,122 @@ test('a non-cloud session refuses the turn and never spawns', async t => {
   assert.match(s.error!.message, /local-only/); assert.equal(b.calls.length, 0);
 });
 
+test('Cursor review records only successful, correlated file writes', async t => {
+  const b = await backend(t,'cursor-review'), result = await b.run('Cursor','Edit fixtures');
+  assert.equal(result.error,undefined);
+  const resultEvents = result.events.filter(e=>e.t==='tool_result');
+  assert.deepEqual(resultEvents.flatMap(e=>e.changes ?? []),[{path:'src/good.ts'}]);
+  const denied = result.events.find(e=>e.t==='tool_call'&&e.name.includes('denied.ts'));
+  const pending = result.events.find(e=>e.t==='tool_call'&&e.name.includes('unfinished.ts'));
+  for (const call of [denied,pending]) assert.equal(resultEvents.find(e=>e.id===call?.id)?.ok,false);
+});
+
+test('OpenCode review keeps completed, in-scope paths and only their own patch hunks', async t => {
+  const b = await backend(t,'opencode-review'), result = await b.run('OpenCode','Edit fixtures');
+  assert.equal(result.error,undefined);
+  const files = result.events.flatMap(e=>e.t==='tool_result' ? e.changes ?? [] : []);
+  assert.deepEqual(files.map(file=>file.path),['a.ts','new.ts','mismatch.ts','good.ts','source.ts','moved.ts','added.ts','removed.ts']);
+  assert.match(files[0].diff,/^--- a\.ts\n\+\+\+ a\.ts\n@@/m);
+  assert.match(files[0].diff,/^-  old\n\+  new$/m);
+  assert.equal(files[1].diff,undefined);
+  assert.equal(files[2].diff,undefined);
+  assert.equal(files[3].diff,undefined);
+  for (const file of [files[4],files[7]]) assert.match(file.diff,/^\+\+\+ \/dev\/null$/m);
+  for (const file of [files[5],files[6]]) assert.match(file.diff,/^--- \/dev\/null$/m);
+  assert.deepEqual(files.slice(4).map(file=>file.status),['D','A','A','D']);
+});
+
+async function reviewCheckout(cwd: string) {
+  const git = (...args:string[]) => execFileSync('/usr/bin/git',['-C',cwd,...args],{
+    env:{PATH:'/usr/bin:/bin',HOME:cwd,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'},encoding:'utf8',
+  });
+  git('init','-q','-b','main');
+  await writeFile(join(cwd,'managed.txt'),'before\n');
+  git('add','managed.txt');
+  git('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-qm','base');
+  return git;
+}
+
+test('provider review includes new commits and amends after a fast-forward without importing its patch', {skip:process.platform!=='darwin'}, async t=>{
+  const withImport = async (scenario:string) => {
+    const b = await backend(t,scenario), git = await reviewCheckout(b.f.proj);
+    await writeFile(join(b.f.proj,'dirty.txt'),'base for a dirty file\n');
+    await writeFile(join(b.f.proj,'prior.txt'),'base for a separate dirty file\n');
+    git('add','dirty.txt','prior.txt');
+    git('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-qm','base dirty fixture');
+    git('switch','-qc','incoming');
+    await writeFile(join(b.f.proj,'incoming.txt'),'imported elsewhere\n');
+    git('add','incoming.txt');
+    git('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-qm','imported edit');
+    git('switch','-q','main');
+    await writeFile(join(b.f.proj,'dirty.txt'),'already dirty before the turn\n');
+    await writeFile(join(b.f.proj,'prior.txt'),'different before the turn\n');
+    return b;
+  };
+  const b = await withImport('provider-commits');
+  const result = await b.run('Hermes','Make fixture changes');
+  assert.equal(result.error,undefined);
+  const changes = result.events.flatMap(e=>e.t==='tool_result' ? e.changes ?? [] : []);
+  assert.deepEqual(changes.map(change=>[change.path,change.observed]),[
+    ['another.txt','provider'],['dirty.txt','provider'],['managed.txt','provider'],
+    ['dirty.txt','provider-worktree'],['prior.txt','provider-worktree'],['incoming.txt','provider-worktree'],
+    ['leftover.txt','provider-worktree'],['managed.txt','provider-worktree'],
+  ]);
+  assert.match(changes[2].diff,/^-before\n\+provider amended version$/m);
+  assert.match(changes[3].diff,/^-already dirty before the turn\n\+working copy after earlier dirty edit$/m);
+  assert.match(changes[4].diff,/^-different before the turn\n\+updated without a commit$/m);
+  assert.match(changes[5].diff,/^ imported elsewhere\n\+working copy after fast-forward$/m);
+  assert.match(changes[6].diff,/^\+new uncommitted file$/m);
+  assert.match(changes[7].diff,/^-provider amended version\n\+working copy after commit$/m);
+  await assert.rejects(readFile(join(b.f.proj,'discarded.txt')), {code:'ENOENT'});
+  assert.equal(await readFile(join(b.f.proj,'incoming.txt'),'utf8'),'imported elsewhere\nworking copy after fast-forward\n');
+  const only = await withImport('provider-fast-forward');
+  const forwarded = await only.run('Hermes','Import fixture history');
+  assert.equal(forwarded.error,undefined);
+  assert.equal(forwarded.events.some(e=>e.t==='tool_result' && e.changes?.length),false);
+});
+
+test('provider workspace review preserves partial writes and keeps protected paths out', {skip:process.platform!=='darwin'}, async t=>{
+  const b = await backend(t,'provider-observed-error');
+  await reviewCheckout(b.f.proj);
+  await mkdir(join(b.f.proj,'nested/vault'),{recursive:true});
+  await writeFile(join(b.f.proj,'unrelated.txt'),'already present\n');
+  const result = await b.run('Hermes','Make fixture changes');
+  assert.ok(result.error);
+  const changes = result.events.flatMap(e=>e.t==='tool_result' ? e.changes ?? [] : []);
+  assert.deepEqual(changes.map(change=>[change.path,change.observed]),[
+    ['managed.txt','provider'],['new-from-provider.txt','provider'],
+  ]);
+  assert.match(changes[0].diff,/^-before\n\+updated in provider$/m);
+  assert.doesNotMatch(JSON.stringify(changes),/SYNTHETIC_PROTECTED_CONTENT/);
+});
+
+test('provider workspace review omits a net patch already recorded by a native tool', {skip:process.platform!=='darwin'}, async t=>{
+  const b = await backend(t,'opencode-observed');
+  await reviewCheckout(b.f.proj);
+  const result = await b.run('OpenCode','Make fixture changes');
+  assert.equal(result.error,undefined);
+  const changes = result.events.flatMap(e=>e.t==='tool_result' ? e.changes ?? [] : []);
+  assert.deepEqual(changes.map(change=>[change.path,change.observed]),[
+    ['managed.txt',undefined],['new-from-provider.txt','provider'],
+  ]);
+});
+
+test('provider workspace review skips stopped processes', {skip:process.platform!=='darwin'}, async t=>{
+  const b = await backend(t,'provider-observed-stop');
+  await reviewCheckout(b.f.proj);
+  const stop = new AbortController();
+  const pending = b.run('Hermes','Change a file then keep running',{signal:stop.signal});
+  try {
+    const path = join(b.f.proj,'managed.txt');
+    for (let n=0;n<200 && await readFile(path,'utf8')==='before\n';n++) await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(await readFile(path,'utf8'),'changed before stop\n');
+  } finally { stop.abort(); }
+  const result = await pending;
+  assert.match(result.error?.message ?? '',/Turn interrupted/);
+  assert.equal(result.events.some(e=>e.t==='tool_result' && e.changes?.length),false);
+});
+
 test('Cursor steps become tool rows, the reply is text, and its session id is passed back next turn', async t => {
   const b = await backend(t, 'cursor');
   const r = await b.run('Cursor', 'fix the bug', { turnId: 'first-cursor-turn' });
@@ -157,6 +344,7 @@ test('Cursor steps become tool rows, the reply is text, and its session id is pa
   const calls = r.events.filter(e => e.t === 'tool_call'), results = r.events.filter(e => e.t === 'tool_result');
   assert.deepEqual(calls.map(c => [c.risk, c.name]), [['write', 'edit a.ts'], ['exec', 'shell npm test']]);
   assert.deepEqual(results.map(x => x.id), calls.map(c => c.id));
+  assert.equal(results[0].ok,false,'the legacy started-only edit has no result to confirm');
   assert.deepEqual(r.events.at(-1), { t: 'text', v: 'All done' });
   assert.ok(!r.events.some(e => e.t === 'permission'));
   assert.equal(b.calls[0].cwd, b.f.proj); assert.ok(!b.calls[0].args.includes('--resume'));

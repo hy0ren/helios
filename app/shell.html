@@ -20,11 +20,18 @@
   var errs = [];
   function flush() { var el = document.getElementById('helios-errors'); if (el) el.textContent = errs.join('\n'); }
   window.__heliosRecord = function (msg) { errs.push(String(msg)); flush(); };
+  /* Nothing caught it, so whatever Daniel just did may have quietly stopped: say so, at most every 10 seconds. */
+  var told = 0;
+  function tell() {
+    if (!window.Helios || !Helios.toast || Date.now() - told < 10000) return;
+    told = Date.now(); Helios.toast('Something went wrong on this page. Try again, or reload Helios.');
+  }
   addEventListener('error', function (e) {
     __heliosRecord((e.message || 'Script error') + (e.lineno ? ' (line ' + e.lineno + ')' : ''));
+    if (e.error) tell(); // no error object: browser noise such as ResizeObserver loop notices
   });
   addEventListener('unhandledrejection', function (e) {
-    var r = e.reason; __heliosRecord('Unhandled rejection: ' + ((r && (r.stack || r.message)) || r));
+    var r = e.reason; __heliosRecord('Unhandled rejection: ' + ((r && (r.stack || r.message)) || r)); tell();
   });
   document.addEventListener('DOMContentLoaded', flush);
 })();
@@ -728,7 +735,7 @@ a.lrow:hover,button.lrow:hover,.lrow.click:hover{background:var(--hover)}
   .panel-wrap{transition:transform 180ms cubic-bezier(.2,.8,.2,1),visibility 0s}
   .app.panel-hidden .panel-wrap{transition:transform 180ms cubic-bezier(.2,.8,.2,1),visibility 0s 180ms}
   .app.instant .panel-wrap{transition:none}
-  .app:not(.panel-hidden)~.scrim{display:block}
+  .app:not(.panel-hidden)>.scrim{display:block}
   .panel-grip{display:none}
   .hp-st-t{position:static;width:auto;height:auto;clip:auto}
 }

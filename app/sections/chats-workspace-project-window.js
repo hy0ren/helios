@@ -9,7 +9,7 @@
     organizationChanged, displayTitle, isProject, el, arg, ownerChatReferences, ownerUploadReferences, openStoredProjectUpload, projectChat,
     composer, installPromptStash, follow, writer, commitLink, pullLocation,
     openProjectFiles,
-    openPullReview, openGitReview, trackChanges,
+    openPullReview, openHostedReview, hostedReviewLink, openGitReview, trackChanges,
     modelCaps, noModelCaps, capsKey,
     requestModelCaps, suggestWorktreeBranch, refresh, cacheSession,
     firstMessageDrafts, projectFind
@@ -31,18 +31,26 @@
     function notifyReviewChanges() {
       for (const notify of reviewWatchers) notify();
     }
+    function recordedFileLocation(value) {
+      const absolute = value?.startsWith('/');
+      const root = absolute ? [s?.cwd,...(s?.dirs || [])].filter(path=>path && value.startsWith(path+'/'))
+        .sort((a,b)=>b.length-a.length)[0] : undefined;
+      const repository = root===s?.cwd ? undefined : root;
+      const path = root ? value.slice(root.length+1) : value;
+      const filePath = (!absolute || root) && path?.split('/').every(part=>part && part!=='.' && part!=='..') ? path : undefined;
+      return {repository,path,filePath};
+    }
+    function openRecordedFile(path) {
+      const {filePath,repository} = recordedFileLocation(path);
+      if (filePath) return (line,expectedLine)=>openWorkingFile({file:filePath,repository,line,expectedLine});
+    }
     function recordedFiles(turnId,repository) {
       const files = turns.get(turnId)?.review?.files;
       if (!files) return [];
-      const roots = [s?.cwd,...(s?.dirs || [])].filter(Boolean).sort((a,b)=>b.length-a.length);
       return [...files].flatMap(([key,file])=>{
-        const absolute = file.path?.startsWith('/');
-        const root = absolute ? roots.find(path=>file.path.startsWith(path+'/')) : undefined;
-        const checkout = root===s?.cwd ? undefined : root;
+        const {repository:checkout,path,filePath} = recordedFileLocation(file.path);
         if (checkout!==repository) return [];
-        const path = root ? file.path.slice(root.length+1) : file.path;
-        const filePath = (!absolute || root) && path?.split('/').every(part=>part && part!=='.' && part!=='..') ? path : undefined;
-        return [{key,path:path || file.label,filePath,patches:file.patches,status:'M'}];
+        return [{key,path:path || file.label,filePath,patches:file.patches,status:file.status,statusLabel:file.statusLabel}];
       });
     }
     log.addEventListener('click', event => {
@@ -56,7 +64,7 @@
           H.toast('This file is outside the project folder');
           return;
         }
-        showProjectFiles('search',{
+        openWorkingFile({
           file:absolute ? projectFile.slice(root.length+1) : projectFile,
           repository:root===s.cwd ? undefined : root,
           line:line ? Number(line) : undefined, end:end ? Number(end) : undefined
@@ -71,6 +79,8 @@
         openPullReview(id,pull,addReviewDraft,applySession);
         return;
       }
+      const hosted=hostedReviewLink(anchor.href);
+      if(hosted){event.preventDefault();openHostedReview(id,hosted,addReviewDraft);return;}
       if (H.workspace.openGithubIssue?.(id,anchor.href)) { event.preventDefault(); return; }
       const lookup = commitLink(anchor);
       if (!lookup) return;
@@ -454,11 +464,23 @@
       firstMessageDrafts.delete(id);
       draft(firstMessage,false);
     }
-    let fileDialog;
+    let fileDialog, dockedFiles;
+    const attachProjectExcerpt = excerpt => node.isConnected && draft.attachFile(excerpt);
+    const focusProjectDraft = () => dock.querySelector('.comp-input textarea').focus();
+    const openWorkingFile = source => win.openSideTab('files',source);
     const showProjectFiles = (mode = 'search', source) => {
-      const dialog = fileDialog = openProjectFiles(id,excerpt=>node.isConnected && draft.attachFile(excerpt),()=>dock.querySelector('.comp-input textarea').focus(),mode,source,s?.dirs);
+      const dialog = fileDialog = openProjectFiles(id,attachProjectExcerpt,focusProjectDraft,mode,source,s?.dirs,{
+        openDocked:document.querySelector('dialog:modal') ? undefined : openWorkingFile
+      });
       dialog.addEventListener('close',()=>{ if (fileDialog === dialog) fileDialog = undefined; },{once:true});
     };
+    function mountProjectFiles(mount,source) {
+      if (dockedFiles) {
+        mount.replaceChildren(dockedFiles.element);
+        if (source) dockedFiles.openFile(source);
+      } else dockedFiles = openProjectFiles(id,attachProjectExcerpt,focusProjectDraft,'search',source,s?.dirs,{mount,attachPath:draft});
+      if (source) dockedFiles.focus(source);
+    }
     function showGitReview(linked,repository) {
       openGitReview(id, addReviewDraft, linked, undefined, source => showProjectFiles('search',source),repository);
     }
@@ -1347,7 +1369,7 @@
           return;
         }
         const turn = getTurn(e), { out, group, subs, tasks } = turn;
-        if (trackChanges(turn,e,addReviewDraft)) notifyReviewChanges();
+        if (trackChanges(turn,e,addReviewDraft,openRecordedFile)) notifyReviewChanges();
         if (e.sub) {   /* a subagent's steps, words and Daniel's messages to it fold into its row; its prompts still need Daniel here */
           const thought = turn.subThought || (turn.subThought = {});   /* its reasoning so far: the row shows the latest line until its next step */
           if (e.t === 'thinking') { thought[e.sub] = ((thought[e.sub] || '') + e.v).slice(-4000); step(turn, e.sub, gist(thought[e.sub])); return; }
@@ -1815,6 +1837,93 @@
         }
       });
     }
+    function reviewHostedRequest(provider) {
+      const gitlab=provider==='gitlab';
+      H.openDialog({
+        title:gitlab?'Review GitLab merge request':'Review Bitbucket pull request',submit:'Review',
+        fields:H.dialogField(gitlab?'Merge request link':'Pull request link','link',gitlab?'https://gitlab.com/group/project/-/merge_requests/123':'https://bitbucket.org/workspace/project/pull-requests/123'),
+        onSubmit(form,dialog){
+          const review=hostedReviewLink(form.elements.link.value.trim());
+          if(review?.provider!==provider)return gitlab?'Enter a GitLab.com merge request link.':'Enter a Bitbucket Cloud pull request link.';
+          dialog.addEventListener('close',()=>openHostedReview(id,review,addReviewDraft),{once:true});
+          return true;
+        }
+      });
+    }
+    function browseHostedReviews(provider) {
+      const gitlab=provider==='gitlab', host=gitlab?'GitLab':'Bitbucket', item=gitlab?'merge request':'pull request';
+      const endpoint=`${BASE}/${id}/pull/${provider}-list`;
+      const picker=(name,label,value,options)=>`<ui-select data-${name} default-value="${esc(value)}"><ui-select-trigger><button type="button" class="input" aria-label="${label}">`+
+        '<ui-select-value></ui-select-value></button></ui-select-trigger><ui-select-content>'+
+        options.map(([key,title])=>`<ui-select-item value="${esc(key)}">${esc(title)}</ui-select-item>`).join('')+'</ui-select-content></ui-select>';
+      H.openDialog({title:`${host} ${item}s`,submit:'Close',
+        fields:'<div class="ws-github-inbox ws-hosted-list"><div class="ws-github-filters" data-filters hidden></div><div class="ws-github-search" data-search-row hidden>'+
+          '<label class="field"><span>Search titles</span><input class="input" type="search" maxlength="120" autocomplete="off"></label>'+
+          '<ui-button><button class="btn sm" type="button" data-search>Search</button></ui-button></div>'+
+          `<p class="faint" role="status">Finding ${host} remotes…</p><div class="ws-github-results ws-github-group"><ul></ul></div>`+
+          '<div class="ws-pull-pages" hidden><button class="btn sm" type="button" data-prev>Previous</button><button class="btn sm" type="button" data-next>Next</button></div></div>',
+        init(dialog){
+          dialog.querySelector('[data-cancel]').hidden=true;
+          const filters=dialog.querySelector('[data-filters]'), search=dialog.querySelector('input[type=search]');
+          const results=dialog.querySelector('.ws-github-results ul'), status=dialog.querySelector('[role=status]');
+          const prev=dialog.querySelector('[data-prev]'), next=dialog.querySelector('[data-next]');
+          let repository='', state='opened', query='', page=1, request=0;
+          async function load(number){
+            const current=++request;
+            status.textContent=`Loading ${item}s…`;
+            results.replaceChildren();
+            prev.parentElement.hidden=true;
+            try {
+              const value=await H.call('GET',endpoint+'?'+new URLSearchParams({repository,state,q:query,page:number}));
+              if(!dialog.open||current!==request)return;
+              page=number;
+              for(const entry of value.entries){
+                const review=hostedReviewLink(entry.link);
+                if(review?.provider!==provider)continue;
+                const button=el('button','btn sm',`${gitlab?'!':'#'}${entry.number} ${entry.title || 'Untitled '+item}`);
+                button.type='button';
+                button.onclick=()=>{
+                  dialog.addEventListener('close',()=>openHostedReview(id,review,addReviewDraft),{once:true});
+                  dialog.close();
+                };
+                const row=el('li');
+                const label={opened:'Open',merged:'Merged',closed:'Closed'}[entry.state];
+                row.append(button,el('span','faint',[entry.draft?'Draft':label,entry.author].filter(Boolean).join(' · ')));
+                results.append(row);
+              }
+              status.textContent=results.childElementCount ? `Page ${page}` : `No matching ${item}s on this page.`;
+              prev.disabled=page<=1;
+              next.disabled=!value.more;
+              prev.parentElement.hidden=prev.disabled&&next.disabled;
+            } catch(error) { if(dialog.open&&current===request)status.textContent=error.message; }
+          }
+          function searchTitles(){ query=search.value.trim(); void load(1); }
+          dialog.querySelector('[data-search]').onclick=searchTitles;
+          search.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();searchTitles();}};
+          prev.onclick=()=>load(page-1);
+          next.onclick=()=>load(page+1);
+          H.call('GET',endpoint).then(({repositories})=>{
+            if(!dialog.open)return;
+            if(!repositories.length){status.textContent=`No ${host} remotes in this checkout.`;return;}
+            repository=repositories[0];
+            filters.innerHTML=picker('repository',`${host} repository`,repository,repositories.map(value=>[value,value]))+
+              picker('state',gitlab?'Merge request state':'Pull request state',state,[['opened','Open'],['merged','Merged'],['closed','Closed'],['all','All states']]);
+            filters.hidden=dialog.querySelector('[data-search-row]').hidden=false;
+            filters.querySelector('[data-repository]').addEventListener('valuechange',event=>{
+              if(!repositories.includes(event.detail.value)||repository===event.detail.value)return;
+              repository=event.detail.value;
+              void load(1);
+            });
+            filters.querySelector('[data-state]').addEventListener('valuechange',event=>{
+              if(!event.detail.value||state===event.detail.value)return;
+              state=event.detail.value;
+              void load(1);
+            });
+            void load(1);
+          }).catch(error=>{if(dialog.open)status.textContent=error.message;});
+        },onSubmit:()=>true
+      });
+    }
     function showLinkedIssues() {
       H.openDialog({
         title:'Linked GitHub issues',submit:'Close',
@@ -1972,6 +2081,10 @@
         { label: 'Project files', icon: 'folder', run: showProjectFiles },
         { label: 'Find in chat', icon: 'search', run: find.open },
         { label: 'Review GitHub pull request', run: reviewPullRequest },
+        { label: 'Review GitLab merge request', run: () => reviewHostedRequest('gitlab') },
+        { label: 'Browse GitLab merge requests', run: () => browseHostedReviews('gitlab') },
+        { label: 'Browse Bitbucket pull requests', run: () => browseHostedReviews('bitbucket') },
+        { label: 'Review Bitbucket pull request', run: () => reviewHostedRequest('bitbucket') },
         { label: 'Open GitHub issue', run: openIssueLink },
         ...(s.pullRequests?.length ? [{ label:s.pullRequests.length===1?'Review linked pull request':'Review linked pull requests',run:showLinkedPulls }] : []),
         ...(!s.archived && !s.settled && !s.sideOf ? [{
@@ -2015,6 +2128,10 @@
         { label: 'Project files', icon: 'folder', run: showProjectFiles },
         { label: 'Find in chat', icon: 'search', run: find.open },
         { label: 'Review GitHub pull request', run: reviewPullRequest },
+        { label: 'Review GitLab merge request', run: () => reviewHostedRequest('gitlab') },
+        { label: 'Browse GitLab merge requests', run: () => browseHostedReviews('gitlab') },
+        { label: 'Browse Bitbucket pull requests', run: () => browseHostedReviews('bitbucket') },
+        { label: 'Review Bitbucket pull request', run: () => reviewHostedRequest('bitbucket') },
         { label: 'Open GitHub issue', run: openIssueLink },
         ...(s.pullRequests?.length ? [{ label:s.pullRequests.length===1?'Review linked pull request':'Review linked pull requests',run:showLinkedPulls }] : []),
         ...(!s.archived ? [{
@@ -2063,6 +2180,8 @@
       openGitChanges: repository => showGitReview(undefined,repository),
       get chooseGitBranch() { return s ? chooseGitBranch : null; },
       openFiles: showProjectFiles,
+      openWorkingFile,
+      mountProjectFiles,
       searchProjectContents,
       get projectFileDialog() { return fileDialog; },
       showRelatedSessions,
@@ -2083,7 +2202,7 @@
       level: () => s?.sensitivity || record(id)?.sensitivity || 'cloud',
       takesLocal,
       reconnect: () => stream.reconnect(),
-      destroy() { document.removeEventListener('selectionchange',updateCite); fileDialog?.close(); draft.dispose(); pv.preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); offSetup(); offRender(); offSteerShortcut(); offTerminalHealth(); cancelAnimationFrame(jumpFrame); }
+      destroy() { document.removeEventListener('selectionchange',updateCite); fileDialog?.close(); dockedFiles?.dispose(); draft.dispose(); pv.preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); offSetup(); offRender(); offSteerShortcut(); offTerminalHealth(); cancelAnimationFrame(jumpFrame); }
     };
   }, isProject);
 

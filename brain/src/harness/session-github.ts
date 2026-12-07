@@ -1,9 +1,10 @@
 /* GitHub for project windows: the pull request watch loop, inbox, issue and pull sessions, review, publish and push. */
 import { basename, dirname, join } from 'node:path';
-import { createGitWorktree, githubPullCheckout, githubPullSource, githubRepositories, prepareGithubBranchPush, prepareGithubPublishSource } from './git-review.ts';
+import { createGitWorktree, githubPullCheckout, githubPullDraftPatch, githubPullSource, githubRepositories, prepareGithubBranchPush, prepareGithubPublishSource } from './git-review.ts';
 import { GithubRateLimit, GithubReviewRejected, githubIssueTarget, githubIssueUrl, githubPullTarget, githubPullUrl, pullRevision, type GithubInboxQuery, type PullPart } from './pull-review.ts';
 import { pullWatchUpdate, terminalPull, type PullWatch } from './pull-monitor.ts';
-import { pullViewedStore } from './pull-viewed.ts';
+import { pullFileIdentity, pullViewedStore } from './pull-viewed.ts';
+import { pullGuideStore } from './pull-guide.ts';
 import { changedLines, draftFingerprint, pullDraftStore, reviewHash, validDraft, type DraftInput } from './pull-drafts.ts';
 import { pullCreationInput, pullMergeInput, reviewAttempts, reviewerInput, reviewInput, reviewReplyInput } from './pull-submit.ts';
 import { pushRepository } from './github-push.ts';
@@ -36,6 +37,7 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
   }
   let polling=false, waitForGithub=0;
   const github=deps.githubPull;
+  const pullGuides=pullGuideStore(deps.dataDir);
   async function localGithubBranch(id:string) {
     const source=getSession(await requireSavedSession(id));
     const cwd=source.config.cwd, git=await githubPullSource(projectScope(cwd));
@@ -79,7 +81,7 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
     const {preview,submit}=await github.pullCreation(input,source);
     const revision=reviewHash([id,source.cwd,preview]);
     if(expected!==undefined&&expected!==revision)throw Error('The branches or draft changed. Review the pull request again.');
-    return {preview:{...preview,revision},submit,confirmed:expected!==undefined};
+    return {preview:{...preview,revision},cwd:source.cwd,submit,confirmed:expected!==undefined};
   }
   async function reviewScope(id:string,link:string) {
     const target=githubPullTarget(link);
@@ -405,16 +407,111 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
       const visible=await githubPullCheckout(projectScope(source.config.cwd),target.repository);
       const review=await deps.githubPull(target,part,visible);
       if(part?.section!=='files'||!('files' in review)||!review.files)return review;
-      const isViewed=await viewedFiles.viewed(githubPullUrl(target),part.revision).catch(()=>()=>false);
-      return {...review,files:review.files.map(file=>({...file,viewed:isViewed(file.path),
-        anchors:file.patch?changedLines(file.patch):[]}))};
+      const status=await viewedFiles.status(githubPullUrl(target),part.revision).catch(()=>()=> 'unviewed');
+      return {...review,files:review.files.map(({blob,...file})=>{
+        const anchors=file.patch?changedLines(file.patch):[];
+        const state=status(file.path,pullFileIdentity({...file,blob},anchors));
+        return {...file,anchors,viewed:state==='viewed',changedSinceViewed:state==='changed'};
+      })};
     },
     pullCreationOptions:async(id:string)=>{
       if(!github)throw Error('GitHub pull request creation is unavailable');
       const {branch,repositories}=await localGithubBranch(id);
       return {branch,repositories};
     },
+    readPullGuide:async(id:string,link:string,revision:string)=>{
+      const target=githubPullTarget(link);
+      if(!target||!pullRevision.test(revision))throw Error('Invalid pull request guide request');
+      if(!github)throw Error('Pull request review is unavailable');
+      const source=getSession(await requireSavedSession(id)), cwd=source.config.cwd;
+      const visible=await githubPullCheckout(projectScope(cwd),target.repository);
+      const latest=await github(target,undefined,visible);
+      if(!('revision' in latest)||latest.revision!==revision||getSession(await requireSavedSession(id)).config.cwd!==cwd){
+        throw Error('The pull request changed. Refresh the review.');
+      }
+      const saved=await pullGuides.read(id,cwd,githubPullUrl(target));
+      if(!saved||saved.guide.revision!==revision)return {guide:null,rewrite:!!saved};
+      for(const path of saved.paths)if(!await visible(path))return {guide:null,rewrite:true};
+      return {guide:saved.guide,rewrite:false};
+    },
+    writePullGuide:async(id:string,link:string,revision:string,signal:AbortSignal)=>{
+      const target=githubPullTarget(link);
+      if(!target||!pullRevision.test(revision))throw Error('Invalid pull request guide request');
+      if(!github||!deps.writeGitDraft)throw Error('Local pull request guides are unavailable');
+      const source=getSession(await requireSavedSession(id)), cwd=source.config.cwd;
+      const visible=await githubPullCheckout(projectScope(cwd),target.repository);
+      const files:{path:string;page:number;anchors:ReturnType<typeof changedLines>}[]=[], excerpts:string[]=[];
+      const paths=new Set<string>();
+      let bytes=0, more=true, limited=false;
+      for(let page=1;page<=4&&more;page++){
+        signal.throwIfAborted();
+        const value=await github(target,{section:'files',page,revision},visible);
+        if(!('files' in value)||!value.files)throw Error('This pull request has no files to guide');
+        more=value.more;
+        limited ||= value.omitted;
+        for(const file of value.files){
+          const entry=JSON.stringify({file:files.length+1,path:file.path,patch:file.patch});
+          const size=Buffer.byteLength(entry)+1;
+          if(!file.patch||bytes+size>32_000){limited=true;continue;}
+          files.push({path:file.path,page,anchors:changedLines(file.patch)});
+          paths.add(file.path);
+          if(file.previous)paths.add(file.previous);
+          excerpts.push(entry);
+          bytes+=size;
+        }
+      }
+      if(!files.length)throw Error('No reviewable patches fit in the guide');
+      signal.throwIfAborted();
+      const raw=await deps.writeGitDraft('guide',excerpts.join('\n'),signal);
+      signal.throwIfAborted();
+      const invalid='The local model did not return a usable review guide';
+      if(raw.length>4257)throw Error(invalid);
+      let stops;
+      try { stops=JSON.parse(raw.trim().replace(/^```(?:json)?\s*\n([\s\S]+)\n```$/i,'$1')); }
+      catch { throw Error(invalid); }
+      if(!Array.isArray(stops)||!stops.length||stops.length>8)throw Error(invalid);
+      const used=new Set<number>();
+      const entries=stops.map(stop=>{
+        if(!stop||!Number.isSafeInteger(stop.file)||!files[stop.file-1]||used.has(stop.file)||typeof stop.focus!=='boolean'
+          ||typeof stop.note!=='string'||!stop.note.trim()||stop.note.length>600||stop.note.includes('\0'))throw Error(invalid);
+        used.add(stop.file);
+        const {path,page,anchors}=files[stop.file-1];
+        const line=anchors.find(anchor=>anchor.side===stop.side&&anchor.line===stop.line);
+        return {path,page,focus:stop.focus,note:stop.note.trim(),...(line ? {anchor:{side:line.side,line:line.line}} : {})};
+      });
+      const guide={revision,entries,limited:limited||more};
+      await mutate(async()=>{
+        signal.throwIfAborted();
+        if(isClosed())throw Error('Project service is closed');
+        const current=getSession(await requireSavedSession(id));
+        if(current.config.cwd!==cwd)throw Error('The pull request changed. Refresh the review.');
+        const canRead=await githubPullCheckout(projectScope(cwd),target.repository);
+        const latest=await github(target,undefined,canRead);
+        if(!('revision' in latest)||latest.revision!==revision)throw Error('The pull request changed. Refresh the review.');
+        for(const path of paths)if(!await canRead(path))throw Error('Project file access changed. Write the guide again.');
+        signal.throwIfAborted();
+        await pullGuides.save(id,cwd,githubPullUrl(target),{guide,paths:[...paths]});
+      });
+      return guide;
+    },
     previewPullCreation:async(id:string,request:unknown)=>(await preparePullCreation(id,request)).preview,
+    draftPullCreation:async(id:string,input:{repository:unknown;headRepository:unknown;base:unknown},signal:AbortSignal)=>{
+      if(!deps.writeGitDraft)throw Error('Local pull request drafting is unavailable');
+      const request={...input,title:'Pull request draft',body:'',draft:false};
+      const {preview,cwd}=await preparePullCreation(id,request);
+      const patch=await githubPullDraftPatch(projectScope(cwd),preview.baseCommit,preview.headCommit);
+      signal.throwIfAborted();
+      const generated=(await deps.writeGitDraft('pull',patch,signal)).trim();
+      signal.throwIfAborted();
+      const split=generated.indexOf('\n');
+      if(split<0)throw Error('The local model did not return a title and description');
+      const title=generated.slice(0,split).trim(), body=generated.slice(split+1).trim();
+      if(!title||title.length>256||/[\r\n\0]/.test(title)||!body||body.length>4000||body.includes('\0')) {
+        throw Error('The local model did not return a usable pull request draft');
+      }
+      await preparePullCreation(id,{...request,revision:preview.revision});
+      return {title,body};
+    },
     previewPullMerge:async(id:string,request:unknown)=>(await preparePullMerge(id,request)).preview,
     submitPullMerge:async(id:string,request:unknown,by:'desktop'|'passkey')=>{
       const {preview,merge,cwd,target,confirmed}=await preparePullMerge(id,request);
@@ -482,10 +579,11 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
       const source=getSession(await requireSavedSession(id));
       const visible=await githubPullCheckout(projectScope(source.config.cwd),target.repository);
       const result=await github(target,{section:'files',revision:input.revision,page:input.page},visible);
-      if(!('files' in result)||!result.files?.some(file=>file.path===input.path))throw Error('This file is unavailable in the reviewed pull request page');
+      const file='files' in result && result.files?.find(file=>file.path===input.path);
+      if(!file)throw Error('This file is unavailable in the reviewed pull request page');
       return mutate(async()=>{
         await requireSavedSession(id);
-        return viewedFiles.mark(githubPullUrl(target),input.revision,input.path,input.viewed);
+        return viewedFiles.mark(githubPullUrl(target),input.revision,input.path,input.viewed,pullFileIdentity(file));
       });
     },
     pullDrafts:async(id:string,link:string)=>{

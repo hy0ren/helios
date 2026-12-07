@@ -5,6 +5,11 @@ const API = 'https://api.github.com';
 const pageSize = 20;
 const sha = /^[a-f0-9]{40}$/;
 export const pullRevision = /^[a-f0-9]{40}\.[a-f0-9]{40}$/;
+type ReviewState='opened'|'merged'|'closed'|'all';
+export function reviewListState(state:unknown):state is ReviewState {
+  return state==='opened'||state==='merged'||state==='closed'||state==='all';
+}
+export type ReviewListQuery={state:ReviewState;query:string;page:number};
 type Target = { repository: string; number: number };
 export const githubPullUrl=({repository,number}:Target)=>`https://github.com/${repository}/pull/${number}`;
 export const githubIssueUrl=({repository,number}:Target)=>`https://github.com/${repository}/issues/${number}`;
@@ -41,9 +46,9 @@ function githubItemTarget(link:string,kind:'pull'|'issues'):Target|null {
 export const githubPullTarget=(link:string)=>githubItemTarget(link,'pull');
 export const githubIssueTarget=(link:string)=>githubItemTarget(link,'issues');
 
-async function boundedJson(response: Response) {
+export async function boundedReviewBody(response:Response,provider:string,limit:number) {
   const reader = response.body?.getReader();
-  if (!reader) throw Error('GitHub returned an empty response');
+  if (!reader) throw Error(provider+' returned an empty response');
   const chunks: Uint8Array[] = [];
   let length = 0;
   try {
@@ -51,14 +56,19 @@ async function boundedJson(response: Response) {
       const { value, done } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > 2_000_000) throw Error('GitHub response is too large to preview');
+      if (length > limit) throw Error(provider+' response is too large to preview');
       chunks.push(value);
     }
   } finally {
     void reader.cancel().catch(() => {});
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-  catch { throw Error('GitHub returned an unreadable response'); }
+  return Buffer.concat(chunks);
+}
+
+export async function boundedJson(response: Response,provider='GitHub') {
+  const body=await boundedReviewBody(response,provider,2_000_000);
+  try { return JSON.parse(body.toString('utf8')); }
+  catch { throw Error(provider+' returned an unreadable response'); }
 }
 
 const text = (value: unknown, limit: number) => typeof value !== 'string' ? ''
@@ -180,7 +190,8 @@ export function createGithubPullReview({ fetch: get = fetch, token = async () =>
         if (typeof file?.filename !== 'string' || !await visible(file.filename) || (file.previous_filename !== undefined || file.status === 'renamed')
           && (typeof file.previous_filename !== 'string' || !await visible(file.previous_filename))) return null;
         const patch = typeof file.patch === 'string' && file.patch.length <= 48_000 ? file.patch : '';
-        return { path:file.filename, previous:file.previous_filename, status:text(file.status,24), additions:count(file.additions), deletions:count(file.deletions), patch };
+        const blob=typeof file.sha==='string' && sha.test(file.sha) ? file.sha : undefined;
+        return { path:file.filename, previous:file.previous_filename, status:text(file.status,24), additions:count(file.additions), deletions:count(file.deletions), patch, blob };
       }));
       return { files:entries.filter(Boolean), omitted:entries.some(e => !e), more:page * pageSize < Math.min(meta.changedFiles,3000) };
     }

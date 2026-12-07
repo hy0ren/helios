@@ -82,7 +82,7 @@ grep -q 'KeepAlive' "$T/com.helios.brain.plist" || fail "KeepAlive"
 grep -qF "<string>/opt/homebrew/bin:$HOME/.local/bin:" "$T/com.helios.brain.plist" || fail "brain PATH"
 
 out=$(bash backup.sh --dry-run) || fail "backup --dry-run exit"
-for s in 'restic backup' 'restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune' RESTIC_PASSWORD_COMMAND; do
+for s in 'restic backup' 'restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune' 'restic check --read-data-subset=2%' RESTIC_PASSWORD_COMMAND; do
   grep -q -- "$s" <<<"$out" || fail "dry-run missing: $s"
 done
 # 1: launchd-like minimal env still gets homebrew on PATH
@@ -118,6 +118,12 @@ for want in "$V/People" "$V/Briefings/Daily" "$V/.trash" "$V/Chats/private.md" "
 done
 ! grep -qF "public.md" <<<"$dout" || fail "cloud chat must still be backed up"
 ! grep -qF "Briefings/Weekly" <<<"$dout" || fail "weekly reviews must still be backed up"
+# Nightly log trim: a log past 10 MB keeps one older copy and is emptied in place (launchd holds it open); small logs stay.
+L=$HOME/Library/Logs/Helios; mkdir -p "$L"
+head -c 10485761 /dev/zero > "$L/brain.err.log"; echo small > "$L/tts.log"
+bash backup.sh --rotate-logs || fail "rotate-logs run"
+[ ! -s "$L/brain.err.log" ] && [ "$(stat -f %z "$L/brain.err.log.1")" = 10485761 ] || fail "big log rotated"
+[ "$(cat "$L/tts.log")" = small ] && [ ! -e "$L/tts.log.1" ] || fail "small log untouched"
 # The agents' MCP server copy: complete, and writable by no one but its owner.
 bash install.sh --mcp "$T/mcp" || fail "install.sh --mcp"
 for f in bin/helios-mcp.ts src/mcp/server.ts node_modules/@modelcontextprotocol/sdk/package.json; do [ -f "$T/mcp/$f" ] || fail "mcp copy missing $f"; done

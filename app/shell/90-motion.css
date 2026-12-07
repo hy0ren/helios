@@ -61,7 +61,7 @@
   .panel-wrap{transition:transform var(--motion-panel) var(--ease-out),visibility 0s}
   .app.panel-hidden .panel-wrap{transition:transform var(--motion-panel) var(--ease-out),visibility 0s var(--motion-panel)}
   .app.panel-hidden .helios-panel{visibility:visible}
-  .app:not(.panel-hidden)~.scrim{opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s}
+  .app:not(.panel-hidden)>.scrim{opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s}
 }
 @media(max-width:819px){
   .side,.app.side-hidden .side:not(.tree-open){display:flex;opacity:0;visibility:hidden;pointer-events:none;transform:translateX(-8px) scale(.985);

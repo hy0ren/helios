@@ -159,8 +159,25 @@ try {
   assert.equal((await chatRec()).pinned, true, 'restoring keeps the pin');
   await menu('Unpin chat');
   await page.waitForFunction(() => Helios.data.list('chats').find(c => c.title === 'Taxes')?.pinned === undefined);
-  await menu('Branch to new chat');
-  await page.waitForFunction(() => Helios.data.list('chats').some(c => c.title === 'Branch of Taxes'));
+  // A saved branch must open even when the chats collection has not refreshed yet.
+  const chatsRoute = '**/api/chats';
+  const chatsUpdate = Promise.withResolvers();
+  const holdChats = async route => { await chatsUpdate.promise; await route.continue(); };
+  await page.route(chatsRoute, holdChats);
+  let branchId;
+  try {
+    const created = page.waitForResponse(response => response.request().method() === 'POST' && /\/api\/chats\/[^/]+\/branch$/.test(response.url()));
+    await menu('Branch to new chat');
+    ({id:branchId} = await (await created).json());
+    assert.ok(branchId);
+    await page.waitForFunction(id => Helios.current.page === id && Helios.workspace.windows().some(w => w.focused && w.leaf.id === id), branchId);
+    await main.locator('.ws-win.focus').waitFor({timeout:4000});
+    assert.equal(await page.evaluate(id => Helios.data.list('chats').some(c => c.id === id), branchId), false);
+  } finally {
+    chatsUpdate.resolve();
+    await page.unrouteAll({behavior:'wait'});
+  }
+  await page.waitForFunction(id => Helios.workspace.windows().some(w => w.focused && w.leaf.id === id && w.pane.title() === 'Branch of Taxes'), branchId);
   await main.locator('.ws-win.focus').getByText('April 15.').waitFor();
   await menu('Move to Trash');
   await page.waitForFunction(() => !Helios.data.list('chats').some(c => c.title === 'Branch of Taxes'));

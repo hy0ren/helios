@@ -19,9 +19,12 @@ import { startServer } from '../../brain/src/server.ts';
 import { createChatService } from '../../brain/src/chat.ts';
 import { createHarness } from '../../brain/src/harness/session.ts';
 import { createGithubPullReview } from '../../brain/src/harness/pull-review.ts';
+import { createGitlabReview } from '../../brain/src/harness/gitlab-review.ts';
+import { createBitbucketReview } from '../../brain/src/harness/bitbucket-review.ts';
 import { createGithubPush } from '../../brain/src/harness/github-push.ts';
 import { createGithubPublish } from '../../brain/src/harness/github-publish.ts';
 import { createDispatcher } from '../../brain/src/harness/dispatch.ts';
+import { bashTool } from '../../brain/src/harness/tools/bash.ts';
 import { createTaskTool } from '../../brain/src/harness/tools/task.ts';
 import { createSessionTools } from '../../brain/src/harness/tools/sessions.ts';
 import { check } from '../../brain/src/harness/permissions.ts';
@@ -130,9 +133,16 @@ const backend = config => ({
     if (text === 'plain') { await wait(300); yield { t: 'text', v: 'Plain <img src=x onerror=alert(1)> reply' }; }
     if (text === 'Follow-up while editing') yield { t: 'text', v: 'Follow-up answer' };
     if (text.startsWith('review-link ')) yield { t: 'text', v: `[Inspect commit](${text.slice('review-link '.length)})` };
+    if (text.startsWith('merge-link ')) yield { t: 'text', v: `[Inspect merge request](${text.slice('merge-link '.length)})` };
+    if (text.startsWith('bitbucket-link ')) yield { t: 'text', v: `[Inspect Bitbucket review](${text.slice('bitbucket-link '.length)})` };
     if (text.startsWith('pull-link ')) yield { t: 'text', v: `[Inspect pull request](${text.slice('pull-link '.length)})` };
     if (text === 'source-links') yield {t:'text',v:'[Read the fixture](./source%20fixture.txt#L2-L3) and [blocked](../external.txt#L1).'};
     if (text.startsWith('repo-source ')) yield {t:'text',v:'[Read companion]('+text.slice('repo-source '.length)+'/readme.txt#L1)'};
+    if (text === 'Commit companion fixture') {
+      const git = 'git -C ' + JSON.stringify(config.dirs[0]);
+      const result = await ctx.runTool('bash',{command:`${git} add readme.txt && ${git} -c user.name=Fixture -c user.email=fixture@example.test commit -m companion`});
+      yield {t:'text',v:result.ok ? 'Committed the companion fixture' : result.output};
+    }
     if (text === 'markdown') for (const v of pieces(MD + '\n\n' + EVIL, 23)) { await wait(10); yield { t: 'text', v }; }
     if (text === 'edit') {
       const input = { path: '<img src=x onerror=alert(2)>.txt' };
@@ -142,9 +152,24 @@ const backend = config => ({
       yield { t: 'tool_call', id: 'w2', name: 'edit_file', input, risk: 'write' };
       yield { t: 'tool_result', id: 'w2', ok: true, summary: 'Revised second line', diff: '@@ -2 +2 @@\n-two\n+three' };
       yield { t: 'tool_call', id: 'w3', name: 'write_file', input: { path: 'notes/new.txt' }, risk: 'write' };
-      yield { t: 'tool_result', id: 'w3', ok: true, summary: 'Written notes/new.txt' };
+      yield { t: 'tool_result', id: 'w3', ok: true, summary: 'Written notes/new.txt', changes:[{path:'notes/new.txt',status:'A'}] };
       yield { t: 'tool_call', id: 'w4', name: 'write_file', input: { path: 'failed.txt' }, risk: 'write' };
       yield { t: 'tool_result', id: 'w4', ok: false, summary: 'Write failed' };
+      yield { t: 'tool_call', id: 'sh1', name: 'bash', input: {command:'node fixtures/partial-write.cjs'}, risk: 'exec' };
+      yield { t: 'tool_result', id: 'sh1', ok: false, summary: 'Command failed', changes: [{path:'notes/new.txt',diff:'@@ -1 +1,2 @@\n old\n+shell-change',observed:true}] };
+      yield { t: 'tool_call', id: 'provider-scan', name: 'Compare workspace changes', input: {}, risk: 'read' };
+      yield { t: 'tool_result', id: 'provider-scan', ok: true, summary: 'Compared workspace', changes: [
+        {path:'notes/new.txt',diff:'@@ -2 +2 @@\n-shell-change\n+provider-change',observed:'provider'},
+        {path:'notes/new.txt',diff:'@@ -2 +2 @@\n-provider-change\n+uncommitted-change',observed:'provider-worktree'},
+      ] };
+      yield { t: 'tool_call', id: 'native1', name: 'write native.ts', input: {}, risk: 'write' };
+      yield { t: 'tool_result', id: 'native1', ok: true, summary: 'Reviewed file lifetimes', changes: [
+        {path:'native.ts',status:'D'},
+        {path:'recreated.txt',diff:'--- recreated.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-former content'},
+        {path:'recreated.txt',status:'A'},
+        {path:'temp.txt',status:'A'}, {path:'temp.txt',status:'D'},
+        {path:'old-deleted.md',diff:'--- old-deleted.md\r\n+++ /dev/null\r\n@@ -1 +0,0 @@\r\n-former note'},
+      ] };
       yield { t: 'text', v: 'Edited the file.' };
     }
     if (text === 'team') {
@@ -163,14 +188,14 @@ const granted = join(dir, 'granted'); await mkdir(granted);
 const grants = { covers: async cwd => cwd === await realpath(granted) };   /* only this folder is granted */
 /* The real task and session tools, wired late as in main.ts. A session in `lost` has its subagents forgotten; restart() is a brain restart
    (a new harness and task tool on the same vault), which the server reaches through `live`. */
-const tools = [], lost = new Set();
+const tools = [bashTool], lost = new Set();
 let task = createTaskTool({ backendFactory: () => backend, runTool: (n, i, c) => runTool(n, i, c), tools: () => tools });
 tools.push(task, ...createSessionTools({ harness: () => harness }));
 const runTool = createDispatcher({ tools, permissions: { check: async (tool, input, c) => check(tool, input, { mode: c.mode, rules: { allow: [], deny: [] } }) } });
 const subs = { roles: id => lost.has(id) ? [] : task.subs.roles(id), tell: (id, ...a) => lost.has(id) ? undefined : task.subs.tell(id, ...a), followUp: (...a) => task.subs.followUp(...a),
   saved: id => task.subs.saved(id), restore: (...a) => task.subs.restore(...a) };
 const dataDir = join(dir, 'data'); await mkdir(dataDir, { mode: 0o700 });
-let prHead, prBase, reviseDuringFileRead, reviseDuringFetch, prPack, packedHead;
+let prHead, prBase, reviseDuringFileRead, reviseDuringFetch, prPack, packedHead, editedReadmeAt;
 let prCommentCount = 0, alternateComments = 0, prConflicted = false, prCheck = 'success', prMerged = false, watchPolls = 0;
 const pullRequests = [];
 const postedReviews = [];
@@ -190,8 +215,8 @@ const githubPullPack = async (target, head, use) => {
   if (reviseDuringFetch) { prHead = reviseDuringFetch; reviseDuringFetch = undefined; }
   await use(prPack);
 };
-let creationHead = 'a'.repeat(40);
-const creationBase = 'b'.repeat(40), createdPulls = [];
+let creationHead = 'a'.repeat(40), creationBase = 'b'.repeat(40);
+const createdPulls = [];
 let publicationBase='main', publicationDraft=true, publicationMerged=false;
 const mergeCommit='c'.repeat(40), submittedMerges=[];
 const githubPull = createGithubPullReview({ token:async () => 'fixture-github-token',
@@ -303,10 +328,12 @@ const githubPull = createGithubPullReview({ token:async () => 'fixture-github-to
   if (page.pathname === pull + '/files') {
     if (reviseDuringFileRead) { prHead = reviseDuringFileRead; reviseDuringFileRead = undefined; }
     if (page.searchParams.get('page') === '2') {
-      return Response.json([{filename:'second.txt',status:'modified',
+      return Response.json([{filename:'second.txt',sha:'d'.repeat(40),status:'modified',
         patch:'@@ -1,2 +1,2 @@\n-old second line\n-whitespace fixture\n+next page patch\n+whitespace    fixture',additions:2,deletions:2}]);
     }
-    return Response.json([{filename:'readme.txt',status:'modified',patch:'@@ -1 +1 @@\n-old line\n+fresh patch',additions:1,deletions:1},
+    const updated=prHead===editedReadmeAt;
+    return Response.json([{filename:'readme.txt',sha:(updated?'e':'f').repeat(40),status:'modified',
+      patch:'@@ -1 +1 @@\n-old line\n+'+(updated?'revised patch':'fresh patch'),additions:1,deletions:1},
       {filename:'public.txt',previous_filename:'.env',status:'renamed',patch:'PROTECTED_SENTINEL'}]);
   }
   if (page.pathname === pull + '/commits') return Response.json([{sha:prBase,commit:{message:'Local fixture commit'}}]);
@@ -387,7 +414,53 @@ const githubClone=async(repository,checkout)=>{
   await mkdir(join(checkout,'.git'),{recursive:true});
   await writeFile(join(checkout,'README.md'),'Downloaded repository fixture\n');
 };
-const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants, githubPull, githubPullPack, githubPush, githubPublish, githubClone, pullWatchIntervalMs:100 });
+let commitDraftInput, duringCommitDraft;
+const gitlabLink='https://gitlab.com/fixture/group/sample/-/merge_requests/42';
+const gitlabListQueries=[];
+const gitlabReview=createGitlabReview({fetch:async(url)=>{
+  const address=new URL(String(url)), path=address.pathname;
+  const endpoint='/api/v4/projects/fixture%2Fgroup%2Fsample/merge_requests/42';
+  if(path===endpoint.slice(0,-3)){
+    gitlabListQueries.push(address.searchParams);
+    return Response.json([{iid:42,web_url:gitlabLink,title:'GitLab fixture',state:'opened'}]);
+  }
+  if(path===endpoint)return Response.json({iid:42,web_url:gitlabLink,title:'GitLab fixture',description:'Project review',
+    diff_refs:{base_sha:'1'.repeat(40),start_sha:'2'.repeat(40),head_sha:'3'.repeat(40)}});
+  assert.equal(path,endpoint+'/diffs');
+  return Response.json([{old_path:'readme.txt',new_path:'readme.txt',diff:'@@ -1 +1 @@\n-previous\n+GitLab review change'}]);
+}});
+const bitbucketLink='https://bitbucket.org/fixture/sample/pull-requests/42';
+const bitbucketListQueries=[];
+const bitbucketReview=createBitbucketReview({fetch:async(url)=>{
+  const address=new URL(String(url)), path=address.pathname, root='/2.0/repositories/fixture/sample';
+  const head='a'.repeat(40), base='b'.repeat(40), spec='/'+head+'..'+base;
+  if(path===root+'/pullrequests'){
+    bitbucketListQueries.push(address.searchParams);
+    const state=address.searchParams.get('state');
+    return Response.json({values:[{id:42,links:{html:{href:bitbucketLink}},title:'Bitbucket fixture',state,
+      destination:{repository:{full_name:'fixture/sample'}}}]});
+  }
+  if(path===root+'/pullrequests/42')return Response.json({id:42,links:{html:{href:bitbucketLink}},title:'Bitbucket fixture',
+    source:{commit:{hash:head}},destination:{repository:{full_name:'fixture/sample'},commit:{hash:base}}});
+  if(path===root+'/diffstat'+spec)return Response.json({values:[{old:{path:'readme.txt'},new:{path:'readme.txt'}}]});
+  assert.equal(path,root+'/diff'+spec);
+  return new Response('diff --git a/readme.txt b/readme.txt\n--- a/readme.txt\n+++ b/readme.txt\n@@ -1 +1 @@\n-before\n+Bitbucket review change');
+}});
+const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants, githubPull, githubPullPack, githubPush, githubPublish, githubClone, pullWatchIntervalMs:100,
+  gitlabReview, bitbucketReview,
+  writeGitDraft:async (kind,changes)=>{
+    if(kind==='guide'){
+      assert.match(changes,/fresh patch/);
+      assert.match(changes,/next page patch/);
+      assert.doesNotMatch(changes,/PROTECTED_SENTINEL/);
+      await duringCommitDraft?.();
+      return JSON.stringify([{file:2,focus:true,note:'Inspect the second page behavior.',side:'right',line:2},
+        {file:1,focus:false,note:'Read the first change.',side:'left',line:900}]);
+    }
+    commitDraftInput=changes;
+    await duringCommitDraft?.();
+    return kind==='pull' ? 'Draft PR title\n\nDraft PR description' : 'Draft staged update';
+  } });
 let harness = await start();
 const live = new Proxy({}, { get: (_, k) => harness[k] });
 const restart = async () => {
@@ -482,6 +555,18 @@ try {
   }
   await page.locator('.ws-tab-new').click();
   assert.equal(await page.locator('.ws-tab[aria-selected=true]').innerText(), 'New chat');
+  await page.locator('.ws-tab-new').click();
+  await page.locator('.ws-tab-new').click();
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(() => {
+    const list=document.querySelector('.ws-tablist');
+    const tab=list.querySelector('.ws-tab-item.active').getBoundingClientRect();
+    const bounds=list.getBoundingClientRect();
+    return list.scrollWidth>list.clientWidth && tab.left>=bounds.left-1 && tab.right<=bounds.right+1;
+  });
+  await page.setViewportSize({width:1440,height:1000});
+  await page.locator('.ws-tab-item.active .ws-tab-close').click();
+  await page.locator('.ws-tab-item.active .ws-tab-close').click();
   await page.locator('.ws-tab-item.active .ws-tab-close').click();
   await page.locator('.ws-tab-item', { hasText: titles[B] }).locator('.ws-tab-close').click();
   await page.locator('.ws-tab-item', { hasText: titles[A] }).locator('.ws-tab').click();
@@ -716,7 +801,7 @@ try {
   assert.deepEqual(await sessions(), [], 'a bad folder creates nothing');
   const folder = join(dir, 'proj-folder'); await mkdir(folder);
   await dlg.locator('[name="cwd"]').fill(folder);
-  await dlg.locator('[name="backend"]').selectOption('Local coder');
+  await dlg.locator('[name="backend"]').selectOption('Local general');
   await dlg.locator('[name="mode"]').selectOption('default');
   await dlg.locator('button[type="submit"]').click();
   await dlg.waitFor({ state: 'detached' });
@@ -724,10 +809,10 @@ try {
   await proj.waitFor();
   assert.match(await proj.locator('.ws-head').innerText(), /proj-folder/);
   await page.waitForFunction(id => Helios.current.page === id, P);
-  await proj.locator('textarea').fill('Unsent project draft\nsecond line');
+  await proj.getByRole('textbox',{name:'Message',exact:true}).fill('Unsent project draft\nsecond line');
   await page.reload(); await signedIn(); await proj.waitFor();
-  assert.equal(await proj.locator('textarea').inputValue(), 'Unsent project draft\nsecond line', 'project draft survives reload');
-  await proj.locator('textarea').fill('');
+  assert.equal(await proj.getByRole('textbox',{name:'Message',exact:true}).inputValue(), 'Unsent project draft\nsecond line', 'project draft survives reload');
+  await proj.getByRole('textbox',{name:'Message',exact:true}).fill('');
 
   // It is listed under Projects, never under Recent.
   const group = label => page.locator('#tree .tree-group', { has: page.locator('.tree-ghead', { hasText: label }) });
@@ -792,7 +877,7 @@ try {
   await page.evaluate(id => Helios.workspace.close('project:' + id), Q);
   assert.equal(await wins().count(), 1);
 
-  const send = async text => { await proj.locator('textarea').fill(text); await proj.locator('textarea').press('Enter'); };
+  const send = async text => { await proj.getByRole('textbox',{name:'Message',exact:true}).fill(text); await proj.getByRole('textbox',{name:'Message',exact:true}).press('Enter'); };
   const idle = () => page.waitForFunction(() => { const w = [...document.querySelectorAll('.ws-win')].find(n => n.querySelector('.ws-proj-log')); return w && !w.dataset.s; });
 
   // plain: Daniel's line and the reply; the dot runs, then clears.
@@ -802,7 +887,7 @@ try {
   await idle();
   assert.equal(await proj.locator('.entry.me', { hasText: 'plain' }).count(), 1);
   await page.reload(); await signedIn(); await proj.waitFor();
-  assert.equal(await proj.locator('textarea').inputValue(), '', 'sent project draft stays cleared after reload');
+  assert.equal(await proj.getByRole('textbox',{name:'Message',exact:true}).inputValue(), '', 'sent project draft stays cleared after reload');
 
   // think: reasoning shows live above the reply, folds to "Thought for Ns", and is never replayed.
   await send('think');
@@ -819,14 +904,17 @@ try {
   expectMarkdown(await rendered(mdP));
   await writeFile(join(folder,'source fixture.txt'),'First\nSecond\nThird\nFourth\n');
   await send('source-links'); await idle();
-  await proj.getByRole('button',{name:'Read the fixture',exact:true}).click({timeout:4000});
-  const linkedFile=page.getByRole('dialog',{name:'Project files',exact:true});
-  await linkedFile.locator('mark').waitFor();
+  await proj.getByRole('button',{name:'Read the fixture',exact:true}).press('Enter',{timeout:4000});
+  const fileInspector=proj.getByRole('complementary',{name:'Workspace inspector',exact:true});
+  const linkedFile=fileInspector.getByRole('region',{name:'Project files',exact:true});
+  await linkedFile.locator('mark').waitFor({timeout:4000});
+  assert.equal(await page.getByRole('dialog',{name:'Project files',exact:true}).count(),0);
   assert.equal(await linkedFile.locator('mark').textContent(),'Second\nThird');
   assert.equal(await linkedFile.getByRole('spinbutton',{name:'First line'}).inputValue(),'2');
   assert.equal(await linkedFile.getByRole('spinbutton',{name:'Last line'}).inputValue(),'3');
-  await linkedFile.getByRole('button',{name:'Close',exact:true}).click();
-  await linkedFile.waitFor({state:'detached'});
+  assert.equal(await linkedFile.getByRole('heading',{name:'source fixture.txt',exact:true}).evaluate(heading=>heading===document.activeElement),true);
+  await fileInspector.getByRole('button',{name:'Close side panel',exact:true}).click();
+  await linkedFile.waitFor({state:'hidden'});
   assert.equal(await proj.getByRole('button',{name:'blocked',exact:true}).count(),0);
 
   // edit: a permission prompt makes the window need Daniel; Allow resolves it.
@@ -894,12 +982,13 @@ try {
   console.log('workspace: queued message keyboard editing preserves the current draft');
   assert.equal(await editTurn.locator('.ws-ask').count(), 1);
   assert.equal(await proj.getAttribute('data-s'), 'you');
+  await page.evaluate(()=>Helios.prefs.set('gitAutoReviewChanges','1'));
   await ask.getByRole('button', { name: 'Allow', exact: true }).click();
   await ask.waitFor({ state: 'detached' });
   await proj.locator('[data-ws-reply]', { hasText: 'Edited the file.' }).waitFor();
   await editTurn.locator('.ws-tool', { hasText: 'Wrote 2 lines' }).waitFor();
   const review = editTurn.locator('.ws-turn-review');
-  await review.getByText('Review changes (2 files)', { exact: true }).click();
+  await review.getByText('Review changes (6 files)', { exact: true }).click();
   const changed = review.locator('.ws-diff', { hasText: '<img src=x onerror=alert(2)>.txt' });
   await changed.locator('summary').click();
   await changed.locator('.ws-patch-add', { hasText: '+three' }).waitFor();
@@ -921,24 +1010,70 @@ try {
   await recordedDraft.fill('');
   await review.getByText('notes/new.txt', { exact: true }).click();
   await review.getByText('No patch recorded', { exact: true }).waitFor();
+  await review.locator('.ws-patch-add', {hasText:'+shell-change'}).waitFor();
+  await review.getByText('Workspace change observed during shell command',{exact:true}).waitFor();
+  await review.getByText('Workspace change observed during provider turn',{exact:true}).waitFor();
+  await review.getByText('Uncommitted change observed during provider turn',{exact:true}).waitFor();
+  const noNativePatch = review.locator('.ws-diff', {has:page.getByText('native.ts',{exact:true})});
+  await noNativePatch.locator('summary').click();
+  await noNativePatch.getByText('No patch recorded', {exact:true}).waitFor();
   assert.equal(await review.getByText('failed.txt', { exact: true }).count(), 0);
-  await proj.getByRole('button',{name:'Toggle side panel',exact:true}).click();
   const turnPanel = proj.locator('.ws-side-panel');
-  await turnPanel.getByRole('button',{name:'Diff source',exact:true}).click();
-  await page.getByRole('menuitemradio',{name:'Turn changes',exact:true}).click();
+  await turnPanel.waitFor();
+  await page.evaluate(()=>Helios.prefs.set('gitAutoReviewChanges',''));
   await turnPanel.getByRole('combobox',{name:'Review turn',exact:true}).waitFor();
   await turnPanel.getByRole('button',{name:'Find in diff',exact:true}).click();
   await turnPanel.getByRole('searchbox',{name:'Find in diff',exact:true}).fill('three');
   await turnPanel.getByText(/^1 of 1/).waitFor();
   await turnPanel.locator('.ws-patch-add').filter({hasText:'+three'}).waitFor();
-  assert.equal(await turnPanel.locator('[data-turn-patch]').count(),2);
+  assert.equal(await turnPanel.locator('[data-turn-patch]').count(),7);
+  const turnFile = name => turnPanel.locator('.ws-rv-card',{has:page.locator('.ws-rv-fname',{hasText:new RegExp('^'+name.replaceAll('.','\\.')+'$')})});
+  await turnFile('new.txt').getByText('Added',{exact:true}).waitFor();
+  await turnFile('native.ts').getByText('Deleted',{exact:true}).waitFor();
+  assert.equal(await turnFile('native.ts').getByRole('button',{name:'Open working copy of native.ts',exact:true}).count(),0);
+  await turnFile('old-deleted.md').getByText('Deleted',{exact:true}).waitFor();
+  await turnFile('recreated.txt').getByText('Modified',{exact:true}).waitFor();
+  await turnFile('recreated.txt').getByRole('button',{name:'Open working copy of recreated.txt',exact:true}).waitFor();
+  await turnFile('temp.txt').getByText('Added then deleted',{exact:true}).waitFor();
+  await turnPanel.getByText('Workspace change observed during shell command',{exact:true}).waitFor();
+  await turnPanel.getByText('Workspace change observed during provider turn',{exact:true}).waitFor();
+  await turnPanel.getByText('Uncommitted change observed during provider turn',{exact:true}).waitFor();
+  const changedFilePath = join(folder,'notes','new.txt');
+  await mkdir(join(folder,'notes'),{recursive:true});
+  await writeFile(changedFilePath,'intro\nold\nuncommitted-change\n');
+  await turnPanel.getByRole('button',{name:'Review actions',exact:true}).click();
+  await page.getByText('Filter changed files',{exact:true}).click();
+  await turnPanel.getByRole('searchbox',{name:'Filter changed files',exact:true}).fill('new.txt');
+  const recordedFile = fileInspector.getByRole('region',{name:'Project files',exact:true});
+  const openRecordedLine = turnFile('new.txt').getByRole('button',{name:'Open notes/new.txt at recorded line 2',exact:true}).last();
+  await openRecordedLine.press('Enter',{timeout:4000});
+  await recordedFile.getByText('Line 3',{exact:true}).waitFor();
+  assert.equal(await recordedFile.locator('mark').textContent(),'uncommitted-change');
+  await turnPanel.getByRole('button',{name:'Review',exact:true}).click();
+  await turnPanel.getByRole('combobox',{name:'Review turn',exact:true}).waitFor();
+  const rememberedFilter=turnPanel.getByRole('searchbox',{name:'Filter changed files',exact:true});
+  assert.equal(await rememberedFilter.inputValue(),'new.txt');
+  await turnFile('new.txt').getByText('Added',{exact:true}).waitFor();
+  await rememberedFilter.press('Escape');
+  await writeFile(changedFilePath,'uncommitted-change\nold\nuncommitted-change\n');
+  const inlineRecordedLine = review.locator('.ws-diff',{hasText:'notes/new.txt'}).getByRole('button',{name:'Open notes/new.txt at recorded line 2',exact:true}).last();
+  await inlineRecordedLine.click();
+  await recordedFile.getByText('Recorded line could not be located in the working copy',{exact:true}).waitFor();
+  assert.equal(await recordedFile.locator('mark').count(),0);
+  await turnPanel.getByRole('button',{name:'Review',exact:true}).click();
+  await turnPanel.getByRole('combobox',{name:'Review turn',exact:true}).waitFor();
+  await rm(changedFilePath);
+  const deletedRecordedFile = review.locator('.ws-diff',{hasText:'old-deleted.md'});
+  await deletedRecordedFile.locator('summary').click();
+  await deletedRecordedFile.getByRole('button',{name:'Copy patch',exact:true}).waitFor();
+  assert.equal(await deletedRecordedFile.getByRole('button',{name:'Open working copy of old-deleted.md',exact:true}).count(),0);
   assert.equal(await turnPanel.locator('img, script').count(),0);
   assert.equal(await turnPanel.getByRole('button',{name:'Commit',exact:true}).count(),0);
   await turnPanel.getByRole('button',{name:'Close side panel',exact:true}).click();
   await followTurn.getByText('Follow-up answer', { exact: true }).waitFor();
   assert.equal(await editTurn.getByText('Edited the file.', { exact: true }).count(), 1);
   assert.equal(await followTurn.locator('.ws-diff, .ws-queued').count(), 0);
-  const recall = proj.locator('textarea');
+  const recall = proj.getByRole('textbox',{name:'Message',exact:true});
   await recall.press('ArrowUp');
   assert.equal(await recall.inputValue(), 'Follow-up while editing');
   await recall.press('ArrowUp');
@@ -1224,8 +1359,17 @@ try {
   await find.fill('Edited the file.');
   await findStatus.getByText('1 of 1', {exact:true}).waitFor();
   await proj.getByRole('button',{name:'Close find',exact:true}).click();
-  await review.getByText('Review changes (2 files)', { exact: true }).waitFor();
-  assert.equal(await review.locator('details.ws-diff').count(), 2);
+  await review.getByText('Review changes (6 files)', { exact: true }).waitFor();
+  assert.equal(await review.locator('details.ws-diff').count(), 6);
+  await review.locator(':scope > summary').click();
+  await review.getByText('notes/new.txt', {exact:true}).click();
+  await review.locator('.ws-patch-add', {hasText:'+shell-change'}).waitFor();
+  await review.getByText('Workspace change observed during shell command',{exact:true}).waitFor();
+  await review.getByText('Workspace change observed during provider turn',{exact:true}).waitFor();
+  await review.getByText('Uncommitted change observed during provider turn',{exact:true}).waitFor();
+  await noNativePatch.locator('summary').click();
+  await noNativePatch.getByText('No patch recorded', {exact:true}).waitFor();
+  await noNativePatch.getByText('Deleted',{exact:true}).waitFor();
   assert.equal(await followTurn.getByText('Follow-up answer', { exact: true }).count(), 1);
   assert.equal(await cancelledTurn.getByText('Cancelled before starting', { exact: true }).count(), 1);
   assert.equal(await cancelledTurn.locator('[data-ws-reply]').count(), 0);
@@ -1259,7 +1403,7 @@ try {
   assert.equal(await win(B).locator('[data-cx="local"]').getAttribute('aria-pressed'), 'true');
   await sendTo(L, 'local note', projTitle);
   await page.reload(); await signedIn(); await proj.waitFor();
-  const projectDraft = proj.locator('textarea');
+  const projectDraft = proj.getByRole('textbox',{name:'Message',exact:true});
   assert.equal(await projectDraft.inputValue(), 'From Lima:\n> local note\n> line two\n\n');
   await proj.locator('[data-wp="model"]').click();
   await page.getByRole('group', {name:'Model and intelligence'}).getByRole('option', {name:/^Claude(,|$)/}).click();
@@ -1271,7 +1415,7 @@ try {
   await projectDraft.fill('');
   await sendTo(L, 'local note', projTitle);
   await page.locator('.toast', { hasText: 'This came from local-only data. Send it to a window on a local model.' }).waitFor();
-  assert.equal(await proj.locator('textarea').inputValue(), '');
+  assert.equal(await proj.getByRole('textbox',{name:'Message',exact:true}).inputValue(), '');
   assert.equal(requests.length, sentBefore, 'Send to sends nothing');
   // Alone: the menu says so.
   while (await wins().count() > 1) await page.locator('.ws-win:not(:has(.ws-proj-log)) [data-ws="close"]').first().click();
@@ -1797,7 +1941,7 @@ try {
   await page.waitForFunction(id => Helios.current.page===id,forkId);
   await fork.getByRole('button', { name: 'Close window' }).click();
   await fork.waitFor({ state: 'detached' });
-  await proj.locator('textarea').fill('Keep this source draft');
+  await proj.getByRole('textbox',{name:'Message',exact:true}).fill('Keep this source draft');
   await followTurn.getByRole('button', { name: 'Edit in new session', exact: true }).click();
   await fork.getByText('Edited the file.', { exact: true }).waitFor();
   await until(async () => await fork.locator('textarea').inputValue() === 'Follow-up while editing', 'fork receives the edited prompt');
@@ -2268,7 +2412,7 @@ try {
   assert.equal(await newSession.locator('[name="checkout"]').inputValue(),'worktree');
   await newSession.locator('[name="worktreeName"]').fill('isolated-session');
   assert.equal(await newSession.locator('[name="worktreeBranch"]').inputValue(),'feature/isolated-session');
-  await newSession.locator('[name="backend"]').selectOption('Local coder');
+  await newSession.locator('[name="backend"]').selectOption('Local general');
   await newSession.getByRole('button', { name: 'Create', exact: true }).click();
   await newSession.waitFor({ state: 'detached' });
   await page.waitForFunction(id => Helios.current.section === 'chats' && Helios.current.page !== id, gitId);
@@ -2463,13 +2607,99 @@ try {
   assert.equal(denied.status,401);
   assert.equal(pullRequests.length,0);
   await assert.rejects(harness.pullReview(gitId,'https://github.com/another/project/pull/42'), /different repository/i);
+  await assert.rejects(harness.hostedPullReview(gitId,'gitlab',gitlabLink),/different repository/i);
+  assert.deepEqual(await harness.hostedReviewRepositories(gitId,'gitlab'),{repositories:[]});
+  await assert.rejects(harness.hostedPullReview(gitId,'bitbucket',bitbucketLink),/different repository/i);
+  git(repo,'remote','add','gitlab-fixture','git@gitlab.com:fixture/group/sample.git');
+  git(repo,'remote','add','gitlab-duplicate','https://gitlab.com/fixture/group/sample.git');
+  git(repo,'remote','add','gitlab-secondary','https://gitlab.com/fixture/group/second.git');
+  assert.deepEqual(await harness.hostedReviewRepositories(gitId,'gitlab'),{repositories:['fixture/group/sample','fixture/group/second']});
+  await assert.rejects(harness.listHostedReviews(gitId,'gitlab','outside/fixture',{state:'opened',query:'',page:1}),/different repository/i);
+  await assert.rejects(harness.listHostedReviews(gitId,'bitbucket','outside/fixture',{state:'opened',query:'',page:1}),/different repository/i);
+  await harness.send(gitId,'merge-link '+gitlabLink);
+  await proj.getByRole('link',{name:'Inspect merge request',exact:true}).click();
+  const gitlab=page.getByRole('dialog',{name:'GitLab merge request review',exact:true});
+  await gitlab.getByRole('heading',{name:'GitLab fixture',exact:true}).waitFor();
+  await gitlab.getByText('readme.txt',{exact:true}).click();
+  await gitlab.getByText('+GitLab review change',{exact:true}).waitFor();
+  await gitlab.getByRole('button',{name:'Close',exact:true}).click();
+  await sessionMenu.click();
+  await page.getByRole('menuitem',{name:'Browse GitLab merge requests',exact:true}).click();
+  const gitlabList=page.getByRole('dialog',{name:'GitLab merge requests',exact:true});
+  await gitlabList.getByRole('button',{name:'!42 GitLab fixture',exact:true}).waitFor();
+  await gitlabList.getByRole('combobox',{name:'GitLab repository',exact:true}).click();
+  await page.getByRole('option',{name:'fixture/group/second',exact:true}).waitFor();
+  await gitlabList.getByRole('combobox',{name:'GitLab repository',exact:true}).press('Escape');
+  await gitlabList.getByRole('searchbox',{name:'Search titles',exact:true}).fill('GitLab fixture');
+  await gitlabList.getByRole('searchbox',{name:'Search titles',exact:true}).press('Enter');
+  await gitlabList.getByRole('button',{name:'!42 GitLab fixture',exact:true}).click();
+  assert.equal(gitlabListQueries.at(-1).get('search'),'GitLab fixture');
+  await gitlab.getByRole('heading',{name:'GitLab fixture',exact:true}).waitFor();
+  await gitlab.getByRole('button',{name:'Close',exact:true}).click();
+  git(repo,'remote','add','bitbucket-fixture','git@bitbucket.org:fixture/sample.git');
+  await harness.send(gitId,'bitbucket-link '+bitbucketLink);
+  await proj.getByRole('link',{name:'Inspect Bitbucket review',exact:true}).click();
+  const bitbucket=page.getByRole('dialog',{name:'Bitbucket pull request review',exact:true});
+  await bitbucket.getByRole('heading',{name:'Bitbucket fixture',exact:true}).waitFor();
+  await bitbucket.getByText('readme.txt',{exact:true}).click();
+  await bitbucket.getByText('+Bitbucket review change',{exact:true}).waitFor();
+  await bitbucket.getByRole('button',{name:'Close',exact:true}).click();
+  await sessionMenu.click();
+  await page.getByRole('menuitem',{name:'Browse Bitbucket pull requests',exact:true}).click();
+  const bitbucketList=page.getByRole('dialog',{name:'Bitbucket pull requests',exact:true});
+  const bitbucketResult=bitbucketList.getByRole('button',{name:'#42 Bitbucket fixture',exact:true});
+  await bitbucketResult.waitFor();
+  await bitbucketList.getByRole('combobox',{name:'Pull request state',exact:true}).click();
+  await page.getByRole('option',{name:'Merged',exact:true}).click();
+  await bitbucketList.getByText('Merged',{exact:true}).filter({visible:true}).last().waitFor();
+  await bitbucketList.getByRole('searchbox',{name:'Search titles',exact:true}).fill('Bitbucket fixture');
+  await bitbucketList.getByRole('searchbox',{name:'Search titles',exact:true}).press('Enter');
+  await bitbucketResult.click();
+  assert.equal(bitbucketListQueries.at(-1).get('state'),'MERGED');
+  assert.equal(bitbucketListQueries.at(-1).get('q'),'title ~ "Bitbucket fixture"');
+  await bitbucket.getByRole('heading',{name:'Bitbucket fixture',exact:true}).waitFor();
+  await bitbucket.getByRole('button',{name:'Close',exact:true}).click();
   assert.equal(pullRequests.length,0);
+  await page.evaluate(()=>Helios.prefs.set('gitAutoReviewPulls','1'));
   await harness.send(gitId,'pull-link ' + pull);
-  await proj.getByRole('link', { name:'Inspect pull request' }).click();
   const pr = page.getByRole('dialog', { name:'Pull request review', exact:true });
   await pr.getByRole('heading', { name:'#42 Improve the editor' }).waitFor();
+  const replayPage = await page.context().newPage();
+  try {
+    await replayPage.goto(page.url());
+    await replayPage.getByRole('link',{name:'Inspect pull request',exact:true}).waitFor();
+    await replayPage.locator('.ws-win.focus[data-s=""]').waitFor();
+    assert.equal(await replayPage.getByRole('dialog',{name:'Pull request review',exact:true}).count(),0);
+  } finally { await replayPage.close(); }
+  await page.evaluate(()=>Helios.prefs.set('gitAutoReviewPulls',''));
   await pr.getByText('fixture summary', { exact:true }).waitFor();
   const prView = pr.getByLabel('Pull request view');
+  const guideHead=prHead;
+  duringCommitDraft=async()=>{prHead=history.ancestor;};
+  await assert.rejects(harness.writePullGuide(gitId,pull,prBase+'.'+guideHead,AbortSignal.timeout(30_000)),/pull request changed/i);
+  duringCommitDraft=undefined;
+  prHead=guideHead;
+  await prView.selectOption('guide');
+  await pr.getByRole('button',{name:'Write guide',exact:true}).press('Enter');
+  await pr.getByText('Inspect the second page behavior.',{exact:true}).waitFor();
+  await restart();
+  const savedGuide = await harness.readPullGuide(gitId,pull,prBase+'.'+prHead);
+  assert.equal(savedGuide.guide.entries[0].path,'second.txt');
+  assert.deepEqual(savedGuide.guide.entries[0].anchor,{side:'right',line:2});
+  assert.equal(savedGuide.guide.entries[1].anchor,undefined);
+  await prView.selectOption('');
+  await prView.selectOption('guide');
+  await pr.getByRole('button',{name:'Rewrite guide',exact:true}).waitFor();
+  await pr.getByRole('button',{name:'Review second.txt at new line 2',exact:true}).press('Enter');
+  await pr.getByText('+next page patch',{exact:true}).waitFor();
+  const guidedLine=pr.locator('.ws-pull-target').filter({hasText:'+whitespace    fixture'});
+  await guidedLine.waitFor();
+  assert.equal(await guidedLine.evaluate(line=>line===document.activeElement),true);
+  await pr.getByRole('button',{name:'Draft inline note',exact:true}).click();
+  await pr.getByRole('textbox',{name:'Inline review note for second.txt:2 (added)',exact:true}).waitFor();
+  await pr.locator('.ws-pull-editor').getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal(await prView.inputValue(),'files');
+  await prView.selectOption('');
   await prView.selectOption('files');
   const firstViewed=pr.getByRole('checkbox',{name:'Viewed readme.txt',exact:true});
   const initialReviewRevision=prBase+'.'+prHead;
@@ -2549,14 +2779,31 @@ try {
   await prView.selectOption('checks');
   await pr.getByText('Unit tests · Success', { exact:true }).waitFor();
   await pr.getByText('External CI · Failure', { exact:true }).waitFor();
-  prHead = history.ancestor;
+  prHead = editedReadmeAt = history.ancestor;
+  assert.deepEqual(await harness.readPullGuide(gitId,pull,prBase+'.'+prHead),{guide:null,rewrite:true});
   await assert.rejects(harness.markPullFile(gitId,{link:pull,revision:initialReviewRevision,page:1,path:'readme.txt',viewed:false}),/pull request changed/i);
   const newReview=await harness.pullReview(gitId,pull,{section:'files',revision:prBase+'.'+prHead,page:1});
-  assert.equal(newReview.files.find(file=>file.path==='readme.txt').viewed,false);
+  const revisedReadme=newReview.files.find(file=>file.path==='readme.txt');
+  assert.equal(revisedReadme.viewed,false);
+  assert.equal(revisedReadme.changedSinceViewed,true);
+  const unchangedPage=await harness.pullReview(gitId,pull,{section:'files',revision:prBase+'.'+prHead,page:2});
+  assert.equal(unchangedPage.files.find(file=>file.path==='second.txt').viewed,true);
   await prView.selectOption('commits');
   await pr.getByText('The pull request changed. Refresh the review.', { exact:true }).waitFor();
   await pr.getByRole('button', { name:'Refresh', exact:true }).click();
   await pr.getByText(/Local fixture commit/).waitFor();
+  await page.evaluate(()=>Helios.prefs.set('gitFileExpansion','expanded'));
+  await prView.selectOption('files');
+  await pr.getByText('Changed since viewed',{exact:true}).waitFor();
+  assert.equal(await firstViewed.evaluate(input=>input.closest('details').open),true);
+  await pr.getByText('+revised patch',{exact:true}).waitFor();
+  await pr.getByRole('button',{name:'Next',exact:true}).click();
+  const carriedViewed=pr.getByRole('checkbox',{name:'Viewed second.txt',exact:true});
+  await carriedViewed.waitFor();
+  assert.equal(await carriedViewed.isChecked(),true);
+  assert.equal(await carriedViewed.evaluate(input=>input.closest('details').open),false);
+  await page.evaluate(()=>Helios.prefs.set('gitFileExpansion',''));
+  await prView.selectOption('commits');
   await pr.getByText('readme.txt:1 (added) · Earlier revision',{exact:true}).waitFor();
   assert.equal(await pr.getByRole('button',{name:'Copy current review'}).isDisabled(),true);
   await assert.rejects(harness.savePullDraft(gitId,pull,{revision:initialReviewRevision,page:1,path:'readme.txt',side:'right',line:1,
@@ -2577,7 +2824,7 @@ try {
   await pr.getByText('Draft deleted',{exact:true}).waitFor();
   assert.deepEqual(await harness.pullDrafts(gitId,pull),{drafts:[]});
   await prView.selectOption('files');
-  await pr.getByText('readme.txt',{exact:true}).click();
+  await pr.getByText('Changed since viewed',{exact:true}).waitFor();
   await pr.getByRole('button',{name:'Draft inline note',exact:true}).click();
   await pr.getByRole('textbox',{name:'Inline review note for readme.txt:1 (removed)'}).fill('Please retain this behavior.');
   await pr.getByRole('button',{name:'Save draft',exact:true}).click();
@@ -3070,6 +3317,14 @@ try {
   const previousGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
   process.env.GIT_CONFIG_GLOBAL = '/dev/null';
   try {
+    duringCommitDraft=async()=>{
+      git(commitRepo,'add','--','commit-me.txt');
+    };
+    await assert.rejects(harness.draftCommitMessage(commitSession),/Staged changes moved/);
+    duringCommitDraft=undefined;
+    await writeFile(commitFile,'reviewed staged content\n');
+    git(commitRepo,'add','--','commit-me.txt');
+    await writeFile(commitFile,'working content\n');
     const pending = await page.evaluate(url=>Helios.call('POST',url+'/preview-commit',{message:'Fixture commit'}),commitURL);
     await assert.rejects(page.evaluate(({url,revision})=>Helios.call('POST',url+'/submit-commit',{message:'Fixture commit',revision}),
       {url:commitURL,revision:pending.revision}),/Step-up required/);
@@ -3079,6 +3334,12 @@ try {
     const openCommit = gitDialog.getByRole('button',{name:'Commit staged changes',exact:true});
     const commitDialog = page.getByRole('dialog',{name:'Commit staged changes',exact:true});
     await openCommit.click();
+    await commitDialog.getByRole('button',{name:'Draft commit message',exact:true}).press('Enter');
+    await commitDialog.getByText('Draft ready to edit',{exact:true}).waitFor();
+    assert.equal(await commitDialog.getByRole('textbox',{name:'Commit message'}).inputValue(),'Draft staged update');
+    assert.match(commitDraftInput,/\+reviewed staged content/);
+    assert.doesNotMatch(commitDraftInput,/working content/);
+    await assert.rejects(readFile(join(commitRepo,'.git/refs/heads/main')),{code:'ENOENT'});
     await commitDialog.getByRole('textbox',{name:'Commit message'}).fill('Fixture commit');
     await commitDialog.getByRole('button',{name:'Review commit',exact:true}).click();
     await commitDialog.getByText('commit-me.txt',{exact:true}).waitFor();
@@ -3103,6 +3364,7 @@ try {
   git(publication,'init','-q','-b','topic/test');
   await mkdir(join(publication,'.git/refs/heads/topic'));
   const publicationHistory = await writeGitHistory(publication,'topic/test');
+  creationBase=publicationHistory.base;
   git(publication,'remote','add','upstream','https://github.com/fixture/publication.git');
   git(publication,'remote','add','origin','git@github.com:fork/publication.git');
   const {id:publicationId}=await harness.create({cwd:publication,backend:'Local coder',mode:'default'});
@@ -3145,10 +3407,23 @@ try {
     {api:publicationApi,draft,revision:reviewed.revision});
   await assert.rejects(publishWithoutStep(),/step-up required/i);
   assert.equal(createdPulls.length,0);
+  duringCommitDraft=async()=>{ creationBase=publicationHistory.ancestor; };
+  await assert.rejects(harness.draftPullCreation(publicationId,{
+    repository:draft.repository,headRepository:draft.headRepository,base:draft.base
+  },AbortSignal.timeout(30_000)),/branches or draft changed/i);
+  duringCommitDraft=undefined;
+  creationBase=publicationHistory.base;
   await gitDialog.getByRole('button',{name:'Create pull request',exact:true}).click();
   const createPull=page.getByRole('dialog',{name:'Create pull request',exact:true});
   await createPull.getByLabel('Source repository').selectOption(draft.headRepository);
   await createPull.getByLabel('Target repository').selectOption(draft.repository);
+  await createPull.getByRole('button',{name:'Draft pull request',exact:true}).press('Enter');
+  await createPull.getByText('Draft ready to edit',{exact:true}).waitFor();
+  assert.equal(await createPull.getByLabel('Title',{exact:true}).inputValue(),'Draft PR title');
+  assert.equal(await createPull.getByLabel('Description',{exact:true}).inputValue(),'Draft PR description');
+  assert.match(commitDraftInput,/\+branch-only version/);
+  assert.doesNotMatch(commitDraftInput,/base-only version/);
+  assert.equal(createdPulls.length,0);
   await createPull.getByLabel('Title',{exact:true}).fill(draft.title);
   await createPull.getByLabel('Description',{exact:true}).fill(draft.body);
   await createPull.getByLabel('Create as draft').check();
@@ -3342,7 +3617,7 @@ try {
   const backgroundCheckout=backgroundSetup.locator('[name=checkout]'), backgroundModel=backgroundSetup.locator('[name=backend]'),
     backgroundMode=backgroundSetup.locator('[name=mode]');
   await backgroundCheckout.selectOption('worktree');
-  await backgroundModel.selectOption('Local coder');
+  await backgroundModel.selectOption('Local general');
   await backgroundMode.selectOption('plan');
   const backgroundBase=backgroundSetup.locator('[name=worktreeStart]');
   await backgroundBase.locator('option[value="refs/remotes/origin/main"]').waitFor({state:'attached'});
@@ -3375,7 +3650,7 @@ try {
   assert.equal(await page.evaluate(()=>Helios.current.page),beforeBackground);
   assert.equal(await backgroundMode.inputValue(),'plan');
   assert.equal(await backgroundCheckout.inputValue(),'worktree');
-  assert.equal(await backgroundModel.inputValue(),'Local coder');
+  assert.equal(await backgroundModel.inputValue(),'Local general');
   assert.equal(await backgroundBase.inputValue(),'refs/remotes/origin/main');
   const firstStarted=harness.list().find(row=>row.title===firstTask);
   assert.ok(firstStarted);
@@ -3420,7 +3695,7 @@ try {
   const compareBase=compareSetup.locator('[name=worktreeStart]');
   await compareBase.locator('option[value="refs/remotes/origin/main"]').waitFor({state:'attached'});
   await compareBase.selectOption('refs/remotes/origin/main');
-  await compareSetup.locator('[name=backend]').selectOption('Local coder');
+  await compareSetup.locator('[name=backend]').selectOption('Local general');
   await compareSetup.locator('[data-compare-toggle]').click();
   await compareSetup.locator('[data-compare-rows] [data-compare-backend]').selectOption('Claude');
   await compareSetup.locator('[data-compare-version]').fill('sonnet');
@@ -3438,7 +3713,7 @@ try {
   const compareInput=compared.request().postDataJSON();
   assert.equal(compareInput.firstMessage,compareTask);
   assert.equal(compareInput.worktree.start,'refs/remotes/origin/main');
-  assert.deepEqual(compareInput.models.map(model=>model.backend),['Local coder','Claude']);
+  assert.deepEqual(compareInput.models.map(model=>model.backend),['Local general','Claude']);
   assert.equal(compareInput.models[1].model,'sonnet');
   const partial=await compared.json();
   assert.equal(partial.results.length,2);
@@ -3457,7 +3732,7 @@ try {
   await comparisonRegion.getByRole('button',{name:/^Open .*chat$/}).nth(1).waitFor();
   assert.equal(await comparisonRegion.getByRole('button',{name:/^Open .*chat$/}).count(),2);
   const comparedSessions=compareResults.map(result=>harness.get(result.id));
-  assert.deepEqual(comparedSessions.map(session=>session.backend),['Local coder','Claude']);
+  assert.deepEqual(comparedSessions.map(session=>session.backend),['Local general','Claude']);
   assert.equal(comparedSessions[1].model,'sonnet');
   assert.notEqual(comparedSessions[0].cwd,comparedSessions[1].cwd);
   for(const session of comparedSessions) {
@@ -3783,7 +4058,8 @@ try {
   await page.waitForFunction(id=>Helios.current.page===id,multiRepoId);
   await page.evaluate(({id,repo})=>Helios.call('POST','/api/harness/sessions/'+id+'/messages',{text:'repo-source '+repo}),{id:multiRepoId,repo:companionRepo});
   await page.locator('.ws-win.focus').getByRole('button',{name:'Read companion',exact:true}).click();
-  const companionFiles=page.getByRole('dialog',{name:'Project files',exact:true});
+  const companionInspector=page.locator('.ws-win.focus').getByRole('complementary',{name:'Workspace inspector',exact:true});
+  const companionFiles=companionInspector.getByRole('region',{name:'Project files',exact:true});
   const checkoutSelect=companionFiles.getByRole('combobox',{name:'Repository',exact:true});
   await companionFiles.locator('mark').waitFor({timeout:5000});
   assert.match(await checkoutSelect.textContent(),/companion-repo-/);
@@ -3796,8 +4072,8 @@ try {
   assert.equal(await companionFiles.locator('mark').count(),0);
   await companionFiles.getByRole('button',{name:'readme.txt',exact:true}).click();
   await companionFiles.getByText('main changes',{exact:true}).waitFor();
-  await companionFiles.getByRole('button',{name:'Close',exact:true}).click();
-  await companionFiles.waitFor({state:'detached'});
+  await companionInspector.getByRole('button',{name:'Close side panel',exact:true}).click();
+  await companionFiles.waitFor({state:'hidden'});
   await assert.rejects(page.evaluate(({id,root})=>Helios.call('GET','/api/harness/sessions/'+id+'/files?'+new URLSearchParams({
     kind:'file',path:'README.md',repository:root
   })),{id:multiRepoId,root:dir}),/saved additional directory/);
@@ -3813,6 +4089,16 @@ try {
   await multiRepoReview.getByText('readme.txt',{exact:true}).click();
   await multiRepoReview.getByText('+main changes',{exact:true}).waitFor();
   await multiRepoReview.getByRole('button',{name:'Close',exact:true}).click();
+  await page.evaluate(()=>Helios.prefs.set('gitAutoReviewChanges','1'));
+  await page.evaluate(id=>Helios.call('POST','/api/harness/sessions/'+id+'/messages',{text:'Commit companion fixture'}),multiRepoId);
+  const committing = page.locator('.ws-win.focus');
+  const commitTurn = committing.locator('.ws-turn',{has:page.getByText('Commit companion fixture',{exact:true})});
+  await commitTurn.getByRole('button',{name:'Allow',exact:true}).click();
+  await commitTurn.getByText('Committed the companion fixture',{exact:true}).waitFor();
+  const committedReview = committing.locator('.ws-side-panel');
+  await committedReview.locator('.ws-patch-add',{hasText:'+companion changes'}).waitFor();
+  await committedReview.getByRole('button',{name:'Close side panel',exact:true}).click();
+  await page.evaluate(()=>Helios.prefs.set('gitAutoReviewChanges',''));
   console.log('workspace: one session reviews two repositories independently');
   await page.locator('#tree [data-add="ws-organize-projects"]').click();
   await organize.locator(`[data-project-folder="${mainRepo}"]`).getByRole('button',{name:'Repositories',exact:true}).click();

@@ -1,8 +1,7 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 
 export type Level = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export const LEVELS: readonly Level[] = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -45,9 +44,12 @@ export function clamp(levels: readonly Level[], wanted: Level): Level | undefine
 
 const ARGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--setting-sources', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', '', '--disallowedTools', '*'];
 // An initialize control request: no model call, no usage.
-function probeClaude(): Promise<unknown> {
+type Track = (child: ChildProcess) => ChildProcess;
+
+function probeClaude(signal?: AbortSignal, track: Track = c => c): Promise<unknown> {
+  if (signal?.aborted) return Promise.reject(new Error('capabilities closed'));
   return new Promise((resolve, reject) => {
-    const child = spawn('claude', ARGS, { stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = track(spawn('claude', ARGS, { stdio: ['pipe', 'pipe', 'ignore'], signal }));
     let buf = '', done = false;
     const end = (err?: Error, v?: unknown) => { if (done) return; done = true; clearTimeout(timer); child.kill(); err ? reject(err) : resolve(v); };
     const timer = setTimeout(() => end(new Error('claude initialize timed out')), 10_000);
@@ -78,10 +80,11 @@ export function parseAntigravityModels(stdout: string): { id: string; label: str
   return out;
 }
 
-async function probeAntigravity(home: string): Promise<{ id: string; label: string }[]> {
+async function probeAntigravity(home: string, signal?: AbortSignal, track: Track = c => c): Promise<{ id: string; label: string }[]> {
   for (const bin of ['agy', join(home, '.local/bin/agy'), join(home, '.antigravity/bin/agy'), '/opt/homebrew/bin/agy', '/usr/local/bin/agy']) {
+    if (signal?.aborted) break;
     try {
-      const { stdout } = await promisify(execFile)(bin, ['models'], { timeout: 10_000 });
+      const stdout = await new Promise<string>((ok, bad) => { track(execFile(bin, ['models'], { timeout: 10_000, signal }, (e, out) => e ? bad(e) : ok(out))); });
       const parsed = parseAntigravityModels(stdout);
       if (parsed.length) return parsed;
     } catch { /* try next path */ }
@@ -90,8 +93,16 @@ async function probeAntigravity(home: string): Promise<{ id: string; label: stri
 }
 
 export function createCapabilities(o: { probe?: () => Promise<unknown>; probeAgy?: () => Promise<{ id: string; label: string }[]>; home?: string; now?: () => number } = {}) {
-  const probe = o.probe ?? probeClaude, home = o.home ?? homedir(), now = o.now ?? Date.now;
-  const probeAgy = o.probeAgy ?? (o.probe ? async () => [] : () => probeAntigravity(home));
+  // Closing kills probes still running and waits for them to exit (claude writes ~/.claude.json on its way out),
+  // so no claude or agy process outlives the brain.
+  const closing = new AbortController(), live = new Set<ChildProcess>();
+  const track: Track = child => {
+    live.add(child);
+    child.once('exit', () => live.delete(child)).once('error', () => { if (child.pid === undefined) live.delete(child); });
+    return child;
+  };
+  const probe = o.probe ?? (() => probeClaude(closing.signal, track)), home = o.home ?? homedir(), now = o.now ?? Date.now;
+  const probeAgy = o.probeAgy ?? (o.probe ? async () => [] : () => probeAntigravity(home, closing.signal, track));
   let cached: { at: number; value: Capabilities } | undefined, failedAt: number | undefined, inflight: Promise<Record<string, ModelCaps>> | undefined;
   let agyCached: { at: number; models: { id: string; label: string }[] } | undefined, agyInflight: Promise<{ id: string; label: string }[]> | undefined;
   async function readCodex() {
@@ -123,6 +134,11 @@ export function createCapabilities(o: { probe?: () => Promise<unknown>; probeAgy
   }
   return {
     all,
+    close: async () => {
+      closing.abort();
+      const exited = Promise.all([...live].map(child => new Promise(ok => child.once('exit', ok))));
+      await Promise.race([exited, new Promise(ok => setTimeout(ok, 3000).unref())]);
+    },
     claude: async (model: string) => { const { claude } = await all(); return Object.hasOwn(claude,model) ? claude[model] : CLAUDE_FALLBACK; },
     codex: async (model: string) => { const c = await all(), id = model || c.codexDefault; return Object.hasOwn(c.codex,id) ? c.codex[id] : CODEX_FALLBACK; },
   };

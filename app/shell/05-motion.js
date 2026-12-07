@@ -30,14 +30,23 @@
       { opacity: 1, translate: '0 0' }
     ], { duration: 180 });
   }
-  /* A page change: the page left (already lifted into a .page-ghost) blurs away against the direction of travel while the new
-     page's head and displays slide in one after another from it. dir is 1 moving down the rail or tree, -1 moving up. */
+  /* A page change: the page left (as hollow boxes in a .page-ghost) blurs away against the direction of travel while every block
+     of the new page slides in, top to bottom. dir is 1 moving down the rail or tree, -1 moving up. */
   const swing = 'cubic-bezier(.32,.72,0,1)';
   const TILE = '.page-head,.mfd,.lgroup,.plate,.stat-card';
+  /* The page cut into blocks: each display is one, and layout wrappers holding displays are opened up so whatever sits beside
+     a display (the overview's orb console, a toolbar, a note) is a block too and nothing is left standing still. */
   function tiles(page) {
-    const picks = Array.from(page.querySelectorAll(TILE)).filter(t => !t.parentElement.closest(TILE));
-    const loose = Array.from(page.children).filter(c => !c.matches(TILE) && !c.querySelector(TILE));
-    return picks.concat(loose).sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1).slice(0, 24);
+    const out = [];
+    const walk = el => {
+      for (const c of el.children) {
+        const r = c.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        if (c.matches(TILE) || !c.querySelector(TILE)) out.push([c, r]); else walk(c);
+      }
+    };
+    walk(page);
+    return out.sort((a, b) => Math.round(a[1].top / 8) - Math.round(b[1].top / 8) || a[1].left - b[1].left).map(([c]) => c);
   }
   /* Hollow boxes where the old page's displays were, with their fill, corners and rim but none of their content, so
      nothing in the ghost can be found, focused or read while it fades. */
@@ -64,10 +73,124 @@
       ], { duration: 200, easing: swing, fill: 'forwards' });
       if (a) a.finished.then(gone, gone); else gone();
     }
-    tiles(page).forEach((t, i) => animate(t, [
+    entrance = { start: performance.now(), dir };
+    arrive(page, dir, 0);
+    late(page, dir);
+  }
+  let entrance = null, watch = null;
+  const ENTRANCE = 50 + 8 * 45 + 500;
+  const arrived = new WeakSet();
+  function arrive(page, dir, elapsed) {
+    tiles(page).forEach((t, i) => {
+      const delay = 50 + Math.min(i, 8) * 45 - elapsed;
+      if (delay + 500 <= 0) return;
+      land(t, dir, delay, !elapsed);   /* a block carried mid-entrance already shows its lines and numbers */
+    });
+  }
+  function land(t, dir, delay, fresh) {
+    arrived.add(t);
+    animate(t, [
       { opacity: 0, translate: `0 ${dir * 28}px`, filter: 'blur(6px)' },
       { opacity: 1, translate: '0 0', filter: 'blur(0)' }
-    ], { duration: 500, delay: 50 + Math.min(i, 8) * 45, easing: swing, fill: 'backwards' }));
+    ], { duration: 500, delay, easing: swing, fill: 'backwards' });
+    if (!fresh) return;
+    draw(t, delay + 120);
+    t.querySelectorAll(FIGURE).forEach(v => count(v, null, delay + 120));
+  }
+  /* Views that fill in after they mount (a fetch, a frame later) add blocks the entrance never saw. While it runs, those land
+     too, from now, in reading order, instead of popping in still. */
+  function late(page, dir) {
+    if (watch) watch.disconnect();
+    if (reduced() || !window.MutationObserver) return;
+    let queued = false;
+    const seen = el => { for (let a = el; a && a !== page; a = a.parentElement) if (arrived.has(a)) return true; return false; };
+    const w = watch = new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        if (!page.isConnected || !entrance || performance.now() - entrance.start >= ENTRANCE) { w.disconnect(); return; }
+        tiles(page).filter(t => !seen(t)).forEach((t, i) => land(t, dir, Math.min(i, 8) * 45, true));
+      });
+    });
+    w.observe(page, { childList: true, subtree: true });
+    setTimeout(() => w.disconnect(), ENTRANCE);
+  }
+  /* A display's chart lines draw themselves in as it lands: open strokes (no fill, no dashes) in drawings wider than an icon. */
+  function draw(tile, delay) {
+    let n = 0;
+    for (const svg of tile.querySelectorAll('svg')) {
+      if (n >= 16 || svg.getBoundingClientRect().width < 40) continue;
+      for (const line of svg.querySelectorAll('path,polyline')) {
+        const s = getComputedStyle(line);
+        if (n >= 16 || s.fill !== 'none' || s.stroke === 'none' || s.strokeDasharray !== 'none' || !line.getTotalLength) continue;
+        const length = line.getTotalLength();
+        if (length < 8) continue;
+        n++;
+        animate(line, [{ strokeDasharray: `${length} ${length}`, strokeDashoffset: length }, { strokeDasharray: `${length} ${length}`, strokeDashoffset: 0 }],
+          { duration: 700, delay, easing, fill: 'backwards' });
+      }
+    }
+    /* bars grow from their baseline: columns up from the bottom, meters and progress from the left */
+    [...tile.querySelectorAll(BAR)].slice(0, 40).forEach((bar, i) => {
+      const r = bar.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const up = r.height > r.width, origin = up ? '50% 100%' : '0 50%';
+      animate(bar, [{ scale: up ? '1 0' : '0 1', transformOrigin: origin }, { scale: '1 1', transformOrigin: origin }],
+        { duration: 600, delay: delay + Math.min(i, 10) * 25, easing, fill: 'backwards' });
+    });
+  }
+  const BAR = '.meter>i,.prog>i,.br-bar>i,.segbar';
+  /* A readout's number runs up to its value as the display lands, or from its old value when fresh data changes it.
+     Only the first plain number in the text moves (1,284 or 4.2, not a time like 3:41), keeping its prefix, suffix and format.
+     From nothing it starts at the same count of digits (47 from 10), so the text keeps its width while it runs. */
+  const FIGURE = '.stat-value,.gauge .v';
+  const counting = new WeakMap();
+  function count(el, from, delay = 0) {
+    if (reduced()) return;
+    const node = [...el.childNodes].find(c => c.nodeType === 3 && /\d/.test(c.nodeValue));
+    const m = node && /^(\D*?)(\d[\d,]*(?:\.\d+)?)(.*)$/s.exec(node.nodeValue);
+    if (!m || /^[:\d]/.test(m[3])) return;
+    const to = Number(m[2].replace(/,/g, '')), places = (m[2].split('.')[1] || '').length, commas = m[2].includes(',');
+    const whole = Math.floor(to).toString().length;
+    if (from == null) from = whole > 1 ? 10 ** (whole - 1) : 0;
+    if (!isFinite(to) || from === to) return;
+    const fmt = v => commas ? v.toLocaleString('en-US', { minimumFractionDigits: places, maximumFractionDigits: places }) : v.toFixed(places);
+    const final = node.nodeValue, start = performance.now() + delay, token = {};
+    counting.set(el, token);
+    node.nodeValue = m[1] + fmt(from) + m[3];
+    const step = now => {
+      if (counting.get(el) !== token || !node.isConnected) return;
+      const t = Math.min(1, Math.max(0, (now - start) / 600)), e = 1 - (1 - t) ** 3;
+      node.nodeValue = t < 1 ? m[1] + fmt(from + (to - from) * e) + m[3] : final;
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  /* Before a page re-renders with fresh data: its readouts by label, so changed ones can run from the old value. */
+  function figures(page) {
+    const out = new Map();
+    page.querySelectorAll(FIGURE).forEach((v, i) => {
+      const label = v.parentElement.querySelector('.stat-label,.l');
+      const m = /(\d[\d,]*(?:\.\d+)?)/.exec(v.textContent);
+      if (m) out.set((label ? label.textContent : '') + '#' + i, Number(m[1].replace(/,/g, '')));
+    });
+    return out;
+  }
+  function settle(page, before) {
+    if (!before || !before.size || (entrance && performance.now() - entrance.start < ENTRANCE)) return;
+    page.querySelectorAll(FIGURE).forEach((v, i) => {
+      const label = v.parentElement.querySelector('.stat-label,.l');
+      const old = before.get((label ? label.textContent : '') + '#' + i);
+      if (old != null) count(v, old);
+    });
+  }
+  /* Data that lands mid-entrance re-renders the page: the fresh blocks pick the entrance up where it was instead of snapping. */
+  function carry(page) {
+    if (!entrance) return;
+    const elapsed = performance.now() - entrance.start;
+    if (elapsed >= ENTRANCE) { entrance = null; return; }
+    arrive(page, entrance.dir, elapsed);
   }
   function exit(el, done, options) {
     const style = getComputedStyle(el);
@@ -137,5 +260,5 @@
       });
     }
   });
-  H.motion = { animate, enter, switchView, ghostOf, pageSwap, exit, disclosure, dialog, reduced, easing };
+  H.motion = { animate, enter, switchView, ghostOf, pageSwap, carry, figures, settle, exit, disclosure, dialog, reduced, easing };
 })();

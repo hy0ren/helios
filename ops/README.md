@@ -41,6 +41,7 @@ Runs nightly at 03:00 (keep 7 daily / 4 weekly / 12 monthly).
 
 Nothing derived from Messages ever goes to an outside provider. Everything stays in the vault on the Mac and in Time Machine, but an off-site repo (any repo that isn't a local path, such as `b2:`) skips `People/`, `Briefings/Daily/`, and chats and CLI sessions marked local-only; a restic repo on a local disk gets everything. The dry run lists the exact skipped files. If the vault itself is ever synced by a cloud service (iCloud Drive, Obsidian Sync, Dropbox), the same notes would leave the Mac that way, so keep the vault out of those. Failures go to stderr, which launchd writes to `backup.log`.
 `bash ops/backup.sh --dry-run` prints the commands without touching anything.
+Each night it also runs `restic check --read-data-subset=2%`, so a damaged repository fails loudly instead of at restore time, and trims any log in `~/Library/Logs/Helios/` past 10 MB, keeping one older copy as `.log.1` (`bash ops/backup.sh --rotate-logs` does only that).
 
 ## Time Machine
 Enable in System Settings > General > Time Machine and include the vault. Complements restic (local vs off-site).
@@ -106,8 +107,8 @@ Health data reaches the Studio by push from the phone; it stays local-only (Pill
 
 ## Models from chat
 In the chat panel's model menu (or the CLI's `/model`) you choose the Claude model (Opus, Sonnet, Haiku or a full
-name), the Codex model, and which local model serves general and coder chats; the choices are saved in
-`System/Models.md`. **Add a local model…** (or `/model add <repo> <file> <general|coder> [name]`) pins the Hugging Face
+name), the Codex model, and the local model; the choices are saved in `System/Models.md`. Helios General is the only local
+model and the app offers no Local coder; older sessions and agents set to it, and the CLI's `/model local`, run on Helios General. **Add a local model…** (or `/model add <repo> <file> <general|coder> [name]`) pins the Hugging Face
 commit and downloads the GGUF to `~/Helios/Models` in the background. It needs the Hugging Face CLI (`hf`) on the
 brain's PATH (Homebrew's bin or `~/.local/bin`), and enough disk for the weights; gated repos also need `hf auth login`.
 Check on the Studio: Codex accepts `-m <model>` and `-c model_reasoning_effort="high"` (not verified on the MacBook).

@@ -22,17 +22,16 @@ Then retry the chat; no API key is needed. Chat and CLI harness sessions use
 Daniel's sign-in. Agent city jobs use the separate `helios-agent` sign-in described
 in [Operations setup](../ops/README.md).
 
-`hf` must already be available for these operator-run weight downloads:
+`hf` must already be available for this operator-run weight download. Helios General
+is the only local model; it writes code too, so there is no separate coder to fetch:
 
 ```sh
-bash tools/models/download.sh huihui-ai/Huihui-Qwen3.5-122B-A10B-abliterated-GGUF Q4_K-GGUF/Q4_K-GGUF-00001-of-00008.gguf
-bash tools/models/download.sh unsloth/Qwen3-Coder-Next-GGUF Qwen3-Coder-Next-Q4_K_M.gguf
+bash tools/models/download.sh unsloth/Qwen3.8-Flash-Next-GGUF UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf
 ```
 
-The general helper expands all eight shards. Revisions are pinned respectively to
-`5d378336d96a1e40b5458b566bb5556ab44b64c2` and
-`ce09c67b53bc8739eef83fe67b2f5d293c270632`. Weights are about 74.21 GB and
-48.53 GB in decimal units; loading reserves a 1.1× estimate against available RAM,
+The helper expands all four shards. The revision is pinned to
+`f5d175de2cf7f720d45d6064019a81fcf056e986`. Weights are about 111.33 GB in
+decimal units; loading reserves a 1.1× estimate against available RAM,
 not measured RSS. The helper uses `HELIOS_MODELS_DIR` or `~/Helios/Models`;
 the current brain manager reads `~/Helios/Models` by default, so keep those aligned.
 Missing weights/load failures leave the brain available. Local models provides

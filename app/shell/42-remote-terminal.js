@@ -8,12 +8,13 @@
     const findId='remote-terminal-find-'+(++panelNumber);
     slot.removeAttribute('role');
     slot.classList.add('ws-remote-terminal');
-    slot.innerHTML = '<div class="ws-remote-toolbar"><span data-path></span><span role="status" data-status></span>' +
+    slot.innerHTML = '<div class="ws-remote-toolbar"><div class="ws-remote-context"><span data-path></span><span role="status" data-status></span></div>' +
+      '<div class="ws-remote-actions">' +
       (window.heliosRemotePreview ? '<label class="ws-remote-preview-option"><input type="checkbox" data-preview> Enable preview</label>' : '') +
       '<button type="button" class="btn sm" data-start>Start shell</button><button type="button" class="btn sm" data-interrupt>Interrupt</button>' +
       '<button type="button" class="btn sm" data-stop>Stop shell</button>' +
       `<ui-button><button type="button" class="btn sm" aria-label="Find in terminal" aria-controls="${findId}" aria-expanded="false" data-terminal-find-open disabled>Find</button></ui-button>` +
-      '<ui-button><button type="button" class="btn sm" aria-label="Copy terminal output" data-copy hidden>Copy output</button></ui-button></div>' +
+      '<ui-button><button type="button" class="btn sm" aria-label="Copy terminal output" data-copy hidden>Copy output</button></ui-button></div></div>' +
       '<div class="ws-remote-tabs"><div role="tablist" aria-label="Remote shells"></div>' +
       '<button type="button" class="btn sm" data-add aria-label="New shell tab">+</button>' +
       '<button type="button" class="btn sm" data-close aria-label="Close shell tab">×</button></div>' +

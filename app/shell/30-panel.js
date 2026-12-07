@@ -209,7 +209,7 @@
 
   H.chat = {
     header: function (meta, forceLocal) {
-      var target = { 'local-general': 'Local general', 'local-coder': 'Local coder', free: 'Free', claude: 'Claude', codex: 'Codex' }[meta.target] || meta.target || 'Helios';
+      var target = { 'local-general': 'Local general', 'local-coder': 'Local general', free: 'Free', claude: 'Claude', codex: 'Codex' }[meta.target] || meta.target || 'Helios';
       return target + (forceLocal ? ' · stays on the Studio' : meta.reason ? ' · ' + meta.reason : '');
     },
     sources: function (sources) {
@@ -446,7 +446,6 @@
     ['Codex', 'Codex in the cloud, for code changes'],
     ['Antigravity', 'Google Antigravity & Gemini models'],
     ['Local general', 'Helios General (Qwen3.8 Flash Next) on the Mac Studio'],
-    ['Local coder', 'Code on the Mac Studio: Helios General, or a coder model you add'],
     ['Free', 'Free cloud models, the last backup']
   ];
   var EFFORTS = [['Low', 'Fast answers for quick questions'], ['Medium', 'Balanced, the default'], ['High', 'Slower, thinks it through'], ['Extra high', 'For hard problems'], ['Max', 'Takes as long as it needs']];
@@ -1123,11 +1122,10 @@
       H.openDialog({ title: 'Add a local model', text: 'A GGUF model from Hugging Face. Helios downloads it to the Mac Studio, then you can choose it.',
         fields: '<label class="field">Repository<input class="input" name="repo" placeholder="owner/name-GGUF" autocomplete="off" spellcheck="false" required></label>' +
           '<label class="field">File<input class="input" name="file" placeholder="model-Q4_K_M.gguf, or the first shard" autocomplete="off" spellcheck="false" required></label>' +
-          '<label class="field">Name<input class="input" name="name" placeholder="What Helios calls it" autocomplete="off" required></label>' +
-          '<label class="field">Role<select class="input" name="role"><option value="general">General: chat and writing</option><option value="coder">Coder: code</option></select></label>',
+          '<label class="field">Name<input class="input" name="name" placeholder="What Helios calls it" autocomplete="off" required></label>',
         submit: 'Add and download',
         onSubmit: function (form) {
-          var get = function (n) { return form.querySelector('[name="' + n + '"]').value.trim(); }, body = { repo: get('repo'), file: get('file'), name: get('name'), role: get('role') };
+          var get = function (n) { return form.querySelector('[name="' + n + '"]').value.trim(); }, body = { repo: get('repo'), file: get('file'), name: get('name'), role: 'general' };
           if (!body.repo || !body.file || !body.name) return 'Fill in the repository, file and name.';
           if (!/\.gguf$/i.test(body.file)) return 'Helios runs GGUF files: the file name ends in .gguf.';
           H.call('POST', '/api/models', body).then(function (m) { H.toast('Downloading ' + m.name + '. Choose it once it’s in.'); }, function (e) { H.toast(e.message); });

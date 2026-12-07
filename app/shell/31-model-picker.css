@@ -56,6 +56,9 @@
 .mp-add svg{vertical-align:middle;margin-right:4px}
 .chat-compose>.mp{border:1px solid var(--line-2);border-bottom:0;border-radius:12px 12px 0 0;background:var(--raised)}
 .chat-compose:has(>.mp)>.comp-input,.sec-chats .ws-dock .chat-compose:has(>.mp)>.comp-input{border-top-color:var(--line);border-radius:0 0 12px 12px}
+#hp-composer:has(>.mp){display:flex;flex:0 1 auto;flex-direction:column;min-height:0}
+#hp-composer:has(>.mp)>:not(.mp),#hp-composer>.mp>*{flex-shrink:0}
+#hp-composer>.mp{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .composer.compact:has(>.mp){flex-wrap:wrap}
 .composer.compact>.mp{flex:0 0 calc(100% + 4px);margin:-4px -4px 2px 0;border-radius:var(--r-float) var(--r-float) 0 0}
 .minichat .mp-list{max-height:min(154px,25vh)}

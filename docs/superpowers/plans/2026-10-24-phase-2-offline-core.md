@@ -5,7 +5,7 @@
 **Status: built.** Rulings and limits are in [phase-2-decisions.md](../../phase-2-decisions.md); setup is in [phase-2-setup.md](../../phase-2-setup.md).
 
 Changed from this plan:
-- **Models chosen:** Huihui Qwen3.5-122B-A10B abliterated (Q4_K, 74.2 GB) and Unsloth Qwen3-Coder-Next (Q4_K_M, 48.5 GB), starting at a 32,768 context.
+- **Models chosen:** Huihui Qwen3.5-122B-A10B abliterated (Q4_K, 74.2 GB) and Unsloth Qwen3-Coder-Next (Q4_K_M, 48.5 GB), starting at a 32,768 context. Both were later replaced: Helios General became Qwen3.8-Flash-Next (Nov 19) and the coder was dropped (Dec 4), so Helios General is the only local model (spec §10, "Local models").
 - A chat stays at the strictest sensitivity of everything in it, including earlier turns. Inline assist context is classified on the server.
 - Chat adapters explicitly turn off tools and inherited MCP servers.
 - An explicit Local general or Local coder choice is kept offline. Offline fallback applies only to Auto and cloud choices.

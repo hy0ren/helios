@@ -108,6 +108,7 @@ export interface Dependencies {
   vault: Vault; index: Pick<Index,'upsert'>; log: EventLog; dataDir: string; checkoutsRoot?: string; homeDir?: string; folderIndexer?: string;
   backendFactory?: (config: Readonly<HarnessConfig>) => Backend | Promise<Backend>;
   runTool?: (name: string,input: unknown,ctx: HarnessContext) => Promise<unknown>;
+  writeGitDraft?: (kind:'commit'|'pull'|'guide',patch:string,signal:AbortSignal)=>Promise<string>;
   rememberPermission?: (call: PermissionCall,config: Readonly<HarnessConfig>) => Promise<void>;
   approvalPending?: (id: string) => boolean;
   canonicalizeDirs?: (cwd: string,dirs: string[]) => Promise<string[]>;
@@ -116,6 +117,8 @@ export interface Dependencies {
   grants?: { covers(cwd: string): Promise<boolean> };   // folders Daniel granted to the external harnesses; none without it
   subs?: Subs;
   githubPull?: ReturnType<typeof createGithubPullReview>;
+  gitlabReview?: ReturnType<typeof import('./gitlab-review.ts').createGitlabReview>;
+  bitbucketReview?: ReturnType<typeof import('./bitbucket-review.ts').createBitbucketReview>;
   githubPullPack?: GithubPullPack;
   githubPush?: ReturnType<typeof createGithubPush>;
   githubPublish?: ReturnType<typeof createGithubPublish>;
@@ -304,7 +307,8 @@ export function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
       &&(e.queueResumed===undefined||e.queueResumed===true&&!e.from&&!e.sub);
     case 'text':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string');
     case 'tool_call':return typeof e.id==='string'&&typeof e.name==='string'&&['read','write','exec'].includes(e.risk)&&Object.hasOwn(e,'input');
-    case 'tool_result':return typeof e.id==='string'&&typeof e.ok==='boolean'&&typeof e.summary==='string'&&(e.diff===undefined||typeof e.diff==='string')&&(e.session===undefined||typeof e.session==='string');
+    case 'tool_result':return typeof e.id==='string'&&typeof e.ok==='boolean'&&typeof e.summary==='string'&&(e.diff===undefined||typeof e.diff==='string')&&(e.session===undefined||typeof e.session==='string')&&
+      (e.changes===undefined||Array.isArray(e.changes)&&e.changes.length<=8&&e.changes.every((change:any)=>typeof change?.path==='string'&&change.path.length>0&&change.path.length<=2048&&!change.path.includes('\0')&&(change.status===undefined||change.status==='A'||change.status==='D')&&(change.observed===undefined||change.observed===true||change.observed==='provider'||change.observed==='provider-worktree')&&(change.diff===undefined||typeof change.diff==='string'&&change.diff.length>0&&change.diff.length<=65536)));
     case 'permission_resolved':return typeof e.id==='string'&&['allow','always','deny'].includes(e.decision);
     case 'permission':return typeof e.id==='string'&&typeof e.name==='string'&&typeof e.reason==='string'&&Object.hasOwn(e,'input');
     case 'status':return ['thinking','running','waiting','idle'].includes(e.state);

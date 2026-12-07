@@ -223,7 +223,7 @@
         let targetId = existing?.id;
         if (!targetId) {
           const effortMap = { Low: 'low', Medium: 'medium', High: 'high', 'Extra high': 'xhigh', Max: 'max' };
-          const backend = local && !/^Local /.test(model) ? 'Local coder' : model;
+          const backend = local && !/^Local /.test(model) ? 'Local general' : model;
           const created = await H.call('POST', '/api/harness/sessions', {
             cwd: targetFolder,
             backend,
@@ -286,7 +286,7 @@
         const pendingLinks = links?.take();
         ta.value = ''; updateDraft();
         const effortMap = { Low: 'low', Medium: 'medium', High: 'high', 'Extra high': 'xhigh', Max: 'max' };
-        const backend = local && !/^Local /.test(model) ? 'Local coder' : model;
+        const backend = local && !/^Local /.test(model) ? 'Local general' : model;
         const payload = {
           cwd: folderPath,
           backend,
@@ -390,6 +390,7 @@
     async function branch() {
       try {
         const r = await H.call('POST', '/api/chats/' + encodeURIComponent(st.chatId) + '/branch', {});
+        H.addViews('chats', { [r.id]: H.workspace.view });
         H.workspace.open({ kind: 'chat', id: r.id }, 'tab'); H.toast('Branched to a new chat');
       } catch (e) { H.toast(e.message); }
     }

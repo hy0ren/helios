@@ -3,11 +3,13 @@ import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import type { Harness } from './session.ts';
 import type { ProjectFileQuery } from './tools/filesystem.ts';
-import { githubPullTarget, pullRevision, validInboxInvolvement, validInboxOrder, type GithubInboxQuery } from './pull-review.ts';
+import { githubPullTarget, pullRevision, reviewListState, validInboxInvolvement, validInboxOrder, type GithubInboxQuery } from './pull-review.ts';
 import { GONE } from './tools/task.ts';
 import { MAX_SCREENSHOTS, SCREENSHOT_BYTES } from './image.ts';
 import { stashMetadata } from './prompt-stash.ts';
 import { pdfPage } from './upload-preview.ts';
+import { gitlabRevision } from './gitlab-review.ts';
+import { bitbucketRevision } from './bitbucket-review.ts';
 const json=(res:ServerResponse,status:number,value:unknown)=>res.writeHead(status,{'content-type':'application/json'}).end(JSON.stringify(value));
 async function body(req:IncomingMessage,limit=1024*1024) {
   const chunks:Buffer[]=[];let size=0;
@@ -264,6 +266,26 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
         res.setHeader('cache-control','no-store');
         return json(res,200,await harness.pullCreationOptions(id));
       }
+      if(action==='pull'&&(pid==='gitlab'||pid==='bitbucket')){
+        res.setHeader('cache-control','no-store');
+        const query=new URL(req.url!,'http://x').searchParams, link=query.get('link');
+        if(!link||link.length>2048||query.getAll('link').length!==1)throw Error('Invalid source-control review');
+        if(query.size===1)return json(res,200,await harness.hostedPullReview(id,pid,link));
+        const page=query.get('page'), revision=query.get('revision');
+        const revisionPattern=pid==='gitlab'?gitlabRevision:bitbucketRevision;
+        if(query.size!==3||!page||!/^[1-9]\d{0,2}$/.test(page)||Number(page)>150||!revision||!revisionPattern.test(revision))throw Error('Invalid review diff page');
+        return json(res,200,await harness.hostedPullReview(id,pid,link,{page:Number(page),revision}));
+      }
+      if(action==='pull'&&(pid==='gitlab-list'||pid==='bitbucket-list')){
+        res.setHeader('cache-control','no-store');
+        const provider=pid==='gitlab-list'?'gitlab':'bitbucket';
+        const params=new URL(req.url!,'http://x').searchParams;
+        if(!params.size)return json(res,200,await harness.hostedReviewRepositories(id,provider));
+        const repository=params.get('repository'), state=params.get('state'), query=params.get('q'), page=params.get('page');
+        if(params.size!==4||!repository||repository.length>768||!reviewListState(state)||query===null||query.length>120
+          ||!page||!/^[1-9]\d{0,2}$/.test(page)||Number(page)>150)throw Error('Invalid review list filters');
+        return json(res,200,await harness.listHostedReviews(id,provider,repository,{state,query,page:Number(page)}));
+      }
       if(!id)return json(res,200,harness.list());
       if(!action)return json(res,200,harness.get(id));
       if(action==='side-chat'&&pid&&/^[0-9a-f-]{36}$/.test(pid)){
@@ -319,6 +341,12 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
           ||!page||!/^[1-9][0-9]?$/.test(page)||query===null||query.length>120)throw Error('Invalid GitHub inbox filters');
         return json(res,200,await harness.githubInboxPage(id,repository,{kind,state,page:Number(page),query,
           ...(involvement?{involvement:involvement as NonNullable<GithubInboxQuery['involvement']>}:{}),...(order?{order}:{})}));
+      }
+      if(action==='pull'&&pid==='guide'){
+        res.setHeader('cache-control','no-store');
+        const query=new URL(req.url!,'http://x').searchParams, link=query.get('link'), revision=query.get('revision');
+        if(query.size!==2||!link||link.length>2048||!revision||!pullRevision.test(revision))throw Error('Invalid pull request guide request');
+        return json(res,200,await harness.readPullGuide(id,link,revision));
       }
       if(action==='pull'&&pid==='drafts'){
         res.setHeader('cache-control','no-store');
@@ -510,6 +538,24 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
         ||typeof input.name!=='string'||Object.hasOwn(input,'branch')&&typeof input.branch!=='string')throw Error('Invalid pull request worktree request');
       res.setHeader('cache-control','no-store');
       return json(res,201,await harness.createPullSession(id,input));
+    }
+    if(action==='git'&&pid==='draft-commit' || action==='pull'&&['draft-creation','guide'].includes(pid || '')){
+      const keys=action==='git'?[]:pid==='guide'?['link','revision']:['repository','headRepository','base'];
+      if(Object.keys(input).length!==keys.length || keys.some(key=>!Object.hasOwn(input,key)) || new URL(req.url!,'http://x').searchParams.size)throw Error('Invalid Git draft request');
+      res.setHeader('cache-control','no-store');
+      const controller=new AbortController(), abort=()=>controller.abort();
+      res.once('close',abort);
+      if(res.destroyed)abort();
+      try {
+        const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(30_000)]);
+        if(pid==='guide'){
+          if(typeof input.link!=='string'||input.link.length>2048||typeof input.revision!=='string')throw Error('Invalid pull request guide request');
+          return json(res,200,await harness.writePullGuide(id,input.link,input.revision,signal));
+        }
+        const draft=action==='git'?await harness.draftCommitMessage(id,signal)
+          :await harness.draftPullCreation(id,{repository:input.repository,headRepository:input.headRepository,base:input.base},signal);
+        return json(res,200,draft);
+      } finally { res.off('close',abort); }
     }
     if(action==='git'&&pid==='index'){
       const {path,action:change,hunk}=input;

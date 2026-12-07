@@ -61,7 +61,7 @@ body{font-optical-sizing:auto}
 :where(.re-read b,.br-hero .n b){letter-spacing:-.025em}
 
 /* ---------- materials: floating layers are frosted glass, structure stays solid ---------- */
-.float,.toast,.tip,.submenu,.minichat{
+.float,.tip,.submenu,.minichat{
   background:var(--material);-webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%);
   box-shadow:var(--shadow-float),var(--material-edge)}
 /* a tooltip is a smaller surface, so a thinner material */
@@ -77,18 +77,22 @@ body{font-optical-sizing:auto}
    Over a plain surface it shows almost nothing, so don't use it there. It stays glass under Reduce transparency and
    Increase contrast: Daniel has both on and asked for glass. ---------- */
 .lg-defs{position:absolute;width:0;height:0;overflow:hidden}
-.lg{
+.liquid{
   --lg-blur:blur(3px) saturate(165%) brightness(1.05);
   position:relative;overflow:hidden;isolation:isolate;background:rgb(255 255 255 / .03);
   -webkit-backdrop-filter:var(--lg-blur);backdrop-filter:var(--lg-blur);
   box-shadow:inset 1.5px 1.5px 1px -.5px rgb(255 255 255 / .62),inset -1px -1px 1px -.5px rgb(255 255 255 / .26),
     inset 0 0 0 .5px rgb(255 255 255 / .18),inset 0 -12px 18px -14px rgb(255 255 255 / .2),inset 0 0 24px rgb(255 255 255 / .045),
     0 16px 36px -14px rgb(0 0 0 / .55),0 2px 6px -2px rgb(0 0 0 / .25)}
-:root[data-lens] .lg{backdrop-filter:url(#lg-lens) var(--lg-blur)}
-.lg::after{content:"";position:absolute;z-index:-1;left:var(--lg-x,24%);top:var(--lg-y,0);width:150px;aspect-ratio:1;translate:-50% -50%;border-radius:50%;
+:root[data-lens] .liquid{backdrop-filter:url(#lg-lens) var(--lg-blur)}
+.liquid::after{content:"";position:absolute;z-index:-1;left:var(--lg-x,24%);top:var(--lg-y,0);width:150px;aspect-ratio:1;translate:-50% -50%;border-radius:50%;
   background:#fff;filter:blur(44px);opacity:.06;pointer-events:none;transition:opacity .5s var(--ease-out)}
-.lg:hover::after{opacity:.13}
-:root[data-theme="apollo"] .lg{background:rgb(255 255 255 / .4)}
+.liquid:hover::after{opacity:.13}
+:root[data-theme="apollo"] .liquid{background:rgb(255 255 255 / .4)}
+/* thick: a panel that floats text over text (a popover, a mention list, a toast). More blur and a shade so it reads like a
+   menu, still bent and lit at the rim. Section rules keep its place and shape; the glass is all here. */
+.liquid.thick{--lg-blur:blur(22px) saturate(170%) brightness(.85);background:color-mix(in srgb,var(--raised) 72%,transparent)}
+:root[data-theme="apollo"] .liquid.thick{--lg-blur:blur(22px) saturate(150%) brightness(1.06);background:color-mix(in srgb,var(--raised) 76%,transparent)}
 
 /* materialize rather than fade: scale and a little focus arrive together, from the trigger (--ox/--oy) */
 @keyframes surface-in{from{opacity:0;transform:translateY(4px) scale(.96);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}
@@ -124,11 +128,11 @@ body{font-optical-sizing:auto}
   .flung{transition-timing-function:linear!important}
 }
 @media(prefers-reduced-transparency:reduce){
-  .float,.toast,.tip,.submenu,.minichat{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .float,.tip,.submenu,.minichat{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none}
   .dlg::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none}
 }
 @media(prefers-contrast:more){
-  .float,.toast,.tip,.submenu,.minichat,.dlg{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:var(--ink-3)}
+  .float,.tip,.submenu,.minichat,.dlg{background:var(--raised);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:var(--ink-3)}
 }
 
 /* on a phone the page list is a sheet above the tab bar: it rises from and returns to the bar, the same path both ways */

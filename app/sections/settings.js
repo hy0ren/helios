@@ -63,8 +63,7 @@
     const local = (role) => m.local.filter(x => x.role === role).map(x => [x.id, x.name]);
     return h.lrow('Claude model', 'Used when a chat runs on Claude.', select('m:claude', claude, m.choices.claude, 'Claude model')) +
       h.lrow('Codex model', 'Used when a chat runs on Codex.', select('m:codex', codex, m.choices.codex, 'Codex model')) +
-      (local('general').length ? h.lrow('Local general model', 'Answers private questions on this Mac.', select('m:general', local('general'), m.choices.general, 'Local general model')) : '') +
-      (local('coder').length ? h.lrow('Local coding model', 'Writes code on this Mac.', select('m:coder', local('coder'), m.choices.coder, 'Local coding model')) : '');
+      (local('general').length ? h.lrow('Local general model', 'Answers private questions on this Mac.', select('m:general', local('general'), m.choices.general, 'Local general model')) : '');
   }
   function voiceRows() {
     const v = S.voice;

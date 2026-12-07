@@ -223,8 +223,9 @@
     ];
     H.popMenu(anchor, items, it => it.run?.(), { cls: 'ws-win-menu', label: 'Open IDE' });
   }
-  function openSidePanelTab(w, tab) {
+  function openSidePanelTab(w, tab, source) {
     w.sideTab = tab;
+    w.fileSource = source;
     if (w.sidePanel.hidden) toggleSidePanel(w, true);
     else renderSidePanel(w);
   }
@@ -471,7 +472,12 @@
       resizer.addEventListener('pointercancel', up);
     });
     panel.querySelectorAll('[data-sp-tab]').forEach(btn => {
-      btn.onclick = () => { w.sideTab = btn.dataset.spTab; renderSidePanel(w); };
+      btn.onclick = () => {
+        const next = btn.dataset.spTab;
+        if (next===w.sideTab) return;
+        openSidePanelTab(w,next);
+        panel.querySelector(`[data-sp-tab="${next}"]`)?.focus();
+      };
     });
     const body = panel.querySelector('.ws-sp-body');
 
@@ -517,7 +523,11 @@
       const branchLabel = ref => ref.replace(/^refs\/(heads|remotes)\//,'');
       const scopeLabel = branchComparison ? 'Branch changes' : commitReview ? 'Commits' : turnReview ? 'Turn changes' : scope==='staged' ? 'Staged' : scope==='working' ? 'Working' : 'Uncommitted';
       let showFiles = w.reviewFilesOpen !== false;
-      const expansionOverrides = new Map();
+      let view = w.reviewView;
+      if (view?.scope!==scope || view.repository!==repository) {
+        view = w.reviewView = {scope,repository,expansionOverrides:new Map(),filter:'',filterOpen:false};
+      }
+      const {expansionOverrides} = view;
       let collapseByDefault = H._wsp.diffFileDefault()==='collapsed';
       body.classList.add('ws-rv-root');
       body.innerHTML = `<div class="ws-rv-bar">` +
@@ -556,6 +566,8 @@
       const totalsEl = body.querySelector('.ws-rv-totals');
       const filterWrap = body.querySelector('.ws-rv-filter');
       const filterInput = filterWrap.querySelector('input');
+      filterWrap.hidden = !view.filterOpen;
+      filterInput.value = view.filter;
       const diffsEl = body.querySelector('.ws-rv-diffs');
       const filesEl = body.querySelector('.ws-rv-files');
       const patchCache = new Map();
@@ -600,7 +612,7 @@
         return f.staged === '?' ? 'untracked' : f.staged !== ' ' && f.working === ' ' ? 'staged' : f.working !== ' ' ? 'working' : 'staged';
       };
       const statusChar = f => revisionReview || turnReview ? f.status : f.staged === '?' ? '?' : (f.working !== ' ' ? f.working : f.staged) || 'M';
-      const canOpen = f => !revisionReview && p.openFiles && (turnReview ? !!f.filePath : f.working !== 'D' && f.staged !== 'D');
+      const canOpen = f => !revisionReview && p.openWorkingFile && (turnReview ? !!f.filePath && f.status!=='D' : f.working !== 'D' && f.staged !== 'D');
       const openRevisionFile = (path,line,selection) => H._wsp.openHistoricalFile(path,line,
         ()=>p.getGitRevision({...selection,path,snapshot:'1'},repository));
       const stageInfo = f => f.staged === '?' ? { label: 'Untracked', act: 'stage', nextLabel: 'Stage' }
@@ -672,9 +684,9 @@
             button.type = 'button';
             button.textContent = row.ln;
             button.setAttribute('aria-label',`Open ${opensSnapshot ? 'revision of ' : ''}${f.path} at line ${row.ln}`);
-            button.setAttribute('aria-haspopup','dialog');
+            if (opensSnapshot) button.setAttribute('aria-haspopup','dialog');
             button.title = opensSnapshot ? 'Open file at revision' : `Open working copy at line ${row.ln}`;
-            button.onclick = () => opensSnapshot ? openRevisionFile(f.path,row.ln,selection) : p.openFiles('search',{file:f.path,line:row.ln,repository});
+            button.onclick = () => opensSnapshot ? openRevisionFile(f.path,row.ln,selection) : p.openWorkingFile({file:f.path,line:row.ln,repository});
             control.append(button);
             lineEl.firstElementChild.replaceChildren(control);
           }
@@ -713,7 +725,8 @@
           head.innerHTML = `<span class="ws-ft ${badge.cls}">${esc(badge.txt)}</span>` +
             `<span class="ws-rv-fname">${esc(name)}</span>` +
             (dir ? `<span class="ws-rv-fdir">${esc(dir)}</span>` : '') +
-            (revisionReview || canOpen(f) ? `<ui-button><button class="ws-rv-stage ws-rv-open" type="button" aria-label="Open ${revisionReview ? 'revision' : 'working copy'} of ${esc(f.path)}" aria-haspopup="dialog">Open</button></ui-button>` : '') +
+            (turnReview ? `<span class="ws-rv-st ws-st-${esc(st)}">${esc(f.statusLabel)}</span>` : '') +
+            (revisionReview || canOpen(f) ? `<ui-button><button class="ws-rv-stage ws-rv-open" type="button" aria-label="Open ${revisionReview ? 'revision' : 'working copy'} of ${esc(f.path)}"${revisionReview ? ' aria-haspopup="dialog"' : ''}>Open</button></ui-button>` : '') +
             (canStage ? `<button type="button" class="ws-rv-stage" data-review-stage aria-label="${esc(si.label)}, ${esc(si.nextLabel.toLowerCase())} ${esc(name)}" title="${esc(si.nextLabel)}">${esc(si.label)}</button>` : '') +
             `<span class="ws-rv-card-stats"></span>` +
             `<button type="button" class="ws-rv-chev" aria-expanded="${!isCollapsed}" aria-label="Show diff for ${esc(name)}">▾</button>`;
@@ -725,8 +738,8 @@
           diffsEl.append(card);
 
           const filtered = ignoreWhitespace, selection = revision;
-          const patches = turnReview ? f.patches.map(patch=>({
-            patch, whitespace:patch && filtered ? H._wsp.patchWhitespaceView(patch) : undefined
+          const patches = turnReview ? f.patches.map(({patch,source,observed})=>({
+            patch, source, observed, whitespace:patch && filtered ? H._wsp.patchWhitespaceView(patch) : undefined
           })) : [];
           let request, rendered = false;
           const readPatch = () => request ??= (selection
@@ -738,7 +751,7 @@
             if (turnReview) {
               if (rendered) return;
               rendered = true;
-              cardBody.replaceChildren(...patches.map(({patch,whitespace},index)=>{
+              cardBody.replaceChildren(...patches.map(({patch,source,observed,whitespace},index)=>{
                 if (!patch) {
                   const status = document.createElement('p');
                   status.className = 'faint ws-rv-msg';
@@ -746,8 +759,9 @@
                   return status;
                 }
                 const card = H._wsp.patchCard(patch,f.path,String(index+1),{
-                  source:'Recorded turn change',checkout:repository,addDraft:p.addReviewDraft,
-                  split:splitDiff,hiddenRows:whitespace?.hidden
+                  source,showSource:observed,checkout:repository,addDraft:p.addReviewDraft,
+                  split:splitDiff,hiddenRows:whitespace?.hidden,recordedLines:true,
+                  openFile:canOpen(f) ? (line,expectedLine)=>p.openWorkingFile({file:f.filePath,repository,line,expectedLine}) : undefined
                 });
                 card.dataset.turnPatch = index;
                 const parsed = parseUnifiedDiff(patch);
@@ -807,7 +821,7 @@
           if (openFile) openFile.onclick = event => {
             event.stopPropagation();
             if (selection) openRevisionFile(f.path,undefined,selection);
-            else p.openFiles('search',{file:f.filePath || f.path,repository});
+            else p.openWorkingFile({file:f.filePath || f.path,repository});
           };
           head.onclick = () => setCollapsed(!cardBody.hidden);
           if (!isCollapsed && idx < 15) ensureLoaded();
@@ -941,9 +955,10 @@
         })),item=>item.run(),{cls:'ws-win-menu',label:'Open changed files'}));
       }
       function setFileFilter(show) {
+        view.filterOpen = show;
         filterWrap.hidden = !show;
         if (show) filterInput.focus();
-        else if (filterInput.value) { filterInput.value = ''; loadCardsAndSidebar(); }
+        else if (filterInput.value) { view.filter = filterInput.value = ''; loadCardsAndSidebar(); }
       }
       rvMore.onclick = () => H.popMenu(rvMore, [
         { label: 'Refresh diffs', run: () => refreshGit() },
@@ -965,7 +980,7 @@
         setFileFilter(false);
         rvMore.focus();
       };
-      filterInput.oninput = () => loadCardsAndSidebar();
+      filterInput.oninput = () => { view.filter = filterInput.value; loadCardsAndSidebar(); };
       const tBtn = body.querySelector('.ws-rv-tree-btn');
       tBtn.onclick = () => {
         showFiles = !showFiles;
@@ -1009,34 +1024,9 @@
         ideB?.addEventListener('click', () => openIdeMenu(ideB, w));
         return;
       }
-      body.innerHTML = `<input type="search" class="input ws-sp-search" placeholder="Filter project files…" aria-label="Filter project files">` +
-        `<div class="ws-sp-list"><p class="faint">Loading files…</p></div>` +
-        `<div class="ws-sp-foot"><button class="btn sm" type="button" data-sp-open-files>Browse all files…</button></div>`;
-      body.querySelector('[data-sp-open-files]').onclick = () => p.openFiles?.();
-      const list = body.querySelector('.ws-sp-list'), search = body.querySelector('.ws-sp-search');
-      let timer = 0;
-      const load = async q => {
-        try {
-          const res = await H.call('GET', '/api/harness/sessions/' + encodeURIComponent(w.leaf.id) + '/files?' + new URLSearchParams({ kind: 'search', q: q || '' }));
-          if (!panel.isConnected || w.sideTab !== 'files') return;
-          const files = Array.isArray(res?.paths) ? res.paths : [];
-          if (!files.length) { list.innerHTML = `<p class="faint">${q ? 'No matching files.' : 'No files found.'}</p>`; return; }
-          list.replaceChildren();
-          for (const path of files.slice(0, 60)) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'ws-sp-row';
-            btn.title = `Insert @${path} in message`;
-            btn.textContent = path;
-            btn.onclick = () => { p.appendDraft?.('`@/' + path + '` '); p.appendDraft && H.toast(`Added ${path} to draft`); };
-            list.append(btn);
-          }
-        } catch {
-          if (panel.isConnected && w.sideTab === 'files') list.innerHTML = '<p class="faint">Could not load project files.</p>';
-        }
-      };
-      search.oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(search.value.trim()), 150); };
-      load('');
+      body.classList.add('ws-sp-files');
+      p.mountProjectFiles?.(body,w.fileSource);
+      w.fileSource = undefined;
       return;
     }
     if (!isProj && tab === 'plugins') {
@@ -1076,18 +1066,22 @@
   }
   function toggleSidePanel(w, force) {
     const next = typeof force === 'boolean' ? force : w.sidePanel.hidden;
+    const returnFocus = !next && w.sidePanel.contains(document.activeElement);
     w.sidePanel.hidden = !next;
     const btn = w.el.querySelector('[data-ws="panel"]');
     if (btn) btn.setAttribute('aria-pressed', String(next));
     if (next) renderSidePanel(w);
-    else w.clearReviewFind?.();
+    else {
+      w.clearReviewFind?.();
+      if (returnFocus) btn?.focus();
+    }
   }
 
   /* ---------- windows ---------- */
   function make(leaf) {
     const w = { leaf, el: document.createElement('section'), extra: null };
     const win = { get leaf() { return w.leaf; }, refresh: () => head(w), focus: () => focus(key(w.leaf)), close: () => close(key(w.leaf)), rekey: l => rekey(key(w.leaf), l),
-      openSideTab: tab => openSidePanelTab(w, tab),
+      openSideTab: (tab,source) => openSidePanelTab(w,tab,source),
       revealTurnReview(turn,repository) {
         if (w.sidePanel.contains(document.activeElement)) return;
         w.reviewScope = 'turns';
@@ -1124,7 +1118,7 @@
       w.logSize.observe(log);
       /* scrolled up while a reply runs: a quiet sign Helios is still working, which jumps back to the latest */
       const dots = document.createElement('button');
-      dots.type = 'button'; dots.className = 'ws-thinking'; dots.inert = true; dots.setAttribute('aria-hidden', 'true');
+      dots.type = 'button'; dots.className = 'ws-thinking liquid thick'; dots.inert = true; dots.setAttribute('aria-hidden', 'true');
       dots.setAttribute('aria-label', 'Helios is working, jump to latest'); dots.dataset.tip = 'Jump to latest';
       dots.innerHTML = '<i></i><i></i><i></i>';
       (w.pane.node.querySelector('.ws-dock') || w.pane.node).append(dots);
@@ -1262,6 +1256,13 @@
     draggedTab = '';
     markDrop(null);
   }
+  function revealActiveTab(list) {
+    const selected = list?.querySelector('.ws-tab-item.active');
+    if (!selected) return;
+    const tab = selected.getBoundingClientRect(), bounds = list.getBoundingClientRect();
+    if (tab.left < bounds.left) list.scrollLeft -= bounds.left - tab.left;
+    else if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
+  }
   function paintTabs() {
     if (!tabsRoot) return;
     const scroll = tabsRoot.querySelector('.ws-tablist')?.scrollLeft || 0;
@@ -1337,8 +1338,7 @@
     const add = document.createElement('button'); add.className = 'ws-tab-new'; add.type = 'button'; add.setAttribute('aria-label', 'New conversation'); add.textContent = '+'; add.addEventListener('click', newTab);
     tabsRoot.replaceChildren(list, add); list.scrollLeft = scroll;
     H.commands?.updateHints(tabsRoot);
-    const selected = list.querySelector('.ws-tab-item.active');
-    if (selected) { const r = selected.getBoundingClientRect(), bounds = list.getBoundingClientRect(); if (r.left < bounds.left) list.scrollLeft -= bounds.left - r.left; else if (r.right > bounds.right) list.scrollLeft += r.right - bounds.right; }
+    revealActiveTab(list);
   }
   function paint() {
     wins.forEach(head);
@@ -1494,6 +1494,9 @@
     render: () => '<div class="ws-tabs"></div><div class="ws-root"></div>',
     mount(el, ctx) {
       root = el.querySelector('.ws-root'); tabsRoot = el.querySelector('.ws-tabs');
+      const tabStrip = tabsRoot;
+      const tabSize = new ResizeObserver(() => revealActiveTab(tabStrip.querySelector('.ws-tablist')));
+      tabSize.observe(tabStrip);
       if (!loaded) load();
       const page = ctx.page, focused = wins.get(focusKey);
       const url = new URL(location.href);
@@ -1533,6 +1536,7 @@
       /* the windows are the conversation surface: tuck the Helios panel away, bring it back when Daniel leaves Chats */
       if (!S.inChat) { S.inChat = true; if (H.panel.isOpen()) { S.chatHidPanel = true; H.panel.close({ instant: true }); } }
       return () => {
+        tabSize.disconnect();
         const active = document.activeElement;
         logs().forEach(l => { if (l.isConnected) l._top = l.scrollTop; });
         if ([...wins.values()].some(w => w.el.contains(active))) lastFocus = active;

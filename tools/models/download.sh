@@ -15,7 +15,6 @@ fi
 [[ $# == 3 ]] || case "$repo" in
   huihui-ai/Huihui-Qwen3.5-122B-A10B-abliterated-GGUF) revision=5d378336d96a1e40b5458b566bb5556ab44b64c2 ;;
   unsloth/Qwen3.8-Flash-Next-GGUF) revision=f5d175de2cf7f720d45d6064019a81fcf056e986 ;;
-  unsloth/Qwen3-Coder-Next-GGUF) revision=ce09c67b53bc8739eef83fe67b2f5d293c270632 ;;
 esac
 files=("$file")
 if [[ "$file" =~ ^(.*)-([0-9]{5})-of-([0-9]{5})\.gguf$ ]]; then

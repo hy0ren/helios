@@ -8,6 +8,174 @@ import { join } from 'node:path';
 import { createTools } from '../src/harness/tools/index.ts';
 import { projectFiles, previewProjectFile, saveProjectFile } from '../src/harness/tools/filesystem.ts';
 import { developerDir, runtimePaths } from '../src/harness/tools/sandbox.ts';
+test('owned bash records scoped text patches even when a later command fails', {skip:process.platform!=='darwin'}, async t=>{
+ const {mkdir}=await import('node:fs/promises');
+ const cwd=await mkdtemp(join(tmpdir(),'helios-bash-changes-'));
+ t.after(()=>rm(cwd,{recursive:true,force:true}));
+ const companion=await mkdtemp(join(tmpdir(),'helios-bash-companion-'));
+ t.after(()=>rm(companion,{recursive:true,force:true}));
+ const bash=createTools().find(tool=>tool.name==='bash')!;
+ const ctx={cwd,dirs:[companion],signal:new AbortController().signal};
+ await writeFile(join(cwd,'working notes.txt'),'already dirty\n');
+ await writeFile(join(cwd,'unrelated.txt'),'unrelated\n');
+ await writeFile(join(cwd,'move.txt'),'moving\n');
+ await writeFile(join(cwd,'binary.bin'),Buffer.from([0,1,2]));
+ const result=await bash.run({command:`printf 'new line\\n' >> 'working notes.txt'; mv move.txt '${companion}/moved.txt'; rm binary.bin; false`},ctx);
+ assert.equal(result.ok,false);
+ const changes=new Map(result.changes?.map(({path,diff})=>[path,diff]));
+ assert.deepEqual([...changes.keys()],['working notes.txt','move.txt',join(companion,'moved.txt')]);
+ assert.deepEqual(result.changes?.map(change=>change.status),[undefined,'D','A']);
+ assert.match(changes.get('working notes.txt')!,/^ already dirty\n\+new line$/m);
+ assert.match(changes.get('move.txt')!,/^\+\+\+ \/dev\/null\n[^]*^-moving$/m);
+ assert.match(changes.get(join(companion,'moved.txt'))!,/^--- \/dev\/null\n[^]*^\+moving$/m);
+ assert.equal(await readFile(join(companion,'moved.txt'),'utf8'),'moving\n');
+ assert.equal(await readFile(join(cwd,'unrelated.txt'),'utf8'),'unrelated\n');
+
+ await mkdir(join(cwd,'sub'));
+ await writeFile(join(cwd,'copy.txt'),'copy me\n');
+ const copied=await bash.run({command:'cp copy.txt sub/'},ctx);
+ assert.equal(copied.ok,true,copied.output);
+ assert.deepEqual(copied.changes?.map(change=>change.path),['sub/copy.txt']);
+ assert.match(copied.changes![0].diff,/^\+copy me$/m);
+ await writeFile(join(cwd,'file.txt'),'root\n');
+ const movedCwd=await bash.run({command:'cd sub; echo nested > file.txt'},ctx);
+ assert.equal(movedCwd.ok,true,movedCwd.output);
+ assert.equal(movedCwd.changes,undefined);
+ assert.equal(await readFile(join(cwd,'sub','file.txt'),'utf8'),'nested\n');
+ const dynamic=await bash.run({command:'name=dynamic.txt; echo dynamic > "$name"'},ctx);
+ assert.equal(dynamic.ok,true,dynamic.output);
+ assert.equal(dynamic.changes,undefined);
+ const blocked=await bash.run({command:'echo secret > .env'},ctx);
+ assert.equal(blocked.ok,false);
+ assert.equal(blocked.changes,undefined);
+});
+
+test('owned bash records direct commits without attributing imported history', {skip:process.platform!=='darwin'}, async t=>{
+ const {execFileSync}=await import('node:child_process');
+ const cwd=await mkdtemp(join(tmpdir(),'helios-bash-commit-'));
+ t.after(()=>rm(cwd,{recursive:true,force:true}));
+ const git=(...args:string[])=>execFileSync('/usr/bin/git',['-C',cwd,...args],{
+  env:{PATH:'/usr/bin:/bin',HOME:cwd,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'},encoding:'utf8',
+ }).trim();
+ git('init','-q','-b','main');
+ git('config','user.name','Fixture'); git('config','user.email','fixture@example.test');
+ const bash=createTools().find(tool=>tool.name==='bash')!;
+ const ctx={cwd,dirs:[],signal:new AbortController().signal};
+ await writeFile(join(cwd,'fixture-blob.txt'),'SYNTHETIC_PROTECTED_FILE\n');
+ const protectedBlob=git('hash-object','-w','fixture-blob.txt');
+ git('update-index','--add','--cacheinfo',`100644,${protectedBlob},.env`);
+ await rm(join(cwd,'fixture-blob.txt'));
+ await writeFile(join(cwd,'readme.txt'),'first\n');
+ const initial=await bash.run({command:'git add readme.txt && git commit -m initial'},ctx);
+ assert.equal(initial.ok,true,initial.output);
+ assert.deepEqual(initial.changes?.map(change=>change.path),['readme.txt']);
+ assert.equal(initial.changes?.[0].status,'A');
+ assert.match(initial.changes![0].diff!,/^\+first$/m);
+ assert.doesNotMatch(JSON.stringify(initial.changes),/SYNTHETIC_PROTECTED_FILE/);
+ git('update-index','--force-remove','--','.env');
+ git('commit','-qm','remove protected fixture from later reads');
+ const base=git('rev-parse','HEAD');
+ await writeFile(join(cwd,'readme.txt'),'second\n');
+ const updated=await bash.run({command:'git -C . commit -am second'},ctx);
+ assert.equal(updated.ok,true,updated.output);
+ assert.match(updated.changes?.[0].diff ?? '',/^-first\n\+second$/m);
+ git('branch','incoming');
+ git('reset','--hard',base);
+ const merge=await bash.run({command:'git merge --ff-only incoming'},ctx);
+ assert.equal(merge.ok,true,merge.output);
+ assert.equal(merge.changes,undefined);
+ assert.equal(await readFile(join(cwd,'readme.txt'),'utf8'),'second\n');
+ await writeFile(join(cwd,'readme.txt'),'amended\n');
+ const amend=await bash.run({command:'git commit -a --amend --no-edit'},ctx);
+ assert.equal(amend.ok,true,amend.output);
+ assert.match(amend.changes?.[0].diff ?? '',/^-second\n\+amended$/m);
+
+ const companion=await mkdtemp(join(tmpdir(),'helios-bash-commit-companion-'));
+ t.after(()=>rm(companion,{recursive:true,force:true}));
+ await writeFile(join(companion,'companion.txt'),'companion\n');
+ const prefix=`git -C '${companion}'`;
+ const both={...ctx,dirs:[companion]};
+ assert.equal((await bash.run({command:`${prefix} init -q`},both)).ok,true);
+ const committed=await bash.run({command:`${prefix} add companion.txt && ${prefix} -c user.name=Fixture -c user.email=fixture@example.test commit -m companion`},both);
+ assert.equal(committed.ok,true,committed.output);
+ assert.deepEqual(committed.changes?.map(change=>change.path),[join(companion,'companion.txt')]);
+});
+
+test('owned bash reviews committed merge resolutions separately from automatically merged files', {skip:process.platform!=='darwin'}, async t=>{
+ const {execFileSync}=await import('node:child_process');
+ const cwd=await mkdtemp(join(tmpdir(),'helios-bash-merge-resolution-'));
+ t.after(()=>rm(cwd,{recursive:true,force:true}));
+ const git=(...args:string[])=>execFileSync('/usr/bin/git',['-C',cwd,...args],{
+  env:{PATH:'/usr/bin:/bin',HOME:cwd,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'},encoding:'utf8',stdio:['ignore','pipe','pipe'],
+ }).trim();
+ git('init','-q','-b','main');
+ git('config','user.name','Fixture'); git('config','user.email','fixture@example.test');
+ const clash=join(cwd,'clash.txt');
+ await writeFile(clash,'shared\n');
+ git('add','clash.txt'); git('commit','-qm','base');
+ git('switch','-qc','incoming');
+ await writeFile(clash,'their change\n');
+ await writeFile(join(cwd,'incoming.txt'),'their automatic addition\n');
+ git('add','.'); git('commit','-qm','incoming');
+ git('switch','-q','main');
+ await writeFile(clash,'our change\n');
+ git('commit','-qam','main');
+ assert.throws(()=>git('merge','--no-edit','incoming'));
+ assert.match(git('rev-parse','--verify','AUTO_MERGE^{tree}'),/^[a-f0-9]{40,64}$/);
+ await writeFile(clash,'combined resolution\n');
+ const bash=createTools().find(tool=>tool.name==='bash')!;
+ const result=await bash.run({command:'git add clash.txt && git commit -m resolved'},{cwd,dirs:[],signal:new AbortController().signal});
+ assert.equal(result.ok,true,result.output);
+ assert.deepEqual(result.changes?.map(change=>change.path),['clash.txt']);
+ assert.match(result.changes![0].diff!,/^-<<<<<<< HEAD\n[^]*^\+combined resolution$/m);
+ assert.equal(await readFile(join(cwd,'incoming.txt'),'utf8'),'their automatic addition\n');
+});
+
+test('owned bash reviews indirect writes against the checkout state before the command', {skip:process.platform!=='darwin'}, async t=>{
+ const {execFileSync}=await import('node:child_process');
+ const cwd=await mkdtemp(join(tmpdir(),'helios-bash-indirect-'));
+ t.after(()=>rm(cwd,{recursive:true,force:true}));
+ const git=(...args:string[])=>execFileSync('/usr/bin/git',['-C',cwd,...args],{
+  env:{PATH:'/usr/bin:/bin',HOME:cwd,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'},encoding:'utf8',
+ }).trim();
+ const put=(path:string,text:string)=>writeFile(join(cwd,path),text);
+ git('init','-q','-b','main');
+ git('config','user.name','Fixture'); git('config','user.email','fixture@example.test');
+ await put('clean.txt','clean\n'); await put('dirty.txt','committed\n'); await put('stage-only.txt','committed\n');
+ await put('script.cjs',`const fs = require('node:fs');
+ fs.writeFileSync('clean.txt','script update\\n');
+ fs.writeFileSync('dirty.txt','script update\\n');
+ fs.writeFileSync('created.txt','created by script\\n');
+ process.exitCode=1;`);
+ git('add','.'); git('commit','-qm','base');
+ await put('dirty.txt','already dirty\n'); await put('unrelated.txt','existing untracked\n');
+ await put('stage-only.txt','already staged\n'); git('add','stage-only.txt');
+ const bash=createTools().find(tool=>tool.name==='bash')!;
+ const ctx={cwd,dirs:[],signal:new AbortController().signal};
+ const result=await bash.run({command:'node script.cjs'},ctx);
+ assert.equal(result.ok,false);
+ const changes=new Map(result.changes?.map(change=>[change.path,change]));
+ assert.deepEqual([...changes.keys()].sort(),['clean.txt','created.txt','dirty.txt']);
+ for (const change of changes.values()) assert.equal(change.observed,true);
+ assert.match(changes.get('dirty.txt')?.diff ?? '',/^-already dirty\n\+script update$/m);
+ assert.match(changes.get('clean.txt')?.diff ?? '',/^-clean\n\+script update$/m);
+ assert.match(changes.get('created.txt')?.diff ?? '',/^\+created by script$/m);
+ assert.equal((await bash.run({command:'git add clean.txt'},ctx)).changes,undefined);
+ const restored=await bash.run({command:'git restore --source=HEAD --staged --worktree dirty.txt'},ctx);
+ assert.equal(restored.ok,true,restored.output);
+ assert.match(restored.changes?.find(change=>change.path==='dirty.txt')?.diff ?? '',/^-script update\n\+committed$/m);
+
+ await put('.gitignore','local.tmp\n'); git('add','.gitignore'); git('commit','-qm','ignore fixture');
+ await put('local.tmp','existing ignored file\n');
+ const reconfigured=await bash.run({command:`node -e "require('node:fs').writeFileSync('.gitignore', '')"`},ctx);
+ assert.equal(reconfigured.ok,true,reconfigured.output);
+ assert.deepEqual(reconfigured.changes?.map(change=>change.path),['.gitignore']);
+
+ const piped=await bash.run({command:`printf 'reported\\n' | tee captured.txt > mirrored.txt`},ctx);
+ assert.equal(piped.ok,true,piped.output);
+ assert.deepEqual(piped.changes?.map(change=>[change.path,change.observed]),[['mirrored.txt',undefined],['captured.txt',true]]);
+});
+
 test('project history searches literally, pages messages, and requires its current chat context', async ()=>{
  const history=createTools().find(tool=>tool.name==='read_project_history')!;
  const folder={cwd:'/fixture',dirs:[],signal:new AbortController().signal};
@@ -148,6 +316,11 @@ test('owned tools enforce scope and exact edit uniqueness', async () => {
  assert.match((await run('edit_file',{path:'a',old:'same',new:'other'})).output,/2 matches/);
  assert.equal(await readFile(join(cwd,'a'),'utf8'),'same\nsame\n');
  const changed=await run('edit_file',{path:'a',old:'same',new:'other',all:true}); assert.equal(changed.ok,true); assert.match(changed.diff!,/\+other/);
+ const created=await run('write_file',{path:'new.txt',content:'new'});
+ assert.deepEqual(created.changes,[{path:'new.txt',status:'A'}]);
+ const overwritten=await run('write_file',{path:'new.txt',content:'overwritten'});
+ assert.equal(overwritten.ok,true,overwritten.output);
+ assert.equal(overwritten.changes,undefined);
  assert.rejects(()=>tools.find(t=>t.name==='bash')!.preflight!({command:'rm -rf ~'},ctx),/Outside|Forbidden/);
  } finally {await rm(root,{recursive:true,force:true});}
 });

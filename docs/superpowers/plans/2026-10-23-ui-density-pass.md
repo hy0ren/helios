@@ -131,7 +131,7 @@ Files: `$P/sections/command.js`, `$P/sections/command.css`.
 - **New `system` page, "Studio health"** (Figma system-monitor idea, Helios content):
   - a health ring with uptime and chip temperature
   - live mini-cards with waveforms for GPU, unified memory (171 of 256 GB), CPU and network
-  - a "Top processes" table: Helios General 235B (122 GB), Helios Coder (44 GB), Kiwix (3.1 GB), brain service, Builder (Claude Code), Recruiter (Codex), with CPU % and memory
+  - a "Top processes" table: Helios General (111 GB), Kiwix (3.1 GB), brain service, Builder (Claude Code), Recruiter (Codex), with CPU % and memory
   - services status: brain, model server, Kiwix, Tailscale, backup (last Time Machine + off-site run)
   - Streaming values use intervals cleaned up on unmount.
 - Remove the old `tools` view from command.js. Plugins takes it in Task 5, so keep its code available for Task 5 by moving it, not deleting it.

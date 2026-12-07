@@ -336,7 +336,7 @@ try {
   assert.equal(await page.evaluate(async()=> (await Helios.call('GET','/api/harness/sessions')).length),sessionCount);
   await app.evaluate(({dialog})=>{ dialog.showOpenDialog=globalThis.__originalFolderDialog; });
   await folderDialog.getByLabel('Repository folders').fill('');
-  await folderDialog.locator('[name="backend"]').selectOption('Local coder');
+  await folderDialog.locator('[name="backend"]').selectOption('Local general');
   await folderDialog.locator('[name="mode"]').selectOption('plan');
   const createdProject=page.waitForResponse(r=>r.url().endsWith('/api/harness/sessions')&&r.request().method()==='POST');
   await folderDialog.getByRole('button',{name:'Create',exact:true}).click();
@@ -2262,7 +2262,7 @@ print('paging-fixture:' + data.hex())
     await remotePage.locator('#tree [data-add="ws-project"]').click();
     const newRemoteProject=remotePage.getByRole('dialog',{name:'New project',exact:true});
     await newRemoteProject.locator('[name="cwd"]').fill(await realpath(remoteRepo));
-    await newRemoteProject.locator('[name="backend"]').selectOption('Local coder');
+    await newRemoteProject.locator('[name="backend"]').selectOption('Local general');
     const created=remotePage.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/harness/sessions'&&r.ok());
     await newRemoteProject.getByRole('button',{name:'Create',exact:true}).click();
     const {id:remoteId}=await (await created).json();

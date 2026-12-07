@@ -195,7 +195,7 @@
 
 /* the rest of the forecast as six quiet stat tiles, a responsive grid */
 .view-weather .wx-facts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;grid-column:1 / -1;margin-top:10px}
-/* the readings and the days float on the city's sky as liquid glass (.lg, shell/91-apple.css) */
+/* the readings and the days float on the city's sky as liquid glass (.liquid, shell/91-apple.css) */
 .view-weather .wx-facts>div{display:flex;flex-direction:column;justify-content:center;gap:4px;min-width:0;padding:11px 14px;border-radius:var(--r-group)}
 .view-weather .wx-fore .wx-week{padding:6px 12px;border-radius:var(--r-group)}
 .view-weather .wx-fore .wx-week .wx-day{border-radius:max(0px,calc(var(--r-group) - 6px));border-top-color:rgb(255 255 255 / .08)}

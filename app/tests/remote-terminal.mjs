@@ -152,7 +152,7 @@ try {
 
   for (const viewport of [{width:1440,height:1000},{width:1024,height:640},{width:390,height:844}]) {
     await page.setViewportSize(viewport);
-    await page.waitForFunction(() => {
+    await page.waitForFunction(compact => {
       const dock=document.querySelector('.ws-terminal-dock');
       const chat=dock.parentElement, log=chat.querySelector('.ws-log');
       const composer=chat.querySelector('.ws-dock');
@@ -163,10 +163,17 @@ try {
       const heading=dock.querySelector('.ws-terminal-head').firstElementChild.getBoundingClientRect();
       const actions=dock.querySelector('.ws-terminal-actions').getBoundingClientRect();
       const path=dock.querySelector('[data-path]').getBoundingClientRect();
+      const status=dock.querySelector('[data-status]').getBoundingClientRect();
+      const controls=['[data-interrupt]','[data-stop]','[data-terminal-find-open]','[data-copy]']
+        .map(selector=>dock.querySelector(selector).getBoundingClientRect());
+      const firstControl=controls[0];
+      const toolbarFits=compact
+        ? Math.max(path.bottom,status.bottom)<=firstControl.top && controls.every(rect=>rect.top===firstControl.top&&rect.right<=right+1)
+        : firstControl.top<status.bottom&&firstControl.bottom>status.top;
       return Math.abs(leftGutter-parseFloat(getComputedStyle(composer).paddingLeft))<1 &&
         [heading.left,path.left,shell.left].every(edge=>Math.abs(edge-left)<1) && Math.abs(actions.right-right)<1 &&
-        bounds.bottom<=available.bottom+1 && shell.bottom<=bounds.bottom+1 && shell.height>=18 && shell.width>0;
-    },null,{timeout:10_000});
+        toolbarFits && bounds.bottom<=available.bottom+1 && shell.bottom<=bounds.bottom+1 && shell.height>=18 && shell.width>0;
+    },viewport.width===390,{timeout:10_000});
   }
   await page.setViewportSize({width:1440,height:1000});
 

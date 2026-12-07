@@ -1076,14 +1076,14 @@
       `<button type="button" class="btn btn-icon cm-more" data-cm="more" aria-label="Channel actions" aria-haspopup="menu" data-tip="Channel actions">${H.icon('more')}</button>` +
       `<button type="button" class="btn btn-ghost sm cm-side-toggle" data-cm="side" aria-controls="cm-side" aria-expanded="false">Members</button></div></header>` +
       `<div class="cm-log" role="log" aria-label="Messages" tabindex="-1"></div>` +
-      `<form class="cm-compose" data-cm="compose"><button type="button" class="cm-jump" data-jump hidden>${H.icon('arrow-down')}<span></span></button>` +
-      `<p class="cm-offline" role="status" hidden>Can’t reach the Mac Studio. What you send now goes out when it’s back.</p><div class="cm-box"><div class="cm-pop" id="cm-pop" role="listbox" aria-label="Agents" hidden></div>` +
+      `<form class="cm-compose" data-cm="compose"><button type="button" class="cm-jump liquid thick" data-jump hidden>${H.icon('arrow-down')}<span></span></button>` +
+      `<p class="cm-offline" role="status" hidden>Can’t reach the Mac Studio. What you send now goes out when it’s back.</p><div class="cm-box"><div class="cm-pop liquid thick" id="cm-pop" role="listbox" aria-label="Agents" hidden></div>` +
       `<textarea class="cm-input" rows="1" placeholder="Message" aria-label="Message" aria-autocomplete="list" aria-controls="cm-pop" aria-expanded="false"></textarea>` +
       `<button type="submit" class="round-btn send cm-send" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div>` +
       `<div class="cm-bar"><ui-toolbar class="cm-tb" aria-label="Formatting">${toolbarHtml()}</ui-toolbar><p class="cm-hint" hidden>Shift+Enter for a new line</p><span class="cm-count num" aria-live="polite" hidden></span></div></form></section>` +
       `<div class="cm-scrim" data-cm="close-drawer" aria-hidden="true"></div>` +
       `<aside class="cm-side" id="cm-side" aria-label="Thread and members"><div class="cm-side-body"></div>` +
-      `<form class="cm-thread" data-cm="thread" hidden><div class="cm-box"><div class="cm-pop" id="cm-tpop" role="listbox" aria-label="Agents" hidden></div>` +
+      `<form class="cm-thread" data-cm="thread" hidden><div class="cm-box"><div class="cm-pop liquid thick" id="cm-tpop" role="listbox" aria-label="Agents" hidden></div>` +
       `<textarea class="cm-input" rows="1" placeholder="Reply in thread" aria-label="Reply in thread" aria-autocomplete="list" aria-controls="cm-tpop" aria-expanded="false"></textarea>` +
       `<button type="submit" class="round-btn send cm-send" aria-label="Reply" data-tip="Reply">${H.icon('arrow-up')}</button></div>` +
       `<div class="cm-bar"><ui-toolbar class="cm-tb" aria-label="Formatting">${toolbarHtml()}</ui-toolbar><span class="cm-count num" aria-live="polite" hidden></span></div></form></aside></div>`;

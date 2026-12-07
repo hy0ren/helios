@@ -323,7 +323,7 @@
     if (!base) return;
     const o = { ...base, date: anchor.dataset.date, prop: p || null };
     const el = document.createElement('div');
-    el.className = `cal-pop c-${calKey(o.cal)}`; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', o.title);
+    el.className = `cal-pop liquid thick c-${calKey(o.cal)}`; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', o.title);
     const rep = o.repeat === 'daily' ? 'Every day' : o.repeat === 'weekly' ? `Every ${fmt(parse(base.date), { weekday: 'long' })}` : '';
     el.innerHTML = `<div class="cal-pop-head"><i class="cal-sw" aria-hidden="true"></i><h3>${esc(o.title)}</h3>${h.button('', { variant: 'icon', icon: 'x', attrs: 'data-p="close" aria-label="Close"' })}</div>
       <dl><dt>When</dt><dd class="num">${when(o)}</dd>${rep ? `<dt>Repeats</dt><dd>${rep}</dd>` : ''}${o.loc ? `<dt>Where</dt><dd>${esc(o.loc)}</dd>` : ''}

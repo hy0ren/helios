@@ -6,6 +6,8 @@ import { CLAUDE_FALLBACK, CODEX_FALLBACK, FREE_CAPS, type createCapabilities } f
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { chmod, lstat, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { connect } from 'node:net';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { resolve, sep, extname, dirname } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Config } from './config.ts';
@@ -104,6 +106,7 @@ export interface Deps {
 }
 
 const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com/link/v2/stable/link-initialize.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'self' https://cdn.plaid.com; frame-ancestors 'none'";
+const gzipAsync = promisify(gzip);
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
@@ -178,17 +181,31 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const terminals = deps.harness ? createRemoteTerminals({folder:terminalFolder,protectedPaths:[deps.vault.root,config.dataDir]}) : undefined;
   const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.gmail ? { sendDraft: deps.gmail.sendDraft } : {}), ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}), ...(deps.comms ? { comms: deps.comms } : {}) }) : undefined;
 
-  async function serveStatic(path: string, res: ServerResponse) {
-    let file: string, data: Buffer;
+  // The phone loads the whole app as one large page: revalidate it by ETag and gzip it over the network.
+  // The desktop socket gets it plain; Electron's proxy passes bodies through untouched.
+  const zipped = new Map<string, { etag: string; data: Buffer }>();
+  async function serveStatic(path: string, req: IncomingMessage, res: ServerResponse, local: boolean) {
+    let file: string, info: Awaited<ReturnType<typeof stat>>;
     try {
       file = resolve(root, '.' + (path === '/' ? '/index.html' : decodeURIComponent(path)));
       if (!file.startsWith(root + sep)) return json(res, 404, { error: 'Not found' });
       file = await realpath(file);
       if (!file.startsWith(realRoot + sep)) return json(res, 404, { error: 'Not found' });
-      data = await readFile(file);
+      info = await stat(file);
     } catch { return json(res, 404, { error: 'Not found' }); }
     const type = TYPES[extname(file)] ?? 'application/octet-stream';
-    res.writeHead(200, { 'content-type': type, ...(type.startsWith('text/html') ? { 'content-security-policy': CSP } : {}) }).end(data);
+    const etag = `W/"${info.size.toString(36)}-${Math.trunc(Number(info.mtimeMs)).toString(36)}"`;
+    const headers: Record<string, string> = { 'content-type': type, etag, 'cache-control': 'no-cache', vary: 'accept-encoding',
+      ...(type.startsWith('text/html') ? { 'content-security-policy': CSP } : {}) };
+    if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
+    let data: Buffer;
+    try { data = await readFile(file); } catch { return json(res, 404, { error: 'Not found' }); }
+    if (!local && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? '')) && /^(text\/|application\/(javascript|json)|image\/svg)/.test(type) && data.length > 1024) {
+      let cached = zipped.get(file);
+      if (cached?.etag !== etag) zipped.set(file, cached = { etag, data: await gzipAsync(data) });
+      return res.writeHead(200, { ...headers, 'content-encoding': 'gzip' }).end(cached.data);
+    }
+    res.writeHead(200, headers).end(data);
   }
 
   async function body(req: IncomingMessage, limit = 64 * 1024): Promise<unknown> {
@@ -1379,7 +1396,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         if (!local) await auth.requireSession(req, false);
         return await proxyKiwix(req, res, deps.kiwixFetch);
       }
-      if (!isApi) return await serveStatic(path, res);
+      if (!isApi) return await serveStatic(path, req, res, local);
       if (local) {
         if (/^\/api\/mail\/[^/]+\/send$/.test(path) || /^\/api\/proposals\/[^/]+\/approve$/.test(path)) return json(res, 403, { error: 'Passkey step-up required in browser' });
         if (path === '/api/auth/session') return json(res, 200, { signedIn: true, local: true });

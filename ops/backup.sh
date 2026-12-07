@@ -36,6 +36,17 @@ offsite_excludes() {
 }
 offsite() { [[ $1 != /* && $1 != ~* && $1 != .* ]]; }   # b2:, s3:, sftp:, rest: ... are off-site
 
+# launchd appends to ~/Library/Logs/Helios forever: past 10 MB a log keeps one older copy (.1) and is emptied
+# in place, since launchd holds it open in append mode.
+rotate_logs() {
+  local f
+  for f in "$HOME/Library/Logs/Helios"/*.log; do
+    [ -f "$f" ] && [ "$(stat -f %z "$f")" -gt 10485760 ] || continue
+    cp "$f" "$f.1" && : > "$f"
+  done
+}
+if [ "${1:-}" = --rotate-logs ]; then rotate_logs; exit 0; fi
+
 if [ "${1:-}" = --dry-run ]; then
   echo "PATH=$PATH"
   echo "RESTIC_REPOSITORY=\$(bash $SECRET --get restic-repo)"
@@ -45,6 +56,7 @@ if [ "${1:-}" = --dry-run ]; then
   echo "# off-site repos add --exclude-file listing:"
   offsite_excludes | sed 's/^/#   /'
   echo "restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune"
+  echo "restic check --read-data-subset=2%"
   exit 0
 fi
 
@@ -52,6 +64,7 @@ fi
 die() { echo "$(date -u +%FT%TZ) backup FAILED: $*" >&2; exit 1; }
 kc() { bash "$SECRET" --get "$1" 2>/dev/null; }
 
+rotate_logs
 command -v restic >/dev/null || die "restic not installed (brew install restic)"
 RESTIC_REPOSITORY=$(kc restic-repo) || die ".env line RESTIC_REPO missing"
 kc restic-password >/dev/null || die ".env line RESTIC_PASSWORD missing"
@@ -70,4 +83,6 @@ else
   restic backup "$VAULT" || die "restic backup failed"
 fi
 restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune || die "restic forget failed"
+# A backup nobody reads back is a hope: check the repository and re-read a random 2% of its data each night.
+restic check --read-data-subset=2% || die "restic check failed"
 echo "$(date -u +%FT%TZ) backup ok"

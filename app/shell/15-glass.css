@@ -1,6 +1,6 @@
-/* Glass frame (Daniel's call, Dec 5). The titlebar, rail, tree column and Helios panel are one sheet of glass over a quiet
-   backdrop (body.html .backdrop: a low sun, a horizon and an arc gauge), lit from the top left like the sun in it; pages sit in an
-   inset pane inside that glass. It stays glass under Reduce transparency and Increase contrast, which Daniel has on. */
+/* Glass frame (Daniel's call, Dec 5; no backdrop behind it, Dec 6). The titlebar, rail, tree column and Helios panel are one
+   continuous frame with lit glass edges; pages sit in an inset pane inside it. It keeps its look under Reduce transparency and
+   Increase contrast, which Daniel has on. */
 :root{
   --glass-blur:30px;
   --glass-tint:color-mix(in srgb,var(--bezel) 44%,transparent);
@@ -11,22 +11,8 @@
   --glass-fill-2:color-mix(in srgb,var(--ink) 13%,transparent);
   --swing:cubic-bezier(.34,1.22,.64,1);
 }
-/* The only thing behind the glass is this still backdrop, so it is blurred once here rather than through backdrop-filter,
-   which would blur it again on every frame (slow wherever the browser draws without a GPU). */
-.backdrop{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:var(--void)}
-.backdrop svg{position:absolute;inset:-60px;display:block;width:calc(100% + 120px);height:calc(100% + 120px);
-  filter:blur(var(--glass-blur)) saturate(1.7);will-change:transform}
-.bd-sun{fill:var(--ember);opacity:.3}
-:root[data-theme="apollo"] .bd-sun{opacity:.16}
-.bd-moon{fill:var(--arc);opacity:.32}
-:root[data-theme="apollo"] .bd-moon{opacity:.14}
-.bd-ground{fill:var(--void)}
-.bd-horizon{stroke:var(--line-2);stroke-width:1}
-.bd-ticks{stroke:var(--tick);stroke-width:1}
-.bd-gauge{fill:none;stroke:var(--arc);opacity:.42}
 
-.app{position:relative;z-index:1}
-.app::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:var(--glass-tint)}
+.app{position:relative;z-index:1;background:var(--bezel)}
 .titlebar,.rail{background:transparent;border-color:transparent}
 .titlebar,.rail{--hover:var(--glass-fill);--raised:var(--glass-fill-2)}
 .rail-me:hover,.rail-me[aria-expanded="true"]{box-shadow:0 0 0 2px var(--glass-tint),0 0 0 3px color-mix(in srgb,var(--arc) 65%,transparent)}
@@ -45,6 +31,12 @@
 .rail-btn[aria-current="page"]::before{content:none}
 .rail-btn[aria-current="page"] .ic{animation:rail-pop 420ms var(--swing)}
 @keyframes rail-pop{from{opacity:.4;scale:.6}}
+
+/* the tree's selection slides between rows the same way (10-core.js glideTree); the pill sits under the rows */
+.tree{position:relative;isolation:isolate}
+.tree-ink{position:absolute;z-index:-1;border-radius:var(--r-ctl);background:var(--raised);pointer-events:none}
+.tree.gliding .t-row{transition:none}
+.tree .t-row.inked[aria-current="page"]{background:transparent}
 
 /* the page you left blurs away behind the one arriving (05-motion.js pageSwap) */
 .page-ghost{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}

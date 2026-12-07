@@ -10,6 +10,8 @@ import { Transform } from 'node:stream';
 import { deniedByPolicy } from './protected.ts';
 import { canonical, inside, protection, protectedRoots, resolve, type ScopeContext } from './scope.ts';
 import { developerDir, profile, runtimePaths } from './tools/sandbox.ts';
+import { readShellFile, shellPatch } from './tools/shell-changes.ts';
+import type { ToolContext, ToolFileChange } from './tools/types.ts';
 import { pullPackLimit } from './pull-fetch.ts';
 import { pushPackLimit, pushRepository } from './github-push.ts';
 import { installGitDirectory } from './git-directory.ts';
@@ -570,8 +572,9 @@ async function openCheckout(scope: ScopeContext, linkedOnly = false) {
 type Checkout = NonNullable<Awaited<ReturnType<typeof openCheckout>>>;
 
 const operationMarkers = ['MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','REBASE_HEAD','rebase-merge','rebase-apply','sequencer','BISECT_START','index.lock'];
-async function gitOperationInProgress(gitDir: string) {
-  const operations = await Promise.all(operationMarkers.map(name=>lstat(join(gitDir,name)).then(()=>true,error=>{
+async function gitOperationInProgress(gitDir: string, allowMerge = false) {
+  const markers = allowMerge ? operationMarkers.filter(name=>name!=='MERGE_HEAD') : operationMarkers;
+  const operations = await Promise.all(markers.map(name=>lstat(join(gitDir,name)).then(()=>true,error=>{
     if (error.code!=='ENOENT') throw error;
     return false;
   })));
@@ -580,11 +583,12 @@ async function gitOperationInProgress(gitDir: string) {
 
 type CommitPreview = {path:string;branch:string;message:string;author:string;revision:string;files:string[]};
 type CommitAuthorization = {revision:string;approve:()=>Promise<void>};
+export async function stagedGitCommit(scope: ScopeContext, message: null): Promise<{revision:string;patch:string}>;
 export async function stagedGitCommit(scope: ScopeContext, message: string): Promise<CommitPreview>;
 export async function stagedGitCommit(scope: ScopeContext, message: string, authorization: CommitAuthorization): Promise<{commit:string}>;
-export async function stagedGitCommit(scope: ScopeContext, message: string, authorization?: CommitAuthorization) {
-  message = message.trim();
-  if (!message || message.length>4000 || message.includes('\0')) throw Error('Enter a Git commit message of up to 4,000 characters');
+export async function stagedGitCommit(scope: ScopeContext, input: string | null, authorization?: CommitAuthorization) {
+  const message = input?.trim() ?? null;
+  if (message!==null && (!message || message.length>4000 || message.includes('\0'))) throw Error('Enter a Git commit message of up to 4,000 characters');
   const checkout = await openCheckout(scope);
   if (!checkout) throw Error('Open a Git checkout to commit staged changes');
   const {cwd,common,gitDir,policy,protectedPaths} = checkout;
@@ -632,6 +636,12 @@ export async function stagedGitCommit(scope: ScopeContext, message: string, auth
     if (!files.length) throw Error('Stage at least one file before committing');
     const identities = [author,committer].map(value=>value.trim().replace(/ \d+ [+-]\d{4}$/,''));
     const revision = createHash('sha256').update(index).update(JSON.stringify([cwd,gitDir,common,branchRefName,head,identities,message])).digest('hex');
+    if (message===null) {
+      const patch=await inspect([...diffArgs.slice(0,-1),'--ignore-submodules=none','--submodule=short','--cached','--patch',base,'--'])
+        .catch(()=>{throw Error('Unable to read the staged diff for drafting');});
+      if (!patch || Buffer.byteLength(patch)>32_000) throw Error('The staged diff is too large to draft a commit message');
+      return {revision,patch};
+    }
     if (!authorization) return {path:cwd,branch:branchRefName.slice('refs/heads/'.length),message,author:identities[0],revision,files};
     if (authorization.revision!==revision) throw Error('The staged snapshot or branch changed. Review the commit again.');
     await authorization.approve();
@@ -984,6 +994,232 @@ async function repositoryIdentity(common: string) {
   return `${info.dev}:${info.ino}`;
 }
 
+function shellGitReaders(signal: AbortSignal) {
+  const read = async (checkout: Checkout, args: string[], difference = false) => {
+    signal.throwIfAborted();
+    return checkout.read(args,{difference,timeout:1500,environment:{GIT_NO_LAZY_FETCH:'1'}});
+  };
+  const position = async (checkout: Checkout) => {
+    const [ref,head,repository,gitDirectory] = await Promise.all([
+      read(checkout,['symbolic-ref','--quiet','HEAD'],true),
+      read(checkout,['rev-parse','--verify','--quiet','HEAD^{commit}'],true),
+      repositoryIdentity(checkout.common),repositoryIdentity(checkout.gitDir),
+    ]);
+    return {ref:ref.toString().trim(),head:head.toString().trim(),repository,gitDirectory};
+  };
+  return {read,position};
+}
+
+type GitPosition = Awaited<ReturnType<ReturnType<typeof shellGitReaders>['position']>>;
+type ReviewRange = {base?:string; head:string};
+
+async function branchLog(read: ReturnType<typeof shellGitReaders>['read'], checkout:Checkout, ref:string, limit:number) {
+  if (!ref.startsWith('refs/heads/')) return [];
+  const fields = utf8.decode(await read(checkout,['log','-g',`-${limit}`,'-z','--no-notes','--no-show-signature','--date=raw','--format=%H%x00%gD%x00%gs',ref,'--'])).split('\0');
+  if (fields.pop()!=='' || fields.length%3) throw Error('Unrecognized Git reflog');
+  const log: {head:string;selector:string;action:string}[] = [];
+  for (let i=0;i<fields.length;i+=3) {
+    if (!commitId.test(fields[i])) throw Error('Unrecognized Git reflog revision');
+    log.push({head:fields[i],selector:fields[i+1],action:fields[i+2]});
+  }
+  return log;
+}
+
+async function providerCommitRanges(read: ReturnType<typeof shellGitReaders>['read'], target:Checkout,
+  before:GitPosition, after:GitPosition, anchor:Awaited<ReturnType<typeof branchLog>>) {
+  const limit = 18;
+  if (!after.ref.startsWith('refs/heads/') || !commitId.test(after.head)) return [];
+  const log = await branchLog(read,target,after.ref,limit);
+  if (log[0]?.head!==after.head) return [];
+  const matches = log.flatMap((_,i)=>anchor.length && anchor.every((entry,j)=>{
+    const found=log[i+j];
+    return found?.head===entry.head && found.selector===entry.selector && found.action===entry.action;
+  }) ? [i] : []);
+  if (before.head ? anchor[0]?.head!==before.head || matches.length!==1 : log.length>=limit || !/^commit \(initial\): /.test(log.at(-1)?.action ?? '')) return [];
+  const additions = log.slice(0,before.head ? matches[0] : undefined).reverse();
+  const commits: ReviewRange[] = [];
+  const parents = async (head:string) => (await read(target,['rev-list','--parents','-n','1',head,'--'])).toString().trim().split(' ').slice(1);
+  let previous = before.head;
+  for (const {head,action} of additions) {
+    if (head===previous) continue;
+    if (/^commit: /.test(action) && previous && (await parents(head)).join(' ')===previous ||
+        /^commit \(initial\): /.test(action) && !previous && !(await parents(head)).length) {
+      commits.push({base:previous||undefined,head});
+    } else if (/^commit \(amend\): /.test(action) && previous &&
+               (await parents(head)).join(' ')===(await parents(previous)).join(' ')) {
+      const replaced = commits.findLast(commit=>commit.head===previous);
+      commits.push({base:replaced ? replaced.base : previous,head});
+    }
+    previous=head;
+  }
+  // Coalesce only after filtering. A reset can discard the last commit of an otherwise valid range.
+  const surviving = await Promise.all(commits.map(async ({head})=>head===after.head ||
+    (await read(target,['merge-base',head,after.head],true)).toString().trim()===head));
+  const ranges: ReviewRange[] = [];
+  for (const [i,commit] of commits.entries()) {
+    if (!surviving[i]) continue;
+    const range = ranges.at(-1);
+    if (range && range.head===commit.base) range.head=commit.head;
+    else ranges.push({...commit});
+  }
+  return ranges;
+}
+
+async function reviewedCommitFiles(target:Checkout, scope:ScopeContext, signal:AbortSignal,
+  read:ReturnType<typeof shellGitReaders>['read'], ranges:ReviewRange[]) {
+  const deadline = Date.now()+2500;
+  const changes: ToolFileChange[] = [];
+  let remaining = 64*1024, examined=0;
+  for (const {base,head} of ranges) {
+    if (signal.aborted || changes.length>=8 || Date.now()>=deadline) break;
+    const args = base ? diffArgs : ['diff-tree',...diffArgs.slice(1),'--root','--no-commit-id','-r'];
+    const revisions = base ? [base,head] : [head];
+    const rows = utf8.decode(await read(target,[...args,'--raw','-z',...revisions,'--'])).split('\0');
+    for (let n=0;n+1<rows.length&&examined<64&&changes.length<8&&!signal.aborted&&Date.now()<deadline;n+=2) {
+      examined++;
+      const path = rows[n+1];
+      if (!/^:(?:000000|100644|100755) (?:000000|100644|100755) [a-f0-9]+ [a-f0-9]+ [AMDT]$/.test(rows[n]) ||
+        !validPath(path) || path.length>2048 || /[\x00-\x1f\x7f]/.test(path)) continue;
+      if (await resolve(path,scope,true).catch(()=>undefined)!==join(target.cwd,path)) continue;
+      const bytes = await read(target,[...args,...textPatchArgs.slice(diffArgs.length),...revisions,'--',path]).catch(()=>undefined);
+      let diff;
+      if (bytes?.length && bytes.length<=remaining && !bytes.includes(0)) {
+        try { diff = utf8.decode(bytes); remaining-=bytes.length; } catch { /* Keep the path for a non-text patch. */ }
+      }
+      const status = rows[n].at(-1);
+      changes.push({path,...(diff ? {diff} : {}),...(status==='A' || status==='D' ? {status} : {})});
+    }
+  }
+  return changes;
+}
+
+export async function observeWorkspace(scope: ToolContext, includeCommits = false) {
+  const {read,position} = shellGitReaders(scope.signal);
+  const checkout = await openCheckout(scope);
+  if (!checkout) return;
+  if (await gitOperationInProgress(checkout.gitDir)) {
+    if (includeCommits) return captureShellCommit(scope,scope.signal,'commit');
+    return;
+  }
+  const paths = async (target: Checkout) => new Set(utf8.decode(await read(target,statusArgs)).split('\0')
+    .map(row=>row.slice(3)).filter(path=>validPath(path) && path.length<=2048 && !/[\x00-\x1f\x7f]/.test(path)));
+  const started = Date.now();
+  const [before,dirty] = await Promise.all([position(checkout),paths(checkout)]);
+  if (before.head && !commitId.test(before.head)) return;
+  const anchor = includeCommits && before.head ? await branchLog(read,checkout,before.ref,2).catch(()=>[]) : [];
+  const acquire = (path:string, signal:AbortSignal) => readShellFile(join(scope.cwd,path),{...scope,signal});
+  const blobs = async (target:Checkout, head:string, candidates:string[]) => {
+    const entries = head && candidates.length ? utf8.decode(await read(target,['ls-tree','-z',head,'--',...candidates])).split('\0').filter(Boolean) : [];
+    return new Map(entries.map(row=>[row.slice(row.indexOf('\t')+1),row.slice(0,row.indexOf('\t'))]));
+  };
+  const initialSignal = AbortSignal.any([scope.signal,AbortSignal.timeout(2500)]);
+  const previous = new Map(await Promise.all([...dirty].slice(0,8).map(async path=>[path,await acquire(path,initialSignal)] as const)));
+  return async (): Promise<ToolFileChange[]> => {
+    const target = await openCheckout(scope);
+    if (!target || target.common!==checkout.common || target.gitDir!==checkout.gitDir || await gitOperationInProgress(target.gitDir)) return [];
+    const sameReference = (current:GitPosition) => current.ref===before.ref &&
+      current.repository===before.repository && current.gitDirectory===before.gitDirectory;
+    const after = await position(target);
+    if (!sameReference(after)) return [];
+    const same = (current:GitPosition) => sameReference(current) && current.head===after.head;
+    const headMoved = after.head!==before.head;
+    if (headMoved && !includeCommits) return [];
+    const ranges = headMoved ? await providerCommitRanges(read,target,before,after,anchor).catch(()=>[]) : [];
+    const changes = await reviewedCommitFiles(target,scope,scope.signal,read,ranges).catch(()=>[]);
+    const finish = async () => changes.length && same(await position(target)) ? changes : [];
+    const committed = new Set(changes.map(change=>change.path));
+    const current = await paths(target).catch(()=>undefined);
+    if (!current) return finish();
+    const signal = AbortSignal.any([scope.signal,AbortSignal.timeout(2500)]);
+    const discovered = [...current].filter(path=>!dirty.has(path)).slice(0,8);
+    const modified = [...previous.keys()].filter(path=>previous.get(path)!==undefined && (!headMoved || current.has(path)));
+    const entries = await Promise.all([
+      blobs(target,after.head,headMoved ? [...discovered,...modified] : discovered),
+      headMoved ? blobs(target,before.head,modified) : new Map<string,string>(),
+    ]).catch(()=>undefined);
+    if (!entries) return finish();
+    const [objects,oldObjects] = entries;
+    const working = await Promise.all([...modified,...discovered].map(async path=>{
+      const now = await acquire(path,signal);
+      if (now===undefined) return;
+      const object = objects.get(path);
+      if (previous.has(path)) {
+        if (!headMoved || oldObjects.get(path)===object) return {path,text:previous.get(path),now};
+        // A changed Git baseline can conceal old dirty content. Use it only for a reviewed commit path.
+        if (!committed.has(path)) return;
+      }
+      if (!object) {
+        // An ignore rule can reveal an existing file without a write to that file.
+        const info = await lstat(join(scope.cwd,path)).catch(()=>undefined);
+        return now!==null && info && info.birthtimeMs>=started ? {path,text:null,now} : undefined;
+      }
+      const match=/^100(?:644|755) blob ([a-f0-9]{40}|[a-f0-9]{64})$/.exec(object);
+      if (!match || signal.aborted) return;
+      const bytes = await read(target,['cat-file','blob',match[1]]).catch(()=>undefined);
+      if (!bytes || bytes.length>32768 || bytes.includes(0)) return;
+      try { return {path,text:utf8.decode(bytes).replace(/^\ufeff/,''),now}; } catch { /* Skip non-text blobs. */ }
+    }));
+    let remaining = 64*1024-changes.reduce((bytes,change)=>bytes+Buffer.byteLength(change.diff ?? ''),0);
+    for (const file of working) {
+      if (!file || file.text===undefined || file.now===undefined || changes.length>=8) continue;
+      const diff = shellPatch(file.path,file.text,file.now);
+      if (!diff) continue;
+      const size = Buffer.byteLength(diff);
+      if (size>remaining) continue;
+      remaining-=size;
+      const status = file.text===null ? 'A' : file.now===null ? 'D' : undefined;
+      changes.push({path:file.path,diff,...(status ? {status} : {}),observed:headMoved ? 'provider-worktree' : true});
+    }
+    return finish();
+  };
+}
+
+// Direct commits use their parent as the baseline. Amends compare to the replaced commit.
+export async function captureShellCommit(scope: ScopeContext, signal: AbortSignal, operation: 'commit'|'amend') {
+  const initial = await openCheckout(scope);
+  if (!initial || signal.aborted) return;
+  const marker = await lstat(join(initial.gitDir,'MERGE_HEAD')).catch(error=>{
+    if (error.code!=='ENOENT') throw error;
+  });
+  const merging = operation==='commit' && !!marker?.isFile();
+  if (marker && !merging || await gitOperationInProgress(initial.gitDir,merging)) return;
+  const {read,position} = shellGitReaders(signal);
+  const before = await position(initial);
+  if (before.head ? !commitId.test(before.head) : operation==='amend' || !before.ref.startsWith('refs/heads/')) return;
+  let merge: {parent:string;automaticTree:string} | undefined;
+  if (merging) {
+    // Git's recorded automatic merge tree already contains the clean incoming changes.
+    const [parent,automaticTree] = (await Promise.all([
+      read(initial,['rev-parse','--verify','--quiet','MERGE_HEAD^{commit}'],true),
+      read(initial,['rev-parse','--verify','--quiet','AUTO_MERGE^{tree}'],true),
+    ])).map(bytes=>bytes.toString().trim());
+    if (!before.head || !commitId.test(parent) || !commitId.test(automaticTree)) return;
+    merge = {parent,automaticTree};
+  }
+  return async (): Promise<ToolFileChange[]> => {
+    const target = await openCheckout(scope);
+    if (!target || target.common!==initial.common || target.gitDir!==initial.gitDir || await gitOperationInProgress(target.gitDir)) return [];
+    const {head,ref,repository,gitDirectory} = await position(target);
+    if (!commitId.test(head) || head===before.head || ref!==before.ref || repository!==before.repository || gitDirectory!==before.gitDirectory) return [];
+    const [ancestry,reflog] = await Promise.all([
+      read(target,['rev-list','--parents','-n','1',head,'--']),
+      read(target,['log','-g','-1','--format=%H%x00%gs','HEAD','--']),
+    ]);
+    const [logged,action] = reflog.toString().split('\0');
+    const expected = merge ? /^commit \(merge\): / : operation==='amend' ? /^commit \(amend\): / : before.head ? /^commit: / : /^commit \(initial\): /;
+    if (logged!==head || !expected.test(action ?? '')) return [];
+    if (operation==='amend') {
+      const oldAncestry = await read(target,['rev-list','--parents','-n','1',before.head,'--']);
+      if (ancestry.toString().trim().slice(head.length)!==oldAncestry.toString().trim().slice(before.head.length)) return [];
+    } else if (ancestry.toString().trim()!==[head,before.head,merge?.parent].filter(Boolean).join(' ')) return [];
+
+    const base = merge?.automaticTree ?? (operation==='amend' ? before.head : undefined);
+    const changes = await reviewedCommitFiles(target,scope,signal,read,[{base,head}]);
+    const after = await position(target);
+    return after.head===head && after.ref===ref && after.repository===repository && after.gitDirectory===gitDirectory ? changes : [];
+  };
+}
+
 export async function captureGitCheckpoint(scope: ScopeContext, linkedOnly = false): Promise<GitCheckpoint> {
   const checkout = await openCheckout(scope, linkedOnly);
   if (!checkout) throw Error('Open a Git checkout to save a checkpoint');
@@ -1225,6 +1461,13 @@ async function matchesRemote(run: GitRead, repository: string) {
   return (await hostedRemotes(run)).includes(repository);
 }
 
+export async function hostedReviewRepositories(scope:ScopeContext,host:string) {
+  const checkout=await openCheckout(scope);
+  if(!checkout)return [];
+  const prefix=host+'/';
+  return [...new Set((await hostedRemotes(checkout.run)).filter(remote=>remote.startsWith(prefix)).map(remote=>remote.slice(prefix.length)))];
+}
+
 export async function githubRepositories(scope: ScopeContext) {
   const checkout = await openCheckout(scope);
   if (!checkout) return [];
@@ -1250,6 +1493,27 @@ export async function githubPullSource(scope: ScopeContext) {
   if (!branch || !/^[a-f0-9]{40}$/.test(head.trim())) throw Error('Check out a local branch with a commit first');
   if (!repositories.length) throw Error('Add a GitHub remote to this checkout first');
   return {branch,head:head.trim(),repositories};
+}
+
+export async function githubPullDraftPatch(scope:ScopeContext,base:string,head:string) {
+  if(!commitId.test(base)||!commitId.test(head))throw Error('Invalid pull request commits');
+  const checkout=await openCheckout(scope);
+  if(!checkout)throw Error('Open a Git checkout to draft a pull request');
+  const {run,cwd,policy,protectedPaths}=checkout;
+  const ancestor=(await run(['merge-base',base,head],true).catch(()=>'')).trim();
+  if(!commitId.test(ancestor))throw Error('The GitHub base commit or its history is unavailable locally. Fetch the base branch before drafting.');
+  const args=[...diffArgs,'--ignore-submodules=none','--submodule=short'];
+  const paths=(await run([...args,'--name-only','-z',ancestor,head,'--'],false,undefined,true)).split('\0').filter(Boolean);
+  for(const path of paths){
+    const absolute=join(cwd,path);
+    if(!validPath(path)||deniedByPolicy(absolute,policy)||protectedPaths.some(root=>inside(root,absolute))
+      ||!await resolve(path,scope).then(()=>true,()=>false))throw Error('The pull request diff includes a protected path');
+  }
+  const patch=await run([...args,'--patch',ancestor,head,'--'],false,undefined,true)
+    .catch(()=>{throw Error('Unable to read the pull request diff for drafting');});
+  if(!patch)throw Error('There are no branch changes to describe');
+  if(Buffer.byteLength(patch)>32_000)throw Error('The pull request diff is too large to draft a description');
+  return patch;
 }
 
 const publishConfigKeys = '^([Rr][Ee][Mm][Oo][Tt][Ee]\\.|include\\.|includeif\\.|extensions\\.worktreeconfig$)';
@@ -1375,9 +1639,13 @@ export async function prepareGithubBranchPush(scope:ScopeContext,branch:string,h
   };
 }
 
-export async function githubPullCheckout(scope: ScopeContext, repository: string) {
+export function githubPullCheckout(scope: ScopeContext, repository: string) {
+  return hostedReviewCheckout(scope,'github.com/'+repository);
+}
+
+export async function hostedReviewCheckout(scope: ScopeContext, remote: string) {
   const checkout = await openCheckout(scope);
-  if (!checkout || !await matchesRemote(checkout.run, 'github.com/' + repository)) throw Error('This pull request belongs to a different repository');
+  if (!checkout || !await matchesRemote(checkout.run, remote)) throw Error('This review belongs to a different repository');
   const { cwd, policy, protectedPaths } = checkout;
   return async (path: string) => {
     const absolute = join(cwd, path);

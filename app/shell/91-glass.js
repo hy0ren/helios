@@ -1,6 +1,6 @@
-/* Liquid glass (.lg, styled in 91-apple.css): the lens that bends the backdrop at the rim, splitting it slightly into its
+/* Liquid glass (.liquid, styled in 91-apple.css): the lens that bends the backdrop at the rim, splitting it slightly into its
    colours the way thick glass does, and the light that follows the pointer across the glass. Only Chromium takes an SVG
-   filter in backdrop-filter (the Electron window, Chrome), so only there does :root get data-lens; elsewhere .lg is the same
+   filter in backdrop-filter (the Electron window, Chrome), so only there does :root get data-lens; elsewhere .liquid is the same
    glass without the bend. */
 (function () {
   'use strict';
@@ -15,7 +15,7 @@
   if (document.body) add(); else addEventListener('DOMContentLoaded', add, { once: true });
   if (navigator.userAgentData) document.documentElement.dataset.lens = '';
   document.addEventListener('pointermove', (e) => {
-    const g = e.target.closest?.('.lg');
+    const g = e.target.closest?.('.liquid');
     if (!g) return;
     const r = g.getBoundingClientRect();
     g.style.setProperty('--lg-x', `${e.clientX - r.left}px`); g.style.setProperty('--lg-y', `${e.clientY - r.top}px`);
