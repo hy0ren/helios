@@ -12,8 +12,9 @@ export type GithubPullPack = (
 )=>Promise<void>;
 
 export function fetchGitPack(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv,
-  failure = 'Could not download the pull request from GitHub. Check access and the download limit (256 MiB).') {
+  failure = 'Could not download the pull request from GitHub. Check access and the download limit (256 MiB).', signal?:AbortSignal) {
   return new Promise<void>((resolve,reject)=>{
+    signal?.throwIfAborted();
     // POSIX sh uses 512-byte blocks for the maximum file size.
     const child = spawn('/bin/sh',['-c','ulimit -f 524288 && exec "$@"','helios-git',git,...args],
       {cwd,env,detached:true,stdio:'ignore'});
@@ -21,13 +22,16 @@ export function fetchGitPack(git: string, args: string[], cwd: string, env: Node
       if (child.pid) try { process.kill(-child.pid,'SIGKILL'); } catch { /* already stopped */ }
     };
     const timer = setTimeout(stop,75_000);
+    const cleanup=()=>{clearTimeout(timer);signal?.removeEventListener('abort',stop);};
+    signal?.addEventListener('abort',stop,{once:true});
     child.once('error',()=>{
-      clearTimeout(timer);
-      reject(Error('Could not start the GitHub download'));
+      cleanup();
+      reject(signal?.aborted ? signal.reason : Error('Could not start the Git download'));
     });
     child.once('close',code=>{
-      clearTimeout(timer);
-      if (code === 0) resolve();
+      cleanup();
+      if (signal?.aborted) reject(signal.reason);
+      else if (code === 0) resolve();
       else {
         stop();
         reject(Error(failure));

@@ -118,10 +118,10 @@ const startBrain = () => {
   return new Promise((ok, bad) => { brain.stdout.on('data', d => /listening/.test(d) && ok()); brain.once('exit', c => bad(new Error('brain exited ' + c))); });
 };
 const userData = join(home,'Library','Application Support','Helios');
-const startDesktop = () => _electron.launch({
+const startDesktop = (terminalShell = '') => _electron.launch({
   executablePath: packaged ? join(home, 'Applications/Helios.app/Contents/MacOS/Helios') : createRequire(join(here, 'package.json'))('electron'),
   args: packaged ? [] : [join(here, 'main.mjs')],
-  env: { ...process.env, HOME: home, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: socket, HELIOS_TEST_NO_EXTERNAL: '1', HELIOS_TEST_REMOTE_ORIGIN: remoteOrigin || '', HELIOS_RETRY_MS: '500', ELECTRON_USER_DATA: userData },
+  env: { ...process.env, HOME: home, HELIOS_TERMINAL_SHELL: terminalShell, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: socket, HELIOS_TEST_NO_EXTERNAL: '1', HELIOS_TEST_REMOTE_ORIGIN: remoteOrigin || '', HELIOS_RETRY_MS: '500', ELECTRON_USER_DATA: userData },
 });
 try {
   if (packaged) {
@@ -2386,6 +2386,20 @@ http.createServer((request,response)=>{
     assert.equal(reopened.isClosed(),false);
     console.log('desktop reopens a saved remote workspace while the local Brain is stopped and reconnects independently');
   }
+
+  const customShell = join(work, 'custom shell');
+  await writeFile(customShell, '#!/bin/sh\nprintf "custom shell started\\n"\nexec /bin/bash --noprofile --norc "$@"\n', {mode:0o700});
+  await app.close();
+  app = await startDesktop(customShell);
+  const custom = await app.firstWindow();
+  await custom.waitForURL(u=>at(u)===origin);
+  await custom.waitForFunction(()=>window.Helios?.current?.section && !Helios.booting);
+  await openTerminalFor(custom,projectId);
+  await waitTerminal("document.getElementById('output').textContent.includes('custom shell started')");
+  const bashVersion = 'printf "\\nbash-version:%s\\n" "$BASH_VERSION"';
+  assert.equal(await terminalEval(`testControl('line',${JSON.stringify(bashVersion)}).then(result=>result.ok)`),true);
+  await waitTerminal("/\\nbash-version:[0-9]/.test(document.getElementById('output').textContent)");
+  console.log('desktop starts the configured custom shell in the project PTY');
 } finally {
   await app?.close().catch(() => {});
   if (remoteBrain && remoteBrain.exitCode === null) await new Promise(ok=>{remoteBrain.once('exit',ok);remoteBrain.kill('SIGTERM');});

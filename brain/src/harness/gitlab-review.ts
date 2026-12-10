@@ -1,9 +1,10 @@
-import { boundedJson, reviewListState, type ReviewListQuery } from './pull-review.ts';
+import { boundedJson, hostedNoteLocation, reviewListState, sendHostedComment, setHostedResolution, validateHostedComment, type HostedDiscussion, type HostedInlineLocation, type HostedReviewPart, type ReviewListQuery } from './pull-review.ts';
+import { hostedPatchAnchors } from './pull-drafts.ts';
 
 const origin='https://gitlab.com', sha=/^[a-f0-9]{40}$/, pageSize=20;
+const discussionId=(value:unknown):value is string=>typeof value==='string'&&sha.test(value);
 export const gitlabRevision=/^[a-f0-9]{40}(?:\.[a-f0-9]{40}){2}$/;
 type Target={repository:string;number:number;link:string};
-type Part={revision:string;page:number};
 
 export function gitlabMergeTarget(value:string):Target|null {
   const url=URL.parse(value);
@@ -13,7 +14,7 @@ export function gitlabMergeTarget(value:string):Target|null {
   return {repository:route[1],number:Number(route[2]),link:origin+'/'+route[1]+'/-/merge_requests/'+route[2]};
 }
 
-export function createGitlabReview(options:{token?:()=>Promise<string|null>;fetch?:typeof fetch}={}) {
+export function createGitlabReview(options:{token?:()=>Promise<string|null>;commentToken?:()=>Promise<string|null>;fetch?:typeof fetch}={}) {
   const request=options.fetch??fetch;
   const text=(value:unknown,limit:number)=>typeof value==='string'?value.slice(0,limit):'';
   function readClient(token:string|null|undefined) {
@@ -32,7 +33,7 @@ export function createGitlabReview(options:{token?:()=>Promise<string|null>;fetc
     const next=headers.get('x-next-page');
     return page<150&&(next===String(page+1)||next===null&&count===pageSize);
   };
-  const review=async(target:Target,visible:(path:string)=>Promise<boolean>,part?:Part)=>{
+  const review=async(target:Target,visible:(path:string)=>Promise<boolean>,part?:HostedReviewPart)=>{
     const canonical=gitlabMergeTarget(target.link);
     if(!canonical||canonical.repository!==target.repository||canonical.number!==target.number)throw Error('Invalid GitLab merge request');
     if(part&&(!gitlabRevision.test(part.revision)||!Number.isInteger(part.page)||part.page<1||part.page>150))throw Error('Invalid GitLab diff page');
@@ -49,19 +50,89 @@ export function createGitlabReview(options:{token?:()=>Promise<string|null>;fetc
     const meta=await overview();
     if(!part)return {meta};
     if(meta.revision!==part.revision)throw Error('The merge request changed. Refresh the review.');
-    const {body,headers}=await read(root+'/diffs?'+new URLSearchParams({page:String(part.page),per_page:String(pageSize)}));
+    const section=part.section==='discussion'?'discussions':part.section==='checks'?'pipelines':part.section==='commits'?'commits':'diffs';
+    const {body,headers}=await read(root+'/'+section+'?'+new URLSearchParams({page:String(part.page),per_page:String(pageSize)}));
     if((await overview()).revision!==part.revision)throw Error('The merge request changed. Refresh the review.');
-    if(!Array.isArray(body)||body.length>pageSize)throw Error('GitLab returned an unexpected diff page');
+    if(!Array.isArray(body)||body.length>pageSize)throw Error('GitLab returned an unexpected '+section+' page');
+    if(section==='discussions'){
+      const discussions:HostedDiscussion[]=[];
+      let discussionOmitted=false;
+      for(const thread of body){
+        if(!Array.isArray(thread?.notes)||!thread.notes.length||thread.notes.length>50
+          ||thread.notes[0]?.type==='DiffNote'&&!thread.notes[0].position){
+          discussionOmitted=true;
+          continue;
+        }
+        let location:string|undefined, hidden=false;
+        for(const note of thread.notes){
+          if(!note||note.internal||note.confidential){hidden=true;break;}
+          const position=note.position;
+          if(!position)continue;
+          const path=await hostedNoteLocation([position.new_path,position.old_path],position.new_line??position.old_line,visible);
+          if(path===null){hidden=true;break;}
+          location??=path;
+        }
+        if(hidden){discussionOmitted=true;continue;}
+        const notes=thread.notes.flatMap((note:any)=>{
+          const body=text(note.body,4000).trim();
+          return body&&!note.system ? [{body,author:text(note.author?.username,100),location}] : [];
+        });
+        const root=thread.notes[0], canReply=!root.system&&discussionId(thread.id);
+        if(notes.length)discussions.push({notes,...(canReply?{replyTo:thread.id}:{}),
+          ...(canReply&&root.resolvable===true&&typeof root.resolved==='boolean'?{resolved:root.resolved}:{})});
+      }
+      return {meta,discussions,discussionOmitted,more:hasNext(headers,part.page,body.length)};
+    }
+    if(section==='pipelines'){
+      const checks=body.flatMap(row=>{
+        const status=text(row?.status,60).trim().replaceAll('_',' ');
+        if(!Number.isSafeInteger(row?.id)||row.id<1||!status)return [];
+        const commit=typeof row.sha==='string'&&sha.test(row.sha)?row.sha:undefined;
+        return [{name:'Pipeline #'+row.id,status,commit}];
+      });
+      return {meta,checks,more:hasNext(headers,part.page,body.length)};
+    }
+    if(section==='commits'){
+      const commits=body.flatMap(row=>typeof row?.id==='string'&&sha.test(row.id)
+        ? [{id:row.id,title:text(row.title,500),author:text(row.author_name,100)}] : []);
+      return {meta,commits,more:hasNext(headers,part.page,body.length)};
+    }
     const entries=await Promise.all(body.map(async file=>{
       if(typeof file?.new_path!=='string'||typeof file.old_path!=='string'||file.new_path.length>4096||file.old_path.length>4096
         ||!await visible(file.new_path)||file.old_path!==file.new_path&&!await visible(file.old_path))return null;
       const patch=typeof file.diff==='string'&&file.diff.length<=48_000&&!file.collapsed&&!file.too_large?file.diff:'';
-      return {path:file.new_path,previous:file.old_path!==file.new_path?file.old_path:undefined,patch};
+      return {path:file.new_path,previous:file.old_path!==file.new_path?file.old_path:undefined,patch,anchors:hostedPatchAnchors(patch)};
     }));
     return {meta,files:entries.filter(entry=>entry!==null),omitted:entries.some(entry=>!entry?.patch),
       more:hasNext(headers,part.page,body.length)};
   };
-  return Object.assign(review,{async list(repository:string,{state,query,page}:ReviewListQuery){
+  return Object.assign(review,{
+  async resolveDiscussion(target:Target,thread:string|number,resolved:boolean){
+    const canonical=gitlabMergeTarget(target.link);
+    if(!canonical||canonical.repository!==target.repository||canonical.number!==target.number||!discussionId(thread))throw Error('Invalid GitLab discussion');
+    const token=await options.commentToken?.();
+    if(!token)throw Error('Configure GITLAB_COMMENTS in the Helios .env to update discussions');
+    const url=requests(canonical.repository)+'/'+canonical.number+'/discussions/'+thread+'?resolved='+resolved;
+    await setHostedResolution(request,url,{'private-token':token},'PUT','GitLab',
+      body=>body?.id===thread&&Array.isArray(body.notes)&&body.notes[0]?.resolved===resolved);
+  },
+  async prepareComment(target:Target,body:string,replyTo?:string|number,inline?:HostedInlineLocation){
+    const canonical=gitlabMergeTarget(target.link);
+    if(!canonical||canonical.repository!==target.repository||canonical.number!==target.number)throw Error('Invalid GitLab merge request');
+    if(replyTo!==undefined&&!discussionId(replyTo))throw Error('Invalid GitLab discussion thread');
+    const value=validateHostedComment(body,true), token=await options.commentToken?.();
+    if(!token)throw Error('Configure GITLAB_COMMENTS in the Helios .env to post comments');
+    const root=requests(canonical.repository)+'/'+canonical.number;
+    if(inline){
+      const [base_sha,start_sha,head_sha]=inline.revision.split('.');
+      const position={position_type:'text',base_sha,start_sha,head_sha,old_path:inline.previous??inline.path,new_path:inline.path,
+        ...(inline.side==='left'?{old_line:inline.line}:{new_line:inline.line})};
+      return ()=>sendHostedComment(request,root+'/discussions',{'private-token':token},{body:value,position},'GitLab',true);
+    }
+    const endpoint=replyTo===undefined?root+'/notes':root+'/discussions/'+replyTo+'/notes';
+    return ()=>sendHostedComment(request,endpoint,{'private-token':token},{body:value},'GitLab');
+  },
+  async list(repository:string,{state,query,page}:ReviewListQuery){
     if(gitlabMergeTarget(origin+'/'+repository+'/-/merge_requests/1')?.repository!==repository||!reviewListState(state)
       ||typeof query!=='string'||query.length>120||/[\x00-\x1f\x7f]/.test(query)||!Number.isInteger(page)||page<1||page>150){
       throw Error('Invalid GitLab merge request filters');

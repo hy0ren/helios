@@ -46,7 +46,6 @@
 .sec-plugins .pl-need{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:var(--r-ctl);background:color-mix(in srgb,var(--ember) var(--tint),transparent);color:var(--ember-hi);font:500 var(--t-xs)/1 var(--ui);white-space:nowrap}
 .sec-plugins .pl-tile{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-ctl);background:var(--raised);color:var(--ink-2)}
 .sec-plugins a.lrow:hover .pl-tile{background:var(--display);color:var(--ink)}
-.sec-plugins .pl-ver{margin-left:6px;font-weight:400;color:var(--ink-3);font-size:var(--t-sm)}
 .sec-plugins .lrow.sel{background:var(--raised);box-shadow:inset 2px 0 0 var(--arc)}
 .sec-plugins .lrow code{font-size:var(--t-xs);color:var(--ink-2);overflow-wrap:anywhere}
 .sec-plugins .lrow-trail .num{color:var(--ink-2)}
@@ -71,20 +70,6 @@
   .sec-plugins .lrow-trail .pl-dim{white-space:normal;text-align:right}
 }
 @media (prefers-reduced-motion:reduce){.sec-plugins .pl-pack>summary .chev{transition:none}}
-/* Skills: a quiet table, because source and linked tools are columns of real data */
-.sec-plugins .pl-table{min-width:520px}
-.sec-plugins .pl-table thead th{height:30px;padding:0 12px;font-size:var(--t-xs);white-space:nowrap}
-.sec-plugins .pl-table td{padding:10px 12px;vertical-align:top;line-height:1.35}
-.sec-plugins .pl-table th:first-child,.sec-plugins .pl-table td:first-child{padding-left:14px}
-.sec-plugins .pl-skills .pl-name{white-space:nowrap}
-.sec-plugins .pl-table tbody tr[tabindex]:is(:hover,:focus-visible) td{background:var(--hover)}
-.sec-plugins .pl-table tbody tr[tabindex]:active td{background:var(--hover);transition-duration:0s}
-.sec-plugins .pl-table tr:focus-visible{outline-offset:-2px}
-.sec-plugins .pl-name{display:block;font-weight:500;color:var(--ink)}
-.sec-plugins .pl-sub{display:block;margin-top:1px;font-size:var(--t-xs);color:var(--ink-3)}
-.sec-plugins .pl-what{color:var(--ink-2);font-size:var(--t-sm);min-width:200px;max-width:44ch}
-.sec-plugins .pl-src{color:var(--ink-2);font-size:var(--t-sm);white-space:nowrap}
-.sec-plugins .pl-skills td.r{white-space:nowrap}
 .sec-plugins .seg{max-width:100%;overflow-x:auto}
 .sec-plugins .pl-editor{width:100%;box-sizing:border-box;min-height:200px;border-radius:var(--r-sharp);background:var(--bezel);font:400 12px/1.6 'JetBrains Mono',ui-monospace,Menlo,monospace;font-variant-ligatures:none;color:var(--ink)}
 

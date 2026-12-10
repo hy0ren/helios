@@ -28,7 +28,7 @@
 :where(.composer,.cm-ask){transition:border-color var(--motion-fast) var(--ease-out),box-shadow var(--motion-ui) var(--ease-out)}
 :where(.meter>i,.track>i,.progress>i),.hp-cm-bar i{transition:width var(--motion-panel) var(--ease-out)}
 /* Tables and chart bars have their own hover targets rather than buttons. */
-:where(.page td,.page th,.cn-row,.pj-identity-option,.pj-concept,.pj-work-card,.pj-session,.pj-gear-row,.pj-package,.wm-col i,.wm-hb .b i,.wm-rw-m .lab,.ov-ro b){
+:where(.page td,.page th,.pj-identity-option,.pj-concept,.pj-work-card,.pj-session,.pj-gear-row,.pj-package,.wm-col i,.wm-hb .b i,.wm-rw-m .lab,.ov-ro b){
   transition:background-color var(--motion-fast) var(--ease-out),color var(--motion-fast) var(--ease-out),box-shadow var(--motion-fast) var(--ease-out);
 }
 

@@ -27,7 +27,7 @@ The [whisper.cpp server documentation](https://github.com/ggml-org/whisper.cpp/t
 
 ### Or: Voicebox
 
-[Voicebox](https://github.com/jamiepine/voicebox) (MIT, local) replaces both services. Install its Mac app, download a Whisper model and a TTS engine in it, and create a voice profile (a Kokoro preset works). Then start the brain with `HELIOS_VOICEBOX_PROFILE=<profile id>` from `curl -s 127.0.0.1:17493/profiles` (optionally `HELIOS_VOICEBOX_ENGINE`, default `kokoro`). The brain uses its `/transcribe` and `/generate/stream` on `127.0.0.1:17493`, which listen only while the Voicebox app is open. ffmpeg is still needed: `brew install ffmpeg`.
+[Voicebox](https://github.com/jamiepine/voicebox) (MIT, local) replaces both services. Install its Mac app, download a Whisper model and a TTS engine in it, and create a voice profile (a Kokoro preset works). Then start the brain with `HELIOS_VOICEBOX_PROFILE=<profile id>` from `curl -s 127.0.0.1:17493/profiles` (optionally `HELIOS_VOICEBOX_ENGINE` to override the profile's own engine). The brain uses its `/transcribe` and `/generate/stream` on `127.0.0.1:17493`, which listen only while the Voicebox app is open. ffmpeg is still needed: `brew install ffmpeg`.
 
 ## Desk and phone acceptance
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* The Chats workspace: tiled chat windows on a real brain, temp vault, fake models. */
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, realpath, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -407,17 +407,29 @@ const githubPush = createGithubPush({token:async()=> 'fixture-push-token',fetch:
   });
 }});
 let cloneDownloads=0, cloneGate=null;
-const githubClone=async(repository,checkout)=>{
-  assert.equal(repository,'fixture/clone-source');
+const cloneSources=[];
+const repositoryClone=async(repository,checkout,signal)=>{
+  cloneSources.push(repository);
   cloneDownloads++;
-  await cloneGate?.p;
+  const aborted=()=>abortReject(signal.reason);
+  let abortReject;
+  const cancelled=new Promise((_,reject)=>{abortReject=reject;});
+  signal?.addEventListener('abort',aborted,{once:true});
+  try {await Promise.race([cloneGate?.p,cancelled]);}
+  finally {signal?.removeEventListener('abort',aborted);}
   await mkdir(join(checkout,'.git'),{recursive:true});
   await writeFile(join(checkout,'README.md'),'Downloaded repository fixture\n');
 };
 let commitDraftInput, duringCommitDraft;
 const gitlabLink='https://gitlab.com/fixture/group/sample/-/merge_requests/42';
 const gitlabListQueries=[];
-const gitlabReview=createGitlabReview({fetch:async(url)=>{
+const hostedPosts=[];
+const hostedReplies=[];
+const hostedInlinePosts=[];
+const hostedResolutionWrites=[];
+let gitlabResolved=false, bitbucketResolved=false;
+const gitlabThread='e'.repeat(40);
+const gitlabReview=createGitlabReview({commentToken:async()=>'fixture-write',fetch:async(url,options)=>{
   const address=new URL(String(url)), path=address.pathname;
   const endpoint='/api/v4/projects/fixture%2Fgroup%2Fsample/merge_requests/42';
   if(path===endpoint.slice(0,-3)){
@@ -426,12 +438,42 @@ const gitlabReview=createGitlabReview({fetch:async(url)=>{
   }
   if(path===endpoint)return Response.json({iid:42,web_url:gitlabLink,title:'GitLab fixture',description:'Project review',
     diff_refs:{base_sha:'1'.repeat(40),start_sha:'2'.repeat(40),head_sha:'3'.repeat(40)}});
+  if(path===endpoint+'/commits')return Response.json([{id:'3'.repeat(40),title:'GitLab fixture commit',author_name:'GitLab author'}]);
+  if(path===endpoint+'/pipelines')return Response.json([{id:27,status:'success',sha:'3'.repeat(40)}]);
+  if(path===endpoint+'/notes'){
+    assert.equal(options?.method,'POST');
+    assert.equal(new Headers(options.headers).get('private-token'),'fixture-write');
+    hostedPosts.push(['gitlab',JSON.parse(String(options.body)).body]);
+    return Response.json({id:90},{status:201});
+  }
+  if(path===endpoint+'/discussions/'+gitlabThread+'/notes'){
+    assert.equal(options?.method,'POST');
+    assert.equal(new Headers(options.headers).get('private-token'),'fixture-write');
+    hostedReplies.push(['gitlab',gitlabThread,JSON.parse(String(options.body)).body]);
+    return Response.json({id:93},{status:201});
+  }
+  if(path===endpoint+'/discussions'&&options?.method==='POST'){
+    assert.equal(new Headers(options.headers).get('private-token'),'fixture-write');
+    hostedInlinePosts.push(['gitlab',JSON.parse(String(options.body))]);
+    return Response.json({id:'d'.repeat(40),notes:[{id:95}]},{status:201});
+  }
+  if(path===endpoint+'/discussions/'+gitlabThread){
+    assert.equal(options?.method,'PUT');
+    assert.equal(new Headers(options.headers).get('private-token'),'fixture-write');
+    gitlabResolved=address.searchParams.get('resolved')==='true';
+    hostedResolutionWrites.push(['gitlab',gitlabThread,gitlabResolved]);
+    return Response.json({id:gitlabThread,notes:[{resolved:gitlabResolved}]});
+  }
+  if(path===endpoint+'/discussions')return Response.json([{id:gitlabThread,notes:[
+    {body:'GitLab general comment',author:{username:'gitlab-author'},resolvable:true,resolved:gitlabResolved},
+    {body:'GitLab reply',author:{username:'gitlab-reviewer'}},
+  ]}]);
   assert.equal(path,endpoint+'/diffs');
   return Response.json([{old_path:'readme.txt',new_path:'readme.txt',diff:'@@ -1 +1 @@\n-previous\n+GitLab review change'}]);
 }});
 const bitbucketLink='https://bitbucket.org/fixture/sample/pull-requests/42';
 const bitbucketListQueries=[];
-const bitbucketReview=createBitbucketReview({fetch:async(url)=>{
+const bitbucketReview=createBitbucketReview({commentToken:async()=>'fixture-write',fetch:async(url,options)=>{
   const address=new URL(String(url)), path=address.pathname, root='/2.0/repositories/fixture/sample';
   const head='a'.repeat(40), base='b'.repeat(40), spec='/'+head+'..'+base;
   if(path===root+'/pullrequests'){
@@ -442,11 +484,43 @@ const bitbucketReview=createBitbucketReview({fetch:async(url)=>{
   }
   if(path===root+'/pullrequests/42')return Response.json({id:42,links:{html:{href:bitbucketLink}},title:'Bitbucket fixture',
     source:{commit:{hash:head}},destination:{repository:{full_name:'fixture/sample'},commit:{hash:base}}});
+  if(path===root+'/pullrequests/42/commits'){
+    const second=address.searchParams.get('cursor')==='second';
+    address.searchParams.set('cursor','second');
+    return Response.json({values:[{hash:second?base:head,message:second?'Bitbucket second page':'Bitbucket fixture commit',
+      author:{user:{display_name:'Bitbucket author'}}}],...(second?{}:{next:address.href})});
+  }
+  if(path===root+'/pullrequests/42/statuses')return Response.json({values:[
+    {key:'tests',name:'Project tests',state:'SUCCESSFUL'},
+    {key:'lint',name:'Lint',state:'INPROGRESS'},
+  ]});
+  if(path===root+'/pullrequests/42/comments'&&options?.method==='POST'){
+    assert.equal(new Headers(options.headers).get('authorization'),'Bearer fixture-write');
+    const payload=JSON.parse(String(options.body));
+    if(payload.inline){
+      hostedInlinePosts.push(['bitbucket',payload]);
+      return Response.json({id:96},{status:201});
+    }
+    if(payload.parent)hostedReplies.push(['bitbucket',payload.parent.id,payload.content.raw]);
+    else hostedPosts.push(['bitbucket',payload.content.raw]);
+    return Response.json({id:payload.parent?94:91},{status:201});
+  }
+  if(path===root+'/pullrequests/42/comments/11/resolve'){
+    assert.ok(['POST','DELETE'].includes(options.method));
+    assert.equal(new Headers(options.headers).get('authorization'),'Bearer fixture-write');
+    bitbucketResolved=options.method==='POST';
+    hostedResolutionWrites.push(['bitbucket',11,bitbucketResolved]);
+    return bitbucketResolved ? Response.json({type:'comment_resolution'}) : new Response(null,{status:204});
+  }
+  if(path===root+'/pullrequests/42/comments')return Response.json({values:[
+    {id:11,content:{raw:'Read the <script>literal</script> inline'},user:{display_name:'Bitbucket Reviewer'},inline:{path:'readme.txt',to:1},
+      ...(bitbucketResolved?{resolution:{type:'comment_resolution'}}:{})},
+  ]});
   if(path===root+'/diffstat'+spec)return Response.json({values:[{old:{path:'readme.txt'},new:{path:'readme.txt'}}]});
   assert.equal(path,root+'/diff'+spec);
   return new Response('diff --git a/readme.txt b/readme.txt\n--- a/readme.txt\n+++ b/readme.txt\n@@ -1 +1 @@\n-before\n+Bitbucket review change');
 }});
-const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants, githubPull, githubPullPack, githubPush, githubPublish, githubClone, pullWatchIntervalMs:100,
+const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants, githubPull, githubPullPack, githubPush, githubPublish, repositoryClone, pullWatchIntervalMs:100,
   gitlabReview, bitbucketReview,
   writeGitDraft:async (kind,changes)=>{
     if(kind==='guide'){
@@ -809,6 +883,16 @@ try {
   await proj.waitFor();
   assert.match(await proj.locator('.ws-head').innerText(), /proj-folder/);
   await page.waitForFunction(id => Helios.current.page === id, P);
+  await page.evaluate(id => Helios.workspace.open({kind:'chat',id},'tab'), A);
+  await page.waitForFunction(id => Helios.current.page === id, A);
+  // A native window can take focus while a press is still down, so the page misses pointerup.
+  await win(A).locator('textarea').dispatchEvent('pointerdown',{pointerId:1,button:0,buttons:1});
+  await page.evaluate(id => {
+    window.dispatchEvent(new Event('blur'));
+    Helios.workspace.open({kind:'project',id},'tab');
+  }, P);
+  await page.waitForFunction(id => Helios.current.page === id && location.hash === '#/chats/'+id, P);
+  await proj.waitFor();
   await proj.getByRole('textbox',{name:'Message',exact:true}).fill('Unsent project draft\nsecond line');
   await page.reload(); await signedIn(); await proj.waitFor();
   assert.equal(await proj.getByRole('textbox',{name:'Message',exact:true}).inputValue(), 'Unsent project draft\nsecond line', 'project draft survives reload');
@@ -2622,6 +2706,84 @@ try {
   await gitlab.getByRole('heading',{name:'GitLab fixture',exact:true}).waitFor();
   await gitlab.getByText('readme.txt',{exact:true}).click();
   await gitlab.getByText('+GitLab review change',{exact:true}).waitFor();
+  const hostedView = async(dialog,name) => {
+    await dialog.getByRole('combobox',{name:'Review view'}).click();
+    await page.getByRole('option',{name,exact:true}).click();
+  };
+  const sendHostedInline=async(dialog,line,body)=>{
+    const button=dialog.getByRole('button',{name:'Comment on a line',exact:true});
+    await button.click();
+    const composer=page.getByRole('dialog',{name:'Comment on a changed line',exact:true});
+    const lines=composer.getByRole('combobox',{name:'Changed line',exact:true});
+    await lines.press('Enter');
+    await page.getByRole('option',{name:line,exact:true}).click();
+    await composer.getByRole('textbox',{name:'Comment',exact:true}).fill(body);
+    await composer.getByRole('button',{name:'Post comment',exact:true}).click();
+    await composer.waitFor({state:'detached'});
+    assert.equal(await button.evaluate(element=>element===document.activeElement),true);
+  };
+  await sendHostedInline(gitlab,'−1 · previous','GitLab old line comment');
+  assert.deepEqual(hostedInlinePosts,[['gitlab',{body:'GitLab old line comment',position:{position_type:'text',
+    base_sha:'1'.repeat(40),start_sha:'2'.repeat(40),head_sha:'3'.repeat(40),old_path:'readme.txt',new_path:'readme.txt',old_line:1}}]]);
+  await hostedView(gitlab,'Commits');
+  await gitlab.getByText('GitLab fixture commit',{exact:true}).waitFor();
+  await gitlab.getByText(/GitLab author/).waitFor();
+  await hostedView(gitlab,'Checks');
+  await gitlab.getByRole('heading',{name:'Merge request pipelines'}).waitFor();
+  await gitlab.getByText('Pipeline #27',{exact:true}).waitFor();
+  await gitlab.getByText('Success · 333333333333',{exact:true}).waitFor();
+  await hostedView(gitlab,'Discussion');
+  const discussion=gitlab.getByRole('article').filter({hasText:'GitLab general comment'});
+  await discussion.getByText('GitLab reply',{exact:true}).waitFor();
+  const commentRequest={provider:'gitlab',link:gitlabLink,revision:[1,2,3].map(n=>String(n).repeat(40)).join('.'),body:'Approved GitLab comment'};
+  const inline={path:'readme.txt',side:'left',line:1,page:1};
+  const inlineRequest={...commentRequest,body:'GitLab old line comment',inline};
+  assert.equal((await harness.previewHostedComment(gitId,inlineRequest)).inlineContext,'readme.txt:1\n-previous');
+  assert.deepEqual(await harness.submitHostedComment(gitId,inlineRequest,'passkey'),{id:95});
+  await assert.rejects(harness.previewHostedComment(gitId,{...inlineRequest,revision:'a'.repeat(40)+commentRequest.revision.slice(40)}),/changed/i);
+  await assert.rejects(harness.previewHostedComment(gitId,{...inlineRequest,inline:{...inline,line:900}}),/changed line is unavailable/i);
+  assert.equal(hostedInlinePosts.length,1);
+  const commentRoute=`/api/harness/sessions/${gitId}/pull/submit-hosted-comment`;
+  await assert.rejects(page.evaluate(({route,input})=>Helios.call('POST',route,input),{route:commentRoute,input:commentRequest}),/Step-up required/);
+  await gitlab.getByRole('textbox',{name:'Discussion comment'}).fill('Looks ready\n /merge');
+  await gitlab.getByRole('button',{name:'Post comment'}).click();
+  await gitlab.getByText(/slash commands are unavailable/).waitFor();
+  assert.deepEqual(hostedPosts,[]);
+  await gitlab.getByRole('textbox',{name:'Discussion comment'}).fill(commentRequest.body);
+  await gitlab.getByRole('button',{name:'Post comment'}).click();
+  await gitlab.getByText('Comment posted on GitLab.',{exact:true}).waitFor();
+  assert.deepEqual(await harness.submitHostedComment(gitId,commentRequest,'passkey'),{id:90});
+  assert.deepEqual(hostedPosts,[['gitlab',commentRequest.body]]);
+  await assert.rejects(harness.previewHostedComment(gitId,{...commentRequest,reply:{thread:'f'.repeat(40),page:1}}),/discussion is unavailable/i);
+  const sendHostedReply=async(thread,body)=>{
+    await thread.getByRole('button',{name:'Reply',exact:true}).click();
+    const reply=page.getByRole('dialog',{name:'Reply to discussion',exact:true});
+    await reply.getByRole('textbox',{name:'Reply',exact:true}).fill(body);
+    await reply.getByRole('button',{name:'Post reply',exact:true}).click();
+    await reply.waitFor({state:'detached'});
+  };
+  await sendHostedReply(discussion,'Approved GitLab reply');
+  await gitlab.getByText('Reply posted on GitLab.',{exact:true}).waitFor();
+  assert.deepEqual(hostedReplies,[['gitlab',gitlabThread,'Approved GitLab reply']]);
+  const toggleDiscussion=async(thread,host,verb,cancel=false)=>{
+    await thread.getByRole('button',{name:verb+' discussion',exact:true}).click();
+    const confirmation=page.getByRole('dialog',{name:`${verb} discussion on ${host}?`,exact:true});
+    await confirmation.getByRole('button',{name:cancel?'Cancel':verb,exact:true}).click();
+    await confirmation.waitFor({state:'detached'});
+    await thread.getByRole('button',{name:(cancel?verb:verb==='Resolve'?'Reopen':'Resolve')+' discussion',exact:true}).waitFor();
+  };
+  const resolution={provider:'gitlab',link:gitlabLink,revision:commentRequest.revision,thread:gitlabThread,page:1,resolved:true};
+  const {context:resolutionContext,...resolutionPreview}=await harness.previewHostedResolution(gitId,resolution);
+  assert.match(resolutionContext,/GitLab general comment/);
+  await assert.rejects(harness.submitHostedResolution(gitId,{...resolutionPreview,fingerprint:'0'.repeat(64)},'passkey'),/discussion changed/i);
+  const resolutionRoute=commentRoute.replace('hosted-comment','hosted-resolution');
+  await assert.rejects(page.evaluate(({route,input})=>Helios.call('POST',route,input),{route:resolutionRoute,input:resolutionPreview}),/Step-up required/);
+  await toggleDiscussion(discussion,'GitLab','Resolve',true);
+  assert.deepEqual(hostedResolutionWrites,[]);
+  await toggleDiscussion(discussion,'GitLab','Resolve');
+  await toggleDiscussion(discussion,'GitLab','Reopen');
+  await hostedView(gitlab,'Changed files');
+  await gitlab.getByText('readme.txt',{exact:true}).waitFor();
   await gitlab.getByRole('button',{name:'Close',exact:true}).click();
   await sessionMenu.click();
   await page.getByRole('menuitem',{name:'Browse GitLab merge requests',exact:true}).click();
@@ -2643,6 +2805,36 @@ try {
   await bitbucket.getByRole('heading',{name:'Bitbucket fixture',exact:true}).waitFor();
   await bitbucket.getByText('readme.txt',{exact:true}).click();
   await bitbucket.getByText('+Bitbucket review change',{exact:true}).waitFor();
+  await sendHostedInline(bitbucket,'+1 · Bitbucket review change','Bitbucket new line comment');
+  assert.deepEqual(hostedInlinePosts.at(-1),['bitbucket',{content:{raw:'Bitbucket new line comment'},inline:{path:'readme.txt',to:1}}]);
+  await hostedView(bitbucket,'Commits');
+  await bitbucket.getByText('Bitbucket fixture commit',{exact:true}).waitFor();
+  await bitbucket.getByRole('button',{name:'Next',exact:true}).click();
+  await bitbucket.getByText('Bitbucket second page',{exact:true}).waitFor();
+  await hostedView(bitbucket,'Changed files');
+  await bitbucket.getByText('readme.txt',{exact:true}).waitFor();
+  await hostedView(bitbucket,'Commits');
+  await bitbucket.getByText('Bitbucket second page',{exact:true}).waitFor();
+  await hostedView(bitbucket,'Checks');
+  await bitbucket.getByRole('heading',{name:'Pull request build statuses'}).waitFor();
+  await bitbucket.getByText('Project tests',{exact:true}).waitFor();
+  await bitbucket.getByText('Successful',{exact:true}).waitFor();
+  await bitbucket.getByText('In progress',{exact:true}).waitFor();
+  await hostedView(bitbucket,'Discussion');
+  await bitbucket.getByText('Bitbucket Reviewer · readme.txt:1',{exact:true}).waitFor();
+  await bitbucket.getByText('Read the <script>literal</script> inline',{exact:true}).waitFor();
+  assert.equal(await bitbucket.locator('script').count(),0);
+  await bitbucket.getByRole('textbox',{name:'Discussion comment'}).fill('Approved Bitbucket comment');
+  await bitbucket.getByRole('button',{name:'Post comment'}).click();
+  await bitbucket.getByText('Comment posted on Bitbucket.',{exact:true}).waitFor();
+  assert.deepEqual(hostedPosts,[['gitlab',commentRequest.body],['bitbucket','Approved Bitbucket comment']]);
+  await sendHostedReply(bitbucket.getByRole('article').filter({hasText:'Bitbucket Reviewer'}),'Approved Bitbucket reply');
+  await bitbucket.getByText('Reply posted on Bitbucket.',{exact:true}).waitFor();
+  assert.deepEqual(hostedReplies,[['gitlab',gitlabThread,'Approved GitLab reply'],['bitbucket',11,'Approved Bitbucket reply']]);
+  const bitbucketThread=bitbucket.getByRole('article').filter({hasText:'Bitbucket Reviewer'});
+  await toggleDiscussion(bitbucketThread,'Bitbucket','Resolve');
+  await toggleDiscussion(bitbucketThread,'Bitbucket','Reopen');
+  assert.deepEqual(hostedResolutionWrites,[['gitlab',gitlabThread,true],['gitlab',gitlabThread,false],['bitbucket',11,true],['bitbucket',11,false]]);
   await bitbucket.getByRole('button',{name:'Close',exact:true}).click();
   await sessionMenu.click();
   await page.getByRole('menuitem',{name:'Browse Bitbucket pull requests',exact:true}).click();
@@ -3928,7 +4120,7 @@ try {
     {...cloneInput,revision:clonePreview.revision}),/step-up required/i);
   assert.equal(cloneDownloads,0);
   assert.equal(await page.evaluate(()=>Helios.commands.run('clone-project')),true);
-  const cloneDialog=page.getByRole('dialog',{name:'Clone GitHub repository',exact:true});
+  const cloneDialog=page.getByRole('dialog',{name:'Clone repository',exact:true});
   await cloneDialog.getByLabel('Repository',{exact:true}).fill(cloneInput.repository);
   await cloneDialog.getByLabel('Parent folder',{exact:true}).fill(cloneParent);
   await cloneDialog.getByRole('button',{name:'Review clone',exact:true}).click();
@@ -3954,11 +4146,40 @@ try {
   assert.equal(await cloneSetup.getByRole('textbox',{name:'First message draft',exact:true}).inputValue(),cloneDraft);
   assert.equal(await readFile(join(cloned,'README.md'),'utf8'),'Downloaded repository fixture\n');
   assert.equal(cloneDownloads,1);
+  assert.deepEqual(cloneSources,['fixture/clone-source']);
   const beforeCloneSession=await page.evaluate(()=>Helios.current.page);
   await cloneSetup.getByRole('button',{name:'Create',exact:true}).click();
   await cloneSetup.waitFor({state:'detached'});
   await page.waitForFunction(id=>Helios.current.section==='chats'&&Helios.current.page!==id,beforeCloneSession);
   const cloneId=await page.evaluate(()=>Helios.current.page);
+  for(const [source,name,pagePath] of [['https://gitlab.com/fixture/group/gitlab-project','gitlab-project','/-/blob/main/README.md#L1'],
+    ['https://bitbucket.org/fixture/bitbucket-project','bitbucket-project','/src/main']]){
+    assert.equal(await page.evaluate(()=>Helios.commands.run('clone-project')),true);
+    await cloneDialog.getByLabel('Repository',{exact:true}).fill(source+pagePath);
+    await cloneDialog.getByLabel('Parent folder',{exact:true}).fill(cloneParent);
+    await cloneDialog.getByRole('button',{name:'Review clone',exact:true}).click();
+    await cloneDialog.locator('[data-clone-review]').getByText('Repository: '+source+'.git',{exact:true}).waitFor();
+    await cloneDialog.getByRole('button',{name:'Clone repository',exact:true}).click();
+    await cloneSetup.getByLabel('Folder',{exact:true}).waitFor();
+    assert.equal(await cloneSetup.getByLabel('Folder',{exact:true}).inputValue(),join(cloneParent,name));
+    assert.equal(cloneSources.at(-1),source+'.git');
+    await cloneSetup.getByRole('button',{name:'Cancel',exact:true}).click();
+    await cloneSetup.waitFor({state:'detached'});
+  }
+  assert.equal(await page.evaluate(()=>Helios.commands.run('clone-project')),true);
+  await cloneDialog.getByLabel('Repository',{exact:true}).fill('fixture/cancel-project');
+  await cloneDialog.getByLabel('Parent folder',{exact:true}).fill(cloneParent);
+  await cloneDialog.getByRole('button',{name:'Review clone',exact:true}).click();
+  await cloneDialog.getByRole('button',{name:'Clone repository',exact:true}).waitFor();
+  cloneGate=gate();
+  await cloneDialog.getByRole('button',{name:'Clone repository',exact:true}).click();
+  await until(()=>cloneSources.at(-1)==='fixture/cancel-project','clone ready to cancel');
+  await cloneDialog.getByRole('button',{name:'Cancel clone',exact:true}).click();
+  await cloneDialog.getByRole('alert').getByText('Clone cancelled.',{exact:true}).waitFor();
+  assert.deepEqual((await readdir(cloneParent)).sort(),['bitbucket-project','clone-source','gitlab-project']);
+  cloneGate.open();
+  await cloneDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await cloneDialog.waitFor({state:'detached'});
   assert.equal(harness.get(cloneId).cwd,cloned);
   const cloneComposer=page.locator('.ws-win.focus').getByRole('textbox',{name:'Message',exact:true});
   assert.equal(await cloneComposer.inputValue(),cloneDraft);

@@ -159,8 +159,7 @@
 .sec-command .jb-why{display:block;margin-top:2px;color:var(--ink-2)}
 .sec-command .jb-stop{margin-right:8px;font-weight:500;color:var(--stop);white-space:nowrap}
 .sec-command .jb-remember{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
-.sec-command .jb-ask .lrow-trail,.sec-command .jb-need .lrow-trail{flex-wrap:wrap;justify-content:flex-end}
-.sec-command .jb-row .lrow-trail .num{white-space:nowrap}
+.sec-command .jb-ask .lrow-trail{flex-wrap:wrap;justify-content:flex-end}
 @container main (max-width:560px){
   .sec-command .jb-mbar{width:88px}
 }

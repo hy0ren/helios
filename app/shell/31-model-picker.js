@@ -8,6 +8,8 @@
   };
   const keys = {Claude:'claude',Codex:'codex',Antigravity:'antigravity','Local general':'general'};
   const cloud = new Set(['claude','codex','antigravity']);
+  const customProviders = ['Claude','Codex','Antigravity'];
+  const customRow = (provider,model)=>({provider,model,name:model,note:'Custom with '+provider});
   const exactCaps = new Map();
   let active;
   function validModel(value) { return typeof value==='string' && /^[A-Za-z0-9][\w.:-]{0,79}$/.test(value); }
@@ -31,6 +33,13 @@
   };
 
   const esc = H.h.esc, ic = H.icon;
+  const modelKey = row=>row.provider+'\n'+row.model;
+  function readFavorites() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('helios.modelFavorites'));
+      return new Set(Array.isArray(saved) ? saved.filter(key=>typeof key==='string') : []);
+    } catch { return new Set(); }
+  }
   let lastClose = {anchor:null,at:0};
   function openPicker(anchor,current,set,thinking,setThinking,extra,win,focusEffort) {
     if (lastClose.anchor===anchor && performance.now()-lastClose.at<400) return;
@@ -39,18 +48,20 @@
     const project = scoped && !win.chat;
     const flag = key=>win?.flag ? !!win.flag(key) : H.prefs.flag(key);
     const drafts = new Map(), tentative = new Map(), wanted = thinking || H.prefs.effort();
+    let favorites = readFavorites();
+    const isFavorite = row=>!row.items && favorites.has(modelKey(row));
     const draftFor = row => {
-      const id = row.provider+'\n'+row.model;
+      const id = modelKey(row);
       if (!drafts.has(id)) drafts.set(id,{flags:{}});
       return drafts.get(id);
     };
-    let catalog = defaults, registry = {}, loading = H.live, busy = false, rows = [], shown = [], hi = 0, within = '', sequence = 0, view, selected, pendingCaps = false;
+    let catalog = defaults, registry = {}, loading = H.live, busy = false, rows = [], shown = [], hi = 0, within = '', favoritesOnly = false, sequence = 0, view, selected, pendingCaps = false;
     const host = anchor.closest('.composer') || anchor.closest('.minichat,.ws-win,.cx,.page,#panel-wrap')?.querySelector('.composer');
     const box = document.createElement('div');
     box.className = 'mp' + (host ? '' : ' mp-float');
     box.setAttribute('role','group'); box.setAttribute('aria-label','Model and intelligence');
     box.innerHTML =
-      '<div class="mp-head"><button type="button" class="mp-back" aria-label="All providers" hidden>'+ic('chevron-left','s16')+'</button><strong class="mp-title">Provider</strong><kbd>esc</kbd></div>'+
+      '<div class="mp-head"><button type="button" class="mp-back" aria-label="All providers" hidden>'+ic('chevron-left','s16')+'</button><strong class="mp-title">Provider</strong><button type="button" class="mp-favorites btn sm" hidden>Favorites</button><kbd>esc</kbd></div>'+
       '<div class="mp-search">'+ic('search','s16')+'<input class="mp-q" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="mp-list" aria-label="Search models" aria-keyshortcuts="Control+Shift+ArrowUp Control+Shift+ArrowDown Meta+Shift+ArrowUp Meta+Shift+ArrowDown" placeholder="Search models…" spellcheck="false" autocomplete="off" maxlength="80"></div>'+
       '<div class="mp-list" id="mp-list" role="listbox" aria-label="Providers"></div>'+
       '<div class="mp-tune" hidden><div class="mp-range"><div class="mp-range-head"><label for="mp-effort">Intelligence</label><output class="mp-level" for="mp-effort"></output></div>'+
@@ -58,10 +69,11 @@
       '<div class="mp-flags" role="group" aria-label="Model options"></div></div>'+
       '<div class="mp-footer"><div class="mp-summary"><span class="mp-choice"></span><span class="mp-status" role="status"></span>'+
       '<button type="button" class="mp-add" hidden>'+ic('plus','s12')+'Add local model</button></div>'+
-      '<button type="button" class="mp-apply btn sm" disabled>Use model</button></div>';
+      '<div class="mp-actions"><ui-toggle class="mp-star" hidden><button class="btn sm" type="button" aria-label="Favorite model" title="Favorite model">'+ic('star','s16')+'</button></ui-toggle>'+
+      '<button type="button" class="mp-apply btn sm" disabled>Use model</button></div></div>';
     const $ = sel=>box.querySelector(sel);
     const q = $('.mp-q'), list = $('.mp-list'), slider = $('.mp-slider'), level = $('.mp-level'), flags = $('.mp-flags'),
-      status = $('.mp-status'), add = $('.mp-add'), apply = $('.mp-apply');
+      status = $('.mp-status'), add = $('.mp-add'), apply = $('.mp-apply'), star = $('.mp-star'), favoriteList = $('.mp-favorites');
     const named = id=>id.charAt(0).toUpperCase()+id.slice(1);
     const choice = key=>String(catalog.choices?.[key] || '');
     const modelLabel = (key,id)=>registry[key]?.models?.find(item=>item.id===id)?.label ||
@@ -69,7 +81,7 @@
     const selectedModel = (name,key)=>scoped && cloud.has(key) ? (name===current ? win.model || '' : null) : choice(key);
     function build() {
       const out = [], seen = new Set(), push = row=>{
-        const id = row.provider+'\n'+row.model; if (seen.has(id)) return; seen.add(id);
+        const id = modelKey(row); if (seen.has(id)) return; seen.add(id);
         row.active = row.model===(selectedModel(row.provider,keys[row.provider]) ?? '') || !keys[row.provider];
         row.current = row.provider===current && row.active;
         out.push(row);
@@ -92,6 +104,10 @@
         } else push({provider:name,model:'',name,about});
       }
       for (const item of extra || []) if (item.label && !H.MODELS.some(m=>m[0]===item.label)) push({provider:item.label,model:'',name:item.label,note:'Coding tool'});
+      for (const key of favorites) {
+        const [provider,model,...rest] = key.split('\n');
+        if (!rest.length && customProviders.includes(provider) && validModel(model)) push(customRow(provider,model));
+      }
       return out;
     }
     function providers() {
@@ -109,15 +125,16 @@
       return out;
     }
     const sameModel = (a,b)=>!!a && !!b && a.provider===b.provider && a.model===b.model && !a.items;
-    function open(provider, keepSearch = false) {
+    function open(provider, keepSearch = false, showFavorites = false) {
       if (busy) return;
       const from = within || current;
       within = provider;
+      favoritesOnly = showFavorites;
       if (!keepSearch) q.value = '';
-      $('.mp-back').hidden = !provider;
-      $('.mp-title').textContent = provider ? provider+' models' : 'Provider';
-      list.setAttribute('aria-label',provider ? provider+' models' : 'Providers');
-      q.placeholder = provider ? 'Search '+provider+' models…' : 'Search providers or models…';
+      $('.mp-back').hidden = !provider && !favoritesOnly;
+      $('.mp-title').textContent = favoritesOnly ? 'Favorites' : provider ? provider+' models' : 'Provider';
+      list.setAttribute('aria-label',favoritesOnly ? 'Favorite models' : provider ? provider+' models' : 'Providers');
+      q.placeholder = favoritesOnly ? 'Search favorites…' : provider ? 'Search '+provider+' models…' : 'Search providers or models…';
       selected = provider ? tentative.get(provider) || rows.find(row=>row.provider===provider && !row.disabled && (row.current || row.active))
         || rows.find(row=>row.provider===provider && !row.disabled) : null;
       render(provider ? row=>sameModel(row,selected) : row=>row.provider===from);
@@ -125,20 +142,23 @@
     }
     function render(want) {
       const text = q.value.trim(), needle = text.toLowerCase();
-      shown = needle ? rows.filter(row=>(!within || row.provider===within) && [row.name,row.provider,row.model,row.note].join(' ').toLowerCase().includes(needle))
-        : within ? rows.filter(row=>row.provider===within) : providers();
+      favoriteList.hidden = favoritesOnly || !rows.some(isFavorite);
+      shown = needle || within || favoritesOnly ? rows.filter(row=>(!within || row.provider===within) && (!favoritesOnly || isFavorite(row)) &&
+        (!needle || [row.name,row.provider,row.model,row.note].join(' ').toLowerCase().includes(needle))) : providers();
+      if (needle || within) shown.sort((a,b)=>Number(isFavorite(b))-Number(isFavorite(a)));
       if (want) hi = Math.max(shown.findIndex(want),0);
-      if (validModel(text) && (/[\d.:-]/.test(text) || !shown.length)) for (const name of ['Claude','Codex','Antigravity'].filter(name=>!within || name===within))
-        if (!rows.some(row=>row.provider===name && row.model===text)) shown.push({provider:name,model:text,name:text,note:'Custom with '+name});
+      if (!favoritesOnly && validModel(text) && (/[\d.:-]/.test(text) || !shown.length)) for (const name of customProviders.filter(name=>!within || name===within))
+        if (!rows.some(row=>row.provider===name && row.model===text)) shown.push(customRow(name,text));
       list.replaceChildren(...shown.map((row,i)=>{
         const el = document.createElement('div');
         el.className = 'mp-row'; el.id = 'mp-o'+i; el.dataset.i = i;
         el.setAttribute('role','option'); el.setAttribute('aria-selected',String(i===hi));
-        el.setAttribute('aria-label',[row.name,row.note,row.name.startsWith(row.provider) ? '' : row.provider].filter(Boolean).join(', '));
+        el.setAttribute('aria-label',[row.name,row.note,row.name.startsWith(row.provider) ? '' : row.provider,isFavorite(row)?'Favorite':''].filter(Boolean).join(', '));
         if (row.disabled) el.setAttribute('aria-disabled','true');
         const checked = row.items ? (selected ? !row.drill && sameModel(row.items[0],selected) : row.current) : sameModel(row,selected);
         el.innerHTML = '<span class="mp-logo">'+(H.modelLogo?.(row.provider) || '')+'</span><span class="mp-name">'+esc(row.name)+'</span>'+
-          (row.note ? '<span class="mp-note">'+esc(row.note)+'</span>' : '')+(checked ? '<span class="mp-on">'+ic('check','s12')+'</span>' : '')+
+          (row.note ? '<span class="mp-note">'+esc(row.note)+'</span>' : '')+(isFavorite(row) ? '<span class="mp-favorite-mark" aria-hidden="true">'+ic('star','s12')+'</span>' : '')+
+          (checked ? '<span class="mp-on">'+ic('check','s12')+'</span>' : '')+
           (row.drill ? '<span class="mp-more">'+ic('chevron-right','s16')+'</span>' : '');
         if (row.drill) el.setAttribute('aria-haspopup','listbox');
         return el;
@@ -146,7 +166,7 @@
       if (!shown.length) {
         const empty = document.createElement('p');
         empty.className = 'mp-empty';
-        empty.textContent = loading ? 'Loading models…' : 'No models match.';
+        empty.textContent = loading ? 'Loading models…' : favoritesOnly && !needle ? 'No favorite models.' : 'No models match.';
         list.append(empty);
       }
       move(0);
@@ -181,6 +201,8 @@
       $('.mp-choice').textContent = row?.inherited ? row.provider+' / '+row.inherited+' (global default)' :
         row ? (row.model && !row.name.startsWith(row.provider) ? row.provider+' / '+row.name : row.name) : '';
       add.hidden = !H.live || !H.addLocalModel || !/^Local /.test(within);
+      star.hidden = !row?.model;
+      if (customElements.get('ui-toggle')) star.pressed = !!row && isFavorite(row);
       status.textContent = pendingCaps ? 'Checking model options…' : '';
       paintTune();
       if (!pendingCaps) return;
@@ -287,7 +309,7 @@
         return;
       }
       if (inInput && !q.value && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !busy && !loading) {
-        if (within && (e.key==='ArrowLeft' || e.key==='Backspace')) { e.preventDefault(); open(''); return; }
+        if ((within || favoritesOnly) && (e.key==='ArrowLeft' || e.key==='Backspace')) { e.preventDefault(); open(''); return; }
         if (e.key==='ArrowRight') {
           const row = shown[hi];
           if (!row || row.disabled) return;
@@ -314,9 +336,24 @@
     list.addEventListener('mousedown',e=>e.preventDefault());   /* rows never take focus: typing and arrows stay in the search */
     list.addEventListener('click',e=>{ const el = e.target.closest('.mp-row'); if (el) pick(shown[+el.dataset.i]); });
     apply.onclick = commit;
+    favoriteList.onclick = ()=>{ open('',false,true); q.focus(); };
+    star.addEventListener('pressedchange',event=>{
+      if (!selected || busy) { event.preventDefault(); return; }
+      const key = modelKey(selected);
+      favorites = readFavorites();
+      if (event.detail.value) favorites.add(key);
+      else favorites.delete(key);
+      H.prefs.set('modelFavorites',JSON.stringify([...favorites]));
+      rows = build();
+      if (favoritesOnly && !event.detail.value) { selected = null; tune(); q.focus(); }
+      render(row=>sameModel(row,selected));
+    });
     add.onclick = ()=>{ if (!busy) { close(); H.addLocalModel(); } };
     $('.mp-back').onclick = ()=>{ open(''); q.focus(); };
     const handle = active = {open:true,cancel:()=>close(true)};
+    void customElements.whenDefined('ui-toggle').then(()=>{
+      if (handle.open) star.pressed = !!selected && isFavorite(selected);
+    });
     if (host) { const input = host.querySelector(':scope>.comp-input'); input ? input.before(box) : host.prepend(box); }
     else {
       const r = anchor.getBoundingClientRect();

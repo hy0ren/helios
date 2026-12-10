@@ -145,7 +145,6 @@
 .wl-wkro b{font:600 var(--t-xl)/1.05 var(--num);letter-spacing:-.02em;color:var(--arc-hi)}
 .wl-wkro span{font-size:var(--t-sm);color:var(--ink-2)}
 .wl-wkmeta{margin-top:8px;font-size:var(--t-xs);color:var(--ink-2)}
-.wl-done i.w{background:var(--tick-hi);border-color:var(--tick-hi)}
 .wl-care .row-lead{width:12px}
 .c-4 .ev time{font-size:var(--t-md);padding-top:1px}
 

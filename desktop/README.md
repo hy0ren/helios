@@ -25,7 +25,7 @@ PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/package.test.mjs
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/test.mjs --packaged
 ```
 
-The packaged-app test checks the bundle identity, icon, isolated desktop startup and Dock visibility. The full desktop suite builds a separate bundle with `--packaged` and exercises it against a temporary brain, including the native project picker, chat attachments and interactive terminal.
+The packaged-app test checks the bundle identity, icon, isolated desktop startup and that the test app stays out of the Dock. The full desktop suite builds a separate bundle with `--packaged` and exercises it against a temporary brain, including the native project picker, chat attachments and interactive terminal.
 
 The native menu bar provides:
 
@@ -43,6 +43,23 @@ Closing a chat tab leaves its saved conversation in Chats. Renderer actions wait
 until the main app has loaded and leave an open dialog intact.
 
 When a project terminal has focus, **⌘⇧[** and **⌘⇧]** switch shell tabs. In a browser on other platforms, use **Ctrl+Alt+[** and **Ctrl+Alt+]**.
+
+Each shell keeps up to 5,000 scrollback rows. Heavily styled output can reach the 2 MiB per-shell limit sooner. **Keep history** saves the retained desktop output across relaunches.
+
+To use another local interactive shell, quit Helios and launch it with the
+absolute path to a shell that accepts `-i`:
+
+```sh
+HELIOS_TERMINAL_SHELL=/bin/bash ~/Applications/Helios.app/Contents/MacOS/Helios
+```
+
+The chosen shell reads its own startup files. Fish defaults to `no-query-term`
+for terminal compatibility. Set `fish_features` when launching Helios to use a
+different set of flags for fish.
+
+Close custom shells manually when
+settling a project chat. Browser terminals and project actions use the bundled
+zsh launch settings.
 
 After changing desktop code, quit Helios and run the build/open command above to
 update the packaged app. A page reload alone does not replace the native menu code.

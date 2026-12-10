@@ -52,6 +52,8 @@ if (remoteOrigin && documentURL===remoteOrigin+'/') {
   submitReview: (id, review) => ipcRenderer.invoke('helios:submit-review', id, review),
   requestReviewers: (id, request) => ipcRenderer.invoke('helios:submit-reviewers', id, request),
   replyToReview: (id, request) => ipcRenderer.invoke('helios:submit-reply', id, request),
+  postHostedComment: (id, request) => ipcRenderer.invoke('helios:submit-hosted-comment', id, request),
+  updateHostedDiscussion: (id, request) => ipcRenderer.invoke('helios:submit-hosted-resolution', id, request),
   removeWorktree: (id, checkout) => ipcRenderer.invoke('helios:submit-remove-worktree', id, { checkout }),
   removeWorktreeGroup: id => ipcRenderer.invoke('helios:submit-remove-worktree-group', id, {}),
   createCommit: (id, input) => ipcRenderer.invoke('helios:submit-commit', id, input),
@@ -85,6 +87,7 @@ if (remoteOrigin && documentURL===remoteOrigin+'/') {
   } : {}),
   openRemoteBrain: (address, inBrowser) => ipcRenderer.invoke('helios:open-remote-brain', address, inBrowser),
   cloneProject: input => ipcRenderer.invoke('helios:clone-project', input),
+  cancelClone: id => ipcRenderer.invoke('helios:cancel-clone', id),
   ...previewBridge,
   ...(process.platform === 'darwin' ? {
     openProject: (id, target) => ipcRenderer.invoke('helios:open-project', id, target),

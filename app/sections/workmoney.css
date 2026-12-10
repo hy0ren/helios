@@ -8,8 +8,6 @@
 .sec-pillars .mfd-head h3 a{color:var(--ink)}
 .sec-pillars .mfd-head h3 a:hover{color:var(--arc-hi);text-decoration:none}
 .sec-pillars .ink{color:var(--ink)}
-.sec-pillars .mfd-sub{font-size:var(--t-sm);color:var(--ink-2);line-height:1.45;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
-.sec-pillars .mfd-sub b{color:var(--ink);font-weight:500}
 .sec-pillars .wm-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:2px 0 12px}
 .sec-pillars .wm-kpis.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .sec-pillars .wm-kpis.four{grid-template-columns:repeat(4,minmax(0,1fr));padding:14px 0 2px;margin-top:12px;border-top:1px solid var(--line)}

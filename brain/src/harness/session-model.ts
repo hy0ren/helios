@@ -11,7 +11,7 @@ import type { PullWatch } from './pull-monitor.ts';
 import type { GithubPullPack } from './pull-fetch.ts';
 import type { createGithubPush } from './github-push.ts';
 import type { createGithubPublish } from './github-publish.ts';
-import type { GithubClone } from './github-clone.ts';
+import type { RepositoryClone } from './repository-clone.ts';
 import { EXTERNAL, isExternal, type External } from './backends/external.ts';
 import { LEVELS, type Level } from '../capabilities.ts';
 import { validModelName } from '../models.ts';
@@ -122,7 +122,7 @@ export interface Dependencies {
   githubPullPack?: GithubPullPack;
   githubPush?: ReturnType<typeof createGithubPush>;
   githubPublish?: ReturnType<typeof createGithubPublish>;
-  githubClone?: GithubClone;
+  repositoryClone?: RepositoryClone;
   pullWatchIntervalMs?:number;
   now?:()=>number;
   autoSettleIntervalMs?:number;

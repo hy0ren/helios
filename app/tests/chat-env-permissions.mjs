@@ -552,6 +552,28 @@ try {
   const checkoutDialog = page.getByRole('dialog', { name: 'Choose folder' });
   const hostList = checkoutDialog.getByRole('listbox', { name: 'Folders' });
   const row = name => hostList.getByRole('option').filter({ has: page.locator('.ws-fp-name', { hasText: new RegExp('^' + name + '$') }) });
+  const pathInput = checkoutDialog.getByLabel('Folder path');
+  const goToPath = checkoutDialog.getByRole('button',{name:'Go to folder',exact:true});
+  await row('GitHub').waitFor();
+  let finishFolder;
+  const folderLoading = new Promise(resolve=>{ finishFolder=resolve; });
+  await page.route(url=>url.pathname.endsWith('/projects/folders') && url.searchParams.get('path')===join(checkoutsRoot,'plain-folder'),async route=>{
+    await folderLoading;
+    await route.continue();
+  },{times:1});
+  await pathInput.fill('~/GitHub/plain-folder');
+  await goToPath.press('Space');
+  try {
+    assert.equal(await checkoutDialog.getByRole('button',{name:'Select folder',exact:true}).isDisabled(),true);
+    assert.equal(await hostList.getAttribute('aria-busy'),'true');
+  } finally { finishFolder(); }
+  await checkoutDialog.locator('.ws-fp-crumb[aria-current]',{hasText:'plain-folder'}).waitFor();
+  assert.equal(await pathInput.inputValue(),join(checkoutsRoot,'plain-folder'));
+  await pathInput.fill(dataDir);
+  await goToPath.click();
+  await checkoutDialog.getByRole('alert').getByText('That folder is not available here').waitFor();
+  assert.equal(await pathInput.inputValue(),dataDir,'a failed browse preserves the entered path');
+  await checkoutDialog.getByRole('navigation',{name:'Places'}).getByRole('button',{name:'Home',exact:true}).click();
   await row('GitHub').dblclick();
   await checkoutDialog.locator('.ws-fp-crumb[aria-current]', { hasText: 'GitHub' }).waitFor();
   await row('plain-folder').waitFor();

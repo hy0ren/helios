@@ -97,7 +97,7 @@ import { createGithubPullReview } from './harness/pull-review.ts';
 import { createGitlabReview } from './harness/gitlab-review.ts';
 import { createBitbucketReview } from './harness/bitbucket-review.ts';
 import { createGithubPullPack } from './harness/pull-fetch.ts';
-import { createGithubClone } from './harness/github-clone.ts';
+import { createRepositoryClone } from './harness/repository-clone.ts';
 import { createGithubPush } from './harness/github-push.ts';
 import { createGithubPublish } from './harness/github-publish.ts';
 import { importLinkedIn } from './connectors/linkedin.ts';
@@ -218,10 +218,10 @@ const harness = await createHarness({ vault, index, log, dataDir: config.dataDir
   },
   githubPull: connectorsEnabled ? createGithubPullReview({ token: () => secrets.get('github'), reviewToken: () => secrets.get('github-review'),
     mergeToken: () => secrets.get('github-push') }) : undefined,
-  gitlabReview: connectorsEnabled ? createGitlabReview({ token: () => secrets.get('gitlab') }) : undefined,
-  bitbucketReview: connectorsEnabled ? createBitbucketReview({ token: () => secrets.get('bitbucket') }) : undefined,
+  gitlabReview: connectorsEnabled ? createGitlabReview({ token: () => secrets.get('gitlab'),commentToken:()=>secrets.get('gitlab-comments') }) : undefined,
+  bitbucketReview: connectorsEnabled ? createBitbucketReview({ token: () => secrets.get('bitbucket'),commentToken:()=>secrets.get('bitbucket-comments') }) : undefined,
   githubPullPack: connectorsEnabled ? createGithubPullPack(() => secrets.get('github')) : undefined,
-  githubClone: connectorsEnabled ? createGithubClone(() => secrets.get('github')) : undefined,
+  repositoryClone: connectorsEnabled ? createRepositoryClone(provider => secrets.get(provider)) : undefined,
   githubPush: connectorsEnabled ? createGithubPush({token:()=>secrets.get('github-push')}) : undefined,
   githubPublish: connectorsEnabled ? createGithubPublish({token:()=>secrets.get('github-push')}) : undefined,
   approvalPending: id => approvals.pending().some(item => item.id === id),

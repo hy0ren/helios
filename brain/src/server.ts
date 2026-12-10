@@ -317,7 +317,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const result = await deps.gmail.send(mailSend[1], input.version, async detail => ({ id: randomUUID(), agent: 'triage', action: 'send', detail, at: new Date(deps.now?.() ?? Date.now()).toISOString(), by: 'passkey' }));
       return json(res, 200, result);
     }
-    const pullSubmission = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/pull\/(preview|submit)-(review|reviewers|reply|creation|merge)$/.exec(path);
+    const pullSubmission = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/pull\/(preview|submit)-(review|reviewers|reply|creation|merge|hosted-comment|hosted-resolution)$/.exec(path);
     if (pullSubmission) {
       const [,id,action,scope] = pullSubmission;
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
@@ -331,6 +331,10 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const input = await body(req, 32 * 1024);
       try {
         const by=local?'desktop':'passkey';
+        if(scope==='hosted-comment')return json(res,200,action==='preview'
+          ? await deps.harness.previewHostedComment(id,input) : await deps.harness.submitHostedComment(id,input,by));
+        if(scope==='hosted-resolution')return json(res,200,action==='preview'
+          ? await deps.harness.previewHostedResolution(id,input) : await deps.harness.submitHostedResolution(id,input,by));
         if(scope==='merge')return json(res,200,action==='preview'
           ? await deps.harness.previewPullMerge(id,input) : await deps.harness.submitPullMerge(id,input,by));
         if(scope==='creation')return json(res,200,action==='preview'
@@ -463,7 +467,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return json(res, 400, { error: (error as Error).message });
       }
     }
-    if (path==='/api/harness/projects/preview-clone' || path==='/api/harness/projects/submit-clone') {
+    if (/^\/api\/harness\/projects\/(preview|submit|cancel)-clone$/.test(path)) {
       if (req.method!=='POST') return json(res,405,{error:'Method not allowed'});
       if (!deps.harness) return json(res,503,{error:'Harness unavailable'});
       res.setHeader('cache-control','no-store');
@@ -475,11 +479,18 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       try {
         const input=await body(req,8192);
-        if (!input || Array.isArray(input) || typeof input.repository!=='string' || typeof input.parent!=='string' ||
-          Object.keys(input).length!==(submitting?3:2) || submitting && (typeof input.revision!=='string'||!/^[a-f0-9]{64}$/.test(input.revision))) {
-          throw Error('Invalid GitHub clone request');
+        const validId=typeof input?.requestId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.requestId);
+        if(path.endsWith('/cancel-clone')){
+          if(!validId||Object.keys(input).length!==1)throw Error('Invalid clone request');
+          return json(res,200,deps.harness.cancelClone(input.requestId));
         }
-        return json(res,200, submitting ? await deps.harness.submitClone(input.repository,input.parent,input.revision,local?'desktop':'passkey') :
+        const fields=submitting?['repository','parent','revision','requestId']:['repository','parent'];
+        if (!input || Array.isArray(input) || typeof input.repository!=='string' || typeof input.parent!=='string' ||
+          Object.keys(input).some(key=>!fields.includes(key)) || input.requestId!==undefined&&!validId ||
+          submitting && (typeof input.revision!=='string'||!/^[a-f0-9]{64}$/.test(input.revision))) {
+          throw Error('Invalid clone request');
+        }
+        return json(res,200, submitting ? await deps.harness.submitClone(input.repository,input.parent,input.revision,local?'desktop':'passkey',input.requestId) :
           await deps.harness.previewClone(input.repository,input.parent));
       } catch (error) { return json(res,400,{error:(error as Error).message}); }
     }

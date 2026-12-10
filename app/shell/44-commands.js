@@ -96,7 +96,7 @@
   add('split-right','Split chat right','Chats',() => H.workspace.open({kind:'chat',id:''},'right'),{key:'',when:workspace});
   add('split-down','Split chat down','Chats',() => H.workspace.open({kind:'chat',id:''},'down'),{key:'',when:workspace});
   add('new-project-chat','New project chat','Project chat',() => H.workspace.pickProject(),{key:'',when:() => H.live && H.workspace?.pickProject});
-  add('clone-project','Clone GitHub repository','Project chat',() => H.workspace.cloneProject(),{key:'',when:() => H.live && H.workspace?.cloneProject});
+  add('clone-project','Clone repository','Project chat',() => H.workspace.cloneProject(),{key:'',when:() => H.live && H.workspace?.cloneProject});
   add('remote-brains','Open remote workspace','Project chat',remoteBrains,{key:'',when:() => !!window.heliosDesktop?.openRemoteBrain});
   add('open-project-folder','Open project folder','Project chat',() => H.workspace.newProject('',undefined,{browse:true}),{
     key:window.heliosDesktop?.chooseProjectFolder ? mod+'+KeyO' : '',

@@ -10,6 +10,57 @@ export function reviewListState(state:unknown):state is ReviewState {
   return state==='opened'||state==='merged'||state==='closed'||state==='all';
 }
 export type ReviewListQuery={state:ReviewState;query:string;page:number};
+export type HostedReviewPart={revision:string;page:number;section?:'commits'|'checks'|'discussion'};
+export type HostedReviewNote={body:string;author:string;location?:string};
+export type HostedDiscussion={notes:HostedReviewNote[];replyTo?:string|number;resolved?:boolean};
+export type HostedInlineLocation={path:string;previous?:string;side:'left'|'right';line:number;revision:string};
+export class HostedCommentRejected extends Error {}
+export async function setHostedResolution(request:typeof fetch,url:string,headers:Record<string,string>,
+  method:'POST'|'PUT'|'DELETE',provider:string,verify?:(body:any)=>boolean) {
+  const response=await request(url,{method,headers:{accept:'application/json',...headers},redirect:'error',
+    signal:AbortSignal.timeout(15_000)}).catch(()=>{throw Error('Could not confirm the update. Refresh the review.');});
+  if(response.status!==(method==='DELETE'?204:200)){
+    void response.body?.cancel().catch(()=>{});
+    throw Error(provider+' could not update the discussion ('+response.status+'). Refresh the review.');
+  }
+  if(!verify){void response.body?.cancel().catch(()=>{});return;}
+  const result=await boundedJson(response,provider).catch(()=>null);
+  if(!verify(result))throw Error('Could not confirm the update. Refresh the review.');
+}
+export function validateHostedComment(body:unknown,gitlab:boolean) {
+  if(typeof body!=='string'||!body.trim()||body.length>4000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(body)){
+    throw Error('Enter a comment of up to 4,000 characters');
+  }
+  if(gitlab&&body.split(/[\r\n\u0085\u2028\u2029]/).some(line=>line.trimStart().startsWith('/'))){
+    throw Error('GitLab slash commands are unavailable in review comments');
+  }
+  return body.trim();
+}
+export async function sendHostedComment(request:typeof fetch,url:string,headers:Record<string,string>,payload:object,provider:string,gitlabThread=false) {
+  let response:Response;
+  try{
+    response=await request(url,{method:'POST',headers:{accept:'application/json','content-type':'application/json',...headers},
+      body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(15_000)});
+  }catch{throw Error('Could not confirm delivery. Check '+provider+' before trying again.');}
+  if(!response.ok){
+    void response.body?.cancel().catch(()=>{});
+    if([400,401,403,404,409,422,429].includes(response.status))throw new HostedCommentRejected(provider+' rejected the comment ('+response.status+')');
+    throw Error('Could not confirm delivery. Check '+provider+' before trying again.');
+  }
+  const result=await boundedJson(response,provider).catch(()=>null);
+  const id=gitlabThread?result?.notes?.[0]?.id:result?.id;
+  if(!Number.isSafeInteger(id)||id<1)throw Error('Could not confirm delivery. Check '+provider+' before trying again.');
+  return id as number;
+}
+export async function hostedNoteLocation(paths:unknown[],line:unknown,visible:(path:string)=>Promise<boolean>) {
+  const unique=[...new Set(paths.filter(path=>path!==null&&path!==undefined))];
+  if(!unique.length)return null;
+  for(const path of unique){
+    if(typeof path!=='string'||!path||path.length>4096||/[\r\n\0]/.test(path)||!await visible(path))return null;
+  }
+  const path=unique[0] as string;
+  return typeof line==='number'&&Number.isSafeInteger(line)&&line>0 ? path+':'+line : path;
+}
 type Target = { repository: string; number: number };
 export const githubPullUrl=({repository,number}:Target)=>`https://github.com/${repository}/pull/${number}`;
 export const githubIssueUrl=({repository,number}:Target)=>`https://github.com/${repository}/issues/${number}`;

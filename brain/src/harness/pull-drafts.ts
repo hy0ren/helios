@@ -8,6 +8,12 @@ type Anchor = { side:'left'|'right'; line:number };
 export type PullDraft = Anchor & { revision:string; path:string; previous?:string; text:string };
 export type DraftInput = Anchor & { revision:string; path:string; page:number; text:string };
 
+export function hostedPatchAnchors(patch:string) {
+  const header=patch.startsWith('diff --git ')?patch.indexOf('\n@@ ')+1:0;
+  const first=header?patch.slice(0,header).split('\n').length-1:0;
+  return changedLines(patch.slice(header)).map(anchor=>({...anchor,row:anchor.row+first}));
+}
+
 export function changedLines(patch:string) {
   const rows=patch.split('\n');
   if(rows.at(-1)==='')rows.pop();

@@ -272,9 +272,11 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
         if(!link||link.length>2048||query.getAll('link').length!==1)throw Error('Invalid source-control review');
         if(query.size===1)return json(res,200,await harness.hostedPullReview(id,pid,link));
         const page=query.get('page'), revision=query.get('revision');
+        const section=query.get('section');
         const revisionPattern=pid==='gitlab'?gitlabRevision:bitbucketRevision;
-        if(query.size!==3||!page||!/^[1-9]\d{0,2}$/.test(page)||Number(page)>150||!revision||!revisionPattern.test(revision))throw Error('Invalid review diff page');
-        return json(res,200,await harness.hostedPullReview(id,pid,link,{page:Number(page),revision}));
+        if((section!==null&&section!=='commits'&&section!=='checks'&&section!=='discussion')||query.size!==(section?4:3)||!page||!/^[1-9]\d{0,2}$/.test(page)
+          ||Number(page)>150||!revision||!revisionPattern.test(revision))throw Error('Invalid review page');
+        return json(res,200,await harness.hostedPullReview(id,pid,link,{page:Number(page),revision,...(section?{section}:{})}));
       }
       if(action==='pull'&&(pid==='gitlab-list'||pid==='bitbucket-list')){
         res.setHeader('cache-control','no-store');

@@ -92,7 +92,7 @@ export function createSpeech(config: SpeechConfig): Speech {
       if (text.length > MAX_TEXT) throw new Error('Speech text too large');
       if (!text.trim()) return Buffer.alloc(0);
       const { voice, speed } = await settings(); signal.throwIfAborted();
-      const request = box ? { profile_id: box.profile, text, engine: box.engine ?? 'kokoro' } : { text, voice, speed };
+      const request = box ? { profile_id: box.profile, text, ...(box.engine ? { engine: box.engine } : {}) } : { text, voice, speed }; // no engine: the profile's own
       const response = await fetch(new URL(box ? '/generate/stream' : '/speak', ttsUrl), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), signal, redirect: 'error' });
       if (response.ok && !box && !/^audio\/wav(?:;|$)/i.test(response.headers.get('Content-Type') ?? '')) { await response.body?.cancel(); throw new Error('Invalid speech audio response'); }
       const audio = await bytes(response, MAX_WAV_BYTES);

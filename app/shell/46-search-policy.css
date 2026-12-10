@@ -12,6 +12,5 @@
 .shortcut-capture input { width:100%; }
 .shortcut-capture [role=status] { min-height:1.5em; color:var(--ink-2); }
 .shortcut-buttons { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
-.shortcut-setting { display:flex; align-items:center; gap:10px; }
 .permission-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;}.permission-grid ul {padding:12px 28px;line-height:2;}.permission-invariants {margin-bottom:20px;color:var(--ink-2);}
 @media(max-width:700px){.permission-grid{grid-template-columns:1fr}.global-search [role=option]{grid-template-columns:58px minmax(0,1fr) auto}#tb-search{display:inline-flex!important}}

@@ -65,7 +65,7 @@ test('voicebox mode uses its transcribe and streaming generate endpoints', async
     assert.match(requests[0].body.toString(), /name="file"; filename="speech.wav"\r\nContent-Type: audio\/wav\r\n\r\nRIFFconvertedWAVE/);
     assert.equal((await speech.tts('Hello')).toString(), 'RIFFfakeWAVE');
     assert.equal(requests[1].path, '/generate/stream');
-    assert.deepEqual(JSON.parse(requests[1].body.toString()), { profile_id: 'p-1', text: 'Hello', engine: 'kokoro' });
+    assert.deepEqual(JSON.parse(requests[1].body.toString()), { profile_id: 'p-1', text: 'Hello' });
   } finally { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); await rm(dir, { recursive: true, force: true }); }
 });
 

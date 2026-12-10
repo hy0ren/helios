@@ -147,5 +147,5 @@
     const polls = H.live ? [['sentiment', 900000], ['heatmap', 300000]].map(([key, ms]) => setInterval(() => { if (!document.hidden && root.isConnected) load([key]); }, ms)) : [];
     return () => { disposed = true; polls.forEach(clearInterval); cancelAnimationFrame(frame); observer.disconnect(); root.removeEventListener('change', change); root.removeEventListener('click', pick); events.forEach(([n, f]) => root.removeEventListener(n, f)); };
   };
-  H.addViews('briefing', { heatmap: { live: true, render: () => h.pageHead('S&P 500 heat map', 'The whole index at a glance. Daily moves grouped by sector and industry.') + mk.mood(true), mount: el => mk.loadMood(el, true) } });
+  H.addViews('briefing', { heatmap: { live: true, render: () => h.pageHead('S&P 500 heat map', 'Today’s moves across the index, grouped by sector and industry.') + mk.mood(true), mount: el => mk.loadMood(el, true) } });
 })();

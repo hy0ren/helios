@@ -51,7 +51,7 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
     ] },
     { label: 'File', submenu: [
       action('new-chat', 'New chat'), action('new-chat-tab', 'New chat tab'),
-      { type: 'separator' }, action('open-project-folder', 'Open project folder…'), action('clone-project', 'Clone GitHub repository…'), action('new-project', 'New project…'), action('new-project-chat', 'New project chat…'), action('new-section', 'New section…'), action('new-pillar', 'New pillar…'),
+      { type: 'separator' }, action('open-project-folder', 'Open project folder…'), action('clone-project', 'Clone repository…'), action('new-project', 'New project…'), action('new-project-chat', 'New project chat…'), action('new-section', 'New section…'), action('new-pillar', 'New pillar…'),
       action('remote-brains', 'Remote Brains…'),
       { type: 'separator' }, action('close-chat', 'Close chat tab'), action('reopen-closed-tab','Reopen closed tab'),
       { id: 'close-window', role: 'close', label: 'Close window', accelerator: 'CmdOrCtrl+Shift+W' },

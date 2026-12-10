@@ -68,15 +68,46 @@ try {
   assert.equal((await saved()).claude,'opus');
   assert.equal(await page.locator('#hp-model .cc-m').textContent(),'Claude');
 
+  await open();
+  await option('Claude').click();
+  await option('Claude Haiku').click();
+  const star=picker.getByRole('button',{name:'Favorite model',exact:true});
+  await star.focus();
+  await star.press('Space');
+  assert.equal(await star.getAttribute('aria-pressed'),'true');
+  assert.match(await picker.getByRole('option').first().getAttribute('aria-label'),/^Claude Haiku/);
+  assert.equal((await saved()).claude,'opus','adding a favorite leaves the active model alone');
+  await search.press('Escape');
+  await open();
+  await picker.getByRole('button',{name:'Favorites',exact:true}).click();
+  await picker.getByRole('listbox',{name:'Favorite models'}).waitFor();
+  assert.equal(await picker.getByRole('option').count(),1);
+  await option('Claude Haiku').click();
+  assert.equal(await star.getAttribute('aria-pressed'),'true');
+  await star.click();
+  await picker.getByText('No favorite models.',{exact:true}).waitFor();
+  await search.press('ArrowLeft');
+  await picker.getByRole('listbox',{name:'Providers',exact:true}).waitFor();
+  assert.equal(await picker.getByRole('button',{name:'Favorites',exact:true}).count(),0);
+  await search.press('Escape');
+
   // Codex saves custom IDs typed in the search and keeps them available after a reset.
   await open();
-  await page.getByRole('combobox',{name:'Search models'}).fill('gpt-5.5-codex');
-  await use(/^gpt-5\.5-codex, Custom with Codex/);
+  await search.fill('gpt-5.5-codex');
+  const customCodex=/^gpt-5\.5-codex, Custom with Codex/;
+  await option(customCodex).click();
+  await star.click();
+  await search.press('Escape');
+  await open();
+  await picker.getByRole('button',{name:'Favorites',exact:true}).click();
+  await use(customCodex);
   assert.equal((await saved()).codex,'gpt-5.5-codex');
   await page.evaluate(() => Helios.prefs.set('model','Codex'));
   await open();
   await option('Codex').click();
   assert.match(await highlighted(),/^gpt-5\.5-codex/);
+  await star.click();
+  assert.equal(await star.getAttribute('aria-pressed'),'false');
   await use('Codex, Default');
   assert.equal((await saved()).codex,'');
 

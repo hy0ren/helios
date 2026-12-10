@@ -1357,7 +1357,12 @@
   /* the address follows focus, but only once a click has landed: navigating re-renders and would swallow it */
   let pressed = false, navLater = false;
   addEventListener('pointerdown', () => { pressed = true; }, true);
-  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => setTimeout(() => { pressed = false; if (navLater) { navLater = false; navigateTo(focusKey); } }), true);
+  function releaseNavigation() {
+    pressed = false;
+    if (navLater) { navLater = false; navigateTo(focusKey); }
+  }
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => setTimeout(releaseNavigation), true);
+  addEventListener('blur', releaseNavigation);
   function navigateTo(k) {
     if (pressed) { navLater = true; return; }
     const w = wins.get(k);
@@ -1865,7 +1870,12 @@
     const esc = H.h.esc;
     const recent = H.workspace.knownFolders().slice(0, 6);
     const LAST = 'helios.folderPicker.last';
-    let pickedPath, pickedReal, view = null, timer = 0, seq = 0, pressedChosen = false;
+    let pickedPath, pickedReal, view = null, timer = 0, seq = 0, pressedChosen = false, navigating = false;
+    const enteredPath = value => {
+      if (value===pickedPath) return pickedReal;
+      const text=value.trim();
+      return text.startsWith('~/') && view ? view.home+text.slice(1) : text;
+    };
     const finish = (dialog, folder) => dialog.addEventListener('close', () => onPicked(folder), { once: true });
     H.openDialog({
       title: 'Choose folder',
@@ -1877,11 +1887,13 @@
           '<div class="ws-fp-main"><div class="ws-fp-crumbs" aria-label="Current folder"></div>' +
           '<ui-listbox class="ws-fp-list" aria-label="Folders"></ui-listbox><p class="ws-fp-empty" hidden></p><p class="ws-fp-note" hidden></p></div>' +
         '</div>' +
-        '<label class="field"><span>Folder path</span><input class="input" name="path" autocomplete="off" spellcheck="false" placeholder="/Users/…/project"></label>' +
+        '<div class="ws-project-folder-field"><label class="field"><span>Folder path</span><ui-input><input class="input" name="path" autocomplete="off" spellcheck="false" placeholder="/Users/…/project"></ui-input></label>' +
+        '<ui-button><button class="btn sm" type="button" data-go-to-path>Go to folder</button></ui-button></div>' +
+        '<p class="hint">Browse this Brain’s home folder. To open a folder elsewhere, enter its absolute path and choose Select folder.</p>' +
         (browse ? '<button class="btn sm" type="button" data-native-folder>Browse on this Mac</button>' : ''),
       init(dialog) {
         dialog.classList.add('ws-fp-dlg');
-        const form = dialog.querySelector('form'), { path, q } = form.elements;
+        const form = dialog.querySelector('form'), { path, q } = form.elements, submit = form.querySelector('[type=submit]');
         const side = dialog.querySelector('.ws-fp-side'), crumbs = dialog.querySelector('.ws-fp-crumbs');
         const list = dialog.querySelector('.ws-fp-list'), note = dialog.querySelector('.ws-fp-note'), empty = dialog.querySelector('.ws-fp-empty'), error = dialog.querySelector('.dlg-error');
         /* the box shows the path as browsed (Documents/GitHub); choosing it hands back where it really is */
@@ -1890,8 +1902,12 @@
         let typed = false;
         path.addEventListener('input', () => { typed = true; });
         const place = (label, folder) => `<button type="button" class="ws-fp-place" data-go="${esc(folder)}" title="${esc(folder)}">${ENV_IC.folder}<span>${esc(label)}</span></button>`;
-        const load = async (folder, query = '') => {
+        const load = async (folder, query = '', fromPath = false) => {
           const mine = ++seq;
+          navigating = !query;
+          submit.disabled = list.inert = navigating;
+          q.disabled = navigating && !!view && folder!==view.path;
+          error.hidden = true;
           list.setAttribute('aria-busy', 'true');
           const params = new URLSearchParams();
           if (folder) params.set('path', folder);
@@ -1911,12 +1927,28 @@
             paint();
           } catch (err) {
             if (mine !== seq || !dialog.open) return;
-            if (!view && folder) { load(''); return; }   /* the remembered folder is gone: start at home */
+            if (!view && folder && !fromPath) { load(''); return; }   /* the remembered folder is gone: start at home */
             error.textContent = err.message;
             error.hidden = false;
-          } finally { if (mine === seq) list.removeAttribute('aria-busy'); }
+          } finally {
+            if (mine === seq) {
+              navigating = false;
+              submit.disabled = q.disabled = list.inert = false;
+              list.removeAttribute('aria-busy');
+            }
+          }
         };
-        const go = folder => { q.value = ''; typed = false; clearTimeout(timer); load(folder); };
+        const go = (folder, fromPath = false) => { q.value = ''; typed = false; clearTimeout(timer); return load(folder,'',fromPath); };
+        dialog.querySelector('[data-go-to-path]').onclick = () => {
+          const value = path.value===pickedPath ? pickedPath : enteredPath(path.value);
+          if (!value?.startsWith('/')) {
+            error.textContent = 'Enter an absolute folder path.';
+            error.hidden = false;
+            path.focus();
+            return;
+          }
+          void go(value,true);
+        };
         function paint() {
           const parts = view.path === view.home ? [] : view.path.slice(view.home.length + 1).split('/');
           crumbs.innerHTML = [['Home', view.home], ...parts.map((p, i) => [p, view.home + '/' + parts.slice(0, i + 1).join('/')])]
@@ -1994,8 +2026,8 @@
       },
       onSubmit(form, dialog) {
         clearTimeout(timer);
-        const entered = form.elements.path.value;
-        const folder = entered === pickedPath ? pickedReal : entered.trim();
+        if (navigating) return 'Wait for the folder to open.';
+        const folder = enteredPath(form.elements.path.value);
         if (!folder.startsWith('/')) return 'Enter an absolute folder path.';
         finish(dialog, folder);
         return true;

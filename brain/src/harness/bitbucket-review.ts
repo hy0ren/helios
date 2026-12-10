@@ -1,10 +1,9 @@
-import { boundedJson, boundedReviewBody, reviewListState, type ReviewListQuery } from './pull-review.ts';
-import { changedLines } from './pull-drafts.ts';
+import { boundedJson, boundedReviewBody, hostedNoteLocation, reviewListState, sendHostedComment, setHostedResolution, validateHostedComment, type HostedDiscussion, type HostedInlineLocation, type HostedReviewPart, type ReviewListQuery } from './pull-review.ts';
+import { changedLines, hostedPatchAnchors } from './pull-drafts.ts';
 
 const origin='https://bitbucket.org', api='https://api.bitbucket.org', hash=/^[a-f0-9]{12,40}$/, maxPages=20, pageSize=10;
 export const bitbucketRevision=/^[a-f0-9]{12,40}\.[a-f0-9]{12,40}$/;
 type Target={repository:string;number:number;link:string};
-type Part={revision:string;page:number};
 
 export function bitbucketPullTarget(value:string):Target|null {
   const url=URL.parse(value);
@@ -16,6 +15,7 @@ export function bitbucketPullTarget(value:string):Target|null {
 }
 
 const text=(value:unknown,limit:number)=>typeof value==='string'?value.slice(0,limit):'';
+const commentId=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0;
 const states={opened:['OPEN'],merged:['MERGED'],closed:['DECLINED','SUPERSEDED'],all:['OPEN','MERGED','DECLINED','SUPERSEDED']};
 
 function matchesPatch(patch:string,before:string|null,after:string|null) {
@@ -26,7 +26,7 @@ function matchesPatch(patch:string,before:string|null,after:string|null) {
   return header.includes('--- '+side(before,'a/'))&&header.includes('+++ '+side(after,'b/'))&&changedLines(patch.slice(hunk+1)).length>0;
 }
 
-export function createBitbucketReview(options:{token?:()=>Promise<string|null>;fetch?:typeof fetch}={}) {
+export function createBitbucketReview(options:{token?:()=>Promise<string|null>;commentToken?:()=>Promise<string|null>;fetch?:typeof fetch}={}) {
   const request=options.fetch??fetch;
   async function client(){
     const token=await options.token?.(), signal=AbortSignal.timeout(20_000);
@@ -39,7 +39,7 @@ export function createBitbucketReview(options:{token?:()=>Promise<string|null>;f
       return response;
     };
   }
-  const review=async(target:Target,visible:(path:string)=>Promise<boolean>,part?:Part)=>{
+  const review=async(target:Target,visible:(path:string)=>Promise<boolean>,part?:HostedReviewPart)=>{
     const canonical=bitbucketPullTarget(target.link);
     if(!canonical||canonical.repository!==target.repository||canonical.number!==target.number)throw Error('Invalid Bitbucket pull request');
     if(part&&(!bitbucketRevision.test(part.revision)||!Number.isInteger(part.page)||part.page<1||part.page>maxPages))throw Error('Invalid Bitbucket diff page');
@@ -57,21 +57,91 @@ export function createBitbucketReview(options:{token?:()=>Promise<string|null>;f
     if(!part)return {meta};
     const changed='The Bitbucket pull request changed. Refresh the review.';
     if(meta.revision!==part.revision)throw Error(changed);
-    const spec=part.revision.replace('.','..'), stats=root+'/diffstat/'+spec;
-    let url=stats+'?'+new URLSearchParams({topic:'true',pagelen:String(pageSize)}), values:unknown[]=[], more=false;
+    const section=part.section, kind=section==='checks'?'status':section==='commits'?'commit':'diff';
+    const spec=part.revision.replace('.','..');
+    const endpoints={checks:'statuses',commits:'commits',discussion:'comments'};
+    const endpoint=section?root+'/pullrequests/'+target.number+'/'+endpoints[section]:root+'/diffstat/'+spec;
+    const path=new URL(endpoint).pathname, keys=section?['pagelen','page','cursor','ctx']:['topic','pagelen','page','cursor'];
+    const params=new URLSearchParams({pagelen:String(pageSize),...(!section?{topic:'true'}:{})});
+    let url=endpoint+'?'+params, values:unknown[]=[], more=false;
+    const visited=new Set<string>();
     for(let page=1;page<=part.page;page++){
+      visited.add(url);
       const body=await boundedJson(await read(url),'Bitbucket');
-      if(!Array.isArray(body?.values)||body.values.length>pageSize)throw Error('Bitbucket returned an unexpected diff page');
+      if(!Array.isArray(body?.values)||body.values.length>pageSize)throw Error('Bitbucket returned an unexpected '+kind+' page');
       values=body.values;
-      more=typeof body.next==='string'&&!!body.next;
+      const next=typeof body.next==='string'&&body.next.length<=4096&&URL.parse(body.next);
+      const valid=next&&next.origin===api&&!next.username&&!next.password&&next.pathname===path&&!next.hash
+        &&[...next.searchParams.keys()].every(key=>keys.includes(key)&&next.searchParams.getAll(key).length===1);
+      if(valid)for(const [key,value] of params)next.searchParams.set(key,value);
+      more=!!valid&&!visited.has(next.href);
       if(page===part.page)break;
-      const next=more && URL.parse(body.next);
-      if(!next||next.origin!==api||next.username||next.password||next.pathname!==new URL(stats).pathname||next.hash
-        ||[...next.searchParams.keys()].some(key=>!['topic','pagelen','page','cursor'].includes(key)||next.searchParams.getAll(key).length!==1))throw Error('Bitbucket returned an unexpected next diff page');
-      next.searchParams.set('topic','true');
-      next.searchParams.set('pagelen',String(pageSize));
-      if(next.href===url)throw Error('Bitbucket repeated the current diff page');
+      if(!valid||!more)throw Error('Bitbucket returned an unexpected next '+kind+' page');
       url=next.href;
+    }
+    if(section){
+      if(section==='discussion'){
+        const known=new Map<number,Promise<any>>();
+        for(const row of values as any[])if(commentId(row?.id))known.set(row.id,Promise.resolve(row));
+        let remaining=20;
+        function parent(id:number){
+          if(!known.has(id)&&remaining>0){
+            remaining--;
+            known.set(id,read(endpoint+'/'+id).then(response=>boundedJson(response,'Bitbucket')).catch(()=>null));
+          }
+          return known.get(id);
+        }
+        const notes=await Promise.all(values.map(async(row:any)=>{
+          const body=text(row?.content?.raw,4000).trim();
+          if(!commentId(row?.id)||row.deleted||!body)return;
+          const seen=new Set<number>();
+          let current=row, location:string|undefined;
+          for(let depth=0;depth<12;depth++){
+            if(!commentId(current.id)||seen.has(current.id)||current.deleted)return null;
+            seen.add(current.id);
+            if(current.inline!==undefined&&current.inline!==null){
+              const inline=current.inline;
+              const path=await hostedNoteLocation([inline.path],inline.to??inline.from,visible);
+              if(path===null)return null;
+              location??=path;
+            }
+            if(current.parent===undefined||current.parent===null){
+              const resolution=current.resolution;
+              const resolved=resolution==null?false:typeof resolution==='object'&&!Array.isArray(resolution)?true:undefined;
+              return {thread:current.id,note:{body,author:text(row.user?.display_name,100),location},
+                root:row===current&&!row.pending,resolved};
+            }
+            const id=current.parent.id;
+            if(!commentId(id)||seen.has(id))return null;
+            current=await parent(id);
+            if(!current||current.id!==id)return null;
+          }
+          return null;
+        }));
+        if((await overview()).revision!==part.revision)throw Error(changed);
+        const threads=new Map<number,HostedDiscussion>();
+        for(const value of notes){
+          if(!value)continue;
+          const thread:HostedDiscussion=threads.get(value.thread)??{replyTo:value.thread,notes:[]};
+          if(value.root){thread.notes.unshift(value.note);thread.resolved=value.resolved;}
+          else thread.notes.push(value.note);
+          threads.set(value.thread,thread);
+        }
+        const discussions=[...threads.values()];
+        return {meta,discussions,discussionOmitted:notes.includes(null),more:more&&part.page<maxPages};
+      }
+      if((await overview()).revision!==part.revision)throw Error(changed);
+      if(section==='checks'){
+        const checks=values.flatMap((row:any)=>{
+          const name=text(row?.name,250).trim()||text(row?.key,120).trim();
+          const state=text(row?.state,60).trim().toLowerCase();
+          return name&&state ? [{name,status:state==='inprogress'?'in progress':state.replaceAll('_',' ')}] : [];
+        });
+        return {meta,checks,more:more&&part.page<maxPages};
+      }
+      const rows=values.flatMap((row:any)=>typeof row?.hash==='string'&&hash.test(row.hash)
+        ? [{id:row.hash,title:text(row.message,500).split(/\r?\n/,1)[0],author:text(row.author?.user?.display_name,100)}] : []);
+      return {meta,commits:rows,more:more&&part.page<maxPages};
     }
     const entries=await Promise.all(values.map(async(item:any)=>{
       const before=item?.old===null?null:item?.old?.path, after=item?.new===null?null:item?.new?.path;
@@ -85,12 +155,33 @@ export function createBitbucketReview(options:{token?:()=>Promise<string|null>;f
         const candidate=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
         if(matchesPatch(candidate,before,after))patch=candidate;
       } catch { /* The file is still listed when its text diff is unavailable. */ }
-      return {path,previous:before&&before!==path?before:undefined,patch};
+      return {path,previous:before&&before!==path?before:undefined,patch,anchors:hostedPatchAnchors(patch)};
     }));
     if((await overview()).revision!==part.revision)throw Error(changed);
     return {meta,files:entries.filter(entry=>entry!==null),omitted:entries.some(entry=>!entry?.patch),more:more&&part.page<maxPages};
   };
-  return Object.assign(review,{async list(repository:string,{state,query,page}:ReviewListQuery){
+  return Object.assign(review,{
+  async resolveDiscussion(target:Target,thread:string|number,resolved:boolean){
+    const canonical=bitbucketPullTarget(target.link);
+    if(!canonical||canonical.repository!==target.repository||canonical.number!==target.number||!commentId(thread))throw Error('Invalid Bitbucket discussion');
+    const token=await options.commentToken?.();
+    if(!token)throw Error('Configure BITBUCKET_COMMENTS in the Helios .env to update discussions');
+    const url=api+'/2.0/repositories/'+canonical.repository+'/pullrequests/'+canonical.number+'/comments/'+thread+'/resolve';
+    await setHostedResolution(request,url,{authorization:'Bearer '+token},resolved?'POST':'DELETE','Bitbucket');
+  },
+  async prepareComment(target:Target,body:string,replyTo?:string|number,inline?:HostedInlineLocation){
+    const canonical=bitbucketPullTarget(target.link);
+    if(!canonical||canonical.repository!==target.repository||canonical.number!==target.number)throw Error('Invalid Bitbucket pull request');
+    if(replyTo!==undefined&&!commentId(replyTo))throw Error('Invalid Bitbucket comment thread');
+    const raw=validateHostedComment(body,false), token=await options.commentToken?.();
+    if(!token)throw Error('Configure BITBUCKET_COMMENTS in the Helios .env to post comments');
+    const url=api+'/2.0/repositories/'+canonical.repository+'/pullrequests/'+canonical.number+'/comments';
+    const position=inline&&{path:inline.side==='left'?inline.previous??inline.path:inline.path,
+      ...(inline.side==='left'?{from:inline.line}:{to:inline.line})};
+    const payload={content:{raw},...(replyTo!==undefined?{parent:{id:replyTo}}:{}),...(position?{inline:position}:{})};
+    return ()=>sendHostedComment(request,url,{authorization:'Bearer '+token},payload,'Bitbucket');
+  },
+  async list(repository:string,{state,query,page}:ReviewListQuery){
     if(bitbucketPullTarget(origin+'/'+repository+'/pull-requests/1')?.repository!==repository||!reviewListState(state)
       ||typeof query!=='string'||query.length>120||/[\x00-\x1f\x7f]/.test(query)||!Number.isInteger(page)||page<1||page>150){
       throw Error('Invalid Bitbucket pull request filters');

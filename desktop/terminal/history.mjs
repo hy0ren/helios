@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { scrollbackBytes, scrollbackRows } from './screen.mjs';
 
-const maxBytes = 3 * 1024 * 1024, maxSessions = 24;
+const maxTabs = 4, maxSessions = 24;
+// UTF-8 JSON can use three bytes for a single UTF-16 code unit.
+const maxBytes = maxTabs * scrollbackBytes * 1.5 + 1024 * 1024;
 const sessionFile = /^chat-[0-9a-f-]{36}\.json$/;
 const visible = /^[^\x00-\x1f\x7f-\x9f]*$/;
 const color = n => Number.isInteger(n) && n >= -1 && n <= 0x1ffffff;
 const styleValid = s => s && color(s.fg) && color(s.bg)
   && [s.bold,s.underline,s.reverse].every(v=>typeof v === 'boolean');
-const rowsValid = rows => Array.isArray(rows) && rows.length <= 1000 && rows.every(row=>Array.isArray(row)
+const rowsValid = rows => Array.isArray(rows) && rows.length <= scrollbackRows && rows.every(row=>Array.isArray(row)
   && row.length <= 160 && row.every(run=>Array.isArray(run) && run.length === 2
     && typeof run[0] === 'string' && visible.test(run[0]) && styleValid(run[1])));
 const actionOutputValid = value => value === undefined || (value && typeof value.key === 'string'
@@ -40,7 +43,7 @@ export function terminalHistory(userData) {
       if (offset !== info.size) return null;
       const state = JSON.parse(data.toString('utf8',0,offset));
       if (state?.version !== 1 || state.path !== path || !Array.isArray(state.tabs)
-        || state.tabs.length < 1 || state.tabs.length > 4 || state.tabs.some(tab=>!tab || typeof tab.name !== 'string'
+        || state.tabs.length < 1 || state.tabs.length > maxTabs || state.tabs.some(tab=>!tab || typeof tab.name !== 'string'
           || !visible.test(tab.name) || tab.name.length > 60 || !rowsValid(tab.rows)
           || !actionOutputValid(tab.actionOutput))) return null;
       return state;

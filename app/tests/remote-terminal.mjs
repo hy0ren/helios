@@ -103,7 +103,7 @@ try {
   assert.equal(await terminalKeys.evaluate(input=>input===document.activeElement),true);
   await terminalKeys.press('Control+Alt+BracketRight');
   assert.equal(await shellTabs.first().getAttribute('aria-selected'),'true');
-  await command('for i in {1..140}; do echo "scrollback-$i"; done; echo done-scrolling','done-scrolling');
+  await command('for i in {1..1200}; do echo "scrollback-$i"; done; echo done-scrolling','done-scrolling');
   const liveOutput=dock.getByRole('button',{name:'Live output',exact:true});
   const screen=dock.locator('[data-terminal=screen]');
   await terminalKeys.press('Shift+PageUp');
@@ -131,7 +131,7 @@ try {
   const copiedShell=await page.evaluate(()=>window.copiedShell);
   assert.match(copiedShell,/\none-screen\n/);
   assert.match(copiedShell,/\nscrollback-1\n/);
-  assert.match(copiedShell,/\nscrollback-140\ndone-scrolling\n/);
+  assert.match(copiedShell,/\nscrollback-1200\ndone-scrolling\n/);
   assert.doesNotMatch(copiedShell,/second-screen|\x1b/);
   await terminalKeys.press('Control+f');
   const terminalFind=dock.getByRole('search',{name:'Find in terminal',exact:true});

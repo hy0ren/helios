@@ -14,11 +14,11 @@ import { captureGitCheckpoint, comparisonCheckpoint, createGitWorktree, createGi
 import { terminalPull, validPullWatch, type PullWatch } from './pull-monitor.ts';
 import { pullViewedStore } from './pull-viewed.ts';
 import { gitlabMergeTarget } from './gitlab-review.ts';
-import type { ReviewListQuery } from './pull-review.ts';
+import { HostedCommentRejected, validateHostedComment, type HostedReviewPart, type ReviewListQuery } from './pull-review.ts';
 import { bitbucketPullTarget } from './bitbucket-review.ts';
 import { pullDraftStore, reviewHash } from './pull-drafts.ts';
 import { reviewAttempts } from './pull-submit.ts';
-import { downloadGithubClone, planGithubClone } from './github-clone.ts';
+import { downloadRepositoryClone, planRepositoryClone } from './repository-clone.ts';
 import { checkpointLabel, checkpointStore, type ProjectCheckpoint } from './checkpoints.ts';
 import { worktreeActionRunning } from './worktree-actions.ts';
 import { inside, protectedRoots, resolve as resolveProjectPath } from './scope.ts';
@@ -79,6 +79,7 @@ export async function createHarness(deps: Dependencies) {
     return {scope,path,confirmation};
   }
   const cloning=new Set<string>();
+  const activeClones=new Map<string,{controller:AbortController;cancellable:boolean}>();
   const publishing=new Set<string>();
   const usesCheckout=(s:Session,checkout:string)=>[s.config.cwd,...s.config.dirs]
     .some(path=>inside(path,checkout)||inside(checkout,path));
@@ -994,6 +995,69 @@ export async function createHarness(deps: Dependencies) {
   autoSettleTimer.unref();
   const githubSide=githubMethods(deps,{isClosed:()=>closed,getSession,inheritConfig,mergingPulls,mutate,now,projectOrganization,projectScope,publishing,requestingReviewers,requireSavedSession,reviewDrafts,save,saveGithubSession,sessions,settleIdleChats,submissions,summary,viewedFiles});
   const {watchTimer}=githubSide;
+  const hostedResolutions=new Set<string>();
+  async function hostedReviewScope(id:string,provider:'gitlab'|'bitbucket',link:string){
+    const gitlab=provider==='gitlab';
+    const target=gitlab?gitlabMergeTarget(link):bitbucketPullTarget(link);
+    const review=gitlab?deps.gitlabReview:deps.bitbucketReview;
+    if(!target)throw Error('Enter a valid source-control review link');
+    if(!review)throw Error('Source-control review is unavailable');
+    const source=getSession(await requireSavedSession(id)), cwd=source.config.cwd;
+    const visible=await hostedReviewCheckout(projectScope(cwd),(gitlab?'gitlab.com/':'bitbucket.org/')+target.repository);
+    return {target,review,visible,cwd};
+  }
+  async function prepareHostedComment(id:string,request:unknown){
+    const input=request as {provider:'gitlab'|'bitbucket';link:string;revision:string;body:string;reply?:{thread:string|number;page:number};
+      inline?:{path:string;side:'left'|'right';line:number;page:number}}|undefined;
+    if(!input||Object.keys(input).some(key=>!['provider','link','revision','body','reply','inline'].includes(key))||!['gitlab','bitbucket'].includes(input.provider)
+      ||typeof input.link!=='string'||input.link.length>2048||typeof input.revision!=='string')throw Error('Invalid discussion comment');
+    const gitlab=input.provider==='gitlab', provider=gitlab?'GitLab':'Bitbucket';
+    const body=validateHostedComment(input.body,gitlab);
+    const {target,review,visible,cwd}=await hostedReviewScope(id,input.provider,input.link);
+    const {reply,inline}=input;
+    if(reply!==undefined&&(!reply||Object.keys(reply).length!==2||!Number.isInteger(reply.page)||reply.page<1||reply.page>150||
+      (gitlab?typeof reply.thread!=='string'||!/^[a-f0-9]{40}$/.test(reply.thread):!Number.isSafeInteger(reply.thread)||Number(reply.thread)<1))){
+      throw Error('Invalid discussion thread');
+    }
+    if(inline!==undefined&&(!inline||reply||Object.keys(inline).length!==4||typeof inline.path!=='string'||!inline.path
+      ||inline.path.length>4096||!['left','right'].includes(inline.side)||!Number.isSafeInteger(inline.line)||inline.line<1
+      ||!Number.isInteger(inline.page)||inline.page<1||inline.page>150))throw Error('Invalid inline comment location');
+    const part=reply?{revision:input.revision,page:reply.page,section:'discussion' as const}
+      :inline?{revision:input.revision,page:inline.page}:undefined;
+    const view=await review(target,visible,part);
+    const {meta}=view;
+    if(!meta.revision||meta.revision!==input.revision)throw Error('The review changed. Refresh before posting.');
+    const note=reply?view.discussions?.find(thread=>thread.replyTo===reply.thread)?.notes[0]:undefined;
+    if(reply&&!note)throw Error('This discussion is unavailable. Refresh the review.');
+    const file=inline&&view.files?.find(file=>file.path===inline.path);
+    const anchor=inline&&file?.anchors.find(anchor=>anchor.side===inline.side&&anchor.line===inline.line);
+    if(inline&&(!file||!anchor||!gitlab&&file.previous))throw Error('This changed line is unavailable. Refresh the review.');
+    const location=inline&&file&&{path:file.path,previous:file.previous,side:inline.side,line:inline.line,revision:meta.revision};
+    const send=await review.prepareComment(target,body,reply?.thread,location);
+    const preview={provider:input.provider,link:target.link,revision:meta.revision,body,...(reply?{reply}: {}),...(inline?{inline}:{})};
+    const replyContext=note&&[note.author,note.location,note.body.slice(0,280)].filter(Boolean).join('\n');
+    const inlineContext=location&&anchor&&file&&[(location.side==='left'?location.previous??location.path:location.path)+':'+location.line,
+      file.patch.split('\n')[anchor.row].slice(0,280)].join('\n');
+    return {cwd,send,preview,replyContext,inlineContext,location,provider,
+      key:reviewHash(['hosted-comment',target.link,meta.revision,body,...(reply?[reply.thread]:location?[location]:[])])};
+  }
+  async function prepareHostedResolution(id:string,request:unknown,approved=false){
+    const input=request as {provider:'gitlab'|'bitbucket';link:string;revision:string;thread:string|number;page:number;resolved:boolean;fingerprint?:string}|undefined;
+    if(!input||Object.keys(input).some(key=>!['provider','link','revision','thread','page','resolved',...(approved?['fingerprint']:[])].includes(key))
+      ||!['gitlab','bitbucket'].includes(input.provider)||typeof input.link!=='string'||input.link.length>2048||typeof input.revision!=='string'
+      ||typeof input.resolved!=='boolean'||!Number.isInteger(input.page)||input.page<1||input.page>150
+      ||(input.provider==='gitlab'?typeof input.thread!=='string'||!/^[a-f0-9]{40}$/.test(input.thread)
+        :!Number.isSafeInteger(input.thread)||Number(input.thread)<1))throw Error('Invalid discussion update');
+    const {target,review,visible,cwd}=await hostedReviewScope(id,input.provider,input.link);
+    const view=await review(target,visible,{revision:input.revision,page:input.page,section:'discussion'});
+    const thread=view.discussions?.find(thread=>thread.replyTo===input.thread);
+    if(!thread?.notes[0]||typeof thread.resolved!=='boolean')throw Error('This discussion is unavailable. Refresh the review.');
+    const note=thread.notes[0], fingerprint=reviewHash([cwd,target.link,input.thread,input.revision,thread.resolved,note]);
+    if(thread.resolved===input.resolved||approved&&input.fingerprint!==fingerprint)throw Error('The discussion changed. Refresh the review.');
+    const preview={provider:input.provider,link:target.link,revision:input.revision,thread:input.thread,page:input.page,resolved:input.resolved,fingerprint};
+    return {target,review,preview,context:[note.author,note.location,note.body.slice(0,280)].filter(Boolean).join('\n'),
+      key:reviewHash([target.link,input.thread])};
+  }
   return {
     ...githubSide.methods,
     hostedReviewRepositories:async(id:string,provider:'gitlab'|'bitbucket')=>{
@@ -1013,15 +1077,59 @@ export async function createHarness(deps: Dependencies) {
       await hostedReviewCheckout(projectScope(source.config.cwd),(gitlab?'gitlab.com/':'bitbucket.org/')+repository);
       return review.list(repository,query);
     },
-    hostedPullReview:async(id:string,provider:'gitlab'|'bitbucket',link:string,part?:{revision:string;page:number})=>{
-      const gitlab=provider==='gitlab';
-      const target=gitlab?gitlabMergeTarget(link):bitbucketPullTarget(link);
-      const review=gitlab?deps.gitlabReview:deps.bitbucketReview;
-      if(!target)throw Error('Enter a valid source-control review link');
-      if(!review)throw Error('Source-control review is unavailable');
-      const source=getSession(await requireSavedSession(id));
-      const visible=await hostedReviewCheckout(projectScope(source.config.cwd),(gitlab?'gitlab.com/':'bitbucket.org/')+target.repository);
+    hostedPullReview:async(id:string,provider:'gitlab'|'bitbucket',link:string,part?:HostedReviewPart)=>{
+      const {target,review,visible}=await hostedReviewScope(id,provider,link);
       return review(target,visible,part);
+    },
+    previewHostedComment:async(id:string,input:unknown)=>{
+      const {preview,replyContext,inlineContext}=await prepareHostedComment(id,input);
+      return {...preview,...(replyContext?{replyContext}:{}),...(inlineContext?{inlineContext}:{})};
+    },
+    previewHostedResolution:async(id:string,input:unknown)=>{
+      const {preview,context}=await prepareHostedResolution(id,input);
+      return {...preview,context};
+    },
+    submitHostedResolution:async(id:string,input:unknown,by:'desktop'|'passkey')=>{
+      const {preview,key}=await prepareHostedResolution(id,input,true);
+      if(hostedResolutions.has(key))throw Error('The discussion is already being updated.');
+      hostedResolutions.add(key);
+      const title=(preview.resolved?'Resolve':'Reopen')+' '+(preview.provider==='gitlab'?'GitLab':'Bitbucket')+' discussion';
+      try {
+        await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,title,detail:key});
+        const {target,review}=await prepareHostedResolution(id,input,true);
+        await review.resolveDiscussion(target,preview.thread,preview.resolved);
+        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',title,detail:key}).catch(()=>{});
+        return {resolved:preview.resolved};
+      } catch(error){
+        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',title,detail:key}).catch(()=>{});
+        throw error;
+      } finally {hostedResolutions.delete(key);}
+    },
+    submitHostedComment:async(id:string,input:unknown,by:'desktop'|'passkey')=>{
+      const {cwd,send,preview,location,provider,key}=await prepareHostedComment(id,input);
+      const prior=await mutate(async()=>{
+        const latest=await hostedReviewScope(id,preview.provider,preview.link);
+        if(latest.cwd!==cwd)throw Error('The project folder changed. Open the review again.');
+        if(location&&(!await latest.visible(location.path)||location.previous&&!await latest.visible(location.previous))){
+          throw Error('This changed line is unavailable. Refresh the review.');
+        }
+        await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
+          title:'Approved '+provider+' discussion comment',detail:key});
+        return submissions.reserve(key,'This comment may have been sent. Check '+provider+' before trying again.');
+      });
+      if(prior!==null)return {id:prior};
+      try{
+        const comment=await send();
+        await submissions.posted(key,comment).catch(()=>{});
+        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
+          title:'Posted '+provider+' discussion comment',detail:key}).catch(()=>{});
+        return {id:comment};
+      }catch(error){
+        if(error instanceof HostedCommentRejected)await submissions.rejected(key).catch(()=>{});
+        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
+          title:provider+' discussion comment failed',detail:key}).catch(()=>{});
+        throw error;
+      }
     },
     projectOrganization, organizeProject, compareModels,
     projectAttachments: async (id:string) => attachments.list(await requireSavedSession(id)),
@@ -1177,22 +1285,41 @@ export async function createHarness(deps: Dependencies) {
         ...(worktreeCreatedAt!==undefined && source.worktreeSetup && source.worktreeSetup!=='ready'?{worktreeSetup:source.worktreeSetup,worktreeSetupAttempt:source.worktreeSetupAttempt,worktreeSetupAt:source.worktreeSetupAt}:{}),...(source.organization?.settled ? {settled:true} : {}),...(settlement?{settlement}: {})};
     },
     previewClone:async(repository:string,parent:string)=>{
-      if(!deps.githubClone)throw Error('GitHub clone is unavailable');
-      return (await planGithubClone(projectScope(parent),repository,parent)).preview;
+      if(!deps.repositoryClone)throw Error('Repository cloning is unavailable');
+      return {...(await planRepositoryClone(projectScope(parent),repository,parent)).preview,cancellable:true};
     },
-    submitClone:async(repository:string,parent:string,revision:string,by:'desktop'|'passkey')=>{
-      if(!deps.githubClone)throw Error('GitHub clone is unavailable');
-      const plan=await planGithubClone(projectScope(parent),repository,parent);
-      const {path}=plan.preview;
-      if(revision!==plan.preview.revision)throw Error('The clone destination changed. Review it again.');
-      if(cloning.has(path))throw Error('This repository is already being cloned here');
-      cloning.add(path);
+    cancelClone:(requestId:string)=>{
+      const clone=activeClones.get(requestId);
+      if(!clone?.cancellable)return {requested:false};
+      clone.controller.abort();
+      return {requested:true};
+    },
+    submitClone:async(repository:string,parent:string,revision:string,by:'desktop'|'passkey',requestId?:string)=>{
+      if(!deps.repositoryClone)throw Error('Repository cloning is unavailable');
+      if(requestId&&activeClones.has(requestId))throw Error('This clone request is already running');
+      const active={controller:new AbortController(),cancellable:true};
+      if(requestId)activeClones.set(requestId,active);
+      const {signal}=active.controller;
+      let destination:string|undefined;
       try {
-        await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,title:'Approved cloning a GitHub repository',detail:path});
-        const result=await downloadGithubClone(plan,deps.githubClone);
-        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',title:'Cloned a GitHub repository',detail:path}).catch(()=>{});
+        const plan=await planRepositoryClone(projectScope(parent),repository,parent);
+        signal.throwIfAborted();
+        const {path}=plan.preview;
+        if(revision!==plan.preview.revision)throw Error('The clone destination changed. Review it again.');
+        if(cloning.has(path))throw Error('This repository is already being cloned here');
+        cloning.add(path);
+        destination=path;
+        await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,title:'Approved cloning a repository',detail:path});
+        const result=await downloadRepositoryClone(plan,deps.repositoryClone,signal,()=>{active.cancellable=false;});
+        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',title:'Cloned a repository',detail:path}).catch(()=>{});
         return result;
-      } finally {cloning.delete(path);}
+      } catch(error){
+        if(signal.aborted)return {cancelled:true};
+        throw error;
+      } finally {
+        if(destination)cloning.delete(destination);
+        if(requestId)activeClones.delete(requestId);
+      }
     },
     projectFiles:async(id:string,query:ProjectFileQuery,signal:AbortSignal,repository?:string,worktree?:string)=>{
       const source=getSession(await requireSavedSession(id));

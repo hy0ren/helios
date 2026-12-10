@@ -52,3 +52,70 @@ test('Bitbucket listing scopes closed states, literal title search, pagination a
     entries:[{link,number:7,title:'Quoted title',state:'closed',author:'',draft:false}],more:true
   });
 });
+
+test('Bitbucket follows only commit continuation links for the same pull request',async()=>{
+  const link='https://bitbucket.org/example/demo/pull-requests/7', target=bitbucketPullTarget(link)!;
+  const head='a'.repeat(40), base='b'.repeat(40);
+  let next='https://api.bitbucket.org/2.0/repositories/example/demo/pullrequests/7/commits?cursor=second';
+  const review=createBitbucketReview({fetch:async(url)=>{
+    const request=new URL(String(url));
+    if(request.pathname.endsWith('/commits'))return request.searchParams.has('cursor')
+      ? Response.json({values:[{hash:head,message:'Fix input\n\nDetails',author:{user:{display_name:'Fixture'}}}]})
+      : Response.json({values:[],next});
+    assert.equal(request.pathname,'/2.0/repositories/example/demo/pullrequests/7');
+    return Response.json({id:7,links:{html:{href:link}},source:{commit:{hash:head}},
+      destination:{repository:{full_name:'example/demo'},commit:{hash:base}}});
+  }});
+  const part={page:2,revision:head+'.'+base,section:'commits' as const};
+  const result=await review(target,async()=>true,part);
+  assert.deepEqual(result.commits,[{id:head,title:'Fix input',author:'Fixture'}]);
+  assert.equal(result.more,false);
+  next=next.replace('/7/','/8/');
+  await assert.rejects(review(target,async()=>true,part),/unexpected next commit page/i);
+});
+
+test('lists Bitbucket build outcomes without trusting build URLs',async()=>{
+  const link='https://bitbucket.org/example/demo/pull-requests/7', target=bitbucketPullTarget(link)!;
+  const head='a'.repeat(40), base='b'.repeat(40);
+  const review=createBitbucketReview({fetch:async(url)=>{
+    const request=new URL(String(url));
+    if(request.pathname.endsWith('/statuses'))return Response.json({values:[
+      {key:'build',name:'Project tests',state:'SUCCESSFUL',url:'https://example.com/builds/17'},
+      {key:'lint',state:'INPROGRESS'},
+      {name:'Malformed row'},
+    ]});
+    assert.equal(request.pathname,'/2.0/repositories/example/demo/pullrequests/7');
+    return Response.json({id:7,links:{html:{href:link}},source:{commit:{hash:head}},
+      destination:{repository:{full_name:'example/demo'},commit:{hash:base}}});
+  }});
+  const result=await review(target,async()=>true,{page:1,revision:head+'.'+base,section:'checks'});
+  assert.deepEqual(result.checks,[{name:'Project tests',status:'successful'},{name:'lint',status:'in progress'}]);
+});
+
+test('Bitbucket checks the ancestry of replies across comment pages',async()=>{
+  const link='https://bitbucket.org/example/demo/pull-requests/7', target=bitbucketPullTarget(link)!;
+  const head='a'.repeat(40), base='b'.repeat(40);
+  const parentReads:number[]=[];
+  const review=createBitbucketReview({fetch:async(url)=>{
+    const path=new URL(String(url)).pathname;
+    if(path.endsWith('/comments'))return Response.json({values:[
+      {id:1,content:{raw:'General'}},
+      {id:2,content:{raw:'Visible reply'},parent:{id:6}},
+      {id:3,content:{raw:'Hidden reply'},parent:{id:7}},
+      {id:4,content:{raw:'Another hidden reply'},parent:{id:7}},
+    ]});
+    const parent=/\/comments\/(\d+)$/.exec(path);
+    if(parent){
+      const id=Number(parent[1]); parentReads.push(id);
+      return Response.json({id,inline:{path:id===6?'sample.ts':'.env',to:3}});
+    }
+    return Response.json({id:7,links:{html:{href:link}},source:{commit:{hash:head}},
+      destination:{repository:{full_name:'example/demo'},commit:{hash:base}}});
+  }});
+  const page=await review(target,async path=>path==='sample.ts',{page:1,revision:head+'.'+base,section:'discussion'});
+  assert.deepEqual(page.discussions?.map(thread=>thread.notes[0].body),['General','Visible reply']);
+  assert.equal(page.discussions?.[1].notes[0].location,'sample.ts:3');
+  assert.equal(page.discussions?.[1].replyTo,6);
+  assert.deepEqual(parentReads,[6,7]);
+  assert.equal(page.discussionOmitted,true);
+});

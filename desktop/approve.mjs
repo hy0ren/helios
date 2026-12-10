@@ -68,6 +68,17 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
     detail:[url,[author,path].filter(Boolean).join(' · '),body].join('\n\n'),
     submission:{link:url.split('#')[0],revision:input.revision,comment:input.comment,body},
   }),()=>globalThis.__heliosReviewReplyDialog);
+  confirmSubmission('hosted-comment',({provider,link,revision,body,reply,replyContext,inline,inlineContext})=>({
+    label:reply?'Post reply':'Post comment',message:'Post this '+(reply?'reply':'comment')+' on '+(provider==='gitlab'?'GitLab':'Bitbucket')+'?',
+    detail:[link,replyContext,inlineContext,body].filter(Boolean).join('\n\n'),
+    submission:{provider,link,revision,body,...(reply?{reply}:{}),...(inline?{inline}:{})},
+  }),()=>globalThis.__heliosHostedCommentDialog);
+  confirmSubmission('hosted-resolution',({context,...submission})=>{
+    const {provider,link,resolved}=submission;
+    const verb=resolved?'Resolve':'Reopen';
+    return {label:verb,message:verb+' this discussion on '+(provider==='gitlab'?'GitLab':'Bitbucket')+'?',
+      detail:[link,context].filter(Boolean).join('\n\n'),submission};
+  },()=>globalThis.__heliosHostedResolutionDialog);
   confirmSubmission('remove-worktree',({path,branch,revision})=>({
     label:'Remove worktree',message:'Remove this Git worktree from disk?',
     detail:[path,branch ? 'The branch '+branch+' will be kept.' : 'The commit is kept by an existing branch or tag.'].join('\n\n'),
@@ -149,14 +160,22 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
       const { repository, parent, path, revision } = preview.json;
       const confirm = test ? { response: globalThis.__heliosCloneDialog ?? 1 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
         type: 'question', buttons: ['Clone repository', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
-        message: 'Clone this GitHub repository?', detail: [repository, path].join('\n\n'),
+        message: 'Clone this repository?', detail: [repository, path].join('\n\n'),
       });
       if (confirm.response !== 0) return { ok: false, cancelled: true };
       if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
-      const result = await brain(socket, 'POST', '/api/harness/projects/submit-clone', { repository, parent, revision },
+      const {requestId}=input;
+      const result = await brain(socket, 'POST', '/api/harness/projects/submit-clone', { repository, parent, revision, requestId },
         { 'x-helios-approver': 'desktop' }, 120_000);
       return result.status === 200 ? { ok: true, ...result.json } : { ok: false, error: result.json.error ?? 'Could not submit the request' };
     });
+  });
+  ipcMain.handle('helios:cancel-clone', async (event,requestId)=>{
+    if(!trusted(event))throw Error('Forbidden');
+    if(!ownSocket())throw Error('Helios brain is not running');
+    const result=await brain(socket,'POST','/api/harness/projects/cancel-clone',{requestId});
+    if(result.status!==200)throw Error(result.json.error||'Could not cancel the clone');
+    return result.json;
   });
   // Adding a phone hands out a sign-up link, so it needs the native dialog like an approval.
   ipcMain.handle('helios:pair', async event => {

@@ -1,15 +1,51 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, linkSync, lstatSync, mkdtempSync, realpathSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { projectActionOutput } from './terminal/action-output.mjs';
 import { projectActionReceipts } from './terminal/action-receipts.mjs';
 import { terminalHistory } from './terminal/history.mjs';
 import { projectActions, readT3Actions } from './terminal/actions.mjs';
 import { createScreen } from './terminal/screen.mjs';
 import { projectProcessOwners, projectServerRows } from './terminal/servers.mjs';
+
+test('a desktop terminal runs the configured shell as a single executable path', {skip:process.platform!=='darwin'}, async t => {
+  const cwd=mkdtempSync(join(tmpdir(),'helios-custom-pty-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const shell=join(cwd,'shell with spaces');
+  writeFileSync(shell,'#!/bin/sh\nprintf "fixture: %s\\nfeatures: %s\\n" "$1" "${fish_features-unset}"\nread answer\nprintf "received: %s\\n" "$answer"\n',{mode:0o700});
+  const pty=fileURLToPath(new URL('./terminal/pty.py',import.meta.url));
+  const run=(configured, answer, features={})=>new Promise((resolve,reject)=>{
+    const child=spawn('/usr/bin/python3',['-I',pty,'80','24'],{
+      cwd,env:{HOME:cwd,PATH:'/usr/bin:/bin',HELIOS_TERMINAL_SHELL:configured,...features},stdio:['pipe','pipe','pipe','pipe'],
+    });
+    t.after(()=>child.kill());
+    const timeout=setTimeout(()=>{child.kill(); reject(Error('The fixture terminal did not exit'));},10_000);
+    let output='', sent=false;
+    child.on('error',reject);
+    child.stdout.setEncoding('utf8').on('data',chunk=>{
+      output+=chunk;
+      if (!sent && answer && output.includes('fixture: -i')) { sent=true; child.stdin.write(answer+'\n'); }
+    });
+    child.on('close',code=>{clearTimeout(timeout);resolve({code,output});});
+  });
+  const success=await run(shell,'hello from the PTY',{fish_features:'query-term'});
+  assert.equal(success.code,0);
+  assert.match(success.output,/received: hello from the PTY/);
+  assert.match(success.output,/features: unset/);
+  const fish=join(cwd,'fish'), alias=join(cwd,'fish alias');
+  linkSync(shell,fish);
+  symlinkSync(fish,alias);
+  assert.match((await run(alias,'default flags')).output,/features: no-query-term/);
+  assert.match((await run(fish,'explicit flags',{fish_features:'query-term,qmark-noglob'})).output,/features: query-term,qmark-noglob/);
+  const invalid=await run('shell with spaces');
+  assert.equal(invalid.code,1);
+  assert.match(invalid.output,/absolute path to an executable/);
+});
 
 test('project servers are TCP listeners owned by the requested terminal tree', () => {
   const owners = projectProcessOwners('31 1\n33 31\n38 33\n77 1\n79 77\n',new Map([[31,'Shell 1']]));
@@ -114,14 +150,14 @@ test('scrollback keeps absolute ids through eviction and preserves rows displace
   screen.write('one\r\ntwo\r\nthree\r\nfour');
   screen.resize(12, 2);
   assert.deepEqual(savedText(screen.history(0, 16)), ['one', 'two']);
-  for (let i=0;i<1100;i++) screen.write('\r\n'+i);
+  for (let i=0;i<5100;i++) screen.write('\r\n'+i);
   const { first, next } = screen.snapshot().history;
   assert.ok(first > 0);
-  assert.ok(next - first <= 1000);
+  assert.equal(next - first, 5000);
   const page = screen.history(0, 200);
   assert.equal(page.first, first);
   assert.ok(page.rows.length <= 64);
-  assert.deepEqual(savedText(screen.history(next-2, 64)), ['1096', '1097']);
+  assert.deepEqual(savedText(screen.history(next-2, 64)), ['5096', '5097']);
   screen.write('\x1bc');
   assert.deepEqual(screen.snapshot().history, { first:next, next });
 });
@@ -129,10 +165,11 @@ test('scrollback keeps absolute ids through eviction and preserves rows displace
 test('highly styled output hits the history memory budget before the row limit', () => {
   const screen = createScreen(160, 2);
   const colorful = '\x1b[31ma\x1b[32mb'.repeat(80);
-  for (let i=0;i<100;i++) screen.write(colorful+'\r\n');
+  for (let i=0;i<200;i++) screen.write(colorful+'\r\n');
   const { first, next } = screen.snapshot().history;
-  assert.equal(next,99);
-  assert.ok(next-first < 64);
+  assert.equal(next,199);
+  assert.ok(first > 0);
+  assert.ok(next-first < 150);
   assert.ok(screen.history(first,64).rows.every(row=>row.length===160));
 });
 
@@ -172,6 +209,26 @@ test('terminal history files are private, bound to the checkout and refuse unsaf
   assert.equal(history.read(id,path),null);
   writeFileSync(file,'{"version":1,', {mode:0o600});
   assert.equal(history.read(id,path),null);
+});
+
+test('restores 5,000 saved lines in each of four terminal tabs', t => {
+  const userData = mkdtempSync(join(tmpdir(),'helios-terminal-history-'));
+  t.after(()=>rmSync(userData,{recursive:true,force:true}));
+  const history = terminalHistory(userData), id = 'chat-'+'b'.repeat(36), path = '/fixture/project';
+  const screen = createScreen(160, 24);
+  for (let i=1;i<=5100;i++) screen.write(String(i).padEnd(160,'\\')+'\r\n');
+  const archived = screen.archive();
+  assert.equal(archived.length,5000);
+  history.write(id,{path,tabs:Array.from({length:4},(_,i)=>({name:'Shell '+(i+1),rows:archived}))});
+  const state = history.read(id,path);
+  assert.equal(state.tabs.length,4);
+  for (const {rows} of state.tabs) {
+    const restored = createScreen(160,24,undefined,rows);
+    assert.equal(restored.snapshot().history.next,5000);
+    assert.deepEqual(restored.history(0,1).rows,archived.slice(0,1));
+    assert.deepEqual(restored.history(4999,1).rows,archived.slice(-1));
+    assert.ok(restored.copyText().includes('5100'));
+  }
 });
 
 test('T3 actions read only a bounded regular config and normalize multiline commands', async t => {

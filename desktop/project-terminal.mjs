@@ -425,8 +425,10 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder, r
   });
   function launch(entry, tab, action) {
     const previousRows = entry.keepHistory ? tab.screen?.archive() : undefined;
-    const {HOME,USER,LOGNAME,PATH,LANG,LC_CTYPE,TMPDIR} = process.env;
+    const {HOME,USER,LOGNAME,PATH,LANG,LC_CTYPE,TMPDIR,HELIOS_TERMINAL_SHELL,fish_features} = process.env;
     const env = Object.fromEntries(Object.entries({HOME,USER,LOGNAME,PATH,LANG,LC_CTYPE,TMPDIR,TERM:'xterm-256color',
+      HELIOS_TERMINAL_SHELL:action ? undefined : HELIOS_TERMINAL_SHELL,
+      fish_features:!action && HELIOS_TERMINAL_SHELL ? fish_features : undefined,
       T3CODE_PROJECT_ROOT:action ? entry.project : undefined}).filter(([,v])=>v!==undefined));
     const args = ['-I',helper,String(tab.columns),String(tab.rows)];
     const stdio = ['pipe','pipe','pipe','pipe'];

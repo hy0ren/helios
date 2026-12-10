@@ -152,7 +152,6 @@
 
 /* the lead: where Daniel is. Its 24-hour curve is the page's one bold element */
 .view-weather .wx-lead .mfd-head h3{display:flex;align-items:center;gap:8px}
-.view-weather .wx-lead .wx-pin{color:var(--ink-2)}
 .view-weather .wx-lead-body .wx-hero{padding:2px 0 14px}
 .view-weather .wx-lead-body .wx-hero .wx-g{width:40px;height:40px}
 .view-weather .wx-lead-body .wx-curve{height:104px}

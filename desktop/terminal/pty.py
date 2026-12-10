@@ -48,9 +48,16 @@ signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGHUP, stop)
 action = sys.argv[3:] == ["--action"]
 sandbox = sys.argv[4] if len(sys.argv) == 5 and sys.argv[3] == "--sandbox-shell" else None
+shell_override = os.environ.pop("HELIOS_TERMINAL_SHELL", "")
+fish_features = os.environ.pop("fish_features", None)
+custom_shell = shell_override if not action and sandbox is None else ""
+if custom_shell and (not os.path.isabs(custom_shell) or any(c in custom_shell for c in "\r\n")
+                     or not os.path.isfile(custom_shell) or not os.access(custom_shell, os.X_OK)):
+    print("HELIOS_TERMINAL_SHELL must be an absolute path to an executable.", flush=True)
+    sys.exit(1)
 startup = None
 settle_read = settle_write = None
-if not action and sandbox is None:
+if not action and sandbox is None and not custom_shell:
     startup = tempfile.TemporaryDirectory(prefix="helios-shell-")
     # This private startup file replaces the skipped user rc files. Only the active
     # line editor can read settlement requests, so a builtin running in zsh is safe.
@@ -95,6 +102,15 @@ if pid == 0:
     if sandbox is not None:
         tty = os.ttyname(0)
         os.execve("/usr/bin/sandbox-exec", ["sandbox-exec", "-D", "HELIOS_PTY=" + tty, "-f", sandbox, "/bin/zsh", "-f", "-i"], os.environ)
+    if custom_shell:
+        env = dict(os.environ, SHELL=custom_shell)
+        if "fish" in (os.path.basename(custom_shell), os.path.basename(os.path.realpath(custom_shell))):
+            env["fish_features"] = "no-query-term" if fish_features is None else fish_features
+        try:
+            os.execve(custom_shell, [custom_shell, "-i"], env)
+        except OSError as error:
+            print("Could not start the configured shell: " + error.strerror, flush=True)
+            os._exit(1)
     os.close(settle_write)
     os.set_inheritable(settle_read, True)
     env = dict(os.environ, ZDOTDIR=startup.name, HELIOS_SETTLE_FD=str(settle_read))

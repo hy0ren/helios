@@ -6,6 +6,8 @@
 .mp-head,.mp-search,.mp-range-head,.mp-footer{display:flex;align-items:center;gap:8px}
 .mp-head{min-height:32px;padding:4px 12px;color:var(--ink);font-size:var(--t-md)}
 .mp-head kbd{margin-left:auto;font-size:10px;color:var(--ink-3)}
+.mp-favorites{margin-left:auto;min-width:0}
+.mp-favorites:not([hidden])+kbd{margin-left:0}
 .mp-back{display:grid;place-items:center;width:24px;height:24px;margin-left:-5px;padding:0;border:0;border-radius:var(--r-ctl);background:none;color:var(--ink-2);cursor:pointer}
 .mp-back:hover{background:var(--hover);color:var(--ink)}
 .mp-search{margin:0 8px 4px;padding:4px 8px;min-height:29px;border:1px solid var(--line);border-radius:var(--r-ctl);color:var(--ink-3)}
@@ -23,8 +25,10 @@
 .mp-name,.mp-note,.mp-choice{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mp-name,.mp-choice{font-weight:600}
 .mp-note{margin-left:auto;font-size:var(--t-xs);color:var(--ink-3)}
-.mp-on,.mp-more{display:inline-flex;flex:none;margin-left:auto;color:var(--arc-hi)}
-.mp-note~.mp-on,.mp-note~.mp-more,.mp-on+.mp-more{margin-left:0}
+.mp-on,.mp-more,.mp-favorite-mark{display:inline-flex;flex:none;margin-left:auto;color:var(--arc-hi)}
+.mp-note~.mp-on,.mp-note~.mp-more,.mp-note~.mp-favorite-mark,.mp-on+.mp-more,.mp-favorite-mark+.mp-on{margin-left:0}
+.mp-favorite-mark,.mp-star button[aria-pressed=true]{color:var(--ember-hi)}
+.mp-star button[aria-pressed=true] svg{fill:currentColor}
 .mp-more{color:var(--ink-3)}
 .mp-empty{margin:0;padding:8px;color:var(--ink-3);font-size:var(--t-sm)}
 .mp-tune{display:grid;gap:8px;padding:8px 12px;border-top:1px solid var(--line);font-size:var(--t-sm);color:var(--ink-2)}
@@ -51,7 +55,8 @@
 .mp-footer{justify-content:space-between;padding:7px 8px 7px 12px;border-top:1px solid var(--line)}
 .mp-summary{display:grid;min-width:0;gap:2px;font-size:var(--t-xs);color:var(--ink-2)}
 .mp-status:empty,.mp-choice:empty{display:none}
-.mp-apply{flex:none;margin-left:auto}
+.mp-actions{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}
+.mp-star button{display:grid;place-items:center}
 .mp-add{justify-self:start;padding:2px 0;border:0;background:none;color:var(--arc-hi);font:inherit;cursor:pointer}
 .mp-add svg{vertical-align:middle;margin-right:4px}
 .chat-compose>.mp{border:1px solid var(--line-2);border-bottom:0;border-radius:12px 12px 0 0;background:var(--raised)}

@@ -2,7 +2,8 @@ const blankStyle = Object.freeze({ fg:-1, bg:-1, bold:false, underline:false, re
 const drawing = { j:'┘', k:'┐', l:'┌', m:'└', n:'┼', q:'─', t:'├', u:'┤', v:'┴', w:'┬', x:'│' };
 const clamp = (value, maximum) => Math.max(0, Math.min(value, maximum));
 const wide = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u;
-const historyRows = 1000, historyBytes = 512 * 1024, pageRows = 64;
+export const scrollbackRows = 5000, scrollbackBytes = 2 * 1024 * 1024;
+const pageRows = 64;
 
 function styledRuns(line) {
   const runs = [];
@@ -24,17 +25,17 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
   const blankLine = () => Array.from({length:columns},blank);
   const buffer = () => ({ grid:Array.from({length:height},blankLine), row:0, col:0, top:0, bottom:height-1, wrapped:false, saved:null });
   let normal=buffer(), alternate=null;
-  const saved = new Array(historyRows);
+  const saved = new Array(scrollbackRows);
   let firstSaved=0, nextSaved=0, savedBytes=0;
   function saveRuns(runs) {
     const bytes = rowCost(runs);
-    if (bytes > historyBytes) return;
-    while (nextSaved-firstSaved >= historyRows || savedBytes+bytes > historyBytes) {
-      const index = firstSaved++ % historyRows;
+    if (bytes > scrollbackBytes) return;
+    while (nextSaved-firstSaved >= scrollbackRows || savedBytes+bytes > scrollbackBytes) {
+      const index = firstSaved++ % scrollbackRows;
       savedBytes -= saved[index].bytes;
       saved[index] = undefined;
     }
-    saved[nextSaved++ % historyRows] = { runs, bytes };
+    saved[nextSaved++ % scrollbackRows] = { runs, bytes };
     savedBytes += bytes;
   }
   const save = line => saveRuns(styledRuns(line));
@@ -43,7 +44,7 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
     const lines = [], buffer = current();
     if (!alternate) {
       for (let index=firstSaved;index<nextSaved;index++) {
-        lines.push(saved[index % historyRows].runs.map(([text])=>text).join('').trimEnd());
+        lines.push(saved[index % scrollbackRows].runs.map(([text])=>text).join('').trimEnd());
       }
     }
     lines.push(...buffer.grid.map(line=>line.map(cell=>cell.text).join('').trimEnd()));
@@ -53,7 +54,7 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
     const rows = [];
     let bytes = 0;
     const take = (runs, cost) => {
-      if (rows.length >= historyRows || bytes + cost > historyBytes) return false;
+      if (rows.length >= scrollbackRows || bytes + cost > scrollbackBytes) return false;
       rows.push(runs);
       bytes += cost;
       return true;
@@ -66,7 +67,7 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
       if (!take(runs,rowCost(runs))) return rows.reverse();
     }
     for (let index=nextSaved-1;index>=firstSaved;index--) {
-      const {runs,bytes:cost} = saved[index % historyRows];
+      const {runs,bytes:cost} = saved[index % scrollbackRows];
       if (!take(runs,cost)) break;
     }
     return rows.reverse();
@@ -81,7 +82,7 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
     const first = Math.min(nextSaved,Math.max(firstSaved,from));
     const end = Math.min(nextSaved,first+Math.min(count,pageRows));
     const rows = [];
-    for (let index=first;index<end;index++) rows.push(saved[index % historyRows].runs);
+    for (let index=first;index<end;index++) rows.push(saved[index % scrollbackRows].runs);
     return { first, rows };
   }
   function find(query) {
@@ -89,7 +90,7 @@ export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=
     const first = alternate ? 0 : firstSaved, live = alternate ? 0 : nextSaved;
     const grid = current().grid;
     for (let row=live+grid.length-1; row>=first; row--) {
-      const source = row>=live ? grid[row-live].map(cell=>cell.text) : saved[row%historyRows].runs.map(([text])=>text);
+      const source = row>=live ? grid[row-live].map(cell=>cell.text) : saved[row%scrollbackRows].runs.map(([text])=>text);
       const found = [...source.join('').matchAll(pattern)];
       for (let i=found.length-1; i>=0; i--) {
         if (matches.length===2000) return {matches:matches.reverse(),capped:true};

@@ -74,6 +74,7 @@ mkdir -p "$HOME/Library/Logs/Helios" "$HOME/Library/LaunchAgents"
 for l in com.helios.brain com.helios.backup; do
   render "$l" "$HOME/Library/LaunchAgents"
   launchctl bootout "gui/$(id -u)/$l" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do launchctl print "gui/$(id -u)/$l" >/dev/null 2>&1 || break; sleep 1; done # bootout returns before the unload ends
   launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$l.plist"
 done
 # Phone access: tailscale serve terminates HTTPS on the tailnet and forwards to the TCP port only.

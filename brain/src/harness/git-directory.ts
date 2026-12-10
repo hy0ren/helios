@@ -47,9 +47,9 @@ finally:
     os.close(parent_fd)
 `;
 
-export async function installGitDirectory({ developer, parent, identity, name, entry, build }: {
+export async function installGitDirectory({ developer, parent, identity, name, entry, build, beforePublish }: {
   developer: string; parent: string; identity: readonly [string, string];
-  name: string; entry: 'checkout' | 'checkout/.git'; build: (checkout: string) => Promise<void>;
+  name: string; entry: 'checkout' | 'checkout/.git'; build: (checkout: string) => Promise<void>; beforePublish?:()=>void;
 }) {
   const scratchName = '.helios-git-' + randomUUID(), scratch = join(parent, scratchName), checkout = join(scratch, 'checkout');
   const transaction = (mode: 'prepare' | 'publish', dev = '', ino = '') =>
@@ -62,6 +62,7 @@ export async function installGitDirectory({ developer, parent, identity, name, e
     await build(checkout);
     const source = join(scratch,entry);
     if (!(await lstat(source).catch(()=>null))?.isDirectory() || await realpath(source)!==source) throw Error('Git did not create a usable directory');
+    beforePublish?.();
     await transaction('publish',String(staging.dev),String(staging.ino)).catch(() => {
       throw Error('Could not install the Git directory. Check that the destination is still available.');
     });

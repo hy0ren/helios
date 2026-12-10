@@ -53,3 +53,49 @@ test('lists only merge requests that belong to the selected GitLab project',asyn
   const result=await review.list(target.repository,{state:'merged',query:'input fix',page:2});
   assert.deepEqual(result,{entries:[{link,number:42,title:'Input fix',state:'merged',author:'fixture',draft:false}],more:true});
 });
+
+test('lists commits at the confirmed GitLab review revision',async()=>{
+  const review=createGitlabReview({fetch:async(url)=>{
+    const request=new URL(String(url));
+    if(request.pathname.endsWith('/commits')){
+      assert.equal(request.searchParams.get('page'),'2');
+      return Response.json([{id:head,title:'Fix input',author_name:'Fixture'},{id:'unexpected',title:'Ignore'}],{headers:{'x-next-page':'3'}});
+    }
+    return Response.json({iid:42,web_url:link,diff_refs:{base_sha:base,head_sha:head,start_sha:start}});
+  }});
+  const result=await review(target,async()=>true,{page:2,revision:[base,start,head].join('.'),section:'commits'});
+  assert.deepEqual(result.commits,[{id:head,title:'Fix input',author:'Fixture'}]);
+  assert.equal(result.more,true);
+});
+
+test('lists GitLab pipeline outcomes for the merge request',async()=>{
+  const review=createGitlabReview({fetch:async(url)=>{
+    const request=new URL(String(url));
+    if(request.pathname.endsWith('/pipelines')){
+      assert.equal(request.searchParams.get('page'),'1');
+      return Response.json([{id:123,status:'success',sha:head},{id:124,status:'queued',sha:base},{id:-1,status:'failed'}]);
+    }
+    return Response.json({iid:42,web_url:link,diff_refs:{base_sha:base,head_sha:head,start_sha:start}});
+  }});
+  const result=await review(target,async()=>true,{page:1,revision:[base,start,head].join('.'),section:'checks'});
+  assert.deepEqual(result.checks,[
+    {name:'Pipeline #123',status:'success',commit:head},
+    {name:'Pipeline #124',status:'queued',commit:base},
+  ]);
+});
+
+test('GitLab discussions omit protected threads, their replies, and private notes',async()=>{
+  const review=createGitlabReview({fetch:async(url)=>{
+    if(new URL(String(url)).pathname.endsWith('/discussions'))return Response.json([
+      {notes:[{body:'Public',author:{username:'fixture'}}]},
+      {notes:[{body:'Internal',internal:true}]},
+      {notes:[{body:'Protected',position:{old_path:'.env',new_path:'sample.ts'}},{body:'Protected reply'}]},
+      {notes:[{body:'Visible inline',position:{old_path:'sample.ts',new_path:'sample.ts',new_line:3}}]},
+    ]);
+    return Response.json({iid:42,web_url:link,diff_refs:{base_sha:base,head_sha:head,start_sha:start}});
+  }});
+  const page=await review(target,async path=>path==='sample.ts',{page:1,revision:[base,start,head].join('.'),section:'discussion'});
+  assert.deepEqual(page.discussions?.map(thread=>thread.notes.map(note=>note.body)),[['Public'],['Visible inline']]);
+  assert.equal(page.discussions?.[1].notes[0].location,'sample.ts:3');
+  assert.equal(page.discussionOmitted,true);
+});

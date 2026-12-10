@@ -325,14 +325,16 @@
     const browse = window.heliosDesktop?.chooseProjectFolder;
     let preview, pickedParent;
     H.openDialog({
-      title: 'Clone GitHub repository', submit: 'Review clone',
-      text: 'Download a repository into an existing folder, then set up a project chat.',
-      fields: H.dialogField('Repository', 'repository', 'owner/repo or https://github.com/owner/repo') +
+      title: 'Clone repository', submit: 'Review clone',
+      text: 'Clone from GitHub, GitLab.com, or Bitbucket Cloud into an existing folder. Branch and file links clone the repository’s default branch.',
+      fields: H.dialogField('Repository', 'repository', 'HTTPS repository URL or GitHub owner/repo') +
         '<div class="ws-project-folder-field"><label class="field"><span>Parent folder</span><input class="input" name="parent" autocomplete="off" spellcheck="false" placeholder="An absolute path"></label>' +
         (browse ? '<button type="button" class="btn" data-browse-clone-folder>Browse folder</button>' : '') +
         '</div><div data-clone-review></div>' + firstMessageField,
       init(dialog) {
         const form = dialog.querySelector('form'), button = dialog.querySelector('[data-browse-clone-folder]');
+        form.querySelector('[data-cancel]').insertAdjacentHTML('beforebegin',
+          '<ui-button data-clone-stop hidden><button class="btn btn-ghost" type="button">Cancel clone</button></ui-button>');
         if (button) button.onclick = async () => {
           const submit = form.querySelector('[type=submit]'), error = dialog.querySelector('.dlg-error');
           button.disabled = submit.disabled = true;
@@ -359,6 +361,7 @@
         void (async () => {
           let reopen;
           const cancel = form.querySelector('[data-cancel]');
+          const stop = form.querySelector('[data-clone-stop]'), stopButton=stop.querySelector('button');
           try {
             if (!preview) {
               preview = await H.call('POST', '/api/harness/projects/preview-clone', {
@@ -397,16 +400,40 @@
             };
             resumeClone = reopen;
             queueMicrotask(() => { if (dialog.open && !dialog.inert) form.elements.firstMessage.focus(); });
+            const native=window.heliosDesktop, canCancel=preview.cancellable&&(!native?.cloneProject||native.cancelClone);
+            const requestId=canCancel?crypto.randomUUID():undefined;
+            const requestCancel=async()=>{
+              stopButton.disabled=true;
+              try{
+                const {requested}=await (native?.cancelClone ? native.cancelClone(requestId) :
+                  H.call('POST','/api/harness/projects/cancel-clone',{requestId}));
+                if(stopButton.onclick!==requestCancel)return;
+                if(requested){submit.textContent='Cancelling…';return;}
+                throw Error('The clone is starting or finishing. Try again if it is still running.');
+              }catch(err){
+                if(stopButton.onclick===requestCancel){error.textContent=err.message;error.hidden=false;stopButton.disabled=false;}
+              }
+            };
+            stopButton.onclick=requestCancel;
             let result;
-            if (window.heliosDesktop?.cloneProject) result = await window.heliosDesktop.cloneProject({repository: preview.repository, parent: preview.parent});
-            else {
+            if (native?.cloneProject) {
+              stop.hidden=!canCancel;
+              result=await native.cloneProject({repository:preview.repository,parent:preview.parent,requestId});
+            } else {
               const step = await H.auth.stepUp();
               if (!dialog.open || dialog.inert) return;
+              stop.hidden=!canCancel;
               result = await H.call('POST', '/api/harness/projects/submit-clone', {
-                repository: preview.repository, parent: preview.parent, revision: preview.revision
+                repository: preview.repository, parent: preview.parent, revision: preview.revision, requestId
               }, {'X-Helios-StepUp': step});
             }
-            if (result?.cancelled) { submit.textContent = 'Clone repository'; error.hidden = true; return; }
+            if (result?.cancelled) {
+              submit.textContent='Clone repository';
+              error.textContent='Clone cancelled.';
+              error.hidden=false;
+              if(!dialog.open)H.toast(error.textContent);
+              return;
+            }
             if (!result?.path) throw Error(result?.error || 'Could not clone the repository');
             const setup = () => {
               if (resumeClone !== setup) return;
@@ -428,6 +455,9 @@
             error.hidden = false;
             if (!dialog.open) H.toast(error.textContent);
           } finally {
+            stop.hidden=true;
+            stopButton.disabled=false;
+            stopButton.onclick=null;
             if (reopen && resumeClone === reopen) resumeClone = undefined;
             cancel.textContent = 'Cancel';
             submit.disabled = false;
@@ -536,15 +566,15 @@
     const folderPath = value => value===cwd || value===pickedFolder ? value : value.trim();
     const importWorkspace = !cwd && window.heliosDesktop?.importProjectWorkspace;
     const mac = /Mac|iP/.test(navigator.platform);
-    const folderHint = browse ? 'Browse for a repository folder on your Mac, select a checkout below, or clone from GitHub.'
-      : 'Select a checkout or enter the repository folder’s absolute path on the Mac running this Brain.';
+    const folderHint = browse ? 'Choose a folder on your Mac, select a Git checkout, or clone a repository.'
+      : 'Browse folders or enter the project folder’s absolute path on the Mac running this Brain. A Git repository is optional.';
     H.openDialog({ title: cwd ? 'New session' : 'New project',
       text: cwd ? 'Helios works in this folder and asks before it changes anything, unless you pick another mode.' : folderHint, submit: 'Create',
       fields: `<div class="ws-project-folder-field"><label class="field"><span>Folder</span><input class="input" name="cwd" list="ws-dirs" autocomplete="off" spellcheck="false" placeholder="An absolute path" value="${esc(cwd)}">` +
         `<datalist id="ws-dirs">${dirs.map(d => `<option value="${esc(d)}">`).join('')}</datalist></label>` +
         '<button type="button" class="btn" data-browse-folder>Browse folder</button></div>' +
         (!cwd ? H.workspace.checkoutField : '') +
-        (!cwd ? '<div class="ws-project-source-actions"><button type="button" class="btn sm" data-open-clone>Clone from GitHub</button>' +
+        (!cwd ? '<div class="ws-project-source-actions"><button type="button" class="btn sm" data-open-clone>Clone repository</button>' +
           (importWorkspace ? '<button type="button" class="btn sm" data-import-workspace>Import VS Code workspace</button>' : '') + '</div>' : '') +
         '<details data-companion-folders><summary>Additional repositories</summary>' +
         '<label class="field"><span>Repository folders</span><textarea class="input" name="dirs" rows="2" maxlength="32768" spellcheck="false" placeholder="One absolute folder path per line"></textarea></label>' +
