@@ -17,7 +17,7 @@ function styledRuns(line) {
 
 const rowCost = runs => runs.reduce((total,[text])=>total + text.length * 2 + 96,0);
 
-export function createScreen(columns=110, height=30, reply=()=>{}, previousRows=[]) {
+export function createScreen(columns=110, height=30, reply=(_answer)=>{}, previousRows=[]) {
   let style=blankStyle, cursorVisible=true, applicationCursor=false, bracketedPaste=false, wrap=true, origin=false, insert=false, graphics=false;
   let mouseMode=0, mouseEncoding=0;
   let parse='', params='', charset='';

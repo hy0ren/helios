@@ -27,7 +27,7 @@ try {
   await mkdir(dataDir);
   await mkdir(folder);
   const index=new Index(':memory:'), log=new EventLog(vault);
-  harness=await createHarness({vault,index,log,dataDir,backendFactory:()=>({
+  harness=await createHarness({vault,index,log,dataDir,homeDir:dir,backendFactory:()=>({
     steering:true,
     async *turn(_history,text,ctx) {
       if(text==='Steering fixture'){

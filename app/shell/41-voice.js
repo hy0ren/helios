@@ -7,14 +7,32 @@
   const approvalPhrase = /^(helios,?\s*)?(approve|yes,? do it|send it)\b/i;
   const selector = '.ov-mic, #hp-mic, [data-cx="mic"]';
   const bound = new WeakMap();
+  let studioTurn = null;
   const V = H.voice = { state: 'standing-by', start, stop, finish, read, paint,
     bind(button, makeTurn) { bound.set(button, makeTurn); },
     reading: () => reading,
-    displayState: () => V.state,
+    displayState: () => studioTurn?.state || V.state,
+    studio(event) {
+      if (V.state !== 'standing-by' || !['listening', 'thinking', 'speaking', 'standing-by'].includes(event?.state)) return;
+      studioTurn = event.state === 'standing-by' ? null : event;
+      paint();
+      H.emit('voice', { state: event.state, message: event.text || '' });
+    },
     micLevel: () => micLevel };
+  /* a tap you can feel on the phone: Android vibrates; iOS has no vibrate(), but a native switch ticks when it flips */
+  let tick;
+  function haptic(pattern) {
+    if (!window.matchMedia?.('(hover:none)').matches) return;
+    if (navigator.vibrate) { navigator.vibrate(pattern); return; }
+    if (!tick) {
+      tick = document.createElement('label'); tick.ariaHidden = 'true'; tick.style.display = 'none';
+      tick.innerHTML = '<input type="checkbox" switch tabindex="-1">'; tick.addEventListener('click', e => e.stopPropagation()); document.head.append(tick);
+    }
+    tick.click();
+  }
   function paint() {
-    const value = V.displayState(), caption = message;
-    const labels = { listening: 'Listening…', thinking: 'Working on it…', speaking: 'Helios', 'standing-by': 'Click or hold Ctrl to talk to Helios.' };
+    const value = V.displayState(), caption = studioTurn ? studioTurn.text || '' : message;
+    const labels = { listening: 'Listening…', thinking: 'Working on it…', speaking: 'Helios', 'standing-by': '' };
     document.querySelectorAll(selector).forEach(b => {
       b.setAttribute('aria-pressed', String(V.state === 'listening'));
       b.setAttribute('aria-label', V.state === 'listening' ? 'Stop talking' : 'Talk to Helios');
@@ -23,11 +41,15 @@
     const gist = V.state === 'thinking' ? thought.split('\n').map(l => l.replace(/[*_#`]+/g, '').trim()).filter(Boolean).pop() || '' : '';
     document.querySelectorAll('.ov-think').forEach(n => { n.textContent = gist; n.hidden = !gist; });
     document.querySelectorAll('.ov-hint').forEach(n => {
-      n.textContent = value === 'blocked' ? caption : V.state === 'listening' ? 'Release or click again to send' : 'Click or hold Ctrl to talk to Helios';
+      const touch = matchMedia('(hover:none)').matches;
+      n.hidden = value === 'blocked';
+      n.textContent = V.state === 'listening'
+        ? (touch ? 'Release or tap again to send' : 'Release or click again to send')
+        : (touch ? 'Tap to talk to Helios' : 'Click or hold Ctrl to talk to Helios');
     });
   }
   function state(value, text) {
-    V.state = value; message = text || '';
+    studioTurn = null; V.state = value; message = text || '';
     H.orb.listen(value === 'listening');
     if (value === 'standing-by') H.orb.stop();
     paint();
@@ -50,7 +72,7 @@
     stop(); const token = generation;
     turn = (makeTurn || H.panel?.voiceTurn)?.();
     heardNothing = false;
-    state('listening');
+    haptic(12); state('listening');
     try {
       context = context || new AudioContext(); await context.resume();
       if (token !== generation) return;
@@ -79,7 +101,7 @@
     if (V.state !== 'listening') return;
     if (!recorder) { stop(); return; }
     const token = generation, r = recorder;
-    state('thinking');
+    haptic([8, 40, 8]); state('thinking');
     r.onstop = async () => {
       if (token !== generation) return;
       const blob = new Blob(chunks, { type: r.mimeType });

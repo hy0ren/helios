@@ -53,10 +53,12 @@
           const value = Number.isFinite(p.value), amount = p.value || 0;
           const part = Math.abs(amount) / span * 100, width = Math.abs(amount) / Math.max(high, -low) * 100;
           const read = display(p);
+          const visible = [p.short ?? p.label, p.compact ?? read].join(' ');
+          const name = (p.short || p.compact) ? visible + ', ' + p.label + ', ' + read : visible;
           const tick = !dense || i === 0 || i === items.length - 1 || (i % Math.ceil(items.length / 5) === 0 && i < items.length - 2);
-          return `<ui-button class="pillar-mark-wrap"><button type="button" class="pillar-mark" data-pillar-point="${esc(p.id)}" data-action="${esc(p.action || '')}" data-missing="${!value}" data-tick="${tick}" tabindex="${active === p ? 0 : -1}" aria-label="${esc(p.label + ', ' + read)}" aria-pressed="${active === p}" style="--plot-y:${y(p.value)}%;--plot-height:${part}%;--plot-top:${Math.min(y(p.value), baseline)}%;--plot-width:${width}%;--plot-goal:${Number.isFinite(p.goal) ? Math.min(100, p.goal / high * 100) : 0}%">
+          return `<ui-button class="pillar-mark-wrap"><button type="button" class="pillar-mark" data-pillar-point="${esc(p.id)}" data-action="${esc(p.action || '')}" data-missing="${!value}" data-tick="${tick}" tabindex="${active === p ? 0 : -1}" aria-label="${esc(name)}" aria-pressed="${active === p}" style="--plot-y:${y(p.value)}%;--plot-height:${part}%;--plot-top:${Math.min(y(p.value), baseline)}%;--plot-width:${width}%;--plot-goal:${Number.isFinite(p.goal) ? Math.min(100, p.goal / high * 100) : 0}%">
           <span class="pillar-mark-shape" aria-hidden="true"${total ? ` style="--pillar-plot-accent:${ringColors[i]}"` : ''}>${p.goal != null ? '<i></i>' : ''}</span>
-          <span class="pillar-mark-label">${esc(p.short ?? p.label)}</span><span class="pillar-mark-value">${esc(p.compact ?? read)}</span>
+          <span class="pillar-mark-label">${esc(p.short ?? p.label)}</span> <span class="pillar-mark-value">${esc(p.compact ?? read)}</span>
           </button></ui-button>`;
         }).join('')}
       </div></div>

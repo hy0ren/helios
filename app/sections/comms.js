@@ -218,7 +218,7 @@
         (n ? '' : '<div class="cm-intro-row">' + SUGGEST.map(s => `<button type="button" class="btn btn-ghost sm cm-suggest" data-suggest="${esc(s)}">${esc(s)}</button>`).join('') + '</div>') + '</div>';
     }
     const mem = membersOf(c), nm = esc(c.name);
-    const tiles = mem.slice(0, 4).map(a => `<span class="cm-tile ai" aria-hidden="true">${esc(ini(a.n))}</span>`).join('');
+    const tiles = mem.slice(0, 4).map(a => `<span class="cm-tile ai" aria-hidden="true" data-initials="${esc(ini(a.n))}"></span>`).join('');
     return `<div class="cm-intro"><span class="cm-intro-mark" aria-hidden="true">#</span><h2>#${nm}</h2>` +
       `<p>This is the start of #${nm}.${c.topic ? ' ' + esc(c.topic) : ''}</p>${n ? '' : '<p>Mention @scout or any agent to bring them in.</p>'}` +
       `<div class="cm-intro-row"><button type="button" class="cm-stack" data-cm="side-open" aria-label="Show ${mem.length} ${mem.length === 1 ? 'member' : 'members'}"><span class="cm-who">${tiles}</span><span class="num">${mem.length}</span></button>` +
@@ -419,7 +419,7 @@
       if (count) { count.hidden = n < WARN; count.textContent = `${n.toLocaleString()} / ${MAX.toLocaleString()}`; count.classList.toggle('over', n > MAX); }
     };
     const saved = () => { ta._sync(); if (draftKey) setDraft(draftKey, ta.value); };
-    const hide = () => { list = []; pop.hidden = true; pop.innerHTML = ''; ta.setAttribute('aria-expanded', 'false'); ta.removeAttribute('aria-activedescendant'); };
+    const hide = () => { list = []; pop.hidden = true; pop.innerHTML = ''; ta.removeAttribute('aria-activedescendant'); };
     const mark = () => {
       pop.querySelectorAll('[role="option"]').forEach((b, k) => b.setAttribute('aria-selected', String(k === i)));
       ta.setAttribute('aria-activedescendant', pop.id + '-' + i);
@@ -434,7 +434,7 @@
         i = 0;
         pop.innerHTML = list.map((it, k) => `<button type="button" role="option" id="${pop.id}-${k}" tabindex="-1" data-pick="${it.id}">` +
           `<span class="cm-pop-n">/${it.id}${slash[it.id].arg ? ' ' + esc(slash[it.id].arg) : ''}</span><span class="cm-pop-r">${esc(slash[it.id].tip)}</span></button>`).join('');
-        pop.hidden = false; ta.setAttribute('aria-expanded', 'true'); mark();
+        pop.hidden = false; mark();
         return;
       }
       /* the channel's agents come first, then the rest; a channel also offers @channel */
@@ -444,7 +444,7 @@
       list = found; i = 0;
       pop.innerHTML = found.map((a, k) => `<button type="button" role="option" id="${pop.id}-${k}" tabindex="-1" data-pick="${esc(a.id)}">` +
         `<span class="cm-tile ai" aria-hidden="true">${esc(a.everyone ? '#' : ini(a.n))}</span><span class="cm-pop-n">@${esc(a.id)}</span><span class="cm-pop-r">${esc(a.role || '')}</span>${statusOf(a)}</button>`).join('');
-      pop.hidden = false; ta.setAttribute('aria-expanded', 'true'); mark();
+      pop.hidden = false; mark();
     };
     const pick = id => {
       if (slash && slash[id] && /^\/[a-z]*$/i.test(ta.value)) {   /* a command name: fill it in; an argument follows a space */
@@ -1078,13 +1078,13 @@
       `<div class="cm-log" role="log" aria-label="Messages" tabindex="-1"></div>` +
       `<form class="cm-compose" data-cm="compose"><button type="button" class="cm-jump liquid thick" data-jump hidden>${H.icon('arrow-down')}<span></span></button>` +
       `<p class="cm-offline" role="status" hidden>Can’t reach the Mac Studio. What you send now goes out when it’s back.</p><div class="cm-box"><div class="cm-pop liquid thick" id="cm-pop" role="listbox" aria-label="Agents" hidden></div>` +
-      `<textarea class="cm-input" rows="1" placeholder="Message" aria-label="Message" aria-autocomplete="list" aria-controls="cm-pop" aria-expanded="false"></textarea>` +
+      `<textarea class="cm-input" rows="1" placeholder="Message" aria-label="Message" aria-autocomplete="list" aria-controls="cm-pop" aria-haspopup="listbox"></textarea>` +
       `<button type="submit" class="round-btn send cm-send" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div>` +
       `<div class="cm-bar"><ui-toolbar class="cm-tb" aria-label="Formatting">${toolbarHtml()}</ui-toolbar><p class="cm-hint" hidden>Shift+Enter for a new line</p><span class="cm-count num" aria-live="polite" hidden></span></div></form></section>` +
       `<div class="cm-scrim" data-cm="close-drawer" aria-hidden="true"></div>` +
       `<aside class="cm-side" id="cm-side" aria-label="Thread and members"><div class="cm-side-body"></div>` +
       `<form class="cm-thread" data-cm="thread" hidden><div class="cm-box"><div class="cm-pop liquid thick" id="cm-tpop" role="listbox" aria-label="Agents" hidden></div>` +
-      `<textarea class="cm-input" rows="1" placeholder="Reply in thread" aria-label="Reply in thread" aria-autocomplete="list" aria-controls="cm-tpop" aria-expanded="false"></textarea>` +
+      `<textarea class="cm-input" rows="1" placeholder="Reply in thread" aria-label="Reply in thread" aria-autocomplete="list" aria-controls="cm-tpop" aria-haspopup="listbox"></textarea>` +
       `<button type="submit" class="round-btn send cm-send" aria-label="Reply" data-tip="Reply">${H.icon('arrow-up')}</button></div>` +
       `<div class="cm-bar"><ui-toolbar class="cm-tb" aria-label="Formatting">${toolbarHtml()}</ui-toolbar><span class="cm-count num" aria-live="polite" hidden></span></div></form></aside></div>`;
   }

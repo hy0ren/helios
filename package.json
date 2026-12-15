@@ -6,12 +6,16 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test \"brain/test/**/*.test.ts\"",
+    "test": "node --test --test-concurrency=4 \"brain/test/**/*.test.ts\"",
     "build:app": "python3 app/assemble.py --out app/dist/index.html",
     "build:pdf-preview": "bash tools/pdf-preview/build.sh",
     "start": "node brain/src/main.ts",
     "desktop": "node desktop/build-app.mjs --open",
-    "cli": "npm run start --workspace @helios/cli --"
+    "cli": "npm run start --workspace @helios/cli --",
+    "check": "node tools/check.mjs",
+    "check:fast": "node tools/check.mjs --fast",
+    "typecheck": "tsc --noEmit",
+    "eval:ai": "node --test brain/test/ai-evals.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -24,7 +28,12 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@simplewebauthn/browser": "14.0.0"
+    "@simplewebauthn/browser": "14.0.0",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/web-push": "^3.6.4",
+    "axe-core": "^4.14.1",
+    "typescript": "^7.0.2"
   },
   "workspaces": [
     "cli"

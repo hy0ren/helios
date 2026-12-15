@@ -9,7 +9,7 @@ import { taskKind } from './propose.ts';
 import type { Sensitivity } from '../vault.ts';
 import { COLLECTIONS } from '../collections.ts';
 import { moveToTrash } from '../trash.ts';
-import type { HarnessEvent, Outcome, SessionEvent, WireEvent } from './events.ts';
+import type { HarnessEvent, LiveEvent, Outcome, SessionEvent, WireEvent } from './events.ts';
 import { captureGitCheckpoint, comparisonCheckpoint, createGitWorktree, createGitWorktreeGroup, gitReview, hostedReviewCheckout, hostedReviewRepositories, isGitBranchRef, linkedProjectRoot, prepareGroupedCheckpointRestore, prepareGitBranchSwitch, prepareGitInit, prepareWorktreeGroupRemoval, prepareWorktreeRemoval, reviewedWorktreeScope, stagedGitCommit, updateGitCheckpointRef, updateGitIndex, worktreeBases, type GitIndexAction, type GitIndexHunk, type GitQuery, type WorktreeRequest } from './git-review.ts';
 import { terminalPull, validPullWatch, type PullWatch } from './pull-monitor.ts';
 import { pullViewedStore } from './pull-viewed.ts';
@@ -32,7 +32,9 @@ import { validProjectReferences } from './project-references.ts';
 import { projectFiles, previewProjectFile, saveProjectFile, type ProjectFileQuery, type ProjectFileSave } from './tools/filesystem.ts';
 import { isExternal, refusal } from './backends/external.ts';
 import { GONE } from './tools/task.ts';
-import { validRepositories, checkedSessionWorktree, AUTO_SETTLE_AFTER_MS, validOrganizationPatch, snoozeDeadline, validSnooze, validSessionOrganizationPatch, efforts, validSessionModel, validBranchPrefix, validProjectDefaults, choices, levels, VALID_MODES, escapeBody, LOCAL_MODELS, ONE_HOP, ONE_LEVEL, NOT_MINE, titleFor, within, subText, validPrompt, ownPrompt, working, validForkSource, recoverIssueLinks, canonicalPullLink, recoverPullLinks, completedTurns, conversationSections, linkedProjectHistory, forkConversation, reviseMessages, transcriptMessages, validRecoveredEvent, type Choice, type CreateSession, type NewSessionWorktree, type ForkWorktree, type Settlement, type SessionOrganization, type SessionOrganizationPatch, type ProjectOrganization, type ProjectOrganizationPatch, type PullTracking, type HarnessConfig, type Decision, type HistoryMessage, type HarnessContext, type ProjectHistoryMessage, type Backend, type Dependencies, type Message, type SteeringRequest, type RecordLine, type Session, type ForkTurn, type QueueChange } from './session-model.ts';
+import { historyLine, portableHistory } from './backends/history.ts';
+import { AUTO_COMPACT_OPTIONS, autoCompactOptions, baseTokens, checkedSummary, CompactError, contextLimit, contextReport, historyBudget, managedReport, SUMMARY_CHARS, summaryText, tokensOf, type ContextReport } from './context-usage.ts';
+import { validRepositories, checkedSessionWorktree, AUTO_SETTLE_AFTER_MS, validOrganizationPatch, snoozeDeadline, validSnooze, validSessionOrganizationPatch, efforts, validSessionModel, validBranchPrefix, validProjectDefaults, choices, levels, VALID_MODES, escapeBody, LOCAL_MODELS, ONE_HOP, ONE_LEVEL, NOT_MINE, titleFor, within, subText, validPrompt, ownPrompt, working, validForkSource, recoverIssueLinks, canonicalPullLink, recoverPullLinks, completedTurns, conversationSections, priorTurns, linkedProjectHistory, forkConversation, reviseMessages, transcriptMessages, validRecoveredEvent, type Choice, type CreateSession, type NewSessionWorktree, type ForkWorktree, type Settlement, type SessionOrganization, type SessionOrganizationPatch, type ProjectOrganization, type ProjectOrganizationPatch, type PullTracking, type HarnessConfig, type Decision, type HistoryMessage, type HarnessContext, type ProjectHistoryMessage, type Backend, type Dependencies, type Message, type SteeringRequest, type RecordLine, type Session, type ForkTurn, type QueueChange } from './session-model.ts';
 export type { HarnessEvent, WireEvent } from './events.ts';
 export type { Choice, Mode, Effort, HarnessConfig, PermissionCall, Decision, HistoryMessage, HarnessContext, Subs, Backend } from './session-model.ts';
 export { PRIVATE_TITLE, titleFor } from './session-model.ts';
@@ -166,7 +168,7 @@ export async function createHarness(deps: Dependencies) {
     if(closed||!validProjectFolder(folder)||!(defaultsPatch||repositoriesPatch||validOrganizationPatch(patch)))throw Error('Invalid project organization request');
     const rows=await projectOrganization(), index=rows.findIndex(row=>row.folder===folder);
     if(index<0&&![...sessions.values()].some(s=>(s.projectRoot||s.config.cwd)===folder))throw Error('Unknown project');
-    const {defaults,repositories,...row}={folder,pinned:false,archived:false,...rows[index],...patch};
+    const {defaults,repositories,...row}={...(rows[index] ?? {folder,pinned:false,archived:false}),...patch};
     const additional=repositoriesPatch?[...new Set(repositories)].filter(path=>path!==folder):repositories;
     if(repositoriesPatch)for(const path of additional!){
       const scope=projectScope(path);
@@ -257,9 +259,9 @@ export async function createHarness(deps: Dependencies) {
     } catch(e){await unlink(temp).catch(()=>{});throw e;}
   }
   async function emit(s:Session,event:SessionEvent,turnId:string) {
-    const wire={...event,seq:s.events.length+1,turnId} as WireEvent;
+    const wire={...event,...(event.t==='tool_result'&&event.changes?.length?{at:now()}:{}),seq:s.events.length+1,turnId} as WireEvent;
     const {organization:previous,lastActivityAt}=s;
-    if(event.t==='user'&&!event.undelivered||event.t==='steer'||event.t==='rewind'||event.t==='context_reset'||event.t==='permission'||event.t==='approval'||event.t==='status'&&event.state==='idle')s.lastActivityAt=now();
+    if(event.t==='user'&&!event.undelivered||event.t==='steer'||event.t==='rewind'||event.t==='context_reset'||event.t==='compacted'||event.t==='permission'||event.t==='approval'||event.t==='status'&&event.state==='idle')s.lastActivityAt=now();
     if(previous?.snoozedUntil&&(event.t==='user'&&!event.undelivered||event.t==='permission'||event.t==='approval'||event.t==='error'||event.t==='checkpoint'&&event.state==='failed')){
       s.organization={...previous,snoozedUntil:undefined};
     }
@@ -269,6 +271,11 @@ export async function createHarness(deps: Dependencies) {
     s.events.push(wire);s.records.push({kind:'event',event:wire});if(event.t==='status')s.state=event.state;for(const fn of s.listeners){try{fn(structuredClone(wire));}catch{}}
     if(event.t==='tool_call'||event.t==='tool_result')await deps.log.append({type:'run',agent:'Helios',title:'Harness tool step',outcome:event.t==='tool_call'?'run':event.ok?'done':'fail',link:['Chat',s.config.id]});
     return wire;
+  }
+  // Goes to whoever is watching now and nowhere else: it keeps the last seq, so replays and the CLI skip it.
+  function live(s:Session,event:LiveEvent|Extract<HarnessEvent,{t:'thinking'}>,turnId:string) {
+    const wire={...event,seq:s.events.length,turnId,live:true} as unknown as WireEvent;
+    for(const fn of s.listeners){try{fn(structuredClone(wire));}catch{}}
   }
   async function changeQueue(s:Session,turnId:string,event:QueueChange) {
     const old=s.messages;
@@ -306,7 +313,7 @@ export async function createHarness(deps: Dependencies) {
     return {outcome:own.findLast(e=>e.t==='done')?.outcome as string|undefined,text,touched,sensitivity:s.config.sensitivity};
   }
   async function validate(raw:any,previous?:HarnessConfig):Promise<HarnessConfig> {
-    if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!(previous?['backend','model','mode','dirs','effort','fast','ultra','thinking','team']:['cwd','backend','model','mode','dirs','effort','fast','ultra','thinking','team','noninteractive']).includes(k))||(!previous&&raw.noninteractive!==undefined&&typeof raw.noninteractive!=='boolean'))throw Error('Invalid harness config');
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!(previous?['backend','model','mode','dirs','effort','fast','ultra','thinking','team','autoCompact']:['cwd','backend','model','mode','dirs','effort','fast','ultra','thinking','team','noninteractive']).includes(k))||(!previous&&raw.noninteractive!==undefined&&typeof raw.noninteractive!=='boolean'))throw Error('Invalid harness config');
     const c={...previous,...raw};
     const model=Object.hasOwn(raw,'model') ? raw.model : c.backend===previous?.backend ? previous?.model : undefined;
     if(!validSessionModel(c.backend,model) && !(previous && model===null))throw Error('Invalid session model');
@@ -319,9 +326,13 @@ export async function createHarness(deps: Dependencies) {
     if(previous?.sideOf&&isExternal(c.backend))throw Error('Use a Helios model for a side chat with inherited conversation');
     if(sensitivity==='local'&&(['Claude','Codex','Free'].includes(c.backend)||isExternal(c.backend)))throw Error('Local session cannot use cloud backend');
     if(c.team){if(!deps.teams)throw Error('Teams unavailable');await deps.teams.get(c.team);}
-    const config:HarnessConfig={id:previous?.id??`chat-${randomUUID()}`,cwd,dirs:[...new Set(dirs)] as string[],backend:c.backend,mode:c.mode,sensitivity,effort:c.effort??'medium',...(c.fast?{fast:true}:{}),...(c.ultra?{ultra:true}:{}),...(c.thinking===false?{thinking:false}:{}),...(c.team?{team:c.team}:{}),...(c.noninteractive?{noninteractive:true}:{}),...(previous?.openedBy?{openedBy:previous.openedBy}:{}),...(previous?.sideOf?{sideOf:previous.sideOf}:{}),...(previous?.forkedFrom?{forkedFrom:previous.forkedFrom}:{}),...(previous?.autoCheckpoint?{autoCheckpoint:true}:{}),...(previous?.pullRequests?{pullRequests:previous.pullRequests}:{}),...(previous?.githubIssues?{githubIssues:previous.githubIssues}:{})};
+    const config:HarnessConfig={id:previous?.id??`chat-${randomUUID()}`,cwd,dirs:[...new Set(dirs)] as string[],backend:c.backend,mode:c.mode,sensitivity,effort:c.effort??'medium',...(c.fast?{fast:true}:{}),...(c.ultra?{ultra:true}:{}),...(c.thinking===false?{thinking:false}:{}),...(c.team?{team:c.team}:{}),...(c.noninteractive?{noninteractive:true}:{}),...(typeof c.autoCompact==='number'?{autoCompact:c.autoCompact}:{}),...(previous?.openedBy?{openedBy:previous.openedBy}:{}),...(previous?.sideOf?{sideOf:previous.sideOf}:{}),...(previous?.forkedFrom?{forkedFrom:previous.forkedFrom}:{}),...(previous?.autoCheckpoint?{autoCheckpoint:true}:{}),...(previous?.pullRequests?{pullRequests:previous.pullRequests}:{}),...(previous?.githubIssues?{githubIssues:previous.githubIssues}:{})};
     if (model) config.model=model;
     const why=await refusal(config,grants);if(why)throw Error(why);
+    if(raw.autoCompact!==undefined&&raw.autoCompact!==null){
+      const options=AUTO_COMPACT_OPTIONS.includes(raw.autoCompact)&&!isExternal(config.backend)?await withBackend(config,async backend=>backend.measure?autoCompactOptions((await backend.measure()).model):[]):[];
+      if(!options.includes(raw.autoCompact))throw Error('Choose one of the offered auto-compact limits');
+    }
     return config;
   }
   const projectRoot=(cwd:string)=>linkedProjectRoot({cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]});
@@ -472,6 +483,7 @@ export async function createHarness(deps: Dependencies) {
     const preserve=turnId===undefined ? s.queue.filter(ownPrompt) : [];
     const cancelled=turnId===undefined ? s.queue.filter(m=>!ownPrompt(m)) : s.queue.filter(m=>m.id===turnId);
     if(turnId!==undefined&&!a&&!cancelled.length)return;
+    if(turnId===undefined&&s.compacting){s.compacting.controller.abort();s.compacting=undefined;}
     if(preserve.length&&!s.queuePaused)await setQueuePaused(s,true,preserve[0].id);
     s.queue=s.queue.filter(m=>!cancelled.includes(m));
     if(a){
@@ -521,7 +533,7 @@ export async function createHarness(deps: Dependencies) {
   };
   async function claimTurn(s:Session,pausedHead?:string) {
     const m=s.queue[0];
-    if(closed||s.active||s.checkpointing||s.worktreeSetup==='pending'||s.worktreeSetup==='failed'||!m)return;
+    if(closed||s.active||s.checkpointing||s.compacting||s.worktreeSetup==='pending'||s.worktreeSetup==='failed'||!m)return;
     if(!pausedHead && s.queuePaused)return;
     if(pausedHead && (!s.queuePaused||m.id!==pausedHead||!ownPrompt(m)||s.worktreeCleanup||s.organization?.archived))return;
     if(pausedHead)await emit(s,{t:'status',state:'thinking'},m.id);
@@ -537,6 +549,127 @@ export async function createHarness(deps: Dependencies) {
     const claim=await mutate(()=>claimTurn(s));
     if(claim)await runTurn(s,claim);
   }
+  const eventsByTurn=(s:Session,messages:readonly Message[])=>{
+    const byTurn=new Map(messages.map(message=>[message.id,[] as WireEvent[]]));
+    for(const event of s.events)byTurn.get(event.turnId)?.push(event);
+    return byTurn;
+  };
+  // What the model is told of the earlier conversation: a compaction's summary, then the turns after it.
+  function conversation(s:Session,{compacted,kept}:Pick<ReturnType<typeof priorTurns>,'compacted'|'kept'>) {
+    const eventHistory:WireEvent[]=[], history:HistoryMessage[]=compacted?[{role:'assistant',text:summaryText(compacted.summary),summary:true}]:[];
+    const byTurn=eventsByTurn(s,kept);
+    for(const prior of kept){
+      const own=byTurn.get(prior.id)!;
+      // The backend sees completed turns in execution order, with the final prompt and without UI-only edits and titles.
+      for(const event of own){
+        if(subText(event)||event.t==='queue_edited'||event.t==='queue_moved'||event.t==='queue_state'||event.t==='checkpoint')continue;
+        const {title:_,...e}=structuredClone(event) as WireEvent & {title?:string};
+        eventHistory.push(e.t==='user'?userEventReferences({...e,v:prior.text}):e);
+      }
+      // Daniel's talk with an idle subagent reaches the orchestrator only as this note.
+      if(prior.sub){history.push({role:'user',text:`Daniel talked to ${prior.sub} directly: ${own.filter(e=>e.t==='text'&&e.sub===prior.sub).map(e=>(e as {v:string}).v).join('').trim()||'(no answer)'}`});continue;}
+      history.push({role:'user',text:prior.text});
+      for(const e of own){
+        if(e.t==='text'&&!e.sub)history.push({role:'assistant',text:e.v});
+        if(e.t==='steer')history.push({role:'user',text:e.v});
+        if(e.t==='tool_call')history.push({role:'assistant',text:'',toolCall:{id:e.id,name:e.name,input:structuredClone(e.input)}});
+        if(e.t==='tool_result'){const call=own.find(call=>call.t==='tool_call'&&call.id===e.id);history.push({role:'tool',text:e.summary,toolCallId:e.id,name:call?.t==='tool_call'?call.name:undefined});}
+      }
+    }
+    return {history,eventHistory};
+  }
+  // read_project_history: every own prompt and reply in this section, compacted or not.
+  function lookup(s:Session,messages:readonly Message[]) {
+    const lookupHistory:ProjectHistoryMessage[]=[], byTurn=eventsByTurn(s,messages);
+    for(const prior of messages.filter(ownPrompt)){
+      const reply:string[]=[];
+      const finishReply=()=>{if(reply.length)lookupHistory.push({role:'assistant',text:reply.splice(0).join('')});};
+      lookupHistory.push({role:'user',text:prior.text});
+      for(const e of byTurn.get(prior.id)!){
+        if(e.t==='text'&&!e.sub)reply.push(e.v);
+        if(e.t==='steer'){finishReply();lookupHistory.push({role:'user',text:e.v});}
+      }
+      finishReply();
+    }
+    return lookupHistory;
+  }
+  async function withBackend<T>(config:Readonly<HarnessConfig>,use:(backend:Backend)=>Promise<T>):Promise<T> {
+    if(!deps.backendFactory)throw Error('Harness backend unavailable');
+    const backend=await deps.backendFactory(config);
+    try { return await use(backend); } finally { await closeBackend(backend).catch(()=>{}); }
+  }
+  // What fills the context now, or with the turn `before` about to run. The last call's breakdown stands until a reset, rewind or
+  // compaction changes what comes next; without one, everything is estimated from what the next call would send.
+  async function contextNow(s:Session,backend:Backend,before?:Message) {
+    const measure=await backend.measure!(), turns=priorTurns(s,before), {autoCompact}=s.config, at=s.measured, tail=before?[before]:[];
+    const {model}=measure, limit=contextLimit(model,autoCompact), from=at?turns.prior.findIndex(m=>m.id===at.turnId):-1;
+    const estimate=()=>{
+      const taken=baseTokens(measure.base), sent=portableHistory(conversation(s,turns).history,historyBudget(limit.limit,taken));
+      return {taken,messages:tokensOf([...sent.lines.map(historyLine),...tail.map(m=>m.text)].join('\n\n'))};
+    };
+    const fresh=at&&from>=0&&at.call.model.kind===model.kind&&!s.events.slice(at.seq).some(e=>e.t==='context_reset'||e.t==='compacted'||e.t==='rewind');
+    const report=contextReport({model,autoCompact,skillBodies:measure.skillBodies,...(fresh
+      ?{base:at.call.base,messages:at.call.messages,tokens:at.call.tokens,added:at.added+[...turns.prior.slice(from+1),...tail].reduce((n,m)=>n+tokensOf(m.text),0)}
+      :{base:measure.base,messages:estimate().messages,added:0})});
+    return {report,turns,compactAt:limit.compactAt,estimate};
+  }
+  function compactRefusal(s:Session) {
+    if(isExternal(s.config.backend))return `${s.config.backend} keeps its own context, so Helios can't compact it.`;
+    if(s.worktreeCleanup)return 'This workspace has been retired for cleanup.';
+    if(s.organization?.archived)return 'Unarchive this session before compacting it.';
+    if(s.compacting)return 'Helios is already compacting this session.';
+    if(s.checkpointing||capturing.has(s.config.id))return 'Wait for the checkpoint to finish before compacting.';
+    if(working(s))return s.active?'Wait for the current turn to finish before compacting.':'Send or remove the queued messages before compacting.';
+    const {compacted,kept}=priorTurns(s);
+    if(!kept.length)return compacted?'Nothing has been said since the last compaction.':'There is no conversation to compact yet.';
+  }
+  // Writes the summary outside the lock, then saves it if the conversation it covers is still there.
+  async function compact(s:Session,job:NonNullable<Session['compacting']>,backend:Backend,auto:boolean,signal:AbortSignal,before?:Message) {
+    const stopped=()=>closed||signal.aborted||s.compacting!==job;
+    const check=()=>{if(stopped())throw new CompactError('Compaction stopped.');};
+    const abort=Promise.withResolvers<never>(), onAbort=()=>abort.reject(new CompactError('Compaction stopped.'));
+    abort.promise.catch(()=>{});signal.addEventListener('abort',onAbort,{once:true});
+    try {
+      await mutate(async()=>live(s,{t:'compacting',state:'started',auto},job.id));
+      check();
+      if(!backend.measure||!backend.summarize)throw new CompactError('This model can’t compact a conversation.');
+      const {report,turns}=await contextNow(s,backend,before), through=turns.prior.at(-1)!.id;
+      check();
+      const {history}=conversation(s,turns);
+      const summary=checkedSummary(await Promise.race([backend.summarize(history,{signal,getSensitivity:()=>s.config.sensitivity}),abort.promise]));
+      const {base}=await backend.measure();
+      return await mutate(async()=>{
+        check();
+        await requireSavedSession(s.config.id);
+        const now=priorTurns(s,before);
+        if(!now.prior.some(m=>m.id===through)||now.compacted?.seq!==turns.compacted?.seq)throw new CompactError('The conversation changed while it was being summarized. Try again.');
+        const after=baseTokens(base)+tokensOf([historyLine({role:'assistant',text:summaryText(summary)}),...(before?[before.text]:[])].join('\n\n'));
+        await emit(s,{t:'compacted',summary,through,before:report.used,after,auto},job.id);
+        return {before:report.used,after};
+      });
+    } catch(error) {
+      // Provider and file errors can quote the conversation, so only Helios's own sentences go further.
+      const message=error instanceof CompactError?error.message:'The summary could not be written. The conversation is unchanged.';
+      await mutate(async()=>live(s,{t:'compacting',state:'failed',auto,message},job.id));
+      throw new CompactError(message);
+    } finally {
+      signal.removeEventListener('abort',onAbort);
+      if(s.compacting===job)s.compacting=undefined;
+    }
+  }
+  // Before a turn's first call, once the context reaches the compact point. A summary may be SUMMARY_CHARS long, so an earlier
+  // conversation not at least twice that is left alone: what fills the context is then something a summary can't shrink.
+  async function autoCompact(s:Session,m:Message,backend:Backend,signal:AbortSignal) {
+    if(!backend.measure||!backend.summarize||s.compacting)return false;
+    const {report,turns,compactAt}=await contextNow(s,backend,m);
+    if(signal.aborted||report.used<compactAt||!turns.kept.length)return false;
+    const size=conversation(s,turns).history.reduce((n,h)=>n+h.text.length,0);
+    if(size<2*SUMMARY_CHARS)return false;
+    const job={id:randomUUID(),controller:new AbortController()};
+    s.compacting=job;
+    await compact(s,job,backend,true,AbortSignal.any([signal,job.controller.signal]),m);
+    return true;
+  }
   async function runTurn(s:Session,{m,active,config,screenshot,started}:NonNullable<Awaited<ReturnType<typeof claimTurn>>>) {
     const current=()=>!closed&&s.active===active&&!active.controller.signal.aborted;
     // A window tool's call and prompt carry the target window's title, so the app never looks it up: an opened window
@@ -546,8 +679,8 @@ export async function createHarness(deps: Dependencies) {
       if(e.name==='open_session'&&typeof e.input?.task==='string')return {...e,title:e.input.task.trim().slice(0,100)};
       return t&&(e.name==='ask_session'||['wait_session','read_session','stop_session'].includes(e.name)&&t.config.openedBy===config.id)?{...e,title:t.title}:e;
     };
-    // Reasoning goes to whoever is watching now and nowhere else: it keeps the last seq, so replays and the CLI skip it.
-    const think=(v:string,sub?:string)=>mutate(async()=>{if(!current()||typeof v!=='string'||!v)return;const wire={t:'thinking',v,...(typeof sub==='string'?{sub}:{}),seq:s.events.length,turnId:m.id,live:true} as unknown as WireEvent;for(const fn of s.listeners){try{fn(structuredClone(wire));}catch{}}});
+    // Reasoning is live only.
+    const think=(v:string,sub?:string)=>mutate(async()=>{if(current()&&typeof v==='string'&&v)live(s,{t:'thinking',v,...(typeof sub==='string'?{sub}:{})},m.id);});
     const publish=(e:HarnessEvent)=>e.t==='thinking'?think(e.v,e.sub):mutate(async()=>{if(!['text','tool_call','tool_result','permission','approval','status','backend','error','done'].includes(e.t)&&!((e as any).t==='user'&&typeof (e as any).sub==='string'))throw Error('Invalid backend event');if(current()){
       if(e.t==='error')active.failed=true;
       if(e.t==='backend'&&ownPrompt(m))active.steerTarget=e.target;
@@ -555,7 +688,7 @@ export async function createHarness(deps: Dependencies) {
     }});
     // A team session's turns are its runs: team proposals (Task 11) rank teams by how these went.
     // An external harness's turn is logged with its tool and folder.
-    const teamRun=async(outcome:string)=>{if(config.team)await deps.log.append({type:'team-run',team:config.team,kind:taskKind(m.text),outcome}).catch(()=>{});
+    const teamRun=async(outcome:Exclude<Outcome,'interrupted'>)=>{if(config.team)await deps.log.append({type:'team-run',title:'Team turn',team:config.team,kind:taskKind(m.text),outcome}).catch(()=>{});
       if(isExternal(config.backend))await deps.log.append({type:'run',agent:'Helios',title:`${config.backend} turn`,tool:config.backend,detail:config.cwd,outcome:outcome==='success'?'done':'fail',link:['Chat',config.id]}).catch(()=>{});};
     async function finish(outcome: Exclude<Outcome, 'interrupted'>) {
       const completed = await mutate(async () => {
@@ -567,42 +700,10 @@ export async function createHarness(deps: Dependencies) {
       if (completed) await teamRun(outcome);
     }
 
-    const cancelled=new Set(s.events.filter(e=>e.t==='queue_cancelled').map(e=>e.turnId));
-    const {turns:sections} = conversationSections(s.events);
-    const reset = sections.get(m.id);
-    const priorMessages=s.messages.slice(0,s.messages.indexOf(m)).filter(message=>!cancelled.has(message.id)&&sections.get(message.id)===reset);
-    const eventHistory:WireEvent[]=[];
-    const history:HistoryMessage[]=[];
     const allowLookup=ownPrompt(m)&&!config.noninteractive&&!isExternal(config.backend);
-    const lookupHistory:ProjectHistoryMessage[]=[];
-    const byTurn=new Map(priorMessages.map(message=>[message.id,[] as WireEvent[]]));
-    for(const event of s.events)byTurn.get(event.turnId)?.push(event);
-    for(const prior of priorMessages){
-      const own=byTurn.get(prior.id)!;
-      // The backend sees completed turns in execution order, with the final prompt and without UI-only edits and titles.
-      for(const event of own){
-        if(subText(event)||event.t==='queue_edited'||event.t==='queue_moved'||event.t==='queue_state'||event.t==='checkpoint')continue;
-        const {title:_,...e}=structuredClone(event) as WireEvent & {title?:string};
-        eventHistory.push(e.t==='user'?userEventReferences({...e,v:prior.text}):e);
-      }
-      // Daniel's talk with an idle subagent reaches the orchestrator only as this note.
-      if(prior.sub){history.push({role:'user',text:`Daniel talked to ${prior.sub} directly: ${own.filter(e=>e.t==='text'&&e.sub===prior.sub).map(e=>(e as {v:string}).v).join('').trim()||'(no answer)'}`});continue;}
-      history.push({role:'user',text:prior.text});
-      const keepLookup = allowLookup && ownPrompt(prior);
-      const reply:string[]=[];
-      const finishReply = () => { if(reply.length) lookupHistory.push({role:'assistant',text:reply.splice(0).join('')}); };
-      if(keepLookup)lookupHistory.push({role:'user',text:prior.text});
-      for(const e of own){
-        if(e.t==='text'&&!e.sub){history.push({role:'assistant',text:e.v});if(keepLookup)reply.push(e.v);}
-        if(e.t==='steer'){
-          history.push({role:'user',text:e.v});
-          if(keepLookup){finishReply();lookupHistory.push({role:'user',text:e.v});}
-        }
-        if(e.t==='tool_call')history.push({role:'assistant',text:'',toolCall:{id:e.id,name:e.name,input:structuredClone(e.input)}});
-        if(e.t==='tool_result'){const call=s.events.find(call=>call.t==='tool_call'&&call.turnId===e.turnId&&call.id===e.id);history.push({role:'tool',text:e.summary,toolCallId:e.id,name:call?.t==='tool_call'?call.name:undefined});}
-      }
-      finishReply();
-    }
+    const turns=priorTurns(s,m), {reset,prior:priorMessages}=turns;
+    let {history,eventHistory}=conversation(s,turns);
+    const lookupHistory=allowLookup?lookup(s,priorMessages):[];
     const readProjectHistory = async () => {
       const noteLevel=await deps.vault.sensitivityFor(s.path);
       if(!current())throw Error('Turn interrupted');
@@ -631,7 +732,16 @@ export async function createHarness(deps: Dependencies) {
       // and starts no subagent unless its own dispatcher is the one asking.
       runTool:async(name,input)=>{if(!current())throw Error('Turn interrupted');
         if(config.openedBy&&(name==='open_session'||name==='ask_session'))return {ok:false,output:ONE_LEVEL};
-        if(m.from&&(name==='ask_session'||name==='open_session'||name==='task'&&m.from.id!==config.openedBy))return {ok:false,output:ONE_HOP};if(!deps.runTool)throw Error('Tools unavailable');return deps.runTool(name,input,ctx);},
+        if(m.from&&(name==='ask_session'||name==='open_session'||name==='task'&&m.from.id!==config.openedBy))return {ok:false,output:ONE_HOP};if(!deps.runTool)throw Error('Tools unavailable');
+        const result=await deps.runTool(name,input,ctx), output=(result as {output?:unknown}|undefined)?.output;
+        if(s.measured?.turnId===m.id&&typeof output==='string')s.measured.added+=tokensOf(output);
+        return result;},
+      onModelCall:call=>mutate(async()=>{
+        if(!current())return;
+        s.measured={turnId:m.id,seq:s.events.length,call,added:call.reply};
+        const {used,limit,percent}=contextReport({...call,autoCompact:s.config.autoCompact,added:call.reply,skillBodies:0});
+        live(s,{t:'context',percent,used,limit},m.id);
+      }),
       takeSteering:finishing=>mutate(async()=>{
         const request=active.steerRequest;
         active.steerRequest=undefined;
@@ -653,6 +763,7 @@ export async function createHarness(deps: Dependencies) {
           request.resolve(false);throw error;
         }
         active.steeredSize=(active.steeredSize??m.text.length)+request.text.length;
+        if(s.measured?.turnId===m.id)s.measured.added+=tokensOf(request.text);
         request.resolve(true);
         return request.text;
       }),
@@ -712,6 +823,12 @@ export async function createHarness(deps: Dependencies) {
         }
         const backend=await (deps.backendFactory?.(config)??Promise.reject(Error('Harness backend unavailable')));active.backend=backend;
         if(!current()){await closeBackend(backend);return;}
+        // A failed summary never stops the turn: its history is shortened to fit instead.
+        if(await autoCompact(s,m,backend,active.controller.signal).catch(()=>false)){
+          ({history,eventHistory}=conversation(s,priorTurns(s,m)));
+          ctx.history=Object.freeze(history.map(value=>Object.freeze(value)));
+        }
+        if(!current())return;
         for await(const event of backend.turn(eventHistory,prompt,ctx)){
           if(!current())break;
           if((event as any).t==='user')throw Error('Backend cannot emit user events');
@@ -857,7 +974,7 @@ export async function createHarness(deps: Dependencies) {
         const pullRequests=recoverPullLinks(r.config), {pullRequest:_,pullRequests:__,githubIssues,...c}=r.config;
         const issues=recoverIssueLinks(githubIssues);
         if(!validSessionModel(c.backend,c.model))continue;
-        if(pullRequests&&c.id===note.fm.id&&typeof r.title==='string'&&typeof c.cwd==='string'&&isAbsolute(c.cwd)&&Array.isArray(c.dirs)&&c.dirs.every((d:unknown)=>typeof d==='string'&&isAbsolute(d))&&choices.includes(c.backend)&&VALID_MODES.includes(c.mode)&&levels.includes(c.sensitivity)&&(c.effort===undefined||efforts.includes(c.effort))&&[c.fast,c.ultra,c.thinking].every(b=>b===undefined||typeof b==='boolean')&&(c.team===undefined||(typeof c.team==='string'&&/^[a-z0-9][a-z0-9-]{0,40}$/.test(c.team)))&&(c.noninteractive===undefined||typeof c.noninteractive==='boolean')&&(c.openedBy===undefined||typeof c.openedBy==='string'&&/^chat-[0-9a-f-]{36}$/.test(c.openedBy))&&(c.sideOf===undefined||typeof c.sideOf==='string'&&/^chat-[0-9a-f-]{36}$/.test(c.sideOf))&&(c.forkedFrom===undefined||validForkSource(c.forkedFrom))&&(c.autoCheckpoint===undefined||c.autoCheckpoint===true)){
+        if(pullRequests&&c.id===note.fm.id&&typeof r.title==='string'&&typeof c.cwd==='string'&&isAbsolute(c.cwd)&&Array.isArray(c.dirs)&&c.dirs.every((d:unknown)=>typeof d==='string'&&isAbsolute(d))&&choices.includes(c.backend)&&VALID_MODES.includes(c.mode)&&levels.includes(c.sensitivity)&&(c.effort===undefined||efforts.includes(c.effort))&&[c.fast,c.ultra,c.thinking].every(b=>b===undefined||typeof b==='boolean')&&(c.team===undefined||(typeof c.team==='string'&&/^[a-z0-9][a-z0-9-]{0,40}$/.test(c.team)))&&(c.noninteractive===undefined||typeof c.noninteractive==='boolean')&&(c.autoCompact===undefined||AUTO_COMPACT_OPTIONS.includes(c.autoCompact))&&(c.openedBy===undefined||typeof c.openedBy==='string'&&/^chat-[0-9a-f-]{36}$/.test(c.openedBy))&&(c.sideOf===undefined||typeof c.sideOf==='string'&&/^chat-[0-9a-f-]{36}$/.test(c.sideOf))&&(c.forkedFrom===undefined||validForkSource(c.forkedFrom))&&(c.autoCheckpoint===undefined||c.autoCheckpoint===true)){
           records.push({...r,config:{...c,...(pullRequests.length?{pullRequests}:{}),...(issues.length?{githubIssues:issues}:{})}});
         }
       }else if(r.kind==='message'){
@@ -1617,6 +1734,7 @@ export async function createHarness(deps: Dependencies) {
       for(const event of original){
         if(event.t!=='rewind'&&event.t!=='queue_moved'&&event.t!=='queue_edited')eventsByTurn.get(event.turnId)?.push(event);
       }
+      const compactions=original.filter(event=>event.t==='compacted');
       const copyEvent=(event:WireEvent)=>{
         const wire={...event,seq:copy.events.length+1};
         copy.events.push(wire);
@@ -1634,6 +1752,7 @@ export async function createHarness(deps: Dependencies) {
             copyEvent(wire);
           }
         }
+        for(const event of compactions)if(event.through===message.id)copyEvent(event);
       }
       while(resetIndex<resets.length)copyEvent(resets[resetIndex++]);
       await save(copy);
@@ -1682,14 +1801,19 @@ export async function createHarness(deps: Dependencies) {
         throw error;
       });
     },
+    activity:()=>[...sessions.values()].map(s=>({
+      id:s.config.id,title:s.title,cwd:s.config.cwd,updatedAt:s.updatedAt,
+      changes:s.events.flatMap(e=>e.t==='tool_result'&&e.ok&&e.changes
+        ? e.changes.map(change=>({path:change.path,at:e.at??s.updatedAt})) : []),
+    })),
     list:()=>[...sessions.values()].map(summary),teams:async()=>deps.teams?await deps.teams.list():[],
     // A proposal is saved as the team "proposal": Daniel can change its members' models, then use it like any team.
     propose:async(task:string,cwd:string)=>{if(!deps.propose||!deps.teams)throw Error('Teams unavailable');if(typeof task!=='string'||!task.trim()||task.length>20_000)throw Error('Describe the task');const p=await deps.propose(task,cwd);const team=await deps.teams.save({...p.team,name:'proposal'},`Proposed for: ${task.slice(0,500)}\n\nWhy:\n${p.why.map(w=>`- ${w}`).join('\n')}\n`);return {team,why:p.why};},
     setTeamModel:async(name:string,who:string,model:string)=>{if(!deps.teams)throw Error('Teams unavailable');return deps.teams.setModel(name,who,model);},get:(id:string)=>summary(getSession(id)),
-    update:(id:string,patch:Partial<Pick<HarnessConfig,'backend'|'mode'|'dirs'|'effort'|'fast'|'ultra'|'thinking'|'team'> & {model:string|null}>)=>mutate(async()=>{const s=getSession(id);
+    update:(id:string,patch:Partial<Pick<HarnessConfig,'backend'|'mode'|'dirs'|'effort'|'fast'|'ultra'|'thinking'|'team'> & {model:string|null;autoCompact:number|null}>)=>mutate(async()=>{const s=getSession(id);
       if(s.worktreeGroup&&patch&&Object.hasOwn(patch,'dirs'))throw Error('The folders in a coordinated worktree cannot be changed');
       // A model or effort switch is safe mid-turn (the running turn keeps its frozen config); mode and folders change authority, so they wait.
-      const onlyBackend=patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length>=1&&Object.keys(patch).every(k=>k==='backend'||k==='model'||k==='effort'||k==='team'||k==='fast'||k==='ultra'||k==='thinking');
+      const onlyBackend=patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length>=1&&Object.keys(patch).every(k=>k==='backend'||k==='model'||k==='effort'||k==='team'||k==='fast'||k==='ultra'||k==='thinking'||k==='autoCompact');
       if(working(s)&&!onlyBackend)throw Error('Wait for the turn to finish or interrupt before changing mode or folders');s.config=await validate(patch,s.config);s.records.push({kind:'config',config:s.config,title:s.title});await save(s);return summary(s);}),
     resolveWorktreeSetup:async(id:string,outcome:'ready'|'failed'|'skip',attempt?:string)=>{
       const s=await mutate(async()=>{
@@ -1723,6 +1847,27 @@ export async function createHarness(deps: Dependencies) {
       await emit(s,{t:'context_reset'},randomUUID());
       return {ok:true};
     }),
+    context:async(id:string):Promise<ContextReport>=>{
+      const s=getSession(id), why=compactRefusal(s);
+      if(isExternal(s.config.backend))return managedReport(s.config.backend,why!);
+      try { return await withBackend(snapshot(s),async backend=>({...(await contextNow(s,backend)).report,compacting:!!s.compacting,canCompact:!why,...(why?{why}:{})})); }
+      catch { throw Error('Helios could not measure this context. Check the window’s model and team.'); }
+    },
+    compact:async(id:string)=>{
+      const {s,job}=await mutate(async()=>{
+        if(closed)throw Error('Harness closed');
+        const s=getSession(await requireSavedSession(id)), why=compactRefusal(s);
+        if(why)throw Error(why);
+        const job={id:randomUUID(),controller:new AbortController()};
+        s.compacting=job;
+        return {s,job};
+      });
+      const run=withBackend(snapshot(s),backend=>compact(s,job,backend,false,job.controller.signal))
+        .catch(error=>{throw error instanceof CompactError?error:new CompactError('The summary could not be written. The conversation is unchanged.');})
+        .finally(()=>{if(s.compacting===job)s.compacting=undefined;start(s);});
+      trackTurn(run.then(()=>{},()=>{}));
+      return {ok:true as const,...await run};
+    },
     send:async(id:string,text:string,image?:unknown,localOnly=false,chatReferences?:unknown):Promise<{turnId:string}>=>{
       const turnId=await mutate(async()=>{
         if(closed||!validPrompt(text)||typeof localOnly!=='boolean')throw Error('Invalid harness message');
@@ -1915,6 +2060,7 @@ export async function createHarness(deps: Dependencies) {
       clearTimeout(snoozeTimer);
       const results=await Promise.allSettled([...sessions.values()].map(s=>mutate(async()=>{
         const a=s.active;
+        s.compacting?.controller.abort();
         if(a){
           a.controller.abort();
           void closeBackend(a.backend).catch(()=>{});

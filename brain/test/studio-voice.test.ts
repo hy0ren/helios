@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -14,10 +13,7 @@ import { createSpeech } from '../src/voice/speech.ts';
 import { createIngestAuth } from '../src/ingest-auth.ts';
 import { Authenticator, Client } from './helpers/authenticator.ts';
 
-const studioPath = new URL('../src/voice/studio.ts', import.meta.url);
-const hasStudio = existsSync(studioPath);
-const { createStudio } = hasStudio ? await import(studioPath.href) : { createStudio: null as any };
-const studioTest: typeof test = hasStudio ? test : ((name: string, fn: any) => test.skip(`${name} (studio.ts not yet implemented)`, fn)) as typeof test;
+import { createStudio } from '../src/voice/studio.ts';
 
 const TOKEN = 'listener-token-' + 'x'.repeat(32);
 
@@ -46,23 +42,23 @@ async function setup(t: any, voice?: any, now?: () => number) {
   const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [], socket } as never, vault, log, index: new Index(':memory:'),
     policy: createPolicy(log), appDir, speech, voice: turn, studio, ingestAuth: createIngestAuth({ dataDir: dir }), ingest: { health: async () => ({ ok: true }) }, probe: async () => true, now });
   t.after(() => server.close());
-  const bearer = (method: string, path: string, token = TOKEN, body?: Buffer, sock = false) => new Promise<{ status: number; body: string }>((ok, bad) => {
+  const bearer = (method: string, path: string, token = TOKEN, body?: Buffer, sock = false, headers: Record<string, string> = {}) => new Promise<{ status: number; body: string }>((ok, bad) => {
     const u = new URL(server.url);
-    request({ ...(sock ? { socketPath: socket } : { host: u.hostname, port: u.port }), path, method, headers: { host: u.host, authorization: `Bearer ${token}`, 'content-type': 'audio/wav' } },
+    request({ ...(sock ? { socketPath: socket } : { host: u.hostname, port: u.port }), path, method, headers: { host: u.host, authorization: `Bearer ${token}`, 'content-type': 'audio/wav', ...headers } },
       r => { let s = ''; r.on('data', c => s += c); r.on('end', () => ok({ status: r.statusCode!, body: s })); }).on('error', bad).end(body);
   });
   return { dir, vault, server, bearer, played, seen };
 }
 
-studioTest('the listener token opens only the studio routes', async t => {
+test('the listener token opens only the studio routes', async t => {
   const f = await setup(t);
-  assert.equal((await f.bearer('GET', '/api/voice/listener-state')).status, 200);
+  assert.equal((await f.bearer('GET', '/voice/listener-state')).status, 200);
   // Every literal /api route in the server, plus parameterized samples: the listener token is refused on all of them.
   const source = await readFile(new URL('../src/server.ts', import.meta.url), 'utf8');
   const literal = [...source.matchAll(/'(\/api\/[a-z0-9/_-]+)'/g)].map(m => m[1]).filter(p => !p.endsWith('/'));
   const samples = ['/', '/index.html', '/kiwix/x', '/api/people', '/api/people/someone', '/api/events/e1', '/api/mail/mail-' + 'a'.repeat(64) + '/send',
-    '/api/proposals/p1/approve', '/api/ingest/health', '/api/agent/note', '/api/harness/sessions', '/api/ingest-tokens/0b6c6f8a-0000-4000-8000-000000000000', '/api/auth/session', '/api/auth/register/options'];
-  const routes = [...new Set([...literal, ...samples])].filter(p => p !== '/api/voice/studio' && p !== '/api/voice/listener-state');
+    '/api/proposals/p1/approve', '/api/ingest/health', '/api/agent/note', '/api/harness/sessions', '/api/ingest-tokens/0b6c6f8a-0000-4000-8000-000000000000', '/api/auth/session', '/api/auth/register/options', '/api/voice/studio', '/api/voice/listener-state'];
+  const routes = [...new Set([...literal, ...samples])];
   assert.ok(routes.length > 30, 'route list extracted');
   for (const path of routes) for (const method of ['GET', 'POST', 'PATCH', 'DELETE']) {
     const r = await f.bearer(method, path);
@@ -70,29 +66,36 @@ studioTest('the listener token opens only the studio routes', async t => {
   }
 });
 
-studioTest('studio routes refuse sessions, wrong tokens and the socket', async t => {
+test('studio routes refuse sessions, wrong tokens and the socket', async t => {
   const f = await setup(t);
   const host = `localhost:${new URL(f.server.url).port}`, mac = new Client(f.server.url, host);
   await mac.register(new Authenticator());
-  assert.equal((await mac.get('/api/voice/listener-state')).status, 401);
-  assert.equal((await mac.req('POST', '/api/voice/studio', undefined, { 'content-type': 'audio/wav' })).status, 401);
-  assert.equal((await f.bearer('GET', '/api/voice/listener-state', 'listener-token-' + 'y'.repeat(32))).status, 401);
-  assert.equal((await f.bearer('POST', '/api/voice/studio', 'short')).status, 401);
-  assert.equal((await f.bearer('GET', '/api/voice/listener-state', TOKEN, undefined, true)).status, 404);
+  assert.equal((await mac.get('/voice/listener-state')).status, 401);
+  assert.equal((await mac.req('POST', '/voice/studio', undefined, { 'content-type': 'audio/wav' })).status, 401);
+  assert.equal((await f.bearer('GET', '/voice/listener-state', 'listener-token-' + 'y'.repeat(32))).status, 401);
+  assert.equal((await f.bearer('POST', '/voice/studio', 'short')).status, 401);
+  assert.equal((await f.bearer('GET', '/voice/listener-state', TOKEN, undefined, true)).status, 404);
+  for (const headers of [{ origin: 'https://example.com' }, { cookie: mac.cookie }, { 'x-helios-session': mac.session }, { 'tailscale-user-login': 'a' }, { host }]) {
+    assert.equal((await f.bearer('GET', '/voice/listener-state', TOKEN, undefined, false, headers)).status, 403);
+  }
+  await wake(f.vault, true);
+  assert.equal((await f.bearer('POST', '/voice/studio', TOKEN, Buffer.alloc(640045))).status, 413);
+  assert.equal((await f.bearer('POST', '/voice/studio', TOKEN, Buffer.alloc(0))).status, 400);
+  assert.equal((await f.bearer('POST', '/voice/studio', TOKEN, Buffer.from('x'), false, { 'content-type': 'text/plain' })).status, 415);
   assert.equal(f.seen.length, 0);
 });
 
-studioTest('listener-state is paused until Voice.md enables the wake word', async t => {
+test('listener-state is paused until Voice.md enables the wake word', async t => {
   const f = await setup(t);
-  assert.deepEqual(JSON.parse((await f.bearer('GET', '/api/voice/listener-state')).body), { state: 'paused' });
+  assert.deepEqual(JSON.parse((await f.bearer('GET', '/voice/listener-state')).body), { state: 'paused' });
   await wake(f.vault, true);
-  assert.deepEqual(JSON.parse((await f.bearer('GET', '/api/voice/listener-state')).body), { state: 'listening', threshold: 0.7 });
+  assert.deepEqual(JSON.parse((await f.bearer('GET', '/voice/listener-state')).body), { state: 'listening', threshold: 0.7 });
   await wake(f.vault, false);
-  assert.equal((await f.bearer('POST', '/api/voice/studio', TOKEN, Buffer.from('RIFF'))).status, 409);
+  assert.equal((await f.bearer('POST', '/voice/studio', TOKEN, Buffer.from('RIFF'))).status, 409);
   assert.deepEqual(f.seen, []);
 });
 
-studioTest('a studio turn plays the reply in order and broadcasts voice states in order', async t => {
+test('a studio turn plays the reply in order and broadcasts voice states in order', async t => {
   const f = await setup(t);
   await wake(f.vault, true);
   const host = `localhost:${new URL(f.server.url).port}`, mac = new Client(f.server.url, host);
@@ -101,7 +104,7 @@ studioTest('a studio turn plays the reply in order and broadcasts voice states i
   const stream = await fetch(f.server.url + '/api/stream', { signal: ac.signal, headers: { cookie: mac.cookie } });
   const reader = stream.body!.getReader(); let sse = '';
   await reader.read();
-  const r = await f.bearer('POST', '/api/voice/studio', TOKEN, Buffer.from('RIFF....WAVE'));
+  const r = await f.bearer('POST', '/voice/studio', TOKEN, Buffer.from('RIFF....WAVE'));
   assert.equal(r.status, 200);
   assert.deepEqual(JSON.parse(r.body), { ok: true });
   assert.deepEqual(f.played, ['one', 'two']);
@@ -113,16 +116,16 @@ studioTest('a studio turn plays the reply in order and broadcasts voice states i
   assert.equal(states[1].text, 'What time is it');
 });
 
-studioTest('a failed studio turn still stands by and reports an error', async t => {
+test('a failed studio turn still stands by and reports an error', async t => {
   const voice = { close() {}, async *stream() { yield { event: 'error', data: { message: 'Speech recognition is offline' } }; } };
   const f = await setup(t, voice);
   await wake(f.vault, true);
-  const r = await f.bearer('POST', '/api/voice/studio', TOKEN, Buffer.from('RIFF'));
+  const r = await f.bearer('POST', '/voice/studio', TOKEN, Buffer.from('RIFF'));
   assert.equal(r.status, 502);
   assert.deepEqual(f.played, []);
 });
 
-studioTest('disconnect stops current playback and leaves queued sentences unplayed', async () => {
+test('disconnect stops current playback and leaves queued sentences unplayed', async () => {
   const played: string[] = [];
   let firstStarted!: () => void;
   const started = new Promise<void>(resolve => { firstStarted = resolve; });
@@ -146,7 +149,7 @@ studioTest('disconnect stops current playback and leaves queued sentences unplay
   assert.equal(states.at(-1), 'standing-by');
 });
 
-for (const invalidation of ['sign out', 'expiry']) studioTest(`a Studio turn sends no private SSE text after ${invalidation}`, async t => {
+for (const invalidation of ['sign out', 'expiry']) test(`a Studio turn sends no private SSE text after ${invalidation}`, async t => {
   let now = Date.now();
   const f = await setup(t, undefined, () => now);
   await wake(f.vault, true);
@@ -157,6 +160,6 @@ for (const invalidation of ['sign out', 'expiry']) studioTest(`a Studio turn sen
   await reader.read();
   if (invalidation === 'sign out') assert.equal((await mac.post('/api/auth/logout')).status, 200);
   else now += 31 * 86_400_000;
-  assert.equal((await f.bearer('POST', '/api/voice/studio', TOKEN, Buffer.from('RIFF'))).status, 200);
+  assert.equal((await f.bearer('POST', '/voice/studio', TOKEN, Buffer.from('RIFF'))).status, 200);
   assert.equal((await reader.read()).done, true);
 });

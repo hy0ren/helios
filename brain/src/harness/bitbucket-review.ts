@@ -44,7 +44,7 @@ export function createBitbucketReview(options:{token?:()=>Promise<string|null>;c
     if(!canonical||canonical.repository!==target.repository||canonical.number!==target.number)throw Error('Invalid Bitbucket pull request');
     if(part&&(!bitbucketRevision.test(part.revision)||!Number.isInteger(part.page)||part.page<1||part.page>maxPages))throw Error('Invalid Bitbucket diff page');
     const read=await client(), root=api+'/2.0/repositories/'+target.repository;
-    async function overview(){
+    const overview=async()=>{
       const body=await boundedJson(await read(root+'/pullrequests/'+target.number),'Bitbucket');
       const confirmed=typeof body?.links?.html?.href==='string' && bitbucketPullTarget(body.links.html.href);
       if(!confirmed||confirmed.link!==canonical.link||body.id!==target.number||body.destination?.repository?.full_name?.toLowerCase()!==target.repository)throw Error('Bitbucket returned a different pull request');
@@ -193,7 +193,7 @@ export function createBitbucketReview(options:{token?:()=>Promise<string|null>;c
     const endpoint=api+'/2.0/repositories/'+repository+'/pullrequests';
     const read=await client(), body=await boundedJson(await read(endpoint+'?'+params),'Bitbucket');
     if(!Array.isArray(body?.values)||body.values.length>20)throw Error('Bitbucket returned an unexpected pull request page');
-    const entries=body.values.flatMap(row=>{
+    const entries=body.values.flatMap((row: any)=>{
       const target=typeof row?.links?.html?.href==='string'&&bitbucketPullTarget(row.links.html.href);
       const destination=text(row?.destination?.repository?.full_name,201).toLowerCase();
       if(!target||target.repository!==repository||target.number!==row.id||destination!==repository||!states[state].includes(row.state))return [];

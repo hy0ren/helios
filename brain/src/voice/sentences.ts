@@ -48,12 +48,11 @@ export class SentenceSplitter {
       return;
     }
     if ((char === '`' || char === '~') && this.mode !== 'destination'
-      && (this.mode !== 'code' && this.mode !== 'inline' || char === this.marker)) {
+      && (this.mode !== 'inline' || char === this.marker)) {
       if (this.ticks && char !== this.marker) this.finishTicks();
       this.marker = char; this.ticks++; return;
     }
-    this.finishTicks();
-    if (this.mode === 'code') { if (char === '\n') this.codeLine = ''; return; }
+    if (this.finishTicks() === 'code') { if (char === '\n') this.codeLine = ''; return; }
     if (this.mode === 'inline') return;
     if (this.mode === 'destination') {
       if (this.destinationEscape) this.destinationEscape = false;
@@ -93,7 +92,7 @@ export class SentenceSplitter {
   }
 
   private finishTicks() {
-    if (!this.ticks) return;
+    if (!this.ticks) return this.mode;
     const ticks = this.ticks; this.ticks = 0;
     this.finishWord();
     if (this.mode === 'code') {
@@ -101,12 +100,13 @@ export class SentenceSplitter {
     } else if (this.mode === 'inline') {
       if (ticks === this.fence) this.mode = 'text';
     } else {
-      if (this.marker === '~' && ticks < 3) return;
+      if (this.marker === '~' && ticks < 3) return this.mode;
       this.fence = ticks;
       if (ticks >= 3) {
         this.emit(); this.output.push(CODE); this.mode = 'code'; this.codeLine = 'opening'; this.codeOverflow = false;
       } else this.mode = 'inline';
     }
+    return this.mode;
   }
 
   private finishWord() {

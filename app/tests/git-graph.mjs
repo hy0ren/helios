@@ -19,6 +19,7 @@ import { createChatService } from '../../brain/src/chat.ts';
 import { createHarness } from '../../brain/src/harness/session.ts';
 import { createDispatcher } from '../../brain/src/harness/dispatch.ts';
 import { check } from '../../brain/src/harness/permissions.ts';
+import { launchChrome, addPasskey } from './lib.mjs';
 
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE || join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')).href);
 
@@ -91,7 +92,7 @@ const runTool = createDispatcher({
 });
 const dataDir = join(dir, 'data');
 await mkdir(dataDir, { mode: 0o700 });
-const harness = await createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool });
+const harness = await createHarness({ vault, index, log, dataDir, homeDir: dir, backendFactory: backend, runTool });
 const city = createCity({ vault, log, agents: createAgents({ vault, log }), jobs: () => [], nextRun: () => null });
 const server = await startServer({
   config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] },
@@ -100,7 +101,7 @@ const server = await startServer({
 
 let browser;
 try {
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  browser = await launchChrome(chromium);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
@@ -112,8 +113,7 @@ try {
   await page.route('**/api/agent-models', r => r.fulfill({ json: { claude: { models: [{ id: 'sonnet', label: 'Sonnet' }] }, codex: { models: [{ id: 'gpt-project', label: 'gpt-project' }] } } }));
 
   const cdp = await context.newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  await addPasskey(cdp);
 
   await page.goto(server.url);
   await page.locator('.signin-go').click();

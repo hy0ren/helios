@@ -113,7 +113,7 @@ printf -- '---\ntype: chat\nsensitivity: local\n---\n' > "$V/Chats/zz-no-id.md"
 # A long local chat: its sensitivity line must still be found (grep -q here once SIGPIPEd sed and dropped it).
 { printf -- '---\nsensitivity: local\nid: chat-0123abcd\n'; for _ in $(seq 1 56); do head -c 4000 /dev/zero | tr '\0' 'x'; echo; done; } > "$V/Chats/zz-big.md"
 dout=$(HELIOS_VAULT="$T/vault" bash backup.sh --dry-run)
-for want in "$V/People" "$V/Briefings/Daily" "$V/.trash" "$V/Chats/private.md" "$V/System/Harness/chat-1111.jsonl" "$V/Chats/zz-no-id.md" "$V/Chats/sub/nested.md" "$V/System/Harness/chat-3333.jsonl" "$V/Chats/zz-big.md" "$V/System/Harness/chat-0123abcd.jsonl"; do
+for want in "$V/People" "$V/System/Memory" "$V/Briefings/Daily" "$V/.trash" "$V/Chats/private.md" "$V/System/Harness/chat-1111.jsonl" "$V/Chats/zz-no-id.md" "$V/Chats/sub/nested.md" "$V/System/Harness/chat-3333.jsonl" "$V/Chats/zz-big.md" "$V/System/Harness/chat-0123abcd.jsonl"; do
   grep -qF "#   $want" <<<"$dout" || fail "off-site exclude missing: $want"
 done
 ! grep -qF "public.md" <<<"$dout" || fail "cloud chat must still be backed up"
@@ -155,7 +155,7 @@ got_secret=$(HELIOS_ENV_FILE="$T/test.env" bash ../tools/secret-exec/helios-secr
 grep -qF '"$SHARED/hermes-skills"' agent-user.sh ||fail "setup must make hermes-skills: the brain can't, in root's folder"
 # Optional voice plists render without installation.
 bash install.sh --print-voice "$T/voice" >/dev/null || fail "voice template render"
-for service in whisper tts; do
+for service in whisper tts listener; do
   p="$T/voice/com.helios.$service.plist"
   plutil -lint "$p" >/dev/null || fail "plutil $service"
   ! grep -q '__[A-Z]*__' "$p" || fail "unrendered voice placeholder in $service"

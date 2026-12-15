@@ -21,7 +21,7 @@ import { createAgentApi } from '../src/agent-api.ts';
 const FAKE = fileURLToPath(new URL('./fixtures/jobs/fake-cli.mjs', import.meta.url));
 const PATCH = 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n';
 
-async function setup(t: any, scenario: (i: number) => string = () => 'ok', o: { sensitivity?: 'cloud' | 'local' } = {}) {
+async function setup(t: any, scenario: (i: number) => string = () => 'ok', o: { sensitivity?: 'cloud' | 'local'; failDiff?: boolean } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'team-jobs-')));   // git reports real paths
   const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
   const log = new EventLog(vault), agents = createAgents({ vault, log }); await agents.seed(); await agents.load();
@@ -38,19 +38,20 @@ async function setup(t: any, scenario: (i: number) => string = () => 'ok', o: { 
   const policy = createPolicy(log); policy.setAgentLookup(id => agents.get(id) ?? teamRuns.agent(id));
   const approvals = createApprovals({ log, agents, jobs: runner });
   const teams = createTeams({ vault, tools: () => ['read_file', 'write_file', 'edit_file', 'glob', 'grep', 'bash', 'knowledge_search', 'vault_search'] }); await teams.seed();
-  const teamRuns = createTeamRuns({ runner, teams, log, jobsDir: join(dir, 'jobs'), dataDir: join(dir, 'data'),
+  const makeTeamRuns = () => createTeamRuns({ runner, teams, log, jobsDir: join(dir, 'jobs'), dataDir: join(dir, 'data'),
     makeWorkspace: async (id, path, user) => { made.push([id, path, user]); },
     exec: async argv => {
       execs.push(argv);
       if (argv.includes('/usr/bin/tar')) tarListings.push(execFileSync('tar', ['-tf', argv[argv.indexOf('-xf') + 1]], { encoding: 'utf8' }).split('\n').filter(Boolean).sort());
     },
-    execOut: async argv => { execs.push(argv); return argv.includes('diff') ? PATCH : ''; },
+    execOut: async argv => { execs.push(argv); if (o.failDiff && argv.includes('diff')) throw new Error('diff failed'); return argv.includes('diff') ? PATCH : ''; },
     sensitivityOf: async () => o.sensitivity ?? 'cloud' });
+  const teamRuns = makeTeamRuns();
   const until = async (fn: () => boolean) => { for (let i = 0; i < 300 && !fn(); i++) await new Promise(r => setTimeout(r, 10)); assert.ok(fn(), 'timed out'); };
   const job = (id: string) => foldJobs(events).jobs.get(id);
   const api = createAgentApi({ vault, log, policy, approvals, delegate: teamRuns.delegate });
   const snapshot = async () => JSON.stringify(await Promise.all((await readdir(repo)).sort().map(async f => [f, f === '.git' ? (await stat(join(repo, f))).mtimeMs : await readFile(join(repo, f), 'utf8')])));
-  return { dir, repo, runner, teamRuns, calls, children, execs, made, tarListings, events, until, job, approvals, api, snapshot };
+  return { dir, repo, runner, teamRuns, makeTeamRuns, calls, children, execs, made, tarListings, events, until, job, approvals, api, snapshot };
 }
 
 test('a background team run is a job owned by helios-agent in its own workspace, and never touches the original folder', async t => {
@@ -77,6 +78,38 @@ test('when the run ends its patch is saved for Daniel, and the finish notice say
   assert.equal((await stat(saved)).mode & 0o777, 0o600);
   assert.ok(f.execs.some(a => a.slice(0, 4).join(' ') === 'sudo -n -u helios-agent' && a.includes('diff') && a.includes('--binary')), 'the diff is read as the agent user');
   assert.ok(f.events.some(e => e.type === 'notify' && String(e.detail).includes(`git -C ${f.repo} apply ${saved}`)));
+});
+
+test('once its patch is saved the run\'s workspace is removed as the agent user, and a run with no changes is cleaned too', async t => {
+  const f = await setup(t);
+  const { jobId } = await f.teamRuns.start({ team: 'web-build', task: 'add a booking form', cwd: f.repo });
+  const ws = f.made[0][1];
+  await f.until(() => f.execs.some(a => a.join(' ') === `sudo -n -u helios-agent /bin/rm -rf ${ws}`));
+  assert.ok(f.execs.findIndex(a => a.includes('diff')) < f.execs.findIndex(a => a.includes('/bin/rm')), 'the patch is read before the workspace goes');
+  await assert.rejects(stat(join(f.dir, 'data', 'team-runs', `${jobId}.run.json`)), { code: 'ENOENT' }, 'its restart record is gone too');
+});
+
+test('a patch that could not be collected keeps the workspace', async t => {
+  const f = await setup(t, () => 'ok', { failDiff: true });
+  await f.teamRuns.start({ team: 'web-build', task: 'x', cwd: f.repo });
+  await f.until(() => f.events.some(e => e.type === 'warn' && /couldn't collect/.test(String(e.title))));
+  assert.ok(!f.execs.some(a => a.includes('/bin/rm')), 'Daniel can still recover the files by hand');
+});
+
+test('after a brain restart, a run left behind has its patch collected and its workspace removed', async t => {
+  const f = await setup(t, () => 'hang');
+  const { jobId } = await f.teamRuns.start({ team: 'web-build', task: 'add a booking form', cwd: f.repo });
+  await f.until(() => f.calls.length === 1);
+  const ws = f.made[0][1];
+  // The restarted brain: a new team-run service over the same data folder; the old process is gone.
+  const again = f.makeTeamRuns(); f.execs.length = 0;
+  await again.recover();
+  const saved = join(f.dir, 'data', 'team-runs', `${jobId}.patch`);
+  assert.equal(await readFile(saved, 'utf8'), PATCH);
+  assert.ok(f.execs.some(a => a.join(' ') === `sudo -n -u helios-agent /bin/rm -rf ${ws}`));
+  assert.ok(f.events.some(e => e.type === 'notify' && String(e.detail).includes(`git -C ${f.repo} apply ${saved}`)));
+  f.execs.length = 0; await again.recover(); assert.equal(f.execs.length, 0, 'nothing is collected twice');
+  await f.runner.cancelJob(jobId);   // the fake agent the old process left running
 });
 
 test('a member started with delegate runs in the same workspace as the same user and answers the orchestrator', async t => {

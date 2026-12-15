@@ -478,13 +478,13 @@
     }).join('')}</div>` : h.empty('Nobody to reach out to today.'));
     const prose = h.panel("Herald's briefing", 'Written by Local general', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
     return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '', H.live && n.path) + h.button('Ask about this briefing', { icon: 'reticle', attrs: `data-act="ask" data-q="What should I focus on today?" data-ref="${esc(n.path || '')}"` })) +
-      cal + prose + mail + people + markets + world;
+      (isToday ? H.briefingPriorities.render() : '') + cal + prose + mail + people + markets + world;
   }
   function liveToday() {
     const list = notes('Daily');
     if (!list) return h.skeleton('Today');
     const n = list.find(n => n.date === localDate());
-    if (!n) return waiting('Today', "Herald hasn't written a briefing yet. The next one arrives at 5:30 AM.");
+    if (!n) return waiting('Today', "Herald hasn't written a briefing yet. The next one arrives at 5:30 AM.") + H.briefingPriorities.render();
     return liveDay(n, true);
   }
   function liveWeek() {
@@ -532,6 +532,7 @@
   /* ================= behaviour ================= */
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   function mount(el) {
+    const stopPriorities = H.live && H.current.page === 'today' ? H.briefingPriorities.mount(el) : null;
     const onClick = (e) => {
       const b = e.target.closest('[data-act]');
       if (!b || !el.contains(b)) return;
@@ -589,7 +590,7 @@
         b.querySelector('span').textContent = readLabel(reading);
       });
     });
-    return () => { offVoice(); el.removeEventListener('click', onClick); el.removeEventListener('change', onChange); };
+    return () => { stopPriorities?.(); offVoice(); el.removeEventListener('click', onClick); el.removeEventListener('change', onChange); };
   }
 
   H.addViews('briefing', {

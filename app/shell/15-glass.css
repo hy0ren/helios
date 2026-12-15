@@ -23,14 +23,14 @@
 .rail-secs{position:relative}
 .rail-ink{position:absolute;left:0;top:0;width:32px;height:32px;border-radius:var(--r-ctl);pointer-events:none;background:var(--glass-fill-2);
   box-shadow:inset 0 0 0 1px var(--glass-rim),inset 0 1px 0 var(--glass-hi),3px 8px 16px -8px rgba(0,0,0,.75);
-  transition:translate 460ms var(--swing),opacity var(--motion-fast) var(--ease-out)}
+  transition:translate var(--motion-ui) var(--ease-out),opacity var(--motion-fast) var(--ease-out)}
 .rail-ink::before{content:"";position:absolute;left:-8px;top:7px;bottom:7px;width:2px;background:var(--arc)}
 .rail-ink.off{opacity:0}
 .rail-ink.still{transition:none}
 .rail-btn[aria-current="page"]{background:transparent}
 .rail-btn[aria-current="page"]::before{content:none}
-.rail-btn[aria-current="page"] .ic{animation:rail-pop 420ms var(--swing)}
-@keyframes rail-pop{from{opacity:.4;scale:.6}}
+.rail-btn[aria-current="page"] .ic{animation:rail-pop var(--motion-ui) var(--ease-out)}
+@keyframes rail-pop{from{opacity:.72;scale:.94}}
 
 /* the tree's selection slides between rows the same way (10-core.js glideTree); the pill sits under the rows */
 .tree{position:relative;isolation:isolate}

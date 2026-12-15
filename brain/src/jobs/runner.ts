@@ -31,7 +31,7 @@ export function createRunner(d: RunnerDeps) {
   const exec = d.exec ?? (async ([cmd, ...args]) => { await promisify(execFile)(cmd, args); });
   const active = new Map<string, Running>(), tokens = new Map<string, string>();
   const resuming = new Set<string>();
-  const ended: ((jobId: string) => void)[] = [];
+  const ended: ((jobId: string, end: JobEnd) => void)[] = [];
   const waiters = new Map<string, ((e: JobEnd) => void)[]>(), results = new Map<string, JobEnd>();
 
   const event = (r: Running, e: Partial<HeliosEvent>) => d.log.append({ type: 'run', jobId: r.id, agent: r.agent.id, by: r.agent.n, title: r.task, ...e } as never);
@@ -85,7 +85,7 @@ export function createRunner(d: RunnerDeps) {
             while (results.size > 500) results.delete(results.keys().next().value!);
             setTimeout(() => { results.delete(r.id); }, 5 * 60_000).unref();
           }
-          for (const fn of ended) { try { fn(r.id); } catch { /* a listener never blocks the job's end */ } }
+          for (const fn of ended) { try { fn(r.id, end); } catch { /* a listener never blocks the job's end */ } }
         }
       }
       // A team member reports to its orchestrator. Standalone jobs notify Daniel when they finish or fail.
@@ -159,7 +159,7 @@ export function createRunner(d: RunnerDeps) {
       if (parsed.text) r.final = parsed.text.slice(0, 100_000);
       if (parsed.end) {
         ended = parsed.end;
-        if (!parsed.end.ok && parsed.end.cap && t !== 'local-coder' && t !== 'local-general') d.caps.hit(t, parsed.end.cap.resetsAt);
+        if (!parsed.end.ok && parsed.end.cap && (t === 'claude' || t === 'codex')) d.caps.hit(t, parsed.end.cap.resetsAt);
       }
     };
     child.stdout?.on('data', (chunk: string) => {
@@ -182,10 +182,10 @@ export function createRunner(d: RunnerDeps) {
     });
   }
 
-  async function createJob(o: { agent: string; task: string; project?: string; needs?: 'claude' | 'codex' }): Promise<JobRecord> {
+  async function createJob(o: { agent: string; task: string; project?: string; needs?: 'claude' | 'codex' }, matches?: (agent: AgentDef) => boolean): Promise<JobRecord> {
     await d.agents.load();
     const agent = d.agents.get(o.agent);
-    if (!agent) throw new Error('Unknown agent');
+    if (!agent || (matches && !matches(agent))) throw new Error('Unknown agent');
     if (agent.paused) throw new Error(`${agent.n} is paused`);
     const r: Running = { id: `job-${randomUUID()}`, agent, task: o.task, proj: o.project, needs: o.needs, phase: 'starting' };
     await start(r);
@@ -243,7 +243,7 @@ export function createRunner(d: RunnerDeps) {
     isRunning: (id: string) => active.get(id)?.phase === 'running',
     mark: async (id: string, state: 'need' | 'run', detail?: string) => { const r = active.get(id); if (r && r.phase !== 'ending') await event(r, { outcome: state, ...(detail ? { detail } : {}) }); },
     fail: async (id: string, detail: string) => { await cancelJob(id, 'fail', detail); },
-    onEnd: (fn: (jobId: string) => void) => { ended.push(fn); },
+    onEnd: (fn: (jobId: string, end: JobEnd) => void) => { ended.push(fn); },
     token: (id: string) => active.get(id)?.token,
     byToken: (token: string) => { const id = tokens.get(token), r = id ? active.get(id) : undefined; return r?.phase === 'running' && r.target ? { jobId: r.id, agent: r.agent, target: r.target } : undefined; },
   };

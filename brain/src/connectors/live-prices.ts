@@ -95,7 +95,7 @@ export function createLive(d: { yahoo?: (id: string, range: LiveRange) => Promis
     async view(id: string, range: LiveRange): Promise<LiveView | null> {
       if (!validSymbol(id)) return null;
       const listed = LIVE_SYMBOLS.find(s => s.id === id), symbol = listed ?? { id, name: id, kind: /-USD$/.test(id) ? 'crypto' as const : 'market' as const };
-      try { return await (listed?.kind === 'crypto' ? crypto : (i, n, r) => market(i, n, r, symbol.kind))(id, symbol.name, range); }
+      try { return await (listed?.kind === 'crypto' ? crypto(id, symbol.name, range) : market(id, symbol.name, range, symbol.kind)); }
       catch { return { id, name: symbol.name, kind: symbol.kind, range, status: 'unavailable', price: null, pct: null, candles: [], updatedAt: null }; }
     },
   };

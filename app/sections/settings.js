@@ -69,6 +69,8 @@
     const v = S.voice;
     return v ? h.lrow('Voice', '', select('v:voice', VOICES, v.voice, 'Voice')) +
       h.lrow('Speaking speed', '', `<span class="num" data-speed>${v.speed}×</span><input type="range" min="0.5" max="2" step="0.1" value="${v.speed}" data-set="v:speed" aria-label="Speaking speed"${saving.has('v:speed') ? ' disabled' : ''}>`) +
+      (v.listenerEnabled || v.wakeWord ? h.lrow('Studio wake word', 'Listen for “Helios” on the Studio mic. Replies play on its speakers.',
+        `<ui-switch class="set-pref-switch" data-set="v:wakeWord" aria-label="Studio wake word"${v.wakeWord ? ' default-checked' : ''}${saving.has('v:wakeWord') ? ' disabled' : ''}><ui-switch-thumb></ui-switch-thumb></ui-switch>`) : '') +
       h.lrow('Talking to Helios', 'Click the mic, or hold Control.', '') : offline();
   }
   function notificationRows() {
@@ -173,11 +175,17 @@
   const gb = (n) => (n / 2 ** 30).toFixed(n >= 100 * 2 ** 30 ? 0 : 1) + ' GB';
   const since = (s) => { const d = Math.floor(s / 86400), hrs = Math.floor(s % 86400 / 3600); return d ? `${d} day${d === 1 ? '' : 's'}, ${hrs} h` : `${hrs} h ${Math.floor(s % 3600 / 60)} min`; };
   function statusRows(hl) {
-    const st = hl.studio;
+    const st = hl.studio, backup = hl.backup;
+    const label = { ok: 'Backup verified', running: 'Backup in progress', failed: 'Backup failed', overdue: 'Backup overdue', unknown: 'No backup recorded' };
+    const issue = ['failed', 'overdue'].includes(backup?.state);
     return (st ? h.lrow('Memory', '', `<span class="num">${gb(st.memUsed)} of ${gb(st.memTotal)}</span>`) +
       h.lrow('Storage', '', `<span class="num">${gb(st.diskUsed)} of ${gb(st.diskTotal)}</span>`) +
       h.lrow('Mac up for', '', `<span class="num">${since(st.uptime)}</span>`) : '') +
+      (backup ? h.lrow(label[backup.state] || label.unknown, backup.at ? esc(new Date(backup.at).toLocaleString()) : 'Waiting for the nightly backup.',
+        issue ? '<span class="pill warn">Check backup.log</span>' : '') : '') +
       (hl.internet === false ? h.lrow('Offline', 'No internet connection right now.', '') : '') +
+      (hl.restarts?.kind === 'crash' ? h.lrow('Brain crashed and restarted', esc(`${new Date(hl.restarts.at).toLocaleString()}${hl.restarts.detail ? `: ${hl.restarts.detail}` : ''}`),
+        `<span class="pill warn" data-crashes>${hl.restarts.crashes24h} in the last day</span>`) : '') +
       (hl.restartNeeded ? h.lrow('Newer code is waiting', 'Restart Helios to use it.', '') : '');
   }
   /* Plain text for a bug report: health fields only, no tokens, paths beyond the vault name, or sign-in data. */
@@ -188,6 +196,8 @@
       line('Running since', hl.brainStartedAt || 'unknown'),
       line('Internet', hl.internet === false ? 'offline' : 'online'),
       line('Restart waiting', hl.restartNeeded ? 'yes' : 'no'),
+      line('Backup', hl.backup ? [hl.backup.state, hl.backup.at].filter(Boolean).join(' ') : 'unknown'),
+      line('Last start', hl.restarts ? `${hl.restarts.kind} at ${hl.restarts.at}${hl.restarts.crashes24h ? `, ${hl.restarts.crashes24h} crash(es) in 24 h` : ''}` : 'unknown'),
       line('Data location', '~/Helios/Vault'),
       line('Copied', new Date().toISOString())].join('\n');
   }
@@ -329,7 +339,7 @@
     H.commands.all().filter(c => c.key != null).forEach(c => {
       if (!byGroup.has(c.group)) byGroup.set(c.group, []);
       byGroup.get(c.group).push(h.lrow(esc(c.title), '',
-        `<button type="button" class="set-key" data-shortcut="${esc(c.id)}" aria-label="Change ${esc(c.title)} shortcut" title="Click to change"><kbd${c.shortcut ? '' : ' class="is-empty"'}>${esc(c.shortcut || 'Unassigned')}</kbd></button>`));
+        `<button type="button" class="set-key" data-shortcut="${esc(c.id)}" aria-label="Change ${esc(c.title)} shortcut, ${esc(c.shortcut || 'Unassigned')}" title="Click to change"><kbd${c.shortcut ? '' : ' class="is-empty"'}>${esc(c.shortcut || 'Unassigned')}</kbd></button>`));
     });
     const mac = /Mac|iP/.test(navigator.platform);
     const fixed = [['Close settings', 'Esc'], ['Search settings', mac ? '⌘ F' : 'Ctrl F'], ['Talk to Helios', mac ? 'Hold ⌃' : 'Hold Ctrl']];
@@ -339,7 +349,7 @@
   }
 
   function mount(el, key) {
-    if (!attempted) loadAll();
+    if (!attempted && key !== 'memory') loadAll();
     const search = el.querySelector('[data-settings-search]'), body = el.querySelector('[data-settings-body]'), main = el.querySelector('[data-set-main]');
     const dlg = el.closest('dialog');
     main.scrollTop = scrolls[key] || 0;
@@ -348,13 +358,15 @@
     /* Opening focuses the search, like Claude Code; a nav click that re-rendered the page keeps focus on the nav. */
     if (dlg && dlg.dataset.fresh) { delete dlg.dataset.fresh; search.focus({ preventScroll: true }); }
     else if (dlg && !el.contains(document.activeElement)) { main.tabIndex = -1; main.focus({ preventScroll: true }); }
-    const sync = () => { const t = el.querySelector('.set-head h2'); if (t) t.textContent = needle() ? 'Search results' : pages[key].title;
+    const sync = () => {
+      if (key === 'memory') H.memory?.mount(el.querySelector('[data-personal-memory]'));
+      const t = el.querySelector('.set-head h2'); if (t) t.textContent = needle() ? 'Search results' : pages[key].title;
       const acts = el.querySelector('.set-head .actions'); if (acts) acts.hidden = !!needle();
       el.querySelectorAll('.set-nav-item').forEach(a => { if (!needle() && a.getAttribute('href') === '#/settings/' + key) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
     sync();
     const change = (e) => {
       const c = e.target.closest('[data-set]'); if (!c || c.dataset.value != null) return;
-      apply(c, c.value);
+      if (!c.matches('ui-switch')) apply(c, c.value);
     };
     const apply = (c, value) => {
       const [kind, field] = c.dataset.set.split(':');
@@ -377,7 +389,7 @@
     };
     const click = (e) => {
       if (e.target.closest('[data-settings-close]')) { H.closeSettings(); return; }
-      const item = e.target.closest('.set-nav-item');
+      const item = e.target.closest('.set-nav-item, a[href="#/settings/memory"]');
       if (item && query) { query = ''; if (item.getAttribute('href') === '#/settings/' + key) { e.preventDefault(); H.rerender(); } return; }
       const shortcut = e.target.closest('[data-shortcut]');
       if (shortcut) {
@@ -421,6 +433,7 @@
       if (e.target.matches('[data-set="p:projectFollowup"]') && e.detail.value != null) apply(e.target, e.detail.value);
     }, true);
     el.addEventListener('checkedchange', e => {
+      if (e.target.matches('ui-switch[data-set="v:wakeWord"]')) apply(e.target, e.detail.value);
       if (e.target.matches('ui-switch.set-pref-switch[data-pref]')) H.prefs.set(e.target.dataset.pref,e.detail.value ? '1' : '');
     }, true);
   }
@@ -434,6 +447,9 @@
           preferenceSwitch('projectMarkdown','Live Markdown'))) +
       h.group('Notifications', notificationRows()) +
       h.group('Everything else', [['Usage', 'command', 'usage', 'Subscription limits and resets'], ['Connectors', 'connectors', 'linked', 'Linked accounts and their health'], ['Plugins', 'plugins', 'overview', 'Skills, MCP servers and tools'], ['Local models', 'command', 'models', 'Load or add models on this Mac'], ['Offline knowledge', 'command', 'knowledge', 'Libraries Helios can search'], ['Trash', 'command', 'trash', 'Restore or permanently delete']].map(([l, s, p, sub]) => h.lrow(l, sub, '', { href: `#/${s}/${p}` })).join('')) },
+    memory: { title: 'Memory', body: () => needle()
+      ? h.group('Memory', h.lrow('Personal memory', 'Review saved preferences and decisions', '', { href: '#/settings/memory' }))
+      : `<div data-personal-memory>${H.live ? h.skeletonRows(2) : offline()}</div>` },
     personalization: { title: 'Personalization', body: () =>
       h.group('Custom instructions', instructionsBlock(), { sub: 'What Helios should know about you and how it should answer. Added to every chat, on every model, including cloud models, so keep private details out.' }) },
     appearance: { title: 'Appearance', body: () =>

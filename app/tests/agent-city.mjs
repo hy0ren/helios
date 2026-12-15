@@ -10,8 +10,8 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { access, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mockApp } from './fixtures/section-assets.mjs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -53,12 +53,7 @@ let page;
 try {
   const assembled = spawnSync(process.env.PYTHON || 'python3', [join(build, 'assemble.py'), '--out', html], { encoding: 'utf8' });
   assert.equal(assembled.status, 0, `Assembly failed: ${assembled.stderr || assembled.error || assembled.stdout}`);
-  const document = await readFile(html);
-  server = createServer((req, res) => {
-    if (req.url?.split('?')[0] !== '/helios.html') { res.writeHead(404).end(); return; }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(document);
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  server = await mockApp(html);
   const url = `http://127.0.0.1:${server.address().port}/helios.html?mock=1`;
   browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });

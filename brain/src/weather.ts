@@ -118,7 +118,7 @@ export function createWeather(o: { secrets: Secrets; envFile?: string; listFile?
       const here = at && spot(at), { readings, key, city } = await configured();
       if (!key) return { need: 'setup' };
       const list = await board();
-      const places = [...(here ? [{ where: here, here: true, home: false }] : []), ...(city ? [{ where: named(city), here: false, home: true }] : []), ...list.map(q => ({ where: named(q), here: false, home: false, q }))];
+      const places: { where: string; here: boolean; home: boolean; q?: string }[] = [...(here ? [{ where: here, here: true, home: false }] : []), ...(city ? [{ where: named(city), here: false, home: true }] : []), ...list.map(q => ({ where: named(q), here: false, home: false, q }))];
       const done: (PromiseSettledResult<Reading> | undefined)[] = places.map(() => undefined);
       const all = Promise.all(places.map((p, i) => read(key, p.where, readings).then(value => { done[i] = { status: 'fulfilled', value }; }, reason => { done[i] = { status: 'rejected', reason }; })));
       let waited: ReturnType<typeof setTimeout> | undefined;

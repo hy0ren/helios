@@ -13,7 +13,7 @@ const summary = ({ id, turnId, label, createdAt, commit, automatic, before, comp
 const patch = (s: unknown) => typeof s === 'string' && s.length <= 1_333_336 && s.length % 4 === 0 && /^[a-z0-9+/]*={0,2}$/i.test(s);
 export const checkpointLabel = (s: unknown): s is string => typeof s === 'string' && !!s.trim() && s.length <= 100 && !/[\r\n\0]/.test(s);
 
-function validSnapshot(e: any): e is GitCheckpoint {
+function validSnapshot(e: any): boolean {
   return !!e && typeof e.common === 'string' && isAbsolute(e.common) && e.common.length <= 4096 && !e.common.includes('\0')
     && typeof e.repository === 'string' && /^\d+:\d+$/.test(e.repository)
     && typeof e.commit === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(e.commit)

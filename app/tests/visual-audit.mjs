@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+// HELIOS_SHOTS=/tmp/helios-shots saves the full sweep. Use --update-snapshots only after reviewing changes.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir, homedir } from 'node:os';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+
+const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), require = createRequire(import.meta.url);
+let chromium;
+for (const c of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(n => { try { return require.resolve(n); } catch { return null; } }), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
+  try { ({ chromium } = await import(pathToFileURL(c).href)); if (chromium) break; } catch {}
+}
+assert(chromium, 'Playwright required');
+assert.equal(spawnSync('python3', [join(app, 'assemble.py'), '--out', join(app, 'dist/index.html')], { encoding: 'utf8' }).status, 0);
+
+const PROTOTYPE_NAMES = ['Marcus Lee', 'Chris Novak', 'Fathom', 'Kestrel', 'Harbor & Pine', 'Lattice Pay', 'Halyard', 'Brightline', 'Northbeam', 'Chase Sapphire', 'Amex Gold',
+  'Ally', 'Fidelity', 'Atlas Knit', 'Anthelios', 'Taylor Kim', 'Northline', 'Fernway', 'Coastline Mfg', 'Kiehl', 'CeraVe', 'Philadelphia', 'Sensodyne', 'FZROX'];
+const work = await mkdtemp(join(tmpdir(), 'helios-visual-'));
+const shots = process.env.HELIOS_SHOTS;
+if (shots) await mkdir(shots, { recursive: true });
+const vault = join(work, 'vault'), home = join(work, 'home');
+await mkdir(home);
+const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const env = { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: join(home, 'Library/Application Support/Helios/brain.sock'), HELIOS_VAULT: vault,
+  HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_JOBS_DIR: join(work, 'jobs') };
+const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+let browser;
+try {
+  await new Promise((ok, bad) => { let err = ''; brain.stderr.on('data', d => { err += d; }); brain.stdout.on('data', d => { if (/listening/.test(d)) ok(); }); brain.once('exit', c => bad(new Error('brain exited ' + c + err))); });
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  await page.route(/^https:\/\//, r => r.abort());
+  await page.goto(`http://localhost:${port}/`);
+  await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => !Helios.booting && ['agents','projects','notifications','runs','chats'].every(type => Helios.data.status(type).status === 'ready'));
+  await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
+  // With no conversations yet, Chats and Comms still have a landing page.
+  const routes = await page.evaluate(() => Helios.sections.flatMap(s => {
+    const pages = Helios.listPages(s.id);
+    return (pages.length ? pages : [{ id: s.def }]).map(p => [s.id, p.id]);
+  }));
+  assert(routes.length >= 100, 'live page directory is incomplete');
+  assert(routes.some(([s,p]) => s === 'briefing' && p === 'overnight'));
+  const issues = [];
+  async function scan(name) {
+    const result = await page.evaluate(async () => {
+      const main = document.querySelector('.settings-dlg[open] .set-main') || document.getElementById('main-scroll');
+      const report = await axe.run({ runOnly: { type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','best-practice'] } });
+      return {
+        overflow: main.scrollWidth - main.clientWidth,
+        violations: report.violations.flatMap(v => v.nodes.map(n => [v.id, ...n.target, n.failureSummary]))
+      };
+    });
+    if (result.overflow > 1 || result.violations.length) {
+      issues.push({ name, ...result });
+      console.error(name, result.overflow, result.violations.map(v => v[0]));
+    }
+    if (shots) await page.screenshot({ path: join(shots, name + '.png'), animations: 'disabled' });
+  }
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    if (width === 1440) await page.evaluate(() => Helios.panel.open());
+    for (const route of routes) {
+      const name = width + '-' + route.join('-').replace(/[^a-z0-9-]/gi, '_');
+      await page.evaluate(([s,p]) => Helios.navigate(s,p), route);
+      await page.waitForFunction(([s,p]) => !Helios.booting && Helios.current.section === s && Helios.current.page === p, route);
+      await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
+      if (route.join('/') === 'briefing/overnight') await page.locator('.night-form textarea').waitFor();
+      if (route.join('/') === 'command/overview') {
+        assert(await page.evaluate(() => {
+          const rect = selector => document.querySelector(selector).getBoundingClientRect();
+          const readouts = [...document.querySelectorAll('.ov-ro')].map(n => n.getBoundingClientRect());
+          const dial = rect('.ov-stage'), status = rect('.ov-word');
+          return readouts.length === 6 && readouts.every(r => r.bottom < status.top)
+            && Math.abs(rect('.ov-rings .out').x + rect('.ov-rings .out').width / 2 - dial.x - dial.width / 2) < 2
+            && [...document.querySelectorAll('.ov-col > .mfd, .page-head h1, .page-head .sub, .ov-clock')].filter(n => n.offsetWidth).every(n => {
+              const c = n.getBoundingClientRect(), o = rect('.ov-rings .out'), x = o.x + o.width / 2, y = o.y + o.height / 2;
+              return Math.hypot(Math.max(c.left - x, 0, x - c.right), Math.max(c.top - y, 0, y - c.bottom)) >= o.width / 2;
+            });
+        }), name + ' readouts clear the voice status and the dial stays centered, touching no card or heading');
+      }
+      // Mock data is retired: an empty vault shows no prototype name and no Sample badge.
+      const stale = await page.evaluate(names => { const main = document.getElementById('main-scroll'); return [...names.filter(n => main.textContent.includes(n)), ...(main.querySelector('.page-sample') ? ['[Sample badge]'] : [])]; }, PROTOTYPE_NAMES);
+      assert.deepEqual(stale, [], name + ' still shows prototype content');
+      await scan(name);
+      if (route.join('/') === 'connectors/recommended') {
+        for (const theme of ['helios', 'luna', 'apollo']) {
+          await page.evaluate(id => HeliosTheme.set(id), theme);
+          await page.waitForFunction(() => !document.documentElement.classList.contains('theme-fade'));
+          if (theme !== 'helios') await scan(name + '-' + theme);
+          const row = page.locator('.sec-connectors .lgroup-body .lrow').first();
+          const shot = await row.screenshot({ animations: 'disabled' });
+          await compare(page, width + '-' + theme, shot);
+        }
+        await page.evaluate(() => HeliosTheme.set('helios'));
+      }
+    }
+    console.log('Scanned ' + routes.length + ' live pages at ' + width + 'px');
+  }
+  if (shots) await writeFile(join(shots, 'issues.json'), JSON.stringify(issues, null, 2));
+  assert.equal(await page.locator('.tb-sample').count(), 0, 'no Sample data chip in live mode');
+  assert.deepEqual(errors, []);
+  assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
+  assert.equal(issues.length, 0, JSON.stringify(issues.slice(0, 4), null, 2));
+} finally {
+  await browser?.close();
+  await new Promise(ok => { if (brain.exitCode !== null) return ok(); brain.once('exit', ok); brain.kill('SIGTERM'); });
+  await rm(work, { recursive: true, force: true, maxRetries: 5 });
+}
+
+// A static recommendation row includes the icon, title, description, privacy label and action.
+// Downsample in Chromium to tolerate differences in font antialiasing between machines.
+async function compare(page, name, actual) {
+  const directory = join(app, 'tests/fixtures/visual'), path = join(directory, name + '.png');
+  if (process.argv.includes('--update-snapshots')) {
+    await mkdir(directory, { recursive: true });
+    await writeFile(path, actual);
+    return;
+  }
+  const reference = await readFile(path);
+  const difference = await page.evaluate(async images => {
+    async function sample(data) {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + data;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(img.width / 4);
+      canvas.height = Math.ceil(img.height / 4);
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return { w: img.width, h: img.height, pixels: ctx.getImageData(0, 0, canvas.width, canvas.height).data };
+    }
+    const [a,b] = await Promise.all(images.map(sample));
+    if (a.w !== b.w || a.h !== b.h) return 'size changed from ' + a.w + '×' + a.h + ' to ' + b.w + '×' + b.h;
+    const changed = a.pixels.reduce((n, v, i) => n + (Math.abs(v - b.pixels[i]) > 16), 0);
+    return changed / (a.w / 4 * (a.h / 4) * 3);
+  }, [reference, actual].map(b => b.toString('base64')));
+  assert(difference < 0.025, name + ' visual regression, ' + difference + '. Inspect with HELIOS_SHOTS before updating.');
+}

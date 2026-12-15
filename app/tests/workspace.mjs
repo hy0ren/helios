@@ -28,6 +28,7 @@ import { bashTool } from '../../brain/src/harness/tools/bash.ts';
 import { createTaskTool } from '../../brain/src/harness/tools/task.ts';
 import { createSessionTools } from '../../brain/src/harness/tools/sessions.ts';
 import { check } from '../../brain/src/harness/permissions.ts';
+import { launchChrome, addPasskey } from './lib.mjs';
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE || join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')).href);
 const dir = await mkdtemp(join(tmpdir(), 'helios-workspace-'));
 const appDir = join(dir, 'app');
@@ -520,7 +521,7 @@ const bitbucketReview=createBitbucketReview({commentToken:async()=>'fixture-writ
   assert.equal(path,root+'/diff'+spec);
   return new Response('diff --git a/readme.txt b/readme.txt\n--- a/readme.txt\n+++ b/readme.txt\n@@ -1 +1 @@\n-before\n+Bitbucket review change');
 }});
-const start = () => createHarness({ vault, index, log, dataDir, backendFactory: backend, runTool, subs, grants, githubPull, githubPullPack, githubPush, githubPublish, repositoryClone, pullWatchIntervalMs:100,
+const start = () => createHarness({ vault, index, log, dataDir, homeDir: dir, backendFactory: backend, runTool, subs, grants, githubPull, githubPullPack, githubPush, githubPublish, repositoryClone, pullWatchIntervalMs:100,
   gitlabReview, bitbucketReview,
   writeGitDraft:async (kind,changes)=>{
     if(kind==='guide'){
@@ -546,7 +547,7 @@ const city = createCity({ vault, log, agents: createAgents({ vault, log }), jobs
 const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir, chat, city, harness: live, probe: async () => true });
 let browser;
 try {
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  browser = await launchChrome(chromium);
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' }), page = await context.newPage();
   page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(30000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -559,8 +560,7 @@ try {
     return r.fulfill({json:{levels,fast:null,ultra:false}});
   });
   await page.route('**/api/agent-models', r => r.fulfill({ json: { claude: { models: [{ id:'sonnet',label:'Sonnet' }] }, codex: { models: [{ id:'gpt-project',label:'gpt-project' }] } } }));
-  const cdp = await context.newCDPSession(page); await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  const cdp = await context.newCDPSession(page); await addPasskey(cdp);
   await page.goto(server.url); await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.data.list('chats').length === 8);
   const signedIn = async () => {

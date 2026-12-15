@@ -81,3 +81,18 @@ test('mail already answered, or last heard from days ago, is not carried into ev
     { id: 'mail-3', from: 'Old', subj: 'From last month', urgent: true, when: '2026-09-20T09:00:00Z' }] });
   assert.deepEqual((await f.daily.writeDaily('2026-10-28')).fm.mail.map((m: any) => m.id), ['mail-1']);
 });
+
+test('Herald only gets relevant task titles, deadlines and sources on the local model', async t => {
+  const f = await fixture(t, { commitments: async () => ({
+    items: [
+      { title: 'Send Alex slides', due: '2026-10-28 09:30', source: 'Reminders', snippet: 'unrelated private detail' },
+      { title: 'Next month', due: '2026-11-15', source: 'Todoist' },
+    ], unavailable: ['Notes'],
+  }) });
+  const note = await f.daily.writeDaily('2026-10-28');
+  assert.equal(note.fm.sensitivity, 'local');
+  assert.equal(f.routed[0].sensitivity, 'local');
+  const input = JSON.parse(f.prompts[0]);
+  assert.deepEqual(input.openTasks, [{ title: 'Send Alex slides', due: '2026-10-28 09:30', source: 'Reminders' }]);
+  assert.ok(input.unavailable.includes('Notes unavailable'));
+});

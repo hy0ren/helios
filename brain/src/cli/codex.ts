@@ -2,7 +2,7 @@ import { open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Level } from '../capabilities.ts';
-import { stream, failure, type Delta, type Event, type RunOptions } from './stream.ts';
+import { stream, failure, count, type Delta, type Event, type RunOptions } from './stream.ts';
 export type { Delta } from './stream.ts';
 
 export async function* runCodex(opts: RunOptions & { model?: string; effort?: Level; ultra?: boolean; fast?: boolean; image?: string; images?: string[] }): AsyncIterable<Delta> {
@@ -26,7 +26,10 @@ export async function* runCodex(opts: RunOptions & { model?: string; effort?: Le
         return [{ kind: 'text', text }];
       }
     }
-    if (event.type === 'turn.completed') return [{ kind: 'done', ...(sessionId ? { sessionId } : {}) }];
+    if (event.type === 'turn.completed') {
+      const input = count(event.usage?.input_tokens);   // cached tokens are already in it
+      return [{ kind: 'done', ...(sessionId ? { sessionId } : {}), ...(input ? { usage: { input } } : {}) }];
+    }
     if (event.type === 'turn.failed' || event.type === 'error') return [failure(typeof event.error?.message === 'string' ? event.error.message : typeof event.message === 'string' ? event.message : 'Codex request failed', event.error?.resets_at)];
     return [];
   }

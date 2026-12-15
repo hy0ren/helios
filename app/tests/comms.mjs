@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launchChrome } from './lib.mjs';
 
 const build = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -28,7 +29,7 @@ const html = join(await mkdtemp(join(tmpdir(), 'helios-comms-')), 'helios.html')
 const asm = spawnSync('python3', [join(build, 'assemble.py'), '--out', html], { encoding: 'utf8' });
 assert.equal(asm.status, 0, asm.stderr);
 const url = pathToFileURL(html).href;
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+const browser = await launchChrome(chromium);
 const errors = [];
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });

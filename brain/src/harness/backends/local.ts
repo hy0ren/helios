@@ -1,6 +1,8 @@
 import type { Tool } from '../tools/index.ts';
 import type { Extra } from '../../local-llm.ts';
 import { routedVia, type FreeAuth } from '../../free.ts';
+import { count } from '../../cli/stream.ts';
+import { tokensOf } from '../context-usage.ts';
 import type { HarnessContext, HarnessEvent } from '../session.ts';
 import { HISTORY_BYTES, historyNotice, historyLine, portableHistory } from './history.ts';
 
@@ -12,10 +14,10 @@ export type LocalMessage =
   | { role: 'tool'; tool_call_id: string; content: string };
 
 // One streamed completion: text deltas as they arrive, tool calls assembled from fragments.
-export async function* completion(url: string, messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal, auth?: FreeAuth, extra?: Extra):
+export async function* completion(url: string, messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal, auth?: FreeAuth, extra?: Extra, counted?: (promptTokens: number) => void):
   AsyncGenerator<{ text: string } | { thinking: string }, Call[]> {
   const response = await fetch(auth ? `${url.replace(/\/$/, '')}/chat/completions` : new URL('/v1/chat/completions', url), { method: 'POST', signal, headers: { 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth.key}` }) }, ...(auth && { redirect: 'error' as const }),
-    body: JSON.stringify({ ...(auth && { model: auth.model }), messages, stream: true, max_tokens: 4096, ...extra, tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) }) });
+    body: JSON.stringify({ ...(auth && { model: auth.model }), messages, stream: true, ...(!auth && { stream_options: { include_usage: true } }), max_tokens: 4096, ...extra, tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) }) });
   if (!response.ok || !response.body) throw Object.assign(new Error('Local model unavailable'), { status: response.status, retryAfter: response.headers.get('retry-after') });
   auth?.via?.(routedVia(response.headers));
   const decoder = new TextDecoder(), calls: Call[] = []; let buffer = '', size = 0;
@@ -30,6 +32,8 @@ export async function* completion(url: string, messages: LocalMessage[], tools: 
       if (data === '[DONE]') return calls;
       let event; try { event = JSON.parse(data); } catch { throw new Error('Invalid local model event'); }
       if (event.error) throw new Error('Local model request failed');
+      const prompt = count(event.usage?.prompt_tokens);   // llama.cpp is asked for it above; a Free provider's is read when it offers one
+      if (prompt) counted?.(prompt);
       const delta = event.choices?.[0]?.delta ?? {};
       const thought = delta.reasoning_content ?? delta.reasoning;   // llama.cpp, vLLM, Groq and OpenRouter name it either way
       if (typeof thought === 'string' && thought) yield { thinking: thought };
@@ -47,8 +51,8 @@ export async function* completion(url: string, messages: LocalMessage[], tools: 
   throw new Error('Local model ended without a result');
 }
 
-export function localHistory(ctx: HarnessContext, system: string, text: string): LocalMessage[] {
-  const retained = portableHistory(ctx.history, HISTORY_BYTES.local);
+export function localHistory(ctx: HarnessContext, system: string, text: string, budget = HISTORY_BYTES.local): LocalMessage[] {
+  const retained = portableHistory(ctx.history, budget);
   const content = retained.shortened ? system+'\n\n'+historyNotice(!!ctx.readProjectHistory) : system;
   const messages: LocalMessage[] = [{ role: 'system', content }];
   for (const line of retained.lines) {
@@ -62,6 +66,21 @@ export function localHistory(ctx: HarnessContext, system: string, text: string):
   }
   messages.push({ role: 'user', content: text });
   return messages;
+}
+
+// The conversation's part of a local prompt; the system message is counted with the base.
+export const messageTokens = (messages: LocalMessage[]) => messages.reduce((n, m) => n + (m.role === 'system' ? 0 : tokensOf(m.content + ('tool_calls' in m && m.tool_calls ? JSON.stringify(m.tool_calls) : ''))), 0);
+// History may now fill most of a local model's context, so this turn's older tool output gives way when a step would overflow it.
+const TRIMMED = 1500;
+export function fitTools(messages: LocalMessage[], room: number): LocalMessage[] {
+  let over = messageTokens(messages) - room;
+  const newest = messages.findLastIndex(m => m.role === 'tool');
+  return over <= 0 ? messages : messages.map((m, i) => {
+    if (over <= 0 || m.role !== 'tool' || i === newest || m.content.length <= TRIMMED) return m;
+    const content = m.content.slice(0, TRIMMED) + `\n[${m.content.length - TRIMMED} more characters trimmed; run the tool again if you need them]`;
+    over -= tokensOf(m.content) - tokensOf(content);
+    return { ...m, content };
+  });
 }
 
 // Helios's own loop: the model proposes, the dispatcher (ctx.runTool) decides and runs.

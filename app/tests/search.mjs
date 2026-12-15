@@ -14,6 +14,7 @@ import { createPolicy } from '../../brain/src/policy.ts';
 import { createHarness } from '../../brain/src/harness/session.ts';
 import { startServer } from '../../brain/src/server.ts';
 import { Client, Authenticator } from '../../brain/test/helpers/authenticator.ts';
+import { launchChrome } from './lib.mjs';
 
 const require = createRequire(import.meta.url); let chromium;
 for (const candidate of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(n => { try { return require.resolve(n); } catch { return null; } }), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
@@ -35,7 +36,7 @@ try {
   await index.rebuild(vault, log);
   const projectFolder=join(await realpath(work),'fixture-checkout');
   await mkdir(projectFolder);
-  harness=await createHarness({vault,index,log,dataDir:work});
+  harness=await createHarness({vault,index,log,dataDir:work,homeDir:work});
   const {id:projectId}=await harness.create({cwd:projectFolder,backend:'Codex',mode:'default'});
   await harness.renameSession(projectId,'Review release branch');
   const chat = createChatService({ vault, index, caps: new Caps(work), dataDir: work, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true,
@@ -46,7 +47,7 @@ try {
     knowledge: { registry: async () => [], update: async () => {}, search: async () => ({ results: [{ id: 'q', t: 'Public axolotl', s: 'Public source', lib: 'book', ref: '/kiwix/content/book/Q' }], offline: [] }) },
     kiwixFetch: async () => new Response('<h1>Public source</h1>', { headers: { 'content-type': 'text/html' } }) });
   const client = new Client(server.url, `localhost:${new URL(server.url).port}`); assert.equal((await client.register(new Authenticator())).status, 200);
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }); const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  browser = await launchChrome(chromium); const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await context.addCookies([{ name: 'helios_session', value: client.cookie.split('=')[1], url: server.url, httpOnly: true, sameSite: 'Strict' }]);
   await context.addInitScript(token => localStorage.setItem('helios.session', token), client.session);
   const page = await context.newPage(), errors = [], requests = [];

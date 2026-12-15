@@ -161,12 +161,14 @@ export class ModelManager {
       return { id, name, role, loaded: this.#running.get(id)?.loaded ?? false, port, sizeGB, memGB: this.#running.has(id) ? footprintGB({ sizeGB, ctx }) : 0, state: d?.state ?? 'ready', ...(d?.error ? { error: d.error } : {}) };
     });
   }
-  url(role: 'general' | 'coder'): string | null {
+  #loaded(role: 'general' | 'coder'): ModelStatus | undefined {
     // With no coder in the registry, the general model writes code. A registered coder that isn't loaded stays null.
     if (role === 'coder' && !this.#models.some(m => m.role === 'coder')) role = 'general';
-    const loaded = this.status().filter(m => m.role === role && m.loaded), m = loaded.find(m => m.id === this.#choices[role]) ?? loaded[0];
-    return m ? `http://127.0.0.1:${m.port}` : null;
+    const loaded = this.status().filter(m => m.role === role && m.loaded);
+    return loaded.find(m => m.id === this.#choices[role]) ?? loaded[0];
   }
+  url(role: 'general' | 'coder'): string | null { const m = this.#loaded(role); return m ? `http://127.0.0.1:${m.port}` : null; }
+  ctx(role: 'general' | 'coder'): number | null { const m = this.#loaded(role); return m ? this.#model(m.id).ctx : null; }
   #model(id: string): Model { const m = this.#models.find(m => m.id === id); if (!m) throw new Error(`Unknown model: ${id}`); return m; }
   #serial(fn: () => Promise<void>): Promise<void> {
     const next = this.#queue.then(fn); this.#queue = next.catch(() => {}); return next;

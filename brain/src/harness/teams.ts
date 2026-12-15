@@ -34,10 +34,11 @@ export function parseTeam(name: string, fm: any, tools: string[]): Team {
   return { name, when: typeof fm.when === 'string' ? fm.when : '', orchestrator: { model: fm.orchestrator.model }, members };
 }
 
+export const teamLines = (team: Team) => team.members.map(m => [m.role, `- ${m.role}: ${m.model}; tools ${m.tools.join(', ')}; mode ${m.mode}; review: ${m.review}`] as const);
 export function teamPrompt(team: Team): string {
   return `You lead the ${team.name} team${team.when ? ` (${team.when})` : ''}. Plan the work, then hand each part to a member with the task tool, using the member's role exactly; it brings that member's model, tools and mode. Members don't see this conversation, so give each one everything it needs.
 Members:
-${team.members.map(m => `- ${m.role}: ${m.model}; tools ${m.tools.join(', ')}; mode ${m.mode}; review: ${m.review}`).join('\n')}
+${teamLines(team).map(([, line]) => line).join('\n')}
 Review: light means you check the member's answer yourself before using it; full means Helios has a fresh reviewer check it and adds the review to the answer. Finish with what the team did and what is left.`;
 }
 

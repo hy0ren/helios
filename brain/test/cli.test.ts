@@ -21,7 +21,7 @@ for (const [name, run, fixture, expected] of [
   ['Codex', runCodex, 'codex-exec.jsonl', [
     { kind: 'text', text: 'I’ll run the probe only against `sentinel.txt` and report the raw tool results.' },
     { kind: 'text', text: '\n\nAll three calls returned the same raw error:\n\n```text\ncode-mode host is disabled\n```\n\nTool/global reporting and both `apply_patch` operations could not execute. No files were inspected or changed.\n\nHELIOS_FIXTURE_OK' },
-    { kind: 'done', sessionId: 'sanitized-thread' },
+    { kind: 'done', sessionId: 'sanitized-thread', usage: { input: 35472 } },
   ]],
 ] as const) {
   test(`${name} captured fixture emits ordered text without duplicates and done`, async t => {

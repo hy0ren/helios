@@ -28,7 +28,7 @@ export function createContacts(o: Options = {}) {
     let out: string;
     try { out = await run(bin); }
     catch (e) {
-      const code = (e as NodeJS.ErrnoException & { code?: unknown }).code;
+      const code = (e as { code?: unknown }).code;
       if (code === 'ENOENT') throw new Error(`Contacts helper missing: run bash tools/contacts/build.sh`);
       if (code === DENIED) throw new NeedsSignIn({ need: 'Needs Contacts access: System Settings › Privacy & Security › Contacts › allow helios-contacts' });
       throw new Error('Contacts export failed');

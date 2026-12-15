@@ -1,0 +1,89 @@
+/* Project window context: the header chip, its floating panel, and the divider a compaction leaves (chats-workspace-context.js). */
+.sec-chats .ws-context-chip b{font-weight:600}
+.sec-chats .ws-context-chip[aria-expanded="true"]{background:var(--hover);color:var(--ink)}
+.sec-chats .ws-context-chip.hot,.sec-chats .ws-context-chip.hot:hover{color:var(--ember-hi)}
+
+.ws-context-panel{--pad:14px;flex-direction:column;gap:0;width:352px;max-width:calc(100vw - 16px);max-height:min(600px,var(--available-height));padding:0;overflow:hidden;
+  border-radius:var(--r-float);corner-shape:squircle;font-size:var(--t-sm);line-height:1.4;transform-origin:var(--transform-origin)}
+.ws-context-panel[data-open]{display:flex;animation:surface-in 260ms var(--spring)}
+.ws-context-panel[data-ending-style]{opacity:0;transition:opacity var(--motion-fast) var(--ease-out)}
+/* the rows fade out above the pinned footer; the padding lets the last one scroll clear of the fade */
+.ws-context-scroll{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:12px var(--pad) 16px;outline:none;
+  mask-image:linear-gradient(#000 calc(100% - 16px),transparent)}
+.ws-context-scroll:has([data-body][hidden]){padding-bottom:14px;mask-image:none}
+.ws-context-panel header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:var(--t-xs)}
+.ws-context-panel ui-popover-title{font-size:var(--t-md);color:var(--ink)}
+.ws-context-note{margin-top:8px;color:var(--ink-2)}
+.ws-context-total{display:flex;align-items:baseline;justify-content:space-between;margin-top:10px;color:var(--ink-2)}
+.ws-context-total b{font-weight:600;color:var(--ink)}
+.ws-context-total b.ember{color:var(--ember-hi)}
+
+/* one tone per category, the same in the bar and beside its row: arc, ember and go for what fills fastest, then even steps of ink */
+.ws-context-panel [data-id]{--tone:var(--ink-3)}
+.ws-context-panel [data-id="messages"]{--tone:var(--arc)}
+.ws-context-panel [data-id="mcp_tools"]{--tone:var(--ember)}
+.ws-context-panel [data-id="system_tools"]{--tone:var(--go)}
+.ws-context-panel [data-id="system_prompt"]{--tone:color-mix(in srgb,var(--ink) 84%,var(--raised))}
+.ws-context-panel [data-id="skills"]{--tone:color-mix(in srgb,var(--ink) 64%,var(--raised))}
+.ws-context-panel [data-id="memory_files"]{--tone:color-mix(in srgb,var(--ink) 47%,var(--raised))}
+.ws-context-panel [data-id="custom_agents"]{--tone:color-mix(in srgb,var(--ink) 34%,var(--raised))}
+.ws-context-panel [data-id="added_since_update"]{--tone:color-mix(in oklch,var(--arc) 62%,var(--stop))}
+.ws-context-panel [data-id="autocompact_buffer"]{--tone:color-mix(in srgb,var(--ink) 22%,var(--raised))}
+.ws-context-panel [data-id="free_space"]{--tone:color-mix(in srgb,var(--ink) 9%,var(--raised))}
+.ws-context-bar{margin-top:8px;background:none}
+.ws-context-bar>i{min-width:3px;background:var(--tone)}
+
+.ws-context-panel ui-select{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}
+.ws-context-panel ui-select-label{font-size:var(--t-sm);font-weight:400;color:var(--ink)}
+.ws-context-panel [data-slot="select-trigger"]{min-width:0;height:28px;padding-inline:9px 7px;border:1px solid var(--line-2);background:transparent;font-variant-numeric:tabular-nums;--ui-icon-size:14px}
+.ws-context-panel [data-slot="select-trigger"]:hover{background:var(--hover)}
+.ws-context-panel [data-slot="select-content"]{border-color:var(--line-2);background:var(--raised)}
+.ws-context-panel [data-slot="select-item"]{font-variant-numeric:tabular-nums;--ui-icon-size:14px}
+.ws-context-help{margin-top:6px;font-size:var(--t-xs);color:var(--ink-3)}
+
+.ws-context-rows{margin-top:12px}
+.ws-context-rows:empty,.ws-context-lists:empty{display:none}
+.ws-context-rows>li{position:relative;display:grid;grid-template-columns:8px minmax(0,1fr) auto 46px;align-items:center;gap:8px;min-height:22px;color:var(--ink)}
+.ws-context-rows>li>i{width:8px;height:8px;border-radius:var(--r-sharp);background:var(--tone)}
+.ws-context-rows>[data-id="free_space"]>i{box-shadow:inset 0 0 0 1px var(--tick)}
+.ws-context-rows[data-deferred]>li>i{background:none;box-shadow:inset 0 0 0 1px var(--tick-hi)}
+.ws-context-rows .num{text-align:right;color:var(--ink-2)}
+.ws-context-name{justify-self:start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.ws-context-name{text-decoration:underline dotted var(--tick-hi);text-underline-offset:3px}
+button.ws-context-name:is(:hover,:focus-visible){text-decoration-color:currentColor}
+
+/* the fill reaches 6px past the text, 8px (plus the border) from the panel's edge */
+.ws-context-lists{display:grid;margin:12px -6px 0}
+.ws-context-lists [data-slot="collapsible-trigger"]{display:flex;gap:2px;width:100%;min-height:28px;padding:0 6px;border-radius:max(0px,calc(var(--r-float) - 9px));font-size:var(--t-sm);font-weight:400;color:var(--ink)}
+.ws-context-lists [data-slot="collapsible-trigger"]:is(:hover,:focus-visible){background:var(--hover)}
+.ws-context-lists [data-slot="collapsible-trigger"] .ic,.ws-compacted .ic{flex:none;width:14px;height:14px;color:var(--ink-3);transition:rotate var(--motion-ui) var(--spring)}
+:is(.ws-context-lists,.ws-compacted) [data-slot="collapsible-trigger"][data-open] .ic{rotate:90deg}
+.ws-context-lists [data-slot="collapsible-trigger"] .num{margin-left:auto;color:var(--ink-2)}
+.ws-context-lists ul{padding:2px 6px 8px 22px}
+.ws-context-lists li{display:flex;justify-content:space-between;gap:12px;padding-block:2px;font-size:var(--t-sm);color:var(--ink-2)}
+.ws-context-lists li>span:first-child{min-width:0;overflow-wrap:anywhere}
+
+.ws-context-panel footer{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px var(--pad) var(--pad)}
+.ws-context-panel footer>div{display:grid;min-width:0;font-size:var(--t-xs);color:var(--ink-2)}
+.ws-context-panel footer .btn{flex:none}
+.ws-context-panel footer .btn[aria-disabled="true"]{opacity:.45;cursor:default}
+/* "Compacting…" says it: no spinner over the words (shell/92-feedback.css) */
+.ws-context-panel [data-compact]:is([data-fx=busy],[data-fx=done]){color:inherit!important}
+.ws-context-panel [data-compact][data-fx]::after{content:none}
+
+/* the divider where earlier messages were summarized, opening to the summary */
+.sec-chats .ws-compacted [data-slot="collapsible-trigger"]{width:100%;min-height:28px;font:600 var(--t-sm)/1.4 var(--ui);color:var(--ink-3)}
+.sec-chats .ws-compacted [data-slot="collapsible-trigger"]:is(:hover,[data-open]){color:var(--ink)}
+.sec-chats .ws-compacted .ws-context-reset::after{width:auto;height:0;mask:none;background:none}
+.sec-chats .ws-compacted .md{margin-top:8px;padding:10px 12px;border-radius:var(--r-ctl);background:color-mix(in srgb,var(--bezel) 64%,var(--display));font-size:var(--t-md);color:var(--ink-2);overflow-wrap:anywhere}
+
+@media (max-width:639px){
+  .ws-context-panel{font-size:var(--t-md)}
+  .ws-context-panel :is(ui-select-label,[data-slot="select-trigger"],[data-slot="select-item"],[data-slot="collapsible-trigger"],li){font-size:var(--t-md)}
+  .ws-context-panel :is([data-slot="select-trigger"],[data-slot="select-item"],[data-slot="collapsible-trigger"],[data-compact]){min-height:44px}
+  .ws-context-rows>li{min-height:36px}
+  button.ws-context-name::after{content:"";position:absolute;inset:0}   /* the whole row opens the list, whose own button below is 44px */
+  .sec-chats .ws-context-chip{position:relative}
+  .sec-chats .ws-context-chip::after{content:"";position:absolute;inset:-8px -2px}
+  .sec-chats .ws-compacted [data-slot="collapsible-trigger"]{min-height:44px}
+}

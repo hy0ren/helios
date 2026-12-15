@@ -36,7 +36,11 @@
   function connect() {
     es = new EventSource('/api/stream');
     es.onopen = () => { sseOpen = true; if (opened) { H.emit('source', { type: 'reconnect' }); reload(); } opened = true; settle(); };
-    es.onerror = () => { sseOpen = false; settle(); };
+    es.onerror = () => { sseOpen = false; H.voice?.studio({ state: 'standing-by' }); settle(); };
+    es.addEventListener('voice', e => {
+      let event; try { event = JSON.parse(e.data); } catch { return; }
+      H.voice?.studio(event);
+    });
     es.addEventListener('data', (e) => {
       let type; try { type = JSON.parse(e.data).type; } catch { return; }
       H.emit('source', { type });   /* sections with their own API (Comms) refetch on their type */

@@ -40,3 +40,15 @@ Grant microphone permission to Helios in macOS Settings → Privacy & Security �
 5. Deny microphone permission, then send a typed message. Confirm the error explains how to enable the mic and typing still works.
 6. With one pending request visible, say “Helios, approve it.” On desktop, verify that the native confirmation shows the request. On the phone, review the request and tap **Continue with passkey**. Cancel the confirmation and verify nothing runs. With multiple requests visible, choose the exact request from Jobs.
 7. Open today's briefing and use “Read it to me.” Confirm only its body is spoken, without frontmatter or URL destinations.
+
+## Optional Studio wake word
+
+Push to talk works independently. The Studio listener is off by default. Its microphone opens only when the listener is running, the brain accepts its token, and **Settings → Voice → Studio wake word** is on. People near the Studio can request spoken replies, including today's briefing. Leave it off in shared spaces. Voice cannot grant approval.
+
+1. In the voice virtual environment, install `tools/voice/requirements-listener.txt` and provision openWakeWord's ONNX feature models with `python -c "import openwakeword.utils as u; u.download_models()"`. Follow the [training and acceptance guide](../tools/voice/train_wakeword.md). Keep recordings and the validated `tools/voice/helios.onnx` local.
+2. Store a unique random token (32 random bytes encoded as hex) under `VOICE_LISTENER` in the repository's private, mode 0600 `.env`. The optional listener plist reads it through the secret helper on stdin. Restart the listener after rotating it. Never put the value in a plist, URL or shell command.
+3. Render the brain plist with `HELIOS_STUDIO_LISTENER=1` in the operator's environment. Apply that brain configuration, then load the optional `com.helios.listener.plist` rendered by `--print-voice` and grant microphone access. The listener expects the default brain port, 4100. Its only token routes are `GET /voice/listener-state` and `POST /voice/studio` directly on 127.0.0.1. The regular voice API keeps its session gate.
+4. Set the calibrated `wakeThreshold` in the frontmatter of `System/Voice.md` (default 0.5, range above 0 through 1). Enable Studio wake word. Say “Helios”, wait for the chime and say “brief me”. Confirm a single ordered reply, the open app's listening, thinking and speaking states, and no self-trigger. After 900 ms of silence the listener sends one utterance, capped at 20 seconds. Audio stays in memory.
+5. Switch it off during playback. Confirm playback stops and the mic closes by the next five-second poll. A failed poll also pauses capture. Verify push to talk still works with the listener disabled.
+
+Offline checks use `python3 -m unittest discover -s tools/voice` and `PATH=/opt/homebrew/opt/node@24/bin:$PATH HELIOS_TEST_FFMPEG=/opt/homebrew/bin/ffmpeg node --test brain/test/{speech,voice-turn,studio-voice,sentences}.test.ts`. The microphone, trained model, actual latency and iPhone checks require the operator.

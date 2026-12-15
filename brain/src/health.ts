@@ -1,6 +1,7 @@
 import { totalmem, freemem, uptime } from 'node:os';
 import { readdir, stat, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Lifecycle } from './restarts.ts';
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 
 // Node gives each address 250 ms by default, so a slow first connection reads as "no internet" long before the probe's 3 s.
@@ -22,7 +23,7 @@ async function codeChanged(dir: string, since: number): Promise<boolean> {
   return times.some(t => t > since);
 }
 
-export function createHealth(probe: Probe, version: string, startedAt = new Date().toISOString(), codeDir?: string) {
+export function createHealth(probe: Probe, version: string, startedAt = new Date().toISOString(), codeDir?: string, lifecycle?: Lifecycle) {
   let internet: boolean | undefined, checkedAt = 0, checking: Promise<void> | undefined;
   const check = () => checking ??= probe().catch(() => false).then(ok => { internet = ok; checkedAt = Date.now(); checking = undefined; });
   return async () => {
@@ -39,6 +40,7 @@ export function createHealth(probe: Probe, version: string, startedAt = new Date
         uptime: uptime(), chipTempC: null,
       },
       internet: internet ?? true, brainStartedAt: startedAt, version,
+      ...(lifecycle ? { restarts: { ...lifecycle.lastRestart, crashes24h: lifecycle.crashes24h } } : {}),
       restartNeeded: codeDir ? await codeChanged(codeDir, Date.parse(startedAt)).catch(() => false) : false,
     };
   };

@@ -12,6 +12,7 @@ import { EventLog } from '../../brain/src/log.ts';
 import { createPolicy } from '../../brain/src/policy.ts';
 import { startServer } from '../../brain/src/server.ts';
 import { Client, Authenticator } from '../../brain/test/helpers/authenticator.ts';
+import { launchChrome } from './lib.mjs';
 
 const require = createRequire(import.meta.url); let chromium;
 for (const candidate of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(n => { try { return require.resolve(n); } catch { return null; } }), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
@@ -32,7 +33,7 @@ try {
   server = await startServer({ config: { vault: work, root: vault.root, port: 0, dataDir: work, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: resolve('app/dist'),
     kiwixFetch: (url, opts) => { const u = new URL(url); assert.equal(u.origin, 'http://127.0.0.1:4110'); return fetch(`http://127.0.0.1:${upstream.address().port}${u.pathname}${u.search}`, opts); } });
   const client = new Client(server.url, `localhost:${new URL(server.url).port}`); assert.equal((await client.register(new Authenticator())).status, 200);
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }); const context = await browser.newContext();
+  browser = await launchChrome(chromium); const context = await browser.newContext();
   await context.addCookies([{ name: 'helios_session', value: client.cookie.split('=')[1], url: server.url, httpOnly: true, sameSite: 'Strict' }]);
   await context.addInitScript(token => localStorage.setItem('helios.session', token), client.session);
   const page = await context.newPage(); await page.goto(server.url + '/#/command/chats');

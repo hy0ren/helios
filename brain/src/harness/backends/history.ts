@@ -9,7 +9,7 @@ export const HISTORY_BYTES = { cloud: 64_000, local: 24_000, external: 20_000 };
 const TOOL_RESULT_BYTES = 1024;
 const SUFFIX = ' … [shortened]';
 
-type Line = Pick<HistoryMessage, 'role' | 'text' | 'name'>;
+type Line = Pick<HistoryMessage, 'role' | 'text' | 'name' | 'summary'>;
 
 export function historyLine(line: Line) {
   if (line.role === 'tool') return `Earlier tool result${line.name ? ' ('+line.name+')' : ''}: ${line.text}`;
@@ -32,7 +32,7 @@ export function portableHistory(history: readonly Readonly<HistoryMessage>[], bu
     if (!item.text || item.toolCall || (item.role === 'tool' && !toolResults)) continue;
     const text = item.role === 'tool' ? shorten(item.text, TOOL_RESULT_BYTES) : item.text;
     shortened ||= text !== item.text;
-    lines.push({ role: item.role, text, ...(item.role === 'tool' && item.name ? { name: item.name } : {}) });
+    lines.push({ role: item.role, text, ...(item.role === 'tool' && item.name ? { name: item.name } : {}), ...(item.summary ? { summary: item.summary } : {}) });
   }
 
   // Allow for both attributed text and message wrappers without relying on a provider tokenizer.
@@ -53,6 +53,9 @@ export function portableHistory(history: readonly Readonly<HistoryMessage>[], bu
     kept.set(index,selected);
     remaining -= cost(selected);
   }
+  // A compaction's summary stands for everything before it, so it goes in before anything else.
+  const summary = lines.findIndex(line => line.summary);
+  if (summary >= 0) keep(summary,Math.floor(remaining/2));
   // Preserve the original request and the latest request before spending the rest on recent work.
   const first = lines.findIndex(line => line.role === 'user');
   const latest = lines.findLastIndex(line => line.role === 'user');

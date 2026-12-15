@@ -209,7 +209,7 @@
   }
   H.markets = {
     tile,
-    shell: () => h.panel('Markets', '', h.skeletonRows(4), { id: 'ov-markets', cls: 'ov-fill' }),
+    shell: () => h.panel('<a class="ov-go" href="#/briefing/markets">Markets</a>', '', h.skeletonRows(4), { id: 'ov-markets', cls: 'ov-fill' }),
     async fillOverview(el) {
       const node = el.querySelector('#ov-markets'); if (!node) return;
       const v = await H.call('GET', '/api/markets').catch(() => empty); if (!node.isConnected) return;
@@ -217,7 +217,7 @@
       const pick = id => v.rows.find(r => r.id === id), shown = ['SP500', 'NASDAQCOM', 'NASDAQQGLDI'].map(pick).filter(Boolean), held = brokerage();
       const tiles = shown.map(r => tile(r.name, value(r), delta(r), spark(r.points, rise(r), 56, 22), `${r.source}, ${day(r.date)} close.`, QUOTE[r.id])).join('') +
         (held === null ? '' : tile('Brokerage', '$' + number(held), '<span></span>', '<span></span>', 'Your brokerage account balance, from Plaid.'));
-      node.outerHTML = h.panel('Markets', shown.length ? day(shown[0].date) + ' close' : '', shown.length ? tiles : h.empty(v.need.length ? 'Add your market keys to see real prices here.' : 'Market data isn’t available right now.'), { id: 'ov-markets', cls: 'ov-fill', foot: `<a href="#/briefing/markets">${shown.length || !v.need.length ? 'Open Markets' : 'Add your market keys'}</a>` });
+      node.outerHTML = h.panel('<a class="ov-go" href="#/briefing/markets">Markets</a>', shown.length ? day(shown[0].date) + ' close' : '', shown.length ? tiles : h.empty(v.need.length ? 'Add your market keys to see real prices here.' : 'Market data isn’t available right now.'), { id: 'ov-markets', cls: 'ov-fill' });
     },
   };
 })();

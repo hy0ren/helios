@@ -1,3 +1,5 @@
+import { createStudio, pipePlayer } from './voice/studio.ts';
+import { createMemory } from './memory.ts';
 import { createSpeech } from './voice/speech.ts';
 import { createRestart } from './restart.ts';
 import { createVoiceTurn } from './voice/turn.ts';
@@ -11,6 +13,7 @@ import { EventLog } from './log.ts';
 import { Index } from './index-db.ts';
 import { createPolicy } from './policy.ts';
 import { createAgents } from './agents.ts';
+import { createOvernight } from './jobs/overnight.ts';
 import { createRunner } from './jobs/runner.ts';
 import { createTeamRuns, type TeamRuns } from './jobs/team-run.ts';
 import { createComms, type Comms } from './comms.ts';
@@ -68,6 +71,7 @@ import { createMarketMood } from './connectors/market-mood.ts';
 import { createRealEstate } from './connectors/real-estate.ts';
 import { createWeather } from './weather.ts';
 import { headlines } from './connectors/news.ts';
+import { commitments } from './briefing/commitments.ts';
 import { createDaily } from './briefing/daily.ts';
 import { createReviews } from './briefing/review.ts';
 import { streamLocal } from './local-llm.ts';
@@ -102,6 +106,7 @@ import { createGithubPush } from './harness/github-push.ts';
 import { createGithubPublish } from './harness/github-publish.ts';
 import { importLinkedIn } from './connectors/linkedin.ts';
 import { localDay } from './dates.ts';
+import { startLifecycle } from './restarts.ts';
 
 const config = loadConfig(process.env);
 const unsafeVault = vaultProblem(config.vault);
@@ -111,6 +116,7 @@ await vault.ensureLayout();
 const log = new EventLog(vault);
 await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
 await chmod(config.dataDir, 0o700); // mkdir's mode is ignored when the directory already exists
+const lifecycle = await startLifecycle({ dir: config.dataDir, errLog: join(homedir(), 'Library/Logs/Helios/brain.err.log') });
 const index = new Index(`${config.dataDir}/index.db`);
 // Buffer live log and file changes until the rebuilt index is ready.
 log.on(e => index.apply(e));
@@ -142,14 +148,19 @@ const connectorsEnabled = process.env.HELIOS_CONNECTORS_DISABLED !== '1';
 // Tests run with connectors off, maybe on a Mac with the agent users set up: that brain leaves them and their shared folder alone.
 const jobsDir = process.env.HELIOS_JOBS_DIR ?? (connectorsEnabled ? '/Users/Shared/Helios/Jobs' : join(config.dataDir, 'jobs'));
 const free = createFree({ secrets });
-const capabilities = createCapabilities();
+const capabilities = createCapabilities(process.env.HELIOS_TEST_NO_EXTERNAL === '1' ? { probe: async () => ({ models: [] }) } : {});
 const instructions = createInstructions(vault);
+const memory = createMemory(vault);
 const skills = createSkills({ vault });
-const chat = createChatService({ vault, index, models, caps, capabilities, free, geminiKey: () => secrets.get('GEMINI_API_KEY'), dataDir: config.dataDir, ground: createGround(knowledge), instructions: instructions.text, skills });
+const chat = createChatService({ vault, index, models, caps, capabilities, free, geminiKey: () => secrets.get('GEMINI_API_KEY'), dataDir: config.dataDir, ground: createGround(knowledge), instructions: instructions.text, memory, skills });
 // Brain data (sessions, passkeys, socket) is never inside a harness tool's reach.
 const protectedPaths = [config.dataDir];
 // "Helios, brief me": today's Herald briefing, read by the local TTS.
 const voice = createVoiceTurn({ speech, chat, briefing: () => vault.read(`Briefings/Daily/${localDay()}.md`).then(n => n.body, () => null) });
+const voiceTools = (file: string) => fileURLToPath(new URL('../../tools/voice/' + file, import.meta.url));
+const studio = process.env.HELIOS_STUDIO_LISTENER === '1' ? createStudio({
+  voice, speech, token: () => secrets.get('voice-listener'), play: pipePlayer(voiceTools('.venv/bin/python'), voiceTools('play.py')),
+}) : undefined;
 // Cursor, OpenCode, Hermes and Antigravity work as helios-agent in folders Daniel granted (ops/grant-folder.sh).
 const grants = createGrants();
 // A granted folder's own .helios/ only narrows; Always allow there is kept in brain data (permissions.ts).
@@ -302,8 +313,9 @@ if (connectorsEnabled) {
   if (markets.isStale()) void markets.refresh().catch(e => console.error('helios: market refresh failed', e.message));
 }
 // Herald: a source that needs sign-in becomes one "unavailable" line in the briefing.
-const needs = (id: string) => { const c = connectors.records().find(r => r.id === id) as { need?: string } | undefined; if (c?.need) throw new Error(`${c.id === 'gmail' ? 'Gmail' : 'Google Calendar'} needs you to sign in again`); };
+const needs = (id: string) => { const c = connectors.records().find(r => r.id === id) as { need?: string } | undefined; if (c?.need) throw new Error(`${id === 'gmail' ? 'Gmail' : 'Google Calendar'} needs you to sign in again`); };
 const herald = createDaily({ vault, log, models, local: streamLocal, sources: {
+  commitments: () => commitments(vault, index.list('notes')),
   mail: async () => { needs('gmail'); return index.list('mail') as any[]; },
   events: async date => { needs('gcal'); return (index.list('events') as any[]).filter(e => e.date === date); },
   holdings: async () => index.list('holdings') as any[],
@@ -391,6 +403,13 @@ if (agentUser) teamRuns = createTeamRuns({ runner, teams, log, jobsDir, dataDir:
   exec: async ([cmd, ...args]) => { await promisify(execFile)(cmd, args); },
   execOut: async ([cmd, ...args]) => (await promisify(execFile)(cmd, args, { maxBuffer: 64 * 1024 * 1024 })).stdout,
   sensitivityOf: folderSensitivity });
+await teamRuns?.recover().catch(e => console.error('helios: team runs', (e as Error).message));
+const overnight = await createOvernight(config.dataDir, runner, agents, teams, teamRuns).catch(() => {
+  console.error('helios: overnight queue unavailable. Check overnight.json before scheduling work.');
+  return undefined;
+});
+const tickOvernight = () => { void overnight?.tick().catch(() => console.error('helios: overnight scheduling failed')); };
+// The first run waits for the agent API to be listening.
 // Product reorder reminders, five days before a product runs out. Like Herald, off with connectors (tests), so a fresh brain logs no catch-up run.
 if (connectorsEnabled) scheduler.add({ id: 'wellness-reorders', when: 'daily 09:00', run: async () => { await remindReorders(vault, log, localDay()); } });
 // The Financial pages' figures: read-only, from Plaid's notes and cached transactions (two years).
@@ -400,21 +419,24 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ config, vault, log, index, policy, appDir, version, schedule: () => scheduler.list(), codeDir: fileURLToPath(new URL('.', import.meta.url)), models, caps, capabilities, chat, speech, instructions, keys: () => keyStatus(secrets), voice, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub, skills,
+try { server = await startServer({ overnight, config, vault, log, index, policy, appDir, version, schedule: () => scheduler.list(), codeDir: fileURLToPath(new URL('.', import.meta.url)), lifecycle, models, caps, capabilities, chat, speech, instructions, memory, keys: () => keyStatus(secrets), voice, studio, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub, skills,
   restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }
 scheduler.start();
+const overnightTimer = setInterval(tickOvernight, 15000);
+tickOvernight();
 const stopWorktreeActions=startWorktreeActions({harness,dataDir:config.dataDir,protectedPaths:[vault.root,config.dataDir],log});
 const { url } = server;
 let stopping = false;
 const stop = async () => {
   if (stopping) return;
-  stopping = true; watcher.close(); clearInterval(capsTimer); await capabilities.close(); await mcpTools.close();
+  stopping = true; watcher.close(); clearInterval(capsTimer); clearInterval(overnightTimer); await capabilities.close(); await mcpTools.close();
   await scheduler.close();
   await stopWorktreeActions();
   await server.close();
   connectorCache.close();
+  await lifecycle.markClean();   // a start with no clean stop before it counts as a crash
 };
 const restart = createRestart(stop);
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => {

@@ -30,7 +30,7 @@
     const n = H.notify && H.notify.unread ? H.notify.unread() : 0;
     const bell = nav.querySelector('[data-tab="inbox"]');
     bell.querySelector('.ph-dot').hidden = !n;
-    bell.setAttribute('aria-label', n ? `Notifications, ${n} unread` : 'Notifications');
+    bell.setAttribute('aria-label', n ? `Alerts, ${n} unread` : 'Alerts');
   }
 
   function pages() { document.getElementById('side').classList.toggle('tree-open'); }

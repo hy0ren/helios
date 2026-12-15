@@ -5,24 +5,20 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
-import { tmpdir, homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import { loadChromium, launchChrome, addPasskey, freePort } from './lib.mjs';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), require = createRequire(import.meta.url);
-let chromium;
-for (const c of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(n => { try { return require.resolve(n); } catch { return null; } }), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
-  try { ({ chromium } = await import(pathToFileURL(c).href)); if (chromium) break; } catch {}
-}
-assert(chromium, 'Playwright required');
+const chromium = await loadChromium();
 assert.equal(spawnSync('python3', [join(app, 'assemble.py'), '--out', join(app, 'dist/index.html')], { encoding: 'utf8' }).status, 0);
 
 const work = await mkdtemp(join(tmpdir(), 'helios-markets-'));
 const vault = join(work, 'vault'), home = join(work, 'home');
 await mkdir(join(vault, 'Helios'), { recursive: true }); await mkdir(home);
-const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const port = await freePort();
 const env = { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: join(home, 'Library/Application Support/Helios/brain.sock'), HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home };
 const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 const row = (id, name, group, unit, value, prev, pct, date = '2026-11-06') => ({ id, name, group, unit, value, prev, change: Math.round((value - prev) * 100) / 100, pct, date, points: [prev - 3, prev, value], source: group === 'supply' ? 'EIA' : 'FRED' });
@@ -36,13 +32,12 @@ const data = { fetchedAt: '2026-11-07T12:00:00Z', need: [], failed: ['Wheat, mon
 let browser;
 try {
   await new Promise((ok, bad) => { let err = ''; brain.stderr.on('data', d => { err += d; }); brain.stdout.on('data', d => { if (/listening/.test(d)) ok(); }); brain.once('exit', c => bad(new Error('brain exited ' + c + err))); });
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  browser = await launchChrome(chromium);
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  await addPasskey(cdp);
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.current.section);
@@ -117,7 +112,7 @@ try {
   await tiles.first().waitFor();
   assert.deepEqual(await tiles.locator('.n').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' '))), ['S&P 500 7,376.86', 'Nasdaq 24,579.42', 'Gold index 3,120.50', 'Brokerage $18,430.12']);
   assert.equal(await main.locator('#ov-markets .delta').first().textContent(), '+0.37%');
-  assert.equal(await main.locator('#ov-markets a', { hasText: 'Open Markets' }).getAttribute('href'), '#/briefing/markets');
+  assert.equal(await main.locator('#ov-markets .ov-go', { hasText: 'Markets' }).getAttribute('href'), '#/briefing/markets');
   assert.deepEqual(await tiles.evaluateAll(n => n.map(e => e.tagName === 'A' ? e.getAttribute('href') : 'none')), ['#/briefing/quote%3A%5EGSPC', '#/briefing/quote%3A%5EIXIC', '#/briefing/quote%3AGC%3DF', 'none'], 'the tiles open quotes, brokerage stays put');
 
   await page.evaluate(() => Helios.navigate('briefing', 'markets'));

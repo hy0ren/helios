@@ -147,7 +147,7 @@
       const st = o.status || 'ok';
       const cls = ['mfd', o.bare ? 'bare' : '', st === 'you' ? 'attn' : '', o.cls || ''].filter(Boolean).join(' ');
       const tone = st === 'you' ? ' ember' : '';
-      const head = (title || meta || o.head) ? `<header class="mfd-head">${title ? `<h3>${title}</h3>` : '<span></span>'}${meta ? `<span class="ro${tone}">${meta}</span>` : ''}${o.head ? `<div class="mfd-actions">${o.head}</div>` : ''}</header>` : '';
+      const head = (title || meta || o.head) ? `<header class="mfd-head">${title ? `<h2>${title}</h2>` : '<span></span>'}${meta ? `<span class="ro${tone}">${meta}</span>` : ''}${o.head ? `<div class="mfd-actions">${o.head}</div>` : ''}</header>` : '';
       return `<section class="${cls}" data-s="${esc(st)}"${o.id ? ` id="${esc(o.id)}"` : ''}${ai(o.ai, o.kind, o.actions)}${o.ai ? ' tabindex="0"' : ''}>${head}${bodyHtml || ''}${o.foot ? `<div class="mfd-foot">${o.foot}</div>` : ''}</section>`;
     },
     /* Utility pages: a titled group of rows (DESIGN.md 3). opts: sub (one line under the title), actions (HTML at the right), id */
@@ -309,6 +309,7 @@
       { id: 'knowledge', label: 'Offline knowledge', icon: 'book' },
       { id: 'inbox', label: 'Notifications', icon: 'bell' },
       { id: 'log', label: 'Activity log', icon: 'history' },
+      { id: 'timeline', label: 'Timeline', icon: 'activity' },
       { id: 'trash', label: 'Trash', icon: 'trash' },
       { id: 'usage', label: 'Usage', icon: 'chart' }
     ] },
@@ -330,6 +331,7 @@
       /* Jobs moved here from Command center (Dec 1): Briefings is where everything that runs on its own lives */
       { group: true, label: 'Jobs', key: 'jobs', items: [
         { id: 'jobs', label: 'All jobs', icon: 'activity', kind: 'job', badge: { text: '2 running', tone: 'run' } },
+        { id: 'overnight', label: 'Overnight', icon: 'clock' },
         { id: 'schedule', label: 'Schedule', icon: 'clock' }
       ] },
       /* Markets lives in Briefings (Nov 22); its views register here from sections/markets*.js */
@@ -423,6 +425,7 @@
     { id: 'settings', label: 'Settings', icon: 'settings', def: 'general', hidden: true, tree: [
       { id: 'general', label: 'General', icon: 'settings' },
       { id: 'personalization', label: 'Personalization', icon: 'user' },
+      { id: 'memory', label: 'Memory', icon: 'note' },
       { id: 'appearance', label: 'Appearance', icon: 'moon' },
       { id: 'models', label: 'Models', icon: 'cpu' },
       { id: 'voice', label: 'Voice', icon: 'mic' },
@@ -504,12 +507,49 @@
   /* Settings closes back to the page Daniel opened it from */
   H.closeSettings = () => { const f = H.settingsFrom || { section: 'command', page: 'overview' }; H.navigate(f.section, f.page); };
 
+  const loading = new Map(), loaded = new Set();
+  let navigation = 0, failedScript = false;
+  function loadSection(url) {
+    if (!loading.has(url)) {
+      const script = document.createElement('script');
+      const done = new Promise(resolve => {
+        script.onload = () => { loaded.add(url); resolve(true); };
+        script.onerror = () => { script.remove(); resolve(false); };
+      });
+      loading.set(url, done.finally(() => loading.delete(url)));
+      script.src = url;
+      document.head.append(script);
+    }
+    return loading.get(url);
+  }
+
   function route() {
+    const ticket = ++navigation;
+    const main = $('#main-scroll');
+    main.removeAttribute('aria-busy');
+    failedScript = false;
     let { sid, pid, query, qs } = parseHash();
     const moved = MOVED[sid + '/' + pid];
     if (moved) [sid, pid] = moved;
     const sec = section(sid) || H.sections[0];
     const page = pid || lastPage[sec.id] || sec.def;
+    const scripts = H.sectionScripts;
+    const url = scripts?.[sec.id + '/' + page.split(':')[0]] || scripts?.[sec.id];
+    if (typeof url === 'string' && !loaded.has(url)) {
+      const hash = location.hash;
+      main.setAttribute('aria-busy', 'true');
+      loadSection(url).then(ok => {
+        if (navigation !== ticket || location.hash !== hash) return;
+        main.removeAttribute('aria-busy');
+        if (ok) route();
+        else { failedScript = true; showPage(sec, page, query, qs); }
+      });
+      return;
+    }
+    showPage(sec, page, query, qs);
+  }
+
+  function showPage(sec, page, query, qs) {
     /* Settings is a modal over the page it was opened from; opened by link, that page renders underneath first. */
     if (sec.id === 'settings' && !$('#main-scroll').firstElementChild) {
       const f = H.settingsFrom || { section: 'command', page: 'overview' };
@@ -565,7 +605,9 @@
       sectionLabel: sec.label, node: hit ? hit.node : null, parent: hit ? hit.parent : null, label: labelFor(sec, page, hit) };
 
     if (cleanup) { try { cleanup(); } catch (e) { record('View cleanup failed: ' + (e.stack || e.message)); } cleanup = null; }
-    const view = booting ? { live: true, render: (c) => h.skeleton(c.label) } : H.viewFor(sec.id, page);
+    const view = failedScript ? { live: true, render: c => h.pageHead(c.label, 'Couldn’t load this page. Check your connection and try again.',
+      h.button('Try again', { variant: 'quiet', icon: 'refresh', attrs: 'data-retry-section' })) }
+      : booting ? { live: true, render: c => h.skeleton(c.label) } : H.viewFor(sec.id, page);
     let html;
     try { html = view.render(ctx); }
     catch (e) { record(`View ${sec.id}/${page} failed: ${e.stack || e.message}`); html = errorView(ctx, e); }
@@ -1344,6 +1386,7 @@
     });
     document.addEventListener('click', (e) => {
       if (side.classList.contains('tree-open') && !side.contains(e.target) && !rail.contains(e.target) && !e.target.closest('.menu,#tb-side')) side.classList.remove('tree-open');
+      if (e.target.closest('[data-retry-section]')) route();
       if (e.target.closest('[data-reload]')) H.rerender();
     });
     $('#tb-side').addEventListener('click', toggleSide);

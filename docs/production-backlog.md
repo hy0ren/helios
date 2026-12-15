@@ -34,10 +34,10 @@ The tests are good, but nothing runs them unless someone remembers to.
 Backups and logs now look after themselves nightly; what remains is proving a restore works and seeing crashes without opening log files.
 
 - [ ] **Restore drill.** Restore one snapshot to a temp folder and diff a few notes against the vault, then write the steps in `ops/README.md`. A nightly `restic check` proves the repository is readable, not that a restore gives back the right files.
-- [ ] **Brain restarts shown in the app.** Uncaught brain crashes land in `~/Library/Logs/Helios/brain.err.log` and launchd restarts the brain silently. Show the last restart time and reason on Studio health, so a crash loop is visible.
+- [x] **Brain restarts shown in the app.** Uncaught brain crashes land in `~/Library/Logs/Helios/brain.err.log` and launchd restarts the brain silently. Show the last restart time and reason on Studio health, so a crash loop is visible.
 - [ ] **Backup failures shown in the app.** A failed nightly backup only writes to `backup.log`. Surface the last backup time and result on Studio health or as a notification.
 - [ ] **Dependency upkeep.** Run `npm audit` and `npm outdated` monthly. Open majors as of Dec 7: `ink` 6 to 8 (CLI), `web-push` 3 to 4, `@simplewebauthn/server` 14.0.3 to 14.1.0 (pinned on purpose: bump with its tests).
-- [ ] **Team runs leave workspaces behind.** Team workspaces and staged tars are never cleaned up, and a brain restart in the middle of a run marks it failed without collecting its patch (CLI harness Task 12 ledger).
+- [x] **Team runs leave workspaces behind.** Team workspaces and staged tars are never cleaned up, and a brain restart in the middle of a run marks it failed without collecting its patch (CLI harness Task 12 ledger).
 
 ## Performance on the phone
 

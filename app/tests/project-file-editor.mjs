@@ -78,7 +78,7 @@ try {
     '<form action="/preview-fixture/form"><button>Send</button></form></main></body></html>',
   ].join(''));
   const index=new Index(':memory:'), log=new EventLog(vault);
-  const harness=await createHarness({vault,index,log,dataDir,backendFactory:()=>{throw Error('No model needed');}});
+  const harness=await createHarness({vault,index,log,dataDir,homeDir:dir,backendFactory:()=>{throw Error('No model needed');}});
   server=await startServer({config:{vault:dir,root:vault.root,port:0,dataDir,owner:'',hosts:[]},
     vault,index,log,policy:createPolicy(log),appDir,harness,probe:async()=>true});
   const {id}=await harness.create({cwd,dirs:[companion],backend:'Local coder',mode:'plan'});

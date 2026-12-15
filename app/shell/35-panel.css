@@ -102,3 +102,5 @@
 .menu .mi-label{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:500}
 .menu .mi-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:var(--r-ctl);background:var(--raised);color:var(--ink-2);font-size:var(--t-xs);font-weight:500;line-height:1.45}
 .menu .mi-badge-info{width:12px;height:12px;flex:none;opacity:.8}
+
+.hp-start{margin:12px 4px;color:var(--ink-2);font-size:var(--t-md);line-height:1.55}

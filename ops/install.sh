@@ -15,6 +15,9 @@ render() { # $1 label, $2 outdir
   if [ -n "${HELIOS_VAULT:-}" ]; then
     env="$env<key>HELIOS_VAULT</key><string>$(xml "$HELIOS_VAULT")</string>"
   fi
+  if [ "${HELIOS_STUDIO_LISTENER:-}" = 1 ]; then
+    env="$env<key>HELIOS_STUDIO_LISTENER</key><string>1</string>"
+  fi
   if [ -n "${HELIOS_VOICEBOX_PROFILE:-}" ]; then # speech through the local Voicebox app instead of whisper/tts
     env="$env<key>HELIOS_VOICEBOX_PROFILE</key><string>$(xml "$HELIOS_VOICEBOX_PROFILE")</string>"
   fi
@@ -59,7 +62,7 @@ if [ "${1:-}" = --print ] || [ "${1:-}" = --print-voice ]; then
   d=${2:?print mode needs a directory}
   mkdir -p "$d"
   labels=(com.helios.brain com.helios.backup)
-  if [ "$1" = --print-voice ]; then labels=(com.helios.whisper com.helios.tts); fi
+  if [ "$1" = --print-voice ]; then labels=(com.helios.whisper com.helios.tts com.helios.listener); fi
   for l in "${labels[@]}"; do render "$l" "$d"; cat "$d/$l.plist"; done
   exit 0
 fi

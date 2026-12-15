@@ -17,14 +17,17 @@ async function bounded(path: string): Promise<string | null> {
 
 // Project memory and @mentions become prompt text only. A mentioned note raises the
 // session's sensitivity before routing, so a local note can never reach a cloud model.
+// files: filled with the memory files it read, for the Context panel's count.
 export function createContext(o: { vault: Pick<Vault, 'list' | 'read' | 'sensitivityFor'> }) {
-  return async (config: Readonly<HarnessConfig>, ctx: HarnessContext, text: string): Promise<string> => {
+  return async (config: Readonly<HarnessConfig>, ctx: Pick<HarnessContext, 'updateSensitivity'>, text: string, files?: { name: string; text: string }[]): Promise<string> => {
     const parts: string[] = [];
     // The session stored cwd canonical; if it now resolves elsewhere it was swapped for a link: no memory from there.
     const cwd = await realpath(config.cwd).catch(() => null);
     if (cwd === config.cwd) for (const name of MEMORY) {
       const body = await bounded(join(cwd, name));
-      if (body?.trim()) parts.push(`Project memory (${name}):\n${body}`);
+      if (!body?.trim()) continue;
+      parts.push(`Project memory (${name}):\n${body}`);
+      files?.push({ name, text: parts.at(-1)! });
     }
     const mentions = [...text.matchAll(REFERENCES)].filter(match=>!match[1]).slice(0,10);
     for (const m of mentions) {

@@ -9,3 +9,10 @@
 .sec-command.view-inbox .nf-row:not(.read) .lrow-title{font-weight:600}
 .sec-command.view-inbox .nf-row.read .lrow-title{font-weight:400;color:var(--ink-2)}
 .sec-command.view-inbox .nf-done{color:var(--ink-2)}
+
+@container main (max-width:560px){
+  .sec-command.view-inbox .nf-row{gap:8px;align-items:start}
+  .sec-command.view-inbox .nf-row .lrow-main{overflow-wrap:anywhere}
+  .sec-command.view-inbox .nf-row .lrow-trail{flex-wrap:wrap}
+  .sec-command.view-inbox .nf-seg{max-width:100%;overflow-x:auto}
+}

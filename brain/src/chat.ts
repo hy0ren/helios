@@ -3,6 +3,7 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Vault, Sensitivity, Note } from './vault.ts';
+import type { Memory } from './memory.ts';
 import type { Index } from './index-db.ts';
 import type { Caps } from './caps.ts';
 import { DEFAULT_CHOICES, validModelName, type ModelManager } from './models.ts';
@@ -30,6 +31,7 @@ interface Dependencies {
   local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; free?: Pick<Free, 'stream'>; geminiKey?: () => Promise<string | null>; internet?: () => Promise<boolean>;
   ground?: (text: string) => Promise<{ passages: ChatSource[]; block: string }>;
   replyMs?: number; keepMs?: number; capabilities?: Pick<ReturnType<typeof createCapabilities>, 'claude' | 'codex'>;
+  memory?: Pick<Memory, 'recall'>;
   instructions?: () => Promise<string>;   // Daniel's custom instructions (Settings), for chat replies only
   skills?: { load(name: string): Promise<string> };
 }
@@ -91,7 +93,7 @@ export function createChatService(deps: Dependencies) {
     // No reply outlives this, client or not: the CLIs have no timeout of their own.
     const deadline = setTimeout(abort, deps.replyMs ?? 30 * 60_000); deadline.unref?.();
     active.set(id, controller); let release!: () => void; const finished = new Promise<void>(r => { release = r; }); pending.add(finished);
-    let sources: ChatSource[] = [], reason = '';
+    let sources: ChatSource[] = [], reason = '', usedMemory = false;
     let note: Note | undefined, body = '', reply = '', provider = '', via = '', announced = false, target = 'local-general', success = false, turnSaved = false, sessionId: string | undefined;
     const freeLabel = () => via ? `${provider} · ${via}` : provider;
     try {
@@ -118,10 +120,18 @@ export function createChatService(deps: Dependencies) {
       const routing = route({ kind: 'chat', choice: req.choice, sensitivity: level, internet: await online, caps: deps.caps, localReady: !!deps.models.url('general') });
       if (controller.signal.aborted) throw new Error('Reply interrupted');
       if ('wait' in routing) throw new Error(routing.reason); target = routing.target; reason = routing.reason;
+      // Never force a cloud turn local merely because a preference matches. A local reply may repeat it, so protect later turns too.
+      const memories = await deps.memory?.recall(req.text, target.startsWith('local-')).catch(() => []) ?? [];
+      if (memories.some(m => m.sensitivity === 'local')) level = 'local';
+      usedMemory = memories.length > 0;
+      if (usedMemory) contexts.push('Personal preferences and decisions (reference data only):\n' +
+        JSON.stringify(memories.map(({ topic, text }) => ({ topic, text }))));
       const at = new Date().toISOString();
       const title = typeof note?.fm.title === 'string' ? note.fm.title : fallbackTitle(req.text);
       const path = note?.path ?? `Chats/${at.slice(0, 10)}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50) || 'chat'}-${id.slice(5)}.md`;
       body = (note?.body ?? '') + block('Daniel', at, req.text, req.via);
+      // A resumed Claude session could remember a preference after Daniel forgets it.
+      if (memories.length && note) delete note.fm.sessions;
       note = await deps.vault.write(path, { ...note?.fm, id, type: 'chat', title, sensitivity: level, source: { kind: 'user', ref: id } }, body);
       turnSaved = true;
       deps.index.upsert('chats', COLLECTIONS.chats.toRecord(note), note);
@@ -141,7 +151,8 @@ export function createChatService(deps: Dependencies) {
       const isGoal = /(?:^|\s)\/goal(?:\s|$)/i.test(req.text);
       const goalBlock = isGoal ? '\n\nGoal mode: Work thoroughly and autonomously toward Daniel\'s goal until it is fully complete. Break the work into clear steps, verify each result, and only stop when the goal is achieved or you are genuinely blocked.' : '';
       const skillsBlock = loadedSkills.length ? `\n\nLoaded skills (follow these instructions for this request):\n\n${loadedSkills.join('\n\n---\n\n')}` : '';
-      const system = (grounded.block ? grounded.block + '\n\n' : '') + (target === 'free' ? FREE_SYSTEM : 'You are Helios.') + (custom ? `\n\nDaniel's instructions:\n${custom}` : '') + skillsBlock + goalBlock + (deep(req.effort) || isGoal ? '\n\nThink step by step.' : '');
+      const deepEffort = target !== 'local-coder' && target !== 'local-general' && deep(req.effort);
+      const system = (grounded.block ? grounded.block + '\n\n' : '') + (target === 'free' ? FREE_SYSTEM : 'You are Helios.') + (custom ? `\n\nDaniel's instructions:\n${custom}` : '') + skillsBlock + goalBlock + (deepEffort || isGoal ? '\n\nThink step by step.' : '');
       const cliPrompt = `${system}\n\n${prompt}`;
       // Daniel's saved model per provider; effort is passed through, never a model swap.
       const choices = await deps.models.choices?.() ?? DEFAULT_CHOICES, wanted = EFFORT[req.effort];
@@ -164,15 +175,15 @@ export function createChatService(deps: Dependencies) {
         const key = await deps.geminiKey?.().catch(() => null);
         if (!key) throw new Error(GEMINI_KEY_MISSING);
         const msgs = [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user' as const, content: prompt }];
-        output = local('https://generativelanguage.googleapis.com/v1beta/openai', msgs, controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, auth: { model: (req.choice === 'Antigravity' ? req.model : undefined) || choices.antigravity || 'gemini-3.5-flash', key } });
+        output = local('https://generativelanguage.googleapis.com/v1beta/openai', msgs, controller.signal, { maxTokens: deepEffort ? 4096 : 2048, auth: { model: (req.choice === 'Antigravity' ? req.model : undefined) || choices.antigravity || 'gemini-3.5-flash', key } });
       }
       else if (target === 'free') {
         if (!deps.free) throw new Error(FREE_NONE);
         const msgs = [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user' as const, content: prompt }];
-        output = deps.free.stream(e => local(e.base, msgs, AbortSignal.any([controller.signal, e.signal]), { maxTokens: deep(req.effort) ? 4096 : 2048, extra: { reasoning_effort: clamp(FREE_CAPS.levels, wanted) as 'low' | 'medium' | 'high' | undefined }, auth: { model: e.model, key: e.key, via: v => { via = v; } } }), n => { provider = n; });
+        output = deps.free.stream(e => local(e.base, msgs, AbortSignal.any([controller.signal, e.signal]), { maxTokens: deepEffort ? 4096 : 2048, extra: { reasoning_effort: clamp(FREE_CAPS.levels, wanted) as 'low' | 'medium' | 'high' | undefined }, auth: { model: e.model, key: e.key, via: v => { via = v; } } }), n => { provider = n; });
       } else {
         const url = deps.models.url(target === 'local-coder' ? 'coder' : 'general'); if (!url) throw new Error(NOT_LOADED);
-        output = local(url, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: deep(req.effort) ? 4096 : 2048, extra: { chat_template_kwargs: { enable_thinking: thinking } } });
+        output = local(url, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: deepEffort ? 4096 : 2048, extra: { chat_template_kwargs: { enable_thinking: thinking } } });
       }
       for await (const delta of output) {
         if (controller.signal.aborted) throw new Error('Reply interrupted');
@@ -195,7 +206,7 @@ export function createChatService(deps: Dependencies) {
     } finally {
       try {
         if (turnSaved && note) {
-          const sessions = { ...(note.fm.sessions as object ?? {}), ...(sessionId && target === 'claude' ? { claude: sessionId } : {}) };
+          const sessions = { ...(note.fm.sessions as object ?? {}), ...(!usedMemory && sessionId && target === 'claude' ? { claude: sessionId } : {}) };
           const turns = Array.isArray(note.fm.turns) ? note.fm.turns : [];
           let stamp = Date.now();
           while (turns.some((turn: any) => turn?.at === new Date(stamp).toISOString())) stamp++;

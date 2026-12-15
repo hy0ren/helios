@@ -493,6 +493,7 @@
         { label: 'Copy link', run: () => H.workspace.copyConversationLink(st.chatId) },
         { label: 'Copy as Markdown', run: copy },
         { label: 'Save as note', run: saveNote },
+        { label: 'Remember my last message', disabled: !r.messages?.some(m => m.role === 'user'), run: () => H.memory.fromChat(r) },
         { label: r.archived ? 'Restore chat' : 'Archive chat', icon: 'archive', run: () => patch({ archived: !r.archived }, r.archived ? 'Chat restored' : 'Chat archived') },
         { label: 'Move to Trash', icon: 'trash', run: () => H.trashChat(st.chatId) }
         ];

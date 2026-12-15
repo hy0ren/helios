@@ -5,18 +5,14 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
-import { tmpdir, homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { loadChromium, launchChrome, addPasskey, freePort } from './lib.mjs';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), require = createRequire(import.meta.url);
-let chromium;
-for (const c of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(n => { try { return require.resolve(n); } catch { return null; } }), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
-  try { ({ chromium } = await import(pathToFileURL(c).href)); if (chromium) break; } catch {}
-}
-assert(chromium, 'Playwright required');
+const chromium = await loadChromium();
 assert.equal(spawnSync('python3', [join(app, 'assemble.py'), '--out', join(app, 'dist/index.html')], { encoding: 'utf8' }).status, 0);
 
 const work = await mkdtemp(join(tmpdir(), 'helios-settings-live-'));
@@ -44,21 +40,24 @@ When are taxes due?
 April 15.
 
 `);
-const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-const env = { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: join(home, 'Library/Application Support/Helios/brain.sock'), HELIOS_VAULT: vault,
+const port = await freePort();
+const env = { ...process.env, HELIOS_STUDIO_LISTENER: '1', HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: join(home, 'Library/Application Support/Helios/brain.sock'), HELIOS_VAULT: vault,
   HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home,
   HELIOS_TEST_AGENT_CLI: join(app, 'tests/fixtures/fake-agent.mjs'), HELIOS_JOBS_DIR: join(work, 'jobs') };
+const dataDir = join(home, 'Library/Application Support/Helios');
+await mkdir(dataDir, { recursive: true, mode: 0o700 });
+await writeFile(join(dataDir, 'backup-status'), '2026-01-01T00:00:00Z failed\n');
 const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 try {
   await new Promise((ok, bad) => { let err = ''; brain.stderr.on('data', d => { err += d; }); brain.stdout.on('data', d => { if (/listening/.test(d)) ok(); }); brain.once('exit', c => bad(new Error('brain exited ' + c + err))); });
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  browser = await launchChrome(chromium);
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  await addPasskey(cdp);
+  await page.route('**/api/health', async r => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), restarts: { kind: 'crash', at: '2026-12-15T12:00:00.000Z', detail: 'TypeError: x is not a function', crashes24h: 2 } } }); });
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.current.section && Helios.agents.list().length === 14);
@@ -143,13 +142,29 @@ try {
   const menu = async name => { await main.locator('.ws-win.focus [data-ws="menu"]').click(); await page.getByRole('menuitem', { name }).click(); };
   await main.locator('.ws-win.focus [data-ws="menu"]').click();
   assert.deepEqual(await page.locator('[role="menu"] [role^="menuitem"]').evaluateAll(i => i.map(x => x.innerText.trim())),
-    ['Choose project folder…', 'Rename', 'Find in chat', 'Pin chat', 'Branch to new chat', 'Copy link', 'Copy as Markdown', 'Save as note', 'Archive chat', 'Move to Trash']);
+    ['Choose project folder…', 'Rename', 'Find in chat', 'Pin chat', 'Branch to new chat', 'Copy link', 'Copy as Markdown', 'Save as note', 'Remember my last message', 'Archive chat', 'Move to Trash']);
   await page.keyboard.press('Escape');
   await menu('Find in chat');
   await main.locator('.ws-win.focus .ws-find input').fill('April');
   await main.locator('.ws-win.focus .ws-find [role=status]', { hasText: /^1 of \d+$/ }).waitFor();
   await main.locator('.ws-win.focus .ws-find').getByRole('button', { name: 'Close find' }).click();
   const chatRec = () => page.evaluate(() => Helios.data.list('chats').find(c => c.title === 'Taxes'));
+  await menu('Remember my last message');
+  {
+  const mem = page.locator('dialog.settings-dlg [data-personal-memory]');
+  const cloud = mem.getByRole('checkbox', { name: 'Allow cloud models' });
+  const memoryAction = name => mem.getByRole('button', { name, exact: true });
+  await mem.getByRole('textbox', { name: 'Topic' }).fill('Tax dates');
+  assert.equal(await mem.getByRole('textbox', { name: 'What to remember' }).inputValue(), 'When are taxes due?');
+  assert.equal(await cloud.count(), 0, 'a saved chat message stays local');
+  await memoryAction('Save memory').click();
+  await mem.getByRole('link', { name: 'Taxes' }).waitFor();
+  await memoryAction('Forget Tax dates').click();
+  await memoryAction('Forget memory').click();
+  await mem.getByText(/No memories yet/).waitFor();
+  }
+  await page.evaluate(() => Helios.closeSettings());
+  await page.locator('dialog.settings-dlg[open]').waitFor({ state: 'hidden' });
   await menu('Pin chat');
   await page.waitForFunction(() => Helios.data.list('chats').find(c => c.title === 'Taxes')?.pinned === true);
   await menu('Archive chat');
@@ -206,6 +221,12 @@ try {
   assert.equal(await chip.textContent(), 'Max', 'the chat follows the setting');
   await page.evaluate(() => Helios.navigate('settings', 'appearance'));
   await sd.locator('[data-set="theme"][data-value="apollo"]').click();
+  // Studio shows a crash restart (time, last error line, count).
+  await page.evaluate(() => Helios.navigate('settings', 'studio'));
+  await sd.getByText('Backup failed', { exact: true }).waitFor();
+  await sd.locator('[data-crashes]', { hasText: '2 in the last day' }).waitFor();
+  assert.ok((await sd.textContent()).includes('TypeError: x is not a function'));
+  await page.unroute('**/api/health');
   // Chat defaults: switches save on this device; Force local by default sets the panel's chip at once.
   await page.evaluate(() => Helios.navigate('settings', 'models'));
   await sd.locator('[data-set="p:fast"]').click();
@@ -224,6 +245,28 @@ try {
   await sd.locator('[data-set-act="instructions"]').click();
   await page.getByText('Saved instructions', { exact: true }).waitFor();
   assert.match(await readFile(join(vault, 'Helios/System/Instructions.md'), 'utf8'), /Call me Daniel\. Keep answers short\./);
+  await sd.getByRole('link', { name: 'Memory', exact: true }).click();
+  const mem = sd.locator('[data-personal-memory]');
+  const memoryAction = name => mem.getByRole('button', { name, exact: true });
+  await memoryAction('Add memory').click({ timeout: 3000 });
+  await mem.getByRole('textbox', { name: 'Topic' }).fill('Meetings');
+  await mem.getByRole('textbox', { name: 'What to remember' }).fill('Avoid scheduling before 10.');
+  const cloud = mem.getByRole('checkbox', { name: 'Allow cloud models' });
+  assert.equal(await cloud.getAttribute('aria-checked'), 'false');
+  await memoryAction('Save memory').click();
+  await mem.getByText(/Local only/).first().waitFor();
+  await memoryAction('Pin Meetings').click();
+  await memoryAction('Unpin Meetings').waitFor();
+  await memoryAction('Edit Meetings').click();
+  await mem.getByRole('textbox', { name: 'What to remember' }).fill('Avoid scheduling before 11.');
+  await memoryAction('Save memory').click();
+  await mem.getByText('Avoid scheduling before 11.', { exact: true }).waitFor();
+  await memoryAction('Forget Meetings').click();
+  await memoryAction('Cancel').click();
+  await memoryAction('Forget Meetings').click();
+  await memoryAction('Forget memory').click();
+  await mem.getByText(/No memories yet/).waitFor();
+  assert.deepEqual(await page.evaluate(() => Helios.call('GET', '/api/memory')), []);
   // API keys: names and set or not set, never a value.
   await page.evaluate(() => Helios.navigate('settings', 'keys'));
   await sd.getByText('GROQ_API_KEY').waitFor();
@@ -271,6 +314,13 @@ try {
   await sd.locator('[data-set="v:voice"]').selectOption('am_adam');
   for (let i = 0; i < 40; i++) { if (/am_adam/.test(await readFile(join(vault, 'Helios/System/Voice.md'), 'utf8').catch(() => ''))) break; await page.waitForTimeout(100); }
   assert.match(await readFile(join(vault, 'Helios/System/Voice.md'), 'utf8'), /am_adam/);
+  const wake = sd.getByRole('switch', { name: 'Studio wake word' });
+  await wake.waitFor();
+  assert.equal(await wake.getAttribute('aria-checked'), 'false');
+  await wake.press('Space');
+  await page.waitForFunction(async () => (await Helios.call('GET', '/api/voice/settings')).wakeWord === true);
+  await wake.click();
+  await page.waitForFunction(async () => (await Helios.call('GET', '/api/voice/settings')).wakeWord === false);
   const rejectVoice = r => r.request().method() === 'POST'
     ? r.fulfill({ status: 503, json: { error: 'Voice settings unavailable' } }) : r.fallback();
   await page.route('**/api/voice/settings', rejectVoice);

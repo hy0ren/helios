@@ -108,3 +108,10 @@
   .sec-pillars .pillar-plot--allocation .pillar-plot-scroll{grid-template-columns:minmax(0,1fr)}
   .sec-pillars .pillar-allocation{width:136px;justify-self:center}
 }
+
+@container main (max-width:560px){
+  .sec-pillars .pillar-plot-ranges{flex-wrap:wrap}
+  .sec-pillars .pillar-plot-ranges button{min-height:40px}
+  .sec-pillars .pillar-plot-graphic{--plot-height-view:108px}
+  .sec-pillars .pillar-mark-value{overflow-wrap:anywhere}
+}

@@ -105,7 +105,7 @@ test('switching project providers uses the saved conversation and keeps the new 
   }
   assert.equal(prompts.length,1);
   assert.match(prompts[0], /Keep the public API compatible[\s\S]*Earlier partial work/);
-  assert.match(prompts[0], /history was shortened/i);
+  assert.ok(prompts[0].includes(reported), 'under the window’s limit nothing is shortened');
   assert.ok(prompts[0].endsWith('Daniel: ' + input));
   assert.ok(f.harness.events(id).some(e=>e.t==='text' && e.v===reported), 'the source conversation is retained in full');
 });
@@ -115,22 +115,23 @@ test('a model can find an omitted detail in its own project chat through the dis
   assert.equal(tools.length,1,'the history tool is registered with the production harness tools');
   const phrase = 'lost detail: API names are case sensitive';
   const prompts: string[] = [];
-  const codex = provider([
+  const codex = provider(['',   // its summary fails, so the history is shortened to fit
     '{"tool":{"name":"read_project_history","input":{"query":"lost detail"}}}',
     '{"final":"Used earlier context"}',
   ],prompts);
   const f = await fixture(t, { tools, codex,
-    claude: provider([JSON.stringify({ final: 'Old reply ' + 'x'.repeat(80_000) + phrase })]),
+    claude: provider([JSON.stringify({ final: 'Old reply ' + 'x'.repeat(150_000) + phrase })]),
   });
   const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'plan' });
   await f.harness.send(id,'Preserve compatibility');
   await settle(f.harness,id);
-  await f.harness.update(id,{ backend:'Codex' });
+  await f.harness.update(id,{ backend:'Codex', autoCompact:32_000 });
   const { turnId } = await f.harness.send(id,'Check the old API detail before implementing');
   for (let i=0; i<300 && !f.harness.events(id).some(e=>e.t==='status' && e.state==='idle' && e.turnId===turnId); i++) {
     await new Promise(r=>setTimeout(r,10));
   }
-  assert.equal(prompts.length,2);
+  assert.equal(prompts.length,3);
+  prompts.shift();
   assert.match(prompts[0], /history was shortened[\s\S]*read_project_history/i);
   assert.ok(!prompts[0].includes(phrase));
   assert.ok(prompts[1].includes(phrase));
@@ -170,6 +171,7 @@ test('history made local during a lookup reaches only the local fallback', async
   const url = await fakeModel(t, [[sse([delta({content:'Used the detail locally'})])]], requests);
   const phrase = 'private detail: retain the original type signature';
   const codex = async function* ({prompt}: {prompt:string}) {
+    if (prompt.includes('You write the summary')) { yield {kind:'error',message:'offline'}; return; }
     prompts.push(prompt);
     await f.vault.write('System/Sensitivity.md', {
       id:'sensitivity', type:'settings', sensitivity:'local', source:{kind:'user',ref:'fixture'}, folders:{Chats:'local'},
@@ -178,12 +180,12 @@ test('history made local during a lookup reaches only the local fallback', async
     yield {kind:'done'};
   };
   const f = await fixture(t, { url, codex, tools:createTools().filter(tool => tool.name==='read_project_history'),
-    claude: provider([JSON.stringify({final:'Old reply '+ 'x'.repeat(80_000) + phrase})]),
+    claude: provider([JSON.stringify({final:'Old reply '+ 'x'.repeat(150_000) + phrase})]),
   });
   const {id} = await f.harness.create({cwd:f.dir,backend:'Claude',mode:'plan'});
   await f.harness.send(id,'Preserve compatibility');
   await settle(f.harness,id);
-  await f.harness.update(id,{backend:'Codex'});
+  await f.harness.update(id,{backend:'Codex',autoCompact:32_000});
   const {turnId} = await f.harness.send(id,'Check the old type signature');
   const events = await settle(f.harness,id);
   assert.equal(prompts.length,1);
@@ -569,15 +571,19 @@ test('raised sensitivity hands Free off', async t => {
   assert.ok(events.some((e: any) => e.t === 'backend' && e.target === 'local-general'));
 });
 
-test('raised sensitivity hands Free off with its steps', async t => {
-  const seen: any[] = [];
+for (const coderOnly of [true, false]) test(`Free hands private steps to the available local model (coder only: ${coderOnly})`, async t => {
+  const seen: any[] = [], sent: any[] = [], calls: unknown[] = [];
   const first = sse([delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'read_file', arguments: '{"path":"Financial/x.md"}' } }] })]);
-  const free = await fakeModel(t, [[first]]);
+  const free = await fakeModel(t, [[first]], sent);
   const url = await fakeModel(t, [[sse([delta({ content: 'Handled locally' })])]], seen);
-  const f = await fixture(t, { free, url, tools: [fakeTool('read_file', 'read', { output: 'PRIVATE', sensitivity: 'local' })] });
+  const f = await fixture(t, { free, url, coderOnly, tools: [fakeTool('read_file', 'read', { output: 'PRIVATE', sensitivity: 'local' }, calls)] });
   const { id } = await f.harness.create({ cwd: f.dir, backend: 'Free', mode: 'default' }); await f.harness.send(id, 'check');
   const events = await settle(f.harness, id);
   assert.equal(events.find((e: any) => e.t === 'text').v, 'Handled locally');
+  assert.equal(events.filter((e: any) => e.t === 'backend').at(-1).target, coderOnly ? 'local-coder' : 'local-general');
+  assert.deepEqual(calls, [{ path: 'Financial/x.md' }]);
+  assert.equal(sent.length, 1);
+  assert.doesNotMatch(JSON.stringify(sent), /PRIVATE/);
   const msgs = seen[0].messages;
   assert.ok(msgs.some((m: any) => m.role === 'assistant' && m.tool_calls?.[0]?.function.name === 'read_file'), 'the call');
   assert.ok(msgs.some((m: any) => m.role === 'tool' && m.content === 'PRIVATE'), 'its result');

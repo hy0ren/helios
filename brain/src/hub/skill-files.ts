@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, type FileHandle } from 'node:fs';
-import { chmod, lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { type FileHandle, chmod, lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 // A skill is its whole folder: SKILL.md plus the references, scripts and assets beside it (Daniel's call, Dec 5). Every

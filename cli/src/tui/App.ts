@@ -78,7 +78,7 @@ export function App(p: AppProps) {
     if (view.state === 'idle' && turnStart.current) { p.onTurnEnd?.(Date.now() - turnStart.current); turnStart.current = 0; }
   }, [view.state]);
 
-  const say = (text: string, tone: 'info' | 'error' = 'info') => { if (currentSession()) setView(v => ({ ...v, items: [...v.items, { kind: 'note', text, tone }] })); };
+  const say = (text: string, tone: 'info' | 'error' = 'info') => { if (currentSession()) setView(v => ({ ...v, items: [...v.items, { kind: 'note', text, tone, turnId: '' }] })); };
   const send = async (text: string) => { try { await p.api.send(id, text); } catch (e) { say((e as Error).message, 'error'); } };
   const lastReply = () => [...view.items].reverse().find(i => i.kind === 'helios')?.text ?? '';
   const configured = (s: { backend: string }) => {

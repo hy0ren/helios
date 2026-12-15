@@ -49,7 +49,13 @@
   .side-head .btn-icon{width:44px;height:44px}
   .side-title{height:40px;padding:0 10px;font-size:var(--t-lg)}
   .side-find{height:40px;font-size:16px}   /* 16px stops iOS zooming in on focus */
-  .t-row{height:44px;font-size:var(--t-lg)}
+  .t-row,.t-row.kid{height:44px;font-size:var(--t-lg)}
+  .t-toggle{width:36px;height:36px}
+  .t-item>.t-row{padding-right:44px}
+  .hp-tabs{height:48px}
+  .hp-tab-b{height:40px}
+  .hp-tab-x{width:34px;height:34px}
+  .hp-tab.on .hp-tab-b{padding-right:40px}
   .tree-ghead{height:36px}
 
   /* menus: thumb-sized rows */
@@ -78,4 +84,16 @@
 }
 @media (max-width:639px){
   .hp-head .btn-icon{width:40px;height:40px}
+}
+
+@media (max-width:639px){
+  .main-scroll>.page{font-size:14px}
+  .page-head{gap:12px}
+  .page-head .sub,.lrow-desc,.lrow-trail{font-size:13px}
+  .lrow-trail,.lrow-main,.page-head .actions{min-width:0}
+  .main-scroll input.input,.main-scroll textarea.input{font-size:16px}
+  .main-scroll .page-head .actions .btn{min-height:40px}
+  .ph-tab{font-size:12px}
+  .ph-tab[aria-current="page"]{color:var(--arc-hi)}
+  .ph-tab[aria-current="page"] .ph-ic{background:var(--arc-wash)}
 }

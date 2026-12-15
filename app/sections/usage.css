@@ -6,5 +6,7 @@
 .sec-command.view-usage .lgroup .lrow-trail{gap:12px}
 .sec-command.view-usage .us-foot{color:var(--ink-3);font-size:var(--t-sm);line-height:1.45;margin:18px 2px 0}
 @container main (max-width:560px){
-  .sec-command.view-usage .us-meter{width:100%}
+  .sec-command.view-usage .us-meter{flex:1;min-width:0}
+  .sec-command.view-usage .lgroup .lrow{gap:8px}
+  .sec-command.view-usage .lgroup-head{align-items:baseline;flex-wrap:wrap;gap:4px 8px}
 }

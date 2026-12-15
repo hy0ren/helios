@@ -81,11 +81,13 @@
   const SCRIPTS = [
     { heard: 'Move career fair prep to two and let Recruiter know.',
       reply: 'Done. Career fair prep is now at 2:00 PM on Zoom, and Recruiter has the new time.',
-      after: (el) => { S.fairMoved = true; const r = el.querySelector('.ov-right'); if (r) r.innerHTML = ovRight(); } },
+      after: (el) => { S.fairMoved = true; const r = el.querySelector('.ov-right'); if (r) r.innerHTML = ovRight().side; } },
     { heard: 'What’s my long run this weekend?',
       reply: 'Nineteen miles on Saturday, with the last three at goal pace, 8:34 a mile. Take a gel every 40 minutes. Next week’s 20 is your longest before Dec 6.' }
   ];
 
+  /* a card's title is its way in, so no card needs a footer link */
+  const go = (title, href) => `<a class="ov-go" href="${href}">${title}</a>`;
   function ovNeeds() {
     const apps = `<div class="item" tabindex="0"${h.ai('Review 3 internship applications\nPrepared by Recruiter in Codex for Fathom Systems, Brightline Energy and Northbeam Analytics. Tailor matched your resume to each posting. Recruiter drafts only. Send reviewed applications yourself in the source app.', 'job', 'Review applications|Open source app to send|Edit cover letters')}>` +
       `<div class="t">Review 3 internship applications</div><div class="act"><span class="s">From Recruiter</span>${h.button('Review', { variant: 'primary', attrs: 'data-act="review"' })}</div></div>`;
@@ -93,7 +95,7 @@
       ? `<div class="item" tabindex="0"${h.ai('Google Calendar MCP in Cursor\nApproved. Sync is installing it now.', 'job')}><div class="t">Google Calendar MCP</div><div class="s">Approved. Sync is installing it in Cursor.</div></div>`
       : `<div class="item" tabindex="0"${h.ai('Install Google Calendar MCP in Cursor\nSync wants to add the Google Calendar MCP server to Cursor so it matches Claude Code and Codex. It can read and create events.', 'job', 'Approve install|See what it can access')}>` +
         `<div class="t">Install Google Calendar MCP in Cursor</div><div class="act"><span class="s">From Sync</span>${h.button('Approve', { variant: 'primary', attrs: 'data-act="approve"' })}</div></div>`;
-    return h.panel('Needs you', `${waitingCount()} waiting`, apps + mcp, { status: 'you' });
+    return h.panel('Needs you', `${waitingCount()} waiting`, apps + mcp, { status: 'you', cls: 'ov-needs' });
   }
   function ovRunning() {
     const a = job('landing'), b = job('intern');
@@ -102,18 +104,43 @@
       h.progress(58, { steps: 7, meta: 'Step 4 of 7', label: 'Photography portfolio build progress' }) + `</div>` +
       `<div class="item" tabindex="0" data-live-prog="intern"${jobAi(b)}><div class="t">${esc(b.t)}</div><div class="s">Recruiter in Codex</div>` +
       h.progress(internPct(), { meta: `<span data-live-meta="intern">${S.boards} of 40 boards</span>`, label: 'Internship search progress' }) + `</div>`;
-    const foot = `<span class="ov-long">Scout, Ledger and Librarian are on background tasks.</span><span class="ov-short" data-tip="Scout, Ledger and Librarian">3 agents on background tasks.</span> <a href="#/briefing/jobs" class="nw">See all jobs</a>`;
-    return h.panel('Running now', '2 jobs', items, { status: 'run', foot });
+    return h.panel(go('Running now', '#/briefing/jobs'), '2 jobs', items, { status: 'run', cls: 'ov-running' });
   }
   function ovCity() {
     const w = workingCount(), q = syncWaits() ? 1 : 0, n = scheduledCount(), x = 13 - w - q - n;
     const body = h.strip({ w, q, n: n + x }) +
-      `<div class="ov-legend"><div class="w"><b class="num">${w}</b>working</div><div class="q"><b class="num">${q}</b>waiting</div><div><b class="num">${n}</b>${x ? `scheduled, ${x} paused` : 'scheduled'}</div></div>` +
-      `<p class="ov-names">107 runs in the last 24 hours, none failed.<span class="nw ov-hide-900"> Herald runs next at 5:30 AM.</span></p>`;
-    return h.panel('Agent city', '13 agents', body, { status: 'run', cls: 'ov-city', foot: `<a href="#/agents/city">Open Agent city</a>`,
+      `<div class="ov-legend"><div class="w"><b class="num">${w}</b>working</div><div class="q"><b class="num">${q}</b>waiting</div><div><b class="num">${n}</b>${x ? `scheduled, ${x} paused` : 'scheduled'}</div></div>`;
+    return h.panel(go('Agent city', '#/agents/city'), '13 agents', body, { status: 'run', cls: 'ov-city',
       ai: `Agent city\n13 agents: ${w} working, ${q} waiting on you, ${n} scheduled${x ? ', ' + x + ' paused' : ''}. 107 runs in the last 24 hours, none failed.`, kind: 'building' });
   }
-  function ovLeft() { return ovNeeds() + ovRunning() + ovCity(); }
+  /* the cards sample and live pages share: they read the same collections either way */
+  const ovMail = () => {
+    const mail = H.data.list('mail').filter(m => m.status !== 'sent').sort((a, b) => !!b.urgent - !!a.urgent), n = mail.filter(m => m.urgent).length;
+    return h.panel(go('Email', '#/briefing/today'), n ? `${n} to answer` : '', mail.slice(0, 4).map(m => `<div class="item" tabindex="0"${h.ai(`${m.subj}\nFrom ${m.from}, ${m.when}. ${m.sum}`, 'email')}><div class="t">${esc(m.from)}</div><div class="s">${esc(m.subj)}</div></div>`).join('')
+      || h.empty('No email is waiting on you.'), { cls: 'ov-mail', status: n ? 'run' : 'ok' });
+  };
+  const ovProjects = () => {
+    const all = H.data.list('projects').filter(p => !p.past).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    return h.panel(go('Projects', '#/projects/p-overview'), all.length ? `${all.length} active` : '', all.slice(0, 4).map(p => `<a class="item" href="#/projects/${esc(p.id)}"><div class="t">${esc(p.name)}</div><div class="s">${esc(p.next || p.line || '')}</div></a>`).join('')
+      || h.empty('No active projects yet.'), { cls: 'ov-projects', status: 'ok' });
+  };
+  const ovUsage = () => {
+    if (!H.live && !H.usage.get()) H.usage.load();
+    const d = H.usage.get(), tools = (d?.tools || []).filter(t => t.status === 'ok' && t.windows.length);
+    return h.panel(go('Plan limits', '#/command/usage'), '', tools.slice(0, 2).map(t => { const w = t.windows[0]; return `<div class="item"><div class="ov-pair"><span class="t">${esc(t.name)}</span><span class="s">${w.resetsAt ? `resets in ${esc(H.usage.untilText(w.resetsAt))}` : esc(w.label)}</span></div>${h.progress(w.usedPct, { label: `${t.name}, ${w.label} limit used` })}</div>`; }).join('')
+      || h.empty(d ? 'No coding plan is reporting its limits.' : 'Reading your plan limits.'), { cls: 'ov-usage', status: tools.some(t => t.windows[0].usedPct >= 90) ? 'warn' : 'ok' });
+  };
+  const ovTraining = () => {
+    const rows = H.data.list('training').slice().sort((a, b) => (b.k === 'Run') - (a.k === 'Run')), n = v => Number(v).toLocaleString('en-US');
+    return h.panel(go('Training', '#/pillars/wellness%3AFitness'), rows.length ? 'This week' : '', rows.length ? `<div class="ov-legend">${rows.map(t => `<div><b class="num">${n(t.now)}</b>${t.plan ? `of ${n(t.plan)} ` : ''}${esc(t.unit)}<br>${esc(t.k)}</div>`).join('')}</div>`
+      : h.empty('No workouts recorded yet.'), { cls: 'ov-training', status: 'ok' });
+  };
+  /* tall windows have room for what the agents finished last */
+  const ovLatest = () => {
+    const done = H.notify.list().filter(n => n.tone === 'done' && n.by).slice(0, 3);
+    return done.length ? h.panel(go('Just finished', '#/command/log'), '', done.map(n => `<div class="item"><div class="t">${esc(n.title)}</div><div class="s">${esc(n.by)}, ${esc(n.time)}</div></div>`).join(''), { cls: 'ov-latest', status: 'ok' }) : '';
+  };
+  function ovLeft() { return ovNeeds() + ovMail() + ovProjects(); }
   function ovStatus() {
     const words = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'], w = workingCount(), jn = JOBS.filter(j => effSt(j) === 'run').length;
     const word = words[w] || String(w), jword = (words[jn] || String(jn)).toLowerCase();
@@ -135,9 +162,9 @@
       `<div class="item" tabindex="0" data-person="marcus"${h.ai('Marcus Lee\nCollege and Gym crew. Birthday Fri Oct 23. Last seen 5 weeks ago (Sep 15, coffee at Blue Bottle). New fintech job in Austin, training for his first half marathon.', 'person', 'Plan his birthday')}>` +
       `<div class="t">Marcus Lee</div><div class="s">Birthday Friday. You haven’t seen him in 5 weeks.</div><div class="s ov-seen">Last seen Sep 15, coffee at Blue Bottle</div></div>` +
       `<div class="ov-pbtn">${h.button('Draft a message', { attrs: 'data-act="draft-marcus"' })}</div>`;
-    return h.panel('Today', '3 events', today, { foot: `<a href="#/briefing/today">Open today’s briefing</a>` }) +
-      h.panel('Markets', 'Oct 19 close', markets, { cls: 'ov-fill' }) +
-      h.panel('People', '1 birthday<span class="ov-hide-800"> this week</span>', people);
+    return { side: h.panel(go('Today', '#/briefing/today'), '3 events', today, { cls: 'ov-today' }) + ovUsage() + ovTraining() + ovLatest(),
+      dock: ovRunning() + ovCity() + h.panel(go('Markets', '#/briefing/markets'), 'Oct 19 close', markets, { cls: 'ov-fill' }) +
+      h.panel(go('People', '#/pillars/social%3AFriendship'), '1 birthday', people, { cls: 'ov-people' }) };
   }
 
   /* readouts on the outer ring: top, bottom and the four diagonals (angle in degrees, clockwise from 12) */
@@ -171,13 +198,13 @@
   function liveLeft() {
     const { need, run } = jobsByState(), a = liveAgents();
     const needs = h.panel('Needs you', need.length ? `${need.length} waiting` : 'All clear', need.length ? need.map(j => `<div class="item" tabindex="0"${jobAi(j)}><div class="t">${esc(j.t)}</div>` +
-      `<div class="act"><span class="s">${esc(j.agent)}${j.appr ? ': ' + esc(j.appr) : ''}</span><a class="btn sm" href="#/briefing/jobs">Open Jobs</a></div></div>`).join('') : h.empty('Nothing needs you right now.'), { status: need.length ? 'you' : 'ok' });
-    const running = h.panel('Running now', `${run.length} ${run.length === 1 ? 'job' : 'jobs'}`, run.length ? run.map(j => `<div class="item" tabindex="0"${jobAi(j)}><div class="t">${esc(j.t)}</div><div class="s">${esc(j.agent)} in ${esc(j.tool)}, ${esc(j.prog)}</div></div>`).join('')
-      : h.empty('No jobs are running.'), { status: run.length ? 'run' : 'off', foot: '<a href="#/briefing/jobs">Open Jobs</a>' });
-    const city = h.panel('Agent city', `${a.all} agents`, h.strip({ w: a.w, q: a.q, n: a.n + a.p }) +
+      `<div class="act"><span class="s">${esc(j.agent)}${j.appr ? ': ' + esc(j.appr) : ''}</span><a class="btn sm" href="#/briefing/jobs">Open Jobs</a></div></div>`).join('') : h.empty('Nothing needs you right now.'), { status: need.length ? 'you' : 'ok', cls: 'ov-needs' });
+    const running = h.panel(go('Running now', '#/briefing/jobs'), `${run.length} ${run.length === 1 ? 'job' : 'jobs'}`, run.length ? run.map(j => `<div class="item" tabindex="0"${jobAi(j)}><div class="t">${esc(j.t)}</div><div class="s">${esc(j.agent)} in ${esc(j.tool)}, ${esc(j.prog)}</div></div>`).join('')
+      : h.empty('No jobs are running.'), { status: run.length ? 'run' : 'off', cls: 'ov-running' });
+    const city = h.panel(go('Agent city', '#/agents/city'), `${a.all} agents`, (a.w || a.q ? h.strip({ w: a.w, q: a.q, n: a.n + a.p }) : '') +
       `<div class="ov-legend"><div class="w"><b class="num">${a.w}</b>working</div><div class="q"><b class="num">${a.q}</b>waiting</div><div><b class="num">${a.n}</b>${a.p ? `scheduled, ${a.p} paused` : 'scheduled'}</div></div>`,
-      { status: 'run', cls: 'ov-city', foot: '<a href="#/agents/city">Open Agent city</a>' });
-    return needs + running + city;
+      { status: a.q ? 'you' : a.w ? 'run' : 'off', cls: 'ov-city' });
+    return { side: needs + ovMail() + ovProjects(), dock: running + city };
   }
   function liveRight() {
     const evs = todayEvents(), due = dueFriends();
@@ -185,9 +212,9 @@
       : h.empty('Nothing on your calendar today.');
     const people = due.length ? due.map(({ p, over }) => `<div class="item" tabindex="0"${h.ai(`${p.name}\n${p.circle}. Last ${p.verb || 'talked'} ${p.last}, ${over} days past your ${p.cadence}-day cadence.`, 'person')}><div class="t">${esc(p.name)}</div><div class="s">${over} days past your ${p.cadence}-day catch-up</div></div>`).join('')
       : h.empty('Everyone is within their catch-up rhythm.');
-    return h.panel('Today', `${evs.length} ${evs.length === 1 ? 'event' : 'events'}`, today, { foot: '<a href="#/briefing/today">Open today’s briefing</a>' }) +
-      H.markets.shell() +
-      h.panel('People', due.length ? `${due.length} to catch up with` : 'All caught up', people, { foot: '<a href="#/pillars/social%3AFriendship">Open Social</a>' });
+    return { side: h.panel(go('Today', '#/briefing/today'), `${evs.length} ${evs.length === 1 ? 'event' : 'events'}`, today, { cls: 'ov-today' }) + ovUsage() + ovTraining() + ovLatest(),
+      dock: H.markets.shell() +
+      h.panel(go('People', '#/pillars/social%3AFriendship'), due.length ? `${due.length} due` : 'All caught up', people, { cls: 'ov-people' }) };
   }
   function liveReadouts() {
     const hl = H.conn.health, a = liveAgents(), next = todayEvents().filter(e => !e.allDay && e.s > new Date().getHours() * 60 + new Date().getMinutes())[0];
@@ -221,39 +248,39 @@
   const overview = {
     live: true,
     render() {
-      const now = new Date();
+      const now = new Date(), a = H.live ? liveLeft() : { side: ovLeft(), dock: '' }, b = H.live ? liveRight() : ovRight(), left = a.side, right = b.side, dock = a.dock + b.dock;
       const clock = H.live ? `<div class="ov-clock"><b class="num">${hm(now.getHours() * 60 + now.getMinutes())}</b><span>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span></div>`
         : `<div class="ov-clock"><b class="num">9:52 AM</b><span>Tuesday, October 20, 2026</span></div>`;
       return h.pageHead(ovGreeting(now), `<span class="ov-status">${H.live ? liveStatus() : ovStatus()}</span>`, (H.weather ? H.weather.slot() : '') + clock) +
         `<div class="ov-deck">` +
-          `<div class="ov-col ov-left">${H.live ? liveLeft() : ovLeft()}</div>` +
+          `<div class="ov-col ov-left">${left}</div>` +
           `<section class="ov-console" aria-label="Talk to Helios" data-state="idle">` +
             `<div class="ov-stage"><canvas class="ov-orb" aria-hidden="true"></canvas><canvas class="ov-ring" aria-hidden="true"></canvas>` +
-              `<svg class="ov-rings" aria-hidden="true"><circle class="in"></circle><circle class="out"></circle></svg>` +
+              `<svg class="ov-rings" aria-hidden="true"><circle class="out"></circle></svg>` +
               `<div class="ov-ros" role="list" aria-label="Mac Studio readouts">${ovReadouts()}</div></div>` +
-            `<div class="ov-sys"><div class="ov-word"><span class="dot"></span><span class="ov-state-t">Standing by</span></div>` +
-              `</div>` +
-            `<div class="ov-meter"><canvas class="ov-bars" aria-hidden="true"></canvas>` +
-              `<div class="ov-anno"><span>Mic input<b class="num ov-level">−48 dB</b></span></div></div>` +
-            `<div class="ov-caption" aria-live="polite"><div class="ov-who">Helios</div><p class="ov-cap dim">${H.live ? 'Click or hold Ctrl to talk to Helios.' : 'I’ll nudge you at 9:57 to head over to Lab 214.'}</p><p class="ov-think" aria-live="off" hidden></p></div>` +
-            `<div class="ov-talk"><button type="button" class="ov-mic" aria-pressed="false" aria-label="Start talking to Helios">${ic('mic')}</button>` +
-              `<div class="ov-hint">${H.live ? 'Click or hold <kbd>Ctrl</kbd> to talk to Helios' : 'Click or hold <kbd>Ctrl</kbd> to talk to Helios'}</div></div>` +
+            `<button type="button" class="ov-mic" aria-pressed="false" aria-label="Start talking to Helios"><canvas class="ov-bars" aria-hidden="true"></canvas></button>` +
+            `<div class="ov-say"><div class="ov-sys"><div class="ov-word"><span class="dot"></span><span class="ov-state-t">Standing by</span></div>` +
+              `<div class="ov-anno">Mic input<b class="num ov-level">−48 dB</b></div></div>` +
+              `<div class="ov-caption" aria-live="polite"><div class="ov-who sr-only">Helios</div><p class="ov-cap dim">${H.live ? '' : 'I’ll nudge you at 9:57 to head over to Lab 214.'}</p><p class="ov-think" aria-live="off" hidden></p></div>` +
+              `<span class="ov-hint">Click or hold <kbd>Ctrl</kbd> to talk to Helios</span></div>` +
           `</section>` +
-          `<div class="ov-col ov-right">${H.live ? liveRight() : ovRight()}</div>` +
+          `<div class="ov-col ov-right">${right}</div>` +
+          `<div class="ov-col ov-dock">${dock}</div>` +
         `</div>`;
     },
     mount(el) {
       const $ = (s) => el.querySelector(s);
       const stage = $('.ov-stage'), ring = $('.ov-ring'), mic = $('.ov-mic'), who = $('.ov-who'), cap = $('.ov-cap'),
         hint = $('.ov-hint'), stateT = $('.ov-state-t'), level = $('.ov-level'), orbC = $('.ov-orb'), con = $('.ov-console');
-      const circles = el.querySelectorAll('.ov-rings circle'), ros = [...el.querySelectorAll('.ov-ro')];
+      mic.addEventListener('mousedown', e => e.preventDefault());   /* a click never takes focus, so no focus mark appears on the next key */
+      const outer = $('.ov-rings circle'), ros = [...el.querySelectorAll('.ov-ro')];
       const WORD = { idle: 'Standing by', listen: 'Listening', speak: 'Speaking', think: 'Working on it' };
       const curSt = () => H.voice && H.voice.displayState() !== 'standing-by' ? ({ listening: 'listen', thinking: 'think', speaking: 'speak', blocked: 'idle' }[H.voice.displayState()] || 'idle') : voice !== 'idle' ? voice : (H.orb.state === 'listening' ? 'listen' : H.orb.state === 'talking' ? 'speak' : 'idle');
-      const big = H.makeOrb(orbC, $('.ov-bars'), { count: 2600 });
-      const rtx = ring.getContext('2d');
+      const big = H.makeOrb(orbC, null, { count: 3800 });
+      const rtx = ring.getContext('2d'), bars = $('.ov-bars'), vtx = bars.getContext('2d');
       /* ring colours from tokens; a theme change mounts the page again */
       const tok = (n) => getComputedStyle(el).getPropertyValue(n).trim(), rgb = (n) => tok(n).match(/\w\w/g).map(x => parseInt(x, 16)).join(',');
-      const RC = { arc: rgb('--arc'), ember: rgb('--ember'), line: tok('--line'), line2: tok('--line-2'), major: tok('--ring-major'), minor: tok('--ring-minor'), idle: tok('--ink-2') };
+      const RC = { arc: rgb('--arc'), arcHi: rgb('--arc-hi'), ember: rgb('--ember'), emberHi: rgb('--ember-hi'), ink: rgb('--ink'), line2: tok('--line-2'), major: tok('--ring-major'), minor: tok('--ring-minor'), idle: tok('--ink-2') };
       let voice = 'idle', shown = '', laid = '', listening = false, typer = 0, raf = 0, iv = 0, iv2 = 0, alive = true, dirty = true, frame = 0, n = S.scriptN || 0;
       const timers = [], stopWeather = H.weather ? H.weather.watch(el) : () => {};
       const later = (fn, ms) => timers.push(setTimeout(fn, reduced ? 0 : ms));
@@ -264,19 +291,17 @@
         if (!w || !hh) return;
         if (ring.width !== w * dpr || ring.height !== hh * dpr) { ring.width = w * dpr; ring.height = hh * dpr; }
         /* the orb canvas is inset inside the stage (CSS), which leaves room for the readout rings outside the dial */
-        const R = Math.min(orbC.clientWidth, orbC.clientHeight) * .34, cx = w / 2, cy = hh / 2 - 8, Rr = R * 1.4, amp = big ? big.amp : 0;
+        const R = Math.min(orbC.clientWidth, orbC.clientHeight) * .34, cx = w / 2, cy = hh / 2, Rr = R * 1.3, amp = big ? big.amp : 0;
         const st = curSt();
         if (st !== shown) { shown = st; con.dataset.state = st; stateT.textContent = WORD[st]; }
         const key = w + 'x' + hh;
-        if (key !== laid) {   /* two thin rings outside the ticks; each readout sits on the outer one */
+        if (key !== laid) {   /* one thin ring outside the ticks; the readouts sit on it, the top and bottom ones a little out so they clear the pointer and the level ticks */
           laid = key;
-          [Rr + 18, Rr + 30].forEach((rad, i) => { circles[i].setAttribute('cx', cx); circles[i].setAttribute('cy', cy); circles[i].setAttribute('r', rad); });
-          ros.forEach(n => { const a = n.dataset.a * Math.PI / 180; n.style.left = (cx + Math.sin(a) * (Rr + 30)) + 'px'; n.style.top = (cy - Math.cos(a) * (Rr + 30)) + 'px'; });
+          outer.setAttribute('cx', cx); outer.setAttribute('cy', cy); outer.setAttribute('r', Rr + 16);
+          ros.forEach(n => { const a = n.dataset.a * Math.PI / 180; n.style.left = (cx + Math.sin(a) * (Rr + 16)) + 'px'; n.style.top = (cy - Math.cos(a) * (Rr + 26)) + 'px'; });
         }
         rtx.setTransform(dpr, 0, 0, dpr, 0, 0); rtx.clearRect(0, 0, w, hh);
         const hot = st === 'listen' ? RC.arc : RC.ember;
-        rtx.lineWidth = 1; rtx.strokeStyle = st === 'idle' ? RC.line : `rgba(${hot},.45)`;
-        rtx.beginPath(); rtx.arc(cx, cy, Rr - 7, 0, 6.2832); rtx.stroke();
         for (let i = 0; i < 120; i++) {
           const a = i / 120 * 6.2832 - Math.PI / 2, major = i % 10 === 0;
           let d = Math.abs(((a - Math.PI / 2 + 9.4248) % 6.2832) - Math.PI) / (Math.PI / 3.2);
@@ -288,14 +313,42 @@
         }
         rtx.fillStyle = st === 'idle' ? RC.idle : `rgb(${hot})`;
         rtx.beginPath(); rtx.moveTo(cx, cy - Rr + 5); rtx.lineTo(cx - 5, cy - Rr - 4); rtx.lineTo(cx + 5, cy - Rr - 4); rtx.fill();
+        const heard = st === 'idle' ? 0 : Math.min(1, st === 'listen' && H.live ? H.voice.micLevel() * 8 : amp);
+        drawVoice(st, heard);
         if (++frame % 6 === 0 || reduced) {
           level.textContent = H.live ? Math.round(20 * Math.log10(Math.max(1e-3, H.voice.micLevel()))) + ' dB' : '−' + Math.round(48 - Math.min(1, amp) * 40) + ' dB';
         }
       }
+      /* the voice line: dashes like the orb's. Sound enters at the centre and travels out to both ends; a press sends one pulse through it */
+      const trail = new Array(64).fill(0);
+      let pulse = 0, stepped = 0;
+      mic.addEventListener('pointerdown', () => { pulse = 1; dirty = true; });
+      function drawVoice(st, heard) {
+        const dpr = Math.min(devicePixelRatio || 1, 2), w = bars.clientWidth, hh = bars.clientHeight, t = reduced ? 0 : performance.now() / 1000;
+        if (!w || !hh) return;
+        if (bars.width !== Math.round(w * dpr) || bars.height !== Math.round(hh * dpr)) { bars.width = Math.round(w * dpr); bars.height = Math.round(hh * dpr); }
+        if (t - stepped > .014) {   /* 60 steps a second at most, so a 120 Hz screen doesn't run it twice as fast */
+          stepped = t; pulse = pulse < .01 ? 0 : pulse * .86;
+          trail.unshift(Math.max(heard, pulse)); trail.pop();
+        }
+        const half = Math.min(32, Math.floor((w / 2 - 2) / 7)), hover = mic.matches(':hover'), key = mic.matches(':focus-visible');
+        const [hi, base] = (key ? [RC.ink, RC.ink] : st === 'speak' || st === 'think' ? [RC.emberHi, RC.ember] : [RC.arcHi, RC.arc]).map(c => c.split(','));
+        vtx.setTransform(dpr, 0, 0, dpr, 0, 0); vtx.clearRect(0, 0, w, hh); vtx.lineCap = 'round'; vtx.lineWidth = 3;
+        for (let i = -half; i <= half; i++) {
+          const d = Math.abs(i), env = Math.pow(Math.cos(d / (half + 1) * Math.PI / 2), 1.2);
+          const swell = Math.pow(Math.max(0, Math.sin(t * (st === 'think' ? 4 : 1.7) - d * .26)), 3) * (st === 'think' ? .34 : st === 'idle' ? .16 : 0);
+          const lv = Math.min(1, (reduced ? heard : trail[Math.floor(d * 1.5)]) * (.62 + .38 * Math.abs(Math.sin(d * 2.4 + 1.3))) + swell + (hover ? .1 : 0));
+          const y = lv * env * (hh - 3) / 2, x = w / 2 + i * 7;
+          vtx.strokeStyle = `rgba(${hi.map((c, n) => Math.round(+c + (base[n] - c) * Math.min(1, d / half * 1.4)))},${(st === 'idle' && !key ? .22 : .4) + .6 * env * Math.min(1, .55 + lv)})`;
+          vtx.beginPath(); vtx.moveTo(x, hh / 2 - y); vtx.lineTo(x, hh / 2 + y + .01); vtx.stroke();
+        }
+      }
+      const offUsage = H.on('usage', () => { const n = $('.ov-usage'); if (n) n.outerHTML = ovUsage(); });
+      const sizeObserver = reduced ? new ResizeObserver(() => drawRing()) : null;
+      sizeObserver?.observe(con);
       if (!reduced) (function f() { if (!alive) return; drawRing(); raf = requestAnimationFrame(f); })();
       else {
-        requestAnimationFrame(drawRing);
-        iv = setInterval(() => { if (dirty || voice !== 'idle' || H.orb.state !== 'idle' || curSt() !== shown || ring.clientWidth + 'x' + ring.clientHeight !== laid) {   /* size: relayout the readouts after a resize */ drawRing(); dirty = false; } }, 125);
+        iv = setInterval(() => { if (dirty || voice !== 'idle' || H.orb.state !== 'idle' || curSt() !== shown) { drawRing(); dirty = false; } }, 125);
       }
 
       function setState(s) { voice = s; dirty = true; }   /* the word under the orb follows in drawRing */
@@ -357,13 +410,14 @@
         else if (act === 'approve') approveMcp(() => {
           if (!alive) return;
           $('.ov-left').innerHTML = ovLeft();
+          $('.ov-dock').innerHTML = ovRight().dock;
           $('.ov-status').textContent = ovStatus();
         });
         else if (act === 'draft-marcus') H.openMiniChat({ anchor: el.querySelector('[data-person="marcus"]'), question: 'Draft a text' });
       });
 
       return () => {
-        alive = false; cancelAnimationFrame(raf); clearInterval(iv); clearInterval(iv2); clearTimeout(typer); timers.forEach(clearTimeout); stopWeather();
+        alive = false; offUsage(); sizeObserver?.disconnect(); cancelAnimationFrame(raf); clearInterval(iv); clearInterval(iv2); clearTimeout(typer); timers.forEach(clearTimeout); stopWeather();
         offKey();
         if (listening) H.orb.listen(false);
       };

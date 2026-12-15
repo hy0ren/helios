@@ -670,7 +670,7 @@
       : `<p class="bd-sub${a.s === 'need' ? ' ember' : ''}">${a.s === 'need' ? `Waiting on you since ${fm(a.since)}` : a.s === 'off' ? 'Paused. Resume it to put it back on its schedule.' : esc(a.cadence)}</p>`;
     /* quiet controls first, the strongest at the right end: Pause, Open in chat, Give instructions, then Approve or Review */
     const acts = (H.live && MODEL_TOOLS.includes(a.toolId) ? h.button('Model', { variant: 'ghost', size: 'sm', attrs: `data-ac="engine" data-id="${a.id}" aria-label="Model and thinking for ${esc(a.n)}"` }) : '') + h.button('Permissions', {variant:'ghost', size:'sm', attrs:`data-permission-open="${a.id}"`}) + h.button(a.paused ? 'Resume' : 'Pause', { variant: 'ghost', size: 'sm', icon: a.paused ? 'play' : 'pause', attrs: `data-ac="pause" data-id="${a.id}" aria-label="${a.paused ? 'Resume' : 'Pause'} ${esc(a.n)}"` }) +
-      h.button('Open in chat', { variant: 'ghost', size: 'sm', icon: 'message', attrs: `data-ac="chat" data-id="${a.id}" aria-label="Open ${esc(a.n)} in chat"` }) +
+      h.button('Open in chat', { variant: 'ghost', size: 'sm', icon: 'message', attrs: `data-ac="chat" data-id="${a.id}" aria-label="Open in chat with ${esc(a.n)}"` }) +
       h.button('Give instructions', { size: 'sm', attrs: `data-ac="tell" data-id="${a.id}"` }) +
       (H.live ? h.button('Delete', { variant: 'ghost', size: 'sm', attrs: `data-ac="delete" data-id="${a.id}"` }) : '') +
       (a.s === 'need' ? h.button('Approve', { variant: 'primary', size: 'sm', attrs: 'data-ac="approve"' }) : drafts ? h.button('Review', { variant: 'primary', size: 'sm', attrs: 'data-ac="review"' }) : '');

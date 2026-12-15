@@ -38,7 +38,7 @@ export function createGitlabReview(options:{token?:()=>Promise<string|null>;comm
     if(!canonical||canonical.repository!==target.repository||canonical.number!==target.number)throw Error('Invalid GitLab merge request');
     if(part&&(!gitlabRevision.test(part.revision)||!Number.isInteger(part.page)||part.page<1||part.page>150))throw Error('Invalid GitLab diff page');
     const read=readClient(await options.token?.()), root=requests(target.repository)+'/'+target.number;
-    async function overview(){
+    const overview=async()=>{
       const {body}=await read(root);
       const confirmed=typeof body?.web_url==='string' && gitlabMergeTarget(body.web_url);
       if(!confirmed||confirmed.link!==canonical.link||body.iid!==target.number)throw Error('GitLab returned a different merge request');

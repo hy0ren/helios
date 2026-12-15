@@ -551,4 +551,10 @@
     { k: 'Run', unit: 'mi', wk: [30, 35, 26, 37, 38, 42], now: 4, plan: 44, note: 'Marathon block', next: 'Run tonight', race: '5 km' }
   ];
   H.fixtures.accounts = [{id:'fidelity-brokerage',name:'Fidelity brokerage',currency:'USD',cash:1381.02}];
+  // Search and Settings must see mock records before their owning sections are opened.
+  if (H.auth.mock()) {
+    for (const type of ['runs', 'transactions', 'accounts', 'cards', 'holdings', 'tools', 'connectors', 'training']) {
+      H.data.collection(type, H.fixtures[type]);
+    }
+  }
 })();

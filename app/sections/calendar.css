@@ -26,7 +26,7 @@
 
 /* main display head: nav and the view switch */
 .sec-briefing.view-calendar .cal-main .mfd-head{align-items:center;flex-wrap:wrap;row-gap:8px;margin-bottom:10px}
-.sec-briefing.view-calendar .cal-main .mfd-head h3{font-size:var(--t-lg)}
+.sec-briefing.view-calendar .cal-main .mfd-head h2{font-size:var(--t-lg)}
 .sec-briefing.view-calendar .cal-main .mfd-actions{align-items:center;gap:4px}
 .sec-briefing.view-calendar .cal-main .mfd-actions .seg{margin-left:8px}
 .sec-briefing.view-calendar .cal-main .mfd-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;margin-top:10px;line-height:1.45}

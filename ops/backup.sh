@@ -13,7 +13,7 @@ printf -v PW_CMD 'bash %q --get restic-password' "$SECRET"
 # model saw about people, so they stay local too (with their session journals).
 offsite_excludes() {
   local root="$VAULT/Helios" f id
-  printf '%s\n' "$root/People" "$root/Briefings/Daily" "$root/.trash"
+  printf '%s\n' "$root/People" "$root/System/Memory" "$root/Briefings/Daily" "$root/.trash"
   [ -d "$root/Chats" ] || return 0
   while IFS= read -r -d '' f; do
     id=$(awk '
@@ -64,6 +64,21 @@ fi
 die() { echo "$(date -u +%FT%TZ) backup FAILED: $*" >&2; exit 1; }
 kc() { bash "$SECRET" --get "$1" 2>/dev/null; }
 
+status_dir="$HOME/Library/Application Support/Helios"
+record_status() (
+  umask 077
+  mkdir -p "$status_dir" || exit 1
+  tmp=$(mktemp "$status_dir/.backup-status.XXXXXX") || exit 1
+  printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" > "$tmp" && mv -f "$tmp" "$status_dir/backup-status"
+)
+finish_backup() {
+  local result=$?
+  if [ -n "${list:-}" ]; then rm -f "$list"; fi
+  if [ "$result" -eq 0 ]; then record_status ok; else record_status failed; fi
+}
+list=
+trap finish_backup EXIT
+record_status running || echo 'Could not record backup start' >&2
 rotate_logs
 command -v restic >/dev/null || die "restic not installed (brew install restic)"
 RESTIC_REPOSITORY=$(kc restic-repo) || die ".env line RESTIC_REPO missing"
@@ -76,7 +91,7 @@ fi
 export RESTIC_REPOSITORY RESTIC_PASSWORD_COMMAND="$PW_CMD"
 
 if offsite "$RESTIC_REPOSITORY"; then
-  list=$(mktemp); trap 'rm -f "$list"' EXIT
+  list=$(mktemp)
   offsite_excludes > "$list"
   restic backup "$VAULT" --exclude-file "$list" || die "restic backup failed"
 else

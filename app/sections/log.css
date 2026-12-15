@@ -28,6 +28,10 @@
 /* ---- phone and narrow canvas ---- */
 @container main (max-width: 560px){
   .sec-command.view-log .lg-q{flex-basis:100%}
+  .sec-command.view-log .lg-q input{font-size:16px}
+  .sec-command.view-log .lg-head{gap:8px}
+  .sec-command.view-log .lg-head .chev{margin-left:auto}
+  .sec-command.view-log .lg-head .lrow-title,.sec-command.view-log .lg-steps li{overflow-wrap:anywhere}
   .sec-command.view-log .lg-sel{flex:1 1 40%}
   .sec-command.view-log .lg-steps li,.sec-command.view-log .lg-touch{grid-template-columns:1fr;gap:0}
 }

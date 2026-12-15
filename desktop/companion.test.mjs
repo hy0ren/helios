@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { sectionAsset } from '../app/tests/fixtures/section-assets.mjs';
 import { createServer } from 'node:http';
 import { mkdtemp, readFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
@@ -13,6 +14,8 @@ const work=await mkdtemp(join(tmpdir(),'h-companion-')), socket=join(work,'b.soc
 const id='chat-11111111-1111-1111-1111-111111111111';let posted=[], onPage;
 const server=createServer(async(req,res)=>{
  const json=v=>res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(v));
+ const asset=sectionAsset(join(repo,'app/dist/index.html'),req.url);
+ if(asset)return res.writeHead(200,{'content-type':asset.contentType}).end(await readFile(asset.path));
  if(req.url==='/'){
   const pending=onPage;onPage=null;
   if(pending)await new Promise(resolve=>pending(resolve));

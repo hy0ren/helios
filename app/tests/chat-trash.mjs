@@ -12,6 +12,7 @@ import { EventLog } from '../../brain/src/log.ts';
 import { createPolicy } from '../../brain/src/policy.ts';
 import { startServer } from '../../brain/src/server.ts';
 import { moveToTrash, listTrash } from '../../brain/src/trash.ts';
+import { launchChrome, addPasskey } from './lib.mjs';
 
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE || join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')).href);
 assert.equal(spawnSync('python3', ['app/assemble.py', '--out', 'app/dist/index.html']).status, 0);
@@ -28,13 +29,12 @@ const index = new Index(':memory:'), log = new EventLog(vault); await index.rebu
 const server = await startServer({ config: { vault: work, root: vault.root, port: 0, dataDir: work, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: new URL('../dist', import.meta.url).pathname, probe: async () => true });
 let browser;
 try {
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  browser = await launchChrome(chromium);
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [], purged = [];
   page.setDefaultTimeout(10000); page.on('pageerror', e => errors.push(e.message));
   page.on('request', r => { if (r.method() === 'DELETE' && /\/api\/trash\//.test(r.url())) purged.push(r.url().split('/').at(-1)); });
-  const cdp = await context.newCDPSession(page); await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  const cdp = await context.newCDPSession(page); await addPasskey(cdp);
   await page.goto(server.url); await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.data.list('chats').length === 3);
   await page.evaluate(id => Helios.navigate('chats', id), ids[0]);

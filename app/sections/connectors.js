@@ -105,11 +105,12 @@
   /* only the access level is a capsule; when it last synced is quiet text, so a long list doesn't read as a wall of chips */
   const syncPill = (c) => c.last === 'Live' ? h.pill('Live') : c.last ? `<span class="cn-sync">Synced ${esc(formatLast(c.last))}</span>` : `<span class="cn-sync">Not synced yet</span>`;
   /* the tier, as Helios's privacy model names it: a calm icon and tint, never ember */
-  const TIER_BADGE = { local: 'Local', summary: 'Summary', cloud: 'Cloud' }, TIER_ICON = { local: 'home', summary: 'filter', cloud: 'globe' }, TIER_TONE = { local: 'go', summary: 'arc', cloud: '' };
-  const tierBadge = (k) => h.badge(ic(TIER_ICON[k], 's14') + TIER_BADGE[k], TIER_TONE[k], `cn-tier ${k}`);
+  const TIER_BADGE = { local: 'Local', summary: 'Summary', cloud: 'Cloud' }, TIER_TONE = { local: 'go', summary: 'arc', cloud: '' };
   const LOCK = svg('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>');
   const isMoney = (c) => !!(c && (c.money || /^plaid\b/i.test(c.id)));
-  const card = (title, meta, body, o = {}) => h.panel(title, meta, `<div class="lgroup-body cn-rows">${body}</div>`, { status: 'none', ...o });
+  const group = (title, meta, body, sub) => h.group(title, body, {
+    sub, actions: meta ? `<span class="ro">${meta}</span>` : ''
+  });
   const rowAttrs = (c) => h.ai(`${c.name}\n${c.what}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[String(p).toLowerCase()] || p)) : 'the system'}. ${c.access}, ${TIER[c.tier].toLowerCase()}. Last sync ${formatLast(c.last) || 'never'}.${c.need ? ' ' + c.need + '.' : ''}${isMoney(c) ? ' ' + NO_PAY : ''}`,
     'connector', c.need ? 'Reconnect|Test this connection' : 'Test this connection|What does it share?');
   const reconnect = (c) => h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: `data-cn="reconnect" data-id="${esc(c.id)}"` });
@@ -124,7 +125,7 @@
     { lead: logo(PENDING), cls: 'pending', attrs: `tabindex="0"${h.ai(`${PENDING.name}\nNot linked yet. ${PENDING.what}. Link it when VYCE / Solace launches.`, 'connector', 'Remind me at launch')}` });
 
   const recRow = (r) => h.lrow(esc(r.name), `${esc(r.why)}${r.money ? ' Helios can never send or request money.' : ''}`,
-    `${h.badge(TIER_BADGE[r.tier], TIER_TONE[r.tier], `cn-tier ${r.tier}`)}<span class="cn-effort">${esc(r.effort)}</span>` + h.button('Set up', { attrs: `data-cn="link" data-id="${r.id}"` }),
+    `${h.badge(TIER_BADGE[r.tier], TIER_TONE[r.tier], `cn-tier ${r.tier}`)}<span class="cn-effort">${esc(r.effort)}</span>` + h.button('Set up', { attrs: `data-cn="link" data-id="${r.id}" aria-label="Set up ${esc(r.name)}"` }),
     { lead: logo(r), attrs: `tabindex="0"${h.ai(`${r.name}\nRecommended. ${r.why} Feeds ${r.pillars.map(p => PILLARS[p]).join(' and ')}. ${TIER[r.tier]}. Setup: ${r.effort}.`, 'connector', 'Set up|Why this one?')}` });
 
   /* buttons on every connectors page */
@@ -151,7 +152,7 @@
         S.testing = false; S.tested = true;
         if (H.current.section === 'connectors') H.rerender();
         const failed = results.filter(r => r.status === 'rejected').length;
-        H.toast(`Tested ${LINKED.length} connections: ${LINKED.length - failed} passed${failed ? `, ${failed} need attention` : ''}`);
+        H.toast(`Tested ${LINKED.length} connections: ${LINKED.length - failed} passed${failed ? `, ${failed} ${failed === 1 ? 'needs' : 'need'} attention` : ''}`);
       });
       return;
     }
@@ -192,21 +193,21 @@
     if (!LINKED.some(c => c.id === 'gcal')) return '';
     loadCals();
     const sub = 'Pick which Google calendars Helios syncs and what kind each one is.';
-    if (S.calsErr) return card('Google calendars', '', `<p class="cn-sub">${sub}</p>` + h.lrow('Couldn\u2019t load your calendars', stopPill(S.calsErr),
+    if (S.calsErr) return group('Google calendars', '', `<p class="cn-sub">${sub}</p>` + h.lrow('Couldn\u2019t load your calendars', stopPill(S.calsErr),
       h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: 'data-cn="reconnect" data-id="gcal"' })));
-    if (!S.cals) return card('Google calendars', '', `<p class="cn-sub">${sub}</p>` + h.lrow('Loading your calendars\u2026', '', ''));
-    return card('Google calendars', `${S.cals.length} ${S.cals.length === 1 ? 'calendar' : 'calendars'}`, `<p class="cn-sub">${sub}</p>` + (S.cals.length ? S.cals.map(calRow).join('') : h.empty('Google shows no calendars on this account.')));
+    if (!S.cals) return group('Google calendars', '', `<p class="cn-sub">${sub}</p>` + h.lrow('Loading your calendars\u2026', '', ''));
+    return group('Google calendars', `${S.cals.length} ${S.cals.length === 1 ? 'calendar' : 'calendars'}`, `<p class="cn-sub">${sub}</p>` + (S.cals.length ? S.cals.map(calRow).join('') : h.empty('Google shows no calendars on this account.')));
   }
 
   /* ---------- Linked accounts ---------- */
   const linked = {
     render() {
-      /* one panel per privacy tier: its badge names the tier, its sub line says what the tier means */
+      /* The heading names the tier. Keep its privacy guidance above the accounts. */
       const groups = TIERS.map(([k, label, desc]) => {
         const list = LINKED.filter(c => c.tier === k);
-        return card(label, `${list.length} ${list.length === 1 ? 'account' : 'accounts'}`, `<p class="cn-sub">${desc}</p>` + (list.length ? rows(list, 'feeds') : h.empty('No accounts in this tier yet.')), { cls: `cn-panel ${k}`, head: tierBadge(k) });
-      }).join('') + calendarsGroup() + (H.live ? '' : card('Not linked yet', 'Coming with VYCE / Solace', pending()));
-      return h.pageHead('Linked accounts', `${LINKED.length} accounts are linked${needs().length ? `, and ${needs().length} needs attention` : ''}. Each one is read-only unless you approve more.`,
+        return group(label, `${list.length} ${list.length === 1 ? 'account' : 'accounts'}`, list.length ? rows(list, 'feeds') : h.empty('No accounts in this tier yet.'), desc);
+      }).join('') + calendarsGroup() + (H.live ? '' : group('Not linked yet', 'Coming with VYCE / Solace', pending()));
+      return h.pageHead('Linked accounts', `${LINKED.length} ${LINKED.length === 1 ? 'account is' : 'accounts are'} linked${needs().length ? `, and ${needs().length} ${needs().length === 1 ? 'needs' : 'need'} attention` : ''}. Each one is read-only unless you approve more.`,
         h.button('Add account', { icon: 'plus', attrs: 'data-cn="add"' })) +
         `<div class="u-col">${groups}</div>`;
     },
@@ -225,8 +226,9 @@
       const bad = LINKED.filter(c => c.need || errs(c)), fine = LINKED.filter(c => !c.need && !errs(c));
       const warn = LINKED.filter(c => !c.need && errs(c)).length, down = needs().length, ok = LINKED.length - bad.length;
       /* a summary strip: healthy, warning and needs-you as one segmented bar, the heat map's breadth strip */
-      const seg = [['ok', 'go', ok, 'healthy'], ['warn', 'stop', warn, 'with errors this week'], ['need', 'ember', down, 'needs you']].filter(([, , n]) => n);
-      const strip = `<div class="cn-summary">` + h.segbar(seg.map(([, t, n]) => [n, t]), seg.map(([, , n, l]) => `${n} ${l}`).join(', '), 'cn-seg') +
+      const seg = [['ok', 'go', ok, 'healthy'], ['warn', 'stop', warn, 'with errors this week'], ['need', 'ember', down, down === 1 ? 'needs you' : 'need you']].filter(([, , n]) => n);
+      const strip = !seg.length ? h.empty('Link an account to see its sync status.', h.button('Linked accounts', { attrs: 'data-nav="linked"' })) :
+        `<div class="cn-summary">` + h.segbar(seg.map(([, t, n]) => [n, t]), seg.map(([, , n, l]) => `${n} ${l}`).join(', '), 'cn-seg') +
         `<div class="cn-keys">${seg.map(([k, , n, l]) => `<span class="cn-key ${k}"><i aria-hidden="true"></i><b class="num">${n}</b>${l}</span>`).join('')}</div></div>`;
       const problems = bad.map(c => row(c, `${c.need ? stopPill(c.need) + ' ' : ''}${errPill(c)}`.trim())).join('');
       /* everything fine folds into one calm go card that opens to the list */
@@ -235,8 +237,8 @@
         `<div class="cn-ok-body">${fine.map(c => row(c, '', 'feeds')).join('')}</div></details>` : '';
       const btn = S.testing ? h.button(`Testing ${LINKED.length} connections…`, { icon: 'refresh', attrs: 'disabled' }) : h.button('Test all connections', { icon: 'refresh', attrs: 'data-cn="test"' });
       return h.pageHead('Connection health', `${ok} healthy${warn ? `, ${warn} with errors this week` : ''}${down ? ', ' + needSay() : ''}. ${S.tested ? 'Tested all just now.' : H.live ? '' : 'Last full test Oct 22, 9:00 PM.'}`, btn) +
-        `<div class="u-col">${card('Health at a glance', `${LINKED.length} linked`, strip, { cls: 'cn-glance' })}` +
-        (bad.length ? card('Needs attention', `${bad.length} ${bad.length === 1 ? 'connection' : 'connections'}`, problems) : '') +
+        `<div class="u-col">${group('Health at a glance', `${LINKED.length} linked`, strip)}` +
+        (bad.length ? group('Needs attention', `${bad.length} ${bad.length === 1 ? 'connection' : 'connections'}`, problems) : '') +
         (others ? `<div class="cn-okwrap">${others}</div>` : '') + `</div>`;
     },
     mount
@@ -246,7 +248,7 @@
   const recommended = {
     render() {
       return h.pageHead('Recommended', `${recs().length} accounts worth linking next. Each starts read-only, and you choose where its data may go.`) +
-        `<div class="u-col">${card('Worth linking next', `${recs().length} to add`, recs().map(recRow).join(''), { cls: 'cn-panel' })}</div>`;
+        `<div class="u-col">${group('Worth linking next', `${recs().length} to add`, recs().map(recRow).join(''))}</div>`;
     },
     mount
   };
@@ -259,8 +261,8 @@
       const pend = !H.live && PENDING.pillars.includes(p);
       return h.pageHead(`${P} connectors`, `${list.length} linked ${list.length === 1 ? 'account feeds' : 'accounts feed'} ${P}${worth.length ? `, and ${worth.length} more ${worth.length === 1 ? 'is' : 'are'} worth adding` : ''}.`) +
         `<div class="u-col">` +
-        card('Linked', `${list.length} ${list.length === 1 ? 'account' : 'accounts'}`, (list.length || pend) ? rows(list, 'data') + (pend ? pending() : '') : h.empty(`No linked accounts feed ${P} yet.`), { cls: 'cn-panel' }) +
-        card('Worth adding', worth.length ? `${worth.length} to add` : '', worth.length ? worth.map(recRow).join('') : h.empty(`Nothing to add for ${P} right now.`, h.button('See all recommendations', { attrs: 'data-nav="recommended"' })), { cls: 'cn-panel' }) +
+        group('Linked', `${list.length} ${list.length === 1 ? 'account' : 'accounts'}`, (list.length || pend) ? rows(list, 'data') + (pend ? pending() : '') : h.empty(`No linked accounts feed ${P} yet.`)) +
+        group('Worth adding', worth.length ? `${worth.length} to add` : '', worth.length ? worth.map(recRow).join('') : h.empty(`Nothing to add for ${P} right now.`, h.button('See all recommendations', { attrs: 'data-nav="recommended"' }))) +
         `</div>`;
     },
     mount(el) { mount(el); el.addEventListener('click', (e) => { if (e.target.closest('[data-nav]')) H.navigate('connectors', 'recommended'); }); }

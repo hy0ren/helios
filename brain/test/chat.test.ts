@@ -66,11 +66,13 @@ test('folder override and Romantic defaults force local; unavailable summary fai
   const events = await collect(g.chat, { ...request(), inlineContext: [{ section: 'calendar', text: 'SECRET' }] });
   assert.equal(events.at(-1).event, 'error'); assert.equal(g.calls.length, 0);
 });
-test('local high effort has reasoning instruction and doubled token budget; title remains local', async t => {
+test('local replies ignore hidden cloud effort and respect Thinking; title remains local', async t => {
   const seen: any[] = [];
   const f = await fixture(t, { local: async function*(url: string, messages: any, signal: AbortSignal, opts: any) { seen.push({ messages, opts }); yield { kind: 'text', text: 'one two three four five six seven eight' }; yield { kind: 'done' }; } });
-  await collect(f.chat, { ...request(), choice: 'Local coder', effort: 'High' });
-  assert.equal(seen[0].opts.maxTokens, 4096); assert.match(seen[0].messages[0].content, /step by step/i);
+  await collect(f.chat, { ...request(), choice: 'Local coder', effort: 'High', thinking: false });
+  assert.equal(seen[0].opts.maxTokens, 2048);
+  assert.doesNotMatch(seen[0].messages[0].content, /step by step/i);
+  assert.equal(seen[0].opts.extra.chat_template_kwargs.enable_thinking, false);
   assert.equal((await f.vault.list('Chats'))[0].fm.title, 'one two three four five six');
 });
 test('disconnect and shutdown preserve partial replies and reject concurrent turns', async t => {

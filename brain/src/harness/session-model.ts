@@ -17,6 +17,7 @@ import { LEVELS, type Level } from '../capabilities.ts';
 import { validModelName } from '../models.ts';
 import { MAX_SCREENSHOTS } from './image.ts';
 import { projectReferences } from './project-references.ts';
+import { SUMMARY_CHARS, type ContextMeasure, type ModelCall } from './context-usage.ts';
 export type Choice = 'Auto' | 'Claude' | 'Codex' | 'Local general' | 'Local coder' | 'Free' | External;
 export type Mode = 'review' | 'default' | 'acceptEdits' | 'auto' | 'turbo' | 'plan';
 export const VALID_MODES: readonly Mode[] = ['review', 'default', 'acceptEdits', 'auto', 'turbo', 'plan'];
@@ -70,12 +71,13 @@ export type ForkSource = { id: string; turnId: string; omitted?: number };
 export type PullOrigin = { url: string; revision: string };
 export type LinkedIssue = { url:string; title:string };
 export type PullTracking = {watch?:PullWatch;checkedAt?:string;error?:string;request?:object};
-export interface HarnessConfig { id: string; cwd: string; dirs: readonly string[]; backend: Choice; model?: string; mode: Mode; sensitivity: Sensitivity; effort?: Effort; fast?: boolean; ultra?: boolean; thinking?: boolean; team?: string; noninteractive?: boolean; openedBy?: string; sideOf?: string; forkedFrom?: ForkSource; autoCheckpoint?: true; pullRequests?:readonly PullOrigin[]; githubIssues?:readonly LinkedIssue[] }   // openedBy: the dispatcher window that opened it
+export interface HarnessConfig { id: string; cwd: string; dirs: readonly string[]; backend: Choice; model?: string; mode: Mode; sensitivity: Sensitivity; effort?: Effort; fast?: boolean; ultra?: boolean; thinking?: boolean; team?: string; noninteractive?: boolean; autoCompact?: number; openedBy?: string; sideOf?: string; forkedFrom?: ForkSource; autoCheckpoint?: true; pullRequests?:readonly PullOrigin[]; githubIssues?:readonly LinkedIssue[] }   // openedBy: the dispatcher window that opened it
 export type PermissionCall = Omit<Extract<HarnessEvent, {t:'permission'}>, 't'>;
 export type Decision = 'allow' | 'always' | 'deny';
 export interface HistoryMessage {
   role: 'user' | 'assistant' | 'tool'; text: string;
   toolCall?: {id:string;name:string;input:unknown}; toolCallId?:string; name?:string;
+  summary?: true;   // a compaction's summary: stands for every turn before it
 }
 export interface ProjectHistoryMessage { role: 'user' | 'assistant'; text: string }
 export interface ProjectHistory { messages: readonly ProjectHistoryMessage[]; sensitivity: Sensitivity }
@@ -87,6 +89,7 @@ export interface HarnessContext {
   turnId?: string; previousTurnId?: string;
   readProjectHistory?(): Promise<ProjectHistory>;
   readLinkedProjectHistory?(id:string): Promise<ProjectHistory>;
+  onModelCall?(call:ModelCall): Promise<void>;   // the window's own calls only, never a subagent's
   prepareProjectUploads?(scratch:string): Promise<void>;
   image?: string;
   images?: string[];
@@ -103,7 +106,9 @@ export interface HarnessContext {
 // report: called once if a queued message is never delivered (the subagent stopped or failed first). saved/restore: its
 // conversations, written with the session's records and read back on startup.
 export interface Subs { roles(id: string, generation?: string): string[]; tell(id: string, role: string, text: string, canQueue: boolean, report: (why: 'stopped' | 'error') => void, generation?: string): 'queued' | 'idle' | undefined; followUp(ctx: HarnessContext, role: string, text: string): Promise<void>; saved(id: string): unknown[]; restore(id: string, list: unknown[]): void }
-export interface Backend { steering?:true; turn(history: readonly WireEvent[], text: string, ctx: HarnessContext): AsyncIterable<HarnessEvent>; close(): void | Promise<void> }
+export interface Backend { steering?:true; turn(history: readonly WireEvent[], text: string, ctx: HarnessContext): AsyncIterable<HarnessEvent>; close(): void | Promise<void>;
+  // The Context panel and compaction. Absent: the tool keeps its own context (Cursor, OpenCode, Hermes, Antigravity).
+  measure?(): Promise<ContextMeasure>; summarize?(history: readonly Readonly<HistoryMessage>[], o: { signal: AbortSignal; getSensitivity(): Sensitivity }): Promise<string> }
 export interface Dependencies {
   vault: Vault; index: Pick<Index,'upsert'>; log: EventLog; dataDir: string; checkoutsRoot?: string; homeDir?: string; folderIndexer?: string;
   backendFactory?: (config: Readonly<HarnessConfig>) => Backend | Promise<Backend>;
@@ -130,10 +135,10 @@ export interface Dependencies {
 // from: another window asked (ask_session); sub: Daniel talking to an idle subagent of this session.
 export type Message = {id:string;text:string;at:string;localOnly?:true;from?:{id:string;title:string};sub?:string;chatReferences?:string[]};
 export type SteeringRequest = {text:string;localOnly:boolean;queuedTurnId?:string;resolve:(delivered:boolean)=>void};
-export type RecordLine = {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
-export interface Session {config:HarnessConfig;projectRoot?:string;worktreeCreatedAt?:number;worktreeGroup?:true;worktreeCleanup?:'pending'|'removed';worktreeSetup?:'pending'|'failed'|'ready';worktreeSetupAttempt?:string;worktreeSetupAt?:number;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];queuePaused?:boolean;state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;active?:{id:string;controller:AbortController;backend?:Backend;steerTarget?:string;steerClosed?:true;steerRequest?:SteeringRequest;steeredSize?:number;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
+export type RecordLine = {kind:'customTitle'} | {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
+export interface Session {config:HarnessConfig;projectRoot?:string;worktreeCreatedAt?:number;worktreeGroup?:true;worktreeCleanup?:'pending'|'removed';worktreeSetup?:'pending'|'failed'|'ready';worktreeSetupAttempt?:string;worktreeSetupAt?:number;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];queuePaused?:boolean;state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;compacting?:{id:string;controller:AbortController};measured?:{turnId:string;seq:number;call:ModelCall;added:number};active?:{id:string;controller:AbortController;backend?:Backend;steerTarget?:string;steerClosed?:true;steerRequest?:SteeringRequest;steeredSize?:number;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
 export const choices = ['Auto','Claude','Codex','Local general','Local coder','Free',...EXTERNAL];
-export const levels = ['cloud','summary','local'];
+export const levels: Sensitivity[] = ['cloud','summary','local'];
 export const escapeBody = (s:string) => s.replace(/^(\\*#)/gm,'\\$1');
 export const LOCAL_MODELS = ['Local general','Local coder'];
 export const ONE_HOP = "This window is answering another window, so it can't ask one or start a subagent.";
@@ -203,6 +208,17 @@ export function conversationSections(events: readonly WireEvent[]) {
     else if (event.t==='user' && !turns.has(event.turnId)) turns.set(event.turnId,latest);
   }
   return {latest,turns};
+}
+
+// The earlier turns a new one builds on: this section's, less the cancelled ones. A compaction counts while the last turn it
+// covers is still among them, so rewinding past it or a reset brings back (or leaves behind) the full history.
+export function priorTurns(s: Pick<Session,'events'|'messages'>, before?: Message) {
+  const cancelled=new Set(s.events.filter(e=>e.t==='queue_cancelled').map(e=>e.turnId));
+  const {latest,turns:sections}=conversationSections(s.events), reset=before?sections.get(before.id):latest;
+  const prior=s.messages.slice(0,before?s.messages.indexOf(before):undefined).filter(m=>!cancelled.has(m.id)&&sections.get(m.id)===reset);
+  const at=new Map(prior.map((m,i)=>[m.id,i]));
+  const compacted=s.events.findLast((e):e is Extract<WireEvent,{t:'compacted'}>=>e.t==='compacted'&&at.has(e.through));
+  return {reset,prior,compacted,kept:compacted?prior.slice(at.get(compacted.through)!+1):prior};
 }
 
 export function linkedProjectHistory(source: Session): ProjectHistoryMessage[] {
@@ -300,6 +316,8 @@ export function transcriptMessages(records:readonly RecordLine[]) {
 export function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
   if(!e||typeof e!=='object'||Array.isArray(e)||e.seq!==seq)return false;
   if(e.t==='context_reset')return typeof e.turnId==='string'&&/^[0-9a-f-]{36}$/.test(e.turnId)&&!ids.has(e.turnId);
+  if(e.t==='compacted')return typeof e.turnId==='string'&&/^[0-9a-f-]{36}$/.test(e.turnId)&&!ids.has(e.turnId)&&ids.has(e.through)
+    &&typeof e.summary==='string'&&!!e.summary.trim()&&e.summary.length<=SUMMARY_CHARS&&[e.before,e.after].every(n=>Number.isSafeInteger(n)&&n>=0)&&typeof e.auto==='boolean';
   if(!ids.has(e.turnId))return false;
   switch(e.t){
     case 'user':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string')&&(e.queued===undefined||e.queued===true)&&(e.undelivered===undefined||typeof e.sub==='string'&&['stopped','error'].includes(e.undelivered))&&(e.from===undefined||typeof e.from?.id==='string'&&typeof e.from?.title==='string')&&(e.screenshot===undefined||e.screenshot===true&&!e.sub&&!e.from)

@@ -322,11 +322,19 @@
     function resetAgentContext() {
       return H.call('POST', `${BASE}/${id}/context-reset`, {});
     }
+    /* commands Helios answers itself: they never reach the model */
+    function windowCommand(text,attached) {
+      const name = text.trim();
+      if (!['/clear','/context','/compact'].includes(name)) return;
+      if (attached) return Promise.reject(Error(name === '/clear' ? 'Remove attachments before starting a new agent session.' : 'Remove attachments before using this command.'));
+      if (name === '/clear') return resetAgentContext();
+      if (name === '/context') return context.open(messageInput);
+      void context.compact();   /* it answers when the summary is written: the composer stays free meanwhile */
+      return Promise.resolve();
+    }
     function postProjectPrompt(text,images,localOnly,chatReferences) {
-      if (text.trim() === '/clear') {
-        if (images.length) return Promise.reject(Error('Remove attachments before starting a new agent session.'));
-        return resetAgentContext();
-      }
+      const command = windowCommand(text,images.length);
+      if (command) return command;
       const side = /^\/(?:side|btw)(?=\s|$)/i.exec(text);
       if (side && chatReferences.length) return Promise.reject(Error('Use Send in a project chat to include chat references.'));
       if (side) return startSideChat(text.slice(side[0].length).trim(),images.length ? images : undefined,localOnly);
@@ -356,7 +364,8 @@
         pane: node, onOpenProjectFiles: () => showProjectFiles(), getPreviewUrl: () => pv?.preview?.url || '',
         canSteer:()=>!steerButton.hidden && !steerButton.disabled,
         async postSteer(text,localOnly) {
-          if (text.trim() === '/clear') return resetAgentContext();
+          const command = windowCommand(text);
+          if (command) return command;
           const turnId=s?.steerTurnId;
           if (!turnId) throw Error('The current turn is unavailable for steering');
           steerButton.disabled=true;
@@ -693,6 +702,7 @@
       log.querySelectorAll('[data-queue-steer]').forEach(button=>{button.hidden=!available;});
     }
     function refreshModelHead() {
+      context.refresh();
       refreshQueuePause();
       showSteering(!!s.steerTurnId);
       paintEnvBar();
@@ -719,6 +729,7 @@
       }, e => { if (sequence === loadSequence && /not found/i.test(e.message)) win.close(); });
     };
     const config = (patch, onError = e => H.toast(e.message)) => H.call('POST', `${BASE}/${id}/config`, patch).then(v => { s = v; draft.refreshReferences(); refreshModelHead(); return true; }, onError);
+    const context = wsp.projectContext({id,node,win,config,timeline,turns});
     function openModelMenu(button) {
       const {backend,model} = s;
       function show(anchor) {
@@ -1356,6 +1367,7 @@
         }
         if (e.t === 'rewind') {
           e.removed.forEach(removeRenderedTurn);
+          context.rewind(e.removed);
           notifyReviewChanges();
           select.parentElement.hidden = select.options.length < 3;
           latestHandoff = [...sent].findLast(([,turn])=>turn.hasForkActions)?.[0] || '';
@@ -1368,6 +1380,7 @@
           void load();
           return;
         }
+        if (context.apply(e,replay)) return;
         const turn = getTurn(e), { out, group, subs, tasks } = turn;
         if (trackChanges(turn,e,addReviewDraft,openRecordedFile)) notifyReviewChanges();
         if (e.sub) {   /* a subagent's steps, words and Daniel's messages to it fold into its row; its prompts still need Daniel here */
@@ -1478,6 +1491,7 @@
             else if (e.state === 'running') load();
             if (e.state === 'thinking' && turn.ownPrompt) sent.set(e.turnId, turn);
             if (e.state === 'idle') {
+              if (!replay) context.refresh();
               pending.delete(e.turnId); turn.reply = null; subs.forEach(r => { r.dataset.s = ''; });
               if (!turn.hasForkActions && sent.has(e.turnId)) {
                 addForkButtons(turn, e.turnId);
@@ -1517,7 +1531,7 @@
     const offRender = H.on('render',scheduleJump);
     const stream = follow(id, apply, () => win.close());
     load();
-    const running = () => !!activeQueueTurn || pending.size > 0 && !s?.queuePaused;
+    const running = () => context.compacting() || !!activeQueueTurn || pending.size > 0 && !s?.queuePaused;
     function applySession(summary) {
       ++loadSequence;
       s = summary;
@@ -2009,6 +2023,10 @@
         dirty: gitBarState.dirty || 0,
       };
     }
+    const contextItems = () => !context.ready() ? [] : [
+      { label: 'Context', run: () => context.open().catch(err => H.toast(err.message)) },
+      { label: 'Compact session', disabled: !context.canCompact(), run: context.compact },
+    ];
     return {
       node,
       title: () => s ? displayTitle(s) : record(id)?.title || 'Project',
@@ -2063,6 +2081,7 @@
       findInChat: () => find.open(),
       extraMenu: () => !s ? [] : [
         { label: 'New agent session', run: () => resetAgentContext().catch(err => H.toast(err.message)) },
+        ...contextItems(),
         ...(window.heliosDesktop?.openProject ? [
           { label: 'Open in Terminal', icon: 'terminal', run: () => openProjectTool('terminal') },
           { label: 'Open in Finder', icon: 'folder', run: () => openProjectTool('finder') },
@@ -2107,6 +2126,7 @@
       menu: () => !s ? [{ label: 'Loading session…', disabled: true }] : [
         { label: 'Rename session', run: renameSession },
         { label: 'New agent session', run: () => resetAgentContext().catch(err => H.toast(err.message)) },
+        ...contextItems(),
         { label: 'Copy link', run: () => H.workspace.copyConversationLink(id) },
         ...(window.heliosDesktop?.openProject ? [
           { label: 'Open in Terminal', icon: 'terminal', run: () => openProjectTool('terminal') },
@@ -2159,6 +2179,7 @@
       ],
       headHtml: () => !s ? '' : `<span class="ws-folder" data-tip="${esc(s.cwd)}">${esc(folder(s.cwd))}</span>` +
         H.modelChip(`data-wp="model"${s.model ? ` data-tip="${esc(s.model)}"` : ''}`, s.backend, modelEffort(), undefined, s.model) +
+        context.chipHtml() +
         (own(s.backend) ? '<span class="comp-chip">On its own</span>' : '') +
         (s.githubIssues?.length ? `<button class="comp-chip" type="button" data-wp="issues" aria-label="Linked GitHub issues">Issues ${s.githubIssues.length}</button>` : '') +
         (running() ? '<button class="btn sm" type="button" data-wp="stop">Stop</button>' : ''),
@@ -2167,6 +2188,7 @@
         if (!b || !s) return;
         const act = b.dataset.wp;
         if (act === 'model') openModelMenu(b);
+        else if (act === 'context') context.toggle();
         else if (act === 'issues') showLinkedIssues();
         else if (act === 'stop') H.call('POST', `${BASE}/${id}/interrupt`, {}).catch(err => H.toast(err.message));
       },
@@ -2202,7 +2224,7 @@
       level: () => s?.sensitivity || record(id)?.sensitivity || 'cloud',
       takesLocal,
       reconnect: () => stream.reconnect(),
-      destroy() { document.removeEventListener('selectionchange',updateCite); fileDialog?.close(); dockedFiles?.dispose(); draft.dispose(); pv.preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); offSetup(); offRender(); offSteerShortcut(); offTerminalHealth(); cancelAnimationFrame(jumpFrame); }
+      destroy() { document.removeEventListener('selectionchange',updateCite); fileDialog?.close(); dockedFiles?.dispose(); context.destroy(); draft.dispose(); pv.preview?.close(); terminal?.close(); find.destroy(); stream.stop(); off(); offSetup(); offRender(); offSteerShortcut(); offTerminalHealth(); cancelAnimationFrame(jumpFrame); }
     };
   }, isProject);
 

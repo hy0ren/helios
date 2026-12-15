@@ -1,3 +1,4 @@
+import { MAX_STUDIO_AUDIO_BYTES, type Studio } from './voice/studio.ts';
 import { MAX_AUDIO_BYTES, type Speech } from './voice/speech.ts';
 import type { Instructions } from './instructions.ts';
 import type { VoiceTurn } from './voice/turn.ts';
@@ -20,6 +21,9 @@ import { DEFAULT_CHOICES, validModelName, type ModelManager } from './models.ts'
 import type { Caps } from './caps.ts';
 import type { Index } from './index-db.ts';
 import type { createPolicy } from './policy.ts';
+import type { Overnight } from './jobs/overnight.ts';
+import { activityReport, searchActivity, recommendAgents } from './activity.ts';
+import { backupStatus } from './backup-status.ts';
 import { createHealth, realProbe, type Probe } from './health.ts';
 import { syncNote } from './watch.ts';
 import { addPage, createNote, createSpace, noteRecord, patchNote, patchSpace, renamePage, restoreItem, trashNote, trashPage, trashSpace } from './spaces.ts';
@@ -45,6 +49,7 @@ import { agentRecord, GEMINI_MODELS, modelOptions, type Agents } from './agents.
 import { setBasis } from './finance.ts';
 import type { Runner } from './jobs/runner.ts';
 import type { Comms } from './comms.ts';
+import { commitments } from './briefing/commitments.ts';
 import type { Approvals } from './approvals.ts';
 import type { Push } from './push.ts';
 import type { Hub } from './hub/sync.ts';
@@ -63,9 +68,12 @@ export interface Deps {
   chat?: ChatService;
   capabilities?: ReturnType<typeof createCapabilities>;
   speech?: Speech;
+  memory?: import('./memory.ts').Memory;
   instructions?: Instructions; keys?: () => Promise<object>;   // Settings: custom instructions; key names, set or not set (never values)
   voice?: VoiceTurn;
+  studio?: Studio;
   codeDir?: string;
+  lifecycle?: import('./restarts.ts').Lifecycle;
   harness?: Harness;
   gcal?: Gcal;
   plaid?: { linkToken(): Promise<string>; exchange(publicToken: unknown): Promise<{ itemId: string }>; transactions(): object[] };
@@ -93,6 +101,7 @@ export interface Deps {
   peopleQueue?: <T>(fn: () => Promise<T>) => Promise<T>;
   agents?: Agents;
   city?: City;
+  overnight?: Overnight;
   runner?: Runner;
   comms?: Comms;
   windows?: WindowTokens;
@@ -109,7 +118,7 @@ const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.p
 const gzipAsync = promisify(gzip);
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
   '.webmanifest': 'application/manifest+json',
 };
 
@@ -157,16 +166,17 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const { config, index } = deps;
   const hosts = new Set(config.hosts);
   const clients = new Map<ServerResponse, IncomingMessage | null>();
-  const send = (type: string) => {
+  const broadcast = (event: 'data' | 'voice', payload: object) => {
     for (const [c, req] of [...clients]) {
       if (req && !auth.sessionActive(req)) { clients.delete(c); if (!c.destroyed && !c.writableEnded) c.end(); continue; }
       if (c.destroyed || c.writableEnded) { clients.delete(c); continue; }
-      c.write(`event: data\ndata: ${JSON.stringify({ type })}\n\n`);
+      c.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
     }
   };
+  const send = (type: string) => broadcast('data', { type });
   index.onChange(send); // log events reach clients via Index.apply (wired in main.ts) -> onChange
   deps.comms?.onChange(() => send('comms'));
-  const health = createHealth(deps.probe ?? realProbe, deps.version ?? '0.0.0', undefined, deps.codeDir);
+  const health = createHealth(deps.probe ?? realProbe, deps.version ?? '0.0.0', undefined, deps.codeDir, deps.lifecycle);
   const root = resolve(deps.appDir);
   const realRoot = await realpath(root);
   const auth = await createAuth(config, deps.now, deps.setupCode);
@@ -181,7 +191,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const terminals = deps.harness ? createRemoteTerminals({folder:terminalFolder,protectedPaths:[deps.vault.root,config.dataDir]}) : undefined;
   const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.gmail ? { sendDraft: deps.gmail.sendDraft } : {}), ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}), ...(deps.comms ? { comms: deps.comms } : {}) }) : undefined;
 
-  // The phone loads the whole app as one large page: revalidate it by ETag and gzip it over the network.
+  // Only content-addressed build assets can skip revalidation.
   // The desktop socket gets it plain; Electron's proxy passes bodies through untouched.
   const zipped = new Map<string, { etag: string; data: Buffer }>();
   async function serveStatic(path: string, req: IncomingMessage, res: ServerResponse, local: boolean) {
@@ -195,7 +205,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     } catch { return json(res, 404, { error: 'Not found' }); }
     const type = TYPES[extname(file)] ?? 'application/octet-stream';
     const etag = `W/"${info.size.toString(36)}-${Math.trunc(Number(info.mtimeMs)).toString(36)}"`;
-    const headers: Record<string, string> = { 'content-type': type, etag, 'cache-control': 'no-cache', vary: 'accept-encoding',
+    const immutable = /^\/assets\/[a-z]+-[0-9a-f]{20}\.(?:js|webp)$/.test(path);
+    const headers: Record<string, string> = { 'content-type': type, etag, 'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache', vary: 'accept-encoding',
       ...(type.startsWith('text/html') ? { 'content-security-policy': CSP } : {}) };
     if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
     let data: Buffer;
@@ -394,74 +405,74 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         } else await auth.requireStepUp(req);
       }
       try {
-        const input = await body(req, 32 * 1024);
+        const input = await body(req, 32 * 1024) as Record<string, unknown>;
         const by = local ? 'desktop' : 'passkey';
-        const validRevision = typeof input?.revision === 'string' && /^[a-f0-9]{64}$/.test(input.revision);
+        const revision = typeof input?.revision === 'string' && /^[a-f0-9]{64}$/.test(input.revision) ? input.revision : undefined;
         if(operation==='remove-worktree-group'){
           if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>key!=='revision')||
-            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid workspace cleanup request');
-          return json(res,200,submitting ? await deps.harness.removeWorktreeGroup(id,input.revision,by) :
-            await deps.harness.previewWorktreeGroupRemoval(id,input.revision));
+            (submitting||Object.hasOwn(input,'revision'))&&!revision)throw Error('Invalid workspace cleanup request');
+          return json(res,200,submitting ? await deps.harness.removeWorktreeGroup(id,revision!,by) :
+            await deps.harness.previewWorktreeGroupRemoval(id,revision));
         }
         if(operation==='switch-branch'){
           if(!input||Array.isArray(input)||typeof input.ref!=='string'||Object.keys(input).some(key=>!['ref','revision','create'].includes(key))||
             Object.hasOwn(input,'create')&&input.create!==true||
-            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid Git branch switch request');
-          return json(res,200,submitting ? await deps.harness.switchBranch(id,input.ref,input.revision,by,input.create===true) :
-            await deps.harness.previewBranchSwitch(id,input.ref,input.revision,input.create===true));
+            (submitting||Object.hasOwn(input,'revision'))&&!revision)throw Error('Invalid Git branch switch request');
+          return json(res,200,submitting ? await deps.harness.switchBranch(id,input.ref,revision!,by,input.create===true) :
+            await deps.harness.previewBranchSwitch(id,input.ref,revision,input.create===true));
         }
         if(operation==='rewind'){
           if(!input||Array.isArray(input)||typeof input.turnId!=='string'||!/^[a-f0-9-]{36}$/.test(input.turnId)||
-            !Number.isSafeInteger(input.sequence)||input.sequence<1||
+            typeof input.sequence!=='number'||!Number.isSafeInteger(input.sequence)||input.sequence<1||
             Object.keys(input).some(key=>key!=='turnId'&&key!=='sequence'&&key!=='revision')||
-            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid worktree rewind request');
-          if(submitting)return json(res,200,await deps.harness.rewindWithRestore(id,input.turnId,input.sequence,input.revision,by));
+            (submitting||Object.hasOwn(input,'revision'))&&!revision)throw Error('Invalid worktree rewind request');
+          if(submitting)return json(res,200,await deps.harness.rewindWithRestore(id,input.turnId,input.sequence,revision!,by));
           const preview=await deps.harness.previewRewindRestore(id,input.turnId,input.sequence);
           if(input.revision!==undefined&&input.revision!==preview.revision)throw Error('The checkout changed. Review the restore again.');
           return json(res,200,preview);
         }
         if(operation==='init'){
           if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>key!=='revision')||
-            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid Git initialization request');
-          return json(res,200,submitting ? await deps.harness.initializeGit(id,input.revision,by) :
-            await deps.harness.previewGitInit(id,input.revision));
+            (submitting||Object.hasOwn(input,'revision'))&&!revision)throw Error('Invalid Git initialization request');
+          return json(res,200,submitting ? await deps.harness.initializeGit(id,revision!,by) :
+            await deps.harness.previewGitInit(id,revision));
         }
         if(operation==='restore'){
           if(!input||Array.isArray(input)||typeof input.checkpoint!=='string'||!/^[a-f0-9-]{36}$/.test(input.checkpoint)||
             Object.keys(input).some(key=>key!=='checkpoint'&&key!=='revision')||
-            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid checkpoint restore request');
-          return json(res,200,submitting ? await deps.harness.restoreCheckpoint(id,input.checkpoint,input.revision,by) :
-            await deps.harness.previewCheckpointRestore(id,input.checkpoint,input.revision));
+            (submitting||Object.hasOwn(input,'revision'))&&!revision)throw Error('Invalid checkpoint restore request');
+          return json(res,200,submitting ? await deps.harness.restoreCheckpoint(id,input.checkpoint,revision!,by) :
+            await deps.harness.previewCheckpointRestore(id,input.checkpoint,revision));
         }
         if(operation==='publish'){
           if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.name!=='string'||typeof input.private!=='boolean'||
             Object.keys(input).some(key=>key!=='name'&&key!=='private'&&key!=='revision')||
-            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid GitHub publication request');
-          return json(res,200,submitting ? await deps.harness.submitPublish(id,input.name,input.private,input.revision,by) :
-            await deps.harness.previewPublish(id,input.name,input.private,input.revision));
+            (submitting||Object.hasOwn(input,'revision'))&&!revision)throw Error('Invalid GitHub publication request');
+          return json(res,200,submitting ? await deps.harness.submitPublish(id,input.name,input.private,revision!,by) :
+            await deps.harness.previewPublish(id,input.name,input.private,revision));
         }
         if(operation==='push'){
           if(!input||Array.isArray(input)||typeof input.repository!=='string'||
             Object.keys(input).some(key=>key!=='repository'&&key!=='revision')||
-            (submitting||Object.hasOwn(input,'revision'))&&!validRevision)throw Error('Invalid Git push request');
-          return json(res,200,submitting ? await deps.harness.submitPush(id,input.repository,input.revision,by) :
-            await deps.harness.previewPush(id,input.repository,input.revision));
+            (submitting||Object.hasOwn(input,'revision'))&&!revision)throw Error('Invalid Git push request');
+          return json(res,200,submitting ? await deps.harness.submitPush(id,input.repository,revision!,by) :
+            await deps.harness.previewPush(id,input.repository,revision));
         }
         if (operation === 'commit') {
           if (!input || Array.isArray(input) || typeof input.message !== 'string' ||
             Object.keys(input).some(key=>key!=='message'&&key!=='revision') ||
-            (submitting || Object.hasOwn(input,'revision')) && !validRevision) throw Error('Invalid Git commit request');
+            (submitting || Object.hasOwn(input,'revision')) && !revision) throw Error('Invalid Git commit request');
           return json(res,200,submitting
-            ? await deps.harness.createCommit(id,input.message,input.revision,by)
-            : await deps.harness.previewCommit(id,input.message,input.revision));
+            ? await deps.harness.createCommit(id,input.message,revision!,by)
+            : await deps.harness.previewCommit(id,input.message,revision));
         }
         if (!input || Array.isArray(input) || typeof input.checkout !== 'string' || !input.checkout ||
           input.checkout.length > 4096 || /[\0\r\n]/.test(input.checkout) || Object.keys(input).length !== (submitting ? 2 : 1) ||
-          submitting && !validRevision) {
+          submitting && !revision) {
           throw Error('Invalid worktree removal request');
         }
         return json(res, 200, submitting
-          ? await deps.harness.removeWorktree(id,input.checkout,input.revision,by)
+          ? await deps.harness.removeWorktree(id,input.checkout,revision!,by)
           : await deps.harness.previewWorktreeRemoval(id,input.checkout));
       } catch (error) {
         return json(res, 400, { error: (error as Error).message });
@@ -478,11 +489,11 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         } else await auth.requireStepUp(req);
       }
       try {
-        const input=await body(req,8192);
-        const validId=typeof input?.requestId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.requestId);
+        const input=await body(req,8192) as Record<string, unknown>;
+        const validId=typeof input?.requestId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.requestId) ? input.requestId : undefined;
         if(path.endsWith('/cancel-clone')){
           if(!validId||Object.keys(input).length!==1)throw Error('Invalid clone request');
-          return json(res,200,deps.harness.cancelClone(input.requestId));
+          return json(res,200,deps.harness.cancelClone(validId));
         }
         const fields=submitting?['repository','parent','revision','requestId']:['repository','parent'];
         if (!input || Array.isArray(input) || typeof input.repository!=='string' || typeof input.parent!=='string' ||
@@ -490,7 +501,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
           submitting && (typeof input.revision!=='string'||!/^[a-f0-9]{64}$/.test(input.revision))) {
           throw Error('Invalid clone request');
         }
-        return json(res,200, submitting ? await deps.harness.submitClone(input.repository,input.parent,input.revision,local?'desktop':'passkey',input.requestId) :
+        return json(res,200, submitting ? await deps.harness.submitClone(input.repository,input.parent,input.revision as string,local?'desktop':'passkey',validId) :
           await deps.harness.previewClone(input.repository,input.parent));
       } catch (error) { return json(res,400,{error:(error as Error).message}); }
     }
@@ -592,6 +603,44 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         } catch (e) { return (e as Error).message === 'No such channel' ? json(res, 404, { error: 'No such channel' }) : fail(e); }
       }
       return json(res, 404, { error: 'Not found' });
+    }
+    if (path === '/api/activity' || path === '/api/activity/review') {
+      res.setHeader('cache-control','no-store');
+      const reviewing=path.endsWith('/review');
+      if (req.method!=='POST') return json(res,405,{error:'Method not allowed'});
+      const report=activityReport(await deps.log.activity(),index.list('chats'),index.list('projects'),deps.harness?.activity()??[]);
+      if (reviewing) {
+        const input=await body(req,4096) as Record<string,unknown>;
+        if (!input || typeof input.jobId!=='string' || (input.review!=='accepted' && input.review!=='reverted') ||
+            typeof input.detail!=='string' || input.detail.length>500 ||
+            !report.rows.some(r=>r.jobId===input.jobId && r.outcome==='done'))
+          return json(res,400,{error:'Choose a completed job and a review outcome'});
+        await deps.log.append({type:'job.review',jobId:input.jobId,review:input.review,detail:input.detail.trim(),title:'Job review'});
+        return json(res,200,{ok:true});
+      }
+      const input=await body(req,4096) as Record<string,unknown>;
+      const q=typeof input?.q==='string'?input.q.trim().slice(0,240):'';
+      const after=typeof input?.after==='string'?Date.parse(input.after):NaN;
+      const offset=typeof input?.offset==='number'&&Number.isSafeInteger(input.offset)?Math.max(0,input.offset):0;
+      const rows=searchActivity(report.rows,q).filter(row=>!Number.isFinite(after)||Date.parse(row.at)>=after);
+      const suggestions=recommendAgents(report.agents,q,deps.agents?.list()??[]);
+      return json(res,200,{rows:rows.slice(offset,offset+80),total:rows.length,agents:report.agents,suggestions});
+    }
+    const night = /^\/api\/overnight(?:\/([0-9a-f-]{36})\/(cancel|review|remove|patch))?$/.exec(path);
+    if (night) {
+      res.setHeader('cache-control','no-store');
+      const queue = deps.overnight;
+      if (!queue) return json(res,503,{ error:'Overnight queue unavailable' });
+      try {
+        if (req.method==='GET' && !night[1]) return json(res,200,{items:queue.list(), choices:await queue.choices()});
+        if (req.method==='GET' && night[2]==='patch') return json(res,200,await queue.patch(night[1]));
+        if (req.method!=='POST' || night[2]==='patch') return json(res,405,{error:'Method not allowed'});
+        if (!night[1]) return json(res,201,await queue.add(await body(req,32*1024)));
+        await queue.act(night[1],night[2]);
+        return json(res,200,{ok:true});
+      } catch (e) {
+        return json(res,400,{error:(e as NodeJS.ErrnoException).code ? 'Could not access overnight work' : (e as Error).message});
+      }
     }
     if (path === '/api/jobs' && req.method === 'POST') {
       if (!deps.runner) return json(res, 503, { error: 'Jobs unavailable' });
@@ -862,6 +911,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     if (path === '/api/city' && req.method === 'GET') return deps.city ? json(res, 200, await deps.city.view()) : json(res, 503, { error: 'Agent city unavailable' });
     if (path === '/api/schedule') return req.method === 'GET' ? json(res, 200, { jobs: deps.schedule?.() ?? [] }) : json(res, 405, { error: 'Method not allowed' });
     if (path === '/api/usage') return req.method === 'GET' ? json(res, 200, await usage.get(new URL(req.url!, 'http://x').searchParams.has('fresh'))) : json(res, 405, { error: 'Method not allowed' });
+    if (path === '/api/memory') {
+      res.setHeader('cache-control', 'no-store');
+      if (!deps.memory) return json(res, 503, { error: 'Memory unavailable' });
+      if (req.method === 'GET') return json(res, 200, await deps.memory.list());
+      if (req.method === 'POST') return json(res, 200, await deps.memory.update(await body(req, 8192)));
+      return json(res, 405, { error: 'Method not allowed' });
+    }
     if (path === '/api/settings/instructions') {
       if (!deps.instructions) return json(res, 503, { error: 'Instructions unavailable' });
       if (req.method === 'GET') return json(res, 200, await deps.instructions.get());
@@ -1061,12 +1117,14 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     }
     if (path === '/api/voice/settings') {
       if (!deps.speech) return json(res, 503, { error: 'Speech unavailable' });
-      if (req.method === 'GET') return json(res, 200, await deps.speech.settings());
+      if (req.method === 'GET') return json(res, 200, { ...await deps.speech.settings(), listenerEnabled: !!deps.studio });
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
       try {
         const patch = await body(req, 4096);
         if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid settings');
-        return json(res, 200, await deps.speech.saveSettings(patch));
+        const saved = await deps.speech.saveSettings(patch);
+        if (!saved.wakeWord) deps.studio?.stop();
+        return json(res, 200, saved);
       } catch { return json(res, 400, { error: 'Invalid voice settings' }); }
     }
     if (path === '/api/voice/turn') {
@@ -1294,7 +1352,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       res.once('close', () => { clearInterval(hb); clients.delete(res); });
       return;
     }
-    if (path === '/api/health') return json(res, 200, {...await health(),...(!local && terminals?.available ? {remoteTerminal:true} : {})});
+    if (path === '/api/health') return json(res, 200, {...await health(),backup:await backupStatus(deps.config.dataDir),...(!local && terminals?.available ? {remoteTerminal:true} : {})});
     if (path === '/api/wellness' && req.method === 'GET') return deps.wellness ? json(res, 200, await deps.wellness.view()) : json(res, 503, { error: 'Wellness unavailable' });
     if (path === '/api/markets/real-estate') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
@@ -1327,6 +1385,10 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     if (path === '/api/finance' && req.method === 'GET') return deps.finance ? json(res, 200, await deps.finance.view()) : json(res, 503, { error: 'Finance unavailable' });
     if (path === '/api/professional' && req.method === 'GET') return deps.professional ? json(res, 200, await deps.professional.view()) : json(res, 503, { error: 'Professional unavailable' });
     if (path === '/api/romantic' && req.method === 'GET') return deps.romantic ? json(res, 200, await deps.romantic.view(new URL(req.url!, 'http://x').searchParams.get('person') ?? undefined)) : json(res, 503, { error: 'Romantic unavailable' });
+    if (path === '/api/briefing/commitments' && req.method === 'GET') {
+      res.setHeader('cache-control', 'no-store');
+      return json(res, 200, await commitments(deps.vault, index.list('notes')));
+    }
     // Herald's briefings and reviews, newest first, for the Briefings pages.
     const folder = path === '/api/notes' ? new URL(req.url!, 'http://x').searchParams.get('folder') : null;
     if (folder !== null) {
@@ -1398,6 +1460,37 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         try { return json(res, 200, await fn(input)); }
         catch (e) { return json(res, 400, { error: /^Not a /.test((e as Error).message) ? (e as Error).message : 'Couldn’t read that payload' }); }
       }
+      // The optional microphone has no API session. Only direct, non-browser loopback requests are eligible.
+      if (path === '/voice/studio' || path === '/voice/listener-state') {
+        res.setHeader('cache-control', 'no-store');
+        if (local || !deps.studio) return json(res, 404, { error: 'Not found' });
+        if (!await deps.studio.authorized(req)) return json(res, 401, { error: 'A valid listener token is required' });
+        if (req.headers.host !== `127.0.0.1:${req.socket.localPort}` || req.socket.remoteAddress !== '127.0.0.1' ||
+            ['origin', 'cookie', 'x-helios-session', 'tailscale-user-login', 'x-forwarded-for', 'forwarded'].some(k => k in req.headers)) {
+          return json(res, 403, { error: 'Studio listener requires direct loopback' });
+        }
+        if (path === '/voice/listener-state') return req.method === 'GET' ? json(res, 200, await deps.studio.state()) : json(res, 405, { error: 'Method not allowed' });
+        if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+        if (req.headers['content-type'] !== 'audio/wav') return json(res, 415, { error: 'Unsupported audio type' });
+        if ((await deps.studio.state()).state === 'paused') return json(res, 409, { error: 'Wake word is paused' });
+        let size = 0; const chunks: Buffer[] = [];
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          size += chunk.length;
+          if (size > MAX_STUDIO_AUDIO_BYTES) { req.resume(); return json(res, 413, { error: 'Audio too large' }); }
+          chunks.push(chunk);
+        }
+        if (!size) return json(res, 400, { error: 'Missing audio' });
+        const controller = new AbortController(), abort = () => controller.abort();
+        res.once('close', abort);
+        if (res.destroyed) abort();
+        try {
+          const result = await deps.studio.turn(Buffer.concat(chunks), (state, text) => broadcast('voice', { state, text }),
+            AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]));
+          if (result === 'busy') return json(res, 409, { error: 'A Studio turn is already running' });
+          if (result === 'paused') return json(res, 409, { error: 'Wake word is paused' });
+          return json(res, 'error' in result ? 502 : 200, result);
+        } finally { res.removeListener('close', abort); }
+      }
       // An ingest token is not a session: anywhere else it is refused outright, before Origin or session checks.
       if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens its own route' });
       // PATCH and DELETE exist only for Daniel's calendar, project, People, agent, Comms, cost-basis and model-choice edits, ingest-token revokes, device sign-outs and passkey changes, under the same Origin check as POST.
@@ -1443,6 +1536,6 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   return {
     url: `http://127.0.0.1:${port}`,
     auth,
-    close: async () => { deps.voice?.close(); deps.google?.close(); for (const c of clients.keys()) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), terminals?.close(), deps.harness?.close()]); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
+    close: async () => { deps.studio?.stop(); deps.voice?.close(); deps.google?.close(); for (const c of clients.keys()) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), terminals?.close(), deps.harness?.close()]); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
   };
 }

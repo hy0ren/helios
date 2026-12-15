@@ -30,7 +30,7 @@
       { opacity: 1, translate: '0 0' }
     ], { duration: 180 });
   }
-  /* A page change: the page left (as hollow boxes in a .page-ghost) blurs away against the direction of travel while every block
+  /* A page change: the page left (as hollow boxes in a .page-ghost) fades against the direction of travel while every block
      of the new page slides in, top to bottom. dir is 1 moving down the rail or tree, -1 moving up. */
   const swing = 'cubic-bezier(.32,.72,0,1)';
   const TILE = '.page-head,.mfd,.lgroup,.plate,.stat-card';
@@ -69,8 +69,8 @@
       const gone = () => ghost.remove();
       const a = animate(ghost, [
         { opacity: 1 },
-        { opacity: 0, translate: `0 ${dir * -22}px`, scale: '.985', filter: 'blur(5px)' }
-      ], { duration: 200, easing: swing, fill: 'forwards' });
+        { opacity: 0, translate: `0 ${dir * -6}px` }
+      ], { duration: 140, easing: swing, fill: 'forwards' });
       if (a) a.finished.then(gone, gone); else gone();
     }
     entrance = { start: performance.now(), dir };
@@ -78,24 +78,26 @@
     late(page, dir);
   }
   let entrance = null, watch = null;
-  const ENTRANCE = 50 + 8 * 45 + 500;
+  const LAND = 300;
+  const stagger = i => Math.min(i, 6) * 18;
+  const ENTRANCE = stagger(6) + LAND;
   const arrived = new WeakSet();
   function arrive(page, dir, elapsed) {
     tiles(page).forEach((t, i) => {
-      const delay = 50 + Math.min(i, 8) * 45 - elapsed;
-      if (delay + 500 <= 0) return;
+      const delay = stagger(i) - elapsed;
+      if (delay + LAND <= 0) return;
       land(t, dir, delay, !elapsed);   /* a block carried mid-entrance already shows its lines and numbers */
     });
   }
   function land(t, dir, delay, fresh) {
     arrived.add(t);
     animate(t, [
-      { opacity: 0, translate: `0 ${dir * 28}px`, filter: 'blur(6px)' },
-      { opacity: 1, translate: '0 0', filter: 'blur(0)' }
-    ], { duration: 500, delay, easing: swing, fill: 'backwards' });
+      { opacity: .25, translate: `0 ${dir * 8}px` },
+      { opacity: 1, translate: '0 0' }
+    ], { duration: LAND, delay, easing: swing, fill: 'backwards' });
     if (!fresh) return;
-    draw(t, delay + 120);
-    t.querySelectorAll(FIGURE).forEach(v => count(v, null, delay + 120));
+    draw(t, delay + 60);
+    t.querySelectorAll(FIGURE).forEach(v => count(v, null, delay + 60));
   }
   /* Views that fill in after they mount (a fetch, a frame later) add blocks the entrance never saw. While it runs, those land
      too, from now, in reading order, instead of popping in still. */
@@ -110,7 +112,7 @@
       requestAnimationFrame(() => {
         queued = false;
         if (!page.isConnected || !entrance || performance.now() - entrance.start >= ENTRANCE) { w.disconnect(); return; }
-        tiles(page).filter(t => !seen(t)).forEach((t, i) => land(t, dir, Math.min(i, 8) * 45, true));
+        tiles(page).filter(t => !seen(t)).forEach((t, i) => land(t, dir, stagger(i), true));
       });
     });
     w.observe(page, { childList: true, subtree: true });

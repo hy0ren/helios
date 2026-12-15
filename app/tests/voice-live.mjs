@@ -8,17 +8,14 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { createServer } from 'node:net';
-import { tmpdir, homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { loadChromium, addPasskey } from './lib.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..'), require = createRequire(import.meta.url);
-let chromium;
-for (const c of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(n => { try { return require.resolve(n); } catch { return null; } }), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
-  try { ({ chromium } = await import(pathToFileURL(c).href)); if (chromium) break; } catch {}
-}
-assert(chromium, 'Playwright required');
+const chromium = await loadChromium();
 
 const freePort = () => new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 function tone() {
@@ -79,8 +76,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  await addPasskey(cdp);
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click();
   await page.locator('.signin').waitFor({ state: 'detached' });
@@ -88,6 +84,8 @@ try {
 
   await page.evaluate(() => Helios.navigate('command', 'overview'));
   await page.locator('.ov-mic').waitFor();
+  assert.match(await page.locator('.ov-left > .mfd').first().innerText(), /Needs you[\s\S]*All clear/, 'Needs you stays on Overview when nothing is waiting');
+  assert.deepEqual((await page.locator('.ov-col > .mfd h2').allTextContents()), ['Needs you', 'Email', 'Projects', 'Today', 'Plan limits', 'Training', 'Running now', 'Agent city', 'Markets', 'People'], 'every Overview card draws on an empty vault');
   assert.equal(await page.locator('[data-voice-wake], .ov-wake').count(), 0, 'no wake word controls');
 
   // Holding Ctrl records real audio; recognition offline says so, and typing stays available.

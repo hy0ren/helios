@@ -1210,7 +1210,7 @@
       const privateDraft=localOnly || excerpts.some(item => item.localOnly) || !!links?.hasLocal();
       const hasUploads=excerpts.some(item=>item.kind==='upload');
       if(hasUploads&&steering) { H.toast('Send project uploads as a new message.'); return; }
-      if(hasUploads&&/^\/(?:side|btw|clear)(?:\s|$)/i.test(ta.value.trimStart())) { H.toast('Remove uploaded files before using this command.'); return; }
+      if(hasUploads&&/^\/(?:side|btw|clear|context|compact)(?:\s|$)/i.test(ta.value.trimStart())) { H.toast('Remove uploaded files before using this command.'); return; }
       const rawRefs = references?.enabled() ? ownerChatReferences(ta.value) : new Set();
       const submittedRefs = rawRefs.size ? new Set(Array.from(text.matchAll(chatRefToken),match=>match[1])) : undefined;
       const chatReferences = [...rawRefs].filter(id=>id!==references?.currentId && submittedRefs?.has(id));

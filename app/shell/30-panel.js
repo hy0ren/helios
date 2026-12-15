@@ -520,10 +520,10 @@
   var logoFor = function (name) { return H.modelLogo ? H.modelLogo(name) : ''; };
   H.modelChip = function (attrs, model, effort, effortId, version) {
     return '<button class="comp-chip model-chip" type="button" aria-expanded="false" aria-label="Model: ' + esc(model) +
-      (version ? ', ' + esc(version) : '') + (effort ? ', intelligence: ' + esc(effort) : '') + '" ' + attrs + '>' +
+      (version ? ', ' + esc(version) : '') + (effort ? (version ? ', intelligence: ' : ' ') + esc(effort) : '') + '" ' + attrs + '>' +
       '<span class="cc-logo" aria-hidden="true">' + logoFor(model) + '</span>' +
       '<span class="cc-m">' + esc(model) + '</span>' + (version ? '<span class="cc-version">' + esc(version) + '</span>' : '') +
-      '<span class="cc-e"' + (effortId ? ' id="' + effortId + '"' : '') + '>' + esc(effort) + '</span>' +
+      ' <span class="cc-e"' + (effortId ? ' id="' + effortId + '"' : '') + '>' + esc(effort) + '</span>' +
       '<span class="cc-caret" aria-hidden="true">' + ic('chevron-down', 's12') + '</span></button>';
   };
   /* A chat box's chip: it keeps the model and saved effort, shows the level and switches that model gets, and repaints on any pref change. */
@@ -538,7 +538,7 @@
     else delete chip.dataset.modelVersion;
     if (l) l.innerHTML = logoFor(model);
     chip.querySelector('.cc-m').textContent = version || model; chip.querySelector('.cc-e').textContent = text;
-    chip.setAttribute('aria-label', 'Model: ' + model + (version ? ', ' + version : '') + (text ? ', intelligence: ' + text : ''));
+    chip.setAttribute('aria-label', 'Model: ' + model + (version ? ', ' + version : '') + (text ? (version ? ', intelligence: ' : ' ') + text : ''));
   };
   if (H.on) H.on('prefs', function () {   /* a switch flipped anywhere, or the capabilities arrived */
     document.querySelectorAll('.model-chip[data-effort]').forEach(function (c) { H.paintModelChip(c, c.dataset.model, c.dataset.effort); });
@@ -653,7 +653,7 @@
     t.thread.setAttribute('aria-label', 'Conversation: ' + tabTitle(t));
     t.thread.hidden = true;
     t.thread.innerHTML = html != null ? html :
-      '<div class="day">New chat</div>' + entry(false) + '<p>Ask anything, or type <span class="kbd">@</span> to bring in a page, a person or a file. This chat stays separate from your other tabs.</p></div>';
+      '<p class="hp-start">Use <span class="kbd">@</span> to add a page, person or file.</p>';
     if (el.threads) el.threads.appendChild(t.thread);
     watchScroll(t.thread);
     tabs.splice(opts.at != null ? opts.at : tabs.length, 0, t);
@@ -720,10 +720,10 @@
       var on = t === active, st = tabState(t), name = tabTitle(t);
       var word = st === 'run' ? ', Helios is answering' : st === 'need' ? ', new reply' : '';
       return '<div class="hp-tab' + (on ? ' on' : '') + '" data-id="' + t.id + '">' +
-        '<button class="hp-tab-b" type="button" role="tab" id="hp-tab-' + t.id + '" aria-selected="' + on + '" aria-controls="hp-thread-' + t.id + '"' +
+        '<button class="hp-tab-b" type="button" role="tab" id="hp-tab-' + t.id + '" aria-selected="' + on + '" aria-keyshortcuts="Delete" aria-controls="' + t.thread.id + '"' +
           ' tabindex="' + (on ? 0 : -1) + '" data-tip="' + esc(name) + '" aria-label="' + esc(name + word) + '">' +
           (st ? '<span class="dot ' + st + '" aria-hidden="true"></span>' : '') + '<span class="hp-tab-t">' + esc(name) + '</span></button>' +
-        '<button class="hp-tab-x" type="button" tabindex="-1" aria-label="Close ' + esc(name) + '" data-tip="Close">' + ic('x', 's14') + '</button></div>';
+        '<span class="hp-tab-x" aria-hidden="true" data-tip="Close">' + ic('x', 's14') + '</span></div>';
     }).join('');
     H.commands?.updateHints(el.tabs);
     if (active) active.thread.setAttribute('aria-labelledby', 'hp-tab-' + active.id);
@@ -1225,6 +1225,11 @@
       g.setAttribute('aria-valuenow', String(w));
       if (H.state) H.state.panelWidth = w;
     }
+    function syncWidth() {
+      g.setAttribute('aria-valuenow', String(parseInt(getComputedStyle(app).getPropertyValue('--panel-w'), 10)));
+    }
+    syncWidth();
+    window.addEventListener('resize', syncWidth);
     var startX = 0, startW = 0;
     g.addEventListener('pointerdown', function (e) {
       if (e.button !== 0) return;
@@ -1237,7 +1242,7 @@
     function end() { app.classList.remove('resizing'); g.classList.remove('dragging'); }
     g.addEventListener('pointerup', end);
     g.addEventListener('pointercancel', end);
-    g.addEventListener('dblclick', function () { app.style.removeProperty('--panel-w'); g.removeAttribute('aria-valuenow'); });
+    g.addEventListener('dblclick', function () { app.style.removeProperty('--panel-w'); syncWidth(); });
     g.addEventListener('keydown', function (e) {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();

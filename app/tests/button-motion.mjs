@@ -111,9 +111,9 @@ try {
   await page.locator('#main-scroll > .view-jobs').waitFor();
   const navigation = await viewAnimations();
   const ghost = navigation.find(a => a.view === 'ghost'), arriving = navigation.filter(a => a.view === 'tile');
-  assert.ok(ghost && ghost.duration <= 200 && ghost.to.opacity === 0, 'the page left blurs away quickly');
+  assert.ok(ghost && ghost.duration <= 160 && ghost.to.opacity === 0 && !ghost.to.filter, 'the old page fades without a blur pass');
   assert.ok(arriving.length >= 2, 'the new page arrives display by display');
-  assert.ok(arriving.every(a => a.duration <= 500 && a.delay <= 410), 'the entrance stays short');
+  assert.ok(arriving.every(a => a.duration <= 320 && a.delay <= 120 && !a.from.filter && Math.abs(parseFloat(a.from.translate.split(' ')[1])) <= 8), 'the entrance stays short');
   await page.waitForFunction(() => !document.querySelector('.page-ghost'));
   await viewAnimations();
   await page.evaluate(() => Helios.rerender());

@@ -1189,10 +1189,14 @@
     if (state !== w.s) { w.s = state; clearTimeout(treeTimer); treeTimer = setTimeout(() => H.chatsTree && H.chatsTree(), 50); }
     w.el.querySelector('.ws-title').textContent = title;
     w.el.setAttribute('aria-label', title);
-    if (extra !== w.extra) { w.extra = extra; w.el.querySelector('.ws-extra').innerHTML = extra; }
+    if (extra !== w.extra) {
+      const slot = w.el.querySelector('.ws-extra'), held = slot.contains(document.activeElement) && document.activeElement.dataset.wp;
+      w.extra = extra; slot.innerHTML = extra;
+      if (held) slot.querySelector(`[data-wp="${held}"]`)?.focus({ preventScroll: true });   /* the chip in use keeps focus */
+    }
     w.el.classList.toggle('focus', key(w.leaf) === focusKey);
     const tab = tabsRoot && [...tabsRoot.querySelectorAll('.ws-tab-item')].find(n => n.dataset.key === key(w.leaf));
-    if (tab) { tab.querySelector('.ws-tab-title').textContent = title; tab.dataset.s = state; tab.querySelector('.ws-tab-close').setAttribute('aria-label', 'Close ' + title); }
+    if (tab) { tab.querySelector('.ws-tab-title').textContent = title; tab.dataset.s = state; tab.querySelector('.ws-tab-close').dataset.tip = 'Close ' + title; }
   }
   function drop(k) { const w = wins.get(k); if (!w) return; wins.delete(k); w.clearReviewFind?.(); w.mo.disconnect(); w.logSize?.disconnect(); try { w.pane.destroy(); } catch (e) { console.error(e); } w.el.remove(); }
 
@@ -1269,12 +1273,12 @@
     const list = document.createElement('div'); list.className = 'ws-tablist'; list.setAttribute('role', 'tablist'); list.setAttribute('aria-label', 'Open conversations');
     tabs.forEach(k => {
       const w = wins.get(k); if (!w) return;
-      const item = document.createElement('div'), tab = document.createElement('button'), title = document.createElement('span'), closeButton = document.createElement('button');
+      const item = document.createElement('div'), tab = document.createElement('button'), title = document.createElement('span'), closeButton = document.createElement('span');
       item.className = 'ws-tab-item' + (k === focusKey ? ' active' : ''); item.dataset.key = k; item.dataset.s = w.pane.state() || '';
-      tab.className = 'ws-tab'; tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(k === focusKey)); tab.tabIndex = k === focusKey ? 0 : -1;
+      tab.className = 'ws-tab'; tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-keyshortcuts', 'Delete'); tab.setAttribute('aria-selected', String(k === focusKey)); tab.tabIndex = k === focusKey ? 0 : -1;
       if (tabs.length > 1) {
         tab.draggable = true;
-        tab.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
+        tab.setAttribute('aria-keyshortcuts','Delete Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
       }
       title.className = 'ws-tab-title'; title.textContent = w.pane.title(); tab.append(title);
       tab.addEventListener('click', () => focusTab(k));
@@ -1332,7 +1336,7 @@
         else if (e.key === 'Delete') { e.preventDefault(); closeTab(k); tabsRoot?.querySelector('.ws-tab[aria-selected="true"]')?.focus(); return; }
         if (next >= 0) { e.preventDefault(); const target = tabs[next]; focusTab(target); }
       });
-      closeButton.className = 'ws-tab-close'; closeButton.type = 'button'; closeButton.setAttribute('aria-label', 'Close ' + w.pane.title()); closeButton.innerHTML = H.icon('x'); closeButton.addEventListener('click', () => closeTab(k));
+      closeButton.className = 'ws-tab-close'; closeButton.setAttribute('aria-hidden', 'true'); closeButton.dataset.tip = 'Close ' + w.pane.title(); closeButton.innerHTML = H.icon('x'); closeButton.addEventListener('click', () => closeTab(k));
       item.append(tab, closeButton); list.append(item);
     });
     const add = document.createElement('button'); add.className = 'ws-tab-new'; add.type = 'button'; add.setAttribute('aria-label', 'New conversation'); add.textContent = '+'; add.addEventListener('click', newTab);
@@ -1368,8 +1372,8 @@
     const w = wins.get(k);
     const [path,query] = hashParts(location.hash);
     if (!w || H.current.section !== 'chats' || path === '#/chats/' + encodeURIComponent(pageOf(w.leaf))) return;
-    // The router gets to consume a prompt link before pane focus can replace its address.
-    if (path.startsWith('#/chats/') && query && new URLSearchParams(query).has('prompt')) return;
+    // Restoring pane focus after a menu closes must not undo navigation or consume a prompt link.
+    if (!path.startsWith('#/chats/') || query && new URLSearchParams(query).has('prompt')) return;
     selfNav = true; H.navigate('chats', pageOf(w.leaf));
   }
   function focus(k) {
@@ -1496,7 +1500,7 @@
   /* ---------- the Chats view ---------- */
   const view = {
     live: true,
-    render: () => '<div class="ws-tabs"></div><div class="ws-root"></div>',
+    render: () => '<h1 class="sr-only">Chats</h1><div class="ws-tabs"></div><div class="ws-root"></div>',
     mount(el, ctx) {
       root = el.querySelector('.ws-root'); tabsRoot = el.querySelector('.ws-tabs');
       const tabStrip = tabsRoot;

@@ -8,7 +8,16 @@ const H = { holdCtrl() {}, auth: { headers: () => ({}) }, orb: { listen() {}, st
 const document = { addEventListener() {}, querySelectorAll: () => [], querySelector: () => null };
 const scope = { Helios: H, document, window: {}, navigator: { mediaDevices: { getUserMedia: () => new Promise(r => { resolveMic = r; }) } }, AudioContext: class { resume() { return resume(); } }, MediaRecorder: class {}, setTimeout, clearTimeout, setInterval, clearInterval, AbortController, URLSearchParams, Blob, console };
 vm.runInNewContext(source, scope);
+H.voice.studio({ state: 'listening', text: '' });
+assert.equal(H.voice.displayState(), 'listening');
+assert.equal(H.voice.state, 'standing-by', 'a remote microphone never starts capture on this device');
+H.voice.studio({ state: 'speaking', text: 'Lunch at noon.' });
+assert.equal(H.voice.displayState(), 'speaking');
+H.voice.studio({ state: 'standing-by' });
+assert.equal(H.voice.displayState(), 'standing-by');
 const pending = H.voice.start();
+H.voice.studio({ state: 'speaking' });
+assert.equal(H.voice.displayState(), 'listening', 'push to talk takes precedence');
 await Promise.resolve();
 H.voice.stop();
 resolveMic({ getTracks: () => [{ stop() { stopped++; } }] });
@@ -33,6 +42,7 @@ console.log('voice lifecycle OK');
 // Run the assembled UI with browser media APIs replaced, never granting real permissions.
 const { spawnSync } = await import('node:child_process');
 const { mkdtemp, rm } = await import('node:fs/promises');
+const { sectionAsset } = await import('./fixtures/section-assets.mjs');
 const { tmpdir, homedir } = await import('node:os');
 const { join } = await import('node:path');
 const { pathToFileURL } = await import('node:url');
@@ -92,6 +102,8 @@ try {
     await p.addInitScript(fakes);
     await p.route('http://helios.test/**', route => {
       const u = new URL(route.request().url()), json = b => route.fulfill({ contentType: 'application/json', body: JSON.stringify(b) });
+      const asset = sectionAsset(html, u.pathname);
+      if (asset) return route.fulfill(asset);
       if (!u.pathname.startsWith('/api/')) return route.fulfill({ contentType: 'text/html', body: built });
       if (u.pathname === '/api/stream') return route.fulfill({ contentType: 'text/event-stream', body: '' });
       if (u.pathname === '/api/approvals') return json(asks);
@@ -110,6 +122,14 @@ try {
     await mock.addInitScript(fakes);
     const errors = []; mock.on('pageerror', e => errors.push(e.message));
     await mock.goto(pathToFileURL(html).href + '#/command/overview?mock=1');
+    const micTop = (text) => mock.evaluate(t => { document.querySelector('.ov-cap').textContent = t; return document.querySelector('.ov-mic').getBoundingClientRect().top; }, text);
+    assert.equal(await micTop(''), await micTop('A reply long enough to show'), 'the mic stays put when the caption appears');
+    await mock.locator('.ov-mic').click(); await mock.locator('.ov-mic').click(); await mock.keyboard.press('a');
+    const ring = () => mock.evaluate(() => { const c = getComputedStyle(document.querySelector('.ov-mic')); return [c.outlineStyle, c.borderTopWidth, c.boxShadow].join(); });
+    assert.equal(await ring(), 'none,0px,none', 'no ring on the mic after a click and a key');
+    await mock.evaluate(() => document.querySelector('.ov-mic').focus());
+    assert.equal(await ring(), 'none,0px,none', 'no ring on the mic with keyboard focus');
+    await mock.reload();
     await mock.locator('.ov-mic').click();
     assert.equal(await mock.locator('.ov-mic').getAttribute('aria-pressed'), 'true', 'scripted listening');
     await mock.waitForTimeout(700);
@@ -137,6 +157,19 @@ try {
   await page.waitForFunction(() => Helios.live);
   await page.locator('.ov-mic').waitFor();
   assert.equal(await page.locator('[data-voice-wake], .ov-wake').count(), 0, 'no wake word controls');
+  // On a touch screen starting to listen gives a tap you can feel: vibrate(), or iOS's native switch where there is none.
+  assert.deepEqual(await page.evaluate(async () => {
+    const real = window.matchMedia, buzz = [], bubbled = [], note = () => bubbled.push(1);
+    const go = async () => { const s = Helios.voice.start(); Helios.voice.stop(); await s; };
+    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: p => buzz.push(p) });
+    await go(); const mouse = buzz.length;
+    window.matchMedia = q => q === '(hover:none)' ? { matches: true } : real.call(window, q);
+    await go(); const touch = buzz.length;
+    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: undefined });
+    document.addEventListener('click', note); await go(); document.removeEventListener('click', note);
+    window.matchMedia = real;
+    return [mouse, touch, document.querySelector('input[switch]').checked, bubbled.length];
+  }), [0, 1, true, 0], 'haptics only on touch, and the iOS tick never reaches the page as a click');
   // Ctrl chords and taps never send a voice turn.
   await page.locator('#hp-input').focus();
   await page.keyboard.press('Control+c');

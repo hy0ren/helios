@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble the Helios prototype into one HTML file.
+"""Assemble Helios and its cacheable, on-demand assets.
 
     python3 assemble.py [--only unit1,unit2] [--out path]
 
@@ -8,12 +8,15 @@ shell.html is the document skeleton plus the design-system CSS. Into it go:
   /*@@SHELL_CSS@@*/      <- shell/*.css (alphabetical)
   <!--@@SHELL_JS@@-->    <- shell/*.js (alphabetical, one <script> each)
   /*@@SECTION_CSS@@*/    <- sections/<unit>.css
-  <!--@@SECTION_JS@@-->  <- sections/<unit>.js (one <script> each)
+  <!--@@SECTION_JS@@-->  <- shared scripts, plus the on-demand route map
 Sections: every unit when --only is omitted (files starting with "_" are
 skipped). Missing files are skipped, so a unit may ship CSS only or JS only.
 Default output: dist/helios.html.
 """
 import base64
+import hashlib
+import json
+import tempfile
 import re
 import shutil
 import argparse
@@ -24,6 +27,35 @@ HERE = pathlib.Path(__file__).resolve().parent
 MARKS = ("<!--@@SHELL_BODY@@-->", "/*@@SHELL_CSS@@*/", "<!--@@SHELL_JS@@-->", "/*@@SECTION_CSS@@*/", "<!--@@SECTION_JS@@-->")
 SCRIPT_CLOSE = re.compile(r"</script", re.IGNORECASE)
 STYLE_CLOSE = re.compile(r"</style", re.IGNORECASE)
+
+
+# Keep shared data providers, cross-section actions and startup hooks in the shell.
+# Each entry maps one or more page roots (or a whole section) to its view scripts.
+BUNDLES = {
+    "chats": (["chats"], ["chats-workspace-" + name for name in (
+        "chat", "context", "file-preview", "graph", "project-review", "project-window-preview", "project-window", "source")]),
+    "pillars": (["pillars"], ["pillars", "pillars-plot", "wellness", "workmoney"]),
+    "priorities": (["briefing/today"], ["briefing-priorities"]),
+    "overnight": (["briefing/overnight"], ["overnight"]),
+    "weather": (["briefing/weather"], ["weather-map"]),
+    "markets": (["briefing/" + page for page in (
+        "markets", "heatmap", "real-estate", "domestic", "international", "oil", "materials", "metals", "crypto", "quote")],
+        ["markets-boards", "markets-mood", "markets-quote", "markets-real-estate", "markets-search"]),
+    "connectors": (["connectors"], ["connectors"]),
+    "plugins": (["plugins"], ["plugins"]),
+    "history": (["command/inbox", "command/trash", "command/usage", "command/log", "command/timeline"], ["inbox", "trash", "usage", "log", "timeline"]),
+}
+WEBP = re.compile(r"data:image/webp;base64,([A-Za-z0-9+/=]+)")
+
+
+def asset(directory, name, extension, data):
+    digest = hashlib.sha256(data).hexdigest()[:20]
+    path = directory / f"{name}-{digest}.{extension}"
+    if not path.exists():
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as f:
+            f.write(data)
+        pathlib.Path(f.name).replace(path)
+    return "assets/" + path.name
 
 
 def script(path: pathlib.Path, label: str) -> str:
@@ -65,15 +97,31 @@ def main() -> int:
         units = [u.strip() for u in args.only.split(",") if u.strip()]
     else:
         units = sorted({p.stem for p in sec.glob("*") if p.suffix in (".css", ".js") and not p.stem.startswith("_")})
+    dest = pathlib.Path(args.out)
+    assets = dest.parent / "assets"
+    assets.mkdir(parents=True, exist_ok=True)
+    groups = {unit: group for group, (_, names) in BUNDLES.items() for unit in names}
+    bundles, routes = {}, {}
     css, js, used = [], [], []
     for u in units:
         c, j = sec / f"{u}.css", sec / f"{u}.js"
         if c.exists():
             css.append(style(c, f"sections/{u}.css"))
         if j.exists():
-            js.append(script(j, f"sections/{u}.js"))
+            if u in groups:
+                bundles.setdefault(groups[u], []).append(j.read_text(encoding="utf-8"))
+            else:
+                text = script(j, f"sections/{u}.js")
+                if u.startswith("agents-art"):
+                    text = WEBP.sub(lambda m: asset(assets, "city", "webp", base64.b64decode(m[1], validate=True)), text)
+                js.append(text)
         if c.exists() or j.exists():
             used.append(u)
+
+    for name, sources in bundles.items():
+        url = asset(assets, name, "js", "\n;\n".join(sources).encode("utf-8"))
+        routes.update(dict.fromkeys(BUNDLES[name][0], url))
+    js.append(f"<script>Helios.sectionScripts = {json.dumps(routes)};</script>")
 
     mark = (HERE / "brand" / "helios-mark.svg").read_text(encoding="utf-8")
     body_text = body.read_text(encoding="utf-8").replace("<!--@@HELIOS_MARK@@-->", mark.replace("<svg ", '<svg class="tb-mark" aria-hidden="true" focusable="false" ', 1))
@@ -88,8 +136,6 @@ def main() -> int:
     }
     mark_re = re.compile("|".join(re.escape(m) for m in MARKS))
     out = mark_re.sub(lambda m: replacements[m.group(0)], shell)
-    dest = pathlib.Path(args.out)
-    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(out, encoding="utf-8")
     # The phone's home-screen app: manifest, icons and service worker sit next to the page the brain serves.
     for name in ("manifest.webmanifest", "sw.js"):

@@ -1,0 +1,14 @@
+.night-form, .night-form label:not([hidden]), .night-form ui-select {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.night-form { gap: 16px; }
+.night-form .input { width: 100%; min-height: 40px; }
+.night-form textarea.input { min-height: 96px; resize: vertical; padding: 12px; }
+.night-fields { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); }
+.night-work [data-night-status] { color: var(--ink-2); }
+.night-work [data-night-status]:empty { display: none; }
+.night-work details, .night-work pre { padding: 12px 16px; }
+.night-work summary { cursor: pointer; color: var(--arc-hi); }
+.night-work pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; }

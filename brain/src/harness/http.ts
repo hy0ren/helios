@@ -172,7 +172,7 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,status,{error:message});
     }
   }
-  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|steer-queued|send-next-queued|rewind|context-reset|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|resume-queue|interrupt|events|config|permissions|worktree-setup)(?:\/([^/]+))?)?)?$/.exec(path);
+  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|steer-queued|send-next-queued|rewind|context-reset|context|compact|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|resume-queue|interrupt|events|config|permissions|worktree-setup)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;
   try{
@@ -191,6 +191,11 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,200,outcome==='retry'?await harness.retryWorktreeSetup(id):await harness.resolveWorktreeSetup(id,outcome));
     }
     if(action==='stashes'||action==='checkpoints')res.setHeader('cache-control','no-store');
+    if(action==='context'&&!pid){
+      res.setHeader('cache-control','no-store');
+      if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+      return json(res,200,await harness.context(id));
+    }
     if(action==='files'&&pid==='preview'){
       if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
       res.setHeader('cache-control','no-store');
@@ -614,6 +619,11 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
     if(action==='context-reset'){
       if(pid||Object.keys(input).length)throw Error('Invalid agent session reset');
       return json(res,200,await harness.resetContext(id));
+    }
+    if(action==='compact'){
+      if(pid||Object.keys(input).length)throw Error('Invalid compact request');
+      res.setHeader('cache-control','no-store');
+      return json(res,200,await harness.compact(id));
     }
     if(action==='steer'){
       if(!pid||!/^[0-9a-f-]{36}$/.test(pid)||Object.keys(input).some(k=>k!=='text'&&k!=='localOnly'))throw Error('Invalid steering message');

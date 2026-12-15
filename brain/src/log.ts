@@ -2,17 +2,20 @@ import { appendFile, readFile, mkdir, readdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Vault } from './vault.ts';
+import { activityRows } from './activity-filter.ts';
 import { localDay } from './dates.ts';
 
 export type Action = 'read'|'draft'|'local.write'|'send'|'calendar.write'|'install'|'purchase'|'money.move'|'delete'|'publish';
 
 export interface HeliosEvent {
   id: string; at: string;
-  type: 'run'|'action'|'approval'|'notify'|'notify.read'|'system'|'warn'|'team-run';
+  type: 'run'|'action'|'approval'|'notify'|'notify.read'|'system'|'warn'|'team-run'|'job.review';
+  review?: 'accepted'|'reverted';
   agent?: string; action?: Action; tool?: string;
-  outcome?: 'run'|'done'|'fail'|'need'|'cancel'|'pause';
+  outcome?: 'run'|'done'|'fail'|'need'|'cancel'|'pause'|'success'|'error'|'permission_denied';
   title: string; detail?: string; steps?: [string, string][]; touched?: string[]; link?: [string, string];
   jobId?: string; schedule?: string; occurrence?: string; scheduledAt?: string;
+  team?: string; kind?: string; reorderKey?: string; lost?: unknown; event?: string;
   connectorTransition?: string; // durable deduplication key for connector sign-in transitions
   ids?: string[]; // notify.read: ids of the notify events marked read
   tone?: 'need'|'done'|'warn'|'info';
@@ -49,6 +52,19 @@ export class EventLog {
     const out: HeliosEvent[] = [];
     for (const l of raw.split('\n')) { if (!l) continue; try { out.push(JSON.parse(l)); } catch { /* skip corrupt */ } }
     return out;
+  }
+
+  async activity(): Promise<HeliosEvent[]> {
+    await this.#chain;
+    const names = await readdir(await this.#vault.resolve('System/Log')).catch(e => {
+      if (e.code === 'ENOENT') return [];
+      throw e;
+    });
+    const rows: HeliosEvent[] = [];
+    for (const name of names.filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).sort()) {
+      for (const event of await activityRows(await this.#vault.resolve('System/Log/' + name))) rows.push(event);
+    }
+    return rows;
   }
 
   // Durable scheduler replay reads the source log, independent of the index cache.

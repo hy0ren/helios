@@ -1,0 +1,12 @@
+.history-view form { display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+.history-view label { display:grid; gap:8px; flex:1 1 180px; min-width:0; }
+.history-view label:first-child { flex-grow:3; }
+.history-view .input { width:100%; min-width:0; min-height:40px; }
+.history-view form .btn { min-height:40px; }
+.history-view article { border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.history-view summary { color:var(--arc-hi); cursor:pointer; padding:8px 0; }
+.history-view details { padding:0 12px 8px; overflow-wrap:anywhere; }
+.history-view details .btn { margin:8px 8px 0 0; }
+.history-view p { color:var(--ink-2); }
+.history-view .history-stats { background:var(--display); border-radius:var(--r-float); }
+.history-view [data-suggestions]:empty, .history-view [data-more]:empty, .history-view [data-agents]:empty { display:none; }

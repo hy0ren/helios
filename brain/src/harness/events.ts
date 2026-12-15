@@ -25,7 +25,10 @@ export type SessionEvent = HarnessEvent
   | { t: 'queue_moved'; before: string }
   | { t: 'steer'; v: string; queuedTurnId?: string }
   | { t: 'context_reset' }
+  | { t: 'compacted'; summary: string; through: string; before: number; after: number; auto: boolean }   // through: the last turn the summary covers; before, after: tokens
   | { t: 'rewind'; removed: string[] }
   | { t: 'checkpoint'; state: 'saving' | 'saved' }
   | { t: 'checkpoint'; state: 'failed'; message: string };
-export type WireEvent = SessionEvent & { seq: number; turnId: string };
+// Sent to whoever is watching (wire `live: true`, the last seq) and, like thinking, never saved or replayed.
+export type LiveEvent = { t: 'compacting'; state: 'started' | 'failed'; auto: boolean; message?: string } | { t: 'context'; percent: number; used: number; limit: number };
+export type WireEvent = SessionEvent & { at?: string; seq: number; turnId: string };

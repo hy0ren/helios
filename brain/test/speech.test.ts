@@ -34,10 +34,12 @@ test('speech sends both browser MIME formats through the converter and uses loca
     assert.equal(requests.length, 2);
     await speech.tts('Hello');
     assert.deepEqual(JSON.parse(requests[2].body.toString()), { text: 'Hello', voice: 'am_adam', speed: 1.2 });
-    assert.deepEqual(await speech.settings(), { voice: 'am_adam', speed: 1.2 });
+    assert.deepEqual(await speech.settings(), { voice: 'am_adam', speed: 1.2, wakeWord: false, wakeThreshold: 0.5 });
     await assert.rejects(speech.saveSettings({ speed: 0 }), /Invalid/);
     assert.equal((await speech.saveSettings({ speed: 1.5 })).speed, 1.5);
-    await assert.rejects(speech.saveSettings({ wakeWord: true } as never), /Invalid voice settings/);
+    for (const patch of [{ wakeWord: 'true' }, { wakeThreshold: 0 }, { wakeThreshold: 1.1 }, { wakeThreshold: NaN }, { token: 'invalid' }]) {
+      await assert.rejects(speech.saveSettings(patch as never), /Invalid voice settings/);
+    }
     await assert.rejects(speech.stt(Buffer.from('a'), 'text/plain'), /Unsupported/);
     await assert.rejects(speech.tts('a'.repeat(8001)), /large/);
     await assert.rejects(speech.tts('hi', { signal: AbortSignal.abort() }));
@@ -71,7 +73,7 @@ test('voicebox mode uses its transcribe and streaming generate endpoints', async
 
 test('missing settings use the defaults', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'helios-speech-'));
-  try { assert.deepEqual(await createSpeech({ vault: new Vault(dir) }).settings(), { voice: 'af_heart', speed: 1 }); }
+  try { assert.deepEqual(await createSpeech({ vault: new Vault(dir) }).settings(), { voice: 'af_heart', speed: 1, wakeWord: false, wakeThreshold: 0.5 }); }
   finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -131,5 +133,5 @@ test('concurrent voice settings changes keep both edits', async t => {
   t.after(() => rm(dir, { recursive: true, force: true }));
   const speech = createSpeech({ vault: new Vault(dir) });
   await Promise.all([speech.saveSettings({ voice: 'am_adam' }), speech.saveSettings({ speed: 1.2 })]);
-  assert.deepEqual(await speech.settings(), { voice: 'am_adam', speed: 1.2 });
+  assert.deepEqual(await speech.settings(), { voice: 'am_adam', speed: 1.2, wakeWord: false, wakeThreshold: 0.5 });
 });

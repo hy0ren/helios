@@ -6,24 +6,20 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
-import { tmpdir, homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { loadChromium, launchChrome, addPasskey, freePort } from './lib.mjs';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), require = createRequire(import.meta.url);
-let chromium;
-for (const c of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(n => { try { return require.resolve(n); } catch { return null; } }), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
-  try { ({ chromium } = await import(pathToFileURL(c).href)); if (chromium) break; } catch {}
-}
-assert(chromium, 'Playwright required');
+const chromium = await loadChromium();
 assert.equal(spawnSync('python3', [join(app, 'assemble.py'), '--out', join(app, 'dist/index.html')], { encoding: 'utf8' }).status, 0);
 
 const work = await mkdtemp(join(tmpdir(), 'helios-city-live-'));
 const vault = join(work, 'vault'), home = join(work, 'home');
 await mkdir(join(vault, 'Helios'), { recursive: true }); await mkdir(home);
-const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const port = await freePort();
 const env = { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: join(home, 'Library/Application Support/Helios/brain.sock'), HELIOS_VAULT: vault,
   HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home,
   HELIOS_TEST_AGENT_CLI: join(app, 'tests/fixtures/fake-agent.mjs'), HELIOS_JOBS_DIR: join(work, 'jobs') };
@@ -31,18 +27,29 @@ const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, 
 let browser;
 try {
   await new Promise((ok, bad) => { let err = ''; brain.stderr.on('data', d => { err += d; }); brain.stdout.on('data', d => { if (/listening/.test(d)) ok(); }); brain.once('exit', c => bad(new Error('brain exited ' + c + err))); });
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  browser = await launchChrome(chromium);
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  await addPasskey(cdp);
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.current.section && Helios.agents.list().length === 14);
   const main = page.locator('#main-scroll');
   const agent = id => page.evaluate(i => Helios.agents.get(i), id);
+
+  assert.equal((await fetch('http://127.0.0.1:'+port+'/api/overnight')).status,401);
+  await page.evaluate(() => Helios.navigate('briefing','overnight'));
+  const taskBox = main.getByRole('textbox',{name:'Task',exact:true});
+  await taskBox.fill('Summarize the research');
+  await main.getByRole('button',{name:'Schedule task'}).click();
+  await main.getByText('Summarize the research',{exact:true}).waitFor();
+  await main.getByRole('button',{name:'Cancel task'}).press('Enter');
+  await main.getByText('Cancelled',{exact:true}).waitFor();
+  await main.getByRole('button',{name:'Mark reviewed'}).click();
+  await main.getByRole('button',{name:'Remove from history'}).click();
+  await main.getByText('Summarize the research',{exact:true}).waitFor({state:'detached'});
 
   // Buildings and floors come from System/Buildings.md through /api/city.
   await page.evaluate(() => Helios.navigate('agents', 'b-hq'));

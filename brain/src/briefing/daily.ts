@@ -10,6 +10,7 @@ export interface Sources {
   mail(): Promise<any[]>; events(date: string): Promise<any[]>; holdings(): Promise<any[]>;
   quotes(symbols: string[]): Promise<Quote[]>; headlines(): Promise<Headline[]>;
   people?(date: string): Promise<{ id: string; name: string; why: string }[]>;
+  commitments?(): Promise<{ items: { title: string; due: string; source: string }[]; unavailable: string[] }>;
   wellness?(date: string): Promise<string[]>;
 }
 export interface DailyOptions {
@@ -21,7 +22,7 @@ export interface DailyOptions {
 }
 // Mail sync looks back 2 days; older threads (archived, or long settled) stop reaching the briefing a day after that.
 const MAIL_DAYS = 3;
-const UNAVAILABLE: Record<keyof Sources, string> = { mail: 'Email', events: 'Calendar', holdings: 'Holdings', quotes: 'Markets', headlines: 'News', people: 'People', wellness: 'Wellness' };
+const UNAVAILABLE: Record<keyof Sources, string> = { commitments: 'Commitments', mail: 'Email', events: 'Calendar', holdings: 'Holdings', quotes: 'Markets', headlines: 'News', people: 'People', wellness: 'Wellness' };
 async function attempt<T>(name: keyof Sources, fn: () => Promise<T>, missing: string[]): Promise<T | null> {
   try { return await fn(); }
   catch (e) { missing.push(`${UNAVAILABLE[name]} unavailable: ${(e as Error).message}`); return null; }
@@ -71,7 +72,11 @@ export function createDaily(o: DailyOptions) {
       holdings: { total: Math.round(total * 100) / 100, dayPct },
       wellness, people,
     };
-    const input = { date, unavailable: missing, needsReply: fm.mail, events: events.map(e => ({ title: e.title, s: e.s, e: e.e, allDay: e.allDay })), markets: fm.markets, gold: fm.gold, holdings: fm.holdings, news: news.map(n => ({ source: n.source, title: n.title })), reachOut: people, wellness };
+    const tasks = o.sources.commitments && await attempt('commitments', o.sources.commitments, missing);
+    for (const source of tasks?.unavailable ?? []) missing.push(source + ' unavailable');
+    const openTasks = (tasks?.items ?? []).filter(t => !t.due || t.due.slice(0, 10) <= date)
+      .slice(0, 5).map(({ title, due, source }) => ({ title, due, source }));
+    const input = { date, openTasks, unavailable: missing, needsReply: fm.mail, events: events.map(e => ({ title: e.title, s: e.s, e: e.e, allDay: e.allDay })), markets: fm.markets, gold: fm.gold, holdings: fm.holdings, news: news.map(n => ({ source: n.source, title: n.title })), reachOut: people, wellness };
     const written = await compose(input, signal);
     const body = [written.prose.trim(), ...missing].join('\n\n') + '\n';
     const note = await o.vault.write(`Briefings/Daily/${date}.md`, {

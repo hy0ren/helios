@@ -267,3 +267,5 @@
 .sec-comms .cm-compose{transition:padding-right var(--motion-panel) var(--spring)}
 @media (min-width:1100px){.app.panel-hidden .sec-comms .cm.side-off .cm-compose{padding-right:72px}}
 @media (min-width:640px) and (max-width:1099px){.app.panel-hidden .sec-comms .cm-compose{padding-right:72px}}
+
+.sec-comms .cm-tile[data-initials]::before{content:attr(data-initials)}

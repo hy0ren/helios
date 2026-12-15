@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtemp,readFile,rm,mkdir} from 'node:fs/promises';
-import {createServer} from 'node:http';
+import {mkdtemp,rm,mkdir} from 'node:fs/promises';
+import {mockApp} from './fixtures/section-assets.mjs';
 import {tmpdir,homedir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -14,7 +14,7 @@ assert(chromium,'Playwright required');
 const work=await mkdtemp(join(tmpdir(),'helios-contracts-'));let browser,server;
 try {
   const html=join(work,'helios.html'),assembled=spawnSync('python3',[join(build,'assemble.py'),'--out',html],{encoding:'utf8'});assert.equal(assembled.status,0,assembled.stderr);
-  const content=await readFile(html);server=createServer((req,res)=>res.writeHead(200,{'content-type':'text/html'}).end(content));await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  server=await mockApp(html);
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_BINARY||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
   const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const url=`http://127.0.0.1:${server.address().port}/helios.html?mock=1`;await page.goto(url);await page.locator('#tb-search').waitFor();

@@ -1,6 +1,4 @@
-/* Connectors. Every selector is scoped under .sec-connectors. Rows are the shared .lrow (shell.html); each group is a panel
-   on the display surface, so the shared .lgroup-body bezel box is reset inside it. Badges, tier tags and the health bar are
-   the shared kit (17-kit.css); this file keeps only the page's own layout. */
+/* Connectors use the shared utility list. */
 
 /* every row's icon is one 36px tile, letter monograms and brand marks alike, centred in the same column */
 .sec-connectors .lrow-lead{width:36px;height:36px;display:flex;align-items:center;justify-content:center}
@@ -12,12 +10,7 @@
 /* a recommendation's setup time, quiet beside its button */
 .sec-connectors .cn-effort{margin-right:4px;max-width:18ch;text-align:right;font-size:var(--t-sm);color:var(--ink-3)}
 
-/* ---------- panels: one card per group, its heading and tier badge on the head line ---------- */
-.sec-connectors .u-col{display:grid;gap:var(--gap)}
-.sec-connectors .cn-panel .mfd-head,.sec-connectors .cn-glance .mfd-head{margin-bottom:8px}
-.sec-connectors .cn-rows{border:0;border-radius:0;background:none;overflow:visible;margin:0 -6px}
-.sec-connectors .cn-sub{margin:0 8px 6px;font-size:var(--t-sm);line-height:1.45;color:var(--ink-2);max-width:68ch}
-.sec-connectors .cn-rows>.empty{padding:6px 8px}
+.sec-connectors .cn-sub{margin:12px 14px;color:var(--ink-2);line-height:1.45}
 
 /* access and status badges sit in the row trail; a problem badge leads the row's description */
 .sec-connectors .lrow-trail{flex-wrap:wrap;justify-content:flex-end;gap:6px 8px}
@@ -33,7 +26,7 @@
 .sec-connectors .cn-callout p{margin:2px 0 0;font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}
 
 /* ---------- health: the summary bar (the kit's segbar), its legend keys beneath. Healthy and warning run muted, as before ---------- */
-.sec-connectors .cn-summary{display:grid;gap:10px;padding:6px 8px 8px}
+.sec-connectors .cn-summary{display:grid;gap:10px;padding:14px}
 .sec-connectors .cn-key.ok i{background:color-mix(in srgb,var(--go) 65%,var(--display))}
 .sec-connectors .cn-key.warn i{background:color-mix(in srgb,var(--stop) 65%,var(--display))}
 .sec-connectors .cn-keys{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:var(--t-sm);color:var(--ink-2)}
@@ -57,20 +50,13 @@
 .sec-connectors .cn-ok[open] .chev{transform:rotate(90deg)}
 .sec-connectors .cn-ok-body{padding:0 6px 6px;border-top:1px solid color-mix(in srgb,var(--go) 20%,transparent)}
 
-/* Connection rows: the whole row is the target, with the shared hover, press and focus ring. Rounded. */
-.sec-connectors .lgroup-body .lrow{width:100%;border-radius:var(--r-ctl);transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+/* Connection rows: keep the row edges flush with the group and its focus ring inside. */
+.sec-connectors .lgroup-body .lrow{width:100%;border-radius:0;transition:background-color var(--motion-fast) var(--ease-out)}
 .sec-connectors .lrow[tabindex],.sec-connectors a.lrow,.sec-connectors button.lrow{cursor:pointer}
 .sec-connectors .lrow[tabindex]:hover,.sec-connectors a.lrow:hover,.sec-connectors button.lrow:hover{background:var(--raised)}
-.sec-connectors .lrow[tabindex]:active,.sec-connectors a.lrow:active,.sec-connectors button.lrow:active{background:var(--hover);transform:translateY(1px);transition-duration:0s}
+.sec-connectors .lrow[tabindex]:active,.sec-connectors a.lrow:active,.sec-connectors button.lrow:active{background:var(--hover);transition-duration:0s}
 .sec-connectors .lrow[tabindex]:focus-visible,.sec-connectors a.lrow:focus-visible,.sec-connectors button.lrow:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}
-.sec-connectors .cn-rows .lrow+.lrow{border-top:1px solid var(--line)}
 .sec-connectors .cn-ok-body .lrow+.lrow{border-top:1px solid var(--line)}
-
-/* a narrow canvas: a row's pills wrap under its text rather than squeezing it */
-@container main (max-width:560px){
-  .sec-connectors .lrow-trail{justify-content:flex-start;width:100%}
-  .sec-connectors .cn-callout{margin:6px 6px 8px}
-}
 
 @media (prefers-reduced-motion:reduce){
   .sec-connectors .lgroup-body .lrow,.sec-connectors .lrow[tabindex],.sec-connectors .cn-ok .chev{transition:none}
@@ -78,3 +64,12 @@
 
 /* the calendar picker: one kind per Google calendar */
 .sec-connectors select.cn-cal{width:auto;min-width:14ch}
+
+@container main (max-width:560px){
+  .sec-connectors .lrow{gap:10px 12px;padding:14px 12px}
+  .sec-connectors .lrow-trail{justify-content:flex-start;padding-left:48px;max-width:100%}
+  .sec-connectors .lrow-trail .btn,.sec-connectors .cn-sync{margin-left:auto}
+  .sec-connectors .cn-effort{flex:1 1 72px;margin:0;text-align:left}
+  .sec-connectors .lrow-desc{overflow-wrap:anywhere}
+  .sec-connectors .cn-callout{margin:8px}
+}

@@ -1125,7 +1125,7 @@ export async function observeWorkspace(scope: ToolContext, includeCommits = fals
     const headMoved = after.head!==before.head;
     if (headMoved && !includeCommits) return [];
     const ranges = headMoved ? await providerCommitRanges(read,target,before,after,anchor).catch(()=>[]) : [];
-    const changes = await reviewedCommitFiles(target,scope,scope.signal,read,ranges).catch(()=>[]);
+    const changes: ToolFileChange[] = await reviewedCommitFiles(target,scope,scope.signal,read,ranges).catch(()=>[]);
     const finish = async () => changes.length && same(await position(target)) ? changes : [];
     const committed = new Set(changes.map(change=>change.path));
     const current = await paths(target).catch(()=>undefined);

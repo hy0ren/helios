@@ -115,9 +115,10 @@
     document.documentElement.dataset.conn = C.settled;
     if (chip) {
       chip.dataset.conn = C.state;
-      chip.innerHTML = `<span class="dot ${v.dot}"></span><span class="tc-l">${v.label}</span><span class="tc-w">${v.word}</span>` +
+      chip.innerHTML = `<span class="dot ${v.dot}"></span><span class="tc-l">${v.label}</span> <span class="tc-w">${v.word}</span> ` +
         (C.state === 'nominal' ? `<span class="tc-t num">${short(C.syncedAt)}</span>` : '') + H.icon('chevron-down', 'tc-c');
-      chip.setAttribute('aria-label', 'Connection: ' + text);
+      chip.setAttribute('aria-label', v.label + (C.state === 'nominal' ? ' ' + short(C.syncedAt) : ''));
+      chip.setAttribute('aria-description', text);
       chip.dataset.tip = text;
       chip.dataset.ai = `Connection status: ${v.label}\n${text}`;
     }

@@ -187,7 +187,7 @@ export async function hangoutsFromCalendar(d: { vault: Vault; index: Index; now?
   const now = d.now?.() ?? Date.now(), today = new Date(now).toLocaleDateString('sv');
   const people = (await peopleNotes(d.vault)).notes.filter(n => n.fm.type === 'person' && typeof n.fm.name === 'string');
   const firsts = new Map<string, number>();
-  for (const p of people) { const f = words(p.fm.name)[0]; if (f) firsts.set(f, (firsts.get(f) ?? 0) + 1); }
+  for (const p of people) { const f = words(typeof p.fm.name === 'string' ? p.fm.name : '')[0]; if (f) firsts.set(f, (firsts.get(f) ?? 0) + 1); }
   const events: Record<string, any>[] = [];
   for (const r of d.index.list('events') as any[]) {
     if (!(r.date <= today) || typeof r.provenance?.ref !== 'string') continue;
@@ -197,7 +197,7 @@ export async function hangoutsFromCalendar(d: { vault: Vault; index: Index; now?
   }
   let updated = 0;
   for (const p of people) {
-    const handles = new Set(arr(p.fm.handles)), name = words(p.fm.name), seen = arr(p.fm.hangouts) as string[];
+    const handles = new Set(arr(p.fm.handles)), name = words(typeof p.fm.name === 'string' ? p.fm.name : ''), seen = arr(p.fm.hangouts) as string[];
     const log = [...arr(p.fm.log)], hangouts = [...seen];
     let lastContact = p.fm.lastContact;
     for (const ev of events) {

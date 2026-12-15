@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -19,9 +19,11 @@ const WORKSPACES = '/Users/Shared/Helios/Workspaces';
 const TOOL: Record<Team['orchestrator']['model'], AgentTool> = { Claude: 'claude', Codex: 'codex', 'Local general': 'local-general', 'Local coder': 'local-coder', Auto: 'claude' };
 type Sensitivity = 'cloud' | 'summary' | 'local';
 interface Run { team: Team; short: string; ws: string; user: string; root: string }
+// What a restarted brain needs to collect a run it lost: written when the run starts, removed once its patch is saved.
+interface Left { team: string; ws: string; user: string; root: string }
 
 export function createTeamRuns(d: {
-  runner: Pick<Runner, 'startDef' | 'waitEnd' | 'onEnd'>; teams: Pick<Teams, 'get'>; log: EventLog; jobsDir: string; dataDir: string;
+  runner: Pick<Runner, 'startDef' | 'waitEnd' | 'onEnd' | 'isRunning'>; teams: Pick<Teams, 'get'>; log: EventLog; jobsDir: string; dataDir: string;
   makeWorkspace: (id: string, path: string, user: string) => Promise<void>;
   exec: (argv: string[]) => Promise<void>; execOut: (argv: string[]) => Promise<string>;
   sensitivityOf: (cwd: string) => Promise<Sensitivity>;
@@ -36,9 +38,10 @@ export function createTeamRuns(d: {
     defs.set(id, a); return a;
   };
 
-  async function start(o: { team: string; task: string; cwd: string }): Promise<{ jobId: string }> {
+  async function start(o: { team: string; task: string; cwd: string }, matches?: (team: Team) => boolean): Promise<{ jobId: string }> {
     if (typeof o?.task !== 'string' || !o.task.trim() || o.task.length > 20_000 || typeof o.cwd !== 'string' || !o.cwd.startsWith('/')) throw new Error('Give a team, a task and a folder');
     const team = await d.teams.get(o.team);
+    if (matches && !matches(team)) throw Error('Team changed');
     const cloud = [team.orchestrator.model, ...team.members.map(m => m.model)].some(m => !m.startsWith('Local'));
     const rawRoot = await git(o.cwd, ['rev-parse', '--show-toplevel']).then(s => s.trim(), () => { throw new Error('Background team runs need a git repository'); });
     let root = rawRoot;
@@ -69,29 +72,55 @@ export function createTeamRuns(d: {
     const orchestrator = def(`team-${short}`, `${team.name} team`, TOOL[team.orchestrator.model], ws, brief, ['delegate', 'notify', 'ask_daniel']);
     try {
       const jobId = await d.runner.startDef(orchestrator, o.task, {
-        user, proj: team.name, onCreate: id => runs.set(id, { team, short, ws, user, root }),
+        user, proj: team.name, onCreate: id => {
+          runs.set(id, { team, short, ws, user, root });
+          mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+          writeFileSync(join(runsDir, `${id}.run.json`), JSON.stringify({ team: team.name, ws, user, root } satisfies Left), { mode: 0o600 });
+        },
       });
       return { jobId };
     } catch (e) { defs.delete(orchestrator.id); throw e; }
   }
 
-  // Out: the workspace's changes as a patch (read as the agent user), saved where only Daniel can read it.
+  // Out: the workspace's changes as a patch (read as the agent user), saved where only Daniel can read it. Then the
+  // workspace goes; if collecting fails it stays (and its record with it) so Daniel, or the next restart, can recover it.
+  const runsDir = join(d.dataDir, 'team-runs');
+  async function collect(jobId: string, run: Left): Promise<void> {
+    try {
+      await d.exec(as(run.user, '/usr/bin/git', '-C', run.ws, 'add', '-A'));
+      const patch = await d.execOut(as(run.user, '/usr/bin/git', '-C', run.ws, 'diff', '--cached', '--binary', 'HEAD'));
+      if (!patch.trim()) await d.log.append({ type: 'notify', tone: 'info', source: 'job', title: `${run.team} team made no changes`, link: ['command', 'jobs'] });
+      else {
+        const file = join(runsDir, `${jobId}.patch`);
+        await mkdir(runsDir, { recursive: true, mode: 0o700 });
+        await writeFile(file, patch, { mode: 0o600, flag: 'wx' });
+        await d.log.append({ type: 'notify', tone: 'done', source: 'job', title: `${run.team} team: changes ready to review`,
+          detail: `Review the patch, then apply it with: git -C ${run.root} apply ${file}`, link: ['command', 'jobs'] });
+      }
+      await d.exec(as(run.user, '/bin/rm', '-rf', run.ws));
+      await rm(join(runsDir, `${jobId}.run.json`), { force: true });
+    } catch (e) { await d.log.append({ type: 'warn', title: `${run.team} team: couldn't collect its changes`, detail: (e as Error).message }).catch(() => {}); }
+  }
+
   d.runner.onEnd(jobId => {
     const run = runs.get(jobId); if (!run) return;
     runs.delete(jobId);
     const prefix = `team-${run.short}`;
     for (const id of [...defs.keys()]) if (id === prefix || id.startsWith(`${prefix}-`)) defs.delete(id);
-    void (async () => {
-      await d.exec(as(run.user, '/usr/bin/git', '-C', run.ws, 'add', '-A'));
-      const patch = await d.execOut(as(run.user, '/usr/bin/git', '-C', run.ws, 'diff', '--cached', '--binary', 'HEAD'));
-      if (!patch.trim()) return d.log.append({ type: 'notify', tone: 'info', source: 'job', title: `${run.team.name} team made no changes`, link: ['command', 'jobs'] });
-      const dir = join(d.dataDir, 'team-runs'), file = join(dir, `${jobId}.patch`);
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      await writeFile(file, patch, { mode: 0o600, flag: 'wx' });
-      await d.log.append({ type: 'notify', tone: 'done', source: 'job', title: `${run.team.name} team: changes ready to review`,
-        detail: `Review the patch, then apply it with: git -C ${run.root} apply ${file}`, link: ['command', 'jobs'] });
-    })().catch(e => d.log.append({ type: 'warn', title: `${run.team.name} team: couldn't collect its changes`, detail: (e as Error).message }).catch(() => {}));
+    void collect(jobId, { team: run.team.name, ws: run.ws, user: run.user, root: run.root });
   });
+
+  // After a brain restart: the runner has already failed the interrupted jobs, so whatever their workspaces hold
+  // is collected as a patch and the workspaces are removed. Run once at startup, before new runs begin.
+  async function recover(): Promise<number> {
+    let n = 0;
+    for (const f of (await readdir(runsDir).catch(() => [] as string[])).filter(f => f.endsWith('.run.json'))) {
+      const rec = JSON.parse(await readFile(join(runsDir, f), 'utf8').catch(() => 'null')) as Left | null;
+      if (!rec?.ws?.startsWith(`${WORKSPACES}/team-`)) { await rm(join(runsDir, f), { force: true }); continue; }
+      await collect(f.slice(0, -'.run.json'.length), rec); n++;
+    }
+    return n;
+  }
 
   async function delegate(c: JobContext, a: any): Promise<Record<string, unknown>> {
     const run = runs.get(c.jobId);
@@ -108,6 +137,6 @@ export function createTeamRuns(d: {
     return end.outcome === 'done' ? { status: 'ok', answer: end.text ?? '(no answer)' } : { status: 'error', reason: end.detail ?? `${member.role} stopped` };
   }
 
-  return { start, delegate, agent: (id: string) => defs.get(id) };
+  return { start, delegate, recover, agent: (id: string) => defs.get(id) };
 }
 export type TeamRuns = ReturnType<typeof createTeamRuns>;

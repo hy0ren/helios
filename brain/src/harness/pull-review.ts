@@ -244,7 +244,7 @@ export function createGithubPullReview({ fetch: get = fetch, token = async () =>
         const blob=typeof file.sha==='string' && sha.test(file.sha) ? file.sha : undefined;
         return { path:file.filename, previous:file.previous_filename, status:text(file.status,24), additions:count(file.additions), deletions:count(file.deletions), patch, blob };
       }));
-      return { files:entries.filter(Boolean), omitted:entries.some(e => !e), more:page * pageSize < Math.min(meta.changedFiles,3000) };
+      return { files:entries.filter(entry => entry !== null), omitted:entries.some(e => !e), more:page * pageSize < Math.min(meta.changedFiles,3000) };
     }
     if (section === 'checks') {
       const commit = repo + '/commits/' + revision.slice(41);

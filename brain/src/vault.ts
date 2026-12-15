@@ -105,7 +105,7 @@ export class Vault {
 
   async write(rel: string, fm: Omit<Frontmatter, 'created' | 'updated'> & Partial<Frontmatter>, body: string): Promise<Note> {
     const abs = await this.resolve(rel);
-    const bad = !fm.id ? 'id' : !fm.type ? 'type' : !LEVELS.includes(fm.sensitivity) ? 'sensitivity'
+    const bad = !fm.id ? 'id' : !fm.type ? 'type' : !fm.sensitivity || !LEVELS.includes(fm.sensitivity) ? 'sensitivity'
       : !fm.source || !fm.source.kind || !fm.source.ref ? 'source' : '';
     if (bad) throw new Error(`Invalid frontmatter: ${bad}`);
     const now = new Date().toISOString();

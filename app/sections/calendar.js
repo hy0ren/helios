@@ -52,6 +52,14 @@
     st.props.forEach(p => { if (p.ev.date >= from && p.ev.date <= to) out.push({ ...p.ev, prop: p }); });
     return out.sort((a, b) => a.date.localeCompare(b.date) || (a.allDay ? -1 : b.allDay ? 1 : a.s - b.s));
   }
+  H.calendarAgenda = between;
+  H.openCalendarEvent = event => {
+    const st = S();
+    st.view = 'day';
+    st.anchor = event.date;
+    st.scroll = Math.max(0, (event.s / 60 - 1) * HH);
+    H.navigate('briefing', 'calendar');
+  };
   const isPast = o => o.date < TODAY || (o.date === TODAY && !o.allDay && o.e <= NOW_M);
   const soon = o => o.date === TODAY && !o.allDay && o.s > NOW_M && o.s - NOW_M <= 15;
   const desc = o => o.prop
@@ -88,14 +96,14 @@
     /* hour lines, and a fainter half-hour line between them so the grid reads by the half hour without a wall of rules */
     const lines = Array.from({ length: 24 }, (_, i) => `<i style="top:${i * HH}px"></i><i class="half" style="top:${i * HH + HH / 2}px"></i>`).join('');
     const wide = days.length === 1;
-    return `<div class="cal-wk${wide ? ' one' : ''}" style="--days:${days.length}"><div class="cal-wk-in">
+    return `<div tabindex="0" role="region" aria-label="Calendar days" class="cal-wk${wide ? ' one' : ''}" style="--days:${days.length}"><div class="cal-wk-in">
       <div class="cal-row cal-dh-row"><span class="cal-gut"></span>${days.map(k => {
         const d = parse(k);
         return `<div class="cal-dh${k === TODAY ? ' today' : ''}${k < TODAY ? ' past' : ''}"><span>${fmt(d, { weekday: wide ? 'long' : 'short' })}</span><b class="num">${d.getDate()}</b></div>`;
       }).join('')}</div>
       <div class="cal-row cal-ad-row"><span class="cal-gut">All day</span>${days.map(k =>
         `<div class="cal-ad" data-slot="${k}" data-allday="1">${evs.filter(o => o.allDay && o.date === k).map(chip).join('')}</div>`).join('')}</div>
-      <div class="cal-scroll" data-cal-scroll><div class="cal-body cal-row" style="height:${24 * HH}px">
+      <div class="cal-scroll" data-cal-scroll tabindex="0" role="region" aria-label="Calendar hours"><div class="cal-body cal-row" style="height:${24 * HH}px">
         <div class="cal-gut cal-hours" aria-hidden="true">${hours}${days.includes(TODAY) ? `<span class="now num" style="top:${NOW_M / 60 * HH}px">${hm(NOW_M)}</span>` : ''}</div>
         <div class="cal-lines" aria-hidden="true">${lines}</div>
         ${days.map(k => `<div class="cal-col${k === TODAY ? ' today' : ''}" data-slot="${k}">` +

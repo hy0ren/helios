@@ -1,17 +1,27 @@
 import type { Level } from '../capabilities.ts';
-import { stream, failure, type Delta, type Event, type RunOptions } from './stream.ts';
+import { stream, failure, count, type Delta, type Event, type RunOptions, type Usage } from './stream.ts';
 export type { Delta } from './stream.ts';
 // model: an alias (opus, sonnet, haiku) or a full name, validated by the model manager; effort is passed through as is.
 interface ClaudeOptions extends RunOptions { model?: string; effort?: Level; fast?: boolean; resume?: string; image?: string; images?: string[] }
 export const CLAUDE_LOGIN_REQUIRED = 'Claude is not signed in. Run claude auth login in Terminal on the Mac, then retry.';
 const needsLogin = (message: string) => /not logged in|please (?:run )?\/login|authentication_(?:failed|error)|invalid authentication credentials|oauth token (?:has expired|is invalid)/i.test(message);
 
+function usageOf(event: Event): Usage | undefined {
+  const u = event.usage, input = count(u?.input_tokens) + count(u?.cache_creation_input_tokens) + count(u?.cache_read_input_tokens);
+  if (!input) return;
+  // Claude Code may call a small model on the side; the one that read the most is the one that was asked.
+  const read = (m: any) => count(m?.inputTokens) + count(m?.cacheCreationInputTokens) + count(m?.cacheReadInputTokens);
+  const main = (event.modelUsage && typeof event.modelUsage === 'object' ? Object.values(event.modelUsage) as any[] : []).sort((a, b) => read(b) - read(a))[0];
+  const window = count(main?.contextWindow);
+  return { input, ...(window ? { window } : {}) };
+}
+
 export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
   let partial = false, loginRequired = false, sessionId: string | undefined;
   function parse(event: Event): Delta[] {
     if (typeof event.session_id === 'string') sessionId = event.session_id;
     if (event.type === 'assistant' && (event.is_api_error_message || event.isApiErrorMessage) &&
-      (needsLogin(String(event.error ?? '')) || event.message?.content?.some(b => b.type === 'text' && needsLogin(String(b.text))))) {
+      (needsLogin(String(event.error ?? '')) || event.message?.content?.some((b: { type: string; text?: unknown }) => b.type === 'text' && needsLogin(String(b.text))))) {
       loginRequired = true;
       return [failure(CLAUDE_LOGIN_REQUIRED)];
     }
@@ -40,7 +50,8 @@ export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
         return [failure(loginRequired || needsLogin(message) || (Array.isArray(event.errors) && event.errors.some(e => typeof e === 'string' && needsLogin(e))) ? CLAUDE_LOGIN_REQUIRED : message, event.resets_at)];
       }
       if (event.permission_denials?.length) return [failure('Claude attempted unsupported tool use')];
-      return [{ kind: 'done', ...(sessionId ? { sessionId } : {}) }];
+      const usage = usageOf(event);
+      return [{ kind: 'done', ...(sessionId ? { sessionId } : {}), ...(usage ? { usage } : {}) }];
     }
     if (event.type === 'error') {
       const message = typeof event.error?.message === 'string' ? event.error.message : 'Claude request failed';

@@ -108,7 +108,7 @@ export function createGmail(o: Options) {
     account = address((await read('profile')).emailAddress);
     return { account, read, send: (body: object) => request('messages/send', token, signal, body) };
   }
-  async function save(n: Note) { const saved = await o.vault.write(n.path, n.fm, n.body); o.index.upsert('mail', mailRecord(saved), saved); return saved; }
+  async function save(n: { path: string; fm: Parameters<typeof o.vault.write>[1]; body: string }) { const saved = await o.vault.write(n.path, n.fm, n.body); o.index.upsert('mail', mailRecord(saved), saved); return saved; }
   async function sync(options: { signal?: AbortSignal } = {}) {
     if (closed) throw new MailError();
     const signal = AbortSignal.any([shutdown.signal, options.signal ?? new AbortController().signal, AbortSignal.timeout(120000)]), s = await session(signal);
@@ -145,7 +145,7 @@ export function createGmail(o: Options) {
         const fm = { id, type: 'mail', sensitivity: 'local' as const, source: { kind: 'service' as const, ref: 'gmail:' + hash([s.account, threadId]) }, sourceVersion, account: s.account, threadId,
           from: last.from, when: last.when, subj: last.subject, sum: v.sum, due: v.due, urgent: v.urgent, needsReply: v.needsReply,
           payload: retained?.payload ?? payload, version: hash([sourceVersion, retained?.payload ?? payload]), status: retained?.status ?? (payload ? 'draft' : 'summarized'), ...(retained?.attempt ? { attempt: retained.attempt } : {}), ...(retained?.sentId ? { sentId: retained.sentId } : {}) };
-        await save({ path, fm: fm as Note['fm'], body: v.sum });
+        await save({ path, fm, body: v.sum });
       });
     }
   }

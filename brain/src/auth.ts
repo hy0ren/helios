@@ -5,7 +5,7 @@ import { mkdir, open, readFile, rename, chmod, unlink } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
-  type AuthenticationResponseJSON, type RegistrationResponseJSON, type AuthenticatorTransportFuture,
+  type AuthenticationResponseJSON, type RegistrationResponseJSON, type WebAuthnCredential,
 } from '@simplewebauthn/server';
 import type { Config } from './config.ts';
 
@@ -17,7 +17,7 @@ export class HttpError extends Error {
 // hdr: hash of the per-session header token (X-Helios-Session). Cookies ignore ports, so another localhost port could
 // read the cookie; the header token lives in the page's localStorage, which is scoped to this exact origin.
 export type Session = { hash: string; rpID: string; expires: number; hdr?: string; created?: number; label?: string; cred?: string };   // created, label: Settings' device list; cred: the passkey it signed in with
-type Cred = { id: string; publicKey: string; counter: number; transports?: AuthenticatorTransportFuture[]; name?: string; created?: number; used?: number };
+type Cred = { id: string; publicKey: string; counter: number; transports?: WebAuthnCredential['transports']; name?: string; created?: number; used?: number };
 type Passkeys = { userID: string; rps: Record<string, Cred[]> };
 type Challenge = { kind: 'register' | 'login' | 'stepup'; rpID: string; session: string | null; exp: number };
 

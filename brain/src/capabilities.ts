@@ -13,7 +13,7 @@ export const CODEX_FALLBACK: ModelCaps = { levels: ['low', 'medium', 'high'], fa
 export const FREE_CAPS: ModelCaps = { levels: ['low', 'medium', 'high'], fast: null, ultra: false };
 
 const CLAUDE_FAST_NOTE = 'Uses extra usage credits';
-const DAY = 24 * 3600_000, FAIL_WAIT = 5 * 60_000;
+const DAY = 24 * 3600_000, FAIL_WAIT = 5 * 60_000, WINDOWS_FOR = 60_000;
 const isLevel = (x: unknown): x is Level => LEVELS.includes(x as Level);
 
 export function parseClaudeInit(answer: unknown): Record<string, ModelCaps> {
@@ -36,6 +36,12 @@ export function parseCodexCache(json: unknown): Record<string, ModelCaps> {
   return out;
 }
 
+// Each model's context window, for the project windows' Context panel.
+export function parseCodexWindows(json: unknown): Record<string, number> {
+  const models = (json as any)?.models;
+  return Object.fromEntries((Array.isArray(models) ? models : []).filter(m => typeof m?.slug === 'string' && Number.isSafeInteger(m.context_window) && m.context_window > 0).map(m => [m.slug, m.context_window]));
+}
+
 // The nearest level the model has at or below the wanted one.
 export function clamp(levels: readonly Level[], wanted: Level): Level | undefined {
   const w = LEVELS.indexOf(wanted);
@@ -44,7 +50,7 @@ export function clamp(levels: readonly Level[], wanted: Level): Level | undefine
 
 const ARGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--setting-sources', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', '', '--disallowedTools', '*'];
 // An initialize control request: no model call, no usage.
-type Track = (child: ChildProcess) => ChildProcess;
+type Track = <T extends ChildProcess>(child: T) => T;
 
 function probeClaude(signal?: AbortSignal, track: Track = c => c): Promise<unknown> {
   if (signal?.aborted) return Promise.reject(new Error('capabilities closed'));
@@ -105,10 +111,10 @@ export function createCapabilities(o: { probe?: () => Promise<unknown>; probeAgy
   const probeAgy = o.probeAgy ?? (o.probe ? async () => [] : () => probeAntigravity(home, closing.signal, track));
   let cached: { at: number; value: Capabilities } | undefined, failedAt: number | undefined, inflight: Promise<Record<string, ModelCaps>> | undefined;
   let agyCached: { at: number; models: { id: string; label: string }[] } | undefined, agyInflight: Promise<{ id: string; label: string }[]> | undefined;
+  const readCodexDefault = () => readFile(join(home, '.codex/config.toml'), 'utf8').then(s => /^model\s*=\s*"([^"]+)"/m.exec(s)?.[1] ?? '').catch(() => '');
   async function readCodex() {
     const codex = await readFile(join(home, '.codex/models_cache.json'), 'utf8').then(s => parseCodexCache(JSON.parse(s))).catch(() => ({}));
-    const codexDefault = await readFile(join(home, '.codex/config.toml'), 'utf8').then(s => /^model\s*=\s*"([^"]+)"/m.exec(s)?.[1] ?? '').catch(() => '');
-    return { codex, codexDefault };
+    return { codex, codexDefault: await readCodexDefault() };
   }
   async function readAgy(): Promise<{ id: string; label: string }[]> {
     const at = now();
@@ -116,6 +122,14 @@ export function createCapabilities(o: { probe?: () => Promise<unknown>; probeAgy
     const models = await (agyInflight ??= probeAgy().catch(() => []).finally(() => { agyInflight = undefined; }));
     agyCached = { at: now(), models };
     return models;
+  }
+  // Read apart from all(): the Context panel asks often and must never start a CLI probe.
+  let windows: { at: number; read: Promise<{ models: Record<string, number>; codexDefault: string }> } | undefined;
+  function readWindows() {
+    if (!windows || now() - windows.at >= WINDOWS_FOR) windows = { at: now(), read: Promise.all([
+      readFile(join(home, '.codex/models_cache.json'), 'utf8').then(s => parseCodexWindows(JSON.parse(s))).catch(() => ({})), readCodexDefault(),
+    ]).then(([models, codexDefault]) => ({ models, codexDefault })) };
+    return windows.read;
   }
   // One probe at a time, shared by concurrent callers. An answer without a model list counts as a failure.
   function probeOnce() {
@@ -140,6 +154,7 @@ export function createCapabilities(o: { probe?: () => Promise<unknown>; probeAgy
       await Promise.race([exited, new Promise(ok => setTimeout(ok, 3000).unref())]);
     },
     claude: async (model: string) => { const { claude } = await all(); return Object.hasOwn(claude,model) ? claude[model] : CLAUDE_FALLBACK; },
+    codexWindow: async (model: string): Promise<number | undefined> => { const w = await readWindows(), id = model || w.codexDefault; return Object.hasOwn(w.models, id) ? w.models[id] : undefined; },
     codex: async (model: string) => { const c = await all(), id = model || c.codexDefault; return Object.hasOwn(c.codex,id) ? c.codex[id] : CODEX_FALLBACK; },
   };
 }

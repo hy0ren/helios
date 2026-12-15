@@ -17,6 +17,7 @@ __pycache__/
 
 # Wake-word recordings (Daniel's voice, Studio audio): never commit
 tools/voice/recordings/
+tools/voice/helios.onnx
 tools/voice/.venv/
 .env
 .env.*
@@ -27,3 +28,6 @@ tools/folder-index/bin/
 tools/folder-index/target/
 tools/file-search/bin/
 tools/file-search/target/
+
+tools/activity-filter/bin/
+tools/activity-filter/target/

@@ -5,8 +5,8 @@
 .sec-pillars .wm-p{margin:2px 0 10px;font-size:var(--t-sm);line-height:1.5}
 .sec-pillars .wm-gap{margin-top:var(--gap)}
 .sec-pillars .wm-two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:var(--gap);align-items:start}
-.sec-pillars .mfd-head h3 a{color:var(--ink)}
-.sec-pillars .mfd-head h3 a:hover{color:var(--arc-hi);text-decoration:none}
+.sec-pillars .mfd-head h2 a{color:var(--ink)}
+.sec-pillars .mfd-head h2 a:hover{color:var(--arc-hi);text-decoration:none}
 .sec-pillars .ink{color:var(--ink)}
 .sec-pillars .wm-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:2px 0 12px}
 .sec-pillars .wm-kpis.two{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -287,9 +287,9 @@
 }
 
 /* critic round 3 */
-.sec-pillars .mfd-head h3 a.wm-tl{display:inline-flex;align-items:center;gap:4px}
-.sec-pillars .mfd-head h3 a.wm-tl svg{color:var(--ink-3)}
-.sec-pillars .mfd-head h3 a.wm-tl:hover svg{color:var(--arc-hi)}
+.sec-pillars .mfd-head h2 a.wm-tl{display:inline-flex;align-items:center;gap:4px}
+.sec-pillars .mfd-head h2 a.wm-tl svg{color:var(--ink-3)}
+.sec-pillars .mfd-head h2 a.wm-tl:hover svg{color:var(--arc-hi)}
 .sec-pillars .wm-acad{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--gap);align-items:start}
 .sec-pillars .wm-res{align-items:start}
 .sec-pillars .wm-res>.stack>.mfd:last-child{flex:none}

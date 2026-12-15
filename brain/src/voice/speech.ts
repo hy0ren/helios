@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { Vault } from '../vault.ts';
 
-export interface VoiceSettings { voice: string; speed: number }
+export interface VoiceSettings { voice: string; speed: number; wakeWord: boolean; wakeThreshold: number }
 export interface SpeechOptions { signal?: AbortSignal }
 export interface Speech {
   stt(audio: Buffer, mime: string, options?: SpeechOptions): Promise<string>;
@@ -10,7 +10,8 @@ export interface Speech {
   saveSettings(patch: Partial<VoiceSettings>): Promise<VoiceSettings>;
 }
 export interface SpeechConfig { vault: Vault; sttUrl?: string; ttsUrl?: string; ffmpegPath?: string; timeoutMs?: number; voicebox?: { profile: string; engine?: string } }
-const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({ voice: 'af_heart', speed: 1 });
+const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({ voice: 'af_heart', speed: 1, wakeWord: false, wakeThreshold: 0.5 });
+const validThreshold = (value: unknown): value is number => typeof value === 'number' && value > 0 && value <= 1;
 export const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const MAX_WAV_BYTES = 24 * 1024 * 1024;
 const MAX_TEXT = 8000;
@@ -56,6 +57,8 @@ export function createSpeech(config: SpeechConfig): Speech {
   function values(fm: Record<string, unknown> = {}): VoiceSettings {
     return {
       voice: typeof fm.voice === 'string' && /^[abefhijpz][fm]_[a-z0-9_]{1,48}$/.test(fm.voice) ? fm.voice : DEFAULT_VOICE_SETTINGS.voice,
+      wakeWord: fm.wakeWord === true && (fm.wakeThreshold === undefined || validThreshold(fm.wakeThreshold)),
+      wakeThreshold: validThreshold(fm.wakeThreshold) ? fm.wakeThreshold : DEFAULT_VOICE_SETTINGS.wakeThreshold,
       speed: typeof fm.speed === 'number' && Number.isFinite(fm.speed) && fm.speed >= 0.5 && fm.speed <= 2 ? fm.speed : 1,
     };
   }
@@ -63,7 +66,9 @@ export function createSpeech(config: SpeechConfig): Speech {
     settings,
     async saveSettings(patch) {
       const keys = Object.keys(patch);
-      if (keys.some(key => !['voice', 'speed'].includes(key)) ||
+      if (keys.some(key => !['voice', 'speed', 'wakeWord', 'wakeThreshold'].includes(key)) ||
+          ('wakeWord' in patch && typeof patch.wakeWord !== 'boolean') ||
+          ('wakeThreshold' in patch && !validThreshold(patch.wakeThreshold)) ||
           (patch.voice !== undefined && (typeof patch.voice !== 'string' || !/^[abefhijpz][fm]_[a-z0-9_]{1,48}$/.test(patch.voice))) ||
           (patch.speed !== undefined && (typeof patch.speed !== 'number' || !Number.isFinite(patch.speed) || patch.speed < 0.5 || patch.speed > 2))) throw new Error('Invalid voice settings');
       const update = saving.then(async () => {
@@ -81,7 +86,7 @@ export function createSpeech(config: SpeechConfig): Speech {
       if (audio.length > MAX_AUDIO_BYTES) throw new Error('Audio too large');
       if (!audio.length) return '';
       const wav = await convert(audio, config.ffmpegPath ?? '/opt/homebrew/bin/ffmpeg', signal);
-      const form = new FormData(); form.append('file', new Blob([wav], { type: 'audio/wav' }), 'speech.wav'); if (!box) form.append('response_format', 'json');
+      const form = new FormData(); form.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'speech.wav'); if (!box) form.append('response_format', 'json');
       const body = await bytes(await fetch(new URL(box ? '/transcribe' : '/inference', sttUrl), { method: 'POST', body: form, signal, redirect: 'error' }), 1024 * 1024);
       const result = JSON.parse(body.toString());
       if (typeof result.text !== 'string') throw new Error('Invalid transcription response');

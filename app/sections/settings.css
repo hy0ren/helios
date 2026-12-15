@@ -113,9 +113,15 @@
   .sec-settings .set-top{padding-top:env(safe-area-inset-top)}
   .sec-settings .set-shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
   .sec-settings .set-nav{flex-direction:row;flex-wrap:wrap;gap:4px;padding:10px 12px 0;border-right:0;border-bottom:1px solid var(--line);overflow:visible}
-  .sec-settings .set-find{flex-basis:100%;height:40px;margin-bottom:4px}
+  .sec-settings .set-find{flex-basis:100%;height:44px;margin-bottom:4px}
+  .sec-settings .set-find input,.sec-settings .input{font-size:16px}
+  .sec-settings .set-top{height:calc(52px + env(safe-area-inset-top))}
+  .sec-settings .set-nav-item .ic{width:28px;height:28px}
+  .sec-settings .set-main .lrow-trail .set-themes.seg{width:100%;gap:8px}
+  .sec-settings .set-main .set-themes.seg>button{flex:1;min-width:0}
+  .sec-settings .set-main .set-thumb{width:min(72px,100%)}
   .sec-settings .set-tabs{flex-direction:row;gap:4px;flex-basis:100%;overflow-x:auto;scrollbar-width:none;padding-bottom:8px;scroll-snap-type:x proximity}
-  .sec-settings .set-nav-item{scroll-snap-align:start;height:40px;flex:none;padding-right:10px}
+  .sec-settings .set-nav-item{scroll-snap-align:start;height:44px;flex:none;padding-right:10px}
   .sec-settings .set-main{padding:18px 16px calc(32px + env(safe-area-inset-bottom))}
   .sec-settings .lgroup-head{margin-left:4px}
 }

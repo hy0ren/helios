@@ -6,18 +6,14 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
-import { tmpdir, homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { loadChromium, launchChrome, addPasskey, freePort } from './lib.mjs';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), require = createRequire(import.meta.url);
-let chromium;
-for (const c of [process.env.PLAYWRIGHT_MODULE, ...['playwright', 'playwright-core'].map(n => { try { return require.resolve(n); } catch { return null; } }), join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')].filter(Boolean)) {
-  try { ({ chromium } = await import(pathToFileURL(c).href)); if (chromium) break; } catch {}
-}
-assert(chromium, 'Playwright required');
+const chromium = await loadChromium();
 assert.equal(spawnSync('python3', [join(app, 'assemble.py'), '--out', join(app, 'dist/index.html')], { encoding: 'utf8' }).status, 0);
 
 const work = await mkdtemp(join(tmpdir(), 'helios-briefing-live-'));
@@ -27,6 +23,31 @@ const note = (fm, body = '') => `---\n${fm.trim()}\ncreated: "2026-10-28T05:30:0
 const fixtureDay = offset => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const pastLabel = new Date(fixtureDay(-1) + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const rawFiles = {
+  'Reminders/Work.md': note(`
+id: reminders-work
+type: reminders
+sensitivity: local
+source: {kind: service, ref: "reminders:work"}`, '- [ ] Send Alex the revised figures (due 2026-10-27)\n- [x] Completed task\n  private annotation'),
+  'Projects/Old lab/Project.md': note(`
+id: p-old-lab
+type: project
+sensitivity: local
+source: {kind: user, ref: lab}
+name: Old lab
+status: active
+steps: []
+next: Recheck the samples`).replace('updated: "2026-10-28T05:30:00Z"', 'updated: "2024-03-01T08:00:00Z"'),
+  'Calendar/next.md': note(`
+id: next
+type: event
+sensitivity: local
+source: {kind: service, ref: gcal}
+date: "${fixtureDay(1)}"
+title: Lab meeting
+cal: school
+s: 615
+e: 675
+notes: Bring the red folder`),
   'Briefings/Daily/2026-10-28.md': note(`
 id: briefing-2026-10-28
 type: briefing
@@ -82,25 +103,22 @@ connectors: [{id: gmail, name: Gmail, logo: mail, what: Inbox summaries and revi
 const files = Object.fromEntries(Object.entries(rawFiles).map(([path, text]) => [path.replaceAll('2026-10-28', fixtureDay(0)).replaceAll('2026-10-27', fixtureDay(-1)), text.replaceAll('2026-10-28', fixtureDay(0)).replaceAll('2026-10-27', fixtureDay(-1))]));
 for (const [path, text] of Object.entries(files)) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), text); }
 await mkdir(home);
-const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const port = await freePort();
 const env = { ...process.env, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: join(home, 'Library/Application Support/Helios/brain.sock'), HELIOS_VAULT: vault, HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home };
 const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 try {
   await new Promise((ok, bad) => { let err = ''; brain.stderr.on('data', d => { err += d; }); brain.stdout.on('data', d => { if (/listening/.test(d)) ok(); }); brain.once('exit', c => bad(new Error('brain exited ' + c + err))); });
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  browser = await launchChrome(chromium);
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     const Original = window.EventSource;
     window.EventSource = class extends Original { constructor(...args) { super(...args); (window.testStreams ||= []).push(this); } };
   });
   const page = await context.newPage(), errors = [];
-  const noteRequests = [];
-  page.on('request', r => { if (r.url().includes('/api/notes?folder=Briefings/')) noteRequests.push(r.url()); });
   page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  await addPasskey(cdp);
   const sends = [], writes = [];
   await page.route('**/api/mail/*/send', async r => { sends.push({ headers: r.request().headers(), body: r.request().postDataJSON() }); await r.fulfill({ json: { id: mailId, status: 'sent' } }); });
   await page.route('**/api/events', async r => { if (r.request().method() !== 'POST') return r.continue(); writes.push(r.request().postDataJSON()); await r.fulfill({ status: 201, json: { id: 'ev-' + 'b'.repeat(32) } }); });
@@ -110,6 +128,16 @@ try {
   await page.waitForFunction(() => Helios.current.section && Helios.data.list('mail').length === 1);
 
   // Today: Herald's note, not sample content.
+  const scheduled = [];
+  await page.route('**/api/overnight', async route => {
+    if (route.request().method() !== 'GET') scheduled.push(route.request().postData());
+    await route.fulfill({ json: {
+      choices: [{ agent: 'fixture', label: 'Fixture', tool: 'Local coder' }],
+      items: [{ id:'finished', task:'Review the build report', state:'done', label:'Fixture', tool:'Local coder',
+        at:new Date().toISOString(), updatedAt:new Date().toISOString() }]
+    } });
+  });
+  await page.route('**/api/approvals', route => route.fulfill({ json: [{ id:'pending', by:'Researcher', action:'install', detail:'Library helper' }] }));
   let failDaily = true;
   await page.route('**/api/notes?folder=Briefings/Daily', r => failDaily ? r.fulfill({ status: 503, json: { error: 'Fixture daily unavailable' } }) : r.continue());
   await page.evaluate(() => Helios.navigate('briefing', 'today'));
@@ -120,6 +148,32 @@ try {
   await main.getByText('A quiet Wednesday with one reply due').waitFor().catch(async e => { console.error('PAGE:', (await main.textContent()).slice(0, 600), errors, await page.evaluate(() => JSON.stringify(Helios.state.briefing))); throw e; });
   for (const s of ['Lunch?', 'Trade deal signed', 'Prices may ease.', 'Alex asked about lunch']) await main.getByText(s, { exact: false }).first().waitFor();
   assert.equal(await main.locator('.page-sample').count(), 0, 'Today is live, not Sample');
+  const priorities = main.locator('#briefing-priorities');
+  await priorities.getByText('Send Alex the revised figures').waitFor();
+  assert.match(await priorities.innerText(), /Overdue/);
+  assert.doesNotMatch(await priorities.innerText(), /Completed task|private annotation/);
+  assert.match(await priorities.innerText(), /Researcher/);
+  assert.match(await priorities.innerText(), /Bring the red folder/);
+  assert.match(await priorities.innerText(), /Recheck the samples/);
+  assert.match(await priorities.innerText(), /Review the build report/);
+  await priorities.getByRole('button', {name:/Send Alex the revised figures/}).press('Enter');
+  const evidence = page.getByRole('dialog', {name:'Vault note'});
+  await evidence.getByText('Reminders/Work.md').waitFor();
+  await evidence.getByRole('button', { name:'Close' }).click();
+  if (process.env.BRIEFING_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.BRIEFING_SCREENSHOT_DIR, 'priorities-desktop.png') });
+  if (await page.evaluate(() => Helios.panel.isOpen())) await page.locator('#tb-panel').click();
+  await page.setViewportSize({ width:390, height:844 });
+  if (process.env.BRIEFING_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.BRIEFING_SCREENSHOT_DIR, 'priorities-phone.png') });
+  assert(await priorities.evaluate(el => [el, ...el.querySelectorAll('.lrow,.lrow-title,.lrow-desc')].every(n => n.scrollWidth <= n.clientWidth + 1)), 'priority text wraps on phones');
+  await priorities.getByRole('button', {name:/Draft a project review checklist/}).click();
+  const draft = page.getByRole('textbox', {name:'Task', exact:true});
+  await draft.waitFor();
+  assert.match(await draft.inputValue(), /checklist/);
+  assert.doesNotMatch(await draft.inputValue(), /Alex|Old lab|samples|red folder/);
+  assert.deepEqual(scheduled, [], 'a suggested task stays a draft');
+  await page.setViewportSize({width:1440,height:1000});
+  await page.evaluate(() => Helios.navigate('briefing','today'));
+  await priorities.getByText('Send Alex the revised figures').waitFor();
   // Ask about this briefing sends the note itself (the brain reads it and keeps it on a local model).
   let asked = null;
   await page.route('**/api/chat', r => { asked = r.request().postDataJSON(); return r.fulfill({ status: 503, json: { error: 'fixture' } }); });
@@ -139,6 +193,7 @@ try {
   // Past briefings in the tree come from the vault.
   await page.locator('#tree').getByText(pastLabel).click();
   await main.getByText('Tuesday was steady').waitFor();
+  assert.equal(await priorities.count(),0, 'past briefings never include current priorities');
 
   // Briefing caches follow actual vault note events while the window remains open.
   const dailyPath = join(root, `Briefings/Daily/${fixtureDay(0)}.md`);
@@ -171,6 +226,7 @@ try {
   // The newest old note belongs in Past; Today never promotes it to today's briefing.
   await rm(dailyPath);
   await main.getByText(/Herald hasn.t written a briefing/).waitFor();
+  await priorities.getByText('Send Alex the revised figures').waitFor();
   await page.locator('#tree').getByText(pastLabel).waitFor();
   assert.doesNotMatch(await main.textContent(), /Tuesday was steady/);
   await writeFile(dailyPath, daily);
@@ -198,10 +254,17 @@ try {
   await page.evaluate(() => Helios.source.poll());
   await page.evaluate(() => Helios.navigate('briefing', 'week'));
   await main.getByText('Reconnected weekly review', { exact: true }).waitFor();
-  const settledNoteRequests = noteRequests.length;
-  await page.evaluate(() => { for (let i = 0; i < 5; i++) Helios.rerender(); });
-  await page.waitForTimeout(100);
-  assert.equal(noteRequests.length, settledNoteRequests, 'rerenders never refetch settled briefing caches');
+  // The watcher can publish the same save just after the reconnect invalidation.
+  const rerenders = await page.waitForFunction(() => {
+    const live = Helios.state.briefing.live;
+    if (live.refreshing || live.loading.Weekly || !live.notes.Weekly?.some(n => n.body.includes('Reconnected weekly review'))) return false;
+    const previous = Helios.call, reads = [];
+    Helios.call = (...args) => { if (args[1].startsWith('/api/notes?folder=Briefings/')) reads.push(args[1]); return previous(...args); };
+    try { for (let i = 0; i < 5; i++) Helios.rerender(); }
+    finally { Helios.call = previous; }
+    return reads;
+  });
+  assert.deepEqual(await rerenders.jsonValue(), [], 'rerenders never refetch settled briefing caches');
 
   // Connection health: the connector that needs sign-in, with its button.
   await page.evaluate(() => Helios.navigate('connectors', 'health'));
