@@ -194,7 +194,7 @@ export function App(p: AppProps) {
   });
 
   const glow = core(p.theme, view.state === 'running' ? 'running' : view.state === 'waiting' ? 'waiting' : busy ? 'thinking' : 'idle', frame);
-  const model = (view.backendSeq > chosen.seq && view.backend ? view.backend : chosen.backend || view.backend).replace('-', ' ');
+  const model = (view.backendSeq > chosen.seq && view.backend ? view.backend : chosen.backend || view.backend).replace('-', ' ').replace(/^local (general|coder)$/i, 'local');
   return h(Box, { flexDirection: 'column', width },
     h(Header, { theme: p.theme, cwd: p.cwd, branch: p.branch, first: p.first, width }),
     h(Transcript, { items: view.items, theme: p.theme, width, core: glow, busy, thinking: view.state === 'thinking', on: model.toLowerCase(), now }),

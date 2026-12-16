@@ -11,7 +11,7 @@
 
   /* ---------- the session list (the Chats tree's Projects group) ---------- */
   const organizationUrl = '/api/harness/projects/organization';
-  const modelOptions = () => H.MODELS.map(([model]) => `<option>${esc(model)}</option>`).join('');
+  const modelOptions = () => H.MODELS.map(([model]) => `<option value="${esc(model)}">${esc(H.modelLabel(model))}</option>`).join('');
   const checkoutField = label => `<label class="field"><span>${label}</span><select class="input" name="checkout"><option value="folder">Use project folder</option><option value="worktree">Create worktree</option></select></label>`;
   const repositoryPaths = value => [...new Set(value.split(/\r?\n/).filter(path=>path.trim()))];
   const validRepositoryPaths = paths => paths.length<=32 && paths.every(path=>path.startsWith('/'));

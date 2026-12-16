@@ -22,7 +22,7 @@ Then retry the chat; no API key is needed. Chat and CLI harness sessions use
 Daniel's sign-in. Agent city jobs use the separate `helios-agent` sign-in described
 in [Operations setup](../ops/README.md).
 
-`hf` must already be available for this operator-run weight download. Helios General
+`hf` must already be available for this operator-run weight download. Qwen3.8 Flash Next
 is the only local model; it writes code too, so there is no separate coder to fetch:
 
 ```sh

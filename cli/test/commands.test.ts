@@ -74,12 +74,13 @@ test('/model takes short names, reports the current model, and updates the strip
 
 test('/model names the model each provider uses, and /model claude haiku saves it and switches', async () => {
   let choices = { claude: 'sonnet', codex: '', general: 'local-general', coder: 'local-coder' }, backend = 'Auto';
-  const local = [{ id: 'local-general', name: 'Helios General', role: 'general', loaded: true }, { id: 'qwen-small', name: 'Qwen small', role: 'coder', loaded: false }];
+  const local = [{ id: 'local-general', name: 'Qwen3.8 Flash Next', role: 'general', loaded: true }, { id: 'qwen-small', name: 'Qwen small', role: 'coder', loaded: false }];
   const api = { get: async () => ({ backend, state: 'idle' }), config: async (_: string, p: any) => { backend = p.backend ?? backend; return { backend }; },
     choices: async () => ({ choices, claude: ['opus', 'sonnet', 'haiku'], codex: [], local }),
     choose: async (p: any) => { choices = { ...choices, ...p }; return { choices, claude: [], codex: [], local }; } };
   const { c, said } = context(api);
-  await runCommand('/model', c); assert.match(said.at(-1)![0], /Claude: sonnet[\s\S]*Codex: Codex default[\s\S]*Local general: Helios General/);
+  await runCommand('/model', c); assert.match(said.at(-1)![0], /Claude: sonnet[\s\S]*Codex: Codex default[\s\S]*Local: Qwen3\.8 Flash Next/);
+  const coder = local.pop()!; await runCommand('/model', c); assert.doesNotMatch(said.at(-1)![0], /Local coder/, 'one local model, one line'); local.push(coder);
   await runCommand('/model claude haiku', c); assert.equal(choices.claude, 'haiku'); assert.equal(backend, 'Claude'); assert.match(said.at(-1)![0], /Claude \(haiku\)/);
   await runCommand('/model codex gpt-5.5-codex', c); assert.equal(choices.codex, 'gpt-5.5-codex'); assert.equal(backend, 'Codex');
   await runCommand('/model local qwen-small', c); assert.equal(choices.coder, 'qwen-small'); assert.equal(backend, 'Local coder');

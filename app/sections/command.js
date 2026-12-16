@@ -147,7 +147,7 @@
     ['Agents', `${workingCount()}/13`, 135, `${workingCount()} of 13 agents are working.`],
     ['Uptime', '4d 6h', 180, 'The Mac Studio has been up 4 days 6 hours, since the Oct 16 update.'],
     ['Inbox', '31', 225, '31 unread emails; Triage sorts them every 15 minutes, 2 need replies.'],
-    ['Memory', '45%', 315, '116 of 256 GB of unified memory in use, mostly Helios General.']
+    ['Memory', '45%', 315, '116 of 256 GB of unified memory in use, mostly Qwen3.8 Flash Next.']
   ];
   function ovReadouts() {
     return (H.live ? liveReadouts() : READOUTS()).map(([l, v, a, d]) => `<div class="ov-ro" role="listitem" data-a="${a}" tabindex="0"${h.ai(`${l}, ${v}\n${d}`, 'metric')}><span>${l}</span><b class="num">${v}</b></div>`).join('');
@@ -566,13 +566,13 @@
   const STUDIO = { nominal: ['All systems nominal', 'ok'], syncing: ['Syncing', 'run'], offline: ['Online, no internet', 'you'], unreachable: ['Unreachable', 'warn'] };
   /* sample readings: [key, title, detail, base, swing, max, format]. Live mode reads /api/health, which has no GPU, CPU, network or fan readings */
   const MINIS = [
-    ['gpu', 'GPU', 'M3 Ultra, 80-core, mostly Helios General', 38, 12, 100, v => Math.round(v) + '%'],
+    ['gpu', 'GPU', 'M3 Ultra, 80-core, mostly Qwen3.8 Flash Next', 38, 12, 100, v => Math.round(v) + '%'],
     ['cpu', 'CPU', 'Load across 32 cores, mostly the model server', 42, 10, 100, v => Math.round(v) + '%'],
     ['mem', 'Unified memory', '45% in use, 140 GB free', 116, 1.5, 256, v => Math.round(v) + '<small> of 256 GB</small>'],
     ['net', 'Network', 'Over Tailscale, mostly model downloads', 12.4, 6, 40, v => v.toFixed(1) + '<small> MB/s</small>']
   ];
   const PROCS = [
-    ['Helios General (Flash Next)', 'Model server', 18.2, 111], ['Kiwix', 'Offline libraries', 0.8, 3.1],
+    ['Qwen3.8 Flash Next', 'Model server', 18.2, 111], ['Kiwix', 'Offline libraries', 0.8, 3.1],
     ['brain service', 'Helios', 3.6, 2.4], ['Builder', 'Agent in Claude Code', 4.7, 1.2], ['Recruiter', 'Agent in Codex', 2.9, 0.9]
   ];
   const SERVICES = [['Brain', 'Up 4 days 6 hours'], ['Model server', '1 model loaded, 24 tok/s'], ['Kiwix', '7 libraries, 412 GB'], ['Tailscale', 'Connected, 3 devices'], ['Backup', 'Time Machine 9:00 AM, off-site 3:00 AM']];
@@ -635,7 +635,7 @@
 
   /* ================= Local models ================= */
   const MODELS = [
-    { id: 'general', name: 'Helios General (Flash Next)', role: 'Chat and code', gb: 111, q: '4-bit, 32K context', speed: '24 tok/s', tone: 'a' },
+    { id: 'general', name: 'Qwen3.8 Flash Next', role: 'Chat and code', gb: 111, q: '4-bit, 32K context', speed: '24 tok/s', tone: 'a' },
     { id: 'whisper', name: 'Whisper large v3', role: 'Speech to text', gb: 3.1, q: 'Full precision', speed: '38× real time', tone: 'c' },
     { id: 'voice', name: 'Helios Voice', role: 'Text to speech', gb: 1.9, q: 'Full precision', speed: '0.2 s to first word', tone: 'd' },
     { id: 'llama', name: 'Llama 3.3 70B Instruct', role: 'Chat, spare', gb: 40, q: '4-bit, 128K context', speed: '31 tok/s', tone: 'e' },

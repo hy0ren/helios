@@ -163,7 +163,7 @@ test('the capabilities API needs a session and reports saved models with their l
     codex: { model: 'gpt-x', levels: ['medium'], ultra: true, fast: null },
     antigravity: { model: '', levels: antigravityLevels, fast: null },
     free: { levels: ['low', 'medium', 'high'] },
-    local: { levels: [], thinking: true },
+    local: { name: 'general-a', levels: [], thinking: true },
   });
   assert.deepEqual((await withCaps.get(variant)).body, { levels: ['low'], fast: null, ultra: false });
   assert.deepEqual((await withCaps.get('/api/models/capabilities?provider=antigravity&model=gemini-fixture')).body,

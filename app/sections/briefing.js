@@ -476,7 +476,7 @@
       return `<div class="row" tabindex="0"${ai(`${x.name}\n${x.why}`, 'person')}><span class="row-lead">${h.avatar(ini)}</span>
         <span class="row-main"><a class="row-title br-plink" href="#/pillars/${encodeURIComponent('social:' + (p ? p.circle : 'Friendship'))}" data-person="${esc(x.id)}">${esc(x.name)}</a><span class="row-meta">${esc(x.why)}</span></span></div>`;
     }).join('')}</div>` : h.empty('Nobody to reach out to today.'));
-    const prose = h.panel("Herald's briefing", 'Written by Local general', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
+    const prose = h.panel("Herald's briefing", 'Written by the local model', `<div class="br-prose">${paras(n.body)}</div>`, { status: 'none' });
     return h.pageHead(dateTitle(n.date), esc(n.headline || ''), readBtn(n.body || '', H.live && n.path) + h.button('Ask about this briefing', { icon: 'reticle', attrs: `data-act="ask" data-q="What should I focus on today?" data-ref="${esc(n.path || '')}"` })) +
       (isToday ? H.briefingPriorities.render() : '') + cal + prose + mail + people + markets + world;
   }

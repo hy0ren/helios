@@ -4,9 +4,10 @@
   const defaults = {
     choices:{claude:'sonnet',codex:'',antigravity:'',general:'local-general',coder:'local-coder'},
     claude:['opus','sonnet','haiku'],codex:[],antigravity:[],
-    local:[{id:'local-general',name:'Helios General',role:'general',loaded:true}]
+    local:[{id:'local-general',name:'Qwen3.8 Flash Next',role:'general',loaded:true}]
   };
   const keys = {Claude:'claude',Codex:'codex',Antigravity:'antigravity','Local general':'general'};
+  const shownAs = provider=>/^Local /.test(provider) ? 'Local' : provider;
   const cloud = new Set(['claude','codex','antigravity']);
   const customProviders = ['Claude','Codex','Antigravity'];
   const customRow = (provider,model)=>({provider,model,name:model,note:'Custom with '+provider});
@@ -98,9 +99,9 @@
           const saved = selectedModel(name,key); if (saved) push({provider:name,model:saved,name:saved});
         } else if (key==='general') {
           const items = (catalog.local || []).filter(item=>item.role===key);
-          for (const item of items) push({provider:name,model:item.id,name:item.name,note:item.state==='downloading' ? 'Downloading' : item.state==='failed' ? 'Failed' : item.loaded ? 'General' : 'Not loaded',
+          for (const item of items) push({provider:name,model:item.id,name:item.name,note:item.state==='downloading' ? 'Downloading' : item.state==='failed' ? 'Failed' : item.loaded ? 'On this Mac' : 'Not loaded',
             disabled:item.state==='downloading' || item.state==='failed'});
-          if (!items.length) push({provider:name,model:'',name,note:'No model yet'});
+          if (!items.length) push({provider:name,model:'',name:shownAs(name),note:'No model yet'});
         } else push({provider:name,model:'',name,about});
       }
       for (const item of extra || []) if (item.label && !H.MODELS.some(m=>m[0]===item.label)) push({provider:item.label,model:'',name:item.label,note:'Coding tool'});
@@ -121,6 +122,7 @@
         const pick = group.items.find(row=>row.active) || group.items[0];
         Object.assign(group,{drill:!!keys[group.provider],model:pick.model,current:group.provider===current,disabled:!/^Local /.test(group.provider) && group.items.every(row=>row.disabled),
           note:group.items.length>1 ? (pick.name===group.provider ? pick.note : pick.name.replace(group.provider+' ','')) : pick.name===group.provider ? pick.note : pick.name});
+        if (keys[group.provider]==='general') Object.assign(group,{name:pick.name,note:pick.note});   /* the local model goes by its own name */
       }
       return out;
     }
@@ -132,9 +134,9 @@
       favoritesOnly = showFavorites;
       if (!keepSearch) q.value = '';
       $('.mp-back').hidden = !provider && !favoritesOnly;
-      $('.mp-title').textContent = favoritesOnly ? 'Favorites' : provider ? provider+' models' : 'Provider';
-      list.setAttribute('aria-label',favoritesOnly ? 'Favorite models' : provider ? provider+' models' : 'Providers');
-      q.placeholder = favoritesOnly ? 'Search favorites…' : provider ? 'Search '+provider+' models…' : 'Search providers or models…';
+      $('.mp-title').textContent = favoritesOnly ? 'Favorites' : provider ? shownAs(provider)+' models' : 'Provider';
+      list.setAttribute('aria-label',favoritesOnly ? 'Favorite models' : provider ? shownAs(provider)+' models' : 'Providers');
+      q.placeholder = favoritesOnly ? 'Search favorites…' : provider ? 'Search '+shownAs(provider)+' models…' : 'Search providers or models…';
       selected = provider ? tentative.get(provider) || rows.find(row=>row.provider===provider && !row.disabled && (row.current || row.active))
         || rows.find(row=>row.provider===provider && !row.disabled) : null;
       render(provider ? row=>sameModel(row,selected) : row=>row.provider===from);
@@ -153,7 +155,7 @@
         const el = document.createElement('div');
         el.className = 'mp-row'; el.id = 'mp-o'+i; el.dataset.i = i;
         el.setAttribute('role','option'); el.setAttribute('aria-selected',String(i===hi));
-        el.setAttribute('aria-label',[row.name,row.note,row.name.startsWith(row.provider) ? '' : row.provider,isFavorite(row)?'Favorite':''].filter(Boolean).join(', '));
+        el.setAttribute('aria-label',[row.name,row.note,row.name.startsWith(shownAs(row.provider)) ? '' : shownAs(row.provider),isFavorite(row)?'Favorite':''].filter(Boolean).join(', '));
         if (row.disabled) el.setAttribute('aria-disabled','true');
         const checked = row.items ? (selected ? !row.drill && sameModel(row.items[0],selected) : row.current) : sameModel(row,selected);
         el.innerHTML = '<span class="mp-logo">'+(H.modelLogo?.(row.provider) || '')+'</span><span class="mp-name">'+esc(row.name)+'</span>'+
@@ -199,7 +201,7 @@
       pendingCaps = !!(row && H.live && cloud.has(keys[row.provider]) && validModel(model) && !exact);
       view = !row || pendingCaps ? {levels:[],toggles:[],shown:''} : viewFor(row,exact);
       $('.mp-choice').textContent = row?.inherited ? row.provider+' / '+row.inherited+' (global default)' :
-        row ? (row.model && !row.name.startsWith(row.provider) ? row.provider+' / '+row.name : row.name) : '';
+        row ? (row.model && !row.name.startsWith(row.provider) && cloud.has(keys[row.provider]) ? row.provider+' / '+row.name : row.name) : '';
       add.hidden = !H.live || !H.addLocalModel || !/^Local /.test(within);
       star.hidden = !row?.model;
       if (customElements.get('ui-toggle')) star.pressed = !!row && isFavorite(row);

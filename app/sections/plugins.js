@@ -498,7 +498,7 @@
     ['codex', 'Codex', 'Coding agent CLI', 'Subscription', 'Your ChatGPT plan, signed in as helios-agent', 'tool-codex'],
     ['antigravity', 'Antigravity', 'Google Antigravity CLI (Gemini models)', 'Google account', 'Signed in via agy as helios-agent', 'tool-antigravity'],
     ['cursor', 'Cursor', 'Coding agent CLI', 'Subscription', 'Your Cursor plan, signed in as helios-agent', 'tool-cursor'],
-    ['local', 'OpenCode', 'Coding agent CLI on local models', 'No account', 'Helios General on the Studio', 'tool-opencode'],
+    ['local', 'OpenCode', 'Coding agent CLI on local models', 'No account', 'Qwen3.8 Flash Next on the Studio', 'tool-opencode'],
     ['hermes', 'Hermes', 'Nous Research Hermes Agent', 'No account', 'Sandboxed, local model, Helios MCP only', '']];
   const toolUsers = (k) => (H.agents ? H.agents.list() : []).filter(a => k === 'claude' ? a.tool === 'Claude Code' : k === 'codex' ? a.tool === 'Codex' : k === 'cursor' ? a.tool === 'Cursor' : k === 'antigravity' ? a.tool === 'Antigravity' : k === 'hermes' ? a.tool === 'Hermes Agent' : /^Helios (Coder|General)$/.test(a.tool)).map(a => a.n);
   const tools = {

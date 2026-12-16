@@ -129,8 +129,8 @@ Health data reaches the Studio by push from the phone; it stays local-only (Pill
 
 ## Models from chat
 In the chat panel's model menu (or the CLI's `/model`) you choose the Claude model (Opus, Sonnet, Haiku or a full
-name), the Codex model, and the local model; the choices are saved in `System/Models.md`. Helios General is the only local
-model and the app offers no Local coder; older sessions and agents set to it, and the CLI's `/model local`, run on Helios General. **Add a local model…** (or `/model add <repo> <file> <general|coder> [name]`) pins the Hugging Face
+name), the Codex model, and the local model; the choices are saved in `System/Models.md`. There is one local
+model, Qwen3.8 Flash Next, and the app shows it by that name. Older sessions and agents set to Local coder, and the CLI's `/model local`, run on it too. A saved list from before Dec 4 loses the retired Helios Coder when the brain starts; its weights stay in `~/Helios/Models` until you delete them. **Add a local model…** (or `/model add <repo> <file> <general|coder> [name]`) pins the Hugging Face
 commit and downloads the GGUF to `~/Helios/Models` in the background. It needs the Hugging Face CLI (`hf`) on the
 brain's PATH (Homebrew's bin or `~/.local/bin`), and enough disk for the weights; gated repos also need `hf auth login`.
 Check on the Studio: Codex accepts `-m <model>` and `-c model_reasoning_effort="high"` (not verified on the MacBook).

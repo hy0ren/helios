@@ -107,12 +107,12 @@ try {
   assert.equal((await saved()).codex,'');
 
   await open();
-  assert.match(await picker.getByRole('option',{name:/Local general/}).first().getAttribute('aria-label'),/Helios General/);
-  assert.equal(await picker.getByRole('option',{name:/Local coder/}).count(), 0, 'Helios General is the only local model offered');
+  assert.match(await picker.getByRole('option',{name:/Local$/}).first().getAttribute('aria-label'),/^Qwen3\.8 Flash Next/,'the local model goes by its own name');
+  assert.equal(await picker.getByRole('option',{name:/Local (general|coder)/}).count(), 0, 'there is one local model, with no general or coder');
   // Adding a local model: the dialog's fields go to the brain (intercepted here: no Hugging Face from tests).
   let added = null;
   await page.route('**/api/models', r => { if (r.request().method() !== 'POST') return r.continue(); added = r.request().postDataJSON(); return r.fulfill({ status: 201, json: { id: 'local-small', name: 'Small', role: 'general', state: 'downloading', loaded: false } }); });
-  await picker.getByRole('option',{name:/Local general/}).first().click();
+  await picker.getByRole('option',{name:/Local$/}).first().click();
   await picker.getByRole('button',{name:'Add local model'}).click();
   await page.locator('dialog.dlg input[name="repo"]').fill('owner/small-GGUF');
   await page.locator('dialog.dlg input[name="file"]').fill('small.gguf');

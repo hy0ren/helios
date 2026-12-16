@@ -69,7 +69,7 @@
     return 'at ' + new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   };
   const short = (t) => { const m = Math.round((Date.now() - t) / MIN); return m < 1 ? 'now' : m < 60 ? m + 'm' : Math.floor(m / 60) + 'h'; };
-  const LOCAL = 'Helios General';
+  const LOCAL = 'the local model';
   const VIEW = {
     nominal: { dot: 'ok', label: 'Studio online', word: 'Online' },
     syncing: { dot: 'run', label: 'Syncing', word: 'Syncing' },
@@ -102,7 +102,7 @@
       ['Mac Studio', un ? 'Unreachable' : C.health ? 'Online, up ' + C.upFor(C.health.studio.uptime) : 'Online, up 4 days', un ? 'warn' : 'ok'],
       ['Tailscale link', un ? `No route from this phone, last seen ${ago(C.syncedAt)}` : 'Connected, 18 ms', un ? 'warn' : 'ok'],
       ['Cloud agents', un ? 'Unknown' : off ? 'Paused, no internet' : 'Claude Code and Codex online', un ? 'off' : off ? 'need' : 'ok'],
-      ['Local models', un ? 'Unknown' : off ? `${LOCAL}, answering` : `${LOCAL}, loaded`, un ? 'off' : off ? 'run' : 'ok'],
+      ['Local models', un ? 'Unknown' : off ? 'Answering' : 'Loaded', un ? 'off' : off ? 'run' : 'ok'],
       ['Vault', un ? `Cached ${ago(C.syncedAt)}` : `Synced ${ago(C.syncedAt)}`, un ? 'off' : 'ok'],
       ['Connectors', un ? `Cached ${ago(C.syncedAt)}` : off ? `Waiting for the internet, last ${ago(C.syncedAt)}` : `13 synced ${ago(C.syncedAt)}`, un ? 'off' : off ? 'need' : 'ok']
     ].concat(C.queued.length ? [['Queued', `${C.queued.length} waiting to send`, 'need']] : []);

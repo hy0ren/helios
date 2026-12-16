@@ -63,7 +63,7 @@
     const local = (role) => m.local.filter(x => x.role === role).map(x => [x.id, x.name]);
     return h.lrow('Claude model', 'Used when a chat runs on Claude.', select('m:claude', claude, m.choices.claude, 'Claude model')) +
       h.lrow('Codex model', 'Used when a chat runs on Codex.', select('m:codex', codex, m.choices.codex, 'Codex model')) +
-      (local('general').length ? h.lrow('Local general model', 'Answers private questions on this Mac.', select('m:general', local('general'), m.choices.general, 'Local general model')) : '');
+      (local('general').length ? h.lrow('Local model', 'Answers private questions on this Mac.', select('m:general', local('general'), m.choices.general, 'Local model')) : '');
   }
   function voiceRows() {
     const v = S.voice;
@@ -462,7 +462,7 @@
         h.lrow('Open pull requests automatically', 'Show the GitHub pull request when a finished reply in the focused project chat links to one.',
           preferenceSwitch('gitAutoReviewPulls','Open pull requests automatically'))) },
     models: { title: 'Models', body: () =>
-      h.group('Chats', h.lrow('Default model', 'What new chats use. You can still change it in any chat.', select('p:model', H.MODELS.map(([l]) => [l, l]), H.prefs.model(), 'Default model')) +
+      h.group('Chats', h.lrow('Default model', 'What new chats use. You can still change it in any chat.', select('p:model', H.MODELS.map(([l]) => [l, H.modelLabel(l)]), H.prefs.model(), 'Default model')) +
         h.lrow('Thinking level', 'How hard Helios thinks by default.', seg('p:effort', H.EFFORTS.map(([l, tip]) => [l, l, tip]), H.prefs.effort(), 'Thinking level')) +
         h.lrow('Fast mode', 'Claude and Codex answer sooner. On Claude it uses extra usage credits.', toggle('p:fast', H.prefs.flag('fast'), 'Fast mode')) +
         h.lrow('Ultra', 'Codex thinks longest on hard problems. Other models skip it.', toggle('p:ultra', H.prefs.flag('ultra'), 'Ultra')) +

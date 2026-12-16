@@ -62,7 +62,7 @@ export async function modelOptions(home = homedir(), caps?: Pick<ReturnType<type
 }
 
 const SEEDS = fileURLToPath(new URL('../seed/agents/', import.meta.url));
-const LABEL: Record<AgentTool, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Local coder', 'local-general': 'Helios General', hermes: 'Hermes Agent', cursor: 'Cursor', opencode: 'OpenCode' };
+const LABEL: Record<AgentTool, string> = { claude: 'Claude Code', codex: 'Codex', 'local-coder': 'Local model', 'local-general': 'Local model', hermes: 'Hermes Agent', cursor: 'Cursor', opencode: 'OpenCode' };
 
 // Every workspace is its own folder in the shared Workspaces folder: the agent users can't reach Daniel's home, and
 // ops/agent-user.sh (run as root) is only ever handed a path in here. APFS is case-insensitive, so overlap is too.

@@ -82,7 +82,7 @@ try {
   await page.evaluate(()=>{Helios.panel.open();Helios.panel.tabs.open();});
   await page.locator('#hp-input').fill('Offline question');await page.locator('#hp-send').click();
   await page.locator('#hp-thread').filter({hasText:'Offline fixture answer'}).waitFor();
-  assert.match(await page.locator('#hp-thread').innerText(),/Local general/);
+  assert.match(await page.locator('#hp-thread').innerText(),/Local model/);
   const stream = await page.evaluate(async()=>{
     const original=window.fetch;const events=[];
     try {

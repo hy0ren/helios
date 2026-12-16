@@ -255,7 +255,7 @@
 
     const stack = h.panel('What Helios runs', 'On the Mac Studio', `<div class="rows">` + [
       ['tools', 'Coding tools', 'Claude Code, Codex, Cursor, Antigravity, OpenCode', '5', 'tools', '3 differ'],
-      ['cpu', 'Local models', 'Helios General (Flash Next), Whisper large, voice', '3', 'models', ''],
+      ['cpu', 'Local models', 'Qwen3.8 Flash Next, Whisper large, voice', '3', 'models', ''],
       ['book', 'Offline knowledge', 'Wikipedia, Stack Overflow, WikiMed, Gutenberg and 3 more', '7', 'knowledge', '']
     ].map(([ic, t, m, n, pg, warn]) => `<a class="row" href="#/command/${pg}"${h.ai(t + '\n' + m + '.' + (warn ? ' ' + warn + '.' : ''), 'metric')}>` +
       `<span class="row-lead">${h.icon(ic, 's16')}</span><span class="row-main"><span class="row-title">${t}</span><span class="row-meta">${m}</span></span>` +

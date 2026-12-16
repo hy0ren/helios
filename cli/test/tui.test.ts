@@ -57,7 +57,7 @@ const rendered = (r: any, text: string) => () => r.lastFrame()?.includes(text);
 test('scripted events render text, tool lines, a diff and the Needs you card', async t => {
   const { api } = fakeApi(example); const r = app(t, api, { plain: true }); await until(rendered(r, 'n  deny'), 'the permission card');
   const frame = r.lastFrame()!;
-  for (const s of ['you', 'add a booking form', 'contact route.', 'read', 'src/components/PortfolioGrid.tsx', '142 lines', 'edit', '+2 −0', '  1 + export function BookingForm() {', 'Needs you', 'Run  npm install react-hook-form', 'y  allow once', 'n  deny', 'model local coder', 'edits ask first', 'context —'])
+  for (const s of ['you', 'add a booking form', 'contact route.', 'read', 'src/components/PortfolioGrid.tsx', '142 lines', 'edit', '+2 −0', '  1 + export function BookingForm() {', 'Needs you', 'Run  npm install react-hook-form', 'y  allow once', 'n  deny', 'model local', 'edits ask first', 'context —'])
     assert.ok(frame.includes(s), s);
   // Only commands report passed; reads stay quiet. No "always" key when no safe rule exists.
   assert.ok(!/PortfolioGrid\.tsx.*passed/.test(frame)); assert.ok(!frame.includes('always'));

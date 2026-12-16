@@ -183,7 +183,7 @@ try {
   assert.equal(requests.at(-1).choice, 'Claude'); assert.equal(requests.at(-1).forceLocal, false);
   assert.deepEqual(requests.at(-1).context, ['Pillars/Financial/treasury.md']); assert.deepEqual(requests.at(-1).inlineContext, []);
   assert.doesNotMatch(JSON.stringify(requests.at(-1)), /PRIVATE_FINANCIAL_BODY|<script>/);
-  assert.match(await page.locator('#hp-thread').innerText(), /Local general/); assert.equal(cloudCalls, 0); assert.equal(localCalls, 2);
+  assert.match(await page.locator('#hp-thread').innerText(), /Local model/); assert.equal(cloudCalls, 0); assert.equal(localCalls, 2);
   assert.deepEqual(errors, []); console.log('PASS search: conversation switching, project commands, body search, safe readers and local Financial context');
 } finally {
   await browser?.close();

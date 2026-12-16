@@ -19,9 +19,9 @@
     return (p ? (a % 12 + (p === 'PM' ? 12 : 0)) : a) * 60 + b;
   };
 
-  const TOOLS = { cc: 'Claude Code', codex: 'Codex', oc: 'OpenCode', gen: 'Helios General (Flash Next)', mcp: 'MCP servers' };
+  const TOOLS = { cc: 'Claude Code', codex: 'Codex', oc: 'OpenCode', gen: 'Qwen3.8 Flash Next', mcp: 'MCP servers' };
   /* agent jobs from the brain name their target, not the prototype's tool keys */
-  const LIVE_TOOLS = { claude: 'Claude Code', 'local-coder': 'Local coder', 'local-general': 'Helios General' };
+  const LIVE_TOOLS = { claude: 'Claude Code', 'local-coder': 'Local model', 'local-general': 'Local model' };
   const toolName = (t) => TOOLS[t] || LIVE_TOOLS[t] || t;
   const OUT = { run: ['Running', 'run'], done: ['Done', 'done'], fail: ['Failed', 'warn'], need: ['Waiting on you', 'need'], cancel: ['Cancelled', 'sched'], pause: ['Paused by you', 'sched'] };
   /* agent: [name, usual tool, building] (Agent city canon, plus Helios itself) */

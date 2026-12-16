@@ -37,13 +37,14 @@ const reviewer = async function*({prompt}) {
  yield {kind:'text',text:prompt.includes('VERDICT') ? 'APPROVE' : '# Review test\n\nTest content'};
  yield {kind:'done'};
 };
+const LOCAL='Qwen3.8 Flash Next';
 const chat = createChatService({ codex:reviewer, vault, index, caps: new Caps(dir), dataDir: dir, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true, local, claude: async function*(opts) { if (opts.prompt.includes('/debate gpt+claude Export test')) return yield* reviewer(opts); cloudCalls++; if (fail) { fail = false; yield { kind: 'error', message: 'Injected failure' }; } else { yield* local(null, null, opts.signal); } }, ground: async () => ({ passages: [{ lib: 'Library', t: 'Safe source', ref: 'https://example.com/source' }, {lib:'Unsafe',t:'Unsafe source',ref:'javascript:alert(1)'}], block: '' }) });
 let claudeCaps = { levels: ['low','medium','high','xhigh','max'], fast: 'Uses extra usage credits', ultra: false };   /* swapped below for a model with nothing to pick */
 let modelChoices={claude:'opus',codex:'gpt-5.5',antigravity:'',general:'general',coder:'coder'};
 const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: new URL('../dist', import.meta.url).pathname, chat, probe: async () => true,
  finance: createFinance({ vault, index, transactions: () => [], benchmark: false }),
  // Effort menu fixtures: the brain's capabilities for the saved Claude and Codex models.
- models: { choices: async () => modelChoices, choose: async patch => (modelChoices={...modelChoices,...patch}), codexUsed: () => ['gpt-5.5','gpt-5.4'], status: () => [], close: async () => {} },
+ models: { choices: async () => modelChoices, choose: async patch => (modelChoices={...modelChoices,...patch}), codexUsed: () => ['gpt-5.5','gpt-5.4'], status: () => [{ id: 'local-general', name: LOCAL, role: 'general', loaded: true, state: 'ready' }], close: async () => {} },
  capabilities: (() => { const all = ['low','medium','high','xhigh','max'], codex = { levels: all, fast: '1.5x speed', ultra: true };
    return { all: async () => ({ claude: { opus: claudeCaps }, codex: { 'gpt-5.5': codex }, codexDefault: 'gpt-5.5' }), claude: async () => claudeCaps, codex: async () => codex }; })() });
 let browser;
@@ -143,7 +144,7 @@ try {
  await page.locator('#hp-force-local').click(); await page.locator('#hp-input').fill('Panel question'); await page.locator('#hp-send').click();
  await page.locator('#hp-thread', {hasText:'안녕 complete'}).waitFor();
  assert.equal(requests[0].choice,'Claude'); assert.equal(requests[0].effort,'High'); assert.equal(requests[0].forceLocal,true);
- assert.match(await page.locator('#hp-thread').innerText(),/Local general · stays on the Studio/);
+ assert.match(await page.locator('#hp-thread').innerText(),/Local model · stays on the Studio/);
  assert.equal(await page.locator('#hp-thread img').count(),0);
  assert.equal(await page.locator('#hp-thread a[href="https://example.com/source"]').count(),1);
  assert.equal(await page.locator('#hp-thread a[href^="javascript:"]').count(),0);
@@ -185,7 +186,7 @@ try {
  await page.locator('#hp-quick [data-q]').first().click();
  assert.equal(await page.locator('#hp-thread .entry.me').count(),beforeBusyBubble,'busy quick command does not append an unsent bubble');
  await page.locator('#hp-thread',{hasText:'안녕 complete'}).waitFor();
- assert.equal(requests.at(-1).choice,'Claude'); assert.equal(requests.at(-1).forceLocal,false); assert.match(await page.locator('#hp-thread').innerText(),/Local general/); assert.deepEqual(requests.at(-1).context,['Knowledge/private.md']); assert.deepEqual(requests.at(-1).inlineContext,[]);
+ assert.equal(requests.at(-1).choice,'Claude'); assert.equal(requests.at(-1).forceLocal,false); assert.match(await page.locator('#hp-thread').innerText(),/Local model/); assert.deepEqual(requests.at(-1).context,['Knowledge/private.md']); assert.deepEqual(requests.at(-1).inlineContext,[]);
  assert.doesNotMatch(JSON.stringify(requests.at(-1)),/PRIVATE_NOTE_BODY/); assert.equal(cloudCalls,callsBeforeNote);
  await page.waitForFunction(()=>!Helios.panel.tabs.list().some(t=>t.status==='run'));
  const noteId=await page.evaluate(()=>Helios.data.list('chats').find(c=>c.messages[0].text==='Explain selected note').id);
@@ -321,12 +322,12 @@ try {
  await pickModel('Free'); assert.equal(await chipText(),'Free High','Free shows the nearest level it has');
  await openPicker(); await option('Free').click(); assert.equal(await steps(),'2'); assert.equal(await toggles().count(),0); await page.keyboard.press('Escape');
  await pickModel('Claude'); assert.equal(await chipText(),'Claude Max','switching back restores Max');
- const localGeneral=()=>picker.getByRole('option',{name:/Local general/}).first();
+ const localGeneral=()=>picker.getByRole('option',{name:/Local$/}).first();
  await openPicker(); await localGeneral().click();
  const thinking=picker.getByRole('checkbox',{name:'Thinking'}); await thinking.waitFor();
  assert.equal(await intelligence.isVisible(),false); assert.equal(await toggles().count(),1);
  assert.equal(await thinking.isChecked(),true);
- await thinking.uncheck(); await confirm(); assert.equal(await chipText(),'Local general Thinking off');
+ await thinking.uncheck(); await confirm(); assert.equal(await chipText(),LOCAL+' Thinking off');
  sent=await sendFor(); assert.equal(sent.thinking,false); assert.equal('ultra' in sent,false); assert.equal('fast' in sent,false);
  await openPicker(); await option('Antigravity').click();
  await intelligence.waitFor(); assert.ok(Number(await steps())>=2); assert.equal(await toggles().count(),0); await page.keyboard.press('Escape');
@@ -337,9 +338,9 @@ try {
  const wsChip=page.locator('.ws-win.focus [data-cx="model"]');
  await wsChip.click(); await localGeneral().click(); await confirm();
  await openPicker(); await localGeneral().click(); await thinking.check(); await confirm();
- assert.equal((await wsChip.innerText()).replace(/\s+/g,' ').trim(),'Local general');
+ assert.equal((await wsChip.innerText()).replace(/\s+/g,' ').trim(),LOCAL);
  await openPicker(); await localGeneral().click(); await thinking.uncheck(); await confirm();
- assert.equal((await wsChip.innerText()).replace(/\s+/g,' ').trim(),'Local general Thinking off');
+ assert.equal((await wsChip.innerText()).replace(/\s+/g,' ').trim(),LOCAL+' Thinking off');
  // A workspace chat can override an exact cloud model independently of the shared default.
  await wsChip.click(); await option('Codex').click(); await option('gpt-5.5').click(); await confirm();
  assert.equal(modelChoices.codex,'gpt-5.4');

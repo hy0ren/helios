@@ -51,7 +51,7 @@ export async function runCommand(input: string, c: CommandContext): Promise<void
       case '/model': {
         if (!arg) {
           const [s, v] = await Promise.all([c.api.get(c.id), c.api.choices()]), name = (id: string) => v.local.find(m => m.id === id)?.name ?? id;
-          return c.say(`Model: ${s.backend}\nClaude: ${v.choices.claude}\nCodex: ${v.choices.codex || 'Codex default'}\nAntigravity: ${v.choices.antigravity || 'Antigravity default'}\nLocal general: ${name(v.choices.general)}\nLocal coder: ${name(v.choices.coder)}`
+          return c.say(`Model: ${s.backend}\nClaude: ${v.choices.claude}\nCodex: ${v.choices.codex || 'Codex default'}\nAntigravity: ${v.choices.antigravity || 'Antigravity default'}\nLocal: ${name(v.choices.general)}${v.local.some(m => m.role === 'coder') ? `\nLocal coder: ${name(v.choices.coder)}` : ''}`
             + `\nSwitch with /model claude [opus|sonnet|haiku], /model codex [name], /model antigravity [gemini-model], /model local <id> (${v.local.map(m => m.id).join(', ')}), /model general or /model auto.`);
         }
         if (/^add(\s|$)/i.test(arg)) {
