@@ -104,3 +104,11 @@
 .menu .mi-badge-info{width:12px;height:12px;flex:none;opacity:.8}
 
 .hp-start{margin:12px 4px;color:var(--ink-2);font-size:var(--t-md);line-height:1.55}
+
+.review-models{max-height:min(36dvh,330px);overflow:auto;overscroll-behavior:contain}
+.review-option:not([hidden]){display:flex;align-items:center;gap:10px;min-height:40px;padding:5px 3px;cursor:pointer;overflow-wrap:anywhere}
+.review-option ui-checkbox{display:inline-grid;place-items:center;width:20px;height:20px;flex:none;border:1px solid var(--tick-hi);border-radius:var(--r-ctl)}
+.review-option ui-checkbox[data-checked]{background:var(--arc);border-color:var(--arc);color:var(--arc-ink)}
+.review-option ui-checkbox:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+.review-selected{overflow-wrap:anywhere}
+.review-selected:empty{display:none}

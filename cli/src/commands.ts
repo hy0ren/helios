@@ -3,11 +3,12 @@ import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { latestFor, type Sessions, type SessionSummary, type TeamDetail } from './session.ts';
 import { MODES } from './tui/theme.ts';
+import { tokens } from './tui/model.ts';
 
 // What each command does, shown as you type it.
 export const DESCRIBE: Record<string, string> = {
   '/model': 'Choose a model', '/effort': 'Change how hard Helios thinks', '/team': 'Work with a team of agents', '/skill': 'Use a skill',
-  '/mode': 'Choose what needs your OK', '/add-dir': 'Let Helios work in another folder', '/clear': 'Start a new chat', '/resume': 'Resume a chat or paused queue',
+  '/mode': 'Choose what needs your OK', '/add-dir': 'Let Helios work in another folder', '/clear': 'Start a new chat', '/context': 'Show what fills the context', '/compact': 'Summarize older messages to free space', '/resume': 'Resume a chat or paused queue',
   '/status': 'Show this chat and its model', '/init': 'Write HELIOS.md for this project', '/copy': 'Copy the last reply', '/help': 'List every command', '/exit': 'Leave. The chat keeps running',
 };
 export const COMMANDS = Object.keys(DESCRIBE);
@@ -24,7 +25,7 @@ export interface CommandContext {
   lastReply(): string; send(text: string): Promise<void>;
   copy?: (text: string) => Promise<void>; shell?: (command: string, cwd: string) => Promise<string>;
 }
-export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|antigravity [gemini-model]|local <id>|general|free|auto], /model add <repo> <file> <general|coder> [name], /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan|review|auto|turbo>, /add-dir <path>, /clear, /resume [id|queue], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
+export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|antigravity [gemini-model]|local <id>|general|free|auto], /model add <repo> <file> <general|coder> [name], /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan|review|auto|turbo>, /add-dir <path>, /clear, /context, /compact, /resume [id|queue], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
 const INIT = 'Read this project (its layout, package files, scripts and any existing README or AGENTS.md) and write HELIOS.md in the project root: what the project is, how to build and test it, its layout, and conventions to follow. Keep it short and factual.';
 
 // User-run shell command: bounded output, never sent to the model.
@@ -116,6 +117,22 @@ export async function runCommand(input: string, c: CommandContext): Promise<void
         const current = await c.api.get(c.id);
         const { id } = await c.api.create({ cwd: current.cwd, backend: current.backend, mode: current.mode, dirs: current.dirs });
         return c.switchTo({ id, mode: current.mode, backend: current.backend });
+      }
+      case '/context': {
+        const r = await c.api.context(c.id);
+        if (r.managed) return c.say(`${r.managed} keeps its own context.`);
+        const share = (n: number) => { const p = n / r.limit * 100; return p < 0.1 ? '<0.1%' : `${p.toFixed(1)}%`; };
+        const count = (id: string) => { const n = r.lists.find(l => l.id === id)?.items.length; return n ? ` (${n})` : ''; };
+        const rows = [...r.categories.map(x => [x.label + count(x.id), tokens(x.tokens), share(x.tokens)]), ...r.deferred.map(x => [x.label, tokens(x.tokens), 'not counted'])];
+        const [wide, size] = [0, 1].map(i => Math.max(...rows.map(x => x[i].length)));
+        return c.say([`Context: ${r.percent}% used, ${tokens(r.used)} of ${tokens(r.limit)} tokens${r.estimated ? ' (estimated until the next reply)' : ''}`,
+          ...rows.map(([label, n, part]) => `${label.padEnd(wide)}  ${n.padStart(size)}  ${part.padStart(5)}`),
+          `Auto-compacts at ${tokens(r.limit)}${r.autoCompact.value === null ? ' (auto)' : ''}${r.soon ? ', soon' : ''}. ${r.compacting ? 'Helios is summarizing older messages now.' : r.canCompact ? 'Summarize older messages now with /compact.' : r.why ?? ''}`.trimEnd()].join('\n'));
+      }
+      case '/compact': {
+        if (arg) return c.say('/compact takes no options', 'error');
+        c.say('Summarizing older messages. Esc stops it.');
+        await c.api.compact(c.id); return;   // the brain's compacted event adds the result to the transcript
       }
       case '/resume': {
         if (arg === 'queue') {

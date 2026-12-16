@@ -106,7 +106,7 @@ try {
 
   // A circle: changing Ben's goal rewrites only cadence in his note.
   await page.evaluate(() => Helios.navigate('pillars', 'social:Friendship'));
-  await main.locator('[data-pillar-plot="contact-cadence"]').getByRole('button', { name: /^Ann Lee,/ }).click();
+  await main.locator('[data-pillar-plot="contact-cadence"]').getByRole('button', { name: /^Ann Lee \d+d, / }).click();
   await main.locator('.pp-dossier', { hasText: 'Ann Lee' }).waitFor();
   await main.locator('[data-pp="sel"]', { hasText: 'Ben Ode' }).click();
   await main.locator('.pp-dossier', { hasText: 'Ben Ode' }).waitFor();
@@ -280,7 +280,7 @@ try {
   await memory.getByRole('textbox', { name: 'Worth remembering' }).fill('We took the long trail.');
   await memory.getByRole('button', { name: 'Save memory' }).click();
   const timeline = main.locator('[data-pillar-plot="shared-memories"]');
-  await timeline.getByRole('button', { name: /^Sunday at the lake,/ }).click();
+  await timeline.getByRole('button', { name: /^Sunday at the lake [A-Z][a-z]+ \d+, / }).click();
   await timeline.getByText('We took the long trail.', { exact: true }).waitFor();
   await main.getByRole('button', { name: 'Save an idea' }).click();
   const idea = page.getByRole('dialog', { name: 'Save a date idea' });

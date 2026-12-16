@@ -116,8 +116,8 @@
     const box = el.parentElement && el.parentElement.closest('.mfd:not(.bare)');
     if (box) { /* keep the reticle inside its display, clear of the header row */
       const b = box.getBoundingClientRect(), head = box.querySelector(':scope > .mfd-head');
-      const top = head && !head.contains(el) ? head.getBoundingClientRect().bottom + 2 : b.top + 3;
-      L = Math.max(L, b.left + 3); R = Math.min(R, b.right - 3); T = Math.max(T, top); B = Math.min(B, b.bottom - 3);
+      const top = head && !head.contains(el) ? head.getBoundingClientRect().bottom + 2 : b.top - 6;
+      L = Math.max(L, b.left - 6); R = Math.min(R, b.right + 6); T = Math.max(T, top); B = Math.min(B, b.bottom + 6);   /* a display has no edge of its own: 6px into the space around it */
     }
     Object.assign(ring.style, { visibility: '', left: L + 'px', top: T + 'px', width: Math.max(8, R - L) + 'px', height: Math.max(8, B - T) + 'px' });
     return r;

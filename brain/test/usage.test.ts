@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createUsage, parseAntigravity, parseClaude, parseCodex, parseCursor } from '../src/usage.ts';
@@ -48,3 +48,50 @@ test('readings are cached for a minute, a broken tool does not take the others d
   clock += 61_000; await usage.get(); assert.equal(calls, 2);
   await usage.get(true); assert.equal(calls, 3);
 });
+
+test('a probe child does not outlive close()', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'usage-')); t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = join(home, 'bin'), pidFile = join(home, 'pid');
+  await mkdir(bin);
+  // A stand-in agy: it reports its pid, then lingers far past the test.
+  await writeFile(join(bin, 'agy'), `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 30\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => { process.env.PATH = path; });
+  const usage = createUsage({ home, codex: async () => ({}), cursor: async () => '' });
+  const reading = usage.get().catch(() => null);
+  const pid = Number(await waitFor(pidFile));
+  assert.ok(pid > 0 && alive(pid));
+  await usage.close(); await usage.close(); // idempotent
+  await reading;
+  assert.equal(await gone(pid), true);
+});
+
+test('with HELIOS_TEST_NO_EXTERNAL set, nothing is spawned: the tools read as not installed', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'usage-')); t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = join(home, 'bin'), marker = join(home, 'ran');
+  await mkdir(bin);
+  await writeFile(join(bin, 'agy'), `#!/bin/sh\necho ran > "${marker}"\n`, { mode: 0o755 });
+  const path = process.env.PATH, flag = process.env.HELIOS_TEST_NO_EXTERNAL;
+  process.env.PATH = `${bin}:${path}`; process.env.HELIOS_TEST_NO_EXTERNAL = '1';
+  t.after(() => { process.env.PATH = path; if (flag === undefined) delete process.env.HELIOS_TEST_NO_EXTERNAL; else process.env.HELIOS_TEST_NO_EXTERNAL = flag; });
+  const usage = createUsage({ home });
+  const tools = (await usage.get()).tools;
+  await usage.close();
+  assert.deepEqual(tools.slice(1).map(u => u.status), ['not-installed', 'not-installed', 'not-installed']);
+  assert.equal(await readFile(marker, 'utf8').catch(() => null), null);
+});
+
+async function waitFor(file: string): Promise<string> {
+  for (let i = 0; i < 100; i++) {
+    const s = await readFile(file, 'utf8').catch(() => '');
+    if (s.trim()) return s.trim();
+    await new Promise(r => setTimeout(r, 10));
+  }
+  throw new Error(`${file} never appeared`);
+}
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function gone(pid: number) {
+  for (let i = 0; i < 50 && alive(pid); i++) await new Promise(r => setTimeout(r, 10));
+  return !alive(pid);
+}

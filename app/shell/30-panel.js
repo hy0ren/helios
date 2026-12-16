@@ -207,9 +207,66 @@
     };
   }
 
+  function chooseReviewers(input, selection) {
+    const option = (key, label) => '<label class="review-option"><ui-checkbox data-review="' + esc(key) + '" aria-label="' + esc(label) + '">' +
+      '<ui-checkbox-indicator>' + ic('check', 's12') + '</ui-checkbox-indicator></ui-checkbox><span>' + esc(label) + '</span></label>';
+    const dialog = H.openDialog({
+      title: 'Choose reviewers', submit: 'Use reviewers',
+      text: 'Choose two or three models. They share drafts and critique each other for up to three rounds.',
+      fields: H.dialogField('Search models', 'filter', 'Provider or model') +
+        '<div class="review-models">Loading models…</div><div class="review-selected faint" aria-live="polite"></div>' +
+        option('slides', 'Create Google Slides after agreement'),
+      onSubmit(form) {
+        const selected = choices();
+        if (selected.length < 2 || selected.length > 3) return 'Select two or three different models.';
+        input.value = '/debate ' + selected.join('+') + (form.querySelector('[data-review="slides"]').checked ? ' --slides ' : ' ') + input.value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      }
+    });
+    const list = dialog.querySelector('.review-models'), filter = dialog.querySelector('[name=filter]');
+    const choices = () => [...list.querySelectorAll('ui-checkbox')].filter(box => box.checked).map(box => box.dataset.review);
+    function search() {
+      const query = filter.value.trim().toLowerCase();
+      for (const row of list.querySelectorAll('label')) row.hidden = !row.textContent.toLowerCase().includes(query);
+      const empty = list.querySelector('.review-empty');
+      if (empty) empty.hidden = !!list.querySelector('label:not([hidden])');
+    }
+    filter.addEventListener('input', search);
+    dialog.addEventListener('checkedchange', () => queueMicrotask(() => {
+      const selected = choices();
+      dialog.querySelector('.review-selected').textContent = selected.length ? selected.join(' + ') : '';
+      dialog.querySelector('.dlg-error').hidden = true;
+    }), true);
+    Promise.all(['/api/model-choices', '/api/agent-models', '/api/settings/keys'].map(path => H.call('GET', path).catch(() => null))).then(([catalog, registry, status]) => {
+      if (!dialog.open) return;
+      const rows = new Map();
+      for (const [key, prefix, provider] of [['codex','gpt','Codex'], ['claude','claude','Claude'], ['antigravity','gemini','Gemini']]) {
+        if (key === 'antigravity' && status?.keys?.find(item => item.name === 'GEMINI_API_KEY')?.set === false) continue;
+        const source = key === 'antigravity' ? 'Antigravity' : provider;
+        const add = (id, label) => {
+          if (!H.acceptsChatModel(source, id)) return;
+          const value = prefix + ':' + id;
+          if (!rows.has(value)) rows.set(value, provider + ' · ' + (label && label !== id ? label + ' (' + id + ')' : id));
+        };
+        for (const item of registry?.[key]?.models || []) add(item.id, item.label);
+        for (const id of catalog?.[key] || []) add(id);
+        add(catalog?.choices?.[key]);
+        if (selection?.model === source) add(selection.version);
+        if (catalog && !catalog.choices?.[key] && ![...rows.keys()].some(id => id.startsWith(prefix + ':'))) rows.set(prefix, provider + ' · Provider default');
+      }
+      for (const item of catalog?.local || []) {
+        if (item.loaded) rows.set((item.role === 'coder' ? 'coder:' : 'local:') + item.id, 'Local · ' + item.name);
+      }
+      list.innerHTML = rows.size ? [...rows].map(([key, label]) => option(key, label)).join('') +
+        '<span class="review-empty faint" hidden>No matching models.</span>' : 'No models available.';
+      search();
+    });
+  }
+
   H.chat = {
     header: function (meta, forceLocal) {
-      var target = { 'local-general': 'Local general', 'local-coder': 'Local general', free: 'Free', claude: 'Claude', codex: 'Codex' }[meta.target] || meta.target || 'Helios';
+      var target = { 'local-general': 'Local model', 'local-coder': 'Local model', free: 'Free', claude: 'Claude', codex: 'Codex' }[meta.target] || meta.target || 'Helios';
       return target + (forceLocal ? ' · stays on the Studio' : meta.reason ? ' · ' + meta.reason : '');
     },
     sources: function (sources) {
@@ -262,6 +319,7 @@
     /* What / offers in a chat box. act: model, effort, local, send, and newChat or project where a box can start one. */
     bindCommands: function (input, id, act) {
       var list = [['/model', 'Choose a model and how hard it thinks', act.model], ['/effort', 'Change how hard Helios thinks', act.effort], ['/local', 'Keep this chat on the Mac Studio', act.local]]
+        .concat([['/debate', 'Choose reviewers from your models', () => chooseReviewers(input, act.selection?.())]])
         .concat(act.newChat ? [['/new', 'Start a new chat', act.newChat]] : [])
         .concat(act.project ? [['/project', 'Start a project in a folder', act.project]] : [])
         .concat(QUICK.map(function (q) { return ['/' + q[0].split(' ')[0].toLowerCase(), q[1], function () { input.value = q[1]; act.send(); }]; }));
@@ -326,7 +384,7 @@
     },
     /* the model's reasoning, live: one line shows its latest thought, the fold keeps all of it. Never saved.
        Hidden until the first thought; settle() folds it to "Thought for Ns" once the answer starts. */
-    thought: function () {
+    thought: function (review) {
       var el = document.createElement('details'); el.className = 'chat-thought'; el.hidden = true;
       el.innerHTML = '<summary><span class="ct-state">Thinking</span><span class="ct-gist"></span></summary><div class="ct-body"></div>';
       var label = el.querySelector('.ct-state'), gist = el.querySelector('.ct-gist'), body = el.querySelector('.ct-body'), start = 0;
@@ -342,9 +400,9 @@
         settle: function () {
           if (!start || !el.classList.contains('live')) return;
           el.classList.remove('live'); gist.textContent = ''; H.markdown(body, body._md, true);
-          label.textContent = 'Thought for ' + Math.max(1, Math.round((Date.now() - start) / 1000)) + 's';
+          label.textContent = review ? 'View debate' : 'Thought for ' + Math.max(1, Math.round((Date.now() - start) / 1000)) + 's';
         },
-        reset: function () { el.hidden = true; el.open = false; el.classList.remove('live'); H.markdown(body, '', true); gist.textContent = ''; label.textContent = 'Thinking'; start = 0; }
+        reset: function () { el.hidden = true; el.open = false; el.classList.remove('live'); H.markdown(body, '', true); gist.textContent = ''; label.textContent = review ? 'Debating' : 'Thinking'; start = 0; }
       };
     },
     reply: async function (state, body, host, scroll, onAnswer) {
@@ -352,7 +410,7 @@
       var head = document.createElement('div'); head.className = 'who'; head.textContent = 'Helios · Working on it';
       var text = document.createElement('div'); text.className = 'md';   /* H.markdown paints here; node._md keeps the raw reply */
       var sources = document.createElement('div'); sources.className = 'chat-sources';
-      var thought = H.chat.thought();
+      var thought = H.chat.thought(/^\s*\/debate(?:\s|$)/i.test(body.text));
       node.append(head, thought.el, text, sources); host.appendChild(node);
       async function run(local) {
         if (state.busy) return;
@@ -370,6 +428,7 @@
               state.chatId = data.chatId;
               if (state === active && H.emit) H.emit('desktop-selection');
               head.textContent = H.chat.header(data, request.forceLocal);
+              if (data.discussion) thought.think(data.discussion);
               sources.innerHTML = H.chat.sources(data.sources);
             } else if (event === 'thinking') thought.think(data.t);
             else if (event === 'text') { thought.settle(); H.markdown(node, node._md + data.t); }
@@ -381,7 +440,7 @@
         if (controller.signal.aborted) failed = 'Reply stopped';
         if (failed) {
           var error = document.createElement('span'); error.className = 'faint'; error.textContent = failed; sources.append(error);
-          if (!controller.signal.aborted) {
+          if (!controller.signal.aborted && !/^\s*\/debate(?:\s|$)/i.test(request.text)) {
             var retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.textContent = 'Retry locally'; retry.onclick = function () { run(true); }; node.appendChild(retry);
           }
         } else if (onAnswer && node._md.trim()) onAnswer(head);
@@ -445,7 +504,7 @@
     ['Claude', 'Claude in the cloud, for long reasoning'],
     ['Codex', 'Codex in the cloud, for code changes'],
     ['Antigravity', 'Google Antigravity & Gemini models'],
-    ['Local general', 'Helios General (Qwen3.8 Flash Next) on the Mac Studio'],
+    ['Local general', 'Private, on the Mac Studio'],
     ['Free', 'Free cloud models, the last backup']
   ];
   var EFFORTS = [['Low', 'Fast answers for quick questions'], ['Medium', 'Balanced, the default'], ['High', 'Slower, thinks it through'], ['Extra high', 'For hard problems'], ['Max', 'Takes as long as it needs']];
@@ -491,13 +550,15 @@
   H.MODELS = MODELS; H.EFFORTS = EFFORTS;   /* one list: Command center's chat reuses these */
   /* What each model offers, from the brain (GET /api/models/capabilities); a sample in mock mode, the brain's own fallback until it answers. */
   var LEVEL = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }, ALL = Object.keys(LEVEL);
-  var CAPS_SAMPLE = { claude: { levels: ALL, fast: 'Uses extra usage credits' }, codex: { levels: ALL, ultra: true, fast: '1.5x speed' }, free: { levels: ['low', 'medium', 'high'] }, local: { levels: [], thinking: true } };
+  var CAPS_SAMPLE = { claude: { levels: ALL, fast: 'Uses extra usage credits' }, codex: { levels: ALL, ultra: true, fast: '1.5x speed' }, free: { levels: ['low', 'medium', 'high'] }, local: { name: 'Qwen3.8 Flash Next', levels: [], thinking: true } };
   var CAPS_FALLBACK = { claude: { levels: ALL, fast: null }, codex: { levels: ['low', 'medium', 'high'], ultra: false, fast: null }, free: { levels: ['low', 'medium', 'high'] }, local: { levels: [], thinking: true } };
   var caps = null;
   H.caps = function () { return caps || (H.live ? CAPS_FALLBACK : CAPS_SAMPLE); };
   function loadCaps() {
     if (H.live) return H.call('GET', '/api/models/capabilities').then(function (c) { caps = c; H.emit('prefs', { key: 'caps' }); }, function () {});
   }
+  /* There is one local model, so it goes by its own name. 'Local general' and 'Local coder' stay the stored values. */
+  H.modelLabel = function (name) { return /^Local (general|coder)$/.test(name) ? H.caps().local.name || 'Local model' : name; };
   H.refreshModelCaps = loadCaps;
   if (H.on) H.on('start', loadCaps);
   /* model + saved effort -> the levels it offers (labels), the nearest one at or below the saved one, and its switches */
@@ -519,10 +580,10 @@
   /* One chip for every chat box: provider logo, model name, thinking level, and caret. H.modelMenu opens it. */
   var logoFor = function (name) { return H.modelLogo ? H.modelLogo(name) : ''; };
   H.modelChip = function (attrs, model, effort, effortId, version) {
-    return '<button class="comp-chip model-chip" type="button" aria-expanded="false" aria-label="Model: ' + esc(model) +
+    return '<button class="comp-chip model-chip" type="button" aria-expanded="false" aria-label="Model: ' + esc(H.modelLabel(model)) +
       (version ? ', ' + esc(version) : '') + (effort ? (version ? ', intelligence: ' : ' ') + esc(effort) : '') + '" ' + attrs + '>' +
       '<span class="cc-logo" aria-hidden="true">' + logoFor(model) + '</span>' +
-      '<span class="cc-m">' + esc(model) + '</span>' + (version ? '<span class="cc-version">' + esc(version) + '</span>' : '') +
+      '<span class="cc-m">' + esc(H.modelLabel(model)) + '</span>' + (version ? '<span class="cc-version">' + esc(version) + '</span>' : '') +
       ' <span class="cc-e"' + (effortId ? ' id="' + effortId + '"' : '') + '>' + esc(effort) + '</span>' +
       '<span class="cc-caret" aria-hidden="true">' + ic('chevron-down', 's12') + '</span></button>';
   };
@@ -537,8 +598,8 @@
     if (version) chip.dataset.modelVersion = version;
     else delete chip.dataset.modelVersion;
     if (l) l.innerHTML = logoFor(model);
-    chip.querySelector('.cc-m').textContent = version || model; chip.querySelector('.cc-e').textContent = text;
-    chip.setAttribute('aria-label', 'Model: ' + model + (version ? ', ' + version : '') + (text ? (version ? ', intelligence: ' : ' ') + text : ''));
+    chip.querySelector('.cc-m').textContent = version || H.modelLabel(model); chip.querySelector('.cc-e').textContent = text;
+    chip.setAttribute('aria-label', 'Model: ' + H.modelLabel(model) + (version ? ', ' + version : '') + (text ? (version ? ', intelligence: ' : ' ') + text : ''));
   };
   if (H.on) H.on('prefs', function () {   /* a switch flipped anywhere, or the capabilities arrived */
     document.querySelectorAll('.model-chip[data-effort]').forEach(function (c) { H.paintModelChip(c, c.dataset.model, c.dataset.effort); });

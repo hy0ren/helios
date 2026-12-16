@@ -203,6 +203,8 @@
       const divider = el('ui-collapsible', 'ws-compacted');
       divider.innerHTML = `<ui-collapsible-trigger><button type="button" class="ws-context-reset"><span>Earlier messages summarized, <span class="num">${short(before, 0)}</span> to <span class="num">${short(after, 0)}</span></span>${chevron()}</button></ui-collapsible-trigger><ui-collapsible-panel hidden><div class="md"></div></ui-collapsible-panel>`;
       divider.querySelector('.md').append(...H.markdown.render(summary));
+      /* opened at the end of the chat, the summary would unfold out of sight */
+      divider.addEventListener('openchange', event => { if (event.detail.value) requestAnimationFrame(() => divider.scrollIntoView({ block: 'nearest' })); });
       dividers.get(through)?.remove();
       dividers.set(through, divider);
       /* it marks where the summary ends: turns after it are still sent word for word */

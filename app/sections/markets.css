@@ -93,9 +93,8 @@
 }
 
 /* Overview pulse: six cells of one display, hairlines between them, flush to its edges */
-.sec-briefing .mb-pulse-panel{--px:14px;--pb:10px}
-.sec-briefing .mb-pulses{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;margin:0 calc(-1*var(--px)) calc(-1*var(--pb));background:var(--line);border-top:1px solid var(--line)}
-.sec-briefing .mb-pulse{display:flex;flex-direction:column;gap:4px;padding:14px var(--px) 12px;background:var(--display);color:var(--ink);text-decoration:none}
+.sec-briefing .mb-pulses{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 12px;margin:0 -10px}
+.sec-briefing .mb-pulse{display:flex;flex-direction:column;gap:4px;padding:8px 10px 10px;border-radius:var(--r-group);color:var(--ink);text-decoration:none}
 .sec-briefing .mb-pulse:is(:hover,:focus-visible){background:var(--hover);text-decoration:none}
 .sec-briefing .mb-pulse:active{background:var(--hover);transition-duration:0s}
 .sec-briefing .mb-pulse:focus-visible{outline-offset:-2px}
@@ -109,7 +108,6 @@
 .sec-briefing .mb-move{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:28px;font-size:var(--t-sm);color:var(--ink-2)}
 .sec-briefing .mb-move>.delta{--chip:64px}
 .sec-briefing .mb-move>span:nth-child(2){color:var(--ink)}
-@media (max-height:840px){.sec-briefing .mb-pulse-panel{--px:10px;--pb:8px}}
 
 .sec-briefing .mb-co{display:grid;grid-template-columns:54px minmax(0,1fr);gap:6px;align-items:baseline}
 .sec-briefing .mb-co b{font-weight:600}
@@ -275,5 +273,3 @@
 
 /* Markets panels are rounded (Daniel's call, Dec 5): an exception to Corners by role, where displays stay 2px. Anything flush
    with a panel's edge follows it, its radius the panel's minus the 1px border (DESIGN.md, Concentric corners). */
-.sec-briefing:is(.view-markets,.view-heatmap,.view-real-estate,.view-quote,.view-domestic,.view-international,.view-oil,.view-materials,.view-metals,.view-crypto) .mfd{--r-mk:var(--r-group);border-radius:var(--r-mk);corner-shape:squircle}
-.sec-briefing .mfd .mb-pulses{overflow:hidden;border-radius:0 0 max(0px,calc(var(--r-mk,var(--r-display)) - 1px)) max(0px,calc(var(--r-mk,var(--r-display)) - 1px));corner-shape:squircle}

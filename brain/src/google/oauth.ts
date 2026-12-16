@@ -8,8 +8,8 @@ export const GOOGLE_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 
 export const YOUTUBE_SCOPES = ['https://www.googleapis.com/auth/youtube.readonly', 'https://www.googleapis.com/auth/yt-analytics.readonly'];
 // Also optional: without it Calendar still syncs, but the calendar picker asks for a reconnect.
 export const CALENDAR_LIST_SCOPES = ['https://www.googleapis.com/auth/calendar.calendarlist.readonly'];
-// Also optional: without it only the Drive connector asks for a reconnect.
-export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.readonly'];
+// Optional Drive reads and access to files Helios creates for Slides.
+export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.readonly', 'https://www.googleapis.com/auth/drive.file'];
 export class OAuthError extends Error {
   status: number;
   constructor(message = 'Google OAuth unavailable', status = 503) { super(message); this.name = 'OAuthError'; this.status = status; }

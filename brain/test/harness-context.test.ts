@@ -66,19 +66,19 @@ const watch = (h: Harness, id: string) => { const seen: any[] = []; h.subscribe(
 const long = 'Details to keep. '.repeat(2_500);   // 42,500 bytes, about 10,600 tokens
 
 test('the report’s rows add up to the limit, with empty rows left out and in order', () => {
-  const r = contextReport({ model: contextModel('claude'), base: base({ system_tools: [{ name: 'bash', tokens: 900 }], skills: [{ name: 'notes', tokens: 40 }] }), messages: 5_000, added: 0, skillBodies: 700 });
+  const r = contextReport({ model: contextModel('claude'), autoCompact: 64_000, base: base({ system_tools: [{ name: 'bash', tokens: 900 }], skills: [{ name: 'notes', tokens: 40 }] }), messages: 5_000, added: 0, skillBodies: 700 });
   assert.equal(r.limit, 64_000); assert.equal(r.used, 6_040); assert.equal(total(r), 64_000); assert.equal(r.percent, 9); assert.equal(r.estimated, true);
   assert.deepEqual(r.categories.map(c => c.id), ['messages', 'system_tools', 'system_prompt', 'skills', 'autocompact_buffer', 'free_space']);
   assert.equal(row(r, 'autocompact_buffer'), 6_400);
   assert.deepEqual(r.lists.map(l => [l.id, l.label]), [['system_tools', 'System tools'], ['skills', 'Skills']]);
   assert.deepEqual(r.deferred, [{ id: 'skill_bodies', label: 'Skill instructions (deferred)', tokens: 700 }]);
   // Close to full, the buffer gives way; over the limit, the rows are what is used.
-  const near = contextReport({ model: contextModel('claude'), base: base(), messages: 61_900, added: 0, skillBodies: 0 });
+  const near = contextReport({ model: contextModel('claude'), autoCompact: 64_000, base: base(), messages: 61_900, added: 0, skillBodies: 0 });
   assert.equal(row(near, 'autocompact_buffer'), 2_000); assert.equal(row(near, 'free_space'), undefined); assert.equal(total(near), 64_000); assert.equal(near.soon, true); assert.deepEqual(near.deferred, []);
-  const over = contextReport({ model: contextModel('claude'), base: base(), messages: 70_000, added: 0, skillBodies: 0 });
+  const over = contextReport({ model: contextModel('claude'), autoCompact: 64_000, base: base(), messages: 70_000, added: 0, skillBodies: 0 });
   assert.equal(total(over), over.used); assert.equal(over.percent, 110);
-  assert.equal(contextReport({ model: contextModel('claude'), base: base(), messages: 51_099, added: 0, skillBodies: 0 }).soon, false);
-  assert.equal(contextReport({ model: contextModel('claude'), base: base(), messages: 51_100, added: 0, skillBodies: 0 }).soon, true);
+  assert.equal(contextReport({ model: contextModel('claude'), autoCompact: 64_000, base: base(), messages: 51_099, added: 0, skillBodies: 0 }).soon, false);
+  assert.equal(contextReport({ model: contextModel('claude'), autoCompact: 64_000, base: base(), messages: 51_100, added: 0, skillBodies: 0 }).soon, true);
 });
 
 test('a provider’s count scales the call’s rows, and what came after is added on top', () => {
@@ -86,12 +86,16 @@ test('a provider’s count scales the call’s rows, and what came after is adde
   assert.equal(r.estimated, false); assert.equal(r.used, 4_251); assert.equal(total(r), 100_000); assert.equal(r.window, 1_000_000);
   assert.equal(row(r, 'added_since_update'), 250); assert.equal(row(r, 'system_prompt'), 666);
   assert.equal(row(r, 'mcp_tools'), r.lists[0].items.reduce((n, i) => n + i.tokens, 0));
-  assert.deepEqual(r.autoCompact, { value: 100_000, auto: 64_000, options: [32_000, 64_000, 100_000, 200_000, 400_000] });
+  assert.deepEqual(r.autoCompact, { value: 100_000, auto: 1_000_000, options: [32_000, 64_000, 100_000, 200_000, 400_000] });
 });
 
 test('limits fit the model: Auto, the offered sizes and the cap', () => {
-  assert.deepEqual([contextLimit(contextModel('codex')).limit, contextLimit(contextModel('free')).limit, contextLimit(contextModel('local', 32_768)).limit], [64_000, 32_000, 28_672]);
+  assert.deepEqual([contextLimit(contextModel('codex')).limit, contextLimit(contextModel('free')).limit, contextLimit(contextModel('local', 32_768)).limit], [200_000, 32_000, 28_672]);
   assert.deepEqual(autoCompactOptions(contextModel('claude')), [32_000, 64_000, 100_000, 200_000]);
+  for (const size of [272_000, 500_000, 872_000]) {
+    assert.deepEqual(contextLimit(contextModel('codex', size)), {limit: size, compactAt: size * 0.9});
+    assert.equal(contextLimit(contextModel('codex', size), 64_000).limit, 64_000);
+  }
   assert.deepEqual(autoCompactOptions(contextModel('codex', 272_000)), [32_000, 64_000, 100_000, 200_000]);
   assert.deepEqual(autoCompactOptions(contextModel('free')), [32_000]);
   assert.deepEqual(autoCompactOptions(contextModel('local', 32_768)), []);
@@ -163,7 +167,7 @@ test('a new window is estimated from what it would send; a call measures it, and
   await writeFile(join(f.cwd, 'AGENTS.md'), 'Project rules. '.repeat(40)); await writeFile(join(f.cwd, 'CLAUDE.md'), 'More rules.');
   await mkdir(join(f.vault.root, 'Tools/skills/notes'), { recursive: true }); await writeFile(join(f.vault.root, 'Tools/skills/notes/SKILL.md'), '---\ndescription: Write notes\n---\n' + 'step '.repeat(200));
   const id = await f.window(), first = await f.harness.context(id);
-  assert.equal(first.estimated, true); assert.equal(total(first), 64_000); assert.equal(first.window, 200_000); assert.equal(row(first, 'messages'), undefined);
+  assert.equal(first.estimated, true); assert.equal(total(first), 200_000); assert.equal(first.window, 200_000); assert.equal(row(first, 'messages'), undefined);
   assert.deepEqual(first.lists.map(l => [l.id, l.items.map(i => i.name)]), [['mcp_tools', ['mcp__mail__list']], ['system_tools', ['read_file']], ['skills', ['notes']], ['memory_files', ['AGENTS.md', 'CLAUDE.md']]]);
   assert.equal(first.deferred[0].tokens, 250); assert.equal(first.canCompact, false); assert.match(first.why!, /no conversation/); assert.equal(first.compacting, false);
   const seen = watch(f.harness, id);
@@ -174,7 +178,7 @@ test('a new window is estimated from what it would send; a call measures it, and
   assert.ok(row(middle, 'added_since_update')! >= 1_000); assert.ok(middle.autoCompact.options.includes(400_000), 'the window Claude reported');
   gate.resolve(); await until(() => f.harness.events(id).some(e => e.turnId === turnId && e.t === 'status' && e.state === 'idle'));
   const live = seen.filter(e => e.t === 'context');
-  assert.equal(live.length, 2); assert.ok(live.every(e => e.live === true && e.limit === 64_000 && e.used >= 9_000 && e.percent === 14 && e.turnId === turnId));
+  assert.equal(live.length, 2); assert.ok(live.every(e => e.live === true && e.limit === 1_000_000 && e.used >= 9_000 && e.percent === 1 && e.turnId === turnId));
   assert.ok(!f.harness.events(id).some(e => (e as any).t === 'context'), 'never replayed');
   assert.ok(!(await readFile(await f.vault.resolve(`System/Harness/${id}.jsonl`), 'utf8')).includes('"t":"context"'));
   assert.equal((await f.harness.context(id)).canCompact, true);
@@ -189,13 +193,14 @@ test('measuring never raises sensitivity, and a subagent’s calls leave the par
   const f = await fixture(t, { factory: (c: any) => factory(c), tools });
   factory = createBackendFactory({ models: { url: () => null }, caps: { capped: () => false, hit() {} }, tools, internet: async () => true, context: createContext({ vault: f.vault }),
     claude: cli(m.say, p => ({ input: p.includes('Daniel: go') ? 5_000 : 60_000 })) });
-  await f.vault.write('Wellness/Sleep.md', { id: 'sleep', type: 'note', title: 'Sleep', sensitivity: 'local', source: { kind: 'user', ref: 'x' } } as never, 'private');
   const id = await f.window(), seen = watch(f.harness, id);
   await say(f.harness, id, 'go');
-  assert.equal(m.turns.length, 3); assert.deepEqual(seen.filter(e => e.t === 'context').map(e => e.percent), [8, 8]);
-  await f.harness.context(id); assert.equal(f.harness.get(id).sensitivity, 'cloud');
-  const other = await f.window(); await f.harness.send(other, 'look at @note:Sleep'); await f.harness.interrupt(other);
-  await f.harness.context(other);
+  assert.equal(m.turns.length, 3); assert.deepEqual(seen.filter(e => e.t === 'context').map(e => e.percent), [3, 3]);
+  const texts: string[] = [], team = { name: 'duo', when: '', orchestrator: { model: 'Claude' as const }, members: [{ role: 'writer', model: 'Claude' as const, tools: ['task'], mode: 'plan' as const, review: 'none' as const }] };
+  const backend = createBackendFactory({ models: { url: () => null }, caps: { capped: () => false, hit() {} }, tools, internet: async () => { throw Error('probed'); }, teams: { get: async () => team },
+    context: async (_c, _ctx, text) => { texts.push(text); return ''; } })({ id: 'c', cwd: f.cwd, dirs: [], backend: 'Claude', team: 'duo', mode: 'default', sensitivity: 'cloud' });
+  assert.deepEqual((await backend.measure!()).base.lists.custom_agents.map(i => i.name), ['writer']);
+  assert.deepEqual(texts, [''], 'no prompt text, so no @note is ever read');
 });
 
 test('autoCompact takes an offered size or null, mid-turn too, and is kept across a restart', async t => {
@@ -208,7 +213,7 @@ test('autoCompact takes an offered size or null, mid-turn too, and is kept acros
   await assert.rejects(f.harness.create({ cwd: f.cwd, backend: 'Claude', mode: 'default', autoCompact: 64_000 } as never), /Invalid harness config/);
   let h = await f.restart(); assert.deepEqual((await h.context(id)).autoCompact.value, 100_000);
   assert.equal((await h.update(id, { autoCompact: null })).autoCompact, undefined);
-  h = await f.restart(); const r = await h.context(id); assert.deepEqual([r.autoCompact.value, r.limit], [null, 64_000]);
+  h = await f.restart(); const r = await h.context(id); assert.deepEqual([r.autoCompact.value, r.limit], [null, 200_000]);
 });
 
 test('a manual compaction replaces older turns in later prompts, keeps the conversation, and survives a restart', async t => {
@@ -301,9 +306,31 @@ test('a turn compacts first when the context reaches the point, and Stop there s
 });
 
 test('a provider’s count alone can reach the point; a conversation too short to shrink is left as it is', async t => {
-  const m = talker(), f = await fixture(t, { claude: cli(m.say, () => ({ input: 60_000 })) }), id = await f.window();
+  let input = 181_000;
+  const m = talker(), f = await fixture(t, { claude: cli(m.say, () => ({ input })) }), id = await f.window();
   await say(f.harness, id, 'short'); await say(f.harness, id, 'still short'); assert.equal(m.summaries.length, 0);
-  await say(f.harness, id, long); await say(f.harness, id, 'next'); assert.equal(m.summaries.length, 1);
+  input = 65_000;
+  await say(f.harness, id, long);
+  input = 181_000;
+  await say(f.harness, id, 'past the previous default'); assert.equal(m.summaries.length, 0);
+  await say(f.harness, id, 'next'); assert.equal(m.summaries.length, 1);
+});
+
+test('a reply streamed in pieces is one message to the next model, and history that no longer fits is summarized, not dropped', async t => {
+  const histories: any[] = []; let pieces = ['a', 'b ', 'c'], summaries = 0;
+  const model = { kind: 'claude', window: 200_000, cap: 200_000, auto: 64_000 } as const;
+  const f = await fixture(t, { factory: () => ({ async *turn(_h: any, _text: string, ctx: any) { histories.push(ctx.history); for (const v of pieces) yield { t: 'text', v }; }, close() {},
+    measure: async () => ({ model, base: base(), skillBodies: 0 }), summarize: async () => { summaries++; return 'SHORT'; } }) });
+  const id = await f.window(); await f.harness.update(id, { autoCompact: 32_000 });
+  await say(f.harness, id, 'one'); await say(f.harness, id, 'two');
+  assert.deepEqual(histories[1].map((h: any) => [h.role, h.text]), [['user', 'one'], ['assistant', 'ab c']]);
+  // Tiny lines cost more room than their text, so the history overflows before the count reaches the point.
+  const file = await f.vault.resolve(`System/Harness/${id}.jsonl`); await f.harness.close();
+  const lines = (await readFile(file, 'utf8')).trim().split('\n').map(l => JSON.parse(l)); let seq = lines.filter(l => l.kind === 'event').length;
+  for (let i = 0; i < 3_000; i++) { const turnId = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`; lines.push({ kind: 'message', message: { id: turnId, text: 'tiny line', at: new Date().toISOString() } }); for (const e of [{ t: 'user', v: 'tiny line' }, { t: 'done', outcome: 'success' }, { t: 'status', state: 'idle' }]) lines.push({ kind: 'event', event: { ...e, seq: ++seq, turnId } }); }
+  await writeFile(file, lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+  const h = await f.restart(); assert.ok((await h.context(id)).used < 28_800);
+  await say(h, id, 'next'); assert.equal(summaries, 1); assert.match(histories.at(-1)[0].text, /SHORT$/); assert.equal(histories.at(-1).length, 1);
 });
 
 test('when the summary fails the turn goes on with shortened history, and nothing it said leaks', async t => {
@@ -319,9 +346,11 @@ test('when the summary fails the turn goes on with shortened history, and nothin
 test('a window above cloud is summarized only by a local model, also when its level rises on the way', async t => {
   const local = await localServer(t, [{ text: 'LOCAL SUMMARY' }]), cloud = talker();
   const f = await fixture(t, { url: local.url, ctx: 32_768, codex: cli(cloud.say), claude: cli(cloud.say) }), h = f.harness, id = await f.window('Auto');
-  await say(h, id, 'PRIVATE words'); assert.equal(cloud.turns.length, 1);
-  const asker = await f.window('Local coder');
-  const raised = await h.ask(asker, id, 'now local', 'cloud'); await raised.answer;
+  await f.vault.write('Pillars/Wellness/Sleep.md', { id: 'sleep', type: 'note', title: 'Sleep', sensitivity: 'local', source: { kind: 'user', ref: 'x' } } as never, 'slept badly');
+  await say(h, id, 'public words'); assert.equal(cloud.turns.length, 1);
+  await say(h, id, 'PRIVATE words @note:Sleep'); assert.equal(h.get(id).sensitivity, 'local');
+  await h.compact(id); assert.equal((h.events(id).at(-1) as any).summary, 'LOCAL SUMMARY'); assert.deepEqual([cloud.turns.length, cloud.summaries.length], [1, 0]);
+  assert.equal((await h.context(id)).window, 32_768, 'the model it now runs on');
   const make = (sensitivity: any, internet = async () => true, free?: any) => createBackendFactory({ models: { url: () => local.url }, caps: { capped: () => !!free, hit() {} }, tools: [], internet, claude: cli(cloud.say), codex: cli(cloud.say), free })({ id: 'c', cwd: f.cwd, dirs: [], backend: 'Auto', mode: 'default', sensitivity });
   const history = [{ role: 'user' as const, text: 'PRIVATE words' }], signal = new AbortController().signal, calls = () => cloud.summaries.length;
   for (const level of ['local', 'summary'] as const) assert.equal(await make(level).summarize!(history, { signal, getSensitivity: () => level }), 'LOCAL SUMMARY');
@@ -364,10 +393,24 @@ test('the routes: method, body, caching and errors', async t => {
   await new Promise<void>(r => server.once('listening', r)); t.after(() => server.close());
   const at = `http://127.0.0.1:${(server.address() as any).port}/api/harness/sessions/`, post = (path: string, body: unknown = {}) => fetch(at + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   await say(f.harness, id, 'hello');
-  const got = await fetch(at + id + '/context'); assert.equal(got.status, 200); assert.equal(got.headers.get('cache-control'), 'no-store'); assert.equal(total(await got.json() as ContextReport), 64_000);
+  const got = await fetch(at + id + '/context'); assert.equal(got.status, 200); assert.equal(got.headers.get('cache-control'), 'no-store'); assert.equal(total(await got.json() as ContextReport), 200_000);
   assert.equal((await post(id + '/context')).status, 405); assert.equal((await fetch(at + id + '/compact')).status, 405); assert.equal((await post(id + '/compact', { now: true })).status, 400); assert.equal(m.summaries.length, 0);
   const done = await post(id + '/compact'); assert.equal(done.status, 200); const body = await done.json() as any; assert.deepEqual(Object.keys(body), ['ok', 'before', 'after']);
   const no = await post(id + '/compact'); assert.equal(no.status, 400); assert.deepEqual(await no.json(), { error: 'Nothing has been said since the last compaction.' });
   const missing = 'chat-00000000-0000-4000-8000-000000000000'; assert.equal((await fetch(at + missing + '/context')).status, 404); assert.equal((await post(missing + '/compact')).status, 404);
   assert.equal((await post(id + '/config', { autoCompact: 32_000 })).status, 200); assert.equal((await post(id + '/config', { autoCompact: 1 })).status, 400); assert.equal((await post(id + '/config', { autoCompact: null })).status, 200);
+});
+
+test('a subagent uses its own model window even without a parent usage callback', async t => {
+  const f = await fixture(t), m = talker();
+  const config = { id: 'child', cwd: f.cwd, dirs: [], backend: 'Claude', mode: 'default', sensitivity: 'cloud' } as const;
+  const backend = createBackendFactory({ models: { url: () => null }, caps: { capped: () => false, hit() {} },
+    tools: [], internet: async () => true, claude: cli(m.say) })({ ...config, dirs: [] });
+  const history = [{ role: 'user' as const, text: 'Remember the first requirement' },
+    { role: 'assistant' as const, text: long + 'middle detail' }, { role: 'user' as const, text: long }];
+  try {
+    const events = backend.turn([], 'continue', { history, signal: new AbortController().signal, getSensitivity: () => 'cloud' } as never);
+    for await (const event of events) assert.notEqual(event.t, 'error');
+    assert.match(m.turns[0], /middle detail/);
+  } finally { await backend.close(); }
 });

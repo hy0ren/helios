@@ -41,7 +41,7 @@ test('!command runs without a model call; /init asks the session to draft HELIOS
 test('attach replays a session with a pending permission and shows the prompt', async t => {
   const events = [{ seq: 1, turnId: 't', t: 'user', v: 'go' }, { seq: 2, turnId: 't', t: 'permission', id: 'p', name: 'bash', input: { command: 'npm test' }, reason: 'Run: bash' }, { seq: 3, turnId: 't', t: 'status', state: 'waiting' }];
   let after = -1;
-  const api = { async *events(_id: string, a: number, signal: AbortSignal) { after = a; for (const e of events) yield e; await new Promise(r => signal.addEventListener('abort', r)); } } as any;
+  const api = { async *events(_id: string, a: number, signal: AbortSignal) { after = a; for (const e of events) yield e; await new Promise(r => signal.addEventListener('abort', r)); }, context: async () => ({ percent: 0 }) } as any;
   const r = render(h(App, { api, id: 'chat-1', cwd: '/w', theme: createTheme(['--plain'], {}), first: false, files: async () => [], columns: 80 }));
   t.after(() => r.unmount());
   for (const end = Date.now() + 10_000; !r.lastFrame()?.includes('Run  npm test') && Date.now() < end;) await new Promise(res => setTimeout(res, 10));
@@ -52,6 +52,12 @@ test('a repeated event from replay and live stream is delivered once', async () 
   const brain = { async *stream() { for (const seq of [1, 2, 2, 3, 1]) yield { event: 'data', data: { seq, turnId: 't', t: 'text', v: String(seq) } }; } } as any;
   const got = []; for await (const e of sessions(brain).events('chat-1')) got.push(e.seq);
   assert.deepEqual(got, [1, 2, 3]);
+});
+
+test('a live context reading gets through with a seq already seen, and hides no saved event', async () => {
+  const brain = { async *stream() { for (const [seq, t] of [[1, 'text'], [1, 'context'], [1, 'thinking'], [2, 'context'], [2, 'text']]) yield { event: 'data', data: { seq, turnId: 't', t } }; } } as any;
+  const got = []; for await (const e of sessions(brain).events('chat-1')) got.push(`${e.seq} ${e.t}`);
+  assert.deepEqual(got, ['1 text', '1 context', '2 context', '2 text']);
 });
 
 test('/model takes short names, reports the current model, and updates the strip at once', async () => {
@@ -230,4 +236,24 @@ test('resumeQueue posts to the current session endpoint', async () => {
   const api = sessions({ post: async (...args: unknown[]) => { calls.push(args); return {}; } } as any);
   await api.resumeQueue('chat-1');
   assert.deepEqual(calls, [['/api/harness/sessions/chat-1/resume-queue', {}]]);
+});
+
+test('/context prints what fills the context, and /compact asks the brain without a model call', async () => {
+  const report = { used: 33_710, limit: 64_000, window: 200_000, percent: 53, estimated: true, autoCompact: { value: null, auto: 64_000, options: [] },
+    categories: [{ id: 'messages', label: 'Messages', tokens: 19_570 }, { id: 'memory_files', label: 'Memory files', tokens: 12 }], deferred: [{ id: 'skill_bodies', label: 'Skill instructions (deferred)', tokens: 1_200_000 }],
+    lists: [{ id: 'memory_files', label: 'Memory files', items: [{ name: 'AGENTS.md', tokens: 12 }] }], compacting: false, canCompact: true, soon: true };
+  let answer: any = report; const compacted: string[] = [];
+  const { c, said, sent } = context({ context: async () => answer, compact: async (id: string) => { compacted.push(id); return { ok: true, before: 16_000, after: 2_000 }; } });
+  await runCommand('/context', c);
+  assert.equal(said.at(-1)![0], ['Context: 53% used, 33.7K of 64K tokens (estimated until the next reply)',
+    'Messages                       19.6K  30.6%', 'Memory files (1)                  12  <0.1%', 'Skill instructions (deferred)   1.2M  not counted',
+    'Auto-compacts at 64K (auto), soon. Summarize older messages now with /compact.'].join('\n'));
+  answer = { ...report, estimated: false, soon: false, autoCompact: { ...report.autoCompact, value: 32_000 }, limit: 32_000, canCompact: false, why: 'There is no conversation to compact yet.' };
+  await runCommand('/context', c); assert.match(said.at(-1)![0], /of 32K tokens\n/); assert.match(said.at(-1)![0], /\nAuto-compacts at 32K\. There is no conversation to compact yet\.$/);
+  answer = { ...report, managed: 'Cursor', categories: [], deferred: [], lists: [] };
+  await runCommand('/context', c); assert.deepEqual(said.at(-1), ['Cursor keeps its own context.', 'info']);
+  await runCommand('/compact', c); assert.deepEqual(compacted, ['chat-1']); assert.match(said.at(-1)![0], /^Summarizing older messages/);
+  await runCommand('/compact keep the API', c); assert.deepEqual(said.at(-1), ['/compact takes no options', 'error']); assert.equal(compacted.length, 1);
+  c.api.compact = async () => { throw new Error('There is no conversation to compact yet.'); };
+  await runCommand('/compact', c); assert.deepEqual(said.at(-1), ['There is no conversation to compact yet.', 'error']); assert.deepEqual(sent, []);
 });

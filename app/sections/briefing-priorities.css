@@ -1,8 +1,8 @@
 .sec-briefing #briefing-priorities{margin-top:var(--gap)}
-.sec-briefing #briefing-priorities .lgroup-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line)}
+.sec-briefing #briefing-priorities .lgroup-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 36px}
 .sec-briefing #briefing-priorities .lgroup-body>:last-child:nth-child(odd){grid-column:1/-1}
 .sec-briefing #briefing-priorities ui-button{min-width:0}
-.sec-briefing #briefing-priorities .lrow{min-width:0;border-radius:0;white-space:normal;height:100%;min-height:62px;flex-wrap:nowrap;gap:12px;border:0;background:var(--display);overflow-wrap:anywhere}
+.sec-briefing #briefing-priorities .lrow{min-width:0;white-space:normal;height:100%;min-height:62px;flex-wrap:nowrap;gap:12px;border:0;overflow-wrap:anywhere}
 .sec-briefing #briefing-priorities .lrow:hover{background:var(--hover)}
 .sec-briefing #briefing-priorities .lrow:focus-visible{outline-offset:-3px}
 .sec-briefing #briefing-priorities .lrow-title{font-size:var(--t-lg)}

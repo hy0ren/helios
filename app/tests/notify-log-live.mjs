@@ -37,7 +37,7 @@ for (const [k, l] of Object.entries(lines)) await writeFile(join(vault, `Helios/
 const port = await freePort();
 const env = { ...process.env, HELIOS_TEST_NO_EXTERNAL: '1', HELIOS_CONNECTORS_DISABLED: '1', HELIOS_SOCKET: join(home, 'Library/Application Support/Helios/brain.sock'), HELIOS_VAULT: vault,
   HELIOS_KNOWLEDGE_DIR: join(work, 'libraries'), HELIOS_PORT: String(port), HOME: home, HELIOS_JOBS_DIR: join(work, 'jobs') };
-const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 let browser;
 try {
   await new Promise((ok, bad) => { let err = ''; brain.stderr.on('data', d => { err += d; }); brain.stdout.on('data', d => { if (/listening/.test(d)) ok(); }); brain.once('exit', c => bad(new Error('brain exited ' + c + err))); });
@@ -101,6 +101,15 @@ try {
   console.log('notify-log-live: PASS');
 } finally {
   await browser?.close();
-  await new Promise(ok => { if (brain.exitCode !== null) return ok(); brain.once('exit', ok); brain.kill('SIGTERM'); });
+  // The brain's usage probe leaves agy, cursor-agent and codex running after it exits (usage.ts doesn't track
+  // them), and they keep writing into the temp HOME, so its whole process group goes before the folder does.
+  const group = brain.pid, exited = new Promise(ok => brain.exitCode !== null ? ok() : brain.once('exit', ok));
+  try { process.kill(-group, 'SIGTERM'); } catch {}
+  await exited;
+  try { process.kill(-group, 'SIGKILL'); } catch {}
+  for (const end = Date.now() + 5000; Date.now() < end; ) {
+    try { process.kill(-group, 0); } catch (e) { if (e.code === 'ESRCH') break; }
+    await new Promise(ok => setTimeout(ok, 50));
+  }
   await rm(work, { recursive: true, force: true });
 }

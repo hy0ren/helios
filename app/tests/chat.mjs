@@ -33,7 +33,11 @@ const local = async function*(_url, _messages, signal) {
  if (hold) { await new Promise(resolve => { if (signal.aborted) resolve(); else signal.addEventListener('abort', resolve, { once: true }); }); stopped = true; return; }
  await new Promise(r => setTimeout(r, 180)); yield { kind: 'text', text: '안녕 complete' }; yield { kind: 'done' };
 };
-const chat = createChatService({ vault, index, caps: new Caps(dir), dataDir: dir, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true, local, claude: async function*(opts) { cloudCalls++; if (fail) { fail = false; yield { kind: 'error', message: 'Injected failure' }; } else { yield* local(null, null, opts.signal); } }, ground: async () => ({ passages: [{ lib: 'Library', t: 'Safe source', ref: 'https://example.com/source' }, {lib:'Unsafe',t:'Unsafe source',ref:'javascript:alert(1)'}], block: '' }) });
+const reviewer = async function*({prompt}) {
+ yield {kind:'text',text:prompt.includes('VERDICT') ? 'APPROVE' : '# Review test\n\nTest content'};
+ yield {kind:'done'};
+};
+const chat = createChatService({ codex:reviewer, vault, index, caps: new Caps(dir), dataDir: dir, models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true, local, claude: async function*(opts) { if (opts.prompt.includes('/debate gpt+claude Export test')) return yield* reviewer(opts); cloudCalls++; if (fail) { fail = false; yield { kind: 'error', message: 'Injected failure' }; } else { yield* local(null, null, opts.signal); } }, ground: async () => ({ passages: [{ lib: 'Library', t: 'Safe source', ref: 'https://example.com/source' }, {lib:'Unsafe',t:'Unsafe source',ref:'javascript:alert(1)'}], block: '' }) });
 let claudeCaps = { levels: ['low','medium','high','xhigh','max'], fast: 'Uses extra usage credits', ultra: false };   /* swapped below for a model with nothing to pick */
 let modelChoices={claude:'opus',codex:'gpt-5.5',antigravity:'',general:'general',coder:'coder'};
 const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, index, log, policy: createPolicy(log), appDir: new URL('../dist', import.meta.url).pathname, chat, probe: async () => true,
@@ -73,6 +77,41 @@ try {
  assert.equal(await page.evaluate(()=>document.activeElement.id),'hp-input','Esc returns to the message box');
  // / previews commands; Esc hides them for that word and keeps the text; Enter then sends what was typed.
  const box=page.locator('#hp-input'), slash=page.locator('#hp-slash-picker');
+ await box.fill('/deb'); await slash.filter({hasText:'Choose reviewers'}).waitFor();
+ await box.press('Enter');
+ const debate=page.getByRole('dialog',{name:'Choose reviewers'});
+ await debate.getByRole('button',{name:'Use reviewers'}).click();
+ await debate.getByRole('alert').filter({hasText:'two or three'}).waitFor();
+ await debate.getByRole('textbox').fill('gpt-5.');
+ for (const id of ['gpt-5.5','gpt-5.4']) {
+   const choice=debate.getByRole('checkbox',{name:new RegExp(id)});
+   await choice.press('Space'); assert.ok(await choice.isChecked());
+ }
+ await debate.getByRole('checkbox',{name:/Google Slides/}).press('Space');
+ await debate.getByRole('button',{name:'Use reviewers'}).click();
+ await debate.waitFor({state:'detached'});
+ assert.match(await box.inputValue(),/^\/debate gpt:gpt-5\.[45]\+gpt:gpt-5\.[45] --slides /);
+ assert.equal(await page.evaluate(()=>document.activeElement.id),'hp-input');
+ await page.route('**/api/model-choices',route=>route.fulfill({json:{choices:{codex:'private-model'},local:[
+   {id:'loaded',name:'Loaded local model',role:'general',loaded:true},
+   {id:'asleep',name:'Inactive model',role:'general',loaded:false}
+ ]}}));
+ await page.route('**/api/settings/keys',route=>route.fulfill({json:{keys:[{name:'GEMINI_API_KEY',set:false}]}}));
+ await box.fill('/deb'); await slash.waitFor(); await box.press('Enter');
+ await debate.getByRole('checkbox',{name:/Loaded local model/}).waitFor();
+ await page.setViewportSize({width:390,height:844});
+ await page.waitForFunction(()=>document.querySelector('.review-models')?.closest('dialog').getBoundingClientRect().right <= innerWidth);
+ assert.ok(await debate.evaluate(d=>d.scrollWidth <= d.clientWidth && d.getBoundingClientRect().right <= innerWidth));
+ assert.equal(await debate.getByRole('checkbox',{name:/Inactive model|Gemini/}).count(),0);
+ await debate.getByRole('checkbox',{name:/private-model/}).click();
+ await debate.getByRole('checkbox',{name:/Loaded local model/}).click();
+ await debate.locator('.review-selected').filter({hasText:'local:loaded'}).waitFor();
+ await debate.getByRole('textbox').fill('unmatched-reviewer');
+ await debate.getByText('No matching models.').waitFor();
+ await debate.getByRole('button',{name:'Cancel'}).click();
+ await page.unroute('**/api/model-choices'); await page.unroute('**/api/settings/keys');
+ await page.setViewportSize({width:1440,height:1000});
+ await debate.waitFor({state:'detached'});
  await box.fill('/mo'); await slash.filter({hasText:'Choose a model'}).waitFor();
  await page.keyboard.press('Escape'); await slash.waitFor({state:'detached'});
  assert.equal(await box.inputValue(),'/mo','Esc keeps what was typed');
@@ -339,5 +378,20 @@ try {
  await page.evaluate(()=>Helios.prefs.set('model','Claude')); await page.waitForFunction(()=>Helios.caps().claude.levels.length===0);
  await openPicker(); await option('Claude').click(); await page.waitForTimeout(200);
  assert.equal(await intelligence.isVisible(),false); assert.equal(await toggles().count(),0); await page.keyboard.press('Escape');
+ await page.evaluate(async()=>{
+   const host=document.createElement('div');
+   host.id='review-test'; document.body.prepend(host);
+   await Helios.chat.reply({}, {text:'/debate gpt+claude Export test',choice:'Auto',effort:'Medium',context:[]},host);
+ });
+ const reviewed=page.locator('#review-test');
+ assert.match(await reviewed.innerText(),/Unanimous approval/);
+ await reviewed.getByText('View debate',{exact:true}).click();
+ assert.match(await reviewed.locator('.ct-body').innerText(),/Peer reviews[\s\S]+gpt[\s\S]+claude[\s\S]+Round 1[\s\S]+APPROVE/);
+ for(const format of ['PDF','DOCX']) {
+   const file=page.waitForEvent('download');
+   await reviewed.getByRole('button',{name:'Download '+format}).press('Enter');
+   assert.equal((await file).suggestedFilename(),'Helios.'+format.toLowerCase());
+   assert.equal(await (await file).failure(),null);
+ }
  assert.deepEqual(errors,[]); console.log('chat: PASS');
 } finally { await browser?.close(); await server.close(); await rm(dir,{recursive:true,force:true}); }

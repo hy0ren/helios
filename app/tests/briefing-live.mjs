@@ -164,7 +164,7 @@ try {
   if (await page.evaluate(() => Helios.panel.isOpen())) await page.locator('#tb-panel').click();
   await page.setViewportSize({ width:390, height:844 });
   if (process.env.BRIEFING_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.BRIEFING_SCREENSHOT_DIR, 'priorities-phone.png') });
-  assert(await priorities.evaluate(el => [el, ...el.querySelectorAll('.lrow,.lrow-title,.lrow-desc')].every(n => n.scrollWidth <= n.clientWidth + 1)), 'priority text wraps on phones');
+  assert(await priorities.evaluate(el => [el, ...el.querySelectorAll('.lrow,.lrow-title,.lrow-desc')].every(n => n.scrollWidth <= n.clientWidth + (n === el ? 11 : 1))), 'priority text wraps on phones');   // a row's hover fill reaches 10px past the section
   await priorities.getByRole('button', {name:/Draft a project review checklist/}).click();
   const draft = page.getByRole('textbox', {name:'Task', exact:true});
   await draft.waitFor();

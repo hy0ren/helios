@@ -108,7 +108,7 @@ export function Transcript(p: { items: Item[]; theme: Theme; width: number; core
     if (item.kind === 'you') speaker(i, h(Text, { color: tint(p.theme, 'ink2') }, ' you'), h(Text, { color: tint(p.theme, 'ink'), wrap: 'wrap' }, item.text));
     else if (item.kind === 'helios') speaker(i, p.theme.plain ? h(Text, {}, ' helios') : h(Text, {}, ' ', i === lastHelios && p.busy ? glyph(p.theme, p.core) : glyph(p.theme, { color: tint(p.theme, 'tick'), dim: false })), h(Markdown, { text: item.text, theme: p.theme, width: p.width - gut }));
     else if (item.kind === 'tool') out.push(h(ToolBlock, { key: i, item, theme: p.theme, width: p.width, latest, now: p.now }));
-    else out.push(h(Box, { key: i, marginTop: 1 }, h(Text, { color: item.tone === 'error' ? tint(p.theme, 'stop') : tint(p.theme, 'ink2'), wrap: 'wrap' }, ' '.repeat(gut) + item.text)));
+    else out.push(h(Box, { key: i, marginTop: 1, paddingLeft: gut }, h(Text, { color: item.tone === 'error' ? tint(p.theme, 'stop') : tint(p.theme, 'ink2'), wrap: 'wrap' }, item.text)));
   });
   // Working but nothing to show yet: the core gets its own line, with the model it runs on.
   const last = p.items.at(-1);
@@ -153,11 +153,12 @@ export function StatusLine(p: { theme: Theme; width: number; online: boolean | n
   const cells: [string, string, 'ink' | 'ember'][] = [['studio', p.online === null ? 'unknown' : p.online ? 'online' : 'offline', 'ink'], ['model', p.model || 'auto', 'ink'], ['', modeLabel[p.mode] ?? p.mode, 'ink'], ['context', gauge(p.context), 'ink']];
   if (p.caps) cells.push(['', p.caps, 'ember']);
   const parts: ReactNode[] = []; let used = 1;
-  for (const [label, value, tone] of cells) {
-    const size = (label ? label.length + 1 : 0) + value.length + 4;
-    if (used + size > p.width) break; used += size;
-    if (label) parts.push(h(Text, { key: label + 'l', color: tint(p.theme, 'ink2') }, label + ' '));
-    parts.push(h(Text, { key: label + value, color: tint(p.theme, tone) }, value + '    '));
+  for (let [label, value, tone] of cells) {
+    const name = (parts.length ? '    ' : '') + (label && label + ' ');
+    // Too narrow for the bar: keep the number.
+    if (label === 'context' && used + name.length + value.length > p.width) value = value.split(' ').at(-1)!;
+    if (used + name.length + value.length > p.width) break; used += name.length + value.length;
+    parts.push(h(Text, { key: label + value, color: tint(p.theme, tone) }, h(Text, { color: tint(p.theme, 'ink2') }, name), value));
   }
   return h(Box, { marginTop: 1 }, h(Text, {}, ' '), ...parts);
 }

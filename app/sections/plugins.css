@@ -39,7 +39,7 @@
 
 /* ================= Rows and their text ================= */
 .sec-plugins .th-what{margin:0 0 4px;line-height:1.45;color:var(--ink)}
-.sec-plugins .pl-pad{padding:12px 14px}
+.sec-plugins .pl-pad{padding:8px 0}
 .sec-plugins .pl-pad .seg{margin-bottom:12px}
 .sec-plugins .pl-dim{color:var(--ink-2);font-size:var(--t-sm);line-height:1.45}
 /* what waits on Daniel reads as an ember capsule, the kit badge's ember tone */
@@ -90,7 +90,7 @@
 .dlg .th-plug .check input:checked~.check-text{color:var(--ink);text-decoration:none}
 
 /* Plugin rows: the whole row is the target, with the shared hover, press and focus ring. */
-.sec-plugins .lgroup-body .lrow{width:100%;transition:background var(--motion-fast) var(--ease-out)}
+.sec-plugins .lgroup-body .lrow{transition:background var(--motion-fast) var(--ease-out)}
 .sec-plugins a.lrow,.sec-plugins button.lrow,.sec-plugins .lrow.click{cursor:pointer}
 .sec-plugins a.lrow:hover,.sec-plugins button.lrow:hover,.sec-plugins .lrow.click:hover{background:var(--hover)}
 .sec-plugins a.lrow:active,.sec-plugins button.lrow:active,.sec-plugins .lrow.click:active{background:var(--hover);transition-duration:0s}

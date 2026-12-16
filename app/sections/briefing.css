@@ -121,24 +121,21 @@
 .sec-briefing .br-moved{line-height:1.45}
 .sec-briefing .br-moved b{color:var(--ink);font-weight:500}
 /* index tiles: name and value, with the change in a tinted chip; four across when the canvas has room */
-.sec-briefing .br-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 0}
+.sec-briefing .br-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px -10px 0}
 @container main (min-width:640px){.sec-briefing .br-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
 /* name, value, then the change chip underneath: a long price never squeezes its chip */
-.sec-briefing .br-tiles .mk{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:8px;padding:10px 12px 12px;border-top:0;border-radius:var(--r-group);background:var(--raised);color:inherit;text-decoration:none;transition:background-color var(--motion-fast) var(--ease-out)}
+.sec-briefing .br-tiles .mk{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:8px;padding:8px 10px 10px;border-top:0;border-radius:var(--r-group);color:inherit;text-decoration:none;transition:background-color var(--motion-fast) var(--ease-out)}
 .sec-briefing .br-tiles .mk:is(:hover,:focus-visible){background:var(--hover)}
 .sec-briefing .br-tiles .mk:active{background:var(--hover);transition-duration:0s}
 .sec-briefing .br-tiles .mk .n{min-width:0;font-size:var(--t-sm);color:var(--ink-2);line-height:1.2}
 .sec-briefing .br-tiles .mk .n b{display:block;font:600 var(--t-lg)/1.25 var(--num);font-variant-numeric:tabular-nums;white-space:nowrap;margin-top:3px}
 /* the markets footer breathes like the bills footer: tiles, then a rule, then the note */
 .sec-briefing .br-mkt .mfd-foot{margin-top:12px;padding-top:10px}
-@media (prefers-reduced-motion:reduce){.sec-briefing .br-tiles .mk,.sec-briefing .br-goals>div{transition:none}}
+@media (prefers-reduced-motion:reduce){.sec-briefing .br-tiles .mk{transition:none}}
 
 /* wellness readouts */
 /* four quiet readout cards: 2x2 when narrow, one row when the canvas has room */
-.sec-briefing .br-goals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 0 12px}
-.sec-briefing .br-goals>div{transition:background-color var(--motion-fast) var(--ease-out)}
-.sec-briefing .br-goals>div[tabindex]:is(:hover,:focus-visible){background:var(--hover)}
-.sec-briefing .br-goals>div[tabindex]:active{background:var(--hover);transition-duration:0s}
+.sec-briefing .br-goals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 28px;padding:0 0 12px}
 @container main (min-width:640px){.sec-briefing .br-goals{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .sec-briefing .br-goals + .checklist{padding-top:4px}
 /* supplements: two columns with hairlines only between rows */
@@ -178,10 +175,7 @@
 .sec-briefing .br-bar em{position:absolute;left:50%;bottom:6px;transform:translateX(-50%);padding:3px 8px;border-radius:var(--r-ctl);background:var(--raised);font:500 var(--t-xs)/1.2 var(--ui);font-style:normal;color:var(--ink-2);white-space:nowrap}
 .sec-briefing .br-dl{height:24px;display:flex;align-items:flex-end;justify-content:center;gap:3px;font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap}
 /* three quiet readout cards, the same surface as Today's wellness cards */
-.sec-briefing .br-train-stats{display:grid;align-content:start;gap:8px;padding-bottom:22px}
-.sec-briefing .br-train-stats>div{transition:background-color var(--motion-fast) var(--ease-out)}
-.sec-briefing .br-train-stats>div:hover{background:var(--hover)}
-@media (prefers-reduced-motion:reduce){.sec-briefing .br-train-stats>div{transition:none}}
+.sec-briefing .br-train-stats{display:grid;align-content:start;gap:20px;padding-bottom:22px}
 .sec-briefing .br-legend{display:flex;align-items:center;gap:6px;margin-top:12px;font-size:var(--t-xs);color:var(--ink-2)}
 .sec-briefing .br-legend i.act{width:8px;height:12px;border-radius:var(--r-ctl) var(--r-ctl) var(--r-sharp) var(--r-sharp);background:var(--arc)}
 .sec-briefing .br-legend i.plan{width:12px;height:10px;border-radius:var(--r-sharp);margin-left:12px;background:color-mix(in srgb,var(--arc) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--arc) 38%,transparent)}
@@ -222,15 +216,14 @@
 .sec-briefing .br-wl b+span{display:block;font-size:var(--t-sm);color:var(--ink-2);margin-top:2px}
 @container main (max-width:560px){.sec-briefing .br-wm{grid-template-columns:minmax(0,1fr);gap:8px}}
 
-/* the week ahead: a day badge per row, done rows muted, today lifted with a hairline ring */
+/* the week ahead: a day badge per row, done rows muted, today's badge carries the ring */
 .sec-briefing .br-ahead{grid-template-columns:46px minmax(0,1fr);gap:12px;align-items:start;padding:8px 0}
-.sec-briefing .br-ahead.today{margin:0 -8px;padding:8px 8px;border-radius:var(--r-group);background:var(--raised)}
 .sec-briefing .br-ahead.done .t,.sec-briefing .br-ahead.done .s{color:var(--ink-3)}
 .sec-briefing .br-ahead .s.ember{color:var(--ember-hi)}
 
 /* ---------- 2026 so far ---------- */
-/* three quiet readout cards, the same surface as the week's training cards */
-.sec-briefing .br-mara{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:8px;padding:0 0 14px;border-bottom:1px solid var(--line)}
+/* three quiet readouts */
+.sec-briefing .br-mara{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:24px;padding:0 0 14px}
 .sec-briefing .br-months{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;align-items:end;margin-top:14px}
 .sec-briefing .br-months>div{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:112px}
 /* miles: rounded tops in a muted arc; this month solid; the months still to come are faint ghost slots */
@@ -241,9 +234,8 @@
 .sec-briefing .br-months b{order:-1;margin-bottom:4px;font:500 var(--t-xs)/1 var(--num);color:var(--ink-2);min-height:12px}
 .sec-briefing .br-months span{margin-top:6px;font-size:var(--t-xs);color:var(--ink-3)}
 .sec-briefing .br-months .now span{color:var(--ink)}
-/* the internship funnel as three small tiles; status pills tinted like the goal pills */
-.sec-briefing .br-funnel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 8px}
-.sec-briefing .br-funnel>.stat{padding:8px 12px;border-radius:var(--r-group);background:var(--raised);min-width:0}
+/* the internship funnel as three readouts; status pills tinted like the goal pills */
+.sec-briefing .br-funnel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin:10px 0 8px}
 
 /* the year line: one white needle for today runs through every goal */
 .sec-briefing .br-yl-row{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr) 48px 92px;align-items:center;gap:16px;padding:10px 2px;border-top:1px solid var(--line)}

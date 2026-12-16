@@ -1,5 +1,6 @@
 import type { Tool } from '../tools/index.ts';
 import type { Extra } from '../../local-llm.ts';
+import type { Level } from '../../capabilities.ts';
 import { routedVia, type FreeAuth } from '../../free.ts';
 import { count } from '../../cli/stream.ts';
 import { tokensOf } from '../context-usage.ts';
@@ -14,10 +15,10 @@ export type LocalMessage =
   | { role: 'tool'; tool_call_id: string; content: string };
 
 // One streamed completion: text deltas as they arrive, tool calls assembled from fragments.
-export async function* completion(url: string, messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal, auth?: FreeAuth, extra?: Extra, counted?: (promptTokens: number) => void):
+export async function* completion(url: string, messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal, auth?: FreeAuth, extra?: Extra, counted?: (promptTokens: number) => void, maxTokens = 4096):
   AsyncGenerator<{ text: string } | { thinking: string }, Call[]> {
   const response = await fetch(auth ? `${url.replace(/\/$/, '')}/chat/completions` : new URL('/v1/chat/completions', url), { method: 'POST', signal, headers: { 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth.key}` }) }, ...(auth && { redirect: 'error' as const }),
-    body: JSON.stringify({ ...(auth && { model: auth.model }), messages, stream: true, ...(!auth && { stream_options: { include_usage: true } }), max_tokens: 4096, ...extra, tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) }) });
+    body: JSON.stringify({ ...(auth && { model: auth.model }), messages, stream: true, ...(!auth && { stream_options: { include_usage: true } }), max_tokens: maxTokens, ...extra, tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) }) });
   if (!response.ok || !response.body) throw Object.assign(new Error('Local model unavailable'), { status: response.status, retryAfter: response.headers.get('retry-after') });
   auth?.via?.(routedVia(response.headers));
   const decoder = new TextDecoder(), calls: Call[] = []; let buffer = '', size = 0;
@@ -50,6 +51,10 @@ export async function* completion(url: string, messages: LocalMessage[], tools: 
   }
   throw new Error('Local model ended without a result');
 }
+
+// Local models have no effort levels (effort spec): a deep saved effort adds the step-by-step line and twice the reply budget, as chat has it.
+export const localEffort = (effort: Level | undefined) => effort === 'high' || effort === 'xhigh' || effort === 'max'
+  ? { step: '\n\nThink step by step.', maxTokens: 4096 } : { step: '', maxTokens: 2048 };
 
 export function localHistory(ctx: HarnessContext, system: string, text: string, budget = HISTORY_BYTES.local): LocalMessage[] {
   const retained = portableHistory(ctx.history, budget);

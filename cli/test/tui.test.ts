@@ -8,7 +8,7 @@ import { render } from 'ink-testing-library';
 import { App } from '../src/tui/App.ts';
 import { createTheme } from '../src/tui/theme.ts';
 import { completeFiles, folderProps } from '../src/interactive.ts';
-import { Header, row } from '../src/tui/components.ts';
+import { Header, row, StatusLine } from '../src/tui/components.ts';
 import { apply, emptyView } from '../src/tui/model.ts';
 
 // Wait for a condition, not a fixed delay: the suite must hold up on a busy machine.
@@ -30,6 +30,7 @@ function fakeApi(events: any[]) {
     permission: async (_id: string, pid: string, decision: string) => { calls.push(['permission', pid, decision]); },
     interrupt: async () => { calls.push(['interrupt']); },
     config: async (_id: string, patch: any) => { calls.push(['config', patch]); return { mode: patch.mode, backend: 'Auto' }; },
+    context: async () => { throw new Error('An older brain has no such route'); },
     get: async () => ({}), list: async () => [], create: async () => ({ id: 'x' }),
   } as any };
 }
@@ -316,4 +317,64 @@ test('rewind removes the archived turn and its streamed reply from the CLI', () 
   const view = events.reduce((current, event) => apply(current, event, 0), emptyView());
   assert.deepEqual(view.items.map(item=>item.turnId),['kept','kept','replacement']);
   assert.equal(view.seq,6);
+});
+
+test('a compaction leaves a note, and rewinding past it takes the note away', () => {
+  let v = apply(emptyView(), { seq: 1, turnId: 'a', t: 'user', v: 'go' });
+  v = apply(v, { seq: 2, turnId: 'job', t: 'compacted', through: 'a', summary: 'S', before: 16_400, after: 2_100, auto: true });
+  assert.deepEqual(v.items.at(-1), { kind: 'note', text: 'Earlier messages summarized, 16.4K to 2.1K tokens', tone: 'info', turnId: 'a' });
+  assert.deepEqual(apply(v, { seq: 3, turnId: 'a', t: 'rewind', removed: ['a'] }).items, []);
+});
+
+test('Esc stops a compaction, and does nothing once it is over', async t => {
+  const { api, calls } = fakeApi([]); let stop!: (e: Error) => void;
+  api.compact = () => new Promise((_, bad) => { stop = bad; });
+  const r = app(t, api, { plain: true }); await until(rendered(r, 'context —'), 'the prompt');
+  r.stdin.write('/compact'); await until(rendered(r, '› /compact'), 'the command'); r.stdin.write('\r');
+  await until(rendered(r, 'Summarizing older messages'), 'the note');
+  r.stdin.write('\x1b'); await until(last(calls, ['interrupt']), 'the interrupt');
+  stop(new Error('Compaction stopped.')); await until(rendered(r, 'Compaction stopped.'), 'the reason');
+  r.stdin.write('\x1b'); await new Promise(res => setTimeout(res, 100)); assert.equal(calls.length, 1);
+});
+
+test('every line of a note lines up', async t => {
+  const { api } = fakeApi([{ seq: 1, turnId: 't', t: 'error', message: 'first\nsecond' }]); const r = app(t, api, { plain: true });
+  await until(rendered(r, 'second'), 'the note'); const at = (w: string) => r.lastFrame()!.split('\n').find(l => l.includes(w))!.indexOf(w);
+  assert.ok(at('first') > 0); assert.equal(at('second'), at('first'));
+});
+
+test('the status line shows the context at 80 columns, follows each model call, and asks again once the turn ends', async t => {
+  const f = fakeApi([]); let percent = 12, push!: (e: any) => void;
+  f.api.context = async () => ({ percent });
+  f.api.events = async function* (_id: string, _after: number, signal: AbortSignal) {
+    while (!signal.aborted) yield await new Promise<any>(r => { push = r; signal.addEventListener('abort', r); });
+  };
+  const r = app(t, f.api, { plain: true }); await until(rendered(r, 'context ▮▯▯▯▯▯▯▯ 12%'), 'the first reading');
+  push({ seq: 1, turnId: 't', t: 'status', state: 'thinking' }); await until(rendered(r, 'thinking'), 'the turn');
+  // Live events carry the last seq, so this one repeats seq 1.
+  push({ seq: 1, turnId: 't', t: 'context', percent: 53, used: 34_000, limit: 64_000, live: true });
+  await until(rendered(r, '▮▮▮▮▯▯▯▯ 53%'), 'the model call');
+  percent = 61; push({ seq: 2, turnId: 't', t: 'status', state: 'idle' });
+  await until(rendered(r, '▮▮▮▮▮▯▯▯ 61%'), 'the reading after the turn');
+});
+
+test('switching the model measures again; a tool that keeps its own context shows no percentage', async t => {
+  const f = fakeApi([]); let report: any = { percent: 40 };
+  f.api.context = async () => report;
+  f.api.config = async () => { report = { managed: 'Cursor', percent: 0 }; return { mode: 'default', backend: 'Codex' }; };
+  const r = app(t, f.api, { plain: true }); await until(rendered(r, '40%'), 'the first reading');
+  r.stdin.write('/model codex'); r.stdin.write('\r');
+  await until(rendered(r, 'context —'), 'no percentage');
+});
+
+test('a compaction lowers the percentage at once', () => {
+  const v = apply({ ...emptyView(), context: 90 }, { seq: 1, turnId: 'job', t: 'compacted', through: 'a', summary: 'S', before: 57_600, after: 6_400, auto: true });
+  assert.equal(v.context, 10);
+});
+
+test('a status line too narrow for the bar keeps the number', t => {
+  const line = (width: number) => { const r = render(h(StatusLine, { theme: createTheme(['--plain'], {}), width, online: true, model: 'local coder', mode: 'default', context: 53, caps: '' })); t.after(() => r.unmount()); return r.lastFrame()!; };
+  assert.match(line(80), /context ▮▮▮▮▯▯▯▯ 53%$/);
+  assert.match(line(72), /context 53%$/);
+  assert.doesNotMatch(line(60), /context/);
 });

@@ -679,7 +679,7 @@
       return h.pageHead('Wellness', v.days.length ? `${s ? `Slept ${dur(s.sleepMin)} on ${md(s.date)}. ` : ''}${r ? `Resting heart rate ${r.rhr}.` : ''}` : 'No health data yet.') +
         h.panel('Today', md(v.today), `<div class="wm-kpis four">${kpi('Last night’s sleep', s ? dur(s.sleepMin) : '—', 'Sleep')}${kpi('Resting heart rate', r ? String(r.rhr) : '—', 'Resting HR')}${kpi('Steps today', st && st.steps != null ? fmt(st.steps) : '—', 'Steps')}${kpi('Latest mood', m ? MOOD_W[m.mood] : '—', 'Mood')}</div>` +
           (v.days.length ? '' : none(HAE)), { status: 'none' }) +
-        h.panel('Pages', '', ['Health', 'Fitness', 'Appearance', 'Mental'].map(p => `<a class="btn sm ghost" href="${href(p)}">${p}</a>`).join(' '), { status: 'none' });
+        h.panel('Pages', '', '<div class="chips">' + ['Health', 'Fitness', 'Appearance', 'Mental'].map(p => `<a class="btn sm ghost" href="${href(p)}">${p}</a>`).join('') + '</div>', { status: 'none' });
     });
   }
   function liveHealth() {

@@ -15,6 +15,7 @@ import type { Config } from './config.ts';
 import type { Vault } from './vault.ts';
 import type { EventLog } from './log.ts';
 import { proxyKiwix } from './kiwix.ts';
+import { documentFile } from './debate-files.ts';
 import { validateChatRequest, type ChatService } from './chat.ts';
 import type { Knowledge } from './knowledge.ts';
 import { DEFAULT_CHOICES, validModelName, type ModelManager } from './models.ts';
@@ -1176,6 +1177,19 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? json(res, 404, { error: 'Note not found' }) : json(res, 400, { error: 'Invalid note' }); }
       return voiceEvents(res, signal => deps.voice!.read(note.body, signal));
     }
+    if (path === '/api/chat/document') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      const input = await body(req, 1024 * 1024) as Record<string, unknown>;
+      if (!input || (input.format !== 'pdf' && input.format !== 'docx') || typeof input.text !== 'string' || !input.text.trim())
+        return json(res, 400, {error:'Invalid document'});
+      try {
+        const file = await documentFile(input.format, input.text);
+        res.writeHead(200, {'Content-Type': input.format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'Cache-Control':'no-store','Content-Disposition':'attachment; filename="Helios.' + input.format + '"'});
+        res.end(file);
+        return;
+      } catch { return json(res, 500, {error:'Document export failed'}); }
+    }
     if (path === '/api/chat/stop') {
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.chat) return json(res, 503, { error: 'Chat unavailable' });
@@ -1271,7 +1285,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       const c = await deps.models.choices?.() ?? DEFAULT_CHOICES;
       const [claude, codex, dflt] = [await (cap?.claude(c.claude) ?? CLAUDE_FALLBACK), await (cap?.codex(c.codex) ?? CODEX_FALLBACK), (await cap?.all())?.codexDefault ?? ''];
-      return json(res, 200, { claude: { model: c.claude, levels: claude.levels, fast: claude.fast }, codex: { model: c.codex || dflt, levels: codex.levels, ultra: codex.ultra, fast: codex.fast }, antigravity: { model: c.antigravity, levels: [...CLAUDE_FALLBACK.levels], fast: null }, free: { levels: FREE_CAPS.levels }, local: { levels: [], thinking: true } });
+      const local = deps.models.status?.().filter(m => m.role === 'general') ?? [];
+      return json(res, 200, { claude: { model: c.claude, levels: claude.levels, fast: claude.fast }, codex: { model: c.codex || dflt, levels: codex.levels, ultra: codex.ultra, fast: codex.fast }, antigravity: { model: c.antigravity, levels: [...CLAUDE_FALLBACK.levels], fast: null }, free: { levels: FREE_CAPS.levels }, local: { name: (local.find(m => m.id === c.general) ?? local[0])?.name, levels: [], thinking: true } });
     }
     // Daniel's model per provider and per local role, shared by the app's chat and the CLI.
     if (path === '/api/model-choices') {
@@ -1536,6 +1551,6 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   return {
     url: `http://127.0.0.1:${port}`,
     auth,
-    close: async () => { deps.studio?.stop(); deps.voice?.close(); deps.google?.close(); for (const c of clients.keys()) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), terminals?.close(), deps.harness?.close()]); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
+    close: async () => { deps.studio?.stop(); deps.voice?.close(); deps.google?.close(); for (const c of clients.keys()) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), terminals?.close(), deps.harness?.close()]); await usage.close(); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
   };
 }

@@ -1,83 +1,63 @@
 /* Command center. Every selector is scoped under .sec-command (and the page's .view-<root>). */
 
-/* ================= Overview: the orb in the middle, a column of cards on each side, glance tiles docked along the bottom ================= */
-.sec-command.view-overview{--ov-side:clamp(188px,23cqw,272px);--ov-r:16px;display:flex;flex-direction:column;height:100%;min-height:640px;max-width:none;padding-bottom:20px}
-.sec-command.view-overview .page-head{flex:none;margin-bottom:16px}
-.sec-command.view-overview .page-head-text :is(h1,.sub){width:fit-content}
-.sec-command.view-overview .page-head .sub{max-width:34ch}
+/* ================= Overview: the voice console, ported from style/flightdeck.html ================= */
+.sec-command.view-overview{display:flex;flex-direction:column;height:100%;min-height:640px;max-width:none;padding-bottom:20px}
+.sec-command.view-overview .page-head{flex:none;margin-bottom:18px}
+.sec-command.view-overview .page-head .sub{max-width:62ch}
 /* the Overview greeting is the one big headline (30-34px) */
-.sec-command.view-overview .page-head h1{font-size:clamp(30px,2.4vw,36px);line-height:1.05;letter-spacing:-.025em;white-space:nowrap}
+.sec-command.view-overview .page-head h1{font-size:clamp(30px,2.4vw,36px);line-height:1.05;letter-spacing:-.025em}
 .sec-command .ov-clock{text-align:right;white-space:nowrap}
 .sec-command .ov-clock b{display:block;font:500 var(--t-2xl)/1.05 var(--num);letter-spacing:-.025em;color:var(--ink)}
 .sec-command .ov-clock span{display:block;margin-top:4px;font-size:var(--t-sm);color:var(--ink-2)}
 
-.sec-command .ov-deck{flex:1;min-height:0;display:grid;grid-template:minmax(0,1fr) auto / var(--ov-side) minmax(0,1fr) var(--ov-side);gap:12px}
-.sec-command .ov-col{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
-.sec-command .ov-left{grid-area:1/1}
-.sec-command .ov-right{grid-area:1/3}
-.sec-command .ov-dock{grid-area:2/1/3/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.6fr) minmax(0,1fr)}
-.sec-command .ov-col>.mfd{flex:1 0 auto;overflow:hidden}
-/* long lists scroll inside their card, so the column never runs into the dock */
-.sec-command .ov-col>:is(.ov-needs,.ov-today){flex:1 1 auto;min-height:104px;overflow-y:auto;scrollbar-width:none}
-/* email and projects show two rows, or four on a tall window, which also fits what the agents just finished */
-.sec-command :is(.ov-mail,.ov-projects) .item:nth-of-type(n+3),.sec-command .ov-latest{display:none}
-@media (min-height:1000px){
-  .sec-command :is(.ov-mail,.ov-projects) .item:nth-of-type(-n+4){display:block}
-  .sec-command .ov-latest{display:flex}
-}
-/* the spare height is split so the orb rides above the middle */
-.sec-command .ov-console{--stage:min(62cqh,100cqw + 20px,460px);position:relative;grid-area:1/2;margin-top:-24px;min-height:0;min-width:0;display:grid;grid-template:minmax(0,1fr) auto auto minmax(0,2fr) / minmax(0,1fr);justify-items:center;container-type:size}
-
-/* the cards: one sheet of dark glass each, lit along its top edge like the window frame. 16px corners and 16px padding, so what's inside keeps its own radius */
-.sec-command .ov-col>.mfd{border:0;border-radius:var(--ov-r);corner-shape:squircle;padding:14px 16px 16px;background:color-mix(in srgb,var(--ink) 4.5%,transparent);
-  box-shadow:inset 0 0 0 1px var(--glass-rim),inset 0 1px 0 var(--glass-hi)}
-.sec-command .ov-col>.mfd.attn{box-shadow:inset 0 0 0 1px var(--ember-line),inset 0 1px 0 color-mix(in srgb,var(--ember) 40%,var(--glass-hi))}
-/* on the light theme glass is brighter than the page, not darker */
-:root[data-theme="apollo"] .sec-command .ov-col>.mfd{background:rgba(255,255,255,.62)}
-:root[data-theme="apollo"] .sec-command .ov-col>.mfd:not(.attn){box-shadow:inset 0 0 0 1px var(--glass-rim)}
+.sec-command .ov-deck{flex:1;min-height:0;display:grid;--ov-side:clamp(192px,10cqw + 124px,320px);grid-template-columns:var(--ov-side) minmax(0,1fr) var(--ov-side);gap:clamp(12px,2cqw,32px)}
+/* displays keep their content height; the columns never stretch them to the console's height */
+.sec-command .ov-col{display:grid;align-content:start;gap:12px;min-height:0;min-width:0}
+.sec-command .ov-col>.mfd{min-height:0}
+.sec-command .ov-col .mfd-head h2{font-size:14px}
 .sec-command .ov-col .mfd-head{margin-bottom:10px}
-.sec-command .ov-col .mfd-head h2{font-size:var(--t-md);white-space:nowrap}
-.sec-command .ov-col .mfd-head .ro{overflow:hidden;text-overflow:ellipsis}
-.sec-command .ov-pair{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-.sec-command .ov-pair .s{margin:0}
-.sec-command .ov-col a.item{display:block;color:inherit;text-decoration:none}
-.sec-command .ov-col a.item:hover .t{color:var(--arc-hi)}
-.sec-command .ov-col .item,.sec-command .ov-col .ev{border-top-color:var(--glass-rim)}
-.sec-command .ov-col :is(.item,.ev):last-child{padding-bottom:0}
-.sec-command .ov-go{color:inherit;text-decoration:none;border-radius:var(--r-ctl)}
-.sec-command .ov-go::after{content:"";display:inline-block;width:5px;height:5px;margin:0 0 1.5px 7px;border:solid var(--ink-3);border-width:1.5px 1.5px 0 0;rotate:45deg;transition:translate var(--motion-fast) var(--ease-out),border-color var(--motion-fast) var(--ease-out)}
-.sec-command .ov-go:is(:hover,:focus-visible)::after{border-color:var(--ink);translate:2px 0}
+.sec-command .ov-col .mfd-foot{margin-top:10px;padding-top:10px}
+.sec-command .ov-col .mfd-foot a{display:inline-flex;align-items:center;min-height:24px;font-weight:500}
+.sec-command .ov-fill .mk{flex:1}
+.sec-command .ov-short{display:none}
+.sec-command .ov-col .mfd-foot a,.sec-command .ov-col .mfd-foot a:visited{color:var(--arc-hi);text-decoration:none;white-space:nowrap}
+.sec-command .ov-col .mfd-foot a:hover,.sec-command .ov-col .mfd-foot a:focus-visible{text-decoration:underline}
 
-/* dock tiles say one thing each: two rows at most, no captions */
-.sec-command :is(.ov-running,.ov-usage) .item{padding:0}
-.sec-command :is(.ov-running,.ov-usage) .item+.item{margin-top:10px;border-top:0}
-.sec-command .ov-running .item:nth-of-type(n+3){display:none}
-.sec-command :is(.ov-running,.ov-people,.ov-mail,.ov-projects,.ov-usage,.ov-latest) :is(.t,.s){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sec-command .ov-running .item:has(.pl) .s,.sec-command .ov-running .pmeta{display:none}
-.sec-command :is(.ov-running,.ov-usage) .pl{margin-top:5px;display:flex;align-items:center;gap:10px}
-.sec-command :is(.ov-running,.ov-usage) .pl .prog{flex:1;height:4px}
-.sec-command :is(.ov-running,.ov-usage) .pl .pct{font-size:var(--t-sm);line-height:1}
-.sec-command .ov-legend{display:flex;justify-content:space-between;gap:4px 8px;margin-top:auto}
-.sec-command .ov-legend div{font-size:var(--t-xs);color:var(--ink-2);line-height:1.25}
+/* Agent city readout (the reference's legend) */
+.sec-command .ov-legend{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:4px 10px}
+.sec-command .ov-legend div{font-size:var(--t-xs);color:var(--ink-2);line-height:1.25;white-space:nowrap}
 .sec-command .ov-legend b{display:block;font:600 var(--t-xl)/1.1 var(--num);letter-spacing:-.02em;color:var(--ink)}
 .sec-command .ov-legend .w b{color:var(--arc-hi)}
 .sec-command .ov-legend .q b{color:var(--ember-hi)}
-.sec-command .ov-people .item{padding:0}
-.sec-command .ov-people .item+.item{margin-top:8px;border-top:0}
-.sec-command .ov-people .item:nth-of-type(n+3),.sec-command .ov-seen{display:none}
-.sec-command .ov-pbtn{margin-top:auto;padding-top:10px}
-.sec-command .ov-fill{display:grid;grid-template:auto / repeat(2,minmax(0,1fr));column-gap:24px;row-gap:8px;align-content:start}
-.sec-command .ov-fill>:is(.mfd-head,.empty,.skel,.mfd-foot){grid-column:1/-1}
-.sec-command .ov-fill .mfd-head{margin-bottom:2px}
-.sec-command.view-overview .ov-fill .mk{grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:0;border:0}
-.sec-command.view-overview .ov-fill .mk .n b{white-space:nowrap}
-.sec-command.view-overview .ov-fill .mk .spark{display:none}
-.sec-command .ov-hide-800,.sec-command .ov-short{display:none}
+.sec-command .ov-names{font-size:var(--t-sm);color:var(--ink-2);margin:10px 0 2px;line-height:1.4}
 
-.sec-command .ov-stage{--orb:calc((var(--stage) / 2 - 44px) * 2.2624);grid-row:2;position:relative;width:100%;height:var(--stage)}
+/* People */
+.sec-command .ov-seen{color:var(--ink-3)}
+.sec-command .ov-pbtn{margin-top:auto;padding-top:12px}
+/* room for the lock-on reticle: its outline sits 4px out and must never cross the text */
+.sec-command.view-overview .ov-left .item{padding-bottom:8px}
+.sec-command.view-overview .ov-left .mfd-head+.item{padding-top:8px}
+
+/* the displays have no box (shell .mfd): the gap between them opens up with the window, and their meters are thin */
+.sec-command.view-overview .ov-col{gap:clamp(26px,4.6vh,52px)}
+.sec-command.view-overview .ov-col .mfd-head{margin-bottom:8px}
+.sec-command.view-overview .ov-col .mfd-foot{margin-top:4px;padding-top:0}
+.sec-command.view-overview .ov-col .prog .ticks{display:none}
+.sec-command.view-overview .ov-col .prog,.sec-command.view-overview .ov-col .prog>i{height:4px;border-radius:2px}
+.sec-command.view-overview .ov-col .strip i{height:4px;border:0;border-radius:2px}
+.sec-command.view-overview .ov-col .strip i:not([class]){background:var(--line-2)}
+.sec-command.view-overview .ov-wx{border-right:0;padding-right:10px}
+
+/* the console: orb, calibrated ring, voice bars, caption, mic */
+.sec-command .ov-console{position:relative;display:grid;grid-template:minmax(0,1fr) auto minmax(0,1fr) / minmax(0,1fr);justify-items:center;min-height:0;min-width:0;padding-bottom:36px;container-type:size}
+/* what's being said sits above the orb, the voice line below, with the same room kept for both; the padding lifts the orb 18px above the middle */
+.sec-command .ov-over{align-self:end;display:flex;flex-direction:column;align-items:center;width:100%}
+/* --stage: the dial with its readouts. It follows the app window, with no fixed limit: a little over half the console's height (filling it was too big),
+   held back by the column's width so the ring stays 16px clear of the displays */
+.sec-command .ov-stage{--stage:min(54cqh,100cqw + 24px);--orb:calc((var(--stage) / 2 - 44px) * 2.2624);position:relative;width:100%;height:var(--stage)}
 .sec-command .ov-stage canvas{position:absolute;inset:0;width:100%;height:100%}
 /* the orb fills the dial: its radius is .34 of this box, command.js draws the ticks at 1.3 of that and the readout ring 16px further out
-   (16 + 28 for the readouts = the 44 above, 1 / (.34 * 1.3) = the 2.2624) */
+   (16 + 28 = the 44 above, 1 / (.34 * 1.3) = the 2.2624). */
 .sec-command .ov-stage canvas.ov-orb{inset:auto;left:calc(50% - var(--orb) / 2);top:calc(50% - var(--orb) / 2);width:var(--orb);height:var(--orb)}
 .sec-command .ov-rings{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .sec-command .ov-rings circle{fill:none;stroke:var(--line-2);stroke-width:1}
@@ -91,68 +71,83 @@
 .sec-command .ov-ro span{font-size:var(--t-xs);line-height:1.1;color:var(--ink-3)}
 .sec-command .ov-ro b{font:500 var(--t-md)/1.1 var(--num);color:var(--ink)}
 .sec-command .ov-ro:hover b,.sec-command .ov-ro:focus-visible b{color:var(--arc-hi)}
-
-/* the talk control is the voice line itself (drawn in command.js): no disc, icon or ring. The words under it lie over the button, so clicking them
-   works too. Keyboard focus turns the line and the words white */
-.sec-command .ov-mic{grid-area:3/1;align-self:start;width:100%;max-width:400px;height:112px;padding:0 0 64px;border:0;background:none;cursor:pointer}
-.sec-command .ov-mic:focus-visible{outline:none}
-.sec-command .ov-bars{display:block;width:100%;height:48px}
-.ov-mic, #hp-mic, [data-cx="mic"]{touch-action:none;-webkit-touch-callout:none}
-.sec-command .ov-say{grid-area:3/1;align-self:start;display:flex;flex-direction:column;align-items:center;gap:5px;max-width:min(44ch,100%);margin-top:50px;text-align:center;pointer-events:none}
-.sec-command .ov-sys{display:flex;align-items:baseline;justify-content:center;gap:12px;white-space:nowrap}
-.sec-command .ov-word{display:flex;align-items:center;gap:7px;font:500 var(--t-sm)/1 var(--ui);color:var(--ink-2)}
+/* over the orb: the state word */
+.sec-command .ov-sys{display:flex;align-items:baseline;justify-content:center;gap:14px;margin:7px 0 10px;white-space:nowrap}
+.sec-command .ov-word{display:flex;align-items:center;gap:7px;font:500 var(--t-sm)/1 var(--ui);color:var(--ink-2);white-space:nowrap}
 .sec-command .ov-word .dot{background:var(--ink-2)}
 .sec-command .ov-console[data-state="listen"] .ov-word{color:var(--arc-hi)}
 .sec-command .ov-console[data-state="listen"] .ov-word .dot{background:var(--arc)}
 .sec-command .ov-console:is([data-state="speak"],[data-state="think"]) .ov-word{color:var(--ember-hi)}
 .sec-command .ov-console:is([data-state="speak"],[data-state="think"]) .ov-word .dot{background:var(--ember)}
-/* the level only means something while the mic is open */
-.sec-command .ov-console:not([data-state="listen"]) .ov-anno{display:none}
-.sec-command .ov-anno{font-size:var(--t-xs);line-height:1;color:var(--ink-2)}
+.sec-command .ov-anno{font-size:var(--t-xs);color:var(--ink-2)}
+.sec-command .ov-level{display:inline-block;min-width:42px}
 .sec-command .ov-anno b{font:500 var(--t-sm)/1 var(--num);color:var(--ink);margin-left:5px}
-.sec-command .ov-level{display:inline-block;min-width:38px;text-align:left}
-.sec-command .ov-cap{font-size:14px;line-height:1.35;color:var(--ink);margin:0;text-wrap:balance;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.sec-command .ov-caption{max-width:44ch;text-align:center}
+.sec-command .ov-caption:has(.ov-cap:empty):has(.ov-think[hidden]){visibility:hidden}
+.sec-command .ov-who{font-size:var(--t-sm);color:var(--arc-hi);font-weight:500}
+.sec-command .ov-who.you{color:var(--arc-hi)}
+.sec-command .ov-cap{font-size:14px;line-height:1.35;color:var(--ink);margin:2px 0 0;text-wrap:balance;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .sec-command .ov-cap.dim{color:var(--ink-2)}
-.sec-command .ov-caption:has(.ov-think:not([hidden])) .ov-cap{-webkit-line-clamp:1}
 /* Helios's latest thought while it works (41-voice.js): one quiet arc line under Daniel's words, gone once the reply starts */
-.sec-command .ov-think{margin:2px auto 0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--t-sm);line-height:1.4;color:var(--arc)}
-.sec-command .ov-hint{font-size:var(--t-sm);line-height:1.5;color:var(--ink-2);white-space:nowrap;transition:color var(--motion-fast) var(--ease-out)}
-.sec-command .ov-mic:is(:hover,:focus-visible)+.ov-say .ov-hint{color:var(--ink)}
-/* while there's something to read, the words take the hint's place */
-.sec-command .ov-console:not([data-state="idle"]) .ov-say:has(.ov-cap:not(:empty)) .ov-hint{display:none}
+.sec-command .ov-think{margin:6px auto 0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--t-sm);line-height:1.5;color:var(--arc)}
+/* the talk control is the voice line itself (drawn in command.js); its hint lies over the button's lower edge, so clicking the words works too: no disc, icon or ring. Keyboard focus turns the line and hint white */
+.sec-command .ov-mic{grid-area:3/1;align-self:start;width:100%;max-width:440px;height:82px;padding:0 0 26px;border:0;background:none;cursor:pointer}
+.sec-command .ov-mic:focus-visible{outline:none}
+.sec-command .ov-bars{display:block;width:100%;height:56px}
+.sec-command .ov-mic:is(:hover,:focus-visible)+.ov-hint{color:var(--ink)}
+.ov-mic, #hp-mic, [data-cx="mic"]{touch-action:none;-webkit-touch-callout:none}
+.sec-command .ov-hint{font-size:var(--t-sm);color:var(--ink-2);line-height:1.5;white-space:nowrap;text-align:center;grid-area:3/1;align-self:start;margin-top:60px;pointer-events:none;transition:color var(--motion-fast) var(--ease-out)}
+.sec-command .ov-hint b{color:var(--ink);font-weight:500}
 
-/* Overview has the orb itself, so the floating one stays out of the dock's corner (the title bar and Cmd J still open the panel) */
-.app.panel-hidden:has(.sec-command.view-overview) .orb-fab{display:none}
-
-/* the Helios panel is open: Markets needs the width most, and the other tiles show their counts in their bodies */
-@container main (max-width:960px){
-  .sec-command .ov-dock{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(0,1.9fr) minmax(0,.95fr)}
-  .sec-command .ov-fill{column-gap:18px}
+/* tighter canvas (the Helios panel takes more room below 1600px wide) */
+@container main (max-width:900px){
+  .sec-command .ov-long{display:none}
+  .sec-command .ov-short{display:inline}
+  .sec-command .ov-hide-900{display:none}
+  .sec-command.view-overview .mk{grid-template-columns:minmax(0,1fr) auto 40px;column-gap:10px}
+  .sec-command.view-overview .mk .n b{white-space:nowrap}
+  .sec-command.view-overview .mk .spark{width:40px}
 }
-@container main (min-width:761px) and (max-width:960px){
-  .sec-command :is(.ov-running,.ov-city,.ov-people) .mfd-head .ro{display:none}
+@media (max-height:840px){
+  .sec-command.view-overview .ev{padding:6px 0}
+  .sec-command.view-overview .mk{padding:4px 0}
+  .sec-command .ov-names,.sec-command .ov-seen{display:none}
+  .sec-command.view-overview .pl{margin-top:6px}
+  .sec-command.view-overview .pl .pmeta{margin-top:4px}
+  .sec-command.view-overview .strip{margin:2px 0 8px}
+  .sec-command.view-overview .ov-col{gap:22px}
+  .sec-command .ov-pbtn{padding-top:8px}
+  .sec-command .ov-pbtn .btn{height:28px}
 }
-/* short window, or too narrow for four tiles: the cards keep their size and the page scrolls to the dock */
-@media (max-height:820px){
+/* short or narrow window: the deck can't fit, so the page scrolls instead of clipping its displays */
+@media (max-height:780px),(max-width:1099px){
   .sec-command.view-overview{height:auto;min-height:100%}
-  .sec-command .ov-console{min-height:500px}
+  .sec-command .ov-stage{--stage:min(40dvh,100cqw + 24px)}
+  .sec-command .ov-long,.sec-command .ov-short{display:none}
+  /* the floating Helios button sits bottom right while the panel is hidden: the page scrolls clear of it */
+  .app.panel-hidden .sec-command.view-overview{padding-bottom:76px}
 }
-@container main (max-width:760px){
+@container main (max-width:800px){
+  .sec-command .ov-hint{font-size:var(--t-sm)}
+  .sec-command .ov-hide-800,.sec-command .ov-seen{display:none}
+  /* no room for a sparkline beside a five-figure value: the number and its change carry the row */
+  .sec-command.view-overview .mk{grid-template-columns:minmax(0,1fr) auto}
+  .sec-command.view-overview .mk .spark{display:none}
+  .sec-command .ov-legend div{white-space:normal}
+  .sec-command .ov-left .ov-short{display:none}
+  /* if the displays still can't fit the window, the page scrolls rather than clipping them */
   .sec-command.view-overview{height:auto;min-height:100%}
-  .sec-command .ov-dock{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .sec-command .ov-console{min-height:500px}
 }
-/* narrower still: the orb first, then what needs you and what's next, then the rest */
-@container main (max-width:640px){
-  .sec-command .ov-deck{grid-template:none / repeat(2,minmax(0,1fr))}
-  .sec-command .ov-console{grid-area:auto/1/auto/-1;--stage:calc(100cqh - 112px);order:-3;height:440px;min-height:0;margin-top:0}
-  .sec-command .ov-col{display:contents}
-  .sec-command :is(.ov-needs,.ov-today){order:-1}
-  .sec-command .ov-clock{display:none}
-  .sec-command.view-overview .ov-wx{margin-right:0;padding-right:0;border:0}
+/* narrow canvas: the console goes on top, the displays flow underneath */
+@container main (max-width:700px){
+  .sec-command.view-overview{height:auto}
+  .sec-command .ov-deck{grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 28px}
+  .sec-command .ov-console{grid-column:1/-1;order:-1;height:calc(min(100cqw - 56px,46dvh) + 168px)}
+  .sec-command .ov-stage{--stage:calc(100cqh - 168px)}
 }
 @container main (max-width:560px){
   .sec-command .ov-deck{grid-template-columns:minmax(0,1fr)}
+  .sec-command .ov-hint{white-space:normal}
 }
 
 /* ================= Jobs: needs you, running, scheduled, finished. One column of groups ================= */
@@ -185,7 +180,7 @@
 
 /* ================= Studio health: one measurement at the top, then plain groups ================= */
 .sec-command .sh-sum{margin:0}
-.sec-command .sh-sum-row{display:flex;align-items:center;gap:16px;min-height:64px;padding:12px 14px}
+.sec-command .sh-sum-row{display:flex;align-items:center;gap:16px;min-height:64px;padding:6px 0}
 .sec-command .sh-sum-main{flex:1;min-width:0}
 .sec-command .sh-sum .btn{flex:none}
 .sec-command .sh-state{display:flex;align-items:center;gap:8px;font:600 var(--t-md)/1.3 var(--ui);color:var(--ink)}
@@ -203,7 +198,6 @@
 .sec-command .sh-stop{font-weight:500;color:var(--stop);white-space:nowrap}
 .sec-command .sh-scroll{overflow-x:auto}
 .sec-command .sh-table{margin:0;min-width:440px}
-.sec-command .sh-table th,.sec-command .sh-table td{padding-left:14px;padding-right:14px}
 .sec-command .sh-table td.r{white-space:nowrap}
 .sec-command .sh-pn{font-weight:500;white-space:nowrap}
 .sec-command .sh-k{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
@@ -217,7 +211,7 @@
 .sec-command .mdl-alert:empty{display:none}
 
 /* ================= Offline knowledge: search, then libraries as rows ================= */
-.sec-command .kn-find{margin:0 2px var(--gap)}
+.sec-command .kn-find{margin:0 0 var(--gap)}
 .sec-command .kn-search{position:relative;display:flex;align-items:center}
 .sec-command .kn-search>.ic{position:absolute;left:14px;color:var(--ink-2);pointer-events:none}
 .sec-command .kn-input{width:100%;height:48px;padding:0 150px 0 46px;border-radius:var(--r-ctl);border:1px solid var(--line-2);background:var(--bezel);
@@ -232,6 +226,7 @@
 .sec-command .kn-scope .chip{flex:none}
 .sec-command .kn-out{margin-top:14px}
 .sec-command .kn-out .lgroup:first-child{margin-top:0}
+.sec-command :is([data-live-libraries],[data-live-suggested])>.lgroup:first-child{margin-top:36px}
 .sec-command .kn-status{min-height:0;margin:8px 2px 0;font-size:var(--t-sm);color:var(--ink-2)}
 .sec-command .kn-status:empty{display:none}
 .sec-command .kn-out mark{background:var(--arc-wash);color:var(--ink);border-radius:3px;padding:0 2px;margin:0 -2px}
@@ -270,7 +265,8 @@
 .sec-command .cx-e[data-ai]{border-radius:var(--r-sharp)}
 
 /* blocks inside a Helios message: plan, table, code. One display surface each, never nested */
-.sec-command .cx-block{margin-top:12px;padding:12px 14px;border-radius:var(--r-display);background:var(--display)}
+.sec-command .cx-block{--line:transparent;margin-top:14px}
+.sec-command .cx-codeblock{padding:12px 14px;border-radius:var(--r-display);background:var(--display)}
 .sec-command .cx-bh{display:flex;align-items:center;gap:8px;margin-bottom:8px;font:600 var(--t-md)/1.2 var(--ui);color:var(--ink)}
 .sec-command .cx-bh .faint{margin-left:auto;font-weight:400;font-size:var(--t-sm)}
 .sec-command .cx-bh .ic{color:var(--ink-2)}
@@ -284,7 +280,6 @@
 .sec-command .cx-table{padding-bottom:6px}
 .sec-command .cx-table .table td{white-space:nowrap}
 .sec-command .cx-table{overflow-x:auto}
-.sec-command .cx-table .table th{background:var(--display)}
 .sec-command .cx-bf{display:flex;justify-content:space-between;gap:12px;padding:8px 0 4px;border-top:1px solid var(--line-2);font-size:var(--t-sm);color:var(--ink-2)}
 .sec-command .cx-bf b{font:600 var(--t-md)/1 var(--num);color:var(--ink)}
 .sec-command .cx-codeblock{padding:12px 14px 14px}
@@ -314,8 +309,6 @@
   .sec-command.view-overview .page-head{margin-bottom:4px}
   .sec-command.view-overview .page-head h1{font-size:28px}
   .sec-command .ov-clock{display:none}
-  /* what needs you and the start of Today show above the tab bar */
-  .sec-command .ov-console{--stage:min(100cqh - 112px,100cqw - 24px);height:max(400px,min(100vw + 60px,100dvh - 400px))}
   .sec-command .ov-ro{background:var(--void)}
 }
 
@@ -325,7 +318,7 @@
 .sec-command.view-usage .page-head,.sec-command.view-system .page-head,.sec-command.view-models .page-head,.sec-command.view-knowledge .page-head{align-items:center}
 
 /* Utility rows: the whole row is the target. Hover fills, press sinks a touch, focus gets the arc ring. */
-.sec-command .lgroup-body .lrow{width:100%;transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+.sec-command .lgroup-body .lrow{transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
 .sec-command a.lrow,.sec-command button.lrow,.sec-command .lrow.click{cursor:pointer}
 .sec-command a.lrow:hover,.sec-command button.lrow:hover,.sec-command .lrow.click:hover,.sec-command a.lrow:focus-visible,.sec-command button.lrow:focus-visible,.sec-command .lrow.click:focus-visible{background:var(--hover)}
 .sec-command a.lrow:active,.sec-command button.lrow:active,.sec-command .lrow.click:active{background:var(--raised);transform:translateY(1px)}

@@ -36,7 +36,7 @@ export const baseTokens = (base: ContextBase) => base.system_prompt + LISTS.redu
 export function contextModel(kind: ModelKind, window?: number | null): ContextModel {
   const size = window ?? (kind === 'free' ? 32_000 : kind === 'local' ? 32_768 : 200_000);
   const cap = kind === 'local' ? Math.max(1024, size - REPLY_RESERVE) : size;
-  return { kind, window: size, cap, auto: kind === 'local' ? cap : Math.min(cap, kind === 'free' ? 32_000 : 64_000) };
+  return { kind, window: size, cap, auto: kind === 'free' ? Math.min(cap, 32_000) : cap };
 }
 export const autoCompactOptions = (model: ContextModel) => AUTO_COMPACT_OPTIONS.filter(n => n <= model.cap);
 export function contextLimit(model: ContextModel, autoCompact?: number) {

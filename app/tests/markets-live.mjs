@@ -112,7 +112,7 @@ try {
   await tiles.first().waitFor();
   assert.deepEqual(await tiles.locator('.n').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' '))), ['S&P 500 7,376.86', 'Nasdaq 24,579.42', 'Gold index 3,120.50', 'Brokerage $18,430.12']);
   assert.equal(await main.locator('#ov-markets .delta').first().textContent(), '+0.37%');
-  assert.equal(await main.locator('#ov-markets .ov-go', { hasText: 'Markets' }).getAttribute('href'), '#/briefing/markets');
+  assert.equal(await main.locator('#ov-markets a', { hasText: 'Open Markets' }).getAttribute('href'), '#/briefing/markets');
   assert.deepEqual(await tiles.evaluateAll(n => n.map(e => e.tagName === 'A' ? e.getAttribute('href') : 'none')), ['#/briefing/quote%3A%5EGSPC', '#/briefing/quote%3A%5EIXIC', '#/briefing/quote%3AGC%3DF', 'none'], 'the tiles open quotes, brokerage stays put');
 
   await page.evaluate(() => Helios.navigate('briefing', 'markets'));
@@ -215,7 +215,7 @@ try {
   assert.match(await curveBox.innerText(), /Fed funds[\s\S]*4\.33%[\s\S]*2-year[\s\S]*4\.96%[\s\S]*10-year[\s\S]*4\.84%[\s\S]*30-year[\s\S]*5\.02%/);
   assert.match(await curveBox.innerText(), /The curve is inverted by 0\.12 points/);
   // The eight tables pack into columns without blank holes, in the reading order Live, Pulse, mood, consensus, tables.
-  const holes = () => main.locator('.mkt-tables').evaluate(t => { const cols = {}; for (const p of t.children) { const r = p.getBoundingClientRect(); (cols[Math.round(r.left)] ||= []).push(r); } return Object.values(cols).map(c => c.sort((a, b) => a.top - b.top).slice(1).map((r, i) => Math.round(r.top - c[i].bottom))).flat().filter(g => g > 32 || g < 0); });
+  const holes = () => main.locator('.mkt-tables').evaluate(t => { const cols = {}; for (const p of t.children) { const r = p.getBoundingClientRect(); (cols[Math.round(r.left)] ||= []).push(r); } return Object.values(cols).map(c => c.sort((a, b) => a.top - b.top).slice(1).map((r, i) => Math.round(r.top - c[i].bottom))).flat().filter(g => g > 40 || g < 0); });   // --gap is 36
   assert.deepEqual(await holes(), [], 'no gaps between tables');
   assert.equal(await page.evaluate(() => { const top = s => document.querySelector(s).getBoundingClientRect().top, order = ['[data-live-body]', '[data-mb-slot="pulse"]', '[data-mood-slot="sentiment"]', '[data-mood-slot="heatmap"]', '[data-mb-slot="cons"]', '.mkt-tables'].map(top); return order.every((t, i) => i === 0 || t >= order[i - 1] - 1); }), true, 'now first, reference data last');
   for (const w of [900]) { await page.setViewportSize({ width: w, height: 1000 }); await page.waitForTimeout(300); assert.deepEqual(await holes(), [], 'no gaps at ' + w); }

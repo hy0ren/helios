@@ -14,7 +14,6 @@
 .sec-comms .cm-log:focus{outline:none}
 /* the day bar sticks to the top of the log; its background is the log's surface (--void) so messages scroll under it unseen */
 .sec-comms .cm-day{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:12px;margin:0;padding:16px 0 4px;background:var(--void);font:500 var(--t-xs)/1 var(--ui);color:var(--ink-3)}
-.sec-comms .cm-day span{padding:3px 10px;border:1px solid var(--line);border-radius:var(--r-ctl)}
 .sec-comms .cm-day::before,.sec-comms .cm-day::after{content:"";flex:1 1 auto;height:1px;background:var(--line)}
 .sec-comms .cm-new{display:flex;align-items:center;gap:10px;margin:14px 0 2px;font:500 var(--t-xs)/1 var(--ui);color:var(--ember-hi)}
 .sec-comms .cm-new::after{content:"";flex:1 1 auto;height:1px;background:var(--ember)}

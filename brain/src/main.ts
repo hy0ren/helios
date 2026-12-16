@@ -33,6 +33,7 @@ import { Knowledge } from './knowledge.ts';
 import { ModelManager } from './models.ts';
 import { Caps } from './caps.ts';
 import { createGround } from './ground.ts';
+import { createDeck } from './debate-files.ts';
 import { createChatService } from './chat.ts';
 import { createCapabilities } from './capabilities.ts';
 import { watchVault } from './watch.ts';
@@ -152,7 +153,8 @@ const capabilities = createCapabilities(process.env.HELIOS_TEST_NO_EXTERNAL === 
 const instructions = createInstructions(vault);
 const memory = createMemory(vault);
 const skills = createSkills({ vault });
-const chat = createChatService({ vault, index, models, caps, capabilities, free, geminiKey: () => secrets.get('GEMINI_API_KEY'), dataDir: config.dataDir, ground: createGround(knowledge), instructions: instructions.text, memory, skills });
+const google = connectorsEnabled ? createGoogleOAuth({ secrets, redirectUri: `http://127.0.0.1:${config.port}/oauth/google/callback` }) : undefined;
+const chat = createChatService({ vault, slides: google && (async (content, signal) => createDeck(content, await google.googleToken(), signal)), index, models, caps, capabilities, free, geminiKey: () => secrets.get('GEMINI_API_KEY'), dataDir: config.dataDir, ground: createGround(knowledge), instructions: instructions.text, memory, skills });
 // Brain data (sessions, passkeys, socket) is never inside a harness tool's reach.
 const protectedPaths = [config.dataDir];
 // "Helios, brief me": today's Herald briefing, read by the local TTS.
@@ -240,7 +242,6 @@ const harness = await createHarness({ vault, index, log, dataDir: config.dataDir
   canonicalizeDirs: async (cwd, dirs) => (await roots({ cwd, dirs, protectedPaths })).filter(d => d !== cwd) });
 const scheduler = new Scheduler(log);
 const connectors = await createConnectorRegistry({ vault, index, log, secrets, scheduler, enabled: connectorsEnabled });
-const google = connectorsEnabled ? createGoogleOAuth({ secrets, redirectUri: `http://127.0.0.1:${config.port}/oauth/google/callback` }) : undefined;
 const connectorCache = new ConnectorCache(`${config.dataDir}/index.db`);
 const gmail = google ? createGmail({ vault, index, cache: connectorCache, policy, google, models }) : undefined;
 if (gmail) await connectors.register(gmail.definition);

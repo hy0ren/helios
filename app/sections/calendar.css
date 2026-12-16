@@ -44,6 +44,7 @@
 .sec-briefing.view-calendar .cal-dh.past,.sec-briefing.view-calendar .cal-dh.past b{color:var(--ink-3)}
 .sec-briefing.view-calendar .cal-dh.today{color:var(--ink)}
 .sec-briefing.view-calendar .cal-dh.today b{background:var(--ink);color:var(--void)}
+.sec-briefing.view-calendar :is(.cal-ad-row,.cal-body){--line:var(--hair)}   /* the hour and day lines are the calendar */
 .sec-briefing.view-calendar .cal-ad-row{border-top:1px solid var(--line);border-bottom:1px solid var(--line-2)}
 .sec-briefing.view-calendar .cal-ad-row .cal-gut{padding-top:8px}
 .sec-briefing.view-calendar .cal-ad{display:grid;align-content:start;gap:2px;min-height:30px;padding:3px 3px 3px 0;border-left:1px solid var(--line);cursor:copy}
@@ -142,7 +143,7 @@
 
 /* proposals */
 /* a soft card per proposal: a dashed ember accent on the left, since it waits on Daniel */
-.sec-briefing.view-calendar .cal-prop{margin:0 0 8px;padding:10px 12px 12px;border:0;border-left:2px dashed var(--ember-line);border-radius:var(--r-group);background:var(--raised)}
+.sec-briefing.view-calendar .cal-prop{margin:0 0 16px;padding:2px 0 2px 12px;border:0;border-left:2px dashed var(--ember-line)}
 .sec-briefing.view-calendar .cal-prop:last-child{margin-bottom:0}
 .sec-briefing.view-calendar .cal-prop .s{font-size:var(--t-sm)}
 .sec-briefing.view-calendar .cal-why{margin-top:6px;font-size:var(--t-sm);line-height:1.45;color:var(--ink-2)}

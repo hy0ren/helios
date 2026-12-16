@@ -1,5 +1,6 @@
 import { brain as defaultBrain, type createBrain } from './brain.ts';
 import type { WireEvent } from './tui/model.ts';
+import type { ContextReport } from '../../brain/src/harness/context-usage.ts';
 
 export type Brain = ReturnType<typeof createBrain>;
 export interface TeamDetail { name: string; when: string; orchestrator: { model: string }; members: { role: string; model: string; tools: string[]; review: string }[] }
@@ -32,6 +33,9 @@ export function sessions(brain: Brain = defaultBrain) {
     choose: (patch: Partial<ModelChoices['choices']>): Promise<ModelChoices> => brain.patch('/api/model-choices', patch),
     addModel: (body: { repo: string; file: string; role: string; name: string }): Promise<{ id: string; name: string; state: string }> => brain.post('/api/models', body),
     resumeQueue: (id: string): Promise<SessionSummary> => brain.post(`${base}/${sessionId(id)}/resume-queue`, {}),
+    context: (id: string): Promise<ContextReport> => brain.get(`${base}/${sessionId(id)}/context`),
+    // No time limit: a local model can take minutes to write the summary, and Esc stops it.
+    compact: (id: string): Promise<{ before: number; after: number }> => brain.post(`${base}/${sessionId(id)}/compact`, {}, 0),
     interrupt: (id: string) => brain.post(`${base}/${sessionId(id)}/interrupt`, {}),
     permission: (id: string, pid: string, decision: 'allow' | 'always' | 'deny') => brain.post(`${base}/${sessionId(id)}/permissions/${encodeURIComponent(pid)}`, { decision }),
     async *events(id: string, after = 0, signal?: AbortSignal, onOpen?: () => void): AsyncIterable<WireEvent> {
@@ -39,6 +43,8 @@ export function sessions(brain: Brain = defaultBrain) {
       let seen = after;
       for await (const e of brain.stream(`${base}/${sessionId(id)}/events?after=${after}`, { method: 'GET', signal, onOpen })) {
         const event = e.data as WireEvent;
+        // A live reading is never saved and repeats the last seq, so it neither counts as seen nor is skipped for it.
+        if (event.t === 'context') { yield event; continue; }
         if (event.seq <= seen) continue;
         seen = event.seq; yield event;
       }

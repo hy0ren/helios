@@ -43,6 +43,28 @@ Nothing derived from Messages ever goes to an outside provider. Everything stays
 `bash ops/backup.sh --dry-run` prints the commands without touching anything.
 Each night it also runs `restic check --read-data-subset=2%`, so a damaged repository fails loudly instead of at restore time, and trims any log in `~/Library/Logs/Helios/` past 10 MB, keeping one older copy as `.log.1` (`bash ops/backup.sh --rotate-logs` does only that).
 
+## Restore drill
+`restic check` proves the repository is readable, not that a restore gives back the right notes. Once a month, and
+after any change to `ops/backup.sh`, restore one snapshot into a temp folder and compare a sample of notes with the vault:
+
+    bash ops/restore-drill.sh                   # newest snapshot
+    bash ops/restore-drill.sh --snapshot <id>   # one snapshot (`restic snapshots` lists them)
+    bash ops/restore-drill.sh --dry-run         # print the steps without touching anything
+
+It reads `.env` like the backup does, runs `restic restore --target <temp> --verify`, then compares 8 notes
+(`--sample <n>` for more) spread across the vault, frontmatter and body, byte for byte. The vault is only read: nothing
+is written there and nothing is restored over it. The whole snapshot is restored, so it needs a copy's worth of free
+disk under `$TMPDIR` for a minute; the temp folder is deleted afterwards (`--keep` keeps it).
+The last line says what happened:
+
+    restore drill PASS: 8 of 8 sampled notes identical, 0 skipped (not in this snapshot)
+
+"skipped" counts sampled notes the snapshot does not hold: written since the backup, or left out of an off-site repo
+(`People/`, daily briefings, local-only chats). A note that differs or is missing from the restore prints its path and
+the run exits 1 with `restore drill FAILED`, which is the point: a backup you have not read back is a hope. On FAIL,
+read the paths, then check `~/Library/Logs/Helios/backup.log` and whether the snapshot was made with a different
+`HELIOS_VAULT`. `bash ops/test.sh` runs the drill against a stub `restic` on temp folders, so it never needs the repo.
+
 ## Time Machine
 Enable in System Settings > General > Time Machine and include the vault. Complements restic (local vs off-site).
 

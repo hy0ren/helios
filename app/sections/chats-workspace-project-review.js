@@ -400,7 +400,7 @@
         const watch = dialog.querySelector('[data-pull-watch]');
         const notice = dialog.querySelector('[data-pull-watch-status]'), url = endpoint + '/watch';
         let overview, page = 1, request = 0, filePages = new Map(), fileRows = new Map(), anchor = initialAnchor, guide, rewriteGuide;
-        let watching, linked = false, busy = false, stale = false;
+        let watching, linked = false, busy = false, watchAction = false, watchRequest = 0, stale = false;
         let filterWhitespace = H.prefs.flag('gitIgnoreWhitespace');
         const whitespaceViews = new WeakMap();
         function whitespaceView(file) {
@@ -574,25 +574,30 @@
         };
         function paintLink() {
           linkButton.textContent = linked ? 'Unlink from this chat' : 'Link to this chat';
-          linkButton.disabled = busy || !linked && (!overview || stale);
+          linkButton.disabled = busy || watchAction || !linked && (!overview || stale);
           watch.hidden = notice.hidden = !linked;
           watch.textContent = watching?.enabled ? 'Stop watching' : 'Watch pull request';
-          watch.disabled = busy || !watching || !watching.enabled && ['Closed','Merged'].includes(watching.state);
+          watch.disabled = busy || watchAction || !watching || !watching.enabled && ['Closed','Merged'].includes(watching.state);
           const changes = watching?.changes?.join(' · ');
           notice.textContent = [watching?.enabled ? 'Watching on the Brain' : '',watching?.state,changes,watching?.error].filter(Boolean).join(' · ');
         }
+        /* A refresh never disables the toggle and never swallows a change: only a change in flight does, and an
+           answer a newer request replaced is dropped. */
         async function watchState(method, value) {
-          if (busy || !dialog.open) return;
-          busy = true;
+          const action = method !== 'GET';
+          if (!dialog.open || busy || watchAction) return;
+          const latest = ++watchRequest;
+          if (action) watchAction = true;
           paintLink();
           try {
-            const result = await H.call(method,method==='GET'?url+'?'+new URLSearchParams({link}):url,value);
+            const result = await H.call(method,action?url:url+'?'+new URLSearchParams({link}),value);
+            if (latest !== watchRequest) return;
             linked = result.link === link;
             watching = linked ? result : undefined;
           } catch (error) {
-            if (dialog.open) status.textContent = error.message;
+            if (dialog.open && latest === watchRequest) status.textContent = error.message;
           } finally {
-            busy = false;
+            if (action) watchAction = false;
             if (dialog.open) paintLink();
           }
         }

@@ -174,6 +174,42 @@
     return ranges;
   }
 
+  function exportsFor(reply) {
+    const actions = el('div', 'debate-files');
+    for (const format of ['docx', 'pdf']) {
+      const button = el('button', 'btn sm', 'Download ' + format.toUpperCase());
+      button.type = 'button';
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          const raw = reply._md.split('\n').slice(2).join('\n').split('\n\n**Unresolved feedback**')[0];
+          const doc = el('div');
+          doc.append(...render(raw));
+          doc.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+          doc.querySelectorAll('a').forEach(a => { if (a.href && a.textContent !== a.href) a.append(' (' + a.href + ')'); });
+          doc.querySelectorAll('tr').forEach(row => row.replaceWith([...row.cells].map(cell => cell.textContent).join(' | ') + '\n'));
+          doc.querySelectorAll('li').forEach(li => {
+            const list = li.parentElement;
+            const number = list.start + [...list.children].indexOf(li);
+            li.prepend('\n' + (list.tagName === 'OL' ? number + '. ' : '• '));
+          });
+          const text = [...doc.children].map(block => block.textContent.trim()).join('\n\n');
+          const response = await fetch('/api/chat/document', { method: 'POST', headers: { ...H.auth.headers(), 'content-type':'application/json' },
+            body: JSON.stringify({format, text}) });
+          if (!response.ok) throw new Error();
+          const a = el('a');
+          a.download = 'Helios.' + format;
+          a.href = URL.createObjectURL(await response.blob());
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        } catch { H.toast('Could not export this document'); }
+        finally { button.disabled = false; }
+      };
+      actions.append(button);
+    }
+    return actions;
+  }
+
   /* only the blocks that changed are replaced, so a selection in an earlier block survives streaming */
   function paint(reply) {
     clearTimeout(reply._mdTimer); reply._mdTimer = 0;
@@ -182,6 +218,10 @@
     const next = render(reply._md, reply._mdProjectLinks), old = [...body.childNodes];
     next.forEach((n, k) => { if (!old[k]) body.appendChild(n); else if (!old[k].isEqualNode(n)) old[k].replaceWith(n); });
     old.slice(next.length).forEach(n => n.remove());
+    const actions = reply.querySelector(':scope > .debate-files');
+    if (reply._md.startsWith('**Debate · ')) {
+      if (!actions) reply.append(exportsFor(reply));
+    } else actions?.remove();
     if (near) log.scrollTop = log.scrollHeight;
   }
   /* H.markdown(reply, raw, now): a reply's raw text lives on reply._md (Copy, Branch and Send to… hand that on);

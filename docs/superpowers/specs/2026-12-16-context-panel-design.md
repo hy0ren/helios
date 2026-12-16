@@ -1,5 +1,10 @@
 # Context panel and compaction for project windows
 
+As built (Dec 16): `harness/context-usage.ts` counts and reports, `backends/index.ts` measures and summarizes, `session.ts` runs compactions, and
+`app/sections/chats-workspace-context.js` is the panel. Two additions: a turn also compacts first when its history would otherwise be cut to fit, and an
+earlier conversation under 24,000 characters is never auto-compacted, since a summary couldn't shrink it. Tests: `brain/test/harness-context.test.ts`,
+`app/tests/context-panel.mjs` (scripted answers), `app/tests/context-live.mjs` (the Brain's own routes).
+
 Daniel's ask (Dec 16): the Context panel from Claude Code's desktop app, in Helios project windows: what fills the
 context, an "Auto-compact at" setting, expandable lists, and a Compact session button.
 
@@ -12,8 +17,8 @@ row Helios has nothing for is left out, never faked.
 - `limit` is the total context (in tokens) at which a window compacts. Session config gains `autoCompact?: number`; absent
   means Auto. It is set through the existing `POST …/config` with `{autoCompact: number | null}` (null = Auto), accepts only
   an offered option, is allowed mid-turn like `effort`, and is saved and restored with the config.
-- Auto: 64,000 for Claude, Codex and Auto; 32,000 for Free; for a local model, its own context size less the 4,096 reply
-  reserve. Auto stays low on purpose: each step re-sends the whole prompt, so a higher limit costs more of the subscription.
+- Auto: the selected model’s reported window for Claude and Codex, including when routed through Auto; 32,000 for Free; for a local model, its own context size less the 4,096 reply
+  reserve. Each step re-sends the prompt, so choose a smaller manual limit to reduce subscription usage.
 - Options: 32,000, 64,000, 100,000, 200,000, 400,000, only those that fit the model's window. Local windows offer only what fits.
 - A model's window: Claude from the `contextWindow` its result reports, Codex from `context_window` in `~/.codex/models_cache.json`,
   local from the model manager's `ctx`. Unknown: 200,000 for Claude and Codex, 32,000 for Free. A limit never exceeds the window.

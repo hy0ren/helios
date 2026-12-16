@@ -7,8 +7,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # Never the real home or vault: backup.sh --dry-run reads the vault's Chats frontmatter to build off-site excludes.
 mkdir -p "$T/home"; export HOME="$T/home" HELIOS_VAULT="$T/vault"
 
-for f in install.sh backup.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh unsync-github.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh; do bash -n "$f" || fail "syntax $f"; done
-if command -v shellcheck >/dev/null; then shellcheck install.sh backup.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh unsync-github.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh || fail shellcheck; else echo "skip shellcheck"; fi
+for f in install.sh backup.sh restore-drill.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh unsync-github.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh; do bash -n "$f" || fail "syntax $f"; done
+if command -v shellcheck >/dev/null; then shellcheck install.sh backup.sh restore-drill.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh unsync-github.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh || fail shellcheck; else echo "skip shellcheck"; fi
 
 # Agent users (Phase 5 Task 1): only syntax, the rendered sudoers and argument checks here; ops/test-agent-user.sh is the
 # Studio part. Nothing below runs as root or creates a user.
@@ -124,6 +124,83 @@ head -c 10485761 /dev/zero > "$L/brain.err.log"; echo small > "$L/tts.log"
 bash backup.sh --rotate-logs || fail "rotate-logs run"
 [ ! -s "$L/brain.err.log" ] && [ "$(stat -f %z "$L/brain.err.log.1")" = 10485761 ] || fail "big log rotated"
 [ "$(cat "$L/tts.log")" = small ] && [ ! -e "$L/tts.log.1" ] || fail "small log untouched"
+# Restore drill: a stub restic (never the real one) restores a fake snapshot into a temp folder; the drill must pass
+# when the notes match and fail loudly when a note differs, goes missing or restic itself fails. The vault is read-only.
+D=$T/drill; mkdir -p "$D/bin" "$D/tmp" "$D/vault/Helios/Notes" "$D/vault/Helios/System" "$D/snap/Helios/Notes" "$D/snap/Helios/System"
+printf 'one\n' > "$D/vault/Helios/Notes/one.md"
+printf 'two\n' > "$D/vault/Helios/Notes/two.md"
+printf 'three\n' > "$D/vault/Helios/System/three.md"
+printf 'local\n' > "$D/vault/Helios/Notes/local-only.md"   # left out of the snapshot, like an off-site backup's People/
+cp -R "$D/vault/Helios/." "$D/snap/Helios/"; rm -f "$D/snap/Helios/Notes/local-only.md"
+cat > "$D/bin/restic" <<'STUB'
+#!/usr/bin/env bash
+# Mimics the three restic calls ops/restore-drill.sh makes. DRILL_STUB_FAIL=1 simulates a broken repository,
+# DRILL_STUB_DROP=1 a restore that leaves a file the snapshot lists.
+set -euo pipefail
+[ "${DRILL_STUB_FAIL:-}" = 1 ] && { echo "stub restic: simulated failure" >&2; exit 1; }
+cmd=$1; shift
+case $cmd in
+  snapshots) printf '[{"time":"2026-12-16T03:00:00Z","tree":"t","paths":["%s"],"hostname":"studio","username":"daniel","id":"abc1234567890abcdef","short_id":"abc12345"}]\n' "$DRILL_STUB_VAULT" ;;
+  restore)
+    target=
+    while [ $# -gt 0 ]; do case $1 in --target) target=$2; shift 2 ;; *) shift ;; esac; done
+    mkdir -p "$target$DRILL_STUB_VAULT"
+    cp -R "$DRILL_STUB_SNAP/." "$target$DRILL_STUB_VAULT/"
+    if [ "${DRILL_STUB_DROP:-}" = 1 ]; then rm -f "$target$DRILL_STUB_VAULT/Helios/System/three.md"; fi ;;
+  ls) (cd "$DRILL_STUB_SNAP" && find . -type f) | sed "s|^\.|$DRILL_STUB_VAULT|" ;;
+  *) echo "stub restic: unexpected command $cmd" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$D/bin/restic"
+printf 'RESTIC_REPO=%s\nRESTIC_PASSWORD=stub-not-a-secret\n' "$D/repo" > "$D/.env"
+drill() {
+  env TMPDIR="$D/tmp" HELIOS_ENV_FILE="$D/.env" HELIOS_VAULT="$D/vault" HELIOS_RESTIC="$D/bin/restic" \
+    DRILL_STUB_VAULT="$D/vault" DRILL_STUB_SNAP="${SNAP_DIR:-$D/snap}" \
+    DRILL_STUB_FAIL="${DRILL_STUB_FAIL:-0}" DRILL_STUB_DROP="${DRILL_STUB_DROP:-0}" \
+    bash restore-drill.sh "$@"
+}
+before=$(cd "$D/vault" && find . -type f | sort | xargs shasum)
+dout=$(drill) || fail "restore drill must pass on a good restore"
+grep -qF 'PASS: 3 of 4 sampled notes identical, 1 skipped' <<<"$dout" || fail "restore drill summary: $dout"
+[ -z "$(ls -A "$D/tmp")" ] || fail "restore drill must clean up its temp folder"
+[ "$(cd "$D/vault" && find . -type f | sort | xargs shasum)" = "$before" ] || fail "restore drill must not write the vault"
+# --keep leaves the restore for inspection; --snapshot and --sample reach restic.
+dout=$(drill --snapshot abc12345 --sample 2 --keep) || fail "restore drill --snapshot/--sample/--keep"
+grep -qF 'snapshot abc12345' <<<"$dout" || fail "--snapshot must be used"
+grep -qF 'compared 2 notes' <<<"$dout" || fail "--sample must limit the comparison"
+grep -qF 'kept ' <<<"$dout" || fail "--keep must keep the temp folder"
+[ -n "$(ls -A "$D/tmp")" ] || fail "--keep kept nothing"
+rm -rf "${D:?}/tmp"/* "$D/tmp"/.[!.]* 2>/dev/null || true
+# --dry-run prints the plan and needs no .env.
+dout=$(HELIOS_ENV_FILE="$D/missing.env" bash restore-drill.sh --dry-run) || fail "restore drill --dry-run"
+for s in 'restic snapshots' 'restic restore' 'restic ls' 'RESTIC_PASSWORD_COMMAND'; do grep -qF -- "$s" <<<"$dout" || fail "drill dry-run missing: $s"; done
+# A restore that gives back a different note, a missing note, or nothing at all must fail loudly.
+mkdir -p "$D/snap-bad"; cp -R "$D/snap/." "$D/snap-bad/"; printf 'CHANGED\n' > "$D/snap-bad/Helios/Notes/two.md"
+set +e; out=$(SNAP_DIR="$D/snap-bad" drill 2>&1); code=$?; set -e
+[ "$code" = 1 ] || fail "a changed note must fail the drill"
+grep -qF 'restore drill FAILED' <<<"$out" || fail "changed note must fail loudly: $out"
+grep -qF 'Notes/two.md: differs from the vault' <<<"$out" || fail "drill must name the changed note: $out"
+[ -z "$(ls -A "$D/tmp")" ] || fail "drill must clean up after a failure too"
+set +e; out=$(DRILL_STUB_DROP=1 drill 2>&1); code=$?; set -e
+[ "$code" = 1 ] || fail "a note the restore didn't write must fail the drill"
+grep -qF 'System/three.md: missing from the restore' <<<"$out" || fail "drill must name the missing note: $out"
+mkdir -p "$D/snap-empty"
+set +e; out=$(SNAP_DIR="$D/snap-empty" drill 2>&1); code=$?; set -e
+[ "$code" = 1 ] || fail "a snapshot of another path must fail the drill"
+grep -qF 'restored nothing at' <<<"$out" || fail "drill must say nothing came back at the vault path: $out"
+mkdir -p "$D/snap-other/Helios/Other"; printf 'x\n' > "$D/snap-other/Helios/Other/x.md"
+set +e; out=$(SNAP_DIR="$D/snap-other" drill 2>&1); code=$?; set -e
+[ "$code" = 1 ] || fail "a snapshot without the vault's notes must fail the drill"
+grep -qF 'holds none of the vault' <<<"$out" || fail "drill must say the snapshot has no vault notes: $out"
+set +e; out=$(DRILL_STUB_FAIL=1 drill 2>&1); code=$?; set -e
+[ "$code" = 1 ] || fail "a failing restic must fail the drill"
+grep -qF 'restic snapshots failed' <<<"$out" || fail "drill must report the restic failure: $out"
+set +e; out=$(DRILL_STUB_FAIL=1 drill --snapshot abc12345 2>&1); code=$?; set -e
+[ "$code" = 1 ] || fail "a failing restore must fail the drill"
+grep -qF 'restic restore failed' <<<"$out" || fail "drill must report the restore failure: $out"
+# A bad snapshot id is refused before anything runs (it would reach restic's argv).
+! bash restore-drill.sh --snapshot '-x' >/dev/null 2>&1 || fail "drill accepted an option as a snapshot id"
+
 # The agents' MCP server copy: complete, and writable by no one but its owner.
 bash install.sh --mcp "$T/mcp" || fail "install.sh --mcp"
 for f in bin/helios-mcp.ts src/mcp/server.ts node_modules/@modelcontextprotocol/sdk/package.json; do [ -f "$T/mcp/$f" ] || fail "mcp copy missing $f"; done
@@ -170,7 +247,8 @@ bash -n "$T/status.sh" || fail "usage link broke the script"
 # unsync-github.sh excludes a folder via .nosync + symlink idempotently.
 mkdir -p "$T/gh/repo"
 printf 'ok\n' > "$T/gh/repo/a.txt"
-bash unsync-github.sh --dry-run --dir "$T/gh" | grep -qF "gh.nosync" || fail "unsync-github dry-run"
+bash unsync-github.sh --dry-run --dir "$T/gh" >"$T/unsync.out" || fail "unsync-github dry-run"
+grep -qF "gh.nosync" "$T/unsync.out" || fail "unsync-github dry-run"
 [ ! -L "$T/gh" ] || fail "unsync-github dry-run modified folder"
 bash unsync-github.sh --dir "$T/gh" >/dev/null || fail "unsync-github run"
 [ -L "$T/gh" ] && [ "$(readlink "$T/gh")" = "gh.nosync" ] || fail "unsync-github symlink"

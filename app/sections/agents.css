@@ -193,14 +193,12 @@
 /* below the city: needs you, latest activity, next runs */
 /* each panel sizes to its own content, so a short list no longer stretches into an empty gap */
 .sec-agents .ac-trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap);align-items:start}
-/* next runs: the time sits in a small rounded badge, like the week's day badges */
+/* next runs: the time stands beside its run */
 .sec-agents .ac-trio .ev{grid-template-columns:60px minmax(0,1fr);gap:10px;padding:8px 0}
-.sec-agents .ac-trio .ev time{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:44px;border-radius:var(--r-ctl);background:var(--raised);font:600 var(--t-md)/1 var(--num);color:var(--ink);white-space:nowrap}
+.sec-agents .ac-trio .ev time{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;font:600 var(--t-md)/1 var(--num);color:var(--ink);white-space:nowrap}
 .sec-agents .ac-trio .ev time small{display:block;margin:0;font:500 var(--t-xs)/1 var(--num);color:var(--ink-3)}
-/* needs you: each item a soft card; the first Review is the one primary, the rest sit quiet */
-.sec-agents .ac-trio .item{margin:0 0 8px;padding:10px 12px 12px;border-top:0;border-radius:var(--r-group);background:var(--raised)}
-.sec-agents .ac-trio .item:last-child{margin-bottom:0}
-.sec-agents .ac-trio .item:has(.btn-primary){box-shadow:inset 2px 0 0 var(--ember)}
+/* needs you: the first Review is the one primary, the rest sit quiet */
+.sec-agents .ac-trio .item{padding:2px 0 14px}
 
 /* ---------- activity rows ---------- */
 .sec-agents .ac-log{display:grid}
@@ -235,8 +233,6 @@
 .sec-agents .bd-room{position:relative;padding:16px 4px 18px 18px;border-top:1px solid var(--line)}
 .sec-agents .bd-room:focus-visible,.sec-agents .bd-room.attn{border-radius:var(--r-display)}
 .sec-agents .bd-room:first-child{border-top-color:transparent;padding-top:6px}
-.sec-agents .bd-room.attn{box-shadow:inset 0 0 0 1px var(--ember-line);padding-top:16px;padding-right:14px;border-top-color:transparent}
-.sec-agents .bd-room.attn + .bd-room{border-top-color:transparent}
 .sec-agents .bd-room:focus-visible{outline-offset:-3px}
 /* the facade glass in section: lit like the city's windows */
 .sec-agents .bd-room::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--tick)}
@@ -359,7 +355,7 @@
 }
 @container main (max-width:640px){
   .sec-agents .cv-labs,.sec-agents .cv-hr,.sec-agents .cv-nowt,.sec-agents .cv-keys{display:none}
-  .sec-agents .cv-list{display:block;padding:6px 14px}
+  .sec-agents .cv-list{display:block}
   .sec-agents .ac-trio{grid-template-columns:minmax(0,1fr)}
   .sec-agents .bd-rh{flex-wrap:wrap}
   .sec-agents .bd-ctl{width:100%;margin-left:0}
@@ -477,8 +473,8 @@
 /* ---------- Live activity and Schedules: one column of grouped rows (Nov 22) ---------- */
 .sec-agents .ac-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;margin:0}
 /* the filters are the shared select: the shell's input height, the shell's type size */
-.sec-agents .ac-tools .input{width:auto;min-width:168px;font-size:var(--t-sm)}
-.sec-agents .ac-log > .lgroup:first-child{margin-top:8px}
+.sec-agents .ac-tools .input{flex:0 1 168px;width:auto;min-width:0;font-size:var(--t-sm)}
+.sec-agents .ac-log > .lgroup:first-child{margin-top:36px}
 .sec-agents .ac-feed{position:relative}
 /* the freshest row: a short rounded arc mark inset from the edge, over a faint arc wash */
 .sec-agents .ac-feed.fresh{background:color-mix(in srgb,var(--arc) 7%,transparent);border-radius:var(--r-ctl)}
@@ -500,7 +496,7 @@
 
 /* Live activity: header controls centre against the title block; focusable feed rows get the shared hover and focus ring. */
 .sec-agents.view-activity .page-head{align-items:center}
-.sec-agents .lgroup-body .lrow[tabindex]{cursor:pointer;margin-inline:4px;width:calc(100% - 8px);border-radius:max(0px, calc(var(--r-group) - 5px));transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
+.sec-agents .lgroup-body .lrow[tabindex]{cursor:pointer;transition:background var(--motion-fast) var(--ease-out),transform var(--motion-fast) var(--ease-out)}
 .sec-agents .lgroup-body .lrow[tabindex]:hover,.sec-agents .lgroup-body .lrow[tabindex]:focus-visible{background:var(--hover)}
 .sec-agents .lgroup-body .lrow[tabindex]:active{background:var(--raised);transform:translateY(1px)}
 .sec-agents .lgroup-body .lrow[tabindex]:focus-visible{outline:2px solid var(--arc);outline-offset:-2px}

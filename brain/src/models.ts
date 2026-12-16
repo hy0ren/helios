@@ -18,9 +18,13 @@ export interface ModelStatus {
 }
 export const DEFAULT_MODELS: Model[] = [
   // Daniel's pick (design spec §7f, made the default Nov 19): Qwen3.8-Flash-Next, Unsloth's 4-bit UD-Q4_K_XL, about 111 GB of weights.
-  { id: 'local-general', name: 'Helios General', role: 'general', repo: 'unsloth/Qwen3.8-Flash-Next-GGUF', file: 'UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf', sizeGB: 111.334654778, ctx: 32768, port: 4111, offlineDefaultFor: ['chat', 'summarize', 'code'], revision: 'f5d175de2cf7f720d45d6064019a81fcf056e986' },
-  // Daniel's call Dec 4: no separate coder by default (Qwen3-Coder-Next trailed Flash-Next on every shared test); General writes code too.
+  { id: 'local-general', name: 'Qwen3.8 Flash Next', role: 'general', repo: 'unsloth/Qwen3.8-Flash-Next-GGUF', file: 'UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf', sizeGB: 111.334654778, ctx: 32768, port: 4111, offlineDefaultFor: ['chat', 'summarize', 'code'], revision: 'f5d175de2cf7f720d45d6064019a81fcf056e986' },
+  // Daniel's call Dec 4: no separate coder by default (Qwen3-Coder-Next trailed Flash-Next on every shared test); it writes code too.
 ];
+// Lists saved before that still hold the retired coder, and call the general model "Helios General" whatever its weights are.
+const REAL_NAMES: Record<string, string> = { [DEFAULT_MODELS[0].repo]: DEFAULT_MODELS[0].name, 'huihui-ai/Huihui-Qwen3.5-122B-A10B-abliterated-GGUF': 'Qwen3.5 122B' };
+const currentModels = (models: Model[]) => models.filter(m => !(m.name === 'Helios Coder' && m.repo === 'unsloth/Qwen3-Coder-Next-GGUF'))
+  .map(m => m.name === 'Helios General' && REAL_NAMES[m.repo] ? { ...m, name: REAL_NAMES[m.repo] } : m);
 // Daniel's chosen model per provider and per local role (System/Models.md `choices`). Claude: an alias or full name;
 // Codex / Antigravity: '' for its own default, or a model name; general/coder: a registry id with that role.
 export interface ModelChoices { claude: string; codex: string; antigravity: string; general: string; coder: string }
@@ -96,7 +100,9 @@ export class ModelManager {
     const saved = fm.choices && typeof fm.choices === 'object' ? fm.choices : {};
     const choices = Object.fromEntries(Object.entries(DEFAULT_CHOICES).map(([k, v]) => [k, typeof saved[k] === 'string' ? saved[k] : v])) as unknown as ModelChoices;
     const used = Array.isArray(fm.codexUsed) ? fm.codexUsed.filter(validModelName).slice(0, 20) : [];
-    return new ModelManager(models, log, options, vault, choices, used);
+    const current = currentModels(models), manager = new ModelManager(current, log, options, vault, choices, used);
+    if (JSON.stringify(current) !== JSON.stringify(models)) await manager.#save();
+    return manager;
   }
 
   // Daniel adds a model from chat: the commit is pinned now, shard sizes come from Hugging Face, and the weights download
@@ -167,7 +173,10 @@ export class ModelManager {
     const loaded = this.status().filter(m => m.role === role && m.loaded);
     return loaded.find(m => m.id === this.#choices[role]) ?? loaded[0];
   }
-  url(role: 'general' | 'coder'): string | null { const m = this.#loaded(role); return m ? `http://127.0.0.1:${m.port}` : null; }
+  url(role: 'general' | 'coder', id?: string): string | null {
+    const m = id ? this.status().find(item => item.id === id && item.role === role && item.loaded) : this.#loaded(role);
+    return m ? `http://127.0.0.1:${m.port}` : null;
+  }
   ctx(role: 'general' | 'coder'): number | null { const m = this.#loaded(role); return m ? this.#model(m.id).ctx : null; }
   #model(id: string): Model { const m = this.#models.find(m => m.id === id); if (!m) throw new Error(`Unknown model: ${id}`); return m; }
   #serial(fn: () => Promise<void>): Promise<void> {

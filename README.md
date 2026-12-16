@@ -13,6 +13,22 @@ The project is designed for one owner and a locally managed environment. The bra
 - **Daily workflows:** manage tasks and scheduled jobs, review events, and receive local notifications where configured. Paired devices with Web Push enabled can open a project chat from approval, completion, and failure alerts.
 - **Multiple clients:** use the same brain from the web app, Mac desktop app and companion, or `helios` terminal CLI.
 
+## Review a request with several models
+
+In a regular chat, type `/debate` and press Enter. Search for two or three reviewers, including different models from the same provider. Choose **Use reviewers**, then write your request. You can also type the command directly. The selection applies to that message. For example, try any of these requests.
+
+```
+/debate gpt+claude Draft a one-page project brief for a neighborhood garden.
+/debate gpt+gemini+claude --slides Create five slides explaining the plan.
+/debate local+coder Compare these two implementation options.
+```
+
+The picker uses the chat model catalogs and loaded local models. It inserts exact IDs such as `gpt:gpt-5.5+gpt:gpt-5.4`. A bare provider name uses the current chat or configured default. The local pair needs both models loaded. Cloud reviewers cannot join a private turn. All selected reviewers receive the request, permitted chat context and one another’s drafts and feedback.
+
+The reviewers draft concurrently, then each compares all drafts and argues for the strongest answer. A rotating editor combines the drafts and critiques. Everyone sees the critiques, checks the same candidate and reviews earlier objections on the next pass. Expand **View debate** in the live reply to read the critiques and votes. The saved chat keeps the result and any outstanding objections. Helios stops when all approve or after three rounds, showing unresolved objections if necessary. This uses up to 13 model calls for a pair or 18 for three reviewers, plus normal chat preparation. Agreement cannot guarantee accuracy.
+
+Use **Download DOCX** or **Download PDF** under the response for a plain-text document. With `--slides`, Helios creates a private Google Slides presentation only after unanimous approval on a cloud-safe turn. Enable the Slides API for the connected Google project and reconnect Google in Connectors to grant `drive.file` access. If export fails, the slide text remains in chat.
+
 In a project chat, type `@` and a saved project’s folder name to insert its path. **Link folder** also accepts a checkout on the Brain Mac, and the Mac app accepts folder drops from Finder. In a managed project chat, pick, drop, or paste files into the composer to add an attachment to the draft. Supported text attaches as an excerpt and supported images attach inline. Other files upload to the project chat, where you can preview or download them from the attachment. If the connection drops while your project chat is open, the browser keeps pending uploads locally and retries as the connection returns. You can send the draft once the uploads finish, or remove a pending attachment to send sooner. The active chat’s file permissions apply to path references.
 
 Use **+ → Project uploads** to store or download up to twenty files of 10 MiB each. Select **Preview** to inspect supported images, media, and text, browse ZIP folders, or view PDF pages on a macOS Brain. The Mac app build compiles the PDF page renderer when developer tools are installed. On a separate Brain Mac, run `npm run build:pdf-preview` to enable page navigation. The built-in preview shows the first page when the helper is absent. ZIP previews list filenames and sizes without extracting files. Select **Add to draft** to include a file in the next message. In a managed macOS project chat, Helios makes temporary copies of up to four selected uploads available to the permission-checked project shell for that turn.

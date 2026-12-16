@@ -65,6 +65,16 @@ test('stdin piped in is appended to the task; stream-json is one event per line'
   const events = r.out.trim().split('\n').map(l => JSON.parse(l)); assert.equal(events.at(-1).t, 'done'); assert.ok(events.every(e => typeof e.seq === 'number'));
 });
 
+test('stream-json leaves out live readings, which are never saved', async () => {
+  const api = {
+    create: async () => ({ id: 'chat' }), send: async () => ({ turnId: 'turn' }),
+    async *events() { yield { seq: 1, turnId: 'turn', t: 'context', percent: 5, live: true }; yield { seq: 2, turnId: 'turn', t: 'done', outcome: 'success' }; },
+  } as any;
+  let output = '';
+  await runPrint(api, { task: 'Inspect fixtures', cwd: '/tmp', mode: 'plan', backend: 'Auto', output: 'stream-json' }, { out: s => { output += s; }, err: () => {} });
+  assert.deepEqual(output.trim().split('\n').map(l => JSON.parse(l).t), ['done']);
+});
+
 test('JSON tool results follow call IDs when several calls are outstanding', async () => {
   const api = {
     create: async () => ({ id: 'chat' }), send: async () => ({ turnId: 'turn' }),

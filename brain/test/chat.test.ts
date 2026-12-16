@@ -368,3 +368,182 @@ test('custom instructions reach every chat model, and only the chat reply', asyn
   await collect(none.chat, request());
   assert.doesNotMatch(none.calls.find(x => x.prompt).prompt, /instructions:/);
 });
+
+test('debate compares drafts, revises after dissent and saves only the reviewed version', async t => {
+  const prompts: string[] = [];
+  const agent = (name: string) => async function*({ prompt }: any) {
+    prompts.push(prompt);
+    const text = prompt.includes('VERDICT') ? name === 'GPT' && !prompt.includes('fixed version') ? 'REVISE: missing date' : 'APPROVE'
+      : prompt.includes('missing date') ? 'fixed version' : name + ' draft';
+    yield {kind:'text', text}; yield {kind:'done', sessionId:'private'};
+  };
+  const f = await fixture(t,{claude:agent('Claude'),codex:agent('GPT')});
+  const events = await collect(f.chat,request('/debate gpt+claude Write an invitation'));
+  assert.equal(events.at(-1).event,'done');
+  assert.ok(prompts.some(p => p.includes('GPT draft') && p.includes('Claude draft')));
+  const [note] = await f.vault.list('Chats');
+  assert.match(note.body,/fixed version/); assert.doesNotMatch(note.body,/GPT draft/);
+  assert.equal(note.fm.sessions.claude,undefined);
+  assert.match(note.body,/2 rounds/);
+});
+test('debate refuses local data and invalid panels', async t => {
+  const f = await fixture(t);
+  for (const names of ['gpt+claude','gpt+gpt','gemini+bogus']) {
+    const events = await collect(f.chat,{...request('/debate '+names+' write'),forceLocal:names==='gpt+claude'});
+    assert.equal(events.at(-1).event,'error');
+  }
+  assert.equal(f.calls.length,0);
+});
+test('debate requires every vote and stops at three rounds without creating an unapproved deck', async t => {
+  let calls = 0, tokens = 0;
+  const agent = async function*({prompt}: any) {
+    calls++;
+    yield {kind:'text',text:prompt.includes('VERDICT') ? 'REVISE: verify costs' : '# Plan\nReview costs'};
+    yield {kind:'done'};
+  };
+  const f = await fixture(t,{claude:agent,codex:agent,slides:async()=>{ tokens++; }});
+  const events = await collect(f.chat,request('/debate gpt+claude --slides make a plan'));
+  assert.equal(calls,13);
+  assert.equal(tokens,0);
+  const response = events.find(e=>e.event==='text').data.t;
+  assert.match(response,/No consensus · 3 rounds/);
+  assert.match(response,/verify costs/);
+});
+test('Gemini uses the named model and gets only the local summary of private mail', async t => {
+  const seen: string[] = [];
+  const local = async function*(url: string, messages: any[], _signal: any, opts: any) {
+    const remote = url.startsWith('https');
+    if (remote) {
+      assert.equal(opts.auth.model,'gemini-example');
+      seen.push(JSON.stringify(messages));
+    }
+    yield {kind:'text',text:remote ? 'APPROVE' : 'Safe summary'};
+    yield {kind:'done'};
+  };
+  const f = await fixture(t,{local,geminiKey:async()=> 'test'});
+  const events = await collect(f.chat,{...request('/debate gemini:gemini-example+claude give advice'),inlineContext:[{section:'email',text:'PRIVATE_MAIL',sensitivity:'summary'}]});
+  assert.equal(events.at(-1).event,'done');
+  assert.ok(seen.length >= 3);
+  for (const prompt of seen) { assert.match(prompt,/Safe summary/); assert.doesNotMatch(prompt,/PRIVATE_MAIL/); }
+});
+test('a failed reviewer interrupts the team and never substitutes a different model', async t => {
+  const f = await fixture(t,{codex:async function*(){ yield {kind:'error',message:'private error'}; }});
+  const events = await collect(f.chat,request('/debate claude+gpt give advice'));
+  assert.equal(events.at(-1).event,'error');
+  assert.doesNotMatch(JSON.stringify(events),/private error|Unanimous/);
+  assert.equal(f.calls[0].signal.aborted,true);
+});
+test('local reviewers can debate offline without sending private content to the cloud', async t => {
+  const urls = new Set<string>();
+  const local = async function*(url:string, messages:any[]) {
+    urls.add(url);
+    yield {kind:'text',text:JSON.stringify(messages).includes('VERDICT') ? 'APPROVE' : 'Local answer'};
+    yield {kind:'done'};
+  };
+  const f = await fixture(t,{local,models:{url:(role:string)=>role},internet:async()=>false});
+  const events = await collect(f.chat,{...request('/debate local+coder help'),forceLocal:true});
+  assert.equal(events.at(-1).event,'done');
+  assert.deepEqual([...urls].sort(),['coder','general']);
+  assert.equal(f.calls.length,0);
+  assert.equal((await f.vault.list('Chats'))[0].fm.sensitivity,'local');
+});
+test('only the unanimously approved slide content reaches Google and a failed export retains it', async t => {
+  const agent = async function*({prompt}: any) {
+    yield {kind:'text',text:prompt.includes('VERDICT') ? 'APPROVE' : '# Brief\nOne idea'};
+    yield {kind:'done'};
+  };
+  const sent: string[] = [];
+  const f = await fixture(t,{claude:agent,codex:agent,slides:async (content:string)=>{
+    sent.push(content); throw new Error('secret provider error');
+  }});
+  const events = await collect(f.chat,request('/debate gpt+claude --slides make a brief'));
+  assert.equal(events.at(-1).event,'done');
+  assert.deepEqual(sent,['# Brief\nOne idea']);
+  const [note] = await f.vault.list('Chats');
+  assert.match(note.body,/One idea[\s\S]*export failed/);
+  assert.doesNotMatch(note.body,/secret provider/);
+});
+test('stopping during a review cancels all parallel voters', async t => {
+  const waiting: AbortSignal[] = [];
+  const agent = async function*({prompt,signal}: any) {
+    if (prompt.includes('VERDICT')) {
+      waiting.push(signal);
+      if (waiting.length === 2) queueMicrotask(()=>f.chat.stop(id));
+      await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+      return;
+    }
+    yield {kind:'text',text:'draft'}; yield {kind:'done'};
+  };
+  let id = '';
+  const f = await fixture(t,{claude:agent,codex:agent,replyMs:2000});
+  const events = [];
+  for await (const event of f.chat.stream(request('/debate gpt+claude plan'),new AbortController().signal)) {
+    if (event.event === 'meta') id = String(event.data.chatId);
+    events.push(event);
+  }
+  assert.equal(waiting.length,2);
+  assert.ok(waiting.every(signal=>signal.aborted));
+  assert.equal(events.at(-1)?.event,'error');
+  assert.ok(!events.some(e=>e.event==='text'));
+});
+test('all three selected reviewers must approve the same candidate before Slides creation', async t => {
+  const votes: string[] = [], created: string[] = [];
+  const answer = (name: string, prompt: string) => {
+    if (prompt.includes('VERDICT')) {
+      assert.match(prompt,/"candidate":"# Shared"/);
+      votes.push(name);
+      return 'APPROVE';
+    }
+    return prompt.includes('Compare these proposals') ? '# Shared' : name + ' draft';
+  };
+  const agent = (name: string) => async function*({prompt}: any) {
+    yield {kind:'text',text:answer(name,prompt)}; yield {kind:'done'};
+  };
+  const f = await fixture(t,{
+    claude:agent('claude'), codex:agent('gpt'), geminiKey:async()=> 'test',
+    local:async function*(url:string, messages:any[]) {
+      yield {kind:'text',text:url.startsWith('https') ? answer('gemini',messages.at(-1).content) : 'Title'};
+      yield {kind:'done'};
+    },
+    slides:async (content:string)=>{
+      assert.deepEqual(votes.sort(),['claude','gemini','gpt']);
+      created.push(content);
+      return '[Open Google Slides](https://docs.google.com/presentation/d/example/edit)';
+    }
+  });
+  const events = await collect(f.chat,request('/debate gpt+claude+gemini --slides explain gravity'));
+  assert.deepEqual(created,['# Shared']);
+  assert.match(events.find(e=>e.event==='text').data.t,/Open Google Slides/);
+});
+test('two versions from one provider run concurrently and exchange critiques before editing', async t => {
+  const calls: any[] = [];
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  const codex = async function*({model,prompt}:any) {
+    calls.push({model,prompt});
+    if (calls.length === 2) release();
+    await ready;
+    const text = prompt.includes('VERDICT') ? 'APPROVE' : prompt.includes('PEER REVIEW') ? 'critique by '+model :
+      prompt.includes('Compare these proposals') ? 'merged' : 'draft by '+model;
+    yield {kind:'text',text}; yield {kind:'done'};
+  };
+  const f = await fixture(t,{codex});
+  const events = await collect(f.chat,request('/debate GPT:alpha+gpt:beta answer'));
+  assert.equal(events.at(-1).event,'done');
+  assert.deepEqual(calls.slice(0,2).map(c=>c.model).sort(),['alpha','beta']);
+  for (const {prompt} of calls.slice(2,4)) {
+    assert.match(prompt,/draft by alpha/); assert.match(prompt,/draft by beta/);
+  }
+  for (const {prompt} of calls.slice(4)) {
+    assert.match(prompt,/critique by alpha/); assert.match(prompt,/critique by beta/);
+  }
+});
+test('a default and its explicit model cannot vote twice, including local role fallback', async t => {
+  const f = await fixture(t);
+  for (const reviewers of ['claude+claude:sonnet','local+coder','gpt:--flag+claude','gpt:alpha+gpt:alpha']) {
+    const events = await collect(f.chat,request('/debate '+reviewers+' do this'));
+    assert.equal(events.at(-1).event,'error');
+    assert.equal(events.length,1);
+  }
+  assert.equal(f.calls.length,0);
+});

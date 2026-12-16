@@ -37,7 +37,7 @@
 .segbar>i.flat{background:var(--tick-hi)}
 
 /* ---------- stat card: a quiet raised card around an h.stat readout ---------- */
-.stat-card{display:grid;align-content:start;gap:8px;min-width:0;padding:10px 12px;border-radius:var(--r-group);background:var(--raised)}
+.stat-card{display:grid;align-content:start;gap:6px;min-width:0}
 .stat-card>.meter{margin-top:2px}
 
 /* ---------- day badge: the date number over its weekday, in a small rounded tile ---------- */

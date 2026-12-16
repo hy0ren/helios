@@ -7,7 +7,7 @@ export class BrainUnavailable extends Error {
   constructor() { super("The brain isn't running. Start it with `npm start` in the Helios folder."); }
 }
 export interface BrainEvent { event: string; data: Record<string, unknown> }
-export interface StreamOptions { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown; signal?: AbortSignal; onOpen?(): void }
+export interface StreamOptions { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown; signal?: AbortSignal; timeoutMs?: number; onOpen?(): void }
 type SocketStats = { uid: number; mode: number; isSocket?: () => boolean; isDirectory?: () => boolean };
 type Inspect = { lstat(path: string): Promise<SocketStats> };
 
@@ -50,7 +50,7 @@ export function createBrain(options: { socket?: string; timeoutMs?: number } = {
           resolve(res);
         }
       });
-      req.setTimeout(options.timeoutMs ?? 120_000, () => req.destroy(new Error('Helios request timed out')));
+      req.setTimeout(options_.timeoutMs ?? options.timeoutMs ?? 120_000, () => req.destroy(new Error('Helios request timed out')));
       req.on('error', error => {
         if (['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? '')) reject(new BrainUnavailable());
         else reject(error);
@@ -58,8 +58,8 @@ export function createBrain(options: { socket?: string; timeoutMs?: number } = {
       req.end(body);
     });
   }
-  async function json(path: string, body?: unknown, method?: 'PATCH', signal?: AbortSignal): Promise<any> {
-    const res = await open(path, { body, method, signal });
+  async function json(path: string, body?: unknown, method?: 'PATCH', signal?: AbortSignal, timeoutMs?: number): Promise<any> {
+    const res = await open(path, { body, method, signal, timeoutMs });
     try {
       let text = '';
       res.setEncoding('utf8');
@@ -100,7 +100,7 @@ export function createBrain(options: { socket?: string; timeoutMs?: number } = {
       if (pending || data.length) throw new Error('Incomplete Helios stream event');
     } finally { res.destroy(); }
   }
-  return { get: (path: string, signal?: AbortSignal) => json(path, undefined, undefined, signal), post: (path: string, body: unknown) => json(path, body), patch: (path: string, body: unknown) => json(path, body, 'PATCH'), stream };
+  return { get: (path: string, signal?: AbortSignal) => json(path, undefined, undefined, signal), post: (path: string, body: unknown, timeoutMs?: number) => json(path, body, undefined, undefined, timeoutMs), patch: (path: string, body: unknown) => json(path, body, 'PATCH'), stream };
 }
 
 export const brain = createBrain();

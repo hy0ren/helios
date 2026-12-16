@@ -9,7 +9,7 @@ import type { Skills } from '../skills.ts';
 import type { Tool } from '../tools/index.ts';
 import { LINKED_PROJECT_HISTORY_TOOL, PROJECT_HISTORY_TOOL } from '../tools/history.ts';
 import type { Backend, HarnessConfig, HarnessContext, HarnessEvent, HistoryMessage } from '../session.ts';
-import { completion, fitTools, localHistory, localTurn, messageTokens, type Complete, type LocalMessage } from './local.ts';
+import { completion, fitTools, localEffort, localHistory, localTurn, messageTokens, type Complete, type LocalMessage } from './local.ts';
 import { ask, cloudTurn, protocol, CapHit, SensitivityRaised, type Provider } from './cloud.ts';
 import { historyLine, historyNotice, portableHistory } from './history.ts';
 import { baseTokens, checkedSummary, CompactError, contextLimit, contextModel, historyBudget, summaryPrompt, tokensOf, type ContextBase, type ContextItem, type ContextModel } from '../context-usage.ts';
@@ -81,6 +81,7 @@ export function createBackendFactory(o: BackendOptions) {
     // The switches the menu shows for this window's choice; a value kept from an earlier choice (say Fast, then Auto) does nothing.
     const fast = (config.backend === 'Claude' || config.backend === 'Codex') && !!config.fast, ultra = config.backend === 'Codex' && !!config.ultra;
     const thinking = !(config.backend === 'Local general' || config.backend === 'Local coder') || config.thinking !== false;
+    const pace = localEffort(config.effort);   // a local reply's prompt and token budget follow the saved effort
     const localReady = () => !!(o.models.url('coder') || o.models.url('general'));
     const cloudName = async (target: 'claude' | 'codex') => (config.backend.toLowerCase() === target ? config.model : undefined) ?? (await o.models.choices?.() ?? DEFAULT_CHOICES)[target];
     // The chosen model's provider, with the levels it lacks clamped or dropped, same as chat (never ultra on Claude).
@@ -193,30 +194,33 @@ export function createBackendFactory(o: BackendOptions) {
           readProjectHistory: tools.some(t=>t.name===PROJECT_HISTORY_TOOL) ? ctx.readProjectHistory : undefined,
           readLinkedProjectHistory: tools.some(t=>t.name===LINKED_PROJECT_HISTORY_TOOL) ? ctx.readLinkedProjectHistory : undefined };
         const { system, base: baseOf, mentioned } = await assemble(scoped, text);
-        // Counting and limits are for the window's own turns; a subagent's conversation keeps the fixed history budget.
+        // Subagents use their own model’s budget without reporting usage to the parent window.
         async function limits(target: Target, offered = tools) {
-          if (!ctx.onModelCall) return;
           const model = await modelOf(target), base = baseOf(offered, target === 'claude' || target === 'codex'), taken = baseTokens(base) + mentioned, { limit } = contextLimit(model, config.autoCompact);
           return { model, base, historyBytes: historyBudget(limit, taken + tokensOf(text)), room: Math.floor(model.cap * 0.9) - taken };   // room: what the model itself can still hold
         }
         // A local or Free call, with older tool output fitted to the model and the prompt counted.
         function counted(l: Awaited<ReturnType<typeof limits>>, run: (m: LocalMessage[], t: Parameters<Complete>[1], s: AbortSignal, tokens: (n: number) => void) => ReturnType<Complete>): Complete {
           return async function* (m, t, s) {
-            const sent = l ? fitTools(m, l.room) : m;
+            const sent = fitTools(m, l.room);
             let tokens: number | undefined, reply = '', next;
             const it = run(sent, t, s, n => { tokens = n; });
             while (!(next = await it.next()).done) { if ('text' in next.value) reply += next.value.text; yield next.value; }
-            if (l) await ctx.onModelCall?.({ model: l.model, base: l.base, messages: messageTokens(sent) + mentioned, reply: tokensOf(reply + (next.value.length ? JSON.stringify(next.value) : '')), tokens });
+            await ctx.onModelCall?.({ model: l.model, base: l.base, messages: messageTokens(sent) + mentioned, reply: tokensOf(reply + (next.value.length ? JSON.stringify(next.value) : '')), tokens });
             return next.value;
           };
         }
         // done: this turn's cloud tool calls and results, so a local fallback continues from them instead of redoing them.
         const steps = { used: 0 }, done: LocalMessage[] = [];
         async function* local(role: 'general' | 'coder', extra: string[] = [], messages?: LocalMessage[]): AsyncIterable<HarnessEvent> {
-          // An unloaded coder falls back to the general model; say so rather than switch silently.
-          if (role === 'coder' && !o.models.url('coder') && o.models.url('general')) yield { t: 'backend', target: 'local-general', reason: "Local coder isn't loaded; using Local general" };
+          // A role that isn't loaded uses the other one; say so rather than switch silently.
+          const other = role === 'coder' ? 'general' : 'coder';
+          if (!o.models.url(role) && o.models.url(other)) {
+            yield { t: 'backend', target: other === 'coder' ? 'local-coder' : 'local-general', reason: `Local ${role} isn't loaded; using Local ${other}` };
+            role = other;
+          }
           const l = await limits(role === 'general' ? 'local-general' : 'local-coder');
-          yield* localTurn(counted(l, (m, t, s, tokens) => { const u = o.models.url(role) ?? o.models.url('general'); if (!u) throw new Error('Local model unavailable'); return completion(u, m, t, s, undefined, { chat_template_kwargs: { enable_thinking: thinking } }, tokens); }), tools, messages ?? [...localHistory(scoped, system, text, l?.historyBytes), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
+          yield* localTurn(counted(l, (m, t, s, tokens) => { const u = o.models.url(role) ?? o.models.url(other); if (!u) throw new Error('Local model unavailable'); return completion(u, m, t, s, undefined, { chat_template_kwargs: { enable_thinking: thinking } }, tokens, pace.maxTokens); }), tools, messages ?? [...localHistory(scoped, system + pace.step, text, l.historyBytes), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
         }
         async function* handoff(messages?: LocalMessage[]) {
           const role = !o.models.url('general') && o.models.url('coder') ? 'coder' : 'general';
@@ -234,9 +238,9 @@ export function createBackendFactory(o: BackendOptions) {
           const { model, provider } = await cloudProvider(target), l = await limits(target), claude = target === 'claude';
           const called = async ({ messages, reply, usage }: { messages: number; reply: number; usage?: Usage }) => {
             if (claude && usage?.window) claudeWindows.set(model, usage.window);
-            if (l) await ctx.onModelCall?.({ model: claude ? contextModel('claude', claudeWindows.get(model)) : l.model, base: l.base, messages: messages + mentioned, reply, tokens: usage?.input });
+            await ctx.onModelCall?.({ model: claude ? contextModel('claude', claudeWindows.get(model)) : l.model, base: l.base, messages: messages + mentioned, reply, tokens: usage?.input });
           };
-          try { yield* cloudTurn(provider, tools, system, scoped, text, steps, done, { historyBytes: l?.historyBytes, room: l?.room, called }); return; }
+          try { yield* cloudTurn(provider, tools, system, scoped, text, steps, done, { historyBytes: l.historyBytes, room: l.room, called }); return; }
           catch (e) {
             if (e instanceof SensitivityRaised) {
               if (hasImages) throw new Error('Image turn stopped because sensitivity increased');
@@ -255,7 +259,7 @@ export function createBackendFactory(o: BackendOptions) {
           const free = o.free;
           const guard = () => { if (ctx.getSensitivity() !== 'cloud') throw new SensitivityRaised(); };
           const freeTools = tools.filter(t => !FREE_BAN.includes(t.name)), l = await limits('free', freeTools);
-          const msgs: LocalMessage[] = [...localHistory(scoped, system, text, l?.historyBytes), ...done, ...(done.length ? [CONTINUE] : []).map(content => ({ role: 'user' as const, content }))];
+          const msgs: LocalMessage[] = [...localHistory(scoped, system, text, l.historyBytes), ...done, ...(done.length ? [CONTINUE] : []).map(content => ({ role: 'user' as const, content }))];
           const freeCtx = { ...scoped, runTool: (n: string, i: unknown) => FREE_BAN.includes(n) ? Promise.resolve({ ok: false, output: NO_DISPATCH }) : scoped.runTool(n, i) } as HarnessContext;
           let shown = '';
           try {

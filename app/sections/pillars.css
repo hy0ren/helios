@@ -11,6 +11,7 @@
 .sec-pillars.view-overview .pillar-title:active,.sec-pillars.view-overview .lrow:active{background:var(--raised);transition-duration:0s}
 .sec-pillars.view-overview .pillar-pages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));gap:2px 4px;margin:0;padding:6px 0 0;border-top:1px solid var(--line);list-style:none}
 .sec-pillars.view-overview .pillar-pages>li:last-child:nth-child(odd){grid-column:1/-1}
+.sec-pillars.view-overview .pillar-pages .lrow{width:100%;margin-inline:0}
 .sec-pillars.view-overview .lrow{height:100%;min-height:44px;gap:4px;padding:4px;border-radius:var(--r-ctl);flex-wrap:nowrap}
 .sec-pillars.view-overview .lrow:focus-visible{background:var(--hover);outline-offset:-2px}
 .sec-pillars.view-overview .lrow-trail{width:auto}

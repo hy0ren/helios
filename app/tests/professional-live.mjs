@@ -80,7 +80,7 @@ try {
   await page.evaluate(() => Helios.navigate('pillars', 'professional:Academic'));
   await main.getByText('Projected term GPA is 3.70.', { exact: false }).waitFor();
   assert.match(await main.textContent(), /Stochastic processes is your lowest class/);
-  await main.locator('[data-pillar-plot="academic-grades"]').getByRole('button', { name: 'Algorithms, 95%' }).click();
+  await main.locator('[data-pillar-plot="academic-grades"]').getByRole('button', { name: 'Algorithms 95%', exact: true }).click();
 
   await page.evaluate(() => Helios.navigate('pillars', 'professional'));
   await main.getByText('Answer by').first().waitFor();

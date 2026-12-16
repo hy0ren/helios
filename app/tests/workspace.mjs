@@ -619,7 +619,7 @@ try {
     assert.equal(await page.locator('.ws-tab:focus').innerText(),titles[B]);
     assert.equal(await page_(),B);
     await win(B).locator('textarea').fill('Draft survives closing the tab');
-    await tabRow(B).getByRole('button',{name:'Close Bravo',exact:true}).click();
+    await tabRow(B).locator('.ws-tab-close').click();
     await tabRow(B).waitFor({state:'detached'});
     await tabRow(A).locator('.ws-tab').click({button:'right'});
     await page.getByRole('menuitem',{name:'Reopen closed chat tab'}).click();
@@ -3187,10 +3187,16 @@ try {
   await pr.getByRole('heading', { name:'#42 Improve the editor' }).waitFor();
   const watcher = pr.getByRole('button',{name:'Watch pull request',exact:true});
   const stopWatching = pr.getByRole('button',{name:'Stop watching',exact:true});
+  /* the toggle is live once the dialog's watch state has loaded; the dialog opens that load, so wait for it */
+  const watchReady = () => page.waitForFunction(() => {
+    const toggle = document.querySelector('dialog[open] [data-pull-watch]');
+    return !!toggle && !toggle.hidden && !toggle.disabled;
+  });
   const watchEndpoint = server.url+'/api/harness/sessions/'+reviewId+'/pull/watch';
   assert.equal((await fetch(watchEndpoint)).status,401);
   assert.equal((await fetch(watchEndpoint,{method:'POST',headers:{'content-type':'application/json'},body:'{"enabled":true}'})).status,403);
   const watchNotices = async()=> (await log.all()).filter(e=>e.type==='notify'&&e.by==='GitHub'&&e.link?.[1]===reviewId);
+  await watchReady();
   await watcher.click();
   await stopWatching.waitFor();
   await until(()=>watchPolls>=2,'watch poll after baseline');
@@ -3206,6 +3212,7 @@ try {
   await stopWatching.click();
   await watcher.waitFor();
   assert.equal((await harness.pullWatch(reviewId)).enabled,false);
+  await watchReady();
   await watcher.click();
   await stopWatching.waitFor();
   await prView.selectOption('files');
@@ -3242,6 +3249,7 @@ try {
   await page.evaluate(id=>Helios.workspace.open({kind:'project',id},'focus'),gitId);
   await sessionMenu.click();
   await page.getByRole('menuitem',{name:'Review linked pull request',exact:true}).click();
+  await watchReady();
   await watcher.click();
   await stopWatching.waitFor();
   assert.equal((await harness.pullWatch(gitId)).enabled,true);
@@ -3984,7 +3992,7 @@ try {
     Helios.workspace.windows().find(win=>win.leaf.id===id).pane.applySession(summary);
   },sideParent);
   await page.reload(); await signedIn();
-  await page.locator('.ws-win.focus').getByRole('button',{name:/^Model: Codex,/}).waitFor();
+  await page.locator('.ws-win.focus').getByRole('button',{name:/^Model: Codex\b/}).waitFor();
   assert.equal(await parentComposer.inputValue(),preservedDraft+'\n\nSide chat reply\n\nA private detail from the side chat');
   await page.locator('.ws-win.focus').getByRole('button',{name:'Send',exact:true}).click();
   await page.getByText('This draft contains local-only data. Choose a local model to send it.',{exact:true}).waitFor();

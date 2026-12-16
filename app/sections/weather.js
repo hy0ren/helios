@@ -688,7 +688,7 @@
       `<h1 class="wxs-h">${headline(D)}</h1><p class="wxs-cue">Drag the timeline under the sky to see any hour.</p>${skyStage(D)}` +
       `<div class="wxs-timeline"><div class="wxs-stakes">${stakes(D)}</div><input type="range" class="wxs-scrub" min="0" max="96" step="1" value="0" aria-label="Time in the next ${Math.round(D.span / 3600)} hours" aria-valuetext="${esc(frame(D, 0).aria)}"></div>` +
       `<div class="wxs-under"><span class="wxs-at num">Now</span><dl class="wxs-facts">${facts(first)}</dl></div></section>`;
-    const days = first.days && first.days.length ? h.panel(`Next ${first.days.length} days`, esc(first.city), `<div class="wx-week">${week(first)}</div>`, { status: 'none', cls: 'wx-days liquid' }) : '';
+    const days = first.days && first.days.length ? h.panel(`Next ${first.days.length} days`, esc(first.city), `<div class="wx-week">${week(first)}</div>`, { status: 'none', cls: 'wx-days' }) : '';
     return `<div class="wxs-page" style="${lightVars(skyPositions(first.lat, first.lon, Date.now()))}">${lead}</div><div class="stack wx-below">${days}${cityBoard(cities, first)}</div>`;
   }
   H.addViews('briefing', { weather: {

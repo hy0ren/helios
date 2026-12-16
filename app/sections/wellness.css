@@ -173,8 +173,7 @@
 .wl-count span{font-size:var(--t-sm);color:var(--ink-2);line-height:1.35;white-space:nowrap}
 .wl-sess{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:14px;align-items:center;padding:8px 8px;margin:0 -8px;border-top:1px solid var(--line);border-radius:0}
 .wl-sess:first-child{border-top-color:transparent}
-.wl-sess.today{background:var(--raised);border-radius:var(--r-ctl);border-top-color:transparent}
-.wl-sess.today+.wl-sess{border-top-color:transparent}
+.wl-sess.today .wl-sd :is(span,b){color:var(--arc-hi)}
 .wl-sd{display:grid;justify-items:center;line-height:1.1}
 .wl-sd span{font-size:var(--t-xs);color:var(--ink-3)}
 .wl-sd b{font:600 var(--t-lg)/1.1 var(--num);color:var(--ink)}

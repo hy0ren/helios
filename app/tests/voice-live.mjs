@@ -85,7 +85,7 @@ try {
   await page.evaluate(() => Helios.navigate('command', 'overview'));
   await page.locator('.ov-mic').waitFor();
   assert.match(await page.locator('.ov-left > .mfd').first().innerText(), /Needs you[\s\S]*All clear/, 'Needs you stays on Overview when nothing is waiting');
-  assert.deepEqual((await page.locator('.ov-col > .mfd h2').allTextContents()), ['Needs you', 'Email', 'Projects', 'Today', 'Plan limits', 'Training', 'Running now', 'Agent city', 'Markets', 'People'], 'every Overview card draws on an empty vault');
+  assert.deepEqual((await page.locator('.ov-col > .mfd h2').allTextContents()), ['Needs you', 'Running now', 'Agent city', 'Today', 'Markets', 'People'], 'every Overview card draws on an empty vault');
   assert.equal(await page.locator('[data-voice-wake], .ov-wake').count(), 0, 'no wake word controls');
 
   // Holding Ctrl records real audio; recognition offline says so, and typing stays available.

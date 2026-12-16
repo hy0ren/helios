@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBrain, checkSocket } from '../src/brain.ts';
+import { sessions } from '../src/session.ts';
 import { Vault } from '../../brain/src/vault.ts';
 import { EventLog } from '../../brain/src/log.ts';
 import { Index } from '../../brain/src/index-db.ts';
@@ -138,4 +139,12 @@ test('HTTP failures fail ask; done ends a stream without waiting for server EOF'
   const f = await sseFixture(res => res.write('event: text\ndata: {"t":"finished"}\n\nevent: done\ndata: {}\n\n'));
   try { const r = await run(f.socket, ['ask', 'hello']); assert.equal(r.code, 0); assert.equal(r.out, 'finished\n'); }
   finally { await f.close(); }
+});
+test('a compaction outlasts the request timeout other calls keep', async () => {
+  const f = await sseFixture(res => { const timer = setTimeout(() => res.end('{"before":2,"after":1}'), 150); res.on('close', () => clearTimeout(timer)); });
+  try {
+    const api = sessions(createBrain({ socket: f.socket, timeoutMs: 40 }));
+    assert.deepEqual(await api.compact('chat-1'), { before: 2, after: 1 });
+    await assert.rejects(api.interrupt('chat-1'), /timed out/);
+  } finally { await f.close(); }
 });

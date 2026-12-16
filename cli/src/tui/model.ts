@@ -6,10 +6,11 @@ export type Item = { turnId: string } & (
   | { kind: 'tool'; id: string; name: string; input: any; ok?: boolean; summary?: string; diff?: string; started: number; ended?: number; sub?: string }
   | { kind: 'note'; text: string; tone: 'error' | 'info' });
 export interface Permission { id: string; name: string; input: any; reason: string }
-export interface View { items: Item[]; seq: number; state: string; permission: Permission | null; backend: string; backendSeq: number; reason: string; outcome?: string }
-export const emptyView = (): View => ({ items: [], seq: 0, state: 'idle', permission: null, backend: '', backendSeq: 0, reason: '' });
+export interface View { items: Item[]; seq: number; state: string; permission: Permission | null; backend: string; backendSeq: number; reason: string; outcome?: string; context: number | null }
+export const emptyView = (): View => ({ items: [], seq: 0, state: 'idle', permission: null, backend: '', backendSeq: 0, reason: '', context: null });
 
 export function apply(view: View, e: WireEvent, now = Date.now()): View {
+  if (e.t === 'context') return { ...view, context: e.percent };
   if (e.seq <= view.seq) return view;
   const v: View = { ...view, seq: e.seq, items: [...view.items] };
   const last = v.items.at(-1);
@@ -32,6 +33,11 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
       v.state = 'idle';
       break;
     }
+    // Tied to the last turn it covers, so rewinding past that turn takes the note away too.
+    case 'compacted':
+      if (v.context !== null) v.context = Math.round(v.context * e.after / e.before);   // until the next reading
+      v.items.push({ kind: 'note', text: `Earlier messages summarized, ${tokens(e.before)} to ${tokens(e.after)} tokens`, tone: 'info', turnId: e.through });
+      break;
     case 'text': if (last?.kind === 'helios' && last.turnId === e.turnId) v.items[v.items.length - 1] = { ...last, text: last.text + e.v }; else v.items.push({ kind: 'helios', text: e.v, turnId:e.turnId }); break;
     // sub: the role of the subagent that ran this step; it renders under that subagent's task line.
     case 'tool_call': v.items.push({ kind: 'tool', id: e.id, turnId: e.turnId, name: e.name, input: e.input, started: now, ...(typeof e.sub === 'string' ? { sub: e.sub } : {}) }); break;
@@ -53,6 +59,7 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
   return v;
 }
 
+export const tokens = (n: number) => n < 1000 ? String(n) : n < 999_500 ? `${Number((n / 1000).toFixed(1))}K` : `${Number((n / 1e6).toFixed(1))}M`;
 // One-line tool labels: verb plus target, like the spec's transcript.
 export function toolLine(name: string, input: any): [string, string] {
   const s = (x: unknown) => typeof x === 'string' ? x : '';

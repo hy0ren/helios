@@ -38,6 +38,9 @@ test('load waits for health, loopback arguments, status/url and unload', async t
   assert.deepEqual(args, ['-m', await realpath(join(dir, 'weights/owner/model/model.gguf')), '--host', '127.0.0.1', '--port', String(model.port), '-c', '1024', '--jinja']);
   assert.deepEqual(manager.status(), [{ id: 'general', name: 'Helios General', role: 'general', loaded: true, port: model.port, memGB: 1.25, sizeGB: 1, state: 'ready' }]);
   assert.equal(manager.url('general'), `http://127.0.0.1:${model.port}`);
+  assert.equal(manager.url('general', 'general'), manager.url('general'));
+  assert.equal(manager.url('general', 'another'), null);
+  assert.equal(manager.url('coder', 'general'), null);
   await manager.unload('general'); assert.equal(manager.status()[0].loaded, false);
   assert.throws(() => process.kill(pid, 0));
   assert.deepEqual(events.map(e => e.type), ['system', 'system']);
@@ -127,6 +130,21 @@ test('missing files/shards refuse load and defaults are persistent registry data
   const m = DEFAULT_MODELS[0]; const file = join(vault.root, `../weights/${m.repo}/${m.file}`);
   await mkdir(join(file, '..'), { recursive: true }); await writeFile(file, 'first shard');
   await assert.rejects(defaults.load(m.id), /00002-of-00004/);
+});
+
+test('a list saved before Dec 4 loses the retired coder and shows what the general model is; models Daniel added stay', async t => {
+  const { manager, vault, log } = await fixture(t); await manager.close();
+  const coder = { ...DEFAULT_MODELS[0], id: 'local-coder', name: 'Helios Coder', role: 'coder', repo: 'unsloth/Qwen3-Coder-Next-GGUF', file: 'Qwen3-Coder-Next-Q4_K_M.gguf', port: 4112 };
+  const reopen = async (models: object[]) => {
+    const note = await vault.read('System/Models.md'); await vault.write(note.path, { ...note.fm, models }, note.body);
+    const m = await ModelManager.create(vault, log); await m.close();
+    const saved = (await vault.read('System/Models.md')).fm.models.map((x: any) => [x.id, x.name]);
+    assert.deepEqual(m.status().map(x => [x.id, x.name]), saved); return saved;
+  };
+  const old = { ...DEFAULT_MODELS[0], name: 'Helios General' };
+  assert.deepEqual(await reopen([old, coder]), [['local-general', 'Qwen3.8 Flash Next']]);
+  assert.deepEqual(await reopen([{ ...old, repo: 'huihui-ai/Huihui-Qwen3.5-122B-A10B-abliterated-GGUF' }]), [['local-general', 'Qwen3.5 122B']], 'older weights are named as they are');
+  assert.deepEqual(await reopen([{ ...old, name: 'Mine' }, { ...coder, id: 'local-mine', name: 'My coder' }]), [['local-general', 'Mine'], ['local-mine', 'My coder']]);
 });
 
 test('occupied port is refused instead of trusting another health endpoint', async t => {

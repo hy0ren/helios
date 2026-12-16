@@ -21,13 +21,15 @@ git diff | helios -p "review this"          # piped input is appended to the tas
 
 Flags: `--model Auto|Claude|Codex|"Local general"|"Local coder"`, `--mode default|acceptEdits|plan`, `--plain` (no color or box drawing; `NO_COLOR` does the same), `--theme apollo` (light terminals; detected from `COLORFGBG` otherwise). `HELIOS_REDUCED_MOTION=1` stops the core glyph breathing.
 
-In the session: Enter sends, a trailing `\` starts a new line, ↑/↓ walk history, Ctrl+R finds an earlier prompt, Tab completes `/commands` and `@files`, Esc interrupts the turn, Shift+Tab cycles the mode, Ctrl+C clears the input (twice leaves; the session keeps running in the brain). A permission card takes `y` (allow once), `a` (always, when a safe rule exists) or `n` (deny).
+In the session: Enter sends, a trailing `\` starts a new line, ↑/↓ walk history, Ctrl+R finds an earlier prompt, Tab completes `/commands` and `@files`, Esc interrupts the turn or a `/compact`, Shift+Tab cycles the mode, Ctrl+C clears the input (twice leaves; the session keeps running in the brain). A permission card takes `y` (allow once), `a` (always, when a safe rule exists) or `n` (deny).
 
 Switching models: `/model claude`, `/model codex`, `/model local` (Local coder), `/model general` or `/model auto`; Tab completes the name, and `/model` alone shows the current one. A switch works mid-turn and applies from the next turn; the new model sees the whole session so far. `--model` takes the same names. Mode and folder changes (`/mode`, Shift+Tab, `/add-dir`) wait until the turn ends or you press Esc, because they change what a running turn may do.
 
 How turns run: Claude and Codex keep their own tools off; each model call returns a JSON reply that can batch up to 8 tool calls with a one-line note, and Helios runs every call through its permission check and sandbox. Older tool output is trimmed in later calls (the newest six results stay whole) so long tasks stay fast. Prompts go to the CLIs over stdin. Every model gets the same brief: work in this folder, look before changing, make small matching edits, run the tests, never work around a refusal, and finish with what changed and what was checked. In plan mode the brief asks for a plan instead of changes.
 
-Commands: `/model`, `/mode`, `/add-dir`, `/clear`, `/resume`, `/status`, `/init` (drafts `HELIOS.md`), `/copy`, `/help`, `/exit`. `!<command>` runs a shell command yourself; its output stays in the transcript and is not sent to the model.
+Commands: `/model`, `/mode`, `/add-dir`, `/clear`, `/context` (what fills the context, and when Helios summarizes it), `/compact` (summarize older messages now), `/resume`, `/status`, `/init` (drafts `HELIOS.md`), `/copy`, `/help`, `/exit`. `!<command>` runs a shell command yourself; its output stays in the transcript and is not sent to the model.
+
+The status line's `context` gauge is the same percentage `/context` gives. It updates after each model call and is measured again when a turn ends; a narrow terminal shows only the number, and `—` means there is no reading (Cursor, OpenCode, Hermes and Antigravity keep their own context).
 
 Project memory: `HELIOS.md`, `AGENTS.md` and `CLAUDE.md` in the folder are added to every turn's system prompt. `@note:<name>`, `@briefing` and `@project:<name>` pull vault notes in; a private note switches the session to local models before any cloud call.
 

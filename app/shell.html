@@ -41,7 +41,7 @@
 :root{
   color-scheme:dark;
   --void:#080A0E; --bezel:#0D1016; --display:#13161E; --raised:#1A1F2A; --hover:#222836;
-  --line:#1E2430; --line-2:#2C3445; --tick:#3F4A5E; --tick-hi:#6D7A90;
+  --line:#1E2430; --hair:var(--line); --line-2:#2C3445; --tick:#3F4A5E; --tick-hi:#6D7A90;
   --ink:#F5F7FA; --ink-2:#B2BDCB; --ink-3:#909DB0;
   --ember:#FF8A1F; --ember-hi:#FFB15C; --ember-ink:#1A0C00; --ember-wash:rgba(255,138,31,.12); --ember-line:rgba(255,138,31,.36);
   --arc:#2F71E4; --arc-hi:#74A8FF; --arc-ink:#FFFFFF; --arc-wash:rgba(47,113,228,.16);
@@ -50,7 +50,7 @@
   --ui:'Barlow',system-ui,-apple-system,sans-serif; --num:'Barlow Semi Condensed','Barlow',system-ui,sans-serif;
   --t-xs:11px; --t-sm:12px; --t-md:13px; --t-lg:15px; --t-h1:24px; --t-xl:24px; --t-figure-lg:28px; --t-2xl:32px;
   --shadow-float:0 18px 48px rgba(0,0,0,.55);
-  --rail-w:48px; --side-w:200px; --panel-w:340px; --pad-x:20px; --gap:12px;
+  --rail-w:48px; --side-w:200px; --panel-w:340px; --pad-x:20px; --gap:36px;
   /* v2 names kept as aliases so older markup still reads correctly */
   --text:var(--ink); --text-2:var(--ink-2); --text-3:var(--ink-3); --sheet:var(--void); --slab:var(--display); --lift:var(--raised);
 }
@@ -410,11 +410,15 @@ html.electron .lights{visibility:hidden}  /* native traffic lights sit here */
 .token:hover{text-decoration-color:var(--ink-2);text-decoration-line:underline}
 .token .avatar,.token .ic{display:none}
 
-/* display (MFD): the one surface. Flat, sharp 2px corners, no border unless it needs you */
-.mfd{position:relative;min-width:0;background:var(--display);border:1px solid transparent;border-radius:var(--r-display);padding:12px 12px 10px;display:flex;flex-direction:column}
-.mfd.bare{background:transparent;padding:0;border:0}
-.mfd.attn{border-color:var(--ember-line)}
-.mfd-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:6px;min-height:16px}
+/* display (MFD): type on the page, no box (Daniel's call, Dec 16). Its heading and the space around it hold it together;
+   one that needs you shows it with the ember dot and readout. */
+.mfd{position:relative;min-width:0;display:flex;flex-direction:column}
+/* no divider lines inside a display or a list either; --hair puts the line back where it draws something (charts, meters, controls) */
+:is(.mfd,.lgroup-body){--line:transparent}
+.mfd{--display:var(--void)}   /* chart dots and labels cut out of the page colour */
+:is(.mfd,.lgroup-body) :is(svg,.btn,.input,.chip,.prog,.segbar,.icon-grid){--line:var(--hair)}
+:where(.page>.mfd+.mfd){margin-top:var(--gap)}
+.mfd-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;min-height:16px}
 .mfd-head h2{display:flex;align-items:center;gap:7px;font:600 var(--t-md)/1.2 var(--ui);color:var(--ink);min-width:0;margin-right:auto}
 .mfd-head h2::before{content:"";width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--go);flex:none}
 .mfd[data-s="run"]>.mfd-head h2::before{background:var(--arc)}
@@ -425,7 +429,7 @@ html.electron .lights{visibility:hidden}  /* native traffic lights sit here */
 .mfd-head .ro,.ro{font-size:var(--t-xs);color:var(--ink-2);white-space:nowrap}
 .ro.ember{color:var(--ember-hi)} .ro.arc{color:var(--arc-hi)}
 .mfd-head .mfd-actions{display:flex;gap:6px;align-self:center;margin-left:10px}
-.mfd-foot{font-size:var(--t-sm);color:var(--ink-2);margin-top:auto;padding-top:8px;border-top:1px solid var(--line)}
+.mfd-foot{font-size:var(--t-sm);color:var(--ink-2);margin-top:auto;padding-top:8px}
 .mfd-foot b{color:var(--ink);font-weight:500}
 
 /* items inside a display: divided by 1px lines, never nested cards */
@@ -466,7 +470,7 @@ a.row:hover,.row[data-open]:hover,.row.click:hover,button.row:hover{background:v
 .row:hover .on-hover,.row:focus-within .on-hover{opacity:1}
 
 .table{width:100%;border-collapse:collapse;font-size:var(--t-md)}
-.table th{position:sticky;top:0;z-index:1;height:28px;padding:0 8px;text-align:left;white-space:nowrap;background:var(--display);
+.table th{position:sticky;top:0;z-index:1;height:28px;padding:0 8px;text-align:left;white-space:nowrap;background:var(--void);
   border-bottom:1px solid var(--line-2);font-weight:500;font-size:var(--t-xs);color:var(--ink-3)}
 .table td{height:32px;padding:0 8px;border-bottom:1px solid var(--line);color:var(--ink)}
 .table tbody tr:last-child td{border-bottom:0}
@@ -550,15 +554,15 @@ select.input:hover:not(:disabled){border-color:var(--tick)}
 /* page head */
 /* Utility pages (settings, usage, logs, connectors, plugins, system): one calm column of grouped lists, like Claude Code's own settings. DESIGN.md 3 */
 .u-col{max-width:780px}
-.lgroup{margin-top:26px}
+.lgroup{margin-top:36px}
 .lgroup:first-child{margin-top:6px}
-.lgroup-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:0 2px 8px}
+.lgroup-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:0 0 6px}
 .lgroup-head h2{font:600 var(--t-md)/1.3 var(--ui);color:var(--ink)}
 .lgroup-head p{color:var(--ink-2);font-size:var(--t-sm);line-height:1.45;margin-top:2px;max-width:64ch}
 .lgroup-head .actions{display:flex;gap:6px;flex:none}
-.lgroup-body{border:1px solid var(--line);border-radius:var(--r-group);background:var(--bezel);overflow:clip}
-.lgroup-body>.empty{padding:18px 14px}
-.lrow{display:flex;align-items:center;gap:16px;min-height:48px;padding:10px 14px;color:inherit;text-decoration:none;width:100%;text-align:left;font:inherit;background:none;border:0}
+/* a list on the page: its text lines up with the heading, and a row's hover fill reaches 10px past it on both sides */
+.lgroup-body>.empty{padding:10px 0}
+.lrow{display:flex;align-items:center;gap:16px;min-height:48px;padding:10px;margin-inline:-10px;border-radius:var(--r-ctl);color:inherit;text-decoration:none;width:calc(100% + 20px);text-align:left;font:inherit;background:none;border:0}
 .lrow+.lrow{border-top:1px solid var(--line)}
 .lrow-lead{flex:none;display:grid;place-items:center;color:var(--ink-2)}
 .lrow-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
@@ -718,14 +722,14 @@ a.lrow:hover,button.lrow:hover,.lrow.click:hover{background:var(--hover)}
 
 /* ================= breakpoints ================= */
 @media (max-width:1360px){
-  :root{--panel-w:300px;--pad-x:16px;--gap:10px;--t-h1:22px}
+  :root{--panel-w:300px;--pad-x:16px;--gap:30px;--t-h1:22px}
   .page{padding-top:14px}
   .hp-st-t{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}  /* the dot colour carries the state */
   .hp-thread{gap:14px}
   .tb-right{gap:14px}
 }
 @media (max-height:840px){
-  .mfd{padding:10px 10px 8px}.mfd-head{margin-bottom:5px}
+  .mfd-head{margin-bottom:5px}
   .item{padding:6px 0}
 }
 @media (max-width:1099px){

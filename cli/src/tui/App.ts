@@ -46,7 +46,7 @@ export function App(p: AppProps) {
   const [chosen, setChosen] = useState<{ backend: string; seq: number }>({ backend: p.backend ?? '', seq: 0 });
   const [frame, setFrame] = useState(0);
   const [now, setNow] = useState(Date.now());
-  const history = useRef<string[]>([]), cursor = useRef(-1), lastCtrlC = useRef(0), turnStart = useRef(0);
+  const history = useRef<string[]>([]), cursor = useRef(-1), lastCtrlC = useRef(0), turnStart = useRef(0), compacting = useRef('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -67,6 +67,17 @@ export function App(p: AppProps) {
     })();
     return () => controller.abort();
   }, [session]);
+  // Measured when a session opens, a turn starts or ends, the model changes, or an idle session does (a rewind, a compaction).
+  // During a turn the brain reports each model call itself. The pause lets a replay finish first.
+  const busy = view.state !== 'idle';
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(async () => {
+      const r = await p.api.context(id).catch(() => null);
+      if (live) setView(v => ({ ...v, context: !r || r.managed ? null : r.percent }));
+    }, 300);
+    return () => { live = false; clearTimeout(timer); };
+  }, [session, chosen, busy || view.seq]);
   // Only the core moves: ember breathing while thinking.
   useEffect(() => {
     if (view.state === 'idle') return;
@@ -101,7 +112,8 @@ export function App(p: AppProps) {
     configTail.current = Promise.resolve();
     active.current = { id: next.id }; setSession(active.current);
   };
-  const ctx: CommandContext = { api: { ...p.api, config: (_id, patch) => configure(patch) }, id, cwd: p.cwd, say, switchTo, exit, lastReply, send, shell: p.shell, copy: p.copy, configured };
+  const ctx: CommandContext = { api: { ...p.api, config: (_id, patch) => configure(patch),
+    compact: sid => { compacting.current = sid; return p.api.compact(sid).finally(() => { if (compacting.current === sid) compacting.current = ''; }); } }, id, cwd: p.cwd, say, switchTo, exit, lastReply, send, shell: p.shell, copy: p.copy, configured };
 
   async function submit() {
     const text = buffer.current.join('\n'); if (!text.trim()) return;
@@ -156,7 +168,7 @@ export function App(p: AppProps) {
     }
     const view = viewRef.current;
     if (key.escape && options.length) { setHidden(word); return; }
-    if (key.escape) { if (view.state !== 'idle') void p.api.interrupt(id).catch(e => say(e.message, 'error')); return; }
+    if (key.escape) { if (view.state !== 'idle' || compacting.current === id) void p.api.interrupt(id).catch(e => say(e.message, 'error')); return; }
     if (key.tab && key.shift) {
       void configure(() => ({ mode: MODES[((MODES as readonly string[]).indexOf(modeRef.current) + 1) % MODES.length] }))
         .catch(e => say(e.message, 'error'));
@@ -181,7 +193,6 @@ export function App(p: AppProps) {
     if (input && !key.ctrl && !key.meta) setLines([...buffer.current.slice(0, -1), buffer.current.at(-1)! + input]);
   });
 
-  const busy = view.state !== 'idle';
   const glow = core(p.theme, view.state === 'running' ? 'running' : view.state === 'waiting' ? 'waiting' : busy ? 'thinking' : 'idle', frame);
   const model = (view.backendSeq > chosen.seq && view.backend ? view.backend : chosen.backend || view.backend).replace('-', ' ');
   return h(Box, { flexDirection: 'column', width },
@@ -190,5 +201,5 @@ export function App(p: AppProps) {
     view.permission ? h(PermissionCard, { permission: view.permission, theme: p.theme, width, rule: ruleFor(view.permission.name, view.permission.input) }) : null,
     h(Prompt, { theme: p.theme, lines, hint: streamError || hint, width, busy: busy && !view.permission }),
     options.length ? h(Suggestions, { theme: p.theme, options, width }) : null,
-    h(StatusLine, { theme: p.theme, width, online: p.online ?? null, model: model.toLowerCase(), mode: mode as any, context: null, caps: p.caps ?? '' }));
+    h(StatusLine, { theme: p.theme, width, online: p.online ?? null, model: model.toLowerCase(), mode: mode as any, context: view.context, caps: p.caps ?? '' }));
 }

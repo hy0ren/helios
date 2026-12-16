@@ -569,8 +569,12 @@ export async function createHarness(deps: Dependencies) {
       // Daniel's talk with an idle subagent reaches the orchestrator only as this note.
       if(prior.sub){history.push({role:'user',text:`Daniel talked to ${prior.sub} directly: ${own.filter(e=>e.t==='text'&&e.sub===prior.sub).map(e=>(e as {v:string}).v).join('').trim()||'(no answer)'}`});continue;}
       history.push({role:'user',text:prior.text});
+      let streaming=false;   // a local model's reply is one event per token: one message here, not hundreds
       for(const e of own){
-        if(e.t==='text'&&!e.sub)history.push({role:'assistant',text:e.v});
+        if(e.t==='text'&&!e.sub){
+          if(streaming)history.at(-1)!.text+=e.v;else history.push({role:'assistant',text:e.v});
+          streaming=true;
+        }else if(e.t==='steer'||e.t==='tool_call'||e.t==='tool_result')streaming=false;
         if(e.t==='steer')history.push({role:'user',text:e.v});
         if(e.t==='tool_call')history.push({role:'assistant',text:'',toolCall:{id:e.id,name:e.name,input:structuredClone(e.input)}});
         if(e.t==='tool_result'){const call=own.find(call=>call.t==='tool_call'&&call.id===e.id);history.push({role:'tool',text:e.summary,toolCallId:e.id,name:call?.t==='tool_call'?call.name:undefined});}
@@ -603,15 +607,13 @@ export async function createHarness(deps: Dependencies) {
   async function contextNow(s:Session,backend:Backend,before?:Message) {
     const measure=await backend.measure!(), turns=priorTurns(s,before), {autoCompact}=s.config, at=s.measured, tail=before?[before]:[];
     const {model}=measure, limit=contextLimit(model,autoCompact), from=at?turns.prior.findIndex(m=>m.id===at.turnId):-1;
-    const estimate=()=>{
-      const taken=baseTokens(measure.base), sent=portableHistory(conversation(s,turns).history,historyBudget(limit.limit,taken));
-      return {taken,messages:tokensOf([...sent.lines.map(historyLine),...tail.map(m=>m.text)].join('\n\n'))};
-    };
+    const next=()=>portableHistory(conversation(s,turns).history,historyBudget(limit.limit,baseTokens(measure.base)+tail.reduce((n,m)=>n+tokensOf(m.text),0)));
+    const estimate=()=>tokensOf([...next().lines.map(historyLine),...tail.map(m=>m.text)].join('\n\n'));
     const fresh=at&&from>=0&&at.call.model.kind===model.kind&&!s.events.slice(at.seq).some(e=>e.t==='context_reset'||e.t==='compacted'||e.t==='rewind');
     const report=contextReport({model,autoCompact,skillBodies:measure.skillBodies,...(fresh
       ?{base:at.call.base,messages:at.call.messages,tokens:at.call.tokens,added:at.added+[...turns.prior.slice(from+1),...tail].reduce((n,m)=>n+tokensOf(m.text),0)}
-      :{base:measure.base,messages:estimate().messages,added:0})});
-    return {report,turns,compactAt:limit.compactAt,estimate};
+      :{base:measure.base,messages:estimate(),added:0})});
+    return {report,turns,due:()=>report.used>=limit.compactAt||next().shortened};
   }
   function compactRefusal(s:Session) {
     if(isExternal(s.config.backend))return `${s.config.backend} keeps its own context, so Helios can't compact it.`;
@@ -657,12 +659,12 @@ export async function createHarness(deps: Dependencies) {
       if(s.compacting===job)s.compacting=undefined;
     }
   }
-  // Before a turn's first call, once the context reaches the compact point. A summary may be SUMMARY_CHARS long, so an earlier
+  // Before a turn's first call, once the context reaches the compact point (or its history would be cut to fit). A summary may be SUMMARY_CHARS long, so an earlier
   // conversation not at least twice that is left alone: what fills the context is then something a summary can't shrink.
   async function autoCompact(s:Session,m:Message,backend:Backend,signal:AbortSignal) {
     if(!backend.measure||!backend.summarize||s.compacting)return false;
-    const {report,turns,compactAt}=await contextNow(s,backend,m);
-    if(signal.aborted||report.used<compactAt||!turns.kept.length)return false;
+    const {turns,due}=await contextNow(s,backend,m);
+    if(signal.aborted||!turns.kept.length||!due())return false;
     const size=conversation(s,turns).history.reduce((n,h)=>n+h.text.length,0);
     if(size<2*SUMMARY_CHARS)return false;
     const job={id:randomUUID(),controller:new AbortController()};

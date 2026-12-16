@@ -12,7 +12,7 @@ export async function runPrint(api: Sessions, o: PrintOptions, io: PrintIO, sign
   let result = '', backend = '', done: WireEvent | undefined; const tools: { id: string; name: string; input: unknown; ok?: boolean }[] = [], errors: string[] = [];
   try {
     for await (const e of api.events(id, 0, signal)) {
-      if (e.turnId !== turnId) continue;
+      if (e.turnId !== turnId || e.live) continue;
       if (o.output === 'stream-json') io.out(JSON.stringify(e) + '\n');
       if (e.t === 'text' && e.sub === undefined) { result += e.v; if (o.output === 'text') io.out(e.v); }
       else if (e.t === 'backend') backend = e.target;

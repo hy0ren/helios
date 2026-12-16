@@ -54,6 +54,10 @@ async function settle(h: any, id: string) {
   for (const end = Date.now() + 15_000; Date.now() < end;) { if (h.events(id).some((e: any) => e.t === 'done') && h.get(id).state === 'idle') return h.events(id); await new Promise(r => setTimeout(r, 5)); }
   throw Error('timeout');
 }
+async function settleTurn(h: any, id: string, turnId: string) {
+  for (const end = Date.now() + 15_000; Date.now() < end;) { if (h.events(id).some((e: any) => e.turnId === turnId && e.t === 'status' && e.state === 'idle')) return h.events(id); await new Promise(r => setTimeout(r, 5)); }
+  throw Error('timeout');
+}
 const provider = (replies: string[], prompts: string[] = []) => async function* (opts: { prompt: string }) {
   prompts.push(opts.prompt); const reply = replies[Math.min(prompts.length - 1, replies.length - 1)];
   yield { kind: 'text' as const, text: reply }; yield { kind: 'done' as const };
@@ -571,6 +575,16 @@ test('raised sensitivity hands Free off', async t => {
   assert.ok(events.some((e: any) => e.t === 'backend' && e.target === 'local-general'));
 });
 
+test('a coder-only local model answers a Local general window instead of failing', async t => {
+  const url = await fakeModel(t, [[sse([delta({ content: 'coder answer' })])]]);
+  const f = await fixture(t, { url, coderOnly: true, tools: [] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local general', mode: 'default' }); await f.harness.send(id, 'hi');
+  const events = await settle(f.harness, id);
+  assert.ok(!events.some((e: any) => e.t === 'error'), JSON.stringify(events));
+  assert.equal(events.find((e: any) => e.t === 'text').v, 'coder answer');
+  assert.equal(events.filter((e: any) => e.t === 'backend').at(-1).target, 'local-coder');
+});
+
 for (const coderOnly of [true, false]) test(`Free hands private steps to the available local model (coder only: ${coderOnly})`, async t => {
   const seen: any[] = [], sent: any[] = [], calls: unknown[] = [];
   const first = sse([delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'read_file', arguments: '{"path":"Financial/x.md"}' } }] })]);
@@ -579,6 +593,7 @@ for (const coderOnly of [true, false]) test(`Free hands private steps to the ava
   const f = await fixture(t, { free, url, coderOnly, tools: [fakeTool('read_file', 'read', { output: 'PRIVATE', sensitivity: 'local' }, calls)] });
   const { id } = await f.harness.create({ cwd: f.dir, backend: 'Free', mode: 'default' }); await f.harness.send(id, 'check');
   const events = await settle(f.harness, id);
+  assert.ok(!events.some((e: any) => e.t === 'error'), JSON.stringify(events));
   assert.equal(events.find((e: any) => e.t === 'text').v, 'Handled locally');
   assert.equal(events.filter((e: any) => e.t === 'backend').at(-1).target, coderOnly ? 'local-coder' : 'local-general');
   assert.deepEqual(calls, [{ path: 'Financial/x.md' }]);
@@ -620,6 +635,21 @@ test('a Claude window drops fast and ultra the model lacks', async t => {
   assert.equal(seen[0].effort, 'xhigh'); assert.equal('ultra' in seen[0], false); assert.equal('fast' in seen[0], false);
 });
 
+test('a local window’s saved effort sets the step-by-step line and reply budget', async t => {
+  const seen: any[] = [];
+  const url = await fakeModel(t, [[sse([delta({ content: 'hi' })])]], seen);
+  const f = await fixture(t, { url, tools: [] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'default', effort: 'medium' } as any);
+  const first = await f.harness.send(id, 'hi'); await settleTurn(f.harness, id, first.turnId);
+  assert.equal(seen[0].max_tokens, 2048);
+  assert.doesNotMatch(seen[0].messages[0].content, /step by step/i);
+  await f.harness.update(id, { effort: 'high' });
+  const second = await f.harness.send(id, 'again'); await settleTurn(f.harness, id, second.turnId);
+  assert.equal(seen[1].max_tokens, 4096);
+  assert.match(seen[1].messages[0].content, /Think step by step\./);
+});
+
+
 test('a local window with thinking off sends enable_thinking false', async t => {
   const seen: any[] = [];
   const url = await fakeModel(t, [[sse([delta({ content: 'hi' })])]], seen);
@@ -652,6 +682,7 @@ test('a Free window clamps effort to the free levels', async t => {
   const { id } = await f.harness.create({ cwd: f.dir, backend: 'Free', mode: 'default', effort: 'max' } as any);
   await f.harness.send(id, 'hi'); await settle(f.harness, id);
   assert.equal(seen[0].reasoning_effort, 'high');
+  assert.equal(seen[0].max_tokens, 4096, 'Free keeps its own budget, not the local effort one');
 });
 
 test('a Free window stops waiting on a provider when Free gives up on it', async t => {

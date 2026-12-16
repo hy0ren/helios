@@ -19,14 +19,14 @@ Staged, not committed.
 
 The tests are good, but nothing runs them unless someone remembers to.
 
-- [ ] **One command for the whole test set.** Add `npm run check`: brain tests, app build, smoke check, all 39 browser suites, desktop, ops. Today it is ten commands copied from AGENTS.md.
-- [ ] **Pre-commit hook.** Run the fast part (brain tests, build, smoke check) before each commit, since commits are made by hand.
+- [x] **One command for the whole test set.** `npm run check` (`tools/check.mjs`) runs the Rust helper tests and builds, typecheck, brain tests, app build, smoke check, the CLI tests, every browser suite, desktop and ops; `npm run check:fast` is the commit-time subset.
+- [ ] **Pre-commit hook.** Run the fast part (brain tests, build, smoke check) before each commit, since commits are made by hand. `.githooks/pre-commit` is written and runs `npm run check:fast`; it takes effect once Daniel enables it with `git config core.hooksPath .githooks`.
 - [ ] **CI on GitHub (Daniel's call).** The repo has no `.github/` folder. The brain and app suites run on Linux; the desktop test needs a macOS runner, which costs more minutes.
-- [ ] **Typecheck (Daniel's call: adds `typescript` as a dev dependency).** The brain runs on Node's type stripping, so types in `brain/` and `cli/` are never checked. Add `tsc --noEmit` with a `tsconfig.json`.
+- [x] **Typecheck.** `tsconfig.json` plus `typescript` as a dev dependency; `npm run typecheck` (`tsc --noEmit`) checks `brain/src` and `cli/src`.
 - [ ] **Linter (Daniel's call: adds a dev dependency).** No ESLint or Biome. Catches unused variables, unreachable code and accidental globals in the app's plain JavaScript.
 - [ ] **Flaky suite: `notify-log-live`.** The test passes, then cleanup crashes with `ENOTEMPTY` on `home/.gemini/antigravity-cli`: something still writes there when the temp folder is removed. Fails about one run in two.
 - [ ] **Flaky suite: `workspace`.** After the merged pull request step, the "Watch pull request" button sometimes stays disabled (`app/tests/workspace.mjs` around line 3041). Likely a race between the watch state load and the dialog opening.
-- [ ] **Studio voice tests are skipped.** Four brain tests skip with "studio.ts not yet implemented" (see Features).
+- [x] **Studio voice tests are skipped.** `brain/src/voice/studio.ts` exists and `brain/test/studio-voice.test.ts` runs 8 tests, none skipped.
 - [ ] **Split files over 2,000 lines when next touched:** `chats-workspace-project.js` (2,678), `chats-workspace-project-window.js` (2,283), `git-review.ts` (2,276), `chats-workspace.js` (2,142), `chats-workspace-project-review.js` (2,005). AGENTS.md asks for small files with one job; split only as part of other work there.
 
 ## Operations
@@ -35,7 +35,7 @@ Backups and logs now look after themselves nightly; what remains is proving a re
 
 - [ ] **Restore drill.** Restore one snapshot to a temp folder and diff a few notes against the vault, then write the steps in `ops/README.md`. A nightly `restic check` proves the repository is readable, not that a restore gives back the right files.
 - [x] **Brain restarts shown in the app.** Uncaught brain crashes land in `~/Library/Logs/Helios/brain.err.log` and launchd restarts the brain silently. Show the last restart time and reason on Studio health, so a crash loop is visible.
-- [ ] **Backup failures shown in the app.** A failed nightly backup only writes to `backup.log`. Surface the last backup time and result on Studio health or as a notification.
+- [x] **Backup failures shown in the app.** `/api/health` carries `backup` and Settings shows its state and last time ("Backup verified", "Backup failed", "Backup overdue").
 - [ ] **Dependency upkeep.** Run `npm audit` and `npm outdated` monthly. Open majors as of Dec 7: `ink` 6 to 8 (CLI), `web-push` 3 to 4, `@simplewebauthn/server` 14.0.3 to 14.1.0 (pinned on purpose: bump with its tests).
 - [x] **Team runs leave workspaces behind.** Team workspaces and staged tars are never cleaned up, and a brain restart in the middle of a run marks it failed without collecting its patch (CLI harness Task 12 ledger).
 
@@ -43,9 +43,9 @@ Backups and logs now look after themselves nightly; what remains is proving a re
 
 The app is one 4.9 MB page; gzip now sends it as 2.3 MB and an unchanged page as an empty 304, but the first load over cellular is still heavy.
 
-- [ ] **Move the inline images out.** 47 inline WebP images (1.85 MB of base64) are baked into `index.html`. Serving them as files lets the browser cache them and load them only on the pages that show them.
-- [ ] **Load section code on demand.** All sections' JavaScript (about 4.3 MB with the images) loads up front. Loading a section the first time it opens would cut the first paint on the phone.
-- [ ] **Measure it on the phone.** Add a phone-sized budget to `app/tests/perf.mjs` for first load over a throttled connection, so a regression shows up as a failing test.
+- [x] **Move the inline images out.** `app/assemble.py` writes the city WebPs to `dist/assets/` and the page references them; the built page is 2.1 MB, down from 4.9 MB.
+- [x] **Load section code on demand.** `assemble.py` emits `Helios.sectionScripts`; `route()` in `app/shell/10-core.js` loads a section's bundle the first time that section opens.
+- [x] **Measure it on the phone.** `app/tests/perf.mjs` has a 390 px, 4 Mbps phone budget (first content under 4 s, Overview ready under 5 s) that fails the test on a regression.
 
 ## UI and UX
 
@@ -53,20 +53,20 @@ The biggest gap is that nobody has looked at every page at phone width since the
 
 - [ ] **Screenshot sweep of every page.** Capture all 56 live pages at 1440 px and 390 px with the built-in browser and check them against `app/DESIGN.md`: concentric corners, sentence case, one primary button per page, ember only for Helios and things needing Daniel.
 - [ ] **Phone layouts for 9 sections.** These stylesheets have no phone breakpoint: connectors, inbox, log, settings, usage, pillars, pillars-plot, wellness, markets-real-estate. Utility pages may be fine in their one 780 px column; check each at 390 px.
-- [ ] **Automated accessibility scan (Daniel's call: adds `axe-core` as a dev dependency).** ui-sdk covers keyboard and ARIA for its own controls, but nothing scans pages for contrast, missing labels or heading order. Run axe over the same pages as the smoke check.
-- [ ] **Connectors on the utility layout.** It is the last utility page still using the old display panels instead of `h.group` rows (spec `docs/superpowers/specs/2026-11-22-utility-pages-cleanup.md`).
+- [x] **Automated accessibility scan.** `axe-core` is a dev dependency; `app/tests/visual-audit.mjs` runs it (WCAG 2.0/2.1 A and AA plus best practice) over every page at both widths and in all three themes.
+- [x] **Connectors on the utility layout.** `connectors.js` renders `h.group` rows (spec `docs/superpowers/specs/2026-11-22-utility-pages-cleanup.md`).
 - [ ] **Connectors: Google Calendar tag cut mid-word.** The third tag reads "Professi" after the no-wrap fix; an overflow chip (+1) would fix it.
 - [ ] **Agent city inputs at 30 px.** `.ac-who` and `.bd-sel` inputs in `agents.css` are 30 px; the rest of the app moved to 28 px.
 - [ ] **Minor polish from the density pass:** `--t-2xl` at 1360 px and below also shrinks the Overview clock; "needs attention" plural; the +N chip has no ARIA role; some tool pages show two primary buttons.
-- [ ] **Codex effort levels.** The agents dialog drops Codex's `none` and `minimal` levels, so an agent can't be set to them.
+- [x] **Codex effort levels.** `CODEX_LEVELS` in `brain/src/agents.ts` includes `none` and `minimal`, and the agents dialog offers whatever `/api/agent-models` reports.
 
 ## Features not yet built
 
 The Studio voice listener is the one feature in the design spec still missing from the code.
 
-- [ ] **Studio voice listener (`brain/src/studio.ts`).** The wake word gate (paused until `Voice.md` enables it), a listener token that opens only the studio routes, refusal of sessions, wrong tokens and the socket on those routes, and in-order reply playback with voice states. Four skipped brain tests already describe it; start from the Phase 7 plan. It can be built and tested without the Mac Studio; only real-hardware acceptance needs it.
-- [ ] **Local hand-off when Free is chosen.** With a coder-only local model, Free picked explicitly and the sensitivity raised, the hand-off throws "Local model unavailable" instead of continuing (parked in the Free backend ledger until the Studio has models).
-- [ ] **Local answers follow the saved effort.** Local still gets the deep step-by-step prompt and a 4,096-token budget from the saved effort, so its answers run longer than expected (effort-controls ledger, Minor 7).
+- [x] **Studio voice listener (`brain/src/voice/studio.ts`).** The wake word gate (paused until `Voice.md` enables it), a listener token that opens only the studio routes, refusal of sessions, wrong tokens and the socket on those routes, and in-order reply playback with voice states. `brain/test/studio-voice.test.ts` covers all of it; only real-hardware acceptance remains.
+- [x] **Local hand-off when Free is chosen.** With a coder-only local model, Free picked explicitly and the sensitivity raised, the hand-off throws "Local model unavailable" instead of continuing (parked in the Free backend ledger until the Studio has models). Fixed: `local()` uses whichever role is loaded, in either direction, so a coder-only model answers the general hand-off (and a `Local general` window) instead of throwing; `brain/test/harness-backends.test.ts` covers both.
+- [x] **Local answers follow the saved effort.** Local still gets the deep step-by-step prompt and a 4,096-token budget from the saved effort, so its answers run longer than expected (effort-controls ledger, Minor 7). Fixed: `localEffort` in `harness/backends/local.ts` gives Low/Medium 2,048 tokens and no step-by-step line, High and above 4,096 with it; Free keeps its own budget.
 
 ## Needs the Mac Studio or Daniel's own steps
 

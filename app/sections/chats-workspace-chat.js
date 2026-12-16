@@ -97,7 +97,7 @@
       for (let s = 0; s < nodes.length;) {
         const user = nodes[s], reply = nodes[s + 1]?.matches('.me') === false ? nodes[s + 1] : null, end = s + (reply ? 2 : 1);   /* a spoken turn may have no reply */
         const prompt = user.querySelector('p')?.textContent.trimEnd(), answer = reply?._md?.trimEnd() || '';
-        const i = reply?.querySelector('button') ? -1 : messages.findIndex((m, k) => k >= at && m.role === 'user' && m.text === prompt && messages[k + 1]?.role === 'assistant' && saved(messages[k + 1].text, answer));
+        const i = reply?.querySelector(':scope > button') ? -1 : messages.findIndex((m, k) => k >= at && m.role === 'user' && m.text === prompt && messages[k + 1]?.role === 'assistant' && saved(messages[k + 1].text, answer));
         if (i >= 0) { at = i + 2; used = end; const fold = reply?.querySelector(':scope > .chat-thought:not([hidden])'); if (fold) thoughts.set(messages[i + 1].text, fold); }
         s = end;
       }
@@ -277,7 +277,7 @@
       if (links?.reading()) { H.toast('Wait for the file to finish loading'); return; }
       const linked = links?.format() || '';
       const raw = ta.value.trim();
-      const text = [linked, raw].filter(Boolean).join('\n\n');
+      const text = (/^\/debate(?:\s|$)/i.test(raw) ? [raw, linked] : [linked, raw]).filter(Boolean).join('\n\n');
       if (!text) { ta.focus(); return; }
       if (st.busy || creatingProject) return;
       if (folderPath && H.live) {
@@ -350,7 +350,7 @@
       }},focusEffort);
     };
     const unbindNotes = H.chat.bindNotes(ta, 'ws-note-' + n, picked => { note = picked; renderNote(); updateDraft(); });
-    const unbindSlash = H.chat.bindCommands(ta, 'ws-slash-' + n, { model: openPicker, effort: () => openPicker(true), local: () => localChip.click(), send,
+    const unbindSlash = H.chat.bindCommands(ta, 'ws-slash-' + n, { selection: () => ({model, version}), model: openPicker, effort: () => openPicker(true), local: () => localChip.click(), send,
       newChat: () => H.workspace.open({ kind: 'chat', id: '' }, 'right'), project: H.workspace.newProject && (() => H.workspace.newProject()) });
     ta.addEventListener('input', updateDraft);
     ta.addEventListener('focus', grow);
