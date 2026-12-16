@@ -283,7 +283,7 @@ try {
     };
   },projectFolder);
   const sessionCount = await page.evaluate(async()=> (await Helios.call('GET','/api/harness/sessions')).length);
-  await page.evaluate(() => Helios.navigate('projects','p-overview'));
+  await page.evaluate(() => { Helios.panel.close(); Helios.navigate('projects','p-overview'); });
   await page.getByRole('button',{name:'Open code folder',exact:true}).click();
   const folderDialog=page.getByRole('dialog',{name:'New project',exact:true});
   const openFolderShortcut=process.platform==='darwin'?'Meta+o':'Control+o';

@@ -1520,11 +1520,16 @@ try {
   await ownLine.waitFor({ state: 'hidden' }); assert.equal(await dlg.locator('[name="mode"]').isVisible(), true);
   await dlg.locator('[name="backend"]').selectOption('Cursor');
   // An ungranted folder: the brain's text, as is.
-  await dlg.locator('[name="cwd"]').fill(folder); await dlg.locator('button[type="submit"]').click();
+  await dlg.locator('[name="cwd"]').fill(folder);
+  // Entering a folder applies its saved model defaults.
+  await dlg.locator('[name="backend"]').selectOption('Cursor');
+  await dlg.locator('button[type="submit"]').click();
   await dlg.locator('.dlg-error', { hasText: 'Grant the folder first' }).waitFor();
   assert.equal(await dlg.locator('.dlg-error').innerText(), `Helios can't use Cursor here yet. Grant the folder first: sudo bash ops/grant-folder.sh grant ${await realpath(folder)}`);
   const had = (await sessions()).length;
-  await dlg.locator('[name="cwd"]').fill(granted); await dlg.locator('button[type="submit"]').click();
+  await dlg.locator('[name="cwd"]').fill(granted);
+  await dlg.locator('[name="backend"]').selectOption('Cursor');
+  await dlg.locator('button[type="submit"]').click();
   await dlg.waitFor({ state: 'detached' });
   assert.equal((await sessions()).length, had + 1);
   const cur = page.locator('.ws-win', { has: page.locator('.ws-head', { hasText: 'On its own' }) });

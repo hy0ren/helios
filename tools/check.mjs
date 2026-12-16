@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { mkdtempSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
+// macOS Unix socket names must fit in 104 bytes, including the fixture's HOME.
+if (process.platform === 'darwin') process.env.TMPDIR = '/private/tmp';
 const fast = process.argv.includes('--fast');
 const failed = [];
 function check(command, ...args) {
@@ -34,14 +36,16 @@ if (!fast) {
   }
 }
 check('npm', 'run', 'typecheck');
-check('npm', 'test');
 check('npm', 'run', 'build:app');
+check('npm', 'test');
 check('bash', 'app/check.sh', 'app/dist/index.html', '#/command/overview?mock=1');
 if (!fast) {
   check('npm', 'test', '--workspace', '@helios/cli');
   for (const file of readdirSync('app/tests').sort()) {
     if (file.endsWith('.mjs')) check(process.execPath, 'app/tests/' + file);
   }
+  // Electron downloads on first require. Finish that before parallel package tests read the bundle.
+  check(process.execPath, '-e', "require('./desktop/node_modules/electron')");
   check(process.execPath, '--test', 'desktop/*.test.mjs');
   check(process.execPath, 'desktop/test.mjs');
   check('bash', 'ops/test.sh');

@@ -54,11 +54,19 @@ test('a probe child does not outlive close()', async t => {
   const bin = join(home, 'bin'), pidFile = join(home, 'pid');
   await mkdir(bin);
   // A stand-in agy: it reports its pid, then lingers far past the test.
-  await writeFile(join(bin, 'agy'), `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 30\n`, { mode: 0o755 });
+  await writeFile(join(bin, 'agy'), `#!/bin/sh\necho $$ > "${pidFile}"\nexec /bin/sleep 30\n`, { mode: 0o755 });
   const path = process.env.PATH;
-  process.env.PATH = `${bin}:${path}`;
+  process.env.PATH = bin;
   t.after(() => { process.env.PATH = path; });
-  const usage = createUsage({ home, codex: async () => ({}), cursor: async () => '' });
+  // Enable the fixture executable only for constructing this probe. Both other CLIs are stubbed.
+  const flag = process.env.HELIOS_TEST_NO_EXTERNAL;
+  let usage;
+  try {
+    delete process.env.HELIOS_TEST_NO_EXTERNAL;
+    usage = createUsage({ home, codex: async () => ({}), cursor: async () => '' });
+  } finally {
+    if (flag !== undefined) process.env.HELIOS_TEST_NO_EXTERNAL = flag;
+  }
   const reading = usage.get().catch(() => null);
   const pid = Number(await waitFor(pidFile));
   assert.ok(pid > 0 && alive(pid));

@@ -10,13 +10,16 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
+      # The macOS sandbox accepts Homebrew's Node 24 and resolves its exact dylibs.
+      - name: Use the sandbox-supported Node runtime
+        run: |
+          brew list --versions node@24 >/dev/null || brew install node@24
+          echo "$(brew --prefix node@24)/bin" >> "$GITHUB_PATH"
+      - name: Verify Node 24
+        run: node -e "process.exit(Number(process.versions.node.split('.')[0] !== '24'))"
       - run: npm ci
       - run: npm ci --prefix desktop
       - name: Install the browser test runtime outside the project

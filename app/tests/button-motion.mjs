@@ -107,6 +107,11 @@ try {
   await page.evaluate(() => Helios.navigate('briefing', 'today'));
   await page.waitForFunction(() => Helios.current.section === 'briefing' && Helios.current.page === 'today');
   await viewAnimations();
+  // Keep the entrance clock independent of runner latency and Playwright round trips.
+  await page.evaluate(() => {
+    const start = performance.now();
+    performance.now = () => start;
+  });
   await page.locator('#tree a[data-page="jobs"]').click();
   await page.locator('#main-scroll > .view-jobs').waitFor();
   const navigation = await viewAnimations();
@@ -116,7 +121,11 @@ try {
   assert.ok(arriving.every(a => a.duration <= 320 && a.delay <= 120 && !a.from.filter && Math.abs(parseFloat(a.from.translate.split(' ')[1])) <= 8), 'the entrance stays short');
   await page.waitForFunction(() => !document.querySelector('.page-ghost'));
   await viewAnimations();
-  await page.evaluate(() => Helios.rerender());
+  await page.evaluate(() => {
+    const midway = performance.now() + 180;
+    performance.now = () => midway;
+    try { Helios.rerender(); } finally { delete performance.now; }
+  });
   const carried = (await viewAnimations()).filter(a => a.view === 'tile');
   assert.ok(carried.length && carried.some(a => a.delay < 0), 'data landing mid-entrance carries the entrance on instead of snapping');
   await page.waitForTimeout(950);

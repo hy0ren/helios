@@ -76,14 +76,16 @@ try {
       await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
       if (route.join('/') === 'briefing/overnight') await page.locator('.night-form textarea').waitFor();
       if (route.join('/') === 'command/overview') {
-        assert(await page.evaluate(() => {
+        // The route can be ready before the responsive dial has settled after resize.
+        await page.waitForFunction(() => {
+          if (document.querySelector('.page-ghost') || !document.querySelector('.ov-stage')) return false;
           const rect = selector => document.querySelector(selector).getBoundingClientRect();
           const readouts = [...document.querySelectorAll('.ov-ro')].map(n => n.getBoundingClientRect());
           const dial = rect('.ov-stage'), status = rect('.ov-word');
           return readouts.length === 6 && readouts.every(r => r.top > status.bottom)
             && Math.abs(rect('.ov-rings .out').x + rect('.ov-rings .out').width / 2 - dial.x - dial.width / 2) < 2
             && Math.abs(rect('.ov-console').y + rect('.ov-console').height / 2 - dial.y - dial.height / 2 - 18) < 2;
-        }), name + ' readouts clear the voice status and the dial stays centered, 18px above the middle');
+        }, undefined, { timeout: 5000 });
         if (width === 1440) {   // the orb is sized from the window: a taller one grows it, and it never reaches the displays beside it
           const ring = () => page.evaluate(() => { const o = document.querySelector('.ov-rings .out').getBoundingClientRect(), l = document.querySelector('.ov-left').getBoundingClientRect(), r = document.querySelector('.ov-right').getBoundingClientRect(); return { size: o.width, clear: Math.min(o.left - l.right, r.left - o.right) }; });
           const sizes = [];
