@@ -68,6 +68,21 @@ test('a job runs as helios-agent with the Helios approval tool, records steps an
   assert.deepEqual(done?.link, ['command', 'jobs']);
 });
 
+test('job history records the selected CLI model only when the runner uses it', async () => {
+  const capped = { claude: false };
+  const f = await setup({ capped });
+  await f.agents.patch('scout', { model: 'sonnet' });
+  for (const limited of [false, true]) {
+    capped.claude = limited;
+    const job = await f.runner.createJob({ agent: 'scout', task: 'Review changes' });
+    await f.runner.waitEnd(job.id);
+    const start = f.events.find(e => e.jobId === job.id && e.outcome === 'run');
+    assert.equal(start?.tool, limited ? 'local-coder' : 'claude');
+    assert.equal(start?.model, limited ? undefined : 'sonnet');
+    assert.equal(f.calls.at(-1)!.args.includes('sonnet'), !limited);
+  }
+});
+
 test('a final result line with no trailing newline still ends the job as done', async () => {
   const f = await setup({ scenario: 'unterminated' });
   const created = await f.runner.createJob({ agent: 'scout', task: 'Price 3 streetwear brands' });

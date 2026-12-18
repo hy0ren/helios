@@ -581,6 +581,17 @@ try {
   assert.equal(await wins().count(), 1);
   assert.match(await win(A).locator('.ws-log').innerText(), /hello/);
 
+  // A data refresh can land after opening a split (including Fork here) but before hashchange.
+  const splitFocus = await page.evaluate(id => {
+    Helios.workspace.open({ kind: 'chat', id }, 'right');
+    Helios.rerender();
+    return Helios.workspace.windows().find(w => w.focused).leaf.id;
+  }, B);
+  assert.equal(splitFocus, B, 'a refresh preserves the new split and its pending route');
+  await page.waitForFunction(id => Helios.current.page === id, B);
+  await win(B).locator('[data-ws="close"]').click();
+  await page.waitForFunction(id => Helios.current.page === id, A);
+
   // A second switch before hashchange wins over the first.
   await page.evaluate(([a, b]) => { Helios.workspace.open({ kind: 'chat', id: b }, 'tab'); Helios.workspace.open({ kind: 'chat', id: a }, 'tab'); }, [A, B]);
   await page.waitForFunction(id => Helios.current.page === id && location.hash.split('?')[0] === '#/chats/' + encodeURIComponent(id), A);
@@ -608,7 +619,8 @@ try {
     const tabRow=id=>page.locator('.ws-tab-item',{hasText:titles[id]});
     const order=()=>page.locator('.ws-tab-title').evaluateAll(tabs=>tabs.map(tab=>tab.textContent).filter(title=>['Alpha','Bravo'].includes(title)));
     await tabRow(B).waitFor();
-    const targetPosition=await tabRow(B).evaluate(tab=>({x:tab.offsetWidth-2,y:tab.offsetHeight/2}));
+    // Drop inside the right half, clear of the neighboring tab as the active tab resizes.
+    const targetPosition=await tabRow(B).evaluate(tab=>({x:tab.offsetWidth*0.7,y:tab.offsetHeight/2}));
     await tabRow(A).locator('.ws-tab').dragTo(tabRow(B),{targetPosition});
     assert.deepEqual(await order(),['Bravo','Alpha']);
     assert.equal(await page.locator('.ws-tab[aria-selected=true]').innerText(),titles[B]);
@@ -1956,6 +1968,10 @@ try {
   await page.setViewportSize({ width: 1242, height: 830 });   /* 8px more each way for the glass frame's inset pane */
   await page.waitForFunction(() => { const r = document.querySelector('.ws-win').getBoundingClientRect(); return Math.round(r.width) <= 243 && Math.round(r.height) <= 183; });
   await checkGrid('at the minimum');
+  const cornerInput = page.locator('.ws-corner textarea');
+  await cornerInput.focus();
+  assert.deepEqual(await unusable(), [], 'the focused composer fits alongside the panel button');
+  assert.ok((await cornerInput.boundingBox()).width >= 40, 'room to type in the smallest composer');
   await page.setViewportSize({ width: 1512, height: 982 });
 
   // Sixteen replies at once: every one is running in the brain before any finishes (no browser connection cap holds one back).
@@ -3258,8 +3274,26 @@ try {
   await watcher.click();
   await stopWatching.waitFor();
   assert.equal((await harness.pullWatch(gitId)).enabled,true);
+  // A notification refresh started before unlink must not paint the old link back onto the dialog.
+  const delayedWatch = await page.evaluateHandle(async () => {
+    const call = Helios.call, held = Promise.withResolvers();
+    let refresh;
+    Helios.call = (method, url, ...args) => {
+      const result = call(method, url, ...args);
+      if (method !== 'GET' || !url.includes('/pull/watch?')) return result;
+      refresh = result;
+      return held.promise;
+    };
+    try { Helios.emit('notify'); } finally { Helios.call = call; }
+    if (!refresh) throw new Error('Expected a pull request watch refresh');
+    const previous = await refresh;
+    return () => held.resolve(previous);
+  });
   await unlinkFromChat.click();
   await linkToChat.waitFor();
+  await delayedWatch.evaluate(release => release());
+  await delayedWatch.dispose();
+  assert.equal(await linkToChat.isVisible(),true,'a late watch refresh cannot undo unlink');
   assert.deepEqual(await harness.pullWatch(gitId),{link:null,enabled:false});
   await harness.setPullLink(gitId,{link:pull,remove:true});
   await restart();

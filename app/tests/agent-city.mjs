@@ -174,11 +174,13 @@ try {
   assert.equal(await page.locator(`[data-move="fl"][data-id="${pricing}"]`).inputValue(), String(level - 1), 'Selected agent assignment renumbers');
 
   // Check cutaway text and agent controls still fit with the standard Helios panel open.
-  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 800], [780, 900]]) {
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 800], [780, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await floorNamed(workName).scrollIntoViewIfNeeded();
     const overflow = await floorNamed(workName).locator('.bd-side').evaluate(side => side.scrollWidth > side.clientWidth + 1);
     assert.equal(overflow, false, `Floor controls fit at ${width}px`);
+    const heights = await page.locator('.bd-sel select').evaluateAll(ns => ns.map(n => n.offsetHeight));
+    assert(heights.length && heights.every(h => width === 390 ? h >= 40 : h === 28), `Agent controls at ${width}px: ${heights}`);
     if (process.env.AGENT_CITY_SCREENSHOT_DIR) {
       await mkdir(process.env.AGENT_CITY_SCREENSHOT_DIR, { recursive: true });
       await page.screenshot({ path: join(process.env.AGENT_CITY_SCREENSHOT_DIR, `agent-city-${width}.png`), fullPage: true });

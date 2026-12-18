@@ -2,7 +2,7 @@ import { appendFile, readFile, mkdir, readdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Vault } from './vault.ts';
-import { activityRows } from './activity-filter.ts';
+import { filteredRows } from './activity-filter.ts';
 import { localDay } from './dates.ts';
 
 export type Action = 'read'|'draft'|'local.write'|'send'|'calendar.write'|'install'|'purchase'|'money.move'|'delete'|'publish';
@@ -11,7 +11,7 @@ export interface HeliosEvent {
   id: string; at: string;
   type: 'run'|'action'|'approval'|'notify'|'notify.read'|'system'|'warn'|'team-run'|'job.review';
   review?: 'accepted'|'reverted';
-  agent?: string; action?: Action; tool?: string;
+  agent?: string; action?: Action; tool?: string; model?: string;
   outcome?: 'run'|'done'|'fail'|'need'|'cancel'|'pause'|'success'|'error'|'permission_denied';
   title: string; detail?: string; steps?: [string, string][]; touched?: string[]; link?: [string, string];
   jobId?: string; schedule?: string; occurrence?: string; scheduledAt?: string;
@@ -54,27 +54,26 @@ export class EventLog {
     return out;
   }
 
-  async activity(): Promise<HeliosEvent[]> {
+  async #logDays(): Promise<string[]> {
     await this.#chain;
     const names = await readdir(await this.#vault.resolve('System/Log')).catch(e => {
       if (e.code === 'ENOENT') return [];
       throw e;
     });
-    const rows: HeliosEvent[] = [];
-    for (const name of names.filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).sort()) {
-      for (const event of await activityRows(await this.#vault.resolve('System/Log/' + name))) rows.push(event);
-    }
-    return rows;
+    return names.filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).sort();
   }
 
-  // Durable scheduler replay reads the source log, independent of the index cache.
+  async history(mode: 'activity' | 'jobs' | 'schedule' | 'team'): Promise<HeliosEvent[]> {
+    const days = await this.#logDays();
+    const files = await Promise.all(days.map(name => this.#vault.resolve('System/Log/' + name)));
+    return filteredRows(files, mode);
+  }
+
+  async activity(): Promise<HeliosEvent[]> { return this.history('activity'); }
+
+  // Read every event from the source log in day-file order.
   async all(): Promise<HeliosEvent[]> {
-    await this.#chain;
-    const names = await readdir(await this.#vault.resolve('System/Log')).catch((e) => {
-      if (e.code === 'ENOENT') return [];
-      throw e;
-    });
-    const days = names.filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).sort();
+    const days = await this.#logDays();
     return (await Promise.all(days.map(n => this.day(n.slice(0, -6))))).flat();
   }
 

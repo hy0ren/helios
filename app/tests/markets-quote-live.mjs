@@ -74,7 +74,7 @@ try {
   await addPasskey(cdp);
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
-  await page.waitForFunction(() => Helios.current.section);
+  await page.waitForFunction(() => !Helios.booting && Helios.current.section);
   const main = page.locator('#main-scroll');
 
   const askedProfile = [], askedLive = [];

@@ -84,7 +84,8 @@
     store.value.splice(0, store.value.length, ...next); store.status = 'ready'; store.error = null; stores.set(type, store);
     H.emit('data', {type});
     // Notification data updates the badges and inbox through their own listener.
-    if (type !== 'notifications' && H.current.section) H.rerender();
+    // Views that fetch their own records keep their editors mounted during unrelated collection updates.
+    if (type !== 'notifications' && H.current.section && H.viewFor(H.current.section, H.current.page).renderOnData !== false) H.rerender();
     return list(type);
   }
   async function load(type, source) {

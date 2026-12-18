@@ -47,7 +47,7 @@ async function setup(t: any, scenario: (i: number) => string = () => 'ok', o: { 
     execOut: async argv => { execs.push(argv); if (o.failDiff && argv.includes('diff')) throw new Error('diff failed'); return argv.includes('diff') ? PATCH : ''; },
     sensitivityOf: async () => o.sensitivity ?? 'cloud' });
   const teamRuns = makeTeamRuns();
-  const until = async (fn: () => boolean) => { for (let i = 0; i < 300 && !fn(); i++) await new Promise(r => setTimeout(r, 10)); assert.ok(fn(), 'timed out'); };
+  const until = async (fn: () => boolean | Promise<boolean>) => { for (let i = 0; i < 300 && !await fn(); i++) await new Promise(r => setTimeout(r, 10)); assert.ok(await fn(), 'timed out'); };
   const job = (id: string) => foldJobs(events).jobs.get(id);
   const api = createAgentApi({ vault, log, policy, approvals, delegate: teamRuns.delegate });
   const snapshot = async () => JSON.stringify(await Promise.all((await readdir(repo)).sort().map(async f => [f, f === '.git' ? (await stat(join(repo, f))).mtimeMs : await readFile(join(repo, f), 'utf8')])));
@@ -86,7 +86,8 @@ test('once its patch is saved the run\'s workspace is removed as the agent user,
   const ws = f.made[0][1];
   await f.until(() => f.execs.some(a => a.join(' ') === `sudo -n -u helios-agent /bin/rm -rf ${ws}`));
   assert.ok(f.execs.findIndex(a => a.includes('diff')) < f.execs.findIndex(a => a.includes('/bin/rm')), 'the patch is read before the workspace goes');
-  await assert.rejects(stat(join(f.dir, 'data', 'team-runs', `${jobId}.run.json`)), { code: 'ENOENT' }, 'its restart record is gone too');
+  // The mocked workspace removal is recorded before the async restart-record removal.
+  await f.until(async () => !(await readdir(join(f.dir, 'data', 'team-runs'))).includes(`${jobId}.run.json`));
 });
 
 test('a patch that could not be collected keeps the workspace', async t => {

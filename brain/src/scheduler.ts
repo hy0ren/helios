@@ -96,7 +96,7 @@ export class Scheduler {
     if (this.#started) return;
     this.#started = true; this.#failure = undefined;
     this.#enqueue(async () => {
-      const events = await this.#log.all();
+      const events = await this.#log.history('schedule');
       this.#attempts.clear(); this.#completed.clear(); this.#latest.clear(); this.#last.clear();
       for (const event of events) {
         if (!event || typeof event !== 'object' || Array.isArray(event) || event.type !== 'run'

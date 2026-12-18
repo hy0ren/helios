@@ -5,22 +5,56 @@
   const action = (label, act) => h.button(label, { size: 'sm', attrs: `data-night="${act}"` });
   const when = date => new Date(date).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
+  const active = item => ['queued', 'starting', 'running'].includes(item.state);
   function row(item) {
-    const open = ['queued', 'starting', 'running'].includes(item.state);
+    const open = active(item);
     const controls = open ? action('Cancel task', 'cancel') : item.reviewed ? action('Remove from history', 'remove') : action('Mark reviewed', 'review');
     const report = item.result || item.detail || '';
-    return `<article data-night-id="${esc(item.id)}">` +
+    return `<article aria-label="${esc(item.task)}" data-night-id="${esc(item.id)}" data-state="${esc(item.state)}">` +
       h.lrow(esc(item.task), esc(item.label + ' on ' + item.tool + ', ' + when(item.at)),
         `<span>${states[item.state]}</span>` + controls) +
-      (report ? `<details><summary>Read report</summary><pre>${esc(report)}</pre></details>` : '') +
-      (!open && item.team && item.jobId ? action('View patch', 'patch') : '') + '</article>';
+      (report ? `<details><summary>Read report</summary><pre tabindex="0" aria-label="Report">${esc(report)}</pre></details>` : '') +
+      (!open && item.team && item.jobId ? `<div class="night-patch">${action('View patch', 'patch')}<span role="status"></span></div>` : '') + '</article>';
   }
 
-  function history(items) {
-    const pending = items.filter(i => ['queued', 'starting', 'running'].includes(i.state));
-    const finished = items.filter(i => !pending.includes(i));
-    return (pending.length ? h.group('Queue', pending.map(row).join('')) : '') +
-      (finished.length ? h.group('Morning review', finished.map(row).join('')) : '');
+  function history(reports, items) {
+    if (!reports.firstChild) reports.innerHTML = h.group('Queue', '<p class="night-empty">Nothing scheduled. New tasks will appear here.</p>') + h.group('Morning review', '');
+    const [queue, review] = reports.querySelectorAll('.lgroup-body');
+    const statesById = new Map(items.map(item => [item.id, item.state]));
+    const rows = new Map();
+    let focused;
+    // A task's state changes as it runs. Once finished, only the review action can change.
+    for (const article of reports.querySelectorAll('article')) {
+      const id = article.dataset.nightId;
+      if (statesById.get(id) === article.dataset.state) rows.set(id, article);
+      else {
+        if (article.contains(document.activeElement)) focused = id;
+        article.remove();
+      }
+    }
+    for (const [body, group] of [[queue, items.filter(active)], [review, items.filter(i => !active(i))]]) {
+      let next = body.querySelector('article');
+      for (const item of group) {
+        const article = rows.get(item.id);
+        if (!article) {
+          if (next) next.insertAdjacentHTML('beforebegin', row(item));
+          else body.insertAdjacentHTML('beforeend', row(item));
+          continue;
+        }
+        const button = article.querySelector('[data-night="review"]');
+        if (button && item.reviewed) {
+          button.dataset.night = 'remove';
+          button.textContent = 'Remove from history';
+        }
+        next = article.nextElementSibling;
+      }
+    }
+    queue.querySelector('.night-empty').hidden = !!queue.querySelector('article');
+    review.closest('section').hidden = !review.firstChild;
+    if (focused && document.activeElement === document.body) {
+      const replacement = reports.querySelector(`[data-night-id="${CSS.escape(focused)}"] button`);
+      (replacement || reports.querySelector('button') || reports.parentNode.querySelector('textarea'))?.focus();
+    }
   }
 
   function form(choices) {
@@ -38,12 +72,13 @@
         <label>Start in your time zone<input class="input" type="datetime-local" name="start" required value="${value}"></label>
       </div>
       <label hidden>Project folder on the Mac<input class="input" name="folder" placeholder="/Users/…"></label>
-      <div>${h.button('Schedule task', {variant:'primary', attrs:'data-schedule-task'})}</div>
+      <div>${h.button('Schedule task', {variant:'primary', attrs:'data-schedule-task disabled'})}</div>
     </form>`;
   }
 
   H.addViews('briefing', { overnight: {
     live: true,
+    renderOnData: false,
     render() {
       return h.pageHead('Overnight', 'Schedule work for an agent or team. Approvals still wait for you.', '<a class="btn" href="#/briefing/jobs">All jobs</a>') +
         '<div class="u-col night-work"><div data-planner></div><p aria-live="polite" data-night-status></p><div data-reports></div></div>';
@@ -51,7 +86,7 @@
     mount(el) {
       const planner = el.querySelector('[data-planner]'), reports = el.querySelector('[data-reports]'), status = el.querySelector('[data-night-status]');
       if (!H.live) { status.textContent = 'Connect to the brain to schedule tasks.'; return; }
-      let last, version = 0;
+      let version = 0;
       const fail = e => { status.textContent = e.message; };
       async function refresh() {
         const n = ++version;
@@ -70,7 +105,11 @@
             }
             const select = editor.querySelector('ui-select'), folder = editor.elements.folder, button = editor.querySelector('[data-schedule-task]');
             const showFolder = value => { folder.required = String(value).startsWith('team:'); folder.parentElement.hidden = !folder.required; };
-            showFolder(select.value);
+            customElements.whenDefined('ui-select').then(() => {
+              if (!editor.isConnected) return;
+              showFolder(select.value);
+              button.disabled = false;
+            });
             select.addEventListener('valuechange', e => showFolder(e.detail.value));
             button.type = 'submit';
             editor.onsubmit = async e => {
@@ -89,27 +128,39 @@
             };
           }
         }
-        const key = JSON.stringify(items);
-        if (key !== last) { reports.innerHTML = history(items); last = key; }
+        history(reports, items);
       }
       reports.onclick = async e => {
         const button = e.target.closest('[data-night]');
-        if (!button) return;
+        if (!button || button.hasAttribute('aria-disabled')) return;
         const article = button.closest('article'), act = button.dataset.night;
         const url = '/api/overnight/' + article.dataset.nightId + '/' + act;
-        button.disabled = true;
+        button.setAttribute('aria-disabled','true');
         try {
           if (act === 'patch') {
-            const {patch} = await H.call('GET',url);
-            const pre = document.createElement('pre');
-            pre.textContent = patch;
-            button.replaceWith(pre);
+            const message = article.querySelector('.night-patch [role="status"]');
+            message.textContent = 'Loading patch…';
+            try {
+              const {patch} = await H.call('GET',url);
+              const pre = document.createElement('pre');
+              pre.tabIndex = 0;
+              pre.setAttribute('aria-label','Patch');
+              pre.textContent = patch;
+              message.textContent = '';
+              button.parentNode.append(pre);
+              if (document.activeElement === button) pre.focus();
+              button.remove();
+            } catch (error) {
+              message.textContent = error.message === 'Could not access overnight work'
+                ? 'No patch available yet. Try again later or check Jobs for changes.'
+                : 'Could not load the patch. ' + error.message;
+            }
           } else {
             await H.call('POST',url,{});
             status.textContent = { review:'Marked reviewed.', remove:'Removed from history.', cancel:'Task cancelled.' }[act];
             await refresh();
           }
-        } catch (error) { fail(error); } finally { button.disabled = false; }
+        } catch (error) { fail(error); } finally { button.removeAttribute('aria-disabled'); }
       };
       refresh().catch(fail);
       const timer = setInterval(() => refresh().catch(fail), 15000);

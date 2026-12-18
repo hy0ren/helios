@@ -1,6 +1,12 @@
 .sec-briefing #briefing-priorities{margin-top:var(--gap)}
-.sec-briefing #briefing-priorities .lgroup-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 36px}
-.sec-briefing #briefing-priorities .lgroup-body>:last-child:nth-child(odd){grid-column:1/-1}
+.sec-briefing #briefing-priorities :is(.lgroup-body,.br-more-tasks){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 36px}
+.sec-briefing #briefing-priorities :is(.lgroup-body,.br-more-tasks)>:last-child:nth-child(odd of :not(ui-collapsible)),
+.sec-briefing #briefing-priorities ui-collapsible{grid-column:1/-1;min-width:0}
+.sec-briefing #briefing-priorities [data-more-tasks]{min-height:44px;color:var(--arc-hi);font-size:var(--t-md)}
+@media (prefers-reduced-motion:no-preference){
+  .sec-briefing #briefing-priorities [data-more-tasks] .ic{transition:transform var(--motion-fast) var(--ease-out)}
+}
+.sec-briefing #briefing-priorities [data-more-tasks][aria-expanded="true"] .ic{transform:rotate(180deg)}
 .sec-briefing #briefing-priorities ui-button{min-width:0}
 .sec-briefing #briefing-priorities .lrow{min-width:0;white-space:normal;height:100%;min-height:62px;flex-wrap:nowrap;gap:12px;border:0;overflow-wrap:anywhere}
 .sec-briefing #briefing-priorities .lrow:hover{background:var(--hover)}
@@ -10,5 +16,5 @@
 .sec-briefing #briefing-priorities .br-late .lrow-lead{color:var(--stop)}
 .sec-briefing #briefing-priorities .br-action .lrow-lead{color:var(--ember)}
 @container main (max-width:760px){
-  .sec-briefing #briefing-priorities .lgroup-body{grid-template-columns:minmax(0,1fr)}
+  .sec-briefing #briefing-priorities :is(.lgroup-body,.br-more-tasks){grid-template-columns:minmax(0,1fr)}
 }

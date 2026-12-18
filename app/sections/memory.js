@@ -22,8 +22,8 @@
     const text = m?.text ?? from?.messages.findLast(x => x.role === 'user')?.text ?? '';
     const allow = !from && (!m || m.sensitivity === 'cloud');
     return h.group(m ? 'Edit memory' : 'New memory', `<form class="mem-editor">
-      <label>Topic<input class="input" name="topic" required maxlength="80" value="${esc(m?.topic || '')}" placeholder="Meeting times"></label>
-      <label>What to remember<textarea class="input" name="text" required maxlength="1000" rows="4" placeholder="I prefer afternoon meetings.">${esc(text)}</textarea></label>
+      <label>Topic<input class="input" name="topic" autocomplete="off" spellcheck="false" required maxlength="80" value="${esc(m?.topic || '')}" placeholder="Meeting times"></label>
+      <label>What to remember<textarea class="input" name="text" autocomplete="off" spellcheck="false" required maxlength="1000" rows="4" placeholder="I prefer afternoon meetings.">${esc(text)}</textarea></label>
       ${allow ? `<label class="mem-cloud"><ui-checkbox aria-label="Allow cloud models"${m ? ' default-checked' : ''}><ui-checkbox-indicator aria-hidden="true">${h.icon('check', 's14')}</ui-checkbox-indicator></ui-checkbox>Allow cloud models</label>` : ''}
       <p>${!allow ? 'Local models only. This memory stays on the Studio.' : 'Cloud models can receive this memory when it matches a chat or is pinned. Keep private details local.'}</p>
       <div class="mem-actions">${action('Cancel', 'cancel')}<button type="submit" class="btn btn-primary">Save memory</button></div>
@@ -34,19 +34,43 @@
     // Settings can rerender on a data refresh. Keep the current form and keyboard selection.
     if (activeRoot && activeRoot !== root) { root.replaceWith(activeRoot); return; }
     activeRoot = root;
-    let items = [], from = pendingChat, editing, busy = false;
+    let items = [], from = pendingChat, editing, busy = false, query = '';
     pendingChat = null;
     const focus = selector => root.querySelector(selector)?.focus();
+    function filter() {
+      const term = query.trim().toLowerCase();
+      const matches = items.filter(m => m.topic.toLowerCase().includes(term) || m.text.toLowerCase().includes(term));
+      const review = matches.filter(m => m.stale || m.conflict);
+      const current = matches.filter(m => !m.stale && !m.conflict);
+      root.querySelector('.mem-count').textContent = term ? matches.length + ' of ' + items.length : items.length + ' saved';
+      root.querySelector('.mem-results').innerHTML = matches.length
+        ? current.map(row).join('') + (review.length ? h.group('Needs review', review.map(row).join(''), {
+          sub: 'Helios skips conflicting answers and memories older than 180 days. Edit and save to confirm, or forget outdated entries.' }) : '')
+        : h.lrow('No matching memories', 'Try another topic or phrase.', action('Clear search', 'clear'), { cls: 'mem-row' });
+    }
     function draw(focusId) {
       editing = from = null;
-      const review = items.filter(m => m.stale || m.conflict);
-      const current = items.filter(m => !m.stale && !m.conflict);
-      root.innerHTML = h.group('Saved preferences and decisions', current.map(row).join('') ||
-        `<p class="set-empty">${items.length ? 'All memories need review.' : 'No memories yet. Add one here or save your last message from a chat.'}</p>`, {
-        sub: 'Helios uses up to six memories per chat turn. Pinned memories come first, then matching topics. Local memories only apply to local replies.',
-        actions: action('Add memory', 'add', null, 'primary') }) +
-        (review.length ? h.group('Needs review', review.map(row).join(''), { sub: 'Helios skips conflicting answers and memories older than 180 days. Edit and save to confirm, or forget outdated entries.' }) : '');
-      if (focusId) focus(focusId === 'add' ? '[data-memory-action="add"]' : `[data-item="${focusId}"]`);
+      if (!items.length) query = '';
+      const content = items.length ? `<div class="mem-search">
+          <input class="input" type="search" aria-label="Search memories" placeholder="Search topics and text" data-memory-search
+            autocomplete="off" spellcheck="false" value="${esc(query)}">
+          <span class="mem-count num" role="status"></span>
+        </div><div class="mem-results"></div>`
+        : '<p class="set-empty">No memories yet. Add one here or save your last message from a chat.</p>';
+      root.innerHTML = h.group('Saved preferences and decisions', content, {
+        sub: 'Helios uses up to six memories per turn, starting with pinned ones. Local memories only apply to local replies.',
+        actions: action('Add memory', 'add', null, 'primary') });
+      if (items.length) filter();
+      if (focusId) {
+        const target = root.querySelector(`[data-item="${focusId}"]`);
+        if (target) target.focus();
+        else focus(query ? '[data-memory-search]' : '[data-memory-action="add"]');
+      }
+    }
+    function clearSearch() {
+      root.querySelector('[data-memory-search]').value = query = '';
+      filter();
+      focus('[data-memory-search]');
     }
     function edit(item) {
       editing = item;
@@ -56,7 +80,7 @@
     async function load() {
       try {
         items = await H.call('GET', '/api/memory');
-        if (root === activeRoot) from ? edit() : draw();
+        if (root === activeRoot) from ? edit() : draw(editing?.id);
       } catch {
         root.innerHTML = h.group('', h.lrow('Memory unavailable', '', action('Retry', 'reload')));
       }
@@ -67,13 +91,36 @@
       root.setAttribute('aria-busy', 'true');
       try {
         items = await H.call('POST', '/api/memory', { action, ...(item ? { id: item.id, revision: item.revision } : {}), ...values });
+        if (action === 'add') query = '';
         if (root === activeRoot) draw(action === 'forget' ? 'add' : item?.id || 'add');
         H.toast(action === 'forget' ? 'Memory forgotten' : 'Memory saved');
       } catch (e) {
-        H.toast(e.message);
-        if (root.isConnected && /changed|refresh/i.test(e.message)) await load();
+        const conflict = root.isConnected && /changed|refresh/i.test(e.message);
+        if (conflict && action === 'edit') {
+          // A stale revision must never overwrite a newer edit. Keep the draft until explicit dismissal.
+          const form = root.querySelector('.mem-editor');
+          form.querySelector('[type="submit"]').disabled = true;
+          form.querySelector('[data-memory-action="cancel"]').dataset.memoryAction = 'reload';
+          form.querySelector('.mem-actions').insertAdjacentHTML('beforebegin',
+            '<p role="alert">This memory changed elsewhere. Copy any edits you want to keep, then cancel to reload the saved memories.</p>');
+          focus('[name="text"]');
+        } else {
+          H.toast(e.message);
+          if (conflict) await load();
+        }
       } finally { busy = false; root.removeAttribute('aria-busy'); }
     }
+    root.addEventListener('input', e => {
+      if (!e.target.matches('[data-memory-search]')) return;
+      query = e.target.value;
+      filter();
+    });
+    root.addEventListener('keydown', e => {
+      if (!e.target.matches('[data-memory-search]') || e.key !== 'Escape' || !query || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clearSearch();
+    });
     root.addEventListener('submit', e => {
       e.preventDefault();
       const form = e.target, check = form.querySelector('ui-checkbox');
@@ -87,6 +134,7 @@
       switch (button.dataset.memoryAction) {
         case 'add': case 'edit': edit(item); break;
         case 'pin': save('pin', item); break;
+        case 'clear': clearSearch(); break;
         case 'cancel': draw(editing?.id || 'add'); break;
         case 'reload': load(); break;
         case 'forget':

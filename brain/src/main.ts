@@ -198,7 +198,7 @@ const folderSensitivity = async (cwd: string) => {
 };
 const propose = async (task: string, cwd: string) => {
   const sensitivity = await folderSensitivity(cwd);
-  const runs = (await log.all()).filter(e => e.type === 'team-run') as unknown as TeamRun[];
+  const runs = await log.history('team') as unknown as TeamRun[];
   const usable = (await teams.list()).filter((x): x is Team => !('error' in x) && x.name !== 'proposal');
   return proposeTeam(task, { cwd, sensitivity, internet: await realProbe().catch(() => false), caps: { capped: t => caps.capped(t as never) } }, usable, runs);
 };

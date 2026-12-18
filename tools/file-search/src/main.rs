@@ -43,10 +43,11 @@ impl Rules {
 }
 
 /// A JavaScript RegExp (no flags) as a Rust regex with the same meaning, or None where they could differ.
-fn translate(js: &str) -> Option<Regex> {
+fn translate(js: &str, allow_bmp_escapes: bool, bracket_filter: bool) -> Option<(Regex, bool)> {
     let chars: Vec<char> = js.chars().collect();
     let mut out = String::new();
     let (mut i, mut class) = (0, false);
+    let (mut bmp_escapes, mut ambiguous) = (false, false);
     while i < chars.len() {
         let c = chars[i];
         if c == '\\' {
@@ -62,7 +63,23 @@ fn translate(js: &str) -> Option<Regex> {
                 ('w', true) => "0-9A-Za-z_",
                 _ => "",
             };
-            if !ascii.is_empty() {
+            if matches!(next, 's' | 'S')
+                || !class && matches!(next, 'b' | 'B') && starts_repetition(&chars[i + 2..])
+                || class && matches!(next, 'd' | 'w')
+                    && (i.checked_sub(1).is_some_and(|j| chars[j] == '-') || chars.get(i + 2) == Some(&'-'))
+                || next == 'x' && !chars.get(i + 2..i + 4).is_some_and(|hex| hex.iter().all(char::is_ascii_hexdigit))
+            {
+                ambiguous = true;
+            }
+            if next == 'u' && allow_bmp_escapes {
+                let digits = chars.get(i + 2..i + 6)?;
+                let value = digits.iter().try_fold(0, |value, c| Some(value * 16 + c.to_digit(16)?))?;
+                char::from_u32(value)?;
+                out.push_str(&format!(r"\x{{{value:x}}}"));
+                bmp_escapes = true;
+                i += 6;
+                continue;
+            } else if !ascii.is_empty() {
                 out.push_str(ascii);
             } else if next.is_ascii_alphanumeric() && !"tnrfvsSx".contains(next) {
                 return None; // \u, \p, \k, \c, \0, backreferences and class-only escapes read differently
@@ -79,8 +96,23 @@ fn translate(js: &str) -> Option<Regex> {
                 return None;
             }
             class = c != ']';
-        } else if c == '{' && chars.get(i + 1) == Some(&',') {
-            return None;
+        } else if c == '{' {
+            if chars.get(i + 1) == Some(&',') {
+                return None;
+            }
+            if let Some(end) = repeat_end(&chars[i..]) {
+                ambiguous |= repeated(&chars[i + end + 1..]);
+                out.extend(&chars[i..=i + end]);
+                i += end + 1;
+                continue;
+            }
+            ambiguous = true;
+        } else if c == '}' {
+            ambiguous = true;
+        } else if matches!(c, '*' | '+' | '?') {
+            ambiguous |= repeated(&chars[i + 1..]);
+        } else if matches!(c, '^' | '$') {
+            ambiguous |= starts_repetition(&chars[i + 1..]);
         } else if c == '[' {
             class = true;
             if chars.get(i + 1) == Some(&']') || chars.get(i + 1) == Some(&'^') && chars.get(i + 2) == Some(&']') {
@@ -99,7 +131,33 @@ fn translate(js: &str) -> Option<Regex> {
         out.push(c);
         i += 1;
     }
-    Regex::new(&out).ok()
+    // Keep the new routes off syntax that the engines can interpret differently.
+    if (bmp_escapes || bracket_filter) && ambiguous {
+        return None;
+    }
+    let needs_bmp_text = bmp_escapes || bracket_filter && js.contains(['.', '?', '*', '+', '(', '[', '{', '\\', '|']);
+    Some((Regex::new(&out).ok()?, needs_bmp_text))
+}
+
+fn repeated(chars: &[char]) -> bool {
+    starts_repetition(chars.strip_prefix(&['?']).unwrap_or(chars))
+}
+
+fn starts_repetition(chars: &[char]) -> bool {
+    matches!(chars.first(), Some('*' | '+' | '?'))
+        || chars.first() == Some(&'{') && repeat_end(chars).is_some()
+}
+
+fn repeat_end(chars: &[char]) -> Option<usize> {
+    let min = chars[1..].iter().take_while(|c| c.is_ascii_digit()).count();
+    if min == 0 {
+        return None;
+    }
+    let mut end = min + 1;
+    if chars.get(end) == Some(&',') {
+        end += 1 + chars[end + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+    }
+    (chars.get(end) == Some(&'}')).then_some(end)
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -144,17 +202,21 @@ fn relative(from: &str, to: &str) -> String {
 enum Seg {
     Globstar,
     Literal(Vec<u16>),
-    /// `*`, `?` and ASCII letters folded to lower case; `dot` when it starts with a literal `.`.
-    Magic(Vec<Option<u16>>, bool),
+    Magic(Vec<Token>, bool),
 }
-const STAR: Option<u16> = None;
-const ONE: Option<u16> = Some(u16::MAX);
 
-/// Node's path.matchesGlob on macOS (minimatch: segments with `*` or `?` ignore ASCII case, plain ones don't; a leading dot
-/// is matched only by a literal one; a trailing `**` needs a segment). None for anything else: brackets, extglobs, escapes,
-/// `!`, nested or comma-less braces, ranges, `.` and `..`, empty segments, non-ASCII.
+#[derive(Debug, PartialEq)]
+enum Token {
+    Star,
+    Any,
+    Literal(u8),
+    Class { set: u128, negated: bool },
+}
+
+/// Node's path.matchesGlob on macOS: segments that require regex matching ignore ASCII case, while literal ones don't.
+/// A leading dot needs a literal dot. A trailing globstar needs a segment.
 fn glob(pattern: &str) -> Option<Vec<Vec<Seg>>> {
-    if pattern.is_empty() || !pattern.is_ascii() || pattern.contains(['[', ']', '\\', '(', ')']) || pattern.starts_with('!') || pattern.contains("${") {
+    if pattern.is_empty() || !pattern.is_ascii() || pattern.contains(['\\', '(', ')']) || pattern.starts_with('!') || pattern.contains("${") {
         return None;
     }
     let mut alternatives = Vec::new();
@@ -163,14 +225,77 @@ fn glob(pattern: &str) -> Option<Vec<Vec<Seg>>> {
         let segs: Option<Vec<Seg>> = alt.split('/').map(|seg| match seg {
             "" | "." | ".." => None,
             "**" => Some(Seg::Globstar),
-            _ if seg.contains(['*', '?']) => Some(Seg::Magic(
-                seg.bytes().map(|b| match b { b'*' => STAR, b'?' => ONE, b => Some(u16::from(b.to_ascii_lowercase())) }).collect(),
-                seg.starts_with('.'),
-            )),
-            _ => Some(Seg::Literal(seg.encode_utf16().collect())),
+            _ => glob_segment(seg.as_bytes()),
         }).collect();
         segs.filter(|s| s.iter().filter(|x| **x == Seg::Globstar).count() <= 3)
     }).collect()
+}
+
+fn glob_segment(mut segment: &[u8]) -> Option<Seg> {
+    let mut tokens = Vec::new();
+    while let Some((&first, rest)) = segment.split_first() {
+        segment = rest;
+        tokens.push(match first {
+            b'*' => Token::Star,
+            b'?' => Token::Any,
+            b']' => return None,
+            b'[' => {
+                let close = rest.iter().position(|&b| b == b']')?;
+                segment = &rest[close + 1..];
+                glob_class(&rest[..close])?
+            }
+            literal => Token::Literal(literal),
+        });
+    }
+    let literal: Option<Vec<u16>> = tokens.iter().map(|token| match token {
+        Token::Literal(b) => Some(u16::from(*b)),
+        _ => None,
+    }).collect();
+    Some(match literal {
+        Some(units) => Seg::Literal(units),
+        None => {
+            let leading_dot = tokens.first() == Some(&Token::Literal(b'.'));
+            Seg::Magic(tokens, leading_dot)
+        }
+    })
+}
+
+fn glob_class(mut items: &[u8]) -> Option<Token> {
+    let negated = items.starts_with(b"!") || items.starts_with(b"^");
+    if negated {
+        items = &items[1..];
+    }
+    if items.is_empty() || !items.iter().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(b)) {
+        return None;
+    }
+    let literal = match items {
+        [one] => Some(*one),
+        [first, b'-', last] if first == last && first.is_ascii_alphanumeric() => Some(*first),
+        _ => None,
+    };
+    // Minimatch turns a positive singleton into a literal. A list such as [aa] remains a regex.
+    if let (false, Some(one)) = (negated, literal) {
+        return Some(Token::Literal(one));
+    }
+    let mut set = 0u128;
+    while let Some((&first, rest)) = items.split_first() {
+        if let [b'-', last, tail @ ..] = rest {
+            let same_group = first.is_ascii_digit() && last.is_ascii_digit()
+                || first.is_ascii_lowercase() && last.is_ascii_lowercase()
+                || first.is_ascii_uppercase() && last.is_ascii_uppercase();
+            if !same_group || first > *last {
+                return None;
+            }
+            for b in first..=*last {
+                set |= 1u128 << b;
+            }
+            items = tail;
+        } else {
+            set |= 1u128 << first;
+            items = rest;
+        }
+    }
+    Some(Token::Class { set, negated })
 }
 
 fn expand(pattern: &str, out: &mut Vec<String>) -> Option<()> {
@@ -211,21 +336,29 @@ fn segments(p: &[Seg], f: &[&[u16]]) -> bool {
 }
 
 /// `*` and `?` over UTF-16 units, as minimatch's regex without the u flag does.
-fn wildcard(toks: &[Option<u16>], s: &[u16]) -> bool {
-    let fold = |u: u16| if u < 128 { u16::from((u as u8).to_ascii_lowercase()) } else { u };
+fn wildcard(toks: &[Token], s: &[u16]) -> bool {
     let (mut t, mut i, mut star, mut mark) = (0, 0, None, 0);
     while i < s.len() {
         match toks.get(t) {
-            Some(&STAR) => { star = Some(t); mark = i; t += 1; }
-            Some(&ONE) => { t += 1; i += 1; }
-            Some(&Some(c)) if c == fold(s[i]) => { t += 1; i += 1; }
+            Some(Token::Star) => { star = Some(t); mark = i; t += 1; }
+            Some(Token::Any) => { t += 1; i += 1; }
+            Some(Token::Literal(c)) if s[i] < 128 && c.eq_ignore_ascii_case(&(s[i] as u8)) => { t += 1; i += 1; }
+            Some(Token::Class { set, negated }) if class_matches(*set, *negated, s[i]) => { t += 1; i += 1; }
             _ => match star {
                 Some(st) => { t = st + 1; mark += 1; i = mark; }
                 None => return false,
             },
         }
     }
-    toks[t..].iter().all(|&x| x == STAR)
+    toks[t..].iter().all(|x| *x == Token::Star)
+}
+
+fn class_matches(set: u128, negated: bool, unit: u16) -> bool {
+    let member = unit < 128 && {
+        let b = unit as u8;
+        set & ((1u128 << b.to_ascii_lowercase()) | (1u128 << b.to_ascii_uppercase())) != 0
+    };
+    member != negated
 }
 
 enum Grep {
@@ -238,6 +371,7 @@ struct Grepper<'a> {
     rules: &'a Rules,
     /// None lists the files `filter` matches (the glob tool) instead of reading them.
     regex: Option<Regex>,
+    needs_bmp_text: bool,
     filter: Option<Vec<Vec<Seg>>>,
     base: &'a str,
     output: Vec<Vec<u16>>,
@@ -286,6 +420,9 @@ impl Grepper<'_> {
             if units.contains(&0) {
                 break;
             }
+            if self.needs_bmp_text && units.iter().any(|u| (0xd800..=0xdfff).contains(u)) {
+                return Err(Fallback); // JS regexes consume UTF-16 code units, including lone surrogates.
+            }
             let line = String::from_utf16_lossy(&units);
             if self.regex.as_ref().is_some_and(|r| r.is_match(&line)) {
                 let mut row: Vec<u16> = format!("{path}:{n}: ").encode_utf16().collect();
@@ -330,9 +467,16 @@ impl Grepper<'_> {
 
 /// grep with `pattern` (a JS regex), files filtered by `filter` when given; or, with no pattern, the glob tool.
 fn grep(rules: &Rules, target: &str, base: &str, pattern: Option<&str>, filter: Option<&str>) -> Result<Vec<u8>, Fallback> {
-    let regex = pattern.map(|p| translate(p).ok_or(Fallback)).transpose()?;
+    let bracket_filter = filter.is_some_and(|filter| filter.contains('['));
+    let (regex, needs_bmp_text) = match pattern {
+        Some(p) => {
+            let (regex, needs_bmp_text) = translate(p, true, bracket_filter).ok_or(Fallback)?;
+            (Some(regex), needs_bmp_text)
+        }
+        None => (None, false),
+    };
     let filter = filter.map(|g| glob(g).ok_or(Fallback)).transpose()?;
-    let mut g = Grepper { rules, regex, filter, base, output: Vec::new(), chars: 0, visited: 0 };
+    let mut g = Grepper { rules, regex, needs_bmp_text, filter, base, output: Vec::new(), chars: 0, visited: 0 };
     let step = if fs::symlink_metadata(target).map_err(|_| Fallback)?.is_dir() { g.walk(target)? } else { g.visit(target)? };
     let mut out = Vec::new();
     if let Grep::Failed(message) = step {
@@ -489,7 +633,7 @@ fn run(request: &str) -> Result<Vec<u8>, Fallback> {
             ["q", v] => q = v,
             ["g", v] => filter = Some(*v),
             ["p", v] => rules.protected.push((*v).to_owned()),
-            ["r", v] => rules.patterns.push(translate(v).ok_or(Fallback)?),
+            ["r", v] => rules.patterns.push(translate(v, false, false).ok_or(Fallback)?.0),
             [""] => {}
             _ => return Err(Fallback),
         }
@@ -532,22 +676,50 @@ mod tests {
             ("..", ".*", false), ("a", "a{,b}", true), ("a/b", "a/**/**", true)] {
             assert_eq!(matches(&glob(pattern).unwrap(), path), want, "{path} {pattern}");
         }
-        for pattern in ["", "[ab]", "!(a)", "a\\b", "{a}", "{a,{b,c}}", "a{1..3}", "./a", "a//b", "a/", "/a", "é*", "${a,b}"] {
+        for (path, pattern, want) in [
+            ("A/B.TXT", "[ab]/[a-z].txt", true),
+            ("A/b.txt", "[a]/[a-z].txt", false),
+            ("a/B.TXT", "[a-a]/[a-z].txt", true),
+            ("file-2.ts", "file-[1-3].ts", true),
+            ("file-4.ts", "file-[1-3].ts", false),
+            ("A.ts", "[!a].ts", false),
+            ("B.TS", "[^a].ts", true),
+            (".x", "[.a]?", false),
+            (".x", "[.]?", true),
+            (".a", ".[ab]", true),
+            ("file--.ts", "file-[-a].ts", true),
+        ] {
+            assert_eq!(matches(&glob(pattern).unwrap(), path), want, "{path} {pattern}");
+        }
+        for pattern in ["", "[!", "[z-a]", "[é]", "[[:alpha:]]", "!(a)", "a\\b", "{a}", "{a,{b,c}}", "a{1..3}", "./a", "a//b", "a/", "/a", "é*", "${a,b}"] {
             assert!(glob(pattern).is_none(), "{pattern}");
         }
     }
 
     #[test]
     fn translates_only_what_means_the_same() {
-        let r = |p: &str| translate(p).map(|r| r.as_str().to_owned());
+        let r = |p: &str| translate(p, true, false).map(|(r, _)| r.as_str().to_owned());
         assert_eq!(r(r"\d+\w"), Some("[0-9]+[0-9A-Za-z_]".into()));
         assert_eq!(r(r"[\d_]"), Some("[0-9_]".into()));
         assert_eq!(r("a.b"), Some(r"a[^\n\r\u{2028}\u{2029}]b".into()));
         for unsupported in [r"(?=x)", r"(?<!x)", r"(?i)x", r"(a)\1", r"\u{41}", r"\p{L}", r"[\D]", r"[]", r"[^]", r"\k<a>", r"\cA", "[[:alpha:]]", "[a&&b]", "[a--b]", "x{,3}"] {
             assert_eq!(r(unsupported), None, "{unsupported}");
         }
-        assert!(translate(r"\d").unwrap().is_match("7") && !translate(r"\d").unwrap().is_match("٧"), "digits are ASCII, as in JavaScript");
-        assert!(translate(r"(?<name>x)\.y").unwrap().is_match("x.y"));
+        let regex = |p: &str| translate(p, true, false).unwrap().0;
+        assert!(regex(r"\d").is_match("7") && !regex(r"\d").is_match("٧"), "digits are ASCII, as in JavaScript");
+        assert!(regex(r"(?<name>x)\.y").is_match("x.y"));
+        assert!(regex(r"caf\u00e9").is_match("café"));
+        assert!(regex(r"\u002e").is_match("."));
+        assert!(!regex(r"\u002e").is_match("a"));
+        assert!(regex(r"[\u0041-\u005a]").is_match("Z"));
+        assert!(regex(r"^\u0061{2,3}$").is_match("aa"));
+        assert!(regex(r"^\u0061+?$").is_match("aa"));
+        for unsupported in [r"\ud83d", r"[\u0021-\d]", r"[\w-\u0021]", r"\u0041\s", r"\u0041\S",
+            r"\u0041\x{ff}", r"\u0061{ 1 }", r"\u0061{1, 2}", r"\u0061++", r"\u0061**", r"\u0061{2}*",
+            r"\u0061*?{2}", r"\u0061\b*", r"\u0061$+"] {
+            assert!(translate(unsupported, true, false).is_none(), "{unsupported}");
+        }
+        assert!(translate(r"\u0041", false, false).is_none());
     }
 
     #[test]

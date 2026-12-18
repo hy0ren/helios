@@ -475,9 +475,10 @@
     const runRows = pick(j => j.st === 'run' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.prog)}</span>` + jobCancel(j), { lead: jobLead(j), cls: 'jb-run', attrs: jobRowAttrs(j) }));
     const schedRows = pick(j => j.st === 'sched' && !cancelled(j)).map(j => h.lrow(esc(j.t), jobBy(j), `<span class="num">${esc(j.when)}</span>`, { lead: jobLead(j), attrs: jobRowAttrs(j) }));
     const doneRows = pick(j => j.st === 'done' || j.st === 'fail' || cancelled(j)).slice(0, 12).map(j => {
-      const trail = cancelled(j) ? '<span>Cancelled</span>' : j.st === 'fail'
-        ? `<span class="jb-stop">Failed</span>` + h.button('Resume', { size: 'sm', attrs: `data-act="resume" data-id="${esc(j.id)}" aria-label="Resume ${esc(j.t)}"` })
-        : `<span class="num">${esc(j.when)}</span>`;
+      const status = cancelled(j) ? '<span>Cancelled</span>' : j.st === 'fail'
+        ? '<span class="jb-stop">Failed</span>' : `<span class="num">${esc(j.when)}</span>`;
+      const trail = status + (j.overnight ? '<a class="btn sm" href="#/briefing/overnight">Open overnight</a>'
+        : j.st === 'fail' && !cancelled(j) ? h.button('Resume', { size: 'sm', attrs: `data-act="resume" data-id="${esc(j.id)}" aria-label="Resume ${esc(j.t)}"` }) : '');
       return h.lrow(esc(j.t), jobBy(j), trail, { lead: jobLead(j), attrs: jobRowAttrs(j) });
     });
     const filtered = f.tool !== 'all' || f.status !== 'all';

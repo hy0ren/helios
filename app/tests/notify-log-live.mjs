@@ -21,7 +21,7 @@ const dayKey = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate
 const lines = {};
 const ev = (at, e) => { (lines[dayKey(at)] ||= []).push(JSON.stringify({ id: crypto.randomUUID(), at: at.toISOString(), ...e })); };
 const job = (id, at, task, out, steps) => {
-  ev(at, { type: 'run', jobId: id, agent: 'scout', by: 'Scout', tool: 'claude', outcome: 'run', title: task });
+  ev(at, { type: 'run', jobId: id, agent: 'scout', by: 'Scout', tool: 'claude', model: 'sonnet', outcome: 'run', title: task });
   steps.forEach((s, i) => ev(new Date(at.getTime() + (i + 1) * 60_000), { type: 'run', jobId: id, agent: 'scout', by: 'Scout', title: task, outcome: 'run', steps: [['', s]] }));
   ev(new Date(at.getTime() + 10 * 60_000), { type: 'run', jobId: id, agent: 'scout', by: 'Scout', title: task, outcome: out, ...(out === 'fail' ? { detail: 'Board timed out' } : {}) });
 };
@@ -85,24 +85,40 @@ try {
 
   await page.evaluate(() => Helios.navigate('command','timeline'));
   const query = main.getByRole('searchbox',{name:'Search history'});
+  await main.getByRole('button',{name:'Jobs 3',exact:true}).press('Enter');
+  await main.getByText('Showing 3 of 3 events.').waitFor();
+  assert.equal(await main.locator('[data-history-rows] article').count(),3);
+  await main.getByRole('button',{name:'Jobs 3',exact:true}).press('Space');
   await query.fill('hoodie');
   await query.press('Enter');
-  await main.getByText('Showing 1 of 1 events.').waitFor();
+  await main.getByText('Showing 1 of 1 event.').waitFor();
+  assert.equal(await main.getByRole('link',{name:/Price the hoodie line/}).getAttribute('href'),'#/command/log?job=job-aaaaaaaa-0000-0000-0000-000000000003');
   await main.getByText('Review result',{exact:true}).click();
   await main.getByLabel('Correction or note').fill('Compare like sizes');
+  await page.evaluate(() => Helios.data.replace('projects', [...Helios.data.list('projects')]));
+  assert.equal(await query.inputValue(), 'hoodie', 'a project refresh keeps the search and correction draft');
   await main.getByRole('button',{name:'Accepted',exact:true}).click();
   await main.getByText('accepted — Compare like sizes').waitFor();
   await main.locator('.history-stats > summary').click();
   await main.getByText('Scout — 2 completed, 1 failed').click();
   await main.getByText(/1 accepted, 0 reverted/).waitFor();
 
+  await main.getByText('Selected models · claude / sonnet × 3').waitFor();
+  // The Timeline also covers jobs outside the client's recent runs.
+  await page.evaluate(() => Helios.data.replace('runs', Helios.data.list('runs').filter(r=>!r.x.includes('hoodie'))));
+  const archived=page.waitForResponse(r=>r.url().endsWith('/api/activity') && r.request().postDataJSON()?.jobId);
+  await main.getByRole('link',{name:/Price the hoodie line/}).press('Enter');
+  assert.equal((await archived).status(),200);
+  await main.getByText('Edit notes/hoodies.md',{exact:true}).waitFor();
+  assert.equal(await main.locator('.lg-row').count(),1);
+  await main.getByRole('link',{name:'All runs',exact:true}).click();
+  await main.locator('.lg-row',{hasText:'Night scan of 14 brands'}).waitFor();
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
   assert.deepEqual(errors, []);
   console.log('notify-log-live: PASS');
 } finally {
   await browser?.close();
-  // The brain's usage probe leaves agy, cursor-agent and codex running after it exits (usage.ts doesn't track
-  // them), and they keep writing into the temp HOME, so its whole process group goes before the folder does.
+  // Stop the entire fixture process group before removing its temporary home.
   const group = brain.pid, exited = new Promise(ok => brain.exitCode !== null ? ok() : brain.once('exit', ok));
   try { process.kill(-group, 'SIGTERM'); } catch {}
   await exited;

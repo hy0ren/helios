@@ -28,6 +28,14 @@ id: reminders-work
 type: reminders
 sensitivity: local
 source: {kind: service, ref: "reminders:work"}`, '- [ ] Send Alex the revised figures (due 2026-10-27)\n- [x] Completed task\n  private annotation'),
+  'Todoist/Lab.md': note(`
+id: todoist-lab
+type: todoist
+sensitivity: local
+source: {kind: service, ref: "todoist:lab"}`, `- [ ] File the lab report (due 2026-10-28)
+- [ ] Call the courier (due 2026-10-28 09:15)
+- [ ] Check sample LAB-33802020-015030293072791840297634024279
+- [ ] Future lab task (due ${fixtureDay(1)})`),
   'Projects/Old lab/Project.md': note(`
 id: p-old-lab
 type: project
@@ -163,6 +171,28 @@ try {
   if (process.env.BRIEFING_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.BRIEFING_SCREENSHOT_DIR, 'priorities-desktop.png') });
   if (await page.evaluate(() => Helios.panel.isOpen())) await page.locator('#tb-panel').click();
   await page.setViewportSize({ width:390, height:844 });
+  const moreTasks = priorities.getByRole('button', { name: '2 more tasks', exact: true });
+  const report = priorities.getByRole('button', {name:/File the lab report/});
+  assert.ok(await priorities.getByRole('button', { name:/Call the courier.*09:15/ }).isVisible(), 'timed commitments precede date-only tasks on the same day');
+  assert.equal(await report.isVisible(),false);
+  await moreTasks.press('Enter');
+  await report.waitFor();
+  assert.equal(await moreTasks.getAttribute('aria-expanded'),'true');
+  assert.doesNotMatch(await priorities.innerText(), /Future lab task/);
+  await page.evaluate(() => Helios.rerender());
+  await report.waitFor();
+  await report.click();
+  await evidence.getByText('Todoist/Lab.md').waitFor();
+  await evidence.getByRole('button', {name:'Close'}).click();
+  await page.setViewportSize({width:320,height:740});
+  if (process.env.BRIEFING_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.BRIEFING_SCREENSHOT_DIR, 'priorities-expanded.png') });
+  assert.ok(await priorities.evaluate(el => [...el.querySelectorAll('button.lrow, a.lrow, ui-collapsible-trigger button')].every(n => {
+    const box = n.getBoundingClientRect();
+    return box.height >= 44 && box.left >= 0 && box.right <= innerWidth && n.scrollWidth <= n.clientWidth + 1;
+  })), 'all expanded phone priorities fit and are easy to tap');
+  await moreTasks.click();
+  await report.waitFor({state:'hidden'});
+  await page.setViewportSize({width:390,height:844});
   if (process.env.BRIEFING_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.BRIEFING_SCREENSHOT_DIR, 'priorities-phone.png') });
   assert(await priorities.evaluate(el => [el, ...el.querySelectorAll('.lrow,.lrow-title,.lrow-desc')].every(n => n.scrollWidth <= n.clientWidth + (n === el ? 11 : 1))), 'priority text wraps on phones');   // a row's hover fill reaches 10px past the section
   await priorities.getByRole('button', {name:/Draft a project review checklist/}).click();

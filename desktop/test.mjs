@@ -1086,7 +1086,7 @@ try {
   await grip.press('ArrowUp');
   assert.ok((await terminalPanel.boundingBox()).height > initialDockHeight, 'keyboard expands terminal dock');
   await grip.press('ArrowDown');
-  await page.waitForFunction(height=>document.querySelector('.ws-win.focus .ws-terminal-dock')?.offsetHeight===height,initialDockHeight);
+  await page.waitForFunction(height=>document.querySelector('.ws-win.focus .ws-terminal-dock')?.offsetHeight===height,Math.round(initialDockHeight));
   await waitTerminal("document.getElementById('status')?.textContent === 'Shell running'");
   assert.equal(await terminalEval("document.getElementById('screen').hidden"),false,'terminal opens directly into interactive input');
   const sendKeys = (text,suffix='') => terminalEval(`(()=>{

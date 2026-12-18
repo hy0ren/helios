@@ -438,7 +438,11 @@
   .sec-chats .chat-compose .round-btn{width:28px;height:28px}
   .sec-chats .chat-compose:not(:focus-within) .comp-foot>:not([aria-pressed="true"]){display:none}
   .sec-chats .chat-compose:not(:focus-within) .comp-foot:not(:has([aria-pressed="true"])){display:none}
-  .sec-chats .chat-compose:not(:focus-within) .ws-compose-actions [data-cx="local"]:not([aria-pressed="true"]){display:none}
+  @container wsp (max-width:360px){
+    .sec-chats .chat-compose textarea{max-height:48px}
+    .sec-chats .ws-compose-actions .model-chip{width:28px;height:28px;padding:0;justify-content:center}
+    .sec-chats .ws-compose-actions .model-chip :is(.cc-m,.cc-caret){display:none}
+  }
   .sec-chats .ws-turn+.ws-turn{margin-top:14px}
 }
 .ws-excerpts{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}

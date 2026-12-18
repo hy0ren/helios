@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, readFile, rename, rm, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { JobEnd, Runner } from './runner.ts';
 import type { Agents } from '../agents.ts';
@@ -106,9 +107,15 @@ export async function overnightQueue(d:{
     patch:async(id:string)=>{
       const row=items.find(i=>i.id===id&&i.team&&!active(i));
       if (!row?.jobId||!/^job-[a-f0-9-]{36}$/.test(row.jobId)) throw Error('No patch available');
-      const file=join(d.dataDir,'team-runs',row.jobId+'.patch');
-      if ((await stat(file)).size>2_000_000) throw Error('Review this large patch on the Mac');
-      return {patch:await readFile(file,'utf8')};
+      const dir=join(d.dataDir,'team-runs'), parent=await lstat(dir);
+      if (!parent.isDirectory() || parent.uid!==process.getuid!() || (parent.mode & 0o022)) throw Error('Unsafe patch folder');
+      const file=await open(join(dir,row.jobId+'.patch'),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+      try {
+        const info=await file.stat();
+        if (!info.isFile() || info.uid!==process.getuid!() || info.nlink!==1 || (info.mode & 0o077)) throw Error('Unsafe patch file');
+        if (info.size>2_000_000) throw Error('Review this large patch on the Mac');
+        return {patch:await file.readFile('utf8')};
+      } finally { await file.close(); }
     },
   };
 }
@@ -126,8 +133,8 @@ export async function createOvernight(dataDir:string, runner:Runner, agents:Agen
     },
     async start(i) {
       const task=i.task+'\n\nFor morning review, report results, evidence, proposed changes, tests run and open questions. Leave approvals to Daniel.';
-      if (i.team && teamRuns) return (await teamRuns.start({team:i.team,cwd:i.project!,task}, t=>fingerprint(t)===i.fingerprint)).jobId;
-      return (await runner.createJob({agent:i.agent!,task}, a=>fingerprint(a)===i.fingerprint)).id;
+      if (i.team && teamRuns) return (await teamRuns.start({team:i.team,cwd:i.project!,task}, {matches:t=>fingerprint(t)===i.fingerprint})).jobId;
+      return (await runner.createJob({agent:i.agent!,task}, {matches:a=>fingerprint(a)===i.fingerprint})).id;
     },
   });
   runner.onEnd((id,end)=>{ void queue.finish(id,end).catch(()=>console.error('helios: could not save overnight result')); });

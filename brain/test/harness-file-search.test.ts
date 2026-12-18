@@ -21,6 +21,12 @@ test('the Rust searcher answers grep, glob and project search exactly as the Nod
     'a/needle-notes.md': 'Needle in caps\r\nanother needle\r\nno match\r\n',
     'a/numbers.txt': '123 needle\n٧٨٩ arabic digits\nx456\n',
     'a/unicode.txt': 'café NEEDLE é\n😀 needle 😀\nÉCOLE\n',
+    'classes/.Hidden.txt': 'hidden needle\n',
+    'classes/A.txt': 'café needle.\nA\uFEFF\nA\u0085\n(\na\naa\na{ 1 }\na{1, 2}\n',
+    'classes/b.TXT': 'B needle\n',
+    'classes/file-1.txt': 'one needle\n',
+    'classes/file-2.txt': 'two needle\n',
+    'classes/file-4.txt': 'four needle\n',
     'a/long.txt': 'x'.repeat(17000) + 'needle\nshort needle',
     'a/no-newline.txt': 'ends with needle',
     'bin/data.bin': Buffer.from([0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0x0a, 0x00, 0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65]),
@@ -72,9 +78,69 @@ test('the Rust searcher answers grep, glob and project search exactly as the Nod
   assert.ok(preview && 'text' in preview && preview.text?.endsWith('Large file match\n') && !preview.truncated);
 
   const policy = await protection(ctx), { source } = await profile([root], null, [], undefined, policy, helper);
-  const run = spawnSync('/usr/bin/sandbox-exec', ['-p', source, helper], { input: ['kind', 'grep', 'target', root + '/a', 'base', root, 'q', 'needle', ...policy.readPatterns.flatMap(r => ['r', r])].join('\0') });
+  const raw = (kind: string, path: string, q: string, glob?: string) =>
+    spawnSync('/usr/bin/sandbox-exec', ['-p', source, helper], {
+      input: ['kind', kind, 'target', join(root, path), 'base', root, 'q', q,
+        ...(glob ? ['g', glob] : []), ...policy.readPatterns.flatMap(r => ['r', r])].join('\0'),
+    });
+  const run = raw('grep', 'a', 'needle');
   assert.equal(run.status, 0, 'the searcher itself answered, inside the read-only sandbox: ' + run.stderr);
-  const content = spawnSync('/usr/bin/sandbox-exec', ['-p', source, helper], { input: ['kind', 'content-v2', 'target', root, 'base', root, 'q', 'large file match', ...policy.readPatterns.flatMap(r => ['r', r])].join('\0') });
+  for (const [pattern, paths] of [
+    ['classes/[ab].txt', ['classes/A.txt', 'classes/b.TXT']],
+    ['classes/[b].TXT', ['classes/b.TXT']],
+    ['classes/[b-b].txt', []],
+    ['classes/[.a]*.txt', ['classes/A.txt']],
+    ['classes/[.]hidden.txt', []],
+    ['classes/[.]h*.TXT', ['classes/.Hidden.txt']],
+    ['classes/[!a].txt', ['classes/b.TXT']],
+    ['classes/file-[1-3].txt', ['classes/file-1.txt', 'classes/file-2.txt']],
+  ] as const) {
+    const glob = raw('glob', '.', pattern);
+    assert.equal(glob.status, 0, pattern);
+    assert.equal(JSON.parse(String(glob.stdout)).output, paths.join('\n'), pattern);
+    assert.equal((await both('glob', { pattern })).output, paths.join('\n'), pattern);
+    const grep = raw('grep', 'classes', 'needle', pattern);
+    assert.equal(grep.status, 0, pattern);
+    assert.equal(JSON.parse(String(grep.stdout)).output, (await both('grep', { path: 'classes', pattern: 'needle', glob: pattern })).output);
+  }
+  for (const pattern of [String.raw`caf\u00e9`, String.raw`needle\u002e$`, String.raw`^[\u0041-\u005a] needle`,
+    String.raw`^\u0061{2,3}$`, String.raw`^\u0061+?$`]) {
+    const grep = raw('grep', 'classes', pattern);
+    assert.equal(grep.status, 0, pattern);
+    const output = (await both('grep', { path: 'classes', pattern })).output;
+    assert.ok(output, pattern);
+    assert.equal(JSON.parse(String(grep.stdout)).output, output, pattern);
+  }
+  for (const pattern of ['[[:alpha:]]', 'classes/[z-a].txt', 'classes/[é].txt']) {
+    assert.equal(raw('glob', '.', pattern).status, 3, pattern);
+    await both('glob', { pattern });
+  }
+  for (const pattern of [String.raw`\ud83d`, String.raw`\u{41}`, String.raw`[\u0000-\uffff]{2}`]) {
+    assert.equal(raw('grep', 'a/unicode.txt', pattern).status, 3, pattern);
+    await both('grep', { path: 'a/unicode.txt', pattern });
+  }
+  for (const pattern of [String.raw`[\u0021-\d]`, String.raw`[\w-\u0021]`, String.raw`\u0041\s`, String.raw`\u0041\S`,
+    String.raw`\u0061{ 1 }`, String.raw`\u0061{1, 2}`]) {
+    assert.equal(raw('grep', 'classes/A.txt', pattern).status, 3, pattern);
+    await both('grep', { path: 'classes/A.txt', pattern });
+  }
+  for (const [path, pattern, glob] of [
+    ['a/unicode.txt', '^.. needle ..$', 'a/[u]nicode.txt'],
+    ['classes/A.txt', String.raw`A\s`, 'classes/[ab].txt'],
+  ]) {
+    assert.equal(raw('grep', path, pattern, glob).status, 3, pattern);
+    assert.ok((await both('grep', { path, pattern, glob })).output, pattern);
+  }
+  for (const [pattern, glob] of [
+    [String.raw`\u0061++`],
+    [String.raw`\u0061**`],
+    [String.raw`\u0061{2}*`],
+    ['a*?{2}', 'classes/[ab].txt'],
+  ]) {
+    assert.throws(() => new RegExp(pattern), SyntaxError, pattern);
+    assert.equal(raw('grep', 'classes/A.txt', pattern, glob).status, 3, pattern);
+  }
+  const content = raw('content-v2', '.', 'large file match');
   assert.equal(content.status, 0, String(content.stderr));
   assert.deepEqual(JSON.parse(String(content.stdout)).matches, [{ path: 'wide/searchable.txt', line: 70_001, text: 'Large file match' }]);
 });

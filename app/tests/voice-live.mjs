@@ -4,6 +4,7 @@
    Speech-to-text points at a closed port and text-to-speech at a fake local server, on any machine.
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/voice-live.mjs */
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
@@ -116,8 +117,12 @@ try {
   console.log('voice-live PASS');
 } finally {
   await browser?.close();
-  brain.removeAllListeners('exit');
-  brain.kill('SIGTERM');
   tts.close(); tts.closeAllConnections();
+  // The brain flushes state under the temporary home during shutdown.
+  if (brain.exitCode === null && brain.signalCode === null) {
+    const exited = once(brain, 'exit');
+    brain.kill('SIGTERM');
+    await exited;
+  }
   await rm(work, { recursive: true, force: true });
 }

@@ -33,6 +33,8 @@ try {
   page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
   await addPasskey(cdp);
+  const selectModule = Promise.withResolvers();
+  await page.route('**/ui-sdk/web/select.js*', async route => { await selectModule.promise; await route.continue(); }, { times:1 });
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.current.section && Helios.agents.list().length === 14);
@@ -42,14 +44,72 @@ try {
   assert.equal((await fetch('http://127.0.0.1:'+port+'/api/overnight')).status,401);
   await page.evaluate(() => Helios.navigate('briefing','overnight'));
   const taskBox = main.getByRole('textbox',{name:'Task',exact:true});
+  await main.getByText(/Nothing scheduled/).waitFor();
   await taskBox.fill('Summarize the research');
-  await main.getByRole('button',{name:'Schedule task'}).click();
+  const schedule = main.getByRole('button',{name:'Schedule task'});
+  assert.equal(await schedule.isDisabled(), true, 'wait for the assignee control before accepting a task');
+  assert.equal(await schedule.evaluate(button => getComputedStyle(button).opacity), '1', 'loading keeps the schedule label legible');
+  selectModule.resolve();
+  await page.evaluate(() => Helios.data.replace('runs', [...Helios.data.list('runs')]));
+  assert.equal(await taskBox.inputValue(), 'Summarize the research', 'a jobs refresh keeps the task draft');
+  await schedule.click();
   await main.getByText('Summarize the research',{exact:true}).waitFor();
   await main.getByRole('button',{name:'Cancel task'}).press('Enter');
   await main.getByText('Cancelled',{exact:true}).waitFor();
   await main.getByRole('button',{name:'Mark reviewed'}).click();
   await main.getByRole('button',{name:'Remove from history'}).click();
   await main.getByText('Summarize the research',{exact:true}).waitFor({state:'detached'});
+
+  await page.evaluate(() => Helios.call('POST','/api/overnight',{
+    agent:'scout',task:'Private morning assignment',at:new Date(Date.now()+1500).toISOString(),
+  }));
+  await page.waitForFunction(async () => (await Helios.call('GET','/api/overnight')).items.some(i=>i.state==='done'), undefined, { polling:500, timeout:30000 });
+  await page.evaluate(() => Helios.navigate('briefing','jobs'));
+  const overnight = main.getByRole('link',{name:'Open overnight',exact:true});
+  await overnight.waitFor();
+  assert.equal(await main.getByText('Private morning assignment',{exact:false}).count(),0);
+  await overnight.press('Enter');
+  await main.getByText('Read report',{exact:true}).press('Enter');
+  await main.locator('article pre').filter({hasText:'Done.'}).waitFor();
+
+  const report=main.locator('article details[open] pre');
+  await main.getByRole('button',{name:'Mark reviewed'}).press('Enter');
+  await main.getByRole('button',{name:'Remove from history'}).waitFor();
+  assert.equal(await report.isVisible(),true,'review keeps the report open');
+  assert.equal(await main.getByRole('button',{name:'Remove from history'}).evaluate(b=>b===document.activeElement),true);
+
+  // Use a team result without touching a project. The patch can arrive after the report.
+  const teamId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  let patchReady=false;
+  await page.route('**/api/overnight',async route=>{
+    if (route.request().method()!=='GET') return route.continue();
+    const response=await route.fetch(), json=await response.json();
+    json.items.push({id:teamId,task:'Compare layouts',label:'Studio',tool:'Claude',team:'studio',jobId:'test',
+      at:new Date().toISOString(),state:'done',result:'Two alternatives.'});
+    await route.fulfill({response,json});
+  });
+  const patchUrl='**/api/overnight/'+teamId+'/patch';
+  await page.route(patchUrl,route=>patchReady ? route.fulfill({json:{patch:'diff --git a/file b/file'}})
+    : route.fulfill({status:400,json:{error:'Could not access overnight work'}}));
+  await taskBox.fill('Keep this scheduled');
+  await schedule.press('Enter');
+  const team=main.getByRole('article',{name:'Compare layouts'});
+  const patch=team.getByRole('button',{name:'View patch'});
+  await patch.press('Enter');
+  await team.getByText(/No patch available yet/).waitFor();
+  patchReady=true;
+  await patch.press('Enter');
+  const preview=team.getByText('diff --git a/file b/file');
+  await preview.waitFor();
+  const scheduled = main.getByRole('article',{name:'Keep this scheduled'});
+  const id = await scheduled.getAttribute('data-night-id');
+  await page.evaluate(id => Helios.call('POST','/api/overnight/'+id+'/cancel',{}),id);
+  await scheduled.getByText('Cancelled',{exact:true}).waitFor({timeout:25000});
+  assert.equal(await preview.evaluate(pre=>pre===document.activeElement),true,'periodic refresh keeps patch focus');
+  assert.equal(await preview.isVisible(),true,'other tasks do not discard the loaded patch');
+  assert.equal(await report.isVisible(),true,'other tasks do not close the report');
+  await page.unroute(patchUrl);
+  await page.unroute('**/api/overnight');
 
   // Buildings and floors come from System/Buildings.md through /api/city.
   await page.evaluate(() => Helios.navigate('agents', 'b-hq'));

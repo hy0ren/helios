@@ -10,7 +10,7 @@ import http from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { freePort } from './lib.mjs';
+import { addPasskey, freePort } from './lib.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..'), NOTES = 3000;
 execFileSync('python3', [join(repo, 'app/assemble.py'), '--out', join(repo, 'app/dist/index.html')]);
@@ -43,14 +43,37 @@ async function phone(port) {
   assert(chromium, 'Playwright required');
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
   try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    const phoneOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' };
+    const network = { offline: false, latency: 100, downloadThroughput: 500000, uploadThroughput: 125000 };
     const errors = [], assets = [];
-    page.on('pageerror', e => errors.push(e.message));
+    async function coldPage(storageState) {
+      const view = await browser.newPage({ ...phoneOptions, storageState });
+      view.on('pageerror', e => errors.push(e.message));
+      const session = await view.context().newCDPSession(view);
+      await session.send('Network.enable');
+      await session.send('Network.emulateNetworkConditions', network);
+      return view;
+    }
+    // A fresh context keeps the fixture session without inheriting a warmed service worker or cache.
+    const login = await browser.newPage(phoneOptions);
+    await addPasskey(await login.context().newCDPSession(login));
+    await login.goto(`http://localhost:${port}/`);
+    await login.locator('.signin-go').click();
+    await login.waitForFunction(() => window.Helios?.live && !Helios.booting);
+    const live = await coldPage(await login.context().storageState());
+    await login.close();
+    const response = await live.goto(`http://localhost:${port}/#/command/overview`, { waitUntil:'domcontentloaded' });
+    assert.equal(response.headers()['content-encoding'], 'gzip');
+    await live.waitForFunction(() => window.Helios?.live && !Helios.booting &&
+      ['agents','projects','runs','notifications'].every(key => Helios.data.status(key).status === 'ready') &&
+      document.querySelector('#main-scroll .view-overview h1'));
+    const liveReady = await live.evaluate(() => performance.now());
+    console.log(`live phone at 4 Mbps: Overview and collections ready ${Math.round(liveReady)} ms`);
+    assert.ok(liveReady < 5000, 'authenticated phone startup exceeded budget');
+    await live.close();
+    const page = await coldPage();
     page.on('response', r => { if (r.url().includes('/assets/')) assets.push(r); });
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Network.enable');
-    // Use real compressed TCP responses and deterministic content, without timing a passkey prompt.
-    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: 500000, uploadThroughput: 125000 });
+    // Keep deterministic fixture content for the isolated render and lazy-load budgets.
     await page.goto(`http://localhost:${port}/?mock=1#/command/overview`, { waitUntil: 'domcontentloaded' });
     await page.locator('#main-scroll .view-overview h1').waitFor();
     await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length);
@@ -58,7 +81,7 @@ async function phone(port) {
       bytes: performance.getEntriesByType('navigation')[0].encodedBodySize,
       paint: performance.getEntriesByName('first-contentful-paint')[0].startTime, ready: performance.now(),
     }));
-    console.log(`phone at 4 Mbps: ${bytes} bytes compressed, first content ${Math.round(paint)} ms, Overview ready ${Math.round(ready)} ms`);
+    console.log(`fixture phone at 4 Mbps: ${bytes} bytes compressed, first content ${Math.round(paint)} ms, Overview ready ${Math.round(ready)} ms`);
     assert.ok(bytes > 0 && bytes < 800000, 'compressed HTML budget 800 KB');
     assert.ok(paint < 4000 && ready < 5000, 'phone startup exceeded budget');
     assert.equal(assets.length, 0, 'Overview should not request other sections or city sprites');
@@ -103,7 +126,7 @@ async function phone(port) {
 const port = await freePort();
 const started = performance.now();
 const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, HOME: home, HELIOS_VAULT: vault, HELIOS_SOCKET: socket, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_KNOWLEDGE_DIR: join(work, 'k'), HELIOS_PORT: String(port) } });
+  env: { ...process.env, HOME: home, HELIOS_TEST_NO_EXTERNAL: '1', HELIOS_VAULT: vault, HELIOS_SOCKET: socket, HELIOS_CONNECTORS_DISABLED: '1', HELIOS_KNOWLEDGE_DIR: join(work, 'k'), HELIOS_PORT: String(port) } });
 try {
   let err = '';
   brain.stderr.on('data', d => { err += d; });

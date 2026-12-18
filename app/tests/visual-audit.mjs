@@ -71,28 +71,58 @@ try {
     if (width === 1440) await page.evaluate(() => Helios.panel.open());
     for (const route of routes) {
       const name = width + '-' + route.join('-').replace(/[^a-z0-9-]/gi, '_');
+      if (width === 390 && route.join('/') === 'command/overview') await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
       await page.evaluate(([s,p]) => Helios.navigate(s,p), route);
       await page.waitForFunction(([s,p]) => !Helios.booting && Helios.current.section === s && Helios.current.page === p, route);
       await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
-      if (route.join('/') === 'briefing/overnight') await page.locator('.night-form textarea').waitFor();
+      if (route.join('/') === 'briefing/overnight') await page.locator('.night-form [data-schedule-task]:enabled').waitFor();
       if (route.join('/') === 'command/overview') {
         // The route can be ready before the responsive dial has settled after resize.
-        await page.waitForFunction(() => {
+        const waitForDial = () => page.waitForFunction(() => {
           if (document.querySelector('.page-ghost') || !document.querySelector('.ov-stage')) return false;
           const rect = selector => document.querySelector(selector).getBoundingClientRect();
           const readouts = [...document.querySelectorAll('.ov-ro')].map(n => n.getBoundingClientRect());
           const dial = rect('.ov-stage'), status = rect('.ov-word');
-          return readouts.length === 6 && readouts.every(r => r.top > status.bottom)
-            && Math.abs(rect('.ov-rings .out').x + rect('.ov-rings .out').width / 2 - dial.x - dial.width / 2) < 2
+          const ring = rect('.ov-rings .out');
+          return Math.abs(ring.y + ring.height / 2 - dial.y - dial.height / 2) < 2 && readouts.length === 6 && readouts.every(r => r.top > status.bottom)
+            && Math.abs(ring.x + ring.width / 2 - dial.x - dial.width / 2) < 2
             && Math.abs(rect('.ov-console').y + rect('.ov-console').height / 2 - dial.y - dial.height / 2 - 18) < 2;
         }, undefined, { timeout: 5000 });
+        await waitForDial();
+        if (width === 390) {
+          assert.match(await page.locator('.ov-hint').innerText(), /Tap to talk/);
+          await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        }
         if (width === 1440) {   // the orb is sized from the window: a taller one grows it, and it never reaches the displays beside it
           const ring = () => page.evaluate(() => { const o = document.querySelector('.ov-rings .out').getBoundingClientRect(), l = document.querySelector('.ov-left').getBoundingClientRect(), r = document.querySelector('.ov-right').getBoundingClientRect(); return { size: o.width, clear: Math.min(o.left - l.right, r.left - o.right) }; });
           const sizes = [];
-          for (const [w, hh] of [[1280, 720], [1440, 1000], [2560, 1440]]) { await page.setViewportSize({ width: w, height: hh }); await page.waitForTimeout(200); const r = await ring(); assert(r.clear >= 12, `the ring clears the displays at ${w}x${hh}, ${r.clear}`); sizes.push(r.size); }
+          for (const [w, hh] of [[1280, 720], [1440, 1000], [2560, 1440]]) {
+            await page.setViewportSize({ width: w, height: hh });
+            await waitForDial();
+            const r = await ring();
+            assert(r.clear >= 12, `the ring clears the displays at ${w}x${hh}, ${r.clear}`);
+            assert.equal(await page.locator('.ov-clock b').evaluate(n => getComputedStyle(n).fontSize), '32px');
+            sizes.push(r.size);
+          }
           assert(sizes[0] < sizes[1] && sizes[1] < sizes[2], 'the orb grows with the window: ' + sizes);
           await page.setViewportSize({ width, height: 1000 });
+          await waitForDial();
         }
+      }
+      if (route.join('/') === 'settings/general') {
+        const thumb = page.locator('.settings-dlg .set-pref-switch [data-slot="switch-thumb"]').first();
+        await thumb.waitFor();
+        assert(await thumb.evaluate(n => {
+          const track = n.closest('ui-switch').getBoundingClientRect(), knob = n.getBoundingClientRect();
+          return knob.left >= track.left && knob.right <= track.right;
+        }), 'preference switch thumb stays inside its track');
+      }
+      if (route.join('/') === 'settings/models' && width === 390) {
+        const toggle = page.locator('.settings-dlg .set-switch').first();
+        await toggle.waitFor();
+        assert(await toggle.evaluate(n => n.offsetWidth >= 44 && n.offsetHeight >= 26 &&
+          n.getBoundingClientRect().top < n.closest('.lrow').querySelector('.lrow-main').getBoundingClientRect().bottom),
+          'phone switches are large and beside their labels');
       }
       // Daniel's call, Dec 16: displays, lists, charts and readouts are type on the page, never a box.
       const boxed = await page.evaluate(() => [...document.querySelectorAll('#main-scroll :is(.mfd,.lgroup-body,.stat-card,.pillar-plot),.settings-dlg[open] .lgroup-body')].filter(n => {

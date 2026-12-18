@@ -670,6 +670,7 @@
       settingsDlg.innerHTML = '<div class="settings-layer"></div>';
       document.body.appendChild(settingsDlg);
       settingsDlg.addEventListener('close', () => {
+        if (settingsDlg.open) return; // A queued close may arrive after Settings reopened.
         if (H.current.section === 'settings') H.closeSettings();
         /* opened with no focused trigger (palette, menu): keyboard focus lands on the page, not the body */
         requestAnimationFrame(() => { if (document.activeElement === document.body) { const m = $('#main-scroll'); m.tabIndex = -1; m.focus({ preventScroll: true }); } });

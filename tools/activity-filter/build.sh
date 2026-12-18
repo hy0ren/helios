@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the activity log filter helper into tools/folder-index/bin (or the folder given).
+# Build the activity log filter helper into tools/activity-filter/bin (or the folder given).
 set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 out_dir="${1:-$script_dir/bin}"

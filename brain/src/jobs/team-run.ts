@@ -38,10 +38,10 @@ export function createTeamRuns(d: {
     defs.set(id, a); return a;
   };
 
-  async function start(o: { team: string; task: string; cwd: string }, matches?: (team: Team) => boolean): Promise<{ jobId: string }> {
+  async function start(o: { team: string; task: string; cwd: string }, overnight?: { matches: (team: Team) => boolean }): Promise<{ jobId: string }> {
     if (typeof o?.task !== 'string' || !o.task.trim() || o.task.length > 20_000 || typeof o.cwd !== 'string' || !o.cwd.startsWith('/')) throw new Error('Give a team, a task and a folder');
     const team = await d.teams.get(o.team);
-    if (matches && !matches(team)) throw Error('Team changed');
+    if (overnight && !overnight.matches(team)) throw Error('Team changed');
     const cloud = [team.orchestrator.model, ...team.members.map(m => m.model)].some(m => !m.startsWith('Local'));
     const rawRoot = await git(o.cwd, ['rev-parse', '--show-toplevel']).then(s => s.trim(), () => { throw new Error('Background team runs need a git repository'); });
     let root = rawRoot;
@@ -72,6 +72,7 @@ export function createTeamRuns(d: {
     const orchestrator = def(`team-${short}`, `${team.name} team`, TOOL[team.orchestrator.model], ws, brief, ['delegate', 'notify', 'ask_daniel']);
     try {
       const jobId = await d.runner.startDef(orchestrator, o.task, {
+        overnight: !!overnight,
         user, proj: team.name, onCreate: id => {
           runs.set(id, { team, short, ws, user, root });
           mkdirSync(runsDir, { recursive: true, mode: 0o700 });

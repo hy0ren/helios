@@ -140,12 +140,16 @@ set -euo pipefail
 [ "${DRILL_STUB_FAIL:-}" = 1 ] && { echo "stub restic: simulated failure" >&2; exit 1; }
 cmd=$1; shift
 case $cmd in
-  snapshots) printf '[{"time":"2026-12-16T03:00:00Z","tree":"t","paths":["%s"],"hostname":"studio","username":"daniel","id":"abc1234567890abcdef","short_id":"abc12345"}]\n' "$DRILL_STUB_VAULT" ;;
+  snapshots) printf '[{"time":"2026-12-16T03:00:00Z","tree":"t","paths":["%s"],"hostname":"studio","username":"daniel","id":"abc1234567890abcdef","short_id":"abc12345"},{"time":"2026-12-15T03:00:00Z","short_id":"eeeeeeee"}]\n' "$DRILL_STUB_VAULT" ;;
   restore)
     target=
     while [ $# -gt 0 ]; do case $1 in --target) target=$2; shift 2 ;; *) shift ;; esac; done
     mkdir -p "$target$DRILL_STUB_VAULT"
     cp -R "$DRILL_STUB_SNAP/." "$target$DRILL_STUB_VAULT/"
+    if [ "${DRILL_STUB_DROP:-}" = link ]; then
+      rm -rf "$target$DRILL_STUB_VAULT/Helios/System"
+      ln -s "$DRILL_STUB_VAULT/Helios/System" "$target$DRILL_STUB_VAULT/Helios/System"
+    fi
     if [ "${DRILL_STUB_DROP:-}" = 1 ]; then rm -f "$target$DRILL_STUB_VAULT/Helios/System/three.md"; fi ;;
   ls) (cd "$DRILL_STUB_SNAP" && find . -type f) | sed "s|^\.|$DRILL_STUB_VAULT|" ;;
   *) echo "stub restic: unexpected command $cmd" >&2; exit 1 ;;
@@ -164,6 +168,10 @@ dout=$(drill) || fail "restore drill must pass on a good restore"
 grep -qF 'PASS: 3 of 4 sampled notes identical, 1 skipped' <<<"$dout" || fail "restore drill summary: $dout"
 [ -z "$(ls -A "$D/tmp")" ] || fail "restore drill must clean up its temp folder"
 [ "$(cd "$D/vault" && find . -type f | sort | xargs shasum)" = "$before" ] || fail "restore drill must not write the vault"
+grep -qF 'snapshot abc12345' <<<"$dout" || fail "newest snapshot must win regardless of output order"
+set +e; out=$(DRILL_STUB_DROP='link' drill 2>&1); code=$?; set -e
+[ "$code" = 1 ] || fail "drill accepted a linked restore: $out"
+grep -qF 'System/three.md: unsafe restore path' <<<"$out" || fail "drill followed a link back to the live note: $out"
 # --keep leaves the restore for inspection; --snapshot and --sample reach restic.
 dout=$(drill --snapshot abc12345 --sample 2 --keep) || fail "restore drill --snapshot/--sample/--keep"
 grep -qF 'snapshot abc12345' <<<"$dout" || fail "--snapshot must be used"

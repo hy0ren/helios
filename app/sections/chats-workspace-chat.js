@@ -43,9 +43,9 @@
     node.innerHTML = `<div class="ws-log cx-log" role="log"><div class="ws-rec"></div><div class="cx-new"></div></div>` +
       `<div class="ws-dock"><div class="composer chat-compose"><div class="ws-ctx"></div><div class="comp-input">` +
       `<label class="sr-only" for="ws-in-${n}">Message</label><textarea id="ws-in-${n}" rows="1" placeholder="Ask Helios…"></textarea>` +
-      `<div class="ws-compose-tools comp-foot"></div>` +
+      `<div class="ws-compose-tools comp-foot">` +
+      `<button class="comp-chip" type="button" data-cx="local" aria-pressed="false">Force local</button></div>` +
       `<div class="ws-compose-actions">` +
-      `<button class="comp-chip" type="button" data-cx="local" aria-pressed="false">Force local</button>` +
       H.effortChip('data-cx="model"', model, effort) +
       `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button>` +
       `<button class="round-btn mic" type="button" aria-pressed="false" aria-label="Talk to Helios" data-cx="mic">${ic('mic')}</button></div></div></div></div>`;

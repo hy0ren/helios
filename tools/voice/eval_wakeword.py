@@ -36,6 +36,8 @@ def false_accepts(scores, threshold, refractory_frames):
 
 def evaluate(positives, negatives, threshold, frame_seconds=FRAME_SECONDS, refractory_seconds=REFRACTORY_SECONDS, negative_hours=None):
     """positives/negatives: lists of per-frame score lists. Returns (accept_rate, false_accepts_per_hour)."""
+    if any(not 0 <= score <= 1 for group in (positives, negatives) for clip in group for score in clip):
+        raise ValueError('invalid wake score, expected a probability between 0 and 1')
     refractory = max(1, round(refractory_seconds / frame_seconds))
     rate = sum(accepted(s, threshold) for s in positives) / len(positives)
     hours = negative_hours if negative_hours is not None else sum(len(s) for s in negatives) * frame_seconds / 3600

@@ -15,6 +15,9 @@ export const AGENT_USERS = ['helios-agent', 'helios-agent-local'];
 export const notInstalled = (spec: LaunchSpec) => `${spec.args[spec.args.indexOf('/bin/sh') + 5]} isn't installed for ${spec.args[2]}`;
 const WAIT_MS = 12 * 3_600_000; // a tool call may wait as long as an approval does
 
+export const selectedModel = (agent: AgentDef, target: AgentTool) =>
+  target === agent.tool && target !== 'hermes' && !target.startsWith('local-') ? agent.model : undefined;
+
 export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
   o: { jobDir: string; token: string; url: string; mcp: McpCommand; localUrl?: string | null; user?: string; claudeToken?: string | null }): LaunchSpec {
   const input = `${agent.brief}\n\nTask: ${task}\n`;
@@ -25,7 +28,7 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
   // A workspace is private to its user, so the brain can't start inside it: the shell, already that user, moves there.
   const ws = agent.realm.workspace, cwd = '/', IN_WORKSPACE = ['/bin/sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', ws];
   // Only on the agent's own tool: a capped Claude agent falling back to the local coder can't take a Claude model name.
-  const model = target === agent.tool ? agent.model : undefined, effort = target === agent.tool ? agent.effort : undefined;
+  const model = selectedModel(agent, target), effort = target === agent.tool ? agent.effort : undefined;
   if (target === 'claude') {
     const files = {
       'mcp.json': JSON.stringify({ mcpServers: { helios: { command: o.mcp.command, args: o.mcp.args } } }),

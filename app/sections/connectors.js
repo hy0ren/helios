@@ -113,7 +113,10 @@
   });
   const rowAttrs = (c) => h.ai(`${c.name}\n${c.what}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[String(p).toLowerCase()] || p)) : 'the system'}. ${c.access}, ${TIER[c.tier].toLowerCase()}. Last sync ${formatLast(c.last) || 'never'}.${c.need ? ' ' + c.need + '.' : ''}${isMoney(c) ? ' ' + NO_PAY : ''}`,
     'connector', c.need ? 'Reconnect|Test this connection' : 'Test this connection|What does it share?');
-  const reconnect = (c) => h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: `data-cn="reconnect" data-id="${esc(c.id)}"` });
+  const reconnect = (c) => h.button('Reconnect', {
+    variant: c === needs()[0] ? 'primary' : 'quiet', size: 'sm',
+    attrs: `data-cn="reconnect" data-id="${esc(c.id)}" aria-label="Reconnect ${esc(c.name)}"`
+  });
   /* one account row. Only a problem shows in the row (stop text plus a Reconnect button); otherwise the trail is the last sync */
   const row = (c, desc, mode) => h.lrow(esc(c.name), desc || (c.need ? `${stopPill(c.need)} ` : '') + esc(baseDesc(c, mode)),
     `${access(c)}${c.need ? reconnect(c) : syncPill(c)}`,
@@ -194,7 +197,7 @@
     loadCals();
     const sub = 'Pick which Google calendars Helios syncs and what kind each one is.';
     if (S.calsErr) return group('Google calendars', '', `<p class="cn-sub">${sub}</p>` + h.lrow('Couldn\u2019t load your calendars', stopPill(S.calsErr),
-      h.button('Reconnect', { variant: 'primary', size: 'sm', attrs: 'data-cn="reconnect" data-id="gcal"' })));
+      h.button('Reconnect', { variant: needs().length ? 'quiet' : 'primary', size: 'sm', attrs: 'data-cn="reconnect" data-id="gcal" aria-label="Reconnect Google calendars"' })));
     if (!S.cals) return group('Google calendars', '', `<p class="cn-sub">${sub}</p>` + h.lrow('Loading your calendars\u2026', '', ''));
     return group('Google calendars', `${S.cals.length} ${S.cals.length === 1 ? 'calendar' : 'calendars'}`, `<p class="cn-sub">${sub}</p>` + (S.cals.length ? S.cals.map(calRow).join('') : h.empty('Google shows no calendars on this account.')));
   }

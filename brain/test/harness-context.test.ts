@@ -58,9 +58,13 @@ async function fixture(t: any, o: { claude?: any; codex?: any; tools?: Tool[]; u
   return { dir, cwd, vault, log, harness, restart, window };
 }
 async function say(h: Harness, id: string, text: string) {
-  const { turnId } = await h.send(id, text);
-  await until(() => h.events(id).some(e => e.turnId === turnId && e.t === 'status' && e.state === 'idle'), text.slice(0, 40));
-  return turnId;
+  const idle = new Set<string>();
+  const unsubscribe = h.subscribe(id, e => { if (e.t === 'status' && e.state === 'idle') idle.add(e.turnId); });
+  try {
+    const { turnId } = await h.send(id, text);
+    await until(() => idle.has(turnId), text.slice(0, 40));
+    return turnId;
+  } finally { unsubscribe(); }
 }
 const watch = (h: Harness, id: string) => { const seen: any[] = []; h.subscribe(id, e => seen.push(e)); return seen; };
 const long = 'Details to keep. '.repeat(2_500);   // 42,500 bytes, about 10,600 tokens

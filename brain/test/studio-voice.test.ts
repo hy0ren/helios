@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -93,6 +95,20 @@ test('listener-state is paused until Voice.md enables the wake word', async t =>
   await wake(f.vault, false);
   assert.equal((await f.bearer('POST', '/voice/studio', TOKEN, Buffer.from('RIFF'))).status, 409);
   assert.deepEqual(f.seen, []);
+});
+
+test('the Python listener ignores invalid predictions and sends a full-length WAV to the brain', async t => {
+  const f = await setup(t);
+  await wake(f.vault, true);
+  const fixture = fileURLToPath(new URL('./fixtures/studio-listener.py', import.meta.url));
+  await new Promise<void>((resolve, reject) => {
+    const child = execFile('python3', ['-B', fixture, f.server.url], { timeout: 10000 },
+      error => error ? reject(error) : resolve());
+    child.stdin!.end(TOKEN + '\n');
+  });
+  assert.deepEqual(f.played, ['one', 'two']);
+  assert.equal(f.seen.length, 1);
+  assert.equal(f.seen[0].mime, 'audio/wav');
 });
 
 test('a studio turn plays the reply in order and broadcasts voice states in order', async t => {

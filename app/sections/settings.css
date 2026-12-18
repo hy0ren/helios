@@ -61,20 +61,25 @@
 .sec-settings .lrow-trail input[type=range]{width:160px;accent-color:var(--arc)}
 .sec-settings .lrow-trail .seg{align-self:center}
 .sec-settings .lrow-trail .seg>button{height:26px;padding:0 12px;font-size:var(--t-md)}
-.sec-settings .set-switch{position:relative;flex:none;width:34px;height:20px;padding:0;border:0;border-radius:10px;background:var(--tick);cursor:pointer;
-  transition:background var(--motion-fast) var(--ease-out)}
-.sec-settings .set-switch::before{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--ink-2);
-  transition:transform var(--motion-ui) var(--spring),background var(--motion-fast) var(--ease-out)}
-.sec-settings .set-switch[aria-checked="true"]{background:var(--arc)}
-.sec-settings .set-switch[aria-checked="true"]::before{transform:translateX(14px);background:var(--arc-ink)}
-.sec-settings .set-switch:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
-.sec-settings .set-switch:disabled{opacity:.5;cursor:default}
-@media (prefers-reduced-motion:reduce){.sec-settings .set-switch,.sec-settings .set-switch::before{transition:none}}
-.sec-settings .set-pref-switch{display:inline-flex;align-items:center;flex:none;width:34px;height:20px;padding:3px;border-radius:10px;background:var(--tick);cursor:pointer}
-.sec-settings .set-pref-switch [data-slot="switch-thumb"]{width:14px;height:14px;border-radius:50%;background:var(--ink-2)}
-.sec-settings .set-pref-switch[data-checked]{justify-content:flex-end;background:var(--arc)}
-.sec-settings .set-pref-switch[data-checked] [data-slot="switch-thumb"]{background:var(--arc-ink)}
-.sec-settings .set-pref-switch:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+.sec-settings :is(.set-switch,.set-pref-switch){
+  --track:40px;--thumb:18px;
+  position:relative;display:inline-flex;align-items:center;flex:none;width:var(--track);height:calc(var(--thumb) + 6px);
+  padding:3px;border:0;border-radius:calc(var(--thumb) / 2 + 3px);background:var(--tick);cursor:pointer;
+  transition:background-color var(--motion-fast) var(--ease-out)
+}
+.sec-settings .set-switch::before,.sec-settings .set-pref-switch [data-slot="switch-thumb"]{
+  content:"";width:var(--thumb);height:var(--thumb);border-radius:50%;background:var(--ink-2);
+  transition:translate var(--motion-ui) var(--spring),background-color var(--motion-fast) var(--ease-out)
+}
+.sec-settings :is(.set-switch[aria-checked="true"],.set-pref-switch[data-checked]){background:var(--arc)}
+.sec-settings .set-switch[aria-checked="true"]::before,.sec-settings .set-pref-switch[data-checked] [data-slot="switch-thumb"]{
+  translate:calc(var(--track) - var(--thumb) - 6px) 0;background:var(--arc-ink)
+}
+.sec-settings :is(.set-switch,.set-pref-switch):focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+.sec-settings :is(.set-switch:disabled,.set-pref-switch[disabled]){opacity:.5;cursor:default}
+@media (prefers-reduced-motion:reduce){
+  .sec-settings :is(.set-switch,.set-pref-switch),.sec-settings .set-switch::before,.sec-settings .set-pref-switch [data-slot="switch-thumb"]{transition:none}
+}
 .sec-settings kbd{min-width:26px;height:22px;padding:0 8px;font-size:12px;line-height:20px;text-align:center}
 .sec-settings kbd.is-empty{border-color:transparent;background:none;color:var(--ink-3)}
 .sec-settings .set-head .actions{display:flex;gap:6px}
@@ -90,7 +95,12 @@
 .sec-settings .set-hint{margin:0;font-size:var(--t-sm);color:var(--ink-2);line-height:1.45}
 .sec-settings mark{background:none;color:var(--arc-hi)}
 .sec-settings .set-empty{margin:0;padding:14px 0;font-size:var(--t-md);color:var(--ink-2)}
-@container setmain (max-width:540px){.sec-settings .lrow{flex-wrap:wrap;gap:10px}.sec-settings .lrow-trail:not(:has(>.chev:only-child,>.set-key,>.pill:only-child)){width:100%;justify-content:flex-start;text-align:left}.sec-settings .lrow-trail .seg{flex-wrap:wrap}}
+@container setmain (max-width:540px){
+  .sec-settings .lrow{flex-wrap:wrap;gap:10px}
+  .sec-settings .lrow-trail:not(:has(>.chev:only-child,>.set-key,>.pill:only-child,>.set-switch,>.set-pref-switch)){width:100%;justify-content:flex-start;text-align:left}
+  .sec-settings .lrow-trail:has(>.set-switch,>.set-pref-switch){width:auto;min-width:0}
+  .sec-settings .lrow-trail .seg{flex-wrap:wrap}
+}
 
 /* code names, the instructions editor, the minted token */
 .sec-settings code{font:500 12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-2)}
@@ -106,6 +116,11 @@
 @media (max-width:720px){
   .settings-dlg{width:100vw;height:100dvh;border:0;border-radius:0}
   .sec-settings .set-top{padding-top:env(safe-area-inset-top)}
+  .sec-settings :is(.set-switch,.set-pref-switch){--track:46px;--thumb:22px}
+  .sec-settings :is(.set-switch,.set-pref-switch)::after{content:"";position:absolute;inset:-8px 0}
+  .sec-settings .lrow-trail .input{width:100%;min-width:0}
+  .sec-settings .lrow-trail .seg:not(.set-themes){width:100%}
+  .sec-settings .lrow-trail .seg:not(.set-themes)>button{flex:auto;height:40px;padding:0 8px}
   .sec-settings .set-shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
   .sec-settings .set-nav{flex-direction:row;flex-wrap:wrap;gap:4px;padding:10px 12px 0;border-right:0;border-bottom:1px solid var(--line);overflow:visible}
   .sec-settings .set-find{flex-basis:100%;height:44px;margin-bottom:4px}
@@ -115,8 +130,8 @@
   .sec-settings .set-main .lrow-trail .set-themes.seg{width:100%;gap:8px}
   .sec-settings .set-main .set-themes.seg>button{flex:1;min-width:0}
   .sec-settings .set-main .set-thumb{width:min(72px,100%)}
-  .sec-settings .set-tabs{flex-direction:row;gap:4px;flex-basis:100%;overflow-x:auto;scrollbar-width:none;padding-bottom:8px;scroll-snap-type:x proximity}
-  .sec-settings .set-nav-item{scroll-snap-align:start;height:44px;flex:none;padding-right:10px}
+  .sec-settings .set-tabs{flex-direction:row;gap:4px;flex-basis:100%;overflow-x:auto;scrollbar-width:none;padding-bottom:8px}
+  .sec-settings .set-nav-item{height:44px;flex:none;padding-right:10px}
   .sec-settings .set-main{padding:18px 16px calc(32px + env(safe-area-inset-bottom))}
 }
 

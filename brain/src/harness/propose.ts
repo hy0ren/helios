@@ -13,7 +13,8 @@ const KINDS: [Kind, RegExp][] = [
   ['research', /\b(research|find(ing)? out|compar|sources|look(ing)? up|summari[sz]|what is|how does)/i],
   ['writing', /\b(draft|paper|report|essay|article|blog|write-?up|writ)/i],
 ];
-export const taskKind = (text: string): Kind => KINDS.find(([, re]) => re.test(text))?.[0] ?? 'code';
+export const inferredTaskKind = (text: string) => KINDS.find(([, re]) => re.test(text))?.[0];
+export const taskKind = (text: string): Kind => inferredTaskKind(text) ?? 'code';
 const DAY = 864e5, WINDOW = 30;
 
 export function proposeTeam(task: string, ctx: Ctx, teams: Team[], runs: TeamRun[], now = new Date()): { team: Team; why: string[] } {

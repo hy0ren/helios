@@ -34,6 +34,12 @@ print('eval_wakeword self-check OK')
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_invalid_prediction_invalidates_the_evaluation(self):
+        for invalid in (float('nan'), float('inf'), -0.1, 1.1):
+            for positive, negative in (([1.0], [invalid]), ([invalid], [0.0])):
+                with self.assertRaisesRegex(ValueError, 'invalid wake score'):
+                    ev.evaluate([positive], [negative], 0.5)
+
     def test_short_dataset_cannot_pass_acceptance(self):
         with tempfile.TemporaryDirectory() as tmp:
             positive, negative = Path(tmp, 'positive'), Path(tmp, 'negative')

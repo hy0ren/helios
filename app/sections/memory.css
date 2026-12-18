@@ -1,3 +1,7 @@
+.sec-settings .mem-search{display:flex;align-items:center;gap:12px;margin:16px 0 8px}
+.sec-settings .mem-search input{flex:1;min-width:0;height:34px}
+.sec-settings .mem-count{font-size:var(--t-sm);color:var(--ink-2);white-space:nowrap}
+.sec-settings .mem-editor [role="alert"]{color:var(--ink);font-size:var(--t-md)}
 .sec-settings .mem-row .lrow-main,.sec-settings .mem-row .lrow-title,.sec-settings .mem-row .lrow-desc{white-space:normal;overflow-wrap:anywhere}
 .sec-settings .mem-row .lrow-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .sec-settings .mem-row .lrow-title .ic{color:var(--arc-hi)}
@@ -15,7 +19,13 @@
 .sec-settings .mem-cloud ui-checkbox:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
 @media(max-width:760px){
   .sec-settings [data-personal-memory] .lgroup-head,.sec-settings .mem-row{align-items:flex-start;flex-direction:column;gap:10px}
-  .sec-settings .mem-row .lrow-trail{justify-content:flex-start;flex-wrap:wrap;min-width:0;width:100%}
-  .sec-settings [data-personal-memory] .btn,.sec-settings .mem-editor .mem-cloud{min-height:44px}
+  .sec-settings .mem-search input{height:44px;font-size:16px}
+  .sec-settings .mem-row .lrow-trail{justify-content:flex-start;flex-wrap:wrap;min-width:0;width:100%;gap:6px}
+  .sec-settings .mem-row .lrow-main{width:100%;flex:auto}
+  .sec-settings .mem-row .mem-value{font-size:14px;line-height:1.5}
+  .sec-settings .mem-row .btn{flex:1}
+  .sec-settings .mem-editor{padding-inline:0}
+  .sec-settings .mem-editor textarea{min-height:128px}
+  .sec-settings [data-personal-memory] .btn,.sec-settings .mem-editor .mem-cloud{min-height:44px;font-size:var(--t-md)}
   .sec-settings .mem-editor .input{font-size:16px}
 }

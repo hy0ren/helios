@@ -82,5 +82,20 @@ try {
   await page.evaluate(()=>Helios.policy.set('sync',{install:'ask'}));
   await page.reload();await page.locator('#tb-search').waitFor();assert.equal(await page.evaluate(()=>Helios.policy.decision('recruiter','send')),'deny');assert.equal(await page.evaluate(()=>Helios.policy.decision('sync','install')),'ask');
   for(const [section,path] of [['agents','city'],['agents','b-career'],['briefing','jobs'],['command','log'],['chats','chat-print'],['pillars','social:Friendship'],['pillars','financial:Checking'],['projects','p-overview'],['connectors','overview'],['plugins','overview'],['briefing','today']]){await page.evaluate(([s,p])=>Helios.navigate(s,p),[section,path]);await page.waitForFunction(([s,p])=>Helios.current.section===s&&Helios.current.page===p,[section,path]);assert.equal((await page.locator('#helios-errors').textContent()).trim(),'');}
+  await page.evaluate(() => {
+    Helios.data.replace('connectors', Helios.data.list('connectors').filter(c => ['gcal','gmail'].includes(c.id)).map(c => ({ ...c, need: 'Sign in again' })));
+    Helios.navigate('connectors', 'linked');
+  });
+  const calendar = page.locator('.sec-connectors .lrow').filter({ hasText: 'Google Calendar' }).first();
+  await calendar.waitFor();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const desc = calendar.locator('.lrow-desc');
+    assert.match(await desc.innerText(), /professional/i);
+    assert(await desc.evaluate(n => n.scrollWidth <= n.clientWidth && n.scrollHeight <= n.clientHeight), 'full pillar names fit at ' + width);
+    assert.equal(await page.locator('.sec-connectors .btn-primary').count(), 1);
+    assert.match(await page.locator('.sec-connectors .page-head').innerText(), /2 need attention/);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.locator('#tb-search').click();await input.fill('Recruiter');const shots=process.env.HELIOS_SCREENSHOT_DIR||join(build,'shots');await mkdir(shots,{recursive:true});await page.screenshot({path:join(shots,'global-search-desktop.png')});await page.setViewportSize({width:390,height:844});await page.screenshot({path:join(shots,'global-search-mobile.png')});assert(await page.locator('#tb-search').isVisible());assert.equal(await dialog.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);assert.deepEqual(errors,[]);console.log('contracts/search/policy: all checks passed');
 } finally {if(browser)await browser.close();if(server)await new Promise(r=>server.close(r));await rm(work,{recursive:true,force:true});}

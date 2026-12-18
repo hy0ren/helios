@@ -51,10 +51,12 @@ after any change to `ops/backup.sh`, restore one snapshot into a temp folder and
     bash ops/restore-drill.sh --snapshot <id>   # one snapshot (`restic snapshots` lists them)
     bash ops/restore-drill.sh --dry-run         # print the steps without touching anything
 
+For the newest snapshot, the drill uses Python 3 to compare timestamps and selects one ID for both restore and verification.
 It reads `.env` like the backup does, runs `restic restore --target <temp> --verify`, then compares 8 notes
 (`--sample <n>` for more) spread across the vault, frontmatter and body, byte for byte. The vault is only read: nothing
 is written there and nothing is restored over it. The whole snapshot is restored, so it needs a copy's worth of free
-disk under `$TMPDIR` for a minute; the temp folder is deleted afterwards (`--keep` keeps it).
+disk under `$TMPDIR` for a minute; the temp folder is deleted afterwards (`--keep` keeps it under the printed directory’s `restore/` subfolder). The comparison rejects symbolic links along
+a restored note’s path so a link to the original cannot count as a restored copy.
 The last line says what happened:
 
     restore drill PASS: 8 of 8 sampled notes identical, 0 skipped (not in this snapshot)
@@ -79,6 +81,11 @@ Rebuild after pulling changes to `tools/folder-index/`; the brain picks up the n
 Agents' grep and glob, and the project view's file and content search, run through this Rust helper, inside the same
 read-only sandbox as before. A regex or glob it can't match exactly, or a missing binary, falls back to the Node worker.
 Rebuild after pulling changes to `tools/file-search/`.
+
+## Event history filter
+    bash tools/activity-filter/build.sh    # needs Rust (rustup); builds tools/activity-filter/bin/helios-activity-filter
+Large event logs can be filtered by this helper for activity, job, schedule, and team history. If the binary is
+missing or fails, the brain reads the logs with Node instead. Rebuild after pulling changes to `tools/activity-filter/`.
 
 ## Contacts
     bash tools/contacts/build.sh    # builds ~/Helios/bin/helios-contacts

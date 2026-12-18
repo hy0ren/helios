@@ -74,6 +74,7 @@ try {
   assert.equal(await workingGroup.getAttribute('aria-checked'),'true');
   await workingGroup.click();
   await page.reload();
+  await page.waitForFunction(() => window.Helios && !Helios.booting && Helios.current.section === 'settings');
   assert.equal(await workingGroup.getAttribute('aria-checked'),'false');
   await workingGroup.click();
   await page.evaluate(()=>Helios.closeSettings());
@@ -84,6 +85,9 @@ try {
   const sendShortcut=page.getByRole('combobox',{name:'Send shortcut'});
   const followup=page.getByRole('combobox',{name:'Project chat follow-up'});
   await followup.waitFor();
+  // Reproduce the delayed close event from the previous dialog on a busy browser.
+  await page.locator('dialog.settings-dlg[open]').dispatchEvent('close');
+  assert.equal(await page.evaluate(()=>location.hash.split('?')[0]), '#/settings/keyboard');
   await followup.click();
   await page.getByRole('option',{name:'Steer',exact:true}).click();
   assert.equal(await page.evaluate(() => localStorage.getItem('helios.projectFollowup')), 'steer');
@@ -253,20 +257,78 @@ try {
   await mem.getByRole('textbox', { name: 'What to remember' }).fill('Avoid scheduling before 10.');
   const cloud = mem.getByRole('checkbox', { name: 'Allow cloud models' });
   assert.equal(await cloud.getAttribute('aria-checked'), 'false');
+  const draft = mem.getByRole('textbox', { name: 'What to remember' });
+  const refreshDraft = async value => {
+    await draft.evaluate(n => { n.focus(); n.setSelectionRange(3, 9); Helios.rerender(); });
+    assert.equal(await draft.inputValue(), value);
+    assert.deepEqual(await draft.evaluate(n => [document.activeElement === n, n.selectionStart, n.selectionEnd]), [true, 3, 9]);
+  };
+  await cloud.click();
+  await refreshDraft('Avoid scheduling before 10.');
+  assert.equal(await cloud.getAttribute('aria-checked'), 'true', 'refresh preserves the draft sharing choice');
+  await cloud.click();
   await memoryAction('Save memory').click();
   await mem.getByText(/Local only/).first().waitFor();
   await memoryAction('Pin Meetings').click();
   await memoryAction('Unpin Meetings').waitFor();
   await memoryAction('Edit Meetings').click();
   await mem.getByRole('textbox', { name: 'What to remember' }).fill('Avoid scheduling before 11.');
+  await refreshDraft('Avoid scheduling before 11.');
+  assert.equal(await cloud.count(), 0, 'local edits stay local');
   await memoryAction('Save memory').click();
   await mem.getByText('Avoid scheduling before 11.', { exact: true }).waitFor();
+  // A competing write invalidates the revision. Keep the unsubmitted draft for copying, never overwrite.
+  await memoryAction('Edit Meetings').click();
+  await draft.fill('My unsaved edit');
+  await page.evaluate(async () => {
+    const [{ id, revision }] = await Helios.call('GET', '/api/memory');
+    await Helios.call('POST', '/api/memory', { action: 'edit', id, revision, topic: 'Meetings', text: 'Newer revision' });
+  });
+  await memoryAction('Save memory').click();
+  await mem.getByRole('alert').or(mem.getByText('Newer revision', { exact: true })).first().waitFor({ timeout: 3000 });
+  assert.equal(await draft.count(), 1, 'the changed revision does not discard the draft');
+  assert.equal(await draft.inputValue(), 'My unsaved edit');
+  assert(await memoryAction('Save memory').isDisabled());
+  await memoryAction('Cancel').click();
+  await mem.getByText('Newer revision', { exact: true }).waitFor();
   await memoryAction('Forget Meetings').click();
   await memoryAction('Cancel').click();
   await memoryAction('Forget Meetings').click();
   await memoryAction('Forget memory').click();
   await mem.getByText(/No memories yet/).waitFor();
   assert.deepEqual(await page.evaluate(() => Helios.call('GET', '/api/memory')), []);
+  // Filtering is local, including conflicts. Escape clears a search before closing Settings.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(async () => {
+    for (const [topic, text] of [['Meals','Breakfast'], ['Meals','Lunch'], ['Notes','Local details']]) {
+      await Helios.call('POST','/api/memory', { action: 'add', topic, text, cloud: false });
+    }
+    Helios.navigate('settings', 'general');
+  });
+  await sd.locator('.view-general').waitFor();
+  await sd.getByRole('link', { name: 'Memory', exact: true }).click();
+  const filter = mem.getByRole('searchbox', { name: 'Search memories' });
+  await filter.fill(' MEALS ');
+  assert.equal(await mem.locator('.mem-row').count(), 2);
+  assert(await mem.getByRole('heading', { name: 'Needs review' }).isVisible());
+  await filter.fill('breakfast');
+  assert.equal(await mem.locator('.mem-row').count(), 1);
+  await page.evaluate(() => Helios.rerender());
+  assert.equal(await filter.inputValue(), 'breakfast');
+  assert(await sd.locator('.set-main').evaluate(n => n.scrollWidth <= n.clientWidth + 1), 'memory fits the phone');
+  await filter.fill('absent');
+  await mem.getByText('No matching memories').waitFor();
+  await memoryAction('Clear search').click();
+  assert(await filter.evaluate(n => document.activeElement === n && n.value === ''));
+  await filter.fill('absent');
+  await filter.press('Escape');
+  assert.equal(await filter.inputValue(), '');
+  assert.equal(await mem.locator('.mem-row').count(), 3);
+  await filter.fill('details');
+  await memoryAction('Edit Notes').click();
+  await memoryAction('Cancel').click();
+  assert.equal(await filter.inputValue(), 'details');
+  await page.setViewportSize({ width: 1440, height: 1000 });
   // API keys: names and set or not set, never a value.
   await page.evaluate(() => Helios.navigate('settings', 'keys'));
   await sd.getByText('GROQ_API_KEY').waitFor();

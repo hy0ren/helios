@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { EventLog, HeliosEvent } from '../log.ts';
 import type { Agents, AgentDef, AgentTool } from '../agents.ts';
-import { launchSpec, parseEvent, notInstalled, AGENT_USERS, type McpCommand } from './launch.ts';
+import { launchSpec, selectedModel, parseEvent, notInstalled, AGENT_USERS, type McpCommand } from './launch.ts';
 import { foldJobs, type JobRecord } from './store.ts';
 import { localDay, localClock } from '../dates.ts';
 
 type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 interface Running {
+  overnight?: boolean;
   id: string; agent: AgentDef; task: string; proj?: string; needs?: 'claude' | 'codex';
   phase: 'starting' | 'waiting' | 'running' | 'ending';
   target?: AgentTool; child?: ChildProcess; closed?: Promise<void>; token?: string; end?: Promise<void>;
@@ -34,7 +35,8 @@ export function createRunner(d: RunnerDeps) {
   const ended: ((jobId: string, end: JobEnd) => void)[] = [];
   const waiters = new Map<string, ((e: JobEnd) => void)[]>(), results = new Map<string, JobEnd>();
 
-  const event = (r: Running, e: Partial<HeliosEvent>) => d.log.append({ type: 'run', jobId: r.id, agent: r.agent.id, by: r.agent.n, title: r.task, ...e } as never);
+  const event = (r: Running, e: Partial<HeliosEvent>) => d.log.append({ type: 'run', jobId: r.id, agent: r.agent.id, by: r.agent.n, ...e,
+    ...(r.overnight ? { title: 'Overnight task', detail: undefined, link: ['briefing', 'overnight'] } : { title: r.task }) } as never);
   async function recent(): Promise<HeliosEvent[]> {
     const now = new Date(), y = new Date(now); y.setDate(y.getDate() - 1);
     return [...await d.log.day(localDay(y)), ...await d.log.day(localDay(now))];
@@ -90,7 +92,8 @@ export function createRunner(d: RunnerDeps) {
       }
       // A team member reports to its orchestrator. Standalone jobs notify Daniel when they finish or fail.
       if (outcome !== 'cancel' && !r.parent) await d.log.append({ type: 'notify', tone: outcome === 'done' ? 'done' : 'warn', source: 'job', by: r.agent.n,
-        title: outcome === 'done' ? `${r.agent.n} finished: ${r.task}` : `${r.agent.n} stopped: ${r.task}`, ...(detail ? { detail } : {}), link: ['command', 'jobs'] });
+        title: `${r.agent.n} ${outcome === 'done' ? 'finished' : 'stopped'}${r.overnight ? ' overnight work' : ': ' + r.task}`,
+        ...(detail && !r.overnight ? { detail } : {}), link: r.overnight ? ['briefing', 'overnight'] : ['command', 'jobs'] });
     })();
     return r.end;
   }
@@ -111,7 +114,7 @@ export function createRunner(d: RunnerDeps) {
     const token = randomBytes(32).toString('hex');
     let child: ChildProcess, input: string, missing: string, secret: string | null = null;
     try {
-      await event(r, { outcome: 'run', tool: t, proj: r.proj, needs: r.needs });
+      await event(r, { outcome: 'run', tool: t, model: selectedModel(r.agent, t), proj: r.proj, needs: r.needs });
       // /Users/Shared is world-writable: a folder an agent user created first could swap the MCP gatekeeper or job configs.
       for (const dir of [...(d.guard ?? []), d.jobsDir]) {
         const s = await lstat(dir).catch(() => null);
@@ -146,12 +149,17 @@ export function createRunner(d: RunnerDeps) {
     let ended: { ok: boolean; message?: string } | undefined, buffer = '', chain: Promise<unknown> = Promise.resolve();
     child.stdout?.setEncoding('utf8');
     const handleLine = (raw: string) => {
-      const line = (secret ? raw.replaceAll(secret, '[token]') : raw).trim(); // an agent may print it; the log never holds it
-      if (!line || r.phase !== 'running') return;
+      const line = (secret ? raw.replaceAll(secret, '[token]') : raw).replaceAll(token, '[token]'); // an agent may print it; the log never holds it
+      if (r.phase !== 'running') return;
+      if (t === 'hermes') {
+        if ((r.final?.length ?? 0) < 100_000) r.final = ((r.final === undefined ? '' : r.final + '\n') + line.replace(/\r$/, '')).slice(0, 100_000);
+        return;
+      }
+      if (!line.trim()) return;
       let parsed;
       try { parsed = parseEvent(t, JSON.parse(line)); } catch { return; }
       const at = new Date(), stamp = localClock(at);
-      for (const [summary, touched] of parsed.steps) {
+      for (const [summary, touched] of r.overnight ? [] : parsed.steps) {
         chain = chain.then(() => {
           if (r.phase === 'running') return event(r, { steps: [[stamp, summary]], touched });
         }).catch(() => { console.error('helios: could not record job progress', r.id); });
@@ -182,12 +190,12 @@ export function createRunner(d: RunnerDeps) {
     });
   }
 
-  async function createJob(o: { agent: string; task: string; project?: string; needs?: 'claude' | 'codex' }, matches?: (agent: AgentDef) => boolean): Promise<JobRecord> {
+  async function createJob(o: { agent: string; task: string; project?: string; needs?: 'claude' | 'codex' }, overnight?: { matches: (agent: AgentDef) => boolean }): Promise<JobRecord> {
     await d.agents.load();
     const agent = d.agents.get(o.agent);
-    if (!agent || (matches && !matches(agent))) throw new Error('Unknown agent');
+    if (!agent || (overnight && !overnight.matches(agent))) throw new Error('Unknown agent');
     if (agent.paused) throw new Error(`${agent.n} is paused`);
-    const r: Running = { id: `job-${randomUUID()}`, agent, task: o.task, proj: o.project, needs: o.needs, phase: 'starting' };
+    const r: Running = { id: `job-${randomUUID()}`, agent, overnight: !!overnight, task: o.task, proj: o.project, needs: o.needs, phase: 'starting' };
     await start(r);
     return foldJobs(await recent()).jobs.get(r.id)!;
   }
@@ -203,8 +211,8 @@ export function createRunner(d: RunnerDeps) {
     if (active.has(id) || resuming.has(id)) return false;
     resuming.add(id);
     try {
-      const job = foldJobs(await d.log.all()).jobs.get(id);
-      if (!job || !['fail', 'cancel'].includes(job.out)) return false;
+      const job = foldJobs(await d.log.history('jobs')).jobs.get(id);
+      if (!job || job.overnight || !['fail', 'cancel'].includes(job.out)) return false;
       await d.agents.load();
       const agent = d.agents.get(job.agentId);
       if (!agent || agent.paused) return false;
@@ -215,7 +223,7 @@ export function createRunner(d: RunnerDeps) {
 
   // Jobs left open by a previous brain can't still be reporting; leftover agent processes are stopped.
   async function recover(killAgents = true): Promise<void> {
-    for (const job of foldJobs(await d.log.all()).jobs.values()) {
+    for (const job of foldJobs(await d.log.history('jobs')).jobs.values()) {
       if (active.has(job.id) || !['run', 'need'].includes(job.out)) continue;
       await d.log.append({ type: 'run', jobId: job.id, agent: job.agentId, by: job.agent, title: job.t, outcome: 'fail', detail: 'Interrupted when Helios restarted' });
     }
@@ -229,9 +237,9 @@ export function createRunner(d: RunnerDeps) {
   return {
     createJob, cancelJob: (id: string) => cancelJob(id), resumeJob, recover, tick,
     // Team runs (CLI Task 12): a definition built for the run (not an agent note), as the run's user, under its orchestrator.
-    async startDef(agent: AgentDef, task: string, o: { user?: string; parent?: string; proj?: string; onCreate?: (id: string) => void } = {}): Promise<string> {
+    async startDef(agent: AgentDef, task: string, o: { overnight?: boolean; user?: string; parent?: string; proj?: string; onCreate?: (id: string) => void } = {}): Promise<string> {
       if (o.parent && active.get(o.parent)?.phase !== 'running') throw Error('The orchestrator has stopped');
-      const r: Running = { id: `job-${randomUUID()}`, agent, task, proj: o.proj, user: o.user, parent: o.parent, phase: 'starting' };
+      const r: Running = { id: `job-${randomUUID()}`, agent, task, proj: o.proj, user: o.user, parent: o.parent, overnight: o.parent ? active.get(o.parent)?.overnight : o.overnight, phase: 'starting' };
       o.onCreate?.(r.id);
       await start(r); return r.id;
     },

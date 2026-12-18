@@ -180,6 +180,16 @@ try {
   assert.ok(nextTab.duration <= 200 && previousTab.duration <= 200);
   assert.ok(parseFloat(nextTab.from.translate) > 0 && parseFloat(previousTab.from.translate) < 0, 'tab motion follows the tab order');
 
+  // Settings reuses the same native dialog. A completed exit must not keep it transparent.
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(() => Helios.navigate('settings', 'general'));
+    const settings = page.locator('dialog.settings-dlg[open]');
+    await settings.waitFor();
+    assert.equal(await settings.evaluate(d => getComputedStyle(d).opacity), '1', 'Settings remains visible when reopened');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('dialog.settings-dlg[open]') && Helios.current.section !== 'settings');
+  }
+
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await selected.press('ArrowRight');
   await page.evaluate(() => Helios.navigate('command', 'overview'));

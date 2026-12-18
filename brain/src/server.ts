@@ -23,6 +23,7 @@ import type { Caps } from './caps.ts';
 import type { Index } from './index-db.ts';
 import type { createPolicy } from './policy.ts';
 import type { Overnight } from './jobs/overnight.ts';
+import { foldJobs, isAgentJob } from './jobs/store.ts';
 import { activityReport, searchActivity, recommendAgents } from './activity.ts';
 import { backupStatus } from './backup-status.ts';
 import { createHealth, realProbe, type Probe } from './health.ts';
@@ -609,9 +610,16 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       res.setHeader('cache-control','no-store');
       const reviewing=path.endsWith('/review');
       if (req.method!=='POST') return json(res,405,{error:'Method not allowed'});
+      const input=await body(req,4096) as Record<string,unknown>;
+      if (!reviewing && input?.jobId !== undefined) {
+        const id=input.jobId;
+        if(typeof id!=='string'||!/^job-[0-9a-f-]{36}$/.test(id)) return json(res,400,{error:'Invalid job'});
+        const events=(await deps.log.activity()).filter(e=>e.jobId===id && isAgentJob(e));
+        const run=foldJobs(events).runs.get(id);
+        return run ? json(res,200,{run}) : json(res,404,{error:'Run no longer available'});
+      }
       const report=activityReport(await deps.log.activity(),index.list('chats'),index.list('projects'),deps.harness?.activity()??[]);
       if (reviewing) {
-        const input=await body(req,4096) as Record<string,unknown>;
         if (!input || typeof input.jobId!=='string' || (input.review!=='accepted' && input.review!=='reverted') ||
             typeof input.detail!=='string' || input.detail.length>500 ||
             !report.rows.some(r=>r.jobId===input.jobId && r.outcome==='done'))
@@ -619,13 +627,15 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         await deps.log.append({type:'job.review',jobId:input.jobId,review:input.review,detail:input.detail.trim(),title:'Job review'});
         return json(res,200,{ok:true});
       }
-      const input=await body(req,4096) as Record<string,unknown>;
       const q=typeof input?.q==='string'?input.q.trim().slice(0,240):'';
       const after=typeof input?.after==='string'?Date.parse(input.after):NaN;
       const offset=typeof input?.offset==='number'&&Number.isSafeInteger(input.offset)?Math.max(0,input.offset):0;
-      const rows=searchActivity(report.rows,q).filter(row=>!Number.isFinite(after)||Date.parse(row.at)>=after);
+      const matches=searchActivity(report.rows,q).filter(row=>!Number.isFinite(after)||Date.parse(row.at)>=after);
+      const counts:Record<string,number>=Object.create(null);
+      for(const row of matches) counts[row.kind]=(counts[row.kind]||0)+1;
+      const rows=input?.kind ? matches.filter(r=>r.kind===input.kind) : matches;
       const suggestions=recommendAgents(report.agents,q,deps.agents?.list()??[]);
-      return json(res,200,{rows:rows.slice(offset,offset+80),total:rows.length,agents:report.agents,suggestions});
+      return json(res,200,{rows:rows.slice(offset,offset+80),total:rows.length,counts,agents:report.agents,suggestions});
     }
     const night = /^\/api\/overnight(?:\/([0-9a-f-]{36})\/(cancel|review|remove|patch))?$/.exec(path);
     if (night) {

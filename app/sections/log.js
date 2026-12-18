@@ -72,8 +72,8 @@
     e.out === 'fail' || e.out === 'cancel' ? 'Why did this happen?|Retry it' : 'Why did it do this?');
 
   /* one run: what happened is the title, who and where is the description, the time is the trail; steps open under it */
-  function row(e) {
-    const open = !!L.open[e.key], label = OUT[e.out][0].toLowerCase();
+  function row(e, open = !!L.open[e.key]) {
+    const label = OUT[e.out][0].toLowerCase();
     const state = e.out === 'done' ? '' : e.out === 'fail' ? ', <span class="lg-fail">failed</span>' : `, ${label}`;
     const who = `${esc(ag(e.id)[0])}, <span class="lg-tool">${esc(e.via || toolName(e.tool))}</span>`;
     const steps = e.steps.map(([v, x]) => `<li><span class="lg-v">${esc(v)}</span><span>${esc(x)}</span></li>`).join('');
@@ -103,11 +103,14 @@
       `<label class="lg-sel"><span class="sr-only">Outcome</span><select class="input" data-lgf="out">${opt([['all', 'All runs']].concat(Object.entries(OUT).map(([k, v]) => [k, v[0]])), L.out)}</select></label>`;
   }
 
+  const selectedJob = () => H.live && /^job-[0-9a-f-]{36}$/.test(H.query?.job) ? H.query.job : '';
   H.addViews('command', {
     log: {
       live: true,   /* runs come from the brain's event log in live mode */
       render() {
         sync();
+        if (selectedJob()) return h.pageHead('Activity log', 'Run details', '<a class="btn" href="#/command/log">All runs</a>') +
+          '<div class="u-col"><div class="lg-tl-body" aria-live="polite">Loading run…</div></div>';
         const all = entries(), night = all.filter(e => e.at >= ON && e.at < OFF), wait = all.filter(e => e.out === 'need').length;
         const c = night.find(e => e.out === 'cancel'), failed = night.filter(e => e.out === 'fail').length;
         const sub = `While you slept, agents ran ${night.length} times and ${failed ? failed + ' failed' : 'nothing failed'}.` +
@@ -117,9 +120,22 @@
       },
       mount(el) {
         const body = el.querySelector('.lg-tl-body');
+        const id = selectedJob();
+        let selected;
+        if (id) {
+          const show = run => {
+            if (!body.isConnected || selectedJob() !== id) return;
+            selected = run;
+            body.innerHTML = h.group(dayOf(run.d), `<ol class="lg-list">${row(run, true)}</ol>`);
+          };
+          const local = entries().find(e => e.key === id);
+          if (local) show(local);
+          else H.call('POST', '/api/activity', {jobId:id}).then(result => show(result.run))
+            .catch(error => { if (body.isConnected) body.textContent = error.message; });
+        }
         const refresh = () => { body.innerHTML = timeline(entries()); };
         const toggle = (li, open) => {
-          L.open[li.dataset.key] = open;
+          if (!id) L.open[li.dataset.key] = open;
           li.classList.toggle('open', open);
           li.querySelector('.lg-head').setAttribute('aria-expanded', open);
           H.motion ? H.motion.disclosure(li.querySelector('.lg-detail'), open) : (li.querySelector('.lg-detail').hidden = !open);
@@ -134,7 +150,7 @@
             el.querySelectorAll('[data-lgf]').forEach(f => { f.value = L[f.dataset.lgf]; });
             refresh();
           } else if (t.dataset.lg === 'why') {
-            const li = t.closest('.lg-row'), e2 = entries().find(x => x.key === li.dataset.key);
+            const li = t.closest('.lg-row'), e2 = selected || entries().find(x => x.key === li.dataset.key);
             H.panel.open();
             H.panel.ask(`Why did ${ag(e2.id)[0]} do this?`, { title: `${ag(e2.id)[0]}, ${e2.t}`, context: `${e2.x}. Steps: ${e2.steps.map(s => s.join(' ')).join('; ')}.` });
           }

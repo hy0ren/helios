@@ -242,7 +242,7 @@
       if (!d.open || closing) return;
       closing = true;
       d.inert = true;
-      exit(d, () => { closing = false; d.inert = false; close(value); }, { duration: 160 });
+      exit(d, () => { closing = false; d.inert = false; close(value); }, { duration: 160, fill: 'none' });
     };
     d.addEventListener('cancel', e => { e.preventDefault(); d.close(); });
   }

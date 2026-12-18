@@ -113,7 +113,8 @@ def listen(token, threshold, sd, np, wake, vad):
     with sd.RawInputStream(samplerate=RATE, channels=1, dtype='int16') as mic:
         while enabled():
             frame = bytes(mic.read(FRAME)[0])
-            if max(wake.predict(np.frombuffer(frame, dtype='<i2')).values(), default=0) < threshold:
+            score = max(wake.predict(np.frombuffer(frame, dtype='<i2')).values(), default=0)
+            if not threshold <= score <= 1:
                 continue
             chime(sd, np)
             if mic.read_available:

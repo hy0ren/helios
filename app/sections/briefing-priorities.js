@@ -5,7 +5,7 @@
   const localDate = d => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
   const here = () => H.current.section === 'briefing' && H.current.page === 'today';
   const starter = 'Draft a short project review checklist covering milestones, blockers, open decisions and a concrete next step. Use only this prompt. Do not access files, send messages or make changes.';
-  let snapshot, pending, version = 0;
+  let snapshot, pending, version = 0, expanded = false;
 
   function refresh() {
     const mine = ++version;
@@ -18,7 +18,7 @@
         if (here()) H.rerender();
       });
   }
-  H.on('navigate', () => { version++; snapshot = pending = null; });
+  H.on('navigate', () => { version++; snapshot = pending = null; expanded = false; });
   H.on('source', ({type}) => {
     if (here() && ['notes','jobs','approvals','overnight','reconnect'].includes(type)) refresh();
   });
@@ -36,12 +36,26 @@
       const html = h.lrow(esc(title), esc(detail), '', { ...opts, cls: tone, lead: H.icon(icon) });
       rows.push(link ? html : '<ui-button>' + html + '</ui-button>');
     };
-    const open = (tasks?.items || []).filter(task => !task.due || task.due.slice(0, 10) <= today);
-    for (const task of open.slice(0, 2)) {
+    // A date-only task is due at the end of its day, after any timed commitments.
+    const deadline = task => !task.due ? '9999' : task.due.length === 10 ? task.due + ' 24:00' : task.due;
+    const open = (tasks?.items || []).filter(task => !task.due || task.due.slice(0, 10) <= today)
+      .sort((a, b) => deadline(a).localeCompare(deadline(b)));
+    for (const task of open) {
       const overdue = task.due && (task.due.slice(0, 10) < today || (task.due.length > 10 && Date.parse(task.due.replace(' ', 'T')) < +now));
       const day = task.due && new Date(task.due.slice(0, 10) + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric' });
-      const label = !task.due ? 'Open task' : (overdue ? 'Overdue since ' : 'Due ') + day + task.due.slice(10);
+      const when = task.due?.slice(0, 10) === today ? 'today' : day;
+      const time = task.due?.slice(11);
+      const label = !task.due ? 'Open task' : (overdue ? 'Overdue since ' : 'Due ') + when + (time ? ' at ' + time : '');
       row('note', task.title, label + '. View in ' + task.source, 'task-' + tasks.items.indexOf(task), overdue ? 'br-late' : '');
+    }
+    if (open.length > 2) {
+      const extra = rows.splice(2);
+      rows.push(`<ui-collapsible${expanded ? ' default-open' : ''}>
+        <ui-collapsible-trigger><button type="button" class="btn btn-ghost" data-more-tasks>
+          ${H.icon('chevron-down')}${extra.length} more ${extra.length === 1 ? 'task' : 'tasks'}
+        </button></ui-collapsible-trigger>
+        <ui-collapsible-panel${expanded ? '' : ' hidden'}><div class="br-more-tasks">${extra.join('')}</div></ui-collapsible-panel>
+      </ui-collapsible>`);
     }
     if (asks?.length) {
       const first = asks[0];
@@ -92,6 +106,7 @@
 
   function mount(el) {
     const tick = setInterval(() => { if (!document.hidden && !pending) refresh(); }, 60000);
+    el.querySelector('#briefing-priorities ui-collapsible')?.addEventListener('openchange', e => { expanded = e.detail.value; });
     el.addEventListener('click', e => {
       const action = e.target.closest('[data-priority]')?.dataset.priority;
       if (!action) return;

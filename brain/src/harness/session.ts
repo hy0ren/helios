@@ -235,12 +235,13 @@ export async function createHarness(deps: Dependencies) {
   }
   async function save(s:Session, event?: WireEvent) {
     const file=await deps.vault.resolve(`System/Harness/${s.config.id}.jsonl`); await mkdir(dirname(file),{recursive:true,mode:0o700});
-    const events = event ? [...s.events, event] : s.events;
+    const byTurn = eventsByTurn(s,s.messages);
+    if(event)byTurn.get(event.turnId)?.push(event);
     const records = event ? [...s.records, {kind:'event',event}] : s.records;
     let body='';
     for(const m of s.messages){
       body+=`### Daniel · ${m.at}\n\n${escapeBody(m.from?`From ${m.from.title}: ${m.text}`:m.sub?`To ${m.sub}: ${m.text}`:m.text)}\n\n`;
-      const turnEvents=events.filter(e=>e.turnId===m.id); let reply='';
+      const turnEvents=byTurn.get(m.id)!; let reply='';
       for(const e of turnEvents){if(e.t==='text'&&e.sub===m.sub)reply+=e.v;else if(e.t==='steer')reply+=`\n\n> Daniel steered: ${e.v.replaceAll('\n','\n> ')}\n\n`;else if(e.t==='tool_call')reply+=`\n> Tool: ${e.name}\n`;else if(e.t==='tool_result')reply+=`\n> ${e.ok?'Done':'Failed'}: ${e.summary}\n`;else if(e.t==='error')reply+=`\n> ${e.message}\n`;}
       if(turnEvents.length)body+=`### Helios · ${m.at} · ${s.config.backend}\n\n${escapeBody(reply)}\n\n`;
     }

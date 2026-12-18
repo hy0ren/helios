@@ -3,9 +3,19 @@
 .history-view label:first-child { flex-grow:3; }
 .history-view .input { width:100%; min-width:0; min-height:40px; }
 .history-view form .btn { min-height:40px; }
+.history-view [data-history-status] { margin:16px 0 6px; font-size:var(--t-sm); }
 .history-view article { overflow-wrap:anywhere; }
+.history-view article + article { border-top:1px solid var(--line); }
+.history-view article .lrow { flex-wrap:nowrap; gap:12px; min-height:60px; }
+.history-view article .lrow-trail { width:auto; }
 .history-view summary { color:var(--arc-hi); cursor:pointer; padding:8px 0; }
 .history-view details { padding:0 12px 8px; overflow-wrap:anywhere; }
 .history-view details .btn { margin:8px 8px 0 0; }
 .history-view p { color:var(--ink-2); }
 .history-view [data-suggestions]:empty, .history-view [data-more]:empty, .history-view [data-agents]:empty { display:none; }
+.history-view [data-kinds]:empty { display:none; }
+.history-view ui-toggle-group { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.history-view ui-toggle .btn[aria-pressed="true"] { color:var(--arc-hi); border-color:currentColor; }
+@media(max-width:640px) {
+  .history-view .btn, .history-view .input, .history-view form .btn { min-height:44px; }
+}

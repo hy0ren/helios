@@ -56,7 +56,7 @@ if [ "$DRY" = 1 ]; then
 fi
 
 [ -d "$ROOT" ] || die "vault not found at $ROOT (set HELIOS_VAULT)"
-[[ $ROOT == /* ]] || die "vault path must be absolute: $ROOT"
+[[ $ROOT == /* && $ROOT != */../* && $ROOT != */./* ]] || die "vault path must be absolute: $ROOT"
 command -v "$RESTIC" >/dev/null || die "restic not installed (brew install restic)"
 
 kc() { bash "$SECRET" --get "$1" 2>/dev/null; }
@@ -77,14 +77,42 @@ cleanup() {
 trap cleanup EXIT
 
 TARGET=$(mktemp -d "${TMPDIR:-/tmp}/helios-restore-drill.XXXXXX") || die "could not make a temp folder"
-if [ -z "$SNAPSHOT" ]; then
-  SNAPSHOT=$("$RESTIC" snapshots --json | tr ',' '\n' | sed -n 's/.*"short_id":"\([^"]*\)".*/\1/p' | tail -1) \
-    || die "restic snapshots failed"
+if [ -z "$SNAPSHOT" ] || [ "$SNAPSHOT" = latest ]; then
+  # Snapshot listings need not be chronological. Resolve a concrete id once
+  # so restore and ls still agree if the nightly job runs during the drill.
+  SNAPSHOT=$("$RESTIC" snapshots --json | python3 -c '
+import datetime, json, re, sys
+def timestamp(row):
+    # Python 3.9 needs a six-digit fraction and a numeric timezone.
+    stamp = re.sub(r"\.(\d+)", lambda m: "." + (m[1]+"000000")[:6], row["time"])
+    return datetime.datetime.fromisoformat(stamp.replace("Z","+00:00"))
+rows = json.load(sys.stdin)
+if rows:
+    latest = max(rows, key=timestamp)
+    print(latest.get("id") or latest["short_id"])
+' 2>/dev/null) || die "restic snapshots failed"
   [ -n "$SNAPSHOT" ] || die "no snapshots in the repository"
+  [[ $SNAPSHOT =~ ^[0-9a-f]{4,64}$ ]] || die "invalid snapshot id in listing"
 fi
 
-"$RESTIC" restore "$SNAPSHOT" --target "$TARGET" --verify || die "restic restore failed for snapshot $SNAPSHOT"
-RESTORED="$TARGET$ROOT"
+# Keep the manifest outside the restored tree. Reject links before checking
+# for a file, so a link back to the vault cannot validate its own contents.
+safe_path() {
+  local dir=$1 rest=$2 part
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    dir="$dir/$part"
+    [ ! -L "$dir" ] || return 1
+    [ "$rest" != "$part" ] || break
+    rest=${rest#*/}
+  done
+}
+
+TREE="$TARGET/restore"
+mkdir "$TREE"
+"$RESTIC" restore "$SNAPSHOT" --target "$TREE" --verify || die "restic restore failed for snapshot $SNAPSHOT"
+RESTORED="$TREE$ROOT"
+safe_path "$TREE" "${ROOT#/}" || die "unsafe restore path for vault"
 [ -d "$RESTORED" ] || die "snapshot $SNAPSHOT restored nothing at $ROOT (was it made with a different HELIOS_VAULT?)"
 LIST="$TARGET/.snapshot-files"
 "$RESTIC" ls "$SNAPSHOT" > "$LIST" || die "restic ls failed for snapshot $SNAPSHOT"
@@ -106,6 +134,8 @@ while IFS= read -r path; do
   rel=${path#"$ROOT"/}
   if ! grep -Fxq -- "$path" "$LIST"; then
     skipped=$((skipped + 1))   # not in the snapshot: an off-site backup leaves out People, local chats, ...
+  elif ! safe_path "$RESTORED" "$rel"; then
+    missing=$((missing + 1)); bad+=("$rel: unsafe restore path")
   elif [ ! -f "$RESTORED/$rel" ]; then
     missing=$((missing + 1)); bad+=("$rel: missing from the restore")
   elif cmp -s "$path" "$RESTORED/$rel"; then
@@ -115,7 +145,7 @@ while IFS= read -r path; do
   fi
 done <<< "$sample"
 
-echo "restore drill: snapshot $SNAPSHOT restored into $TARGET"
+echo "restore drill: snapshot $SNAPSHOT restored into $TREE"
 echo "compared $total notes under $ROOT: $ok identical, $differ different, $missing missing, $skipped not in this snapshot"
 if [ "$((ok + differ + missing))" -eq 0 ]; then
   die "snapshot $SNAPSHOT holds none of the vault's notes (was it made with a different HELIOS_VAULT?)"

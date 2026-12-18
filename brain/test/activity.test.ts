@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { activityRows } from '../src/activity-filter.ts';
+import { fileURLToPath } from 'node:url';
+import { activityRows, filteredRows } from '../src/activity-filter.ts';
 import { activityReport, searchActivity } from '../src/activity.ts';
 
 const at = '2026-12-10T01:00:00Z', jobId = 'job-aaaaaaaa-0000-0000-0000-000000000001';
@@ -11,15 +14,86 @@ const start = { type:'run', agent:'reader', by:'Reader', tool:'codex', title:'Re
 const events = [start, {...start,id:'failed',outcome:'fail',detail:'Offline',at:'2026-12-10T01:01:00Z'},
   {...start,id:'resume',at:'2026-12-10T01:02:00Z'}, {...start,id:'end',outcome:'done',at:'2026-12-10T01:03:00Z',touched:['app.js']},
   {type:'approval',title:'Send message',outcome:'need',at,id:'ask'}];
+const marker=JSON.stringify({type:'run',agent:'Helios',title:'Harness tool step',outcome:'done'})+'\n';
 
 test('activity prefilter keeps jobs and approvals with or without the helper',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'activity-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const file=join(dir,'events');
-  const marker=JSON.stringify({type:'run',agent:'Helios',title:'Harness tool step',outcome:'done'})+'\n';
   await writeFile(file,marker.repeat(18000)+'broken\n'+events.map(e=>JSON.stringify(e)).join('\n'));
   assert.deepEqual(await activityRows(file),events);
   assert.deepEqual(await activityRows(file,join(dir,'missing')),events);
+});
+
+test('activity batches sparse files through one helper and parses dense files directly',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'activity-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const a=join(dir,'a'), b=join(dir,'b'), helper=join(dir,'helper');
+  const selected = {...events[1], detail:'Read through helper'};
+  await writeFile(helper, '#!/bin/sh\nprintf "%s\\n" helios-activity-filter-v1\nprintf "%s\\n" "$*" >> "$0.calls"\n'+
+    `sed 's/Offline/Read through helper/'\nprintf "%s\\n" helios-activity-filter-end-v1\n`, {mode:0o700});
+  await writeFile(a, marker.repeat(8000)+JSON.stringify(events[0]));
+  await writeFile(b, JSON.stringify(events[1])+'\nbroken\n'+marker.repeat(8000));
+  assert.deepEqual(await filteredRows([a,b],'activity',helper),[events[0],selected]);
+  assert.equal(await readFile(helper+'.calls','utf8'),'--stream-v1 activity\n');
+
+  const approval = {...events[4], detail:'x'.repeat(1000)};
+  await writeFile(a,(JSON.stringify(approval)+'\n').repeat(1000));
+  await writeFile(b,(JSON.stringify(approval)+'\n').repeat(1000));
+  assert.equal((await filteredRows([a,b],'activity',helper)).length,2000);
+  assert.equal(await readFile(helper+'.calls','utf8'),'--stream-v1 activity\n');
+});
+
+test('a helper that exits successfully with truncated output falls back to complete history',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'activity-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,'events'), helper=join(dir,'helper');
+  await writeFile(file,marker.repeat(18000)+events.map(e=>JSON.stringify(e)).join('\n'));
+  for (const rows of ['',JSON.stringify(start)+'\n',JSON.stringify(start)+'\nhelios-activity-filter-end-v1']) {
+    await writeFile(helper, `#!/bin/sh\ncat >/dev/null\nprintf '%s' 'helios-activity-filter-v1\n${rows}'\n`, {mode:0o700});
+    assert.deepEqual(await filteredRows([file],'jobs',helper),events.slice(0,4));
+  }
+});
+
+const helperBinary = fileURLToPath(new URL('../../tools/activity-filter/bin/helios-activity-filter',import.meta.url));
+test('the Rust helper reserves protocol markers and completes an unterminated last row',
+  {skip:!existsSync(helperBinary)},()=>{
+    const row = JSON.stringify({...start,detail:'helios-activity-filter-end-v1'});
+    const header = 'helios-activity-filter-v1', trailer = 'helios-activity-filter-end-v1';
+    for (const input of [[header,trailer,row].join('\n'),[header,row,trailer].join('\n')]) {
+      const stream = spawnSync(helperBinary,['--stream-v1','activity'],{input,encoding:'utf8'});
+      assert.equal(stream.status,0,stream.stderr);
+      assert.equal(stream.stdout,[header,row,trailer,''].join('\n'));
+      const legacy = spawnSync(helperBinary,[],{input,encoding:'utf8'});
+      assert.equal(legacy.status,0,legacy.stderr);
+      assert.equal(legacy.stdout,input);
+    }
+  });
+
+test('failed and legacy helpers fall back to complete history',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'activity-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,'events'), helper=join(dir,'helper');
+  await writeFile(file,marker.repeat(18000)+events.map(e=>JSON.stringify(e)).join('\n'));
+  for (const output of ["printf 'helios-activity-filter-v1\\n'\n",'',`printf '%s\\n' '${JSON.stringify(start)}'\n`]) {
+    await writeFile(helper, '#!/bin/sh\ncat >/dev/null\n'+output+(output.startsWith("printf 'helios-") ? 'exit 1\n' : ''), {mode:0o700});
+    assert.deepEqual(await filteredRows([file],'jobs',helper),events.slice(0,4));
+  }
+});
+
+test('history readers preserve replay predicates across escaped, duplicate and missing fields',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'activity-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const a=join(dir,'a'), b=join(dir,'b');
+  const job={type:'run',jobId}, scheduled={type:'run',jobId:'routine',schedule:'every',occurrence:'3'}, team={type:'team-run',team:'atlas'};
+  await writeFile(a,marker.repeat(8000)+`null\n{"type":"approval","ty\\u0070e":"r\\u0075n","job\\u0049d":"${jobId}"}`);
+  await writeFile(b,'{"schedule":"every","occurrence":"3","jobId":"routine","type":"run"}\n'+marker.repeat(8000)+JSON.stringify(team));
+  for (const helper of [undefined,join(dir,'missing-helper')]) {
+    const files=[a,join(dir,'missing-day'),b];
+    assert.deepEqual(await filteredRows(files,'jobs',helper),[job]);
+    assert.deepEqual(await filteredRows(files,'schedule',helper),[scheduled]);
+    assert.deepEqual(await filteredRows(files,'team',helper),[team]);
+  }
 });
 
 test('timeline joins project, file, chat, approval and job evidence without returning diffs or prompts',()=>{
