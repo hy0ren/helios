@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { readdir } from 'node:fs/promises';
 import { join, relative, dirname, basename } from 'node:path';
 import { TRASH, type Vault, type Note } from './vault.ts';
@@ -9,6 +9,7 @@ import { localDay, localClock, localMidnight } from './dates.ts';
 
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const OUTCOMES = ['run', 'done', 'fail', 'need', 'cancel', 'pause'];
+const NOTE_READ_BATCH = 16;
 const pick = <T>(v: unknown, ok: readonly T[], dflt: T): T => (ok.includes(v as T) ? (v as T) : dflt);
 const str = (v: unknown, dflt: string) => (typeof v === 'string' ? v : dflt);
 const pair = (v: unknown) => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'string') ? v as [string, string] : undefined);
@@ -109,14 +110,14 @@ export class Index {
   }
 
   upsertNote(note: Note): void {
-    this.#putNote(note);
+    this.#db.prepare('DELETE FROM notes_fts WHERE path=?').run(note.path);
+    this.#insertNote(note, this.#db.prepare('INSERT INTO notes_fts(path,title,body) VALUES (?,?,?)'));
     this.#emit('notes');
   }
 
-  #putNote(note: Note): void {
-    this.#db.prepare('DELETE FROM notes_fts WHERE path=?').run(note.path);
+  #insertNote(note: Note, insert: StatementSync): void {
     const title = typeof note.fm.title === 'string' ? note.fm.title : typeof note.fm.name === 'string' ? note.fm.name : basename(note.path, '.md');
-    this.#db.prepare('INSERT INTO notes_fts(path,title,body) VALUES (?,?,?)').run(note.path, title, note.body);
+    insert.run(note.path, title, note.body);
   }
 
   removeNote(path: string): void {
@@ -136,6 +137,12 @@ export class Index {
     if (!Object.hasOwn(COLLECTIONS, type)) throw new Error(`Unknown collection: ${type}`);
     return this.#db.prepare('SELECT json FROM records WHERE type=? ORDER BY updated, id').all(type)
       .map((r) => JSON.parse(r.json as string));
+  }
+
+  notePath(type: string, id: string): string | undefined {
+    if (!Object.hasOwn(COLLECTIONS, type)) throw new Error(`Unknown collection: ${type}`);
+    const row = this.#db.prepare("SELECT json_extract(json, '$.provenance.ref') AS ref FROM records WHERE type=? AND id=?").get(type, id);
+    return typeof row?.ref === 'string' ? row.ref : undefined;
   }
 
   async rebuild(vault: Vault, log: EventLog, days = 30): Promise<{ records: number; skipped: string[] }> {
@@ -159,45 +166,57 @@ export class Index {
     const notes: Note[] = [];
     const fileCols = Object.entries(COLLECTIONS).filter(([, col]) => col.file && col.toRecords).map(([type, col]) => [type, col, col.file!.toLowerCase()] as const);
     const folderCols = Object.entries(COLLECTIONS).filter(([, col]) => col.folder).map(([type, col]) => [type, col, `${col.folder!.toLowerCase()}/`] as const);
-    // Walk through resolved directories once so symlinks never escape the vault and notes are parsed only once.
-    const walk = async (folder: string) => {
-      const dir = await vault.resolve(folder);
-      const entries = await readdir(dir, { withFileTypes: true });
-      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-        const path = join(folder, entry.name);
-        if (entry.isDirectory()) { if (path !== TRASH) await walk(path); }
-        else if (entry.name.toLowerCase().endsWith('.md')) {
-          let note: Note;
-          try { note = await vault.read(path); }
-          catch (e) {
-            if (!skipped.includes(path)) {
-              skipped.push(path);
-              await log.append({ type: 'warn', title: `Skipped unreadable note ${path}`, detail: (e as Error).message });
+    const collectNotes = async (paths: string[]) => {
+      const batch = await Promise.allSettled(paths.map(path => vault.read(path)));
+      for (const [i, result] of batch.entries()) {
+        if (result.status === 'rejected') {
+          const path = paths[i];
+          if (!skipped.includes(path)) {
+            skipped.push(path);
+            await log.append({ type: 'warn', title: `Skipped unreadable note ${path}`, detail: (result.reason as Error).message });
+          }
+          continue;
+        }
+        const note = result.value;
+        notes.push(note);
+        const lower = note.path.toLowerCase();
+        for (const [type, col, target] of fileCols) {
+          if (lower !== target) continue;
+          for (const rec of col.toRecords!(note)) rows.push([type, rec as { id?: unknown }]);
+        }
+        for (const [type, col, prefix] of folderCols) {
+          if (!lower.startsWith(prefix)) continue;
+          try {
+            for (const rec of (col.toRecords ? col.toRecords(note) : [col.toRecord(note)]) as { id?: unknown }[]) {
+              if (typeof rec.id !== 'string' || !rec.id) throw new Error('Missing id');
+              rows.push([type, rec]);
             }
-            continue;
-          }
-          notes.push(note);
-          const lower = note.path.toLowerCase();
-          for (const [type, col, target] of fileCols) {
-            if (lower !== target) continue;
-            for (const rec of col.toRecords!(note)) rows.push([type, rec as { id?: unknown }]);
-          }
-          for (const [type, col, prefix] of folderCols) {
-            if (!lower.startsWith(prefix)) continue;
-            try {
-              for (const rec of (col.toRecords ? col.toRecords(note) : [col.toRecord(note)]) as { id?: unknown }[]) {
-                if (typeof rec.id !== 'string' || !rec.id) throw new Error('Missing id');
-                rows.push([type, rec]);
-              }
-            } catch (e) {
-              if (!skipped.includes(note.path)) {
-                skipped.push(note.path);
-                await log.append({ type: 'warn', title: `Skipped unreadable note ${note.path}`, detail: (e as Error).message });
-              }
+          } catch (e) {
+            if (!skipped.includes(note.path)) {
+              skipped.push(note.path);
+              await log.append({ type: 'warn', title: `Skipped unreadable note ${note.path}`, detail: (e as Error).message });
             }
           }
         }
       }
+    };
+    // Walk through resolved directories once, processing each batch in traversal order.
+    const walk = async (folder: string) => {
+      const dir = await vault.resolve(folder);
+      const entries = await readdir(dir, { withFileTypes: true });
+      const paths: string[] = [];
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        const path = join(folder, entry.name);
+        if (entry.isDirectory()) {
+          if (path === TRASH) continue;
+          if (paths.length) await collectNotes(paths.splice(0));
+          await walk(path);
+        } else if (entry.name.toLowerCase().endsWith('.md')) {
+          paths.push(path);
+          if (paths.length === NOTE_READ_BATCH) await collectNotes(paths.splice(0));
+        }
+      }
+      if (paths.length) await collectNotes(paths);
     };
     await walk('');
     const events: HeliosEvent[] = [];
@@ -218,7 +237,8 @@ export class Index {
     this.#db.exec('BEGIN');
     try {
       this.#db.exec('DELETE FROM records; DELETE FROM notes_fts');
-      for (const note of notes) this.#putNote(note);
+      const insertNote = this.#db.prepare('INSERT INTO notes_fts(path,title,body) VALUES (?,?,?)');
+      for (const note of notes) this.#insertNote(note, insertNote);
       for (const [t, r] of rows) this.#put(t, r);
       this.#db.exec('COMMIT');
     } catch (e) { this.#db.exec('ROLLBACK'); throw e; }

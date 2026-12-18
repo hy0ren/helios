@@ -47,9 +47,11 @@ function sandboxed(args: string[], stdin: string, cwd: string, env: Record<strin
  });
 }
 
+const comparePaths = new Intl.Collator('en', { numeric: true }).compare;
+
 // Project search returns every match in walk order; ranking, snippets and the first 20 are decided here, in JavaScript, for both searchers.
 function finish(input: any, view: any): ProjectFileView {
- const order = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true }) || (a > b ? 1 : a < b ? -1 : 0);
+ const order = (a: string, b: string) => comparePaths(a, b) || (a > b ? 1 : a < b ? -1 : 0);
  if (Array.isArray(view.paths)) {
   const q = input.q.toLowerCase().replace(/^\.\//, ''), named = (path: string) => path.slice(path.lastIndexOf('/') + 1).toLowerCase();
   const rank = (path: string) => named(path) === q ? 0 : named(path).startsWith(q) ? 1 : named(path).includes(q) ? 2 : 3;
@@ -116,7 +118,9 @@ export async function filesystem<T=never>(name: string, input: any, ctx: ToolCon
    result.preview=await consume(join(scratch,'preview.bin'),result.size);
   }
   if (name === 'edit_file' && result.ok) {
-   result.diff = createPatch(input.path, result.before, result.after);
+   const diff = createPatch(input.path, result.before, result.after, undefined, undefined, { timeout: 100 });
+   if (diff !== undefined) result.diff = diff;
+   else if (input.path.length <= 2048) result.changes = [{path:input.path}];
    delete result.before; delete result.after;
   }
   return result;

@@ -150,7 +150,8 @@ async function projectView() {
    entries.push({ name:entry.name,kind:entry.isDirectory()?'directory':'file' });
   }
   if (await safe(target) !== target) throw Error('Outside the working folder');
-  entries.sort((a,b)=>a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name,'en',{numeric:true})||(a.name > b.name)-(a.name < b.name));
+  const compareNames = new Intl.Collator('en',{numeric:true}).compare;
+  entries.sort((a,b)=>a.kind.localeCompare(b.kind)||compareNames(a.name,b.name)||(a.name > b.name)-(a.name < b.name));
   const offset = input.offset ?? 0, end = offset+200;
   return {entries:entries.slice(offset,end),more:end<entries.length,capped};
  }

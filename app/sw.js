@@ -53,7 +53,8 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin || !['/', '/index.html'].includes(url.pathname)) return;
   event.respondWith((async () => {
     try {
-      const response = await fetch(request, {cache:'no-store', signal:AbortSignal.timeout(7000)});
+      // Revalidate the shell with the brain on every navigation so an outage still shows recovery.
+      const response = await fetch(request, {cache:'no-cache', signal:AbortSignal.timeout(7000)});
       if (![502, 503, 504].includes(response.status)) return response;
     } catch {}
     return reconnectScreen();

@@ -254,7 +254,7 @@ test('project browsing lists paged folders and previews regular UTF-8 files insi
  await mkdir(join(cwd,'paged'));
  await Promise.all(Array.from({length:201},(_,i)=>writeFile(join(cwd,'paged','file'+(i+1)),'')));
  const many=await projectFiles({kind:'search',path:'.',q:'file'},ctx);
- assert.ok('paths' in many && many.paths.length===20 && many.capped);
+ assert.deepEqual(many,{paths:Array.from({length:20},(_,i)=>'paged/file'+(i+1)),capped:true});
  const start=await projectFiles({kind:'directory',path:'paged'},ctx);
  assert.ok('entries' in start && start.entries.length===200 && start.more);
  const end=await projectFiles({kind:'directory',path:'paged',offset:200},ctx);
@@ -323,6 +323,21 @@ test('owned tools enforce scope and exact edit uniqueness', async () => {
  assert.equal(overwritten.changes,undefined);
  assert.rejects(()=>tools.find(t=>t.name==='bash')!.preflight!({command:'rm -rf ~'},ctx),/Outside|Forbidden/);
  } finally {await rm(root,{recursive:true,force:true});}
+});
+test('an expensive edit preview still reports the successful file change', {skip:process.platform!=='darwin'}, async t=>{
+ const cwd=await mkdtemp(join(tmpdir(),'helios-edit-preview-'));
+ t.after(()=>rm(cwd,{recursive:true,force:true}));
+ const path=join(cwd,'lines.txt');
+ const before=Array.from({length:20_000},(_,index)=>`before ${index}\n`).join('');
+ await writeFile(path,before);
+ const edit=createTools().find(tool=>tool.name==='edit_file')!;
+ const result=await edit.run({path,old:'before',new:'after',all:true},{cwd,dirs:[],signal:new AbortController().signal});
+ assert.equal(result.ok,true,result.output);
+ assert.equal(await readFile(path,'utf8'),before.replaceAll('before','after'));
+ assert.equal(result.diff,undefined);
+ assert.deepEqual(result.changes,[{path}]);
+ assert.equal(Object.hasOwn(result,'before'),false);
+ assert.equal(Object.hasOwn(result,'after'),false);
 });
 test('sandbox runs Node but confines hidden filesystem paths, caps output and cancels groups', {skip:process.platform!=='darwin'}, async()=>{
  const root=await mkdtemp(join(tmpdir(),'helios-shell-')); const {mkdir}=await import('node:fs/promises');const cwd=join(root,'cwd');await mkdir(cwd);await writeFile(join(root,'outside'),'SENTINEL');

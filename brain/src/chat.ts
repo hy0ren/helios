@@ -28,7 +28,7 @@ export interface ChatRequest {
 export interface ChatEvent { event: 'meta' | 'text' | 'thinking' | 'done' | 'error'; data: Record<string, unknown> }
 export interface ChatSource { lib: string; t: string; ref: string; s?: string }
 interface Dependencies {
-  dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'> & Partial<Pick<Index, 'list'>>; caps: Caps; models: Pick<ModelManager, 'url'> & Partial<Pick<ModelManager, 'choices'>>;
+  dataDir?: string; vault: Vault; index: Pick<Index, 'upsert'> & Partial<Pick<Index, 'notePath'>>; caps: Caps; models: Pick<ModelManager, 'url'> & Partial<Pick<ModelManager, 'choices'>>;
   local?: typeof streamLocal; claude?: typeof runClaude; codex?: typeof runCodex; free?: Pick<Free, 'stream'>; geminiKey?: () => Promise<string | null>; internet?: () => Promise<boolean>;
   ground?: (text: string) => Promise<{ passages: ChatSource[]; block: string }>;
   slides?: (content: string, signal: AbortSignal) => Promise<string>;
@@ -104,7 +104,7 @@ export function createChatService(deps: Dependencies) {
       // The probe can take 3 s offline: run it beside the vault reads, not in front of the reply.
       const online = (deps.internet ?? realProbe)().catch(() => false);
       if (req.chatId) {
-        const ref = (deps.index.list?.('chats') as { id?: string; provenance?: { ref?: string } }[] | undefined)?.find(r => r.id === id)?.provenance?.ref;
+        const ref = deps.index.notePath?.('chats', id);
         if (ref) note = await deps.vault.read(ref).catch(() => undefined);
         if (!note || note.fm.id !== id) note = (await deps.vault.list('Chats')).find(n => n.fm.id === id);
         if (!note || note.fm.type !== 'chat') throw new Error('Chat not found');

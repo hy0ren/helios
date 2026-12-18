@@ -576,7 +576,9 @@ test('Git review follows reciprocal worktree metadata and uses the linked checko
   assert.equal((await gitReview(scope, { worktrees: true }))?.worktrees[0]?.path, repo);
   assert.deepEqual(await gitReview({cwd:repo,dirs:[]}, {worktrees:true,checkout:cwd}), {changed:true});
   const linkedReview = {worktrees:true,checkout:cwd,review:true} as const;
-  assert.deepEqual((await gitReview({cwd:repo,dirs:[]},linkedReview))?.files,[{path:'readme.txt',staged:'M',working:'M'}]);
+  const linkedStatus = await gitReview({cwd:repo,dirs:[]},linkedReview);
+  assert.deepEqual(linkedStatus?.files,[{path:'readme.txt',staged:'M',working:'M'}]);
+  assert.equal(linkedStatus?.canPublish,undefined);
   const primaryScope = {cwd:repo,dirs:[]};
   assert.match((await gitReview(primaryScope,{...linkedReview,selection:{path:'readme.txt',kind:'staged'}}))!.patch,/^\+staged in linked checkout$/m);
   await assert.rejects(gitReview(primaryScope,{...linkedReview,selection:{path:'../repo/primary-only.txt',kind:'untracked'}}),/outside|invalid/i);

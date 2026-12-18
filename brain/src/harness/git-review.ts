@@ -1740,9 +1740,10 @@ async function readGitReview(scope: ScopeContext, checkout: Checkout, query?: Gi
     const {patch,revision} = indexDiff(raw,cwd,query.path,query.kind);
     return {patch,...(allowIndexHunks && revision ? {hunkRevision:revision} : {})};
   }
-  const [status, bases] = await Promise.all([
+  const [status, bases, plainConfig] = await Promise.all([
     run([...statusArgs, '--branch']),
-    branchChoices(run)
+    branchChoices(run),
+    allowIndexHunks && run(publishConfig,true).then(keys=>!keys.trim(),()=>false)
   ]);
   const [header, ...rows] = status.split('\0');
   const branch = header.slice(3).replace(/^(?:No commits yet on |Initial commit on )/, '').split('...')[0];
@@ -1751,7 +1752,6 @@ async function readGitReview(scope: ScopeContext, checkout: Checkout, query?: Gi
     if (!visible(path)) return [];
     return [{ path, staged: row[0], working: row[1] }];
   });
-  const canPublish = allowIndexHunks && bases.includes('refs/heads/'+branch) &&
-    await run(publishConfig,true).then(keys=>!keys.trim(),()=>false);
+  const canPublish = plainConfig && bases.includes('refs/heads/'+branch);
   return { branch, bases, files, ...(canPublish ? {canPublish:true} : {}) };
 }

@@ -1355,6 +1355,8 @@
     let corner = root.lastElementChild; while (corner && corner.classList.contains('ws-split')) corner = corner.lastElementChild;
     if (corner) corner.classList.add('ws-corner');
     logs().forEach(l => { if (l._top != null) l.scrollTop = l._top; });
+    // Detached logs have no scroll geometry when head() runs.
+    leaves(tree).forEach(l => wins.get(key(l)).thinking?.());
   }
 
   /* ---------- operations ---------- */

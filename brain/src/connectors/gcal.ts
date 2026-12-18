@@ -8,7 +8,7 @@ import { calendarsFrom, fromGoogle, toGoogle, patchFor, validEvent, eventRecord,
 
 export class CalendarError extends Error { status: number; constructor(status = 503, message = 'Calendar unavailable') { super(message); this.status = status; } }
 interface Options {
-  vault: Vault; index: Pick<Index, 'upsert' | 'remove' | 'list'>; log: EventLog; policy: Pick<ReturnType<typeof createPolicy>, 'execute'>;
+  vault: Vault; index: Pick<Index, 'upsert' | 'remove' | 'list' | 'notePath'>; log: EventLog; policy: Pick<ReturnType<typeof createPolicy>, 'execute'>;
   google: { googleToken(): Promise<string>; invalidate(): void }; fetch?: typeof fetch; now?: () => number;
 }
 const API = 'https://www.googleapis.com/calendar/v3/';
@@ -40,7 +40,7 @@ export function createGcal(o: Options) {
     const note = await o.vault.read(CONFIG).catch(e => { if (e.code === 'ENOENT') return undefined; throw e; });
     return { note, calendars: calendarsFrom(note) };
   };
-  const existing = (id: string): string | undefined => (o.index.list('events') as any[]).find(r => r.id === id)?.provenance?.ref;
+  const existing = (id: string): string | undefined => o.index.notePath('events', id);
   async function apply(g: any, calendar: CalendarConfig): Promise<Note | null> {
     const mapped = fromGoogle(g, calendar);
     const id = mapped?.id ?? eventId(calendar.googleId, g.id), prior = existing(id);

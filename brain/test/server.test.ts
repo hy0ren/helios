@@ -5,6 +5,7 @@ import { request } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { Vault } from '../src/vault.ts';
 import { EventLog } from '../src/log.ts';
 import { Index } from '../src/index-db.ts';
@@ -15,7 +16,7 @@ import type { ChatRequest } from '../src/chat.ts';
 import { Authenticator, Client } from './helpers/authenticator.ts';
 
 let cookie = '', session = '';
-const setup = async (connectors?: Deps['connectors'], extra: Partial<Deps> = {}) => {
+const setup = async (connectors?: Deps['connectors'], extra: Partial<Deps> = {}, withSocket = false) => {
   const dir = await mkdtemp(join(tmpdir(), 'srv-'));
   const vault = new Vault(join(dir, 'Helios'));
   await vault.ensureLayout();
@@ -24,7 +25,8 @@ const setup = async (connectors?: Deps['connectors'], extra: Partial<Deps> = {})
   const appDir = join(dir, 'dist');
   await (await import('node:fs/promises')).mkdir(appDir);
   await writeFile(join(appDir, 'index.html'), '<html>hi</html>');
-  const config = { vault: dir, root: join(dir, 'Helios'), port: 0, dataDir: dir, owner: '', hosts: [] };
+  const config = { vault: dir, root: join(dir, 'Helios'), port: 0, dataDir: dir, owner: '', hosts: [],
+    ...(withSocket ? { socket: join(dir, 'brain.sock') } : {}) };
   const srv = await startServer({ config, vault, log, index, policy: createPolicy(log), appDir, probe: async () => true, version: '1.2.3', connectors, ...extra });
   // R3: every /api route needs a session; sign in once with a software passkey.
   const mac = new Client(srv.url, `localhost:${new URL(srv.url).port}`);
@@ -77,6 +79,54 @@ test('people empty then populated', async () => {
     index.upsert('people', { id: 'p1', name: 'Ann' });
     assert.deepEqual(JSON.parse((await get(srv.url, '/api/people')).body), [{ id: 'p1', name: 'Ann' }]);
   } finally { await srv.close(); }
+});
+
+test('large collection GETs use gzip only for authenticated TCP clients that accept it', async t => {
+  const { srv, index, dir, mac } = await setup(undefined, {}, true);
+  t.after(async () => { await srv.close(); await rm(dir, { recursive: true, force: true }); });
+  index.upsert('chats', { id: 'recent', updatedAt: '2026-12-18', messages: ['Recent'] });
+  index.upsert('chats', { id: 'older', updatedAt: '2026-12-01', messages: ['안녕하세요 '.repeat(600)] });
+  const expected = Buffer.from(JSON.stringify(index.list('chats')));
+  const raw = (encoding?: string, options: { path?: string; method?: string; local?: boolean; authenticated?: boolean } = {}) =>
+    new Promise<{ status: number; headers: import('node:http').IncomingHttpHeaders; body: Buffer }>((ok, bad) => {
+      const url = new URL(srv.url);
+      const target = options.local ? { socketPath: join(dir, 'brain.sock') } : { host: url.hostname, port: url.port };
+      const headers = { ...(options.authenticated === false ? {} : { host: mac.host, cookie: mac.cookie, 'x-helios-session': mac.session }),
+        ...(encoding === undefined ? {} : { 'accept-encoding': encoding }) };
+      request({ ...target, path: options.path ?? '/api/chats', method: options.method, headers }, res => {
+        const chunks: Buffer[] = [];
+        res.on('data', chunk => chunks.push(chunk)).on('error', bad).on('end', () => {
+          ok({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(chunks) });
+        });
+      }).on('error', bad).end();
+    });
+  const zipped = await raw('br, GZIP; q=0.4');
+  assert.equal(zipped.status, 200);
+  assert.equal(zipped.headers['content-encoding'], 'gzip');
+  assert.equal(zipped.headers.vary, 'Accept-Encoding');
+  assert.equal(zipped.headers['cache-control'], 'private, no-store');
+  assert.deepEqual(gunzipSync(zipped.body), expected);
+  assert.ok(zipped.body.length < expected.length);
+  for (const encoding of [undefined, 'br', 'gzip; q=0, *;q=1', 'gzip;q=0, gzip;q=1', '*', 'x-gzip']) {
+    const plain = await raw(encoding);
+    assert.equal(plain.headers['content-encoding'], undefined);
+    assert.equal(plain.headers.vary, 'Accept-Encoding');
+    assert.equal(plain.headers['cache-control'], 'private, no-store');
+    assert.deepEqual(plain.body, expected);
+  }
+  const local = await raw('gzip', { local: true });
+  assert.equal(local.headers['content-encoding'], undefined);
+  assert.deepEqual(local.body, expected);
+  const small = await raw('gzip', { path: '/api/people' });
+  assert.equal(small.headers['content-encoding'], undefined);
+  assert.equal(small.body.toString(), '[]');
+  const head = await raw('gzip', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers['content-encoding'], undefined);
+  assert.equal(head.body.length, 0);
+  const denied = await raw('gzip', { authenticated: false });
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers['content-encoding'], undefined);
 });
 
 test('bad Host is 421 everywhere', async () => {
@@ -348,7 +398,7 @@ test('Comms routes: overview, channels, posting, bad ids; 503 when Comms is off'
 });
 
 test('saved chat model selections are authenticated, validated and independent of transcripts', async t => {
-  const { srv, mac, dir, passkey } = await setup();
+  const { srv, mac, dir, passkey, index } = await setup();
   t.after(async () => { await srv.close(); await rm(dir, { recursive: true, force: true }); });
   const vault = new Vault(join(dir, 'Helios'));
   const fm = { id: 'chat-saved', type: 'chat', sensitivity: 'cloud' as const, source: { kind: 'user' as const, ref: 'chat-saved' } };
@@ -364,6 +414,9 @@ test('saved chat model selections are authenticated, validated and independent o
   assert.equal((await mac.get('/api/chats/chat-window/model-selection')).status, 404);
   assert.equal((await mac.req('PATCH', '/api/chats/chat-window/model-selection', { selection: null }, { origin: mac.origin })).status, 404);
   assert.deepEqual((await mac.get(path)).body, { configured: false, selection: null });
+  index.upsert('chats', { id: fm.id, provenance: { ref: 'Chats/window.md' } });
+  assert.deepEqual((await mac.get(path)).body, { configured: false, selection: null });
+  index.upsert('chats', { id: fm.id, provenance: { ref: 'Chats/saved.md' } });
   const selection = { provider: 'Codex', version: '', effort: 'Extra high' };
   assert.deepEqual((await patch({ selection })).body, { configured: true, selection });
   assert.deepEqual((await mac.get(path)).body, { configured: true, selection });

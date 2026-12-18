@@ -1,5 +1,5 @@
 /* Live source: the brain's collections replace the fixtures unless mock mode (?mock=1 or file://).
-   On start: H.data.load for every collection. SSE `data` {type} reloads that collection; every SSE reconnect
+   On start: H.data.load for every collection. SSE `data` events reload their collection; every SSE reconnect
    reloads all of them (events may have been missed). /api/health every 5 s drives H.conn:
    SSE open + health ok -> nominal (offline when internet:false); SSE closed or health failing 10 s -> unreachable. */
 (function () {
@@ -26,6 +26,21 @@
   };
   const brain = { list: (type) => get('/api/' + type) };
   const reload = () => Promise.allSettled(TYPES.map(t => H.data.load(t, brain)));   /* load() keeps old rows and records the error on failure */
+  const refreshes = new Map();
+  function queueRefresh(type) {
+    if (signedOut) return;
+    const active = refreshes.get(type);
+    if (active) { active.pending = true; return; }
+    const refresh = { pending: false, timer: setTimeout(flush, 50) };
+    refreshes.set(type, refresh);
+    H.data.load(type, brain);
+    function flush() {
+      if (!refresh.pending || signedOut) { refreshes.delete(type); return; }
+      refresh.pending = false;
+      refresh.timer = setTimeout(flush, 50);
+      H.data.load(type, brain);
+    }
+  }
 
   let es, sseOpen = false, healthOk = false, internet = true, downSince = 0, opened = false;
   function settle() {
@@ -35,7 +50,17 @@
   }
   function connect() {
     es = new EventSource('/api/stream');
-    es.onopen = () => { sseOpen = true; if (opened) { H.emit('source', { type: 'reconnect' }); reload(); } opened = true; settle(); };
+    es.onopen = () => {
+      sseOpen = true;
+      if (opened) {
+        for (const refresh of refreshes.values()) clearTimeout(refresh.timer);
+        refreshes.clear();
+        H.emit('source', { type: 'reconnect' });
+        reload();
+      }
+      opened = true;
+      settle();
+    };
     es.onerror = () => { sseOpen = false; H.voice?.studio({ state: 'standing-by' }); settle(); };
     es.addEventListener('voice', e => {
       let event; try { event = JSON.parse(e.data); } catch { return; }
@@ -44,7 +69,8 @@
     es.addEventListener('data', (e) => {
       let type; try { type = JSON.parse(e.data).type; } catch { return; }
       H.emit('source', { type });   /* sections with their own API (Comms) refetch on their type */
-      if (TYPES.includes(type)) H.data.load(type, brain);
+      if (type === 'events' || type === 'notes') queueRefresh(type);
+      else if (TYPES.includes(type)) H.data.load(type, brain);
     });
   }
   async function poll() {

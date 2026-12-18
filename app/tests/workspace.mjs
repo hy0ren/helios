@@ -802,6 +802,12 @@ try {
   assert.equal(await working.count(), 0, 'hidden (inert) at the bottom');
   await win(A).locator('.ws-log').evaluate(l => { l.scrollTop = 0; });
   await working.waitFor();
+  const afterRerender = await win(A).locator('.ws-log').evaluate(l => {
+    Helios.rerender();
+    const button = l.closest('.ws-win').querySelector('.ws-thinking');
+    return { scrollTop: l.scrollTop, shown: button.hasAttribute('data-show'), inert: button.inert };
+  });
+  assert.deepEqual(afterRerender, { scrollTop: 0, shown: true, inert: false }, 'the jump button stays available after a re-render');
   await shot('thinking-1440');
   await working.click();
   await page.waitForFunction(id => { const w = [...document.querySelectorAll('.ws-win')].find(n => n.querySelector('.ws-title')?.textContent === 'Alpha'), l = w.querySelector('.ws-log');

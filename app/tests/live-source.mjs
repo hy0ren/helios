@@ -85,6 +85,20 @@ try {
   assert.equal(await page.locator('.tb-sample').count(), 0, 'no Sample data chip in live mode');
   assert.ok(await page.evaluate(() => sessionStorage.length === 0 && /^[A-Za-z0-9_-]{43}$/.test(localStorage.getItem('helios.session'))), 'session header token kept in localStorage');
 
+  await page.waitForFunction(() => Date.now() - Helios.conn.syncedAt < 10000);
+  const collectionRequests = { events: 0, notes: 0 };
+  const countCollection = req => {
+    const path = new URL(req.url()).pathname;
+    for (const type of Object.keys(collectionRequests)) if (path === `/api/${type}` && req.method() === 'GET') collectionRequests[type]++;
+  };
+  page.on('request', countCollection);
+  const burst = 32;
+  await Promise.all(Array.from({ length: burst }, (_, i) => writeFile(join(vault, `Helios/Calendar/live-burst-${i}.md`),
+    `---\nid: live-burst-${i}\ntype: event\ndate: 2026-10-24\ntitle: Imported event ${i}\ncal: work\nallDay: true\ncreated: "2026-10-24T09:00:00Z"\nupdated: "2026-10-24T09:00:00Z"\nsource: {kind: user, ref: fixture}\nsensitivity: cloud\n---\nSynthetic calendar note.\n`)));
+  await page.waitForFunction(n => Helios.data.stored('events').length === n && Helios.data.status('notes').status === 'ready', burst);
+  page.off('request', countCollection);
+  for (const [type, count] of Object.entries(collectionRequests)) assert.ok(count > 0 && count < burst, `${type}: ${count} collection requests for ${burst} updates`);
+
   // Pillars opens on a directory with keyboard navigation.
   await page.getByRole('button', { name: 'Pillars', exact: true }).click();
   const pillars = page.locator('#main-scroll');
@@ -296,11 +310,15 @@ try {
   await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.data.list('people').length === 2);
 
-  // A cold launch keeps the original route and goes through the normal session gate on recovery.
+  // Reopening a warmed app still shows recovery and keeps the original route through sign-in.
   await page.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js'));
   await page.evaluate(()=>Helios.navigate('chats','start'));
   await page.locator('.ws-win.focus').getByRole('textbox',{name:'Message',exact:true}).fill('Draft before disconnect');
   const target=`http://localhost:${port}/?source=home-screen#/chats/start`;
+  const warmed = await page.goto(target);
+  assert.equal(warmed.status(), 200);
+  assert.ok(warmed.fromServiceWorker());
+  await page.waitForFunction(()=>document.querySelector('.ws-win.focus textarea')?.value==='Draft before disconnect');
   await page.close();
   await stopBrain();
   const cold=await context.newPage();

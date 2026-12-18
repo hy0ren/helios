@@ -118,6 +118,16 @@ export interface Deps {
 
 const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com/link/v2/stable/link-initialize.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'self' https://cdn.plaid.com; frame-ancestors 'none'";
 const gzipAsync = promisify(gzip);
+const COLLECTION_GZIP_MIN_BYTES = 8 * 1024;
+
+function acceptsGzip(header: string | undefined): boolean {
+  const codings = (header ?? '').split(',').map(coding => coding.trim())
+    .filter(coding => /^gzip(?:\s*;|$)/i.test(coding));
+  return codings.length > 0 && codings.every(coding => {
+    const match = /^gzip(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/i.exec(coding);
+    return !!match && Number(match[1] ?? 1) > 0;
+  });
+}
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
@@ -944,7 +954,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return json(res, 200, { folders: { ...FOLDERS, ...(over && typeof over === 'object' ? over : {}) } });
     }
     const findChat = async (id: string) => {
-      const ref = (index.list('chats') as { id?: string; provenance?: { ref?: string } }[]).find(r => r.id === id)?.provenance?.ref;
+      const ref = index.notePath('chats', id);
       const hit = ref ? await deps.vault.read(ref).catch(() => undefined) : undefined;
       return hit?.fm.id === id ? hit : (await deps.vault.list('Chats')).find(n => n.fm.id === id);
     };
@@ -1422,7 +1432,18 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     }
     const m = /^\/api\/([^/]+)$/.exec(path);
     if (m) {
-      try { return json(res, 200, index.list(m[1])); }
+      try {
+        const records = index.list(m[1]);
+        const headers = { 'content-type': 'application/json', 'cache-control': 'private, no-store', vary: 'Accept-Encoding' };
+        if (req.method === 'HEAD') return res.writeHead(200, headers).end();
+        const payload = JSON.stringify(records);
+        // The response contains only stored records, with no reflected request input or session data.
+        if (!local && acceptsGzip(req.headers['accept-encoding']) && Buffer.byteLength(payload) >= COLLECTION_GZIP_MIN_BYTES) {
+          const compressed = await gzipAsync(payload, { level: 1 });
+          return res.writeHead(200, { ...headers, 'content-encoding': 'gzip' }).end(compressed);
+        }
+        return res.writeHead(200, headers).end(payload);
+      }
       catch (e) { if ((e as Error).message.startsWith('Unknown collection')) return json(res, 404, { error: 'Unknown collection' }); throw e; }
     }
     return json(res, 404, { error: 'Not found' });
