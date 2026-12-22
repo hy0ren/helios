@@ -1,0 +1,156 @@
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/hero-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/hero-still.light.webp"><img src="assets/hero.webp" width="100%" alt="A cidade do Helios em 24 horas: o sol dá a volta no relógio da mesa, a luz atravessa os prédios e a noite chega"></picture>
+
+<h1 align="center">Sua própria central de IA, no seu próprio Mac</h1>
+
+<p align="center">
+<a href="../../README.md">English</a> &nbsp;
+<a href="README.zh-CN.md">简体中文</a> &nbsp;
+<a href="README.ja.md">日本語</a> &nbsp;
+<a href="README.ko.md">한국어</a> &nbsp;
+<a href="README.es.md">Español</a> &nbsp;
+<a href="README.fr.md">Français</a> &nbsp;
+<a href="README.de.md">Deutsch</a> &nbsp;
+<b>Português</b> &nbsp;
+<a href="README.it.md">Italiano</a> &nbsp;
+<a href="README.ru.md">Русский</a> &nbsp;
+<a href="README.hi.md">हिन्दी</a> &nbsp;
+<a href="README.ar.md">العربية</a> &nbsp;
+<a href="README.tr.md">Türkçe</a> &nbsp;
+<a href="README.vi.md">Tiếng Việt</a>
+</p>
+
+O Helios reúne seus chats, agentes de código, notas, agenda, e-mail e mercados em um só Brain que vive no seu Mac. Abra no app para Mac, no celular ou no terminal e continue a mesma conversa.
+
+Esta é uma terça-feira com o Helios. Cada imagem é o app de verdade com seus dados de exemplo, no tema claro ou escuro que você usa no GitHub. **[Experimente em dois minutos](#try)**
+
+> A versão de referência é o [README](../../README.md) em inglês. O app e os documentos abaixo estão em inglês por enquanto.
+
+<img src="assets/sun-0530.svg" width="100%" alt="05:30">
+
+## O resumo fica pronto antes de você
+
+Herald, um dos agentes, escreve às 5:30: seus eventos, o e-mail que precisa de resposta, as pessoas para quem você queria ligar e o que os outros agentes fizeram durante a noite. Peça ao Helios para ler em voz alta.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/briefing.dark.webp"><img src="assets/briefing.light.webp" width="100%" alt="O resumo da manhã: a linha do dia, quatro eventos e três pessoas para contatar"></picture>
+
+<img src="assets/sun-0910.svg" width="100%" alt="09:10">
+
+## Entregue o código
+
+Abra uma pasta e um chat de projeto trabalha dentro dela com Claude, Codex, um modelo local ou outra ferramenta de código. Você tem pontos de controle, revisão de Git, um terminal e mensagens na fila. Quando a ferramenta permite, dá para corrigir o rumo durante a execução.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="Um chat de projeto: um pedido, a mudança no código e o próximo passo"></picture>
+
+<img src="assets/sun-0952.svg" width="100%" alt="09:52">
+
+## Pergunte o que precisa de você
+
+Seu próximo evento é em oito minutos e duas coisas esperam por você, então o Command center começa por aí. Segure Ctrl e fale, ou digite. Tarefas, agenda, mercados e pessoas ficam ao redor do orbe.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="O Command center: o orbe fala enquanto tarefas, agenda, mercados e pessoas se atualizam"></picture>
+
+<img src="assets/sun-1330.svg" width="100%" alt="13:30">
+
+## Faça os modelos discutirem
+
+Digite `/debate` em um chat e escolha dois ou três revisores. Cada um escreve um rascunho, lê os outros e defende o melhor. O Helios junta tudo e mostra as objeções que ficaram sem solução.
+
+<img src="assets/debate.pt-BR.svg" width="100%" alt="Três modelos escrevem separadamente, criticam uns aos outros por até três rodadas e chegam a uma resposta.">
+
+```text
+/debate gpt+claude+gemini Escreva uma apresentação de 30 segundos para a feira de carreiras desta tarde.
+```
+
+<img src="assets/sun-1800.svg" width="100%" alt="18:00">
+
+## Leve com você
+
+Há seis milhas leves na agenda. Arraste a linha do tempo sob o céu para ver a previsão e saia. O Brain fica no Mac, e o celular chega até ele pela sua própria rede Tailscale, com uma passkey.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/weather-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/weather-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/weather.dark.webp"><img src="assets/weather.light.webp" width="100%" alt="A página do tempo: arrastar a linha do tempo move o sol, a lua, as nuvens e a temperatura"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/phones.dark.webp"><img src="assets/phones.light.webp" width="100%" alt="O Helios em três celulares: o resumo, o Command center e a sala de um agente"></picture>
+
+<img src="assets/sun-2315.svg" width="100%" alt="23:15">
+
+## Vá dormir, os agentes fazem o turno da noite
+
+Cada área de trabalho tem um prédio, e cada andar tem uma equipe. Azul é um agente trabalhando e laranja é um agente esperando por você. Deixe uma tarefa para a noite e leia o relatório de manhã. Ver um patch nunca muda seu código.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Dentro do Helios HQ: agentes andam entre mesas em três andares, e um espera aprovação"></picture>
+
+## Saiba o que sai do seu Mac
+
+O Helios confere cada pedido com estas regras antes de executar.
+
+<img src="assets/rules.pt-BR.svg" width="100%" alt="Notas privadas ficam nos modelos locais, o e-mail é resumido no Mac, enviar pede sua passkey e compras são recusadas.">
+
+- **Notas privadas ficam em casa.** Notas marcadas como locais, como dinheiro, saúde e pessoas, só são lidas pelos modelos do seu Mac.
+- **Quem aprova é você.** É preciso sua passkey ou uma confirmação no app para Mac. Vale para uma ação, uma única vez, e expira em 10 minutos.
+- **Dinheiro é somente leitura.** Compras, transferências e operações são recusadas, mesmo com aprovação.
+- **Nada fica exposto ao público.** O Brain usa só `127.0.0.1`, e o app para Mac e o terminal usam um socket que só você pode abrir.
+- **Segredos ficam no `.env`.** O Git ignora esse arquivo. Não coloque credenciais em arquivos versionados, no cofre, em logs ou em argumentos de comando.
+
+## Como tudo se encaixa
+
+<img src="assets/flow.pt-BR.svg" width="100%" alt="O celular, o app para Mac e o terminal se conectam a um só Brain, que fala com os modelos, o cofre e os serviços.">
+
+| Pasta | O que é |
+| --- | --- |
+| [`brain/`](../../brain) | O Brain: chat, modelos, login, permissões, cofre, conectores, tarefas e sessões de agentes. Node 24 e TypeScript, sem etapa de build. |
+| [`app/`](../../app) | A interface para computador e celular, em JavaScript puro, montada em uma única página. |
+| [`desktop/`](../../desktop) | O app Electron para macOS, com barra de menus, orbe flutuante e terminal de projeto. |
+| [`cli/`](../../cli) | O cliente de terminal `helios`, feito com Ink. |
+| [`ops/`](../../ops) | Scripts de instalação, backup e launchd que você mesmo executa. |
+
+<a id="try"></a>
+
+## Dê uma volta em dois minutos
+
+Isto abre o app com dados de exemplo. Não precisa de conta, de Brain nem de chaves. Você precisa de macOS, Node.js 24 e Python 3.
+
+```sh
+git clone https://github.com/hy0ren/helios.git
+cd helios
+npm install
+python3 app/assemble.py --out app/dist/index.html
+open app/dist/index.html
+```
+
+## Use para valer
+
+Inicie o Brain e, em outro terminal, compile e abra o app para Mac. Os comandos esperam o `node@24` do Homebrew.
+
+```sh
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm start
+```
+
+```sh
+npm ci --prefix desktop
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
+```
+
+Suas notas ficam em `~/Helios/Vault`, a menos que você defina `HELIOS_VAULT`. O Brain não inicia se essa pasta estiver dentro de um repositório Git ou de uma pasta sincronizada com a nuvem. Modelos locais, voz e serviços conectados são opcionais, e cada um tem sua própria configuração. Para acesso pelo celular, backups e início automático, siga [`ops/README.md`](../../ops/README.md).
+
+## Confira suas mudanças
+
+```sh
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run check:fast
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run check
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run eval:ai
+```
+
+A verificação rápida cobre tipos, a montagem do app, os testes do Brain e um teste básico no navegador. A completa inclui as ferramentas em Rust, a CLI, o navegador, o Electron, operações e voz. Os testes usam dados temporários, nunca seu cofre ou uma conta real. Leia [`AGENTS.md`](../../AGENTS.md) antes de contribuir.
+
+## Leia mais
+
+- [`docs/guide.md`](../../docs/guide.md): O dia a dia: uploads, filas, atalhos e Brains remotos
+- [`docs/cli.md`](../../docs/cli.md): O cliente de terminal e suas permissões
+- [`docs/desktop-companion.md`](../../docs/desktop-companion.md): O orbe flutuante, o ditado e o contexto da tela
+- [`desktop/README.md`](../../desktop/README.md): O app para Mac
+- [`ops/README.md`](../../ops/README.md): Execução, backup e restauração
+- [`app/DESIGN.md`](../../app/DESIGN.md): A aparência e o comportamento da interface
+- [`app/DATA-CONTRACTS.md`](../../app/DATA-CONTRACTS.md): Os dados que o app espera do Brain
+- [`AGENTS.md`](../../AGENTS.md): Fluxo de desenvolvimento e regras de segurança
+
+O Helios é um projeto pessoal feito para um único dono. Não é um serviço hospedado, e as etapas que mexem com serviços do macOS, acesso a pastas, credenciais ou rede ficam para você executar.

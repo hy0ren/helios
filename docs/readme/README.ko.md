@@ -1,53 +1,83 @@
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/hero-still.webp"><img src="assets/hero.webp" width="100%" alt="에이전트 건물이 모인 작은 도시 위에서 회전하는 Helios 오브"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/hero-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/hero-still.light.webp"><img src="assets/hero.webp" width="100%" alt="24시간 동안의 Helios 도시: 해가 테이블 시계를 따라 돌고, 햇빛이 건물을 가로지른 뒤 밤이 옴"></picture>
 
 <h1 align="center">내 Mac에서 돌아가는 나만의 AI 허브</h1>
 
-<p align="center"><a href="../../README.md">English</a> &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; <a href="README.ja.md">日本語</a> &nbsp; <b>한국어</b> &nbsp; <a href="README.es.md">Español</a> &nbsp; <a href="README.fr.md">Français</a> &nbsp; <a href="README.de.md">Deutsch</a></p>
+<p align="center">
+<a href="../../README.md">English</a> &nbsp;
+<a href="README.zh-CN.md">简体中文</a> &nbsp;
+<a href="README.ja.md">日本語</a> &nbsp;
+<b>한국어</b> &nbsp;
+<a href="README.es.md">Español</a> &nbsp;
+<a href="README.fr.md">Français</a> &nbsp;
+<a href="README.de.md">Deutsch</a> &nbsp;
+<a href="README.pt-BR.md">Português</a> &nbsp;
+<a href="README.it.md">Italiano</a> &nbsp;
+<a href="README.ru.md">Русский</a> &nbsp;
+<a href="README.hi.md">हिन्दी</a> &nbsp;
+<a href="README.ar.md">العربية</a> &nbsp;
+<a href="README.tr.md">Türkçe</a> &nbsp;
+<a href="README.vi.md">Tiếng Việt</a>
+</p>
 
 Helios는 채팅, 코딩 에이전트, 노트, 캘린더, 이메일, 시장 정보를 하나의 Brain으로 연결합니다. 이 Brain은 내 Mac 안에 있습니다. Mac 앱, 휴대폰, 터미널 어디에서 열어도 같은 대화를 이어 갈 수 있습니다.
 
+Helios와 함께하는 어느 화요일입니다. 모든 그림은 샘플 데이터로 실행한 실제 앱이며, GitHub에서 쓰는 밝은 테마나 어두운 테마에 맞춰 표시됩니다. **[2분 만에 써 보기](#try)**
+
 > 기준 문서는 영어 [README](../../README.md)입니다. 앱 화면과 아래 문서는 현재 영어로 제공됩니다.
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.webp"><img src="assets/overview.webp" width="100%" alt="Command center: 오브가 말하는 동안 작업, 캘린더, 시장 정보가 주변에서 갱신됨"></picture>
+<img src="assets/sun-0530.svg" width="100%" alt="05:30">
 
-<p align="center"><sub>이 페이지의 모든 화면은 내장 샘플 데이터로 실행한 실제 앱입니다.</sub></p>
+## 일어나기 전에 브리핑이 준비됩니다
 
-## 하루가 시작되기 전에 오늘을 봅니다
+에이전트 Herald가 5:30에 작성합니다. 오늘 일정, 답장이 필요한 이메일, 연락하려던 사람, 밤사이 다른 에이전트가 한 일이 담깁니다. Helios에게 읽어 달라고 할 수도 있습니다.
 
-아침이면 브리핑이 준비되어 있습니다. 오늘 일정, 답장이 필요한 이메일, 연락하려던 사람, 밤사이 에이전트가 한 일이 담깁니다. Helios에게 읽어 달라고 할 수도 있습니다. 날씨 페이지에서 타임라인을 끌면 하늘이 그 시각의 모습으로 바뀝니다.
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/briefing.dark.webp"><img src="assets/briefing.light.webp" width="100%" alt="아침 브리핑: 하루 일정과 연락할 사람 세 명"></picture>
 
-<table>
-<tr>
-<td width="50%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/weather-still.webp"><img src="assets/weather.webp" width="100%" alt="날씨 페이지: 타임라인을 끌면 해와 구름, 기온이 바뀜"></picture></td>
-<td width="50%"><img src="assets/briefing.webp" width="100%" alt="아침 브리핑: 하루 일정, 연락할 사람, 처리할 이메일"></td>
-</tr>
-</table>
+<img src="assets/sun-0910.svg" width="100%" alt="09:10">
 
-## 에이전트가 일하는 모습을 봅니다
+## 코드를 맡깁니다
 
-업무 영역마다 건물이 하나씩 있습니다. 파란 층에서는 에이전트가 일하고 있고, 주황색 층에서는 나를 기다리고 있습니다. 밤에 작업을 맡기고 아침에 보고서와 패치를 확인하세요. 패치를 보기만 해서는 내 코드가 바뀌지 않습니다.
+폴더를 열면 프로젝트 채팅이 그 안에서 작동합니다. Claude, Codex, 로컬 모델, 그 밖의 코딩 도구를 쓸 수 있습니다. 체크포인트, Git 리뷰, 터미널, 후속 메시지 대기열이 있고, 지원하는 도구에서는 실행 중에도 방향을 바꿀 수 있습니다.
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/city-still.webp"><img src="assets/city.webp" width="100%" alt="Agent city: 불 켜진 층으로 어떤 에이전트가 일하는지 보여 주는 건물 다섯 채"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="프로젝트 채팅: 요청, 그에 따른 코드 변경, 다음 단계"></picture>
 
-## 폴더를 열고 바로 만듭니다
+<img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
-프로젝트 채팅은 실제 코드 폴더에서 Claude, Codex, 로컬 모델, 그 밖의 코딩 도구와 함께 작동합니다. 체크포인트, Git 리뷰, 터미널, 후속 메시지 대기열이 있고, 지원하는 도구에서는 실행 중에도 방향을 바꿀 수 있습니다.
+## 지금 필요한 일을 물어봅니다
 
-<img src="assets/chat.webp" width="100%" alt="코드 변경과 결과가 보이는 프로젝트 채팅">
+다음 일정까지 8분, 나를 기다리는 일이 두 가지입니다. Command center는 그것부터 알려 줍니다. Ctrl을 누른 채 말하거나 글로 입력하세요. 작업, 캘린더, 시장, 사람 정보가 오브를 둘러쌉니다.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Command center: 오브가 말하는 동안 작업, 캘린더, 시장, 사람 정보가 갱신됨"></picture>
+
+<img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
 ## 모델끼리 토론하게 합니다
 
-채팅에서 `/debate`를 입력하고 검토할 모델을 두세 개 고르세요. 각 모델이 초안을 쓰고, 서로의 초안을 읽은 뒤, 가장 좋은 것을 주장합니다. Helios가 이를 합쳐 최대 세 라운드를 진행하고, 끝내 풀리지 않은 이견도 보여 줍니다.
+채팅에서 `/debate`를 입력하고 검토할 모델을 두세 개 고르세요. 각 모델이 초안을 쓰고, 서로의 초안을 읽은 뒤, 가장 좋은 것을 주장합니다. Helios가 이를 합치고, 끝내 풀리지 않은 이견도 보여 줍니다.
+
+<img src="assets/debate.ko.svg" width="100%" alt="세 모델이 따로 초안을 쓰고, 최대 세 라운드 동안 서로 비평한 뒤 하나의 답을 냅니다.">
 
 ```text
-/debate gpt+claude 동네 텃밭 프로젝트 기획서를 한 페이지로 써 줘.
+/debate gpt+claude+gemini 오늘 오후 채용 박람회에서 쓸 30초 자기소개를 써 줘.
 ```
 
-## 책상을 떠나도 됩니다
+<img src="assets/sun-1800.svg" width="100%" alt="18:00">
 
-Brain은 Mac에 그대로 있습니다. 휴대폰은 내 Tailscale 네트워크로 연결하고 패스키로 로그인합니다. Mac 앱에는 메뉴 막대와 떠 있는 오브가 있고, 터미널에서 `helios`를 입력하면 현재 폴더에서 세션이 열립니다.
+## 들고 나갑니다
 
-<img src="assets/phones.webp" width="100%" alt="휴대폰 세 대에 표시된 Helios: 브리핑, Command center, 날씨">
+캘린더에 가벼운 6마일 달리기가 있습니다. 하늘 아래 타임라인을 끌어 날씨를 확인하고 출발하세요. Brain은 Mac에 남고, 휴대폰은 내 Tailscale 네트워크와 패스키로 연결됩니다.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/weather-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/weather-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/weather.dark.webp"><img src="assets/weather.light.webp" width="100%" alt="날씨 페이지: 타임라인을 끌면 해와 달, 구름, 기온이 바뀜"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/phones.dark.webp"><img src="assets/phones.light.webp" width="100%" alt="휴대폰 세 대에 표시된 Helios: 브리핑, Command center, 에이전트의 방"></picture>
+
+<img src="assets/sun-2315.svg" width="100%" alt="23:15">
+
+## 이제 주무세요. 야간 근무는 에이전트가 합니다
+
+업무 영역마다 건물이 있고, 층마다 팀이 있습니다. 파란색은 일하는 중, 주황색은 나를 기다리는 중입니다. 밤에 작업을 맡기고 아침에 보고서를 읽으세요. 패치를 보기만 해서는 코드가 바뀌지 않습니다.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Helios HQ 내부: 세 개 층에서 에이전트가 책상 사이를 걷고, 하나는 승인을 기다림"></picture>
 
 ## 무엇이 Mac 밖으로 나가는지 압니다
 
@@ -72,6 +102,8 @@ Helios는 모든 요청을 실행하기 전에 다음 규칙으로 확인합니�
 | [`desktop/`](../../desktop) | macOS용 Electron 앱. 메뉴 막대, 떠 있는 오브, 프로젝트 터미널이 있습니다. |
 | [`cli/`](../../cli) | Ink로 만든 `helios` 터미널 클라이언트. |
 | [`ops/`](../../ops) | 직접 실행하는 설치, 백업, launchd 스크립트. |
+
+<a id="try"></a>
 
 ## 2분 만에 둘러보기
 

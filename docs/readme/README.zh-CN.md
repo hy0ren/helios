@@ -1,53 +1,83 @@
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/hero-still.webp"><img src="assets/hero.webp" width="100%" alt="Helios 光球在一座由智能体大楼组成的小城上方旋转"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/hero-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/hero-still.light.webp"><img src="assets/hero.webp" width="100%" alt="24 小时里的 Helios 小城：太阳沿着桌面的时钟移动，日光扫过楼群，随后夜晚降临"></picture>
 
 <h1 align="center">属于你的 AI 中枢，就运行在你的 Mac 上</h1>
 
-<p align="center"><a href="../../README.md">English</a> &nbsp; <b>简体中文</b> &nbsp; <a href="README.ja.md">日本語</a> &nbsp; <a href="README.ko.md">한국어</a> &nbsp; <a href="README.es.md">Español</a> &nbsp; <a href="README.fr.md">Français</a> &nbsp; <a href="README.de.md">Deutsch</a></p>
+<p align="center">
+<a href="../../README.md">English</a> &nbsp;
+<b>简体中文</b> &nbsp;
+<a href="README.ja.md">日本語</a> &nbsp;
+<a href="README.ko.md">한국어</a> &nbsp;
+<a href="README.es.md">Español</a> &nbsp;
+<a href="README.fr.md">Français</a> &nbsp;
+<a href="README.de.md">Deutsch</a> &nbsp;
+<a href="README.pt-BR.md">Português</a> &nbsp;
+<a href="README.it.md">Italiano</a> &nbsp;
+<a href="README.ru.md">Русский</a> &nbsp;
+<a href="README.hi.md">हिन्दी</a> &nbsp;
+<a href="README.ar.md">العربية</a> &nbsp;
+<a href="README.tr.md">Türkçe</a> &nbsp;
+<a href="README.vi.md">Tiếng Việt</a>
+</p>
 
 Helios 把聊天、编程智能体、笔记、日历、邮件和市场行情都接到同一个 Brain 上，而这个 Brain 就在你的 Mac 里。无论打开 Mac 应用、手机还是终端，你接上的都是同一段对话。
 
+下面是 Helios 里的一个星期二。每张图都是真实应用在示例数据上的样子，并会跟随你在 GitHub 上使用的浅色或深色主题。 **[两分钟试一试](#try)**
+
 > 以英文版 [README](../../README.md) 为准。应用界面和下列文档目前为英文。
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.webp"><img src="assets/overview.webp" width="100%" alt="Command center：光球说话时，任务、日历和行情在四周更新"></picture>
+<img src="assets/sun-0530.svg" width="100%" alt="05:30">
 
-<p align="center"><sub>本页的每个画面都来自真实应用，使用的是内置示例数据。</sub></p>
+## 你还没起床，简报已经写好了
 
-## 一天开始之前，先看清今天
+名叫 Herald 的智能体在 5:30 写好简报：今天的日程、需要回复的邮件、一直想联系的人，以及其他智能体昨晚做了什么。也可以让 Helios 读给你听。
 
-每天早上都有一份简报在等你：当天的日程、需要回复的邮件、一直想联系的人，以及智能体昨晚做了什么。也可以让 Helios 读给你听。在天气页面拖动时间轴，天空会变成那个时刻的样子。
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/briefing.dark.webp"><img src="assets/briefing.light.webp" width="100%" alt="晨间简报：当天时间线、四个日程和三位该联系的人"></picture>
 
-<table>
-<tr>
-<td width="50%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/weather-still.webp"><img src="assets/weather.webp" width="100%" alt="天气页面：拖动时间轴，太阳、云和温度随之变化"></picture></td>
-<td width="50%"><img src="assets/briefing.webp" width="100%" alt="晨间简报：当天时间线、该联系的人和待处理的邮件"></td>
-</tr>
-</table>
+<img src="assets/sun-0910.svg" width="100%" alt="09:10">
 
-## 看着智能体干活
+## 把代码交出去
 
-每个工作领域都有一栋楼。蓝色楼层表示智能体正在工作，橙色楼层表示它在等你。晚上把任务交出去，早上看报告和补丁。查看补丁不会改动你的代码。
+打开一个文件夹，项目聊天就会在里面工作，可以使用 Claude、Codex、本地模型或其他编程工具。它带有检查点、Git 审查、终端和后续消息队列。工具支持时，运行途中也能调整方向。
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/city-still.webp"><img src="assets/city.webp" width="100%" alt="Agent city：五栋大楼，亮灯的楼层表示正在工作的智能体"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="项目聊天：一个请求、它带来的代码改动和接下来的步骤"></picture>
 
-## 打开文件夹，直接开工
+<img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
-项目聊天在真实的代码文件夹中进行，可以使用 Claude、Codex、本地模型和其他编程工具。它带有检查点、Git 审查、终端和后续消息队列，使用支持的工具时，运行途中也能调整方向。
+## 问问什么在等你
 
-<img src="assets/chat.webp" width="100%" alt="项目聊天中的一次代码改动及其结果">
+下一个日程还有八分钟，还有两件事在等你处理，所以 Command center 会先告诉你这些。按住 Ctrl 说话，或者直接打字。任务、日历、行情和联系人都围绕在光球四周。
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Command center：光球说话时，任务、日历、行情和联系人在四周更新"></picture>
+
+<img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
 ## 让模型互相辩论
 
-在聊天里输入 `/debate`，选两到三个评审模型。每个模型先写一份草稿，再阅读其他草稿，并为最好的一份辩护。Helios 会把它们合并，最多进行三轮，并列出始终没有解决的异议。
+在聊天里输入 `/debate`，选两到三个评审模型。每个模型先写一份草稿，再阅读其他草稿，并为最好的一份辩护。Helios 会把它们合并，并列出始终没有解决的异议。
+
+<img src="assets/debate.zh-CN.svg" width="100%" alt="三个模型各自起草，互相批评最多三轮，最后得出一个答案。">
 
 ```text
-/debate gpt+claude 为社区花园写一页项目简介。
+/debate gpt+claude+gemini 为今天下午的招聘会写一段 30 秒的自我介绍。
 ```
 
-## 离开书桌也能用
+<img src="assets/sun-1800.svg" width="100%" alt="18:00">
 
-Brain 一直留在 Mac 上。手机通过你自己的 Tailscale 网络连接，并用通行密钥登录。Mac 应用提供菜单栏和悬浮光球，在终端输入 `helios`，就会在当前文件夹打开一个会话。
+## 带着它出门
 
-<img src="assets/phones.webp" width="100%" alt="三部手机上的 Helios：简报、Command center 和天气">
+日历上有一次六英里的轻松跑。拖动天空下方的时间轴看看天气，然后出发。Brain 留在 Mac 上，手机通过你自己的 Tailscale 网络连接，并用通行密钥登录。
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/weather-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/weather-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/weather.dark.webp"><img src="assets/weather.light.webp" width="100%" alt="天气页面：拖动时间轴，太阳、月亮、云和温度随之变化"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/phones.dark.webp"><img src="assets/phones.light.webp" width="100%" alt="三部手机上的 Helios：简报、Command center 和智能体的房间"></picture>
+
+<img src="assets/sun-2315.svg" width="100%" alt="23:15">
+
+## 去睡吧，智能体来上夜班
+
+每个工作领域都有一栋楼，每层楼都有一个团队。蓝色表示智能体正在工作，橙色表示它在等你。晚上把任务交出去，早上看报告。查看补丁不会改动你的代码。
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Helios HQ 内部：智能体在三层楼的办公桌之间走动，其中一个在等待批准"></picture>
 
 ## 清楚什么会离开你的 Mac
 
@@ -72,6 +102,8 @@ Brain 一直留在 Mac 上。手机通过你自己的 Tailscale 网络连接，�
 | [`desktop/`](../../desktop) | macOS 的 Electron 应用，包含菜单栏、悬浮光球和项目终端。 |
 | [`cli/`](../../cli) | `helios` 终端客户端，基于 Ink。 |
 | [`ops/`](../../ops) | 由你自己运行的安装、备份和 launchd 脚本。 |
+
+<a id="try"></a>
 
 ## 两分钟先逛一圈
 

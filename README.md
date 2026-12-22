@@ -1,53 +1,83 @@
-<!-- Translations live in docs/readme/README.<lang>.md. Change them with this file. Diagram text is in docs/readme/diagrams.py. -->
+<!-- Translations live in docs/readme/README.<lang>.md: change them with this file. Diagram text is in docs/readme/diagrams.py. -->
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/hero-still.webp"><img src="docs/readme/assets/hero.webp" width="100%" alt="The Helios orb turning above a small city of agent buildings"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/hero-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/hero-still.light.webp"><img src="docs/readme/assets/hero.webp" width="100%" alt="The Helios city over 24 hours: the sun travels around the table’s clock, daylight sweeps across the buildings and night follows"></picture>
 
 <h1 align="center">Your own AI hub, running on your own Mac</h1>
 
-<p align="center"><b>English</b> &nbsp; <a href="docs/readme/README.zh-CN.md">简体中文</a> &nbsp; <a href="docs/readme/README.ja.md">日本語</a> &nbsp; <a href="docs/readme/README.ko.md">한국어</a> &nbsp; <a href="docs/readme/README.es.md">Español</a> &nbsp; <a href="docs/readme/README.fr.md">Français</a> &nbsp; <a href="docs/readme/README.de.md">Deutsch</a></p>
+<p align="center">
+<b>English</b> &nbsp;
+<a href="docs/readme/README.zh-CN.md">简体中文</a> &nbsp;
+<a href="docs/readme/README.ja.md">日本語</a> &nbsp;
+<a href="docs/readme/README.ko.md">한국어</a> &nbsp;
+<a href="docs/readme/README.es.md">Español</a> &nbsp;
+<a href="docs/readme/README.fr.md">Français</a> &nbsp;
+<a href="docs/readme/README.de.md">Deutsch</a> &nbsp;
+<a href="docs/readme/README.pt-BR.md">Português</a> &nbsp;
+<a href="docs/readme/README.it.md">Italiano</a> &nbsp;
+<a href="docs/readme/README.ru.md">Русский</a> &nbsp;
+<a href="docs/readme/README.hi.md">हिन्दी</a> &nbsp;
+<a href="docs/readme/README.ar.md">العربية</a> &nbsp;
+<a href="docs/readme/README.tr.md">Türkçe</a> &nbsp;
+<a href="docs/readme/README.vi.md">Tiếng Việt</a>
+</p>
 
 Helios puts your chats, coding agents, notes, calendar, email and markets behind one brain that lives on your Mac. Open it in the Mac app, on your phone or in the terminal and you pick up the same conversation.
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/overview-still.webp"><img src="docs/readme/assets/overview.webp" width="100%" alt="The Command center: the orb speaks while jobs, calendar and markets update around it"></picture>
+Here is one Tuesday in Helios. Every picture is the real app running on its sample data, in the light or dark theme you use on GitHub. **[Try it in two minutes](#try)**
 
-<p align="center"><sub>Every screen on this page is the real app, running on its built-in sample data.</sub></p>
+<img src="docs/readme/assets/sun-0530.svg" width="100%" alt="05:30">
 
-## See your day before it starts
+## The briefing is ready before you are
 
-A briefing is waiting in the morning with your events, the email that needs a reply, the people you have been meaning to call and what the agents did overnight. Ask Helios to read it to you. On the weather page, drag the timeline and the sky moves to that hour.
+Herald, one of the agents, writes it at 5:30: your events, the email that needs a reply, the people you keep meaning to call and what the other agents did overnight. Ask Helios to read it to you.
 
-<table>
-<tr>
-<td width="50%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/weather-still.webp"><img src="docs/readme/assets/weather.webp" width="100%" alt="The weather page: dragging the timeline moves the sun, clouds and temperature"></picture></td>
-<td width="50%"><img src="docs/readme/assets/briefing.webp" width="100%" alt="The morning briefing: a day timeline, people to reach and email to act on"></td>
-</tr>
-</table>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/briefing.dark.webp"><img src="docs/readme/assets/briefing.light.webp" width="100%" alt="The morning briefing: a day timeline, four events and three people to reach"></picture>
 
-## Watch your agents work
+<img src="docs/readme/assets/sun-0910.svg" width="100%" alt="09:10">
 
-Each area of work gets a building. A blue floor is an agent at work and an orange one is waiting for you. Hand over a task for the night, then read the report and look at any patch in the morning. Viewing a patch leaves your checkout unchanged.
+## Hand over the code
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/city-still.webp"><img src="docs/readme/assets/city.webp" width="100%" alt="Agent city: five buildings with lit floors that show which agents are working"></picture>
+Open a folder and a project chat works inside it with Claude, Codex, a local model or another coding tool. You get checkpoints, Git review, a terminal and queued follow-ups. Where the tool supports it, you can steer a turn while it runs.
 
-## Open a folder and start building
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/chat.dark.webp"><img src="docs/readme/assets/chat.light.webp" width="100%" alt="A project chat: a request, the code change it caused and what happens next"></picture>
 
-A project chat works in a real code folder with Claude, Codex, a local model and other coding tools. You get checkpoints, Git review, a terminal and queued follow-ups. With tools that support it, you can also steer a turn while it runs.
+<img src="docs/readme/assets/sun-0952.svg" width="100%" alt="09:52">
 
-<img src="docs/readme/assets/chat.webp" width="100%" alt="A project chat with a code change and its result">
+## Ask what needs you
+
+Your next event is in eight minutes and two things are waiting on you, so the Command center says that first. Hold Ctrl and talk, or type. Jobs, calendar, markets and people sit around the orb.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/overview.dark.webp"><img src="docs/readme/assets/overview.light.webp" width="100%" alt="The Command center: the orb speaks while jobs, calendar, markets and people update around it"></picture>
+
+<img src="docs/readme/assets/sun-1330.svg" width="100%" alt="13:30">
 
 ## Make the models argue
 
-Type `/debate` in a chat and pick two or three reviewers. Each writes a draft, reads the others and argues for the strongest one. Helios merges them, runs up to three rounds, and shows you any objection that was never settled.
+Type `/debate` in a chat and pick two or three reviewers. Each writes a draft, reads the others and argues for the strongest one. Helios merges them and shows you any objection that was never settled.
+
+<img src="docs/readme/assets/debate.en.svg" width="100%" alt="Three models draft separately, critique each other for up to three rounds and end with one answer.">
 
 ```text
-/debate gpt+claude Draft a one-page project brief for a neighborhood garden.
+/debate gpt+claude+gemini Draft a 30-second pitch for this afternoon’s career fair.
 ```
 
-## Leave the desk
+<img src="docs/readme/assets/sun-1800.svg" width="100%" alt="18:00">
 
-The brain stays on the Mac. Your phone reaches it over your own Tailscale network and signs in with a passkey. The Mac app adds a menu bar and a floating orb, and `helios` in a terminal opens a session in the folder you are in.
+## Take it with you
 
-<img src="docs/readme/assets/phones.webp" width="100%" alt="Helios on three phones: briefing, Command center and weather">
+There’s an easy six miles on the calendar. Drag the timeline under the sky to check the weather for it, then go. The brain stays on the Mac, and your phone reaches it over your own Tailscale network with a passkey.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/weather-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/weather-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/weather.dark.webp"><img src="docs/readme/assets/weather.light.webp" width="100%" alt="The weather page: dragging the timeline moves the sun, moon, clouds and temperature"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/phones.dark.webp"><img src="docs/readme/assets/phones.light.webp" width="100%" alt="Helios on three phones: the briefing, the Command center and an agent’s room"></picture>
+
+<img src="docs/readme/assets/sun-2315.svg" width="100%" alt="23:15">
+
+## Go to bed, the agents have the night shift
+
+Every area of work has a building, and every floor has a team. Blue means an agent is working and orange means it’s waiting for you. Hand over a task for the night and read the report in the morning. Looking at a patch never changes your code.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/rooms.dark.webp"><img src="docs/readme/assets/rooms.light.webp" width="100%" alt="Inside Helios HQ: agents walk between desks on three floors, and one is waiting for approval"></picture>
 
 ## Know what leaves your Mac
 
@@ -72,6 +102,8 @@ Helios checks every request against these rules before it runs.
 | [`desktop/`](desktop) | The Electron app for macOS, with the menu bar, floating orb and project terminal. |
 | [`cli/`](cli) | The `helios` terminal client, built with Ink. |
 | [`ops/`](ops) | Setup, backup and launchd scripts that you run yourself. |
+
+<a id="try"></a>
 
 ## Look around in two minutes
 

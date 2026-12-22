@@ -1,53 +1,83 @@
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/hero-still.webp"><img src="assets/hero.webp" width="100%" alt="El orbe de Helios gira sobre una pequeña ciudad de edificios de agentes"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/hero-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/hero-still.light.webp"><img src="assets/hero.webp" width="100%" alt="La ciudad de Helios durante 24 horas: el sol recorre el reloj de la mesa, la luz cruza los edificios y llega la noche"></picture>
 
 <h1 align="center">Tu propio centro de IA, en tu propio Mac</h1>
 
-<p align="center"><a href="../../README.md">English</a> &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; <a href="README.ja.md">日本語</a> &nbsp; <a href="README.ko.md">한국어</a> &nbsp; <b>Español</b> &nbsp; <a href="README.fr.md">Français</a> &nbsp; <a href="README.de.md">Deutsch</a></p>
+<p align="center">
+<a href="../../README.md">English</a> &nbsp;
+<a href="README.zh-CN.md">简体中文</a> &nbsp;
+<a href="README.ja.md">日本語</a> &nbsp;
+<a href="README.ko.md">한국어</a> &nbsp;
+<b>Español</b> &nbsp;
+<a href="README.fr.md">Français</a> &nbsp;
+<a href="README.de.md">Deutsch</a> &nbsp;
+<a href="README.pt-BR.md">Português</a> &nbsp;
+<a href="README.it.md">Italiano</a> &nbsp;
+<a href="README.ru.md">Русский</a> &nbsp;
+<a href="README.hi.md">हिन्दी</a> &nbsp;
+<a href="README.ar.md">العربية</a> &nbsp;
+<a href="README.tr.md">Türkçe</a> &nbsp;
+<a href="README.vi.md">Tiếng Việt</a>
+</p>
 
 Helios reúne tus chats, agentes de programación, notas, calendario, correo y mercados en un solo Brain que vive en tu Mac. Ábrelo en la app de Mac, en el teléfono o en la terminal y sigues la misma conversación.
 
+Así es un martes con Helios. Cada imagen es la app real con sus datos de ejemplo, en el tema claro u oscuro que uses en GitHub. **[Pruébalo en dos minutos](#try)**
+
 > La versión de referencia es el [README](../../README.md) en inglés. La app y los documentos siguientes están en inglés por ahora.
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.webp"><img src="assets/overview.webp" width="100%" alt="Command center: el orbe habla mientras se actualizan las tareas, el calendario y los mercados"></picture>
+<img src="assets/sun-0530.svg" width="100%" alt="05:30">
 
-<p align="center"><sub>Todas las pantallas de esta página son de la app real, con los datos de ejemplo que trae incluidos.</sub></p>
+## El informe está listo antes que tú
 
-## Mira tu día antes de que empiece
+Herald, uno de los agentes, lo escribe a las 5:30: tus eventos, el correo que necesita respuesta, las personas a las que querías llamar y lo que hicieron los demás agentes durante la noche. Puedes pedirle a Helios que te lo lea.
 
-Por la mañana te espera un informe con tus eventos, el correo que necesita respuesta, las personas a las que querías llamar y lo que hicieron los agentes durante la noche. Puedes pedirle a Helios que te lo lea. En la página del tiempo, arrastra la línea temporal y el cielo cambia a esa hora.
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/briefing.dark.webp"><img src="assets/briefing.light.webp" width="100%" alt="El informe de la mañana: el día en una línea, cuatro eventos y tres personas por contactar"></picture>
 
-<table>
-<tr>
-<td width="50%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/weather-still.webp"><img src="assets/weather.webp" width="100%" alt="La página del tiempo: al arrastrar la línea temporal cambian el sol, las nubes y la temperatura"></picture></td>
-<td width="50%"><img src="assets/briefing.webp" width="100%" alt="El informe de la mañana: el día en una línea, personas por contactar y correos pendientes"></td>
-</tr>
-</table>
+<img src="assets/sun-0910.svg" width="100%" alt="09:10">
 
-## Mira trabajar a tus agentes
+## Entrega el código
 
-Cada área de trabajo tiene un edificio. Una planta azul es un agente trabajando y una naranja te está esperando. Deja una tarea para la noche y por la mañana lee el informe y revisa el parche. Ver un parche no cambia tu código.
+Abre una carpeta y un chat de proyecto trabaja dentro con Claude, Codex, un modelo local u otra herramienta de programación. Tienes puntos de control, revisión de Git, una terminal y mensajes en cola. Si la herramienta lo admite, puedes corregir el rumbo mientras trabaja.
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/city-still.webp"><img src="assets/city.webp" width="100%" alt="Agent city: cinco edificios cuyas plantas iluminadas muestran qué agentes trabajan"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="Un chat de proyecto: una petición, el cambio de código y lo que viene después"></picture>
 
-## Abre una carpeta y ponte a construir
+<img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
-Un chat de proyecto trabaja en una carpeta de código real con Claude, Codex, un modelo local y otras herramientas de programación. Tienes puntos de control, revisión de Git, una terminal y mensajes en cola. Con las herramientas que lo admiten, también puedes corregir el rumbo mientras trabaja.
+## Pregunta qué te necesita
 
-<img src="assets/chat.webp" width="100%" alt="Un chat de proyecto con un cambio de código y su resultado">
+Tu próximo evento es en ocho minutos y hay dos cosas esperándote, así que el Command center empieza por ahí. Mantén pulsado Ctrl y habla, o escribe. Las tareas, el calendario, los mercados y las personas rodean el orbe.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="El Command center: el orbe habla mientras se actualizan tareas, calendario, mercados y personas"></picture>
+
+<img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
 ## Haz que los modelos discutan
 
-Escribe `/debate` en un chat y elige dos o tres revisores. Cada uno escribe un borrador, lee los demás y defiende el mejor. Helios los combina, hace hasta tres rondas y te muestra las objeciones que quedaron sin resolver.
+Escribe `/debate` en un chat y elige dos o tres revisores. Cada uno escribe un borrador, lee los demás y defiende el mejor. Helios los combina y te muestra las objeciones que quedaron sin resolver.
+
+<img src="assets/debate.es.svg" width="100%" alt="Tres modelos escriben por separado, se critican hasta tres rondas y terminan con una sola respuesta.">
 
 ```text
-/debate gpt+claude Escribe un resumen de una página para un huerto vecinal.
+/debate gpt+claude+gemini Escribe una presentación de 30 segundos para la feria de empleo de esta tarde.
 ```
 
-## Aléjate del escritorio
+<img src="assets/sun-1800.svg" width="100%" alt="18:00">
 
-El Brain se queda en el Mac. El teléfono llega a él por tu propia red de Tailscale y entra con una passkey. La app de Mac añade una barra de menús y un orbe flotante, y `helios` en la terminal abre una sesión en la carpeta donde estás.
+## Llévatelo contigo
 
-<img src="assets/phones.webp" width="100%" alt="Helios en tres teléfonos: informe, Command center y tiempo">
+En el calendario hay seis millas suaves. Arrastra la línea temporal bajo el cielo para ver qué tiempo hará y sal. El Brain se queda en el Mac, y el teléfono llega a él por tu propia red de Tailscale con una passkey.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/weather-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/weather-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/weather.dark.webp"><img src="assets/weather.light.webp" width="100%" alt="La página del tiempo: al arrastrar la línea temporal cambian el sol, la luna, las nubes y la temperatura"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/phones.dark.webp"><img src="assets/phones.light.webp" width="100%" alt="Helios en tres teléfonos: el informe, el Command center y la sala de un agente"></picture>
+
+<img src="assets/sun-2315.svg" width="100%" alt="23:15">
+
+## A dormir, los agentes tienen el turno de noche
+
+Cada área de trabajo tiene un edificio y cada planta, un equipo. Azul es un agente trabajando y naranja es uno que te espera. Deja una tarea para la noche y lee el informe por la mañana. Mirar un parche nunca cambia tu código.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Dentro de Helios HQ: los agentes caminan entre escritorios en tres plantas y uno espera permiso"></picture>
 
 ## Sabe qué sale de tu Mac
 
@@ -72,6 +102,8 @@ Helios comprueba cada petición con estas reglas antes de ejecutarla.
 | [`desktop/`](../../desktop) | La app de Electron para macOS, con barra de menús, orbe flotante y terminal de proyecto. |
 | [`cli/`](../../cli) | El cliente de terminal `helios`, hecho con Ink. |
 | [`ops/`](../../ops) | Scripts de instalación, copias de seguridad y launchd que ejecutas tú. |
+
+<a id="try"></a>
 
 ## Date una vuelta en dos minutos
 
