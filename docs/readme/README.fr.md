@@ -19,9 +19,24 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
-Helios réunit vos discussions, agents de code, notes, agenda, e-mails et marchés derrière un seul Brain, installé sur votre Mac. Ouvrez-le dans l’app Mac, sur votre téléphone ou dans le terminal : vous reprenez la même conversation.
+Helios réunit vos discussions, agents de code, notes, agenda, e-mails et marchés derrière un seul Brain, installé sur votre Mac. Ouvrez-le dans l’app Mac, sur votre téléphone ou dans le terminal : vous reprenez la même conversation. **[Essayez en deux minutes](#try)**
 
-Voici un mardi avec Helios. Chaque image montre la vraie app avec ses données d’exemple, dans le thème clair ou sombre que vous utilisez sur GitHub. **[Essayez en deux minutes](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="Un bureau avec un petit Mac qui affiche Helios sur un écran et un téléphone"></picture>
+
+<p align="center"><sub>Le bureau est généré par IA. L’app à l’écran est réelle, avec des données d’exemple.</sub></p>
+
+## Ce que vous pouvez déléguer
+
+| Vous dites | Vous obtenez |
+| --- | --- |
+| « Quels e-mails attendent une réponse ? » | Les deux concernés, leurs expéditeurs et un créneau à proposer |
+| « Trouve un moment pour ma sortie longue. » | Un créneau proposé dans l’agenda, avec la raison. Il est réservé quand vous l’approuvez |
+| « Écris un message d’anniversaire à Marcus. » | Un brouillon nourri de vos notes sur Marcus. Vous décidez de l’envoi |
+| « Répare cette nuit les tests qui échouent. » | Un rapport et un correctif à relire le matin |
+| « Combien ai-je dépensé ce mois-ci ? » | La réponse d’un modèle sur votre Mac. Vos finances ne vont pas vers un modèle cloud |
+| `/debate gpt+claude Relis ce plan.` | Une réponse débattue par les modèles, avec les objections restantes |
+
+Voici un mardi avec Helios. Chaque image montre la vraie app avec ses données d’exemple, dans le thème clair ou sombre que vous utilisez sur GitHub.
 
 > La version de référence est le [README](../../README.md) en anglais. L’app et les documents ci-dessous sont en anglais pour le moment.
 
@@ -47,7 +62,19 @@ Ouvrez un dossier et une discussion de projet y travaille avec Claude, Codex, un
 
 Votre prochain rendez-vous est dans huit minutes et deux choses vous attendent : le Command center commence par là. Maintenez Ctrl et parlez, ou écrivez. Les tâches, l’agenda, les marchés et les proches entourent l’orbe.
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Le Command center : l’orbe parle pendant que tâches, agenda, marchés et proches se mettent à jour"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/ask.dark.webp"><img src="assets/ask.light.webp" width="100%" alt="Le Command center : un clic approuve une installation, puis une question reçoit une réponse sur deux e-mails"></picture>
+
+### Un seul oui suffit
+
+Herald a trouvé la place des 19 miles de samedi, avant le marché. Ouvrez la proposition, lisez la raison et approuvez. D’ici là, rien ne touche à votre agenda.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/calendar.dark.webp"><img src="assets/calendar.light.webp" width="100%" alt="L’agenda : une sortie longue proposée est ouverte, expliquée et approuvée"></picture>
+
+### Gardez le contact
+
+L’anniversaire de Marcus est vendredi et vous ne vous êtes pas vus depuis cinq semaines. En un clic, vous avez un brouillon qui connaît sa préparation au semi-marathon.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/friend.dark.webp"><img src="assets/friend.light.webp" width="100%" alt="La vue d’ensemble : un clic rédige un message d’anniversaire pour un ami"></picture>
 
 <img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -78,6 +105,13 @@ Il y a six miles tranquilles à l’agenda. Faites glisser la frise sous le ciel
 Chaque domaine de travail a son immeuble, et chaque étage son équipe. Bleu : un agent travaille. Orange : il vous attend. Confiez une tâche pour la nuit et lisez le rapport le matin. Regarder un correctif ne modifie jamais votre code.
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Dans Helios HQ : des agents marchent entre les bureaux sur trois étages, et l’un attend votre accord"></picture>
+
+## Encore plus dans la même app
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-markets.dark.webp"><img src="assets/more-markets.light.webp" width="100%" alt="Les marchés, avec graphiques en direct"></picture><br>Les marchés, avec graphiques en direct</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-team.dark.webp"><img src="assets/more-team.light.webp" width="100%" alt="Des canaux où les agents publient leur travail"></picture><br>Des canaux où les agents publient leur travail</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="Toutes les tâches, en cours ou en attente"></picture><br>Toutes les tâches, en cours ou en attente</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="Candidatures et échéances"></picture><br>Candidatures et échéances</td></tr>
+</table>
 
 ## Sachez ce qui quitte votre Mac
 

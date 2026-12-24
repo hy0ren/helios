@@ -11,7 +11,7 @@ const revision = (n: Note) => createHash('sha256').update(JSON.stringify(n)).dig
 
 export function createMemory(vault: Vault, now = Date.now) {
   async function list() {
-    const notes = (await vault.list(folder)).filter(n => n.fm.type === 'memory' && /^memory-[a-f0-9-]{36}$/.test(n.fm.id)
+    const notes = (await vault.list(folder, () => {})).filter(n => n.fm.type === 'memory' && /^memory-[a-f0-9-]{36}$/.test(n.fm.id)
       && n.path === folder + '/' + n.fm.id + '.md' && valid(n.fm.topic, 80) && valid(n.body.trim(), 1000));
     const items = await Promise.all(notes.map(async n => {
       const { id, created, updated, reviewed, pinned, source } = n.fm;
@@ -38,7 +38,7 @@ export function createMemory(vault: Vault, now = Date.now) {
       if (!valid(topic, 80) || /[\r\n]/.test(topic) || !valid(text, 1000)) throw new HttpError(400, 'Enter a topic and a memory of up to 1,000 characters.');
       if (action === 'add') {
         if ((await list()).length >= 128) throw new HttpError(409, 'Review your 128 memories before adding another.');
-        if (chat && !(await vault.list('Chats')).some(n => n.fm.id === chat && n.fm.type === 'chat')) throw new HttpError(404, 'Chat unavailable');
+        if (chat && !(await vault.list('Chats', () => {})).some(n => n.fm.id === chat && n.fm.type === 'chat')) throw new HttpError(404, 'Chat unavailable');
         const key = 'memory-' + randomUUID();
         await vault.write(folder + '/' + key + '.md', { id: key, type: 'memory', topic: topic.trim(), reviewed,
           sensitivity: cloud ? 'cloud' : 'local', source: { kind: 'user', ref: typeof chat === 'string' ? chat : 'settings' } }, text.trim() + '\n');

@@ -19,9 +19,24 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
-Helios 把聊天、编程智能体、笔记、日历、邮件和市场行情都接到同一个 Brain 上，而这个 Brain 就在你的 Mac 里。无论打开 Mac 应用、手机还是终端，你接上的都是同一段对话。
+Helios 把聊天、编程智能体、笔记、日历、邮件和市场行情都接到同一个 Brain 上，而这个 Brain 就在你的 Mac 里。无论打开 Mac 应用、手机还是终端，你接上的都是同一段对话。 **[两分钟试一试](#try)**
 
-下面是 Helios 里的一个星期二。每张图都是真实应用在示例数据上的样子，并会跟随你在 GitHub 上使用的浅色或深色主题。 **[两分钟试一试](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="书桌上的小型 Mac，显示器和手机上运行着 Helios"></picture>
+
+<p align="center"><sub>桌面场景由 AI 生成，屏幕上的应用是真实的，使用示例数据。</sub></p>
+
+## 你可以交给它的事
+
+| 你说 | 你得到 |
+| --- | --- |
+| “哪些邮件需要回复？” | 需要回复的两封、发件人，以及可以提议的时间 |
+| “给我的长跑找个时间。” | 日历上的一个建议时间和理由，你批准后才会写入 |
+| “给 Marcus 写条生日短信。” | 参考你笔记里关于 Marcus 的内容写成的草稿，发不发由你决定 |
+| “今晚把失败的测试修好。” | 早上可以审查的报告和补丁 |
+| “我这个月花了多少钱？” | 由你 Mac 上的模型回答，财务信息不会交给云端模型 |
+| `/debate gpt+claude 评审这个方案。` | 模型辩论后的一份答案，并附上仍未解决的异议 |
+
+下面是 Helios 里的一个星期二。每张图都是真实应用在示例数据上的样子，并会跟随你在 GitHub 上使用的浅色或深色主题。
 
 > 以英文版 [README](../../README.md) 为准。应用界面和下列文档目前为英文。
 
@@ -47,7 +62,19 @@ Helios 把聊天、编程智能体、笔记、日历、邮件和市场行情都�
 
 下一个日程还有八分钟，还有两件事在等你处理，所以 Command center 会先告诉你这些。按住 Ctrl 说话，或者直接打字。任务、日历、行情和联系人都围绕在光球四周。
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Command center：光球说话时，任务、日历、行情和联系人在四周更新"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/ask.dark.webp"><img src="assets/ask.light.webp" width="100%" alt="Command center：点一下批准安装，再输入问题，得到关于两封邮件的回答"></picture>
+
+### 只需点头一次
+
+Herald 在周六农夫市集之前为 19 英里长跑找到了时间。打开建议，看看理由，然后批准。在你批准之前，日历不会有任何变化。
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/calendar.dark.webp"><img src="assets/calendar.light.webp" width="100%" alt="日历：打开一个长跑建议，查看理由并批准"></picture>
+
+### 别忘了朋友
+
+Marcus 周五生日，你们已经五周没见了。点一下就能得到一份草稿，它还知道 Marcus 正在备战半程马拉松。
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/friend.dark.webp"><img src="assets/friend.light.webp" width="100%" alt="总览页：点一下就为朋友写好生日短信草稿"></picture>
 
 <img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -78,6 +105,13 @@ Helios 把聊天、编程智能体、笔记、日历、邮件和市场行情都�
 每个工作领域都有一栋楼，每层楼都有一个团队。蓝色表示智能体正在工作，橙色表示它在等你。晚上把任务交出去，早上看报告。查看补丁不会改动你的代码。
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Helios HQ 内部：智能体在三层楼的办公桌之间走动，其中一个在等待批准"></picture>
+
+## 同一个应用里还有
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-markets.dark.webp"><img src="assets/more-markets.light.webp" width="100%" alt="行情与实时图表"></picture><br>行情与实时图表</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-team.dark.webp"><img src="assets/more-team.light.webp" width="100%" alt="智能体汇报工作的频道"></picture><br>智能体汇报工作的频道</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="所有正在运行或等待的任务"></picture><br>所有正在运行或等待的任务</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="求职申请与截止日期"></picture><br>求职申请与截止日期</td></tr>
+</table>
 
 ## 清楚什么会离开你的 Mac
 

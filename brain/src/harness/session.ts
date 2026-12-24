@@ -927,7 +927,7 @@ export async function createHarness(deps: Dependencies) {
     return {s,at,saved,plan,revision};
   }
   const recoveredProjects=new Map<string,string|undefined>();
-  for(const note of await deps.vault.list('Chats')) {
+  for(const note of await deps.vault.list('Chats',path=>console.error('helios: skipped unreadable chat',path))) {
     if(note.fm.type!=='harness'||!/^chat-[0-9a-f-]{36}$/.test(note.fm.id))continue;
     const records:RecordLine[]=[];const raw=await readFile(await deps.vault.resolve(`System/Harness/${note.fm.id}.jsonl`),'utf8').catch((e)=>{if(e.code==='ENOENT')return '';throw e;});
     const recoveredIds=new Set<string>(), recoveredReferences=new Map<string,string[]>();

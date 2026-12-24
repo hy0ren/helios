@@ -21,9 +21,24 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
-يجمع Helios محادثاتك ووكلاء البرمجة وملاحظاتك وتقويمك وبريدك والأسواق في Brain واحد يعمل على جهاز Mac لديك. افتحه في تطبيق Mac أو على هاتفك أو في الطرفية، وستكمل المحادثة نفسها.
+يجمع Helios محادثاتك ووكلاء البرمجة وملاحظاتك وتقويمك وبريدك والأسواق في Brain واحد يعمل على جهاز Mac لديك. افتحه في تطبيق Mac أو على هاتفك أو في الطرفية، وستكمل المحادثة نفسها. **[جرّبه في دقيقتين](#try)**
 
-هذا يوم ثلاثاء مع Helios. كل صورة هي التطبيق الحقيقي ببياناته التجريبية، بالمظهر الفاتح أو الداكن الذي تستخدمه على GitHub. **[جرّبه في دقيقتين](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="مكتب عليه جهاز Mac صغير يعرض Helios على شاشة وهاتف"></picture>
+
+<p align="center"><sub>مشهد المكتب مولَّد بالذكاء الاصطناعي. أما التطبيق على الشاشات فهو حقيقي ويعمل ببيانات تجريبية.</sub></p>
+
+## ما الذي يمكنك تسليمه
+
+| تقول | تحصل على |
+| --- | --- |
+| «ما الرسائل التي تحتاج إلى رد؟» | الرسالتان المطلوبتان ومن أرسلهما ووقت يمكنك اقتراحه |
+| «جد وقتًا لجريي الطويل.» | موعد مقترح في تقويمك مع السبب، ولا يُحجز إلا بعد موافقتك |
+| «اكتب تهنئة عيد ميلاد إلى Marcus.» | مسودة تستفيد مما في ملاحظاتك عن Marcus، وأنت من يقرر إرسالها |
+| «أصلح الاختبارات الفاشلة الليلة.» | تقرير وتعديلات جاهزة لمراجعتك صباحًا |
+| «كم أنفقت هذا الشهر؟» | إجابة من نموذج على جهاز Mac لديك. بياناتك المالية لا تذهب إلى نموذج سحابي |
+| <code dir="ltr">/debate gpt+claude راجع هذه الخطة.</code> | إجابة واحدة ناقشتها النماذج، مع ما تبقى من اعتراضات |
+
+هذا يوم ثلاثاء مع Helios. كل صورة هي التطبيق الحقيقي ببياناته التجريبية، بالمظهر الفاتح أو الداكن الذي تستخدمه على GitHub.
 
 > النسخة المرجعية هي [README](../../README.md) بالإنجليزية. التطبيق والمستندات أدناه متاحة بالإنجليزية حاليًا.
 
@@ -49,7 +64,19 @@
 
 موعدك التالي بعد ثماني دقائق، وهناك أمران ينتظرانك، لذلك يبدأ Command center بهما. اضغط مطولًا على Ctrl وتحدث، أو اكتب. المهام والتقويم والأسواق والأشخاص كلها حول الكرة.
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Command center: تتحدث الكرة بينما تتحدّث المهام والتقويم والأسواق والأشخاص من حولها"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/ask.dark.webp"><img src="assets/ask.light.webp" width="100%" alt="Command center: نقرة توافق على تثبيت، ثم سؤال مكتوب يأتي جوابه عن رسالتين"></picture>
+
+### موافقة واحدة تكفي
+
+وجد Herald وقتًا لجري 19 ميلًا يوم السبت قبل سوق المزارعين. افتح الاقتراح واقرأ السبب ثم وافق. وحتى ذلك الحين لن يتغير شيء في تقويمك.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/calendar.dark.webp"><img src="assets/calendar.light.webp" width="100%" alt="التقويم: فتح اقتراح جري طويل وقراءة سببه والموافقة عليه"></picture>
+
+### ابقَ قريبًا ممن تحب
+
+عيد ميلاد Marcus يوم الجمعة، ولم تلتقيا منذ خمسة أسابيع. بنقرة واحدة تحصل على مسودة تعرف بأمر التدريب لنصف الماراثون.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/friend.dark.webp"><img src="assets/friend.light.webp" width="100%" alt="النظرة العامة: نقرة واحدة تكتب مسودة تهنئة عيد ميلاد لصديق"></picture>
 
 <img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -84,6 +111,13 @@
 لكل مجال عمل مبنى، ولكل طابق فريق. الأزرق يعني أن الوكيل يعمل، والبرتقالي يعني أنه ينتظرك. سلّم مهمة لليل واقرأ التقرير صباحًا. الاطلاع على التعديلات لا يغيّر شيفرتك أبدًا.
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="داخل Helios HQ: وكلاء يتنقلون بين المكاتب في ثلاثة طوابق، وأحدهم ينتظر الموافقة"></picture>
+
+## المزيد في التطبيق نفسه
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-markets.dark.webp"><img src="assets/more-markets.light.webp" width="100%" alt="الأسواق مع رسوم بيانية مباشرة"></picture><br>الأسواق مع رسوم بيانية مباشرة</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-team.dark.webp"><img src="assets/more-team.light.webp" width="100%" alt="قنوات ينشر فيها الوكلاء عملهم"></picture><br>قنوات ينشر فيها الوكلاء عملهم</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="كل المهام، الجارية والمنتظرة"></picture><br>كل المهام، الجارية والمنتظرة</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="طلبات العمل ومواعيدها النهائية"></picture><br>طلبات العمل ومواعيدها النهائية</td></tr>
+</table>
 
 ## اعرف ما الذي يغادر جهازك
 

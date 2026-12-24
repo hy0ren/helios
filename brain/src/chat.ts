@@ -68,6 +68,8 @@ Answer what Daniel asks, plainly and briefly. You only know what is in this conv
 Never invent products, plans, tiers, prices, policies, providers or features. Never speak as a company or a support desk. Never offer upgrades or purchases.`;
 const NOT_LOADED = 'No local model is loaded. Load one in Command → Local models, or choose Claude or Codex.';
 const GEMINI_KEY_MISSING = 'Add GEMINI_API_KEY to .env to use Gemini in regular chat, or use Antigravity in a granted project folder.';
+const NO_ANSWER = 'The model ran out of room before it answered. Try again, or turn Thinking off.';
+const CUT_OFF = '\n\n*Cut off at the length limit. Ask Helios to continue.*';
 const fallbackTitle = (text: string) => text.trim().split(/\s+/).slice(0, 6).join(' ').slice(0, 100) || 'New chat';
 // Escape all message headings so a message cannot impersonate a persisted role block.
 const escapeBody = (text: string) => text.replace(/^(\\*#)/gm, '\\$1');
@@ -97,7 +99,7 @@ export function createChatService(deps: Dependencies) {
     active.set(id, controller); let release!: () => void; const finished = new Promise<void>(r => { release = r; }); pending.add(finished);
     let reviewerFailure = '';
     let sources: ChatSource[] = [], reason = '', usedMemory = false;
-    let note: Note | undefined, body = '', reply = '', provider = '', via = '', announced = false, target = 'local-general', success = false, turnSaved = false, sessionId: string | undefined;
+    let note: Note | undefined, body = '', reply = '', provider = '', via = '', announced = false, target = 'local-general', success = false, turnSaved = false, startTitle = '', sessionId: string | undefined;
     const freeLabel = () => via ? `${provider} · ${via}` : provider;
     try {
       if (controller.signal.aborted) throw new Error('Reply interrupted');
@@ -106,7 +108,7 @@ export function createChatService(deps: Dependencies) {
       if (req.chatId) {
         const ref = deps.index.notePath?.('chats', id);
         if (ref) note = await deps.vault.read(ref).catch(() => undefined);
-        if (!note || note.fm.id !== id) note = (await deps.vault.list('Chats')).find(n => n.fm.id === id);
+        if (!note || note.fm.id !== id) note = (await deps.vault.list('Chats', () => {})).find(n => n.fm.id === id);
         if (!note || note.fm.type !== 'chat') throw new Error('Chat not found');
       }
       let level: Sensitivity = note ? await deps.vault.sensitivityFor(note.path) : 'cloud';
@@ -165,7 +167,7 @@ export function createChatService(deps: Dependencies) {
       // A resumed Claude session could remember a forgotten preference or bypass a fresh review.
       if ((team || memories.length) && note) delete note.fm.sessions;
       note = await deps.vault.write(path, { ...note?.fm, id, type: 'chat', title, sensitivity: level, source: { kind: 'user', ref: id } }, body);
-      turnSaved = true;
+      turnSaved = true; startTitle = title;
       deps.index.upsert('chats', COLLECTIONS.chats.toRecord(note), note);
       yield { event: 'meta', data: { chatId: id, target, reason: routing.reason, sources } };
       let prompt = `${body}\nContext:\n${contexts.join('\n\n')}`;
@@ -216,7 +218,7 @@ export function createChatService(deps: Dependencies) {
           output = deps.free.stream(e => local(e.base, msgs, AbortSignal.any([controller.signal, e.signal]), { maxTokens: deepEffort ? 4096 : 2048, extra: { reasoning_effort: clamp(FREE_CAPS.levels, wanted) as 'low' | 'medium' | 'high' | undefined }, auth: { model: e.model, key: e.key, via: v => { via = v; } } }), n => { provider = n; });
         } else {
           if (!model) throw new Error(NOT_LOADED);
-          output = local(model, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: team ? 8192 : deepEffort ? 4096 : 2048, extra: { chat_template_kwargs: { enable_thinking: thinking } } });
+          output = local(model, [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user', content: prompt }], controller.signal, { maxTokens: team || thinking ? 8192 : 2048, extra: { chat_template_kwargs: { enable_thinking: thinking } } });
         }
         return output;
       };
@@ -281,7 +283,11 @@ export function createChatService(deps: Dependencies) {
           if (delta.kind === 'text') { reply += delta.text; yield { event: 'text', data: { t: delta.text } }; }
           else if (delta.kind === 'error') { if (delta.cap && (target === 'claude' || target === 'codex')) deps.caps.hit(target, delta.cap.resetsAt); throw new Error(target === 'claude' && delta.message === CLAUDE_LOGIN_REQUIRED ? CLAUDE_LOGIN_REQUIRED : 'Model request failed'); }
           else if (delta.kind === 'thinking') yield { event: 'thinking', data: { t: delta.text } };
-          else { success = true; sessionId = delta.sessionId; }
+          else {
+            success = true; sessionId = delta.sessionId;
+            if (delta.truncated && !reply.trim()) throw new Error(NO_ANSWER);
+            if (delta.truncated) { reply += CUT_OFF; yield { event: 'text', data: { t: CUT_OFF } }; }
+          }
         }
       }
       if (!success || controller.signal.aborted) throw new Error('Reply interrupted');
@@ -293,10 +299,14 @@ export function createChatService(deps: Dependencies) {
       success = false;
       controller.abort();
       const message = (e as Error).message;
-      yield { event: 'error', data: { message: message === NOT_LOADED || message === FREE_NONE || message === CLAUDE_LOGIN_REQUIRED || message === GEMINI_KEY_MISSING ? message : turnSaved ? reviewerFailure || 'Reply interrupted' : message, retryLocal: !reviewerFailure && turnSaved && !target.startsWith('local') } };
+      yield { event: 'error', data: { message: message === NOT_LOADED || message === FREE_NONE || message === CLAUDE_LOGIN_REQUIRED || message === GEMINI_KEY_MISSING || message === NO_ANSWER ? message : turnSaved ? reviewerFailure || 'Reply interrupted' : message, retryLocal: !reviewerFailure && turnSaved && !target.startsWith('local') } };
     } finally {
       try {
-        if (turnSaved && note) {
+        // Daniel may have renamed, pinned, archived or deleted this chat while Helios replied: his change wins.
+        const current = turnSaved && note ? await deps.vault.read(note.path).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; }) : null;
+        if (note && current) {
+          if (current.fm.title !== startTitle) note.fm.title = current.fm.title;
+          for (const k of ['pinned', 'archived']) if (current.fm[k]) note.fm[k] = true; else delete note.fm[k];
           const sessions = { ...(note.fm.sessions as object ?? {}), ...(!usedMemory && sessionId && target === 'claude' ? { claude: sessionId } : {}) };
           const turns = Array.isArray(note.fm.turns) ? note.fm.turns : [];
           let stamp = Date.now();

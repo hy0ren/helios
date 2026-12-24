@@ -13,7 +13,7 @@
     const events = H.data.collection('events', sampleEvents);
     const state = (H.state.pillarsOverview ||= { todayOnly: false });
     const points = (state.todayOnly ? [today] : daysEnding(end, 7)).map(date => {
-      const list = events.filter(e => e.date === date).sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.s - b.s);
+      const list = H.eventsBetween(events, date, date).sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.s - b.s);
       return { id: date, label: dateText(date, { month: 'short', day: 'numeric', weekday: 'long' }),
         short: dateText(date, { weekday: 'short' }), value: list.length, compact: date.slice(-2).replace(/^0/, ''),
         reading: list.length ? `${list.length} ${list.length === 1 ? 'event' : 'events'}` : 'No events',

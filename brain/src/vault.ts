@@ -130,14 +130,21 @@ export class Vault {
     await unlink(await this.resolve(rel)).catch(enoent);
   }
 
-  async list(folder: string): Promise<Note[]> {
+  // With onBad, an unreadable note (Daniel edits these by hand) is named and stepped over instead of failing the folder. Without it the
+  // list is all or nothing: a sync that compares against it must not mistake a broken note for a missing one.
+  async list(folder: string, onBad?: (path: string, error: Error) => void): Promise<Note[]> {
     const dir = await this.resolve(folder);
     const names = await readdir(dir, { withFileTypes: true }).catch((e) => {
       if (e.code === 'ENOENT') return [];
       throw e;
     });
     const files = names.filter((d) => d.isFile() && d.name.endsWith('.md')).map((d) => join(folder, d.name)).sort();
-    return Promise.all(files.map((f) => this.read(f)));
+    const notes = await Promise.all(files.map((f) => this.read(f).catch((e) => {
+      if (e.code === 'ENOENT') return null;   // removed since the folder was read
+      if (!onBad) throw e;
+      onBad(f, e); return null;
+    })));
+    return notes.filter((n): n is Note => n !== null);
   }
 
   async ensureLayout(): Promise<void> {

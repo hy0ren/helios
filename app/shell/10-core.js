@@ -616,7 +616,8 @@
     const keep = fromNav ? 0 : scroller.scrollTop;
     // Local updates retain keyboard focus instead of throwing it back to the body.
     const focused = !fromNav && scroller.contains(document.activeElement) ? document.activeElement : null;
-    const identity = focused ? Array.from(focused.attributes).filter(a => a.name === 'id' || a.name === 'name' || a.name.startsWith('data-')) : [];
+    // ui-sdk marks its elements up (data-slot) only once they are on the page, so a fresh copy doesn't have it yet.
+    const identity = focused ? Array.from(focused.attributes).filter(a => a.name === 'id' || a.name === 'name' || (a.name.startsWith('data-') && a.name !== 'data-slot')) : [];
     const selection = focused && typeof focused.selectionStart === 'number' ? [focused.selectionStart, focused.selectionEnd] : null;
     const el = document.createElement('div');
     /* view.cls: a page that moved section keeps its old section's styles (Jobs keeps sec-command) */

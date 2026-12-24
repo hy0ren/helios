@@ -158,7 +158,7 @@
   const hm = m => `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, '0')} ${m >= 720 ? 'PM' : 'AM'}`;
   const jobsByState = () => { const j = H.data.list('jobs'); return { need: j.filter(x => x.st === 'need'), run: j.filter(x => x.st === 'run') }; };
   const liveAgents = () => { const a = H.agents ? H.agents.list() : []; const c = s => a.filter(x => x.s === s).length; return { all: a.length, w: c('run'), q: c('need'), n: c('sched'), p: c('off') }; };
-  const todayEvents = () => { const t = ymd(new Date()); return H.data.list('events').filter(e => e.date === t).sort((a, b) => (a.allDay ? -1 : a.s) - (b.allDay ? -1 : b.s)); };
+  const todayEvents = () => { const t = ymd(new Date()); return H.eventsBetween(H.data.list('events'), t, t).sort((a, b) => (a.allDay ? -1 : a.s) - (b.allDay ? -1 : b.s)); };
   function dueFriends() {
     const now = Date.now();
     return H.data.list('people').filter(p => p.last && p.cadence).map(p => ({ p, over: Math.floor((now - Date.parse(p.last + 'T12:00:00')) / 864e5) - p.cadence }))

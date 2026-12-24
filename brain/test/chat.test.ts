@@ -547,3 +547,32 @@ test('a default and its explicit model cannot vote twice, including local role f
   }
   assert.equal(f.calls.length,0);
 });
+test('a rename, pin or archive made while Helios replies is kept', async t => {
+  let f: any; const edit = async () => { const [n] = await f.vault.list('Chats'); await f.vault.write(n.path, { ...n.fm, title: 'Renamed', pinned: true }, n.body); };
+  let during = false;
+  f = await fixture(t, { claude: async function*() { yield { kind: 'text', text: 'Hi' }; if (during) await edit(); yield { kind: 'done' }; } });
+  const id = (await collect(f.chat, request()))[0].data.chatId; during = true;
+  await collect(f.chat, { ...request('Again'), chatId: id });
+  const [n] = await f.vault.list('Chats'); assert.equal(n.fm.title, 'Renamed'); assert.equal(n.fm.pinned, true); assert.equal((n.fm.turns as any[]).length, 2);
+  assert.equal((f.index.list('chats')[0] as any).title, 'Renamed');
+  const g: any = f; during = true; await collect(g.chat, request('Brand new'));
+  assert.ok((await g.vault.list('Chats')).every((x: any) => x.fm.title === 'Renamed' || x.fm.title === 'Safe local summary'));
+});
+test('a chat deleted while Helios replies stays deleted', async t => {
+  let f: any;
+  f = await fixture(t, { claude: async function*() { yield { kind: 'text', text: 'Hi' }; const [n] = await f.vault.list('Chats'); await f.vault.remove(n.path); f.index.remove('chats', n.fm.id); yield { kind: 'done' }; } });
+  await collect(f.chat, request());
+  assert.deepEqual(await f.vault.list('Chats'), []); assert.deepEqual(f.index.list('chats'), []);
+});
+test('a local reply that thinks gets room to answer, and one with no answer says so instead of saving nothing', async t => {
+  const seen: any[] = [], f = await fixture(t, { local: async function*(_u: string, _m: any, _s: any, opts: any) { seen.push(opts); yield { kind: 'thinking', text: 'hmm' }; yield { kind: 'done', truncated: true }; } });
+  const events = await collect(f.chat, { ...request(), choice: 'Local general' });
+  assert.equal(seen[0].maxTokens, 8192);
+  assert.equal(events.at(-1).event, 'error'); assert.match(events.at(-1).data.message, /ran out of room/);
+});
+test('a reply cut off by the length limit says so', async t => {
+  const f = await fixture(t, { local: async function*() { yield { kind: 'text', text: 'Half an ans' }; yield { kind: 'done', truncated: true }; } });
+  const events = await collect(f.chat, { ...request(), choice: 'Local general' });
+  assert.equal(events.at(-1).event, 'done');
+  assert.match((await f.vault.list('Chats'))[0].body, /Half an ans[\s\S]*Cut off at the length limit/);
+});

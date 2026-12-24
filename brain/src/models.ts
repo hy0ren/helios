@@ -1,7 +1,8 @@
-import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { realpath, stat } from 'node:fs/promises';
-import { freemem, homedir } from 'node:os';
+import { homedir } from 'node:os';
+import { availableMemory } from './memory-free.ts';
 import { join, resolve, sep } from 'node:path';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -34,19 +35,8 @@ export const validModelName = (name: unknown): name is string => typeof name ===
 interface Options {
   // Adding models (Task 15): Hugging Face lookups, whether `hf` is installed, and the download itself; tests inject all three.
   fetch?: typeof fetch; hasHf?: () => boolean; download?: (repo: string, file: string, revision: string) => Promise<void>;
-  modelsDir?: string; executable?: string; freeMemory?: () => number; timeoutMs?: number }
+  modelsDir?: string; executable?: string; freeMemory?: () => number | Promise<number>; timeoutMs?: number }
 interface Running { child: ChildProcess; loaded: boolean; stopping: boolean; exited: Promise<void>; error?: Error }
-
-// macOS counts reclaimable cache as used, so os.freemem() alone refuses loads that would fit.
-export function parseVmStat(text: string): number | null {
-  const size = Number(/page size of (\d+) bytes/.exec(text)?.[1]);
-  const pages = (name: string) => Number(new RegExp(`^Pages ${name}:\\s+(\\d+)`, 'm').exec(text)?.[1] ?? 0);
-  return size ? size * (pages('free') + pages('inactive') + pages('speculative')) : null;
-}
-function availableMemory(): number {
-  if (process.platform !== 'darwin') return freemem();
-  try { return parseVmStat(execFileSync('/usr/bin/vm_stat', { encoding: 'utf8' })) ?? freemem(); } catch { return freemem(); }
-}
 
 // llama-server reserves the whole context's cache at launch, on top of the weights.
 // ponytail: about 150 KB per token, typical for small and mid-size models; read the GGUF header if a model's cache is far off.
@@ -148,7 +138,7 @@ export class ModelManager {
     if (patch.codex) this.#codexUsed = [patch.codex, ...this.#codexUsed.filter(n => n !== patch.codex)].slice(0, 20);
     await this.#save();
     for (const id of [patch.general, patch.coder]) if (id && !this.#running.has(id))
-      void this.load(id).catch(e => this.#log.append({ type: 'warn', title: `${this.#model(id).name} unavailable`, detail: (e as Error).message }).catch(() => {}));
+      void this.#load(id, true).catch(e => this.#log.append({ type: 'warn', title: `${this.#model(id).name} unavailable`, detail: (e as Error).message }).catch(() => {}));
     return this.choices();
   }
   // One writer for System/Models.md: the registry, the choices and the Codex names used.
@@ -183,23 +173,35 @@ export class ModelManager {
     const next = this.#queue.then(fn); this.#queue = next.catch(() => {}); return next;
   }
   async #files(m: Model): Promise<string> {
-    const root = await realpath(this.#options.modelsDir ?? join(homedir(), 'Helios/Models'));
+    const absent = (e: NodeJS.ErrnoException) => { throw e.code === 'ENOENT' ? new Error(`${m.name} isn't downloaded (${e.message})`) : e; };
+    const root = await realpath(this.#options.modelsDir ?? join(homedir(), 'Helios/Models')).catch(absent);
     const first = resolve(root, m.repo, m.file), files = shardNames(first);
     for (const f of files) {
-      const actual = await realpath(f);
+      const actual = await realpath(f).catch(absent);
       if (!actual.startsWith(root + sep) || !(await stat(actual)).isFile()) throw new Error('Invalid model file path');
     }
     return first;
   }
-  load(id: string): Promise<void> { return this.#serial(async () => {
+  load(id: string): Promise<void> { return this.#load(id); }
+  // replace: Daniel chose this model for its role, so one already loaded for that role gives up its memory if both don't fit.
+  #load(id: string, replace = false): Promise<void> { return this.#serial(async () => {
+    const role = this.#model(id).role, stopped: string[] = [];
+    const old = replace ? this.#models.filter(m => m.role === role && m.id !== id && this.#running.has(m.id)) : [];
+    try { await this.#start(id, old, stopped); }
+    catch (e) { for (const back of stopped) await this.#start(back).catch(() => {}); throw e; }
+  }); }
+  async #start(id: string, replaceable: Model[] = [], stopped: string[] = []): Promise<void> {
     if (this.#closed) throw new Error('Model manager closed');
     const m = this.#model(id); if (this.#running.get(id)?.loaded) return;
     const d = this.#downloads.get(id);
     if (d) throw new Error(d.state === 'downloading' ? `${m.name}: Still downloading` : `${m.name}: download failed (${d.error})`);
     const file = await this.#files(m);
     // Serialize loads so two processes cannot both reserve the same free memory snapshot.
-    const needs = footprintGB(m), free = (this.#options.freeMemory ?? availableMemory)() / 1e9;
-    if (needs > free) throw new Error(`Not enough memory: needs ${needs.toFixed(2)} GB, ${free.toFixed(2)} GB free`);
+    const needs = footprintGB(m), free = await (this.#options.freeMemory ?? availableMemory)() / 1e9;
+    if (needs > free) {
+      if (needs > free + replaceable.reduce((sum, r) => sum + footprintGB(r), 0) || !replaceable.length) throw new Error(`Not enough memory: needs ${needs.toFixed(2)} GB, ${free.toFixed(2)} GB free`);
+      for (const r of replaceable) { await this.#stop(r.id); stopped.push(r.id); }
+    }
     const probe = createServer();
     await new Promise<void>((ok, bad) => { probe.once('error', bad); probe.listen(m.port, '127.0.0.1', ok); });
     await new Promise<void>(ok => probe.close(() => ok()));
@@ -226,7 +228,7 @@ export class ModelManager {
       if (this.#closed || this.#running.get(id) !== running) throw new Error(`${m.name} stopped before ready`);
       running.loaded = true;
     } catch (e) { await this.#stop(id); throw e; }
-  }); }
+  }
   async #stop(id: string): Promise<void> {
     const r = this.#running.get(id); if (!r) return;
     r.stopping = true; r.loaded = false; r.child.kill('SIGTERM');
@@ -238,7 +240,9 @@ export class ModelManager {
     await this.#stop(id); await this.#log.append({ type: 'system', title: `${m.name} unloaded` });
   }); }
   async loadDefaults(): Promise<void> {
-    for (const m of this.#models.filter(m => m.offlineDefaultFor.length)) {
+    // Daniel's own choice for a role comes before the registry's default for it.
+    const chosen = (role: Model['role']) => this.#choices[role] === DEFAULT_CHOICES[role] ? undefined : this.#models.find(m => m.role === role && m.id === this.#choices[role]);
+    for (const m of this.#models.filter(m => { const c = chosen(m.role); return c ? c === m : m.offlineDefaultFor.length > 0; })) {
       if (this.#closed) return;
       try { await this.load(m.id); }
       catch (e) { await this.#log.append({ type: 'warn', title: `${m.name} unavailable`, detail: (e as Error).message }); }

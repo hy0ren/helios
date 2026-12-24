@@ -19,9 +19,24 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
-Helios は、チャット、コーディングエージェント、ノート、カレンダー、メール、市場情報を 1 つの Brain にまとめます。Brain はあなたの Mac の中にあります。Mac アプリでもスマートフォンでもターミナルでも、同じ会話の続きから始められます。
+Helios は、チャット、コーディングエージェント、ノート、カレンダー、メール、市場情報を 1 つの Brain にまとめます。Brain はあなたの Mac の中にあります。Mac アプリでもスマートフォンでもターミナルでも、同じ会話の続きから始められます。 **[2 分で試す](#try)**
 
-Helios と過ごす、ある火曜日です。画像はすべてサンプルデータで動く実際のアプリで、GitHub で使っているライトまたはダークのテーマに合わせて表示されます。 **[2 分で試す](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="机の上の小さな Mac。モニターとスマートフォンに Helios が表示されている"></picture>
+
+<p align="center"><sub>机の風景は AI で生成したものです。画面のアプリは本物で、サンプルデータで動いています。</sub></p>
+
+## 任せられること
+
+| あなたの一言 | 返ってくるもの |
+| --- | --- |
+| 「返信が必要なメールは？」 | 必要な 2 通と差出人、提案できる日時 |
+| 「ロング走の時間を見つけて」 | カレンダー上の候補とその理由。承認すると予定に入ります |
+| 「Marcus に誕生日メッセージを書いて」 | ノートにある Marcus の情報を生かした下書き。送るかどうかはあなたが決めます |
+| 「失敗しているテストを今夜直して」 | 朝に確認できるレポートとパッチ |
+| 「今月いくら使った？」 | Mac 上のモデルによる回答。お金の情報はクラウドモデルに渡りません |
+| `/debate gpt+claude この計画をレビューして。` | モデル同士が議論した 1 つの答えと、残った異論 |
+
+Helios と過ごす、ある火曜日です。画像はすべてサンプルデータで動く実際のアプリで、GitHub で使っているライトまたはダークのテーマに合わせて表示されます。
 
 > 正本は英語版の [README](../../README.md) です。アプリの画面と以下の文書は現在英語です。
 
@@ -47,7 +62,19 @@ Helios と過ごす、ある火曜日です。画像はすべてサンプルデ�
 
 次の予定まで 8 分、対応待ちが 2 件。Command center はまずそれを伝えます。Ctrl を押しながら話しかけるか、文字で入力してください。ジョブ、予定、市場、人の情報がオーブを囲みます。
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Command center。オーブが話す間に、ジョブ、予定、市場、人の情報が更新される"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/ask.dark.webp"><img src="assets/ask.light.webp" width="100%" alt="Command center。ワンクリックでインストールを承認し、質問を入力すると 2 通のメールについて答えが返る"></picture>
+
+### 承認は一度だけ
+
+Herald が土曜のファーマーズマーケットの前に、19 マイル走の時間を見つけました。提案を開き、理由を読んで承認します。それまでカレンダーは変わりません。
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/calendar.dark.webp"><img src="assets/calendar.light.webp" width="100%" alt="カレンダー。ロング走の提案を開き、理由を読んで承認する"></picture>
+
+### 大切な人を忘れない
+
+Marcus の誕生日は金曜日で、もう 5 週間会っていません。ワンクリックで、ハーフマラソンの練習のことも踏まえた下書きができます。
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/friend.dark.webp"><img src="assets/friend.light.webp" width="100%" alt="概要ページ。ワンクリックで友人への誕生日メッセージの下書きができる"></picture>
 
 <img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -78,6 +105,13 @@ Helios と過ごす、ある火曜日です。画像はすべてサンプルデ�
 仕事の分野ごとにビルがあり、階ごとにチームがいます。青は作業中、オレンジはあなたを待っている印です。夜にタスクを渡し、朝にレポートを読みましょう。パッチを見るだけなら、コードは変わりません。
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Helios HQ の中。3 つの階でエージェントが机の間を歩き、1 人が承認を待っている"></picture>
+
+## 同じアプリでできること
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-markets.dark.webp"><img src="assets/more-markets.light.webp" width="100%" alt="市場とライブチャート"></picture><br>市場とライブチャート</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-team.dark.webp"><img src="assets/more-team.light.webp" width="100%" alt="エージェントが報告するチャンネル"></picture><br>エージェントが報告するチャンネル</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="実行中と待機中のすべてのジョブ"></picture><br>実行中と待機中のすべてのジョブ</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="応募と締め切り"></picture><br>応募と締め切り</td></tr>
+</table>
 
 ## 何が Mac の外に出るのかを把握する
 

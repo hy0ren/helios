@@ -210,3 +210,10 @@ test('send preview shows the exact stored recipient and subject; sent id survive
 test('non-UTF-8 mail parts fail visibly instead of being garbled', async t => {
   const f = await fixture(t); f.setCharset('iso-8859-1'); await assert.rejects(f.gmail.sync(), /Mail unavailable/); assert.equal(f.index.list('mail').length, 0);
 });
+
+test('one unreadable thread never keeps the others from being summarized', async t => {
+  const f = await fixture(t), read = f.vault.read.bind(f.vault); let first = '';
+  f.vault.read = async (p: string) => { if (p.startsWith('Mail/mail-')) { first ||= p; if (p === first) throw new Error('unreadable'); } return read(p); };
+  await assert.rejects(f.gmail.sync(), /Mail unavailable/, 'the connector still shows the problem');
+  assert.equal(f.index.list('mail').length, 1);
+});

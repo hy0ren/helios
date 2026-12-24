@@ -188,8 +188,8 @@ test('a failed start append prevents the job from executing', async t => {
   const scheduler = new Scheduler(log, { now: clock.now, timers: clock });
   let runs = 0;
   scheduler.add({ id: 'daily', when: 'daily 05:30', run: async () => { runs++; } });
-  scheduler.start(); await assert.rejects(scheduler.idle(), /storage unavailable/);
-  assert.equal(runs, 0); assert.equal(clock.timers.size, 0);
+  scheduler.start(); await scheduler.idle();
+  assert.equal(runs, 0); assert.equal(clock.timers.size, 1, 'the next day is still planned'); await scheduler.close();
   log.append = append;
 });
 
@@ -271,4 +271,24 @@ test('removed pending schedule stops firing and same id can be registered again'
   assert.equal(clock.timers.size, 0); await clock.advance(15 * 60_000, scheduler); assert.equal(runs, 0);
   scheduler.add({ id: 'replace', when: 'every 15m', run: async () => { runs++; } }); await scheduler.ready();
   await clock.advance(15 * 60_000, scheduler); assert.equal(runs, 1);
+});
+
+test('one failed log write skips that run, not every later one, and shutdown still completes', async t => {
+  const { log, clock } = await fixture(t);
+  const scheduler = new Scheduler(log, { now: clock.now, timers: clock }), append = log.append.bind(log);
+  let runs = 0, broken = true;
+  log.append = async e => { if (broken) throw new Error('storage unavailable'); return append(e); };
+  scheduler.add({ id: 'often', when: 'every 15m', run: async () => { runs++; } });
+  scheduler.start(); await scheduler.ready();
+  await clock.advance(15 * 60_000, scheduler); assert.equal(runs, 0);
+  broken = false; await clock.advance(15 * 60_000, scheduler); assert.equal(runs, 1);
+  broken = true; await clock.advance(15 * 60_000, scheduler);
+  await scheduler.close();
+});
+
+test('a job added with no catch-up waits for its next time', async t => {
+  const { scheduler } = await fixture(t, new Date(2026, 9, 27, 10));
+  let runs = 0; scheduler.start(); await scheduler.idle();
+  scheduler.add({ id: 'new', when: 'daily 05:30', catchUp: false, run: async () => { runs++; } });
+  await scheduler.idle(); assert.equal(runs, 0); assert.equal(scheduler.nextRun('new'), new Date(2026, 9, 28, 5, 30).toISOString());
 });

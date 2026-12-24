@@ -2,7 +2,8 @@ import type { EventLog } from './log.ts';
 import { localDay } from './dates.ts';
 
 export interface JobContext { signal: AbortSignal; occurrence: string; scheduledAt: string }
-export interface ScheduledJob { id: string; when: string; run: (context: JobContext) => Promise<void> }
+export interface ScheduledJob { id: string; when: string; run: (context: JobContext) => Promise<void>;
+  catchUp?: boolean }   // false: a schedule just set or changed waits for its next time instead of running the one it missed
 export interface SchedulerOptions {
   now?: () => Date;
   timers?: { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (timer: any) => void };
@@ -90,7 +91,7 @@ export class Scheduler {
     const { due, next } = slots(entry.schedule, now);
     const latest = this.#latest.get(this.#scheduleKey(entry));
     const firstDailyBeforeDue = entry.schedule.kind === 'daily' && !latest && due?.key !== localDay(now);
-    entry.next = entry.schedule.kind === 'every' || firstDailyBeforeDue ? next : due ?? next;
+    entry.next = entry.schedule.kind === 'every' || firstDailyBeforeDue || (entry.job.catchUp === false && !latest) ? next : due ?? next;
   }
   start(): void {
     if (this.#started) return;
@@ -153,7 +154,10 @@ export class Scheduler {
       await this.#log.append({ ...metadata, outcome });
       this.#last.set(entry.job.id, { outcome, at: this.#now().toISOString() });
       this.#completed.add(key);
-    } catch (error) { this.#failure = error; this.stop(); }
+    } catch (error) {
+      // The log wouldn't take the record (a full disk, say): this run is skipped or left unfinished, and later ones still get their chance.
+      console.error('helios: scheduled run not recorded', entry.job.id, (error as Error).message);
+    }
   }
   #arm(): void {
     if (this.#timer !== undefined) this.#timers.clearTimeout(this.#timer);
@@ -176,5 +180,6 @@ export class Scheduler {
     this.#timer = undefined;
     for (const entry of this.#entries.values()) { entry.controller?.abort(); entry.next = null; }
   }
-  async close(): Promise<void> { this.stop(); await this.idle(); }
+  // Never throws: the brain's shutdown carries on after it.
+  async close(): Promise<void> { this.stop(); await this.#chain; await Promise.all(this.#runs); }
 }

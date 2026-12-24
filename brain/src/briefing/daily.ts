@@ -1,6 +1,7 @@
 import type { Vault, Note } from '../vault.ts';
 import type { EventLog } from '../log.ts';
 import type { Delta } from '../cli/stream.ts';
+import type { Extra } from '../local-llm.ts';
 import { route } from '../router.ts';
 import { DAILY } from './prompts.ts';
 import type { Quote } from '../connectors/markets.ts';
@@ -16,7 +17,7 @@ export interface Sources {
 export interface DailyOptions {
   vault: Pick<Vault, 'write'>; log: Pick<EventLog, 'append'>; sources: Sources;
   models: { url(role: 'general' | 'coder'): string | null };
-  local(url: string, messages: { role: 'system' | 'user'; content: string }[], signal: AbortSignal, o?: { maxTokens?: number }): AsyncIterable<Delta>;
+  local(url: string, messages: { role: 'system' | 'user'; content: string }[], signal: AbortSignal, o?: { maxTokens?: number; extra?: Extra }): AsyncIterable<Delta>;
   // Only for asserting the routing; a briefing is always a summarize request.
   route?: typeof route;
 }
@@ -36,7 +37,7 @@ export function createDaily(o: DailyOptions) {
     if ('wait' in r || r.target !== 'local-general') throw new Error('Briefing must run on Local general');
     const url = o.models.url('general'); if (!url) throw new Error('Local general is not loaded');
     let text = '', done = false;
-    for await (const d of o.local(url, [{ role: 'system', content: DAILY }, { role: 'user', content: JSON.stringify(input) }], signal, { maxTokens: 3000 })) {
+    for await (const d of o.local(url, [{ role: 'system', content: DAILY }, { role: 'user', content: JSON.stringify(input) }], signal, { maxTokens: 3000, extra: { chat_template_kwargs: { enable_thinking: false } } })) {
       if (d.kind === 'text') text += d.text; else if (d.kind === 'error') throw new Error('Local general failed'); else if (d.kind === 'done') done = true;
     }
     if (!done) throw new Error('Local general failed');

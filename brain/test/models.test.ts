@@ -6,8 +6,9 @@ import { mkdtemp, mkdir, writeFile, readFile, realpath, rm } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
-import { ModelManager, DEFAULT_MODELS, parseVmStat } from '../src/models.ts';
+import { ModelManager, DEFAULT_MODELS } from '../src/models.ts';
 import { Vault } from '../src/vault.ts';
+import { parseVmStat } from '../src/memory-free.ts';
 import { EventLog } from '../src/log.ts';
 
 const port = async () => {
@@ -229,4 +230,29 @@ test('available memory counts reclaimable macOS pages, not just free ones', () =
   const vmStat = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                     8530.\nPages active:                                 207497.\nPages inactive:                               203099.\nPages speculative:                              3331.\n';
   assert.equal(parseVmStat(vmStat), 16384 * (8530 + 203099 + 3331));
   assert.equal(parseVmStat('garbage'), null);
+});
+
+async function twoModels(t: any, opts: object = {}) {
+  const f = await fixture(t, opts); await f.manager.close();
+  const note = await f.vault.read('System/Models.md');
+  await f.vault.write(note.path, { ...note.fm, models: [f.model, { ...f.model, id: 'second', name: 'Second', port: await port(), offlineDefaultFor: [] }], choices: { ...(note.fm.choices as object), general: 'second' } } as never, note.body);
+  const manager = await ModelManager.create(f.vault, f.log, { modelsDir: join(f.dir, 'weights'), executable: join(f.dir, 'llama-server'), freeMemory: () => 10e9, timeoutMs: 5000, ...opts });
+  t.after(() => manager.close());
+  const loaded = () => manager.status().filter(m => m.loaded).map(m => m.id);
+  return { ...f, manager, loaded };
+}
+test('the local model Daniel chose is the one loaded after a restart', async t => {
+  const f = await twoModels(t); await f.manager.loadDefaults(); assert.deepEqual(f.loaded(), ['second']);
+});
+test('choosing another model frees the old one when both do not fit, and puts it back if the new one fails', async t => {
+  let free = 10e9; const f = await twoModels(t, { freeMemory: () => free });
+  const until = async (id: string) => { for (let i = 0; i < 300 && f.loaded().join() !== id; i++) await new Promise(r => setTimeout(r, 10)); };
+  await f.manager.load('general'); free = 0.5e9; await assert.rejects(f.manager.load('second'), /Not enough memory/);
+  await f.manager.choose({ general: 'second' }); await until('second'); assert.deepEqual(f.loaded(), ['second']);
+  await rm(join(f.dir, 'weights/owner/model/model.gguf')); await f.manager.choose({ general: 'general' });
+  await new Promise(r => setTimeout(r, 200)); assert.deepEqual(f.loaded(), ['second'], 'missing weights never cost the loaded model');
+});
+test('loading weights that are not on disk says so in plain words', async t => {
+  const { manager, dir } = await fixture(t); await rm(join(dir, 'weights/owner/model/model.gguf'));
+  await assert.rejects(manager.load('general'), /Helios General isn't downloaded/);
 });

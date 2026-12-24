@@ -60,6 +60,12 @@ try {
   assert.equal(await main.locator('[data-work-stage="offer"]').getAttribute('data-highlight'), 'true');
   await offer.press('ArrowLeft');
   assert.equal(await stages.getByRole('button', { name: 'Interviewing, 0 roles' }).evaluate(el => document.activeElement === el), true);
+  const kept = await page.evaluate(() => {
+    Helios.rerender(); const focus = document.activeElement.dataset.pillarPoint;
+    Helios.emit('source', { type: 'notes' });
+    return { focus, page: !!document.querySelector('#main-scroll [data-pillar-plot="career-stages"]') };
+  });
+  assert.deepEqual(kept, { focus: 'interview', page: true }, 'fresh data keeps keyboard focus, and the page stays up while it loads');
   await main.getByRole('button', { name: 'Move stage for Harbor & Pine - Summer analyst' }).click();
   const move = page.getByRole('dialog', { name: 'Move stage' });
   await move.locator('ui-select:defined ui-select-trigger:defined').waitFor();

@@ -956,7 +956,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     const findChat = async (id: string) => {
       const ref = index.notePath('chats', id);
       const hit = ref ? await deps.vault.read(ref).catch(() => undefined) : undefined;
-      return hit?.fm.id === id ? hit : (await deps.vault.list('Chats')).find(n => n.fm.id === id);
+      return hit?.fm.id === id ? hit : (await deps.vault.list('Chats', () => {})).find(n => n.fm.id === id);
     };
     const modelSelectionChat = /^\/api\/chats\/(chat-[0-9a-z-]{1,60})\/model-selection$/.exec(path)?.[1];
     if (modelSelectionChat) {
@@ -1428,7 +1428,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     const folder = path === '/api/notes' ? new URL(req.url!, 'http://x').searchParams.get('folder') : null;
     if (folder !== null) {
       if (!/^Briefings\/(Daily|Weekly|Yearly)$/.test(folder)) return json(res, 400, { error: 'Unknown folder' });
-      return json(res, 200, (await deps.vault.list(folder)).reverse().slice(0, 30).map(n => ({ ...n.fm, path: n.path, body: n.body })));
+      return json(res, 200, (await deps.vault.list(folder, () => {})).reverse().slice(0, 30).map(n => ({ ...n.fm, path: n.path, body: n.body })));
     }
     const m = /^\/api\/([^/]+)$/.exec(path);
     if (m) {

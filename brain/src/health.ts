@@ -1,4 +1,5 @@
-import { totalmem, freemem, uptime } from 'node:os';
+import { totalmem, uptime } from 'node:os';
+import { availableMemory } from './memory-free.ts';
 import { readdir, stat, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Lifecycle } from './restarts.ts';
@@ -23,7 +24,7 @@ async function codeChanged(dir: string, since: number): Promise<boolean> {
   return times.some(t => t > since);
 }
 
-export function createHealth(probe: Probe, version: string, startedAt = new Date().toISOString(), codeDir?: string, lifecycle?: Lifecycle) {
+export function createHealth(probe: Probe, version: string, startedAt = new Date().toISOString(), codeDir?: string, lifecycle?: Lifecycle, free: () => Promise<number> = availableMemory) {
   let internet: boolean | undefined, checkedAt = 0, checking: Promise<void> | undefined;
   const check = () => checking ??= probe().catch(() => false).then(ok => { internet = ok; checkedAt = Date.now(); checking = undefined; });
   return async () => {
@@ -32,10 +33,10 @@ export function createHealth(probe: Probe, version: string, startedAt = new Date
       const running = check();
       if (internet === undefined) await Promise.race([running, new Promise(ok => setTimeout(ok, 250))]);
     }
-    const fs = await statfs('/');
+    const [fs, available] = await Promise.all([statfs('/'), free()]);
     return {
       studio: {
-        memUsed: totalmem() - freemem(), memTotal: totalmem(),
+        memUsed: totalmem() - available, memTotal: totalmem(),
         diskUsed: (fs.blocks - fs.bfree) * fs.bsize, diskTotal: fs.blocks * fs.bsize,
         uptime: uptime(), chipTempC: null,
       },

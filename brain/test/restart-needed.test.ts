@@ -37,3 +37,8 @@ test('health flags code on disk that is newer than the running brain', async t =
   assert.equal((await check(started.toISOString())).restartNeeded, false, 'no code folder to watch');
   assert.equal((await check(started.toISOString(), join(dir, 'gone'))).restartNeeded, false, 'an unreadable folder never warns');
 });
+
+test('memory in use leaves out what macOS can reclaim', async () => {
+  const h = await createHealth(async () => true, '1', undefined, undefined, undefined, async () => 3e9)();
+  assert.equal(h.studio.memUsed, h.studio.memTotal - 3e9);
+});

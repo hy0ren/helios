@@ -19,9 +19,24 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
-Helios reúne tus chats, agentes de programación, notas, calendario, correo y mercados en un solo Brain que vive en tu Mac. Ábrelo en la app de Mac, en el teléfono o en la terminal y sigues la misma conversación.
+Helios reúne tus chats, agentes de programación, notas, calendario, correo y mercados en un solo Brain que vive en tu Mac. Ábrelo en la app de Mac, en el teléfono o en la terminal y sigues la misma conversación. **[Pruébalo en dos minutos](#try)**
 
-Así es un martes con Helios. Cada imagen es la app real con sus datos de ejemplo, en el tema claro u oscuro que uses en GitHub. **[Pruébalo en dos minutos](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="Un escritorio con un Mac pequeño que muestra Helios en un monitor y un teléfono"></picture>
+
+<p align="center"><sub>El escritorio está generado con IA. La app de las pantallas es real, con datos de ejemplo.</sub></p>
+
+## Lo que puedes delegar
+
+| Tú dices | Lo que recibes |
+| --- | --- |
+| «¿Qué correos necesitan respuesta?» | Los dos que la necesitan, quién los envió y una hora que proponer |
+| «Busca hueco para mi tirada larga.» | Una hora propuesta en tu calendario y el motivo. Se reserva cuando la apruebas |
+| «Escribe un mensaje de cumpleaños para Marcus.» | Un borrador que usa lo que tus notas dicen de Marcus. Tú decides si se envía |
+| «Arregla esta noche las pruebas que fallan.» | Un informe y un parche para revisar por la mañana |
+| «¿Cuánto he gastado este mes?» | Una respuesta de un modelo en tu Mac. Tus finanzas no van a un modelo en la nube |
+| `/debate gpt+claude Revisa este plan.` | Una respuesta debatida por los modelos, con las objeciones que queden |
+
+Así es un martes con Helios. Cada imagen es la app real con sus datos de ejemplo, en el tema claro u oscuro que uses en GitHub.
 
 > La versión de referencia es el [README](../../README.md) en inglés. La app y los documentos siguientes están en inglés por ahora.
 
@@ -47,7 +62,19 @@ Abre una carpeta y un chat de proyecto trabaja dentro con Claude, Codex, un mode
 
 Tu próximo evento es en ocho minutos y hay dos cosas esperándote, así que el Command center empieza por ahí. Mantén pulsado Ctrl y habla, o escribe. Las tareas, el calendario, los mercados y las personas rodean el orbe.
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="El Command center: el orbe habla mientras se actualizan tareas, calendario, mercados y personas"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/ask.dark.webp"><img src="assets/ask.light.webp" width="100%" alt="El Command center: un clic aprueba una instalación y una pregunta escrita recibe respuesta sobre dos correos"></picture>
+
+### Di que sí una vez
+
+Herald encontró hueco para las 19 millas del sábado antes del mercado. Abre la propuesta, lee el motivo y apruébala. Hasta entonces, nada toca tu calendario.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/calendar.dark.webp"><img src="assets/calendar.light.webp" width="100%" alt="El calendario: se abre, se explica y se aprueba una tirada larga propuesta"></picture>
+
+### Cuida a tu gente
+
+El cumpleaños de Marcus es el viernes y hace cinco semanas que no os veis. Con un clic tienes un borrador que ya sabe lo de su media maratón.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/friend.dark.webp"><img src="assets/friend.light.webp" width="100%" alt="El resumen: un clic redacta un mensaje de cumpleaños para un amigo"></picture>
 
 <img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -78,6 +105,13 @@ En el calendario hay seis millas suaves. Arrastra la línea temporal bajo el cie
 Cada área de trabajo tiene un edificio y cada planta, un equipo. Azul es un agente trabajando y naranja es uno que te espera. Deja una tarea para la noche y lee el informe por la mañana. Mirar un parche nunca cambia tu código.
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Dentro de Helios HQ: los agentes caminan entre escritorios en tres plantas y uno espera permiso"></picture>
+
+## Más en la misma app
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-markets.dark.webp"><img src="assets/more-markets.light.webp" width="100%" alt="Mercados con gráficos en vivo"></picture><br>Mercados con gráficos en vivo</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-team.dark.webp"><img src="assets/more-team.light.webp" width="100%" alt="Canales donde los agentes publican su trabajo"></picture><br>Canales donde los agentes publican su trabajo</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="Todas las tareas, en marcha o en espera"></picture><br>Todas las tareas, en marcha o en espera</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="Candidaturas y fechas límite"></picture><br>Candidaturas y fechas límite</td></tr>
+</table>
 
 ## Sabe qué sale de tu Mac
 

@@ -32,11 +32,11 @@ export function createContext(o: { vault: Pick<Vault, 'list' | 'read' | 'sensiti
     const mentions = [...text.matchAll(REFERENCES)].filter(match=>!match[1]).slice(0,10);
     for (const m of mentions) {
       let path: string | undefined;
-      if (m[4]) path = (await o.vault.list('Briefings/Daily').catch(() => [])).map(n => n.path).sort().at(-1);
+      if (m[4]) path = (await o.vault.list('Briefings/Daily', () => {}).catch(() => [])).map(n => n.path).sort().at(-1);
       else {
         const want = m[3].replace(/\.md$/i, '').toLowerCase();
         const folders = m[2] === 'project' ? ['Projects'] : Object.keys(FOLDERS);
-        const notes = (await Promise.all(folders.map(f => o.vault.list(f).catch(() => [])))).flat();
+        const notes = (await Promise.all(folders.map(f => o.vault.list(f, () => {}).catch(() => [])))).flat();
         path = notes.find(n => n.path.replace(/\.md$/i, '').split('/').at(-1)!.toLowerCase() === want || String(n.fm.title ?? '').toLowerCase() === want.replaceAll('-', ' '))?.path;
       }
       if (!path) { parts.push(`(${m[0].trim()} was not found in the vault.)`); continue; }

@@ -102,5 +102,9 @@ try {
 
   assert.deepEqual(errors, []);
   assert.equal((await page.locator('#helios-errors').textContent()).trim(), '');
+  // a repeating event shows on the days the brain worked out; sample events still step by day or week
+  assert.deepEqual(await page.evaluate(() => Helios.eventsBetween([
+    { id: 'a', date: '2026-11-02', repeat: 'weekly', on: ['2026-11-02', '2026-11-04', '2026-11-09'] }, { id: 'b', date: '2026-11-01', repeat: 'weekly' }, { id: 'c', date: '2026-11-05', repeat: 'none' },
+  ], '2026-11-04', '2026-11-08').map(e => [e.id, e.date])), [['a', '2026-11-04'], ['b', '2026-11-08'], ['c', '2026-11-05']]);
   console.log('calendar: all checks passed');
 } finally { await browser.close(); }

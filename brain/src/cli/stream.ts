@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 export interface Usage { input: number; window?: number }
 export const count = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 // thinking: the model's reasoning as it streams, shown live and never saved.
-export type Delta = { kind: 'text'; text: string } | { kind: 'thinking'; text: string } | { kind: 'done'; sessionId?: string; usage?: Usage }
+export type Delta = { kind: 'text'; text: string } | { kind: 'thinking'; text: string } | { kind: 'done'; sessionId?: string; usage?: Usage; truncated?: boolean }   // truncated: the reply hit its length limit
   | { kind: 'error'; message: string; cap?: { resetsAt?: string } };
 export interface RunOptions { prompt: string; cwd: string; signal: AbortSignal; executable?: string }
 export const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin';

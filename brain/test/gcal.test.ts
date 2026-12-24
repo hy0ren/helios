@@ -185,3 +185,23 @@ test('the calendar picker routes list Google calendars and save choices', async 
   const saved = await client.post('/api/calendars', { calendars: [{ googleId: 'run@group.calendar.google.com', cal: 'training' }] });
   assert.equal(saved.status, 200); assert.deepEqual(saved.body.calendars.map((c: any) => c.cal), [null, 'training']);
 });
+
+test('one skipped or moved day of a repeating event leaves the series on every other day', async t => {
+  const f = await fixture(t);
+  f.g.put({ id: 'm_20261110T170000Z', status: 'cancelled', recurringEventId: 'm', originalStartTime: { dateTime: '2026-11-10T09:00:00' } });
+  f.g.put({ id: 'm', ...timed('Standup'), recurrence: ['RRULE:FREQ=WEEKLY;COUNT=4'] });
+  const on = () => (f.index.list('events') as any[]).find(e => e.title === 'Standup').on;
+  await f.gcal.sync();
+  assert.deepEqual(on(), ['2026-11-03', '2026-11-10', '2026-11-17', '2026-11-24'], 'the fake leaves cancelled items out of a full pull');
+  f.g.put({ id: 'm_20261110T170000Z', status: 'cancelled', recurringEventId: 'm', originalStartTime: { dateTime: '2026-11-10T09:00:00' } });
+  f.g.put({ id: 'm_20261117T170000Z', ...timed('Standup (moved)', '2026-11-18'), recurringEventId: 'm', originalStartTime: { dateTime: '2026-11-17T09:00:00' } });
+  await f.gcal.sync(); assert.deepEqual(on(), ['2026-11-03', '2026-11-24']);
+  f.g.put({ ...f.g.events.get('m'), location: 'Room 2' }); await f.gcal.sync();
+  assert.deepEqual(on(), ['2026-11-03', '2026-11-24'], 'an edit to the series keeps its skipped days');
+});
+test('repeating events stored before their rule was kept are pulled once more', async t => {
+  const f = await fixture(t), cfg = await f.vault.read('System/Calendars.md');
+  await f.vault.write(cfg.path, { ...cfg.fm, attendeesStored: true, syncState: { primary: 'tok-old' } } as any, cfg.body);
+  await f.gcal.sync(); assert.ok(!f.g.calls[0].path.includes('syncToken'));
+  await f.gcal.sync(); assert.ok(f.g.calls.at(-1)!.path.includes('syncToken'));
+});

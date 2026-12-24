@@ -19,9 +19,24 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
-Helios собирает чаты, агентов для кода, заметки, календарь, почту и рынки в одном Brain, который живёт на вашем Mac. Откройте его в приложении для Mac, на телефоне или в терминале и продолжите тот же разговор.
+Helios собирает чаты, агентов для кода, заметки, календарь, почту и рынки в одном Brain, который живёт на вашем Mac. Откройте его в приложении для Mac, на телефоне или в терминале и продолжите тот же разговор. **[Попробовать за две минуты](#try)**
 
-Вот один вторник с Helios. На каждой картинке настоящее приложение с примерами данных, в той светлой или тёмной теме, которую вы используете на GitHub. **[Попробовать за две минуты](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="Стол с маленьким Mac: Helios открыт на мониторе и на телефоне"></picture>
+
+<p align="center"><sub>Стол создан с помощью ИИ. Приложение на экранах настоящее, с примерами данных.</sub></p>
+
+## Что можно поручить
+
+| Вы говорите | Вы получаете |
+| --- | --- |
+| «На какие письма надо ответить?» | Два таких письма, их отправителей и время, которое можно предложить |
+| «Найди время для длинной пробежки.» | Предложенное время в календаре и причину. Запись появится, когда вы её одобрите |
+| «Напиши Marcus поздравление с днём рождения.» | Черновик с учётом ваших заметок о Marcus. Отправлять или нет, решаете вы |
+| «Почини ночью упавшие тесты.» | Отчёт и патч, которые можно проверить утром |
+| «Сколько я трачу в этом месяце?» | Ответ модели на вашем Mac. Финансы не уходят в облачную модель |
+| `/debate gpt+claude Проверь этот план.` | Один ответ, о котором модели спорили, и оставшиеся возражения |
+
+Вот один вторник с Helios. На каждой картинке настоящее приложение с примерами данных, в той светлой или тёмной теме, которую вы используете на GitHub.
 
 > Основная версия: английский [README](../../README.md). Приложение и документы ниже пока только на английском.
 
@@ -47,7 +62,19 @@ Helios собирает чаты, агентов для кода, заметки
 
 Следующая встреча через восемь минут, и два дела ждут вас, поэтому Command center начинает с них. Удерживайте Ctrl и говорите или просто печатайте. Задачи, календарь, рынки и люди расположены вокруг сферы.
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Command center: сфера говорит, а вокруг обновляются задачи, календарь, рынки и люди"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/ask.dark.webp"><img src="assets/ask.light.webp" width="100%" alt="Command center: один клик разрешает установку, затем на вопрос приходит ответ о двух письмах"></picture>
+
+### Достаточно одного «да»
+
+Herald нашёл место для субботних 19 миль до поездки на фермерский рынок. Откройте предложение, прочитайте причину и одобрите. До этого в календаре ничего не изменится.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/calendar.dark.webp"><img src="assets/calendar.light.webp" width="100%" alt="Календарь: предложенную длинную пробежку открывают, читают причину и одобряют"></picture>
+
+### Не теряйте людей
+
+У Marcus в пятницу день рождения, а вы не виделись пять недель. Один клик, и готов черновик, в котором учтена подготовка к полумарафону.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/friend.dark.webp"><img src="assets/friend.light.webp" width="100%" alt="Обзор: один клик создаёт черновик поздравления для друга"></picture>
 
 <img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -78,6 +105,13 @@ Helios собирает чаты, агентов для кода, заметки
 У каждой области работы есть здание, а на каждом этаже своя команда. Синий значит, что агент работает, оранжевый значит, что он ждёт вас. Отдайте задачу на ночь и прочитайте отчёт утром. Просмотр патча никогда не меняет ваш код.
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Внутри Helios HQ: агенты ходят между столами на трёх этажах, один ждёт разрешения"></picture>
+
+## Ещё в этом приложении
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-markets.dark.webp"><img src="assets/more-markets.light.webp" width="100%" alt="Рынки с живыми графиками"></picture><br>Рынки с живыми графиками</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-team.dark.webp"><img src="assets/more-team.light.webp" width="100%" alt="Каналы, где агенты пишут о своей работе"></picture><br>Каналы, где агенты пишут о своей работе</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="Все задачи: в работе и в ожидании"></picture><br>Все задачи: в работе и в ожидании</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="Отклики на вакансии и сроки"></picture><br>Отклики на вакансии и сроки</td></tr>
+</table>
 
 ## Знайте, что покидает ваш Mac
 

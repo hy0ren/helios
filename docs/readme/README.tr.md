@@ -19,9 +19,24 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
-Helios sohbetlerinizi, kod ajanlarınızı, notlarınızı, takviminizi, e-postanızı ve piyasaları Mac’inizde yaşayan tek bir Brain’de toplar. Mac uygulamasında, telefonda ya da terminalde açın, aynı konuşmaya kaldığınız yerden devam edin.
+Helios sohbetlerinizi, kod ajanlarınızı, notlarınızı, takviminizi, e-postanızı ve piyasaları Mac’inizde yaşayan tek bir Brain’de toplar. Mac uygulamasında, telefonda ya da terminalde açın, aynı konuşmaya kaldığınız yerden devam edin. **[İki dakikada deneyin](#try)**
 
-İşte Helios ile bir salı günü. Her görsel, örnek verilerle çalışan gerçek uygulamadır ve GitHub’da kullandığınız açık ya da koyu temaya uyar. **[İki dakikada deneyin](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="Küçük bir Mac’in durduğu masa. Monitörde ve telefonda Helios açık"></picture>
+
+<p align="center"><sub>Masa görseli yapay zekâ ile üretildi. Ekranlardaki uygulama gerçektir ve örnek verilerle çalışır.</sub></p>
+
+## Neleri devredebilirsiniz
+
+| Siz söyleyin | Karşılığında |
+| --- | --- |
+| “Hangi e-postalar yanıt bekliyor?” | Yanıt bekleyen iki e-posta, gönderenleri ve önerebileceğiniz bir saat |
+| “Uzun koşum için yer bul.” | Takviminizde önerilen bir saat ve gerekçesi. Siz onaylayınca eklenir |
+| “Marcus’a doğum günü mesajı yaz.” | Marcus hakkındaki notlarınızdan yararlanan bir taslak. Gönderip göndermemek size kalır |
+| “Başarısız testleri bu gece düzelt.” | Sabah inceleyeceğiniz bir rapor ve yama |
+| “Bu ay ne kadar harcadım?” | Mac’inizdeki bir modelin yanıtı. Mali bilgileriniz bulut modeline gitmez |
+| `/debate gpt+claude Bu planı incele.` | Modellerin tartıştığı tek bir yanıt ve kalan itirazlar |
+
+İşte Helios ile bir salı günü. Her görsel, örnek verilerle çalışan gerçek uygulamadır ve GitHub’da kullandığınız açık ya da koyu temaya uyar.
 
 > Esas sürüm İngilizce [README](../../README.md) belgesidir. Uygulama ve aşağıdaki belgeler şimdilik İngilizcedir.
 
@@ -47,7 +62,19 @@ Bir klasör açın, proje sohbeti Claude, Codex, yerel bir model ya da başka bi
 
 Sıradaki etkinliğiniz sekiz dakika sonra ve iki iş sizi bekliyor, bu yüzden Command center önce bunları söyler. Ctrl’ye basılı tutup konuşun ya da yazın. İşler, takvim, piyasalar ve insanlar kürenin çevresindedir.
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Command center: küre konuşurken işler, takvim, piyasalar ve insanlar güncellenir"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/ask.dark.webp"><img src="assets/ask.light.webp" width="100%" alt="Command center: tek tık bir kurulumu onaylar, ardından yazılan soruya iki e-postayla ilgili yanıt gelir"></picture>
+
+### Bir kez evet demeniz yeter
+
+Herald cumartesi günkü 19 mil için çiftçi pazarından önce yer buldu. Öneriyi açın, gerekçeyi okuyun ve onaylayın. O zamana kadar takviminizde hiçbir şey değişmez.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/calendar.dark.webp"><img src="assets/calendar.light.webp" width="100%" alt="Takvim: önerilen uzun koşu açılır, gerekçesi okunur ve onaylanır"></picture>
+
+### İnsanları ihmal etmeyin
+
+Marcus’un doğum günü cuma ve beş haftadır görüşmediniz. Tek tıkla, yarı maraton hazırlığını da bilen bir taslak elinizde.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/friend.dark.webp"><img src="assets/friend.light.webp" width="100%" alt="Genel bakış: tek tıkla bir arkadaşa doğum günü mesajı taslağı hazırlanır"></picture>
 
 <img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -78,6 +105,13 @@ Takvimde altı millik hafif bir koşu var. Gökyüzünün altındaki zaman çizg
 Her iş alanının bir binası, her katın bir ekibi var. Mavi, ajanın çalıştığını gösterir. Turuncu, sizi beklediğini gösterir. Gece için bir görev bırakın, sabah raporu okuyun. Bir yamaya bakmak kodunuzu asla değiştirmez.
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Helios HQ’nun içi: ajanlar üç katta masalar arasında yürür, biri onay bekler"></picture>
+
+## Aynı uygulamada dahası
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-markets.dark.webp"><img src="assets/more-markets.light.webp" width="100%" alt="Canlı grafiklerle piyasalar"></picture><br>Canlı grafiklerle piyasalar</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-team.dark.webp"><img src="assets/more-team.light.webp" width="100%" alt="Ajanların işlerini paylaştığı kanallar"></picture><br>Ajanların işlerini paylaştığı kanallar</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="Çalışan ya da bekleyen tüm işler"></picture><br>Çalışan ya da bekleyen tüm işler</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="Başvurular ve son tarihler"></picture><br>Başvurular ve son tarihler</td></tr>
+</table>
 
 ## Mac’inizden neyin çıktığını bilin
 

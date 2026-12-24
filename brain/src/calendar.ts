@@ -26,6 +26,61 @@ function repeatOf(recurrence: unknown): CalendarEvent['repeat'] {
   return freq === 'DAILY' ? 'daily' : freq === 'WEEKLY' ? 'weekly' : 'none';
 }
 
+// The days Google leaves out of a series (EXDATE), as local dates.
+const exdates = (recurrence: unknown): string[] => (Array.isArray(recurrence) ? recurrence : []).filter((r): r is string => typeof r === 'string' && r.startsWith('EXDATE'))
+  .flatMap(r => r.slice(r.indexOf(':') + 1).split(',')).map(dayOf).filter(d => d !== '');
+// A local date from 20261104, 20261104T090000 or 20261104T170000Z.
+function dayOf(v: string): string {
+  const m = /^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)(Z)?)?$/.exec(v.trim());
+  return !m ? '' : m[7] ? localDay(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]))) : `${m[1]}-${m[2]}-${m[3]}`;
+}
+const WEEK = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'], KNOWN = new Set(['FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'BYDAY', 'BYMONTHDAY', 'BYMONTH', 'WKST']);
+// The days an event falls on, from its Google rule, between two dates (inclusive). A rule Helios can't read shows its first day only.
+// ponytail: walks day by day, and reads the rule in the Studio's own time zone; both are fine until series span decades or zones.
+export function occurrences(fm: Record<string, any>, from: string, to: string): string[] {
+  const once = fm.date >= from && fm.date <= to ? [fm.date as string] : [];
+  const text = typeof fm.rrule === 'string' ? fm.rrule : fm.repeat && fm.repeat !== 'none' ? `RRULE:FREQ=${String(fm.repeat).toUpperCase()}` : '';
+  if (!text) return once;
+  const rule = Object.fromEntries(text.replace(/^RRULE:/, '').split(';').map(p => p.split('='))) as Record<string, string | undefined>;
+  const every = Number(rule.INTERVAL ?? 1), nums = (v?: string) => v?.split(',').map(Number);
+  const byDay = rule.BYDAY?.split(',').map(d => /^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/.exec(d)).map(m => m && { nth: Number(m[1] ?? 0), day: WEEK.indexOf(m[2]) });
+  const freq = rule.FREQ ?? '';
+  if (!['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(freq) || !Number.isInteger(every) || every < 1 || Object.keys(rule).some(k => !KNOWN.has(k)) || byDay?.some(d => !d)
+    || (freq === 'YEARLY' && byDay && !rule.BYMONTH)) return once;
+  const [y0, m0, d0] = (fm.date as string).split('-').map(Number), start = new Date(y0, m0 - 1, d0), weekStart = Math.max(0, WEEK.indexOf(rule.WKST ?? 'MO'));
+  const months = nums(rule.BYMONTH), monthDays = nums(rule.BYMONTHDAY), skip = new Set([...(fm.skip ?? []), ...(fm.moved ?? [])]);
+  const until = rule.UNTIL ? dayOf(rule.UNTIL) : '', count = rule.COUNT ? Number(rule.COUNT) : Infinity;
+  // A UTC end on the last day may fall before that day's start time.
+  const z = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(rule.UNTIL ?? ''), untilAt = z && !fm.allDay ? Date.UTC(+z[1], +z[2] - 1, +z[3], +z[4], +z[5], +z[6]) : Infinity;
+  const weekOf = (n: number, dow: number) => Math.floor((n - (dow - weekStart + 7) % 7 + (start.getDay() - weekStart + 7) % 7) / 7);
+  const onMonthDay = (d: Date) => {
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), dom = d.getDate();
+    if (monthDays && !monthDays.some(n => (n < 0 ? last + 1 + n : n) === dom)) return false;
+    if (byDay && !byDay.some(b => b!.day === d.getDay() && (!b!.nth || (b!.nth > 0 ? Math.ceil(dom / 7) === b!.nth : Math.ceil((last - dom + 1) / 7) === -b!.nth)))) return false;
+    return !!(monthDays || byDay) || dom === d0;
+  };
+  const fits = (d: Date, n: number): boolean => {
+    if (months && !months.includes(d.getMonth() + 1)) return false;
+    if (freq === 'MONTHLY') return ((d.getFullYear() - y0) * 12 + d.getMonth() + 1 - m0) % every === 0 && onMonthDay(d);
+    if (freq === 'YEARLY') return (d.getFullYear() - y0) % every === 0 && (!!months || d.getMonth() + 1 === m0) && onMonthDay(d);
+    if (monthDays && !onMonthDay(d)) return false;
+    if (freq === 'DAILY') return n % every === 0 && (!byDay || byDay.some(b => b!.day === d.getDay()));
+    return weekOf(n, d.getDay()) % every === 0 && (byDay ? byDay.some(b => b!.day === d.getDay()) : d.getDay() === start.getDay());
+  };
+  const out: string[] = [];
+  for (let n = 0, seen = 0; seen < count; n++) {
+    const d = new Date(y0, m0 - 1, d0 + n), key = localDay(d);
+    if (key > to || (until && key > until) || new Date(y0, m0 - 1, d0 + n, 0, fm.s ?? 0).getTime() > untilAt) break;
+    if (n && !fits(d, n)) continue;   // the first day always counts
+    seen++;
+    if (key >= from && !skip.has(key)) out.push(key);
+  }
+  return out;
+}
+// Wire events between two dates, a repeating one once for each day it falls on.
+export const eventsBetween = <T extends { date: string; on?: string[] }>(events: T[], from: string, to: string): T[] =>
+  events.flatMap(e => (e.on ?? [e.date]).filter(d => d >= from && d <= to).map(date => ({ ...e, date })));
+
 // R11: attendee emails for hangouts, minus the calendar owner.
 const attendeesOf = (list: unknown): string[] => Array.isArray(list)
   ? list.filter((a: any) => a && !a.self && typeof a.email === 'string' && a.email.trim()).map((a: any) => a.email.trim().toLowerCase()) : [];
@@ -48,10 +103,11 @@ export function fromGoogle(g: any, calendar: CalendarConfig): { id: string; path
     const e = localDay(end) === localDay(start) ? end.getHours() * 60 + end.getMinutes() : 1440;
     ev = { ...base, date: localDay(start), s, e, allDay: false };
   }
-  const id = eventId(calendar.googleId, g.id);
+  const id = eventId(calendar.googleId, g.id), rrule = (Array.isArray(g.recurrence) ? g.recurrence : []).find((r: unknown) => typeof r === 'string' && r.startsWith('RRULE:')), skip = exdates(g.recurrence);
   return { id, path: eventPath(id, ev.date), body: ev.notes,
     fm: { id, type: 'event', sensitivity: 'summary', source: { kind: 'service', ref: `gcal:${calendar.googleId}` }, ...ev,
       calendarId: calendar.googleId, googleId: g.id, attendees: attendeesOf(g.attendees), etag: String(g.etag ?? ''), googleUpdated: String(g.updated ?? ''),
+      ...(rrule ? { rrule } : {}), ...(skip.length ? { skip } : {}),
       ...(g.end?.date ? { endDate: g.end.date } : {}), ...(endAt ? { endAt } : {}) } };
 }
 
@@ -94,8 +150,11 @@ export function patchFor(fm: Record<string, any>, ev: CalendarEvent): Record<str
   return body;
 }
 const wire = (fm: Record<string, any>): CalendarEvent => ({ date: fm.date, s: fm.s ?? null, e: fm.e ?? null, allDay: !!fm.allDay, title: fm.title, cal: fm.cal, loc: fm.loc ?? '', notes: fm.notes ?? '', repeat: fm.repeat ?? 'none' });
+// A repeating event's record carries the days it falls on, two years either way, so the app and the briefing agree.
+const YEARS = 2 * 366;
 export function eventRecord(n: Note): object {
-  return { id: n.fm.id, ...wire(n.fm), createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: n.fm.source?.kind ?? 'vault', ref: n.path } };
+  const ev = wire(n.fm), today = localDay(), repeats = !!n.fm.rrule || ev.repeat !== 'none';
+  return { id: n.fm.id, ...ev, ...(repeats ? { on: occurrences(n.fm, addDays(today, -YEARS), addDays(today, YEARS)) } : {}), createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: n.fm.source?.kind ?? 'vault', ref: n.path } };
 }
 export function proposalRecord(n: Note): object {
   return { id: n.fm.id, agent: n.fm.agent, why: n.fm.why, ev: { id: n.fm.id + '-ev', ...wire(n.fm.ev ?? {}) }, createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: 'vault', ref: n.path } };

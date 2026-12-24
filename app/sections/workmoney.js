@@ -858,12 +858,13 @@
      PROFESSIONAL, live: /api/professional builds every page from Daniel's notes under Pillars/Professional
      (Career/Roles, Academic/Classes, Clubs, Research) and the GitHub connector's Projects notes.
      ===================================================================== */
-  const PRO = { v: null, err: '', loading: false, gen: 0 };
-  H.on('source', ({ type }) => { if (['notes', 'people', 'connectors', 'reconnect'].includes(type)) { PRO.gen++; PRO.v = null; PRO.err = ''; PRO.loading = false; /* a newer request replaces one in flight */ if (/^professional/.test(H.current.page || '')) H.rerender(); } });
+  /* at: the gen that v was read for; an older v stays on screen while a newer one loads */
+  const PRO = { v: null, at: -1, err: '', loading: false, gen: 0 };
+  H.on('source', ({ type }) => { if (['notes', 'people', 'connectors', 'reconnect'].includes(type)) { PRO.gen++; PRO.err = ''; PRO.loading = false; /* a newer request replaces one in flight */ if (/^professional/.test(H.current.page || '')) H.rerender(); } });
   function pro() {
-    if (!PRO.v && !PRO.loading && !PRO.err) {
+    if (PRO.at !== PRO.gen && !PRO.loading && !PRO.err) {
       const gen = PRO.gen; PRO.loading = true;
-      H.call('GET', '/api/professional').then(v => { if (gen === PRO.gen) PRO.v = v; }, e => { if (gen === PRO.gen) PRO.err = e.message; })
+      H.call('GET', '/api/professional').then(v => { if (gen === PRO.gen) { PRO.v = v; PRO.at = gen; } }, e => { if (gen === PRO.gen) PRO.err = e.message; })
         .finally(() => { if (gen !== PRO.gen) return; PRO.loading = false; if (/^professional/.test(H.current.page || '')) H.rerender(); });
     }
     return PRO.v;
@@ -952,7 +953,7 @@
         const stage = new FormData(form).get('stage');
         if (!STAGES.some(([id]) => id === stage)) return 'Choose a stage.';
         await H.call('POST', '/api/professional/stage', { id: role.id, stage, from: role.stage });
-        PRO.gen++; PRO.v = null; PRO.err = ''; PRO.loading = false;
+        PRO.gen++; PRO.err = ''; PRO.loading = false;
         if (H.current.page === 'professional:Career') H.rerender();
         H.toast('Role moved');
         return true;
@@ -1011,12 +1012,13 @@
      FINANCIAL, live: the Plaid collections (accounts, cards, holdings, transactions) plus /api/finance (flags, cushion,
      interest, the S&P 500 comparison, yearly limits from System/Goals.md). Read-only: nothing here pays or moves money.
      ===================================================================== */
-  const FIN = { v: null, err: '', loading: false, gen: 0 };
-  H.on('source', ({ type }) => { if (['accounts', 'cards', 'holdings', 'transactions', 'notes', 'reconnect'].includes(type)) { FIN.gen++; FIN.v = null; FIN.err = ''; FIN.loading = false; /* a newer request replaces one in flight */ if (/^financial/.test(H.current.page || '')) H.rerender(); } });
+  /* at: the gen that v was read for; an older v stays on screen while a newer one loads */
+  const FIN = { v: null, at: -1, err: '', loading: false, gen: 0 };
+  H.on('source', ({ type }) => { if (['accounts', 'cards', 'holdings', 'transactions', 'notes', 'reconnect'].includes(type)) { FIN.gen++; FIN.err = ''; FIN.loading = false; /* a newer request replaces one in flight */ if (/^financial/.test(H.current.page || '')) H.rerender(); } });
   function fin() {
-    if (!FIN.v && !FIN.loading && !FIN.err) {
+    if (FIN.at !== FIN.gen && !FIN.loading && !FIN.err) {
       const gen = FIN.gen; FIN.loading = true;
-      H.call('GET', '/api/finance').then(v => { if (gen === FIN.gen) FIN.v = v; }, e => { if (gen === FIN.gen) FIN.err = e.message; })
+      H.call('GET', '/api/finance').then(v => { if (gen === FIN.gen) { FIN.v = v; FIN.at = gen; } }, e => { if (gen === FIN.gen) FIN.err = e.message; })
         .finally(() => { if (gen !== FIN.gen) return; FIN.loading = false; if (/^financial/.test(H.current.page || '')) H.rerender(); });
     }
     return FIN.v;

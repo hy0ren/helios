@@ -19,9 +19,24 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
-Helios आपकी चैट, कोडिंग एजेंट, नोट, कैलेंडर, ईमेल और बाज़ार को एक ही Brain से जोड़ता है, जो आपके Mac पर रहता है। इसे Mac ऐप, फ़ोन या टर्मिनल में खोलें और वही बातचीत आगे बढ़ाएँ।
+Helios आपकी चैट, कोडिंग एजेंट, नोट, कैलेंडर, ईमेल और बाज़ार को एक ही Brain से जोड़ता है, जो आपके Mac पर रहता है। इसे Mac ऐप, फ़ोन या टर्मिनल में खोलें और वही बातचीत आगे बढ़ाएँ। **[दो मिनट में आज़माएँ](#try)**
 
-यह Helios के साथ बीता एक मंगलवार है। हर तस्वीर नमूना डेटा पर चलता असली ऐप है, उसी हल्की या गहरी थीम में जो आप GitHub पर इस्तेमाल करते हैं। **[दो मिनट में आज़माएँ](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="मेज़ पर छोटा Mac, जिसके मॉनिटर और पास रखे फ़ोन पर Helios खुला है"></picture>
+
+<p align="center"><sub>यह मेज़ AI से बनाई गई है। स्क्रीन पर दिखता ऐप असली है और नमूना डेटा पर चल रहा है।</sub></p>
+
+## आप क्या सौंप सकते हैं
+
+| आप कहें | आपको मिलता है |
+| --- | --- |
+| “किन ईमेल का जवाब देना है?” | ऐसे दो ईमेल, उन्हें किसने भेजा और सुझाने लायक समय |
+| “मेरी लंबी दौड़ के लिए समय निकालो।” | कैलेंडर पर सुझाया गया समय और उसकी वजह। आपकी मंज़ूरी पर ही वह जुड़ता है |
+| “Marcus के लिए जन्मदिन का संदेश लिखो।” | Marcus के बारे में आपके नोट पर आधारित मसौदा। भेजना है या नहीं, आप तय करते हैं |
+| “जो टेस्ट फ़ेल हो रहे हैं, उन्हें आज रात ठीक करो।” | सुबह देखने के लिए रिपोर्ट और पैच |
+| “इस महीने कितना ख़र्च हुआ?” | आपके Mac पर चलते मॉडल का जवाब। पैसे की जानकारी क्लाउड मॉडल को नहीं जाती |
+| `/debate gpt+claude इस योजना की समीक्षा करो।` | मॉडलों की बहस से निकला एक जवाब और बची हुई आपत्तियाँ |
+
+यह Helios के साथ बीता एक मंगलवार है। हर तस्वीर नमूना डेटा पर चलता असली ऐप है, उसी हल्की या गहरी थीम में जो आप GitHub पर इस्तेमाल करते हैं।
 
 > मूल संस्करण अंग्रेज़ी [README](../../README.md) है। ऐप और नीचे दिए दस्तावेज़ फ़िलहाल अंग्रेज़ी में हैं।
 
@@ -47,7 +62,19 @@ Herald नाम का एजेंट इसे 5:30 बजे लिखता
 
 अगला कार्यक्रम आठ मिनट में है और दो चीज़ें आपका इंतज़ार कर रही हैं, इसलिए Command center सबसे पहले यही बताता है। Ctrl दबाकर बोलें या टाइप करें। जॉब, कैलेंडर, बाज़ार और लोग ऑर्ब के चारों ओर रहते हैं।
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Command center: ऑर्ब बोलता है और जॉब, कैलेंडर, बाज़ार व लोग अपडेट होते रहते हैं"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/ask.dark.webp"><img src="assets/ask.light.webp" width="100%" alt="Command center: एक क्लिक से इंस्टॉल को मंज़ूरी, फिर लिखे गए सवाल पर दो ईमेल का जवाब"></picture>
+
+### बस एक बार हाँ कहें
+
+Herald ने शनिवार को किसान बाज़ार से पहले 19 मील की दौड़ के लिए समय निकाला। सुझाव खोलें, वजह पढ़ें और मंज़ूरी दें। तब तक कैलेंडर में कुछ नहीं बदलता।
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/calendar.dark.webp"><img src="assets/calendar.light.webp" width="100%" alt="कैलेंडर: लंबी दौड़ का सुझाव खोला, वजह पढ़ी और मंज़ूर किया"></picture>
+
+### अपनों से जुड़े रहें
+
+शुक्रवार को Marcus का जन्मदिन है और आपको मिले पाँच हफ़्ते हो गए। एक क्लिक में मसौदा तैयार, जिसे हाफ़ मैराथन की तैयारी भी याद है।
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/friend.dark.webp"><img src="assets/friend.light.webp" width="100%" alt="ओवरव्यू: एक क्लिक से दोस्त के लिए जन्मदिन का संदेश तैयार"></picture>
 
 <img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -78,6 +105,13 @@ Herald नाम का एजेंट इसे 5:30 बजे लिखता
 हर काम की अपनी इमारत है और हर मंज़िल पर एक टीम। नीला यानी एजेंट काम कर रहा है, नारंगी यानी वह आपका इंतज़ार कर रहा है। रात के लिए काम सौंपें और सुबह रिपोर्ट पढ़ें। पैच देखने से आपका कोड कभी नहीं बदलता।
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Helios HQ के अंदर: तीन मंज़िलों पर एजेंट मेज़ों के बीच चलते हैं और एक मंज़ूरी का इंतज़ार कर रहा है"></picture>
+
+## इसी ऐप में और भी
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-markets.dark.webp"><img src="assets/more-markets.light.webp" width="100%" alt="बाज़ार और लाइव चार्ट"></picture><br>बाज़ार और लाइव चार्ट</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-team.dark.webp"><img src="assets/more-team.light.webp" width="100%" alt="चैनल, जहाँ एजेंट अपना काम बताते हैं"></picture><br>चैनल, जहाँ एजेंट अपना काम बताते हैं</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="हर जॉब, चालू हो या इंतज़ार में"></picture><br>हर जॉब, चालू हो या इंतज़ार में</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="नौकरी के आवेदन और समय-सीमाएँ"></picture><br>नौकरी के आवेदन और समय-सीमाएँ</td></tr>
+</table>
 
 ## जानें कि आपके Mac से क्या बाहर जाता है
 

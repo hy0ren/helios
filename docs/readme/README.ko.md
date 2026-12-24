@@ -19,9 +19,24 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
-Helios는 채팅, 코딩 에이전트, 노트, 캘린더, 이메일, 시장 정보를 하나의 Brain으로 연결합니다. 이 Brain은 내 Mac 안에 있습니다. Mac 앱, 휴대폰, 터미널 어디에서 열어도 같은 대화를 이어 갈 수 있습니다.
+Helios는 채팅, 코딩 에이전트, 노트, 캘린더, 이메일, 시장 정보를 하나의 Brain으로 연결합니다. 이 Brain은 내 Mac 안에 있습니다. Mac 앱, 휴대폰, 터미널 어디에서 열어도 같은 대화를 이어 갈 수 있습니다. **[2분 만에 써 보기](#try)**
 
-Helios와 함께하는 어느 화요일입니다. 모든 그림은 샘플 데이터로 실행한 실제 앱이며, GitHub에서 쓰는 밝은 테마나 어두운 테마에 맞춰 표시됩니다. **[2분 만에 써 보기](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="작은 Mac이 놓인 책상. 모니터와 휴대폰에 Helios가 떠 있음"></picture>
+
+<p align="center"><sub>책상 장면은 AI로 만든 이미지입니다. 화면 속 앱은 샘플 데이터로 실행한 실제 앱입니다.</sub></p>
+
+## 맡길 수 있는 일
+
+| 이렇게 말하면 | 이렇게 돌아옵니다 |
+| --- | --- |
+| “답장이 필요한 이메일이 뭐야?” | 답장이 필요한 두 통과 보낸 사람, 제안할 만한 시간 |
+| “장거리 달리기 시간을 찾아 줘.” | 캘린더에 표시된 제안 시간과 이유. 승인하면 등록됩니다 |
+| “Marcus에게 보낼 생일 문자를 써 줘.” | 노트에 있는 Marcus 이야기를 살린 초안. 보낼지는 직접 정합니다 |
+| “실패하는 테스트를 오늘 밤에 고쳐 줘.” | 아침에 검토할 보고서와 패치 |
+| “이번 달에 얼마 썼어?” | Mac에 있는 모델의 답변. 금융 정보는 클라우드 모델로 가지 않습니다 |
+| `/debate gpt+claude 이 계획을 검토해 줘.` | 모델들이 토론한 답변 하나와 남은 이견 |
+
+Helios와 함께하는 어느 화요일입니다. 모든 그림은 샘플 데이터로 실행한 실제 앱이며, GitHub에서 쓰는 밝은 테마나 어두운 테마에 맞춰 표시됩니다.
 
 > 기준 문서는 영어 [README](../../README.md)입니다. 앱 화면과 아래 문서는 현재 영어로 제공됩니다.
 
@@ -47,7 +62,19 @@ Helios와 함께하는 어느 화요일입니다. 모든 그림은 샘플 데이
 
 다음 일정까지 8분, 나를 기다리는 일이 두 가지입니다. Command center는 그것부터 알려 줍니다. Ctrl을 누른 채 말하거나 글로 입력하세요. 작업, 캘린더, 시장, 사람 정보가 오브를 둘러쌉니다.
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Command center: 오브가 말하는 동안 작업, 캘린더, 시장, 사람 정보가 갱신됨"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/ask.dark.webp"><img src="assets/ask.light.webp" width="100%" alt="Command center: 클릭 한 번으로 설치를 승인하고, 질문을 입력해 이메일 두 통에 대한 답을 받음"></picture>
+
+### 승인은 한 번만
+
+Herald가 토요일 파머스 마켓 전에 19마일을 달릴 시간을 찾았습니다. 제안을 열어 이유를 읽고 승인하세요. 그 전에는 캘린더가 바뀌지 않습니다.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/calendar.dark.webp"><img src="assets/calendar.light.webp" width="100%" alt="캘린더: 장거리 달리기 제안을 열어 이유를 보고 승인함"></picture>
+
+### 사람을 챙깁니다
+
+Marcus의 생일은 금요일이고, 못 본 지 5주가 됐습니다. 한 번 클릭하면 하프 마라톤 훈련 이야기까지 담은 초안이 나옵니다.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/friend.dark.webp"><img src="assets/friend.light.webp" width="100%" alt="개요 화면: 클릭 한 번으로 친구에게 보낼 생일 문자 초안을 만듦"></picture>
 
 <img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -78,6 +105,13 @@ Helios와 함께하는 어느 화요일입니다. 모든 그림은 샘플 데이
 업무 영역마다 건물이 있고, 층마다 팀이 있습니다. 파란색은 일하는 중, 주황색은 나를 기다리는 중입니다. 밤에 작업을 맡기고 아침에 보고서를 읽으세요. 패치를 보기만 해서는 코드가 바뀌지 않습니다.
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Helios HQ 내부: 세 개 층에서 에이전트가 책상 사이를 걷고, 하나는 승인을 기다림"></picture>
+
+## 같은 앱에서 더
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-markets.dark.webp"><img src="assets/more-markets.light.webp" width="100%" alt="시장과 실시간 차트"></picture><br>시장과 실시간 차트</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-team.dark.webp"><img src="assets/more-team.light.webp" width="100%" alt="에이전트가 작업을 알리는 채널"></picture><br>에이전트가 작업을 알리는 채널</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="실행 중이거나 대기 중인 모든 작업"></picture><br>실행 중이거나 대기 중인 모든 작업</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="지원 현황과 마감일"></picture><br>지원 현황과 마감일</td></tr>
+</table>
 
 ## 무엇이 Mac 밖으로 나가는지 압니다
 

@@ -451,7 +451,7 @@
 
   function liveDay(n, isToday) {
     const st = S();
-    const events = H.data.collection('events', []).filter(e => e.date === n.date && !e.allDay && e.s != null)
+    const events = H.eventsBetween(H.data.collection('events', []), n.date, n.date).filter(e => !e.allDay && e.s != null)
       .sort((a, b) => a.s - b.s).map(e => ({ t: e.s, d: Math.max(15, e.e - e.s), title: esc(e.title), meta: esc(e.loc), ai: `${e.title}\n${h12(e.s)}${e.loc ? ', ' + e.loc : ''}.` }));
     const cal = h.panel('Calendar', `${events.length} event${events.length === 1 ? '' : 's'}`, events.length ? ruler({ events }) : h.empty('Nothing on the calendar.'), { cls: 'br-day' });
     const mailRows = (n.mail || []).map(x => {

@@ -21,9 +21,24 @@
 <a href="docs/readme/README.vi.md">Tiếng Việt</a>
 </p>
 
-Helios puts your chats, coding agents, notes, calendar, email and markets behind one brain that lives on your Mac. Open it in the Mac app, on your phone or in the terminal and you pick up the same conversation.
+Helios puts your chats, coding agents, notes, calendar, email and markets behind one brain that lives on your Mac. Open it in the Mac app, on your phone or in the terminal and you pick up the same conversation. **[Try it in two minutes](#try)**
 
-Here is one Tuesday in Helios. Every picture is the real app running on its sample data, in the light or dark theme you use on GitHub. **[Try it in two minutes](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/desk.dark.webp"><img src="docs/readme/assets/desk.light.webp" width="100%" alt="A desk with a small Mac running Helios on a monitor and a phone"></picture>
+
+<p align="center"><sub>The desk is AI-generated. The app on its screens is real, with sample data.</sub></p>
+
+## What you can hand over
+
+| You say | What you get |
+| --- | --- |
+| “Which emails need a reply?” | The two that do, who sent them and a time to offer |
+| “Find room for my long run.” | A proposed time on your calendar and the reason for it. It’s booked when you approve |
+| “Draft a birthday text to Marcus.” | A draft that uses what your notes say about Marcus. You decide if it’s sent |
+| “Fix the failing tests tonight.” | A report and a patch to review in the morning |
+| “How much did I spend this month?” | An answer from a model on your Mac. Your finances don’t go to a cloud model |
+| `/debate gpt+claude Review this plan.` | One answer the models argued over, with any objections left |
+
+Here is one Tuesday in Helios. Every picture is the real app running on its sample data, in the light or dark theme you use on GitHub.
 
 <img src="docs/readme/assets/sun-0530.svg" width="100%" alt="05:30">
 
@@ -47,7 +62,19 @@ Open a folder and a project chat works inside it with Claude, Codex, a local mod
 
 Your next event is in eight minutes and two things are waiting on you, so the Command center says that first. Hold Ctrl and talk, or type. Jobs, calendar, markets and people sit around the orb.
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/overview.dark.webp"><img src="docs/readme/assets/overview.light.webp" width="100%" alt="The Command center: the orb speaks while jobs, calendar, markets and people update around it"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/ask.dark.webp"><img src="docs/readme/assets/ask.light.webp" width="100%" alt="The Command center: one click approves an install, then a typed question gets an answer about two emails"></picture>
+
+### Say yes once
+
+Herald found room for Saturday’s 19 miles before the farmers market. Open the proposal, read the reason and approve it. Until you do, nothing touches your calendar.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/calendar.dark.webp"><img src="docs/readme/assets/calendar.light.webp" width="100%" alt="The calendar: a proposed long run is opened, explained and approved"></picture>
+
+### Keep up with people
+
+Marcus’s birthday is Friday and it’s been five weeks. One click gets you a draft that knows about the half marathon training.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/friend.dark.webp"><img src="docs/readme/assets/friend.light.webp" width="100%" alt="The overview: one click drafts a birthday text to a friend"></picture>
 
 <img src="docs/readme/assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -78,6 +105,13 @@ There’s an easy six miles on the calendar. Drag the timeline under the sky to 
 Every area of work has a building, and every floor has a team. Blue means an agent is working and orange means it’s waiting for you. Hand over a task for the night and read the report in the morning. Looking at a patch never changes your code.
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/rooms.dark.webp"><img src="docs/readme/assets/rooms.light.webp" width="100%" alt="Inside Helios HQ: agents walk between desks on three floors, and one is waiting for approval"></picture>
+
+## More in the same app
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/more-markets.dark.webp"><img src="docs/readme/assets/more-markets.light.webp" width="100%" alt="Markets, with live charts"></picture><br>Markets, with live charts</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/more-team.dark.webp"><img src="docs/readme/assets/more-team.light.webp" width="100%" alt="Channels where agents post their work"></picture><br>Channels where agents post their work</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/more-jobs.dark.webp"><img src="docs/readme/assets/more-jobs.light.webp" width="100%" alt="Every job, running or waiting"></picture><br>Every job, running or waiting</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/more-work.dark.webp"><img src="docs/readme/assets/more-work.light.webp" width="100%" alt="Applications and deadlines"></picture><br>Applications and deadlines</td></tr>
+</table>
 
 ## Know what leaves your Mac
 

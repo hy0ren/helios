@@ -15,18 +15,19 @@ const str = (v: unknown, dflt: string) => (typeof v === 'string' ? v : dflt);
 const pair = (v: unknown) => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'string') ? v as [string, string] : undefined);
 const arr = (v: unknown) => (Array.isArray(v) ? v : []);
 
+const daysAgo = (at: Date, now: Date) => Math.round((localMidnight(now) - localMidnight(at)) / 86_400_000);
+const dayLabel = (at: Date, now: Date) => daysAgo(at, now) === 0 ? 'Today' : WEEKDAY[at.getDay()];
 /** The one mapping from a log event to the app's wire record (app/models.d.ts AgentRun / Notification), or null.
-    `d` and `day` are relative to `now`: they go stale past midnight until the next rebuild (restart). */
+    `d` and `day` are relative to `now`, so list() works them out again on every read. */
 function eventToRecord(e: HeliosEvent, now = new Date()): [string, Record<string, unknown>] | null {
   if (e === null || typeof e !== 'object' || typeof e.id !== 'string' || !e.id) return null;
   const at = new Date(e.at);
   if (Number.isNaN(at.getTime())) return null;
-  const ago = Math.round((localMidnight(now) - localMidnight(at)) / 86_400_000);
   const base = { createdAt: at.toISOString(), updatedAt: at.toISOString(), provenance: { kind: 'vault', ref: `System/Log/${localDay(at)}.jsonl#${e.id}` } };
   if (e.type === 'run' && !isAgentJob(e)) {
     const link = pair(e.link);
     return ['runs', {
-      key: e.id, id: str(e.agent, 'helios'), d: -ago, t: localClock(at), tool: str(e.tool, 'gen'), out: pick(e.outcome, OUTCOMES, 'done'),
+      key: e.id, id: str(e.agent, 'helios'), d: -daysAgo(at, now), t: localClock(at), tool: str(e.tool, 'gen'), out: pick(e.outcome, OUTCOMES, 'done'),
       x: str(e.title, '') || str(e.detail, ''), steps: arr(e.steps), touched: arr(e.touched),
       go: link && /^[a-z0-9-]+$/.test(link[0]) ? ['Open', `#/${link[0]}/${encodeURIComponent(link[1])}`] : ['Open activity log', '#/command/log'],
       ...base,
@@ -35,7 +36,7 @@ function eventToRecord(e: HeliosEvent, now = new Date()): [string, Record<string
   if (e.type === 'notify') {
     const link = pair(e.link);
     return ['notifications', {
-      id: e.id, day: ago === 0 ? 'Today' : WEEKDAY[at.getDay()], time: localClock(at),
+      id: e.id, day: dayLabel(at, now), time: localClock(at),
       tone: pick(e.tone, ['need', 'done', 'warn', 'info'], 'info'), source: pick(e.source, ['agent', 'job', 'connector', 'system'], 'system'),
       by: str(e.by, 'Helios'), title: str(e.title, ''), ...(typeof e.detail === 'string' ? { detail: e.detail } : {}), ...(link ? { link } : {}),
       read: false, ...base,
@@ -136,7 +137,12 @@ export class Index {
   list(type: string): object[] {
     if (!Object.hasOwn(COLLECTIONS, type)) throw new Error(`Unknown collection: ${type}`);
     return this.#db.prepare('SELECT json FROM records WHERE type=? ORDER BY updated, id').all(type)
-      .map((r) => JSON.parse(r.json as string));
+      .map((r) => {
+        const rec = JSON.parse(r.json as string), at = new Date(rec.createdAt);
+        if (type === 'notifications' && rec.day) rec.day = dayLabel(at, new Date());
+        else if (type === 'runs' && typeof rec.d === 'number') rec.d = -daysAgo(at, new Date()) || 0;
+        return rec;
+      });
   }
 
   notePath(type: string, id: string): string | undefined {

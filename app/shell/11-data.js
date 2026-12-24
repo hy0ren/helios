@@ -94,6 +94,17 @@
     try { const rows=await source.list(type); if(generations.get(type)!==generation)return null; return replace(type, rows); }
     catch (error) { if(generations.get(type)!==generation)return null; store.status = 'error'; store.error = String(error.message || error); H.emit('data', {type}); return null; }
   }
+  /* Events between two dates, a repeating one once for each day it falls on. The brain sends those days (`on`); sample events step by day or week. */
+  H.eventsBetween = (rows, from, to) => {
+    const at = k => { const [y, m, d] = k.split('-').map(Number); return Date.UTC(y, m - 1, d); }, key = ms => new Date(ms).toISOString().slice(0, 10), DAY = 864e5;
+    return rows.flatMap(o => {
+      const step = o.repeat === 'daily' ? 1 : o.repeat === 'weekly' ? 7 : 0;
+      if (o.on || !step) return (o.on || [o.date]).filter(d => d >= from && d <= to).map(date => ({ ...o, date }));
+      const out = [], start = at(o.date);
+      for (let t = start + Math.max(0, Math.ceil((at(from) - start) / DAY / step)) * step * DAY; t <= at(to); t += step * DAY) out.push({ ...o, date: key(t) });
+      return out;
+    });
+  };
   H.data = {stored(type){return (stores.get(type)||{value:[]}).value;}, guard(type,fn){guards.set(type,fn);}, collection, object, list, replace, load, validate, keyOf,
     live(type, read) { readers.set(type, read); },
     status(type) { const s = stores.get(type); return s ? {status:s.status,error:s.error} : {status:'ready',error:null}; },

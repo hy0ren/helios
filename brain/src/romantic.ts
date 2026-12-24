@@ -30,7 +30,7 @@ export async function romanticView(vault: Vault, today: string, personId?: strin
   const partners = (await peopleNotes(vault)).notes.filter(n => n.fm.type === 'person' && n.fm.romantic === true)
     .map(n => ({ id: String(n.fm.id), name: String(n.fm.name), since: typeof n.fm.since === 'string' ? n.fm.since : null, relation: typeof n.fm.relation === 'string' ? n.fm.relation : '' }));
   const person = personId ? partners.find(p => p.id === personId) ?? null : partners[0] ?? null;
-  const items: Item[] = (await vault.list(ROOT)).filter(n => typeof n.fm.partner !== 'string' || n.fm.partner === person?.id).map(n => ({
+  const items: Item[] = (await vault.list(ROOT, () => {})).filter(n => typeof n.fm.partner !== 'string' || n.fm.partner === person?.id).map(n => ({
     id: n.fm.id, title: String(n.fm.title ?? n.path.split('/').pop()!.replace(/\.md$/, '')), kind: String(n.fm.kind),
     ...(validDate(n.fm.date) ? { date: n.fm.date } : {}),
     ...(n.fm.kind === 'memory' || n.fm.kind === 'date' ? { note: n.body.trim().slice(0, 2000) } : {}),

@@ -15,7 +15,8 @@
   const motion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   let loading = false, attempted = false, query = '';
   const onSettings = () => H.current.section === 'settings';
-  const opts = (list, on) => list.map(([v, l]) => `<option value="${esc(v)}"${v === on ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  /* a saved choice that has left the list still shows as the choice, never as the first option */
+  const opts = (list, on) => (on && !list.some(([v]) => v === on) ? [[on, on], ...list] : list).map(([v, l]) => `<option value="${esc(v)}"${v === on ? ' selected' : ''}>${esc(l)}</option>`).join('');
   /* A few short choices: a segmented control, like Claude Code's. Same data-set hook as a select; the button carries the value. */
   const seg = (key, list, on, label) => `<div class="seg" role="group" aria-label="${label}">${list.map(([v, l, tip]) => `<button type="button" data-set="${key}" data-value="${esc(v)}" aria-pressed="${v === on}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(l)}</button>`).join('')}</div>`;
   /* On or off: a switch, like Claude Code's toggles. Same data-set hook; a click flips aria-checked and saves "on" or "off". */

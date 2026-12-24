@@ -594,16 +594,17 @@
      Live: /api/wellness (each day's local-only note: Health, Garmin, routine checks, mood; routines; products) and the
      `training` collection. Daniel's checks and mood post back to the brain.
      ===================================================================== */
-  const WEL = { v: null, err: '', loading: false, gen: 0 };
+  /* at: the gen that v was read for; an older v stays on screen while a newer one loads */
+  const WEL = { v: null, at: -1, err: '', loading: false, gen: 0 };
   function refreshWellness() {
-    WEL.gen++; WEL.v = null; WEL.err = ''; WEL.loading = false;
+    WEL.gen++; WEL.err = ''; WEL.loading = false;
     if (/^wellness/.test(H.current.page || '')) H.rerender();
   }
   H.on('source', ({ type }) => { if (['notes', 'training', 'reconnect'].includes(type)) refreshWellness(); });
   function wel() {
-    if (!WEL.v && !WEL.loading && !WEL.err) {
+    if (WEL.at !== WEL.gen && !WEL.loading && !WEL.err) {
       const gen = WEL.gen; WEL.loading = true;
-      H.call('GET', '/api/wellness').then(v => { if (gen === WEL.gen) WEL.v = v; }, e => { if (gen === WEL.gen) WEL.err = e.message; })
+      H.call('GET', '/api/wellness').then(v => { if (gen === WEL.gen) { WEL.v = v; WEL.at = gen; } }, e => { if (gen === WEL.gen) WEL.err = e.message; })
         .finally(() => { if (gen !== WEL.gen) return; WEL.loading = false; if (/^wellness/.test(H.current.page || '')) H.rerender(); });
     }
     return WEL.v;

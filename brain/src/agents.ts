@@ -27,7 +27,7 @@ const VERDICTS = new Set<string>(['allow', 'ask', 'deny']);
 const MODEL = /^[A-Za-z0-9][\w.:\/-]{0,99}$/;
 const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'], CODEX_LEVELS = ['none', 'minimal', ...CLAUDE_LEVELS, 'ultra'];
 const LEVELS: Partial<Record<AgentTool, string[]>> = { claude: CLAUDE_LEVELS, codex: CODEX_LEVELS, opencode: CODEX_LEVELS, cursor: [] };
-const CLAUDE_MODELS = [['claude-fable-5-1', 'Fable 5.1'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
+const CLAUDE_MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-6', 'Opus 5.6'], ['claude-sonnet-5-6', 'Sonnet 5.6'], ['claude-haiku-5-5', 'Haiku 5.5']];
 export const GEMINI_MODELS = [
   ['gemini-4-neon-high', 'Gemini 4 Neon (High)'],
   ['gemini-4-neon-xhigh', 'Gemini 4 Neon (XHigh)'],
@@ -171,7 +171,9 @@ export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string 
 
   async function load(): Promise<AgentDef[]> {
     const next = new Map<string, AgentDef>();
-    for (const n of await d.vault.list('Agents')) {
+    const bad: string[] = [], notes = await d.vault.list('Agents', p => bad.push(p));
+    for (const p of bad) await d.log.append({ type: 'warn', title: `Skipped agent note ${p}: unreadable` });
+    for (const n of notes) {
       const def = toDef(n);
       if (typeof def === 'string') { await d.log.append({ type: 'warn', title: `Skipped agent note ${n.path}: ${def}` }); continue; }
       next.set(def.id, def);

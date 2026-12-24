@@ -186,15 +186,15 @@ try {
   await page.evaluate(() => Helios.agents.open('courier'));
   await main.locator('[data-ac="engine"][data-id="courier"]').click();
   const md = page.locator('dialog[open]');
-  await md.locator('[name="model"]').selectOption('claude-opus-5-5');
+  await md.locator('[name="model"]').selectOption('claude-opus-5-6');
   assert.deepEqual(await md.locator('[name="effort"] option').allTextContents(), ['Tool default', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
   await md.locator('[name="effort"]').selectOption('xhigh');
   await md.getByRole('button', { name: 'Save' }).click();
-  await page.waitForFunction(() => Helios.agents.get('courier').model === 'claude-opus-5-5' && Helios.agents.get('courier').effort === 'xhigh');
+  await page.waitForFunction(() => Helios.agents.get('courier').model === 'claude-opus-5-6' && Helios.agents.get('courier').effort === 'xhigh');
   const courier = await readFile(join(vault, 'Helios/Agents/courier.md'), 'utf8');
-  assert.match(courier, /model: "?claude-opus-5-5/); assert.match(courier, /effort: "?xhigh/);
+  assert.match(courier, /model: "?claude-opus-5-6/); assert.match(courier, /effort: "?xhigh/);
   await main.locator('[data-ac="engine"][data-id="courier"]').click();
-  assert.equal(await page.locator('dialog[open] [name="model"]').inputValue(), 'claude-opus-5-5', 'the dialog reopens on the saved model');
+  assert.equal(await page.locator('dialog[open] [name="model"]').inputValue(), 'claude-opus-5-6', 'the dialog reopens on the saved model');
   await page.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click();
 
   // City edits are saved by the brain and survive a reload: floors, moves, model and connections.

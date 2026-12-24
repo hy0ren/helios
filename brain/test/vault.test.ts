@@ -174,3 +174,12 @@ test('write: tmp symlink not followed; tmp removed when rename fails', async () 
   await assert.rejects(v3.write('Knowledge/d.md', fm, 'x'));
   assert.deepEqual((await readdir(dir)).sort(), ['d.md', 'victim.txt']);
 });
+
+test('list can step over unreadable notes, naming each one; by default it still refuses', async () => {
+  const v = new Vault(join(await mkdtemp(join(tmpdir(), 'vault-')), 'Helios')); await v.ensureLayout();
+  await v.write('Chats/good.md', { id: 'good', type: 'chat', sensitivity: 'cloud', source: { kind: 'user', ref: 'x' } }, 'ok');
+  await writeFile(join(v.root, 'Chats/bad.md'), 'no frontmatter here');
+  await assert.rejects(v.list('Chats'), /Invalid frontmatter/);
+  const bad: string[] = [];
+  assert.deepEqual((await v.list('Chats', p => bad.push(p))).map(n => n.fm.id), ['good']); assert.deepEqual(bad, ['Chats/bad.md']);
+});

@@ -24,7 +24,8 @@ import { homedir } from 'node:os';
 import { createAdapters } from './hub/adapters/index.ts';
 import { createMaster, importAll } from './hub/master.ts';
 import { createHub, linkHermesSkills } from './hub/sync.ts';
-import { isSchedule } from './scheduler.ts';
+import { syncAgentSchedules } from './agent-schedules.ts';
+import { eventsBetween } from './calendar.ts';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -318,7 +319,7 @@ const needs = (id: string) => { const c = connectors.records().find(r => r.id ==
 const herald = createDaily({ vault, log, models, local: streamLocal, sources: {
   commitments: () => commitments(vault, index.list('notes')),
   mail: async () => { needs('gmail'); return index.list('mail') as any[]; },
-  events: async date => { needs('gcal'); return (index.list('events') as any[]).filter(e => e.date === date); },
+  events: async date => { needs('gcal'); return eventsBetween(index.list('events') as any[], date, date); },
   holdings: async () => index.list('holdings') as any[],
   quotes: () => markets.quotes(),
   headlines: () => headlines(),
@@ -331,7 +332,7 @@ const herald = createDaily({ vault, log, models, local: streamLocal, sources: {
 } });
 const reviews = createReviews({ vault, sources: {
   transactions: async (from, to) => (plaid?.transactions() as any[] ?? []).filter(t => t.date >= from && t.date <= to),
-  events: async (from, to) => (index.list('events') as any[]).filter(e => e.date >= from && e.date <= to),
+  events: async (from, to) => eventsBetween(index.list('events') as any[], from, to),
   activities: async (from, to) => { const all = connectorCache.activities(); return mergeActivities(all.filter(a => a.source === 'strava'), all.filter(a => a.source === 'garmin')).filter(a => a.start.slice(0, 10) >= from && a.start.slice(0, 10) <= to); },
 } });
 // Herald fetches news and quotes, so it is off whenever connectors are (tests, offline setups).
@@ -382,12 +383,10 @@ capsTimer.unref();
 // Herald's and Sync's schedules are native jobs (the briefing; the tool hub check); 'ask' and 'always' agents run on request.
 // Like Herald, off whenever connectors are (tests, offline setups), so a fresh brain logs no catch-up run.
 if (connectorsEnabled) scheduler.add({ id: 'sync-check', when: 'daily 08:00', run: async () => { await hubSync.check(); await refreshTools(); } });
-if (agentUser) for (const a of agents.list()) {
-  if (a.id === 'herald' || a.id === 'sync' || !isSchedule(a.cadence)) continue;
-  scheduler.add({ id: `agent-${a.id}`, when: a.cadence, run: async () => {
-    const now = agents.get(a.id);
-    if (now && !now.paused && now.cadence === a.cadence) await runner.createJob({ agent: a.id, task: `Scheduled ${now.role.toLowerCase()} run` });
-  } });
+if (agentUser) {
+  const agentSchedules = (catchUp?: boolean) => syncAgentSchedules({ scheduler, agents, run: async a => { await runner.createJob({ agent: a.id, task: `Scheduled ${a.role.toLowerCase()} run` }); } }, catchUp);
+  agentSchedules(true);
+  index.onChange(type => { if (type === 'agents') void agents.load().then(() => agentSchedules()).catch(e => console.error('helios: agent schedules', (e as Error).message)); });
 }
 // New agents get a workspace from ops/agent-user.sh, as root through sudoers (Daniel's ops step). Always the root-owned
 // copy setup installs: sudoers allows only that one, never the repo's, which anything running as Daniel could edit.

@@ -198,3 +198,12 @@ test('a chat subtitle dates the chat by its local day, not UTC', async () => {
   assert.equal(sub.slice(0, 10), localDay(new Date(created)));
   assert.match(sub, /^\d{4}-\d{2}-\d{2} · /);
 });
+
+test('day labels follow the calendar, not the day the brain started', async t => {
+  const index = new Index(':memory:'), at = new Date(); at.setDate(at.getDate() - 1); at.setHours(23, 30);
+  t.mock.timers.enable({ apis: ['Date'], now: at });
+  index.apply({ id: 'n1', at: at.toISOString(), type: 'notify', title: 'Late' } as any); index.apply({ id: 'r1', at: at.toISOString(), type: 'run', agent: 'scout', title: 'Ran' } as any);
+  assert.equal((index.list('notifications')[0] as any).day, 'Today'); assert.equal((index.list('runs')[0] as any).d, 0);
+  t.mock.timers.tick(2 * 3_600_000);
+  assert.match((index.list('notifications')[0] as any).day, /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)$/); assert.equal((index.list('runs')[0] as any).d, -1);
+});

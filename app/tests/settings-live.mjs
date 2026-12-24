@@ -391,8 +391,13 @@ try {
   assert.equal(await sd.locator('[data-set="v:voice"]').inputValue(), 'am_adam', 'a rejected save restores the saved value');
   await page.unroute('**/api/voice/settings', rejectVoice);
   await page.evaluate(() => Helios.navigate('settings', 'models'));
-  await sd.locator('[data-set="m:claude"]').selectOption('claude-opus-5-5');
-  await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.claude === 'claude-opus-5-5');
+  await sd.locator('[data-set="m:claude"]').selectOption('claude-opus-5-6');
+  await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.claude === 'claude-opus-5-6');
+  await page.evaluate(() => Helios.call('PATCH', '/api/model-choices', { claude: 'claude-opus-5-5' })); await page.reload();
+  await page.waitForFunction(() => window.Helios?.current?.section); await page.evaluate(() => Helios.navigate('command', 'usage'));
+  await page.waitForFunction(() => Helios.current.page === 'usage'); await page.evaluate(() => Helios.navigate('settings', 'models'));
+  await sd.locator('[data-set="m:claude"]').waitFor();
+  assert.equal(await sd.locator('[data-set="m:claude"]').inputValue(), 'claude-opus-5-5', 'a saved model that left the list still shows as the choice');
   await page.evaluate(() => Helios.navigate('settings', 'privacy'));
   assert.match(await sd.textContent(), /Stays on this Mac/);
   assert.ok(await sd.locator('[data-permission-open]').count() > 5);

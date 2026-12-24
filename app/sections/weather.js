@@ -290,7 +290,8 @@
 
   /* the timeline you drag, with Daniel's own plans staked along it at their hour */
   function stakes(D) {
-    const list = (H.data && H.data.list('events')) || [], now = Date.now(), end = (D.t0 + D.span) * 1000 - 3600e3;
+    const now = Date.now(), end = (D.t0 + D.span) * 1000 - 3600e3, day = t => new Date(t).toLocaleDateString('en-CA');
+    const list = H.data ? H.eventsBetween(H.data.list('events').filter(o => o.date), day(now), day(end)) : [];
     const ms = (o) => { const [y, m, d] = String(o.date).split('-').map(Number); return new Date(y, m - 1, d).getTime() + (o.s || 0) * 60e3; };
     const up = list.filter(o => !o.allDay && o.date && Number.isFinite(o.s)).map(o => ({ o, t: ms(o) })).filter(e => e.t >= now && e.t <= end).sort((a, b) => a.t - b.t).slice(0, 6);
     return up.map((e, i) => {

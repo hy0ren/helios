@@ -40,15 +40,7 @@
 
   /* occurrences of every event (repeats expanded) between two date keys, inclusive */
   function between(from, to) {
-    const out = [];
-    const st = S();
-    st.events.forEach(o => {
-      const step = o.repeat === 'daily' ? 1 : o.repeat === 'weekly' ? 7 : 0;
-      if (!step) { if (o.date >= from && o.date <= to) out.push({ ...o }); return; }
-      let k = o.date;
-      if (k < from) k = addD(k, Math.ceil(diff(k, from) / step) * step);
-      for (; k <= to; k = addD(k, step)) out.push({ ...o, date: k });
-    });
+    const st = S(), out = H.eventsBetween(st.events, from, to);
     st.props.forEach(p => { if (p.ev.date >= from && p.ev.date <= to) out.push({ ...p.ev, prop: p }); });
     return out.sort((a, b) => a.date.localeCompare(b.date) || (a.allDay ? -1 : b.allDay ? 1 : a.s - b.s));
   }

@@ -88,7 +88,7 @@ export async function readGoals(vault: Vault): Promise<{ limits: Record<string, 
 export async function setBasis(vault: Vault, index: Pick<Index, 'upsert'>, id: string, lots: { sh: number; px: number; date: string }[] | null): Promise<object | null | 'invalid'> {
   if (lots !== null && (!Array.isArray(lots) || !lots.length || lots.length > 200 || lots.some(l => !l || Object.keys(l).some(k => !['sh', 'px', 'date'].includes(k))
     || !(typeof l.sh === 'number' && l.sh > 0 && Number.isFinite(l.sh)) || !(typeof l.px === 'number' && l.px >= 0 && Number.isFinite(l.px)) || typeof l.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(l.date)))) return 'invalid';
-  const n = (await vault.list('Pillars/Financial/Holdings')).find(x => x.fm.type === 'holding' && x.fm.id === id);
+  const n = (await vault.list('Pillars/Financial/Holdings', () => {})).find(x => x.fm.type === 'holding' && x.fm.id === id);
   if (!n) return null;
   const { basisOverride, ...fm } = n.fm as any;
   const note = await vault.write(n.path, (lots ? { ...fm, basisOverride: lots } : fm) as never, n.body);
@@ -103,7 +103,7 @@ export function createFinance(d: { vault: Vault; index: Pick<Index, 'list'>; tra
   let bench: { at: number; v: Awaited<ReturnType<typeof vsBenchmark>> } | null = null;
   async function view() {
     const now = d.now?.() ?? new Date(), txs = d.transactions();
-    const savings = (await d.vault.list('Pillars/Financial/Accounts')).filter(n => n.fm.type === 'account' && n.fm.sub === 'savings' && !n.fm.gone);
+    const savings = (await d.vault.list('Pillars/Financial/Accounts', () => {})).filter(n => n.fm.type === 'account' && n.fm.sub === 'savings' && !n.fm.gone);
     const hysa = savings.reduce((s, n) => s + (Number(n.fm.current ?? n.fm.cash) || 0), 0), spend = monthlySpend(txs, now);
     if (d.benchmark && (!bench || +now - bench.at > 6 * 3_600_000)) {
       const holdings = (d.index.list('holdings') as { t: string; sh: number }[]);

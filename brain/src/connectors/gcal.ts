@@ -4,6 +4,7 @@ import type { Index } from '../index-db.ts';
 import type { EventLog } from '../log.ts';
 import type { createPolicy, Approval } from '../policy.ts';
 import { NeedsSignIn, timeoutSignal, type ConnectorDef } from './base.ts';
+import { localDay } from '../dates.ts';
 import { calendarsFrom, fromGoogle, toGoogle, patchFor, validEvent, eventRecord, eventId, CALS, type CalendarConfig, type CalendarEvent } from '../calendar.ts';
 
 export class CalendarError extends Error { status: number; constructor(status = 503, message = 'Calendar unavailable') { super(message); this.status = status; } }
@@ -45,11 +46,26 @@ export function createGcal(o: Options) {
     const mapped = fromGoogle(g, calendar);
     const id = mapped?.id ?? eventId(calendar.googleId, g.id), prior = existing(id);
     if (!mapped) { if (prior) await o.vault.remove(prior); o.index.remove('events', id); return null; }
-    const note = await o.vault.write(mapped.path, mapped.fm as any, mapped.body);
+    // Days taken out of the series one at a time come as separate items, so an edit to the series keeps the ones already known.
+    const moved = prior ? (await o.vault.read(prior).catch(() => null))?.fm.moved : undefined;
+    const note = await o.vault.write(mapped.path, { ...mapped.fm, ...(moved ? { moved } : {}) } as any, mapped.body);
     // A date change moves the note between month folders; the old copy goes after the new one is safe.
     if (prior && prior !== mapped.path) await o.vault.remove(prior);
     o.index.upsert('events', eventRecord(note), note);
     return note;
+  }
+
+  // One day of a series that was cancelled or changed on its own: the series stops showing on that day (a changed one has its own note).
+  async function skipDay(g: any, calendar: CalendarConfig) {
+    const was = g?.originalStartTime, day = typeof was?.date === 'string' ? was.date : typeof was?.dateTime === 'string' && Number.isFinite(Date.parse(was.dateTime)) ? localDay(new Date(was.dateTime)) : '';
+    const path = existing(eventId(calendar.googleId, g.recurringEventId));
+    if (!day || !path) return;
+    const series = await o.vault.read(path).catch(() => null);
+    if (!series) return;   // unreadable: it isn't on the calendar either, and one bad note never stops the sync
+    const moved = Array.isArray(series.fm.moved) ? series.fm.moved as string[] : [];
+    if (moved.includes(day)) return;
+    const note = await o.vault.write(path, { ...series.fm, moved: [...moved, day].sort() } as any, series.body);
+    o.index.upsert('events', eventRecord(note), note);
   }
 
   async function dropNotes(drop: (calendarId: unknown) => boolean) {
@@ -61,20 +77,21 @@ export function createGcal(o: Options) {
 
   async function syncCalendar(calendar: CalendarConfig, state: Record<string, string>, signal?: AbortSignal) {
     const base = `calendars/${encodeURIComponent(calendar.googleId)}/events?maxResults=250&showDeleted=true`;
-    let token = state[calendar.googleId], page = '', pages = 0;
+    let token = state[calendar.googleId], page = '', pages = 0, exceptions: any[] = [];
     while (true) {
       if (++pages > 40) throw new CalendarError();
       const r = await call(base + (token ? `&syncToken=${encodeURIComponent(token)}` : '') + (page ? `&pageToken=${encodeURIComponent(page)}` : ''), { signal });
       if (r.status === 410 && token) {
         // Sync token expired: drop this calendar's imported notes and pull everything again.
         await dropNotes(id => id === calendar.googleId);
-        token = ''; page = ''; pages = 0; continue;
+        token = ''; page = ''; pages = 0; exceptions = []; continue;
       }
       if (r.status !== 200 || !Array.isArray(r.value?.items)) throw new CalendarError();
       if (signal?.aborted) throw new CalendarError();
-      for (const g of r.value.items) await apply(g, calendar);
+      for (const g of r.value.items) { await apply(g, calendar); if (typeof g.recurringEventId === 'string') exceptions.push(g); }
       if (r.value.nextPageToken) { page = r.value.nextPageToken; continue; }
       if (typeof r.value.nextSyncToken !== 'string') throw new CalendarError();
+      for (const g of exceptions) await skipDay(g, calendar);   // last: a series can arrive after its own exceptions
       return r.value.nextSyncToken as string;
     }
   }
@@ -82,11 +99,12 @@ export function createGcal(o: Options) {
     const { note, calendars } = await config();
     if (!calendars.length) return;
     // Event notes gained attendee emails in Phase 4; one full pull refills them for events already synced.
-    const backfill = note?.fm.attendeesStored !== true;
+    // The same goes for repeat rules (Dec 24).
+    const backfill = note?.fm.attendeesStored !== true || note.fm.rulesStored !== true;
     const state: Record<string, string> = backfill ? {} : { ...(note?.fm.syncState as Record<string, string> ?? {}) };
     for (const calendar of calendars) state[calendar.googleId] = await syncCalendar(calendar, state, options.signal);
     // The cursor is committed only after every page was applied.
-    await o.vault.write(CONFIG, { ...note!.fm, syncState: state, attendeesStored: true } as any, note!.body);
+    await o.vault.write(CONFIG, { ...note!.fm, syncState: state, attendeesStored: true, rulesStored: true } as any, note!.body);
   });
 
   // Google's own calendar list; only calendars in it can be chosen, under the names Google gives them.
@@ -114,7 +132,7 @@ export function createGcal(o: Options) {
     const same = (id: unknown) => picked.some(p => p.googleId === id);
     await dropNotes(id => !same(id));
     const kept = Object.entries((note?.fm.syncState ?? {}) as Record<string, string>).filter(([id]) => picked.some(p => p.googleId === id && before.some(b => b.googleId === id && b.cal === p.cal)));
-    const fm = note?.fm ?? { id: 'calendars', type: 'calendars', sensitivity: 'local', source: { kind: 'user', ref: 'calendars' }, attendeesStored: true };
+    const fm = note?.fm ?? { id: 'calendars', type: 'calendars', sensitivity: 'local', source: { kind: 'user', ref: 'calendars' }, attendeesStored: true, rulesStored: true };
     await o.vault.write(CONFIG, { ...fm, calendars: picked, syncState: Object.fromEntries(kept) } as any, note?.body ?? '');
   });
 

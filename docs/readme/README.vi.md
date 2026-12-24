@@ -19,9 +19,24 @@
 <b>Tiếng Việt</b>
 </p>
 
-Helios gom trò chuyện, tác nhân lập trình, ghi chú, lịch, email và thị trường vào một Brain duy nhất nằm trên máy Mac của bạn. Mở bằng ứng dụng Mac, điện thoại hay terminal, bạn đều tiếp tục cùng một cuộc trò chuyện.
+Helios gom trò chuyện, tác nhân lập trình, ghi chú, lịch, email và thị trường vào một Brain duy nhất nằm trên máy Mac của bạn. Mở bằng ứng dụng Mac, điện thoại hay terminal, bạn đều tiếp tục cùng một cuộc trò chuyện. **[Thử trong hai phút](#try)**
 
-Đây là một ngày thứ Ba với Helios. Mọi hình ảnh đều là ứng dụng thật chạy trên dữ liệu mẫu, theo giao diện sáng hoặc tối bạn đang dùng trên GitHub. **[Thử trong hai phút](#try)**
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="Bàn làm việc với một chiếc Mac nhỏ, Helios hiện trên màn hình và điện thoại"></picture>
+
+<p align="center"><sub>Khung cảnh bàn làm việc do AI tạo ra. Ứng dụng trên màn hình là thật, chạy với dữ liệu mẫu.</sub></p>
+
+## Những việc bạn có thể giao
+
+| Bạn nói | Bạn nhận được |
+| --- | --- |
+| “Email nào cần trả lời?” | Hai email cần trả lời, người gửi và một khung giờ để đề xuất |
+| “Tìm chỗ cho buổi chạy dài của tôi.” | Một khung giờ đề xuất trên lịch kèm lý do. Chỉ được thêm khi bạn chấp thuận |
+| “Viết tin nhắn sinh nhật cho Marcus.” | Bản nháp dựa trên ghi chú của bạn về Marcus. Gửi hay không là do bạn |
+| “Tối nay sửa các bài test đang lỗi.” | Báo cáo và bản vá để bạn xem vào buổi sáng |
+| “Tháng này tôi đã tiêu bao nhiêu?” | Câu trả lời từ mô hình trên máy Mac của bạn. Thông tin tài chính không đến mô hình đám mây |
+| `/debate gpt+claude Xem lại kế hoạch này.` | Một câu trả lời đã được các mô hình tranh luận, kèm những phản đối còn lại |
+
+Đây là một ngày thứ Ba với Helios. Mọi hình ảnh đều là ứng dụng thật chạy trên dữ liệu mẫu, theo giao diện sáng hoặc tối bạn đang dùng trên GitHub.
 
 > Bản gốc là [README](../../README.md) tiếng Anh. Ứng dụng và các tài liệu bên dưới hiện chỉ có tiếng Anh.
 
@@ -47,7 +62,19 @@ Mở một thư mục và cuộc trò chuyện dự án sẽ làm việc ngay tr
 
 Sự kiện tiếp theo còn tám phút và có hai việc đang chờ bạn, nên Command center nói điều đó trước. Giữ Ctrl để nói, hoặc gõ. Tác vụ, lịch, thị trường và mọi người nằm quanh quả cầu.
 
-<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/overview-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/overview-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/overview.dark.webp"><img src="assets/overview.light.webp" width="100%" alt="Command center: quả cầu nói trong khi tác vụ, lịch, thị trường và mọi người được cập nhật"></picture>
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/ask-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/ask-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/ask.dark.webp"><img src="assets/ask.light.webp" width="100%" alt="Command center: một cú nhấp chấp thuận việc cài đặt, rồi một câu hỏi được trả lời về hai email"></picture>
+
+### Chỉ cần đồng ý một lần
+
+Herald đã tìm được chỗ cho buổi chạy 19 dặm hôm thứ Bảy, trước giờ đi chợ nông sản. Mở đề xuất, đọc lý do rồi chấp thuận. Trước đó, lịch của bạn không thay đổi.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/calendar-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/calendar-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/calendar.dark.webp"><img src="assets/calendar.light.webp" width="100%" alt="Lịch: mở đề xuất chạy dài, đọc lý do và chấp thuận"></picture>
+
+### Giữ liên lạc với mọi người
+
+Thứ Sáu là sinh nhật Marcus và hai bạn đã năm tuần chưa gặp. Một cú nhấp là có bản nháp biết cả chuyện tập bán marathon.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/friend-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/friend-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/friend.dark.webp"><img src="assets/friend.light.webp" width="100%" alt="Trang tổng quan: một cú nhấp tạo bản nháp tin nhắn sinh nhật cho bạn bè"></picture>
 
 <img src="assets/sun-1330.svg" width="100%" alt="13:30">
 
@@ -78,6 +105,13 @@ Trên lịch có buổi chạy nhẹ sáu dặm. Kéo dòng thời gian dưới 
 Mỗi mảng công việc có một tòa nhà, mỗi tầng có một nhóm. Màu xanh là tác nhân đang làm việc, màu cam là đang chờ bạn. Giao việc cho ban đêm rồi đọc báo cáo vào buổi sáng. Xem một bản vá không bao giờ làm thay đổi mã của bạn.
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/rooms-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/rooms-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/rooms.dark.webp"><img src="assets/rooms.light.webp" width="100%" alt="Bên trong Helios HQ: các tác nhân đi giữa những chiếc bàn trên ba tầng, một tác nhân đang chờ chấp thuận"></picture>
+
+## Còn nhiều hơn trong cùng ứng dụng
+
+<table>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-markets.dark.webp"><img src="assets/more-markets.light.webp" width="100%" alt="Thị trường với biểu đồ trực tiếp"></picture><br>Thị trường với biểu đồ trực tiếp</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-team.dark.webp"><img src="assets/more-team.light.webp" width="100%" alt="Kênh nơi các tác nhân báo cáo công việc"></picture><br>Kênh nơi các tác nhân báo cáo công việc</td></tr>
+<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="Mọi tác vụ, đang chạy hay đang chờ"></picture><br>Mọi tác vụ, đang chạy hay đang chờ</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="Hồ sơ ứng tuyển và hạn chót"></picture><br>Hồ sơ ứng tuyển và hạn chót</td></tr>
+</table>
 
 ## Biết rõ điều gì rời khỏi máy Mac
 
