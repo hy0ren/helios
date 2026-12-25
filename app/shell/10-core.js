@@ -644,8 +644,9 @@
       try { const c = view.mount(el, ctx); if (typeof c === 'function') cleanup = c; }
       catch (e) { record(`View ${sec.id}/${page} mount failed: ${e.stack || e.message}`); }
     }
-    if (focused && identity.length) {
-      const replacement = Array.from(el.querySelectorAll(focused.tagName)).find(node =>
+    // A view that keeps its nodes (the chat windows) has the focused one itself: a lookalike may sit in another window.
+    if (focused && (identity.length || el.contains(focused))) {
+      const replacement = el.contains(focused) ? focused : Array.from(el.querySelectorAll(focused.tagName)).find(node =>
         identity.every(a => node.getAttribute(a.name) === a.value));
       if (replacement) {
         replacement.focus({ preventScroll: true });

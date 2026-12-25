@@ -4252,6 +4252,14 @@ try {
     assert.match(new URL(response.url()).pathname,/\/messages$/,`"${text}" starts a turn instead of steering one`);
     assert.equal(response.status(),202);
   };
+  // Live data re-renders the page: focus stays in this window, not on the same button in another one.
+  assert.ok(await page.locator('.ws-win').count()>1);
+  await cloneWin.getByRole('button',{name:'Attach image',exact:true}).focus();
+  assert.equal(await page.evaluate(()=>{
+    const button=document.activeElement;
+    Helios.rerender();
+    return document.activeElement===button&&!!button.closest('.ws-win.focus');
+  }),true,'re-rendering keeps focus in its window');
   await sendClone('Steering fixture');
   await steer.waitFor();
   assert.equal(await steer.getAttribute('aria-keyshortcuts'),modifier+'+Enter');
@@ -4288,6 +4296,11 @@ try {
   steerGate.open();
   await steerRejected;
   await page.waitForFunction(()=>document.querySelector('.ws-win.focus .ws-dock textarea')?.value==='Keep this follow-up');
+  // The refusal's toast lies over the composer, and stays while the pointer is on it.
+  const refused=page.locator('.toast').filter({hasText:'This turn could not accept the follow-up'});
+  await refused.waitFor();
+  await page.mouse.move(0,0);
+  await refused.waitFor({state:'detached'});
   await page.evaluate(()=>Helios.prefs.set('sendShortcut','enter'));
   console.log('workspace: steering stays in the active turn and unsuccessful follow-ups return to the composer');
   await steer.waitFor({state:'hidden'});
