@@ -696,6 +696,7 @@ export async function createHarness(deps: Dependencies) {
     async function finish(outcome: Exclude<Outcome, 'interrupted'>) {
       const completed = await mutate(async () => {
         if (!current()) return false;
+        active.steerClosed = true;   // a window reloads on done, before the turn is cleared: it must not offer to steer it
         await emit(s, { t: 'done', outcome, ...(active.denied.length ? { deniedTools: [...active.denied] } : {}) }, m.id);
         if (!config.noninteractive && ownPrompt(m)) await notifyProject(config.id, outcome === 'success' ? 'done' : 'warn');
         return true;

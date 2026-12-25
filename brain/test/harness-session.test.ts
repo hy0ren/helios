@@ -1900,3 +1900,21 @@ test('comparison gates each worktree independently', {skip:process.platform!=='d
   assert.deepEqual(calls,['compare']);
   assert.equal(f.harness.get(b).worktreeSetup,'pending');
 });
+
+for(const outcome of ['success','error'])test(`a turn that announced its end (${outcome}) can no longer be steered`,async t=>{
+  const f=await fixture(t,()=>({steering:true,async *turn(){
+    yield {t:'backend',target:'local-coder',reason:'Fixture'};
+    if(outcome==='error')throw Error('Fixture failure');
+  },close(){}}));
+  const {id}=await f.harness.create({cwd:f.dir,backend:'Local coder',mode:'plan'});
+  const seen:Record<string,unknown>={}, late:Promise<boolean>[]=[];
+  f.harness.subscribe(id,event=>{
+    if(event.t!=='backend'&&event.t!=='done')return;
+    seen[event.t]=f.harness.get(id).steerTurnId;
+    if(event.t==='done')late.push(f.harness.steer(id,event.turnId,'Too late',false));
+  });
+  const {turnId}=await f.harness.send(id,'Go');
+  await idle(f.harness,id);
+  assert.deepEqual(seen,{backend:turnId,done:undefined});
+  assert.deepEqual(await Promise.all(late),[false]);
+});

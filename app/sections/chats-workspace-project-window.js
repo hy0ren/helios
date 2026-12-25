@@ -109,15 +109,21 @@
         hidePermissions: own(s.backend),
       });
     }
-    async function refreshGitBar() {
+    /* A browser holds six connections to the brain: one Git request at a time, so slow ones can't hold up the turn's own status. */
+    let gitBarRefresh = null, gitBarStale = false;
+    function refreshGitBar() {
+      gitBarStale = true;
+      gitBarRefresh ??= (async () => {
+        while (gitBarStale) { gitBarStale = false; await readGitBar(); }
+      })().finally(() => { gitBarRefresh = null; });
+    }
+    async function readGitBar() {
       if (!node.isConnected) return;
       const isLinked = !!(s?.projectRoot && s.cwd && s.projectRoot !== s.cwd);
       try {
-        const [status, wtRes, basesRes] = await Promise.all([
-          H.call('GET', `${BASE}/${id}/git`).catch(() => null),
-          H.call('GET', `${BASE}/${id}/git?worktrees=1`).catch(() => null),
-          s?.cwd ? H.call('POST', '/api/harness/projects/worktree-bases', { folder: s.cwd }).catch(() => null) : null,
-        ]);
+        const status = await H.call('GET', `${BASE}/${id}/git`).catch(() => null);
+        const wtRes = await H.call('GET', `${BASE}/${id}/git?worktrees=1`).catch(() => null);
+        const basesRes = s?.cwd ? await H.call('POST', '/api/harness/projects/worktree-bases', { folder: s.cwd }).catch(() => null) : null;
         if (!node.isConnected) return;
         const branch = status?.branch || basesRes?.branch || '';
         const worktrees = Array.isArray(wtRes?.worktrees) ? wtRes.worktrees : [];

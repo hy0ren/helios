@@ -4245,7 +4245,13 @@ try {
   const cloneWin=page.locator('.ws-win.focus'), steer=cloneWin.getByRole('button',{name:'Steer',exact:true});
   const modifier=process.platform==='darwin'?'Meta':'Control';
   await page.evaluate(()=>Helios.prefs.set('sendShortcut','enter'));
-  const sendClone=async text=>{await cloneComposer.fill(text);await cloneWin.getByRole('button',{name:'Send',exact:true}).click();};
+  const sendClone=async text=>{
+    const sent=page.waitForResponse(r=>r.request().method()==='POST'&&/\/(messages|steer\/[^/]+)$/.test(new URL(r.url()).pathname)&&r.url().includes(cloneId));
+    await cloneComposer.fill(text);await cloneWin.getByRole('button',{name:'Send',exact:true}).click();
+    const response=await sent;
+    assert.match(new URL(response.url()).pathname,/\/messages$/,`"${text}" starts a turn instead of steering one`);
+    assert.equal(response.status(),202);
+  };
   await sendClone('Steering fixture');
   await steer.waitFor();
   assert.equal(await steer.getAttribute('aria-keyshortcuts'),modifier+'+Enter');
@@ -4285,9 +4291,21 @@ try {
   await page.evaluate(()=>Helios.prefs.set('sendShortcut','enter'));
   console.log('workspace: steering stays in the active turn and unsuccessful follow-ups return to the composer');
   await steer.waitFor({state:'hidden'});
+  // Slow Git must not use up the browser's six connections: the window asks for it one request at a time.
+  let gitOpen=0, gitMost=0, gitAsked=0;
+  const slowGit=async route=>{
+    gitAsked++; gitMost=Math.max(gitMost,++gitOpen);
+    await wait(300); gitOpen--;
+    await route.continue();
+  };
+  const gitBarCall=url=>url.pathname.endsWith('/worktree-bases')||url.pathname.endsWith(`/${cloneId}/git`)&&url.searchParams.has('worktrees');
+  await page.route(gitBarCall,slowGit);
   steerGate=gate();
   await sendClone('Finish before steering fixture');
   await steer.waitFor();
+  await until(()=>gitAsked>=2,'Git refreshed');
+  await page.unroute(gitBarCall,slowGit);
+  assert.equal(gitMost,1);
   await cloneComposer.fill('/clear');
   await cloneComposer.press(modifier+'+Enter');
   await cloneWin.locator('.ws-context-reset').getByText('New agent session',{exact:true}).waitFor();
@@ -4297,6 +4315,9 @@ try {
   await cloneWin.getByText('Provider history entries: 0',{exact:true}).waitFor();
   assert.ok(harness.events(cloneId).every(e=>e.t!=='user' || e.v!=='/clear'));
 
+  // This turn must be a new one: wait for the last to be over, not just for its answer.
+  await until(()=>harness.get(cloneId).state==='idle','the turn after the reset ended');
+  await steer.waitFor({state:'hidden'});
   await page.evaluate(()=>Helios.prefs.set('projectFollowup','steer'));
   await sendClone('Steering fixture');
   const queueOverride=cloneWin.getByRole('button',{name:'Queue',exact:true});
