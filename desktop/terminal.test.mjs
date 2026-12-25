@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, linkSync, lstatSync, mkdtempSync, realpathSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -45,6 +45,35 @@ test('a desktop terminal runs the configured shell as a single executable path',
   const invalid=await run('shell with spaces');
   assert.equal(invalid.code,1);
   assert.match(invalid.output,/absolute path to an executable/);
+});
+
+test('closing a terminal ends jobs that ignore hangup, even when short sleeps run long', {skip:process.platform!=='darwin'}, async t => {
+  const dir=mkdtempSync(join(tmpdir(),'helios-pty-stop-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const pty=join(dir,'pty.py');
+  const source=readFileSync(new URL('./terminal/pty.py',import.meta.url),'utf8');
+  writeFileSync(pty,source.replace('stopping = False','stopping = False\n_sleep = time.sleep\ntime.sleep = lambda s: _sleep(max(s, 0.15))'));
+  const child=spawn('/usr/bin/python3',['-I',pty,'80','24'],{
+    cwd:dir,env:{PATH:process.env.PATH,HOME:dir,HELIOS_TERMINAL_SHELL:'/bin/bash'},stdio:['pipe','pipe','pipe','pipe'],
+  });
+  let output='', job;
+  t.after(()=>{ child.kill('SIGKILL'); if (job) try { process.kill(job,'SIGKILL'); } catch {} });
+  const closed=new Promise(resolve=>child.once('close',resolve));
+  await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(Error('The background job did not start: '+output)),10_000);
+    child.stdout.setEncoding('utf8').on('data',chunk=>{
+      output+=chunk;
+      job=Number(/\nbackground-pid:(\d+)\r?\n/.exec(output)?.[1]);
+      if (job) { clearTimeout(timeout); resolve(); }
+    });
+    child.stdin.write(`/bin/sh -c 'trap "" HUP TERM; printf "\\nbackground-pid:%s\\n" "$$"; exec /bin/sleep 30' &\n`);
+  });
+  const started=performance.now();
+  child.kill('SIGTERM');
+  await closed;
+  assert.ok(performance.now()-started<2500,'the terminal stops promptly');
+  // Dead is enough: a zombie only waits for its new parent to collect it.
+  assert.match(spawnSync('/bin/ps',['-p',String(job),'-o','state='],{encoding:'utf8'}).stdout.trim(),/^(Z.*)?$/,'the job is gone');
 });
 
 test('project servers are TCP listeners owned by the requested terminal tree', () => {

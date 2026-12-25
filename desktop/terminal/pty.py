@@ -216,12 +216,14 @@ finally:
                     os.kill(candidate, number)
             except OSError:
                 pass
-        for _ in range(10):
+        # By the clock: short sleeps can run long on a busy Mac, and SIGKILL must still get its turn.
+        grace = time.monotonic() + 0.2
+        while True:
             if result is None:
                 ended, status = os.waitpid(pid, os.WNOHANG)
                 if ended:
                     result = os.waitstatus_to_exitcode(status)
-            if result is not None and not session_processes(pid):
+            if (result is not None and not session_processes(pid)) or time.monotonic() >= grace:
                 break
             time.sleep(0.02)
         if result is not None and not session_processes(pid):

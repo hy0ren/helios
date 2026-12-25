@@ -150,7 +150,8 @@ export function registerProjectTerminals({ app, getWindow, isMainPage, folder, r
     if (!child || tab.status === 'Stopping shell…') return;
     tab.status = 'Stopping shell…';
     child.kill('SIGTERM');
-    const deadline = setTimeout(() => child.kill('SIGKILL'), 1500);
+    // Only the helper can end the shell's background jobs, so killing it is the last resort.
+    const deadline = setTimeout(() => child.kill('SIGKILL'), 5000);
     deadline.unref();
     child.once('close', () => clearTimeout(deadline));
   }

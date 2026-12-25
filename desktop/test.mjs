@@ -1368,7 +1368,9 @@ print('paging-fixture:' + data.hex())
     await new Promise(resolve=>setTimeout(resolve,40));
     processState=childState();
   }
-  assert.ok(!processState || processState.startsWith('Z'), 'Closing a terminal tab ends its background jobs');
+  assert.ok(!processState || processState.startsWith('Z'), 'Closing a terminal tab ends its background jobs\n' +
+    spawnSync('/bin/ps',['-axo','pid,ppid,pgid,state,etime,command'],{encoding:'utf8'}).stdout.split('\n')
+      .filter(line=>line.trim().startsWith(backgroundPid+' ')||line.includes('terminal/pty.py')).join('\n'));
   assert.equal(await terminalEval("testControl('line',\"printf '\\\\n%s%s\\\\n' 'surviving-' 'shell'\").then(r=>r.ok)"),true);
   await waitTerminal("document.getElementById('output').textContent.includes('\\nsurviving-shell')");
   const leftPane = await selectedTerminal();
