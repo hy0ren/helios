@@ -6,6 +6,21 @@ The companion uses the same owner-only brain socket and saved chats as the app. 
 
 Collapsing preserves drafts and an active reply. A reply continues streaming and saving while the orb is collapsed. Switching chat preserves that chat's draft, including whether it contains local dictation. Sending still requires an explicit Send or Enter; Shift + Enter adds a line.
 
+## Invisible chats
+
+Pick **Invisible chat** in the list. Nothing is saved: the conversation lives in the popup, survives collapsing, and is gone once you pick another chat or quit. The model that answers still receives it, under that provider's own terms.
+
+## Hide from screen sharing
+
+Turn it on with the eye button, the menu bar icon, **View → Hide from screen sharing**, or **Control + Option + Command + I**. Helios asks macOS to leave all its windows out of captures, drops its Dock icon, and leaves no orb on screen. While it's on, hold **Control + Option + Command** and press:
+
+- **H** to show or hide Helios without taking focus
+- **Return** to open it and read the screen
+- the **arrow keys** to move it
+- **P** to let clicks pass through it, and again to use it
+
+**This can't be guaranteed on a current Mac.** Apps that record through Apple's ScreenCaptureKit ignore the setting, and Apple offers no way around it. Do a test share first. Sharing one window instead of the whole screen always leaves Helios out.
+
 ## Local dictation
 
 Audio stays on the Mac. Dictation records at most 30 seconds, converts to mono 16 kHz WAV in memory and calls only `http://127.0.0.1:4120/inference`, the whisper.cpp service named in the Phase 7 plan. No speech-recognition cloud service or model API is used. Spoken turns send on release; the Dictate button instead puts the transcript in the box to edit before sending. Dictated text in either mode forces a local model even if a cloud choice is selected. Microphone permission is limited to the companion's main frame, audio input only. Closing/hiding/collapsing or switching chat cancels recording and discards pending transcription results.
@@ -35,7 +50,7 @@ Daniel must grant Screen Recording permission to Helios/the development runtime 
 All tests use synthetic data and temporary sockets; native permissions/accounts/stores are not accessed.
 
 ```sh
-PATH=/opt/homebrew/opt/node@24/bin:$PATH node --test desktop/context.test.mjs desktop/dictation.test.mjs desktop/audio.test.mjs
+PATH=/opt/homebrew/opt/node@24/bin:$PATH node --test desktop/invisible.test.mjs desktop/context.test.mjs desktop/dictation.test.mjs desktop/audio.test.mjs
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/companion.test.mjs
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node desktop/test.mjs
 ```

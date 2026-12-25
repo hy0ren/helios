@@ -33,7 +33,7 @@ STYLE_CLOSE = re.compile(r"</style", re.IGNORECASE)
 # Each entry maps one or more page roots (or a whole section) to its view scripts.
 BUNDLES = {
     "chats": (["chats"], ["chats-workspace-" + name for name in (
-        "attachments", "chat", "context", "file-preview", "graph",
+        "attachments", "chat", "context", "file-preview", "graph", "invisible",
         "project-diff", "project-files", "project-history", "project-review",
         "project-review-hosted", "project-window-preview", "project-window", "source")]),
     "pillars": (["pillars"], ["pillars", "pillars-plot", "wellness", "workmoney"]),

@@ -851,3 +851,7 @@ button.ws-fp-crumb:hover,button.ws-fp-crumb:focus-visible{background:var(--hover
 .ws-file-edit textarea{width:100%;min-height:180px;max-height:46vh;resize:vertical;font-family:var(--mono);white-space:pre}
 .ws-file-edit-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .ws-file-edit [data-edit-status]:empty{display:none}
+.sec-chats .ws-invisible-intro{max-width:46ch;margin:0 auto;padding:var(--s-6,32px) 0;color:var(--ink-3);font-size:var(--t-sm);text-align:center;text-wrap:pretty}
+.sec-chats .ws-invisible-intro h2{margin:8px 0 4px;color:var(--ink);font-size:var(--t-md);font-weight:600}
+.sec-chats .ws-invisible-intro p{margin:6px 0 0}
+.sec-chats .ws-invisible .composer{border-style:dashed}

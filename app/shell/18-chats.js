@@ -69,7 +69,7 @@
     if (H.workspace && H.workspace.newProject) sec.tree.unshift({ group: true, label: 'Projects', items: folders.concat(
       { add: 'ws-project', label: 'New project' }, { add: 'ws-organize-projects', label: 'Organize projects' },
       { add: 'ws-github-inbox', label: 'GitHub inbox' }) });
-    if (H.workspace) sec.tree.unshift({ add: 'ws-chat', label: 'New chat' });
+    if (H.workspace) sec.tree.unshift({ add: 'ws-chat', label: 'New chat' }, { add: 'ws-invisible', label: 'New invisible chat' });
     sec.def = (open[0] || list[0])?.id || 'start';
     if (H.buildTree && H.current.section) H.buildTree(false, false);
     if (!H.workspace && H.current.section === 'chats' && H.current.page !== 'start' && !list.some(c => c.id === H.current.page)) H.navigate('chats', sec.def);

@@ -44,6 +44,8 @@ if (remoteOrigin && documentURL===remoteOrigin+'/') {
   collapse: () => ipcRenderer.invoke('helios:companion', 'collapse'),
   hide: () => ipcRenderer.invoke('helios:companion', 'hide'),
   showApp: () => ipcRenderer.invoke('helios:companion', 'app'),
+  toggleInvisible: () => ipcRenderer.invoke('helios:companion', 'invisible'),
+  clickThrough: () => ipcRenderer.invoke('helios:companion', 'through'),
   state: () => ipcRenderer.invoke('helios:companion', 'state'),
   selection: value => ipcRenderer.invoke('helios:selection', value),
   capture: () => ipcRenderer.invoke('helios:capture'),

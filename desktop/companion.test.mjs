@@ -23,7 +23,7 @@ const server=createServer(async(req,res)=>{
  }
  if(req.url==='/api/chats')return json([{createdAt:'2026-10-30T00:00:00Z',updatedAt:'2026-10-30T00:00:00Z',type:'chat',id,title:'Existing work',sub:'Fixture chat',messages:[{role:'user',text:'Earlier prompt'}]}]);
  if(req.url==='/api/projects')return json([{id:'p1',title:'Fixture project',name:'Fixture project',line:'Fixture work',status:['ok','Active'],icon:'folder',ctx:'',next:'',building:null,agents:[],steps:[],notes:[],files:[],createdAt:'2026-10-30T00:00:00Z',updatedAt:'2026-10-30T00:00:00Z',provenance:{kind:'vault',ref:'Projects/Fixture.md'}}]);
- if(req.url==='/api/chat') {let text='';for await(const c of req)text+=c;posted.push(JSON.parse(text));res.writeHead(200,{'content-type':'text/event-stream'});res.write('event: meta\ndata: '+JSON.stringify({chatId:posted.at(-1).chatId||'chat-22222222-2222-2222-2222-222222222222',target:'local-general'})+'\n\nevent: text\ndata: {"t":"Fixture reply"}\n\n');setTimeout(()=>res.end('event: done\ndata: {}\n\n'),300);return;}
+ if(req.url==='/api/chat') {let text='';for await(const c of req)text+=c;posted.push(JSON.parse(text));res.writeHead(200,{'content-type':'text/event-stream'});res.write('event: meta\ndata: '+JSON.stringify({chatId:posted.at(-1).chatId||'chat-22222222-2222-2222-2222-222222222222',target:'local-general',...(posted.at(-1).invisible?{level:'local'}:{})})+'\n\nevent: text\ndata: {"t":"Fixture reply"}\n\n');setTimeout(()=>res.end('event: done\ndata: {}\n\n'),300);return;}
  if(req.url==='/api/health')return json({internet:false});
  if(req.url==='/api/stream') {res.writeHead(200,{'content-type':'text/event-stream'});res.write(': ok\n\n');return;}
  return json([]);
@@ -151,6 +151,46 @@ try{
  });
  await companion.waitForFunction(()=>document.querySelector('#chat-list button')!==window.oldFixtureChatButton);
  assert.equal(await companion.locator('#mic').getAttribute('aria-pressed'),'false');
+
+ // An invisible chat sends its own history, is never saved or selected, and is gone once another chat is picked.
+ await companion.locator('#chat').selectOption('invisible');
+ await companion.getByText('Nothing here is saved',{exact:false}).waitFor();
+ const quiet=async text=>{
+   const count=posted.length;await companion.locator('#message').fill(text);await companion.locator('#send').click();
+   await companion.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='Not saved.');assert.equal(posted.length,count+1);return posted.at(-1);
+ };
+ const firstTurn=await quiet('Quiet question');
+ assert.equal(firstTurn.invisible,true);assert.deepEqual(firstTurn.history,[]);assert.equal(firstTurn.chatId,undefined);
+ await companion.evaluate(()=>window.heliosDesktop.collapse());await app.evaluate(()=>globalThis.__heliosCompanion.open());
+ await companion.waitForFunction(()=>document.querySelectorAll('#transcript .entry').length===2);
+ const secondTurn=await quiet('Quiet follow-up');
+ assert.deepEqual(secondTurn.history,[{role:'user',text:'Quiet question'},{role:'assistant',text:'Fixture reply'}]);assert.equal(secondTurn.level,'local');
+ assert.equal((await companion.evaluate(()=>window.heliosDesktop.state())).selection.chatId,undefined);
+ assert.doesNotMatch(await companion.evaluate(()=>JSON.stringify({...localStorage})),/Quiet|invisible/);
+ await companion.locator('#chat').selectOption('');await companion.locator('#chat').selectOption('invisible');
+ assert.equal(await companion.locator('#transcript .entry').count(),0,'leaving an invisible chat ends it');
+ await companion.locator('#chat').selectOption('');
+
+ // Hiding from screen sharing covers every window, leaves no resting orb, and moves without a click.
+ await companion.locator('#invisible').click();
+ await companion.locator('#invisible[aria-pressed=true]').waitFor();
+ await companion.getByText('Some newer Mac apps can still capture it',{exact:false}).waitFor();
+ if(process.platform==='darwin')assert.deepEqual(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().map(w=>w.isContentProtected()&&w.isHiddenInMissionControl())),[true,true]);
+ assert.equal(await app.evaluate(({Menu})=>Menu.getApplicationMenu().getMenuItemById('invisible').checked),true);
+ await companion.screenshot({path:join(process.env.HELIOS_SHOTS||work,'companion-hidden.png')});
+ const spot=()=>app.evaluate(()=>globalThis.__heliosCompanion.window.getPosition());
+ const start=await spot();await app.evaluate(()=>globalThis.__heliosCompanion.nudge(80,40));
+ const moved=await spot();assert.deepEqual([moved[0]-start[0],moved[1]-start[1]],[80,40]);
+ await app.evaluate(()=>globalThis.__heliosCompanion.nudge(99999,0));await app.evaluate(()=>globalThis.__heliosCompanion.nudge(-80,0));
+ assert.ok((await spot())[0]>moved[0],'the screen edge stops it without banking the rest');
+ const shown=()=>app.evaluate(()=>globalThis.__heliosCompanion.window.isVisible());
+ await app.evaluate(()=>globalThis.__heliosCompanion.peek());assert.equal(await shown(),false);
+ await app.evaluate(()=>globalThis.__heliosCompanion.peek());await companion.locator('#message').waitFor({state:'visible'});assert.equal(await shown(),true);
+ await companion.locator('#through').click();await companion.locator('#popup.through').waitFor();
+ await companion.evaluate(()=>window.heliosDesktop.collapse());assert.equal(await shown(),false,'collapsing leaves nothing on screen');
+ await app.evaluate(()=>globalThis.__heliosCompanion.open());await companion.locator('#popup:not(.through)').waitFor();
+ await companion.locator('#invisible').click();await companion.locator('#unseen').waitFor({state:'hidden'});
+ await companion.evaluate(()=>window.heliosDesktop.collapse());assert.equal(await shown(),true,'the orb rests on screen again');
 
  // The replacement main window starts its own probe while the closed window's probe is outstanding.
  const closeMain=()=>app.evaluate(({BrowserWindow})=>new Promise(resolve=>{

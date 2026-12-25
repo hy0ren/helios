@@ -1471,7 +1471,9 @@
     if (!tree) return;
     const prefs = {};
     wins.forEach((w, k) => { if (w.pane.save) prefs[k] = w.pane.save(); });
-    try { localStorage.setItem(STORE, JSON.stringify({ tree, tabs: tabs.map(k => wins.get(k).leaf), focus: focusKey, prefs })); } catch (e) { /* private window: the layout just isn't kept */ }
+    /* invisible chats leave no trace, not even in the layout */
+    const kept = n => !n.dir ? (n.kind === 'invisible' ? null : n) : (a => (b => a && b ? { ...n, a, b } : a || b)(kept(n.b)))(kept(n.a));
+    try { localStorage.setItem(STORE, JSON.stringify({ tree: kept(tree), tabs: tabs.map(k => wins.get(k).leaf).filter(l => l.kind !== 'invisible'), focus: wins.get(focusKey)?.leaf.kind === 'invisible' ? '' : focusKey, prefs })); } catch (e) { /* private window: the layout just isn't kept */ }
   }
   addEventListener('pagehide', flush);
   function load() {
@@ -1479,7 +1481,7 @@
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(STORE)); } catch (e) { saved = null; }
     const ids = chatIds(), keys = new Set();
-    const keep = l => typeof l.kind === 'string' && typeof l.id === 'string' && factories.has(l.kind) && (l.kind !== 'chat' || !l.id || ids.has(l.id)) && !keys.has(key(l)) && keys.add(key(l));
+    const keep = l => typeof l.kind === 'string' && typeof l.id === 'string' && factories.has(l.kind) && l.kind !== 'invisible' && (l.kind !== 'chat' || !l.id || ids.has(l.id)) && !keys.has(key(l)) && keys.add(key(l));
     const prune = n => {
       if (!n || typeof n !== 'object') return null;
       if (!n.dir) return keep(n) ? Object.assign({ kind: n.kind, id: n.id }, typeof n.role === 'string' ? { role: n.role } : {}) : null;
@@ -1913,6 +1915,7 @@
     const tree = document.querySelector('#tree'), row = e => H.current.section === 'chats' && e.target.closest('.t-row[data-page]');
     tree.addEventListener('click', e => {
       if (e.target.closest('[data-add="ws-chat"]')) { e.preventDefault(); e.stopPropagation(); open({ kind: 'chat', id: '' }, e.metaKey || e.ctrlKey ? (e.altKey ? 'down' : 'right') : 'tab'); return; }
+      if (e.target.closest('[data-add="ws-invisible"]')) { e.preventDefault(); e.stopPropagation(); H.workspace.newInvisible?.(e.metaKey || e.ctrlKey ? (e.altKey ? 'down' : 'right') : 'tab'); return; }
       const r = row(e);
       if (!r || !(e.metaKey || e.ctrlKey)) return;
       e.preventDefault();

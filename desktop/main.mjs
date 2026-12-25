@@ -14,6 +14,7 @@ import { promisify } from 'node:util';
 import { createCompanion, companionAsset, preload } from './companion.mjs';
 import { brain as requestBrain, registerApprovals } from './approve.mjs';
 import { installMenu } from './menu.mjs';
+import { createInvisible } from './invisible.mjs';
 import { createRestartActions, restartBrain } from './restart.mjs';
 import { projectTerminalShortcut, registerProjectTerminals } from './project-terminal.mjs';
 import { registerProjectPreview } from './project-preview.mjs';
@@ -41,7 +42,7 @@ const external = (u) => {
 const GEO = new Set(['geolocation', 'geolocation-approximate']);
 const ALLOWED = new Set(['clipboard-sanitized-write']); // UI only copies (navigator.clipboard.writeText); WebAuthn needs no grant
 
-let win, companion;
+let win, companion, invisible;
 let refreshMenu = () => {};
 const owned = new Set();
 // Node's URL treats helios: as non-special (origin 'null'), so compare scheme and host instead of .origin.
@@ -245,6 +246,8 @@ function showDock() {
   if (process.platform !== 'darwin' || !app.dock) return;
   // A test run can never become the active app, so Daniel's typing elsewhere can't land in its windows.
   if (TEST) return app.setActivationPolicy('prohibited');
+  // Hidden from screen sharing: no Dock icon either. The menu bar icon still opens Helios.
+  if (invisible?.on) return app.setActivationPolicy('accessory');
   app.setActivationPolicy('regular');
   void app.dock.show().then(() => app.dock.setIcon(nativeImage.createFromPath(APP_ICON)))
     .catch(error => console.error('helios: could not show Dock icon', error));
@@ -366,14 +369,16 @@ else {
     registerProjectPreview({getWindow:()=>win,isMainPage,remoteOwner,folder:projectFolder,copyImage:TEST ? image=>{
       globalThis.__heliosPreviewCapture = {...image.getSize(),png:image.toPNG().subarray(0,8).toString('hex')};
     } : undefined});
+    invisible = createInvisible({ app, windows: () => BrowserWindow.getAllWindows(), file: join(app.getPath('userData'), 'invisible.json'), dock: showDock });
+    invisible.onChange(() => refreshMenu());
     createWindow();
     // Only the main window's own page may ask; the companion never approves.
     registerApprovals({ socket: SOCKET, ownSocket, test: TEST, trusted: isMainPage });
     if (!TEST || process.env.HELIOS_TEST_COMPANION === '1') {
-      companion = createCompanion({ app, owned, getMain: () => { if (!win || win.isDestroyed()) createWindow(); return win; }, external, test: TEST, restartActions });
+      companion = createCompanion({ app, owned, getMain: () => { if (!win || win.isDestroyed()) createWindow(); return win; }, external, test: TEST, restartActions, invisible });
       if (TEST) globalThis.__heliosCompanion = companion;
     }
-    refreshMenu = installMenu({ Menu, getMain: () => win, showMain, getCompanion: () => companion, restartActions });
+    refreshMenu = installMenu({ Menu, getMain: () => win, showMain, getCompanion: () => companion, restartActions, invisible });
     // The all-workspace companion can transform the process into a menu-bar-only app.
     showDock();
     // Only Helios's main-window and companion documents may use audio input; only the main window may read location (weather).

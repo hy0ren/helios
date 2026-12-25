@@ -22,7 +22,7 @@ function acceleratorFor(value, platform) {
   return key ? parts.map(part => part === 'Meta' && platform === 'darwin' ? 'Command' : modifiers[part]).concat(key).join('+') : '';
 }
 
-export function installMenu({ Menu, getMain, showMain, getCompanion, restartActions = [], platform = process.platform }) {
+export function installMenu({ Menu, getMain, showMain, getCompanion, restartActions = [], invisible, platform = process.platform }) {
   const commands = [];
   const fixed = new Set();
   let menu, applied = JSON.stringify(nativeDefaults);
@@ -50,7 +50,7 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
       { type: 'separator' }, { role: 'quit', label: 'Quit Helios' },
     ] },
     { label: 'File', submenu: [
-      action('new-chat', 'New chat'), action('new-chat-tab', 'New chat tab'),
+      action('new-chat', 'New chat'), action('new-chat-tab', 'New chat tab'), action('new-invisible-chat', 'New invisible chat'),
       { type: 'separator' }, action('open-project-folder', 'Open project folder…'), action('clone-project', 'Clone repository…'), action('new-project', 'New project…'), action('new-project-chat', 'New project chat…'), action('new-section', 'New section…'), action('new-pillar', 'New pillar…'),
       action('remote-brains', 'Remote Brains…'),
       { type: 'separator' }, action('close-chat', 'Close chat tab'), action('reopen-closed-tab','Reopen closed tab'),
@@ -90,6 +90,7 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
       { id: 'always-on-top', label: 'Keep Helios on top', type: 'checkbox', checked: false, click(item) {
         showMain(); getMain()?.setAlwaysOnTop(item.checked);
       } },
+      { id: 'invisible', label: 'Hide from screen sharing', type: 'checkbox', checked: false, click(item) { invisible?.set(item.checked); } },
       { type: 'separator' }, action('next-chat', 'Next chat tab'), action('previous-chat', 'Previous chat tab'),
       { type: 'separator' }, { id: 'show-main', label: 'Show Helios window', click: showMain },
       { id: 'show-orb', label: 'Show floating orb', click: () => getCompanion()?.collapse() },
@@ -114,6 +115,8 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
     const companion = !!getCompanion();
     ['ask-helios', 'show-orb', 'hide-orb'].forEach(id => { menu.getMenuItemById(id).enabled = companion; });
     const window = getMain(), exists = !!window && !window.isDestroyed();
+    menu.getMenuItemById('invisible').enabled = !!invisible;
+    menu.getMenuItemById('invisible').checked = !!invisible?.on;
     menu.getMenuItemById('always-on-top').enabled = exists;
     menu.getMenuItemById('always-on-top').checked = exists && window.isAlwaysOnTop();
   }

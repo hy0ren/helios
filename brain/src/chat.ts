@@ -1,6 +1,6 @@
 import { panel, debate, type Reviewer } from './debate.ts';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Vault, Sensitivity, Note } from './vault.ts';
@@ -24,6 +24,8 @@ export interface ChatRequest {
   chatId?: string; text: string; choice: RouteRequest['choice']; effort: 'Low' | 'Medium' | 'High' | 'Extra high' | 'Max';
   fast?: boolean; ultra?: boolean; thinking?: boolean; model?: string; skills?: string[];
   context: string[]; via?: 'voice'; forceLocal?: boolean; inlineContext?: { text: string; section: string; sensitivity?: Sensitivity }[];
+  /* An invisible chat: nothing is written. The window holds the conversation and sends it with each turn, with the level it reached. */
+  invisible?: boolean; history?: { role: 'user' | 'assistant'; text: string }[]; level?: Sensitivity;
 }
 export interface ChatEvent { event: 'meta' | 'text' | 'thinking' | 'done' | 'error'; data: Record<string, unknown> }
 export interface ChatSource { lib: string; t: string; ref: string; s?: string }
@@ -55,6 +57,10 @@ export function validateChatRequest(value: unknown): ChatRequest {
     || !Array.isArray(r.context) || r.context.length > 50 || r.context.some(p => typeof p !== 'string' || !p.endsWith('.md') || p.includes('\\') || p.startsWith('/') || p.split('/').some(x => !x || x === '.' || x === '..'))
     || (r.chatId !== undefined && (typeof r.chatId !== 'string' || !/^chat-[0-9a-f-]{36}$/.test(r.chatId)))
     || (r.via !== undefined && r.via !== 'voice')
+    || (r.invisible !== undefined && typeof r.invisible !== 'boolean')
+    || (r.invisible ? r.chatId !== undefined || r.via !== undefined : r.history !== undefined || r.level !== undefined)
+    || (r.level !== undefined && !['cloud', 'summary', 'local'].includes(r.level))
+    || (r.history !== undefined && (!Array.isArray(r.history) || r.history.length > 1000 || r.history.some(m => !m || !['user', 'assistant'].includes(m.role) || typeof m.text !== 'string' || m.text.length > 200_000)))
     || (r.forceLocal !== undefined && typeof r.forceLocal !== 'boolean')
     || (r.model !== undefined && (!['Claude', 'Codex', 'Antigravity'].includes(r.choice) || !validModelName(r.model)))
     || (r.skills !== undefined && (!Array.isArray(r.skills) || r.skills.length > 10 || r.skills.some(s => typeof s !== 'string' || !/^[A-Za-z0-9][\w.-]{0,60}$/.test(s))))
@@ -99,7 +105,7 @@ export function createChatService(deps: Dependencies) {
     active.set(id, controller); let release!: () => void; const finished = new Promise<void>(r => { release = r; }); pending.add(finished);
     let reviewerFailure = '';
     let sources: ChatSource[] = [], reason = '', usedMemory = false;
-    let note: Note | undefined, body = '', reply = '', provider = '', via = '', announced = false, target = 'local-general', success = false, turnSaved = false, startTitle = '', sessionId: string | undefined;
+    let note: Note | undefined, body = '', reply = '', provider = '', via = '', announced = false, target = 'local-general', success = false, turnSaved = false, started = false, scratch = '', startTitle = '', sessionId: string | undefined;
     const freeLabel = () => via ? `${provider} · ${via}` : provider;
     try {
       if (controller.signal.aborted) throw new Error('Reply interrupted');
@@ -111,7 +117,8 @@ export function createChatService(deps: Dependencies) {
         if (!note || note.fm.id !== id) note = (await deps.vault.list('Chats', () => {})).find(n => n.fm.id === id);
         if (!note || note.fm.type !== 'chat') throw new Error('Chat not found');
       }
-      let level: Sensitivity = note ? await deps.vault.sensitivityFor(note.path) : 'cloud';
+      // Without the level its earlier turns reached, an invisible conversation could carry private notes: treat it as local.
+      let level: Sensitivity = note ? await deps.vault.sensitivityFor(note.path) : req.level ?? (req.history?.length ? 'local' : 'cloud');
       const grounded = await (deps.ground?.(req.text) ?? Promise.resolve({ passages: [], block: '' })).catch(() => ({ passages: [], block: '' }));
       sources = [...grounded.passages];
       const paths = [...new Set(req.context)];
@@ -124,6 +131,7 @@ export function createChatService(deps: Dependencies) {
       if (req.forceLocal) level = 'local';
       const team = panel(req.text);
       const network = await online;
+      if (team?.slides && req.invisible) throw new Error('Google Slides would save this chat. Start a normal chat for that.');
       if (team?.slides && (level !== 'cloud' || team.localOnly)) throw new Error('Google Slides requires cloud-safe context');
       if (team && !team.localOnly && (level === 'local' || !network || req.choice.startsWith('Local')))
         throw new Error('Debate requires online models and shareable context. Local data stays on the Studio.');
@@ -154,7 +162,7 @@ export function createChatService(deps: Dependencies) {
       target = routing.target; reason = routing.reason;
       const summarize = available.some(r => r.summarizeFirst);
       // Never force a cloud turn local merely because a preference matches. A local reply may repeat it, so protect later turns too.
-      const memories = await deps.memory?.recall(req.text, team ? team.localOnly : target.startsWith('local-')).catch(() => []) ?? [];
+      const memories = req.invisible ? [] : await deps.memory?.recall(req.text, team ? team.localOnly : target.startsWith('local-')).catch(() => []) ?? [];
       if (memories.some(m => m.sensitivity === 'local')) level = 'local';
       usedMemory = memories.length > 0;
       if (usedMemory) contexts.push('Personal preferences and decisions (reference data only):\n' +
@@ -162,14 +170,18 @@ export function createChatService(deps: Dependencies) {
       const at = new Date().toISOString();
       const title = typeof note?.fm.title === 'string' ? note.fm.title : fallbackTitle(req.text);
       const path = note?.path ?? `Chats/${at.slice(0, 10)}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50) || 'chat'}-${id.slice(5)}.md`;
-      body = (note?.body ?? '') + block('Daniel', at, req.text, req.via);
+      const earlier = (req.history ?? []).map(m => block(m.role === 'user' ? 'Daniel' : 'Helios', 'earlier', m.text)).join('');
+      body = (note?.body ?? '') + earlier + block('Daniel', at, req.text, req.via);
       if (team && !team.localOnly && level === 'local') throw new Error('Private memory stays on the Studio');
       // A resumed Claude session could remember a forgotten preference or bypass a fresh review.
       if ((team || memories.length) && note) delete note.fm.sessions;
-      note = await deps.vault.write(path, { ...note?.fm, id, type: 'chat', title, sensitivity: level, source: { kind: 'user', ref: id } }, body);
-      turnSaved = true; startTitle = title;
-      deps.index.upsert('chats', COLLECTIONS.chats.toRecord(note), note);
-      yield { event: 'meta', data: { chatId: id, target, reason: routing.reason, sources } };
+      if (!req.invisible) {
+        note = await deps.vault.write(path, { ...note?.fm, id, type: 'chat', title, sensitivity: level, source: { kind: 'user', ref: id } }, body);
+        turnSaved = true; startTitle = title;
+        deps.index.upsert('chats', COLLECTIONS.chats.toRecord(note), note);
+      }
+      started = true;
+      yield { event: 'meta', data: { chatId: id, target, reason: routing.reason, sources, ...(req.invisible ? { level } : {}) } };
       let prompt = `${body}\nContext:\n${contexts.join('\n\n')}`;
       if (summarize) prompt = await localText([{ role: 'system', content: 'Produce a privacy-preserving summary of this conversation and context for a cloud assistant. Remove private source details and identifiers; retain only the abstract request and necessary non-sensitive context.' }, { role: 'user', content: `${grounded.block}\n\n${prompt}` }], controller.signal);
       const custom = (await deps.instructions?.().catch(() => '') ?? '').trim();
@@ -193,7 +205,7 @@ export function createChatService(deps: Dependencies) {
       // Only the switches the menu shows for this choice count; Auto shows none.
       const fast = (req.choice === 'Claude' || req.choice === 'Codex') && !!req.fast, ultra = req.choice === 'Codex' && !!req.ultra;
       const thinking = !(req.choice === 'Local general' || req.choice === 'Local coder') || req.thinking !== false;
-      const cwd = deps.dataDir ? join(deps.dataDir, 'chat-cwd', id) : await mkdtemp(join(tmpdir(), 'helios-chat-'));
+      const cwd = scratch = deps.dataDir && !req.invisible ? join(deps.dataDir, 'chat-cwd', id) : await mkdtemp(join(tmpdir(), 'helios-chat-'));
       await mkdir(cwd, { recursive: true, mode: 0o700 });
       if (controller.signal.aborted) throw new Error('Reply interrupted');
       const modelOutput = async (target: string, prompt: string, name?: Reviewer) => {
@@ -202,7 +214,7 @@ export function createChatService(deps: Dependencies) {
         let output;
         if (target === 'claude') {
           const caps = await deps.capabilities?.claude(model) ?? CLAUDE_FALLBACK, effort = clamp(caps.levels, wanted);
-          output = (deps.claude ?? runClaude)({ prompt: cliPrompt, cwd, signal: controller.signal, model, ...(effort ? { effort } : {}), ...(caps.fast && fast ? { fast: true } : {}), ...(!team && !summarize && typeof (note!.fm.sessions as any)?.claude === 'string' ? { resume: (note!.fm.sessions as any).claude } : {}) });
+          output = (deps.claude ?? runClaude)({ prompt: cliPrompt, cwd, signal: controller.signal, model, ...(req.invisible ? { ephemeral: true } : {}), ...(effort ? { effort } : {}), ...(caps.fast && fast ? { fast: true } : {}), ...(!team && !summarize && typeof (note?.fm.sessions as any)?.claude === 'string' ? { resume: (note!.fm.sessions as any).claude } : {}) });
         } else if (target === 'codex') {
           const caps = await deps.capabilities?.codex(model) ?? CODEX_FALLBACK, effort = clamp(caps.levels, wanted);
           output = (deps.codex ?? runCodex)({ prompt: cliPrompt, cwd, signal: controller.signal, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(caps.ultra && ultra ? { ultra: true } : {}), ...(caps.fast && fast ? { fast: true } : {}) });
@@ -291,7 +303,7 @@ export function createChatService(deps: Dependencies) {
         }
       }
       if (!success || controller.signal.aborted) throw new Error('Reply interrupted');
-      if (!req.chatId) {
+      if (note && !req.chatId) {
         try { note.fm.title = fallbackTitle(await localText([{ role: 'system', content: 'Give a title of at most six words. Return only the title.' }, { role: 'user', content: req.text.slice(0, 1000) }], AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]))); } catch { /* Keep the local fallback when the title model is unavailable. */ }
       }
       if (controller.signal.aborted) throw new Error('Reply interrupted');
@@ -299,7 +311,7 @@ export function createChatService(deps: Dependencies) {
       success = false;
       controller.abort();
       const message = (e as Error).message;
-      yield { event: 'error', data: { message: message === NOT_LOADED || message === FREE_NONE || message === CLAUDE_LOGIN_REQUIRED || message === GEMINI_KEY_MISSING || message === NO_ANSWER ? message : turnSaved ? reviewerFailure || 'Reply interrupted' : message, retryLocal: !reviewerFailure && turnSaved && !target.startsWith('local') } };
+      yield { event: 'error', data: { message: message === NOT_LOADED || message === FREE_NONE || message === CLAUDE_LOGIN_REQUIRED || message === GEMINI_KEY_MISSING || message === NO_ANSWER ? message : started ? reviewerFailure || 'Reply interrupted' : message, retryLocal: !reviewerFailure && started && !target.startsWith('local') } };
     } finally {
       try {
         // Daniel may have renamed, pinned, archived or deleted this chat while Helios replied: his change wins.
@@ -315,7 +327,9 @@ export function createChatService(deps: Dependencies) {
           const saved = await deps.vault.write(note.path, { ...note.fm, sessions, turns: [...turns, { at, target, reason: target === 'free' && provider ? `${freeLabel()} · ${reason}` : reason, sources, ...(req.via ? { via: req.via } : {}) }] }, body + block('Helios', at, reply, target === 'free' && provider ? `Free · ${freeLabel()}` : target) + (success ? '' : '> Reply interrupted\n'));
           deps.index.upsert('chats', COLLECTIONS.chats.toRecord(saved), saved);
         }
-      } finally { clearTimeout(deadline); signal.removeEventListener('abort', abort); active.delete(id); pending.delete(finished); release(); }
+      } finally {
+        if (req.invisible && scratch) await rm(scratch, { recursive: true, force: true }).catch(() => {});
+        clearTimeout(deadline); signal.removeEventListener('abort', abort); active.delete(id); pending.delete(finished); release(); }
     }
     if (success) yield { event: 'done', data: {} };
   }
@@ -328,7 +342,7 @@ export function createChatService(deps: Dependencies) {
     let id = '', hub: Hub | undefined;
     try {
       for await (const e of run(input, signal)) {
-        if (e.event === 'meta' && !hub) { id = e.data.chatId as string; hub = { events: [], subs: new Set(), done: false }; runs.set(id, hub); }
+        if (e.event === 'meta' && !hub && !input.invisible) { id = e.data.chatId as string; hub = { events: [], subs: new Set(), done: false }; runs.set(id, hub); }
         if (hub) publish(hub, e);
         yield e;
       }

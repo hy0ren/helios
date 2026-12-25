@@ -64,3 +64,7 @@ select{min-width:0;height:28px;border:0;border-radius:6px;background:transparent
 #status{margin:2px 0 0;max-width:36ch;min-height:16px;font-size:11px;text-align:center;color:var(--ink-3);transition:color var(--ui) var(--ease)}#talk[aria-pressed=true]+#status{color:var(--arc-hi)}#status.error{color:var(--stop)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media (prefers-reduced-motion:reduce){*,*::before{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+.win.lead{right:auto;left:6px}#invisible[aria-pressed=true]{background:var(--arc-wash);color:var(--arc-hi)}
+#unseen{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;flex-shrink:0;padding:6px 14px;border-bottom:1px solid var(--line);font-size:11px;color:var(--ink-3)}
+#unseen p{margin:0;flex-basis:100%;text-wrap:pretty}#unseen #unseen-keys{flex:1 1 0;min-width:0}#unseen button{height:24px;margin-right:-6px;padding:0 6px;font-size:11px;font-weight:500;color:var(--arc-hi)}

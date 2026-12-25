@@ -2,7 +2,7 @@ import type { Level } from '../capabilities.ts';
 import { stream, failure, count, type Delta, type Event, type RunOptions, type Usage } from './stream.ts';
 export type { Delta } from './stream.ts';
 // model: an alias (opus, sonnet, haiku) or a full name, validated by the model manager; effort is passed through as is.
-interface ClaudeOptions extends RunOptions { model?: string; effort?: Level; fast?: boolean; resume?: string; image?: string; images?: string[] }
+interface ClaudeOptions extends RunOptions { model?: string; effort?: Level; fast?: boolean; resume?: string; image?: string; images?: string[]; ephemeral?: boolean }
 export const CLAUDE_LOGIN_REQUIRED = 'Claude is not signed in. Run claude auth login in Terminal on the Mac, then retry.';
 const needsLogin = (message: string) => /not logged in|please (?:run )?\/login|authentication_(?:failed|error)|invalid authentication credentials|oauth token (?:has expired|is invalid)/i.test(message);
 
@@ -68,7 +68,8 @@ export function runClaude(opts: ClaudeOptions): AsyncIterable<Delta> {
   if (opts.fast) args.push('--settings', '{"fastMode":true}');
   const images = opts.images ?? (opts.image ? [opts.image] : []);
   if (opts.resume && !images.length) args.push(`--resume=${opts.resume}`);
-  if (images.length) args.push('--input-format', 'stream-json', '--no-session-persistence');
+  if (images.length) args.push('--input-format', 'stream-json');
+  if (images.length || opts.ephemeral) args.push('--no-session-persistence');
   const input = images.length ? { ...opts, prompt: JSON.stringify({
     type: 'user', parent_tool_use_id: null,
     message: { role: 'user', content: [

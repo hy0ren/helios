@@ -18,30 +18,34 @@ export async function companionAsset(req) {
   return new Response(await readFile(new URL(asset[0], import.meta.url)),{headers:{'content-type':asset[1]+'; charset=utf-8',
     'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src helios://app; img-src 'self'; media-src blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'cache-control':'no-store'}});
 }
-export function createCompanion({ app, owned, getMain, external, test = false, restartActions = [] }) {
+export function createCompanion({ app, owned, getMain, external, test = false, restartActions = [], invisible }) {
   let quitting = false;
   app.on('before-quit',()=>{quitting=true;});
   let window, view = 'orb', selection = {}, target = null, contextError = '', shortcut = false, tray, transcribing = false, capturing = false;
   let opening, ready = false, dictateOnLoad = false;
+  // While Helios is hidden from screen sharing: no resting orb, and keys that show, move and ask without a click.
+  let offset = {x:0,y:0}, through = false, missingKeys = [];
+  if(invisible?.on)view='hidden';
   const expanded = () => view === 'expanded';
   const trusted = event => owned.has(BrowserWindow.fromWebContents(event.sender)) && event.senderFrame === event.sender.mainFrame &&
     (event.senderFrame.url.split('#')[0] === ORIGIN+'/' || event.senderFrame.url === ROOT+'index.html');
   const onlyCompanion = event => trusted(event) && event.sender === window?.webContents && event.senderFrame.url === ROOT+'index.html';
-  const state = () => ({selection, target: target ? {app:target.app,title:target.title} : null, expanded:expanded(), shortcut, contextError});
+  const state = () => ({selection, target: target ? {app:target.app,title:target.title} : null, expanded:expanded(), shortcut, contextError, invisible:!!invisible?.on, through, missingKeys});
   const isHttpUrl = u => { try { const x = new URL(u); return (x.protocol === 'http:' || x.protocol === 'https:') && !!x.hostname; } catch { return false; } };
   function position() {
     if (!window || window.isDestroyed()) return;
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     // Top centre, hanging just under the menu bar and notch like an island.
     const width = expanded() ? Math.min(440, area.width) : 48, height = expanded() ? Math.min(460,area.height) : 48;
-    window.setBounds({x:Math.round(area.x+(area.width-width)/2),y:area.y+4,width,height});
+    const move = expanded() ? offset : {x:0,y:0}, within=(value,min,max)=>Math.round(Math.max(min,Math.min(max,value)));
+    window.setBounds({x:within(area.x+(area.width-width)/2+move.x,area.x,area.x+area.width-width),y:within(area.y+4+move.y,area.y,area.y+area.height-height),width,height});
   }
-  function emit(dictate = false) {
+  function emit(dictate = false, ask = false) {
     if(window.isDestroyed())return;
-    if(ready)window.webContents.send('helios:open',{...state(),dictate});
+    if(ready)window.webContents.send('helios:open',{...state(),dictate,ask});
     else dictateOnLoad=dictate;
   }
-  async function open(dictate = false, fromMain = false) {
+  async function open(dictate = false, fromMain = false, {quiet = false, ask = false} = {}) {
     if (opening) return; const intent = {}; opening = intent;
     try {
       // Read the target before Helios takes focus; no screen pixels are captured here.
@@ -51,15 +55,30 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
         else try { nextTarget = test ? null : await foreground(); } catch(e) { error=e.message; }
         if(opening!==intent||window.isDestroyed())return;
         target=nextTarget;contextError=error;
+      } else if(ask&&!test) {
+        // Already open over another app: ask about what's in front now, not what was there when Helios opened.
+        const next=await foreground().catch(()=>null);
+        if(opening!==intent||window.isDestroyed())return;
+        if(next&&next.ownerPid!==process.pid){target=next;contextError='';}
       }
       if(window.isDestroyed())return;
-      view='expanded';position();window.show();window.focus();emit(dictate);
+      view='expanded';position();if(quiet)window.showInactive();else{passThrough(false);window.show();window.focus();}emit(dictate,ask);
     } finally { if(opening===intent)opening=null; }
   }
-  function collapse() { opening=null;view='orb';position();window.showInactive();emit(); }
-  function hide() { opening=null;view='hidden';emit();window.hide(); }
+  function passThrough(value) { through=value;if(!window.isDestroyed())window.setIgnoreMouseEvents(value); }
+  function collapse() { if(invisible?.on)return hide();passThrough(false);opening=null;view='orb';position();window.showInactive();emit(); }
+  function peek() { return expanded() ? hide() : open(false,false,{quiet:true}); }
+  function nudge(x, y) {
+    if(!expanded())return;
+    const {x:left,y:top,width,height}=window.getBounds(), area=screen.getDisplayNearestPoint({x:left,y:top}).workArea;
+    const nextLeft=Math.max(area.x,Math.min(area.x+area.width-width,left+x)), nextTop=Math.max(area.y,Math.min(area.y+area.height-height,top+y));
+    window.setPosition(nextLeft,nextTop);
+    offset={x:offset.x+nextLeft-left,y:offset.y+nextTop-top};
+  }
+  function hide() { passThrough(false);opening=null;view='hidden';emit();window.hide(); }
   function showMain() { let main = getMain(); if (!main || main.isDestroyed()) return; if(main.isMinimized())main.restore();main.show();main.focus(); }
-  window = new BrowserWindow({width:64,height:64,frame:false,transparent:true,resizable:false,show:false,alwaysOnTop:true,skipTaskbar:true,hasShadow:false,
+  // A panel can take typing without making Helios the active app, so the window underneath keeps its focus.
+  window = new BrowserWindow({...(process.platform==='darwin'?{type:'panel'}:{}),width:64,height:64,frame:false,transparent:true,resizable:false,show:false,alwaysOnTop:true,skipTaskbar:true,hasShadow:false,
     webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
   owned.add(window);
   window.on('closed',()=>{owned.delete(window);screen.removeListener('display-metrics-changed',position);screen.removeListener('display-removed',position);});
@@ -81,6 +100,8 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
     if(action==='collapse')return collapse();
     if(action==='hide')return hide();
     if(action==='app')return showMain();
+    if(action==='invisible')return invisible?.toggle();
+    if(action==='through'){passThrough(true);return emit();}
     throw Error('Unknown action');
   });
   ipcMain.handle('helios:selection',(event,value)=>{
@@ -109,15 +130,31 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
   // Key repeat while the shortcut is held must not read as a second press that stops listening.
   let lastVoice = 0;
   const activateVoice = () => { const now=Date.now(), held=now-lastVoice<300; lastVoice=now; if(!held) return open(true); };
+  const keys = [['H','Show or hide',()=>peek()],['Return','Ask about the screen',()=>open(false,false,{ask:true})],['P','Click through',()=>{if(expanded()){passThrough(!through);emit();}}],
+    ['Left','Move left',()=>nudge(-80,0)],['Right','Move right',()=>nudge(80,0)],['Up','Move up',()=>nudge(0,-80)],['Down','Move down',()=>nudge(0,80)]];
+  const CHORD='Control+Alt+Command+';
+  function holdKeys() {
+    if(test)return;
+    for(const [key] of keys)globalShortcut.unregister(CHORD+key);
+    missingKeys=invisible?.on ? keys.filter(([key,,run])=>!globalShortcut.register(CHORD+key,run)).map(([,name])=>name) : [];
+  }
+  invisible?.onChange(on=>{
+    holdKeys();trayMenu();
+    if(on){if(!expanded())hide();else emit();}
+    else {offset={x:0,y:0};passThrough(false);if(expanded()){position();emit();}else collapse();}
+  });
+  const trayMenu = () => tray?.setContextMenu(Menu.buildFromTemplate([{label:'Ask Helios',click:()=>open()},...(invisible?.on?[]:[{label:'Show orb',click:collapse},{label:'Hide orb',click:hide}]),{label:'Open Helios',click:showMain},
+    {type:'separator'},{label:'Hide from screen sharing',type:'checkbox',checked:!!invisible?.on,click:item=>invisible?.set(item.checked)},{type:'separator'},...restartActions,{type:'separator'},{label:'Quit Helios',click:()=>app.quit()}]));
   if(!test) {
+    globalShortcut.register(CHORD+'I',()=>invisible?.toggle());holdKeys();
     shortcut=globalShortcut.register('Command+Alt+Space',activateVoice);
     // A menu-bar escape hatch keeps a hidden orb and a shortcut conflict recoverable.
     const icon=nativeImage.createFromPath(fileURLToPath(new URL('../app/brand/helios-tray.png',import.meta.url)));
     icon.setTemplateImage(true);
     tray=new Tray(icon);tray.setToolTip('Helios');
-    tray.setContextMenu(Menu.buildFromTemplate([{label:'Ask Helios',click:()=>open()},{label:'Show orb',click:collapse},{label:'Hide orb',click:hide},{label:'Open Helios',click:showMain},{type:'separator'},...restartActions,{type:'separator'},{label:'Quit Helios',click:()=>app.quit()}]));
+    trayMenu();
   }
   screen.on('display-metrics-changed',position);screen.on('display-removed',position);
-  app.on('will-quit',()=>{globalShortcut.unregister('Command+Alt+Space');tray?.destroy();});
-  return {window,open,collapse,hide,activateVoice,expanded};
+  app.on('will-quit',()=>{globalShortcut.unregisterAll();tray?.destroy();});
+  return {window,open,collapse,hide,activateVoice,expanded,peek,nudge,invisible};
 }

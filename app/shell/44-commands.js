@@ -74,6 +74,11 @@
   add('toggle-panel','Toggle Helios panel','View',() => H.panel.toggle(),{key: mod+'+KeyJ',alias:mod+'+Backslash'});
   add('new-chat','New chat','Chats',() => workspace() ? H.workspace.newTab() : panelTab(),{key: mod+'+KeyN'});
   add('new-chat-tab','New chat tab','Chats',() => run('new-chat'),{key: mod+'+KeyT'});
+  add('new-invisible-chat','New invisible chat','Chats',() => {
+    if (!workspace()) H.navigate('chats','start');
+    const open = tries => H.workspace?.newInvisible && workspace() ? H.workspace.newInvisible() : tries && setTimeout(open,50,tries-1);
+    open(60);
+  },{key: '',when:() => H.live});
   add('close-chat','Close chat tab','Chats',() => {
     if (workspace()) H.workspace.closeActiveTab();
     else { const tab = H.panel.tabs.list().find(t => t.active); if (tab) H.panel.tabs.close(tab.id); }

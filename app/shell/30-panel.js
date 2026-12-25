@@ -355,9 +355,10 @@
           var split;
           while ((split = buffer.indexOf('\n\n')) >= 0) { frame(buffer.slice(0, split)); buffer = buffer.slice(split + 2); }
           if (terminal) return;
-          if (chatId || chunk.done) break;
+          /* an invisible reply is never held by the brain, so it's read here to the end */
+          if (chatId && !body.invisible || chunk.done) break;
         }
-        if (!chatId) throw new Error('Reply ended before completion');
+        if (!chatId || body.invisible) throw new Error('Reply ended before completion');
       } finally { reader.cancel().catch(function () {}); }
       /* The turn is saved: the reply is the brain's now. Free this connection and follow it over the shared stream;
          Stop asks the brain to stop it (closing a request no longer does). */
@@ -421,11 +422,12 @@
         if (scroll) scroll();
         var request = Object.assign({}, body, { chatId: state.chatId || body.chatId });
         if (local) request.forceLocal = true;
+        if (request.invisible) { delete request.chatId; request.level = state.level; }
         var failed;
         try {
           await H.chat.request(request, function (event, data) {
             if (event === 'meta') {
-              state.chatId = data.chatId;
+              if (request.invisible) state.level = data.level; else state.chatId = data.chatId;
               if (state === active && H.emit) H.emit('desktop-selection');
               head.textContent = H.chat.header(data, request.forceLocal);
               if (data.discussion) thought.think(data.discussion);

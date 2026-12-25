@@ -1257,7 +1257,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       try {
         for await (const event of deps.chat.stream(input, controller.signal)) {
-          if (event.event === 'meta') saved = true;
+          if (event.event === 'meta' && !input.invisible) saved = true;
           if (!res.destroyed) res.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);
         }
       } catch { if (!res.destroyed) res.write('event: error\ndata: {"message":"Chat unavailable","retryLocal":false}\n\n'); }
