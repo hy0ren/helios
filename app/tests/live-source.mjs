@@ -62,6 +62,7 @@ try {
   await startBrain();
   assert.equal((await stat(dataDir)).mode & 0o777, 0o700, 'data dir is 0700');
   browser = await launchChrome(chromium);
+  // Dialogs stay in the page for a moment while they close, so steps look only in the open one: dialog.dlg[open]:not([inert]).
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -124,7 +125,8 @@ try {
   await page.keyboard.press('Enter');
   const pillarDialog = page.getByRole('dialog', { name: 'Add pillar' });
   await pillarDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await pillarDialog.waitFor({ state: 'detached' });
+  // A closing dialog loses its role before it leaves the page and hands focus back: wait for the element.
+  await page.waitForFunction(() => !document.querySelector('dialog.dlg'));
   assert.equal(await newPillar.evaluate(el => el === document.activeElement), true, 'Cancel returns focus to New pillar');
 
   // Every page renders without errors or prototype content on an empty vault.
@@ -172,7 +174,7 @@ try {
   // Deleting a project asks first, then it leaves the sidebar and collection; its folder waits in the vault trash.
   await page.evaluate(() => Helios.navigate('projects', 'p-drone'));
   await page.locator('[data-pj="delete"]').click();
-  await page.locator('dialog.dlg button[type="submit"]', { hasText: 'Delete project' }).click();
+  await page.locator('dialog.dlg[open]:not([inert]) button[type="submit"]', { hasText: 'Delete project' }).click();
   await page.waitForFunction(() => Helios.current.page === 'p-overview' && !Helios.data.stored('projects').some(p => p.id === 'p-drone'));
   assert.equal(await page.locator('#main-scroll .pj-project-row', { hasText: 'Drone' }).count(), 0);
   assert.equal((await readdir(join(vault, 'Helios/.trash/Projects'))).filter(f => !f.endsWith('.json')).length, 1);
@@ -184,32 +186,32 @@ try {
   await codeFolder.waitFor({ state: 'detached' });
   // Sections, pages and notes made in the UI are vault files: they survive a reload, then rename, delete and restore.
   await page.evaluate(() => Helios.dialogs.addSection());
-  await page.locator('dialog.dlg [name="name"]').fill('Travel');
-  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.locator('dialog.dlg[open]:not([inert]) [name="name"]').fill('Travel');
+  await page.locator('dialog.dlg[open]:not([inert]) button[type="submit"]').click();
   await page.waitForFunction(() => Helios.current.section === 'u-travel');
   await page.locator('[data-gv="note"]').first().click();
-  await page.locator('dialog.dlg [name="title"]').fill('Packing');
-  await page.locator('dialog.dlg [name="body"]').fill('Umbrella');
-  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.locator('dialog.dlg[open]:not([inert]) [name="title"]').fill('Packing');
+  await page.locator('dialog.dlg[open]:not([inert]) [name="body"]').fill('Umbrella');
+  await page.locator('dialog.dlg[open]:not([inert]) button[type="submit"]').click();
   await page.locator('.gv .row-title', { hasText: 'Packing' }).waitFor();
   assert.match(await readFile(join(vault, 'Helios/Spaces/Travel/Home/Packing.md'), 'utf8'), /sensitivity: local[\s\S]*Umbrella/);
   await page.reload();
   await page.waitForFunction(() => window.Helios && Helios.current.section === 'u-travel');
   await page.locator('.gv .row-title', { hasText: 'Packing' }).waitFor();
   await page.locator('[data-gv="rename-space"]').click();
-  await page.locator('dialog.dlg [name="name"]').fill('Trips');
-  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.locator('dialog.dlg[open]:not([inert]) [name="name"]').fill('Trips');
+  await page.locator('dialog.dlg[open]:not([inert]) button[type="submit"]').click();
   await page.waitForFunction(() => Helios.sections.some(s => s.label === 'Trips'));
   await page.locator('.gv .row-title', { hasText: 'Packing' }).waitFor();
   await page.locator('[data-gv="del-space"]').click();
-  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.locator('dialog.dlg[open]:not([inert]) button[type="submit"]').click();
   await page.waitForFunction(() => !Helios.sections.some(s => s.user) && Helios.current.section === 'command');
   await page.evaluate(() => Helios.navigate('command', 'trash'));
   await page.locator('#trash-list .lrow-title', { hasText: 'Trips' }).waitFor();
   await page.locator('[data-tr="restore"][aria-label="Restore Trips"]').click();
   await page.waitForFunction(() => Helios.sections.some(s => s.label === 'Trips'));
   await page.locator('[data-tr="purge"][aria-label="Delete Drone for good"]').click();
-  await page.locator('dialog.dlg button[type="submit"]').click();
+  await page.locator('dialog.dlg[open]:not([inert]) button[type="submit"]').click();
   await page.locator('#trash-list .lrow-title', { hasText: 'Drone' }).waitFor({ state: 'detached' });
   // A brain older than its code on disk says so, and the banner clears once it's current.
   // The Offline banner outranks this one, so the check can't depend on this machine's real internet.
