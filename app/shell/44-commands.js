@@ -76,8 +76,15 @@
   add('new-chat-tab','New chat tab','Chats',() => run('new-chat'),{key: mod+'+KeyT'});
   add('new-invisible-chat','New invisible chat','Chats',() => {
     if (!workspace()) H.navigate('chats','start');
-    const open = tries => H.workspace?.newInvisible && workspace() ? H.workspace.newInvisible() : tries && setTimeout(open,50,tries-1);
-    open(60);
+    // Chats may still be loading: wait for its windows, unless Daniel goes elsewhere or it never arrives.
+    let arrived = false;
+    const open = tries => {
+      if (workspace()) arrived = true; else if (arrived) return;
+      if (arrived && H.workspace.newInvisible && H.workspace.windows().length) H.workspace.newInvisible();
+      else if (tries) setTimeout(open,50,tries-1);
+      else H.toast('Chats didn’t load, so no invisible chat was opened');
+    };
+    open(600);
   },{key: '',when:() => H.live});
   add('close-chat','Close chat tab','Chats',() => {
     if (workspace()) H.workspace.closeActiveTab();

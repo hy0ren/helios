@@ -38,10 +38,14 @@ try {
   await addPasskey(await context.newCDPSession(page));
   await page.goto(server.url); await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
 
-  // From anywhere, the command opens one; the Chats list has it too.
-  await page.evaluate(() => Helios.commands.runMenu('new-invisible-chat'));
+  // From anywhere, the command opens one, even when Chats is slow to load; the Chats list has it too.
+  await page.waitForFunction(() => !Helios.booting);
+  let slowed = 0;
+  await page.route('**/assets/chats-*.js', async route => { slowed++; await new Promise(ok => setTimeout(ok, 4000)); await route.continue(); });
+  assert.equal(await page.evaluate(() => Helios.commands.runMenu('new-invisible-chat')), true);
   const win = page.locator('.ws-win.focus'), pane = win.locator('.ws-invisible');
   await pane.getByRole('heading', { name: 'Invisible chat' }).waitFor();
+  assert.equal(slowed, 1); await page.unroute('**/assets/chats-*.js');
   assert.equal(await page.locator('#tree [data-add="ws-invisible"]').count(), 1);
   const box = pane.locator('textarea'), send = async text => { await box.fill(text); await box.press('Enter'); };
   await send('ZEBRA first question'); await pane.getByText('Reply 1', { exact: true }).waitFor();
