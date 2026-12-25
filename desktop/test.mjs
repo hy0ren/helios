@@ -1700,8 +1700,13 @@ print('paging-fixture:' + data.hex())
   // Security prefs + native traffic lights.
   const prefs = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences());
   assert.equal(prefs.contextIsolation, true); assert.equal(prefs.nodeIntegration, false); assert.equal(prefs.sandbox, true);
-  const [w, h] = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
-  assert.deepEqual([w, h], [1440, 900]);
+  // macOS shrinks a new window to fit a smaller display, such as a CI Mac's. A side with room keeps its full size.
+  const { size, room, screenSize } = await app.evaluate(({ BrowserWindow, screen }) => {
+    const window = BrowserWindow.getAllWindows()[0], { workArea, bounds } = screen.getDisplayMatching(window.getBounds());
+    return { size: window.getSize(), room: [workArea.width, workArea.height], screenSize: [bounds.width, bounds.height] };
+  });
+  [1440, 900].forEach((full, i) => assert(room[i] >= full ? size[i] === full : size[i] >= room[i] * 0.9 && size[i] <= screenSize[i],
+    `window ${size.join('×')}, work area ${room.join('×')}, screen ${screenSize.join('×')}`));
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.lights')).visibility), 'hidden');
   // The native menu restarts a real brain and reloads the same page after reconnection.
   const beforeRestart = await page.evaluate(async () => (await (await fetch('/api/health')).json()).brainStartedAt);
