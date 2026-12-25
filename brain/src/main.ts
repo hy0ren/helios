@@ -17,6 +17,7 @@ import { createOvernight } from './jobs/overnight.ts';
 import { createRunner } from './jobs/runner.ts';
 import { createTeamRuns, type TeamRuns } from './jobs/team-run.ts';
 import { createComms, type Comms } from './comms.ts';
+import { createDot, createMuse } from './outside.ts';
 import { createApprovals } from './approvals.ts';
 import { createCity } from './city.ts';
 import { createPush } from './push.ts';
@@ -348,7 +349,8 @@ const runner = createRunner({ log, agents, caps, jobsDir, url: `http://127.0.0.1
   ...(testCli ? { spawn: (_cmd: string, _args: string[], opts: object) => spawn(process.execPath, [testCli], { ...opts, cwd: undefined }) }
     : connectorsEnabled ? {} : { spawn: () => { throw Error('No agents with connectors off'); } }) });
 const approvals = createApprovals({ log, agents, jobs: runner });
-comms = createComms({ vault, agents, runner });
+// Muse and Dot are reached over the internet, so they are off whenever connectors are.
+comms = createComms({ vault, agents, runner, log, outside: connectorsEnabled ? [createMuse({ secrets }), createDot({ secrets })] : [] });
 // Web push to paired phones: VAPID keys in .env, subscriptions in the data dir; touched only once a phone subscribes.
 const push = createPush({ secrets, dataDir: config.dataDir, subject: config.owner ? `mailto:${config.owner}` : undefined });
 log.on(e => { void push.notify(e).catch(err => console.error('helios: push', err)); });

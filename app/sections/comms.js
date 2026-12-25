@@ -62,8 +62,10 @@
   const sideMap = () => lsGet(SIDE_KEY, {});
   function toggleIn(key, id) { const xs = lsGet(key, []), on = !xs.includes(id); lsSet(key, on ? xs.concat(id) : xs.filter(x => x !== id)); return on; }
   const savedList = () => lsGet(SAVED_KEY, []);
-  /* sidebar order, which Alt+Arrow follows: starred first, then channels, then DMs */
-  function ordered() { const top = C.channels.filter(c => starred(c.id)), rest = C.channels.filter(c => !starred(c.id)); return top.concat(rest.filter(c => c.kind !== 'dm'), rest.filter(c => c.kind === 'dm')); }
+  /* Hermes, Muse and Dot: the three Daniel talks to first, in their own sidebar group */
+  const isMain = c => c.kind === 'dm' && !!(agentOf(c.agent) || {}).main;
+  /* sidebar order, which Alt+Arrow follows: starred first, then the main three, channels, then DMs */
+  function ordered() { const top = C.channels.filter(c => starred(c.id)), rest = C.channels.filter(c => !starred(c.id)); return top.concat(rest.filter(isMain), rest.filter(c => c.kind !== 'dm'), rest.filter(c => c.kind === 'dm' && !isMain(c))); }
 
   /* ---------- read state: per channel, the last-read time in localStorage ---------- */
   function readMap() { try { return JSON.parse(localStorage.getItem(READ_KEY)) || {}; } catch (e) { return {}; } }
@@ -106,21 +108,29 @@
   }
   /* in the channel view, an agent working in a thread says so and opens it */
   function workRow(w, kids, inChannel) {
-    const i = workInfo(w), n = esc(i.name), busy = C.stopping.has(w.job), where = inChannel && w.thread ? ` <button type="button" class="cm-work-where" data-open-thread="${esc(w.thread)}">in a thread</button>` : '';
+    /* deep in a crew the rows above already say whose it is */
+    const i = workInfo(w), up = parentJob(w), n = esc(up && up.sub ? i.name.split('›').pop().trim() : i.name), busy = C.stopping.has(w.job), where = inChannel && w.thread ? ` <button type="button" class="cm-work-where" data-open-thread="${esc(w.thread)}">in a thread</button>` : '';
     return `<div class="cm-work${w.sub ? ' sub' : ''}" role="status"><div class="cm-work-line"><span class="dot run" aria-hidden="true"></span>` +
       `<span class="cm-work-t">${n} is working${where}</span><time class="num cm-elapsed" data-since="${i.since}" title="${full(i.since)}">${fmtElapsed(Date.now() - i.since)}</time>` +
       `<button type="button" class="btn btn-ghost sm" data-stop="${esc(w.job)}" aria-label="Stop ${n}"${busy ? ' disabled aria-busy="true"' : ''}>${busy ? 'Stopping' : 'Stop'}</button></div>` +
       (i.prog ? `<p class="cm-work-prog">${esc(i.prog)}</p>` : '') + (kids ? `<div class="cm-work-kids">${kids}</div>` : '') + '</div>';
   }
-  /* a subagent nests under its parent's row; one whose parent is not in view stands alone */
+  /* a subagent nests under its parent's row, and a crew nests as deep as it goes; one whose parent is not in view stands alone */
   function parentJob(w) {
     if (!w.sub) return null;
     const j = jobRow(w.job), pid = (j && j.parent) || w.parent, who = String(w.name || '').split('›')[0].trim();
-    return C.working.find(p => !p.sub && (pid ? p.job === pid : p.name === who)) || null;
+    return C.working.find(p => (pid ? p.job === pid : !p.sub && p.name === who)) || null;
   }
+  const rootJob = w => { const p = parentJob(w); return p ? rootJob(p) : w; };
+  const KIDS = 6;   /* a big crew shows its first few and a count; Jobs lists every one */
   function workHtml(list, inChannel) {
-    const under = w => { const p = parentJob(w); return !!p && list.some(x => x.job === p.job); };
-    return list.filter(w => !under(w)).map(w => workRow(w, list.filter(k => under(k) && parentJob(k).job === w.job).map(k => workRow(k)).join(''), inChannel)).join('');
+    const kidsOf = new Map(), tops = [];
+    list.forEach(w => { const p = parentJob(w); if (p && list.some(x => x.job === p.job)) kidsOf.set(p.job, (kidsOf.get(p.job) || []).concat(w)); else tops.push(w); });
+    const row = (w, top) => {
+      const kids = kidsOf.get(w.job) || [], more = kids.length - KIDS;
+      return workRow(w, kids.slice(0, KIDS).map(k => row(k)).join('') + (more > 0 ? `<a class="cm-work-more" href="#/command/jobs">${more} more working</a>` : ''), top && inChannel);
+    };
+    return tops.map(w => row(w, true)).join('');
   }
   function repliesOf(list, id) { return list.filter(r => r.thread === id).sort(byTs); }
   /* the editor takes the body of the message being edited: in the log for a top-level message, in the thread pane for a reply */
@@ -197,7 +207,7 @@
     if (open) html += '</div></div>';
     return html + workHtml(work, true);
   }
-  const statusOf = a => (isWorking(a.id) ? '<span class="dot run" aria-hidden="true"></span><span class="sr-only">working</span>'
+  const statusOf = a => (a.outside && !a.ready ? '<span class="cm-mem-r">Not set up</span>' : isWorking(a.id) ? '<span class="dot run" aria-hidden="true"></span><span class="sr-only">working</span>'
     : a.paused ? '<span class="dot off" aria-hidden="true"></span><span class="sr-only">paused</span>' : '');
   function memberRow(a, c) {
     const st = statusOf(a), w = C.working.find(x => x.agent === a.id), prog = w ? workInfo(w).prog : '';
@@ -214,7 +224,9 @@
     if (c.kind === 'dm') {
       const a = agentOf(c.agent), nm = esc(agentName(c.agent)), sub = a ? [a.role, a.tool].filter(Boolean).join(', ') : '';
       return `<div class="cm-intro dm"><span class="${tileOf({ cls: 'ai' }, { from: c.agent })} lg" aria-hidden="true">${esc(ini(agentName(c.agent)))}</span>` +
-        `<h2>${nm}</h2>${sub ? `<p class="cm-intro-sub">${esc(sub)}</p>` : ''}<p>This is the start of your conversation with ${nm}. ${nm} answers here and can start subagents for parts of a job.</p>` +
+        `<h2>${nm}</h2>${sub ? `<p class="cm-intro-sub">${esc(sub)}</p>` : ''}<p>This is the start of your conversation with ${nm}. ` +
+        (a && a.outside ? `${nm} is outside your Mac. Only what you write here is sent, and ${nm} can’t see your notes or your other agents.${a.ready ? '' : ` ${nm} isn’t set up yet. Send a message to see what’s missing.`}`
+          : a && a.main ? `${nm} answers here and can hand big jobs to the orchestrator, which runs a lead and a crew of agents.` : `${nm} answers here and can start subagents for parts of a job.`) + '</p>' +
         (n ? '' : '<div class="cm-intro-row">' + SUGGEST.map(s => `<button type="button" class="btn btn-ghost sm cm-suggest" data-suggest="${esc(s)}">${esc(s)}</button>`).join('') + '</div>') + '</div>';
     }
     const mem = membersOf(c), nm = esc(c.name);
@@ -228,9 +240,10 @@
   /* an agent's profile in the right pane: status, what it is doing, what it said lately, where it is */
   function profileHtml(a, c) {
     const n = esc(a.n), inDm = c.kind === 'dm', dm = dmOf(a.id);
-    const work = C.working.filter(w => w.agent === a.id || (w.sub && (parentJob(w) || {}).agent === a.id)), top = work.find(w => !w.sub);
+    const work = C.working.filter(w => w.agent === a.id || rootJob(w).agent === a.id), top = work.find(w => !w.sub) || work[0];
     const wc = top && C.channels.find(ch => ch.id === top.channel);
     const st = isWorking(a.id) ? `<span class="dot run" aria-hidden="true"></span>Working${wc ? ' in ' + esc(chanLabel(wc)) : ''}`
+      : a.outside && !a.ready ? '<span class="dot off" aria-hidden="true"></span>Not set up'
       : a.paused ? '<span class="dot off" aria-hidden="true"></span>Paused' : '<span class="dot ok" aria-hidden="true"></span>Available';
     const recent = Object.values(C.msgs).flat().filter(m => m.from === a.id && !m.sub && !m.deleted).sort(byTs).slice(-4).reverse();
     const rooms = C.channels.filter(ch => ch.kind !== 'dm' && (!hasList(ch) || ch.members.includes(a.id)));
@@ -242,7 +255,7 @@
       `<h3 class="cm-prof-n" tabindex="-1">${n}</h3><p class="cm-prof-s">${st}</p><div class="cm-prof-acts">` +
       (!inDm && dm ? `<a class="btn btn-primary sm" href="#/comms/${encodeURIComponent(pageIdOf(dm))}">Message</a>` : '') +
       (inDm ? '' : `<button type="button" class="btn sm" data-mention="${esc(a.id)}">Mention</button>`) +
-      (H.agents && H.agents.get && H.agents.get(a.id) ? `<button type="button" class="btn btn-ghost sm" data-open-agent="${esc(a.id)}">Open in Agents</button>` : '') + '</div></div>' +
+      (!a.outside && H.agents && H.agents.get && H.agents.get(a.id) ? `<button type="button" class="btn btn-ghost sm" data-open-agent="${esc(a.id)}">Open in Agents</button>` : '') + '</div></div>' +
       `<dl class="cm-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` +
       (work.length ? head('Working on') + workHtml(work) : '') +
       (recent.length ? head('Recent messages') + recent.map(x => `<button type="button" class="cm-hit" data-hit="${esc(x.id)}" data-ch="${esc(x.channel)}"${x.thread ? ` data-thread="${esc(x.thread)}"` : ''}>` +
@@ -671,7 +684,7 @@
     const c = chanOf(page); if (!c || !H.popMenu) return;
     const items = [{ label: 'Edit topic', icon: 'pen', act: 'topic' }, { label: starred(c.id) ? 'Unstar channel' : 'Star channel', icon: 'star', act: 'star' },
       { label: muted(c.id) ? 'Unmute channel' : 'Mute channel', icon: 'bell', act: 'mute' }];
-    if (c.kind === 'dm') items.push({ sep: true }, { label: 'Open in Agent city', icon: 'building', act: 'city' });
+    if (c.kind === 'dm' && !(agentOf(c.agent) || {}).outside) items.push({ sep: true }, { label: 'Open in Agent city', icon: 'building', act: 'city' });
     else {
       items.push({ label: 'Rename', icon: 'pen', act: 'rename' });
       if (c.id !== 'general') items.push({ sep: true }, { label: 'Archive', icon: 'archive', act: 'archive' });
@@ -729,9 +742,10 @@
     const sec = H.sections.find(s => s.id === 'comms');
     if (!sec) return;
     const top = C.channels.filter(c => starred(c.id)), rest = C.channels.filter(c => !starred(c.id));
-    const chans = rest.filter(c => c.kind !== 'dm'), dms = rest.filter(c => c.kind === 'dm');
+    const main = rest.filter(isMain), chans = rest.filter(c => c.kind !== 'dm'), dms = rest.filter(c => c.kind === 'dm' && !isMain(c));
     sec.tree = [
       ...(top.length ? [{ group: true, label: 'Starred', items: top.map(itemOf) }] : []),
+      ...(main.length ? [{ group: true, label: 'Main', items: main.map(itemOf) }] : []),
       { group: true, label: 'Channels', items: chans.map(itemOf) },
       { add: 'comms-channel', label: 'New channel' },
       { group: true, label: 'Direct messages', items: dms.map(itemOf) }
@@ -1018,13 +1032,17 @@
       { id: 'scout', n: 'Scout', role: 'Market research', tool: 'Claude Code', paused: false },
       { id: 'ledger', n: 'Ledger', role: 'Suppliers and unit costs', tool: 'Codex', paused: false },
       { id: 'builder', n: 'Builder', role: 'Portfolio and booking site', tool: 'Claude Code', paused: false },
-      { id: 'herald', n: 'Herald', role: 'Morning briefing', tool: 'Claude Code', paused: false }
+      { id: 'herald', n: 'Herald', role: 'Morning briefing', tool: 'Claude Code', paused: false },
+      { id: 'hermes', n: 'Hermes', role: 'Open research', tool: 'Hermes Agent', paused: false, main: true },
+      { id: 'muse', n: 'Muse', role: 'Meta’s assistant', tool: 'muse.ai', paused: false, main: true, outside: true, ready: true },
+      { id: 'dot', n: 'Dot', role: 'OpenAI’s assistant', tool: 'Slack', paused: false, main: true, outside: true, ready: true }
     ];
     C.channels = [
       { id: 'general', name: 'general', topic: 'The VYCE / Solace line and the photography business. Ask the team here.', kind: 'channel' },
       { id: 'launch', name: 'launch', topic: 'Shoot dates, studio and the first drop.', kind: 'channel', members: ['scout', 'ledger'] },
       { id: 'dm-scout', kind: 'dm', agent: 'scout' }, { id: 'dm-ledger', kind: 'dm', agent: 'ledger' },
-      { id: 'dm-builder', kind: 'dm', agent: 'builder' }, { id: 'dm-herald', kind: 'dm', agent: 'herald' }
+      { id: 'dm-builder', kind: 'dm', agent: 'builder' }, { id: 'dm-herald', kind: 'dm', agent: 'herald' },
+      { id: 'dm-hermes', kind: 'dm', agent: 'hermes' }, { id: 'dm-muse', kind: 'dm', agent: 'muse' }, { id: 'dm-dot', kind: 'dm', agent: 'dot' }
     ];
     C.msgs = {
       general: [
@@ -1048,6 +1066,14 @@
       'dm-ledger': [M('l1', 'dm-ledger', 'daniel', 600, 'Send me the Atlas quote when it is final.'), M('l2', 'dm-ledger', 'ledger', 560, 'Quote 3 of 5 is in. Final once they confirm the sleeve trim.')],
       'dm-builder': [M('b1', 'dm-builder', 'builder', 300, 'The portfolio preview is ready to look at: grid, booking and galleries.')],
       'dm-herald': [M('h1', 'dm-herald', 'herald', 420, 'Morning briefing is ready. Two emails need replies and three events are this week.')],
+      'dm-hermes': [
+        M('r1', 'dm-hermes', 'daniel', 21, 'Compare every heavyweight blank under $15 and build me a page I can sort.'),
+        M('r2', 'dm-hermes', 'hermes', 20, 'Handed this to the orchestrator: Blank comparison page', { sub: 'hermes', name: 'Hermes' }),
+        M('r3', 'dm-hermes', 'orchestrator', 18, 'Handed this to the lead: Research and build', { sub: 'orchestrator', name: 'Orchestrator' }),
+        M('r4', 'dm-hermes', 'lead', 16, 'Started 8 agents: Mills A to F, Mills G to M, Mills N to Z, Shrink tests, Shipping costs, Page layout, Sorting, Copy', { sub: 'lead', name: 'Lead' })
+      ],
+      'dm-muse': [M('u1', 'dm-muse', 'daniel', 130, 'Find a trail near Griffith that is quiet on Saturday mornings.'), M('u2', 'dm-muse', 'muse', 128, 'Try the Vermont Canyon side before 8. It climbs early, then opens up on the ridge.')],
+      'dm-dot': [M('o1', 'dm-dot', 'daniel', 240, 'What did I promise the studio this week?'), M('o2', 'dm-dot', 'dot', 238, 'Final headcount and the call sheet, both by Thursday.')],
       launch: [
         M('L1', 'launch', 'daniel', 3 * 1440, 'Shoot dates for the first drop: the 14th and 15th, at the harbour studio.'),
         M('L2', 'launch', 'ledger', 3 * 1440 - 30, 'Harbour studio quoted $1,100 a day with the stylist. Breakdown is in the sheet.', { reactions: { '✅': ['daniel'] } }),
@@ -1059,7 +1085,13 @@
     C.channels.forEach(c => { const l = (C.msgs[c.id] || []).sort(byTs); c.count = l.length; c.last = l.length ? l[l.length - 1] : null; });
     C.working = [
       { job: 'job-scout-7', agent: 'scout', name: 'Scout', channel: 'general', thread: null, sub: false, prog: 'Shorts pass: 4 of 9 brands priced', started: at(14) },
-      { job: 'job-scout-7-r', agent: 'scout', name: SUB, channel: 'general', thread: null, sub: true, parent: 'job-scout-7', prog: 'Reading the size charts of six brands', started: at(3) }
+      { job: 'job-scout-7-r', agent: 'scout', name: SUB, channel: 'general', thread: null, sub: true, parent: 'job-scout-7', prog: 'Reading the size charts of six brands', started: at(3) },
+      { job: 'job-h', agent: 'hermes', name: 'Hermes', channel: 'dm-hermes', thread: null, sub: false, started: at(21) },
+      { job: 'job-h-o', agent: 'orchestrator', name: 'Orchestrator', channel: 'dm-hermes', thread: null, sub: true, parent: 'job-h', started: at(20) },
+      { job: 'job-h-l', agent: 'lead', name: 'Lead', channel: 'dm-hermes', thread: null, sub: true, parent: 'job-h-o', started: at(18) },
+      ...['Mills A to F', 'Mills G to M', 'Mills N to Z', 'Shrink tests', 'Shipping costs', 'Page layout', 'Sorting', 'Copy'].map((r, i) =>
+        ({ job: 'job-h-' + i, agent: 'lead-crew-' + i, name: 'Lead › ' + r, channel: 'dm-hermes', thread: null, sub: true, parent: 'job-h-l', started: at(16) })),
+      { job: 'job-h-0-a', agent: 'lead-crew-0-a', name: 'Lead › Mills A to F › Price checker', channel: 'dm-hermes', thread: null, sub: true, parent: 'job-h-0', started: at(5) }
     ];
     C.loaded = true;
     if (seen('general') == null) markRead('general', at(90));

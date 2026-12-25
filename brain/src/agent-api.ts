@@ -42,7 +42,7 @@ function realPath(p: string): string {
 }
 
 export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnType<typeof createPolicy>; approvals: Approvals; sendDraft?: (draftId: string, version: string) => Promise<void>;
-  delegate?: (c: JobContext, a: unknown) => Promise<Result>; comms?: Pick<Comms, 'agentPost' | 'agentRead' | 'spawn'> & Partial<Pick<Comms, 'agent'>> }) {
+  delegate?: (c: JobContext, a: unknown) => Promise<Result>; comms?: Pick<Comms, 'agentPost' | 'agentRead' | 'spawn' | 'crew'> & Partial<Pick<Comms, 'agent'>> }) {
   // The agent stops and asks (spec §7d), and waits: a CLI turn can't come back later for an answer.
   async function ask(c: JobContext, action: Action, detail: string, why: string, rememberable = false): Promise<Approval | Result> {
     const r = await d.approvals.request({ agent: c.agent.id, action, detail, why, jobId: c.jobId, rememberable });
@@ -161,6 +161,7 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     // Comms (spec 2026-11-22): every agent may talk there; comms.ts holds the hop, subagent and local-only rules.
     async comms_post(c, a) { return d.comms ? d.comms.agentPost(c, a) : { status: 'error', reason: 'Comms is off' }; },
     async comms_read(c, a) { return d.comms ? d.comms.agentRead(c, a) : { status: 'error', reason: 'Comms is off' }; },
+    async comms_crew(c, a) { return d.comms ? d.comms.crew(c, a) : { status: 'error', reason: 'Comms is off' }; },
     async comms_spawn(c, a) { return d.comms ? d.comms.spawn(c, a) : { status: 'error', reason: 'Comms is off' }; },
   };
 
@@ -170,7 +171,8 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     // A protected ceiling (money, Recruiter sending) answers with its own reason and is logged by the policy.
     const action = ACTION_OF[tool];
     const isSub = !!d.comms?.agent?.(c.agent.id);
-    if (tool.startsWith('comms_') && isSub)
+    // comms_crew checks the caller's rank itself: an agent on a crew may start helpers.
+    if (tool.startsWith('comms_') && tool !== 'comms_crew' && isSub)
       return { status: 'denied', reason: `${tool} isn't one of ${c.agent.n}'s tools` };
     if (tool !== 'approve' && !tool.startsWith('comms_') && !c.agent.realm.tools.includes(tool) && !(action && d.policy.decision(c.agent, action) === 'deny'))
       return { status: 'denied', reason: `${tool} isn't one of ${c.agent.n}'s tools` };

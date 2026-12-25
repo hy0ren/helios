@@ -37,7 +37,7 @@ try {
   await page.route('**/ui-sdk/web/select.js*', async route => { await selectModule.promise; await route.continue(); }, { times:1 });
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
-  await page.waitForFunction(() => Helios.current.section && Helios.agents.list().length === 14);
+  await page.waitForFunction(() => Helios.current.section && Helios.agents.list().length === 16);
   const main = page.locator('#main-scroll');
   const agent = id => page.evaluate(i => Helios.agents.get(i), id);
 

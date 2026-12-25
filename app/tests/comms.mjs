@@ -266,10 +266,24 @@ try {
   await page.evaluate(() => Helios.navigate('comms', 'general'));
   await page.locator('.cm-log').waitFor();
 
+  // Hermes, Muse and Dot have their own group; a crew nests as deep as it goes and a big one is cut to a count
+  const main = tree.locator('.tree-group', { hasText: 'Main' });
+  assert.deepEqual(await main.locator('[data-page]').evaluateAll(xs => xs.map(x => x.dataset.page)), ['dm-hermes', 'dm-muse', 'dm-dot'], 'the main three sit together');
+  await page.evaluate(() => Helios.navigate('comms', 'dm-hermes'));
+  const crew = page.locator('.cm-log .cm-work');
+  await crew.first().waitFor();
+  assert.equal(await page.locator('.cm-log .cm-work-kids .cm-work-kids .cm-work-kids .cm-work-kids', { hasText: 'Price checker is working' }).count(), 1, 'a subagent nests under its agent, lead, orchestrator and Hermes');
+  assert.equal(await crew.count(), 10, 'three leaders, six of the eight agents and one subagent');
+  assert.equal((await page.locator('.cm-log .cm-work-more').innerText()).trim(), '2 more working');
+  await page.evaluate(() => Helios.navigate('comms', 'dm-muse'));
+  await page.locator('.cm-intro', { hasText: 'Only what you write here is sent' }).waitFor();
+  await page.evaluate(() => Helios.navigate('comms', 'general'));
+  await page.locator('.cm-log').waitFor();
+
   // @-autocomplete: lists the agents, arrows and Enter pick one, Esc closes
   const pop = page.locator('#cm-pop');
   await box.pressSequentially('Ping @');
-  assert.equal(await pop.locator('[role="option"]').count(), 5, 'a bare @ lists @channel and the four agents');
+  assert.equal(await pop.locator('[role="option"]').count(), 8, 'a bare @ lists @channel, the five agents, Muse and Dot');
   assert.match(await pop.locator('[role="option"]').first().innerText(), /@channel[\s\S]*Everyone in this channel/, '@channel leads the list');
   assert.equal(await pop.locator('[role="option"]', { hasText: '@scout' }).locator('.dot.run').count(), 1, 'a working agent shows its dot in the agent list');
   await box.press('Escape');
@@ -573,7 +587,7 @@ try {
   assert.equal(await page.locator('.cm-side .cm-member', { hasText: 'Scout' }).count(), 0, 'unticking an agent takes it out of the channel');
   await page.evaluate(() => Helios.navigate('comms', 'general'));
   await page.locator('.cm-log').waitFor();
-  assert.equal(await page.locator('.cm-side .cm-member').count(), 4, '#general has no list: every agent is a member');
+  assert.equal(await page.locator('.cm-side .cm-member').count(), 7, '#general has no list: every agent is a member');
   assert.equal(await page.locator('[data-cm="agents"]').count(), 0, '#general has no Add agents button');
 
   // a new channel with agents ticked gets that list; left unticked it is for everyone
@@ -589,7 +603,7 @@ try {
   await page.evaluate(() => Helios.navigate('comms', 'launch'));
   await page.locator('.cm-title', { hasText: '#launch' }).waitFor();
   await box.fill('@');
-  assert.deepEqual(await pop.locator('[role="option"] .cm-pop-n').allInnerTexts(), ['@channel', '@ledger', '@scout', '@builder', '@herald'], 'the list leads with @channel, then the channel’s agents, then the rest');
+  assert.deepEqual(await pop.locator('[role="option"] .cm-pop-n').allInnerTexts(), ['@channel', '@ledger', '@scout', '@builder', '@herald', '@hermes', '@muse', '@dot'], 'the list leads with @channel, then the channel’s agents, then the rest');
   await box.fill('');
   await box.pressSequentially('Ping @channel');
   assert.equal(await page.locator('.cm-hint').innerText(), 'Wakes everyone in #launch', 'the hint says @channel wakes everyone');

@@ -78,7 +78,7 @@ try {
   await page.waitForFunction(T => T.every(t => Helios.data.status(t).status === 'ready'), TYPES);
   assert.equal(await page.evaluate(T => T.reduce((n, t) => n + (t === 'knowledge' || t === 'agents' || t === 'projects' ? 0 : Helios.data.stored(t).length), 0), TYPES), 0, 'empty vault: no fixture records in live mode');
   await page.waitForFunction(() => Helios.data.stored('projects').length === 12); // the starter projects are notes in the vault, not fixtures
-  assert.equal(await page.evaluate(() => Helios.data.stored('agents').length), 14, 'a new vault is seeded with the 13 canon agents and Hermes');
+  assert.equal(await page.evaluate(() => Helios.data.stored('agents').length), 16, 'a new vault is seeded with the 13 canon agents, Hermes, the orchestrator and the lead');
   const libraries = await page.evaluate(() => Helios.data.stored('knowledge'));
   assert.deepEqual(libraries.filter(l => !l.suggested).map(l => l.id), ['wikipedia', 'stackoverflow', 'wikimed', 'gutenberg', 'devdocs', 'papers', 'osm']);
   assert.ok(libraries.every(l => l.name && l.status === 'not installed' && l.sizeGB === null && l.updated === null));

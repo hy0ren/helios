@@ -34,7 +34,7 @@ test('the city groups the seeded agents by building and floor', async () => {
   assert.deepEqual(view.map(b => [b.id, b.style]), [['b-clothing', 'clothing'], ['b-print', 'print'], ['b-career', 'career'], ['b-research', 'research'], ['b-hq', 'hq'], ['b-hermes', 'research']]);
   const hq = view.find(b => b.id === 'b-hq')!;
   assert.deepEqual(hq.floors.map(f => [f.fl, f.task, f.agents.map(a => a.id).sort()]),
-    [[0, 'Inbox & briefing', ['herald', 'triage']], [1, 'Tool configuration', ['sync']], [2, 'Knowledge vault', ['librarian']]]);
+    [[0, 'Inbox & briefing', ['herald', 'triage']], [1, 'Tool configuration', ['lead', 'orchestrator', 'sync']], [2, 'Knowledge vault', ['librarian']]]);
   assert.equal(hq.floors[0].agents[0].s, 'sched');
 });
 

@@ -1,5 +1,15 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { request } from 'node:http';
+
+// fetch gives up after five minutes without an answer, and an approval or a crew can take hours. node:http doesn't.
+const post = (url: string, token: string, body: string) => new Promise<{ status: number; text: string }>((ok, no) => {
+  const q = request(url, { method: 'POST', headers: { authorization: `Job ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, r => {
+    let text = '';
+    r.setEncoding('utf8').on('data', chunk => { text += chunk; }).on('end', () => ok({ status: r.statusCode ?? 0, text })).on('error', no);
+  });
+  q.on('error', no).end(body);
+});
 
 // The only door from an agent to Daniel's data and the outside world. It holds no data and no policy:
 // every call goes to the brain with this job's token, and the brain decides.
@@ -8,9 +18,10 @@ export function createHeliosMcp(env: { HELIOS_JOB_TOKEN?: string; HELIOS_URL?: s
   if (!token || !url) throw new Error('HELIOS_JOB_TOKEN and HELIOS_URL are required');
   const server = new McpServer({ name: 'helios', version: '1.0.0' });
   const call = async (tool: string, args: unknown) => {
-    const r = await fetch(`${url}/api/agent/${tool}`, { method: 'POST', headers: { authorization: `Job ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(args ?? {}) });
-    const body = await r.json().catch(() => ({ error: `Helios answered ${r.status}` }));
-    return { content: [{ type: 'text' as const, text: JSON.stringify(r.ok ? body : { status: 'error', reason: body.error ?? `Helios answered ${r.status}` }) }], isError: !r.ok };
+    const r = await post(`${url}/api/agent/${tool}`, token, JSON.stringify(args ?? {})), ok = r.status >= 200 && r.status < 300;
+    let body: any;
+    try { body = JSON.parse(r.text); } catch { body = { error: `Helios answered ${r.status}` }; }
+    return { content: [{ type: 'text' as const, text: JSON.stringify(ok ? body : { status: 'error', reason: body.error ?? `Helios answered ${r.status}` }) }], isError: !ok };
   };
   const tool = (name: string, description: string, inputSchema: Record<string, z.ZodType>) =>
     server.registerTool(name, { description, inputSchema }, async (args: unknown) => call(name, args));
@@ -40,6 +51,7 @@ export function createHeliosMcp(env: { HELIOS_JOB_TOKEN?: string; HELIOS_URL?: s
   tool('comms_post', 'Post a message in Helios Comms (a channel id like general, or dm-<agent>). Mention @name to bring another agent in. thread is the id of the message to reply under.', { channel: z.string(), text: z.string(), thread: z.string().optional() });
   tool('comms_read', 'Read the last messages of a Helios Comms channel.', { channel: z.string() });
   tool('comms_spawn', 'In a Comms conversation: start a subagent for one piece of the work, with a role and a task. Waits for it and returns its answer; up to four per job.', { role: z.string(), task: z.string() });
+  tool('comms_crew', 'In a Comms conversation, hand work one level down: Hermes to the orchestrator, the orchestrator to the lead (one task each), the lead to its agents, an agent to its subagents. Tasks in one call run at the same time. Waits for all of them and returns their answers.', { tasks: z.array(z.object({ role: z.string(), task: z.string(), tool: z.enum(['claude', 'codex']).optional() })) });
   tool('delegate', 'In a team run: hand a part of the work to a team member by its role. Waits for the member and returns its answer.', { role: z.string(), prompt: z.string() });
   return server;
 }

@@ -36,7 +36,7 @@ try {
   await addPasskey(cdp);
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
-  await page.waitForFunction(() => Helios.current.section && Helios.agents.list().length === 14);
+  await page.waitForFunction(() => Helios.current.section && Helios.agents.list().length === 16);
   const main = page.locator('#main-scroll');
 
   await page.waitForFunction(() => Helios.data.list('projects').length === 12);

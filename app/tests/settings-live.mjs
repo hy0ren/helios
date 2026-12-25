@@ -60,7 +60,7 @@ try {
   await page.route('**/api/health', async r => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), restarts: { kind: 'crash', at: '2026-12-15T12:00:00.000Z', detail: 'TypeError: x is not a function', crashes24h: 2 } } }); });
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
-  await page.waitForFunction(() => Helios.current.section && Helios.agents.list().length === 14);
+  await page.waitForFunction(() => Helios.current.section && Helios.agents.list().length === 16);
   const main = page.locator('#main-scroll');
   await page.waitForFunction(() => !Helios.booting);
 

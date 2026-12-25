@@ -35,7 +35,7 @@ try {
   await addPasskey(cdp);
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
-  await page.waitForFunction(() => Helios.current.section && Helios.data.list('agents').length === 14 && !Helios.booting);
+  await page.waitForFunction(() => Helios.current.section && Helios.data.list('agents').length === 16 && !Helios.booting);
   await page.waitForFunction(() => Helios.findPage('comms', 'dm-scout'));
   const log = page.locator('.cm-log'), composer = page.locator('.cm-compose textarea'), send = page.locator('.cm-compose .cm-send');
   const sendText = async text => { await composer.fill(text); await send.click(); };

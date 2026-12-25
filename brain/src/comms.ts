@@ -5,6 +5,9 @@ import type { Vault } from './vault.ts';
 import type { AgentDef, Agents } from './agents.ts';
 import type { JobContext } from './agent-api.ts';
 import type { Runner, JobEnd } from './jobs/runner.ts';
+import type { EventLog } from './log.ts';
+import { NEXT, LIMITS, createSlots, crewProblem, crewTasks, startRank, trimAnswer, type CrewTask, type Rank, type Tree } from './crew.ts';
+import { createOutsideState, type Outside } from './outside.ts';
 
 // Comms (spec 2026-11-22-comms-design.md): Slack for Daniel and his agents. Channels and DMs live in the vault under
 // System/Comms; a DM or an @mention starts a job for that agent and its answer posts back. Agents post and spawn
@@ -12,7 +15,11 @@ import type { Runner, JobEnd } from './jobs/runner.ts';
 export type Level = 'local' | 'cloud';
 export interface Channel { id: string; name: string; topic: string; kind: 'channel' | 'dm'; agent?: string; members?: string[]; created: string; archived?: boolean }
 export interface Message { id: string; ts: string; channel: string; from: string; name?: string; text: string; thread?: string; job?: string; sub?: string; hop: number; level: Level; deleted?: boolean; edited?: string; pinned?: boolean; reactions?: Record<string, string[]> }
-interface Work { job: string; agent: AgentDef; channel: string; thread?: string; hop: number; sub: boolean; subs: number; since: string; parent?: string }
+interface Work { job: string; agent: AgentDef; channel: string; thread?: string; hop: number; sub: boolean; subs: number; since: string; parent?: string;
+  // A crew job (crew.ts): its rank, the request it belongs to, whether it holds one of the running places, and how many hand-offs it waits on.
+  rank?: Rank; tree?: Tree; held?: boolean; waits?: number; stop?: AbortController }
+// What Daniel's messages can wake: an agent on this Mac, or an assistant outside it.
+type Target = { agent: AgentDef } | { outside: Outside };
 
 export const MAX_HOPS = 3, MAX_SUBS = 4, CONTEXT = 20;
 const DIR = 'System/Comms', CHANNELS = `${DIR}/channels.json`;
@@ -21,8 +28,12 @@ export const REACTIONS = ['👍', '✅', '👀', '❤️', '🎉', '❓'];
 const isLocal = (a: AgentDef) => a.tool === 'local-coder' || a.tool === 'local-general';
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 
-export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'get' | 'load'>; runner: Pick<Runner, 'startDef' | 'waitEnd' | 'cancelJob'>; now?: () => Date }) {
+export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'get' | 'load'>; runner: Pick<Runner, 'startDef' | 'waitEnd' | 'cancelJob'>; now?: () => Date;
+  outside?: Outside[]; log?: Pick<EventLog, 'append'> }) {
   const now = d.now ?? (() => new Date());
+  const slots = createSlots(), outsideState = createOutsideState(d.vault);
+  // An agent of Daniel's with the same id wins.
+  const outsiders = () => (d.outside ?? []).filter(o => !d.agents.get(o.id));
   const work = new Map<string, Work>(), subDefs = new Map<string, AgentDef>(), listeners: (() => void)[] = [];
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
@@ -38,6 +49,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     const want: Channel[] = [{ id: 'general', name: 'general', topic: 'Everyone, every agent', kind: 'channel', created: '' }];
     await d.agents.load();
     for (const a of d.agents.list()) want.push({ id: `dm-${a.id}`, name: a.n, topic: a.role, kind: 'dm', agent: a.id, created: '' });
+    for (const o of outsiders()) want.push({ id: `dm-${o.id}`, name: o.n, topic: o.role, kind: 'dm', agent: o.id, created: '' });
     return [...saved, ...want.filter(w => !saved.some(s => s.id === w.id))];
   }
   async function writeChannels(list: Channel[]) {
@@ -96,20 +108,25 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
   }
 
   const agentOf = (id: string) => d.agents.get(id) ?? subDefs.get(id);
+  const namesIn = (text: string) => new Set([...text.matchAll(/@([a-z0-9][\w-]*)/gi)].map(m => m[1].toLowerCase()));
   function mentioned(text: string): AgentDef[] {
-    const names = new Set([...text.matchAll(/@([a-z0-9][\w-]*)/gi)].map(m => m[1].toLowerCase()));
+    const names = namesIn(text);
     return d.agents.list().filter(a => names.has(a.id.toLowerCase()) || names.has(a.n.toLowerCase().replace(/\s+/g, '')));
   }
   // What an agent reads: a cloud agent (and every walled one) never sees a message a local-model agent wrote.
   const readable = (a: AgentDef, list: Message[]) => list.filter(m => !m.deleted && (isLocal(a) || m.level === 'cloud'));
   const who = (m: Message) => m.from === 'daniel' ? 'Daniel' : m.from === 'helios' ? 'Helios' : m.name ?? agentOf(m.from)?.n ?? m.from;
+  const crewLine = (rank: Rank | undefined) => rank === 'front' ? 'For work bigger than you can do yourself, hand it to the orchestrator with comms_crew: one task with the goal, the limits and what done looks like. It runs a lead with a crew of agents and returns the result.\n'
+    : rank === 'orchestrator' ? 'comms_crew hands one task to the lead, waits, and returns its answer.\n'
+    : rank === 'lead' ? `comms_crew hands tasks to agents that work at the same time, up to ${LIMITS.agents} for the whole request, waits for all of them and returns their answers. Set tool to claude or codex per task, or leave it out. Put every task that can run now in one call.\n`
+    : rank === 'agent' ? `comms_crew hands parts of your task to up to ${LIMITS.helpers} subagents that work at the same time, and returns their answers. Use it only when the parts are truly separate.\n` : '';
 
   function brief(a: AgentDef, c: Channel, context: Message[], pinned: Message[], sub = false) {
     const where = c.kind === 'dm' ? `a direct message with Daniel` : `the #${c.name} channel`;
     const lines = context.map(m => `[${who(m)}] ${m.text}`).join('\n\n');
     const pins = pinned.length ? `Pinned in this channel:\n\n${pinned.map(m => `[${who(m)}] ${m.text.slice(0, 500)}`).join('\n\n')}\n\n` : '';
     return `You are ${a.n} in Helios Comms, in ${where}. Your final answer is posted there as your reply, so write it as a chat message: short, plain, no preamble.\n`
-      + (sub ? '' : `Helios tools: comms_post sends a message to a channel (mention @name to bring another agent in), comms_read reads a channel, comms_spawn starts a subagent for a piece of the work and waits for its answer.\n`)
+      + (sub ? '' : `Helios tools: comms_post sends a message to a channel (mention @name to bring another agent in), comms_read reads a channel, comms_spawn starts a subagent for a piece of the work and waits for its answer.\n${crewLine(startRank(a.id))}`)
       + `\n${pins}The conversation so far:\n\n${lines}`;
   }
 
@@ -122,7 +139,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     let job = '', ended: Promise<JobEnd> | undefined;
     try {
       // The wait is registered before the job starts, so even a job that ends at once is heard.
-      await d.runner.startDef(a, brief(a, c, context, pinned), { onCreate: id => { job = id; ended = d.runner.waitEnd(id); work.set(id, { job: id, agent: a, channel: c.id, thread, hop: m.hop + 1, sub: false, subs: 0, since: now().toISOString() }); changed(); } });
+      await d.runner.startDef(a, brief(a, c, context, pinned), { onCreate: id => { job = id; ended = d.runner.waitEnd(id); work.set(id, { job: id, agent: a, channel: c.id, thread, hop: m.hop + 1, sub: false, subs: 0, since: now().toISOString(), rank: startRank(a.id) }); changed(); } });
     } catch (e) {
       work.delete(job); changed();
       await append({ channel: c.id, from: 'helios', text: `${a.n} couldn't start: ${(e as Error).message}`, thread, hop: m.hop, level: 'cloud' });
@@ -132,17 +149,87 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
   }
   async function settle(job: string, ended: Promise<JobEnd>, a: AgentDef, channelId: string, thread: string | undefined, hop: number, sub?: string) {
     const end = await ended;
-    work.delete(job); changed();
+    release(job);
     const text = end.outcome === 'done' ? end.text?.trim() || '(no answer)' : end.outcome === 'cancel' ? 'Stopped.' : `Couldn't finish: ${end.detail ?? 'the job failed'}`;
     const msg = await append({ channel: channelId, from: a.id, name: a.n, text, thread, job, ...(sub ? { sub } : {}), hop, level: isLocal(a) ? 'local' : 'cloud' });
     if (!sub && end.outcome === 'done') await route(msg);
     return end;
+  }
+  // A job is over: its running place goes to the next one, and queued work under it is dropped.
+  function release(job: string) {
+    const w = work.get(job);
+    work.delete(job);
+    if (w?.held) { w.held = false; slots.give(); } else slots.sweep();
+    changed();
+  }
+
+  // One crew job: waits for a running place, runs, and hands its answer back to the job that asked.
+  async function crewJob(c: JobContext, w: Work, next: Rank, t: CrewTask): Promise<Record<string, unknown>> {
+    const failed = (reason: string) => ({ role: t.role, status: 'error', reason }), alive = () => work.has(c.jobId);
+    const tree = w.tree!;
+    let def: AgentDef;
+    if (next === 'orchestrator' || next === 'lead') {
+      const a = d.agents.get(next);
+      if (!a) return failed(`There is no ${next} agent. Daniel can restore it in Agents`);
+      if (a.paused) return failed(`${a.n} is paused`);
+      // A local model's answer may hold local-only words, and whoever asked runs in the cloud or is walled off.
+      if (isLocal(a)) return failed(`${a.n} runs on a local model, so its answers stay with Daniel`);
+      def = a;
+    } else {
+      // The lead's realm and limits, never wider. Another tool drops the model and effort, which belong to the lead's own.
+      const { model, effort, ...base } = w.agent, tool = t.tool ?? w.agent.tool, top = w.agent.n.split(' › ')[0];
+      def = { ...base, ...(tool === w.agent.tool ? { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : {}), tool,
+        id: `${w.agent.id.split('-crew-')[0]}-crew-${slug(t.role) || 'agent'}-${randomUUID().slice(0, 6)}`, n: next === 'helper' ? `${w.agent.n} › ${t.role}` : `${top} › ${t.role}`, role: t.role, path: '',
+        brief: `You are ${t.role}, ${next === 'helper' ? `a subagent of ${w.agent.n}` : 'an agent on the lead’s crew'}. Other agents share this workspace: write only in the folder you were given, or make one named after your role. Do the task, then answer with what you did, where it is and what is unfinished.`,
+        realm: { ...w.agent.realm, tools: w.agent.realm.tools.filter(x => !x.startsWith('comms_')) } };
+      subDefs.set(def.id, def);
+    }
+    let id = '', ended: Promise<JobEnd> | undefined;
+    const temporary = def.path === '';
+    try {
+      if (!await slots.take(alive)) return failed('The request was stopped');
+      try {
+        await d.runner.startDef(def, `${t.task}\n\nYour final answer goes back to ${w.agent.n}, not to Daniel.\n${crewLine(next)}`, { parent: c.jobId, onCreate: x => { id = x; ended = d.runner.waitEnd(x);
+          work.set(x, { job: x, agent: def, channel: w.channel, thread: w.thread, hop: w.hop, sub: true, subs: 0, since: now().toISOString(), parent: c.jobId, rank: next, tree, held: true }); changed(); } });
+      } catch (e) { if (id) release(id); else slots.give(); return failed((e as Error).message); }
+      const end = temporary ? await ended!.then(e => { release(id); return e; }) : await settle(id, ended!, def, w.channel, w.thread, w.hop, def.id);
+      return end.outcome === 'done' ? { role: t.role, status: 'ok', answer: end.text?.trim() || '(no answer)' } : failed(end.detail ?? 'Stopped');
+    } finally { if (temporary) subDefs.delete(def.id); }
+  }
+
+  // Daniel's words, and only his, go out to Muse or Dot. An answer is read by Daniel and never wakes an agent.
+  async function sendOut(o: Outside, c: Channel, m: Message) {
+    const thread = m.thread ?? (c.kind === 'dm' ? undefined : m.id);
+    const note = (text: string) => append({ channel: c.id, from: 'helios', text, thread, hop: m.hop, level: 'cloud' });
+    if (m.level === 'local') return void await note(`This thread holds local-only messages, so it wasn’t sent to ${o.n}.`);
+    if (!await o.ready()) return void await note(`${o.n} isn’t set up. ${o.setup}`);
+    if ([...work.values()].some(w => w.agent.id === o.id && w.channel === c.id && w.thread === thread)) return void await note(`${o.n} is still answering. Send this again when it’s done.`);
+    const job = `job-${randomUUID()}`, stop = new AbortController(), key = `${o.id}:${c.id}:${thread ?? ''}`;
+    const as = { id: o.id, n: o.n, role: o.role } as AgentDef;
+    work.set(job, { job, agent: as, channel: c.id, thread, hop: m.hop, sub: false, subs: 0, since: now().toISOString(), stop }); changed();
+    const say = async (text: string) => { await append({ channel: c.id, from: o.id, name: o.n, text, thread, hop: MAX_HOPS, level: 'cloud' }); };
+    // The channel and time only: what Daniel wrote is in the Comms file.
+    const record = (outcome: 'done' | 'fail') => d.log?.append({ type: 'action', agent: o.id, action: 'send', outcome, tone: outcome === 'done' ? 'done' : 'warn', title: outcome === 'done' ? `Messaged ${o.n}` : `${o.n} didn’t answer` }).catch(() => {});
+    void (async () => {
+      try {
+        await o.send(m.text, { state: await outsideState.get(key), save: s => outsideState.set(key, s), say, signal: stop.signal });
+        await record('done');
+      } catch (e) {
+        if (!stop.signal.aborted) await record('fail');
+        await note(stop.signal.aborted ? `Stopped waiting for ${o.n}. It may still be working.` : `${o.n}: ${(e as Error).message}`);
+      } finally { work.delete(job); changed(); }
+    })().catch(() => console.error('helios: could not save a reply from', o.id));
   }
   // Who a new message wakes: Daniel's DM wakes that agent; any @mention wakes the named agents, up to MAX_HOPS deep.
   async function route(m: Message) {
     if (m.hop >= MAX_HOPS) return;
     const c = await channel(m.channel);
     const targets = new Map<string, AgentDef>();
+    // Muse and Dot hear only Daniel, by name: an agent's mention or an @channel never leaves this Mac.
+    if (m.from === 'daniel') {
+      const names = namesIn(m.text);
+      for (const o of outsiders()) if (c.agent === o.id || names.has(o.id)) await sendOut(o, c, m);
+    }
     if (c.kind === 'dm' && m.from === 'daniel' && c.agent) { const a = d.agents.get(c.agent); if (a) targets.set(a.id, a); }
     // Daniel's @channel or @here wakes the channel's members (every agent without a list); paused agents are skipped silently.
     if (c.kind === 'channel' && m.from === 'daniel' && EVERYONE.test(m.text)) for (const a of d.agents.list()) if (!a.paused && (!c.members || c.members.includes(a.id))) targets.set(a.id, a);
@@ -156,7 +243,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
   const memberIds = (v: unknown): string[] | undefined => {
     if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) throw new Error('Members are agent ids');
     const ids = [...new Set(v as string[])];
-    for (const id of ids) if (!d.agents.get(id)) throw new Error(`No agent named ${id}`);
+    for (const id of ids) if (!d.agents.get(id) && !outsiders().some(o => o.id === id)) throw new Error(`No agent named ${id}`);
     return ids.length ? ids : undefined;
   };
   // Daniel edits his own message; an edit never re-routes, so it wakes nobody.
@@ -192,8 +279,9 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       const channels = await Promise.all(list.map(async c => { const ms = await messages(c.id); const last = ms.at(-1); return { ...c, count: ms.length, last: last ? { ts: last.ts, from: last.from, text: last.text.slice(0, 140) } : null }; }));
       return {
         channels,
-        agents: d.agents.list().map(a => ({ id: a.id, n: a.n, role: a.role, tool: a.tool, paused: a.paused })),
-        working: [...work.values()].map(w => ({ job: w.job, agent: w.agent.id, name: w.agent.n, channel: w.channel, thread: w.thread ?? null, sub: w.sub, since: w.since, parent: w.parent ?? null })),
+        agents: [...d.agents.list().map(a => ({ id: a.id, n: a.n, role: a.role, tool: a.tool as string, paused: a.paused, ...(a.id === 'hermes' ? { main: true } : {}) })),
+          ...await Promise.all(outsiders().map(async o => ({ id: o.id, n: o.n, role: o.role, tool: o.tool, paused: false, main: true, outside: true, ready: await o.ready().catch(() => false) })))],
+        working: [...work.values()].map(w => ({ job: w.job, agent: w.agent.id, name: w.agent.n, channel: w.channel, thread: w.thread ?? null, sub: w.sub, since: w.since, parent: w.parent ?? null, rank: w.rank ?? null })),
       };
     },
     messages: (id: string) => messages(id).then(ms => ms.slice(-500)),
@@ -298,7 +386,38 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       track(route(m));
       return m;
     },
-    stop: (job: string) => work.has(job) ? d.runner.cancelJob(job) : Promise.resolve(false),
+    // Stopping a job stops everything under it (runner.ts), and drops what was still waiting for a place.
+    async stop(job: string) {
+      const w = work.get(job);
+      if (!w) return false;
+      if (w.stop) { w.stop.abort(new Error('Stopped')); return true; }
+      return d.runner.cancelJob(job);
+    },
+    // Hands work one level down the crew, runs it all at once, and answers when every part is in.
+    async crew(c: JobContext, a: any): Promise<Record<string, unknown>> {
+      const refuse = (reason: string) => ({ status: 'error', reason }), w = work.get(c.jobId);
+      if (!w) return refuse('comms_crew works only in a Comms conversation');
+      const next = w.rank && NEXT[w.rank];
+      if (!next) return refuse(w.rank === 'helper' ? 'A subagent can\'t start its own subagents' : 'Only Hermes, the orchestrator, the lead and its agents can use comms_crew. Use comms_spawn');
+      const tasks = crewTasks(a?.tasks);
+      if (typeof tasks === 'string') return refuse(tasks);
+      w.tree ??= { jobs: 0, agents: 0 };
+      const problem = crewProblem(next, tasks.length, w.tree, w.subs);
+      if (problem) return refuse(problem);
+      w.tree.jobs += tasks.length; w.subs += tasks.length;
+      if (next === 'agent') w.tree.agents += tasks.length;
+      if (next !== 'helper') await append({ channel: w.channel, from: w.agent.id, name: w.agent.n, thread: w.thread, sub: w.agent.id, hop: w.hop, level: isLocal(w.agent) ? 'local' : 'cloud', job: c.jobId,
+        text: next === 'agent' ? `Started ${tasks.length} ${tasks.length === 1 ? 'agent' : 'agents'}: ${tasks.map(t => t.role).join(', ')}` : `Handed this to the ${next}: ${tasks[0].role}` });
+      // While it waits it needs no running place; it gets one back before it reads the answers.
+      const counted = w.sub;
+      w.waits = (w.waits ?? 0) + 1;
+      if (w.held) { w.held = false; slots.give(); }
+      const answers = await Promise.all(tasks.map(t => crewJob(c, w, next, t).catch(e => ({ role: t.role, status: 'error', reason: (e as Error).message }))));
+      w.waits--;
+      const needs = () => work.get(c.jobId) === w && !w.waits && !w.held;
+      if (counted && needs() && await slots.take(needs, true)) { if (needs()) w.held = true; else slots.give(); }
+      return { status: 'ok', answers: answers.map(x => 'answer' in x ? { ...x, answer: trimAnswer(String(x.answer), tasks.length) } : x) };
+    },
     // Job tools (agent-api.ts): any agent may use Comms; the job must be one Comms started, or one of the agent's own.
     async agentPost(c: JobContext, a: any) {
       try {

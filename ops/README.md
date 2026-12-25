@@ -163,6 +163,20 @@ run `claude setup-token` from your own account and add the result to the repo's 
 `helios-agent`'s Claude jobs, in their environment; those agents can read it. Run setup again if you set the users up
 before Dec 1, then restart Helios.
 
+## The crew, Muse and Dot
+After updating to a version with the crew, refresh the agents' MCP copy (it gained `comms_crew`, and long waits no longer
+fail after five minutes): `bash ops/install.sh --mcp /Users/Shared/Helios/mcp`. Then restart the brain, which makes the
+orchestrator's and lead's workspaces.
+
+**Muse** goes through useapi.net, a paid third party that isn't connected to Meta. It needs your muse.ai email and password
+to sign in as you, and it can see your Muse chats. Use a password you use nowhere else. Add your account there, then add
+`USEAPI_TOKEN=<token>` and `MUSE_EMAIL=<your muse.ai email>` to the repo's `.env`.
+
+**Dot** goes through Slack. Make a Slack app in your workspace with these *user* token permissions, and install it:
+`chat:write`, `im:write`, `im:history`, plus `channels:history` (or `groups:history` for a private channel) if you use a
+channel. Add `DOT_SLACK_TOKEN=<xoxp-...>` and `DOT_SLACK_USER=<Dot's member ID, U...>` to `.env`. Helios sends Dot a direct
+message; to use a channel instead, invite Dot to it and add `DOT_SLACK_CHANNEL=<C...>`. Messages go out as you.
+
 ## Folder grants (project windows on Cursor, OpenCode, Hermes, Antigravity)
 These four tools work on their own: in a granted folder their edits and commands run as `helios-agent` without asking.
 Only you can grant a folder, from your own account:
