@@ -631,8 +631,8 @@
         else if (kind==='heading') highlight.priority = -1;
         CSS.highlights.set(name,highlight);
       }
-      const range = new Range();
-      range.setStart(source,start); range.setEnd(source,end);
+      // Static: a page refresh takes the window out and puts it back, which empties a live Range.
+      const range = new StaticRange({startContainer:source,startOffset:start,endContainer:source,endOffset:end});
       registered.push([highlight,range]);
       return [highlight,range];
     }

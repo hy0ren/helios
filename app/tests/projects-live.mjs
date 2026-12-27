@@ -75,8 +75,13 @@ try {
   assert.equal((await readFile(join(vault, 'Helios/Projects/Posting/Project.md'), 'utf8')).match(/- true/g)?.length, 2);
 
   await page.unroute('**/api/projects/p-posting');
-  await page.route('**/api/projects/p-posting', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Test save failed"}' }));
-  await steps.first().uncheck();
+  // Fail the save only once the click is over: the box reverts at once, and Playwright would click it again.
+  const { promise: unchecked, resolve: fail } = Promise.withResolvers();
+  await page.route('**/api/projects/p-posting', async route => {
+    await unchecked;
+    await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Test save failed"}' });
+  });
+  try { await steps.first().uncheck(); } finally { fail(); }
   await page.getByText('Test save failed', { exact: true }).waitFor();
   await page.evaluate(() => Helios.rerender());
   assert.equal(await steps.first().isChecked(), true, 'a failed edit reverts after a rerender');
@@ -109,14 +114,18 @@ try {
   const draft=page.locator('.ws-win.focus .ws-dock textarea');
   const source='# Heading\n\n**strong** and _emphasis_, then `code`';
   await draft.fill(source);
-  const ranges=style=>page.evaluate(style=>Array.from(CSS.highlights.get('helios-draft-'+style) || [],range=>range.toString()),style);
+  const ranges=style=>page.evaluate(style=>Array.from(CSS.highlights.get('helios-draft-'+style) || [],
+    ({startContainer:node,startOffset,endOffset})=>node.isConnected ? node.data?.slice(startOffset,endOffset) : ''),style);
   await page.waitForFunction(()=>CSS.highlights.get('helios-draft-strong')?.size===1);
   assert.deepEqual(await ranges('strong'),['strong']);
   assert.deepEqual(await ranges('code'),['code']);
+  await page.evaluate(()=>Helios.rerender());
+  assert.deepEqual([await ranges('strong'),await ranges('code')],[['strong'],['code']],'a page refresh keeps the draft styled');
   const hiddenMarkers=await ranges('marker');
   assert.ok(hiddenMarkers.includes('**'));
   await draft.evaluate((input, position)=>input.setSelectionRange(position,position),source.indexOf('strong')+1);
-  await page.waitForFunction(()=>![...(CSS.highlights.get('helios-draft-marker') || [])].some(range=>range.toString()==='**'));
+  await page.waitForFunction(()=>![...(CSS.highlights.get('helios-draft-marker') || [])].some(
+    ({startContainer:node,startOffset,endOffset})=>node.data?.slice(startOffset,endOffset)==='**'));
   await draft.selectText();
   await page.waitForFunction(()=>!document.querySelector('.ws-win.focus .ws-draft-editor')?.hasAttribute('data-styled'));
   assert.equal(await draft.inputValue(),source);
@@ -129,7 +138,14 @@ try {
   const liveMarkdown = page.getByRole('switch',{name:'Live Markdown',exact:true});
   await liveMarkdown.waitFor();
   assert.equal(await liveMarkdown.getAttribute('aria-checked'),'true');
-  await liveMarkdown.press('Space');
+  // Fresh data landing before or during the key press keeps the switch focused, so Space still works it.
+  await liveMarkdown.focus();
+  const refresh = () => page.evaluate(() => Helios.data.replace('projects', [...Helios.data.list('projects')]));
+  await refresh();
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Live Markdown', 'a refresh keeps the switch focused');
+  await page.keyboard.down('Space');
+  await refresh();
+  await page.keyboard.up('Space');
   await page.waitForFunction(()=>!Helios.prefs.flag('projectMarkdown'));
   await page.evaluate(()=>Helios.closeSettings());
   await draft.focus();

@@ -617,8 +617,9 @@
     const keep = fromNav ? 0 : scroller.scrollTop;
     // Local updates retain keyboard focus instead of throwing it back to the body.
     const focused = !fromNav && scroller.contains(document.activeElement) ? document.activeElement : null;
-    // ui-sdk marks its elements up (data-slot) only once they are on the page, so a fresh copy doesn't have it yet.
-    const identity = focused ? Array.from(focused.attributes).filter(a => a.name === 'id' || a.name === 'name' || (a.name.startsWith('data-') && a.name !== 'data-slot')) : [];
+    // ui-sdk marks its elements up (data-slot, and states such as data-checked="") only once they are on the page, so a fresh copy doesn't have them yet.
+    const uiPart = !!focused && focused.localName.startsWith('ui-');
+    const identity = focused ? Array.from(focused.attributes).filter(a => a.name === 'id' || a.name === 'name' || (a.name.startsWith('data-') && a.name !== 'data-slot' && (a.value || !uiPart))) : [];
     const selection = focused && typeof focused.selectionStart === 'number' ? [focused.selectionStart, focused.selectionEnd] : null;
     const el = document.createElement('div');
     /* view.cls: a page that moved section keeps its old section's styles (Jobs keeps sec-command) */
@@ -650,6 +651,7 @@
         identity.every(a => node.getAttribute(a.name) === a.value));
       if (replacement) {
         replacement.focus({ preventScroll: true });
+        if (uiPart && document.activeElement !== replacement) queueMicrotask(() => replacement.focus({ preventScroll: true }));   /* focusable once marked up */
         if (selection && replacement.setSelectionRange) replacement.setSelectionRange(...selection);
       }
     }
