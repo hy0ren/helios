@@ -1361,13 +1361,13 @@
 
   /* ---------- operations ---------- */
   /* the address follows focus, but only once a click has landed: navigating re-renders and would swallow it */
-  let pressed = false, navLater = false;
-  addEventListener('pointerdown', () => { pressed = true; }, true);
+  let pressed = false, press = 0, navLater = false;
+  addEventListener('pointerdown', () => { pressed = true; press++; }, true);
   function releaseNavigation() {
     pressed = false;
     if (navLater) { navLater = false; navigateTo(focusKey); }
   }
-  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => setTimeout(releaseNavigation), true);
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { const mine = press; setTimeout(() => { if (mine === press) releaseNavigation(); }); }, true);
   addEventListener('blur', releaseNavigation);
   function navigateTo(k) {
     if (pressed) { navLater = true; return; }
@@ -1515,9 +1515,9 @@
       const url = new URL(location.href);
       const [path,query] = hashParts(url.hash);
       const params = new URLSearchParams(query);
-      // Data can re-render the old page between a split changing the URL and hashchange.
+      // Data can re-render the old page between a split changing the URL and hashchange, or before a click's own change of URL.
       // Leave the new focus and any incoming link alone until the router catches up.
-      const pendingRoute = path !== '#/chats/' + encodeURIComponent(page);
+      const pendingRoute = navLater || path !== '#/chats/' + encodeURIComponent(page);
       const hasPrompt = !pendingRoute && params.has('prompt');
       if (hasPrompt) {
         const prompt = readPrompt(page,params);
@@ -1540,6 +1540,7 @@
       if (selfNav) { selfNav = false; queueMicrotask(() => el.getAnimations().forEach(a => a.cancel())); }   /* focus moves are not page loads */
       if (!pendingRoute && !hasPrompt) navigateTo(focusKey);
       /* putting the caret back after a re-render is not Daniel choosing a window: it must not navigate again */
+      if (wins.get(focusKey)?.el.contains(lastFocus)) pendingTabFocus = '';   /* Daniel has moved into the window since: Delete there must not reach its tab */
       restoring = true;
       try { if (lastFocus && lastFocus.isConnected) lastFocus.focus({ preventScroll: true }); } finally { restoring = false; }
       lastFocus = null;

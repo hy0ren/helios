@@ -75,6 +75,16 @@
     return store.object;
   }
   function list(type) { return readers.has(type) ? readers.get(type)() : (stores.get(type) || {value: []}).value; }
+  // A re-render between press and release replaces the button under the pointer and loses the click: wait for the release.
+  let pressed = false, press = 0, refreshLater = false;
+  addEventListener('pointerdown', () => { pressed = true; press++; }, true);
+  const released = () => { pressed = false; if (refreshLater) { refreshLater = false; refreshView(); } };
+  for (const type of ['pointerup', 'pointercancel', 'contextmenu']) addEventListener(type, () => { const mine = press; setTimeout(() => { if (mine === press) released(); }); }, true);
+  addEventListener('blur', released);
+  function refreshView() {
+    if (pressed) { refreshLater = true; return; }
+    if (H.current.section && H.viewFor(H.current.section, H.current.page).renderOnData !== false) H.rerender();
+  }
   function replace(type, rows, origin = 'service') {
     // Validate the entire response before touching visible data. Keep reference identity for existing renderers.
     if (origin !== 'mock') { if (!Array.isArray(rows) || rows.some(r => !r || typeof keyOf(type,r) !== 'string' || !keyOf(type,r))) throw new TypeError(type + ': source must supply stable IDs'); }
@@ -85,7 +95,7 @@
     H.emit('data', {type});
     // Notification data updates the badges and inbox through their own listener.
     // Views that fetch their own records keep their editors mounted during unrelated collection updates.
-    if (type !== 'notifications' && H.current.section && H.viewFor(H.current.section, H.current.page).renderOnData !== false) H.rerender();
+    if (type !== 'notifications') refreshView();
     return list(type);
   }
   async function load(type, source) {

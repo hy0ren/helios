@@ -620,7 +620,11 @@ try {
     const order=()=>page.locator('.ws-tab-title').evaluateAll(tabs=>tabs.map(tab=>tab.textContent).filter(title=>['Alpha','Bravo'].includes(title)));
     await tabRow(B).waitFor();
     // Drop inside the right half, clear of the neighboring tab as the active tab resizes.
-    const targetPosition=await tabRow(B).evaluate(tab=>({x:tab.offsetWidth*0.7,y:tab.offsetHeight/2}));
+    // Found and measured in one step: a refresh in between would leave a detached tab, 0 wide.
+    const targetPosition=await page.evaluate(title=>{
+      const tab=[...document.querySelectorAll('.ws-tab-item')].find(item=>item.textContent.includes(title));
+      return {x:tab.offsetWidth*0.7,y:tab.offsetHeight/2};
+    },titles[B]);
     await tabRow(A).locator('.ws-tab').dragTo(tabRow(B),{targetPosition});
     assert.deepEqual(await order(),['Bravo','Alpha']);
     assert.equal(await page.locator('.ws-tab[aria-selected=true]').innerText(),titles[B]);
@@ -638,11 +642,44 @@ try {
     assert.deepEqual(await order(),['Alpha','Bravo']);
     assert.equal(await win(B).locator('textarea').inputValue(),'Draft survives closing the tab');
     await win(B).locator('textarea').fill('');
+    // Focus moved into the composer before the address catches up stays there: on the tab, Delete would close it.
+    await tabRow(A).locator('.ws-tab').click();
+    await page.waitForFunction(id=>Helios.current.page===id,A);
+    await page.evaluate(title=>{
+      [...document.querySelectorAll('.ws-tab-item')].find(item=>item.textContent.includes(title)).querySelector('.ws-tab').click();
+      document.querySelector('.ws-win.focus textarea').focus();
+    },titles[B]);
+    await page.waitForFunction(id=>Helios.current.page===id,B);
+    assert.equal(await page.evaluate(()=>!!document.activeElement.closest('.ws-win.focus')),true,'the composer keeps focus');
   }
-  await page.locator('.ws-tab-new').click();
+  // Live data landing while the button is held down must not lose the click.
+  {
+    const count=await page.locator('.ws-tab-item').count();
+    await page.locator('.ws-tab-new').hover();
+    await page.mouse.down();
+    await page.evaluate(()=>{
+      window.refreshes=0; Helios.on('render',()=>{window.refreshes++;});
+      Helios.data.replace('projects',[...Helios.data.list('projects')]);
+    });
+    assert.equal(await page.evaluate(()=>window.refreshes),0,'a refresh waits for the release');
+    assert.equal(await page.evaluate(async()=>{
+      for(const type of ['pointerup','pointerdown'])document.body.dispatchEvent(new PointerEvent(type,{bubbles:true}));
+      await new Promise(done=>setTimeout(done,50));
+      return window.refreshes;
+    }),0,'a refresh waits for a second press that follows at once');
+    await page.mouse.up();
+    await page.waitForFunction(count=>document.querySelectorAll('.ws-tab-item').length===count+1,count);
+    await page.waitForFunction(()=>window.refreshes>0);
+    // The address follows the click and redraws the tabs once more: the next click waits for that.
+    await page.waitForFunction(()=>Helios.current.page==='start');
+  }
   assert.equal(await page.locator('.ws-tab[aria-selected=true]').innerText(), 'New chat');
-  await page.locator('.ws-tab-new').click();
-  await page.locator('.ws-tab-new').click();
+  const tabCount=count=>page.waitForFunction(count=>document.querySelectorAll('.ws-tab-item').length===count,count);
+  const tabsBefore=await page.locator('.ws-tab-item').count();
+  for(const more of [1,2]){
+    await page.locator('.ws-tab-new').click();
+    await tabCount(tabsBefore+more);
+  }
   await page.setViewportSize({width:390,height:844});
   await page.waitForFunction(() => {
     const list=document.querySelector('.ws-tablist');
@@ -651,9 +688,10 @@ try {
     return list.scrollWidth>list.clientWidth && tab.left>=bounds.left-1 && tab.right<=bounds.right+1;
   });
   await page.setViewportSize({width:1440,height:1000});
-  await page.locator('.ws-tab-item.active .ws-tab-close').click();
-  await page.locator('.ws-tab-item.active .ws-tab-close').click();
-  await page.locator('.ws-tab-item.active .ws-tab-close').click();
+  for(const more of [1,0,-1]){
+    await page.locator('.ws-tab-item.active .ws-tab-close').click();
+    await tabCount(tabsBefore+more);
+  }
   await page.locator('.ws-tab-item', { hasText: titles[B] }).locator('.ws-tab-close').click();
   await page.locator('.ws-tab-item', { hasText: titles[A] }).locator('.ws-tab').click();
   await win(A).locator('textarea').fill('');
