@@ -192,6 +192,8 @@ window.createTerminalPane = (content, preferences, select, reportError, transpor
       clearMatchRange();
       return;
     }
+    // Keep a scroll whose event hasn't fired yet. A changed height can move scrollTop by itself, so skip that.
+    if(liveScreen.style.minHeight===screen.clientHeight+'px')trackHistoryScroll();
     const switched = state.tab !== current?.tab;
     const saved = preferences.get(state.tab);
     const previous = current;
