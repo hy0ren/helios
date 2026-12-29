@@ -56,6 +56,9 @@
         kinds.innerHTML=`<ui-toggle-group aria-label="Filter by event type">${labels.map(k=>
           `<ui-toggle value="${esc(k)}"><button type="button" class="btn sm">${k==='System'?'System':esc(k)+'s'} ${counts[k]}</button></ui-toggle>`).join('')}</ui-toggle-group>`;
         const group=kinds.firstElementChild;
+        // ui-sdk loads these the first time they appear, and a press before then does nothing: show them once they work.
+        group.style.visibility='hidden';
+        Promise.all(['ui-toggle-group','ui-toggle'].map(tag=>customElements.whenDefined(tag))).then(()=>{ group.style.visibility=''; });
         if(kind) group.value=[kind];
         group.addEventListener('valuechange',e=>{
           kind=e.detail.value[0]||'';

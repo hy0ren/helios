@@ -1222,7 +1222,8 @@
     apply(); paint(); refresh();   /* refresh ends by painting and then jumping, so a copied link's highlight survives the repaint */
     return () => { offConn(); clearInterval(timer); clearTimeout(searchTimer); document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onNav); };
   }
-  const VIEW = { live: true, render, mount };
+  /* fresh shared data repaints the log for a working agent's progress; a full render would take focus and an unsent thread reply with it */
+  const VIEW = { live: true, render, mount, refresh: () => { if (C.working.length) paint(); } };
   H.addViews('comms', { general: VIEW });
 
   H.addRows['comms-channel'] = newChannel;

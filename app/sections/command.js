@@ -424,6 +424,7 @@
   const api = (path, body) => fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
     headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), body && body.stepUp ? { 'X-Helios-StepUp': body.stepUp } : {}),
     body: body ? JSON.stringify(body.json || {}) : undefined }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status); return j; });
+  const remembered = new Set();   /* asks ticked Allow from now on: the page redraws while Daniel decides, and the tick has to survive it */
   async function refreshAsks() {
     try {
       const next = await api('/api/approvals');
@@ -467,7 +468,7 @@
     const cancelled = j => j.out === 'cancel', pick = test => list.filter(test);
     const askRows = (f.status === 'all' || f.status === 'need') ? asks.map((p, i) => h.lrow(esc(`${p.by} asks to ${VERB[p.action] || p.action}`),
       esc(p.detail) + (p.why ? `<span class="jb-why">${esc(p.why)}</span>` : ''),
-      (p.rememberable ? `<label class="jb-remember"><input type="checkbox" data-remember> Allow from now on</label>` : '') +
+      (p.rememberable ? `<label class="jb-remember"><input type="checkbox" data-remember="${esc(p.id)}"${remembered.has(p.id) ? ' checked' : ''}> Allow from now on</label>` : '') +
         h.button('Deny', { size: 'sm', attrs: `data-act="deny" data-id="${esc(p.id)}"` }) +
         h.button('Approve', { size: 'sm', variant: i === 0 ? 'primary' : undefined, attrs: `data-act="approve-live" data-id="${esc(p.id)}"` }),
       { cls: 'jb-ask', attrs: `tabindex="0" data-ask="${esc(p.id)}"` })) : [];
@@ -491,7 +492,11 @@
         { title: 'Finished recently', rows: doneRows, empty: '' }], filtered) + `</div>`;
   }
   function mountLiveJobs(el) {
-    el.addEventListener('change', (e) => { const sel = e.target.closest('[data-jb-tool]'); if (sel) { S.jobFilter.tool = sel.value; H.rerender(); } });
+    el.addEventListener('change', (e) => {
+      const sel = e.target.closest('[data-jb-tool]'), box = e.target.closest('[data-remember]');
+      if (sel) { S.jobFilter.tool = sel.value; H.rerender(); }
+      if (box) remembered[box.checked ? 'add' : 'delete'](box.dataset.remember);
+    });
     el.addEventListener('click', async (e) => {
       const t = e.target.closest('[data-status],[data-act]');
       if (!t) return;

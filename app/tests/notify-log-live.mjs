@@ -42,7 +42,7 @@ let browser;
 try {
   await new Promise((ok, bad) => { let err = ''; brain.stderr.on('data', d => { err += d; }); brain.stdout.on('data', d => { if (/listening/.test(d)) ok(); }); brain.once('exit', c => bad(new Error('brain exited ' + c + err))); });
   browser = await launchChrome(chromium);
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce', serviceWorkers: 'block' });   // a service worker's requests skip page.route
   const page = await context.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
@@ -83,8 +83,16 @@ try {
   });
   assert.deepEqual(inPlace, { samePage: true, unread: 1 }, 'incoming alerts update the badge without replacing the current page');
 
+  // The filters stay out of reach until their ui-sdk code has loaded: a press before that would be lost.
+  const { promise: loaded, resolve: load } = Promise.withResolvers();
+  await page.route(/\/ui-sdk\/.*toggle/, async route => { await loaded; await route.continue(); });
   await page.evaluate(() => Helios.navigate('command','timeline'));
   const query = main.getByRole('searchbox',{name:'Search history'});
+  try {
+    await main.locator('[data-kinds] button',{hasText:'Jobs 3'}).waitFor({state:'attached'});
+    assert.equal(await page.evaluate(() => !!customElements.get('ui-toggle')), false, 'the filter code is still loading');
+    assert.equal(await main.getByRole('button',{name:'Jobs 3',exact:true}).count(), 0, 'filters wait until they work');
+  } finally { load(); }
   await main.getByRole('button',{name:'Jobs 3',exact:true}).press('Enter');
   await main.getByText('Showing 3 of 3 events.').waitFor();
   assert.equal(await main.locator('[data-history-rows] article').count(),3);

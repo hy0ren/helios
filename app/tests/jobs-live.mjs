@@ -63,6 +63,8 @@ try {
   await ask('ask Scout to save a note');
   const saving = main.locator('.jb-ask', { hasText: 'wants to write Projects/scout-' });
   await saving.locator('[data-remember]').check();
+  await page.evaluate(() => Helios.rerender());
+  assert.equal(await saving.locator('[data-remember]').isChecked(), true, 'a refresh keeps Allow from now on ticked');
   await saving.getByRole('button', { name: 'Approve' }).click();
   await main.locator('.lgroup', { hasText: 'Finished recently' }).locator('[data-job]', { hasText: 'save a note' }).waitFor();
   await ask('ask Scout to save a note again');

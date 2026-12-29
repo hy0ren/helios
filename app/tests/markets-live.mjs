@@ -33,7 +33,7 @@ let browser;
 try {
   await new Promise((ok, bad) => { let err = ''; brain.stderr.on('data', d => { err += d; }); brain.stdout.on('data', d => { if (/listening/.test(d)) ok(); }); brain.once('exit', c => bad(new Error('brain exited ' + c + err))); });
   browser = await launchChrome(chromium);
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce', serviceWorkers: 'block' });   // a service worker's requests skip page.route
   const page = await context.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
@@ -233,7 +233,7 @@ try {
   await page.route('**/api/markets/search*', async r => { const q = new URL(r.request().url()).searchParams.get('q'); searched.push(q);
     if (q === 'o') await new Promise(ok => setTimeout(ok, 700));
     return r.fulfill({ json: q === 'zzq' ? { results: [] } : q === 'o' ? { results: [{ symbol: 'OLD', name: 'Older answer', type: 'ETF', exchange: 'PCX' }] } : q === 'or' ? { results: [{ symbol: 'ORCL', name: 'Oracle Corporation', type: 'EQUITY', exchange: 'NYQ' }] } : results }); });
-  const input = main.locator('[data-mk-search-input]'), list = main.locator('[data-mk-results]'), options = list.locator('[role="option"]');
+  const input = main.locator('[data-mk-search-input]'), list = main.locator('[data-mk-results]'), options = list.locator('[role="option"]:not([aria-disabled])');
   const opened = sym => page.waitForFunction(p => Helios.current.page === p, 'quote:' + sym);   // set when the route runs, unlike the hash
   const home = async () => { await page.evaluate(() => Helios.navigate('briefing', 'markets')); await page.waitForFunction(() => Helios.current.page === 'markets'); await input.waitFor(); await list.waitFor({ state: 'hidden' }); searched.length = 0; };
   const fresh = async () => { await input.fill(''); await list.waitFor({ state: 'hidden' }); searched.length = 0; };
@@ -305,7 +305,7 @@ try {
   await main.locator('.page-head h1', { hasText: 'Materials' }).waitFor();
   await main.getByText('Helios couldn’t reach Yahoo for Materials', { exact: false }).waitFor();
   assert.equal(await main.locator('a.mr').count(), 0);
-  await input.pressSequentially('aap'); await options.first().waitFor(); await input.press('Escape'); await input.fill('');
+  await input.pressSequentially('aap'); await list.waitFor(); await input.press('Escape'); await input.fill('');
   boardDown = null;
   await main.getByRole('button', { name: 'Try again' }).click();
   await main.locator('a.mr', { hasText: 'Copper' }).waitFor();
@@ -357,7 +357,7 @@ try {
   assert.match(await flat(main.locator('a.mr', { hasText: 'Dogecoin' })), /\$0\.1834/);
   await main.locator('a.mr', { hasText: 'Bitcoin' }).click(); await opened('BTC-USD');
   // the page's search box works on a board
-  await section('domestic'); await input.pressSequentially('aap'); await options.first().waitFor(); await input.press('Escape'); await input.fill('');
+  await section('domestic'); await input.pressSequentially('aap'); await list.waitFor(); await input.press('Escape'); await input.fill('');
 
   // the oil page also shows US oil supply from /api/markets
   await section('oil');
@@ -477,7 +477,8 @@ try {
   await mock.close();
 
   // Phone width: nothing runs off the side.
-  await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(400);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => innerWidth === 390 && !document.getAnimations().some(a => a instanceof CSSTransition));   // the shell eases to phone width
   const off = await page.evaluate(() => { const m = document.querySelector('#main-scroll'), right = m.getBoundingClientRect().right; return { scroll: m.scrollWidth - m.clientWidth, out: [...m.querySelectorAll('.seg button, [data-live-open], [data-mk-search-input]')].filter(e => e.getBoundingClientRect().right > right).length }; });
   assert.deepEqual(off, { scroll: 0, out: 0 });
   await page.setViewportSize({ width: 1440, height: 1000 });

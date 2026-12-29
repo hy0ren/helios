@@ -43,14 +43,15 @@ console.log('voice lifecycle OK');
 const { spawnSync } = await import('node:child_process');
 const { mkdtemp, rm } = await import('node:fs/promises');
 const { sectionAsset } = await import('./fixtures/section-assets.mjs');
-const { tmpdir, homedir } = await import('node:os');
+const { tmpdir } = await import('node:os');
 const { join } = await import('node:path');
 const { pathToFileURL } = await import('node:url');
-const { chromium } = await import(pathToFileURL(join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs')).href);
+const { loadChromium, launchChrome } = await import('./lib.mjs');
+const chromium = await loadChromium();
 const work = await mkdtemp(join(tmpdir(), 'helios-voice-'));
 const html = join(work, 'index.html');
 assert.equal(spawnSync('python3', ['app/assemble.py', '--out', html]).status, 0);
-const browser = await chromium.launch({ headless: true, executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+const browser = await launchChrome(chromium);
 try {
   const fakes = () => {
     window.__tracksStopped = 0; window.__level = 0; window.__played = 0; window.__audioStopped = 0;
@@ -73,7 +74,7 @@ try {
       createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
       createAnalyser() { return { fftSize: 512, connect() {}, disconnect() {}, getFloatTimeDomainData(a) { a.fill(window.__level); } }; }
       async decodeAudioData() { return { duration: 3 }; }
-      createBufferSource() { return { connect() {}, disconnect() {}, start() { window.__played++; window.__finishAudio = () => this.onended?.(); }, stop() { window.__audioStopped++; window.__stoppedAt = performance.now(); this.onended?.(); } }; }
+      createBufferSource() { return { connect() {}, disconnect() {}, start() { window.__played++; window.__finishAudio = () => this.onended?.(); }, stop() { window.__audioStopped++; this.onended?.(); } }; }
     };
     const nativeFetch = window.fetch;
     window.fetch = (url, opts) => {
@@ -122,8 +123,12 @@ try {
     await mock.addInitScript(fakes);
     const errors = []; mock.on('pageerror', e => errors.push(e.message));
     await mock.goto(pathToFileURL(html).href + '#/command/overview?mock=1');
-    const micTop = (text) => mock.evaluate(t => { document.querySelector('.ov-cap').textContent = t; return document.querySelector('.ov-mic').getBoundingClientRect().top; }, text);
-    assert.equal(await micTop(''), await micTop('A reply long enough to show'), 'the mic stays put when the caption appears');
+    // Measured in one go: the page may still be settling into place.
+    const micTops = await mock.evaluate(() => ['', 'A reply long enough to show'].map(text => {
+      document.querySelector('.ov-cap').textContent = text;
+      return document.querySelector('.ov-mic').getBoundingClientRect().top;
+    }));
+    assert.equal(micTops[0], micTops[1], 'the mic stays put when the caption appears');
     await mock.locator('.ov-mic').click(); await mock.locator('.ov-mic').click(); await mock.keyboard.press('a');
     const ring = () => mock.evaluate(() => { const c = getComputedStyle(document.querySelector('.ov-mic')); return [c.outlineStyle, c.borderTopWidth, c.boxShadow].join(); });
     assert.equal(await ring(), 'none,0px,none', 'no ring on the mic after a click and a key');
@@ -184,6 +189,7 @@ try {
   assert.equal(await page.evaluate(() => Helios.voice.state), 'standing-by');
   assert.equal(await page.evaluate(() => window.__voiceRequest), undefined, 'chords and taps send nothing');
   // A held Ctrl records past a pause, then sends on release.
+  await page.clock.install();
   await page.keyboard.down('Control');
   await page.waitForFunction(() => Helios.voice.state === 'listening');
   await page.waitForTimeout(1100);
@@ -193,9 +199,13 @@ try {
   assert.equal(await page.evaluate(() => window.__voiceRequest.type), 'audio/webm');
   assert.doesNotMatch(await page.evaluate(() => window.__voiceRequest.url), /forceLocal/);
   assert.ok(await page.evaluate(() => window.__voiceRequest.size > 0));
-  await page.evaluate(() => { window.__level = .2; window.__speechBegan = performance.now(); });
-  await page.waitForFunction(() => window.__audioStopped > 0);
-  assert.ok(await page.evaluate(() => window.__stoppedAt - window.__speechBegan <= 300), 'barge-in stops within 300 ms');
+  // On the page's own clock, so a busy machine can't stretch the 300 ms.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2000));
+  await page.evaluate(() => { window.__level = .2; });
+  assert.equal(await page.evaluate(() => window.__audioStopped), 0);
+  await page.clock.runFor(300);
+  assert.ok(await page.evaluate(() => window.__audioStopped > 0), 'barge-in stops within 300 ms');
+  await page.clock.resume();
   assert.equal(await page.evaluate(() => Helios.voice.state), 'listening');
   await page.evaluate(() => Helios.voice.stop());
   assert.equal(await page.evaluate(() => Helios.voice.state), 'standing-by');

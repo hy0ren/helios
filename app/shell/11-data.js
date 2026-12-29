@@ -83,7 +83,10 @@
   addEventListener('blur', released);
   function refreshView() {
     if (pressed) { refreshLater = true; return; }
-    if (H.current.section && H.viewFor(H.current.section, H.current.page).renderOnData !== false) H.rerender();
+    if (!H.current.section) return;
+    const view = H.viewFor(H.current.section, H.current.page);
+    if (view.refresh && !H.booting) view.refresh();   /* the page updates itself in place */
+    else if (view.renderOnData !== false) H.rerender();
   }
   function replace(type, rows, origin = 'service') {
     // Validate the entire response before touching visible data. Keep reference identity for existing renderers.

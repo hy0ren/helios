@@ -39,13 +39,28 @@ try {
   await page.waitForFunction(() => Helios.findPage('comms', 'dm-scout'));
   const log = page.locator('.cm-log'), composer = page.locator('.cm-compose textarea'), send = page.locator('.cm-compose .cm-send');
   const sendText = async text => { await composer.fill(text); await send.click(); };
-  const go = async pid => { await page.evaluate(p => Helios.navigate('comms', p), pid); await log.waitFor(); };
+  const go = async pid => {
+    await page.evaluate(p => Helios.navigate('comms', p), pid);
+    await page.waitForFunction(p => Helios.current.section === 'comms' && Helios.current.page === p, pid);   /* until then the last channel is still up */
+    await log.waitFor();
+  };
 
   // 1. A DM wakes Scout, whose answer lands in the message list.
   await go('dm-scout');
   await sendText('hello');
   await log.locator('.cm-msg', { hasText: 'hello' }).waitFor();
   await log.locator('.cm-text', { hasText: 'Done.' }).waitFor();
+
+  // Fresh data landing while Daniel types keeps his place, in the channel and in a thread.
+  const typeThrough = async box => {
+    await box.click();
+    await page.keyboard.type('half a ');
+    await page.evaluate(() => Helios.data.replace('projects', [...Helios.data.list('projects')]));
+    await page.keyboard.type('sentence');
+    assert.equal(await box.inputValue(), 'half a sentence', 'a refresh keeps focus and the unsent text');
+    await box.fill('');
+  };
+  await typeThrough(composer);
 
   // 2. Scout spawns a subagent: the start line, the subagent's reply under its own name, then Scout's answer.
   await sendText('please spawn a helper');
@@ -68,6 +83,7 @@ try {
   await root.locator('[data-open-thread]', { hasText: '1 reply' }).waitFor();
   await page.locator('.cm-thread-replies', { hasText: 'Stopped.' }).waitFor();
   assert.equal(await page.locator('.cm-thread-replies .cm-name', { hasText: 'Ledger' }).count(), 1, 'the stop reply is from Ledger');
+  await typeThrough(page.locator('.cm-thread textarea'));
 
   // 4. Search finds "hello" in the Scout DM; a hit opens that DM.
   await go('general');
@@ -98,8 +114,11 @@ try {
 
   // 7a. Edit Daniel's own message: the editor saves through the brain (PATCH) and the message says it was edited.
   await go('dm-scout');
+  const answers = await log.locator('.cm-text', { hasText: /^Done\.$/ }).count();
   await sendText('first draft');
-  await page.waitForFunction(() => !document.querySelector('.cm-state'));   /* the live send replaces its pending copy */
+  /* the live send replaces its pending copy, and Scout's answer lands: it moves the messages out from under the pointer */
+  await page.waitForFunction(n => !document.querySelector('.cm-state, .cm-log .cm-work') &&
+    [...document.querySelectorAll('.cm-log .cm-text')].filter(t => t.textContent.trim() === 'Done.').length > n, answers);
   const draft = log.locator('.cm-msg', { hasText: 'first draft' });
   await draft.hover();
   await draft.locator('[data-act="edit"]').click();
@@ -137,12 +156,13 @@ try {
   await composer.fill('');
 
   // 9. While the Mac Studio is unreachable a message waits in the log, then goes out when it is back.
-  await page.evaluate(() => Helios.conn.set('unreachable'));
+  /* the page's own connection check would report the real brain and end the outage early */
+  await page.evaluate(() => { const { conn } = Helios, set = conn.set; set('unreachable'); conn.set = () => {}; window.reconnect = () => { conn.set = set; set('nominal'); }; });
   await page.locator('.cm-offline').waitFor();
   await sendText('held for later');
   const held = log.locator('.cm-msg', { hasText: 'held for later' });
   await held.locator('.cm-unsent.wait').waitFor();
-  await page.evaluate(() => Helios.conn.set('nominal'));
+  await page.evaluate(() => window.reconnect());
   await held.locator('.cm-unsent').waitFor({ state: 'detached' });
   await page.waitForFunction(() => [...document.querySelectorAll('.cm-msg')].some(m => m.textContent.includes('held for later') && !m.dataset.mid.startsWith('pending-')));
   assert.equal(await page.locator('.cm-offline').isHidden(), true, 'the offline note clears');
